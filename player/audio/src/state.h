@@ -21,6 +21,7 @@ struct PlayState {
     uint32_t rev = 0;
     int volume = -1;
     int gain = -1;
+    int number = -1;
 };
 
 uint32_t crc32(const void* data, size_t n);
@@ -33,6 +34,6 @@ bool decode_state(const std::string& text, PlayState& st, uint32_t& queue_rev);
 bool save_queue(const std::string& dir, const PlayState& st);
 bool save_state(const std::string& dir, const PlayState& st, const char* name = "state.json");
 bool load_state(const std::string& dir, PlayState& st, const char* name = "state.json");
-bool load_volume(const std::string& dir, int& volume, int& gain);
+bool load_volume(const std::string& dir, int& volume, int& gain, int* number = nullptr);
 
 }

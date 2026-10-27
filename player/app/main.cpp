@@ -989,6 +989,15 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                return std::find(std::begin(nav_flags), std::end(nav_flags), w) != std::end(nav_flags);
                            }),
             f.end());
+    auto max30_at = std::find(f.begin() + 1, f.end(), "max30");
+    bool max30 = max30_at != f.end();
+    if (max30) {
+        f.erase(max30_at);
+        Prefs pr = shot_prefs.get();
+        pr.max_volume = 30;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+    }
     std::string kind = f[0];
     bool still = false;
     if (kind == "saver" || kind == "lysaver") {
@@ -2088,6 +2097,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         pr.clock = has("12h") ? ClockMode::H12 : has("off") ? ClockMode::Off : ClockMode::H24;
         pr.battery_percent = has("percent");
         pr.status_volume = has("vol");
+        if (max30)
+            pr.max_volume = 30;
         if (pr.status_volume)
             player.set_volume(200, 0);
         shot_prefs.set(pr, 0);
@@ -3995,7 +4006,15 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         int at = home ? 1000 : now_playing(1, 1) + 1000;
         if (home)
             key(at, Ev::PlayHold);
-        knob(at + 200, 2);
+        if (max30) {
+            player.set_volume(0, 0);
+            Ev up = board::kCwLouder ? Ev::KnobCw : Ev::KnobCcw;
+            for (int i = 0; i < 10; i++)
+                acts.push_back({at + 200 + i * 120, [&app, up](int t) { app.event({up, t}, t); }});
+            at += 1080;
+        } else {
+            knob(at + 200, 2);
+        }
         end = at + 200 + num(1, 0);
 #ifndef FD_ALSA
     } else if (kind == "pulldown") {
@@ -4157,7 +4176,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|press:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
-                        "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V; "
+                        "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a max30 field MAX VOLUME 30; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
         return 2;
     }
@@ -4594,6 +4613,7 @@ int main(int argc, char** argv)
         bo.settings.companion_phone = bt_path(pp.companion_phone);
         bo.settings.volume = player.volume();
         bo.settings.volume_cap = player.volume_cap();
+        bo.settings.number = player.percent();
         bo.settings.ldac_sink = board::kLdacSink && access((dev_dir + "/noldac").c_str(), F_OK) != 0;
         bo.settings.fast = access((dev_dir + "/nofastconn").c_str(), F_OK) != 0;
         bo.settings.report_ready = access((dev_dir + "/btreport").c_str(), F_OK) == 0;

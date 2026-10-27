@@ -10918,7 +10918,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
         s.max_volume = player_->volume_cap();
         s.volume_pct = player_->percent();
         s.step_pct = player_->volume_step_pct();
-        s.max_pct = volume_percent(s.max_volume);
+        s.max_pct = scale_p(s.max_volume, s.max_volume);
         s.queue_rev = player_->link_queue_rev();
         s.slot = player_->slot();
         s.slots = player_->slots();
@@ -11056,8 +11056,7 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
             int n = std::clamp((int)c.body.u("set"), 0, player_->volume_cap());
             player_->set_volume(n, now);
         } else if (c.body.has("percent")) {
-            int p = std::min((int)std::min<uint64_t>(c.body.u("percent"), 100), volume_percent(player_->volume_cap()));
-            player_->set_volume(percent_volume(p), now);
+            player_->set_number((int)std::min<uint64_t>(c.body.u("percent"), 100), now);
         } else if (c.body.has("step")) {
             if (c.body.i("step") != 0)
                 player_->step_volume((int)c.body.i("step"), now);

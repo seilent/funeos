@@ -85,7 +85,7 @@ struct BtModel {
     std::vector<BtDevice> devices;
     std::vector<BtPcm> pcms;
     std::vector<BtPlayer> players;
-    int volume = 0, volume_cap = 255;
+    int volume = 0, volume_cap = 255, number = 0;
     std::string last_phone, last_headset, last_phone_name;
     uint32_t phone_forgets = 0;
     bool companion = false, profile = false;
@@ -114,7 +114,7 @@ struct BtSettings {
     BtRole role = BtRole::Receiver;
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
     std::string last_phone, last_headset, last_phone_name;
-    int volume = 0, volume_cap = 255;
+    int volume = 0, volume_cap = 255, number = 0;
     bool live = false, companion = false, ldac_sink = false, fast = true, output_bt = true, report_ready = false;
     bool rx_a2dp = false;
     std::string companion_phone;
@@ -166,7 +166,7 @@ public:
     void search(int64_t now);
     void pair(const std::string& dev, int64_t now);
     void close_window();
-    void set_volume(int n, int64_t now, int cap);
+    void set_volume(int n, int64_t now, int cap, int num);
     void set_codec(BtRole r, BtCodec c, int64_t now);
     void page_action(int64_t now);
     void player(const std::string& method);
@@ -209,6 +209,10 @@ public:
     bool bals_window() const { return bals_window_; }
     static int to_n(int v, int cap = 255);
     static int to_v(int n, int cap = 255);
+    static int to_num(int v);
+    static int num_to_v(int num);
+    static int bluealsa_v(int pct);
+    static int initial_pct(int v);
 
 private:
     struct Switch {
@@ -374,6 +378,9 @@ private:
     void peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now);
     void write_volume(int64_t now);
     std::vector<uint8_t> volume_bytes(const BtPcm& c, int n) const;
+    int pcm_level(const BtPcm& c) const;
+    bool initial_echo(const BtPcm& c, const std::vector<uint8_t>& v, int64_t now);
+    int pcm_v(const BtPcm& c, int n) const;
     int64_t window_end(const BtPcm& c) const;
     void transport_ended(int64_t now);
     void finish_suspend();

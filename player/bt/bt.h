@@ -21,7 +21,7 @@ struct BtCommand {
     BtRole role = BtRole::Receiver;
     BtCodec codec = BtCodec::Auto;
     std::string path, value;
-    int n = 0, cap = 0;
+    int n = 0, cap = 0, num = 0;
     bool reopen = false;
     BtTrack track;
 };

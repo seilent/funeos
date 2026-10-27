@@ -804,6 +804,8 @@ shot_list+=("${row_list[@]}")
 [[ $board == v1 ]] && shot_list+=("${rate_list[@]}" settings:150:rate:705600:dop:swap settings:450:rate:705600:dop:swap)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(jump:500:top jump:500:mid jump:500:end jump:500:exit folders:500::jump)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(toast:500:press)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(vol:300:max30 clock:1000:vol:max30 settings:500:editkey:maxvolume:max30
+    settings:500:editkey:poweron:1:max30)
 [[ $board == v1 ]] && shot_list+=(suspendbt:0 suspendbt:0:phone)
 [[ $board == r1 ]] && shot_list+=("${rate_list[@]}")
 
@@ -913,7 +915,8 @@ large_list=()
     "${lyoff_list[@]}"
     "${card_list[@]}"
     "${ringpress_list[@]}" "${rowpress_large[@]}" "${pd_list[@]}" "${usbdac_list[@]}" "${rate_list[@]}" "${row_list[@]}"
-    settings:150:rate:44100:pcm:swap settings:450:rate:44100:pcm:swap "${stream_list[@]}")
+    settings:150:rate:44100:pcm:swap settings:450:rate:44100:pcm:swap "${stream_list[@]}"
+    settings:500:editkey:maxvolume:max30 settings:500:editkey:poweron:1:max30)
 [[ $board == r1 ]] && large_list=(btguard:500)
 
 big_list=(big-songs-9995=hub:songs:@#9997 big-songs-11110=hub:songs:@#11109 big-songs-4440=hub:songs:@#4439

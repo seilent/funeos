@@ -1173,6 +1173,8 @@ SettingsPage::Act SettingsPage::pick(int i, int64_t now)
         return Act::None;
     Key k = edit_key_;
     set_index(k, i);
+    if (k == Key::MaxVolume)
+        power_on_keep(prefs_, original_);
     bool size = k == Key::Size && size_draft_ != prefs_.size;
     if (size)
         prefs_.size = size_draft_;

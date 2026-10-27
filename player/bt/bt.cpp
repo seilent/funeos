@@ -214,7 +214,7 @@ void Bt::command(const BtCommand& c, int64_t now)
         core_.close_window();
         break;
     case BtCommand::Volume:
-        core_.set_volume(c.n, now, c.cap);
+        core_.set_volume(c.n, now, c.cap, c.num);
         break;
     case BtCommand::Codec:
         core_.set_codec(c.role, c.codec, now);

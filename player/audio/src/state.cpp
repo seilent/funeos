@@ -252,17 +252,19 @@ bool decode_queue(const std::string& d, PlayState& st)
 
 std::string encode_state(const PlayState& st)
 {
-    char buf[256], vol[48] = "", rate[32] = "";
+    char buf[256], vol[48] = "", num[32] = "", rate[32] = "";
     if (st.volume >= 0 && st.gain >= 0)
         snprintf(vol, sizeof vol, ",\"volume\":%d,\"gain\":%d", st.volume, st.gain);
     else if (st.volume >= 0)
         snprintf(vol, sizeof vol, ",\"volume\":%d", st.volume);
+    if (st.volume >= 0 && st.number >= 0)
+        snprintf(num, sizeof num, ",\"volumeNumber\":%d", st.number);
     if (st.rate)
         snprintf(rate, sizeof rate, ",\"rate\":%u", st.rate);
     snprintf(buf, sizeof buf,
-             "{\"index\":%u,\"position\":%llu%s,\"shuffle\":%s,\"repeat\":\"%s\",\"status\":\"%s\",\"queueRev\":%u%s}\n",
+             "{\"index\":%u,\"position\":%llu%s,\"shuffle\":%s,\"repeat\":\"%s\",\"status\":\"%s\",\"queueRev\":%u%s%s}\n",
              st.index, (unsigned long long)st.position, rate, st.shuffle ? "true" : "false", repeat_name(st.repeat),
-             st.playing ? "playing" : "paused", st.rev, vol);
+             st.playing ? "playing" : "paused", st.rev, vol, num);
     return buf;
 }
 
@@ -280,8 +282,9 @@ bool decode_state(const std::string& t, PlayState& st, uint32_t& queue_rev)
     st.playing = status == "playing";
     uint64_t vol, rate;
     st.volume = find_number(t, "volume", vol) && vol <= 255 ? int(vol) : -1;
-    uint64_t gain;
+    uint64_t gain, num;
     st.gain = find_number(t, "gain", gain) && (gain == 0 || gain == 1 || gain == 3) ? int(gain) : -1;
+    st.number = find_number(t, "volumeNumber", num) && num <= 100 ? int(num) : -1;
     st.rate = find_number(t, "rate", rate) && rate >= 8000 && rate <= 768000 ? uint32_t(rate) : 0;
     queue_rev = uint32_t(rev);
     return true;
@@ -317,6 +320,7 @@ bool load_state(const std::string& dir, PlayState& st, const char* name)
     st.repeat = fs.repeat;
     st.volume = fs.volume;
     st.gain = fs.gain;
+    st.number = fs.number;
     if (qrev != fromq.rev || fs.index >= fromq.paths.size())
         return true;
     st.index = fs.index;
@@ -326,7 +330,7 @@ bool load_state(const std::string& dir, PlayState& st, const char* name)
     return true;
 }
 
-bool load_volume(const std::string& dir, int& volume, int& gain)
+bool load_volume(const std::string& dir, int& volume, int& gain, int* number)
 {
     std::string s;
     PlayState st;
@@ -335,6 +339,8 @@ bool load_volume(const std::string& dir, int& volume, int& gain)
         return false;
     volume = st.volume;
     gain = st.gain;
+    if (number)
+        *number = st.number;
     return true;
 }
 

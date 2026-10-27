@@ -137,7 +137,11 @@ const char* nav_order_shown(NavOrder v);
 const char* nav_button_shown(NavButton v);
 bool output_bt(const Prefs& p, bool jack_in);
 const char* led_word(LedLevel l);
+int power_on_n(int power, int max);
+int power_on_at(int n, int max);
 void gain_raise(Prefs& p, const Prefs& before);
+void power_on_keep(Prefs& p, const Prefs& before);
+Prefs import_volume(const Prefs& cur, const Prefs& back);
 std::vector<BtCodec> codec_steps(BtRole r);
 struct PrefsRead {
     OutputWord output = OutputWord::None;

@@ -117,6 +117,7 @@ BtCore::BtCore(BtPort& port, const BtSettings& s, std::function<int64_t(int64_t)
     m_.last_phone_name = s.last_phone_name;
     m_.volume = s.volume;
     m_.volume_cap = std::clamp(s.volume_cap, 1, 255);
+    m_.number = std::clamp(s.number, 0, 100);
     m_.live = s.live;
     m_.output_bt = s.output_bt;
     headsets_ = !s.last_headset.empty();
@@ -878,8 +879,9 @@ std::vector<std::string> BtCore::role_args(BtRole r) const
         a.insert(a.end(),
                  {"source", "-c", "aptx", "-c", "aptx-hd", "-c", "ldac", "--a2dp-force-audio-cd", "--ldac-abr"});
     }
-    int pct = r == BtRole::Receiver ? (to_v(m_.volume, m_.volume_cap) * 100 + 126) / 127
-                                    : (to_v(m_.volume) * 100 + 63) / 127;
+    int pct = r != BtRole::Receiver   ? (to_v(m_.volume) * 100 + 63) / 127
+              : board::kVolumeCurve ? initial_pct(num_to_v(m_.number))
+                                    : (to_v(m_.volume, m_.volume_cap) * 100 + 126) / 127;
     a.push_back("--io-rt-priority=9");
     a.push_back("--initial-volume=" + std::to_string(pct));
     return a;
@@ -1353,7 +1355,7 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
         if (fresh) {
             set(kBluealsa, path, "org.bluealsa.PCM1", "SoftVolume", BtArg::var(false));
             auto it = p.find("Volume");
-            if (it != p.end() && it->second.type == BtValue::Bytes)
+            if (it != p.end() && it->second.type == BtValue::Bytes && !initial_echo(*c, it->second.bytes, now))
                 peer_volume(*c, it->second.bytes, now);
             sink_up(*c);
             c = pcm(path);
@@ -2892,6 +2894,57 @@ int BtCore::to_v(int n, int cap)
     return std::min(127, (n * 127 + cap / 2) / cap);
 }
 
+int BtCore::to_num(int v)
+{
+    v = std::clamp(v, 0, 127);
+    return v ? std::max(1, (v * 100 + 63) / 127) : 0;
+}
+
+int BtCore::num_to_v(int num) { return (std::clamp(num, 0, 100) * 127 + 50) / 100; }
+
+int BtCore::bluealsa_v(int pct)
+{
+    int level = (int)(std::min(std::max(10 * std::log2(1.0 * pct / 100), -96.0), 96.0) * 100);
+    return std::clamp((int)(std::pow(2, level / 100.0 / 10) * 127), 0, 127);
+}
+
+int BtCore::initial_pct(int v)
+{
+    int pct = 100;
+    while (pct > 0 && bluealsa_v(pct) > v)
+        pct--;
+    return pct;
+}
+
+bool BtCore::initial_echo(const BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
+{
+    if (!board::kVolumeCurve || c.transport != "A2DP-sink" || v.empty())
+        return false;
+    int want = bluealsa_v(initial_pct(num_to_v(m_.number)));
+    for (uint8_t b : v)
+        if (b != want)
+            return false;
+    Write& w = writes_[c.path];
+    w.last = v;
+    w.written = want;
+    w.at = now;
+    w.settle = true;
+    w.picked = false;
+    return true;
+}
+
+int BtCore::pcm_level(const BtPcm& c) const
+{
+    return c.transport == "A2DP-source" || !board::kVolumeCurve ? m_.volume : m_.number;
+}
+
+int BtCore::pcm_v(const BtPcm& c, int n) const
+{
+    if (c.transport == "A2DP-source")
+        return to_v(n);
+    return board::kVolumeCurve ? num_to_v(n) : to_v(n, m_.volume_cap);
+}
+
 void BtCore::set_absolute(BtDevice& d, bool on, int64_t now)
 {
     bool fresh = on && !d.absolute;
@@ -2903,7 +2956,7 @@ void BtCore::set_absolute(BtDevice& d, bool on, int64_t now)
             c.volume_ready = false;
             Write& w = writes_[c.path];
             w.arm = false;
-            w.pending = m_.volume;
+            w.pending = pcm_level(c);
             w.retry = false;
         }
     write_volume(now);
@@ -2911,9 +2964,7 @@ void BtCore::set_absolute(BtDevice& d, bool on, int64_t now)
 
 std::vector<uint8_t> BtCore::volume_bytes(const BtPcm& c, int n) const
 {
-    n = std::clamp(n, 0, 255);
-    return std::vector<uint8_t>(c.channels ? c.channels : 2,
-                                (uint8_t)(c.transport == "A2DP-source" ? to_v(n) : to_v(n, m_.volume_cap)));
+    return std::vector<uint8_t>(c.channels ? c.channels : 2, (uint8_t)pcm_v(c, std::clamp(n, 0, 255)));
 }
 
 void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
@@ -2942,42 +2993,48 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
         w.armed = false;
     if (v == w.last)
         return;
-    int n = c.transport == "A2DP-source" ? to_n(peak) : to_n(peak, m_.volume_cap);
+    bool source = c.transport == "A2DP-source";
+    int n = source ? to_n(peak) : board::kVolumeCurve ? to_num(peak) : to_n(peak, m_.volume_cap);
     bool settled = near;
     w.settle = false;
     w.last = v;
     if (settled)
         return;
     bool hold = false;
-    if (c.transport == "A2DP-source") {
+    if (source) {
         hold = now < window_end(c) && n > m_.volume;
     } else if (!w.picked) {
-        hold = std::abs(peak - to_v(m_.volume, m_.volume_cap)) > kBtPickupV;
+        hold = std::abs(peak - pcm_v(c, pcm_level(c))) > kBtPickupV;
         if (hold && inside && peak == w.held)
             return;
         w.held = hold ? peak : -1;
         w.picked = !hold;
     }
     if (hold) {
-        w.pending = m_.volume;
+        w.pending = pcm_level(c);
         w.retry = false;
         write_volume(now);
         return;
     }
-    if (n == m_.volume)
+    int& to = source || !board::kVolumeCurve ? m_.volume : m_.number;
+    if (n == to)
         return;
-    m_.volume = n;
+    to = n;
+    if (!source && board::kVolumeCurve)
+        m_.volume = scale_n(n, m_.volume_cap);
     dirty_ = true;
     post(BtEvent::Volume, c.path, n);
+    ev_.back().sink = !source;
 }
 
-void BtCore::set_volume(int n, int64_t now, int cap)
+void BtCore::set_volume(int n, int64_t now, int cap, int num)
 {
     m_.volume = std::clamp(n, 0, 255);
     m_.volume_cap = std::clamp(cap, 1, 255);
+    m_.number = std::clamp(num, 0, 100);
     dirty_ = true;
     for (auto& c : m_.pcms) {
-        writes_[c.path].pending = m_.volume;
+        writes_[c.path].pending = pcm_level(c);
         writes_[c.path].retry = false;
     }
     write_volume(now);
@@ -2993,7 +3050,7 @@ void BtCore::write_volume(int64_t now)
         if (w.pending < 0 || w.id != 0 || now - w.at < kBtVolumeGapMs)
             continue;
         if (w.retry)
-            w.pending = m_.volume;
+            w.pending = pcm_level(c);
         w.last = volume_bytes(c, w.pending);
         w.sent = w.pending;
         w.retried = w.retry;

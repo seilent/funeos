@@ -62,7 +62,7 @@ struct LinkSig {
                held == o.held && shuffle == o.shuffle && queue_rev == o.queue_rev && slot == o.slot && slots == o.slots &&
                sleep_at == o.sleep_at && battery == o.battery && charging == o.charging &&
                card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics && favorite == o.favorite &&
-               step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc &&
+               volume_pct == o.volume_pct && step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc &&
                lyrics_offset == o.lyrics_offset && eq_out == o.eq_out &&
                card == o.card && play_log == o.play_log && receiver == o.receiver;
     }

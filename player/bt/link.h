@@ -85,6 +85,7 @@ private:
     void send_delay(uint32_t frames);
     void full_range();
     int peer_volume() const;
+    int peer_number() const;
 
     BtSend* bt_;
     fa::Engine* engine_;
@@ -103,7 +104,7 @@ private:
     uint32_t live_rate_ = 0, sent_delay_ = UINT32_MAX, pcm_delay_ = 0;
     int live_ctl_ = -1;
     int avrcp_fd_ = -1;
-    int last_volume_ = -1, last_sent_ = -1, sent_cap_ = -1;
+    int last_volume_ = -1, last_sent_ = -1, sent_cap_ = -1, last_num_ = -1;
     std::string clamped_;
     int bt_n_ = -1;
     int jack_n_ = -1;

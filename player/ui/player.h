@@ -66,8 +66,23 @@ inline int percent_volume(int pct)
     return (std::clamp(pct, 0, 100) * fa::kMaxVolume + 50) / 100;
 }
 
+inline int scale_n(int p, int top)
+{
+    p = std::clamp(p, 0, 100);
+    if constexpr (board::kVolumeCurve) {
+        if (!p)
+            return 0;
+        int m = std::max(1, volume_percent(top));
+        int at = 99 + (p - 1) * (m - 1), s = at / 99, r = at % 99;
+        int n = kVolumeSteps[(size_t)s];
+        return r ? n + r * (kVolumeSteps[(size_t)s + 1] - n) / 99 : n;
+    }
+    return percent_volume(p);
+}
+
 int volume_step(int control, int detents, int pct);
 int snap_volume(int n, int dir);
+int scale_p(int n, int top);
 int full_scale_n(int value);
 int replay_gain(const LibTrack& t, ReplayGain mode);
 int replay_gain(const TrackView& t, ReplayGain mode);
@@ -101,7 +116,8 @@ public:
     void toggle_shuffle();
     void cycle_repeat();
     void step_volume(int detents, int64_t now);
-    void set_volume(int v, int64_t now);
+    void set_volume(int v, int64_t now, bool dac = false);
+    void set_number(int p, int64_t now);
     void set_volume_step(int pct) { step_pct_ = pct; }
     void set_max_volume(int pct);
     void set_full_range(bool on, bool keep = false);
@@ -182,7 +198,7 @@ public:
     fa::Repeat repeat() const { return q_.repeat(); }
     int volume() const { return vol_; }
     int volume_cap() const { return full_ ? fa::kMaxVolume : max_; }
-    int percent() const { return volume_percent(vol_); }
+    int percent() const { return board::kVolumeCurve && !headset() ? num_ : volume_percent(vol_); }
     int volume_step_pct() const { return step_pct_; }
     uint32_t track() const;
     uint32_t next_track() const;
@@ -214,6 +230,10 @@ public:
 
 private:
     bool apply_dop();
+    bool headset() const { return full_ || keep_; }
+    int snap(int n, bool dac = false) const;
+    int number_of(int n, int num) const;
+    void keep_number() { num_ = number_of(vol_, num_); }
     uint32_t track_of_row(uint32_t row) const;
     bool in_root(const std::string& p) const;
     int32_t gain_of(uint32_t row) const;
@@ -256,10 +276,11 @@ private:
     fa::Session::Status shown_ = fa::Session::Status::Stopped;
     int vol_ = fa::kSafeVolume;
     int saved_vol_ = fa::kSafeVolume;
+    int num_ = 0, saved_num_ = 0;
     bool clamped_ = false;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);
     int max_ = fa::kMaxVolume;
-    bool full_ = false;
+    bool full_ = false, keep_ = false;
     int fs_ = fa::kFullScaleHigh;
     bool fs_present_ = false;
     bool dre_present_ = board::kHasDre;

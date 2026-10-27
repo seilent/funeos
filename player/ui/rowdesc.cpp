@@ -116,7 +116,7 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     case K::MaxVolume:
         return steps("maxVolume", k, [](int v) { return std::to_string(v); });
     case K::PowerOnVolume:
-        return steps("powerOnVolume", k, [](int v) { return v > 0 ? std::to_string(v) : std::string("LAST"); });
+        return steps("powerOnScale", k, [](int v) { return v > 0 ? std::to_string(v) : std::string("LAST"); });
     case K::Balance:
         return range("balance", -balance_limit(), balance_limit(), 1);
     case K::Filter: {

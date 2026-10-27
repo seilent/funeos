@@ -49,7 +49,7 @@ Captured on the AP80.
 - Settings values pick from a list. A turn tries the value, back undoes it
 - DAC digital filter (NOS on the TempoTec V1, and on the HiBy R1 with the `codec` set), balance, max volume and power on
   volume. Settings > Output
-- Volume steps from -66 dB, 1 dB steps, then 0.5 dB at the top (TempoTec V1)
+- Volume 1 is -66 dB and 100 is the max volume level (TempoTec V1, HiBy R1). At max volume 100 the steps are 1 dB, then 0.5 dB at the top
 - DRE on or off (TempoTec V1, HiBy R1 with the `codec` set). Settings > Output > DRE
 - Gain, HIGH, MID, LOW (TempoTec V1, HiBy R1 with the `codec` set). Settings > Output > Gain
 - DAC power up in the datasheet order, no pop at the first track (TempoTec V1)

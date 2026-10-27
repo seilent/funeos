@@ -64,6 +64,22 @@ int volume_step(int control, int detents, int pct)
     return std::clamp(v, 0, fa::kMaxVolume);
 }
 
+int scale_p(int n, int top)
+{
+    if constexpr (board::kVolumeCurve) {
+        if (n <= 0)
+            return 0;
+        int p = 100;
+        while (p > 1 && scale_n(p, top) > n)
+            p--;
+        int level = scale_n(p, top);
+        while (p > 1 && scale_n(p - 1, top) == level)
+            p--;
+        return p;
+    }
+    return volume_percent(n);
+}
+
 int full_scale_n(int value)
 {
     return value >= fa::kFullScaleHigh ? 0 : value == (int)OutputGain::Mid ? -12 : -24;
@@ -178,14 +194,29 @@ bool Player::dac_playing() const
     return (playing() || eng_->live_owner() != 0) && eng_->next_dac() && !eng_->output_held();
 }
 
+int Player::snap(int n, bool dac) const
+{
+    if (!board::kVolumeCurve || (headset() && !dac))
+        return snap_volume(n, 0);
+    n = std::clamp(n, 0, fa::kMaxVolume);
+    return n ? scale_n(scale_p(n, max_), max_) : 0;
+}
+
+int Player::number_of(int n, int num) const
+{
+    return num >= 0 && num <= 100 && scale_n(num, max_) == n ? num : scale_p(n, max_);
+}
+
 void Player::lower_volume_now(int v, int64_t now)
 {
-    v = snap_volume(v, 0);
+    v = snap(v);
     if (v >= vol_)
         return;
     vol_ = v;
     clamped_ = false;
     vol_changed_ = now;
+    if (!headset())
+        keep_number();
     if (eng_)
         eng_->lower_volume_now(vol_);
 }
@@ -225,28 +256,32 @@ void Player::attach(Persist* persist, const std::string& data_dir, const std::st
     root_ = root;
 }
 
-void Player::start_volume(bool headphones, int power_on_pct, int max_pct, int gain)
+void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
 {
     max_ = percent_volume(max_pct);
-    int v = -1, at = -1;
-    bool saved = fa::load_volume(dir_, v, at);
-    bool fixed = power_on_pct > 0;
-    if (fixed)
-        v = percent_volume(power_on_pct);
-    else if (!saved)
+    int v = -1, at = -1, num = -1;
+    bool saved = fa::load_volume(dir_, v, at, &num);
+    bool fixed = power_on > 0;
+    if (fixed) {
+        v = scale_n(power_on, max_);
+        num = power_on;
+    } else if (!saved) {
         v = fa::kSafeVolume;
+    }
     int eff = has_full_scale() ? gain : fa::kFullScaleHigh;
     int ref = fixed ? gain : at < 0 ? fa::kFullScaleHigh : at;
     int lower = full_scale_n(eff) - full_scale_n(ref);
     if (board::kHasFullScale && (saved || fixed) && lower > 0) {
-        v = std::max(0, snap_volume(v, 0) - lower);
+        v = std::max(0, snap(v) - lower);
         vol_changed_ = now_;
         fprintf(stderr, "funeos: volume lowered %d for gain %s (set at %s)\n", lower, gain_word((OutputGain)eff),
                 gain_word((OutputGain)ref));
     }
     bool known = (saved || fixed) && headphones;
-    saved_vol_ = snap_volume(std::min(v, max_), 0);
-    vol_ = snap_volume(std::min(known ? v : std::min(v, fa::kSafeVolume), max_), 0);
+    saved_vol_ = snap(std::min(v, max_));
+    saved_num_ = number_of(saved_vol_, num);
+    vol_ = snap(std::min(known ? v : std::min(v, fa::kSafeVolume), max_));
+    num_ = number_of(vol_, vol_ == saved_vol_ ? saved_num_ : -1);
     clamped_ = vol_ < saved_vol_;
     fs_ = eff;
     if (eng_) {
@@ -258,28 +293,38 @@ void Player::start_volume(bool headphones, int power_on_pct, int max_pct, int ga
     if (known)
         log_info("funeos: volume %d (%s, max %d)\n", vol_, from, max_);
     else
-        log_info("funeos: volume %d (%s, clamped to %d, max %d)\n", vol_, from, snap_volume(fa::kSafeVolume, 0),
-                 max_);
+        log_info("funeos: volume %d (%s, clamped to %d, max %d)\n", vol_, from, snap(fa::kSafeVolume), max_);
 }
 
 void Player::set_max_volume(int pct)
 {
+    int was = max_;
     max_ = percent_volume(pct);
     if (eng_)
         eng_->set_dac_cap(max_);
-    if (clamped_)
+    if (clamped_) {
         saved_vol_ = std::min(saved_vol_, volume_cap());
+        saved_num_ = number_of(saved_vol_, saved_num_);
+    }
     if (vol_ > volume_cap())
         set_volume(max_, now_);
+    if (max_ != was && !headset())
+        keep_number();
 }
 
 void Player::set_full_range(bool on, bool keep)
 {
+    bool was = headset();
     full_ = on;
-    if (clamped_ && !keep)
+    keep_ = keep;
+    if (clamped_ && !keep) {
         saved_vol_ = std::min(saved_vol_, volume_cap());
+        saved_num_ = number_of(saved_vol_, saved_num_);
+    }
     if (!keep && vol_ > volume_cap())
         set_volume(max_, now_);
+    if (was && !headset())
+        keep_number();
 }
 
 void Player::set_filter(int value)
@@ -305,7 +350,8 @@ void Player::set_full_scale(int value)
         bool held = clamped_;
         set_volume(vol_ - raise, now_);
         if (held) {
-            saved_vol_ = snap_volume(std::max(0, saved_vol_ - raise), 0);
+            saved_vol_ = snap(std::max(0, saved_vol_ - raise));
+            saved_num_ = number_of(saved_vol_, saved_num_);
             clamped_ = true;
         }
     }
@@ -803,26 +849,75 @@ void Player::cycle_repeat()
 
 void Player::step_volume(int detents, int64_t now)
 {
-    int v = std::min(volume_step(vol_, detents, step_pct_), std::max(vol_, volume_cap()));
+    if (!board::kVolumeCurve || headset()) {
+        int v = std::min(volume_step(vol_, detents, step_pct_), std::max(vol_, volume_cap()));
+        if (v == vol_)
+            return;
+        vol_ = v;
+        clamped_ = false;
+        if (eng_)
+            eng_->set_volume(vol_, true);
+        vol_changed_ = now;
+        return;
+    }
+    if (!detents)
+        return;
+    int p = num_;
+    if (scale_n(p, max_) != vol_) {
+        p = detents > 0 ? 0 : 100;
+        while (detents > 0 ? p < 100 && scale_n(p, max_) <= vol_ : p > 0 && scale_n(p, max_) >= vol_)
+            p += detents > 0 ? 1 : -1;
+        while (p > 0 && scale_n(p - 1, max_) == scale_n(p, max_))
+            p--;
+    } else {
+        do
+            p = std::clamp(p + detents * step_pct_, 0, 100);
+        while (p > 0 && p < 100 && scale_n(p, max_) == vol_);
+    }
+    int v = scale_n(p, max_);
+    if ((detents > 0 && v < vol_) || (detents < 0 && v > vol_) || (v == vol_ && p == num_))
+        return;
+    num_ = p;
+    clamped_ = false;
+    vol_changed_ = now;
     if (v == vol_)
         return;
     vol_ = v;
+    if (eng_)
+        eng_->set_volume(vol_, true);
+}
+
+void Player::set_volume(int v, int64_t now, bool dac)
+{
+    v = snap(std::min(v, std::max(vol_, volume_cap())), dac);
+    if (v == vol_) {
+        if (dac)
+            keep_number();
+        return;
+    }
+    vol_ = v;
     clamped_ = false;
+    if (!headset() || dac)
+        keep_number();
     if (eng_)
         eng_->set_volume(vol_, true);
     vol_changed_ = now;
 }
 
-void Player::set_volume(int v, int64_t now)
+void Player::set_number(int p, int64_t now)
 {
-    v = snap_volume(std::min(v, std::max(vol_, volume_cap())), 0);
+    p = std::clamp(p, 0, 100);
+    bool scaled = board::kVolumeCurve && !headset();
+    int v = std::min(scale_n(p, scaled ? max_ : fa::kMaxVolume), volume_cap());
+    if (scaled)
+        num_ = p;
+    clamped_ = false;
+    vol_changed_ = now;
     if (v == vol_)
         return;
     vol_ = v;
-    clamped_ = false;
     if (eng_)
         eng_->set_volume(vol_, true);
-    vol_changed_ = now;
 }
 
 int Player::slot_of_key(uint32_t key) const
@@ -1195,6 +1290,8 @@ void Player::save_state()
         st.rev = 0;
     }
     st.volume = clamped_ ? saved_vol_ : vol_;
+    if (board::kVolumeCurve)
+        st.number = clamped_ ? saved_num_ : num_;
     if (board::kHasFullScale)
         st.gain = fs_;
     persist_->write(dir_ + "/state.json", bytes(fa::encode_state(st)));

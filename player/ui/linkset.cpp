@@ -258,11 +258,13 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
     std::map<std::string, std::string> a = ini_map(prefs_text(cur)), b = ini_map(prefs_text(merged));
     for (const auto& kv : b)
         a.emplace(kv.first, "");
+    auto in_kept = [&kept](const char* k) { return std::find(kept.begin(), kept.end(), k) != kept.end(); };
+    bool power_row = in_kept("powerOnScale") || in_kept("maxVolume");
     std::vector<std::string> smuggled;
     for (const auto& kv : a) {
         auto o = b.find(kv.first);
         bool differs = o == b.end() ? !kv.second.empty() : o->second != kv.second;
-        if (differs && std::find(kept.begin(), kept.end(), kv.first) == kept.end())
+        if (differs && !in_kept(kv.first.c_str()) && !(power_row && kv.first == "powerOnVolume"))
             smuggled.push_back(kv.first);
     }
     if (!smuggled.empty()) {
@@ -270,6 +272,8 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         kept.clear();
         return proto::err::refused;
     }
+    if (!in_kept("powerOnScale"))
+        power_on_keep(merged, cur);
     gain_raise(merged, cur);
     if (apply && merged != cur) {
         apply_prefs(merged, now);

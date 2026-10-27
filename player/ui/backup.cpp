@@ -18,11 +18,12 @@ namespace {
 
 const char* kSecretKeys[] = {"btLastPhone", "btLastPhoneName", "btLastHeadset", "btPhonesA2dp", "companionPhone"};
 const char* kLoudKeys[] = {"replaygain", "crossfeed", "tube", "dre", "outputPriority", "dsdOutput", "usbOutput", "btAudio"};
-const char* kBoardKeys[] = {"maxVolume", "powerOnVolume", "balance", "outputGain", "digitalFilter",
-                            "dre",       "size",          "led",     "chargeLimit"};
+const char* kBoardKeys[] = {"maxVolume", "powerOnVolume", "powerOnScale", "balance", "outputGain",
+                            "digitalFilter", "dre", "size", "led", "chargeLimit"};
 const std::vector<std::string> kImportKeys = {"eqHeadphones",        "eqBluetooth",        "eqModeHeadphones",
                                               "eqModeBluetooth",     "eqGraphicHeadphones", "eqGraphicBluetooth",
-                                              "size",                "btCodec",             "btCodecHeadphones"};
+                                              "size",                "btCodec",             "btCodecHeadphones",
+                                              "powerOnScale"};
 
 std::string folded(std::string s)
 {
@@ -88,17 +89,6 @@ bool eq_louder(const EqProfileI* to_c, const EqProfileI* to_u, const EqProfileI*
 {
     fa::EqProfile a = combined(to_c, to_u), b = combined(was_c, was_u);
     return fa::eq_louder(to_c || to_u ? &a : nullptr, was_c || was_u ? &b : nullptr, 0.01);
-}
-
-int power_cap(int power, int max)
-{
-    if (power <= max)
-        return power;
-    int best = 0;
-    for (int s : token_steps(tok::settings_powerOnSteps))
-        if (s > 0 && s <= max && s > best)
-            best = s;
-    return best;
 }
 
 }
@@ -405,27 +395,27 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     std::string text;
     for (const auto& kv : lines)
         text += kv.first + "=" + kv.second + "\n";
-    Prefs want = parse_prefs(prefs_text(cur) + text);
-    int max = std::min(want.max_volume, cur.max_volume), power = cur.power_on_volume;
-    if (cur.power_on_volume > 0 && want.power_on_volume > 0 && want.power_on_volume < cur.power_on_volume)
-        power = want.power_on_volume;
-    power = power_cap(power, max);
+    std::string law = known.count("volumeLaw") ? "volumeLaw=" + known["volumeLaw"] + "\n" : "";
+    Prefs want = parse_prefs(prefs_text(cur) + text), back = parse_prefs(law + text);
+    Prefs got = import_volume(cur, back);
+    int max = got.max_volume, power = got.power_on_volume;
     OutputGain gain = (int)want.output_gain < (int)cur.output_gain ? want.output_gain : cur.output_gain;
     for (const auto& kv : lines)
-        stayed = stayed || (kv.first == "maxVolume" && want.max_volume != max) ||
-                 (kv.first == "powerOnVolume" && want.power_on_volume != power) ||
+        stayed = stayed || (kv.first == "maxVolume" && back.max_volume != max) ||
+                 ((kv.first == "powerOnScale" || kv.first == "powerOnVolume") &&
+                  power_on_n(back.power_on_volume, back.max_volume) != power_on_n(power, max)) ||
                  (kv.first == "outputGain" && want.output_gain != gain);
     auto render = [&](bool plan) {
         std::string t;
         for (const auto& kv : lines) {
             const std::string& k = kv.first;
-            if (k == "maxVolume" || k == "powerOnVolume" || k == "outputGain")
+            if (k == "maxVolume" || k == "powerOnVolume" || k == "powerOnScale" || k == "outputGain")
                 continue;
             bool para = k == "eqHeadphones" || k == "eqBluetooth", graph = k == "eqGraphicHeadphones" || k == "eqGraphicBluetooth";
             t += k + "=" + (para || graph ? remap(kv.second, graph, plan) : kv.second) + "\n";
         }
         if (same) {
-            t += "maxVolume=" + std::to_string(max) + "\npowerOnVolume=" + std::to_string(power) + "\n";
+            t += "maxVolume=" + std::to_string(max) + "\npowerOnScale=" + std::to_string(power) + "\n";
             if (known.count("outputGain"))
                 t += std::string("outputGain=") + gain_word(gain) + "\n";
         }

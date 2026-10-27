@@ -91,11 +91,9 @@ void BtLink::route(bool alt, int64_t now, const char* why)
     if (!route_ || !engine_)
         return;
     int was = player_ ? player_->volume() : -1;
-    if (!alt && player_) {
-        int v = std::min({player_->volume(), player_->volume_cap(), jack_n_ < 0 ? fa::kSafeVolume : jack_n_});
-        if (v < player_->volume())
-            player_->set_volume(v, now);
-    }
+    if (!alt && player_)
+        player_->set_volume(std::min({player_->volume(), player_->volume_cap(), jack_n_ < 0 ? fa::kSafeVolume : jack_n_}),
+                            now, true);
     log_info("funeos: bluetooth route %s at %lld ms, %s, N %d to %d, jack %d, cap %d, %s\n", alt ? "headset" : "jack",
              (long long)now, why, was, player_ ? player_->volume() : -1, jack_n_, player_ ? player_->volume_cap() : -1,
              player_ && player_->playing() ? "playing" : "paused");
@@ -378,12 +376,14 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         if (!bt_audio())
             break;
         if (player_) {
-            player_->set_volume(e.volume, now);
+            if (e.sink && board::kVolumeCurve)
+                player_->set_number(e.volume, now);
+            else
+                player_->set_volume(e.volume, now);
             last_volume_ = last_sent_ = player_->volume();
+            last_num_ = player_->percent();
             if (!clamped_.empty())
                 bt_n_ = last_volume_;
-            if (e.volume > player_->volume_cap())
-                send_volume();
         }
         break;
     case BtEvent::Remote:
@@ -442,12 +442,20 @@ int BtLink::peer_volume() const
     return bt_audio() || bt_n_ < 0 || clamped_.empty() ? v : std::min(v, bt_n_);
 }
 
+int BtLink::peer_number() const
+{
+    int v = peer_volume();
+    return v == player_->volume() ? player_->percent() : scale_p(v, player_->volume_cap());
+}
+
 void BtLink::send_volume()
 {
     last_sent_ = peer_volume();
+    last_num_ = peer_number();
     BtCommand c;
     c.type = BtCommand::Volume;
     c.n = last_sent_;
+    c.num = last_num_;
     c.cap = sent_cap_ = player_->volume_cap();
     bt_->post(c);
 }
@@ -561,7 +569,8 @@ void BtLink::poll(int64_t now)
         bt_->post(c);
     }
     if (connected_.empty()) {
-        if ((m_.up && player_->volume() != last_sent_) || player_->volume_cap() != sent_cap_)
+        if ((m_.up && player_->volume() != last_sent_) || player_->volume_cap() != sent_cap_ ||
+            (board::kVolumeCurve && peer_number() != last_num_))
             send_volume();
         return;
     }
@@ -573,7 +582,7 @@ void BtLink::poll(int64_t now)
         if (!src_path_.empty() && pipe_)
             pipe_->set_gain(gain(now));
     }
-    if (peer_volume() != last_sent_ || player_->volume_cap() != sent_cap_)
+    if (peer_volume() != last_sent_ || peer_number() != last_num_ || player_->volume_cap() != sent_cap_)
         send_volume();
 }
 

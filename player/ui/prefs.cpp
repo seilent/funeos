@@ -173,16 +173,50 @@ bool output_bt(const Prefs& p, bool jack_in)
     return !jack_in || p.output_priority != OutputPriority::Headphones;
 }
 
+int power_on_n(int power, int max) { return scale_n(power, percent_volume(max)); }
+
+int power_on_at(int n, int max)
+{
+    int best = -1;
+    for (int s : token_steps(tok::settings_powerOnSteps))
+        if (s > 0 && (best < 0 || (power_on_n(s, max) <= n && power_on_n(s, max) > power_on_n(best, max))))
+            best = s;
+    return best;
+}
+
 void gain_raise(Prefs& p, const Prefs& before)
 {
     int raise = full_scale_n((int)p.output_gain) - full_scale_n((int)before.output_gain);
     if (raise <= 0 || p.power_on_volume <= 0)
         return;
-    int want = percent_volume(p.power_on_volume) - raise, best = -1;
-    for (int s : token_steps(tok::settings_powerOnSteps))
-        if (s > 0 && (best < 0 || percent_volume(s) <= want))
-            best = s;
-    p.power_on_volume = best;
+    p.power_on_volume = power_on_at(power_on_n(p.power_on_volume, p.max_volume) - raise, p.max_volume);
+}
+
+void power_on_keep(Prefs& p, const Prefs& before)
+{
+    if (p.max_volume == before.max_volume || p.power_on_volume <= 0)
+        return;
+    p.power_on_volume = power_on_at(power_on_n(p.power_on_volume, before.max_volume), p.max_volume);
+}
+
+Prefs import_volume(const Prefs& cur, const Prefs& back)
+{
+    Prefs p = cur;
+    p.max_volume = std::min(back.max_volume, cur.max_volume);
+    if (cur.power_on_volume <= 0)
+        return p;
+    int n = power_on_n(cur.power_on_volume, cur.max_volume);
+    if (back.power_on_volume > 0)
+        n = std::min(n, power_on_n(back.power_on_volume, back.max_volume));
+    p.power_on_volume = power_on_at(n, p.max_volume);
+    if (!board::kVolumeCurve && p.power_on_volume > p.max_volume) {
+        int best = 0;
+        for (int s : token_steps(tok::settings_powerOnSteps))
+            if (s > 0 && s <= p.max_volume && s > best)
+                best = s;
+        p.power_on_volume = best;
+    }
+    return p;
 }
 
 std::vector<BtCodec> codec_steps(BtRole r)
@@ -258,8 +292,10 @@ std::string prefs_text(const Prefs& p)
     kv("balance", std::to_string(p.balance));
     if (board::kVolumeCurve)
         kv("volumeLaw", "steps");
+    int listed = p.power_on_volume > 0 ? power_on_at(power_on_n(p.power_on_volume, p.max_volume), 100) : 0;
     kv("maxVolume", std::to_string(p.max_volume));
-    kv("powerOnVolume", std::to_string(p.power_on_volume));
+    kv("powerOnVolume", std::to_string(listed));
+    kv("powerOnScale", std::to_string(p.power_on_volume));
     kv("replaygain", kReplayGains[(int)p.replaygain]);
     kv("crossfade", std::to_string(p.crossfade_s));
     kv("crossfeed", kCrossfeeds[(int)p.crossfeed]);
@@ -342,8 +378,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
 {
     Prefs p;
     PrefsRead r;
-    bool steps = false, has_max = false, has_power = false, lyrics_default = false, prompt_default = false;
-    int max_in = 0, power_in = 0;
+    bool steps = false, has_max = false, has_power = false, has_scale = false, scale_last = false;
+    bool lyrics_default = false, prompt_default = false;
+    int max_in = 0, power_in = 0, scale_in = 0;
     size_t at = 0;
     while (at < text.size()) {
         size_t nl = text.find('\n', at);
@@ -541,6 +578,11 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "powerOnVolume") {
             has_power = true;
             power_in = n;
+            scale_last = false;
+        } else if (k == "powerOnScale") {
+            has_scale = true;
+            scale_in = n;
+            scale_last = true;
         } else if (k == "crossfade") {
             p.crossfade_s = nearest(token_steps(tok::settings_crossfadeSteps), n);
         }
@@ -561,8 +603,14 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         p.usb_mode = UsbMode::Prompt;
     if (has_max)
         p.max_volume = volume_in(tok::settings_maxVolumeSteps, max_in);
-    if (has_power)
-        p.power_on_volume = volume_in(tok::settings_powerOnSteps, power_in);
+    if (has_scale && scale_last) {
+        p.power_on_volume = nearest(token_steps(tok::settings_powerOnSteps), scale_in);
+    } else if (has_power) {
+        int s = volume_in(tok::settings_powerOnSteps, power_in);
+        p.power_on_volume = s > 0 && board::kVolumeCurve
+                                ? power_on_at(percent_volume(std::min(s, p.max_volume)), p.max_volume)
+                                : s;
+    }
     if (read)
         *read = r;
     return p;

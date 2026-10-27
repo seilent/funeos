@@ -8545,10 +8545,9 @@ void App::player_prefs(const Prefs& p)
     player_->set_play_through(p.play_through);
 }
 
-bool App::copy_hold() const
-{
-    return (player_ && player_->playing()) || phone_.active || usb_dac_on() || hub_.scanning() || held_play_;
-}
+bool App::local_audio() const { return held_play_ || (player_ && (player_->playing() || player_->building())); }
+
+bool App::copy_hold() const { return local_audio() || phone_.active || usb_dac_on() || hub_.scanning(); }
 
 void App::fonts_ready()
 {
@@ -11060,6 +11059,7 @@ void App::local_play(PlayReq req, std::function<void(bool, int64_t)> then, int64
         return;
     }
     uint32_t gen = player_->request(std::move(req));
+    fonts_.set_copy_hold(copy_hold());
     local_play([this, gen, then = std::move(then), keep = std::move(keep)](int64_t at) {
         if (keep && !keep()) {
             player_->veto(gen);
@@ -11634,7 +11634,7 @@ void App::bt_stall(int64_t now)
         bt_send_->post(c);
     };
     bool here = bt_scope() && phone_.connected;
-    bool local = held_play_ || (player_ && (player_->playing() || player_->building()));
+    bool local = local_audio();
     bool turned = phone_.playing() && stall_status_ != phone_.status;
     stall_status_ = phone_.status;
     if (!here || (stall_play_ >= 0 && (nudge_ != Nudge::Idle || local)))

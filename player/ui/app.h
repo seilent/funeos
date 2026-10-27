@@ -1070,6 +1070,7 @@ private:
     void eq_cap();
     void eq_peaks();
     bool art_gated(int64_t now) const;
+    bool local_audio() const;
     void bt_stall(int64_t now);
     void stall_drop();
     void phone_sent(const BtCommand& c);

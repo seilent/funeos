@@ -9,6 +9,9 @@ namespace fd {
 template <class F = LiveF, class L = LiveL>
 void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, uint32_t color, int a256, bool motion = false);
 template <class F = LiveF, class L = LiveL>
+void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect portrait, uint32_t color, int a256,
+           bool motion = false);
+template <class F = LiveF, class L = LiveL>
 void blend_shifted(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect portrait, int dy, int a256,
                    bool motion = false);
 template <class F = LiveF, class L = LiveL>

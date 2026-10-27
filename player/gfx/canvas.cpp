@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "../core/prof.h"
+#include "pairs.h"
 
 namespace fd {
 
@@ -299,22 +300,56 @@ void bilinear(const ImageT<F, L>& img, Rect64 r, Rect out, std::vector<typename 
 
 template <class F, class L> void CanvasT<F, L>::fill_aa(Rect64 r, uint32_t rgb, int a)
 {
+    prof::Scope ps(prof::Fill);
     if (a <= 0 || r.x1 <= r.x0 || r.y1 <= r.y0)
         return;
     T v = F::pack(rgb);
     Rect o = r.outer().intersect(clip_);
-    for (int y = o.y0; y < o.y1; y++) {
-        int cy = span64(y * 64, r.y0, r.y1);
-        for (int x = o.x0; x < o.x1; x++) {
-            int c = span64(x * 64, r.x0, r.x1) * cy;
+    if (o.empty())
+        return;
+    constexpr bool rot = std::is_same_v<L, Rot>;
+    int l0 = rot ? o.x0 : o.y0, l1 = rot ? o.x1 : o.y1, k0 = rot ? o.y0 : o.x0, k1 = rot ? o.y1 : o.x1;
+    int e0 = rot ? r.x0 : r.y0, e1 = rot ? r.x1 : r.y1, q0 = rot ? r.y0 : r.x0, q1 = rot ? r.y1 : r.x1;
+    int f0 = std::clamp((q0 + 63) >> 6, k0, k1), f1 = std::clamp(q1 >> 6, f0, k1);
+    auto at = [&](int l, int k) { return rot ? s_.index(l, k) : s_.index(k, l); };
+    auto b = [&] {
+        if constexpr (std::is_same_v<F, R565>)
+            return Blend565(v, std::min(a, 255));
+        else
+            return 0;
+    }();
+    for (int l = l0; l < l1; l++) {
+        int cl = span64(l * 64, e0, e1);
+        int s0 = cl == 64 ? f0 : k1, s1 = cl == 64 ? f1 : k1;
+        auto edge = [&](int k) {
+            int c = span64(k * 64, q0, q1) * cl;
             if (c <= 0)
-                continue;
-            size_t i = s_.index(x, y);
+                return;
+            size_t i = at(l, k);
             T& d = s_.px[i];
             int aa = a * c >> 12;
             d = aa >= 256 ? v : F::blend(d, v, aa);
             cover(i, aa);
+        };
+        for (int k = k0; k < s0; k++)
+            edge(k);
+        if (s1 > s0) {
+            size_t i = at(l, s0);
+            T* d = s_.px + i;
+            int n = s1 - s0;
+            if (a >= 256)
+                fill_px(d, v, n);
+            else if constexpr (std::is_same_v<F, R565>)
+                b.span(d, d, n);
+            else
+                for (int j = 0; j < n; j++)
+                    d[j] = F::blend(d[j], v, a);
+            if (mask_)
+                for (int j = 0; j < n; j++)
+                    mask_[i + j] = cover8(mask_[i + j], a);
         }
+        for (int k = s1; k < k1; k++)
+            edge(k);
     }
 }
 

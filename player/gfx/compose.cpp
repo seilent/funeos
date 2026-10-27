@@ -702,47 +702,81 @@ void mix_scaled565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows>&
     }
 }
 
+[[gnu::noinline]] void scrim_lanes(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows>& dst, Rect q, uint16_t v,
+                                   int a)
+{
+    Blend565 b(v, a);
+    int n = q.x1 - q.x0;
+    for (int y = q.y0; y < q.y1; y++)
+        b.span(dst.row(y) + q.x0, page.row(y) + q.x0, n);
+}
+
+[[gnu::noinline]] void scrim_motion(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows>& dst, Rect q,
+                                    uint16_t v, int k)
+{
+    int n = q.x1 - q.x0;
+    for (int y = q.y0; y < q.y1; y++) {
+        const uint16_t* s = page.row(y) + q.x0;
+        pair_span(dst.row(y) + q.x0, 0, n, [&](int x) { return lerp565(s[x], v, k); });
+    }
+}
+
 }
 
 template <class F, class L>
 void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, uint32_t color, int a, bool motion)
 {
+    scrim(page, dst, dst.rect(), color, a, motion);
+}
+
+template <class F, class L>
+void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, uint32_t color, int a, bool motion)
+{
     prof::Scope ps(prof::Scrim);
     if constexpr (std::is_same_v<L, Rot>) {
-        for (int r = 0; r < dst.w; r++) {
-            const uint32_t* s = page.mem_row(r);
-            uint32_t* d = dst.mem_row(r);
+        Rect m = dst.mem_rect(p);
+        int n = m.x1 - m.x0;
+        for (int r = m.y0; r < m.y1; r++) {
+            const uint32_t* s = page.mem_row(r) + m.x0;
+            uint32_t* d = dst.mem_row(r) + m.x0;
             if (a <= 0) {
                 if (s != d)
-                    copy_px(d, s, dst.h);
+                    copy_px(d, s, n);
                 continue;
             }
             if (a >= 256) {
-                fill_px(d, color, dst.h);
+                fill_px(d, color, n);
                 continue;
             }
-            for (int j = 0; j < dst.h; j++)
+            for (int j = 0; j < n; j++)
                 d[j] = blend_px(s[j], color, a);
         }
     } else {
         using T = typename F::T;
+        Rect q = p.intersect(dst.rect());
+        if (q.empty())
+            return;
         T v = F::pack(color);
-        int k = alpha5(a);
-        for (int y = 0; y < dst.h; y++) {
+        int n = q.x1 - q.x0;
+        if constexpr (std::is_same_v<F, R565> && std::is_same_v<L, Rows>) {
+            if (a > 0 && a < 256) {
+                if (motion)
+                    scrim_motion(page, dst, q, v, alpha5(a));
+                else
+                    scrim_lanes(page, dst, q, v, a);
+                return;
+            }
+        }
+        for (int y = q.y0; y < q.y1; y++) {
             const T* s = page.row(y);
             T* d = dst.row(y);
             if (a <= 0) {
                 if (s != d)
-                    copy_px(d, s, dst.w);
+                    copy_px(d + q.x0, s + q.x0, n);
             } else if (a >= 256) {
-                fill_px(d, v, dst.w);
-            } else if constexpr (std::is_same_v<F, R565>) {
-                if (motion)
-                    pair_span(d, 0, dst.w, [&](int x) { return lerp565(s[x], v, k); });
-                else
-                    pair_span(d, 0, dst.w, [&](int x) { return blend565(s[x], v, a); });
+                fill_px(d + q.x0, v, n);
             } else {
-                for (int x = 0; x < dst.w; x++)
+                for (int x = q.x0; x < q.x1; x++)
                     d[x] = F::blend(s[x], v, a);
             }
         }
@@ -1215,6 +1249,7 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
 
 #define FD_COMPOSE(F, L)                                                                                              \
     template void scrim<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, uint32_t, int, bool);                     \
+    template void scrim<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, Rect, uint32_t, int, bool);               \
     template void blend_shifted<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, Rect, int, int, bool);            \
     template void scrim_shifted<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const SurfaceT<F, L>&, uint32_t,  \
                                       int, Rect, int, int, bool);                                                     \

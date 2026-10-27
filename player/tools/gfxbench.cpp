@@ -11,6 +11,7 @@
 #include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -86,7 +87,7 @@ void noise(uint32_t* p, size_t n)
         p[i] = rnd() & 0xFFFFFF;
 }
 
-void bench(const char* name, int px, const std::function<void()>& f, int runs = kRuns)
+int64_t bench(const char* name, int px, const std::function<void()>& f, int runs = kRuns)
 {
     std::vector<int64_t> t;
     f();
@@ -100,6 +101,7 @@ void bench(const char* name, int px, const std::function<void()>& f, int runs = 
     printf("%-26s p50 %7.2f ms  min %7.2f ms  max %7.2f ms  %6.1f ns/px\n", name, med / 1e6, t.front() / 1e6,
            t.back() / 1e6, px > 0 ? (double)med / px : 0.0);
     fflush(stdout);
+    return med;
 }
 
 template <uint32_t (*F)(uint32_t)>
@@ -2368,6 +2370,284 @@ void np_real(const char* dir)
         bench("npreal precompose_premul", kPx, [&] { precompose_premul(bs, ls, alpha.data(), ws, kScreen); });
 }
 
+struct Lane2 {
+    uint32_t ia, kr, kg, kb;
+
+    Lane2(uint16_t v, int a)
+        : ia(256u - (uint32_t)a), kr(((uint32_t)(v >> 11) * (uint32_t)a + 128) * 0x10001u),
+          kg(((uint32_t)(v >> 5 & 63) * (uint32_t)a + 128) * 0x10001u),
+          kb(((uint32_t)(v & 31) * (uint32_t)a + 128) * 0x10001u)
+    {
+    }
+    uint32_t operator()(uint32_t w) const
+    {
+        uint32_t b = ((w & 0x001F001Fu) * ia + kb) >> 8 & 0x001F001Fu;
+        uint32_t g = ((w >> 5 & 0x003F003Fu) * ia + kg) >> 8 & 0x003F003Fu;
+        uint32_t r = ((w >> 11 & 0x001F001Fu) * ia + kr) >> 8 & 0x001F001Fu;
+        return b | g << 5 | r << 11;
+    }
+};
+
+struct Lerp5w {
+    uint16_t v;
+    int k;
+
+    uint32_t operator()(uint32_t w) const
+    {
+        return lerp565((uint16_t)w, v, k) | (uint32_t)lerp565((uint16_t)(w >> 16), v, k) << 16;
+    }
+};
+
+template <bool Memo, class Op> struct Span {
+    Op op;
+    uint32_t lw = 0, lr;
+
+    explicit Span(Op o) : op(o), lr(o(0)) {}
+    void run(uint16_t* d, const uint16_t* s, int n)
+    {
+        if (n <= 0)
+            return;
+        int i = 0;
+        if (((uintptr_t)d ^ (uintptr_t)s) & 2) {
+            for (; i < n; i++)
+                d[i] = (uint16_t)op(s[i]);
+            return;
+        }
+        if ((uintptr_t)d & 2) {
+            d[0] = (uint16_t)op(s[0]);
+            i = 1;
+        }
+        for (; i + 1 < n; i += 2) {
+            uint32_t w = *(const Pair*)(s + i);
+            if constexpr (Memo) {
+                if (w != lw) {
+                    lw = w;
+                    lr = op(w);
+                }
+                *(Pair*)(d + i) = lr;
+            } else {
+                *(Pair*)(d + i) = op(w);
+            }
+        }
+        if (i < n)
+            d[i] = (uint16_t)op(s[i]);
+    }
+};
+
+void pd_cur(const S16& page, const S16& dst, uint16_t v, int a)
+{
+    for (int y = 0; y < dst.h; y++) {
+        const uint16_t* s = page.row(y);
+        pair_span(dst.row(y), 0, dst.w, [&](int x) { return blend565(s[x], v, a); });
+    }
+}
+
+template <class Sp> void pd_scrim(const S16& page, const S16& dst, Sp sp)
+{
+    for (int y = 0; y < dst.h; y++)
+        sp.run(dst.row(y), page.row(y), dst.w);
+}
+
+int pd_span64(int p, int a, int b) { return std::max(0, std::min(p + 64, b) - std::max(p, a)); }
+
+void pd_fill_cur(const S16& s, Rect64 r, uint16_t v, int a)
+{
+    Rect o = r.outer().intersect(s.rect());
+    for (int y = o.y0; y < o.y1; y++) {
+        int cy = pd_span64(y * 64, r.y0, r.y1);
+        uint16_t* d = s.row(y);
+        for (int x = o.x0; x < o.x1; x++) {
+            int c = pd_span64(x * 64, r.x0, r.x1) * cy;
+            if (c <= 0)
+                continue;
+            int aa = a * c >> 12;
+            d[x] = aa >= 256 ? v : blend565(d[x], v, aa);
+        }
+    }
+}
+
+template <bool Memo> void pd_fill_fast(const S16& s, Rect64 r, uint16_t v, int a)
+{
+    Rect o = r.outer().intersect(s.rect());
+    int x0 = std::clamp((r.x0 + 63) >> 6, o.x0, o.x1), x1 = std::clamp(r.x1 >> 6, x0, o.x1);
+    Span<Memo, Lane2> sp(Lane2(v, std::min(a, 255)));
+    for (int y = o.y0; y < o.y1; y++) {
+        int cy = pd_span64(y * 64, r.y0, r.y1);
+        uint16_t* d = s.row(y);
+        auto edge = [&](int x) {
+            int c = pd_span64(x * 64, r.x0, r.x1) * cy;
+            if (c <= 0)
+                return;
+            int aa = a * c >> 12;
+            d[x] = aa >= 256 ? v : blend565(d[x], v, aa);
+        };
+        int f0 = cy == 64 ? x0 : o.x1, f1 = cy == 64 ? x1 : o.x1;
+        for (int x = o.x0; x < f0; x++)
+            edge(x);
+        if (a >= 256)
+            fill_px(d + f0, v, f1 - f0);
+        else
+            sp.run(d + f0, d + f0, f1 - f0);
+        for (int x = f1; x < o.x1; x++)
+            edge(x);
+    }
+}
+
+std::vector<Rect> pd_tiles()
+{
+    auto col = [](int c) { return tok::edge + c * (tok::kb_keyW + tok::qpGutter); };
+    auto box = [](fx x0, fx y0, fx x1, fx y1) { return Rect{px(x0), px(y0), px(x1), px(y1)}; };
+    fx top = tok::qpFirstBaseline + tok::qpContentDrop, w = tok::kb_keyW, row2 = top + w + tok::qpGutter;
+    std::vector<Rect> t;
+    for (int c = 0; c < 4; c++)
+        t.push_back(box(col(c), top, col(c) + w, top + w));
+    t.push_back(box(col(0), row2, col(0) + w, row2 + w));
+    t.push_back(box(col(3), row2, col(3) + w, row2 + w));
+    t.push_back(box(col(1), row2, col(3) - tok::qpGutter, row2 + w));
+    return t;
+}
+
+Rect64 pd_r64(Rect r) { return {r.x0 * 64, r.y0 * 64, r.x1 * 64, r.y1 * 64}; }
+
+void pd_input(const char* tag, const B16& in, const S16* pg)
+{
+    uint16_t v = pack565(tok::color_black), tile = pack565(tok::color_tile);
+    int a = alpha256(tok::scrim_overlay_alpha), k = alpha5(a);
+    S16 ps{const_cast<uint16_t*>(in.pix.data())};
+    B16 ref, o, base, mot;
+    S16 rs = ref.surface(), os = o.surface(), bs = base.surface(), ms = mot.surface();
+    pd_cur(ps, rs, v, a);
+    scrim(ps, ms, tok::color_black, a, true);
+    size_t rep = 0;
+    for (int i = 2; i < kPx; i += 2)
+        rep += *(const Pair*)&in.pix[(size_t)i] == *(const Pair*)&in.pix[(size_t)i - 2];
+    printf("pd %s: scrim a %d color %04x, word repeats %zu of %d\n", tag, a, v, rep, kPx / 2 - 1);
+    char nm[96];
+    struct Form {
+        const char* name;
+        bool motion;
+        std::function<void(const S16&)> f;
+    };
+    const Form forms[] = {
+        {"cur", false, [&](const S16& d) { pd_cur(ps, d, v, a); }},
+        {"lib", false, [&](const S16& d) { scrim(ps, d, tok::color_black, a); }},
+        {"lane2", false, [&](const S16& d) { pd_scrim(ps, d, Span<false, Lane2>(Lane2(v, a))); }},
+        {"lane2m", false, [&](const S16& d) { pd_scrim(ps, d, Span<true, Lane2>(Lane2(v, a))); }},
+        {"lerp5", true, [&](const S16& d) { scrim(ps, d, tok::color_black, a, true); }},
+        {"lerp5m", true, [&](const S16& d) { pd_scrim(ps, d, Span<true, Lerp5w>(Lerp5w{v, k})); }},
+    };
+    for (const Form& f : forms)
+        for (int into = 0; into < (pg ? 2 : 1); into++) {
+            const S16& d = into ? *pg : os;
+            snprintf(nm, sizeof nm, "pd %s scrim %s into %s", tag, f.name, into ? "page" : "ram");
+            bench(nm, kPx, [&] { f.f(d); });
+            bool eq = !memcmp(d.px, f.motion ? mot.pix.data() : ref.pix.data(), (size_t)kPx * 2);
+            printf("%s equal %s\n", nm, eq ? "yes" : "NO");
+        }
+    std::vector<Rect> tiles = pd_tiles();
+    int area = 0;
+    for (Rect r : tiles)
+        area += (r.x1 - r.x0) * (r.y1 - r.y0);
+    base.pix = ref.pix;
+    auto restore = [&](const S16& d) {
+        for (Rect r : tiles)
+            for (int y = r.y0; y < r.y1; y++)
+                copy_px(d.row(y) + r.x0, bs.row(y) + r.x0, r.x1 - r.x0);
+    };
+    struct Fill {
+        const char* name;
+        std::function<void(const S16&, Rect64, int)> f;
+    };
+    const Fill fills[] = {
+        {"cur", [&](const S16& d, Rect64 r, int al) { pd_fill_cur(d, r, tile, al); }},
+        {"lib", [&](const S16& d, Rect64 r, int al) { CanvasT<R565, Rows>(d).fill_aa(r, tok::color_tile, al); }},
+        {"fast2", [&](const S16& d, Rect64 r, int al) { pd_fill_fast<false>(d, r, tile, al); }},
+        {"fast2m", [&](const S16& d, Rect64 r, int al) { pd_fill_fast<true>(d, r, tile, al); }},
+    };
+    for (int into = 0; into < (pg ? 2 : 1); into++) {
+        const S16& d = into ? *pg : os;
+        const char* where = into ? "page" : "ram";
+        copy_px(d.px, bs.px, kPx);
+        snprintf(nm, sizeof nm, "pd %s tiles restore into %s", tag, where);
+        int64_t r0 = bench(nm, area, [&] { restore(d); });
+        for (int al : {a, 256}) {
+            B16 want = base;
+            for (Rect r : tiles)
+                pd_fill_cur(want.surface(), pd_r64(r), tile, al);
+            for (const Fill& f : fills) {
+                snprintf(nm, sizeof nm, "pd %s tiles %s a %d into %s", tag, f.name, al, where);
+                int64_t t = bench(nm, area, [&] {
+                    restore(d);
+                    for (Rect r : tiles)
+                        f.f(d, pd_r64(r), al);
+                });
+                bool eq = !memcmp(d.px, want.pix.data(), (size_t)kPx * 2);
+                printf("%s equal %s, net %.2f ms\n", nm, eq ? "yes" : "NO", (t - r0) / 1e6);
+            }
+        }
+    }
+    size_t bad = 0, cases = 0;
+    std::mt19937 rng(7);
+    auto pick = [&](int lo, int hi) { return std::uniform_int_distribution<int>(lo, hi)(rng); };
+    for (int t = 0; t < 400; t++) {
+        Rect64 r;
+        if (t < (int)tiles.size() * 4) {
+            Rect q = tiles[(size_t)t % tiles.size()];
+            r = {q.x0 * 64 + pick(0, 200), q.y0 * 64 + pick(0, 200), q.x1 * 64 - pick(0, 200),
+                 q.y1 * 64 - pick(0, 200)};
+        } else {
+            int x0 = pick(-300, kPortraitW * 64), y0 = pick(-300, kPortraitH * 64);
+            r = {x0, y0, x0 + pick(1, 9000), y0 + pick(1, 9000)};
+        }
+        const int als[] = {1, 128, 205, 255, 256, 300, pick(1, 255)};
+        int al = als[t % 7];
+        B16 want = base;
+        pd_fill_cur(want.surface(), r, tile, al);
+        for (const Fill& f : fills) {
+            B16 got = base;
+            f.f(got.surface(), r, al);
+            cases++;
+            bad += got.pix != want.pix;
+        }
+    }
+    printf("pd %s fill rects: %zu of %zu cases differ from cur\n", tag, bad, cases);
+}
+
+void pd_forms(const std::vector<std::string>& pages)
+{
+    printf("pd: pull down scrim and tile forms, %d px, tiles %zu\n", kPx, pd_tiles().size());
+    for (Rect r : pd_tiles())
+        printf("pd: tile %d,%d to %d,%d\n", r.x0, r.y0, r.x1, r.y1);
+    Fb f;
+#ifdef __mips__
+    bool fb = f.open16();
+#else
+    bool fb = false;
+#endif
+    S16 pg = fb ? f.surface(f.hidden) : S16{};
+    if (fb) {
+        S16 sh = f.surface(1 - f.hidden);
+        bench("pd fb page to page copy_rect 768 KB", kPx, [&] {
+            for (int y = 0; y < kPortraitH; y++)
+                copy_px(pg.row(y), sh.row(y), kPortraitW);
+        });
+    }
+    B16 noise;
+    noise16(noise.pix.data(), noise.pix.size());
+    pd_input("noise", noise, fb ? &pg : nullptr);
+    for (const std::string& p : pages) {
+        B16 in;
+        if (!load_raw(p, in.pix.data(), (size_t)kPx * 2)) {
+            printf("pd: %s: not a %d byte raw 565 frame\n", p.c_str(), kPx * 2);
+            continue;
+        }
+        std::string tag = p.substr(p.find_last_of('/') + 1);
+        if (tag.size() > 4 && tag.compare(tag.size() - 4, 4, ".raw") == 0)
+            tag.resize(tag.size() - 4);
+        pd_input(tag.c_str(), in, fb ? &pg : nullptr);
+    }
+}
+
 int main(int argc, char** argv)
 {
     bool fb = true, x32 = true, coh = true;
@@ -2377,6 +2657,16 @@ int main(int argc, char** argv)
             cpu_clock();
             for (int k = i + 1; k < argc; k++)
                 np_real(argv[k]);
+            return 0;
+        }
+        if (!strcmp(argv[i], "pd")) {
+            printf("gfxbench pd %dx%d, %d px, median of %d runs\n", kPortraitW, kPortraitH, kPx, kRuns);
+            cpu_clock();
+            std::vector<std::string> pages;
+            for (int k = i + 1; k < argc; k++)
+                if (!strncmp(argv[k], "page=", 5))
+                    pages.push_back(argv[k] + 5);
+            pd_forms(pages);
             return 0;
         }
         if (!strcmp(argv[i], "npalign")) {

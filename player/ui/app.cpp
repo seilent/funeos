@@ -3435,7 +3435,7 @@ void App::usb_dac_edge(int64_t now)
 {
     if (over_ == Over::Guard && !exit_gated(top()))
         close_guard(now, false);
-    if (sys_ && sys_->dock_file() && in_stack(PageId::UsbDac) && !usb_dac_leave_ &&
+    if (input_depth_ == 0 && sys_ && sys_->dock_file() && in_stack(PageId::UsbDac) && !usb_dac_leave_ &&
         !(phase_ == Phase::PageExit && popping_ && top() == PageId::UsbDac))
         leave_usb_dac(now);
     bool s = usb_dac_scope();
@@ -8663,6 +8663,7 @@ void App::tick(int64_t now)
     if (update_pending_ && over_ == Over::Sheet && sheet_.row && sheet_.row_key == SettingsPage::Key::About)
         close_row_sheet(true, now);
     row_tick(now);
+    input_depth_++;
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
         long_press(lp_at_ + ms(tok::input_keyHoldMs));
     if (hdr_hold_at_ >= 0 && now - hdr_hold_at_ >= ms(tok::input_modeExitHoldMs)) {
@@ -8675,6 +8676,7 @@ void App::tick(int64_t now)
         if (exit_ready() && over_ == Over::Guard && !over_closing_)
             mode_leave(now);
     }
+    input_depth_--;
     if (held_play_ && guard_.due(phone_.active, now)) {
         std::function<void(int64_t)> f = std::move(held_play_);
         held_play_ = nullptr;

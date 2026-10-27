@@ -803,8 +803,20 @@ private:
     void held_back(int64_t now);
     void end_arrives(const Event& e, int64_t now);
     void end_action(const Event& e, bool on, int64_t now);
+    bool hold_back(const Event& e) const;
+    bool turning() const
+    {
+        return phase_ == Phase::PageExit || phase_ == Phase::PageEnter || phase_ == Phase::HomeExit ||
+               phase_ == Phase::HomeEnter;
+    }
+    bool reversible() const;
+    bool continuation(const Event& e) const;
+    bool motion_input(const Event& e, int64_t now);
+    void exit_stack();
+    void turn_land(int64_t now);
+    void turn_reverse(int64_t now);
+    void page_leave(PageId id, int64_t now);
     void replay(int64_t now);
-    void replay_open(int64_t now);
     void run_event(const Event& e, int64_t now);
     void hold_presses(int64_t now);
     void reset_presses();
@@ -1061,7 +1073,7 @@ private:
     bool full_ = true;
     bool page_full_ = true;
     std::vector<PageId> stack_;
-    PageId pending_page_ = PageId::Hub;
+    PageId pending_page_ = PageId::Hub, turn_from_ = PageId::Hub;
     bool popping_ = false;
     Turn turn_ = Turn::In80;
     std::vector<Rec> drawn_;
@@ -1370,10 +1382,14 @@ private:
     int nav_rep_ = 0, nav_rep_bit_ = 0;
     int64_t nav_rep_at_ = -1, nav_rep_press_ = -1;
     int64_t motion_at_ = -1, ev_ms_ = -1;
+    int motion_seq_ = 0, held_seq_ = 0, touch_seq_ = 0;
+    bool turn_motion_ = false, land_glyphs_ = false;
     Shown shown_[kShown];
     int shown_n_ = 0;
     std::vector<Held> held_;
     bool held_due_ = false, held_replay_ = false, held_target_ = false, held_band_ = false, held_tap_ = false;
+    bool held_dev_ = false, held_drop_ = false, device_pop_ = false;
+    int input_depth_ = 0;
     int held_seg_ = -1;
     Event held_down_;
     bool exit_hold_ = false;

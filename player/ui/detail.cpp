@@ -345,10 +345,11 @@ void ArtistPage::draw_motion(Canvas& c, int64_t now)
         sc.fill(area, tok::color_bg);
         bool keep = retry_;
         retry_ = false;
+        uint32_t owed = fonts_.owed_epoch();
         fonts_.begin_frame(-1);
         draw_content(sc, now, false);
         fonts_.begin_frame(kGlyphCap);
-        if (!retry_)
+        if (!retry_ && fonts_.owed_epoch() == owed)
             motion_.set_in_ready();
         retry_ = keep || retry_;
     }

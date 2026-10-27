@@ -23,6 +23,8 @@ namespace {
 
 int sys_ioctl(int fd, unsigned long req, void* arg) { return ioctl(fd, req, arg); }
 
+bool covers(Rect r) { return r.x0 <= 0 && r.y0 <= 0 && r.x1 >= kPortraitW && r.y1 >= kPortraitH; }
+
 int64_t mono_ns()
 {
     timespec t;
@@ -579,6 +581,8 @@ bool PresenterT<X888, Rot>::take_pace(PaceFrame& f)
 void PresenterT<X888, Rot>::present(Rect dirty)
 {
     presents_++;
+    if (covers(dirty))
+        fulls_++;
     if (mode_ == PresentMode::Direct) {
         pan();
         return;
@@ -623,12 +627,14 @@ void PresenterT<X888, Rot>::present_warp()
         return;
     }
     presents_++;
+    fulls_++;
     pan();
 }
 
 bool PresenterT<X888, Rot>::burst_rows(const std::function<void(int, int)>& fn)
 {
     presents_++;
+    fulls_++;
     heavy_last_ = true;
     pending_ = {};
     if (!burst({0, 0, kMemW, kMemH}, &fn))
@@ -1106,12 +1112,15 @@ void PresenterT<R565, Rows>::begin_cover(Rect r)
 void PresenterT<R565, Rows>::present(Rect dirty)
 {
     presents_++;
+    if (covers(dirty))
+        fulls_++;
     dirty_ = dirty_.unite(dirty.intersect(kScreen));
 }
 
 void PresenterT<R565, Rows>::present_warp()
 {
     presents_++;
+    fulls_++;
     dirty_ = kScreen;
 }
 

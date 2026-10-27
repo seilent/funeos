@@ -1,9 +1,18 @@
 #include "font.h"
 
+#include <cerrno>
+#include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <fcntl.h>
+#include <pthread.h>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
+#include <sys/syscall.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "stb_truetype.h"
@@ -19,6 +28,11 @@ namespace {
 
 constexpr size_t kCacheCap = 1 << 20;
 constexpr size_t kScaledCap = 256 << 10;
+constexpr size_t kJobCap = 256;
+constexpr size_t kJobGrow = 256;
+constexpr int kWarmNice = 10;
+constexpr int kPuts = 96;
+constexpr unsigned long kSquashfsMagic = 0x73717368;
 
 const char* kFaceFiles[3] = {"selawkl.ttf", "selawk.ttf", "selawkb.ttf"};
 
@@ -63,6 +77,40 @@ uint32_t apply_case(uint32_t c, Case k)
 
 int scale64(int fu, int px, int upem) { return (int)((int64_t)fu * px * 64 / upem); }
 
+uint64_t key_of(int b, int fi, int px, int gid)
+{
+    return ((uint64_t)b << 56) | ((uint64_t)fi << 40) | ((uint64_t)px << 24) | (uint64_t)gid;
+}
+
+int key_bucket(uint64_t k) { return (int)(k >> 56); }
+int key_face(uint64_t k) { return (int)((k >> 40) & 0xFFFF); }
+int key_px(uint64_t k) { return (int)((k >> 24) & 0xFFFF); }
+int key_gid(uint64_t k) { return (int)(k & 0xFFFFFF); }
+
+bool printable(const char* s)
+{
+    for (; *s; s++)
+        if ((unsigned char)*s < 0x20 || (unsigned char)*s > 0x7E)
+            return false;
+    return true;
+}
+
+int inside(int v, int lo, int hi) { return std::max(lo, std::min(hi - 1, v)); }
+
+int64_t mono_ms()
+{
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+uint32_t be32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
+
+struct Put {
+    uint64_t key;
+    int x, y;
+};
+
 }
 
 Fonts::Fonts()
@@ -73,6 +121,16 @@ Fonts::Fonts()
 
 Fonts::~Fonts()
 {
+    if (th_.joinable()) {
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            quit_ = true;
+        }
+        cv_.notify_all();
+        th_.join();
+    }
+    if (efd_ >= 0)
+        close(efd_);
     auto drop = [](Face& f) {
         delete f.info;
         if (f.map)
@@ -86,7 +144,6 @@ Fonts::~Fonts()
 
 bool Fonts::load(Face& f, bool mapped)
 {
-    f.state = -1;
     int fd = ::open(f.path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return false;
@@ -124,8 +181,80 @@ bool Fonts::load(Face& f, bool mapped)
         f.info = nullptr;
         return false;
     }
-    f.state = 1;
+    int x0, y0, x1, y1;
+    stbtt_GetFontBoundingBox(f.info, &x0, &y0, &x1, &y1);
+    f.top = std::max(y1, 0);
+    f.bottom = std::max(-y0, 0);
     return true;
+}
+
+bool Fonts::load_face(Face& f, bool worker)
+{
+    {
+        std::lock_guard<std::mutex> lk(face_mu_);
+        if (f.state.load(std::memory_order_relaxed) != 0)
+            return false;
+        f.state.store(2, std::memory_order_relaxed);
+    }
+    if (worker && gate_)
+        gate_(0);
+    bool ok = load(f, true);
+    if (ok)
+        lock_face(f);
+    else
+        fprintf(stderr, "funeos: fallback font %s unavailable\n", f.path.c_str());
+    {
+        std::lock_guard<std::mutex> lk(face_mu_);
+        f.state.store(ok ? 1 : -1, std::memory_order_release);
+    }
+    face_cv_.notify_all();
+    return ok;
+}
+
+void Fonts::wait_face(Face& f)
+{
+    waits_++;
+    boost();
+    std::unique_lock<std::mutex> lk(face_mu_);
+    face_cv_.wait(lk, [&] { return f.state.load(std::memory_order_acquire) != 2; });
+}
+
+std::vector<std::pair<size_t, size_t>> Fonts::lock_ranges(const uint8_t* d, size_t len)
+{
+    std::vector<std::pair<size_t, size_t>> out;
+    if (len < 12)
+        return out;
+    size_t base = be32(d) == 0x74746366 && len >= 16 ? be32(d + 12) : 0;
+    if (base + 12 > len)
+        return out;
+    size_t n = ((size_t)d[base + 4] << 8) | d[base + 5];
+    for (size_t i = 0; i < n && base + 12 + 16 * (i + 1) <= len; i++) {
+        const uint8_t* r = d + base + 12 + 16 * i;
+        uint32_t tag = be32(r);
+        size_t off = be32(r + 8), size = be32(r + 12);
+        bool per_draw = tag == 0x636D6170 || tag == 0x68686561 || tag == 0x686D7478 || tag == 0x6B65726E ||
+                        tag == 0x47504F53;
+        if (per_draw && size > 0 && off <= len && size <= len - off)
+            out.push_back({off, size});
+    }
+    return out;
+}
+
+void Fonts::lock_face(Face& f)
+{
+    struct statfs sf;
+    if (!f.map || statfs(f.path.c_str(), &sf) != 0 || (unsigned long)sf.f_type != kSquashfsMagic)
+        return;
+    static std::atomic<bool> told{false};
+    for (const std::pair<size_t, size_t>& r : lock_ranges((const uint8_t*)f.map, f.len)) {
+        uint8_t* at = (uint8_t*)f.map + r.first;
+        if (mlock(at, r.second) == 0)
+            continue;
+        int e = errno;
+        munlock(at, r.second);
+        if (!told.exchange(true))
+            fprintf(stderr, "funeos: font lock of %s failed: %s\n", f.path.c_str(), strerror(e));
+    }
 }
 
 bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallback)
@@ -133,25 +262,38 @@ bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallbac
     bool ok = true;
     for (int i = 0; i < 3; i++) {
         prim_[i].path = dir + "/" + kFaceFiles[i];
-        if (!load(prim_[i], false)) {
+        bool got = load(prim_[i], false);
+        prim_[i].state.store(got ? 1 : -1, std::memory_order_release);
+        if (!got) {
             fprintf(stderr, "funeos: font %s missing\n", prim_[i].path.c_str());
             ok = false;
         }
     }
     for (const std::string& p : fallback) {
-        Face f;
-        f.path = p;
-        fall_.push_back(std::move(f));
+        fall_.emplace_back();
+        fall_.back().path = p;
     }
     return ok;
 }
 
-Fonts::Face& Fonts::face(int i) { return i < 3 ? prim_[i] : fall_[i - 3]; }
+bool Fonts::start_worker()
+{
+    if (th_.joinable())
+        return true;
+    efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (efd_ < 0)
+        return false;
+    th_ = std::thread([this] { run(); });
+    pthread_setname_np(th_.native_handle(), "fd-font");
+    return true;
+}
+
+Fonts::Face& Fonts::face(int i) { return i < 3 ? prim_[i] : fall_[(size_t)i - 3]; }
 
 bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid)
 {
     int p = (int)w;
-    if (prim_[p].state == 1) {
+    if (prim_[p].state.load(std::memory_order_acquire) == 1) {
         gid = stbtt_FindGlyphIndex(prim_[p].info, (int)cp);
         if (gid) {
             fi = p;
@@ -160,9 +302,16 @@ bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid)
     }
     for (size_t i = 0; i < fall_.size(); i++) {
         Face& f = fall_[i];
-        if (f.state == 0 && !load(f, true))
-            fprintf(stderr, "funeos: fallback font %s unavailable\n", f.path.c_str());
-        if (f.state != 1)
+        int s = f.state.load(std::memory_order_acquire);
+        if (s == 0) {
+            load_face(f, false);
+            s = f.state.load(std::memory_order_acquire);
+        }
+        if (s == 2) {
+            wait_face(f);
+            s = f.state.load(std::memory_order_acquire);
+        }
+        if (s != 1)
             continue;
         gid = stbtt_FindGlyphIndex(f.info, (int)cp);
         if (gid) {
@@ -170,9 +319,39 @@ bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid)
             return true;
         }
     }
-    fi = prim_[p].state == 1 ? p : -1;
+    fi = prim_[p].state.load(std::memory_order_acquire) == 1 ? p : -1;
     gid = 0;
     return false;
+}
+
+bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid)
+{
+    int p = (int)w;
+    fi = -1;
+    gid = 0;
+    if (prim_[p].state.load(std::memory_order_acquire) == 1) {
+        gid = stbtt_FindGlyphIndex(prim_[p].info, (int)cp);
+        if (gid) {
+            fi = p;
+            return true;
+        }
+    }
+    for (size_t i = 0; i < fall_.size(); i++) {
+        Face& f = fall_[i];
+        int s = f.state.load(std::memory_order_acquire);
+        if (s == 0 || s == 2)
+            return false;
+        if (s != 1)
+            continue;
+        gid = stbtt_FindGlyphIndex(f.info, (int)cp);
+        if (gid) {
+            fi = 3 + (int)i;
+            return true;
+        }
+    }
+    fi = prim_[p].state.load(std::memory_order_acquire) == 1 ? p : -1;
+    gid = 0;
+    return true;
 }
 
 Fonts::Glyph* Fonts::find(Cache& c, uint64_t key)
@@ -181,10 +360,17 @@ Fonts::Glyph* Fonts::find(Cache& c, uint64_t key)
     if (it == c.map.end())
         return nullptr;
     c.lru.splice(c.lru.begin(), c.lru, it->second.lru);
+    it->second.seen = frame_;
     return &it->second;
 }
 
-Fonts::Glyph* Fonts::raster(Cache& c, uint64_t key, int fi, int px, int gid, float factor)
+float Fonts::factor(int px, int b)
+{
+    int n = press_buckets(px);
+    return 1.0f - (float)(kOne - tok::motion_pressScale) / kOne * (float)b / (float)n;
+}
+
+Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor)
 {
     Face& f = face(fi);
     float sc = stbtt_ScaleForMappingEmToPixels(f.info, (float)px) * factor;
@@ -205,31 +391,120 @@ Fonts::Glyph* Fonts::raster(Cache& c, uint64_t key, int fi, int px, int gid, flo
     } else {
         g.w = g.h = 0;
     }
+    return g;
+}
+
+Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any)
+{
+    auto at = c.map.find(key);
+    if (at != c.map.end())
+        return &at->second;
     size_t cost = g.rot.size() + 64;
+    if (!any && c.bytes + cost > c.cap) {
+        if (c.dry_cost && cost >= c.dry_cost && c.dry_mark == mark_ && c.dry_rev == c.rev)
+            return nullptr;
+        size_t free = c.cap > c.bytes ? c.cap - c.bytes : 0;
+        drop_.clear();
+        for (auto it = c.lru.end(); free < cost && it != c.lru.begin();) {
+            --it;
+            walked_++;
+            const Glyph& o = c.map.find(*it)->second;
+            if (o.seen >= mark_)
+                continue;
+            free += o.rot.size() + 64;
+            drop_.push_back(it);
+        }
+        if (free < cost) {
+            c.dry_mark = mark_;
+            c.dry_rev = c.rev;
+            c.dry_cost = cost;
+            return nullptr;
+        }
+        for (auto it : drop_) {
+            auto old = c.map.find(*it);
+            c.bytes -= old->second.rot.size() + 64;
+            c.map.erase(old);
+            c.lru.erase(it);
+            c.rev++;
+        }
+    }
     while (c.bytes + cost > c.cap && !c.lru.empty()) {
         auto old = c.map.find(c.lru.back());
         c.bytes -= old->second.rot.size() + 64;
         c.map.erase(old);
         c.lru.pop_back();
+        c.rev++;
     }
+    c.rev++;
     c.lru.push_front(key);
     g.lru = c.lru.begin();
+    g.seen = any ? frame_ : mark_ - 1;
     c.bytes += cost;
     return &c.map.emplace(key, std::move(g)).first->second;
 }
 
-Fonts::Glyph* Fonts::glyph(int fi, int px, int gid, bool& pending)
+Fonts::Glyph* Fonts::raster(Cache& c, uint64_t key, int fi, int px, int gid, float factor)
 {
-    uint64_t key = ((uint64_t)fi << 40) | ((uint64_t)px << 24) | (uint64_t)gid;
+    rasters_++;
+    return insert(c, key, make(fi, px, gid, factor), true);
+}
+
+Fonts::Glyph* Fonts::claim(Cache& c, uint64_t key, int fi, int px, int gid, float factor)
+{
+    if (!th_.joinable())
+        return raster(c, key, fi, px, gid, factor);
+    bool owed = false;
+    {
+        std::unique_lock<std::mutex> lk(mu_);
+        if (busy_on_ && busy_.key == key) {
+            waits_++;
+            busy_nice_ = false;
+            boost();
+            done_cv_.wait(lk, [&] { return !(busy_on_ && busy_.key == key); });
+        }
+        for (size_t i = 0; i < done_.size(); i++)
+            if (done_[i].job.key == key) {
+                Done d = std::move(done_[i]);
+                done_.erase(done_.begin() + (long)i);
+                lk.unlock();
+                if (d.job.owed) {
+                    owed_in_ = true;
+                    signal();
+                }
+                return insert(c, key, std::move(d.g), true);
+            }
+        for (size_t i = 0; i < jobs_.size(); i++)
+            if (jobs_[i].key == key) {
+                owed = jobs_[i].owed;
+                jobs_.erase(jobs_.begin() + (long)i);
+                break;
+            }
+    }
+    Glyph* g = raster(c, key, fi, px, gid, factor);
+    if (owed) {
+        owed_in_ = true;
+        signal();
+    }
+    return g;
+}
+
+Fonts::Glyph* Fonts::glyph(int fi, int px, int gid, int x, int y, bool& pending, bool& miss)
+{
+    uint64_t key = key_of(0, fi, px, gid);
     if (Glyph* g = find(plain_, key))
         return g;
+    if (th_.joinable() && fi >= 3 && budget_ >= 0) {
+        ask(key, need_, need_ == Need::Visible, false, x, y);
+        miss = true;
+        return nullptr;
+    }
     if (budget_ == 0) {
         pending = true;
         return nullptr;
     }
     if (budget_ > 0)
         budget_--;
-    return raster(plain_, key, fi, px, gid, 1.0f);
+    return claim(plain_, key, fi, px, gid, 1.0f);
 }
 
 int Fonts::press_buckets(int px)
@@ -244,34 +519,45 @@ int Fonts::press_bucket(int px, fx s)
     return (press_step(s) * n + kPressSteps / 2) / kPressSteps;
 }
 
-Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, bool& pending)
+Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, int x, int y, bool& pending, bool& miss, bool& subst,
+                           uint64_t& got)
 {
     int n = press_buckets(px);
-    auto key = [&](int k) { return ((uint64_t)k << 56) | ((uint64_t)fi << 40) | ((uint64_t)px << 24) | (uint64_t)gid; };
-    auto factor = [&](int k) { return 1.0f - (float)(kOne - tok::motion_pressScale) / kOne * (float)k / (float)n; };
-    if (Glyph* g = find(scaled_, key(b)))
+    auto key = [&](int k) { return key_of(k, fi, px, gid); };
+    got = key(b);
+    if (Glyph* g = find(scaled_, got))
         return g;
-    if (b != n && press_budget_ != 0 && !find(scaled_, key(n))) {
-        if (press_budget_ > 0)
-            press_budget_--;
-        raster(scaled_, key(n), fi, px, gid, factor(n));
+    bool later = th_.joinable() && fi >= 3;
+    if (later) {
+        bool whole = budget_ < 0;
+        ask(got, whole ? Need::Visible : need_, whole || need_ == Need::Visible, whole, x, y);
+        subst = true;
+    } else {
+        if (b != n && press_budget_ != 0 && !find(scaled_, key(n))) {
+            if (press_budget_ > 0)
+                press_budget_--;
+            claim(scaled_, key(n), fi, px, gid, factor(px, n));
+        }
+        if (press_budget_ != 0) {
+            if (press_budget_ > 0)
+                press_budget_--;
+            return claim(scaled_, got, fi, px, gid, factor(px, b));
+        }
+        pending = true;
     }
-    if (press_budget_ != 0) {
-        if (press_budget_ > 0)
-            press_budget_--;
-        return raster(scaled_, key(b), fi, px, gid, factor(b));
-    }
-    pending = true;
     for (int d = 1; d <= n; d++) {
         if (b - d >= 1)
-            if (Glyph* g = find(scaled_, key(b - d)))
+            if (Glyph* g = find(scaled_, got = key(b - d)))
                 return g;
         if (b + d <= n)
-            if (Glyph* g = find(scaled_, key(b + d)))
+            if (Glyph* g = find(scaled_, got = key(b + d)))
                 return g;
     }
-    bool more = false;
-    return glyph(fi, px, gid, more);
+    got = key(0);
+    if (later)
+        return glyph(fi, px, gid, x, y, pending, miss);
+    bool more = false, lost = false;
+    return glyph(fi, px, gid, x, y, more, lost);
 }
 
 int Fonts::width64(const TextStyle& st, const char* s)
@@ -298,9 +584,15 @@ int Fonts::width64(const TextStyle& st, const char* s)
 bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int baseline, uint32_t rgb, int a)
 {
     prof::Scope ps(prof::Glyph);
-    bool complete = true;
+    bool hold = th_.joinable() && budget_ >= 0 && !glyph_text_ && a > 0 && !printable(s);
+    Put puts[kPuts];
+    int np = 0;
+    bool complete = true, miss = false;
     int pen = x64, prev_face = -1, prev_gid = 0;
-    int right = (c.clip().x1 + st.px) * 64;
+    Rect clip = c.clip();
+    if (th_.joinable() && outside(clip, baseline, st, s))
+        return true;
+    int right = (clip.x1 + st.px) * 64, ay = inside(baseline - st.px / 2, clip.y0, clip.y1);
     while (*s && pen < right) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
         int fi, gid;
@@ -311,17 +603,32 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         if (fi == prev_face)
             pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, f.upem);
         bool pending = false;
-        Glyph* g = a > 0 ? glyph(fi, st.px, gid, pending) : nullptr;
+        int ax = inside((pen + 32) >> 6, clip.x0, clip.x1);
+        Glyph* g = a > 0 ? glyph(fi, st.px, gid, ax, ay, pending, miss) : nullptr;
         if (pending)
             complete = false;
-        if (g && g->w > 0)
-            c.coverage(g->rot.data(), g->w, g->h, ((pen + 32) >> 6) + g->xoff, baseline + g->yoff, rgb, a);
+        if (g && g->w > 0) {
+            int gx = ((pen + 32) >> 6) + g->xoff, gy = baseline + g->yoff;
+            if (hold && np < kPuts)
+                puts[np++] = {key_of(0, fi, st.px, gid), gx, gy};
+            else
+                c.coverage(g->rot.data(), g->w, g->h, gx, gy, rgb, a);
+        }
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
         pen += scale64(adv, st.px, f.upem) + st.track64;
         prev_face = fi;
         prev_gid = gid;
     }
+    for (int i = 0; i < np && !miss; i++) {
+        auto it = plain_.map.find(puts[i].key);
+        if (it != plain_.map.end() && it->second.w > 0)
+            c.coverage(it->second.rot.data(), it->second.w, it->second.h, puts[i].x, puts[i].y, rgb, a);
+    }
+    if (miss && need_ == Need::Visible)
+        owed_epoch_++;
+    if (a > 0)
+        note(clip, x64 >> 6, pen >> 6, baseline, st.px);
     return complete;
 }
 
@@ -330,11 +637,17 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     if (!z.on())
         return draw(c, st, s, x64, baseline, rgb, a);
     prof::Scope ps(prof::Glyph);
-    bool complete = true;
+    bool hold = th_.joinable() && budget_ >= 0 && !glyph_text_ && a > 0 && !printable(s);
+    Put puts[kPuts];
+    int np = 0;
+    bool complete = true, miss = false, subst = false;
     int b = press_bucket(st.px, z.s);
     int base = (z.y(baseline * 64) + 32) >> 6;
     int pen = x64, prev_face = -1, prev_gid = 0;
-    int right = (c.clip().x1 + st.px) * 64;
+    Rect clip = c.clip();
+    if (th_.joinable() && z.s <= kOne && outside(clip, base, st, s))
+        return true;
+    int right = (clip.x1 + st.px) * 64, ay = inside(base - st.px / 2, clip.y0, clip.y1);
     while (*s && z.x(pen) < right) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
         int fi, gid;
@@ -345,24 +658,414 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         if (fi == prev_face)
             pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, f.upem);
         bool pending = false;
-        Glyph* g = a > 0 ? b ? scaled(fi, st.px, gid, b, pending) : glyph(fi, st.px, gid, pending) : nullptr;
+        uint64_t got = key_of(0, fi, st.px, gid);
+        int ax = inside((z.x(pen) + 32) >> 6, clip.x0, clip.x1);
+        Glyph* g = a > 0 ? b ? scaled(fi, st.px, gid, b, ax, ay, pending, miss, subst, got)
+                             : glyph(fi, st.px, gid, ax, ay, pending, miss)
+                         : nullptr;
         if (pending)
             complete = false;
-        if (g && g->w > 0)
-            c.coverage(g->rot.data(), g->w, g->h, ((z.x(pen) + 32) >> 6) + g->xoff, base + g->yoff, rgb, a);
+        if (g && g->w > 0) {
+            int gx = ((z.x(pen) + 32) >> 6) + g->xoff, gy = base + g->yoff;
+            if (hold && np < kPuts)
+                puts[np++] = {got, gx, gy};
+            else
+                c.coverage(g->rot.data(), g->w, g->h, gx, gy, rgb, a);
+        }
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
         pen += scale64(adv, st.px, f.upem) + st.track64;
         prev_face = fi;
         prev_gid = gid;
     }
+    for (int i = 0; i < np && !miss; i++) {
+        Cache& cache = key_bucket(puts[i].key) ? scaled_ : plain_;
+        auto it = cache.map.find(puts[i].key);
+        if (it != cache.map.end() && it->second.w > 0)
+            c.coverage(it->second.rot.data(), it->second.w, it->second.h, puts[i].x, puts[i].y, rgb, a);
+    }
+    if ((miss && need_ == Need::Visible) || (subst && (budget_ < 0 || need_ == Need::Visible)))
+        owed_epoch_++;
+    if (a > 0)
+        note(clip, z.x(x64) >> 6, z.x(pen) >> 6, base, st.px);
     return complete;
+}
+
+bool Fonts::outside(const Rect& clip, int baseline, const TextStyle& st, const char* s) const
+{
+    int px = st.px, up = 0, down = 0;
+    auto take = [&](const Face& f) {
+        up = std::max(up, (f.top * px + f.upem - 1) / f.upem + 1);
+        down = std::max(down, (f.bottom * px + f.upem - 1) / f.upem + 1);
+    };
+    for (const Face& f : prim_)
+        if (f.state.load(std::memory_order_acquire) == 1)
+            take(f);
+    bool ascii = printable(s) && prim_[(int)st.weight].state.load(std::memory_order_acquire) == 1;
+    for (const Face& f : fall_) {
+        int state = f.state.load(std::memory_order_acquire);
+        if (state == 1)
+            take(f);
+        else if (state != -1 && !ascii)
+            return false;
+    }
+    return baseline + down <= clip.y0 || baseline - up >= clip.y1;
+}
+
+void Fonts::note(const Rect& clip, int x0, int x1, int baseline, int px)
+{
+    if (!th_.joinable() || budget_ < 0 || need_ != Need::Visible)
+        return;
+    Rect r = Rect{x0, baseline - px, x1 + 1, baseline + px / 4 + 1}.intersect(clip);
+    if (!r.empty())
+        boxes_.push_back(r);
+}
+
+void Fonts::ask(uint64_t key, Need n, bool owed, bool kept, int x, int y)
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    auto renew = [&](Job& j) {
+        if (n < j.need)
+            j.need = n;
+        j.owed = j.owed || owed;
+        j.kept = j.kept || kept;
+        if (n == Need::Visible) {
+            j.asked = frame_;
+            j.x = x;
+            j.y = y;
+        }
+    };
+    bool found = false;
+    if (busy_on_ && busy_.key == key) {
+        renew(busy_);
+        found = true;
+    }
+    for (size_t i = 0; i < done_.size() && !found; i++)
+        if (done_[i].job.key == key) {
+            renew(done_[i].job);
+            found = true;
+        }
+    for (size_t i = 0; i < jobs_.size() && !found; i++)
+        if (jobs_[i].key == key) {
+            renew(jobs_[i]);
+            found = true;
+        }
+    if (!found) {
+        if (jobs_.size() >= kJobCap) {
+            auto oldest = [&](Need c, bool stale) {
+                int at = -1;
+                for (size_t i = 0; i < jobs_.size(); i++)
+                    if (jobs_[i].need == c && (!stale || jobs_[i].asked < frame_) &&
+                        (at < 0 || jobs_[i].seq < jobs_[(size_t)at].seq))
+                        at = (int)i;
+                return at;
+            };
+            int at = oldest(Need::Warm, false);
+            if (at < 0 && n <= Need::Predicted)
+                at = oldest(Need::Predicted, false);
+            if (at < 0 && n <= Need::Visible)
+                at = oldest(Need::Visible, true);
+            if (at >= 0)
+                jobs_.erase(jobs_.begin() + at);
+            else if (n > Need::Visible || jobs_.size() >= kJobCap + kJobGrow)
+                return;
+        }
+        Job j;
+        j.key = key;
+        j.need = n;
+        j.seq = seq_++;
+        j.asked = frame_;
+        j.x = x;
+        j.y = y;
+        j.owed = owed;
+        j.kept = kept;
+        jobs_.push_back(j);
+    }
+    if (busy_on_ && busy_nice_ && (busy_.need < Need::Warm || n <= Need::Visible)) {
+        busy_nice_ = false;
+        boost();
+    }
+    cv_.notify_one();
+}
+
+void Fonts::boost()
+{
+    boosts_++;
+    if (int t = tid_.load())
+        setpriority(PRIO_PROCESS, (id_t)t, 0);
+}
+
+void Fonts::signal()
+{
+    uint64_t one = 1;
+    ssize_t n = write(efd_, &one, sizeof one);
+    (void)n;
+}
+
+void Fonts::input()
+{
+    if (!th_.joinable())
+        return;
+    std::lock_guard<std::mutex> lk(mu_);
+    last_input_ = mono_ms();
+    if (busy_on_ && busy_nice_) {
+        busy_nice_ = false;
+        boost();
+    }
+}
+
+void Fonts::set_busy(bool busy)
+{
+    if (!th_.joinable())
+        return;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (busy == ui_busy_)
+        return;
+    ui_busy_ = busy;
+    if (!busy)
+        cv_.notify_one();
+}
+
+void Fonts::set_idle_ahead(bool pending)
+{
+    if (!th_.joinable())
+        return;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (pending == idle_ahead_)
+        return;
+    idle_ahead_ = pending;
+    if (!pending)
+        cv_.notify_one();
+}
+
+void Fonts::set_ui(bool busy, bool ahead)
+{
+    if (!th_.joinable())
+        return;
+    std::lock_guard<std::mutex> lk(mu_);
+    bool freed = (ui_busy_ && !busy) || (idle_ahead_ && !ahead);
+    ui_busy_ = busy;
+    idle_ahead_ = ahead;
+    if (freed)
+        cv_.notify_one();
+}
+
+uint32_t Fonts::rests() const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    return rests_;
+}
+
+bool Fonts::warm_queued() const
+{
+    if (!th_.joinable())
+        return false;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (busy_on_ && busy_.need == Need::Warm)
+        return true;
+    for (const Job& j : jobs_)
+        if (j.need == Need::Warm)
+            return true;
+    return false;
+}
+
+void Fonts::shown(bool full)
+{
+    if (full)
+        mark_ = frame_;
+    if (!th_.joinable() || (!full && boxes_.empty())) {
+        boxes_.clear();
+        return;
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    auto decay = [&](Job& j) {
+        if (j.need != Need::Visible || j.asked >= frame_ || j.kept)
+            return;
+        bool gone = full;
+        for (size_t i = 0; i < boxes_.size() && !gone; i++) {
+            const Rect& r = boxes_[i];
+            gone = j.x >= r.x0 && j.x < r.x1 && j.y >= r.y0 && j.y < r.y1;
+        }
+        if (gone) {
+            j.need = Need::Warm;
+            j.owed = false;
+        }
+    };
+    for (Job& j : jobs_)
+        decay(j);
+    for (Done& d : done_)
+        decay(d.job);
+    if (busy_on_)
+        decay(busy_);
+    boxes_.clear();
+}
+
+bool Fonts::warm(const TextStyle& st, const char* s, Need n, int bucket)
+{
+    if (!th_.joinable())
+        return false;
+    bool all = true;
+    while (*s) {
+        uint32_t cp = apply_case(next_cp(s), st.tcase);
+        int fi, gid;
+        if (!resolve_ready(st.weight, cp, fi, gid)) {
+            all = false;
+            continue;
+        }
+        if (fi < 0)
+            continue;
+        uint64_t k = key_of(bucket, fi, st.px, gid);
+        if (!(bucket ? scaled_ : plain_).map.count(k))
+            ask(k, n, false, false, -1, -1);
+    }
+    return all;
+}
+
+void Fonts::preload()
+{
+    if (!th_.joinable())
+        return;
+    std::lock_guard<std::mutex> lk(mu_);
+    for (size_t i = 0; i < fall_.size(); i++)
+        if (fall_[i].state.load(std::memory_order_acquire) == 0 &&
+            std::find(loads_.begin(), loads_.end(), 3 + (int)i) == loads_.end())
+            loads_.push_back(3 + (int)i);
+    cv_.notify_one();
+}
+
+bool Fonts::faces_ready() const
+{
+    for (const Face& f : fall_) {
+        int s = f.state.load(std::memory_order_acquire);
+        if (s == 0 || s == 2)
+            return false;
+    }
+    return true;
+}
+
+void Fonts::drop_warm()
+{
+    if (!th_.joinable())
+        return;
+    std::lock_guard<std::mutex> lk(mu_);
+    jobs_.erase(std::remove_if(jobs_.begin(), jobs_.end(), [](const Job& j) { return j.need == Need::Warm; }),
+                jobs_.end());
+}
+
+size_t Fonts::queued()
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    return jobs_.size() + loads_.size() + done_.size() + (busy_on_ ? 1 : 0) + (loading_ ? 1 : 0);
+}
+
+bool Fonts::pump()
+{
+    if (!th_.joinable())
+        return false;
+    uint64_t v;
+    ssize_t r = read(efd_, &v, sizeof v);
+    (void)r;
+    std::vector<Done> got;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        got.swap(done_);
+    }
+    bool owed = owed_in_;
+    owed_in_ = false;
+    for (Done& d : got) {
+        uint64_t k = d.job.key;
+        Cache& c = key_bucket(k) ? scaled_ : plain_;
+        insert(c, k, std::move(d.g), d.job.owed || d.job.need == Need::Hold);
+        owed = owed || d.job.owed;
+    }
+    return owed;
+}
+
+int Fonts::pick(int64_t now, int64_t& until) const
+{
+    until = -1;
+    bool held = ui_busy_ || idle_ahead_;
+    bool quiet = !held && now >= last_input_ + kQuietMs;
+    int best = -1;
+    for (size_t i = 0; i < jobs_.size(); i++) {
+        const Job& j = jobs_[i];
+        if (j.need == Need::Warm && !quiet) {
+            if (!held)
+                until = last_input_ + kQuietMs;
+            continue;
+        }
+        if (best < 0) {
+            best = (int)i;
+            continue;
+        }
+        const Job& o = jobs_[(size_t)best];
+        bool better = j.need != o.need                ? j.need < o.need
+                      : j.need == Need::Visible ? (j.asked != o.asked ? j.asked > o.asked : j.seq > o.seq)
+                                                : j.seq < o.seq;
+        if (better)
+            best = (int)i;
+    }
+    return best;
+}
+
+void Fonts::run()
+{
+    tid_ = (int)syscall(SYS_gettid);
+    std::unique_lock<std::mutex> lk(mu_);
+    while (!quit_) {
+        if (!loads_.empty()) {
+            int fi = loads_.front();
+            loads_.erase(loads_.begin());
+            loading_ = true;
+            lk.unlock();
+            setpriority(PRIO_PROCESS, (id_t)tid_.load(), 0);
+            load_face(face(fi), true);
+            lk.lock();
+            loading_ = false;
+            signal();
+            continue;
+        }
+        int64_t until;
+        int i = pick(mono_ms(), until);
+        if (i < 0) {
+            rests_++;
+            if (until >= 0)
+                cv_.wait_until(lk, std::chrono::steady_clock::time_point(std::chrono::milliseconds(until)));
+            else
+                cv_.wait(lk);
+            continue;
+        }
+        busy_ = jobs_[(size_t)i];
+        jobs_.erase(jobs_.begin() + i);
+        busy_on_ = true;
+        busy_nice_ = busy_.need == Need::Warm;
+        uint64_t k = busy_.key;
+        bool warm = busy_nice_;
+        lk.unlock();
+        setpriority(PRIO_PROCESS, (id_t)tid_.load(), warm ? kWarmNice : 0);
+        if (warm) {
+            lk.lock();
+            bool raised = !busy_nice_;
+            lk.unlock();
+            if (raised)
+                setpriority(PRIO_PROCESS, (id_t)tid_.load(), 0);
+        }
+        if (gate_)
+            gate_(k);
+        Glyph g = make(key_face(k), key_px(k), key_gid(k), factor(key_px(k), key_bucket(k)));
+        worker_rasters_++;
+        lk.lock();
+        done_.push_back({busy_, std::move(g)});
+        busy_on_ = busy_nice_ = false;
+        done_cv_.notify_all();
+        signal();
+    }
 }
 
 int Fonts::ascent(int px) const
 {
     const Face& f = prim_[1];
-    if (f.state != 1)
+    if (f.state.load(std::memory_order_acquire) != 1)
         return px;
     int a, d, g;
     stbtt_GetFontVMetrics(f.info, &a, &d, &g);
@@ -372,7 +1075,7 @@ int Fonts::ascent(int px) const
 int Fonts::descent(int px) const
 {
     const Face& f = prim_[1];
-    if (f.state != 1)
+    if (f.state.load(std::memory_order_acquire) != 1)
         return px / 4;
     int a, d, g;
     stbtt_GetFontVMetrics(f.info, &a, &d, &g);

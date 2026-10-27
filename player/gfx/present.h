@@ -85,6 +85,7 @@ public:
     bool take_done(PanDone&) { return false; }
     bool pacing() const { return false; }
     uint32_t frame_presents() const { return frame_presents_; }
+    uint32_t fulls() const { return fulls_; }
     uint32_t diff_misses() const { return 0; }
 
     void begin_full() {}
@@ -168,6 +169,7 @@ private:
     std::vector<uint32_t> mem_fb_;
     uint32_t presents_ = 0;
     uint32_t frame_presents_ = 0;
+    uint32_t fulls_ = 0;
     S back_;
     S fb_;
 };
@@ -207,6 +209,7 @@ public:
     uint32_t poison_hits() const { return poison_hits_; }
     uint32_t diff_misses() const { return diff_misses_; }
     uint32_t frame_presents() const { return frame_presents_; }
+    uint32_t fulls() const { return fulls_; }
     int event_fd() const { return efd_; }
     bool ready();
     bool claim();
@@ -276,6 +279,7 @@ private:
     Rect dirty_{};
     uint32_t presents_ = 0;
     uint32_t frame_presents_ = 0;
+    uint32_t fulls_ = 0;
     int64_t wait_ns_ = 0;
     uint32_t waits_ = 0;
     uint32_t seq_ = 0;

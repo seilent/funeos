@@ -101,10 +101,11 @@ void EqPage::draw_motion(Canvas& c, int64_t now)
         Canvas sc(scratch_);
         sc.set_clip(area);
         sc.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+        uint32_t owed = fonts_.owed_epoch();
         fonts_.begin_frame(-1);
         bool ok = eq_pane().draw_content(sc, now, false);
         fonts_.begin_frame(kGlyphCap);
-        if (ok)
+        if (ok && fonts_.owed_epoch() == owed)
             motion_.set_in_ready();
         retry_ = retry_ || !ok;
     }

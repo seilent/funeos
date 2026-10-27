@@ -4540,6 +4540,9 @@ int main(int argc, char** argv)
     ArtService art;
     TileCache tiles;
     std::string dev_dir = env("FUNEOS_DEV_DIR", "/data/funeos/dev");
+    fonts.set_glyph_text(access((dev_dir + "/textglyphs").c_str(), F_OK) == 0);
+    if (access((dev_dir + "/nofontwork").c_str(), F_OK) != 0 && fonts.start_worker())
+        watch(fonts.event_fd());
     bool sys_on = env("FUNEOS_SYS", "0") == "1";
     Readers rd;
     rd.library = &library;
@@ -5059,6 +5062,7 @@ int main(int argc, char** argv)
     prof::set_main();
     prof_on();
     while (running) {
+        fonts.set_busy(app.fonts_busy());
         in.set_power_immediate(!app.screen_on());
         in.set_power_short(app.lyrics_key());
         int64_t now = now_ns();
@@ -5233,6 +5237,9 @@ int main(int argc, char** argv)
                 }
             } else if (fd == app.search_fd()) {
                 app.search_poll(nms);
+            } else if (fd == fonts.event_fd()) {
+                if (fonts.pump())
+                    app.fonts_ready();
             } else if (fd == art.event_fd()) {
                 if (tiles.pump())
                     app.art_ready();

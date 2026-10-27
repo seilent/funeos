@@ -52,18 +52,26 @@ if [[ -n ${FUNEOS_SHOT_ONLY+x} ]]; then
     done
 fi
 asan=${FUNEOS_ASAN:-0}
+tsan=${FUNEOS_TSAN:-0}
 testkey=${FUNEOS_SIG_TESTKEY:-0}
 [[ $testkey == 0 || $testkey == 1 ]] || { echo "build.sh: FUNEOS_SIG_TESTKEY $testkey, want 0 or 1" >&2; exit 2; }
 seq=$("$repo/build/sign/fwseq.sh" "$version")
 [[ $testkey == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
     { echo "build.sh: FUNEOS_SIG_TESTKEY=1 with the release version $version" >&2; exit 2; }
 [[ $asan == 0 || $asan == 1 ]] || { echo "build.sh: FUNEOS_ASAN $asan, want 0 or 1" >&2; exit 2; }
+[[ $tsan == 0 || $tsan == 1 ]] || { echo "build.sh: FUNEOS_TSAN $tsan, want 0 or 1" >&2; exit 2; }
+[[ $asan == 1 && $tsan == 1 ]] && { echo "build.sh: FUNEOS_ASAN and FUNEOS_TSAN together" >&2; exit 2; }
 host=$out/host htarget=host san=() senv=() tests_dir=$out/tmp/tests
 if [[ $asan == 1 ]]; then
     host=$out/asan htarget=asan tests_dir=$out/tmp/asan-tests
     san=(-fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map="$repo"=.)
     senv=(FUNEOS_TEST_NO_RSS=1 "ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1}"
         "UBSAN_OPTIONS=${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1:suppressions=$here/audio/tests/ubsan.supp}"
+        "FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo")
+elif [[ $tsan == 1 ]]; then
+    host=$out/tsan htarget=tsan tests_dir=$out/tmp/tsan-tests
+    san=(-fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map="$repo"=.)
+    senv=(FUNEOS_TEST_NO_RSS=1 "TSAN_OPTIONS=${TSAN_OPTIONS:-halt_on_error=1:second_deadlock_stack=1}"
         "FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo")
 fi
 tc_name=mips32el--musl--stable-2026.08-1
@@ -239,7 +247,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/usbdac_test.cpp tests/cards_test.cpp tests/scansum_test.cpp tests/gesture_test.cpp tests/navbar_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
     tests/cardlog_test.cpp tests/powerdown_test.cpp tests/compose16_test.cpp tests/warp16_test.cpp tests/thumb16_test.cpp
     tests/present16_test.cpp tests/mip16_test.cpp tests/bootlogo_test.cpp tests/aicopen_test.cpp tests/touchcap_test.cpp
-    tests/wdt_test.cpp tests/render_test.cpp tests/artsrc_test.cpp tests/fblogo_test.cpp)
+    tests/wdt_test.cpp tests/render_test.cpp tests/artsrc_test.cpp tests/fblogo_test.cpp tests/font_test.cpp)
 tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/fatls.cpp tools/syncfs.cpp tools/gfxbench.cpp
     tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp tools/tornprobe.cpp tools/wdt.cpp tools/render.cpp tools/fblogo.cpp
     gfx/fblogo.cpp)
@@ -811,12 +819,12 @@ if ((${#shot_only[@]})); then
     shot_todo || exit 2
 fi
 guard
-if [[ $asan == 1 ]]; then
+if [[ $asan == 1 || $tsan == 1 ]]; then
     case $what in
         host) deps; build_host ;;
         test) run_tests ;;
         all) deps; fixtures; (build_host); run_tests ;;
-        *) echo "usage: FUNEOS_ASAN=1 build.sh [all|host|test]" >&2; exit 2 ;;
+        *) echo "usage: FUNEOS_ASAN=1 or FUNEOS_TSAN=1 build.sh [all|host|test]" >&2; exit 2 ;;
     esac
     exit 0
 fi

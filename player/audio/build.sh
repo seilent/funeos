@@ -355,3 +355,6 @@ fi
 if [[ $what == asan ]]; then
     build asan gcc g++ strip "-fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map=$repo=." 8
 fi
+if [[ $what == tsan ]]; then
+    build tsan gcc g++ strip "-fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map=$repo=." 8
+fi

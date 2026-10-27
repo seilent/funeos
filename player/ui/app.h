@@ -256,6 +256,7 @@ public:
     const Quickplay& quickplay() const { return qp_; }
     const char* home_sub(const char* name) const;
     Surface page_layer() { return layer_[0].surface(); }
+    const Sprite& menu_sprite() const { return menu_sprite_; }
     bool bt_scope() const;
     bool receiver_hold() const;
     bool phone_track() const;
@@ -290,6 +291,10 @@ public:
         saver_.invalidate();
         qp_dirty();
     }
+    void fonts_ready();
+    bool fonts_busy() const { return off_ || animating(); }
+    uint32_t snapshots() const { return snapshots_; }
+    uint32_t warm_renders() const { return warm_renders_; }
     Hub& hub() { return hub_; }
     Hub& search_hub() { return search_hub_; }
     const std::string& search_query() const { return search_query_; }
@@ -1004,6 +1009,7 @@ private:
     bool level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, MipBlocks* b0, bool all);
     void qp_level(bool all);
     bool menu_prebuild_due(int64_t now) const;
+    void fonts_ui(int64_t now);
     void prebuild_menu(int64_t now);
     void pan_finish(int64_t now);
     void sprite_menu(const PanForm& f, Sprite& out);
@@ -1127,6 +1133,9 @@ private:
     fx touch_x_ = 0, touch_y_ = 0;
     bool touch_down_ = false;
     bool retry_ = false;
+    bool framing_ = false, snap_owed_ = false, snap_hide_ = false, snap_chrome_ = true;
+    bool turn_owed_ = false, menu_owed_ = false;
+    uint32_t snapshots_ = 0, warm_renders_ = 0;
     int64_t drawn_at_ = -1;
 
     Over over_ = Over::None, swipe_over_ = Over::None;

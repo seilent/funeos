@@ -1,8 +1,15 @@
 #pragma once
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <list>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "canvas.h"
@@ -13,9 +20,11 @@ namespace fd {
 
 constexpr int kGlyphCap = 24;
 constexpr int kPressGlyphCap = 48;
+constexpr int kQuietMs = 500;
 
 enum class Weight { Light, Regular, Bold };
 enum class Case { Lower, Upper, Mixed };
+enum class Need { Hold, Visible, Predicted, Warm };
 
 struct TextStyle {
     Weight weight = Weight::Regular;
@@ -32,6 +41,28 @@ public:
     Fonts& operator=(const Fonts&) = delete;
 
     bool open(const std::string& dir, const std::vector<std::string>& fallback);
+    bool start_worker();
+    bool worker() const { return th_.joinable(); }
+    int event_fd() const { return efd_; }
+    bool pump();
+    void input();
+    void set_busy(bool busy);
+    void set_idle_ahead(bool pending);
+    void set_ui(bool busy, bool ahead);
+    bool warm_queued() const;
+    void next_frame()
+    {
+        frame_++;
+        boxes_.clear();
+    }
+    void shown(bool full);
+    uint32_t owed_epoch() const { return owed_epoch_; }
+    void set_need(Need n) { need_ = n; }
+    void set_glyph_text(bool on) { glyph_text_ = on; }
+    bool warm(const TextStyle& st, const char* utf8, Need n, int bucket = 0);
+    void preload();
+    bool faces_ready() const;
+    void drop_warm();
     void begin_frame(int raster_cap)
     {
         budget_ = raster_cap;
@@ -44,8 +75,19 @@ public:
               const Zoom& z);
     static int press_buckets(int px);
     static int press_bucket(int px, fx s);
+    static std::vector<std::pair<size_t, size_t>> lock_ranges(const uint8_t* data, size_t len);
     size_t scaled_bytes() const { return scaled_.bytes; }
     size_t plain_bytes() const { return plain_.bytes; }
+    size_t plain_count() const { return plain_.map.size(); }
+    size_t plain_nodes() const { return plain_.lru.size(); }
+    uint32_t rasters() const { return rasters_; }
+    uint32_t worker_rasters() const { return worker_rasters_.load(); }
+    uint32_t boosts() const { return boosts_.load(); }
+    uint32_t waits() const { return waits_.load(); }
+    uint32_t walked() const { return walked_; }
+    uint32_t rests() const;
+    size_t queued();
+    void set_gate(std::function<void(uint64_t key)> g) { gate_ = std::move(g); }
     int ascent(int px) const;
     int descent(int px) const;
 
@@ -56,32 +98,85 @@ private:
         void* map = nullptr;
         size_t len = 0;
         stbtt_fontinfo* info = nullptr;
-        int upem = 0;
-        int state = 0;
+        int upem = 0, top = 0, bottom = 0;
+        std::atomic<int> state{0};
     };
     struct Glyph {
         int w = 0, h = 0, xoff = 0, yoff = 0;
+        uint32_t seen = 0;
         std::vector<uint8_t> rot;
         std::list<uint64_t>::iterator lru;
     };
     struct Cache {
         std::unordered_map<uint64_t, Glyph> map;
         std::list<uint64_t> lru;
-        size_t bytes = 0, cap = 0;
+        size_t bytes = 0, cap = 0, dry_cost = 0;
+        uint32_t rev = 0, dry_rev = 0, dry_mark = 0;
+    };
+    struct Job {
+        uint64_t key = 0;
+        Need need = Need::Warm;
+        uint32_t seq = 0, asked = 0;
+        int x = -1, y = -1;
+        bool owed = false, kept = false;
+    };
+    struct Done {
+        Job job;
+        Glyph g;
     };
 
     bool load(Face& f, bool mapped);
+    bool load_face(Face& f, bool worker);
+    void wait_face(Face& f);
+    void lock_face(Face& f);
     bool resolve(Weight w, uint32_t cp, int& face, int& gid);
+    bool resolve_ready(Weight w, uint32_t cp, int& face, int& gid);
     Face& face(int i);
-    Glyph* glyph(int face, int px, int gid, bool& pending);
+    Glyph* glyph(int face, int px, int gid, int x, int y, bool& pending, bool& miss);
     Glyph* find(Cache& c, uint64_t key);
+    Glyph make(int face, int px, int gid, float factor);
+    Glyph* insert(Cache& c, uint64_t key, Glyph&& g, bool any);
     Glyph* raster(Cache& c, uint64_t key, int face, int px, int gid, float factor);
-    Glyph* scaled(int face, int px, int gid, int bucket, bool& pending);
+    Glyph* claim(Cache& c, uint64_t key, int face, int px, int gid, float factor);
+    Glyph* scaled(int face, int px, int gid, int bucket, int x, int y, bool& pending, bool& miss, bool& subst,
+                  uint64_t& got);
+    void ask(uint64_t key, Need n, bool owed, bool kept, int x, int y);
+    void note(const Rect& clip, int x0, int x1, int baseline, int px);
+    bool outside(const Rect& clip, int baseline, const TextStyle& st, const char* s) const;
+    void boost();
+    void signal();
+    void run();
+    int pick(int64_t now, int64_t& until) const;
+    static float factor(int px, int bucket);
 
     Face prim_[3];
-    std::vector<Face> fall_;
+    std::deque<Face> fall_;
     Cache plain_, scaled_;
     int budget_ = -1, press_budget_ = -1;
+    Need need_ = Need::Visible;
+    bool glyph_text_ = false;
+    uint32_t frame_ = 1, mark_ = 1, owed_epoch_ = 0, rasters_ = 0;
+    bool owed_in_ = false;
+    std::vector<Rect> boxes_;
+    std::vector<std::list<uint64_t>::iterator> drop_;
+    uint32_t walked_ = 0;
+
+    std::mutex face_mu_;
+    std::condition_variable face_cv_;
+    std::thread th_;
+    mutable std::mutex mu_;
+    std::condition_variable cv_, done_cv_;
+    std::vector<Job> jobs_;
+    std::vector<int> loads_;
+    std::vector<Done> done_;
+    Job busy_;
+    bool busy_on_ = false, busy_nice_ = false, loading_ = false, quit_ = false, ui_busy_ = false, idle_ahead_ = false;
+    uint32_t seq_ = 0, rests_ = 0;
+    int64_t last_input_ = 0;
+    std::atomic<int> tid_{0};
+    std::atomic<uint32_t> worker_rasters_{0}, boosts_{0}, waits_{0};
+    std::function<void(uint64_t key)> gate_;
+    int efd_ = -1;
 };
 
 }

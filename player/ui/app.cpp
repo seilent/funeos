@@ -191,6 +191,7 @@ void App::start(int64_t now)
 {
     now_ = now;
     last_input_ = now;
+    fonts_.input();
     set_content_bottom(nav_bottom());
     nav_.set_order(prefs().nav_order);
     fonts_.begin_frame(-1);
@@ -320,7 +321,38 @@ static_assert(tok::qpPeekScale >= kOne / 4 && tok::motion_quickplayScale >= kOne
 
 constexpr int kMipBands = 6;
 constexpr int kWarmGlyphs = 4;
-constexpr int kPrebuildMs = 500;
+constexpr int kPrebuildMs = kQuietMs;
+
+struct Owed {
+    Fonts& f;
+    bool& flag;
+    uint32_t from;
+    Owed(Fonts& fonts, bool& owed) : f(fonts), flag(owed), from(fonts.owed_epoch()) {}
+    ~Owed() { flag = f.owed_epoch() != from; }
+};
+
+struct FrameMark {
+    Fonts& f;
+    Presenter& p;
+    bool& on;
+    bool outer;
+    uint32_t fulls;
+    FrameMark(Fonts& fonts, Presenter& pr, bool& framing)
+        : f(fonts), p(pr), on(framing), outer(!framing), fulls(pr.fulls())
+    {
+        if (outer) {
+            on = true;
+            f.next_frame();
+        }
+    }
+    ~FrameMark()
+    {
+        if (!outer)
+            return;
+        on = false;
+        f.shown(p.fulls() != fulls);
+    }
+};
 
 const char* guard_title(PageId id) { return id == PageId::UsbDac ? "usb dac" : "bluetooth"; }
 
@@ -380,6 +412,7 @@ void App::sprite_peek(const Surface& s, const PanForm& f, Sprite& out)
 void App::render_menu_layer(int64_t now, int watermark_a)
 {
     prof::Scope pl(prof::Layer1);
+    Owed o(fonts_, menu_owed_);
     Canvas c = layer_canvas(layer_[1]);
     c.set_clip(kScreen);
     std::vector<Rec> recs;
@@ -781,6 +814,8 @@ bool App::menu_prebuild_due(int64_t now) const
            !off_ && !saver_.shown() && prefs().quickplay && menu_stale_ && !peek_stale_ && !home_moving(now);
 }
 
+void App::fonts_ui(int64_t now) { fonts_.set_ui(fonts_busy(), menu_prebuild_due(now)); }
+
 void App::prebuild_menu(int64_t now)
 {
     if constexpr (kPix16) {
@@ -814,10 +849,13 @@ void App::warm_page(PageId id, LayerBuf& l, int64_t now)
     }
     if (warm_at_ == phase_start_ && warm_id_ == id)
         return;
+    warm_renders_++;
     prof::Scope pl(prof::Layer0);
     fonts_.begin_frame(kWarmGlyphs);
+    fonts_.set_need(Need::Predicted);
     Canvas c(l.surface());
     render_page(id, c, now, 0, false);
+    fonts_.set_need(Need::Visible);
     if (fonts_.budget() > 0) {
         warm_at_ = phase_start_;
         warm_id_ = id;
@@ -1609,8 +1647,11 @@ void App::push_page(PageId id, int64_t now)
     land_pages();
     hold_presses(now);
     fonts_.begin_frame(-1);
-    Canvas c(layer_[0].surface());
-    render_page(top(), c, now, 0, false);
+    {
+        Owed o(fonts_, turn_owed_);
+        Canvas c(layer_[0].surface());
+        render_page(top(), c, now, 0, false);
+    }
     fonts_.begin_frame(kGlyphCap);
     pending_page_ = id;
     turn_from_ = top();
@@ -1648,8 +1689,11 @@ void App::pop_page(int64_t now)
     land_pages();
     hold_presses(now);
     fonts_.begin_frame(-1);
-    Canvas c(layer_[0].surface());
-    render_page(top(), c, now, 0, false);
+    {
+        Owed o(fonts_, turn_owed_);
+        Canvas c(layer_[0].surface());
+        render_page(top(), c, now, 0, false);
+    }
     fonts_.begin_frame(kGlyphCap);
     popping_ = true;
     device_pop_ = input_depth_ == 0;
@@ -1688,6 +1732,7 @@ void App::begin_enter(Turn t, int64_t now)
     {
         prof::Scope pp(prof::Page);
         fonts_.begin_frame(-1);
+        Owed o(fonts_, turn_owed_);
         Canvas c(layer_[0].surface());
         render_page(top(), c, now, 0, false);
         fonts_.begin_frame(kGlyphCap);
@@ -2423,6 +2468,10 @@ int App::home_hit(fx x, fx y) const
 
 void App::snapshot_page(int64_t now, bool hide_focus, bool chrome)
 {
+    snapshots_++;
+    snap_hide_ = hide_focus;
+    snap_chrome_ = chrome;
+    Owed o(fonts_, snap_owed_);
     land_pages();
     hold_presses(now);
     if (stack_.empty())
@@ -4531,6 +4580,7 @@ uint32_t App::ask_rescan()
 {
     if (!rescan_)
         return 0;
+    fonts_.drop_warm();
     uint32_t n = rescan_();
     scan_req_ = std::max(scan_req_, n);
     return n;
@@ -7276,6 +7326,7 @@ void App::mode_leave(int64_t now)
 
 void App::event(const Event& e, int64_t now)
 {
+    fonts_.input();
     int64_t was = ev_ms_;
     ev_ms_ = e.ms;
     input_depth_++;
@@ -8452,6 +8503,29 @@ void App::player_prefs(const Prefs& p)
     player_->set_play_through(p.play_through);
 }
 
+void App::fonts_ready()
+{
+    art_ready();
+    if (menu_owed_)
+        menu_stale_ = pan_stale_ = true;
+    if (snap_owed_ && (over_ != Over::None || phase_ == Phase::NpEnter || phase_ == Phase::NpExit)) {
+        snapshot_page(now_, snap_hide_, snap_chrome_);
+        fonts_.begin_frame(kGlyphCap);
+    }
+    if (turn_owed_ && (phase_ == Phase::PageExit || phase_ == Phase::PageEnter)) {
+        fonts_.begin_frame(-1);
+        {
+            Owed o(fonts_, turn_owed_);
+            Canvas c(layer_[0].surface());
+            render_page(top(), c, now_, 0, false);
+        }
+        fonts_.begin_frame(kGlyphCap);
+    }
+    if (over_ != Over::None)
+        over_dirty_ = true;
+    full_redraw();
+}
+
 void App::full_redraw()
 {
     full_ = page_full_ = front_dirty_ = true;
@@ -8548,6 +8622,7 @@ void App::tick(int64_t now)
     card_run_tick();
     if (menu_prebuild_due(now) && now - last_input_ >= kPrebuildMs)
         prebuild_menu(now);
+    fonts_ui(now);
     if (jack_at_ >= 0 && now - jack_at_ >= kJackSettleMs)
         settle_jack();
     if (pick_gone_ && !bt_sending_ && !bt_holding_)
@@ -8815,6 +8890,7 @@ void App::tick(int64_t now)
     usb_dac_edge(now);
     if (phone_track() != phone_track_)
         take_bt(bt_, now);
+    fonts_ui(now);
 }
 
 int64_t App::wake_at() const
@@ -9126,6 +9202,7 @@ void App::close_now_playing(int64_t now)
     show_page_thumb(now);
     snapshot_page(now, false);
     np_.hold_dim(now);
+    fonts_.begin_frame(-1);
     np_layer(now);
     np_.set_lyrics_mode(false);
     lyr_hand_track_ = kNone;
@@ -10306,6 +10383,7 @@ void App::apply_library(int64_t now)
     if (pending_card_.gen && (pending_card_.dir != card_dir_ || pending_card_.adopted)) {
         marks_load = true;
         card_dir_ = pending_card_.dir;
+        fonts_.drop_warm();
         if (marks_)
             marks_->attach_card(card_dir_);
         if (favs_)
@@ -10353,7 +10431,9 @@ void App::apply_search(int64_t now)
 
 void App::frame(int64_t now, Presenter& p)
 {
+    FrameMark mark(fonts_, p, framing_);
     now_ = now;
+    fonts_ui(now);
     fonts_.begin_frame(land_glyphs_ ? -1 : kGlyphCap);
     land_glyphs_ = false;
     if (over_ != over_drawn_) {

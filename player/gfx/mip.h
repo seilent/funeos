@@ -77,6 +77,8 @@ void mip_blocks(const SurfaceT<F, L>& src, const uint8_t* mask, Rect r, uint32_t
 template <class F = LiveF, class L = LiveL>
 MipView mip_view(const SurfaceT<F, L>& src, const uint8_t* mask, Rect r, uint32_t ground,
                  const MipBlocks* blocks = nullptr);
+template <class F = LiveF, class L = LiveL>
+MipView mip_view(const SurfaceT<F, L>& src, const uint8_t* mask, int x, int y, uint32_t ground);
 MipView mip_view(const MipLevel& l);
 fx mip_step(Rect src, const Projection& pr);
 int mip_pick(Rect src, const Projection& pr, fx sw);
@@ -89,7 +91,8 @@ int mip_menu(const MipLayer& l, const SurfaceT<F, L>& dst, const Projection& pr,
              MipScratch& sc, Rect busy = kScreen, Rect clip = kScreen);
 template <class F = LiveF, class L = LiveL>
 void mip_pan(const MipLayer& qp, const MipLayer& menu, const SurfaceT<F, L>& dst, const Projection& pq, int qa5,
-             MipForm qf, int ql, const Projection& pm, int ma5, MipForm mf, int ml, uint32_t ground, MipScratch& sc);
+             MipForm qf, int ql, const Projection& pm, int ma5, MipForm mf, int ml, uint32_t ground, MipScratch& sc,
+             const MipLayer& ring = {}, int ra5 = 0);
 template <class F = LiveF, class L = LiveL>
 int mip_sprite(const MipLayer& l, const Projection& pr, MipForm form, int level, MipScratch& sc, SpriteT<F, L>& out);
 

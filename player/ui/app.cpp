@@ -443,6 +443,17 @@ bool App::pan_layers(bool front, int64_t now)
         pan_front_ = front;
         pan_built_ = pan_end_built_ = false;
         pan_stale_ = qp_.animating(now) || home_moving(now);
+        Rect rr = home_ring_rect(home_off());
+        lr_ = {};
+        home_press_.drop();
+        if (!rr.intersect(kScreen).empty()) {
+            if (ring_.buf.w != rr.x1 - rr.x0 || ring_.buf.h != rr.y1 - rr.y0)
+                ring_ = Layer(rr.x1 - rr.x0, rr.y1 - rr.y0);
+            Canvas rc(ring_);
+            rc.ground(rc.surface().rect(), tok::color_bg);
+            draw_home_ring(rc, alpha256(tok::alpha_mid), kOne, rr.x0, rr.y0);
+            lr_.l0 = mip_view(ring_.surface(), ring_.mask.data(), rr.x0, rr.y0, tok::color_bg);
+        }
     }
     return true;
 }
@@ -629,6 +640,8 @@ void App::pan_end(bool commit, int64_t now)
 }
 
 const uint8_t* App::menu_mask() { return mask_of(layer_[1]); }
+
+const uint8_t* App::qp_mask() { return mask_of(layer_[0]); }
 
 Rect App::watermark_rect()
 {
@@ -851,13 +864,14 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
         };
         Rect qb = pq.scale > 0 ? projected_bounds(panel, pq).intersect(kScreen) : Rect{};
         MipForm fq = form(panel, pq, Rect{}, pan_form_.qp), fm = form(kScreen, pm, qb, pan_form_.menu);
+        fx fade = fx_mul(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne), kOne - t);
+        int ab = alpha5(alpha256(fade)), ar = alpha5(alpha256(fx_mul(fade, peek)));
         {
             prof::Scope pm5(prof::MipMenu);
             MipLayer ink = lm_;
             ink.l0.src = ink.l0.src.intersect(menu_ink_);
-            mip_pan(lq_, ink, dst, pq, alpha5(aq), fq, lq, pm, alpha5(am), fm, lm, tok::color_bg, mip_sc_);
+            mip_pan(lq_, ink, dst, pq, alpha5(aq), fq, lq, pm, alpha5(am), fm, lm, tok::color_bg, mip_sc_, lr_, ar);
         }
-        int ab = alpha5(alpha256(fx_mul(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne), kOne - t)));
         if (ab > 0 && lb_.l0.v)
             mip_menu(lb_, dst, pm, ab, fm, 0, mip_sc_, kScreen);
     } else {
@@ -9321,6 +9335,14 @@ void App::home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar)
     bar.r = Rect{px(tok::homeBarX), bar.base, px(tok::homeBarX + tok::focus_barWidth), bar.base + px(tok::homeBarH)};
 }
 
+void App::draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy)
+{
+    int size = px(tok::homeRingSize);
+    int cx = px(tok::homeRingX) - ox, cy = px(tok::homeRingY - home_off()) - oy;
+    draw_centered(c, glyphs_.ring(size, px(tok::ringStrokeIdle), ps), cx, cy, kWhite, a);
+    draw_centered(c, glyphs_.glyph("play", size / 2, ps), cx, cy, kWhite, a);
+}
+
 void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, const Rec& bar, bool show_bar, bool peek,
                       int watermark_a)
 {
@@ -9334,11 +9356,7 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
         c.blend(bar.r, kWhite, bar.a);
     if (peek && !home_ring_rect(home_off()).intersect(dmg).empty()) {
         fx shown = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
-        int a = alpha256(fx_mul(tok::alpha_mid, shown)), size = px(tok::homeRingSize);
-        int cx = px(tok::homeRingX), cy = px(tok::homeRingY - home_off());
-        fx ps = home_press_.draw(now);
-        draw_centered(c, glyphs_.ring(size, px(tok::ringStrokeIdle), ps), cx, cy, kWhite, a);
-        draw_centered(c, glyphs_.glyph("play", size / 2, ps), cx, cy, kWhite, a);
+        draw_home_ring(c, alpha256(fx_mul(tok::alpha_mid, shown)), home_press_.draw(now), 0, 0);
     }
     TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
     int sub_drop = px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, role::homeSubtitle.size));

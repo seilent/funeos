@@ -464,7 +464,7 @@ compile() {
         [[ $dir == "$host" ]] || xarch=(-march=mips32r2)
         pool binary "$dir/funeos-svcexe" "$cc" -O2 -Wall -static "${xarch[@]}" "$here/tools/svcexe.c"
     fi
-    pool binary "$dir/funeos-mipbench" "$cxx" "$@" "$ob/tools_mipbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,mip,present,warp}.cpp.o \
+    pool binary "$dir/funeos-mipbench" "$cxx" "$@" "$ob/tools_mipbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,glyph,mip,present,warp}.cpp.o \
         "$ob/core_curves.cpp.o" -lpthread
     pool binary "$dir/funeos-wdt" "$cxx" "$@" "$ob/tools_wdt.cpp.o"
     drain

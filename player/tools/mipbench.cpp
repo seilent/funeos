@@ -11,8 +11,10 @@
 #include "../core/curves.h"
 #include "../core/fx.h"
 #include "../gfx/canvas.h"
+#include "../gfx/glyph.h"
 #include "../gfx/mip.h"
 #include "../ui/qppan.h"
+#include "../ui/roles.h"
 
 using namespace fd;
 
@@ -248,6 +250,58 @@ int main(int argc, char** argv)
     for (int dir = 0; dir < 2; dir++)
         printf("order %s mean per frame: before %.3f after %.3f ms\n", dir ? "out" : "in ", zsum[dir][0] / 25,
                zsum[dir][1] / 25);
+    int rr = px(tok::homeRingSize) / 2 + 1, rcx = px(tok::homeRingX), rcy = px(tok::homeRingY);
+    int ra = alpha256(tok::alpha_mid);
+    L16 ring(2 * rr, 2 * rr);
+    {
+        C16 rc(ring);
+        rc.ground(rc.surface().rect(), tok::color_bg);
+        rc.frame_aa({64, 64, (2 * rr - 1) * 64, (2 * rr - 1) * 64}, {4 * 64, 4 * 64, (2 * rr - 4) * 64, (2 * rr - 4) * 64},
+                    kWhite, ra);
+        rc.fill_aa({rr * 64 - 4 * 64, rr * 64 - 6 * 64, rr * 64 + 5 * 64, rr * 64 + 6 * 64}, kWhite, ra);
+    }
+    MipLayer lr{mip_view(ring.surface(), ring.mask.data(), rcx - rr, rcy - rr, tok::color_bg), MipView{}};
+    {
+        Layer live(2 * rr, 2 * rr);
+        int size = px(tok::homeRingSize);
+        auto draw = [&](GlyphCache& gc) {
+            Canvas c(live);
+            c.ground(c.surface().rect(), tok::color_bg);
+            draw_centered(c, gc.ring(size, px(tok::ringStrokeIdle)), rr, rr, kWhite, ra);
+            draw_centered(c, gc.glyph("play", size / 2), rr, rr, kWhite, ra);
+        };
+        GlyphCache cold;
+        int64_t a = now_ns();
+        draw(cold);
+        double first = (now_ns() - a) / 1e6;
+        printf("ring layer %dx%d draw %.3f ms, first with an empty glyph cache %.3f ms\n", 2 * rr, 2 * rr,
+               median_ms(reps, [&] { draw(cold); }), first);
+    }
+    double rsum[2][2][2] = {};
+    for (int dir = 0; dir < 2; dir++)
+        for (int i = 1; i < 26; i++) {
+            fx t = dir ? kOne - frame_t(i) : frame_t(i);
+            Projection pq = qp_projection(t), pm = menu_projection(t);
+            int lq1 = mip_pick(kQp, pq, kMipSwitch), lm1 = mip_pick(kScreen, pm, kMipSwitch);
+            int ab = alpha5(alpha256(fx_mul(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne), kOne - t)));
+            int rpx = area(projected_bounds(lr.l0.src, pm).intersect(kScreen));
+            double r[2][2];
+            for (int f = 0; f < 2; f++)
+                for (int with = 0; with < 2; with++)
+                    r[f][with] = median_ms(reps, [&] {
+                        mip_pan(lqm, ink, dst.surface(), pq, qp_a5(t), forms[f], lq1, pm, menu_a5(t), forms[f], lm1,
+                                tok::color_bg, sc, with ? lr : MipLayer{}, with ? ab : 0);
+                    });
+            for (int f = 0; f < 2; f++)
+                for (int with = 0; with < 2; with++)
+                    rsum[dir][f][with] += r[f][with];
+            printf("ring %s %2d t %.3f a5 %2d %4d px | near %7.3f to %7.3f ms | bil %7.3f to %7.3f ms\n",
+                   dir ? "out" : "in ", i, t / 65536.0, ab, rpx, r[0][0], r[0][1], r[1][0], r[1][1]);
+        }
+    for (int dir = 0; dir < 2; dir++)
+        printf("ring %s mean per frame: near %.3f to %.3f (+%.3f) | bil %.3f to %.3f (+%.3f) ms\n", dir ? "out" : "in ",
+               rsum[dir][0][0] / 25, rsum[dir][0][1] / 25, (rsum[dir][0][1] - rsum[dir][0][0]) / 25, rsum[dir][1][0] / 25,
+               rsum[dir][1][1] / 25, (rsum[dir][1][1] - rsum[dir][1][0]) / 25);
     printf("ground %.3f ms\n", median_ms(reps, [&] { mip_ground(dst.surface(), kQp, tok::color_bg); }));
     SpriteT<R565, Rows> sp;
     Projection end_m = menu_projection(kOne), end_q = qp_projection(0);

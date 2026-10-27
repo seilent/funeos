@@ -417,6 +417,7 @@ public:
     Rect menu_ink() const { return menu_ink_; }
     Surface menu_layer() { return layer_[1].surface(); }
     const uint8_t* menu_mask();
+    const uint8_t* qp_mask();
     bool page_idle(PageId id, int64_t now) const;
     fx pan_at(int64_t now) const { return pan_.at(now); }
     bool pan_shown() const { return pan_moving_ || pan_drag_; }
@@ -950,6 +951,7 @@ private:
     bool status_shown() const { return phase_ == Phase::Np || (phase_ == Phase::Page && top() == PageId::Album); }
     void ensure_sprites(int64_t now);
     void render_menu_layer(int64_t now, int watermark_a);
+    void draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy);
     fx peek_alpha(int64_t now) const;
     void render_front(Canvas& c, int64_t now, bool hide_focus);
     void draw_pan(int64_t now, Presenter& p);
@@ -1225,7 +1227,8 @@ private:
     MipLevel qp1_, menu1_;
     MipBlocks menu0_, qp0_;
     MipScratch mip_sc_;
-    MipLayer lq_, lm_, lb_;
+    MipLayer lq_, lm_, lb_, lr_;
+    Layer ring_{0, 0};
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
     Tween pan_, peek_enter_, peek_exit_;
     int peek_drawn_ = -1;

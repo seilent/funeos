@@ -21,11 +21,7 @@ case $board in
     v1 | r1) fam=x1600 ;;
     *) board=ap80; fam=ap80 ;;
 esac
-case $board in
-    v1) dname=funeV1 ;;
-    r1) dname=funeR1 ;;
-    *) dname=funeAP80 ;;
-esac
+dname="fune $board"
 for f in "$r"/sys/class/rfkill/rfkill*/type; do
     [ "$(cat "$f" 2>/dev/null)" = bluetooth ] && rfkill=${f%/type}/state && break
 done
@@ -180,7 +176,7 @@ psr() {
     a=$("$r/usr/bin/sa_config" bt_addr 2>/dev/null | awk '{split($0, d, ":"); print "00" d[4], d[5] d[6], "00" d[3], d[1] d[2]}')
     awk -v a="$a" '
         /^&0001 = / && a != "" { print "&0001 = " a; next }
-        /^&0108 = / { print "&0108 = 7566 656e 5041 3038"; next }
+        /^&0108 = / { print "&0108 = 7566 656e 6120 3870 0030"; next }
         { print }' "$src" > "$dst"
     conf "$dname"
 }

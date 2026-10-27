@@ -120,7 +120,7 @@ constexpr const char* kUpdateFile = "v1.upt";
 constexpr const char* kUpdateOther = "update.upt";
 constexpr const char* kRecoveryNames[] = {"v1.upt", "update.upt"};
 constexpr const char* kUpdateProduct = "";
-constexpr const char* kDeviceName = "funeV1";
+constexpr const char* kDeviceName = "fune v1";
 constexpr const char* kUsbMaker = "fune";
 
 }

@@ -74,7 +74,7 @@ Captured on the AP80.
 - Wi-Fi join, 2.4 GHz, WPA2 or open (TempoTec V1, HiBy R1). Settings > System > Wi-Fi
 - Settings and EQ presets backup to the SD card `Backup` folder, Wi-Fi and pairings stay on the player. Settings > System > Export settings, Import settings
 - Wi-Fi networks from `wifi.txt` on the card root: `ssid=` and `password=` lines, a blank line between networks. Deleted after the import
-- The player shows as funeV1, funeR1 or funeAP80 over USB, MTP, Bluetooth and Wi-Fi
+- The player shows as fune v1, fune r1 or fune ap80 over USB, MTP and Bluetooth, and as fune-v1 or fune-r1 on Wi-Fi
 - USB storage. A plug asks: USB storage, MTP (TempoTec V1 and HiBy R1), USB audio or cancel. Settings > System > USB mode > Prompt, or Storage to go straight in
 - MTP on the TempoTec V1 and the HiBy R1: the card stays on the player and keeps playing. Settings > System > USB mode > MTP, or MTP in the plug dialog. A plug in MTP mode reconnects once
 - USB DAC page (TempoTec V1, HiBy R1): host rate and EQ, gain, USB DAC feedback and output (jack or Bluetooth headset). Settings > System > USB mode > Audio

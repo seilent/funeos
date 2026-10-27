@@ -22,8 +22,8 @@ adb_start() {
     mkdir strings/0x409
     echo fune > strings/0x409/manufacturer
     case $(cat "$r/etc/funeos/board" 2>/dev/null) in
-        r1) echo funeR1 ;;
-        *) echo funeV1 ;;
+        r1) echo "fune r1" ;;
+        *) echo "fune v1" ;;
     esac > strings/0x409/product
     mkdir configs/c.1
     echo 120 > configs/c.1/MaxPower

@@ -642,6 +642,7 @@ void App::show_quickplay(bool front, int64_t now)
     qp_front_ = front;
     pan_moving_ = true;
     motion_begin(now);
+    pan_window();
     pan_.run(now, front ? 0 : kOne, front ? kOne : 0, ms(tok::motion_quickplay), Curve::Decel);
 }
 
@@ -662,19 +663,74 @@ void App::pan_drag(fx x)
     pan_.set(std::clamp(base + (fx)(dx * kOne / tok::motion_quickplayMenuX), (fx)0, kOne));
 }
 
+void App::pan_land(int64_t now)
+{
+    pan_.set(qp_front_ ? kOne : 0);
+    pan_until_ = now;
+    if constexpr (kPix16)
+        pan_finishing_ = true;
+    else
+        pan_stop(now);
+}
+
+void App::pan_window()
+{
+    pan_from_ = motion_at_;
+    pan_until_ = INT64_MAX;
+}
+
+void App::pan_stop(int64_t now)
+{
+    pan_moving_ = false;
+    pan_until_ = std::min(pan_until_, now);
+    motion_end(now);
+    front_dirty_ = true;
+    if (qp_front_) {
+        menu_stale_ = true;
+    } else {
+        peek_stale_ = true;
+        full_ = true;
+        peek_drawn_ = -1;
+    }
+}
+
+void App::pan_drop()
+{
+    pan_drag_ = false;
+    pan_.set(qp_front_ ? kOne : 0);
+    front_dirty_ = full_ = true;
+    peek_drawn_ = -1;
+}
+
 void App::pan_end(bool commit, int64_t now)
 {
     if (!pan_drag_)
         return;
     pan_drag_ = false;
-    fx t = pan_.at(now), to = commit != qp_front_ ? kOne : 0;
     if (commit)
         turns_++;
-    qp_front_ = to == kOne;
+    pan_run(commit != qp_front_, now);
+}
+
+void App::pan_run(bool front, int64_t now)
+{
+    fx t = pan_.at(now), to = front ? kOne : 0;
+    qp_front_ = front;
+    bool was = pan_moving_;
     pan_moving_ = true;
     motion_begin(now);
+    if (!was)
+        pan_window();
     int64_t d = to > t ? to - t : t - to;
     pan_.run(now, t, to, (int)((int64_t)ms(tok::motion_quickplay) * d / kOne), Curve::Decel);
+}
+
+void App::pan_retarget(bool front, int64_t now)
+{
+    if (front == qp_front_)
+        return;
+    turns_++;
+    pan_run(front, now);
 }
 
 const uint8_t* App::menu_mask() { return mask_of(layer_[1]); }
@@ -1023,7 +1079,8 @@ void App::pan_finish(int64_t now)
             peek_stale_ = false;
             peek_off_ = qp_.offset();
         }
-        pan_moving_ = pan_end_built_ = false;
+        pan_moving_ = pan_end_built_ = pan_finishing_ = false;
+        pan_until_ = std::min(pan_until_, now);
         motion_end(now);
         front_dirty_ = full_ = true;
         peek_drawn_ = -1;
@@ -1050,16 +1107,7 @@ void App::draw_pan(int64_t now, Presenter& p)
     pan_drawn_ = t;
     if (pan_drag_ || now < pan_.end())
         return;
-    pan_moving_ = false;
-    motion_end(now);
-    front_dirty_ = true;
-    if (qp_front_) {
-        menu_stale_ = true;
-    } else {
-        peek_stale_ = true;
-        full_ = true;
-        peek_drawn_ = -1;
-    }
+    pan_stop(now);
 }
 
 void App::play_tile(int64_t now)
@@ -1232,7 +1280,8 @@ void App::begin_home_enter(int64_t now, int stagger)
     }
     peek_enter_.run(now, 0, kOne, ms(tok::motion_homeEnterPeek), Curve::Decel);
     peek_exit_.set(0);
-    qp_front_ = pan_moving_ = pan_drag_ = false;
+    qp_front_ = pan_moving_ = pan_drag_ = pan_finishing_ = false;
+    pan_until_ = std::min(pan_until_, now);
     pan_.set(0);
     phase_end_ = now + end;
     full_ = true;
@@ -1379,7 +1428,6 @@ void App::leave_home(PageId id, int64_t now)
                            std::abs((int)i - focus_) * ms(tok::motion_homeOutStagger));
     peek_exit_.run(now, 0, kOne, ms(tok::motion_homeOut), Curve::Linear);
     pending_page_ = id;
-    pending_home_ = 0;
     phase_ = Phase::HomeExit;
     phase_start_ = now;
     motion_begin(now);
@@ -5342,9 +5390,11 @@ void App::take_touch()
 
 void App::motion_begin(int64_t now)
 {
+    if (pan_drag_ && !pan_moving_)
+        pan_drop();
     motion_at_ = ev_ms_ >= 0 ? ev_ms_ : now;
     motion_seq_++;
-    turn_motion_ = turning();
+    turn_motion_ = turning() || panning();
     vol_due_ = false;
     take_touch();
     nav_rep_ = nav_rep_bit_ = 0;
@@ -7439,8 +7489,8 @@ bool App::player_key(const Event& e) const
 {
     if (e.src != Src::Board || e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
         return true;
-    if (np_moving() && (e.kind == Ev::VolUp || e.kind == Ev::VolDown || e.kind == Ev::VolUpHold ||
-                        e.kind == Ev::VolDownHold))
+    if ((np_moving() || panning()) && (e.kind == Ev::VolUp || e.kind == Ev::VolDown || e.kind == Ev::VolUpHold ||
+                                       e.kind == Ev::VolDownHold))
         return true;
     bool track = e.kind == Ev::Prev || e.kind == Ev::Next || e.kind == Ev::PrevHold || e.kind == Ev::NextHold ||
                  e.kind == Ev::PrevHoldEnd || e.kind == Ev::NextHoldEnd;
@@ -7533,6 +7583,8 @@ bool App::hold_starts(const Event& e, int64_t now) const
 {
     if (((phase_ == Phase::PageExit && popping_) || phase_ == Phase::NpExit) && over_ == Over::None)
         return e.kind == Ev::TouchDown && back_target(e.x, e.y, now);
+    if (pan_settling() && over_ == Over::None && !po_ && !held_at(now))
+        return e.kind == Ev::SelectDown;
     if (!reversible())
         return false;
     return e.kind == Ev::SelectDown ||
@@ -7544,6 +7596,8 @@ bool App::hold_event(const Event& e, int64_t now)
     if (held_replay_)
         return false;
     drop_vol_due(e);
+    if (e.kind == Ev::TouchDown && pan_drag_)
+        pan_end(false, now);
     bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
     if (held_drop_ && touch) {
         held_drop_ = e.kind == Ev::TouchMove;
@@ -7561,6 +7615,15 @@ bool App::hold_event(const Event& e, int64_t now)
         held_back(now);
         return true;
     }
+    if (pan_finishing_ && panning() && !po_ && !player_key(e) && !continuation(e)) {
+        if (press_end(e.kind) && !held_start(e))
+            end_arrives(e, now);
+        else
+            held_.push_back({e});
+        return true;
+    }
+    if (held_seg_ < 0 && pan_input(e, now))
+        return true;
     if (held_seg_ < 0) {
         if (hold_starts(e, now)) {
             held_target_ = e.kind == Ev::TouchDown && back_target(e.x, e.y, now);
@@ -7582,10 +7645,7 @@ bool App::hold_event(const Event& e, int64_t now)
     if (continuation(e) || (d.kind == Ev::SelectDown && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp) &&
                             turn_motion_ && touch_seq_ != motion_seq_))
         return false;
-    bool queued = !touch && std::any_of(held_.begin(), held_.end(), [&e](const Held& h) {
-        return key_of(h.e.kind) == key_of(e.kind) && h.e.src == e.src && h.e.pressed() == e.pressed();
-    });
-    if (press_end(e.kind) && !queued) {
+    if (press_end(e.kind) && !held_start(e)) {
         end_arrives(e, now);
         return true;
     }
@@ -7603,10 +7663,13 @@ bool App::hold_event(const Event& e, int64_t now)
         held_.push_back({e});
         return true;
     }
-    if (held_seq_ == motion_seq_ && reversible() && hold_back(e)) {
+    if (held_seq_ == motion_seq_ && (reversible() || (pan_settling() && now < pan_.end())) && hold_back(e)) {
         held_.clear();
         held_seg_ = -1;
-        turn_reverse(now);
+        if (pan_settling())
+            pan_retarget(false, now);
+        else
+            turn_reverse(now);
         return true;
     }
     if (e.kind == Ev::TouchUp && held_target_ && touch_tap(d.x, d.y, e.x, e.y)) {
@@ -7619,11 +7682,39 @@ bool App::hold_event(const Event& e, int64_t now)
         return true;
     }
     replay(now);
+    if (pan_finishing_ && panning() && !player_key(e) && !continuation(e)) {
+        held_.push_back({e});
+        return true;
+    }
     if (held_drop_ && touch) {
         held_drop_ = e.kind == Ev::TouchMove;
         return true;
     }
     return false;
+}
+
+bool App::pan_input(const Event& e, int64_t now)
+{
+    if (!pan_settling() || over_ != Over::None || off_ || po_ || held_at(now) || player_key(e) ||
+        e.kind == Ev::TouchMove || e.kind == Ev::TouchUp || e.kind == Ev::SelectDown || press_end(e.kind) ||
+        continuation(e))
+        return false;
+    if ((e.kind == Ev::KnobDouble || (board::kHasNav && e.kind == Ev::PlayDouble)) && now < pan_.end()) {
+        pan_retarget(false, now);
+        return true;
+    }
+    pan_land(now);
+    if (!pan_moving_)
+        return false;
+    held_.push_back({e});
+    return true;
+}
+
+bool App::held_start(const Event& e) const
+{
+    return std::any_of(held_.begin(), held_.end(), [&e](const Held& h) {
+        return key_of(h.e.kind) == key_of(e.kind) && h.e.src == e.src && h.e.pressed() == e.pressed();
+    });
 }
 
 bool App::hold_back(const Event& e) const
@@ -7716,6 +7807,8 @@ void App::replay(int64_t now)
 {
     if (turning())
         turn_land(now);
+    else if (pan_settling() && over_ == Over::None)
+        pan_land(now);
     std::vector<Held> q;
     q.swap(held_);
     held_due_ = false;
@@ -7727,6 +7820,11 @@ void App::replay(int64_t now)
     bool raw = false, drop = false;
     size_t i = 0;
     for (; i < q.size(); i++) {
+        if (pan_finishing_) {
+            held_.insert(held_.end(), q.begin() + i, q.end());
+            i = q.size();
+            break;
+        }
         const Held& h = q[i];
         if (h.back) {
             if (!held_here())
@@ -7740,7 +7838,8 @@ void App::replay(int64_t now)
             if (!continuation(h.e))
                 end_action(h.e, h.then > 0, now);
         } else if (!target || (int)i < seg) {
-            event(h.e, now);
+            if (!pan_input(h.e, now))
+                event(h.e, now);
         } else if (held_dev_) {
             drop = true;
         } else if (held_here()) {
@@ -7828,11 +7927,14 @@ bool App::motion_input(const Event& e, int64_t now)
     if (player_key(e))
         return false;
     if (touch ? turn_motion_ && touch_seq_ != motion_seq_ : continuation(e)) {
-        if (e.kind == Ev::TouchUp)
+        if (e.kind == Ev::TouchUp) {
             take_touch();
+            saver_touch_ = false;
+        }
         if (e.kind == Ev::VolUpRelease || e.kind == Ev::VolDownRelease)
             vol_release(e.kind == Ev::VolDownRelease);
         swipe_watched_ = swipe_watched_ || touch;
+        hide_saver(now);
         return true;
     }
     bool closing = phase_ == Phase::NpExit || shown_at(e.pressed()).phase == Phase::NpExit;
@@ -8044,7 +8146,7 @@ bool App::nav_event(Event& e, int64_t now)
         e.kind = Ev::KnobSelect;
         return false;
     case Ev::PlayDouble:
-        if (!menu && !storage_ && phase_ == Phase::Home && !qp_front_ && !pan_moving_ &&
+        if (!menu && !storage_ && phase_ == Phase::Home && !qp_front_ && !pan_moving_ && !pan_pressed(e) &&
             strcmp(items_[focus_].name, "music") == 0) {
             shuffle_library(now);
             return true;
@@ -8069,7 +8171,7 @@ bool App::nav_event(Event& e, int64_t now)
             return true;
         if (phase_ == Phase::Home && !qp_front_)
             key_pan(true, now);
-        else
+        else if (phase_ != Phase::Home || !pan_pressed(e))
             open_sheet(now);
         return true;
     case Ev::PrevHold:
@@ -8243,7 +8345,7 @@ void App::handle(Event e, int64_t now)
     case Ev::VolUp:
     case Ev::VolDown:
         if (!player_ || (storage_ && !mount_shown()) || (over_ != Over::None && over_ != Over::Volume) ||
-            (!page_settled() && !held_at(now) && !np_moving()))
+            (!page_settled() && !held_at(now) && !np_moving() && !panning()))
             return;
         if (phase_ == Phase::Np) {
             np_.touched(now);
@@ -9090,13 +9192,6 @@ void App::tick(int64_t now)
         close_overlay(now);
     if (over_ == Over::Sheet && (sheet_.art || sheet_.artists) && !prefs().artist_photo)
         close_overlay(now);
-    if (pending_home_ && (over_ != Over::None || off_ || storage_))
-        pending_home_ = 0;
-    if (pending_home_ && phase_ == Phase::Home && !pan_moving_) {
-        int d = pending_home_;
-        pending_home_ = 0;
-        home_pan(d, now);
-    }
     now_ = now;
     if (nudge_ != Nudge::Idle) {
         nudge(now);
@@ -9691,7 +9786,7 @@ void App::track_text(std::string& artist, std::string& title) const
 
 void App::open_volume(int64_t now)
 {
-    if ((np_moving() || (phase_ == Phase::Np && var_at_ >= 0 && over_ == Over::None)) && !po_) {
+    if ((np_moving() || panning() || (phase_ == Phase::Np && var_at_ >= 0 && over_ == Over::None)) && !po_) {
         vol_due_ = true;
         return;
     }
@@ -10117,8 +10212,6 @@ bool App::animating() const
         return true;
     if (boot_logo_shown() && over_ == Over::None && !storage_ && storage_wanted() == storage_)
         return page_full_;
-    if (pending_home_ && phase_ == Phase::Home && !pan_moving_ && over_ == Over::None && !storage_)
-        return true;
     if (over_ == Over::Volume)
         return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_);
     if (over_ == Over::PullDown)
@@ -11585,12 +11678,7 @@ bool App::pivot_key(const Event& e, int64_t now)
         return false;
     int d = e.kind == Ev::Next ? 1 : -1;
     if (phase_ == Phase::Home && !pan_moving_) {
-        pending_home_ = 0;
         home_pan(d, now);
-        return true;
-    }
-    if (phase_ == Phase::Home && pan_moving_) {
-        pending_home_ = d;
         return true;
     }
     return phase_ == Phase::Page && pivot_page(top()) && switch_pivot_of(top(), d, now);
@@ -11632,7 +11720,6 @@ void App::swipe_watch(const Event& e, int64_t now)
 {
     swipe_watched_ = true;
     if (e.kind == Ev::TouchDown) {
-        pan_end(false, now);
         swipe_.reset();
         swipe_over_ = Over::None;
         if (over_ != Over::None) {
@@ -11804,10 +11891,8 @@ void App::swipe_act(Swipe s, int64_t now)
         np_skip({d > 0 ? Ev::Next : Ev::Prev, now}, now);
     else if (phase_ == Phase::Page && pivot_page(top()))
         switch_pivot_of(top(), d, now);
-    else if (phase_ == Phase::Home) {
-        pending_home_ = 0;
+    else if (phase_ == Phase::Home)
         home_pan(d, now);
-    }
 }
 
 void App::home_pan(int d, int64_t now)
@@ -12760,7 +12845,8 @@ void App::go_home(int64_t now)
         }
         peek_enter_.set(kOne);
         peek_exit_.set(0);
-        qp_front_ = pan_moving_ = pan_drag_ = false;
+        qp_front_ = pan_moving_ = pan_drag_ = pan_finishing_ = false;
+        pan_until_ = std::min(pan_until_, now);
         pan_.set(0);
         drawn_.clear();
         menu_stale_ = peek_stale_ = true;

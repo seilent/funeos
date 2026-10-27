@@ -847,6 +847,8 @@ private:
     void end_arrives(const Event& e, int64_t now);
     void end_action(const Event& e, bool on, int64_t now);
     bool hold_back(const Event& e) const;
+    bool held_start(const Event& e) const;
+    bool pan_input(const Event& e, int64_t now);
     bool turning() const
     {
         return phase_ == Phase::PageExit || phase_ == Phase::PageEnter || phase_ == Phase::HomeExit ||
@@ -860,6 +862,9 @@ private:
     bool reversible() const;
     void drop_vol_due(const Event& e);
     bool drops_volume(const Event& e) const;
+    bool panning() const { return phase_ == Phase::Home && pan_moving_; }
+    bool pan_settling() const { return panning() && !pan_finishing_; }
+    bool pan_pressed(const Event& e) const { return e.pressed() >= pan_from_ && e.pressed() < pan_until_; }
     bool continuation(const Event& e) const;
     bool motion_input(const Event& e, int64_t now);
     void exit_stack();
@@ -1047,6 +1052,12 @@ private:
     bool pan_layers(bool front, int64_t now);
     void pan_begin(fx x, int64_t now);
     void pan_drag(fx x);
+    void pan_run(bool front, int64_t now);
+    void pan_retarget(bool front, int64_t now);
+    void pan_land(int64_t now);
+    void pan_window();
+    void pan_stop(int64_t now);
+    void pan_drop();
     void pan_end(bool commit, int64_t now);
     void quickplay_event(const Event& e, int64_t now);
     void play_tile(int64_t now);
@@ -1334,7 +1345,9 @@ private:
     std::vector<uint32_t> newest_, pending_newest_;
     AlbumMoves pending_moves_;
     uint64_t last_played_ = 0;
-    bool qp_front_ = false, pan_moving_ = false, pan_drag_ = false, front_dirty_ = true;
+    bool qp_front_ = false, pan_moving_ = false, pan_drag_ = false, pan_finishing_ = false;
+    bool front_dirty_ = true;
+    int64_t pan_from_ = -1, pan_until_ = -1;
     bool pan_front_ = false, pan_stale_ = false, pan_built_ = false, pan_end_built_ = false;
     int menu_band_ = 0, qp_band_ = -1;
     bool menu_level_ok_ = false;
@@ -1511,7 +1524,6 @@ private:
     int64_t var_at_ = -1, lyr_back_at_ = -1;
     bool var_in_ = false, lyr_fade_ = false;
     std::string sheet_bt_path_;
-    int pending_home_ = 0;
     bool vol_tab_[2] = {}, vol_held_[2] = {}, vol_guard_[2] = {};
     int nav_rep_ = 0, nav_rep_bit_ = 0;
     int64_t nav_rep_at_ = -1, nav_rep_press_ = -1;

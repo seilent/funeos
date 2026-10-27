@@ -1,18 +1,18 @@
 vec hello helper control
-hex hello 2b0001040100010400464453560201000103010001040800030000000000000005070073766364656d6f060400a0283501
+hex hello 2b0001040100010400464453560201000103010002040800030000000000000005070073766364656d6f060400a0283501
 dec hello len 43
 dec hello type HELLO
 dec hello flags 0x04
 dec hello seq 1
 dec hello body.magic 1448297542
 dec hello body.major 1
-dec hello body.minor 1
+dec hello body.minor 2
 dec hello body.features 3
 dec hello body.id svcdemo
 dec hello body.version 20261024
 act hello accept
 vec hello_reply funeos control
-hex hello_reply 5e0001010100010400464453560201000103010001040800030000000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
+hex hello_reply 5e0001010100010400464453560201000103010002040800040000000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
 hex hello_reply 080100000801000108010002080100030801000408010005080100060801000708010008
 dec hello_reply len 94
 dec hello_reply type HELLO
@@ -20,8 +20,8 @@ dec hello_reply flags 0x01
 dec hello_reply seq 1
 dec hello_reply body.magic 1448297542
 dec hello_reply body.major 1
-dec hello_reply body.minor 1
-dec hello_reply body.features 3
+dec hello_reply body.minor 2
+dec hello_reply body.features 4
 dec hello_reply body.image v0.3.2-50-g59cfc7c
 dec hello_reply body.imageSeq 3002
 dec hello_reply body.board v1
@@ -387,6 +387,16 @@ dec end body.stream 1
 dec end body.gen 2
 dec end body.status ok
 act end accept
+vec end_changed helper data
+hex end_changed 12003e004600010400010000000204000200000003010002
+dec end_changed len 18
+dec end_changed type END
+dec end_changed flags 0x00
+dec end_changed seq 70
+dec end_changed body.stream 1
+dec end_changed body.gen 2
+dec end_changed body.status changed
+act end_changed accept
 vec end_failed helper data
 hex end_failed 1c003e00190001040001000000020400020000000301000104070072656675736564
 dec end_failed len 28

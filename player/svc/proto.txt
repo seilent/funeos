@@ -1,7 +1,7 @@
 const uuid acea834d-5b8f-48c8-bacf-193072b2d711
 const magic 0x56534446
 const major 1
-const minor 1
+const minor 2
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 61434
@@ -42,6 +42,8 @@ const storeKbMax 1024
 const maxFileMbMax 4095
 const cardFloorMbMin 512
 const connsMax 4
+const changedMax 4
+const changedWindowMs 60000
 err unknown 1
 err badValue 2
 err busy 3
@@ -55,6 +57,7 @@ err held 10
 err cancelled 11
 feature resume 0
 feature bulk 1
+feature changed 2
 enum BOARD 0 ap80
 enum BOARD 1 v1
 enum BOARD 2 r1
@@ -110,6 +113,7 @@ enum VERB 4 download
 enum VERB 5 remove
 enum END_STATUS 0 ok
 enum END_STATUS 1 failed
+enum END_STATUS 2 changed
 enum FORMAT 0 flac
 enum FORMAT 1 mp4
 enum FORMAT 2 wav

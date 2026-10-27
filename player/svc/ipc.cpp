@@ -276,6 +276,8 @@ std::vector<uint8_t> svc_formats()
     return out;
 }
 
+uint64_t svc_features() { return uint64_t(1) << sp::feature::changed; }
+
 LinkWriter svc_hello_reply(const std::string& image, uint32_t image_seq, uint8_t board, uint64_t features)
 {
     namespace t = sp::tag::HELLO_reply;

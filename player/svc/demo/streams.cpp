@@ -80,20 +80,25 @@ uint8_t demo_format(DemoFormat f)
                                    : sp::val::FORMAT::flac;
 }
 
-uint64_t demo_key(DemoFormat f, uint32_t seconds, uint8_t track)
+uint64_t demo_key(DemoFormat f, uint32_t seconds, uint8_t track, uint32_t rate, uint8_t bits)
 {
-    return kKeyMark | (uint64_t)track << 40 | (uint64_t)f << 32 | seconds;
+    uint64_t x = (rate == 48000 ? 1u : rate == 96000 ? 2u : 0u) | (bits == 24 ? 4u : 0u);
+    return kKeyMark | x << 48 | (uint64_t)track << 40 | (uint64_t)f << 32 | seconds;
 }
 
 bool demo_track(uint64_t key, DemoTrack& out)
 {
     uint32_t s = (uint32_t)key;
     uint8_t f = (uint8_t)(key >> 32);
-    if ((key & (0xffull << 56)) != kKeyMark || (key >> 48 & 0xff) || f > (uint8_t)DemoFormat::Adts || !s || s > 3600)
+    uint8_t x = (uint8_t)(key >> 48);
+    if ((key & (0xffull << 56)) != kKeyMark || (x & 0xf8) || (x & 3) == 3 || f > (uint8_t)DemoFormat::Adts || !s ||
+        s > 3600 || (f == (uint8_t)DemoFormat::Adts && x))
         return false;
     out.format = (DemoFormat)f;
     out.seconds = s;
     out.track = (uint8_t)(key >> 40);
+    out.rate = (x & 3) == 1 ? 48000 : (x & 3) == 2 ? 96000 : kDemoRate;
+    out.bits = x & 4 ? 24 : 16;
     return true;
 }
 
@@ -107,7 +112,15 @@ int16_t demo_sample(uint64_t frame, int ch, uint8_t track)
     return (int16_t)((int)(x % 4001) - 2000);
 }
 
-DemoBytes::DemoBytes(const DemoTrack& t, uint64_t start) : t_(t), start_(start)
+int32_t demo_value(const DemoTrack& t, uint64_t frame, int ch)
+{
+    if (t.format == DemoFormat::Adts)
+        return 0;
+    int32_t v = demo_sample(frame, ch, t.track);
+    return t.bits == 24 ? v * 256 + (int32_t)((frame * 31 + (uint64_t)ch * 7 + t.track) & 0xff) : v;
+}
+
+DemoBytes::DemoBytes(const DemoTrack& t, uint64_t start, bool total) : t_(t), start_(start)
 {
     uint64_t frames = t.frames();
     if (t.format == DemoFormat::Adts) {
@@ -117,7 +130,8 @@ DemoBytes::DemoBytes(const DemoTrack& t, uint64_t start) : t_(t), start_(start)
         return;
     }
     if (t.format == DemoFormat::Wav) {
-        uint64_t data = (frames - std::min(frames, start)) * 4;
+        uint32_t fb = 2u * t.bits / 8;
+        uint64_t data = (frames - std::min(frames, start)) * fb;
         head_.insert(head_.end(), {'R', 'I', 'F', 'F'});
         put_le(head_, 36 + data, 4);
         head_.insert(head_.end(), {'W', 'A', 'V', 'E', 'f', 'm', 't', ' '});
@@ -125,9 +139,9 @@ DemoBytes::DemoBytes(const DemoTrack& t, uint64_t start) : t_(t), start_(start)
         put_le(head_, 1, 2);
         put_le(head_, 2, 2);
         put_le(head_, t.rate, 4);
-        put_le(head_, (uint64_t)t.rate * 4, 4);
-        put_le(head_, 4, 2);
-        put_le(head_, 16, 2);
+        put_le(head_, (uint64_t)t.rate * fb, 4);
+        put_le(head_, fb, 2);
+        put_le(head_, t.bits, 2);
         head_.insert(head_.end(), {'d', 'a', 't', 'a'});
         put_le(head_, data, 4);
         size_ = head_.size() + data;
@@ -140,7 +154,7 @@ DemoBytes::DemoBytes(const DemoTrack& t, uint64_t start) : t_(t), start_(start)
     si[1] = kDemoBlock & 0xff;
     si[2] = kDemoBlock >> 8;
     si[3] = kDemoBlock & 0xff;
-    uint64_t bits = (uint64_t)t.rate << 44 | (uint64_t)1 << 41 | (uint64_t)15 << 36 | frames;
+    uint64_t bits = (uint64_t)t.rate << 44 | (uint64_t)1 << 41 | (uint64_t)(t.bits - 1) << 36 | (total ? frames : 0);
     for (int i = 0; i < 8; i++)
         si[10 + i] = (uint8_t)(bits >> (56 - 8 * i));
     head_.insert(head_.end(), si, si + 34);
@@ -154,7 +168,7 @@ DemoBytes::DemoBytes(const DemoTrack& t, uint64_t start) : t_(t), start_(start)
 size_t DemoBytes::frame_bytes(uint64_t block) const
 {
     uint64_t n = std::min<uint64_t>(kDemoBlock, t_.frames() - block * kDemoBlock);
-    return 4 + utf8_len(block) + (n < kDemoBlock ? 2 : 0) + 1 + 2 * (1 + (size_t)n * 2) + 2;
+    return 4 + utf8_len(block) + (n < kDemoBlock ? 2 : 0) + 1 + 2 * (1 + (size_t)n * (t_.bits / 8)) + 2;
 }
 
 void DemoBytes::build(uint64_t block)
@@ -166,8 +180,9 @@ void DemoBytes::build(uint64_t block)
     frame_.clear();
     frame_.push_back(0xff);
     frame_.push_back(0xf8);
-    frame_.push_back((uint8_t)((n < kDemoBlock ? 0x70 : 0xc0) | (t_.rate == 44100 ? 9 : 0)));
-    frame_.push_back(0x18);
+    uint8_t rate = t_.rate == 44100 ? 0x09 : t_.rate == 48000 ? 0x0a : t_.rate == 96000 ? 0x0b : 0x00;
+    frame_.push_back((uint8_t)((n < kDemoBlock ? 0x70 : 0xc0) | rate));
+    frame_.push_back(t_.bits == 24 ? 0x1c : 0x18);
     utf8_put(frame_, block);
     if (n < kDemoBlock) {
         frame_.push_back((uint8_t)((n - 1) >> 8));
@@ -177,7 +192,9 @@ void DemoBytes::build(uint64_t block)
     for (int ch = 0; ch < 2; ch++) {
         frame_.push_back(0x02);
         for (uint64_t i = 0; i < n; i++) {
-            uint16_t v = (uint16_t)demo_sample(block * kDemoBlock + i, ch, t_.track);
+            uint32_t v = (uint32_t)demo_value(t_, block * kDemoBlock + i, ch);
+            if (t_.bits == 24)
+                frame_.push_back((uint8_t)(v >> 16));
             frame_.push_back((uint8_t)(v >> 8));
             frame_.push_back((uint8_t)v);
         }
@@ -204,10 +221,9 @@ size_t DemoBytes::read(uint64_t off, uint8_t* dst, size_t n)
             continue;
         }
         if (t_.format == DemoFormat::Wav) {
-            uint64_t b = at - head_.size();
-            uint64_t f = start_ + b / 4;
-            uint16_t v = (uint16_t)demo_sample(f, (int)(b / 2 % 2), t_.track);
-            dst[done++] = (uint8_t)(b % 2 ? v >> 8 : v);
+            uint64_t bs = t_.bits / 8, b = at - head_.size();
+            uint32_t v = (uint32_t)demo_value(t_, start_ + b / (2 * bs), (int)(b / bs % 2));
+            dst[done++] = (uint8_t)(v >> (8 * (b % bs)));
             continue;
         }
         if (at < at_off_) {
@@ -231,6 +247,16 @@ std::string DemoServer::identity(uint64_t key) const { return svc_track_path(kSv
 
 void DemoServer::put(uint8_t type, const LinkWriter& w) { out_.push_back(svc_packet(type, 0, 0, w)); }
 
+void DemoServer::end(uint32_t stream, uint32_t gen, uint8_t status, const char* reason)
+{
+    namespace t = sp::tag::END;
+    LinkWriter w;
+    w.u32(t::stream, stream).u32(t::gen, gen).u8(t::status, status);
+    if (reason)
+        w.str(t::reason, reason);
+    put(sp::msg::END, w);
+}
+
 void DemoServer::handle(const SvcMessage& m)
 {
     uint32_t id = (uint32_t)m.body.u("stream");
@@ -240,15 +266,14 @@ void DemoServer::handle(const SvcMessage& m)
         s.gen = ++gens_;
         std::string sid;
         if (!svc_track_key(m.body.str("path"), sid, s.key) || sid != kSvcDemoId || !demo_track(s.key, s.t)) {
-            LinkWriter w;
-            w.u32(sp::tag::END::stream, id).u32(sp::tag::END::gen, s.gen).u8(sp::tag::END::status,
-                                                                             sp::val::END_STATUS::failed);
-            w.str(sp::tag::END::reason, "not found");
-            put(sp::msg::END, w);
+            end(id, s.gen, sp::val::END_STATUS::failed, "not found");
             return;
         }
-        s.bytes = std::make_unique<DemoBytes>(s.t, 0);
-        std::string ident = identity(s.key);
+        auto alt = served_.find(s.key);
+        if (alt != served_.end())
+            s.t = alt->second;
+        s.bytes = std::make_unique<DemoBytes>(s.t, 0, lengths_);
+        std::string ident = identity(s.key) + (alt != served_.end() ? "b" : "");
         uint64_t resume = m.body.u("resume");
         if (resume && m.body.str("identity") == ident && resume <= s.bytes->size())
             s.sent = resume;
@@ -257,8 +282,8 @@ void DemoServer::handle(const SvcMessage& m)
         w.u32(t::stream, id).u32(t::gen, s.gen);
         if (sized_)
             w.u64(t::size, s.bytes->size());
-        w.flag(t::timed, true)
-            .u64(t::lengthSamples, s.t.frames())
+        w.flag(t::timed, timed_)
+            .u64(t::lengthSamples, lengths_ ? s.t.frames() : 0)
             .u32(t::rate, s.t.rate)
             .u8(t::format, demo_format(s.t.format))
             .bytes(t::identity, ident.data(), ident.size());
@@ -282,6 +307,19 @@ void DemoServer::handle(const SvcMessage& m)
         if (it == streams_.end())
             return;
         Stream& s = it->second;
+        uint32_t gen = (uint32_t)m.body.u("gen");
+        if (seeks_.size() < 4096)
+            seeks_.push_back({id, gen, (uint32_t)m.body.u("ms"), paths_[id]});
+        namespace v = sp::val::END_STATUS;
+        const char* why = s.changed && !changes_ ? "quality changed" : nullptr;
+        if (cross_)
+            end(id, s.gen, s.changed && changes_ ? v::changed : v::failed, why);
+        if (s.changed || fault_ == DemoFault::SeekFail) {
+            s.gen = gen;
+            s.done = true;
+            end(id, gen, s.changed && changes_ ? v::changed : v::failed, why);
+            return;
+        }
         uint64_t frames = s.t.frames();
         uint64_t to = std::min(frames ? frames - 1 : 0, (uint64_t)m.body.u("ms") * s.t.rate / 1000);
         uint64_t start = s.t.format == DemoFormat::Flac ? to - to % kDemoBlock : to;
@@ -289,9 +327,9 @@ void DemoServer::handle(const SvcMessage& m)
             uint64_t au = (to + kDemoAdtsDelay) / kDemoAu;
             start = au && (au - 1) * kDemoAu > kDemoAdtsDelay ? (au - 1) * kDemoAu - kDemoAdtsDelay : 0;
         }
-        s.bytes = std::make_unique<DemoBytes>(s.t, start);
+        s.bytes = std::make_unique<DemoBytes>(s.t, start, lengths_);
         s.old_sent = s.gen && fault_ == DemoFault::OldGen;
-        s.gen = (uint32_t)m.body.u("gen");
+        s.gen = gen;
         s.sent = s.limit = 0;
         s.done = false;
         namespace t = sp::tag::SEEKED;
@@ -317,6 +355,22 @@ bool DemoServer::pump(int64_t now_ms)
         Stream& s = e.second;
         if (s.done)
             continue;
+        bool waits = fault_ == DemoFault::Change && !s.changed && (!change_key_ || s.key == change_key_) &&
+                     !served_.count(s.key);
+        if (waits && (s.sent >= change_after_ || kick_.load())) {
+            kick_ = false;
+            s.changed = s.done = true;
+            served_[s.key] = change_key_ ? change_to_ : s.t;
+            fired_++;
+            if (!cross_) {
+                if (changes_)
+                    end(e.first, s.gen, sp::val::END_STATUS::changed);
+                else
+                    end(e.first, s.gen, sp::val::END_STATUS::failed, "quality changed");
+            }
+            any = true;
+            continue;
+        }
         namespace t = sp::tag::DATA;
         if (s.old_sent) {
             s.old_sent = false;
@@ -327,6 +381,8 @@ bool DemoServer::pump(int64_t now_ms)
             any = true;
         }
         if (s.sent >= s.bytes->size()) {
+            if (waits)
+                continue;
             LinkWriter w;
             w.u32(sp::tag::END::stream, e.first).u32(sp::tag::END::gen, s.gen).u8(sp::tag::END::status,
                                                                                   sp::val::END_STATUS::ok);
@@ -337,7 +393,7 @@ bool DemoServer::pump(int64_t now_ms)
         }
         uint64_t top = s.limit && fault_ == DemoFault::PastLimit ? s.limit + 1 : s.limit;
         uint64_t room = top > s.sent ? top - s.sent : 0;
-        if (!room)
+        if (!room || starve_)
             continue;
         size_t n = (size_t)std::min<uint64_t>({room, (uint64_t)sp::dataBytes, s.bytes->size() - s.sent});
         if (drip_) {
@@ -348,6 +404,8 @@ bool DemoServer::pump(int64_t now_ms)
         }
         std::vector<uint8_t> buf(n);
         n = s.bytes->read(s.sent, buf.data(), n);
+        if (fault_ == DemoFault::BadTail && s.t.format == DemoFormat::Flac && n && s.sent + n == s.bytes->size())
+            buf[n - 1] ^= 0xff;
         uint64_t off = s.sent + (fault_ == DemoFault::OffHi ? 1 : 0);
         LinkWriter w;
         w.u32(t::stream, e.first).u32(t::gen, s.gen).u64(t::offset, off).bytes(t::bytes, buf.data(), n);

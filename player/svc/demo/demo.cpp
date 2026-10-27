@@ -407,7 +407,7 @@ bool track_rec(uint64_t key, LinkWriter& w)
         .u16(v::trackNo, t.track)
         .u16(v::discNo, 1)
         .u32(v::rate, t.rate)
-        .u8(v::bits, 16)
+        .u8(v::bits, t.bits)
         .u8(v::format, demo_format(t.format));
     w.rec(sp::tag::TRACKS::track, e);
     return true;
@@ -471,7 +471,10 @@ void stream_pref(const std::string& v)
     server->set_fault(v == "offhi"       ? DemoFault::OffHi
                       : v == "pastlimit" ? DemoFault::PastLimit
                       : v == "oldgen"    ? DemoFault::OldGen
+                      : v == "seekfail"  ? DemoFault::SeekFail
                                          : DemoFault::None);
+    if (v == "change")
+        server->set_change(0, DemoTrack{}, 65536);
     lyrics_bad = v == "lyricsbad";
     tracks_mode = v;
     if (v == "storeone")
@@ -489,6 +492,10 @@ void handle(const SvcMessage& m, int f)
     if (f >= 0)
         close(f);
     switch (type) {
+    case sp::msg::HELLO:
+        if (rep && server)
+            server->set_changes(m.body.u("features") >> sp::feature::changed & 1);
+        break;
     case sp::msg::PING:
         if (!rep)
             send(sp::msg::PING, (uint8_t)sp::flagReply, m.frame.seq, LinkWriter());

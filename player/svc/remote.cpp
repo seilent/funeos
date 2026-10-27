@@ -106,6 +106,8 @@ int64_t RemoteRing::cap_bytes() const
 
 fa::Ready RemoteRing::ready_locked(int64_t off, int64_t n) const
 {
+    if (changed)
+        return fa::Ready::Changed;
     if (moved)
         return fa::Ready::Moved;
     int64_t end = size >= 0 ? size : ended ? hi : -1;
@@ -151,6 +153,14 @@ void RemoteRing::fail_locked()
     failed = true;
     limit = std::max(hi, lo);
     reserve_locked();
+}
+
+void RemoteRing::change_locked(uint32_t g)
+{
+    drop_locked();
+    changed = true;
+    seeking = seek_out = moved = false;
+    gen = g;
 }
 
 void RemoteRing::trim_locked()
@@ -203,7 +213,7 @@ int64_t RemoteSource::copy_at(void* dst, int64_t n, int64_t off)
     {
         std::lock_guard<std::mutex> g(ring_->mu);
         RemoteRing& r = *ring_;
-        if (r.moved || n <= 0 || off < r.lo || off >= r.hi)
+        if (r.moved || r.changed || n <= 0 || off < r.lo || off >= r.hi)
             return 0;
         m = std::min(n, r.hi - off);
         uint8_t* out = static_cast<uint8_t*>(dst);
@@ -238,7 +248,7 @@ void RemoteSource::want_at(int64_t off, int64_t n, fa::Waker* w)
 bool RemoteSource::in_window(int64_t off) const
 {
     std::lock_guard<std::mutex> g(ring_->mu);
-    return ring_->moved || (off >= ring_->lo && off <= ring_->lo + ring_->cap_bytes());
+    return ring_->moved || ring_->changed || (off >= ring_->lo && off <= ring_->lo + ring_->cap_bytes());
 }
 
 bool RemoteSource::timed() const
@@ -274,6 +284,10 @@ int64_t RemoteSource::seek_ms(uint32_t ms)
         RemoteRing& r = *ring_;
         if (!r.timed)
             return -1;
+        if (r.changed) {
+            abort();
+            return -1;
+        }
         r.stale_locked();
         r.drop_locked();
         r.ended = r.failed = r.moved = false;
@@ -385,7 +399,7 @@ void RemoteHub::open_locked(RemoteRing& r)
 void RemoteHub::credit_locked(RemoteRing& r, bool force)
 {
     r.credit_due = false;
-    if (!attached_ || !r.opened || r.seeking || r.moved || r.ended || r.failed)
+    if (!attached_ || !r.opened || r.seeking || r.moved || r.changed || r.ended || r.failed)
         return;
     uint32_t others = g_reserved.load() - r.reserved;
     int64_t room = (int64_t)(kRemoteChunksMax > others ? kRemoteChunksMax - others : 0) * kRemoteChunk;
@@ -414,7 +428,7 @@ void RemoteHub::attach(Send send, const void* owner)
     told_ = false;
     for (auto& e : rings_) {
         std::lock_guard<std::mutex> rg(e.second->mu);
-        if (e.second->ended && !e.second->seeking)
+        if ((e.second->ended && !e.second->seeking) || e.second->failed || e.second->changed)
             continue;
         if (e.second->ever)
             stat_.restarts++;
@@ -505,7 +519,7 @@ size_t RemoteHub::wanting() const
     size_t n = 0;
     for (const auto& e : rings_) {
         std::lock_guard<std::mutex> rg(e.second->mu);
-        n += !e.second->ended || e.second->seeking;
+        n += (!e.second->ended || e.second->seeking) && !e.second->failed && !e.second->changed;
     }
     return n;
 }
@@ -566,19 +580,37 @@ SvcFault RemoteHub::handle(const SvcMessage& m, int64_t now_ms, const void* owne
         f = seeked(r, m.body);
         break;
     case sp::msg::END:
-        f = ended(r, m.body);
+        f = ended(r, m.body, now_ms);
         break;
     default:
         return SvcFault::Direction;
     }
     if (f != SvcFault::None) {
-        r.fail_locked();
+        fail(r);
         stat_.faults++;
         fprintf(stderr, "funeos: svc: %s stream %u: %s in %s\n", id_.c_str(), r.id, svc_fault_name(f),
                 link_msg(kSvcTable, m.frame.type) ? link_msg(kSvcTable, m.frame.type)->name : "?");
     }
     r.wake_locked();
     return f;
+}
+
+void RemoteHub::fail(RemoteRing& r)
+{
+    if (!r.failed)
+        stat_.failed++;
+    r.moved = false;
+    r.fail_locked();
+}
+
+bool RemoteHub::change_ok(int64_t now_ms)
+{
+    while (!changes_.empty() && now_ms - changes_.front() >= sp::changedWindowMs)
+        changes_.pop_front();
+    if ((int64_t)changes_.size() >= sp::changedMax)
+        return false;
+    changes_.push_back(now_ms);
+    return true;
 }
 
 bool RemoteHub::spend(int64_t& budget, int64_t cost)
@@ -601,40 +633,53 @@ SvcFault RemoteHub::opened(RemoteRing& r, const LinkBody& b)
     fa::Container c;
     if (!b.has("format") || !advertised((uint8_t)b.u("format")) || !format_of((uint8_t)b.u("format"), c))
         return SvcFault::Value;
-    if (r.resume) {
-        r.resume = false;
+    uint8_t format = (uint8_t)b.u("format");
+    uint64_t length = b.u("lengthSamples"), delay = b.u("delay");
+    bool same = timed == r.timed && (uint32_t)rate == r.rate && format == r.format && delay == r.delay &&
+                length == r.length;
+    bool resume = r.resume;
+    r.resume = false;
+    if (resume && ident == r.identity && size == r.size && same) {
         r.gen = gen;
-        if (ident == r.identity && size == r.size && timed == r.timed && (uint32_t)rate == r.rate &&
-            (uint8_t)b.u("format") == r.format && b.u("delay") == r.delay) {
-            stat_.resumes++;
-            credit_locked(r, true);
-            return SvcFault::None;
-        }
-        r.drop_locked();
-        r.identity = ident;
-        r.stale += 2 * (int64_t)kRemoteChunk;
-        if (r.timed)
-            r.moved = true;
-        else
-            r.failed = true;
+        stat_.resumes++;
+        credit_locked(r, true);
         return SvcFault::None;
     }
-    if (r.ever && r.seeked && !r.seeking) {
-        r.gen = gen;
+    if (resume || (r.ever && r.seeked && !r.seeking)) {
         r.drop_locked();
-        r.identity = ident;
         r.stale += 2 * (int64_t)kRemoteChunk;
-        r.moved = true;
+        r.gen = gen;
+        r.identity = ident;
+        if (!r.timed) {
+            fail(r);
+        } else if (same) {
+            r.size = size;
+            r.moved = true;
+        } else {
+            r.change_locked(gen);
+            stat_.changes++;
+        }
+        return SvcFault::None;
+    }
+    if (r.ever && !same) {
+        r.identity = ident;
+        if (r.timed) {
+            r.change_locked(gen);
+            stat_.changes++;
+        } else {
+            r.gen = gen;
+            fail(r);
+        }
         return SvcFault::None;
     }
     r.gen = gen;
     r.ever = true;
     r.size = size;
     r.timed = timed;
-    r.length = b.u("lengthSamples");
+    r.length = length;
     r.rate = (uint32_t)rate;
-    r.format = (uint8_t)b.u("format");
-    r.delay = b.u("delay");
+    r.format = format;
+    r.delay = delay;
     r.identity = ident;
     if (r.seeking) {
         r.want_gen = gen + 1;
@@ -656,7 +701,7 @@ SvcFault RemoteHub::data(RemoteRing& r, const LinkBody& b, int64_t now_ms)
         return SvcFault::Unasked;
     const LinkField* d = b.get("bytes");
     int64_t n = d ? (int64_t)d->s.size() : 0;
-    if (gen < r.gen || r.failed || (r.seeking && gen == r.gen) || (r.moved && gen == r.gen)) {
+    if (gen < r.gen || r.failed || r.changed || (r.seeking && gen == r.gen) || (r.moved && gen == r.gen)) {
         stat_.dropped++;
         return spend(r.stale, n) ? SvcFault::None : SvcFault::Value;
     }
@@ -673,7 +718,7 @@ SvcFault RemoteHub::data(RemoteRing& r, const LinkBody& b, int64_t now_ms)
             uint8_t* c = chunk_new();
             if (!c) {
                 stat_.misses++;
-                r.fail_locked();
+                fail(r);
                 return SvcFault::None;
             }
             r.chunks.push_back(c);
@@ -699,7 +744,7 @@ SvcFault RemoteHub::data(RemoteRing& r, const LinkBody& b, int64_t now_ms)
 SvcFault RemoteHub::seeked(RemoteRing& r, const LinkBody& b)
 {
     uint32_t gen = (uint32_t)b.u("gen");
-    if ((r.seek_out && gen < r.want_gen) || (!r.seek_out && gen <= r.gen)) {
+    if (r.changed || (r.seek_out && gen < r.want_gen) || (!r.seek_out && gen <= r.gen)) {
         stat_.dropped++;
         return spend(r.stale, kRemoteStaleMsg) ? SvcFault::None : SvcFault::Value;
     }
@@ -717,32 +762,48 @@ SvcFault RemoteHub::seeked(RemoteRing& r, const LinkBody& b)
     return SvcFault::None;
 }
 
-SvcFault RemoteHub::ended(RemoteRing& r, const LinkBody& b)
+SvcFault RemoteHub::ended(RemoteRing& r, const LinkBody& b, int64_t now_ms)
 {
+    namespace v = sp::val::END_STATUS;
     uint32_t gen = (uint32_t)b.u("gen");
-    if (!r.opened && r.asked && b.u("status") == sp::val::END_STATUS::failed) {
+    uint64_t status = b.u("status");
+    if (!r.opened && r.asked && status != v::ok) {
         r.asked = false;
-        r.failed = true;
+        fail(r);
         return SvcFault::None;
     }
     if (!r.opened)
         return SvcFault::Unasked;
-    if (gen < r.gen || r.seeking || r.moved || r.failed) {
+    uint32_t at = r.seek_out ? r.want_gen : r.gen;
+    bool here = gen == at && !r.seek_out;
+    if (r.changed || r.failed || (r.seeking && !r.seek_out) || gen < at ||
+        (here && r.moved && status != v::changed) || (here && r.ended && status == v::changed)) {
         stat_.dropped++;
         return spend(r.stale, kRemoteStaleMsg) ? SvcFault::None : SvcFault::Value;
     }
-    if (gen != r.gen)
+    if (gen != at || (r.seek_out && status == v::ok) || (status == v::changed && !r.timed))
         return SvcFault::Value;
-    if (b.u("status") == sp::val::END_STATUS::ok) {
-        if (r.size >= 0 && r.hi != r.size)
-            return SvcFault::Value;
-        r.ended = true;
-        r.size = r.hi;
-        r.limit = r.hi;
-        r.reserve_locked();
-    } else {
-        r.fail_locked();
+    if (status == v::changed && change_ok(now_ms)) {
+        r.change_locked(gen);
+        stat_.changes++;
+        return SvcFault::None;
     }
+    if (status != v::ok) {
+        if (r.seek_out) {
+            r.seeking = r.seek_out = false;
+            r.gen = gen;
+        }
+        fail(r);
+        return SvcFault::None;
+    }
+    if (r.size >= 0 && r.hi != r.size)
+        return SvcFault::Value;
+    if (!r.ended)
+        r.stale_locked();
+    r.ended = true;
+    r.size = r.hi;
+    r.limit = r.hi;
+    r.reserve_locked();
     return SvcFault::None;
 }
 

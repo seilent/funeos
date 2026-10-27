@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "1"},
+    {"minor", "2"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -57,8 +57,10 @@ inline constexpr Const kConsts[] = {
     {"maxFileMbMax", "4095"},
     {"cardFloorMbMin", "512"},
     {"connsMax", "4"},
+    {"changedMax", "4"},
+    {"changedWindowMs", "60000"},
 };
-inline constexpr int kConstCount = 44;
+inline constexpr int kConstCount = 46;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -78,8 +80,9 @@ inline constexpr int kErrCount = 11;
 inline constexpr Code kFeatures[] = {
     {"resume", 0},
     {"bulk", 1},
+    {"changed", 2},
 };
-inline constexpr int kFeatureCount = 2;
+inline constexpr int kFeatureCount = 3;
 
 inline constexpr EnumValue kEnums[] = {
     {"BOARD", 0, "ap80"},
@@ -137,6 +140,7 @@ inline constexpr EnumValue kEnums[] = {
     {"VERB", 5, "remove"},
     {"END_STATUS", 0, "ok"},
     {"END_STATUS", 1, "failed"},
+    {"END_STATUS", 2, "changed"},
     {"FORMAT", 0, "flac"},
     {"FORMAT", 1, "mp4"},
     {"FORMAT", 2, "wav"},
@@ -154,7 +158,7 @@ inline constexpr EnumValue kEnums[] = {
     {"EVENT_KIND", 1, "position"},
     {"EVENT_KIND", 2, "ended"},
 };
-inline constexpr int kEnumCount = 71;
+inline constexpr int kEnumCount = 72;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "helper", "req"},
@@ -407,7 +411,7 @@ inline constexpr int kTagCount = 194;
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 1;
+inline constexpr int64_t minor = 2;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -448,6 +452,8 @@ inline constexpr int64_t storeKbMax = 1024;
 inline constexpr int64_t maxFileMbMax = 4095;
 inline constexpr int64_t cardFloorMbMin = 512;
 inline constexpr int64_t connsMax = 4;
+inline constexpr int64_t changedMax = 4;
+inline constexpr int64_t changedWindowMs = 60000;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -466,6 +472,7 @@ inline constexpr uint8_t cancelled = 11;
 namespace feature {
 inline constexpr int resume = 0;
 inline constexpr int bulk = 1;
+inline constexpr int changed = 2;
 }
 
 namespace msg {
@@ -592,6 +599,7 @@ inline constexpr uint8_t remove = 5;
 namespace END_STATUS {
 inline constexpr uint8_t ok = 0;
 inline constexpr uint8_t failed = 1;
+inline constexpr uint8_t changed = 2;
 }
 namespace FORMAT {
 inline constexpr uint8_t flac = 0;

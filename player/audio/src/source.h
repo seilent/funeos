@@ -18,7 +18,7 @@ public:
     virtual int64_t pread(void* dst, int64_t n, int64_t off) = 0;
 };
 
-enum class Ready : uint8_t { Yes, Wait, End, Failed, Moved };
+enum class Ready : uint8_t { Yes, Wait, End, Failed, Moved, Changed };
 enum class StreamRole : uint8_t { Next, Current, Fade };
 enum class Container : uint8_t { Flac, Mp4, Wav, Aiff, Caf, Mp3, Vorbis, Opus, Ape, Dsd, Adts };
 

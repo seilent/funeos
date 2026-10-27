@@ -1554,7 +1554,7 @@ void Engine::decode_loop()
             bool ok;
             StreamSource* now_src = ra->current_stream();
             bool reuse = keep_dec && now_src && now_src == keep_src && now_src->timed() &&
-                         ra->current_path() == p && !primed_for(i);
+                         now_src->ready(1) != Ready::Changed && ra->current_path() == p && !primed_for(i);
             if (!reuse)
                 keep_dec.reset();
             if (reuse) {
@@ -1612,7 +1612,10 @@ void Engine::decode_loop()
                     stop_here();
                     return;
                 }
+                bool other = reuse && dec->error() == kTimedChanged;
                 dec.reset();
+                if (other)
+                    continue;
                 err = "seek failed";
             }
             if (!dec) {
@@ -1784,9 +1787,10 @@ void Engine::decode_loop()
                 stream_fails = 0;
                 uint32_t w = written();
                 uint32_t target = c.has_key ? latest_with_key(c.key, w ? w : UINT32_MAX) : w;
-                uint32_t t = cur;
+                uint32_t t = cur, rate = c.rate;
                 if (Hist* h = find_hist(target)) {
                     t = h->track;
+                    rate = rate ? rate : h->rate;
                 } else if (c.has_key) {
                     for (uint32_t i = 0; i < queue.size(); i++)
                         if (key_of(i) == c.key) {
@@ -1797,15 +1801,24 @@ void Engine::decode_loop()
                 bool deferred = prime_after;
                 drop_tail();
                 flush_all();
-                uint64_t at = in_len(cur, in_dec(c.frame, c.rate));
-                if (dec && target && gen == target && dec->seek(at_ms(queue[cur].begin_ms) + at)) {
+                uint64_t at = in_len(cur, in_dec(c.frame, rate));
+                bool here = dec && target && gen == target;
+                StreamSource* cs = ra->current_stream();
+                if (here && dec->seek(at_ms(queue[cur].begin_ms) + at)) {
                     gen = next_gen++;
                     hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec->format().rate};
                     frame = at;
                     if (deferred)
                         preload_next();
+                } else if (here && cs && cs->ready(1) == Ready::Failed) {
+                    fprintf(stderr, "funeos: decode %s: seek failed\n", queue[cur].path.c_str());
+                    event(EngineEvent::DecodeFailed, key_of(cur));
+                    stream_fails = 1;
+                    open_track(cur + 1, 0, 0, true);
                 } else {
-                    open_track(t, c.frame, c.rate, false);
+                    if (here && dec->error() == kTimedChanged)
+                        dec.reset();
+                    open_track(t, c.frame, rate, false);
                 }
             }
         }
@@ -1829,6 +1842,10 @@ void Engine::decode_loop()
         }
         if (prime_job && (prime_index != cur + 1 || !primed_for(prime_index)))
             prime_drop();
+        if (prime_job && prime_src && prime_src->ready_at(0, 1) == Ready::Changed) {
+            prime_drop();
+            preload_next();
+        }
         if (stalled && !ra->current_stream() && tail_holds())
             unstall();
         if (stalled && !ra->current_stream())
@@ -1935,9 +1952,9 @@ void Engine::decode_loop()
                     int64_t tail_b = ts && dec->length() && sz > 0 ? int64_t(xl * uint64_t(sz) / dec->length()) : 0;
                     Ready held = ts ? ts->ready(tail_b) : Ready::Yes;
                     uint64_t br = ts && dec->length() && sz > 0 ? uint64_t(sz) * f.rate / dec->length() : 0;
-                    bool keeps = !ts || (held != Ready::Failed &&
-                                         (held == Ready::End || ts->ahead() >= uint64_t(tail_b) || !ts->rate() ||
-                                          ts->rate() >= br));
+                    bool gone = held == Ready::Failed || held == Ready::Changed || held == Ready::Moved;
+                    bool keeps = !ts || (!gone && (held == Ready::End || ts->ahead() >= uint64_t(tail_b) ||
+                                                   !ts->rate() || ts->rate() >= br));
                     if (!keeps || !start_fade(xl))
                         x_skip = gen;
                     continue;
@@ -1950,7 +1967,7 @@ void Engine::decode_loop()
             int64_t sz = cs->size();
             int64_t need_b = len && sz > 0 ? int64_t(uint64_t(frames) * uint64_t(sz) / len) + kGateSlack : kGateSlack;
             Ready rd = cs->ready(need_b);
-            if (stalled && rd != Ready::Wait && rd != Ready::Moved) {
+            if (stalled && rd != Ready::Wait && rd != Ready::Moved && rd != Ready::Changed) {
                 uint64_t br = sz > 0 && len && f.rate ? uint64_t(sz) * f.rate / len : 0;
                 uint64_t held_ms = ring_ms() + (br ? cs->ahead() * 1000 / br : 0);
                 bool end = sz >= 0 && cs->tell() + int64_t(cs->ahead()) >= sz;

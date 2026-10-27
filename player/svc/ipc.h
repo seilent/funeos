@@ -68,6 +68,7 @@ struct SvcHelloInfo {
 
 SvcFault svc_hello_check(const LinkBody& b, const SvcManifest& m, SvcHelloInfo& out);
 std::vector<uint8_t> svc_formats();
+uint64_t svc_features();
 LinkWriter svc_hello_reply(const std::string& image, uint32_t image_seq, uint8_t board, uint64_t features);
 
 class SvcRates {

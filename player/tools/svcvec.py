@@ -1,7 +1,7 @@
 import struct, sys
 
 tab = sys.argv[1]
-tags, enums, msgs, consts = {}, {}, {}, {}
+tags, enums, msgs, consts, feats = {}, {}, {}, {}, {}
 for line in open(tab):
     f = line.split()
     if not f:
@@ -10,6 +10,8 @@ for line in open(tab):
         consts[f[1]] = f[2]
     elif f[0] == 'enum':
         enums.setdefault(f[1], {})[f[3]] = int(f[2])
+    elif f[0] == 'feature':
+        feats[f[1]] = int(f[2])
     elif f[0] == 'msg':
         msgs[f[1]] = int(f[2], 16)
     elif f[0] == 'tag':
@@ -111,7 +113,7 @@ magic = int(consts['magic'], 16)
 H, F = 'helper', 'funeos'
 C, D = 'control', 'data'
 vec('hello', H, C, 'HELLO', 4, 1, [('magic', magic), ('major', 1), ('minor', int(consts['minor'])), ('features', 3), ('id', 'svcdemo'), ('version', 20261024)])
-vec('hello_reply', F, C, 'HELLO', 1, 1, [('magic', magic), ('major', 1), ('minor', int(consts['minor'])), ('features', 3), ('image', 'v0.3.2-50-g59cfc7c'), ('imageSeq', 3002), ('board', 'v1')] + [('format', f) for f in ['flac', 'mp4', 'wav', 'aiff', 'caf', 'mp3', 'vorbis', 'opus', 'adts']])
+vec('hello_reply', F, C, 'HELLO', 1, 1, [('magic', magic), ('major', 1), ('minor', int(consts['minor'])), ('features', 1 << feats['changed']), ('image', 'v0.3.2-50-g59cfc7c'), ('imageSeq', 3002), ('board', 'v1')] + [('format', f) for f in ['flac', 'mp4', 'wav', 'aiff', 'caf', 'mp3', 'vorbis', 'opus', 'adts']])
 vec('ping', F, C, 'PING', 4, 2, [])
 vec('ping_reply', H, C, 'PING', 1, 2, [])
 vec('ping_helper', H, C, 'PING', 4, 3, [])
@@ -148,6 +150,7 @@ vec('credit', F, D, 'CREDIT', 0, 0, [('stream', 1), ('gen', 1), ('limit', 262144
 vec('seek', F, D, 'SEEK', 0, 23, [('stream', 1), ('ms', 120000), ('gen', 2)])
 vec('seeked', H, D, 'SEEKED', 0, 23, [('stream', 1), ('gen', 2), ('startSample', 11520000)])
 vec('end', H, D, 'END', 0, 24, [('stream', 1), ('gen', 2), ('status', 'ok')])
+vec('end_changed', H, D, 'END', 0, 70, [('stream', 1), ('gen', 2), ('status', 'changed')])
 vec('end_failed', H, D, 'END', 0, 25, [('stream', 1), ('gen', 2), ('status', 'failed'), ('reason', 'refused')])
 vec('close', F, D, 'CLOSE', 0, 26, [('stream', 1)])
 vec('lyrics_get', F, C, 'LYRICS_GET', 4, 27, [('key', 202)])

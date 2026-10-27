@@ -1325,7 +1325,8 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
             kill_run(svc_fault_name(f), true, now);
             return;
         }
-        send(sp::msg::HELLO, (uint8_t)sp::flagReply, seq, svc_hello_reply(o_.image, o_.image_seq, o_.board, 0));
+        send(sp::msg::HELLO, (uint8_t)sp::flagReply, seq,
+             svc_hello_reply(o_.image, o_.image_seq, o_.board, svc_features()));
         if (!run_ || run_->phase == SvcPhase::Kill)
             return;
         r.phase = SvcPhase::Ready;

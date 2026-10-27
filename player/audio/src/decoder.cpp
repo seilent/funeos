@@ -189,6 +189,12 @@ public:
     {
         if (!in_)
             return -1;
+        if (held_ && frames) {
+            held_ = false;
+            memcpy(dst, last_.data(), last_.size());
+            pos_++;
+            return 1;
+        }
         int64_t n = in_->read(dst, frames);
         if (n > 0)
             pos_ += uint64_t(n);
@@ -200,6 +206,8 @@ public:
     {
         if (in_ && !broken_ && frame == pos_)
             return true;
+        held_ = false;
+        last_.clear();
         in_.reset();
         broken_ = true;
         uint64_t ms = frame * 1000 / fmt_.rate;
@@ -215,7 +223,7 @@ public:
         uint64_t at = src_->start_frame();
         if (f.rate != fmt_.rate || f.channels != fmt_.channels || f.bytes != fmt_.bytes || f.bits != fmt_.bits ||
             at > frame) {
-            err_ = "timed seek changed the stream";
+            err_ = kTimedChanged;
             return false;
         }
         if (frame - at > uint64_t(kTimedSlackMs) * fmt_.rate / 1000) {
@@ -236,8 +244,14 @@ public:
             int64_t n = in_->read(scratch_.data(), uint32_t(std::min<uint64_t>(kStep, frame - pos_)));
             if (n == kReadAgain)
                 continue;
+            if (n == 0 && !length_ && !last_.empty() && !src_->aborted()) {
+                held_ = true;
+                pos_--;
+                break;
+            }
             if (n <= 0)
                 return false;
+            last_.assign(scratch_.begin() + long(n - 1) * fb, scratch_.begin() + long(n) * fb);
             pos_ += uint64_t(n);
         }
         broken_ = false;
@@ -248,9 +262,9 @@ private:
     StreamSource* src_;
     std::unique_ptr<Decoder> in_;
     bool dop_;
-    bool broken_ = false;
+    bool broken_ = false, held_ = false;
     uint64_t pos_ = 0;
-    std::vector<uint8_t> scratch_;
+    std::vector<uint8_t> scratch_, last_;
 };
 
 }

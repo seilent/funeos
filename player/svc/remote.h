@@ -36,7 +36,7 @@ struct RemoteRing {
     std::string path;
     uint32_t gen = 0, want_gen = 0;
     bool asked = false, resume = false, opened = false, seeking = false, seek_out = false, ended = false, failed = false;
-    bool moved = false, timed = false, ever = false, seeked = false;
+    bool moved = false, changed = false, timed = false, ever = false, seeked = false;
     int64_t size = -1;
     uint64_t length = 0, start = 0, delay = 0;
     uint32_t rate = 0;
@@ -64,6 +64,7 @@ struct RemoteRing {
     void stale_locked();
     void reserve_locked();
     void fail_locked();
+    void change_locked(uint32_t g);
 };
 
 class RemoteSource : public fa::StreamSource {
@@ -99,7 +100,7 @@ private:
 
 struct RemoteStat {
     uint32_t opens = 0, seeks = 0, closes = 0, credits = 0, resumes = 0, restarts = 0, faults = 0, dropped = 0;
-    uint32_t misses = 0;
+    uint32_t misses = 0, changes = 0, failed = 0;
 };
 
 class RemoteHub : public std::enable_shared_from_this<RemoteHub> {
@@ -150,7 +151,9 @@ private:
     SvcFault opened(RemoteRing& r, const LinkBody& b);
     SvcFault data(RemoteRing& r, const LinkBody& b, int64_t now_ms);
     SvcFault seeked(RemoteRing& r, const LinkBody& b);
-    SvcFault ended(RemoteRing& r, const LinkBody& b);
+    SvcFault ended(RemoteRing& r, const LinkBody& b, int64_t now_ms);
+    bool change_ok(int64_t now_ms);
+    void fail(RemoteRing& r);
     bool spend(int64_t& budget, int64_t cost);
     bool clipped_locked() const;
 
@@ -158,6 +161,7 @@ private:
     mutable std::mutex mu_;
     std::map<uint32_t, std::shared_ptr<RemoteRing>> rings_;
     std::deque<std::pair<uint32_t, int64_t>> tombs_;
+    std::deque<int64_t> changes_;
     int64_t unknown_ = 0;
     bool told_ = false;
     uint32_t next_ = 0;

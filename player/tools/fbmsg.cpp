@@ -56,7 +56,8 @@ int main(int argc, char** argv)
         ttf.insert(ttf.end(), buf, buf + n);
     fclose(f);
     stbtt_fontinfo font;
-    if (ttf.empty() || !stbtt_InitFont(&font, ttf.data(), stbtt_GetFontOffsetForIndex(ttf.data(), 0))) {
+    int off = ttf.empty() ? -1 : stbtt_GetFontOffsetForIndex(ttf.data(), 0);
+    if (off < 0 || !stbtt_InitFont(&font, ttf.data(), off)) {
         fprintf(stderr, "fbmsg: %s: not a font\n", argv[1]);
         return 1;
     }

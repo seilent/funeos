@@ -390,7 +390,8 @@ struct Font {
 static bool load_font(Font& f, const std::vector<uint8_t>& ttf, float px)
 {
     stbtt_fontinfo info;
-    if (ttf.empty() || !stbtt_InitFont(&info, ttf.data(), stbtt_GetFontOffsetForIndex(ttf.data(), 0)))
+    int off = ttf.empty() ? -1 : stbtt_GetFontOffsetForIndex(ttf.data(), 0);
+    if (off < 0 || !stbtt_InitFont(&info, ttf.data(), off))
         return false;
     float sc = stbtt_ScaleForPixelHeight(&info, px);
     int asc, desc, gap;

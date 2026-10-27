@@ -50,8 +50,10 @@ pkg_elf() {
         h=$("$bin/$tc_host-readelf" -h "$f")
         grep -q 'Machine: *MIPS R3000' <<<"$h" && grep -q 'Flags:.*, o32' <<<"$h" && ! grep -q nan2008 <<<"$h" ||
             { echo "$me: $f is not an o32 legacy NaN MIPS ELF" >&2; exit 1; }
-        ! "$bin/$tc_host-readelf" -lW "$f" | grep -qE '^ *(INTERP|DYNAMIC) ' || { echo "$me: $f is not static" >&2; exit 1; }
-        "$bin/$tc_host-readelf" -A "$f" | grep -q 'FP ABI: *Hard float' || { echo "$me: $f is not hard float" >&2; exit 1; }
+        h=$("$bin/$tc_host-readelf" -lW "$f")
+        ! grep -qE '^ *(INTERP|DYNAMIC) ' <<<"$h" || { echo "$me: $f is not static" >&2; exit 1; }
+        h=$("$bin/$tc_host-readelf" -A "$f")
+        grep -q 'FP ABI: *Hard float' <<<"$h" || { echo "$me: $f is not hard float" >&2; exit 1; }
         [[ ! -u $f && ! -g $f ]] || { echo "$me: $f is setuid or setgid" >&2; exit 1; }
     done
     repro_check "$pkgout" "$cache" "$repo" -- "$@"

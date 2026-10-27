@@ -115,7 +115,7 @@ public:
                 return -1;
             }
         }
-        return done;
+        return !done && read_err_ ? -1 : int64_t(done);
     }
 
     bool seek(uint64_t frame) override

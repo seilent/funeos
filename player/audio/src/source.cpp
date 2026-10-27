@@ -134,6 +134,18 @@ int64_t StreamSource::pread(void* dst, int64_t n, int64_t off)
 }
 
 std::atomic<int> ReadAhead::inject_fail{0};
+std::atomic<int> ReadAhead::inject_eio_at{-1};
+
+static ssize_t file_pread(int fd, void* dst, size_t n, int64_t off)
+{
+    int at = ReadAhead::inject_eio_at.load();
+    if (at >= 0 && off + int64_t(n) > at) {
+        ReadAhead::inject_eio_at = 0;
+        errno = EIO;
+        return -1;
+    }
+    return ::pread(fd, dst, n, off);
+}
 
 ReadAhead::ReadAhead(uint32_t capacity, uint32_t chunk) : cap_(capacity), chunk_(chunk), stream_(this)
 {
@@ -288,9 +300,10 @@ bool ReadAhead::fill(Slot& s, uint64_t at)
         return false;
     ssize_t r;
     do {
-        r = ::pread(s.fd, buf_ + off, size_t(n), s.file_hi);
+        r = file_pread(s.fd, buf_ + off, size_t(n), s.file_hi);
     } while (r < 0 && errno == EINTR);
     if (r <= 0) {
+        s.failed = s.failed || r < 0;
         s.size = s.file_hi;
         return false;
     }
@@ -361,7 +374,7 @@ int64_t ReadAhead::Stream::read(void* dst, int64_t n)
         if (!ra_->fill(a, a.ring_lo + uint64_t(a.file_hi - a.file_lo)))
             break;
     }
-    return done;
+    return done == 0 && n > 0 && a.failed ? -1 : done;
 }
 
 bool ReadAhead::Stream::seek(int64_t pos)
@@ -390,10 +403,12 @@ int64_t ReadAhead::Stream::pread(void* dst, int64_t n, int64_t off)
         return -1;
     int64_t done = 0;
     while (done < n) {
-        ssize_t r = ::pread(a.fd, static_cast<uint8_t*>(dst) + done, size_t(n - done), off + done);
+        ssize_t r = file_pread(a.fd, static_cast<uint8_t*>(dst) + done, size_t(n - done), off + done);
         if (r < 0 && errno == EINTR)
             continue;
-        if (r <= 0)
+        if (r < 0)
+            return done ? done : -1;
+        if (r == 0)
             break;
         done += r;
     }

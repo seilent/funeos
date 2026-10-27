@@ -84,6 +84,7 @@ public:
     ReadAhead& operator=(const ReadAhead&) = delete;
 
     static std::atomic<int> inject_fail;
+    static std::atomic<int> inject_eio_at;
 
     bool ok() const { return buf_ != nullptr; }
     bool open_current(const std::string& path);
@@ -109,6 +110,7 @@ private:
         int64_t file_hi = 0;
         uint64_t ring_lo = 0;
         bool started = false;
+        bool failed = false;
         std::string path;
         std::shared_ptr<StreamSource> stream;
     };

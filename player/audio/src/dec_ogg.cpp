@@ -1,3 +1,4 @@
+#include <cerrno>
 #include <cstdio>
 #include <ivorbisfile.h>
 #include <opusfile.h>
@@ -15,7 +16,10 @@ int64_t src_base(Source* s, int whence)
 size_t ov_src_read(void* ptr, size_t size, size_t nmemb, void* u)
 {
     int64_t r = static_cast<Source*>(u)->read(ptr, int64_t(size * nmemb));
-    return r > 0 ? size_t(r) / (size ? size : 1) : 0;
+    if (r > 0)
+        return size_t(r) / (size ? size : 1);
+    errno = r < 0 ? EIO : 0;
+    return 0;
 }
 
 int ov_src_seek(void* u, ogg_int64_t off, int whence)

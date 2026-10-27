@@ -11,37 +11,46 @@ namespace fa {
 
 namespace {
 
+struct DrIo {
+    Source* src = nullptr;
+    bool failed = false;
+};
+
 size_t src_read(void* u, void* out, size_t n)
 {
-    int64_t r = static_cast<Source*>(u)->read(out, int64_t(n));
+    DrIo* io = static_cast<DrIo*>(u);
+    int64_t r = io->src->read(out, int64_t(n));
+    if (r < 0)
+        io->failed = true;
     return r > 0 ? size_t(r) : 0;
 }
 
-bool src_seek(Source* s, int offset, int origin)
+bool src_seek(void* u, int offset, int origin)
 {
+    Source* s = static_cast<DrIo*>(u)->src;
     int64_t base = origin == 0 ? 0 : origin == 1 ? s->tell() : s->size();
     return s->seek(base + offset);
 }
 
 drflac_bool32 flac_seek(void* u, int offset, drflac_seek_origin o)
 {
-    return src_seek(static_cast<Source*>(u), offset, o == DRFLAC_SEEK_SET ? 0 : o == DRFLAC_SEEK_CUR ? 1 : 2);
+    return src_seek(u, offset, o == DRFLAC_SEEK_SET ? 0 : o == DRFLAC_SEEK_CUR ? 1 : 2);
 }
 
 drflac_bool32 flac_tell(void* u, drflac_int64* c)
 {
-    *c = static_cast<Source*>(u)->tell();
+    *c = static_cast<DrIo*>(u)->src->tell();
     return DRFLAC_TRUE;
 }
 
 drwav_bool32 wav_seek(void* u, int offset, drwav_seek_origin o)
 {
-    return src_seek(static_cast<Source*>(u), offset, o == DRWAV_SEEK_SET ? 0 : o == DRWAV_SEEK_CUR ? 1 : 2);
+    return src_seek(u, offset, o == DRWAV_SEEK_SET ? 0 : o == DRWAV_SEEK_CUR ? 1 : 2);
 }
 
 drwav_bool32 wav_tell(void* u, drwav_int64* c)
 {
-    *c = static_cast<Source*>(u)->tell();
+    *c = static_cast<DrIo*>(u)->src->tell();
     return DRWAV_TRUE;
 }
 
@@ -54,7 +63,8 @@ public:
     }
     bool open(Source* src, std::string& err) override
     {
-        f_ = drflac_open(src_read, flac_seek, flac_tell, src, nullptr);
+        io_.src = src;
+        f_ = drflac_open(src_read, flac_seek, flac_tell, &io_, nullptr);
         if (!f_) {
             err = "flac open failed";
             return false;
@@ -68,13 +78,14 @@ public:
     }
     int64_t read(void* dst, uint32_t frames) override
     {
-        if (fmt_.bytes == 2)
-            return int64_t(drflac_read_pcm_frames_s16(f_, frames, static_cast<drflac_int16*>(dst)));
-        return int64_t(drflac_read_pcm_frames_s32(f_, frames, static_cast<drflac_int32*>(dst)));
+        uint64_t n = fmt_.bytes == 2 ? drflac_read_pcm_frames_s16(f_, frames, static_cast<drflac_int16*>(dst))
+                                     : drflac_read_pcm_frames_s32(f_, frames, static_cast<drflac_int32*>(dst));
+        return n == 0 && io_.failed ? -1 : int64_t(n);
     }
     bool seek(uint64_t frame) override { return drflac_seek_to_pcm_frame(f_, frame); }
 
 private:
+    DrIo io_;
     drflac* f_ = nullptr;
 };
 
@@ -87,7 +98,8 @@ public:
     }
     bool open(Source* src, std::string& err) override
     {
-        bool ok = drwav_init(&w_, src_read, wav_seek, wav_tell, src, nullptr);
+        io_.src = src;
+        bool ok = drwav_init(&w_, src_read, wav_seek, wav_tell, &io_, nullptr);
         std::string name = w_.container == drwav_container_aiff ? "aiff" : "wav";
         if (!ok) {
             err = name + " open failed";
@@ -111,13 +123,14 @@ public:
     }
     int64_t read(void* dst, uint32_t frames) override
     {
-        if (fmt_.bytes == 2)
-            return int64_t(drwav_read_pcm_frames_s16(&w_, frames, static_cast<drwav_int16*>(dst)));
-        return int64_t(drwav_read_pcm_frames_s32(&w_, frames, static_cast<drwav_int32*>(dst)));
+        uint64_t n = fmt_.bytes == 2 ? drwav_read_pcm_frames_s16(&w_, frames, static_cast<drwav_int16*>(dst))
+                                     : drwav_read_pcm_frames_s32(&w_, frames, static_cast<drwav_int32*>(dst));
+        return n == 0 && io_.failed ? -1 : int64_t(n);
     }
     bool seek(uint64_t frame) override { return drwav_seek_to_pcm_frame(&w_, frame); }
 
 private:
+    DrIo io_;
     drwav w_{};
     bool open_ = false;
 };

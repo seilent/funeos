@@ -277,6 +277,12 @@ public:
     Over overlay() const { return over_; }
     bool overlay_moving() const { return over_ != Over::None && over_moving_; }
     bool overlay_closing() const { return overlay_moving() && over_closing_; }
+    bool overlay_unprompted() const { return rise_tag_ && bar_kind(); }
+    struct System {
+        int& n;
+        explicit System(App& a) : n(a.system_depth_) { n++; }
+        ~System() { n--; }
+    };
     int focus() const { return focus_; }
     pos64 home_offset() const { return home_scroll_.pos(); }
     void select(int64_t now);
@@ -1228,6 +1234,7 @@ private:
     bool drag_top_ = false, drag_scrolled_ = false;
     fx drag_y_min_ = 0;
     int64_t over_start_ = 0, rise_end_ = -1;
+    bool rise_tag_ = false, own_open_ = false;
     int rise_seq_ = -1, back_ms_ = -1;
     fx back_from_ = 0, back_o_ = 0;
     bool lift_open_ = false, lifting_ = false;
@@ -1541,7 +1548,7 @@ private:
     std::vector<Held> held_;
     bool held_due_ = false, held_replay_ = false, held_target_ = false, held_band_ = false, held_tap_ = false;
     bool held_dev_ = false, held_drop_ = false, device_pop_ = false;
-    int input_depth_ = 0;
+    int input_depth_ = 0, system_depth_ = 0;
     int held_seg_ = -1;
     Event held_down_;
     bool exit_hold_ = false;

@@ -76,6 +76,12 @@ Ev key_of(Ev k)
     }
 }
 
+bool pick_or_move(Ev k)
+{
+    return k == Ev::KnobCw || k == Ev::KnobCcw || k == Ev::KnobSelect || k == Ev::Play || k == Ev::Prev ||
+           k == Ev::Next || k == Ev::PrevHold || k == Ev::NextHold;
+}
+
 bool press_end(Ev k)
 {
     return k == Ev::PrevHoldEnd || k == Ev::NextHoldEnd || k == Ev::RemoteRewEnd || k == Ev::RemoteFfEnd ||
@@ -2659,6 +2665,7 @@ void App::begin_overlay(Over k, int64_t now)
     motion_begin(now);
     rise_seq_ = motion_seq_;
     rise_end_ = -1;
+    rise_tag_ = system_depth_ > 0 && input_depth_ == 0 && !own_open_;
     back_ms_ = -1;
     over_dirty_ = true;
     lift_open_ = k == Over::Sheet && (sheet_.value || sheet_.choice || sheet_.eq);
@@ -3034,6 +3041,7 @@ void App::show_note(SdNote n, int64_t now)
 
 void App::sys_event(const SysEvent& e, int64_t now)
 {
+    System sys(*this);
     now_ = now;
     power_sync(now);
     if (po_ && (e.type == SysEvent::Toast || e.type == SysEvent::LowBattery || e.type == SysEvent::UpdateFailed)) {
@@ -3559,6 +3567,7 @@ bool App::output_effective() const
 
 void App::media_key(const Event& e, int64_t now)
 {
+    System sys(*this);
     cancel_exit();
     if (!screen_on() && !off_key(e.kind)) {
         note_off_input(now);
@@ -5667,7 +5676,7 @@ bool App::overlay_settle(int64_t now)
     over_moving_ = false;
     if (over_closing_) {
         over_ = Over::None;
-        over_closing_ = false;
+        over_closing_ = rise_tag_ = false;
         full_ = page_full_ = front_dirty_ = true;
         motion_end(now);
         return false;
@@ -5706,6 +5715,7 @@ bool App::row_reopen(int64_t now)
         return false;
     RowReturn r = row_return_;
     row_return_ = {};
+    own_open_ = true;
     if (r.kind == 1 && phase_ == Phase::Page && top() == PageId::Settings)
         open_row_sheet(SettingsPage::Key::DateTime, r.key, now);
     if (r.kind == 2 && phase_ == Phase::Page)
@@ -5717,6 +5727,7 @@ bool App::row_reopen(int64_t now)
         if (row_field())
             open_adjust(Adj::Field, now);
     }
+    own_open_ = false;
     return over_ != Over::None;
 }
 
@@ -5745,7 +5756,7 @@ void App::resume_keyboard()
     if (over_ != Over::None || !kbd_.active() || pair_wait_ || !page_settled())
         return;
     over_ = Over::Keyboard;
-    over_moving_ = over_closing_ = false;
+    over_moving_ = over_closing_ = rise_tag_ = false;
     over_dirty_ = true;
     toast_drawn_ = false;
 }
@@ -6127,8 +6138,11 @@ void App::search_tick(int64_t now)
     search_poll(now);
     if (search_kbd_ && phase_ == Phase::Page && top() != PageId::Search)
         search_kbd_ = false;
-    if (search_kbd_ && phase_ == Phase::Page && over_ == Over::None && !storage_)
+    if (search_kbd_ && phase_ == Phase::Page && over_ == Over::None && !storage_) {
+        own_open_ = true;
         search_keyboard(now);
+        own_open_ = false;
+    }
     if (over_ != Over::Keyboard || !kbd_.active() || kbd_.request().target != KbTarget::Search)
         return;
     if (kbd_.text() != search_typed_) {
@@ -6477,7 +6491,7 @@ void App::overlay_event(const Event& e, int64_t now)
             else if (scrim)
                 row_drop(now);
         } else if (i >= 0) {
-            if (confirm_dialog() && (rise_end_ < 0 || touch_at_ <= rise_end_))
+            if ((confirm_dialog() || rise_tag_) && (rise_end_ < 0 || touch_at_ <= rise_end_))
                 break;
             menu_.list().set_focus(i, 0, now, false);
             accept_menu(now);
@@ -7133,7 +7147,9 @@ void App::adjust_tick(int64_t now)
         adj_lp_at_ = -1;
         adj_down_ = false;
         adj_hit_ = -1;
+        input_depth_++;
         adjust_typed(adj_num_, now);
+        input_depth_--;
     }
 }
 
@@ -8044,7 +8060,15 @@ bool App::motion_input(const Event& e, int64_t now)
         held_back(now);
         return true;
     }
-    if (off_ || held_at(now) || touch || press_end(e.kind) || !(over_motion() || turning()))
+    if (off_ || held_at(now) || touch || press_end(e.kind))
+        return false;
+    if (overlay_unprompted() && !over_closing_ && pick_or_move(e.kind) && (rise_end_ < 0 || e.pressed() <= rise_end_)) {
+        if (over_motion())
+            overlay_land(now);
+        hide_saver(now);
+        return true;
+    }
+    if (!(over_motion() || turning()))
         return false;
     if (reversible() && (e.kind == Ev::KnobDouble || (board::kHasNav && e.kind == Ev::PlayDouble))) {
         motion_reverse(now);
@@ -9231,6 +9255,7 @@ void App::wifi_model(const WifiModel& m, int64_t now)
 
 void App::tick(int64_t now)
 {
+    System sys(*this);
     now_ = now;
     power_sync(now);
     adjust_tick(now);
@@ -9398,8 +9423,10 @@ void App::tick(int64_t now)
         over_ == Over::None) {
         SettingsPage::Key k = pd_value_;
         pd_value_ = SettingsPage::Key::None;
+        own_open_ = true;
         if (settings_.focus_on(k, now))
             open_value_sheet(now);
+        own_open_ = false;
     }
     if (!stack_.empty() && top() == PageId::Bt) {
         bt_page_.set_codec(codec_value());
@@ -9417,8 +9444,10 @@ void App::tick(int64_t now)
         over_ == Over::None && usb_dac_page_.idle(now)) {
         SettingsPage::Key k = pd_value_;
         pd_value_ = SettingsPage::Key::None;
+        own_open_ = true;
         if (usb_dac_page_.focus_on(UsbDacPage::Act::Gain))
             open_usb_dac_sheet(k, now);
+        own_open_ = false;
     }
     std::vector<std::pair<std::string, std::string>> notes = eqs_.take_notes();
     for (const auto& n : notes)
@@ -11085,6 +11114,7 @@ void App::apply_search(int64_t now)
 void App::frame(int64_t now, Presenter& p)
 {
     FrameMark mark(fonts_, p, framing_);
+    System sys(*this);
     now_ = now;
     fonts_ui(now);
     fonts_.begin_frame(land_glyphs_ ? -1 : kGlyphCap);
@@ -12318,6 +12348,7 @@ void App::phone_art(BtArtEvent e)
 
 void App::bt_event(const BtEvent& e, int64_t now)
 {
+    System sys(*this);
     if (e.type == BtEvent::Removed) {
         eqs_.forget_headset(bt_address(e.path), now);
         return;

@@ -2,6 +2,7 @@
 
 #include "../core/log.h"
 #include "../lib/art.h"
+#include "../ui/app.h"
 #include "server.h"
 
 namespace fd {
@@ -274,6 +275,7 @@ void LinkServer::image_done(PushDone& d, int64_t now)
 
 void LinkServer::art_done(int64_t now)
 {
+    App::System sys(app_);
     if (!art_)
         return;
     PushDone d;

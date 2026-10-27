@@ -67,6 +67,7 @@ void LinkServer::watch(Peer& p)
 
 void LinkServer::open(int fd, const std::string& device, bool refused, int64_t now)
 {
+    App::System sys(app_);
     auto p = std::make_unique<Peer>();
     p->device = device;
     p->refused = refused;
@@ -289,6 +290,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
 
 void LinkServer::poll(int64_t now)
 {
+    App::System sys(app_);
     next_at_ = -1;
     gone_.clear();
     if (draft_wait_ && !app_.link_draft_open()) {

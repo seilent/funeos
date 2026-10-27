@@ -1792,6 +1792,8 @@ void Engine::decode_loop()
             prime_drop();
         if (stalled && !ra->current_stream() && tail_holds())
             unstall();
+        if (stalled && !ra->current_stream())
+            stall_tick();
         if (gap_due) {
             if (!write_gap()) {
                 room_wait(ring_.room_need(0), ring_rate, batch_on());
@@ -1917,6 +1919,8 @@ void Engine::decode_loop()
                 bool more = !cs->full() || ring_.has_room(ring_.room_need(frames * fb));
                 if ((end || !more || (held_ms >= kUnstallMs && !under)) && tail_holds())
                     unstall();
+                else
+                    stall_tick();
             }
             if (rd == Ready::Wait) {
                 stall_tick();

@@ -28,7 +28,7 @@ vbmeta_max=1048576
 system_max=3145728000
 base=0x40400000
 cmdline_stock="init=/init androidboot.console=ttymxc1 androidboot.hardware=icx1293 cma=800M@0x400M-0xb7fM androidboot.primary_display=imx-drm firmware_class.path=/vendor/firmware transparent_hugepage=never androidboot.displaymode=720p buildvariant=user"
-cmdline="$cmdline_stock rootfstype=squashfs gpt_disk=mmcblk2 imx2_wdt.timeout=60"
+cmdline="$cmdline_stock rootfstype=squashfs gpt_disk=mmcblk2 imx2_wdt.timeout=60 galcore.recovery=1"
 shared=(usr/bin/funeos.sh usr/libexec/funeos-bounded.sh etc/init.d/S92_03_start_music_player)
 tools=(funeos funeos-abrefill funeos-fbmsg funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt funeos-drmprobe)
 dirs=(bin sbin usr usr/bin usr/sbin usr/share etc etc/init.d etc/funeos dev proc sys tmp data vendor mnt mnt/sd_0 root
@@ -631,6 +631,7 @@ assert cmd == cmdline, f"cmdline {cmd!r}"
 words = cmd.split()
 assert "gpt_disk=mmcblk2" in words and "gpt" not in words and "rootfstype=squashfs" in words, "cmdline words"
 assert "imx2_wdt.timeout=60" in words, "watchdog timeout"
+assert "galcore.recovery=1" in words, "gpu stall recovery"
 assert len(d) <= int(cap), f"{len(d)} bytes"
 note = ""
 if os.path.exists(stock):
@@ -638,8 +639,8 @@ if os.path.exists(stock):
     g = struct.unpack_from("<8s10I16s512s", s, 0)
     assert (g[2], g[4], g[5], g[6], g[7], g[8], g[9], g[10]) == (kaddr, raddr, ssz, saddr, tags, page, hv, osv), "header fields differ from stock"
     scmd = g[12].rstrip(b"\0").decode()
-    assert cmd == scmd + " rootfstype=squashfs gpt_disk=mmcblk2 imx2_wdt.timeout=60", "cmdline is not the stock one plus our words"
-    note = ", header fields as stock (second_addr 0x43400000, the dtb load address, no second image), cmdline the stock one plus rootfstype=squashfs gpt_disk=mmcblk2 imx2_wdt.timeout=60"
+    assert cmd == scmd + " rootfstype=squashfs gpt_disk=mmcblk2 imx2_wdt.timeout=60 galcore.recovery=1", "cmdline is not the stock one plus our words"
+    note = ", header fields as stock (second_addr 0x43400000, the dtb load address, no second image), cmdline the stock one plus rootfstype=squashfs gpt_disk=mmcblk2 imx2_wdt.timeout=60 galcore.recovery=1"
 print(f"fw-a105: boot.img v1, kernel equal to the output Image, ramdisk {rsz} bytes, {len(d)} of {cap} bytes{note}")
 EOF
     rd_check "$out/boot.img" "$dir/ramdisk.files" other=stock

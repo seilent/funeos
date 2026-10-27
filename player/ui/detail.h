@@ -103,6 +103,7 @@ public:
         return false;
     }
     virtual void hold_presses(int64_t now) { pane().hold_presses(now); }
+    virtual bool presses_rest(int64_t now) const { return pane().presses().rest(now); }
     virtual int64_t press_due(int64_t now) const { return pane().press_due(now); }
     virtual void key_down(int64_t now) { pane().key_down(now); }
     virtual void key_up(int64_t now) { pane().key_up(now); }
@@ -207,6 +208,13 @@ public:
             p.hold(now);
         DetailPage::hold_presses(now);
     }
+    bool presses_rest(int64_t now) const override
+    {
+        for (const Press& p : press_)
+            if (!p.rest(now))
+                return false;
+        return panes_[0].presses().rest(now) && panes_[1].presses().rest(now);
+    }
     void reset_presses() override
     {
         panes_[0].reset_presses();
@@ -309,6 +317,7 @@ public:
         back_press_.hold(now);
         list_.hold_presses(now);
     }
+    bool presses_rest(int64_t now) const override { return back_press_.rest(now) && list_.presses().rest(now); }
     int64_t press_due(int64_t now) const override;
     const Press& back_press() const { return back_press_; }
 

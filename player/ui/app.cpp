@@ -24,6 +24,8 @@
 
 namespace fd {
 
+std::atomic<uint32_t> g_snapshot_check_fails{0};
+
 namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
@@ -373,6 +375,23 @@ const char* guard_title(PageId id) { return id == PageId::UsbDac ? "usb dac" : "
 const char* guard_line() { return board::kKeyPlay < 0 ? "hold 2 s to leave" : "hold play 2 s to leave"; }
 
 const char* guard_hint() { return board::kKeyPlay < 0 ? "hold the title 2 s to leave" : "hold play 2 s to leave"; }
+
+void copy_surface(const Surface& src, const Surface& dst)
+{
+    constexpr bool rot = std::is_same_v<LiveL, Rot>;
+    int rows = rot ? dst.w : dst.h, n = rot ? dst.h : dst.w;
+    for (int r = 0; r < rows; r++)
+        copy_px(dst.px + (size_t)r * dst.stride, src.px + (size_t)r * src.stride, n);
+}
+
+uint32_t surface_diff(const Surface& a, const Surface& b)
+{
+    uint32_t n = 0;
+    for (int y = 0; y < kPortraitH; y++)
+        for (int x = 0; x < kPortraitW; x++)
+            n += a.at(x, y) != b.at(x, y);
+    return n;
+}
 
 }
 
@@ -2610,13 +2629,23 @@ void App::snapshot_page(int64_t now, bool hide_focus, bool chrome)
     snap_hide_ = hide_focus;
     snap_chrome_ = chrome;
     Owed o(fonts_, snap_owed_);
+    snapshot_state(now);
+    prof::Scope pl(prof::Layer0);
+    render_snapshot(layer_[0].surface(), now, hide_focus, chrome);
+}
+
+void App::snapshot_state(int64_t now)
+{
     land_pages();
     hold_presses(now);
     if (stack_.empty())
         ensure_sprites(now);
-    prof::Scope pl(prof::Layer0);
+}
+
+void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool chrome)
+{
     fonts_.begin_frame(-1);
-    Canvas c(layer_[0].surface());
+    Canvas c(dst);
     if (po_) {
         render_power(c);
         return;
@@ -5468,6 +5497,17 @@ void App::hold_presses(int64_t now)
     pair_page_.hold_presses(now);
     wifi_page_.hold_presses(now);
 }
+
+bool App::presses_rest(int64_t now) const
+{
+    return home_press_.rest(now) && home_items_.rest(now) && qp_.presses().rest(now) && np_.presses_rest(now) &&
+           hub_.presses_rest(now) && search_hub_.presses_rest(now) && artist_.presses_rest(now) &&
+           album_.presses_rest(now) && queue_.presses_rest(now) && playlists_.presses_rest(now) &&
+           list_page_.presses_rest(now) && history_.presses_rest(now) && stream_page_.presses_rest(now) &&
+           bt_page_.presses_rest(now) && pair_page_.presses_rest(now) && wifi_page_.presses_rest(now);
+}
+
+int App::play_state() const { return !player_ || player_->empty() ? 0 : player_->playing() ? 1 : 2; }
 
 void App::reset_presses()
 {
@@ -9368,7 +9408,7 @@ void App::tick(int64_t now)
     if (playlog_)
         playlog_->tick(now);
     card_log_tick(now);
-    int st = !player_ || player_->empty() ? 0 : player_->playing() ? 1 : 2;
+    int st = play_state();
     if (st != play_state_) {
         play_state_ = st;
         np_.invalidate();
@@ -9984,10 +10024,47 @@ PullDown::Info App::pulldown_info(int64_t now) const
     return i;
 }
 
+bool App::open_copy() const
+{
+    if (!pres_ || !pres_->last().px || over_ != Over::None || off_ || po_ || boot_logo_shown() || kbd_.active() ||
+        saver_.shown() || storage_ || toast_drawn_ || strip_drawn_)
+        return false;
+    if (animating() || play_state() != play_state_ || (player_ && player_->track_moved()) || frame_deferred_ ||
+        fonts_.owes() || !presses_rest(now_) || touch_down_ || bar_touch_ || qp_.pressed() ||
+        (phase_ == Phase::Page && !page_idle(top(), now_)))
+        return false;
+    return phase_ != Phase::Np || !np_.ticking();
+}
+
+void App::copy_page(const Surface& shown, int64_t now)
+{
+    snapshot_state(now);
+    std::unique_ptr<Buffer> ref;
+    if (snap_check_) {
+        ref = std::make_unique<Buffer>();
+        copy_surface(layer_[0].surface(), ref->surface());
+        render_snapshot(ref->surface(), now, false, true);
+    }
+    {
+        prof::Scope pl(prof::Layer0);
+        copy_surface(shown, layer_[0].surface());
+    }
+    snap_copies_++;
+    snap_owed_ = snap_hide_ = false;
+    snap_chrome_ = true;
+    uint32_t n = ref ? surface_diff(layer_[0].surface(), ref->surface()) : 0;
+    if (n) {
+        g_snapshot_check_fails++;
+        fprintf(stderr, "funeos: snapshot check: %u pixels differ\n", n);
+    }
+}
+
 void App::open_pulldown(int64_t now)
 {
     if ((over_ != Over::None && !(over_ == Over::PullDown && pull_.closing())) || storage_ || !page_settled())
         return;
+    now_ = now;
+    Surface shown = open_copy() ? pres_->last() : Surface{};
     land_np_fade();
     strip_.drop();
     cancel_touch();
@@ -9996,7 +10073,10 @@ void App::open_pulldown(int64_t now)
     over_ = Over::PullDown;
     over_closing_ = over_moving_ = false;
     over_start_ = now;
-    snapshot_page(now, false);
+    if (shown.px)
+        copy_page(shown, now);
+    else
+        snapshot_page(now, false);
     pull_.set(pulldown_info(now));
     pull_.open(now);
     over_dirty_ = true;
@@ -10440,7 +10520,8 @@ bool App::animating() const
         return true;
     if (phase_ == Phase::Page || phase_ == Phase::Np)
         return page_full_ || page_animating(top(), now_);
-    if (phase_ != Phase::Home || full_ || retry_ || pan_moving_ || (pan_drag_ && pan_.at(now_) != pan_drawn_))
+    if (phase_ != Phase::Home || full_ || retry_ || watermark_owed_ || pan_moving_ ||
+        (pan_drag_ && pan_.at(now_) != pan_drawn_))
         return true;
     if (home_scroll_.moving() || home_drag_)
         return true;
@@ -10510,8 +10591,9 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
     c.ground(dmg, tok::color_bg);
     if (peek && prefs().quickplay)
         draw_sprite(c, peek_sprite_, alpha256(peek_alpha(now)));
-    fonts_.draw(c, role::watermark.style(), kOsName, to64(tok::homeTextX), px(watermark_baseline() - home_off()), kWhite,
-                watermark_a);
+    if (!fonts_.draw(c, role::watermark.style(), kOsName, to64(tok::homeTextX), px(watermark_baseline() - home_off()),
+                     kWhite, watermark_a))
+        watermark_owed_ = true;
     if (show_bar && bar.a > 0)
         c.blend(bar.r, kWhite, bar.a);
     if (peek && !home_ring_rect(home_off()).intersect(dmg).empty())
@@ -10573,10 +10655,12 @@ Rect App::draw_home(int64_t now, Presenter& p)
             if (home_items_.stale((int)i, now))
                 dmg = dmg.unite(recs[i].r).unite(drawn_[i].r);
     }
+    if (watermark_owed_)
+        dmg = dmg.unite(watermark_rect());
     if (toast_.visible(now) && !dmg.intersect(toast_.rect()).empty())
         dmg = dmg.unite(toast_.rect());
     dmg = dmg.intersect(kScreen);
-    retry_ = false;
+    retry_ = watermark_owed_ = false;
     ring_drawn_ = ra;
     if (dmg.empty())
         return dmg;
@@ -11128,6 +11212,7 @@ void App::frame(int64_t now, Presenter& p)
     fonts_ui(now);
     fonts_.begin_frame(land_glyphs_ ? -1 : kGlyphCap);
     land_glyphs_ = false;
+    uint32_t deferrals = fonts_.deferrals();
     if (over_ != over_drawn_) {
         if (over_ == Over::None && over_drawn_ != Over::Volume && over_drawn_ != Over::Adjust)
             show_page_thumb(now);
@@ -11406,8 +11491,10 @@ void App::frame(int64_t now, Presenter& p)
             toast_.draw(c, fonts_, now);
         toast_drawn_ = true;
     }
-    if (!d.empty())
+    if (!d.empty()) {
+        frame_deferred_ = fonts_.deferrals() != deferrals;
         p.present(d);
+    }
 }
 
 void App::set_bt(BtSend* s, bool page)

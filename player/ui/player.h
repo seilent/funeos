@@ -203,6 +203,7 @@ public:
     std::vector<PlayEdge> take_edges() { return std::exchange(edges_, {}); }
     void set_boot_clock(std::function<int64_t()> f) { boot_ = std::move(f); }
     uint32_t key() const { return current_key(); }
+    bool track_moved() const { return current_key() != last_key_; }
     bool event_wakes() const { return eng_ && eng_->event_fd() >= 0; }
     void save_now();
 

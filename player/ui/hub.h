@@ -149,6 +149,13 @@ public:
         panes_[pivot_].cancel();
     }
     void hold_presses(int64_t now) { panes_[pivot_].hold_presses(now); }
+    bool presses_rest(int64_t now) const
+    {
+        for (const ListView& p : panes_)
+            if (!p.presses().rest(now))
+                return false;
+        return true;
+    }
     int64_t press_due(int64_t now) const { return panes_[pivot_].press_due(now); }
     void reset_presses()
     {

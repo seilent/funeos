@@ -1724,9 +1724,8 @@ bool Player::tick(int64_t now)
     if (want_ && build_->ready)
         finish();
     play_through();
-    uint32_t key = current_key();
-    bool changed = key != last_key_;
-    last_key_ = key;
+    bool changed = track_moved();
+    last_key_ = current_key();
     if (changed)
         idle_pos_ = 0;
     if (eng_) {

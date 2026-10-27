@@ -60,6 +60,7 @@ public:
     bool stale(int64_t now);
     bool animating(int64_t now) const;
     bool moving(int64_t now) const;
+    bool ticking() const;
     int64_t wake_at(int64_t pos, int64_t seen_at, int64_t now) const;
     Act event(const Event& e, int64_t now);
     int ring_focus() const { return title_focus_ ? -1 : ring_; }
@@ -158,6 +159,15 @@ public:
         for (Press& p : press_)
             p.hold(now);
     }
+    bool presses_rest(int64_t now) const
+    {
+        if (touch_down_)
+            return false;
+        for (const Press& p : press_)
+            if (!p.rest(now))
+                return false;
+        return true;
+    }
     const Press& press(int i) const { return press_[i]; }
     int64_t press_due(int64_t now) const;
     static constexpr int kBackPress = 3;
@@ -203,7 +213,6 @@ private:
     fx idle_alpha(int64_t now) const { return idle_fade_.at(now); }
     bool swapping(int64_t now) const;
     bool heart_shown() const { return variant_ || shown_.track != kNone; }
-    bool ticking() const;
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
     int lyric_index() const;
     int64_t line_due(int64_t pos, int64_t seen_at, int64_t now) const;

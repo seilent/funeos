@@ -646,6 +646,7 @@ Fonts::Glyph* Fonts::glyph(int fi, int px, int gid, int x, int y, bool& pending,
     }
     if (budget_ == 0) {
         pending = true;
+        deferrals_++;
         return nullptr;
     }
     if (budget_ > 0)
@@ -692,6 +693,7 @@ Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, int x, int y, bool& 
             return claim(scaled_, got, fi, px, gid, factor(px, b));
         }
         pending = true;
+        deferrals_++;
     }
     for (int d = 1; d <= n; d++) {
         if (b - d >= 1)
@@ -1013,6 +1015,24 @@ bool Fonts::warm_queued() const
         return true;
     for (const Job& j : jobs_)
         if (j.need == Need::Warm)
+            return true;
+    return false;
+}
+
+bool Fonts::owes() const
+{
+    if (!th_.joinable())
+        return false;
+    if (owed_in_)
+        return true;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (busy_on_ && busy_.owed)
+        return true;
+    for (const Job& j : jobs_)
+        if (j.owed)
+            return true;
+    for (const Done& d : done_)
+        if (d.job.owed)
             return true;
     return false;
 }

@@ -1117,6 +1117,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     if (art.start_sync(dirs.art, dirs.data))
         tiles.set_service(&art, dirs.root);
     App app(fonts, tiles);
+    app.set_presenter(&p);
     app.set_backdrops(&art);
     Player player(nullptr, (uint32_t)kShotWall);
     player.attach(nullptr, dirs.data, dirs.root);
@@ -4501,6 +4502,15 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fprintf(stderr, "funeos: %s: %u frames drew outside their dirty rect\n", path.c_str(), p.diff_misses());
         return 1;
     }
+    if (g_present_check_fails.load()) {
+        fprintf(stderr, "funeos: %s: %u frames showed poison\n", path.c_str(), g_present_check_fails.load());
+        return 1;
+    }
+    if (g_snapshot_check_fails.load()) {
+        fprintf(stderr, "funeos: %s: %u pull down snapshots differ from a render\n", path.c_str(),
+                g_snapshot_check_fails.load());
+        return 1;
+    }
     if (!write_png(path, p.screen())) {
         fprintf(stderr, "funeos: cannot write %s\n", path.c_str());
         return 1;
@@ -5061,6 +5071,7 @@ int main(int argc, char** argv)
     int64_t t0 = now_ns();
     int64_t start_ms = t0 / 1000000;
     App app(fonts, tiles);
+    app.set_presenter(&p);
     app.set_player(&player);
 #if FD_NET
     svc_app = &app;
@@ -5098,6 +5109,7 @@ int main(int argc, char** argv)
     app.set_wifi(wifi.get());
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
+    app.set_snap_check(access((dev_dir + "/snapcheck").c_str(), F_OK) == 0);
     std::string stream_flag = dev_dir + "/tidal";
     int64_t stream_flag_at = start_ms + 5000;
     app.set_stream(access(stream_flag.c_str(), F_OK) == 0, start_ms);

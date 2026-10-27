@@ -73,6 +73,7 @@ public:
     S warp_target() const { return mode_ == PresentMode::Copy ? back_ : fb_; }
     S turn_target() const { return te_on() && mode_ != PresentMode::Direct ? back_ : warp_target(); }
     S screen() const { return fb_; }
+    S last() const { return {}; }
 
     bool pan_records() const { return false; }
     int64_t wait_ns() const { return 0; }
@@ -198,6 +199,7 @@ public:
     S warp_target() { return draw_target(); }
     S turn_target() { return warp_target(); }
     S screen() const;
+    S last() const;
     int shown_page() const { return shown_; }
 
     bool pan_records() const { return fd_ >= 0; }
@@ -270,6 +272,7 @@ private:
     bool first_ = true;
     int shown_ = 0;
     int hidden_ = 1;
+    int last_ = -1;
     Rect stale_[2]{};
     Rect saved_stale_{};
     bool open_frame_ = false;

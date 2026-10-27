@@ -99,6 +99,8 @@ public:
         press_budget_ = raster_cap < 0 ? -1 : kPressGlyphCap;
     }
     int budget() const { return budget_; }
+    uint32_t deferrals() const { return deferrals_; }
+    bool owes() const;
     int width64(const TextStyle& st, const char* utf8);
     bool draw(Canvas& c, const TextStyle& st, const char* utf8, int x64, int baseline, uint32_t rgb, int a256);
     bool draw(Canvas& c, const TextStyle& st, const char* utf8, int x64, int baseline, uint32_t rgb, int a256,
@@ -197,6 +199,7 @@ private:
     std::deque<Face> fall_;
     Cache plain_, scaled_;
     int budget_ = -1, press_budget_ = -1;
+    uint32_t deferrals_ = 0;
     Need need_ = Need::Visible;
     bool glyph_text_ = false;
     uint32_t frame_ = 1, mark_ = 1, owed_epoch_ = 0, rasters_ = 0;

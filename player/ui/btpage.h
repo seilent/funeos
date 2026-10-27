@@ -68,6 +68,11 @@ public:
         list_.hold_presses(now);
         phones_list_.hold_presses(now);
     }
+    bool presses_rest(int64_t now) const
+    {
+        return press_.rest(now) && phone_press_.rest(now) && list_.presses().rest(now) &&
+               phones_list_.presses().rest(now);
+    }
     int64_t press_due(int64_t now) const;
     const Press& press() const { return press_; }
     const Press& phone_press() const { return phone_press_; }

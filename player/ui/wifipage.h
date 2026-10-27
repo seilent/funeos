@@ -50,6 +50,7 @@ public:
     bool pressed_item() const;
     void cancel_touch();
     void hold_presses(int64_t now) { list_.hold_presses(now); }
+    bool presses_rest(int64_t now) const { return list_.presses().rest(now); }
     int64_t press_due(int64_t now) const { return list_.press_due(now); }
     void reset_presses() { list_.reset_presses(); }
     void key_down(int64_t now)

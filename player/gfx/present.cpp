@@ -1057,6 +1057,8 @@ void PresenterT<R565, Rows>::take_targets()
             wait_ns_ += mono_ns() - t0;
         }
         hidden_ = 1 - shown_;
+        if (hidden_ == last_)
+            last_ = -1;
     }
     prof::Scope pc(prof::Copy);
     int h = hidden_;
@@ -1095,6 +1097,15 @@ PresenterT<R565, Rows>::S PresenterT<R565, Rows>::screen() const
     if (!two_)
         return {const_cast<uint16_t*>(back_.data()), kPortraitW};
     return {page_[shown_], line_};
+}
+
+PresenterT<R565, Rows>::S PresenterT<R565, Rows>::last() const
+{
+    if (last_ < 0)
+        return {};
+    if (!two_)
+        return {const_cast<uint16_t*>(back_.data()), kPortraitW};
+    return {page_[last_], line_};
 }
 
 void PresenterT<R565, Rows>::begin_full()
@@ -1219,6 +1230,7 @@ void PresenterT<R565, Rows>::flip()
             posted_ = true;
             cv_.notify_all();
         }
+        last_ = 0;
         first_ = false;
         end_frame();
         return;
@@ -1237,6 +1249,7 @@ void PresenterT<R565, Rows>::flip()
     }
     int h = hidden_;
     stale_[1 - h] = stale_[1 - h].unite(d);
+    last_ = h;
     seq_++;
     if (check_)
         check_post(h, stale_[1 - h]);

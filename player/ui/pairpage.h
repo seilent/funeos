@@ -52,6 +52,7 @@ public:
     bool animating(int64_t now) const;
     bool idle(int64_t now) const { return !touch_down_ && !chrome_.moving(now); }
     void hold_presses(int64_t now) { press_.hold(now); }
+    bool presses_rest(int64_t now) const { return press_.rest(now); }
     int64_t press_due(int64_t now) const { return press_.due(now); }
     const Press& press() const { return press_; }
     void key_down(int64_t now)

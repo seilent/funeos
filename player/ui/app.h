@@ -131,6 +131,8 @@ constexpr const char* kEqNotFound = "eq not found";
 constexpr const char* kVolumeLowered = "volume lowered";
 constexpr const char* kListsNone = "now playing saved";
 
+extern std::atomic<uint32_t> g_snapshot_check_fails;
+
 class App {
 public:
     App(Fonts& fonts, TileCache& tiles);
@@ -140,6 +142,8 @@ public:
     void event(const Event& e, int64_t now);
     void drain(int64_t now);
     void frame(int64_t now, Presenter& p);
+    void set_presenter(Presenter* p) { pres_ = p; }
+    void set_snap_check(bool on) { snap_check_ = on; }
     bool animating() const;
     Phase phase() const { return phase_; }
     PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back(); }
@@ -389,6 +393,7 @@ public:
     void shot_show_saver(int64_t now) { show_saver(now); }
     void shot_nav_strip(int64_t now) { strip_.show(now); }
     void shot_idle_hook(std::function<void()> f) { idle_hook_ = std::move(f); }
+    uint32_t snap_copies() const { return snap_copies_; }
 #endif
     bool nav_on() const { return prefs().nav_bar; }
     bool nav_strip_shown(int64_t now) const { return strip_.visible(now); }
@@ -882,6 +887,8 @@ private:
     void replay(int64_t now);
     void run_event(const Event& e, int64_t now);
     void hold_presses(int64_t now);
+    bool presses_rest(int64_t now) const;
+    int play_state() const;
     void reset_presses();
     void select_edge(bool down, int64_t now);
     void run_queue_verb(const std::string& verb, uint32_t slot, int64_t now);
@@ -951,6 +958,10 @@ private:
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw();
     void snapshot_page(int64_t now, bool hide_focus, bool chrome = true);
+    void snapshot_state(int64_t now);
+    void render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool chrome);
+    bool open_copy() const;
+    void copy_page(const Surface& shown, int64_t now);
     void begin_overlay(Over k, int64_t now);
     void lift_opener(int64_t now);
     bool over_motion() const { return bar_kind() && over_moving_; }
@@ -1222,6 +1233,7 @@ private:
     bool framing_ = false, snap_owed_ = false, snap_hide_ = false, snap_chrome_ = true;
     bool turn_owed_ = false, menu_owed_ = false;
     uint32_t snapshots_ = 0, warm_renders_ = 0;
+    bool watermark_owed_ = false;
     int64_t drawn_at_ = -1;
 
     Over over_ = Over::None, swipe_over_ = Over::None;
@@ -1406,6 +1418,10 @@ private:
     int status_volume_ = -1;
     int64_t battery_at_ = -1;
     int play_state_ = -1;
+    Presenter* pres_ = nullptr;
+    bool snap_check_ = true;
+    uint32_t snap_copies_ = 0;
+    bool frame_deferred_ = false;
     SysLink* sys_ = nullptr;
     DialogKind dialog_ = DialogKind::Power;
     int discard_slot_ = -1;

@@ -166,6 +166,10 @@ public:
         panes_[0].reset_presses();
         panes_[1].reset_presses();
     }
+    bool presses_rest(int64_t now) const override
+    {
+        return panes_[0].presses().rest(now) && panes_[1].presses().rest(now);
+    }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;

@@ -38,6 +38,7 @@ enum Sec : uint8_t {
     Glyph,
     Copy,
     Wait,
+    PanPress,
     kSecs
 };
 
@@ -48,7 +49,8 @@ inline constexpr const char* kSecName[kSecs] = {"rest", "events", "page", "layer
                                                 "scrim_shifted", "scrim_scaled", "mix", "blend_scaled",
                                                 "blend_scaled_premul", "mix_scaled_premul", "mip_qp", "mip_menu",
                                                 "mip_sprite", "mip_build", "coverage_scaled", "warp", "blend_band",
-                                                "blend_shifted", "shade_backdrop", "backdrop", "glyph", "copy", "wait"};
+                                                "blend_shifted", "shade_backdrop", "backdrop", "glyph", "copy", "wait",
+                                                "pan_press"};
 inline constexpr const char* kSrcName[kSrcs] = {"input", "timer", "art", "library", "link", "bt"};
 
 struct Acc {

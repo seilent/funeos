@@ -298,6 +298,7 @@ public:
     bool shot_qp_ready(bool active) const { return qp_ready(active); }
     void shot_apply_prefs(const Prefs& p, int64_t now) { apply_prefs(p, now); }
     bool shot_peek_stale() const { return peek_stale_; }
+    int shot_press_layer() const { return pan_press_.layer; }
     bool bt_scope() const;
     bool receiver_hold() const;
     bool phone_track() const;
@@ -426,6 +427,9 @@ public:
     bool shot_pan_layers(bool front, int64_t now) { return pan_layers(front, now); }
     bool shot_menu_levels_ok() const { return menu_level_ok_; }
     void shot_pan_frame(int64_t now, fx t, const Surface& dst) { pan_frame(now, t, dst); }
+    void shot_pan_qp_at(int64_t at, bool presses);
+    void shot_pan_menu_at(int64_t at, int64_t press_at);
+    void shot_press_return(bool on) { press_return_on_ = on; }
     void shot_home_enter(int64_t now) { begin_home_enter(now, 0); }
     void shot_pan_project(int64_t now, fx t, const Surface& dst) { pan_frame_project(now, t, dst); }
     fx shot_pan_peek(int64_t now) const
@@ -761,7 +765,7 @@ private:
     int exit_span() const;
     void home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar);
     void render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, const Rec& bar, bool show_bar, bool peek,
-                     int watermark_a);
+                     int watermark_a, int64_t press_at);
     Rect draw_home(int64_t now, Presenter& p);
     void draw_warp(int64_t now, int64_t at, Presenter& p);
     Rect draw_page(int64_t now, Presenter& p);
@@ -1222,7 +1226,7 @@ private:
     bool in_stack(PageId id) const { return std::find(stack_.begin(), stack_.end(), id) != stack_.end(); }
     bool status_shown() const { return phase_ == Phase::Np || (phase_ == Phase::Page && top() == PageId::Album); }
     void ensure_sprites(int64_t now);
-    void render_menu_layer(int64_t now, int watermark_a);
+    void render_menu_layer(int64_t now, int watermark_a, int64_t press_at);
     void draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy);
     fx peek_alpha(int64_t now) const;
     int ring_alpha(int64_t now) const;
@@ -1230,8 +1234,11 @@ private:
     void draw_pan(int64_t now, Presenter& p);
     void pan_frame(int64_t now, fx t, const Surface& dst);
     void pan_frame_project(int64_t now, fx t, const Surface& dst);
-    Rect watermark_rect();
     Rect pan_watermark(fx t);
+    Rect watermark_rect() const;
+    void pan_press_pick(bool front, int64_t now);
+    void pan_press(int64_t now);
+    void pan_press_end();
 #ifdef FD_BOARD_A105
     int gpu_pan(int64_t now, fx t, Presenter& p);
     bool gpu_fill(Presenter& p, int s, const MipView& v, int avail, int budget);
@@ -1252,6 +1259,14 @@ private:
 #endif
         return now;
     }
+#ifdef FD_BOARD_A105
+    int64_t pan_next(int64_t pt) const
+    {
+        if (pan_step_)
+            return pan_begun_ + ((int64_t)(pan_step_n_ + 1) * 1000 + 30) / 60;
+        return pt + (1000 + 30) / 60;
+    }
+#endif
     bool prebuild_due(int64_t now) const;
     void prebuild(int64_t now);
     void prebuild_menu(int64_t now);
@@ -1600,6 +1615,13 @@ private:
     int64_t pan_begun_ = -1;
     bool pan_front_ = false, pan_stale_ = false, pan_focus_ = false, pan_built_ = false, pan_end_built_ = false;
     bool prebuild_on_ = true;
+    struct PanPress {
+        int layer = 0, item = -1, drawn = 0, gpu = 0;
+        Rect r;
+        int64_t at = 0;
+        pos64 off = 0;
+    } pan_press_;
+    bool press_return_on_ = true;
 #ifdef FD_BOARD_A105
     bool pan_step_ = false;
     int pan_step_n_ = 0;

@@ -529,7 +529,7 @@ void App::sprite_peek(const Surface& s, const PanForm& f, Sprite& out)
     }
 }
 
-void App::render_menu_layer(int64_t now, int watermark_a)
+void App::render_menu_layer(int64_t now, int watermark_a, int64_t press_at)
 {
     prof::Scope pl(prof::Layer1);
     Owed o(fonts_, menu_owed_);
@@ -538,7 +538,7 @@ void App::render_menu_layer(int64_t now, int watermark_a)
     std::vector<Rec> recs;
     Rec bar;
     home_recs(now, recs, bar);
-    render_home(c, now, recs, bar, true, false, watermark_a);
+    render_home(c, now, recs, bar, true, false, watermark_a, press_at);
     menu_bar_ = bar.a > 0 ? bar.r.intersect(kScreen) : Rect{};
     menu_ink_ = watermark_rect().unite(menu_bar_);
     for (const Rec& r : recs)
@@ -552,7 +552,7 @@ void App::ensure_sprites(int64_t now)
         return;
     fonts_.begin_frame(-1);
     if (qp_front_ && menu_stale_) {
-        render_menu_layer(now, 0);
+        render_menu_layer(now, 0, now);
         sprite_menu(pan_form_, menu_sprite_);
         menu_stale_ = false;
     } else if (!qp_front_ && peek_stale_ && prefs().quickplay) {
@@ -594,7 +594,7 @@ bool App::pan_layers(bool front, int64_t now)
     if (front)
         qp_.ensure_visible(now, 0);
     fonts_.begin_frame(-1);
-    render_menu_layer(now, alpha256(front ? role::watermark.alpha : 0));
+    render_menu_layer(now, alpha256(front ? role::watermark.alpha : 0), board::kMipPan ? -1 : now);
     const char* miss = qp_miss(front);
     if (!miss && qp_art_moved(now))
         miss = "art";
@@ -630,11 +630,135 @@ bool App::pan_layers(bool front, int64_t now)
             draw_home_ring(rc, alpha256(tok::alpha_mid), kOne, rr.x0, rr.y0);
             lr_.l0 = mip_view(ring_.surface(), ring_.mask.data(), rr.x0, rr.y0, tok::color_bg);
         }
+        pan_press_pick(front, now);
     }
     return true;
 }
 
+void App::pan_press_pick(bool front, int64_t now)
+{
+    pan_press_ = PanPress{};
+    const PressSlots& ps = front ? home_items_ : qp_.presses();
+    int item = -1;
+    for (const PressSlots::Slot* sl : {&ps.on, &ps.back})
+        if (item < 0 && sl->item >= 0 && (sl->p.held() || sl->p.moving(now) || sl->p.scale(now) != kOne))
+            item = sl->item;
+    if (item < 0 || (front && item >= (int)items_.size()) || (!front && item >= qp_.count()))
+        return;
+    Rect r;
+    if (front) {
+        Rec bar;
+        home_recs(now, recs_, bar);
+        r = recs_[(size_t)item].r;
+    } else {
+        r = qp_.tile_rect(item, qp_.offset());
+    }
+    pan_press_ = {front ? 2 : 1, item, 0, 0, r.grow(1).intersect(kScreen), now, qp_.offset()};
+}
+
+void App::pan_press(int64_t now)
+{
+    PanPress& pp = pan_press_;
+    if (!pp.layer || !press_return_on_ || pp.r.empty())
+        return;
+    const PressSlots& ps = pp.layer == 2 ? home_items_ : qp_.presses();
+    int step = press_step(ps.scale(pp.item, now));
+    if (step == pp.drawn)
+        return;
+    prof::Scope sc(prof::PanPress);
+    fonts_.begin_frame(-1);
+    LayerBuf& l = pp.layer == 2 ? layer_[1] : qp_layer();
+    {
+        Canvas c = layer_canvas(l);
+        c.set_clip(pp.r);
+        if (pp.layer == 2) {
+            Rec bar;
+            home_recs(pp.at, recs_, bar);
+            render_home(c, pp.at, recs_, bar, true, false, alpha256(pan_front_ ? role::watermark.alpha : 0), now);
+        } else {
+            c.ground(pp.r, tok::color_bg);
+            qp_.render_at(c, now, pan_front_, false, pp.off, true);
+        }
+    }
+    fonts_.begin_frame(kGlyphCap);
+    pp.drawn = step;
+    pp.gpu = 2;
+    if (pan_built_) {
+        Surface s = l.surface();
+        uint8_t* m = mask_of(l);
+        if (pp.layer == 2) {
+            mip_update(s, m, pp.r, menu1_);
+            mip_blocks(s, m, kScreen, tok::color_bg, pp.r, menu0_);
+            lm_.l1 = mip_view(menu1_);
+        } else {
+            mip_update(s, m, pp.r, qp1_);
+            mip_blocks(s, m, qp_.panel(), tok::color_bg, pp.r, qp0_);
+            lq_.l1 = mip_view(qp1_);
+        }
+    }
+}
+
+void App::pan_press_end()
+{
+    PanPress& pp = pan_press_;
+    if (!pp.layer)
+        return;
+    bool rows = pp.drawn != 0;
+#ifdef FD_BOARD_A105
+    rows = rows || (pp.gpu > 0 && gpu_pan_on());
+    if (rows)
+        gpu_rows_[pp.layer == 1 ? 0 : 2] = gpu_rows_[pp.layer == 1 ? 1 : 3] = 0;
+#endif
+    if (pp.drawn)
+        pan_stale_ = true;
+    if (rows) {
+        if (pp.layer == 1)
+            qpb_.ok = false;
+        else
+            menu_stale_ = true;
+    }
+    pan_press_ = PanPress{};
+}
+
 #ifndef FD_ALSA
+void App::shot_pan_qp_at(int64_t at, bool presses)
+{
+    if constexpr (board::kMipPan) {
+        fonts_.begin_frame(-1);
+        {
+            Canvas c = layer_canvas(qp_layer());
+            c.set_clip(kScreen);
+            c.ground(kScreen, tok::color_bg);
+            qp_.render_at(c, at, pan_front_, false, pan_front_ ? qp_.visible_pos() : qp_.offset(), presses);
+        }
+        fonts_.begin_frame(kGlyphCap);
+        Rect panel = qp_.panel();
+        Surface qs = qp_layer().surface();
+        uint8_t* qm = mask_of(qp_layer());
+        mip_build(qs, qm, panel, tok::color_bg, qp1_);
+        mip_blocks(qs, qm, panel, tok::color_bg, panel, qp0_);
+        qp_band_ = -1;
+        lq_ = {mip_view(qs, qm, panel, tok::color_bg, &qp0_), mip_view(qp1_)};
+        qpb_.ok = false;
+    }
+}
+
+void App::shot_pan_menu_at(int64_t at, int64_t press_at)
+{
+    if constexpr (board::kMipPan) {
+        fonts_.begin_frame(-1);
+        render_menu_layer(at, alpha256(pan_front_ ? role::watermark.alpha : 0), press_at);
+        fonts_.begin_frame(kGlyphCap);
+        Surface ms = layer_[1].surface();
+        uint8_t* mm = mask_of(layer_[1]);
+        mip_build(ms, mm, kScreen, tok::color_bg, menu1_);
+        mip_blocks(ms, mm, kScreen, tok::color_bg, kScreen, menu0_);
+        menu_band_ = menu1_.r.y1;
+        menu_level_ok_ = false;
+        lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
+    }
+}
+
 bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
 {
     if (!pan_layers(front, now))
@@ -704,7 +828,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
     auto end_sprite = [&](const Named* nf, Sprite& sp) {
         fonts_.begin_frame(-1);
         if (front)
-            render_menu_layer(end, 0);
+            render_menu_layer(end, 0, end);
         else {
             Canvas c = layer_canvas(layer_[1]);
             c.set_clip(kScreen);
@@ -737,7 +861,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
             home_recs(end, recs, bar);
             c.set_clip(kScreen);
             std::swap(sp, peek_sprite_);
-            render_home(c, end, recs, bar, true, true, alpha256(role::watermark.alpha));
+            render_home(c, end, recs, bar, true, true, alpha256(role::watermark.alpha), end);
             std::swap(sp, peek_sprite_);
         }
     };
@@ -836,6 +960,7 @@ void App::pan_stop(int64_t now)
 void App::pan_drop()
 {
     pan_drag_ = false;
+    pan_press_end();
     pan_.set(qp_front_ ? kOne : 0);
     front_dirty_ = full_ = true;
     peek_drawn_ = -1;
@@ -878,7 +1003,7 @@ const uint8_t* App::qp_mask() { return mask_of(qp_layer()); }
 
 const uint8_t* App::shot_qp_mask() { return mask_of(qp_layer()); }
 
-Rect App::watermark_rect()
+Rect App::watermark_rect() const
 {
     TextStyle ws = role::watermark.style();
     int wx = px(tok::homeTextX), wb = px(watermark_baseline() - home_off());
@@ -1020,7 +1145,7 @@ int App::menu_focus_levels(int64_t render_at)
                 for (int k = 0; k < n; k++) {
                     Canvas c = layer_canvas(layer_[1]);
                     c.set_clip(rs[k]);
-                    render_home(c, render_at, recs, bar, true, false, 0);
+                    render_home(c, render_at, recs, bar, true, false, 0, render_at);
                 }
             }
             menu_owed_ = menu_owed_ || owed;
@@ -1185,7 +1310,7 @@ void App::prebuild_menu(int64_t now)
 {
     if constexpr (board::kMipPan) {
         fonts_.begin_frame(-1);
-        render_menu_layer(now, 0);
+        render_menu_layer(now, 0, -1);
         fonts_.begin_frame(kGlyphCap);
         sprite_menu(pan_form_, menu_sprite_);
         if (qp_front_)
@@ -1339,6 +1464,7 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
     if constexpr (board::kMipPan) {
         if (!pan_built_)
             pan_levels();
+        pan_press(now);
         pan_watermark(t);
         fx peek = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
         int aq = alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek));
@@ -1373,6 +1499,7 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
 void App::pan_finish(int64_t now)
 {
     if constexpr (board::kMipPan) {
+        pan_press_end();
         pan_stale_ = pan_stale_ || qp_.animating(now);
         bool front = qp_front_, rest = false;
         if (front && pan_focus_ && menu_moved_ && !pan_stale_ && !pan_end_built_) {
@@ -1386,7 +1513,7 @@ void App::pan_finish(int64_t now)
         if (!keep && (pan_stale_ || (pan_front_ && !front)) && !pan_end_built_) {
             fonts_.begin_frame(-1);
             if (front) {
-                render_menu_layer(now, 0);
+                render_menu_layer(now, 0, now);
                 Surface s = layer_[1].surface();
                 uint8_t* m = mask_of(layer_[1]);
                 prof::Scope pb(prof::MipBuild);
@@ -1459,6 +1586,10 @@ void App::draw_pan(int64_t now, Presenter& p)
     if constexpr (board::kMipPan) {
         if (!pan_built_) {
             pan_levels();
+#ifdef FD_BOARD_A105
+            if (gpu_pan_on())
+                pan_press(pt);
+#endif
             pan_drawn_ = qp_front_ ? kOne : 0;
             return;
         }
@@ -1517,6 +1648,9 @@ std::vector<GpuSlotSize> App::gpu_slots()
 int App::shot_gpu_textures(int& bad) const
 {
     const MipView* views[6] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1, &lb_.l0, &lr_.l0};
+    auto half = [](Rect r) { return Rect{r.x0 >> 1, r.y0 >> 1, (r.x1 + 1) >> 1, (r.y1 + 1) >> 1}; };
+    Rect wm = watermark_rect(), wr[2] = {wm.grow(1), half(wm).grow(1)};
+    Rect pr[2] = {pan_press_.r.grow(1), half(pan_press_.r).grow(1)};
     int n = 0;
     bad = 0;
     for (int s = 0; s < 6 && gpu_p_; s++) {
@@ -1524,15 +1658,23 @@ int App::shot_gpu_textures(int& bad) const
             continue;
         GlPanTex ref;
         gl_pan_texture(*views[s], true, ref);
-        int stride = 0;
-        const uint32_t* px = gpu_p_->gpu_layer_now(s + 1, &stride);
-        if (!px) {
-            bad++;
-            continue;
+        bool press = s < 5 && pan_press_.gpu > 0 && (pan_press_.layer == 2) == (s >= 2);
+        for (int other = 0; other < 2; other++) {
+            int stride = 0;
+            const uint32_t* px = gpu_p_->gpu_layer_now(s + 1, &stride, other != 0);
+            if (!px) {
+                bad++;
+                continue;
+            }
+            n++;
+            for (int y = 0; y < ref.h; y++) {
+                int vy = views[s]->r.y0 - 1 + y;
+                auto in = [&](Rect r) { return vy >= r.y0 && vy < r.y1; };
+                if ((press && in(pr[s & 1])) || (other && s >= 2 && s < 5 && in(wr[s & 1])))
+                    continue;
+                bad += memcmp(px + (size_t)y * stride, ref.px.data() + (size_t)y * ref.w, (size_t)ref.w * 4) != 0;
+            }
         }
-        n++;
-        for (int y = 0; y < ref.h; y++)
-            bad += memcmp(px + (size_t)y * stride, ref.px.data() + (size_t)y * ref.w, (size_t)ref.w * 4) != 0;
     }
     return n;
 }
@@ -1625,7 +1767,7 @@ int App::gpu_pan(int64_t now, fx t, Presenter& p)
         qp_level(lq > 0);
     menu_bands(lm > 0);
     int vq = lq > 0, vm = lm > 0;
-    const MipView* views[4] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1};
+    const MipView* views[5] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1, &lb_.l0};
     for (int s : {vq, 2 + vm})
         if ((s < 2 ? aq : am) > 0 && !gpu_fill(p, s, *views[s], gpu_avail(s), INT_MAX))
             return gpu_bad_ ? 0 : -1;
@@ -1633,19 +1775,29 @@ int App::gpu_pan(int64_t now, fx t, Presenter& p)
         return gpu_bad_ ? 0 : -1;
     if (ar > 0 && !gpu_flat(p, 5, lr_.l0))
         return gpu_bad_ ? 0 : -1;
-    Rect w1{wr.x0 >> 1, wr.y0 >> 1, (wr.x1 + 1) >> 1, (wr.y1 + 1) >> 1};
-    Rect mr[2] = {wr.grow(1), w1.grow(1)};
-    for (int s = 0; s < 2; s++) {
-        if (!gpu_rows_[2 + s])
+    auto half = [](Rect r) { return Rect{r.x0 >> 1, r.y0 >> 1, (r.x1 + 1) >> 1, (r.y1 + 1) >> 1}; };
+    Rect mr[2] = {wr.grow(1), half(wr).grow(1)};
+    bool press = pan_press_.gpu > 0;
+    Rect pr[2] = {pan_press_.r.grow(1), half(pan_press_.r).grow(1)};
+    for (int s = 0; s < 5; s++) {
+        bool menu = s >= 2, mark = s == 2 || s == 3, at_press = press && (pan_press_.layer == 2) == menu;
+        if (s == 4 && at_press)
+            at_press = !pr[0].intersect(lb_.l0.r.grow(1)).empty();
+        if ((!mark && !at_press) || !gpu_rows_[s])
             continue;
         prof::Scope pc(prof::Copy);
         int stride = 0;
-        uint32_t* d = p.gpu_layer(3 + s, &stride);
+        uint32_t* d = p.gpu_layer(1 + s, &stride);
         if (!d)
             return -1;
-        gl_pan_write_rect(*views[2 + s], true, mr[s], d, stride);
-        p.gpu_layer_done(3 + s);
+        if (mark)
+            gl_pan_write_rect(*views[s], true, mr[s & 1], d, stride);
+        if (at_press)
+            gl_pan_write_rect(*views[s], true, pr[s & 1], d, stride);
+        p.gpu_layer_done(1 + s);
     }
+    if (press)
+        pan_press_.gpu--;
     for (int s = 0; s < 4; s++)
         if (s != vq && s != 2 + vm)
             gpu_fill(p, s, *views[s], gpu_avail(s), kGpuBandRows);
@@ -1659,6 +1811,7 @@ int App::gpu_pan(int64_t now, fx t, Presenter& p)
         return 0;
     gpu_cmd_at_ = now;
     gpu_cmd_t_ = t;
+    pan_press(pan_next(now));
     return 1;
 }
 #endif
@@ -1927,6 +2080,7 @@ void App::begin_home_enter(int64_t now, int stagger)
     qp_front_ = pan_moving_ = pan_drag_ = pan_finishing_ = false;
     pan_until_ = std::min(pan_until_, now);
     pan_.set(0);
+    pan_press_end();
     phase_end_ = now + end;
     full_ = true;
 }
@@ -4158,7 +4312,7 @@ void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool
         Rec bar;
         home_recs(now, recs, bar);
         c.set_clip(kScreen);
-        render_home(c, now, recs, bar, !hide_focus, true, alpha256(role::watermark.alpha));
+        render_home(c, now, recs, bar, !hide_focus, true, alpha256(role::watermark.alpha), now);
     }
     if (chrome && bar_here())
         draw_nav(c, now);
@@ -12742,7 +12896,7 @@ void App::draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy)
 }
 
 void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, const Rec& bar, bool show_bar, bool peek,
-                      int watermark_a)
+                      int watermark_a, int64_t press_at)
 {
     Rect dmg = c.clip();
     c.ground(dmg, tok::color_bg);
@@ -12761,7 +12915,7 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
         const Rec& r = recs[i];
         if (r.r.intersect(dmg).empty())
             continue;
-        Zoom z = tile_zoom(r.r, home_items_.draw((int)i, now));
+        Zoom z = tile_zoom(r.r, press_at < 0 ? kOne : home_items_.draw((int)i, press_at));
         bool ok = fonts_.draw(c, ts, items_[i].name, r.x64, r.base, kWhite, r.a, z);
         ok = fonts_.draw(c, ss, items_[i].sub, r.x64 + to64(tok::homeSubtitleX), r.base + sub_drop, kWhite, r.v, z) && ok;
         if (!ok)
@@ -12824,7 +12978,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
     p.begin_cover(dmg);
     Canvas c(p.draw_target());
     c.set_clip(dmg);
-    render_home(c, now, recs, bar, true, true, alpha256(role::watermark.alpha));
+    render_home(c, now, recs, bar, true, true, alpha256(role::watermark.alpha), now);
     peek_drawn_ = pa;
     if (retry_)
         for (Rec& r : recs)
@@ -15309,6 +15463,7 @@ void App::go_home(int64_t now)
         qp_front_ = pan_moving_ = pan_drag_ = pan_finishing_ = false;
         pan_until_ = std::min(pan_until_, now);
         pan_.set(0);
+        pan_press_end();
         drawn_.clear();
         menu_stale_ = peek_stale_ = true;
         close_now_playing(now);

@@ -454,7 +454,7 @@ public:
     bool gpu_up() const { return gpu_up_.load(); }
     uint32_t* gpu_layer(int slot, int* stride);
     bool gpu_layers(int slot, uint32_t** px, int* stride);
-    const uint32_t* gpu_layer_now(int slot, int* stride) const;
+    const uint32_t* gpu_layer_now(int slot, int* stride, bool other = false) const;
     void gpu_layer_done(int slot);
     void gpu_files();
     bool gpu_present(const GlFrameCmd& cmd);

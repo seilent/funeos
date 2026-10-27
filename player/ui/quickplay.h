@@ -71,6 +71,7 @@ public:
         press_.draw(press_.on.item, now);
         press_.draw(press_.back.item, now);
     }
+    Rect tile_rect(int i, pos64 off) const;
     void tile_center(int i, fx& x, fx& y) const
     {
         x = tile_x(i) + tok::qpTile / 2;

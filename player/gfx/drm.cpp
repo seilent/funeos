@@ -969,12 +969,12 @@ bool DrmPresenter::gpu_layers(int slot, uint32_t** px, int* stride)
     return true;
 }
 
-const uint32_t* DrmPresenter::gpu_layer_now(int slot, int* stride) const
+const uint32_t* DrmPresenter::gpu_layer_now(int slot, int* stride, bool other) const
 {
     std::lock_guard<std::mutex> lk(mu_);
     if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].cur < 0)
         return nullptr;
-    const Buf& b = slots_[slot - 1].b[slots_[slot - 1].cur];
+    const Buf& b = slots_[slot - 1].b[slots_[slot - 1].cur ^ (other ? 1 : 0)];
     *stride = (int)(b.pitch / 4);
     return b.px;
 }

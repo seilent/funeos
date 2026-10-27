@@ -205,6 +205,12 @@ void Quickplay::layout()
     scroll_.set(scroll_.pos());
 }
 
+Rect Quickplay::tile_rect(int i, pos64 off) const
+{
+    int x = px(tile_x(i)), y = px64((pos64)tile_top(i) - off), side = px(tok::qpTile);
+    return {x, y, x + side, y + side};
+}
+
 Rect Quickplay::panel() const { return {0, 0, px(tok::qpW), kPortraitH}; }
 
 void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses)

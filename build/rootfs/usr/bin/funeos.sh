@@ -1091,7 +1091,7 @@ cmd_stop() {
 }
 
 cmd_shutdown() {
-    local q
+    local q i
     live_launcher || exit 0
     put_n 0
     ask stop
@@ -1099,6 +1099,11 @@ cmd_shutdown() {
     q=$(cat "$lock/child" 2>/dev/null)
     alive "$q" && kill -9 "$q"
     launcher_gone 1
+    i=0
+    while alive "$q" && [ $i -lt 25 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
     put_n 0
     exit 0
 }

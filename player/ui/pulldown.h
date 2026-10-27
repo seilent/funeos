@@ -36,6 +36,7 @@ public:
     bool visible(int64_t now) const { return shown_ && (fade_at_ < 0 || now < fade_at_ + fade_ms()); }
     bool closing() const { return fade_at_ >= 0; }
     bool moving(int64_t now) const;
+    fx opacity(int64_t now) const;
     int hit(fx x, fx y) const;
     bool center(int item, fx& x, fx& y) const;
     void touch_down(int item, int64_t now) { press_.down(item, now); }
@@ -48,7 +49,6 @@ public:
 
 private:
     static int fade_ms();
-    fx opacity(int64_t now) const;
     bool has(int item) const;
     Rect cell(int item) const;
     int slot(int item) const;

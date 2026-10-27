@@ -854,6 +854,7 @@ private:
     void overlay_event(const Event& e, int64_t now);
     bool pull_event(const Event& e, int64_t now);
     void pulldown_event(const Event& e, int64_t now);
+    void drop_pulldown();
     void pulldown_act(int item, int64_t now);
     void pd_page(PageId id, int64_t now);
     PageId jump_mode() const;

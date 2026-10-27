@@ -6993,11 +6993,8 @@ void App::side_key(const Event& e, int64_t now)
     bool menu = over_ != Over::None && over_ != Over::Volume && over_ != Over::PullDown;
     if (menu || (storage_ && !mount_shown()) || !player_)
         return;
-    if (over_ == Over::PullDown) {
-        pull_.dismiss();
-        over_ = Over::None;
-        full_redraw();
-    }
+    if (over_ == Over::PullDown)
+        drop_pulldown();
     if (page_settled())
         open_volume(now);
 }
@@ -7127,6 +7124,11 @@ void App::handle(Event e, int64_t now)
         over_ = Over::None;
         full_redraw();
     }
+    bool nav_key = board::kHasNav && e.src == Src::Board;
+    if (over_ == Over::PullDown && pull_.closing() &&
+        (e.kind == Ev::VolUp || e.kind == Ev::VolDown || e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw ||
+         e.kind == Ev::KnobDouble || (!nav_key && (e.kind == Ev::PlayHold || e.kind == Ev::PlayDouble))))
+        drop_pulldown();
     if (board::kKeyMap == board::KeyMap::Icons && e.kind == Ev::PowerDouble)
         e.kind = Ev::Play;
     if (e.kind == Ev::PowerHoldShortEnd) {
@@ -7261,11 +7263,8 @@ void App::handle(Event e, int64_t now)
         }
         return;
     case Ev::PowerTap:
-        if (over_ == Over::PullDown) {
-            pull_.dismiss();
-            over_ = Over::None;
-            full_redraw();
-        }
+        if (over_ == Over::PullDown)
+            drop_pulldown();
         if (over_ == Over::None || over_ == Over::Volume)
             screen_off(now);
         return;
@@ -8388,7 +8387,7 @@ PullDown::Info App::pulldown_info(int64_t now) const
 
 void App::open_pulldown(int64_t now)
 {
-    if (over_ != Over::None || storage_ || !page_settled())
+    if ((over_ != Over::None && !(over_ == Over::PullDown && pull_.closing())) || storage_ || !page_settled())
         return;
     end_np_fade();
     strip_.drop();
@@ -8414,7 +8413,7 @@ bool App::pull_event(const Event& e, int64_t now)
         pd_x_ = e.x;
         pd_y_ = e.y;
         pd_at_ = e.ms;
-        if (pd_arm_ && toast_.hit(now, e.x, e.y))
+        if (pd_arm_ && over_ == Over::None && toast_.hit(now, e.x, e.y))
             toast_.down(now);
         return pd_arm_;
     }
@@ -8432,6 +8431,8 @@ bool App::pull_event(const Event& e, int64_t now)
     if (e.kind == Ev::TouchUp) {
         pd_arm_ = false;
         if (touch_tap(pd_x_, pd_y_, e.x, e.y) && e.ms - pd_at_ < ms(tok::input_keyHoldMs)) {
+            if (over_ == Over::PullDown)
+                drop_pulldown();
             pd_replay_ = true;
             handle({Ev::TouchDown, e.ms, pd_x_, pd_y_}, now);
             handle(e, now);
@@ -8528,11 +8529,16 @@ bool App::back_box(fx x, fx y) const
     }
 }
 
-void App::pd_np(int64_t now)
+void App::drop_pulldown()
 {
     pull_.dismiss();
     over_ = Over::None;
     full_redraw();
+}
+
+void App::pd_np(int64_t now)
+{
+    drop_pulldown();
     go_np(now);
 }
 
@@ -8562,9 +8568,7 @@ void App::pulldown_act(int item, int64_t now)
     PageId mode = jump_mode();
     bool dac = phase_ == Phase::Page && top() == PageId::UsbDac;
     if (jump && ((dac && item == PullDown::Gain) || jump_blocked(to))) {
-        pull_.dismiss();
-        over_ = Over::None;
-        full_redraw();
+        drop_pulldown();
         if (item != PullDown::Gain || !dac) {
             guard_leave(mode, now);
             return;
@@ -8581,9 +8585,7 @@ void App::pulldown_act(int item, int64_t now)
         pull_.close(now);
         if (item == PullDown::Wifi && !wifi_send_)
             return;
-        pull_.dismiss();
-        over_ = Over::None;
-        full_redraw();
+        drop_pulldown();
         if (item == PullDown::Bluetooth) {
             open_bt_page(now);
             return;
@@ -8595,9 +8597,7 @@ void App::pulldown_act(int item, int64_t now)
         return;
     case PullDown::Gain:
     case PullDown::Sleep:
-        pull_.dismiss();
-        over_ = Over::None;
-        full_redraw();
+        drop_pulldown();
         open_settings_page(now);
         pd_value_ = item == PullDown::Gain ? SettingsPage::Key::Gain : SettingsPage::Key::Sleep;
         return;
@@ -8630,8 +8630,13 @@ void App::pulldown_act(int item, int64_t now)
 
 void App::pulldown_event(const Event& e, int64_t now)
 {
-    if (pull_.closing())
+    if (pull_.closing()) {
+        if (pull_event(e, now) || e.kind != Ev::TouchDown)
+            return;
+        drop_pulldown();
+        event(e, now);
         return;
+    }
     switch (e.kind) {
     case Ev::TouchDown: {
         touch_down_ = true;
@@ -9201,9 +9206,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         over_dirty_ = true;
     if (over_ == Over::PullDown) {
         if (!pull_.visible(now)) {
-            pull_.dismiss();
-            over_ = Over::None;
-            full_redraw();
+            drop_pulldown();
             frame(now, p);
             return;
         }

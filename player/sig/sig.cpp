@@ -242,6 +242,21 @@ FwCheck verify_fw(const FwStatement& st)
     return FwCheck::Signature;
 }
 
+std::string fw_problem(const uint8_t* p, size_t n, const char* board, uint64_t size, const uint8_t* sha,
+                       FwStatement& st)
+{
+    if (!parse_fw(p, n, st))
+        return "statement unreadable";
+    FwCheck c = check_fw(st, board, size);
+    if (c == FwCheck::Ok)
+        c = verify_fw(st);
+    if (c != FwCheck::Ok)
+        return std::string("statement ") + fw_reason(c);
+    if (memcmp(st.sha, sha, kShaLen) != 0)
+        return "statement for other bytes";
+    return "";
+}
+
 const char* fw_reason(FwCheck c)
 {
     switch (c) {

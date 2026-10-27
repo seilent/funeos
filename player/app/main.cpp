@@ -3769,11 +3769,14 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 key(at + 300, Ev::KnobSelect);
             } else if (how == "updated") {
                 int n = num(3, 1);
-                acts.push_back({at + 300, [&app, n](int t) {
+                bool unknown = f.size() > 4 && f[4] == "key";
+                acts.push_back({at + 300, [&app, n, unknown](int t) {
                                     SysEvent e{SysEvent::UpdateReady};
                                     e.upt.sign = (UptSign)n;
                                     e.upt.name = board::kUpdateFile;
                                     e.upt.version = "v0.4.0";
+                                    if (unknown)
+                                        e.upt.why = "statement key";
                                     app.sys_event(e, t);
                                 }});
             } else {
@@ -3788,9 +3791,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                                                             "badsig", "seq", "size", "stale", "tries",
                                                                             "write", "arm", "no room", "copy failed"};
                                         int w = n - (int)UpdateNote::Result;
-                                        if (w >= 0 && w < (int)(sizeof(words) / sizeof(*words))) {
+                                        UptInfo unknown;
+                                        unknown.why = "statement key";
+                                        if (w >= 0 && w <= (int)(sizeof(words) / sizeof(*words))) {
                                             e.update = UpdateNote::Result;
-                                            e.upt.other = w < 10 ? upt_result_text(words[w]) : upt_keep_text(words[w]);
+                                            e.upt.other = w < 10   ? upt_result_text(words[w])
+                                                          : w < 12 ? upt_keep_text(words[w])
+                                                                   : upt_confirm_text(unknown);
                                         }
                                     }
                                     app.sys_event(e, t);

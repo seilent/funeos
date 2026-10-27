@@ -648,7 +648,7 @@ a105_msg() {
 arm_words() {
     case $1 in
         *" boot tries left, want "*) echo "Too few boot tries are left." ;;
-        "unsigned, statement key") echo "$board.upt has a key this build does not trust." ;;
+        "unsigned, statement key") echo "$board.upt has an unknown key." ;;
         "unsigned, statement board") echo "$board.upt is for another board." ;;
         "unsigned, statement size") echo "$board.upt does not check." ;;
         unsigned*) echo "$board.upt is not signed." ;;

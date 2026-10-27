@@ -172,22 +172,9 @@ UptError upt_sig(const std::string& sig_path, const uint8_t* sha, uint64_t size,
     ssize_t n = fstat(sfd, &st) == 0 && S_ISREG(st.st_mode) ? read(sfd, b.data(), b.size()) : -1;
     close(sfd);
     sig::FwStatement s;
-    if (n <= 0 || !sig::parse_fw(b.data(), (size_t)n, s)) {
-        out.why = "statement unreadable";
+    out.why = n > 0 ? sig::fw_problem(b.data(), (size_t)n, board::kName, size, sha, s) : "statement unreadable";
+    if (!out.why.empty())
         return UptError::Ok;
-    }
-    sig::FwCheck c = sig::check_fw(s, board::kName, size);
-    if (c == sig::FwCheck::Ok)
-        c = sig::verify_fw(s);
-    if (c != sig::FwCheck::Ok) {
-        out.why = std::string("statement ") + sig::fw_reason(c);
-        return UptError::Ok;
-    }
-    if (memcmp(s.sha, sha, sig::kShaLen) != 0) {
-        out.why = "statement for other bytes";
-        return UptError::Ok;
-    }
-    out.why.clear();
     out.version = s.version;
     out.seq = s.seq;
     if (s.seq != head_seq)
@@ -228,6 +215,7 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
         return UptCheck::Bad;
     info->sign = s.sign;
     info->version = s.version;
+    info->why = s.why;
     return UptCheck::Ok;
 }
 
@@ -316,9 +304,13 @@ std::string upt_keep_text(const std::string& why)
     return why == "no room" ? "no room on funeos data" : "copy to funeos data failed";
 }
 
-std::string upt_confirm_text(const std::string& why)
+std::string upt_confirm_text(const UptInfo& info)
 {
-    return upt_result_text(why == "unsigned" ? "badsig" : "seq");
+    if (info.sign == UptSign::Older)
+        return upt_result_text("seq");
+    if (info.why == "statement key")
+        return std::string(board::kUpdateFile) + " has an unknown key";
+    return upt_result_text("badsig");
 }
 
 void upt_drop_on_ok(const std::string& word, const std::string& dir)
@@ -328,6 +320,29 @@ void upt_drop_on_ok(const std::string& word, const std::string& dir)
     std::string kept = dir + "/" + board::kUpdateFile;
     unlink(kept.c_str());
     unlink((kept + ".sig").c_str());
+}
+
+std::string upt_arm_text(const std::string& why)
+{
+    std::string f = board::kUpdateFile;
+    if (why.find(" boot tries left, want ") != std::string::npos)
+        return "too few boot tries are left";
+    if (why == "unsigned, statement key")
+        return f + " has an unknown key";
+    if (why == "unsigned, statement board")
+        return f + " is for another board";
+    if (why == "unsigned, statement size")
+        return f + " does not check";
+    if (why.rfind("unsigned", 0) == 0)
+        return f + " is not signed";
+    if (why == "older")
+        return f + " is older";
+    if (why == "no file" || why.rfind("file not in ", 0) == 0)
+        return f + " is gone";
+    if (why.rfind("container: ", 0) == 0 || why.rfind("statement seq ", 0) == 0 ||
+        why.find(" above its partition") != std::string::npos)
+        return f + " does not check";
+    return "the update record was not written";
 }
 
 std::string upt_result_text(const std::string& word)
@@ -346,6 +361,8 @@ std::string upt_result_text(const std::string& word)
     };
     if (word.empty() || word == "ok")
         return "";
+    if (word.rfind("arm ", 0) == 0)
+        return upt_arm_text(word.substr(4));
     for (const auto& w : words)
         if (word == w.first)
             return w.second;

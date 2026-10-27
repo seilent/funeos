@@ -328,6 +328,7 @@ UptCheck upt_sign(int fd, const std::string& path, uint64_t size, uint32_t floor
 {
     info.sign = UptSign::Unsigned;
     info.version.clear();
+    info.why = "no statement";
     sig::Sha256 h;
     std::vector<uint8_t> buf(64u << 10);
     for (uint64_t at = 0; at < size;) {
@@ -351,8 +352,8 @@ UptCheck upt_sign(int fd, const std::string& path, uint64_t size, uint32_t floor
     ssize_t n = fstat(sfd, &st) == 0 && S_ISREG(st.st_mode) ? read(sfd, b.data(), b.size()) : -1;
     close(sfd);
     sig::FwStatement s;
-    if (n <= 0 || !sig::parse_fw(b.data(), (size_t)n, s) || sig::check_fw(s, board::kName, size) != sig::FwCheck::Ok ||
-        sig::verify_fw(s) != sig::FwCheck::Ok || memcmp(s.sha, sum, sizeof sum) != 0)
+    info.why = n > 0 ? sig::fw_problem(b.data(), (size_t)n, board::kName, size, sum, s) : "statement unreadable";
+    if (!info.why.empty())
         return UptCheck::Ok;
     info.version = s.version;
     if (sig::check_seq(s, floor) != sig::FwCheck::Ok)

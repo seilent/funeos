@@ -297,7 +297,7 @@ void Sys::poll_update()
     if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
         std::string why = upt_confirm(info);
         if (!why.empty()) {
-            info.other = upt_confirm_text(why);
+            info.other = upt_confirm_text(info);
             update_note(UpdateNote::Result, why.c_str(), info);
             return;
         }

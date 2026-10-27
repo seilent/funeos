@@ -379,7 +379,7 @@ std::string update_title(const UptInfo& u)
     case UptSign::Unsigned:
         break;
     }
-    return "unsigned firmware";
+    return u.why == "statement key" ? "unknown key firmware" : "unsigned firmware";
 }
 
 Rect home_ring_rect(fx off)

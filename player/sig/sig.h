@@ -61,5 +61,7 @@ FwCheck check_fw(const FwStatement& st, const char* board, uint64_t size);
 FwCheck verify_fw(const FwStatement& st);
 FwCheck check_seq(const FwStatement& st, uint32_t floor);
 const char* fw_reason(FwCheck c);
+std::string fw_problem(const uint8_t* p, size_t n, const char* board, uint64_t size, const uint8_t* sha,
+                       FwStatement& st);
 
 }

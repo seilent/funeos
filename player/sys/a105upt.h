@@ -61,8 +61,9 @@ struct UptKeepIo {
 std::string upt_confirm(const UptInfo& info);
 std::string upt_keep(const std::string& path, const std::string& dir, const UptKeepIo& io = {});
 std::string upt_result_text(const std::string& word);
+std::string upt_arm_text(const std::string& why);
 std::string upt_keep_text(const std::string& why);
-std::string upt_confirm_text(const std::string& why);
+std::string upt_confirm_text(const UptInfo& info);
 void upt_drop_on_ok(const std::string& word, const std::string& dir);
 
 }

@@ -272,10 +272,17 @@ bool Engine::mix_sync(MixOp op, int arg)
     mix_w_.wake(WakeCmd);
     auto acked = [&]() { return int32_t(mix_done_.load(std::memory_order_acquire) - seq) >= 0; };
     int64_t until = mono_ns() + int64_t(kMixWaitUs) * 1000;
+    if (acked())
+        return true;
+    sink_->waiting(Wait::Mixer);
+    bool ok = true;
     while (!acked())
-        if (out_w_.wait_deadline(WakeAck | WakeCmd, until, 100, acked) == WaitEnd::TimedOut)
-            return acked();
-    return true;
+        if (out_w_.wait_deadline(WakeAck | WakeCmd, until, 100, acked) == WaitEnd::TimedOut) {
+            ok = acked();
+            break;
+        }
+    sink_->waiting(Wait::None);
+    return ok;
 }
 
 void Engine::output_loop()
@@ -1523,10 +1530,14 @@ void Engine::output_loop()
             }
             int64_t t0 = open ? mono_ns() : 0;
             sink_open_ = open;
+            if (open)
+                sink_->waiting(Wait::Starve);
             out_w_.wait(WakeCmd | WakeData, open ? backstop(period_ns()) : second_backstop(), open ? 1000 : 5000,
                         [&]() { return cmd_ready() || ring_.has_data(); });
-            if (open)
+            if (open) {
+                sink_->waiting(Wait::None);
                 empty_ns += mono_ns() - t0;
+            }
             continue;
         }
         prune_drops(r->gen);
@@ -1609,9 +1620,11 @@ void Engine::output_loop()
                         continue;
                     }
                     sink_open_ = open;
+                    sink_->waiting(Wait::Live);
                     out_w_.wait(WakeCmd | WakeData, backstop(period_ns()), 2000, [&]() {
                         return cmd_ready() || live_eof_.load() || live_frames() >= want;
                     });
+                    sink_->waiting(Wait::None);
                     continue;
                 }
                 if (!live_paced) {

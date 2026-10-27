@@ -79,6 +79,8 @@ uint32_t pick_rate(uint32_t rate, uint32_t lo, uint32_t hi, Fits fits)
     return best;
 }
 
+enum class Wait : uint8_t { None, Starve, Mixer, Live };
+
 class Sink {
 public:
     virtual ~Sink() {}
@@ -91,6 +93,7 @@ public:
     virtual void close() = 0;
     virtual uint32_t xruns() const = 0;
     virtual bool stalled() const { return false; }
+    virtual void waiting(Wait) {}
     virtual bool dac() const { return true; }
     virtual bool next_dac() const { return dac(); }
     virtual bool retune(const PcmFormat& in, SinkInfo& info)

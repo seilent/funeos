@@ -119,6 +119,7 @@ public:
     void close() override;
     uint32_t xruns() const override;
     bool stalled() const override;
+    void waiting(Wait kind) override { cur_->waiting(kind); }
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     bool dac() const override { return cur_->dac(); }
     bool next_dac() const override { return (want_alt_.load() ? b_ : a_)->dac(); }

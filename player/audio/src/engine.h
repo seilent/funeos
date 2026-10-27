@@ -226,6 +226,7 @@ public:
     uint32_t read_calls() const { return read_calls_.load(); }
     uint32_t queued_ahead() const;
     bool final_end(uint32_t gen) const;
+    uint32_t last_end() const { return last_end_.load(); }
     bool live_active() const { return live_on_.load(); }
     bool fading() const { return fading_.load(); }
     uint32_t live_drops() const { return live_drops_.load(); }

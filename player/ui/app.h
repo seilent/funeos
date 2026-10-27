@@ -276,6 +276,7 @@ public:
     void set_playlists(std::shared_ptr<const PlaylistSet> p) { pending_lists_ = std::move(p); }
     Over overlay() const { return over_; }
     bool overlay_moving() const { return over_ != Over::None && over_moving_; }
+    bool overlay_closing() const { return overlay_moving() && over_closing_; }
     int focus() const { return focus_; }
     pos64 home_offset() const { return home_scroll_.pos(); }
     void select(int64_t now);
@@ -688,7 +689,6 @@ private:
     void value_menu(int keep, int64_t now);
     void value_step(int d, bool hold, int64_t now);
     void value_pick(int64_t now);
-    void value_settled(int64_t now);
     void value_tick(int64_t now);
     void close_value_sheet(bool revert, bool instant, int64_t now);
     bool rows_open() const
@@ -947,6 +947,8 @@ private:
     void begin_overlay(Over k, int64_t now);
     void lift_opener(int64_t now);
     bool over_motion() const { return bar_kind() && over_moving_; }
+    bool confirm_dialog() const;
+    void motion_reverse(int64_t now);
     bool overlay_settle(int64_t now);
     void overlay_land(int64_t now);
     bool row_reopen(int64_t now);
@@ -1206,6 +1208,7 @@ private:
     bool home_drag_ = false, stream_ = false, want_stream_ = false, started_ = false;
     pos64 home_drawn_off_ = 0;
     fx touch_x_ = 0, touch_y_ = 0;
+    int64_t touch_at_ = -1;
     bool touch_down_ = false;
     bool retry_ = false;
     bool framing_ = false, snap_owed_ = false, snap_hide_ = false, snap_chrome_ = true;
@@ -1224,7 +1227,9 @@ private:
     Over over_drawn_ = Over::None;
     bool drag_top_ = false, drag_scrolled_ = false;
     fx drag_y_min_ = 0;
-    int64_t over_start_ = 0;
+    int64_t over_start_ = 0, rise_end_ = -1;
+    int rise_seq_ = -1, back_ms_ = -1;
+    fx back_from_ = 0, back_o_ = 0;
     bool lift_open_ = false, lifting_ = false;
     Scroll* lift_ = nullptr;
     Menu menu_;
@@ -1405,12 +1410,9 @@ private:
     EqPane::ERow eq_value_;
     int eq_value_out_ = 0;
     SettingsPage::Key settings_value_ = SettingsPage::Key::None;
-    int value_buf_ = 0;
-    bool value_back_ = false;
     std::vector<RowItem> row_items_;
     RowReturn row_return_;
     int row_lp_ = -1;
-    bool row_back_ = false;
     bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false, format_mounted_ = false;
     bool check_play_ = false;
     StoreForm storage_form_ = StoreForm::Usb;

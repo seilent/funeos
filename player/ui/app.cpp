@@ -2657,6 +2657,9 @@ void App::begin_overlay(Over k, int64_t now)
     over_moving_ = true;
     over_start_ = now;
     motion_begin(now);
+    rise_seq_ = motion_seq_;
+    rise_end_ = -1;
+    back_ms_ = -1;
     over_dirty_ = true;
     lift_open_ = k == Over::Sheet && (sheet_.value || sheet_.choice || sheet_.eq);
     lifting_ = false;
@@ -2854,6 +2857,24 @@ void App::open_clock_keyboard(SettingsPage::Key k, int64_t now)
         return settings_.clock_refusal(k, s, wall_ ? wall_() : (int64_t)time(nullptr));
     };
     open_keyboard(std::move(r), now);
+}
+
+bool App::confirm_dialog() const
+{
+    if (over_ != Over::Dialog)
+        return false;
+    switch (dialog_) {
+    case DialogKind::DeleteSong:
+    case DialogKind::Delete:
+    case DialogKind::Format:
+    case DialogKind::Check:
+    case DialogKind::EqDelete:
+    case DialogKind::Discard:
+    case DialogKind::BootLogo:
+        return true;
+    default:
+        return false;
+    }
 }
 
 void App::dialog_dismiss(int64_t now)
@@ -3965,8 +3986,6 @@ void App::show_value_sheet(int64_t now, const std::string& title)
     sheet_ = SheetTarget{};
     sheet_.value = true;
     sheet_.title = title.empty() ? lower(settings_.title_of(settings_.edit_key())) : title;
-    value_buf_ = 0;
-    value_back_ = false;
     value_menu(-1, now);
     begin_overlay(Over::Sheet, now);
 }
@@ -4010,16 +4029,6 @@ void App::value_pick(int64_t now)
     settings_act(a, now);
 }
 
-void App::value_settled(int64_t now)
-{
-    if (value_back_)
-        close_value_sheet(true, false, now);
-    else if (value_buf_)
-        value_step(value_buf_, false, now);
-    value_buf_ = 0;
-    value_back_ = false;
-}
-
 void App::value_tick(int64_t now)
 {
     if (!sheet_.value)
@@ -4043,13 +4052,11 @@ void App::close_value_sheet(bool revert, bool instant, int64_t now)
     if (!sheet_.value)
         return;
     sheet_.value = false;
-    value_buf_ = 0;
-    value_back_ = false;
     settings_.end_pick(revert, now);
     settings_apply(now);
     if (over_ != Over::Sheet)
         return;
-    if (instant || over_moving_) {
+    if (instant) {
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
         full_redraw();
@@ -4124,7 +4131,6 @@ int App::row_edit(const std::vector<RowItem>& items)
 
 void App::begin_rows(const RowItem& focus, int64_t now)
 {
-    row_back_ = false;
     row_lp_ = -1;
     row_items_ = row_group();
     row_menu(focus, now);
@@ -4254,11 +4260,10 @@ void App::close_row_sheet(bool instant, int64_t now)
         lyr_field_.drop();
         lyrics_offset_changed();
     }
-    row_back_ = false;
     row_lp_ = -1;
     if (over_ != Over::Sheet)
         return;
-    if (instant || over_moving_) {
+    if (instant) {
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
         full_redraw();
@@ -4476,7 +4481,6 @@ void App::open_type_sheet(int64_t now)
     int cur = q->type_of(sheet_.band_no);
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
     menu_.value(cur < 0 ? 1 : cur, cur, true, now);
-    value_buf_ = 0;
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
     over_start_ = now;
@@ -4537,8 +4541,6 @@ void App::open_choice_sheet(int64_t now)
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
     menu_.value(cur < 0 ? 0 : cur, cur, true, now);
     menu_.cells({}, std::move(mixed), -1);
-    row_back_ = false;
-    value_buf_ = 0;
     begin_overlay(Over::Sheet, now);
 }
 
@@ -5394,7 +5396,7 @@ void App::motion_begin(int64_t now)
         pan_drop();
     motion_at_ = ev_ms_ >= 0 ? ev_ms_ : now;
     motion_seq_++;
-    turn_motion_ = turning() || (over_motion() && over_closing_) || panning();
+    turn_motion_ = turning() || over_motion() || panning();
     vol_due_ = false;
     take_touch();
     nav_rep_ = nav_rep_bit_ = 0;
@@ -5628,11 +5630,35 @@ void App::close_overlay(int64_t now)
         return;
     if (over_ == Over::Jump)
         jump_.stop_scroll();
+    back_ms_ = -1;
+    if (over_motion() && now <= over_start_) {
+        over_closing_ = true;
+        overlay_settle(now);
+        return;
+    }
+    if (over_motion() && now - over_start_ < overlay_dur()) {
+        int64_t e = now - over_start_;
+        fx t = progress(e, overlay_dur());
+        if (over_ == Over::Sheet || over_ == Over::Keyboard) {
+            back_from_ = curve(Curve::Decel, t);
+            back_ms_ = (int)((int64_t)ms(tok::motion_sheet) * back_from_ / kOne);
+        } else if (over_ == Over::Dialog) {
+            int hide = ms(tok::motion_dialogHide);
+            back_o_ = curve(Curve::Pop, t);
+            back_from_ = fx_lerp(tok::motion_dialogScale, kOne, curve(Curve::BezierPop, t));
+            back_ms_ = back_o_ >= kOne ? hide
+                       : back_o_ <= 0  ? 0
+                                       : hide - (int)std::min<int64_t>(
+                                                    hide, std::lround(-hide / 10.0 * std::log2((double)back_o_ / kOne)));
+        } else {
+            back_ms_ = (int)std::min<int64_t>(e, overlay_dur());
+        }
+    }
     over_closing_ = true;
     over_moving_ = true;
     over_start_ = now;
     motion_begin(now);
-    if (over_ == Over::Dialog || over_ == Over::Guard || over_ == Over::Keyboard)
+    if (back_ms_ < 0 && (over_ == Over::Dialog || over_ == Over::Guard || over_ == Over::Keyboard))
         snapshot_page(now, false);
 }
 
@@ -5648,23 +5674,6 @@ bool App::overlay_settle(int64_t now)
     }
     motion_end(now);
     over_dirty_ = true;
-    if (sheet_.value) {
-        value_settled(now);
-        if (over_moving_)
-            return false;
-    }
-    if (rows_open() && row_back_) {
-        row_back_ = false;
-        value_buf_ = 0;
-        row_back(now);
-        if (over_moving_)
-            return false;
-    }
-    if ((sheet_.type || sheet_.choice) && value_buf_) {
-        int d = value_buf_;
-        value_buf_ = 0;
-        type_step(d, false, now);
-    }
     return true;
 }
 
@@ -6349,13 +6358,8 @@ void App::overlay_event(const Event& e, int64_t now)
         }
         return;
     }
-    if (over_moving_) {
-        if (over_ == Over::Sheet && (sheet_.value || sheet_.type || sheet_.choice) && !over_closing_ && !value_buf_ &&
-            !value_back_ && !row_back_ && !nav_rep_ &&
-            (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw))
-            value_buf_ = e.kind == Ev::KnobCw ? 1 : -1;
+    if (over_moving_)
         return;
-    }
     if (over_ == Over::Keyboard) {
         keyboard_act(kbd_.event(e, now), now);
         return;
@@ -6390,6 +6394,7 @@ void App::overlay_event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
+        touch_at_ = e.pressed();
         touch_first_ = menu_.first();
         drag_top_ = jump ? jump_.offset() == 0 : menu_.form() == Menu::Dialog || menu_.at_top();
         drag_scrolled_ = false;
@@ -6472,6 +6477,8 @@ void App::overlay_event(const Event& e, int64_t now)
             else if (scrim)
                 row_drop(now);
         } else if (i >= 0) {
+            if (confirm_dialog() && (rise_end_ < 0 || touch_at_ <= rise_end_))
+                break;
             menu_.list().set_focus(i, 0, now, false);
             accept_menu(now);
         } else if (scrim) {
@@ -7058,7 +7065,6 @@ void App::adjust_sheet(int64_t now)
         close_row_sheet(true, now);
         return;
     }
-    row_back_ = false;
     row_lp_ = -1;
     row_items_ = std::move(items);
     row_menu(k, now);
@@ -7238,13 +7244,6 @@ void App::adjust_typed(int side, int64_t now)
 
 void App::knob_back(int64_t now)
 {
-    if (over_ != Over::None && over_moving_ && over_ != Over::PullDown && over_ != Over::Volume) {
-        if (over_ == Over::Sheet && sheet_.value && !over_closing_)
-            value_back_ = true;
-        if (over_ == Over::Sheet && rows_open() && !over_closing_)
-            row_back_ = true;
-        return;
-    }
     if (over_ != Over::None) {
         overlay_back(now);
         return;
@@ -7554,6 +7553,8 @@ void App::event(const Event& e, int64_t now)
     if (!held_replay_ && (e.kind == Ev::TouchDown || e.kind == Ev::TouchUp))
         finger_ = e.kind == Ev::TouchDown;
     input_depth_++;
+    if (over_dirty_ && over_motion() && !over_closing_)
+        overlay_layer(now);
     if (!hold_event(e, now))
         run_event(e, now);
     input_depth_--;
@@ -7641,6 +7642,17 @@ bool App::back_target(fx x, fx y, int64_t now) const
     if (phase_ == Phase::PageExit &&
         (((top() == PageId::Album || top() == PageId::Np) && back_ring_hit(x, y)) || header_word(x, y)))
         return true;
+    bool band = bar_over() && y >= NavBar::top();
+    if (over_ == Over::Sheet && over_motion() && !over_closing_ && !band) {
+        int h = menu_.panel_h();
+        fx p = curve(Curve::Decel, progress(now - over_start_, overlay_dur()));
+        if (y < fx_div(fx_int(menu_.bottom_px() - h + fx_round(fx_mul(kOne - p, fx_int(h)))), tok::u))
+            return true;
+    }
+    if ((over_ == Over::Sheet || over_ == Over::Dialog) && !band && menu_.hit(y) < 0 &&
+        (menu_.form() == Menu::Dialog ? !menu_.title_hit(x, y)
+                                      : y < fx_div(fx_int(menu_.bottom_px() - menu_.panel_h()), tok::u)))
+        return true;
     if (!bar_here() || y < NavBar::top())
         return false;
     fx a[NavBar::kSlots];
@@ -7650,7 +7662,9 @@ bool App::back_target(fx x, fx y, int64_t now) const
 
 bool App::reversible() const
 {
-    return over_ == Over::None && pending_page_ != PageId::UsbDac &&
+    if (over_ != Over::None)
+        return over_motion() && !over_closing_ && rise_seq_ == motion_seq_;
+    return pending_page_ != PageId::UsbDac &&
            ((phase_ == Phase::PageExit && !popping_ && top() == turn_from_) || phase_ == Phase::HomeExit);
 }
 
@@ -7662,8 +7676,9 @@ bool App::hold_starts(const Event& e, int64_t now) const
         return e.kind == Ev::SelectDown;
     if (!reversible())
         return false;
-    return e.kind == Ev::SelectDown ||
-           (e.kind == Ev::TouchDown && (back_target(e.x, e.y, now) || edge_band(e.x) != Gesture::Edge::None));
+    bool band = edge_band(e.x) != Gesture::Edge::None && over_ != Over::Keyboard &&
+                !(bar_over() && e.y >= NavBar::top());
+    return e.kind == Ev::SelectDown || (e.kind == Ev::TouchDown && (back_target(e.x, e.y, now) || band));
 }
 
 bool App::hold_event(const Event& e, int64_t now)
@@ -7744,7 +7759,7 @@ bool App::hold_event(const Event& e, int64_t now)
         if (pan_settling())
             pan_retarget(false, now);
         else
-            turn_reverse(now);
+            motion_reverse(now);
         return true;
     }
     if (e.kind == Ev::TouchUp && held_target_ && touch_tap(d.x, d.y, e.x, e.y)) {
@@ -7814,7 +7829,11 @@ bool App::hold_back(const Event& e) const
 
 bool App::held_here() const
 {
-    return (phase_ == Phase::Page || phase_ == Phase::Np) && over_ == Over::None && !storage_ && !off_;
+    if (storage_ || off_)
+        return false;
+    if (over_ != Over::None)
+        return bar_kind() && !over_moving_;
+    return phase_ == Phase::Page || phase_ == Phase::Np;
 }
 
 void App::held_back(int64_t now)
@@ -7822,7 +7841,9 @@ void App::held_back(int64_t now)
     now_ = now;
     if (!held_here())
         return;
-    if (phase_ == Phase::Np)
+    if (over_ != Over::None)
+        overlay_back(now);
+    else if (phase_ == Phase::Np)
         np_back(now);
     else
         page_back(now);
@@ -7880,6 +7901,8 @@ void App::drain(int64_t now)
 
 void App::replay(int64_t now)
 {
+    if (over_motion())
+        overlay_land(now);
     if (turning())
         turn_land(now);
     else if (pan_settling() && over_ == Over::None)
@@ -8021,23 +8044,28 @@ bool App::motion_input(const Event& e, int64_t now)
         held_back(now);
         return true;
     }
-    if (off_ || held_at(now) || touch || press_end(e.kind))
+    if (off_ || held_at(now) || touch || press_end(e.kind) || !(over_motion() || turning()))
         return false;
-    bool landed = over_motion() && over_closing_;
-    if (landed)
-        overlay_land(now);
-    if (turning() && reversible() && (e.kind == Ev::KnobDouble || (board::kHasNav && e.kind == Ev::PlayDouble))) {
-        turn_reverse(now);
+    if (reversible() && (e.kind == Ev::KnobDouble || (board::kHasNav && e.kind == Ev::PlayDouble))) {
+        motion_reverse(now);
         return true;
     }
+    if (over_motion())
+        overlay_land(now);
     if (turning())
         turn_land(now);
-    else if (!landed)
-        return false;
     resume_keyboard();
     if (e.kind == Ev::TouchDown)
         touch_seq_ = motion_seq_;
     return false;
+}
+
+void App::motion_reverse(int64_t now)
+{
+    if (over_ != Over::None)
+        overlay_back(now);
+    else
+        turn_reverse(now);
 }
 
 void App::run_event(const Event& e, int64_t now)
@@ -10679,6 +10707,8 @@ void App::overlay_layer(int64_t now)
 
 int App::overlay_dur() const
 {
+    if (over_closing_ && back_ms_ >= 0)
+        return back_ms_;
     if (over_ == Over::Sheet || over_ == Over::Keyboard)
         return ms(tok::motion_sheet);
     if (over_ == Over::Dialog || over_ == Over::Guard)
@@ -10696,7 +10726,7 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
     if (over_ == Over::Sheet || over_ == Over::Keyboard) {
         int dur = overlay_dur();
         fx t = curve(Curve::Decel, progress(e, dur));
-        fx p = over_closing_ ? kOne - t : t;
+        fx p = !over_closing_ ? t : back_ms_ >= 0 ? fx_mul(back_from_, kOne - t) : kOne - t;
         done = e >= dur;
         int b = menu_.bottom_px(), h = over_ == Over::Keyboard ? b : menu_.panel_h();
         int dy = fx_round(fx_mul(kOne - p, fx_int(h)));
@@ -10708,10 +10738,13 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
                           {0, b - h, kPortraitW, b}, dy, alpha256(p), !done);
     } else if (over_ == Over::Dialog || over_ == Over::Guard) {
         int dur = overlay_dur();
-        fx t = progress(e, dur);
+        bool back = over_closing_ && back_ms_ >= 0;
+        fx t = progress(e, back ? ms(tok::motion_dialogHide) : dur);
         fx pop = curve(Curve::Pop, t);
-        fx o = over_closing_ ? kOne - pop : pop;
-        fx s = over_closing_ ? kOne : fx_lerp(tok::motion_dialogScale, kOne, curve(Curve::BezierPop, t));
+        fx o = !over_closing_ ? pop : back ? fx_mul(back_o_, kOne - pop) : kOne - pop;
+        fx s = !over_closing_ ? fx_lerp(tok::motion_dialogScale, kOne, curve(Curve::BezierPop, t))
+               : back         ? back_from_
+                              : kOne;
         done = e >= dur;
         if (rows) {
             scrim_coverage_rows(page, layer, dst, tok::color_bg, alpha256(fx_mul(o, tok::motion_dialogScrim)),
@@ -10724,10 +10757,11 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
         });
     } else {
         int dur = overlay_dur();
-        fx t = progress(e, dur);
-        fx curved = over_closing_ ? curve(Curve::ExpIn1, t) : curve(Curve::ExpOut6, t);
-        fx angle = over_closing_ ? fx_mul(tok::motion_swivelAngle, curved) : -fx_mul(tok::motion_swivelAngle, kOne - curved);
-        fx v = over_closing_ ? kOne - curved : curved;
+        bool out = over_closing_ && back_ms_ < 0;
+        fx t = over_closing_ && !out ? progress(back_ms_ - e, ms(tok::motion_swivelIn)) : progress(e, dur);
+        fx curved = out ? curve(Curve::ExpIn1, t) : curve(Curve::ExpOut6, t);
+        fx angle = out ? fx_mul(tok::motion_swivelAngle, curved) : -fx_mul(tok::motion_swivelAngle, kOne - curved);
+        fx v = out ? kOne - curved : curved;
         done = e >= dur;
         fx body = kOne - fx_mul(kOne - tok::motion_swivelDim, v);
         fx base = kOne - fx_mul(body, kOne - v);
@@ -10834,6 +10868,8 @@ void App::draw_overlay(int64_t now, Presenter& p)
         if (!done || !overlay_settle(now))
             return;
     }
+    if (rise_end_ < 0 && bar_kind())
+        rise_end_ = std::max(now, over_start_ + overlay_dur());
     if (over_ == Over::Jump && !over_dirty_ && !jump_.moving() && (jump_.animating(now) || jump_.thumb_stale(now))) {
         Rect r;
         {

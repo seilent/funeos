@@ -3,6 +3,30 @@
 
 namespace fa {
 
+PlayQueue PlayQueue::blank() const
+{
+    PlayQueue q(rng_);
+    q.origins_ = origins_;
+    q.shuffle_ = shuffle_;
+    q.repeat_ = repeat_;
+    q.next_key_ = next_key_;
+    q.rev_ = rev_;
+    return q;
+}
+
+bool PlayQueue::operator==(const PlayQueue& o) const
+{
+    if (entries_.size() != o.entries_.size())
+        return false;
+    for (size_t i = 0; i < entries_.size(); i++) {
+        const Entry &a = entries_[i], &b = o.entries_[i];
+        if (a.path != b.path || a.key != b.key || !(a.span == b.span) || a.origin != b.origin)
+            return false;
+    }
+    return order_ == o.order_ && origins_ == o.origins_ && slot_ == o.slot_ && shuffle_ == o.shuffle_ &&
+           repeat_ == o.repeat_ && rng_ == o.rng_ && next_key_ == o.next_key_ && rev_ == o.rev_;
+}
+
 uint32_t PlayQueue::random(uint32_t n)
 {
     rng_ ^= rng_ << 13;

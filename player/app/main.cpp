@@ -4632,6 +4632,8 @@ int main(int argc, char** argv)
     Player player(engine.get());
     if (engine && engine->event_fd() >= 0)
         watch(engine->event_fd());
+    if (player.build_fd() >= 0)
+        watch(player.build_fd());
     player.attach(&persist, dirs.data, dirs.root);
     if (sys)
         player.use_cards();
@@ -5146,7 +5148,7 @@ int main(int argc, char** argv)
                 uint64_t x;
                 if (read(fd, &x, sizeof x) > 0)
                     want_frame = true;
-            } else if (engine && fd == engine->event_fd()) {
+            } else if ((engine && fd == engine->event_fd()) || fd == player.build_fd()) {
                 uint64_t x;
                 ssize_t r = read(fd, &x, sizeof x);
                 (void)r;

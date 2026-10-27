@@ -28,6 +28,7 @@ uint32_t crc32(const void* data, size_t n);
 bool write_atomic(const std::string& path, const std::string& data);
 void clean_tmp(const std::string& dir);
 std::string encode_queue(const PlayState& st);
+std::string encode_queue(const PlayQueue& q);
 bool decode_queue(const std::string& data, PlayState& st);
 std::string encode_state(const PlayState& st);
 bool decode_state(const std::string& text, PlayState& st, uint32_t& queue_rev);

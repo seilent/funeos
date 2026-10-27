@@ -1020,8 +1020,11 @@ private:
     void card_log_tick(int64_t now);
     int64_t boot_now() const;
     void rebuild_quickplay();
-    void local_play(std::function<void(int64_t)> f, int64_t now);
-    void auto_now_playing(bool played, PageId page, size_t depth, int64_t now);
+    void local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen = 0);
+    void local_play(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now,
+                    std::function<bool()> keep = nullptr);
+    void play_done(Commit c, const std::function<void(bool, int64_t)>& then, int64_t now);
+    void auto_now_playing(bool played, PageId page, size_t depth, int64_t since, int64_t now);
     void bt_post(BtCommand::Type t, const std::string& path = "", const std::string& value = "");
     void phone_set(const std::string& prop, const std::string& value);
     bool phone_key(const Event& e);
@@ -1417,6 +1420,8 @@ private:
     int64_t nudge_at_ = 0;
     PlayGuard guard_;
     std::function<void(int64_t)> held_play_;
+    uint32_t held_gen_ = 0, play_gen_ = 0;
+    std::function<void(bool, int64_t)> play_then_;
     std::string bt_sub_;
     int64_t var_at_ = -1, lyr_back_at_ = -1;
     bool var_in_ = false, lyr_fade_ = false;

@@ -985,8 +985,8 @@ void App::play_tile(int64_t now)
     std::vector<uint32_t> tracks;
     if (!player_ || !t || !qp_.tracks(*t, tracks))
         return;
-    local_play([this, tracks](int64_t at) {
-        if (!player_->play_source(tracks, false))
+    local_play({std::move(tracks), 0, false, true, {}}, [this](bool ok, int64_t at) {
+        if (!ok)
             log_info("funeos: nothing to play\n");
         poll_player(at);
         front_dirty_ = true;
@@ -2355,8 +2355,11 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
         if (!player_ || !pg.selection(tracks, start))
             return;
         if (&pg == &queue_) {
-            local_play([this, start](int64_t at) {
-                player_->play_at(start);
+            uint32_t key = player_->key_at(start);
+            if (player_->card_ready())
+                player_->supersede();
+            local_play([this, key](int64_t at) {
+                player_->play_entry(key);
                 poll_player(at);
                 queue_.sync(at);
             }, now);
@@ -2366,12 +2369,11 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
         std::string origin = list_origin(pg);
         PageId from = top();
         size_t deep = depth();
-        local_play([this, whole, tracks, start, from, deep, origin](int64_t at) {
-            bool ok = whole ? player_->play_source(tracks, false, origin) : player_->play(tracks, start, false, origin);
+        local_play({tracks, start, false, whole, origin}, [this, from, deep, now](bool ok, int64_t at) {
             if (!ok)
                 log_info("funeos: nothing to play\n");
             poll_player(at);
-            auto_now_playing(ok, from, deep, at);
+            auto_now_playing(ok, from, deep, now, at);
         }, now);
         return;
     }
@@ -2380,10 +2382,9 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
             std::string origin = list_origin(pg);
             PageId from = top();
             size_t deep = depth();
-            local_play([this, tracks, from, deep, origin](int64_t at) {
-                bool ok = player_->play_source(tracks, true, origin);
+            local_play({tracks, 0, true, true, origin}, [this, from, deep, now](bool ok, int64_t at) {
                 poll_player(at);
-                auto_now_playing(ok, from, deep, at);
+                auto_now_playing(ok, from, deep, now, at);
             }, now);
         }
         return;
@@ -2768,13 +2769,13 @@ void App::dialog_accept(int64_t now)
         delete_song(now);
     } else if (item == "check card") {
         if (!check_stale()) {
-            bool was = player_ && player_->playing();
+            bool was = player_ && player_->will_play();
             sys_->check_card();
-            if (was && player_ && !player_->playing()) {
+            if (was && player_ && !player_->will_play()) {
                 if (sys_->card_changing())
                     check_play_ = true;
                 else
-                    player_->toggle();
+                    player_->resume();
             }
         } else if (sys_ && sys_->card_out()) {
             show_note(SdNote::CardOut, now);
@@ -3381,8 +3382,8 @@ void App::media_key(const Event& e, int64_t now)
         return;
     if (e.kind == Ev::MediaPause)
         player_->pause();
-    else if (!player_->playing() && card_queue_ok())
-        player_->toggle();
+    else if (card_queue_ok())
+        player_->resume();
 }
 
 bool App::enter_usb_dac(int64_t now)
@@ -5099,21 +5100,18 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
     if (sheet_.startable && sheet_.kind == Kind::Song && sheet_.start < one.size())
         one = {one[sheet_.start]};
     if (verb == "play") {
-        SheetTarget t = sheet_;
+        PlayReq r{sheet_.tracks, sheet_.start, false, !sheet_.startable, sheet_.source};
         if (player_)
-            local_play([this, t](int64_t at) {
-                if (t.startable ? player_->play(t.tracks, t.start, false, t.source)
-                                : player_->play_source(t.tracks, false, t.source))
+            local_play(std::move(r), [this](bool ok, int64_t at) {
+                if (ok)
                     poll_player(at);
             }, now);
     } else if (verb == "play next" || verb == "add to queue") {
         add_tracks(one, verb == "play next", sheet_.title, now, sheet_.source);
     } else if (verb == "shuffle") {
-        std::vector<uint32_t> tracks = sheet_.tracks;
-        std::string origin = sheet_.source;
         if (player_)
-            local_play([this, tracks, origin](int64_t at) {
-                if (player_->play_source(tracks, true, origin))
+            local_play({sheet_.tracks, 0, true, true, sheet_.source}, [this](bool ok, int64_t at) {
+                if (ok)
                     poll_player(at);
             }, now);
     } else if (marks_ && hub_.library()) {
@@ -5903,9 +5901,9 @@ void App::delete_song(int64_t now)
         toast_.show(now, "song not deleted", "part of a cue image");
         return;
     }
-    if (player_)
-        player_->drop_track(track);
     std::string path = root_ + "/" + rec.path;
+    if (player_)
+        player_->drop_track(track, path);
     deletes_.push_back({persist_->remove(path, dir_of(path)), title});
 }
 
@@ -6479,19 +6477,18 @@ void App::hub_play(int64_t now)
     std::string origin = list ? list->source : std::string();
     PageId from = top();
     size_t deep = depth();
-    local_play([this, whole, tracks, start, from, deep, origin](int64_t at) {
-        bool ok = whole ? player_->play_source(tracks, false, origin) : player_->play(tracks, start, false, origin);
+    local_play({tracks, start, false, whole, origin}, [this, from, deep, now](bool ok, int64_t at) {
         if (!ok)
             log_info("funeos: nothing to play\n");
         poll_player(at);
-        auto_now_playing(ok, from, deep, at);
+        auto_now_playing(ok, from, deep, now, at);
     }, now);
 }
 
-void App::auto_now_playing(bool played, PageId page, size_t depth, int64_t now)
+void App::auto_now_playing(bool played, PageId page, size_t depth, int64_t since, int64_t now)
 {
     if (played && prefs().auto_np && phase_ == Phase::Page && over_ == Over::None && !off_ && !storage_ &&
-        top() == page && stack_.size() == depth)
+        top() == page && stack_.size() == depth && last_input_ <= since)
         open_now_playing(now);
 }
 
@@ -6503,8 +6500,8 @@ void App::shuffle_library(int64_t now)
     std::vector<uint32_t> tracks(lib->tracks());
     for (uint32_t i = 0; i < lib->tracks(); i++)
         tracks[i] = lib->song_order(i);
-    local_play([this, tracks](int64_t at) {
-        if (player_->play_source(tracks, true))
+    local_play({std::move(tracks), 0, true, true, {}}, [this](bool ok, int64_t at) {
+        if (ok)
             poll_player(at);
     }, now);
 }
@@ -8477,6 +8474,8 @@ void App::poll_player(int64_t now)
 {
     if (!player_)
         return;
+    if (play_then_ && dac_held())
+        player_->veto(play_gen_);
     bool changed = player_->tick(now);
     bool playing = player_->playing();
     if (playing && !was_playing_)
@@ -8601,6 +8600,11 @@ void App::tick(int64_t now)
             take_bt(bt_, now);
     }
     poll_player(now);
+    if (play_then_ && player_->outcome(play_gen_) != Commit::Wanted) {
+        std::function<void(bool, int64_t)> f = std::move(play_then_);
+        play_then_ = nullptr;
+        play_done(player_->outcome(play_gen_), f, now);
+    }
     cap_jack(now);
     eq_cap();
     eq_peaks();
@@ -8794,8 +8798,15 @@ void App::tick(int64_t now)
     if (held_play_ && guard_.due(phone_.active, now)) {
         std::function<void(int64_t)> f = std::move(held_play_);
         held_play_ = nullptr;
-        if (!dac_held())
+        if (!dac_held()) {
             f(now);
+        } else if (player_ && held_gen_) {
+            player_->veto(held_gen_);
+            poll_player(now);
+        } else if (player_) {
+            player_->play_entry(kNone);
+            poll_player(now);
+        }
     }
     bt_stall(now);
     if (bt_.window != BtWindow::None)
@@ -10419,8 +10430,8 @@ void App::frame(int64_t now, Presenter& p)
     }
     if (check_play_ && sys_ && !sys_->card_changing() && !sys_->card_run()) {
         check_play_ = false;
-        if (sys_->mounted() && player_ && !player_->playing())
-            player_->toggle();
+        if (sys_->mounted() && player_)
+            player_->resume();
     }
     if (usb_dac_leave_ && !in_stack(PageId::UsbDac) && !usb_dac_scope())
         usb_dac_leave_ = false;
@@ -10889,7 +10900,7 @@ void App::set_bt_sending(bool sending)
     usb_dac_page_.set_eq_output(eq_output(), now_);
 }
 
-void App::local_play(std::function<void(int64_t)> f, int64_t now)
+void App::local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen)
 {
     if (player_ && !player_->card_ready()) {
         toast_.show(now, kCardUnavailable, "");
@@ -10902,6 +10913,40 @@ void App::local_play(std::function<void(int64_t)> f, int64_t now)
     }
     bt_post(BtCommand::Player, "", "Pause");
     held_play_ = std::move(f);
+    held_gen_ = gen;
+}
+
+void App::local_play(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now, std::function<bool()> keep)
+{
+    if (!player_->card_ready()) {
+        toast_.show(now, kCardUnavailable, "");
+        return;
+    }
+    uint32_t gen = player_->request(std::move(req));
+    local_play([this, gen, then = std::move(then), keep = std::move(keep)](int64_t at) {
+        if (keep && !keep()) {
+            player_->veto(gen);
+            poll_player(at);
+            return;
+        }
+        Commit c = player_->commit(gen);
+        if (c != Commit::Wanted) {
+            play_done(c, then, at);
+            return;
+        }
+        play_gen_ = gen;
+        play_then_ = then;
+    }, now, gen);
+}
+
+void App::play_done(Commit c, const std::function<void(bool, int64_t)>& then, int64_t now)
+{
+    if (c == Commit::Card) {
+        toast_.show(now, kCardUnavailable, "");
+        poll_player(now);
+    } else if (c == Commit::Done || c == Commit::None) {
+        then(c == Commit::Done, now);
+    }
 }
 
 bool App::pivot_page(PageId id) const
@@ -11452,7 +11497,7 @@ void App::bt_stall(int64_t now)
         bt_send_->post(c);
     };
     bool here = bt_scope() && phone_.connected;
-    bool local = held_play_ || (player_ && player_->playing());
+    bool local = held_play_ || (player_ && (player_->playing() || player_->building()));
     bool turned = phone_.playing() && stall_status_ != phone_.status;
     stall_status_ = phone_.status;
     if (!here || (stall_play_ >= 0 && (nudge_ != Nudge::Idle || local)))
@@ -11962,8 +12007,8 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
             bt_post(BtCommand::Player, "", "Play");
         else if (!player_->playing() && (link_card_busy() || !card_queue_ok()))
             return LinkResult(proto::err::busy, kCardUnavailable);
-        else if (!player_->playing())
-            player_->toggle();
+        else
+            player_->resume();
         break;
     case v::TRANSPORT_CMD::pause:
         if (phone_.active)
@@ -11993,8 +12038,7 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
         }
         if ((link_card_busy() || !card_queue_ok()))
             return LinkResult(proto::err::busy, kCardUnavailable);
-        if (player_->shuffle() != (c.body.u("on") != 0))
-            player_->toggle_shuffle();
+        player_->set_shuffle(c.body.u("on") != 0);
         break;
     case v::TRANSPORT_CMD::repeat: {
         if (phone_track() && !phone_.has_repeat)
@@ -12007,8 +12051,7 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
                 phone_set("Repeat", want == 0 ? "off" : want == 1 ? "alltracks" : "singletrack");
             return LinkResult();
         }
-        for (int k = 0; k < 3 && (uint64_t)player_->repeat() != want; k++)
-            player_->cycle_repeat();
+        player_->set_repeat((fa::Repeat)want);
         break;
     }
     default:

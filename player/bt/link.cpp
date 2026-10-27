@@ -395,8 +395,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         }
         if ((e.value == "Play" || e.value == "PlayPause") && phone_active())
             break;
-        if (e.value == "Play" && !player_->playing())
-            player_->toggle();
+        if (e.value == "Play")
+            player_->resume();
         else if (e.value == "Pause" || e.value == "Stop")
             player_->pause();
         else if (e.value == "PlayPause")

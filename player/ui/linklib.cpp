@@ -26,20 +26,23 @@ LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shu
 {
     if (!player_)
         return LinkResult(proto::err::busy);
+    if (dac_held())
+        return LinkResult(proto::err::refused, kLinkUsbDac);
     if (link_card_busy() || !player_->card_ready())
         return LinkResult(proto::err::busy, kCardUnavailable);
     idle_from_ = std::max(idle_from_, now);
     std::shared_ptr<const Snapshot> lib = player_->library();
-    local_play([this, lib, tracks = std::move(tracks), start, shuffle, origin](int64_t at) {
-        if (player_->library() != lib) {
-            log_info("funeos: companion play dropped, the library changed\n");
-            return;
-        }
-        if (!player_->play(tracks, start, shuffle, origin))
+    local_play({std::move(tracks), start, shuffle, false, origin}, [this](bool ok, int64_t at) {
+        if (!ok)
             log_info("funeos: nothing to play\n");
         poll_player(at);
         queue_.sync(at);
-    }, now);
+    }, now, [this, lib] {
+        if (player_->library() == lib)
+            return true;
+        log_info("funeos: companion play dropped, the library changed\n");
+        return false;
+    });
     np_.invalidate();
     return LinkResult();
 }
@@ -60,21 +63,21 @@ LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tr
     uint64_t slot = c.body.u("slot", UINT64_MAX);
     bool in = slot < player_->slots();
     switch (cmd) {
-    case q::playAt:
+    case q::playAt: {
         if (!in)
             return LinkResult(proto::err::badValue);
         if (!player_->card_ready())
             return LinkResult(proto::err::busy, kCardUnavailable);
-        local_play([this, slot, rev = player_->queue_rev()](int64_t at) {
-            if (player_->queue_rev() != rev) {
+        uint32_t key = player_->key_at((uint32_t)slot);
+        player_->supersede();
+        local_play([this, key, rev = player_->queue_rev()](int64_t at) {
+            if (!player_->play_entry(player_->queue_rev() == rev ? key : kNone))
                 log_info("funeos: companion play at dropped, the queue changed\n");
-                return;
-            }
-            player_->play_at((uint32_t)slot);
             poll_player(at);
             queue_.sync(at);
         }, now);
         return LinkResult();
+    }
     case q::remove:
         if (!in || !player_->remove_at((uint32_t)slot))
             return LinkResult(proto::err::badValue);

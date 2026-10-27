@@ -186,6 +186,7 @@ public:
     uint32_t ring_used() const { return ring_.used_bytes(); }
     uint32_t room_wanted() const { return ring_.wanted(); }
     uint32_t catchups() const { return catchups_.load(); }
+    uint32_t resumes() const { return resume_seq_.load(); }
     uint32_t take_catchup_low_ms() { return catchup_low_ms_.exchange(UINT32_MAX); }
 
     bool rt() const { return rt_; }

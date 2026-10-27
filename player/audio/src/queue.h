@@ -20,6 +20,9 @@ class PlayQueue {
 public:
     explicit PlayQueue(uint32_t seed = 1) : rng_(seed ? seed : 1) {}
 
+    PlayQueue blank() const;
+    bool operator==(const PlayQueue& o) const;
+
     void set(const std::vector<std::string>& paths, int start, bool shuffle, const std::vector<Span>& spans = {},
              const std::string& origin = {});
     void set_shuffle(bool on);

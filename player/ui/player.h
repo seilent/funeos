@@ -8,7 +8,9 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <sys/types.h>
 #include <thread>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -88,6 +90,16 @@ int replay_gain(const LibTrack& t, ReplayGain mode);
 int replay_gain(const TrackView& t, ReplayGain mode);
 bool album_continues(const LibTrack& a, const LibTrack& b, const char* title);
 
+struct PlayReq {
+    std::vector<uint32_t> tracks;
+    uint32_t start = 0;
+    bool shuffle = false;
+    bool whole = false;
+    std::string origin;
+};
+
+enum class Commit : uint8_t { Done, Wanted, Card, None, Dropped };
+
 class Player {
 public:
     explicit Player(fa::Engine* eng, uint32_t seed = (uint32_t)time(nullptr));
@@ -105,16 +117,29 @@ public:
 
     bool play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuffle = false, const std::string& origin = {});
     bool play_source(const std::vector<uint32_t>& tracks, bool shuffle, const std::string& origin = {});
+    uint32_t request(PlayReq r);
+    Commit commit(uint32_t gen);
+    Commit outcome(uint32_t gen) const;
+    void veto(uint32_t gen);
+    void supersede();
+    bool will_play() const;
+    uint32_t building() const { return build_ ? build_->gen : 0; }
+    uint32_t build_track() const { return build_ ? build_->track : kNone; }
+    int build_fd() const { return build_fd_; }
+    void set_build_hook(std::function<void()> f);
     int add(const std::vector<uint32_t>& tracks, bool next, const std::string& origin = {});
     const std::string& origin() const;
     bool clear_origin(const std::string& source);
     void toggle();
     void pause();
+    void resume();
     void yield_to_live();
     void next();
     void prev();
     void toggle_shuffle();
+    void set_shuffle(bool on);
     void cycle_repeat();
+    void set_repeat(fa::Repeat r);
     void step_volume(int detents, int64_t now);
     void set_volume(int v, int64_t now, bool dac = false);
     void set_number(int p, int64_t now);
@@ -188,10 +213,12 @@ public:
     uint32_t key_at(uint32_t slot) const { return slot < q_.count() ? q_.key(q_.row_at(slot)) : 0; }
     int slot_of_key(uint32_t key) const;
     uint32_t queue_rev() const { return q_.rev(); }
+    const fa::PlayQueue& queue() const { return q_; }
     uint32_t link_queue_rev() const;
     void play_at(uint32_t slot);
+    bool play_entry(uint32_t key);
     bool remove_at(uint32_t slot);
-    void drop_track(uint32_t track);
+    void drop_track(uint32_t track, const std::string& path);
     void clear();
     bool move_at(uint32_t slot, int dir);
     bool move_to(uint32_t slot, uint32_t to);
@@ -233,6 +260,49 @@ public:
     uint32_t decoding_key() const { return session_.decoding_key(); }
 
 private:
+    struct Held {
+        enum Kind : uint8_t {
+            Pause, Resume, Yield, Next, Prev, Add, Shuffle, ShuffleTo, Cycle, RepeatTo, Drop, Unorigin
+        } kind;
+        bool on = false;
+        fa::Repeat repeat = fa::Repeat::Off;
+        std::vector<std::string> paths;
+        std::vector<fa::Span> spans;
+        std::vector<uint32_t> rows;
+        std::shared_ptr<const Snapshot> snap;
+        std::string origin;
+        bool mode() const { return kind == Shuffle || kind == ShuffleTo || kind == Cycle || kind == RepeatTo; }
+        bool transport() const { return kind == Pause || kind == Resume || kind == Yield; }
+        bool edit() const { return kind == Drop || kind == Unorigin; }
+    };
+    struct Build {
+        uint32_t gen = 0;
+        bool valid = false, shuffle = false;
+        fa::Repeat repeat = fa::Repeat::Off;
+        std::vector<uint32_t> tracks;
+        uint32_t start = 0, track = kNone;
+        std::string origin, root;
+        std::shared_ptr<const Snapshot> snap;
+        std::unordered_map<uint32_t, TrackView> remote;
+        fa::PlayQueue q;
+        std::vector<uint32_t> rows;
+        std::vector<uint8_t> bytes;
+        uint32_t rev = 0;
+        std::vector<Held> held, carry;
+        std::atomic<bool> cancel{false}, boost{false}, ready{false};
+    };
+
+    bool hold(Held h);
+    void run_held(std::vector<Held> list, bool swap = false);
+    std::shared_ptr<Build> take_build();
+    std::vector<Held> drop_build();
+    std::vector<Held> unheld(Build& b);
+    static bool runs(const std::vector<Held>& list);
+    void readopt();
+    static void build(Build& b);
+    void queue_run();
+    Commit finish();
+    void insert(const Held& a);
     bool apply_dop();
     bool headset() const { return full_ || keep_; }
     int snap(int n, bool dac = false) const;
@@ -250,7 +320,7 @@ private:
     uint32_t current_key() const;
     uint32_t file_rate() const;
     void save_state();
-    void save_queue();
+    void save_queue(std::vector<uint8_t>* built = nullptr);
     void restore_spot(fa::PlayState st);
     void eq_run();
     void eq_mark(int o, const fa::EqProfile& set, const fa::EqStages& s, const fa::EqProfile* alone, bool peaks);
@@ -319,6 +389,18 @@ private:
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false;
+    std::shared_ptr<Build> build_, job_;
+    std::vector<Held> adds_;
+    uint32_t gen_ = 0, done_gen_ = 0;
+    Commit done_ = Commit::Dropped;
+    bool want_ = false, batch_ = false, adopt_ = false;
+    int build_fd_ = -1;
+    std::thread build_th_;
+    std::mutex build_mu_;
+    std::condition_variable build_cv_;
+    bool build_quit_ = false;
+    std::atomic<pid_t> build_tid_{0};
+    std::function<void()> build_hook_;
     bool cards_ = false, card_ready_ = false, first_ = true, stashed_ = false, legacy_on_ = false;
     Resume resume_ = Resume::Position;
     fa::PlayState stash_, legacy_;

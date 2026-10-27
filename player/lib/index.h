@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -116,6 +117,8 @@ public:
     std::vector<uint8_t> serialize() const;
 
     bool path(uint32_t track, PathRec& out) const;
+    bool paths(const std::vector<uint32_t>& tracks, std::vector<std::string>& out, std::vector<uint8_t>& ok,
+               const std::atomic<bool>* cancel = nullptr, const std::string& prefix = {}) const;
     int paths_fd() const { return paths_fd_; }
     uint32_t gen() const { return gen_; }
 

@@ -1,4 +1,5 @@
 #include "state.h"
+#include <array>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -91,17 +92,69 @@ const char* repeat_name(Repeat r)
     return r == Repeat::All ? "all" : r == Repeat::One ? "one" : "off";
 }
 
+constexpr std::array<uint32_t, 256> crc_table()
+{
+    std::array<uint32_t, 256> t{};
+    for (uint32_t i = 0; i < 256; i++) {
+        uint32_t c = i;
+        for (int k = 0; k < 8; k++)
+            c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1)));
+        t[i] = c;
+    }
+    return t;
+}
+
+constexpr std::array<uint32_t, 256> kCrc = crc_table();
+
+template <class Path, class SpanAt, class OriginAt>
+std::string encode(uint32_t rev, uint32_t index, size_t count, Path path, SpanAt span, OriginAt origin,
+                   const std::vector<uint32_t>& order, const std::vector<std::string>& origins)
+{
+    std::string s(kQueueMagic, 4);
+    put32(s, rev);
+    put32(s, index);
+    put32(s, uint32_t(count));
+    for (size_t i = 0; i < count; i++) {
+        const std::string& p = path(i);
+        Span sp = span(i);
+        put32(s, uint32_t(p.size()));
+        s += p;
+        put32(s, sp.begin_ms);
+        put32(s, sp.end_ms);
+    }
+    put32(s, uint32_t(order.size()));
+    for (uint32_t v : order)
+        put32(s, v);
+    std::vector<uint16_t> remap(origins.size(), kNoOrigin);
+    std::vector<const std::string*> table;
+    for (size_t i = 0; i < count; i++) {
+        uint16_t o = origin(i);
+        if (o < origins.size() && !origins[o].empty() && remap[o] == kNoOrigin) {
+            remap[o] = uint16_t(table.size());
+            table.push_back(&origins[o]);
+        }
+    }
+    put32(s, uint32_t(table.size()));
+    for (const std::string* t : table) {
+        put32(s, uint32_t(t->size()));
+        s += *t;
+    }
+    for (size_t i = 0; i < count; i++) {
+        uint16_t o = origin(i);
+        put16(s, o < remap.size() ? remap[o] : kNoOrigin);
+    }
+    put32(s, crc32(s.data(), s.size()));
+    return s;
+}
+
 }
 
 uint32_t crc32(const void* data, size_t n)
 {
     const uint8_t* p = static_cast<const uint8_t*>(data);
     uint32_t c = 0xffffffffu;
-    for (size_t i = 0; i < n; i++) {
-        c ^= p[i];
-        for (int k = 0; k < 8; k++)
-            c = (c >> 1) ^ (0xedb88320u & (0u - (c & 1)));
-    }
+    for (size_t i = 0; i < n; i++)
+        c = kCrc[(c ^ p[i]) & 0xff] ^ (c >> 8);
     return ~c;
 }
 
@@ -154,40 +207,19 @@ void clean_tmp(const std::string& dir)
 
 std::string encode_queue(const PlayState& st)
 {
-    std::string s(kQueueMagic, 4);
-    put32(s, st.rev);
-    put32(s, st.index);
-    put32(s, uint32_t(st.paths.size()));
-    for (size_t i = 0; i < st.paths.size(); i++) {
-        Span sp = i < st.spans.size() ? st.spans[i] : Span{};
-        put32(s, uint32_t(st.paths[i].size()));
-        s += st.paths[i];
-        put32(s, sp.begin_ms);
-        put32(s, sp.end_ms);
-    }
-    put32(s, uint32_t(st.order.size()));
-    for (uint32_t v : st.order)
-        put32(s, v);
-    std::vector<uint16_t> remap(st.origins.size(), kNoOrigin);
-    std::vector<const std::string*> table;
-    for (size_t i = 0; i < st.paths.size(); i++) {
-        uint16_t o = i < st.entry_origin.size() ? st.entry_origin[i] : kNoOrigin;
-        if (o < st.origins.size() && !st.origins[o].empty() && remap[o] == kNoOrigin) {
-            remap[o] = uint16_t(table.size());
-            table.push_back(&st.origins[o]);
-        }
-    }
-    put32(s, uint32_t(table.size()));
-    for (const std::string* t : table) {
-        put32(s, uint32_t(t->size()));
-        s += *t;
-    }
-    for (size_t i = 0; i < st.paths.size(); i++) {
-        uint16_t o = i < st.entry_origin.size() ? st.entry_origin[i] : kNoOrigin;
-        put16(s, o < remap.size() ? remap[o] : kNoOrigin);
-    }
-    put32(s, crc32(s.data(), s.size()));
-    return s;
+    return encode(
+        st.rev, st.index, st.paths.size(), [&](size_t i) -> const std::string& { return st.paths[i]; },
+        [&](size_t i) { return i < st.spans.size() ? st.spans[i] : Span{}; },
+        [&](size_t i) { return i < st.entry_origin.size() ? st.entry_origin[i] : kNoOrigin; }, st.order, st.origins);
+}
+
+std::string encode_queue(const PlayQueue& q)
+{
+    static const std::vector<uint32_t> kNoOrder;
+    return encode(
+        q.rev(), q.current_row(), q.count(), [&](size_t i) -> const std::string& { return q.path(uint32_t(i)); },
+        [&](size_t i) { return q.span(uint32_t(i)); }, [&](size_t i) { return q.origin_index(uint32_t(i)); },
+        q.shuffle() ? q.order() : kNoOrder, q.origins());
 }
 
 bool decode_queue(const std::string& d, PlayState& st)

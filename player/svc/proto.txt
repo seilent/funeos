@@ -1,7 +1,7 @@
 const uuid acea834d-5b8f-48c8-bacf-193072b2d711
 const magic 0x56534446
 const major 1
-const minor 0
+const minor 1
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 61434
@@ -118,6 +118,7 @@ enum FORMAT 4 caf
 enum FORMAT 5 mp3
 enum FORMAT 6 vorbis
 enum FORMAT 7 opus
+enum FORMAT 8 adts
 enum FILE_MODE 0 read
 enum FILE_MODE 1 create
 enum FILE_MODE 2 rdwr
@@ -258,6 +259,7 @@ tag OPENED 5 lengthSamples u64 one
 tag OPENED 6 rate u32 one
 tag OPENED 7 format FORMAT one
 tag OPENED 8 identity bytes one 32
+tag OPENED 9 delay u32 one
 tag DATA 1 stream u32 one
 tag DATA 2 gen u32 one
 tag DATA 3 offset u64 one

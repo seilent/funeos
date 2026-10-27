@@ -65,6 +65,9 @@ bool format_of(uint8_t f, fa::Container& c)
     case sp::val::FORMAT::opus:
         c = fa::Container::Opus;
         return true;
+    case sp::val::FORMAT::adts:
+        c = fa::Container::Adts;
+        return true;
     }
     return false;
 }
@@ -300,6 +303,12 @@ uint64_t RemoteSource::length_frames() const
 {
     std::lock_guard<std::mutex> g(ring_->mu);
     return ring_->length;
+}
+
+uint64_t RemoteSource::delay_frames() const
+{
+    std::lock_guard<std::mutex> g(ring_->mu);
+    return ring_->delay;
 }
 
 bool RemoteSource::container_ok(fa::Container c) const
@@ -596,7 +605,7 @@ SvcFault RemoteHub::opened(RemoteRing& r, const LinkBody& b)
         r.resume = false;
         r.gen = gen;
         if (ident == r.identity && size == r.size && timed == r.timed && (uint32_t)rate == r.rate &&
-            (uint8_t)b.u("format") == r.format) {
+            (uint8_t)b.u("format") == r.format && b.u("delay") == r.delay) {
             stat_.resumes++;
             credit_locked(r, true);
             return SvcFault::None;
@@ -625,6 +634,7 @@ SvcFault RemoteHub::opened(RemoteRing& r, const LinkBody& b)
     r.length = b.u("lengthSamples");
     r.rate = (uint32_t)rate;
     r.format = (uint8_t)b.u("format");
+    r.delay = b.u("delay");
     r.identity = ident;
     if (r.seeking) {
         r.want_gen = gen + 1;

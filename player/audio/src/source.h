@@ -20,7 +20,7 @@ public:
 
 enum class Ready : uint8_t { Yes, Wait, End, Failed, Moved };
 enum class StreamRole : uint8_t { Next, Current, Fade };
-enum class Container : uint8_t { Flac, Mp4, Wav, Aiff, Caf, Mp3, Vorbis, Opus, Ape, Dsd };
+enum class Container : uint8_t { Flac, Mp4, Wav, Aiff, Caf, Mp3, Vorbis, Opus, Ape, Dsd, Adts };
 
 class StreamSource;
 
@@ -49,8 +49,12 @@ public:
     virtual int64_t seek_ms(uint32_t) { return -1; }
     virtual uint64_t start_frame() const { return 0; }
     virtual uint64_t length_frames() const { return 0; }
+    virtual uint64_t delay_frames() const { return 0; }
     virtual void set_role(StreamRole) {}
-    virtual bool container_ok(Container c) const { return c != Container::Ape && c != Container::Dsd; }
+    virtual bool container_ok(Container c) const
+    {
+        return c != Container::Ape && c != Container::Dsd && c != Container::Adts;
+    }
     virtual uint32_t declared_rate() const { return 0; }
     virtual bool budgeted() const { return false; }
 

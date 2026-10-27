@@ -17,6 +17,9 @@ namespace {
 constexpr uint64_t kKeyMark = 0x5dull << 56;
 constexpr size_t kFlacHead = 42;
 constexpr size_t kWavHead = 44;
+constexpr uint8_t kAdtsHead[] = {0xff, 0xf1, 0x50, 0x80, 0x01, 0xbf, 0xfc};
+constexpr uint8_t kSilentAu[] = {0x21, 0x00, 0x03, 0x20, 0x64, 0x1c};
+constexpr size_t kAdtsFrame = sizeof kAdtsHead + sizeof kSilentAu;
 
 uint8_t crc8(const uint8_t* p, size_t n)
 {
@@ -70,6 +73,13 @@ void put_le(std::vector<uint8_t>& o, uint64_t v, int n)
 
 }
 
+uint8_t demo_format(DemoFormat f)
+{
+    return f == DemoFormat::Wav    ? sp::val::FORMAT::wav
+           : f == DemoFormat::Adts ? sp::val::FORMAT::adts
+                                   : sp::val::FORMAT::flac;
+}
+
 uint64_t demo_key(DemoFormat f, uint32_t seconds, uint8_t track)
 {
     return kKeyMark | (uint64_t)track << 40 | (uint64_t)f << 32 | seconds;
@@ -79,7 +89,7 @@ bool demo_track(uint64_t key, DemoTrack& out)
 {
     uint32_t s = (uint32_t)key;
     uint8_t f = (uint8_t)(key >> 32);
-    if ((key & (0xffull << 56)) != kKeyMark || (key >> 48 & 0xff) || f > (uint8_t)DemoFormat::Wav || !s || s > 3600)
+    if ((key & (0xffull << 56)) != kKeyMark || (key >> 48 & 0xff) || f > (uint8_t)DemoFormat::Adts || !s || s > 3600)
         return false;
     out.format = (DemoFormat)f;
     out.seconds = s;
@@ -100,6 +110,12 @@ int16_t demo_sample(uint64_t frame, int ch, uint8_t track)
 DemoBytes::DemoBytes(const DemoTrack& t, uint64_t start) : t_(t), start_(start)
 {
     uint64_t frames = t.frames();
+    if (t.format == DemoFormat::Adts) {
+        blocks_ = (frames + kDemoAdtsDelay + kDemoAu - 1) / kDemoAu;
+        uint64_t first = start ? (start + kDemoAdtsDelay) / kDemoAu : 0;
+        size_ = (blocks_ - std::min(blocks_, first)) * kAdtsFrame;
+        return;
+    }
     if (t.format == DemoFormat::Wav) {
         uint64_t data = (frames - std::min(frames, start)) * 4;
         head_.insert(head_.end(), {'R', 'I', 'F', 'F'});
@@ -182,6 +198,11 @@ size_t DemoBytes::read(uint64_t off, uint8_t* dst, size_t n)
             done += k;
             continue;
         }
+        if (t_.format == DemoFormat::Adts) {
+            size_t in = (size_t)(at % kAdtsFrame);
+            dst[done++] = in < sizeof kAdtsHead ? kAdtsHead[in] : kSilentAu[in - sizeof kAdtsHead];
+            continue;
+        }
         if (t_.format == DemoFormat::Wav) {
             uint64_t b = at - head_.size();
             uint64_t f = start_ + b / 4;
@@ -239,8 +260,10 @@ void DemoServer::handle(const SvcMessage& m)
         w.flag(t::timed, true)
             .u64(t::lengthSamples, s.t.frames())
             .u32(t::rate, s.t.rate)
-            .u8(t::format, s.t.format == DemoFormat::Wav ? sp::val::FORMAT::wav : sp::val::FORMAT::flac)
+            .u8(t::format, demo_format(s.t.format))
             .bytes(t::identity, ident.data(), ident.size());
+        if (s.t.format == DemoFormat::Adts)
+            w.u32(t::delay, kDemoAdtsDelay);
         put(sp::msg::OPENED, w);
         streams_[id] = std::move(s);
         paths_[id] = m.body.str("path");
@@ -262,6 +285,10 @@ void DemoServer::handle(const SvcMessage& m)
         uint64_t frames = s.t.frames();
         uint64_t to = std::min(frames ? frames - 1 : 0, (uint64_t)m.body.u("ms") * s.t.rate / 1000);
         uint64_t start = s.t.format == DemoFormat::Flac ? to - to % kDemoBlock : to;
+        if (s.t.format == DemoFormat::Adts) {
+            uint64_t au = (to + kDemoAdtsDelay) / kDemoAu;
+            start = au && (au - 1) * kDemoAu > kDemoAdtsDelay ? (au - 1) * kDemoAu - kDemoAdtsDelay : 0;
+        }
         s.bytes = std::make_unique<DemoBytes>(s.t, start);
         s.old_sent = s.gen && fault_ == DemoFault::OldGen;
         s.gen = (uint32_t)m.body.u("gen");

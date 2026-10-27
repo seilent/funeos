@@ -8,6 +8,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include "../audio/src/decoder.h"
 #include "../audio/src/eq.h"
 #include "../board/board.h"
 #include "manifest.h"
@@ -48,6 +49,10 @@ SvcFault values(uint8_t type, const LinkBody& b)
         if (b.has("rate") && !svc_rate_ok(rate))
             return SvcFault::Value;
         if (b.has("lengthSamples") && (!b.has("rate") || !svc_samples_ok(b.u("lengthSamples"), rate)))
+            return SvcFault::Value;
+        uint64_t delay = b.u("delay");
+        if (delay && (b.u("format") != sp::val::FORMAT::adts || !svc_rate_ok(rate) ||
+                      delay > (uint64_t)fa::kTimedSlackMs * rate / 1000 || delay >= b.u("lengthSamples")))
             return SvcFault::Value;
         return SvcFault::None;
     }

@@ -20,7 +20,7 @@ public:
     virtual bool seek(uint64_t frame) = 0;
     const PcmFormat& format() const { return fmt_; }
     uint64_t length() const { return length_; }
-    const std::string& error() const { return err_; }
+    virtual const std::string& error() const { return err_; }
     bool dsd() const { return dsd_; }
 
 protected:
@@ -38,6 +38,7 @@ std::unique_ptr<Decoder> make_flac();
 std::unique_ptr<Decoder> make_wav();
 std::unique_ptr<Decoder> make_mp3();
 std::unique_ptr<Decoder> make_mp4();
+std::unique_ptr<Decoder> make_adts();
 std::unique_ptr<Decoder> make_caf();
 std::unique_ptr<Decoder> make_vorbis();
 std::unique_ptr<Decoder> make_opus();

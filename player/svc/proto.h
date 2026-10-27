@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "0"},
+    {"minor", "1"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -145,6 +145,7 @@ inline constexpr EnumValue kEnums[] = {
     {"FORMAT", 5, "mp3"},
     {"FORMAT", 6, "vorbis"},
     {"FORMAT", 7, "opus"},
+    {"FORMAT", 8, "adts"},
     {"FILE_MODE", 0, "read"},
     {"FILE_MODE", 1, "create"},
     {"FILE_MODE", 2, "rdwr"},
@@ -153,7 +154,7 @@ inline constexpr EnumValue kEnums[] = {
     {"EVENT_KIND", 1, "position"},
     {"EVENT_KIND", 2, "ended"},
 };
-inline constexpr int kEnumCount = 70;
+inline constexpr int kEnumCount = 71;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "helper", "req"},
@@ -293,6 +294,7 @@ inline constexpr Tag kTags[] = {
     {"OPENED", 6, "rate", "u32", Kind::U32, false},
     {"OPENED", 7, "format", "FORMAT", Kind::Enum, false},
     {"OPENED", 8, "identity", "bytes", Kind::Bytes, false, 32u, 0},
+    {"OPENED", 9, "delay", "u32", Kind::U32, false},
     {"DATA", 1, "stream", "u32", Kind::U32, false},
     {"DATA", 2, "gen", "u32", Kind::U32, false},
     {"DATA", 3, "offset", "u64", Kind::U64, false},
@@ -400,12 +402,12 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false, 64u, 0},
 };
-inline constexpr int kTagCount = 193;
+inline constexpr int kTagCount = 194;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 0;
+inline constexpr int64_t minor = 1;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -600,6 +602,7 @@ inline constexpr uint8_t caf = 4;
 inline constexpr uint8_t mp3 = 5;
 inline constexpr uint8_t vorbis = 6;
 inline constexpr uint8_t opus = 7;
+inline constexpr uint8_t adts = 8;
 }
 namespace FILE_MODE {
 inline constexpr uint8_t read = 0;
@@ -747,6 +750,7 @@ inline constexpr uint8_t lengthSamples = 5;
 inline constexpr uint8_t rate = 6;
 inline constexpr uint8_t format = 7;
 inline constexpr uint8_t identity = 8;
+inline constexpr uint8_t delay = 9;
 }
 namespace DATA {
 inline constexpr uint8_t stream = 1;

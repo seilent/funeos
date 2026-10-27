@@ -11,8 +11,10 @@ namespace fd {
 
 constexpr uint32_t kDemoRate = 44100;
 constexpr uint32_t kDemoBlock = 4096;
+constexpr uint32_t kDemoAdtsDelay = 2048;
+constexpr uint32_t kDemoAu = 1024;
 
-enum class DemoFormat : uint8_t { Flac, Wav };
+enum class DemoFormat : uint8_t { Flac, Wav, Adts };
 
 struct DemoTrack {
     DemoFormat format = DemoFormat::Flac;
@@ -22,6 +24,7 @@ struct DemoTrack {
     uint64_t frames() const { return (uint64_t)seconds * rate; }
 };
 
+uint8_t demo_format(DemoFormat f);
 uint64_t demo_key(DemoFormat f, uint32_t seconds, uint8_t track = 0);
 bool demo_track(uint64_t key, DemoTrack& out);
 int16_t demo_sample(uint64_t frame, int ch, uint8_t track);

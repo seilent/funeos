@@ -110,8 +110,8 @@ def vec(name, frm, sock, typ, flags, seq, fields, act='accept', raw=None):
 magic = int(consts['magic'], 16)
 H, F = 'helper', 'funeos'
 C, D = 'control', 'data'
-vec('hello', H, C, 'HELLO', 4, 1, [('magic', magic), ('major', 1), ('minor', 0), ('features', 3), ('id', 'svcdemo'), ('version', 20261024)])
-vec('hello_reply', F, C, 'HELLO', 1, 1, [('magic', magic), ('major', 1), ('minor', 0), ('features', 3), ('image', 'v0.3.2-50-g59cfc7c'), ('imageSeq', 3002), ('board', 'v1')] + [('format', f) for f in ['flac', 'mp4', 'wav', 'aiff', 'caf', 'mp3', 'vorbis', 'opus']])
+vec('hello', H, C, 'HELLO', 4, 1, [('magic', magic), ('major', 1), ('minor', int(consts['minor'])), ('features', 3), ('id', 'svcdemo'), ('version', 20261024)])
+vec('hello_reply', F, C, 'HELLO', 1, 1, [('magic', magic), ('major', 1), ('minor', int(consts['minor'])), ('features', 3), ('image', 'v0.3.2-50-g59cfc7c'), ('imageSeq', 3002), ('board', 'v1')] + [('format', f) for f in ['flac', 'mp4', 'wav', 'aiff', 'caf', 'mp3', 'vorbis', 'opus', 'adts']])
 vec('ping', F, C, 'PING', 4, 2, [])
 vec('ping_reply', H, C, 'PING', 1, 2, [])
 vec('ping_helper', H, C, 'PING', 4, 3, [])
@@ -142,6 +142,7 @@ vec('tracks', H, C, 'TRACKS', 0, 20, [('track', [('key', 202), ('title', 'Track'
 vec('open', F, D, 'OPEN', 0, 21, [('stream', 1), ('path', 'svcdemo:202'), ('atMs', 0), ('resume', 0)])
 vec('open_resume', F, D, 'OPEN', 0, 22, [('stream', 1), ('path', 'svcdemo:202'), ('atMs', 61000), ('resume', 1048576), ('identity', bytes(range(16)))])
 vec('opened', H, D, 'OPENED', 0, 21, [('stream', 1), ('gen', 1), ('size', 41234567), ('timed', True), ('lengthSamples', 21216000), ('rate', 96000), ('format', 'flac'), ('identity', bytes(range(16)))])
+vec('opened_adts', H, D, 'OPENED', 0, 22, [('stream', 2), ('gen', 1), ('timed', True), ('lengthSamples', 10920612), ('rate', 44100), ('format', 'adts'), ('identity', bytes(range(16))), ('delay', 2048)])
 vec('data', H, D, 'DATA', 0, 0, [('stream', 1), ('gen', 1), ('offset', 0), ('bytes', b'fLaC\x00\x00\x00\x22')])
 vec('credit', F, D, 'CREDIT', 0, 0, [('stream', 1), ('gen', 1), ('limit', 2621440)])
 vec('seek', F, D, 'SEEK', 0, 23, [('stream', 1), ('ms', 120000), ('gen', 2)])
@@ -188,6 +189,9 @@ vec('page_rows', H, C, 'PAGE', 0, 52, [('total', 201)] + [('row', [('kind', 'tra
 vec('page_get_count', F, C, 'PAGE_GET', 4, 53, [('node', 'home'), ('count', 201)], act='fault cap')
 vec('opened_rate', H, D, 'OPENED', 0, 54, [('stream', 1), ('gen', 1), ('rate', 12345)], act='fault value')
 vec('opened_samples', H, D, 'OPENED', 0, 55, [('stream', 1), ('gen', 1), ('rate', 44100), ('lengthSamples', 44100 * 86400 + 1)], act='fault value')
+vec('opened_delay_flac', H, D, 'OPENED', 0, 67, [('stream', 1), ('gen', 1), ('rate', 44100), ('lengthSamples', 441000), ('format', 'flac'), ('delay', 1024)], act='fault value')
+vec('opened_delay_cap', H, D, 'OPENED', 0, 68, [('stream', 1), ('gen', 1), ('rate', 44100), ('lengthSamples', 4410000), ('format', 'adts'), ('delay', 441001)], act='fault value')
+vec('opened_delay_length', H, D, 'OPENED', 0, 69, [('stream', 1), ('gen', 1), ('rate', 44100), ('lengthSamples', 2048), ('format', 'adts'), ('delay', 2048)], act='fault value')
 vec('art_data_past', H, D, 'ART_DATA', 0, 56, [('art', 'a1'), ('total', 4), ('offset', 2), ('data', b'abc')], act='fault value')
 vec('length', H, C, 'NOTICE', 0, 57, [], act='fault length', raw=struct.pack('<HBBH', 5, msgs['NOTICE'], 0, 57) + b'\x01\x01\x00')
 vec('reserved_flags', H, C, 'NOTICE', 0x08, 58, [], act='fault reservedFlags', raw=struct.pack('<HBBH', 0, msgs['NOTICE'], 0x08, 58))

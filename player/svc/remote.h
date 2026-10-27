@@ -38,7 +38,7 @@ struct RemoteRing {
     bool asked = false, resume = false, opened = false, seeking = false, seek_out = false, ended = false, failed = false;
     bool moved = false, timed = false, ever = false, seeked = false;
     int64_t size = -1;
-    uint64_t length = 0, start = 0;
+    uint64_t length = 0, start = 0, delay = 0;
     uint32_t rate = 0;
     uint8_t format = 0;
     std::string identity;
@@ -83,6 +83,7 @@ public:
     int64_t seek_ms(uint32_t ms) override;
     uint64_t start_frame() const override;
     uint64_t length_frames() const override;
+    uint64_t delay_frames() const override;
     void set_role(fa::StreamRole r) override;
     bool container_ok(fa::Container c) const override;
     uint32_t declared_rate() const override;

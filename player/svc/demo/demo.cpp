@@ -394,10 +394,12 @@ bool track_rec(uint64_t key, LinkWriter& w)
     if (!demo_track(key, t))
         return false;
     namespace v = sp::tag::TrackView;
-    bool wav = t.format == DemoFormat::Wav;
+    const char* name = t.format == DemoFormat::Wav    ? "Demo WAV "
+                       : t.format == DemoFormat::Adts ? "Demo AAC "
+                                                      : "Demo FLAC ";
     LinkWriter e;
     e.u64(v::key, key)
-        .str(v::title, std::string(wav ? "Demo WAV " : "Demo FLAC ") + std::to_string(t.track))
+        .str(v::title, name + std::to_string(t.track))
         .str(v::artist, kSvcDemoId)
         .str(v::album, "Demo")
         .str(v::albumArtist, kSvcDemoId)
@@ -406,7 +408,7 @@ bool track_rec(uint64_t key, LinkWriter& w)
         .u16(v::discNo, 1)
         .u32(v::rate, t.rate)
         .u8(v::bits, 16)
-        .u8(v::format, wav ? sp::val::FORMAT::wav : sp::val::FORMAT::flac);
+        .u8(v::format, demo_format(t.format));
     w.rec(sp::tag::TRACKS::track, e);
     return true;
 }

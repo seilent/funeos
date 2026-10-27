@@ -51,6 +51,11 @@ static bool is_mp3_sync(const uint8_t* b)
     return b[0] == 0xff && (b[1] & 0xe0) == 0xe0 && (b[1] & 0x06) == 0x02;
 }
 
+static bool is_adts_sync(const uint8_t* b)
+{
+    return b[0] == 0xff && (b[1] & 0xf6) == 0xf0;
+}
+
 static bool is_dsd(const uint8_t* h)
 {
     return !memcmp(h, "DSD ", 4) || (!memcmp(h, "FRM8", 4) && !memcmp(h + 12, "DSD ", 4));
@@ -102,6 +107,7 @@ static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool 
         if (src->pread(after, sizeof after, at) != int64_t(sizeof after))
             break;
     }
+    StreamSource* ss = dynamic_cast<StreamSource*>(src);
     Container c = Container::Flac;
     if (!memcmp(h, "MAC ", 4) || !memcmp(after, "MAC ", 4)) {
         d = make_ape();
@@ -132,6 +138,9 @@ static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool 
             d = make_opus();
             c = Container::Opus;
         }
+    } else if (ss && is_adts_sync(h)) {
+        d = make_adts();
+        c = Container::Adts;
     } else if (!memcmp(h, "ID3", 3) || is_mp3_sync(h)) {
         d = make_mp3();
         c = Container::Mp3;
@@ -140,7 +149,6 @@ static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool 
         err = "unknown format";
         return nullptr;
     }
-    StreamSource* ss = dynamic_cast<StreamSource*>(src);
     if (ss && !ss->container_ok(c)) {
         err = "format not declared";
         return nullptr;
@@ -176,6 +184,7 @@ public:
         pos_ = src_->start_frame();
     }
     bool open(Source*, std::string&) override { return true; }
+    const std::string& error() const override { return err_.empty() && in_ ? in_->error() : err_; }
     int64_t read(void* dst, uint32_t frames) override
     {
         if (!in_)

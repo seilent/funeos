@@ -14,6 +14,7 @@ struct FolderDir {
     uint32_t name, parent;
     uint32_t child, children;
     uint32_t first, total, own;
+    uint8_t section;
 };
 
 class Folders {
@@ -45,5 +46,6 @@ private:
 };
 
 bool folder_less(const char* a, const char* b);
+bool folder_order(const char* a, const char* b);
 
 }

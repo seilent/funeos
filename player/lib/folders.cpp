@@ -5,6 +5,8 @@
 #include <strings.h>
 #include <unordered_map>
 
+#include "section.h"
+
 namespace fd {
 
 namespace {
@@ -29,6 +31,12 @@ bool folder_less(const char* a, const char* b)
 {
     int c = strcasecmp(a, b);
     return c ? c < 0 : strcmp(a, b) < 0;
+}
+
+bool folder_order(const char* a, const char* b)
+{
+    int c = strcmp(section_key(a, false).sort.c_str(), section_key(b, false).sort.c_str());
+    return c ? c < 0 : folder_less(a, b);
 }
 
 std::shared_ptr<const Folders> Folders::build(const Snapshot& s, const std::string& paths_file)
@@ -84,9 +92,20 @@ std::shared_ptr<const Folders> Folders::build(const Snapshot& s, const std::stri
             for (; it != at.end() && it->first == off; ++it)
                 nodes[d].files.push_back({name, it->second});
         }
+    std::vector<char> keys;
+    std::vector<uint32_t> key_at(nodes.size());
+    std::vector<uint8_t> sec(nodes.size());
+    for (size_t i = 1; i < nodes.size(); i++) {
+        SectionKey k = section_key(pool.data() + nodes[i].name, false);
+        key_at[i] = (uint32_t)keys.size();
+        keys.insert(keys.end(), k.sort.begin(), k.sort.end());
+        keys.push_back(0);
+        sec[i] = (uint8_t)k.letter;
+    }
     for (Node& n : nodes) {
         std::sort(n.kids.begin(), n.kids.end(), [&](uint32_t x, uint32_t y) {
-            return folder_less(pool.data() + nodes[x].name, pool.data() + nodes[y].name);
+            int c = strcmp(keys.data() + key_at[x], keys.data() + key_at[y]);
+            return c ? c < 0 : folder_less(pool.data() + nodes[x].name, pool.data() + nodes[y].name);
         });
         std::sort(n.files.begin(), n.files.end(), [&](const auto& x, const auto& y) {
             const char *p = pool.data() + x.first, *q = pool.data() + y.first;
@@ -110,6 +129,7 @@ std::shared_ptr<const Folders> Folders::build(const Snapshot& s, const std::stri
         d.child = n.kids.empty() ? 0 : idx[n.kids[0]];
         d.own = d.total = (uint32_t)n.files.size();
         d.first = 0;
+        d.section = sec[order[i]];
     }
     for (size_t i = order.size(); i-- > 1;)
         f->dirs_[f->dirs_[i].parent].total += f->dirs_[i].total;
@@ -155,7 +175,7 @@ uint32_t Folders::find(const std::string& dir) const
         uint32_t lo = x.child, hi = x.child + x.children;
         while (lo < hi) {
             uint32_t m = lo + (hi - lo) / 2;
-            if (folder_less(name(m), part.c_str()))
+            if (folder_order(name(m), part.c_str()))
                 lo = m + 1;
             else
                 hi = m;

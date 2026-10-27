@@ -84,11 +84,8 @@ public:
     bool on_folder() const;
     bool enter(int64_t now);
     bool up(int64_t now);
-    void folder_root(int64_t now)
-    {
-        if (folders_ && folder_ != 0)
-            show_folder(0, 0, now);
-    }
+    void folder_root(int64_t now);
+    int row_of_folder(uint32_t d) const;
     void set_bottom(fx b)
     {
         for (ListView& p : panes_)
@@ -207,7 +204,12 @@ private:
     ListView panes_[kPivots];
     int pivot_ = 0;
     bool scan_shown() const;
-    void show_folder(uint32_t d, int row, int64_t now);
+    struct FolderLevel {
+        pos64 offset;
+        uint64_t key;
+    };
+    std::vector<FolderLevel> levels_;
+    void show_folder(uint32_t d, uint32_t focus, int64_t now, const FolderLevel* at = nullptr);
     bool skip_label(int64_t now);
     bool on_label(int row) const;
     void build(int64_t now, const uint64_t* keys = nullptr);

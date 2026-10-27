@@ -18,6 +18,8 @@ struct HubRow {
 };
 constexpr uint64_t kLetterKey = 1ull << 63;
 constexpr uint64_t kQueryKey = kLetterKey | (1ull << 62);
+constexpr uint64_t kLabelKey = kQueryKey | 1;
+constexpr uint64_t kFolderKey = kLetterKey | (1ull << 61);
 
 const char* kPivotNames[kPivots] = {"artists", "albums", "songs", "genres", "playlists", "folders"};
 
@@ -386,22 +388,39 @@ public:
     }
 };
 
-class FolderModel : public SectionModel {
+class FolderModel : public Sectioned {
 public:
     FolderModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const Folders> f, uint32_t d, const Player* p,
                 const Playing* np)
-        : s_(std::move(s)), f_(std::move(f)), d_(d), player_(p), lit_(np)
+        : Sectioned(std::move(s)), f_(std::move(f)), d_(d), player_(p), lit_(np)
     {
+        if (!f_)
+            return;
+        if (lead())
+            rows_.push_back({kNone, false});
+        const FolderDir& x = f_->dir(d_);
+        int prev = -1;
+        for (uint32_t k = 0; k < x.children; k++)
+            push(f_->dir(x.child + k).section, k, prev);
+        for (uint32_t k = 0; k < x.own; k++)
+            rows_.push_back({x.children + k, false});
     }
     int lead() const { return f_ && d_ ? 1 : 0; }
-    int count() const override { return f_ ? lead() + (int)(f_->dir(d_).children + f_->dir(d_).own) : 0; }
     bool label(int row) const { return row == 0 && lead(); }
     uint32_t folder_at(int row) const
     {
-        row -= lead();
-        return f_ && row >= 0 && (uint32_t)row < f_->dir(d_).children ? f_->dir(d_).child + (uint32_t)row : kNone;
+        if (row < 0 || row >= count() || label(row) || rows_[row].div || rows_[row].v >= f_->dir(d_).children)
+            return kNone;
+        return f_->dir(d_).child + rows_[row].v;
     }
-    uint32_t song_at(int row) const { return (uint32_t)(row - lead()) - f_->dir(d_).children; }
+    uint32_t song_at(int row) const { return rows_[row].v - f_->dir(d_).children; }
+    int row_of_folder(uint32_t d) const
+    {
+        for (int r = 0; r < count(); r++)
+            if (folder_at(r) == d)
+                return r;
+        return -1;
+    }
     void fill(int row, Row& out) const override
     {
         if (label(row)) {
@@ -409,6 +428,11 @@ public:
             out.primary.clear();
             for (uint32_t x = d_; x; x = f_->dir(x).parent)
                 out.primary = std::string(f_->name(x)) + (out.primary.empty() ? "" : " / " + out.primary);
+            return;
+        }
+        if (rows_[row].div) {
+            out.kind = Row::Divider;
+            out.primary = section_letter((int)rows_[row].v);
             return;
         }
         uint32_t d = folder_at(row);
@@ -431,29 +455,31 @@ public:
     uint64_t key(int row, int) const override
     {
         if (label(row))
-            return kLetterKey;
+            return kLabelKey;
+        if (rows_[row].div)
+            return kLetterKey | rows_[row].v;
         uint32_t d = folder_at(row);
         if (d != kNone)
-            return kLetterKey | (hash64(f_->name(d)) >> 2 | 1);
+            return kFolderKey | (hash64(f_->name(d)) >> 3);
         return s_->track(f_->own_track(d_, song_at(row))).id >> 1;
     }
-    bool find(uint64_t key, int& row, int& col) const override
+    int section_at(int row, int) const override
     {
-        for (int r = 0; r < count(); r++)
-            if (this->key(r, 0) == key) {
-                row = r;
-                col = 0;
-                return true;
-            }
-        return false;
+        if (row < 0 || row >= count() || !f_)
+            return 0;
+        if (rows_[row].div)
+            return (int)rows_[row].v;
+        const FolderDir& x = f_->dir(d_);
+        uint32_t d = folder_at(row);
+        if (d != kNone)
+            return f_->dir(d).section;
+        if (label(row) && count() > 1)
+            return section_at(1, 0);
+        return x.children ? f_->dir(x.child + x.children - 1).section : 0;
     }
-    bool has(int) const override { return false; }
-    int row_of(int) const override { return -1; }
-    int section_at(int, int) const override { return 0; }
-    bool is_letter(int, int) const override { return false; }
     bool item(int row, int, Kind& k, uint32_t& index) const override
     {
-        if (row < 0 || row >= count() || label(row) || folder_at(row) != kNone)
+        if (row < 0 || row >= count() || label(row) || rows_[row].div || folder_at(row) != kNone)
             return false;
         k = Kind::Song;
         index = f_->own_track(d_, song_at(row));
@@ -461,7 +487,7 @@ public:
     }
     bool tracks(int row, int, std::vector<uint32_t>& out, uint32_t& start) const override
     {
-        if (row < 0 || row >= count() || label(row))
+        if (row < 0 || row >= count() || label(row) || rows_[row].div)
             return false;
         uint32_t d = folder_at(row);
         out = f_->tracks(d != kNone ? d : d_);
@@ -470,7 +496,6 @@ public:
     }
 
 private:
-    std::shared_ptr<const Snapshot> s_;
     std::shared_ptr<const Folders> f_;
     uint32_t d_;
     const Player* player_;
@@ -567,13 +592,15 @@ void Hub::set_library(std::shared_ptr<const Snapshot> s, int64_t now, std::share
     if (folders_ && !gone.empty()) {
         const FolderDir& p = folders_->dir(folder_);
         uint32_t k = 0;
-        while (k < p.children && folder_less(folders_->name(p.child + k), gone.c_str()))
+        while (k < p.children && folder_order(folders_->name(p.child + k), gone.c_str()))
             k++;
         land = (int)std::min(k, p.children ? p.children - 1 : 0);
     }
+    size_t depth = !folders_ || at.empty() ? 0 : 1 + std::count(at.begin(), at.end(), '/');
+    levels_.resize(std::min(levels_.size(), depth));
     build(now);
     if (land >= 0)
-        show_folder(folder_, land, now);
+        show_folder(folder_, folders_->dir(folder_).child + (uint32_t)land, now);
 }
 
 void Hub::build(int64_t now, const uint64_t* keys)
@@ -650,17 +677,39 @@ bool Hub::on_folder() const
            static_cast<const FolderModel*>(models_[kFolderPivot].get())->folder_at(panes_[kFolderPivot].focus_row()) != kNone;
 }
 
-void Hub::show_folder(uint32_t d, int row, int64_t now)
+void Hub::show_folder(uint32_t d, uint32_t focus, int64_t now, const FolderLevel* at)
 {
     folder_ = d;
     auto m = std::make_unique<FolderModel>(snap_, folders_, d, playing_, &lit_);
     ListView& pane = panes_[kFolderPivot];
     pane.reset_model(m.get(), now, 0);
-    row += m->lead();
+    int row = m->row_of_folder(focus), back = -1, c = 0;
+    bool kept = at && m->find(at->key, back, c) && (pos64)back * pane.pitch() >= at->offset &&
+                (pos64)(back + 1) * pane.pitch() <= at->offset + (pane.bottom() - pane.top());
+    if (kept)
+        row = back;
+    else if (row < 0)
+        row = m->lead();
     models_[kFolderPivot] = std::move(m);
     pane.set_focus(row, 0, now, false);
-    pane.scroll().set(std::max<pos64>(0, (pos64)(pane.focus_row() + 1) * pane.pitch() - (pane.bottom() - pane.top())));
+    if (kept)
+        pane.scroll().set(at->offset);
+    else
+        pane.scroll().set(std::max<pos64>(0, (pos64)(pane.focus_row() + 1) * pane.pitch() - (pane.bottom() - pane.top())));
     dirty_ = true;
+}
+
+int Hub::row_of_folder(uint32_t d) const
+{
+    auto* m = static_cast<const FolderModel*>(models_[kFolderPivot].get());
+    return m ? m->row_of_folder(d) : -1;
+}
+
+void Hub::folder_root(int64_t now)
+{
+    levels_.clear();
+    if (folders_ && folder_ != 0)
+        show_folder(0, kNone, now);
 }
 
 bool Hub::skip_label(int64_t now)
@@ -677,8 +726,10 @@ bool Hub::enter(int64_t now)
 {
     if (!on_folder() || scan_shown())
         return false;
+    ListView& pane = panes_[kFolderPivot];
     auto* m = static_cast<const FolderModel*>(models_[kFolderPivot].get());
-    show_folder(m->folder_at(panes_[kFolderPivot].focus_row()), 0, now);
+    levels_.push_back({pane.offset(), pane.focus_key()});
+    show_folder(m->folder_at(pane.focus_row()), kNone, now);
     return true;
 }
 
@@ -689,7 +740,13 @@ bool Hub::up(int64_t now)
     if (motion_.active(now))
         land();
     uint32_t from = folder_, to = folders_->dir(from).parent;
-    show_folder(to, (int)(from - folders_->dir(to).child), now);
+    FolderLevel at{};
+    bool kept = !levels_.empty();
+    if (kept) {
+        at = levels_.back();
+        levels_.pop_back();
+    }
+    show_folder(to, from, now, kept ? &at : nullptr);
     return true;
 }
 

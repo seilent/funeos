@@ -2441,13 +2441,18 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                 std::replace(spaced.begin(), spaced.end(), '_', ' ');
                                 for (uint32_t k = 0; fs && k < fs->dir(app.hub().folder()).children; k++)
                                     if (part == fs->name(d + k) || spaced == fs->name(d + k))
-                                        app.hub().pane().set_focus((int)k + (app.hub().folder() ? 1 : 0), 0, t, false);
+                                        app.hub().pane().set_focus(app.hub().row_of_folder(d + k), 0, t, false);
                             }});
             key(at + 20, Ev::KnobSelect);
             at += 400;
         }
-        end = move(at, 3, [&app]() -> ListView& { return app.hub().pane(); }, [&app] { app.hub().invalidate(); }) +
-              num(1, 500);
+        if (f.size() > 3 && f[3] == "jump") {
+            acts.push_back({at, [&](int t) { app.open_jump(t); }});
+            end = at + num(1, 500);
+        } else {
+            end = move(at, 3, [&app]() -> ListView& { return app.hub().pane(); }, [&app] { app.hub().invalidate(); }) +
+                  num(1, 500);
+        }
     } else if (kind == "props") {
         enter_hub(kFolderPivot);
         int at = 2600;
@@ -2457,7 +2462,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                 uint32_t d = fs ? fs->dir(app.hub().folder()).child : 0;
                                 for (uint32_t k = 0; fs && k < fs->dir(app.hub().folder()).children; k++)
                                     if (part == fs->name(d + k))
-                                        app.hub().pane().set_focus((int)k + (app.hub().folder() ? 1 : 0), 0, t, false);
+                                        app.hub().pane().set_focus(app.hub().row_of_folder(d + k), 0, t, false);
                             }});
             key(at + 20, Ev::KnobSelect);
             at += 400;
@@ -4111,7 +4116,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
-                        "folders:MS[:DIR[+DIR...][:N[:play]]], props:MS:DIR[+DIR...][:row|np], "
+                        "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
@@ -4274,9 +4279,11 @@ int run_scan(int argc, char** argv)
             fclose(cr);
         }
         long anon = anon_kb(), rss = rss_kb();
+        int64_t at = now_ns();
         std::shared_ptr<const Folders> fs = Folders::build(*s, o.data_dir + "/" + kPathsFile);
-        printf("SCAN pass %d: %u folders, folder table %zu kB, anon %+ld kB, VmRSS %ld to %ld kB, VmHWM %ld kB\n",
-               pass + 1, fs->count(), fs->bytes() / 1024, anon_kb() - anon, rss, rss_kb(), hwm_kb());
+        printf("SCAN pass %d: %u folders, folder table %zu kB in %lld ms, anon %+ld kB, VmRSS %ld to %ld kB, VmHWM %ld kB\n",
+               pass + 1, fs->count(), fs->bytes() / 1024, (long long)((now_ns() - at) / 1000000), anon_kb() - anon, rss,
+               rss_kb(), hwm_kb());
         PlaylistSet set = build_playlists(*s, o.data_dir, o.root, st.playlists);
         std::vector<uint8_t> b = playlists_bytes(set);
         if (!write_atomic(o.data_dir + "/" + kPlaylistsFile, b.data(), b.size()))

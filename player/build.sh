@@ -801,7 +801,7 @@ row_list=(settings:500:row:btnp settings:500:row:eq settings:500:row:sleep999 se
 shot_list+=("${row_list[@]}")
 [[ $board == ap80 ]] && shot_list+=(settings:500:rate:352800:pcm)
 [[ $board == v1 ]] && shot_list+=("${rate_list[@]}" settings:150:rate:705600:dop:swap settings:450:rate:705600:dop:swap)
-[[ $board == v1 || $board == r1 ]] && shot_list+=(jump:500:top jump:500:mid jump:500:end jump:500:exit)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(jump:500:top jump:500:mid jump:500:end jump:500:exit folders:500::jump)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(toast:500:press)
 [[ $board == v1 ]] && shot_list+=(suspendbt:0 suspendbt:0:phone)
 [[ $board == r1 ]] && shot_list+=("${rate_list[@]}")
@@ -864,7 +864,7 @@ done
 
 large_list=()
 [[ $board == v1 ]] && large_list=(home qp:1000 hub hub:albums hub:songs hub:songs:9 hub:songs:1100 hub:genres hub:genres:2
-    hub:playlists hub:playlists:1 hub:folders hub:folders:3 folders:500:flac
+    hub:playlists hub:playlists:1 hub:folders hub:folders:3 folders:500:flac folders:500::jump
     hub:artists:play hub:albums:play hub:genres:play hub:playlists:play hub:folders:play playlists:500:play
     artist:2500:1:play history:500:new:play
     folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus sheet:500:folders t5:450 artist:450

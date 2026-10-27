@@ -387,7 +387,7 @@ struct GpuSlotSize {
 
 struct GpuStats {
     bool up = false, gone = false;
-    uint32_t frames = 0, flips = 0, drops = 0, skips = 0, late = 0, hung = 0, exits = 0;
+    uint32_t frames = 0, flips = 0, drops = 0, skips = 0, late = 0, hung = 0, exits = 0, retries = 0;
     int fences = 0;
 };
 
@@ -457,6 +457,8 @@ public:
     const uint32_t* gpu_layer_now(int slot, int* stride, bool other = false) const;
     void gpu_layer_done(int slot);
     void gpu_files();
+    void gpu_retry(int64_t now, bool idle);
+    int64_t gpu_retry_at(bool idle) const;
     bool gpu_present(const GlFrameCmd& cmd);
     GpuStats gpu_stats() const;
 
@@ -485,6 +487,7 @@ private:
     bool gpu_busy() const;
     void gpu_flip();
     void gpu_retire();
+    void gpu_lost(const GlClient& g);
     int drm_io(unsigned long req, void* arg);
     bool drm_start();
     static void* drm_entry(void* self);
@@ -524,6 +527,9 @@ private:
     std::string gpu_off_;
     std::atomic<bool> gpu_up_{false};
     bool gpu_gone_ = false, gpu_imported_ = false, gpu_keep_ = false, cpu_full_ = false;
+    int64_t gpu_retry_at_ = -1;
+    bool gpu_retry_wait_ = false, gpu_prepped_ = false;
+    std::atomic<bool> gpu_park_{false};
     uint32_t cpu_seq_ = 0;
     int cpu_last_ = 0;
     GpuStats gstats_;

@@ -277,17 +277,19 @@ void GlClient::flush_files()
     wcv_.wait(l, [this] { return want_pend_ < 0 && want_fail_.empty() && !wbusy_; });
 }
 
-bool GlClient::start()
+bool GlClient::start(bool pend_written)
 {
     if (state_ != GlState::Off)
         return false;
     if (exists(hung_path()))
         return refuse(hung_path() + " is set");
+    if (!cfg_.nogpu.empty() && exists(cfg_.nogpu))
+        return refuse(cfg_.nogpu + " is set");
     if (syscall(SYS_gettid) != getpid())
         return refuse("start off the main thread");
     flush_files();
     int fails = this->fails();
-    if (exists(pend_path())) {
+    if (!pend_written && exists(pend_path())) {
         if (first_line(pend_path()) + "\n" != pend_id_) {
             fails++;
             std::string s = count_line(fails);
@@ -314,6 +316,7 @@ bool GlClient::start()
         return refuse(cfg_.exe + " missing or not a root owned file closed to others");
     }
     std::string logp = cfg_.run_dir + "/funeos-gl.log";
+    rename(logp.c_str(), (logp + ".1").c_str());
     int log = ::open(logp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
     int sv[2] = {-1, -1};
     if (log < 0 || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0) {
@@ -323,7 +326,9 @@ bool GlClient::start()
             ::close(log);
         return refuse("spawn setup: " + e);
     }
-    if (!write_pend()) {
+    if (pend_written) {
+        pend_on_ = true;
+    } else if (!write_pend()) {
         std::string e = strerror(errno);
         ::close(exe);
         ::close(log);
@@ -376,6 +381,38 @@ bool GlClient::start()
     init_at_ = t + cfg_.init_ns;
     state_ = GlState::Starting;
     return true;
+}
+
+bool GlClient::retry_prep()
+{
+    if (state_ != GlState::Gone || fault_ != GlFault::Init || sock_ >= 0 || (pid_ > 0 && !reaped_))
+        return false;
+    files();
+    pend_on_ = true;
+    put(1, "");
+    prepped_ = true;
+    return true;
+}
+
+bool GlClient::retry_ready()
+{
+    if (!cfg_.writer)
+        return true;
+    std::lock_guard<std::mutex> l(wmu_);
+    return want_pend_ < 0 && want_fail_.empty() && !wbusy_;
+}
+
+bool GlClient::retry()
+{
+    if (!prepped_)
+        return false;
+    prepped_ = false;
+    state_ = GlState::Off;
+    if (start(true))
+        return true;
+    pend_drop_ = true;
+    files();
+    return false;
 }
 
 bool GlClient::send(const void* m, size_t n, int fd)
@@ -438,7 +475,8 @@ void GlClient::fail(GlFault f, const std::string& why)
     }
     if (pid_ > 0 && !reaped_)
         ::kill(pid_, SIGKILL);
-    reap_until_ = now() + cfg_.reap_ns;
+    reap_win_ = f == GlFault::Init ? cfg_.init_reap_ns : cfg_.reap_ns;
+    reap_until_ = now() + reap_win_;
 }
 
 void GlClient::close_fences()
@@ -634,7 +672,7 @@ void GlClient::service()
             write_atomic(hung_path(), one.data(), one.size());
             count_fail();
             fprintf(stderr, "funeos: gl helper %d not reaped in %lld ms, GPU off for the boot\n", (int)pid_,
-                    (long long)(cfg_.reap_ns / 1000000));
+                    (long long)(reap_win_ / 1000000));
         }
     }
 }
@@ -836,11 +874,18 @@ void GlClient::stop()
         state_ = GlState::Off;
         live_ = false;
         inflight_ = 0;
-        reap_until_ = now() + cfg_.reap_ns;
+        reap_win_ = cfg_.reap_ns;
+        reap_until_ = now() + reap_win_;
         while (!reaped_ && !hung_written_)
             pump(2);
         if (reaped_)
             pend_drop_ = true;
+        return;
+    }
+    int64_t end = now() + cfg_.reap_ns;
+    if (reap_until_ > end) {
+        while (pid_ > 0 && !reaped_ && now() < end)
+            pump(2);
         return;
     }
     while (pid_ > 0 && !reaped_ && !hung_written_)

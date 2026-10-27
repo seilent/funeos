@@ -424,6 +424,8 @@ void DrmPresenter::drm_run()
         f.assign({{dfd_, POLLIN, 0}, {qfd_, POLLIN, 0}, {gfd_, POLLIN, 0}});
         int timeout = -1;
         gl = glp_.load(std::memory_order_acquire);
+        if (gl && gpu_park_.load(std::memory_order_acquire))
+            gl = nullptr;
         if (gl) {
             gl->poll_fds(f);
             int64_t d = gl->next_deadline();
@@ -822,7 +824,7 @@ void DrmPresenter::gpu_tick()
         if (!sent) {
             g.abort(GlFault::Init, "imports not sent");
             gpu_keep_ = true;
-            gpu_retire();
+            gpu_lost(g);
         }
         if (!gpu_up_ && !gpu_gone_ && gpu_imported_ && g.state() == GlState::Up) {
             bool all = true;
@@ -845,10 +847,8 @@ void DrmPresenter::gpu_tick()
                 gst_[i] = GState::Ready;
                 gready_[i] = mono_ns();
             }
-        if (g.state() == GlState::Gone && !gpu_gone_) {
-            gpu_keep_ = gpu_keep_ || gpu_kept(g);
-            gpu_retire();
-        }
+        if (g.state() == GlState::Gone && !gpu_gone_)
+            gpu_lost(g);
         drm_expire();
         if (!gpu_gone_)
             gpu_flip();
@@ -861,6 +861,17 @@ void DrmPresenter::gpu_tick()
             wake = true;
         }
         cv_.notify_all();
+        if (gpu_retry_wait_ && !gpu_park_.load(std::memory_order_relaxed)) {
+            if (g.hung()) {
+                gpu_retry_wait_ = false;
+                fprintf(stderr, "funeos: gl no retry, the helper was not reaped\n");
+            } else if (g.reaped() || g.pid() <= 0) {
+                gpu_retry_wait_ = false;
+                gpu_retry_at_ = mono_ns() + g.config().retry_ns[gstats_.retries];
+                gpu_park_.store(true, std::memory_order_release);
+                wake = true;
+            }
+        }
     }
     if (wake) {
         uint64_t one = 1;
@@ -913,6 +924,74 @@ void DrmPresenter::gpu_flip()
     owed_[0] = owed_[1] = kScreen;
     cpu_full_ = true;
     gstats_.flips++;
+}
+
+void DrmPresenter::gpu_lost(const GlClient& g)
+{
+    gpu_keep_ = gpu_keep_ || gpu_kept(g);
+    gpu_retire();
+    if (g.fault() != GlFault::Init)
+        return;
+    if (gstats_.retries < g.config().retry_ns.size())
+        gpu_retry_wait_ = true;
+    else
+        fprintf(stderr, "funeos: gl gave up after %u retries, CPU for the session\n", gstats_.retries);
+}
+
+void DrmPresenter::gpu_retry(int64_t now, bool idle)
+{
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        if (!gl_ || gpu_retry_at_ < 0 || now < gpu_retry_at_)
+            return;
+        if (!gpu_prepped_ && !idle && now < gpu_retry_at_ + gl_->config().retry_wait_ns)
+            return;
+    }
+    size_t of = gl_->config().retry_ns.size();
+    if (!gpu_prepped_) {
+        if (!gl_->retry_prep()) {
+            std::lock_guard<std::mutex> lk(mu_);
+            gpu_retry_at_ = -1;
+            fprintf(stderr, "funeos: gl retry %u of %zu not possible: %s, CPU for the session\n", gstats_.retries + 1,
+                    of, gl_->why().c_str());
+            return;
+        }
+        std::lock_guard<std::mutex> lk(mu_);
+        gpu_prepped_ = true;
+    }
+    if (!gl_->retry_ready())
+        return;
+    uint32_t n = 0;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        gpu_retry_at_ = -1;
+        gpu_prepped_ = false;
+        n = ++gstats_.retries;
+    }
+    if (!gl_->retry()) {
+        fprintf(stderr, "funeos: gl retry %u of %zu refused: %s, CPU for the session\n", n, of, gl_->why().c_str());
+        return;
+    }
+    fprintf(stderr, "funeos: gl retry %u of %zu after a failed start, helper %d\n", n, of, (int)gl_->pid());
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        gpu_gone_ = false;
+        gpu_imported_ = false;
+    }
+    gpu_park_.store(false, std::memory_order_release);
+    uint64_t one = 1;
+    ssize_t w = write(gfd_, &one, sizeof one);
+    (void)w;
+}
+
+int64_t DrmPresenter::gpu_retry_at(bool idle) const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    if (gpu_retry_at_ < 0 || !gl_)
+        return -1;
+    if (gpu_prepped_)
+        return mono_ns() + 2000000;
+    return idle ? gpu_retry_at_ : gpu_retry_at_ + gl_->config().retry_wait_ns;
 }
 
 void DrmPresenter::gpu_retire()

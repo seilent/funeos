@@ -6762,6 +6762,7 @@ int main(int argc, char** argv)
         gc.debug = access((dev + "/log").c_str(), F_OK) == 0;
         gc.version = FUNEOS_VERSION;
         gc.writer = true;
+        gc.nogpu = dev + "/nogpu";
         if (access((dev + "/gpusim").c_str(), F_OK) == 0) {
             std::string sim = trim(read_text(dev + "/gpusim"));
             int n = atoi(sim.c_str());
@@ -7589,6 +7590,11 @@ int main(int argc, char** argv)
             limit(start_ms + secs * 1000);
         if (app.wake_at() >= 0)
             limit(app.wake_at());
+#ifdef FD_BOARD_A105
+        int64_t gpu_at = p.gpu_retry_at(!app.animating());
+        if (gpu_at >= 0)
+            limit((gpu_at + 999999) / 1000000);
+#endif
         if (light_at >= 0)
             limit(light_at);
         if (sys)
@@ -8187,6 +8193,7 @@ int main(int argc, char** argv)
         }
 #ifdef FD_BOARD_A105
         p.gpu_files();
+        p.gpu_retry(now_ns(), !app.animating());
 #endif
         PanDone pd;
         while (p.take_done(pd)) {

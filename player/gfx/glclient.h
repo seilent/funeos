@@ -27,12 +27,15 @@ enum class GlFault { None, Refused, Init, Exit, Hung, Bad };
 
 struct GlConfig {
     std::string exe, libs = "/vendor/lib64", data_dir, run_dir, boot_id = "/proc/sys/kernel/random/boot_id", version;
+    std::string nogpu;
     uid_t uid = board::kGlId;
     gid_t gid = board::kGlId;
     bool drop = true, root_owned = true, debug = false, writer = false;
     uint64_t as_bytes = kGlAsBytes;
     int64_t init_ns = 2000000000, ack_ns = 500000000, late_ns = 12000000, hung_ns = 1500000000;
-    int64_t reap_ns = 1000000000, quiet_ns = 60000000000, decay_ns = 3600000000000;
+    int64_t reap_ns = 1000000000, quiet_ns = 60000000000, decay_ns = 3600000000000, init_reap_ns = 30000000000;
+    std::vector<int64_t> retry_ns = {10000000000, 20000000000, 40000000000};
+    int64_t retry_wait_ns = 5000000000;
     int64_t (*clock)() = nullptr;
     pid_t (*reap)(pid_t, int*) = nullptr;
     std::vector<std::string> env;
@@ -50,7 +53,10 @@ public:
     GlClient(const GlClient&) = delete;
     GlClient& operator=(const GlClient&) = delete;
 
-    bool start();
+    bool start(bool pend_written = false);
+    bool retry_prep();
+    bool retry_ready();
+    bool retry();
     void stop();
     void abort(GlFault f, const std::string& why) { fail(f, why); }
     void service();
@@ -77,6 +83,8 @@ public:
     const std::string& why() const { return why_; }
     pid_t pid() const { return pid_; }
     bool reaped() const { return reaped_; }
+    bool hung() const { return hung_written_; }
+    const GlConfig& config() const { return cfg_; }
     uint32_t caps() const { return caps_; }
     const GlStats& stats() const { return stats_; }
     std::string pend_path() const { return cfg_.data_dir + "/gpu.pend"; }
@@ -120,7 +128,8 @@ private:
     pid_t pid_ = -1;
     bool reaped_ = true, hung_written_ = false, counted_ = false, pend_on_ = false, decayed_ = false, fence_named_ = false;
     uint32_t caps_ = 0;
-    int64_t init_at_ = 0, started_at_ = 0, reap_until_ = 0, pend_off_at_ = 0;
+    int64_t init_at_ = 0, started_at_ = 0, reap_until_ = 0, reap_win_ = 0, pend_off_at_ = 0;
+    bool prepped_ = false;
     uint64_t done_base_ = 0;
     std::atomic<bool> count_due_{false}, hung_due_{false}, pend_drop_{false}, live_{false};
     std::atomic<int> inflight_{0};

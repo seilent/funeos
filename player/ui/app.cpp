@@ -5394,7 +5394,7 @@ void App::motion_begin(int64_t now)
         pan_drop();
     motion_at_ = ev_ms_ >= 0 ? ev_ms_ : now;
     motion_seq_++;
-    turn_motion_ = turning() || panning();
+    turn_motion_ = turning() || (over_motion() && over_closing_) || panning();
     vol_due_ = false;
     take_touch();
     nav_rep_ = nav_rep_bit_ = 0;
@@ -5634,6 +5634,81 @@ void App::close_overlay(int64_t now)
     motion_begin(now);
     if (over_ == Over::Dialog || over_ == Over::Guard || over_ == Over::Keyboard)
         snapshot_page(now, false);
+}
+
+bool App::overlay_settle(int64_t now)
+{
+    over_moving_ = false;
+    if (over_closing_) {
+        over_ = Over::None;
+        over_closing_ = false;
+        full_ = page_full_ = front_dirty_ = true;
+        motion_end(now);
+        return false;
+    }
+    motion_end(now);
+    over_dirty_ = true;
+    if (sheet_.value) {
+        value_settled(now);
+        if (over_moving_)
+            return false;
+    }
+    if (rows_open() && row_back_) {
+        row_back_ = false;
+        value_buf_ = 0;
+        row_back(now);
+        if (over_moving_)
+            return false;
+    }
+    if ((sheet_.type || sheet_.choice) && value_buf_) {
+        int d = value_buf_;
+        value_buf_ = 0;
+        type_step(d, false, now);
+    }
+    return true;
+}
+
+void App::overlay_land(int64_t now)
+{
+    if (lift_open_ && !over_closing_)
+        lift_opener(now);
+    if (lifting_ && lift_ && !over_closing_) {
+        lift_->grab(now);
+        lifting_ = false;
+        snapshot_page(now, sheet_.value || rows_open());
+        fonts_.begin_frame(kGlyphCap);
+    }
+    bool closing = over_closing_;
+    overlay_settle(now);
+    if (!closing)
+        return;
+    if (lift_) {
+        lift_->drop(now, 0, Curve::EaseIn);
+        lift_ = nullptr;
+        lifting_ = false;
+    }
+    if (row_reopen(now) && over_motion())
+        overlay_land(now);
+}
+
+bool App::row_reopen(int64_t now)
+{
+    if (!row_return_.kind || over_ != Over::None || kbd_.active() || !page_settled())
+        return false;
+    RowReturn r = row_return_;
+    row_return_ = {};
+    if (r.kind == 1 && phase_ == Phase::Page && top() == PageId::Settings)
+        open_row_sheet(SettingsPage::Key::DateTime, r.key, now);
+    if (r.kind == 2 && phase_ == Phase::Page)
+        open_band_sheet(r.band, r.out, r.field, now);
+    if (r.kind == 3 && r.track && lyrics_id() == r.track)
+        open_lyrics_sheet(now);
+    if (r.adjust && over_ == Over::Sheet && rows_open()) {
+        row_accept(now);
+        if (row_field())
+            open_adjust(Adj::Field, now);
+    }
+    return over_ != Over::None;
 }
 
 void App::open_keyboard(KbRequest r, int64_t now)
@@ -7946,14 +8021,22 @@ bool App::motion_input(const Event& e, int64_t now)
         held_back(now);
         return true;
     }
-    if (!turning() || off_ || held_at(now) || touch || press_end(e.kind))
+    if (off_ || held_at(now) || touch || press_end(e.kind))
         return false;
-    if (reversible() && (e.kind == Ev::KnobDouble || (board::kHasNav && e.kind == Ev::PlayDouble))) {
+    bool landed = over_motion() && over_closing_;
+    if (landed)
+        overlay_land(now);
+    if (turning() && reversible() && (e.kind == Ev::KnobDouble || (board::kHasNav && e.kind == Ev::PlayDouble))) {
         turn_reverse(now);
         return true;
     }
-    turn_land(now);
+    if (turning())
+        turn_land(now);
+    else if (!landed)
+        return false;
     resume_keyboard();
+    if (e.kind == Ev::TouchDown)
+        touch_seq_ = motion_seq_;
     return false;
 }
 
@@ -10144,11 +10227,8 @@ void App::screen_off(int64_t now)
         vol_.dismiss();
         over_ = Over::None;
     } else if (over_ != Over::None) {
-        if (over_moving_ && over_closing_) {
-            over_ = Over::None;
-            over_closing_ = false;
-        }
-        over_moving_ = false;
+        if (over_moving_)
+            overlay_land(now);
         over_dirty_ = true;
     }
     hide_toast();
@@ -10751,35 +10831,8 @@ void App::draw_overlay(int64_t now, Presenter& p)
             else
                 p.present_warp();
         }
-        if (!done)
+        if (!done || !overlay_settle(now))
             return;
-        over_moving_ = false;
-        if (over_closing_) {
-            over_ = Over::None;
-            over_closing_ = false;
-            full_ = page_full_ = front_dirty_ = true;
-            motion_end(now);
-            return;
-        }
-        motion_end(now);
-        over_dirty_ = true;
-        if (sheet_.value) {
-            value_settled(now);
-            if (over_moving_)
-                return;
-        }
-        if (rows_open() && row_back_) {
-            row_back_ = false;
-            value_buf_ = 0;
-            row_back(now);
-            if (over_moving_)
-                return;
-        }
-        if ((sheet_.type || sheet_.choice) && value_buf_) {
-            int d = value_buf_;
-            value_buf_ = 0;
-            type_step(d, false, now);
-        }
     }
     if (over_ == Over::Jump && !over_dirty_ && !jump_.moving() && (jump_.animating(now) || jump_.thumb_stale(now))) {
         Rect r;
@@ -11094,21 +11147,7 @@ void App::frame(int64_t now, Presenter& p)
         items.push_back("cancel");
         open_dialog(DialogKind::Usb, "usb", items, player_ && player_->playing() ? (int)items.size() - 1 : 0, now);
     }
-    if (row_return_.kind && over_ == Over::None && !kbd_.active() && page_settled()) {
-        RowReturn r = row_return_;
-        row_return_ = {};
-        if (r.kind == 1 && phase_ == Phase::Page && top() == PageId::Settings)
-            open_row_sheet(SettingsPage::Key::DateTime, r.key, now);
-        if (r.kind == 2 && phase_ == Phase::Page)
-            open_band_sheet(r.band, r.out, r.field, now);
-        if (r.kind == 3 && r.track && lyrics_id() == r.track)
-            open_lyrics_sheet(now);
-        if (r.adjust && over_ == Over::Sheet && rows_open()) {
-            row_accept(now);
-            if (row_field())
-                open_adjust(Adj::Field, now);
-        }
-    }
+    row_reopen(now);
     adjust_check(now);
     if (!backup_ask_.empty() && over_ == Over::None && page_settled()) {
         backup_pick_ = std::move(backup_ask_);

@@ -946,6 +946,10 @@ private:
     void snapshot_page(int64_t now, bool hide_focus, bool chrome = true);
     void begin_overlay(Over k, int64_t now);
     void lift_opener(int64_t now);
+    bool over_motion() const { return bar_kind() && over_moving_; }
+    bool overlay_settle(int64_t now);
+    void overlay_land(int64_t now);
+    bool row_reopen(int64_t now);
     void draw_overlay(int64_t now, Presenter& p);
     void overlay_layer(int64_t now);
     int overlay_dur() const;

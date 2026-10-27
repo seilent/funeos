@@ -35,6 +35,10 @@ public:
 
     void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg);
     static void icons(std::vector<Icon>& out);
+    void warm(const std::string& artist, const std::string& album, const std::string& title, const std::string& next,
+              std::vector<WarmText>& out) const;
+    void warm_shown(std::vector<WarmText>& out) const;
+    static void warm_lyrics(const Lyrics& l, int line, std::vector<WarmText>& out);
     void set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now);
     void trim_backdrop(int64_t now)
     {

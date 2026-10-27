@@ -172,6 +172,12 @@ public:
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
 
+    void warm(std::vector<WarmText>& out);
+    void warm_playing(std::vector<WarmText>& out) const;
+    std::vector<int> warm_order() const;
+    void warm_pivot(int p, std::vector<WarmText>& out);
+    static void warm_track(const std::string& title, const std::string& artist, std::vector<WarmText>& out);
+
     void sections(bool avail[kSectionCount]) const;
     int focus_section() const;
     void jump(int section, int64_t now);
@@ -183,6 +189,9 @@ private:
     void draw_motion(Canvas& c, int64_t now);
     Thumb thumb(int64_t now);
     void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now);
+    static bool grid_pivot(int p) { return p == 1; }
+    bool query_row(int r) const { return set_ == HubSet::Search && r == 0; }
+    std::string label_text(const std::string& path);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
                    const Zoom& z = {}, uint32_t color = kWhite);
 

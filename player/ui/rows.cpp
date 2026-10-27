@@ -13,6 +13,14 @@ namespace {
 
 constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
 
+const Role& primary_role(const Row& r) { return r.bold ? sz().listPlaylist : sz().listPrimary; }
+
+const Role& secondary_role(const Row& r) { return r.count_line || r.bold ? sz().listCount : sz().listSecondary; }
+
+const Role& count_role() { return sz().listCount; }
+
+const Role& divider_role() { return role::letterGlyph; }
+
 int number_column64(Fonts& f, size_t digits)
 {
     static int digit64[2], gap64[2];
@@ -208,13 +216,13 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     int right = px(tok::canvasW - tok::hubEdge);
     Rect band{0, top, kPortraitW, top + h};
     if (r.kind == Row::Divider) {
-        TextStyle st = role::letterGlyph.style();
+        TextStyle st = divider_role().style();
         return draw_clipped(c, f, st, r.primary, to64(tok::hubEdge), top + h - px(tok::letterInsetBaseline),
-                            alpha256(role::letterGlyph.alpha), band);
+                            alpha256(divider_role().alpha), band);
     }
     Zoom z{press, kPortraitW * 32, top * 64 + h * 32};
-    TextStyle ps = r.bold ? sz().listPlaylist.style() : sz().listPrimary.style();
-    const Role& sr = r.count_line || r.bold ? sz().listCount : sz().listSecondary;
+    TextStyle ps = primary_role(r).style();
+    const Role& sr = secondary_role(r);
     TextStyle ss = sr.style();
     int base;
     if (!r.secondary.empty())
@@ -267,13 +275,13 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         c.set_clip(keep);
     }
     if (!r.number.empty())
-        ok = draw_clipped(c, f, sz().listCount.style(), r.number, to64(tok::hubEdge), base, alpha256(sz().listCount.alpha),
+        ok = draw_clipped(c, f, count_role().style(), r.number, to64(tok::hubEdge), base, alpha256(count_role().alpha),
                           band, z) && ok;
     int primary_right = right;
     if (!r.trailing.empty()) {
-        TextStyle ts = sz().listCount.style();
+        TextStyle ts = count_role().style();
         int tx64 = right * 64 - f.width64(ts, r.trailing.c_str());
-        ok = draw_clipped(c, f, ts, r.trailing, tx64, base, alpha256(sz().listCount.alpha), band, z) && ok;
+        ok = draw_clipped(c, f, ts, r.trailing, tx64, base, alpha256(count_role().alpha), band, z) && ok;
         primary_right = (tx64 >> 6) - px(tok::gutter);
     }
     Rect clip{x64 >> 6, top, primary_right, top + h};
@@ -288,6 +296,18 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sr.alpha), Rect{x64 >> 6, top, right, top + h}, z) && ok;
     }
     return ok;
+}
+
+void warm_list_row(const Row& r, std::vector<WarmText>& out)
+{
+    if (r.kind == Row::Divider) {
+        warm_add(out, divider_role().style(), r.primary);
+        return;
+    }
+    warm_add(out, count_role().style(), r.number);
+    warm_add(out, count_role().style(), r.trailing);
+    warm_add(out, primary_role(r).style(), r.primary);
+    warm_add(out, secondary_role(r).style(), r.secondary);
 }
 
 const char* const kWifiParts[] = {"wifiDot", "wifiArc1", "wifiArc2"};

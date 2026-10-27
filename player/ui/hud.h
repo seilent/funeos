@@ -32,6 +32,7 @@ public:
     fx opacity(int64_t now) const;
     void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, uint8_t* mask, const Surface& dst,
                  int64_t now);
+    static void warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out);
 
 private:
     static int fade_ms();
@@ -106,6 +107,7 @@ public:
     const std::string& artist() const { return swap_at_ >= 0 ? next_artist_ : artist_; }
     const std::string& title() const { return swap_at_ >= 0 ? next_title_ : title_; }
     bool track() const { return swap_at_ >= 0 ? next_track_ : track_; }
+    uint32_t shows() const { return shows_; }
     bool hit(int64_t now, fx x, fx y) const;
     bool target() const { return target_; }
     bool pressed() const { return press_.held(); }
@@ -135,6 +137,7 @@ public:
     int64_t wake_at(int64_t now) const;
     Rect rect() const;
     void draw(Canvas& c, Fonts& f, int64_t now);
+    static void warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out);
 
 private:
     enum Phase { Hidden, In, Hold, Out };
@@ -150,6 +153,7 @@ private:
     int64_t swap_at_ = -1;
     std::string artist_, title_, next_artist_, next_title_;
     bool track_ = false, next_track_ = false, target_ = false;
+    uint32_t shows_ = 0;
     Press press_;
 };
 

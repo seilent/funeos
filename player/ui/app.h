@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <ctime>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <set>
@@ -122,6 +123,10 @@ constexpr int64_t kJackSettleMs = 500;
 constexpr int64_t kLyrOffsetSaveMs = 1000;
 constexpr const char* kFavsUnreadable = "favorites not readable";
 constexpr int64_t kBootAnswerMs = 150;
+constexpr int64_t kHoldCapMs = 500;
+constexpr int64_t kWarmPassNs = 4000000;
+constexpr size_t kWarmBacklog = 128;
+constexpr size_t kWarmIdleCap = 1024;
 constexpr const char* kEqNotFound = "eq not found";
 constexpr const char* kVolumeLowered = "volume lowered";
 constexpr const char* kListsNone = "now playing saved";
@@ -300,6 +305,13 @@ public:
     bool copy_hold() const;
     uint32_t snapshots() const { return snapshots_; }
     uint32_t warm_renders() const { return warm_renders_; }
+    bool holding() const { return hold_at_ >= 0; }
+    size_t warm_left() const { return warm_now_.size() + warm_idle_.size(); }
+    size_t icons_unpressed() const { return icon_at_ < icon_press_at_ ? icon_press_at_ - icon_at_ : 0; }
+    void set_holds(bool on) { holds_off_ = !on; }
+    void set_warm_clock(std::function<int64_t()> c) { warm_clock_ = std::move(c); }
+    int64_t warm_pass_ns() const { return warm_pass_ns_; }
+    int64_t warm_step_ns() const { return warm_step_ns_; }
     Hub& hub() { return hub_; }
     Hub& search_hub() { return search_hub_; }
     const std::string& search_query() const { return search_query_; }
@@ -1039,6 +1051,36 @@ private:
                     std::function<bool()> keep = nullptr);
     void play_done(Commit c, const std::function<void(bool, int64_t)>& then, int64_t now);
     void auto_now_playing(bool played, PageId page, size_t depth, int64_t since, int64_t now);
+    void open_auto_np(PageId page, size_t depth, int64_t since, int64_t now);
+    struct Warm {
+        WarmText t;
+        Need need;
+        bool hub = false;
+        int pivot = -1;
+    };
+    struct TextHold {
+        bool on = false;
+        std::vector<WarmText> text;
+    };
+    bool holds() const { return fonts_.worker() && !holds_off_; }
+    void warm_list(std::vector<WarmText> l, Need n, bool hub = false);
+    void warm_track(uint32_t t, uint32_t next, Need n, bool toast);
+    void warm_hub();
+    void warm_home();
+    void warm_tick(int64_t now);
+    bool warm_due() const;
+    void warm_pass(std::deque<Warm>& q, bool idle);
+    bool warm_idle_due() const;
+    bool text_ready(const std::vector<WarmText>& l);
+    void hold_text(TextHold& h, std::vector<WarmText> text, int64_t now);
+    void post_holds();
+    void hold_tick(int64_t now);
+    void track_toast(int64_t now, const std::string& artist, const std::string& title);
+    void hide_toast()
+    {
+        toast_.hide();
+        toast_hold_.on = false;
+    }
     void bt_post(BtCommand::Type t, const std::string& path = "", const std::string& value = "");
     void phone_set(const std::string& prop, const std::string& value);
     bool phone_key(const Event& e);
@@ -1293,6 +1335,17 @@ private:
     PageId warm_id_ = PageId::Hub;
     std::vector<Icon> icons_;
     size_t icon_at_ = 0, icon_press_at_ = 0;
+    std::deque<Warm> warm_now_, warm_idle_;
+    TextHold toast_hold_, np_hold_, pd_hold_, auto_hold_;
+    std::string hold_artist_, hold_title_, pd_held_, warm_pd_, warm_phone_;
+    PageId auto_page_ = PageId::Hub;
+    size_t auto_depth_ = 0, warm_lyr_n_ = 0;
+    int64_t auto_since_ = 0, hold_at_ = -1, warm_pass_ns_ = 0, warm_step_ns_ = 0;
+    uint32_t hold_shows_ = 0;
+    bool holds_off_ = false, hold_posted_ = true, preloaded_ = false, faces_warmed_ = false, on_hub_ = false;
+    uint32_t warm_cur_ = kNone, warm_next_ = kNone, warm_build_ = kNone, warm_rev_ = 0, warm_lyr_track_ = kNone;
+    int warm_line_ = -2;
+    std::function<int64_t()> warm_clock_;
     MipLevel qp1_, menu1_;
     MipBlocks menu0_, qp0_;
     MipScratch mip_sc_;

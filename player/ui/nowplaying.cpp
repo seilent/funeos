@@ -21,6 +21,18 @@ constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int kTickMs = ms(tok::motion_progress);
 constexpr int64_t kHourMs = 3600000;
 
+const Role& from_role() { return role::sectionLabel; }
+
+const Role& artist_role() { return role::npArtist; }
+
+const Role& album_role() { return role::npAlbum; }
+
+const Role& title_role() { return role::npTitle; }
+
+const Role& next_role(bool variant) { return variant ? role::npCount : role::npNext; }
+
+const Role& lyric_role(bool big) { return big ? sz().npLyric : sz().npLyricNext; }
+
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
 const fx kRingX[3] = {tok::npRingX0, tok::npRingX1, tok::npRingX2};
@@ -334,7 +346,7 @@ const std::vector<std::string>& NowPlaying::wrapped(int i, bool big)
     std::vector<std::string>& out = wrap_[big][k];
     if (!wrap_done_[big][k]) {
         const std::string& t = i < 0 ? (big ? shown_.title : shown_.next) : lyrics_->lines[(size_t)i].text;
-        TextStyle st = (big ? s.npLyric : s.npLyricNext).style();
+        TextStyle st = lyric_role(big).style();
         out = wrap_lines(fonts_, st, t, to64(tok::canvasW - tok::edge - tok::npTextX), SIZE_MAX);
         wrap_done_[big][k] = 1;
         wraps_++;
@@ -420,7 +432,6 @@ void NowPlaying::pair_blocks(std::vector<LyricBlock>& a, const std::vector<Lyric
 
 void NowPlaying::draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade)
 {
-    const SizeTable& s = sz();
     std::vector<LyricBlock>& a = col_a_;
     std::vector<LyricBlock>& b = col_b_;
     fx vis_b = lyric_blocks(to, b), vis_a = vis_b;
@@ -504,7 +515,7 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade)
         int a8 = alpha256(fx_mul(fade, alpha));
         if (a8 <= 0)
             return;
-        const Role& r = k.big ? s.npLyric : s.npLyricNext;
+        const Role& r = lyric_role(k.big);
         TextStyle st = r.style();
         const std::vector<std::string>& w = wrapped(k.line, k.big);
         fx slot = top;
@@ -817,6 +828,36 @@ void NowPlaying::icons(std::vector<Icon>& out)
     out.push_back({"bluetooth", px(tok::npBtGlyph)});
 }
 
+void NowPlaying::warm(const std::string& artist, const std::string& album, const std::string& title,
+                      const std::string& next, std::vector<WarmText>& out) const
+{
+    if (lyrics_shown()) {
+        warm_add(out, lyric_role(true).style(), title);
+        warm_add(out, lyric_role(false).style(), next);
+        return;
+    }
+    warm_add(out, artist_role().style(), artist);
+    warm_add(out, album_role().style(), album);
+    warm_add(out, title_role().style(), title);
+    warm_add(out, next_role(variant_).style(), next);
+}
+
+void NowPlaying::warm_shown(std::vector<WarmText>& out) const
+{
+    Shown s = current();
+    if (variant_)
+        warm_add(out, from_role().style(), s.from);
+    warm(s.artist, s.album_title, s.title, s.next, out);
+}
+
+void NowPlaying::warm_lyrics(const Lyrics& l, int line, std::vector<WarmText>& out)
+{
+    for (size_t k = (size_t)std::max(line, 0); k < l.lines.size() && k < (size_t)std::max(line, 0) + 3; k++) {
+        warm_add(out, lyric_role(true).style(), l.lines[k].text);
+        warm_add(out, lyric_role(false).style(), l.lines[k].text);
+    }
+}
+
 void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, uint32_t under)
 {
     Look l = look(now);
@@ -832,8 +873,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     draw_back_ring(c, glyphs_, hide_focus, press_[kBackPress].draw(now));
     Rect text_clip{px(tok::npTextX), 0, px(tok::canvasW - tok::edge), kPortraitH};
     if (variant_)
-        draw_text(c, role::sectionLabel.style(), shown_.from, to64(tok::npTextX), px(tok::npFromBaseline),
-                  alpha256(role::sectionLabel.alpha), text_clip);
+        draw_text(c, from_role().style(), shown_.from, to64(tok::npTextX), px(tok::npFromBaseline),
+                  alpha256(from_role().alpha), text_clip);
     if (lyrics_shown()) {
         draw_lyrics(c, l, now);
         draw_rings(c, now, hide_focus);
@@ -842,10 +883,10 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
             dirty_ = true;
         return;
     }
-    draw_text(c, role::npArtist.style(), shown_.artist, to64(tok::npTextX), px(tok::npTextTop),
-              alpha256(role::npArtist.alpha), text_clip);
-    draw_text(c, role::npAlbum.style(), shown_.album_title, to64(tok::npTextX), px(tok::npAlbumBaseline),
-              alpha256(role::npAlbum.alpha), text_clip);
+    draw_text(c, artist_role().style(), shown_.artist, to64(tok::npTextX), px(tok::npTextTop),
+              alpha256(artist_role().alpha), text_clip);
+    draw_text(c, album_role().style(), shown_.album_title, to64(tok::npTextX), px(tok::npAlbumBaseline),
+              alpha256(album_role().alpha), text_clip);
     int side = px(tok::npArt), ax = px(tok::npTextX), ay = px(tok::npArtTop);
     int aa = alpha256(l.art_alpha);
     const Image* phone_art =
@@ -872,11 +913,11 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     if (mark_shown())
         draw_mark(c, l, ax, ay, side);
     draw_times(c, l, now);
-    int a = alpha256(fx_mul(l.alpha, role::npTitle.alpha));
+    int a = alpha256(fx_mul(l.alpha, title_role().alpha));
     int dx = fx_round(to_px(l.shift));
     Rect group_clip{text_clip.x0 + dx, 0, text_clip.x1 + dx, kPortraitH};
-    draw_text(c, role::npTitle.style(), shown_.title, to64(tok::npTextX + l.shift), px(tok::npTitleY), a, group_clip);
-    const Role& nr = variant_ ? role::npCount : role::npNext;
+    draw_text(c, title_role().style(), shown_.title, to64(tok::npTextX + l.shift), px(tok::npTitleY), a, group_clip);
+    const Role& nr = next_role(variant_);
     int next_base = px(tok::npTitleY + tok::npNextPitch);
     draw_text(c, nr.style(), shown_.next, to64(tok::npTextX + tok::npNextIndent + l.shift), next_base,
               alpha256(fx_mul(l.alpha, nr.alpha)), group_clip);

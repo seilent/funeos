@@ -20,6 +20,10 @@ fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * k
 
 int mul_a(int a, fx b) { return a * alpha256(b) >> 8; }
 
+const Role& track_title() { return role::toastTitle; }
+
+const Role& track_artist() { return role::toastArtist; }
+
 fx col_x(int col) { return tok::edge + col * (tok::kb_keyW + tok::qpGutter); }
 
 Rect box(fx x0, fx y0, fx x1, fx y1) { return {px(x0), px(y0), px(x1), px(y1)}; }
@@ -202,15 +206,26 @@ void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int a, int64_t no
     fx press = press_.draw(Play, now);
     draw_centered(c, g.ring(px(tok::overlayRing), px(tok::ringStrokeFocused), press), cx, ry, kWhite, a);
     draw_centered(c, g.glyph(info_.playing ? "pause" : "play", px(tok::overlayRing) / 2, press), cx, ry, kWhite, a);
-    TextStyle ts = role::toastTitle.style(), as = role::toastArtist.style();
+    TextStyle ts = track_title().style(), as = track_artist().style();
     int tb = px(ring_y() - tok::overlayRing / 2 - tok::gutter) - f.descent(ts.px);
     Zoom z = tile_zoom(cell(Track), press_.draw(Track, now));
     Rect keep = c.clip();
     c.set_clip(z.rect(Rect{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH}).intersect(keep));
-    f.draw(c, ts, info_.title.c_str(), to64(tok::edge), tb, kWhite, mul_a(a, role::toastTitle.alpha), z);
+    f.draw(c, ts, info_.title.c_str(), to64(tok::edge), tb, kWhite, mul_a(a, track_title().alpha), z);
     f.draw(c, as, info_.artist.c_str(), to64(tok::edge), tb - px(tok::overlayTextPitch), kWhite,
-           mul_a(a, role::toastArtist.alpha), z);
+           mul_a(a, track_artist().alpha), z);
     c.set_clip(keep);
+}
+
+void PullDown::warm_track(const std::string& artist, const std::string& title, bool buckets, std::vector<WarmText>& out)
+{
+    const std::pair<TextStyle, const std::string*> lines[] = {{track_title().style(), &title},
+                                                              {track_artist().style(), &artist}};
+    for (const auto& l : lines) {
+        int n = buckets ? Fonts::press_buckets(l.first.px) : 0;
+        for (int b = 0; b <= n; b++)
+            warm_add(out, l.first, *l.second, b);
+    }
 }
 
 void PullDown::icons(std::vector<Icon>& out)

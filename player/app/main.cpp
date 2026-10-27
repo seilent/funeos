@@ -888,8 +888,214 @@ struct ShotPhone {
     }
 };
 
+#ifndef FD_ALSA
+const char* const kRevPool[] = {"夜", "空", "星", "海", "風", "雨", "花", "光", "君", "夢", "声", "色", "音", "街",
+                                "道", "雪", "月", "朝", "影", "火", "心", "春", "秋", "冬", "夏", "森", "川", "鳥",
+                                "愛", "涙", "白", "青", "赤", "黒", "遠", "近", "明", "暗", "時", "旅", "歌", "詩",
+                                "線", "窓", "扉", "鍵", "橋", "港", "灯", "砂", "石", "雲", "波", "紙", "糸", "鐘",
+                                "鏡", "城", "庭", "の", "に", "と", "が", "を", "は", "へ", "で", "も", "や", "か"};
+
+std::string rev_text(int seed, int n)
+{
+    int m = (int)(sizeof kRevPool / sizeof *kRevPool);
+    std::string s;
+    for (int k = 0; k < n; k++)
+        s += kRevPool[(seed * 7 + k * 13 + seed / 3) % m];
+    return s;
+}
+
+std::shared_ptr<const Snapshot> rev_library(const std::string& flac, const std::string& base, int n,
+                                            std::vector<uint32_t>& order)
+{
+    std::string root = base + "/root", data = base + "/data", run = base + "/run";
+    std::vector<uint8_t> bytes;
+    if (!mkdirs(root) || !mkdirs(data) || !mkdirs(run) || !read_file(flac, bytes, 64 << 20) ||
+        !write_atomic(root + "/rev.flac", bytes.data(), bytes.size()))
+        return nullptr;
+    std::string cue = "TITLE \"" + rev_text(91, 4) + "\"\nPERFORMER \"" + rev_text(92, 3) + "\"\nFILE \"rev.flac\" WAVE\n";
+    for (int i = 0; i < n; i++) {
+        int fr = i * 3;
+        char at[16];
+        snprintf(at, sizeof at, "%02d:%02d:%02d", fr / 4500, fr / 75 % 60, fr % 75);
+        cue += "  TRACK " + std::to_string(i + 1) + " AUDIO\n    TITLE \"" + rev_text(i, 5 + i % 3) + "\"\n    PERFORMER \"" +
+               rev_text(100 + i / 4, 3) + "\"\n    INDEX 01 " + at + "\n";
+    }
+    if (!write_atomic(root + "/rev.cue", cue.data(), cue.size()))
+        return nullptr;
+    ScanStats st;
+    std::shared_ptr<const Snapshot> snap = scan_library({root, data, run, false, ~0ull}, nullptr, nullptr, nullptr, st);
+    for (uint32_t i = 0; snap && i < snap->tracks(); i++)
+        order.push_back(i);
+    if (snap)
+        std::sort(order.begin(), order.end(),
+                  [&](uint32_t a, uint32_t b) { return snap->track(a).begin_ms < snap->track(b).begin_ms; });
+    return snap;
+}
+
+int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::string>& f)
+{
+    std::string cs = f.size() > 1 ? f[1] : "", home = f.size() > 2 ? f[2] : "fh2";
+    auto has = [&](const char* w) { return std::find(f.begin(), f.end(), w) != f.end(); };
+    bool worker = home != "today";
+    int key_us = home == "fh1" ? 3500 : 1170, face_us = home == "fh2" ? 8800 : 62000;
+    int inline_us = home == "fh2" ? 1170 : 12500;
+    if (cs != "track" && cs != "toastup" && cs != "pulldown" && cs != "autonp" && cs != "fling") {
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN ffrev:track|toastup|pulldown|autonp|fling:today|fh1|fh2[:glyph][:nohold], "
+                        "FUNEOS_SHOT the frames dir\n");
+        return 2;
+    }
+    const char* tmp = getenv("TMPDIR");
+    std::string base = std::string(tmp && *tmp ? tmp : "/tmp") + "/funeos-ffrev-" + std::to_string(getpid());
+    struct Scratch {
+        std::string dir;
+        ~Scratch()
+        {
+            if (system(("rm -rf '" + dir + "'").c_str()) != 0)
+                fprintf(stderr, "funeos: %s not removed\n", dir.c_str());
+        }
+    } scratch{base};
+    std::vector<uint32_t> order;
+    std::shared_ptr<const Snapshot> snap = rev_library(paths().root + "/flac/cjk.flac", base, 40, order);
+    Presenter p;
+    if (!snap || order.size() < 8 || !mkdirs(out) || !p.open(env("FD_PRESENT", "warp+kick"), false)) {
+        fprintf(stderr, "funeos: ffrev library or frames dir %s not ready\n", out.c_str());
+        return 1;
+    }
+    PrefStore prefs;
+    prefs.attach(nullptr, base + "/data");
+    Prefs pr = prefs.get();
+    pr.screen_off_s = 0;
+    pr.saver_s = 0;
+    pr.auto_np = cs == "autonp";
+    prefs.set(pr, 0);
+    TileCache tiles;
+    App app(fonts, tiles);
+    Player player(nullptr, (uint32_t)kShotWall);
+    player.attach(nullptr, base + "/data", base + "/root");
+    player.set_library(snap);
+    app.set_player(&player);
+    app.set_prefs(&prefs);
+    app.set_clock([] { return kShotWall; }, [](int64_t) { return true; });
+    app.set_holds(!has("nohold"));
+    fonts.set_glyph_text(has("glyph"));
+    if (worker) {
+        fonts.set_gate([key_us, face_us](uint64_t k) {
+            int us = k == 0 ? face_us : k >= Fonts::kCopyItem ? 0 : key_us;
+            if (us > 0)
+                usleep((useconds_t)us);
+        });
+        fonts.start_worker();
+    }
+    app.start(0);
+    app.set_library(snap);
+    std::vector<std::pair<int, std::function<void(int)>>> acts;
+    auto row_of = [&](uint32_t track) {
+        const SectionModel* m = app.hub().model();
+        for (int row = 0; m && row < m->count(); row++) {
+            Kind k;
+            uint32_t idx;
+            if (m->item(row, 0, k, idx) && idx == track)
+                return row;
+        }
+        return 0;
+    };
+    auto row_y = [&](int row) { return tok::contentTop + app.hub().pane().pitch() * row + app.hub().pane().pitch() / 2; };
+    auto hub = [&] {
+        acts.push_back({1000, [&](int t) { app.select(t); }});
+        acts.push_back({2400, [&](int) { app.hub().set_pivot(kSongPivot); }});
+    };
+    int from = 0, to = 0;
+    if (cs != "autonp" && cs != "fling")
+        acts.push_back({200, [&](int) { player.play(order, 0); }});
+    if (cs == "track") {
+        acts.push_back({5000, [&](int) { player.play_at(6); }});
+        from = 4900, to = 6500;
+    } else if (cs == "toastup") {
+        acts.push_back({5000, [&](int) { player.play_at(4); }});
+        acts.push_back({6000, [&](int) { player.play_at(7); }});
+        from = 5900, to = 7500;
+    } else if (cs == "pulldown") {
+        acts.push_back({4500, [&](int t) { app.open_pulldown(t); }});
+        acts.push_back({5000, [&](int) { player.next(); }});
+        acts.push_back({5300, [&](int) { player.next(); }});
+        from = 4900, to = 6600;
+    } else if (cs == "autonp") {
+        hub();
+        acts.push_back({4000, [&](int t) {
+                            fx y = row_y(row_of(order[5]));
+                            app.event({Ev::TouchDown, t, tok::hubEdge + fx_int(20), y}, t);
+                        }});
+        acts.push_back({4100, [&](int t) {
+                            fx y = row_y(row_of(order[5]));
+                            app.event({Ev::TouchUp, t, tok::hubEdge + fx_int(20), y}, t);
+                        }});
+        from = 3900, to = 5600;
+    } else {
+        hub();
+        for (int i = 0; i <= 5; i++) {
+            Ev k = i == 0 ? Ev::TouchDown : i == 5 ? Ev::TouchUp : Ev::TouchMove;
+            fx y = fx_int(280 - 44 * i);
+            acts.push_back({4000 + i * kStep, [&app, k, y](int t) { app.event({k, t, fx_int(120), y}, t); }});
+        }
+        from = 3900, to = 6000;
+    }
+    std::stable_sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    size_t next = 0;
+    int idx = 0;
+    uint32_t inl = fonts.fallback_rasters();
+    bool faces = fonts.faces_ready();
+    int64_t t0 = now_ns() / 1000000;
+    for (int64_t t = 0; t <= to;) {
+        int64_t real = now_ns() / 1000000 - t0;
+        if (real < t)
+            usleep((useconds_t)((t - real) * 1000));
+        app.drain(t);
+        while (next < acts.size() && t >= acts[next].first) {
+            acts[next].second((int)t);
+            next++;
+        }
+        if (fonts.pump())
+            app.fonts_ready();
+        if (tiles.pump())
+            app.art_ready();
+        fonts.set_busy(app.fonts_busy());
+        app.tick(t);
+        if (app.animating() && !app.frame_held(t)) {
+            app.frame(t, p);
+            p.flip();
+        }
+        uint32_t n = fonts.fallback_rasters() - inl;
+        inl += n;
+        int64_t stall = (int64_t)n * inline_us / 1000;
+        if (!worker && !faces && fonts.faces_ready())
+            stall += face_us / 1000;
+        faces = fonts.faces_ready();
+        int64_t step = std::max<int64_t>(kStep, stall);
+        for (; from + idx * 1000 / 30 < t + step && from + idx * 1000 / 30 <= to; idx++) {
+            if (from + idx * 1000 / 30 < t)
+                continue;
+            char name[32];
+            snprintf(name, sizeof name, "/f%04d.png", idx);
+            p.flush();
+            if (!write_png(out + name, p.screen())) {
+                fprintf(stderr, "funeos: cannot write %s%s\n", out.c_str(), name);
+                return 1;
+            }
+        }
+        t += step;
+    }
+    printf("funeos: ffrev %s %s%s%s: %d frames, %u inline fallback rasters -> %s\n", cs.c_str(), home.c_str(),
+           has("glyph") ? " glyph" : "", has("nohold") ? " nohold" : "", idx, inl, out.c_str());
+    return 0;
+}
+#endif
+
 int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
 {
+#ifndef FD_ALSA
+    if (screen.compare(0, 6, "ffrev:") == 0)
+        return run_ffrev(fonts, path, split(screen));
+#endif
     Presenter p;
     if (!p.open(env("FD_PRESENT", "warp+kick"), false))
         return 1;

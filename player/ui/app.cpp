@@ -462,7 +462,7 @@ bool App::pan_layers(bool front, int64_t now)
     if (phase_ != Phase::Home || over_ != Over::None || pan_moving_ || pan_drag_ || front == qp_front_ ||
         (front && !prefs().quickplay))
         return false;
-    toast_.hide();
+    hide_toast();
     home_scroll_.set(home_scroll_.target());
     home_drag_ = false;
     if (front)
@@ -816,7 +816,7 @@ bool App::menu_prebuild_due(int64_t now) const
 
 void App::fonts_ui(int64_t now)
 {
-    fonts_.set_ui(fonts_busy(), menu_prebuild_due(now) || icon_at_ < icon_press_at_);
+    fonts_.set_ui(fonts_busy(), menu_prebuild_due(now) || icon_at_ < icon_press_at_ || warm_idle_due());
 }
 
 void App::prebuild_menu(int64_t now)
@@ -863,12 +863,13 @@ void App::start_icons()
 
 bool App::icon_due() const
 {
-    return icon_at_ < icons_.size() && !off_ && !animating() && (icon_at_ < icon_press_at_ || !fonts_.warm_queued());
+    return icon_at_ < icons_.size() && !off_ && !animating() &&
+           (icon_at_ < icon_press_at_ || (!fonts_.warm_queued() && warm_idle_.empty()));
 }
 
 void App::icon_step()
 {
-    bool queued = fonts_.warm_queued();
+    bool queued = fonts_.warm_queued() || !warm_idle_.empty();
     while (icon_at_ < icons_.size() && (icon_at_ < icon_press_at_ || !queued))
         if (glyphs_.warm(icons_[icon_at_++]))
             return;
@@ -1684,7 +1685,7 @@ void App::push_page(PageId id, int64_t now)
     turns_++;
     kbd_.close();
     cancel_touch();
-    toast_.hide();
+    hide_toast();
     strip_.drop();
     land_pages();
     hold_presses(now);
@@ -1727,7 +1728,7 @@ void App::pop_page(int64_t now)
     bt_page_.eq_pane().confirm();
     usb_dac_page_.eq_pane().confirm();
     cancel_touch();
-    toast_.hide();
+    hide_toast();
     land_pages();
     hold_presses(now);
     fonts_.begin_frame(-1);
@@ -3018,6 +3019,8 @@ void App::lists_sub()
             it.sub = idx_wait_ ? "" : lists_sub_.c_str();
             it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
         }
+    if (faces_warmed_)
+        warm_home();
     menu_stale_ = pan_stale_ = true;
     full_ = true;
 }
@@ -4623,6 +4626,7 @@ uint32_t App::ask_rescan()
     if (!rescan_)
         return 0;
     fonts_.drop_warm();
+    warm_idle_.clear();
     uint32_t n = rescan_();
     scan_req_ = std::max(scan_req_, n);
     return n;
@@ -6579,8 +6583,24 @@ void App::hub_play(int64_t now)
 
 void App::auto_now_playing(bool played, PageId page, size_t depth, int64_t since, int64_t now)
 {
-    if (played && prefs().auto_np && phase_ == Phase::Page && over_ == Over::None && !off_ && !storage_ &&
-        top() == page && stack_.size() == depth && last_input_ <= since)
+    if (!played || !prefs().auto_np)
+        return;
+    if (!holds()) {
+        open_auto_np(page, depth, since, now);
+        return;
+    }
+    auto_page_ = page;
+    auto_depth_ = depth;
+    auto_since_ = since;
+    std::vector<WarmText> l;
+    np_.warm_shown(l);
+    hold_text(auto_hold_, std::move(l), now);
+}
+
+void App::open_auto_np(PageId page, size_t depth, int64_t since, int64_t now)
+{
+    if (phase_ == Phase::Page && over_ == Over::None && !off_ && !storage_ && top() == page && stack_.size() == depth &&
+        last_input_ <= since)
         open_now_playing(now);
 }
 
@@ -7128,7 +7148,7 @@ void App::open_guard(PageId mode, GuardGo go, int64_t now)
     guard_page_ = mode;
     guard_go_ = go;
     exit_hold_ = false;
-    toast_.hide();
+    hide_toast();
     saver_.land();
     saver_touch_ = false;
     nav_rep_ = nav_rep_bit_ = 0;
@@ -8549,6 +8569,267 @@ bool App::local_audio() const { return held_play_ || (player_ && (player_->playi
 
 bool App::copy_hold() const { return local_audio() || phone_.active || usb_dac_on() || hub_.scanning(); }
 
+void App::warm_list(std::vector<WarmText> l, Need n, bool hub)
+{
+    if (!fonts_.worker())
+        return;
+    std::deque<Warm>& q = n == Need::Warm ? warm_idle_ : warm_now_;
+    for (WarmText& t : l)
+        q.push_back({std::move(t), n, hub});
+    while (n == Need::Warm && q.size() > kWarmIdleCap)
+        q.pop_front();
+}
+
+void App::warm_track(uint32_t t, uint32_t next, Need n, bool toast)
+{
+    if (!player_ || t == kNone)
+        return;
+    TrackView v = player_->info(t);
+    if (!v.valid)
+        return;
+    std::vector<WarmText> l;
+    if (toast)
+        Toast::warm(v.artist, v.title, l);
+    PullDown::warm_track(v.artist, v.title, false, l);
+    np_.warm(v.artist, v.album, v.title, next == kNone ? std::string() : player_->info(next).title, l);
+    Hub::warm_track(v.title, v.artist, l);
+    VolumeHud::warm(v.artist, v.title, l);
+    Saver::warm(v.title, v.artist, v.album, l);
+    warm_list(std::move(l), n);
+}
+
+void App::warm_hub()
+{
+    if (!fonts_.worker())
+        return;
+    warm_idle_.erase(std::remove_if(warm_idle_.begin(), warm_idle_.end(), [](const Warm& w) { return w.hub; }),
+                     warm_idle_.end());
+    std::vector<WarmText> l, letters;
+    hub_.warm_playing(l);
+    warm_list(std::move(l), Need::Warm, true);
+    for (int p : hub_.warm_order())
+        warm_idle_.push_back({{}, Need::Warm, true, p});
+    JumpGrid::warm(letters);
+    warm_list(std::move(letters), Need::Warm, true);
+}
+
+void App::warm_home()
+{
+    std::vector<WarmText> l;
+    for (const Item& it : items_)
+        warm_add(l, role::homeSubtitle.style(), it.sub);
+    warm_list(std::move(l), Need::Warm);
+}
+
+bool App::warm_due() const
+{
+    if (!fonts_.worker() || off_)
+        return false;
+    return (!preloaded_ && page_settled() && !animating()) || (preloaded_ && !faces_warmed_ && fonts_.faces_ready()) ||
+           (faces_warmed_ && !on_hub_ && phase_ == Phase::Page && top() == PageId::Hub);
+}
+
+void App::warm_tick(int64_t now)
+{
+    if (!fonts_.worker())
+        return;
+    if (!preloaded_ && page_settled() && !animating()) {
+        preloaded_ = true;
+        fonts_.preload();
+    }
+    if (preloaded_ && !faces_warmed_ && fonts_.faces_ready()) {
+        faces_warmed_ = true;
+        if (player_ && !off_) {
+            warm_cur_ = player_->track();
+            warm_rev_ = player_->queue_rev();
+            warm_next_ = player_->upcoming_track(1);
+            warm_track(warm_cur_, warm_next_, Need::Predicted, true);
+            warm_track(warm_next_, player_->upcoming_track(2), Need::Warm, true);
+        }
+        warm_hub();
+        warm_home();
+        on_hub_ = phase_ == Phase::Page && top() == PageId::Hub;
+    }
+    if (!faces_warmed_ || off_)
+        return;
+    bool hub = phase_ == Phase::Page && top() == PageId::Hub;
+    if (hub && !on_hub_)
+        warm_hub();
+    on_hub_ = hub;
+    if (phone_.active) {
+        std::string k = phone_.title + '\n' + phone_.artist;
+        if (k != warm_phone_) {
+            warm_phone_ = k;
+            std::vector<WarmText> l;
+            BtPage::warm_phone(phone_, l);
+            warm_list(std::move(l), Need::Predicted);
+        }
+    }
+    if (!player_)
+        return;
+    uint32_t cur = player_->track();
+    if (cur != warm_cur_ || player_->queue_rev() != warm_rev_) {
+        if (cur != warm_cur_)
+            warm_track(cur, player_->upcoming_track(1), Need::Predicted, false);
+        warm_cur_ = cur;
+        warm_rev_ = player_->queue_rev();
+        uint32_t next = player_->upcoming_track(1);
+        if (next != warm_next_) {
+            warm_next_ = next;
+            warm_track(next, player_->upcoming_track(2), Need::Warm, true);
+        }
+    }
+    uint32_t b = player_->build_track();
+    if (b != warm_build_) {
+        warm_build_ = b;
+        warm_track(b, kNone, Need::Predicted, true);
+    }
+    if (over_ == Over::PullDown && !pull_.closing()) {
+        std::string artist, title;
+        track_text(artist, title);
+        std::string k = artist + '\n' + title;
+        if (k != warm_pd_) {
+            warm_pd_ = k;
+            std::vector<WarmText> l;
+            PullDown::warm_track(artist, title, true, l);
+            warm_list(std::move(l), Need::Predicted);
+        }
+    } else {
+        warm_pd_.clear();
+    }
+    bool lyr = !phone_track_ && lyrics_.track == cur && !lyrics_.pending && !lyrics_.lines.empty() &&
+               ((phase_ == Phase::Np && np_.lyrics_shown()) || (saver_.shown() && prefs().saver_lyrics));
+    if (lyr) {
+        int line = lrc_at(lyrics_.lines, player_->position_ms());
+        if (line != warm_line_ || lyrics_.track != warm_lyr_track_ || lyrics_.lines.size() != warm_lyr_n_) {
+            warm_line_ = line;
+            warm_lyr_track_ = lyrics_.track;
+            warm_lyr_n_ = lyrics_.lines.size();
+            std::vector<WarmText> l;
+            NowPlaying::warm_lyrics(lyrics_, line, l);
+            for (size_t k = (size_t)std::max(line, 0); prefs().saver_lyrics && k < lyrics_.lines.size() &&
+                                                       k < (size_t)std::max(line, 0) + 3;
+                 k++)
+                Saver::warm_lyric(lyrics_.lines[k].text, l);
+            warm_list(std::move(l), Need::Predicted);
+        }
+    }
+}
+
+bool App::warm_idle_due() const
+{
+    return !warm_idle_.empty() && !off_ && !animating() && fonts_.faces_ready() && fonts_.queued() < kWarmBacklog;
+}
+
+void App::warm_pass(std::deque<Warm>& q, bool idle)
+{
+    if (q.empty() || !fonts_.faces_ready())
+        return;
+    auto clock = [this] { return warm_clock_ ? warm_clock_() : prof::mono_ns(); };
+    int64_t t0 = clock(), d = 0;
+    while (!q.empty() && d < kWarmPassNs && !(idle && fonts_.queued() >= kWarmBacklog)) {
+        Warm w = std::move(q.front());
+        q.pop_front();
+        if (w.pivot >= 0) {
+            std::vector<WarmText> l;
+            hub_.warm_pivot(w.pivot, l);
+            for (size_t i = l.size(); i-- > 0;)
+                q.push_front({std::move(l[i]), w.need, true});
+        } else {
+            fonts_.warm(w.t.st, w.t.s.c_str(), w.need, w.t.bucket);
+        }
+        int64_t was = d;
+        d = clock() - t0;
+        warm_step_ns_ = std::max(warm_step_ns_, d - was);
+    }
+    warm_pass_ns_ = std::max(warm_pass_ns_, d);
+}
+
+bool App::text_ready(const std::vector<WarmText>& l)
+{
+    for (const WarmText& t : l)
+        if (!fonts_.cached(t.st, t.s.c_str(), t.bucket))
+            return false;
+    return true;
+}
+
+void App::hold_text(TextHold& h, std::vector<WarmText> text, int64_t now)
+{
+    h.on = true;
+    h.text = std::move(text);
+    if (hold_at_ < 0)
+        hold_at_ = now;
+    hold_posted_ = false;
+}
+
+void App::post_holds()
+{
+    fonts_.unhold();
+    hold_posted_ = true;
+    for (TextHold* h : {&toast_hold_, &np_hold_, &pd_hold_, &auto_hold_})
+        for (size_t i = 0; h->on && i < h->text.size(); i++) {
+            const WarmText& t = h->text[i];
+            hold_posted_ = fonts_.warm(t.st, t.s.c_str(), Need::Hold, t.bucket) && hold_posted_;
+        }
+    if (!hold_posted_)
+        fonts_.preload();
+}
+
+void App::track_toast(int64_t now, const std::string& artist, const std::string& title)
+{
+    if (!holds()) {
+        toast_.show(now, artist, title, true);
+        return;
+    }
+    hold_artist_ = artist;
+    hold_title_ = title;
+    hold_shows_ = toast_.shows();
+    std::vector<WarmText> l;
+    Toast::warm(artist, title, l);
+    hold_text(toast_hold_, std::move(l), now);
+}
+
+void App::hold_tick(int64_t now)
+{
+    if (hold_at_ < 0)
+        return;
+    bool cap = now >= hold_at_ + kHoldCapMs;
+    if (pd_hold_.on && (cap || over_ != Over::PullDown)) {
+        pd_hold_.on = false;
+        hold_posted_ = false;
+    }
+    if (auto_hold_.on && (cap || last_input_ > auto_since_ || text_ready(auto_hold_.text))) {
+        auto_hold_.on = false;
+        hold_posted_ = false;
+        open_auto_np(auto_page_, auto_depth_, auto_since_, now);
+    }
+    if (toast_hold_.on && toast_.shows() != hold_shows_) {
+        toast_hold_.on = false;
+        hold_posted_ = false;
+    }
+    if (toast_hold_.on && !auto_hold_.on && (cap || text_ready(toast_hold_.text))) {
+        toast_hold_.on = false;
+        hold_posted_ = false;
+        if (!off_)
+            toast_.show(now, hold_artist_, hold_title_, true);
+    }
+    if (np_hold_.on && (cap || text_ready(np_hold_.text))) {
+        np_hold_.on = false;
+        hold_posted_ = false;
+        if (phase_ == Phase::Np)
+            np_.track_changed(now);
+        else
+            np_.sync(now);
+    }
+    if (!toast_hold_.on && !np_hold_.on && !pd_hold_.on && !auto_hold_.on) {
+        hold_at_ = -1;
+        hold_posted_ = true;
+        fonts_.unhold();
+    } else if (!hold_posted_) {
+        post_holds();
+    }
+}
+
 void App::fonts_ready()
 {
     art_ready();
@@ -8610,7 +8891,13 @@ void App::poll_player(int64_t now)
     list_page_.playing_changed();
     history_.playing_changed();
     if (phase_ == Phase::Np) {
-        np_.track_changed(now);
+        if (holds()) {
+            std::vector<WarmText> l;
+            np_.warm_shown(l);
+            hold_text(np_hold_, std::move(l), now);
+        } else {
+            np_.track_changed(now);
+        }
         return;
     }
     np_.sync(now);
@@ -8619,7 +8906,7 @@ void App::poll_player(int64_t now)
     TrackView v = player_->info(player_->track());
     if (!v.valid)
         return;
-    toast_.show(now, v.artist, v.title, true);
+    track_toast(now, v.artist, v.title);
 }
 
 void App::wifi_model(const WifiModel& m, int64_t now)
@@ -8666,9 +8953,15 @@ void App::tick(int64_t now)
         apply_search(now);
     apply_lists(now);
     card_run_tick();
-    if (menu_prebuild_due(now) && now - last_input_ >= kPrebuildMs)
+    bool quiet = now - last_input_ >= kPrebuildMs;
+    if (menu_prebuild_due(now) && quiet)
         prebuild_menu(now);
-    else if (icon_due() && now - last_input_ >= kPrebuildMs)
+    else if (icon_due() && quiet && icon_at_ < icon_press_at_)
+        icon_step();
+    else if (warm_idle_due() && quiet) {
+        fonts_.set_idle_ahead(true);
+        warm_pass(warm_idle_, true);
+    } else if (icon_due() && quiet)
         icon_step();
     fonts_.set_copy_hold(copy_hold());
     fonts_ui(now);
@@ -8785,6 +9078,28 @@ void App::tick(int64_t now)
     }
     if (over_ == Over::PullDown) {
         PullDown::Info i = pulldown_info(now);
+        const PullDown::Info& o = pull_.info();
+        if (holds() && (i.artist != o.artist || i.title != o.title)) {
+            std::vector<WarmText> l;
+            PullDown::warm_track(i.artist, i.title, false, l);
+            if ((hold_at_ >= 0 && now >= hold_at_ + kHoldCapMs) || text_ready(l)) {
+                if (pd_hold_.on) {
+                    pd_hold_.on = false;
+                    hold_posted_ = false;
+                }
+            } else {
+                std::string k = i.artist + '\n' + i.title;
+                if (!pd_hold_.on || k != pd_held_) {
+                    pd_held_ = k;
+                    hold_text(pd_hold_, std::move(l), now);
+                }
+                i.artist = o.artist;
+                i.title = o.title;
+            }
+        } else if (pd_hold_.on) {
+            pd_hold_.on = false;
+            hold_posted_ = false;
+        }
         if (!(i == pull_.info())) {
             pull_.set(i);
             over_dirty_ = true;
@@ -8944,6 +9259,9 @@ void App::tick(int64_t now)
     if (phone_track() != phone_track_)
         take_bt(bt_, now);
     fonts_.set_copy_hold(copy_hold());
+    warm_tick(now);
+    hold_tick(now);
+    warm_pass(warm_now_, false);
     fonts_ui(now);
 }
 
@@ -8960,8 +9278,13 @@ int64_t App::wake_at() const
         take(player_->due());
     if (menu_prebuild_due(now_))
         take(last_input_ + kPrebuildMs);
-    if (icon_due())
+    if (icon_due() || warm_idle_due())
         take(std::max(now_ + 16, last_input_ + kPrebuildMs));
+    if (hold_at_ >= 0)
+        take(hold_at_ + kHoldCapMs);
+    if ((!warm_now_.empty() && fonts_.faces_ready()) || warm_due() ||
+        (hold_at_ >= 0 && !hold_posted_ && fonts_.faces_ready()))
+        take(now_ + 1);
     take(tracker_.due(now_));
     if (first_draw_ >= 0 && held_at(now_))
         take(first_draw_ + kBootAnswerMs);
@@ -9228,7 +9551,7 @@ void App::open_now_playing(int64_t now)
     if (phase_ == Phase::Page && top() == PageId::Bt)
         bt_page_.eq_pane().confirm();
     turns_++;
-    toast_.hide();
+    hide_toast();
     strip_.drop();
     cancel_touch();
     snapshot_page(now, false);
@@ -9645,7 +9968,7 @@ void App::screen_off(int64_t now)
         over_moving_ = false;
         over_dirty_ = true;
     }
-    toast_.hide();
+    hide_toast();
     toast_drawn_ = false;
     strip_.drop();
     np_.end_slide();
@@ -10418,6 +10741,7 @@ void App::close_card_overlays(int64_t now)
 
 void App::apply_library(int64_t now)
 {
+    warm_cur_ = warm_next_ = kNone;
     if (player_)
         player_->set_library(pending_);
     hub_.set_library(pending_, now, std::move(pending_folders_));
@@ -10440,6 +10764,7 @@ void App::apply_library(int64_t now)
         marks_load = true;
         card_dir_ = pending_card_.dir;
         fonts_.drop_warm();
+        warm_idle_.clear();
         if (marks_)
             marks_->attach_card(card_dir_);
         if (favs_)
@@ -11458,6 +11783,8 @@ void App::refresh_bt_sub(int64_t now)
             it.sub = bt_sub_.c_str();
             it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
         }
+    if (faces_warmed_)
+        warm_home();
     menu_stale_ = pan_stale_ = true;
     full_ = true;
 }
@@ -11542,7 +11869,7 @@ void App::take_bt(const BtModel& m, int64_t now)
     } else if (phone_.active && phone_view_.title != toast_title_) {
         toast_title_ = phone_view_.title;
         if (!off_ && page)
-            toast_.show(now, "from " + phone_view_.name, phone_view_.title, true);
+            track_toast(now, "from " + phone_view_.name, phone_view_.title);
     }
     if (np_.want_variant() != np_.variant()) {
         if (phase_ == Phase::Np && over_ == Over::None && !off_) {

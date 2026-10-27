@@ -9,6 +9,14 @@ namespace {
 constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms(fx t) { return t >> kFxBits; }
 
+const Role& title_role() { return role::saverTitle; }
+
+const Role& artist_role() { return role::saverArtist; }
+
+const Role& album_role() { return role::saverAlbum; }
+
+const Role& lyric_role() { return role::npNext; }
+
 }
 
 void Saver::show(int64_t now)
@@ -129,6 +137,19 @@ int64_t Saver::wake_at(int64_t now) const
     return -1;
 }
 
+void Saver::warm(const std::string& title, const std::string& artist, const std::string& album,
+                 std::vector<WarmText>& out)
+{
+    warm_add(out, title_role().style(), title);
+    warm_add(out, artist_role().style(), artist);
+    warm_add(out, album_role().style(), album);
+}
+
+void Saver::warm_lyric(const std::string& line, std::vector<WarmText>& out)
+{
+    warm_add(out, lyric_role().style(), line);
+}
+
 void Saver::render(Canvas& c, int64_t now)
 {
     retry_ = false;
@@ -158,17 +179,17 @@ void Saver::render(Canvas& c, int64_t now)
     int x64 = to64(tok::saverTextX);
     fx title = tok::saverArtY + tok::saverTitleDrop;
     fx artist = title + tok::saverArtistPitch, album = artist + tok::saverAlbumPitch;
-    bool ok = fonts_.draw(c, role::saverTitle.style(), title_.c_str(), x64, px(title) + d, kWhite,
-                          alpha256(role::saverTitle.alpha));
-    ok = fonts_.draw(c, role::saverArtist.style(), artist_.c_str(), x64, px(artist) + d, kWhite,
-                     alpha256(role::saverArtist.alpha)) && ok;
-    ok = fonts_.draw(c, role::saverAlbum.style(), album_title_.c_str(), x64, px(album) + d, kWhite,
-                     alpha256(role::saverAlbum.alpha)) && ok;
+    bool ok = fonts_.draw(c, title_role().style(), title_.c_str(), x64, px(title) + d, kWhite,
+                          alpha256(title_role().alpha));
+    ok = fonts_.draw(c, artist_role().style(), artist_.c_str(), x64, px(artist) + d, kWhite,
+                     alpha256(artist_role().alpha)) && ok;
+    ok = fonts_.draw(c, album_role().style(), album_title_.c_str(), x64, px(album) + d, kWhite,
+                     alpha256(album_role().alpha)) && ok;
     const std::string& line = now - lyric_at_ < ms(tok::motion_valueChange) ? lyric_old_ : lyric_;
     if (lyric_on_ && !line.empty()) {
         c.set_clip({px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH});
-        ok = fonts_.draw(c, role::npNext.style(), line.c_str(), to64(tok::edge), px(tok::saverLyricBaseline) + d, kWhite,
-                         alpha256(fx_mul(role::npNext.alpha, lyric_alpha(now)))) && ok;
+        ok = fonts_.draw(c, lyric_role().style(), line.c_str(), to64(tok::edge), px(tok::saverLyricBaseline) + d, kWhite,
+                         alpha256(fx_mul(lyric_role().alpha, lyric_alpha(now)))) && ok;
     }
     c.set_clip(keep);
     if (!ok)

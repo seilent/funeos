@@ -19,6 +19,14 @@ fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * k
 
 int mul_a(fx a, fx b) { return alpha256(fx_mul(a, b)); }
 
+const Role& toast_artist() { return sz().toastArtist; }
+
+const Role& toast_title() { return sz().toastTitle; }
+
+const Role& hud_artist() { return role::toastArtist; }
+
+const Role& hud_title() { return role::toastTitle; }
+
 void text(Canvas& c, Fonts& f, const Role& r, const std::string& s, int x64, int base, int a, Rect clip,
           const Zoom& z = {})
 {
@@ -147,16 +155,22 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
     int vw = f.width64(ls, "volume");
     int vtop = px(tok::overlayMinusY + tok::overlayGlyph / 2);
     text(c, f, role::overlayLabel, "volume", cx * 64 - vw / 2, vtop + f.ascent(ls.px), dim, kScreen);
-    TextStyle ts = role::toastTitle.style();
+    TextStyle ts = hud_title().style();
     int tb = px(tok::overlayTitleBottom) - f.descent(ts.px);
     Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
-    text(c, f, role::toastTitle, title_, to64(tok::edge), tb, mul_a(fx_mul(o, tok::overlayDim), role::toastTitle.alpha), clip);
-    text(c, f, role::toastArtist, artist_, to64(tok::edge), tb - px(tok::overlayTextPitch),
-         mul_a(fx_mul(o, tok::overlayDim), role::toastArtist.alpha), clip);
+    text(c, f, hud_title(), title_, to64(tok::edge), tb, mul_a(fx_mul(o, tok::overlayDim), hud_title().alpha), clip);
+    text(c, f, hud_artist(), artist_, to64(tok::edge), tb - px(tok::overlayTextPitch),
+         mul_a(fx_mul(o, tok::overlayDim), hud_artist().alpha), clip);
     fx s = pop(now);
     drawn_a_ = alpha256(o);
     drawn_pop_ = s;
     number_blit(layer, mask, dst, num_rect_, s, lit);
+}
+
+void VolumeHud::warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out)
+{
+    warm_add(out, hud_title().style(), title);
+    warm_add(out, hud_artist().style(), artist);
 }
 
 int AdjustHud::fade_ms() { return ms(tok::motion_volumeFade); }
@@ -299,6 +313,7 @@ void AdjustHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
 
 void Toast::show(int64_t now, const std::string& artist, const std::string& title, bool track)
 {
+    shows_++;
     Phase p = phase(now);
     if (p == In || p == Hold) {
         next_artist_ = artist;
@@ -411,9 +426,15 @@ void Toast::draw(Canvas& c, Fonts& f, int64_t now)
     Rect clip = Rect{px(tok::edge), y, px(tok::canvasW - tok::edge), strip.y1};
     fx a = fx_mul(e, ta);
     Zoom z = tile_zoom(clip, press_.draw(now));
-    text(c, f, sz().toastArtist, artist_, to64(tok::edge), y + px(sz().toastArtistBaseline), mul_a(a, sz().toastArtist.alpha), clip, z);
-    text(c, f, sz().toastTitle, title_, to64(tok::edge), y + px(sz().toastTitleBaseline), mul_a(a, sz().toastTitle.alpha), clip, z);
+    text(c, f, toast_artist(), artist_, to64(tok::edge), y + px(sz().toastArtistBaseline), mul_a(a, toast_artist().alpha), clip, z);
+    text(c, f, toast_title(), title_, to64(tok::edge), y + px(sz().toastTitleBaseline), mul_a(a, toast_title().alpha), clip, z);
     c.set_clip(keep);
+}
+
+void Toast::warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out)
+{
+    warm_add(out, toast_artist().style(), artist);
+    warm_add(out, toast_title().style(), title);
 }
 
 void NavStrip::show(int64_t now)

@@ -76,6 +76,7 @@ private:
 int row_title_x64(Fonts& f, const Row& r, bool ring);
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false,
                    fx press = kOne);
+void warm_list_row(const Row& r, std::vector<WarmText>& out);
 void draw_focus_bar(Canvas& c, int y, fx pitch);
 std::vector<std::string> settings_value_lines(Fonts& f, const std::string& title, const std::string& value);
 std::vector<std::string> settings_title_lines(Fonts& f, const std::string& title, const std::vector<std::string>& values);

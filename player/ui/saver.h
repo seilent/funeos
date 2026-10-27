@@ -51,6 +51,9 @@ public:
     const std::string& lyric() const { return lyric_; }
     const std::string& clock() const { return clock_; }
     void render(Canvas& c, int64_t now);
+    static void warm(const std::string& title, const std::string& artist, const std::string& album,
+                     std::vector<WarmText>& out);
+    static void warm_lyric(const std::string& line, std::vector<WarmText>& out);
     bool stale(int64_t now) const;
     int64_t wake_at(int64_t now) const;
     void invalidate() { drawn_drift_ = 1 << 30; }

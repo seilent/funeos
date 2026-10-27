@@ -34,6 +34,18 @@ struct TextStyle {
     Case tcase = Case::Mixed;
 };
 
+struct WarmText {
+    TextStyle st;
+    std::string s;
+    int bucket = 0;
+};
+
+inline void warm_add(std::vector<WarmText>& out, const TextStyle& st, const std::string& s, int bucket = 0)
+{
+    if (!s.empty())
+        out.push_back({st, s, bucket});
+}
+
 class Fonts {
 public:
     static constexpr uint64_t kCopyItem = 0xFFull << 56;
@@ -76,6 +88,8 @@ public:
     void set_need(Need n) { need_ = n; }
     void set_glyph_text(bool on) { glyph_text_ = on; }
     bool warm(const TextStyle& st, const char* utf8, Need n, int bucket = 0);
+    bool cached(const TextStyle& st, const char* utf8, int bucket = 0);
+    void unhold();
     void preload();
     bool faces_ready() const;
     void drop_warm();
@@ -102,6 +116,8 @@ public:
     uint32_t waits() const { return waits_.load(); }
     uint32_t walked() const { return walked_; }
     uint32_t rests() const;
+    uint32_t fallback_misses() const { return misses_; }
+    uint32_t fallback_rasters() const { return fallback_rasters_; }
     size_t queued();
     void set_gate(std::function<void(uint64_t key)> g) { gate_ = std::move(g); }
     int ascent(int px) const;
@@ -187,7 +203,7 @@ private:
     bool owed_in_ = false;
     std::vector<Rect> boxes_;
     std::vector<std::list<uint64_t>::iterator> drop_;
-    uint32_t walked_ = 0;
+    uint32_t walked_ = 0, misses_ = 0, fallback_rasters_ = 0;
 
     std::mutex face_mu_;
     std::condition_variable face_cv_;

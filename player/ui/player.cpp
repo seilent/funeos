@@ -1958,6 +1958,14 @@ uint32_t Player::next_track() const
     return up.empty() ? kNone : track_of_row(q_.row_at(up[0]));
 }
 
+uint32_t Player::upcoming_track(uint32_t n) const
+{
+    if (q_.empty() || n == 0)
+        return kNone;
+    std::vector<uint32_t> up = q_.upcoming(n);
+    return up.size() < n ? kNone : track_of_row(q_.row_at(up[n - 1]));
+}
+
 int64_t Player::position_ms() const
 {
     if (!eng_ || q_.empty())

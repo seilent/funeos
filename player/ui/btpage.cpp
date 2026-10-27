@@ -35,6 +35,15 @@ uint64_t hash_path(const std::string& s)
     return h | 1;
 }
 
+Row phone_row(const BtPhone& p)
+{
+    Row r;
+    r.primary = p.title;
+    r.secondary = p.artist;
+    r.ring = true;
+    return r;
+}
+
 }
 
 void BtPage::Rows::fill(int row, Row& out) const
@@ -537,6 +546,8 @@ bool BtPage::text(Canvas& c, const TextStyle& st, const std::string& s, int x64,
     return ok;
 }
 
+void BtPage::warm_phone(const BtPhone& p, std::vector<WarmText>& out) { warm_list_row(phone_row(p), out); }
+
 void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
 {
     Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), px(content_bottom())};
@@ -545,10 +556,7 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
     ok = text(c, sz().listCount.style(), swap_text(state_swap_), to64(tok::hubEdge), px(state_base()),
               alpha256(fx_mul(sz().listCount.alpha, sa)), Rect{0, px(tok::contentTop), kPortraitW, px(content_bottom())}) && ok;
     if (phone_.active) {
-        Row r;
-        r.primary = phone_.title;
-        r.secondary = phone_.artist;
-        r.ring = true;
+        Row r = phone_row(phone_);
         bool f = phone_focus_ == 1;
         fx a = f ? tok::type_listPrimary_alpha : tok::type_listPrimary_alphaDim;
         ok = draw_list_row(c, fonts_, &glyphs_, r, px(row_top()), a, f && !hide_focus, phone_press_.draw(now)) && ok;

@@ -588,6 +588,8 @@ Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any)
 Fonts::Glyph* Fonts::raster(Cache& c, uint64_t key, int fi, int px, int gid, float factor)
 {
     rasters_++;
+    if (fi >= 3)
+        fallback_rasters_++;
     return insert(c, key, make(fi, px, gid, factor), true);
 }
 
@@ -635,6 +637,8 @@ Fonts::Glyph* Fonts::glyph(int fi, int px, int gid, int x, int y, bool& pending,
     uint64_t key = key_of(0, fi, px, gid);
     if (Glyph* g = find(plain_, key))
         return g;
+    if (fi >= 3)
+        misses_++;
     if (th_.joinable() && fi >= 3 && budget_ >= 0) {
         ask(key, need_, need_ == Need::Visible, false, x, y);
         miss = true;
@@ -669,6 +673,8 @@ Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, int x, int y, bool& 
     got = key(b);
     if (Glyph* g = find(scaled_, got))
         return g;
+    if (fi >= 3)
+        misses_++;
     bool later = th_.joinable() && fi >= 3;
     if (later) {
         bool whole = budget_ < 0;
@@ -1061,6 +1067,38 @@ bool Fonts::warm(const TextStyle& st, const char* s, Need n, int bucket)
             ask(k, n, false, false, -1, -1);
     }
     return all;
+}
+
+bool Fonts::cached(const TextStyle& st, const char* s, int bucket)
+{
+    if (!th_.joinable())
+        return true;
+    while (*s) {
+        uint32_t cp = apply_case(next_cp(s), st.tcase);
+        int fi, gid;
+        if (!resolve_ready(st.weight, cp, fi, gid))
+            return false;
+        if (fi >= 0 && !(bucket ? scaled_ : plain_).map.count(key_of(bucket, fi, st.px, gid)))
+            return false;
+    }
+    return true;
+}
+
+void Fonts::unhold()
+{
+    if (!th_.joinable())
+        return;
+    std::lock_guard<std::mutex> lk(mu_);
+    auto drop = [](Job& j) {
+        if (j.need == Need::Hold)
+            j.need = j.owed ? Need::Visible : Need::Predicted;
+    };
+    for (Job& j : jobs_)
+        drop(j);
+    for (Done& d : done_)
+        drop(d.job);
+    if (busy_on_)
+        drop(busy_);
 }
 
 void Fonts::preload()

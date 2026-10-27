@@ -47,6 +47,7 @@ public:
     int64_t press_due(int64_t now) const { return press_.due(now); }
     void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now);
     static void icons(std::vector<Icon>& out);
+    static void warm_track(const std::string& artist, const std::string& title, bool buckets, std::vector<WarmText>& out);
 
 private:
     static int fade_ms();

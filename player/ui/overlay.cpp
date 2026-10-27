@@ -30,6 +30,8 @@ pos64 row_top(int slot) { return (pos64)tok::jumpTop + (pos64)(slot / kSlots) * 
 
 int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
 
+const Role& letter_role() { return role::letterGlyph; }
+
 void border(Canvas& c, Rect t, int bw, uint32_t rgb, int a)
 {
     c.blend({t.x0, t.y0, t.x1, t.y0 + bw}, rgb, a);
@@ -582,6 +584,12 @@ void JumpGrid::icons(std::vector<Icon>& out)
     out.push_back({"searchHandle", g});
 }
 
+void JumpGrid::warm(std::vector<WarmText>& out)
+{
+    for (int i = 0; i < kSectionCount; i++)
+        warm_add(out, letter_role().style(), section_letter(i));
+}
+
 void JumpGrid::draw_cell(Canvas& c, Fonts& f, int i, int64_t now)
 {
     Rect t = cell_rect(i);
@@ -593,13 +601,13 @@ void JumpGrid::draw_cell(Canvas& c, Fonts& f, int i, int64_t now)
         c.frame_aa(Rect64::of(t, z), Rect64::of(t.grow(-bw), z), kWhite, ba);
     else if (avail_[i])
         border(c, t, bw, kWhite, ba);
-    TextStyle ls = role::letterGlyph.style();
+    TextStyle ls = letter_role().style();
     const char* l = section_letter(i);
     int w = f.width64(ls, l);
     Rect keep = c.clip();
     c.set_clip(z.rect(t).intersect(keep));
     f.draw(c, ls, l, (t.x1 - px(tok::letterInsetX)) * 64 - w, t.y1 - px(tok::letterInsetBaseline), kWhite,
-           alpha256(avail_[i] ? role::letterGlyph.alpha : tok::alpha_low), z);
+           alpha256(avail_[i] ? letter_role().alpha : tok::alpha_low), z);
     c.set_clip(keep);
 }
 

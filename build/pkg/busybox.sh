@@ -5,28 +5,45 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 . "$repo/player/jobs.sh"
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 work=${FUNEOS_WORK:-$repo/work}
+cfg=
 case ${BOARD:-ap80} in
     ap80) stock=$work/stock/rootfs/bin/busybox bb_ver=1.25.0 dst=$cache/busybox-1.25.0 skip=
         bb_sha=5a0fe06885ee1b805fb459ab6aaa023fe4f2eccee4fb8c0fd9a6c17c0daca2fc ;;
-    v1) stock=$work/tempotec-v1/rootfs/bin/busybox bb_ver=1.31.1 dst=$cache/busybox-v1-1.31.1 skip=tc
-        bb_sha=d0f940a72f648943c1f2211e0e3117387c31d765137d92bd8284a3fb9752a998 ;;
-    r1) stock=${FUNEOS_R1_UNPACK:-$repo/work/hiby-r1}/rootfs/bin/busybox bb_ver=1.31.1 dst=$cache/busybox-v1-1.31.1 skip=tc
-        bb_sha=d0f940a72f648943c1f2211e0e3117387c31d765137d92bd8284a3fb9752a998 ;;
+    v1) stock=$work/tempotec-v1/rootfs/bin/busybox bb_ver=1.31.1 dst=$cache/busybox-x1600-1.31.1 skip=
+        bb_sha=d0f940a72f648943c1f2211e0e3117387c31d765137d92bd8284a3fb9752a998 cfg=$repo/build/pkg/busybox-x1600.config ;;
+    r1) stock=${FUNEOS_R1_UNPACK:-$repo/work/hiby-r1}/rootfs/bin/busybox bb_ver=1.31.1 dst=$cache/busybox-x1600-1.31.1 skip=
+        bb_sha=d0f940a72f648943c1f2211e0e3117387c31d765137d92bd8284a3fb9752a998 cfg=$repo/build/pkg/busybox-x1600.config ;;
     *) echo "busybox.sh: BOARD ${BOARD}, want ap80, v1 or r1" >&2; exit 2 ;;
+esac
+target=${1:-host}
+cc=gcc
+cpu=()
+case $target in
+    host) [[ -z $cfg ]] || skip=tc ;;
+    mips)
+        [[ -n $cfg ]] || { echo "busybox.sh: target mips is for BOARD=v1 or r1" >&2; exit 2; }
+        . "$repo/build/pkg/pkg.sh"
+        cpu=("${tc_cpu[@]}")
+        dst=$cache/busybox-x1600-mips-$bb_ver
+        ;;
+    *) echo "busybox.sh: target $target, want host or mips" >&2; exit 2 ;;
 esac
 bb_url=https://busybox.net/downloads/busybox-${bb_ver}.tar.bz2
 src=$cache/src/${dst##*/}
 tar=$cache/busybox-$bb_ver.tar.bz2
 
 [[ -f $stock ]] || { echo "busybox.sh: no stock busybox at $stock, run fw.sh unpack" >&2; exit 1; }
-list=$(python3 -c '
+table() {
+    python3 -c '
 import sys
 d = open(sys.argv[1], "rb").read()
 i = d.find(b"[\0[[\0")
 if i < 0:
-    sys.exit("busybox.sh: no applet table in the stock busybox")
+    sys.exit("busybox.sh: no applet table in " + sys.argv[1])
 print("\n".join(n.decode() for n in d[i:d.index(b"\0\0", i)].split(b"\0")))
-' "$stock" | grep -vxF "${skip:-.}")
+' "$1"
+}
+list=$(table "$stock" | grep -vxF "${skip:-.}")
 findopts() {
     python3 -c '
 import sys
@@ -38,7 +55,14 @@ print("\n".join(sorted(n.decode() for n in d[i + 1:d.index(b"\0\0", i + 1)].spli
 ' "$1"
 }
 fopts=$(findopts "$stock")
-stamp=$( (echo "$bb_sha"; echo "$list"; echo "$fopts"; gcc -dumpfullversion; cat "$0") | sha256sum | cut -c1-16)
+ccid() {
+    if [[ $target == host ]]; then
+        gcc -dumpfullversion
+    else
+        echo "$tc_sha"
+    fi
+}
+stamp=$( (echo "$bb_sha"; echo "$list"; echo "$fopts"; ccid; echo "${cpu[*]}"; cat "$0" ${cfg:+"$cfg"}) | sha256sum | cut -c1-16)
 lock=$dst.lock
 dst=$dst-$stamp
 fresh() { [[ -x $dst/bin/busybox ]]; }
@@ -52,6 +76,10 @@ flock 9
 if fresh; then
     echo "$dst/bin"
     exit 0
+fi
+if [[ $target != host && ! -x $cc ]]; then
+    pkg_fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
+    tc_unpack
 fi
 
 if ! { [[ -f $tar ]] && echo "$bb_sha  $tar" | sha256sum -c --status; }; then
@@ -68,25 +96,49 @@ for f in coreutils/date.c util-linux/rdate.c; do
     sed -i 's/stime(&\([a-z_.]*\))/clock_settime(CLOCK_REALTIME, \&(struct timespec){\1})/' "$f"
     ! grep -q 'stime(' "$f" || { echo "busybox.sh: stime left in $f" >&2; exit 1; }
 done
-make defconfig > build.log 2>&1
-grep -rhoE 'IF_[A-Z0-9_]+\( *(IF_[A-Z0-9_]+\( *)*APPLET[A-Z_]*\([^,]+,' include/applets.src.h $(grep -rlE '^//applet:' --include=*.c .) |
-    sed -E 's/^IF_([A-Z0-9_]+)\( *(IF_[A-Z0-9_]+\( *)*APPLET[A-Z_]*\( *([^ ,]+) *,$/\1 \3/' |
-    awk 'NR == FNR {want[$0] = 1; next} {on[$1] = ($1 in on ? on[$1] : 1) && ($2 in want)} END {for (s in on) print s, on[s] ? "y" : "n"}' \
-        <(echo "$list"; echo busybox) - > applets.cfg
-grep -oE 'IF_FEATURE_FIND_[A-Z0-9_]+\([[:space:]]*"[^"\\]+' findutils/find.c | sed -E 's/^IF_([A-Z0-9_]+)\([[:space:]]*"/\1 /' |
-    awk 'NR == FNR {have[$0] = 1; next} {on[$1] = on[$1] || ($2 in have)} END {for (s in on) if (!on[s]) print s, "n"}' \
-        <(echo "$fopts") - >> applets.cfg
-awk 'NR == FNR {s["CONFIG_" $1] = 1; next} {k = $0; sub(/^# /, "", k); sub(/[= ].*/, "", k)} !(k in s)' applets.cfg .config > .config.new
-{
-    grep -vE '^(# )?CONFIG_(STATIC|EXTRA_CFLAGS)[= ]' .config.new
-    awk '{print ($2 == "y") ? "CONFIG_" $1 "=y" : "# CONFIG_" $1 " is not set"}' applets.cfg
-    echo CONFIG_STATIC=y
-    echo 'CONFIG_EXTRA_CFLAGS="-std=gnu99"'
-} > .config
-rm .config.new
-{ yes '' || true; } | make oldconfig >> build.log 2>&1
+[[ -z $cfg && $target == host ]] || export KCONFIG_NOTIMESTAMP=1
+if [[ -n $cfg ]]; then
+    own=
+    [[ $target != host ]] || own='|USE_BB_PWD_GRP|USE_BB_SHADOW'
+    {
+        grep -vE "^(# )?CONFIG_(EXTRA_CFLAGS|CROSS_COMPILER_PREFIX${skip:+|TC|FEATURE_TC_[A-Z_]+}$own)[= ]" "$cfg"
+        echo "CONFIG_EXTRA_CFLAGS=\"-std=gnu99${cpu[*]:+ ${cpu[*]}}\""
+        [[ $target == host ]] && echo 'CONFIG_CROSS_COMPILER_PREFIX=""' || echo "CONFIG_CROSS_COMPILER_PREFIX=\"${cc%gcc}\""
+        [[ -z $skip ]] || echo '# CONFIG_TC is not set'
+        [[ -z $own ]] || printf 'CONFIG_%s=y\n' USE_BB_PWD_GRP USE_BB_SHADOW
+    } > .config
+    cp .config .config.want
+    make oldconfig < /dev/null > build.log 2>&1 || { tail -n 20 build.log >&2; echo "busybox.sh: $cfg is not a full 1.31.1 config" >&2; exit 1; }
+    diff <(grep -v '^#' .config.want | sort) <(grep -v '^#' .config | sort) >&2 ||
+        { echo "busybox.sh: make oldconfig changed $cfg" >&2; exit 1; }
+else
+    make defconfig > build.log 2>&1
+    grep -rhoE 'IF_[A-Z0-9_]+\( *(IF_[A-Z0-9_]+\( *)*APPLET[A-Z_]*\([^,]+,' include/applets.src.h $(grep -rlE '^//applet:' --include=*.c .) |
+        sed -E 's/^IF_([A-Z0-9_]+)\( *(IF_[A-Z0-9_]+\( *)*APPLET[A-Z_]*\( *([^ ,]+) *,$/\1 \3/' |
+        awk 'NR == FNR {want[$0] = 1; next} {on[$1] = ($1 in on ? on[$1] : 1) && ($2 in want)} END {for (s in on) print s, on[s] ? "y" : "n"}' \
+            <(echo "$list"; echo busybox) - > applets.cfg
+    grep -oE 'IF_FEATURE_FIND_[A-Z0-9_]+\([[:space:]]*"[^"\\]+' findutils/find.c | sed -E 's/^IF_([A-Z0-9_]+)\([[:space:]]*"/\1 /' |
+        awk 'NR == FNR {have[$0] = 1; next} {on[$1] = on[$1] || ($2 in have)} END {for (s in on) if (!on[s]) print s, "n"}' \
+            <(echo "$fopts") - >> applets.cfg
+    awk 'NR == FNR {s["CONFIG_" $1] = 1; next} {k = $0; sub(/^# /, "", k); sub(/[= ].*/, "", k)} !(k in s)' applets.cfg .config > .config.new
+    {
+        grep -vE '^(# )?CONFIG_(STATIC|EXTRA_CFLAGS|CROSS_COMPILER_PREFIX)[= ]' .config.new
+        awk '{print ($2 == "y") ? "CONFIG_" $1 "=y" : "# CONFIG_" $1 " is not set"}' applets.cfg
+        echo CONFIG_STATIC=y
+        echo "CONFIG_EXTRA_CFLAGS=\"-std=gnu99${cpu[*]:+ ${cpu[*]}}\""
+        [[ $target == host ]] || echo "CONFIG_CROSS_COMPILER_PREFIX=\"${cc%gcc}\""
+    } > .config
+    rm .config.new
+    { yes '' || true; } | make oldconfig >> build.log 2>&1
+fi
 make -j"$jobs" CRYPT_AVAILABLE=n busybox >> build.log 2>&1 || { tail -n 40 build.log >&2; echo "busybox.sh: build failed, $src/build.log" >&2; exit 1; }
-have=$(./busybox --list | grep -vx busybox | sort)
+if [[ $target == host ]]; then
+    have=$(./busybox --list | grep -vx busybox | sort)
+else
+    "${cc%gcc}strip" busybox
+    pkg_elf busybox
+    have=$(table busybox | grep -vx busybox | sort)
+fi
 if [[ $have != "$(echo "$list" | grep -vx busybox | sort)" ]]; then
     echo "busybox.sh: applets differ from the stock busybox:" >&2
     diff <(echo "$list" | grep -vx busybox | sort) <(echo "$have") >&2 || true
@@ -100,10 +152,19 @@ fi
 rm -rf "$dst.part"
 mkdir -p "$dst.part/bin"
 cp busybox "$dst.part/bin/busybox"
-for a in $have; do
-    [[ $a == busybox ]] || ln -s busybox "$dst.part/bin/$a"
-done
+if [[ $target == host ]]; then
+    for a in $have; do
+        [[ $a == busybox ]] || ln -s busybox "$dst.part/bin/$a"
+    done
+else
+    make busybox.links >> build.log 2>&1
+    cp busybox.links LICENSE "$dst.part/"
+fi
 rm -rf "$dst"
 mv "$dst.part" "$dst"
-echo "busybox.sh: $("$dst/bin/busybox" 2>&1 | sed -n 1p), $(echo "$have" | wc -l) applets" >&2
+if [[ $target == host ]]; then
+    echo "busybox.sh: $("$dst/bin/busybox" 2>&1 | sed -n 1p), $(echo "$have" | wc -l) applets" >&2
+else
+    echo "busybox.sh: $dst/bin/busybox $bb_ver $target, $(echo "$have" | wc -l) applets" >&2
+fi
 echo "$dst/bin"

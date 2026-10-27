@@ -15,7 +15,7 @@ class EqPane {
 public:
     enum class Act { None, Changed, Tap, Delete, Rename, Band, BandAdded, Import, Pick, Export };
     struct ERow {
-        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset, RenamePreset, Import, ExportPreset, Stage, On, Headroom } kind = Profile;
+        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset, RenamePreset, Import, ExportPreset, Stage, On, Headroom, Peak } kind = Profile;
         int band = -1;
         EqField field = EqField::Type;
         std::string title, value, path;
@@ -68,7 +68,8 @@ public:
     bool dirty() const { return dirty_; }
     void drawn() { dirty_ = false; }
     bool editing() const { return editing_; }
-    bool stale() const { return store_ && store_->rev() != rev_; }
+    bool stale() const { return store_ && (store_->rev() != rev_ || store_->levels_rev() != levels_rev_); }
+    const std::string& peak_line() const { return peak_line_; }
     int output() const { return output_; }
     fx touch_x() const { return touch_x_; }
     fx touch_y() const { return touch_y_; }
@@ -105,7 +106,8 @@ private:
     int pick_from_ = 0;
     Rows rows_;
     ListView list_;
-    uint32_t rev_ = 0;
+    uint32_t rev_ = 0, levels_rev_ = 0;
+    std::string peak_line_;
     std::vector<std::pair<uint64_t, Swap>> swaps_;
     int64_t enter_at_ = -1;
     int enter_from_ = -1, enter_to_ = -1;

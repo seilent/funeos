@@ -941,18 +941,37 @@ void EqStore::repath(const std::string& from, const std::string& to, bool graphi
         ear_changed(ear_at_);
 }
 
-double EqStore::set_preamp_db(int out) const
+void EqStore::set_peaks(int out, const fa::EqPeaks& set, const fa::EqPeaks& alone)
+{
+    peaks_[out] = set;
+    alone_[out] = alone;
+    levels_rev_++;
+}
+
+EqLevels EqStore::levels(int out, bool alone) const
 {
     int c = eq_correction_slot(out);
-    const EqProfileI* u = on_[out] ? active(out) : nullptr;
+    const EqProfileI* u = !alone && on_[out] ? active(out) : nullptr;
     const EqProfileI* e = on_[c] ? active(c) : nullptr;
-    fa::EqProfile a, b, both;
+    fa::EqProfile a, b, set;
     if (u)
         a = eq_to(*u);
     if (e)
         b = eq_to(*e);
-    fa::combine_eq(e ? &b : nullptr, u ? &a : nullptr, both);
-    return both.preamp;
+    fa::EqStages s = fa::eq_merge(e ? &b : nullptr, u ? &a : nullptr, set);
+    const fa::EqPeaks& pk = alone ? alone_[out] : peaks_[out];
+    EqLevels& last = alone ? last_alone_[out] : last_[out];
+    bool hit = pk.fits(set, s.two());
+    if (s.two() && !hit)
+        return last;
+    fa::EqLevel v = fa::eq_level(s, hit ? pk.tp : 0, hit ? pk.pp : 0);
+    last.has_preamp = true;
+    last.preamp10 = (int)std::lround(v.preamp * 10);
+    if (hit) {
+        last.has_peak = true;
+        last.peak10 = fa::eq_tenths_up(v.peak);
+    }
+    return last;
 }
 
 bool EqStore::set_on(int out, bool on, int64_t now)

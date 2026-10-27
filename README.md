@@ -40,6 +40,7 @@ Captured on the AP80.
 - DSD plays as DoP on the V1 and on the HiBy R1 with the `codec` set (up to DSD128 on the R1, volume follows the EQ
   preamp), or as PCM with EQ, at the PCM level with overs limited. Settings > Output > DSD output
 - Parametric EQ up to 10 bands
+- EQ peak gain, preamp included. Settings > Effects > EQ > Peak gain
 - 10 band graphic EQ, automatic preamp. Settings > Effects > EQ > Mode
 - Correction EQ for the earphone, before the EQ, per output and per Bluetooth headset. Settings > Effects > Correction EQ
 - Named EQ presets, renamed on the device. Settings > Effects > EQ > Save preset, Rename preset

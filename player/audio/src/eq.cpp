@@ -260,9 +260,12 @@ static double mag2(const BiquadCoef& c, double cr, double ci, double c2r, double
 
 static double mag(const BiquadCoef& c, double w) { return sqrt(mag2(c, cos(w), -sin(w), cos(2 * w), -sin(2 * w))); }
 
+static std::atomic<uint32_t> g_scans{0};
+
 static double peak_db(const EqProfile& p, bool boosts)
 {
     const double pi = 3.14159265358979323846;
+    g_scans++;
     double base = boosts ? 1 : 0, peak = base;
     for (uint32_t rate : kEqRateList) {
         BiquadCoef c[kEqSetBands];
@@ -311,6 +314,42 @@ double eq_boost_peak(const EqProfile& p) { return peak_db(p, true); }
 
 double eq_true_peak(const EqProfile& p) { return peak_db(p, false); }
 
+uint32_t eq_scans() { return g_scans.load(); }
+
+static bool same_band(const EqBand& a, const EqBand& b)
+{
+    return a.type == b.type && (a.type == BandType::Off || (a.freq == b.freq && a.gain == b.gain && a.q == b.q));
+}
+
+bool EqPeaks::fits(const EqProfile& set, bool two) const
+{
+    if (!has_tp || (two && !has_pp))
+        return false;
+    for (int i = 0; i < kEqSetBands; i++)
+        if (!same_band(bands[i], set.bands[i]))
+            return false;
+    return true;
+}
+
+bool EqPeaks::operator==(const EqPeaks& o) const
+{
+    if (has_tp != o.has_tp || has_pp != o.has_pp || tp != o.tp || pp != o.pp)
+        return false;
+    for (int i = 0; i < kEqSetBands; i++)
+        if (!same_band(bands[i], o.bands[i]))
+            return false;
+    return true;
+}
+
+void eq_scan_peaks(const EqProfile& set, bool two, EqPeaks& out)
+{
+    std::copy(set.bands, set.bands + kEqSetBands, out.bands);
+    out.tp = eq_true_peak(set);
+    out.pp = two ? eq_boost_peak(set) : 0;
+    out.has_tp = true;
+    out.has_pp = two;
+}
+
 static double cut_tenth(double db) { return -ceil(std::max(0.0, db) * 10 - 1e-9) / 10; }
 
 static bool eq_idle(const EqProfile* p)
@@ -323,33 +362,50 @@ static bool eq_idle(const EqProfile* p)
     return true;
 }
 
-void combine_eq(const EqProfile* correction, const EqProfile* user, EqProfile& out)
+EqStages eq_merge(const EqProfile* correction, const EqProfile* user, EqProfile& out)
 {
-    if (eq_idle(correction))
-        correction = nullptr;
-    if (eq_idle(user))
-        user = nullptr;
+    EqStages s{eq_idle(correction) ? nullptr : correction, eq_idle(user) ? nullptr : user};
     out = EqProfile();
     out.count = kEqSetBands;
-    for (int i = 0; correction && i < correction->count && i < kEqStageBands; i++)
-        out.bands[i] = correction->bands[i];
-    for (int i = 0; user && i < user->count && i < kEqStageBands; i++)
-        out.bands[kEqStageBands + i] = user->bands[i];
-    if (!correction || !user) {
-        const EqProfile* one = correction ? correction : user;
-        out.preamp = one ? one->preamp : 0;
-        out.auto_preamp = one && one->auto_preamp;
-        return;
-    }
-    double tp = eq_true_peak(out), pp = eq_boost_peak(out);
-    if (correction->auto_preamp && user->auto_preamp) {
-        out.preamp = pp > 0 ? cut_tenth(std::max(tp, pp - 6.02) + 0.1) : 0;
-        out.auto_preamp = true;
-        return;
-    }
-    double pre = correction->preamp + user->preamp;
-    out.preamp = pre + cut_tenth(std::max({0.0, tp + pre, pp + pre - 6.02}));
+    for (int i = 0; s.correction && i < s.correction->count && i < kEqStageBands; i++)
+        out.bands[i] = s.correction->bands[i];
+    for (int i = 0; s.user && i < s.user->count && i < kEqStageBands; i++)
+        out.bands[kEqStageBands + i] = s.user->bands[i];
+    return s;
 }
+
+EqLevel eq_level(const EqStages& s, double tp, double pp)
+{
+    EqLevel v;
+    if (!s.two()) {
+        const EqProfile* one = s.correction ? s.correction : s.user;
+        v.preamp = one ? one->preamp : 0;
+        v.auto_preamp = one && one->auto_preamp;
+    } else if (s.correction->auto_preamp && s.user->auto_preamp) {
+        v.preamp = pp > 0 ? cut_tenth(std::max(tp, pp - 6.02) + 0.1) : 0;
+        v.auto_preamp = true;
+    } else {
+        double pre = s.correction->preamp + s.user->preamp;
+        v.preamp = pre + cut_tenth(std::max({0.0, tp + pre, pp + pre - 6.02}));
+    }
+    v.peak = v.preamp + tp;
+    return v;
+}
+
+EqStages combine_eq(const EqProfile* correction, const EqProfile* user, EqProfile& out, EqPeaks* cache)
+{
+    EqStages s = eq_merge(correction, user, out);
+    EqPeaks scan;
+    EqPeaks& pk = cache ? *cache : scan;
+    if (s.two() && !pk.fits(out, true))
+        eq_scan_peaks(out, true, pk);
+    EqLevel v = eq_level(s, s.two() ? pk.tp : 0, s.two() ? pk.pp : 0);
+    out.preamp = v.preamp;
+    out.auto_preamp = v.auto_preamp;
+    return s;
+}
+
+int eq_tenths_up(double db) { return int(ceil(db * 10 - 1e-9)); }
 
 static double response_db(const EqProfile* p, uint32_t rate, double w)
 {

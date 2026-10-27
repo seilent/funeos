@@ -88,9 +88,8 @@ void EqPane::open(EqStore* store, int output, int64_t now)
 
 void EqPane::sync(int64_t now)
 {
-    if (!store_ || store_->rev() == rev_)
-        return;
-    build(now);
+    if (stale())
+        build(now);
 }
 
 void EqPane::close(int64_t now)
@@ -115,16 +114,29 @@ void EqPane::build(int64_t now, uint64_t focus)
         out.push_back({ERow::Stage, -1, EqField::Type, "stage", p >= kEqOutputs ? "correction eq" : "eq"});
     out.push_back({ERow::On, -1, EqField::Type, "eq", !store_ || store_->on(p) ? "on" : "off"});
     out.push_back({ERow::Mode, -1, EqField::Type, "mode", graphic ? "graphic" : "parametric"});
-    ERow head{ERow::Headroom, -1, EqField::Type, "headroom", ""};
+    ERow head{ERow::Headroom, -1, EqField::Type, "total preamp", ""}, peak{ERow::Peak, -1, EqField::Type, "peak gain", ""};
+    peak_line_.clear();
+    bool headed = false, peaked = false;
     if (store_) {
         int base = p % kEqOutputs, c = eq_correction_slot(base);
         uint32_t cap = store_->cap(base), level = cap & 3;
-        if (level == 2 || (level == 1 && p < kEqOutputs))
+        bool off = level == 2 || (level == 1 && p < kEqOutputs);
+        EqLevels lv = store_->levels(base), one = store_->levels(base, true);
+        headed = off || level == 1 || (store_->on(c) && store_->active(c));
+        if (off)
             head.value = "eq off at " + rate_text(cap >> 2);
         else if (level == 1)
             head.value = eq_gain_text(store_->shown(c).preamp10, false);
-        else if (store_->on(c) && store_->active(c))
-            head.value = eq_gain_text((int)std::lround(store_->set_preamp_db(base) * 10), false);
+        else if (headed && lv.has_preamp)
+            head.value = eq_gain_text(lv.preamp10, false);
+        peaked = !graphic && store_->on(p) && store_->listed(p);
+        bool dop = store_->dop(base), known = level == 1 ? one.has_peak : dop ? lv.has_preamp : lv.has_peak;
+        if (level == 2)
+            peak.value = eq_gain_text(0, true);
+        else if (known)
+            peak.value = eq_gain_text(level == 1 ? one.peak10 : dop ? lv.preamp10 : lv.peak10, true);
+        if (peaked)
+            peak_line_ = off ? head.value : peak.value.empty() ? "" : peak.title + " " + peak.value;
     }
     if (!graphic)
         out.push_back({ERow::Profile, -1, EqField::Type, "profile", store_ ? store_->profile_text(p) : "off"});
@@ -143,7 +155,7 @@ void EqPane::build(int64_t now, uint64_t focus)
         if (store_->preset(p) != "off" && !store_->preset_missing(p)) {
             const EqProfileI& g = store_->graphic_profile(p);
             out.push_back({ERow::Auto, -1, EqField::Type, "preamp", eq_gain_text(g.preamp10, false)});
-            if (!head.value.empty())
+            if (headed)
                 out.push_back(head);
             for (int i = 0; i < fa::kEqStageBands; i++)
                 out.push_back({ERow::Gain, i, EqField::Gain, eq_freq_text(g.bands[i].milli_hz, g.bands[i].grid),
@@ -152,8 +164,10 @@ void EqPane::build(int64_t now, uint64_t focus)
     } else if (store_ && store_->listed(p)) {
         const EqProfileI& pr = store_->shown(p);
         out.push_back({ERow::Preamp, -1, EqField::Type, "preamp", eq_gain_text(pr.preamp10, false)});
-        if (!head.value.empty())
+        if (headed)
             out.push_back(head);
+        if (peaked)
+            out.push_back(peak);
         for (int i = 0; i < pr.count; i++)
             out.push_back({ERow::Band, i, EqField::Type, std::to_string(i + 1), band_value(pr.bands[i])});
         if (pr.count < fa::kEqStageBands)
@@ -161,7 +175,7 @@ void EqPane::build(int64_t now, uint64_t focus)
         if (pr.count > 1)
             out.push_back({ERow::RemoveBand, -1, EqField::Type, "remove band", std::to_string(pr.count)});
     }
-    if (!head.value.empty() && std::none_of(out.begin(), out.end(), [](const ERow& r) { return r.kind == ERow::Headroom; }))
+    if (headed && std::none_of(out.begin(), out.end(), [](const ERow& r) { return r.kind == ERow::Headroom; }))
         out.push_back(head);
     for (ERow& r : out)
         if (r.kind != ERow::Band && r.value.find('\n') == std::string::npos) {
@@ -194,6 +208,7 @@ void EqPane::build(int64_t now, uint64_t focus)
     if (editing_ && list_.focus_key() != edit_key_)
         editing_ = false;
     rev_ = store_ ? store_->rev() : 0;
+    levels_rev_ = store_ ? store_->levels_rev() : 0;
     dirty_ = true;
 }
 
@@ -542,7 +557,7 @@ EqPane::Act EqPane::activate(int64_t now)
     if (r.kind == ERow::Mode || r.kind == ERow::Profile || r.kind == ERow::Preset || r.kind == ERow::Stage ||
         r.kind == ERow::On)
         return Act::Pick;
-    if (r.kind == ERow::Headroom)
+    if (r.kind == ERow::Headroom || r.kind == ERow::Peak)
         return Act::None;
     begin_edit();
     return Act::None;

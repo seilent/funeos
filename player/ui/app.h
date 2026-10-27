@@ -153,6 +153,7 @@ public:
     bool menu_read_only() const { return menu_.read_only(); }
     const std::vector<uint32_t>& sheet_swatches() const { return menu_.swatches(); }
     void shot_row_keyboard(int64_t now) { row_keyboard(menu_.focus(), now); }
+    void shot_eq_changed(int64_t now) { eq_changed(now); }
     bool row_sheet() const { return over_ == Over::Sheet && rows_open(); }
     const AdjustHud& adjust() const { return adj_hud_; }
     HistoryPage& history_page() { return history_; }
@@ -981,6 +982,7 @@ private:
     void headset_edges(const BtModel& m);
     void eq_headset(int64_t now);
     void eq_cap();
+    void eq_peaks();
     bool art_gated(int64_t now) const;
     void bt_stall(int64_t now);
     void stall_drop();
@@ -1086,8 +1088,9 @@ private:
     HistoryPage history_;
     EqPage eq_;
     EqStore eqs_;
-    bool eq_sent_[kEqOutputs] = {}, eq_sent_on_[kEqOutputs] = {}, eq_sent_c_on_[kEqOutputs] = {};
-    bool eq_card_ = false, back_wait_ = false, eq_waiting_ = false, eq_wait_over_ = false;
+    bool eq_sent_[kEqOutputs] = {}, eq_sent_on_[kEqOutputs] = {}, eq_sent_c_on_[kEqOutputs] = {}, eq_sent_peaks_[kEqOutputs] = {};
+    uint32_t eq_peaks_gen_[kEqOutputs] = {}, adj_rev_ = 0, adj_levels_rev_ = 0;
+    bool eq_card_ = false, back_wait_ = false, eq_waiting_ = false, eq_wait_over_ = false, eq_dop_ = false;
     int64_t eq_wait_at_ = -1;
     std::string eq_capped_key_;
     uint32_t eq_gone_rev_ = UINT32_MAX;

@@ -146,7 +146,8 @@ public:
     bool dop_wanted() const;
     bool dop() const { return dop_; }
     bool continues(uint32_t prev, uint32_t row) const;
-    void set_eq(int out, const EqProfileI* p, const EqProfileI* correction = nullptr);
+    void set_eq(int out, const EqProfileI* p, const EqProfileI* correction = nullptr, bool peaks = false);
+    bool eq_peaks(int out, uint32_t& gen, fa::EqPeaks& set, fa::EqPeaks& alone);
     void wait_dac_eq(bool on);
     bool dac_eq_waiting() const { return eng_ && eng_->dac_eq_gated(); }
     uint32_t eq_capped() const { return eng_ ? eng_->eq_capped() : 0; }
@@ -159,6 +160,7 @@ public:
     void set_eq_owner(int out, const std::string& owner);
     const std::string& eq_owner(int out) const { return eq_owner_[out]; }
     void set_eq_hook(std::function<void()> f) { eq_hook_ = std::move(f); }
+    void set_eq_scan_hook(std::function<void()> f) { eq_scan_hook_ = std::move(f); }
     void seek_ms(int64_t ms);
     int64_t duration_ms() const;
     bool output(uint32_t& rate, fa::OutFormat& format, bool& dop) const;
@@ -194,6 +196,7 @@ public:
     bool move_to(uint32_t slot, uint32_t to);
     bool play_next_at(uint32_t slot);
     bool playing() const;
+    bool stopped() const;
     bool shuffle() const { return q_.shuffle(); }
     fa::Repeat repeat() const { return q_.repeat(); }
     int volume() const { return vol_; }
@@ -249,6 +252,9 @@ private:
     void save_queue();
     void restore_spot(fa::PlayState st);
     void eq_run();
+    void eq_mark(int o, const fa::EqProfile& set, const fa::EqStages& s, const fa::EqProfile* alone, bool peaks);
+    void eq_publish(int o, const fa::EqPeaks& p, bool alone);
+    bool eq_scan(std::unique_lock<std::mutex>& l);
     void play_through();
     void edge(PlayEdge::Kind k, uint32_t key, int64_t pos);
 
@@ -293,8 +299,12 @@ private:
     bool eq_quit_ = false, eq_building_ = false;
     int eq_last_ = 1;
     EqProfileI eq_next_[fa::kEqOuts], eq_corr_[fa::kEqOuts];
-    bool eq_corr_on_[fa::kEqOuts] = {};
+    bool eq_corr_on_[fa::kEqOuts] = {}, eq_peaks_[fa::kEqOuts] = {};
     fa::EqSet* eq_ready_[fa::kEqOuts] = {};
+    fa::EqPeaks eq_cache_[fa::kEqOuts], eq_alone_cache_[fa::kEqOuts], eq_pub_[fa::kEqOuts], eq_pub_alone_[fa::kEqOuts];
+    fa::EqProfile eq_scan_set_[fa::kEqOuts], eq_scan_alone_[fa::kEqOuts];
+    bool eq_stale_[fa::kEqOuts] = {}, eq_alone_stale_[fa::kEqOuts] = {}, eq_scanning_ = false;
+    std::atomic<uint32_t> eq_gen_[fa::kEqOuts] = {};
     uint32_t eq_applied_ = 0;
     std::atomic<bool> eq_busy_{false};
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
@@ -315,7 +325,7 @@ private:
     fa::Session::Status last_status_ = fa::Session::Status::Stopped;
     std::vector<PlayEdge> edges_;
     std::function<int64_t()> boot_;
-    std::function<void()> eq_hook_;
+    std::function<void()> eq_hook_, eq_scan_hook_;
     std::string eq_owner_[fa::kEqOuts];
     bool eq_owned_ = false;
 };

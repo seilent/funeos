@@ -136,10 +136,25 @@ Player::~Player()
         delete r;
 }
 
-void Player::set_eq(int out, const EqProfileI* p, const EqProfileI* correction)
+void Player::set_eq(int out, const EqProfileI* p, const EqProfileI* correction, bool peaks)
 {
-    if (!eng_ || out < 0 || out >= fa::kEqOuts)
+    if (out < 0 || out >= fa::kEqOuts)
         return;
+    if (!eng_) {
+        fa::EqProfile user, corr, both, alone;
+        if (p)
+            user = eq_to(*p);
+        if (correction)
+            corr = eq_to(*correction);
+        fa::EqStages s = fa::combine_eq(correction ? &corr : nullptr, p ? &user : nullptr, both, &eq_cache_[out]);
+        if (p && correction)
+            fa::combine_eq(&corr, nullptr, alone);
+        std::unique_lock<std::mutex> l(eq_mu_);
+        eq_mark(out, both, s, p && correction && peaks ? &alone : nullptr, peaks);
+        while (eq_scan(l)) {
+        }
+        return;
+    }
     {
         std::lock_guard<std::mutex> l(eq_mu_);
         eq_on_[out] = p != nullptr;
@@ -148,6 +163,7 @@ void Player::set_eq(int out, const EqProfileI* p, const EqProfileI* correction)
         eq_corr_on_[out] = correction != nullptr;
         if (correction)
             eq_corr_[out] = *correction;
+        eq_peaks_[out] = peaks;
         eq_want_[out] = true;
     }
     eq_busy_ = true;
@@ -156,6 +172,17 @@ void Player::set_eq(int out, const EqProfileI* p, const EqProfileI* correction)
         pthread_setname_np(eq_th_.native_handle(), "fd-eq");
     }
     eq_cv_.notify_all();
+}
+
+bool Player::eq_peaks(int out, uint32_t& gen, fa::EqPeaks& set, fa::EqPeaks& alone)
+{
+    if (out < 0 || out >= fa::kEqOuts || eq_gen_[out].load() == gen)
+        return false;
+    std::lock_guard<std::mutex> l(eq_mu_);
+    gen = eq_gen_[out].load();
+    set = eq_pub_[out];
+    alone = eq_pub_alone_[out];
+    return true;
 }
 
 bool Player::eq_pending(int out)
@@ -225,20 +252,24 @@ void Player::eq_run()
 {
     std::unique_lock<std::mutex> l(eq_mu_);
     for (;;) {
-        eq_cv_.wait(l, [this] { return eq_quit_ || eq_want_[0] || eq_want_[1]; });
         if (eq_quit_)
             return;
+        if (!eq_want_[0] && !eq_want_[1]) {
+            if (!eq_scan(l))
+                eq_cv_.wait(l, [this] { return eq_quit_ || eq_want_[0] || eq_want_[1]; });
+            continue;
+        }
         int o = eq_want_[1 - eq_last_] ? 1 - eq_last_ : eq_last_;
         eq_last_ = o;
         eq_want_[o] = false;
         eq_building_ = true;
-        bool on = eq_on_[o], con = eq_corr_on_[o];
+        bool on = eq_on_[o], con = eq_corr_on_[o], peaks = eq_peaks_[o];
         EqProfileI p = eq_next_[o], c = eq_corr_[o];
         l.unlock();
         if (eq_hook_)
             eq_hook_();
         fa::EqProfile user = eq_to(p), corr = eq_to(c), both, alone;
-        fa::combine_eq(con ? &corr : nullptr, on ? &user : nullptr, both);
+        fa::EqStages s = fa::combine_eq(con ? &corr : nullptr, on ? &user : nullptr, both, &eq_cache_[o]);
         if (con && on)
             fa::combine_eq(&corr, nullptr, alone);
         fa::EqSet* set = fa::build_eq_set(on || con ? &both : nullptr, con && on ? &alone : nullptr);
@@ -246,7 +277,61 @@ void Player::eq_run()
         eq_building_ = false;
         delete eq_ready_[o];
         eq_ready_[o] = set;
+        eq_mark(o, both, s, con && on && peaks ? &alone : nullptr, peaks);
     }
+}
+
+void Player::eq_mark(int o, const fa::EqProfile& set, const fa::EqStages& s, const fa::EqProfile* alone, bool peaks)
+{
+    eq_stale_[o] = eq_alone_stale_[o] = false;
+    if (s.two() || peaks) {
+        if (eq_cache_[o].fits(set, s.two())) {
+            eq_publish(o, eq_cache_[o], false);
+        } else {
+            eq_scan_set_[o] = set;
+            eq_stale_[o] = true;
+        }
+    }
+    if (!alone)
+        return;
+    if (eq_alone_cache_[o].fits(*alone, false)) {
+        eq_publish(o, eq_alone_cache_[o], true);
+    } else {
+        eq_scan_alone_[o] = *alone;
+        eq_alone_stale_[o] = true;
+    }
+}
+
+void Player::eq_publish(int o, const fa::EqPeaks& p, bool alone)
+{
+    fa::EqPeaks& to = alone ? eq_pub_alone_[o] : eq_pub_[o];
+    if (to == p)
+        return;
+    to = p;
+    eq_gen_[o]++;
+}
+
+bool Player::eq_scan(std::unique_lock<std::mutex>& l)
+{
+    int o = 0;
+    while (o < fa::kEqOuts && !eq_stale_[o] && !eq_alone_stale_[o])
+        o++;
+    if (o == fa::kEqOuts)
+        return false;
+    bool alone = !eq_stale_[o];
+    (alone ? eq_alone_stale_ : eq_stale_)[o] = false;
+    fa::EqProfile set = alone ? eq_scan_alone_[o] : eq_scan_set_[o];
+    eq_scanning_ = true;
+    l.unlock();
+    if (eq_scan_hook_)
+        eq_scan_hook_();
+    fa::EqPeaks p;
+    fa::eq_scan_peaks(set, false, p);
+    l.lock();
+    eq_scanning_ = false;
+    (alone ? eq_alone_cache_ : eq_cache_)[o] = p;
+    eq_publish(o, p, alone);
+    return true;
 }
 
 void Player::attach(Persist* persist, const std::string& data_dir, const std::string& root)
@@ -760,6 +845,8 @@ bool Player::playing() const
     return (eng_ ? session_.status() : shown_) == fa::Session::Status::Playing;
 }
 
+bool Player::stopped() const { return (eng_ ? session_.status() : shown_) == fa::Session::Status::Stopped; }
+
 void Player::toggle()
 {
     if (q_.empty() || (!playing() && !card_ready()))
@@ -1146,7 +1233,8 @@ bool Player::tick(int64_t now)
         {
             std::lock_guard<std::mutex> l(eq_mu_);
             std::swap(sets, eq_ready_);
-            if ((sets[0] || sets[1]) && !eq_want_[0] && !eq_want_[1] && !eq_building_)
+            if (!eq_want_[0] && !eq_want_[1] && !eq_building_ && !eq_scanning_ && !eq_stale_[0] && !eq_stale_[1] &&
+                !eq_alone_stale_[0] && !eq_alone_stale_[1])
                 eq_busy_ = false;
         }
         for (int o = 0; o < fa::kEqOuts; o++)

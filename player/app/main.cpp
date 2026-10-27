@@ -1248,7 +1248,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at += 600;
         }
         if (picker || how == "band" || how == "edit") {
-            at = knob(at + 600, 5);
+            at = knob(at + 600, 6);
             key(at, Ev::KnobSelect);
         }
         if (picker) {
@@ -1269,6 +1269,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                 EqSnap s = st.snapshot(output());
                                 s.key = "custom";
                                 st.restore(output(), s, t);
+                                app.shot_eq_changed(t);
                             }});
             at = knob(at + 600, 3);
             key(at, Ev::KnobSelect);
@@ -1311,7 +1312,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at += 600;
         }
         if (how == "bands" || how == "addband")
-            at = knob(at + 600, 3);
+            at = knob(at + 600, 4);
         if (how == "addband")
             key(at, Ev::KnobSelect);
         if (how == "save" || how == "saved" || how == "delete" || rename)
@@ -1335,8 +1336,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({at + 600, [&app, output](int t) {
                                 for (int b = 1; b < fa::kEqStageBands; b++)
                                     app.eq_store().add_band(output(), t);
+                                app.shot_eq_changed(t);
                             }});
-            at = knob(at + 720, 12);
+            at = knob(at + 720, 13);
         }
         if (how == "edit") {
             at = knob(at + 600, 2);
@@ -1422,6 +1424,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                     app.eq_store().set_band(o, 0, EqField::Freq, 12345000, t);
                                     app.eq_store().set_band(o, 0, EqField::Gain, -240, t);
                                     app.eq_store().set_band(o, 0, EqField::Q, 1000, t);
+                                    app.shot_eq_changed(t);
                                 }});
             focus(at + 600, R::Band, EqField::Type, 0);
             if (sub || how == "wide")
@@ -2114,7 +2117,18 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         key(at, Ev::KnobSelect);
         at += 1800;
         std::string how = f.size() > 2 ? f[2] : "";
-        bool corr = how == "correction";
+        bool corr = how == "correction", peak = how == "peak" || how == "peakzero" || how == "peakedit";
+        if (peak)
+            acts.push_back({at - 100, [&app, how](int t) {
+                                EqStore& st = app.eq_store();
+                                EqSnap u = st.snapshot(0);
+                                u.key = "custom";
+                                u.custom = eq_fresh();
+                                u.custom.preamp10 = how == "peakzero" ? -30 : -10;
+                                u.custom.bands[0].gain10 = 30;
+                                st.restore(0, u, t);
+                                app.shot_eq_changed(t);
+                            }});
         if (corr || how == "headroom")
             acts.push_back({at - 100, [&app, corr](int t) {
                                 EqStore& st = app.eq_store();
@@ -2133,6 +2147,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                     u.custom.bands[0].gain10 = 20;
                                     st.restore(0, u, t);
                                 }
+                                app.shot_eq_changed(t);
                             }});
         acts.push_back({at, [&app, corr](int t) {
                             app.settings_page().focus_on(corr ? SettingsPage::Key::EarEq : SettingsPage::Key::Eq, t);
@@ -2142,6 +2157,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         if (corr || how == "headroom") {
             how.clear();
             at = knob(at, 5) + 600;
+        }
+        if (peak) {
+            at = knob(at, how == "peakedit" ? 4 : 5) + 600;
+            if (how == "peakedit")
+                key(at, Ev::KnobSelect);
+            how.clear();
         }
         if (how == "import" || how == "importing" || how == "imported") {
             fa::EqProfile g;
@@ -2325,7 +2346,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 key(at, Ev::Play);
                 key(at + 120, Ev::Next);
                 key(at + 600, Ev::Play);
-                at = keys(at + 1200, Ev::Next, 5);
+                at = keys(at + 1200, Ev::Next, 6);
                 key(at, Ev::Play);
                 at = keys(at + 600, Ev::Next, 2);
                 key(at, Ev::Play);
@@ -3708,6 +3729,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                         st.set_headset("", t);
                                         st.set_profile(kEqSlots - 1, path, t);
                                         st.set_headset(id, t);
+                                        app.shot_eq_changed(t);
                                     }});
                 }
                 acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Eq, t); }});
@@ -4168,7 +4190,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]|:play]], hub:MS:empty:PIVOT, "
                         "usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
-                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback], scan:N[:PIVOT], "

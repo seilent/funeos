@@ -2977,8 +2977,11 @@ void App::apply_eq()
             continue;
         const EqProfileI* p = eqs_.on(o) ? eqs_.active(o) : nullptr;
         const EqProfileI* q = eqs_.on(c) ? eqs_.active(c) : nullptr;
+        bool peaks = (p && !eqs_.graphic(o)) || (q && !eqs_.graphic(c));
         auto same = [](bool on, const EqProfileI* x, const EqProfileI& was) { return on == (x != nullptr) && (!x || eq_same_sound(*x, was)); };
-        if (eq_sent_[o] ? same(eq_sent_on_[o], p, eq_sent_p_[o]) && same(eq_sent_c_on_[o], q, eq_sent_c_[o]) : !p && !q)
+        if (eq_sent_[o] ? same(eq_sent_on_[o], p, eq_sent_p_[o]) && same(eq_sent_c_on_[o], q, eq_sent_c_[o]) &&
+                              eq_sent_peaks_[o] == peaks
+                        : !p && !q)
             continue;
         if (o == 0 && (!p || !q))
             cap_jack(now_);
@@ -2989,8 +2992,10 @@ void App::apply_eq()
             eq_sent_p_[o] = *p;
         if (q)
             eq_sent_c_[o] = *q;
-        player_->set_eq(o, p, q);
+        eq_sent_peaks_[o] = peaks;
+        player_->set_eq(o, p, q, peaks);
     }
+    eq_peaks();
 }
 
 void App::eq_changed(int64_t now)
@@ -6333,6 +6338,8 @@ void App::open_adjust(Adj k, int64_t now)
     std::string l1, l2;
     std::vector<AdjustHud::Col> c = adjust_cols(l1, l2);
     adj_hud_.open(now, std::move(c), l1, l2);
+    adj_rev_ = eqs_.rev();
+    adj_levels_rev_ = eqs_.levels_rev();
     over_dirty_ = true;
 }
 
@@ -6358,7 +6365,7 @@ std::vector<AdjustHud::Col> App::adjust_cols(std::string& line1, std::string& li
         c.push_back({eq_entry_text(EqField::Gain, v), pre ? "preamp db" : "gain db", !eq_at_end(EqField::Gain, pre, v, 1),
                      !eq_at_end(EqField::Gain, pre, v, -1)});
         line1 = std::string(q->stage() ? "correction eq " : "eq ") + (q->output() % kEqOutputs ? "bluetooth" : "headphones");
-        line2 = r.title + " " + r.value;
+        line2 = pre && !q->peak_line().empty() ? q->peak_line() : r.title + " " + r.value;
         return c;
     }
     if (sheet_.lyrics) {
@@ -6402,9 +6409,13 @@ void App::adjust_refresh(int64_t now)
             row_menu(k, now);
         }
     }
+    if (EqPane* q = adj_ == Adj::Eq ? eq_pane() : nullptr)
+        q->sync(now);
     std::string l1, l2;
     std::vector<AdjustHud::Col> c = adjust_cols(l1, l2);
     adj_hud_.set(now, std::move(c), l2);
+    adj_rev_ = eqs_.rev();
+    adj_levels_rev_ = eqs_.levels_rev();
     over_dirty_ = true;
 }
 
@@ -7824,6 +7835,10 @@ void App::tick(int64_t now)
     poll_player(now);
     cap_jack(now);
     eq_cap();
+    eq_peaks();
+    if (over_ == Over::Adjust && adj_ == Adj::Eq && !adj_hud_.closing() &&
+        (eqs_.rev() != adj_rev_ || eqs_.levels_rev() != adj_levels_rev_))
+        adjust_refresh(now);
     if (player_ && player_->position_ms() != pos_seen_) {
         pos_seen_ = player_->position_ms();
         pos_seen_at_ = now;
@@ -9958,10 +9973,26 @@ void App::eq_headset(int64_t now)
 
 void App::eq_cap()
 {
-    uint32_t cap = player_ ? player_->eq_capped() : 0;
+    uint32_t cap = player_ ? player_->eq_capped() : 0, rate = 0;
+    fa::OutFormat f;
+    bool dop = false;
+    if (!player_ || player_->stopped())
+        eq_dop_ = false;
+    else if (player_->output(rate, f, dop))
+        eq_dop_ = dop;
     int o = eq_output();
     eqs_.set_cap(o, cap);
     eqs_.set_cap(1 - o, 0);
+    eqs_.set_dop(o, eq_dop_);
+    eqs_.set_dop(1 - o, false);
+}
+
+void App::eq_peaks()
+{
+    fa::EqPeaks set, alone;
+    for (int o = 0; o < kEqOutputs && player_; o++)
+        if (player_->eq_peaks(o, eq_peaks_gen_[o], set, alone))
+            eqs_.set_peaks(o, set, alone);
 }
 
 void App::BtTap::post(const BtCommand& c)

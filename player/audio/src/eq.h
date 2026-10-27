@@ -38,10 +38,34 @@ struct BiquadCoef {
     double b0, b1, b2, a1, a2;
 };
 
+struct EqPeaks {
+    EqBand bands[kEqSetBands];
+    double tp = 0, pp = 0;
+    bool has_tp = false, has_pp = false;
+    bool fits(const EqProfile& set, bool two) const;
+    bool operator==(const EqPeaks& o) const;
+};
+
+struct EqStages {
+    const EqProfile* correction = nullptr;
+    const EqProfile* user = nullptr;
+    bool two() const { return correction && user; }
+};
+
+struct EqLevel {
+    double preamp = 0, peak = 0;
+    bool auto_preamp = false;
+};
+
 bool design_biquad(const EqBand& band, double rate, BiquadCoef& out);
 double eq_boost_peak(const EqProfile& p);
 double eq_true_peak(const EqProfile& p);
-void combine_eq(const EqProfile* correction, const EqProfile* user, EqProfile& out);
+uint32_t eq_scans();
+void eq_scan_peaks(const EqProfile& set, bool two, EqPeaks& out);
+EqStages eq_merge(const EqProfile* correction, const EqProfile* user, EqProfile& out);
+EqLevel eq_level(const EqStages& s, double tp, double pp);
+EqStages combine_eq(const EqProfile* correction, const EqProfile* user, EqProfile& out, EqPeaks* cache = nullptr);
+int eq_tenths_up(double db);
 bool eq_louder(const EqProfile* a, const EqProfile* b, double margin_db);
 
 constexpr int kGraphicPoints = 127;

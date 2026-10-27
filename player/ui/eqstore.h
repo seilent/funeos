@@ -89,6 +89,11 @@ struct EqSnap {
     int gains[fa::kEqStageBands] = {};
 };
 
+struct EqLevels {
+    bool has_preamp = false, has_peak = false;
+    int preamp10 = 0, peak10 = 0;
+};
+
 struct EqEar {
     std::string key = "off", preset = "off";
     bool graphic = false, on = true;
@@ -155,7 +160,16 @@ public:
         cap_[out] = cap;
     }
     uint32_t cap(int out) const { return cap_[out]; }
-    double set_preamp_db(int out) const;
+    void set_dop(int out, bool on)
+    {
+        if (dop_[out] != on)
+            levels_rev_++;
+        dop_[out] = on;
+    }
+    bool dop(int out) const { return dop_[out]; }
+    void set_peaks(int out, const fa::EqPeaks& set, const fa::EqPeaks& alone);
+    EqLevels levels(int out, bool alone = false) const;
+    uint32_t levels_rev() const { return levels_rev_; }
     const std::string& headset() const { return headset_; }
     uint32_t target(int out) const { return out == kEqSlots - 1 ? target_ : 0; }
     bool following(int out) const { return out == kEqSlots - 1 && follow_; }
@@ -303,6 +317,10 @@ private:
     bool on_[kEqSlots] = {true, true, true, true};
     std::string headset_, headset_name_;
     uint32_t cap_[kEqOutputs] = {};
+    bool dop_[kEqOutputs] = {};
+    fa::EqPeaks peaks_[kEqOutputs], alone_[kEqOutputs];
+    mutable EqLevels last_[kEqOutputs], last_alone_[kEqOutputs];
+    uint32_t levels_rev_ = 1;
     uint32_t target_ = 1;
     bool follow_ = false, ear_dirty_ = false;
     int64_t ear_at_ = 0;

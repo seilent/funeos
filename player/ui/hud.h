@@ -78,6 +78,7 @@ public:
     Rect number_rect(int i) const { return i >= 0 && i < 2 ? num_rect_[i] : Rect{}; }
     void center(int h, fx& x, fx& y) const;
     const std::vector<Col>& cols() const { return cols_; }
+    const std::string& line2() const { return line2_; }
     void invalidate() { dirty_ = true; }
     void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, uint8_t* mask, const Surface& dst,
                  int64_t now);

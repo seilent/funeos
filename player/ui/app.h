@@ -301,6 +301,7 @@ public:
     void art_ready()
     {
         hub_.invalidate();
+        search_hub_.invalidate();
         np_.invalidate();
         artist_.invalidate();
         album_.invalidate();

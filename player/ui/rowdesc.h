@@ -19,6 +19,12 @@ struct RowDesc {
     bool settable() const;
 };
 
+struct LiveRow {
+    int pivot;
+    RowDesc d;
+    std::string title, value;
+};
+
 RowDesc row_desc(SettingsPage::Key k, BtRole role);
 std::vector<int> row_steps(SettingsPage::Key k);
 std::string row_upper(std::string s);

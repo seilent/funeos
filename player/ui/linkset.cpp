@@ -24,12 +24,6 @@ const char* kUsbWords[] = {"storage", "dock", "audio", "mtp", "prompt"};
 const uint8_t kBandTypes[] = {proto::val::BAND_TYPE::off, proto::val::BAND_TYPE::peak, proto::val::BAND_TYPE::lowShelf,
                               proto::val::BAND_TYPE::highShelf};
 
-struct LiveRow {
-    int pivot;
-    RowDesc d;
-    std::string title, value;
-};
-
 std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo& info, int64_t now)
 {
     SettingsPage page(fonts);
@@ -544,9 +538,33 @@ uint8_t App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t 
     return 0;
 }
 
+uint32_t App::link_gen(const Prefs& p, const SettingsInfo& info, int64_t now) const
+{
+    LinkMemo& m = link_memo_;
+    if (m.built && p == m.prefs && info == m.info)
+        return m.gen;
+    m.prefs = p;
+    m.info = info;
+    m.rows = live_rows(fonts_, p, info, now);
+    m.built = true;
+    return ++m.gen;
+}
+
+void App::link_closed()
+{
+    uint32_t gen = link_memo_.gen;
+    link_memo_ = {};
+    link_memo_.gen = gen;
+}
+
 LinkSchema App::link_schema(int64_t now, bool legacy) const
 {
-    LinkSchema out;
+    uint32_t gen = link_gen(now);
+    LinkSchema& out = link_memo_.schema[legacy];
+    if (link_memo_.schema_gen[legacy] == gen)
+        return out;
+    link_memo_.schema_gen[legacy] = gen;
+    out = {};
     std::vector<std::string> live(std::size(kLinkPivots));
     for (const char* name : kLinkPivots) {
         out.rows.push_back({name, {}});
@@ -554,7 +572,7 @@ LinkSchema App::link_schema(int64_t now, bool legacy) const
             out.legacy.push_back({name, {}});
     }
     namespace r = proto::tag::Row;
-    for (const LiveRow& x : live_rows(fonts_, prefs(), settings_info(), now)) {
+    for (const LiveRow& x : link_memo_.rows) {
         bool fallback = x.d.words.empty() && x.d.kind != kind::range && !x.value.empty();
         auto row = [&](bool word) {
             LinkWriter w;
@@ -591,7 +609,8 @@ LinkSchema App::link_schema(int64_t now, bool legacy) const
 std::string App::link_settings(int64_t now) const
 {
     std::vector<std::string> keys = {"btCodec", "btCodecHeadphones"};
-    for (const LiveRow& x : live_rows(fonts_, prefs(), settings_info(), now))
+    link_gen(now);
+    for (const LiveRow& x : link_memo_.rows)
         if (x.d.ini)
             keys.push_back(x.d.id);
     Prefs shown = prefs();

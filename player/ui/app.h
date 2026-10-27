@@ -45,6 +45,7 @@
 #include "player.h"
 #include "prefs.h"
 #include "quickplay.h"
+#include "rowdesc.h"
 #include "saver.h"
 #include "settings.h"
 #include "streampage.h"
@@ -217,6 +218,9 @@ public:
     uint8_t link_eq_set(const LinkBody& b, int out, int64_t now, bool stages = false);
     uint32_t link_eq_target(int out) const { return eqs_.target(out); }
     uint8_t link_eq_preset(const LinkBody& b, int out, std::string& key, int64_t now);
+    uint32_t link_gen(int64_t now) const { return link_gen(prefs(), settings_info(), now); }
+    uint32_t link_gen(const Prefs& p, const SettingsInfo& info, int64_t now) const;
+    void link_closed();
     LinkSchema link_schema(int64_t now, bool legacy) const;
     std::string link_settings(int64_t now) const;
     LinkEq link_eq(int out) const;
@@ -1357,6 +1361,16 @@ private:
     };
     BtSend* bt_send_ = nullptr;
     LinkServer* link_ = nullptr;
+    struct LinkMemo {
+        Prefs prefs;
+        SettingsInfo info;
+        bool built = false;
+        uint32_t gen = 0;
+        std::vector<LiveRow> rows;
+        LinkSchema schema[2];
+        uint32_t schema_gen[2] = {0, 0};
+    };
+    mutable LinkMemo link_memo_;
     ArtService* bd_src_ = nullptr;
     std::vector<std::pair<uint64_t, uint32_t>> bd_keys_;
     uint64_t bd_want_ = 0, bd_shown_ = 0;

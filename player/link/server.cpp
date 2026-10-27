@@ -322,8 +322,10 @@ void LinkServer::poll(int64_t now)
         if ((*it)->s->closed()) {
             log_info("funeos: companion session %u closed: %s\n", (*it)->gen, (*it)->s->why().c_str());
             it = peers_.erase(it);
-            if (peers_.empty())
+            if (peers_.empty()) {
                 app_.link_queue_served(0, 0);
+                app_.link_closed();
+            }
         } else {
             ++it;
         }
@@ -645,6 +647,11 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due)
         bool changed = !prefs_fresh_ || pr != prefs_seen_;
         prefs_fresh_ = true;
         prefs_seen_ = pr;
+        int64_t minute = app_.link_wall() / 60;
+        bool old = old_peer();
+        bool due = changed || schema_due || schema_at_ < 0 || now - schema_at_ >= 1000 || minute != schema_min_ ||
+                   (old && !legacy_on_);
+        uint32_t gen = due || settings_due ? app_.link_gen(now) : schema_gen_;
         if (changed || settings_due) {
             std::string text = app_.link_settings(now);
             if (settings_due || text != settings_text_ || settings_rev_ == 0) {
@@ -652,12 +659,12 @@ void LinkServer::refresh(int64_t now, bool settings_due, bool schema_due)
                 settings_rev_++;
             }
         }
-        int64_t minute = app_.link_wall() / 60;
-        bool old = old_peer();
-        if (changed || schema_due || schema_at_ < 0 || now - schema_at_ >= 1000 || minute != schema_min_ ||
-            (old && !legacy_on_)) {
+        if (due) {
             schema_at_ = now;
             schema_min_ = minute;
+        }
+        if (due && (gen != schema_gen_ || old != legacy_on_)) {
+            schema_gen_ = gen;
             legacy_on_ = old;
             LinkSchema sc = app_.link_schema(now, old);
             std::string sig = pivot_sig(sc.rows);

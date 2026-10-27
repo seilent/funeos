@@ -266,7 +266,8 @@ private:
     std::string schema_sig_, legacy_sig_, live_, settings_text_, eq_sig_[4];
     size_t eq_names_[4] = {0, 0, 0, 0};
     LinkEq eq_[4];
-    uint32_t schema_rev_ = 0, legacy_rev_ = 0, live_rev_ = 0, settings_rev_ = 0, prefs_seen_ = 0, eq_seen_ = 0;
+    uint32_t schema_rev_ = 0, legacy_rev_ = 0, live_rev_ = 0, settings_rev_ = 0, prefs_seen_ = 0, eq_seen_ = 0,
+             schema_gen_ = 0;
     bool prefs_fresh_ = false, eq_fresh_ = false, draft_wait_ = false, ran_ = false, legacy_on_ = false;
     int64_t schema_at_ = -1, schema_min_ = -1;
     std::map<uint64_t, LrcHave> lyr_;

@@ -1189,14 +1189,14 @@ Hub::Act Hub::event(const Event& e, int64_t now)
         touch_content_ = e.y >= tok::contentTop && !scan_shown();
         if (touch_content_) {
             int was = pane.focus_row();
-            pane.press(e.x, e.y, now);
+            pane.press(e.x, e.y, e.ms, now);
             if (on_label(pane.pressed_row()))
                 pane.set_focus(was, 0, now, false);
         }
         return Act::None;
     case Ev::TouchMove:
         if (touch_content_)
-            pane.move_touch(e.x, e.y, now);
+            pane.move_touch(e.x, e.y, e.ms, now);
         return Act::None;
     case Ev::TouchUp: {
         if (touch_content_) {
@@ -1206,7 +1206,7 @@ Hub::Act Hub::event(const Event& e, int64_t now)
                 pane.cancel();
                 return Act::None;
             }
-            if (!pane.release(e.x, e.y, now, r, c) || !m)
+            if (!pane.release(e.x, e.y, e.ms, now, r, c) || !m)
                 return Act::None;
             if (set_ == HubSet::Search && r == 0)
                 return Act::Query;

@@ -131,6 +131,7 @@ public:
 
     void start(int64_t now);
     void event(const Event& e, int64_t now);
+    void drain(int64_t now);
     void frame(int64_t now, Presenter& p);
     bool animating() const;
     Phase phase() const { return phase_; }
@@ -777,6 +778,33 @@ private:
     bool pressed_item() const;
     void cancel_touch();
     void take_touch();
+    void motion_begin(int64_t now);
+    void motion_end(int64_t now);
+    struct Shown {
+        int64_t at = -1;
+        Phase phase = Phase::HomeEnter;
+        Over over = Over::None;
+    };
+    struct Held {
+        Event e;
+        int8_t then = -1;
+        bool back = false;
+    };
+    static constexpr int kShown = 8;
+    void note_shown(int64_t at);
+    Shown shown_at(int64_t t) const;
+    bool player_key(const Event& e) const;
+    bool header_word(fx x, fx y) const;
+    bool back_target(fx x, fx y, int64_t now) const;
+    bool hold_starts(const Event& e, int64_t now) const;
+    bool hold_event(const Event& e, int64_t now);
+    bool held_here() const;
+    void held_back(int64_t now);
+    void end_arrives(const Event& e, int64_t now);
+    void end_action(const Event& e, bool on, int64_t now);
+    void replay(int64_t now);
+    void replay_open(int64_t now);
+    void run_event(const Event& e, int64_t now);
     void hold_presses(int64_t now);
     void reset_presses();
     void select_edge(bool down, int64_t now);
@@ -994,6 +1022,7 @@ private:
     bool tab_context() const;
     bool nav_event(Event& e, int64_t now);
     void vol_key(const Event& e, int64_t now);
+    bool vol_release(int v);
     void side_key(const Event& e, int64_t now);
     bool tab_tap(int up, int pivot, int64_t at, int64_t now);
     void apply_bt_prefs(int64_t now);
@@ -1336,7 +1365,14 @@ private:
     int pending_pivot_ = 0, pending_home_ = 0;
     bool vol_tab_[2] = {}, vol_held_[2] = {}, vol_guard_[2] = {};
     int nav_rep_ = 0, nav_rep_bit_ = 0;
-    int64_t nav_rep_at_ = -1;
+    int64_t nav_rep_at_ = -1, nav_rep_press_ = -1;
+    int64_t motion_at_ = -1, ev_ms_ = -1;
+    Shown shown_[kShown];
+    int shown_n_ = 0;
+    std::vector<Held> held_;
+    bool held_due_ = false, held_replay_ = false, held_target_ = false, held_band_ = false, held_tap_ = false;
+    int held_seg_ = -1;
+    Event held_down_;
     bool exit_hold_ = false;
     Over exit_over_ = Over::None;
     int64_t exit_at_ = -1;

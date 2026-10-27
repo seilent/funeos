@@ -1426,13 +1426,13 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
     case Ev::KnobSelect:
         return activate(now);
     case Ev::TouchDown: {
-        bool caught = scroll_.grab();
+        bool caught = scroll_.grab(e.ms);
         down_ = true;
         drag_ = false;
         down_x_ = e.x;
         down_y_ = e.y;
         vel_.clear();
-        vel_.add(now, e.y);
+        vel_.add(e.ms, e.y);
         touch_header_ = chrome_.header_hit(e.x, e.y);
         down_row_ = e.y >= tok::contentTop && !caught ? row_at((pos64)(e.y - tok::contentTop) + scroll_.pos()) : -1;
         if (!editing_ && focusable(down_row_))
@@ -1442,7 +1442,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
     case Ev::TouchMove:
         if (!down_)
             return Act::None;
-        vel_.add(now, e.y);
+        vel_.add(e.ms, e.y);
         if (drag_) {
             scroll_.drag(e.y);
             clamp_focus_to_view(now);
@@ -1460,7 +1460,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         if (!down_)
             return Act::None;
         down_ = false;
-        vel_.add(now, e.y);
+        vel_.add(e.ms, e.y);
         if (drag_) {
             drag_ = false;
             scroll_.release(now, vel_.per_s());

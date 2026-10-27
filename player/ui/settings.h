@@ -203,6 +203,7 @@ public:
     bool step(int64_t now);
     bool animating(int64_t now) const;
     bool idle(int64_t now) const;
+    bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     bool pressed_item() const { return down_ && !drag_ && down_row_ >= 0; }
     void cancel_touch();
     void invalidate() { dirty_ = true; }

@@ -549,11 +549,11 @@ WifiPage::Act WifiPage::event(const Event& e, int64_t now)
         touch_y_ = e.y;
         touch_list_ = e.y >= tok::contentTop;
         if (touch_list_)
-            list_.press(e.x, e.y, now);
+            list_.press(e.x, e.y, e.ms, now);
         return Act::None;
     case Ev::TouchMove:
         if (touch_list_)
-            list_.move_touch(e.x, e.y, now);
+            list_.move_touch(e.x, e.y, e.ms, now);
         return Act::None;
     case Ev::TouchUp: {
         if (!touch_down_)
@@ -563,7 +563,7 @@ WifiPage::Act WifiPage::event(const Event& e, int64_t now)
             touch_list_ = false;
             int row = -1, col = 0;
             Act a = Act::None;
-            if (list_.release(e.x, e.y, now, row, col) && row >= 0)
+            if (list_.release(e.x, e.y, e.ms, now, row, col) && row >= 0)
                 a = row_action(row);
             dirty_ = true;
             return a;

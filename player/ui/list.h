@@ -62,9 +62,9 @@ public:
     bool lift_focus(fx y, int64_t now);
     bool to_top(int64_t now);
 
-    void press(fx x, fx y, int64_t now);
-    void move_touch(fx x, fx y, int64_t now);
-    bool release(fx x, fx y, int64_t now, int& tap_row, int& tap_col);
+    void press(fx x, fx y, int64_t at, int64_t now);
+    void move_touch(fx x, fx y, int64_t at, int64_t now);
+    bool release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& tap_col);
     bool dragging() const { return drag_; }
     bool pressed() const { return down_; }
     int pressed_row() const { return down_ && !drag_ ? down_row_ : -1; }

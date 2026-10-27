@@ -1073,7 +1073,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         press_down(e.x, e.y, now);
         plain_down_ = plain && e.y >= tok::npTextTop && e.y < lyrics_bottom(sz().npAlbumPitch);
         plain_drag_ = false;
-        plain_caught_ = plain_down_ && plain_scroll_.grab();
+        plain_caught_ = plain_down_ && plain_scroll_.grab(e.ms);
         if (plain_down_) {
             plain_vel_.clear();
             plain_vel_.add(now, e.y);

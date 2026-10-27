@@ -316,13 +316,13 @@ Quickplay::Act Quickplay::event(const Event& e, int64_t now)
     case Ev::KnobSelect:
         return focused() ? Act::Play : Act::None;
     case Ev::TouchDown: {
-        bool caught = scroll_.grab();
+        bool caught = scroll_.grab(e.ms);
         down_ = true;
         drag_ = false;
         down_x_ = e.x;
         down_y_ = e.y;
         vel_.clear();
-        vel_.add(now, e.y);
+        vel_.add(e.ms, e.y);
         down_tile_ = caught ? -1 : hit(e.x, e.y);
         if (down_tile_ >= 0) {
             focus_ = down_tile_;
@@ -333,7 +333,7 @@ Quickplay::Act Quickplay::event(const Event& e, int64_t now)
     case Ev::TouchMove: {
         if (!down_)
             return Act::None;
-        vel_.add(now, e.y);
+        vel_.add(e.ms, e.y);
         if (drag_) {
             scroll_.drag(e.y);
             clamp_focus_to_view();
@@ -356,7 +356,7 @@ Quickplay::Act Quickplay::event(const Event& e, int64_t now)
         if (!down_)
             return Act::None;
         down_ = false;
-        vel_.add(now, e.y);
+        vel_.add(e.ms, e.y);
         if (drag_) {
             drag_ = false;
             scroll_.release(now, vel_.per_s());

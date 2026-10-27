@@ -246,15 +246,15 @@ int ListView::col_at(fx x) const
     return -1;
 }
 
-void ListView::press(fx x, fx y, int64_t now)
+void ListView::press(fx x, fx y, int64_t at, int64_t now)
 {
-    bool caught = scroll_.grab();
+    bool caught = scroll_.grab(at);
     down_ = true;
     drag_ = false;
     down_x_ = x;
     down_y_ = y;
     vel_.clear();
-    vel_.add(now, y);
+    vel_.add(at, y);
     down_row_ = -1;
     int n = m_ ? m_->count() : 0;
     if (caught || (pos64)y < (pos64)top_ - lift() || y >= bottom_ || n == 0)
@@ -271,11 +271,11 @@ void ListView::press(fx x, fx y, int64_t now)
         press_.down(item(r, col), now);
 }
 
-void ListView::move_touch(fx x, fx y, int64_t now)
+void ListView::move_touch(fx x, fx y, int64_t at, int64_t now)
 {
     if (!down_)
         return;
-    vel_.add(now, y);
+    vel_.add(at, y);
     if (drag_) {
         scroll_.drag(y);
         focus_after_scroll(now);
@@ -294,12 +294,12 @@ void ListView::move_touch(fx x, fx y, int64_t now)
     scroll_.begin(y);
 }
 
-bool ListView::release(fx x, fx y, int64_t now, int& tap_row, int& tap_col)
+bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& tap_col)
 {
     if (!down_)
         return false;
     down_ = false;
-    vel_.add(now, y);
+    vel_.add(at, y);
     if (drag_) {
         drag_ = false;
         scroll_.release(now, vel_.per_s());

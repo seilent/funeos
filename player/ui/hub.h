@@ -140,6 +140,7 @@ public:
     bool idle(int64_t now) const;
 
     Act event(const Event& e, int64_t now);
+    bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     bool pressed_item() const;
     void cancel_touch()
     {

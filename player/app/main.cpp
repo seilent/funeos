@@ -4209,6 +4209,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     std::stable_sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     size_t next = 0;
     for (int t = 0;; t = std::min(t + kStep, end)) {
+        app.drain(t);
         while (next < acts.size() && t >= acts[next].first) {
             link_t = acts[next].first;
             acts[next].second(acts[next].first);
@@ -5270,6 +5271,7 @@ int main(int argc, char** argv)
             card_up = sys->sd_state() == SdState::Mounted;
             mtp_up = sys->usb_mtp_up();
         }
+        app.drain(nms);
         for (const Event& e : evs) {
             if (e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
                 app.media_key(e, nms);

@@ -57,6 +57,8 @@ struct Event {
     bool nav = false;
     int64_t tap_at = -1;
     bool bare_lift = false;
+    int64_t press_at = -1;
+    int64_t pressed() const { return press_at < 0 ? ms : press_at; }
 };
 
 constexpr int64_t kWakeDropMs = 500;
@@ -96,7 +98,7 @@ private:
         bool dropping = false;
     };
     void touch_sync(int64_t ms, std::vector<Event>& out);
-    void play_hold(int p, int64_t at, std::vector<Event>& out);
+    void play_hold(int p, int64_t down, int64_t at, std::vector<Event>& out);
     void flush_play(int64_t ms, std::vector<Event>& out);
     void power_key(int value, int64_t ms, std::vector<Event>& out);
     void forget(int fd, int64_t ms, std::vector<Event>* out);
@@ -116,18 +118,19 @@ private:
     int key_hold_ms_[6] = {};
     int64_t vol_next_[2] = {-1, -1};
     int vol_fd_[2] = {-1, -1}, vol_steps_[2] = {};
-    int64_t vol_hold_at_[2] = {-1, -1};
+    int64_t vol_hold_at_[2] = {-1, -1}, vol_down_[2] = {-1, -1};
     bool vol_held_[2] = {};
     int64_t power_down_ = -1;
     int power_fd_ = -1;
     bool power_held_ = false, power_second_ = false;
     bool power_short_on_ = false, power_tier_ = false, power_short_ = false;
-    int64_t power_pending_ = -1, power_drop_ = -1;
-    int64_t play_pending_[2] = {-1, -1};
-    int64_t play_first_[2] = {-1, -1};
+    int64_t power_pending_ = -1, power_drop_ = -1, power_press_ = -1;
+    int64_t play_pending_[2] = {-1, -1}, play_press_[2] = {-1, -1};
+    int64_t play_first_[2] = {-1, -1}, play_first_press_[2] = {-1, -1};
     bool play_long_[2] = {};
     bool power_immediate_ = false;
     bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;
+    int64_t rew_at_ = -1, ff_at_ = -1;
     bool waking_ = false;
     int64_t wake_until_ = -1;
     std::vector<int> wake_down_;

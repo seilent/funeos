@@ -139,6 +139,7 @@ protected:
 class ArtistPage : public DetailPage {
 public:
     ArtistPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void start();
     void open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
@@ -341,6 +342,7 @@ public:
 class QueuePage : public DetailPage {
 public:
     QueuePage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void start();
     void open(std::shared_ptr<const Snapshot> s, const Player* p, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;

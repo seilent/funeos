@@ -41,6 +41,54 @@ int vol_dir(Ev k)
     return up ? 1 : -1;
 }
 
+Ev key_of(Ev k)
+{
+    switch (k) {
+    case Ev::PrevHold:
+    case Ev::PrevHoldEnd:
+        return Ev::Prev;
+    case Ev::NextHold:
+    case Ev::NextHoldEnd:
+        return Ev::Next;
+    case Ev::PlayHold:
+    case Ev::PlayHoldLong:
+    case Ev::PlayDouble:
+    case Ev::SelectDown:
+    case Ev::SelectUp:
+        return Ev::Play;
+    case Ev::VolUpHold:
+    case Ev::VolUpRelease:
+        return Ev::VolUp;
+    case Ev::VolDownHold:
+    case Ev::VolDownRelease:
+        return Ev::VolDown;
+    case Ev::PowerHold:
+    case Ev::PowerDouble:
+    case Ev::PowerHoldShort:
+    case Ev::PowerHoldShortEnd:
+        return Ev::PowerTap;
+    case Ev::RemoteRewEnd:
+        return Ev::RemoteRew;
+    case Ev::RemoteFfEnd:
+        return Ev::RemoteFf;
+    default:
+        return k;
+    }
+}
+
+bool press_end(Ev k)
+{
+    return k == Ev::PrevHoldEnd || k == Ev::NextHoldEnd || k == Ev::RemoteRewEnd || k == Ev::RemoteFfEnd ||
+           k == Ev::VolUpRelease || k == Ev::VolDownRelease || k == Ev::SelectUp || k == Ev::PowerHoldShortEnd;
+}
+
+Gesture::Edge edge_band(fx x)
+{
+    return x < tok::gesture_edge                          ? Gesture::Edge::Left
+           : x >= tok::canvasW - tok::gesture_edgeRight ? Gesture::Edge::Right
+                                                          : Gesture::Edge::None;
+}
+
 std::string lower(std::string s)
 {
     for (char& ch : s)
@@ -544,6 +592,7 @@ void App::show_quickplay(bool front, int64_t now)
     turns_++;
     qp_front_ = front;
     pan_moving_ = true;
+    motion_begin(now);
     pan_.run(now, front ? 0 : kOne, front ? kOne : 0, ms(tok::motion_quickplay), Curve::Decel);
 }
 
@@ -574,6 +623,7 @@ void App::pan_end(bool commit, int64_t now)
         turns_++;
     qp_front_ = to == kOne;
     pan_moving_ = true;
+    motion_begin(now);
     int64_t d = to > t ? to - t : t - to;
     pan_.run(now, t, to, (int)((int64_t)ms(tok::motion_quickplay) * d / kOne), Curve::Decel);
 }
@@ -874,6 +924,7 @@ void App::pan_finish(int64_t now)
             peek_off_ = qp_.offset();
         }
         pan_moving_ = pan_end_built_ = false;
+        motion_end(now);
         front_dirty_ = full_ = true;
         peek_drawn_ = -1;
     }
@@ -900,6 +951,7 @@ void App::draw_pan(int64_t now, Presenter& p)
     if (pan_drag_ || now < pan_.end())
         return;
     pan_moving_ = false;
+    motion_end(now);
     front_dirty_ = true;
     if (qp_front_) {
         menu_stale_ = true;
@@ -1072,6 +1124,7 @@ void App::begin_home_enter(int64_t now, int stagger)
 {
     phase_ = Phase::HomeEnter;
     phase_start_ = now;
+    motion_begin(now);
     int end = 0;
     for (size_t i = 0; i < items_.size(); i++) {
         items_[i].exit.set(0);
@@ -1230,6 +1283,7 @@ void App::leave_home(PageId id, int64_t now)
     pending_home_ = 0;
     phase_ = Phase::HomeExit;
     phase_start_ = now;
+    motion_begin(now);
     phase_end_ = now + ms(tok::motion_homeOut) + ms(tok::motion_homeOutStagger) * exit_span();
 }
 
@@ -1492,6 +1546,7 @@ void App::push_page(PageId id, int64_t now)
     turn_ = Turn::Out50;
     phase_ = Phase::PageExit;
     phase_start_ = now;
+    motion_begin(now);
     phase_end_ = now + ms(tok::motion_turnstileOut);
 }
 
@@ -1531,6 +1586,7 @@ void App::pop_page(int64_t now)
     turn_ = Turn::Out80;
     phase_ = Phase::PageExit;
     phase_start_ = now;
+    motion_begin(now);
     phase_end_ = now + ms(tok::motion_turnstileOut);
 }
 
@@ -1568,6 +1624,7 @@ void App::settle_phase()
     phase_ = stack_.empty() ? Phase::Home : top() == PageId::Np ? Phase::Np : Phase::Page;
     if (phase_ == Phase::Np)
         np_.touched(now_);
+    motion_end(now_);
     full_redraw();
     int d = pending_pivot_;
     pending_pivot_ = 0;
@@ -2280,6 +2337,7 @@ void App::begin_overlay(Over k, int64_t now)
     over_closing_ = false;
     over_moving_ = true;
     over_start_ = now;
+    motion_begin(now);
     over_dirty_ = true;
     lift_open_ = k == Over::Sheet && (sheet_.value || sheet_.choice || sheet_.eq);
     lifting_ = false;
@@ -4095,6 +4153,7 @@ void App::open_type_sheet(int64_t now)
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
     over_start_ = now;
+    motion_begin(now);
 }
 
 void App::type_step(int d, bool hold, int64_t now)
@@ -4132,6 +4191,7 @@ void App::type_close(bool keep, bool motion, int64_t now)
         over_closing_ = false;
         over_moving_ = true;
         over_start_ = now;
+        motion_begin(now);
     }
 }
 
@@ -4790,6 +4850,7 @@ void App::open_artists(int64_t now)
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
     over_start_ = now;
+    motion_begin(now);
 }
 
 void App::link_ask_done(const LinkAnswer& a, int64_t now)
@@ -4992,6 +5053,48 @@ void App::take_touch()
     touch_item_ = -1;
     row_lp_ = -1;
     hdr_hold_at_ = -1;
+    if (bar_slot_ >= 0)
+        nav_.press.cancel(now_);
+    bar_touch_ = false;
+    bar_slot_ = -1;
+    held_tap_ = false;
+}
+
+void App::motion_begin(int64_t now)
+{
+    motion_at_ = ev_ms_ >= 0 ? ev_ms_ : now;
+    take_touch();
+    nav_rep_ = nav_rep_bit_ = 0;
+    note_shown(motion_at_);
+    if (!held_.empty())
+        held_due_ = true;
+}
+
+void App::motion_end(int64_t now)
+{
+    note_shown(now);
+    if (!held_.empty())
+        held_due_ = true;
+}
+
+void App::note_shown(int64_t at)
+{
+    shown_[shown_n_] = {at, phase_, over_};
+    shown_n_ = (shown_n_ + 1) % kShown;
+}
+
+App::Shown App::shown_at(int64_t t) const
+{
+    Shown s{t, phase_, over_};
+    for (int i = 1; i <= kShown; i++) {
+        const Shown& r = shown_[(shown_n_ + kShown - i) % kShown];
+        if (r.at < 0)
+            break;
+        s = r;
+        if (r.at <= t)
+            break;
+    }
+    return s;
 }
 
 void App::hold_presses(int64_t now)
@@ -5183,6 +5286,7 @@ void App::close_overlay(int64_t now)
     over_closing_ = true;
     over_moving_ = true;
     over_start_ = now;
+    motion_begin(now);
     if (over_ == Over::Dialog || over_ == Over::Guard || over_ == Over::Keyboard)
         snapshot_page(now, false);
 }
@@ -5352,6 +5456,7 @@ void App::open_wifi_info(int64_t now)
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
     over_start_ = now;
+    motion_begin(now);
 }
 
 void App::open_wifi_security(int64_t now)
@@ -5499,6 +5604,7 @@ void App::open_track_artists(int64_t now)
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
     over_start_ = now;
+    motion_begin(now);
 }
 
 void App::open_search(int64_t now)
@@ -5698,6 +5804,7 @@ void App::open_info(int64_t now)
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
     over_start_ = now;
+    motion_begin(now);
 }
 
 void App::open_picker(int64_t now)
@@ -5720,6 +5827,7 @@ void App::open_picker(int64_t now)
     over_closing_ = false;
     over_moving_ = over_dirty_ = true;
     over_start_ = now;
+    motion_begin(now);
 }
 
 void App::run_pick(int i, int64_t now)
@@ -5868,7 +5976,7 @@ void App::overlay_event(const Event& e, int64_t now)
         drag_y_min_ = e.y;
         if (over_ == Over::Sheet && row_typed(menu_.hit(e.y))) {
             lp_armed_ = true;
-            lp_at_ = now;
+            lp_at_ = e.ms;
             lp_x_ = e.x;
             lp_y_ = e.y;
             row_lp_ = menu_.hit(e.y);
@@ -6334,6 +6442,7 @@ void App::open_adjust(Adj k, int64_t now)
     over_ = Over::Adjust;
     over_closing_ = over_moving_ = false;
     over_start_ = now;
+    motion_begin(now);
     snapshot_page(now, false);
     std::string l1, l2;
     std::vector<AdjustHud::Col> c = adjust_cols(l1, l2);
@@ -6902,6 +7011,296 @@ void App::mode_leave(int64_t now)
 
 void App::event(const Event& e, int64_t now)
 {
+    if (hold_event(e, now))
+        return;
+    int64_t was = ev_ms_;
+    ev_ms_ = e.ms;
+    run_event(e, now);
+    ev_ms_ = was;
+}
+
+bool App::player_key(const Event& e) const
+{
+    if (e.src != Src::Board || e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
+        return true;
+    bool track = e.kind == Ev::Prev || e.kind == Ev::Next || e.kind == Ev::PrevHold || e.kind == Ev::NextHold ||
+                 e.kind == Ev::PrevHoldEnd || e.kind == Ev::NextHoldEnd;
+    if (!board::kHasNav)
+        return track || (board::kKeyMap == board::KeyMap::Icons && e.kind == Ev::PowerDouble);
+    Shown s = shown_at(e.pressed());
+    if ((s.phase != Phase::Np && s.phase != Phase::NpEnter && s.phase != Phase::NpExit) ||
+        (s.over != Over::None && s.over != Over::Volume) || storage_)
+        return false;
+    switch (e.kind) {
+    case Ev::PlayHold:
+    case Ev::VolUp:
+    case Ev::VolDown:
+    case Ev::VolUpHold:
+    case Ev::VolDownHold:
+    case Ev::VolUpRelease:
+    case Ev::VolDownRelease:
+        return true;
+    case Ev::Play:
+    case Ev::SelectDown:
+    case Ev::SelectUp:
+        return !board::kPrevNextVol;
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        return board::kPrevNextVol;
+    default:
+        return track;
+    }
+}
+
+bool App::header_word(fx x, fx y) const
+{
+    switch (top()) {
+    case PageId::Hub:
+    case PageId::Search:
+        return hub_at(top()).header_hit(x, y);
+    case PageId::Artist:
+        return artist_.header_hit(x, y);
+    case PageId::Queue:
+        return queue_.header_hit(x, y);
+    case PageId::Settings:
+        return settings_.header_hit(x, y);
+    case PageId::Playlists:
+        return playlists_.header_hit(x, y);
+    case PageId::History:
+        return history_.header_hit(x, y);
+    case PageId::Eq:
+        return eq_.header_hit(x, y);
+    case PageId::Bt:
+        return bt_page_.header_hit(x, y);
+    case PageId::List:
+        return list_page_.header_hit(x, y);
+    case PageId::CompanionPair:
+        return pair_page_.header_hit(x, y);
+    case PageId::Wifi:
+        return wifi_page_.header_hit(x, y);
+    case PageId::UsbDac:
+        return usb_dac_page_.header_hit(x, y);
+    case PageId::Stream:
+        return stream_page_.header_hit(x, y);
+    case PageId::Rescan:
+        return rescan_chrome_.header_hit(x, y);
+    case PageId::Album:
+    case PageId::Np:
+        return false;
+    }
+    return false;
+}
+
+bool App::back_target(fx x, fx y, int64_t now) const
+{
+    if (phase_ == Phase::PageExit &&
+        (((top() == PageId::Album || top() == PageId::Np) && back_ring_hit(x, y)) || header_word(x, y)))
+        return true;
+    if (!bar_here() || y < NavBar::top())
+        return false;
+    fx a[NavBar::kSlots];
+    nav_alpha(now, a);
+    return nav_.hit(x, y, a) == NavBar::Back;
+}
+
+bool App::hold_starts(const Event& e, int64_t now) const
+{
+    if (over_ != Over::None || pending_page_ == PageId::UsbDac ||
+        !((phase_ == Phase::PageExit && !popping_) || phase_ == Phase::HomeExit))
+        return false;
+    return e.kind == Ev::SelectDown ||
+           (e.kind == Ev::TouchDown && (back_target(e.x, e.y, now) || edge_band(e.x) != Gesture::Edge::None));
+}
+
+bool App::hold_event(const Event& e, int64_t now)
+{
+    if (held_replay_)
+        return false;
+    bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
+    if (held_tap_ && touch) {
+        const Event& d = held_down_;
+        if (e.kind == Ev::TouchMove && touch_tap(d.x, d.y, e.x, e.y))
+            return false;
+        held_tap_ = false;
+        if (e.kind != Ev::TouchUp || !touch_tap(d.x, d.y, e.x, e.y))
+            return false;
+        cancel_touch();
+        held_back(now);
+        return true;
+    }
+    if (held_seg_ < 0) {
+        if (hold_starts(e, now)) {
+            held_target_ = e.kind == Ev::TouchDown && back_target(e.x, e.y, now);
+            held_band_ = e.kind == Ev::TouchDown && edge_band(e.x) != Gesture::Edge::None;
+            held_seg_ = (int)held_.size();
+            held_.push_back({e});
+            return true;
+        }
+        if (held_.empty() || player_key(e) || !press_end(e.kind))
+            return false;
+        end_arrives(e, now);
+        return true;
+    }
+    if (player_key(e))
+        return false;
+    bool queued = !touch && std::any_of(held_.begin(), held_.end(), [&e](const Held& h) {
+        return key_of(h.e.kind) == key_of(e.kind) && h.e.src == e.src && h.e.pressed() == e.pressed();
+    });
+    if (press_end(e.kind) && !queued) {
+        end_arrives(e, now);
+        return true;
+    }
+    const Event& d = held_[(size_t)held_seg_].e;
+    bool keep = queued, swiped = false;
+    if (d.kind == Ev::SelectDown) {
+        keep = keep || (e.src == Src::Board && key_of(e.kind) == Ev::Play);
+    } else if (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp) {
+        swiped = std::any_of(held_.begin() + held_seg_, held_.end(), [&d](const Held& h) {
+            return h.then < 0 && h.e.kind == Ev::TouchMove && !touch_tap(d.x, d.y, h.e.x, h.e.y);
+        });
+        if (e.kind == Ev::TouchUp)
+            keep = (held_target_ && touch_tap(d.x, d.y, e.x, e.y)) || (held_band_ && swiped);
+        else
+            keep = touch_tap(d.x, d.y, e.x, e.y) || swiped ||
+                   (held_band_ && axis_of(e.x - d.x, e.y - d.y) == Axis::Horizontal);
+    }
+    if (!keep) {
+        replay_open(now);
+        return false;
+    }
+    if (e.kind == Ev::TouchUp && held_target_ && !swiped) {
+        auto first = held_.begin() + held_seg_;
+        held_.erase(std::remove_if(first, held_.end(), [](const Held& h) { return h.then < 0; }), held_.end());
+        held_.push_back({e, -1, true});
+        held_seg_ = -1;
+        return true;
+    }
+    held_.push_back({e});
+    return true;
+}
+
+bool App::held_here() const
+{
+    return (phase_ == Phase::Page || phase_ == Phase::Np) && over_ == Over::None && !storage_ && !off_;
+}
+
+void App::held_back(int64_t now)
+{
+    now_ = now;
+    if (!held_here())
+        return;
+    if (phase_ == Phase::Np)
+        np_back(now);
+    else
+        page_back(now);
+}
+
+void App::end_arrives(const Event& e, int64_t now)
+{
+    now_ = now;
+    switch (e.kind) {
+    case Ev::VolUpRelease:
+    case Ev::VolDownRelease: {
+        int v = e.kind == Ev::VolDownRelease;
+        if (vol_tab_[v] && vol_release(v))
+            held_.push_back({e, 1});
+        return;
+    }
+    case Ev::PowerHoldShortEnd:
+        lyrics_hold_at_ = -1;
+        if (lyr_want_hold_ >= 0)
+            held_.push_back({e, (int8_t)(lyr_want_hold_ > 0)});
+        return;
+    case Ev::SelectUp:
+        select_edge(false, now);
+        return;
+    default: {
+        int hb = hold_bit(e.kind);
+        if (holds_ & hb) {
+            holds_ &= ~hb;
+            end_hold(hb);
+        }
+        return;
+    }
+    }
+}
+
+void App::end_action(const Event& e, bool on, int64_t now)
+{
+    now_ = now;
+    if (e.kind == Ev::PowerHoldShortEnd) {
+        set_lyrics_want(on, now);
+        return;
+    }
+    int v = e.kind == Ev::VolDownRelease;
+    tab_tap(v ? -1 : 1, v ? -kVolUpPivot : kVolUpPivot, e.ms, now);
+}
+
+void App::drain(int64_t now)
+{
+    if (held_due_)
+        replay(now);
+}
+
+void App::replay(int64_t now)
+{
+    std::vector<Held> q;
+    q.swap(held_);
+    held_due_ = false;
+    int seg = held_seg_;
+    bool target = seg >= 0 && held_target_;
+    held_seg_ = -1;
+    held_replay_ = true;
+    bool raw = false;
+    size_t i = 0;
+    for (; i < q.size(); i++) {
+        const Held& h = q[i];
+        if (h.back) {
+            if (!held_here())
+                continue;
+            held_back(now);
+            if (!held_here()) {
+                i++;
+                break;
+            }
+        } else if (h.then >= 0) {
+            end_action(h.e, h.then > 0, now);
+        } else if (!target || (int)i < seg) {
+            event(h.e, now);
+        } else if (held_here()) {
+            event(h.e, now);
+            raw = true;
+        }
+    }
+    held_replay_ = false;
+    if (raw && held_here()) {
+        held_tap_ = true;
+        held_down_ = q[(size_t)seg].e;
+    }
+    if (i < q.size()) {
+        held_.assign(q.begin() + i, q.end());
+        if (seg >= (int)i)
+            held_seg_ = seg - (int)i;
+    }
+}
+
+void App::replay_open(int64_t now)
+{
+    std::vector<Held> q(held_.begin() + held_seg_, held_.end());
+    held_.resize((size_t)held_seg_);
+    held_seg_ = -1;
+    held_replay_ = true;
+    for (const Held& h : q) {
+        if (h.then >= 0)
+            end_action(h.e, h.then > 0, now);
+        else
+            event(h.e, now);
+    }
+    held_replay_ = false;
+}
+
+void App::run_event(const Event& e, int64_t now)
+{
     if (po_) {
         now_ = now;
         bool step = e.kind == Ev::VolUp || e.kind == Ev::VolDown ||
@@ -6945,7 +7344,7 @@ void App::event(const Event& e, int64_t now)
     }
     bool header = top() == PageId::UsbDac ? usb_dac_page_.header_pressed() : bt_page_.header_pressed();
     if (e.kind == Ev::TouchDown && exit_ready() && over_ == Over::None && header) {
-        hdr_hold_at_ = now;
+        hdr_hold_at_ = e.ms;
         hdr_x_ = e.x;
         hdr_y_ = e.y;
     }
@@ -6978,10 +7377,15 @@ void App::vol_key(const Event& e, int64_t now)
             open_volume(now);
         return;
     }
+    if (vol_release(v))
+        tab_tap(v ? -1 : 1, v ? -kVolUpPivot : kVolUpPivot, e.ms, now);
+}
+
+bool App::vol_release(int v)
+{
     bool tap = !vol_held_[v] && !vol_guard_[v];
     vol_tab_[v] = vol_held_[v] = vol_guard_[v] = false;
-    if (tap)
-        tab_tap(v ? -1 : 1, v ? -kVolUpPivot : kVolUpPivot, e.ms, now);
+    return tap;
 }
 
 bool App::tab_tap(int up, int pivot, int64_t at, int64_t now)
@@ -7114,6 +7518,7 @@ bool App::nav_event(Event& e, int64_t now)
         nav_rep_ = e.kind == Ev::NextHold ? 1 : -1;
         nav_rep_bit_ = hold_bit(e.kind);
         nav_rep_at_ = now + ms(tok::input_volumeRepeatMs);
+        nav_rep_press_ = e.pressed();
         e.kind = nav_rep_ > 0 ? Ev::KnobCw : Ev::KnobCcw;
         return false;
     case Ev::PowerDouble:
@@ -7310,7 +7715,7 @@ void App::handle(Event e, int64_t now)
         return;
     if (e.kind == Ev::TouchDown) {
         lp_armed_ = true;
-        lp_at_ = now;
+        lp_at_ = e.ms;
         lp_x_ = e.x;
         lp_y_ = e.y;
     } else if (e.kind == Ev::TouchUp || (e.kind == Ev::TouchMove && !touch_tap(lp_x_, lp_y_, e.x, e.y))) {
@@ -7549,7 +7954,7 @@ void App::handle(Event e, int64_t now)
     case Ev::TouchMove:
         if (!touch_down_)
             break;
-        home_vel_.add(now, e.y);
+        home_vel_.add(e.ms, e.y);
         if (home_drag_) {
             home_scroll_.drag(e.y);
             home_focus_after_scroll(now);
@@ -7568,10 +7973,10 @@ void App::handle(Event e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
-        bool caught = home_scroll_.grab();
+        bool caught = home_scroll_.grab(e.ms);
         home_drag_ = false;
         home_vel_.clear();
-        home_vel_.add(now, e.y);
+        home_vel_.add(e.ms, e.y);
         touch_item_ = home ? home_hit(e.x, e.y) : -1;
         if (caught && touch_item_ != -2)
             touch_item_ = -1;
@@ -7589,7 +7994,7 @@ void App::handle(Event e, int64_t now)
         touch_down_ = false;
         if (home_drag_) {
             home_drag_ = false;
-            home_vel_.add(now, e.y);
+            home_vel_.add(e.ms, e.y);
             home_scroll_.release(now, home_vel_.per_s());
             break;
         }
@@ -7867,7 +8272,7 @@ void App::tick(int64_t now)
         nav_rep_ = nav_rep_bit_ = 0;
     if (nav_rep_ && !off_ && now >= nav_rep_at_) {
         nav_rep_at_ = std::max(nav_rep_at_ + ms(tok::input_volumeRepeatMs), now + 1);
-        event({nav_rep_ > 0 ? Ev::KnobCw : Ev::KnobCcw, now}, now);
+        event({nav_rep_ > 0 ? Ev::KnobCw : Ev::KnobCcw, now, 0, 0, Src::Board, false, -1, false, nav_rep_press_}, now);
     }
     if (prefs_)
         prefs_->tick(now);
@@ -8320,6 +8725,7 @@ void App::open_now_playing(int64_t now)
     fonts_.begin_frame(kGlyphCap);
     phase_ = Phase::NpEnter;
     phase_start_ = now;
+    motion_begin(now);
     phase_end_ = now + std::max(ms(tok::motion_nowPlayingIn), ms(tok::motion_nowPlayingFade));
 }
 
@@ -8339,6 +8745,7 @@ void App::close_now_playing(int64_t now)
     fonts_.begin_frame(kGlyphCap);
     phase_ = Phase::NpExit;
     phase_start_ = now;
+    motion_begin(now);
     phase_end_ = now + std::max(ms(tok::motion_nowPlayingOut), ms(tok::motion_nowPlayingFade));
 }
 
@@ -8766,6 +9173,8 @@ void App::wake(int64_t now)
 
 bool App::animating() const
 {
+    if (held_due_)
+        return true;
     if (off_)
         return black_pending_;
     if (po_ && over_ == Over::Volume)
@@ -9318,8 +9727,10 @@ void App::draw_overlay(int64_t now, Presenter& p)
             over_ = Over::None;
             over_closing_ = false;
             full_ = page_full_ = front_dirty_ = true;
+            motion_end(now);
             return;
         }
+        motion_end(now);
         over_dirty_ = true;
         if (sheet_.value) {
             value_settled(now);
@@ -9770,8 +10181,10 @@ void App::frame(int64_t now, Presenter& p)
             }
             if (phase_ == Phase::HomeExit && pending_page_ == PageId::Hub)
                 warm_page(pending_page_, layer_[0], now);
-            if (phase_ == Phase::HomeEnter && now >= phase_end_)
+            if (phase_ == Phase::HomeEnter && now >= phase_end_) {
                 phase_ = Phase::Home;
+                motion_end(now);
+            }
             break;
         case Phase::PageEnter:
             draw_warp(now, p);
@@ -10231,9 +10644,7 @@ void App::swipe_watch(const Event& e, int64_t now)
         swipe_.reset();
         swipe_over_ = Over::None;
         if (over_ != Over::None) {
-            Gesture::Edge edge = e.x < tok::gesture_edge                        ? Gesture::Edge::Left
-                                 : e.x >= tok::canvasW - tok::gesture_edgeRight ? Gesture::Edge::Right
-                                                                                : Gesture::Edge::None;
+            Gesture::Edge edge = edge_band(e.x);
             bool kind = over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Jump ||
                         (over_ == Over::PullDown && !pull_.moving(now));
             if (kind && !over_moving_ && edge != Gesture::Edge::None && !(bar_over() && e.y >= NavBar::top())) {
@@ -10242,11 +10653,7 @@ void App::swipe_watch(const Event& e, int64_t now)
             }
             return;
         }
-        Gesture::Edge edge = Gesture::Edge::None;
-        if (edge_ok() && e.x < tok::gesture_edge)
-            edge = Gesture::Edge::Left;
-        else if (edge_ok() && e.x >= tok::canvasW - tok::gesture_edgeRight)
-            edge = Gesture::Edge::Right;
+        Gesture::Edge edge = edge_ok() ? edge_band(e.x) : Gesture::Edge::None;
         swipe_bar_ = nav_here() && e.y >= NavBar::top();
         if (!swipe_seen_ || pd_arm_ || !page_settled() || !(swipe_ok() || edge != Gesture::Edge::None) ||
             (phase_ == Phase::Np && np_.seek_band_hit(e.x, e.y)) || (swipe_bar_ && edge == Gesture::Edge::None))

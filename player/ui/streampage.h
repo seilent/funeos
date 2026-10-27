@@ -17,6 +17,7 @@ public:
 class StreamPage : public DetailPage {
 public:
     StreamPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void start();
     void open(int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;

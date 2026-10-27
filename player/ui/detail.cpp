@@ -197,15 +197,15 @@ DetailPage::Act DetailPage::list_touch(const Event& e, int64_t now, int& row)
     ListView& p = pane();
     row = -1;
     if (e.kind == Ev::TouchDown) {
-        p.press(e.x, e.y, now);
+        p.press(e.x, e.y, e.ms, now);
         return Act::None;
     }
     if (e.kind == Ev::TouchMove) {
-        p.move_touch(e.x, e.y, now);
+        p.move_touch(e.x, e.y, e.ms, now);
         return Act::None;
     }
     int r = -1, col = 0;
-    if (p.release(e.x, e.y, now, r, col))
+    if (p.release(e.x, e.y, e.ms, now, r, col))
         row = r;
     return Act::None;
 }

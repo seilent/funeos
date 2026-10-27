@@ -63,6 +63,7 @@ public:
     }
     void key_up(int64_t now) { press_.cancel(now); }
     int64_t wake_at(int64_t now) const;
+    bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void land() { chrome_.land(); }
     void cancel_touch()
     {

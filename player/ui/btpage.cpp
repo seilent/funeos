@@ -859,14 +859,14 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         touch_y_ = e.y;
         touch_list_ = pivot_ == Headphones && e.y >= tok::contentTop && !blocked;
         if (touch_list_)
-            list_.press(e.x, e.y, now);
+            list_.press(e.x, e.y, e.ms, now);
         if (pivot_ == Pairing && !blocked && PairingDraw::ring_hit(e.x, e.y))
             press_.down(now);
         touch_phones_ = pivot_ == Phone && !blocked && !phones_.v.empty() && e.y >= phones_top();
         touch_block_ = false;
         if (touch_phones_) {
             move_phone(2, now);
-            phones_list_.press(e.x, e.y, now);
+            phones_list_.press(e.x, e.y, e.ms, now);
         } else if (pivot_ == Phone && !blocked && e.y >= row_top() && e.y < row_top() + sz().rowHeight && phone_.active) {
             move_phone(1, now);
             phone_press_.down(now);
@@ -879,9 +879,9 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         return Act::None;
     case Ev::TouchMove:
         if (touch_list_)
-            list_.move_touch(e.x, e.y, now);
+            list_.move_touch(e.x, e.y, e.ms, now);
         if (touch_phones_)
-            phones_list_.move_touch(e.x, e.y, now);
+            phones_list_.move_touch(e.x, e.y, e.ms, now);
         if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             press_.cancel(now);
             phone_press_.cancel(now);
@@ -903,7 +903,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         if (touch_list_) {
             touch_list_ = false;
             int row = -1, col = 0;
-            if (list_.release(e.x, e.y, now, row, col) && row >= 0)
+            if (list_.release(e.x, e.y, e.ms, now, row, col) && row >= 0)
                 headset_action(row);
             dirty_ = true;
             return Act::None;
@@ -911,7 +911,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         if (touch_phones_) {
             touch_phones_ = false;
             int row = -1, col = 0;
-            if (phones_list_.release(e.x, e.y, now, row, col) && row >= 0)
+            if (phones_list_.release(e.x, e.y, e.ms, now, row, col) && row >= 0)
                 phone_action(row);
             dirty_ = true;
             return Act::None;

@@ -57,6 +57,13 @@ constexpr int64_t kDecayQ = (int64_t)(kDecay * (1 << kQ) + 0.5);
 
 int64_t abs64(int64_t v) { return v < 0 ? -v : v; }
 
+int64_t decay(int64_t v, int64_t dt)
+{
+    for (; dt > 0 && v; dt -= kMaxStep)
+        v = (v * kTab.keep[std::min<int64_t>(dt, kMaxStep)]) >> kQ;
+    return v;
+}
+
 }
 
 void Velocity::add(int64_t ms, fx y)
@@ -185,9 +192,10 @@ void Scroll::stop()
     v_ = 0;
 }
 
-bool Scroll::grab()
+bool Scroll::grab(int64_t at)
 {
-    bool fast = fling_ && abs64(v_) >= tok::flingMin;
+    int64_t v = abs64(v_);
+    bool fast = fling_ && (at < last_ ? v >= decay(tok::flingMin, last_ - at) : decay(v, at - last_) >= tok::flingMin);
     if (anim_)
         pos_ = to_;
     stop();

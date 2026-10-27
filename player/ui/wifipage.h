@@ -46,6 +46,7 @@ public:
     bool step(int64_t now) { return list_.step(now); }
     bool animating(int64_t now) const;
     bool idle(int64_t now) const;
+    bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     bool pressed_item() const;
     void cancel_touch();
     void hold_presses(int64_t now) { list_.hold_presses(now); }

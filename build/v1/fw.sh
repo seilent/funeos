@@ -32,6 +32,7 @@ ksets=${ksets#,}
 ksets=${ksets%,}
 chunk=524288
 nvram=lib/firmware/wifi_bcm/nvram_ap6212a.txt
+mtdtools=(flash_erase nandwrite nanddump ubiattach ubimkvol ubidetach)
 coex=(btc_mode=1 btc_params8=0x4e20 btc_params1=0x7530)
 shared=(usr/bin/funeos.sh etc/init.d/S35_funeos_data etc/init.d/S92_03_start_music_player
     usr/libexec/funeos-bt/funeos-bt etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf
@@ -134,7 +135,7 @@ cmd_unpack() {
 
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/v1 bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
-    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id
+    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id mtd
     local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
     for f in "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" "$o/mips/funeos-syncfs" \
         "$o/mips/funeos-fwsig" "$o/mips/funeos-wdt" "$o/seq" "${fonts[@]}" \
@@ -164,12 +165,17 @@ player_files() {
     install -m 664 "$dir/rootfs/etc/logo.jpeg" "$g/etc/funeos/logo-stock.jpeg"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
     install -D -m 775 -t "$g/usr/bin" "$mtp/mips/umtprd"
+    mtd=$("$repo/build/pkg/mtd-utils.sh" | tail -n 1) || die "build/pkg/mtd-utils.sh failed"
+    for f in "${mtdtools[@]}"; do
+        [[ -f $dir/rootfs/usr/sbin/$f ]] || die "no stock usr/sbin/$f"
+        install -D -m 775 "$mtd/$f" "$g/usr/sbin/$f"
+    done
     { cat "$dir/rootfs/etc/passwd"; echo "mtp:x:$id:$id:mtp:/:/bin/false"; } > "$g/etc/passwd"
     { cat "$dir/rootfs/etc/group"; echo "mtp:x:$id:"; } > "$g/etc/group"
     chmod 664 "$g/etc/passwd" "$g/etc/group"
     sudo -n awk -F: -v OFS=: '$2 == "" {$2 = "*"} {print}' "$dir/rootfs/etc/shadow" > "$g/etc/shadow"
     chmod 600 "$g/etc/shadow"
-    for d in "$o/licenses" "$o/audio/v1/licenses" "$bt/licenses" "$mtp/licenses"; do
+    for d in "$o/licenses" "$o/audio/v1/licenses" "$bt/licenses" "$mtp/licenses" "$mtd/licenses"; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
         install -D -m 664 -t "$g/usr/share/doc/funeos/licenses" "$d"/*.txt
     done
@@ -489,6 +495,13 @@ cmd_verify() {
             die "the card mount options $mo do not carry gid=$id, fmask=0007 and dmask=0007"
     done
     echo "fw-v1: S92 starts funeos.sh, the launcher runs adbon first, adb and recovery tools in place"
+    for f in "${mtdtools[@]}"; do
+        sudo -n cmp -s "$t/rn/usr/sbin/$f" "$dir/gen/usr/sbin/$f" || die "usr/sbin/$f is not the build/pkg/mtd-utils.sh one"
+        ! sudo -n cmp -s "$t/rn/usr/sbin/$f" "$dir/rootfs/usr/sbin/$f" || die "usr/sbin/$f is the stock one"
+        echo "fw-v1: usr/sbin/$f mtd-utils $(sudo -n md5sum < "$t/rn/usr/sbin/$f" | cut -c1-32)"
+    done
+    sudo -n cmp -s "$t/rn/usr/bin/bootmode.sh" "$repo/build/x1600/rootfs/usr/bin/bootmode.sh" ||
+        die "usr/bin/bootmode.sh is not the build/x1600/rootfs one"
     sudo -n cmp -s "$t/rn/etc/init.d/S11jpeg_display_shell" "$repo/build/x1600/rootfs/etc/init.d/S11jpeg_display_shell" ||
         die "etc/init.d/S11jpeg_display_shell is not the build/x1600/rootfs one"
     for p in etc/logo1.jpeg etc/logo2.jpeg; do

@@ -361,7 +361,7 @@ on_term() {
 recovery() {
     rm -rf "$lock"
     if [ $fam = x1600 ]; then
-        "$r/usr/bin/bootmode.sh" Recovery >> "$log" 2>&1
+        "$r/usr/bin/bootmode.sh" Recovery >> "$log" 2>&1 || say "bootmode.sh could not set recovery, normal reboot"
     else
         echo recovery > "$r/proc/jz/reset/reset"
     fi

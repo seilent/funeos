@@ -314,11 +314,13 @@ public:
     }
     void fonts_ready();
     bool fonts_busy() const { return off_ || animating(); }
+    void fonts_ui(int64_t now);
     bool copy_hold() const;
     uint32_t snapshots() const { return snapshots_; }
     uint32_t warm_renders() const { return warm_renders_; }
     bool holding() const { return hold_at_ >= 0; }
     size_t warm_left() const { return warm_now_.size() + warm_idle_.size(); }
+    bool warm_due() const;
     size_t icons_unpressed() const { return icon_at_ < icon_press_at_ ? icon_press_at_ - icon_at_ : 0; }
     void set_holds(bool on) { holds_off_ = !on; }
     void set_warm_clock(std::function<int64_t()> c) { warm_clock_ = std::move(c); }
@@ -1067,7 +1069,6 @@ private:
     bool level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, MipBlocks* b0, bool all);
     void qp_level(bool all);
     bool menu_prebuild_due(int64_t now) const;
-    void fonts_ui(int64_t now);
     void prebuild_menu(int64_t now);
     bool icon_due() const;
     void icon_step();
@@ -1114,7 +1115,6 @@ private:
     void warm_hub();
     void warm_home();
     void warm_tick(int64_t now);
-    bool warm_due() const;
     void warm_pass(std::deque<Warm>& q, bool idle);
     bool warm_idle_due() const;
     bool text_ready(const std::vector<WarmText>& l);

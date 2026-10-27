@@ -86,7 +86,6 @@ public:
     void shown(bool full);
     uint32_t owed_epoch() const { return owed_epoch_; }
     void set_need(Need n) { need_ = n; }
-    void set_glyph_text(bool on) { glyph_text_ = on; }
     bool warm(const TextStyle& st, const char* utf8, Need n, int bucket = 0);
     bool cached(const TextStyle& st, const char* utf8, int bucket = 0);
     void unhold();
@@ -201,7 +200,6 @@ private:
     int budget_ = -1, press_budget_ = -1;
     uint32_t deferrals_ = 0;
     Need need_ = Need::Visible;
-    bool glyph_text_ = false;
     uint32_t frame_ = 1, mark_ = 1, owed_epoch_ = 0, rasters_ = 0;
     bool owed_in_ = false;
     std::vector<Rect> boxes_;

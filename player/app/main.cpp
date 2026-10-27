@@ -940,7 +940,7 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     int key_us = home == "fh1" ? 3500 : 1170, face_us = home == "fh2" ? 8800 : 62000;
     int inline_us = home == "fh2" ? 1170 : 12500;
     if (cs != "track" && cs != "toastup" && cs != "pulldown" && cs != "autonp" && cs != "fling") {
-        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN ffrev:track|toastup|pulldown|autonp|fling:today|fh1|fh2[:glyph][:nohold], "
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN ffrev:track|toastup|pulldown|autonp|fling:today|fh1|fh2[:nohold], "
                         "FUNEOS_SHOT the frames dir\n");
         return 2;
     }
@@ -977,7 +977,6 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     app.set_prefs(&prefs);
     app.set_clock([] { return kShotWall; }, [](int64_t) { return true; });
     app.set_holds(!has("nohold"));
-    fonts.set_glyph_text(has("glyph"));
     if (worker) {
         fonts.set_gate([key_us, face_us](uint64_t k) {
             int us = k == 0 ? face_us : k >= Fonts::kCopyItem ? 0 : key_us;
@@ -989,17 +988,19 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     app.start(0);
     app.set_library(snap);
     std::vector<std::pair<int, std::function<void(int)>>> acts;
-    auto row_of = [&](uint32_t track) {
-        const SectionModel* m = app.hub().model();
-        for (int row = 0; m && row < m->count(); row++) {
-            Kind k;
-            uint32_t idx;
-            if (m->item(row, 0, k, idx) && idx == track)
-                return row;
-        }
-        return 0;
-    };
     auto row_y = [&](int row) { return tok::contentTop + app.hub().pane().pitch() * row + app.hub().pane().pitch() / 2; };
+    bool nosong = false;
+    auto song_y = [&] {
+        const SectionModel* m = app.hub().model();
+        for (int row = 2; m && row < std::min(m->count(), 6); row++) {
+            Kind k;
+            uint32_t i;
+            if (m->item(row, 0, k, i) && k == Kind::Song)
+                return row_y(row);
+        }
+        nosong = true;
+        return row_y(0);
+    };
     auto hub = [&] {
         acts.push_back({1000, [&](int t) { app.select(t); }});
         acts.push_back({2400, [&](int) { app.hub().set_pivot(kSongPivot); }});
@@ -1016,19 +1017,20 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
         from = 5900, to = 7500;
     } else if (cs == "pulldown") {
         acts.push_back({4500, [&](int t) { app.open_pulldown(t); }});
-        acts.push_back({5000, [&](int) { player.next(); }});
-        acts.push_back({5300, [&](int) { player.next(); }});
+        acts.push_back({5000, [&](int) { player.play_at(6); }});
+        acts.push_back({5300, [&](int) { player.play_at(10); }});
         from = 4900, to = 6600;
     } else if (cs == "autonp") {
         hub();
-        acts.push_back({4000, [&](int t) {
-                            fx y = row_y(row_of(order[5]));
-                            app.event({Ev::TouchDown, t, tok::hubEdge + fx_int(20), y}, t);
-                        }});
-        acts.push_back({4100, [&](int t) {
-                            fx y = row_y(row_of(order[5]));
-                            app.event({Ev::TouchUp, t, tok::hubEdge + fx_int(20), y}, t);
-                        }});
+        auto touch = [&](Ev e) {
+            return [&, e](int t) {
+                fx y = song_y();
+                if (!nosong)
+                    app.event({e, t, tok::hubEdge + fx_int(20), y}, t);
+            };
+        };
+        acts.push_back({4000, touch(Ev::TouchDown)});
+        acts.push_back({4100, touch(Ev::TouchUp)});
         from = 3900, to = 5600;
     } else {
         hub();
@@ -1042,6 +1044,7 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     std::stable_sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     size_t next = 0;
     int idx = 0;
+    std::string last;
     uint32_t inl = fonts.fallback_rasters();
     bool faces = fonts.faces_ready();
     int64_t t0 = now_ns() / 1000000;
@@ -1054,11 +1057,15 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
             acts[next].second((int)t);
             next++;
         }
+        if (nosong) {
+            fprintf(stderr, "funeos: ffrev %s: no song row in hub rows 2 to 5\n", cs.c_str());
+            return 1;
+        }
         if (fonts.pump())
             app.fonts_ready();
         if (tiles.pump())
             app.art_ready();
-        fonts.set_busy(app.fonts_busy());
+        app.fonts_ui(t);
         app.tick(t);
         if (app.animating() && !app.frame_held(t)) {
             app.frame(t, p);
@@ -1072,20 +1079,26 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
         faces = fonts.faces_ready();
         int64_t step = std::max<int64_t>(kStep, stall);
         for (; from + idx * 1000 / 30 < t + step && from + idx * 1000 / 30 <= to; idx++) {
-            if (from + idx * 1000 / 30 < t)
+            int64_t at = from + idx * 1000 / 30;
+            if (at < t)
                 continue;
             char name[32];
             snprintf(name, sizeof name, "/f%04d.png", idx);
-            p.flush();
-            if (!write_png(out + name, p.screen())) {
+            std::vector<uint8_t> held;
+            bool ok = at < t + stall && !last.empty()
+                          ? read_file(last, held, 64 << 20) && write_atomic(out + name, held.data(), held.size())
+                          : (p.flush(), write_png(out + name, p.screen()));
+            if (!ok) {
                 fprintf(stderr, "funeos: cannot write %s%s\n", out.c_str(), name);
                 return 1;
             }
+            if (at >= t + stall)
+                last = out + name;
         }
         t += step;
     }
-    printf("funeos: ffrev %s %s%s%s: %d frames, %u inline fallback rasters -> %s\n", cs.c_str(), home.c_str(),
-           has("glyph") ? " glyph" : "", has("nohold") ? " nohold" : "", idx, inl, out.c_str());
+    printf("funeos: ffrev %s %s%s: %d frames, %u inline fallback rasters -> %s\n", cs.c_str(), home.c_str(),
+           has("nohold") ? " nohold" : "", idx, inl, out.c_str());
     return 0;
 }
 #endif
@@ -4796,7 +4809,6 @@ int main(int argc, char** argv)
     ArtService art;
     TileCache tiles;
     std::string dev_dir = env("FUNEOS_DEV_DIR", "/data/funeos/dev");
-    fonts.set_glyph_text(access((dev_dir + "/textglyphs").c_str(), F_OK) == 0);
     if (access((dev_dir + "/nofontwork").c_str(), F_OK) != 0 && fonts.start_worker())
         watch(fonts.event_fd());
     fonts.use_copy(fall + "/default.otf", dirs.data + "/fonts", FUNEOS_VERSION,
@@ -5329,12 +5341,12 @@ int main(int argc, char** argv)
     prof::set_main();
     prof_on();
     while (running) {
-        fonts.set_busy(app.fonts_busy());
         fonts.set_copy_hold(app.copy_hold());
         in.set_power_immediate(!app.screen_on());
         in.set_power_short(app.lyrics_key());
         int64_t now = now_ns();
         int64_t nms = now / 1000000;
+        app.fonts_ui(nms);
         int timeout = -1;
         auto limit = [&](int64_t at_ms) {
             int d = (int)std::clamp<int64_t>(at_ms - nms, 0, 60000);

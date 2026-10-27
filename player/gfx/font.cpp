@@ -734,7 +734,7 @@ int Fonts::width64(const TextStyle& st, const char* s)
 bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int baseline, uint32_t rgb, int a)
 {
     prof::Scope ps(prof::Glyph);
-    bool hold = th_.joinable() && budget_ >= 0 && !glyph_text_ && a > 0 && !printable(s);
+    bool hold = th_.joinable() && budget_ >= 0 && a > 0 && !printable(s);
     Put puts[kPuts];
     int np = 0;
     bool complete = true, miss = false;
@@ -770,7 +770,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         prev_face = fi;
         prev_gid = gid;
     }
-    for (int i = 0; i < np && !miss; i++) {
+    for (int i = 0; i < np && !miss && complete; i++) {
         auto it = plain_.map.find(puts[i].key);
         if (it != plain_.map.end() && it->second.w > 0)
             c.coverage(it->second.rot.data(), it->second.w, it->second.h, puts[i].x, puts[i].y, rgb, a);
@@ -787,10 +787,10 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     if (!z.on())
         return draw(c, st, s, x64, baseline, rgb, a);
     prof::Scope ps(prof::Glyph);
-    bool hold = th_.joinable() && budget_ >= 0 && !glyph_text_ && a > 0 && !printable(s);
+    bool hold = th_.joinable() && budget_ >= 0 && a > 0 && !printable(s);
     Put puts[kPuts];
     int np = 0;
-    bool complete = true, miss = false, subst = false;
+    bool complete = true, miss = false, subst = false, gap = false;
     int b = press_bucket(st.px, z.s);
     int base = (z.y(baseline * 64) + 32) >> 6;
     int pen = x64, prev_face = -1, prev_gid = 0;
@@ -815,6 +815,8 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
                          : nullptr;
         if (pending)
             complete = false;
+        if (pending && !g)
+            gap = true;
         if (g && g->w > 0) {
             int gx = ((z.x(pen) + 32) >> 6) + g->xoff, gy = base + g->yoff;
             if (hold && np < kPuts)
@@ -828,7 +830,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         prev_face = fi;
         prev_gid = gid;
     }
-    for (int i = 0; i < np && !miss; i++) {
+    for (int i = 0; i < np && !miss && !gap; i++) {
         Cache& cache = key_bucket(puts[i].key) ? scaled_ : plain_;
         auto it = cache.map.find(puts[i].key);
         if (it != cache.map.end() && it->second.w > 0)

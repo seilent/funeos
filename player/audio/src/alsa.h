@@ -81,7 +81,7 @@ private:
 
 class AlsaMixer : public Mixer {
 public:
-    explicit AlsaMixer(unsigned card);
+    explicit AlsaMixer(unsigned card, const std::string& table_root = "");
     ~AlsaMixer() override;
     bool open();
     bool ok() const { return mixer_ != nullptr; }
@@ -105,6 +105,7 @@ private:
     bool write_volume(int value);
 
     unsigned card_ = 0;
+    std::string table_root_;
     struct mixer* mixer_ = nullptr;
     struct mixer_ctl* left_ = nullptr;
     struct mixer_ctl* right_ = nullptr;

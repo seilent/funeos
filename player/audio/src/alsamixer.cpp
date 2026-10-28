@@ -32,7 +32,7 @@ bool set_once(struct mixer_ctl* c, int value, int& last)
 
 }
 
-AlsaMixer::AlsaMixer(unsigned card) : card_(card) { open(); }
+AlsaMixer::AlsaMixer(unsigned card, const std::string& table_root) : card_(card), table_root_(table_root) { open(); }
 
 bool AlsaMixer::open()
 {
@@ -40,8 +40,8 @@ bool AlsaMixer::open()
         return mixer_ != nullptr;
     bool table = true;
     for (const fd::board::CodecTable& t : fd::board::kCodecTables)
-        if (*t.file && !load_codec_table(t.file, t.port, t.bytes)) {
-            fprintf(stderr, "funeos: codec table %s not loaded\n", t.file);
+        if (*t.file && !load_codec_table((table_root_ + t.file).c_str(), (table_root_ + t.port).c_str(), t.bytes)) {
+            fprintf(stderr, "funeos: codec table %s%s not loaded\n", table_root_.c_str(), t.file);
             table = false;
         }
     mixer_ = mixer_open(card_);

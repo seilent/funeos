@@ -18,10 +18,12 @@ constexpr fx kPairHintBase =
     fx_int(fx_round(kPairRingY + fx_mul(tok::backRing / 2, tok::motion_pulse_s2) + tok::qpHintDrop));
 
 fx pulse_scale(int64_t at, int64_t now);
+std::string bt_own_name(const BtModel& m);
 
 class PairingDraw {
 public:
-    bool draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& hint, int sweep, fx scale, fx press = kOne);
+    bool draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& name, const std::string& state,
+              const std::string& hint, int sweep, fx scale, fx press = kOne);
     static bool ring_hit(fx x, fx y);
 
 private:

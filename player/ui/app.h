@@ -1218,6 +1218,7 @@ private:
     void pair_confirm(const BtEvent& e, int64_t now);
     void pair_answer(bool yes);
     void open_pair_code(int64_t now);
+    void pair_link(int64_t now);
     bool headset_streams() const;
     void pair_window(bool ring, int64_t now);
     void pair_start(bool ring, int64_t now);
@@ -1535,7 +1536,7 @@ private:
     int wifi_glyph_ = -1, wifi_txt_ = 0;
     uint32_t pair_token_ = 0, pair_passkey_ = 0;
     bool pair_code_ = true, pair_ask_ring_ = false;
-    std::string pair_name_;
+    std::string pair_name_, pair_watch_;
     bool pair_wait_ = false;
     std::string pair_title_;
     struct BtTap : BtSend {

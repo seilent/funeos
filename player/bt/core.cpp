@@ -178,7 +178,7 @@ void BtCore::set_output(bool on, int64_t now)
     dirty_ = true;
     log_info("funeos: bluetooth output %s\n", on ? "bluetooth" : "headphones");
     if (!on && m_.role == BtRole::Headphones) {
-        run_ = Run();
+        run_clear();
         search_resume_.clear();
         kept_ = Kept::None;
         kept_path_.clear();
@@ -487,7 +487,7 @@ void BtCore::retarget(int64_t now)
                 if (!m_.adapter.empty() && d.path != m_.last_phone)
                     call(kBluez, m_.adapter, "org.bluez.Adapter1", "RemoveDevice", {BtArg::path(d.path)});
             }
-        run_ = Run();
+        run_clear();
         watch_ = Watch();
         handoff_ = Handoff();
         fast(false, now);
@@ -730,8 +730,12 @@ void BtCore::pair_confirm(uint32_t token, bool yes, int64_t now)
             m_.pair_target.clear();
         }
         const BtDevice* d = dev(held_dev_);
-        if (d && d->paired && !d->window_paired && has(d->uuids, kBtSourceUuid))
+        if (d && d->paired && !d->window_paired && has(d->uuids, kBtSourceUuid)) {
             pick_bond(*d, now);
+            post(BtEvent::Paired, held_dev_);
+        } else if (d && d->paired && !d->window_paired) {
+            post(BtEvent::PairFailed, held_dev_);
+        }
     } else if (yes) {
         approved_ = m_.approved = held_dev_;
         approved_at_ = now;
@@ -995,11 +999,13 @@ void BtCore::drop_stack(bool lost)
     bluealsa_owner_.clear();
     sw_ = Switch();
     writes_.clear();
-    run_ = Run();
+    run_clear();
     search_resume_.clear();
     fast_ = false;
     fast_until_ = -1;
     connects_.clear();
+    m_.connect_target.clear();
+    m_.connect_failed.clear();
     pairs_.clear();
     polls_.clear();
     opens_.clear();
@@ -1061,7 +1067,7 @@ void BtCore::fail(BtRow row, int64_t now)
         ready_ = m_.up = false;
         m_.pcms.clear();
         writes_.clear();
-        run_ = Run();
+        run_clear();
         search_resume_.clear();
         post(BtEvent::Lost, "");
         dirty_ = true;
@@ -1216,7 +1222,7 @@ void BtCore::begin_exit(int64_t now)
                 call(kBluez, m_.adapter, "org.bluez.Adapter1", "RemoveDevice", {BtArg::path(d.path)});
         }
     sw_ = Switch();
-    run_ = Run();
+    run_clear();
     watch_ = Watch();
     handoff_ = Handoff();
     search_resume_.clear();
@@ -1661,8 +1667,11 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
             printf("funeos: bluetooth connect %s failed, %s %s\n",
                    d && !d->address.empty() ? d->address.c_str() : cn->second.c_str(), r.error.c_str(),
                    r.message.c_str());
+            m_.connect_failed = cn->second;
+            dirty_ = true;
         }
         connects_.erase(cn);
+        set_connecting();
     }
     auto pr = pairs_.find(id);
     if (pr != pairs_.end()) {
@@ -1672,6 +1681,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
             if (m_.pair_target == path)
                 m_.pair_target.clear();
             m_.pair_failed = path;
+            post(BtEvent::PairFailed, path);
             dirty_ = true;
         }
         return;
@@ -1864,12 +1874,13 @@ void BtCore::switch_done(int64_t now)
     if (!s.target.empty() && s.role == BtRole::Headphones) {
         allowed_headset_ = s.target;
         connects_[call(kBluez, s.target, "org.bluez.Device1", "Connect")] = s.target;
+        set_connecting();
     }
 }
 
 void BtCore::run_boot(int64_t now)
 {
-    run_ = Run();
+    run_clear();
     if (m_.role != BtRole::Headphones || !m_.output_bt)
         return;
     allowed_headset_ = m_.last_headset;
@@ -1893,6 +1904,38 @@ void BtCore::run_start(Kind k, const std::string& target, int64_t at, int64_t no
     run_.lost_at = now;
     run_.call = call;
     run_.at = call ? -1 : at;
+    if (m_.connect_failed == target)
+        m_.connect_failed.clear();
+    set_connecting();
+}
+
+void BtCore::run_clear()
+{
+    run_ = Run();
+    set_connecting();
+}
+
+void BtCore::run_fail()
+{
+    if (run_.user || (run_.kind == Kind::Phone && run_.origin == Origin::Tap)) {
+        m_.connect_failed = run_.target;
+        dirty_ = true;
+    }
+    run_clear();
+}
+
+void BtCore::set_connecting()
+{
+    std::string t;
+    if (run_.active &&
+        (run_.user || (run_.kind != Kind::Loss && !(run_.kind == Kind::Phone && run_.origin == Origin::Loss))))
+        t = run_.target;
+    else if (!connects_.empty())
+        t = connects_.rbegin()->second;
+    if (t == m_.connect_target)
+        return;
+    m_.connect_target = t;
+    dirty_ = true;
 }
 
 void BtCore::on_gone(const std::string& path, const std::string& reason, int64_t now)
@@ -1905,11 +1948,13 @@ void BtCore::on_gone(const std::string& path, const std::string& reason, int64_t
     if (!d || !ready_ || sw_.active || gated())
         return;
     if (run_.active && run_.target == path && run_.kind == Kind::Phone && (run_.audio_by >= 0 || run_.a2dp)) {
-        bool tried = run_.tried;
+        bool tried = run_.tried, user = run_.user || run_.origin == Origin::Tap;
         run_start(Kind::Phone, path, now + kRunGaps[0], now);
         run_.call = 0;
         run_.at = now + kRunGaps[0];
         run_.tried = tried;
+        run_.user = user;
+        set_connecting();
         fast(true, now);
         return;
     }
@@ -1961,7 +2006,7 @@ void BtCore::run_fire(int64_t now)
 {
     run_.at = -1;
     if (!dev(run_.target)) {
-        run_ = Run();
+        run_clear();
         return;
     }
     if (audio_up(run_.target)) {
@@ -1973,12 +2018,14 @@ void BtCore::run_fire(int64_t now)
         if (it->second == run_.target) {
             run_.call = it->first;
             run_.acl = false;
+            run_.user = true;
             connects_.erase(it);
+            set_connecting();
             return;
         }
     const BtDevice* d = dev(run_.target);
     if (run_.kind == Kind::Phone && run_.origin != Origin::Loss && audio_up("")) {
-        run_ = Run();
+        run_clear();
         return;
     }
     if (run_.kind == Kind::Phone && run_.origin != Origin::Loss && !run_.a2dp && d->connected && !candidate(*d)) {
@@ -2004,6 +2051,7 @@ bool BtCore::phone_run(Origin o, int64_t now, bool a2dp)
         return false;
     run_start(Kind::Phone, p, now, now);
     run_.origin = o;
+    set_connecting();
     if ((rx_a2dp_ || a2dp) && !learned(p))
         run_.a2dp = run_.tried = true;
     run_fire(now);
@@ -2163,6 +2211,12 @@ void BtCore::run_reply(const BtReply& r, int64_t now)
         fast(false, now);
         return;
     }
+    if (run_.user && !r.ok && !busy) {
+        run_.user = false;
+        m_.connect_failed = run_.target;
+        dirty_ = true;
+        set_connecting();
+    }
     const BtDevice* d = dev(run_.target);
     const char* addr = d && !d->address.empty() ? d->address.c_str() : run_.target.c_str();
     if (r.ok || (run_.a2dp && busy)) {
@@ -2188,7 +2242,7 @@ void BtCore::run_reply(const BtReply& r, int64_t now)
     bool refusal = e == "org.bluez.Error.ProfileUnavailable" || msg == "br-connection-refused";
     if (refusal && run_.kind == Kind::Phone && (run_.origin == Origin::Entry || run_.origin == Origin::Tap)) {
         if (learned(run_.target) || run_.tried) {
-            run_ = Run();
+            run_fail();
             return;
         }
         run_.a2dp = run_.tried = run_.once = true;
@@ -2196,7 +2250,7 @@ void BtCore::run_reply(const BtReply& r, int64_t now)
         return;
     }
     if (stop) {
-        run_ = Run();
+        run_fail();
         return;
     }
     if (unknown) {
@@ -2226,7 +2280,7 @@ void BtCore::run_gap(int64_t now, bool slow)
         run_.phase = 'C';
     bool once = run_.kind == Kind::Phone && (run_.origin == Origin::Tap || run_.origin == Origin::Wake || run_.once);
     if (run_.kind == Kind::Once || once || (run_.kind == Kind::Boot && run_.step >= kRunBoot)) {
-        run_ = Run();
+        run_fail();
         return;
     }
     int64_t gap;
@@ -2244,7 +2298,7 @@ void BtCore::run_gap(int64_t now, bool slow)
     run_.at = now + gap;
     int64_t end = run_.kind == Kind::Phone ? kRunBEnd : kRunEnd;
     if (run_.kind != Kind::Boot && run_.at - run_.lost_at > end)
-        run_ = Run();
+        run_fail();
 }
 
 void BtCore::run_quiet(int64_t now)
@@ -2268,7 +2322,7 @@ void BtCore::run_quiet(int64_t now)
     if (!d || !candidate(*d))
         call(kBluez, run_.target, "org.bluez.Device1", "Disconnect");
     phone_held_ = run_.target;
-    run_ = Run();
+    run_fail();
 }
 
 void BtCore::run_done()
@@ -2277,7 +2331,7 @@ void BtCore::run_done()
     const char* addr = d && !d->address.empty() ? d->address.c_str() : run_.target.c_str();
     log_info("funeos: bluetooth reconnect %s done at %c%d\n", addr, run_.phase, run_.step + 1);
     unknown_acl_ = 0;
-    run_ = Run();
+    run_clear();
 }
 
 void BtCore::run_check()
@@ -2408,7 +2462,7 @@ void BtCore::phone_waits(int64_t now)
         dirty_ = true;
     }
     if (run_.active && run_.target == p)
-        run_ = Run();
+        run_clear();
     post(BtEvent::PhoneWaits, p);
 }
 
@@ -2466,7 +2520,7 @@ void BtCore::set_role(BtRole r, const std::string& target, int64_t now)
         kept_path_.clear();
     }
     m_.role = r;
-    run_ = Run();
+    run_clear();
     watch_ = Watch();
     entry_ = r == BtRole::Receiver && m_.live;
     search_resume_.clear();
@@ -2496,7 +2550,7 @@ void BtCore::connect(const std::string& path, int64_t now)
         return;
     }
     if (run_.active && run_.target != path)
-        run_ = Run();
+        run_clear();
     if (search_resume_ != path)
         search_resume_.clear();
     if ((d->connected && audio_up(d->path)) || (run_.active && run_.call))
@@ -2505,7 +2559,10 @@ void BtCore::connect(const std::string& path, int64_t now)
         if (o.connected && o.path != path && has(o.uuids, kBtSinkUuid))
             call(kBluez, o.path, "org.bluez.Device1", "Disconnect");
     allowed_headset_ = path;
+    if (m_.connect_failed == path)
+        m_.connect_failed.clear();
     connects_[call(kBluez, path, "org.bluez.Device1", "Connect")] = path;
+    set_connecting();
 }
 
 void BtCore::disconnect(const std::string& path)
@@ -2542,7 +2599,7 @@ void BtCore::forget(const std::string& path, const char* why)
     if (allowed_headset_ == path)
         allowed_headset_.clear();
     if (run_.target == path)
-        run_ = Run();
+        run_clear();
     if (search_resume_ == path)
         search_resume_.clear();
     if (m_.companion_phone == path)
@@ -2557,7 +2614,7 @@ void BtCore::open_pairing(int64_t now)
     close_companion("");
     if (run_.active && run_.kind == Kind::Phone && run_.origin != Origin::Loss) {
         entry_ = entry_ || run_.origin == Origin::Entry;
-        run_ = Run();
+        run_clear();
     }
     if (m_.role != BtRole::Receiver)
         set_role(BtRole::Receiver, "", now);
@@ -2583,7 +2640,7 @@ void BtCore::search(int64_t now)
         set_role(BtRole::Headphones, "", now);
     if (run_.active) {
         search_resume_ = run_.target;
-        run_ = Run();
+        run_clear();
     }
     if (sw_.active) {
         sw_.window = m_.pending = BtWindow::Source;
@@ -2593,6 +2650,7 @@ void BtCore::search(int64_t now)
     m_.window = BtWindow::Source;
     m_.window_end = now + kBtWindowMs;
     m_.pair_failed.clear();
+    m_.connect_failed.clear();
     adapter_set("Pairable", true);
     if (!m_.adapter.empty())
         call(kBluez, m_.adapter, "org.bluez.Adapter1", "StartDiscovery");
@@ -2609,6 +2667,7 @@ void BtCore::pair(const std::string& path, int64_t now)
         return;
     m_.pair_target = path;
     m_.pair_failed.clear();
+    m_.connect_failed.clear();
     dirty_ = true;
     if (sw_.active) {
         sw_.pair = path;
@@ -2665,6 +2724,7 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
             e.type = BtEvent::ConfirmEnd;
             e.path = held_dev_;
             e.token = held_;
+            e.value = "cancelled";
             if (held_)
                 port_.agent_reply(held_, false, "");
             held_ = 0;
@@ -2755,6 +2815,8 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
     strs(p, "UUIDs", d.uuids);
     if (d.connected && !was_conn) {
         d.connected_at = now;
+        if (m_.connect_failed == d.path)
+            m_.connect_failed.clear();
         d.checked = false;
         d.by_run = run_.active && run_.target == d.path && user_connect_ != d.path;
         if (user_connect_ == d.path)
@@ -2827,6 +2889,7 @@ void BtCore::check_device(BtDevice& d, int64_t now)
         if (bonding)
             end_bonding();
         if (!fits) {
+            post(BtEvent::PairFailed, d.path);
             if (d.path != m_.last_phone)
                 forget(d.path, "window no source");
             return;
@@ -2858,7 +2921,7 @@ void BtCore::check_device(BtDevice& d, int64_t now)
     if (m_.role == BtRole::Headphones) {
         m_.last_headset = d.path;
         if (run_.active && run_.target != d.path)
-            run_ = Run();
+            run_clear();
     }
     dirty_ = true;
 }
@@ -2884,7 +2947,7 @@ void BtCore::select_phone(const BtDevice& d)
     trust_.given.clear();
     trust_.due.clear();
     if (run_.active && run_.kind == Kind::Phone && run_.target != d.path)
-        run_ = Run();
+        run_clear();
 }
 
 void BtCore::set_last_phone(const BtDevice& d)
@@ -3370,7 +3433,7 @@ bool BtCore::suspend(int64_t now)
     if (blocks_suspend() && m_.role != BtRole::Headphones)
         return false;
     if (blocks_suspend()) {
-        run_ = Run();
+        run_clear();
         search_resume_.clear();
         for (auto& d : m_.devices)
             if (d.connected && has(d.uuids, kBtSinkUuid))
@@ -3471,8 +3534,14 @@ void BtCore::tick(int64_t now)
         else
             close_window();
     }
-    if (bonding_end_ >= 0 && now >= bonding_end_ && (!held_ || held_dev_ != m_.bonding))
-        end_bonding();
+    if (bonding_end_ >= 0 && now >= bonding_end_ && (!held_ || held_dev_ != m_.bonding)) {
+        const BtDevice* d = dev(m_.bonding);
+        if (!d || !d->window_paired || !d->uuids.empty()) {
+            if (!d || !d->paired)
+                post(BtEvent::PairFailed, m_.bonding);
+            end_bonding();
+        }
+    }
     if (fast_ && fast_until_ >= 0 && now >= fast_until_)
         fast(false, now);
     if (trust_ready() && !trust_targeted())
@@ -3498,6 +3567,7 @@ void BtCore::tick(int64_t now)
     for (auto& d : m_.devices) {
         if (d.window_paired && d.uuids.empty() && d.paired_at >= 0 && now - d.paired_at >= kBtResolveMs) {
             d.window_paired = false;
+            post(BtEvent::PairFailed, d.path);
             if (d.path == m_.bonding)
                 end_bonding();
             if (d.path != m_.last_phone) {

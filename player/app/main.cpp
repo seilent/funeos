@@ -825,9 +825,11 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
             c.device = ph;
             c.transport = "A2DP-sink";
             c.running = true;
+            if (has("codec") || has("story"))
+                c.codec = "AAC";
             m.pcms.push_back(c);
         }
-        if (phone) {
+        if (phone && !has("acl")) {
             BtPlayer pl;
             pl.path = ph + "/player0";
             pl.device = ph;
@@ -870,13 +872,15 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
             std::string hp = dev(a, names[i], true, i == 0 && !has("idle"));
             if (i == 0 && !has("idle")) {
                 m.last_headset = hp;
-                if (has("active")) {
+                if (has("active") || has("codec")) {
                     BtPcm c;
                     c.path = "/org/bluealsa/hci0/dev_BB_BB_BB_00_00_01/a2dpsrc/sink";
                     c.device = hp;
                     c.transport = "A2DP-source";
-                    c.opened = true;
+                    c.opened = has("active");
                     c.running = has("running");
+                    if (has("codec"))
+                        c.codec = "LDAC";
                     m.pcms.push_back(c);
                 }
             }
@@ -907,7 +911,57 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
             m.pair_target = bt_path("CE:CC:CC:00:00:01");
         if (has("failed"))
             m.pair_failed = bt_path("CE:CC:CC:00:00:01");
+        if (has("bonded"))
+            for (BtDevice& d : m.devices)
+                if (d.path == bt_path("CE:CC:CC:00:00:01")) {
+                    d.paired = d.trusted = true;
+                    d.uuids = {kBtSinkUuid};
+                    d.connected = has("linked");
+                    if (has("story") && !d.connected)
+                        m.connect_target = d.path;
+                    if (d.connected) {
+                        BtPcm c;
+                        c.path = d.path + "/a2dpsrc/sink";
+                        c.device = d.path;
+                        c.transport = "A2DP-source";
+                        if (has("story"))
+                            c.codec = "aptX-HD";
+                        m.pcms.push_back(c);
+                    }
+                }
     }
+    if (has("bonding"))
+        m.bonding = bt_path("AA:BB:CC:00:00:02");
+    if (has("picked"))
+        m.last_phone = bt_path("AA:BB:CC:00:00:02");
+    for (BtDevice& d : m.devices)
+        if (d.path == bt_path("AA:BB:CC:00:00:02")) {
+            d.paired = d.trusted = !has("bonding") && !has("unbonded");
+            if (m.role == BtRole::Receiver && has("linked")) {
+                d.connected = d.avrcp = true;
+                if (has("story") && m.last_phone == d.path) {
+                    BtPcm c;
+                    c.path = d.path + "/a2dpsnk/source";
+                    c.device = d.path;
+                    c.transport = "A2DP-sink";
+                    c.codec = "aptX-HD";
+                    m.pcms.push_back(c);
+                }
+            }
+        }
+    if (has("story"))
+        for (BtDevice& d : m.devices) {
+            if (d.path == bt_path("AA:BB:CC:00:00:01"))
+                d.alias = "Pixel 9";
+            else if (d.path == bt_path("AA:BB:CC:00:00:02"))
+                d.alias = "fune r1";
+            else if (d.path == bt_path("CE:CC:CC:00:00:01"))
+                d.alias = "fune v1";
+        }
+    if (has("connecting"))
+        m.connect_target = m.role == BtRole::Receiver ? m.last_phone : bt_path("BB:BB:BB:00:00:01");
+    if (has("connfailed"))
+        m.connect_failed = m.role == BtRole::Receiver ? m.last_phone : bt_path("BB:BB:BB:00:00:01");
     if (has("companion"))
         m.companion = true;
     if (has("open")) {
@@ -4474,7 +4528,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 cf.code = !has(fl, "nocode");
                 cf.window = BtWindow::Receiver;
                 cf.path = bt_path("AA:BB:CC:00:00:02");
-                cf.value = "Galaxy S24";
+                cf.value = has(fl, "story") ? "fune r1" : "Galaxy S24";
                 acts.push_back({2600, [&app, cf](int t) { app.bt_event(cf, t); }});
                 end = 2600 + ms;
                 if (has(fl, "refused")) {
@@ -4483,6 +4537,66 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                     acts.push_back({2900, [&app, again](int t) { app.bt_event(again, t); }});
                     tap(3000, fx_int(120), fx_int(20));
                     end = 3050 + ms;
+                }
+                if (has(fl, "cancel")) {
+                    BtEvent gone;
+                    gone.type = BtEvent::ConfirmEnd;
+                    gone.token = cf.token;
+                    gone.path = cf.path;
+                    gone.value = "cancelled";
+                    acts.push_back({3000, [&app, gone](int t) { app.bt_event(gone, t); }});
+                    end = 3000 + ms;
+                }
+                if (has(fl, "yes")) {
+                    std::vector<std::string> base = {"two", has(fl, "active") ? "active" : "last"};
+                    if (has(fl, "story"))
+                        base.push_back("story");
+                    auto with = [base](std::vector<std::string> add) {
+                        add.insert(add.begin(), base.begin(), base.end());
+                        return add;
+                    };
+                    key(3000, Ev::KnobCcw);
+                    key(3150, Ev::KnobSelect);
+                    model(3200, with({"bonding"}));
+                    end = 3200 + ms;
+                    if (has(fl, "bond") || has(fl, "nobond")) {
+                        BtEvent e;
+                        e.type = has(fl, "bond") ? BtEvent::Paired : BtEvent::PairFailed;
+                        e.path = cf.path;
+                        std::vector<std::string> after = {"two", "last", "picked"};
+                        if (has(fl, "nobond"))
+                            after = with({"unbonded"});
+                        else if (has(fl, "story"))
+                            after.insert(after.end(), {"story", "connecting"});
+                        model(3700, after);
+                        acts.push_back({3710, [&app, e](int t) { app.bt_event(e, t); }});
+                        end = 3710 + ms;
+                    }
+                    if (has(fl, "link")) {
+                        std::vector<std::string> linked = {"two", "last", "picked", "linked"};
+                        if (has(fl, "story"))
+                            linked.push_back("story");
+                        model(4200, linked);
+                        end = 4200 + ms;
+                    }
+                }
+            }
+            if (has(fl, "found") && (has(fl, "bond") || has(fl, "nobond"))) {
+                BtEvent e;
+                e.type = has(fl, "bond") ? BtEvent::Paired : BtEvent::PairFailed;
+                e.path = bt_path("CE:CC:CC:00:00:01");
+                std::vector<std::string> next = has(fl, "bond")
+                                                    ? std::vector<std::string>{"headphones", "idle", "found", "bonded"}
+                                                    : std::vector<std::string>{"headphones", "open", "found", "failed"};
+                if (has(fl, "story"))
+                    next.push_back("story");
+                model(2700, next);
+                acts.push_back({2710, [&app, e](int t) { app.bt_event(e, t); }});
+                end = 2710 + ms;
+                if (has(fl, "link")) {
+                    next.push_back("linked");
+                    model(3200, next);
+                    end = 3200 + ms;
                 }
             }
             if (kind == "btsheet") {
@@ -4688,13 +4802,26 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             cf.passkey = 42719;
             cf.path = bt_path("AA:BB:CC:00:00:02");
             cf.value = "Pixel 9";
-            if (how == "open" || how == "code" || how == "refused") {
+            if (how == "open" || how == "code" || how == "refused" || how == "yes") {
                 pair_model(at, true, false, false);
                 at += 200;
             }
-            if (how == "code") {
+            if (how == "code" || how == "yes") {
                 acts.push_back({at, [&app, cf](int t) { app.bt_event(cf, t); }});
                 at += 200;
+                if (how == "yes") {
+                    key(at + 300, Ev::KnobCcw);
+                    key(at + 450, Ev::KnobSelect);
+                    acts.push_back({at + 500, [&app, cf](int t) {
+                                        BtModel m = shot_bt({"none"}, t);
+                                        m.companion = true;
+                                        m.window = BtWindow::Companion;
+                                        m.window_end = t + 87000;
+                                        m.approved = cf.path;
+                                        app.bt_model(m, t);
+                                    }});
+                    at += 500;
+                }
             } else if (how == "refused") {
                 acts.push_back({at, [&app](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
                 acts.push_back({at + 600, [&app, cf](int t) { app.bt_event(cf, t); }});

@@ -4,6 +4,7 @@
 #include <cctype>
 
 #include "accent.h"
+#include "prefs.h"
 #include "size.h"
 
 namespace fd {
@@ -129,7 +130,12 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
     BtPhone was = phone_;
     bool had_window = m_.window == BtWindow::Receiver;
     bool bonded = !m.bonding.empty() && (m.bonding != m_.bonding || m.pair_confirms != m_.pair_confirms);
+    bool bond_changed = m.bonding != m_.bonding;
+    if (m.bonding.empty() && !m_.bonding.empty() && focus_path_ == m_.bonding)
+        focus_path_.clear();
     m_ = m;
+    if (bonded)
+        focus_path_ = m_.bonding;
     present_ = present;
     down_ = bt_down(m_, present_, lost);
     phone_ = bt_phone(m_);
@@ -158,7 +164,7 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
     shown_window_ = m_.window;
     shown_switching_ = m_.switching;
     shown_down_ = down_;
-    if (!shown || rows_changed_ || name_ != shown_name_)
+    if (!shown || rows_changed_ || name_ != shown_name_ || bond_changed)
         dirty_ = true;
     shown_name_ = name_;
 }
@@ -186,7 +192,25 @@ void BtPage::build(int64_t now)
         name_.clear();
         path_.clear();
     }
-    state_ = down_ ? "unavailable" : phone_.active ? "audio active" : phone_.connected ? "connected" : "disconnected";
+    const BtDevice* bd = bt_device(m_, path_);
+    bool link = bd && bt_audio_peer(m_) == bd;
+    if (down_)
+        state_ = "unavailable";
+    else if (phone_.active)
+        state_ = "audio active";
+    else if (link)
+        state_ = "connected";
+    else if (!path_.empty() && path_ == m_.connect_target)
+        state_ = "connecting";
+    else if (!path_.empty() && path_ == m_.connect_failed)
+        state_ = "connect failed";
+    else if (phone_.connected || name_.empty())
+        state_.clear();
+    else
+        state_ = "disconnected";
+    std::string codec = codec_of(path_, "A2DP-sink");
+    if (!down_ && (phone_.active || link) && !codec.empty())
+        state_ += ", " + codec;
     swap(state_swap_, state_, now);
     std::vector<HRow> v;
     HRow search;
@@ -208,7 +232,24 @@ void BtPage::build(int64_t now)
         bool open = false;
         for (const BtPcm& c : m_.pcms)
             open = open || (c.device == d.path && c.transport == "A2DP-source" && c.opened);
-        h.state = open ? "audio active" : h.connected ? "connected" : jack_first_ ? "headphones in" : "";
+        std::string codec = codec_of(d.path, "A2DP-source");
+        bool a2dp = false;
+        for (const BtPcm& c : m_.pcms)
+            a2dp = a2dp || (c.device == d.path && c.transport == "A2DP-source");
+        if (open)
+            h.state = "audio active";
+        else if (d.path == m_.connect_target)
+            h.state = "connecting";
+        else if (h.connected && a2dp)
+            h.state = "connected";
+        else if (jack_first_)
+            h.state = "headphones in";
+        else if (d.path == m_.connect_failed)
+            h.state = "connect failed";
+        else if (h.connected)
+            h.state = "connected";
+        if ((open || (h.connected && d.path != m_.connect_target)) && !codec.empty())
+            h.state += ", " + codec;
         heads.push_back(h);
     }
     std::stable_sort(heads.begin(), heads.end(), [](const HRow& a, const HRow& b) { return lower(a.name) < lower(b.name); });
@@ -231,14 +272,16 @@ void BtPage::build(int64_t now)
     }
     std::vector<HRow> ph;
     for (const BtDevice& d : m_.devices) {
-        if (!d.paired || bt_headset(d) || d.path == path_ ||
-            std::find(d.uuids.begin(), d.uuids.end(), kBtSourceUuid) == d.uuids.end())
+        bool bonding = d.path == m_.bonding && !d.paired;
+        if ((!bonding && (!d.paired || std::find(d.uuids.begin(), d.uuids.end(), kBtSourceUuid) == d.uuids.end())) ||
+            bt_headset(d) || d.path == path_)
             continue;
         HRow h;
         h.path = d.path;
         h.name = d.alias.empty() ? d.address : d.alias;
         h.connected = d.connected && m_.role == BtRole::Receiver;
-        h.state = !down_ && h.connected ? "connected" : "";
+        h.state = bonding ? "pairing" : !down_ && h.connected ? "connected" : "";
+        h.found = bonding;
         ph.push_back(h);
     }
     std::stable_sort(ph.begin(), ph.end(), [](const HRow& a, const HRow& b) { return lower(a.name) < lower(b.name); });
@@ -274,6 +317,51 @@ void BtPage::build(int64_t now)
     if (phone_focus_ == 0 && !block_focusable())
         phone_focus_ = phone_.active ? 1 : phones_.v.empty() ? 0 : 2;
     bar_target(now, false);
+    apply_focus(now);
+}
+
+void BtPage::focus_device(const std::string& path, int64_t now)
+{
+    focus_path_ = path;
+    apply_focus(now);
+}
+
+void BtPage::apply_focus(int64_t now)
+{
+    if (focus_path_.empty())
+        return;
+    if (focus_path_ == path_ && block_focusable()) {
+        focus_path_.clear();
+        move_phone(0, now);
+        return;
+    }
+    for (int r = 0; r < phones_.count(); r++)
+        if (phones_.v[(size_t)r].path == focus_path_) {
+            focus_path_.clear();
+            move_phone(2, now);
+            phones_list_.set_focus(r, 0, now, true);
+            phones_list_.ensure_visible(now);
+            dirty_ = true;
+            return;
+        }
+    for (int r = 0; r < rows_.count(); r++)
+        if (rows_.v[(size_t)r].path == focus_path_) {
+            focus_path_.clear();
+            list_.set_focus(r, 0, now, true);
+            list_.ensure_visible(now);
+            dirty_ = true;
+            return;
+        }
+}
+
+std::string BtPage::codec_of(const std::string& path, const char* transport) const
+{
+    for (const BtPcm& c : m_.pcms)
+        if (!path.empty() && c.device == path && c.transport == transport && !c.codec.empty())
+            for (BtCodec b : {BtCodec::Ldac, BtCodec::Aptx, BtCodec::Aac, BtCodec::Sbc})
+                if (lower(c.codec).rfind(codec_word(b), 0) == 0)
+                    return codec_word(b);
+    return "";
 }
 
 fx BtPage::phones_top() const { return row_top() + (phone_.active ? sz().rowHeight : 0); }
@@ -290,6 +378,7 @@ bool BtPage::pressed_item() const
 void BtPage::open(int pivot, int64_t now)
 {
     pivot_ = std::clamp(pivot, (int)Phone, (int)Settings);
+    focus_path_.clear();
     eq_.open(eqs_, eq_output(), now);
     motion_.end();
     chrome_.set_active(pivot_);
@@ -445,7 +534,7 @@ BtPage::Act BtPage::block_action()
 
 void BtPage::phone_action(int row)
 {
-    if (retry() || row < 0 || row >= phones_.count())
+    if (retry() || row < 0 || row >= phones_.count() || phones_.v[(size_t)row].found)
         return;
     post(BtCommand::PhoneSelect, phones_.v[(size_t)row].path);
 }
@@ -504,6 +593,8 @@ bool BtPage::phone_target(std::string& path, std::string& name) const
     if (pivot_ != Phone)
         return false;
     int r = touch_phones_ ? phones_list_.pressed_row() : !touch_down_ && phone_focus_ == 2 ? phones_list_.focus_row() : -1;
+    if (r >= 0 && r < phones_.count() && phones_.v[(size_t)r].found)
+        return false;
     if (r >= 0 && r < phones_.count()) {
         path = phones_.v[(size_t)r].path;
         name = phones_.v[(size_t)r].name;
@@ -527,6 +618,16 @@ bool BtPage::headset_target(std::string& path, std::string& name) const
     path = rows_.v[(size_t)r].path;
     name = rows_.v[(size_t)r].name;
     return true;
+}
+
+std::string BtPage::pairing_state(int64_t now) const
+{
+    if (down_)
+        return "unavailable";
+    if (m_.window == BtWindow::Receiver)
+        return "pairing " + std::to_string(bt_seconds(m_, now));
+    const BtDevice* d = bt_device(m_, m_.bonding);
+    return !m_.bonding.empty() && (!d || !d->paired) ? "pairing" : "";
 }
 
 std::string BtPage::hint() const
@@ -554,6 +655,9 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
 {
     Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), px(content_bottom())};
     bool ok = text(c, role::npArtist.style(), name_, to64(tok::hubEdge), px(kNameBase), alpha256(role::npArtist.alpha), clip);
+    if (name_.empty() && phones_.v.empty() && !phone_.active && !down_ && !starting() && !m_.switching)
+        ok = text(c, role::quickplayHint.style(), "no phones", to64(tok::hubEdge),
+                  px(tok::contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), clip) && ok;
     fx sa = swap_alpha(state_swap_, now);
     ok = text(c, sz().listCount.style(), swap_text(state_swap_), to64(tok::hubEdge), px(state_base()),
               alpha256(fx_mul(sz().listCount.alpha, sa)), Rect{0, px(tok::contentTop), kPortraitW, px(content_bottom())}) && ok;
@@ -593,7 +697,8 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
 void BtPage::draw_pairing(Canvas& c, int64_t now)
 {
     int sweep = m_.window == BtWindow::Receiver ? 360 * bt_seconds(m_, now) / (tok::bt_pairingS >> kFxBits) : 0;
-    if (!pairing_.draw(c, fonts_, glyphs_, hint(), sweep, pulse_scale(ring_pulse_, now), press_.draw(now)))
+    if (!pairing_.draw(c, fonts_, glyphs_, bt_own_name(m_), pairing_state(now), hint(), sweep,
+                       pulse_scale(ring_pulse_, now), press_.draw(now)))
         retry_ = true;
 }
 

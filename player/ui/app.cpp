@@ -12939,6 +12939,7 @@ void App::take_bt(const BtModel& m, int64_t now)
     pair_page_.set_model(bt_, bt_send_ != nullptr, bt_lost_, now);
     refresh_bt_sub(now);
     apply_bt_prefs(now);
+    pair_link(now);
     bool page = phase_ == Phase::Home || (phase_ == Phase::Page && top() != PageId::Bt);
     if (!phone_track_) {
         toast_title_.clear();
@@ -13170,6 +13171,19 @@ void App::bt_event(const BtEvent& e, int64_t now)
     }
     if (e.type == BtEvent::Paired && in_stack(PageId::CompanionPair))
         pair_page_.bonded(now);
+    if ((e.type == BtEvent::Paired || e.type == BtEvent::PairFailed) && in_stack(PageId::Bt) &&
+        !in_stack(PageId::CompanionPair)) {
+        const BtDevice* d = bt_device(bt_, e.path);
+        bool paired = e.type == BtEvent::Paired;
+        if (!off_)
+            toast_.show(now, d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path),
+                        paired ? "paired" : "pair failed");
+        if (paired || pair_watch_ == e.path)
+            pair_watch_ = paired ? e.path : "";
+        bt_page_.focus_device(paired ? e.path : "", now);
+        pair_link(now);
+        return;
+    }
     if (e.type == BtEvent::Rebind || (e.type == BtEvent::Companion && e.value == "rebind")) {
         if (in_stack(PageId::CompanionPair))
             pair_page_.bound(now);
@@ -13195,6 +13209,23 @@ void App::bt_event(const BtEvent& e, int64_t now)
         toast_.show(now, name, bt_.role == BtRole::Receiver ? "use the headphones pivot" : "use the phone pivot");
 }
 
+void App::pair_link(int64_t now)
+{
+    if (pair_watch_.empty())
+        return;
+    const BtDevice* d = bt_device(bt_, pair_watch_);
+    bool link = d && d->connected && bt_.role == BtRole::Receiver && d->avrcp;
+    for (const BtPcm& c : bt_.pcms)
+        link = link || (d && d->connected && c.device == d->path &&
+                        c.transport == (bt_.role == BtRole::Receiver ? "A2DP-sink" : "A2DP-source"));
+    for (const BtPlayer& pl : bt_.players)
+        link = link || (d && d->connected && bt_.role == BtRole::Receiver && pl.device == d->path);
+    if (!d || !in_stack(PageId::Bt) || link)
+        pair_watch_.clear();
+    if (link && !off_)
+        toast_.show(now, d->alias.empty() ? d->address : d->alias, "connected");
+}
+
 void App::pair_confirm(const BtEvent& e, int64_t now)
 {
     if (e.type == BtEvent::ConfirmEnd) {
@@ -13204,6 +13235,8 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
         pair_wait_ = false;
         if (pair_code_open())
             close_overlay(now);
+        if (e.value == "cancelled" && !off_)
+            toast_.show(now, pair_name_.empty() ? bt_address(e.path) : pair_name_, "pair failed");
         return;
     }
     bool busy = over_ == Over::Dialog && dialog_ != DialogKind::Power &&
@@ -13222,7 +13255,10 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     pair_token_ = e.token;
     pair_passkey_ = e.passkey;
     pair_code_ = e.code || e.window != BtWindow::Receiver;
-    pair_name_ = e.value;
+    pair_name_.clear();
+    for (char ch : e.value)
+        if ((unsigned char)ch >= 0x20 && ch != 0x7f)
+            pair_name_ += ch;
     pair_wait_ = true;
     if (off_)
         wake(now);
@@ -13284,7 +13320,10 @@ void App::open_pair_code(int64_t now)
     char t[32];
     snprintf(t, sizeof t, "code %06u", pair_passkey_);
     pair_title_ = pair_code_ || pair_name_.empty() ? t : pair_name_;
-    open_dialog(DialogKind::PairCode, pair_title_.c_str(), {"pair phone", "keep unpaired"}, 1, now);
+    if (pair_code_ && !pair_name_.empty())
+        open_dialog(DialogKind::PairCode, pair_title_.c_str(), {pair_name_, "pair phone", "keep unpaired"}, 2, now, 1);
+    else
+        open_dialog(DialogKind::PairCode, pair_title_.c_str(), {"pair phone", "keep unpaired"}, 1, now);
 }
 
 void App::pair_answer(bool yes)

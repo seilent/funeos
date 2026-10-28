@@ -81,7 +81,7 @@ struct BtModel {
     std::vector<std::string> uuids;
     BtWindow window = BtWindow::None, pending = BtWindow::None;
     int64_t window_end = 0;
-    std::string pair_target, pair_failed, bonding, approved;
+    std::string pair_target, pair_failed, bonding, approved, connect_target, connect_failed;
     std::vector<BtDevice> devices;
     std::vector<BtPcm> pcms;
     std::vector<BtPlayer> players;
@@ -98,7 +98,7 @@ struct BtModel {
 struct BtEvent {
     enum Type {
         Volume, Paired, Unsupported, Lost, Suspended, Resumed, Ready, Opened, OpenFailed, Closed, Remote, WrongRole,
-        Companion, CompanionEnd, Confirm, ConfirmEnd, Rebind, PhoneWaits, PickAgain, Removed
+        Companion, CompanionEnd, Confirm, ConfirmEnd, Rebind, PhoneWaits, PickAgain, Removed, PairFailed
     };
     Type type = Volume;
     int volume = 0;
@@ -258,7 +258,7 @@ private:
     enum class Origin { Loss, Entry, Tap, Wake };
     enum class Kept { None, Connect, Search, Pair };
     struct Run {
-        bool active = false, acl = false, event = false, a2dp = false, tried = false, once = false;
+        bool active = false, acl = false, event = false, a2dp = false, tried = false, once = false, user = false;
         Kind kind = Kind::Loss;
         Origin origin = Origin::Loss;
         std::string target;
@@ -299,6 +299,9 @@ private:
     void switch_done(int64_t now);
     void run_boot(int64_t now);
     void run_start(Kind k, const std::string& target, int64_t at, int64_t now);
+    void run_clear();
+    void run_fail();
+    void set_connecting();
     void run_fire(int64_t now);
     void run_send();
     void run_reply(const BtReply& r, int64_t now);

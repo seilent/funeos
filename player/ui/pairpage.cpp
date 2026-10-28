@@ -1,5 +1,6 @@
 #include "pairpage.h"
 
+#include "../board/board.h"
 #include "accent.h"
 #include "btstate.h"
 #include "roles.h"
@@ -34,6 +35,8 @@ fx pulse_scale(int64_t at, int64_t now)
     return kOne;
 }
 
+std::string bt_own_name(const BtModel& m) { return m.alias.empty() ? board::kDeviceName : m.alias; }
+
 bool PairingDraw::ring_hit(fx x, fx y)
 {
     fx half = tok::backRing / 2;
@@ -41,7 +44,8 @@ bool PairingDraw::ring_hit(fx x, fx y)
            y < kPairRingY + half;
 }
 
-bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& h, int sweep, fx scale, fx press)
+bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& name, const std::string& state,
+                       const std::string& h, int sweep, fx scale, fx press)
 {
     Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), px(content_bottom())};
     auto text = [&](const TextStyle& st, const std::string& s, int x64, int base, int a) {
@@ -51,8 +55,10 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
         c.set_clip(keep);
         return ok;
     };
-    bool ok = text(role::npArtist.style(), "discoverable", to64(tok::hubEdge), px(kPairNameBase),
-                   alpha256(role::npArtist.alpha));
+    bool ok = text(role::npArtist.style(), name, to64(tok::hubEdge), px(kPairNameBase), alpha256(role::npArtist.alpha));
+    if (!state.empty())
+        ok = text(sz().listCount.style(), state, to64(tok::hubEdge), px(tok::contentTop + sz().btStateDrop),
+                  alpha256(sz().listCount.alpha)) && ok;
     int base = px(tok::backRing), stroke = px(tok::ringStrokeFocused);
     int d = fx_round(base * scale);
     int cx = px(tok::canvasW / 2), cy = px(kPairRingY);
@@ -271,7 +277,8 @@ void PairPage::draw_content(Canvas& c, int64_t now)
     int sweep = m_.window == BtWindow::Companion && m_.approved.empty()
                     ? 360 * bt_seconds(m_, now) / (tok::bt_pairingS >> kFxBits)
                     : 0;
-    if (!pairing_.draw(c, fonts_, glyphs_, hint(), sweep, pulse_scale(ring_pulse_, now), press_.draw(now)))
+    if (!pairing_.draw(c, fonts_, glyphs_, bt_own_name(m_), "", hint(), sweep, pulse_scale(ring_pulse_, now),
+                       press_.draw(now)))
         retry_ = true;
 }
 

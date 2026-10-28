@@ -116,6 +116,7 @@ public:
     bool switching() const { return m_.switching; }
     bool starting() const { return !m_.up && !m_.switching && !down_; }
     void switch_pivot(int p, int64_t now);
+    void focus_device(const std::string& path, int64_t now);
     void to_top(int64_t now);
     const std::vector<HRow>& headsets() const { return rows_.v; }
     bool row_swapping(const std::string& path) const
@@ -130,6 +131,7 @@ public:
     const std::string& phone_name() const { return name_; }
     const std::string& phone_state() const { return state_; }
     std::string hint() const;
+    std::string pairing_state(int64_t now) const;
     int focus_row() const { return list_.focus_row(); }
     EqPane& eq_pane() { return eq_; }
     const EqPane& eq_pane() const { return eq_; }
@@ -158,6 +160,7 @@ private:
     void ring_action();
     void headset_action(int row);
     void phone_action(int row);
+    std::string codec_of(const std::string& path, const char* transport) const;
     fx phones_top() const;
     Act header_action();
     Act eq_event(const Event& e, int64_t now);
@@ -168,6 +171,7 @@ private:
     }
     bool retry();
     void move_phone(int to, int64_t now);
+    void apply_focus(int64_t now);
     void bar_target(int64_t now, bool animate);
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_phone(Canvas& c, int64_t now, bool hide_focus);
@@ -191,7 +195,7 @@ private:
     PivotMotion motion_;
     Surface scratch_;
     int pivot_ = Phone, from_pivot_ = Phone;
-    std::string name_, state_, path_, codec_;
+    std::string name_, state_, path_, codec_, focus_path_;
     BtPhone phone_;
     Swap state_swap_;
     std::map<std::string, Swap> head_swaps_;

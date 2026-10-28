@@ -131,6 +131,14 @@ const EqRateRow* eq_row(const EqSet* set, uint32_t rate, bool correction = false
 int eq_budget(bool pipe, uint32_t rate, int dsd);
 int32_t db_to_q(double db);
 
+constexpr int kEqCapDsdShift = 28;
+inline uint32_t eq_cap(int level, uint32_t rate, int dsd)
+{
+    return uint32_t(level) | rate << 2 | uint32_t(dsd) << kEqCapDsdShift;
+}
+inline uint32_t eq_cap_rate(uint32_t cap) { return (cap >> 2) & ((1u << (kEqCapDsdShift - 2)) - 1); }
+inline int eq_cap_dsd(uint32_t cap) { return int(cap >> kEqCapDsdShift); }
+
 struct EqState {
     int32_t s[kEqSetBands][kEqMaxChannels][5];
 };

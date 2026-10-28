@@ -386,8 +386,11 @@ int main(int argc, char** argv)
         }
     }
     uint32_t cap = eng.eq_capped();
-    if (cap)
-        printf("eq capped at %u Hz: %s\n", cap >> 2, (cap & 3) == 1 ? "correction stage only" : "no eq");
+    if (cap && eq_cap_dsd(cap))
+        printf("eq capped at %u Hz dsd%d: %s\n", eq_cap_rate(cap), 32 << eq_cap_dsd(cap),
+               (cap & 3) == 1 ? "correction stage only" : "no eq");
+    else if (cap)
+        printf("eq capped at %u Hz: %s\n", eq_cap_rate(cap), (cap & 3) == 1 ? "correction stage only" : "no eq");
     printf("RESULT wall %.1f s xruns %u cpu %.1f%% decode %.1f%% output %.1f%% output majflt %lu read %u KiB in %u reads\n",
            wall, eng.xruns(), 100.0 * double(p1.utime + p1.stime - p0.utime - p0.stime) / hz / wall,
            100.0 * double(dec.utime + dec.stime) / hz / wall, 100.0 * double(out.utime + out.stime) / hz / wall,

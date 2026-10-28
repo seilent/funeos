@@ -49,6 +49,13 @@ std::string rate_text(uint32_t rate)
     return s + " khz";
 }
 
+std::string eq_cap_text(uint32_t cap)
+{
+    if (int d = fa::eq_cap_dsd(cap))
+        return "dsd" + std::to_string(32 << d);
+    return rate_text(fa::eq_cap_rate(cap));
+}
+
 std::string band_value(const EqBandI& b)
 {
     if (!size_large() || b.type == fa::BandType::Off)
@@ -135,7 +142,7 @@ void EqPane::build(int64_t now, uint64_t focus)
         EqLevels lv = store_->levels(base), one = store_->levels(base, true);
         headed = off || level == 1 || (store_->on(c) && store_->active(c));
         if (off)
-            head.value = "eq off at " + rate_text(cap >> 2);
+            head.value = "eq off at " + eq_cap_text(cap);
         else if (level == 1)
             head.value = eq_gain_text(store_->shown(c).preamp10, false);
         else if (headed && lv.has_preamp)

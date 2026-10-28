@@ -453,12 +453,12 @@ void Engine::output_loop()
         if (int(r->count) <= budget)
             return r;
         r = eq_row(set, rate, true);
-        cap = 1;
+        int level = 1;
         if (!r || int(r->count) > budget) {
             r = nullptr;
-            cap = 2;
+            level = 2;
         }
-        cap |= rate << 2;
+        cap = eq_cap(level, rate, cls);
         return r;
     };
     auto dop_trim = [&](const PcmFormat& f) {

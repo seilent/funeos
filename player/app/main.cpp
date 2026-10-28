@@ -3235,6 +3235,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                 }
                                 app.shot_eq_changed(t);
                             }});
+        if (how == "headroom" && f.size() > 3 && f[3] == "dsd") {
+            acts.push_back({600, [&player](int) { player.play({0}, 0); }});
+            acts.push_back({700, [&player](int) {
+                                player.shot_output(352800, fa::OutFormat::S24);
+                                player.shot_eq_cap(fa::eq_cap(2, 352800, 3));
+                            }});
+        }
         acts.push_back({at, [&app, corr](int t) {
                             app.settings_page().focus_on(corr ? SettingsPage::Key::EarEq : SettingsPage::Key::Eq, t);
                         }});

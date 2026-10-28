@@ -47,7 +47,7 @@ a105)
     [[ -n $serial && $serial != *$'\n'* ]] || { echo "dev.sh: want one fune_a105_ or funeos_a105_ device, found '${serial//$'\n'/ }'" >&2; exit 1; }
     dev=/data/funeos/dev
     out=${FUNEOS_PLAYER_OUT:-$here/out/a105}
-    lock=${lock:-/dev/funeos-devlock}
+    lock=${lock:-/tmp/funeos-devlock}
     arch=a64
     ;;
 *)

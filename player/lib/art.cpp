@@ -3433,7 +3433,10 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     int64_t t3 = stamp();
     if (th.anon_kb > peak_anon_.load())
         peak_anon_ = th.anon_kb;
-    posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+    if constexpr (board::kMem.prefetch > 0)
+        posix_fadvise(fd, (off_t)src.off, (off_t)len, POSIX_FADV_DONTNEED);
+    else
+        posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
     ::close(fd);
     clear_inflight();
     if (st == ArtStatus::Stopped) {

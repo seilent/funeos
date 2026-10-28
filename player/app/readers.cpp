@@ -101,6 +101,9 @@ std::vector<SdTask> Readers::unheld()
                     : r == kWifi    ? wifi->tid()
                     : r == kSvc     ? svc->card_holder()
                                     : 0;
+        if constexpr (fd::board::kMem.prefetch > 0)
+            if (r == kEngine && fa::prefetch::open_fds() > 0)
+                tid = fa::prefetch::tid();
         v.push_back({kNames[r], tid});
     }
     return v;

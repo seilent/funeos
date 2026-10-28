@@ -92,6 +92,10 @@ bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode)
     flag_ = flag;
     reply_ = -1;
     mode_ = mode;
+#ifdef FD_PREFETCH
+    pf_from_ = -1;
+    pf_done_ = false;
+#endif
     sync_due_ = mode_ == SleepMode::Idle || !play_primed_ || p_.dirty();
     if (sync_due_)
         p_.save();
@@ -287,6 +291,28 @@ void SleepRun::count_job(int64_t now)
     at_ = now;
 }
 
+#ifdef FD_PREFETCH
+bool SleepRun::wait_prefetch(int64_t now)
+{
+    if (pf_done_)
+        return false;
+    if (pf_from_ < 0) {
+        if (!p_.prefetching()) {
+            pf_done_ = true;
+            return false;
+        }
+        pf_from_ = now;
+    }
+    if (p_.prefetching() && now - pf_from_ < kSleepPrefetchMs)
+        return true;
+    s_.log("wait prefetch " + std::to_string(now - pf_from_));
+    log_info("funeos: sleep wait prefetch %lld ms\n", (long long)(now - pf_from_));
+    at_ = now;
+    pf_done_ = true;
+    return false;
+}
+#endif
+
 SleepWake SleepRun::tick(int64_t now, bool gate_ok)
 {
     reap();
@@ -298,6 +324,10 @@ SleepWake SleepRun::tick(int64_t now, bool gate_ok)
     if (stage_ == SleepStage::Winding) {
         if (posted_ && reply_ == 0)
             return abort("bt", EBUSY, false);
+#ifdef FD_PREFETCH
+        if (mode_ == SleepMode::Play && wait_prefetch(now))
+            return {};
+#endif
         if (mode_ == SleepMode::Play && (!posted_ || reply_ == 1) && p_.lpa_ready()) {
             if (th_.joinable())
                 return abort("count", EBUSY, false);

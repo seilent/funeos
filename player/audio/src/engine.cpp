@@ -562,6 +562,8 @@ void Engine::set_refill_batch(bool screen_off)
 {
     screen_off_ = screen_off;
     dec_w_.wake(WakeCmd);
+    if constexpr (fd::board::kMem.prefetch > 0)
+        prefetch::screen_off(screen_off);
 }
 
 void Engine::set_long_buffer(bool on)

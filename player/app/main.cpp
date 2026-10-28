@@ -6614,6 +6614,9 @@ struct RunPorts : SleepPorts {
                std::to_string(engine->xruns());
     }
     bool dirty() override { return player->state_dirty() || prefs->due() >= 0 || eq->due() >= 0; }
+#ifdef FD_PREFETCH
+    bool prefetching() override { return fa::prefetch::busy(); }
+#endif
     std::function<void()> on_woke;
     const int* jack_fd = nullptr;
 };

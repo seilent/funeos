@@ -132,8 +132,8 @@ constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/funeos";
 constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/file";
 constexpr bool kUacFeedback = false;
 constexpr bool kSdManaged = true;
-constexpr MemBudget kMem{GateMode::Total, 142336, 0, true, 72351744, 9437184, 2359296, 32, 4194304, 1048576, 262144, 0,
-                         3937428, 791700, 3979560};
+constexpr MemBudget kMem{GateMode::Total, 142336, 0, true, 72351744, 9437184, 2359296, 32, 4194304, 1048576, 262144,
+                         268435456, 3937428, 791700, 3979560};
 constexpr bool kArtAhead = false;
 constexpr long kAheadFloorKb = 9728;
 constexpr long kAheadSwitchKb = 5888;

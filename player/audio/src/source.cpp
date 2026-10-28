@@ -11,6 +11,8 @@
 #include <utility>
 #include <vector>
 
+#include "prefetch.h"
+
 namespace fa {
 
 namespace {
@@ -179,6 +181,10 @@ void ReadAhead::close_all()
 {
     close_slot(slot_[0]);
     close_slot(slot_[1]);
+    if constexpr (fd::board::kMem.prefetch > 0) {
+        prefetch::closed(this, 0);
+        prefetch::closed(this, 1);
+    }
 }
 
 static int open_file(const std::string& path, int64_t& size)
@@ -223,6 +229,8 @@ bool ReadAhead::open_current(const std::string& path, bool carry)
     s.kind = Slot::Kind::File;
     s.path = path;
     s.started = true;
+    if constexpr (fd::board::kMem.prefetch > 0)
+        prefetch::opened(this, 0, path);
     return true;
 }
 
@@ -242,6 +250,8 @@ void ReadAhead::adopt_current(const std::string& path, std::shared_ptr<StreamSou
 bool ReadAhead::open_next(const std::string& path)
 {
     close_slot(slot_[1]);
+    if constexpr (fd::board::kMem.prefetch > 0)
+        prefetch::closed(this, 1);
     if (stream_claimed(path))
         return false;
     Slot& s = slot_[1];
@@ -250,6 +260,8 @@ bool ReadAhead::open_next(const std::string& path)
         return false;
     s.kind = Slot::Kind::File;
     s.path = path;
+    if constexpr (fd::board::kMem.prefetch > 0)
+        prefetch::opened(this, 1, path);
     return true;
 }
 
@@ -258,6 +270,8 @@ bool ReadAhead::rotate()
     close_slot(slot_[0]);
     slot_[0] = std::move(slot_[1]);
     slot_[1] = Slot{};
+    if constexpr (fd::board::kMem.prefetch > 0)
+        prefetch::rotated(this);
     Slot& s = slot_[0];
     if (s.kind == Slot::Kind::None)
         return false;
@@ -313,6 +327,8 @@ bool ReadAhead::fill(Slot& s, uint64_t at)
     s.file_hi += r;
     bytes_read_ += uint64_t(r);
     reads_++;
+    if constexpr (fd::board::kMem.prefetch > 0)
+        prefetch::reading(this, &s == &slot_[1] ? 1 : 0, s.file_hi);
     return true;
 }
 

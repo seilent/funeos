@@ -16,7 +16,7 @@ esac
 
 fa_srcs=(eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_adts dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state
     jack resample ratestage pipesink xfeed width tube)
-[[ $board == a105 ]] && fa_srcs+=(jackext)
+[[ $board == a105 ]] && fa_srcs+=(jackext prefetch)
 
 dr_rev=dfe8377631000664666519fdb83da193fd8037f4
 headers=(

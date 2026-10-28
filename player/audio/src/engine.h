@@ -13,6 +13,7 @@
 #include "eq.h"
 #include "format.h"
 #include "live.h"
+#include "prefetch.h"
 #include "resample.h"
 #include "ring.h"
 #include "sink.h"
@@ -314,7 +315,13 @@ public:
     uint32_t rerenders() const { return rerenders_.load(); }
     uint32_t flushes() const { return flushes_.load(std::memory_order_acquire); }
     uint32_t rerendered() const { return rerendered_.load(); }
-    bool held() const { return (deferred_ && !started_) || (held_ack_.load() == hold_req_ && held_.load()); }
+    bool held() const
+    {
+        bool ok = (deferred_ && !started_) || (held_ack_.load() == hold_req_ && held_.load());
+        if constexpr (fd::board::kMem.prefetch > 0)
+            return ok && prefetch::open_fds() == 0;
+        return ok;
+    }
     int output_tid() const { return out_tid_.load(); }
     int decode_tid() const { return dec_tid_.load(); }
     uint32_t xruns() const { return xruns_.load(); }

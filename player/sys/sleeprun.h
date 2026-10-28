@@ -6,6 +6,7 @@
 #include <string>
 #include <thread>
 
+#include "../board/board.h"
 #include "sleep.h"
 
 namespace fd {
@@ -27,6 +28,9 @@ public:
     virtual bool jack_pending() { return false; }
     virtual std::string lpa_note() { return ""; }
     virtual bool dirty() { return true; }
+#ifdef FD_PREFETCH
+    virtual bool prefetching() { return false; }
+#endif
 };
 
 using CountRead = std::function<bool(const std::string& path, std::string& out)>;
@@ -45,6 +49,9 @@ struct SleepWake {
 constexpr int64_t kSleepWindMs = 5000;
 constexpr int64_t kSleepCountMs = 3000;
 constexpr int kSleepFails = 3;
+#ifdef FD_PREFETCH
+constexpr int64_t kSleepPrefetchMs = 10000;
+#endif
 
 class SleepRun {
 public:
@@ -82,6 +89,11 @@ private:
     void count_job(int64_t now);
     void finish();
     void reap();
+#ifdef FD_PREFETCH
+    bool wait_prefetch(int64_t now);
+    int64_t pf_from_ = -1;
+    bool pf_done_ = false;
+#endif
 
     Sleeper& s_;
     SleepPorts& p_;

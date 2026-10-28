@@ -58,18 +58,21 @@ seq=$("$repo/build/sign/fwseq.sh" "$version")
 [[ $asan == 0 || $asan == 1 ]] || { echo "build.sh: FUNEOS_ASAN $asan, want 0 or 1" >&2; exit 2; }
 [[ $tsan == 0 || $tsan == 1 ]] || { echo "build.sh: FUNEOS_TSAN $tsan, want 0 or 1" >&2; exit 2; }
 [[ $asan == 1 && $tsan == 1 ]] && { echo "build.sh: FUNEOS_ASAN and FUNEOS_TSAN together" >&2; exit 2; }
+unset link_only
+helpers=()
+((net)) && helpers=("FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo")
 host=$out/host htarget=host san=() senv=() tests_dir=$out/tmp/tests suite_def=300
 if [[ $asan == 1 ]]; then
     host=$out/asan htarget=asan tests_dir=$out/tmp/asan-tests suite_def=900
     san=(-fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map="$repo"=.)
     senv=(FUNEOS_TEST_NO_RSS=1 "ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1}"
         "UBSAN_OPTIONS=${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1:suppressions=$here/audio/tests/ubsan.supp}"
-        "FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo")
+        "${helpers[@]}")
 elif [[ $tsan == 1 ]]; then
     host=$out/tsan htarget=tsan tests_dir=$out/tmp/tsan-tests suite_def=2700
     san=(-fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map="$repo"=.)
     senv=(FUNEOS_TEST_NO_RSS=1 "TSAN_OPTIONS=${TSAN_OPTIONS:-halt_on_error=1:second_deadlock_stack=1}"
-        "FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo")
+        "${helpers[@]}")
 fi
 suite_secs=${FUNEOS_TEST_SUITE_SECS:-$suite_def}
 [[ $suite_secs =~ ^[0-9]+$ ]] && ((suite_secs > 0)) ||
@@ -305,6 +308,7 @@ audio() {
 binary() {
     local b=$1
     shift
+    [[ -z ${link_only+x} || " ${link_only[*]} " == *" $b "* ]] || return 0
     "$@" -o "$b.$BASHPID.tmp" && mv "$b.$BASHPID.tmp" "$b"
 }
 
@@ -476,7 +480,7 @@ compile() {
         "$ob/core_curves.cpp.o" -lpthread
     pool binary "$dir/funeos-wdt" "$cxx" "$@" "$ob/tools_wdt.cpp.o"
     drain
-    if [[ $testkey == 0 ]]; then
+    if [[ $testkey == 0 && -z ${link_only+x} ]]; then
         python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos" "$dir/funeos-fwsig"
         [[ $dir == "$host" ]] && python3 "$here/sig/keys.py" --absent "$repo/build/sign" "$dir/funeos-fwsig-test" 2> /dev/null &&
             { echo "build.sh: $dir/funeos-fwsig-test carries no test key" >&2; return 1; }
@@ -499,9 +503,21 @@ dbus_for() {
     dbus_inc=(-I"$dbus_dir/include/dbus-1.0" -I"$dbus_dir/lib/dbus-1.0/include")
 }
 
+plain_helpers() {
+    local host=$out/host aobjs=() atest=() link_only=("${helpers[@]#*=}") h
+    audio host
+    compile g++ "$host" "" "${dbus_inc[@]}"
+    for h in "${link_only[@]}"; do
+        [[ -f $h && -x $h ]] || { echo "build.sh: no plain helper $h for the $htarget suites" >&2; exit 1; }
+    done
+}
+
 build_host() {
     audio "$htarget"
     dbus_for "$bt_out/host"
+    if [[ $htarget != host ]] && ((${#helpers[@]})); then
+        plain_helpers
+    fi
     compile g++ "$host" "" "${san[@]}" "${dbus_inc[@]}"
     echo "build.sh: $host/funeos"
 }

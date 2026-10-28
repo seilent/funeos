@@ -191,7 +191,7 @@ std::string PairPage::count() const
     if (down_)
         return "unavailable";
     if (m_.window == BtWindow::Companion)
-        return "pairing " + std::to_string(bt_seconds(m_, now_));
+        return m_.approved.empty() ? "pairing " + std::to_string(bt_seconds(m_, now_)) : "pairing";
     if (connected_)
         return "connected";
     if (paired_)
@@ -268,7 +268,9 @@ void PairPage::draw_count(Canvas& c, int64_t now)
 
 void PairPage::draw_content(Canvas& c, int64_t now)
 {
-    int sweep = m_.window == BtWindow::Companion ? 360 * bt_seconds(m_, now) / (tok::bt_pairingS >> kFxBits) : 0;
+    int sweep = m_.window == BtWindow::Companion && m_.approved.empty()
+                    ? 360 * bt_seconds(m_, now) / (tok::bt_pairingS >> kFxBits)
+                    : 0;
     if (!pairing_.draw(c, fonts_, glyphs_, hint(), sweep, pulse_scale(ring_pulse_, now), press_.draw(now)))
         retry_ = true;
 }

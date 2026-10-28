@@ -128,6 +128,7 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
 {
     BtPhone was = phone_;
     bool had_window = m_.window == BtWindow::Receiver;
+    bool bonded = !m.bonding.empty() && (m.bonding != m_.bonding || m.pair_confirms != m_.pair_confirms);
     m_ = m;
     present_ = present;
     down_ = bt_down(m_, present_, lost);
@@ -143,7 +144,7 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
     if (phone_.active && !was.active)
         phone_focus_ = 1;
     build(now);
-    if (had_window && m_.window == BtWindow::None && phone_.connected && pivot_ == Pairing) {
+    if (((had_window && m_.window == BtWindow::None && phone_.connected) || bonded) && pivot_ == Pairing) {
         if (visible_) {
             switch_pivot(Phone, now);
         } else {

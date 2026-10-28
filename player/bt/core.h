@@ -81,7 +81,7 @@ struct BtModel {
     std::vector<std::string> uuids;
     BtWindow window = BtWindow::None, pending = BtWindow::None;
     int64_t window_end = 0;
-    std::string pair_target, pair_failed;
+    std::string pair_target, pair_failed, bonding, approved;
     std::vector<BtDevice> devices;
     std::vector<BtPcm> pcms;
     std::vector<BtPlayer> players;
@@ -91,7 +91,7 @@ struct BtModel {
     bool companion = false, profile = false;
     std::string companion_phone;
     std::vector<std::string> allow;
-    uint32_t trust_writes = 0;
+    uint32_t trust_writes = 0, pair_confirms = 0;
     std::vector<std::string> phones_a2dp;
 };
 
@@ -329,6 +329,8 @@ private:
     void open_companion(int64_t now);
     void close_companion(const std::string& keep, bool live = true);
     int64_t window_due() const;
+    void end_bonding();
+    void refuse_held();
     void drop_held();
     bool kept(const std::string& path) const;
     void remove_device(const std::string& path, const char* why);
@@ -425,7 +427,7 @@ private:
     bool starting_ = false, exiting_ = false, stop_due_ = false, ready_due_ = false;
     uint32_t held_ = 0;
     std::string held_dev_, approved_, sink_check_, sink_prev_;
-    int64_t approved_at_ = -1;
+    int64_t approved_at_ = -1, bonding_end_ = -1;
     std::set<std::string> bonded_at_open_, removing_;
     std::map<uint32_t, std::string> removes_;
     int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1, suspend_until_ = -1;

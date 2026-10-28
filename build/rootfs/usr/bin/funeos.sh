@@ -8,6 +8,8 @@ d=$r/data/funeos
 lock=$t/funeos.launcher.lock
 tick=$t/funeos.tick
 log=$t/funeos.log
+boot=$r/tmp/funeos-boot
+late_s=30
 runs=$d/runs
 net=$d/crashnet
 crashes=$t/funeos.crashes
@@ -60,6 +62,12 @@ num() {
         ??????????*) v=999999999 ;;
     esac
     echo "$v"
+}
+
+rec() {
+    local up x
+    read up x < /proc/uptime
+    echo "$up $*" >> "$boot"
 }
 
 put() {
@@ -304,7 +312,29 @@ lock_take() {
     return 1
 }
 
+late() {
+    local why up x
+    [ $fam = x1600 ] && [ -x "$r/usr/libexec/funeos-late" ] && [ ! -d "$t/funeos.late.run" ] || return 0
+    if [ -e "$t/funeos.home" ]; then
+        why=home
+    elif [ "$1" = exit ]; then
+        why=exit
+    else
+        up=
+        read up x 2> /dev/null < "$r/proc/uptime"
+        up=${up%%.*}
+        case $up in ''|*[!0-9]*) return 0 ;; esac
+        [ $up -ge $late_s ] || return 0
+        why=uptime
+    fi
+    mkdir "$t/funeos.late.run" 2> /dev/null || return 0
+    rec late start $why
+    ( setsid nice -n 10 sh -c 'echo 0 > "$FUNEOS_ROOT/proc/self/oom_score_adj"; exec "$FUNEOS_ROOT/usr/libexec/funeos-late"' \
+        < /dev/null > /dev/null 2>&1 3>&- & )
+}
+
 marks() {
+    late "$1"
     if [ $seen_h = 0 ] && [ -e "$t/funeos.healthy" ]; then
         seen_h=1
         put_n 0
@@ -829,7 +859,7 @@ watch() {
         wait "$child"
         status=$?
     done
-    marks
+    marks exit
 }
 
 launch() {
@@ -851,7 +881,11 @@ launch() {
     trap '' USR1
     if [ -x "$r/usr/bin/adbon" ]; then
         read -r u 2>/dev/null < "$r/sys/kernel/config/usb_gadget/adb_demo/UDC"
-        [ -n "$u" ] || "$r/usr/bin/adbon" < /dev/null > /dev/null 2>&1
+        if [ -z "$u" ]; then
+            rec adbon start
+            "$r/usr/bin/adbon" < /dev/null > /dev/null 2>&1
+            rec adbon end $?
+        fi
     fi
     run_dir || { mtp_strays; run_dir; } || { say "run dir $t not usable, not started"; exit 1; }
     : >> "$log"
@@ -920,13 +954,17 @@ launch() {
             mode=safe
         fi
         rm -f "$t/funeos.stop" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.poweroff" \
-            "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit" "$d/tefail.session"
+            "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit" "$t/funeos.home" "$d/tefail.session"
         [ -e "$d/tefail.boot" ] && mv -f "$d/tefail.boot" "$d/tefail.session"
         seen_h=0
         seen_s=0
         put_n $((n + 1))
         gadget
-        [ $fam = x1600 ] && [ $first = 1 ] && card
+        if [ $fam = x1600 ] && [ $first = 1 ]; then
+            rec card start
+            card
+            rec card end $?
+        fi
         first=0
         [ $fam = x1600 ] && svc_strays
         for p in $(pidof adbd sys_server); do
@@ -952,6 +990,7 @@ launch() {
             exec "$bin" $arg
         ) 3>&- < /dev/null >> "$log" 2>&1 &
         child=$!
+        rec funeos exec $child
         asked=0
         checked=0
         put "$lock/child" "$child"

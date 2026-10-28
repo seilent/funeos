@@ -1,0 +1,8 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+t=$r/tmp/funeos
+read up x < /proc/uptime
+echo "$up" > "$t/funeos.late.tmp" && mv -f "$t/funeos.late.tmp" "$t/funeos.late"
+echo "$up late done" >> "$r/tmp/funeos-boot"
+exit 0

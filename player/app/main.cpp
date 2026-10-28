@@ -5324,6 +5324,7 @@ int run_scan(int argc, char** argv)
 
 int main(int argc, char** argv)
 {
+    int64_t at_main = clock_ms(CLOCK_BOOTTIME);
     bool safe = argc > 1 && strcmp(argv[1], "--safe") == 0;
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, nullptr, _IOLBF, 0);
@@ -5342,6 +5343,7 @@ int main(int argc, char** argv)
     Fonts fonts;
     if (!fonts.open(font_dir, {fall + "/default.otf", fall + "/Korean.ttf"}))
         return 1;
+    int64_t at_fonts = clock_ms(CLOCK_BOOTTIME);
 
     std::string shot = env("FUNEOS_SHOT", "");
     if (!shot.empty())
@@ -5371,12 +5373,18 @@ int main(int argc, char** argv)
     }
     if (!p.open(env("FD_PRESENT", pace ? "warp+te" : "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;
+    int64_t at_fb = clock_ms(CLOCK_BOOTTIME);
     p.set_tefail(tefail);
     Input in;
     in.open_all(getenv("FUNEOS_TOUCHLOG") != nullptr);
+    int64_t at_input = clock_ms(CLOCK_BOOTTIME);
     Markers mk;
     mk.start(env("FUNEOS_RUN_DIR", "/tmp/funeos"), env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/healthy_s",
              env("FUNEOS_DATA_DIR", "/data/funeos") + "/clean");
+    mk.stamp("main", at_main);
+    mk.stamp("fonts", at_fonts);
+    mk.stamp("fb", at_fb);
+    mk.stamp("input", at_input);
     MemGate gate;
     gate.start({"/proc/self", env("FUNEOS_RUN_DIR", "/tmp/funeos"), env("FUNEOS_DEV_DIR", "/data/funeos/dev")},
                board::kMemGateKb);
@@ -6146,8 +6154,9 @@ int main(int argc, char** argv)
                 CardView cv;
                 std::shared_ptr<const Snapshot> snap = library.take(&newest, &folders, &moves, &search, &cv);
                 if (snap && cv.gen == cv.latest) {
-                    log_info("funeos: library snapshot %u tracks %u albums %u artists%s%s\n", snap->tracks(),
-                             snap->albums(), snap->artists(), cv.dir.empty() ? "" : ", ", cv.dir.c_str());
+                    log_info("funeos: library snapshot %u tracks %u albums %u artists%s%s at %lld ms\n", snap->tracks(),
+                             snap->albums(), snap->artists(), cv.dir.empty() ? "" : ", ", cv.dir.c_str(),
+                             (long long)nms);
                     fonts.set_copy_card(cv.dir);
                     app.set_library(snap, std::move(newest), std::move(folders), moves, std::move(search), cv);
                 } else if (snap) {

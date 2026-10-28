@@ -3,9 +3,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "../lib/util.h"
+#include "clock.h"
 #include "log.h"
 
 namespace fd {
@@ -50,10 +52,29 @@ bool Markers::early_crash(const std::string& runs_file)
     return n >= 2;
 }
 
+void Markers::stamp(const char* name, int64_t boot_ms) { stamps_.push_back({name, boot_ms}); }
+
 void Markers::first_frame(int64_t now)
 {
-    if (first_ < 0)
-        first_ = now;
+    if (first_ >= 0)
+        return;
+    first_ = now;
+    if (dir_.empty())
+        return;
+    std::string body;
+    for (const auto& s : stamps_)
+        body += s.first + " " + std::to_string(s.second) + "\n";
+    body += "home " + std::to_string(clock_ms(CLOCK_BOOTTIME)) + "\n";
+    put(dir_ + "/funeos.home", body);
+    int fd = ::open((dir_ + "/funeos.tick").c_str(), O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return;
+    struct stat st;
+    if (fstat(fd, &st) == 0 && S_ISFIFO(st.st_mode)) {
+        ssize_t n = write(fd, "\n", 1);
+        (void)n;
+    }
+    ::close(fd);
 }
 
 void Markers::heartbeat(int64_t now)

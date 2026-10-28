@@ -1,0 +1,28 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+
+boot_rec() {
+    local up x
+    read up x < /proc/uptime
+    echo "$up $*" >> "$r/tmp/funeos-boot"
+}
+
+source "$r/etc/profile"
+for i in "$r"/etc/init.d/S??*; do
+    [ ! -f "$i" ] && continue
+    boot_rec "${i##*/}" start
+    case "$i" in
+        *.sh)
+            (
+                trap - INT QUIT TSTP
+                set start
+                . $i
+            )
+            ;;
+        *)
+            $i start
+            ;;
+    esac
+    boot_rec "${i##*/}" end $?
+done

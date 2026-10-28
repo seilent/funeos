@@ -51,6 +51,11 @@ public:
     void key_down(int64_t now) { press_.key_down(focus_, focused() != nullptr, now); }
     void key_up(int64_t now) { press_.key_up(now); }
     const PressSlots& presses() const { return press_; }
+    void presses_drawn(int64_t now)
+    {
+        press_.draw(press_.on.item, now);
+        press_.draw(press_.back.item, now);
+    }
     void tile_center(int i, fx& x, fx& y) const
     {
         x = tile_x(i) + tok::qpTile / 2;

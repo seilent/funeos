@@ -1193,6 +1193,9 @@ void App::draw_pan(int64_t now, Presenter& p)
     home_press_.draw(now);
     home_items_.draw(home_items_.on.item, now);
     home_items_.draw(home_items_.back.item, now);
+    qp_.presses_drawn(now);
+    if (pan_drag_)
+        front_dirty_ = false;
     if (pan_drag_ || now < pan_.end())
         return;
     pan_stop(now);

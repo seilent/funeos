@@ -11,6 +11,15 @@ inline uint32_t dsd_rate_ratio(uint32_t dsd_rate)
     return k == 1 || k == 2 || k == 4 || k == 8 ? k : 0;
 }
 
+constexpr uint32_t dsd_out_rate(uint32_t top)
+{
+    return fd::board::kPcmRateMax && top > fd::board::kPcmRateMax && top > 44100 ? dsd_out_rate(top / 2) : top;
+}
+
+constexpr uint32_t kDsdOut441 = dsd_out_rate(352800), kDsdOut48 = dsd_out_rate(384000);
+static_assert(!fd::board::kPcmRateMax || (kDsdOut441 <= fd::board::kPcmRateMax && kDsdOut48 <= fd::board::kPcmRateMax),
+              "both DSD families convert at or under the PCM ceiling");
+
 inline uint32_t dsd_pcm_rate(uint32_t dsd_rate)
 {
     return !dsd_rate_ratio(dsd_rate) ? 0 : dsd_rate % 2822400 == 0 ? 352800 : 384000;

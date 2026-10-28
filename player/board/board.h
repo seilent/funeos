@@ -31,3 +31,4 @@ static_assert((fd::board::kJackKind == fd::board::JackKind::Extcon) == (*fd::boa
               "an extcon jack names its class dir and device");
 static_assert(!fd::board::kJackDetectMs || (fd::board::kPcmNeedsJack && fd::board::kOutputPortOff >= 0),
               "a codec jack detect wait needs the jack gate and a route off value");
+static_assert(!fd::board::kPcmRateMax || fd::board::kPcmRateMax >= 192000, "a PCM ceiling keeps 192 kHz");

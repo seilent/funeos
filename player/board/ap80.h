@@ -135,6 +135,7 @@ constexpr bool kBtCleared = true;
 constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;
 constexpr uint32_t kPcmRateMin = 0;
+constexpr uint32_t kPcmRateMax = 0;
 constexpr const char* kInternalCardId = "ap80";
 constexpr bool kCompanionCleared = true;
 constexpr int kPhoneRingKb = 0;

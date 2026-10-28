@@ -279,6 +279,7 @@ public:
     void set_options(const ArtOptions& o) { opts_ = o; }
     void set_append(bool ok) { append_ok_ = ok; }
     void set_writable(bool on);
+    void set_screen(bool on);
     int event_fd() const { return efd_; }
     bool take(ArtResult& r);
     void fetch(const std::string& path);
@@ -383,7 +384,7 @@ private:
         bool pane = false;
         uint64_t key = 0;
         uint32_t gen = 0, pos = 0;
-        bool pre = false;
+        bool pre = false, list = false;
     };
     struct Read {
         std::string path;
@@ -429,8 +430,12 @@ private:
     bool is_bad(const ArtSource& s) const;
     void mark_bad(const ArtSource& s);
     bool arena_ready();
+    void clear_suspect(const ArtSource& s);
+    bool fills_due() const { return writable_ && !fills_.empty() && (!board::kArtAskedFirst || screen_); }
     bool write_inflight(const ArtSource& s);
     void clear_inflight();
+    bool open_marker();
+    void close_marker();
     void recover();
     bool settle();
     void apply_dir();
@@ -517,7 +522,8 @@ private:
     std::deque<ArtResult> done_;
     std::deque<Read> reads_;
     std::deque<FileRead> read_done_;
-    std::vector<Bad> bad_;
+    std::vector<Bad> bad_, suspect_;
+    int mark_fd_ = -1;
     ArtistStore store_;
     std::deque<PushJob> pushes_;
     ArtistKeys prune_;
@@ -564,7 +570,7 @@ private:
     std::atomic<size_t> backlog_{0};
     bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false, prune_due_ = false;
     bool gone_ = false, clear_ = false, rerun_ = false, dir_pending_ = false, incomplete_logged_ = false;
-    bool walk_rush_ = false, writable_ = true;
+    bool walk_rush_ = false, writable_ = true, screen_ = true;
     int64_t work_ns_ = 0;
     std::string want_dir_;
     std::atomic<uint32_t> gen_{0}, ack_{0};

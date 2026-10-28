@@ -358,6 +358,15 @@ void j_progress(j_common_ptr c)
     }
 }
 
+int thumb_top(uint32_t want)
+{
+    int top = 0;
+    for (int i = 0; i < kThumbCount; i++)
+        if (want >> i & 1)
+            top = std::max(top, kThumbSizes[i]);
+    return board::kArtAskedFirst && top ? top : kThumbMax;
+}
+
 ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
 {
     jpeg_decompress_struct c;
@@ -391,7 +400,7 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
         jpeg_destroy_decompress(&c);
         return ArtStatus::Capped;
     }
-    int target = kThumbMax;
+    int target = thumb_top(out.want);
     c.out_color_space = JCS_EXT_BGRX;
     c.dct_method = JDCT_IFAST;
     c.do_fancy_upsampling = FALSE;
@@ -553,7 +562,7 @@ ArtStatus png(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     Sizes z;
     uint8_t* raw = (uint8_t*)arena.alloc(row_bytes);
     uint32_t* row = (uint32_t*)arena.alloc(row_bytes);
-    if (!raw || !row || !acc.init(arena, w, h, kThumbMax) || !z.init(arena, acc, out.want))
+    if (!raw || !row || !acc.init(arena, w, h, thumb_top(out.want)) || !z.init(arena, acc, out.want))
         return fail(ArtStatus::Failed, "arena");
     r = spng_decode_image(ctx, nullptr, 0, SPNG_FMT_RGBA8, SPNG_DECODE_PROGRESSIVE | SPNG_DECODE_TRNS);
     if (r)
@@ -1222,6 +1231,7 @@ void ArtService::stop()
         ::close(efd_);
         efd_ = -1;
     }
+    close_marker();
 }
 
 bool ArtService::queue(const ArtSource& s, int px, const ArtSource* alt, bool first, bool pane)
@@ -1253,6 +1263,7 @@ bool ArtService::queue(const ArtSource& s, int px, const ArtSource* alt, bool fi
     auto it = std::find_if(jobs_.begin(), jobs_.end(), same);
     if (it != jobs_.end()) {
         it->pane = it->pane || pane;
+        it->list = it->list && pane;
         if (first) {
             promote_locked(s.id, px);
         } else if (it + 1 != jobs_.end()) {
@@ -1273,7 +1284,7 @@ bool ArtService::queue(const ArtSource& s, int px, const ArtSource* alt, bool fi
         job = std::move(*a);
         ahead_.erase(a);
     }
-    job.pane = pane;
+    job.pane = job.list = pane;
     if (first) {
         if (first_on_)
             jobs_.push_front(std::move(first_));
@@ -1301,8 +1312,17 @@ void ArtService::request(const ArtSource& s, int px, const ArtSource* alt, bool 
 void ArtService::request(const std::vector<std::pair<ArtSource, int>>& asks)
 {
     if (sync_) {
-        for (const auto& a : asks)
-            request(a.first, a.second);
+        for (const auto& a : asks) {
+            bool go;
+            {
+                std::lock_guard<std::mutex> l(mu_);
+                go = queue(a.first, a.second, nullptr, false, true);
+            }
+            Job j{a.first, a.second, ArtSource()};
+            j.pane = j.list = true;
+            if (go)
+                work(j);
+        }
         return;
     }
     bool go = false;
@@ -1549,6 +1569,19 @@ void ArtService::set_writable(bool on)
             return;
         fills_.insert(fills_.end(), std::make_move_iterator(kept_.begin()), std::make_move_iterator(kept_.end()));
         kept_.clear();
+    }
+    cv_.notify_all();
+}
+
+void ArtService::set_screen(bool on)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (on == screen_)
+            return;
+        screen_ = on;
+        if (!on || fills_.empty())
+            return;
     }
     cv_.notify_all();
 }
@@ -3298,14 +3331,56 @@ void ArtService::mark_bad(const ArtSource& s)
 
 bool ArtService::arena_ready() { return arena_.cap() || arena_.init(kArtArena); }
 
+void ArtService::clear_suspect(const ArtSource& s)
+{
+    auto same = [&](const Bad& b) { return b.id == s.id && b.mtime == s.mtime && b.size == s.size; };
+    auto it = std::remove_if(suspect_.begin(), suspect_.end(), same);
+    if (it == suspect_.end())
+        return;
+    suspect_.erase(it, suspect_.end());
+    std::vector<uint8_t> b(suspect_.size() * sizeof(Bad));
+    memcpy(b.data(), suspect_.data(), b.size());
+    std::string path = data_ + "/art.suspect";
+    if (persist_)
+        persist_->write(path, std::move(b));
+    else
+        write_atomic(path, b.data(), b.size());
+}
+
+bool ArtService::open_marker()
+{
+    if (mark_fd_ < 0) {
+        std::string path = data_ + "/art.inflight";
+        mark_fd_ = ::open(path.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+    }
+    return mark_fd_ >= 0;
+}
+
+void ArtService::close_marker()
+{
+    if (mark_fd_ >= 0) {
+        ::close(mark_fd_);
+        mark_fd_ = -1;
+    }
+}
+
 bool ArtService::write_inflight(const ArtSource& s)
 {
     Bad b{s.id, s.mtime, s.size};
+    if constexpr (board::kArtAskedFirst)
+        return open_marker() && pwrite(mark_fd_, &b, sizeof b, 0) == (ssize_t)sizeof b && fdatasync(mark_fd_) == 0;
     return write_atomic(data_ + "/art.inflight", &b, sizeof b);
 }
 
 void ArtService::clear_inflight()
 {
+    if constexpr (board::kArtAskedFirst) {
+        Bad z{};
+        if (mark_fd_ >= 0 && pwrite(mark_fd_, &z, sizeof z, 0) != (ssize_t)sizeof z)
+            fprintf(stderr, "funeos: art marker clear: %s\n", strerror(errno));
+        close_marker();
+        return;
+    }
     unlink((data_ + "/art.inflight").c_str());
     fsync_dir(data_);
 }
@@ -3317,17 +3392,51 @@ void ArtService::recover()
         bad_.resize(b.size() / sizeof(Bad));
         memcpy(bad_.data(), b.data(), b.size());
     }
+    if (board::kArtAskedFirst && read_file(data_ + "/art.suspect", b, 1 << 20) && b.size() % sizeof(Bad) == 0) {
+        suspect_.resize(b.size() / sizeof(Bad));
+        memcpy(suspect_.data(), b.data(), b.size());
+    }
     if (read_file(data_ + "/art.inflight", b, 1024) && b.size() == sizeof(Bad)) {
         Bad x;
         memcpy(&x, b.data(), sizeof x);
-        fprintf(stderr, "funeos: art %016llx crashed a decode, negative cache\n", (unsigned long long)x.id);
-        bad_.erase(std::remove_if(bad_.begin(), bad_.end(), [&](const Bad& o) { return o.id == x.id; }), bad_.end());
-        bad_.push_back(x);
-        std::vector<uint8_t> all(bad_.size() * sizeof(Bad));
-        memcpy(all.data(), bad_.data(), all.size());
-        write_atomic(data_ + "/art.bad", all.data(), all.size());
+        auto same = [&](const Bad& o) { return o.id == x.id && o.mtime == x.mtime && o.size == x.size; };
+        bool set = x.id || x.mtime || x.size;
+        if (board::kArtAskedFirst && set && std::none_of(suspect_.begin(), suspect_.end(), same)) {
+            fprintf(stderr, "funeos: art %016llx crashed a decode, suspect\n", (unsigned long long)x.id);
+            suspect_.push_back(x);
+            std::vector<uint8_t> all(suspect_.size() * sizeof(Bad));
+            memcpy(all.data(), suspect_.data(), all.size());
+            write_atomic(data_ + "/art.suspect", all.data(), all.size());
+        } else if (set) {
+            fprintf(stderr, "funeos: art %016llx crashed a decode, negative cache\n", (unsigned long long)x.id);
+            bad_.erase(std::remove_if(bad_.begin(), bad_.end(), [&](const Bad& o) { return o.id == x.id; }),
+                       bad_.end());
+            bad_.push_back(x);
+            std::vector<uint8_t> all(bad_.size() * sizeof(Bad));
+            memcpy(all.data(), bad_.data(), all.size());
+            write_atomic(data_ + "/art.bad", all.data(), all.size());
+            if constexpr (board::kArtAskedFirst) {
+                ArtSource g;
+                g.id = x.id;
+                g.mtime = x.mtime;
+                g.size = x.size;
+                clear_suspect(g);
+            }
+        }
     }
-    clear_inflight();
+    if constexpr (board::kArtAskedFirst) {
+        std::string path = data_ + "/art.inflight";
+        bool fresh = access(path.c_str(), F_OK) != 0;
+        Bad z{};
+        if (!open_marker() || ftruncate(mark_fd_, sizeof z) != 0 ||
+            pwrite(mark_fd_, &z, sizeof z, 0) != (ssize_t)sizeof z || fdatasync(mark_fd_) != 0)
+            fprintf(stderr, "funeos: art marker %s: %s\n", path.c_str(), strerror(errno));
+        close_marker();
+        if (fresh)
+            fsync_dir(data_);
+    } else {
+        clear_inflight();
+    }
     remove_tmp(root_ + "/tmp");
 }
 
@@ -3470,8 +3579,9 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     }
     int64_t t1 = stamp();
     write_inflight(src);
+    bool asked = board::kArtAskedFirst && j.list && !fill;
     Thumbs th;
-    th.want = began && thumbs ? src.want : 0;
+    th.want = began && thumbs && !asked ? src.want : 0;
     th.stop = ahead ? &ahead_stop_ : nullptr;
     th.on_size = opts_.on_size;
     for (int i = 0; i < kThumbCount; i++)
@@ -3511,6 +3621,8 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         failed();
         return;
     }
+    if constexpr (board::kArtAskedFirst)
+        clear_suspect(src);
     if (ahead) {
         bool cut;
         {
@@ -3529,11 +3641,20 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         auto same = [&](const Job& k) { return k.src.id == j.src.id; };
         fills_.erase(std::remove_if(fills_.begin(), fills_.end(), same), fills_.end());
         kept_.erase(std::remove_if(kept_.begin(), kept_.end(), same), kept_.end());
+        uint32_t rest = src.want & ~th.want & ((1u << kThumbCount) - 1);
         if (!writable && thumbs && gen == gen_.load()) {
             std::deque<Job>& q = writable_ ? fills_ : kept_;
             q.push_back(j);
             if (q.size() > kFillMax)
                 q.pop_front();
+        } else if (asked && writable && rest) {
+            Job f = j;
+            f.pane = f.list = false;
+            f.px = thumb_top(rest);
+            (alt ? f.alt : f.src).want = rest;
+            fills_.push_back(std::move(f));
+            if (fills_.size() > kFillMax)
+                fills_.pop_front();
         }
     }
     for (int i = 0; i < kThumbCount; i++)
@@ -3769,7 +3890,7 @@ void ArtService::run()
             };
             auto decodes = [this] {
                 return !decode_hold_.load() &&
-                       (!jobs_.empty() || first_on_ || (!ahead_.empty() && !ahead_off_) || (writable_ && !fills_.empty()) ||
+                       (!jobs_.empty() || first_on_ || (!ahead_.empty() && !ahead_off_) || fills_due() ||
                         bd_pending_ || !boots_.empty() || !gets_.empty() || (writable_ && !renders_.empty()) ||
                         (preload_ok_ && !preloads_.empty() && mono_ns() >= pre_next_));
             };
@@ -3931,7 +4052,7 @@ void ArtService::run()
                     run_promoted_ = run_first_ = run_posted_ = false;
                     ahead_stop_ = false;
                     ahead_run_ = true;
-                } else if (dec && writable_ && !fills_.empty()) {
+                } else if (dec && fills_due()) {
                     j = std::move(fills_.front());
                     fills_.pop_front();
                     fill = true;

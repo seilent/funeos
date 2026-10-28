@@ -7926,6 +7926,8 @@ int main(int argc, char** argv)
         app.tick(nms);
         if (!dev_play.empty() && player.play_file(dev_play))
             dev_play.clear();
+        if constexpr (board::kArtAskedFirst)
+            art.set_screen(app.screen_on());
         prof::src_end(ps);
         ps = prof::src_begin(prof::Link);
         companion.poll(nms);

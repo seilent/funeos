@@ -47,6 +47,7 @@ public:
     void set_card_gate(std::function<bool()> begin, std::function<void()> end);
     void set_card_root(const std::string& root) { card_root_ = root; }
     uint64_t card_writes() const { return card_writes_.load(); }
+    size_t queued();
 
 private:
     struct Job {

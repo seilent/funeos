@@ -223,6 +223,12 @@ void Persist::fail(const Job& j)
         failed_.erase(failed_.begin(), failed_.end() - 64);
 }
 
+size_t Persist::queued()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return q_.size() + (busy_seq_ ? 1 : 0);
+}
+
 uint64_t Persist::done_below()
 {
     std::lock_guard<std::mutex> l(mu_);

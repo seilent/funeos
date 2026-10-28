@@ -36,6 +36,7 @@ namespace {
 
 constexpr int64_t kWalkEveryNs = 200000000;
 constexpr int64_t kLateNs = 500000000;
+constexpr int64_t kSlowJobNs = 300000000;
 constexpr char kThumbMagic[8] = {'F', 'D', 'T', 'H', 'U', 'M', 'B', '1'};
 constexpr size_t kThumbHead = 40;
 constexpr size_t kSrcBuf = 16 * 1024;
@@ -3493,13 +3494,13 @@ bool ArtService::stopped(const Job& j)
 
 void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
 {
-    bool timed = log_info_on() && !fill && !ahead;
+    bool timed = log_info_on() && !fill && !ahead, clocked = log_info_on();
     auto probe = [&](const ArtSource& s) {
         bool page = timed && j.src.thumbs && s.kind != ArtKind::None && paged(thumb_path(root_, j.px, s.id));
         return page ? ArtPath::Page : ArtPath::Card;
     };
     ArtPath own = probe(j.src), other = probe(j.alt);
-    auto stamp = [timed] { return timed ? mono_ns() : 0; };
+    auto stamp = [clocked] { return clocked ? mono_ns() : 0; };
     int64_t t0 = stamp(), a0 = ahead && log_info_on() ? mono_ns() : 0;
     if (a0)
         log_info("funeos: art ahead %016llx start\n", (unsigned long long)j.src.id);
@@ -3523,23 +3524,34 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         if (a0)
             log_info("funeos: art ahead %016llx posted in %.1f ms\n", (unsigned long long)j.src.id, ms(mono_ns() - a0));
     };
+    size_t queued = clocked && persist_ ? persist_->queued() : 0;
+    const char* what = fill ? "fill" : ahead ? "ahead" : j.pre ? "preload" : j.list ? "list" : "pinned";
+    auto slow_hit = [&](const ArtSource& s) {
+        int64_t ns = clocked ? mono_ns() - t0 : 0;
+        if (ns > kSlowJobNs)
+            log_info("funeos: art slow %s hit %lld ms, persist queue %zu, %s\n", what, (long long)(ns / 1000000),
+                     queued, s.path.c_str());
+    };
     if (ahead && ahead_stop_.load()) {
         stop();
         return;
     }
     bool thumbs = j.src.thumbs;
-    if (thumbs && try_hit(j.src, j, t0, !fill, ahead, own)) {
+    if (thumbs && try_hit(j.src, j, timed ? t0 : 0, !fill, ahead, own)) {
         posted();
+        slow_hit(j.src);
         return;
     }
     bool alt = thumbs && same_picture(j.src, j.alt);
     const ArtSource& src = alt ? j.alt : j.src;
-    if (alt && try_hit(src, j, t0, !fill, ahead, other)) {
+    if (alt && try_hit(src, j, timed ? t0 : 0, !fill, ahead, other)) {
         posted();
+        slow_hit(src);
         return;
     }
     if (thumbs && serve_write(src, j, fill, first, ahead)) {
         posted();
+        slow_hit(src);
         return;
     }
     ArtResult res;
@@ -3606,7 +3618,17 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
     ::close(fd);
     clear_inflight();
+    auto slow = [&](bool stopped) {
+        int64_t ns = clocked ? mono_ns() - t0 : 0;
+        if (ns > kSlowJobNs)
+            log_info("funeos: art slow %s %s %lld ms: lookup %lld read %lld decode %lld scale %lld ms, persist queue "
+                     "%zu, %s\n",
+                     what, stopped ? "stopped job" : "job", (long long)(ns / 1000000), (long long)((t1 - t0) / 1000000),
+                     (long long)(th.read_ns / 1000000), (long long)((t3 - t2 - th.read_ns - th.scale_ns) / 1000000),
+                     (long long)(th.scale_ns / 1000000), queued, src.path.c_str());
+    };
     if (st == ArtStatus::Stopped && ahead) {
+        slow(true);
         stop();
         return;
     }
@@ -3619,6 +3641,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         opts_.on_decode();
     if (st == ArtStatus::Stopped) {
         res.stopped = true;
+        slow(true);
         post(std::move(res));
         return;
     }
@@ -3629,6 +3652,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         if (!cut && thumbs)
             mark_bad(src);
         res.bad = !cut;
+        slow(false);
         failed();
         return;
     }
@@ -3641,6 +3665,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
             cut = ahead_stop_ && !run_promoted_;
         }
         if (cut) {
+            slow(true);
             stop();
             return;
         }
@@ -3674,6 +3699,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
             thumb_image(th.mem[i].data(), j.px, res.img);
         }
     int64_t t5 = stamp(), read_ns = th.read_ns, scale_ns = th.scale_ns;
+    slow(false);
     if (!fill) {
         post(std::move(res));
         posted();

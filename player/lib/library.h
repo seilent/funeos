@@ -107,6 +107,7 @@ private:
     bool publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bool adopted, bool indexed);
     void publish_lists(PlaylistSet set, uint32_t gen);
     void publish_index(const std::shared_ptr<const Snapshot>& s);
+    void boot_done();
 
     ScanOptions o_;
     Persist* persist_ = nullptr;
@@ -150,6 +151,7 @@ private:
     std::atomic<bool> holding_{false};
     std::atomic<uint32_t> gen_{0}, ack_{0};
     std::atomic<pid_t> tid_{0};
+    bool boot_ = true;
     int efd_ = -1;
 };
 

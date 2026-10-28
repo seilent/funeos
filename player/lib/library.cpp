@@ -382,9 +382,18 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
         }
     }
     signal_fd(efd_);
+    boot_done();
     if (s->tracks())
         publish_index(s);
     return true;
+}
+
+void Library::boot_done()
+{
+    if (!boot_)
+        return;
+    boot_ = false;
+    lower_priority(19, true);
 }
 
 std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t gen)
@@ -447,7 +456,7 @@ void Library::mount_card(const std::string& names, bool canonical, uint32_t gen,
 void Library::run()
 {
     tid_ = self_tid();
-    lower_priority(19, true);
+    boot_ = true;
     std::string err;
     std::shared_ptr<const Snapshot> cur;
     if (cards_)
@@ -539,6 +548,7 @@ void Library::run()
             cv_.notify_all();
             continue;
         }
+        boot_done();
         if (cards_)
             store_.prune(dir_);
         found_ = 0;

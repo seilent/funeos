@@ -124,6 +124,7 @@ public:
     bool dac() const override { return cur_->dac(); }
     bool next_dac() const override { return (want_alt_.load() ? b_ : a_)->dac(); }
     bool lpa() const override { return (want_alt_.load() ? b_ : a_)->lpa(); }
+    bool native_rate(const PcmFormat& f) const override { return (want_alt_.load() ? b_ : a_)->native_rate(f); }
     int poll_fd() const override { return cur_->poll_fd(); }
     bool broken() const override { return cur_->broken(); }
 

@@ -28,6 +28,12 @@ public:
     {
         return fd::board::kLpaSleep && card_ == fd::board::kPcmCard && device_ == fd::board::kPcmDevice;
     }
+    bool native_rate(const PcmFormat& f) const override
+    {
+        if (!*fd::board::kInternalCardId || internal_ == 0)
+            return true;
+        return f.rate >= fd::board::kPcmRateMin && (!fd::board::kPcmRateMax || f.rate <= fd::board::kPcmRateMax);
+    }
     int poll_fd() const override;
     bool broken() const override;
     const char* error() const { return error_; }

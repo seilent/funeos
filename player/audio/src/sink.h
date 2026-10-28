@@ -109,6 +109,7 @@ public:
     virtual bool dac() const { return true; }
     virtual bool next_dac() const { return dac(); }
     virtual bool lpa() const { return false; }
+    virtual bool native_rate(const PcmFormat&) const { return true; }
     virtual int poll_fd() const { return -1; }
     virtual bool broken() const { return false; }
     virtual bool retune(const PcmFormat& in, SinkInfo& info)

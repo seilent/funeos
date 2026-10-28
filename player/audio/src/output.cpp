@@ -801,7 +801,7 @@ void Engine::output_loop()
                long_epoch_.load(std::memory_order_relaxed) != fail_epoch;
     };
     auto can_long = [&](const PcmFormat& f) {
-        return fd::board::kLpaSleep && !(f.pad & (kLiveFlag | kDopFlag)) && sink_->lpa();
+        return fd::board::kLpaSleep && !(f.pad & (kLiveFlag | kDopFlag)) && sink_->lpa() && sink_->native_rate(f);
     };
     auto lp_period_ns = [&]() { return int64_t(info.period) * 1000000000 / std::max(1u, fmt.rate); };
 

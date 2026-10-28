@@ -24,9 +24,6 @@ what=${1:-all}
 version=${FUNEOS_VERSION:-dev}
 [[ $version =~ ^[A-Za-z0-9._+-]+$ ]] || { echo "build.sh: FUNEOS_VERSION $version, want [A-Za-z0-9._+-]" >&2; exit 2; }
 rules=$("$here/tools/rulesid.sh" "$here")
-suite_secs=${FUNEOS_TEST_SUITE_SECS:-300}
-[[ $suite_secs =~ ^[0-9]+$ ]] && ((suite_secs > 0)) ||
-    { echo "build.sh: FUNEOS_TEST_SUITE_SECS $suite_secs, want seconds above 0" >&2; exit 2; }
 only=${FUNEOS_TEST_SUITE:-}
 [[ $only =~ ^[a-z0-9]*$ ]] || { echo "build.sh: FUNEOS_TEST_SUITE $only, want a suite name" >&2; exit 2; }
 picks=()
@@ -61,19 +58,22 @@ seq=$("$repo/build/sign/fwseq.sh" "$version")
 [[ $asan == 0 || $asan == 1 ]] || { echo "build.sh: FUNEOS_ASAN $asan, want 0 or 1" >&2; exit 2; }
 [[ $tsan == 0 || $tsan == 1 ]] || { echo "build.sh: FUNEOS_TSAN $tsan, want 0 or 1" >&2; exit 2; }
 [[ $asan == 1 && $tsan == 1 ]] && { echo "build.sh: FUNEOS_ASAN and FUNEOS_TSAN together" >&2; exit 2; }
-host=$out/host htarget=host san=() senv=() tests_dir=$out/tmp/tests
+host=$out/host htarget=host san=() senv=() tests_dir=$out/tmp/tests suite_def=300
 if [[ $asan == 1 ]]; then
-    host=$out/asan htarget=asan tests_dir=$out/tmp/asan-tests
+    host=$out/asan htarget=asan tests_dir=$out/tmp/asan-tests suite_def=900
     san=(-fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g -ffile-prefix-map="$repo"=.)
     senv=(FUNEOS_TEST_NO_RSS=1 "ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1}"
         "UBSAN_OPTIONS=${UBSAN_OPTIONS:-halt_on_error=1:print_stacktrace=1:suppressions=$here/audio/tests/ubsan.supp}"
         "FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo")
 elif [[ $tsan == 1 ]]; then
-    host=$out/tsan htarget=tsan tests_dir=$out/tmp/tsan-tests
+    host=$out/tsan htarget=tsan tests_dir=$out/tmp/tsan-tests suite_def=2700
     san=(-fsanitize=thread -fno-omit-frame-pointer -g -ffile-prefix-map="$repo"=.)
     senv=(FUNEOS_TEST_NO_RSS=1 "TSAN_OPTIONS=${TSAN_OPTIONS:-halt_on_error=1:second_deadlock_stack=1}"
         "FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo")
 fi
+suite_secs=${FUNEOS_TEST_SUITE_SECS:-$suite_def}
+[[ $suite_secs =~ ^[0-9]+$ ]] && ((suite_secs > 0)) ||
+    { echo "build.sh: FUNEOS_TEST_SUITE_SECS $suite_secs, want seconds above 0" >&2; exit 2; }
 tc_name=mips32el--musl--stable-2026.08-1
 tc_url=https://toolchains.bootlin.com/downloads/releases/toolchains/mips32el/tarballs/${tc_name}.tar.xz
 tc_sha=e8517d51ba86699d5efaac62fc50fd9267dbdbc8b2cd3eb5b658db3582286778

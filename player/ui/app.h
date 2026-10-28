@@ -1042,6 +1042,7 @@ private:
     void render_menu_layer(int64_t now, int watermark_a);
     void draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy);
     fx peek_alpha(int64_t now) const;
+    int ring_alpha(int64_t now) const;
     void render_front(Canvas& c, int64_t now, bool hide_focus);
     void draw_pan(int64_t now, Presenter& p);
     void pan_frame(int64_t now, fx t, const Surface& dst);
@@ -1392,7 +1393,7 @@ private:
     Layer ring_{0, 0};
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
     Tween pan_, peek_enter_, peek_exit_;
-    int peek_drawn_ = -1;
+    int peek_drawn_ = -1, ring_drawn_ = -1;
     Sprite peek_sprite_, menu_sprite_;
     Rect menu_bar_, menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;

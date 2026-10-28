@@ -301,6 +301,12 @@ fx App::peek_alpha(int64_t now) const
     return fx_mul(fx_mul(tok::qpPeekAlpha, peek_enter_.at(now)), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
 }
 
+int App::ring_alpha(int64_t now) const
+{
+    fx shown = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
+    return alpha256(fx_mul(tok::alpha_mid, shown));
+}
+
 namespace {
 
 std::string update_title(const UptInfo& u)
@@ -1111,6 +1117,9 @@ void App::draw_pan(int64_t now, Presenter& p)
     pan_frame(now, t, p.draw_target());
     p.present(kScreen);
     pan_drawn_ = t;
+    drawn_at_ = now;
+    peek_drawn_ = alpha256(peek_alpha(now));
+    ring_drawn_ = ring_alpha(now);
     if (pan_drag_ || now < pan_.end())
         return;
     pan_stop(now);
@@ -10439,7 +10448,8 @@ bool App::animating() const
         return front_dirty_ || qp_.animating(now_);
     if (home_press_.stale(now_) || home_items_.stale(now_))
         return true;
-    if (alpha256(peek_alpha(now_)) != peek_drawn_)
+    if (alpha256(peek_alpha(now_)) != peek_drawn_ || ring_alpha(now_) != ring_drawn_ || peek_enter_.end() > drawn_at_ ||
+        peek_exit_.end() > drawn_at_)
         return true;
     if (marks_ && marks_->rev() != qp_.built_rev())
         return true;
@@ -10504,10 +10514,8 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
                 watermark_a);
     if (show_bar && bar.a > 0)
         c.blend(bar.r, kWhite, bar.a);
-    if (peek && !home_ring_rect(home_off()).intersect(dmg).empty()) {
-        fx shown = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
-        draw_home_ring(c, alpha256(fx_mul(tok::alpha_mid, shown)), home_press_.draw(now), 0, 0);
-    }
+    if (peek && !home_ring_rect(home_off()).intersect(dmg).empty())
+        draw_home_ring(c, ring_alpha(now), home_press_.draw(now), 0, 0);
     TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
     int sub_drop = px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, role::homeSubtitle.size));
     for (size_t i = 0; i < items_.size(); i++) {
@@ -10544,7 +10552,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
     if (home_scroll_.pos() != home_drawn_off_)
         menu_stale_ = true;
     ensure_sprites(now);
-    int pa = alpha256(peek_alpha(now));
+    int pa = alpha256(peek_alpha(now)), ra = ring_alpha(now);
     std::vector<Rec> recs;
     Rec bar;
     home_recs(now, recs, bar);
@@ -10559,7 +10567,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
             dmg = dmg.unite(bar.r).unite(bar_drawn_.r);
         if (pa != peek_drawn_)
             dmg = dmg.unite(projected_bounds(qp_.panel(), qp_projection(0))).unite(home_ring_rect(home_off()));
-        if (press_step(home_press_.scale(now)) != home_press_.shown)
+        if (press_step(home_press_.scale(now)) != home_press_.shown || ra != ring_drawn_)
             dmg = dmg.unite(home_ring_rect(home_off()));
         for (size_t i = 0; i < recs.size(); i++)
             if (home_items_.stale((int)i, now))
@@ -10569,6 +10577,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
         dmg = dmg.unite(toast_.rect());
     dmg = dmg.intersect(kScreen);
     retry_ = false;
+    ring_drawn_ = ra;
     if (dmg.empty())
         return dmg;
     p.begin_cover(dmg);

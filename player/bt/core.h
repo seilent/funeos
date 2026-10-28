@@ -309,6 +309,7 @@ private:
     bool phone_run(Origin o, int64_t now, bool a2dp = false);
     void run_entry(int64_t now);
     bool learned(const std::string& path) const;
+    void pick_bond(const BtDevice& d, int64_t now);
     void select_phone(const BtDevice& d);
     void sink_up(const BtPcm& c);
     bool blocked(const BtPcm& c) const;

@@ -615,7 +615,11 @@ void BtCore::close_companion(const std::string& keep, bool live)
         bals_window_ = false;
         bals_restore_ = live;
     }
-    drop_held();
+    if (held_dev_ != m_.bonding || !live || exiting_)
+        refuse_held();
+    approved_.clear();
+    m_.approved.clear();
+    approved_at_ = -1;
     bonded_at_open_.clear();
     if (!open)
         return;
@@ -625,9 +629,10 @@ void BtCore::close_companion(const std::string& keep, bool live)
     if (!live)
         return;
     adapter_set("Discoverable", false);
-    adapter_set("Pairable", false);
+    if (m_.bonding.empty())
+        adapter_set("Pairable", false);
     for (auto& d : m_.devices)
-        if (d.connected && !candidate(d) && d.path != keep)
+        if (d.connected && !candidate(d) && d.path != keep && d.path != m_.bonding)
             call(kBluez, d.path, "org.bluez.Device1", "Disconnect");
 }
 
@@ -723,9 +728,8 @@ void BtCore::pair_confirm(uint32_t token, bool yes, int64_t now)
             m_.pair_target.clear();
         }
         const BtDevice* d = dev(held_dev_);
-        if (d && d->paired && !d->window_paired && has(d->uuids, kBtSourceUuid) &&
-            (!audio_up("") || audio_up(d->path)))
-            select_phone(*d);
+        if (d && d->paired && !d->window_paired && has(d->uuids, kBtSourceUuid))
+            pick_bond(*d, now);
     } else if (yes) {
         approved_ = m_.approved = held_dev_;
         approved_at_ = now;
@@ -2745,7 +2749,7 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
     }
     if (d.paired && !was_paired) {
         d.paired_at = now;
-        if (m_.window == BtWindow::Companion) {
+        if (m_.window == BtWindow::Companion && d.path != m_.bonding) {
             if (!bonded_at_open_.count(d.path))
                 companion_bond(d);
         } else if (m_.window != BtWindow::None || d.path == m_.bonding) {
@@ -2795,9 +2799,10 @@ void BtCore::check_device(BtDevice& d, int64_t now)
             return;
         }
         BtWindow w = bonding ? BtWindow::Receiver : m_.window;
-        close_window();
-        if (w == BtWindow::Receiver && (!audio_up("") || audio_up(d.path)))
-            select_phone(d);
+        if (!bonding || m_.window == BtWindow::Receiver)
+            close_window();
+        if (w == BtWindow::Receiver)
+            pick_bond(d, now);
         post(BtEvent::Paired, d.path);
         if (w == BtWindow::Source)
             connect(d.path, now);
@@ -2823,6 +2828,14 @@ void BtCore::check_device(BtDevice& d, int64_t now)
             run_ = Run();
     }
     dirty_ = true;
+}
+
+void BtCore::pick_bond(const BtDevice& d, int64_t now)
+{
+    if (!audio_up("") || audio_up(d.path))
+        select_phone(d);
+    else if (!has(d.uuids, kBtSinkUuid))
+        phone_select(d.path, now);
 }
 
 void BtCore::select_phone(const BtDevice& d)

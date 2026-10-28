@@ -2499,7 +2499,7 @@ void BtCore::connect(const std::string& path, int64_t now)
         run_ = Run();
     if (search_resume_ != path)
         search_resume_.clear();
-    if (d->connected || (run_.active && run_.call))
+    if ((d->connected && audio_up(d->path)) || (run_.active && run_.call))
         return;
     for (auto& o : m_.devices)
         if (o.connected && o.path != path && has(o.uuids, kBtSinkUuid))

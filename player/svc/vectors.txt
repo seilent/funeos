@@ -1,18 +1,18 @@
 vec hello helper control
-hex hello 2b0001040100010400464453560201000103010004040800030000000000000005070073766364656d6f060400a0283501
+hex hello 2b0001040100010400464453560201000103010005040800030000000000000005070073766364656d6f060400a0283501
 dec hello len 43
 dec hello type HELLO
 dec hello flags 0x04
 dec hello seq 1
 dec hello body.magic 1448297542
 dec hello body.major 1
-dec hello body.minor 4
+dec hello body.minor 5
 dec hello body.features 3
 dec hello body.id svcdemo
 dec hello body.version 20261024
 act hello accept
 vec hello_reply funeos control
-hex hello_reply 5e00010101000104004644535602010001030100040408003c0000000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
+hex hello_reply 5e00010101000104004644535602010001030100050408003c0000000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
 hex hello_reply 080100000801000108010002080100030801000408010005080100060801000708010008
 dec hello_reply len 94
 dec hello_reply type HELLO
@@ -20,7 +20,7 @@ dec hello_reply flags 0x01
 dec hello_reply seq 1
 dec hello_reply body.magic 1448297542
 dec hello_reply body.major 1
-dec hello_reply body.minor 4
+dec hello_reply body.minor 5
 dec hello_reply body.features 60
 dec hello_reply body.image v0.3.2-50-g59cfc7c
 dec hello_reply body.imageSeq 3002

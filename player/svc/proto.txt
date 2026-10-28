@@ -1,7 +1,7 @@
 const uuid acea834d-5b8f-48c8-bacf-193072b2d711
 const magic 0x56534446
 const major 1
-const minor 4
+const minor 5
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 61434
@@ -14,6 +14,7 @@ const flagWant 0x04
 const flagReserved 0xf8
 const helloTimeoutMs 5000
 const requestTimeoutMs 10000
+const pageTimeoutMs 90000
 const pingMs 5000
 const pongTimeoutMs 15000
 const quitMs 2000
@@ -55,6 +56,7 @@ err noSpace 8
 err noCard 9
 err held 10
 err cancelled 11
+err noNetwork 12
 feature resume 0
 feature bulk 1
 feature changed 2

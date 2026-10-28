@@ -549,9 +549,11 @@ void page(const SvcMessage& m, bool search)
     std::string node = search ? "search" : m.body.str("node");
     if (page_mode == "crash")
         _exit(3);
-    if (node == "refused" || node == "nocard") {
+    if (node == "refused" || node == "nocard" || node == "nonet") {
         LinkWriter e;
-        e.u8(sp::tag::error::code, node == "nocard" ? sp::err::noCard : sp::err::refused);
+        e.u8(sp::tag::error::code, node == "nocard"  ? sp::err::noCard
+                                   : node == "nonet" ? sp::err::noNetwork
+                                                     : sp::err::refused);
         send(m.frame.type, (uint8_t)(sp::flagReply | sp::flagError), m.frame.seq, e);
         return;
     }

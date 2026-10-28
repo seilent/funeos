@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "4"},
+    {"minor", "5"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -29,6 +29,7 @@ inline constexpr Const kConsts[] = {
     {"flagReserved", "0xf8"},
     {"helloTimeoutMs", "5000"},
     {"requestTimeoutMs", "10000"},
+    {"pageTimeoutMs", "90000"},
     {"pingMs", "5000"},
     {"pongTimeoutMs", "15000"},
     {"quitMs", "2000"},
@@ -60,7 +61,7 @@ inline constexpr Const kConsts[] = {
     {"changedMax", "4"},
     {"changedWindowMs", "60000"},
 };
-inline constexpr int kConstCount = 46;
+inline constexpr int kConstCount = 47;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -74,8 +75,9 @@ inline constexpr Code kErrs[] = {
     {"noCard", 9},
     {"held", 10},
     {"cancelled", 11},
+    {"noNetwork", 12},
 };
-inline constexpr int kErrCount = 11;
+inline constexpr int kErrCount = 12;
 
 inline constexpr Code kFeatures[] = {
     {"resume", 0},
@@ -420,7 +422,7 @@ inline constexpr int kTagCount = 198;
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 4;
+inline constexpr int64_t minor = 5;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -433,6 +435,7 @@ inline constexpr int64_t flagWant = 0x04;
 inline constexpr int64_t flagReserved = 0xf8;
 inline constexpr int64_t helloTimeoutMs = 5000;
 inline constexpr int64_t requestTimeoutMs = 10000;
+inline constexpr int64_t pageTimeoutMs = 90000;
 inline constexpr int64_t pingMs = 5000;
 inline constexpr int64_t pongTimeoutMs = 15000;
 inline constexpr int64_t quitMs = 2000;
@@ -476,6 +479,7 @@ inline constexpr uint8_t noSpace = 8;
 inline constexpr uint8_t noCard = 9;
 inline constexpr uint8_t held = 10;
 inline constexpr uint8_t cancelled = 11;
+inline constexpr uint8_t noNetwork = 12;
 }
 
 namespace feature {

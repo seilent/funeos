@@ -108,7 +108,7 @@ struct SvcOptions {
     uint8_t board = 0;
     int uid_base = 1020, uid_count = 8;
     int sample_ms = 5000, spin_ms = 60000, spin_pct = 90, stat_ms = 1000, idle_ms = 60000;
-    int ask_ms = 10000, confirm_ms = 60000;
+    int ask_ms = 10000, page_ms = (int)svcproto::pageTimeoutMs, confirm_ms = 60000;
     bool enabled = false;
     uint64_t features = svc_features();
     std::function<void(bool)> net_hold;

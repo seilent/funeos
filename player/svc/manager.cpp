@@ -1410,12 +1410,15 @@ void SvcManager::finish(int64_t now)
     SvcPageErr gone = r.m.needs_card && (holding_ || !card_ok())        ? SvcPageErr::NoCard
                       : !enabled_ || s.clearing || s.stopped || s.refused ? SvcPageErr::Refused
                                                                           : SvcPageErr::None;
+    std::vector<PageAsk> back;
     for (const auto& a : r.page_asks) {
         if (gone != SvcPageErr::None)
             page_answer(r.id, a.second, gone);
         else
-            s.page_out.push_back(a.second);
+            back.push_back(a.second);
     }
+    std::sort(back.begin(), back.end(), [](const PageAsk& x, const PageAsk& y) { return x.ask < y.ask; });
+    s.page_out.insert(s.page_out.begin(), back.begin(), back.end());
     r.page_asks.clear();
     if (gone != SvcPageErr::None)
         page_done(r.id, now);
@@ -2218,7 +2221,7 @@ int64_t SvcManager::next_at(int64_t now) const
             if (r.asks_by != INT64_MAX)
                 at(r.asks_by);
             for (const auto& a : r.page_asks)
-                at(a.second.at + o_.ask_ms);
+                at(a.second.at + o_.page_ms);
             break;
         case SvcPhase::Quit:
             at(std::min(r.quit_by, now + 50));
@@ -2245,7 +2248,7 @@ int64_t SvcManager::next_at(int64_t now) const
         if (s.clearing && s.wiped && !s.forgetting && s.clear_uid >= 0 && live_uids_.count(s.clear_uid))
             at(held_check_at_);
         for (const PageAsk& a : s.page_out)
-            at(a.at + o_.ask_ms);
+            at(a.at + o_.page_ms);
         if (s.login.status == SvcLoginStatus::Pending)
             at(s.login.expires_at);
         if (s.login.status == SvcLoginStatus::Starting)
@@ -2890,8 +2893,8 @@ void SvcManager::page_poll(int64_t now)
         Run& r = *run_;
         bool late = false;
         for (auto it = r.page_asks.begin(); it != r.page_asks.end();) {
-            if (now >= it->second.at + o_.ask_ms) {
-                page_answer(r.id, it->second, SvcPageErr::NoNetwork);
+            if (now >= it->second.at + o_.page_ms) {
+                page_answer(r.id, it->second, SvcPageErr::Refused);
                 it = r.page_asks.erase(it);
                 late = true;
             } else {
@@ -2913,8 +2916,8 @@ void SvcManager::page_poll(int64_t now)
         bool done = false;
         for (auto it = s.page_out.begin(); it != s.page_out.end();) {
             SvcPageErr x = held;
-            if (x == SvcPageErr::None && now >= it->at + o_.ask_ms)
-                x = holding_ ? SvcPageErr::Refused : SvcPageErr::NoNetwork;
+            if (x == SvcPageErr::None && now >= it->at + o_.page_ms)
+                x = SvcPageErr::Refused;
             if (x == SvcPageErr::None) {
                 ++it;
                 continue;
@@ -3000,7 +3003,10 @@ bool SvcManager::page_reply(Run& r, const SvcMessage& m, int64_t now)
     if (err) {
         uint64_t code = m.body.u("code");
         r.page_asks.erase(a);
-        page_answer(id, k, code == sp::err::noCard || code == sp::err::held ? SvcPageErr::NoCard : SvcPageErr::Refused);
+        page_answer(id, k,
+                    code == sp::err::noCard || code == sp::err::held ? SvcPageErr::NoCard
+                    : code == sp::err::noNetwork                     ? SvcPageErr::NoNetwork
+                                                                     : SvcPageErr::Refused);
         page_done(id, now);
         return true;
     }

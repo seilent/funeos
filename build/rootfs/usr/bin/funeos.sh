@@ -524,15 +524,20 @@ EOF
 a105_gate() {
     local v= m x f c rc seq=0 why words fb=
     gf= gm=
+    mtp_strays
     svc_strays
     read -r seq 2>/dev/null < "$r/etc/funeos/seq"
     case $seq in '' | *[!0-9]*) seq=0 ;; esac
     while read -r x m x; do
         [ "$m" = "$asd" ] && v=$asd
     done < "$r/proc/mounts"
+    x=
+    read -r x 2>/dev/null < "$k/functions/mass_storage.0/lun.0/file"
     if [ -n "$v" ]; then
         bounded "$r/bin/mount" -o remount,ro "$v" ||
             { why="card $v not remounted read only" words="The card is busy." v=; }
+    elif [ -n "$x" ]; then
+        why="card exported" words="The card is in use by USB."
     elif [ $hung != 0 ]; then
         why="card device hung" words="The card does not answer."
     elif ! c=$(card_disk) || [ ! -e "$r/dev/${c}p1" ]; then

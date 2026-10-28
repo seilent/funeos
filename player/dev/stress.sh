@@ -14,11 +14,16 @@ flac=${FLAC:-$PWD/a96.flac}
 eq=${EQ:-$PWD/eq10.txt}
 cover=${COVER:-$PWD/cover.jpg}
 big=${BIG:-}
+xfade=${XFADE:-}
 bin=${BIN:-$PWD/funeos}
 [ -x "$bin" ] || bin=/usr/bin/funeos
 case $mode in
     none | dac | ldac | phone | soak) ;;
     *) echo "MODE is none, dac, ldac, phone or soak"; exit 2 ;;
+esac
+case $xfade in
+    "" | 0 | 1 | 2 | 3 | 5) ;;
+    *) echo "XFADE is 0, 1, 2, 3 or 5"; exit 2 ;;
 esac
 case $lib in
     10k) artists=100 ;;
@@ -55,6 +60,12 @@ if [ -n "$big" ]; then
     cp "$big" "$one" || exit 1
 fi
 [ -r /data/funeos/settings.ini ] && grep '^bt' /data/funeos/settings.ini > "$data/settings.ini"
+[ -n "$xfade" ] && echo "crossfade=$xfade" >> "$data/settings.ini"
+queue=$flac
+if [ "$mode" = dac ] || [ "$mode" = ldac ] || [ "$mode" = soak ]; then
+    cp "$flac" "$data/b.flac" || exit 1
+    queue=$flac:$data/b.flac
+fi
 if [ "$mode" = dac ] || [ "$mode" = ldac ]; then
     cp "$eq" "$data/eq/stress.txt"
     echo "eqHeadphones=$data/eq/stress.txt" >> "$data/settings.ini"
@@ -70,12 +81,12 @@ set -- FUNEOS_LOG_INFO=1 FUNEOS_LIBRARY_ROOT="$tree" FUNEOS_DATA_DIR="$data" FUN
 [ "$fill" = 1 ] && set -- "$@" FUNEOS_FILLCAPS=1
 case $mode in
     none) set -- "$@" FUNEOS_NO_AUDIO=1 ;;
-    dac) set -- "$@" FUNEOS_PLAY="$flac" ;;
-    ldac) set -- "$@" FUNEOS_SYS=1 FUNEOS_PLAY="$flac" ;;
+    dac) set -- "$@" FUNEOS_PLAY="$queue" ;;
+    ldac) set -- "$@" FUNEOS_SYS=1 FUNEOS_PLAY="$queue" ;;
     phone) set -- "$@" FUNEOS_SYS=1 FUNEOS_BT_SCOPE=1 ;;
-    soak) set -- "$@" FUNEOS_PLAY="$flac" ;;
+    soak) set -- "$@" FUNEOS_PLAY="$queue" ;;
 esac
-echo "stress $mode $lib, $secs s, $cycles cycles, fill $fill, $bin" > "$out.txt"
+echo "stress $mode $lib, $secs s, $cycles cycles, fill $fill, crossfade ${xfade:-default}${xfade:+ s}, $bin" > "$out.txt"
 [ -n "$big" ] && echo "big cover $(wc -c < "$big") B in ${one#$tree/}" >> "$out.txt"
 mkfifo "$run/log" || exit 1
 cat "$run/log" > "$out.log" &
@@ -152,5 +163,6 @@ fi
 grep -c 'funeos: library snapshot' "$out.log" | sed 's/^/library snapshots: /' >> "$out.txt"
 grep 'funeos: library snapshot' "$out.log" | head -n 1 >> "$out.txt"
 grep 'funeos: mem fill' "$out.log" | head -n 2 >> "$out.txt"
+[ "$mode" = none ] || grep -c 'funeos: crossfade [0-9]* started' "$out.log" | sed 's/^/crossfades: /' >> "$out.txt"
 grep 'funeos: exit' "$out.log" | tail -n 1 >> "$out.txt"
 cat "$out.txt"

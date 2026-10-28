@@ -36,10 +36,15 @@ public:
 
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     uint32_t pcm_rate() const { return pcm_rate_; }
-    void set_sound_dir(const std::string& dir) { sound_dir_ = dir; }
+    void set_sound_dir(const std::string& dir)
+    {
+        sound_dir_ = dir;
+        internal_ = -1;
+    }
 
 private:
-    bool internal_card() const;
+    bool internal_card();
+    uint32_t down_rate(const PcmFormat& in, uint32_t channels) const;
     uint32_t up_rates(const PcmFormat& in, uint32_t channels, uint32_t* out) const;
     bool refused(uint32_t rate) const;
     uint32_t target(const PcmFormat& in, uint32_t channels) const;
@@ -55,7 +60,8 @@ private:
     PcmFormat in_{};
     RateStage stage_;
     std::string sound_dir_ = "/sys/class/sound";
-    uint32_t rate_ = 0, pcm_rate_ = 0, lo_ = 0, hi_ = 0;
+    uint32_t rate_ = 0, pcm_rate_ = 0, lo_ = 0, hi_ = 0, ceil_ = 0;
+    int internal_ = -1;
     uint64_t pcm_written_ = 0, bound_at_ = 0;
     uint32_t bound_in_ = 0;
     bool bound_ = false, exact_ = false;

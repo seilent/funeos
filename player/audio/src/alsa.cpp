@@ -18,10 +18,12 @@ void AlsaSink::set_error(const char* e)
     snprintf(error_, sizeof error_, "%s", e ? e : "");
 }
 
-bool AlsaSink::internal_card() const
+bool AlsaSink::internal_card()
 {
     if (!*fd::board::kInternalCardId)
         return false;
+    if (internal_ >= 0)
+        return internal_ != 0;
     char path[160];
     snprintf(path, sizeof path, "%s/card%u/id", sound_dir_.c_str(), card_);
     int fd = ::open(path, O_RDONLY | O_CLOEXEC);
@@ -35,7 +37,24 @@ bool AlsaSink::internal_card() const
     while (n > 0 && (id[n - 1] == '\n' || id[n - 1] == ' '))
         n--;
     id[n] = 0;
-    return strcmp(id, fd::board::kInternalCardId) == 0;
+    internal_ = strcmp(id, fd::board::kInternalCardId) == 0;
+    return internal_ != 0;
+}
+
+uint32_t AlsaSink::down_rate(const PcmFormat& in, uint32_t channels) const
+{
+    if (!ceil_ || in.rate <= ceil_ || (in.pad & kDopFlag) || channels != 2)
+        return 0;
+    for (uint32_t s = 1; s <= 2; s++) {
+        uint32_t t = in.rate >> s;
+        if (t << s != in.rate || t > ceil_)
+            continue;
+        bool std_rate = false;
+        for (uint32_t c : kStdRates)
+            std_rate = std_rate || c == t;
+        return std_rate && RateStage::fits(in.rate, t) ? t : 0;
+    }
+    return 0;
 }
 
 uint32_t AlsaSink::up_rates(const PcmFormat& in, uint32_t channels, uint32_t* out) const
@@ -55,6 +74,8 @@ bool AlsaSink::refused(uint32_t rate) const
 
 uint32_t AlsaSink::target(const PcmFormat& in, uint32_t channels) const
 {
+    if (ceil_ && in.rate > ceil_)
+        return down_rate(in, channels);
     if (in.rate >= lo_)
         return in.rate;
     uint32_t up[kStdRateCount];
@@ -152,18 +173,31 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         set_error("channels not supported");
         return false;
     }
-    uint32_t floor = internal_card() ? fd::board::kPcmRateMin : 0;
+    bool internal = internal_card();
+    uint32_t floor = internal ? fd::board::kPcmRateMin : 0;
+    ceil_ = internal ? fd::board::kPcmRateMax : 0;
     lo_ = std::max(rmin, floor);
-    hi_ = rmax;
+    hi_ = ceil_ && (!rmax || rmax > ceil_) ? ceil_ : rmax;
     nrefused_ = 0;
-    bool direct = in.rate >= lo_;
+    uint32_t down = down_rate(in, channels);
+    if (ceil_ && in.rate > ceil_ && !down) {
+        if (pp)
+            pcm_params_free(pp);
+        set_error("rate above the board ceiling");
+        return false;
+    }
+    bool direct = in.rate >= lo_ && !down;
     uint32_t tries[1 + kStdRateCount];
     uint32_t n = direct ? 1 : 0;
     tries[0] = in.rate;
-    if (!req.exact)
+    if (req.exact) {
+        if (!direct)
+            set_error("exact geometry needs the input rate");
+    } else if (down) {
+        tries[n++] = down;
+    } else {
         n += up_rates(in, channels, tries + n);
-    else if (!direct)
-        set_error("exact geometry needs the input rate");
+    }
     bool refined = false;
     for (uint32_t k = 0; k < n && !pcm_; k++) {
         uint32_t t = tries[k];

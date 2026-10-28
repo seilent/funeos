@@ -1257,8 +1257,11 @@ bool ArtService::queue(const ArtSource& s, int px, const ArtSource* alt, bool fi
     visible_locked();
     if (first_on_ && first_.src.id == s.id && first_.px == px)
         return false;
-    if (fly_px_ == px && fly_id_ == s.id && !fly_pre_)
+    if (fly_px_ == px && fly_id_ == s.id && !fly_pre_) {
+        fly_list_ = fly_list_ && pane;
+        fly_stop_ = false;
         return false;
+    }
     auto same = [&](const Job& j) { return j.src.id == s.id && j.px == px; };
     auto it = std::find_if(jobs_.begin(), jobs_.end(), same);
     if (it != jobs_.end()) {
@@ -1345,6 +1348,8 @@ bool ArtService::cancel(uint64_t id, int px)
                 visible_idle_ = !visible_queued_locked();
             return true;
         }
+    if (fly_px_ == px && fly_id_ == id && fly_list_)
+        fly_stop_ = true;
     return false;
 }
 
@@ -3582,7 +3587,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     bool asked = board::kArtAskedFirst && j.list && !fill;
     Thumbs th;
     th.want = began && thumbs && !asked ? src.want : 0;
-    th.stop = ahead ? &ahead_stop_ : nullptr;
+    th.stop = ahead ? &ahead_stop_ : j.list && !fill ? &fly_stop_ : nullptr;
     th.on_size = opts_.on_size;
     for (int i = 0; i < kThumbCount; i++)
         if (kThumbSizes[i] == j.px)
@@ -3601,16 +3606,22 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
     ::close(fd);
     clear_inflight();
-    if (st == ArtStatus::Stopped) {
+    if (st == ArtStatus::Stopped && ahead) {
         stop();
         return;
     }
     log_info("funeos: art %016llx decoded %d px, arena peak %zu KiB, anon %ld kB\n", (unsigned long long)src.id, j.px,
              th.arena_peak >> 10, th.anon_kb);
     int64_t t4 = stamp();
-    decoded_++;
+    if (st != ArtStatus::Stopped)
+        decoded_++;
     if (opts_.on_decode)
         opts_.on_decode();
+    if (st == ArtStatus::Stopped) {
+        res.stopped = true;
+        post(std::move(res));
+        return;
+    }
     if (st != ArtStatus::Ok) {
         bool cut = st == ArtStatus::Io || holding_.load() || access(src.path.c_str(), F_OK) != 0;
         fprintf(stderr, "funeos: art %s: %s%s\n", src.path.c_str(), why.c_str(),
@@ -3882,7 +3893,8 @@ void ArtService::run()
             std::unique_lock<std::mutex> l(mu_);
             busy_ = false;
             fly_px_ = -1;
-            fly_pre_ = false;
+            fly_pre_ = fly_list_ = false;
+            fly_stop_ = false;
             visible_idle_ = !visible_queued_locked();
             cv_.notify_all();
             auto pushes = [this] {
@@ -4043,6 +4055,7 @@ void ArtService::run()
                     jobs_.pop_back();
                     fly_id_ = j.src.id;
                     fly_px_ = j.px;
+                    fly_list_ = j.list;
                 } else if (dec && !ahead_.empty() && !ahead_off_) {
                     j = std::move(ahead_.front());
                     ahead_.pop_front();

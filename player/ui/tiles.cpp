@@ -497,6 +497,7 @@ const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, 
         svc_->request(s, px, alt, asking_);
     } else {
         p->second.pane = nullptr;
+        p->second.in = true;
         if (asking_)
             svc_->promote(s.id, px);
     }
@@ -527,6 +528,12 @@ bool TileCache::pump()
             if (ahead) {
                 pending_.erase(it);
                 stops_++;
+            } else if (!r.ahead) {
+                auto st = panes_.find(it->second.pane);
+                if (st != panes_.end())
+                    st->second.cancelled++;
+                any = any || it->second.in;
+                pending_.erase(it);
             }
             continue;
         }

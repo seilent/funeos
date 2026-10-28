@@ -507,7 +507,8 @@ private:
     bool run_promoted_ = false, run_first_ = false, run_posted_ = false, ahead_off_ = false;
     uint64_t fly_id_ = 0;
     int fly_px_ = -1;
-    bool fly_pre_ = false, preload_ok_ = false;
+    bool fly_pre_ = false, fly_list_ = false, preload_ok_ = false;
+    std::atomic<bool> fly_stop_{false};
     int64_t pre_gap_ns_ = 0, pre_next_ = 0;
     std::deque<uint64_t> renders_;
     std::atomic<uint32_t> renders_done_{0};

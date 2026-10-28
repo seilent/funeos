@@ -11,6 +11,7 @@
 
 #include "arena.h"
 #include "render.h"
+#include "section.h"
 
 namespace fd {
 
@@ -48,7 +49,6 @@ struct ArtistEntry {
     uint32_t held_crc = 0;
 };
 
-uint64_t artist_key(std::string_view name);
 std::string cap_meta(const std::string& s);
 bool jpeg_frame(const uint8_t* p, size_t n, int& w, int& h);
 bool svc_source(std::string_view source);

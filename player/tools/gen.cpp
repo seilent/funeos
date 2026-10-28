@@ -7,6 +7,8 @@
 #include <sys/stat.h>
 #include <vector>
 
+#include "../lib/section.h"
+
 namespace {
 
 const char* kLatin[] = {"au", "ro", "ra", "va", "le", "mi", "ko", "sa", "ne", "li", "dor", "an", "el", "is", "ta",
@@ -85,6 +87,23 @@ struct Meta {
     int track, year;
 };
 
+std::string vorbis(const Meta& m)
+{
+    std::string vc;
+    std::string vendor = "funeos-gen";
+    le32(vc, (uint32_t)vendor.size());
+    vc += vendor;
+    std::vector<std::string> c = {"TITLE=" + m.title, "ARTIST=" + m.artist, "ALBUM=" + m.album,
+                                  "TRACKNUMBER=" + std::to_string(m.track), "DATE=" + std::to_string(m.year),
+                                  "GENRE=" + m.genre};
+    le32(vc, (uint32_t)c.size());
+    for (const std::string& kv : c) {
+        le32(vc, (uint32_t)kv.size());
+        vc += kv;
+    }
+    return vc;
+}
+
 std::string flac(const Meta& m)
 {
     std::string b = "fLaC";
@@ -103,18 +122,7 @@ std::string flac(const Meta& m)
     si[16] = (char)(total >> 8);
     si[17] = (char)total;
     b += si;
-    std::string vc;
-    std::string vendor = "funeos-gen";
-    le32(vc, (uint32_t)vendor.size());
-    vc += vendor;
-    std::vector<std::string> c = {"TITLE=" + m.title, "ARTIST=" + m.artist, "ALBUM=" + m.album,
-                                  "TRACKNUMBER=" + std::to_string(m.track), "DATE=" + std::to_string(m.year),
-                                  "GENRE=" + m.genre};
-    le32(vc, (uint32_t)c.size());
-    for (const std::string& kv : c) {
-        le32(vc, (uint32_t)kv.size());
-        vc += kv;
-    }
+    std::string vc = vorbis(m);
     b += (char)4;
     be24(b, (uint32_t)vc.size());
     b += vc;
@@ -204,6 +212,58 @@ bool put(const std::string& path, const std::string& data)
 
 bool mkdir_p(const std::string& p) { return mkdir(p.c_str(), 0755) == 0 || errno == EEXIST; }
 
+bool slurp(const char* path, std::string& out)
+{
+    FILE* f = fopen(path, "rb");
+    if (!f)
+        return false;
+    char buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0)
+        out.append(buf, n);
+    return fclose(f) == 0;
+}
+
+bool retag(const std::string& in, const std::string& path, const Meta& m)
+{
+    if (in.compare(0, 4, "fLaC") != 0)
+        return false;
+    std::vector<std::string> blocks;
+    size_t at = 4;
+    for (bool last = false; !last;) {
+        if (at + 4 > in.size())
+            return false;
+        uint8_t head = (uint8_t)in[at];
+        size_t len = (size_t)(uint8_t)in[at + 1] << 16 | (size_t)(uint8_t)in[at + 2] << 8 | (uint8_t)in[at + 3];
+        if (at + 4 + len > in.size())
+            return false;
+        last = head & 0x80;
+        if ((head & 0x7F) != 4 && (head & 0x7F) != 6)
+            blocks.push_back(in.substr(at, 4 + len));
+        at += 4 + len;
+    }
+    std::string vc = vorbis(m), b(1, (char)4);
+    be24(b, (uint32_t)vc.size());
+    blocks.push_back(b + vc);
+    std::string out = "fLaC";
+    for (size_t i = 0; i < blocks.size(); i++) {
+        blocks[i][0] = (char)(((uint8_t)blocks[i][0] & 0x7F) | (i + 1 == blocks.size() ? 0x80 : 0));
+        out += blocks[i];
+    }
+    out.append(in, at, std::string::npos);
+    return put(path, out);
+}
+
+bool photo(const std::string& art, const std::string& name, const std::string& jpg)
+{
+    uint64_t key = fd::artist_key(name);
+    char sub[8], base[24];
+    snprintf(sub, sizeof sub, "%02x", (unsigned)(key & 0xFF));
+    snprintf(base, sizeof base, "%016llx.jpg", (unsigned long long)key);
+    std::string dir = art + "/artist/" + sub;
+    return mkdir_p(art) && mkdir_p(art + "/artist") && mkdir_p(dir) && put(dir + "/" + base, jpg);
+}
+
 std::string safe(std::string s)
 {
     for (char& c : s)
@@ -216,41 +276,67 @@ std::string safe(std::string s)
 
 int main(int argc, char** argv)
 {
-    bool mixed = argc > 1 && strcmp(argv[1], "--mixed") == 0;
-    if (mixed) {
-        argc--;
-        argv++;
+    bool mixed = false;
+    std::string art, pic, queue;
+    for (;;) {
+        if (argc > 1 && strcmp(argv[1], "--mixed") == 0) {
+            mixed = true;
+            argc--;
+            argv++;
+        } else if (argc > 3 && strcmp(argv[1], "--photos") == 0) {
+            art = argv[2];
+            if (!slurp(argv[3], pic)) {
+                perror(argv[3]);
+                return 1;
+            }
+            argc -= 3;
+            argv += 3;
+        } else if (argc > 2 && strcmp(argv[1], "--queue") == 0) {
+            if (!slurp(argv[2], queue)) {
+                perror(argv[2]);
+                return 1;
+            }
+            argc -= 2;
+            argv += 2;
+        } else {
+            break;
+        }
     }
     if (argc < 5) {
-        fprintf(stderr, "usage: funeos-gen [--mixed] ROOT ARTISTS ALBUMS TRACKS [COVER]\n");
+        fprintf(stderr, "usage: funeos-gen [--mixed] [--photos ART PHOTO] [--queue FLAC] ROOT ARTISTS ALBUMS TRACKS "
+                        "[COVER]\n");
         return 2;
     }
     std::string root = argv[1];
     int artists = atoi(argv[2]), albums = atoi(argv[3]), tracks = atoi(argv[4]);
+    if (!queue.empty() && (artists < 2 || albums < 1)) {
+        fprintf(stderr, "funeos-gen: --queue needs two artists with an album each\n");
+        return 2;
+    }
     std::string cover;
-    if (argc > 5) {
-        FILE* f = fopen(argv[5], "rb");
-        if (!f) {
-            perror(argv[5]);
-            return 1;
-        }
-        char buf[65536];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof buf, f)) > 0)
-            cover.append(buf, n);
-        fclose(f);
+    if (argc > 5 && !slurp(argv[5], cover)) {
+        perror(argv[5]);
+        return 1;
     }
     if (!mkdir_p(root)) {
         perror(root.c_str());
         return 1;
     }
-    long files = 0;
+    long files = 0, photos = 0;
+    std::string played[2];
     for (int a = 0; a < artists; a++) {
         std::string an = name((uint32_t)a, a);
         std::string ad = root + "/" + safe(an) + " " + std::to_string(a);
         if (!mkdir_p(ad)) {
             perror(ad.c_str());
             return 1;
+        }
+        if (!art.empty()) {
+            if (!photo(art, an, pic)) {
+                perror(art.c_str());
+                return 1;
+            }
+            photos++;
         }
         for (int b = 0; b < albums; b++) {
             int k = a * albums + b;
@@ -275,8 +361,22 @@ int main(int argc, char** argv)
                 }
                 files++;
             }
+            if (!queue.empty() && a < 2 && b == 0) {
+                Meta m{a ? "Stress B" : "Stress A", an, bn, kGenres[a % 8], tracks + 1, 1980 + (k % 45)};
+                played[a] = bd + (a ? "/b.flac" : "/a.flac");
+                if (!retag(queue, played[a], m)) {
+                    fprintf(stderr, "funeos-gen: %s: not a FLAC to retag\n", played[a].c_str());
+                    return 1;
+                }
+                files++;
+            }
         }
     }
     printf("funeos-gen: %ld tracks in %s\n", files, root.c_str());
+    if (!art.empty())
+        printf("funeos-gen: %ld artist photos, %ld bytes in %s/artist\n", photos, photos * (long)pic.size(),
+               art.c_str());
+    if (!queue.empty())
+        printf("funeos-gen: queue %s:%s\n", played[0].c_str(), played[1].c_str());
     return 0;
 }

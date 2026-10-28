@@ -621,7 +621,7 @@ compile() {
     pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]:0:n-t}" "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
     pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${xobj[@]}" "${dtest[@]}" \
         "$ob/gfx_fblogo.cpp.o" "${aobjs[@]}" "${atest[@]}" "${ld[@]}" "${twrap[@]}"
-    pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o"
+    pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o" "$ob/lib_util.cpp.o" "$ob/lib_section.cpp.o"
     pool binary "$dir/funeos-ptbench" "$cxx" "$@" "$ob/tools_ptbench.cpp.o" "$ob/tests_ptbench.cpp.o" "${objs[@]:0:n-t-1}" \
         "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
     pool binary "$dir/funeos-fwsig" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections

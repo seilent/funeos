@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <string>
 #include <string_view>
 
@@ -14,5 +15,6 @@ struct SectionKey {
 SectionKey section_key(std::string_view title, bool ignore_the);
 const char* section_letter(int i);
 std::string fold_lower(std::string_view s);
+uint64_t artist_key(std::string_view name);
 
 }

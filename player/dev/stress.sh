@@ -14,6 +14,7 @@ run=/tmp/funeos-stress
 flac=${FLAC:-$PWD/a96.flac}
 eq=${EQ:-$PWD/eq10.txt}
 cover=${COVER:-$PWD/cover.jpg}
+photo=${PHOTO:-$cover}
 big=${BIG:-}
 xfade=${XFADE:-}
 meminfo='^(Mem(Free|Available)|Buffers|Cached|(Active|Inactive)\(file\)|Mlocked|AnonPages|Shmem|Slab|SUnreclaim):'
@@ -42,6 +43,7 @@ fi
 [ "$mode" = soak ] && { [ -r "$flac" ] || { echo "need $flac"; exit 2; }; }
 [ "$mode" = soak ] && [ "$fill" != 1 ] && { echo "MODE=soak needs FILL=1"; exit 2; }
 [ -r "$cover" ] || { echo "need $cover"; exit 2; }
+[ -r "$photo" ] || { echo "need $photo"; exit 2; }
 [ -z "$big" ] || [ -r "$big" ] || { echo "need $big"; exit 2; }
 [ -r stress-sum.awk ] || { echo "need stress-sum.awk"; exit 2; }
 if ! mkdir /tmp/funeos-devlock 2>/dev/null; then
@@ -58,17 +60,16 @@ rm -rf "$tree" "$art" "$data" "$run"
 mkdir -p "$data/eq" "$dev" "$run"
 cp -a /data/funeos/dev/. "$dev/" 2>/dev/null
 [ "$mode" = soak ] || echo 60 > "$dev/healthy_s"
-./funeos-gen "$tree" $artists 10 10 "$cover" || exit 1
-one=$(find "$tree" -name cover.jpg | head -n 1)
-album=${one%/cover.jpg}
+set -- --photos "$art" "$photo"
+[ -r "$flac" ] && set -- "$@" --queue "$flac"
+./funeos-gen "$@" "$tree" $artists 10 10 "$cover" > "$run/gen.txt" || exit 1
+queue=$(sed -n 's/^funeos-gen: queue //p' "$run/gen.txt")
+one=${queue%%:*}
+one=${one%/*}/cover.jpg
+[ -n "$queue" ] || one=$(find "$tree" -name cover.jpg | head -n 1)
 [ -z "$big" ] || cp "$big" "$one" || exit 1
 [ -r /data/funeos/settings.ini ] && grep '^bt' /data/funeos/settings.ini > "$data/settings.ini"
 [ -n "$xfade" ] && echo "crossfade=$xfade" >> "$data/settings.ini"
-queue=
-if [ "$mode" = dac ] || [ "$mode" = ldac ] || [ "$mode" = soak ]; then
-    cp "$flac" "$album/a.flac" && cp "$flac" "$album/b.flac" || exit 1
-    queue=$album/a.flac:$album/b.flac
-fi
 if [ "$mode" = dac ] || [ "$mode" = ldac ]; then
     cp "$eq" "$data/eq/stress.txt"
     echo "eqHeadphones=$data/eq/stress.txt" >> "$data/settings.ini"
@@ -92,7 +93,7 @@ esac
 echo "stress $mode $lib, $secs s, $cycles cycles, fill $fill, crossfade ${xfade:-default}${xfade:+ s}, healthy \
 $(cat "$dev/healthy_s" 2>/dev/null || echo 600) s, $bin" > "$out.txt"
 [ -n "$big" ] && echo "big cover $(wc -c < "$big") B in ${one#$tree/}" >> "$out.txt"
-[ -n "$queue" ] && echo "play queue a.flac:b.flac in ${album#$tree/}, cover $(wc -c < "$one") B" >> "$out.txt"
+sed -n 's/^funeos-gen: //p' "$run/gen.txt" >> "$out.txt"
 mkfifo "$run/log" || exit 1
 cat "$run/log" > "$out.log" &
 cpid=$!

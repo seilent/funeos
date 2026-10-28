@@ -309,8 +309,6 @@ uint64_t unlink_size(const std::string& path)
 
 }
 
-uint64_t artist_key(std::string_view name) { return hash64(fold_lower(trim(name))); }
-
 std::string cap_meta(const std::string& s)
 {
     if (s.size() <= kArtMetaBytes)

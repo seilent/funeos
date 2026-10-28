@@ -139,6 +139,8 @@ std::string fold_lower(std::string_view s)
     return out;
 }
 
+uint64_t artist_key(std::string_view name) { return hash64(fold_lower(trim(name))); }
+
 const char* section_letter(int i) { return i >= 0 && i < kSectionCount ? kLetters[i] : kLetters[0]; }
 
 SectionKey section_key(std::string_view title, bool ignore_the)

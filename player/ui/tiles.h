@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 #include "../gfx/canvas.h"
 #include "../lib/art.h"
@@ -22,6 +23,8 @@ public:
     void reload();
     const Image* get(uint32_t album, int px);
     const Image* track(uint32_t track, int px);
+    bool first(uint32_t track, int px);
+    bool take_first() { return std::exchange(first_done_, false); }
     bool pump();
     size_t bytes() const { return bytes_; }
     bool pending() const { return !pending_.empty(); }
@@ -48,6 +51,9 @@ private:
     std::unordered_map<uint64_t, ArtSource> pending_;
     std::list<uint64_t> lru_;
     size_t bytes_ = 0;
+    uint64_t first_key_ = 0;
+    int first_px_ = 0;
+    bool asking_ = false, first_done_ = false;
 };
 
 }

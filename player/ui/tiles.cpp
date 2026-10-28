@@ -40,6 +40,7 @@ void TileCache::set_library(std::shared_ptr<const Snapshot> s)
     sources_.clear();
     tracks_.clear();
     pending_.clear();
+    first_key_ = 0;
     if (svc_)
         svc_->clear_requests();
 }
@@ -52,6 +53,7 @@ void TileCache::reload()
     sources_.clear();
     tracks_.clear();
     pending_.clear();
+    first_key_ = 0;
     if (svc_)
         svc_->clear_requests();
 }
@@ -139,6 +141,23 @@ const Image* TileCache::track(uint32_t track, int px)
     return e != map_.end() && e->second.ok ? &e->second.img : nullptr;
 }
 
+bool TileCache::first(uint32_t track, int px)
+{
+    uint64_t prev = first_key_;
+    first_key_ = 0;
+    asking_ = true;
+    this->track(track, px);
+    asking_ = false;
+    auto it = prev && prev != first_key_ ? pending_.find(prev) : pending_.end();
+    if (it != pending_.end()) {
+        if (svc_)
+            svc_->drop(it->second.id, first_px_);
+        pending_.erase(it);
+    }
+    first_px_ = px;
+    return first_key_ != 0;
+}
+
 const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, bool* failed)
 {
     uint64_t k = key(s, px);
@@ -149,10 +168,16 @@ const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, 
             *failed = !it->second.ok;
         return it->second.ok ? &it->second.img : nullptr;
     }
-    if (svc_ && !pending_.count(k)) {
+    if (!svc_)
+        return nullptr;
+    if (!pending_.count(k)) {
         pending_[k] = s;
-        svc_->request(s, px, alt);
+        svc_->request(s, px, alt, asking_);
+    } else if (asking_) {
+        svc_->promote(s.id, px);
     }
+    if (asking_)
+        first_key_ = k;
     return nullptr;
 }
 
@@ -174,6 +199,10 @@ bool TileCache::pump()
             }
         if (!found)
             continue;
+        if (k == first_key_) {
+            first_key_ = 0;
+            first_done_ = true;
+        }
         size_t cost = r.img.mem.size() * sizeof(Pix) + 64;
         while (bytes_ + cost > board::kTileCapBytes && !lru_.empty()) {
             auto old = map_.find(lru_.back());

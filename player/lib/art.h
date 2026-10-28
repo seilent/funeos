@@ -224,7 +224,9 @@ public:
     bool start(const std::string& cache_root, const std::string& data_dir, Persist* persist);
     bool start_sync(const std::string& cache_root, const std::string& data_dir);
     void stop();
-    void request(const ArtSource& s, int px, const ArtSource* alt = nullptr);
+    void request(const ArtSource& s, int px, const ArtSource* alt = nullptr, bool first = false);
+    void promote(uint64_t id, int px);
+    void drop(uint64_t id, int px);
     void clear_requests();
     void hold(bool on, HoldKind kind = HoldKind::Release, bool left = true, bool same = false);
     void reindex();
@@ -302,6 +304,13 @@ public:
         return bd_entry_;
     }
     uint32_t decoded() const { return decoded_.load(); }
+#ifndef FD_ALSA
+    size_t queued_jobs()
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        return jobs_.size() + (first_on_ ? 1 : 0);
+    }
+#endif
     uint32_t backdrops_decoded() const { return bd_decoded_.load(); }
     void set_card(const std::string& root);
     void set_card_dir(const std::string& dir);
@@ -330,10 +339,21 @@ private:
     };
     struct Timing {
         uint32_t n = 0;
-        int64_t from = 0, sum[7] = {}, max[7] = {};
+        int64_t from = 0, sum[8] = {}, max[8] = {};
+    };
+    struct ThumbWrite {
+        ArtSource src;
+        Job job;
+        Thumbs th;
+        uint32_t gen = 0;
+        std::string root;
     };
     void run();
-    void work(const Job& j, bool fill = false);
+    void work(const Job& j, bool fill = false, bool first = false);
+    bool serve_write(const ArtSource& src, const Job& j, bool fill, bool first);
+    void run_write(ThumbWrite& w);
+    void write_thumbs(const ArtSource& src, const Thumbs& th, bool skip);
+    bool promote_locked(uint64_t id, int px);
     bool stale(int fd, const ArtSource& s) const;
     bool try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show = true);
     bool is_bad(const ArtSource& s) const;
@@ -397,6 +417,9 @@ private:
     std::mutex mu_;
     MonoCond cv_;
     std::deque<Job> jobs_, kept_, fills_;
+    std::deque<ThumbWrite> thumb_writes_;
+    Job first_{};
+    bool first_on_ = false;
     std::deque<uint64_t> renders_;
     std::atomic<uint32_t> renders_done_{0};
     std::atomic<bool> bt_play_{false};

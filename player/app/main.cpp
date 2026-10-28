@@ -3468,7 +3468,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at += 400;
         }
         end = at + num(1, 0);
-    } else if (kind == "bd" || kind == "bdt7" || kind == "bdt8" || kind == "bdt10") {
+    } else if (kind == "bd" || kind == "bdt7" || kind == "bdt8" || kind == "bdt10" || kind == "bdnext") {
         if (snap)
             shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
         if (f.size() > 3 && f[3] == "off") {
@@ -3501,6 +3501,35 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                     fprintf(stderr, "funeos: shot backdrop second push failed\n");
                             }});
             end = at + 3000 + num(1, 0);
+        } else if (kind == "bdnext") {
+            auto plain = [&](uint32_t i) {
+                std::string a = snap->str(snap->track(i).artist);
+                return !a.empty() && a.find_first_of(",/;&") == std::string::npos;
+            };
+            uint32_t ta = kNone, tb = kNone;
+            for (uint32_t i = 0; snap && i < snap->tracks() && tb == kNone; i++) {
+                if (!plain(i))
+                    continue;
+                if (ta == kNone)
+                    ta = i;
+                else if (snap->track(i).album != snap->track(ta).album &&
+                         snap->str(snap->track(i).artist) != snap->str(snap->track(ta).artist))
+                    tb = i;
+            }
+            if (tb == kNone)
+                fprintf(stderr, "funeos: shot bdnext found no two artists\n");
+            acts.push_back({at + 500, [&player, ta, tb](int) {
+                                if (tb != kNone)
+                                    player.play({ta, tb}, 0);
+                            }});
+            acts.push_back({at + 3500, [&art, &snap, tb](int) {
+                                std::vector<uint8_t> jpg;
+                                if (tb != kNone && read_file(env("FUNEOS_SHOT_BACKDROP2", ""), jpg, (size_t)proto::imgMaxBytes) &&
+                                    !shot_push(art, snap->str(snap->track(tb).artist), jpg))
+                                    fprintf(stderr, "funeos: shot backdrop next push failed\n");
+                            }});
+            key(at + 4500, Ev::Next);
+            end = at + 4500 + num(1, 0);
         }
     } else if (kind == "abl" || kind == "apk") {
         std::string how = f.size() > 2 ? f[2] : kind == "apk" ? "photo" : "sheet";

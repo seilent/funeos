@@ -59,6 +59,7 @@ struct ArtOptions {
     std::function<void()> on_decode;
     std::function<void()> on_stat;
     std::function<void()> on_render;
+    std::function<void()> on_write;
     std::function<uint64_t(const std::string&)> file_size;
     std::function<int(const std::string&, struct statvfs&)> fs_stat;
     std::function<bool(const std::string&)> card_mount;

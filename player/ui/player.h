@@ -163,6 +163,18 @@ public:
         if (eng_)
             eng_->set_refill_batch(off);
     }
+    void hold_fill(int64_t ms)
+    {
+        int64_t until = ms > 0 ? fa::mono_ns() + ms * 1000000 : 0;
+#ifndef FD_ALSA
+        fill_hold_ = until;
+#endif
+        if (eng_)
+            eng_->hold_fill(until);
+    }
+#ifndef FD_ALSA
+    int64_t fill_hold() const { return fill_hold_; }
+#endif
     bool set_dop(bool on);
     bool set_dsd_output(DsdOutput o);
     bool dop_wanted() const;
@@ -359,6 +371,9 @@ private:
     bool full_ = false, keep_ = false;
     int fs_ = fa::kFullScaleHigh;
     bool fs_present_ = false;
+#ifndef FD_ALSA
+    int64_t fill_hold_ = 0;
+#endif
     ReplayGain rg_ = ReplayGain::Off;
     int xfade_s_ = 0;
     std::thread eq_th_;

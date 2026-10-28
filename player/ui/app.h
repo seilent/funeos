@@ -127,6 +127,7 @@ constexpr int64_t kLyrOffsetSaveMs = 1000;
 constexpr const char* kFavsUnreadable = "favorites not readable";
 constexpr int64_t kBootAnswerMs = 150;
 constexpr int64_t kHoldCapMs = 500;
+constexpr int64_t kArtHoldMs = 587;
 constexpr int64_t kWarmPassNs = 4000000;
 constexpr size_t kWarmBacklog = 128;
 constexpr size_t kWarmIdleCap = 1024;
@@ -318,6 +319,8 @@ public:
         album_.invalidate();
         saver_.invalidate();
         qp_dirty();
+        if (tiles_.take_first())
+            first_art();
     }
     void fonts_ready();
     bool fonts_busy() const { return off_ || animating(); }
@@ -960,6 +963,9 @@ private:
     void overlay_back(int64_t now);
     void overlay_drop(int64_t now);
     void poll_player(int64_t now);
+    void ask_art();
+    void drop_art_ask();
+    void first_art();
     void want_lyrics();
     void remote_held(RemoteHeld& h) const;
     void card_back();
@@ -1560,6 +1566,8 @@ private:
     uint64_t bd_want_ = 0, bd_shown_ = 0;
     uint32_t bd_crc_ = 0, bd_shown_crc_ = 0, bd_track_ = kNone;
     bool bd_phone_ = false, bd_dirty_ = false, bd_on_ = true;
+    int64_t bd_change_at_ = -1, bd_seen_at_ = -1, art_ask_ns_ = 0;
+    uint32_t art_ask_track_ = kNone;
     std::string bd_artist_, bd_title_;
     ArtistEntry art_entry_;
     std::vector<std::string> art_names_, art_mbids_;

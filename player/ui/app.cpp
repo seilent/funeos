@@ -2599,6 +2599,7 @@ void App::want_lyrics()
 void App::card_back()
 {
     tiles_.reload();
+    drop_art_ask();
     lyrics_.track = kNone;
     bd_want_ = 0;
     bd_crc_ = 0;
@@ -9910,6 +9911,37 @@ void App::full_redraw()
     usb_dac_page_.invalidate();
 }
 
+void App::ask_art()
+{
+    if (np_.variant() || !tiles_.first(player_->track(), px(tok::npArt))) {
+        drop_art_ask();
+        return;
+    }
+    art_ask_ns_ = prof::mono_ns();
+    art_ask_track_ = player_->track();
+    player_->hold_fill(kArtHoldMs);
+}
+
+void App::drop_art_ask()
+{
+    if (!art_ask_ns_)
+        return;
+    if (player_)
+        player_->hold_fill(0);
+    art_ask_ns_ = 0;
+}
+
+void App::first_art()
+{
+    if (!art_ask_ns_)
+        return;
+    if (player_)
+        player_->hold_fill(0);
+    log_info("funeos: art first in %.1f ms%s\n", (double)(prof::mono_ns() - art_ask_ns_) / 1e6,
+             np_.shown_track() == art_ask_track_ ? ", after the in leg start" : "");
+    art_ask_ns_ = 0;
+}
+
 void App::poll_player(int64_t now)
 {
     if (!player_)
@@ -9930,6 +9962,8 @@ void App::poll_player(int64_t now)
     list_page_.playing_changed();
     history_.playing_changed();
     if (phase_ == Phase::Np) {
+        if (!off_)
+            ask_art();
         if (holds()) {
             std::vector<WarmText> l;
             np_.warm_shown(l);
@@ -10479,6 +10513,10 @@ void App::backdrop_tick(int64_t now)
     bool hold = bd_on_ && phone_track_ && bd_phone_ && ph.artist.empty() && (ph.title.empty() || ph.title == bd_title_);
     if (!hold && (bd_dirty_ || t != bd_track_ || lib.get() != bd_lib_ || phone_track_ != bd_phone_ ||
                   (phone_track_ && ph.artist != bd_artist_))) {
+        if (t != bd_track_) {
+            bd_change_at_ = now;
+            bd_seen_at_ = -1;
+        }
         bd_track_ = t;
         bd_lib_ = lib.get();
         bd_phone_ = phone_track_;
@@ -10517,8 +10555,16 @@ void App::backdrop_tick(int64_t now)
             }
         }
     }
+    if (bd_seen_at_ < 0 && np_.shown_track() == bd_track_)
+        bd_seen_at_ = now;
     BackdropDone d;
     if (bd_src_->take_backdrop(d) && bd_want_ && d.key == bd_want_ && d.crc == bd_crc_) {
+        if (bd_change_at_ >= 0 && d.ok)
+            log_info("funeos: backdrop %016llx handed off %lld ms after the track change, %lld ms after its track "
+                     "showed\n",
+                     (unsigned long long)d.key, (long long)(now - bd_change_at_),
+                     (long long)(bd_seen_at_ >= 0 ? now - bd_seen_at_ : -1));
+        bd_change_at_ = -1;
         bd_shown_ = d.ok ? d.key : 0;
         bd_shown_crc_ = d.crc;
         np_.set_backdrop(d.ok ? std::make_shared<const Backdrop>(std::move(d.img)) : nullptr, now);
@@ -11869,6 +11915,7 @@ void App::apply_library(int64_t now)
     list_page_.set_library(pending_, now);
     history_.set_library(pending_, now);
     tiles_.set_library(pending_);
+    drop_art_ask();
     if (player_)
         player_->set_folders(hub_.folders());
     if (marks_load && player_ && player_->track() == lyrics_.track)

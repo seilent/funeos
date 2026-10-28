@@ -1450,6 +1450,15 @@ bool Player::play_file(const std::string& path)
 {
     if (!eng_ || path.empty() || !card_ready() || (cards_ && card_.empty()))
         return false;
+    std::vector<std::string> files;
+    for (size_t at = 0; at < path.size();) {
+        size_t end = std::min(path.find(':', at), path.size());
+        if (end > at)
+            files.push_back(path.substr(at, end - at));
+        at = end + 1;
+    }
+    if (files.empty())
+        return false;
     cancel_append();
     take_build();
     adds_.clear();
@@ -1459,10 +1468,10 @@ bool Player::play_file(const std::string& path)
     b->gen = gen_;
     b->valid = true;
     b->snap = snap_;
-    b->rows.assign(1, kUnresolved);
+    b->rows.assign(files.size(), kUnresolved);
     b->q = q_.blank();
-    b->q.set({path}, 0, false);
-    b->q.set_repeat(fa::Repeat::One);
+    b->q.set(files, 0, false);
+    b->q.set_repeat(files.size() > 1 ? fa::Repeat::All : fa::Repeat::One);
     b->rev = b->q.rev();
     b->bytes = fa::encode_queue(b->q);
     b->ready = true;
@@ -2041,6 +2050,12 @@ bool Player::tick(int64_t now)
             rerenders_seen_ = rr;
             log_info("funeos: engine resume on the other output rendered %u frames again\n", eng_->rerendered());
         }
+        bool fading = eng_->fading();
+        if (fading && !fading_seen_) {
+            fades_++;
+            log_info("funeos: crossfade %u started\n", fades_);
+        }
+        fading_seen_ = fading;
     }
     fa::Session::Status st = eng_ ? session_.status() : shown_;
     if (changed && !q_.empty())

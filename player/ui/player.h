@@ -260,6 +260,7 @@ public:
     bool stopped() const;
     bool shuffle() const { return q_.shuffle(); }
     fa::Repeat repeat() const { return q_.repeat(); }
+    uint32_t crossfades() const { return fades_; }
     int volume() const { return vol_; }
     int volume_cap() const { return full_ ? fa::kMaxVolume : max_; }
     int percent() const { return board::kVolumeCurve && !headset() ? num_ : volume_percent(vol_); }
@@ -443,7 +444,8 @@ private:
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
     uint32_t live_tok_ = 0, live_frames_ = 0, live_ended_ = 0;
     int out_seen_ = -1;
-    uint32_t rerenders_seen_ = 0;
+    uint32_t rerenders_seen_ = 0, fades_ = 0;
+    bool fading_seen_ = false;
     fa::OutFormat out_format_ = fa::OutFormat::S16;
     bool out_dop_ = false;
     bool dop_ = false, dop_route_ = false;

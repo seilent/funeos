@@ -7641,6 +7641,46 @@ int main(int argc, char** argv)
                             Canvas(out).fill(secret, tok::color_black);
                         write_atomic(dirs.run + "/funeos.fb", copy.pix.data(), copy.pix.size() * sizeof(Pix), "",
                                      0600);
+                        const char* over = "none";
+                        switch (app.overlay()) {
+                        case Over::None:
+                            break;
+                        case Over::Sheet:
+                            over = "sheet";
+                            break;
+                        case Over::Dialog:
+                            over = "dialog";
+                            break;
+                        case Over::Jump:
+                            over = "jump";
+                            break;
+                        case Over::Volume:
+                            over = "volume";
+                            break;
+                        case Over::Keyboard:
+                            over = "keyboard";
+                            break;
+                        case Over::PullDown:
+                            over = "pulldown";
+                            break;
+                        case Over::Guard:
+                            over = "guard";
+                            break;
+                        case Over::Adjust:
+                            over = "adjust";
+                            break;
+                        }
+                        std::string state = std::string("page ") + app.page_name() + " phase " + phase_name(app.phase()) +
+                                            " overlay " + over + " pivot " +
+                                            std::to_string(app.hub().pivot()) + " screen " +
+                                            (app.screen_on() ? "on" : "off") + " saver " +
+                                            (app.saver_shown() ? "on" : "off") + " qp " +
+                                            (app.quickplay_front() ? "front" : "rest");
+                        Rect mr = app.menu_rect();
+                        state += mr.empty() ? std::string(" rect -\n")
+                                            : " rect " + std::to_string(mr.x0) + " " + std::to_string(mr.y0) + " " +
+                                                  std::to_string(mr.x1) + " " + std::to_string(mr.y1) + "\n";
+                        write_atomic(dirs.run + "/funeos.state", state.data(), state.size(), "", 0644);
                     } else if (si.ssi_signo == SIGHUP) {
 #if FD_NET
                         if (net)

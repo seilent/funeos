@@ -797,7 +797,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
                            {"mixed-s141", false, {kN, kB, kMipSwitchSqrt2, false}}};
     const int kForms = board::kMipPan ? (int)(sizeof forms / sizeof forms[0]) : 1;
     PanForm live = pan_form_;
-    auto frame_at = [&](int i, const Named* nf) {
+    auto dump_at = [&](int i, const Named* nf) {
         int64_t at = now + (i * 163 + 5) / 10;
         if (nf && nf->project) {
             pan_frame_project(at, tw.at(at), out.surface());
@@ -809,7 +809,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
         }
     };
     for (int i = 0; ok && i < kFrames; i++) {
-        frame_at(i, nullptr);
+        dump_at(i, nullptr);
         char name[32];
         snprintf(name, sizeof name, "/frames/f%04d.png", i);
         ok = write_png(d + name, out.surface());
@@ -818,7 +818,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
         std::string fd = d + "/forms/" + forms[k].name;
         ok = mkdirs(fd);
         for (int i = 0; ok && i < kFrames; i++) {
-            frame_at(i, &forms[k]);
+            dump_at(i, &forms[k]);
             char name[32];
             snprintf(name, sizeof name, "/f%04d.png", i);
             ok = write_png(fd + name, out.surface());
@@ -1238,6 +1238,7 @@ bool App::gpu_menu_short() const
 
 void App::fonts_ui(int64_t now)
 {
+    now = step_time(now);
     fonts_.set_ui(fonts_busy(), prebuild_due(now) || icon_at_ < icon_press_at_ || warm_idle_due());
 }
 
@@ -2157,6 +2158,7 @@ void App::home_focus_after_scroll(int64_t now)
 
 void App::stream_model(const StreamModel& m, int64_t now)
 {
+    now = step_time(now);
     if (m == stream_m_)
         return;
     bool had = !stream_m_.rows.empty();
@@ -2239,6 +2241,7 @@ const SvcView* App::svc_view(const std::string& id) const
 
 void App::svc_model(const std::vector<SvcView>& v, int64_t now)
 {
+    now = step_time(now);
     if (v == svc_views_)
         return;
     svc_views_ = v;
@@ -2254,6 +2257,7 @@ void App::svc_model(const std::vector<SvcView>& v, int64_t now)
 
 void App::svc_page_reply(const SvcPageReply& r, int64_t now)
 {
+    now = step_time(now);
     if (svc_fetch_reply(r, now))
         return;
     for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
@@ -2289,6 +2293,7 @@ void App::svc_fav_tick()
 
 void App::svc_fav_reply(const SvcFavReply& r, int64_t now)
 {
+    now = step_time(now);
     if (r.get) {
         if (!r.ask || r.ask != np_fav_.get || r.id != np_fav_.id)
             return;
@@ -4036,6 +4041,7 @@ int64_t App::saver_line_due() const
 
 void App::link_update_ready(int64_t now)
 {
+    now = step_time(now);
     toast_.show(now, "firmware ready", "settings > about > update firmware");
 }
 
@@ -5298,6 +5304,7 @@ bool App::output_effective() const
 void App::media_key(const Event& e, int64_t now)
 {
     System sys(*this);
+    now = step_time(now);
     cancel_exit();
     if (!screen_on() && !off_key(e.kind)) {
         note_off_input(now);
@@ -7188,6 +7195,7 @@ void App::open_artists(int64_t now)
 
 void App::link_ask_done(const LinkAnswer& a, int64_t now)
 {
+    now = step_time(now);
     namespace e = proto::err;
     std::string text = "phone did not answer", said = trim(cap_meta(a.body.str("text")));
     bool pick = a.type == proto::msg::ART_PICK;
@@ -8183,6 +8191,7 @@ std::string App::search_word(const SearchHits& h) const
 
 void App::search_poll(int64_t now)
 {
+    now = step_time(now);
     SearchJob j;
     while (search_worker_.take(j)) {
         if (j.index != search_index_ || !j.index->of(hub_.library())) {
@@ -9644,6 +9653,21 @@ void App::mode_leave(int64_t now)
 
 void App::event(const Event& e, int64_t now)
 {
+    if (!step_on_ && step_last_ < 0) {
+        event_at(e, now);
+        return;
+    }
+    int64_t t = step_time(now);
+    Event f = e;
+    f.ms += t - now;
+    if (f.tap_at >= 0)
+        f.tap_at += t - now;
+    event_at(f, t);
+    step_begin(t);
+}
+
+void App::event_at(const Event& e, int64_t now)
+{
     fonts_.input();
     int64_t was = ev_ms_;
     ev_ms_ = e.ms;
@@ -9999,6 +10023,7 @@ void App::end_action(const Event& e, bool on, int64_t now)
 
 void App::drain(int64_t now)
 {
+    now = step_time(now);
     if (held_seg_ >= 0 && held_[(size_t)held_seg_].e.kind == Ev::TouchDown &&
         now - held_[(size_t)held_seg_].e.ms >= ms(tok::input_keyHoldMs))
         held_due_ = true;
@@ -11433,6 +11458,7 @@ void App::poll_player(int64_t now)
 
 void App::wifi_model(const WifiModel& m, int64_t now)
 {
+    now = step_time(now);
     int was = wifi_page_.model().saved_count;
     wifi_page_.set_model(m, now);
     int g = m.connected ? wifi_level(m.signal) : -1;
@@ -11457,6 +11483,19 @@ void App::wifi_model(const WifiModel& m, int64_t now)
 }
 
 void App::tick(int64_t now)
+{
+    if (!step_on_ && step_last_ < 0) {
+        step_skew_ = 0;
+        tick_at(now);
+        return;
+    }
+    int64_t t = step_time(now);
+    step_skew_ = t - now;
+    tick_at(t);
+    step_begin(t);
+}
+
+void App::tick_at(int64_t now)
 {
     System sys(*this);
     now_ = now;
@@ -11799,6 +11838,12 @@ void App::tick(int64_t now)
 }
 
 int64_t App::wake_at() const
+{
+    int64_t w = wake_step();
+    return w < 0 ? w : w - step_skew_;
+}
+
+int64_t App::wake_step() const
 {
     int64_t w = -1;
     auto take = [&](int64_t t) {
@@ -13249,7 +13294,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
     if (over_ == Over::PullDown) {
         if (!pull_.visible(now)) {
             drop_pulldown();
-            frame(now, p);
+            frame_at(now, p);
             return;
         }
         Rect d = over_dirty_ ? kScreen : pull_.damage(now);
@@ -13272,7 +13317,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
             adj_hud_.drop();
             over_ = Over::None;
             full_redraw();
-            frame(now, p);
+            frame_at(now, p);
             return;
         }
         bool toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
@@ -13296,7 +13341,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         if (!vol_.visible(now)) {
             over_ = Over::None;
             full_redraw();
-            frame(now, p);
+            frame_at(now, p);
             return;
         }
         if (over_dirty_ || vol_.moving(now)) {
@@ -13558,7 +13603,57 @@ void App::apply_search(int64_t now)
     pending_search_.reset();
 }
 
+void App::set_step_clock(bool on)
+{
+    step_on_ = on;
+    step_base_ = -1;
+    step_n_ = 0;
+}
+
+int64_t App::step_time(int64_t now)
+{
+    int64_t t = step_on_ && step_base_ >= 0 ? step_base_ + ((int64_t)step_n_ * 1000 + 30) / 60 : std::max(now, step_last_);
+    if (step_on_)
+        step_last_ = t;
+    else if (now >= step_last_)
+        step_last_ = -1;
+    return t;
+}
+
+void App::step_begin(int64_t t)
+{
+    if (!step_on_)
+        return;
+    bool moving = animating();
+    if (step_base_ < 0 && moving) {
+        step_base_ = t;
+        step_n_ = 0;
+    } else if (step_base_ >= 0 && !moving) {
+        step_base_ = -1;
+    }
+}
+
 void App::frame(int64_t now, Presenter& p)
+{
+    if (!step_on_) {
+        int64_t t = step_last_ < 0 ? now : step_time(now);
+        step_skew_ = t - now;
+        frame_at(t, p);
+        return;
+    }
+    if (step_base_ < 0) {
+        step_base_ = step_time(now);
+        step_n_ = 0;
+    }
+    int64_t t = step_time(now);
+    step_skew_ = t - now;
+    frame_at(t, p);
+    step_n_++;
+    if (!animating())
+        step_base_ = -1;
+}
+
+void App::frame_at(int64_t now, Presenter& p)
 {
     FrameMark mark(fonts_, tiles_, p, framing_);
     System sys(*this);
@@ -14575,6 +14670,7 @@ void App::apply_bt_prefs(int64_t now)
 
 void App::bt_model(const BtModel& m, int64_t now)
 {
+    now = step_time(now);
     bt_core_seen_ = true;
     take_bt(m, now);
 }
@@ -14830,6 +14926,7 @@ void App::phone_art(BtArtEvent e)
 void App::bt_event(const BtEvent& e, int64_t now)
 {
     System sys(*this);
+    now = step_time(now);
     if (e.type == BtEvent::Removed) {
         eqs_.forget_headset(bt_address(e.path), now);
         return;
@@ -15033,6 +15130,7 @@ std::shared_ptr<const Snapshot> App::link_library() const { return player_ ? pla
 
 bool App::link_hello(const std::string& device, int64_t now)
 {
+    now = step_time(now);
     if (in_stack(PageId::CompanionPair) && prefs().companion &&
         (device == bt_.companion_phone || (bt_.companion_phone.empty() && (bind_.empty() || bind_ == device))))
         pair_page_.hello(now);
@@ -15213,6 +15311,7 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
 
 LinkResult App::link_command(const LinkCommand& c, int64_t now)
 {
+    now = step_time(now);
     namespace m = proto::msg;
     namespace v = proto::val;
     if (!player_)

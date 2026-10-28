@@ -7203,6 +7203,7 @@ int main(int argc, char** argv)
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
     app.set_snap_check(access((dev_dir + "/snapcheck").c_str(), F_OK) == 0);
+    app.set_step_clock(access((dev_dir + "/stepclock").c_str(), F_OK) == 0);
 #if FD_NET
     SvcStream svc_stream_send;
     svc_stream_send.m = svc.get();
@@ -7652,6 +7653,11 @@ int main(int argc, char** argv)
 #endif
                         printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
                         prof_on();
+                        bool step = access((dev_dir + "/stepclock").c_str(), F_OK) == 0;
+                        if (step != app.step_clock()) {
+                            app.set_step_clock(step);
+                            printf("funeos: step clock %s\n", step ? "on" : "off");
+                        }
                     } else if (si.ssi_signo == SIGCHLD) {
                         if (sys)
                             sys->on_child();

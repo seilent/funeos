@@ -173,6 +173,7 @@ void graphic_wire(const int gains[fa::kEqStageBands], LinkWriter& w)
 
 void App::link_cancel(int64_t now)
 {
+    now = step_time(now);
     idle_from_ = std::max(idle_from_, now);
     bool any = sheet_.value || sheet_.type || sheet_.choice || sheet_.playlists || row_field() || over_ == Over::Adjust;
     adjust_close(true, now);
@@ -290,6 +291,7 @@ uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, s
 
 uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
 {
+    now = step_time(now);
     namespace dk = proto::val::DRAFT_KIND;
     pending = false;
     bool automatic = b.u("kind", 255) == dk::clock && b.u("automatic") != 0;
@@ -392,6 +394,7 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now)
 
 uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now, bool stages)
 {
+    now = step_time(now);
     namespace md = proto::val::EQ_MODE;
     link_cancel(now);
     if (o < 0)
@@ -469,6 +472,7 @@ uint8_t App::link_eq_set(const LinkBody& b, int o, int64_t now, bool stages)
 
 uint8_t App::link_eq_preset(const LinkBody& b, int o, std::string& key, int64_t now)
 {
+    now = step_time(now);
     namespace op = proto::val::EQ_PRESET_OP;
     link_cancel(now);
     uint64_t what = b.u("op", UINT64_MAX);

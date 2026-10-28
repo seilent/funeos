@@ -24,6 +24,7 @@ LinkLib App::link_lib() const
 LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now,
                           const std::string& origin)
 {
+    now = step_time(now);
     if (!player_)
         return LinkResult(proto::err::busy);
     if (dac_held())
@@ -50,6 +51,7 @@ LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shu
 LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now,
                            const std::string& origin)
 {
+    now = step_time(now);
     namespace q = proto::val::QUEUE_CMD;
     added = 0;
     if (!player_)
@@ -149,6 +151,7 @@ bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const
 
 LinkResult App::link_action(const LinkCommand& c, int64_t now)
 {
+    now = step_time(now);
     namespace a = proto::val::ACTION_CMD;
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     uint64_t cmd = c.body.u("cmd", 255);

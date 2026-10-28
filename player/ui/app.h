@@ -165,6 +165,9 @@ public:
     void frame(int64_t now, Presenter& p);
     void set_presenter(Presenter* p) { pres_ = p; }
     void set_snap_check(bool on) { snap_check_ = on; }
+    void set_step_clock(bool on);
+    bool step_clock() const { return step_on_; }
+    int64_t time_now() const { return now_; }
     bool animating() const;
     Phase phase() const { return phase_; }
     PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back(); }
@@ -1637,6 +1640,15 @@ private:
     bool pan_step_ = false;
     int pan_step_n_ = 0;
 #endif
+    void frame_at(int64_t now, Presenter& p);
+    void event_at(const Event& e, int64_t now);
+    void tick_at(int64_t now);
+    int64_t step_time(int64_t now);
+    void step_begin(int64_t t);
+    int64_t wake_step() const;
+    bool step_on_ = false;
+    int64_t step_base_ = -1, step_last_ = -1, step_skew_ = 0;
+    int step_n_ = 0;
     int menu_band_ = 0, qp_band_ = -1;
     bool menu_level_ok_ = false;
     uint32_t menu_moved_ = 0;

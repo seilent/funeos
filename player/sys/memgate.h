@@ -14,7 +14,23 @@ struct MemGatePaths {
 bool anon_swap_kb(const std::string& proc, long* anon, long* swap);
 long mem_available_kb(const std::string& meminfo);
 
-class MemGate {
+template <bool Ledger> struct GateModeSlot {
+    static constexpr board::GateMode mode = board::kMem.gate;
+    static constexpr long net_kb = board::kMem.gate_net_kb;
+    void set_mode(board::GateMode, long) {}
+};
+
+template <> struct GateModeSlot<true> {
+    board::GateMode mode = board::kMem.gate;
+    long net_kb = board::kMem.gate_net_kb;
+    void set_mode(board::GateMode m, long kb)
+    {
+        mode = m;
+        net_kb = kb;
+    }
+};
+
+class MemGate : public GateModeSlot<board::kMem.ledger> {
 public:
     static constexpr clockid_t kClock = board::kLpaSleep ? CLOCK_MONOTONIC : CLOCK_BOOTTIME;
 

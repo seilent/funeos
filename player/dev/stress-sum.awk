@@ -18,6 +18,17 @@ $1 == "L" {
     raw = lv["anon"] + lv["swap"]
     if (raw > lraw) lraw = raw
     if (!ln++ || lv["net"] > lnet) { lnet = lv["net"]; lcharge = lv["charge"] }
+    if (mode == "soak" && up - t0 >= scan) {
+        st = up - t0 - scan; b = int(st / 600)
+        if (!(b in bmin) || lv["net"] < bmin[b]) bmin[b] = lv["net"]
+        if (b > blast) blast = b
+        sn++; sat[sn] = st; snet[sn] = lv["net"]
+    }
+}
+function median(v, n,    i, j, x, w) {
+    for (i = 1; i <= n; i++) w[i] = v[i]
+    for (i = 2; i <= n; i++) { x = w[i]; for (j = i - 1; j > 0 && w[j] > x; j--) w[j + 1] = w[j]; w[j + 1] = x }
+    return n % 2 ? w[(n + 1) / 2] : (w[n / 2] + w[n / 2 + 1]) / 2
 }
 END {
     el = up - t0; if (el <= 0) el = 1
@@ -39,6 +50,25 @@ END {
     if (vn) printf "mixer Left Playback Volume %s at the start, %s at the end, %d samples changed\n", v0, vlast, vch
     if (mode == "none" || mode == "dac")
         printf "gate G1 (peak anon at most 14730 kB): %s\n", lib == "10k" ? (peak <= 14730 ? "pass" : "FAIL") : "n/a at 50k"
-    else
+    else if (mode != "soak")
         printf "gate G2 (peak anon plus row 18 at most C - 2 MiB): %d kB, C not measured\n", peak2
+    if (mode == "soak") {
+        nb = 0; sx = 0; sy = 0; sxx = 0; sxy = 0
+        for (b = 0; b <= blast; b++) {
+            if (!(b in bmin)) continue
+            x = (b * 600 + 300) / 3600; nb++; sx += x; sy += bmin[b]; sxx += x * x; sxy += x * bmin[b]
+        }
+        slope = nb > 1 && nb * sxx - sx * sx > 0 ? (nb * sxy - sx * sy) / (nb * sxx - sx * sx) : 0
+        nf = 0; nl = 0
+        for (i = 1; i <= sn; i++) {
+            if (sat[i] < 1800) fv[++nf] = snet[i]
+            if (sat[i] >= sat[sn] - 1800) lvv[++nl] = snet[i]
+        }
+        m0 = nf ? median(fv, nf) : 0; m1 = nl ? median(lvv, nl) : 0
+        d = m1 - m0; if (d < 0) d = -d
+        printf "soak %d blocks of 10 min, slope %.0f kB/h, first 30 min median %d kB, last 30 min median %d kB\n", nb,
+            slope, m0, m1
+        printf "gate soak (slope at most 1024 kB/h, medians within 2048 kB): %s\n",
+            (nb > 1 && slope <= 1024 && d <= 2048) ? "pass" : "FAIL"
+    }
 }

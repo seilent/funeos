@@ -376,6 +376,7 @@ public:
     int search_fd() const { return search_worker_.event_fd(); }
     void search_poll(int64_t now);
     bool search_idle() const { return search_worker_.idle(); }
+    size_t searches_cached() const { return search_cache_.size(); }
     SearchWorker& search_worker() { return search_worker_; }
     uint32_t search_dropped() const { return search_dropped_; }
     std::shared_ptr<const SearchHits> search_hits(const std::string& query) const;

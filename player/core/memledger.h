@@ -98,7 +98,19 @@ inline void frame()
 
 inline std::atomic<long> g_anon{-1}, g_swap{0};
 inline int g_beats = 0, g_shadow_over = 0;
-inline bool g_shadow_said = false;
+inline bool g_shadow_said = false, g_safe_said = false, g_fill = false, g_filling = false;
+inline int64_t g_fill_at = 0;
+inline std::atomic<size_t> g_decode_peak{0}, g_decode_cap{0};
+
+inline void decode_peak(size_t bytes, size_t cap)
+{
+    size_t p = g_decode_peak.load(std::memory_order_relaxed);
+    while (bytes > p)
+        if (g_decode_peak.compare_exchange_weak(p, bytes, std::memory_order_relaxed)) {
+            g_decode_cap.store(cap, std::memory_order_relaxed);
+            break;
+        }
+}
 
 inline long net_kb(long anon_kb, long swap_kb) { return anon_kb + swap_kb - (long)(charge() / 1024); }
 
@@ -142,6 +154,25 @@ inline void line(uint32_t reads)
            "kB, tiles %llu hits %llu misses, pending frames %llu, prefetch %llu bursts %llu kB, reads %u\n",
            anon, swap, net_kb(anon, swap), live(Class::Decode) / 1024, live(Class::Tiles) / 1024,
            live(Class::Rings) / 1024, statics() / 1024, hits, misses, frames, bursts, burst_kb, reads);
+}
+
+inline long gate_use(long anon_kb, long swap_kb, board::GateMode mode, long total_kb, long net_gate_kb, long* limit)
+{
+    if (mode == board::GateMode::Net && net_gate_kb > 0) {
+        long held = (long)(charge() / 1024);
+        if (held <= anon_kb + swap_kb && !over_cap()) {
+            *limit = net_gate_kb;
+            return anon_kb + swap_kb - held;
+        }
+        if (!g_safe_said) {
+            fprintf(stderr,
+                    "funeos: mem charge %ld kB against anon %ld kB, a slot over its cap: %d, the total gate decides\n",
+                    held, anon_kb + swap_kb, over_cap() ? 1 : 0);
+            g_safe_said = true;
+        }
+    }
+    *limit = total_kb;
+    return anon_kb + swap_kb;
 }
 
 inline void shadow(long net, long gate_kb)

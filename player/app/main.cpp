@@ -79,6 +79,7 @@
 #include "../ui/setuppage.h"
 #endif
 #include "../ui/app.h"
+#include "../ui/fill.h"
 #include "../ui/player.h"
 #include "../ui/size.h"
 #include "../ui/tiles.h"
@@ -6784,8 +6785,10 @@ int main(int argc, char** argv)
     MemGate gate;
     gate.start({"/proc/self", env("FUNEOS_RUN_DIR", "/tmp/funeos"), env("FUNEOS_DEV_DIR", "/data/funeos/dev")},
                board::kMem.gate_total_kb);
-    if constexpr (board::kMem.ledger)
+    if constexpr (board::kMem.ledger) {
         mem::start_line(mem::meminfo_kb("/proc/meminfo", "MemTotal:"));
+        mem::g_fill = env("FUNEOS_FILLCAPS", "0") == "1";
+    }
     bool gate_exit = false;
 
     int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
@@ -7903,6 +7906,20 @@ int main(int argc, char** argv)
                 app.svc_report(r.id, r.stream, r.report);
 #endif
         prof::src_end(ps);
+        if constexpr (board::kMem.ledger) {
+            if (mem::g_fill && fill_ready(app, tiles)) {
+                mem::g_fill = false;
+                mem::g_filling = true;
+                mem::g_fill_at = nms;
+                CapFill f = fill_caps(app, tiles, fonts);
+                printf("funeos: mem fill %zu tile asks, cover %lld B, %zu glyph runs in %lld ms, %zu searches\n",
+                       f.tiles, (long long)f.cover, f.runs, (long long)f.glyph_ms, f.searches);
+            }
+            if (mem::g_filling && fill_done(app, tiles)) {
+                mem::g_filling = false;
+                printf("%s", fill_done_line(nms - mem::g_fill_at, app, tiles, fonts).c_str());
+            }
+        }
         ps = prof::src_begin(prof::Timer);
         app.tick(nms);
         if (!dev_play.empty() && player.play_file(dev_play))

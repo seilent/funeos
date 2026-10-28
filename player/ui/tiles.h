@@ -47,6 +47,8 @@ public:
     void set_remote(RemoteArt f) { remote_ = std::move(f); }
     const Image* service(const std::string& id, const std::string& ref, int px, SvcArtPrio prio);
     void set_library(std::shared_ptr<const Snapshot> s);
+    const Snapshot* library() const { return snap_.get(); }
+    size_t waiting() const { return pending_.size(); }
     void reload();
     const Image* get(uint32_t album, int px);
     const Image* get_list(uint32_t album, int px, const void* pane, int64_t now, int rank);

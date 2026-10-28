@@ -35,11 +35,11 @@ void ledger_read(const std::string& run, long anon, long swap)
     }
 }
 
-void exit_line(long anon, long swap)
+void exit_line(long anon, long swap, long use, long limit, bool net)
 {
     if constexpr (board::kMem.ledger)
-        fprintf(stderr, "funeos: mem net %ld kB, charge %zu kB at the exit\n", mem::net_kb(anon, swap),
-                mem::charge() / 1024);
+        fprintf(stderr, "funeos: mem net %ld kB, charge %zu kB at the exit, the %s gate %ld kB over %ld kB\n",
+                mem::net_kb(anon, swap), mem::charge() / 1024, net ? "net" : "total", use, limit);
 }
 
 }
@@ -106,14 +106,19 @@ bool MemGate::tick(int64_t ms, bool healthy)
         return false;
     }
     ledger_read(p_.run_dir, anon, swap);
-    if (anon + swap <= gate_kb_) {
+    long use = anon + swap, limit = gate_kb_;
+    if constexpr (board::kMem.ledger)
+        if (!dev_)
+            use = mem::gate_use(anon, swap, mode, gate_kb_, net_kb, &limit);
+    if (use <= limit) {
         over_ = 0;
         return false;
     }
     if (++over_ < kOverReads)
         return false;
-    fprintf(stderr, "funeos: anon %ld kB swap %ld kB over %ld kB, exit\n", anon, swap, gate_kb_);
-    exit_line(anon, swap);
+    fprintf(stderr, "funeos: anon %ld kB swap %ld kB over %ld kB, exit\n", anon, swap,
+            board::kMem.ledger ? limit : gate_kb_);
+    exit_line(anon, swap, use, limit, limit != gate_kb_);
     int exits = atoi(trim(read_small(p_.run_dir + "/funeos.memgate")).c_str()) + 1;
     std::string text = std::to_string(exits) + "\n";
     write_atomic(p_.run_dir + "/funeos.memgate", text.data(), text.size());

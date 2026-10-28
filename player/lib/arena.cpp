@@ -24,8 +24,10 @@ void* map_pages(void* at, size_t n)
 
 void charge(const Arena* a, size_t map, size_t used)
 {
-    if constexpr (board::kMem.ledger)
+    if constexpr (board::kMem.ledger) {
         mem::set(a, mem::Class::Decode, map, mem::pages(used));
+        mem::decode_peak(mem::pages(used), map);
+    }
 }
 
 }

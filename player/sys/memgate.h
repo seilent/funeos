@@ -1,6 +1,9 @@
 #pragma once
 #include <cstdint>
+#include <ctime>
 #include <string>
+
+#include "../board/board.h"
 
 namespace fd {
 
@@ -13,8 +16,10 @@ long mem_available_kb(const std::string& meminfo);
 
 class MemGate {
 public:
+    static constexpr clockid_t kClock = board::kLpaSleep ? CLOCK_MONOTONIC : CLOCK_BOOTTIME;
+
     void start(const MemGatePaths& p, long gate_kb);
-    bool tick(int64_t boot_ms, bool healthy);
+    bool tick(int64_t ms, bool healthy);
     long gate_kb() const { return gate_kb_; }
     bool off() const { return off_; }
 

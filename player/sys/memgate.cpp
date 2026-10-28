@@ -67,13 +67,13 @@ long mem_available_kb(const std::string& meminfo)
     return at == std::string::npos ? -1 : strtol(t.c_str() + at + 13, nullptr, 10);
 }
 
-bool MemGate::tick(int64_t boot_ms, bool healthy)
+bool MemGate::tick(int64_t ms, bool healthy)
 {
     if (off_ || !healthy || ++beats_ % kEvery != 0)
         return false;
-    if (last_ >= 0 && boot_ms - last_ > kGapMs)
+    if (last_ >= 0 && ms - last_ > kGapMs)
         over_ = 0;
-    last_ = boot_ms;
+    last_ = ms;
     long anon = 0, swap = 0;
     if (!anon_swap_kb(p_.proc, &anon, &swap)) {
         over_ = 0;

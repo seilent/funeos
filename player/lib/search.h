@@ -29,6 +29,22 @@ struct SearchHits {
     std::vector<uint32_t> artists, albums, songs;
 };
 
+inline size_t search_bytes(const SearchHits& h)
+{
+    return (h.artists.capacity() + h.albums.capacity() + h.songs.capacity()) * sizeof(uint32_t);
+}
+
+template <class Cache> void trim_search(Cache& cache, size_t cap, size_t incoming)
+{
+    size_t held = incoming;
+    for (const auto& c : cache)
+        held += search_bytes(*c.second);
+    while (!cache.empty() && held > cap) {
+        held -= search_bytes(*cache.front().second);
+        cache.erase(cache.begin());
+    }
+}
+
 class SearchIndex {
 public:
     static std::shared_ptr<const SearchIndex> build(const std::shared_ptr<const Snapshot>& s);

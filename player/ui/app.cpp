@@ -8169,6 +8169,8 @@ void App::search_poll(int64_t now)
         }
         if (search_cache_.size() >= board::kMem.search)
             search_cache_.erase(search_cache_.begin());
+        if constexpr (board::kMem.search_bytes > 0)
+            trim_search(search_cache_, board::kMem.search_bytes, search_bytes(*j.hits));
         search_cache_.push_back({j.query, j.hits});
         if (j.query == search_query_ && !search_hub_.hits())
             run_search(now);

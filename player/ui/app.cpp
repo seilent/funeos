@@ -1190,6 +1190,9 @@ void App::draw_pan(int64_t now, Presenter& p)
     drawn_at_ = now;
     peek_drawn_ = alpha256(peek_alpha(now));
     ring_drawn_ = ring_alpha(now);
+    home_press_.draw(now);
+    home_items_.draw(home_items_.on.item, now);
+    home_items_.draw(home_items_.back.item, now);
     if (pan_drag_ || now < pan_.end())
         return;
     pan_stop(now);

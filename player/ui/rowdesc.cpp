@@ -143,11 +143,6 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return words("replaygain", kind::choice, true, {"off", "track", "album"}, {"OFF", "TRACK", "ALBUM"});
     case K::BtAudio:
         return words("btAudio", kind::toggle, true, toggle, toggle_words);
-    case K::Dre: {
-        RowDesc d = words("dre", kind::toggle, true, toggle, toggle_words);
-        d.flags = {flag::boardOnly};
-        return d;
-    }
     case K::Led: {
         RowDesc d = words("led", kind::choice, true, {"off", "low", "mid", "high"}, {"OFF", "LOW", "MID", "HIGH"});
         d.flags = {flag::boardOnly};

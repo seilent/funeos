@@ -155,7 +155,6 @@ public:
     void set_volume(int value, bool known);
     void set_dac_cap(int value);
     void set_filter(int value);
-    void set_dre(bool on);
     void set_full_scale(int value);
     bool has_full_scale() const { return fd::board::kHasFullScale && mixer_ && mixer_->has_full_scale(); }
     bool has_dre() const { return fd::board::kHasDre && mixer_ && mixer_->has_dre(); }
@@ -345,7 +344,6 @@ private:
     bool mix_started_ = false;
     std::atomic<int> mix_want_{-1};
     std::atomic<int> filter_want_{-1};
-    std::atomic<bool> dre_want_{false};
     std::atomic<int> balance_want_{0};
     std::atomic<int> dop_trim_{0};
     std::atomic<int> dop_stream_trim_{0};

@@ -17,9 +17,9 @@ namespace fd {
 namespace {
 
 const char* kSecretKeys[] = {"btLastPhone", "btLastPhoneName", "btLastHeadset", "btPhonesA2dp", "companionPhone"};
-const char* kLoudKeys[] = {"replaygain", "crossfeed", "tube", "dre", "outputPriority", "dsdOutput", "usbOutput", "btAudio"};
+const char* kLoudKeys[] = {"replaygain", "crossfeed", "tube", "outputPriority", "dsdOutput", "usbOutput", "btAudio"};
 const char* kBoardKeys[] = {"maxVolume", "powerOnVolume", "powerOnScale", "balance", "outputGain",
-                            "digitalFilter", "dre", "size", "led", "chargeLimit"};
+                            "digitalFilter", "size", "led", "chargeLimit"};
 const std::vector<std::string> kImportKeys = {"eqHeadphones",        "eqBluetooth",        "eqModeHeadphones",
                                               "eqModeBluetooth",     "eqGraphicHeadphones", "eqGraphicBluetooth",
                                               "size",                "btCodec",             "btCodecHeadphones",
@@ -229,7 +229,8 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     int on_line[kEqOutputs] = {-1, -1};
     for (auto& kv : backup_lines(file("settings.ini"))) {
         const std::string& k = kv.first;
-        if (k == "volumeLaw" || k == "output" || k == "lyricsMode" || listed(kSecretKeys, std::size(kSecretKeys), k))
+        if (k == "volumeLaw" || k == "output" || k == "dre" || k == "lyricsMode" ||
+            listed(kSecretKeys, std::size(kSecretKeys), k))
             continue;
         if (k == "eqOnHeadphones" || k == "eqOnBluetooth") {
             if (kv.second == "on" || kv.second == "off")

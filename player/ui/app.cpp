@@ -3818,7 +3818,6 @@ SettingsInfo App::settings_info() const
     i.headset = d && bt_.role == BtRole::Headphones;
     i.codec_pending = codec_pending();
     i.full_scale = player_ && player_->has_full_scale();
-    i.dre = player_ ? player_->has_dre() : board::kHasDre;
     i.nos = player_ ? player_->has_nos() : board::kNosFilter >= 0;
     i.led = led_ok_;
     i.charge = charge_ok_;
@@ -8929,7 +8928,6 @@ void App::player_prefs(const Prefs& p)
     player_->set_max_volume(p.max_volume);
     player_->set_balance(p.balance);
     player_->set_filter(p.filter);
-    player_->set_dre(p.dre);
     player_->set_full_scale((int)p.output_gain);
     player_->set_dsd_output(p.dsd_output);
     player_->set_replaygain(p.replaygain);

@@ -75,7 +75,6 @@ struct Prefs {
     std::string bt_last_phone, bt_last_headset, bt_last_phone_name;
     std::vector<std::string> bt_phones_a2dp;
     int filter = 0;
-    bool dre = true;
     OutputGain output_gain = OutputGain(board::kGainDefault);
     LedLevel led = LedLevel::High;
     DsdOutput dsd_output = DsdOutput::Dop;
@@ -109,7 +108,7 @@ struct Prefs {
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name &&
                bt_phones_a2dp == o.bt_phones_a2dp && filter == o.filter &&
-               dre == o.dre && output_gain == o.output_gain && led == o.led && dsd_output == o.dsd_output && balance == o.balance &&
+               output_gain == o.output_gain && led == o.led && dsd_output == o.dsd_output && balance == o.balance &&
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume && auto_np == o.auto_np &&
                companion == o.companion && companion_phone == o.companion_phone && bt_audio == o.bt_audio && scrobble == o.scrobble &&

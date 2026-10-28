@@ -165,7 +165,6 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::PowerOnVolume:
     case Key::Balance:
     case Key::Filter:
-    case Key::Dre:
     case Key::Gain:
     case Key::DsdOutput:
     case Key::Replaygain:
@@ -271,8 +270,6 @@ void SettingsPage::build(int64_t now, Key keep)
     row(Key::Filter, "digital filter", board::kFilters[prefs_.filter], false);
     if (board::kDop)
         row(Key::DsdOutput, "dsd output", prefs_.dsd_output == DsdOutput::Pcm ? "pcm" : "dop", false);
-    if (board::kHasDre && info_.dre)
-        row(Key::Dre, "dre", prefs_.dre ? "on" : "off", false);
     row(Key::SampleRate, "sample rate",
         info_.pcm_rate ? "auto " + std::to_string(info_.pcm_rate) + (info_.pcm_format == "DOP" ? " DOP" : "") : "auto",
         true);
@@ -703,7 +700,6 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::OffKeys:
     case Key::StatusVolume:
     case Key::Accent:
-    case Key::Dre:
     case Key::AutoNp:
     case Key::SaverLyrics:
     case Key::SaverDrift:
@@ -789,7 +785,6 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::UsbFeedback:
     case Key::DsdOutput:
     case Key::StatusVolume:
-    case Key::Dre:
     case Key::BtAudio:
     case Key::AutoNp:
     case Key::SaverLyrics:
@@ -895,8 +890,6 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.output_priority;
     case Key::Scrobble:
         return (int)p.scrobble;
-    case Key::Dre:
-        return p.dre;
     case Key::BtAudio:
         return p.bt_audio;
     case Key::AutoNp:
@@ -998,9 +991,6 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         p.companion = v != 0;
         if (!p.companion)
             p.companion_phone.clear();
-        break;
-    case Key::Dre:
-        p.dre = v != 0;
         break;
     case Key::BtAudio:
         p.bt_audio = v != 0;

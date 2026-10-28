@@ -463,12 +463,6 @@ void Player::set_filter(int value)
         eng_->set_filter(value);
 }
 
-void Player::set_dre(bool on)
-{
-    if (eng_)
-        eng_->set_dre(on);
-}
-
 void Player::set_full_scale(int value)
 {
     if (!has_full_scale())

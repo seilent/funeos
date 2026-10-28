@@ -1135,7 +1135,6 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     Player player(nullptr, (uint32_t)kShotWall);
     player.attach(nullptr, dirs.data, dirs.root);
     player.set_full_scale_present(board::kHasFullScale);
-    player.set_dre_present(board::kHasDre);
     std::string battery = env("FUNEOS_BATTERY", "");
     Marks marks;
     marks.attach(nullptr, dirs.data);
@@ -1944,7 +1943,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"remote", K::Remote},           {"maxvolume", K::MaxVolume}, {"poweron", K::PowerOnVolume},
                 {"balance", K::Balance},         {"filter", K::Filter},       {"clock", K::ClockFormat},
                 {"percent", K::BatteryPercent},  {"statvol", K::StatusVolume}, {"quickplay", K::Quickplay}, {"brightness", K::Brightness},
-                {"artistphoto", K::ArtistPhoto}, {"dre", K::Dre},             {"replaygain", K::Replaygain},
+                {"artistphoto", K::ArtistPhoto}, {"replaygain", K::Replaygain},
                 {"crossfade", K::Crossfade},     {"crossfeed", K::Crossfeed}, {"tube", K::Tube}, {"playthrough", K::PlayThrough},
                 {"resume", K::Resume},           {"autonp", K::AutoNp},
                 {"size", K::Size},               {"whenidle", K::WhenIdle},   {"led", K::Led},   {"volume", K::VolumeStep},

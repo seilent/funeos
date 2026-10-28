@@ -279,8 +279,6 @@ std::string prefs_text(const Prefs& p)
     kv("btCodecHeadphones", kCodecs[(int)p.bt_codec_headphones]);
     kv("btAudio", p.bt_audio ? "on" : "off");
     kv("digitalFilter", std::to_string(p.filter));
-    if (board::kHasDre)
-        kv("dre", p.dre ? "on" : "off");
     if (board::kHasFullScale)
         kv("outputGain", gain_word(p.output_gain));
     if (*board::kLed)
@@ -479,9 +477,6 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "autoNowPlaying") {
             if (v == "on" || v == "off")
                 p.auto_np = v == "on";
-        } else if (k == "dre") {
-            if (board::kHasDre && (v == "on" || v == "off"))
-                p.dre = v == "on";
         } else if (k == "led") {
             for (LedLevel l : {LedLevel::Off, LedLevel::Low, LedLevel::Mid, LedLevel::High})
                 if (*board::kLed && v == led_word(l))

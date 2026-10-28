@@ -454,12 +454,6 @@ void Engine::set_filter(int value)
         push_out(OutputCmd{OutputCmd::Nos, 0, 0, false, nos ? 1 : 0});
 }
 
-void Engine::set_dre(bool on)
-{
-    dre_want_ = on;
-    mix_w_.wake(WakePrefs);
-}
-
 void Engine::set_full_scale(int value)
 {
     push_out(OutputCmd{OutputCmd::FullScale, 0, 0, false, value});
@@ -739,26 +733,18 @@ void Engine::mixer_loop()
     int last = -1;
     bool gated = false;
     int filter = -1;
-    int dre = -1;
     int balance = 0;
     int trim = 0;
     auto w = [&](int v) { return v > 0 ? std::max(1, v - dop_trim_.load()) : 0; };
     auto prefs_moved = [&]() {
         int f = filter_want_.load();
-        return (f >= 0 && f != filter) || (has_dre() && int(dre_want_.load()) != dre) ||
-               balance_want_.load() != balance || dop_trim_.load() != trim;
+        return (f >= 0 && f != filter) || balance_want_.load() != balance || dop_trim_.load() != trim;
     };
     auto dac_prefs = [&]() {
         int f = filter_want_.load();
         if (f >= 0 && f != filter) {
             mixer_->set_filter(f);
             filter = f;
-            mix_w_.worked();
-        }
-        int d = dre_want_.load();
-        if (has_dre() && d != dre) {
-            mixer_->set_dre(d != 0);
-            dre = d;
             mix_w_.worked();
         }
         int b = balance_want_.load();
@@ -810,7 +796,6 @@ void Engine::mixer_loop()
             mix_dop_ok_.store(mixer_->set_dop(arg != 0), std::memory_order_relaxed);
         } else if (op == MixDre) {
             mixer_->set_dre(arg != 0);
-            dre = arg;
         } else if (op == MixFullScale) {
             mix_fs_ok_.store(mixer_->set_full_scale(arg), std::memory_order_relaxed);
         } else if (op == MixNos) {

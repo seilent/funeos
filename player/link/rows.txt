@@ -5,7 +5,6 @@ output|powerOnScale|powerOnScale|steps|POWER ON VOLUME|0,10,15,20,25,30,35,40,45
 output|balance|balance|range|BALANCE|||-20|20|1|
 output|digitalFilter|digitalFilter|choice|DIGITAL FILTER|0,1,2,3,4,5,6,7|LINEAR FAST,LINEAR SLOW,MIN FAST,MIN SLOW,APOD FAST,APOD SLOW,HYBRID FAST,BRICK WALL||||
 output|dsdOutput|dsdOutput|choice|DSD OUTPUT|dop,pcm|DOP,PCM||||boardOnly
-output|dre|dre|toggle|DRE|off,on|OFF,ON||||boardOnly
 output|sampleRate|-|info|SAMPLE RATE||AUTO 705600 DOP||||readOnly
 effects|eqEar|-|info|CORRECTION EQ||OFF||||readOnly
 effects|eq|-|info|EQ||AUTOEQ/SENNHEISER HD 800 S PARAMETRIC EQ OPTIMIZED FOR HARMAN 2018 OVER EAR||||readOnly

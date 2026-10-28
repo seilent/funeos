@@ -15,7 +15,7 @@ class EqPane {
 public:
     enum class Act { None, Changed, Tap, Delete, Rename, Band, BandAdded, Import, Pick, Export };
     struct ERow {
-        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset, RenamePreset, Import, ExportPreset, Stage, On, Headroom, Peak } kind = Profile;
+        enum Kind { Profile, Preamp, Band, Sub, Mode, Preset, Auto, Gain, AddBand, RemoveBand, SavePreset, DeletePreset, RenamePreset, Import, ExportPreset, Output, EarStage, UserStage, On, Headroom, Peak } kind = Profile;
         int band = -1;
         EqField field = EqField::Type;
         std::string title, value, path;
@@ -28,6 +28,7 @@ public:
     int stage() const { return output_ >= kEqOutputs; }
     void sync(int64_t now);
     void close(int64_t now);
+    void land() { stage_at_ = -1; }
     void reset(int64_t now);
     void confirm();
     bool cancel(int64_t now);
@@ -91,6 +92,11 @@ private:
     };
 
     void build(int64_t now, uint64_t focus = 0);
+    bool other_stage(const ERow& r) const
+    {
+        return (r.kind == ERow::EarStage && output_ < kEqOutputs) ||
+               (r.kind == ERow::UserStage && output_ >= kEqOutputs);
+    }
     void begin_edit();
     Act activate(int64_t now);
     bool resize(bool add, int64_t now);
@@ -103,13 +109,12 @@ private:
     EqStore* store_ = nullptr;
     int output_ = 0;
     bool stages_ = false;
-    int pick_from_ = 0;
     Rows rows_;
     ListView list_;
     uint32_t rev_ = 0, levels_rev_ = 0;
     std::string peak_line_;
     std::vector<std::pair<uint64_t, Swap>> swaps_;
-    int64_t enter_at_ = -1;
+    int64_t enter_at_ = -1, stage_at_ = -1;
     int enter_from_ = -1, enter_to_ = -1;
     std::vector<uint64_t> enter_skip_;
     bool editing_ = false;

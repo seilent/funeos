@@ -2832,7 +2832,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         at += 1800;
         if (corr || how == "headroom") {
             how.clear();
-            at = knob(at, 5) + 600;
+            at = f.size() > 3 && f[3] == "top" ? at + 600 : knob(at, 5) + 600;
         }
         if (peak) {
             at = knob(at, how == "peakedit" ? 4 : 5) + 600;
@@ -4611,16 +4611,16 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                     }});
                 }
                 acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Eq, t); }});
-                if (has(fl, "correction")) {
-                    acts.push_back({at, [&app](int t) {
-                                        EqPane& q = app.bt_page().eq_pane();
-                                        if (q.begin_pick() && q.pick_set(0, t))
-                                            q.keep_pick();
-                                    }});
-                    at += 600;
-                } else {
-                    key(at, Ev::KnobSelect);
+                key(at, Ev::KnobCcw);
+                if (!has(fl, "up"))
+                    key(at + 100, Ev::KnobSelect);
+                if (has(fl, "sheet"))
+                    key(at + 200, Ev::KnobSelect);
+                if (has(fl, "down")) {
+                    key(at + 200, Ev::KnobCw);
+                    key(at + 300, Ev::KnobCw);
                 }
+                at += 600;
             } else if (has(fl, "t5")) {
                 acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Headphones, t); }});
                 acts.push_back({at, [&app](int t) { app.bt_page().switch_pivot(BtPage::Eq, t); }});

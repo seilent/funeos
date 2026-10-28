@@ -16,6 +16,11 @@ int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits)
 
 const char* kFieldTitles[4] = {"type", "frequency", "gain", "q"};
 
+bool on_row(const EqPane::ERow& r)
+{
+    return r.kind == EqPane::ERow::On || r.kind == EqPane::ERow::EarStage || r.kind == EqPane::ERow::UserStage;
+}
+
 uint64_t row_key(const EqPane::ERow& r)
 {
     return (uint64_t)r.kind * 1000 + (uint64_t)(r.band + 1) * 10 + (uint64_t)r.field + 1;
@@ -78,9 +83,10 @@ void EqPane::open(EqStore* store, int output, int64_t now)
     swaps_.clear();
     enter_at_ = -1;
     editing_ = field_on_ = pick_on_ = false;
+    stage_at_ = -1;
     rows_.v.clear();
     build(now);
-    list_.set_focus(0, 0, now, false);
+    list_.set_focus(stages_ && output < kEqOutputs ? 2 : 0, 0, now, false);
     list_.scroll().set(0);
     cancel_touch();
     dirty_ = true;
@@ -95,6 +101,7 @@ void EqPane::sync(int64_t now)
 void EqPane::close(int64_t now)
 {
     editing_ = field_on_ = pick_on_ = false;
+    stage_at_ = -1;
     build(now);
 }
 
@@ -108,17 +115,21 @@ void EqPane::reset(int64_t now)
 void EqPane::build(int64_t now, uint64_t focus)
 {
     std::vector<ERow> out;
-    int p = output_;
+    int p = output_, base = p % kEqOutputs, c = eq_correction_slot(base);
     bool graphic = store_ && store_->graphic(p);
-    if (stages_)
-        out.push_back({ERow::Stage, -1, EqField::Type, "stage", p >= kEqOutputs ? "correction eq" : "eq"});
-    out.push_back({ERow::On, -1, EqField::Type, "eq", !store_ || store_->on(p) ? "on" : "off"});
+    if (stages_) {
+        out.push_back({ERow::Output, -1, EqField::Type, "output", base ? "bluetooth" : "headphones"});
+        out.push_back({ERow::EarStage, -1, EqField::Type, "correction eq", !store_ || store_->on(c) ? "on" : "off"});
+        out.push_back({ERow::UserStage, -1, EqField::Type, "eq", !store_ || store_->on(base) ? "on" : "off"});
+    } else {
+        out.push_back({ERow::On, -1, EqField::Type, p >= kEqOutputs ? "correction eq" : "eq",
+                       !store_ || store_->on(p) ? "on" : "off"});
+    }
     out.push_back({ERow::Mode, -1, EqField::Type, "mode", graphic ? "graphic" : "parametric"});
     ERow head{ERow::Headroom, -1, EqField::Type, "total preamp", ""}, peak{ERow::Peak, -1, EqField::Type, "peak gain", ""};
     peak_line_.clear();
     bool headed = false, peaked = false;
     if (store_) {
-        int base = p % kEqOutputs, c = eq_correction_slot(base);
         uint32_t cap = store_->cap(base), level = cap & 3;
         bool off = level == 2 || (level == 1 && p < kEqOutputs);
         EqLevels lv = store_->levels(base), one = store_->levels(base, true);
@@ -397,19 +408,15 @@ bool EqPane::begin_pick()
     if (!store_ || i < 0 || i >= (int)rows().size())
         return false;
     const ERow& r = rows()[(size_t)i];
-    if (r.kind != ERow::Mode && r.kind != ERow::Profile && r.kind != ERow::Preset && r.kind != ERow::Stage &&
-        r.kind != ERow::On)
+    if ((r.kind != ERow::Mode && r.kind != ERow::Profile && r.kind != ERow::Preset && !on_row(r)) || other_stage(r))
         return false;
     field_snap_ = store_->snapshot(output_);
     pick_row_ = r;
-    pick_from_ = output_;
     pick_on_ = true;
     pick_moved_ = false;
     if (r.kind == ERow::Mode)
         pick_choices_ = {{"parametric", "parametric"}, {"graphic", "graphic"}};
-    else if (r.kind == ERow::Stage)
-        pick_choices_ = {{"correction", "correction eq"}, {"user", "eq"}};
-    else if (r.kind == ERow::On)
+    else if (on_row(r))
         pick_choices_ = {{"on", "on"}, {"off", "off"}};
     else
         pick_choices_ = r.kind == ERow::Profile ? store_->profile_choices(output_) : store_->preset_choices(output_);
@@ -424,8 +431,7 @@ std::vector<std::string> EqPane::pick_words(int& current, std::vector<bool>& mix
     if (!store_)
         return out;
     std::string cur = pick_row_.kind == ERow::Mode      ? (store_->graphic(output_) ? "graphic" : "parametric")
-                      : pick_row_.kind == ERow::Stage   ? (output_ >= kEqOutputs ? "correction" : "user")
-                      : pick_row_.kind == ERow::On      ? (store_->on(output_) ? "on" : "off")
+                      : on_row(pick_row_)               ? (store_->on(output_) ? "on" : "off")
                       : store_->following(output_)      ? "default"
                       : pick_row_.kind == ERow::Profile ? store_->key(output_)
                                                         : store_->preset(output_);
@@ -443,18 +449,8 @@ bool EqPane::pick_set(int i, int64_t now)
     if (!pick_on_ || !store_ || i < 0 || i >= (int)pick_choices_.size())
         return false;
     const std::string& key = pick_choices_[(size_t)i].first;
-    if (pick_row_.kind == ERow::Stage) {
-        int to = key == "correction" ? eq_correction_slot(output_ % kEqOutputs) : output_ % kEqOutputs;
-        if (to == output_)
-            return false;
-        output_ = to;
-        field_snap_ = store_->snapshot(output_);
-        pick_moved_ = false;
-        build(now, row_key(pick_row_));
-        return true;
-    }
     bool ok = pick_row_.kind == ERow::Mode      ? store_->set_mode(output_, key == "graphic", now)
-              : pick_row_.kind == ERow::On      ? store_->set_on(output_, key == "on", now)
+              : on_row(pick_row_)               ? store_->set_on(output_, key == "on", now)
               : pick_row_.kind == ERow::Profile ? store_->set_profile(output_, key, now)
                                                 : store_->set_preset(output_, key, now);
     if (!ok)
@@ -473,11 +469,6 @@ bool EqPane::end_pick(int64_t now)
     if (!pick_on_)
         return false;
     pick_on_ = false;
-    if (pick_row_.kind == ERow::Stage && output_ != pick_from_) {
-        output_ = pick_from_;
-        build(now, row_key(pick_row_));
-        return true;
-    }
     if (!pick_moved_)
         return false;
     store_->restore(output_, field_snap_, now);
@@ -554,10 +545,16 @@ EqPane::Act EqPane::activate(int64_t now)
         return Act::Import;
     if (r.kind == ERow::Band)
         return Act::Band;
-    if (r.kind == ERow::Mode || r.kind == ERow::Profile || r.kind == ERow::Preset || r.kind == ERow::Stage ||
-        r.kind == ERow::On)
+    if (other_stage(r)) {
+        uint64_t key = row_key(r);
+        output_ = r.kind == ERow::EarStage ? eq_correction_slot(output_ % kEqOutputs) : output_ % kEqOutputs;
+        stage_at_ = now;
+        build(now, key);
+        return Act::None;
+    }
+    if (r.kind == ERow::Mode || r.kind == ERow::Profile || r.kind == ERow::Preset || on_row(r))
         return Act::Pick;
-    if (r.kind == ERow::Headroom || r.kind == ERow::Peak)
+    if (r.kind == ERow::Headroom || r.kind == ERow::Peak || r.kind == ERow::Output)
         return Act::None;
     begin_edit();
     return Act::None;
@@ -605,8 +602,14 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     int shift = enter < kOne ? to64(fx_mul(kOne - enter, tok::motion_listChangeShift)) : 0;
     int h = px(sz().settingsPitch);
     TextStyle ts = sz().settingsItem.style();
-    fx mix = list_.row_alpha(i, now, kOne, 0);
-    fx ta = fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
+    fx mix = list_.row_alpha(i, now, kOne, 0), dim = 0;
+    if (r.kind == ERow::EarStage || r.kind == ERow::UserStage) {
+        int d = ms_of(tok::motion_focusAlpha);
+        fx t = stage_at_ < 0 || now - stage_at_ >= d ? kOne : (fx)(std::max<int64_t>(0, now - stage_at_) * kOne / d);
+        dim = other_stage(r) ? t : kOne - t;
+    }
+    fx ta = fx_lerp(fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix),
+                    tok::type_pivotInactive_alpha, dim);
     int asc = fonts_.ascent(ts.px);
     int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
     int x64 = to64(tok::hubEdge) + shift;
@@ -620,7 +623,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
         return ok;
     int slot_x = ((x64 + fonts_.width64(ts, r.title.c_str())) >> 6) + px(tok::eqValueGap);
     bool edit = editing_ && focused;
-    fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix);
+    fx va = fx_lerp(fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix), tok::settingsValueDim, dim);
     fx a = fx_mul(fx_mul(edit ? kOne : va, swap_alpha(k, now)), enter);
     Rect keep = c.clip();
     c.set_clip(Rect{slot_x, top, kPortraitW, top + h}.intersect(keep));
@@ -667,7 +670,8 @@ bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
 
 bool EqPane::animating(int64_t now, int64_t drawn_at) const
 {
-    if (dirty_ || list_.animating(now) || list_.animating(drawn_at) || list_.dragging() || enter_at_ >= 0)
+    if (dirty_ || list_.animating(now) || list_.animating(drawn_at) || list_.dragging() || enter_at_ >= 0 ||
+        (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)))
         return true;
     for (const auto& s : swaps_)
         if (s.second.at >= 0)
@@ -677,6 +681,7 @@ bool EqPane::animating(int64_t now, int64_t drawn_at) const
 
 EqPane::Act EqPane::event(const Event& e, int64_t now)
 {
+    stage_at_ = -1;
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw: {

@@ -193,6 +193,7 @@ void UsbDacPage::land()
 {
     motion_.end();
     chrome_.land();
+    eq_.land();
     dirty_ = true;
 }
 

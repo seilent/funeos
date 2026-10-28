@@ -58,6 +58,7 @@ public:
         bottom_px_ = bottom;
     }
     int bottom_px() const { return bottom_px_; }
+    Rect bounds() const { return bounds_; }
     int panel_h() const { return panel_h_; }
     int first() const { return first_; }
     bool at_top() const { return first_ <= pin_; }
@@ -86,7 +87,7 @@ private:
     int top_px_ = 0, bottom_px_ = kPortraitH;
     int panel_h_ = 0, first_ = 0, shown_ = 0, pin_ = 0, max_first_ = 0;
     fx items_top_ = 0, pin_extra_ = 0;
-    Rect title_rect_;
+    Rect title_rect_, bounds_;
     int64_t drawn_at_ = -1;
     Thumb bar_, thumb_;
     ThumbFade fade_;

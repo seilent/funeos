@@ -168,6 +168,10 @@ public:
     void set_step_clock(bool on);
     bool step_clock() const { return step_on_; }
     int64_t time_now() const { return now_; }
+    Rect menu_rect() const
+    {
+        return over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard ? menu_.bounds() : Rect{};
+    }
     bool animating() const;
     Phase phase() const { return phase_; }
     PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back(); }

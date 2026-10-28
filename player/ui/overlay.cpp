@@ -287,6 +287,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
     thumb_ = bar_.faded(fade_.at(now));
     draw_thumb(c, thumb_);
     drawn_at_ = now;
+    bounds_ = bounds;
     return bounds;
 }
 

@@ -3513,6 +3513,151 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                 app.event({board::kHasNav ? Ev::PowerHoldShort : Ev::KnobSelect, t}, t);
                             }});
         end = at + num(1, 0);
+    } else if (kind == "mirev") {
+        std::string c = f.size() > 2 ? f[2] : "push", how = f.size() > 3 ? f[3] : "fwd";
+        bool fwd = how == "fwd";
+        int n = fwd ? 0 : atoi(how.c_str()), s = 0, in = -1;
+        auto ix = [](fx v) { return (int)(v >> kFxBits); };
+        auto touch = [&](int down, int up, fx x, fx y) {
+            acts.push_back({down, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
+            acts.push_back({up, [&app, x, y](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
+        };
+        auto swipe = [&](int up) {
+            int b = ix(tok::gesture_edge) / 2, down = up - 4 * kStep;
+            acts.push_back({down, [&app, b](int t) { app.event({Ev::TouchDown, t, fx_int(b), fx_int(200)}, t); }});
+            for (int i = 1; i <= 4; i++)
+                acts.push_back({down + i * kStep, [&app, b, i](int t) {
+                                    app.event({Ev::TouchMove, t, fx_int(b + 30 * i), fx_int(200)}, t);
+                                }});
+            acts.push_back({up, [&app, b](int t) { app.event({Ev::TouchUp, t, fx_int(b + 120), fx_int(200)}, t); }});
+        };
+        if (c == "push" || c == "turn") {
+            enter_hub(1);
+            s = knob(2600, c == "push" ? 1 : 2) + 200;
+            key(s, Ev::KnobSelect);
+            in = fwd ? -1 : s + ix(tok::motion_turnstileOut) * n / 100;
+            if (in >= 0 && c == "push")
+                touch(std::max(s + 1, in - 32), in, fx_int(40), fx_int(20));
+            else if (in >= 0 && board::kHasNav && !board::kPrevNextVol)
+                acts.push_back({in, [&app, s](int t) {
+                                    app.event({Ev::Next, t, 0, 0, Src::Board, false, -1, false, s + 1}, t);
+                                }});
+            else if (in >= 0)
+                acts.push_back({in, [&app](int t) { app.event({Ev::VolUp, t, 0, 0, Src::Board, board::kHasNav}, t); }});
+        } else if (c == "home") {
+            s = 1000;
+            acts.push_back({s, [&](int t) { app.select(t); }});
+            int exit = ix(tok::motion_homeOut) + ix(tok::motion_homeOutStagger) * (app.home_items_count() - 1);
+            in = fwd ? -1 : s + exit * n / 100;
+            if (in >= 0)
+                swipe(in);
+        } else if (c == "sheet" || c == "dialog" || c == "grid") {
+            if (c == "sheet") {
+                enter_hub(2);
+                s = knob(2600, 3) + 400;
+                acts.push_back({s, [&](int t) { app.open_sheet(t); }});
+            } else if (c == "dialog") {
+                s = 1000;
+                acts.push_back({s, [&](int t) { app.open_power(t); }});
+            } else {
+                enter_hub(1);
+                s = 2600;
+                acts.push_back({s, [&](int t) { app.open_jump(t); }});
+            }
+            fx rise = c == "sheet" ? tok::motion_sheet : c == "dialog" ? tok::motion_dialog : tok::motion_swivelIn;
+            in = fwd ? -1 : s + ix(rise) * n / 100;
+            if (in >= 0 && c == "grid")
+                swipe(in);
+            else if (in >= 0)
+                touch(in - 2 * kStep, in, fx_int(120), fx_int(20));
+        } else if (c == "pan") {
+            seed("full");
+            tap(1000, peek_x, peek_y);
+            s = 1050;
+            in = fwd ? -1 : s + ix(tok::motion_quickplay) * n / 100;
+            if (in >= 0) {
+                auto at = std::make_shared<std::pair<fx, fx>>();
+                acts.push_back({in, [&app, at](int t) {
+                                    app.quickplay().tile_center(0, at->first, at->second);
+                                    app.event({Ev::TouchDown, t, at->first, at->second}, t);
+                                }});
+                acts.push_back({in + 50, [&app, at](int t) { app.event({Ev::TouchUp, t, at->first, at->second}, t); }});
+            }
+        } else if (c == "lyrics") {
+            if (snap)
+                shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
+            int at = now_playing(1, 3) + 1000;
+            acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
+            acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("short"), false); }});
+            at += 100 + ix(tok::motion_backdropFade) + 400;
+            acts.push_back({at, [&app](int t) { app.shot_toggle_lyrics(t); }});
+            s = at + ix(tok::motion_variantFade) + 400;
+            acts.push_back({s, [&app](int t) {
+                                app.event({board::kHasNav ? Ev::PowerDouble : Ev::PlayDouble, t}, t);
+                            }});
+            in = fwd ? -1 : s + ix(tok::motion_variantFade) * n / 100;
+            if (in >= 0)
+                acts.push_back({in, [&app](int t) {
+                                    app.event({board::kHasNav ? Ev::PowerHoldShort : Ev::KnobSelect, t}, t);
+                                }});
+        } else if (c == "reopen") {
+            int at = knob(1000, 4) + 120;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::DateTime, t); }});
+            key(at + 20, Ev::KnobSelect);
+            for (int i = 0; i < 2; i++)
+                key(at + 600 + i * 120, Ev::KnobCw);
+            at += 840;
+            auto hy = std::make_shared<fx>(-1);
+            acts.push_back({at + 100, [&app, hy](int) {
+                                int lo = -1, hi = -1;
+                                for (int y = 0; y < (int)(tok::canvasH >> kFxBits); y++)
+                                    if (app.menu().hit(fx_int(y)) == 3) {
+                                        lo = lo < 0 ? y : lo;
+                                        hi = y;
+                                    }
+                                *hy = lo < 0 ? (fx)-1 : fx_int((lo + hi) / 2);
+                            }});
+            acts.push_back({at + 200, [&app](int t) { app.shot_row_keyboard(t); }});
+            at += 1000;
+            for (char ch : std::string("12"))
+                at = flick(at, ch - '0', KbDir::Tap, true);
+            s = at;
+            flick(s, Keyboard::Done, KbDir::Tap, true);
+            in = fwd ? -1 : s + ix(tok::motion_sheet) * n / 100;
+            if (in >= 0) {
+                acts.push_back({in, [&app, hy](int t) { app.event({Ev::TouchDown, t, fx_int(120), *hy}, t); }});
+                acts.push_back({in + 50, [&app, hy](int t) { app.event({Ev::TouchUp, t, fx_int(120), *hy}, t); }});
+            }
+        } else if (c == "f5") {
+            int at = now_playing(1, 4);
+            s = at + ix(tok::motion_idle) - 100;
+            in = fwd ? -1 : at + ix(tok::motion_idle) + ix(tok::motion_idleFade) + 300;
+            if (in >= 0)
+                touch(in, in + 50, tok::backRingX + tok::backRing / 2, tok::backRingY + tok::backRing / 2);
+        } else if (c == "fling") {
+            enter_hub(pivot_of("artists"));
+            s = 2800;
+            acts.push_back({s, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), fx_int(300)}, t); }});
+            for (int i = 1; i <= 8; i++)
+                acts.push_back({s + i * 10, [&app, i](int t) {
+                                    app.event({Ev::TouchMove, t, fx_int(120), fx_int(300 - 20 * i)}, t);
+                                }});
+            acts.push_back({s + 80, [&app](int t) { app.event({Ev::TouchUp, t, fx_int(120), fx_int(140)}, t); }});
+            in = fwd ? -1 : s + 80 + n;
+            if (in >= 0) {
+                touch(in, in + 50, fx_int(120), fx_int(160));
+                touch(in + 800, in + 850, fx_int(120), fx_int(160));
+            }
+        } else {
+            fprintf(stderr, "funeos: shot mirev case %s, want push, home, sheet, dialog, grid, pan, turn, lyrics, "
+                            "reopen, f5 or fling\n",
+                    c.c_str());
+            return 2;
+        }
+        end = s + num(1, 1000);
+        printf("funeos: %s start %d input %d\n", screen.c_str(), s, in);
 #endif
     } else if (kind == "ringpress") {
         std::string ring = f.size() > 2 ? f[2] : "np0", phase = f.size() > 3 ? f[3] : "held";
@@ -4505,6 +4650,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     }
     std::stable_sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
     size_t next = 0;
+    std::string frames = env("FUNEOS_SHOT_FRAMES", "");
+    int fps = std::max(1, atoi(env("FUNEOS_SHOT_FPS", "30").c_str()));
+    int from = end - atoi(env("FUNEOS_SHOT_FROM", "0").c_str()), idx = 0;
+    if (!frames.empty() && !mkdirs(frames)) {
+        fprintf(stderr, "funeos: frames dir %s not made\n", frames.c_str());
+        return 1;
+    }
     for (int t = 0;; t = std::min(t + kStep, end)) {
         app.drain(t);
         while (next < acts.size() && t >= acts[next].first) {
@@ -4522,9 +4674,20 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             app.frame(t, p);
             p.flip();
         }
+        for (; !frames.empty() && from + (int64_t)idx * 1000 / fps <= t; idx++) {
+            char name[32];
+            snprintf(name, sizeof name, "/f%04d.png", idx);
+            p.flush();
+            if (!write_png(frames + name, p.screen())) {
+                fprintf(stderr, "funeos: cannot write %s%s\n", frames.c_str(), name);
+                return 1;
+            }
+        }
         if (t >= end)
             break;
     }
+    if (!frames.empty())
+        printf("funeos: %s %d frames at %d fps -> %s\n", screen.c_str(), idx, fps, frames.c_str());
     shot_fit_go = true;
     p.flush();
     if (p.diff_misses()) {

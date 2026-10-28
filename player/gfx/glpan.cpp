@@ -4,31 +4,11 @@
 #include <cmath>
 #include <cstring>
 
+#include "xform.h"
+
 namespace fd {
 
 namespace {
-
-void mul(const double* a, const double* b, double* out)
-{
-    double r[9];
-    for (int i = 0; i < 3; i++)
-        for (int j = 0; j < 3; j++)
-            r[i * 3 + j] = a[i * 3] * b[j] + a[i * 3 + 1] * b[3 + j] + a[i * 3 + 2] * b[6 + j];
-    std::copy(r, r + 9, out);
-}
-
-bool invert(const double* a, double* out)
-{
-    double c[9] = {a[4] * a[8] - a[5] * a[7], a[2] * a[7] - a[1] * a[8], a[1] * a[5] - a[2] * a[4],
-                   a[5] * a[6] - a[3] * a[8], a[0] * a[8] - a[2] * a[6], a[2] * a[3] - a[0] * a[5],
-                   a[3] * a[7] - a[4] * a[6], a[1] * a[6] - a[0] * a[7], a[0] * a[4] - a[1] * a[3]};
-    double det = a[0] * c[0] + a[1] * c[3] + a[2] * c[6];
-    if (std::fabs(det) < 1e-300)
-        return false;
-    for (int i = 0; i < 9; i++)
-        out[i] = c[i] / det;
-    return true;
-}
 
 int texel_cover(const MipViewT<X888>& lv, bool coverage, int i, int j)
 {
@@ -42,26 +22,18 @@ int texel_cover(const MipViewT<X888>& lv, bool coverage, int i, int j)
 
 }
 
-void gl_pan_inverse(const Projection& pr, double* m)
-{
-    const double kPi = 3.14159265358979323846;
-    double ang = pr.angle / 65536.0 * kPi / 180.0, c = std::cos(ang), s = std::sin(ang);
-    double h = pr.hinge, d = pr.d ? pr.d : 1, sc = pr.scale / 65536.0, px = pr.x / 65536.0, py = pr.y / 65536.0;
-    double a[9] = {1 - h * s / d, 0, h * c - h + h * h * s / d, 0, c, 0, -s / d, 0, c + h * s / d};
-    double sm[9] = {1 / sc, 0, -px / sc, 0, 1 / sc, -py / sc, 0, 0, 1};
-    mul(a, sm, m);
-}
+void gl_pan_inverse(const Projection& pr, double* m) { Xform::of(pr).inverse(m); }
 
 void gl_pan_forward(const Projection& pr, const GlPanTex& t, double* h)
 {
     double m[9], f[9];
     gl_pan_inverse(pr, m);
-    if (!invert(m, f)) {
+    if (!mat3_invert(m, f)) {
         std::fill(h, h + 9, 0.0);
         return;
     }
     double u[9] = {t.sw, 0, t.x0, 0, t.sh, t.y0, 0, 0, 1};
-    mul(f, u, h);
+    mat3_mul(f, u, h);
 }
 
 bool gl_pan_map(const double* m, double x, double y, double* u, double* v)

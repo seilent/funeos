@@ -25,7 +25,7 @@ static_assert(sp::flagReply == proto::flagReply && sp::flagError == proto::flagE
 static_assert(sp::maxPayload + sp::headerBytes == sp::dataMax, "data packet bound");
 static_assert(sp::controlMax <= sp::dataMax && sp::dataMax <= 65535, "packets fit the u16 length");
 static_assert(sp::dataMarkBytes == 2 * sp::tlvHeaderBytes + 4 + 8, "a segment mark is a u32 and a u64 TLV");
-static_assert(sp::artMaxBytes == (int64_t)board::kArtSourceBytes, "art cap is the art source cap");
+static_assert(sp::artMaxBytes == (int64_t)board::kMem.art_source, "art cap is the art source cap");
 
 const LinkTable kSvcTable = {sp::kTags, sp::kTagCount, sp::kEnums, sp::kEnumCount,
                              sp::kMsgs, sp::kMsgCount, sp::msg::HELLO, (uint64_t)sp::magic};

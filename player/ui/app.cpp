@@ -8167,7 +8167,7 @@ void App::search_poll(int64_t now)
             search_dropped_++;
             continue;
         }
-        if (search_cache_.size() >= kSearchCache)
+        if (search_cache_.size() >= board::kMem.search)
             search_cache_.erase(search_cache_.begin());
         search_cache_.push_back({j.query, j.hits});
         if (j.query == search_query_ && !search_hub_.hits())
@@ -12036,7 +12036,7 @@ bool App::mtp_starting()
 
 long App::ahead_reserve_kb() const
 {
-    size_t tiles = board::kTileCapBytes - std::min(tiles_.bytes(), (size_t)board::kTileCapBytes);
+    size_t tiles = board::kMem.tiles - std::min(tiles_.bytes(), (size_t)board::kMem.tiles);
     return board::kAheadSwitchKb + (long)(tiles >> 10);
 }
 

@@ -790,7 +790,6 @@ private:
     void run_search(int64_t now);
     void search_tick(int64_t now);
     std::string search_word(const SearchHits& h) const;
-    static constexpr size_t kSearchCache = 4;
     void open_track_artists(int64_t now);
     void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now);
     void open_queue(int64_t now);
@@ -1853,7 +1852,7 @@ private:
     } ahead_key_;
     std::vector<uint32_t> ahead_targets_;
     std::function<bool(long&, long&)> ahead_mem_;
-    long ahead_gate_kb_ = board::kMemGateKb;
+    long ahead_gate_kb_ = board::kMem.gate_total_kb;
     uint32_t ahead_pin_ = kNone;
     uint64_t ahead_pin_gen_ = 0;
     int64_t ahead_read_at_ = -1000000, ahead_due_ = -1, ahead_wait_ms_ = kAheadReadMs;

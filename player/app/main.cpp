@@ -6779,7 +6779,7 @@ int main(int argc, char** argv)
     mk.stamp("input", at_input);
     MemGate gate;
     gate.start({"/proc/self", env("FUNEOS_RUN_DIR", "/tmp/funeos"), env("FUNEOS_DEV_DIR", "/data/funeos/dev")},
-               board::kMemGateKb);
+               board::kMem.gate_total_kb);
     bool gate_exit = false;
 
     int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());

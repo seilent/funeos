@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include "../../board/board.h"
 #include "waker.h"
 
 namespace fa {
@@ -83,7 +84,7 @@ std::shared_ptr<StreamSource> open_stream(const std::string& path, StreamSource*
 
 class ReadAhead {
 public:
-    explicit ReadAhead(uint32_t capacity = 1u << 20, uint32_t chunk = 256u << 10);
+    explicit ReadAhead(uint32_t capacity = fd::board::kMem.read_ahead, uint32_t chunk = fd::board::kMem.read_chunk);
     ~ReadAhead();
     ReadAhead(const ReadAhead&) = delete;
     ReadAhead& operator=(const ReadAhead&) = delete;

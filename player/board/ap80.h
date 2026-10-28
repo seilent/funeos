@@ -123,14 +123,12 @@ constexpr const char* kGadgetPath = "/sys/class/android_usb/android0";
 constexpr const char* kGadgetLun = "/sys/class/android_usb/android0/f_mass_storage/lun/file";
 constexpr bool kUacFeedback = false;
 constexpr bool kSdManaged = true;
-constexpr long kMemGateKb = 24576;
+constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3614884,
+                         469156, 0};
 constexpr bool kArtAhead = false;
 constexpr long kAheadFloorKb = 12288;
 constexpr long kAheadSwitchKb = 5888;
 constexpr long kAheadMarginKb = 1024;
-constexpr size_t kTileCapBytes = 1572864;
-constexpr size_t kArtSourceBytes = 3614884;
-constexpr size_t kBtArtSourceBytes = 469156;
 constexpr bool kBtCleared = true;
 constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;

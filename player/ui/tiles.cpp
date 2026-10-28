@@ -513,7 +513,7 @@ bool TileCache::pump()
         size_t cost = r.img.mem.size() * sizeof(Pix) + 64;
         if (ahead && !ahead_room(cost, true))
             continue;
-        while (bytes_ + cost > board::kTileCapBytes && !lru_.empty())
+        while (bytes_ + cost > board::kMem.tiles && !lru_.empty())
             drop(map_.find(lru_.back()));
         lru_.push_front(k);
         Entry e;
@@ -564,20 +564,20 @@ bool TileCache::evictable(uint64_t k, const Entry& e) const
 
 bool TileCache::ahead_room(size_t cost, bool evict)
 {
-    if (bytes_ + cost <= board::kTileCapBytes)
+    if (bytes_ + cost <= board::kMem.tiles)
         return true;
     if (dry_mark_ == mark_ && dry_rev_ == rev_)
         return false;
     size_t freed = 0;
     std::vector<uint64_t> out;
-    for (auto it = lru_.rbegin(); it != lru_.rend() && bytes_ + cost - freed > board::kTileCapBytes; ++it) {
+    for (auto it = lru_.rbegin(); it != lru_.rend() && bytes_ + cost - freed > board::kMem.tiles; ++it) {
         const Entry& e = map_.at(*it);
         if (!evictable(*it, e))
             continue;
         freed += e.img.mem.size() * sizeof(Pix) + 64;
         out.push_back(*it);
     }
-    if (bytes_ + cost - freed > board::kTileCapBytes) {
+    if (bytes_ + cost - freed > board::kMem.tiles) {
         dry_mark_ = mark_;
         dry_rev_ = rev_;
         return false;
@@ -659,7 +659,7 @@ bool TileCache::ahead_send(const std::vector<uint32_t>& tracks, int px, const st
         size_t cost = (size_t)px * px * sizeof(Pix) + 64;
         if (!ahead_room(cost, false))
             continue;
-        size_t room = board::kTileCapBytes > bytes_ ? board::kTileCapBytes - bytes_ : 0;
+        size_t room = board::kMem.tiles > bytes_ ? board::kMem.tiles - bytes_ : 0;
         if (!admit(std::min(cost, room)))
             return false;
         pending_[k] = {s, alt, true, px};

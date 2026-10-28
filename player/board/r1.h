@@ -132,14 +132,12 @@ constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/adb_demo";
 constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file";
 constexpr bool kUacFeedback = true;
 constexpr bool kSdManaged = true;
-constexpr long kMemGateKb = 24576;
+constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 2796202, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,
+                         791700, 0};
 constexpr bool kArtAhead = true;
 constexpr long kAheadFloorKb = 9984;
 constexpr long kAheadSwitchKb = 12800;
 constexpr long kAheadMarginKb = 1024;
-constexpr size_t kTileCapBytes = 2796202;
-constexpr size_t kArtSourceBytes = 3937428;
-constexpr size_t kBtArtSourceBytes = 791700;
 constexpr bool kBtCleared = true;
 constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;

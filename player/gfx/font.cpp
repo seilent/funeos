@@ -20,6 +20,7 @@
 
 #include <algorithm>
 
+#include "../board/board.h"
 #include "../core/log.h"
 #include "../core/press.h"
 #include "../core/prof.h"
@@ -34,8 +35,6 @@ using namespace fontkey;
 
 namespace {
 
-constexpr size_t kCacheCap = 1 << 20;
-constexpr size_t kScaledCap = 256 << 10;
 constexpr size_t kJobCap = 256;
 constexpr size_t kJobGrow = 256;
 constexpr int kWarmNice = 10;
@@ -113,8 +112,8 @@ uint32_t be32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1
 
 Fonts::Fonts()
 {
-    plain_.cap = kCacheCap;
-    scaled_.cap = kScaledCap;
+    plain_.cap = board::kMem.glyphs;
+    scaled_.cap = board::kMem.glyphs_scaled;
 }
 
 Fonts::~Fonts()

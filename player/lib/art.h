@@ -43,8 +43,8 @@ constexpr size_t thumb_work(int top)
             most = std::max(most, s);
     return (size_t)top * top * 12 + (size_t)top * 2 + (size_t)most * most * 16 + (size_t)most * 4;
 }
-constexpr size_t kArtArena = board::kArtSourceBytes + thumb_work(kThumbMax);
-constexpr size_t kBtArtArena = board::kBtArtSourceBytes + thumb_work(kThumbMax);
+constexpr size_t kArtArena = board::kMem.art_source + thumb_work(kThumbMax);
+constexpr size_t kBtArtArena = board::kMem.bt_art_source + thumb_work(kThumbMax);
 
 enum class ArtStatus { Ok, Capped, Failed, Io, Stopped };
 enum class CoverCode { Ok, NotPicture, TooLarge, TooSmall, Capped, ColorSpace, Interlaced, Memory, Stopped, Bad };

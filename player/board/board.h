@@ -13,6 +13,17 @@
 #define FD_ROT 1
 #endif
 
+static_assert(fd::board::kMem.glyphs_scaled <= fd::board::kMem.glyphs, "scaled glyphs fit the glyph cap");
+static_assert(fd::board::kMem.read_chunk <= fd::board::kMem.read_ahead, "a read chunk fits the read ahead ring");
+static_assert(fd::board::kMem.gate != fd::board::GateMode::Net ||
+                  (fd::board::kMem.ledger && fd::board::kMem.gate_net_kb > 0),
+              "a net gate needs the ledger and a net value");
+static_assert(!fd::board::kMem.ledger || fd::board::kMem.ram_kb > 0, "a ledger board names its ram");
+#ifdef FD_PREFETCH
+static_assert(fd::board::kMem.prefetch > 0, "a prefetch board has a prefetch window");
+#else
+static_assert(fd::board::kMem.prefetch == 0, "a prefetch window needs FD_PREFETCH");
+#endif
 static_assert((fd::board::kJackKind == fd::board::JackKind::Switch) == (*fd::board::kJackSwitch != '\0'),
               "a switch jack names its path");
 static_assert((fd::board::kJackKind == fd::board::JackKind::Extcon) == (*fd::board::kJackExtcon != '\0'),

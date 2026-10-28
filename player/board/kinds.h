@@ -1,5 +1,6 @@
 #pragma once
 #include <cstddef>
+#include <cstdint>
 
 namespace fd::board {
 
@@ -24,6 +25,18 @@ struct CodecTable {
     const char* file;
     const char* port;
     size_t bytes;
+};
+
+enum class GateMode { Total, Net };
+
+struct MemBudget {
+    GateMode gate;
+    long gate_total_kb, gate_net_kb;
+    bool ledger;
+    size_t tiles, glyphs, glyphs_scaled, search, search_bytes;
+    uint32_t read_ahead, read_chunk;
+    size_t prefetch, art_source, bt_art_source;
+    long ram_kb;
 };
 
 }

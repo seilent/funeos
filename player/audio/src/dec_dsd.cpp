@@ -32,8 +32,10 @@ uint8_t reverse(uint8_t b)
     return uint8_t((b & 0xaa) >> 1 | (b & 0x55) << 1);
 }
 
-uint32_t table_bytes(uint32_t k)
+uint32_t table_bytes(uint32_t k, uint32_t d)
 {
+    if (d >= 2)
+        return k >= 8 ? 160 : k >= 4 ? 80 : k >= 2 ? 40 : 24;
     return k >= 8 ? 64 : k >= 4 ? 48 : k >= 2 ? 32 : 24;
 }
 
@@ -53,7 +55,8 @@ public:
         if (!k_ || !channels_ || channels_ > 2)
             return fail(err, "dsd rate or channels");
         dop_ = want_dop_ && dop_rate(dsd_rate_);
-        step_ = dop_ ? 2 : k_;
+        uint32_t d = dop_ ? 1 : dsd_decim(dsd_rate_);
+        step_ = dop_ ? 2 : k_ * d;
         fmt_.rate = dop_ ? dop_rate(dsd_rate_) : dsd_pcm_rate(dsd_rate_);
         fmt_.channels = uint8_t(channels_);
         fmt_.bytes = 4;
@@ -61,7 +64,7 @@ public:
         fmt_.pad = dop_ ? kDopFlag : uint8_t((k_ == 1 ? 1 : k_ == 2 ? 2 : k_ == 4 ? 3 : 4) << kDsdShift);
         dsd_ = true;
         length_ = bytes_ / step_;
-        taps_ = dop_ ? 1 : table_bytes(k_);
+        taps_ = dop_ ? 1 : table_bytes(k_, d);
         if (!dop_) {
             design();
             limit_setup();
@@ -245,11 +248,11 @@ private:
         int32_t* acc = acc_;
         memset(acc, 0, n * sizeof(int32_t));
         const int32_t* t = table_.data();
-        const uint32_t k = k_;
+        const uint32_t step = step_;
         for (uint32_t j = 0; j < taps_ / 2; j += 2, q -= 2, r += 2, t += 512) {
             const uint8_t* a = q;
             const uint8_t* b = r;
-            for (uint32_t i = 0; i < n; i++, a += k, b += k)
+            for (uint32_t i = 0; i < n; i++, a += step, b += step)
                 acc[i] += t[a[0]] + t[b[0]] + t[256 + a[-1]] + t[256 + b[1]];
         }
         int32_t peak = 0;
@@ -408,8 +411,8 @@ private:
             uint32_t n = uint32_t(std::min<uint64_t>(std::min<uint64_t>(kBlock - pf_, (fill_ - at_) / step_),
                                                      length_ - prod_));
             for (uint32_t c = 0; c < channels_; c++)
-                bpeak_[s] = std::max(bpeak_[s], filter(w_[c].data() + at_ + k_ - 1, r_[c].data() + at_ + k_ - taps_, n,
-                                                       px_[s][c] + pf_));
+                bpeak_[s] = std::max(bpeak_[s], filter(w_[c].data() + at_ + step_ - 1,
+                                                       r_[c].data() + at_ + step_ - taps_, n, px_[s][c] + pf_));
             if (probe_)
                 probe_->frames(px_[s][0] + pf_, px_[s][channels_ > 1] + pf_, n);
             at_ += n * step_;

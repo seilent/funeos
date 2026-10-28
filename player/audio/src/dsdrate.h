@@ -22,7 +22,12 @@ static_assert(!fd::board::kPcmRateMax || (kDsdOut441 <= fd::board::kPcmRateMax &
 
 inline uint32_t dsd_pcm_rate(uint32_t dsd_rate)
 {
-    return !dsd_rate_ratio(dsd_rate) ? 0 : dsd_rate % 2822400 == 0 ? 352800 : 384000;
+    return !dsd_rate_ratio(dsd_rate) ? 0 : dsd_rate % 2822400 == 0 ? kDsdOut441 : kDsdOut48;
+}
+
+inline uint32_t dsd_decim(uint32_t dsd_rate)
+{
+    return dsd_rate % 2822400 == 0 ? 352800 / kDsdOut441 : 384000 / kDsdOut48;
 }
 
 constexpr uint8_t kDsdIdle = 0x69;

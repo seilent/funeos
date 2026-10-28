@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "../../board/board.h"
+#include "dsdrate.h"
 
 namespace fa {
 
@@ -612,7 +613,7 @@ int eq_budget(bool pipe, uint32_t rate, int dsd)
                 return v[i - 1] + (v[i] - v[i - 1]) * (rate - at[i - 1]) / (at[i] - at[i - 1]);
         return v[4] * rate / at[4];
     };
-    double dec = dsd ? c.dsd[std::min(dsd, 4) - 1] * rate / 352800 : c.pcm * rate / 1000;
+    double dec = dsd ? c.dsd[std::min(dsd, 4) - 1] * rate / kDsdOut441 : c.pcm * rate / 1000;
     double fixed = dec + curve(c.out) + (pipe ? curve(c.pipe) + c.ldac : 0);
     double room = c.budget - fixed;
     if (room <= 0)

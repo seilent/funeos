@@ -334,7 +334,7 @@ late() {
     fi
     mkdir "$t/funeos.late.run" 2> /dev/null || return 0
     rec late start $why
-    ( setsid nice -n 10 sh -c 'echo 0 > "$FUNEOS_ROOT/proc/self/oom_score_adj"; exec "$FUNEOS_ROOT/usr/libexec/funeos-late"' \
+    ( setsid sh -c 'echo 0 > "$FUNEOS_ROOT/proc/self/oom_score_adj"; exec "$FUNEOS_ROOT/usr/libexec/funeos-late"' \
         < /dev/null > /dev/null 2>&1 3>&- & )
 }
 

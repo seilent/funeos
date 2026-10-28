@@ -426,6 +426,12 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
         log_info("funeos: volume %d (%s, clamped to %d, max %d)\n", vol_, from, snap(fa::kSafeVolume), max_);
 }
 
+void Player::audio_up()
+{
+    if (!has_full_scale() && fs_ != fa::kFullScaleHigh)
+        set_full_scale(fa::kFullScaleHigh);
+}
+
 void Player::set_max_volume(int pct)
 {
     int was = max_;

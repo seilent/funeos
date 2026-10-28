@@ -61,6 +61,7 @@ class AlsaMixer : public Mixer {
 public:
     explicit AlsaMixer(unsigned card);
     ~AlsaMixer() override;
+    bool open();
     bool ok() const { return mixer_ != nullptr; }
     bool get_volume(int& left, int& right) override;
     bool set_volume(int value) override;
@@ -81,6 +82,7 @@ public:
 private:
     bool write_volume(int value);
 
+    unsigned card_ = 0;
     struct mixer* mixer_ = nullptr;
     struct mixer_ctl* left_ = nullptr;
     struct mixer_ctl* right_ = nullptr;

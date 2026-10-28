@@ -243,6 +243,8 @@ kernel_files() {
             [[ $module == - ]] || awk -v m="$module.ko" '$1 == "module" && $2 == m' "$(module_report "$src")"
         done < <(ksets_rows "$table" "$ksets")
         echo "sets ${ksets//,/ }"
+        ksets_rows "$table" "$ksets" |
+            awk -F'\t' '$1 != "base" && $1 != "kernel" && $4 ~ /^module_driver\/[^\/]*\.sh$/ {print "script", substr($4, 15)}'
     } > "$g/etc/funeos-kernel"
 }
 

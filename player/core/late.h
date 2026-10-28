@@ -15,15 +15,20 @@ public:
     void read();
     void home(int64_t now);
     bool radios(int64_t now);
+    bool audio(int64_t now);
     int64_t next_at() const;
     bool late() const { return late_; }
+    bool audio_marked() const { return audio_mark_; }
 
 private:
+    enum class Mark { Missing, Waits, Done };
+    Mark mark(const char* name) const;
     void check();
     void close();
+    bool due(int64_t now, const bool& seen, const char* what);
 
     std::string dir_;
-    bool staged_ = false, late_ = false, radios_ = false;
+    bool staged_ = false, late_ = false, audio_mark_ = false, radios_ = false, audio_ = false;
     int64_t home_ = -1, wait_ms_ = 0, poll_at_ = 0;
     int fd_ = -1;
 };

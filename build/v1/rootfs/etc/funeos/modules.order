@@ -11,19 +11,19 @@ boot soc_pwm.sh
 boot pwm_backlight.sh
 boot soc_fb.sh
 boot lcd_st7789_8080_8bit.sh
-boot soc_aic.sh
 boot soc_msc.sh
 boot soc_adc.sh
 boot sa_sound_switch.sh
-boot sa_sound_hbc3000.sh
-boot codec_cs43198_dual.sh
 boot cst8xx_touch.sh
 boot keyboard_adc.sh
 boot sa_earpods_adc.sh
 boot sau.sh
 boot soc_efuse.sh
 boot tcs1421.sh
-boot x1600_tempotec_v1_sound_card.sh
+late soc_aic.sh audio
+late sa_sound_hbc3000.sh audio
+late codec_cs43198_dual.sh audio
+late x1600_tempotec_v1_sound_card.sh audio
 late cywdhd.sh radio
 late leds_sgm31324_add.sh
 late sa_config.sh

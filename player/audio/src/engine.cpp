@@ -149,6 +149,7 @@ Engine::~Engine()
         delete c.queue;
         delete c.keys;
     }
+    cancel_start();
     if (ev_fd_ >= 0)
         close(ev_fd_);
     delete[] work_;
@@ -183,6 +184,9 @@ bool Engine::start(int rt_priority)
 {
     if (started_)
         return true;
+    if (down_)
+        return false;
+    take_pre(false);
     lock_image();
     quit_ = false;
     stalled_ = false;
@@ -253,7 +257,44 @@ bool Engine::start(int rt_priority)
     pthread_attr_destroy(&attr);
     pthread_setname_np(out_thread_, "fd-output");
     started_ = true;
+    take_pre(true);
     return true;
+}
+
+void Engine::take_pre(bool wait)
+{
+    auto move = [wait](auto& from, auto& ring) {
+        size_t n = 0;
+        while (n < from.size()) {
+            if (ring.push(from[n]))
+                n++;
+            else if (wait)
+                sleep_us(1000);
+            else
+                break;
+        }
+        from.erase(from.begin(), from.begin() + long(n));
+    };
+    move(pre_dec_, dec_cmds_);
+    move(pre_out_, ui_out_);
+    if (wait) {
+        dec_w_.wake(WakeCmd);
+        out_w_.wake(WakeCmd);
+    }
+}
+
+void Engine::cancel_start()
+{
+    if (started_)
+        return;
+    for (DecodeCmd& c : pre_dec_) {
+        delete c.queue;
+        delete c.keys;
+    }
+    pre_dec_.clear();
+    pre_out_.clear();
+    cmd_seq_ = 0;
+    down_ = deferred_;
 }
 
 void Engine::stop()
@@ -299,6 +340,32 @@ void Engine::stop_prime()
 
 void Engine::push_cmd(const DecodeCmd& c)
 {
+    if (deferred_ && !started_) {
+        if (down_) {
+            delete c.queue;
+            delete c.keys;
+            return;
+        }
+        auto queued = [](const DecodeCmd& d) {
+            return d.type == DecodeCmd::Play || d.type == DecodeCmd::Edit || d.type == DecodeCmd::Extend ||
+                   d.type == DecodeCmd::Seek;
+        };
+        if (c.type == DecodeCmd::Play)
+            for (auto it = pre_dec_.begin(); it != pre_dec_.end();) {
+                if (!queued(*it)) {
+                    ++it;
+                    continue;
+                }
+                delete it->queue;
+                delete it->keys;
+                it = pre_dec_.erase(it);
+                cmd_seq_--;
+            }
+        auto at = c.type == DecodeCmd::Hold ? std::find_if(pre_dec_.begin(), pre_dec_.end(), queued) : pre_dec_.end();
+        pre_dec_.insert(at, c);
+        cmd_seq_++;
+        return;
+    }
     cmd_seq_++;
     while (!dec_cmds_.push(c))
         sleep_us(1000);
@@ -397,6 +464,11 @@ void Engine::reroute()
 
 void Engine::push_out(const OutputCmd& c)
 {
+    if (deferred_ && !started_) {
+        if (!down_)
+            pre_out_.push_back(c);
+        return;
+    }
     while (!ui_out_.push(c))
         sleep_us(1000);
     out_w_.wake(WakeCmd);

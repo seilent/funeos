@@ -110,6 +110,7 @@ public:
     void set_card_ready(bool on);
     bool card_ready() const { return !cards_ || card_ready_; }
     void start_volume(bool headphones, int power_on_pct = 0, int max_pct = 100, int gain = fa::kFullScaleHigh);
+    void audio_up();
     bool restore(Resume mode = Resume::Position);
     void set_library(std::shared_ptr<const Snapshot> s);
     void set_folders(std::shared_ptr<const Folders> f) { folders_ = std::move(f); }

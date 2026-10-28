@@ -5713,18 +5713,11 @@ int main(int argc, char** argv)
         sink = std::make_unique<fa::AlsaSink>(0, 0);
         route = std::make_unique<fa::RouteSink>(sink.get(), &bt_pipe);
         mixer = std::make_unique<fa::AlsaMixer>(0);
-        engine = fa::board_engine(route.get(), mixer->ok() ? mixer.get() : nullptr);
-        if (!engine) {
+        engine = fa::board_engine(route.get(), mixer.get());
+        if (engine)
+            engine->defer_start();
+        else
             fprintf(stderr, "funeos: no audio output on %s\n", board::kName);
-        } else if (!engine->start(10)) {
-            fprintf(stderr, "funeos: audio engine start failed\n");
-            engine.reset();
-        } else {
-            log_info("funeos: audio output %s, locked %zu KiB, rt %zu KiB, mixer %s, mute %s, nos %s\n",
-                   engine->rt() ? "SCHED_FIFO 10" : "SCHED_OTHER", engine->locked_bytes() >> 10,
-                   engine->rt_bytes() >> 10, mixer->ok() ? "yes" : "no", mixer->hard_mute() ? "codec" : "volume",
-                   mixer->has_nos() ? "yes" : "no");
-        }
     }
 #endif
     if (!engine && access((dev_dir + "/noaudio").c_str(), F_OK) == 0 &&
@@ -6099,6 +6092,27 @@ int main(int argc, char** argv)
                kLateWaitMs);
     if (late.fd() >= 0)
         watch(late.fd());
+    auto start_audio = [&] {
+#ifdef FD_ALSA
+        if (!engine || !engine->waits())
+            return;
+        if (!mixer->open() && board::kMixerStrict) {
+            fprintf(stderr, "funeos: no audio output on %s\n", board::kName);
+            engine->cancel_start();
+            return;
+        }
+        engine->set_mixer(mixer->ok() ? mixer.get() : nullptr);
+        if (!engine->start(10)) {
+            fprintf(stderr, "funeos: audio engine start failed\n");
+            engine->cancel_start();
+            return;
+        }
+        player.audio_up();
+        log_info("funeos: audio output %s, locked %zu KiB, rt %zu KiB, mixer %s, mute %s, nos %s\n",
+                 engine->rt() ? "SCHED_FIFO 10" : "SCHED_OTHER", engine->locked_bytes() >> 10, engine->rt_bytes() >> 10,
+                 mixer->ok() ? "yes" : "no", mixer->hard_mute() ? "codec" : "volume", mixer->has_nos() ? "yes" : "no");
+#endif
+    };
     auto start_radios = [&] {
         if (bt) {
             if (bt->start())
@@ -6755,6 +6769,8 @@ int main(int argc, char** argv)
             prof::pan_returned(pd.end_ns);
             st.done(pd);
         }
+        if (late.audio(now_ns() / 1000000))
+            start_audio();
         if (!first && !home_done) {
             home_done = true;
             after_home(now_ns() / 1000000);

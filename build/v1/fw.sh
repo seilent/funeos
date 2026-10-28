@@ -258,6 +258,7 @@ kernel_files() {
         echo "xImage $(md5sum < "$kernel/xImage" | cut -c1-32)"
         sets=${ksets//,/ }
         echo "sets ${sets:-none}"
+        krows | awk -F'\t' '$1 != "base" && $1 != "kernel" && $4 ~ /^module_driver\/[^\/]*\.sh$/ {print "script", substr($4, 15)}'
     } > "$g/etc/funeos-kernel"
 }
 

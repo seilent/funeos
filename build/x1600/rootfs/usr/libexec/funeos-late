@@ -4,9 +4,13 @@ r=${FUNEOS_ROOT:-}
 t=$r/tmp/funeos
 b=$r/tmp/funeos-boot
 late_s=10
+card=hibysoundcard
 rows=
 radio=
 radio_pid=
+aud=
+aud_pid=
+left=
 hit=0
 . "$r/usr/libexec/funeos-bounded.sh"
 
@@ -42,32 +46,102 @@ put() {
     {
         echo "$up"
         printf '%s' "$rows"
-        [ -z "$radio" ] || echo "wait $radio"
-    } > "$t/funeos.late.tmp" && mv -f "$t/funeos.late.tmp" "$t/funeos.late"
+        [ -z "$2" ] || echo "wait $2"
+    } > "$t/$1.tmp" && mv -f "$t/$1.tmp" "$t/$1"
 }
 
-if cd "$r/module_driver"; then
-    while read -r stage f flag; do
-        [ "$stage" = late ] || continue
+sound() {
+    local i=0 id
+    while [ $i -lt 50 ]; do
+        id=
+        read -r id 2> /dev/null < "$r/sys/class/sound/card0/id"
+        [ "$id" = "$card" ] && [ -e "$r/dev/snd/controlC0" ] && [ -e "$r/dev/snd/pcmC0D0p" ] && return 0
+        sleep 0.1
+        i=$((i + 1))
+    done
+    return 1
+}
+
+audio_row() {
+    if [ -n "$aud" ]; then
+        left="$left $1"
+        return 0
+    fi
+    item "$1" sh "$1"
+    [ $hit = 0 ] && return 0
+    aud=$1
+    aud_pid=$bounded_pid
+}
+
+audio_up() {
+    [ ! -f "$r/etc/init.d/S15_funeos_codec" ] || item S15_funeos_codec sh "$r/etc/init.d/S15_funeos_codec" start
+    item sound sound
+}
+
+ended() {
+    local a b st x
+    read -r a b st x 2> /dev/null < "/proc/$1/stat" && [ "$st" != Z ] && return 1
+    return 0
+}
+
+audio_end() {
+    local rc=0 f
+    wait "$aud_pid" || rc=$?
+    rec "$aud end $rc"
+    rows="$rows$aud-end $rc
+"
+    aud=
+    for f in $left; do
         item "$f" sh "$f"
-        if [ "$flag" = radio ] && [ $hit = 1 ]; then
-            radio=$f
-            radio_pid=$bounded_pid
-        fi
-    done < "$r/etc/funeos/modules.order"
-fi
-[ -n "$radio" ] || item mac "$r/usr/libexec/funeos-mac"
-put
-rec late done
-[ ! -f "$r/etc/init.d/S13_funeos_cpufreq" ] || item governor sh "$r/etc/init.d/S13_funeos_cpufreq" governor
-if [ -n "$radio" ]; then
-    rc=0
+    done
+    left=
+    audio_up
+    put funeos.audio
+    rec audio done
+    put funeos.late "$radio"
+}
+
+radio_end() {
+    local rc=0
     wait "$radio_pid" || rc=$?
     rec "$radio end $rc"
     rows="$rows$radio-end $rc
 "
     radio=
-    item mac "$r/usr/libexec/funeos-mac"
-    put
+    item mac nice -n 10 "$r/usr/libexec/funeos-mac"
+    put funeos.late
+}
+
+if cd "$r/module_driver"; then
+    while read -r stage f flag; do
+        [ "$stage" = late ] && [ "$flag" = audio ] && audio_row "$f"
+    done < "$r/etc/funeos/modules.order"
+    [ -n "$aud" ] || audio_up
+    put funeos.audio "$aud"
+    [ -n "$aud" ] || rec audio done
+    while read -r stage f flag; do
+        [ "$stage" = late ] && [ "$flag" != audio ] || continue
+        item "$f" nice -n 10 sh "$f"
+        if [ "$flag" = radio ] && [ $hit = 1 ]; then
+            radio=$f
+            radio_pid=$bounded_pid
+        fi
+    done < "$r/etc/funeos/modules.order"
+else
+    put funeos.audio
 fi
+[ -n "$radio" ] || item mac nice -n 10 "$r/usr/libexec/funeos-mac"
+put funeos.late "$radio"
+rec late done
+[ ! -f "$r/etc/init.d/S13_funeos_cpufreq" ] || item governor nice -n 10 sh "$r/etc/init.d/S13_funeos_cpufreq" governor
+n=0
+while [ -n "$aud" ] && [ -n "$radio" ] && [ $n -lt 120 ]; do
+    ! ended "$aud_pid" || audio_end
+    [ -z "$radio" ] || ! ended "$radio_pid" || radio_end
+    n=$((n + 1))
+    [ -z "$aud" ] || [ -z "$radio" ] || sleep 0.5
+done
+[ -z "$aud" ] || [ -z "$radio" ] || kmsg "$aud and $radio still running after 60 s, waiting for each in turn"
+[ -z "$aud" ] || audio_end
+[ -z "$radio" ] || radio_end
 exit 0

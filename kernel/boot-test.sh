@@ -274,6 +274,11 @@ t_s21_retry_mounts() {
     finish s21_retry_mounts
 }
 
+booted() {
+    : > "$root/tmp/funeos/funeos.booted"
+    printf '5.00\nsoc_aic.sh 0\ncywdhd.sh 0\nmac 0\n' > "$root/tmp/funeos/funeos.late"
+}
+
 waited() {
     local n
     for n in $(seq 1 100); do
@@ -288,15 +293,47 @@ t_s13() {
     mkroot s13
     boot
     echo performance > "$root/$c/scaling_governor"
-    : > "$root/tmp/funeos/funeos.booted"
+    booted
     run "$init/S13_funeos_cpufreq" start
     expect "exit 0" eq "$?" 0
     expect "loads v1_cpufreq" called "insmod $root/module_driver/v1_cpufreq.ko"
-    expect "kboot 0 after funeos ran" waited 0
+    expect "kboot 0 after funeos ran and the late stage ended" waited 0
+    finish s13
+}
+
+t_s13_fallback() {
+    local c=sys/devices/system/cpu/cpu0/cpufreq g=sys/devices/system/cpu/cpufreq/ondemand
+    mkroot s13_fallback
+    boot
+    echo performance > "$root/$c/scaling_governor"
+    : > "$root/tmp/funeos/funeos.booted"
+    run "$init/S13_funeos_cpufreq" wait
+    expect "exit 0" eq "$?" 0
     expect "ondemand from the waiter with no funeos.late" eq "$(cat "$root/$c/scaling_governor")" ondemand
     expect "sampling_rate" eq "$(cat "$root/$g/sampling_rate" 2> /dev/null)" 100000
     expect "up_threshold" eq "$(cat "$root/$g/up_threshold" 2> /dev/null)" 80
-    finish s13
+    expect "no funeos.late: kboot kept" eq "$(kboot)" 1
+    finish s13_fallback
+}
+
+t_s13_sets() {
+    local rows
+    mkroot s13_sets
+    printf 'tree abc123\nuname 4.4.94+ #1\nxImage 0f\nsets base aic audio-core fb\nscript soc_aic.sh\nscript codec_cs43198_dual.sh\nscript soc_fb.sh\n' > "$root/etc/funeos-kernel"
+    mkdir -p "$root/etc/funeos"
+    printf 'boot soc_fb.sh\nlate soc_aic.sh audio\nlate codec_cs43198_dual.sh audio\nlate cywdhd.sh radio\n' > "$root/etc/funeos/modules.order"
+    for rows in "soc_aic.sh 1;codec_cs43198_dual.sh 0=1" "soc_aic.sh 0;codec_cs43198_dual.sh 124=1" \
+        "soc_aic.sh 0;codec_cs43198_dual.sh 0;cywdhd.sh 124=0" "soc_aic.sh 0;cywdhd.sh 0=1" \
+        "soc_aic.sh 124;codec_cs43198_dual.sh 0;soc_aic.sh-end 0=1" "=1"; do
+        rm -f "$root/usr/data/funeos/kboot"
+        : > "$root/proc/mounts"
+        boot
+        : > "$root/tmp/funeos/funeos.booted"
+        { echo 5.00; tr ';' '\n' <<< "${rows%=*}"; } > "$root/tmp/funeos/funeos.late"
+        run "$init/S13_funeos_cpufreq" wait
+        expect "${rows%=*}: kboot ${rows#*=}" eq "$(kboot)" "${rows#*=}"
+    done
+    finish s13_sets
 }
 
 t_s13_late() {
@@ -304,7 +341,7 @@ t_s13_late() {
     mkroot s13_late
     boot
     echo performance > "$root/$c/scaling_governor"
-    : > "$root/tmp/funeos/funeos.booted"
+    booted
     echo 5.00 > "$root/tmp/funeos/funeos.late"
     run "$init/S13_funeos_cpufreq" start
     expect "exit 0" eq "$?" 0
@@ -329,7 +366,7 @@ t_s13_tripped() {
     mkdir -p "$root/usr/data/funeos"
     echo 2 > "$root/usr/data/funeos/kboot"
     boot
-    : > "$root/tmp/funeos/funeos.booted"
+    booted
     run "$init/S13_funeos_cpufreq" wait
     expect "exit 0" eq "$?" 0
     expect "no insmod on a tripped boot" eval '! called insmod'
@@ -344,7 +381,7 @@ t_s13_off() {
     : > "$root/usr/data/funeos/dev/nocpufreq"
     boot
     echo performance > "$root/$c/scaling_governor"
-    : > "$root/tmp/funeos/funeos.booted"
+    booted
     run "$init/S13_funeos_cpufreq" start
     expect "exit 0" eq "$?" 0
     expect "no insmod" eval '! called insmod'
@@ -357,7 +394,7 @@ t_s13_no_funeos() {
     mkroot s13_no_funeos
     stub pidof 'exit 1'
     boot
-    : > "$root/tmp/funeos/funeos.booted"
+    booted
     run "$init/S13_funeos_cpufreq" wait
     expect "exit 0" eq "$?" 0
     expect "kboot kept" eq "$(kboot)" 1
@@ -873,7 +910,7 @@ t_r1_state() {
     expect "no msc" eq "$(state msc)" no
     expect "sets kernel fb" eq "$(state sets)" "kernel fb"
     expect "kernel id" eq "$(state tree)" abc123
-    : > "$root/tmp/funeos/funeos.booted"
+    booted
     run "$init/S13_funeos_cpufreq" start
     expect "S13 exit 0" eq "$?" 0
     expect "no insmod from S13" eval '! called insmod'
@@ -906,7 +943,7 @@ t_r1_base() {
     expect "base without the cpufreq set: cpufreq no" eq "$(state cpufreq)" no
     expect "open soc_fb" eq "$(state vendor)" no
     expect "sets kernel base fb" eq "$(state sets)" "kernel base fb"
-    : > "$root/tmp/funeos/funeos.booted"
+    booted
     run "$init/S13_funeos_cpufreq" start
     expect "S13 exit 0" eq "$?" 0
     expect "no insmod from S13" eval '! called insmod'
@@ -1675,7 +1712,7 @@ until_gone() {
 psroot() {
     mkroot "$1"
     mkdir -p "$root/sys/fs/pstore" "$root/proc/sys/kernel" "$root/usr/bin" "$root/ev/reg"
-    : > "$root/tmp/funeos/funeos.booted"
+    booted
     stub devmem 'f=$FUNEOS_ROOT/ev/reg/$1
 if [ $# -ge 3 ]; then echo "$3" > "$f"; exit 0; fi
 [ -f "$f" ] && cat "$f"'
@@ -1905,7 +1942,7 @@ t_ps_rsr_late() {
     expect "CPSPR cleared at boot" eq "$(regwrites)" "0x10000038 0x5a5a;0x10000034 0;0x10000038 0;"
     /bin/sleep 0.5
     expect "RSR not cleared before the launcher started" eq "$(regwrites)" "0x10000038 0x5a5a;0x10000034 0;0x10000038 0;"
-    : > "$root/tmp/funeos/funeos.booted"
+    booted
     expect "RSR cleared by the waiter after it" until_ok rsr_cleared
     finish ps_rsr_late
 }
@@ -2258,7 +2295,7 @@ t_ps_wdt_late() {
     expect "the petter waits for the launcher" eq "$(ps wdt)" waiting
     /bin/sleep 0.5
     expect "no petter before adbd" eval '! called funeos-wdt'
-    : > "$root/tmp/funeos/funeos.booted"
+    booted
     expect "the petter after the launcher started" petted
     expect "the ADB window first" eval 'grep -n "^sleep 60$\|^funeos-wdt" "$root/ev/calls" | head -n 1 | grep -q "sleep 60"'
     expect "state started" until_ok wdt_is started

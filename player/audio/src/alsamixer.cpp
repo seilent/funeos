@@ -23,13 +23,15 @@ struct mixer_ctl* find_ctl(struct mixer* m, const char* name, unsigned numid)
 
 }
 
-AlsaMixer::AlsaMixer(unsigned card)
+AlsaMixer::AlsaMixer(unsigned card) : card_(card) { open(); }
+
+bool AlsaMixer::open()
 {
-    if (!fd::board::kPcmCleared)
-        return;
-    mixer_ = mixer_open(card);
+    if (mixer_ || !fd::board::kPcmCleared)
+        return mixer_ != nullptr;
+    mixer_ = mixer_open(card_);
     if (!mixer_)
-        return;
+        return false;
     left_ = find_ctl(mixer_, fd::board::kCtlLeft, 0);
     right_ = find_ctl(mixer_, fd::board::kCtlRight, 0);
     mute_ = *fd::board::kCtlMute ? find_ctl(mixer_, fd::board::kCtlMute, fd::board::kNumidMute) : nullptr;
@@ -48,6 +50,7 @@ AlsaMixer::AlsaMixer(unsigned card)
         mixer_close(mixer_);
         mixer_ = nullptr;
     }
+    return mixer_ != nullptr;
 }
 
 AlsaMixer::~AlsaMixer()

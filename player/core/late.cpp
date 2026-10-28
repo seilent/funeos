@@ -11,6 +11,7 @@ namespace fd {
 namespace {
 
 constexpr const char* kLate = "funeos.late";
+constexpr const char* kAudio = "funeos.audio";
 
 }
 
@@ -20,7 +21,7 @@ void LateGate::start(const std::string& run_dir, bool staged, int64_t wait_ms)
     dir_ = run_dir;
     staged_ = staged;
     wait_ms_ = wait_ms;
-    late_ = radios_ = false;
+    late_ = audio_mark_ = radios_ = audio_ = false;
     home_ = -1;
     poll_at_ = 0;
     if (!staged_)
@@ -31,20 +32,26 @@ void LateGate::start(const std::string& run_dir, bool staged, int64_t wait_ms)
     check();
 }
 
-void LateGate::check()
+LateGate::Mark LateGate::mark(const char* name) const
 {
-    FILE* f = fopen((dir_ + "/" + kLate).c_str(), "r");
+    FILE* f = fopen((dir_ + "/" + name).c_str(), "r");
     if (!f)
-        return;
+        return Mark::Missing;
     bool waits = false;
     char line[128];
     while (fgets(line, sizeof line, f))
         waits = waits || strncmp(line, "wait ", 5) == 0;
     fclose(f);
-    if (waits)
-        return;
-    late_ = true;
-    close();
+    return waits ? Mark::Waits : Mark::Done;
+}
+
+void LateGate::check()
+{
+    Mark a = mark(kAudio), l = mark(kLate);
+    late_ = late_ || l == Mark::Done;
+    audio_mark_ = audio_mark_ || a == Mark::Done || (a == Mark::Missing && l == Mark::Done);
+    if (late_ && audio_mark_)
+        close();
 }
 
 void LateGate::read()
@@ -59,7 +66,8 @@ void LateGate::read()
             break;
         for (ssize_t i = 0; i < n;) {
             const inotify_event* e = reinterpret_cast<const inotify_event*>(buf + i);
-            seen = seen || (e->mask & IN_Q_OVERFLOW) || (e->len && strcmp(e->name, kLate) == 0);
+            seen = seen || (e->mask & IN_Q_OVERFLOW) ||
+                   (e->len && (strcmp(e->name, kLate) == 0 || strcmp(e->name, kAudio) == 0));
             i += (ssize_t)sizeof(inotify_event) + e->len;
         }
     }
@@ -73,26 +81,41 @@ void LateGate::home(int64_t now)
         home_ = now;
 }
 
-bool LateGate::radios(int64_t now)
+bool LateGate::due(int64_t now, const bool& seen, const char* what)
 {
-    if (radios_ || home_ < 0)
+    if (home_ < 0)
         return false;
-    if (staged_ && !late_ && fd_ < 0 && now >= poll_at_) {
+    if (staged_ && !seen && fd_ < 0 && now >= poll_at_) {
         check();
         poll_at_ = now + kLatePollMs;
     }
-    if (staged_ && !late_) {
+    if (staged_ && !seen) {
         if (now < home_ + wait_ms_)
             return false;
-        fprintf(stderr, "funeos: late stage not done after %lld ms\n", (long long)(now - home_));
+        fprintf(stderr, "funeos: late %s not done after %lld ms\n", what, (long long)(now - home_));
     }
+    return true;
+}
+
+bool LateGate::radios(int64_t now)
+{
+    if (radios_ || !due(now, late_, "stage"))
+        return false;
     radios_ = true;
+    return true;
+}
+
+bool LateGate::audio(int64_t now)
+{
+    if (audio_ || !due(now, audio_mark_, "audio"))
+        return false;
+    audio_ = true;
     return true;
 }
 
 int64_t LateGate::next_at() const
 {
-    if (radios_ || home_ < 0 || !staged_ || late_)
+    if (home_ < 0 || !staged_ || ((radios_ || late_) && (audio_ || audio_mark_)))
         return -1;
     return fd_ < 0 ? std::min(home_ + wait_ms_, poll_at_) : home_ + wait_ms_;
 }

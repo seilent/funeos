@@ -142,6 +142,20 @@ public:
     void set_tube(int drive) { tube_want_ = drive >= 0 && drive <= kTubeDrives ? drive : 0; }
     bool start(int rt_priority);
     void stop();
+    void defer_start()
+    {
+        if (!started_)
+            deferred_ = true;
+    }
+    void set_mixer(Mixer* m)
+    {
+        if (!started_)
+            mixer_ = m;
+    }
+    void cancel_start();
+    bool waits() const { return deferred_ && !started_ && !down_; }
+    bool up() const { return started_; }
+    bool down() const { return down_; }
 
     void play(const std::vector<QueueEntry>& queue, uint32_t index, uint64_t frame = 0,
               const std::vector<uint32_t>* keys = nullptr, uint32_t rate = 0);
@@ -156,9 +170,9 @@ public:
     void set_dac_cap(int value);
     void set_filter(int value);
     void set_full_scale(int value);
-    bool has_full_scale() const { return fd::board::kHasFullScale && mixer_ && mixer_->has_full_scale(); }
-    bool has_dre() const { return fd::board::kHasDre && mixer_ && mixer_->has_dre(); }
-    bool has_nos() const { return fd::board::kNosFilter >= 0 && mixer_ && mixer_->has_nos(); }
+    bool has_full_scale() const { return fd::board::kHasFullScale && (waits() || (mixer_ && mixer_->has_full_scale())); }
+    bool has_dre() const { return fd::board::kHasDre && (waits() || (mixer_ && mixer_->has_dre())); }
+    bool has_nos() const { return fd::board::kNosFilter >= 0 && (waits() || (mixer_ && mixer_->has_nos())); }
     void set_balance(int half_db);
     void set_eq(EqSet* set, EqOut out = EqOut::Dac);
     void gate_dac_eq(bool on);
@@ -212,7 +226,7 @@ public:
     bool dac_route() const { return dac_route_.load(); }
     uint32_t rerenders() const { return rerenders_.load(); }
     uint32_t rerendered() const { return rerendered_.load(); }
-    bool held() const { return held_ack_.load() == hold_req_ && held_.load(); }
+    bool held() const { return (deferred_ && !started_) || (held_ack_.load() == hold_req_ && held_.load()); }
     int output_tid() const { return out_tid_.load(); }
     int decode_tid() const { return dec_tid_.load(); }
     uint32_t xruns() const { return xruns_.load(); }
@@ -268,6 +282,7 @@ private:
     void want_volume(int v);
     void push_out(const OutputCmd& c);
     void push_cmd(const DecodeCmd& c);
+    void take_pre(bool wait);
     static int64_t backstop(int64_t ns);
     static int64_t second_backstop();
     int64_t room_backstop(uint32_t need, uint64_t rate) const;
@@ -355,7 +370,9 @@ private:
     std::atomic<bool> mix_fs_ok_{false};
     std::atomic<bool> mix_quit_{false};
     int orig_volume_ = -1;
-    bool started_ = false;
+    bool started_ = false, deferred_ = false, down_ = false;
+    std::vector<DecodeCmd> pre_dec_;
+    std::vector<OutputCmd> pre_out_;
     bool rt_ = false;
     bool silent_ = false;
     std::atomic<uint32_t> req_period_{0};

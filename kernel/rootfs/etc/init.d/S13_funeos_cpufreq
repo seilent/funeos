@@ -37,7 +37,7 @@ waiter() {
     n=0
     up=0
     gov=0
-    while [ $up -lt 60 ]; do
+    while [ $up -lt 60 ] || [ ! -e "$late" ]; do
         n=$((n + 1))
         [ $n -le 900 ] || return 0
         if pidof funeos > /dev/null; then
@@ -55,6 +55,10 @@ waiter() {
     done
     t=$(sed -n 's/^kboot //p' "$s" 2> /dev/null)
     [ "${t:-0}" -lt 2 ] || return 0
+    for f in $(sed -n 's/^script //p' "$r/etc/funeos-kernel" 2> /dev/null); do
+        awk -v f="$f" '$1 == "late" && $2 == f {x = 1} END {exit !x}' "$r/etc/funeos/modules.order" 2> /dev/null || continue
+        grep -qx "$f 0" "$late" || return 0
+    done
     echo 0 > "$k.tmp" && mv -f "$k.tmp" "$k"
 }
 

@@ -10,18 +10,18 @@ boot soc_gpio.sh
 boot soc_pwm.sh
 boot pwm_backlight.sh
 boot soc_fb.sh
-boot soc_aic.sh
 boot soc_msc.sh
 boot soc_adc.sh
 boot lcd_lg35583.sh
 boot sa_sound_switch.sh
-boot codec_cs43131.sh
 boot cst8xx_touch.sh
 boot keyboard_adc_multifunc.sh
 boot sa_earpods_adc.sh
 boot soc_efuse.sh
 boot tcs1421.sh
-boot x1600_hiby_r1_sound_card.sh
+late soc_aic.sh audio
+late codec_cs43131.sh audio
+late x1600_hiby_r1_sound_card.sh audio
 late cywdhd.sh radio
 late leds_pwm_add.sh
 late sa_config.sh

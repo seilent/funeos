@@ -713,8 +713,10 @@ void BtCore::companion_bond(BtDevice& d)
 
 void BtCore::pair_confirm(uint32_t token, bool yes, int64_t now)
 {
-    if (!held_ || token != held_)
+    if (!held_ || token != held_) {
+        printf("funeos: bluetooth confirm answer %s after the request ended\n", yes ? "yes" : "no");
         return;
+    }
     port_.agent_reply(token, yes, "");
     bool receiver = m_.window == BtWindow::Receiver || (!m_.bonding.empty() && held_dev_ == m_.bonding);
     bool refused = !yes && !m_.bonding.empty() && held_dev_ == m_.bonding;
@@ -1650,7 +1652,18 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         run_reply(r, now);
         return;
     }
-    connects_.erase(id);
+    auto cn = connects_.find(id);
+    if (cn != connects_.end()) {
+        bool busy = r.error == "org.bluez.Error.InProgress" || r.error == "org.bluez.Error.AlreadyConnected" ||
+                    r.message == "br-connection-busy" || r.message == "br-connection-already-connected";
+        if (!r.ok && !busy) {
+            const BtDevice* d = dev(cn->second);
+            printf("funeos: bluetooth connect %s failed, %s %s\n",
+                   d && !d->address.empty() ? d->address.c_str() : cn->second.c_str(), r.error.c_str(),
+                   r.message.c_str());
+        }
+        connects_.erase(cn);
+    }
     auto pr = pairs_.find(id);
     if (pr != pairs_.end()) {
         std::string path = pr->second;
@@ -2643,6 +2656,11 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
     if (method == "Release" || method == "Cancel") {
         port_.agent_reply(token, true, "");
         if (method == "Cancel" && (held_ || approved_at_ >= 0)) {
+            if (held_) {
+                const BtDevice* d = dev(held_dev_);
+                printf("funeos: bluetooth confirm from %s cancelled before the answer\n",
+                       d && !d->address.empty() ? d->address.c_str() : held_dev_.c_str());
+            }
             BtEvent e;
             e.type = BtEvent::ConfirmEnd;
             e.path = held_dev_;
@@ -2671,6 +2689,21 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
             if (who && uuid.compare(0, 8, a) == 0)
                 ok = true;
         port_.agent_reply(token, ok, "");
+        if (!ok) {
+            const char* why = "not a phone";
+            if (who)
+                why = "not on the allow list";
+            else if (m_.role != BtRole::Receiver)
+                why = "not the headset";
+            else if (none_role())
+                why = "receiver off";
+            else if (!handoff_.old.empty() && device == handoff_.old)
+                why = "handed off";
+            else if (other)
+                why = "another phone has audio";
+            printf("funeos: bluetooth service %.8s from %s refused, %s\n", uuid.c_str(),
+                   d && !d->address.empty() ? d->address.c_str() : device.c_str(), why);
+        }
         return;
     }
     bool receiver = (m_.window == BtWindow::Receiver || (!m_.bonding.empty() && device == m_.bonding)) &&

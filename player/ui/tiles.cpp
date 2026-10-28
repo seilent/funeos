@@ -11,6 +11,20 @@ namespace fd {
 namespace {
 
 constexpr size_t kTrackSources = 64;
+static_assert(!board::kMem.ledger || (size_t)px(tok::tileS) * px(tok::tileS) * sizeof(Pix) >= kOwnMapBytes,
+              "every thumbnail size is page backed on ledger boards");
+
+inline void publish(const TileCache* t, size_t bytes) { mem::set(t, mem::Class::Tiles, board::kMem.tiles, bytes); }
+
+inline void drawn(int got)
+{
+    if (got > 0) {
+        mem::count(mem::Count::TileHits);
+    } else if (got == 0) {
+        mem::count(mem::Count::TileMisses);
+        mem::pending();
+    }
+}
 
 constexpr uint32_t track_sizes()
 {
@@ -46,10 +60,12 @@ void TileCache::set_library(std::shared_ptr<const Snapshot> s)
             ++it;
             continue;
         }
-        bytes_ -= it->second.img.mem.size() * sizeof(Pix) + 64;
+        bytes_ -= tile_cost(it->second.img);
         lru_.erase(it->second.lru);
         it = map_.erase(it);
     }
+    if constexpr (board::kMem.ledger)
+        publish(this, bytes_);
     sources_.clear();
     tracks_.clear();
     pending_.clear();
@@ -66,6 +82,8 @@ void TileCache::reload()
     map_.clear();
     lru_.clear();
     bytes_ = 0;
+    if constexpr (board::kMem.ledger)
+        publish(this, bytes_);
     sources_.clear();
     tracks_.clear();
     pending_.clear();
@@ -133,6 +151,8 @@ const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64
     }
     if (log_info_on())
         note(pane, k, now);
+    if constexpr (board::kMem.ledger)
+        drawn(it == map_.end() ? 0 : it->second.ok ? 1 : -1);
     return it != map_.end() && it->second.ok ? &it->second.img : nullptr;
 }
 
@@ -440,10 +460,14 @@ const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, 
         it->second.ahead = false;
         if (failed)
             *failed = !it->second.ok;
+        if constexpr (board::kMem.ledger)
+            drawn(it->second.ok ? 1 : -1);
         return it->second.ok ? &it->second.img : nullptr;
     }
     if (!svc_)
         return nullptr;
+    if constexpr (board::kMem.ledger)
+        drawn(0);
     auto p = pending_.find(k);
     if (p == pending_.end()) {
         pending_[k] = {s, alt ? *alt : ArtSource(), false, px};
@@ -510,7 +534,7 @@ bool TileCache::pump()
         auto prev = map_.find(k);
         if (prev != map_.end())
             drop(prev);
-        size_t cost = r.img.mem.size() * sizeof(Pix) + 64;
+        size_t cost = tile_cost(r.img);
         if (ahead && !ahead_room(cost, true))
             continue;
         while (bytes_ + cost > board::kMem.tiles && !lru_.empty())
@@ -525,6 +549,8 @@ bool TileCache::pump()
         e.lru = lru_.begin();
         map_.emplace(k, std::move(e));
         bytes_ += cost;
+        if constexpr (board::kMem.ledger)
+            publish(this, bytes_);
         rev_++;
         any = any || !ahead;
     }
@@ -533,9 +559,11 @@ bool TileCache::pump()
 
 void TileCache::drop(std::unordered_map<uint64_t, Entry>::iterator it)
 {
-    bytes_ -= it->second.img.mem.size() * sizeof(Pix) + 64;
+    bytes_ -= tile_cost(it->second.img);
     lru_.erase(it->second.lru);
     map_.erase(it);
+    if constexpr (board::kMem.ledger)
+        publish(this, bytes_);
     rev_++;
 }
 
@@ -574,7 +602,7 @@ bool TileCache::ahead_room(size_t cost, bool evict)
         const Entry& e = map_.at(*it);
         if (!evictable(*it, e))
             continue;
-        freed += e.img.mem.size() * sizeof(Pix) + 64;
+        freed += tile_cost(e.img);
         out.push_back(*it);
     }
     if (bytes_ + cost - freed > board::kMem.tiles) {

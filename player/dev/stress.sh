@@ -92,6 +92,7 @@ while [ -d /proc/$pid ] && [ "$(cut -d' ' -f3 /proc/$pid/stat)" != Z ]; do
             echo "T $(cat "$t/stat" 2>/dev/null)"
         done
         echo "A funeos $(awk '/^Anonymous:/ {s += $2} END {print s + 0}' /proc/$pid/smaps 2>/dev/null)"
+        [ -r "$run/funeos.mem" ] && echo "L $(cat "$run/funeos.mem")"
         for n in bluetoothd bluealsad dbus-daemon hciattach; do
             for p in $(pidof $n); do
                 echo "P $n $p $(cut -d' ' -f14,15,12 /proc/$p/stat 2>/dev/null)"

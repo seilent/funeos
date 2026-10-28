@@ -3,6 +3,8 @@
 #include <cstring>
 #include <sys/mman.h>
 
+#include "../core/memledger.h"
+
 namespace fd {
 
 namespace {
@@ -20,12 +22,20 @@ void* map_pages(void* at, size_t n)
     return p;
 }
 
+void charge(const Arena* a, size_t map, size_t used)
+{
+    if constexpr (board::kMem.ledger)
+        mem::set(a, mem::Class::Decode, map, mem::pages(used));
+}
+
 }
 
 Arena::~Arena()
 {
     if (base_)
         munmap(base_, map_);
+    if constexpr (board::kMem.ledger)
+        mem::drop(this);
 }
 
 bool Arena::init(size_t bytes)
@@ -37,11 +47,13 @@ bool Arena::init(size_t bytes)
     if (p == MAP_FAILED) {
         base_ = nullptr;
         cap_ = 0;
+        charge(this, map_, 0);
         return false;
     }
     base_ = (unsigned char*)p;
     cap_ = bytes;
     used_ = peak_ = 0;
+    charge(this, map_, 0);
     return true;
 }
 
@@ -54,6 +66,9 @@ void* Arena::alloc(size_t n)
         return nullptr;
     unsigned char* p = base_ + used_;
     memcpy(p, &n, sizeof n);
+    if constexpr (board::kMem.ledger)
+        if (mem::pages(used_ + need) != mem::pages(used_))
+            charge(this, map_, used_ + need);
     used_ += need;
     if (used_ > peak_)
         peak_ = used_;
@@ -82,6 +97,7 @@ void Arena::reset()
         cap_ = 0;
     }
     used_ = peak_ = 0;
+    charge(this, map_, 0);
 }
 
 void Arena::bind() { g_arena = this; }

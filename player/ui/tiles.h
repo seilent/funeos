@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/memledger.h"
 #include "../gfx/canvas.h"
 #include "../lib/art.h"
 #include "../lib/index.h"
@@ -19,7 +20,23 @@ namespace fd {
 using RemoteArt = std::function<bool(uint32_t track, std::string& id, std::string& ref)>;
 constexpr int kAheadRows = 2;
 
-class TileCache {
+inline size_t tile_cost(const Image& img)
+{
+    if constexpr (board::kMem.ledger) {
+        size_t n = img.mem.capacity() * sizeof(Pix);
+        return n >= kOwnMapBytes ? page_round(n) : n + 64;
+    } else {
+        return img.mem.size() * sizeof(Pix) + 64;
+    }
+}
+
+template <bool Ledger> struct TileSlot {};
+
+template <> struct TileSlot<true> {
+    ~TileSlot() { mem::drop(this); }
+};
+
+class TileCache : TileSlot<board::kMem.ledger> {
 public:
     void set_service(ArtService* s, const std::string& root)
     {

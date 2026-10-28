@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <unistd.h>
 
+#include "../core/memledger.h"
 #include "../lib/util.h"
 #include "sd.h"
 
@@ -15,6 +16,31 @@ constexpr int kEvery = 3;
 constexpr int kOverReads = 2;
 constexpr int64_t kGapMs = 15000;
 constexpr int kMaxExits = 3;
+
+void ledger_read(const std::string& run, long anon, long swap)
+{
+    if constexpr (board::kMem.ledger) {
+        mem::g_anon = anon;
+        mem::g_swap = swap;
+        long net = mem::net_kb(anon, swap);
+        char b[256];
+        int n = snprintf(b, sizeof b,
+                         "anon %ld swap %ld charge %zu net %ld decode %zu tiles %zu rings %zu static %zu\n", anon, swap,
+                         mem::charge() / 1024, net, mem::live(mem::Class::Decode) / 1024,
+                         mem::live(mem::Class::Tiles) / 1024, mem::live(mem::Class::Rings) / 1024,
+                         mem::statics() / 1024);
+        write_atomic(run + "/funeos.mem", b, (size_t)n);
+        if (board::kMem.gate == board::GateMode::Total)
+            mem::shadow(net, board::kMem.gate_net_kb);
+    }
+}
+
+void exit_line(long anon, long swap)
+{
+    if constexpr (board::kMem.ledger)
+        fprintf(stderr, "funeos: mem net %ld kB, charge %zu kB at the exit\n", mem::net_kb(anon, swap),
+                mem::charge() / 1024);
+}
 
 }
 
@@ -79,6 +105,7 @@ bool MemGate::tick(int64_t ms, bool healthy)
         over_ = 0;
         return false;
     }
+    ledger_read(p_.run_dir, anon, swap);
     if (anon + swap <= gate_kb_) {
         over_ = 0;
         return false;
@@ -86,6 +113,7 @@ bool MemGate::tick(int64_t ms, bool healthy)
     if (++over_ < kOverReads)
         return false;
     fprintf(stderr, "funeos: anon %ld kB swap %ld kB over %ld kB, exit\n", anon, swap, gate_kb_);
+    exit_line(anon, swap);
     int exits = atoi(trim(read_small(p_.run_dir + "/funeos.memgate")).c_str()) + 1;
     std::string text = std::to_string(exits) + "\n";
     write_atomic(p_.run_dir + "/funeos.memgate", text.data(), text.size());

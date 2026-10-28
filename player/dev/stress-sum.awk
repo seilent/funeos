@@ -13,6 +13,12 @@ $1 == "P" { k = $2 "[" $3 "]"; if (!(k in p0)) p0[k] = $5 + $6; pcpu[k] = $5 + $
 $1 == "V" { if (!vn++) v0 = $2; else if ($2 != v0) vch++ ; vlast = $2 }
 $1 == "A" && $2 == "funeos" { a = $3; if (a > peak) peak = a; if (a > peak2) peak2 = a; fl = a }
 $1 == "A" && $2 != "funeos" { anon_bt += $3; if (fl + anon_bt > peak2) peak2 = fl + anon_bt }
+$1 == "L" {
+    for (i = 2; i < NF; i += 2) lv[$i] = $(i + 1)
+    raw = lv["anon"] + lv["swap"]
+    if (raw > lraw) lraw = raw
+    if (!ln++ || lv["net"] > lnet) { lnet = lv["net"]; lcharge = lv["charge"] }
+}
 END {
     el = up - t0; if (el <= 0) el = 1
     printf "elapsed %.0f s, %d samples\n", el, n
@@ -25,6 +31,9 @@ END {
     for (p in pcpu) { c = 100 * pcpu[p] / hz / el; total += c; printf "process %-11s %6.2f%% cpu\n", p, c }
     printf "cpu sum %.1f%%, system busy avg %.1f%% max %.1f%% per sample\n", total, ns ? sumsys / ns : 0, maxsys
     printf "funeos peak anon %d kB, with the Bluetooth daemons %d kB, MemFree min %d kB\n", peak, peak2, minfree
+    if (ln)
+        printf "ledger %d samples, peak raw %d kB, peak net %d kB, charge %d kB at the net peak\n", ln, lraw, lnet,
+            lcharge
     printf "gate cpu sum under 85%%: %s\n", total < 85 ? "pass" : "FAIL"
     printf "gate output thread major faults 0: %s\n", !outseen ? "n/a (no output thread)" : outmaj == 0 ? "pass" : "FAIL"
     if (vn) printf "mixer Left Playback Volume %s at the start, %s at the end, %d samples changed\n", v0, vlast, vch

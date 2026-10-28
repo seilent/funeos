@@ -30,6 +30,7 @@
 #include "../core/late.h"
 #include "../core/log.h"
 #include "../core/markers.h"
+#include "../core/memledger.h"
 #include "../gfx/font.h"
 #include "../gfx/png.h"
 #include "../gfx/present.h"
@@ -6780,6 +6781,8 @@ int main(int argc, char** argv)
     MemGate gate;
     gate.start({"/proc/self", env("FUNEOS_RUN_DIR", "/tmp/funeos"), env("FUNEOS_DEV_DIR", "/data/funeos/dev")},
                board::kMem.gate_total_kb);
+    if constexpr (board::kMem.ledger)
+        mem::start_line(mem::meminfo_kb("/proc/meminfo", "MemTotal:"));
     bool gate_exit = false;
 
     int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
@@ -7677,6 +7680,9 @@ int main(int argc, char** argv)
                         gate_exit = true;
                         running = false;
                     }
+                    if constexpr (board::kMem.ledger)
+                        if (mem::ten_s_beat())
+                            mem::line(engine ? engine->read_calls() : 0);
                 }
                 if (bt && bt->up()) {
                     int afd = bt_link.tick();
@@ -8089,6 +8095,8 @@ int main(int argc, char** argv)
 #endif
             app.frame(a / 1000000, p);
             p.flip();
+            if constexpr (board::kMem.ledger)
+                mem::frame();
             int64_t b = now_ns();
             if (p.frame_presents() > 1)
                 multi[ph]++;
@@ -8131,6 +8139,8 @@ int main(int argc, char** argv)
             p.sleep(false);
             app.frame(now_ns() / 1000000, p);
             p.flip();
+            if constexpr (board::kMem.ledger)
+                mem::frame();
             if (first) {
                 mk.first_frame(now_ns() / 1000000);
                 late.home(now_ns() / 1000000);

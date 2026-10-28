@@ -1,10 +1,13 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <memory>
+#include <type_traits>
 #include <vector>
 
 #include "../board/board.h"
 #include "../core/fx.h"
+#include "pagealloc.h"
 #include "pixel.h"
 
 namespace fd {
@@ -103,10 +106,12 @@ template <class F, class L> struct LayerT {
     SurfaceT<F, L> surface() { return buf.surface(); }
 };
 
+template <class T> using ImageAlloc = std::conditional_t<board::kMem.ledger, PageAlloc<T>, std::allocator<T>>;
+
 template <class F, class L> struct ImageT {
     using T = typename F::T;
     int w = 0, h = 0;
-    std::vector<T> mem;
+    std::vector<T, ImageAlloc<T>> mem;
 
     size_t index(int x, int y) const { return L::index(w, h, x, y); }
     T at(int x, int y) const { return mem[index(x, y)]; }

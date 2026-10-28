@@ -13,6 +13,7 @@
 #include <unistd.h>
 #include <random>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "../core/fx.h"
@@ -28,6 +29,14 @@
 using namespace fd;
 
 namespace {
+
+template <class V> void copy_pix(V& dst, const std::vector<uint32_t>& src)
+{
+    if constexpr (std::is_same_v<V, std::vector<uint32_t>>)
+        dst = src;
+    else
+        dst.assign(src.begin(), src.end());
+}
 
 constexpr int kPx = kPortraitW * kPortraitH;
 constexpr int kRuns = 50;
@@ -878,7 +887,7 @@ void r565_tests(bool fb, bool coh)
         ImageT<X888, Rows> img;
         img.w = kPortraitW;
         img.h = kPortraitH;
-        img.mem = in.a8.pix;
+        copy_pix(img.mem, in.a8.pix);
         std::vector<int> shade((size_t)kPortraitH);
         for (int y = 0; y < kPortraitH; y++)
             shade[(size_t)y] = 60 + y * 180 / kPortraitH;

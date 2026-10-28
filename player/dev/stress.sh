@@ -2,19 +2,21 @@
 cd "$(dirname "$0")" || exit 1
 mode=${MODE:-none}
 lib=${LIB:-10k}
-secs=${SECS:-1800}
+secs=${SECS:-600}
 [ "$mode" = soak ] && secs=${SECS:-7200}
 every=${EVERY:-10}
 fill=${FILL:-1}
 tree=/mnt/sd_0/.funeos-stress
 art=/mnt/sd_0/.funeos-stress-art
 data=/data/funeos-stress
+dev=$data/dev
 run=/tmp/funeos-stress
 flac=${FLAC:-$PWD/a96.flac}
 eq=${EQ:-$PWD/eq10.txt}
 cover=${COVER:-$PWD/cover.jpg}
 big=${BIG:-}
 xfade=${XFADE:-}
+meminfo='^(Mem(Free|Available)|Buffers|Cached|(Active|Inactive)\(file\)|Mlocked|AnonPages|Shmem|Slab|SUnreclaim):'
 bin=${BIN:-$PWD/funeos}
 [ -x "$bin" ] || bin=/usr/bin/funeos
 case $mode in
@@ -53,18 +55,19 @@ trap 'exit 1' HUP INT TERM
 echo "player-stress $mode $lib" > /tmp/funeos-devlock/owner
 /usr/bin/funeos.sh stop
 rm -rf "$tree" "$art" "$data" "$run"
-mkdir -p "$data/eq" "$run"
+mkdir -p "$data/eq" "$dev" "$run"
+cp -a /data/funeos/dev/. "$dev/" 2>/dev/null
+[ "$mode" = soak ] || echo 60 > "$dev/healthy_s"
 ./funeos-gen "$tree" $artists 10 10 "$cover" || exit 1
-if [ -n "$big" ]; then
-    one=$(find "$tree" -name cover.jpg | head -n 1)
-    cp "$big" "$one" || exit 1
-fi
+one=$(find "$tree" -name cover.jpg | head -n 1)
+album=${one%/cover.jpg}
+[ -z "$big" ] || cp "$big" "$one" || exit 1
 [ -r /data/funeos/settings.ini ] && grep '^bt' /data/funeos/settings.ini > "$data/settings.ini"
 [ -n "$xfade" ] && echo "crossfade=$xfade" >> "$data/settings.ini"
-queue=$flac
+queue=
 if [ "$mode" = dac ] || [ "$mode" = ldac ] || [ "$mode" = soak ]; then
-    cp "$flac" "$data/b.flac" || exit 1
-    queue=$flac:$data/b.flac
+    cp "$flac" "$album/a.flac" && cp "$flac" "$album/b.flac" || exit 1
+    queue=$album/a.flac:$album/b.flac
 fi
 if [ "$mode" = dac ] || [ "$mode" = ldac ]; then
     cp "$eq" "$data/eq/stress.txt"
@@ -76,7 +79,7 @@ echo 3 > /proc/sys/vm/drop_caches
 out=stress-$mode-$lib
 cycles=$((secs * 10 / 126 + 1))
 set -- FUNEOS_LOG_INFO=1 FUNEOS_LIBRARY_ROOT="$tree" FUNEOS_DATA_DIR="$data" FUNEOS_ART_DIR="$art" \
-    FUNEOS_RUN_DIR="$run" FUNEOS_REQUIRE_MOUNT=0 FUNEOS_SECS=$secs
+    FUNEOS_RUN_DIR="$run" FUNEOS_DEV_DIR="$dev" FUNEOS_REQUIRE_MOUNT=0 FUNEOS_SECS=$secs
 [ "$mode" = soak ] || set -- "$@" FUNEOS_AUTO=$cycles FUNEOS_AUTO_ALBUMS=1
 [ "$fill" = 1 ] && set -- "$@" FUNEOS_FILLCAPS=1
 case $mode in
@@ -86,8 +89,10 @@ case $mode in
     phone) set -- "$@" FUNEOS_SYS=1 FUNEOS_BT_SCOPE=1 ;;
     soak) set -- "$@" FUNEOS_PLAY="$queue" ;;
 esac
-echo "stress $mode $lib, $secs s, $cycles cycles, fill $fill, crossfade ${xfade:-default}${xfade:+ s}, $bin" > "$out.txt"
+echo "stress $mode $lib, $secs s, $cycles cycles, fill $fill, crossfade ${xfade:-default}${xfade:+ s}, healthy \
+$(cat "$dev/healthy_s" 2>/dev/null || echo 600) s, $bin" > "$out.txt"
 [ -n "$big" ] && echo "big cover $(wc -c < "$big") B in ${one#$tree/}" >> "$out.txt"
+[ -n "$queue" ] && echo "play queue a.flac:b.flac in ${album#$tree/}, cover $(wc -c < "$one") B" >> "$out.txt"
 mkfifo "$run/log" || exit 1
 cat "$run/log" > "$out.log" &
 cpid=$!
@@ -128,12 +133,16 @@ while [ -d /proc/$pid ] && [ "$(cut -d' ' -f3 /proc/$pid/stat)" != Z ]; do
     {
         echo "U $up"
         head -n 1 /proc/stat
-        grep '^MemFree:' /proc/meminfo
+        grep -E "$meminfo" /proc/meminfo
         for t in /proc/$pid/task/*; do
             echo "T $(cat "$t/stat" 2>/dev/null)"
         done
-        echo "A funeos $(awk '/^Anonymous:/ {s += $2} END {print s + 0}' /proc/$pid/smaps 2>/dev/null)"
-        [ -r "$run/funeos.mem" ] && echo "L $(cat "$run/funeos.mem")"
+        echo "A funeos $(awk -v o="$out.smaps1" '/^[0-9a-f]+-[0-9a-f]+ / {m = $1 " " $6}
+            /^Anonymous:/ {s += $2; if ($2 > 0) print m, $2 > o} END {print s + 0}' /proc/$pid/smaps 2>/dev/null)"
+        if [ -r "$run/funeos.mem" ]; then
+            echo "L $(cat "$run/funeos.mem")"
+            [ -e "$out.smaps0" ] || cp "$out.smaps1" "$out.smaps0"
+        fi
         for n in bluetoothd bluealsad dbus-daemon hciattach; do
             for p in $(pidof $n); do
                 echo "P $n $p $(cut -d' ' -f14,15,12 /proc/$p/stat 2>/dev/null)"
@@ -160,6 +169,11 @@ vols=$(grep 'funeos: volume ' "$out.log" | awk '{print $3}' | sort -u | tr '\n' 
 if [ "$mode" != none ]; then
     echo "gate volume unchanged by the walk: ${vols:-none logged} $([ "$(echo $vols | wc -w)" = 1 ] && echo pass || echo FAIL)" >> "$out.txt"
 fi
+[ -e "$out.smaps0" ] && awk 'FNR == 1 {f++} {n[f]++; s[f] += $NF; if ($2 == "[heap]") h[f] += $NF}
+    END {printf "anon mappings %d (%d kB, heap %d kB) at the first ledger sample, %d (%d kB, heap %d kB) at the last\n",
+        n[1], s[1], h[1], n[2], s[2], h[2]}' "$out.smaps0" "$out.smaps1" >> "$out.txt"
+awk '/funeos: mem anon/ {for (i = 1; i < NF; i++) if ($(i + 1) == "bursts") {b += $i; k += $(i + 2)}}
+    END {printf "prefetch %d bursts, %d kB in the 10 s lines\n", b, k}' "$out.log" >> "$out.txt"
 grep -c 'funeos: library snapshot' "$out.log" | sed 's/^/library snapshots: /' >> "$out.txt"
 grep 'funeos: library snapshot' "$out.log" | head -n 1 >> "$out.txt"
 grep 'funeos: mem fill' "$out.log" | head -n 2 >> "$out.txt"

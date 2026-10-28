@@ -1,4 +1,22 @@
-$1 == "U" { up = $2; n++; seen_bt = 0; anon_bt = 0 }
+BEGIN {
+    k = "MemFree: MemAvailable: Buffers: Cached: Active(file): Inactive(file): Mlocked: AnonPages: Shmem: Slab: "
+    split(k "SUnreclaim:", mk, " ")
+    for (i in mk) mwant[mk[i]] = 1
+}
+function memblock(    k) {
+    if (!("MemFree:" in mi)) return
+    if (!mfn++) for (k in mi) mfirst[k] = mi[k]
+    if (mfn == 1 || mi["MemFree:"] < mmin["MemFree:"]) for (k in mi) mmin[k] = mi[k]
+    for (k in mi) delete mi[k]
+}
+function memline(what, m,    f) {
+    f = "meminfo %s: MemFree %d kB, MemAvailable %d kB, Cached %d kB (file lru %d kB), Buffers %d kB, "
+    f = f "AnonPages %d kB, Mlocked %d kB, Shmem %d kB, Slab %d kB (unreclaimable %d kB)\n"
+    printf f, what, m["MemFree:"], m["MemAvailable:"], m["Cached:"], m["Active(file):"] + m["Inactive(file):"],
+        m["Buffers:"], m["AnonPages:"], m["Mlocked:"], m["Shmem:"], m["Slab:"], m["SUnreclaim:"]
+}
+$1 == "U" { memblock(); up = $2; n++; seen_bt = 0; anon_bt = 0 }
+$1 in mwant { mi[$1] = $2 }
 $1 == "cpu" {
     busy = $2 + $3 + $4 + $7 + $8; tot = busy + $5 + $6
     if (pt) { db = busy - pb; dt = tot - pt; if (dt > 0) { p = 100 * db / dt; if (p > maxsys) maxsys = p; sumsys += p; ns++ } }
@@ -31,6 +49,7 @@ function median(v, n,    i, j, x, w) {
     return n % 2 ? w[(n + 1) / 2] : (w[n / 2] + w[n / 2 + 1]) / 2
 }
 END {
+    memblock()
     el = up - t0; if (el <= 0) el = 1
     printf "elapsed %.0f s, %d samples\n", el, n
     total = 0
@@ -42,6 +61,7 @@ END {
     for (p in pcpu) { c = 100 * pcpu[p] / hz / el; total += c; printf "process %-11s %6.2f%% cpu\n", p, c }
     printf "cpu sum %.1f%%, system busy avg %.1f%% max %.1f%% per sample\n", total, ns ? sumsys / ns : 0, maxsys
     printf "funeos peak anon %d kB, with the Bluetooth daemons %d kB, MemFree min %d kB\n", peak, peak2, minfree
+    if ("MemAvailable:" in mfirst) { memline("at the first sample", mfirst); memline("at the MemFree min", mmin) }
     if (ln)
         printf "ledger %d samples, peak raw %d kB, peak net %d kB, charge %d kB at the net peak\n", ln, lraw, lnet,
             lcharge

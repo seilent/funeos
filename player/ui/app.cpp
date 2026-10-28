@@ -1194,8 +1194,10 @@ void App::draw_pan(int64_t now, Presenter& p)
     home_items_.draw(home_items_.on.item, now);
     home_items_.draw(home_items_.back.item, now);
     qp_.presses_drawn(now);
-    if (pan_drag_)
-        front_dirty_ = false;
+    if (pan_drag_) {
+        toast_drawn_ = toast_.visible(now);
+        front_dirty_ = full_ = retry_ = watermark_owed_ = false;
+    }
     if (pan_drag_ || now < pan_.end())
         return;
     pan_stop(now);
@@ -11209,13 +11211,14 @@ bool App::animating() const
     if (home_scroll_.moving() || home_drag_)
         return true;
     if (qp_front_)
-        return front_dirty_ || qp_.animating(now_);
+        return front_dirty_ || qp_.animating(now_) ||
+               (marks_ && marks_->rev() != qp_.built_rev() && !pan_drag_ && !qp_.pressed());
     if (home_press_.stale(now_) || home_items_.stale(now_))
         return true;
     if (alpha256(peek_alpha(now_)) != peek_drawn_ || ring_alpha(now_) != ring_drawn_ || peek_enter_.end() > drawn_at_ ||
         peek_exit_.end() > drawn_at_)
         return true;
-    if (marks_ && marks_->rev() != qp_.built_rev())
+    if (marks_ && marks_->rev() != qp_.built_rev() && !pan_drag_)
         return true;
     if (bar_y_.end() > drawn_at_)
         return true;

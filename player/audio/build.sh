@@ -231,7 +231,14 @@ build() {
     for s in bitwise framing; do
         list+=("$cc|$ogg/src/$s.c|$obj/ogg/$s.o|-w $ogginc")
     done
-    for s in mdct block window synthesis info floor1 floor0 vorbisfile res012 mapping0 registry codebook sharedbook; do
+    local tgen=$out/$target/gen/tremor
+    mkdir -p "$tgen"
+    patch --fuzz=0 --batch --forward --no-backup-if-mismatch -s -r - -o "$tgen/vorbisfile.c.tmp" "$tremor/vorbisfile.c" \
+        < "$here/patches/tremor-rescale64.patch" || { echo "build.sh: tremor-rescale64.patch does not apply" >&2; exit 1; }
+    cmp -s "$tgen/vorbisfile.c.tmp" "$tgen/vorbisfile.c" 2>/dev/null && rm "$tgen/vorbisfile.c.tmp" ||
+        mv "$tgen/vorbisfile.c.tmp" "$tgen/vorbisfile.c"
+    list+=("$cc|$tgen/vorbisfile.c|$obj/tremor/vorbisfile.o|-w -I$tremor $ogginc")
+    for s in mdct block window synthesis info floor1 floor0 res012 mapping0 registry codebook sharedbook; do
         list+=("$cc|$tremor/$s.c|$obj/tremor/$s.o|-w -I$tremor $ogginc")
     done
     local oflags="-w -DOPUS_BUILD -DFIXED_POINT -DDISABLE_FLOAT_API -DVAR_ARRAYS -DHAVE_LRINT -DHAVE_LRINTF -I$opus/include -I$opus/celt -I$opus/silk -I$opus/silk/fixed"

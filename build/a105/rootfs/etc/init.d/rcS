@@ -7,6 +7,7 @@ mount -t devpts devpts /dev/pts
 mount -t tmpfs -o mode=1777,nodev,nosuid tmpfs /dev/shm
 mount -t tmpfs -o mode=1777,nodev,nosuid tmpfs /tmp
 mount -t tmpfs -o mode=755,nodev,nosuid tmpfs /run
+mkdir /run/lib
 : > /dev/watchdog && echo "funeos-rcs: watchdog armed" > /dev/kmsg
 for s in /etc/init.d/S[0-9]*; do
     [ -x "$s" ] && "$s" start

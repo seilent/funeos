@@ -65,8 +65,7 @@ pid_of() {
 start() {
     local name=$1 out=$run/$1.log
     shift
-    [ "$name" = bluealsad ] && out=/dev/null
-    [ "$out" = /dev/null ] || rotate "$out"
+    rotate "$out"
     "$@" 3>&- < /dev/null >> "$out" 2>&1 &
     echo "$! $*" > "$run/$name.pid"
     say "start $name $! $*"
@@ -162,6 +161,22 @@ wait_for() {
 
 rf_off() {
     [ "$(cat "$rfkill" 2>/dev/null)" = 0 ] || echo 0 > "$rfkill" 2>/dev/null
+}
+
+rf_unblock() {
+    local f d n
+    for f in "$r"/sys/class/rfkill/rfkill*/type; do
+        [ "$(cat "$f" 2>/dev/null)" = bluetooth ] || continue
+        d=${f%/type}
+        [ "$(cat "$d/state" 2>/dev/null)" = 1 ] && continue
+        n=$(cat "$d/name" 2>/dev/null)
+        echo 1 > "$d/state" 2>/dev/null
+        if [ "$(cat "$d/state" 2>/dev/null)" = 1 ]; then
+            say "rfkill ${n:-${d##*/}} unblocked"
+        else
+            say "rfkill ${n:-${d##*/}} still blocked"
+        fi
+    done
 }
 
 stop_body() {
@@ -280,6 +295,7 @@ public_addr() {
     a=$(cmdline_addr)
     echo "$a" | grep -qix '[0-9a-f][0-9a-f]\(:[0-9a-f][0-9a-f]\)\{5\}' || a=$(bdaddr "$r/data/funeos/bt/bt_macaddr.txt")
     for i in 1 2 3 4 5 6 7 8 9 10; do
+        mgmt power on
         mgmt power off
         mgmt public-addr "$a"
         mgmt power on
@@ -337,6 +353,7 @@ cmd_init() {
     if [ $fam = a105 ]; then
         controller || failed "no controller"
         say "controller up"
+        rf_unblock
         public_addr
     fi
     start bluetoothd "$bin/bluetoothd" -n -E -f "$run/main.conf" -P hostname,battery,deviceinfo,scanparam,gap,rap

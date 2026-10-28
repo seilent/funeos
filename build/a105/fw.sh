@@ -36,7 +36,7 @@ vfw=$repo/kernel/boards/a105/vendor-fw.txt
 fromx1600=(usr/libexec/funeos-wifi/funeos-wifi usr/libexec/funeos-wifi/udhcpc.script)
 tools=(funeos funeos-abrefill funeos-fbmsg funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt funeos-drmprobe funeos-gl)
 dirs=(bin sbin usr usr/bin usr/sbin usr/share etc etc/init.d etc/funeos dev proc sys tmp data vendor mnt mnt/sd_0 root
-    run lib lib/firmware lib/modules)
+    run var lib lib/firmware lib/modules)
 rd_dirs=(bin sbin usr usr/bin usr/sbin usr/share etc etc/funeos dev proc sys)
 
 die() {
@@ -168,7 +168,8 @@ cmd_rootfs() {
         link "$p" "$(echo "$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')bin/busybox"
     done < "$bb/busybox.links"
     link init bin/busybox
-    link var run
+    link var/run ../run
+    link var/lib /run/lib
     link etc/resolv.conf /run/resolv.conf
     for f in "${tools[@]}"; do
         add 755 "$o/a64/$f" "usr/bin/$f" player
@@ -796,10 +797,13 @@ EOF
         die "vfat.opts or card.opts differs from player/board/a105.h"
     echo "fw-a105: passwords locked, ab.conf other=stock, board a105, init scripts end in exit 0, card options as the board"
     grep -qx 'mount -t tmpfs -o mode=755,nodev,nosuid tmpfs /run' "$t/rn/etc/init.d/rcS" || die "rcS mounts no tmpfs on /run"
-    [[ $(readlink "$t/rn/var") == run && $(readlink "$t/rn/etc/resolv.conf") == /run/resolv.conf ]] ||
-        die "var is not a link to run or etc/resolv.conf not a link to /run/resolv.conf"
+    grep -qx 'mkdir /run/lib' "$t/rn/etc/init.d/rcS" || die "rcS makes no /run/lib"
+    [[ -d $t/rn/var && ! -L $t/rn/var && $(readlink "$t/rn/var/run") == ../run && $(readlink "$t/rn/var/lib") == /run/lib &&
+        $(readlink "$t/rn/etc/resolv.conf") == /run/resolv.conf ]] ||
+        die "var/run is not a link to ../run, var/lib not to /run/lib or etc/resolv.conf not to /run/resolv.conf"
     [[ -d $t/rn/lib/firmware && ! -L $t/rn/lib/firmware ]] || die "lib/firmware is not a directory"
-    echo "fw-a105: rcS mounts tmpfs on /run, var links to run, etc/resolv.conf to /run/resolv.conf, lib/firmware a directory"
+    echo "fw-a105: rcS mounts tmpfs on /run and makes /run/lib, var/run links to ../run, var/lib to /run/lib," \
+        "etc/resolv.conf to /run/resolv.conf, lib/firmware a directory"
     while read -r p a m; do
         [[ $(readlink "$t/rn/$p") == "/vendor/$a" ]] || die "$p is not a link to /vendor/$a"
         if [[ -f $stock/vendor.img ]] && command -v debugfs > /dev/null; then
@@ -813,6 +817,41 @@ EOF
         echo "fw-a105: $(wc -l < "$vfw") firmware links as kernel/boards/a105/vendor-fw.txt, no stock vendor.img here, targets not checked"
     fi
     "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"
+    python3 - "$t/rn" usr/bin/funeos usr/libexec/funeos-bt/bluetoothd usr/libexec/funeos-bt/bluealsad <<'EOF' || die "a system bus client dials another socket than the bus listens on"
+import os
+import re
+import sys
+
+root = sys.argv[1]
+
+
+def real(p, n=0):
+    parts = p.strip("/").split("/")
+    for i in range(len(parts)):
+        q = os.path.join(root, *parts[:i + 1])
+        if n < 16 and os.path.islink(q):
+            t = os.readlink(q)
+            head = t if t.startswith("/") else os.path.join("/", *parts[:i], t)
+            return real(os.path.normpath(os.path.join(head, *parts[i + 1:])), n + 1)
+    return "/" + "/".join(parts)
+
+
+with open(os.path.join(root, "etc/funeos-bt/system.conf")) as f:
+    listen = re.findall(r"<listen>unix:path=([^<]+)</listen>", f.read())
+if len(listen) != 1:
+    sys.exit(f"etc/funeos-bt/system.conf listens on {listen}, want one unix path")
+want = real(listen[0])
+bad = []
+for p in sys.argv[2:]:
+    with open(os.path.join(root, p), "rb") as f:
+        dials = sorted({m.decode() for m in re.findall(rb"unix:path=(/[\x21-\x7e]*?/system_bus_socket)", f.read())})
+    if not dials:
+        bad.append(f"{p}: no system bus address")
+    bad += [f"{p}: dials {d}, which is {real(d)}" for d in dials if real(d) != want]
+if bad:
+    sys.exit(f"system.conf listens on {listen[0]}, which is {want}; " + "; ".join(bad))
+print(f"fw-a105: {', '.join(sys.argv[2:])} dial the socket system.conf listens on, {want}")
+EOF
     if [[ $bringup == 1 ]]; then
         [[ -f $t/rn/etc/funeos/norefill ]] || die "bring up image without /etc/funeos/norefill"
         echo "fw-a105: bring up: /etc/funeos/norefill present, no healthy or shutdown A/B refill, every boot costs an SPL try"

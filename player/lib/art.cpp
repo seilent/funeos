@@ -3621,11 +3621,15 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     int64_t t3 = stamp();
     if (th.anon_kb > peak_anon_.load())
         peak_anon_ = th.anon_kb;
-    if constexpr (board::kMem.prefetch > 0)
-        posix_fadvise(fd, (off_t)src.off, (off_t)len, POSIX_FADV_DONTNEED);
-    else
-        posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
-    ::close(fd);
+    auto release = [&](bool keep) {
+        bool range = board::kMem.prefetch > 0;
+        if (!keep)
+            posix_fadvise(fd, range ? (off_t)src.off : 0, range ? (off_t)len : 0, POSIX_FADV_DONTNEED);
+        ::close(fd);
+    };
+    bool cached = asked && st == ArtStatus::Ok;
+    if (!cached)
+        release(false);
     clear_inflight();
     auto slow = [&](bool stopped) {
         int64_t ns = clocked ? mono_ns() - t0 : 0;
@@ -3679,7 +3683,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
             return;
         }
     }
-    bool writable;
+    bool writable, filling = false;
     {
         std::lock_guard<std::mutex> l(mu_);
         writable = began && writable_ && thumbs;
@@ -3700,8 +3704,11 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
             fills_.push_back(std::move(f));
             if (fills_.size() > kFillMax)
                 fills_.pop_front();
+            filling = true;
         }
     }
+    if (cached)
+        release(filling);
     for (int i = 0; i < kThumbCount; i++)
         if ((th.want >> i & 1) && th.px[i] == j.px) {
             res.ok = true;

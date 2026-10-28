@@ -3538,8 +3538,9 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     auto slow_hit = [&](const ArtSource& s) {
         int64_t ns = clocked ? mono_ns() - t0 : 0;
         if (ns > kSlowJobNs)
-            log_info("funeos: art slow %s hit %lld ms, persist queue %zu, %s\n", what, (long long)(ns / 1000000),
-                     queued, s.path.c_str());
+            log_info("funeos: art slow %s hit %lld ms, persist queue %zu, %s (%lld B, art at %u + %lld)\n", what,
+                     (long long)(ns / 1000000), queued, s.path.c_str(), (long long)s.size, s.off,
+                     (long long)(s.len ? s.len : s.size));
     };
     if (ahead && ahead_stop_.load()) {
         stop();
@@ -3635,10 +3636,11 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         int64_t ns = clocked ? mono_ns() - t0 : 0;
         if (ns > kSlowJobNs)
             log_info("funeos: art slow %s %s %lld ms: lookup %lld read %lld decode %lld scale %lld ms, persist queue "
-                     "%zu, %s\n",
+                     "%zu, %s (%lld B, art at %u + %llu)\n",
                      what, stopped ? "stopped job" : "job", (long long)(ns / 1000000), (long long)((t1 - t0) / 1000000),
                      (long long)(th.read_ns / 1000000), (long long)((t3 - t2 - th.read_ns - th.scale_ns) / 1000000),
-                     (long long)(th.scale_ns / 1000000), queued, src.path.c_str());
+                     (long long)(th.scale_ns / 1000000), queued, src.path.c_str(), (long long)src.size, src.off,
+                     (unsigned long long)len);
     };
     if (st == ArtStatus::Stopped && ahead) {
         slow(true);

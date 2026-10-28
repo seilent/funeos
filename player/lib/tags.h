@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -38,7 +39,8 @@ Format format_of(const char* name);
 ArtKind art_kind_of(const uint8_t* head, size_t n);
 bool read_tags(int fd, uint64_t size, Format f, Tags& out);
 std::vector<std::string> read_lyrics(int fd, uint64_t size, Format f);
-bool ogg_picture(int fd, uint64_t size, std::vector<uint8_t>& out, int* err = nullptr);
+bool ogg_picture(int fd, uint64_t size, std::vector<uint8_t>& out, int* err = nullptr,
+                 const std::atomic<bool>* stop = nullptr, bool* stopped = nullptr);
 int16_t parse_gain(const std::string& s);
 uint16_t parse_peak(const std::string& s);
 int parse_year(const std::string& s);

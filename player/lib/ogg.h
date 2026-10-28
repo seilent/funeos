@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -11,7 +12,11 @@ uint32_t ogg_crc(const uint8_t* p, size_t n, uint32_t crc = 0);
 
 class OggPackets {
 public:
-    OggPackets(int fd, uint64_t size, int* err = nullptr) : fd_(fd), size_(size), err_(err) {}
+    OggPackets(int fd, uint64_t size, int* err = nullptr, const std::atomic<bool>* stop = nullptr,
+               bool* stopped = nullptr)
+        : fd_(fd), size_(size), err_(err), stop_(stop), stopped_(stopped)
+    {
+    }
     bool open();
     size_t read(void* dst, size_t n);
     bool skip(uint64_t n);
@@ -30,6 +35,8 @@ private:
     int fd_;
     uint64_t size_;
     int* err_;
+    const std::atomic<bool>* stop_;
+    bool* stopped_;
     uint32_t serial_ = 0;
     uint64_t body_off_ = 0, next_ = 0, taken_ = 0;
     uint8_t head_[27 + 255] = {};

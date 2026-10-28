@@ -113,6 +113,8 @@ public:
     bool usb_storage(bool from_dialog);
     bool usb_mtp(bool from_dialog);
     bool usb_mtp_up() const { return usb_.mtp_up(); }
+    bool usb_mtp_busy() const { return usb_.mtp_busy(); }
+    void set_mtp_hook(std::function<bool()> f) { usb_.set_mtp_hook(std::move(f)); }
     CardGate& mtp_gate() { return mtp_.gate(); }
     void mtp_off(int64_t bound_ms) { mtp_.off(bound_ms); }
     void mtp_quit(int64_t bound_ms) { usb_.mtp_quit(bound_ms); }

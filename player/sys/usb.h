@@ -1,5 +1,6 @@
 #pragma once
 #include <deque>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,7 @@
 namespace fd {
 
 enum class UsbMode { Storage, Dock, Audio, Mtp, Prompt };
+constexpr int64_t kMtpHookMs = 300;
 
 inline std::vector<UsbMode> usb_picks()
 {
@@ -39,6 +41,9 @@ public:
     UsbMode effective() const;
     bool mtp(bool from_dialog);
     bool mtp_up() const { return current_ == UsbMode::Mtp; }
+    bool mtp_waiting() const { return mtp_wait_; }
+    bool mtp_busy() const { return mtp_wait_ || (mtp_ && mtp_->running()) || mtp_up(); }
+    void set_mtp_hook(std::function<bool()> f) { mtp_hook_ = std::move(f); }
     bool configured() const { return state_ == "CONFIGURED"; }
     UsbMode mode() const { return dock_file_ ? UsbMode::Dock : row_; }
     UsbMode row() const { return row_; }
@@ -59,6 +64,9 @@ public:
     bool unplugged() const { return read_state() == "DISCONNECTED"; }
 
 private:
+    std::function<bool()> mtp_hook_;
+    bool mtp_wait_ = false;
+    int64_t mtp_ask_at_ = 0;
     void apply();
     bool gadget_ready() const;
     std::string read_state() const;

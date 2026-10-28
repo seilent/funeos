@@ -235,13 +235,17 @@ struct Sizes {
     }
 };
 
-void build_sizes(const Accum& acc, const Sizes& z, Thumbs& out)
+bool build_sizes(const Accum& acc, const Sizes& z, Thumbs& out)
 {
     int64_t t0 = timing_ns();
     const uint32_t* big = acc.finish(z.big);
     for (int i = 0; i < kThumbCount; i++) {
         if (!(out.want >> i & 1))
             continue;
+        if (out.on_size)
+            out.on_size();
+        if (out.stop && out.stop->load())
+            return false;
         out.px[i] = kThumbSizes[i];
         if (kThumbSizes[i] == acc.S) {
             rotate(big, acc.S, out.mem[i]);
@@ -251,6 +255,7 @@ void build_sizes(const Accum& acc, const Sizes& z, Thumbs& out)
         }
     }
     out.scale_ns = t0 ? mono_ns() - t0 : 0;
+    return true;
 }
 
 struct JSrc {
@@ -337,16 +342,21 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     err.pub.emit_message = j_emit;
     err.pub.output_message = j_output;
     volatile bool created = false;
+    JStop prog{};
+    prog.pub.progress_monitor = j_progress;
+    prog.stop = out.stop;
     if (setjmp(err.jump)) {
-        bool capped = over_cap(err);
+        bool capped = !prog.hit && over_cap(err);
         if (why)
-            *why = capped ? "progressive coefficients over the cap" : err.msg;
+            *why = prog.hit ? "stopped" : capped ? "progressive coefficients over the cap" : err.msg;
         if (created)
             jpeg_destroy_decompress(&c);
-        return capped ? ArtStatus::Capped : ArtStatus::Failed;
+        return prog.hit ? ArtStatus::Stopped : capped ? ArtStatus::Capped : ArtStatus::Failed;
     }
     jpeg_create_decompress(&c);
     created = true;
+    if (out.stop)
+        c.progress = &prog.pub;
     j_source(c, s);
     jpeg_read_header(&c, TRUE);
     if (c.jpeg_color_space != JCS_GRAYSCALE && c.jpeg_color_space != JCS_YCbCr && c.jpeg_color_space != JCS_RGB) {
@@ -387,8 +397,7 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
             *why = "truncated";
         return ArtStatus::Failed;
     }
-    build_sizes(acc, z, out);
-    return ArtStatus::Ok;
+    return build_sizes(acc, z, out) ? ArtStatus::Ok : ArtStatus::Stopped;
 }
 
 template <class L> ArtStatus jpeg_full(Stream& s, int w, int h, ImageT<X888, L>& out, std::string* why)
@@ -524,6 +533,8 @@ ArtStatus png(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     if (r)
         return fail(ArtStatus::Failed, spng_strerror(r));
     for (;;) {
+        if (out.stop && out.stop->load())
+            return fail(ArtStatus::Stopped, "stopped");
         spng_row_info ri;
         if (spng_get_row_info(ctx, &ri))
             break;
@@ -540,8 +551,7 @@ ArtStatus png(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     spng_ctx_free(ctx);
     ctx = nullptr;
     t_png_arena = nullptr;
-    build_sizes(acc, z, out);
-    return ArtStatus::Ok;
+    return build_sizes(acc, z, out) ? ArtStatus::Ok : ArtStatus::Stopped;
 }
 
 void put32(uint8_t* p, uint32_t v) { memcpy(p, &v, 4); }
@@ -569,7 +579,7 @@ ArtStatus decode(Stream& s, ArtKind kind, Arena& arena, Thumbs& out, std::string
     out.arena_peak = arena.peak();
     arena.reset();
     out.err = io_errno(s.err) ? s.err : 0;
-    if (st != ArtStatus::Ok && out.err) {
+    if (st != ArtStatus::Ok && st != ArtStatus::Stopped && out.err) {
         if (why)
             *why = strerror(out.err);
         st = ArtStatus::Io;
@@ -941,8 +951,14 @@ ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& ar
         std::vector<uint8_t> img;
         int64_t t0 = timing_ns();
         int err = 0;
+        bool halted = false;
         if ((!file_size && fstat(fd, &st) != 0) ||
-            !ogg_picture(fd, file_size ? file_size : (uint64_t)st.st_size, img, &err)) {
+            !ogg_picture(fd, file_size ? file_size : (uint64_t)st.st_size, img, &err, out.stop, &halted)) {
+            if (halted) {
+                if (why)
+                    *why = "stopped";
+                return ArtStatus::Stopped;
+            }
             out.err = io_errno(err) ? err : 0;
             if (why)
                 *why = out.err ? strerror(out.err) : "no ogg picture";
@@ -1190,6 +1206,21 @@ void ArtService::request(const ArtSource& s, int px, const ArtSource* alt, bool 
     }
     {
         std::lock_guard<std::mutex> l(mu_);
+        for (ArtResult& r : done_)
+            if (r.ahead && !r.stopped && r.id == s.id && r.px == px) {
+                r.ahead = false;
+                if (ahead_run_ && run_id_ == s.id && run_px_ == px)
+                    run_first_ = run_first_ || first;
+                return;
+            }
+        if (ahead_run_ && !run_posted_ && !held_ && !(dir_pending_ && want_dir_ != card_dir_) && run_id_ == s.id &&
+            run_px_ == px) {
+            run_promoted_ = true;
+            run_first_ = run_first_ || first;
+            ahead_stop_ = false;
+            return;
+        }
+        visible_locked();
         if (first_on_ && first_.src.id == s.id && first_.px == px)
             return;
         auto same = [&](const Job& j) { return j.src.id == s.id && j.px == px; };
@@ -1198,16 +1229,120 @@ void ArtService::request(const ArtSource& s, int px, const ArtSource* alt, bool 
                 promote_locked(s.id, px);
             return;
         }
+        Job job{s, px, alt ? *alt : ArtSource()};
+        auto a = std::find_if(ahead_.begin(), ahead_.end(), same);
+        if (a != ahead_.end()) {
+            job = std::move(*a);
+            ahead_.erase(a);
+        }
         if (first) {
             if (first_on_)
                 jobs_.push_front(std::move(first_));
-            first_ = {s, px, alt ? *alt : ArtSource()};
+            first_ = std::move(job);
             first_on_ = true;
         } else {
-            jobs_.push_back({s, px, alt ? *alt : ArtSource()});
+            jobs_.push_back(std::move(job));
         }
     }
     cv_.notify_one();
+}
+
+bool ArtService::visible_queued_locked() const
+{
+    return !jobs_.empty() || first_on_ || !thumb_writes_.empty() || !reads_.empty() || bd_pending_ || !lrcs_.empty() ||
+           !gets_.empty() || !upds_.empty() || !pushes_.empty() || !boots_.empty();
+}
+
+void ArtService::settled_wake(bool edge)
+{
+    bool rose;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        bool now = !visible_queued_locked();
+        rose = now && !visible_idle_.load();
+        visible_idle_ = now;
+    }
+    if (!edge || rose)
+        wake();
+}
+
+void ArtService::stop_ahead_locked()
+{
+    if (!ahead_run_ || run_promoted_ || ahead_stop_)
+        return;
+    stop_at_ = mono_ns();
+    ahead_stop_ = true;
+}
+
+void ArtService::drop_ahead_locked()
+{
+    if (!ahead_off_ && !ahead_.empty()) {
+        for (const Job& j : ahead_) {
+            ArtResult r;
+            r.id = j.src.id;
+            r.px = j.px;
+            r.ahead = r.stopped = true;
+            done_.push_back(std::move(r));
+        }
+        wake();
+    }
+    ahead_.clear();
+    stop_ahead_locked();
+}
+
+void ArtService::visible_locked()
+{
+    stop_ahead_locked();
+    visible_idle_ = false;
+}
+
+bool ArtService::queued_locked(uint64_t id, int px) const
+{
+    auto same = [&](const Job& j) { return j.src.id == id && j.px == px; };
+    if ((ahead_run_ && run_id_ == id && run_px_ == px) || (first_on_ && same(first_)))
+        return true;
+    for (const ArtResult& r : done_)
+        if (!r.stopped && r.id == id && r.px == px)
+            return true;
+    return std::any_of(jobs_.begin(), jobs_.end(), same) || std::any_of(ahead_.begin(), ahead_.end(), same);
+}
+
+bool ArtService::in_ahead_set(const Job& j) const
+{
+    return std::find(ahead_set_.begin(), ahead_set_.end(), std::make_pair(j.src.id, j.px)) != ahead_set_.end();
+}
+
+void ArtService::ahead(const std::vector<AheadJob>& set)
+{
+    if (sync_) {
+        for (const AheadJob& a : set)
+            work({a.src, a.px, a.alt}, false, false, true);
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        ahead_set_.clear();
+        for (const AheadJob& a : set)
+            ahead_set_.push_back({a.src.id, a.px});
+        ahead_.erase(std::remove_if(ahead_.begin(), ahead_.end(), [&](const Job& j) { return !in_ahead_set(j); }),
+                     ahead_.end());
+        for (const AheadJob& a : set)
+            if (!queued_locked(a.src.id, a.px))
+                ahead_.push_back({a.src, a.px, a.alt});
+    }
+    cv_.notify_one();
+}
+
+void ArtService::ahead_suspend(bool on)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    ahead_off_ = on;
+    if (!on)
+        return;
+    ahead_.clear();
+    ahead_set_.clear();
+    done_.erase(std::remove_if(done_.begin(), done_.end(), [](const ArtResult& r) { return r.ahead; }), done_.end());
+    stop_ahead_locked();
 }
 
 void ArtService::promote(uint64_t id, int px)
@@ -1243,10 +1378,12 @@ void ArtService::drop(uint64_t id, int px)
     std::lock_guard<std::mutex> l(mu_);
     if (first_on_ && first_.src.id == id && first_.px == px) {
         first_on_ = false;
-        return;
+    } else {
+        auto same = [&](const Job& j) { return j.src.id == id && j.px == px; };
+        jobs_.erase(std::remove_if(jobs_.begin(), jobs_.end(), same), jobs_.end());
     }
-    jobs_.erase(std::remove_if(jobs_.begin(), jobs_.end(), [&](const Job& j) { return j.src.id == id && j.px == px; }),
-                jobs_.end());
+    if (!busy_)
+        visible_idle_ = !visible_queued_locked();
 }
 
 void ArtService::clear_requests()
@@ -1255,6 +1392,9 @@ void ArtService::clear_requests()
     jobs_.clear();
     first_on_ = false;
     thumb_writes_.clear();
+    drop_ahead_locked();
+    if (!busy_)
+        visible_idle_ = !visible_queued_locked();
 }
 
 void ArtService::set_writable(bool on)
@@ -1299,6 +1439,8 @@ void ArtService::set_card_dir(const std::string& dir)
             return;
         }
         dir_pending_ = true;
+        if (want_dir_ != card_dir_)
+            stop_ahead_locked();
     }
     cv_.notify_all();
 }
@@ -1311,6 +1453,7 @@ void ArtService::apply_dir()
     kept_.clear();
     fills_.clear();
     thumb_writes_.clear();
+    drop_ahead_locked();
     if (!root_.empty() && root_ == card_dir_ + "/art") {
         root_ = want_dir_ + "/art";
         if (artists_) {
@@ -1361,6 +1504,7 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
             kept_.clear();
             fills_.clear();
             thumb_writes_.clear();
+            drop_ahead_locked();
             gone_ = kind == HoldKind::Gone;
             prune_due_ = false;
             prune_ = ArtistKeys{};
@@ -1455,6 +1599,7 @@ void ArtService::fetch(const std::string& path)
 {
     {
         std::lock_guard<std::mutex> l(mu_);
+        visible_locked();
         reads_.push_back({path, false});
     }
     cv_.notify_one();
@@ -1464,6 +1609,7 @@ void ArtService::fetch_lyrics(const std::string& path, std::shared_ptr<const Sna
 {
     {
         std::lock_guard<std::mutex> l(mu_);
+        visible_locked();
         reads_.push_back({path, true, std::move(snap), track});
     }
     cv_.notify_one();
@@ -1473,6 +1619,7 @@ void ArtService::fetch_lyrics(const TrackView& v)
 {
     {
         std::lock_guard<std::mutex> l(mu_);
+        visible_locked();
         reads_.push_back({v.path, true, nullptr, ~0u, std::make_shared<const TrackView>(v)});
     }
     cv_.notify_one();
@@ -1488,6 +1635,7 @@ void ArtService::lyrics(LrcJob j)
     {
         std::lock_guard<std::mutex> l(mu_);
         if (!held_) {
+            visible_locked();
             lrcs_.push_back(std::move(j));
             cv_.notify_one();
             return;
@@ -1530,6 +1678,7 @@ void ArtService::update(UpdJob j)
     {
         std::lock_guard<std::mutex> l(mu_);
         if (!held_) {
+            visible_locked();
             if (j.kind == UpdJob::Data)
                 backlog_ += j.bytes.size();
             upds_.push_back(std::move(j));
@@ -1881,6 +2030,7 @@ void ArtService::art_get(GetJob j)
     {
         std::lock_guard<std::mutex> l(mu_);
         if (!held_) {
+            visible_locked();
             gets_.push_back(std::move(j));
             cv_.notify_one();
             return;
@@ -1911,6 +2061,7 @@ void ArtService::boot_logo(BootJob j)
     {
         std::lock_guard<std::mutex> l(mu_);
         if (!held_ || !j.card()) {
+            visible_locked();
             boots_.push_back(std::move(j));
             cv_.notify_one();
             return;
@@ -2242,6 +2393,12 @@ void ArtService::post(ArtResult r)
 {
     {
         std::lock_guard<std::mutex> l(mu_);
+        if (ahead_run_ && !r.stopped && r.id == run_id_ && r.px == run_px_)
+            run_posted_ = true;
+        if (r.ahead && run_promoted_)
+            r.ahead = false;
+        if (r.ahead && ahead_off_)
+            return;
         done_.push_back(std::move(r));
     }
     uint64_t one = 1;
@@ -2353,6 +2510,7 @@ void ArtService::push(PushJob j)
             }
             if (j.kind == PushJob::Data)
                 backlog_ += j.bytes.size();
+            visible_locked();
             pushes_.push_back(std::move(j));
             cv_.notify_one();
             return;
@@ -2700,6 +2858,8 @@ void ArtService::backdrop(uint64_t key, uint32_t crc, uint64_t keep)
     }
     {
         std::lock_guard<std::mutex> l(mu_);
+        if (key)
+            visible_locked();
         bd_want_ = key;
         bd_want_crc_ = crc;
         bd_pending_ = key != 0;
@@ -2876,11 +3036,12 @@ void ArtService::recover()
     remove_tmp(root_ + "/tmp");
 }
 
-bool ArtService::try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show)
+bool ArtService::try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show, bool ahead)
 {
     ArtResult res;
     res.id = j.src.id;
     res.px = j.px;
+    res.ahead = ahead;
     if (!thumb_read(root_, j.px, s, res.img))
         return false;
     if (!show)
@@ -2898,28 +3059,80 @@ bool ArtService::stale(int fd, const ArtSource& s) const
     return fstat(fd, &st) != 0 || (int64_t)st.st_mtime != s.mtime || (int64_t)st.st_size != s.size;
 }
 
-void ArtService::work(const Job& j, bool fill, bool first)
+bool ArtService::stopped(const Job& j)
 {
-    bool timed = log_info_on() && !fill;
+    std::lock_guard<std::mutex> l(mu_);
+    if (!run_promoted_) {
+        ahead_run_ = false;
+        return false;
+    }
+    if (run_first_) {
+        if (first_on_)
+            jobs_.push_front(std::move(first_));
+        first_ = j;
+        first_on_ = true;
+    } else {
+        jobs_.push_back(j);
+    }
+    return true;
+}
+
+void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
+{
+    bool timed = log_info_on() && !fill && !ahead;
     auto stamp = [timed] { return timed ? mono_ns() : 0; };
-    int64_t t0 = stamp();
-    if (try_hit(j.src, j, t0, !fill))
+    int64_t t0 = stamp(), a0 = ahead && log_info_on() ? mono_ns() : 0;
+    if (a0)
+        log_info("funeos: art ahead %016llx start\n", (unsigned long long)j.src.id);
+    auto since_stop = [&] {
+        std::lock_guard<std::mutex> l(mu_);
+        return ms(mono_ns() - stop_at_);
+    };
+    auto stop = [&] {
+        if (a0)
+            log_info("funeos: art ahead %016llx stopped %.1f ms after the ask, %.1f ms in\n",
+                     (unsigned long long)j.src.id, since_stop(), ms(mono_ns() - a0));
+        if (stopped(j))
+            return;
+        ArtResult r;
+        r.id = j.src.id;
+        r.px = j.px;
+        r.ahead = r.stopped = true;
+        post(std::move(r));
+    };
+    auto posted = [&] {
+        if (a0)
+            log_info("funeos: art ahead %016llx posted in %.1f ms\n", (unsigned long long)j.src.id, ms(mono_ns() - a0));
+    };
+    if (ahead && ahead_stop_.load()) {
+        stop();
         return;
+    }
+    if (try_hit(j.src, j, t0, !fill, ahead)) {
+        posted();
+        return;
+    }
     bool alt = same_picture(j.src, j.alt);
     const ArtSource& src = alt ? j.alt : j.src;
-    if (alt && try_hit(src, j, t0, !fill))
+    if (alt && try_hit(src, j, t0, !fill, ahead)) {
+        posted();
         return;
-    if (serve_write(src, j, fill, first))
+    }
+    if (serve_write(src, j, fill, first, ahead)) {
+        posted();
         return;
+    }
     ArtResult res;
     res.id = j.src.id;
     res.px = j.px;
+    res.ahead = ahead;
     auto failed = [&] {
         if (fill)
             return;
         if (timed)
             time_job(fails_, t0, {mono_ns() - t0});
         post(std::move(res));
+        posted();
     };
     if (is_bad(src)) {
         failed();
@@ -2953,6 +3166,8 @@ void ArtService::work(const Job& j, bool fill, bool first)
     write_inflight(src);
     Thumbs th;
     th.want = began ? src.want : 0;
+    th.stop = ahead ? &ahead_stop_ : nullptr;
+    th.on_size = opts_.on_size;
     for (int i = 0; i < kThumbCount; i++)
         if (kThumbSizes[i] == j.px)
             th.want |= 1u << i;
@@ -2967,6 +3182,12 @@ void ArtService::work(const Job& j, bool fill, bool first)
     posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
     ::close(fd);
     clear_inflight();
+    if (st == ArtStatus::Stopped) {
+        stop();
+        return;
+    }
+    log_info("funeos: art %016llx decoded %d px, arena peak %zu KiB, anon %ld kB\n", (unsigned long long)src.id, j.px,
+             th.arena_peak >> 10, th.anon_kb);
     int64_t t4 = stamp();
     decoded_++;
     if (opts_.on_decode)
@@ -2979,6 +3200,17 @@ void ArtService::work(const Job& j, bool fill, bool first)
             mark_bad(src);
         failed();
         return;
+    }
+    if (ahead) {
+        bool cut;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            cut = ahead_stop_ && !run_promoted_;
+        }
+        if (cut) {
+            stop();
+            return;
+        }
     }
     bool writable;
     {
@@ -3000,9 +3232,16 @@ void ArtService::work(const Job& j, bool fill, bool first)
             thumb_image(th.mem[i].data(), j.px, res.img);
         }
     int64_t t5 = stamp(), read_ns = th.read_ns, scale_ns = th.scale_ns;
-    if (!fill)
+    if (!fill) {
         post(std::move(res));
-    if (first && writable) {
+        posted();
+    }
+    bool held = first;
+    if (ahead) {
+        std::lock_guard<std::mutex> l(mu_);
+        held = run_first_;
+    }
+    if (held && writable) {
         std::lock_guard<std::mutex> l(mu_);
         if (gen == gen_.load() && writable_) {
             auto same = [&](const ThumbWrite& w) { return w.src.id == src.id; };
@@ -3013,15 +3252,26 @@ void ArtService::work(const Job& j, bool fill, bool first)
             writable = false;
         }
     }
-    if (writable)
-        write_thumbs(src, th, false);
+    int left = writable ? write_thumbs(src, th, false, ahead ? &ahead_stop_ : nullptr) : -1;
+    if (left >= 0) {
+        if (a0)
+            log_info("funeos: art ahead %016llx write out stopped %.1f ms after the ask, %d sizes left\n",
+                     (unsigned long long)j.src.id, since_stop(), __builtin_popcount(th.want >> left));
+        std::lock_guard<std::mutex> l(mu_);
+        if (gen == gen_.load()) {
+            std::deque<Job>& q = writable_ ? fills_ : kept_;
+            q.push_back({j.src, th.px[left], j.alt});
+            if (q.size() > kFillMax)
+                q.pop_front();
+        }
+    }
     if (timed)
         time_job(misses_, t0,
                  {t1 - t0, read_ns, t3 - t2 - read_ns - scale_ns, scale_ns, t2 - t1, t4 - t3, mono_ns() - t5,
                   t5 - t0});
 }
 
-bool ArtService::serve_write(const ArtSource& src, const Job& j, bool fill, bool first)
+bool ArtService::serve_write(const ArtSource& src, const Job& j, bool fill, bool first, bool ahead)
 {
     ThumbWrite w;
     {
@@ -3044,6 +3294,7 @@ bool ArtService::serve_write(const ArtSource& src, const Job& j, bool fill, bool
             res.id = j.src.id;
             res.px = j.px;
             res.ok = true;
+            res.ahead = ahead;
             thumb_image(w.th.mem[i].data(), j.px, res.img);
             post(std::move(res));
         }
@@ -3076,15 +3327,17 @@ void ArtService::run_write(ThumbWrite& w)
                  ms(mono_ns() - t));
 }
 
-void ArtService::write_thumbs(const ArtSource& src, const Thumbs& th, bool skip)
+int ArtService::write_thumbs(const ArtSource& src, const Thumbs& th, bool skip, const std::atomic<bool>* stop)
 {
     if (!mkdirs(root_ + "/tmp"))
-        return;
+        return -1;
     if (opts_.on_write)
         opts_.on_write();
     for (int i = 0; i < kThumbCount; i++) {
         if (!(th.want >> i & 1))
             continue;
+        if (stop && stop->load())
+            return i;
         std::string path = thumb_path(root_, th.px[i], src.id);
         if ((skip && access(path.c_str(), F_OK) == 0) || !mkdirs(dir_of(path)))
             continue;
@@ -3095,6 +3348,7 @@ void ArtService::write_thumbs(const ArtSource& src, const Thumbs& th, bool skip)
         else
             write_atomic(path, enc.data(), enc.size(), tmp);
     }
+    return -1;
 }
 
 void ArtService::time_job(Timing& t, int64_t start, std::initializer_list<int64_t> parts)
@@ -3185,7 +3439,7 @@ void ArtService::run()
         uint64_t bk = 0, rk = 0;
         uint32_t bc = 0;
         int task = 0, low = 0;
-        bool read = false, fill = false, clear = false, first = false;
+        bool read = false, fill = false, clear = false, first = false, ahead = false;
         ArtistKeys pk;
         if (hits_.n || misses_.n || fails_.n)
             log_timing(mono_ns(), false);
@@ -3194,10 +3448,12 @@ void ArtService::run()
         {
             std::unique_lock<std::mutex> l(mu_);
             busy_ = false;
+            visible_idle_ = !visible_queued_locked();
             cv_.notify_all();
             auto ready = [this] {
                 return quit_ || dir_pending_ || (held_ && ack_.load() != gen_.load()) || boot_file() ||
-                       ((!jobs_.empty() || first_on_ || !thumb_writes_.empty() || !reads_.empty() ||
+                       ((!jobs_.empty() || first_on_ || !thumb_writes_.empty() || (!ahead_.empty() && !ahead_off_) ||
+                         !reads_.empty() ||
                          (writable_ && !fills_.empty()) || !pushes_.empty() ||
                          bd_pending_ || bd_keep_ || reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !boots_.empty() ||
                          !gets_.empty() || !upds_.empty() || upd_sweep_ || (artists_ && store_.walking()) ||
@@ -3205,6 +3461,9 @@ void ArtService::run()
                         !held_);
             };
             bool idle = false;
+            waiting_ = !ready();
+            if (waiting_ && idle_ask_.exchange(false))
+                wake();
             if (due && !held_) {
                 idle = !cv_.wait_for(l, std::chrono::seconds(2), ready);
             } else if (hits_.n || misses_.n || fails_.n) {
@@ -3213,6 +3472,7 @@ void ArtService::run()
             } else {
                 cv_.wait(l, ready);
             }
+            waiting_ = false;
             if (quit_)
                 break;
             if (dir_pending_)
@@ -3332,6 +3592,15 @@ void ArtService::run()
                 } else if (!jobs_.empty()) {
                     j = std::move(jobs_.back());
                     jobs_.pop_back();
+                } else if (!ahead_.empty() && !ahead_off_) {
+                    j = std::move(ahead_.front());
+                    ahead_.pop_front();
+                    ahead = true;
+                    run_id_ = j.src.id;
+                    run_px_ = j.px;
+                    run_promoted_ = run_first_ = run_posted_ = false;
+                    ahead_stop_ = false;
+                    ahead_run_ = true;
                 } else if (writable_ && !fills_.empty()) {
                     j = std::move(fills_.front());
                     fills_.pop_front();
@@ -3417,7 +3686,7 @@ void ArtService::run()
             run_write(tw);
         }
         if (task) {
-            wake();
+            settled_wake();
             continue;
         }
         if (low == 1) {
@@ -3462,7 +3731,14 @@ void ArtService::run()
         if (!read) {
             if (opts_.on_job)
                 opts_.on_job();
-            work(j, fill, first);
+            work(j, fill, first, ahead);
+            if (ahead) {
+                std::lock_guard<std::mutex> l(mu_);
+                ahead_run_ = false;
+                run_promoted_ = run_first_ = run_posted_ = false;
+            } else if (!fill) {
+                settled_wake(true);
+            }
             continue;
         }
         FileRead fr;
@@ -3491,9 +3767,7 @@ void ArtService::run()
             std::lock_guard<std::mutex> l(mu_);
             read_done_.push_back(std::move(fr));
         }
-        uint64_t one = 1;
-        ssize_t n = write(efd_, &one, sizeof one);
-        (void)n;
+        settled_wake();
     }
     if (hits_.n || misses_.n || fails_.n)
         log_timing(mono_ns(), true);

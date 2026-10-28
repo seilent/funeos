@@ -37,10 +37,10 @@ void MemGate::start(const MemGatePaths& p, long gate_kb)
     }
 }
 
-bool MemGate::read(long* anon, long* swap) const
+bool anon_swap_kb(const std::string& proc, long* anon, long* swap)
 {
     long size, resident, shared;
-    FILE* f = fopen((p_.proc + "/statm").c_str(), "r");
+    FILE* f = fopen((proc + "/statm").c_str(), "r");
     if (!f)
         return false;
     int n = fscanf(f, "%ld %ld %ld", &size, &resident, &shared);
@@ -49,7 +49,7 @@ bool MemGate::read(long* anon, long* swap) const
         return false;
     *anon = (resident - shared) * (sysconf(_SC_PAGESIZE) / 1024);
     *swap = 0;
-    f = fopen((p_.proc + "/status").c_str(), "r");
+    f = fopen((proc + "/status").c_str(), "r");
     if (!f)
         return false;
     char line[256];
@@ -60,6 +60,13 @@ bool MemGate::read(long* anon, long* swap) const
     return true;
 }
 
+long mem_available_kb(const std::string& meminfo)
+{
+    std::string t = read_small(meminfo);
+    size_t at = t.find("MemAvailable:");
+    return at == std::string::npos ? -1 : strtol(t.c_str() + at + 13, nullptr, 10);
+}
+
 bool MemGate::tick(int64_t boot_ms, bool healthy)
 {
     if (off_ || !healthy || ++beats_ % kEvery != 0)
@@ -68,7 +75,7 @@ bool MemGate::tick(int64_t boot_ms, bool healthy)
         over_ = 0;
     last_ = boot_ms;
     long anon = 0, swap = 0;
-    if (!read(&anon, &swap)) {
+    if (!anon_swap_kb(p_.proc, &anon, &swap)) {
         over_ = 0;
         return false;
     }

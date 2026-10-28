@@ -222,6 +222,8 @@ void Usb::mtp_poll()
 {
     if (!mtp_)
         return;
+    if (mtp_wait_)
+        mtp_step();
     mtp_->poll(ops_.now_ms());
     MtpExit x;
     if (!mtp_->take_exit(x))
@@ -244,6 +246,8 @@ void Usb::mtp_step()
 {
     if (!mtp_)
         return;
+    bool waited = mtp_wait_;
+    mtp_wait_ = false;
     int64_t now = ops_.now_ms();
     if (target() != UsbMode::Mtp) {
         if (mtp_->running() && !mtp_->stopping())
@@ -254,6 +258,16 @@ void Usb::mtp_step()
     if (!mtp_->running()) {
         if (mtp_->holding() || s == SdState::Exported || s == SdState::Formatting || sd_.card_run() || !gadget_ready())
             return;
+        if (mtp_hook_ && !mtp_hook_()) {
+            if (!waited)
+                mtp_ask_at_ = now;
+            if (now - mtp_ask_at_ < kMtpHookMs) {
+                mtp_wait_ = true;
+                return;
+            }
+            log_info("funeos: usb mtp start hook not ready after %lld ms, starts\n", (long long)(now - mtp_ask_at_));
+        }
+        log_info("funeos: usb mtp start\n");
         if (mtp_->start(now, serial(), sd_.card_dir())) {
             fprintf(stderr, "funeos: usb mtp unavailable\n");
             mtp_failed();

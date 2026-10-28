@@ -86,6 +86,11 @@ bool OggPackets::fail()
 bool OggPackets::load(uint64_t pos, bool first)
 {
     for (int guard = 0; guard < kOtherPages; guard++) {
+        if (stop_ && stop_->load()) {
+            if (stopped_)
+                *stopped_ = true;
+            return fail();
+        }
         if (!get(pos, head_, 27) || memcmp(head_, "OggS", 4) != 0 || head_[4] != 0)
             return fail();
         nseg_ = head_[26];

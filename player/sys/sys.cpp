@@ -335,7 +335,7 @@ void Sys::tick(int64_t now)
     }
     mtp_events(now);
     collect();
-    next_ = sd_.pending() || power_wait_ ? std::min(check_at_, now + 50) : check_at_;
+    next_ = sd_.pending() || power_wait_ || usb_.mtp_waiting() ? std::min(check_at_, now + 50) : check_at_;
     if (board::kMtp)
         next_ = std::min(next_, mtp_.next_at(now));
 }

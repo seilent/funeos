@@ -34,6 +34,8 @@ struct Reader {
     uint64_t size;
     bool lyrics = false;
     mutable int err = 0;
+    mutable bool stopped = false;
+    const std::atomic<bool>* stop = nullptr;
 
     bool get(uint64_t off, void* buf, size_t n) const
     {
@@ -903,7 +905,7 @@ void ogg_picture_value(OggPackets& p, uint64_t chars, uint64_t at, Tags& t, int&
 
 bool ogg(const Reader& r, Tags& t, uint64_t target, std::vector<uint8_t>* image)
 {
-    OggPackets p(r.fd, r.size, &r.err);
+    OggPackets p(r.fd, r.size, &r.err, r.stop, &r.stopped);
     uint8_t h[19];
     if (!p.open())
         return false;
@@ -1893,9 +1895,11 @@ std::vector<std::string> read_lyrics(int fd, uint64_t size, Format fmt)
     return std::move(t.lyrics);
 }
 
-bool ogg_picture(int fd, uint64_t size, std::vector<uint8_t>& out, int* err)
+bool ogg_picture(int fd, uint64_t size, std::vector<uint8_t>& out, int* err, const std::atomic<bool>* stop,
+                 bool* stopped)
 {
     Reader r{fd, size};
+    r.stop = stop;
     Tags t;
     out.clear();
     bool ok = ogg(r, t, 0, nullptr) && t.art.kind == ArtKind::Ogg;
@@ -1903,6 +1907,8 @@ bool ogg_picture(int fd, uint64_t size, std::vector<uint8_t>& out, int* err)
     ok = ok && ogg(r, skip, t.art.off, &out) && !out.empty();
     if (err)
         *err = r.err;
+    if (stopped)
+        *stopped = r.stopped;
     return ok;
 }
 

@@ -1446,6 +1446,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     App app(fonts, tiles);
     app.set_presenter(&p);
     app.set_backdrops(&art);
+    app.set_ahead(false);
     Player player(nullptr, (uint32_t)kShotWall);
     player.attach(nullptr, dirs.data, dirs.root);
     player.set_full_scale_present(board::kHasFullScale);
@@ -5954,12 +5955,26 @@ int main(int argc, char** argv)
     app.set_lyrics_source(&art);
     app.set_backdrops(&art);
     app.set_update_art(&art);
+    app.set_ahead_gate(gate.gate_kb());
+    app.set_ahead_mem([](long& anon, long& avail) {
+        long swap = 0;
+        if (!anon_swap_kb("/proc/self", &anon, &swap))
+            return false;
+        anon += swap;
+        avail = mem_available_kb("/proc/meminfo");
+        return avail >= 0;
+    });
+    if (access((dev_dir + "/noahead").c_str(), F_OK) == 0) {
+        app.set_ahead(false);
+        log_info("funeos: art ahead off (dev/noahead)\n");
+    }
     rd.favs = &favs;
     favs.reread(&art);
     std::unique_ptr<SysAdapter> link;
     if (sys) {
         link = std::make_unique<SysAdapter>(*sys);
         app.set_sys(link.get());
+        sys->set_mtp_hook([&app] { return app.mtp_starting(); });
         app.set_charge(sys->charge_available());
     }
     app.eq_store().attach(&persist, dirs.data, dirs.root);

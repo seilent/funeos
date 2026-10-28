@@ -1,5 +1,7 @@
 #include "tiles.h"
 
+#include <algorithm>
+
 #include "../lib/util.h"
 
 namespace fd {
@@ -40,6 +42,9 @@ void TileCache::set_library(std::shared_ptr<const Snapshot> s)
     sources_.clear();
     tracks_.clear();
     pending_.clear();
+    set_.clear();
+    rev_++;
+    gen_++;
     first_key_ = 0;
     if (svc_)
         svc_->clear_requests();
@@ -53,6 +58,10 @@ void TileCache::reload()
     sources_.clear();
     tracks_.clear();
     pending_.clear();
+    set_.clear();
+    pins_.clear();
+    rev_++;
+    gen_++;
     first_key_ = 0;
     if (svc_)
         svc_->clear_requests();
@@ -97,13 +106,9 @@ const Image* TileCache::get(uint32_t album, int px)
     return fetch(s, px);
 }
 
-const Image* TileCache::track(uint32_t track, int px)
+const TileCache::TrackArt* TileCache::track_art(uint32_t track)
 {
-    if (!snap_ || track >= snap_->tracks())
-        return nullptr;
     const LibTrack& t = snap_->track(track);
-    if (!t.art_kind)
-        return get(t.album, px);
     auto it = tracks_.find(track);
     if (it == tracks_.end()) {
         if (tracks_.size() >= kTrackSources)
@@ -129,7 +134,34 @@ const Image* TileCache::track(uint32_t track, int px)
         }
         it = tracks_.emplace(track, a).first;
     }
-    const TrackArt& a = it->second;
+    return &it->second;
+}
+
+bool TileCache::resolve(uint32_t track, ArtSource& src, ArtSource& alt)
+{
+    if (!snap_ || track >= snap_->tracks())
+        return false;
+    const LibTrack& t = snap_->track(track);
+    alt = ArtSource();
+    if (t.art_kind) {
+        const TrackArt* a = track_art(track);
+        if (a->src.kind != ArtKind::None) {
+            src = a->src;
+            alt = a->alt;
+            return true;
+        }
+    }
+    return source(t.album, src);
+}
+
+const Image* TileCache::track(uint32_t track, int px)
+{
+    if (!snap_ || track >= snap_->tracks())
+        return nullptr;
+    const LibTrack& t = snap_->track(track);
+    if (!t.art_kind)
+        return get(t.album, px);
+    const TrackArt& a = *track_art(track);
     bool failed = false;
     const Image* img = a.src.kind != ArtKind::None ? fetch(a.src, px, &a.alt, &failed) : nullptr;
     if (img || a.src.kind == ArtKind::None || failed)
@@ -151,7 +183,7 @@ bool TileCache::first(uint32_t track, int px)
     auto it = prev && prev != first_key_ ? pending_.find(prev) : pending_.end();
     if (it != pending_.end()) {
         if (svc_)
-            svc_->drop(it->second.id, first_px_);
+            svc_->drop(it->second.src.id, first_px_);
         pending_.erase(it);
     }
     first_px_ = px;
@@ -164,14 +196,20 @@ const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, 
     auto it = map_.find(k);
     if (it != map_.end()) {
         lru_.splice(lru_.begin(), lru_, it->second.lru);
+        it->second.seen = frame_;
+        it->second.ahead = false;
         if (failed)
             *failed = !it->second.ok;
         return it->second.ok ? &it->second.img : nullptr;
     }
     if (!svc_)
         return nullptr;
-    if (!pending_.count(k)) {
-        pending_[k] = s;
+    auto p = pending_.find(k);
+    if (p == pending_.end()) {
+        pending_[k] = {s, alt ? *alt : ArtSource(), false};
+        svc_->request(s, px, alt, asking_);
+    } else if (p->second.ahead) {
+        p->second.ahead = false;
         svc_->request(s, px, alt, asking_);
     } else if (asking_) {
         svc_->promote(s.id, px);
@@ -189,43 +227,185 @@ bool TileCache::pump()
     ArtResult r;
     while (svc_->take(r)) {
         uint64_t k = 0;
-        bool found = false;
+        bool found = false, ahead = false;
         for (auto it = pending_.begin(); it != pending_.end(); ++it)
-            if (it->second.id == r.id && key(it->second, r.px) == it->first) {
+            if (it->second.src.id == r.id && key(it->second.src, r.px) == it->first) {
                 k = it->first;
-                pending_.erase(it);
+                ahead = it->second.ahead;
+                if (!r.stopped || ahead)
+                    pending_.erase(it);
+                if (r.stopped && ahead)
+                    stops_++;
                 found = true;
                 break;
             }
-        if (!found)
+        if (!found || r.stopped)
             continue;
         if (k == first_key_) {
             first_key_ = 0;
             first_done_ = true;
         }
-        size_t cost = r.img.mem.size() * sizeof(Pix) + 64;
-        while (bytes_ + cost > board::kTileCapBytes && !lru_.empty()) {
-            auto old = map_.find(lru_.back());
-            bytes_ -= old->second.img.mem.size() * sizeof(Pix) + 64;
-            map_.erase(old);
-            lru_.pop_back();
-        }
         auto prev = map_.find(k);
-        if (prev != map_.end()) {
-            bytes_ -= prev->second.img.mem.size() * sizeof(Pix) + 64;
-            lru_.erase(prev->second.lru);
-            map_.erase(prev);
-        }
+        if (prev != map_.end())
+            drop(prev);
+        size_t cost = r.img.mem.size() * sizeof(Pix) + 64;
+        if (ahead && !ahead_room(cost, true))
+            continue;
+        while (bytes_ + cost > board::kTileCapBytes && !lru_.empty())
+            drop(map_.find(lru_.back()));
         lru_.push_front(k);
         Entry e;
         e.ok = r.ok;
+        e.ahead = ahead;
+        e.seen = ahead ? 0 : frame_;
         e.img = std::move(r.img);
         e.lru = lru_.begin();
         map_.emplace(k, std::move(e));
         bytes_ += cost;
-        any = true;
+        rev_++;
+        any = any || !ahead;
     }
     return any;
+}
+
+void TileCache::drop(std::unordered_map<uint64_t, Entry>::iterator it)
+{
+    bytes_ -= it->second.img.mem.size() * sizeof(Pix) + 64;
+    lru_.erase(it->second.lru);
+    map_.erase(it);
+    rev_++;
+}
+
+bool TileCache::visible_pending() const
+{
+    for (const auto& p : pending_)
+        if (!p.second.ahead)
+            return true;
+    return false;
+}
+
+bool TileCache::ahead_pending() const
+{
+    for (const auto& p : pending_)
+        if (p.second.ahead)
+            return true;
+    return false;
+}
+
+bool TileCache::evictable(uint64_t k, const Entry& e) const
+{
+    if (e.seen >= mark_ || std::find(pins_.begin(), pins_.end(), k) != pins_.end())
+        return false;
+    return !e.ahead || std::find(set_.begin(), set_.end(), k) == set_.end();
+}
+
+bool TileCache::ahead_room(size_t cost, bool evict)
+{
+    if (bytes_ + cost <= board::kTileCapBytes)
+        return true;
+    if (dry_mark_ == mark_ && dry_rev_ == rev_)
+        return false;
+    size_t freed = 0;
+    std::vector<uint64_t> out;
+    for (auto it = lru_.rbegin(); it != lru_.rend() && bytes_ + cost - freed > board::kTileCapBytes; ++it) {
+        const Entry& e = map_.at(*it);
+        if (!evictable(*it, e))
+            continue;
+        freed += e.img.mem.size() * sizeof(Pix) + 64;
+        out.push_back(*it);
+    }
+    if (bytes_ + cost - freed > board::kTileCapBytes) {
+        dry_mark_ = mark_;
+        dry_rev_ = rev_;
+        return false;
+    }
+    for (uint64_t k : out)
+        if (evict)
+            drop(map_.find(k));
+    return true;
+}
+
+void TileCache::pin(uint32_t track)
+{
+    pins_.clear();
+    ArtSource s, alt;
+    if (track == kNone || !resolve(track, s, alt))
+        return;
+    for (int p : {px(tok::npArt), px(tok::saverArt)})
+        pins_.push_back(key(s, p));
+}
+
+void TileCache::ahead_set(const std::vector<uint32_t>& tracks, int px)
+{
+    set_.clear();
+    for (uint32_t t : tracks) {
+        ArtSource s, alt;
+        if (resolve(t, s, alt))
+            set_.push_back(key(s, px));
+    }
+    std::vector<AheadJob> jobs;
+    for (auto it = pending_.begin(); it != pending_.end();) {
+        if (!it->second.ahead) {
+            ++it;
+        } else if (std::find(set_.begin(), set_.end(), it->first) == set_.end()) {
+            it = pending_.erase(it);
+        } else {
+            jobs.push_back({it->second.src, px, it->second.alt});
+            ++it;
+        }
+    }
+    for (auto& e : map_)
+        if (e.second.ahead && std::find(set_.begin(), set_.end(), e.first) == set_.end())
+            e.second.ahead = false;
+    if (svc_)
+        svc_->ahead(jobs);
+}
+
+bool TileCache::ahead_want(const std::vector<uint32_t>& tracks, int px)
+{
+    for (uint32_t t : tracks) {
+        ArtSource s, alt;
+        if (!resolve(t, s, alt))
+            continue;
+        uint64_t k = key(s, px);
+        if (!map_.count(k) && !pending_.count(k))
+            return true;
+    }
+    return false;
+}
+
+bool TileCache::ahead_send(const std::vector<uint32_t>& tracks, int px, const std::function<bool(size_t)>& admit)
+{
+    if (!svc_ || ahead_pending())
+        return false;
+    for (uint32_t t : tracks) {
+        ArtSource s, alt;
+        if (!resolve(t, s, alt))
+            continue;
+        uint64_t k = key(s, px);
+        if (map_.count(k) || pending_.count(k))
+            continue;
+        size_t cost = (size_t)px * px * sizeof(Pix) + 64;
+        if (!ahead_room(cost, false))
+            continue;
+        size_t room = board::kTileCapBytes > bytes_ ? board::kTileCapBytes - bytes_ : 0;
+        if (!admit(std::min(cost, room)))
+            return false;
+        pending_[k] = {s, alt, true};
+        std::vector<AheadJob> jobs{{s, px, alt}};
+        svc_->ahead(jobs);
+        return true;
+    }
+    return false;
+}
+
+void TileCache::ahead_suspend(bool on)
+{
+    if (on)
+        for (auto it = pending_.begin(); it != pending_.end();)
+            it = it->second.ahead ? pending_.erase(it) : std::next(it);
+    if (svc_)
+        svc_->ahead_suspend(on);
 }
 
 }

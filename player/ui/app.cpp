@@ -394,16 +394,18 @@ struct Owed {
 
 struct FrameMark {
     Fonts& f;
+    TileCache& t;
     Presenter& p;
     bool& on;
     bool outer;
     uint32_t fulls;
-    FrameMark(Fonts& fonts, Presenter& pr, bool& framing)
-        : f(fonts), p(pr), on(framing), outer(!framing), fulls(pr.fulls())
+    FrameMark(Fonts& fonts, TileCache& tiles, Presenter& pr, bool& framing)
+        : f(fonts), t(tiles), p(pr), on(framing), outer(!framing), fulls(pr.fulls())
     {
         if (outer) {
             on = true;
             f.next_frame();
+            t.next_frame();
         }
     }
     ~FrameMark()
@@ -412,6 +414,7 @@ struct FrameMark {
             return;
         on = false;
         f.shown(p.fulls() != fulls);
+        t.shown(p.fulls() != fulls);
     }
 };
 
@@ -10106,6 +10109,7 @@ void App::tick(int64_t now)
     }
     want_lyrics();
     backdrop_tick(now);
+    ahead_tick(now);
     boot_poll(now);
     lyrics_follow(now);
     record_play();
@@ -10348,8 +10352,10 @@ int64_t App::wake_at() const
         take(player_->due());
     if (menu_prebuild_due(now_))
         take(last_input_ + kPrebuildMs);
-    if (icon_due() || warm_idle_due())
+    if (icon_due() || warm_idle_due() || ahead_wait_)
         take(std::max(now_ + 16, last_input_ + kPrebuildMs));
+    if (ahead_due_ >= 0)
+        take(ahead_due_);
     if (hold_at_ >= 0)
         take(hold_at_ + kHoldCapMs);
     if ((!warm_now_.empty() && fonts_.faces_ready()) || warm_due() ||
@@ -10569,6 +10575,115 @@ void App::backdrop_tick(int64_t now)
         bd_shown_crc_ = d.crc;
         np_.set_backdrop(d.ok ? std::make_shared<const Backdrop>(std::move(d.img)) : nullptr, now);
     }
+}
+
+bool App::mtp_starting()
+{
+    if (!board::kArtAhead || !ahead_on_)
+        return true;
+    if (!ahead_susp_) {
+        log_info("funeos: art ahead suspend mtp\n");
+        ahead_susp_ = true;
+        tiles_.ahead_suspend(true);
+    }
+    return !tiles_.ahead_running();
+}
+
+long App::ahead_reserve_kb() const
+{
+    size_t tiles = board::kTileCapBytes - std::min(tiles_.bytes(), (size_t)board::kTileCapBytes);
+    return board::kAheadSwitchKb + (long)(tiles >> 10);
+}
+
+bool App::ahead_admit(size_t bytes)
+{
+    long anon = -1, avail = -1;
+    if (!ahead_mem_ || !ahead_mem_(anon, avail) || anon < 0 || avail < 0) {
+        ahead_wait_ms_ = std::min(ahead_wait_ms_ * 2, kAheadBackoffMs);
+        return false;
+    }
+    long item = (long)(bytes >> 10), reserve = ahead_reserve_kb();
+    bool ok = anon + item + reserve <= ahead_gate_kb_ - board::kAheadMarginKb &&
+              avail - item - (long)(kArtArena >> 10) >= board::kAheadFloorKb;
+    if (ok || ahead_log_ok_ || std::abs(anon - ahead_log_anon_) >= kAheadLogStepKb ||
+        std::abs(avail - ahead_log_avail_) >= kAheadLogStepKb) {
+        log_info("funeos: art ahead gate anon %ld kB avail %ld kB item %ld kB reserve %ld kB tiles %zu kB: %s\n", anon,
+                 avail, item, reserve, tiles_.bytes() >> 10, ok ? "send" : "hold");
+        ahead_log_ok_ = ok;
+        ahead_log_anon_ = anon;
+        ahead_log_avail_ = avail;
+    }
+    if (!ok)
+        ahead_wait_ms_ = std::min(ahead_wait_ms_ * 2, kAheadBackoffMs);
+    return ok;
+}
+
+void App::ahead_tick(int64_t now)
+{
+    const int side = px(tok::npArt);
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    AheadKey k;
+    std::vector<uint32_t> t;
+    if (board::kArtAhead && ahead_on_ && lib && !phone_track_ && !player_->empty()) {
+        k = {lib.get(), player_->queue_rev(), player_->slot(), player_->track(), (int)player_->repeat(), tiles_.gen()};
+        for (uint32_t x : {player_->next_track(), player_->prev_track()})
+            if (x < lib->tracks() && x != k.cur && std::find(t.begin(), t.end(), x) == t.end())
+                t.push_back(x);
+    }
+    if (k != ahead_key_ || t != ahead_targets_) {
+        ahead_key_ = k;
+        ahead_targets_ = t;
+        ahead_wait_ms_ = kAheadReadMs;
+        std::vector<uint32_t> keep = t;
+        if (lib && k.cur < lib->tracks())
+            keep.push_back(k.cur);
+        tiles_.ahead_set(keep, side);
+    }
+    if (np_.shown_track() != ahead_pin_ || tiles_.gen() != ahead_pin_gen_) {
+        ahead_pin_ = np_.shown_track();
+        ahead_pin_gen_ = tiles_.gen();
+        tiles_.pin(ahead_pin_);
+    }
+    const char* why = nullptr;
+    if (board::kArtAhead && ahead_on_) {
+        if (sys_ && sys_->usb_mtp_busy())
+            why = "mtp";
+        else if (bt_scope())
+            why = "bt";
+        else if (usb_dac_on())
+            why = "usb dac page";
+    }
+    bool susp = why != nullptr;
+    if (susp != ahead_susp_) {
+        ahead_susp_ = susp;
+        tiles_.ahead_suspend(susp);
+        if (susp)
+            log_info("funeos: art ahead suspend %s\n", why);
+    }
+    if (tiles_.ahead_stops() != ahead_stops_) {
+        ahead_stops_ = tiles_.ahead_stops();
+        ahead_wait_ms_ = std::min(ahead_wait_ms_ * 2, kAheadBackoffMs);
+    }
+    ahead_wait_ = false;
+    ahead_due_ = -1;
+    if (t.empty() || susp || off_ || animating() || menu_prebuild_due(now) || icon_at_ < icon_press_at_ ||
+        fonts_.warm_queued() || (fonts_.copying() && !copy_hold()) || tiles_.visible_pending() ||
+        !tiles_.service_idle() || !tiles_.service_waiting() || tiles_.ahead_running() || library_pending() ||
+        (sys_ && sys_->card_changing()) || storage_)
+        return;
+    if (now < last_input_ + kPrebuildMs) {
+        ahead_wait_ = tiles_.ahead_want(t, side);
+        return;
+    }
+    if (now - ahead_read_at_ < ahead_wait_ms_) {
+        if (tiles_.ahead_want(t, side))
+            ahead_due_ = ahead_read_at_ + ahead_wait_ms_;
+        return;
+    }
+    tiles_.ahead_send(t, side, [this, now](size_t b) {
+        ahead_read_at_ = now;
+        return ahead_admit(b);
+    });
 }
 
 void App::np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now)
@@ -11945,7 +12060,7 @@ void App::apply_search(int64_t now)
 
 void App::frame(int64_t now, Presenter& p)
 {
-    FrameMark mark(fonts_, p, framing_);
+    FrameMark mark(fonts_, tiles_, p, framing_);
     System sys(*this);
     now_ = now;
     fonts_ui(now);

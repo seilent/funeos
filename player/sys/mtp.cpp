@@ -18,6 +18,7 @@
 #include "../core/clock.h"
 #include "../core/log.h"
 #include "../lib/util.h"
+#include "memgate.h"
 
 namespace fd {
 
@@ -44,13 +45,6 @@ bool under(const std::string& path, const std::string& dir)
 {
     return path.size() > dir.size() && strncasecmp(path.c_str(), dir.c_str(), dir.size()) == 0 &&
            path[dir.size()] == '/';
-}
-
-long mem_available_kb(const std::string& meminfo)
-{
-    std::string t = read_small(meminfo);
-    size_t at = t.find("MemAvailable:");
-    return at == std::string::npos ? -1 : strtol(t.c_str() + at + 13, nullptr, 10);
 }
 
 }

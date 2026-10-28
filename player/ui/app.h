@@ -128,6 +128,9 @@ constexpr const char* kFavsUnreadable = "favorites not readable";
 constexpr int64_t kBootAnswerMs = 150;
 constexpr int64_t kHoldCapMs = 500;
 constexpr int64_t kArtHoldMs = 587;
+constexpr int64_t kAheadReadMs = 1000;
+constexpr int64_t kAheadBackoffMs = 32000;
+constexpr long kAheadLogStepKb = 1024;
 constexpr int64_t kWarmPassNs = 4000000;
 constexpr size_t kWarmBacklog = 128;
 constexpr size_t kWarmIdleCap = 1024;
@@ -358,6 +361,12 @@ public:
     void set_favorites(Favorites* f);
     void set_lyrics_source(ArtService* a) { lyrics_src_ = a; }
     void set_backdrops(ArtService* a) { bd_src_ = a; }
+    void set_ahead(bool on) { ahead_on_ = on; }
+    void set_ahead_gate(long kb) { ahead_gate_kb_ = kb; }
+    long ahead_reserve_kb() const;
+    void set_ahead_mem(std::function<bool(long&, long&)> f) { ahead_mem_ = std::move(f); }
+    bool mtp_starting();
+    const std::vector<uint32_t>& ahead_targets() const { return ahead_targets_; }
     void set_update_art(ArtService* a) { upd_art_ = a; }
     bool update_hold() const { return upd_hold_ || upd_confirmed_; }
     bool file_read(FileRead& fr);
@@ -514,6 +523,7 @@ public:
     void set_player(Player* p);
     void tick(int64_t now);
     int64_t wake_at() const;
+    int64_t last_input() const { return last_input_; }
     bool screen_on() const { return !off_; }
     void enter_power_off(bool update, int64_t now);
     bool power_shown() const { return po_; }
@@ -995,6 +1005,8 @@ private:
     void end_np_fade();
     void np_back(int64_t now);
     void backdrop_tick(int64_t now);
+    void ahead_tick(int64_t now);
+    bool ahead_admit(size_t bytes);
     void np_layer(int64_t now);
     void np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now);
     void warm_page(PageId id, LayerBuf& l, int64_t now);
@@ -1568,6 +1580,26 @@ private:
     bool bd_phone_ = false, bd_dirty_ = false, bd_on_ = true;
     int64_t bd_change_at_ = -1, bd_seen_at_ = -1, art_ask_ns_ = 0;
     uint32_t art_ask_track_ = kNone;
+    struct AheadKey {
+        const Snapshot* lib = nullptr;
+        uint32_t rev = 0, slot = 0, cur = kNone;
+        int repeat = 0;
+        uint64_t tiles = 0;
+        bool operator!=(const AheadKey& o) const
+        {
+            return lib != o.lib || rev != o.rev || slot != o.slot || cur != o.cur || repeat != o.repeat ||
+                   tiles != o.tiles;
+        }
+    } ahead_key_;
+    std::vector<uint32_t> ahead_targets_;
+    std::function<bool(long&, long&)> ahead_mem_;
+    long ahead_gate_kb_ = board::kMemGateKb;
+    uint32_t ahead_pin_ = kNone;
+    uint64_t ahead_pin_gen_ = 0;
+    int64_t ahead_read_at_ = -1000000, ahead_due_ = -1, ahead_wait_ms_ = kAheadReadMs;
+    uint64_t ahead_stops_ = 0;
+    long ahead_log_anon_ = -1, ahead_log_avail_ = -1;
+    bool ahead_on_ = true, ahead_susp_ = false, ahead_wait_ = false, ahead_log_ok_ = false;
     std::string bd_artist_, bd_title_;
     ArtistEntry art_entry_;
     std::vector<std::string> art_names_, art_mbids_;

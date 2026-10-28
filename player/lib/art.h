@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
@@ -45,7 +46,7 @@ constexpr size_t thumb_work(int top)
 constexpr size_t kArtArena = board::kArtSourceBytes + thumb_work(kThumbMax);
 constexpr size_t kBtArtArena = board::kBtArtSourceBytes + thumb_work(kThumbMax);
 
-enum class ArtStatus { Ok, Capped, Failed, Io };
+enum class ArtStatus { Ok, Capped, Failed, Io, Stopped };
 enum class CoverCode { Ok, NotPicture, TooLarge, TooSmall, Capped, ColorSpace, Interlaced, Memory, Stopped, Bad };
 enum class GetCode { Ok, NotFound, Busy };
 
@@ -77,6 +78,8 @@ struct Thumbs {
     size_t arena_peak = 0;
     int64_t read_ns = 0, scale_ns = 0;
     int err = 0;
+    const std::atomic<bool>* stop = nullptr;
+    std::function<void()> on_size;
 };
 
 ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why,
@@ -101,8 +104,14 @@ uint64_t art_id(const std::string& path, uint32_t off);
 struct ArtResult {
     uint64_t id = 0;
     int px = 0;
-    bool ok = false;
+    bool ok = false, ahead = false, stopped = false;
     Image img;
+};
+
+struct AheadJob {
+    ArtSource src;
+    int px = 0;
+    ArtSource alt;
 };
 
 struct FileRead {
@@ -227,6 +236,17 @@ public:
     void request(const ArtSource& s, int px, const ArtSource* alt = nullptr, bool first = false);
     void promote(uint64_t id, int px);
     void drop(uint64_t id, int px);
+    void ahead(const std::vector<AheadJob>& set);
+    void ahead_suspend(bool on);
+    bool visible_idle() const { return visible_idle_.load(); }
+    bool ahead_running() const { return ahead_run_.load(); }
+    bool idle()
+    {
+        if (waiting_)
+            return true;
+        idle_ask_ = true;
+        return waiting_.load();
+    }
     void clear_requests();
     void hold(bool on, HoldKind kind = HoldKind::Release, bool left = true, bool same = false);
     void reindex();
@@ -349,13 +369,21 @@ private:
         std::string root;
     };
     void run();
-    void work(const Job& j, bool fill = false, bool first = false);
-    bool serve_write(const ArtSource& src, const Job& j, bool fill, bool first);
+    void work(const Job& j, bool fill = false, bool first = false, bool ahead = false);
+    bool serve_write(const ArtSource& src, const Job& j, bool fill, bool first, bool ahead);
     void run_write(ThumbWrite& w);
-    void write_thumbs(const ArtSource& src, const Thumbs& th, bool skip);
+    int write_thumbs(const ArtSource& src, const Thumbs& th, bool skip, const std::atomic<bool>* stop = nullptr);
     bool promote_locked(uint64_t id, int px);
+    void visible_locked();
+    bool visible_queued_locked() const;
+    void settled_wake(bool edge = false);
+    bool queued_locked(uint64_t id, int px) const;
+    bool in_ahead_set(const Job& j) const;
+    bool stopped(const Job& j);
+    void stop_ahead_locked();
+    void drop_ahead_locked();
     bool stale(int fd, const ArtSource& s) const;
-    bool try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show = true);
+    bool try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show = true, bool ahead = false);
     bool is_bad(const ArtSource& s) const;
     void mark_bad(const ArtSource& s);
     bool arena_ready();
@@ -420,6 +448,14 @@ private:
     std::deque<ThumbWrite> thumb_writes_;
     Job first_{};
     bool first_on_ = false;
+    std::deque<Job> ahead_;
+    std::vector<std::pair<uint64_t, int>> ahead_set_;
+    std::atomic<bool> ahead_stop_{false}, ahead_run_{false}, visible_idle_{true}, waiting_{false},
+        idle_ask_{false};
+    uint64_t run_id_ = 0;
+    int run_px_ = 0;
+    int64_t stop_at_ = 0;
+    bool run_promoted_ = false, run_first_ = false, run_posted_ = false, ahead_off_ = false;
     std::deque<uint64_t> renders_;
     std::atomic<uint32_t> renders_done_{0};
     std::atomic<bool> bt_play_{false};

@@ -8,6 +8,9 @@ struct MemGatePaths {
     std::string proc, run_dir, dev_dir;
 };
 
+bool anon_swap_kb(const std::string& proc, long* anon, long* swap);
+long mem_available_kb(const std::string& meminfo);
+
 class MemGate {
 public:
     void start(const MemGatePaths& p, long gate_kb);
@@ -16,8 +19,6 @@ public:
     bool off() const { return off_; }
 
 private:
-    bool read(long* anon, long* swap) const;
-
     MemGatePaths p_;
     long gate_kb_ = 0;
     bool off_ = false, dev_ = false;

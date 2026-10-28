@@ -1951,6 +1951,12 @@ uint32_t Player::next_track() const
     return up.empty() ? kNone : track_of_row(q_.row_at(up[0]));
 }
 
+uint32_t Player::prev_track() const
+{
+    int s = q_.empty() ? -1 : q_.prev_slot();
+    return s < 0 ? kNone : track_of_row(q_.row_at((uint32_t)s));
+}
+
 uint32_t Player::upcoming_track(uint32_t n) const
 {
     if (q_.empty() || n == 0)

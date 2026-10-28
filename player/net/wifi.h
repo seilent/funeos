@@ -76,6 +76,8 @@ public:
     ~Wifi() { stop(); }
     bool start();
     void stop();
+    bool up() const { return th_.joinable(); }
+    bool down() const { return down_.load(); }
     int event_fd() const { return efd_; }
     void post(const WifiCommand& c) override;
     bool take(WifiModel& m);
@@ -137,7 +139,7 @@ private:
     std::deque<WifiCommand> cmds_;
     WifiModel shown_, m_;
     bool fresh_ = false, quit_ = false, first_ = true;
-    std::atomic<bool> stopping_{false}, card_{false}, reading_{false};
+    std::atomic<bool> stopping_{false}, card_{false}, reading_{false}, down_{false};
     std::atomic<pid_t> tid_{0};
     bool txt_ = false;
     int efd_ = -1, wake_ = -1;

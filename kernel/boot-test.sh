@@ -293,10 +293,35 @@ t_s13() {
     expect "exit 0" eq "$?" 0
     expect "loads v1_cpufreq" called "insmod $root/module_driver/v1_cpufreq.ko"
     expect "kboot 0 after funeos ran" waited 0
-    expect "ondemand" eq "$(cat "$root/$c/scaling_governor")" ondemand
+    expect "ondemand from the waiter with no funeos.late" eq "$(cat "$root/$c/scaling_governor")" ondemand
     expect "sampling_rate" eq "$(cat "$root/$g/sampling_rate" 2> /dev/null)" 100000
     expect "up_threshold" eq "$(cat "$root/$g/up_threshold" 2> /dev/null)" 80
     finish s13
+}
+
+t_s13_late() {
+    local c=sys/devices/system/cpu/cpu0/cpufreq g=sys/devices/system/cpu/cpufreq/ondemand
+    mkroot s13_late
+    boot
+    echo performance > "$root/$c/scaling_governor"
+    : > "$root/tmp/funeos/funeos.booted"
+    echo 5.00 > "$root/tmp/funeos/funeos.late"
+    run "$init/S13_funeos_cpufreq" start
+    expect "exit 0" eq "$?" 0
+    expect "kboot 0 after funeos ran" waited 0
+    expect "the waiter leaves the governor to the late stage" eq "$(cat "$root/$c/scaling_governor")" performance
+    run "$init/S13_funeos_cpufreq" governor
+    expect "governor exit 0" eq "$?" 0
+    expect "ondemand from the governor action" eq "$(cat "$root/$c/scaling_governor")" ondemand
+    expect "sampling_rate" eq "$(cat "$root/$g/sampling_rate" 2> /dev/null)" 100000
+    expect "up_threshold" eq "$(cat "$root/$g/up_threshold" 2> /dev/null)" 80
+    echo performance > "$root/$c/scaling_governor"
+    mkdir -p "$root/usr/data/funeos/dev"
+    : > "$root/usr/data/funeos/dev/nocpufreq"
+    boot
+    run "$init/S13_funeos_cpufreq" governor
+    expect "nocpufreq: the governor action leaves it" eq "$(cat "$root/$c/scaling_governor")" performance
+    finish s13_late
 }
 
 t_s13_tripped() {

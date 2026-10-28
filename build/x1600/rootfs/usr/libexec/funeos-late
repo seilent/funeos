@@ -2,7 +2,72 @@
 
 r=${FUNEOS_ROOT:-}
 t=$r/tmp/funeos
-read up x < /proc/uptime
-echo "$up" > "$t/funeos.late.tmp" && mv -f "$t/funeos.late.tmp" "$t/funeos.late"
-echo "$up late done" >> "$r/tmp/funeos-boot"
+b=$r/tmp/funeos-boot
+late_s=10
+rows=
+radio=
+radio_pid=
+hit=0
+. "$r/usr/libexec/funeos-bounded.sh"
+
+rec() {
+    local up x
+    read up x < /proc/uptime
+    echo "$up $*" >> "$b"
+}
+
+kmsg() {
+    echo "funeos-late: $*" 2> /dev/null >> "$r/dev/kmsg"
+}
+
+stuck() {
+    hit=1
+}
+
+item() {
+    local name=$1 rc=0
+    shift
+    hit=0
+    bounded_run $late_s kmsg /dev/null stuck "$@" || rc=$?
+    [ $hit = 0 ] || rc=124
+    rec "$name end $rc"
+    [ $rc = 0 ] || [ $hit = 1 ] || kmsg "$name rc $rc"
+    rows="$rows$name $rc
+"
+}
+
+put() {
+    local up x
+    read up x < /proc/uptime
+    {
+        echo "$up"
+        printf '%s' "$rows"
+        [ -z "$radio" ] || echo "wait $radio"
+    } > "$t/funeos.late.tmp" && mv -f "$t/funeos.late.tmp" "$t/funeos.late"
+}
+
+if cd "$r/module_driver"; then
+    while read -r stage f flag; do
+        [ "$stage" = late ] || continue
+        item "$f" sh "$f"
+        if [ "$flag" = radio ] && [ $hit = 1 ]; then
+            radio=$f
+            radio_pid=$bounded_pid
+        fi
+    done < "$r/etc/funeos/modules.order"
+fi
+[ -n "$radio" ] || item mac "$r/usr/libexec/funeos-mac"
+put
+rec late done
+[ ! -f "$r/etc/init.d/S13_funeos_cpufreq" ] || item governor sh "$r/etc/init.d/S13_funeos_cpufreq" governor
+if [ -n "$radio" ]; then
+    rc=0
+    wait "$radio_pid" || rc=$?
+    rec "$radio end $rc"
+    rows="$rows$radio-end $rc
+"
+    radio=
+    item mac "$r/usr/libexec/funeos-mac"
+    put
+fi
 exit 0

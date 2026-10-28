@@ -46,8 +46,11 @@ bool Bt::start()
     spawn_limit();
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     wake_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (efd_ < 0 || wake_ < 0)
+    if (efd_ < 0 || wake_ < 0) {
+        down_ = true;
         return false;
+    }
+    kick(wake_);
     th_ = std::thread([this] { loop(); });
     pthread_setname_np(th_.native_handle(), "fd-bt");
     return true;
@@ -55,6 +58,7 @@ bool Bt::start()
 
 void Bt::stop()
 {
+    down_ = true;
     {
         std::lock_guard<std::mutex> l(mu_);
         quit_ = true;
@@ -78,6 +82,8 @@ void Bt::stop()
 
 void Bt::post(const BtCommand& c)
 {
+    if (down_)
+        return;
     {
         std::lock_guard<std::mutex> l(mu_);
         cmds_.push_back(c);

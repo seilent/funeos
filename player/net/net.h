@@ -97,6 +97,8 @@ public:
     ~NetService();
     bool start(std::string& err);
     void stop();
+    bool up() const { return th_.joinable(); }
+    bool down() const { return down_.load(); }
     uint64_t submit(HttpRequest r, std::shared_ptr<NetSink> sink, NetDoneFn done);
     uint64_t connect(const NetConnect& c, std::shared_ptr<NetSink> sink, NetDoneFn done);
     void send(uint64_t id, std::string data);
@@ -168,6 +170,7 @@ private:
     std::unique_ptr<NetClock> own_clock_;
     NetClock* clock_;
     std::unique_ptr<TlsContext> tls_;
+    std::atomic<bool> down_{false};
     std::thread th_;
     mutable std::mutex mu_, smu_;
     std::deque<Cmd> cmds_;

@@ -27,10 +27,15 @@ dname="fune $board"
 asd=$sd
 rnames="$board.upt update.upt"
 [ $fam = x1600 ] || asd=$r/mnt/sd_0
+. "$r/usr/libexec/funeos-bounded.sh"
 build=
 if [ $fam = x1600 ]; then
-    build=$(md5sum 2>/dev/null < "$r/usr/bin/funeos")
-    build=${build%% *}
+    read -r build 2> /dev/null < "$r/etc/funeos/build"
+    case $build in *[!0-9a-f]*) build= ;; esac
+    if [ ${#build} != 32 ]; then
+        build=$(md5sum 2>/dev/null < "$r/usr/bin/funeos")
+        build=${build%% *}
+    fi
 fi
 child=
 nodev=0
@@ -609,21 +614,14 @@ bounded() {
     bounded_for 10 "$@"
 }
 
+mark_hung() {
+    hung=1
+}
+
 bounded_for() {
-    local s=$1 c=$2 p i=0 a b st x
-    shift 2
-    "$c" "$@" < /dev/null >> "$log" 2>&1 &
-    p=$!
-    while read -r a b st x 2>/dev/null < "/proc/$p/stat" && [ "$st" != Z ]; do
-        if [ $i -ge $((s * 5)) ]; then
-            hung=1
-            say "${c##*/} $* still running after $s s, left running"
-            return 1
-        fi
-        sleep 0.2
-        i=$((i + 1))
-    done
-    wait "$p"
+    local s=$1
+    shift
+    bounded_run "$s" say "$log" mark_hung "$@"
 }
 
 own_dir() {
@@ -882,6 +880,10 @@ launch() {
     if [ -x "$r/usr/bin/adbon" ]; then
         read -r u 2>/dev/null < "$r/sys/kernel/config/usb_gadget/adb_demo/UDC"
         if [ -z "$u" ]; then
+            if [ $fam = x1600 ]; then
+                "$r/sbin/ifconfig" lo 127.0.0.1 up < /dev/null > /dev/null 2>&1
+                rec lo end $?
+            fi
             rec adbon start
             "$r/usr/bin/adbon" < /dev/null > /dev/null 2>&1
             rec adbon end $?

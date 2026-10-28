@@ -60,6 +60,7 @@ constexpr bool kHasSize = false;
 constexpr bool kBootLogo = false;
 constexpr bool kHasWifi = false;
 constexpr bool kSleep = false;
+constexpr bool kLateStage = false;
 constexpr bool kLdacSink = false;
 constexpr unsigned kNumidMute = 4, kNumidPort = 5, kNumidFilter = 3;
 constexpr bool kMixerStrict = false;

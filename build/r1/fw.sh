@@ -32,7 +32,7 @@ if [[ $ximg == stock ]]; then
 else
     ksets=$(ksets_norm "${FUNEOS_R1_SETS-kernel,base,fb,aic,codec,remote}")
 fi
-shared=(usr/bin/funeos.sh etc/init.d/S35_funeos_data etc/init.d/S92_03_start_music_player
+shared=(usr/bin/funeos.sh usr/libexec/funeos-bounded.sh etc/init.d/S35_funeos_data etc/init.d/S92_03_start_music_player
     usr/libexec/funeos-bt/funeos-bt etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf
     etc/funeos-bt/system.d/bluetooth.conf etc/funeos-bt/system.d/org.bluealsa.conf)
 nvram=lib/firmware/wifi_bcm/nvram_ap6212a.txt
@@ -304,6 +304,8 @@ player_files() {
     mkdir -p "$g/etc/funeos"
     "$repo/build/lib/vfatopts.sh" r1 > "$g/etc/funeos/vfat.opts"
     install -m 664 "$o/seq" "$g/etc/funeos/seq"
+    md5sum < "$o/mips/funeos" | cut -c1-32 > "$g/etc/funeos/build"
+    chmod 664 "$g/etc/funeos/build"
     "$repo/build/lib/vfatopts.sh" r1 group > "$g/etc/funeos/card.opts"
     install -m 664 "$u/rootfs/etc/logo.jpeg" "$g/etc/funeos/logo-stock.jpeg"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
@@ -566,6 +568,8 @@ cmd_verify() {
         die "vfat.opts differs from kVfatData"
     [[ $(sudo -n cat "$t/rn/etc/funeos/seq") == "$(cat "${FUNEOS_PLAYER_OUT:-$repo/player/out}/r1/seq")" ]] ||
         die "/etc/funeos/seq differs from the player build"
+    [[ $(sudo -n cat "$t/rn/etc/funeos/build") == "$(sudo -n md5sum < "$t/rn/usr/bin/funeos" | cut -c1-32)" ]] ||
+        die "/etc/funeos/build is not the md5 of usr/bin/funeos"
     [[ $(sudo -n cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" r1 group)" ]] ||
         die "card.opts differs from kCardGroup"
     sudo -n "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"

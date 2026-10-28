@@ -47,6 +47,8 @@ public:
     ~Bt() { stop(); }
     bool start();
     void stop();
+    bool up() const { return th_.joinable(); }
+    bool down() const { return down_.load(); }
     int event_fd() const { return efd_; }
     void post(const BtCommand& c) override;
     bool take(BtModel& m);
@@ -83,7 +85,7 @@ private:
     BtModel model_;
     bool fresh_ = false, quit_ = false, mgmt_logged_ = false;
     int efd_ = -1, wake_ = -1;
-    std::atomic<bool> blocks_{false}, playing_{false}, transport_{false};
+    std::atomic<bool> blocks_{false}, playing_{false}, transport_{false}, down_{false};
 };
 
 int64_t bt_now_ms();

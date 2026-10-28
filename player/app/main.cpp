@@ -27,6 +27,7 @@
 #include "../bt/link.h"
 #include "../core/clock.h"
 #include "../core/input.h"
+#include "../core/late.h"
 #include "../core/log.h"
 #include "../core/markers.h"
 #include "../gfx/font.h"
@@ -5439,7 +5440,7 @@ struct RunPorts : SleepPorts {
             engine->hold_output(on, fa::Hold::Sleep);
     }
     bool sink_open() override { return engine && engine->sink_open(); }
-    bool bt() override { return bt_ != nullptr; }
+    bool bt() override { return bt_ && bt_->up(); }
     void bt_post(bool suspend) override
     {
         BtCommand c;
@@ -5821,10 +5822,6 @@ int main(int argc, char** argv)
             bo.settings.live = false;
         }
         bt = std::make_unique<Bt>(bo);
-        if (bt->start())
-            watch(bt->event_fd());
-        else
-            bt.reset();
     }
 #if FD_NET
     NetClock net_clock;
@@ -5844,25 +5841,14 @@ int main(int argc, char** argv)
     NetOptions no;
     no.clock = &net_clock;
     no.netoff = dev_dir + "/netoff";
-    if (sys_on && access(wo.tool.c_str(), F_OK) == 0) {
+    if (sys_on && access(wo.tool.c_str(), F_OK) == 0)
         net = std::make_unique<NetService>(no);
-        std::string err;
-        if (!net->start(err)) {
-            printf("funeos: net not started: %s\n", err.c_str());
-            net.reset();
-        }
-    }
     if (net)
         wo.link = [n = net.get()](const std::string& ip, uint32_t gen) { n->set_link(ip, gen); };
 #endif
     if (board::kHasWifi && sys_on && access(wo.tool.c_str(), F_OK) == 0) {
         wifi = std::make_unique<Wifi>(wo);
-        if (wifi->start()) {
-            watch(wifi->event_fd());
-            rd.wifi = wifi.get();
-        } else {
-            wifi.reset();
-        }
+        rd.wifi = wifi.get();
     }
 #if FD_NET
     if (net && wifi)
@@ -5901,26 +5887,17 @@ int main(int argc, char** argv)
         };
         svc = std::make_unique<SvcManager>(svo);
         svc->set_epoll(ep);
-        if (svc->start(now_ns() / 1000000)) {
-            rd.svc = svc.get();
-            player.set_remote_lookup([&svc](const std::string& path, TrackView&) {
-                if (svc)
-                    svc->track_want(path);
-                return false;
-            });
-        } else {
-            svc.reset();
-        }
+        rd.svc = svc.get();
+        player.set_remote_lookup([&svc](const std::string& path, TrackView&) {
+            if (svc)
+                svc->track_want(path);
+            return false;
+        });
     }
 #endif
     std::unique_ptr<BtArt> bt_art;
-    if (bt && board::kBtCleared) {
+    if (bt && board::kBtCleared)
         bt_art = std::make_unique<BtArt>();
-        if (bt_art->start())
-            watch(bt_art->event_fd());
-        else
-            bt_art.reset();
-    }
     bool bt_up = false, bt_off = false;
     BtLink bt_link(bt.get(), engine.get(), &player, route.get(), &bt_pipe, &in);
     std::string uac_path = env("FUNEOS_SYS_ROOT", "") + "/dev/uac_sa";
@@ -5933,11 +5910,15 @@ int main(int argc, char** argv)
     Backlight light;
     light.open(env("FUNEOS_BACKLIGHT", (std::string(board::kBacklight) + "/brightness").c_str()));
     Led led;
-    if constexpr (board::kLedKind == board::LedKind::Pwm2)
-        led.open(env("FUNEOS_LED", board::kLed), board::kLedRed, board::kLedBlue, board::kLedPwm.data(),
-                 board::kLedPwm.size());
-    else
-        led.open(env("FUNEOS_LED", board::kLed));
+    auto led_open = [&] {
+        if constexpr (board::kLedKind == board::LedKind::Pwm2)
+            led.open(env("FUNEOS_LED", board::kLed), board::kLedRed, board::kLedBlue, board::kLedPwm.data(),
+                     board::kLedPwm.size());
+        else
+            led.open(env("FUNEOS_LED", board::kLed));
+    };
+    if (!board::kLateStage)
+        led_open();
     RemoteSw remote_sw;
     remote_sw.open(env("FUNEOS_REMOTE_SW", board::kRemoteSw), env("FUNEOS_REMOTE_OURS", board::kRemoteOurs));
     light.percent(prefs.get().brightness);
@@ -6097,9 +6078,6 @@ int main(int argc, char** argv)
                 app.jack_wake(jack.state(), now_ns() / 1000000);
         };
         sleeper = std::make_unique<Sleeper>(SleepPaths::at(env("FUNEOS_SYS_ROOT", ""), dirs.data, dev_dir), sleep_io);
-        SleepLatch l = sleeper->check_last(sys->battery_capacity());
-        if (l == SleepLatch::Once || l == SleepLatch::Hung)
-            printf("funeos: sleep: last sleep did not return%s\n", l == SleepLatch::Hung ? ", sleep.hung set" : "");
         sleep_run = std::make_unique<SleepRun>(*sleeper, ports);
         if (sleep_run->event_fd() >= 0)
             watch(sleep_run->event_fd());
@@ -6114,6 +6092,56 @@ int main(int argc, char** argv)
     printf("funeos: start %s%s, debug log %s\n", FUNEOS_VERSION, safe ? ", safe" : "", log_info_on() ? "on" : "off");
     log_info("funeos: present %s, fonts %s, library %s, healthy after %d s\n", p.describe().c_str(), font_dir.c_str(),
              dirs.root.c_str(), mk.healthy_s());
+
+    LateGate late;
+    late.start(dirs.run, board::kLateStage && sys_on &&
+                             access((env("FUNEOS_SYS_ROOT", "") + "/usr/libexec/funeos-late").c_str(), F_OK) == 0,
+               kLateWaitMs);
+    if (late.fd() >= 0)
+        watch(late.fd());
+    auto start_radios = [&] {
+        if (bt) {
+            if (bt->start())
+                watch(bt->event_fd());
+            else
+                app.set_bt(nullptr, board::kBtCleared);
+        }
+        if (wifi) {
+            if (wifi->start()) {
+                watch(wifi->event_fd());
+            } else {
+                rd.wifi = nullptr;
+                app.set_wifi(nullptr);
+#if FD_NET
+                if (net)
+                    net->set_wifi(nullptr);
+#endif
+            }
+        }
+        if (bt_art && bt->up() && bt_art->start())
+            watch(bt_art->event_fd());
+        if (board::kLateStage)
+            led_open();
+    };
+    auto after_home = [&](int64_t now) {
+#if FD_NET
+        if (net) {
+            std::string err;
+            if (!net->start(err)) {
+                printf("funeos: net not started: %s\n", err.c_str());
+                net->set_wifi(nullptr);
+            }
+        }
+        if (svc && !svc->start(now))
+            rd.svc = nullptr;
+#endif
+        if (sleeper) {
+            SleepLatch l = sleeper->check_last(sys->battery_capacity());
+            if (l == SleepLatch::Once || l == SleepLatch::Hung)
+                printf("funeos: sleep: last sleep did not return%s\n", l == SleepLatch::Hung ? ", sleep.hung set" : "");
+        }
+    };
+    bool home_done = false;
 
     int64_t frame_target = 0;
     bool armed = false, first = true, running = true, want_frame = false;
@@ -6238,8 +6266,10 @@ int main(int argc, char** argv)
 #endif
         if (companion.next_at() >= 0)
             limit(companion.next_at());
-        if (bt && bt_link.next_at(nms) >= 0)
+        if (bt && bt->up() && bt_link.next_at(nms) >= 0)
             limit(bt_link.next_at(nms));
+        if (late.next_at() >= 0)
+            limit(late.next_at());
         if (sleep_run && (sleep_run->active() || menu_wait))
             limit(nms + 20);
         epoll_event ev[8];
@@ -6317,7 +6347,7 @@ int main(int argc, char** argv)
                         running = false;
                     }
                 }
-                if (bt) {
+                if (bt && bt->up()) {
                     int afd = bt_link.tick();
                     if (afd >= 0)
                         watch(afd);
@@ -6450,6 +6480,8 @@ int main(int argc, char** argv)
                 BtArtEvent ae;
                 while (bt_art->take(ae))
                     app.phone_art(std::move(ae));
+            } else if (late.fd() >= 0 && fd == late.fd()) {
+                late.read();
             } else if (!in.read(fd, evs)) {
                 epoll_ctl(ep, EPOLL_CTL_DEL, fd, nullptr);
                 in.drop(fd);
@@ -6467,7 +6499,7 @@ int main(int argc, char** argv)
             us.rate = uac.rate();
             app.set_usb_dac(us);
         }
-        if (bt) {
+        if (bt && bt->up()) {
             bool ps = prof::src_begin(prof::Bt);
             bt_link.set_wired(app.bt_wired(), nms);
             bt_link.set_transport_blocked(app.dac_held());
@@ -6690,6 +6722,7 @@ int main(int argc, char** argv)
             }
             if (first) {
                 mk.first_frame(b / 1000000);
+                late.home(b / 1000000);
                 first = false;
             }
         } else {
@@ -6707,6 +6740,7 @@ int main(int argc, char** argv)
             p.flip();
             if (first) {
                 mk.first_frame(now_ns() / 1000000);
+                late.home(now_ns() / 1000000);
                 first = false;
             }
             light_at = now_ns() / 1000000 + kLightDelayMs;
@@ -6721,6 +6755,12 @@ int main(int argc, char** argv)
             prof::pan_returned(pd.end_ns);
             st.done(pd);
         }
+        if (!first && !home_done) {
+            home_done = true;
+            after_home(now_ns() / 1000000);
+        }
+        if (late.radios(now_ns() / 1000000))
+            start_radios();
         if (app.animating() && !p.pacing())
             arm(now_ns());
         if (st.log_from >= 0)

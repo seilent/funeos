@@ -1,0 +1,69 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+f=$r/usr/data/macaddr.txt
+n=$r/sys/class/net
+
+pairs() {
+    sed 's/^\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)$/\1:\2:\3:\4:\5:\6/'
+}
+
+hexes() {
+    sed 's/[^0-9|a-z]//g' "$@"
+}
+
+burned() {
+    local num m
+    num=$(grep '"mac"' "$r/proc/mtd" 2> /dev/null | cut -d: -f1)
+    num=${num#mtd}
+    [ -n "$num" ] && [ -e "$r/dev/mtd$num" ] || return 1
+    m=$("$r/usr/sbin/nanddump" -s 0 -l 12 "$r/dev/mtd$num" -a 2> /dev/null) || return 1
+    [ ${#m} = 12 ] || return 1
+    m=$(echo "$m" | hexes)
+    [ ${#m} = 12 ] || return 1
+    echo "$m" | pairs
+}
+
+chip() {
+    local m
+    m=$(hexes "$1")
+    m=${m%"${m#??????}"}
+    echo "d0:31:10:${m%????}:$(echo "$m" | cut -c3-4):${m#????}"
+}
+
+getmac() {
+    local m
+    if [ -f "$f" ]; then
+        m=$(hexes "$f")
+        if [ ${#m} = 12 ]; then
+            echo "$m" | pairs
+            return 0
+        fi
+    fi
+    burned && return 0
+    if [ -f "$r/sys/class/misc/efuse-string-version/dev" ]; then
+        chip "$r/proc/jz/efuse/efuse_chip_id"
+        return 0
+    fi
+    if [ -f "$r/proc/sys/kernel/random/uuid" ]; then
+        chip "$r/proc/sys/kernel/random/uuid"
+        return 0
+    fi
+    return 1
+}
+
+i=0
+while [ ! -e "$n/wlan0/address" ]; do
+    [ $i -lt 100 ] || exit 1
+    i=$((i + 1))
+    sleep 0.03
+done
+mac=$(getmac) || exit 1
+[ -f "$f" ] || { echo "$mac" > "$f.tmp" && mv -f "$f.tmp" "$f"; }
+"$r/sbin/ifconfig" wlan0 hw ether "$mac" || exit 1
+[ ! -e "$n/wlan1" ] || "$r/sbin/ifconfig" wlan1 hw ether "D2${mac#??}"
+for m in cywdhd bcmdhd; do
+    p=$r/sys/module/$m/parameters/bcm_mac_address
+    [ ! -e "$p" ] || echo "$mac" > "$p"
+done
+exit 0

@@ -629,6 +629,7 @@ bool SvcManager::start(int64_t now)
     now_ = now;
     if (!own_dir(o_.paths.dir, 0700)) {
         fprintf(stderr, "funeos: svc: %s not usable\n", o_.paths.dir.c_str());
+        down_ = true;
         return false;
     }
     uids_.load(o_.paths.dir + "/uids.bin", o_.uid_base, o_.uid_count);
@@ -659,8 +660,10 @@ bool SvcManager::start(int64_t now)
         SvcStore::clean(o_.paths.dir + "/" + e.second + ".store");
     wake_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     io_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (wake_ < 0 || io_fd_ < 0)
+    if (wake_ < 0 || io_fd_ < 0) {
+        down_ = true;
         return false;
+    }
     epoll_set(ep_, EPOLL_CTL_ADD, io_fd_);
     if (o_.verifier) {
         Job l;
@@ -1025,7 +1028,7 @@ void SvcManager::card_hold()
 
 bool SvcManager::card_held()
 {
-    if (!holding_ || down_)
+    if (!started_ || !holding_ || down_)
         return true;
     if (run_ || sweeps_out_ > 0 || !live_uids_.empty())
         return false;
@@ -2281,6 +2284,8 @@ int64_t SvcManager::next_at(int64_t now) const
 
 bool SvcManager::post(Job j)
 {
+    if (down_)
+        return false;
     {
         std::lock_guard<std::mutex> l(jmu_);
         if (j.kind == Job::TracksPut || j.kind == Job::TracksGet)

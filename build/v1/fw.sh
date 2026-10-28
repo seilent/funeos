@@ -34,7 +34,7 @@ chunk=524288
 nvram=lib/firmware/wifi_bcm/nvram_ap6212a.txt
 mtdtools=(flash_erase nandwrite nanddump ubiattach ubimkvol ubidetach)
 coex=(btc_mode=1 btc_params8=0x4e20 btc_params1=0x7530)
-shared=(usr/bin/funeos.sh etc/init.d/S35_funeos_data etc/init.d/S92_03_start_music_player
+shared=(usr/bin/funeos.sh usr/libexec/funeos-bounded.sh etc/init.d/S35_funeos_data etc/init.d/S92_03_start_music_player
     usr/libexec/funeos-bt/funeos-bt etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf
     etc/funeos-bt/system.d/bluetooth.conf etc/funeos-bt/system.d/org.bluealsa.conf)
 
@@ -161,6 +161,8 @@ player_files() {
     mkdir -p "$g/etc/funeos"
     "$repo/build/lib/vfatopts.sh" v1 > "$g/etc/funeos/vfat.opts"
     install -m 664 "$o/seq" "$g/etc/funeos/seq"
+    md5sum < "$o/mips/funeos" | cut -c1-32 > "$g/etc/funeos/build"
+    chmod 664 "$g/etc/funeos/build"
     "$repo/build/lib/vfatopts.sh" v1 group > "$g/etc/funeos/card.opts"
     install -m 664 "$dir/rootfs/etc/logo.jpeg" "$g/etc/funeos/logo-stock.jpeg"
     install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
@@ -498,6 +500,8 @@ cmd_verify() {
         die "vfat.opts differs from kVfatData"
     [[ $(sudo -n cat "$t/rn/etc/funeos/seq") == "$(cat "${FUNEOS_PLAYER_OUT:-$repo/player/out}/v1/seq")" ]] ||
         die "/etc/funeos/seq differs from the player build"
+    [[ $(sudo -n cat "$t/rn/etc/funeos/build") == "$(sudo -n md5sum < "$t/rn/usr/bin/funeos" | cut -c1-32)" ]] ||
+        die "/etc/funeos/build is not the md5 of usr/bin/funeos"
     [[ $(sudo -n cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" v1 group)" ]] ||
         die "card.opts differs from kCardGroup"
     sudo -n "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"

@@ -212,13 +212,16 @@ void NetService::line(const char* fmt, ...)
 bool NetService::start(std::string& err)
 {
     tls_.reset(new TlsContext());
-    if (!tls_->open(o_.ca_der, o_.ca_idx, clock_, err))
+    if (!tls_->open(o_.ca_der, o_.ca_idx, clock_, err)) {
+        down_ = true;
         return false;
+    }
     tls_set_clock(clock_);
     ep_ = epoll_create1(EPOLL_CLOEXEC);
     wake_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (ep_ < 0 || wake_ < 0) {
         err = strerror(errno);
+        down_ = true;
         return false;
     }
     epoll_event e{};
@@ -226,6 +229,7 @@ bool NetService::start(std::string& err)
     e.data.u64 = tag(kTagWake, 0);
     epoll_ctl(ep_, EPOLL_CTL_ADD, wake_, &e);
     reload();
+    kick(wake_);
     th_ = std::thread([this] { loop(); });
     pthread_setname_np(th_.native_handle(), "fd-net");
     return true;
@@ -233,6 +237,7 @@ bool NetService::start(std::string& err)
 
 void NetService::stop()
 {
+    down_ = true;
     {
         std::lock_guard<std::mutex> l(mu_);
         quit_ = true;
@@ -251,6 +256,8 @@ void NetService::stop()
 
 void NetService::post(Cmd c)
 {
+    if (down_)
+        return;
     {
         std::lock_guard<std::mutex> l(mu_);
         cmds_.push_back(std::move(c));

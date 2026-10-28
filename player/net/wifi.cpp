@@ -103,8 +103,11 @@ bool Wifi::start()
     spawn_limit();
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     wake_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (efd_ < 0 || wake_ < 0)
+    if (efd_ < 0 || wake_ < 0) {
+        down_ = true;
         return false;
+    }
+    kick(wake_);
     th_ = std::thread([this] { loop(); });
     pthread_setname_np(th_.native_handle(), "fd-wifi");
     return true;
@@ -112,6 +115,7 @@ bool Wifi::start()
 
 void Wifi::stop()
 {
+    down_ = true;
     {
         std::lock_guard<std::mutex> l(mu_);
         quit_ = true;
@@ -136,6 +140,8 @@ void Wifi::stop()
 
 void Wifi::post(const WifiCommand& c)
 {
+    if (down_)
+        return;
     {
         std::lock_guard<std::mutex> l(mu_);
         cmds_.push_back(c);

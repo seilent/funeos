@@ -1,0 +1,15 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+b=$r/tmp/funeos-boot
+
+[ "$1" = boot ] || { echo "usage: funeos-mod boot" >&2; exit 2; }
+cd "$r/module_driver" || exit 0
+while read -r stage f x; do
+    [ "$stage" = boot ] || continue
+    sh "$f" < /dev/null
+    rc=$?
+    read up x < /proc/uptime
+    echo "$up $f end $rc" >> "$b"
+done < "$r/etc/funeos/modules.order"
+exit 0

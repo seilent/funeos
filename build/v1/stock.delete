@@ -1,4 +1,6 @@
 etc/init.d/S30dbus
+etc/init.d/S40network
+etc/init.d/S43wifi_bcm_init_config
 etc/init.d/S50sys_server
 etc/init.d/S80_bt_init
 etc/logo1.jpeg
@@ -48,6 +50,7 @@ usr/bin/dut.sh
 usr/bin/gapplication
 usr/bin/gatttool
 usr/bin/gdbus
+usr/bin/get_burn_partition_macaddr.sh
 usr/bin/gio
 usr/bin/gio-launch-desktop
 usr/bin/gio-querymodules

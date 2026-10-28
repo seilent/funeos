@@ -65,6 +65,7 @@ public:
     ~BtArt() { stop(); }
     bool start();
     void stop();
+    bool up() const { return th_.joinable(); }
     int event_fd() const;
     void want(const BtArtTarget& t);
     bool take(BtArtEvent& e);

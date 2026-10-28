@@ -91,6 +91,7 @@ public:
     std::string fail_path() const { return cfg_.data_dir + "/gpufail"; }
     std::string hung_path() const { return cfg_.run_dir + "/gpuhung"; }
     int fails() const;
+    int fail_count() const { return fail_n_; }
 
 private:
     struct Imp {

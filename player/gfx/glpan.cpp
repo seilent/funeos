@@ -115,12 +115,12 @@ void gl_pan_texture(const MipViewT<X888>& lv, bool coverage, GlPanTex& out)
             out.px[(size_t)j * out.w + i] = gl_pan_texel(lv, coverage, r.x0 - 1 + i, r.y0 - 1 + j);
 }
 
-void gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* const* dst, int n, int stride)
+int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* const* dst, int n, int stride)
 {
     Rect r = lv.r;
     texels = texels.intersect({r.x0 - 1, r.y0 - 1, r.x1 + 1, r.y1 + 1});
     if (texels.empty())
-        return;
+        return 0;
     uint32_t k = lv.k & 0xFFFFFF, edge = coverage ? 0u : 0xFF000000u | k;
     uint32_t sub[256];
     if (coverage)
@@ -168,11 +168,12 @@ void gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uin
         for (int b = 0; b < n; b++)
             std::memcpy(dst[b] + off, row.data(), (size_t)w * sizeof(uint32_t));
     }
+    return (int64_t)w * (texels.y1 - texels.y0) * n * (int64_t)sizeof(uint32_t);
 }
 
-void gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* dst, int stride)
+int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* dst, int stride)
 {
-    gl_pan_write_rect(lv, coverage, texels, &dst, 1, stride);
+    return gl_pan_write_rect(lv, coverage, texels, &dst, 1, stride);
 }
 
 GlFrameCmd gl_pan_cmd(uint32_t ground, const GlPanDraw& menu, const GlPanDraw& ring, const GlPanDraw& qp,

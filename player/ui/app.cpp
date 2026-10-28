@@ -1167,9 +1167,10 @@ int App::menu_focus_levels(int64_t render_at)
                 gpu_rows_[s] = 0;
                 continue;
             }
+            int64_t up = 0;
             for (int k = 0; k < n; k++)
-                gl_pan_write_rect(views[s - 2], true, s == 2 ? rs[k].grow(1) : half(rs[k]).grow(1), both, 2, stride);
-            gpu_p_->gpu_layer_done(1 + s);
+                up += gl_pan_write_rect(views[s - 2], true, s == 2 ? rs[k].grow(1) : half(rs[k]).grow(1), both, 2, stride);
+            gpu_p_->gpu_layer_done(1 + s, up);
         }
 #endif
         lm_ = {mip_view(ms, mm, kScreen, tok::color_bg, &menu0_), mip_view(menu1_)};
@@ -1730,8 +1731,7 @@ bool App::gpu_fill(Presenter& p, int s, const MipView& v, int avail, int budget)
     int stride = 0;
     if (!p.gpu_layers(s + 1, px, &stride))
         return false;
-    gl_pan_write_rect(v, true, rows, px, 2, stride);
-    p.gpu_layer_done(s + 1);
+    p.gpu_layer_done(s + 1, gl_pan_write_rect(v, true, rows, px, 2, stride));
     done = to;
     return done >= h;
 }
@@ -1760,8 +1760,8 @@ bool App::gpu_flat(Presenter& p, int s, const MipView& v)
     for (uint32_t* b : px)
         for (int y = 0; y < t.h; y++)
             std::fill_n(b + (size_t)y * stride, t.w, 0u);
-    gl_pan_write_rect(v, true, v.r.grow(1), px, 2, stride);
-    p.gpu_layer_done(s + 1);
+    int64_t up = gl_pan_write_rect(v, true, v.r.grow(1), px, 2, stride);
+    p.gpu_layer_done(s + 1, up + (int64_t)t.w * t.h * 2 * (int64_t)sizeof(uint32_t));
     gpu_rows_[s] = t.h;
     return true;
 }
@@ -1805,11 +1805,12 @@ int App::gpu_pan(int64_t now, fx t, Presenter& p)
         uint32_t* d = p.gpu_layer(1 + s, &stride);
         if (!d)
             return -1;
+        int64_t up = 0;
         if (mark)
-            gl_pan_write_rect(*views[s], true, mr[s & 1], d, stride);
+            up += gl_pan_write_rect(*views[s], true, mr[s & 1], d, stride);
         if (at_press)
-            gl_pan_write_rect(*views[s], true, pr[s & 1], d, stride);
-        p.gpu_layer_done(1 + s);
+            up += gl_pan_write_rect(*views[s], true, pr[s & 1], d, stride);
+        p.gpu_layer_done(1 + s, up);
     }
     if (press)
         pan_press_.gpu--;

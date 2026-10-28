@@ -30,7 +30,9 @@ struct PhaseStats {
     std::vector<int> pan_us;
 #ifdef FD_BOARD_A105
     std::vector<int> gpu_us, ready_us, begin_us;
-    int skips = 0;
+    int skips = 0, gpuf = 0, cpuf = 0, cap = 0;
+    int64_t upload = 0;
+    bool lost = false;
 #endif
     int64_t span_ns = 0;
     int64_t panel_ns = 0;
@@ -199,6 +201,31 @@ struct Stats {
             at(k).skips++;
     }
     void pan_begun(int64_t ms) { begin_ms = ms; }
+
+    GpuStats gl_last;
+    int fails_last = -1;
+
+    void gpu(const std::string& k, const GpuStats& g, int fails, bool cpu)
+    {
+        if (active()) {
+            PhaseStats& s = at(k);
+            if (fails_last >= 0) {
+                s.cap += (int)(g.caps - gl_last.caps);
+                s.upload += (int64_t)(g.upload - gl_last.upload);
+                s.lost = s.lost || (g.gone && !gl_last.gone) || g.exits != gl_last.exits || g.hung != gl_last.hung ||
+                         g.retries != gl_last.retries || fails != fails_last;
+            }
+            s.cpuf += cpu;
+        }
+        gl_last = g;
+        fails_last = fails;
+    }
+
+    static std::string gpu_counts(const PhaseStats& s)
+    {
+        return "gpuf " + std::to_string(s.gpuf) + ", cpuf " + std::to_string(s.cpuf) + ", cap " + std::to_string(s.cap) +
+               ", upload " + std::to_string((s.upload + 512) / 1024) + " kB" + (s.lost ? ", lost" : "");
+    }
 #endif
 
     void prof(const std::string& k, const prof::Frame& f)
@@ -325,6 +352,7 @@ struct Stats {
             begin_seen = begin_ms;
         }
         if (d.gpu_ns >= 0) {
+            s.gpuf++;
             s.gpu_us.push_back((int)(d.gpu_ns / 1000));
             s.ready_us.push_back((int)(d.ready_ns / 1000));
             if (run_n < 4 || (cont && d.end_ns - pan_end > kLateNs))
@@ -401,6 +429,9 @@ struct Stats {
             part("ready", e.second.ready_us, e.second.skips ? "skips " + std::to_string(e.second.skips) : "");
 #endif
             part("frame", e.second.gap_us, "");
+#ifdef FD_BOARD_A105
+            l += ", " + gpu_counts(e.second);
+#endif
             log_info("%s\n", l.c_str());
             if (!e.second.pr.ev_us.empty())
                 log_info("funeos: prof %s: %s\n", e.first.c_str(), prof_line(e.second.pr, prof::coarse()).c_str());
@@ -428,6 +459,7 @@ struct Stats {
             line("begin", s.begin_us);
             line("gpu", s.gpu_us);
             line("ready", s.ready_us, s.skips ? "skips " + std::to_string(s.skips) : "");
+            printf("  gl     %s\n", gpu_counts(s).c_str());
 #endif
             line("frame", s.gap_us);
             line("sync", s.sync_us);

@@ -1058,11 +1058,12 @@ const uint32_t* DrmPresenter::gpu_layer_now(int slot, int* stride, bool other) c
     return b.px;
 }
 
-void DrmPresenter::gpu_layer_done(int slot)
+void DrmPresenter::gpu_layer_done(int slot, int64_t bytes)
 {
     std::lock_guard<std::mutex> lk(mu_);
     if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].writing < 0)
         return;
+    gstats_.upload += (uint64_t)bytes;
     slots_[slot - 1].cur = slots_[slot - 1].writing;
     slots_[slot - 1].writing = -1;
 }
@@ -1070,8 +1071,12 @@ void DrmPresenter::gpu_layer_done(int slot)
 bool DrmPresenter::gpu_present(const GlFrameCmd& cmd)
 {
     std::lock_guard<std::mutex> lk(mu_);
-    if (!gpu_up_ || cmd.count > kGlMaxDraws)
+    if (!gpu_up_)
         return false;
+    if (cmd.count > kGlMaxDraws) {
+        gstats_.caps++;
+        return false;
+    }
     int i = gst_[0] == GState::Free ? 0 : gst_[1] == GState::Free ? 1 : -1;
     if (i < 0) {
         gstats_.skips++;

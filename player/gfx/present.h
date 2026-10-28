@@ -402,7 +402,8 @@ struct GpuSlotSize {
 
 struct GpuStats {
     bool up = false, gone = false;
-    uint32_t frames = 0, flips = 0, drops = 0, skips = 0, late = 0, hung = 0, exits = 0, retries = 0;
+    uint32_t frames = 0, flips = 0, drops = 0, skips = 0, late = 0, hung = 0, exits = 0, retries = 0, caps = 0;
+    uint64_t upload = 0;
     int fences = 0;
 };
 
@@ -475,12 +476,13 @@ public:
     uint32_t* gpu_layer(int slot, int* stride);
     bool gpu_layers(int slot, uint32_t** px, int* stride);
     const uint32_t* gpu_layer_now(int slot, int* stride, bool other = false) const;
-    void gpu_layer_done(int slot);
+    void gpu_layer_done(int slot, int64_t bytes = 0);
     void gpu_files();
     void gpu_retry(int64_t now, bool idle);
     int64_t gpu_retry_at(bool idle) const;
     bool gpu_present(const GlFrameCmd& cmd);
     GpuStats gpu_stats() const;
+    int gpu_fails() const { return gl_ ? gl_->fail_count() : 0; }
 
 private:
     void note(PresentOp op, Rect r = {})

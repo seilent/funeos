@@ -8135,7 +8135,7 @@ int main(int argc, char** argv)
             bool pf = prof::frame_begin_at(a);
             p.begin_frame(a, frame ? frame_target : -1);
 #ifdef FD_BOARD_A105
-            uint32_t sk = p.gpu_stats().skips;
+            GpuStats g0 = p.gpu_stats();
 #endif
             app.frame(a / 1000000, p);
             p.flip();
@@ -8146,8 +8146,10 @@ int main(int argc, char** argv)
                 multi[ph]++;
             st.add(ph, a, b, p.pan_records() ? p.wait_ns() - w : -1);
 #ifdef FD_BOARD_A105
-            if (p.gpu_stats().skips != sk)
+            GpuStats g1 = p.gpu_stats();
+            if (g1.skips != g0.skips)
                 st.skip(ph);
+            st.gpu(ph, g1, p.gpu_fails(), g0.up && g1.frames == g0.frames && p.frame_presents() > 0);
             st.pan_begun(app.pan_begun_ms());
 #endif
             st.label(q, p.posted_seq(), ph);

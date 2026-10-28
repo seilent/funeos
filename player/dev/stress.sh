@@ -178,6 +178,7 @@ awk '/funeos: mem anon/ {for (i = 1; i < NF; i++) if ($(i + 1) == "bursts") {b +
 grep -c 'funeos: library snapshot' "$out.log" | sed 's/^/library snapshots: /' >> "$out.txt"
 grep 'funeos: library snapshot' "$out.log" | head -n 1 >> "$out.txt"
 grep 'funeos: mem fill' "$out.log" | head -n 2 >> "$out.txt"
+grep 'funeos: mem sizes' "$out.log" | sed -n '1p;$p' >> "$out.txt"
 [ "$mode" = none ] || grep -c 'funeos: crossfade [0-9]* started' "$out.log" | sed 's/^/crossfades: /' >> "$out.txt"
 grep 'funeos: exit' "$out.log" | tail -n 1 >> "$out.txt"
 cat "$out.txt"

@@ -1502,6 +1502,15 @@ void ArtService::drop(uint64_t id, int px)
         visible_idle_ = !visible_queued_locked();
 }
 
+std::string ArtService::sizes()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    char b[160];
+    snprintf(b, sizeof b, "art jobs %zu fills %zu kept %zu preloads %zu done %zu, backdrops decoded %u", jobs_.size(),
+             fills_.size(), kept_.size(), preloads_.size(), done_.size(), bd_decoded_.load());
+    return b;
+}
+
 void ArtService::clear_requests()
 {
     std::lock_guard<std::mutex> l(mu_);

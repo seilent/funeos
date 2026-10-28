@@ -58,6 +58,7 @@ public:
     void keep(const void* pane, const char* name, int64_t now, int64_t offset, bool still);
     void leave(const void* pane);
     void log_panes() const;
+    std::string sizes() const;
     const Image* track(uint32_t track, int px);
     bool first(uint32_t track, int px);
     bool take_first() { return std::exchange(first_done_, false); }

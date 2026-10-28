@@ -8156,6 +8156,14 @@ void App::run_search(int64_t now)
     }
 }
 
+size_t App::search_cache_bytes() const
+{
+    size_t n = 0;
+    for (const auto& c : search_cache_)
+        n += search_bytes(*c.second);
+    return n;
+}
+
 std::shared_ptr<const SearchHits> App::search_hits(const std::string& query) const
 {
     if (!search_index_ || !hub_.library())

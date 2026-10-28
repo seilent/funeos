@@ -307,6 +307,19 @@ void TileCache::log_panes() const
         log_pane(it.second);
 }
 
+std::string TileCache::sizes() const
+{
+    size_t cells = 0, settles = 0;
+    for (const auto& it : panes_) {
+        cells += it.second.cells.size();
+        settles += it.second.settles.size();
+    }
+    char b[160];
+    snprintf(b, sizeof b, "tiles %zu, sources %zu, tracks %zu, pending %zu, pane cells %zu, settles %zu", map_.size(),
+             sources_.size(), tracks_.size(), pending_.size(), cells, settles);
+    return b;
+}
+
 void TileCache::log_pane(const Pane& p) const
 {
     if (p.cells.empty())

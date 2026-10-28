@@ -7687,8 +7687,16 @@ int main(int argc, char** argv)
                         running = false;
                     }
                     if constexpr (board::kMem.ledger)
-                        if (mem::ten_s_beat())
+                        if (mem::ten_s_beat()) {
                             mem::line(engine ? engine->read_calls() : 0);
+                            if (log_info_on() && mem::g_beats % 30 == 0)
+                                log_info("funeos: mem sizes %s; glyphs %zu in %zu kB, scaled %zu in %zu kB; "
+                                         "searches %zu in %zu kB; %s; remote rows %zu; persist queue %zu\n",
+                                         tiles.sizes().c_str(), fonts.plain_count(), fonts.plain_bytes() / 1024,
+                                         fonts.scaled_count(), fonts.scaled_bytes() / 1024, app.searches_cached(),
+                                         app.search_cache_bytes() / 1024, art.sizes().c_str(),
+                                         player.remote().live(), persist.queued());
+                        }
                 }
                 if (bt && bt->up()) {
                     int afd = bt_link.tick();

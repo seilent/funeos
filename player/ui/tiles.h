@@ -19,6 +19,8 @@ namespace fd {
 
 using RemoteArt = std::function<bool(uint32_t track, std::string& id, std::string& ref)>;
 constexpr int kAheadRows = 2;
+constexpr size_t kPreloadWindow = 4;
+constexpr size_t kPreloadReserve = 7u << 20;
 
 inline size_t tile_cost(const Image& img)
 {
@@ -97,11 +99,15 @@ public:
     }
     size_t set_count() const { return set_.size(); }
 #endif
+    void set_preload(bool ok, uint32_t top, int gap_ms);
+    void stop_preload();
+    bool preload_left() const { return svc_ && svc_->running() && snap_ && pre_i_ < snap_->albums(); }
+    size_t preloaded() const;
 
 private:
     struct Entry {
         Image img;
-        bool ok = false, ahead = false;
+        bool ok = false, ahead = false, preloaded = false;
         uint64_t seen = 0;
         ArtPath path = ArtPath::Decoded;
         std::list<uint64_t>::iterator lru;
@@ -148,6 +154,9 @@ private:
     const Image* fetch(const ArtSource& s, int px, const ArtSource* alt = nullptr, bool* failed = nullptr);
     void note(const void* pane, uint64_t k, int64_t now);
     void log_pane(const Pane& p) const;
+    uint32_t pre_album(uint32_t pos) const;
+    void feed();
+    void quiet(ArtResult& r);
 
     ArtService* svc_ = nullptr;
     SvcArt* svc_art_ = nullptr;
@@ -170,7 +179,9 @@ private:
     uint64_t first_key_ = 0;
     int first_px_ = 0;
     bool asking_ = false, first_done_ = false;
-    uint32_t draw_ = 0;
+    uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone;
+    int pre_gap_ = -1;
+    bool pre_on_ = false, pre_said_ = false;
 };
 
 }

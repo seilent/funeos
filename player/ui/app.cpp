@@ -1306,6 +1306,20 @@ void App::prebuild_qp(int64_t now, bool active)
     }
 }
 
+bool App::preload_quiet(int64_t now) const
+{
+    const PreloadFacts& f = pre_facts_;
+    if (po_ || storage_ || pending_ || f.mtp || f.usb_audio || hub_.scanning())
+        return false;
+    if (off_ ? !f.cable
+             : !page_settled() || over_moving_ || home_moving(now) || (phase_ == Phase::Page && !page_idle(top(), now)))
+        return false;
+    return !sys_ || !(sys_->exported() || sys_->card_changing() || sys_->card_run() || sys_->formatting() ||
+                      sys_->card_checking() || sys_->update_checking());
+}
+
+bool App::preload_idle(int64_t now) const { return now - last_input_ >= kPreloadIdleMs && preload_quiet(now); }
+
 void App::prebuild_menu(int64_t now)
 {
     if constexpr (board::kMipPan) {
@@ -11472,6 +11486,8 @@ void App::tick(int64_t now)
     if (idle_hook_)
         idle_hook_();
 #endif
+    if constexpr (board::kArtPreload)
+        tiles_.set_preload(preload_idle(now), hub_.top_album(), off_ ? 0 : kPreloadGapMs);
     if (jack_at_ >= 0 && now - jack_at_ >= kJackSettleMs)
         settle_jack();
     if (pick_gone_ && !bt_sending_ && !bt_holding_)
@@ -11796,6 +11812,9 @@ int64_t App::wake_at() const
     if ((!warm_now_.empty() && fonts_.faces_ready()) || warm_due() ||
         (hold_at_ >= 0 && !hold_posted_ && fonts_.faces_ready()))
         take(now_ + 1);
+    if constexpr (board::kArtPreload)
+        if (tiles_.preload_left() && preload_quiet(now_))
+            take(last_input_ + kPreloadIdleMs);
     take(tracker_.due(now_));
     if (first_draw_ >= 0 && held_at(now_))
         take(first_draw_ + kBootAnswerMs);

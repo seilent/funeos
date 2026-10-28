@@ -139,6 +139,19 @@ public:
     bool step(int64_t now);
     bool animating(int64_t now) const;
     bool idle(int64_t now) const;
+    uint32_t top_album() const
+    {
+        const SectionModel* m = models_[1].get();
+        if (set_ != HubSet::Music || !m)
+            return kNone;
+        Kind k;
+        uint32_t idx = kNone;
+        for (int r = panes_[1].first_visible(); r < m->count(); r++)
+            for (int c = 0; c < m->cells(r); c++)
+                if (m->item(r, c, k, idx) && k == Kind::Album)
+                    return idx;
+        return kNone;
+    }
 
     Act event(const Event& e, int64_t now);
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }

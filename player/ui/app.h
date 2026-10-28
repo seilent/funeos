@@ -95,6 +95,10 @@ struct SleepFacts {
     bool lpa_on = false, lpa_ready = false;
 };
 
+struct PreloadFacts {
+    bool cable = false, mtp = false, usb_audio = false;
+};
+
 enum class SleepBlock : uint8_t {
     None,
     Board,
@@ -127,6 +131,8 @@ enum class SleepBlock : uint8_t {
 const char* sleep_block_name(SleepBlock b);
 
 constexpr int64_t kSleepAfterMs = 60000;
+constexpr int64_t kPreloadIdleMs = 5000;
+constexpr int kPreloadGapMs = 50;
 constexpr int64_t kSleepAlarmFloorMs = 15000;
 constexpr int64_t kEqWaitMs = 3000;
 constexpr int64_t kJackSettleMs = 500;
@@ -629,6 +635,8 @@ public:
     void wake(int64_t now);
     void set_sleep_facts(const SleepFacts& f) { sleep_facts_ = f; }
     const SleepFacts& sleep_facts() const { return sleep_facts_; }
+    void set_preload_facts(const PreloadFacts& f) { pre_facts_ = f; }
+    bool preload_idle(int64_t now) const;
     SleepBlock sleep_ready(int64_t now, bool menu) const;
     int64_t sleep_alarm_ms(int64_t now, bool* timer = nullptr) const;
     bool bt_holds_sleep() const;
@@ -1285,6 +1293,7 @@ private:
         else
             return layer_[0];
     }
+    bool preload_quiet(int64_t now) const;
     void pan_finish(int64_t now);
     void sprite_menu(const PanForm& f, Sprite& out);
     void sprite_peek(const Surface& s, const PanForm& f, Sprite& out);
@@ -1576,6 +1585,7 @@ private:
     int64_t toast_at_ = 0;
     bool off_ = false, black_pending_ = false, led_ok_ = false, charge_ok_ = false, speed_ok_ = false;
     SleepFacts sleep_facts_;
+    PreloadFacts pre_facts_;
     int64_t off_at_ = 0, sleep_from_ = 0;
     bool sleep_logged_ = false, menu_sleep_ = false;
     bool toast_drawn_ = false;

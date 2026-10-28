@@ -129,6 +129,7 @@ constexpr bool kArtAhead = false;
 constexpr long kAheadFloorKb = 12288;
 constexpr long kAheadSwitchKb = 5888;
 constexpr long kAheadMarginKb = 1024;
+constexpr bool kArtPreload = false;
 constexpr bool kBtCleared = true;
 constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;

@@ -1247,7 +1247,7 @@ bool ArtService::queue(const ArtSource& s, int px, const ArtSource* alt, bool fi
     visible_locked();
     if (first_on_ && first_.src.id == s.id && first_.px == px)
         return false;
-    if (fly_px_ == px && fly_id_ == s.id)
+    if (fly_px_ == px && fly_id_ == s.id && !fly_pre_)
         return false;
     auto same = [&](const Job& j) { return j.src.id == s.id && j.px == px; };
     auto it = std::find_if(jobs_.begin(), jobs_.end(), same);
@@ -1262,6 +1262,11 @@ bool ArtService::queue(const ArtSource& s, int px, const ArtSource* alt, bool fi
         }
         return false;
     }
+    for (auto p = preloads_.begin(); p != preloads_.end(); ++p)
+        if (p->src.id == s.id && p->px == px) {
+            preloads_.erase(p);
+            break;
+        }
     Job job{s, px, alt ? *alt : ArtSource()};
     auto a = std::find_if(ahead_.begin(), ahead_.end(), same);
     if (a != ahead_.end()) {
@@ -1480,6 +1485,49 @@ void ArtService::clear_requests()
     drop_ahead_locked();
     if (!busy_)
         visible_idle_ = !visible_queued_locked();
+    preloads_.clear();
+}
+
+bool ArtService::preload(const ArtSource& s, int px, uint64_t key, uint32_t gen, uint32_t pos)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (sync_ || !preload_ok_ || held_ || (fly_px_ == px && fly_id_ == s.id))
+            return false;
+        auto same = [&](const Job& j) { return j.src.id == s.id && j.px == px; };
+        if ((first_on_ && same(first_)) || std::any_of(jobs_.begin(), jobs_.end(), same) ||
+            std::any_of(preloads_.begin(), preloads_.end(), same))
+            return false;
+        for (const ArtResult& r : done_)
+            if (r.id == s.id && r.px == px)
+                return false;
+        Job j{s, px, ArtSource()};
+        j.key = key;
+        j.gen = gen;
+        j.pos = pos;
+        j.pre = true;
+        preloads_.push_back(std::move(j));
+    }
+    cv_.notify_one();
+    return true;
+}
+
+uint32_t ArtService::set_preload(bool on, int gap_ms)
+{
+    uint32_t back = ~0u;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        pre_gap_ns_ = (int64_t)gap_ms * 1000000;
+        preload_ok_ = on;
+        if (!on) {
+            for (const Job& j : preloads_)
+                back = std::min(back, j.pos);
+            preloads_.clear();
+            return back;
+        }
+    }
+    cv_.notify_all();
+    return back;
 }
 
 void ArtService::set_writable(bool on)
@@ -1596,6 +1644,7 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
             fills_.clear();
             thumb_writes_.clear();
             drop_ahead_locked();
+            preloads_.clear();
             gone_ = kind == HoldKind::Gone;
             if (!th_.joinable() || sync_) {
                 bool posted = settle();
@@ -3286,8 +3335,11 @@ bool ArtService::try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show
 {
     ArtResult res;
     res.id = j.src.id;
+    res.key = j.key;
     res.px = j.px;
     res.ahead = ahead;
+    res.gen = j.gen;
+    res.preload = j.pre;
     res.path = path;
     if (!thumb_read(root_, j.px, s, res.img))
         return false;
@@ -3699,7 +3751,7 @@ void ArtService::run()
         uint64_t bk = 0, rk = 0;
         uint32_t bc = 0;
         int task = 0, low = 0;
-        bool read = false, fill = false, clear = false, first = false, ahead = false;
+        bool read = false, fill = false, clear = false, first = false, ahead = false, pre = false, emptied = false;
         ArtistKeys pk;
         if (hits_.n || misses_.n || fails_.n)
             log_timing(mono_ns(), false);
@@ -3709,6 +3761,7 @@ void ArtService::run()
             std::unique_lock<std::mutex> l(mu_);
             busy_ = false;
             fly_px_ = -1;
+            fly_pre_ = false;
             visible_idle_ = !visible_queued_locked();
             cv_.notify_all();
             auto pushes = [this] {
@@ -3717,7 +3770,8 @@ void ArtService::run()
             auto decodes = [this] {
                 return !decode_hold_.load() &&
                        (!jobs_.empty() || first_on_ || (!ahead_.empty() && !ahead_off_) || (writable_ && !fills_.empty()) ||
-                        bd_pending_ || !boots_.empty() || !gets_.empty() || (writable_ && !renders_.empty()));
+                        bd_pending_ || !boots_.empty() || !gets_.empty() || (writable_ && !renders_.empty()) ||
+                        (preload_ok_ && !preloads_.empty() && mono_ns() >= pre_next_));
             };
             auto ready = [this, &decodes, &pushes] {
                 return quit_ || dir_pending_ || (held_ && ack_.load() != gen_.load()) ||
@@ -3731,7 +3785,9 @@ void ArtService::run()
             waiting_ = !ready();
             if (waiting_ && idle_ask_.exchange(false))
                 wake();
-            if (due && !held_) {
+            if (preload_ok_ && !preloads_.empty() && !held_ && !decode_hold_.load() && !ready()) {
+                cv_.wait_for(l, std::chrono::nanoseconds(pre_next_ - mono_ns()), ready);
+            } else if (due && !held_) {
                 idle = !cv_.wait_for(l, std::chrono::seconds(2), ready);
             } else if (hits_.n || misses_.n || fails_.n) {
                 if (!cv_.wait_for(l, std::chrono::seconds(1), ready))
@@ -3887,6 +3943,13 @@ void ArtService::run()
                     low = 2;
                 } else if (writable_ && sweep_due_) {
                     low = 3;
+                } else if (dec && preload_ok_ && !preloads_.empty() && now >= pre_next_) {
+                    j = std::move(preloads_.front());
+                    preloads_.pop_front();
+                    fly_id_ = j.src.id;
+                    fly_px_ = j.px;
+                    fly_pre_ = pre = true;
+                    emptied = preloads_.empty();
                 } else {
                     continue;
                 }
@@ -4000,6 +4063,14 @@ void ArtService::run()
             bool more = store_.sweep_step();
             std::lock_guard<std::mutex> l(mu_);
             sweep_due_ = more;
+            continue;
+        }
+        if (pre) {
+            if (emptied)
+                wake();
+            try_hit(j.src, j, 0);
+            std::lock_guard<std::mutex> l(mu_);
+            pre_next_ = mono_ns() + pre_gap_ns_;
             continue;
         }
         if (!read) {

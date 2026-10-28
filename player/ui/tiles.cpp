@@ -13,6 +13,10 @@ namespace {
 constexpr size_t kTrackSources = 64;
 static_assert(!board::kMem.ledger || (size_t)px(tok::tileS) * px(tok::tileS) * sizeof(Pix) >= kOwnMapBytes,
               "every thumbnail size is page backed on ledger boards");
+static_assert(!board::kArtPreload || board::kMem.tiles > kPreloadReserve, "a preload board has a preload share");
+constexpr size_t kPreloadShare = board::kMem.tiles - kPreloadReserve;
+constexpr size_t kTileSBytes = (size_t)px(tok::tileS) * px(tok::tileS) * sizeof(Pix);
+constexpr size_t kTileSCost = board::kMem.ledger ? page_round(kTileSBytes) : kTileSBytes + 64;
 
 inline void publish(const TileCache* t, size_t bytes) { mem::set(t, mem::Class::Tiles, board::kMem.tiles, bytes); }
 
@@ -73,6 +77,12 @@ void TileCache::set_library(std::shared_ptr<const Snapshot> s)
     rev_++;
     gen_++;
     first_key_ = 0;
+    if constexpr (board::kArtPreload) {
+        pre_i_ = 0;
+        pre_from_ = kNone;
+        pre_gap_ = -1;
+        pre_on_ = pre_said_ = false;
+    }
     if (svc_)
         svc_->clear_requests();
 }
@@ -92,6 +102,12 @@ void TileCache::reload()
     rev_++;
     gen_++;
     first_key_ = 0;
+    if constexpr (board::kArtPreload) {
+        pre_i_ = 0;
+        pre_from_ = kNone;
+        pre_gap_ = -1;
+        pre_on_ = pre_said_ = false;
+    }
     if (svc_)
         svc_->clear_requests();
 }
@@ -148,6 +164,8 @@ const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64
         lru_.splice(lru_.begin(), lru_, it->second.lru);
         it->second.seen = frame_;
         it->second.ahead = false;
+        if constexpr (board::kArtPreload)
+            it->second.preloaded = false;
     }
     if (log_info_on())
         note(pane, k, now);
@@ -458,6 +476,8 @@ const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, 
         lru_.splice(lru_.begin(), lru_, it->second.lru);
         it->second.seen = frame_;
         it->second.ahead = false;
+        if constexpr (board::kArtPreload)
+            it->second.preloaded = false;
         if (failed)
             *failed = !it->second.ok;
         if constexpr (board::kMem.ledger)
@@ -495,8 +515,12 @@ bool TileCache::pump()
         auto it = pending_.begin();
         while (it != pending_.end() && !(it->second.src.id == r.id && key(it->second.src, r.px) == it->first))
             ++it;
-        if (it == pending_.end())
+        if (it == pending_.end()) {
+            if constexpr (board::kArtPreload)
+                if (r.preload && r.ok && r.gen == (uint32_t)gen_)
+                    quiet(r);
             continue;
+        }
         uint64_t k = it->first;
         bool ahead = it->second.ahead;
         if (r.stopped) {
@@ -554,6 +578,8 @@ bool TileCache::pump()
         rev_++;
         any = any || !ahead;
     }
+    if constexpr (board::kArtPreload)
+        feed();
     return any;
 }
 
@@ -705,6 +731,105 @@ void TileCache::ahead_suspend(bool on)
             it = it->second.ahead ? pending_.erase(it) : std::next(it);
     if (svc_)
         svc_->ahead_suspend(on);
+}
+
+void TileCache::quiet(ArtResult& r)
+{
+    size_t cost = tile_cost(r.img);
+    if (map_.count(r.key) || bytes_ + cost > kPreloadShare)
+        return;
+    lru_.push_back(r.key);
+    Entry e;
+    e.ok = e.preloaded = true;
+    e.path = r.path;
+    e.img = std::move(r.img);
+    e.lru = std::prev(lru_.end());
+    map_.emplace(r.key, std::move(e));
+    bytes_ += cost;
+    if constexpr (board::kMem.ledger)
+        publish(this, bytes_);
+}
+
+void TileCache::set_preload(bool ok, uint32_t top, int gap_ms)
+{
+    ok = ok && svc_ && snap_ && svc_->running() && !svc_->holding();
+    if (!ok) {
+        if (pre_on_)
+            stop_preload();
+        return;
+    }
+    if (pre_from_ == kNone) {
+        pre_from_ = 0;
+        for (uint32_t i = 0; top != kNone && i < snap_->albums(); i++)
+            if (snap_->album_order(i) == top) {
+                pre_from_ = i;
+                break;
+            }
+    }
+    if (pre_on_ && gap_ms == pre_gap_)
+        return;
+    pre_on_ = true;
+    pre_gap_ = gap_ms;
+    svc_->set_preload(true, gap_ms);
+    feed();
+}
+
+void TileCache::stop_preload()
+{
+    pre_on_ = false;
+    pre_gap_ = -1;
+    if (svc_)
+        pre_i_ = std::min(pre_i_, svc_->set_preload(false, 0));
+}
+
+size_t TileCache::preloaded() const
+{
+    size_t n = 0;
+    for (const auto& it : map_)
+        n += it.second.preloaded;
+    return n;
+}
+
+uint32_t TileCache::pre_album(uint32_t pos) const
+{
+    uint32_t n = snap_->albums(), from = pre_from_ < n ? pre_from_ : 0;
+    return snap_->album_order(pos < n - from ? from + pos : from - 1 - (pos - (n - from)));
+}
+
+void TileCache::feed()
+{
+    if (!pre_on_ || !svc_ || !snap_)
+        return;
+    uint32_t n = snap_->albums();
+    int tile = px(tok::tileS);
+    size_t q = svc_->preloads();
+    while (q < kPreloadWindow && pre_i_ < n) {
+        if (bytes_ + kTileSCost > kPreloadShare) {
+            pre_i_ = n;
+            break;
+        }
+        uint32_t pos = pre_i_++;
+        ArtSource s;
+        if (!source(pre_album(pos), s))
+            continue;
+        uint64_t k = key(s, tile);
+        if (map_.count(k) || pending_.count(k))
+            continue;
+        if (svc_->preload(s, tile, k, (uint32_t)gen_, pos)) {
+            q++;
+        } else if (svc_->holding()) {
+            pre_i_ = pos;
+            break;
+        }
+    }
+    if (pre_i_ < n || q || pre_said_)
+        return;
+    pre_said_ = true;
+    size_t bytes = 0;
+    for (const auto& it : map_)
+        if (it.second.preloaded)
+            bytes += tile_cost(it.second.img);
+    log_info("funeos: preload memory tiles %zu, bytes %zu of %zu\n", preloaded(), bytes, kPreloadShare);
 }
 
 }

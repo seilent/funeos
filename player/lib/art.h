@@ -105,9 +105,10 @@ uint64_t art_id(const std::string& path, uint32_t off);
 enum class ArtPath : uint8_t { Decoded, Card, Page };
 
 struct ArtResult {
-    uint64_t id = 0;
+    uint64_t id = 0, key = 0;
     int px = 0;
-    bool ok = false, ahead = false, stopped = false, bad = false;
+    uint32_t gen = 0;
+    bool ok = false, ahead = false, stopped = false, bad = false, preload = false;
     ArtPath path = ArtPath::Decoded;
     Image img;
 };
@@ -264,6 +265,13 @@ public:
         return waiting_.load();
     }
     void clear_requests();
+    bool preload(const ArtSource& s, int px, uint64_t key, uint32_t gen, uint32_t pos);
+    uint32_t set_preload(bool on, int gap_ms);
+    size_t preloads()
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        return preloads_.size() + (fly_pre_ ? 1 : 0);
+    }
     void hold(bool on, HoldKind kind = HoldKind::Release, bool left = true, bool same = false);
     void reindex();
     bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
@@ -373,6 +381,9 @@ private:
         int px;
         ArtSource alt;
         bool pane = false;
+        uint64_t key = 0;
+        uint32_t gen = 0, pos = 0;
+        bool pre = false;
     };
     struct Read {
         std::string path;
@@ -477,7 +488,7 @@ private:
     std::thread th_;
     std::mutex mu_;
     MonoCond cv_;
-    std::deque<Job> jobs_, kept_, fills_;
+    std::deque<Job> jobs_, kept_, fills_, preloads_;
     std::deque<ThumbWrite> thumb_writes_;
     Job first_{};
     bool first_on_ = false;
@@ -491,6 +502,8 @@ private:
     bool run_promoted_ = false, run_first_ = false, run_posted_ = false, ahead_off_ = false;
     uint64_t fly_id_ = 0;
     int fly_px_ = -1;
+    bool fly_pre_ = false, preload_ok_ = false;
+    int64_t pre_gap_ns_ = 0, pre_next_ = 0;
     std::deque<uint64_t> renders_;
     std::atomic<uint32_t> renders_done_{0};
     std::atomic<bool> bt_play_{false};

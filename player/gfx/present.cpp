@@ -1114,18 +1114,21 @@ PresenterT<R565, Rows>::S PresenterT<R565, Rows>::last() const
 
 void PresenterT<R565, Rows>::begin_full()
 {
+    note(PresentOp::Full);
     if (!open_frame_)
         full_ = true;
 }
 
 void PresenterT<R565, Rows>::begin_cover(Rect r)
 {
+    note(PresentOp::Cover, r);
     if (!open_frame_)
         cover_ = cover_.unite(r.intersect(kScreen));
 }
 
 void PresenterT<R565, Rows>::present(Rect dirty)
 {
+    note(PresentOp::Dirty, dirty);
     presents_++;
     if (covers(dirty))
         fulls_++;
@@ -1134,6 +1137,14 @@ void PresenterT<R565, Rows>::present(Rect dirty)
 
 void PresenterT<R565, Rows>::present_warp()
 {
+    note(PresentOp::Warp);
+    presents_++;
+    dirty_ = kScreen;
+}
+
+void PresenterT<R565, Rows>::present_turn()
+{
+    note(PresentOp::Turn);
     presents_++;
     fulls_++;
     dirty_ = kScreen;
@@ -1266,6 +1277,7 @@ void PresenterT<R565, Rows>::check_post(int h, Rect allowed)
 
 void PresenterT<R565, Rows>::flip()
 {
+    note(PresentOp::Flip);
     if (show_call_ns_) {
         rest_est_ns_ += (clk() - show_call_ns_ - rest_est_ns_) / 8;
         show_call_ns_ = 0;

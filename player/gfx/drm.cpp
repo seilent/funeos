@@ -1146,6 +1146,7 @@ bool DrmPresenter::take_done(PanDone& d)
 
 void DrmPresenter::present(Rect dirty)
 {
+    note(PresentOp::Dirty, dirty);
     {
         std::lock_guard<std::mutex> lk(mu_);
         if (cpu_full_)
@@ -1159,6 +1160,15 @@ void DrmPresenter::present(Rect dirty)
 
 void DrmPresenter::present_warp()
 {
+    note(PresentOp::Warp);
+    mem_.present_warp();
+    if (on_)
+        drm_frame(kScreen);
+}
+
+void DrmPresenter::present_turn()
+{
+    note(PresentOp::Turn);
     mem_.present_warp();
     if (on_)
         drm_frame(kScreen);

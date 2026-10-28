@@ -52,6 +52,13 @@ struct PaceSeam {
     void* ctx = nullptr;
 };
 
+enum class PresentOp : uint8_t { Full, Cover, Dirty, Warp, Turn, Flip };
+
+struct PresentCall {
+    PresentOp op;
+    Rect r;
+};
+
 struct PaceFrame {
     int64_t spin_ns = -1, wake_ns = -1, gate_ns = 0;
     bool late = false, unlocked = false, missed = false, heavy = false, deferred = false;
@@ -200,6 +207,7 @@ public:
 
     ~PresenterT();
 
+    void record(std::vector<PresentCall>* v) { rec_ = v; }
     void set_marker(const std::string& path) { marker_ = path; }
     bool open(const std::string& spec, bool screen);
     bool open_fb(const std::string& spec, int fd, FbIoctl io, void* map);
@@ -246,7 +254,7 @@ public:
     void begin_cover(Rect r);
     void present(Rect portrait_dirty);
     void present_warp();
-    void present_turn() { present_warp(); }
+    void present_turn();
     bool fb_burst() const { return false; }
     bool burst_rows(const std::function<void(int, int)>&) { return false; }
     void flip();
@@ -256,6 +264,13 @@ public:
     void stop();
 
 private:
+    void note(PresentOp op, Rect r = {})
+    {
+        if (rec_)
+            rec_->push_back({op, r});
+    }
+
+    std::vector<PresentCall>* rec_ = nullptr;
     enum class Phase { Idle, Writing, Panning };
     enum class Pages { Auto, One, Two };
 
@@ -399,6 +414,7 @@ public:
 
     bool open(const std::string& spec, bool screen);
     bool open_drm(const std::string& spec, int fd, DrmIoctl io, DrmMap map);
+    void record(std::vector<PresentCall>* v) { rec_ = v; }
     void set_tefail(const std::string&) {}
     void begin_frame(int64_t, int64_t) {}
     int64_t next_tick(int64_t, int64_t fallback) const { return fallback; }
@@ -438,14 +454,18 @@ public:
     uint32_t fulls() const { return mem_.fulls(); }
     uint32_t diff_misses() const { return 0; }
 
-    void begin_full() {}
-    void begin_cover(Rect) {}
+    void begin_full() { note(PresentOp::Full); }
+    void begin_cover(Rect r) { note(PresentOp::Cover, r); }
     void present(Rect portrait_dirty);
     void present_warp();
-    void present_turn() { present_warp(); }
+    void present_turn();
     bool fb_burst() const { return false; }
     bool burst_rows(const std::function<void(int, int)>&) { return false; }
-    void flip() { mem_.flip(); }
+    void flip()
+    {
+        note(PresentOp::Flip);
+        mem_.flip();
+    }
     void sleep(bool on);
     void flush();
     void stop();
@@ -463,6 +483,11 @@ public:
     GpuStats gpu_stats() const;
 
 private:
+    void note(PresentOp op, Rect r = {})
+    {
+        if (rec_)
+            rec_->push_back({op, r});
+    }
     struct Buf {
         uint32_t handle = 0, fb = 0, pitch = 0;
         uint64_t size = 0;
@@ -501,6 +526,7 @@ private:
     void drm_dpms(uint64_t v);
     void drm_close();
 
+    std::vector<PresentCall>* rec_ = nullptr;
     PresenterT<X888, Rows> mem_;
     bool kick_ = false;
     bool on_ = false;

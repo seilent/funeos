@@ -94,7 +94,8 @@ constexpr int kVolumeFloorDb2 = -141;
 constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
                           10.4, 60};
 constexpr bool kPcmCleared = true;
-constexpr bool kUsbCleared = false;
+constexpr bool kUsbCleared = true;
+constexpr bool kUsbDac = false;
 constexpr int kOutputPortPcm = 1;
 constexpr int kOutputPortDop = 1;
 constexpr int kOutputPortOff = 0;
@@ -130,6 +131,7 @@ constexpr const char* kCardHost = "30b50000.mmc";
 constexpr Gadget kGadget = Gadget::Configfs;
 constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/funeos";
 constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/file";
+constexpr const char* kGadgetInquiry = "/sys/kernel/config/usb_gadget/funeos/functions/mass_storage.0/lun.0/inquiry_string";
 constexpr bool kUacFeedback = false;
 constexpr bool kSdManaged = true;
 constexpr MemBudget kMem{GateMode::Total, 268288, 96256, true, 72351744, 9437184, 2359296, 32, 4194304, 1048576, 262144,

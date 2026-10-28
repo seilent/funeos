@@ -15,7 +15,9 @@ constexpr int64_t kMtpHookMs = 300;
 
 inline std::vector<UsbMode> usb_picks()
 {
-    std::vector<UsbMode> v = {UsbMode::Prompt, UsbMode::Storage, UsbMode::Dock, UsbMode::Audio};
+    std::vector<UsbMode> v = {UsbMode::Prompt, UsbMode::Storage, UsbMode::Dock};
+    if (board::kUsbDac)
+        v.push_back(UsbMode::Audio);
     if (board::kMtp)
         v.push_back(UsbMode::Mtp);
     return v;
@@ -23,7 +25,7 @@ inline std::vector<UsbMode> usb_picks()
 enum class UsbLeave { Manual, Dock, PowerOff, Other, Audio };
 
 struct UsbPaths {
-    std::string gadget, udc, online, session, dock, start_ok, feedback;
+    std::string gadget, udc, online, session, dock, start_ok, feedback, inquiry;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
 

@@ -86,6 +86,7 @@ constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3
                           10.4, 60};
 constexpr bool kPcmCleared = true;
 constexpr bool kUsbCleared = true;
+constexpr bool kUsbDac = true;
 constexpr int kOutputPortPcm = 2;
 constexpr int kOutputPortDop = 2;
 constexpr int kOutputPortOff = -1;
@@ -130,6 +131,7 @@ constexpr const char* kCardHost = "";
 constexpr Gadget kGadget = Gadget::Configfs;
 constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/adb_demo";
 constexpr const char* kGadgetLun = "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/lun.0/file";
+constexpr const char* kGadgetInquiry = "/sys/kernel/config/usb_gadget/adb_demo/functions/mass_storage.0/inquiry_string";
 constexpr bool kUacFeedback = true;
 constexpr bool kSdManaged = true;
 constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 2796202, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,

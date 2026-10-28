@@ -5858,7 +5858,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 at += 600;
                 key(at, Ev::KnobCw);
                 key(at + 20, Ev::KnobCw);
-                if (board::kUsbCleared)
+                if (board::kUsbDac)
                     key(at + 40, Ev::KnobCw);
                 key(at + 200, Ev::KnobSelect);
                 end = at + 200 + ms;
@@ -6339,7 +6339,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         at += 600;
         key(at, Ev::KnobCw);
         key(at + 20, Ev::KnobCw);
-        if (board::kUsbCleared)
+        if (board::kUsbDac)
             key(at + 40, Ev::KnobCw);
         key(at + 200, Ev::KnobSelect);
         at += 1800;

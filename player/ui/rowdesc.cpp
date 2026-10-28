@@ -281,12 +281,18 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     }
     case K::Remote:
         return words("inlineRemote", kind::toggle, true, toggle, toggle_words);
-    case K::UsbMode:
-        if (board::kMtp)
-            return words("usbMode", kind::draft, true, {"prompt", "storage", "dock", "audio", "mtp"},
-                         {"PROMPT", "STORAGE", "DOCK", "AUDIO", "MTP"});
-        return words("usbMode", kind::draft, true, {"prompt", "storage", "dock", "audio"},
-                     {"PROMPT", "STORAGE", "DOCK", "AUDIO"});
+    case K::UsbMode: {
+        RowDesc d = words("usbMode", kind::draft, true, {"prompt", "storage", "dock"}, {"PROMPT", "STORAGE", "DOCK"});
+        if (board::kUsbDac) {
+            d.values.push_back("audio");
+            d.words.push_back("AUDIO");
+        }
+        if (board::kMtp) {
+            d.values.push_back("mtp");
+            d.words.push_back("MTP");
+        }
+        return d;
+    }
     case K::UsbFeedback: {
         RowDesc d = words("usbFeedback", kind::toggle, true, toggle, toggle_words);
         d.flags = {flag::boardOnly};

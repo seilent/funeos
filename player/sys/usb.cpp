@@ -52,6 +52,7 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     p.dock = dev_dir + "/dock";
     p.start_ok = root + "/tmp/start.ok";
     p.feedback = root + "/sys/class/uac_sa/uac_sa/dynamic_feedback";
+    p.inquiry = root + board::kGadgetInquiry;
     return p;
 }
 
@@ -449,7 +450,7 @@ bool Usb::set_row(UsbMode m, bool user, bool ask)
         mtp_tries_ = 0;
     }
     failed_ = false;
-    row_ = board::kUsbCleared ? m : UsbMode::Dock;
+    row_ = board::kUsbCleared && (m != UsbMode::Audio || board::kUsbDac) ? m : UsbMode::Dock;
     ask_ = ask;
     row_set_ = true;
     if (row_ != UsbMode::Storage)
@@ -500,7 +501,7 @@ int Usb::write_set(const char* functions, bool cls, bool audio)
     e = e ? e : ops_.put(p_.gadget + "/iManufacturer", board::kUsbMaker);
     e = e ? e : ops_.put(p_.gadget + "/iProduct", board::kDeviceName);
     if (!e)
-        inquiry(p_.gadget + "/f_mass_storage/inquiry_string");
+        inquiry(p_.inquiry);
     int f = ops_.put(p_.gadget + "/enable", "1");
     if (e || f)
         fprintf(stderr, "funeos: usb functions %s, write failed\n", functions);
@@ -525,7 +526,7 @@ int Usb::bind_set(UsbMode to)
         for (const auto& a : audio ? kUacAttrs : kStorageAttrs)
             e = e ? e : ops_.put(g + "/functions/" + fn + "/" + a.first, a.second);
     if (!e && to == UsbMode::Storage)
-        inquiry(g + "/functions/mass_storage.0/inquiry_string");
+        inquiry(p_.inquiry);
     ops_.put(g + "/UDC", "\n");
     for (const char* f : {"ffs.mtp", "mass_storage.0", "uac_sa.a"})
         if ((!fn || strcmp(f, fn) != 0) && exists(c + f))

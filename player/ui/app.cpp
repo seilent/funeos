@@ -5241,7 +5241,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
 bool App::usb_mode_to(UsbMode m, int64_t now)
 {
     if (m == UsbMode::Audio)
-        return enter_usb_dac(now);
+        return board::kUsbDac && enter_usb_dac(now);
     Prefs p = prefs();
     if (usb_dac_on()) {
         if (m != p.usb_mode) {
@@ -14097,7 +14097,7 @@ void App::frame_at(int64_t now, Presenter& p)
         std::vector<std::string> items = {"usb storage"};
         if (board::kMtp)
             items.push_back("mtp");
-        if (!usb_audio_refused())
+        if (board::kUsbDac && !usb_audio_refused())
             items.push_back("usb audio");
         items.push_back("cancel");
         open_dialog(DialogKind::Usb, "usb", items, player_ && player_->playing() ? (int)items.size() - 1 : 0, now);

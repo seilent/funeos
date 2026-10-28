@@ -86,6 +86,7 @@ constexpr EqCost kEqCost{0.0106, 0.0375, {23.62, 30.45, 44.46, 63.53}, {1.5, 2.6
                           11.4, 60};
 constexpr bool kPcmCleared = true;
 constexpr bool kUsbCleared = true;
+constexpr bool kUsbDac = true;
 constexpr int kOutputPortPcm = 2;
 constexpr int kOutputPortDop = 2;
 constexpr int kOutputPortOff = -1;
@@ -121,6 +122,7 @@ constexpr const char* kCardHost = "";
 constexpr Gadget kGadget = Gadget::AndroidUsb;
 constexpr const char* kGadgetPath = "/sys/class/android_usb/android0";
 constexpr const char* kGadgetLun = "/sys/class/android_usb/android0/f_mass_storage/lun/file";
+constexpr const char* kGadgetInquiry = "/sys/class/android_usb/android0/f_mass_storage/inquiry_string";
 constexpr bool kUacFeedback = false;
 constexpr bool kSdManaged = true;
 constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3614884,

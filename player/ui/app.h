@@ -39,6 +39,7 @@
 #include "hub.h"
 #include "detail.h"
 #include "eqpage.h"
+#include "frame.h"
 #include "hud.h"
 #include "keyboard.h"
 #include "lyroff.h"
@@ -432,6 +433,7 @@ public:
     bool lyrics_key() const;
     bool lyrics_hold() const;
     int64_t saver_line_due() const;
+    static constexpr uint16_t kLayerMenu = 1, kLayerQp = 2;
 #ifndef FD_ALSA
     void shot_full_redraw()
     {
@@ -442,6 +444,14 @@ public:
     bool shot_pan_layers(bool front, int64_t now) { return pan_layers(front, now); }
     bool shot_menu_levels_ok() const { return menu_level_ok_; }
     void shot_pan_frame(int64_t now, fx t, const Surface& dst) { pan_frame(now, t, dst); }
+#ifndef FD_ROT
+    Rect shot_cpu_frame(const Frame& f, Presenter& p) { return cpu_frame(f, p, now_); }
+    const FrameSources& shot_frame_sources() const { return home_src_; }
+    size_t shot_frame_scratch() const { return frame_sc_.bytes(); }
+    const Frame& shot_home_frame() const { return home_fr_[home_fi_]; }
+    void shot_home_paint(Canvas& c) { home_paint(home_fr_[home_fi_], c, now_); }
+    void shot_front_paint(Canvas& c) { render_front(c, now_, false); }
+#endif
     void shot_pan_qp_at(int64_t at, bool presses);
     void shot_pan_menu_at(int64_t at, int64_t press_at);
     void shot_press_return(bool on) { press_return_on_ = on; }
@@ -782,7 +792,7 @@ private:
     int exit_span() const;
     void home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar);
     void render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, const Rec& bar, bool show_bar, bool peek,
-                     int watermark_a, int64_t press_at);
+                     int watermark_a, int64_t press_at, int peek_a = -1);
     Rect draw_home(int64_t now, Presenter& p);
     void draw_warp(int64_t now, int64_t at, Presenter& p);
     Rect draw_page(int64_t now, Presenter& p);
@@ -1246,10 +1256,26 @@ private:
     void draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy);
     fx peek_alpha(int64_t now) const;
     int ring_alpha(int64_t now) const;
-    void render_front(Canvas& c, int64_t now, bool hide_focus);
+    void render_front(Canvas& c, int64_t now, bool hide_focus, int menu_a = -1);
     void draw_pan(int64_t now, Presenter& p);
     void pan_frame(int64_t now, fx t, const Surface& dst);
     void pan_frame_project(int64_t now, fx t, const Surface& dst);
+#ifndef FD_ROT
+    struct HomeSrc : FrameSources {
+        App* app = nullptr;
+        bool layer(uint16_t id, LayerRef& r) const override;
+    };
+    void home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, const Rec& bar, int pa, int ra);
+    void home_paint(const Frame& f, Canvas& c, int64_t now);
+    void front_ops(Frame& f);
+    void pan_prep(int64_t now, fx t);
+    void pan_head(Frame& f);
+    void pan_ops(Frame& f, int64_t now, fx t);
+    void pan_compose(const Frame& f, const Surface& dst);
+    void cpu_begin(const Frame& f, Presenter& p);
+    Rect cpu_draw(const Frame& f, Presenter& p, int64_t now);
+    Rect cpu_frame(const Frame& f, Presenter& p, int64_t now);
+#endif
     Rect pan_watermark(fx t);
     Rect watermark_rect() const;
     void pan_press_pick(bool front, int64_t now);
@@ -1714,6 +1740,16 @@ private:
     Tween pan_, peek_enter_, peek_exit_;
     int peek_drawn_ = -1, ring_drawn_ = -1;
     Sprite peek_sprite_, menu_sprite_;
+#ifndef FD_ROT
+    HomeSrc home_src_;
+    FrameScratch frame_sc_;
+    std::vector<Rec> paint_recs_;
+    Frame home_fr_[2];
+    int home_fi_ = 0;
+    uint32_t peek_ver_ = 0, ring_ver_ = 0;
+    std::vector<uint32_t> item_ver_;
+    bool home_retry_ = false;
+#endif
     Rect menu_bar_, menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;
     bool touch_menu_ = false;

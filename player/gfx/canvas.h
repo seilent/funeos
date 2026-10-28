@@ -124,13 +124,19 @@ public:
     using S = SurfaceT<F, L>;
 
     CanvasT() = default;
-    explicit CanvasT(S s, uint8_t* mask = nullptr) : s_(s), mask_(mask), clip_(s.rect()) {}
+    explicit CanvasT(S s, uint8_t* mask = nullptr) : s_(s), mask_(mask), bound_(s.rect()), clip_(s.rect()) {}
     explicit CanvasT(LayerT<F, L>& l) : CanvasT(l.surface(), l.mask.data()) {}
 
     S surface() const { return s_; }
     uint8_t* mask() const { return mask_; }
-    void set_clip(Rect r) { clip_ = r.intersect(s_.rect()); }
+    void set_clip(Rect r) { clip_ = r.intersect(bound_); }
     Rect clip() const { return clip_; }
+    void set_bound(Rect r)
+    {
+        bound_ = r.intersect(s_.rect());
+        clip_ = clip_.intersect(bound_);
+    }
+    Rect bound() const { return bound_; }
 
     void fill(Rect r, uint32_t rgb);
     void ground(Rect r, uint32_t rgb);
@@ -152,6 +158,7 @@ private:
 
     S s_;
     uint8_t* mask_ = nullptr;
+    Rect bound_ = kScreen;
     Rect clip_ = kScreen;
 };
 

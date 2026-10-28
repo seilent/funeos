@@ -1355,6 +1355,14 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
 }
 #endif
 
+struct ShotAct {
+    int at;
+    std::function<void(int)> fn;
+    bool wait = false;
+};
+
+constexpr int kShotWaitMs = 2000;
+
 int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
 {
 #ifndef FD_ALSA
@@ -1526,7 +1534,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             app.set_playlists(std::make_shared<const PlaylistSet>(std::move(lists)));
     }
     auto num = [&](size_t i, int def) { return f.size() > i && !f[i].empty() ? atoi(f[i].c_str()) : def; };
-    std::vector<std::pair<int, std::function<void(int)>>> acts;
+    std::vector<ShotAct> acts;
     int end = 1000;
     Image boot_img;
     bool lit = false;
@@ -1543,7 +1551,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     Src key_src = board::kHasNav && kind != "nav" ? Src::Remote : Src::Board;
     auto key = [&](int at, Ev k) {
         bool nav = key_src == Src::Board && (k == Ev::VolUp || k == Ev::VolDown);
-        acts.push_back({at, [&app, k, nav, key_src](int t) { app.event({k, t, 0, 0, key_src, nav}, t); }});
+        bool wait = key_src == Src::Remote && k != Ev::VolUpRelease && k != Ev::VolDownRelease;
+        acts.push_back({at, [&app, k, nav, key_src](int t) { app.event({k, t, 0, 0, key_src, nav}, t); }, wait});
     };
     auto tab = [&](int at, Ev k, bool coarse) {
         if (!board::kHasNav || board::kPrevNextVol) {
@@ -5105,7 +5114,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         key(end, Ev::KnobSelect);
         end += 1000;
     }
-    std::stable_sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::stable_sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.at < b.at; });
     size_t next = 0;
     std::string frames = env("FUNEOS_SHOT_FRAMES", "");
     int fps = std::max(1, atoi(env("FUNEOS_SHOT_FPS", "30").c_str()));
@@ -5114,11 +5123,35 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         fprintf(stderr, "funeos: frames dir %s not made\n", frames.c_str());
         return 1;
     }
+    auto moving = [&app] {
+        Over o = app.overlay();
+        return app.overlay_moving() &&
+               (o == Over::Sheet || o == Over::Dialog || o == Over::Jump || o == Over::Keyboard);
+    };
+    int due = -1, waited = 0;
     for (int t = 0;; t = std::min(t + kStep, end)) {
         app.drain(t);
-        while (next < acts.size() && t >= acts[next].first) {
-            link_t = acts[next].first;
-            acts[next].second(acts[next].first);
+        while (next < acts.size() && t >= acts[next].at) {
+            if (acts[next].wait && moving()) {
+                if (due < 0)
+                    due = acts[next].at;
+                waited += kStep;
+                if (waited > kShotWaitMs) {
+                    fprintf(stderr, "funeos: %s: overlay still moving %d ms after a step due at %d\n", path.c_str(),
+                            waited, due);
+                    return 1;
+                }
+                for (size_t i = next; i < acts.size(); i++)
+                    acts[i].at += kStep;
+                end += kStep;
+                if (idx == 0)
+                    from += kStep;
+                break;
+            }
+            due = -1;
+            waited = 0;
+            link_t = acts[next].at;
+            acts[next].fn(acts[next].at);
             next++;
         }
         link_t = t;

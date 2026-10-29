@@ -199,6 +199,8 @@ public:
     uint32_t track_asks() const { return track_asks_.load(); }
     size_t track_ram() const { return track_ram_.load(); }
     uint32_t track_unwritten() const { return track_unwritten_.load(); }
+    uint32_t track_puts() const { return track_puts_.load(); }
+    bool track_dirty() const { return track_dirty_.load(); }
 
     void set_link(bool up, uint32_t gen);
     void set_clock(int64_t unix_ms, uint8_t source, int64_t anchor_s);
@@ -437,6 +439,8 @@ private:
     std::atomic<uint32_t> track_asks_{0};
     std::atomic<size_t> track_ram_{0};
     std::atomic<uint32_t> track_unwritten_{0};
+    std::atomic<uint32_t> track_puts_{0};
+    std::atomic<bool> track_dirty_{false};
     int64_t events_retry_at_ = 0;
 };
 

@@ -2493,6 +2493,7 @@ void SvcManager::io_loop()
         tsave = saved + gap;
         track_ram_ = tracks.ram();
         track_unwritten_ = tracks.unwritten();
+        track_dirty_ = tracks.dirty();
     };
     auto deliver = [&](Done&& d) {
         {
@@ -2623,6 +2624,7 @@ void SvcManager::io_loop()
             if (tracks.skipped())
                 fprintf(stderr, "funeos: svc: %s: %u records not read\n", j.text.c_str(), tracks.skipped());
             track_ram_ = tracks.ram();
+            track_dirty_ = tracks.dirty();
             break;
         case Job::TracksGet:
             d.ok = ours() && j.key == tracks.key();
@@ -2653,6 +2655,8 @@ void SvcManager::io_loop()
             }
             track_ram_ = tracks.ram();
             track_unwritten_ = tracks.unwritten();
+            track_dirty_ = tracks.dirty();
+            track_puts_ += (uint32_t)j.views.size();
             break;
         }
         case Job::TracksKeep: {

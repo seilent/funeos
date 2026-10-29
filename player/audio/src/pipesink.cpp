@@ -130,6 +130,7 @@ bool PipeSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest&)
     open_ = true;
     drained_ = false;
     bound_ = false;
+    command("Resume");
     return true;
 }
 
@@ -273,6 +274,7 @@ uint32_t PipeSink::pipe_delay()
 void PipeSink::flush()
 {
     command("Drop");
+    command("Resume");
     rs_.reset();
     unsent_ = 0;
     bound_ = false;
@@ -294,8 +296,10 @@ void PipeSink::drain()
 
 void PipeSink::close()
 {
-    if (open_ && !drained_)
+    if (open_ && !drained_) {
         command("Drop");
+        command("Pause");
+    }
     open_ = false;
     drained_ = false;
     holding_ = false;

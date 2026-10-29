@@ -236,6 +236,8 @@ void BtPage::build(int64_t now)
         bool a2dp = false;
         for (const BtPcm& c : m_.pcms)
             a2dp = a2dp || (c.device == d.path && c.transport == "A2DP-source");
+        h.audio = a2dp;
+        h.connecting = d.path == m_.connect_target;
         if (open)
             h.state = "audio active";
         else if (d.path == m_.connect_target)
@@ -561,7 +563,7 @@ void BtPage::headset_action(int row)
             post(BtCommand::Pair, h.path);
         return;
     }
-    post(h.connected ? BtCommand::Disconnect : BtCommand::Connect, h.path);
+    post(h.connected && (h.audio || h.connecting) ? BtCommand::Disconnect : BtCommand::Connect, h.path);
 }
 
 bool BtPage::header_closes() const

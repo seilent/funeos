@@ -26,11 +26,11 @@ public:
     enum Pivot { Phone, Pairing, Headphones, Eq, Settings };
     struct HRow {
         std::string path, name, state;
-        bool connected = false, search = false, found = false;
+        bool connected = false, search = false, found = false, audio = false, connecting = false;
         bool operator==(const HRow& o) const
         {
             return path == o.path && name == o.name && state == o.state && connected == o.connected && search == o.search &&
-                   found == o.found;
+                   found == o.found && audio == o.audio && connecting == o.connecting;
         }
         bool operator!=(const HRow& o) const { return !(*this == o); }
     };

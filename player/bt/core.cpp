@@ -1671,8 +1671,12 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
             m_.connect_failed = cn->second;
             dirty_ = true;
         }
+        std::string path = cn->second;
         connects_.erase(cn);
         set_connecting();
+        const BtDevice* d = dev(path);
+        if (busy && d && has(d->uuids, kBtSinkUuid))
+            audio_soon(*d, now);
     }
     auto pr = pairs_.find(id);
     if (pr != pairs_.end()) {
@@ -1886,8 +1890,12 @@ void BtCore::run_boot(int64_t now)
         return;
     allowed_headset_ = m_.last_headset;
     const BtDevice* d = dev(m_.last_headset);
-    if (!d || d->connected)
+    if (!d)
         return;
+    if (d->connected) {
+        audio_soon(*d, now);
+        return;
+    }
     if (m_.window == BtWindow::Source)
         search_resume_ = d->path;
     else
@@ -2001,6 +2009,53 @@ void BtCore::want(int64_t now)
         run_start(Kind::Once, h, -1, now);
     }
     run_send();
+}
+
+void BtCore::audio_soon(const BtDevice& d, int64_t now)
+{
+    if (m_.role != BtRole::Headphones || !m_.output_bt || none_role() || !ready_ || sw_.active || gated() ||
+        suspending() || !d.connected || audio_up(d.path))
+        return;
+    if (d.by_call && run_.active && run_.target == d.path)
+        return;
+    if (run_.active && run_.target == d.path && (run_.call || run_.audio_by >= 0))
+        return;
+    for (auto& c : connects_)
+        if (c.second == d.path)
+            return;
+    if (m_.window == BtWindow::Source) {
+        search_resume_ = d.path;
+        return;
+    }
+    int64_t at = now + kBtHeadsetAudioMs;
+    bool waiting = run_.active && run_.target == d.path;
+    if (waiting && run_.at >= 0 && run_.at <= now)
+        return;
+    if (waiting && run_.at >= 0 && run_.at < at)
+        at = run_.at;
+    log_info("funeos: bluetooth %s connected with no audio at %lld ms, connecting audio in %lld ms\n",
+             d.address.empty() ? d.path.c_str() : d.address.c_str(), (long long)now, (long long)(at - now));
+    if (waiting) {
+        run_.at = at;
+        return;
+    }
+    run_start(Kind::Once, d.path, at, now);
+}
+
+bool BtCore::saved_up() const
+{
+    const std::string& h = allowed_headset_.empty() ? m_.last_headset : allowed_headset_;
+    if (h.empty())
+        return false;
+    if (sw_.active && sw_.target == h)
+        return true;
+    for (const BtDevice& d : m_.devices)
+        if (d.path == h && d.connected && !removing_.count(h))
+            return true;
+    for (auto& c : connects_)
+        if (c.second == h)
+            return true;
+    return run_.active && run_.user && run_.target == h;
 }
 
 void BtCore::run_fire(int64_t now)
@@ -2528,6 +2583,8 @@ void BtCore::set_role(BtRole r, const std::string& target, int64_t now)
     watch_ = Watch();
     entry_ = r == BtRole::Receiver && m_.live;
     search_resume_.clear();
+    if (r == BtRole::Headphones && !target.empty())
+        allowed_headset_ = target;
     begin_switch(r, target, false, now);
     sw_.reconnect = false;
 }
@@ -2547,6 +2604,7 @@ void BtCore::connect(const std::string& path, int64_t now)
     if (sw_.active && headset && want == sw_.role) {
         sw_.target = path;
         sw_.boot = false;
+        allowed_headset_ = path;
         return;
     }
     if (want != m_.role || !ready_) {
@@ -2742,12 +2800,15 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
     if (method == "AuthorizeService") {
         const auto& allow = m_.role == BtRole::Receiver ? kReceiverAllow : kHeadphonesAllow;
         const BtDevice* d = dev(device);
-        bool saved = m_.output_bt && (device == allowed_headset_ || device == m_.last_headset);
+        bool saved = m_.output_bt && (device == allowed_headset_ || (device == m_.last_headset &&
+                                                                       (allowed_headset_.empty() || !saved_up())));
         bool other = (!m_.last_phone.empty() && device != m_.last_phone && audio_up(m_.last_phone)) ||
                      (!handoff_.old.empty() && device == handoff_.old);
         bool who = m_.role == BtRole::Receiver
                        ? !none_role() && !other && !(d && has(d->uuids, kBtSinkUuid) && !has(d->uuids, kBtSourceUuid))
-                       : !device.empty() && (saved || device == m_.pair_target);
+                       : !device.empty() && (saved || device == m_.pair_target ||
+                                             (m_.output_bt && d && d->paired && has(d->uuids, kBtSinkUuid) &&
+                                              !candidate(*d) && !saved_up()));
         bool ok = false;
         for (auto& a : allow)
             if (who && uuid.compare(0, 8, a) == 0)
@@ -2823,6 +2884,7 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
             m_.connect_failed.clear();
         d.checked = false;
         d.by_run = run_.active && run_.target == d.path && user_connect_ != d.path;
+        d.by_call = run_.active && run_.call && run_.target == d.path;
         if (user_connect_ == d.path)
             user_connect_.clear();
         if (run_.active && run_.call && d.path == run_.target)
@@ -2832,7 +2894,7 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
     }
     if (!d.connected) {
         d.connected_at = -1;
-        d.by_run = false;
+        d.by_run = d.by_call = false;
         d.avrcp = false;
         d.checked = false;
         if (watch_.dev == d.path)
@@ -2916,7 +2978,8 @@ void BtCore::check_device(BtDevice& d, int64_t now)
         return;
     d.checked = true;
     bool fits = has(d.uuids, want) && !none_role();
-    if (m_.role == BtRole::Headphones && fits && !allowed_headset_.empty() && d.path != allowed_headset_)
+    if (m_.role == BtRole::Headphones && fits &&
+        (candidate(d) || (!allowed_headset_.empty() && d.path != allowed_headset_ && saved_up())))
         fits = false;
     if (!fits) {
         if (candidate(d))
@@ -2928,8 +2991,12 @@ void BtCore::check_device(BtDevice& d, int64_t now)
     }
     if (m_.role == BtRole::Headphones) {
         m_.last_headset = d.path;
+        allowed_headset_ = d.path;
         if (run_.active && run_.target != d.path)
             run_clear();
+        if (search_resume_ != d.path)
+            search_resume_.clear();
+        audio_soon(d, now);
     }
     dirty_ = true;
 }

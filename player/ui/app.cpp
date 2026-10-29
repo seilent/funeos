@@ -12480,7 +12480,7 @@ void App::headset_tap(const BtCommand& c)
     bool headset = c.type == BtCommand::Pair || (c.type == BtCommand::Connect && d && bt_headset(*d));
     if (!headset)
         return;
-    if (audio_off()) {
+    if (!prefs().bt_audio) {
         Prefs p = prefs();
         p.bt_audio = true;
         log_info("funeos: bluetooth headset tap, bluetooth on\n");

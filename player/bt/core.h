@@ -33,6 +33,7 @@ constexpr int64_t kBtStallMs = 2000;
 constexpr int64_t kBtStallPlayMs = 500;
 constexpr int64_t kBtStallGapMs = 10000;
 constexpr int64_t kBtAudioWaitMs = 10000;
+constexpr int64_t kBtHeadsetAudioMs = 2000;
 constexpr int64_t kBtBusyMs = 2000;
 constexpr int64_t kBtWantGapMs = 60000;
 constexpr int64_t kBtFastMs = 120000;
@@ -51,7 +52,7 @@ struct BtDevice {
     std::vector<std::string> uuids;
     int64_t connected_at = -1, paired_at = -1, avrcp_at = -1;
     bool window_paired = false, checked = false;
-    bool absolute = false, by_run = false;
+    bool absolute = false, by_run = false, by_call = false;
 };
 
 struct BtPcm {
@@ -298,6 +299,8 @@ private:
     void switch_uuids(int64_t now);
     void switch_done(int64_t now);
     void run_boot(int64_t now);
+    void audio_soon(const BtDevice& d, int64_t now);
+    bool saved_up() const;
     void run_start(Kind k, const std::string& target, int64_t at, int64_t now);
     void run_clear();
     void run_fail();

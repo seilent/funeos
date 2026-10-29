@@ -626,7 +626,7 @@ void NetService::commands()
                     fail_all(NetResult::NoNetwork, "link changed");
                 cache_.clear();
                 ip_ = c.text;
-                sntp_done_ = false;
+                sntp_reset();
                 line("link %s gen %u", ip_.empty() ? "down" : "up", c.gen);
             }
             gen_ = c.gen;
@@ -642,6 +642,8 @@ void NetService::commands()
         case Cmd::Netoff:
             if (c.on && !off_)
                 fail_all(NetResult::NoNetwork, "netoff");
+            if (!c.on && off_ && !sntp_got_)
+                sntp_reset();
             off_ = c.on;
             if (!off_ && link_.load())
                 sntp_start();
@@ -1662,11 +1664,28 @@ void NetService::sntp_start()
     if (o_.sntp_host.empty() || sntp_done_ || clock_->has_anchor())
         return;
     sntp_done_ = true;
+    sntp_send();
+}
+
+void NetService::sntp_reset()
+{
+    sntp_done_ = false;
+    sntp_got_ = false;
+    sntp_retry_at_ = -1;
+    sntp_miss_at_ = -1;
+    sntp_retries_ = 0;
+}
+
+void NetService::sntp_send()
+{
     resolve(o_.sntp_host, [this](int rc, uint32_t addr, const std::string& why) {
         if (rc) {
             sntp_end(false, "dns " + why);
             return;
         }
+        auto hit = cache_.find(o_.sntp_host);
+        if (hit != cache_.end() && !hit->second.addrs.empty())
+            addr = hit->second.addrs[sntp_retries_ % hit->second.addrs.size()];
         sntp_fd_ = socket(AF_INET, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
         sockaddr_in a = sock_addr(addr, o_.sntp_port);
         uint8_t q[kSntpBytes];
@@ -1715,6 +1734,15 @@ void NetService::sntp_end(bool ok, const std::string& why)
     }
     sntp_ev_ = 0;
     sntp_until_ = -1;
+    sntp_retry_at_ = -1;
+    sntp_got_ = sntp_got_ || ok;
+    if (!ok && (why == "no answer" || why == "send" || why == "recv" || why.compare(0, 4, "dns ") == 0)) {
+        int64_t now = mono_ms();
+        if (sntp_miss_at_ < 0)
+            sntp_miss_at_ = now;
+        if (sntp_retries_ < o_.sntp_retry_ms.size())
+            sntp_retry_at_ = std::max(now, sntp_miss_at_ + o_.sntp_retry_ms[sntp_retries_++]);
+    }
     std::lock_guard<std::mutex> l(smu_);
     if (ok) {
         st_.sntp_ok++;
@@ -1745,6 +1773,7 @@ int64_t NetService::next_deadline() const
     for (auto& l : lookups_)
         at_most(l.second->until);
     at_most(sntp_until_);
+    at_most(sntp_retry_at_);
     return at;
 }
 
@@ -1794,6 +1823,11 @@ void NetService::timers(int64_t now)
     }
     if (sntp_until_ >= 0 && now >= sntp_until_)
         sntp_end(false, "no answer");
+    if (sntp_retry_at_ >= 0 && now >= sntp_retry_at_) {
+        sntp_retry_at_ = -1;
+        if (link_.load() && !off_ && sntp_fd_ < 0 && !clock_->has_anchor())
+            sntp_send();
+    }
 }
 
 }

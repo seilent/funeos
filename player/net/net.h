@@ -85,6 +85,7 @@ struct NetOptions {
     int dns_port = 53, dns_try_ms = 2000, dns_tries = 2;
     std::string sntp_host = "pool.ntp.org";
     int sntp_port = 123, sntp_ms = 3000;
+    std::vector<int> sntp_retry_ms = {5000, 15000};
     int idle_keep_ms = 30000, cap = kNetSlots;
     NetClock* clock = nullptr;
     WifiSend* wifi = nullptr;
@@ -167,6 +168,8 @@ private:
     void timers(int64_t now);
     int64_t next_deadline() const;
     void sntp_start();
+    void sntp_reset();
+    void sntp_send();
     void sntp_read();
     void sntp_end(bool ok, const std::string& why);
     void line(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -207,8 +210,9 @@ private:
     int sntp_fd_ = -1;
     uint32_t sntp_ev_ = 0;
     uint64_t sntp_x_ = 0;
-    int64_t sntp_until_ = -1;
-    bool sntp_done_ = false;
+    int64_t sntp_until_ = -1, sntp_retry_at_ = -1, sntp_miss_at_ = -1;
+    size_t sntp_retries_ = 0;
+    bool sntp_done_ = false, sntp_got_ = false;
 };
 
 int64_t net_now_ms();

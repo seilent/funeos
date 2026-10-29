@@ -708,7 +708,6 @@ void Player::set_card_ready(bool on)
 void Player::restore_spot(fa::PlayState st)
 {
     stashed_ = false;
-    bool boot = first_;
     Resume mode = first_ ? resume_ : Resume::Position;
     first_ = false;
     st.repeat = q_.repeat();
@@ -728,8 +727,7 @@ void Player::restore_spot(fa::PlayState st)
     saved_rev_ = q_.rev();
     queue_saved_ = true;
     last_key_ = current_key();
-    if (!boot)
-        restores_++;
+    restores_++;
     log_info("funeos: restored %u tracks at %u, %llu frames, paused, %s\n", q_.count(), q_.current_row(),
              (unsigned long long)st.position, card_.c_str());
 }

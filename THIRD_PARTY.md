@@ -71,7 +71,7 @@ assets of `bluetoothd` and `bluealsad` and prints their sha256.
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
-| uMTP-Responder | 1.8.1 with `player/mtp/patches/0001-names-part-files-write-errors.patch` and `0002-funeos-channel.patch` | GPL-3.0-or-later | https://github.com/viveris/uMTP-Responder | `umtprd-1.8.1-funeos-src.tar.gz` (the upstream `umtprd-1.8.1.tar.gz`, the patches, the tests and `player/mtp/build.sh`) |
+| uMTP-Responder | 1.8.1 with `player/mtp/patches/0001-names-part-files-write-errors.patch`, `0002-funeos-channel.patch`, `0003-scrobbler-log-visible.patch` and `0004-ffs-io-thread-survives-an-endpoint-reset.patch` | GPL-3.0-or-later | https://github.com/viveris/uMTP-Responder | `umtprd-1.8.1-funeos-src.tar.gz` (the upstream `umtprd-1.8.1.tar.gz`, the patches, the tests and `player/mtp/build.sh`) |
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 

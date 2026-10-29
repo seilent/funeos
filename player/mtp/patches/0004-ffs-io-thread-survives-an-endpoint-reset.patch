@@ -1,0 +1,182 @@
+--- a/inc/mtp.h
++++ b/inc/mtp.h
+@@ -98,6 +98,7 @@
+ typedef struct mtp_ctx_
+ {
+ 	uint32_t session_id;
++	int session_seq;
+ 
+ 	mtp_usb_cfg usb_cfg;
+ 
+--- a/inc/usb_gadget_fct.h
++++ b/inc/usb_gadget_fct.h
+@@ -36,6 +36,7 @@
+ int handle_ep0(usb_gadget * ctx);
+ int handle_ffs_ep0(usb_gadget * ctx);
+ int is_usb_up(usb_gadget * ctx);
++void ffs_drop_session(void);
+ 
+ void deinit_usb_mtp_gadget(usb_gadget * usbctx);
+ #endif
+--- a/inc/usb_gadget.h
++++ b/inc/usb_gadget.h
+@@ -179,6 +179,7 @@
+ 	int wait_connection;
+ 	pthread_t thread;
+ 	int thread_not_started;
++	int enable_seq;
+ 
+ }usb_gadget;
+ 
+--- a/src/mtp.c
++++ b/src/mtp.c
+@@ -28,6 +28,7 @@
+ #include <inttypes.h>
+ #include <pthread.h>
+ #include <sys/types.h>
++#include <errno.h>
+ #include <fcntl.h>
+ #include <stdio.h>
+ #include <string.h>
+@@ -473,7 +474,10 @@
+ 	if(!ctx)
+ 		return 0;
+ 
+-	size = read_usb(ctx->usb_ctx, ctx->rdbuffer, ctx->usb_rd_buffer_max_size);
++	do
++	{
++		size = read_usb(ctx->usb_ctx, ctx->rdbuffer, ctx->usb_rd_buffer_max_size);
++	}while( size < 0 && errno == EINTR );
+ 
+ 	if(size>=0)
+ 	{
+--- a/src/mtp_operations/mtp_op_opensession.c
++++ b/src/mtp_operations/mtp_op_opensession.c
+@@ -32,6 +32,7 @@
+ #include "mtp_helpers.h"
+ #include "mtp_constant.h"
+ #include "mtp_operations.h"
++#include "usb_gadget_fct.h"
+ 
+ #include "logs_out.h"
+ 
+@@ -39,6 +40,7 @@
+ {
+ 	int i;
+ 	uint32_t id;
++	int seq;
+ 
+ 	id = peek(mtp_packet_hdr, sizeof(MTP_PACKET_HEADER), 4); // Get param 1
+ 
+@@ -47,6 +49,11 @@
+ 		return MTP_RESPONSE_INVALID_PARAMETER;
+ 	}
+ 
++	seq = __atomic_load_n(&((usb_gadget *)ctx->usb_ctx)->enable_seq, __ATOMIC_SEQ_CST);
++
++	if(ctx->fs_db && ctx->session_seq != seq)
++		ffs_drop_session();
++
+ 	if(ctx->fs_db)
+ 	{
+ 		ret_params[0] = ctx->session_id;
+@@ -55,6 +62,7 @@
+ 	}
+ 
+ 	ctx->session_id = id;
++	ctx->session_seq = seq;
+ 
+ 	ctx->fs_db = init_fs_db(ctx);
+ 	if( !ctx->fs_db )
+--- a/src/umtprd.c
++++ b/src/umtprd.c
+@@ -59,6 +59,7 @@
+ {
+ 	usb_gadget * ctx;
+ 	int ret;
++	int seq;
+ 
+ 	prctl(PR_SET_NAME, (unsigned long) __func__);
+ 
+@@ -66,10 +67,22 @@
+ 
+ 	while (is_usb_up(ctx))
+ 	{
++		seq = __atomic_load_n(&ctx->enable_seq, __ATOMIC_SEQ_CST);
+ 		ret = mtp_incoming_packet(mtp_context);
+ 		if(ret < 0)
+ 		{
+-			ctx->stop = 1;
++			if( !mtp_context->usb_cfg.usb_functionfs_mode )
++			{
++				ctx->stop = 1;
++				continue;
++			}
++
++			if( !is_usb_up(ctx) )
++				break;
++
++			ffs_drop_session();
++			while( is_usb_up(ctx) && __atomic_load_n(&ctx->enable_seq, __ATOMIC_SEQ_CST) == seq )
++				usleep(20 * 1000);
+ 		}
+ 	}
+ 
+--- a/src/usb_gadget.c
++++ b/src/usb_gadget.c
+@@ -730,6 +730,24 @@
+ 	return 1;
+ }
+ 
++void ffs_drop_session(void)
++{
++	if ( !pthread_mutex_lock( &mtp_context->inotify_mutex ) )
++	{
++		fn_part_drop(mtp_context);
++		deinit_fs_db(mtp_context->fs_db);
++		mtp_context->fs_db = 0;
++		if ( pthread_mutex_unlock( &mtp_context->inotify_mutex ) )
++		{
++			PRINT_ERROR("ffs_drop_session : Mutex unlock error !");
++		}
++	}
++	else
++	{
++		PRINT_ERROR("ffs_drop_session : Mutex error !");
++	}
++}
++
+ // Function FS mode handler
+ int handle_ffs_ep0(usb_gadget * ctx)
+ {
+@@ -794,6 +812,7 @@
+ 
+ 				if (!status)
+ 				{
++					__atomic_add_fetch(&ctx->enable_seq, 1, __ATOMIC_SEQ_CST);
+ 					ctx->stop = 0;
+ 					if( ctx->thread_not_started )
+ 						ctx->thread_not_started = pthread_create(&ctx->thread, NULL, io_thread, ctx);
+@@ -816,21 +835,7 @@
+ 				// But don't close the endpoints !
+ 				ctx->stop = 0;
+ 
+-				// Drop the file system db
+-				if ( !pthread_mutex_lock( &mtp_context->inotify_mutex ) )
+-				{
+-					fn_part_drop(mtp_context);
+-					deinit_fs_db(mtp_context->fs_db);
+-					mtp_context->fs_db = 0;
+-					if ( pthread_mutex_unlock( &mtp_context->inotify_mutex ) )
+-					{
+-						PRINT_ERROR("handle_ffs_ep0 : Mutex unlock error !");
+-					}
+-				}
+-				else
+-				{
+-					PRINT_ERROR("handle_ffs_ep0 : Mutex error !");
+-				}
++				ffs_drop_session();
+ 				break;
+ 			case FUNCTIONFS_SETUP:
+ 				PRINT_DEBUG("EP0 FFS SETUP");

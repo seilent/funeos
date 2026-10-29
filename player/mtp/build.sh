@@ -85,6 +85,7 @@ build() {
         "$cc" "${fl[@]}" -std=gnu11 -Wall -Wextra -I"$src/inc" -o "$out/$target/name_test" "$here/tests/name_test.c" \
             "$src/src/funeos_name.c" "$src/src/usbstring.c" "${lf[@]}"
         "$cc" "${fl[@]}" -std=gnu11 -Wall -Wextra -o "$out/$target/op_test" "$here/tests/op_test.c" "${lf[@]}"
+        "$cc" -O2 -std=gnu11 -Wall -Wextra -shared -fPIC -o "$out/$target/fault_io.so" "$here/tests/fault_io.c" -ldl
     fi
     echo "mtp/build.sh: $out/$target/umtprd $(wc -c < "$out/$target/umtprd") bytes"
 }
@@ -92,7 +93,7 @@ build() {
 run_tests() {
     local target=$1 tmp=${TMPDIR:-/tmp}
     "$out/$target/name_test"
-    "$out/$target/op_test" "$out/$target/umtprd" "$tmp"
+    "$out/$target/op_test" "$out/$target/umtprd" "$tmp" "$out/$target/fault_io.so"
 }
 
 srcpack() {

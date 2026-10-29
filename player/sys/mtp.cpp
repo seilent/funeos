@@ -180,6 +180,8 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
     if (card_mounted_ && !card_ro_)
         sweep(card_dir);
     std::string mnt = board::kMount;
+    char usbbuf[16];
+    snprintf(usbbuf, sizeof usbbuf, "0x%x", board::kMtpUsbBuffer);
     std::string conf = "storage \"" + mnt +
                        "\" \"SD card\" \"rw,removable,notmounted\"\n"
                        "usb_functionfs_mode 0x1\n"
@@ -188,8 +190,8 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
                        "usb_epout_path \"/dev/ffs-mtp/ep2\"\n"
                        "usb_epint_path \"/dev/ffs-mtp/ep3\"\n"
                        "usb_max_packet_size 0x200\n"
-                       "usb_max_rd_buffer_size 0x10000\n"
-                       "usb_max_wr_buffer_size 0x10000\n"
+                       "usb_max_rd_buffer_size " + std::string(usbbuf) + "\n"
+                       "usb_max_wr_buffer_size " + usbbuf + "\n"
                        "read_buffer_cache_size 0x10000\n"
                        "manufacturer \"" + std::string(board::kUsbMaker) + "\"\n"
                        "product \"" + board::kDeviceName + "\"\n"

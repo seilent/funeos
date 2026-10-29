@@ -156,6 +156,7 @@ constexpr const char* kCardGroup = "gid=1010,fmask=0007,dmask=0007";
 constexpr const char* kCardMask = "gid=1010,fmask=0007,dmask=0007";
 constexpr bool kMtp = true;
 constexpr int kMtpId = 1010;
+constexpr int kMtpUsbBuffer = 0x4000;
 constexpr int kGlId = 1030;
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNEA105";

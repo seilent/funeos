@@ -147,6 +147,7 @@ constexpr const char* kCardGroup = "";
 constexpr const char* kCardMask = "";
 constexpr bool kMtp = false;
 constexpr int kMtpId = 0;
+constexpr int kMtpUsbBuffer = 0x10000;
 constexpr char kMkfs[] = "/bin/mkfs.fat";
 constexpr const char* kMkfsLabel = "FUNEAP80";
 constexpr bool kMkfsExcl = true;

@@ -59,6 +59,7 @@ seq=$("$repo/build/sign/fwseq.sh" "$version")
 [[ $tsan == 0 || $tsan == 1 ]] || { echo "build.sh: FUNEOS_TSAN $tsan, want 0 or 1" >&2; exit 2; }
 [[ $asan == 1 && $tsan == 1 ]] && { echo "build.sh: FUNEOS_ASAN and FUNEOS_TSAN together" >&2; exit 2; }
 unset link_only
+ipcns=(unshare --user --map-current-user --ipc)
 helpers=()
 ((net)) && helpers=("FUNEOS_SVC_DEMO=$out/host/funeos-svcdemo" "FUNEOS_SVC_TIDAL=$out/host/funeos-tidal")
 host=$out/host htarget=host san=() senv=() tests_dir=$out/tmp/tests suite_def=300
@@ -660,11 +661,13 @@ suite() {
     local t=$1 d=$tests_dir/$1 rc=0
     mkdir -p "$d"
     env "${senv[@]}" TMPDIR="$d" FUNEOS_TEST_SUITE="$t" FUNEOS_TEST_DBUS="$bt_out/host/bin/dbus-daemon" timeout -k 10 "$suite_secs" \
-        "$host/funeos-test" "$tokens" "$out/fonts" "$fall" "$out/fixtures" "$here/link" > "$d.log" 2>&1 || rc=$?
+        "${ipcns[@]}" "$host/funeos-test" "$tokens" "$out/fonts" "$fall" "$out/fixtures" "$here/link" > "$d.log" 2>&1 || rc=$?
     echo "$rc" > "$d.rc"
 }
 
 run_tests() {
+    "${ipcns[@]}" true 2> /dev/null ||
+        { echo "build.sh: tests need unprivileged user and IPC namespaces (${ipcns[*]})" >&2; return 1; }
     fixtures
     "$here/tests/cardwrite.sh"
     "$here/tests/rulesid.sh"
@@ -902,7 +905,7 @@ shots() {
         rm -rf "${out:?}/fixtures/tidalrows" "${out:?}/tmp/tidalrows"
         mkdir -p "$out/fixtures/tidalrows" "$out/tmp/tidalrows"
         env TMPDIR="$out/tmp/tidalrows" FUNEOS_TEST_SUITE=tidalrows FUNEOS_TIDAL_ROWS="$out/fixtures/tidalrows" \
-            "$out/host/funeos-test" "$tokens" "$out/fonts" "$fall" "$out/fixtures" "$here/link" > "$out/tmp/tidalrows.log" 2>&1 ||
+            "${ipcns[@]}" "$out/host/funeos-test" "$tokens" "$out/fonts" "$fall" "$out/fixtures" "$here/link" > "$out/tmp/tidalrows.log" 2>&1 ||
             { tail -n 20 "$out/tmp/tidalrows.log" >&2; echo "build.sh: no tidal rows for the shots" >&2; return 1; }
     fi
     rm -rf "$out/shots" "${out:?}"/tmp/mnt.*

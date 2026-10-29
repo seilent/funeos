@@ -4701,6 +4701,9 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             boot_post(BootJob::List);
         settings_.set_info(settings_info(), now);
         return;
+    case SettingsPage::Act::ThroughPick:
+        open_through_sheet(now);
+        return;
     }
 }
 
@@ -4708,6 +4711,58 @@ void App::settings_apply(int64_t now)
 {
     if (settings_.prefs() != prefs())
         apply_prefs(settings_.prefs(), now);
+}
+
+void App::open_through_sheet(int64_t now)
+{
+    if (top() != PageId::Settings)
+        return;
+    sheet_ = SheetTarget{};
+    sheet_.playlists = true;
+    sheet_.title = "playlist";
+    std::vector<RowItem> items = row_group();
+    int m = through_mark(items);
+    begin_rows(m >= 0 ? items[(size_t)m] : RowItem{}, now);
+}
+
+int App::through_mark(const std::vector<RowItem>& items) const
+{
+    std::string want = marks_ ? m3u_fold(marks_->through()) : std::string();
+    for (size_t i = 0; i < items.size() && !want.empty(); i++)
+        if (!items[i].line && m3u_fold(items[i].path) == want)
+            return (int)i;
+    return -1;
+}
+
+ThroughList App::through_list() const
+{
+    ThroughList l;
+    if (!marks_ || marks_->through().empty())
+        return l;
+    l.source = marks_->through();
+    std::string want = m3u_fold(l.source);
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    l.state = ThroughList::Wait;
+    if (!lib || !player_ || player_->library() != lib)
+        return l;
+    if (favs_ && m3u_fold(favs_->list().source) == want) {
+        if (favs_->ready()) {
+            l.state = ThroughList::Ready;
+            l.source = favs_->list().source;
+            l.tracks = favs_->list().tracks;
+        }
+        return l;
+    }
+    if (!shown_lists_ || shown_lists_->stamp != lib->head().paths_stamp)
+        return l;
+    l.state = ThroughList::Gone;
+    for (const Playlist& p : shown_lists_->lists)
+        if (m3u_fold(p.source) == want) {
+            l.state = ThroughList::Ready;
+            l.source = p.source;
+            l.tracks = p.tracks;
+        }
+    return l;
 }
 
 void App::open_value_sheet(int64_t now)
@@ -4829,6 +4884,21 @@ std::vector<App::RowItem> App::row_group()
             out.push_back({SettingsPage::Key::None, EqField::Type, "no pictures", "", "", true});
         return out;
     }
+    if (sheet_.playlists) {
+        std::shared_ptr<const Snapshot> lib = hub_.library();
+        if (!card_mounted())
+            out.push_back({SettingsPage::Key::None, EqField::Type, "no card", "", "", true});
+        else if ((favs_ && !favs_->ready()) || !lib || !shown_lists_ || shown_lists_->stamp != lib->head().paths_stamp)
+            out.push_back({SettingsPage::Key::None, EqField::Type, "loading", "", "", true});
+        else {
+            if (favs_)
+                out.push_back({SettingsPage::Key::None, EqField::Type, favs_->list().name, "", favs_->list().source,
+                               false, true});
+            for (const Playlist& p : shown_lists_->lists)
+                out.push_back({SettingsPage::Key::None, EqField::Type, p.name, "", p.source, false, true});
+        }
+        return out;
+    }
     if (sheet_.backups) {
         for (const EqBackup& b : eqs_.backups())
             out.push_back({SettingsPage::Key::None, EqField::Type, b.name.substr(backup_prefix_len(b.name)), "", b.name,
@@ -4943,6 +5013,8 @@ void App::row_menu(const RowItem& focus, int64_t now)
     sheet_.lead = ro ? 0 : lines;
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, ro, -1, false, sheet_.lead);
     menu_.cells(std::move(values), std::move(mixed), row_edit(row_items_));
+    if (sheet_.playlists)
+        menu_.mark(through_mark(row_items_));
     if (at >= 0)
         menu_.list().set_focus(at, 0, now, false);
 }
@@ -4976,6 +5048,9 @@ void App::row_tick(int64_t now)
     RowItem k = f >= 0 && f < (int)row_items_.size() && !row_items_[(size_t)f].line ? row_items_[(size_t)f] : RowItem{};
     if (items == row_items_ && row_edit(items) == menu_.edit())
         return;
+    int m = sheet_.playlists && k.path.empty() ? through_mark(items) : -1;
+    if (m >= 0)
+        k = items[(size_t)m];
     row_items_ = std::move(items);
     row_menu(k, now);
     over_dirty_ = true;
@@ -4991,7 +5066,7 @@ void App::close_row_sheet(bool instant, int64_t now)
         eq_changed(now);
     bool draft = sheet_.lyrics && lyr_field_.editing();
     sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = sheet_.backups = sheet_.lyrics =
-        sheet_.pictures = false;
+        sheet_.pictures = sheet_.playlists = false;
     if (draft) {
         lyr_field_.drop();
         lyrics_offset_changed();
@@ -5087,6 +5162,18 @@ void App::row_accept(int64_t now)
         settings_.set_info(settings_info(), now);
         return;
     }
+    if (sheet_.playlists) {
+        close_row_sheet(false, now);
+        if (marks_)
+            marks_->set_through(it.path);
+        Prefs p = prefs();
+        p.play_through = PlayThrough::Playlist;
+        apply_prefs(p, now);
+        settings_.set_prefs(p, now);
+        if (player_)
+            player_->through_changed();
+        return;
+    }
     if (sheet_.import) {
         close_row_sheet(false, now);
         if (q && eqs_.import(q->output(), it.path, now))
@@ -5152,8 +5239,8 @@ void App::row_tap(int i, int64_t now)
 
 bool App::row_typed(int i) const
 {
-    if (!rows_open() || sheet_.import || sheet_.backups || sheet_.pictures || sheet_.type || sheet_.choice || i < 0 ||
-        i >= (int)row_items_.size() || row_items_[(size_t)i].line)
+    if (!rows_open() || sheet_.import || sheet_.backups || sheet_.pictures || sheet_.playlists || sheet_.type ||
+        sheet_.choice || i < 0 || i >= (int)row_items_.size() || row_items_[(size_t)i].line)
         return false;
     const RowItem& it = row_items_[(size_t)i];
     if (sheet_.lyrics)
@@ -9688,6 +9775,10 @@ void App::set_player(Player* p)
         p->set_start_hold([w = std::weak_ptr<const App*>(self_)] {
             std::shared_ptr<const App*> a = w.lock();
             return a && ((*a)->receiver_hold() || (*a)->dac_held());
+        });
+        p->set_through_list([w = std::weak_ptr<const App*>(self_)] {
+            std::shared_ptr<const App*> a = w.lock();
+            return a ? (*a)->through_list() : ThroughList{};
         });
     }
     if (prefs_)

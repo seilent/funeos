@@ -256,6 +256,11 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             stayed = true;
             continue;
         }
+        if (k == "playThrough" && kv.second == "playlist" && known[k] != "playlist" &&
+            !(marks_ && !marks_->through().empty())) {
+            stayed = true;
+            continue;
+        }
         lines.push_back(kv);
     }
     std::map<std::string, std::string> line(lines.begin(), lines.end());

@@ -15,6 +15,7 @@ constexpr char kHistMagic[8] = {'F', 'D', 'H', 'I', 'S', 'T', '1', 0};
 constexpr char kPinMagic[8] = {'F', 'D', 'P', 'I', 'N', 'S', '1', 0};
 constexpr char kOffMagic[8] = {'F', 'D', 'L', 'Y', 'O', 'F', '1', 0};
 constexpr size_t kOffCap = 4096;
+constexpr const char* kThroughFile = "through.txt";
 constexpr size_t kHistCap = (size_t)(tok::history_tableCap >> 16);
 
 template <class T> void put(std::vector<uint8_t>& out, const T& v)
@@ -85,6 +86,7 @@ void Marks::load()
     history_.clear();
     pins_.clear();
     offsets_.clear();
+    through_.clear();
     off_dirty_ = false;
     if (!dir_.empty() && read_file(dir_ + "/history.bin", in, 16 + kHistCap * 8) &&
         unframe(in, kHistMagic, 8, n, body)) {
@@ -108,6 +110,12 @@ void Marks::load()
             memcpy(&e.second, body + i * 12 + 8, 4);
             offsets_.push_back(e);
         }
+    }
+    if (!dir_.empty() && read_file(dir_ + "/" + kThroughFile, in, 4096)) {
+        through_.assign(in.begin(), in.end());
+        size_t end = through_.find_first_of("\r\n");
+        if (end != std::string::npos)
+            through_.resize(end);
     }
     rev_++;
     off_rev_++;
@@ -167,11 +175,13 @@ void Marks::clear()
     history_.clear();
     pins_.clear();
     offsets_.clear();
+    through_.clear();
     rev_++;
     off_rev_++;
     save_history();
     save_pins();
     save_offsets();
+    save_through();
 }
 
 int32_t Marks::lyric_offset(uint64_t id) const
@@ -240,6 +250,22 @@ void Marks::save_offsets()
         put(body, e.second);
     }
     persist_->write(dir_ + "/lyroff.bin", frame(kOffMagic, (uint32_t)offsets_.size(), body));
+}
+
+void Marks::set_through(const std::string& source)
+{
+    if (source == through_)
+        return;
+    through_ = source;
+    save_through();
+}
+
+void Marks::save_through()
+{
+    if (!persist_ || dir_.empty())
+        return;
+    std::string line = through_ + "\n";
+    persist_->write(dir_ + "/" + kThroughFile, std::vector<uint8_t>(line.begin(), line.end()));
 }
 
 }

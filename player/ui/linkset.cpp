@@ -174,10 +174,10 @@ void graphic_wire(const int gains[fa::kEqStageBands], LinkWriter& w)
 void App::link_cancel(int64_t now)
 {
     idle_from_ = std::max(idle_from_, now);
-    bool any = sheet_.value || sheet_.type || sheet_.choice || row_field() || over_ == Over::Adjust;
+    bool any = sheet_.value || sheet_.type || sheet_.choice || sheet_.playlists || row_field() || over_ == Over::Adjust;
     adjust_close(true, now);
     close_value_sheet(true, true, now);
-    if (sheet_.choice)
+    if (sheet_.choice || sheet_.playlists)
         close_row_sheet(true, now);
     else if (sheet_.type)
         type_close(false, false, now);
@@ -238,6 +238,8 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
             else
                 ok = whole(v);
             if (k == "bootLogo" && v == "picture" && !import)
+                ok = false;
+            if (k == "playThrough" && v == "playlist" && !import && !(marks_ && !marks_->through().empty()))
                 ok = false;
         }
         std::vector<std::string>& to = ok ? kept : refused;

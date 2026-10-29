@@ -32,6 +32,8 @@ public:
     void clear();
     int32_t lyric_offset(uint64_t id) const;
     bool set_lyric_offset(uint64_t id, int32_t ms, bool save = true);
+    const std::string& through() const { return through_; }
+    void set_through(const std::string& source);
     void flush();
     bool offsets_dirty() const { return off_dirty_; }
     uint32_t offsets_rev() const { return off_rev_; }
@@ -44,12 +46,14 @@ private:
     void save_history();
     void save_pins();
     void save_offsets();
+    void save_through();
 
     Persist* persist_ = nullptr;
     std::string dir_;
     std::vector<uint64_t> history_;
     std::vector<Pin> pins_;
     std::vector<std::pair<uint64_t, int32_t>> offsets_;
+    std::string through_;
     uint32_t rev_ = 1, off_rev_ = 1;
     bool off_dirty_ = false;
 };

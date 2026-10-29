@@ -33,6 +33,8 @@ public:
     Form form() const { return form_; }
     bool read_only() const { return read_only_; }
     void value(int focus, int mark, bool wrap, int64_t now);
+    void mark(int i) { mark_ = i; }
+    int mark() const { return mark_; }
     void cells(std::vector<std::string> values, std::vector<bool> mixed, int edit);
     void lead_parts(std::vector<std::string> wraps, std::vector<std::string> subs = {})
     {

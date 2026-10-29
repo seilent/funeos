@@ -595,7 +595,7 @@ private:
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
              choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false,
-             svc = false, svc_value = false, library = false;
+             svc = false, svc_value = false, library = false, playlists = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -761,7 +761,7 @@ private:
     bool rows_open() const
     {
         return sheet_.row || sheet_.band || sheet_.import || sheet_.choice || sheet_.backups || sheet_.lyrics ||
-               sheet_.pictures;
+               sheet_.pictures || sheet_.playlists;
     }
     std::vector<RowItem> row_group();
     int row_edit(const std::vector<RowItem>& items);
@@ -778,6 +778,9 @@ private:
     bool boot_event(const Event& e, int64_t now);
     void boot_end(bool keep, int64_t now);
     void open_picture_sheet(int64_t now);
+    void open_through_sheet(int64_t now);
+    int through_mark(const std::vector<RowItem>& items) const;
+    ThroughList through_list() const;
     void eq_sheet_act(EqPane::Act a, int64_t now);
     void row_menu(const RowItem& focus, int64_t now);
     void row_tick(int64_t now);

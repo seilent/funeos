@@ -59,7 +59,7 @@ public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         Size, KeyboardTest, Wifi, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
-        BootPicture, Service
+        BootPicture, Service, ThroughPick
     };
     enum class Key : uint8_t {
         None,
@@ -311,7 +311,7 @@ private:
     BtCodec codec_draft_ = BtCodec::Auto;
     OutputGain gain_draft_ = OutputGain::High;
     int sleep_draft_ = 0;
-    int boot_draft_ = 0;
+    int boot_draft_ = 0, through_draft_ = 0;
     std::tm clock_{};
     Key clock_key_ = Key::None, field_ = Key::None;
     Swap swaps_[(int)Key::Count];

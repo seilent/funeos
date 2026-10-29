@@ -698,7 +698,6 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::PowerOnVolume:
     case Key::Filter:
     case Key::Crossfade:
-    case Key::PlayThrough:
     case Key::Resume:
     case Key::Brightness:
     case Key::Saver:
@@ -742,6 +741,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Scrobble:
     case Key::ChargeLimit:
     case Key::BootLogo:
+    case Key::PlayThrough:
         return RowKind::Draft;
     case Key::Balance:
         return RowKind::Step;
@@ -778,12 +778,14 @@ std::vector<int> SettingsPage::codes(Key k) const
         break;
     case Key::Scrobble:
     case Key::Replaygain:
-    case Key::PlayThrough:
     case Key::Resume:
     case Key::ClockFormat:
     case Key::OffKeys:
     case Key::BootLogo:
         n = 3;
+        break;
+    case Key::PlayThrough:
+        n = 4;
         break;
     case Key::UsbMode:
         for (UsbMode m : usb_picks())
@@ -1136,6 +1138,11 @@ void SettingsPage::set_index(Key k, int i)
         if (v != kBootPicture)
             put(k, prefs_, v);
         break;
+    case Key::PlayThrough:
+        through_draft_ = v;
+        if (v != (int)PlayThrough::Playlist)
+            put(k, prefs_, v);
+        break;
     default:
         put(k, prefs_, v);
         break;
@@ -1189,9 +1196,12 @@ SettingsPage::Act SettingsPage::pick(int i, int64_t now)
     bool gain = k == Key::Gain && gain_draft_ != prefs_.output_gain;
     bool sleep = k == Key::Sleep && (sleep_draft_ > 0 || info_.sleep_left > 0);
     bool picture = k == Key::BootLogo && boot_draft_ == kBootPicture;
+    bool playlist = k == Key::PlayThrough && through_draft_ == (int)PlayThrough::Playlist;
     end_edit(false, now);
     if (picture)
         return Act::BootPicture;
+    if (playlist)
+        return Act::ThroughPick;
     if (size)
         return Act::Size;
     if (k == Key::UsbMode)

@@ -100,6 +100,12 @@ struct PlayReq {
 
 enum class Commit : uint8_t { Done, Wanted, Card, None, Dropped };
 
+struct ThroughList {
+    enum State : uint8_t { None, Wait, Gone, Ready } state = None;
+    std::string source;
+    std::vector<uint32_t> tracks;
+};
+
 class Player {
 public:
     explicit Player(fa::Engine* eng, uint32_t seed = (uint32_t)time(nullptr));
@@ -115,6 +121,8 @@ public:
     void set_library(std::shared_ptr<const Snapshot> s);
     void set_folders(std::shared_ptr<const Folders> f) { folders_ = std::move(f); }
     void set_play_through(PlayThrough m);
+    void set_through_list(std::function<ThroughList()> f) { through_list_ = std::move(f); }
+    void through_changed();
 
     bool play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuffle = false, const std::string& origin = {});
     bool play_source(const std::vector<uint32_t>& tracks, bool shuffle, const std::string& origin = {});
@@ -442,6 +450,7 @@ private:
     std::function<void()> build_hook_;
     std::function<void(const std::atomic<bool>&)> append_hook_;
     std::function<bool()> start_hold_;
+    std::function<ThroughList()> through_list_;
     bool cards_ = false, card_ready_ = false, first_ = true, stashed_ = false, legacy_on_ = false;
     Resume resume_ = Resume::Position;
     fa::PlayState stash_, legacy_;

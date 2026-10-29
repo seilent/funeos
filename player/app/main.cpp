@@ -2638,6 +2638,39 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 key(at + 500, Ev::KnobCw);
                 at += 500;
             }
+        } else if (how == "playthrough") {
+            std::string which = f.size() > 3 ? f[3] : "";
+            if (which == "row") {
+                Prefs pr = shot_prefs.get();
+                pr.play_through = PlayThrough::Playlist;
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
+                acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::PlayThrough, t); }});
+            } else if (which == "pick" || which == "long" || which == "loading" || which == "loaded" ||
+                       which == "nocard") {
+                marks.set_through(which == "long" ? "A Playlist Name Long Enough To Clip At The Edge.m3u"
+                                                  : "Road Trip.m3u8");
+                if (which == "nocard")
+                    app.set_sys(&shot_sys);
+                open(at, K::PlayThrough);
+                at = knob(at + 500, 3);
+                acts.push_back({at, [&, which](int) {
+                                    if (which == "nocard")
+                                        shot_sys.out = true;
+                                    if (which == "loading" || which == "loaded")
+                                        favs.reload();
+                                }});
+                key(at + 100, Ev::KnobSelect);
+                if (which == "loaded")
+                    acts.push_back({at + 300, [&favs](int) {
+                                        std::vector<uint8_t> raw;
+                                        favs.loaded(read_or_tmp(favs.file(), raw, 1u << 20), raw);
+                                    }});
+                at += 100;
+            } else {
+                fprintf(stderr, "shot: unknown play through case %s\n", which.c_str());
+                return 2;
+            }
         } else if (how == "bootlogo") {
             std::string which = f.size() > 3 ? f[3] : "";
             std::string img = env("FUNEOS_SHOT_PICTURES", "");
@@ -5418,7 +5451,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]|:play]], hub:MS:empty:PIVOT, "
                         "usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
+                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|playthrough:row|pick|long|loading|loaded|nocard|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "

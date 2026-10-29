@@ -24,7 +24,7 @@ const char* kClocks[] = {"24h", "12h", "off"};
 const char* kReplayGains[] = {"off", "track", "album"};
 const char* kCrossfeeds[] = {"off", "default", "chuMoy", "janMeier"};
 const char* kTubes[] = {"off", "low", "mid", "high"};
-const char* kPlayThrough[] = {"off", "folders", "albums"};
+const char* kPlayThrough[] = {"off", "folders", "albums", "playlist"};
 const char* kResumes[] = {"off", "track", "position"};
 const char* kNavOrders[] = {"backLeft", "backRight"};
 const char* kNavButtonWords[] = {"play", "np", "bt", "next", "shuffle", "search", "settings"};
@@ -530,7 +530,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                 if (v == (w == kWidths[0] ? "off" : std::to_string(w)))
                     p.width = w;
         } else if (k == "playThrough") {
-            for (int i = 0; i < 3; i++)
+            for (int i = 0; i < (int)std::size(kPlayThrough); i++)
                 if (v == kPlayThrough[i])
                     p.play_through = (PlayThrough)i;
         } else if (k == "resume") {

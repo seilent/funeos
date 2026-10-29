@@ -23,7 +23,7 @@ Captured on the AP80.
 - Home with Quickplay, music hub (artists, albums, songs, genres, playlists, folders), artist and album pages, now playing, queue, playlists, history
 - Search from the jump grid. Matches titles, artists and albums, kana and romaji
 - Albums with no album artist tag group by folder. Mixed artists show as various artists, CD1 and CD2 folders are one album
-- Play through: at the end of the queue the next folder or album or a picked playlist plays. Settings > Library > Play through
+- Play through: at the end of the queue the next folder or album, a picked playlist or the whole library plays. Settings > Library > Play through
 - Resume from the last track and position, the last track or nothing. Settings > Library > Resume
 - Open now playing when a song starts from a list. Settings > Library > Auto now playing
 - Favorites in `Playlists/favorites.m3u8` on the SD card

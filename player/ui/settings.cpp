@@ -785,7 +785,7 @@ std::vector<int> SettingsPage::codes(Key k) const
         n = 3;
         break;
     case Key::PlayThrough:
-        n = 4;
+        n = 5;
         break;
     case Key::UsbMode:
         for (UsbMode m : usb_picks())

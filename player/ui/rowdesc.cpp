@@ -178,8 +178,8 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return words("stereoWidth", kind::choice, true, v, w);
     }
     case K::PlayThrough:
-        return words("playThrough", kind::choice, true, {"off", "folders", "albums", "playlist"},
-                     {"OFF", "FOLDERS", "ALBUMS", "PLAYLIST"});
+        return words("playThrough", kind::choice, true, {"off", "folders", "albums", "playlist", "library"},
+                     {"OFF", "FOLDERS", "ALBUMS", "PLAYLIST", "LIBRARY"});
     case K::Resume:
         return words("resume", kind::choice, true, {"off", "track", "position"}, {"OFF", "TRACK", "POSITION"});
     case K::AutoNp:

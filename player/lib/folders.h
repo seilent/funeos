@@ -8,7 +8,7 @@
 
 namespace fd {
 
-enum class PlayThrough : uint8_t { Off, Folders, Albums, Playlist };
+enum class PlayThrough : uint8_t { Off, Folders, Albums, Playlist, Library };
 
 struct FolderDir {
     uint32_t name, parent;

@@ -837,6 +837,22 @@ void Player::play_through()
         }
         more = std::move(l.tracks);
         origin = std::move(l.source);
+    } else if (through_ == PlayThrough::Library) {
+        uint16_t token = fa::kNoOrigin;
+        for (size_t i = 0; i < q_.origins().size(); i++)
+            if (q_.origins()[i] == kLibraryOrigin)
+                token = (uint16_t)i;
+        bool held = false;
+        for (uint32_t r = 0; token != fa::kNoOrigin && r < q_.count() && !held; r++)
+            held = q_.origin_index(r) == token;
+        if (held) {
+            through_key_ = tail;
+            return;
+        }
+        more.resize(snap_->tracks());
+        for (uint32_t i = 0; i < snap_->tracks(); i++)
+            more[i] = snap_->song_order(i);
+        origin = kLibraryOrigin;
     } else if (q_.origin(last) == kLibraryOrigin) {
         through_key_ = tail;
         return;

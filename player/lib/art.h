@@ -395,7 +395,7 @@ private:
     void post(ArtResult r);
     void wake();
     void push_job(PushJob& j);
-    void prune_job(const ArtistKeys& k);
+    void prune_job(ArtistKeys k);
     void push_busy(const PushJob& j);
     void decode_backdrop_job(uint64_t key, uint32_t crc);
     enum class Draw { Ok, None, Cut };

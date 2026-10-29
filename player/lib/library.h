@@ -20,6 +20,7 @@ namespace fd {
 uint64_t album_key(const Snapshot& s, uint32_t album);
 std::vector<uint32_t> newest_albums(const Snapshot& s, const std::string& dir, size_t n);
 std::vector<std::string> old_track_artists(const Snapshot& s, uint32_t track);
+std::vector<uint64_t> keep_keys(const Snapshot& s);
 ArtistKeys artist_keys(const Snapshot& s);
 
 struct Genre {
@@ -122,6 +123,8 @@ private:
     std::shared_ptr<const PlaylistSet> lists_;
     ScanStats last_;
     ArtistKeys done_;
+    std::vector<uint64_t> based_;
+    std::string based_dir_;
     bool done_ready_ = false;
     void want(bool confirm);
     uint32_t ask();

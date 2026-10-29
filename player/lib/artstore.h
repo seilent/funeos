@@ -19,7 +19,7 @@ constexpr uint32_t kSrcMaxBytes = 4u << 20;
 constexpr int64_t kTouchFrom = 1735689600;
 
 struct ArtistKeys {
-    std::vector<uint64_t> keep, old;
+    std::vector<uint64_t> keep, old, left;
 };
 
 enum class PushCode : uint8_t { Ok, Crc, TooBig, BadValue, NoSpace, Busy, WriteError, Refused, NotFound };
@@ -108,7 +108,8 @@ public:
     std::string source_path(uint64_t key) const;
     const std::vector<ArtistEntry>& sources() const { return sources_; }
     uint64_t src_bytes() const;
-    uint32_t prune(const std::vector<uint64_t>& keep, const std::vector<uint64_t>& old, uint64_t& bytes);
+    uint32_t prune(std::vector<uint64_t> keep, const std::vector<uint64_t>& old, const std::vector<uint64_t>& left,
+                   uint64_t& bytes);
     bool origins_dirty() const { return origins_dirty_; }
     bool origins_due() const { return origins_dirty_ && !origins_failed_; }
     bool flush_origins();
@@ -148,6 +149,8 @@ private:
     Part* part(uint64_t key, bool full);
     void drop_part(uint64_t key, bool full);
     void evict(uint64_t keep);
+    bool in_library(uint64_t key) const;
+    bool room(uint64_t key, uint64_t size) const;
     bool cut(Part& p, uint32_t len);
     bool write_info(const ArtistEntry& e);
     bool write_src_info(const ArtistEntry& e);
@@ -174,6 +177,8 @@ private:
     std::vector<std::pair<uint64_t, uint32_t>> failed_;
     bool src_dirty_ = false, src_trusted_ = true;
     std::vector<std::pair<uint64_t, uint8_t>> origins_;
+    std::vector<uint64_t> lib_;
+    bool lib_known_ = false;
     bool origins_dirty_ = false, origins_failed_ = false;
     bool index_dirty_ = false, index_failed_ = false, walking_ = false, walk_cut_ = false, trusted_ = false;
     std::vector<std::string> walk_names_;

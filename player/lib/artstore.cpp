@@ -404,6 +404,8 @@ void ArtistStore::clear()
     failed_.clear();
     origins_dirty_ = origins_failed_ = index_dirty_ = index_failed_ = trusted_ = src_dirty_ = false;
     src_trusted_ = true;
+    lib_.clear();
+    lib_known_ = false;
 }
 
 std::string ArtistStore::image_path(uint64_t key) const
@@ -969,7 +971,8 @@ bool ArtistStore::tag(const std::string& name, uint8_t bits)
     return true;
 }
 
-uint32_t ArtistStore::prune(const std::vector<uint64_t>& keep, const std::vector<uint64_t>& old, uint64_t& bytes)
+uint32_t ArtistStore::prune(std::vector<uint64_t> keep, const std::vector<uint64_t>& old,
+                           const std::vector<uint64_t>& left, uint64_t& bytes)
 {
     uint32_t n = 0;
     bytes = 0;
@@ -987,7 +990,8 @@ uint32_t ArtistStore::prune(const std::vector<uint64_t>& keep, const std::vector
         uint8_t bits = origin(key);
         bool kept = std::binary_search(keep.begin(), keep.end(), key);
         bool gone = !trim(name).empty() && !kept &&
-                    (bits == kOriginLibrary || (!bits && std::binary_search(old.begin(), old.end(), key)));
+                    ((bits == kOriginLibrary && std::binary_search(left.begin(), left.end(), key)) ||
+                     (!bits && std::binary_search(old.begin(), old.end(), key)));
         if (!gone)
             continue;
         if (art != entries_.end()) {
@@ -1007,6 +1011,8 @@ uint32_t ArtistStore::prune(const std::vector<uint64_t>& keep, const std::vector
         drop_origin(key);
         n++;
     }
+    lib_ = std::move(keep);
+    lib_known_ = true;
     return n;
 }
 
@@ -1158,6 +1164,10 @@ PushCode ArtistStore::begin(const ImgHead& in, uint32_t& offset, uint32_t& prefi
         offset = h.total;
         prefix_crc = h.crc;
         return PushCode::Ok;
+    }
+    if (!h.full && !room(key, h.total)) {
+        drop_part(key, false);
+        return PushCode::NoSpace;
     }
     if (h.full && gate && *gate) {
         Part* p = part(key, true);
@@ -1391,6 +1401,10 @@ PushCode ArtistStore::end(uint32_t crc)
     }
     if (head.full)
         return end_source(*p);
+    if (!room(key, head.total)) {
+        drop_part(key, false);
+        return PushCode::NoSpace;
+    }
     std::vector<uint8_t> b(head.total);
     bool got = pread_all(fd_, b.data(), b.size(), 0);
     int w = 0, h = 0;
@@ -1448,16 +1462,41 @@ PushCode ArtistStore::end(uint32_t crc)
     return PushCode::Ok;
 }
 
+bool ArtistStore::in_library(uint64_t key) const
+{
+    return lib_known_ && std::binary_search(lib_.begin(), lib_.end(), key);
+}
+
+bool ArtistStore::room(uint64_t key, uint64_t size) const
+{
+    if (!lib_known_ || in_library(key))
+        return true;
+    uint64_t total = size;
+    for (const ArtistEntry& e : entries_)
+        if (e.key != key && in_library(e.key))
+            total += e.size;
+    return total <= cap_;
+}
+
 void ArtistStore::evict(uint64_t keep)
 {
     uint64_t total = bytes();
     int64_t now = (int64_t)time(nullptr);
+    bool push_lib = !lib_known_ || in_library(keep);
     while (total > cap_) {
         auto old = entries_.end();
-        for (auto it = entries_.begin(); it != entries_.end(); ++it)
-            if (it->key != keep && (old == entries_.end() || std::min(it->mtime, now) < std::min(old->mtime, now)))
+        bool old_lib = false;
+        for (auto it = entries_.begin(); it != entries_.end(); ++it) {
+            if (it->key == keep)
+                continue;
+            bool lib = in_library(it->key);
+            if (old == entries_.end() || (old_lib && !lib) ||
+                (old_lib == lib && std::min(it->mtime, now) < std::min(old->mtime, now))) {
                 old = it;
-        if (old == entries_.end())
+                old_lib = lib;
+            }
+        }
+        if (old == entries_.end() || (old_lib && !push_lib))
             return;
         uint64_t key = old->key;
         uint32_t crc = old->crc;
@@ -1681,13 +1720,15 @@ bool ArtistStore::floor_step(uint64_t keep, uint64_t& freed, uint32_t& unlinks, 
             return true;
         }
     }
+    bool push_lib = !keep || !lib_known_ || in_library(keep);
     const ArtistEntry* pick = nullptr;
-    for (int pass = 0; pass < 2 && !pick; pass++)
+    for (int pass = 0; pass < 3 && !pick; pass++)
         for (const ArtistEntry& s : sources_) {
             if (s.key == keep)
                 continue;
+            bool lib = in_library(s.key);
             bool bad = (!s.aside && demoted(s)) || failed(s.key, s.crc);
-            if ((pass == 0) != bad)
+            if ((lib && !push_lib) || (pass == 0) != bad || (pass == 1 && lib) || (pass == 2 && !lib))
                 continue;
             if (!pick || s.mtime < pick->mtime)
                 pick = &s;

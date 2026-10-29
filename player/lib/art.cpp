@@ -1454,6 +1454,8 @@ void ArtService::apply_dir()
     fills_.clear();
     thumb_writes_.clear();
     drop_ahead_locked();
+    prune_due_ = false;
+    prune_ = ArtistKeys{};
     if (!root_.empty() && root_ == card_dir_ + "/art") {
         root_ = want_dir_ + "/art";
         if (artists_) {
@@ -1494,6 +1496,10 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
                 reindex_ = artists_;
                 clear_ = artists_ && !same;
                 rerun_ = incomplete_logged_ = false;
+                if (!same) {
+                    prune_due_ = false;
+                    prune_ = ArtistKeys{};
+                }
             } else if (rerun_) {
                 reindex_ = artists_;
                 rerun_ = false;
@@ -1506,8 +1512,6 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
             thumb_writes_.clear();
             drop_ahead_locked();
             gone_ = kind == HoldKind::Gone;
-            prune_due_ = false;
-            prune_ = ArtistKeys{};
             if (!th_.joinable() || sync_) {
                 bool posted = settle();
                 if (artists_) {
@@ -2462,25 +2466,33 @@ void ArtService::prune(ArtistKeys k)
 {
     if (sync_) {
         if (artists_)
-            prune_job(k);
+            prune_job(std::move(k));
         return;
     }
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (held_ || !artists_)
+        if (!artists_)
             return;
+        if (prune_due_) {
+            std::vector<uint64_t> left;
+            std::set_union(prune_.left.begin(), prune_.left.end(), k.left.begin(), k.left.end(),
+                           std::back_inserter(left));
+            k.left = std::move(left);
+        }
         prune_ = std::move(k);
         prune_due_ = true;
+        if (held_)
+            return;
     }
     cv_.notify_one();
 }
 
-void ArtService::prune_job(const ArtistKeys& k)
+void ArtService::prune_job(ArtistKeys k)
 {
-    size_t m = store_.entries().size();
+    size_t m = store_.entries().size(), left = k.left.size();
     uint64_t bytes = 0;
-    uint32_t n = store_.prune(k.keep, k.old, bytes);
-    log_info("funeos: art prune %u of %zu images, %llu kB\n", n, m, (unsigned long long)(bytes / 1024));
+    uint32_t n = store_.prune(std::move(k.keep), k.old, k.left, bytes);
+    log_info("funeos: art prune %u of %zu images, %llu kB, %zu left\n", n, m, (unsigned long long)(bytes / 1024), left);
     if (!n)
         return;
     publish_keys();
@@ -3667,7 +3679,7 @@ void ArtService::run()
         } else if (task == 8) {
             publish_entry(bk);
         } else if (task == 9) {
-            prune_job(pk);
+            prune_job(std::move(pk));
         } else if (task == 4) {
             if (sweep) {
                 upd_sweep();

@@ -7,6 +7,7 @@
 #include <climits>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <pthread.h>
 #include <sys/eventfd.h>
 #include <sys/stat.h>
@@ -295,6 +296,7 @@ bool Library::take_done(ArtistKeys& out)
     out = std::move(done_);
     done_ = ArtistKeys{};
     done_ready_ = false;
+    based_ = out.keep;
     return true;
 }
 
@@ -576,26 +578,39 @@ void Library::run()
             fs = Folders::build(*next, o_.data_dir + "/" + kPathsFile);
         }
         ArtistKeys keys;
+        std::vector<uint64_t> base;
         bool done = next && st.status == ScanStatus::Done;
         if (lent && done && st.error.empty())
             drop_mark(so.writer_mark, mark0);
+        long long keys_ms = 0;
         if (done) {
             publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists), gen);
             auto t0 = std::chrono::steady_clock::now();
             keys = artist_keys(*next);
-            log_info("funeos: scan artist keys %zu kept, %zu old in %lld ms\n", keys.keep.size(), keys.old.size(),
-                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0)
-                         .count());
+            if (based_dir_ != dir_ && cur)
+                base = keep_keys(*cur);
+            auto t1 = std::chrono::steady_clock::now();
+            keys_ms = (long long)std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
         }
         bool now_card;
+        size_t kept = keys.keep.size(), left = 0, old = keys.old.size();
         {
             std::lock_guard<std::mutex> l(mu_);
             now_card = gen == card_gen_;
             fresh = fresh && now_card;
             last_ = st;
-            if (done && !held_ && now_card) {
-                done_ = std::move(keys);
-                done_ready_ = true;
+            if (done && now_card) {
+                if (based_dir_ != dir_) {
+                    based_ = std::move(base);
+                    based_dir_ = dir_;
+                }
+                std::set_difference(based_.begin(), based_.end(), keys.keep.begin(), keys.keep.end(),
+                                    std::back_inserter(keys.left));
+                left = keys.left.size();
+                if (!held_) {
+                    done_ = std::move(keys);
+                    done_ready_ = true;
+                }
             }
             if (fresh) {
                 ready_ = next;
@@ -627,6 +642,8 @@ void Library::run()
                 ack_ = gen_.load();
         }
         cv_.notify_all();
+        if (done)
+            log_info("funeos: scan artist keys %zu kept, %zu left, %zu old in %lld ms\n", kept, left, old, keys_ms);
         if (fresh)
             cur = next;
         if (fresh || (done && now_card))
@@ -663,6 +680,17 @@ uint32_t old_album_artist(const Snapshot& s, const LibTrack& tr)
 
 }
 
+std::vector<uint64_t> keep_keys(const Snapshot& s)
+{
+    std::vector<uint64_t> k;
+    k.reserve(s.artists());
+    for (uint32_t i = 0; i < s.artists(); i++)
+        k.push_back(artist_key(s.str(s.artist(i).name)));
+    std::sort(k.begin(), k.end());
+    k.erase(std::unique(k.begin(), k.end()), k.end());
+    return k;
+}
+
 std::vector<std::string> old_track_artists(const Snapshot& s, uint32_t track)
 {
     const LibTrack& tr = s.track(track);
@@ -673,9 +701,7 @@ std::vector<std::string> old_track_artists(const Snapshot& s, uint32_t track)
 ArtistKeys artist_keys(const Snapshot& s)
 {
     ArtistKeys k;
-    k.keep.reserve(s.artists());
-    for (uint32_t i = 0; i < s.artists(); i++)
-        k.keep.push_back(artist_key(s.str(s.artist(i).name)));
+    k.keep = keep_keys(s);
     std::vector<std::array<uint32_t, 3>> pairs;
     pairs.reserve(s.tracks());
     for (uint32_t i = 0; i < s.tracks(); i++) {
@@ -689,8 +715,6 @@ ArtistKeys artist_keys(const Snapshot& s)
     for (const auto& p : pairs)
         for (const std::string& n : old_track_artists(s, p[2]))
             k.old.push_back(artist_key(n));
-    std::sort(k.keep.begin(), k.keep.end());
-    k.keep.erase(std::unique(k.keep.begin(), k.keep.end()), k.keep.end());
     std::sort(k.old.begin(), k.old.end());
     k.old.erase(std::unique(k.old.begin(), k.old.end()), k.old.end());
     return k;

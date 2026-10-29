@@ -171,6 +171,8 @@ public:
     const std::vector<SvcListed>& builtin() const { return builtin_; }
     bool listed() const { return listed_; }
     void set_prefs(const std::string& id, const std::vector<std::pair<std::string, std::string>>& prefs);
+    std::vector<std::pair<std::string, std::string>> prefs(const std::string& id) const;
+    std::vector<std::string> prefs_ids() const;
     void reset(const std::string& id);
     bool forget(const std::string& id);
     bool forgotten(const std::string& id) const;
@@ -264,7 +266,7 @@ private:
         int starts = 0;
         std::string why;
         std::vector<std::pair<std::string, std::string>> prefs;
-        bool prefs_new = false;
+        bool prefs_new = false, prefs_file = false;
         SvcManifest seen;
         bool seen_on = false;
         int8_t signed_in = -1;
@@ -295,7 +297,7 @@ private:
     struct Job {
         enum Kind {
             Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean, List, Lyrics, TracksLoad,
-            TracksGet, TracksPut, TracksKeep, Events, Count
+            TracksGet, TracksPut, TracksKeep, Events, Prefs, Count
         } kind = File;
         uint32_t gen = 0;
         int uid = -1;
@@ -318,7 +320,7 @@ private:
         uint16_t seq = 0;
         SvcFileReply reply;
         uint64_t written = 0, free = 0, kb = 0, ticks = 0;
-        bool card = false, ok = false;
+        bool card = false, ok = false, prefs_gone = false;
         int uid = -1, live = 0, fd = -1;
         pid_t first = 0;
         std::string id, why, text;

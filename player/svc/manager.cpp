@@ -52,6 +52,7 @@ constexpr int kNofile = 64, kNproc = 8;
 constexpr int64_t kHeldRetryMs = 500;
 constexpr long kTmpfsMagic = 0x01021994;
 constexpr int kDirFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+constexpr size_t kPrefsMax = 4096, kPrefsCount = 8, kPrefValueMax = 16;
 
 std::string slurp(const std::string& path, size_t cap = 65536)
 {
@@ -95,6 +96,34 @@ bool write_format(const std::string& path, uint32_t v)
 {
     std::string text = std::to_string(v) + "\n";
     return write_atomic(path, text.data(), text.size(), "", 0600) && fsync_dir(dir_of(path));
+}
+
+bool read_prefs(const std::string& path, std::vector<std::pair<std::string, std::string>>& out)
+{
+    out.clear();
+    int f = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (f < 0)
+        return false;
+    struct stat st;
+    std::string text(kPrefsMax, '\0');
+    bool ok = fstat(f, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == geteuid() && st.st_size <= (off_t)kPrefsMax &&
+              read(f, &text[0], (size_t)st.st_size) == st.st_size;
+    ::close(f);
+    text.resize(ok ? (size_t)st.st_size : 0);
+    if (!ok || (!text.empty() && text.back() != '\n'))
+        return false;
+    for (size_t a = 0; a < text.size();) {
+        size_t b = text.find('\n', a), eq = text.find('=', a);
+        std::string k = eq > b ? "" : text.substr(a, eq - a), v = eq > b ? "" : text.substr(eq + 1, b - eq - 1);
+        bool dup = std::any_of(out.begin(), out.end(), [&](const auto& p) { return p.first == k; });
+        if (!svc_setting_key_ok(k) || v.size() > kPrefValueMax || !svc_text_ok(v) || dup || out.size() == kPrefsCount) {
+            out.clear();
+            return false;
+        }
+        out.push_back({k, v});
+        a = b + 1;
+    }
+    return true;
 }
 
 bool own_dir(const std::string& path, mode_t mode)
@@ -634,9 +663,11 @@ bool SvcManager::start(int64_t now)
     }
     uids_.load(o_.paths.dir + "/uids.bin", o_.uid_base, o_.uid_count);
     if (DIR* d = opendir(o_.paths.dir.c_str())) {
-        std::vector<std::string> orphans, aside;
+        std::vector<std::string> orphans, aside, kept;
         while (dirent* e = readdir(d)) {
             std::string n = e->d_name;
+            if (n.size() > 6 && n.compare(n.size() - 6, 6, ".prefs") == 0 && svc_id_ok(n.substr(0, n.size() - 6)))
+                kept.push_back(n.substr(0, n.size() - 6));
             if (n.size() > 6 && n.compare(n.size() - 6, 6, ".store") == 0 && svc_id_ok(n.substr(0, n.size() - 6)) &&
                 uids_.get(n.substr(0, n.size() - 6)) < 0)
                 orphans.push_back(n.substr(0, n.size() - 6));
@@ -654,6 +685,14 @@ bool SvcManager::start(int64_t now)
             int u = uids_.take(id);
             fprintf(stderr, "funeos: svc: %s.store has no uid in the map, %s %d\n", id.c_str(),
                     u < 0 ? "none free, not" : "reserved", u);
+        }
+        for (const std::string& id : kept) {
+            Slot& s = slot(id);
+            if (s.prefs_file)
+                continue;
+            s.prefs_file = true;
+            if (!read_prefs(o_.paths.dir + "/" + id + ".prefs", s.prefs))
+                fprintf(stderr, "funeos: svc: %s.prefs not read\n", id.c_str());
         }
     }
     for (const auto& e : uids_.all())
@@ -871,6 +910,8 @@ void SvcManager::end_clear(const std::string& id, Slot& s)
     s.clear_uid = -1;
     s.signed_in = -1;
     s.account.clear();
+    s.prefs.clear();
+    s.prefs_new = false;
     if (s.forgotten && uids_.get(id) >= 0)
         uids_.drop(id);
     reset(id);
@@ -889,13 +930,39 @@ void SvcManager::end_clear(const std::string& id, Slot& s)
 
 void SvcManager::set_prefs(const std::string& id, const std::vector<std::pair<std::string, std::string>>& prefs)
 {
+    if (!svc_id_ok(id))
+        return;
     Slot& s = slot(id);
-    if (s.prefs == prefs)
+    if (s.clearing || s.prefs == prefs)
         return;
     s.prefs = prefs;
     s.prefs_new = true;
+    s.prefs_file = true;
+    Job j;
+    j.kind = Job::Prefs;
+    j.text = o_.paths.dir + "/" + id + ".prefs";
+    for (const auto& p : prefs) {
+        std::string line = p.first + "=" + p.second + "\n";
+        j.blob.insert(j.blob.end(), line.begin(), line.end());
+    }
+    post(std::move(j));
     if (run_ && run_->id == id)
         push_env(false);
+}
+
+std::vector<std::pair<std::string, std::string>> SvcManager::prefs(const std::string& id) const
+{
+    auto it = slots_.find(id);
+    return it == slots_.end() ? std::vector<std::pair<std::string, std::string>>() : it->second.prefs;
+}
+
+std::vector<std::string> SvcManager::prefs_ids() const
+{
+    std::vector<std::string> out;
+    for (const auto& e : slots_)
+        if (e.second.prefs_file)
+            out.push_back(e.first);
+    return out;
 }
 
 void SvcManager::reset(const std::string& id)
@@ -2320,7 +2387,7 @@ bool SvcManager::post(Job j)
             static const char* const names[] = {"begin", "file",     "store",     "stat",     "cardclose", "end",
                                                 "forget", "sweep",   "sample",    "verify",   "clean",     "list",
                                                 "lyrics", "tracksload", "tracksget", "tracksput", "trackskeep",
-                                                "events"};
+                                                "events", "prefs"};
             static_assert(sizeof names / sizeof names[0] == Job::Count, "a name for every job kind");
             io_peak_ = n;
             io_peak_kinds_.clear();
@@ -2435,6 +2502,8 @@ void SvcManager::take_done(int64_t now)
             Slot& s = slot(d.id);
             s.forgetting = false;
             s.forgotten = d.ok;
+            if (d.prefs_gone)
+                s.prefs_file = false;
             if (d.live > 0)
                 live_uids_[d.uid] = d.first;
             if (d.ok && d.live == 0)
@@ -2449,6 +2518,14 @@ void SvcManager::take_done(int64_t now)
             listed_ = true;
             rev_++;
             for (const SvcListed& l : builtin_) {
+                std::vector<std::pair<std::string, std::string>>& p = slot(l.id).prefs;
+                auto known = [&](const std::pair<std::string, std::string>& e) {
+                    for (const SvcSetting& st : l.manifest.settings)
+                        if (st.key == e.first)
+                            return std::find(st.choices.begin(), st.choices.end(), e.second) != st.choices.end();
+                    return false;
+                };
+                p.erase(std::remove_if(p.begin(), p.end(), [&](const auto& e) { return !known(e); }), p.end());
                 if (l.why.empty()) {
                     streams(l.id);
                     continue;
@@ -2684,6 +2761,10 @@ void SvcManager::io_loop()
             if (!d.ok)
                 fprintf(stderr, "funeos: svc: %s not written\n", j.text.c_str());
             break;
+        case Job::Prefs:
+            if (!write_atomic(j.text, j.blob.data(), j.blob.size(), "", 0600) || !fsync_dir(dir_of(j.text)))
+                fprintf(stderr, "funeos: svc: %s not written\n", j.text.c_str());
+            break;
         case Job::End:
             if (j.gen == gen) {
                 broker.end();
@@ -2727,6 +2808,8 @@ void SvcManager::io_loop()
                 store_gone = svc_remove_tree(dd, (j.id + ".store").c_str());
                 store_gone = svc_remove_tree(dd, (j.id + ".store.clr").c_str()) && store_gone;
                 store_gone = svc_remove_tree(dd, (j.id + ".format").c_str()) && store_gone;
+                d.prefs_gone = svc_remove_tree(dd, (j.id + ".prefs").c_str());
+                store_gone = d.prefs_gone && store_gone;
                 fsync(dd);
                 ::close(dd);
             }

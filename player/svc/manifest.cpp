@@ -126,6 +126,8 @@ bool svc_id_ok(std::string_view id)
     return word_ok(id, 12, false);
 }
 
+bool svc_setting_key_ok(std::string_view key) { return word_ok(key, 16, false); }
+
 SvcManifestError svc_manifest_parse(const uint8_t* p, size_t n, SvcManifest& out)
 {
     using E = SvcManifestError;
@@ -199,7 +201,7 @@ SvcManifestError svc_manifest_parse(const uint8_t* p, size_t n, SvcManifest& out
             s.choices.push_back(c->s);
         s.initial = (uint8_t)r.u("initial");
         bool empty = std::any_of(s.choices.begin(), s.choices.end(), [](const std::string& c) { return c.empty(); });
-        if (!word_ok(s.key, 16, false) || s.label.empty() || s.choices.empty() || empty || !unique(s.choices) ||
+        if (!svc_setting_key_ok(s.key) || s.label.empty() || s.choices.empty() || empty || !unique(s.choices) ||
             (size_t)s.initial >= s.choices.size())
             return E::Setting;
         for (const SvcSetting& o : m.settings)

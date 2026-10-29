@@ -19,7 +19,6 @@ struct SvcStream : StreamSend, SvcSend {
     uint32_t rev = 0;
     bool sync(bool streaming, StreamModel& out, int64_t now);
     std::function<int64_t()> clock;
-    std::map<std::string, std::map<std::string, std::string>> prefs;
     uint32_t prefs_rev = 0;
     struct Shape {
         bool known = false, needs_card = false;

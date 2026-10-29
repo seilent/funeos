@@ -57,6 +57,7 @@ enum class SvcManifestError : uint8_t {
 
 const char* svc_manifest_error_name(SvcManifestError e);
 bool svc_id_ok(std::string_view id);
+bool svc_setting_key_ok(std::string_view key);
 SvcManifestError svc_manifest_parse(const uint8_t* p, size_t n, SvcManifest& out);
 SvcManifestError svc_manifest_fits(const SvcManifest& m, uint8_t board, uint32_t image_seq, bool dev_image);
 LinkWriter svc_manifest_write(const SvcManifest& m);

@@ -52,15 +52,19 @@ StreamModel svc_stream(const SvcManager& svc)
         m.rows.push_back(r);
         have.insert(l.id);
     }
-    for (const auto& e : svc.uids().all()) {
-        if (have.count(e.second))
-            continue;
+    auto lone = [&](const std::string& id) {
+        if (!have.insert(id).second)
+            return;
         StreamRow r;
-        r.id = e.second;
-        r.name = upper(e.second);
+        r.id = id;
+        r.name = upper(id);
         r.state = "not in firmware";
         m.rows.push_back(r);
-    }
+    };
+    for (const auto& e : svc.uids().all())
+        lone(e.second);
+    for (const std::string& id : svc.prefs_ids())
+        lone(id);
     SvcKeysAsk k = svc.keys_asking();
     if (!k.id.empty()) {
         m.keys.id = k.id;
@@ -138,11 +142,13 @@ void SvcStream::logout(const std::string& id)
 
 void SvcStream::set_pref(const std::string& id, const std::string& key, const std::string& value)
 {
-    std::map<std::string, std::string>& p = prefs[id];
+    if (!m)
+        return;
+    std::vector<std::pair<std::string, std::string>> have = m->prefs(id);
+    std::map<std::string, std::string> p(have.begin(), have.end());
     p[key] = value;
     prefs_rev++;
-    if (m)
-        m->set_prefs(id, std::vector<std::pair<std::string, std::string>>(p.begin(), p.end()));
+    m->set_prefs(id, std::vector<std::pair<std::string, std::string>>(p.begin(), p.end()));
 }
 
 std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)
@@ -181,12 +187,10 @@ std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)
                   !svc.helper_lacks(id, svcproto::feature::loginRedirect);
         v.pivots = sh.pivots;
         v.settings = sh.settings;
-        auto pit = send.prefs.find(id);
+        std::vector<std::pair<std::string, std::string>> picks = svc.prefs(id);
         for (SvcSettingView& sv : v.settings) {
-            if (pit == send.prefs.end())
-                break;
-            auto k = pit->second.find(sv.key);
-            if (k == pit->second.end())
+            auto k = std::find_if(picks.begin(), picks.end(), [&](const auto& p) { return p.first == sv.key; });
+            if (k == picks.end())
                 continue;
             auto c = std::find(sv.choices.begin(), sv.choices.end(), k->second);
             if (c != sv.choices.end())

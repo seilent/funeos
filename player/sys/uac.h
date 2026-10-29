@@ -48,6 +48,7 @@ struct UacEvent {
 };
 
 bool uac_dop(const int32_t* s, size_t frames);
+int uac_pipe_bytes(int rate);
 
 class UacRelay {
 public:

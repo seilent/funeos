@@ -32,6 +32,8 @@ int64_t mono_ms()
     return int64_t(t.tv_sec) * 1000 + t.tv_nsec / 1000000;
 }
 
+size_t chunk_bytes(int rate) { return (size_t(rate) * 8 / 100 + 7) & ~size_t(7); }
+
 }
 
 bool RealUacDev::open()
@@ -77,6 +79,8 @@ bool uac_dop(const int32_t* s, size_t frames)
     }
     return true;
 }
+
+int uac_pipe_bytes(int rate) { return int(chunk_bytes(rate)) * kPipeChunks; }
 
 UacRelay::~UacRelay()
 {
@@ -226,8 +230,8 @@ void UacRelay::run()
             nap(200);
             continue;
         }
-        size_t chunk = (size_t(in.rate) * 8 / 100 + 7) & ~size_t(7);
-        int want = int(chunk) * kPipeChunks;
+        size_t chunk = chunk_bytes(in.rate);
+        int want = uac_pipe_bytes(in.rate);
         int got = fcntl(p[1], F_SETPIPE_SZ, want), e = errno;
         if (got < want)
             fprintf(stderr, "funeos: usb audio pipe of %d bytes refused: %s, kept %d\n", want,

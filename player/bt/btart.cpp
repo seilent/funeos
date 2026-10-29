@@ -433,6 +433,11 @@ struct BtArt::State {
         int a = thumb_index(px(tok::npArt)), b = thumb_index(px(tok::saverArt));
         if (a >= 0 && b >= 0)
             th.want = 1u << a | 1u << b;
+        if (!arena.cap() && !arena.init(kBtArtArena)) {
+            printf("funeos: btart decode %s: arena not mapped\n", h.c_str());
+            post_art(h, nullptr);
+            return;
+        }
         ArtStatus st = decode_art_mem(bip->body().data(), bip->body().size(), arena, th, &why);
         if (st != ArtStatus::Ok || a < 0 || b < 0) {
             printf("funeos: btart decode %s: %s\n", h.c_str(), why.c_str());

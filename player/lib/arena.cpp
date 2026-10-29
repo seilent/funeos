@@ -10,6 +10,16 @@ namespace {
 thread_local Arena* g_arena = nullptr;
 constexpr size_t kAlign = 16;
 
+void* map_pages(void* at, size_t n)
+{
+    void* p = mmap(at, n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | (at ? MAP_FIXED : 0), -1, 0);
+#ifdef MADV_NOHUGEPAGE
+    if (p != MAP_FAILED)
+        madvise(p, n, MADV_NOHUGEPAGE);
+#endif
+    return p;
+}
+
 }
 
 Arena::~Arena()
@@ -23,15 +33,12 @@ bool Arena::init(size_t bytes)
     if (base_)
         munmap(base_, map_);
     map_ = (bytes + 4095) & ~(size_t)4095;
-    void* p = mmap(nullptr, map_, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void* p = map_pages(nullptr, map_);
     if (p == MAP_FAILED) {
         base_ = nullptr;
         cap_ = 0;
         return false;
     }
-#ifdef MADV_NOHUGEPAGE
-    madvise(p, map_, MADV_NOHUGEPAGE);
-#endif
     base_ = (unsigned char*)p;
     cap_ = bytes;
     used_ = peak_ = 0;
@@ -69,8 +76,11 @@ void* Arena::realloc(void* old, size_t n)
 
 void Arena::reset()
 {
-    if (base_ && peak_)
-        madvise(base_, map_, MADV_DONTNEED);
+    if (base_ && peak_ && map_pages(base_, map_) == MAP_FAILED) {
+        munmap(base_, map_);
+        base_ = nullptr;
+        cap_ = 0;
+    }
     used_ = peak_ = 0;
 }
 

@@ -338,6 +338,7 @@ private:
     bool try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show = true);
     bool is_bad(const ArtSource& s) const;
     void mark_bad(const ArtSource& s);
+    bool arena_ready();
     bool write_inflight(const ArtSource& s);
     void clear_inflight();
     void recover();

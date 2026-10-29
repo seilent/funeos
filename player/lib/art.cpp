@@ -1911,10 +1911,12 @@ void ArtService::boot_job(BootJob& j)
     } else {
         int fd = ::open((card_root_ + "/Pictures/" + j.path).c_str(), O_RDONLY | O_CLOEXEC);
         BootLogoMade m;
-        if (fd >= 0)
-            m = bootlogo_convert(fd, data_, j.w, j.h, arena_, &boot_stop_);
-        else
+        if (fd < 0)
             m.code = CoverCode::Bad;
+        else if (!arena_ready())
+            m.code = CoverCode::Memory;
+        else
+            m = bootlogo_convert(fd, data_, j.w, j.h, arena_, &boot_stop_);
         if (fd >= 0)
             ::close(fd);
         d.code = m.code;
@@ -1925,11 +1927,11 @@ void ArtService::boot_job(BootJob& j)
         std::vector<uint8_t> b;
         ImageT<X888, Rows> dec;
         if (d.code == CoverCode::Ok) {
-            if (read_file(data_ + "/bootlogo.jpg.tmp", b, 4u << 20) &&
+            if (read_file(data_ + "/bootlogo.jpg.tmp", b, 4u << 20) && arena_ready() &&
                 decode_backdrop(b.data(), b.size(), j.w, j.h, arena_, dec, &d.why) == ArtStatus::Ok)
                 d.img = Image::from_portrait(dec.mem.data(), dec.w, dec.h);
             else
-                d.code = CoverCode::Bad;
+                d.code = arena_.cap() ? CoverCode::Bad : CoverCode::Memory;
         }
         log_info("funeos: boot logo %s: %s%s%s\n", j.path.c_str(), d.code == CoverCode::Ok ? "converted" : "refused",
                  d.why.empty() ? "" : ", ", d.why.c_str());
@@ -1951,6 +1953,11 @@ void ArtService::get_busy(const GetJob& j)
 
 void ArtService::get_job(GetJob& j)
 {
+    if (!arena_ready()) {
+        std::lock_guard<std::mutex> l(mu_);
+        get_busy(j);
+        return;
+    }
     GetDone d;
     d.id = j.id;
     d.px = j.px;
@@ -2023,7 +2030,10 @@ void ArtService::get_job(GetJob& j)
             break;
     }
     std::lock_guard<std::mutex> l(mu_);
-    get_done_.push_back(std::move(d));
+    if (d.code == GetCode::NotFound && !arena_.cap())
+        get_busy(j);
+    else
+        get_done_.push_back(std::move(d));
 }
 
 LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::string& beside)
@@ -2507,6 +2517,8 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
 {
     cut_why_ = CutWhy::None;
     rendered_ = false;
+    if (!arena_ready())
+        return Draw::None;
     uint64_t want = 0;
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -2519,7 +2531,7 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
             return Draw::None;
         auto failed = [&](const char* what) {
             fprintf(stderr, "funeos: backdrop %016llx %s: %s\n", (unsigned long long)key, what, why.c_str());
-            if (!dr.full)
+            if (!dr.full || !arena_.cap())
                 return false;
             store_.set_failed(key, dr.crc);
             publish_keys();
@@ -2765,6 +2777,8 @@ void ArtService::mark_bad(const ArtSource& s)
         write_atomic(path, b.data(), b.size());
 }
 
+bool ArtService::arena_ready() { return arena_.cap() || arena_.init(kArtArena); }
+
 bool ArtService::write_inflight(const ArtSource& s)
 {
     Bad b{s.id, s.mtime, s.size};
@@ -2862,6 +2876,12 @@ void ArtService::work(const Job& j, bool fill)
         std::lock_guard<std::mutex> l(mu_);
         began = writable_;
         gen = gen_.load();
+    }
+    if (!arena_ready()) {
+        ::close(fd);
+        fprintf(stderr, "funeos: art %s: arena not mapped\n", src.path.c_str());
+        failed();
+        return;
     }
     int64_t t1 = stamp();
     write_inflight(src);

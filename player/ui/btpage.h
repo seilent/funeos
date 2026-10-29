@@ -132,6 +132,7 @@ public:
     const std::string& phone_state() const { return state_; }
     std::string hint() const;
     std::string pairing_state(int64_t now) const;
+    bool bond_pending() const;
     int focus_row() const { return list_.focus_row(); }
     EqPane& eq_pane() { return eq_; }
     const EqPane& eq_pane() const { return eq_; }

@@ -169,14 +169,6 @@ void PairPage::open(int64_t now)
 
 void PairPage::close() { post(BtCommand::CompanionPair, 0); }
 
-void PairPage::bonded(int64_t now)
-{
-    paired_ = true;
-    ring_pulse_ = now;
-    set_model(m_, present_, lost_, now);
-    dirty_ = true;
-}
-
 void PairPage::bound(int64_t now)
 {
     paired_ = true;
@@ -210,7 +202,7 @@ std::string PairPage::hint() const
     if (down_)
         return "bluetooth unavailable";
     if (m_.window == BtWindow::Companion)
-        return "pair from your phone, tap phone app to stop";
+        return m_.approved.empty() ? "pair from your phone, tap phone app to stop" : "";
     if (paired_ && !connected_)
         return "open the app on your phone";
     return "tap the ring to make this device discoverable";

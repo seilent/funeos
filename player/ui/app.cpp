@@ -39,6 +39,15 @@ constexpr int64_t kSvcAskMs = 60000;
 constexpr int kVolUpPivot = -1;
 constexpr const char* kOsName = "fune";
 
+std::string printable(const std::string& s)
+{
+    std::string out;
+    for (char ch : s)
+        if ((unsigned char)ch >= 0x20 && ch != 0x7f)
+            out += ch;
+    return out;
+}
+
 int vol_dir(Ev k)
 {
     bool up = k == Ev::VolUp || (k == Ev::KnobCw && board::kCwLouder) || (k == Ev::KnobCcw && !board::kCwLouder);
@@ -13331,14 +13340,12 @@ void App::bt_event(const BtEvent& e, int64_t now)
         pair_confirm(e, now);
         return;
     }
-    if (e.type == BtEvent::Paired && in_stack(PageId::CompanionPair))
-        pair_page_.bonded(now);
     if ((e.type == BtEvent::Paired || e.type == BtEvent::PairFailed) && in_stack(PageId::Bt) &&
         !in_stack(PageId::CompanionPair)) {
         const BtDevice* d = bt_device(bt_, e.path);
         bool paired = e.type == BtEvent::Paired;
         if (!off_)
-            toast_.show(now, d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path),
+            toast_.show(now, printable(d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path)),
                         paired ? "paired" : "pair failed");
         if (paired || pair_watch_ == e.path)
             pair_watch_ = paired ? e.path : "";
@@ -13385,7 +13392,7 @@ void App::pair_link(int64_t now)
     if (!d || !in_stack(PageId::Bt) || link)
         pair_watch_.clear();
     if (link && !off_)
-        toast_.show(now, d->alias.empty() ? d->address : d->alias, "connected");
+        toast_.show(now, printable(d->alias.empty() ? d->address : d->alias), "connected");
 }
 
 void App::pair_confirm(const BtEvent& e, int64_t now)
@@ -13417,10 +13424,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     pair_token_ = e.token;
     pair_passkey_ = e.passkey;
     pair_code_ = e.code || e.window != BtWindow::Receiver;
-    pair_name_.clear();
-    for (char ch : e.value)
-        if ((unsigned char)ch >= 0x20 && ch != 0x7f)
-            pair_name_ += ch;
+    pair_name_ = printable(e.value);
     pair_wait_ = true;
     if (off_)
         wake(now);

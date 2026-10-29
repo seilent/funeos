@@ -795,6 +795,11 @@ struct ShotSvc : SvcSend {
     }
 };
 
+const char* story_peer(const char* name, const char* other)
+{
+    return std::string(board::kDeviceName) == name ? other : name;
+}
+
 BtModel shot_bt(const std::vector<std::string>& flags, int t)
 {
     auto has = [&](const char* f) { return std::find(flags.begin(), flags.end(), f) != flags.end(); };
@@ -954,9 +959,9 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
             if (d.path == bt_path("AA:BB:CC:00:00:01"))
                 d.alias = "Pixel 9";
             else if (d.path == bt_path("AA:BB:CC:00:00:02"))
-                d.alias = "fune r1";
+                d.alias = story_peer("fune r1", "fune v1");
             else if (d.path == bt_path("CE:CC:CC:00:00:01"))
-                d.alias = "fune v1";
+                d.alias = story_peer("fune v1", "fune r1");
         }
     if (has("connecting"))
         m.connect_target = m.role == BtRole::Receiver ? m.last_phone : bt_path("BB:BB:BB:00:00:01");
@@ -4558,7 +4563,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 cf.code = !has(fl, "nocode");
                 cf.window = BtWindow::Receiver;
                 cf.path = bt_path("AA:BB:CC:00:00:02");
-                cf.value = has(fl, "story") ? "fune r1" : "Galaxy S24";
+                cf.value = has(fl, "story") ? story_peer("fune r1", "fune v1") : "Galaxy S24";
                 acts.push_back({2600, [&app, cf](int t) { app.bt_event(cf, t); }});
                 end = 2600 + ms;
                 if (has(fl, "refused")) {
@@ -4814,8 +4819,16 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                         m.window = BtWindow::Companion;
                                         m.window_end = t + 87000;
                                     }
-                                    if (bound)
-                                        m.companion_phone = bt_path("AA:BB:CC:00:00:02");
+                                    if (bound) {
+                                        BtDevice d;
+                                        d.address = "AA:BB:CC:00:00:02";
+                                        d.path = bt_path(d.address);
+                                        d.alias = "Pixel 9";
+                                        d.paired = d.trusted = d.connected = true;
+                                        d.uuids = {kBtSourceUuid};
+                                        m.devices.push_back(d);
+                                        m.companion_phone = d.path;
+                                    }
                                     app.bt_model(m, t);
                                 }});
             };
@@ -4863,6 +4876,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                     BtEvent e;
                                     e.type = BtEvent::Paired;
                                     e.path = bt_path("AA:BB:CC:00:00:02");
+                                    app.bt_event(e, t);
+                                    e.type = BtEvent::Rebind;
                                     app.bt_event(e, t);
                                 }});
                 if (how == "connected")

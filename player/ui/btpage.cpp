@@ -626,16 +626,24 @@ std::string BtPage::pairing_state(int64_t now) const
         return "unavailable";
     if (m_.window == BtWindow::Receiver)
         return "pairing " + std::to_string(bt_seconds(m_, now));
+    return bond_pending() ? "pairing" : "";
+}
+
+bool BtPage::bond_pending() const
+{
     const BtDevice* d = bt_device(m_, m_.bonding);
-    return !m_.bonding.empty() && (!d || !d->paired) ? "pairing" : "";
+    return !m_.bonding.empty() && (!d || !d->paired);
 }
 
 std::string BtPage::hint() const
 {
     if (down_)
         return "bluetooth unavailable";
-    std::string h = m_.window == BtWindow::Receiver ? "pair from your phone, tap bluetooth to stop. "
-                                                    : "tap the ring to make this device discoverable. ";
+    std::string h;
+    if (m_.window == BtWindow::Receiver)
+        h = "pair from your phone, tap bluetooth to stop. ";
+    else if (!bond_pending())
+        h = "tap the ring to make this device discoverable. ";
     return h + (m_.companion ? "pair the phone app from settings > system"
                              : "for the phone app, turn it on in settings > system");
 }

@@ -44,7 +44,6 @@ public:
     void set_model(const BtModel& m, bool present, bool lost, int64_t now);
     void open(int64_t now);
     void close();
-    void bonded(int64_t now);
     void bound(int64_t now);
     void hello(int64_t now);
     Act event(const Event& e, int64_t now);

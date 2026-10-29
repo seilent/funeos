@@ -1117,6 +1117,14 @@ void Engine::decode_loop()
         events_dec_.push(ev);
         note_event();
     };
+    auto live_ended = [&]() {
+        EngineEvent ev;
+        ev.type = EngineEvent::LiveEnded;
+        ev.track = kLiveTrack;
+        ev.token = ended_token;
+        events_dec_.push(ev);
+        note_event();
+    };
     auto unstall = [&]() {
         if (!stalled)
             return;
@@ -1250,6 +1258,8 @@ void Engine::decode_loop()
         out_w_.wake(WakeCmd);
     };
     auto start_live = [&](DecodeCmd& c) {
+        if (live_end_pending)
+            live_ended();
         end_live();
         dec.reset();
         keep_dec.reset();
@@ -1320,6 +1330,8 @@ void Engine::decode_loop()
         if (e == WaitEnd::FdError) {
             end_live();
             live_end_pending = true;
+            if (void (*fn)() = live_end_fn_.load())
+                fn();
             return;
         }
         if (e != WaitEnd::Fd)
@@ -1333,6 +1345,8 @@ void Engine::decode_loop()
         if (n <= 0) {
             end_live();
             live_end_pending = true;
+            if (void (*fn)() = live_end_fn_.load())
+                fn();
             return;
         }
         live_pipe_ = pending > n ? uint32_t(pending - n) / in_fb : 0;
@@ -1745,12 +1759,7 @@ void Engine::decode_loop()
             if (live_fd >= 0 && c.type == DecodeCmd::Play) {
                 end_live();
                 flush_all();
-                EngineEvent ev;
-                ev.type = EngineEvent::LiveEnded;
-                ev.track = kLiveTrack;
-                ev.token = ended_token;
-                events_dec_.push(ev);
-                note_event();
+                live_ended();
             }
             if (live_fd >= 0 && c.type == DecodeCmd::Edit) {
                 take(c);
@@ -1961,12 +1970,7 @@ void Engine::decode_loop()
             r->start_frame = 0;
             put(r);
             live_end_pending = false;
-            EngineEvent ev;
-            ev.type = EngineEvent::LiveEnded;
-            ev.track = kLiveTrack;
-            ev.token = ended_token;
-            events_dec_.push(ev);
-            note_event();
+            live_ended();
             continue;
         }
         if (live_fd >= 0) {

@@ -202,6 +202,7 @@ public:
     static void set_drain_hook(void (*fn)()) { drain_fn_ = fn; }
     static void set_live_hook(void (*fn)()) { live_fn_ = fn; }
     static void set_start_hook(void (*fn)()) { start_fn_ = fn; }
+    static void set_live_end_hook(void (*fn)()) { live_end_fn_ = fn; }
     static void set_stall_ms(uint32_t ms) { stall_ms_ = ms; }
     static void set_debug(bool on) { debug_ = on; }
     static constexpr uint32_t kStreamStepMs = 100;
@@ -325,6 +326,7 @@ private:
     inline static std::atomic<void (*)()> drain_fn_{nullptr};
     inline static std::atomic<void (*)()> live_fn_{nullptr};
     inline static std::atomic<void (*)()> start_fn_{nullptr};
+    inline static std::atomic<void (*)()> live_end_fn_{nullptr};
     inline static std::atomic<uint32_t> stall_ms_{60000};
     inline static std::atomic<bool> debug_{false};
     inline static std::atomic<uint32_t> stream_step_ms_{kStreamStepMs};

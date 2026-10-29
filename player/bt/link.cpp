@@ -529,9 +529,10 @@ void BtLink::poll(int64_t now)
             send_delay(f);
     }
     if (!live_path_.empty() && engine_) {
-        if (engine_->live_owner() == live_token_)
+        uint32_t owner = engine_->live_owner();
+        if (owner == live_token_)
             live_seen_ = true;
-        else if (live_seen_ || (player_ && player_->live_ended(live_token_)))
+        else if (live_seen_ || owner || (player_ && player_->live_ended(live_token_)))
             engine_ended(now);
     }
     if (retry_at_ >= 0 && now >= retry_at_) {

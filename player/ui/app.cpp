@@ -8708,7 +8708,7 @@ const char* sleep_block_name(SleepBlock b)
                                         "healthy",  "screen",   "wait",    "playing",   "phone",   "btscope",
                                         "linkhold", "bluetooth", "storage", "format",   "usbaudio", "update",
                                         "cable",    "wifi",     "scan",    "fade",      "keyboard", "alarm",
-                                        "check",    "refill"};
+                                        "check",    "refill",   "route"};
     return names[(int)b];
 }
 
@@ -8782,6 +8782,8 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::UsbAudio;
     if (sys_ && sys_->update_checking())
         return SleepBlock::Update;
+    if (!board::kSleepWithRoute && !menu && !lpa && (f.route_up || f.jack_in))
+        return SleepBlock::Route;
     if (f.cable)
         return SleepBlock::Cable;
     const WifiModel& w = wifi_page_.model();

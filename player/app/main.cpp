@@ -8093,6 +8093,8 @@ int main(int argc, char** argv)
             sf.cable = app.screen_on() || sys->cable();
             sf.lpa_on = engine && engine->long_buffer();
             sf.lpa_ready = engine && engine->lpa_ready();
+            sf.route_up = engine && engine->port_up();
+            sf.jack_in = jack.state() == JackState::In;
             app.set_sleep_facts(sf);
             if (app.screen_on()) {
                 sleep_run->screen_on();

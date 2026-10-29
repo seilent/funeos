@@ -1186,8 +1186,10 @@ void Engine::output_loop()
         if (on_dac || !fd::board::kPcmNeedsJack)
             mix_sync(MixPort, dop ? fd::board::kOutputPortDop : kOutputPort);
         store_trim(f);
-        if (on_dac)
+        if (on_dac) {
             port_on = fd::board::kOutputPortOff >= 0;
+            port_up_.store(port_on, std::memory_order_relaxed);
+        }
         mix_sync(MixFade, FadeHold);
         if (!silent_)
             mix_sync(MixMute, 0);
@@ -1549,6 +1551,7 @@ void Engine::output_loop()
             mix_sync(MixMute, 1);
             mix_sync(MixPort, kOutputPort);
             port_on = fd::board::kOutputPortOff >= 0;
+            port_up_.store(port_on, std::memory_order_relaxed);
         }
         if (now < jack_wait_until)
             return true;
@@ -1955,10 +1958,12 @@ void Engine::output_loop()
             if (port_on && !(open && sink_->dac()) && !jack_waiting()) {
                 mix_sync(MixPort, fd::board::kOutputPortOff);
                 port_on = false;
+                port_up_.store(port_on, std::memory_order_relaxed);
             }
         } else if (route_due()) {
             mix_sync(MixPort, kOutputPort);
             port_on = fd::board::kOutputPortOff >= 0;
+            port_up_.store(port_on, std::memory_order_relaxed);
         }
         if (paused) {
             sink_open_ = open;

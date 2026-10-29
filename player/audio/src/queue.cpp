@@ -198,6 +198,25 @@ uint32_t PlayQueue::enqueue(const std::vector<std::string>& paths, const std::ve
     return uint32_t(paths.size());
 }
 
+uint32_t PlayQueue::append_block(std::vector<std::string>&& paths, const std::vector<Span>& spans,
+                                 const std::string& origin)
+{
+    uint32_t first = uint32_t(entries_.size());
+    if (paths.empty())
+        return first;
+    uint16_t o = intern(origin);
+    entries_.reserve(entries_.size() + paths.size());
+    order_.reserve(entries_.size() + paths.size());
+    for (size_t i = 0; i < paths.size(); i++) {
+        entries_.push_back(Entry{std::move(paths[i]), next_key_++, i < spans.size() ? spans[i] : Span{}, o});
+        order_.push_back(uint32_t(entries_.size() - 1));
+    }
+    if (shuffle_)
+        shuffle_after(first);
+    rev_++;
+    return first;
+}
+
 uint32_t PlayQueue::play_next(const std::vector<std::string>& paths, const std::vector<Span>& spans,
                               const std::string& origin)
 {

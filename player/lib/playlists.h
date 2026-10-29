@@ -24,6 +24,7 @@ struct PlaylistSet {
 
 constexpr const char* kPlaylistsFile = "playlists.bin";
 constexpr const char* kFavoritesFile = "Playlists/favorites.m3u8";
+constexpr const char* kLibraryOrigin = ":library";
 
 struct M3uEntry {
     std::string rel, line;

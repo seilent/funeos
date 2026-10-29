@@ -1089,6 +1089,8 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, 
         origin = kFavoritesFile;
     else if (view == proto::val::VIEW::playlists)
         origin = parent;
+    else if (view == proto::val::VIEW::songs)
+        origin = kLibraryOrigin;
     return 0;
 }
 

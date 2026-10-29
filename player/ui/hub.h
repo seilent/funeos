@@ -171,6 +171,7 @@ public:
     }
     void key_up(int64_t now) { panes_[pivot_].key_up(now); }
     int pivot() const { return pivot_; }
+    bool whole_songs() const { return set_ == HubSet::Music && pivot_ == kSongPivot; }
     void set_pivot(int p);
     void open_first(int64_t now);
     ListView& pane() { return panes_[pivot_]; }

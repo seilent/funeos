@@ -21,6 +21,7 @@
 #include "../lib/cards.h"
 #include "../lib/m3u.h"
 #include "../lib/persist.h"
+#include "../lib/playlists.h"
 #include "../lib/tags.h"
 #include "../lib/util.h"
 #include "tokens.h"
@@ -750,16 +751,24 @@ void Player::set_play_through(PlayThrough m)
 
 void Player::play_through()
 {
-    if (build_ || through_ == PlayThrough::Off || !snap_ || q_.empty() || q_.shuffle() ||
+    if (build_ || through_ == PlayThrough::Off || !snap_ || !card_ready() || q_.empty() ||
         q_.repeat() != fa::Repeat::Off || q_.next_slot() >= 0 || !playing() || current_key() == through_key_)
         return;
-    uint32_t t = track();
+    uint32_t tail = current_key(), last = q_.count() - 1;
+    if (q_.origin(last) == kLibraryOrigin) {
+        through_key_ = tail;
+        return;
+    }
+    uint32_t t = track_of_row(last);
+    if (remote_track(t)) {
+        through_key_ = tail;
+        return;
+    }
     PathRec rec;
     if (t >= snap_->tracks() ||
         (through_ == PlayThrough::Folders &&
          (!folders_ || folders_->stamp() != snap_->head().paths_stamp || !snap_->path(t, rec))))
         return;
-    through_key_ = current_key();
     std::vector<uint32_t> more;
     if (through_ == PlayThrough::Albums) {
         uint32_t i = 0;
@@ -777,10 +786,46 @@ void Player::play_through()
         for (uint32_t k = 0; n != kNone && k < folders_->dir(n).own; k++)
             more.push_back(folders_->own_track(n, k));
     }
-    if (!more.empty()) {
-        log_info("funeos: play through adds %zu tracks\n", more.size());
-        add(more, false);
+    std::vector<std::string> paths;
+    std::vector<fa::Span> spans;
+    std::vector<uint32_t> rows;
+    if (!more.empty())
+        paths_of(more, paths, spans, rows);
+    through_add(paths, spans, rows, snap_, {}, tail);
+}
+
+void Player::through_add(std::vector<std::string>& paths, std::vector<fa::Span>& spans, std::vector<uint32_t>& rows,
+                         const std::shared_ptr<const Snapshot>& snap, const std::string& origin, uint32_t tail)
+{
+    size_t n = 0;
+    for (size_t i = 0; i < paths.size(); i++) {
+        if (paths[i].empty())
+            continue;
+        if (n != i) {
+            paths[n] = std::move(paths[i]);
+            spans[n] = spans[i];
+            rows[n] = rows[i];
+        }
+        n++;
     }
+    paths.resize(n);
+    spans.resize(n);
+    rows.resize(n);
+    through_key_ = tail;
+    if (!n)
+        return;
+    uint32_t old = q_.count();
+    q_.append_block(std::move(paths), spans, origin);
+    rows_.resize(old, kUnresolved);
+    if (snap == snap_)
+        rows_.insert(rows_.end(), rows.begin(), rows.end());
+    else
+        rows_.resize(old + n, kUnresolved);
+    log_info("funeos: play through adds %zu tracks\n", n);
+    if (eng_)
+        session_.requeue();
+    save_queue();
+    save_state();
 }
 
 void Player::paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths,

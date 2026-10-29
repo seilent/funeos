@@ -342,6 +342,8 @@ private:
     void eq_publish(int o, const fa::EqPeaks& p, bool alone);
     bool eq_scan(std::unique_lock<std::mutex>& l);
     void play_through();
+    void through_add(std::vector<std::string>& paths, std::vector<fa::Span>& spans, std::vector<uint32_t>& rows,
+                     const std::shared_ptr<const Snapshot>& snap, const std::string& origin, uint32_t tail);
     void edge(PlayEdge::Kind k, uint32_t key, int64_t pos);
 
     fa::Engine* eng_ = nullptr;

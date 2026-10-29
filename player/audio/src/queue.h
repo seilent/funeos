@@ -32,6 +32,8 @@ public:
                      const std::string& origin = {});
     uint32_t play_next(const std::vector<std::string>& paths, const std::vector<Span>& spans = {},
                        const std::string& origin = {});
+    uint32_t append_block(std::vector<std::string>&& paths, const std::vector<Span>& spans,
+                          const std::string& origin = {});
     bool set_origins(const std::vector<std::string>& table, const std::vector<uint16_t>& per_entry);
     bool clear_origin(const std::string& origin);
     bool remove_slot(uint32_t slot);

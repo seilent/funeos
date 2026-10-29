@@ -5789,6 +5789,7 @@ bool App::sheet_target(SheetTarget& t)
             uint32_t start = 0;
             t.startable = hub.selection(t.tracks, start);
             t.start = start;
+            t.library = t.startable && top() == PageId::Hub && hub.whole_songs();
         }
     } else if (top() == PageId::Artist) {
         if (artist_.row_target(k, idx)) {
@@ -6028,8 +6029,9 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
     std::vector<uint32_t> one = sheet_.tracks;
     if (sheet_.startable && sheet_.kind == Kind::Song && sheet_.start < one.size())
         one = {one[sheet_.start]};
+    std::string whole = sheet_.library ? std::string(kLibraryOrigin) : sheet_.source;
     if (verb == "play") {
-        PlayReq r{sheet_.tracks, sheet_.start, false, !sheet_.startable, sheet_.source};
+        PlayReq r{sheet_.tracks, sheet_.start, false, !sheet_.startable, whole};
         if (player_)
             local_play(std::move(r), [this](bool ok, int64_t at) {
                 if (ok)
@@ -6039,7 +6041,7 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
         add_tracks(one, verb == "play next", sheet_.title, now, sheet_.source);
     } else if (verb == "shuffle") {
         if (player_)
-            local_play({sheet_.tracks, 0, true, true, sheet_.source}, [this](bool ok, int64_t at) {
+            local_play({sheet_.tracks, 0, true, true, whole}, [this](bool ok, int64_t at) {
                 if (ok)
                     poll_player(at);
             }, now);
@@ -7542,7 +7544,7 @@ void App::hub_play(int64_t now)
     uint32_t idx;
     bool whole = !hub.target(k, idx);
     const Playlist* list = hub.focused_list();
-    std::string origin = list ? list->source : std::string();
+    std::string origin = list ? list->source : hub.whole_songs() ? kLibraryOrigin : std::string();
     PageId from = top();
     size_t deep = depth();
     local_play({tracks, start, false, whole, origin}, [this, from, deep, now](bool ok, int64_t at) {
@@ -7584,7 +7586,7 @@ void App::shuffle_library(int64_t now)
     std::vector<uint32_t> tracks(lib->tracks());
     for (uint32_t i = 0; i < lib->tracks(); i++)
         tracks[i] = lib->song_order(i);
-    local_play({std::move(tracks), 0, true, true, {}}, [this](bool ok, int64_t at) {
+    local_play({std::move(tracks), 0, true, true, kLibraryOrigin}, [this](bool ok, int64_t at) {
         if (ok)
             poll_player(at);
     }, now);

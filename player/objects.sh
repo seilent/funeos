@@ -50,7 +50,7 @@ tc_unpack() {
 ccache=$(command -v ccache || true)
 export CCACHE_BASEDIR
 CCACHE_BASEDIR=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-running=0
+pooled=()
 
 sums() {
     local deps
@@ -94,18 +94,28 @@ slot() {
     (trap 'printf " " >&"$jobfd"' EXIT; ("$@")) &
 }
 
-pool() {
-    if ((running >= jobs)); then
-        wait -n
-        running=$((running - 1))
+wait_one() {
+    local pid p left=() rc=0
+    wait -n -p pid "${pooled[@]}" || rc=$?
+    if ((rc == 127)) && [[ -z ${pid-} ]]; then
+        pid=${pooled[0]} rc=0
+        wait "$pid" || rc=$?
     fi
+    for p in "${pooled[@]}"; do
+        [[ $p == "$pid" ]] || left+=("$p")
+    done
+    pooled=("${left[@]}")
+    return "$rc"
+}
+
+pool() {
+    ((${#pooled[@]} < jobs)) || wait_one
     slot "$@"
-    running=$((running + 1))
+    pooled+=("$!")
 }
 
 drain() {
-    while ((running > 0)); do
-        wait -n
-        running=$((running - 1))
+    while ((${#pooled[@]})); do
+        wait_one
     done
 }

@@ -74,8 +74,8 @@ assets of `bluetoothd` and `bluealsad` and prints their sha256.
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
 `player/mtp/build.sh src` writes `umtprd-1.8.1-funeos-src.tar.gz` (`gzip`, fixed tar order, owner and times). Its
-`build.sh mips` builds the same static binary from it; the image installs from the card through the recovery with no
-signature check, so a rebuilt `umtprd` installs the same way.
+`build.sh mips` (bash 5.1 or later) builds the same static binary from it; the image installs from the card through
+the recovery with no signature check, so a rebuilt `umtprd` installs the same way.
 
 ## Service Helpers (`/usr/libexec/funeos-svc/<id>/funeos-<id>`, TempoTec V1 and HiBy R1)
 

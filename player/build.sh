@@ -910,18 +910,15 @@ shots() {
     fi
     rm -rf "$out/shots" "${out:?}"/tmp/mnt.*
     mkdir -p "$out/shots"
-    local running=0 failed=0 j file screen size
+    local pooled=() failed=0 j file screen size
     for j in "${todo[@]}"; do
         IFS='|' read -r file screen size <<< "$j"
+        ((${#pooled[@]} < jobs)) || wait_one || failed=1
         slot shot "$out/host/funeos" "$file" "$screen" "$size"
-        if ((++running >= jobs)); then
-            wait -n || failed=1
-            ((running--))
-        fi
+        pooled+=("$!")
     done
-    while ((running > 0)); do
-        wait -n || failed=1
-        ((running--))
+    while ((${#pooled[@]})); do
+        wait_one || failed=1
     done
     ((!failed)) || { echo "build.sh: a shot failed" >&2; return 1; }
 }

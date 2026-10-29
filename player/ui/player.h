@@ -128,6 +128,9 @@ public:
     uint32_t build_track() const { return build_ ? build_->track : kNone; }
     int build_fd() const { return build_fd_; }
     void set_build_hook(std::function<void()> f);
+    void set_append_hook(std::function<void(const std::atomic<bool>& cancel)> f);
+    void set_start_hold(std::function<bool()> f) { start_hold_ = std::move(f); }
+    bool appending() const { return append_ != nullptr; }
     int add(const std::vector<uint32_t>& tracks, bool next, const std::string& origin = {});
     const std::string& origin() const;
     bool clear_origin(const std::string& source);
@@ -306,6 +309,19 @@ private:
         std::vector<Held> held, carry;
         std::atomic<bool> cancel{false}, boost{false}, ready{false};
     };
+    struct Append {
+        PlayThrough mode = PlayThrough::Off;
+        uint32_t tail = 0, anchor = 0;
+        std::vector<uint32_t> tracks;
+        std::string origin, root;
+        std::shared_ptr<const Snapshot> snap;
+        std::unordered_map<uint32_t, TrackView> remote;
+        std::vector<std::string> paths, drops;
+        std::vector<fa::Span> spans;
+        std::vector<uint32_t> rows;
+        bool built = false;
+        std::atomic<bool> cancel{false}, ready{false};
+    };
 
     bool hold(Held h);
     void run_held(std::vector<Held> list, bool swap = false);
@@ -315,6 +331,9 @@ private:
     static bool runs(const std::vector<Held>& list);
     void readopt();
     static void build(Build& b);
+    static void build_append(Append& a);
+    void cancel_append();
+    void land_append();
     void queue_run();
     Commit finish();
     void insert(const Held& a);
@@ -342,8 +361,7 @@ private:
     void eq_publish(int o, const fa::EqPeaks& p, bool alone);
     bool eq_scan(std::unique_lock<std::mutex>& l);
     void play_through();
-    void through_add(std::vector<std::string>& paths, std::vector<fa::Span>& spans, std::vector<uint32_t>& rows,
-                     const std::shared_ptr<const Snapshot>& snap, const std::string& origin, uint32_t tail);
+    void through_add(Append& a);
     void edge(PlayEdge::Kind k, uint32_t key, int64_t pos);
 
     fa::Engine* eng_ = nullptr;
@@ -410,6 +428,7 @@ private:
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false;
     std::shared_ptr<Build> build_, job_;
+    std::shared_ptr<Append> append_, append_job_;
     std::vector<Held> adds_;
     uint32_t gen_ = 0, done_gen_ = 0;
     Commit done_ = Commit::Dropped;
@@ -421,6 +440,8 @@ private:
     bool build_quit_ = false;
     std::atomic<pid_t> build_tid_{0};
     std::function<void()> build_hook_;
+    std::function<void(const std::atomic<bool>&)> append_hook_;
+    std::function<bool()> start_hold_;
     bool cards_ = false, card_ready_ = false, first_ = true, stashed_ = false, legacy_on_ = false;
     Resume resume_ = Resume::Position;
     fa::PlayState stash_, legacy_;

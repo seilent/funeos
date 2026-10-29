@@ -32,6 +32,7 @@ public:
     void yield();
     void park(uint32_t key);
     bool yielded() const { return yielded_; }
+    bool ended() const { return ended_; }
     uint32_t took_live() const { return took_live_; }
     void handle(const EngineEvent& ev);
     void restore(const PlayState& st, bool paused);
@@ -82,6 +83,7 @@ private:
     bool expecting_ = false;
     bool pos_valid_ = false;
     bool yielded_ = false;
+    bool ended_ = false;
     uint64_t start_pos_ = 0;
     uint32_t start_pos_rate_ = 0;
     uint32_t stream_rate_ = 0;

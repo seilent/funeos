@@ -97,6 +97,7 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
     if (!q_->select_slot(slot))
         return;
     fails_ = 0;
+    ended_ = false;
     if (paused && live_held()) {
         status_ = Status::Paused;
         cur_key_ = q_->key(q_->row_at(slot));
@@ -252,6 +253,7 @@ void Session::stop_all()
         eng_->play({}, 0);
     status_ = Status::Stopped;
     yielded_ = false;
+    ended_ = false;
     expecting_ = false;
     pos_valid_ = false;
     start_pos_ = 0;
@@ -292,6 +294,7 @@ void Session::handle(const EngineEvent& ev)
             return;
         if (q_->follow(last_slot_, 1).empty()) {
             status_ = Status::Stopped;
+            ended_ = true;
             pos_valid_ = false;
             start_pos_ = 0;
             start_pos_rate_ = 0;

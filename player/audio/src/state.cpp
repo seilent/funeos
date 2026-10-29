@@ -16,9 +16,10 @@ const char kQueueMagic[4] = {'F', 'D', 'Q', '3'};
 const char kQueueMagic2[4] = {'F', 'D', 'Q', '2'};
 const char kQueueMagic1[4] = {'F', 'D', 'Q', '1'};
 
-void put32(std::string& s, uint32_t v)
+void put32(std::vector<uint8_t>& s, uint32_t v)
 {
-    s.append(reinterpret_cast<const char*>(&v), 4);
+    const uint8_t* b = reinterpret_cast<const uint8_t*>(&v);
+    s.insert(s.end(), b, b + 4);
 }
 
 bool get32(const std::string& s, size_t& at, uint32_t& v)
@@ -30,9 +31,10 @@ bool get32(const std::string& s, size_t& at, uint32_t& v)
     return true;
 }
 
-void put16(std::string& s, uint16_t v)
+void put16(std::vector<uint8_t>& s, uint16_t v)
 {
-    s.append(reinterpret_cast<const char*>(&v), 2);
+    const uint8_t* b = reinterpret_cast<const uint8_t*>(&v);
+    s.insert(s.end(), b, b + 2);
 }
 
 bool read_all(const std::string& path, std::string& out)
@@ -107,10 +109,25 @@ constexpr std::array<uint32_t, 256> crc_table()
 constexpr std::array<uint32_t, 256> kCrc = crc_table();
 
 template <class Path, class SpanAt, class OriginAt>
-std::string encode(uint32_t rev, uint32_t index, size_t count, Path path, SpanAt span, OriginAt origin,
-                   const std::vector<uint32_t>& order, const std::vector<std::string>& origins)
+std::vector<uint8_t> encode(uint32_t rev, uint32_t index, size_t count, Path path, SpanAt span, OriginAt origin,
+                            const std::vector<uint32_t>& order, const std::vector<std::string>& origins)
 {
-    std::string s(kQueueMagic, 4);
+    std::vector<uint16_t> remap(origins.size(), kNoOrigin);
+    std::vector<const std::string*> table;
+    size_t size = 16 + 4 + order.size() * 4 + 4 + count * 2 + 4;
+    for (size_t i = 0; i < count; i++) {
+        size += 12 + path(i).size();
+        uint16_t o = origin(i);
+        if (o < origins.size() && !origins[o].empty() && remap[o] == kNoOrigin) {
+            remap[o] = uint16_t(table.size());
+            table.push_back(&origins[o]);
+        }
+    }
+    for (const std::string* t : table)
+        size += 4 + t->size();
+    std::vector<uint8_t> s;
+    s.reserve(size);
+    s.insert(s.end(), kQueueMagic, kQueueMagic + 4);
     put32(s, rev);
     put32(s, index);
     put32(s, uint32_t(count));
@@ -118,26 +135,17 @@ std::string encode(uint32_t rev, uint32_t index, size_t count, Path path, SpanAt
         const std::string& p = path(i);
         Span sp = span(i);
         put32(s, uint32_t(p.size()));
-        s += p;
+        s.insert(s.end(), p.begin(), p.end());
         put32(s, sp.begin_ms);
         put32(s, sp.end_ms);
     }
     put32(s, uint32_t(order.size()));
     for (uint32_t v : order)
         put32(s, v);
-    std::vector<uint16_t> remap(origins.size(), kNoOrigin);
-    std::vector<const std::string*> table;
-    for (size_t i = 0; i < count; i++) {
-        uint16_t o = origin(i);
-        if (o < origins.size() && !origins[o].empty() && remap[o] == kNoOrigin) {
-            remap[o] = uint16_t(table.size());
-            table.push_back(&origins[o]);
-        }
-    }
     put32(s, uint32_t(table.size()));
     for (const std::string* t : table) {
         put32(s, uint32_t(t->size()));
-        s += *t;
+        s.insert(s.end(), t->begin(), t->end());
     }
     for (size_t i = 0; i < count; i++) {
         uint16_t o = origin(i);
@@ -158,7 +166,9 @@ uint32_t crc32(const void* data, size_t n)
     return ~c;
 }
 
-bool write_atomic(const std::string& path, const std::string& data)
+namespace {
+
+bool write_bytes(const std::string& path, const char* data, size_t size)
 {
     std::string tmp = path + ".tmp";
     int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
@@ -166,8 +176,8 @@ bool write_atomic(const std::string& path, const std::string& data)
         return false;
     size_t done = 0;
     bool ok = true;
-    while (done < data.size()) {
-        ssize_t n = ::write(fd, data.data() + done, data.size() - done);
+    while (done < size) {
+        ssize_t n = ::write(fd, data + done, size - done);
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0) {
@@ -192,6 +202,13 @@ bool write_atomic(const std::string& path, const std::string& data)
     return synced;
 }
 
+}
+
+bool write_atomic(const std::string& path, const std::string& data)
+{
+    return write_bytes(path, data.data(), data.size());
+}
+
 void clean_tmp(const std::string& dir)
 {
     DIR* d = opendir(dir.c_str());
@@ -205,7 +222,7 @@ void clean_tmp(const std::string& dir)
     closedir(d);
 }
 
-std::string encode_queue(const PlayState& st)
+std::vector<uint8_t> encode_queue(const PlayState& st)
 {
     return encode(
         st.rev, st.index, st.paths.size(), [&](size_t i) -> const std::string& { return st.paths[i]; },
@@ -213,7 +230,7 @@ std::string encode_queue(const PlayState& st)
         [&](size_t i) { return i < st.entry_origin.size() ? st.entry_origin[i] : kNoOrigin; }, st.order, st.origins);
 }
 
-std::string encode_queue(const PlayQueue& q)
+std::vector<uint8_t> encode_queue(const PlayQueue& q)
 {
     static const std::vector<uint32_t> kNoOrder;
     return encode(
@@ -324,7 +341,8 @@ bool decode_state(const std::string& t, PlayState& st, uint32_t& queue_rev)
 
 bool save_queue(const std::string& dir, const PlayState& st)
 {
-    return write_atomic(dir + "/queue.bin", encode_queue(st));
+    std::vector<uint8_t> b = encode_queue(st);
+    return write_bytes(dir + "/queue.bin", reinterpret_cast<const char*>(b.data()), b.size());
 }
 
 bool save_state(const std::string& dir, const PlayState& st, const char* name)

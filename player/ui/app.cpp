@@ -9685,6 +9685,10 @@ void App::set_player(Player* p)
             if (std::shared_ptr<const App*> a = w.lock())
                 (*a)->remote_held(h);
         });
+        p->set_start_hold([w = std::weak_ptr<const App*>(self_)] {
+            std::shared_ptr<const App*> a = w.lock();
+            return a && ((*a)->receiver_hold() || (*a)->dac_held());
+        });
     }
     if (prefs_)
         player_prefs(prefs());

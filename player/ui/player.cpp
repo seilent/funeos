@@ -170,10 +170,13 @@ Player::~Player()
         delete r;
     if (build_)
         build_->cancel = true;
+    if (append_)
+        append_->cancel = true;
     {
         std::lock_guard<std::mutex> l(build_mu_);
         build_quit_ = true;
         job_.reset();
+        append_job_.reset();
     }
     build_cv_.notify_all();
     if (build_th_.joinable())
@@ -666,6 +669,7 @@ void Player::attach_card(const std::string& dir, bool adopted)
     adopt_ = false;
     if (dir != card_) {
         veto(building());
+        cancel_append();
         if (!card_.empty())
             first_ = false;
         if (!card_.empty() && !q_.empty()) {
@@ -708,6 +712,7 @@ void Player::set_card_ready(bool on)
 
 void Player::restore_spot(fa::PlayState st)
 {
+    cancel_append();
     stashed_ = false;
     Resume mode = first_ ? resume_ : Resume::Position;
     first_ = false;
@@ -744,14 +749,16 @@ void Player::set_library(std::shared_ptr<const Snapshot> s)
 
 void Player::set_play_through(PlayThrough m)
 {
-    if (m != through_)
+    if (m != through_) {
         through_key_ = 0;
+        cancel_append();
+    }
     through_ = m;
 }
 
 void Player::play_through()
 {
-    if (build_ || through_ == PlayThrough::Off || !snap_ || !card_ready() || q_.empty() ||
+    if (build_ || append_ || through_ == PlayThrough::Off || !snap_ || !card_ready() || q_.empty() ||
         q_.repeat() != fa::Repeat::Off || q_.next_slot() >= 0 || !playing() || current_key() == through_key_)
         return;
     uint32_t tail = current_key(), last = q_.count() - 1;
@@ -786,44 +793,112 @@ void Player::play_through()
         for (uint32_t k = 0; n != kNone && k < folders_->dir(n).own; k++)
             more.push_back(folders_->own_track(n, k));
     }
-    std::vector<std::string> paths;
-    std::vector<fa::Span> spans;
-    std::vector<uint32_t> rows;
-    if (!more.empty())
-        paths_of(more, paths, spans, rows);
-    through_add(paths, spans, rows, snap_, {}, tail);
+    if (more.empty()) {
+        through_key_ = tail;
+        return;
+    }
+    auto a = std::make_shared<Append>();
+    a->mode = through_;
+    a->tail = tail;
+    a->anchor = q_.key(last);
+    a->tracks = std::move(more);
+    a->root = root_;
+    a->snap = snap_;
+    for (uint32_t k : a->tracks)
+        if (remote_track(k))
+            if (const TrackView* v = remote_.get(k))
+                a->remote.emplace(k, *v);
+    if (!eng_) {
+        build_append(*a);
+        through_add(*a);
+        return;
+    }
+    if (!build_th_.joinable()) {
+        build_th_ = std::thread([this] { queue_run(); });
+        pthread_setname_np(build_th_.native_handle(), "fd-queue");
+    }
+    append_ = a;
+    {
+        std::lock_guard<std::mutex> l(build_mu_);
+        append_job_ = a;
+    }
+    build_cv_.notify_all();
 }
 
-void Player::through_add(std::vector<std::string>& paths, std::vector<fa::Span>& spans, std::vector<uint32_t>& rows,
-                         const std::shared_ptr<const Snapshot>& snap, const std::string& origin, uint32_t tail)
+void Player::build_append(Append& a)
+{
+    auto remote = [&a](uint32_t t) -> const TrackView* {
+        if (!remote_track(t))
+            return nullptr;
+        auto it = a.remote.find(t);
+        return it == a.remote.end() ? nullptr : &it->second;
+    };
+    a.built = fill_paths(*a.snap, a.root, a.tracks, remote, a.paths, a.spans, a.rows, &a.cancel);
+}
+
+void Player::cancel_append()
+{
+    if (!append_)
+        return;
+    append_->cancel = true;
+    {
+        std::lock_guard<std::mutex> l(build_mu_);
+        if (append_job_ == append_)
+            append_job_.reset();
+    }
+    append_.reset();
+}
+
+void Player::set_append_hook(std::function<void(const std::atomic<bool>& cancel)> f)
+{
+    std::lock_guard<std::mutex> l(build_mu_);
+    append_hook_ = std::move(f);
+}
+
+void Player::land_append()
+{
+    std::shared_ptr<Append> a = std::move(append_);
+    if (a->cancel || !a->built || a->mode != through_ || q_.empty() || q_.repeat() != fa::Repeat::Off ||
+        !card_ready() || q_.key(q_.row_at(q_.count() - 1)) != a->tail || q_.key(q_.count() - 1) != a->anchor)
+        return;
+    through_add(*a);
+}
+
+void Player::through_add(Append& a)
 {
     size_t n = 0;
-    for (size_t i = 0; i < paths.size(); i++) {
-        if (paths[i].empty())
+    for (size_t i = 0; i < a.paths.size(); i++) {
+        if (a.paths[i].empty() || std::find(a.drops.begin(), a.drops.end(), a.paths[i]) != a.drops.end())
             continue;
         if (n != i) {
-            paths[n] = std::move(paths[i]);
-            spans[n] = spans[i];
-            rows[n] = rows[i];
+            a.paths[n] = std::move(a.paths[i]);
+            a.spans[n] = a.spans[i];
+            a.rows[n] = a.rows[i];
         }
         n++;
     }
-    paths.resize(n);
-    spans.resize(n);
-    rows.resize(n);
-    through_key_ = tail;
+    a.paths.resize(n);
+    a.spans.resize(n);
+    a.rows.resize(n);
+    through_key_ = a.tail;
     if (!n)
         return;
     uint32_t old = q_.count();
-    q_.append_block(std::move(paths), spans, origin);
+    uint32_t first = q_.append_block(std::move(a.paths), a.spans, a.origin);
     rows_.resize(old, kUnresolved);
-    if (snap == snap_)
-        rows_.insert(rows_.end(), rows.begin(), rows.end());
+    if (a.snap == snap_)
+        rows_.insert(rows_.end(), a.rows.begin(), a.rows.end());
     else
         rows_.resize(old + n, kUnresolved);
     log_info("funeos: play through adds %zu tracks\n", n);
-    if (eng_)
+    if (eng_ && session_.status() != fa::Session::Status::Stopped) {
         session_.requeue();
+    } else if (eng_ && session_.ended() && session_.current_key() == a.tail) {
+        if (!session_.yielded() && !eng_->live_owner() && !eng_->output_held() && !(start_hold_ && start_hold_()))
+            session_.play_slot(first, 0, false);
+        else
+            q_.select_slot(first);
+    }
     save_queue();
     save_state();
 }
@@ -897,6 +972,7 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuf
 {
     if (!snap_ || tracks.empty() || start >= tracks.size() || !card_ready())
         return false;
+    cancel_append();
     std::vector<std::string> paths;
     std::vector<fa::Span> spans;
     rows_.clear();
@@ -915,6 +991,7 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuf
 
 uint32_t Player::request(PlayReq r)
 {
+    cancel_append();
     std::shared_ptr<Build> was = take_build();
     adds_.clear();
     auto b = std::make_shared<Build>();
@@ -1001,7 +1078,7 @@ void Player::build(Build& b)
         return;
     b.q.set(paths, (int)b.start, b.shuffle, spans, b.origin);
     b.rev = b.q.rev();
-    b.bytes = bytes(fa::encode_queue(b.q));
+    b.bytes = fa::encode_queue(b.q);
 }
 
 void Player::queue_run()
@@ -1010,9 +1087,26 @@ void Player::queue_run()
     build_tid_ = tid;
     std::unique_lock<std::mutex> l(build_mu_);
     for (;;) {
-        build_cv_.wait(l, [this] { return build_quit_ || job_; });
+        build_cv_.wait(l, [this] { return build_quit_ || job_ || append_job_; });
         if (build_quit_)
             return;
+        uint64_t one = 1;
+        if (!job_) {
+            std::shared_ptr<Append> a = std::move(append_job_);
+            std::function<void(const std::atomic<bool>&)> hook = append_hook_;
+            l.unlock();
+            setpriority(PRIO_PROCESS, (id_t)tid, kBuildNice);
+            if (hook)
+                hook(a->cancel);
+            if (!a->cancel)
+                build_append(*a);
+            a->ready = true;
+            ssize_t w = write(build_fd_, &one, sizeof one);
+            (void)w;
+            a.reset();
+            l.lock();
+            continue;
+        }
         std::shared_ptr<Build> b = std::move(job_);
         std::function<void()> hook = build_hook_;
         l.unlock();
@@ -1024,7 +1118,6 @@ void Player::queue_run()
         if (!b->cancel)
             build(*b);
         b->ready = true;
-        uint64_t one = 1;
         ssize_t w = write(build_fd_, &one, sizeof one);
         (void)w;
         b.reset();
@@ -1254,6 +1347,8 @@ bool Player::clear_origin(const std::string& source)
             hit.push_back(o);
     for (const std::string& o : hit)
         q_.clear_origin(o);
+    if (append_ && !append_->origin.empty() && m3u_fold(append_->origin) == want)
+        cancel_append();
     if (hit.empty())
         return false;
     save_queue();
@@ -1513,6 +1608,8 @@ bool Player::remove_at(uint32_t slot)
 
 void Player::drop_track(uint32_t track, const std::string& path)
 {
+    if (append_)
+        append_->drops.push_back(path);
     if (build_) {
         Held h{Held::Drop};
         h.paths = {path};
@@ -1527,6 +1624,7 @@ void Player::clear()
 {
     adopt_ = false;
     adds_.clear();
+    cancel_append();
     std::vector<Held> keep = drop_build();
     q_.set({}, 0, false);
     rows_.clear();
@@ -1771,6 +1869,8 @@ bool Player::tick(int64_t now)
     }
     if (want_ && build_->ready)
         finish();
+    if (append_ && append_->ready)
+        land_append();
     play_through();
     bool restored = restores_ != restores_seen_, moved = track_moved();
     restores_seen_ = restores_;
@@ -1830,7 +1930,7 @@ void Player::save_queue(std::vector<uint8_t>* built)
         return;
     if (queue_saved_ && q_.rev() == saved_rev_)
         return;
-    persist_->write(qd + "/queue.bin", built ? std::move(*built) : bytes(fa::encode_queue(q_)));
+    persist_->write(qd + "/queue.bin", built ? std::move(*built) : fa::encode_queue(q_));
     saved_rev_ = q_.rev();
     queue_saved_ = true;
 }

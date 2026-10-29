@@ -48,6 +48,7 @@ enum class Ev {
 };
 
 enum class HoldLock : uint8_t { Screen, Keys, Both };
+enum class KeyUse : uint8_t { Track, Menu };
 enum class Src : uint8_t { Board, Remote, Avrcp };
 
 struct Event {
@@ -71,6 +72,7 @@ struct TouchCal {
 
 class Input {
 public:
+    explicit Input(KeyUse use = KeyUse::Track) : use_(use) {}
     ~Input();
     void open_all(bool log_touch);
     int open_avrcp();
@@ -85,6 +87,7 @@ public:
     bool set_hold(bool on, HoldLock lock, int64_t ms, std::vector<Event>& out);
     void remote_key(int code, int value, int64_t ms, std::vector<Event>& out);
     void set_remote(bool on) { remote_on_ = on; }
+    void set_swap(bool on) { swap_ = on && use_ == KeyUse::Track && board::kSwapKeys; }
     void set_power_immediate(bool on) { power_immediate_ = on; }
     void set_power_short(bool on) { power_short_on_ = on; }
     void after_wake(int64_t now);
@@ -115,7 +118,10 @@ private:
     bool touching_ = false, was_touching_ = false, moved_ = false;
     int64_t key_down_[6] = {-1, -1, -1, -1, -1, -1};
     int key_fd_[6] = {-1, -1, -1, -1, -1, -1};
+    int key_code_[6] = {};
     int read_fd_ = -1;
+    KeyUse use_;
+    bool swap_ = false;
     bool key_held_[6] = {};
     int key_hold_ms_[6] = {};
     int64_t vol_next_[2] = {-1, -1};

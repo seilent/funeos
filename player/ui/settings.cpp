@@ -189,6 +189,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::OffKeys:
     case Key::BootLogo:
     case Key::Hold:
+    case Key::SwapKeys:
     case Key::Remote:
     case Key::ClockFormat:
     case Key::BatteryPercent:
@@ -341,6 +342,8 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
     if (*board::kHoldSwitch)
         row(Key::Hold, "hold", kHoldNames[(int)prefs_.hold], false);
+    if (board::kSwapKeys)
+        row(Key::SwapKeys, "swap prev/next", prefs_.swap_keys ? "on" : "off", false);
     if (*board::kInputRemote)
         row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
     pv = Pivot::System;
@@ -758,6 +761,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::ChargeSpeed:
     case Key::BootLogo:
     case Key::PlayThrough:
+    case Key::SwapKeys:
         return RowKind::Draft;
     case Key::Balance:
         return RowKind::Step;
@@ -826,6 +830,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::LockKnob:
     case Key::Remote:
     case Key::ChargeLimit:
+    case Key::SwapKeys:
         n = 2;
         break;
     case Key::NavButton:
@@ -957,6 +962,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.charge_limit;
     case Key::ChargeSpeed:
         return p.charge_speed;
+    case Key::SwapKeys:
+        return p.swap_keys;
     case Key::Accent:
         return p.accent_hue;
     default:
@@ -1097,6 +1104,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::ChargeSpeed:
         p.charge_speed = v == 500 || v == 300 ? v : 0;
+        break;
+    case Key::SwapKeys:
+        p.swap_keys = v != 0;
         break;
     case Key::Accent:
         p.accent_hue = v;

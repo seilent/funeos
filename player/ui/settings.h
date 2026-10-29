@@ -152,6 +152,7 @@ public:
         Service,
         ChargeSpeed,
         Hold,
+        SwapKeys,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
 #endif

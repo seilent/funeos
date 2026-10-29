@@ -279,6 +279,11 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         d.flags = {flag::boardOnly};
         return d;
     }
+    case K::SwapKeys: {
+        RowDesc d = words("swapTrackKeys", kind::toggle, true, toggle, toggle_words);
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::Remote:
         return words("inlineRemote", kind::toggle, true, toggle, toggle_words);
     case K::UsbMode: {

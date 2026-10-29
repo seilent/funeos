@@ -253,6 +253,8 @@ std::string prefs_text(const Prefs& p)
         kv("bootLogo", kBootLogos[p.boot_logo]);
     if (*board::kHoldSwitch)
         kv("hold", kHolds[(int)p.hold]);
+    if (board::kSwapKeys)
+        kv("swapTrackKeys", p.swap_keys ? "on" : "off");
     kv("inlineRemote", p.remote ? "on" : "off");
     kv("clock", kClocks[(int)p.clock]);
     kv("batteryPercent", p.battery_percent ? "on" : "off");
@@ -524,6 +526,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             for (int i = 0; i < 3 && *board::kHoldSwitch; i++)
                 if (v == kHolds[i])
                     p.hold = (HoldLock)i;
+        } else if (k == "swapTrackKeys") {
+            if (board::kSwapKeys && (v == "on" || v == "off"))
+                p.swap_keys = v == "on";
         } else if (k == "replaygain") {
             for (int i = 0; i < 3; i++)
                 if (v == kReplayGains[i])

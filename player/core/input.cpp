@@ -436,6 +436,8 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
         k = 2;
     if (k < 0)
         return;
+    if (k != 1 && !avrcp && swap_)
+        k = 2 - k;
     static const Ev tap[3] = {Ev::Prev, Ev::Play, Ev::Next};
     static const Ev held[3] = {Ev::PrevHold, Ev::PlayHold, Ev::NextHold};
     static const Ev end[3] = {Ev::PrevHoldEnd, Ev::PlayHold, Ev::NextHoldEnd};
@@ -459,13 +461,18 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
             key_held_[s] = false;
             key_hold_ms_[s] = adc ? board::kAdcHoldMs : kKeyHoldMs;
             key_fd_[s] = read_fd_;
+            key_code_[s] = code;
             if (k == 1 && !avrcp && board::kHasNav)
                 out.push_back({Ev::SelectDown, ms});
         }
         return;
     }
-    if (key_down_[s] < 0)
+    s = 3 * p;
+    while (s < 3 * p + 3 && !(key_down_[s] >= 0 && key_code_[s] == code))
+        s++;
+    if (s == 3 * p + 3)
         return;
+    k = s - 3 * p;
     bool hold = ms - key_down_[s] >= key_hold_ms_[s];
     int64_t at = key_down_[s] + key_hold_ms_[s], down = key_down_[s];
     if (k == 1 && !avrcp && board::kHasNav)

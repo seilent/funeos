@@ -1754,7 +1754,7 @@ UpdEnd recovery_update(Fonts& fonts, const std::string& run, int& dog)
     e.battery_min = update_battery_min();
     e.screen_off_ms = (int64_t)(tok::power_screenOffDefaultS >> 16) * 1000;
     UpdPage& page = *new UpdPage(fonts);
-    Input in;
+    Input in(KeyUse::Menu);
     bool keys = false;
     int64_t fed = 0;
     UpdHooks h;
@@ -1872,7 +1872,7 @@ int run_recovery(Fonts& fonts)
     Presenter p;
     if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;
-    Input in;
+    Input in(KeyUse::Menu);
     in.open_all(false);
     auto watch = [&](int fd) {
         epoll_event e{};
@@ -2086,7 +2086,7 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
     Presenter p;
     if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;
-    Input in;
+    Input in(KeyUse::Menu);
     in.open_all(false);
     Markers mk;
     mk.start(run, env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/healthy_s", data + "/clean");
@@ -3492,6 +3492,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"chargelimit", K::ChargeLimit}, {"navbar", K::NavBar}, {"navorder", K::NavOrder},
                 {"chargespeed", K::ChargeSpeed},
                 {"navbutton", K::NavButton},     {"bootlogo", K::BootLogo},   {"hold", K::Hold},
+                {"swapkeys", K::SwapKeys},
             };
             K k = K::None;
             for (const auto& e : keys)
@@ -3657,6 +3658,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                    : which == "eareq"       ? K::EarEq
                    : which == "chargespeed" ? K::ChargeSpeed
                    : which == "hold"        ? K::Hold
+                   : which == "swapkeys"    ? K::SwapKeys
                                             : K::None;
             if (fk == K::None) {
                 fprintf(stderr, "shot: unknown settings focus %s\n", which.c_str());
@@ -7569,6 +7571,7 @@ int main(int argc, char** argv)
         fonts.set_copy_hold(app.copy_hold());
         in.set_power_immediate(!app.screen_on());
         in.set_power_short(app.lyrics_key());
+        in.set_swap(app.prefs().swap_keys);
         int64_t now = now_ns();
         int64_t nms = now / 1000000;
         app.fonts_ui(nms);

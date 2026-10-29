@@ -14,6 +14,10 @@
 #define FD_ROT 1
 #endif
 
+namespace fd::board {
+constexpr bool kSwapKeys = kKeyPrev >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
+}
+
 static_assert(fd::board::kMem.glyphs_scaled <= fd::board::kMem.glyphs, "scaled glyphs fit the glyph cap");
 static_assert(fd::board::kMem.read_chunk <= fd::board::kMem.read_ahead, "a read chunk fits the read ahead ring");
 static_assert(fd::board::kMem.gate != fd::board::GateMode::Net ||

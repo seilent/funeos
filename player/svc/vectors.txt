@@ -1,18 +1,31 @@
 vec hello helper control
-hex hello 2b0001040100010400464453560201000103010006040800030000000000000005070073766364656d6f060400a0283501
+hex hello 2b0001040100010400464453560201000103010007040800030000000000000005070073766364656d6f060400a0283501
 dec hello len 43
 dec hello type HELLO
 dec hello flags 0x04
 dec hello seq 1
 dec hello body.magic 1448297542
 dec hello body.major 1
-dec hello body.minor 6
+dec hello body.minor 7
 dec hello body.features 3
 dec hello body.id svcdemo
 dec hello body.version 20261024
 act hello accept
+vec hello_stream helper control
+hex hello_stream 290001044c00010400464453560201000103010007040800f800000000000000050500746964616c060400a5283501
+dec hello_stream len 41
+dec hello_stream type HELLO
+dec hello_stream flags 0x04
+dec hello_stream seq 76
+dec hello_stream body.magic 1448297542
+dec hello_stream body.major 1
+dec hello_stream body.minor 7
+dec hello_stream body.features 248
+dec hello_stream body.id tidal
+dec hello_stream body.version 20261029
+act hello_stream accept
 vec hello_reply funeos control
-hex hello_reply 5e00010101000104004644535602010001030100060408003c0000000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
+hex hello_reply 5e0001010100010400464453560201000103010007040800fc0000000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
 hex hello_reply 080100000801000108010002080100030801000408010005080100060801000708010008
 dec hello_reply len 94
 dec hello_reply type HELLO
@@ -20,8 +33,8 @@ dec hello_reply flags 0x01
 dec hello_reply seq 1
 dec hello_reply body.magic 1448297542
 dec hello_reply body.major 1
-dec hello_reply body.minor 6
-dec hello_reply body.features 60
+dec hello_reply body.minor 7
+dec hello_reply body.features 252
 dec hello_reply body.image v0.3.2-50-g59cfc7c
 dec hello_reply body.imageSeq 3002
 dec hello_reply body.board v1
@@ -299,6 +312,25 @@ dec tracks body.track[0].bits 24
 dec tracks body.track[0].format flac
 dec tracks body.track[0].favorite true
 act tracks accept
+vec tracks_gain helper control
+hex tracks_gain 440031004d00012500010800ca00000000000000060400485f030007020003000e040076fdffff0f040060130f00011900010800cb000000000000000e040038
+hex tracks_gain 0100000f040040420f00
+dec tracks_gain len 68
+dec tracks_gain type TRACKS
+dec tracks_gain flags 0x00
+dec tracks_gain seq 77
+dec tracks_gain body.track[0].key 202
+dec tracks_gain body.track[0].lengthMs 221000
+dec tracks_gain body.track[0].trackNo 3
+dec tracks_gain body.track[0].trackGain -650
+dec tracks_gain body.track[0].trackPeak 988000
+dec tracks_gain body.track[1].key 203
+dec tracks_gain body.track[1].trackGain 312
+dec tracks_gain body.track[1].trackPeak 1000000
+act tracks_gain accept
+vec tracks_gain_max helper control
+hex tracks_gain_max 150031005000011200010800ca000000000000000e040013ecffff
+act tracks_gain_max fault value
 vec open funeos data
 hex open 27003800150001040001000000020b0073766364656d6f3a323032030400000000000408000000000000000000
 dec open len 39
@@ -322,6 +354,42 @@ dec open_resume body.atMs 61000
 dec open_resume body.resume 1048576
 dec open_resume body.identity 000102030405060708090a0b0c0d0e0f
 act open_resume accept
+vec open_role funeos data
+hex open_role 200038004e0001040003000000020b0073766364656d6f3a3230330304000000000006010000
+dec open_role len 32
+dec open_role type OPEN
+dec open_role flags 0x00
+dec open_role seq 78
+dec open_role body.stream 3
+dec open_role body.path svcdemo:203
+dec open_role body.atMs 0
+dec open_role body.role next
+act open_role accept
+vec open_marks funeos data
+hex open_marks 500038004f0001040001000000020b0073766364656d6f3a323032030400000000000408000000100000000000051000000102030405060708090a0b0c0d0e0f
+hex open_marks 060100010704001400000008080080de0f0000000000
+dec open_marks len 80
+dec open_marks type OPEN
+dec open_marks flags 0x00
+dec open_marks seq 79
+dec open_marks body.stream 1
+dec open_marks body.path svcdemo:202
+dec open_marks body.atMs 0
+dec open_marks body.resume 1048576
+dec open_marks body.identity 000102030405060708090a0b0c0d0e0f
+dec open_marks body.role heard
+dec open_marks body.resumeSegment 20
+dec open_marks body.resumeSegmentAt 1040000
+act open_marks accept
+vec role funeos data
+hex role 0b00700000000104000300000002010001
+dec role len 11
+dec role type ROLE
+dec role flags 0x00
+dec role seq 0
+dec role body.stream 3
+dec role body.role heard
+act role accept
 vec opened helper data
 hex opened 460039001500010400010000000204000100000003080087307502000000000401000105080000bb430100000000060400007701000701000008100000010203
 hex opened 0405060708090a0b0c0d0e0f
@@ -365,6 +433,20 @@ dec data body.gen 1
 dec data body.offset 0
 dec data body.bytes 664c614300000022
 act data accept
+vec data_mark helper data
+hex data_mark 3e003a000000010400010000000204000100000003080076de0f0000000000041000000102030405060708090a0b0c0d0e0f0504001400000006080080de0f00
+hex data_mark 00000000
+dec data_mark len 62
+dec data_mark type DATA
+dec data_mark flags 0x00
+dec data_mark seq 0
+dec data_mark body.stream 1
+dec data_mark body.gen 1
+dec data_mark body.offset 1039990
+dec data_mark body.bytes 000102030405060708090a0b0c0d0e0f
+dec data_mark body.segment 20
+dec data_mark body.segmentAt 1040000
+act data_mark accept
 vec credit funeos data
 hex credit 19003b00000001040001000000020400010000000308000000280000000000
 dec credit len 25
@@ -727,6 +809,12 @@ act data_on_control fault socket
 vec notice_on_data helper data
 hex notice_on_data 04006800300001010078
 act notice_on_data fault socket
+vec role_on_control funeos control
+hex role_on_control 0b00700000000104000300000002010001
+act role_on_control fault socket
+vec role_from_helper helper data
+hex role_from_helper 0b00700000000104000300000002010001
+act role_from_helper fault direction
 vec notice_cap helper control
 hex notice_cap 240068003100012100787878787878787878787878787878787878787878787878787878787878787878
 act notice_cap fault cap

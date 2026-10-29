@@ -24,6 +24,7 @@ static_assert(sp::flagReply == proto::flagReply && sp::flagError == proto::flagE
               "svc frames use the link flags");
 static_assert(sp::maxPayload + sp::headerBytes == sp::dataMax, "data packet bound");
 static_assert(sp::controlMax <= sp::dataMax && sp::dataMax <= 65535, "packets fit the u16 length");
+static_assert(sp::dataMarkBytes == 2 * sp::tlvHeaderBytes + 4 + 8, "a segment mark is a u32 and a u64 TLV");
 static_assert(sp::artMaxBytes == (int64_t)board::kArtSourceBytes, "art cap is the art source cap");
 
 const LinkTable kSvcTable = {sp::kTags, sp::kTagCount, sp::kEnums, sp::kEnumCount,
@@ -58,9 +59,12 @@ SvcFault values(uint8_t type, const LinkBody& b)
     }
     case sp::msg::TRACKS:
         for (const LinkField* t : b.all("track"))
-            for (const LinkField& f : t->rec)
+            for (const LinkField& f : t->rec) {
                 if (f.def && !strcmp(f.def->field, "rate") && !svc_rate_ok((uint32_t)f.u))
                     return SvcFault::Value;
+                if (f.def && !strcmp(f.def->field, "trackGain") && (f.i < -sp::maxTrackGain || f.i > sp::maxTrackGain))
+                    return SvcFault::Value;
+            }
         return SvcFault::None;
     case sp::msg::ART_DATA: {
         const LinkField* d = b.get("data");
@@ -113,7 +117,7 @@ const char* svc_fault_name(SvcFault f)
     return "?";
 }
 
-bool svc_stream_msg(uint8_t type) { return type >= sp::msg::OPEN && type <= sp::msg::CLOSE; }
+bool svc_stream_msg(uint8_t type) { return (type >= sp::msg::OPEN && type <= sp::msg::CLOSE) || type == sp::msg::ROLE; }
 
 bool svc_data_msg(uint8_t type) { return svc_stream_msg(type) || type == sp::msg::ART_DATA; }
 
@@ -280,7 +284,8 @@ std::vector<uint8_t> svc_formats()
 uint64_t svc_features()
 {
     return uint64_t(1) << sp::feature::changed | uint64_t(1) << sp::feature::storeClear |
-           uint64_t(1) << sp::feature::heldKeys | uint64_t(1) << sp::feature::loginRedirect;
+           uint64_t(1) << sp::feature::heldKeys | uint64_t(1) << sp::feature::loginRedirect |
+           uint64_t(1) << sp::feature::role | uint64_t(1) << sp::feature::marks;
 }
 
 LinkWriter svc_hello_reply(const std::string& image, uint32_t image_seq, uint8_t board, uint64_t features)

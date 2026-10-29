@@ -72,6 +72,11 @@ bool format_of(uint8_t f, fa::Container& c)
     return false;
 }
 
+uint8_t wire_role(fa::StreamRole r)
+{
+    return r == fa::StreamRole::Next ? sp::val::STREAM_ROLE::next : sp::val::STREAM_ROLE::heard;
+}
+
 bool advertised(uint8_t f)
 {
     for (uint8_t a : svc_formats())
@@ -134,6 +139,9 @@ void RemoteRing::drop_locked()
     reserve_locked();
     fills.clear();
     measured = 0;
+    marked = false;
+    mark_seg = 0;
+    mark_at = 0;
 }
 
 void RemoteRing::stale_locked() { stale += std::max<int64_t>(0, limit - hi) + 2 * (int64_t)kRemoteChunk; }
@@ -349,6 +357,7 @@ void RemoteSource::set_role(fa::StreamRole role)
         if (r.cap_bytes() > before && !r.credit_due.exchange(true))
             due = true;
     }
+    hub_->post_role(*ring_);
     if (due)
         hub_->credit_soon();
 }
@@ -391,6 +400,12 @@ void RemoteHub::open_locked(RemoteRing& r)
     w.u32(t::stream, r.id).str(t::path, r.path).u32(t::atMs, 0);
     if (r.resume)
         w.u64(t::resume, (uint64_t)r.hi).bytes(t::identity, r.identity.data(), r.identity.size());
+    if (r.resume && r.marked && (feats_ >> sp::feature::marks & 1))
+        w.u32(t::resumeSegment, r.mark_seg).u64(t::resumeSegmentAt, r.mark_at);
+    if (feats_ >> sp::feature::role & 1) {
+        r.wire = wire_role(r.role);
+        w.u8(t::role, r.wire);
+    }
     r.asked = true;
     r.opened = false;
     r.seek_out = false;
@@ -418,12 +433,13 @@ void RemoteHub::credit_locked(RemoteRing& r, bool force)
     stat_.credits++;
 }
 
-void RemoteHub::attach(Send send, const void* owner)
+void RemoteHub::attach(Send send, const void* owner, uint64_t feats)
 {
     std::lock_guard<std::mutex> g(mu_);
     send_ = std::move(send);
     attached_ = true;
     owner_ = owner;
+    feats_ = feats;
     tombs_.clear();
     unknown_ = 2 * (int64_t)kRemoteChunk;
     told_ = false;
@@ -443,6 +459,7 @@ void RemoteHub::detach()
     attached_ = false;
     owner_ = nullptr;
     send_ = nullptr;
+    feats_ = 0;
     for (auto& e : rings_) {
         std::lock_guard<std::mutex> rg(e.second->mu);
         e.second->asked = e.second->opened = e.second->seek_out = false;
@@ -458,6 +475,16 @@ void RemoteHub::set_off(bool on)
     for (auto& e : rings_) {
         std::lock_guard<std::mutex> rg(e.second->mu);
         off_locked(*e.second);
+    }
+}
+
+void RemoteHub::exempt_all(int64_t now_ms)
+{
+    std::lock_guard<std::mutex> g(mu_);
+    for (auto& e : rings_) {
+        std::lock_guard<std::mutex> rg(e.second->mu);
+        if (!e.second->changed && !e.second->failed && !e.second->ended)
+            e.second->exempt_until = now_ms + sp::changedWindowMs;
     }
 }
 
@@ -490,6 +517,20 @@ void RemoteHub::post_seek(RemoteRing& r)
     LinkWriter w;
     w.u32(t::stream, r.id).u32(t::ms, r.seek_to).u32(t::gen, r.want_gen);
     send_locked(sp::msg::SEEK, w);
+}
+
+void RemoteHub::post_role(RemoteRing& r)
+{
+    std::lock_guard<std::mutex> g(mu_);
+    std::lock_guard<std::mutex> rg(r.mu);
+    uint8_t role = wire_role(r.role);
+    if (!attached_ || !(feats_ >> sp::feature::role & 1) || !(r.asked || r.opened) || role == r.wire)
+        return;
+    r.wire = role;
+    namespace t = sp::tag::ROLE;
+    LinkWriter w;
+    w.u32(t::stream, r.id).u8(t::role, role);
+    send_locked(sp::msg::ROLE, w);
 }
 
 void RemoteHub::close(uint32_t stream)
@@ -663,6 +704,8 @@ SvcFault RemoteHub::opened(RemoteRing& r, const LinkBody& b)
     fa::Container c;
     if (!b.has("format") || !advertised((uint8_t)b.u("format")) || !format_of((uint8_t)b.u("format"), c))
         return SvcFault::Value;
+    if (timed && !timed_ok_)
+        return SvcFault::Value;
     uint8_t format = (uint8_t)b.u("format");
     uint64_t length = b.u("lengthSamples"), delay = b.u("delay");
     bool same = timed == r.timed && (uint32_t)rate == r.rate && format == r.format && delay == r.delay &&
@@ -740,6 +783,13 @@ SvcFault RemoteHub::data(RemoteRing& r, const LinkBody& b, int64_t now_ms)
     int64_t off = (int64_t)b.u("offset");
     if (off != r.hi || off + n > r.limit || (r.size >= 0 && off + n > r.size))
         return SvcFault::Value;
+    bool mark = b.has("segment");
+    uint32_t seg = (uint32_t)b.u("segment");
+    uint64_t seg_at = b.u("segmentAt");
+    if (mark != b.has("segmentAt") ||
+        (mark && (!(feats_ >> sp::feature::marks & 1) || seg_at < (uint64_t)off || seg_at >= (uint64_t)(off + n) ||
+                  (r.marked && seg <= r.mark_seg))))
+        return SvcFault::Value;
     int64_t done = 0;
     while (done < n) {
         int64_t at = r.hi - r.lo;
@@ -758,6 +808,11 @@ SvcFault RemoteHub::data(RemoteRing& r, const LinkBody& b, int64_t now_ms)
         memcpy(r.chunks[k] + in, d->s.data() + done, (size_t)take);
         done += take;
         r.hi += take;
+    }
+    if (mark) {
+        r.marked = true;
+        r.mark_seg = seg;
+        r.mark_at = seg_at;
     }
     if (r.fills.empty() || now_ms - r.fills.back().first >= kRemoteFillMs)
         r.fills.push_back({now_ms, r.hi});
@@ -813,7 +868,11 @@ SvcFault RemoteHub::ended(RemoteRing& r, const LinkBody& b, int64_t now_ms)
     }
     if (gen != at || (r.seek_out && status == v::ok) || (status == v::changed && !r.timed))
         return SvcFault::Value;
-    if (status == v::changed && change_ok(now_ms)) {
+    bool exempt = now_ms < r.exempt_until;
+    r.exempt_until = 0;
+    if (status == v::changed && (exempt || change_ok(now_ms))) {
+        if (exempt)
+            stat_.exempt++;
         r.change_locked(gen);
         stat_.changes++;
         return SvcFault::None;

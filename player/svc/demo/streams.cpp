@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <sys/socket.h>
 
@@ -257,11 +258,29 @@ void DemoServer::end(uint32_t stream, uint32_t gen, uint8_t status, const char* 
     put(sp::msg::END, w);
 }
 
+void DemoServer::note(const SvcMessage& m, bool open)
+{
+    DemoAsk a;
+    a.stream = (uint32_t)m.body.u("stream");
+    a.open = open;
+    a.role = m.body.has("role") ? (int)m.body.u("role") : -1;
+    a.resume = m.body.u("resume");
+    a.segment = m.body.has("resumeSegment") ? (int64_t)m.body.u("resumeSegment") : -1;
+    a.segment_at = m.body.u("resumeSegmentAt");
+    auto p = paths_.find(a.stream);
+    a.path = open ? m.body.str("path") : p != paths_.end() ? p->second : "";
+    if (log_)
+        fprintf(stderr, "demo: %s %u role %d\n", open ? "open" : "role", a.stream, a.role);
+    if (asks_.size() < 4096)
+        asks_.push_back(a);
+}
+
 void DemoServer::handle(const SvcMessage& m)
 {
     uint32_t id = (uint32_t)m.body.u("stream");
     switch (m.frame.type) {
     case sp::msg::OPEN: {
+        note(m, true);
         Stream s;
         s.gen = ++gens_;
         std::string sid;
@@ -283,7 +302,7 @@ void DemoServer::handle(const SvcMessage& m)
         if (sized_)
             w.u64(t::size, s.bytes->size());
         w.flag(t::timed, timed_)
-            .u64(t::lengthSamples, lengths_ ? s.t.frames() : 0)
+            .u64(t::lengthSamples, lengths_ ? s.t.frames() + (s.key == lost_key_ ? lost_ : 0) : 0)
             .u32(t::rate, s.t.rate)
             .u8(t::format, demo_format(s.t.format))
             .bytes(t::identity, ident.data(), ident.size());
@@ -341,6 +360,9 @@ void DemoServer::handle(const SvcMessage& m)
     case sp::msg::CLOSE:
         streams_.erase(id);
         return;
+    case sp::msg::ROLE:
+        note(m, false);
+        return;
     default:
         return;
     }
@@ -396,6 +418,10 @@ bool DemoServer::pump(int64_t now_ms)
         if (!room || starve_)
             continue;
         size_t n = (size_t)std::min<uint64_t>({room, (uint64_t)sp::dataBytes, s.bytes->size() - s.sent});
+        bool mark = marks_ && s.sent % kDemoMark == 0;
+        if (marks_)
+            n = (size_t)std::min<uint64_t>(n, mark ? (uint64_t)(sp::dataBytes - sp::dataMarkBytes)
+                                                   : (s.sent / kDemoMark + 1) * kDemoMark - s.sent);
         if (drip_) {
             if (now_ms < drip_at_)
                 continue;
@@ -409,6 +435,8 @@ bool DemoServer::pump(int64_t now_ms)
         uint64_t off = s.sent + (fault_ == DemoFault::OffHi ? 1 : 0);
         LinkWriter w;
         w.u32(t::stream, e.first).u32(t::gen, s.gen).u64(t::offset, off).bytes(t::bytes, buf.data(), n);
+        if (mark)
+            w.u32(t::segment, (uint32_t)(s.sent / kDemoMark)).u64(t::segmentAt, s.sent);
         put(sp::msg::DATA, w);
         s.sent += n;
         sent_total_ += n;

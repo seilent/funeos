@@ -946,6 +946,9 @@ void SvcManager::set_prefs(const std::string& id, const std::vector<std::pair<st
         j.blob.insert(j.blob.end(), line.begin(), line.end());
     }
     post(std::move(j));
+    auto h = hubs_.find(id);
+    if (h != hubs_.end() && run_ && run_->id == id && run_->phase == SvcPhase::Ready)
+        h->second->exempt_all(clock_ms(CLOCK_MONOTONIC));
     if (run_ && run_->id == id)
         push_env(false);
 }
@@ -1871,6 +1874,9 @@ std::shared_ptr<RemoteHub> SvcManager::streams(const std::string& id)
     auto it = hubs_.find(id);
     if (it != hubs_.end())
         return it->second;
+    const SvcManifest* m = manifest(id);
+    if (!m || !m->can(sp::val::CAP::stream))
+        return nullptr;
     auto hub = std::make_shared<RemoteHub>(id);
     hub->set_notify([this] { wake_main(); });
     hub->set_wake([this] { wake_writer(); });
@@ -1880,6 +1886,7 @@ std::shared_ptr<RemoteHub> SvcManager::streams(const std::string& id)
         return h ? h->open(path) : nullptr;
     });
     hub->set_off(!enabled_);
+    hub->set_timed(m->can(sp::val::CAP::streamTimed));
     hubs_[id] = hub;
     rev_++;
     if (run_ && run_->id == id && run_->phase == SvcPhase::Ready)
@@ -1910,7 +1917,7 @@ void SvcManager::attach_streams()
         }
         wake_writer();
         return true;
-    }, pipes.get());
+    }, pipes.get(), r.feats);
 }
 
 void SvcManager::detach_streams(Run& r)

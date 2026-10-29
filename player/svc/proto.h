@@ -16,13 +16,14 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "6"},
+    {"minor", "7"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
     {"controlMax", "16384"},
     {"dataMax", "61440"},
     {"dataBytes", "61406"},
+    {"dataMarkBytes", "18"},
     {"flagReply", "0x01"},
     {"flagError", "0x02"},
     {"flagWant", "0x04"},
@@ -53,6 +54,7 @@ inline constexpr Const kConsts[] = {
     {"manifestMax", "16384"},
     {"unknownMax", "8"},
     {"maxTrackS", "86400"},
+    {"maxTrackGain", "5100"},
     {"memKbMax", "8192"},
     {"storeKbMax", "1024"},
     {"maxFileMbMax", "4095"},
@@ -61,7 +63,7 @@ inline constexpr Const kConsts[] = {
     {"changedMax", "4"},
     {"changedWindowMs", "60000"},
 };
-inline constexpr int kConstCount = 47;
+inline constexpr int kConstCount = 49;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -86,8 +88,10 @@ inline constexpr Code kFeatures[] = {
     {"storeClear", 3},
     {"heldKeys", 4},
     {"loginRedirect", 5},
+    {"role", 6},
+    {"marks", 7},
 };
-inline constexpr int kFeatureCount = 6;
+inline constexpr int kFeatureCount = 8;
 
 inline constexpr EnumValue kEnums[] = {
     {"BOARD", 0, "ap80"},
@@ -146,6 +150,8 @@ inline constexpr EnumValue kEnums[] = {
     {"END_STATUS", 0, "ok"},
     {"END_STATUS", 1, "failed"},
     {"END_STATUS", 2, "changed"},
+    {"STREAM_ROLE", 0, "next"},
+    {"STREAM_ROLE", 1, "heard"},
     {"FORMAT", 0, "flac"},
     {"FORMAT", 1, "mp4"},
     {"FORMAT", 2, "wav"},
@@ -163,7 +169,7 @@ inline constexpr EnumValue kEnums[] = {
     {"EVENT_KIND", 1, "position"},
     {"EVENT_KIND", 2, "ended"},
 };
-inline constexpr int kEnumCount = 72;
+inline constexpr int kEnumCount = 74;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "helper", "req"},
@@ -214,8 +220,9 @@ inline constexpr Msg kMsgs[] = {
     {"STORE_CLEAR", 0x63, "helper", "req"},
     {"NOTICE", 0x68, "helper", "push"},
     {"STATUS", 0x69, "helper", "push"},
+    {"ROLE", 0x70, "funeos", "push"},
 };
-inline constexpr int kMsgCount = 48;
+inline constexpr int kMsgCount = 49;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -294,11 +301,16 @@ inline constexpr Tag kTags[] = {
     {"TrackView", 11, "bits", "u8", Kind::U8, false, 32u, 0},
     {"TrackView", 12, "format", "FORMAT", Kind::Enum, false},
     {"TrackView", 13, "favorite", "bool", Kind::Bool, false},
+    {"TrackView", 14, "trackGain", "i32", Kind::I32, false},
+    {"TrackView", 15, "trackPeak", "u32", Kind::U32, false},
     {"OPEN", 1, "stream", "u32", Kind::U32, false},
     {"OPEN", 2, "path", "str", Kind::Str, false, 128u, 0},
     {"OPEN", 3, "atMs", "u32", Kind::U32, false},
     {"OPEN", 4, "resume", "u64", Kind::U64, false},
     {"OPEN", 5, "identity", "bytes", Kind::Bytes, false, 32u, 0},
+    {"OPEN", 6, "role", "STREAM_ROLE", Kind::Enum, false},
+    {"OPEN", 7, "resumeSegment", "u32", Kind::U32, false},
+    {"OPEN", 8, "resumeSegmentAt", "u64", Kind::U64, false},
     {"OPENED", 1, "stream", "u32", Kind::U32, false},
     {"OPENED", 2, "gen", "u32", Kind::U32, false},
     {"OPENED", 3, "size", "u64", Kind::U64, false},
@@ -312,6 +324,8 @@ inline constexpr Tag kTags[] = {
     {"DATA", 2, "gen", "u32", Kind::U32, false},
     {"DATA", 3, "offset", "u64", Kind::U64, false},
     {"DATA", 4, "bytes", "bytes", Kind::Bytes, false, 61406u, 0},
+    {"DATA", 5, "segment", "u32", Kind::U32, false},
+    {"DATA", 6, "segmentAt", "u64", Kind::U64, false},
     {"CREDIT", 1, "stream", "u32", Kind::U32, false},
     {"CREDIT", 2, "gen", "u32", Kind::U32, false},
     {"CREDIT", 3, "limit", "u64", Kind::U64, false},
@@ -326,6 +340,8 @@ inline constexpr Tag kTags[] = {
     {"END", 3, "status", "END_STATUS", Kind::Enum, false},
     {"END", 4, "reason", "str", Kind::Str, false, 32u, 0},
     {"CLOSE", 1, "stream", "u32", Kind::U32, false},
+    {"ROLE", 1, "stream", "u32", Kind::U32, false},
+    {"ROLE", 2, "role", "STREAM_ROLE", Kind::Enum, false},
     {"LYRICS_GET", 1, "key", "u64", Kind::U64, false},
     {"LYRICS", 1, "key", "u64", Kind::U64, false},
     {"LYRICS", 2, "synced", "bool", Kind::Bool, false},
@@ -418,18 +434,19 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false, 64u, 0},
 };
-inline constexpr int kTagCount = 199;
+inline constexpr int kTagCount = 208;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 6;
+inline constexpr int64_t minor = 7;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
 inline constexpr int64_t controlMax = 16384;
 inline constexpr int64_t dataMax = 61440;
 inline constexpr int64_t dataBytes = 61406;
+inline constexpr int64_t dataMarkBytes = 18;
 inline constexpr int64_t flagReply = 0x01;
 inline constexpr int64_t flagError = 0x02;
 inline constexpr int64_t flagWant = 0x04;
@@ -460,6 +477,7 @@ inline constexpr int64_t secretMaxBytes = 4096;
 inline constexpr int64_t manifestMax = 16384;
 inline constexpr int64_t unknownMax = 8;
 inline constexpr int64_t maxTrackS = 86400;
+inline constexpr int64_t maxTrackGain = 5100;
 inline constexpr int64_t memKbMax = 8192;
 inline constexpr int64_t storeKbMax = 1024;
 inline constexpr int64_t maxFileMbMax = 4095;
@@ -490,6 +508,8 @@ inline constexpr int changed = 2;
 inline constexpr int storeClear = 3;
 inline constexpr int heldKeys = 4;
 inline constexpr int loginRedirect = 5;
+inline constexpr int role = 6;
+inline constexpr int marks = 7;
 }
 
 namespace msg {
@@ -541,6 +561,7 @@ inline constexpr uint8_t STORE_DEL = 0x62;
 inline constexpr uint8_t STORE_CLEAR = 0x63;
 inline constexpr uint8_t NOTICE = 0x68;
 inline constexpr uint8_t STATUS = 0x69;
+inline constexpr uint8_t ROLE = 0x70;
 }
 
 namespace val {
@@ -619,6 +640,10 @@ namespace END_STATUS {
 inline constexpr uint8_t ok = 0;
 inline constexpr uint8_t failed = 1;
 inline constexpr uint8_t changed = 2;
+}
+namespace STREAM_ROLE {
+inline constexpr uint8_t next = 0;
+inline constexpr uint8_t heard = 1;
 }
 namespace FORMAT {
 inline constexpr uint8_t flac = 0;
@@ -764,6 +789,8 @@ inline constexpr uint8_t rate = 10;
 inline constexpr uint8_t bits = 11;
 inline constexpr uint8_t format = 12;
 inline constexpr uint8_t favorite = 13;
+inline constexpr uint8_t trackGain = 14;
+inline constexpr uint8_t trackPeak = 15;
 }
 namespace OPEN {
 inline constexpr uint8_t stream = 1;
@@ -771,6 +798,9 @@ inline constexpr uint8_t path = 2;
 inline constexpr uint8_t atMs = 3;
 inline constexpr uint8_t resume = 4;
 inline constexpr uint8_t identity = 5;
+inline constexpr uint8_t role = 6;
+inline constexpr uint8_t resumeSegment = 7;
+inline constexpr uint8_t resumeSegmentAt = 8;
 }
 namespace OPENED {
 inline constexpr uint8_t stream = 1;
@@ -788,6 +818,8 @@ inline constexpr uint8_t stream = 1;
 inline constexpr uint8_t gen = 2;
 inline constexpr uint8_t offset = 3;
 inline constexpr uint8_t bytes = 4;
+inline constexpr uint8_t segment = 5;
+inline constexpr uint8_t segmentAt = 6;
 }
 namespace CREDIT {
 inline constexpr uint8_t stream = 1;
@@ -812,6 +844,10 @@ inline constexpr uint8_t reason = 4;
 }
 namespace CLOSE {
 inline constexpr uint8_t stream = 1;
+}
+namespace ROLE {
+inline constexpr uint8_t stream = 1;
+inline constexpr uint8_t role = 2;
 }
 namespace LYRICS_GET {
 inline constexpr uint8_t key = 1;

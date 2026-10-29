@@ -119,6 +119,9 @@ bool svc_track_view(const std::string& id, const LinkField& rec, TrackView& out)
     out.track_no = (uint32_t)b.u("trackNo");
     out.disc_no = (uint32_t)b.u("discNo");
     out.rate = (uint32_t)b.u("rate");
+    if (b.has("trackGain"))
+        out.track_gain = (int32_t)b.i("trackGain");
+    out.track_peak = (uint32_t)b.u("trackPeak");
     return true;
 }
 

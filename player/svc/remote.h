@@ -45,6 +45,11 @@ struct RemoteRing {
     uint32_t seek_to = 0;
     int64_t lo = 0, hi = 0, limit = 0, read_hi = 0, credit_lo = 0;
     fa::StreamRole role = fa::StreamRole::Next;
+    uint8_t wire = 0;
+    bool marked = false;
+    uint32_t mark_seg = 0;
+    uint64_t mark_at = 0;
+    int64_t exempt_until = 0;
     std::deque<uint8_t*> chunks;
     fa::Waker* waker = nullptr;
     int64_t want_off = 0, want_n = 0;
@@ -100,7 +105,7 @@ private:
 
 struct RemoteStat {
     uint32_t opens = 0, seeks = 0, closes = 0, credits = 0, resumes = 0, restarts = 0, faults = 0, dropped = 0;
-    uint32_t misses = 0, changes = 0, failed = 0;
+    uint32_t misses = 0, changes = 0, failed = 0, exempt = 0;
 };
 
 class RemoteHub : public std::enable_shared_from_this<RemoteHub> {
@@ -125,9 +130,15 @@ public:
         std::lock_guard<std::mutex> g(fn_mu_);
         wake_ = std::move(fn);
     }
-    void attach(Send send, const void* owner);
+    void attach(Send send, const void* owner, uint64_t feats);
     void detach();
     void set_off(bool on);
+    void set_timed(bool on)
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        timed_ok_ = on;
+    }
+    void exempt_all(int64_t now_ms);
     SvcFault handle(const SvcMessage& m, int64_t now_ms, const void* owner);
     void tick();
     size_t live() const;
@@ -135,6 +146,7 @@ public:
     RemoteStat stat() const;
 
     void post_seek(RemoteRing& r);
+    void post_role(RemoteRing& r);
     void close(uint32_t stream);
     void credit_soon() { call(wake_); }
 
@@ -168,7 +180,8 @@ private:
     bool told_ = false;
     uint32_t next_ = 0;
     Send send_;
-    bool attached_ = false, off_ = false;
+    bool attached_ = false, off_ = false, timed_ok_ = false;
+    uint64_t feats_ = 0;
     const void* owner_ = nullptr;
     std::mutex fn_mu_;
     std::function<void()> notify_, wake_;

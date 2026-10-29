@@ -330,6 +330,15 @@ void NetService::resume(uint64_t id)
     post(std::move(c));
 }
 
+void NetService::reprio(uint64_t id, int prio)
+{
+    Cmd c;
+    c.type = Cmd::Prio;
+    c.id = id;
+    c.prio = prio;
+    post(std::move(c));
+}
+
 void NetService::set_link(const std::string& ip, uint32_t gen)
 {
     Cmd c;
@@ -585,6 +594,12 @@ void NetService::commands()
             }
             break;
         }
+        case Cmd::Prio: {
+            auto it = reqs_.find(c.id);
+            if (it != reqs_.end() && it->second->st == Req::St::Queued)
+                it->second->r.prio = c.prio;
+            break;
+        }
         case Cmd::Send: {
             auto it = reqs_.find(c.id);
             if (it != reqs_.end() && it->second->raw) {
@@ -639,9 +654,11 @@ NetService::Req* NetService::pick(int slot)
         r = best([](Req* q) { return q->r.cls == NetClass::Stream && q->r.prio == kStreamCurrent; });
         break;
     case 1:
-        r = best([](Req* q) { return q->r.cls == NetClass::Stream && q->r.prio != kStreamCurrent; });
+        r = best([](Req* q) { return q->r.cls == NetClass::Api && q->r.prio <= kPrioManifest; });
         if (!r)
-            r = best([](Req* q) { return q->r.cls == NetClass::Api && q->r.prio <= kPrioManifest; });
+            r = best([](Req* q) { return q->r.cls == NetClass::Stream && q->r.prio != kStreamCurrent; });
+        if (!r && slots_[0] && slots_[0]->r.cls == NetClass::Stream && slots_[0]->r.prio == kStreamCurrent)
+            r = best([](Req* q) { return q->r.cls == NetClass::Stream && q->r.prio == kStreamCurrent; });
         break;
     case 2:
         r = best([](Req* q) { return q->r.cls == NetClass::Api; });

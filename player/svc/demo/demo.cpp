@@ -58,7 +58,8 @@ int prefs_seen = 0;
 std::map<std::string, std::string> prefs_now;
 uint16_t store_out = 0;
 uint64_t hello_feats = uint64_t(1) << sp::feature::storeClear | uint64_t(1) << sp::feature::heldKeys |
-                       uint64_t(1) << sp::feature::loginRedirect;
+                       uint64_t(1) << sp::feature::loginRedirect | uint64_t(1) << sp::feature::role |
+                       uint64_t(1) << sp::feature::marks;
 std::vector<std::string> held;
 
 struct DemoRow {
@@ -659,6 +660,8 @@ void stream_pref(const std::string& v)
                                          : DemoFault::None);
     if (v == "change")
         server->set_change(0, DemoTrack{}, 65536);
+    if (v == "changelate")
+        server->set_change(0, DemoTrack{}, 2u << 20);
     lyrics_bad = v == "lyricsbad";
     tracks_mode = v;
     if (v == "storeone")
@@ -705,6 +708,8 @@ void handle(const SvcMessage& m, int f)
         if (m.body.has("debug") && (m.body.u("debug") != 0) != debug_on) {
             debug_on = !debug_on;
             fprintf(stderr, "debug %s %d\n", debug_on ? "on" : "off", prefs_seen);
+            if (server)
+                server->set_log(debug_on);
         }
         std::map<std::string, std::string> was;
         was.swap(prefs_now);

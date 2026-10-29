@@ -14,6 +14,7 @@ constexpr uint32_t kDemoRate = 44100;
 constexpr uint32_t kDemoBlock = 4096;
 constexpr uint32_t kDemoAdtsDelay = 2048;
 constexpr uint32_t kDemoAu = 1024;
+constexpr uint32_t kDemoMark = 64u << 10;
 
 enum class DemoFormat : uint8_t { Flac, Wav, Adts };
 
@@ -64,6 +65,16 @@ struct DemoSeek {
     std::string path;
 };
 
+struct DemoAsk {
+    uint32_t stream = 0;
+    bool open = false;
+    int role = -1;
+    uint64_t resume = 0;
+    int64_t segment = -1;
+    uint64_t segment_at = 0;
+    std::string path;
+};
+
 class DemoServer {
 public:
     explicit DemoServer(int fd) : fd_(fd) {}
@@ -76,6 +87,13 @@ public:
     void set_cross(bool on) { cross_ = on; }
     void set_timed(bool on) { timed_ = on; }
     void set_starve(bool on) { starve_ = on; }
+    void set_marks(bool on) { marks_ = on; }
+    void set_lost(uint64_t key, uint64_t frames)
+    {
+        lost_key_ = key;
+        lost_ = frames;
+    }
+    void set_log(bool on) { log_ = on; }
     void set_change(uint64_t key, const DemoTrack& to, uint64_t after = UINT64_MAX)
     {
         fault_ = DemoFault::Change;
@@ -94,6 +112,7 @@ public:
     size_t streams() const { return streams_.size(); }
     const std::vector<DemoCredit>& credits() const { return credits_; }
     const std::vector<DemoSeek>& seeks() const { return seeks_; }
+    const std::vector<DemoAsk>& asks() const { return asks_; }
 
 private:
     struct Stream {
@@ -107,11 +126,14 @@ private:
 
     void put(uint8_t type, const LinkWriter& w);
     void end(uint32_t stream, uint32_t gen, uint8_t status, const char* reason = nullptr);
+    void note(const SvcMessage& m, bool open);
     std::string identity(uint64_t key) const;
 
     int fd_;
     std::string ident_ = "1";
     bool drip_ = false, sized_ = true, changes_ = false, cross_ = false, timed_ = true, starve_ = false, lengths_ = true;
+    bool marks_ = false, log_ = false;
+    uint64_t lost_key_ = 0, lost_ = 0;
     DemoFault fault_ = DemoFault::None;
     uint64_t change_key_ = 0, change_after_ = UINT64_MAX;
     DemoTrack change_to_;
@@ -123,6 +145,7 @@ private:
     std::map<uint32_t, std::string> paths_;
     std::vector<DemoCredit> credits_;
     std::vector<DemoSeek> seeks_;
+    std::vector<DemoAsk> asks_;
     std::vector<std::vector<uint8_t>> out_;
     int64_t drip_at_ = 0;
     uint64_t sent_total_ = 0;

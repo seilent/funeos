@@ -104,6 +104,7 @@ public:
     void send(uint64_t id, std::string data);
     void cancel(uint64_t id);
     void resume(uint64_t id);
+    void reprio(uint64_t id, int prio);
     void set_link(const std::string& ip, uint32_t gen);
     void hold(uint32_t who, bool on);
     void set_wifi(WifiSend* w);
@@ -123,11 +124,12 @@ public:
 
 private:
     struct Cmd {
-        enum Type { Submit, Cancel, Resume, Send, Link, Pause, Netoff } type = Submit;
+        enum Type { Submit, Cancel, Resume, Send, Link, Pause, Netoff, Prio } type = Submit;
         uint64_t id = 0;
         std::unique_ptr<Req> req;
         std::string text;
         uint32_t gen = 0;
+        int prio = 0;
         bool on = false;
     };
     void post(Cmd c);

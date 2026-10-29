@@ -1,13 +1,14 @@
 const uuid acea834d-5b8f-48c8-bacf-193072b2d711
 const magic 0x56534446
 const major 1
-const minor 6
+const minor 7
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 61434
 const controlMax 16384
 const dataMax 61440
 const dataBytes 61406
+const dataMarkBytes 18
 const flagReply 0x01
 const flagError 0x02
 const flagWant 0x04
@@ -38,6 +39,7 @@ const secretMaxBytes 4096
 const manifestMax 16384
 const unknownMax 8
 const maxTrackS 86400
+const maxTrackGain 5100
 const memKbMax 8192
 const storeKbMax 1024
 const maxFileMbMax 4095
@@ -63,6 +65,8 @@ feature changed 2
 feature storeClear 3
 feature heldKeys 4
 feature loginRedirect 5
+feature role 6
+feature marks 7
 enum BOARD 0 ap80
 enum BOARD 1 v1
 enum BOARD 2 r1
@@ -119,6 +123,8 @@ enum VERB 5 remove
 enum END_STATUS 0 ok
 enum END_STATUS 1 failed
 enum END_STATUS 2 changed
+enum STREAM_ROLE 0 next
+enum STREAM_ROLE 1 heard
 enum FORMAT 0 flac
 enum FORMAT 1 mp4
 enum FORMAT 2 wav
@@ -183,6 +189,7 @@ msg STORE_DEL 0x62 helper req
 msg STORE_CLEAR 0x63 helper req
 msg NOTICE 0x68 helper push
 msg STATUS 0x69 helper push
+msg ROLE 0x70 funeos push
 tag HELLO 1 magic u32 one
 tag HELLO 2 major u8 one
 tag HELLO 3 minor u8 one
@@ -259,11 +266,16 @@ tag TrackView 10 rate u32 one
 tag TrackView 11 bits u8 one 32
 tag TrackView 12 format FORMAT one
 tag TrackView 13 favorite bool one
+tag TrackView 14 trackGain i32 one
+tag TrackView 15 trackPeak u32 one
 tag OPEN 1 stream u32 one
 tag OPEN 2 path str one 128
 tag OPEN 3 atMs u32 one
 tag OPEN 4 resume u64 one
 tag OPEN 5 identity bytes one 32
+tag OPEN 6 role STREAM_ROLE one
+tag OPEN 7 resumeSegment u32 one
+tag OPEN 8 resumeSegmentAt u64 one
 tag OPENED 1 stream u32 one
 tag OPENED 2 gen u32 one
 tag OPENED 3 size u64 one
@@ -277,6 +289,8 @@ tag DATA 1 stream u32 one
 tag DATA 2 gen u32 one
 tag DATA 3 offset u64 one
 tag DATA 4 bytes bytes one 61406
+tag DATA 5 segment u32 one
+tag DATA 6 segmentAt u64 one
 tag CREDIT 1 stream u32 one
 tag CREDIT 2 gen u32 one
 tag CREDIT 3 limit u64 one
@@ -291,6 +305,8 @@ tag END 2 gen u32 one
 tag END 3 status END_STATUS one
 tag END 4 reason str one 32
 tag CLOSE 1 stream u32 one
+tag ROLE 1 stream u32 one
+tag ROLE 2 role STREAM_ROLE one
 tag LYRICS_GET 1 key u64 one
 tag LYRICS 1 key u64 one
 tag LYRICS 2 synced bool one

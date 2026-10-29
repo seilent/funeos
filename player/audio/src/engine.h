@@ -49,7 +49,7 @@ inline int volume_index(int value)
 struct EngineEvent {
     enum Type : uint8_t {
         Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost,
-        LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked, Drained, Reopened, Retuned, LpaFallback
+        LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked, Drained, Reopened, Retuned, LpaFallback, LpaWake
     } type;
     uint32_t gen = 0;
     uint32_t track = 0;
@@ -65,11 +65,11 @@ struct EngineEvent {
 
 bool output_line(const EngineEvent& ev, char* out, size_t n);
 
-enum LpaWhy : uint32_t { LpaSwitch, LpaPause, LpaEdit, LpaDsp, LpaNoStep, LpaXrun, LpaRefused };
+enum LpaWhy : uint32_t { LpaPause, LpaEdit, LpaDsp, LpaNoStep, LpaXrun, LpaRefused };
 
 inline const char* lpa_why_name(uint32_t why)
 {
-    static const char* const names[] = {"switch", "pause", "edit", "dsp", "no step", "xrun", "open refused"};
+    static const char* const names[] = {"pause", "edit", "dsp", "no step", "xrun", "open refused"};
     return why <= LpaRefused ? names[why] : "?";
 }
 
@@ -89,7 +89,24 @@ inline int64_t lpa_remaining_ms(const LpaSample& s, int64_t boot_ns)
     return std::max<int64_t>(0, left);
 }
 
-constexpr int64_t kLpaWakeJumpNs = 10000000;
+constexpr int64_t kLpaWakeJumpNs = 10000000, kLpaPollNs = 1000000;
+constexpr uint32_t kLpaBlock = 1024;
+
+inline SinkRequest lpa_geometry(uint32_t rate)
+{
+    return lpa_request(rate, kLpaBlock, fd::board::kLpaBufferMs, fd::board::kLpaPeriodMs);
+}
+
+inline uint32_t lpa_shallow(uint32_t rate, uint32_t period, uint32_t buffer, const SinkRequest& plain)
+{
+    SinkGeometry g = sink_geometry(rate, plain, 0, 0, 0, 0);
+    return std::min(buffer, std::max(3 * period, g.period * g.count));
+}
+
+inline int64_t lpa_refill_wait_ns(int64_t now, int64_t step_at, int64_t period)
+{
+    return std::clamp(step_at + period - kLpaPollNs - now, kLpaPollNs, std::max(period, kLpaPollNs));
+}
 
 template <int N>
 struct SeqWords {
@@ -133,6 +150,7 @@ struct StreamStat {
     uint64_t sat = 0;
     uint64_t dsp_frames = 0;
     uint32_t xruns = 0;
+    uint64_t fade_in_at = 0;
     uint8_t tap[16] = {};
     bool tapped = false;
     uint32_t empty_ms = 0;

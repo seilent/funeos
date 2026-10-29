@@ -95,7 +95,7 @@ constexpr int kRunAheadMs = 0;
 constexpr int kJackDetectMs = 0;
 constexpr bool kLpaSleep = false;
 constexpr bool kSleepWithRoute = true;
-constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaWakeMarginMs = 0;
+constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaWakeMarginMs = 0, kLpaNoStepMs = 0;
 constexpr bool kDop = true;
 constexpr unsigned kDopMaxRate = 352800;
 constexpr bool kStartPace = true;

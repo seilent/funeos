@@ -1994,9 +1994,14 @@ bool Player::tick(int64_t now)
                 log_info("funeos: engine sink lost\n");
             } else if (char line[64]; fa::output_line(ev, line, sizeof line)) {
                 log_info("%s\n", line);
+            } else if (ev.type == fa::EngineEvent::LpaFallback && ev.token == fa::LpaRefused) {
+                fprintf(stderr, "funeos: lpa open refused at %u Hz\n", ev.fmt.rate);
             } else if (ev.type == fa::EngineEvent::LpaFallback) {
-                fprintf(stderr, "funeos: lpa %s, %u xruns, short buffer at %llu\n", fa::lpa_why_name(ev.token), ev.delay,
+                fprintf(stderr, "funeos: lpa %s, %u xruns at %llu\n", fa::lpa_why_name(ev.token), ev.delay,
                         (unsigned long long)ev.frame);
+            } else if (ev.type == fa::EngineEvent::LpaWake) {
+                log_info("funeos: lpa wake after %u ms asleep, first step %u ms later, hw +%llu, %u queued\n", ev.token,
+                         ev.delay, (unsigned long long)ev.frame, ev.track);
             } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
                 int row = q_.row_of_key(ev.track);
                 fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",

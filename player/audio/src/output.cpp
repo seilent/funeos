@@ -439,11 +439,12 @@ void Engine::output_loop()
     bool tapping = false;
 
     bool lng = false, rb_hold = false, lp_woke = false, lp_end = false, dsp_moved = false, lp_started = false;
-    bool lp_ramp = false, lp_err = false;
+    bool lp_ramp = false, lp_err = false, lp_wlog = false;
     int64_t vol_t = 0;
-    uint32_t lp_steps = 0, lp_wake_steps = 0, lp_xr = 0, fail_epoch = UINT32_MAX;
-    int64_t lp_step_boot = 0, lp_ref_mono = 0, lp_wake_mono = 0, lp_off = 0;
-    uint64_t lp_step_hw = 0, lp_last_hw = 0;
+    uint32_t lp_steps = 0, lp_wake_steps = 0, lp_xr = 0, fail_epoch = UINT32_MAX, short_epoch = UINT32_MAX;
+    uint32_t lp_shallow = 0;
+    int64_t lp_step_boot = 0, lp_ref_mono = 0, lp_wake_mono = 0, lp_off = 0, lp_wlog_off = 0, lp_wlog_mono = 0;
+    uint64_t lp_step_hw = 0, lp_last_hw = 0, lp_wlog_hw = 0;
     int xf_seen = 0, wd_seen = kWidthOff, tb_seen = 0;
 
     auto publish_pos = [&](uint64_t v, int64_t t = 0, uint32_t cap = 0, uint32_t rate = 0) {
@@ -757,7 +758,7 @@ void Engine::output_loop()
         }
         ra_t = t;
         ra_hw = hw;
-        return ra_over > int64_t(fmt.rate) * ms / 1000 + (lng ? info.period : info.buffer);
+        return ra_over > int64_t(fmt.rate) * ms / 1000 + (lng ? std::max(info.period, lp_shallow) : info.buffer);
     };
 
     auto advance_to = [&](uint64_t hw) {
@@ -803,12 +804,16 @@ void Engine::output_loop()
     auto can_long = [&](const PcmFormat& f) {
         return fd::board::kLpaSleep && !(f.pad & (kLiveFlag | kDopFlag)) && sink_->lpa() && sink_->native_rate(f);
     };
+    auto lp_allowed = [&](const PcmFormat& f) {
+        return can_long(f) && short_epoch != long_epoch_.load(std::memory_order_relaxed);
+    };
     auto lp_period_ns = [&]() { return int64_t(info.period) * 1000000000 / std::max(1u, fmt.rate); };
+    const int64_t lp_nostep_ns = int64_t(fd::board::kLpaNoStepMs) * 1000000;
 
     auto lp_reset = [&]() {
         int64_t boot = Engine::clock_ns(CLOCK_BOOTTIME), mono = Engine::clock_ns(CLOCK_MONOTONIC);
         lp_steps = lp_wake_steps = 0;
-        lp_woke = lp_end = dsp_moved = lp_started = lp_err = false;
+        lp_woke = lp_end = dsp_moved = lp_started = lp_err = lp_wlog = false;
         lp_step_hw = lp_last_hw = 0;
         lp_step_boot = boot;
         lp_ref_mono = mono;
@@ -823,12 +828,28 @@ void Engine::output_loop()
         int64_t boot = Engine::clock_ns(CLOCK_BOOTTIME), mono = Engine::clock_ns(CLOCK_MONOTONIC);
         int64_t off = boot - mono;
         if (off - lp_off > kLpaWakeJumpNs) {
-            lp_woke = true;
+            if (!lp_wlog) {
+                lp_wlog_off = lp_off;
+                lp_wlog_mono = mono;
+                lp_wlog_hw = lp_last_hw;
+            }
+            lp_woke = lp_wlog = true;
             lp_wake_steps = lp_steps;
             lp_wake_mono = lp_ref_mono = mono;
             lp_last_hw = std::max(lp_last_hw, hw);
         }
         lp_off = off;
+        if (lp_wlog && hw > lp_wlog_hw) {
+            lp_wlog = false;
+            EngineEvent we;
+            we.type = EngineEvent::LpaWake;
+            we.token = uint32_t((off - lp_wlog_off) / 1000000);
+            we.delay = uint32_t((mono - lp_wlog_mono) / 1000000);
+            we.frame = hw - lp_wlog_hw;
+            we.track = uint32_t(written - hw);
+            post(we);
+            note_event();
+        }
         if (hw > lp_last_hw) {
             lp_steps++;
             lp_step_hw = lp_last_hw = hw;
@@ -845,20 +866,28 @@ void Engine::output_loop()
         return std::max(lp_last_hw, std::min(e, written));
     };
 
-    auto lp_room = [&]() -> uint32_t {
+    auto lp_rebase = [&]() {
+        lp_reset();
+        lp_step_hw = lp_last_hw = written;
+    };
+
+    auto lp_target = [&]() { return want_long() ? info.buffer : lp_shallow; };
+
+    auto lp_space = [&](uint32_t top) -> uint32_t {
         uint32_t delay = 0;
         timespec ts{};
         if (!sink_->position(delay, ts))
             return 0;
-        return delay < info.buffer ? info.buffer - delay : 0;
+        return delay < top ? top - delay : 0;
     };
+    auto lp_room = [&]() { return lp_space(lp_target()); };
 
     auto lp_publish = [&]() {
         if constexpr (!fd::board::kLpaSleep)
             return;
         bool on = open && lng;
         bool ramp = mixer_ && vol_target >= 0 && vol_cur != vol_target;
-        bool full = on && !lp_end && !ramp && !lp_room();
+        bool full = on && want_long() && !lp_end && !ramp && !lp_room();
         bool fresh = lp_steps > (lp_woke ? lp_wake_steps : 0);
         int64_t boot = Engine::clock_ns(CLOCK_BOOTTIME);
         uint32_t w[14] = {uint32_t(on) | uint32_t(full) << 1 | uint32_t(fresh) << 2,
@@ -890,7 +919,7 @@ void Engine::output_loop()
         if (ts.tv_sec || ts.tv_nsec) {
             int64_t wn = Engine::clock_ns(fd::board::kLpaSleep ? CLOCK_BOOTTIME : CLOCK_MONOTONIC);
             timespec wall{time_t(wn / 1000000000), long(wn % 1000000000)};
-            if (!anchored && written >= uint64_t(info.buffer) * 4 && hw > 0) {
+            if (!anchored && written >= uint64_t(lng ? lp_shallow : info.buffer) * 4 && hw > 0) {
                 anchored = true;
                 a_pos = l_hw = hw;
                 a_sec = ts_sec(wall);
@@ -914,14 +943,26 @@ void Engine::output_loop()
         xruns_ = sink_->xruns();
     };
 
+    auto lp_replay = [&]() {
+        update_position();
+        return !want_long() && written - lp_est() <= hist_count;
+    };
+
     auto lp_wait = [&](bool on_fd, bool on_change) {
         sink_open_ = open;
         if constexpr (fd::board::kLpaSleep)
             lpa_on_.store(open && lng, std::memory_order_relaxed);
         lp_publish();
-        int64_t until = backstop(lp_ramp ? int64_t(kVolTickMs) * 1000000 : lp_period_ns());
-        auto ready = [&]() { return cmd_ready() || (on_change && want_long() != lng); };
-        if (out_w_.wait(WakeCmd, until, 1000, ready, on_fd ? sink_->poll_fd() : -1, POLLOUT) == WaitEnd::FdError) {
+        bool deep = want_long();
+        bool use_fd = on_fd && lp_target() >= info.buffer;
+        int64_t ns = lp_period_ns();
+        if (lp_ramp)
+            ns = int64_t(kVolTickMs) * 1000000;
+        else if (on_fd && !use_fd && lp_steps)
+            ns = lpa_refill_wait_ns(Engine::clock_ns(CLOCK_BOOTTIME), lp_step_boot, ns);
+        int64_t until = backstop(ns);
+        auto ready = [&]() { return cmd_ready() || (on_change && want_long() != deep); };
+        if (out_w_.wait(WakeCmd, until, 1000, ready, use_fd ? sink_->poll_fd() : -1, POLLOUT) == WaitEnd::FdError) {
             if (sink_->broken())
                 lp_err = true;
             else
@@ -975,12 +1016,14 @@ void Engine::output_loop()
     };
 
     auto arm_fade = [&]() {
-        fade_at = sink_->dac() ? written + (lng ? 2 * info.period : std::max(1u, info.buffer)) : 0;
+        fade_at = sink_->dac() ? written + (lng ? lp_shallow : std::max(1u, info.buffer)) : 0;
     };
 
     auto fade_in = [&]() {
         if (fade_at && written >= fade_at) {
             fade_at = 0;
+            if (!cur_stat.fade_in_at)
+                cur_stat.fade_in_at = written;
             mix_sync(MixFade, FadeIn);
         }
     };
@@ -1005,9 +1048,9 @@ void Engine::output_loop()
         int64_t t0 = Engine::clock_ns(CLOCK_MONOTONIC);
         uint32_t done = 0;
         while (done < frames) {
-            uint32_t room = lp_room();
+            uint32_t room = lp_space(info.buffer);
             if (!room) {
-                if (quit_.load() || Engine::clock_ns(CLOCK_MONOTONIC) - t0 > 2 * lp_period_ns())
+                if (quit_.load() || Engine::clock_ns(CLOCK_MONOTONIC) - t0 > lp_nostep_ns)
                     break;
                 if (out_w_.wait(0, backstop(lp_period_ns()), 1000, [&]() { return quit_.load(); }, sink_->poll_fd(),
                                 POLLOUT) == WaitEnd::FdError)
@@ -1207,6 +1250,25 @@ void Engine::output_loop()
         return true;
     };
 
+    auto lp_open = [&](const PcmFormat& f, SinkInfo& si, bool& lw) {
+        const SinkRequest plain{req_period_, req_count_};
+        bool ok = lw && dac_open(f, si, lpa_geometry(f.rate));
+        if (!ok && lw) {
+            fail_epoch = short_epoch = long_epoch_.load();
+            EngineEvent fe;
+            fe.type = EngineEvent::LpaFallback;
+            fe.token = LpaRefused;
+            fe.fmt = f;
+            post(fe);
+            lw = false;
+        }
+        if (!ok)
+            ok = dac_open(f, si, plain);
+        if (ok)
+            lp_shallow = lw ? lpa_shallow(f.rate, si.period, si.buffer, plain) : si.buffer;
+        return ok;
+    };
+
     auto dac_shut = [&]() {
         mix_sync(MixMute, 1);
         close_stat();
@@ -1375,20 +1437,8 @@ void Engine::output_loop()
     auto open_stream = [&](const RecHeader* r) {
         SinkInfo si;
         bool lv = (r->fmt.pad & kLiveFlag) != 0;
-        bool lw = !lv && want_long() && can_long(r->fmt);
-        SinkRequest rq = lw ? lpa_request(r->fmt.rate, kMaxBlock, fd::board::kLpaBufferMs, fd::board::kLpaPeriodMs)
-                            : SinkRequest{req_period_, req_count_};
-        bool ok = lv ? live_open(r->fmt, si, r->gen, 0) : dac_open(r->fmt, si, rq);
-        if (!ok && lw) {
-            fail_epoch = long_epoch_.load();
-            EngineEvent fe;
-            fe.type = EngineEvent::LpaFallback;
-            fe.token = LpaRefused;
-            fe.fmt = r->fmt;
-            post(fe);
-            lw = false;
-            ok = dac_open(r->fmt, si, SinkRequest{req_period_, req_count_});
-        }
+        bool lw = !lv && lp_allowed(r->fmt);
+        bool ok = lv ? live_open(r->fmt, si, r->gen, 0) : lp_open(r->fmt, si, lw);
         if (!ok) {
             reopen_from = 0;
             EngineEvent ev;
@@ -1459,7 +1509,7 @@ void Engine::output_loop()
         wd_restart();
     };
 
-    auto rebuffer = [&](uint32_t why) {
+    auto rebuffer = [&](uint32_t why, bool keep_open = false) {
         fade_out();
         if (lng)
             update_position();
@@ -1472,8 +1522,13 @@ void Engine::output_loop()
         if (have)
             publish_pos(frame);
         fill = 0;
-        dac_shut();
+        if (keep_open)
+            sink_->flush();
+        else
+            dac_shut();
         forget_stream();
+        if (keep_open)
+            arm_fade();
         lp_reset();
         lp_publish();
         if (!have)
@@ -1493,7 +1548,10 @@ void Engine::output_loop()
     };
 
     auto recover = [&](uint32_t why) {
-        fail_epoch = long_epoch_.load();
+        uint32_t ep = long_epoch_.load();
+        if (fail_epoch == ep)
+            short_epoch = ep;
+        fail_epoch = ep;
         rebuffer(why);
     };
 
@@ -1502,15 +1560,19 @@ void Engine::output_loop()
         reopen_from = 0;
         if (!open)
             return;
-        if (lng) {
+        if (lng && !lp_replay()) {
             rebuffer(LpaPause);
             return;
         }
         fade_out();
         uint32_t delay = 0;
         timespec ts{};
-        if (!sink_->position(delay, ts))
+        if (lng) {
+            update_position();
+            delay = uint32_t(written - lp_est());
+        } else if (!sink_->position(delay, ts)) {
             delay = 0;
+        }
         replay = uint32_t(std::min<uint64_t>(std::min(delay, hist_count), written));
         if (live && !live_paced) {
             replay = 0;
@@ -1524,6 +1586,7 @@ void Engine::output_loop()
         close_stat();
         sink_->close();
         open = false;
+        lp_publish();
         advance_to(written);
         have_resume = true;
     };
@@ -1575,7 +1638,8 @@ void Engine::output_loop()
         have_resume = false;
         SinkInfo si;
         bool lv = live && !live_paced;
-        bool ok = lv ? live_open(fmt, si, live_gen, written) : dac_open(fmt, si, SinkRequest{req_period_, req_count_});
+        bool lw = !lv && lp_allowed(fmt);
+        bool ok = lv ? live_open(fmt, si, live_gen, written) : lp_open(fmt, si, lw);
         if (ok && (si.format != info.format || si.channels != info.channels)) {
             mix_sync(MixMute, 1);
             sink_->close();
@@ -1591,6 +1655,9 @@ void Engine::output_loop()
             return;
         }
         info = si;
+        lng = lw;
+        if (lng)
+            lp_rebase();
         block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
         open = true;
         ra_t = ra_over = 0;
@@ -1617,7 +1684,7 @@ void Engine::output_loop()
         if (c.flush) {
             reopen_from = 0;
             rb_hold = false;
-            if (open && lng != (want_long() && can_long(fmt))) {
+            if (open && lng != lp_allowed(fmt)) {
                 fill = 0;
                 dac_close(false);
                 forget_stream();
@@ -1653,13 +1720,13 @@ void Engine::output_loop()
                     uint32_t keep = bounds[i].pos > written ? uint32_t(bounds[i].pos - written) : 0;
                     cut_history(replay - keep);
                     replay = keep;
-                } else if (lng) {
+                } else if (lng && !lp_replay()) {
                     if (bounds[i].pos > lp_est()) {
-                        rebuffer(LpaEdit);
+                        rebuffer(LpaEdit, true);
                         return;
                     }
                 } else {
-                    uint64_t hw = hw_frames();
+                    uint64_t hw = lng ? lp_est() : hw_frames();
                     uint64_t pos = bounds[i].pos;
                     if (pos > hw && written - hw <= hist_count) {
                         if (dop)
@@ -1668,6 +1735,8 @@ void Engine::output_loop()
                         cut_history(uint32_t(written - pos));
                         written = hw;
                         anchored = false;
+                        if (lng)
+                            lp_rebase();
                         if (fade_at || dop)
                             arm_fade();
                         if (dop)
@@ -1680,6 +1749,8 @@ void Engine::output_loop()
                             bounds[j].pos = bounds[j].pos > written ? bounds[j].pos - written : 0;
                         written = 0;
                         anchored = false;
+                        if (lng)
+                            lp_rebase();
                         hist_head = hist_count = 0;
                         arm_fade();
                         if (dop)
@@ -1729,7 +1800,7 @@ void Engine::output_loop()
 
     auto reroute = [&]() {
         if (open && !live) {
-            if (fill && !lng)
+            if (fill && (!lng || lp_replay()))
                 write_block(fill, blk_bypass);
             fill = 0;
             do_pause();
@@ -1770,8 +1841,11 @@ void Engine::output_loop()
     auto lp_gate = [&]() {
         update_position();
         lp_ramp = lp_volume();
-        int64_t mono = Engine::clock_ns(CLOCK_MONOTONIC), per = lp_period_ns();
-        if (sink_->xruns() != lp_xr || (lp_err && lp_last_hw < written)) {
+        int64_t mono = Engine::clock_ns(CLOCK_MONOTONIC);
+        if (sink_->xruns() != lp_xr && !want_long()) {
+            lp_xr = sink_->xruns();
+            lp_started = false;
+        } else if (sink_->xruns() != lp_xr || (lp_err && lp_last_hw < written)) {
             recover(LpaXrun);
             return true;
         }
@@ -1780,19 +1854,22 @@ void Engine::output_loop()
             lp_started = true;
             lp_ref_mono = mono;
         }
-        if (lp_started && lp_last_hw < written && mono - lp_ref_mono > 2 * per) {
+        if (lp_started && lp_last_hw < written && mono - lp_ref_mono > lp_nostep_ns) {
             recover(LpaNoStep);
             return true;
         }
-        bool stale = lp_woke && lp_steps == lp_wake_steps && mono - lp_wake_mono < 2 * per;
-        if (!want_long() && !stale) {
-            rebuffer(LpaSwitch);
-            return true;
-        }
-        if (dsp_moved || xfeed_want_.load(std::memory_order_relaxed) != xf_seen ||
-            width_want_.load(std::memory_order_relaxed) != wd_seen || tube_want_.load(std::memory_order_relaxed) != tb_seen) {
-            rebuffer(LpaDsp);
-            return true;
+        bool stale = lp_woke && lp_steps == lp_wake_steps && mono - lp_wake_mono < lp_nostep_ns;
+        int xf = xfeed_want_.load(std::memory_order_relaxed), wd = width_want_.load(std::memory_order_relaxed),
+            tb = tube_want_.load(std::memory_order_relaxed);
+        if (dsp_moved || xf != xf_seen || wd != wd_seen || tb != tb_seen) {
+            dsp_moved = false;
+            xf_seen = xf;
+            wd_seen = wd;
+            tb_seen = tb;
+            if (written > lp_est() + lp_shallow + block) {
+                rebuffer(LpaDsp, true);
+                return true;
+            }
         }
         if (fill == block && !lp_room()) {
             lp_wait(true, !stale);
@@ -1980,10 +2057,6 @@ void Engine::output_loop()
         }
         if (open && lng && lp_gate())
             continue;
-        if (open && !lng && !live && !dop && sink_->dac() && want_long() && can_long(fmt)) {
-            rebuffer(LpaSwitch);
-            continue;
-        }
         if (!r) {
             jack_wait_until = 0;
             if (open && live && !live_eof_.load()) {

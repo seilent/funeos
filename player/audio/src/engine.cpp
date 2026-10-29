@@ -256,6 +256,8 @@ bool Engine::start(int rt_priority)
     }
     pthread_attr_destroy(&attr);
     pthread_setname_np(out_thread_, "fd-output");
+    if (void (*fn)() = start_fn_.load())
+        fn();
     started_ = true;
     take_pre(true);
     return true;

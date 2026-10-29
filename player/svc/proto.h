@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "5"},
+    {"minor", "6"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -242,6 +242,7 @@ inline constexpr Tag kTags[] = {
     {"SET_CARD", 2, "mounted", "bool", Kind::Bool, false},
     {"SET_CARD", 3, "hold", "bool", Kind::Bool, false},
     {"SET_PREFS", 1, "pref", "Pref", Kind::Rec, true, 0, 8},
+    {"SET_PREFS", 2, "debug", "bool", Kind::Bool, false},
     {"Pref", 1, "key", "str", Kind::Str, false, 16u, 0},
     {"Pref", 2, "value", "str", Kind::Str, false, 16u, 0},
     {"SET_BULK", 1, "paused", "bool", Kind::Bool, false},
@@ -417,12 +418,12 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false, 64u, 0},
 };
-inline constexpr int kTagCount = 198;
+inline constexpr int kTagCount = 199;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 5;
+inline constexpr int64_t minor = 6;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -681,6 +682,7 @@ inline constexpr uint8_t hold = 3;
 }
 namespace SET_PREFS {
 inline constexpr uint8_t pref = 1;
+inline constexpr uint8_t debug = 2;
 }
 namespace Pref {
 inline constexpr uint8_t key = 1;

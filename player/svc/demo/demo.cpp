@@ -9,6 +9,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <grp.h>
+#include <map>
 #include <poll.h>
 #include <pthread.h>
 #include <string>
@@ -52,7 +53,9 @@ DemoServer* server = nullptr;
 bool lyrics_bad = false;
 std::string tracks_mode, login_mode, page_mode;
 int64_t login_sent = -1000000;
-bool deafened = false, dropped = false, pkce_login = false, store_clear = false, forget_due = false;
+bool deafened = false, dropped = false, pkce_login = false, store_clear = false, forget_due = false, debug_on = false;
+int prefs_seen = 0;
+std::map<std::string, std::string> prefs_now;
 uint16_t store_out = 0;
 uint64_t hello_feats = uint64_t(1) << sp::feature::storeClear | uint64_t(1) << sp::feature::heldKeys |
                        uint64_t(1) << sp::feature::loginRedirect;
@@ -697,10 +700,21 @@ void handle(const SvcMessage& m, int f)
         if (hog != "mmap" && hog != "park" && hog != "sendfd")
             _exit(0);
         break;
-    case sp::msg::SET_PREFS:
+    case sp::msg::SET_PREFS: {
+        prefs_seen++;
+        if (m.body.has("debug") && (m.body.u("debug") != 0) != debug_on) {
+            debug_on = !debug_on;
+            fprintf(stderr, "debug %s %d\n", debug_on ? "on" : "off", prefs_seen);
+        }
+        std::map<std::string, std::string> was;
+        was.swap(prefs_now);
         for (const LinkField* p : m.body.all("pref")) {
             LinkBody b;
             b.fields = p->rec;
+            auto w = was.find(b.str("key"));
+            prefs_now[b.str("key")] = b.str("value");
+            if (w != was.end() && w->second == b.str("value"))
+                continue;
             if (b.str("key") == "hog" && hog.empty())
                 start(b.str("value"));
             if (b.str("key") == "stream")
@@ -731,6 +745,7 @@ void handle(const SvcMessage& m, int f)
             }
         }
         break;
+    }
     case sp::msg::TRACK_INFO:
         tracks(m);
         break;

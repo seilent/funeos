@@ -205,6 +205,7 @@ public:
     void set_link(bool up, uint32_t gen);
     void set_clock(int64_t unix_ms, uint8_t source, int64_t anchor_s);
     void set_bulk(bool paused);
+    void set_debug(bool on);
     void card_ready(bool mounted);
 
     const SvcManifest* manifest(const std::string& id) const;
@@ -402,7 +403,7 @@ private:
     size_t io_peak_ = 0;
     std::string io_peak_kinds_;
 
-    bool link_up_ = false, bulk_ = false, bulk_set_ = false;
+    bool link_up_ = false, bulk_ = false, bulk_set_ = false, debug_ = false;
     uint32_t link_gen_ = 0;
     int64_t clock_ms_ = 0, anchor_s_ = 0;
     uint8_t clock_src_ = 0;

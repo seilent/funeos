@@ -593,7 +593,7 @@ struct SvcManager::Run {
     uint64_t written = 0;
     bool sample_out = false;
     std::string notice_title, notice_text;
-    int sent_link = -1, sent_card = -1, sent_bulk = -1;
+    int sent_link = -1, sent_card = -1, sent_bulk = -1, sent_debug = -1;
     uint32_t sent_gen = 0;
     uint64_t sent_key = 0;
     int sent_src = -1;
@@ -1001,6 +1001,12 @@ void SvcManager::set_bulk(bool paused)
 {
     bulk_ = paused;
     bulk_set_ = true;
+    push_env(false);
+}
+
+void SvcManager::set_debug(bool on)
+{
+    debug_ = on;
     push_env(false);
 }
 
@@ -1766,16 +1772,18 @@ void SvcManager::push_env(bool all)
         r.sent_bulk = bulk_;
     }
     Slot& s = slot(r.id);
-    if (!s.prefs.empty() && (all || s.prefs_new)) {
+    if (all || s.prefs_new || r.sent_debug != (int)debug_) {
         LinkWriter w;
         for (const auto& p : s.prefs) {
             LinkWriter e;
             e.str(sp::tag::Pref::key, p.first).str(sp::tag::Pref::value, p.second);
             w.rec(sp::tag::SET_PREFS::pref, e);
         }
+        w.flag(sp::tag::SET_PREFS::debug, debug_);
         send(sp::msg::SET_PREFS, 0, 0, w);
         if (!run_ || run_->phase != SvcPhase::Ready)
             return;
+        r.sent_debug = debug_;
     }
     s.prefs_new = false;
 }

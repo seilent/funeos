@@ -5881,6 +5881,7 @@ int main(int argc, char** argv)
         };
         svc = std::make_unique<SvcManager>(svo);
         svc->set_epoll(ep);
+        svc->set_debug(log_info_on());
         rd.svc = svc.get();
         player.set_remote_lookup([&svc](const std::string& path, TrackView&) {
             if (svc)
@@ -6319,6 +6320,10 @@ int main(int argc, char** argv)
                             net->reload();
 #endif
                         debug_log();
+#if FD_NET
+                        if (svc)
+                            svc->set_debug(log_info_on());
+#endif
                         printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
                         prof_on();
                     } else if (si.ssi_signo == SIGCHLD) {

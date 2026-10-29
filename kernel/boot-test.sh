@@ -1050,7 +1050,8 @@ esac'
 }
 
 hooks() {
-    printf '80001000 T aic_slave_trigger\t[soc_aic]\n80001100 T aic_codec_ops_set\t[soc_aic]\n' > "$root/proc/kallsyms"
+    : > "$root/sys/module/soc_aic/parameters/codec_ops"
+    printf '80001000 T aic_slave_trigger\t[soc_aic]\n' > "$root/proc/kallsyms"
 }
 
 codecload() {
@@ -1075,7 +1076,7 @@ t_r1_codec_load() {
     codecroot r1_codec_load
     f=$root/usr/data/funeos
     boot
-    expect "open: the open pair" eq "$(codecload)" "$open"
+    expect "open: the open pair, with no aic_codec_ops_set in kallsyms" eq "$(codecload)" "$open"
     expect "open: state" eq "$(state codec)" open
     expect "open: the pend written before the codec load" eq "$(cat "$root/ev/pendat" 2> /dev/null)" pend
     expect "open: the pend stays" pend
@@ -1102,12 +1103,16 @@ t_r1_codec_load() {
     expect "nocodec: state" eq "$(state codec)" nocodec
     rm -f "$f/dev/nocodec"
 
-    printf '80001000 T aic_slave_trigger\t[soc_aic]\n' > "$root/proc/kallsyms"
+    rm -f "$root/sys/module/soc_aic/parameters/codec_ops"
+    printf '80001000 T aic_slave_trigger\t[soc_aic]\n80001100 T aic_codec_ops_set\t[soc_aic]\n' > "$root/proc/kallsyms"
     cboot
-    expect "no aic_codec_ops_set: the vendor pair" eq "$(codecload)" "$vend"
-    printf '80001000 T aic_slave_trigger\t[soc_aic]\n80001100 T aic_playback_hooks\t[soc_aic]\n' > "$root/proc/kallsyms"
+    expect "no codec_ops marker (a kit soc_aic), linger and aic_codec_ops_set in kallsyms: the vendor pair" eq \
+        "$(codecload)" "$vend"
+    rm -f "$root/sys/module/soc_aic/parameters/linger"
     cboot
-    expect "a kit soc_aic: the vendor pair" eq "$(codecload)" "$vend"
+    expect "no codec_ops and no linger parameter (the vendor soc_aic): the vendor pair" eq "$(codecload)" "$vend"
+    expect "the vendor soc_aic: state" eq "$(state codec)" vendor
+    : > "$root/sys/module/soc_aic/parameters/linger"
     hooks
     rm -f "$root/sys/module/soc_aic/parameters/linger"
     cboot

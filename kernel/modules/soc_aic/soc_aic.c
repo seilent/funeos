@@ -300,6 +300,9 @@ static const struct kernel_param_ops aic_linger_param_ops = {
 };
 module_param_cb(linger, &aic_linger_param_ops, &linger, 0644);
 
+static int codec_ops = 1;
+module_param(codec_ops, int, 0444);
+
 #define aic_tr(fmt, ...) \
 	do { if (READ_ONCE(aic_trace)) pr_info("AIC: " fmt "\n", ##__VA_ARGS__); } while (0)
 #endif

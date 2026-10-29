@@ -68,7 +68,7 @@ boot() {
 			kmsg "hang in codec or aic, codechang $n"
 		fi
 	fi
-	if grep -qx 'vendor yes' "$s" 2> /dev/null || ! grep -qw aic_codec_ops_set "$r/proc/kallsyms" 2> /dev/null ||
+	if grep -qx 'vendor yes' "$s" 2> /dev/null || [ ! -e "$r/sys/module/soc_aic/parameters/codec_ops" ] ||
 		[ ! -e "$r/sys/module/soc_aic/parameters/linger" ]; then
 		state vendor
 	elif [ -e "$f/dev/nocodec" ]; then

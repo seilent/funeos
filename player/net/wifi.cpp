@@ -799,8 +799,9 @@ void Wifi::handle(const WpaEvent& e)
             join_.scans++;
         walk();
         order();
-        if (m_.scan == WifiScan::Scanning && !retry_at_)
-            m_.scan = WifiScan::Idle;
+        m_.scan = WifiScan::Idle;
+        scan_wanted_ = false;
+        retry_at_ = 0;
         retries_ = 0;
         break;
     case WpaEvent::ScanFailed:

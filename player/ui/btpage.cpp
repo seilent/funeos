@@ -150,14 +150,8 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
     if (phone_.active && !was.active)
         phone_focus_ = 1;
     build(now);
-    if (((had_window && m_.window == BtWindow::None && phone_.connected) || bonded) && pivot_ == Pairing) {
-        if (visible_) {
-            switch_pivot(Phone, now);
-        } else {
-            pivot_ = Phone;
-            chrome_.set_active(Phone);
-        }
-    }
+    if (((had_window && m_.window == BtWindow::None && phone_.connected) || bonded) && pivot_ == Pairing)
+        land_pivot(Phone, now);
     bool shown = phone_.title == was.title && phone_.artist == was.artist && phone_.active == was.active &&
                  phone_.connected == was.connected && m_.window == shown_window_ && m_.switching == shown_switching_ &&
                  down_ == shown_down_ && bt_seconds(m_, now) == drawn_secs_;
@@ -252,6 +246,8 @@ void BtPage::build(int64_t now)
             h.state = "connected";
         if ((open || (h.connected && d.path != m_.connect_target)) && !codec.empty())
             h.state += ", " + codec;
+        if (m_.switching && m_.role_switch)
+            h.state.clear();
         heads.push_back(h);
     }
     std::stable_sort(heads.begin(), heads.end(), [](const HRow& a, const HRow& b) { return lower(a.name) < lower(b.name); });
@@ -320,6 +316,16 @@ void BtPage::build(int64_t now)
         phone_focus_ = phone_.active ? 1 : phones_.v.empty() ? 0 : 2;
     bar_target(now, false);
     apply_focus(now);
+}
+
+void BtPage::land_pivot(int p, int64_t now)
+{
+    if (visible_) {
+        switch_pivot(p, now);
+    } else {
+        pivot_ = p;
+        chrome_.set_active(p);
+    }
 }
 
 void BtPage::focus_device(const std::string& path, int64_t now)
@@ -643,7 +649,7 @@ std::string BtPage::hint() const
         return "bluetooth unavailable";
     std::string h;
     if (m_.window == BtWindow::Receiver)
-        h = "pair from your phone, tap bluetooth to stop. ";
+        h = "pair from your phone or headphones, tap bluetooth to stop. ";
     else if (!bond_pending())
         h = "tap the ring to make this device discoverable. ";
     return h + (m_.companion ? "pair the phone app from settings > system"

@@ -18,6 +18,7 @@ constexpr fx kPairHintBase =
     fx_int(fx_round(kPairRingY + fx_mul(tok::backRing / 2, tok::motion_pulse_s2) + tok::qpHintDrop));
 
 fx pulse_scale(int64_t at, int64_t now);
+std::vector<std::string> pair_hint_lines(Fonts& fonts, const TextStyle& st, const std::string& h);
 std::string bt_own_name(const BtModel& m);
 
 class PairingDraw {

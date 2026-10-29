@@ -995,6 +995,25 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
                 }
             }
         }
+    if (has("sink"))
+        for (BtDevice& d : m.devices)
+            if (d.path == bt_path("AA:BB:CC:00:00:02")) {
+                d.uuids = {kBtSinkUuid, "0000110e-0000-1000-8000-00805f9b34fb"};
+                d.paired = d.trusted = true;
+                d.connected = m.role == BtRole::Headphones;
+                m.last_headset = d.path;
+                if (has("sinkconn"))
+                    m.connect_target = d.path;
+                if (has("linked")) {
+                    BtPcm c;
+                    c.path = d.path + "/a2dpsrc/sink";
+                    c.device = d.path;
+                    c.transport = "A2DP-source";
+                    c.opened = true;
+                    c.codec = "aptX-HD";
+                    m.pcms.push_back(c);
+                }
+            }
     if (has("story"))
         for (BtDevice& d : m.devices) {
             if (d.path == bt_path("AA:BB:CC:00:00:01"))
@@ -1022,6 +1041,11 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
         m.switching = true;
         for (BtDevice& d : m.devices)
             d.connected = false;
+        m.pcms.clear();
+    }
+    if (has("roleswitch")) {
+        m.up = false;
+        m.switching = m.role_switch = true;
         m.pcms.clear();
     }
     if (has("off")) {
@@ -4700,14 +4724,37 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         BtEvent e;
                         e.type = has(fl, "bond") ? BtEvent::Paired : BtEvent::PairFailed;
                         e.path = cf.path;
+                        e.headset = has(fl, "sink");
                         std::vector<std::string> after = {"two", "last", "picked"};
                         if (has(fl, "nobond"))
                             after = with({"unbonded"});
+                        else if (has(fl, "sink"))
+                            after = with({"sink"});
                         else if (has(fl, "story"))
                             after.insert(after.end(), {"story", "connecting"});
                         model(3700, after);
                         acts.push_back({3710, [&app, e](int t) { app.bt_event(e, t); }});
                         end = 3710 + ms;
+                    }
+                    if (has(fl, "sink") && has(fl, "bond")) {
+                        std::vector<std::string> hp = {"headphones", "empty", "two", "sink"};
+                        if (has(fl, "story"))
+                            hp.push_back("story");
+                        auto plus = [hp](const char* f) {
+                            std::vector<std::string> v = hp;
+                            v.push_back(f);
+                            return v;
+                        };
+                        model(3720, plus("roleswitch"));
+                        end = 3720 + ms;
+                        if (has(fl, "hconn") || has(fl, "hlink")) {
+                            model(4500, plus("sinkconn"));
+                            end = 4500 + ms;
+                        }
+                        if (has(fl, "hlink")) {
+                            model(5000, plus("linked"));
+                            end = 5000 + ms;
+                        }
                     }
                     if (has(fl, "link")) {
                         std::vector<std::string> linked = {"two", "last", "picked", "linked"};

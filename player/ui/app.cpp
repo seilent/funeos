@@ -3708,8 +3708,8 @@ void App::dialog_accept(int64_t now)
         } else if (sys_ && sys_->card_out()) {
             show_note(SdNote::CardOut, now);
         }
-    } else if (item == "pair phone" || item == "keep unpaired") {
-        pair_answer(item == "pair phone");
+    } else if (item == "pair" || item == "pair phone" || item == "keep unpaired") {
+        pair_answer(item != "keep unpaired");
     } else if (item == "cancel") {
         if (sys_)
             sys_->keep_playing();
@@ -13468,17 +13468,32 @@ void App::bt_event(const BtEvent& e, int64_t now)
         pair_confirm(e, now);
         return;
     }
+    auto pair_name = [&] {
+        const BtDevice* d = bt_device(bt_, e.path);
+        return printable(d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path));
+    };
     if ((e.type == BtEvent::Paired || e.type == BtEvent::PairFailed) && in_stack(PageId::Bt) &&
         !in_stack(PageId::CompanionPair)) {
-        const BtDevice* d = bt_device(bt_, e.path);
         bool paired = e.type == BtEvent::Paired;
         if (!off_)
-            toast_.show(now, printable(d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path)),
-                        paired ? "paired" : "pair failed");
+            toast_.show(now, pair_name(), paired ? "paired" : "pair failed");
         if (paired || pair_watch_ == e.path)
             pair_watch_ = paired ? e.path : "";
+        if (paired && e.headset)
+            bt_page_.land_pivot(BtPage::Headphones, now);
         bt_page_.focus_device(paired ? e.path : "", now);
         pair_link(now);
+        if (paired && e.headset)
+            bt_post(BtCommand::Connect, e.path);
+        return;
+    }
+    if (e.type == BtEvent::Paired && e.headset) {
+        if (in_stack(PageId::CompanionPair)) {
+            if (!off_)
+                toast_.show(now, pair_name(), "paired");
+            pair_watch_ = e.path;
+        }
+        bt_post(BtCommand::Connect, e.path);
         return;
     }
     if (e.type == BtEvent::Rebind || (e.type == BtEvent::Companion && e.value == "rebind")) {
@@ -13511,13 +13526,14 @@ void App::pair_link(int64_t now)
     if (pair_watch_.empty())
         return;
     const BtDevice* d = bt_device(bt_, pair_watch_);
-    bool link = d && d->connected && bt_.role == BtRole::Receiver && d->avrcp;
+    bool head = d && bt_headset(*d) && std::find(d->uuids.begin(), d->uuids.end(), kBtSourceUuid) == d->uuids.end();
+    bool rx = bt_.role == BtRole::Receiver && !head;
+    bool link = d && d->connected && rx && d->avrcp;
     for (const BtPcm& c : bt_.pcms)
-        link = link || (d && d->connected && c.device == d->path &&
-                        c.transport == (bt_.role == BtRole::Receiver ? "A2DP-sink" : "A2DP-source"));
+        link = link || (d && d->connected && c.device == d->path && c.transport == (rx ? "A2DP-sink" : "A2DP-source"));
     for (const BtPlayer& pl : bt_.players)
-        link = link || (d && d->connected && bt_.role == BtRole::Receiver && pl.device == d->path);
-    if (!d || !in_stack(PageId::Bt) || link)
+        link = link || (d && d->connected && rx && pl.device == d->path);
+    if (!d || (!in_stack(PageId::Bt) && !in_stack(PageId::CompanionPair)) || link)
         pair_watch_.clear();
     if (link && !off_)
         toast_.show(now, printable(d->alias.empty() ? d->address : d->alias), "connected");
@@ -13552,6 +13568,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     pair_token_ = e.token;
     pair_passkey_ = e.passkey;
     pair_code_ = e.code || e.window != BtWindow::Receiver;
+    pair_receiver_ = e.window == BtWindow::Receiver;
     pair_name_ = printable(e.value);
     pair_wait_ = true;
     if (off_)
@@ -13614,10 +13631,11 @@ void App::open_pair_code(int64_t now)
     char t[32];
     snprintf(t, sizeof t, "code %06u", pair_passkey_);
     pair_title_ = pair_code_ || pair_name_.empty() ? t : pair_name_;
+    const char* yes = pair_receiver_ ? "pair" : "pair phone";
     if (pair_code_ && !pair_name_.empty())
-        open_dialog(DialogKind::PairCode, pair_title_.c_str(), {pair_name_, "pair phone", "keep unpaired"}, 2, now, 1);
+        open_dialog(DialogKind::PairCode, pair_title_.c_str(), {pair_name_, yes, "keep unpaired"}, 2, now, 1);
     else
-        open_dialog(DialogKind::PairCode, pair_title_.c_str(), {"pair phone", "keep unpaired"}, 1, now);
+        open_dialog(DialogKind::PairCode, pair_title_.c_str(), {yes, "keep unpaired"}, 1, now);
 }
 
 void App::pair_answer(bool yes)

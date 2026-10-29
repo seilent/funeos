@@ -93,25 +93,7 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
     TextStyle st = role::listCount.style();
     if (h != hint_for_) {
         hint_for_ = h;
-        hint_lines_.clear();
-        int limit = to64(tok::canvasW - 2 * tok::hubEdge);
-        std::string line, word;
-        for (size_t i = 0; i <= h.size(); i++) {
-            if (i < h.size() && h[i] != ' ') {
-                word += h[i];
-                continue;
-            }
-            std::string next = line.empty() ? word : line + " " + word;
-            if (!line.empty() && fonts.width64(st, next.c_str()) > limit) {
-                hint_lines_.push_back(line);
-                line = word;
-            } else {
-                line = next;
-            }
-            word.clear();
-        }
-        if (!line.empty())
-            hint_lines_.push_back(line);
+        hint_lines_ = pair_hint_lines(fonts, st, h);
     }
     int center64 = to64(tok::canvasW / 2);
     for (size_t i = 0; i < hint_lines_.size(); i++) {
@@ -120,6 +102,30 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
                   alpha256(role::listCount.alpha)) && ok;
     }
     return ok;
+}
+
+std::vector<std::string> pair_hint_lines(Fonts& fonts, const TextStyle& st, const std::string& h)
+{
+    std::vector<std::string> lines;
+    int limit = to64(tok::canvasW - 2 * tok::hubEdge);
+    std::string line, word;
+    for (size_t i = 0; i <= h.size(); i++) {
+        if (i < h.size() && h[i] != ' ') {
+            word += h[i];
+            continue;
+        }
+        std::string next = line.empty() ? word : line + " " + word;
+        if (!line.empty() && fonts.width64(st, next.c_str()) > limit) {
+            lines.push_back(line);
+            line = word;
+        } else {
+            line = next;
+        }
+        word.clear();
+    }
+    if (!line.empty())
+        lines.push_back(line);
+    return lines;
 }
 
 void PairPage::start() { chrome_.measure(fonts_, "phone app", {}); }

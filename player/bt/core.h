@@ -73,7 +73,7 @@ struct BtPlayer {
 };
 
 struct BtModel {
-    bool safe = false, up = false, off = false, switching = false, codec_pending = false;
+    bool safe = false, up = false, off = false, switching = false, role_switch = false, codec_pending = false;
     bool live = false, stopped = false, output_bt = true;
     BtRole role = BtRole::Receiver;
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
@@ -107,7 +107,7 @@ struct BtEvent {
     uint32_t token = 0, passkey = 0;
     int pcm_fd = -1, ctl_fd = -1;
     uint32_t format = 0, rate = 0, channels = 0;
-    bool sink = false, code = false;
+    bool sink = false, code = false, headset = false;
     BtWindow window = BtWindow::None;
 };
 
@@ -300,6 +300,7 @@ private:
     void switch_done(int64_t now);
     void run_boot(int64_t now);
     void audio_soon(const BtDevice& d, int64_t now);
+    void headset_bond(BtDevice& d);
     bool saved_up() const;
     void run_start(Kind k, const std::string& target, int64_t at, int64_t now);
     void run_clear();
@@ -348,6 +349,7 @@ private:
         return (m_.role == BtRole::Receiver && !m_.live) || (m_.role == BtRole::Headphones && !m_.output_bt);
     }
     bool source_busy() const;
+    bool kept_held() const;
     bool keep(Kept k, const std::string& path);
     void run_kept(int64_t now);
     bool sink_gated() const { return gated() || none_role(); }
@@ -372,7 +374,7 @@ private:
     void after_retarget(int64_t now);
     void go_none(int64_t now);
     void profile(bool on);
-    bool refused(const char* what) const;
+    bool refused(const char* what, BtRole want = BtRole::Receiver) const;
     bool wanted(int64_t now);
     void start_stack(int64_t now);
     void begin_exit(int64_t now);

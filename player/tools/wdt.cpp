@@ -41,7 +41,7 @@ int main(int argc, char** argv)
         fprintf(stderr, "usage: funeos-wdt [DEV [PIDFILE [TIMEOUT_S [PING_MS]]]]\n");
         return 2;
     }
-#ifndef __SANITIZE_ADDRESS__
+#if !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
     if (mlockall(MCL_CURRENT | MCL_FUTURE) != 0)
         warn("mlockall");
 #endif

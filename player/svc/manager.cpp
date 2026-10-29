@@ -635,6 +635,8 @@ struct SvcManager::Run {
     std::map<uint64_t, Ask> track_asks;
     std::set<uint64_t> lyric_asks;
     std::map<uint16_t, PageAsk> page_asks;
+    std::map<uint16_t, FavAsk> fav_sets;
+    uint16_t get_seq = 0;
     std::set<uint16_t> secret_asks;
     uint64_t feats = 0;
     int64_t asks_by = INT64_MAX;
@@ -822,6 +824,7 @@ void SvcManager::set_enabled(bool on, int64_t now)
         for (const PageAsk& a : s.page_out)
             page_answer(e.first, a, SvcPageErr::Refused);
         s.page_out.clear();
+        fav_drop(e.first, s, SvcFavErr::Refused);
         login_wipe(s);
         s.login_out.erase(std::remove_if(s.login_out.begin(), s.login_out.end(),
                                          [](uint8_t t) { return t != kLoginOut; }),
@@ -858,6 +861,7 @@ bool SvcManager::clear(const std::string& id)
     for (const PageAsk& a : s.page_out)
         page_answer(id, a, SvcPageErr::Refused);
     s.page_out.clear();
+    fav_drop(id, s, SvcFavErr::Refused);
     login_wipe(s);
     s.login = SvcLogin();
     s.login_out.clear();
@@ -1053,9 +1057,18 @@ SvcInfo SvcManager::info(const std::string& id) const
 
 void SvcManager::set_link(bool up, uint32_t gen)
 {
+    bool edge = up && !link_up_;
     link_up_ = up;
     link_gen_ = gen;
     push_env(false);
+    if (!edge || !run_ || run_->phase != SvcPhase::Ready)
+        return;
+    Slot& s = slot(run_->id);
+    if (s.get == FavGet::Soft && s.fav_get.resends == 0) {
+        s.fav_get.resends++;
+        s.get = FavGet::Wait;
+        push_wants();
+    }
 }
 
 void SvcManager::set_clock(int64_t unix_ms, uint8_t source, int64_t anchor_s)
@@ -1501,7 +1514,21 @@ void SvcManager::finish(int64_t now)
     r.page_asks.clear();
     if (gone != SvcPageErr::None)
         page_done(r.id, now);
+    std::vector<FavAsk> sets;
+    for (const auto& a : r.fav_sets) {
+        if (gone != SvcPageErr::None)
+            fav_answer(r.id, a.second, gone == SvcPageErr::NoCard ? SvcFavErr::NoCard : SvcFavErr::Refused);
+        else
+            sets.push_back(a.second);
+    }
+    std::sort(sets.begin(), sets.end(), [](const FavAsk& x, const FavAsk& y) { return x.ask < y.ask; });
+    s.fav_out.insert(s.fav_out.begin(), sets.begin(), sets.end());
+    r.fav_sets.clear();
+    if (s.get == FavGet::Flight)
+        s.get = FavGet::Wait;
+    std::string id = r.id;
     run_.reset();
+    fav_done(id, now);
 }
 
 void SvcManager::retire(int64_t now)
@@ -1679,6 +1706,10 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
     case sp::msg::SEARCH:
     case sp::msg::PAGE:
         page_reply(r, m, now);
+        return;
+    case sp::msg::ACTION:
+    case sp::msg::FAVORITE_GET:
+        fav_reply(r, m, now);
         return;
     case sp::msg::LOGIN_STATE: {
         Slot& s = slot(r.id);
@@ -1939,6 +1970,9 @@ void SvcManager::push_wants()
     if (!run_ || run_->phase != SvcPhase::Ready)
         return;
     push_pages();
+    if (!run_ || run_->phase != SvcPhase::Ready)
+        return;
+    push_favs();
     if (!run_ || run_->phase != SvcPhase::Ready)
         return;
     Run& r = *run_;
@@ -2270,11 +2304,13 @@ void SvcManager::poll(int64_t now)
     }
     clear_step(now);
     page_poll(now);
+    fav_poll(now);
     login_poll(now);
     keys_poll(now);
     if (run_ && run_->phase == SvcPhase::Ready) {
         Slot& rs = slot(run_->id);
-        if (!rs.page_out.empty() || !rs.login_out.empty())
+        if (!rs.page_out.empty() || !rs.login_out.empty() || !rs.fav_out.empty() || rs.get == FavGet::Wait ||
+            (rs.get == FavGet::Soft && run_->gen > rs.fav_get.soft_run))
             push_wants();
     }
     if (!run_ && !holding_ && !sweeps_out_ && verify_id_.empty() && enabled_) {
@@ -2307,6 +2343,10 @@ int64_t SvcManager::next_at(int64_t now) const
                 at(r.asks_by);
             for (const auto& a : r.page_asks)
                 at(a.second.at + o_.page_ms);
+            for (const auto& a : r.fav_sets)
+                at(a.second.sent + o_.page_ms);
+            if (r.get_seq)
+                at(slots_.at(r.id).fav_get.sent + o_.page_ms);
             break;
         case SvcPhase::Quit:
             at(std::min(r.quit_by, now + 50));
@@ -2333,6 +2373,8 @@ int64_t SvcManager::next_at(int64_t now) const
         if (s.clearing && s.wiped && !s.forgetting && s.clear_uid >= 0 && live_uids_.count(s.clear_uid))
             at(held_check_at_);
         for (const PageAsk& a : s.page_out)
+            at(a.at + o_.page_ms);
+        for (const FavAsk& a : s.fav_out)
             at(a.at + o_.page_ms);
         if (s.login.status == SvcLoginStatus::Pending)
             at(s.login.expires_at);
@@ -3128,6 +3170,267 @@ bool SvcManager::page_reply(Run& r, const SvcMessage& m, int64_t now)
     pages_.push_back(std::move(out));
     page_done(id, now);
     return true;
+}
+
+SvcFavErr SvcManager::fav_refusal(const std::string& id, const Slot& s) const
+{
+    const SvcManifest* m = manifest(id);
+    if (!enabled_ || s.clearing || s.stopped || s.refused || !m || !m->can(sp::val::CAP::favorites) ||
+        helper_lacks(id, sp::feature::favoriteKeys))
+        return SvcFavErr::Refused;
+    return SvcFavErr::None;
+}
+
+uint32_t SvcManager::favorite_get(const std::string& id, const std::vector<uint64_t>& keys, int64_t now)
+{
+    if (!started_ || down_ || !svc_id_ok(id) || keys.empty() || keys.size() > (size_t)sp::pageMax)
+        return 0;
+    FavAsk a;
+    a.ask = ++fav_seq_ ? fav_seq_ : ++fav_seq_;
+    a.keys = keys;
+    a.at = now;
+    Slot& s = slot(id);
+    SvcFavErr e = fav_refusal(id, s);
+    if (e != SvcFavErr::None) {
+        fav_answer(id, a, e);
+        return a.ask;
+    }
+    if (s.get != FavGet::None)
+        fav_answer(id, s.fav_get, SvcFavErr::Replaced);
+    if (run_ && run_->id == id)
+        run_->get_seq = 0;
+    s.fav_get = a;
+    s.get = FavGet::Wait;
+    if (run_ && run_->id == id)
+        push_wants();
+    return a.ask;
+}
+
+uint32_t SvcManager::favorite_set(const std::string& id, uint64_t key, bool on, int64_t now)
+{
+    if (!started_ || down_ || !svc_id_ok(id))
+        return 0;
+    FavAsk a;
+    a.ask = ++fav_seq_ ? fav_seq_ : ++fav_seq_;
+    a.set = true;
+    a.on = on;
+    a.keys = {key};
+    a.at = now;
+    Slot& s = slot(id);
+    const SvcManifest* m = manifest(id);
+    SvcFavErr e = fav_refusal(id, s);
+    if (e == SvcFavErr::None && m->needs_card && !card_ok())
+        e = SvcFavErr::NoCard;
+    else if (e == SvcFavErr::None && !link_up_)
+        e = SvcFavErr::NoNetwork;
+    if (e != SvcFavErr::None) {
+        fav_answer(id, a, e);
+        return a.ask;
+    }
+    s.fav_out.push_back(a);
+    need(id, kNeedFavorite, true, now);
+    if (run_ && run_->id == id)
+        push_wants();
+    return a.ask;
+}
+
+std::vector<SvcFavReply> SvcManager::take_favs()
+{
+    std::vector<SvcFavReply> out;
+    out.swap(favs_);
+    return out;
+}
+
+void SvcManager::fav_answer(const std::string& id, const FavAsk& a, SvcFavErr e)
+{
+    SvcFavReply r;
+    r.id = id;
+    r.ask = a.ask;
+    r.get = !a.set;
+    r.err = e;
+    favs_.push_back(std::move(r));
+}
+
+void SvcManager::fav_done(const std::string& id, int64_t now)
+{
+    Slot& s = slot(id);
+    need(id, kNeedFavorite, !s.fav_out.empty() || (run_ && run_->id == id && !run_->fav_sets.empty()), now);
+}
+
+void SvcManager::fav_soft(const std::string& id, Slot& s, SvcFavErr e, uint32_t run)
+{
+    if (s.fav_get.resends >= 2) {
+        s.get = FavGet::None;
+        fav_answer(id, s.fav_get, e);
+        return;
+    }
+    s.get = FavGet::Soft;
+    s.fav_get.soft_run = run;
+}
+
+void SvcManager::fav_drop(const std::string& id, Slot& s, SvcFavErr e)
+{
+    for (const FavAsk& a : s.fav_out)
+        fav_answer(id, a, e);
+    s.fav_out.clear();
+    if (s.get == FavGet::Wait || s.get == FavGet::Soft) {
+        s.get = FavGet::None;
+        fav_answer(id, s.fav_get, e);
+    }
+}
+
+void SvcManager::fav_poll(int64_t now)
+{
+    if (run_ && run_->phase == SvcPhase::Ready) {
+        Run& r = *run_;
+        Slot& s = slot(r.id);
+        bool late = false;
+        for (auto it = r.fav_sets.begin(); it != r.fav_sets.end();) {
+            if (now >= it->second.sent + o_.page_ms) {
+                fav_answer(r.id, it->second, SvcFavErr::Timeout);
+                it = r.fav_sets.erase(it);
+                late = true;
+            } else {
+                ++it;
+            }
+        }
+        if (late)
+            fav_done(r.id, now);
+        if (r.get_seq && s.get == FavGet::Flight && now >= s.fav_get.sent + o_.page_ms) {
+            r.get_seq = 0;
+            fav_soft(r.id, s, SvcFavErr::Timeout, r.gen);
+        }
+    }
+    for (auto& e : slots_) {
+        Slot& s = e.second;
+        if (s.fav_out.empty() && s.get != FavGet::Wait && s.get != FavGet::Soft)
+            continue;
+        const SvcManifest* m = manifest(e.first);
+        bool refused = !enabled_ || s.clearing || s.stopped || s.refused;
+        SvcFavErr held = refused                         ? SvcFavErr::Refused
+                         : m && m->needs_card && !card_ok() ? SvcFavErr::NoCard
+                         : !link_up_                        ? SvcFavErr::NoNetwork
+                                                            : SvcFavErr::None;
+        bool done = false;
+        for (auto it = s.fav_out.begin(); it != s.fav_out.end();) {
+            SvcFavErr x = held;
+            if (x == SvcFavErr::None && now >= it->at + o_.page_ms)
+                x = SvcFavErr::Timeout;
+            if (x == SvcFavErr::None) {
+                ++it;
+                continue;
+            }
+            fav_answer(e.first, *it, x);
+            it = s.fav_out.erase(it);
+            done = true;
+        }
+        if (refused && (s.get == FavGet::Wait || s.get == FavGet::Soft)) {
+            s.get = FavGet::None;
+            fav_answer(e.first, s.fav_get, SvcFavErr::Refused);
+        }
+        if (done)
+            fav_done(e.first, now);
+    }
+}
+
+void SvcManager::push_favs()
+{
+    if (!run_ || run_->phase != SvcPhase::Ready)
+        return;
+    Run& r = *run_;
+    std::string id = r.id;
+    Slot& s = slot(id);
+    bool keyed = r.feats >> sp::feature::favoriteKeys & 1;
+    if (s.get == FavGet::Soft && r.gen > s.fav_get.soft_run) {
+        s.fav_get.resends++;
+        s.get = FavGet::Wait;
+    }
+    if (s.get == FavGet::Wait && !keyed) {
+        s.get = FavGet::None;
+        fav_answer(id, s.fav_get, SvcFavErr::Refused);
+    } else if (s.get == FavGet::Wait) {
+        LinkWriter w;
+        for (uint64_t k : s.fav_get.keys)
+            w.u64(sp::tag::FAVORITE_GET::key, k);
+        uint16_t q = ++r.seq;
+        r.get_seq = q;
+        s.fav_get.sent = now_;
+        s.get = FavGet::Flight;
+        send(sp::msg::FAVORITE_GET, (uint8_t)sp::flagWant, q, w);
+        if (!run_ || run_->phase != SvcPhase::Ready)
+            return;
+    }
+    bool sent = false;
+    while (!s.fav_out.empty() && r.pipes->ctl->queued() < (size_t)sp::queueBytes / 2) {
+        FavAsk a = s.fav_out.front();
+        s.fav_out.pop_front();
+        sent = true;
+        if (!keyed) {
+            fav_answer(id, a, SvcFavErr::Refused);
+            continue;
+        }
+        LinkWriter w;
+        w.u64(sp::tag::ACTION::key, a.keys[0])
+            .u8(sp::tag::ACTION::verb, a.on ? sp::val::VERB::favorite : sp::val::VERB::unfavorite);
+        uint16_t q = ++r.seq;
+        a.sent = now_;
+        r.fav_sets[q] = a;
+        send(sp::msg::ACTION, (uint8_t)sp::flagWant, q, w);
+        if (!run_ || run_->phase != SvcPhase::Ready)
+            return;
+    }
+    if (sent)
+        fav_done(id, now_);
+}
+
+void SvcManager::fav_reply(Run& r, const SvcMessage& m, int64_t now)
+{
+    if (!(m.frame.flags & (sp::flagReply | sp::flagError)))
+        return;
+    bool err = m.frame.flags & sp::flagError;
+    uint64_t code = m.body.u("code");
+    SvcFavErr e = code == sp::err::noCard || code == sp::err::held ? SvcFavErr::NoCard
+                  : code == sp::err::noNetwork                     ? SvcFavErr::NoNetwork
+                  : code == sp::err::signedOut                     ? SvcFavErr::SignedOut
+                                                                   : SvcFavErr::Refused;
+    std::string id = r.id;
+    Slot& s = slot(id);
+    SvcFavReply out;
+    out.id = id;
+    if (m.frame.type == sp::msg::FAVORITE_GET) {
+        if (!r.get_seq || m.frame.seq != r.get_seq || s.get != FavGet::Flight)
+            return;
+        r.get_seq = 0;
+        if (err && (code == sp::err::noNetwork || code == sp::err::busy)) {
+            fav_soft(id, s, e, r.gen);
+            return;
+        }
+        s.get = FavGet::None;
+        out.ask = s.fav_get.ask;
+        out.get = true;
+        out.err = err ? e : SvcFavErr::None;
+        const std::vector<uint64_t>& keys = s.fav_get.keys;
+        auto asked = [&](uint64_t k) { return std::find(keys.begin(), keys.end(), k) != keys.end(); };
+        for (const LinkField* f : m.body.all("on"))
+            if (!err && asked(f->u))
+                out.on.push_back(f->u);
+        for (const LinkField* f : m.body.all("off"))
+            if (!err && asked(f->u))
+                out.off.push_back(f->u);
+        favs_.push_back(std::move(out));
+        return;
+    }
+    auto a = r.fav_sets.find(m.frame.seq);
+    if (a == r.fav_sets.end())
+        return;
+    out.ask = a->second.ask;
+    r.fav_sets.erase(a);
+    out.err = err ? e : SvcFavErr::None;
+    for (const LinkField* f : m.body.all("changed"))
+        if (!err)
+            out.changed.push_back(f->s);
+    favs_.push_back(std::move(out));
+    fav_done(id, now);
 }
 
 void SvcManager::login_wipe(Slot& s)

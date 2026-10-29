@@ -37,6 +37,8 @@ struct SvcStream : StreamSend, SvcSend {
     void login_cancel(const std::string& id) override;
     void logout(const std::string& id) override;
     void set_pref(const std::string& id, const std::string& key, const std::string& value) override;
+    uint32_t favorite_get(const std::string& id, uint64_t key) override;
+    uint32_t favorite_set(const std::string& id, uint64_t key, bool on) override;
 };
 
 std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send);

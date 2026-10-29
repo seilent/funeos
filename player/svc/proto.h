@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "7"},
+    {"minor", "8"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -78,8 +78,9 @@ inline constexpr Code kErrs[] = {
     {"held", 10},
     {"cancelled", 11},
     {"noNetwork", 12},
+    {"signedOut", 13},
 };
-inline constexpr int kErrCount = 12;
+inline constexpr int kErrCount = 13;
 
 inline constexpr Code kFeatures[] = {
     {"resume", 0},
@@ -90,8 +91,9 @@ inline constexpr Code kFeatures[] = {
     {"loginRedirect", 5},
     {"role", 6},
     {"marks", 7},
+    {"favoriteKeys", 8},
 };
-inline constexpr int kFeatureCount = 8;
+inline constexpr int kFeatureCount = 9;
 
 inline constexpr EnumValue kEnums[] = {
     {"BOARD", 0, "ap80"},
@@ -191,6 +193,7 @@ inline constexpr Msg kMsgs[] = {
     {"PAGE", 0x29, "helper", "push"},
     {"SEARCH", 0x2a, "funeos", "req"},
     {"ACTION", 0x2b, "funeos", "req"},
+    {"FAVORITE_GET", 0x2c, "funeos", "req"},
     {"TRACK_INFO", 0x30, "funeos", "req"},
     {"TRACKS", 0x31, "helper", "push"},
     {"OPEN", 0x38, "funeos", "push"},
@@ -222,7 +225,7 @@ inline constexpr Msg kMsgs[] = {
     {"STATUS", 0x69, "helper", "push"},
     {"ROLE", 0x70, "funeos", "push"},
 };
-inline constexpr int kMsgCount = 49;
+inline constexpr int kMsgCount = 50;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -286,6 +289,10 @@ inline constexpr Tag kTags[] = {
     {"ACTION", 1, "node", "str", Kind::Str, false, 128u, 0},
     {"ACTION", 2, "key", "u64", Kind::U64, false},
     {"ACTION", 3, "verb", "VERB", Kind::Enum, false},
+    {"ACTION.reply", 1, "changed", "str", Kind::Str, true, 128u, 8},
+    {"FAVORITE_GET", 1, "key", "u64", Kind::U64, true, 0, 200},
+    {"FAVORITE_GET.reply", 1, "on", "u64", Kind::U64, true, 0, 200},
+    {"FAVORITE_GET.reply", 2, "off", "u64", Kind::U64, true, 0, 200},
     {"TRACK_INFO", 1, "key", "u64", Kind::U64, true, 0, 200},
     {"TRACKS", 1, "track", "TrackView", Kind::Rec, true, 0, 200},
     {"TrackView", 1, "key", "u64", Kind::U64, false},
@@ -300,7 +307,6 @@ inline constexpr Tag kTags[] = {
     {"TrackView", 10, "rate", "u32", Kind::U32, false},
     {"TrackView", 11, "bits", "u8", Kind::U8, false, 32u, 0},
     {"TrackView", 12, "format", "FORMAT", Kind::Enum, false},
-    {"TrackView", 13, "favorite", "bool", Kind::Bool, false},
     {"TrackView", 14, "trackGain", "i32", Kind::I32, false},
     {"TrackView", 15, "trackPeak", "u32", Kind::U32, false},
     {"OPEN", 1, "stream", "u32", Kind::U32, false},
@@ -434,12 +440,12 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false, 64u, 0},
 };
-inline constexpr int kTagCount = 208;
+inline constexpr int kTagCount = 211;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 7;
+inline constexpr int64_t minor = 8;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -499,6 +505,7 @@ inline constexpr uint8_t noCard = 9;
 inline constexpr uint8_t held = 10;
 inline constexpr uint8_t cancelled = 11;
 inline constexpr uint8_t noNetwork = 12;
+inline constexpr uint8_t signedOut = 13;
 }
 
 namespace feature {
@@ -510,6 +517,7 @@ inline constexpr int heldKeys = 4;
 inline constexpr int loginRedirect = 5;
 inline constexpr int role = 6;
 inline constexpr int marks = 7;
+inline constexpr int favoriteKeys = 8;
 }
 
 namespace msg {
@@ -532,6 +540,7 @@ inline constexpr uint8_t PAGE_GET = 0x28;
 inline constexpr uint8_t PAGE = 0x29;
 inline constexpr uint8_t SEARCH = 0x2a;
 inline constexpr uint8_t ACTION = 0x2b;
+inline constexpr uint8_t FAVORITE_GET = 0x2c;
 inline constexpr uint8_t TRACK_INFO = 0x30;
 inline constexpr uint8_t TRACKS = 0x31;
 inline constexpr uint8_t OPEN = 0x38;
@@ -769,6 +778,16 @@ inline constexpr uint8_t node = 1;
 inline constexpr uint8_t key = 2;
 inline constexpr uint8_t verb = 3;
 }
+namespace ACTION_reply {
+inline constexpr uint8_t changed = 1;
+}
+namespace FAVORITE_GET {
+inline constexpr uint8_t key = 1;
+}
+namespace FAVORITE_GET_reply {
+inline constexpr uint8_t on = 1;
+inline constexpr uint8_t off = 2;
+}
 namespace TRACK_INFO {
 inline constexpr uint8_t key = 1;
 }
@@ -788,7 +807,6 @@ inline constexpr uint8_t art = 9;
 inline constexpr uint8_t rate = 10;
 inline constexpr uint8_t bits = 11;
 inline constexpr uint8_t format = 12;
-inline constexpr uint8_t favorite = 13;
 inline constexpr uint8_t trackGain = 14;
 inline constexpr uint8_t trackPeak = 15;
 }

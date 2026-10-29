@@ -66,7 +66,7 @@ struct NetDone {
     HttpResponse resp;
     uint64_t bytes = 0;
     std::string error, suite, version;
-    bool resumed = false, reused = false;
+    bool resumed = false, reused = false, over_cap = false;
 };
 using NetDoneFn = std::function<void(const NetDone&)>;
 

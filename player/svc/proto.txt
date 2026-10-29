@@ -1,7 +1,7 @@
 const uuid acea834d-5b8f-48c8-bacf-193072b2d711
 const magic 0x56534446
 const major 1
-const minor 7
+const minor 8
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 61434
@@ -59,6 +59,7 @@ err noCard 9
 err held 10
 err cancelled 11
 err noNetwork 12
+err signedOut 13
 feature resume 0
 feature bulk 1
 feature changed 2
@@ -67,6 +68,7 @@ feature heldKeys 4
 feature loginRedirect 5
 feature role 6
 feature marks 7
+feature favoriteKeys 8
 enum BOARD 0 ap80
 enum BOARD 1 v1
 enum BOARD 2 r1
@@ -160,6 +162,7 @@ msg PAGE_GET 0x28 funeos req
 msg PAGE 0x29 helper push
 msg SEARCH 0x2a funeos req
 msg ACTION 0x2b funeos req
+msg FAVORITE_GET 0x2c funeos req
 msg TRACK_INFO 0x30 funeos req
 msg TRACKS 0x31 helper push
 msg OPEN 0x38 funeos push
@@ -251,6 +254,10 @@ tag SEARCH 3 count u16 one 200
 tag ACTION 1 node str one 128
 tag ACTION 2 key u64 one
 tag ACTION 3 verb VERB one
+tag ACTION.reply 1 changed str list:8 128
+tag FAVORITE_GET 1 key u64 list:200
+tag FAVORITE_GET.reply 1 on u64 list:200
+tag FAVORITE_GET.reply 2 off u64 list:200
 tag TRACK_INFO 1 key u64 list:200
 tag TRACKS 1 track TrackView list:200
 tag TrackView 1 key u64 one
@@ -265,7 +272,6 @@ tag TrackView 9 art str one 64
 tag TrackView 10 rate u32 one
 tag TrackView 11 bits u8 one 32
 tag TrackView 12 format FORMAT one
-tag TrackView 13 favorite bool one
 tag TrackView 14 trackGain i32 one
 tag TrackView 15 trackPeak u32 one
 tag OPEN 1 stream u32 one

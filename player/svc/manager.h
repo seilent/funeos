@@ -124,6 +124,7 @@ enum SvcNeed : uint32_t {
     kNeedLogin = 16,
     kNeedEvents = 32,
     kNeedBrowse = 64,
+    kNeedFavorite = 128,
 };
 
 enum class SvcPhase : uint8_t { Off, Hello, Ready, Quit, Kill };
@@ -214,6 +215,9 @@ public:
     uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count, int64_t now);
     uint32_t search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count, int64_t now);
     std::vector<SvcPageReply> take_pages();
+    uint32_t favorite_get(const std::string& id, const std::vector<uint64_t>& keys, int64_t now);
+    uint32_t favorite_set(const std::string& id, uint64_t key, bool on, int64_t now);
+    std::vector<SvcFavReply> take_favs();
     void login_start(const std::string& id, int64_t now, bool phone = false);
     bool login_redirect(const std::string& id, uint32_t seq, const std::string& url, int64_t now);
     void login_cancel(const std::string& id, int64_t now);
@@ -246,6 +250,15 @@ private:
         uint16_t count = 0;
         int64_t at = 0;
     };
+    struct FavAsk {
+        uint32_t ask = 0;
+        bool set = false, on = false;
+        std::vector<uint64_t> keys;
+        int64_t at = 0, sent = 0;
+        int resends = 0;
+        uint32_t soft_run = 0;
+    };
+    enum class FavGet : uint8_t { None, Wait, Flight, Soft };
     enum LoginSend : uint8_t { kLoginStart = 1, kLoginCancel, kLoginOut, kLoginRedirect };
     struct Pipes {
         std::shared_ptr<SvcShared> shared;
@@ -273,6 +286,9 @@ private:
         std::string account;
         std::set<uint64_t> want_tracks, want_lyrics;
         std::deque<PageAsk> page_out;
+        std::deque<FavAsk> fav_out;
+        FavAsk fav_get;
+        FavGet get = FavGet::None;
         SvcLogin login;
         std::deque<uint8_t> login_out;
         int login_cancels = 0;
@@ -372,6 +388,14 @@ private:
     void page_done(const std::string& id, int64_t now);
     void page_poll(int64_t now);
     bool page_reply(Run& r, const SvcMessage& m, int64_t now);
+    SvcFavErr fav_refusal(const std::string& id, const Slot& s) const;
+    void fav_answer(const std::string& id, const FavAsk& a, SvcFavErr e);
+    void fav_done(const std::string& id, int64_t now);
+    void fav_soft(const std::string& id, Slot& s, SvcFavErr e, uint32_t run);
+    void fav_drop(const std::string& id, Slot& s, SvcFavErr e);
+    void fav_poll(int64_t now);
+    void fav_reply(Run& r, const SvcMessage& m, int64_t now);
+    void push_favs();
     void login_poll(int64_t now);
     void keys_poll(int64_t now);
     void login_wipe(Slot& s);
@@ -392,8 +416,9 @@ private:
     bool started_ = false, child_ = false, down_ = false;
     bool enabled_ = false, listed_ = false, card_shown_ = false;
     std::vector<SvcListed> builtin_;
-    uint32_t rev_ = 1, page_seq_ = 0;
+    uint32_t rev_ = 1, page_seq_ = 0, fav_seq_ = 0;
     std::vector<SvcPageReply> pages_;
+    std::vector<SvcFavReply> favs_;
 
     bool holding_ = false, card_mounted_ = false, card_writable_ = false, card_masked_ = false;
     std::string card_dir_;

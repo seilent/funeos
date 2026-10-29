@@ -12,6 +12,7 @@
 #include <map>
 #include <poll.h>
 #include <pthread.h>
+#include <set>
 #include <string>
 #include <sys/mman.h>
 #include <sys/prctl.h>
@@ -51,7 +52,8 @@ int burst_ok = 0, burst_busy = 0;
 uint64_t written = 0;
 DemoServer* server = nullptr;
 bool lyrics_bad = false;
-std::string tracks_mode, login_mode, page_mode;
+std::string tracks_mode, login_mode, page_mode, fav_mode;
+std::set<uint64_t> fav_keys;
 int64_t login_sent = -1000000;
 bool deafened = false, dropped = false, pkce_login = false, store_clear = false, forget_due = false, debug_on = false;
 int prefs_seen = 0;
@@ -59,7 +61,7 @@ std::map<std::string, std::string> prefs_now;
 uint16_t store_out = 0;
 uint64_t hello_feats = uint64_t(1) << sp::feature::storeClear | uint64_t(1) << sp::feature::heldKeys |
                        uint64_t(1) << sp::feature::loginRedirect | uint64_t(1) << sp::feature::role |
-                       uint64_t(1) << sp::feature::marks;
+                       uint64_t(1) << sp::feature::marks | uint64_t(1) << sp::feature::favoriteKeys;
 std::vector<std::string> held;
 
 struct DemoRow {
@@ -583,6 +585,63 @@ void page(const SvcMessage& m, bool search)
     send(sp::msg::PAGE, 0, m.frame.seq, w);
 }
 
+void favorite(const SvcMessage& m)
+{
+    bool get = m.frame.type == sp::msg::FAVORITE_GET;
+    if (get) {
+        std::string keys;
+        for (const LinkField* f : m.body.all("key")) {
+            char b[24];
+            snprintf(b, sizeof b, " %016llx", (unsigned long long)f->u);
+            keys += b;
+        }
+        fprintf(stderr, "fav get%s\n", keys.c_str());
+    } else {
+        fprintf(stderr, "fav set %016llx %u node %d\n", (unsigned long long)m.body.u("key"), (unsigned)m.body.u("verb"),
+                m.body.has("node") ? 1 : 0);
+    }
+    if (fav_mode == "crash" && !get)
+        _exit(3);
+    if (fav_mode == "hold")
+        return;
+    if (fav_mode == "nonet" || fav_mode == "notloaded" || fav_mode == "refused" || fav_mode == "nocard" ||
+        fav_mode == "held" || fav_mode == "signedout") {
+        LinkWriter e;
+        e.u8(sp::tag::error::code, fav_mode == "nonet"       ? sp::err::noNetwork
+                                   : fav_mode == "nocard"    ? sp::err::noCard
+                                   : fav_mode == "held"      ? sp::err::held
+                                   : fav_mode == "signedout" ? sp::err::signedOut
+                                   : fav_mode == "notloaded" ? sp::err::busy
+                                                             : sp::err::refused);
+        if (fav_mode == "notloaded")
+            e.str(sp::tag::error::text, "not loaded");
+        send(m.frame.type, (uint8_t)(sp::flagReply | sp::flagError), m.frame.seq, e);
+        return;
+    }
+    if (get) {
+        LinkWriter w;
+        for (const LinkField* f : m.body.all("key"))
+            if (fav_keys.count(f->u))
+                w.u64(sp::tag::FAVORITE_GET_reply::on, f->u);
+        for (const LinkField* f : m.body.all("key"))
+            if (!fav_keys.count(f->u))
+                w.u64(sp::tag::FAVORITE_GET_reply::off, f->u);
+        send(sp::msg::FAVORITE_GET, (uint8_t)sp::flagReply, m.frame.seq, w);
+        return;
+    }
+    uint64_t key = m.body.u("key");
+    if (m.body.u("verb") == sp::val::VERB::favorite)
+        fav_keys.insert(key);
+    else
+        fav_keys.erase(key);
+    uint64_t top = key >> 56;
+    LinkWriter w;
+    w.str(sp::tag::ACTION_reply::changed, top == sp::val::ROW_KIND::album    ? "albums"
+                                          : top == sp::val::ROW_KIND::artist ? "artists"
+                                                                             : "favorites");
+    send(sp::msg::ACTION, (uint8_t)sp::flagReply, m.frame.seq, w);
+}
+
 void login_state(uint8_t status, const std::string& reason = "")
 {
     int64_t wait = login_sent + 1100 - mono_ms();
@@ -726,6 +785,8 @@ void handle(const SvcMessage& m, int f)
                 stream_pref(b.str("value"));
             if (b.str("key") == "page")
                 page_mode = b.str("value");
+            if (b.str("key") == "fav")
+                fav_mode = b.str("value");
             if (b.str("key") == "keys") {
                 std::string v = b.str("value");
                 held.clear();
@@ -760,6 +821,10 @@ void handle(const SvcMessage& m, int f)
     case sp::msg::PAGE_GET:
     case sp::msg::SEARCH:
         page(m, type == sp::msg::SEARCH);
+        break;
+    case sp::msg::ACTION:
+    case sp::msg::FAVORITE_GET:
+        favorite(m);
         break;
     case sp::msg::LOGIN_START:
         pkce_login = m.body.u("kind") == sp::val::LOGIN_KIND::pkce;

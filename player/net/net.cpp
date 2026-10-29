@@ -159,7 +159,7 @@ struct NetService::Req {
     std::deque<std::string> sendq;
     HttpResponse resp;
     std::string suite, version;
-    bool resumed = false;
+    bool resumed = false, over_cap = false;
     ~Req()
     {
         scrub(r.body);
@@ -1110,6 +1110,7 @@ bool NetService::on_head(Req* r)
         }
     }
     if (r->resp.length >= 0 && (uint64_t)r->resp.length > r->r.body_cap) {
+        r->over_cap = true;
         finish(r, NetResult::BadReply, "body over its cap");
         return false;
     }
@@ -1159,6 +1160,7 @@ void NetService::recv_some(Req* r)
             if (ev == HttpParser::Ev::Body) {
                 r->bytes += bn;
                 if (r->bytes > r->r.body_cap) {
+                    r->over_cap = true;
                     finish(r, NetResult::BadReply, "body over its cap");
                     return;
                 }
@@ -1326,6 +1328,7 @@ void NetService::finish(Req* r, NetResult res, const std::string& why)
     d.version = r->version;
     d.resumed = r->resumed;
     d.reused = r->reused;
+    d.over_cap = r->over_cap;
     if (r->st == Req::St::Queued) {
         auto it = std::find(queue_.begin(), queue_.end(), r);
         if (it != queue_.end())

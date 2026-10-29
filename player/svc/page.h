@@ -68,6 +68,17 @@ struct SvcPageReply {
     std::vector<SvcRow> rows;
 };
 
+enum class SvcFavErr : uint8_t { None, NoNetwork, NoCard, Refused, Timeout, Replaced, SignedOut };
+
+struct SvcFavReply {
+    std::string id;
+    uint32_t ask = 0;
+    bool get = false;
+    SvcFavErr err = SvcFavErr::None;
+    std::vector<uint64_t> on, off;
+    std::vector<std::string> changed;
+};
+
 enum class SvcLoginStatus : uint8_t { None, Starting, Pending, Done, Failed, SignedOut, Cancelled };
 
 struct SvcLogin {

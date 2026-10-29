@@ -286,6 +286,7 @@ void App::start(int64_t now)
     usb_dac_page_.set_eq(&eqs_);
     settings_.set_scratch(layer_[0].surface());
     np_.set_battery(&battery_);
+    np_.set_service_heart(&np_fav_.state, &np_fav_.path);
     album_.set_battery(&battery_);
     np_.set_bluetooth(&bt_glyph_);
     np_.set_wifi(&wifi_glyph_);
@@ -1518,6 +1519,70 @@ void App::svc_page_reply(const SvcPageReply& r, int64_t now)
             return;
 }
 
+void App::svc_fav_tick()
+{
+    std::string id = np_.shown_service(), path = np_.shown_path();
+    uint64_t key = 0;
+    const SvcView* sv = svc_path_key(id, path, key) ? svc_view(id) : nullptr;
+    bool on = sv && sv->favorites && prefs().streaming;
+    if (!on)
+        path.clear();
+    if (path == np_fav_.path && on && np_fav_.signed_in < 0 && sv->signed_in == 1) {
+        np_fav_.signed_in = sv->signed_in;
+        np_fav_.account = sv->account;
+    }
+    if (path == np_fav_.path && (!on || (sv->signed_in == np_fav_.signed_in && sv->account == np_fav_.account)))
+        return;
+    np_fav_ = SvcFav();
+    np_fav_.path = path;
+    if (!on)
+        return;
+    np_fav_.id = id;
+    np_fav_.key = key;
+    np_fav_.signed_in = sv->signed_in;
+    np_fav_.account = sv->account;
+    if (sv->signed_in != 0 && svc_send_)
+        np_fav_.get = svc_send_->favorite_get(np_fav_.id, key);
+}
+
+void App::svc_fav_reply(const SvcFavReply& r, int64_t now)
+{
+    if (r.get) {
+        if (!r.ask || r.ask != np_fav_.get || r.id != np_fav_.id)
+            return;
+        np_fav_.get = 0;
+        if (r.err != SvcFavErr::None)
+            return;
+        bool on = std::find(r.on.begin(), r.on.end(), np_fav_.key) != r.on.end();
+        bool off = std::find(r.off.begin(), r.off.end(), np_fav_.key) != r.off.end();
+        np_fav_.state = on ? 1 : off ? 0 : -1;
+        return;
+    }
+    auto it = fav_writes_.find(r.ask);
+    if (it == fav_writes_.end())
+        return;
+    SvcFavWrite w = it->second;
+    fav_writes_.erase(it);
+    bool drawn = w.id == np_fav_.id && w.path == np_fav_.path;
+    if (r.err == SvcFavErr::None) {
+        if (drawn && np_fav_.state != (w.on ? 1 : 0)) {
+            np_fav_.state = w.on ? 1 : 0;
+            np_.favorite_changed(now);
+        }
+        toast_.show(now, w.on ? "added to favorites" : "removed from favorites", w.title);
+        for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
+            pg->changed(r.id, r.changed);
+        return;
+    }
+    toast_.show(now, r.err == SvcFavErr::NoNetwork   ? "no network"
+                     : r.err == SvcFavErr::SignedOut ? "not signed in"
+                     : r.err == SvcFavErr::NoCard    ? kCardUnavailable
+                                                     : kFavsUnchanged,
+                "");
+    if (drawn && svc_send_)
+        np_fav_.get = svc_send_->favorite_get(w.id, w.key);
+}
+
 bool App::svc_gone(const std::string& id) const
 {
     const SvcView* v = svc_view(id);
@@ -1591,12 +1656,13 @@ void App::svc_tick(int64_t now)
             pop_page(now);
         return;
     }
+    bool page = phase_ == Phase::Page;
     if (in_stack(PageId::Service))
-        svc_page_.tick(now);
+        svc_page_.tick(now, page && t == PageId::Service);
     if (in_stack(PageId::SvcArtist))
-        svc_artist_.tick(now);
+        svc_artist_.tick(now, page && t == PageId::SvcArtist);
     if (in_stack(PageId::SvcAlbum))
-        svc_album_.tick(now);
+        svc_album_.tick(now, page && t == PageId::SvcAlbum);
     if (in_stack(PageId::SvcLogin) || (phase_ == Phase::PageExit && pending_page_ == PageId::SvcLogin)) {
         const SvcView* lv = svc_view(svc_login_.id());
         svc_login_.set_phone_ok(lv && lv->phone && link_ && link_->svc_phone());
@@ -3055,10 +3121,32 @@ bool App::file_read(FileRead& fr)
     return true;
 }
 
+void App::svc_favorite(int64_t now)
+{
+    if (!svc_send_ || np_fav_.state < 0 || np_.shown_path() != np_fav_.path)
+        return;
+    for (const auto& w : fav_writes_)
+        if (w.second.id == np_fav_.id && w.second.key == np_fav_.key)
+            return;
+    const SvcView* sv = svc_view(np_fav_.id);
+    if (sv && sv->needs_card && !card_mounted()) {
+        toast_.show(now, kCardUnavailable, "");
+        return;
+    }
+    bool on = np_fav_.state != 1;
+    uint32_t a = svc_send_->favorite_set(np_fav_.id, np_fav_.key, on);
+    if (a)
+        fav_writes_[a] = SvcFavWrite{np_fav_.id, np_fav_.path, np_.shown_title(), np_fav_.key, on};
+}
+
 void App::toggle_favorite(int64_t now)
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     uint32_t t = np_.shown_track();
+    if (remote_track(t)) {
+        svc_favorite(now);
+        return;
+    }
     if (!favs_ || !lib || t >= lib->tracks())
         return;
     bool on = false;
@@ -10381,6 +10469,7 @@ void App::tick(int64_t now)
     fonts_.set_copy_hold(copy_hold());
     warm_tick(now);
     hold_tick(now);
+    svc_fav_tick();
     warm_pass(warm_now_, false);
     fonts_ui(now);
 }

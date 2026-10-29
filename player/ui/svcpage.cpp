@@ -47,7 +47,30 @@ void SvcFeed::reset(const std::string& node, bool search, bool all)
     asks_.clear();
     out_.clear();
     failed_.clear();
+    old_.clear();
     seen_first_ = seen_last_ = UINT32_MAX;
+}
+
+void SvcFeed::reload()
+{
+    if (!known_) {
+        reset(node_, search_, all_);
+        return;
+    }
+    old_.clear();
+    for (const auto& w : wins_)
+        old_.insert(w.first);
+    asks_.clear();
+    out_.clear();
+    failed_.clear();
+    seen_first_ = seen_last_ = UINT32_MAX;
+}
+
+bool SvcFeed::fresh(uint32_t i) const
+{
+    if (!row(i))
+        return false;
+    return !old_.count(std::prev(wins_.upper_bound(i))->first);
 }
 
 const SvcRow* SvcFeed::row(uint32_t i) const
@@ -97,7 +120,7 @@ std::vector<uint32_t> SvcFeed::wants(uint32_t first, uint32_t last)
     }
     for (uint32_t i = first; i <= last && i < total_;) {
         uint32_t next = i + 1;
-        if (row(i) || covered(out_, i, next) || covered(failed_, i, next)) {
+        if (fresh(i) || covered(out_, i, next) || covered(failed_, i, next)) {
             i = next;
             continue;
         }
@@ -141,8 +164,14 @@ bool SvcFeed::answer(const SvcPageReply& r)
     total_ = std::min(r.total, kSvcPageTotalMax);
     if (r.rows.empty() && off < total_)
         failed_.insert(off);
-    if (!r.rows.empty() && off < total_)
-        wins_[off] = std::vector<SvcRow>(r.rows.begin(), r.rows.begin() + std::min<size_t>(r.rows.size(), total_ - off));
+    if (!r.rows.empty() && off < total_) {
+        size_t n = std::min<size_t>(r.rows.size(), total_ - off);
+        for (auto it = wins_.begin(); it != wins_.end();)
+            it = old_.count(it->first) && it->first < off + n && it->first + it->second.size() > off ? wins_.erase(it)
+                                                                                                   : std::next(it);
+        wins_[off] = std::vector<SvcRow>(r.rows.begin(), r.rows.begin() + n);
+        old_.erase(off);
+    }
     for (size_t k = 0; off < total_ && k < r.rows.size() && k < total_ - off; k++) {
         headed_ = headed_ || r.rows[k].kind == SvcRowKind::Header;
         mixed_ = mixed_ || (r.rows[k].kind != SvcRowKind::Header && r.rows[k].kind != SvcRowKind::Track);
@@ -163,6 +192,8 @@ bool SvcFeed::answer(const SvcPageReply& r)
         held -= far->second.size();
         wins_.erase(far);
     }
+    for (auto it = old_.begin(); it != old_.end();)
+        it = wins_.count(*it) ? std::next(it) : old_.erase(it);
     return true;
 }
 
@@ -314,6 +345,20 @@ void SvcRows::fill(int row, Row& out) const
             out.secondary = r->subtitle;
         break;
     }
+}
+
+bool SvcRows::place(uint32_t i, int& row, int& col) const
+{
+    int at = (int)i;
+    if (filtered) {
+        auto it = std::find(pick.begin(), pick.end(), i);
+        if (it == pick.end())
+            return false;
+        at = (int)(it - pick.begin());
+    }
+    row = lead() + (grid ? at / 3 : at);
+    col = grid ? at % 3 : 0;
+    return row < count();
 }
 
 uint64_t SvcRows::key(int row, int col) const
@@ -527,11 +572,15 @@ void SvcPage::set_bottom(fx b)
     dirty_ = true;
 }
 
-void SvcPage::tick(int64_t now)
+void SvcPage::tick(int64_t now, bool on_top)
 {
     (void)now;
     if (!shown() || !send_ || levels_.empty())
         return;
+    if (top_level().stale && !on_top)
+        return;
+    if (top_level().stale)
+        refresh();
     SvcFeed& f = cur();
     const ListView& p = pane();
     int first = p.model() ? p.first_visible() : 0, last = p.model() ? p.last_visible() : 0;
@@ -565,12 +614,58 @@ bool SvcPage::answer(const SvcPageReply& r, int64_t now)
                 panes_[pv].reset_model(&rows_[pv], now, key);
                 if (rows_[pv].label(panes_[pv].focus_row()) && rows_[pv].count() > 1)
                     panes_[pv].set_focus(1, 0, now, false);
+                refocus(l, pv, now);
                 panes_[pv].invalidate();
             }
+            l.refocus = l.refocus != UINT32_MAX && (l.feed.fresh(l.refocus) || l.feed.total() <= l.refocus)
+                            ? UINT32_MAX
+                            : l.refocus;
             dirty_ = true;
             return true;
         }
     return false;
+}
+
+void SvcPage::changed(const std::string& id, const std::vector<std::string>& nodes)
+{
+    if (!shown() || id != id_)
+        return;
+    for (std::vector<Level>& lv : levels_)
+        for (Level& l : lv)
+            if (!l.feed.search() && std::find(nodes.begin(), nodes.end(), l.feed.node()) != nodes.end())
+                l.stale = true;
+}
+
+void SvcPage::refresh()
+{
+    Level& l = top_level();
+    l.stale = false;
+    const ListView& p = pane();
+    const SvcRows& m = rows_[pivot_];
+    int i = p.model() && m.count() ? m.item(p.focus_row(), p.focus_col()) : -1;
+    const SvcRow* r = i >= 0 ? l.feed.row((uint32_t)i) : nullptr;
+    l.refocus = r ? (uint32_t)i : UINT32_MAX;
+    l.refocus_key = r ? r->key : 0;
+    l.feed.reload();
+    refilter();
+    pane().invalidate();
+    dirty_ = true;
+}
+
+void SvcPage::refocus(Level& l, int p, int64_t now)
+{
+    uint32_t at = l.refocus, n = l.feed.total();
+    if (at == UINT32_MAX || !n || (!l.feed.fresh(at) && n > at))
+        return;
+    uint32_t to = std::min(at, n - 1);
+    for (uint32_t c : {at, at + 1, at - 1})
+        if (c < n && l.feed.fresh(c) && l.feed.row(c)->key == l.refocus_key) {
+            to = c;
+            break;
+        }
+    int row = 0, col = 0;
+    if (rows_[p].place(to, row, col))
+        panes_[p].set_focus(row, col, now, false);
 }
 
 bool SvcPage::up(int64_t now)

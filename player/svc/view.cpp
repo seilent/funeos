@@ -116,6 +116,16 @@ uint32_t SvcStream::search(const std::string& id, const std::string& query, uint
     return m && clock ? m->search(id, query, offset, count, clock()) : 0;
 }
 
+uint32_t SvcStream::favorite_get(const std::string& id, uint64_t key)
+{
+    return m && clock ? m->favorite_get(id, {key}, clock()) : 0;
+}
+
+uint32_t SvcStream::favorite_set(const std::string& id, uint64_t key, bool on)
+{
+    return m && clock ? m->favorite_set(id, key, on, clock()) : 0;
+}
+
 void SvcStream::login_start(const std::string& id)
 {
     if (m && clock)
@@ -185,6 +195,8 @@ std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)
         v.needs_card = sh.needs_card;
         v.phone = man && man->can(svcproto::val::CAP::loginPkce) &&
                   !svc.helper_lacks(id, svcproto::feature::loginRedirect);
+        v.favorites = man && man->can(svcproto::val::CAP::favorites) &&
+                      !svc.helper_lacks(id, svcproto::feature::favoriteKeys);
         v.pivots = sh.pivots;
         v.settings = sh.settings;
         std::vector<std::pair<std::string, std::string>> picks = svc.prefs(id);

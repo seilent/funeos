@@ -125,6 +125,7 @@ constexpr int64_t kEqWaitMs = 3000;
 constexpr int64_t kJackSettleMs = 500;
 constexpr int64_t kLyrOffsetSaveMs = 1000;
 constexpr const char* kFavsUnreadable = "favorites not readable";
+constexpr const char* kFavsUnchanged = "favorites not changed";
 constexpr int64_t kBootAnswerMs = 150;
 constexpr int64_t kHoldCapMs = 500;
 constexpr int64_t kArtHoldMs = 587;
@@ -515,6 +516,8 @@ public:
     void set_svc_send(SvcSend* s);
     void svc_model(const std::vector<SvcView>& v, int64_t now);
     void svc_page_reply(const SvcPageReply& r, int64_t now);
+    void svc_fav_reply(const SvcFavReply& r, int64_t now);
+    int np_favorite() const { return np_fav_.state; }
     bool svc_sheet_open() const { return over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value); }
     const std::vector<std::string>& svc_sheet_values() const { return svc_values_; }
     int home_items_count() const { return (int)items_.size(); }
@@ -948,6 +951,8 @@ private:
                     const std::string& origin = {});
     std::string list_origin(const DetailPage& pg) const;
     void toggle_favorite(int64_t now);
+    void svc_favorite(int64_t now);
+    void svc_fav_tick();
     void draw_np_move(int64_t now, Presenter& p);
     void transport(const Event& e, int64_t now);
     void hub_play(int64_t now);
@@ -1540,6 +1545,19 @@ private:
     SvcLoginPage svc_login_;
     SvcSend* svc_send_ = nullptr;
     std::vector<SvcView> svc_views_;
+    struct SvcFav {
+        std::string id, path, account;
+        uint64_t key = 0;
+        int state = -1, signed_in = -1;
+        uint32_t get = 0;
+    };
+    struct SvcFavWrite {
+        std::string id, path, title;
+        uint64_t key = 0;
+        bool on = false;
+    };
+    SvcFav np_fav_;
+    std::map<uint32_t, SvcFavWrite> fav_writes_;
     std::string svc_target_;
     std::vector<std::string> svc_values_;
     std::vector<std::string> svc_keys_;

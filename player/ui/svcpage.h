@@ -17,6 +17,8 @@ public:
     static constexpr uint32_t kAllMax = 1000;
 
     void reset(const std::string& node, bool search, bool all = false);
+    void reload();
+    bool fresh(uint32_t i) const;
     const std::string& node() const { return node_; }
     bool search() const { return search_; }
     bool known() const { return known_; }
@@ -42,7 +44,7 @@ private:
     SvcPageErr err_ = SvcPageErr::None;
     std::map<uint32_t, std::vector<SvcRow>> wins_;
     std::map<uint32_t, uint32_t> asks_;
-    std::set<uint32_t> out_, failed_;
+    std::set<uint32_t> out_, failed_, old_;
     uint32_t seen_first_ = UINT32_MAX, seen_last_ = UINT32_MAX;
 };
 
@@ -62,6 +64,7 @@ public:
     uint64_t key(int row, int col) const override;
     bool find(uint64_t key, int& row, int& col) const override;
     int item(int row, int col) const;
+    bool place(uint32_t i, int& row, int& col) const;
     int items() const;
     std::string status() const;
 };
@@ -82,8 +85,9 @@ public:
     const std::string& id() const { return id_; }
     bool shown() const { return !id_.empty(); }
     Mode mode() const { return mode_; }
-    void tick(int64_t now);
+    void tick(int64_t now, bool on_top = true);
     bool answer(const SvcPageReply& r, int64_t now);
+    void changed(const std::string& id, const std::vector<std::string>& nodes);
     bool up(int64_t now);
     void search(const std::string& query, int64_t now);
     const std::string& query() const { return query_; }
@@ -118,10 +122,16 @@ private:
         SvcFeed feed;
         uint64_t back_key = 0;
         std::string title;
+        bool stale = false;
+        uint32_t refocus = UINT32_MAX;
+        uint64_t refocus_key = 0;
     };
     static constexpr size_t kLevelsMax = 8;
 
     SvcFeed& cur();
+    Level& top_level() { return levels_[mode_ == Mode::Artist ? 0 : (size_t)pivot_].back(); }
+    void refresh();
+    void refocus(Level& l, int p, int64_t now);
     void bind(int p, int64_t now, uint64_t key);
     void layout(int p);
     void refilter();

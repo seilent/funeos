@@ -96,6 +96,11 @@ public:
     }
     void set_art(const PhoneArt* a) { art_ = a; }
     void set_favorites(const Favorites* f) { favs_ = f; }
+    void set_service_heart(const int* state, const std::string* path)
+    {
+        svc_heart_ = state;
+        svc_path_ = path;
+    }
     void set_lyrics(const Lyrics* l) { lyrics_ = l; }
     void set_lyrics_mode(bool on);
     bool lyrics_mode() const { return lyrics_mode_; }
@@ -140,6 +145,9 @@ public:
     }
     uint32_t shown_track() const { return variant_ ? kNone : shown_.track; }
     const std::string& shown_next() const { return shown_.next; }
+    std::string shown_path() const { return variant_ ? std::string() : shown_.path; }
+    std::string shown_service() const { return variant_ ? std::string() : shown_.service; }
+    const std::string& shown_title() const { return shown_.title; }
     void favorite_changed(int64_t now)
     {
         swap_at_[2] = now;
@@ -196,11 +204,12 @@ private:
         uint32_t album = 0xFFFFFFFFu;
         uint32_t dur = 0;
         uint32_t key = 0;
-        std::string artist, album_title, title, next, from, img;
+        std::string artist, album_title, title, next, from, img, path, service;
         bool operator==(const Shown& o) const
         {
             return track == o.track && album == o.album && dur == o.dur && key == o.key && artist == o.artist &&
-                   album_title == o.album_title && title == o.title && next == o.next && from == o.from && img == o.img;
+                   album_title == o.album_title && title == o.title && next == o.next && from == o.from &&
+                   img == o.img && path == o.path && service == o.service;
         }
     };
     struct Look {
@@ -224,7 +233,14 @@ private:
     Act lyrics_event(const Event& e, int64_t now);
     fx idle_alpha(int64_t now) const { return idle_fade_.at(now); }
     bool swapping(int64_t now) const;
-    bool heart_shown() const { return variant_ || (shown_.track != kNone && !remote_track(shown_.track)); }
+    int svc_heart() const
+    {
+        return svc_heart_ && svc_path_ && !svc_path_->empty() && shown_.path == *svc_path_ ? *svc_heart_ : -1;
+    }
+    bool heart_shown() const
+    {
+        return variant_ || (shown_.track != kNone && (!remote_track(shown_.track) || svc_heart() >= 0));
+    }
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
     int lyric_index() const;
     int64_t line_due(int64_t pos, int64_t seen_at, int64_t now) const;
@@ -291,11 +307,14 @@ private:
     {
         return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) || (wifi_glyph_ && *wifi_glyph_ != wifi_drawn_) ||
                (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_) ||
-               (volume_ && *volume_ != volume_drawn_);
+               (volume_ && *volume_ != volume_drawn_) || (svc_heart_ && svc_heart() != heart_drawn_);
     }
     const BtPhone* phone_ = nullptr;
     const PhoneArt* art_ = nullptr;
     const Favorites* favs_ = nullptr;
+    const int* svc_heart_ = nullptr;
+    const std::string* svc_path_ = nullptr;
+    int heart_drawn_ = -1;
     const Lyrics* lyrics_ = nullptr;
     int line_shown_ = kNoLyrics, slide_from_ = kNoLyrics, slide_d_ = 0;
     bool lyrics_mode_ = false;

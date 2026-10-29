@@ -1,31 +1,31 @@
 vec hello helper control
-hex hello 2b0001040100010400464453560201000103010007040800030000000000000005070073766364656d6f060400a0283501
+hex hello 2b0001040100010400464453560201000103010008040800030000000000000005070073766364656d6f060400a0283501
 dec hello len 43
 dec hello type HELLO
 dec hello flags 0x04
 dec hello seq 1
 dec hello body.magic 1448297542
 dec hello body.major 1
-dec hello body.minor 7
+dec hello body.minor 8
 dec hello body.features 3
 dec hello body.id svcdemo
 dec hello body.version 20261024
 act hello accept
 vec hello_stream helper control
-hex hello_stream 290001044c00010400464453560201000103010007040800f800000000000000050500746964616c060400a5283501
+hex hello_stream 290001044c00010400464453560201000103010008040800f801000000000000050500746964616c060400a5283501
 dec hello_stream len 41
 dec hello_stream type HELLO
 dec hello_stream flags 0x04
 dec hello_stream seq 76
 dec hello_stream body.magic 1448297542
 dec hello_stream body.major 1
-dec hello_stream body.minor 7
-dec hello_stream body.features 248
+dec hello_stream body.minor 8
+dec hello_stream body.features 504
 dec hello_stream body.id tidal
 dec hello_stream body.version 20261029
 act hello_stream accept
 vec hello_reply funeos control
-hex hello_reply 5e0001010100010400464453560201000103010007040800fc0000000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
+hex hello_reply 5e0001010100010400464453560201000103010008040800fc0100000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
 hex hello_reply 080100000801000108010002080100030801000408010005080100060801000708010008
 dec hello_reply len 94
 dec hello_reply type HELLO
@@ -33,8 +33,8 @@ dec hello_reply flags 0x01
 dec hello_reply seq 1
 dec hello_reply body.magic 1448297542
 dec hello_reply body.major 1
-dec hello_reply body.minor 7
-dec hello_reply body.features 252
+dec hello_reply body.minor 8
+dec hello_reply body.features 508
 dec hello_reply body.image v0.3.2-50-g59cfc7c
 dec hello_reply body.imageSeq 3002
 dec hello_reply body.board v1
@@ -282,6 +282,52 @@ dec action_reply type ACTION
 dec action_reply flags 0x01
 dec action_reply seq 19
 act action_reply accept
+vec action_key funeos control
+hex action_key 0f002b045100020800650000000000000203010003
+dec action_key len 15
+dec action_key type ACTION
+dec action_key flags 0x04
+dec action_key seq 81
+dec action_key body.key 144115188075855973
+dec action_key body.verb unfavorite
+act action_key accept
+vec action_changed helper control
+hex action_changed 09002b015100010600616c62756d73
+dec action_changed len 9
+dec action_changed type ACTION
+dec action_changed flags 0x01
+dec action_changed seq 81
+dec action_changed body.changed[0] albums
+act action_changed accept
+vec action_signed_out helper control
+hex action_signed_out 11002b0354000101000d020a007369676e6564206f7574
+dec action_signed_out len 17
+dec action_signed_out type ACTION
+dec action_signed_out flags 0x03
+dec action_signed_out seq 84
+dec action_signed_out body.code 13
+dec action_signed_out body.text signed out
+act action_signed_out accept
+vec favorite_get funeos control
+hex favorite_get 21002c045200010800ca00000000000000010800cb000000000000000108006500000000000002
+dec favorite_get len 33
+dec favorite_get type FAVORITE_GET
+dec favorite_get flags 0x04
+dec favorite_get seq 82
+dec favorite_get body.key[0] 202
+dec favorite_get body.key[1] 203
+dec favorite_get body.key[2] 144115188075855973
+act favorite_get accept
+vec favorite_get_reply helper control
+hex favorite_get_reply 21002c015200010800ca000000000000000108006500000000000002020800cb00000000000000
+dec favorite_get_reply len 33
+dec favorite_get_reply type FAVORITE_GET
+dec favorite_get_reply flags 0x01
+dec favorite_get_reply seq 82
+dec favorite_get_reply body.on[0] 202
+dec favorite_get_reply body.on[1] 144115188075855973
+dec favorite_get_reply body.off[0] 203
+act favorite_get_reply accept
 vec track_info funeos control
 hex track_info 160030041400010800ca00000000000000010800cb00000000000000
 dec track_info len 22
@@ -292,9 +338,9 @@ dec track_info body.key[0] 202
 dec track_info body.key[1] 203
 act track_info accept
 vec tracks helper control
-hex tracks 5d0031001400015a00010800ca00000000000000020500547261636b030600417274697374040700416c62756d2041050600417274697374060400485f030007
-hex tracks 020003000802000100090400613130310a0400007701000b0100180c0100000d010001
-dec tracks len 93
+hex tracks 590031001400015600010800ca00000000000000020500547261636b030600417274697374040700416c62756d2041050600417274697374060400485f030007
+hex tracks 020003000802000100090400613130310a0400007701000b0100180c010000
+dec tracks len 89
 dec tracks type TRACKS
 dec tracks flags 0x00
 dec tracks seq 20
@@ -310,7 +356,6 @@ dec tracks body.track[0].art a101
 dec tracks body.track[0].rate 96000
 dec tracks body.track[0].bits 24
 dec tracks body.track[0].format flac
-dec tracks body.track[0].favorite true
 act tracks accept
 vec tracks_gain helper control
 hex tracks_gain 440031004d00012500010800ca00000000000000060400485f030007020003000e040076fdffff0f040060130f00011900010800cb000000000000000e040038
@@ -328,6 +373,15 @@ dec tracks_gain body.track[1].key 203
 dec tracks_gain body.track[1].trackGain 312
 dec tracks_gain body.track[1].trackPeak 1000000
 act tracks_gain accept
+vec tracks_favorite_tag helper control
+hex tracks_favorite_tag 120031005300010f00010800ca000000000000000d010001
+dec tracks_favorite_tag len 18
+dec tracks_favorite_tag type TRACKS
+dec tracks_favorite_tag flags 0x00
+dec tracks_favorite_tag seq 83
+dec tracks_favorite_tag body.track[0].key 202
+dec tracks_favorite_tag body.track[0].@unknown[0] 13
+act tracks_favorite_tag accept
 vec tracks_gain_max helper control
 hex tracks_gain_max 150031005000011200010800ca000000000000000e040013ecffff
 act tracks_gain_max fault value

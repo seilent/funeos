@@ -660,15 +660,17 @@ std::vector<SvcView> shot_tidal_views()
     v.signed_in = 1;
     v.account = "night owl";
     v.needs_card = true;
+    v.favorites = true;
     v.pivots = {{"favorites", "favorites"}, {"albums", "albums"}, {"artists", "artists"},
                 {"playlists", "playlists"}, {"mixes", "mixes"},   {"search", "search"}};
     return {v};
 }
 
 struct ShotSvc : SvcSend {
-    std::string how, rows_dir;
+    std::string how, rows_dir, heart;
     uint32_t asks = 0;
     std::vector<SvcPageReply> out;
+    std::vector<SvcFavReply> favs;
     std::vector<std::string> sent;
 
     static SvcRow row(SvcRowKind k, const std::string& title, const std::string& sub, const std::string& node = "",
@@ -788,10 +790,46 @@ struct ShotSvc : SvcSend {
     {
         sent.push_back("pref " + id + " " + key + " " + value);
     }
+    uint32_t favorite_get(const std::string& id, uint64_t key) override
+    {
+        uint32_t a = ++asks;
+        if (heart.compare(0, 7, "npheart") != 0)
+            return a;
+        SvcFavReply r;
+        r.id = id;
+        r.ask = a;
+        r.get = true;
+        (heart == "npheart" ? r.on : r.off).push_back(key);
+        favs.push_back(std::move(r));
+        return a;
+    }
+    uint32_t favorite_set(const std::string& id, uint64_t key, bool on) override
+    {
+        (void)key;
+        (void)on;
+        SvcFavReply r;
+        r.id = id;
+        r.ask = ++asks;
+        r.err = heart == "npheartnonet"       ? SvcFavErr::NoNetwork
+                : heart == "npheartsignedout" ? SvcFavErr::SignedOut
+                : heart == "npheartcard"      ? SvcFavErr::NoCard
+                : heart == "npheartfail"      ? SvcFavErr::Timeout
+                                              : SvcFavErr::None;
+        if (r.err == SvcFavErr::None)
+            r.changed = {"favorites"};
+        favs.push_back(r);
+        return r.ask;
+    }
     std::vector<SvcPageReply> take()
     {
         std::vector<SvcPageReply> r;
         r.swap(out);
+        return r;
+    }
+    std::vector<SvcFavReply> take_favs()
+    {
+        std::vector<SvcFavReply> r;
+        r.swap(favs);
         return r;
     }
 };
@@ -2197,6 +2235,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                             }});
     } else if (kind == "tidal") {
         std::string how = f.size() > 2 ? f[2] : "favorites";
+        shot_svc.heart = how;
+        bool heart = how.compare(0, 7, "npheart") == 0;
         int at = knob(1000, 1);
         key(at, Ev::KnobSelect);
         at += 1800;
@@ -2224,7 +2264,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({at, [&app](int t) { app.svc_page().search("lanterns", t); }});
             at += 800;
         }
-        if (how == "np" || how == "npbuffering" || how == "queue" || how == "lyrics") {
+        if (how == "np" || how == "npbuffering" || how == "queue" || how == "lyrics" || heart) {
             key(at, Ev::KnobSelect);
             acts.push_back({at + 300, [&player, &broken, how](int) {
                                 TrackView v = player.info(player.track());
@@ -2247,6 +2287,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 tap(at, fx_int(60), tok::npTitleY + fx_int(2));
                 at += 1000;
             }
+            if (heart && how != "npheart" && how != "npheartoff") {
+                tap(at, tok::npRingX2, tok::npRingY);
+                at += 1000;
+            }
 #ifndef FD_ALSA
             if (how == "lyrics")
                 acts.push_back({at, [&app](int) { app.shot_lyrics(shot_lyric("short"), true); }});
@@ -2257,6 +2301,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({t, [&app, &shot_svc](int at) {
                                 for (const SvcPageReply& r : shot_svc.take())
                                     app.svc_page_reply(r, at);
+                                for (const SvcFavReply& r : shot_svc.take_favs())
+                                    app.svc_fav_reply(r, at);
                             }});
     } else if (kind == "home") {
         seed(f.size() > 1 ? f[1] : "");
@@ -6635,6 +6681,8 @@ int main(int argc, char** argv)
                 svc->poll(nms);
                 for (const SvcPageReply& r : svc->take_pages())
                     app.svc_page_reply(r, nms);
+                for (const SvcFavReply& r : svc->take_favs())
+                    app.svc_fav_reply(r, nms);
                 bool moved = player.path() != svc_path;
                 if (moved) {
                     svc_path = player.path();

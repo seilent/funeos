@@ -117,6 +117,8 @@ NowPlaying::Shown NowPlaying::current() const
         s.album_title = v.album;
         s.title = v.title;
         s.next = player_->info(player_->next_track()).title;
+        s.path = v.path;
+        s.service = v.service;
         return s;
     }
     if (!lib || t == kNone || t >= lib->tracks())
@@ -828,8 +830,9 @@ bool NowPlaying::swapping(int64_t now) const
 void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
 {
     int size = px(tok::npRing), cy = px(tok::npRingY);
+    heart_drawn_ = svc_heart();
     bool on[3] = {player_ && player_->shuffle(), player_ && player_->repeat() != fa::Repeat::Off,
-                  favs_ && favs_->has(shown_.track)};
+                  remote_track(shown_.track) ? heart_drawn_ == 1 : favs_ && favs_->has(shown_.track)};
     const char* names[3] = {"shuffle", player_ && player_->repeat() == fa::Repeat::One ? "repeatOne" : "repeat", "heart"};
     if (variant_ && phone_) {
         on[0] = false;

@@ -9814,6 +9814,13 @@ void App::hold_text(TextHold& h, std::vector<WarmText> text, int64_t now)
     hold_posted_ = false;
 }
 
+void App::hold_np(int64_t now)
+{
+    std::vector<WarmText> l;
+    np_.warm_shown(l);
+    hold_text(np_hold_, std::move(l), now);
+}
+
 void App::post_holds()
 {
     fonts_.unhold();
@@ -9868,10 +9875,13 @@ void App::hold_tick(int64_t now)
     if (np_hold_.on && (cap || text_ready(np_hold_.text))) {
         np_hold_.on = false;
         hold_posted_ = false;
-        if (phase_ == Phase::Np)
-            np_.track_changed(now);
-        else
+        if (phase_ != Phase::Np)
             np_.sync(now);
+        else if (np_hold_next_)
+            np_.next_changed();
+        else
+            np_.track_changed(now);
+        np_hold_next_ = false;
     }
     if (!toast_hold_.on && !np_hold_.on && !pd_hold_.on && !auto_hold_.on) {
         hold_at_ = -1;
@@ -9965,8 +9975,17 @@ void App::poll_player(int64_t now)
     if (playing && !was_playing_)
         bt_want(false);
     was_playing_ = playing;
-    if (!changed)
+    if (!changed) {
+        if ((np_hold_.on && (phase_ != Phase::Np || !np_hold_next_)) || !np_.next_moved())
+            return;
+        if (phase_ == Phase::Np && holds()) {
+            np_hold_next_ = true;
+            hold_np(now);
+        } else {
+            np_.next_changed();
+        }
         return;
+    }
     hub_.playing_changed();
     search_hub_.playing_changed();
     artist_.playing_changed();
@@ -9977,16 +9996,15 @@ void App::poll_player(int64_t now)
         if (!off_)
             ask_art();
         if (holds()) {
-            std::vector<WarmText> l;
-            np_.warm_shown(l);
-            hold_text(np_hold_, std::move(l), now);
+            np_hold_next_ = false;
+            hold_np(now);
         } else {
             np_.track_changed(now);
         }
         return;
     }
     np_.sync(now);
-    if (off_ || (phase_ != Phase::Home && phase_ != Phase::Page))
+    if (off_ || (phase_ != Phase::Home && phase_ != Phase::Page) || player_->restore_only())
         return;
     TrackView v = player_->info(player_->track());
     if (!v.valid)

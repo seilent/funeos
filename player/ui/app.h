@@ -1173,6 +1173,7 @@ private:
     bool warm_idle_due() const;
     bool text_ready(const std::vector<WarmText>& l);
     void hold_text(TextHold& h, std::vector<WarmText> text, int64_t now);
+    void hold_np(int64_t now);
     void post_holds();
     void hold_tick(int64_t now);
     void track_toast(int64_t now, const std::string& artist, const std::string& title);
@@ -1445,6 +1446,7 @@ private:
     size_t icon_at_ = 0, icon_press_at_ = 0;
     std::deque<Warm> warm_now_, warm_idle_;
     TextHold toast_hold_, np_hold_, pd_hold_, auto_hold_;
+    bool np_hold_next_ = false;
     std::string hold_artist_, hold_title_, pd_held_, warm_pd_, warm_phone_;
     PageId auto_page_ = PageId::Hub;
     size_t auto_depth_ = 0, warm_lyr_n_ = 0;

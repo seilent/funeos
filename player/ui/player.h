@@ -261,6 +261,7 @@ public:
     uint64_t remote_key_at(uint32_t slot) const;
     void remote_changed();
     uint32_t remote_rev() const { return remote_rev_; }
+    bool restore_only() const { return restore_only_; }
     std::vector<std::string> remote_paths() const;
     bool buffering() const { return buffering_; }
     bool dsd_source() const;
@@ -352,7 +353,8 @@ private:
     mutable RemoteRows remote_;
     std::function<bool(const std::string&, TrackView&)> lookup_;
     std::function<void(RemoteHeld&)> holder_;
-    uint32_t remote_rev_ = 0;
+    uint32_t remote_rev_ = 0, restores_ = 0, restores_seen_ = 0;
+    bool restore_only_ = false;
     uint32_t link_off_ = 0;
     mutable int64_t link_high_ = -1;
     mutable std::unordered_set<uint64_t> missing_;

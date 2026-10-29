@@ -131,8 +131,34 @@ NowPlaying::Shown NowPlaying::current() const
     return s;
 }
 
+void NowPlaying::note_next()
+{
+    if (!player_)
+        return;
+    next_rev_ = player_->queue_rev();
+    next_remote_ = player_->remote_rev();
+    next_repeat_ = (int)player_->repeat();
+}
+
+bool NowPlaying::next_moved()
+{
+    if (!player_ || (variant_ && phone_) ||
+        (player_->queue_rev() == next_rev_ && player_->remote_rev() == next_remote_ &&
+         (int)player_->repeat() == next_repeat_))
+        return false;
+    note_next();
+    return current().next != (has_pending_ ? pending_ : shown_).next;
+}
+
+void NowPlaying::next_changed()
+{
+    (has_pending_ ? pending_ : shown_).next = current().next;
+    dirty_ = true;
+}
+
 void NowPlaying::sync(int64_t now)
 {
+    note_next();
     shown_ = current();
     mark_ = has_lyrics();
     has_pending_ = false;
@@ -144,6 +170,7 @@ void NowPlaying::sync(int64_t now)
 
 void NowPlaying::track_changed(int64_t now)
 {
+    note_next();
     Shown n = current();
     if (n.track == shown_.track && !has_pending_) {
         shown_ = n;

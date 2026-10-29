@@ -30,6 +30,8 @@ public:
     void set_player(Player* p) { player_ = p; }
     void sync(int64_t now);
     void track_changed(int64_t now);
+    bool next_moved();
+    void next_changed();
     void invalidate() { dirty_ = true; }
     bool dirty() const { return dirty_; }
 
@@ -135,6 +137,7 @@ public:
         dirty_ = true;
     }
     uint32_t shown_track() const { return variant_ ? kNone : shown_.track; }
+    const std::string& shown_next() const { return shown_.next; }
     void favorite_changed(int64_t now)
     {
         swap_at_[2] = now;
@@ -200,6 +203,7 @@ private:
         bool operator==(const Backdrop& o) const { return a == o.a && old_a == o.old_a && dim == o.dim; }
     };
     Shown current() const;
+    void note_next();
     Look look(int64_t now);
     void draw_times(Canvas& c, const Look& l, int64_t now);
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
@@ -251,6 +255,8 @@ private:
     Player* player_ = nullptr;
     Shown shown_, pending_;
     bool has_pending_ = false;
+    uint32_t next_rev_ = 0, next_remote_ = 0;
+    int next_repeat_ = -1;
     int64_t anim_at_ = -1;
     Look from_;
     int ring_ = 0;

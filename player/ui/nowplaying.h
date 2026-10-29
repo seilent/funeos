@@ -30,6 +30,7 @@ public:
     void set_player(Player* p) { player_ = p; }
     void sync(int64_t now);
     void track_changed(int64_t now);
+    void rows_changed();
     bool next_moved();
     void next_changed();
     void invalidate() { dirty_ = true; }
@@ -86,6 +87,7 @@ public:
     void set_battery(const int* battery) { battery_ = battery; }
     void set_bluetooth(const bool* glyph) { bt_glyph_ = glyph; }
     void set_wifi(const int* level) { wifi_glyph_ = level; }
+    void set_key_seek(const int* dir) { key_seek_ = dir; }
     void set_clock(const std::string* clock, const bool* percent, const int* volume = nullptr)
     {
         clock_ = clock;
@@ -193,7 +195,13 @@ private:
         uint32_t track = 0xFFFFFFFFu;
         uint32_t album = 0xFFFFFFFFu;
         uint32_t dur = 0;
+        uint32_t key = 0;
         std::string artist, album_title, title, next, from, img;
+        bool operator==(const Shown& o) const
+        {
+            return track == o.track && album == o.album && dur == o.dur && key == o.key && artist == o.artist &&
+                   album_title == o.album_title && title == o.title && next == o.next && from == o.from && img == o.img;
+        }
     };
     struct Look {
         fx shift = 0, alpha = kOne, art_alpha = kOne, art_scale = kOne;
@@ -216,7 +224,7 @@ private:
     Act lyrics_event(const Event& e, int64_t now);
     fx idle_alpha(int64_t now) const { return idle_fade_.at(now); }
     bool swapping(int64_t now) const;
-    bool heart_shown() const { return variant_ || shown_.track != kNone; }
+    bool heart_shown() const { return variant_ || (shown_.track != kNone && !remote_track(shown_.track)); }
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
     int lyric_index() const;
     int64_t line_due(int64_t pos, int64_t seen_at, int64_t now) const;
@@ -272,6 +280,7 @@ private:
     bool bt_drawn_ = false;
     const int* wifi_glyph_ = nullptr;
     int wifi_drawn_ = -1;
+    const int* key_seek_ = nullptr;
     const std::string* clock_ = nullptr;
     const bool* percent_ = nullptr;
     const int* volume_ = nullptr;

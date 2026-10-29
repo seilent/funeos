@@ -1476,6 +1476,8 @@ private:
     int status_volume_ = -1;
     int64_t battery_at_ = -1;
     int play_state_ = -1;
+    uint32_t np_rows_ = 0, np_rows_key_ = 0;
+    bool np_rows_hold_ = false;
     Presenter* pres_ = nullptr;
     bool snap_check_ = true;
     uint32_t snap_copies_ = 0;

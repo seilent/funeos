@@ -207,6 +207,7 @@ public:
         out_dop_ = dop;
         rate_key_ = current_key();
     }
+    void shot_buffering(bool on) { buffering_ = on; }
 
     bool tick(int64_t now);
     int64_t due() const;

@@ -104,6 +104,7 @@ NowPlaying::Shown NowPlaying::current() const
     }
     if (!player_)
         return s;
+    s.key = player_->key();
     std::shared_ptr<const Snapshot> lib = player_->library();
     uint32_t t = player_->track();
     if (remote_track(t)) {
@@ -187,6 +188,20 @@ void NowPlaying::track_changed(int64_t now)
     anim_at_ = now;
     pending_ = n;
     has_pending_ = true;
+}
+
+void NowPlaying::rows_changed()
+{
+    if (variant_)
+        return;
+    Shown n = current();
+    if (has_pending_ && n.key == pending_.key) {
+        pending_ = n;
+    } else if (!has_pending_ && n.key == shown_.key && !(n == shown_)) {
+        shown_ = n;
+        mark_ = has_lyrics();
+        dirty_ = true;
+    }
 }
 
 bool NowPlaying::track_moving(int64_t now) const
@@ -791,8 +806,10 @@ void NowPlaying::draw_times(Canvas& c, const Look& l, int64_t now)
     int a = alpha256(fx_mul(l.alpha, role::time.alpha));
     int base = px(tok::npProgressY + tok::npTimeDrop);
     int sx = to64(tok::npTextX + l.shift);
-    draw_text(c, ts, format_time(pos), sx, base, a, kScreen);
-    if (dur > 0) {
+    bool buffering = !variant_ && !seeking_ && !(key_seek_ && *key_seek_) && player_ && player_->buffering() &&
+                     player_->playing();
+    draw_text(c, ts, buffering ? "BUFFERING" : format_time(pos), sx, base, a, kScreen);
+    if (dur > 0 && !buffering) {
         std::string rem = "-" + format_time(dur - std::min(pos, dur));
         fx right = dur >= kHourMs ? tok::canvasW - tok::edge : tok::npTextX + tok::npArt;
         draw_text(c, ts, rem, to64(right + l.shift) - fonts_.width64(ts, rem.c_str()), base, a, kScreen);
@@ -1264,7 +1281,7 @@ bool NowPlaying::backdrop_pressed() const
     if (x >= tok::npSeekBandX0 && x < tok::npSeekBandX1 && y >= tok::npProgressY && y < tok::npSeekBandBottom)
         return false;
     fx half_w = (tok::npRingX1 - tok::npRingX0) / 2, half_h = tok::npRingY - (tok::npTitleY + tok::npNextPitch);
-    for (int i = 0; i < 3; i++)
+    for (int i = 0; i < (heart_shown() ? 3 : 2); i++)
         if (x >= kRingX[i] - half_w && x < kRingX[i] + half_w && y >= tok::npRingY - half_h && y < tok::npRingY + half_h)
             return false;
     fx title_top = tok::npTitleY - fx_mul(tok::capHeight, tok::type_npTitle_size);

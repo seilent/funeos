@@ -1597,6 +1597,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     auto num = [&](size_t i, int def) { return f.size() > i && !f[i].empty() ? atoi(f[i].c_str()) : def; };
     std::vector<ShotAct> acts;
     int end = 1000;
+    bool broken = false;
     Image boot_img;
     bool lit = false;
     auto enter_hub = [&](int pivot) {
@@ -2222,6 +2223,34 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         if (how == "search") {
             acts.push_back({at, [&app](int t) { app.svc_page().search("lanterns", t); }});
             at += 800;
+        }
+        if (how == "np" || how == "npbuffering" || how == "queue" || how == "lyrics") {
+            key(at, Ev::KnobSelect);
+            acts.push_back({at + 300, [&player, &broken, how](int) {
+                                TrackView v = player.info(player.track());
+                                if (!v.valid) {
+                                    fprintf(stderr, "funeos: shot tidal %s: no TIDAL row playing\n", how.c_str());
+                                    broken = true;
+                                    return;
+                                }
+                                v.album = "Quiet Harbor";
+                                v.dur_ms = 245000;
+                                player.remote().add(RemoteKind::Service, v);
+                                player.remote_changed();
+                                player.seek_ms(how == "lyrics" ? 5000 : 83000);
+                            }});
+            key(at + 600, Ev::PlayDouble);
+            at += 1600;
+            if (how == "npbuffering")
+                acts.push_back({at, [&player](int) { player.shot_buffering(true); }});
+            if (how == "queue") {
+                tap(at, fx_int(60), tok::npTitleY + fx_int(2));
+                at += 1000;
+            }
+#ifndef FD_ALSA
+            if (how == "lyrics")
+                acts.push_back({at, [&app](int) { app.shot_lyrics(shot_lyric("short"), true); }});
+#endif
         }
         end = at + num(1, 500);
         for (int t = 0; t <= end; t += 50)
@@ -5353,6 +5382,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         printf("funeos: %s %d frames at %d fps -> %s\n", screen.c_str(), idx, fps, frames.c_str());
     shot_fit_go = true;
     p.flush();
+    if (broken)
+        return 1;
     if (p.diff_misses()) {
         fprintf(stderr, "funeos: %s: %u frames drew outside their dirty rect\n", path.c_str(), p.diff_misses());
         return 1;

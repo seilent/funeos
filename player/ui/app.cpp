@@ -289,6 +289,7 @@ void App::start(int64_t now)
     album_.set_battery(&battery_);
     np_.set_bluetooth(&bt_glyph_);
     np_.set_wifi(&wifi_glyph_);
+    np_.set_key_seek(&seek_dir_);
     album_.set_wifi(&wifi_glyph_);
     album_.set_bluetooth(&bt_glyph_);
     np_.set_clock(&status_clock_, &status_percent_, &status_volume_);
@@ -9875,7 +9876,11 @@ void App::hold_tick(int64_t now)
     if (np_hold_.on && (cap || text_ready(np_hold_.text))) {
         np_hold_.on = false;
         hold_posted_ = false;
-        if (phase_ != Phase::Np)
+        bool rows = np_rows_hold_ && player_ && player_->key() == np_rows_key_;
+        np_rows_hold_ = false;
+        if (rows)
+            np_.rows_changed();
+        else if (phase_ != Phase::Np)
             np_.sync(now);
         else if (np_hold_next_)
             np_.next_changed();
@@ -9975,8 +9980,21 @@ void App::poll_player(int64_t now)
     if (playing && !was_playing_)
         bt_want(false);
     was_playing_ = playing;
+    if (player_->remote_rev() != np_rows_) {
+        np_rows_ = player_->remote_rev();
+        if (!changed && phase_ == Phase::Np && holds()) {
+            if (!np_hold_.on || np_hold_next_) {
+                np_rows_hold_ = true;
+                np_rows_key_ = player_->key();
+                np_hold_next_ = false;
+            }
+            hold_np(now);
+        } else if (!changed) {
+            np_.rows_changed();
+        }
+    }
     if (!changed) {
-        if ((np_hold_.on && (phase_ != Phase::Np || !np_hold_next_)) || !np_.next_moved())
+        if ((np_hold_.on && (phase_ != Phase::Np || !(np_hold_next_ || np_rows_hold_))) || !np_.next_moved())
             return;
         if (phase_ == Phase::Np && holds()) {
             np_hold_next_ = true;
@@ -9986,6 +10004,7 @@ void App::poll_player(int64_t now)
         }
         return;
     }
+    np_rows_hold_ = false;
     hub_.playing_changed();
     search_hub_.playing_changed();
     artist_.playing_changed();
@@ -12674,6 +12693,8 @@ void App::play_done(Commit c, const std::function<void(bool, int64_t)>& then, in
         toast_.show(now, kCardUnavailable, "");
         poll_player(now);
     } else if (c == Commit::Done || c == Commit::None) {
+        if (c == Commit::None)
+            poll_player(now);
         then(c == Commit::Done, now);
     }
 }

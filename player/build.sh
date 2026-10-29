@@ -459,9 +459,11 @@ compile() {
     local n=${#objs[@]} t=${#tests[@]} ob=$dir/obj
     local ld=(-Wl,--gc-sections -L"$dbus_dir/lib" -ldbus-1 -lpthread) dtest=()
     ((net)) && dtest=("$ob"/svc_demo_{streams,manifest}.cpp.o)
+    local twrap=()
+    ((tsan)) && twrap=(-Wl,--wrap=longjmp -ldl)
     pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]:0:n-t}" "${nobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
     pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${dtest[@]}" \
-        "$ob/gfx_fblogo.cpp.o" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
+        "$ob/gfx_fblogo.cpp.o" "${aobjs[@]}" "${atest[@]}" "${ld[@]}" "${twrap[@]}"
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o"
     pool binary "$dir/funeos-fwsig" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $dir == "$host" ]] &&

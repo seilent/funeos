@@ -933,9 +933,9 @@ void Engine::output_loop()
         mix_sync(MixMute, 1);
         dop = (f.pad & kDopFlag) != 0;
         sent = 0;
-        if (has_dre())
+        if (mixer_dre())
             mix_sync(MixDre, 1);
-        if (has_full_scale() && (!mix_sync(MixFullScale, fs_cur) || !mix_fs_ok_.load(std::memory_order_relaxed)))
+        if (mixer_full_scale() && (!mix_sync(MixFullScale, fs_cur) || !mix_fs_ok_.load(std::memory_order_relaxed)))
             return false;
         if (fd::board::kDop && mixer_ && (!mix_sync(MixDop, dop) || !mix_dop_ok_.load(std::memory_order_relaxed)))
             return false;

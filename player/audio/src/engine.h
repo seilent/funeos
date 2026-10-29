@@ -170,8 +170,8 @@ public:
     void set_dac_cap(int value);
     void set_filter(int value);
     void set_full_scale(int value);
-    bool has_full_scale() const { return fd::board::kHasFullScale && (waits() || (mixer_ && mixer_->has_full_scale())); }
-    bool has_dre() const { return fd::board::kHasDre && (waits() || (mixer_ && mixer_->has_dre())); }
+    bool has_full_scale() const { return waits() ? fd::board::kHasFullScale : mixer_full_scale(); }
+    bool has_dre() const { return waits() ? fd::board::kHasDre : mixer_dre(); }
     bool has_nos() const { return fd::board::kNosFilter >= 0 && (waits() || (mixer_ && mixer_->has_nos())); }
     void set_balance(int half_db);
     void set_eq(EqSet* set, EqOut out = EqOut::Dac);
@@ -283,6 +283,8 @@ private:
     void push_out(const OutputCmd& c);
     void push_cmd(const DecodeCmd& c);
     void take_pre(bool wait);
+    bool mixer_full_scale() const { return fd::board::kHasFullScale && mixer_ && mixer_->has_full_scale(); }
+    bool mixer_dre() const { return fd::board::kHasDre && mixer_ && mixer_->has_dre(); }
     static int64_t backstop(int64_t ns);
     static int64_t second_backstop();
     int64_t room_backstop(uint32_t need, uint64_t rate) const;

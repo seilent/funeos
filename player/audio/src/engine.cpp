@@ -577,6 +577,18 @@ bool Engine::poll(EngineEvent& ev)
     return events_dec_.pop(ev) || events_out_.pop(ev);
 }
 
+bool output_line(const EngineEvent& ev, char* out, size_t n)
+{
+    if (ev.type == EngineEvent::Drained)
+        snprintf(out, n, "funeos: output: drain %u ms", ev.ms);
+    else if (ev.type == EngineEvent::Reopened || ev.type == EngineEvent::Retuned)
+        snprintf(out, n, "funeos: output: %s %u/%u %u ms", ev.type == EngineEvent::Reopened ? "reopen" : "retune",
+                 ev.fmt.rate, unsigned(ev.fmt.bits), ev.ms);
+    else
+        return false;
+    return true;
+}
+
 uint64_t Engine::position() const
 {
     for (;;) {

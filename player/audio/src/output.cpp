@@ -358,6 +358,7 @@ void Engine::output_loop()
     uint32_t xr_base = 0;
     WaitStats wait_base[3];
     int64_t empty_ns = 0;
+    int64_t drain_end = 0, reopen_from = 0;
     bool blk_bypass = true;
     uint32_t hist_head = 0;
     uint32_t hist_count = 0;
@@ -379,6 +380,13 @@ void Engine::output_loop()
         ev.type = EngineEvent::LiveDelay;
         ev.token = live_tok;
         ev.delay = frames;
+        post(ev);
+    };
+    auto timed = [&](EngineEvent::Type t, int64_t from, int64_t to) {
+        EngineEvent ev;
+        ev.type = t;
+        ev.ms = uint32_t((to - from) / 1000000);
+        ev.fmt = fmt;
         post(ev);
     };
     bool dop = false;
@@ -865,6 +873,10 @@ void Engine::output_loop()
         if (!fade_at)
             apply_volume();
         send(outbuf_, frames);
+        if (reopen_from) {
+            timed(EngineEvent::Reopened, reopen_from, mono_ns());
+            reopen_from = 0;
+        }
         keep_history(outbuf_, frames);
         written += frames;
         stat_frames += frames;
@@ -979,7 +991,11 @@ void Engine::output_loop()
             }
             if (dop)
                 dop_idle(block);
+            int64_t t0 = debug_.load(std::memory_order_relaxed) ? mono_ns() : 0;
             sink_->drain();
+            drain_end = t0 ? mono_ns() : 0;
+            if (t0)
+                timed(EngineEvent::Drained, t0, drain_end);
             update_position();
             mix_sync(MixFade, FadeHold);
         } else {
@@ -1128,6 +1144,7 @@ void Engine::output_loop()
         SinkInfo si;
         bool lv = (r->fmt.pad & kLiveFlag) != 0;
         if (!(lv ? live_open(r->fmt, si, r->gen, 0) : dac_open(r->fmt, si, SinkRequest{req_period_, req_count_}))) {
+            reopen_from = 0;
             EngineEvent ev;
             ev.type = EngineEvent::OpenFailed;
             ev.gen = r->gen;
@@ -1194,6 +1211,7 @@ void Engine::output_loop()
 
     auto do_pause = [&]() {
         paused = true;
+        reopen_from = 0;
         if (!open)
             return;
         fade_out();
@@ -1264,6 +1282,7 @@ void Engine::output_loop()
     auto handle_drop = [&](const OutputCmd& c) {
         add_drop(c.lo, c.hi);
         if (c.flush) {
+            reopen_from = 0;
             if (open) {
                 fade_out();
                 sink_->flush();
@@ -1274,6 +1293,7 @@ void Engine::output_loop()
                 arm_fade();
             if (open && dop)
                 dop_idle(block);
+            flushes_.fetch_add(1, std::memory_order_release);
             return;
         }
         if (!open && !have_resume)
@@ -1568,8 +1588,11 @@ void Engine::output_loop()
             if (fill)
                 write_block(fill, blk_bypass);
             fill = 0;
+            int64_t t0 = debug_.load(std::memory_order_relaxed) ? mono_ns() : 0;
             if (!dop && !(r->fmt.pad & kDopFlag) && sink_->retune(r->fmt, si)) {
                 fmt = r->fmt;
+                if (t0)
+                    timed(EngineEvent::Retuned, t0, mono_ns());
                 info = si;
                 anchored = false;
                 block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
@@ -1583,9 +1606,11 @@ void Engine::output_loop()
                 ramp_step();
             } else {
                 drain_close();
+                reopen_from = drain_end;
             }
         } else if (open && (want_live != live || !joinable(fmt, r->fmt))) {
             drain_close();
+            reopen_from = drain_end;
         }
         if (!open && dac_gated()) {
             sink_open_ = open;

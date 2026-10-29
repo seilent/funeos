@@ -5537,6 +5537,7 @@ int main(int argc, char** argv)
     auto debug_log = [] {
         log_info_set(env("FUNEOS_LOG_INFO", "0") == "1" ||
                      access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/log").c_str(), F_OK) == 0);
+        fa::Engine::set_debug(log_info_on());
     };
     debug_log();
     if (argc > 1 && strcmp(argv[1], "--scan") == 0)

@@ -1694,6 +1694,8 @@ bool Player::tick(int64_t now)
                          ev.sink.channels, out_dop_ ? " dop" : "");
             } else if (ev.type == fa::EngineEvent::SinkLost) {
                 log_info("funeos: engine sink lost\n");
+            } else if (char line[64]; fa::output_line(ev, line, sizeof line)) {
+                log_info("%s\n", line);
             } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
                 int row = q_.row_of_key(ev.track);
                 fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",

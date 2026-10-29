@@ -305,6 +305,9 @@ int main(int argc, char** argv)
             case EngineEvent::BufferingEnd:
             case EngineEvent::StallTimeout:
             case EngineEvent::Parked:
+            case EngineEvent::Drained:
+            case EngineEvent::Reopened:
+            case EngineEvent::Retuned:
                 break;
             case EngineEvent::DecodeFailed:
                 printf("decode failed: %s\n", path_of(ev.track).c_str());

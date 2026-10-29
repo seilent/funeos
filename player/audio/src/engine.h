@@ -39,15 +39,18 @@ inline void balance_raw(int raw, int half_db, int& left, int& right)
 struct EngineEvent {
     enum Type : uint8_t {
         Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost,
-        LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked
+        LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked, Drained, Reopened, Retuned
     } type;
     uint32_t gen = 0;
     uint32_t track = 0;
     uint32_t token = 0;
     uint32_t delay = 0;
+    uint32_t ms = 0;
     PcmFormat fmt;
     SinkInfo sink;
 };
+
+bool output_line(const EngineEvent& ev, char* out, size_t n);
 
 struct StreamStat {
     PcmFormat fmt;
@@ -199,6 +202,7 @@ public:
     static void set_drain_hook(void (*fn)()) { drain_fn_ = fn; }
     static void set_live_hook(void (*fn)()) { live_fn_ = fn; }
     static void set_stall_ms(uint32_t ms) { stall_ms_ = ms; }
+    static void set_debug(bool on) { debug_ = on; }
     static constexpr uint32_t kStreamStepMs = 100;
     static void set_stream_step_ms(uint32_t ms) { stream_step_ms_ = std::max(1u, ms); }
     bool stalled() const { return stalled_.load(); }
@@ -225,6 +229,7 @@ public:
     bool sink_open() const { return out_ack_.load() != out_req_ || sink_open_.load(); }
     bool dac_route() const { return dac_route_.load(); }
     uint32_t rerenders() const { return rerenders_.load(); }
+    uint32_t flushes() const { return flushes_.load(std::memory_order_acquire); }
     uint32_t rerendered() const { return rerendered_.load(); }
     bool held() const { return (deferred_ && !started_) || (held_ack_.load() == hold_req_ && held_.load()); }
     int output_tid() const { return out_tid_.load(); }
@@ -319,11 +324,12 @@ private:
     inline static std::atomic<void (*)()> drain_fn_{nullptr};
     inline static std::atomic<void (*)()> live_fn_{nullptr};
     inline static std::atomic<uint32_t> stall_ms_{60000};
+    inline static std::atomic<bool> debug_{false};
     inline static std::atomic<uint32_t> stream_step_ms_{kStreamStepMs};
     static int64_t stream_step_ns() { return int64_t(stream_step_ms_.load(std::memory_order_relaxed)) * 1000000; }
     std::atomic<bool> screen_off_{false};
     std::atomic<bool> dac_route_{false};
-    std::atomic<uint32_t> rerenders_{0}, rerendered_{0};
+    std::atomic<uint32_t> rerenders_{0}, rerendered_{0}, flushes_{0};
     std::atomic<bool> dac_gate_{false};
     std::atomic<int> dac_cap_{kMaxVolume};
     std::atomic<uint32_t> catchups_{0};

@@ -45,6 +45,7 @@
 #include "../svc/builtin.h"
 #include "../svc/ipc.h"
 #include "../svc/manager.h"
+#include "../svc/tidal/quality.h"
 #include "../svc/view.h"
 #endif
 #include "../sys/backlight.h"
@@ -663,6 +664,7 @@ std::vector<SvcView> shot_tidal_views()
     v.favorites = true;
     v.pivots = {{"favorites", "favorites"}, {"albums", "albums"}, {"artists", "artists"},
                 {"playlists", "playlists"}, {"mixes", "mixes"},   {"search", "search"}};
+    v.settings = {{kTidalQualityKey, kTidalQualityLabel, {std::begin(kTidalQualities), std::end(kTidalQualities)}, 0}};
     return {v};
 }
 
@@ -2233,6 +2235,30 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                 for (const SvcPageReply& r : shot_svc.take())
                                     app.svc_page_reply(r, at);
                             }});
+    } else if (kind == "tidal" && (f.size() > 2 && (f[2] == "settings" || f[2] == "quality"))) {
+        if (board::kHasWifi) {
+            app.set_wifi(&shot_wifi_send);
+            acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
+        }
+        int at = knob(1000, 5);
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        acts.push_back({at, [&app](int t) {
+                            app.settings_page().switch_pivot((int)SettingsPage::Pivot::System, t);
+                            app.settings_page().land();
+                        }});
+        at += 300;
+        acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Service, t); }});
+        at += 500;
+        key(at, Ev::KnobSelect);
+        at += 800;
+        if (f[2] == "quality") {
+            acts.push_back({at, [&app](int t) { app.event({Ev::KnobCw, t}, t); }});
+            at += 300;
+            key(at, Ev::KnobSelect);
+            at += 800;
+        }
+        end = at + num(1, 500);
     } else if (kind == "tidal") {
         std::string how = f.size() > 2 ? f[2] : "favorites";
         shot_svc.heart = how;

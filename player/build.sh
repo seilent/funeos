@@ -287,7 +287,8 @@ mflags=(-I"$mbt_dir/include" -iquote "$here/net" "-DMBEDTLS_CONFIG_FILE=\"funeos
     tools+=(tools/svcprobe.cpp tools/svcimage.cpp svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp)
 tidal_src=(svc/tidal/creds.cpp svc/tidal/keys.cpp svc/tidal/port.cpp svc/tidal/store.cpp svc/tidal/auth.cpp svc/tidal/api.cpp
     svc/tidal/service.cpp svc/tidal/catalog.cpp svc/tidal/rows.cpp svc/tidal/embedded.cpp svc/tidal/manifest.cpp
-    svc/tidal/fmp4.cpp svc/tidal/mp4idx.cpp svc/tidal/adts.cpp svc/tidal/flacseek.cpp svc/tidal/stream.cpp)
+    svc/tidal/fmp4.cpp svc/tidal/mp4idx.cpp svc/tidal/adts.cpp svc/tidal/flacseek.cpp svc/tidal/stream.cpp
+    svc/tidal/quality.cpp)
 ((net)) && tests+=(tests/tidal_test.cpp tests/tidalstream_test.cpp "${tidal_src[@]}") && tools+=(svc/tidal/main.cpp)
 svc_link=(svc/ipc.cpp svc/manifest.cpp link/frame.cpp net/url.cpp audio/src/eq.cpp)
 svc_net=(net/clock.cpp net/sntp.cpp net/dns.cpp net/http.cpp net/net.cpp net/tls.cpp core/json.cpp core/log.cpp lib/util.cpp)
@@ -500,7 +501,7 @@ compile() {
         pool binary "$dir/funeos-svcdemo" "$cxx" "$@" "$ob"/svc_demo_{demo,streams,manifest}.cpp.o "$ob"/svc_{ipc,manifest}.cpp.o \
             "$ob/link_frame.cpp.o" "$ob/net_url.cpp.o" "$eqo" -lpthread
         pool binary "$dir/funeos-tidal" "$cxx" "$@" "$ob"/svc_tidal_{main,creds,keys,port,store,auth,api,service,catalog,rows}.cpp.o \
-            "$ob"/svc_tidal_{manifest,fmp4,mp4idx,adts,flacseek,stream}.cpp.o "$ob/tidal0_embedded.cpp.o" \
+            "$ob"/svc_tidal_{manifest,fmp4,mp4idx,adts,flacseek,stream,quality}.cpp.o "$ob/tidal0_embedded.cpp.o" \
             "$ob"/svc_{ipc,manifest}.cpp.o "$ob"/{link_frame,net_url,net_clock,net_sntp,net_dns,net_http,net_net}.cpp.o \
             "$ob"/{core_json,core_log,lib_util}.cpp.o "$ob/net0_tls.cpp.o" "${mobj0[@]}" "$eqo" -lpthread -Wl,--gc-sections
         [[ $dir == "$host" ]] && pool binary "$dir/funeos-svcimage" "$cxx" "$@" "$ob/tools_svcimage.cpp.o" \

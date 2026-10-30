@@ -71,6 +71,7 @@ Captured on the AP80.
 - EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ
 - Android companion app over Bluetooth: playback, queue, library with genres, settings, EQ, track art, lyrics, clock, plays for scrobbling and firmware images. Settings > System > Phone app, then Pair phone app
 - Plays past the scrobble rule go to the phone app, to `.scrobbler.log` on the SD card root, or nowhere. Settings > System > Scrobble
+- TIDAL plays scrobble as card plays
 - Artist photos from the app as the now playing backdrop. Settings > Display > Artist photo. Long press the backdrop to block the photo or pick one on the phone
 - Wi-Fi join, 2.4 GHz, WPA2 or open (TempoTec V1, HiBy R1). Settings > System > Wi-Fi
 - Settings and EQ presets backup to the SD card `Backup` folder, Wi-Fi and pairings stay on the player. Settings > System > Export settings, Import settings

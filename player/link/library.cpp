@@ -110,6 +110,24 @@ bool link_play_entry(const Snapshot& s, uint32_t track, PlayEntry& e)
     return true;
 }
 
+bool link_play_text(const TrackView& v, PlayEntry& e)
+{
+    if (v.artist.empty())
+        return false;
+    e.title = play_text(v.title);
+    e.artist = play_text(v.artist);
+    e.album = play_text(v.album);
+    e.album_artist = play_text(v.album_artist);
+    e.track_no = (uint16_t)std::min<uint32_t>(v.track_no, UINT16_MAX);
+    if (v.dur_ms)
+        e.dur_ms = v.dur_ms;
+    e.artists.clear();
+    for (const std::string& a : v.artists)
+        if (a.size() <= kLinkNameMax && e.artists.size() < kLinkQueueArtists)
+            e.artists.push_back(a);
+    return true;
+}
+
 uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& parent)
 {
     lib_ = &lib;

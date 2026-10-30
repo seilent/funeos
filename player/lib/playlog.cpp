@@ -16,8 +16,11 @@ namespace fd {
 namespace {
 
 constexpr char kMagic[8] = {'F', 'D', 'P', 'L', 'O', 'G', '1', 0};
+constexpr char kSideMagic[8] = {'F', 'D', 'P', 'S', 'V', 'C', '1', 0};
 constexpr size_t kHeadFixed = 8 + 8 + 4 + 4 + 4 + 1 + 4;
 constexpr size_t kReadCap = 4u << 20;
+constexpr size_t kSideReadCap = 64u << 10;
+constexpr size_t kSideIdMax = 12;
 constexpr size_t kRecordMax = 1u << 20;
 constexpr int64_t kJobPollMs = 1000;
 
@@ -61,6 +64,32 @@ struct Cursor {
         return s;
     }
 };
+
+bool write_side(const PlayLogIo& io, const std::string& path, const std::vector<uint8_t>& b)
+{
+    if (b.empty())
+        return unlink(path.c_str()) == 0 || errno == ENOENT;
+    return io.rewrite ? io.rewrite(path, b) : write_atomic(path, b.data(), b.size());
+}
+
+void side_done(bool ok, const std::string& name, std::atomic<bool>& bad)
+{
+    if (ok)
+        bad = false;
+    else if (!bad.exchange(true))
+        fprintf(stderr, "funeos: %s service table not saved\n", name.c_str());
+}
+
+uint32_t side_crc(PlayEntry e)
+{
+    e.timed = e.has_zone = false;
+    e.start_local_s = 0;
+    e.zone_s = 0;
+    std::vector<uint8_t> r = play_record(e);
+    uint32_t crc;
+    memcpy(&crc, r.data() + r.size() - 4, 4);
+    return crc;
+}
 
 uint64_t random_id()
 {
@@ -144,7 +173,7 @@ bool play_parse(const uint8_t* p, size_t n, PlayEntry& e)
 PlayLog::PlayLog()
     : disk_(std::make_shared<Disk>()), durable_(std::make_shared<std::atomic<uint32_t>>(0)),
       landed_(std::make_shared<std::atomic<uint32_t>>(0)), dirty_(std::make_shared<std::atomic<bool>>(false)),
-      ok_(std::make_shared<std::atomic<bool>>(false))
+      ok_(std::make_shared<std::atomic<bool>>(false)), side_bad_(std::make_shared<std::atomic<bool>>(false))
 {
 }
 
@@ -223,6 +252,7 @@ void PlayLog::load()
         entries_.push_back(std::move(e));
         at += 8 + len;
     }
+    load_side();
     next_ = std::max(next, low);
     durable_->store(next_ - 1);
     if (at != in.size()) {
@@ -237,6 +267,45 @@ void PlayLog::load()
     }
     bytes_ = at;
     cap();
+}
+
+void PlayLog::load_side()
+{
+    std::vector<uint8_t> in;
+    std::string path = path_ + kPlayLogSide;
+    if (!read_file(path, in, kSideReadCap)) {
+        if (access(path.c_str(), F_OK) == 0)
+            fprintf(stderr, "funeos: %s service table bad, ignored\n", name_.c_str());
+        return;
+    }
+    uint32_t crc = 0;
+    uint64_t id = 0;
+    bool ok = in.size() >= 20 && memcmp(in.data(), kSideMagic, 8) == 0;
+    if (ok) {
+        memcpy(&id, in.data() + 8, 8);
+        memcpy(&crc, in.data() + in.size() - 4, 4);
+        ok = crc == crc32(in.data(), in.size() - 4);
+    }
+    if (ok && id != id_) {
+        fprintf(stderr, "funeos: %s service table of another log, ignored\n", name_.c_str());
+        return;
+    }
+    Cursor c{in.data(), ok ? in.size() - 4 : 0};
+    c.at = 16;
+    while (ok && c.ok && c.at < c.n) {
+        uint32_t seq = c.get<uint32_t>(), rc = c.get<uint32_t>();
+        std::string svc = c.str();
+        uint64_t key = c.get<uint64_t>();
+        auto it = std::lower_bound(entries_.begin(), entries_.end(), seq,
+                                   [](const PlayEntry& e, uint32_t s) { return e.seq < s; });
+        if (c.ok && !svc.empty() && svc.size() <= kSideIdMax && it != entries_.end() && it->seq == seq &&
+            side_crc(*it) == rc) {
+            it->service = std::move(svc);
+            it->service_key = key;
+        }
+    }
+    if (!ok || !c.ok)
+        fprintf(stderr, "funeos: %s service table bad, ignored\n", name_.c_str());
 }
 
 std::vector<uint8_t> PlayLog::header() const
@@ -264,6 +333,26 @@ std::vector<uint8_t> PlayLog::image(uint32_t& newest) const
     return out;
 }
 
+std::vector<uint8_t> PlayLog::side() const
+{
+    std::vector<uint8_t> out;
+    for (const PlayEntry& e : entries_) {
+        if (e.service.empty())
+            continue;
+        if (out.empty()) {
+            out.assign(kSideMagic, kSideMagic + 8);
+            put(out, id_);
+        }
+        put(out, e.seq);
+        put(out, side_crc(e));
+        put_str(out, e.service);
+        put(out, e.service_key);
+    }
+    if (!out.empty())
+        put(out, crc32(out.data(), out.size()));
+    return out;
+}
+
 void PlayLog::cap()
 {
     if (entries_.size() <= cap_entries_ && bytes_ <= cap_bytes_)
@@ -287,10 +376,13 @@ uint32_t PlayLog::append(PlayEntry e)
     bytes_ += rec.size();
     entries_.push_back(std::move(e));
     uint32_t seq = entries_.back().seq;
-    auto job = [rec = std::move(rec), seq, path = path_, io = io_, disk = disk_, durable = durable_,
-                dirty = dirty_]() {
+    std::vector<uint8_t> svc = entries_.back().service.empty() || path_.empty() ? std::vector<uint8_t>() : side();
+    auto job = [rec = std::move(rec), svc = std::move(svc), seq, path = path_, name = name_, io = io_, disk = disk_,
+                durable = durable_, dirty = dirty_, side_bad = side_bad_]() {
         if (dirty->load())
             return;
+        if (!svc.empty())
+            side_done(write_side(io, path + kPlayLogSide, svc), name, *side_bad);
         int fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
         bool ok = fd >= 0 && disk->size >= 0 && lseek(fd, 0, SEEK_END) == (off_t)disk->size;
         if (ok) {
@@ -343,17 +435,22 @@ void PlayLog::tick(int64_t now)
         return;
     want_ = false;
     uint32_t newest;
-    std::vector<uint8_t> img = image(newest);
+    std::vector<uint8_t> img = image(newest), svc = side();
     bytes_ = img.size();
     ok_->store(false);
-    auto job = [img = std::move(img), newest, gen = gen_, path = path_, io = io_, disk = disk_, durable = durable_,
-                landed = landed_, dirty = dirty_, ok = ok_]() {
+    auto job = [img = std::move(img), svc = std::move(svc), newest, gen = gen_, path = path_, name = name_, io = io_,
+                disk = disk_, durable = durable_, landed = landed_, dirty = dirty_, ok = ok_, side_bad = side_bad_]() {
         bool done;
         if (io.rewrite) {
+            side_done(write_side(io, path + kPlayLogSide, svc), name, *side_bad);
             done = io.rewrite(path, img);
         } else {
             errno = 0;
-            done = mkdirs(dir_of(path)) && write_atomic(path, img.data(), img.size());
+            done = mkdirs(dir_of(path));
+            if (done) {
+                side_done(write_side(io, path + kPlayLogSide, svc), name, *side_bad);
+                done = write_atomic(path, img.data(), img.size());
+            }
         }
         if (!done) {
             ok->store(false);
@@ -503,6 +600,8 @@ void PlayTracker::cross(int64_t pos, bool live)
     crossed_ = true;
     PlayEntry e = entry_;
     e.played_ms = played_;
+    if (!e.dur_ms)
+        e.dur_ms = (uint32_t)dur_;
     e.live_seen = live && linked_ + std::max<int64_t>(0, dur_ - pos) >= rule_ms(dur_);
     e.boot_open = boot_open_;
     done_.push_back(std::move(e));

@@ -14,6 +14,7 @@ namespace fd {
 class Persist;
 
 constexpr const char* kPlayLogFile = "playlog.bin";
+constexpr const char* kPlayLogSide = ".svc";
 constexpr size_t kPlayLogEntries = 1000;
 constexpr size_t kPlayLogBytes = 256 * 1024;
 constexpr size_t kPlayTextMax = 1024;
@@ -92,6 +93,8 @@ private:
     };
     std::vector<uint8_t> header() const;
     std::vector<uint8_t> image(uint32_t& newest) const;
+    std::vector<uint8_t> side() const;
+    void load_side();
     void want_rewrite() { want_ = true; }
     void cap();
     void new_log();
@@ -112,7 +115,7 @@ private:
     int64_t retry_at_ = -1, retry_ms_ = kPlayLogRetryMs;
     std::shared_ptr<Disk> disk_;
     std::shared_ptr<std::atomic<uint32_t>> durable_, landed_;
-    std::shared_ptr<std::atomic<bool>> dirty_, ok_;
+    std::shared_ptr<std::atomic<bool>> dirty_, ok_, side_bad_;
 };
 
 struct PlayEdge {

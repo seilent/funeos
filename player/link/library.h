@@ -9,6 +9,7 @@
 #include "../lib/library.h"
 #include "../lib/playlists.h"
 #include "../lib/playlog.h"
+#include "../lib/remote.h"
 #include "../lib/search.h"
 
 namespace fd {
@@ -65,5 +66,6 @@ void link_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& n
 void link_item_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& artists,
                        std::vector<std::string>& mbids);
 bool link_play_entry(const Snapshot& s, uint32_t track, PlayEntry& e);
+bool link_play_text(const TrackView& v, PlayEntry& e);
 
 }

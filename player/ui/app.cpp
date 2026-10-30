@@ -1333,10 +1333,15 @@ void App::track_play()
         tracker_.edge(e);
     std::shared_ptr<const Snapshot> lib = player_->library();
     uint32_t t = player_->track();
+    const TrackView* v = player_->remote().get(t);
+    uint64_t key = 0;
+    if (v && (v->kind != RemoteKind::Service || !svc_path_key(v->service, v->path, key)))
+        v = nullptr;
     PlaySample s;
     s.boot_ms = boot_now();
     s.key = player_->key();
-    s.track = lib && t < lib->tracks() ? lib->track(t).id : 0;
+    s.track = v ? std::max<uint64_t>(1, hash64(svc_track_path(v->service, key)))
+                : lib && t < lib->tracks() ? lib->track(t).id : 0;
     s.pos_ms = player_->position_ms();
     s.dur_ms = player_->duration_ms();
     s.playing = player_->playing();
@@ -1346,10 +1351,25 @@ void App::track_play()
     tracker_.sample(s);
     if (tracker_.need_text()) {
         PlayEntry& e = tracker_.text();
-        if (!s.track || !link_play_entry(*lib, t, e))
+        if (v) {
+            e.track = s.track;
+            e.service = v->service;
+            e.service_key = key;
+        } else if (!s.track || !link_play_entry(*lib, t, e)) {
             e.track = 0;
+        }
     }
     for (PlayEntry& e : tracker_.take()) {
+        if (!e.service.empty()) {
+            const RemoteRows& rr = player_->remote();
+            const TrackView* at = rr.get(rr.find(hash64(svc_track_path(e.service, e.service_key))));
+            if (!at) {
+                log_info("funeos: play past the rule with its service row gone, not logged\n");
+                continue;
+            }
+            if (!link_play_text(*at, e))
+                e.track = 0;
+        }
         if (!e.track) {
             log_info("funeos: play past the rule with no artist tag, not logged\n");
             continue;

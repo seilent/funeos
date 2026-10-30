@@ -380,7 +380,7 @@ private:
     bool eq_scan(std::unique_lock<std::mutex>& l);
     void play_through();
     void through_add(Append& a);
-    void edge(PlayEdge::Kind k, uint32_t key, int64_t pos);
+    void edge(PlayEdge::Kind k, uint32_t key, int64_t pos, uint32_t stream = 0, bool fresh = false);
 
     fa::Engine* eng_ = nullptr;
     Persist* persist_ = nullptr;

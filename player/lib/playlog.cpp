@@ -609,6 +609,8 @@ void PlayTracker::cross(int64_t pos, bool live)
 
 void PlayTracker::edge(const PlayEdge& e)
 {
+    if (e.kind == PlayEdge::Ended)
+        return;
     bool same = open_ && e.key == key_;
     if (open_ && counting_ && !rebase_ && (e.kind == PlayEdge::Seek ? same : true)) {
         int64_t to = e.kind == PlayEdge::Seek || (same && e.pos_ms >= 2000) ? e.pos_ms : dur_;

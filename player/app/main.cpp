@@ -6587,8 +6587,10 @@ int main(int argc, char** argv)
         app.eq_store().flush();
         marks.flush();
 #if FD_NET
-        if (svc)
+        if (svc) {
+            app.svc_quit();
             svc->shutdown(1000);
+        }
 #endif
         sys->mtp_off(1000);
         persist.stop();
@@ -6952,6 +6954,11 @@ int main(int argc, char** argv)
                 app.event(e, nms);
         }
         evs.clear();
+#if FD_NET
+        if (svc)
+            for (const SvcReport& r : svc->take_reports())
+                app.svc_report(r.id, r.stream, r.report);
+#endif
         prof::src_end(ps);
         ps = prof::src_begin(prof::Timer);
         app.tick(nms);
@@ -7204,8 +7211,10 @@ int main(int argc, char** argv)
         if (sys)
             sys->mtp_quit(1000);
 #if FD_NET
-        if (svc)
+        if (svc) {
+            app.svc_quit();
             svc->shutdown(1000);
+        }
 #endif
         player.save_now();
         if (engine)

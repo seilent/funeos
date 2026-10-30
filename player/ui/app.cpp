@@ -1343,12 +1343,55 @@ void App::record_play()
 
 int64_t App::boot_now() const { return boot_ ? boot_() : clock_ms(CLOCK_BOOTTIME); }
 
+bool App::svc_play_row(uint32_t key, SvcPlayRow& row) const
+{
+    int slot = player_->slot_of_key(key);
+    TrackView v = slot < 0 ? TrackView() : player_->info(player_->track_at((uint32_t)slot));
+    if (!v.valid || !v.remote || v.kind != RemoteKind::Service || !svc_path_key(v.service, v.path, row.key))
+        return false;
+    row.id = v.service;
+    const std::string& origin = player_->queue().origin((uint32_t)player_->queue().row_of_key(key));
+    std::string head = row.id + ":";
+    row.context = origin.compare(0, head.size(), head) == 0 ? origin.substr(head.size()) : std::string();
+    return true;
+}
+
+void App::svc_plays_send(bool quit)
+{
+    for (SvcPlay& p : svc_plays_.take()) {
+        if (!svc_send_)
+            continue;
+        SvcEvent e;
+        e.play = std::move(p.play);
+        e.key = p.key;
+        e.start_at = p.start_boot;
+        e.start_ms = p.start_ms;
+        e.end_at = p.end_boot;
+        e.end_ms = p.end_ms;
+        e.context = std::move(p.context);
+        e.report = std::move(p.report);
+        for (const SvcPlayMark& m : p.marks)
+            e.actions.push_back({m.boot_ms, m.ms, m.start});
+        svc_send_->play_event(p.id, e, quit);
+    }
+}
+
+void App::svc_report(const std::string& id, uint32_t stream, const std::string& report)
+{
+    svc_plays_.report(id, stream, report);
+}
+
+void App::svc_quit()
+{
+    svc_plays_.close(boot_now());
+    svc_plays_send(true);
+}
+
 void App::track_play()
 {
-    if ((!playlog_ && !cardlog_) || !player_)
+    if (!player_)
         return;
-    for (const PlayEdge& e : player_->take_edges())
-        tracker_.edge(e);
+    std::vector<PlayEdge> edges = player_->take_edges();
     std::shared_ptr<const Snapshot> lib = player_->library();
     uint32_t t = player_->track();
     const TrackView* v = player_->remote().get(t);
@@ -1366,6 +1409,16 @@ void App::track_play()
     s.held = player_->position_held();
     s.local = !phone_.active;
     s.live = link_ && link_->live_peer(bt_.companion_phone);
+    for (const PlayEdge& e : edges) {
+        SvcPlayRow row;
+        svc_plays_.edge(e, e.kind == PlayEdge::Started && svc_play_row(e.key, row) ? &row : nullptr);
+    }
+    svc_plays_.sample(s);
+    svc_plays_send(false);
+    if (!playlog_ && !cardlog_)
+        return;
+    for (const PlayEdge& e : edges)
+        tracker_.edge(e);
     tracker_.sample(s);
     if (tracker_.need_text()) {
         PlayEntry& e = tracker_.text();
@@ -1868,15 +1921,16 @@ void App::svc_play(SvcPage& pg, DetailPage::Act a, int64_t now)
     if (!player_ || !svc_view(pg.id()) || !pg.tracks(rows, start))
         return;
     std::vector<uint32_t> q = svc_queue(pg.id(), rows);
+    std::string origin = pg.id() + ":" + pg.feed().node();
     if (a == DetailPage::Act::Add) {
-        add_tracks(q, false, pg.title(), now);
+        add_tracks(q, false, pg.title(), now, origin);
         return;
     }
     bool shuffle = a == DetailPage::Act::Shuffle;
     PageId from = top();
     size_t deep = depth();
-    local_play([this, q, start, shuffle, from, deep, now](int64_t at) {
-        bool ok = shuffle ? player_->play_source(q, true) : player_->play(q, start);
+    local_play([this, q, start, shuffle, from, deep, now, origin](int64_t at) {
+        bool ok = shuffle ? player_->play_source(q, true, origin) : player_->play(q, start, false, origin);
         if (!ok)
             log_info("funeos: nothing to play\n");
         poll_player(at);
@@ -1905,7 +1959,7 @@ void App::svc_row_verb(const std::string& verb, int64_t now)
         return;
     }
     if (svc_row_.kind != SvcRowKind::Track) {
-        svc_fetch_ = SvcFetch{svc_target_, verb, sheet_.title, SvcFeed()};
+        svc_fetch_ = SvcFetch{svc_target_, verb, sheet_.title, svc_target_ + ":" + svc_row_.node, SvcFeed()};
         svc_fetch_.feed.reset(svc_row_.node, false, true);
         svc_fetch_tick(now);
         return;
@@ -1920,22 +1974,22 @@ void App::svc_row_verb(const std::string& verb, int64_t now)
         rows = {svc_row_};
         start = 0;
     }
-    svc_row_play(svc_target_, rows, start, verb, sheet_.title, now);
+    svc_row_play(svc_target_, rows, start, verb, sheet_.title, pg->id() + ":" + pg->feed().node(), now);
 }
 
 void App::svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, uint32_t start, const std::string& verb,
-                       const std::string& title, int64_t now)
+                       const std::string& title, const std::string& origin, int64_t now)
 {
     bool add = verb == "play next" || verb == "add to queue", shuffle = verb == "shuffle";
     if (rows.empty() || (!add && !shuffle && verb != "play"))
         return;
     std::vector<uint32_t> q = svc_queue(id, rows);
     if (add) {
-        add_tracks(q, verb == "play next", title, now);
+        add_tracks(q, verb == "play next", title, now, origin);
         return;
     }
-    local_play([this, q, start, shuffle](int64_t at) {
-        if (!(shuffle ? player_->play_source(q, true) : player_->play(q, start)))
+    local_play([this, q, start, shuffle, origin](int64_t at) {
+        if (!(shuffle ? player_->play_source(q, true, origin) : player_->play(q, start, false, origin)))
             log_info("funeos: nothing to play\n");
         poll_player(at);
     }, now);
@@ -1992,7 +2046,7 @@ bool App::svc_fetch_reply(const SvcPageReply& r, int64_t now)
             rows.push_back(*f.feed.row(i));
     SvcFetch done = std::move(f);
     f = SvcFetch();
-    svc_row_play(done.id, rows, 0, done.verb, done.title, now);
+    svc_row_play(done.id, rows, 0, done.verb, done.title, done.origin, now);
     return true;
 }
 

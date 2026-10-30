@@ -267,6 +267,7 @@ void DemoServer::note(const SvcMessage& m, bool open)
     a.resume = m.body.u("resume");
     a.segment = m.body.has("resumeSegment") ? (int64_t)m.body.u("resumeSegment") : -1;
     a.segment_at = m.body.u("resumeSegmentAt");
+    a.report = m.body.str("report");
     auto p = paths_.find(a.stream);
     a.path = open ? m.body.str("path") : p != paths_.end() ? p->second : "";
     if (log_)
@@ -308,6 +309,11 @@ void DemoServer::handle(const SvcMessage& m)
             .bytes(t::identity, ident.data(), ident.size());
         if (s.t.format == DemoFormat::Adts)
             w.u32(t::delay, kDemoAdtsDelay);
+        if (reports_) {
+            std::string was = m.body.str("report"), head = was.substr(0, was.find('/'));
+            std::string report = (was.empty() ? "r" + std::to_string(++report_seq_) : head) + "/" + ident;
+            w.bytes(t::report, report.data(), report.size());
+        }
         put(sp::msg::OPENED, w);
         streams_[id] = std::move(s);
         paths_[id] = m.body.str("path");

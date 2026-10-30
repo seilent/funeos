@@ -1,31 +1,31 @@
 vec hello helper control
-hex hello 2b0001040100010400464453560201000103010009040800030000000000000005070073766364656d6f060400a0283501
+hex hello 2b000104010001040046445356020100010301000a040800030000000000000005070073766364656d6f060400a0283501
 dec hello len 43
 dec hello type HELLO
 dec hello flags 0x04
 dec hello seq 1
 dec hello body.magic 1448297542
 dec hello body.major 1
-dec hello body.minor 9
+dec hello body.minor 10
 dec hello body.features 3
 dec hello body.id svcdemo
 dec hello body.version 20261024
 act hello accept
 vec hello_stream helper control
-hex hello_stream 290001044c00010400464453560201000103010009040800f801000000000000050500746964616c060400a5283501
+hex hello_stream 290001044c0001040046445356020100010301000a040800f801000000000000050500746964616c060400a5283501
 dec hello_stream len 41
 dec hello_stream type HELLO
 dec hello_stream flags 0x04
 dec hello_stream seq 76
 dec hello_stream body.magic 1448297542
 dec hello_stream body.major 1
-dec hello_stream body.minor 9
+dec hello_stream body.minor 10
 dec hello_stream body.features 504
 dec hello_stream body.id tidal
 dec hello_stream body.version 20261029
 act hello_stream accept
 vec hello_reply funeos control
-hex hello_reply 5e0001010100010400464453560201000103010009040800fc0100000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
+hex hello_reply 5e000101010001040046445356020100010301000a040800fc0100000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
 hex hello_reply 080100000801000108010002080100030801000408010005080100060801000708010008
 dec hello_reply len 94
 dec hello_reply type HELLO
@@ -33,7 +33,7 @@ dec hello_reply flags 0x01
 dec hello_reply seq 1
 dec hello_reply body.magic 1448297542
 dec hello_reply body.major 1
-dec hello_reply body.minor 9
+dec hello_reply body.minor 10
 dec hello_reply body.features 508
 dec hello_reply body.image v0.3.2-50-g59cfc7c
 dec hello_reply body.imageSeq 3002
@@ -439,6 +439,20 @@ dec open_marks body.role heard
 dec open_marks body.resumeSegment 20
 dec open_marks body.resumeSegmentAt 1040000
 act open_marks accept
+vec open_report funeos data
+hex open_report 59003800550001040001000000020b0073766364656d6f3a323032030400000000000408000000100000000000051000000102030405060708090a0b0c0d0e0f
+hex open_report 091c0001101112131415161718191a1b1c1d1e1f819b650200000000010001
+dec open_report len 89
+dec open_report type OPEN
+dec open_report flags 0x00
+dec open_report seq 85
+dec open_report body.stream 1
+dec open_report body.path svcdemo:202
+dec open_report body.atMs 0
+dec open_report body.resume 1048576
+dec open_report body.identity 000102030405060708090a0b0c0d0e0f
+dec open_report body.report 01101112131415161718191a1b1c1d1e1f819b650200000000010001
+act open_report accept
 vec role funeos data
 hex role 0b00700000000104000300000002010001
 dec role len 11
@@ -480,6 +494,22 @@ dec opened_adts body.format adts
 dec opened_adts body.identity 000102030405060708090a0b0c0d0e0f
 dec opened_adts body.delay 2048
 act opened_adts accept
+vec opened_report helper data
+hex opened_report 5a0039005600010400010000000204000100000004010001050800b4b694000000000006040044ac000007010000081000000102030405060708090a0b0c0d0e
+hex opened_report 0f0a1c0001101112131415161718191a1b1c1d1e1f819b650200000000010001
+dec opened_report len 90
+dec opened_report type OPENED
+dec opened_report flags 0x00
+dec opened_report seq 86
+dec opened_report body.stream 1
+dec opened_report body.gen 1
+dec opened_report body.timed true
+dec opened_report body.lengthSamples 9746100
+dec opened_report body.rate 44100
+dec opened_report body.format flac
+dec opened_report body.identity 000102030405060708090a0b0c0d0e0f
+dec opened_report body.report 01101112131415161718191a1b1c1d1e1f819b650200000000010001
+act opened_report accept
 vec data helper data
 hex data 24003a00000001040001000000020400010000000308000000000000000000040800664c614300000022
 dec data len 36
@@ -627,25 +657,40 @@ dec art_data body.last true
 dec art_data body.gen 1
 act art_data accept
 vec play_event funeos control
-hex play_event 2f0050001e00010800ca0000000000000002010002030400485f0300040400545d030005080000f5db6a0000000006040029000000
-dec play_event len 47
+hex play_event 9f0050001e00010800ca000000000000000708007b08356ba101000008040000000000090800388c386ba10100000a0400485f03000b160001080010f7356ba1
+hex play_event 01000002040048ee0000030100000b16000108009c1a366ba101000002040048ee0000030100010c0900616c62756d3a3130310d1c0001101112131415161718
+hex play_event 191a1b1c1d1e1f819b6502000000000100010e1000404142434445464748494a4b4c4d4e4f
+dec play_event len 159
 dec play_event type PLAY_EVENT
 dec play_event flags 0x00
 dec play_event seq 30
 dec play_event body.key 202
-dec play_event body.kind ended
-dec play_event body.positionMs 221000
-dec play_event body.playedMs 220500
-dec play_event body.unixS 1792800000
-dec play_event body.event 41
+dec play_event body.startUnixMs 1792800000123
+dec play_event body.startMs 0
+dec play_event body.endUnixMs 1792800230456
+dec play_event body.endMs 221000
+dec play_event body.action[0].unixMs 1792800061200
+dec play_event body.action[0].ms 61000
+dec play_event body.action[0].kind stop
+dec play_event body.action[1].unixMs 1792800070300
+dec play_event body.action[1].ms 61000
+dec play_event body.action[1].kind start
+dec play_event body.context album:101
+dec play_event body.report 01101112131415161718191a1b1c1d1e1f819b650200000000010001
+dec play_event body.play 404142434445464748494a4b4c4d4e4f
 act play_event accept
 vec event_ack helper control
-hex event_ack 070051001f0001040029000000
-dec event_ack len 7
+hex event_ack 3b0051001f00021700011000404142434445464748494a4b4c4d4e4f02010001021700011000505152535455565758595a5b5c5d5e5f0201000203040060ea00
+hex event_ack 00
+dec event_ack len 59
 dec event_ack type EVENT_ACK
 dec event_ack flags 0x00
 dec event_ack seq 31
-dec event_ack body.upTo 41
+dec event_ack body.answer[0].play 404142434445464748494a4b4c4d4e4f
+dec event_ack body.answer[0].result kept
+dec event_ack body.answer[1].play 505152535455565758595a5b5c5d5e5f
+dec event_ack body.answer[1].result refused
+dec event_ack body.retryMs 60000
 act event_ack accept
 vec file_open helper control
 hex file_open 1d0058042000010b00646c2f3230322e70617274020100010308008730750200000000

@@ -981,7 +981,8 @@ void Engine::decode_loop()
     uint32_t keep_key = 0;
     bool prime_after = false;
     uint32_t cur = 0;
-    uint32_t gen = 0;
+    uint32_t gen = 0, gen_stream = 0;
+    bool gen_fresh = false;
     int32_t gain_q = kUnityGain;
     int32_t tube_k = kTubeUntagged;
     uint32_t next_gen = 1;
@@ -1155,6 +1156,8 @@ void Engine::decode_loop()
         r->fmt = PcmFormat{};
         r->frames = 0;
         r->start_frame = 0;
+        r->stream = 0;
+        r->fresh = 0;
         put(r);
         if (dec) {
             gen = next_gen++;
@@ -1380,6 +1383,8 @@ void Engine::decode_loop()
             r->gain_q = kUnityGain;
             r->tube = kTubeUntagged;
             r->start_frame = frame;
+            r->stream = 0;
+            r->fresh = 0;
             live_put_.store(live_put_.load(std::memory_order_relaxed) + whole, std::memory_order_release);
             put(r);
             frame += whole;
@@ -1405,17 +1410,20 @@ void Engine::decode_loop()
             hi = len;
         return hi > lo && at >= hi - lo ? hi - 1 - lo : at;
     };
-    auto begin_track = [&](uint32_t i, uint64_t at) {
+    auto begin_track = [&](uint32_t i, uint64_t at, bool announced) {
         pace.end_track();
         cur = i;
         gen = next_gen++;
+        StreamSource* bs = ra->current_stream();
+        gen_stream = bs ? bs->stream_id() : 0;
+        gen_fresh = announced;
         gain_q = queue[i].gain ? db_to_q(queue[i].gain / 100.0) : kUnityGain;
         tube_k = queue[i].tube;
         hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec ? dec->format().rate : 0};
         frame = at;
         stall_key = key_of(i);
     };
-    auto prepare_next = [&](uint32_t i) {
+    auto prepare_next = [&](uint32_t i, StreamSource* replaces = nullptr) {
         next_path.clear();
         if (i + 1 >= queue.size() || joins(i)) {
             prime_drop();
@@ -1429,7 +1437,7 @@ void Engine::decode_loop()
             }
             prime_drop();
             ra->open_next(e.path);
-            std::shared_ptr<StreamSource> src = open_stream(e.path);
+            std::shared_ptr<StreamSource> src = open_stream(e.path, replaces);
             if (!src)
                 return;
             prime_job = ++prime_seq ? prime_seq : ++prime_seq;
@@ -1556,7 +1564,7 @@ void Engine::decode_loop()
         for (ReadAhead* r : {tail_ra, ra})
             if (StreamSource* f = r->current_stream())
                 f->set_role(StreamRole::Fade);
-        begin_track(cur + 1, 0);
+        begin_track(cur + 1, 0, true);
         event(EngineEvent::Decoding, key_of(cur));
         bool budget = false;
         for (ReadAhead* r : {tail_ra, ra})
@@ -1681,7 +1689,7 @@ void Engine::decode_loop()
                 if (ok)
                     ra->adopt_current(p, std::move(src));
             } else {
-                ok = (ra->has_next() && next_path == p) ? ra->rotate() : ra->open_current(p);
+                ok = (ra->has_next() && next_path == p) ? ra->rotate() : ra->open_current(p, !announce);
             }
             prepare_next(i);
             if (!ok) {
@@ -1741,7 +1749,7 @@ void Engine::decode_loop()
                 announce = true;
                 continue;
             }
-            begin_track(i, want);
+            begin_track(i, want, announce);
             if (announce)
                 event(EngineEvent::Decoding, key_of(i));
             return;
@@ -1914,6 +1922,7 @@ void Engine::decode_loop()
                 StreamSource* cs = ra->current_stream();
                 if (here && dec->seek(at_ms(queue[cur].begin_ms) + at)) {
                     gen = next_gen++;
+                    gen_fresh = false;
                     hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec->format().rate};
                     frame = at;
                     if (deferred)
@@ -1951,8 +1960,9 @@ void Engine::decode_loop()
         if (prime_job && (prime_index != cur + 1 || !primed_for(prime_index)))
             prime_drop();
         if (prime_job && prime_src && prime_src->ready_at(0, 1) == Ready::Changed) {
+            std::shared_ptr<StreamSource> was = prime_src;
             prime_drop();
-            preload_next();
+            prepare_next(cur, was.get());
         }
         if (stalled && !ra->current_stream() && tail_holds())
             unstall();
@@ -1981,6 +1991,8 @@ void Engine::decode_loop()
             r->fmt = PcmFormat{};
             r->frames = 0;
             r->start_frame = 0;
+            r->stream = 0;
+            r->fresh = 0;
             put(r);
             live_end_pending = false;
             live_ended();
@@ -2003,6 +2015,8 @@ void Engine::decode_loop()
             r->fmt = PcmFormat{};
             r->frames = 0;
             r->start_frame = 0;
+            r->stream = 0;
+            r->fresh = 0;
             put(r);
             end_pending = false;
             continue;
@@ -2030,7 +2044,7 @@ void Engine::decode_loop()
             uint64_t from = at_ms(queue[cur].begin_ms) + frame, to = at_ms(queue[cur].end_ms);
             if (from >= to) {
                 if (joins(cur)) {
-                    begin_track(cur + 1, 0);
+                    begin_track(cur + 1, 0, true);
                     event(EngineEvent::Decoding, key_of(cur));
                     preload_next();
                 } else {
@@ -2192,6 +2206,8 @@ void Engine::decode_loop()
                 r->gain_q = kXfadeGain;
                 r->tube = std::min(tail_tube, tube_k);
                 r->start_frame = frame;
+                r->stream = gen_stream;
+                r->fresh = gen_fresh;
                 put(r);
                 frame += m;
             }
@@ -2209,6 +2225,8 @@ void Engine::decode_loop()
         r->gain_q = mixed ? kXfadeGain : gain_q;
         r->tube = mixed ? std::min(tail_tube, tube_k) : tube_k;
         r->start_frame = frame;
+        r->stream = gen_stream;
+        r->fresh = gen_fresh;
         put(r);
         if (pace.measuring())
             pace.committed(ring_.head() - r->size, ring_put_ - uint32_t(n) * fb, cpu_now() - pace.from,

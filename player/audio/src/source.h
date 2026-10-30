@@ -57,6 +57,7 @@ public:
     }
     virtual uint32_t declared_rate() const { return 0; }
     virtual bool budgeted() const { return false; }
+    virtual uint32_t stream_id() const { return 0; }
 
     Ready ready(int64_t n) { return ready_at(pos_, n); }
     void set_waiter(StreamWaiter* w) { waiter_ = w; }
@@ -73,12 +74,12 @@ private:
     bool aborted_ = false;
 };
 
-using SourceOpener = std::function<std::shared_ptr<StreamSource>(const std::string& path)>;
+using SourceOpener = std::function<std::shared_ptr<StreamSource>(const std::string& path, StreamSource* replaces)>;
 
 void register_stream(const std::string& prefix, SourceOpener opener);
 void unregister_stream(const std::string& prefix);
 bool stream_claimed(const std::string& path);
-std::shared_ptr<StreamSource> open_stream(const std::string& path);
+std::shared_ptr<StreamSource> open_stream(const std::string& path, StreamSource* replaces = nullptr);
 
 class ReadAhead {
 public:
@@ -91,7 +92,7 @@ public:
     static std::atomic<int> inject_eio_at;
 
     bool ok() const { return buf_ != nullptr; }
-    bool open_current(const std::string& path);
+    bool open_current(const std::string& path, bool carry = false);
     bool open_next(const std::string& path);
     void adopt_current(const std::string& path, std::shared_ptr<StreamSource> s);
     bool has_next() const { return slot_[1].kind != Slot::Kind::None; }

@@ -7,6 +7,7 @@
 
 #include "../core/fx.h"
 #include "../lib/remote.h"
+#include "../svc/events.h"
 #include "../svc/page.h"
 #include "tokens.h"
 
@@ -57,6 +58,7 @@ public:
     virtual void set_pref(const std::string& id, const std::string& key, const std::string& value) = 0;
     virtual uint32_t favorite_get(const std::string& id, uint64_t key) = 0;
     virtual uint32_t favorite_set(const std::string& id, uint64_t key, bool on) = 0;
+    virtual void play_event(const std::string&, const SvcEvent&, bool) {}
 };
 
 class SvcHistory {

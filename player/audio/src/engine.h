@@ -46,6 +46,8 @@ struct EngineEvent {
     uint32_t token = 0;
     uint32_t delay = 0;
     uint32_t ms = 0;
+    uint32_t stream = 0;
+    bool fresh = false;
     PcmFormat fmt;
     SinkInfo sink;
 };

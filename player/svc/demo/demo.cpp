@@ -63,7 +63,8 @@ uint64_t hello_feats = uint64_t(1) << sp::feature::storeClear | uint64_t(1) << s
                        uint64_t(1) << sp::feature::loginRedirect | uint64_t(1) << sp::feature::role |
                        uint64_t(1) << sp::feature::marks | uint64_t(1) << sp::feature::favoriteKeys;
 std::vector<std::string> held;
-std::vector<std::string> art_script;
+std::vector<std::string> art_script, event_script;
+size_t event_at = 0;
 uint32_t art_size = 150000;
 
 struct ArtAsk {
@@ -887,6 +888,16 @@ void handle(const SvcMessage& m, int f)
                     a = c == std::string::npos ? v.size() : c + 1;
                 }
             }
+            if (b.str("key") == "events") {
+                event_script.clear();
+                event_at = 0;
+                std::string v = b.str("value");
+                for (size_t a = 0; a < v.size();) {
+                    size_t c = v.find('.', a);
+                    event_script.push_back(v.substr(a, c == std::string::npos ? std::string::npos : c - a));
+                    a = c == std::string::npos ? v.size() : c + 1;
+                }
+            }
             if (b.str("key") == "artsize")
                 art_size = (uint32_t)strtoul(b.str("value").c_str(), nullptr, 10);
             if (b.str("key") == "keys") {
@@ -970,9 +981,37 @@ void handle(const SvcMessage& m, int f)
         store_forget();
         break;
     case sp::msg::PLAY_EVENT: {
-        fprintf(stderr, "event %u key %016llx\n", (unsigned)m.body.u("event"), (unsigned long long)m.body.u("key"));
+        namespace pr = sp::val::PLAY_RESULT;
+        std::string play = m.body.str("play"), hex;
+        char b[3];
+        for (unsigned char c : play) {
+            snprintf(b, sizeof b, "%02x", c);
+            hex += b;
+        }
+        fprintf(stderr, "event %s key %016llx\n", hex.c_str(), (unsigned long long)m.body.u("key"));
+        std::string step = event_script.empty() ? "done" : event_script[std::min(event_at++, event_script.size() - 1)];
+        size_t c = step.find(':');
+        std::string what = step.substr(0, c);
+        uint32_t retry = c == std::string::npos ? 0 : (uint32_t)strtoul(step.c_str() + c + 1, nullptr, 10);
+        if (what == "crash")
+            abort();
+        if (what == "silent")
+            break;
+        uint8_t result = what == "kept"      ? pr::kept
+                         : what == "refused" ? pr::refused
+                         : what == "parked"  ? pr::parked
+                         : what == "offline" ? pr::offline
+                                             : pr::done;
+        if (what == "ghost" && !play.empty())
+            play[0] = (char)(play[0] ^ 0xff);
+        LinkWriter a;
+        a.bytes(sp::tag::PlayAnswer::play, play.data(), play.size());
+        if (what != "bare")
+            a.u8(sp::tag::PlayAnswer::result, result);
         LinkWriter w;
-        w.u32(sp::tag::EVENT_ACK::upTo, (uint32_t)m.body.u("event"));
+        w.rec(sp::tag::EVENT_ACK::answer, a);
+        if (retry)
+            w.u32(sp::tag::EVENT_ACK::retryMs, retry);
         send(sp::msg::EVENT_ACK, 0, ++seq, w);
         break;
     }
@@ -1095,6 +1134,7 @@ int main(int argc, char** argv)
     send(sp::msg::HELLO, (uint8_t)sp::flagWant, ++seq, h);
     std::vector<char> chunk(kMiB, 'c');
     DemoServer streams(kData);
+    streams.set_reports(true);
     server = &streams;
     bool busy = false;
     while (true) {

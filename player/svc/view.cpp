@@ -128,6 +128,12 @@ uint32_t SvcStream::favorite_set(const std::string& id, uint64_t key, bool on)
     return m && clock ? m->favorite_set(id, key, on, clock()) : 0;
 }
 
+void SvcStream::play_event(const std::string& id, const SvcEvent& e, bool quit)
+{
+    if (m)
+        m->play_event(id, e, quit);
+}
+
 SvcArtState SvcStream::cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
                              SvcArtFile& out)
 {

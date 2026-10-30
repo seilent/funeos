@@ -25,6 +25,7 @@
 #include "../bt/btart.h"
 #include "../bt/guard.h"
 #include "../lib/cardlog.h"
+#include "../lib/svcplay.h"
 #include "../link/library.h"
 #include "../link/server.h"
 #include "../sys/jackwatch.h"
@@ -382,6 +383,8 @@ public:
     bool file_read(FileRead& fr);
     void svc_lyrics_ready(const std::string& path);
     void svc_art_ready(const std::string& id, const std::string& ref);
+    void svc_report(const std::string& id, uint32_t stream, const std::string& report);
+    void svc_quit();
     bool svc_cover_of(uint32_t track, std::string& id, std::string& ref) const;
     void link_lyrics_changed(uint64_t id);
     const Lyrics* link_lyrics(uint64_t id) const;
@@ -683,7 +686,7 @@ private:
     SvcPage* svc_on(PageId id);
     void svc_row_verb(const std::string& verb, int64_t now);
     void svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, uint32_t start, const std::string& verb,
-                      const std::string& title, int64_t now);
+                      const std::string& title, const std::string& origin, int64_t now);
     bool svc_fetch_shown();
     void svc_fetch_tick(int64_t now);
     bool svc_fetch_reply(const SvcPageReply& r, int64_t now);
@@ -1198,6 +1201,8 @@ private:
     void play_tile(int64_t now);
     void record_play();
     void track_play();
+    bool svc_play_row(uint32_t key, SvcPlayRow& row) const;
+    void svc_plays_send(bool quit);
     void card_log_tick(int64_t now);
     int64_t boot_now() const;
     void rebuild_quickplay();
@@ -1466,6 +1471,7 @@ private:
     PlayLog* playlog_ = nullptr;
     CardLog* cardlog_ = nullptr;
     PlayTracker tracker_;
+    SvcPlays svc_plays_{svc_boot_hash()};
     mutable GenreCache genre_cache_;
     std::function<int64_t()> boot_;
     Favorites* favs_ = nullptr;
@@ -1641,7 +1647,7 @@ private:
     SvcRow svc_row_;
     int svc_item_ = -1;
     struct SvcFetch {
-        std::string id, verb, title;
+        std::string id, verb, title, origin;
         SvcFeed feed;
     };
     SvcFetch svc_fetch_;

@@ -43,6 +43,7 @@ struct SvcStream : StreamSend, SvcSend, SvcArt, SvcHistory {
     void set_pref(const std::string& id, const std::string& key, const std::string& value) override;
     uint32_t favorite_get(const std::string& id, uint64_t key) override;
     uint32_t favorite_set(const std::string& id, uint64_t key, bool on) override;
+    void play_event(const std::string& id, const SvcEvent& e, bool quit) override;
     SvcArtState cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
                       SvcArtFile& out) override;
     bool artist(const std::string& id, const std::string& ref, const std::string& name) override;

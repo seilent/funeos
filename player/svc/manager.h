@@ -17,6 +17,7 @@
 #include "../lib/artstore.h"
 #include "../lib/hold.h"
 #include "../lib/remote.h"
+#include "../lib/svcplay.h"
 #include "broker.h"
 #include "builtin.h"
 #include "events.h"
@@ -115,6 +116,9 @@ struct SvcOptions {
     std::function<void(bool)> net_hold;
     std::function<void(const std::string& id, const std::vector<TrackView>& views)> on_tracks;
     std::function<void(const std::string& id, uint64_t key)> on_lyrics;
+    std::function<int64_t()> boot_ms;
+    std::string boot_id = kSvcBootId;
+    int64_t play_wait_ms = kSvcPlayWaitMs, play_sent_ms = kSvcPlaySentMs;
     int cover_px = 0, picture_px = 0;
     int art_first_ms = 45000, art_next_ms = (int)svcproto::requestTimeoutMs, art_busy_ms = 30000;
     int64_t art_miss_ms = 24ll * 3600 * 1000;
@@ -128,6 +132,12 @@ struct SvcOptions {
 };
 
 constexpr size_t kSvcArtWants = 32;
+constexpr size_t kSvcReportsQueued = 16;
+
+struct SvcReport {
+    std::string id, report;
+    uint32_t stream = 0;
+};
 constexpr size_t kSvcArtMisses = 1024;
 
 enum SvcNeed : uint32_t {
@@ -219,7 +229,7 @@ public:
     bool art_loaded(const std::string& id) const;
     uint64_t art_bytes(const std::string& id) const;
     bool ping_out(const std::string& id) const;
-    uint32_t play_event(const std::string& id, const SvcEvent& e);
+    uint32_t play_event(const std::string& id, const SvcEvent& e, bool quit = false);
     const SvcEvents& events() const { return events_; }
     void track_want(const std::string& path);
     void keep_tracks(const std::set<std::string>& paths, const std::vector<uint64_t>& history);
@@ -245,6 +255,7 @@ public:
     uint32_t favorite_get(const std::string& id, const std::vector<uint64_t>& keys, int64_t now);
     uint32_t favorite_set(const std::string& id, uint64_t key, bool on, int64_t now);
     std::vector<SvcFavReply> take_favs();
+    std::vector<SvcReport> take_reports();
     void login_start(const std::string& id, int64_t now, bool phone = false);
     bool login_redirect(const std::string& id, uint32_t seq, const std::string& url, int64_t now);
     void login_cancel(const std::string& id, int64_t now);
@@ -340,6 +351,8 @@ private:
         std::string login_url;
         std::set<std::string> keys_held;
         bool keys_known = false;
+        int64_t play_force = 0;
+        bool clock_told = false;
         std::vector<ArtWant> art_wants;
         std::map<std::string, ArtFile> art_files;
         std::map<std::string, int64_t> art_miss;
@@ -422,6 +435,7 @@ private:
     void reply_error(uint8_t type, uint16_t seq, uint8_t code);
     void push_env(bool all);
     void push_wants();
+    void push_plays();
     void attach_streams();
     void detach_streams(Run& r);
     void wake_main();
@@ -430,8 +444,11 @@ private:
     void sample(int64_t now);
     bool post(Job j);
     void run_fault(SvcFault f, int64_t now);
-    void flush_events();
+    void flush_events(bool quit = false);
     void post_keep();
+    bool events_want(const std::string& id, int64_t now);
+    void prune_events();
+    int64_t boot_now() const;
     void take_done(int64_t now);
     void io_loop();
     void writer_loop();
@@ -504,7 +521,7 @@ private:
 
     bool link_up_ = false, bulk_ = false, bulk_set_ = false, debug_ = false;
     uint32_t link_gen_ = 0;
-    int64_t clock_ms_ = 0, anchor_s_ = 0;
+    int64_t clock_ms_ = 0, anchor_s_ = 0, clock_boot_ = 0;
     uint8_t clock_src_ = 0;
     bool clock_set_ = false;
 
@@ -532,6 +549,9 @@ private:
 
     std::map<std::string, std::shared_ptr<RemoteHub>> hubs_;
     SvcEvents events_;
+    uint64_t boot_hash_ = 0;
+    std::mutex report_mu_;
+    std::vector<SvcReport> reports_;
     std::set<std::string> want_paths_;
     std::string tracks_path_;
     uint64_t tracks_key_ = 0;

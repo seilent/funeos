@@ -202,6 +202,12 @@ RemoteSource::RemoteSource(std::shared_ptr<RemoteHub> hub, std::shared_ptr<Remot
 
 RemoteSource::~RemoteSource() { hub_->close(ring_->id); }
 
+std::string RemoteSource::report() const
+{
+    std::lock_guard<std::mutex> g(ring_->mu);
+    return ring_->report;
+}
+
 int64_t RemoteSource::size() const
 {
     std::lock_guard<std::mutex> g(ring_->mu);
@@ -366,9 +372,14 @@ RemoteHub::RemoteHub(std::string id) : id_(std::move(id)) {}
 
 RemoteHub::~RemoteHub() = default;
 
-std::shared_ptr<fa::StreamSource> RemoteHub::open(const std::string& path)
+std::shared_ptr<fa::StreamSource> RemoteHub::open(const std::string& path, fa::StreamSource* replaces)
 {
     auto ring = std::make_shared<RemoteRing>();
+    const RemoteSource* was = dynamic_cast<const RemoteSource*>(replaces);
+    if (was && was->hub() == this) {
+        ring->report = was->report();
+        close(was->stream_id());
+    }
     {
         std::lock_guard<std::mutex> g(mu_);
         ring->id = ++next_ ? next_ : ++next_;
@@ -406,6 +417,8 @@ void RemoteHub::open_locked(RemoteRing& r)
         r.wire = wire_role(r.role);
         w.u8(t::role, r.wire);
     }
+    if (!r.report.empty())
+        w.bytes(t::report, r.report.data(), r.report.size());
     r.asked = true;
     r.opened = false;
     r.seek_out = false;
@@ -610,7 +623,22 @@ void RemoteHub::tick()
 
 SvcFault RemoteHub::handle(const SvcMessage& m, int64_t now_ms, const void* owner)
 {
-    std::lock_guard<std::mutex> g(mu_);
+    std::string report;
+    SvcFault f;
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        f = handle_locked(m, now_ms, owner, report);
+    }
+    if (!report.empty()) {
+        std::lock_guard<std::mutex> g(fn_mu_);
+        if (report_)
+            report_((uint32_t)m.body.u("stream"), report);
+    }
+    return f;
+}
+
+SvcFault RemoteHub::handle_locked(const SvcMessage& m, int64_t now_ms, const void* owner, std::string& report)
+{
     uint32_t id = (uint32_t)m.body.u("stream");
     auto it = rings_.find(id);
     if (!attached_ || owner != owner_) {
@@ -643,6 +671,10 @@ SvcFault RemoteHub::handle(const SvcMessage& m, int64_t now_ms, const void* owne
     switch (m.frame.type) {
     case sp::msg::OPENED:
         f = opened(r, m.body);
+        if (f == SvcFault::None && m.body.has("report")) {
+            r.report = m.body.str("report");
+            report = r.report;
+        }
         break;
     case sp::msg::DATA:
         f = data(r, m.body, now_ms);

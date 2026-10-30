@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "9"},
+    {"minor", "10"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -128,6 +128,7 @@ inline constexpr EnumValue kEnums[] = {
     {"HOLD_REASON", 2, "api"},
     {"HOLD_REASON", 3, "login"},
     {"HOLD_REASON", 4, "art"},
+    {"HOLD_REASON", 5, "report"},
     {"LOGIN_KIND", 0, "deviceCode"},
     {"LOGIN_KIND", 1, "pkce"},
     {"LOGIN_STATUS", 0, "pending"},
@@ -167,11 +168,15 @@ inline constexpr EnumValue kEnums[] = {
     {"FILE_MODE", 1, "create"},
     {"FILE_MODE", 2, "rdwr"},
     {"FILE_MODE", 3, "truncPart"},
-    {"EVENT_KIND", 0, "started"},
-    {"EVENT_KIND", 1, "position"},
-    {"EVENT_KIND", 2, "ended"},
+    {"PLAY_ACTION", 0, "stop"},
+    {"PLAY_ACTION", 1, "start"},
+    {"PLAY_RESULT", 0, "done"},
+    {"PLAY_RESULT", 1, "kept"},
+    {"PLAY_RESULT", 2, "refused"},
+    {"PLAY_RESULT", 3, "parked"},
+    {"PLAY_RESULT", 4, "offline"},
 };
-inline constexpr int kEnumCount = 74;
+inline constexpr int kEnumCount = 79;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "helper", "req"},
@@ -320,6 +325,7 @@ inline constexpr Tag kTags[] = {
     {"OPEN", 6, "role", "STREAM_ROLE", Kind::Enum, false},
     {"OPEN", 7, "resumeSegment", "u32", Kind::U32, false},
     {"OPEN", 8, "resumeSegmentAt", "u64", Kind::U64, false},
+    {"OPEN", 9, "report", "bytes", Kind::Bytes, false, 64u, 0},
     {"OPENED", 1, "stream", "u32", Kind::U32, false},
     {"OPENED", 2, "gen", "u32", Kind::U32, false},
     {"OPENED", 3, "size", "u64", Kind::U64, false},
@@ -329,6 +335,7 @@ inline constexpr Tag kTags[] = {
     {"OPENED", 7, "format", "FORMAT", Kind::Enum, false},
     {"OPENED", 8, "identity", "bytes", Kind::Bytes, false, 32u, 0},
     {"OPENED", 9, "delay", "u32", Kind::U32, false},
+    {"OPENED", 10, "report", "bytes", Kind::Bytes, false, 64u, 0},
     {"DATA", 1, "stream", "u32", Kind::U32, false},
     {"DATA", 2, "gen", "u32", Kind::U32, false},
     {"DATA", 3, "offset", "u64", Kind::U64, false},
@@ -368,12 +375,21 @@ inline constexpr Tag kTags[] = {
     {"ART_DATA", 5, "last", "bool", Kind::Bool, false},
     {"ART_DATA", 6, "gen", "u32", Kind::U32, false},
     {"PLAY_EVENT", 1, "key", "u64", Kind::U64, false},
-    {"PLAY_EVENT", 2, "kind", "EVENT_KIND", Kind::Enum, false},
-    {"PLAY_EVENT", 3, "positionMs", "u32", Kind::U32, false},
-    {"PLAY_EVENT", 4, "playedMs", "u32", Kind::U32, false},
-    {"PLAY_EVENT", 5, "unixS", "i64", Kind::I64, false},
-    {"PLAY_EVENT", 6, "event", "u32", Kind::U32, false},
-    {"EVENT_ACK", 1, "upTo", "u32", Kind::U32, false},
+    {"PLAY_EVENT", 7, "startUnixMs", "i64", Kind::I64, false},
+    {"PLAY_EVENT", 8, "startMs", "u32", Kind::U32, false},
+    {"PLAY_EVENT", 9, "endUnixMs", "i64", Kind::I64, false},
+    {"PLAY_EVENT", 10, "endMs", "u32", Kind::U32, false},
+    {"PLAY_EVENT", 11, "action", "PlayAction", Kind::Rec, true, 0, 64},
+    {"PLAY_EVENT", 12, "context", "str", Kind::Str, false, 128u, 0},
+    {"PLAY_EVENT", 13, "report", "bytes", Kind::Bytes, false, 64u, 0},
+    {"PLAY_EVENT", 14, "play", "bytes", Kind::Bytes, false, 16u, 0},
+    {"PlayAction", 1, "unixMs", "i64", Kind::I64, false},
+    {"PlayAction", 2, "ms", "u32", Kind::U32, false},
+    {"PlayAction", 3, "kind", "PLAY_ACTION", Kind::Enum, false},
+    {"EVENT_ACK", 2, "answer", "PlayAnswer", Kind::Rec, true, 0, 16},
+    {"EVENT_ACK", 3, "retryMs", "u32", Kind::U32, false},
+    {"PlayAnswer", 1, "play", "bytes", Kind::Bytes, false, 16u, 0},
+    {"PlayAnswer", 2, "result", "PLAY_RESULT", Kind::Enum, false},
     {"FILE_OPEN", 1, "path", "str", Kind::Str, false, 128u, 0},
     {"FILE_OPEN", 2, "mode", "FILE_MODE", Kind::Enum, false},
     {"FILE_OPEN", 3, "reserve", "u64", Kind::U64, false},
@@ -445,12 +461,12 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false, 64u, 0},
 };
-inline constexpr int kTagCount = 216;
+inline constexpr int kTagCount = 227;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 9;
+inline constexpr int64_t minor = 10;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -620,6 +636,7 @@ inline constexpr uint8_t download = 1;
 inline constexpr uint8_t api = 2;
 inline constexpr uint8_t login = 3;
 inline constexpr uint8_t art = 4;
+inline constexpr uint8_t report = 5;
 }
 namespace LOGIN_KIND {
 inline constexpr uint8_t deviceCode = 0;
@@ -676,10 +693,16 @@ inline constexpr uint8_t create = 1;
 inline constexpr uint8_t rdwr = 2;
 inline constexpr uint8_t truncPart = 3;
 }
-namespace EVENT_KIND {
-inline constexpr uint8_t started = 0;
-inline constexpr uint8_t position = 1;
-inline constexpr uint8_t ended = 2;
+namespace PLAY_ACTION {
+inline constexpr uint8_t stop = 0;
+inline constexpr uint8_t start = 1;
+}
+namespace PLAY_RESULT {
+inline constexpr uint8_t done = 0;
+inline constexpr uint8_t kept = 1;
+inline constexpr uint8_t refused = 2;
+inline constexpr uint8_t parked = 3;
+inline constexpr uint8_t offline = 4;
 }
 }
 
@@ -827,6 +850,7 @@ inline constexpr uint8_t identity = 5;
 inline constexpr uint8_t role = 6;
 inline constexpr uint8_t resumeSegment = 7;
 inline constexpr uint8_t resumeSegmentAt = 8;
+inline constexpr uint8_t report = 9;
 }
 namespace OPENED {
 inline constexpr uint8_t stream = 1;
@@ -838,6 +862,7 @@ inline constexpr uint8_t rate = 6;
 inline constexpr uint8_t format = 7;
 inline constexpr uint8_t identity = 8;
 inline constexpr uint8_t delay = 9;
+inline constexpr uint8_t report = 10;
 }
 namespace DATA {
 inline constexpr uint8_t stream = 1;
@@ -901,14 +926,27 @@ inline constexpr uint8_t gen = 6;
 }
 namespace PLAY_EVENT {
 inline constexpr uint8_t key = 1;
-inline constexpr uint8_t kind = 2;
-inline constexpr uint8_t positionMs = 3;
-inline constexpr uint8_t playedMs = 4;
-inline constexpr uint8_t unixS = 5;
-inline constexpr uint8_t event = 6;
+inline constexpr uint8_t startUnixMs = 7;
+inline constexpr uint8_t startMs = 8;
+inline constexpr uint8_t endUnixMs = 9;
+inline constexpr uint8_t endMs = 10;
+inline constexpr uint8_t action = 11;
+inline constexpr uint8_t context = 12;
+inline constexpr uint8_t report = 13;
+inline constexpr uint8_t play = 14;
+}
+namespace PlayAction {
+inline constexpr uint8_t unixMs = 1;
+inline constexpr uint8_t ms = 2;
+inline constexpr uint8_t kind = 3;
 }
 namespace EVENT_ACK {
-inline constexpr uint8_t upTo = 1;
+inline constexpr uint8_t answer = 2;
+inline constexpr uint8_t retryMs = 3;
+}
+namespace PlayAnswer {
+inline constexpr uint8_t play = 1;
+inline constexpr uint8_t result = 2;
 }
 namespace FILE_OPEN {
 inline constexpr uint8_t path = 1;

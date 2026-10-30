@@ -1,7 +1,7 @@
 const uuid acea834d-5b8f-48c8-bacf-193072b2d711
 const magic 0x56534446
 const major 1
-const minor 9
+const minor 10
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 61434
@@ -101,6 +101,7 @@ enum HOLD_REASON 1 download
 enum HOLD_REASON 2 api
 enum HOLD_REASON 3 login
 enum HOLD_REASON 4 art
+enum HOLD_REASON 5 report
 enum LOGIN_KIND 0 deviceCode
 enum LOGIN_KIND 1 pkce
 enum LOGIN_STATUS 0 pending
@@ -140,9 +141,13 @@ enum FILE_MODE 0 read
 enum FILE_MODE 1 create
 enum FILE_MODE 2 rdwr
 enum FILE_MODE 3 truncPart
-enum EVENT_KIND 0 started
-enum EVENT_KIND 1 position
-enum EVENT_KIND 2 ended
+enum PLAY_ACTION 0 stop
+enum PLAY_ACTION 1 start
+enum PLAY_RESULT 0 done
+enum PLAY_RESULT 1 kept
+enum PLAY_RESULT 2 refused
+enum PLAY_RESULT 3 parked
+enum PLAY_RESULT 4 offline
 msg HELLO 0x01 helper req
 msg PING 0x02 both req
 msg QUIT 0x03 funeos push
@@ -285,6 +290,7 @@ tag OPEN 5 identity bytes one 32
 tag OPEN 6 role STREAM_ROLE one
 tag OPEN 7 resumeSegment u32 one
 tag OPEN 8 resumeSegmentAt u64 one
+tag OPEN 9 report bytes one 64
 tag OPENED 1 stream u32 one
 tag OPENED 2 gen u32 one
 tag OPENED 3 size u64 one
@@ -294,6 +300,7 @@ tag OPENED 6 rate u32 one
 tag OPENED 7 format FORMAT one
 tag OPENED 8 identity bytes one 32
 tag OPENED 9 delay u32 one
+tag OPENED 10 report bytes one 64
 tag DATA 1 stream u32 one
 tag DATA 2 gen u32 one
 tag DATA 3 offset u64 one
@@ -333,12 +340,21 @@ tag ART_DATA 4 data bytes one 57344
 tag ART_DATA 5 last bool one
 tag ART_DATA 6 gen u32 one
 tag PLAY_EVENT 1 key u64 one
-tag PLAY_EVENT 2 kind EVENT_KIND one
-tag PLAY_EVENT 3 positionMs u32 one
-tag PLAY_EVENT 4 playedMs u32 one
-tag PLAY_EVENT 5 unixS i64 one
-tag PLAY_EVENT 6 event u32 one
-tag EVENT_ACK 1 upTo u32 one
+tag PLAY_EVENT 7 startUnixMs i64 one
+tag PLAY_EVENT 8 startMs u32 one
+tag PLAY_EVENT 9 endUnixMs i64 one
+tag PLAY_EVENT 10 endMs u32 one
+tag PLAY_EVENT 11 action PlayAction list:64
+tag PLAY_EVENT 12 context str one 128
+tag PLAY_EVENT 13 report bytes one 64
+tag PLAY_EVENT 14 play bytes one 16
+tag PlayAction 1 unixMs i64 one
+tag PlayAction 2 ms u32 one
+tag PlayAction 3 kind PLAY_ACTION one
+tag EVENT_ACK 2 answer PlayAnswer list:16
+tag EVENT_ACK 3 retryMs u32 one
+tag PlayAnswer 1 play bytes one 16
+tag PlayAnswer 2 result PLAY_RESULT one
 tag FILE_OPEN 1 path str one 128
 tag FILE_OPEN 2 mode FILE_MODE one
 tag FILE_OPEN 3 reserve u64 one

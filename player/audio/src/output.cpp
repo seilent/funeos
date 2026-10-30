@@ -338,6 +338,8 @@ void Engine::output_loop()
         uint64_t start_frame;
         uint32_t gen, track;
         PcmFormat fmt;
+        uint32_t stream;
+        bool fresh;
     } bounds[kMaxBounds];
     uint32_t nb = 0;
     Bound playing{};
@@ -708,8 +710,14 @@ void Engine::output_loop()
             ev.track = playing.track;
             ev.fmt = playing.fmt;
             ev.sink = info;
-            if (playing.track != kLiveTrack && events_out_.push(ev))
+            ev.stream = playing.stream;
+            ev.fresh = playing.fresh;
+            if (playing.track == kLiveTrack)
+                continue;
+            if (events_out_.push(ev))
                 started = true;
+            else
+                fprintf(stderr, "funeos: output: started %u lost, event queue full\n", playing.track);
         }
         if (have_playing && hw >= playing.pos)
             publish_pos(playing.start_frame + (hw - playing.pos));
@@ -1645,7 +1653,8 @@ void Engine::output_loop()
                 memmove(&bounds[0], &bounds[1], sizeof(Bound) * (kMaxBounds - 1));
                 nb--;
             }
-            bounds[nb++] = Bound{written + fill, r->start_frame + consumed, r->gen, r->track, r->fmt};
+            bounds[nb++] = Bound{written + fill, r->start_frame + consumed, r->gen, r->track, r->fmt, r->stream,
+                                 r->fresh != 0};
             last_gen = r->gen;
             written_gen_ = r->gen;
         }

@@ -318,7 +318,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     core/clock.cpp core/jpeg.cpp core/late.cpp core/log.cpp core/markers.cpp
     core/gesture.cpp core/scroll.cpp gfx/backdrop.cpp gfx/bidi.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/shape.cpp
     gfx/mip.cpp gfx/warp.cpp lib/arena.cpp lib/remote.cpp lib/art.cpp lib/artstore.cpp lib/render.cpp lib/cards.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
-    lib/bootlogo.cpp lib/m3u.cpp lib/persist.cpp lib/playlists.cpp lib/playlog.cpp lib/cardlog.cpp lib/ogg.cpp lib/rules.cpp lib/scan.cpp lib/search.cpp lib/section.cpp lib/tags.cpp lib/util.cpp
+    lib/bootlogo.cpp lib/m3u.cpp lib/persist.cpp lib/playlists.cpp lib/playlog.cpp lib/cardlog.cpp lib/ogg.cpp lib/rules.cpp lib/scan.cpp lib/search.cpp lib/section.cpp lib/svcplay.cpp lib/tags.cpp lib/util.cpp
     sys/backlight.cpp sys/battery.cpp sys/carddir.cpp sys/fat.cpp sys/fatdir.cpp sys/led.cpp sys/memgate.cpp sys/rtc.cpp sys/sd.cpp sys/sleep.cpp
     sys/sleeprun.cpp sys/sys.cpp sys/charge.cpp sys/mtp.cpp sys/uac.cpp lib/folders.cpp app/readers.cpp app/powerdown.cpp
     link/library.cpp ui/linklib.cpp
@@ -362,7 +362,7 @@ fbflags=(-I"$fb_dir/lib" -DHAVE_STDLIB_H=1 -DHAVE_STRING_H=1 -DHAVE_MEMORY_H=1 -
 tidal_src=(svc/tidal/creds.cpp svc/tidal/keys.cpp svc/tidal/port.cpp svc/tidal/store.cpp svc/tidal/auth.cpp svc/tidal/api.cpp
     svc/tidal/service.cpp svc/tidal/catalog.cpp svc/tidal/rows.cpp svc/tidal/embedded.cpp svc/tidal/manifest.cpp
     svc/tidal/fmp4.cpp svc/tidal/mp4idx.cpp svc/tidal/adts.cpp svc/tidal/flacseek.cpp svc/tidal/stream.cpp
-    svc/tidal/quality.cpp svc/tidal/art.cpp)
+    svc/tidal/quality.cpp svc/tidal/art.cpp svc/tidal/report.cpp)
 ((net)) && tests+=(tests/tidal_test.cpp tests/tidalstream_test.cpp "${tidal_src[@]}") && tools+=(svc/tidal/main.cpp)
 svc_link=(svc/ipc.cpp svc/manifest.cpp link/frame.cpp net/url.cpp audio/src/eq.cpp)
 svc_net=(net/clock.cpp net/sntp.cpp net/dns.cpp net/http.cpp net/net.cpp net/tls.cpp core/jpeg.cpp core/json.cpp core/log.cpp
@@ -588,7 +588,7 @@ compile() {
         pool binary "$dir/funeos-svcdemo" "$cxx" "$@" "$ob"/svc_demo_{demo,streams,manifest}.cpp.o "$ob"/svc_{ipc,manifest}.cpp.o \
             "$ob/link_frame.cpp.o" "$ob/net_url.cpp.o" "$eqo" -lpthread
         pool binary "$dir/funeos-tidal" "$cxx" "$@" "$ob"/svc_tidal_{main,creds,keys,port,store,auth,api,service,catalog,rows}.cpp.o \
-            "$ob"/svc_tidal_{manifest,fmp4,mp4idx,adts,flacseek,stream,quality,art}.cpp.o "$ob/tidal0_embedded.cpp.o" \
+            "$ob"/svc_tidal_{manifest,fmp4,mp4idx,adts,flacseek,stream,quality,art,report}.cpp.o "$ob/tidal0_embedded.cpp.o" \
             "$ob"/svc_{ipc,manifest}.cpp.o "$ob"/{link_frame,net_url,net_clock,net_sntp,net_dns,net_http,net_net}.cpp.o \
             "$ob"/{core_jpeg,core_json,core_log,lib_util}.cpp.o "$ob/net0_tls.cpp.o" "${mobj0[@]}" "$eqo" -lpthread \
             -Wl,--gc-sections

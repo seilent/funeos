@@ -41,7 +41,7 @@ struct RemoteRing {
     uint64_t length = 0, start = 0, delay = 0;
     uint32_t rate = 0;
     uint8_t format = 0;
-    std::string identity;
+    std::string identity, report;
     uint32_t seek_to = 0;
     int64_t lo = 0, hi = 0, limit = 0, read_hi = 0, credit_lo = 0;
     fa::StreamRole role = fa::StreamRole::Next;
@@ -95,8 +95,10 @@ public:
     uint32_t declared_rate() const override;
     bool budgeted() const override { return true; }
 
-    uint32_t stream_id() const { return ring_->id; }
+    uint32_t stream_id() const override { return ring_->id; }
     size_t fill_points() const;
+    const RemoteHub* hub() const { return hub_.get(); }
+    std::string report() const;
 
 private:
     std::shared_ptr<RemoteHub> hub_;
@@ -119,7 +121,7 @@ public:
 
     const std::string& id() const { return id_; }
     std::string prefix() const { return id_ + ":"; }
-    std::shared_ptr<fa::StreamSource> open(const std::string& path);
+    std::shared_ptr<fa::StreamSource> open(const std::string& path, fa::StreamSource* replaces = nullptr);
     void set_notify(std::function<void()> fn)
     {
         std::lock_guard<std::mutex> g(fn_mu_);
@@ -129,6 +131,11 @@ public:
     {
         std::lock_guard<std::mutex> g(fn_mu_);
         wake_ = std::move(fn);
+    }
+    void set_report(std::function<void(uint32_t stream, const std::string& report)> fn)
+    {
+        std::lock_guard<std::mutex> g(fn_mu_);
+        report_ = std::move(fn);
     }
     void attach(Send send, const void* owner, uint64_t feats);
     void detach();
@@ -161,6 +168,7 @@ private:
     void open_locked(RemoteRing& r);
     void credit_locked(RemoteRing& r, bool force);
     std::shared_ptr<RemoteRing> find(uint32_t stream);
+    SvcFault handle_locked(const SvcMessage& m, int64_t now_ms, const void* owner, std::string& report);
     SvcFault opened(RemoteRing& r, const LinkBody& b);
     SvcFault data(RemoteRing& r, const LinkBody& b, int64_t now_ms);
     SvcFault seeked(RemoteRing& r, const LinkBody& b);
@@ -185,6 +193,7 @@ private:
     const void* owner_ = nullptr;
     std::mutex fn_mu_;
     std::function<void()> notify_, wake_;
+    std::function<void(uint32_t, const std::string&)> report_;
     RemoteStat stat_;
 };
 

@@ -66,7 +66,7 @@ bool stream_claimed(const std::string& path)
     return false;
 }
 
-std::shared_ptr<StreamSource> open_stream(const std::string& path)
+std::shared_ptr<StreamSource> open_stream(const std::string& path, StreamSource* replaces)
 {
     Streams& st = streams();
     SourceOpener fn;
@@ -76,7 +76,7 @@ std::shared_ptr<StreamSource> open_stream(const std::string& path)
             if (has_prefix(path, e.first))
                 fn = e.second;
     }
-    return fn ? fn(path) : nullptr;
+    return fn ? fn(path, replaces) : nullptr;
 }
 
 int64_t StreamSource::read(void* dst, int64_t n)
@@ -195,7 +195,7 @@ static int open_file(const std::string& path, int64_t& size)
     return fd;
 }
 
-bool ReadAhead::open_current(const std::string& path)
+bool ReadAhead::open_current(const std::string& path, bool carry)
 {
     Slot& s = slot_[0];
     if (s.kind == Slot::Kind::Stream && s.path == path && s.stream && !s.stream->timed() &&
@@ -205,9 +205,11 @@ bool ReadAhead::open_current(const std::string& path)
         s.stream->seek(0);
         return true;
     }
+    std::shared_ptr<StreamSource> was = carry && s.kind == Slot::Kind::Stream && s.path == path ? s.stream : nullptr;
     close_all();
     if (stream_claimed(path)) {
-        s.stream = open_stream(path);
+        s.stream = open_stream(path, was.get());
+        was.reset();
         if (!s.stream)
             return false;
         s.kind = Slot::Kind::Stream;

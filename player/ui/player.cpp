@@ -1540,11 +1540,11 @@ void Player::next()
     }
 }
 
-void Player::edge(PlayEdge::Kind k, uint32_t key, int64_t pos)
+void Player::edge(PlayEdge::Kind k, uint32_t key, int64_t pos, uint32_t stream, bool fresh)
 {
     if (edges_.size() >= kEdgesKept)
         edges_.erase(edges_.begin());
-    edges_.push_back({k, key, pos, boot_ ? boot_() : clock_ms(CLOCK_BOOTTIME)});
+    edges_.push_back({k, key, pos, boot_ ? boot_() : clock_ms(CLOCK_BOOTTIME), stream, fresh});
 }
 
 void Player::prev()
@@ -1943,9 +1943,13 @@ bool Player::tick(int64_t now)
             }
             if (ev.type == fa::EngineEvent::LiveEnded)
                 live_ended_ = ev.token;
+            bool going = session_.status() != fa::Session::Status::Stopped;
             session_.handle(ev);
+            if (ev.type == fa::EngineEvent::Ended && going && session_.status() == fa::Session::Status::Stopped)
+                edge(PlayEdge::Ended, current_key(), duration_ms());
             if (ev.type == fa::EngineEvent::Started) {
-                edge(PlayEdge::Started, ev.track, current_key() == ev.track ? position_ms() : 0);
+                if (current_key() == ev.track)
+                    edge(PlayEdge::Started, ev.track, position_ms(), ev.stream, ev.fresh);
                 rate_ = ev.fmt.rate;
                 rate_key_ = ev.track;
                 out_format_ = ev.sink.format;

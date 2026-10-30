@@ -72,7 +72,7 @@ struct DemoAsk {
     uint64_t resume = 0;
     int64_t segment = -1;
     uint64_t segment_at = 0;
-    std::string path;
+    std::string path, report;
 };
 
 class DemoServer {
@@ -88,6 +88,7 @@ public:
     void set_timed(bool on) { timed_ = on; }
     void set_starve(bool on) { starve_ = on; }
     void set_marks(bool on) { marks_ = on; }
+    void set_reports(bool on) { reports_ = on; }
     void set_lost(uint64_t key, uint64_t frames)
     {
         lost_key_ = key;
@@ -132,7 +133,8 @@ private:
     int fd_;
     std::string ident_ = "1";
     bool drip_ = false, sized_ = true, changes_ = false, cross_ = false, timed_ = true, starve_ = false, lengths_ = true;
-    bool marks_ = false, log_ = false;
+    bool marks_ = false, log_ = false, reports_ = false;
+    uint32_t report_seq_ = 0;
     uint64_t lost_key_ = 0, lost_ = 0;
     DemoFault fault_ = DemoFault::None;
     uint64_t change_key_ = 0, change_after_ = UINT64_MAX;

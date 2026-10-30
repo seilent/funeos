@@ -119,10 +119,12 @@ private:
 };
 
 struct PlayEdge {
-    enum Kind : uint8_t { Started, Seek };
+    enum Kind : uint8_t { Started, Seek, Ended };
     Kind kind = Started;
     uint32_t key = 0;
     int64_t pos_ms = 0, boot_ms = 0;
+    uint32_t stream = 0;
+    bool fresh = false;
 };
 
 struct PlaySample {

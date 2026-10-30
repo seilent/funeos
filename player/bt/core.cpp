@@ -2903,6 +2903,10 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
     flag(p, "Trusted", d.trusted);
     flag(p, "Connected", d.connected);
     flag(p, "ServicesResolved", d.resolved);
+    bool new_uuids = p.count("UUIDs") != 0;
+    std::vector<std::string> was_uuids;
+    if (new_uuids)
+        was_uuids = d.uuids;
     strs(p, "UUIDs", d.uuids);
     if (d.connected && !was_conn) {
         d.connected_at = now;
@@ -2967,7 +2971,14 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
         }
         sink_prev_.clear();
     }
+    if (new_uuids && was_conn && d.connected &&
+        (has(was_uuids, peer_uuid(m_.role)) != has(d.uuids, peer_uuid(m_.role)) ||
+         has(was_uuids, role_uuid(m_.role)) != has(d.uuids, role_uuid(m_.role))))
+        d.checked = false;
     if (d.resolved && !was_res)
+        check_device(d, now);
+    else if (d.connected && !was_conn && !d.window_paired && m_.role == BtRole::Headphones && !sink_gated() &&
+             !removing_.count(d.path) && has(d.uuids, kBtSinkUuid))
         check_device(d, now);
 }
 

@@ -1046,6 +1046,15 @@ void Engine::decode_loop()
         prime_src.reset();
         prime_path.clear();
     };
+    auto free_sources = [&]() {
+        keep_dec.reset();
+        keep_src = nullptr;
+        prime_drop();
+        ra_.close_all();
+        if (spare)
+            spare->close_all();
+        next_path.clear();
+    };
     auto key_of = [&](uint32_t i) { return i < keys.size() ? keys[i] : i; };
     auto primed_for = [&](uint32_t i) {
         return prime_job && i < queue.size() && prime_path == queue[i].path && prime_begin == queue[i].begin_ms &&
@@ -1262,8 +1271,7 @@ void Engine::decode_loop()
             live_ended();
         end_live();
         dec.reset();
-        keep_dec.reset();
-        prime_drop();
+        free_sources();
         pending.on = false;
         reopen_cur = false;
         flush_all();
@@ -1437,8 +1445,7 @@ void Engine::decode_loop()
     auto park = [&](uint32_t i) {
         unstall();
         dec.reset();
-        keep_dec.reset();
-        prime_drop();
+        free_sources();
         stream_fails = 0;
         cur = i;
         gap_due = true;
@@ -1734,6 +1741,7 @@ void Engine::decode_loop()
                 event(EngineEvent::Decoding, key_of(i));
             return;
         }
+        free_sources();
         cur = i;
         end_pending = true;
     };

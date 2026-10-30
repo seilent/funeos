@@ -158,6 +158,23 @@ uint32_t Library::rescan(bool confirm)
     return n;
 }
 
+uint32_t Library::rebuild()
+{
+    uint32_t n;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (rebuilding_ > answered_)
+            return rebuilding_;
+        reparse_ = true;
+        full_ = true;
+        touched_.clear();
+        want(false);
+        n = ask();
+    }
+    cv_.notify_all();
+    return n;
+}
+
 uint32_t Library::requested() const
 {
     std::lock_guard<std::mutex> l(mu_);
@@ -242,6 +259,7 @@ void Library::card(const CardReq& r)
         confirm_ = true;
         touched_.clear();
         full_ = false;
+        reparse_ = false;
         cancel_ = true;
         ready_.reset();
         search_.reset();
@@ -513,9 +531,12 @@ void Library::run()
                 cancel_ = false;
                 scanning_ = true;
                 so = o_;
+                so.reparse = reparse_;
+                reparse_ = false;
+                rebuilding_ = so.reparse ? asked : 0;
                 so.partial = !full_ && !touched_.empty();
                 lent = !so.partial && !so.writer_mark.empty() && lent_mark(so.writer_mark, mark0);
-                so.confirm = confirm_ && !so.partial && !lent;
+                so.confirm = confirm_ && !so.partial && !lent && !so.reparse;
                 if (so.partial) {
                     so.touched.swap(touched_);
                     std::sort(so.touched.begin(), so.touched.end());
@@ -630,8 +651,10 @@ void Library::run()
                 answer_ = st.status;
                 answer_ok_ = st.status == ScanStatus::Done && st.error.empty();
             }
+            rebuilding_ = 0;
             if (again) {
                 this->want(so.confirm);
+                reparse_ = reparse_ || so.reparse;
                 if (so.partial && !full_)
                     touched_.insert(touched_.end(), so.touched.begin(), so.touched.end());
                 else if (!so.partial)

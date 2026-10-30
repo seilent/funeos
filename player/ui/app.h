@@ -464,6 +464,7 @@ public:
         set_clock_ = std::move(set);
     }
     void set_rescan(std::function<uint32_t()> f) { rescan_ = std::move(f); }
+    void set_rebuild(std::function<uint32_t()> f) { rebuild_ = std::move(f); }
     void set_persist(Persist* p) { persist_ = p; }
     void sys_event(const SysEvent& e, int64_t now);
     bool storage_shown() const { return storage_; }
@@ -478,6 +479,7 @@ public:
     bool update_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Update; }
     bool format_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Format; }
     bool check_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Check; }
+    bool rebuild_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Rebuild; }
     bool pair_code_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::PairCode; }
     bool discard_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Discard; }
     const std::string& dialog_title() const { return menu_.title(); }
@@ -598,7 +600,7 @@ private:
 
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
-        PairAsk, BootLogo, SvcClear, SvcKeys
+        PairAsk, BootLogo, SvcClear, SvcKeys, Rebuild
     };
     struct SheetTarget {
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
@@ -735,6 +737,10 @@ private:
     uint32_t ask_rescan();
     void open_rescan(int64_t now);
     void rescan_tick(int64_t now);
+    uint32_t ask_rebuild();
+    bool rebuild_hold(int64_t now);
+    void open_rebuild(int64_t now);
+    void rebuild_tick(int64_t now);
     BandStep rescan_step() const { return {count_label((uint32_t)hub_.found(), "song", "songs"), true}; }
     void render_rescan(Canvas& c, int64_t now, fx fly);
     Rect update_rescan(Canvas& c, int64_t now);
@@ -881,6 +887,10 @@ private:
     bool check_stale() const
     {
         return !sys_ || !sys_->card_checkable() || sys_->mounted() != format_mounted_ || sys_->card_id() != format_card_;
+    }
+    bool rebuild_stale() const
+    {
+        return sys_ && (sys_->mounted() != format_mounted_ || sys_->card_id() != format_card_);
     }
     void land_pages();
     bool saver_armed() const;
@@ -1554,9 +1564,11 @@ private:
     bool restart_ = false;
     std::function<int64_t()> wall_;
     std::function<bool(int64_t)> set_clock_;
-    std::function<uint32_t()> rescan_;
-    uint32_t scan_req_ = 0, scan_done_ = 0, rescan_n_ = 0;
-    ScanStatus scan_status_ = ScanStatus::Done;
+    std::function<uint32_t()> rescan_, rebuild_;
+    uint32_t scan_req_ = 0, scan_done_ = 0, rescan_n_ = 0, rebuild_n_ = 0;
+    ScanStatus scan_status_ = ScanStatus::Done, rebuild_end_ = ScanStatus::Done;
+    bool rebuild_ended_ = false;
+    std::string rebuild_card_;
     bool scan_good_ = true, rescan_touch_ = false, rescan_drawn_ = false;
     fx rescan_x_ = 0, rescan_y_ = 0;
     BusyBand rescan_band_;

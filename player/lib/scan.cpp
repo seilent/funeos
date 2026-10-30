@@ -710,8 +710,9 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
         return true;
     };
 
+    bool skip = std::find(skip_.begin(), skip_.end(), rel) != skip_.end();
     uint32_t old_version = old_ ? old_->head().version : 0;
-    const OldRec* old = old_version == kLibVersion ? oldt_.find(key, key2, -1) : nullptr;
+    const OldRec* old = old_version == kLibVersion && (!o_.reparse || skip) ? oldt_.find(key, key2, -1) : nullptr;
     if (old && old->stamp == ((uint32_t)sb.st_mtime ^ cue_stamp(cue_mtime, cue_size)) &&
         old->size == (uint32_t)sb.st_size) {
         uint32_t off = old_->track(old->track).path;
@@ -736,23 +737,27 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
 
     Tags tags;
     bool ok = false;
-    bool skip = std::find(skip_.begin(), skip_.end(), rel) != skip_.end();
     if (skip) {
         st_.skipped++;
     } else {
         marker_.name(rel);
         int fd = ::open((o_.root + "/" + rel).c_str(), O_RDONLY | O_CLOEXEC);
         if (fd < 0) {
-            if (io_failed(errno))
+            int err = errno;
+            if (io_failed(err)) {
+                st_.error = rel + ": " + strerror(err);
                 return false;
+            }
         } else {
             errno = 0;
             ok = read_tags(fd, (uint64_t)sb.st_size, fmt, tags);
             int err = errno;
             posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
             ::close(fd);
-            if (io_failed(err))
+            if (io_failed(err)) {
+                st_.error = rel + ": " + strerror(err);
                 return false;
+            }
         }
         if ((fmt == Format::Ogg || fmt == Format::Caf) && !ok)
             return true;
@@ -1611,6 +1616,8 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     sample();
     if (!ok) {
         paths_.abort();
+        if (!write_failed_ && st_.error != "cancelled")
+            fprintf(stderr, "funeos: scan stopped: %s\n", st_.error.c_str());
         done(write_failed_ ? ScanStatus::Failed : ScanStatus::CardOut);
         return nullptr;
     }

@@ -75,6 +75,7 @@ public:
     bool start(const ScanOptions& o, Persist* persist, bool scan_now, bool cards = false);
     void stop();
     uint32_t rescan(bool confirm = false);
+    uint32_t rebuild();
     void rescan_paths(const std::vector<std::string>& paths);
     uint32_t requested() const;
     uint32_t scan_done() const;
@@ -133,7 +134,8 @@ private:
     static bool lent_mark(const std::string& mark, std::string& id);
     static void drop_mark(const std::string& mark, const std::string& seen);
 
-    bool quit_ = false, want_ = false, held_ = false, full_ = false, confirm_ = false;
+    bool quit_ = false, want_ = false, held_ = false, full_ = false, confirm_ = false, reparse_ = false;
+    uint32_t rebuilding_ = 0;
     std::vector<std::string> touched_;
     bool cards_ = false, card_want_ = false, mount_want_ = false, touching_ = false, scan_ok_ = true;
     CardReq req_;

@@ -23,6 +23,7 @@ struct ScanOptions {
     std::function<void(const std::atomic<bool>& cancel)> on_file;
     bool partial = false;
     bool confirm = false;
+    bool reparse = false;
     std::vector<std::string> touched;
     TreePassFn tree_pass;
     std::function<uint64_t()> card_gen;

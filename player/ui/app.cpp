@@ -3625,6 +3625,7 @@ bool App::confirm_dialog() const
     case DialogKind::EqDelete:
     case DialogKind::Discard:
     case DialogKind::BootLogo:
+    case DialogKind::Rebuild:
         return true;
     default:
         return false;
@@ -3661,6 +3662,11 @@ void App::dialog_accept(int64_t now)
     }
     if (dialog_ == DialogKind::BootLogo) {
         boot_end(item == "keep", now);
+        return;
+    }
+    if (dialog_ == DialogKind::Rebuild) {
+        if (item == "rebuild")
+            open_rebuild(now);
         return;
     }
     if (dialog_ == DialogKind::SvcClear) {
@@ -5622,6 +5628,65 @@ void App::rescan_tick(int64_t now)
         toast_.show(now, "scan failed", "");
 }
 
+uint32_t App::ask_rebuild()
+{
+    if (!rebuild_)
+        return 0;
+    fonts_.drop_warm();
+    warm_idle_.clear();
+    uint32_t n = rebuild_();
+    scan_req_ = std::max(scan_req_, n);
+    return n;
+}
+
+bool App::rebuild_hold(int64_t now)
+{
+    if (phase_ != Phase::Page || top() != PageId::Settings || !page_settled() || over_ != Over::None ||
+        settings_.editing() || settings_.focus_key() != SettingsPage::Key::Rescan)
+        return false;
+    if (!card_mounted()) {
+        show_note(sys_->card_out() ? SdNote::CardOut : SdNote::CardError, now);
+        return true;
+    }
+    format_mounted_ = card_mounted();
+    format_card_ = sys_ ? sys_->card_id() : "";
+    open_dialog(DialogKind::Rebuild, "read every file again?", {"rebuild", "cancel"}, 1, now);
+    return true;
+}
+
+void App::open_rebuild(int64_t now)
+{
+    if (!card_mounted()) {
+        show_note(sys_->card_out() ? SdNote::CardOut : SdNote::CardError, now);
+        return;
+    }
+    uint32_t n = ask_rebuild();
+    if (!n)
+        return;
+    rebuild_n_ = n;
+    rebuild_ended_ = false;
+    rebuild_card_ = sys_ ? sys_->card_id() : "";
+    rescan_n_ = n;
+    rescan_band_ = BusyBand{};
+    rescan_drawn_ = false;
+    push_page(PageId::Rescan, now);
+}
+
+void App::rebuild_tick(int64_t now)
+{
+    if (!rebuild_n_ || scan_done_ < rebuild_n_)
+        return;
+    if (!rebuild_ended_) {
+        rebuild_ended_ = true;
+        rebuild_end_ = scan_status_;
+    }
+    if (sys_ && sys_->card_changing())
+        return;
+    if (rebuild_end_ == ScanStatus::CardOut && card_mounted() && (!sys_ || sys_->card_id() == rebuild_card_))
+        toast_.show(now, "scan failed", "");
+    rebuild_n_ = 0;
+}
+
 void App::render_rescan(Canvas& c, int64_t now, fx fly)
 {
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
@@ -6116,6 +6181,8 @@ void App::open_sheet(int64_t now)
         open_svc_sheet(sr->id, now);
         return;
     }
+    if (rebuild_hold(now))
+        return;
     if (!page_settled() || over_ != Over::None || !sheet_target(sheet_))
         return;
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, sheet_.info, sheet_.info ? sheet_path_row_ : -1,
@@ -6511,6 +6578,10 @@ void App::long_press(int64_t now)
     }
     if (!pressed_item())
         return;
+    if (rebuild_hold(now)) {
+        cancel_touch();
+        return;
+    }
     SheetTarget t;
     if (!sheet_target(t))
         return;
@@ -10352,7 +10423,8 @@ void App::tick(int64_t now)
         c.n = held ? 1 : 0;
         wifi_send_->post(c);
     }
-    if (!(sys_ && sys_->card_changing()) && ((format_open() && format_stale()) || (check_open() && check_stale())))
+    if (!(sys_ && sys_->card_changing()) && ((format_open() && format_stale()) || (check_open() && check_stale()) ||
+                                              (rebuild_open() && rebuild_stale())))
         close_overlay(now);
     if (over_ == Over::Sheet && (sheet_.art || sheet_.artists) && !prefs().artist_photo)
         close_overlay(now);
@@ -10414,6 +10486,7 @@ void App::tick(int64_t now)
         ask_rescan();
     }
     rescan_tick(now);
+    rebuild_tick(now);
     if (lyr_save_at_ >= 0 && now >= lyr_save_at_) {
         lyr_save_at_ = -1;
         if (marks_)

@@ -2537,6 +2537,24 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             key(1000, Ev::PowerHold);
             end = 1000 + ms;
         }
+    } else if (kind == "rescan" && f.size() > 2 && f[2] == "rebuild") {
+        app.set_sys(&shot_sys);
+        app.set_rescan([] { return 1u; });
+        app.set_rebuild([] { return 1u; });
+        int at = knob(1000, 4) + 120;
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Rescan, t); }});
+        auto row_y = [&app] {
+            SettingsPage& s = app.settings_page();
+            return (fx)(tok::contentTop + s.row_top(s.row_of(SettingsPage::Key::Rescan)) + sz().settingsPitch / 2 -
+                        s.offset());
+        };
+        at += 1000;
+        acts.push_back({at, [&app, row_y](int t) { app.event({Ev::TouchDown, t, fx_int(120), row_y()}, t); }});
+        at += 500;
+        acts.push_back({at, [&app, row_y](int t) { app.event({Ev::TouchUp, t, fx_int(120), row_y()}, t); }});
+        end = at + num(1, 500);
     } else if (kind == "rescan") {
         app.set_sys(&shot_sys);
         app.set_rescan([] { return 1u; });
@@ -6187,6 +6205,7 @@ int main(int argc, char** argv)
     }
 #endif
     app.set_rescan([&library] { return library.rescan(); });
+    app.set_rebuild([&library] { return library.rebuild(); });
     if (sys) {
         app.set_card_gen([&library] { return library.card_gen(); });
         app.set_mount_seq([&library] { return library.mount_seq(); });

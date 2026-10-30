@@ -27,6 +27,7 @@
 #include <unistd.h>
 
 #include "../core/clock.h"
+#include "../core/jpeg.h"
 #include "../core/log.h"
 #include "../lib/util.h"
 #include "proto.h"
@@ -642,6 +643,16 @@ struct SvcManager::Run {
     int64_t asks_by = INT64_MAX;
     int faults = 0;
     uint32_t events_sent = 0;
+    struct ArtOut {
+        bool on = false;
+        ArtWant want;
+        uint32_t gen = 0, total = 0;
+        uint16_t seq = 0;
+        std::vector<uint8_t> buf;
+        int64_t by = 0;
+    } art;
+    uint32_t art_gen = 0;
+    bool art_refused = false;
 };
 
 SvcManager::SvcManager(const SvcOptions& o) : o_(o), ops_(o.ops ? o.ops : &default_ops_), enabled_(o.enabled)
@@ -874,6 +885,9 @@ bool SvcManager::clear(const std::string& id)
         verify_gen_++;
     events_.drop(id);
     flush_events();
+    art_drop(s);
+    if (run_ && run_->id == id)
+        run_->art = Run::ArtOut();
     if (run_ && run_->id == id)
         stop("clear", sp::val::QUIT_REASON::user, false, now_);
     clear_step(now_);
@@ -1069,6 +1083,7 @@ void SvcManager::set_link(bool up, uint32_t gen)
         s.get = FavGet::Wait;
         push_wants();
     }
+    art_ask(now_);
 }
 
 void SvcManager::set_clock(int64_t unix_ms, uint8_t source, int64_t anchor_s)
@@ -1524,6 +1539,9 @@ void SvcManager::finish(int64_t now)
     std::sort(sets.begin(), sets.end(), [](const FavAsk& x, const FavAsk& y) { return x.ask < y.ask; });
     s.fav_out.insert(s.fav_out.begin(), sets.begin(), sets.end());
     r.fav_sets.clear();
+    if (r.art.on && !s.clearing)
+        art_want(s, r.art.want);
+    r.art = Run::ArtOut();
     if (s.get == FavGet::Flight)
         s.get = FavGet::Wait;
     std::string id = r.id;
@@ -1562,6 +1580,14 @@ void SvcManager::read_run(int64_t now)
         svc_wipe(m.frame.body);
         svc_wipe(m.body);
     }
+    std::deque<SvcMessage> art;
+    {
+        std::lock_guard<std::mutex> l(r.pipes->art_mu);
+        art.swap(r.pipes->art_in);
+    }
+    for (SvcMessage& m : art)
+        if (run_ && run_->phase == SvcPhase::Ready)
+            art_data(m, now);
     if (!run_ || run_->phase == SvcPhase::Kill)
         return;
     if (cr.stop || dr.stop) {
@@ -1701,6 +1727,10 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
     case sp::msg::EVENT_ACK:
         events_.ack(r.id, (uint32_t)m.body.u("upTo"));
         flush_events();
+        return;
+    case sp::msg::ART_GET:
+        if (reply && (m.frame.flags & sp::flagError) && r.art.on && seq == r.art.seq)
+            art_error((uint8_t)m.body.u("code"), now);
         return;
     case sp::msg::PAGE_GET:
     case sp::msg::SEARCH:
@@ -2025,6 +2055,7 @@ void SvcManager::push_wants()
             return;
         r.events_sent = e.seq;
     }
+    art_ask(now_);
 }
 
 void SvcManager::track_want(const std::string& path)
@@ -2307,6 +2338,7 @@ void SvcManager::poll(int64_t now)
     fav_poll(now);
     login_poll(now);
     keys_poll(now);
+    art_poll(now);
     if (run_ && run_->phase == SvcPhase::Ready) {
         Slot& rs = slot(run_->id);
         if (!rs.page_out.empty() || !rs.login_out.empty() || !rs.fav_out.empty() || rs.get == FavGet::Wait ||
@@ -2347,6 +2379,18 @@ int64_t SvcManager::next_at(int64_t now) const
                 at(a.second.sent + o_.page_ms);
             if (r.get_seq)
                 at(slots_.at(r.id).fav_get.sent + o_.page_ms);
+            if (r.art.on)
+                at(r.art.by);
+            else if (!r.art_refused && slots_.count(r.id) && slots_.at(r.id).art_waiting)
+                at(slots_.at(r.id).art_wait_by);
+            else if (!r.art_refused && slots_.count(r.id)) {
+                const Slot& s = slots_.at(r.id);
+                for (const ArtWant& w : s.art_wants) {
+                    int64_t t = w.picture ? w.after : std::max(w.after, s.art_covers_at);
+                    if (t > now)
+                        at(t);
+                }
+            }
             break;
         case SvcPhase::Quit:
             at(std::min(r.quit_by, now + 50));
@@ -2436,7 +2480,7 @@ bool SvcManager::post(Job j)
             static const char* const names[] = {"begin", "file",     "store",     "stat",     "cardclose", "end",
                                                 "forget", "sweep",   "sample",    "verify",   "clean",     "list",
                                                 "lyrics", "tracksload", "tracksget", "tracksput", "trackskeep",
-                                                "events", "prefs"};
+                                                "events", "prefs",   "art",       "artload",  "artdrop"};
             static_assert(sizeof names / sizeof names[0] == Job::Count, "a name for every job kind");
             io_peak_ = n;
             io_peak_kinds_.clear();
@@ -2547,6 +2591,47 @@ void SvcManager::take_done(int64_t now)
             if (d.ok && o_.on_lyrics)
                 o_.on_lyrics(d.id, d.key);
             break;
+        case Job::Art: {
+            Slot& s = slot(d.id);
+            if (s.art_waiting && !s.art_wait.picture && s.art_wait.ref == d.ref)
+                s.art_waiting = false;
+            if (d.ok && s.art_dir == d.text && !s.clearing) {
+                ArtFile& f = s.art_files[d.name];
+                s.art_bytes -= std::min(s.art_bytes, f.size);
+                f.size = d.written;
+                f.mtime = d.mtime;
+                f.use = ++s.art_use;
+                s.art_bytes += f.size;
+                art_trim(d.id, s, d.name);
+                if (o_.on_art)
+                    o_.on_art(d.id, d.ref);
+            } else if (!d.ok && s.art_dir == d.text && !s.clearing && card_ok()) {
+                s.art_covers_at = now + o_.art_busy_ms;
+            }
+            art_ask(now);
+            break;
+        }
+        case Job::ArtLoad: {
+            Slot& s = slot(d.id);
+            if (d.gen != s.art_load || s.art_dir != d.text)
+                break;
+            s.art_files.clear();
+            s.art_bytes = 0;
+            for (const SvcArtListed& a : d.art) {
+                ArtFile& f = s.art_files[a.name];
+                f.size = a.size;
+                f.mtime = a.mtime;
+                f.use = (uint64_t)std::max<int64_t>(0, a.mtime);
+                s.art_bytes += a.size;
+            }
+            s.art_use = 0;
+            for (const auto& f : s.art_files)
+                s.art_use = std::max(s.art_use, f.second.use);
+            s.art_loaded = true;
+            art_trim(d.id, s, "");
+            art_ask(now);
+            break;
+        }
         case Job::Forget: {
             Slot& s = slot(d.id);
             s.forgetting = false;
@@ -2805,6 +2890,26 @@ void SvcManager::io_loop()
                    svc_lyrics_put(j.card_dir, j.id, j.key, j.text, (int64_t)time(nullptr)) == LrcCode::Ok;
             d.text.clear();
             break;
+        case Job::Art: {
+            d.ref = j.ref;
+            d.name = j.paths.empty() ? std::string() : j.paths[0];
+            uint64_t free = io_card_.load() && !quit_.load() ? ops_->free_bytes(j.card_dir) : 0;
+            d.ok = !d.name.empty() && free >= j.blob.size() + j.floor && io_card_.load() &&
+                   svc_art_put(svc_art_path(j.card_dir, j.id, d.name), j.blob,
+                               o_.art_wall ? o_.art_wall() : (int64_t)time(nullptr), d.mtime);
+            d.written = j.blob.size();
+            std::vector<uint8_t>().swap(j.blob);
+            break;
+        }
+        case Job::ArtLoad:
+            if (io_card_.load() && !quit_.load())
+                d.art = svc_art_list(j.card_dir, j.id);
+            break;
+        case Job::ArtDrop:
+            if (io_card_.load() && !quit_.load())
+                for (const std::string& n : j.paths)
+                    unlink(svc_art_path(j.card_dir, j.id, n).c_str());
+            break;
         case Job::Events:
             d.ok = write_atomic(j.text, j.blob.data(), j.blob.size(), j.text + ".tmp", 0600);
             if (!d.ok)
@@ -2932,12 +3037,21 @@ void SvcManager::writer_loop()
                 SvcBudget b;
                 std::vector<SvcMessage> msgs;
                 SvcRead r = p.data->read(now, b, msgs);
+                bool art = false;
                 for (SvcMessage& m : msgs) {
+                    if (m.frame.type == sp::msg::ART_DATA) {
+                        std::lock_guard<std::mutex> l(p.art_mu);
+                        p.art_in.push_back(std::move(m));
+                        art = true;
+                        continue;
+                    }
                     if (!svc_stream_msg(m.frame.type) || !hub || hub->handle(m, now, &p) != SvcFault::None)
                         p.stream_faults++;
                     svc_wipe(m.frame.body);
                     svc_wipe(m.body);
                 }
+                if (art)
+                    wake_main();
                 more = more || b.packets <= 0 || b.bytes == 0;
                 if (r.hup)
                     p.data_hup = true;
@@ -3734,5 +3848,448 @@ SvcLogin SvcManager::login(const std::string& id) const
     auto it = slots_.find(id);
     return it == slots_.end() ? SvcLogin() : it->second.login;
 }
+
+bool SvcManager::art_on(const std::string& id) const
+{
+    const SvcManifest* m = started_ && !down_ && svc_id_ok(id) ? manifest(id) : nullptr;
+    return m && m->can(sp::val::CAP::art);
+}
+
+bool SvcManager::art_missed(Slot& s, const std::string& ref, int64_t now)
+{
+    auto it = s.art_miss.find(ref);
+    if (it == s.art_miss.end())
+        return false;
+    if (now < it->second)
+        return true;
+    s.art_miss.erase(it);
+    return false;
+}
+
+void SvcManager::art_miss(Slot& s, const std::string& ref, int64_t now)
+{
+    while (s.art_miss_order.size() >= kSvcArtMisses) {
+        auto it = s.art_miss.find(s.art_miss_order.front().first);
+        if (it != s.art_miss.end() && it->second == s.art_miss_order.front().second)
+            s.art_miss.erase(it);
+        s.art_miss_order.pop_front();
+    }
+    int64_t until = now + o_.art_miss_ms;
+    s.art_miss[ref] = until;
+    s.art_miss_order.push_back({ref, until});
+}
+
+bool SvcManager::art_want(Slot& s, ArtWant w)
+{
+    for (ArtWant& o : s.art_wants)
+        if (o.ref == w.ref && o.picture == w.picture) {
+            o.prio = std::min(o.prio, w.prio);
+            o.frame = std::max(o.frame, w.frame);
+            o.after = std::max(o.after, w.after);
+            o.misses = std::max(o.misses, w.misses);
+            return true;
+        }
+    if (s.art_wants.size() >= kSvcArtWants) {
+        auto old = s.art_wants.end();
+        for (auto it = s.art_wants.begin(); it != s.art_wants.end(); ++it)
+            if (it->prio == SvcArtPrio::Tile &&
+                (old == s.art_wants.end() || it->frame < old->frame ||
+                 (it->frame == old->frame && it->order < old->order)))
+                old = it;
+        if (old == s.art_wants.end())
+            return false;
+        s.art_wants.erase(old);
+    }
+    w.order = ++s.art_order;
+    s.art_wants.push_back(std::move(w));
+    return true;
+}
+
+bool SvcManager::art_out(Slot& s, const std::string& id, const ArtWant& w)
+{
+    if (s.art_waiting && s.art_wait.ref == w.ref && s.art_wait.picture == w.picture)
+        return true;
+    if (!run_ || run_->id != id || !run_->art.on || run_->art.want.ref != w.ref || run_->art.want.picture != w.picture)
+        return false;
+    ArtWant& o = run_->art.want;
+    o.prio = std::min(o.prio, w.prio);
+    o.frame = std::max(o.frame, w.frame);
+    return true;
+}
+
+void SvcManager::art_ask(int64_t now)
+{
+    if (!run_ || run_->phase != SvcPhase::Ready || run_->art.on || run_->art_refused || !link_up_ ||
+        !run_->m.can(sp::val::CAP::art))
+        return;
+    Run& r = *run_;
+    Slot& s = slot(r.id);
+    if (s.art_waiting || s.clearing)
+        return;
+    bool covers = s.art_loaded && card_ok() && card_writable_ && o_.cover_px > 0 && now >= s.art_covers_at;
+    auto best = s.art_wants.end();
+    for (auto it = s.art_wants.begin(); it != s.art_wants.end(); ++it) {
+        if (it->after > now || (it->picture ? o_.picture_px <= 0 : !covers))
+            continue;
+        bool better = best == s.art_wants.end() || it->prio < best->prio ||
+                      (it->prio == best->prio && it->misses < best->misses);
+        if (!better && it->prio == best->prio && it->misses == best->misses)
+            better = it->prio == SvcArtPrio::Tile
+                         ? it->frame > best->frame || (it->frame == best->frame && it->order > best->order)
+                         : it->order < best->order;
+        if (better)
+            best = it;
+    }
+    if (best == s.art_wants.end())
+        return;
+    r.art = Run::ArtOut();
+    r.art.on = true;
+    r.art.want = std::move(*best);
+    s.art_wants.erase(best);
+    r.art.gen = ++r.art_gen;
+    art_send(r, 0, now);
+}
+
+void SvcManager::art_send(Run& r, uint32_t offset, int64_t now)
+{
+    namespace t = sp::tag::ART_GET;
+    LinkWriter w;
+    w.str(t::art, r.art.want.ref)
+        .u16(t::px, (uint16_t)(r.art.want.picture ? o_.picture_px : o_.cover_px))
+        .u32(t::offset, offset)
+        .u32(t::gen, r.art.gen);
+    r.art.seq = ++r.seq;
+    r.art.by = now + (offset ? o_.art_next_ms : o_.art_first_ms);
+    send(sp::msg::ART_GET, (uint8_t)sp::flagWant, r.art.seq, w);
+}
+
+void SvcManager::art_data(SvcMessage& m, int64_t now)
+{
+    Run& r = *run_;
+    Run::ArtOut& a = r.art;
+    const LinkField* d = m.body.get("data");
+    uint64_t n = d ? d->s.size() : 0, total = m.body.u("total"), offset = m.body.u("offset");
+    if (!a.on || m.body.u("gen") != a.gen || m.body.str("art") != a.want.ref || offset != a.buf.size())
+        return;
+    bool last = m.body.u("last") != 0;
+    if (total == 0 || total > kSvcArtMaxBytes || total > (uint64_t)sp::artMaxBytes || (offset && total != a.total) ||
+        offset + n > total || last != (offset + n == total) || (!last && n == 0)) {
+        run_fault(SvcFault::Value, now);
+        if (run_ && run_->art.on)
+            art_end(false, false, now);
+        return;
+    }
+    if (!offset) {
+        a.total = (uint32_t)total;
+        if (o_.art_reserve)
+            o_.art_reserve((size_t)total);
+        a.buf.reserve((size_t)total);
+    }
+    a.buf.insert(a.buf.end(), d->s.begin(), d->s.end());
+    if (last)
+        art_complete(now);
+    else
+        art_send(r, (uint32_t)a.buf.size(), now);
+}
+
+void SvcManager::art_error(uint8_t code, int64_t now)
+{
+    Run& r = *run_;
+    Slot& s = slot(r.id);
+    Run::ArtOut& a = r.art;
+    switch (code) {
+    case sp::err::notFound:
+    case sp::err::tooBig:
+    case sp::err::badValue:
+        art_miss(s, a.want.ref, now);
+        art_end(false, false, now);
+        return;
+    case sp::err::noNetwork:
+        art_end(true, link_up_, now);
+        return;
+    case sp::err::busy:
+        if (a.buf.empty()) {
+            a.want.after = now + o_.art_busy_ms;
+            art_end(true, false, now);
+        } else if (a.want.restarts < 1) {
+            a.want.restarts++;
+            a.buf.clear();
+            a.total = 0;
+            a.gen = ++r.art_gen;
+            art_send(r, 0, now);
+        } else {
+            art_end(false, false, now);
+        }
+        return;
+    case sp::err::refused:
+        r.art_refused = true;
+        s.art_wants.clear();
+        art_end(false, false, now);
+        return;
+    default:
+        art_end(false, false, now);
+        return;
+    }
+}
+
+void SvcManager::art_end(bool keep, bool count, int64_t now)
+{
+    Run& r = *run_;
+    Slot& s = slot(r.id);
+    ArtWant w = std::move(r.art.want);
+    r.art = Run::ArtOut();
+    if (keep && !s.clearing && !(count && ++w.misses >= 2))
+        art_want(s, std::move(w));
+    art_ask(now);
+}
+
+void SvcManager::art_complete(int64_t now)
+{
+    Run& r = *run_;
+    Slot& s = slot(r.id);
+    ArtWant w = std::move(r.art.want);
+    std::vector<uint8_t> b = std::move(r.art.buf);
+    r.art = Run::ArtOut();
+    if (w.picture) {
+        if (o_.on_artist) {
+            s.art_wait = w;
+            s.art_waiting = true;
+            s.art_wait_by = now + o_.art_first_ms;
+            o_.on_artist(r.id, w.ref, w.name, std::move(b));
+        }
+        art_ask(now);
+        return;
+    }
+    int iw = 0, ih = 0;
+    bool progressive = false;
+    bool ok = jpeg_info(b.data(), b.size(), iw, ih, progressive) && iw >= 1 && ih >= 1 && iw <= kSvcArtMaxSide &&
+              ih <= kSvcArtMaxSide;
+    if (!ok && !s.art_dir.empty())
+        art_miss(s, w.ref, now);
+    if (!ok || s.art_dir.empty()) {
+        art_ask(now);
+        return;
+    }
+    Job j;
+    j.kind = Job::Art;
+    j.id = r.id;
+    j.ref = w.ref;
+    j.text = j.card_dir = s.art_dir;
+    j.paths = {svc_art_name(w.ref, o_.cover_px)};
+    j.blob = std::move(b);
+    j.floor = (uint64_t)r.m.card_floor_mb << 20;
+    s.art_wait = w;
+    s.art_waiting = post(std::move(j));
+    s.art_wait_by = now + o_.art_first_ms;
+    art_ask(now);
+}
+
+void SvcManager::art_trim(const std::string& id, Slot& s, const std::string& keep)
+{
+    Job j;
+    j.kind = Job::ArtDrop;
+    j.id = id;
+    j.card_dir = s.art_dir;
+    while (s.art_bytes > o_.art_cap) {
+        auto old = s.art_files.end();
+        for (auto it = s.art_files.begin(); it != s.art_files.end(); ++it)
+            if (it->first != keep && (old == s.art_files.end() || it->second.use < old->second.use))
+                old = it;
+        if (old == s.art_files.end())
+            break;
+        s.art_bytes -= std::min(s.art_bytes, old->second.size);
+        j.paths.push_back(old->first);
+        s.art_files.erase(old);
+    }
+    if (!j.paths.empty())
+        post(std::move(j));
+}
+
+void SvcManager::art_drop(Slot& s)
+{
+    s.art_wants.clear();
+    s.art_files.clear();
+    s.art_miss.clear();
+    s.art_miss_order.clear();
+    s.art_fails.clear();
+    s.art_dir.clear();
+    s.art_card = 0;
+    s.art_bytes = 0;
+    s.art_covers_at = 0;
+    s.art_loaded = s.art_waiting = false;
+}
+
+void SvcManager::art_poll(int64_t now)
+{
+    std::string dir = card_ok() ? card_dir_ : std::string();
+    std::set<std::string> ids;
+    for (const SvcListed& l : builtin_)
+        ids.insert(l.id);
+    for (const auto& e : slots_)
+        ids.insert(e.first);
+    for (const std::string& id : ids) {
+        if (!art_on(id))
+            continue;
+        Slot& s = slot(id);
+        if (s.clearing || (s.art_dir == dir && s.art_card == card_key_))
+            continue;
+        s.art_dir = dir;
+        s.art_card = card_key_;
+        s.art_files.clear();
+        s.art_bytes = 0;
+        s.art_covers_at = 0;
+        s.art_loaded = false;
+        if (dir.empty())
+            continue;
+        Job j;
+        j.kind = Job::ArtLoad;
+        j.gen = s.art_load = ++art_loads_;
+        j.id = id;
+        j.text = j.card_dir = dir;
+        post(std::move(j));
+    }
+    for (auto& e : slots_)
+        if (e.second.art_waiting && now >= e.second.art_wait_by)
+            e.second.art_waiting = false;
+    if (run_ && run_->phase == SvcPhase::Ready && run_->art.on && now >= run_->art.by)
+        art_end(true, true, now);
+    art_ask(now);
+}
+
+SvcArtState SvcManager::art_cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
+                                  SvcArtFile& out)
+{
+    if (ref.empty() || ref.size() > 64 || !svc_art_ref_ok(ref) || o_.cover_px <= 0 || !enabled_ || !art_on(id))
+        return SvcArtState::Missed;
+    Slot& s = slot(id);
+    if (s.clearing)
+        return SvcArtState::Missed;
+    std::string name = svc_art_name(ref, o_.cover_px);
+    auto f = s.art_files.find(name);
+    if (f != s.art_files.end() && !s.art_dir.empty()) {
+        out.path = svc_art_path(s.art_dir, id, name);
+        out.size = (int64_t)f->second.size;
+        out.mtime = f->second.mtime;
+        out.px = o_.cover_px;
+        if (prio != SvcArtPrio::Queue)
+            f->second.use = ++s.art_use;
+        return SvcArtState::Ready;
+    }
+    if (art_missed(s, ref, now_))
+        return SvcArtState::Missed;
+    ArtWant w;
+    w.ref = ref;
+    w.prio = prio;
+    w.frame = frame;
+    if (art_out(s, id, w))
+        return SvcArtState::Wanted;
+    art_want(s, std::move(w));
+    if (run_ && run_->id == id)
+        art_ask(now_);
+    return SvcArtState::Wanted;
+}
+
+bool SvcManager::art_artist(const std::string& id, const std::string& ref, const std::string& name)
+{
+    if (ref.empty() || ref.size() > 64 || !svc_art_ref_ok(ref) || trim(name).empty() || o_.picture_px <= 0 ||
+        !enabled_ || !art_on(id))
+        return false;
+    Slot& s = slot(id);
+    if (s.clearing || art_missed(s, ref, now_))
+        return false;
+    ArtWant w;
+    w.ref = ref;
+    w.name = name;
+    w.picture = true;
+    w.prio = SvcArtPrio::Artist;
+    if (art_out(s, id, w))
+        return true;
+    if (!art_want(s, std::move(w)))
+        return false;
+    if (run_ && run_->id == id)
+        art_ask(now_);
+    return true;
+}
+
+void SvcManager::art_bad(const std::string& id, const std::string& ref)
+{
+    if (!art_on(id) || o_.cover_px <= 0)
+        return;
+    Slot& s = slot(id);
+    auto f = s.art_files.find(svc_art_name(ref, o_.cover_px));
+    if (f != s.art_files.end()) {
+        Job j;
+        j.kind = Job::ArtDrop;
+        j.id = id;
+        j.card_dir = s.art_dir;
+        j.paths = {f->first};
+        s.art_bytes -= std::min(s.art_bytes, f->second.size);
+        s.art_files.erase(f);
+        post(std::move(j));
+    }
+    if (s.art_fails.size() >= kSvcArtMisses)
+        s.art_fails.clear();
+    if (++s.art_fails[ref] >= 2) {
+        s.art_fails.erase(ref);
+        art_miss(s, ref, now_);
+    }
+}
+
+void SvcManager::art_good(const std::string& id, const std::string& ref)
+{
+    auto it = slots_.find(id);
+    if (it != slots_.end())
+        it->second.art_fails.erase(ref);
+}
+
+void SvcManager::art_shown(uint64_t frame)
+{
+    for (auto& e : slots_) {
+        std::vector<ArtWant>& v = e.second.art_wants;
+        v.erase(std::remove_if(v.begin(), v.end(),
+                               [&](const ArtWant& w) { return w.prio == SvcArtPrio::Tile && w.frame < frame; }),
+                v.end());
+    }
+}
+
+void SvcManager::art_imported(const std::string& id, const std::string& ref, PushCode code)
+{
+    if (!svc_id_ok(id))
+        return;
+    Slot& s = slot(id);
+    if (!s.art_waiting || !s.art_wait.picture || s.art_wait.ref != ref)
+        return;
+    ArtWant w = s.art_wait;
+    s.art_waiting = false;
+    if (!s.clearing) {
+        if (code == PushCode::Refused || code == PushCode::BadValue) {
+            art_miss(s, ref, now_);
+        } else if (code == PushCode::Busy) {
+            w.after = now_ + o_.art_busy_ms;
+            art_want(s, std::move(w));
+        }
+    }
+    art_ask(now_);
+}
+
+size_t SvcManager::art_wants(const std::string& id) const
+{
+    auto it = slots_.find(id);
+    return it == slots_.end() ? 0 : it->second.art_wants.size();
+}
+
+bool SvcManager::art_loaded(const std::string& id) const
+{
+    auto it = slots_.find(id);
+    return it != slots_.end() && it->second.art_loaded;
+}
+
+uint64_t SvcManager::art_bytes(const std::string& id) const
+{
+    auto it = slots_.find(id);
+    return it == slots_.end() ? 0 : it->second.art_bytes;
+}
+
+bool SvcManager::ping_out(const std::string& id) const { return run_ && run_->id == id && run_->ping_out; }
 
 }

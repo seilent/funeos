@@ -114,7 +114,7 @@ void LinkServer::image(Peer& p, LinkCommand& c, int64_t now)
         j.head.credit = c.body.str("credit");
         j.head.origin = origin_bit(c.body);
         j.head.full = c.body.u("full") != 0;
-        if (j.head.full && !p.s->app_bit(proto::feature::imgSource)) {
+        if ((j.head.full && !p.s->app_bit(proto::feature::imgSource)) || svc_source(j.head.source)) {
             p.push = 0;
             p.s->fail(c, proto::err::badValue, "bad value", now);
             return;

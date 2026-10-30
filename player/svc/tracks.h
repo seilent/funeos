@@ -42,6 +42,7 @@ public:
     uint32_t reads() const { return reads_; }
     const std::string& path() const { return path_; }
     uint64_t key() const { return key_; }
+    uint32_t version() const { return version_; }
 
 private:
     struct Entry {
@@ -79,7 +80,7 @@ private:
     std::vector<Cached> lru_;
     uint64_t key_ = 0;
     size_t pending_bytes_ = 0, file_bytes_ = 0, live_bytes_ = 0, lru_bytes_ = 0;
-    uint32_t evicted_ = 0, kept_evicted_ = 0, skipped_ = 0, reads_ = 0, dropped_ = 0;
+    uint32_t evicted_ = 0, kept_evicted_ = 0, skipped_ = 0, reads_ = 0, dropped_ = 0, version_ = 4;
     bool evicted_dirty_ = false;
 };
 

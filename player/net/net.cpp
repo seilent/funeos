@@ -151,10 +151,10 @@ struct NetService::Req {
     HttpParser parser;
     std::vector<uint8_t> in;
     size_t in_at = 0, in_n = 0;
-    bool redirecting = false, reused = false, retried = false, headed = false;
+    bool redirecting = false, reused = false, retried = false, headed = false, bounced = false;
     int redirects = 0, redirect_status = 0;
     uint64_t bytes = 0;
-    int64_t until = -1;
+    int64_t until = -1, queued_at = 0, started_at = -1;
     std::string why;
     std::deque<std::string> sendq;
     HttpResponse resp;
@@ -252,6 +252,14 @@ void NetService::stop()
             *f = -1;
         }
     tls_set_clock(nullptr);
+}
+
+int64_t NetService::mono_ms() const { return o_.mono ? o_.mono() : net_now_ms(); }
+
+void NetService::poke()
+{
+    if (wake_ >= 0)
+        kick(wake_);
 }
 
 void NetService::post(Cmd c)
@@ -477,8 +485,10 @@ void NetService::loop()
                 drive(r);
             }
         stat_conns();
-        int64_t now = net_now_ms(), at = next_deadline();
+        int64_t now = mono_ms(), at = next_deadline();
         int ms = at < 0 ? -1 : (int)std::max<int64_t>(0, std::min<int64_t>(at - now, 60000));
+        if (o_.on_poll)
+            o_.on_poll();
         int n = epoll_wait(ep_, evs, 16, ms);
         for (int i = 0; i < n; i++) {
             uint64_t t = evs[i].data.u64, type = t >> 56, id = t & ((1ull << 56) - 1);
@@ -498,7 +508,7 @@ void NetService::loop()
                 sntp_read();
             }
         }
-        timers(net_now_ms());
+        timers(mono_ms());
     }
     std::vector<uint64_t> ids;
     for (auto& r : reqs_)
@@ -577,6 +587,7 @@ void NetService::commands()
                 finish(r, NetResult::BadReply, "bad host");
                 break;
             }
+            r->queued_at = mono_ms();
             queue_.push_back(r);
             break;
         }
@@ -695,6 +706,8 @@ void NetService::begin(Req* r, int slot)
     queue_.erase(std::find(queue_.begin(), queue_.end(), r));
     r->slot = slot;
     slots_[slot] = r;
+    if (r->started_at < 0)
+        r->started_at = mono_ms();
     {
         std::lock_guard<std::mutex> l(smu_);
         st_.started[slot]++;
@@ -718,6 +731,7 @@ void NetService::acquire(Req* r)
             c->idle_at = -1;
             r->c = c;
             r->reused = true;
+            r->bounced = false;
             {
                 std::lock_guard<std::mutex> l(smu_);
                 st_.reused++;
@@ -738,6 +752,10 @@ void NetService::acquire(Req* r)
         slots_[r->slot] = nullptr;
         r->slot = -1;
         r->st = Req::St::Queued;
+        if (!r->bounced) {
+            r->queued_at = mono_ms();
+            r->bounced = true;
+        }
         queue_.insert(std::find_if(queue_.begin(), queue_.end(), [&](Req* q) { return q->seq > r->seq; }), r);
         return;
     }
@@ -758,7 +776,8 @@ NetService::Conn* NetService::make_conn(Req* r)
     c->owner = r;
     r->c = c;
     r->reused = false;
-    r->until = net_now_ms() + r->r.connect_ms;
+    r->bounced = false;
+    r->until = mono_ms() + r->r.connect_ms;
     r->why = "connect";
     conns_[c->id] = std::move(up);
     {
@@ -926,7 +945,7 @@ void NetService::conn_ready(Conn* c)
 {
     Req* r = c->owner;
     if (!r) {
-        c->idle_at = net_now_ms();
+        c->idle_at = mono_ms();
         arm(c->fd, tag(kTagConn, c->id), EPOLLIN | EPOLLRDHUP, c->ev);
         return;
     }
@@ -937,7 +956,7 @@ void NetService::conn_ready(Conn* c)
     }
     r->in.resize(kReadBytes);
     r->in_at = r->in_n = 0;
-    r->until = net_now_ms() + r->r.first_byte_ms;
+    r->until = mono_ms() + r->r.first_byte_ms;
     r->why = "send";
     if (r->raw) {
         r->until = -1;
@@ -948,7 +967,7 @@ void NetService::conn_ready(Conn* c)
         if (r->sink)
             r->sink->head(open);
         if (r->rc.idle_ms > 0) {
-            r->until = net_now_ms() + r->rc.idle_ms;
+            r->until = mono_ms() + r->rc.idle_ms;
             r->why = "idle";
         }
         drive(r);
@@ -991,7 +1010,7 @@ void NetService::drive(Req* r)
         if (!send_some(r))
             return;
         r->st = Req::St::Recv;
-        r->until = net_now_ms() + r->r.first_byte_ms;
+        r->until = mono_ms() + r->r.first_byte_ms;
         r->why = "first byte";
     }
     if (r->st == Req::St::Parked) {
@@ -1092,6 +1111,10 @@ bool NetService::on_head(Req* r)
                 finish(r, NetResult::BadReply, "redirect to http refused");
                 return false;
             }
+            if (r->r.same_host && !same_origin(r->u, n)) {
+                finish(r, NetResult::BadReply, "redirect off the host refused");
+                return false;
+            }
             if (r->r.body_read) {
                 finish(r, NetResult::BadReply, "redirect of a streamed body refused");
                 return false;
@@ -1104,7 +1127,7 @@ bool NetService::on_head(Req* r)
             r->next = n;
             r->redirecting = true;
             r->redirect_status = s;
-            r->until = net_now_ms() + r->r.idle_ms;
+            r->until = mono_ms() + r->r.idle_ms;
             r->why = "idle";
             return true;
         }
@@ -1126,7 +1149,7 @@ bool NetService::on_head(Req* r)
             return false;
         }
     }
-    r->until = net_now_ms() + r->r.idle_ms;
+    r->until = mono_ms() + r->r.idle_ms;
     r->why = "idle";
     if (r->sink)
         r->sink->head(r->resp);
@@ -1225,7 +1248,7 @@ void NetService::recv_some(Req* r)
             r->in_n = got;
             if (r->raw || r->headed) {
                 int64_t ms = r->raw ? r->rc.idle_ms : r->r.idle_ms;
-                r->until = ms > 0 ? net_now_ms() + ms : -1;
+                r->until = ms > 0 ? mono_ms() + ms : -1;
                 r->why = "idle";
             }
             continue;
@@ -1275,7 +1298,7 @@ void NetService::restart(Req* r)
         c->owner = nullptr;
         r->c = nullptr;
         if (keep) {
-            c->idle_at = net_now_ms();
+            c->idle_at = mono_ms();
             arm(c->fd, tag(kTagConn, c->id), EPOLLIN | EPOLLRDHUP, c->ev);
         } else {
             close_conn(c);
@@ -1351,7 +1374,7 @@ void NetService::finish(Req* r, NetResult res, const std::string& why)
                     break;
                 }
             }
-            c->idle_at = net_now_ms();
+            c->idle_at = mono_ms();
             arm(c->fd, tag(kTagConn, c->id), EPOLLIN | EPOLLRDHUP, c->ev);
         } else {
             line("conn %llu %s closed: %s, keep alive %d, %zu bytes left", (unsigned long long)c->id, c->host.c_str(),
@@ -1411,7 +1434,7 @@ void NetService::resolve(const std::string& name, std::function<void(int, uint32
         return;
     }
     auto hit = cache_.find(name);
-    if (hit != cache_.end() && hit->second.until > net_now_ms() && !hit->second.addrs.empty()) {
+    if (hit != cache_.end() && hit->second.until > mono_ms() && !hit->second.addrs.empty()) {
         {
             std::lock_guard<std::mutex> l(smu_);
             st_.dns_cached++;
@@ -1465,14 +1488,14 @@ void NetService::lookup_send(Lookup* l)
     }
     sockaddr_in a = sock_addr(servers_[l->si % servers_.size()], o_.dns_port);
     if (::connect(l->fd, (sockaddr*)&a, sizeof a) != 0 || ::send(l->fd, q, n, 0) != (ssize_t)n) {
-        l->until = net_now_ms();
+        l->until = mono_ms();
         return;
     }
     {
         std::lock_guard<std::mutex> g(smu_);
         st_.dns_queries++;
     }
-    l->until = net_now_ms() + o_.dns_try_ms;
+    l->until = mono_ms() + o_.dns_try_ms;
     arm(l->fd, tag(kTagDns, l->id), EPOLLIN, l->ev);
 }
 
@@ -1499,14 +1522,14 @@ void NetService::lookup_tcp(Lookup* l)
     }
     sockaddr_in a = sock_addr(servers_[l->si % servers_.size()], o_.dns_port);
     if (::connect(l->fd, (sockaddr*)&a, sizeof a) != 0 && errno != EINPROGRESS) {
-        l->until = net_now_ms();
+        l->until = mono_ms();
         return;
     }
     {
         std::lock_guard<std::mutex> g(smu_);
         st_.dns_tcp++;
     }
-    l->until = net_now_ms() + o_.dns_try_ms;
+    l->until = mono_ms() + o_.dns_try_ms;
     arm(l->fd, tag(kTagDns, l->id), EPOLLOUT, l->ev);
 }
 
@@ -1521,7 +1544,7 @@ void NetService::lookup_read(Lookup* l)
             socklen_t len = sizeof err;
             getsockopt(l->fd, SOL_SOCKET, SO_ERROR, &err, &len);
             if (err) {
-                l->until = net_now_ms();
+                l->until = mono_ms();
                 return;
             }
             ssize_t k = ::send(l->fd, l->out.data() + l->out_at, l->out.size() - l->out_at, MSG_NOSIGNAL);
@@ -1552,7 +1575,7 @@ void NetService::lookup_read(Lookup* l)
         if (l->in.size() < 2 || l->in.size() < 2 + (size_t)(l->in[0] << 8 | l->in[1])) {
             if (eof) {
                 arm(l->fd, tag(kTagDns, l->id), 0, l->ev);
-                l->until = net_now_ms();
+                l->until = mono_ms();
             }
             return;
         }
@@ -1566,7 +1589,7 @@ void NetService::lookup_read(Lookup* l)
                 continue;
             if (k <= 0) {
                 if (k < 0 && errno == ECONNREFUSED)
-                    l->until = net_now_ms();
+                    l->until = mono_ms();
                 return;
             }
             msg = b;
@@ -1579,7 +1602,7 @@ void NetService::lookup_read(Lookup* l)
                 st_.dns_ignored++;
             }
             if (l->tcp) {
-                l->until = net_now_ms();
+                l->until = mono_ms();
                 return;
             }
             continue;
@@ -1594,12 +1617,12 @@ void NetService::lookup_read(Lookup* l)
         }
         if (a.rcode != 0) {
             l->tries = o_.dns_tries;
-            l->until = net_now_ms();
+            l->until = mono_ms();
             return;
         }
         if (!a.addrs.empty()) {
             if (a.ttl > 0)
-                cache_[l->name] = {a.addrs, net_now_ms() + (int64_t)std::min(a.ttl, kDnsTtlCapS) * 1000};
+                cache_[l->name] = {a.addrs, mono_ms() + (int64_t)std::min(a.ttl, kDnsTtlCapS) * 1000};
             lookup_end(l, 0, a.addrs[0], "");
             return;
         }
@@ -1654,7 +1677,7 @@ void NetService::sntp_start()
             sntp_end(false, "send");
             return;
         }
-        sntp_until_ = net_now_ms() + o_.sntp_ms;
+        sntp_until_ = mono_ms() + o_.sntp_ms;
         sntp_ev_ = 0;
         arm(sntp_fd_, tag(kTagSntp, 0), EPOLLIN, sntp_ev_);
     });
@@ -1708,8 +1731,14 @@ int64_t NetService::next_deadline() const
         if (t >= 0 && (at < 0 || t < at))
             at = t;
     };
-    for (auto& r : reqs_)
-        at_most(r.second->until);
+    for (auto& r : reqs_) {
+        const Req& q = *r.second;
+        at_most(q.until);
+        if (q.r.queue_ms > 0 && q.slot < 0)
+            at_most(q.queued_at + q.r.queue_ms);
+        if (q.r.total_ms > 0 && q.started_at >= 0)
+            at_most(q.started_at + q.r.total_ms);
+    }
     for (auto& c : conns_)
         if (!c.second->owner && c.second->idle_at >= 0)
             at_most(c.second->idle_at + o_.idle_keep_ms);
@@ -1721,14 +1750,20 @@ int64_t NetService::next_deadline() const
 
 void NetService::timers(int64_t now)
 {
-    std::vector<uint64_t> late;
-    for (auto& r : reqs_)
-        if (r.second->until >= 0 && now >= r.second->until)
-            late.push_back(r.first);
-    for (uint64_t id : late) {
-        auto it = reqs_.find(id);
+    std::vector<std::pair<uint64_t, const char*>> late;
+    for (auto& r : reqs_) {
+        const Req& q = *r.second;
+        if (q.r.queue_ms > 0 && q.slot < 0 && now >= q.queued_at + q.r.queue_ms)
+            late.push_back({r.first, "slot wait"});
+        else if (q.r.total_ms > 0 && q.started_at >= 0 && now >= q.started_at + q.r.total_ms)
+            late.push_back({r.first, "total"});
+        else if (q.until >= 0 && now >= q.until)
+            late.push_back({r.first, nullptr});
+    }
+    for (const auto& l : late) {
+        auto it = reqs_.find(l.first);
         if (it != reqs_.end())
-            finish(it->second.get(), NetResult::Timeout, it->second->why);
+            finish(it->second.get(), NetResult::Timeout, l.second ? std::string(l.second) : it->second->why);
     }
     std::vector<uint64_t> idle;
     for (auto& c : conns_)

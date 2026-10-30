@@ -1540,6 +1540,35 @@ void App::set_svc_send(SvcSend* s)
     svc_login_.set_send(s);
 }
 
+void App::set_svc_art(SvcArt* a)
+{
+    svc_art_ = a;
+    tiles_.set_svc_art(a);
+}
+
+bool App::svc_cover_of(uint32_t track, std::string& id, std::string& ref) const
+{
+    if (!player_ || !prefs().streaming || !remote_track(track))
+        return false;
+    TrackView v = player_->info(track);
+    if (!v.valid || v.kind != RemoteKind::Service || v.service.empty() || v.art.empty())
+        return false;
+    id = v.service;
+    ref = v.art;
+    return true;
+}
+
+void App::svc_art_ready(const std::string& id, const std::string& ref)
+{
+    if (np_.shown_service() == id && np_.shown_art() == ref) {
+        np_.invalidate();
+        saver_.invalidate();
+    }
+    for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
+        if (pg->shows_art(id, ref))
+            pg->invalidate();
+}
+
 const SvcView* App::svc_view(const std::string& id) const
 {
     for (const SvcView& v : svc_views_)
@@ -1756,7 +1785,9 @@ void App::svc_play(SvcPage& pg, DetailPage::Act a, int64_t now)
         v.service = pg.id();
         v.path = svc_track_path(pg.id(), r.key);
         v.title = r.title;
-        v.artist = r.subtitle;
+        v.artist = r.artist.empty() ? r.subtitle : r.artist;
+        v.art = r.art;
+        v.artist_art = r.artist_art;
         views.push_back(std::move(v));
     }
     std::vector<uint32_t> q = player_->remote().add_batch(RemoteKind::Service, views);
@@ -3690,8 +3721,12 @@ void App::dialog_accept(int64_t now)
         return;
     }
     if (dialog_ == DialogKind::SvcClear) {
-        if (item == "clear data" && stream_send_ && prefs().streaming)
+        if (item == "clear data" && stream_send_ && prefs().streaming) {
             stream_send_->clear(stream_target_);
+            if (bd_src_)
+                bd_src_->clear_svc(stream_target_);
+            svc_asked_.clear();
+        }
         return;
     }
     if (dialog_ == DialogKind::SvcKeys) {
@@ -6055,9 +6090,28 @@ bool App::art_sheet(SheetTarget& t)
     sheet_verbs_.clear();
     art_names_.clear();
     art_mbids_.clear();
-    if (!link_ || !prefs().artist_photo)
+    if (!prefs().artist_photo)
         return false;
-    bool block = link_->can_ask(m::ART_BLOCK), pick = link_->can_ask(m::ART_PICK);
+    bool block = link_ && link_->can_ask(m::ART_BLOCK), pick = link_ && link_->can_ask(m::ART_PICK);
+    if (bd_src_ && bd_shown_ && np_.backdrop_image()) {
+        ArtistEntry e = bd_src_->backdrop_entry();
+        if (svc_source(e.source) && e.key == bd_shown_ && e.crc == bd_shown_crc_ && e.crc && !trim(e.name).empty()) {
+            std::string id = e.source.substr(4);
+            const SvcView* v = svc_view(id);
+            sheet_verbs_.push_back(v && !v->name.empty() ? v->name : id);
+            t.lead = 1;
+            sheet_verbs_.push_back("block image");
+            if (pick) {
+                sheet_verbs_.push_back("pick image");
+                art_names_ = {e.name};
+                art_mbids_ = {""};
+            }
+            t.art = true;
+            t.title = e.name;
+            art_entry_ = std::move(e);
+            return true;
+        }
+    }
     if (!block && !pick)
         return false;
     std::vector<std::string> names, mbids;
@@ -6213,7 +6267,10 @@ void App::open_sheet(int64_t now)
 void App::run_sheet_verb(const std::string& verb, int64_t now)
 {
     if (sheet_.art) {
-        if (verb == "pick image" && !art_names_.empty())
+        if (verb == "block image" && svc_source(art_entry_.source)) {
+            if (bd_src_ && bd_src_->block_svc(art_entry_.name))
+                toast_.show(now, "image blocked", art_entry_.name);
+        } else if (verb == "pick image" && !art_names_.empty())
             art_ask(proto::msg::ART_PICK, 0, art_names_[0], art_mbids_[0], now);
         else if (verb == "block image" || verb == "wrong artist")
             art_ask(proto::msg::ART_BLOCK,
@@ -9911,6 +9968,10 @@ void App::set_player(Player* p)
             return a ? (*a)->through_list() : ThroughList{};
         });
     }
+    tiles_.set_remote([w = std::weak_ptr<const App*>(self_)](uint32_t t, std::string& id, std::string& ref) {
+        std::shared_ptr<const App*> a = w.lock();
+        return a && (*a)->svc_cover_of(t, id, ref);
+    });
     if (prefs_)
         player_prefs(prefs());
 }
@@ -10888,9 +10949,13 @@ void App::backdrop_tick(int64_t now)
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     uint32_t t = player_ ? player_->track() : kNone;
     const BtPhone& ph = phone_view_;
+    TrackView sv;
+    if (bd_on_ && !phone_track_ && player_ && remote_track(t) && prefs().streaming)
+        sv = player_->info(t);
+    bool svc = sv.valid && sv.kind == RemoteKind::Service && !sv.service.empty();
     bool hold = bd_on_ && phone_track_ && bd_phone_ && ph.artist.empty() && (ph.title.empty() || ph.title == bd_title_);
     if (!hold && (bd_dirty_ || t != bd_track_ || lib.get() != bd_lib_ || phone_track_ != bd_phone_ ||
-                  (phone_track_ && ph.artist != bd_artist_))) {
+                  (phone_track_ && ph.artist != bd_artist_) || (svc ? sv.artist : "") != bd_svc_artist_)) {
         if (t != bd_track_) {
             bd_change_at_ = now;
             bd_seen_at_ = -1;
@@ -10900,6 +10965,7 @@ void App::backdrop_tick(int64_t now)
         bd_phone_ = phone_track_;
         bd_artist_ = phone_track_ ? ph.artist : "";
         bd_title_ = phone_track_ ? ph.title : "";
+        bd_svc_artist_ = svc ? sv.artist : "";
         bd_dirty_ = false;
         uint64_t want = 0;
         uint32_t crc = 0;
@@ -10909,6 +10975,8 @@ void App::backdrop_tick(int64_t now)
         } else if (bd_on_ && lib && t < lib->tracks()) {
             std::vector<std::string> mbids;
             link_artists(*lib, t, artists, mbids);
+        } else if (svc) {
+            artists = split_artists({sv.artist}, "");
         }
         for (const std::string& a : artists) {
             uint64_t k = artist_key(a);
@@ -10919,6 +10987,11 @@ void App::backdrop_tick(int64_t now)
                 break;
             }
         }
+        std::string asked = sv.service + "\n" + sv.artist_art;
+        if (!want && svc && svc_art_ && !sv.artist_art.empty() && !artists.empty() &&
+            !bd_src_->blocked(artist_key(artists[0])) && !svc_asked_.count(asked) &&
+            svc_art_->artist(sv.service, sv.artist_art, artists[0]))
+            svc_asked_.insert(asked);
         if (want != bd_want_ || crc != bd_crc_) {
             bd_want_ = want;
             bd_crc_ = crc;
@@ -11015,6 +11088,21 @@ void App::ahead_tick(int64_t now)
         ahead_pin_ = np_.shown_track();
         ahead_pin_gen_ = tiles_.gen();
         tiles_.pin(ahead_pin_);
+    }
+    std::vector<std::string> svc_next;
+    if (svc_art_ && player_ && !phone_track_ && prefs().streaming)
+        for (uint32_t x : {player_->next_track(), player_->prev_track()}) {
+            std::string id, ref;
+            if (remote_track(x) && svc_cover_of(x, id, ref))
+                svc_next.push_back(id + "\n" + ref);
+        }
+    if (svc_next != svc_ahead_) {
+        svc_ahead_ = svc_next;
+        for (const std::string& w : svc_next) {
+            size_t n = w.find('\n');
+            SvcArtFile f;
+            svc_art_->cover(w.substr(0, n), w.substr(n + 1), SvcArtPrio::Queue, 0, f);
+        }
     }
     const char* why = nullptr;
     if (board::kArtAhead && ahead_on_) {

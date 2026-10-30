@@ -147,6 +147,7 @@ public:
     const std::string& shown_next() const { return shown_.next; }
     std::string shown_path() const { return variant_ ? std::string() : shown_.path; }
     std::string shown_service() const { return variant_ ? std::string() : shown_.service; }
+    std::string shown_art() const { return variant_ ? std::string() : shown_.art; }
     const std::string& shown_title() const { return shown_.title; }
     void favorite_changed(int64_t now)
     {
@@ -204,12 +205,12 @@ private:
         uint32_t album = 0xFFFFFFFFu;
         uint32_t dur = 0;
         uint32_t key = 0;
-        std::string artist, album_title, title, next, from, img, path, service;
+        std::string artist, album_title, title, next, from, img, path, service, art;
         bool operator==(const Shown& o) const
         {
             return track == o.track && album == o.album && dur == o.dur && key == o.key && artist == o.artist &&
                    album_title == o.album_title && title == o.title && next == o.next && from == o.from &&
-                   img == o.img && path == o.path && service == o.service;
+                   img == o.img && path == o.path && service == o.service && art == o.art;
         }
     };
     struct Look {

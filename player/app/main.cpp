@@ -836,6 +836,37 @@ struct ShotSvc : SvcSend {
     }
 };
 
+struct ShotArt : SvcArt {
+    std::string dir;
+    ArtService* art = nullptr;
+    bool pictures = false;
+    std::set<std::string> asked;
+    SvcArtState cover(const std::string&, const std::string& ref, SvcArtPrio, uint64_t, SvcArtFile& out) override
+    {
+        static const char* const files[] = {"prog320.jpg", "prog160.jpg", "prog750.jpg", "prog750s444.jpg"};
+        std::string path = dir + "/" + files[hash64(ref) % 4];
+        struct stat st;
+        if (dir.empty() || stat(path.c_str(), &st) != 0)
+            return SvcArtState::Missed;
+        out.path = path;
+        out.size = st.st_size;
+        out.mtime = st.st_mtime;
+        out.px = kThumbMax;
+        return SvcArtState::Ready;
+    }
+    bool artist(const std::string& id, const std::string& ref, const std::string& name) override
+    {
+        std::vector<uint8_t> b;
+        if (!pictures || !art || !asked.insert(ref).second || !read_file(dir + "/prog750.jpg", b, 1u << 20))
+            return false;
+        art->import(id, ref, name, std::move(b));
+        return true;
+    }
+    void bad(const std::string&, const std::string&) override {}
+    void good(const std::string&, const std::string&) override {}
+    void shown(uint64_t) override {}
+};
+
 const char* story_peer(const char* name, const char* other)
 {
     return std::string(board::kDeviceName) == name ? other : name;
@@ -1591,11 +1622,16 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         app.set_svc_send(&shot_svc);
         app.svc_model(shot_svc_views(shot_svc.how, false), 0);
     }
+    ShotArt shot_art;
     if (!sf.empty() && sf[0] == "tidal") {
         shot_svc.rows_dir = env("FUNEOS_SHOT_SVCROWS", "");
         app.stream_model(shot_stream(""), 0);
         app.set_svc_send(&shot_svc);
         app.svc_model(shot_tidal_views(), 0);
+        shot_art.dir = env("FUNEOS_SHOT_PICTURES", "");
+        shot_art.art = &art;
+        shot_art.pictures = sf.size() > 2 && (sf[2] == "npphoto" || sf[2] == "artsheet");
+        app.set_svc_art(&shot_art);
     }
     app.start(0);
     app.set_led(*board::kLed != 0);
@@ -2314,7 +2350,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({at, [&app](int t) { app.svc_page().search("lanterns", t); }});
             at += 800;
         }
-        if (how == "np" || how == "npbuffering" || how == "queue" || how == "lyrics" || heart) {
+        bool photo = how == "npphoto" || how == "artsheet";
+        if (how == "np" || how == "npbuffering" || how == "queue" || how == "lyrics" || heart || photo) {
             key(at, Ev::KnobSelect);
             acts.push_back({at + 300, [&player, &broken, how](int) {
                                 TrackView v = player.info(player.track());
@@ -2345,6 +2382,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             if (how == "lyrics")
                 acts.push_back({at, [&app](int) { app.shot_lyrics(shot_lyric("short"), true); }});
 #endif
+            if (how == "artsheet") {
+                at += 1000;
+                acts.push_back({at, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(200), fx_int(150)}, t); }});
+                acts.push_back({at + 500, [&app](int t) { app.event({Ev::TouchUp, t, fx_int(200), fx_int(150)}, t); }});
+                at += 500;
+            }
         }
         end = at + num(1, 500);
         for (int t = 0; t <= end; t += 50)
@@ -6080,6 +6123,14 @@ int main(int argc, char** argv)
             if (svc_app)
                 svc_app->svc_lyrics_ready(svc_track_path(id, key));
         };
+        svo.cover_px = kThumbMax;
+        svo.picture_px = board::kBackdropH;
+        svo.on_art = [&svc_app](const std::string& id, const std::string& ref) {
+            if (svc_app)
+                svc_app->svc_art_ready(id, ref);
+        };
+        svo.on_artist = [&art](const std::string& id, const std::string& ref, const std::string& name,
+                               std::vector<uint8_t>&& bytes) { art.import(id, ref, name, std::move(bytes)); };
         svc = std::make_unique<SvcManager>(svo);
         svc->set_epoll(ep);
         svc->set_debug(log_info_on());
@@ -6199,6 +6250,7 @@ int main(int argc, char** argv)
         svc_stream_send.sync(prefs.get().streaming, sm, start_ms);
         app.set_stream_send(&svc_stream_send);
         app.set_svc_send(&svc_stream_send);
+        app.set_svc_art(&svc_stream_send);
         app.stream_model(sm, start_ms);
         svc_views_rev = svc_stream_send.rev;
         app.svc_model(svc_views(*svc, svc_stream_send), start_ms);
@@ -6650,6 +6702,12 @@ int main(int argc, char** argv)
             } else if (fd == art.event_fd()) {
                 if (tiles.pump())
                     app.art_ready();
+#if FD_NET
+                ImportDone imp;
+                while (art.take_import(imp))
+                    if (svc)
+                        svc->art_imported(imp.id, imp.ref, imp.code);
+#endif
                 FileRead fr;
                 while (art.take_file(fr))
                     if (fr.path == favs.file())

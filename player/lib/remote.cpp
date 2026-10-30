@@ -34,7 +34,8 @@ size_t RemoteRows::row_bytes(const TrackView& v)
 {
     size_t n = chunk(node<std::pair<const uint32_t, Row>>()) + chunk(node<std::pair<const uint64_t, uint32_t>>()) +
                4 * sizeof(void*);
-    for (const std::string* s : {&v.path, &v.title, &v.artist, &v.album, &v.album_artist, &v.art, &v.lyrics, &v.service})
+    for (const std::string* s :
+         {&v.path, &v.title, &v.artist, &v.album, &v.album_artist, &v.art, &v.lyrics, &v.service, &v.artist_art})
         n += heap_of(*s);
     return n + heap_of(v.artists) + heap_of(v.mbids);
 }

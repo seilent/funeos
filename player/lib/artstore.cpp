@@ -10,6 +10,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../core/jpeg.h"
 #include "render.h"
 #include "section.h"
 #include "util.h"
@@ -22,6 +23,7 @@ constexpr char kInfoMagic[6] = {'F', 'D', 'A', 'R', 'T', '3'};
 constexpr char kInfoMagic2[6] = {'F', 'D', 'A', 'R', 'T', '2'};
 constexpr char kSrcMagic[6] = {'F', 'D', 'S', 'R', 'C', '1'};
 constexpr char kOriginMagic[6] = {'F', 'D', 'O', 'R', 'G', '1'};
+constexpr char kBlockMagic[6] = {'F', 'D', 'S', 'B', 'K', '1'};
 constexpr char kIndexMagic[6] = {'F', 'D', 'A', 'I', 'X', '1'};
 constexpr char kSrcIndexMagic[6] = {'F', 'D', 'S', 'I', 'X', '1'};
 constexpr size_t kMaxParts = 4;
@@ -319,32 +321,12 @@ std::string cap_meta(const std::string& s)
     return s.substr(0, n);
 }
 
+bool svc_source(std::string_view source) { return source.compare(0, 4, "svc:") == 0; }
+
 bool jpeg_frame(const uint8_t* b, size_t n, int& w, int& h)
 {
-    if (n < 4 || b[0] != 0xFF || b[1] != 0xD8)
-        return false;
-    size_t i = 2;
-    while (i + 4 <= n) {
-        if (b[i] != 0xFF)
-            return false;
-        if (b[i + 1] == 0xFF) {
-            i++;
-            continue;
-        }
-        int m = b[i + 1];
-        size_t len = (size_t)b[i + 2] << 8 | b[i + 3];
-        if (m == 0xC0 || m == 0xC1) {
-            if (i + 10 > n)
-                return false;
-            h = b[i + 5] << 8 | b[i + 6];
-            w = b[i + 7] << 8 | b[i + 8];
-            return b[i + 9] == 1 || b[i + 9] == 3;
-        }
-        if ((m >= 0xC2 && m <= 0xCF && m != 0xC4 && m != 0xC8 && m != 0xCC) || m == 0xDA)
-            return false;
-        i += 2 + len;
-    }
-    return false;
+    bool progressive = false;
+    return jpeg_info(b, n, w, h, progressive) && !progressive;
 }
 
 void ArtistStore::open(const std::string& art, int w, int h, uint32_t chunk, uint32_t max_bytes, uint64_t cap,
@@ -353,6 +335,8 @@ void ArtistStore::open(const std::string& art, int w, int h, uint32_t chunk, uin
     art_ = art;
     w_ = w;
     h_ = h;
+    blocks_.clear();
+    blocks_loaded_ = false;
     chunk_ = std::max<uint32_t>(1, chunk);
     max_ = max_bytes;
     cap_ = cap;
@@ -406,6 +390,7 @@ void ArtistStore::clear()
     src_trusted_ = true;
     lib_.clear();
     lib_known_ = false;
+    blocks_loaded_ = false;
 }
 
 std::string ArtistStore::image_path(uint64_t key) const
@@ -493,6 +478,105 @@ uint64_t ArtistStore::bytes() const
     for (const ArtistEntry& e : entries_)
         n += e.size;
     return n;
+}
+
+uint64_t ArtistStore::svc_bytes() const
+{
+    uint64_t n = 0;
+    for (const ArtistEntry& e : entries_)
+        if (svc_source(e.source))
+            n += e.size;
+    return n;
+}
+
+void ArtistStore::load_blocks()
+{
+    if (blocks_loaded_)
+        return;
+    blocks_loaded_ = true;
+    blocks_.clear();
+    std::vector<uint8_t> b;
+    if (!read_file(art_ + "/svcblock.bin", b, 6 + kSvcBlocks * 8) || b.size() < 6 || (b.size() - 6) % 8 ||
+        memcmp(b.data(), kBlockMagic, 6) != 0)
+        return;
+    blocks_.resize((b.size() - 6) / 8);
+    memcpy(blocks_.data(), b.data() + 6, blocks_.size() * 8);
+}
+
+void ArtistStore::save_blocks()
+{
+    std::string path = art_ + "/svcblock.bin";
+    if (blocks_.empty()) {
+        unlink(path.c_str());
+        return;
+    }
+    std::vector<uint8_t> b(kBlockMagic, kBlockMagic + 6);
+    b.resize(6 + blocks_.size() * 8);
+    memcpy(b.data() + 6, blocks_.data(), blocks_.size() * 8);
+    if (!mkdirs(art_) || !write_atomic(path, b.data(), b.size(), path + ".tmp"))
+        fprintf(stderr, "funeos: art %s not written\n", path.c_str());
+}
+
+bool ArtistStore::blocked(uint64_t key)
+{
+    load_blocks();
+    return std::find(blocks_.begin(), blocks_.end(), key) != blocks_.end();
+}
+
+const std::vector<uint64_t>& ArtistStore::blocks()
+{
+    load_blocks();
+    return blocks_;
+}
+
+void ArtistStore::unblock(uint64_t key)
+{
+    load_blocks();
+    auto it = std::find(blocks_.begin(), blocks_.end(), key);
+    if (it == blocks_.end())
+        return;
+    blocks_.erase(it);
+    save_blocks();
+}
+
+bool ArtistStore::block(uint64_t key)
+{
+    load_blocks();
+    auto it = find_key(entries_, key);
+    bool gone = it != entries_.end() && svc_source(it->source);
+    if (gone) {
+        std::string jpg = image_path(key);
+        unlink(jpg.c_str());
+        unlink((jpg.substr(0, jpg.size() - 4) + ".inf").c_str());
+        fsync_dir(dir_of(jpg));
+        drop(key);
+    }
+    blocks_.erase(std::remove(blocks_.begin(), blocks_.end(), key), blocks_.end());
+    blocks_.push_back(key);
+    while (blocks_.size() > kSvcBlocks)
+        blocks_.erase(blocks_.begin());
+    save_blocks();
+    return gone;
+}
+
+uint32_t ArtistStore::drop_svc(const std::string& source)
+{
+    std::vector<uint64_t> keys;
+    for (const ArtistEntry& e : entries_)
+        if (e.source == source)
+            keys.push_back(e.key);
+    for (uint64_t key : keys) {
+        std::string jpg = image_path(key);
+        unlink(jpg.c_str());
+        unlink((jpg.substr(0, jpg.size() - 4) + ".inf").c_str());
+        drop(key);
+    }
+    load_blocks();
+    if (!blocks_.empty()) {
+        blocks_.clear();
+        save_blocks();
+    }
+    return (uint32_t)keys.size();
 }
 
 uint64_t ArtistStore::src_bytes() const
@@ -1165,7 +1249,7 @@ PushCode ArtistStore::begin(const ImgHead& in, uint32_t& offset, uint32_t& prefi
         prefix_crc = h.crc;
         return PushCode::Ok;
     }
-    if (!h.full && !room(key, h.total)) {
+    if (!h.full && !room(key, h.total, svc_source(h.source))) {
         drop_part(key, false);
         return PushCode::NoSpace;
     }
@@ -1379,6 +1463,7 @@ PushCode ArtistStore::end_source(Part& part)
     src_dirty_ = true;
     drop_renders(key);
     stored_ = key;
+    unblock(key);
     return PushCode::Ok;
 }
 
@@ -1401,7 +1486,8 @@ PushCode ArtistStore::end(uint32_t crc)
     }
     if (head.full)
         return end_source(*p);
-    if (!room(key, head.total)) {
+    bool svc = svc_source(head.source);
+    if (!room(key, head.total, svc)) {
         drop_part(key, false);
         return PushCode::NoSpace;
     }
@@ -1458,6 +1544,8 @@ PushCode ArtistStore::end(uint32_t crc)
     index_dirty_ = true;
     set_aside(key);
     stored_ = key;
+    if (!svc)
+        unblock(key);
     evict(key);
     return PushCode::Ok;
 }
@@ -1467,11 +1555,17 @@ bool ArtistStore::in_library(uint64_t key) const
     return lib_known_ && std::binary_search(lib_.begin(), lib_.end(), key);
 }
 
-bool ArtistStore::room(uint64_t key, uint64_t size) const
+bool ArtistStore::room(uint64_t key, uint64_t size, bool svc) const
 {
+    uint64_t total = size;
+    if (svc) {
+        for (const ArtistEntry& e : entries_)
+            if (e.key != key && !svc_source(e.source))
+                total += e.size;
+        return total <= cap_;
+    }
     if (!lib_known_ || in_library(key))
         return true;
-    uint64_t total = size;
     for (const ArtistEntry& e : entries_)
         if (e.key != key && in_library(e.key))
             total += e.size;
@@ -1483,20 +1577,28 @@ void ArtistStore::evict(uint64_t keep)
     uint64_t total = bytes();
     int64_t now = (int64_t)time(nullptr);
     bool push_lib = !lib_known_ || in_library(keep);
+    auto kept = find_key(entries_, keep);
+    bool push_svc = kept != entries_.end() && svc_source(kept->source);
     while (total > cap_) {
         auto old = entries_.end();
-        bool old_lib = false;
+        bool old_lib = false, old_svc = false;
         for (auto it = entries_.begin(); it != entries_.end(); ++it) {
-            if (it->key == keep)
+            bool svc = svc_source(it->source);
+            if (it->key == keep || (push_svc && !svc))
                 continue;
             bool lib = in_library(it->key);
-            if (old == entries_.end() || (old_lib && !lib) ||
-                (old_lib == lib && std::min(it->mtime, now) < std::min(old->mtime, now))) {
+            bool better = old == entries_.end();
+            if (!better) {
+                bool older = std::min(it->mtime, now) < std::min(old->mtime, now);
+                better = (svc && !old_svc) || (svc == old_svc && ((old_lib && !lib) || (old_lib == lib && older)));
+            }
+            if (better) {
                 old = it;
                 old_lib = lib;
+                old_svc = svc;
             }
         }
-        if (old == entries_.end() || (old_lib && !push_lib))
+        if (old == entries_.end() || (old_lib && !old_svc && !push_lib))
             return;
         uint64_t key = old->key;
         uint32_t crc = old->crc;

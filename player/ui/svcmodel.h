@@ -52,4 +52,15 @@ public:
     virtual uint32_t favorite_set(const std::string& id, uint64_t key, bool on) = 0;
 };
 
+class SvcArt {
+public:
+    virtual ~SvcArt() {}
+    virtual SvcArtState cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
+                              SvcArtFile& out) = 0;
+    virtual bool artist(const std::string& id, const std::string& ref, const std::string& name) = 0;
+    virtual void bad(const std::string& id, const std::string& ref) = 0;
+    virtual void good(const std::string& id, const std::string& ref) = 0;
+    virtual void shown(uint64_t frame) = 0;
+};
+
 }

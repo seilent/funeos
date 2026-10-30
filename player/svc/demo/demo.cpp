@@ -63,6 +63,16 @@ uint64_t hello_feats = uint64_t(1) << sp::feature::storeClear | uint64_t(1) << s
                        uint64_t(1) << sp::feature::loginRedirect | uint64_t(1) << sp::feature::role |
                        uint64_t(1) << sp::feature::marks | uint64_t(1) << sp::feature::favoriteKeys;
 std::vector<std::string> held;
+std::vector<std::string> art_script;
+uint32_t art_size = 150000;
+
+struct ArtAsk {
+    uint16_t seq = 0;
+    uint32_t gen = 0, offset = 0;
+    std::string ref;
+};
+ArtAsk art_held;
+bool art_holding = false, art_netwait = false;
 
 struct DemoRow {
     uint8_t kind = 0;
@@ -199,6 +209,87 @@ std::string ids()
     snprintf(b, sizeof b, "%u %u %u %u %u %u %d %d", r, e, s, gr, ge, gs, getgroups(0, nullptr),
              prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0));
     return b;
+}
+
+void put_data(const std::vector<uint8_t>& p)
+{
+    iovec io{const_cast<uint8_t*>(p.data()), p.size()};
+    msghdr mh{};
+    mh.msg_iov = &io;
+    mh.msg_iovlen = 1;
+    while (sendmsg(kData, &mh, MSG_NOSIGNAL) < 0 && errno == EINTR) {
+    }
+}
+
+std::string art_body(const std::string& ref)
+{
+    static const unsigned char head[] = {0xFF, 0xD8, 0xFF, 0xC0, 0x00, 0x11, 0x08, 0x00, 0xA0, 0x00, 0xA0,
+                                         0x03, 0x01, 0x22, 0x00, 0x02, 0x11, 0x01, 0x03, 0x11, 0x01};
+    std::string b((const char*)head, sizeof head);
+    uint8_t fill = 0;
+    for (char c : ref)
+        fill = (uint8_t)(fill * 31 + (uint8_t)c);
+    b.resize(std::max<size_t>(art_size, b.size()), (char)fill);
+    return b;
+}
+
+void art_data(const ArtAsk& a, int64_t total_delta, bool last_now)
+{
+    namespace t = sp::tag::ART_DATA;
+    std::string b = art_body(a.ref);
+    size_t n = a.offset < b.size() ? std::min<size_t>((size_t)sp::artChunk, b.size() - a.offset) : 0;
+    LinkWriter w;
+    w.str(t::art, a.ref)
+        .u32(t::total, (uint32_t)((int64_t)b.size() + total_delta))
+        .u32(t::offset, a.offset)
+        .bytes(t::data, b.data() + a.offset, n)
+        .flag(t::last, last_now || a.offset + n == b.size())
+        .u32(t::gen, a.gen);
+    put_data(svc_packet(sp::msg::ART_DATA, 0, 0, w));
+}
+
+void art_fail(uint16_t s, uint8_t code)
+{
+    LinkWriter e;
+    e.u8(sp::tag::error::code, code);
+    send(sp::msg::ART_GET, (uint8_t)(sp::flagReply | sp::flagError), s, e);
+}
+
+void art(const SvcMessage& m)
+{
+    ArtAsk a;
+    a.seq = m.frame.seq;
+    a.gen = (uint32_t)m.body.u("gen");
+    a.offset = (uint32_t)m.body.u("offset");
+    a.ref = m.body.str("art");
+    std::string act = "ok";
+    if (!art_script.empty()) {
+        act = art_script.front();
+        art_script.erase(art_script.begin());
+    }
+    fprintf(stderr, "artget %s %u gen %u px %u %s\n", a.ref.c_str(), a.offset, a.gen, (unsigned)m.body.u("px"),
+            act.c_str());
+    static const std::pair<const char*, uint8_t> codes[] = {{"nf", sp::err::notFound}, {"big", sp::err::tooBig},
+                                                            {"bad", sp::err::badValue}, {"busy", sp::err::busy},
+                                                            {"nonet", sp::err::noNetwork}, {"refused", sp::err::refused}};
+    for (const auto& c : codes)
+        if (act == c.first) {
+            art_fail(a.seq, c.second);
+            return;
+        }
+    if (act == "mute" || act == "netwait") {
+        art_held = a;
+        art_holding = act == "mute";
+        art_netwait = act == "netwait";
+        return;
+    }
+    if (act == "late" && art_holding)
+        art_data(art_held, 0, false);
+    if (act == "latereply" && art_holding)
+        art_fail(art_held.seq, sp::err::busy);
+    if (act == "late" || act == "latereply")
+        art_holding = false;
+    art_data(a, act == "total" ? 1 : act == "huge" ? (int64_t)(1u << 20) + 1 - (int64_t)art_size : 0, act == "short");
 }
 
 void art_push()
@@ -787,6 +878,17 @@ void handle(const SvcMessage& m, int f)
                 page_mode = b.str("value");
             if (b.str("key") == "fav")
                 fav_mode = b.str("value");
+            if (b.str("key") == "art") {
+                art_script.clear();
+                std::string v = b.str("value");
+                for (size_t a = 0; a < v.size();) {
+                    size_t c = v.find('.', a);
+                    art_script.push_back(v.substr(a, c == std::string::npos ? std::string::npos : c - a));
+                    a = c == std::string::npos ? v.size() : c + 1;
+                }
+            }
+            if (b.str("key") == "artsize")
+                art_size = (uint32_t)strtoul(b.str("value").c_str(), nullptr, 10);
             if (b.str("key") == "keys") {
                 std::string v = b.str("value");
                 held.clear();
@@ -817,6 +919,15 @@ void handle(const SvcMessage& m, int f)
         break;
     case sp::msg::LYRICS_GET:
         lyrics(m);
+        break;
+    case sp::msg::ART_GET:
+        art(m);
+        break;
+    case sp::msg::SET_LINK:
+        if (!m.body.u("up") && art_netwait) {
+            art_netwait = false;
+            art_fail(art_held.seq, sp::err::noNetwork);
+        }
         break;
     case sp::msg::PAGE_GET:
     case sp::msg::SEARCH:

@@ -68,6 +68,7 @@ struct ArtSource {
     ArtKind kind = ArtKind::None;
     int64_t mtime = 0, size = 0;
     uint32_t want = ~0u;
+    bool thumbs = true;
 };
 
 struct Thumbs {
@@ -104,7 +105,7 @@ uint64_t art_id(const std::string& path, uint32_t off);
 struct ArtResult {
     uint64_t id = 0;
     int px = 0;
-    bool ok = false, ahead = false, stopped = false;
+    bool ok = false, ahead = false, stopped = false, bad = false;
     Image img;
 };
 
@@ -125,12 +126,17 @@ struct FileRead {
 };
 
 struct PushJob {
-    enum Kind : uint8_t { Begin, Data, End, List, Del, Tag };
+    enum Kind : uint8_t { Begin, Data, End, List, Del, Tag, Import, Block, SvcClear };
     Kind kind = Begin;
     uint32_t id = 0, push = 0, offset = 0, crc = 0;
     ImgHead head;
     std::vector<uint8_t> bytes;
-    std::string name;
+    std::string name, ref;
+};
+
+struct ImportDone {
+    std::string id, ref;
+    PushCode code = PushCode::Ok;
 };
 
 struct PushDone {
@@ -302,6 +308,17 @@ public:
     void push(PushJob j);
     void prune(ArtistKeys k);
     bool take_push(PushDone& out);
+    void import(const std::string& id, const std::string& ref, const std::string& name, std::vector<uint8_t>&& bytes);
+    bool take_import(ImportDone& out);
+    bool block_svc(const std::string& name);
+    void clear_svc(const std::string& id);
+    bool blocked(uint64_t key)
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        return std::binary_search(blocked_.begin(), blocked_.end(), key);
+    }
+    uint32_t imports() const { return imports_.load(); }
+    uint32_t floor_steps() const { return floor_steps_.load(); }
     void set_bt_playing(bool on) { bt_play_ = on; }
     void set_art_free(int64_t bytes)
     {
@@ -395,8 +412,10 @@ private:
     void post(ArtResult r);
     void wake();
     void push_job(PushJob& j);
+    PushCode import_job(PushJob& j);
     void prune_job(ArtistKeys k);
     void push_busy(const PushJob& j);
+    void publish_blocks();
     void decode_backdrop_job(uint64_t key, uint32_t crc);
     enum class Draw { Ok, None, Cut };
     enum class CutWhy { None, Hold, Want, Arena, Key };
@@ -473,6 +492,9 @@ private:
     std::deque<PushJob> pushes_;
     ArtistKeys prune_;
     std::deque<PushDone> push_done_;
+    std::deque<ImportDone> import_done_;
+    std::vector<uint64_t> blocked_;
+    std::atomic<uint32_t> imports_{0}, floor_steps_{0};
     std::deque<BackdropDone> bd_done_;
     std::deque<LrcJob> lrcs_;
     std::deque<LrcDone> lrc_done_;

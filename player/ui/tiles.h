@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <list>
@@ -11,8 +12,11 @@
 #include "../gfx/canvas.h"
 #include "../lib/art.h"
 #include "../lib/index.h"
+#include "svcmodel.h"
 
 namespace fd {
+
+using RemoteArt = std::function<bool(uint32_t track, std::string& id, std::string& ref)>;
 
 class TileCache {
 public:
@@ -21,6 +25,9 @@ public:
         svc_ = s;
         root_ = root;
     }
+    void set_svc_art(SvcArt* a) { svc_art_ = a; }
+    void set_remote(RemoteArt f) { remote_ = std::move(f); }
+    const Image* service(const std::string& id, const std::string& ref, int px, SvcArtPrio prio);
     void set_library(std::shared_ptr<const Snapshot> s);
     void reload();
     const Image* get(uint32_t album, int px);
@@ -35,8 +42,11 @@ public:
     void next_frame() { frame_++; }
     void shown(bool full)
     {
-        if (full)
-            mark_ = frame_;
+        if (!full)
+            return;
+        mark_ = frame_;
+        if (svc_art_)
+            svc_art_->shown(frame_);
     }
     bool service_idle() const { return !svc_ || svc_->visible_idle(); }
     bool ahead_running() const { return svc_ && svc_->ahead_running(); }
@@ -50,6 +60,10 @@ public:
     void ahead_suspend(bool on);
 #ifndef FD_ALSA
     size_t pin_count() const { return pins_.size(); }
+    bool pinned(const ArtSource& s, int px) const
+    {
+        return std::find(pins_.begin(), pins_.end(), key(s, px)) != pins_.end();
+    }
     size_t set_count() const { return set_.size(); }
 #endif
 
@@ -68,6 +82,7 @@ private:
         ArtSource src, alt;
     };
     bool source(uint32_t album, ArtSource& out);
+    bool svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out);
     const TrackArt* track_art(uint32_t track);
     bool resolve(uint32_t track, ArtSource& src, ArtSource& alt);
     bool evictable(uint64_t k, const Entry& e) const;
@@ -77,6 +92,10 @@ private:
     const Image* fetch(const ArtSource& s, int px, const ArtSource* alt = nullptr, bool* failed = nullptr);
 
     ArtService* svc_ = nullptr;
+    SvcArt* svc_art_ = nullptr;
+    RemoteArt remote_;
+    std::unordered_map<uint64_t, std::pair<std::string, std::string>> svc_refs_;
+    uint32_t pin_track_ = kNone;
     std::shared_ptr<const Snapshot> snap_;
     std::string root_;
     std::unordered_map<uint32_t, ArtSource> sources_;

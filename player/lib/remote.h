@@ -26,7 +26,7 @@ struct TrackView {
     bool remote = false;
     RemoteKind kind = RemoteKind::Phone;
     uint64_t id = 0;
-    std::string path, title, artist, album, album_artist, art, lyrics, service;
+    std::string path, title, artist, album, album_artist, art, lyrics, service, artist_art;
     std::vector<std::string> artists, mbids;
     uint32_t track_no = 0, disc_no = 0, dur_ms = 0, rate = 0;
     bool dsd = false;

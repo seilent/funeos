@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "8"},
+    {"minor", "9"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -283,6 +283,8 @@ inline constexpr Tag kTags[] = {
     {"Row", 5, "art", "str", Kind::Str, false, 64u, 0},
     {"Row", 6, "flags", "u32", Kind::U32, false},
     {"Row", 7, "node", "str", Kind::Str, false, 128u, 0},
+    {"Row", 8, "artistArt", "str", Kind::Str, false, 64u, 0},
+    {"Row", 9, "artist", "str", Kind::Str, false, 128u, 0},
     {"SEARCH", 1, "query", "str", Kind::Str, false, 256u, 0},
     {"SEARCH", 2, "offset", "u32", Kind::U32, false},
     {"SEARCH", 3, "count", "u16", Kind::U16, false, 200u, 0},
@@ -309,6 +311,7 @@ inline constexpr Tag kTags[] = {
     {"TrackView", 12, "format", "FORMAT", Kind::Enum, false},
     {"TrackView", 14, "trackGain", "i32", Kind::I32, false},
     {"TrackView", 15, "trackPeak", "u32", Kind::U32, false},
+    {"TrackView", 16, "artistArt", "str", Kind::Str, false, 64u, 0},
     {"OPEN", 1, "stream", "u32", Kind::U32, false},
     {"OPEN", 2, "path", "str", Kind::Str, false, 128u, 0},
     {"OPEN", 3, "atMs", "u32", Kind::U32, false},
@@ -357,11 +360,13 @@ inline constexpr Tag kTags[] = {
     {"ART_GET", 1, "art", "str", Kind::Str, false, 64u, 0},
     {"ART_GET", 2, "px", "u16", Kind::U16, false, 1024u, 0},
     {"ART_GET", 3, "offset", "u32", Kind::U32, false, 3937428u, 0},
+    {"ART_GET", 4, "gen", "u32", Kind::U32, false},
     {"ART_DATA", 1, "art", "str", Kind::Str, false, 64u, 0},
     {"ART_DATA", 2, "total", "u32", Kind::U32, false, 3937428u, 0},
     {"ART_DATA", 3, "offset", "u32", Kind::U32, false, 3937428u, 0},
     {"ART_DATA", 4, "data", "bytes", Kind::Bytes, false, 57344u, 0},
     {"ART_DATA", 5, "last", "bool", Kind::Bool, false},
+    {"ART_DATA", 6, "gen", "u32", Kind::U32, false},
     {"PLAY_EVENT", 1, "key", "u64", Kind::U64, false},
     {"PLAY_EVENT", 2, "kind", "EVENT_KIND", Kind::Enum, false},
     {"PLAY_EVENT", 3, "positionMs", "u32", Kind::U32, false},
@@ -440,12 +445,12 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false, 64u, 0},
 };
-inline constexpr int kTagCount = 211;
+inline constexpr int kTagCount = 216;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 8;
+inline constexpr int64_t minor = 9;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -767,6 +772,8 @@ inline constexpr uint8_t subtitle = 4;
 inline constexpr uint8_t art = 5;
 inline constexpr uint8_t flags = 6;
 inline constexpr uint8_t node = 7;
+inline constexpr uint8_t artistArt = 8;
+inline constexpr uint8_t artist = 9;
 }
 namespace SEARCH {
 inline constexpr uint8_t query = 1;
@@ -809,6 +816,7 @@ inline constexpr uint8_t bits = 11;
 inline constexpr uint8_t format = 12;
 inline constexpr uint8_t trackGain = 14;
 inline constexpr uint8_t trackPeak = 15;
+inline constexpr uint8_t artistArt = 16;
 }
 namespace OPEN {
 inline constexpr uint8_t stream = 1;
@@ -881,6 +889,7 @@ namespace ART_GET {
 inline constexpr uint8_t art = 1;
 inline constexpr uint8_t px = 2;
 inline constexpr uint8_t offset = 3;
+inline constexpr uint8_t gen = 4;
 }
 namespace ART_DATA {
 inline constexpr uint8_t art = 1;
@@ -888,6 +897,7 @@ inline constexpr uint8_t total = 2;
 inline constexpr uint8_t offset = 3;
 inline constexpr uint8_t data = 4;
 inline constexpr uint8_t last = 5;
+inline constexpr uint8_t gen = 6;
 }
 namespace PLAY_EVENT {
 inline constexpr uint8_t key = 1;

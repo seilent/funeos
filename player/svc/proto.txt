@@ -1,7 +1,7 @@
 const uuid acea834d-5b8f-48c8-bacf-193072b2d711
 const magic 0x56534446
 const major 1
-const minor 8
+const minor 9
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 61434
@@ -248,6 +248,8 @@ tag Row 4 subtitle str one 128
 tag Row 5 art str one 64
 tag Row 6 flags u32 one
 tag Row 7 node str one 128
+tag Row 8 artistArt str one 64
+tag Row 9 artist str one 128
 tag SEARCH 1 query str one 256
 tag SEARCH 2 offset u32 one
 tag SEARCH 3 count u16 one 200
@@ -274,6 +276,7 @@ tag TrackView 11 bits u8 one 32
 tag TrackView 12 format FORMAT one
 tag TrackView 14 trackGain i32 one
 tag TrackView 15 trackPeak u32 one
+tag TrackView 16 artistArt str one 64
 tag OPEN 1 stream u32 one
 tag OPEN 2 path str one 128
 tag OPEN 3 atMs u32 one
@@ -322,11 +325,13 @@ tag LYRICS 5 none bool one
 tag ART_GET 1 art str one 64
 tag ART_GET 2 px u16 one 1024
 tag ART_GET 3 offset u32 one 3937428
+tag ART_GET 4 gen u32 one
 tag ART_DATA 1 art str one 64
 tag ART_DATA 2 total u32 one 3937428
 tag ART_DATA 3 offset u32 one 3937428
 tag ART_DATA 4 data bytes one 57344
 tag ART_DATA 5 last bool one
+tag ART_DATA 6 gen u32 one
 tag PLAY_EVENT 1 key u64 one
 tag PLAY_EVENT 2 kind EVENT_KIND one
 tag PLAY_EVENT 3 positionMs u32 one

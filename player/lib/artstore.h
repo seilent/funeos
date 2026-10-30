@@ -4,6 +4,7 @@
 #include <functional>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <utility>
 #include <vector>
@@ -50,6 +51,9 @@ struct ArtistEntry {
 uint64_t artist_key(std::string_view name);
 std::string cap_meta(const std::string& s);
 bool jpeg_frame(const uint8_t* p, size_t n, int& w, int& h);
+bool svc_source(std::string_view source);
+
+constexpr size_t kSvcBlocks = 1024;
 
 struct ArtOptions {
     std::function<void(const std::atomic<bool>&)> on_dir;
@@ -62,6 +66,7 @@ struct ArtOptions {
     std::function<void()> on_write;
     std::function<void()> on_size;
     std::function<uint64_t(const std::string&)> file_size;
+    std::function<int(int, struct stat&)> file_stat;
     std::function<int(const std::string&, struct statvfs&)> fs_stat;
     std::function<bool(const std::string&)> card_mount;
 };
@@ -135,7 +140,12 @@ public:
     std::string image_path(uint64_t key) const;
     std::string part_path(uint64_t key, bool full = false) const;
     uint64_t bytes() const;
+    uint64_t svc_bytes() const;
     uint64_t cap() const { return cap_; }
+    bool block(uint64_t key);
+    bool blocked(uint64_t key);
+    const std::vector<uint64_t>& blocks();
+    uint32_t drop_svc(const std::string& source);
 
 private:
     struct Part {
@@ -150,7 +160,10 @@ private:
     void drop_part(uint64_t key, bool full);
     void evict(uint64_t keep);
     bool in_library(uint64_t key) const;
-    bool room(uint64_t key, uint64_t size) const;
+    bool room(uint64_t key, uint64_t size, bool svc) const;
+    void load_blocks();
+    void save_blocks();
+    void unblock(uint64_t key);
     bool cut(Part& p, uint32_t len);
     bool write_info(const ArtistEntry& e);
     bool write_src_info(const ArtistEntry& e);
@@ -185,6 +198,8 @@ private:
     size_t walk_at_ = 0;
     std::vector<ArtistEntry> found_;
     std::vector<uint64_t> touched_;
+    std::vector<uint64_t> blocks_;
+    bool blocks_loaded_ = false;
     std::string error_;
 };
 

@@ -61,10 +61,12 @@ struct In {
     }
 };
 
+constexpr uint32_t kVersion = 4;
+
 std::string encode(const TrackView& v)
 {
     std::string o;
-    for (const std::string* s : {&v.path, &v.title, &v.artist, &v.album, &v.album_artist, &v.art})
+    for (const std::string* s : {&v.path, &v.title, &v.artist, &v.album, &v.album_artist, &v.art, &v.artist_art})
         put_str(o, *s);
     put_n(o, v.dur_ms, 4);
     put_n(o, v.track_no, 4);
@@ -74,7 +76,7 @@ std::string encode(const TrackView& v)
     return o;
 }
 
-bool decode(In& in, TrackView& v)
+bool decode(In& in, TrackView& v, uint32_t version = kVersion)
 {
     v = TrackView();
     v.path = in.str();
@@ -83,6 +85,8 @@ bool decode(In& in, TrackView& v)
     v.album = in.str();
     v.album_artist = in.str();
     v.art = in.str();
+    if (version >= 4)
+        v.artist_art = in.str();
     v.dur_ms = (uint32_t)in.num(4);
     v.track_no = (uint32_t)in.num(4);
     v.disc_no = (uint32_t)in.num(4);
@@ -115,6 +119,9 @@ bool svc_track_view(const std::string& id, const LinkField& rec, TrackView& out)
     out.album = b.str("album");
     out.album_artist = b.str("albumArtist");
     out.art = b.str("art");
+    out.artist_art = b.str("artistArt");
+    if (!svc_art_ref_ok(out.art) || !svc_art_ref_ok(out.artist_art))
+        return false;
     out.dur_ms = (uint32_t)b.u("lengthMs");
     out.track_no = (uint32_t)b.u("trackNo");
     out.disc_no = (uint32_t)b.u("discNo");
@@ -240,7 +247,16 @@ bool SvcTracks::stored(const Entry& e, std::string& rec)
     uint32_t crc = (uint8_t)b[2] | (uint8_t)b[3] << 8 | (uint8_t)b[4] << 16 | (uint32_t)(uint8_t)b[5] << 24;
     rec = b.substr(kRecHead);
     rec.shrink_to_fit();
-    return crc32(rec.data(), rec.size()) == crc;
+    if (crc32(rec.data(), rec.size()) != crc)
+        return false;
+    if (version_ == kVersion)
+        return true;
+    TrackView v;
+    In in{(const uint8_t*)rec.data(), rec.size()};
+    if (!decode(in, v, version_))
+        return false;
+    rec = encode(v);
+    return true;
 }
 
 void SvcTracks::lru_put(uint8_t svc, uint64_t key, std::string rec)
@@ -282,6 +298,7 @@ bool SvcTracks::load(const std::string& path, uint64_t key)
     pending_bytes_ = file_bytes_ = live_bytes_ = 0;
     skipped_ = 0;
     evicted_dirty_ = false;
+    version_ = kVersion;
     if (path.empty())
         return false;
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
@@ -289,8 +306,13 @@ bool SvcTracks::load(const std::string& path, uint64_t key)
         return false;
     struct stat st;
     uint8_t head[kHead];
-    bool ok = fstat(fd, &st) == 0 && read_at(fd, head, kHead, 0) && !memcmp(head, kMagic, 4) &&
-              (head[4] | head[5] << 8 | head[6] << 16 | (uint32_t)head[7] << 24) == 3;
+    uint32_t version = 0;
+    bool ok = fstat(fd, &st) == 0 && read_at(fd, head, kHead, 0) && !memcmp(head, kMagic, 4);
+    if (ok)
+        version = head[4] | head[5] << 8 | head[6] << 16 | (uint32_t)head[7] << 24;
+    ok = ok && (version == 3 || version == kVersion);
+    if (ok)
+        version_ = version;
     uint64_t size = ok ? (uint64_t)st.st_size : 0, at = kHead;
     std::vector<Entry> seen;
     std::string rec, path_in;
@@ -308,7 +330,7 @@ bool SvcTracks::load(const std::string& path, uint64_t key)
         TrackView v;
         In in{(const uint8_t*)rec.data(), rec.size()};
         Entry e;
-        if (crc32(rec.data(), rec.size()) != crc || !decode(in, v) || !slot_of(v.path, e.svc, e.key, true)) {
+        if (crc32(rec.data(), rec.size()) != crc || !decode(in, v, version_) || !slot_of(v.path, e.svc, e.key, true)) {
             skipped_++;
         } else {
             e.off = (uint32_t)at;
@@ -494,7 +516,7 @@ bool SvcTracks::save()
         order.push_back(&e);
     std::sort(order.begin(), order.end(), [](const Entry* a, const Entry* b) { return a->off < b->off; });
     std::string buf(kMagic, 4);
-    put_n(buf, 3, 4);
+    put_n(buf, kVersion, 4);
     uint64_t at = kHead;
     std::vector<Entry> next;
     next.reserve(kSvcTracksRows + 1);
@@ -512,7 +534,17 @@ bool SvcTracks::save()
             skipped_++;
             continue;
         }
+        if (version_ != kVersion) {
+            TrackView v;
+            In vin{(const uint8_t*)b.data() + kRecHead, b.size() - kRecHead};
+            if (!decode(vin, v, version_)) {
+                skipped_++;
+                continue;
+            }
+            b = record(encode(v));
+        }
         Entry n = *e;
+        n.len = (uint16_t)b.size();
         n.off = (uint32_t)at;
         next.push_back(n);
         buf += b;
@@ -557,6 +589,7 @@ bool SvcTracks::save()
     pending_.clear();
     pending_bytes_ = 0;
     evicted_dirty_ = false;
+    version_ = kVersion;
     return true;
 }
 

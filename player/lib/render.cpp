@@ -104,9 +104,10 @@ FdSrc* attach(jpeg_decompress_struct& c, int fd)
     return s;
 }
 
-const char* refuse(jpeg_decompress_struct& c, int w, int h)
+const char* refuse(jpeg_decompress_struct& c, int w, int h, int progressive_max = 0)
 {
-    if (c.progressive_mode)
+    bool bound = progressive_max > 0 && (int)c.image_width <= progressive_max && (int)c.image_height <= progressive_max;
+    if (c.progressive_mode && !bound)
         return "progressive";
     if (c.arith_code)
         return "arithmetic coded";
@@ -116,7 +117,7 @@ const char* refuse(jpeg_decompress_struct& c, int w, int h)
                               : c.num_components != 3 ||
                                     (c.jpeg_color_space != JCS_YCbCr && c.jpeg_color_space != JCS_RGB))
         return "not gray, YCbCr or RGB";
-    if (jpeg_has_multiple_scans(&c))
+    if (jpeg_has_multiple_scans(&c) && !bound)
         return "more than one scan";
     if ((int)c.image_width > kSrcMaxSide || (int)c.image_height > kSrcMaxSide)
         return "over 8192 px";
@@ -421,13 +422,22 @@ bool jpeg_check(int fd, int w, int h, Arena& hdr, JpegInfo& out)
     return ok;
 }
 
-Render render_backdrop(int fd, int w, int h, uint16_t focus_x, uint16_t focus_y, Arena& arena, const RenderPoll& poll,
-                       std::vector<uint8_t>& out, RenderStats* stats, std::string* why)
+namespace {
+
+struct RenderIn {
+    int fd = -1;
+    const uint8_t* p = nullptr;
+    size_t n = 0;
+    int progressive_max = 0;
+};
+
+Render render_in(const RenderIn& in, int w, int h, uint16_t focus_x, uint16_t focus_y, Arena& arena,
+                 const RenderPoll& poll, std::vector<uint8_t>& out, RenderStats* stats, std::string* why)
 {
     int64_t t0 = now_ns();
     RenderStats z;
     out.clear();
-    if (w <= 0 || h <= 0 || lseek(fd, 0, SEEK_SET) != 0) {
+    if (w <= 0 || h <= 0 || (!in.p && lseek(in.fd, 0, SEEK_SET) != 0)) {
         if (why)
             *why = "bad size or seek failed";
         return Render::Failed;
@@ -440,6 +450,7 @@ Render render_backdrop(int fd, int w, int h, uint16_t focus_x, uint16_t focus_y,
     JDst dst;
     JErr err;
     JStop prog;
+    JMem mem;
     Scaler sc;
     memset(&c, 0, sizeof c);
     memset(&e, 0, sizeof e);
@@ -460,9 +471,12 @@ Render render_backdrop(int fd, int w, int h, uint16_t focus_x, uint16_t focus_y,
         created = true;
         if (poll.cut)
             c.progress = &prog.pub;
-        attach(c, fd);
+        if (in.p)
+            m_attach(c, mem, in.p, in.n);
+        else
+            attach(c, in.fd);
         jpeg_read_header(&c, TRUE);
-        const char* r = refuse(c, 0, 0);
+        const char* r = refuse(c, 0, 0, in.progressive_max);
         if (r) {
             res = Render::Refused;
             if (why)
@@ -565,6 +579,26 @@ Render render_backdrop(int fd, int w, int h, uint16_t focus_x, uint16_t focus_y,
         Arena::unbind();
     arena.reset();
     return res;
+}
+
+}
+
+Render render_backdrop(int fd, int w, int h, uint16_t focus_x, uint16_t focus_y, Arena& arena, const RenderPoll& poll,
+                       std::vector<uint8_t>& out, RenderStats* stats, std::string* why)
+{
+    RenderIn in;
+    in.fd = fd;
+    return render_in(in, w, h, focus_x, focus_y, arena, poll, out, stats, why);
+}
+
+Render render_backdrop_mem(const uint8_t* p, size_t n, int w, int h, int progressive_max, Arena& arena,
+                           const RenderPoll& poll, std::vector<uint8_t>& out, RenderStats* stats, std::string* why)
+{
+    RenderIn in;
+    in.p = p;
+    in.n = n;
+    in.progressive_max = progressive_max;
+    return render_in(in, w, h, kNoFocus, kNoFocus, arena, poll, out, stats, why);
 }
 
 }

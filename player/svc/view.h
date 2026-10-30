@@ -14,7 +14,7 @@ namespace fd {
 std::string svc_run_word(const SvcInfo& i, bool needs_card);
 StreamModel svc_stream(const SvcManager& svc);
 
-struct SvcStream : StreamSend, SvcSend {
+struct SvcStream : StreamSend, SvcSend, SvcArt {
     SvcManager* m = nullptr;
     uint32_t rev = 0;
     bool sync(bool streaming, StreamModel& out, int64_t now);
@@ -39,6 +39,12 @@ struct SvcStream : StreamSend, SvcSend {
     void set_pref(const std::string& id, const std::string& key, const std::string& value) override;
     uint32_t favorite_get(const std::string& id, uint64_t key) override;
     uint32_t favorite_set(const std::string& id, uint64_t key, bool on) override;
+    SvcArtState cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
+                      SvcArtFile& out) override;
+    bool artist(const std::string& id, const std::string& ref, const std::string& name) override;
+    void bad(const std::string& id, const std::string& ref) override;
+    void good(const std::string& id, const std::string& ref) override;
+    void shown(uint64_t frame) override;
 };
 
 std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send);

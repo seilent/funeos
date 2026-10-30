@@ -154,8 +154,47 @@ bool TileCache::resolve(uint32_t track, ArtSource& src, ArtSource& alt)
     return source(t.album, src);
 }
 
+bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out)
+{
+    SvcArtFile f;
+    if (!svc_art_ || ref.empty() || svc_art_->cover(id, ref, prio, frame_, f) != SvcArtState::Ready)
+        return false;
+    out = ArtSource();
+    out.id = hash64("svc\n" + id + "\n" + ref);
+    out.path = f.path;
+    out.kind = ArtKind::Jpeg;
+    out.mtime = f.mtime;
+    out.size = f.size;
+    out.want = 0;
+    for (int i = 0; i < kThumbCount; i++)
+        if (kThumbSizes[i] == px)
+            out.want |= 1u << i;
+    out.thumbs = false;
+    if (svc_refs_.size() >= kTrackSources * 4)
+        svc_refs_.clear();
+    svc_refs_[out.id] = {id, ref};
+    return true;
+}
+
+const Image* TileCache::service(const std::string& id, const std::string& ref, int px, SvcArtPrio prio)
+{
+    ArtSource s;
+    return svc_ready(id, ref, px, prio, s) ? fetch(s, px) : nullptr;
+}
+
 const Image* TileCache::track(uint32_t track, int px)
 {
+    if (remote_track(track)) {
+        std::string id, ref;
+        ArtSource s;
+        if (!remote_ || !remote_(track, id, ref) || !svc_ready(id, ref, px, SvcArtPrio::Now, s))
+            return nullptr;
+        uint64_t k = key(s, px);
+        if (track == pin_track_ && (px == fd::px(tok::npArt) || px == fd::px(tok::saverArt)) &&
+            std::find(pins_.begin(), pins_.end(), k) == pins_.end())
+            pins_.push_back(k);
+        return fetch(s, px);
+    }
     if (!snap_ || track >= snap_->tracks())
         return nullptr;
     const LibTrack& t = snap_->track(track);
@@ -241,6 +280,21 @@ bool TileCache::pump()
             }
         if (!found || r.stopped)
             continue;
+        auto ref = svc_refs_.find(r.id);
+        if (ref != svc_refs_.end() && r.ok && svc_art_)
+            svc_art_->good(ref->second.first, ref->second.second);
+        if (ref != svc_refs_.end() && r.bad) {
+            if (k == first_key_) {
+                first_key_ = 0;
+                first_done_ = true;
+            }
+            if (svc_art_)
+                svc_art_->bad(ref->second.first, ref->second.second);
+            svc_refs_.erase(ref);
+            rev_++;
+            any = true;
+            continue;
+        }
         if (k == first_key_) {
             first_key_ = 0;
             first_done_ = true;
@@ -328,7 +382,15 @@ bool TileCache::ahead_room(size_t cost, bool evict)
 void TileCache::pin(uint32_t track)
 {
     pins_.clear();
+    pin_track_ = track;
     ArtSource s, alt;
+    std::string id, ref;
+    if (remote_track(track) && remote_ && remote_(track, id, ref)) {
+        for (int p : {px(tok::npArt), px(tok::saverArt)})
+            if (svc_ready(id, ref, p, SvcArtPrio::Queue, s))
+                pins_.push_back(key(s, p));
+        return;
+    }
     if (track == kNone || !resolve(track, s, alt))
         return;
     for (int p : {px(tok::npArt), px(tok::saverArt)})

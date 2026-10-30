@@ -323,6 +323,9 @@ public:
         artist_.invalidate();
         album_.invalidate();
         saver_.invalidate();
+        svc_page_.invalidate();
+        svc_artist_.invalidate();
+        svc_album_.invalidate();
         qp_dirty();
         if (tiles_.take_first())
             first_art();
@@ -378,6 +381,8 @@ public:
     bool update_hold() const { return upd_hold_ || upd_confirmed_; }
     bool file_read(FileRead& fr);
     void svc_lyrics_ready(const std::string& path);
+    void svc_art_ready(const std::string& id, const std::string& ref);
+    bool svc_cover_of(uint32_t track, std::string& id, std::string& ref) const;
     void link_lyrics_changed(uint64_t id);
     const Lyrics* link_lyrics(uint64_t id) const;
     std::shared_ptr<const Snapshot> link_snapshot() const { return player_ ? player_->library() : nullptr; }
@@ -525,6 +530,7 @@ public:
     bool stream_shown() const { return stream_; }
     const std::string& stream_sub() const { return stream_sub_; }
     void set_svc_send(SvcSend* s);
+    void set_svc_art(SvcArt* a);
     void svc_model(const std::vector<SvcView>& v, int64_t now);
     void svc_page_reply(const SvcPageReply& r, int64_t now);
     void svc_fav_reply(const SvcFavReply& r, int64_t now);
@@ -1589,6 +1595,9 @@ private:
     SvcPage svc_page_, svc_artist_, svc_album_;
     SvcLoginPage svc_login_;
     SvcSend* svc_send_ = nullptr;
+    SvcArt* svc_art_ = nullptr;
+    std::set<std::string> svc_asked_;
+    std::vector<std::string> svc_ahead_;
     std::vector<SvcView> svc_views_;
     struct SvcFav {
         std::string id, path, account;
@@ -1645,6 +1654,7 @@ private:
     uint64_t bd_want_ = 0, bd_shown_ = 0;
     uint32_t bd_crc_ = 0, bd_shown_crc_ = 0, bd_track_ = kNone;
     bool bd_phone_ = false, bd_dirty_ = false, bd_on_ = true;
+    std::string bd_svc_artist_;
     int64_t bd_change_at_ = -1, bd_seen_at_ = -1, art_ask_ns_ = 0;
     uint32_t art_ask_track_ = kNone;
     struct AheadKey {

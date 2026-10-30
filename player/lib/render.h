@@ -10,6 +10,7 @@ namespace fd {
 
 constexpr size_t kHdrArena = 64u << 10;
 constexpr int kSrcMaxSide = 8192;
+constexpr int kSvcPictureMaxSide = 1280;
 constexpr uint16_t kNoFocus = 0xFFFF;
 
 const char* render_rules();
@@ -39,5 +40,8 @@ struct RenderStats {
 
 Render render_backdrop(int fd, int w, int h, uint16_t focus_x, uint16_t focus_y, Arena& arena, const RenderPoll& poll,
                        std::vector<uint8_t>& out, RenderStats* stats = nullptr, std::string* why = nullptr);
+Render render_backdrop_mem(const uint8_t* p, size_t n, int w, int h, int progressive_max, Arena& arena,
+                           const RenderPoll& poll, std::vector<uint8_t>& out, RenderStats* stats = nullptr,
+                           std::string* why = nullptr);
 
 }

@@ -50,13 +50,22 @@ enum class SvcRowKind : uint8_t { Node, Track, Album, Artist, Playlist, Mix, Hea
 struct SvcRow {
     SvcRowKind kind = SvcRowKind::Node;
     uint64_t key = 0;
-    std::string title, subtitle, art, node;
+    std::string title, subtitle, art, node, artist, artist_art;
     uint32_t flags = 0;
     bool operator==(const SvcRow& o) const
     {
         return kind == o.kind && key == o.key && title == o.title && subtitle == o.subtitle && art == o.art &&
-               node == o.node && flags == o.flags;
+               node == o.node && flags == o.flags && artist == o.artist && artist_art == o.artist_art;
     }
+};
+
+enum class SvcArtPrio : uint8_t { Now, Queue, Artist, Tile };
+enum class SvcArtState : uint8_t { Ready, Wanted, Missed };
+
+struct SvcArtFile {
+    std::string path;
+    int64_t size = 0, mtime = 0;
+    int px = 0;
 };
 
 enum class SvcPageErr : uint8_t { None, NoNetwork, Refused, NoCard };

@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "../lib/artstore.h"
 #include "../lib/hold.h"
 #include "../lib/remote.h"
 #include "broker.h"
@@ -114,7 +115,20 @@ struct SvcOptions {
     std::function<void(bool)> net_hold;
     std::function<void(const std::string& id, const std::vector<TrackView>& views)> on_tracks;
     std::function<void(const std::string& id, uint64_t key)> on_lyrics;
+    int cover_px = 0, picture_px = 0;
+    int art_first_ms = 45000, art_next_ms = (int)svcproto::requestTimeoutMs, art_busy_ms = 30000;
+    int64_t art_miss_ms = 24ll * 3600 * 1000;
+    uint64_t art_cap = kSvcArtCap;
+    std::function<void(const std::string& id, const std::string& ref)> on_art;
+    std::function<void(const std::string& id, const std::string& ref, const std::string& name,
+                       std::vector<uint8_t>&& bytes)>
+        on_artist;
+    std::function<void(size_t bytes)> art_reserve;
+    std::function<int64_t()> art_wall;
 };
+
+constexpr size_t kSvcArtWants = 32;
+constexpr size_t kSvcArtMisses = 1024;
 
 enum SvcNeed : uint32_t {
     kNeedPage = 1,
@@ -194,6 +208,17 @@ public:
     std::shared_ptr<RemoteHub> streams(const std::string& id);
     void track_info(const std::string& id, const std::vector<uint64_t>& keys);
     void lyrics_get(const std::string& id, uint64_t key);
+    SvcArtState art_cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
+                          SvcArtFile& out);
+    bool art_artist(const std::string& id, const std::string& ref, const std::string& name);
+    void art_bad(const std::string& id, const std::string& ref);
+    void art_good(const std::string& id, const std::string& ref);
+    void art_shown(uint64_t frame);
+    void art_imported(const std::string& id, const std::string& ref, PushCode code);
+    size_t art_wants(const std::string& id) const;
+    bool art_loaded(const std::string& id) const;
+    uint64_t art_bytes(const std::string& id) const;
+    bool ping_out(const std::string& id) const;
     uint32_t play_event(const std::string& id, const SvcEvent& e);
     const SvcEvents& events() const { return events_; }
     void track_want(const std::string& path);
@@ -263,11 +288,25 @@ private:
     struct Pipes {
         std::shared_ptr<SvcShared> shared;
         std::unique_ptr<SvcChannel> ctl, data;
+        std::mutex art_mu;
+        std::deque<SvcMessage> art_in;
         std::atomic<bool> broken{false};
         std::atomic<bool> data_hup{false};
         std::atomic<int> data_stop{0};
         std::atomic<int> stream_faults{0};
         std::shared_ptr<RemoteHub> hub;
+    };
+    struct ArtWant {
+        std::string ref, name;
+        SvcArtPrio prio = SvcArtPrio::Tile;
+        uint64_t frame = 0, order = 0;
+        bool picture = false;
+        int misses = 0, restarts = 0;
+        int64_t after = 0;
+    };
+    struct ArtFile {
+        uint64_t size = 0, use = 0;
+        int64_t mtime = 0;
     };
     struct Slot {
         uint32_t needs = 0;
@@ -299,6 +338,17 @@ private:
         std::string login_url;
         std::set<std::string> keys_held;
         bool keys_known = false;
+        std::vector<ArtWant> art_wants;
+        std::map<std::string, ArtFile> art_files;
+        std::map<std::string, int64_t> art_miss;
+        std::deque<std::pair<std::string, int64_t>> art_miss_order;
+        std::map<std::string, int> art_fails;
+        std::string art_dir;
+        ArtWant art_wait;
+        uint64_t art_bytes = 0, art_use = 0, art_order = 0, art_card = 0;
+        uint32_t art_load = 0;
+        bool art_loaded = false, art_waiting = false;
+        int64_t art_wait_by = 0, art_covers_at = 0;
         struct Keys {
             bool on = false, checked = false, asked = false, confirmed = false, sent = false;
             uint32_t session = 0;
@@ -313,7 +363,7 @@ private:
     struct Job {
         enum Kind {
             Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean, List, Lyrics, TracksLoad,
-            TracksGet, TracksPut, TracksKeep, Events, Prefs, Count
+            TracksGet, TracksPut, TracksKeep, Events, Prefs, Art, ArtLoad, ArtDrop, Count
         } kind = File;
         uint32_t gen = 0;
         int uid = -1;
@@ -328,6 +378,7 @@ private:
         std::vector<uint8_t> blob;
         std::vector<TrackView> views;
         std::vector<std::string> paths;
+        std::string ref;
     };
     struct Done {
         Job::Kind kind = Job::File;
@@ -345,6 +396,9 @@ private:
         std::vector<TrackView> views;
         std::vector<std::string> paths;
         std::vector<SvcListed> listed;
+        std::string ref, name;
+        int64_t mtime = 0;
+        std::vector<SvcArtListed> art;
     };
 
     Slot& slot(const std::string& id);
@@ -401,6 +455,20 @@ private:
     void login_wipe(Slot& s);
     void keys_end(const std::string& id, Slot& s, SvcKeysResult r, int64_t now);
     void push_pages();
+    bool art_on(const std::string& id) const;
+    bool art_missed(Slot& s, const std::string& ref, int64_t now);
+    void art_miss(Slot& s, const std::string& ref, int64_t now);
+    bool art_want(Slot& s, ArtWant w);
+    bool art_out(Slot& s, const std::string& id, const ArtWant& w);
+    void art_ask(int64_t now);
+    void art_send(Run& r, uint32_t offset, int64_t now);
+    void art_data(SvcMessage& m, int64_t now);
+    void art_error(uint8_t code, int64_t now);
+    void art_end(bool keep, bool count, int64_t now);
+    void art_complete(int64_t now);
+    void art_poll(int64_t now);
+    void art_trim(const std::string& id, Slot& s, const std::string& keep);
+    void art_drop(Slot& s);
 
     SvcOptions o_;
     SvcOps default_ops_;
@@ -470,6 +538,7 @@ private:
     std::atomic<uint32_t> track_puts_{0};
     std::atomic<bool> track_dirty_{false};
     int64_t events_retry_at_ = 0;
+    uint32_t art_loads_ = 0;
 };
 
 }

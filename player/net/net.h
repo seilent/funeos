@@ -37,10 +37,10 @@ struct HttpRequest {
     int64_t body_size = -1, range_from = -1, range_to = -1;
     NetClass cls = NetClass::Api;
     int prio = kPrioCatalog;
-    int connect_ms = 10000, first_byte_ms = 15000, idle_ms = 15000;
+    int connect_ms = 10000, first_byte_ms = 15000, idle_ms = 15000, queue_ms = 0, total_ms = 0;
     uint64_t body_cap = 512 * 1024;
     int redirects = 5;
-    bool anchor = false, bootstrap = false;
+    bool anchor = false, bootstrap = false, same_host = false;
 };
 
 struct NetConnect {
@@ -89,6 +89,8 @@ struct NetOptions {
     NetClock* clock = nullptr;
     WifiSend* wifi = nullptr;
     std::function<void(const std::string&)> log;
+    std::function<int64_t()> mono;
+    std::function<void()> on_poll;
 };
 
 class NetService {
@@ -104,6 +106,7 @@ public:
     void send(uint64_t id, std::string data);
     void cancel(uint64_t id);
     void resume(uint64_t id);
+    void poke();
     void reprio(uint64_t id, int prio);
     void set_link(const std::string& ip, uint32_t gen);
     void hold(uint32_t who, bool on);
@@ -133,6 +136,7 @@ private:
         bool on = false;
     };
     void post(Cmd c);
+    int64_t mono_ms() const;
     uint64_t new_id();
     void loop();
     void commands();

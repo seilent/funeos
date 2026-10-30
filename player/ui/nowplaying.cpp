@@ -119,6 +119,7 @@ NowPlaying::Shown NowPlaying::current() const
         s.next = player_->info(player_->next_track()).title;
         s.path = v.path;
         s.service = v.service;
+        s.art = v.art;
         return s;
     }
     if (!lib || t == kNone || t >= lib->tracks())

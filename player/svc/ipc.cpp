@@ -544,6 +544,14 @@ SvcRead SvcChannel::read(int64_t now_ms, SvcBudget& budget, std::vector<SvcMessa
     return r;
 }
 
+bool svc_art_ref_ok(const std::string& ref)
+{
+    for (char c : ref)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == ':' || c == '-'))
+            return false;
+    return true;
+}
+
 bool svc_track_key(const std::string& path, std::string& id, uint64_t& key)
 {
     size_t c = path.find(':');
@@ -587,6 +595,10 @@ bool svc_page_parse(const LinkBody& b, bool search, const std::string& node, uin
         v.art = r.str("art");
         v.node = r.str("node");
         v.flags = (uint32_t)r.u("flags");
+        v.artist = r.str("artist");
+        v.artist_art = r.str("artistArt");
+        if (!svc_art_ref_ok(v.art) || !svc_art_ref_ok(v.artist_art))
+            return false;
         out.rows.push_back(std::move(v));
     }
     return true;

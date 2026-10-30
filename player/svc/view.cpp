@@ -126,6 +126,35 @@ uint32_t SvcStream::favorite_set(const std::string& id, uint64_t key, bool on)
     return m && clock ? m->favorite_set(id, key, on, clock()) : 0;
 }
 
+SvcArtState SvcStream::cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
+                             SvcArtFile& out)
+{
+    return m ? m->art_cover(id, ref, prio, frame, out) : SvcArtState::Missed;
+}
+
+bool SvcStream::artist(const std::string& id, const std::string& ref, const std::string& name)
+{
+    return m && m->art_artist(id, ref, name);
+}
+
+void SvcStream::bad(const std::string& id, const std::string& ref)
+{
+    if (m)
+        m->art_bad(id, ref);
+}
+
+void SvcStream::good(const std::string& id, const std::string& ref)
+{
+    if (m)
+        m->art_good(id, ref);
+}
+
+void SvcStream::shown(uint64_t frame)
+{
+    if (m)
+        m->art_shown(frame);
+}
+
 void SvcStream::login_start(const std::string& id)
 {
     if (m && clock)

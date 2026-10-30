@@ -102,6 +102,7 @@ public:
     const SvcRows& rows() const { return rows_[pivot_]; }
     const std::string& header() const { return header_; }
     const std::string& title() const { return title_; }
+    bool shows_art(const std::string& id, const std::string& ref) const;
     bool on_rings() const { return on_rings_; }
     int ring() const { return ring_; }
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
@@ -145,7 +146,7 @@ private:
 
     Mode mode_;
     SvcSend* send_ = nullptr;
-    std::string id_, header_, title_, subtitle_, query_;
+    std::string id_, header_, title_, subtitle_, query_, art_;
     std::vector<std::string> labels_;
     std::vector<std::string> nodes_;
     Chrome chrome_;

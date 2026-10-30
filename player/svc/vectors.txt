@@ -1,31 +1,31 @@
 vec hello helper control
-hex hello 2b0001040100010400464453560201000103010008040800030000000000000005070073766364656d6f060400a0283501
+hex hello 2b0001040100010400464453560201000103010009040800030000000000000005070073766364656d6f060400a0283501
 dec hello len 43
 dec hello type HELLO
 dec hello flags 0x04
 dec hello seq 1
 dec hello body.magic 1448297542
 dec hello body.major 1
-dec hello body.minor 8
+dec hello body.minor 9
 dec hello body.features 3
 dec hello body.id svcdemo
 dec hello body.version 20261024
 act hello accept
 vec hello_stream helper control
-hex hello_stream 290001044c00010400464453560201000103010008040800f801000000000000050500746964616c060400a5283501
+hex hello_stream 290001044c00010400464453560201000103010009040800f801000000000000050500746964616c060400a5283501
 dec hello_stream len 41
 dec hello_stream type HELLO
 dec hello_stream flags 0x04
 dec hello_stream seq 76
 dec hello_stream body.magic 1448297542
 dec hello_stream body.major 1
-dec hello_stream body.minor 8
+dec hello_stream body.minor 9
 dec hello_stream body.features 504
 dec hello_stream body.id tidal
 dec hello_stream body.version 20261029
 act hello_stream accept
 vec hello_reply funeos control
-hex hello_reply 5e0001010100010400464453560201000103010008040800fc0100000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
+hex hello_reply 5e0001010100010400464453560201000103010009040800fc0100000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
 hex hello_reply 080100000801000108010002080100030801000408010005080100060801000708010008
 dec hello_reply len 94
 dec hello_reply type HELLO
@@ -33,7 +33,7 @@ dec hello_reply flags 0x01
 dec hello_reply seq 1
 dec hello_reply body.magic 1448297542
 dec hello_reply body.major 1
-dec hello_reply body.minor 8
+dec hello_reply body.minor 9
 dec hello_reply body.features 508
 dec hello_reply body.image v0.3.2-50-g59cfc7c
 dec hello_reply body.imageSeq 3002
@@ -232,10 +232,10 @@ dec page_get body.offset 0
 dec page_get body.count 50
 act page_get accept
 vec page helper control
-hex page 800029001100010400686f6d650204000000000003040002000000043c00010100020208006500000000000000030700416c62756d2041040600415254495354
-hex page 0504006131303106040000000000070900616c62756d3a31303104290001010001020800ca00000000000000030900547261636b20e285a0040400333a343106
-hex page 040001000000
-dec page len 128
+hex page b20029001100010400686f6d650204000000000003040002000000043c00010100020208006500000000000000030700416c62756d2041040600415254495354
+hex page 0504006131303106040000000000070900616c62756d3a313031045b0001010001020800ca00000000000000030900547261636b20e285a0040400333a343106
+hex page 040001000000082600613a33663063396135322d366431652d346237612d396332642d386535663161306237633634090600417274697374
+dec page len 178
 dec page type PAGE
 dec page flags 0x00
 dec page seq 17
@@ -254,6 +254,8 @@ dec page body.row[1].key 202
 dec page body.row[1].title Track Ⅰ
 dec page body.row[1].subtitle 3:41
 dec page body.row[1].flags 1
+dec page body.row[1].artistArt a:3f0c9a52-6d1e-4b7a-9c2d-8e5f1a0b7c64
+dec page body.row[1].artist Artist
 act page accept
 vec search funeos control
 hex search 13002a041200010400626c7565020400000000000302001400
@@ -338,9 +340,10 @@ dec track_info body.key[0] 202
 dec track_info body.key[1] 203
 act track_info accept
 vec tracks helper control
-hex tracks 590031001400015600010800ca00000000000000020500547261636b030600417274697374040700416c62756d2041050600417274697374060400485f030007
-hex tracks 020003000802000100090400613130310a0400007701000b0100180c010000
-dec tracks len 89
+hex tracks 820031001400017f00010800ca00000000000000020500547261636b030600417274697374040700416c62756d2041050600417274697374060400485f030007
+hex tracks 020003000802000100090400613130310a0400007701000b0100180c010000102600613a33663063396135322d366431652d346237612d396332642d38653566
+hex tracks 3161306237633634
+dec tracks len 130
 dec tracks type TRACKS
 dec tracks flags 0x00
 dec tracks seq 20
@@ -356,6 +359,7 @@ dec tracks body.track[0].art a101
 dec tracks body.track[0].rate 96000
 dec tracks body.track[0].bits 24
 dec tracks body.track[0].format flac
+dec tracks body.track[0].artistArt a:3f0c9a52-6d1e-4b7a-9c2d-8e5f1a0b7c64
 act tracks accept
 vec tracks_gain helper control
 hex tracks_gain 440031004d00012500010800ca00000000000000060400485f030007020003000e040076fdffff0f040060130f00011900010800cb000000000000000e040038
@@ -599,18 +603,19 @@ dec lyrics_none body.key 203
 dec lyrics_none body.none true
 act lyrics_none accept
 vec art_get funeos control
-hex art_get 130048041d0001040061313031020200400103040000000000
-dec art_get len 19
+hex art_get 1a0048041d000104006131303102020040010304000000000004040001000000
+dec art_get len 26
 dec art_get type ART_GET
 dec art_get flags 0x04
 dec art_get seq 29
 dec art_get body.art a101
 dec art_get body.px 320
 dec art_get body.offset 0
+dec art_get body.gen 1
 act art_get accept
 vec art_data helper data
-hex art_data 220049001d00010400613130310204000600000003040000000000040600ffd8ffe0001005010001
-dec art_data len 34
+hex art_data 290049001d00010400613130310204000600000003040000000000040600ffd8ffe000100501000106040001000000
+dec art_data len 41
 dec art_data type ART_DATA
 dec art_data flags 0x00
 dec art_data seq 29
@@ -619,6 +624,7 @@ dec art_data body.total 6
 dec art_data body.offset 0
 dec art_data body.data ffd8ffe00010
 dec art_data body.last true
+dec art_data body.gen 1
 act art_data accept
 vec play_event funeos control
 hex play_event 2f0050001e00010800ca0000000000000002010002030400485f0300040400545d030005080000f5db6a0000000006040029000000

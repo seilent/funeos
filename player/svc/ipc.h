@@ -50,6 +50,7 @@ struct SvcMessage {
 bool svc_data_msg(uint8_t type);
 bool svc_stream_msg(uint8_t type);
 bool svc_track_key(const std::string& path, std::string& id, uint64_t& key);
+bool svc_art_ref_ok(const std::string& ref);
 bool svc_file_msg(uint8_t type);
 bool svc_store_msg(uint8_t type);
 bool svc_text_ok(std::string_view s);

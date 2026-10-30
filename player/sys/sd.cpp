@@ -1066,10 +1066,15 @@ void SdMachine::volume_done(SdJob& j)
 void SdMachine::mount_now(bool need, bool ro_only)
 {
     std::vector<std::pair<std::string, MountOpts>> tries;
-    tries.push_back(have_cap_ && !left_ ? std::make_pair(cap_.type, mount_opts(cap_.opts))
-                                        : std::make_pair(std::string("vfat"), mount_opts(board::kVfatData)));
+    bool cap = have_cap_ && !left_, exfat = cap && cap_.type == "exfat";
+    if (exfat)
+        tries.push_back({"exfat", mount_opts(board::kCardGroup)});
+    else if (cap)
+        tries.push_back({cap_.type, mount_opts(cap_.opts)});
+    else
+        tries.push_back({"vfat", mount_opts(board::kVfatData)});
     tries.push_back({"vfat", mount_opts(board::kCardMask)});
-    if (read_small(p_.filesystems).find("\texfat") != std::string::npos)
+    if (!exfat && read_small(p_.filesystems).find("\texfat") != std::string::npos)
         tries.push_back({"exfat", mount_opts(board::kCardGroup)});
     unsigned long flags = need || ro_only ? (unsigned long)MS_RDONLY : 0ul;
     std::string part = part_, mnt = p_.mnt;

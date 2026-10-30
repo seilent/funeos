@@ -507,9 +507,12 @@ cmd_verify() {
         die "card.opts differs from kCardGroup"
     sudo -n "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"
     for mo in "$("$repo/build/lib/vfatopts.sh" v1)" "$("$repo/build/lib/vfatopts.sh" v1 group)"; do
-        [[ ,$mo, == *,gid=$id,* && ,$mo, == *,fmask=0007,* && ,$mo, == *,dmask=0007,* ]] ||
-            die "the card mount options $mo do not carry gid=$id, fmask=0007 and dmask=0007"
+        [[ ,$mo, == *,gid=$id,* && ,$mo, == *,fmask=0007,* && ,$mo, == *,dmask=0007,* && ,$mo, == *,noatime,* ]] ||
+            die "the card mount options $mo do not carry gid=$id, fmask=0007, dmask=0007 and noatime"
     done
+    [[ ,$("$repo/build/lib/vfatopts.sh" v1 group), == *,nodelayed_meta,* ]] ||
+        die "card.opts does not turn exFAT delayed metadata off"
+    [[ ,$("$repo/build/lib/vfatopts.sh" v1), != *,nodelayed_meta,* ]] || die "vfat.opts carries nodelayed_meta, vfat refuses it"
     echo "fw-v1: S92 starts funeos.sh, the launcher runs adbon first, adb and recovery tools in place"
     for f in "${mtdtools[@]}"; do
         sudo -n cmp -s "$t/rn/usr/sbin/$f" "$dir/gen/usr/sbin/$f" || die "usr/sbin/$f is not the build/pkg/mtd-utils.sh one"

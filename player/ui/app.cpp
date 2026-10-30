@@ -5194,6 +5194,8 @@ void App::dialog_accept(int64_t now)
             toast_.show(now, "bluetooth connected", "disconnect to suspend");
         } else if (!sleep_facts_.ride && bt_holds_sleep()) {
             toast_.show(now, "bluetooth playing", "pause to suspend");
+        } else if (route_holds_sleep()) {
+            toast_.show(now, "headphones in", "unplug to suspend");
         } else if (board::kSleep && sleep_facts_.flag) {
             screen_off(now);
             menu_sleep_ = off_;
@@ -10215,6 +10217,13 @@ bool App::bt_holds_sleep() const
     return bt_link_holds() || (bt_.role == BtRole::Headphones && streaming && bt_connected(bt_, bt_scope()));
 }
 
+bool App::route_holds_sleep() const
+{
+    const SleepFacts& f = sleep_facts_;
+    bool lpa = board::kLpaSleep && player_ && player_->playing() && f.lpa_on;
+    return !board::kSleepWithRoute && !lpa && (f.route_up || f.jack_in);
+}
+
 int64_t App::sleep_alarm_ms(int64_t now, bool* timer) const
 {
     int64_t at = -1;
@@ -10279,7 +10288,7 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::UsbAudio;
     if (sys_ && sys_->update_checking())
         return SleepBlock::Update;
-    if (!board::kSleepWithRoute && !menu && !lpa && (f.route_up || f.jack_in))
+    if (route_holds_sleep())
         return SleepBlock::Route;
     if (f.cable)
         return SleepBlock::Cable;

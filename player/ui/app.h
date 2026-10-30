@@ -788,6 +788,7 @@ public:
     bool bt_holds_sleep() const;
     bool bt_link_holds() const;
     bool bt_audio_connected() const { return bt_connected(bt_, bt_scope()) != nullptr; }
+    bool route_holds_sleep() const;
     bool sleep_log_due(SleepBlock b);
     void note_off_input(int64_t now)
     {

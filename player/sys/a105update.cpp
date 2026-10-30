@@ -699,10 +699,10 @@ UpdEnd Engine::run()
     return finish();
 }
 
-bool mount_ro(const std::string& dev, const std::string& at, const char* type)
+bool mount_ro(const UpdEnv& env, const std::string& dev, const std::string& at, const char* type)
 {
     mkdirs(at);
-    return mount(dev.c_str(), at.c_str(), type, MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, "") == 0;
+    return env.mount(dev.c_str(), at.c_str(), type, MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, "") == 0;
 }
 
 std::string guid_text(const uint8_t* g)
@@ -758,7 +758,7 @@ bool upd_mount_data(const UpdEnv& env, const std::string& at, const std::functio
     std::string dev = emmc_part("funeos", env.sys_block, env.dev_dir), guid;
     if (feed)
         feed();
-    if (dev.empty() || !part_guid(env, dev, guid) || !mount_ro(dev, at, "ext4"))
+    if (dev.empty() || !part_guid(env, dev, guid) || !mount_ro(env, dev, at, "ext4"))
         return false;
     std::string mark = read_text(at + "/.funeos-data");
     if (mark.substr(0, mark.find('\n')) == guid)
@@ -775,7 +775,7 @@ bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::functio
         if (feed)
             feed();
         if (read_text(env.sys_block + "/mmcblk1/device/type") == "SD\n" && exists(dev))
-            return mount_ro(dev, at, "vfat");
+            return mount_ro(env, dev, at, "vfat") || mount_ro(env, dev, at, "exfat");
         if (i < 10 && sleep_ms)
             sleep_ms(1000);
     }

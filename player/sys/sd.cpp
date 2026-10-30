@@ -95,6 +95,8 @@ std::string masked_opts(const std::string& opts)
     return out + (out.empty() ? "" : ",") + board::kCardMask;
 }
 
+bool exfat_ro(const std::string& type) { return board::kExfatReadOnly && type == "exfat"; }
+
 constexpr int64_t kReleaseMs = 10000, kMountWaitMs = 30000, kIoLateMs = 10000;
 
 void probe_dirs(const std::string& mnt, bool rw, SdJob& j)
@@ -943,16 +945,18 @@ void SdMachine::mount_prepare()
             disk_ = d;
             if (adopt_ == Adopt::None)
                 adopt_ = Adopt::Check;
-            bool rw = !(mount_opts(m.opts).flags & MS_RDONLY);
+            MountOpts o = mount_opts(m.opts);
+            bool rw = !(o.flags & MS_RDONLY), mode = exfat_ro(m.type);
             std::string part = p_.dev + "/" + d + "p1", mnt = p_.mnt, cid = p_.block + "/" + d + "/device/cid";
             mstep_ = Mstep::Tail;
             io("adopt",
-               [part, mnt, rw, cid](SysOps& ops, SdJob& j) {
-                   j.rc = {ops.volume(part, &j.vol)};
+               [part, mnt, rw, mode, o, cid](SysOps& ops, SdJob& j) {
+                   int e = rw && mode ? ops.remount(mnt, o.flags | MS_RDONLY, o.data) : 0;
+                   j.rc = {ops.volume(part, &j.vol), e};
                    j.cid = trim(read_small(cid));
-                   probe_dirs(mnt, rw, j);
+                   probe_dirs(mnt, rw && (!mode || e), j);
                },
-               [this, rw](SdJob& j) { adopt_done(j, rw); });
+               [this, rw, mode](SdJob& j) { adopt_done(j, rw, mode); });
             return;
         }
         mount_exit(SdState::Unmounted);
@@ -1094,6 +1098,9 @@ void SdMachine::mount_now(bool need, bool ro_only)
     tries.push_back({"vfat", mount_opts(board::kCardMask)});
     if (!exfat && read_small(p_.filesystems).find("\texfat") != std::string::npos)
         tries.push_back({"exfat", mount_opts(board::kCardGroup)});
+    for (auto& t : tries)
+        if (exfat_ro(t.first))
+            t.second.flags |= MS_RDONLY;
     unsigned long flags = need || ro_only ? (unsigned long)MS_RDONLY : 0ul;
     std::string part = part_, mnt = p_.mnt;
     mstep_ = Mstep::Mount;
@@ -1172,15 +1179,25 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
         }
     } else {
         opened();
+        if (exfat_ro(tries[j.rc.size() - 1].first))
+            mode_ro();
     }
     dirs(rw, j.dir_new, j.dir_old, j.shared, j.shared_err, false);
 }
 
-void SdMachine::adopt_done(SdJob& j, bool rw)
+void SdMachine::adopt_done(SdJob& j, bool rw, bool mode)
 {
     if (state_ != SdState::Mounting)
         return;
     landed(j);
+    if (rw && mode) {
+        if (j.rc[1]) {
+            fprintf(stderr, "funeos: sd remount ro: %s, card rw\n", strerror(j.rc[1]));
+        } else {
+            log_info("funeos: sd remounted ro\n");
+            rw = false;
+        }
+    }
     if (adopt_ == Adopt::Boot) {
         have_vol_ = j.rc[0] == kFatClean;
         if (have_vol_)
@@ -1216,6 +1233,8 @@ void SdMachine::adopt_done(SdJob& j, bool rw)
             return;
         }
     }
+    if (mode && !rw)
+        mode_ro();
     dirs(rw, j.dir_new, j.dir_old, j.shared, j.shared_err, false);
 }
 
@@ -1323,7 +1342,7 @@ void SdMachine::finish_mount()
         std::string names = mt ? names_key(m) : "";
         hooks_.card_mounted(names, names == "exfat" || names == names_key(MountLine{"", "", "vfat", board::kVfatData}));
     }
-    hooks_.raw_ok(!mt || !(mount_opts(m.opts).flags & MS_RDONLY) || ro_by_check_ || hw_ro());
+    hooks_.raw_ok(!mt || !(mount_opts(m.opts).flags & MS_RDONLY) || ro_by_check_ || hw_ro() || exfat_ro(m.type));
     if (a != Adopt::Boot && a != Adopt::Kept)
         hooks_.rescan();
     hooks_.drain();
@@ -2470,6 +2489,13 @@ void SdMachine::remount_rw(std::function<void(bool)> after)
             after(false);
         return;
     }
+    if (exfat_ro(m.type)) {
+        log_info("funeos: sd exfat card stays read only\n");
+        if (after)
+            after(false);
+        mode_ro();
+        return;
+    }
     MountOpts o = mount_opts(m.opts);
     std::string mnt = p_.mnt, data = o.data;
     unsigned long flags = o.flags & ~(unsigned long)MS_RDONLY;
@@ -2487,6 +2513,12 @@ void SdMachine::remount_rw(std::function<void(bool)> after)
            if (after)
                after(e == 0);
        });
+}
+
+void SdMachine::mode_ro()
+{
+    ro_noted_ = true;
+    hooks_.append_ok(false);
 }
 
 void SdMachine::opened()

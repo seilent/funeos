@@ -312,7 +312,7 @@ private:
     bool adopt_fix();
     bool pend_has(const FatVolume& v) const;
     bool fix_child(pid_t pid) const;
-    void adopt_done(SdJob& j, bool rw);
+    void adopt_done(SdJob& j, bool rw, bool mode);
     void dirs(bool rw, bool n_dir, bool o_dir, int shared, int err, bool live);
     void rename_done(int e);
     void format_note(bool ok);
@@ -333,6 +333,7 @@ private:
     void reap_checks();
     void check_end();
     void remount_rw(std::function<void(bool)> after);
+    void mode_ro();
     void opened();
     bool appendable() const;
     void record(const std::string& rest);

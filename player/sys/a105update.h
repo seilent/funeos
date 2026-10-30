@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <sys/mount.h>
 
 #include "abdata.h"
 
@@ -22,6 +23,7 @@ struct UpdEnv {
     int battery_min = 50;
     int64_t screen_off_ms = 300000, battery_wait_ms = 300000;
     MiscIo io;
+    int (*mount)(const char* src, const char* at, const char* type, unsigned long flags, const void* data) = ::mount;
 };
 
 enum class Early { Nothing, Cleared, Rearm };

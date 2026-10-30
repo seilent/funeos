@@ -154,6 +154,7 @@ constexpr uint32_t kPcmRateMax = 0;
 constexpr const char* kInternalCardId = "ap80";
 constexpr bool kCompanionCleared = true;
 constexpr int kPhoneRingKb = 0;
+constexpr bool kExfatReadOnly = false;
 constexpr const char* kMount = "/mnt/sd_0";
 constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro";
 constexpr const char* kCardGroup = "";

@@ -326,10 +326,10 @@ void wifi_icons(std::vector<Icon>& out, int size)
         out.push_back({n, size});
 }
 
-void draw_mic(Canvas& c, GlyphCache& g, int size, int cx, int cy, int a)
+void draw_mic(Canvas& c, GlyphCache& g, int size, int cx, int cy, int a, fx scale)
 {
     for (const char* n : kMicParts)
-        draw_centered(c, g.glyph(n, size), cx, cy, kWhite, a);
+        draw_centered(c, g.glyph(n, size, scale), cx, cy, kWhite, a);
 }
 
 void mic_icons(std::vector<Icon>& out, int size)

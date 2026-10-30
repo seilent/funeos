@@ -4243,9 +4243,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({ev + 2000, [&app](int t) { app.event({Ev::PowerHold, t}, t); }});
         } else {
             acts.push_back({ev, [&app](int t) {
-                                app.event({board::kHasNav ? Ev::PowerHoldShort : Ev::KnobSelect, t}, t);
-                                if (board::kHasNav)
-                                    app.event({Ev::PowerHoldShortEnd, t}, t);
+                                app.event({Ev::PowerHoldShort, t}, t);
+                                app.event({Ev::PowerHoldShortEnd, t}, t);
                             }});
         }
         if (how == "late")
@@ -4344,6 +4343,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         std::string lrc = how == "pending" || how == "plain" || how == "none" ? how : "short";
         bool mode = how == "mode";
         acts.push_back({at, [&app, lrc, mode](int) { app.shot_lyrics(shot_lyric(lrc), mode); }});
+        if (how == "press" || how == "tap") {
+            fx mx = NowPlaying::kMarkX, my = NowPlaying::kMarkY;
+            acts.push_back({at + 20, [&app, mx, my](int t) { app.event({Ev::TouchDown, t, mx, my}, t); }});
+            if (how == "tap")
+                acts.push_back({at + 70, [&app, mx, my](int t) { app.event({Ev::TouchUp, t, mx, my}, t); }});
+        }
         if (how == "longtitle")
             acts.push_back({at + 10, [&app](int) { app.shot_np_text("Gypsy jigs in quaggy yards", "", false); }});
         else if (how == "longnext")
@@ -4407,7 +4412,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({back, [&app](int t) { app.back(t); }});
         else if (how == "key")
             acts.push_back({back, [&app](int t) {
-                                app.event({board::kHasNav ? Ev::PowerHoldShort : Ev::KnobSelect, t}, t);
+                                app.event({Ev::PowerHoldShort, t}, t);
                             }});
         end = at + num(1, 0);
     } else if (kind == "mirev") {
@@ -4495,7 +4500,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             in = fwd ? -1 : s + ix(tok::motion_variantFade) * n / 100;
             if (in >= 0)
                 acts.push_back({in, [&app](int t) {
-                                    app.event({board::kHasNav ? Ev::PowerHoldShort : Ev::KnobSelect, t}, t);
+                                    app.event({Ev::PowerHoldShort, t}, t);
                                 }});
         } else if (c == "reopen") {
             int at = knob(1000, 4) + 120;

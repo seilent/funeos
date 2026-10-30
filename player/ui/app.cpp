@@ -9881,12 +9881,10 @@ void App::handle(Event e, int64_t now)
         open_volume(now);
         return;
     }
-    if (phase_ == Phase::Np && e.kind == Ev::KnobSelect) {
-        if (!board::kHasNav)
-            lyrics_toggle_key(now, false);
+    if (phase_ == Phase::Np && e.kind == Ev::KnobSelect)
         return;
-    }
     if (phase_ == Phase::Np) {
+        np_.set_mark_live(var_at_ < 0);
         switch (np_.event(e, now)) {
         case NowPlaying::Act::Back:
             np_back(now);
@@ -9899,6 +9897,10 @@ void App::handle(Event e, int64_t now)
             break;
         case NowPlaying::Act::LyricsSheet:
             open_lyrics_sheet(now);
+            break;
+        case NowPlaying::Act::Lyrics:
+            if (!np_.lyrics_mode() && lyrics_any())
+                lyrics_toggle_key(now, false);
             break;
         case NowPlaying::Act::None:
             break;

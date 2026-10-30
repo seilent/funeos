@@ -96,7 +96,7 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
 void status_icons(std::vector<Icon>& out);
 void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a256, fx press = kOne);
 void wifi_icons(std::vector<Icon>& out, int size);
-void draw_mic(Canvas& c, GlyphCache& g, int size, int cx, int cy, int a256);
+void draw_mic(Canvas& c, GlyphCache& g, int size, int cx, int cy, int a256, fx scale = kOne);
 void mic_icons(std::vector<Icon>& out, int size);
 
 }

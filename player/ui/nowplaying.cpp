@@ -362,7 +362,7 @@ const std::string& NowPlaying::lyric_text() const
     return lyrics_->lines[(size_t)line_shown_].text;
 }
 
-void NowPlaying::draw_mark(Canvas& c, const Look& l, int ax, int ay, int side)
+void NowPlaying::draw_mark(Canvas& c, const Look& l, int ax, int ay, int side, fx press)
 {
     int a = alpha256(fx_mul(l.art_alpha, tok::alpha_mid));
     if (a <= 0)
@@ -373,8 +373,17 @@ void NowPlaying::draw_mark(Canvas& c, const Look& l, int ax, int ay, int side)
     int cx = sc(ax + side + px(tok::tileLGutter) + ring / 2, ox), cy = sc(ay + side - ring / 2, oy);
     int s = std::max(2, (int)(((int64_t)ring * l.art_scale + kOne / 2) >> kFxBits));
     int stroke = std::max(1, (int)(((int64_t)px(tok::ringStrokeIdle) * l.art_scale + kOne / 2) >> kFxBits));
-    draw_centered(c, glyphs_.ring(s, stroke), cx, cy, kWhite, a);
-    draw_mic(c, glyphs_, s / 2, cx, cy, a);
+    draw_centered(c, glyphs_.ring(s, stroke, press), cx, cy, kWhite, a);
+    draw_mic(c, glyphs_, s / 2, cx, cy, a, press);
+}
+
+bool NowPlaying::mark_hit(fx x, fx y, int64_t now) const
+{
+    if (!mark_live_ || !mark_shown() || track_moving(now))
+        return false;
+    fx half = tok::npMarkHit / 2;
+    return x >= std::max(kMarkX - half, tok::npTextX + tok::npArt) && x < std::min(kMarkX + half, tok::canvasW) &&
+           y >= kMarkY - half && y < kMarkY + half;
 }
 
 void NowPlaying::set_lyrics_mode(bool on)
@@ -1040,6 +1049,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     else
         c.ground(kScreen, under);
     draw_back_ring(c, glyphs_, hide_focus, press_[kBackPress].draw(now));
+    fx mark_press = press_[kMarkPress].draw(now);
     Rect text_clip{px(tok::npTextX), 0, px(tok::canvasW - tok::edge), kPortraitH};
     if (variant_)
         draw_text(c, from_role().style(), shown_.from, to64(tok::npTextX), px(tok::npFromBaseline),
@@ -1080,7 +1090,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         }
     }
     if (mark_shown())
-        draw_mark(c, l, ax, ay, side);
+        draw_mark(c, l, ax, ay, side, mark_press);
     draw_times(c, l, now);
     int a = alpha256(fx_mul(l.alpha, title_role().alpha));
     int dx = fx_round(to_px(l.shift));
@@ -1211,8 +1221,13 @@ int NowPlaying::ring_hit(fx x, fx y) const
 
 void NowPlaying::press_down(fx x, fx y, int64_t now)
 {
+    mark_down_ = mark_hit(x, y, now);
     if (back_ring_hit(x, y)) {
         press_[kBackPress].down(now);
+        return;
+    }
+    if (mark_down_) {
+        press_[kMarkPress].down(now);
         return;
     }
     int i = ring_hit(x, y);
@@ -1480,6 +1495,8 @@ NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
         fx x = touch_x_, y = touch_y_;
         if (back_ring_hit(x, y))
             return Act::Back;
+        if (mark_down_ && mark_hit(x, y, now))
+            return Act::Lyrics;
         int i = ring_hit(x, y);
         if (i >= 0) {
             ring_ = i;

@@ -29,7 +29,7 @@ Dir lyric_line_dir(std::string_view line, Dir lyric);
 
 class NowPlaying {
 public:
-    enum class Act { None, Back, Queue, Favorite, LyricsSheet };
+    enum class Act { None, Back, Queue, Favorite, LyricsSheet, Lyrics };
 
     NowPlaying(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
     void set_player(Player* p) { player_ = p; }
@@ -147,6 +147,7 @@ public:
     int lyric_shown() const { return lyrics_shown() ? line_shown_ : kNoLyrics; }
     const std::string& lyric_text() const;
     bool mark_shown() const { return !variant_ && !lyrics_mode_ && mark_; }
+    void set_mark_live(bool on) { mark_live_ = on; }
     void shot_text(const std::string& title, const std::string& next, bool set_next)
     {
         if (!title.empty())
@@ -197,6 +198,9 @@ public:
     const Press& press(int i) const { return press_[i]; }
     int64_t press_due(int64_t now) const;
     static constexpr int kBackPress = 3;
+    static constexpr int kMarkPress = 4;
+    static constexpr fx kMarkX = tok::npTextX + tok::npArt + tok::tileLGutter + tok::npRing / 2,
+                        kMarkY = tok::npArtTop + tok::npArt - tok::npRing / 2;
 
     static constexpr int kNoLyrics = -2;
     struct ColumnRow {
@@ -265,7 +269,8 @@ private:
     int lyric_index() const;
     int64_t line_due(int64_t pos, int64_t seen_at, int64_t now) const;
     void step_lyrics(int64_t now);
-    void draw_mark(Canvas& c, const Look& l, int ax, int ay, int side);
+    void draw_mark(Canvas& c, const Look& l, int ax, int ay, int side, fx press);
+    bool mark_hit(fx x, fx y, int64_t now) const;
     bool has_lyrics() const;
     bool plain_shown() const { return lyrics_shown() && line_shown_ == kNoLyrics && has_lyrics(); }
     fx lyrics_bottom(fx pitch) const;
@@ -358,7 +363,7 @@ private:
     int wraps_ = 0;
     std::string wrap_next_;
     uint32_t line_track_ = kNone;
-    bool mark_ = false;
+    bool mark_ = false, mark_live_ = true;
     int64_t slide_at_ = -1;
     uint32_t slide_track_ = kNone, slide_crc_ = 0;
     std::vector<LyricBlock> col_a_, col_b_;
@@ -371,9 +376,9 @@ private:
     bool variant_ = false;
     bool dirty_ = true;
     int64_t next_tick_ = -1;
-    bool touch_down_ = false;
+    bool touch_down_ = false, mark_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
-    Press press_[4];
+    Press press_[5];
     bool seeking_ = false, seek_dirty_ = false;
     std::shared_ptr<const fd::Backdrop> bd_;
     std::unique_ptr<Image> bd_old_, bd_new_;

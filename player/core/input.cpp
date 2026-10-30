@@ -246,7 +246,7 @@ void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
         power_fd_ = read_fd_;
         power_held_ = false;
         power_short_ = false;
-        power_tier_ = board::kHasNav && power_short_on_ && !power_second_ && !power_immediate_;
+        power_tier_ = power_short_on_ && !power_second_ && !power_immediate_;
     } else if (!value && power_down_ >= 0) {
         if (power_held_ || ms - power_down_ >= kHoldLongMs) {
             if (!power_held_)

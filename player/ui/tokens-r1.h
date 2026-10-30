@@ -611,6 +611,7 @@ inline constexpr Token kTokens[] = {
     {"npSeekBandX0", "8", "u", 524288},
     {"npSeekBandX1", "100", "u", 6553600},
     {"npSeekBandBottom", "299.8", "u", 19647693},
+    {"npMarkHit", "54", "u", 3538944},
     {"npLyricPitch", "31.2", "u", 2044723},
     {"saverLyricBaseline", "304", "u", 19922944},
     {"large.rowHeight", "52.5", "u", 3440640},
@@ -655,7 +656,7 @@ inline constexpr Token kTokens[] = {
     {"adjustColumn", "47", "u", 3080192},
     {"adjustNumberDrop", "0.35", "ratio", 22938},
 };
-inline constexpr int kTokenCount = 643;
+inline constexpr int kTokenCount = 644;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1257,48 +1258,49 @@ inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[596].num;
 inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[597].num;
 inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[598].num;
 inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[599].num;
-inline constexpr int32_t npLyricPitch = (int32_t)kTokens[600].num;
-inline constexpr int32_t saverLyricBaseline = (int32_t)kTokens[601].num;
-inline constexpr int32_t large_rowHeight = (int32_t)kTokens[602].num;
-inline constexpr int32_t large_rowTextInset = (int32_t)kTokens[603].num;
-inline constexpr int32_t large_rowRing = (int32_t)kTokens[604].num;
-inline constexpr int32_t large_songIndent = (int32_t)kTokens[605].num;
-inline constexpr int32_t large_settingsPitch = (int32_t)kTokens[606].num;
-inline constexpr int32_t large_settingsLabelBaselineInset = (int32_t)kTokens[607].num;
-inline constexpr int32_t large_settingsTitlePitch = (int32_t)kTokens[608].num;
-inline constexpr int32_t large_btStateDrop = (int32_t)kTokens[609].num;
-inline constexpr int32_t large_btRowDrop = (int32_t)kTokens[610].num;
-inline constexpr int32_t large_toastHeight = (int32_t)kTokens[611].num;
-inline constexpr int32_t large_toastArtistBaseline = (int32_t)kTokens[612].num;
-inline constexpr int32_t large_toastTitleBaseline = (int32_t)kTokens[613].num;
-inline constexpr int32_t large_motion_toastTravel = (int32_t)kTokens[614].num;
-inline constexpr int32_t large_type_listPrimary_size = (int32_t)kTokens[615].num;
-inline constexpr int32_t large_type_listPlaylist_size = (int32_t)kTokens[616].num;
-inline constexpr int32_t large_type_listSecondary_size = (int32_t)kTokens[617].num;
-inline constexpr int32_t large_type_listCount_size = (int32_t)kTokens[618].num;
-inline constexpr int32_t large_type_settingsItem_size = (int32_t)kTokens[619].num;
-inline constexpr int32_t large_type_settingsValue_size = (int32_t)kTokens[620].num;
-inline constexpr int32_t large_type_settingsSub_size = (int32_t)kTokens[621].num;
-inline constexpr int32_t large_type_dialogItem_size = (int32_t)kTokens[622].num;
-inline constexpr int32_t large_type_toastArtist_size = (int32_t)kTokens[623].num;
-inline constexpr int32_t large_type_toastTitle_size = (int32_t)kTokens[624].num;
-inline constexpr int32_t large_type_npTitle_size = (int32_t)kTokens[625].num;
-inline constexpr int32_t large_type_npNext_size = (int32_t)kTokens[626].num;
-inline constexpr int32_t large_type_npAlbum_size = (int32_t)kTokens[627].num;
-inline constexpr int32_t large_npLyricPitch = (int32_t)kTokens[628].num;
-inline constexpr int32_t large_npNextPitch = (int32_t)kTokens[629].num;
-inline constexpr int32_t large_npAlbumPitch = (int32_t)kTokens[630].num;
-inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[631].num;
-inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[632].num;
-inline constexpr int32_t gesture_swipe = (int32_t)kTokens[633].num;
-inline constexpr int32_t gesture_edge = (int32_t)kTokens[634].num;
-inline constexpr int32_t gesture_edgeRight = (int32_t)kTokens[635].num;
-inline constexpr int32_t gesture_bottom = (int32_t)kTokens[636].num;
-inline constexpr int32_t homeWatermarkGap = (int32_t)kTokens[637].num;
-inline constexpr int32_t navH = (int32_t)kTokens[638].num;
-inline constexpr int32_t navGlyph = (int32_t)kTokens[639].num;
-inline constexpr int32_t adjustExit = (int32_t)kTokens[640].num;
-inline constexpr int32_t adjustColumn = (int32_t)kTokens[641].num;
-inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[642].num;
+inline constexpr int32_t npMarkHit = (int32_t)kTokens[600].num;
+inline constexpr int32_t npLyricPitch = (int32_t)kTokens[601].num;
+inline constexpr int32_t saverLyricBaseline = (int32_t)kTokens[602].num;
+inline constexpr int32_t large_rowHeight = (int32_t)kTokens[603].num;
+inline constexpr int32_t large_rowTextInset = (int32_t)kTokens[604].num;
+inline constexpr int32_t large_rowRing = (int32_t)kTokens[605].num;
+inline constexpr int32_t large_songIndent = (int32_t)kTokens[606].num;
+inline constexpr int32_t large_settingsPitch = (int32_t)kTokens[607].num;
+inline constexpr int32_t large_settingsLabelBaselineInset = (int32_t)kTokens[608].num;
+inline constexpr int32_t large_settingsTitlePitch = (int32_t)kTokens[609].num;
+inline constexpr int32_t large_btStateDrop = (int32_t)kTokens[610].num;
+inline constexpr int32_t large_btRowDrop = (int32_t)kTokens[611].num;
+inline constexpr int32_t large_toastHeight = (int32_t)kTokens[612].num;
+inline constexpr int32_t large_toastArtistBaseline = (int32_t)kTokens[613].num;
+inline constexpr int32_t large_toastTitleBaseline = (int32_t)kTokens[614].num;
+inline constexpr int32_t large_motion_toastTravel = (int32_t)kTokens[615].num;
+inline constexpr int32_t large_type_listPrimary_size = (int32_t)kTokens[616].num;
+inline constexpr int32_t large_type_listPlaylist_size = (int32_t)kTokens[617].num;
+inline constexpr int32_t large_type_listSecondary_size = (int32_t)kTokens[618].num;
+inline constexpr int32_t large_type_listCount_size = (int32_t)kTokens[619].num;
+inline constexpr int32_t large_type_settingsItem_size = (int32_t)kTokens[620].num;
+inline constexpr int32_t large_type_settingsValue_size = (int32_t)kTokens[621].num;
+inline constexpr int32_t large_type_settingsSub_size = (int32_t)kTokens[622].num;
+inline constexpr int32_t large_type_dialogItem_size = (int32_t)kTokens[623].num;
+inline constexpr int32_t large_type_toastArtist_size = (int32_t)kTokens[624].num;
+inline constexpr int32_t large_type_toastTitle_size = (int32_t)kTokens[625].num;
+inline constexpr int32_t large_type_npTitle_size = (int32_t)kTokens[626].num;
+inline constexpr int32_t large_type_npNext_size = (int32_t)kTokens[627].num;
+inline constexpr int32_t large_type_npAlbum_size = (int32_t)kTokens[628].num;
+inline constexpr int32_t large_npLyricPitch = (int32_t)kTokens[629].num;
+inline constexpr int32_t large_npNextPitch = (int32_t)kTokens[630].num;
+inline constexpr int32_t large_npAlbumPitch = (int32_t)kTokens[631].num;
+inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[632].num;
+inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[633].num;
+inline constexpr int32_t gesture_swipe = (int32_t)kTokens[634].num;
+inline constexpr int32_t gesture_edge = (int32_t)kTokens[635].num;
+inline constexpr int32_t gesture_edgeRight = (int32_t)kTokens[636].num;
+inline constexpr int32_t gesture_bottom = (int32_t)kTokens[637].num;
+inline constexpr int32_t homeWatermarkGap = (int32_t)kTokens[638].num;
+inline constexpr int32_t navH = (int32_t)kTokens[639].num;
+inline constexpr int32_t navGlyph = (int32_t)kTokens[640].num;
+inline constexpr int32_t adjustExit = (int32_t)kTokens[641].num;
+inline constexpr int32_t adjustColumn = (int32_t)kTokens[642].num;
+inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[643].num;
 
 }

@@ -120,9 +120,9 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
     for (int p = 0; p < kXfeedPresets; p++)
         for (int r = 0; r < kEqRates; r++)
             xfeed_design(kXfeedPreset[p], kEqRateList[r], xf_table_[p][r]);
-    for (int d = 0; d < kTubeDrives; d++)
+    for (int l = 0; l < kTubeLevels; l++)
         for (int r = 0; r < kEqRates; r++)
-            tube_coef(d, kEqRateList[r], tb_coef_[d][r]);
+            tube_coef(l, kEqRateList[r], tb_coef_[l][r]);
     for (int o = 0; o < kEqOuts; o++)
         for (int r = 0; r < kEqRates; r++)
             for (int c = 0; c < kDsdClasses; c++)
@@ -983,6 +983,7 @@ void Engine::decode_loop()
     uint32_t cur = 0;
     uint32_t gen = 0;
     int32_t gain_q = kUnityGain;
+    int32_t tube_k = kTubeUntagged;
     uint32_t next_gen = 1;
     uint32_t end_gen = 0;
     uint64_t frame = 0;
@@ -1016,6 +1017,7 @@ void Engine::decode_loop()
     uint32_t tail_gen = 0;
     uint64_t tail_frame = 0;
     int32_t tail_gain = kUnityGain;
+    int32_t tail_tube = kTubeUntagged;
     uint64_t x_len = 0, x_done = 0;
     double x_theta = 0, x_step = 0;
     bool x_eof = false;
@@ -1376,6 +1378,7 @@ void Engine::decode_loop()
                                uint8_t(kLiveFlag | (live_pace ? kLivePaced : 0))};
             r->frames = whole;
             r->gain_q = kUnityGain;
+            r->tube = kTubeUntagged;
             r->start_frame = frame;
             live_put_.store(live_put_.load(std::memory_order_relaxed) + whole, std::memory_order_release);
             put(r);
@@ -1407,6 +1410,7 @@ void Engine::decode_loop()
         cur = i;
         gen = next_gen++;
         gain_q = queue[i].gain ? db_to_q(queue[i].gain / 100.0) : kUnityGain;
+        tube_k = queue[i].tube;
         hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec ? dec->format().rate : 0};
         frame = at;
         stall_key = key_of(i);
@@ -1539,6 +1543,7 @@ void Engine::decode_loop()
         tail_gen = gen;
         tail_frame = frame;
         tail_gain = gain_q;
+        tail_tube = tube_k;
         dec = std::move(d);
         ra = o;
         x_len = len;
@@ -2185,6 +2190,7 @@ void Engine::decode_loop()
                 r->fmt = f;
                 r->frames = m;
                 r->gain_q = kXfadeGain;
+                r->tube = std::min(tail_tube, tube_k);
                 r->start_frame = frame;
                 put(r);
                 frame += m;
@@ -2201,6 +2207,7 @@ void Engine::decode_loop()
         r->fmt = f;
         r->frames = uint32_t(n);
         r->gain_q = mixed ? kXfadeGain : gain_q;
+        r->tube = mixed ? std::min(tail_tube, tube_k) : tube_k;
         r->start_frame = frame;
         put(r);
         if (pace.measuring())

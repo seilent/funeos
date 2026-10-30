@@ -360,6 +360,7 @@ void Engine::output_loop()
     int64_t empty_ns = 0;
     int64_t drain_end = 0, reopen_from = 0;
     bool blk_bypass = true;
+    int32_t blk_tube = kTubeUntagged;
     uint32_t hist_head = 0;
     uint32_t hist_count = 0;
     uint64_t stat_frames = 0;
@@ -417,6 +418,7 @@ void Engine::output_loop()
     tube_reset(tbst);
     int tb_cur = 0;
     int32_t tb_mix = 0;
+    bool tb_fresh = false;
     WidthCoef wd_from = width_coef(kWidthOff), wd_to = wd_from;
     int wd_cur = kWidthOff;
     int32_t wd_mix = kWidthUnity;
@@ -548,16 +550,20 @@ void Engine::output_loop()
         return -1;
     };
 
+    auto tb_want = [&](int32_t k) { return tube_rung(tube_want_.load(std::memory_order_relaxed), k) + 1; };
+
     auto tb_restart = [&]() {
         tube_reset(tbst);
-        tb_cur = tb_slot() < 0 ? 0 : tube_want_.load(std::memory_order_relaxed);
+        tb_cur = tb_slot() < 0 ? 0 : tb_want(blk_tube);
         tb_mix = tb_cur ? kTubeUnity : 0;
+        tb_fresh = tb_cur != 0;
     };
 
     auto tb_needed = [&]() {
         if (tb_slot() < 0) {
             tb_cur = 0;
             tb_mix = 0;
+            tb_fresh = false;
             return false;
         }
         return tb_cur != 0 || tube_want_.load(std::memory_order_relaxed) != 0;
@@ -568,9 +574,18 @@ void Engine::output_loop()
         if (slot < 0) {
             tb_cur = 0;
             tb_mix = 0;
+            tb_fresh = false;
             return;
         }
-        int want = tube_want_.load(std::memory_order_relaxed);
+        int want = tb_want(blk_tube);
+        if (tb_fresh) {
+            tb_fresh = false;
+            if (want != tb_cur) {
+                tube_reset(tbst);
+                tb_cur = want;
+                tb_mix = want ? kTubeUnity : 0;
+            }
+        }
         if (!tb_cur) {
             if (!want)
                 return;
@@ -1157,6 +1172,7 @@ void Engine::output_loop()
         fmt = r->fmt;
         block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
         fill = 0;
+        blk_tube = r->tube;
         written = 0;
         nb = 0;
         last_gen = 0;
@@ -1599,6 +1615,7 @@ void Engine::output_loop()
                 hist_head = hist_count = 0;
                 eq_reset(eqst);
                 pre_cur = -1;
+                blk_tube = r->tube;
                 xf_restart();
                 tb_restart();
                 wd_restart();
@@ -1732,13 +1749,18 @@ void Engine::output_loop()
         }
         out_w_.worked();
         bool want_bypass = dop || (row == nullptr && pre_cur < 0 && r->gain_q == kUnityGain && !xf_needed() && !wd_needed() && !tb_needed());
-        if (fill && want_bypass != blk_bypass) {
+        int tb_drive = tube_want_.load(std::memory_order_relaxed);
+        bool tb_split = !want_bypass && !blk_bypass && tb_slot() >= 0 &&
+                        tube_rung(tb_drive, r->tube) != tube_rung(tb_drive, blk_tube);
+        if (fill && (want_bypass != blk_bypass || tb_split)) {
             write_block(fill, blk_bypass);
             fill = 0;
             n = std::min(block, r->frames - consumed);
         }
-        if (fill == 0)
+        if (fill == 0) {
             blk_bypass = want_bypass;
+            blk_tube = r->tube;
+        }
         if (blk_bypass) {
             copy_out(src, r->fmt, n, outbuf_ + size_t(fill) * ch * out_bytes(info.format), info.format, ch);
         } else {

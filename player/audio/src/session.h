@@ -28,6 +28,7 @@ public:
     void requeue();
     void regain();
     void set_gain(std::function<int32_t(uint32_t)> f) { gain_ = std::move(f); }
+    void set_tube(std::function<int8_t(uint32_t)> f) { tube_ = std::move(f); }
     void set_gapless(std::function<bool(uint32_t, uint32_t)> f) { gapless_ = std::move(f); }
     void yield();
     void park(uint32_t key);
@@ -63,6 +64,8 @@ private:
     QueueEntry entry(uint32_t row, int64_t prev = -1) const
     {
         QueueEntry e(q_->path(row), gain_ ? gain_(row) : 0);
+        if (tube_)
+            e.tube = tube_(row);
         e.begin_ms = q_->span(row).begin_ms;
         e.end_ms = q_->span(row).end_ms;
         e.gapless = prev >= 0 && gapless_ && gapless_(uint32_t(prev), row);
@@ -72,10 +75,16 @@ private:
     Engine* eng_;
     PlayQueue* q_;
     std::function<int32_t(uint32_t)> gain_;
+    std::function<int8_t(uint32_t)> tube_;
     std::function<bool(uint32_t, uint32_t)> gapless_;
     void mark_fed(const std::vector<QueueEntry>& entries, const std::vector<uint32_t>& keys, size_t from);
 
-    std::map<uint32_t, std::pair<int32_t, bool>> fed_;
+    struct Fed {
+        int32_t gain;
+        int8_t tube;
+        bool gapless;
+    };
+    std::map<uint32_t, Fed> fed_;
     uint32_t feeds_ = 0, decoding_key_ = 0;
     Status status_ = Status::Stopped;
     uint32_t cur_key_ = 0;

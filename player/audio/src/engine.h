@@ -87,6 +87,7 @@ struct QueueEntry {
     std::string path;
     uint32_t begin_ms = 0, end_ms = 0;
     int32_t gain = 0;
+    int8_t tube = kTubeUntagged;
     bool gapless = false;
 
     QueueEntry() = default;
@@ -442,7 +443,7 @@ private:
     std::atomic<int> width_want_{kWidthOff};
     XfeedCoef xf_table_[kXfeedPresets][kEqRates];
     std::atomic<int> tube_want_{0};
-    TubeCoef tb_coef_[kTubeDrives][kEqRates] = {};
+    TubeCoef tb_coef_[kTubeLevels][kEqRates] = {};
     int8_t eq_budget_[kEqOuts][kEqRates][kDsdClasses] = {};
     std::atomic<uint32_t> eq_cap_{0};
     uint32_t cmd_seq_ = 0;

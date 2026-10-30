@@ -10,14 +10,22 @@ TubeKernel tube_kernel(uint32_t)
     return TubeKernel::TwoStages;
 }
 
-bool tube_coef(int drive, uint32_t rate, TubeCoef& out)
+int tube_rung(int drive, int k)
 {
-    return tube_coef_as(drive, rate, tube_kernel(rate), out);
+    if (drive < 1 || drive > kTubeDrives)
+        return -1;
+    int l = drive + 1 + k;
+    return l < 0 ? 0 : l >= kTubeLevels ? kTubeLevels - 1 : l;
 }
 
-bool tube_coef_as(int drive, uint32_t rate, TubeKernel kernel, TubeCoef& out)
+bool tube_coef(int level, uint32_t rate, TubeCoef& out)
 {
-    if (drive < 0 || drive >= kTubeDrives || kernel > TubeKernel::OneStage)
+    return tube_coef_as(level, rate, tube_kernel(rate), out);
+}
+
+bool tube_coef_as(int level, uint32_t rate, TubeKernel kernel, TubeCoef& out)
+{
+    if (level < 0 || level >= kTubeLevels || kernel > TubeKernel::OneStage)
         return false;
     int stages = kernel == TubeKernel::OneStage ? 1 : 2;
     for (int r = 0; r < kEqRates; r++) {
@@ -26,7 +34,7 @@ bool tube_coef_as(int drive, uint32_t rate, TubeKernel kernel, TubeCoef& out)
         out.rate = rate;
         out.kc = kTubeKc[r];
         out.kd = kTubeKd[r];
-        out.shift = uint8_t(3 + stages - drive);
+        out.shift = uint8_t(3 + stages - level);
         out.kernel = kernel;
         return true;
     }
@@ -63,17 +71,19 @@ namespace {
 
 constexpr int32_t kW1Lo = -(kTubeI0 << 18), kW1Hi = (kTubeN1 - 1 - kTubeI0) << 18;
 constexpr int32_t kW2Lo = -(kTubeJ0 << 20), kW2Hi = (kTubeN2 - 1 - kTubeJ0) << 20;
+static_assert(2 * (int64_t(kSigMax) << (kTubeLevels - 3)) <= INT32_MAX, "the right shift range check fits int32");
 
 inline int32_t hi(int32_t a, int32_t b)
 {
     return int32_t((int64_t(a) * b) >> 32);
 }
 
-template <int Stages, bool Ramp>
+template <int Stages, bool Ramp, bool Right>
 int32_t run(const TubeCoef& c, TubeState& st, int32_t* buf, uint32_t frames, int32_t mix_q, int32_t mix_step_q)
 {
-    const int sh = c.shift, kc = c.kc, kd = c.kd, lsh = sh - 3, osh = 32 - sh;
-    const int32_t rnd = 1 << (sh - 1), cm = (1 << kc) - 1, dm = (1 << kd) - 1, om = kSigMax >> (lsh > 0 ? lsh : 0);
+    const int sh = c.shift, kc = c.kc, kd = c.kd, lsh = Right ? 0 : sh - 3, rs = Right ? 3 - sh : 0, osh = 32 - sh;
+    const int32_t rnd = (1 << sh) >> 1, cm = (1 << kc) - 1, dm = (1 << kd) - 1;
+    const int32_t om = Right ? kSigMax << rs : kSigMax >> (lsh > 0 ? lsh : 0), rr = Right ? 1 << (rs - 1) : 0;
     const int64_t ornd = int64_t(1) << (osh - 1);
     const int32_t* t1 = kTubeT1 + 2 * kTubeI0;
     const int32_t* t2 = kTubeT2 + 2 * kTubeJ0;
@@ -112,7 +122,10 @@ int32_t run(const TubeCoef& c, TubeState& st, int32_t* buf, uint32_t frames, int
                 s.ed2 = q & dm;
                 s.x2 = v;
                 s.y2 = y2;
-                o = uint32_t(y2) + uint32_t(om) > uint32_t(2 * om) ? (y2 < 0 ? -kSigMax : kSigMax) : int32_t(uint32_t(y2) << lsh);
+                if (uint32_t(y2) + uint32_t(om) > 2u * uint32_t(om))
+                    o = y2 < 0 ? -kSigMax : kSigMax;
+                else
+                    o = Right ? (y2 + rr) >> rs : int32_t(uint32_t(y2) << lsh);
             }
             if (!Ramp) {
                 *p = o;
@@ -131,10 +144,15 @@ int32_t run(const TubeCoef& c, TubeState& st, int32_t* buf, uint32_t frames, int
 
 int32_t tube_run(const TubeCoef& c, TubeState& st, int32_t* p, uint32_t frames, int32_t mix_q, int32_t mix_step_q)
 {
-    bool plain = mix_q == kTubeUnity && mix_step_q >= 0, one = c.kernel == TubeKernel::OneStage;
-    if (plain)
-        return one ? run<1, false>(c, st, p, frames, mix_q, mix_step_q) : run<2, false>(c, st, p, frames, mix_q, mix_step_q);
-    return one ? run<1, true>(c, st, p, frames, mix_q, mix_step_q) : run<2, true>(c, st, p, frames, mix_q, mix_step_q);
+    bool plain = mix_q == kTubeUnity && mix_step_q >= 0, one = c.kernel == TubeKernel::OneStage, right = c.shift < 3;
+    if (one)
+        return plain ? run<1, false, false>(c, st, p, frames, mix_q, mix_step_q)
+                     : run<1, true, false>(c, st, p, frames, mix_q, mix_step_q);
+    if (right)
+        return plain ? run<2, false, true>(c, st, p, frames, mix_q, mix_step_q)
+                     : run<2, true, true>(c, st, p, frames, mix_q, mix_step_q);
+    return plain ? run<2, false, false>(c, st, p, frames, mix_q, mix_step_q)
+                 : run<2, true, false>(c, st, p, frames, mix_q, mix_step_q);
 }
 
 }

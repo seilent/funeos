@@ -88,6 +88,8 @@ int scale_p(int n, int top);
 int full_scale_n(int value);
 int replay_gain(const LibTrack& t, ReplayGain mode);
 int replay_gain(const TrackView& t, ReplayGain mode);
+int tube_offset(const LibTrack& t, ReplayGain mode);
+int tube_offset(const TrackView& t, ReplayGain mode);
 bool album_continues(const LibTrack& a, const LibTrack& b, const char* title);
 
 struct PlayReq {
@@ -353,6 +355,7 @@ private:
     uint32_t track_of_row(uint32_t row) const;
     bool in_root(const std::string& p) const;
     int32_t gain_of(uint32_t row) const;
+    int8_t tube_of(uint32_t row) const;
     void paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths, std::vector<fa::Span>& spans,
                   std::vector<uint32_t>& rows) const;
     bool move_one(uint32_t slot, int dir);
@@ -408,6 +411,7 @@ private:
     int64_t fill_hold_ = 0;
 #endif
     ReplayGain rg_ = ReplayGain::Off;
+    Tube tube_ = Tube::Off;
     int xfade_s_ = 0;
     std::thread eq_th_;
     std::mutex eq_mu_;

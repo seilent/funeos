@@ -4,6 +4,8 @@
 namespace fa {
 
 constexpr int kTubeDrives = 3;
+constexpr int kTubeLevels = 5;
+constexpr int kTubeUntagged = -2;
 constexpr int kTubeFrac = 30;
 constexpr int32_t kTubeUnity = 1 << kTubeFrac;
 constexpr int kTubeRampMs = 50;
@@ -17,8 +19,9 @@ struct TubeCoef {
 };
 
 TubeKernel tube_kernel(uint32_t rate);
-bool tube_coef(int drive, uint32_t rate, TubeCoef& out);
-bool tube_coef_as(int drive, uint32_t rate, TubeKernel kernel, TubeCoef& out);
+int tube_rung(int drive, int k);
+bool tube_coef(int level, uint32_t rate, TubeCoef& out);
+bool tube_coef_as(int level, uint32_t rate, TubeKernel kernel, TubeCoef& out);
 
 struct TubeChannel {
     int32_t vk1, x1, y1, vk2, x2, y2;

@@ -70,7 +70,7 @@ void Session::top_up()
 void Session::mark_fed(const std::vector<QueueEntry>& entries, const std::vector<uint32_t>& keys, size_t from)
 {
     for (size_t i = from; i < entries.size() && i < keys.size(); i++)
-        fed_[keys[i]] = {entries[i].gain, entries[i].gapless};
+        fed_[keys[i]] = {entries[i].gain, entries[i].tube, entries[i].gapless};
 }
 
 bool Session::fed_changed() const
@@ -84,7 +84,7 @@ bool Session::fed_changed() const
         auto it = fed_.find(q_->key(r));
         if (it != fed_.end() && it->first != decoding_key_) {
             QueueEntry e = entry(r, prev);
-            if (e.gain != it->second.first || e.gapless != it->second.second)
+            if (e.gain != it->second.gain || e.tube != it->second.tube || e.gapless != it->second.gapless)
                 return true;
         }
         prev = r;

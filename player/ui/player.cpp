@@ -66,6 +66,11 @@ fa::Repeat next_repeat(fa::Repeat r)
     return r == fa::Repeat::Off ? fa::Repeat::All : r == fa::Repeat::All ? fa::Repeat::One : fa::Repeat::Off;
 }
 
+int tube_steps(double ref, int applied)
+{
+    return (int)std::max(-4.0, std::min(4.0, std::round((ref - applied) / (2000.0 * std::log10(2.0)))));
+}
+
 }
 
 int snap_volume(int n, int dir)
@@ -142,6 +147,20 @@ int replay_gain(const TrackView& t, ReplayGain mode)
     return std::min<int>(g, lim);
 }
 
+int tube_offset(const LibTrack& t, ReplayGain mode)
+{
+    bool album = mode == ReplayGain::Album ? t.album_gain != kNoGain : t.track_gain == kNoGain;
+    int g = album ? t.album_gain : t.track_gain;
+    return g == kNoGain ? fa::kTubeUntagged : tube_steps(g, replay_gain(t, mode));
+}
+
+int tube_offset(const TrackView& t, ReplayGain mode)
+{
+    bool album = mode == ReplayGain::Album ? t.album_gain != kNoViewGain : t.track_gain == kNoViewGain;
+    int32_t g = album ? t.album_gain : t.track_gain;
+    return g == kNoViewGain ? fa::kTubeUntagged : tube_steps(g, replay_gain(t, mode));
+}
+
 bool album_continues(const LibTrack& a, const LibTrack& b, const char* title)
 {
     return a.album == b.album && title && *title && strcmp(title, kUnknownAlbum) && a.disc_no == b.disc_no &&
@@ -151,6 +170,7 @@ bool album_continues(const LibTrack& a, const LibTrack& b, const char* title)
 Player::Player(fa::Engine* eng, uint32_t seed) : eng_(eng), q_(seed), session_(eng, &q_), rng_(seed | 1)
 {
     session_.set_gain([this](uint32_t row) { return gain_of(row); });
+    session_.set_tube([this](uint32_t row) { return tube_of(row); });
     session_.set_gapless([this](uint32_t prev, uint32_t row) { return continues(prev, row); });
     remote_.set_held([this](RemoteHeld& h) { remote_held(h); });
     if (eng_)
@@ -514,8 +534,13 @@ static_assert((int)Tube::High == fa::kTubeDrives, "the TUBE values and the engin
 
 void Player::set_tube(Tube t)
 {
-    if (eng_)
-        eng_->set_tube((int)t);
+    bool was = tube_ != Tube::Off;
+    tube_ = t;
+    if (!eng_)
+        return;
+    eng_->set_tube((int)t);
+    if (rg_ == ReplayGain::Off && was != (t != Tube::Off))
+        session_.regain();
 }
 
 static_assert(kWidths[0] == fa::kWidthOff, "STEREO WIDTH OFF and the engine bypass differ");
@@ -543,6 +568,16 @@ int32_t Player::gain_of(uint32_t row) const
     if (const TrackView* v = remote_.get(t))
         return replay_gain(*v, rg_);
     return t == kNone || !snap_ || t >= snap_->tracks() ? 0 : replay_gain(snap_->track(t), rg_);
+}
+
+int8_t Player::tube_of(uint32_t row) const
+{
+    if (rg_ == ReplayGain::Off && tube_ == Tube::Off)
+        return fa::kTubeUntagged;
+    uint32_t t = track_of_row(row);
+    if (const TrackView* v = remote_.get(t))
+        return int8_t(tube_offset(*v, rg_));
+    return int8_t(t == kNone || !snap_ || t >= snap_->tracks() ? fa::kTubeUntagged : tube_offset(snap_->track(t), rg_));
 }
 
 void Player::set_crossfade(int seconds)
@@ -743,7 +778,7 @@ void Player::set_library(std::shared_ptr<const Snapshot> s)
     snap_ = std::move(s);
     std::fill(rows_.begin(), rows_.end(), kUnresolved);
     std::vector<uint32_t>().swap(by_id_);
-    if (eng_ && rg_ != ReplayGain::Off)
+    if (eng_ && (rg_ != ReplayGain::Off || tube_ != Tube::Off))
         session_.regain();
 }
 

@@ -79,6 +79,7 @@ public:
         status_ = s;
     }
     const std::string& status() const { return status_; }
+    bool ready() const { return ready_; }
     void set_ready(bool r)
     {
         if (r != ready_)

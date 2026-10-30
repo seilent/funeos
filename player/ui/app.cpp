@@ -1029,7 +1029,23 @@ void App::icon_step()
             return;
 }
 
-void App::warm_page(PageId id, LayerBuf& l, int64_t now)
+App::WarmStamp App::warm_stamp() const
+{
+    WarmStamp w;
+    w.lib = hub_.library().get();
+    w.gen = turn_gen_;
+    w.favs = favs_ ? favs_->rev() : 0;
+    if (player_) {
+        w.queue = player_->queue_rev();
+        w.track = player_->track();
+        w.slot = player_->slot();
+        w.playing = player_->playing();
+    }
+    w.size = prefs().size;
+    return w;
+}
+
+void App::warm_page(PageId id, int64_t now, bool all)
 {
     switch (id) {
     case PageId::Hub:
@@ -1048,14 +1064,29 @@ void App::warm_page(PageId id, LayerBuf& l, int64_t now)
         return;
     warm_renders_++;
     prof::Scope pl(prof::Layer0);
-    fonts_.begin_frame(kWarmGlyphs);
+    ThumbFade* f = page_fade(id);
+    ThumbFade thumb;
+    if (f) {
+        thumb = *f;
+        f->show(now);
+    }
+    fonts_.begin_frame(all ? -1 : kWarmGlyphs);
     fonts_.set_need(Need::Predicted);
-    Canvas c(l.surface());
-    render_page(id, c, now, 0, false);
+    bool owed = false;
+    uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
+    {
+        Owed o(fonts_, owed);
+        Canvas c(turn_buf_.surface());
+        render_page(id, c, now, 0, false);
+    }
     fonts_.set_need(Need::Visible);
-    if (fonts_.budget() > 0) {
+    if (f)
+        *f = thumb;
+    if (fonts_.budget() != 0) {
         warm_at_ = phase_start_;
         warm_id_ = id;
+        warm_whole_ = !owed && fonts_.fallback_misses() == misses && fonts_.deferrals() == deferred;
+        warm_stamp_ = warm_stamp();
     }
     fonts_.begin_frame(kGlyphCap);
 }
@@ -2494,16 +2525,23 @@ void App::land_pages()
     settings_.land();
 }
 
-void App::begin_enter(Turn t, int64_t now)
+void App::begin_enter(Turn t, int64_t now, bool junction)
 {
+    bool warm = junction && turn_reuse_ && warm_at_ == phase_start_ && warm_id_ == top() && warm_whole_ &&
+                warm_stamp_ == warm_stamp();
     show_page_thumb(now);
-    {
+    if (warm) {
+        turn_src_ = turn_buf_.surface();
+        turn_owed_ = false;
+    } else {
+        turn_renders_++;
         prof::Scope pp(prof::Page);
         fonts_.begin_frame(-1);
         Owed o(fonts_, turn_owed_);
         Canvas c(layer_[0].surface());
         render_page(top(), c, now, 0, false);
         fonts_.begin_frame(kGlyphCap);
+        turn_src_ = layer_[0].surface();
     }
     turn_ = t;
     phase_ = Phase::PageEnter;
@@ -4189,6 +4227,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     player_prefs(p);
     if (p.accent_hue != accent_hue()) {
         set_accent_hue(p.accent_hue);
+        turn_gen_++;
         menu_stale_ = pan_stale_ = true;
         qp_dirty();
         full_redraw();
@@ -10095,7 +10134,7 @@ void App::fonts_ready()
         fonts_.begin_frame(-1);
         {
             Owed o(fonts_, turn_owed_);
-            Canvas c(layer_[0].surface());
+            Canvas c(phase_ == Phase::PageEnter ? turn_src_ : layer_[0].surface());
             render_page(top(), c, now_, 0, false);
         }
         fonts_.begin_frame(kGlyphCap);
@@ -10223,6 +10262,7 @@ void App::wifi_model(const WifiModel& m, int64_t now)
     int g = m.connected ? wifi_level(m.signal) : -1;
     if (g != wifi_glyph_) {
         wifi_glyph_ = g;
+        turn_gen_++;
         np_.invalidate();
         album_.invalidate();
     }
@@ -10461,6 +10501,7 @@ void App::tick(int64_t now)
     std::string status = card_status();
     if (status != status_) {
         status_ = status;
+        turn_gen_++;
         hub_.set_status(status);
         playlists_.set_status(status);
         history_.set_status(status);
@@ -10477,6 +10518,8 @@ void App::tick(int64_t now)
         qp_dirty();
         lists_sub();
     }
+    if (hub_.ready() != (mounted && lib_ready_) || queue_.ready() != mounted)
+        turn_gen_++;
     hub_.set_ready(mounted && lib_ready_);
     history_.set_ready(mounted && lib_ready_);
     queue_.set_ready(mounted);
@@ -10515,9 +10558,13 @@ void App::tick(int64_t now)
             status_minute_ = minute;
             status_mode_ = prefs().clock;
             status_clock_ = clock_text();
+            turn_gen_++;
         }
+        int vol = prefs().status_volume && player_ && over_ != Over::Volume ? player_->percent() : -1;
+        if (prefs().battery_percent != status_percent_ || vol != status_volume_)
+            turn_gen_++;
         status_percent_ = prefs().battery_percent;
-        status_volume_ = prefs().status_volume && player_ && over_ != Over::Volume ? player_->percent() : -1;
+        status_volume_ = vol;
     }
     int64_t off_ms = (int64_t)prefs().screen_off_s * 1000;
     if (!off_ && !po_ && off_ms > 0 && now - last_input_ >= off_ms && !lyrics_hold())
@@ -11758,23 +11805,26 @@ Rect App::draw_home(int64_t now, Presenter& p)
     return dmg;
 }
 
-void App::draw_warp(int64_t now, Presenter& p)
+void App::draw_warp(int64_t now, int64_t at, Presenter& p)
 {
-    int64_t e = now - phase_start_;
+    int64_t e = at - phase_start_;
+    int frame = p.period_ms();
     p.begin_full();
     fx angle;
     int a = 256;
-    if (turn_ == Turn::In80 || turn_ == Turn::In50) {
+    bool in = turn_ == Turn::In80 || turn_ == Turn::In50;
+    if (in) {
         fx t = progress(e, ms(tok::motion_turnstileIn));
         fx from = turn_ == Turn::In80 ? tok::motion_turnstileInAngle : tok::motion_turnstileOutAngle;
         angle = fx_lerp(from, 0, curve(Curve::ExpOut6, t));
-        a = e >= ms(tok::motion_turnstileInFade) ? 256 : (int)(e * 256 / ms(tok::motion_turnstileInFade));
+        int64_t fade = ms(tok::motion_turnstileInFade);
+        a = e >= fade || fade < frame ? 256 : (int)(e * 256 / fade);
     } else {
         fx t = progress(e, ms(tok::motion_turnstileOut));
         fx to = turn_ == Turn::Out50 ? tok::motion_turnstileOutAngle : tok::motion_turnstileInAngle;
         angle = fx_lerp(0, to, curve(Curve::ExpIn6, t));
         int64_t hold = ms(tok::motion_turnstileOutHold), out = ms(tok::motion_turnstileOut);
-        a = e < hold ? 256 : e >= out ? 0 : (int)((out - e) * 256 / (out - hold));
+        a = e >= out ? 0 : e < hold || out - hold < frame ? 256 : (int)((out - e) * 256 / (out - hold));
         if (turn_ == Turn::Out80 && (hub_page(top()) || top() == PageId::Artist || top() == PageId::Queue ||
                                      top() == PageId::Settings || top() == PageId::Playlists || top() == PageId::History ||
                                      top() == PageId::Eq || top() == PageId::List || top() == PageId::Stream ||
@@ -11787,13 +11837,15 @@ void App::draw_warp(int64_t now, Presenter& p)
                 render_page(top(), lc, now, fly, false);
         }
     }
-    bool in = turn_ == Turn::In80 || turn_ == Turn::In50;
     bool motion = e < ms(in ? tok::motion_turnstileIn : tok::motion_turnstileOut);
+    turn_at_ = at;
+    turn_angle_ = angle;
+    turn_alpha_ = a;
     turnstile_rows(angle, 0, px(tok::motion_perspective), rows_.data());
-    warp(layer_[0].surface(), p.turn_target(), rows_.data(), tok::color_bg, a, motion);
+    warp(in ? turn_src_ : layer_[0].surface(), p.turn_target(), rows_.data(), tok::color_bg, a, motion);
     if (nav_on()) {
         Canvas nc(p.turn_target());
-        nav_drawn_ = nav_glyphs(now, 0);
+        nav_drawn_ = nav_glyphs(at, 0);
         nav_.draw(nc, glyphs_, nav_drawn_, 256);
     }
     p.present_turn();
@@ -12271,6 +12323,7 @@ void App::apply_library(int64_t now)
         favs_->set_library(pending_);
     pled_.set_library(pending_);
     pending_.reset();
+    turn_gen_++;
     newest_ = std::move(pending_newest_);
     history_.refresh(marks_, newest_, now);
     rebuild_quickplay();
@@ -12474,16 +12527,23 @@ void App::frame(int64_t now, Presenter& p)
         draw_saver(now, p);
         return;
     }
-    if (phase_ == Phase::HomeExit && now >= phase_end_) {
-        exit_stack();
-        begin_enter(Turn::In80, phase_end_);
+    int64_t at = now;
+    if (phase_ == Phase::PageExit && !storage_) {
+        PageId id;
+        if (turn_target(id))
+            warm_page(id, now, p.show_at(now, false) >= phase_end_);
+        at = p.show_at(now);
     }
-    if (phase_ == Phase::PageExit && now >= phase_end_) {
+    if (phase_ == Phase::HomeExit && p.show_at(now, false) >= phase_end_) {
+        exit_stack();
+        begin_enter(Turn::In80, phase_end_, true);
+    }
+    if (phase_ == Phase::PageExit && at >= phase_end_) {
         exit_stack();
         if (stack_.empty())
-            begin_home_enter(phase_end_, 0);
+            begin_home_enter(phase_end_ - (at - now), 0);
         else
-            begin_enter(popping_ ? Turn::In50 : Turn::In80, phase_end_);
+            begin_enter(popping_ ? Turn::In50 : Turn::In80, phase_end_, true);
     }
     bt_scope_edge(now);
     usb_dac_edge(now);
@@ -12530,24 +12590,20 @@ void App::frame(int64_t now, Presenter& p)
                 d = draw_home(now, p);
             }
             if (phase_ == Phase::HomeExit && pending_page_ == PageId::Hub)
-                warm_page(pending_page_, layer_[0], now);
+                warm_page(pending_page_, now);
             if (phase_ == Phase::HomeEnter && now >= phase_end_) {
                 phase_ = Phase::Home;
                 motion_end(now);
             }
             break;
         case Phase::PageEnter:
-            draw_warp(now, p);
-            if (now >= phase_end_)
+            draw_warp(now, p.show_at(now), p);
+            if (turn_at_ >= phase_end_)
                 settle_phase();
             return;
-        case Phase::PageExit: {
-            draw_warp(now, p);
-            PageId id;
-            if (turn_target(id))
-                warm_page(id, layer_[1], now);
+        case Phase::PageExit:
+            draw_warp(now, at, p);
             return;
-        }
         case Phase::Page:
         case Phase::Np:
             if (phase_ == Phase::Np && var_at_ >= 0) {
@@ -13369,6 +13425,7 @@ void App::take_bt(const BtModel& m, int64_t now)
             np_.invalidate();
     }
     if (bt_glyph_ != had_glyph) {
+        turn_gen_++;
         np_.invalidate();
         album_.invalidate();
     }
@@ -14225,6 +14282,7 @@ void App::go_home(int64_t now)
 void App::nav_layout()
 {
     fx b = nav_bottom();
+    turn_gen_++;
     set_content_bottom(b);
     hub_.set_bottom(b);
     search_hub_.set_bottom(b);

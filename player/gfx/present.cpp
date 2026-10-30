@@ -855,14 +855,16 @@ void PresenterT<R565, Rows>::run()
         int64_t write_ns = -1;
         if (!two_) {
             phase_ = Phase::Writing;
+            write_t0_ns_ = clk();
             cv_.notify_all();
             lk.unlock();
-            int64_t t0 = mono_ns();
+            int64_t t0 = clk();
             write_rows(r, first);
-            write_ns = mono_ns() - t0;
+            write_ns = clk() - t0;
             lk.lock();
         }
         phase_ = Phase::Panning;
+        pan_t1_ns_ = clk();
         bool wake = !two_ && waiting_;
         if (wake)
             waiting_ = false;
@@ -874,9 +876,9 @@ void PresenterT<R565, Rows>::run()
             (void)n;
         }
         pan_var_.yoffset = (unsigned)page * var_.yres;
-        int64_t t1 = mono_ns();
+        int64_t t1 = clk();
         bool ok = io_(fd_, FBIOPAN_DISPLAY, &pan_var_) == 0;
-        int64_t t2 = mono_ns();
+        int64_t t2 = clk();
         if (ok && two_ && free_delay_ns_ > 0) {
             timespec d{(time_t)(free_delay_ns_ / 1000000000), (long)(free_delay_ns_ % 1000000000)};
             nanosleep(&d, nullptr);
@@ -890,6 +892,8 @@ void PresenterT<R565, Rows>::run()
                 failed_pans_++;
             failed_ = !ok;
         }
+        if (ok)
+            learn_pan(write_ns, t1, t2);
         if (done_.size() >= kDoneCap)
             done_.erase(done_.begin());
         done_.push_back({seq, write_ns, t2 - t1, t2, ok});
@@ -1149,11 +1153,11 @@ void PresenterT<R565, Rows>::end_frame()
 bool PresenterT<R565, Rows>::pan_to(int page, uint32_t seq, int64_t write_ns)
 {
     bool ok = true;
-    int64_t t0 = mono_ns(), t1 = t0;
+    int64_t t0 = clk(), t1 = t0;
     if (fd_ >= 0) {
         var_.yoffset = (unsigned)page * var_.yres;
         ok = io_(fd_, FBIOPAN_DISPLAY, &var_) == 0;
-        t1 = mono_ns();
+        t1 = clk();
         pans_++;
     }
     std::lock_guard<std::mutex> lk(mu_);
@@ -1164,12 +1168,74 @@ bool PresenterT<R565, Rows>::pan_to(int page, uint32_t seq, int64_t write_ns)
             failed_pans_++;
         failed_ = !ok;
     }
+    if (fd_ >= 0 && ok)
+        learn_pan(write_ns, t0, t1);
     if (fd_ >= 0) {
         if (done_.size() >= kDoneCap)
             done_.erase(done_.begin());
         done_.push_back({seq, write_ns, t1 - t0, t1, ok});
     }
     return ok;
+}
+
+void PresenterT<R565, Rows>::learn_pan(int64_t write_ns, int64_t t1, int64_t t2)
+{
+    if (two_) {
+        int64_t p = vsync_period_ns_;
+        if (vsync_ns_ >= 0) {
+            int64_t d = t2 - vsync_ns_, n = (d + p / 2) / p;
+            if (n >= 1 && n <= 4) {
+                int64_t one = d / n;
+                if (one > p - p / 8 && one < p + p / 8)
+                    vsync_period_ns_ += (one - p) / 8;
+            }
+        }
+        vsync_ns_ = t2;
+        return;
+    }
+    pan_est_ns_ += (t2 - t1 - pan_est_ns_) / 8;
+    if (write_ns >= 0)
+        write_est_ns_ += (write_ns - write_est_ns_) / 8;
+}
+
+int64_t PresenterT<R565, Rows>::clk() const { return clock_ ? clock_() : mono_ns(); }
+
+int64_t PresenterT<R565, Rows>::show_at(int64_t now_ms, bool learn)
+{
+    if (fd_ < 0)
+        return now_ms + show_lead_ms_;
+    int64_t t = clk();
+    if (learn)
+        show_call_ns_ = t;
+    int64_t done = t + rest_est_ns_, at;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (two_) {
+        int64_t p = vsync_period_ns_;
+        if (vsync_ns_ < 0 || t - vsync_ns_ > 4 * p)
+            at = done;
+        else
+            at = vsync_ns_ + std::max<int64_t>(1, (done - vsync_ns_ + p - 1) / p) * p;
+    } else {
+        int64_t free = t;
+        if (thread_) {
+            if (phase_ == Phase::Panning)
+                free = pan_t1_ns_ + pan_est_ns_;
+            else if (phase_ == Phase::Writing)
+                free = write_t0_ns_ + write_est_ns_ + pan_est_ns_;
+            if (posted_)
+                free = std::max(free, t) + write_est_ns_ + pan_est_ns_;
+        }
+        at = std::max(done, free) + write_est_ns_;
+    }
+    return std::max(now_ms, at / 1000000);
+}
+
+int PresenterT<R565, Rows>::period_ms()
+{
+    if (fd_ < 0)
+        return 16;
+    std::lock_guard<std::mutex> lk(mu_);
+    return (int)((two_ ? vsync_period_ns_ : pan_est_ns_ + write_est_ns_) / 1000000);
 }
 
 void PresenterT<R565, Rows>::check_post(int h, Rect allowed)
@@ -1200,6 +1266,10 @@ void PresenterT<R565, Rows>::check_post(int h, Rect allowed)
 
 void PresenterT<R565, Rows>::flip()
 {
+    if (show_call_ns_) {
+        rest_est_ns_ += (clk() - show_call_ns_ - rest_est_ns_) / 8;
+        show_call_ns_ = 0;
+    }
     flipped_ = {};
     if (!open_frame_ && dirty_.empty()) {
         end_frame();
@@ -1219,9 +1289,9 @@ void PresenterT<R565, Rows>::flip()
         seq_++;
         if (!thread_) {
             prof::Scope pc(prof::Copy);
-            int64_t t0 = mono_ns();
+            int64_t t0 = clk();
             write_rows(d, first_);
-            pan_to(0, seq_, page_[0] ? mono_ns() - t0 : -1);
+            pan_to(0, seq_, page_[0] ? clk() - t0 : -1);
         } else {
             std::unique_lock<std::mutex> lk(mu_);
             wait_free(lk);

@@ -68,6 +68,9 @@ public:
     int64_t next_tick(int64_t now, int64_t fallback) const;
     bool take_pace(PaceFrame& f);
     std::string describe() const;
+    int64_t show_at(int64_t now_ms, bool = true) const { return now_ms + show_lead_ms_; }
+    int period_ms() const { return 16; }
+    void set_show_lead(int ms) { show_lead_ms_ = ms; }
 
     S draw_target() const { return mode_ == PresentMode::Direct ? fb_ : back_; }
     S warp_target() const { return mode_ == PresentMode::Copy ? back_ : fb_; }
@@ -171,6 +174,7 @@ private:
     uint32_t presents_ = 0;
     uint32_t frame_presents_ = 0;
     uint32_t fulls_ = 0;
+    int show_lead_ms_ = 0;
     S back_;
     S fb_;
 };
@@ -194,6 +198,10 @@ public:
     void begin_frame(int64_t, int64_t) {}
     int64_t next_tick(int64_t, int64_t fallback) const { return fallback; }
     bool take_pace(PaceFrame&) { return false; }
+    int64_t show_at(int64_t now_ms, bool learn = true);
+    int period_ms();
+    void set_show_lead(int ms) { show_lead_ms_ = ms; }
+    void set_clock(int64_t (*f)()) { clock_ = f; }
 
     S draw_target();
     S warp_target() { return draw_target(); }
@@ -248,6 +256,8 @@ private:
     void fill_rect(uint16_t* dst, Rect r, uint16_t v);
     void write_rows(Rect r, bool first);
     bool pan_to(int page, uint32_t seq, int64_t write_ns);
+    void learn_pan(int64_t write_ns, int64_t t1, int64_t t2);
+    int64_t clk() const;
     void check_post(int page, Rect allowed);
     void end_frame();
 
@@ -309,6 +319,11 @@ private:
     Rect slot_rect_{};
     bool slot_first_ = false;
     std::vector<PanDone> done_;
+    int show_lead_ms_ = 0;
+    int64_t (*clock_)() = nullptr;
+    int64_t vsync_ns_ = -1, vsync_period_ns_ = 16666667;
+    int64_t write_t0_ns_ = 0, pan_t1_ns_ = 0, pan_est_ns_ = 16700000, write_est_ns_ = 300000;
+    int64_t rest_est_ns_ = 4000000, show_call_ns_ = 0;
 };
 
 using Presenter = PresenterT<LiveF, LiveL>;

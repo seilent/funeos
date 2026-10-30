@@ -316,6 +316,7 @@ public:
     const std::string& card_dir() const { return card_dir_; }
     void art_ready()
     {
+        turn_gen_++;
         hub_.invalidate();
         search_hub_.invalidate();
         np_.invalidate();
@@ -332,6 +333,11 @@ public:
     bool copy_hold() const;
     uint32_t snapshots() const { return snapshots_; }
     uint32_t warm_renders() const { return warm_renders_; }
+    uint32_t turn_renders() const { return turn_renders_; }
+    int64_t turn_shown_at() const { return turn_at_; }
+    fx turn_angle() const { return turn_angle_; }
+    int turn_alpha() const { return turn_alpha_; }
+    void set_turn_reuse(bool on) { turn_reuse_ = on; }
     bool holding() const { return hold_at_ >= 0; }
     size_t warm_left() const { return warm_now_.size() + warm_idle_.size(); }
     bool warm_due() const;
@@ -428,7 +434,10 @@ public:
     void set_scan(bool scanning, int found, uint32_t requested = 0, uint32_t done = 0,
                   ScanStatus status = ScanStatus::Done, bool ok = true)
     {
+        bool was = hub_.scanning();
         hub_.set_scan(scanning, found);
+        if (scanning != was || hub_.scan_stale(now_))
+            turn_gen_++;
         scan_req_ = std::max(scan_req_, requested);
         scan_done_ = done;
         scan_status_ = status;
@@ -669,7 +678,7 @@ private:
     void render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, const Rec& bar, bool show_bar, bool peek,
                      int watermark_a);
     Rect draw_home(int64_t now, Presenter& p);
-    void draw_warp(int64_t now, Presenter& p);
+    void draw_warp(int64_t now, int64_t at, Presenter& p);
     Rect draw_page(int64_t now, Presenter& p);
     void render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus);
     Rect update_page(PageId id, Canvas& c, int64_t now);
@@ -682,7 +691,7 @@ private:
     void push_page(PageId id, int64_t now);
     void pop_page(int64_t now);
     enum class Turn { In80, In50, Out50, Out80 };
-    void begin_enter(Turn t, int64_t now);
+    void begin_enter(Turn t, int64_t now, bool junction = false);
     void settle_phase();
     void hub_select(int64_t now);
     Hub& hub_at(PageId id) { return id == PageId::Search ? search_hub_ : hub_; }
@@ -1017,7 +1026,7 @@ private:
     bool ahead_admit(size_t bytes);
     void np_layer(int64_t now);
     void np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now);
-    void warm_page(PageId id, LayerBuf& l, int64_t now);
+    void warm_page(PageId id, int64_t now, bool all = false);
     void np_dump(fx scale, int cx, int cy);
     void np_precompose();
     void track_text(std::string& artist, std::string& title) const;
@@ -1448,8 +1457,29 @@ private:
     bool menu_level_ok_ = false;
     pos64 peek_off_ = -1;
     PanForm pan_form_;
+    struct WarmStamp {
+        const void* lib = nullptr;
+        uint32_t gen = 0, queue = 0, track = 0, slot = 0, favs = 0;
+        bool playing = false;
+        UiSize size = UiSize::Standard;
+        bool operator==(const WarmStamp& o) const
+        {
+            return lib == o.lib && gen == o.gen && queue == o.queue && track == o.track && slot == o.slot &&
+                   favs == o.favs && playing == o.playing && size == o.size;
+        }
+    };
+    WarmStamp warm_stamp() const;
     int64_t warm_at_ = -1;
     PageId warm_id_ = PageId::Hub;
+    WarmStamp warm_stamp_;
+    bool warm_whole_ = false;
+    Buffer turn_buf_;
+    Surface turn_src_;
+    uint32_t turn_gen_ = 0, turn_renders_ = 0;
+    bool turn_reuse_ = true;
+    int64_t turn_at_ = 0;
+    fx turn_angle_ = 0;
+    int turn_alpha_ = 256;
     std::vector<Icon> icons_;
     size_t icon_at_ = 0, icon_press_at_ = 0;
     std::deque<Warm> warm_now_, warm_idle_;

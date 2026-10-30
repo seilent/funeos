@@ -33,6 +33,7 @@
 #include "../gfx/font.h"
 #include "../gfx/png.h"
 #include "../gfx/present.h"
+#include "../gfx/shape.h"
 #include "../lib/art.h"
 #include "../lib/library.h"
 #include "../lib/persist.h"
@@ -1219,7 +1220,40 @@ Lyrics shot_lyric(const std::string& how)
         l.pending = true;
         return l;
     }
-    const char* lrc = "";
+    static const std::vector<std::string> ar = {"صقيع على المرج", "كل موجة تغني مرة أخرى", "تمسك حتى المساء",
+                                                "تحت قبة رحبة جدا", "كنا أعزة وكان الشط لطيفا", "انطفأت الأقباس",
+                                                "خط رأسي مرة أخرى", "خلف أيك هادئ", "لا ضياع لنرتاح"};
+    static const std::vector<std::string> he = {"כפור על האחו", "כל גל שר פעם נוספת", "חכה עד הערב",
+                                                "מתחת לכיפה רחבה", "היינו גאים והחוף היה נדיב", "הגיצים כבים",
+                                                "תפור את ראשי שוב", "מאחורי חורש שקט", "אין אבדה לנוח"};
+    std::vector<std::string> rtl;
+    if (how == "ar" || how == "arend" || how == "arplain" || how == "arplainend")
+        rtl = ar;
+    else if (how == "he" || how == "heplain")
+        rtl = he;
+    else if (how == "hepoint")
+        rtl = {"שָׁלוֹם", "כְּפוֹר עַל הָאָחוּ", "כָּל גַּל שָׁר פַּעַם נוֹסֶפֶת", "מִתַּחַת לַכִּפָּה", "שָׁלוֹם"};
+    else if (how == "armix")
+        rtl = {"صقيع على Broad Dome المرج", "Frost on the glade", "عام 2026 كان لطيفا", "عام ٢٠٢٦ في المدينة",
+               "تحت قبة (رحبة جدا)", "آه يا ليل"};
+    else if (how == "arlong")
+        rtl = {"صقيع على المرج",
+               "كل موجة تغني مرة أخرى وظللنا نرقص نحو المطر حتى خبت مشاعل الطاحونة وجاء المساء بطيئا",
+               "مستشفياتهممستشفياتهممستشفياتهم", "تحت قبة رحبة جدا"};
+    else if (how == "harakat")
+        rtl = {"كَتَبَ", "ٱللَّٰهِ", "ظِلٌّ", "لا ضياع لنرتاح"};
+    else if (how == "sorani")
+        rtl = {"سەهۆڵ لە مێرگدا", "ئێمە سەربەرز بووین", "هەر شەپۆلێک دەچڕێتەوە"};
+    std::string gen;
+    bool plain = how == "heplain" || how == "arplain" || how == "arplainend";
+    for (size_t i = 0; i < (plain ? 3 : 1) * rtl.size(); i++) {
+        const std::string& t = rtl[i % rtl.size()];
+        char b[32];
+        int ms = how == "arend" ? (int)i * 500 : (int)i * 3000;
+        snprintf(b, sizeof b, "[%02d:%02d.%02d]", ms / 60000, ms / 1000 % 60, ms / 10 % 100);
+        gen += (plain ? (i % rtl.size() == 0 && i ? "\n" : "") : std::string(b)) + t + "\n";
+    }
+    const char* lrc = gen.c_str();
     if (how == "short")
         lrc = "[ti:demo]\n[00:00.00]Frost on the glade\n[00:02.00]Every wave sings once more\n[00:04.00]Hang on until the evening\n"
               "[00:09.00]Under a broad dome\n[00:12.00]We were proud and the shore was kind\n[00:15.00]Sparks off\n"
@@ -4094,16 +4128,17 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
         acts.push_back({at + 100, [&app, how, mode](int) { app.shot_lyrics(shot_lyric(how), mode); }});
         at += 100;
-        if (how == "plain") {
-            acts.push_back({at + 300, [&app](int) { app.shot_plain_middle(); }});
+        if (how == "plain" || how == "heplain" || how == "arplain" || how == "arplainend") {
+            bool end = how == "arplainend";
+            acts.push_back({at + 300, [&app, end](int) { end ? app.shot_plain_end() : app.shot_plain_middle(); }});
             at += 300;
         }
         end = at + num(1, 1000);
     } else if (kind == "lyoff") {
-        std::string how = f.size() > 2 ? f[2] : "sheet";
+        std::string how = f.size() > 2 ? f[2] : "sheet", text = f.size() > 3 ? f[3] : "short";
         int at = now_playing(1, 3) + 1000;
         acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
-        acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("short"), true); }});
+        acts.push_back({at + 100, [&app, text](int) { app.shot_lyrics(shot_lyric(text), true); }});
         at += 1100;
         fx tx = fx_int(120), ty = fx_int(150);
         acts.push_back({at, [&app, tx, ty](int t) { app.event({Ev::TouchDown, t, tx, ty}, t); }});
@@ -5879,8 +5914,9 @@ int main(int argc, char** argv)
         font_dir = exe_dir() + "/fonts";
     std::string fall = env("FUNEOS_FALLBACK_DIR", "/usr/resource/fonts");
     Fonts fonts;
-    if (!fonts.open(font_dir, {fall + "/default.otf", fall + "/Korean.ttf"}))
+    if (!fonts.open(font_dir, {fall + "/default.otf", fall + "/Korean.ttf"}, rtl_faces(font_dir)))
         return 1;
+    fonts.set_text_runs(env("FUNEOS_TEXT_RUNS", "0") == "1");
     int64_t at_fonts = clock_ms(CLOCK_BOOTTIME);
 
     std::string shot = env("FUNEOS_SHOT", "");

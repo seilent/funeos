@@ -2934,6 +2934,9 @@ void App::want_lyrics()
     lyr_save_at_ = -1;
     lyrics_ = Lyrics();
     lyrics_.track = t;
+    lyr_dir_ = Dir::Ltr;
+    lyr_hidden_ = false;
+    np_.set_lyric_dir(lyr_dir_, lyr_hidden_);
     np_.lyrics_changed();
     if (t == kNone)
         return;
@@ -2958,8 +2961,18 @@ void App::want_lyrics()
     lyrics_.unread = storage_ || (sys_ && !sys_->mounted());
     if (!lyrics_.unread && read_file(lyrics_.path, raw, kLrcCap))
         lyrics_.src = lrc_parse(raw.data(), raw.size(), &lyrics_.plain);
+    lyrics_text();
     lyrics_loaded();
     np_.lyrics_changed();
+}
+
+void App::lyrics_text()
+{
+    uint32_t first = 0;
+    lyr_dir_ = lyric_dir(lyrics_, &first);
+    lyr_hidden_ = first && !fonts_.covers(first);
+    lyr_texts_++;
+    np_.set_lyric_dir(lyr_dir_, lyr_hidden_);
 }
 
 void App::card_back()
@@ -3065,7 +3078,7 @@ void App::open_lyrics_sheet(int64_t now)
         return;
     if (var_at_ >= 0)
         land_np_fade();
-    if (!np_.lyrics_shown() || !lyrics_read() || lyrics_.src.empty() || !id)
+    if (!np_.lyrics_shown() || !lyrics_read() || lyr_hidden_ || lyrics_.src.empty() || !id)
         return;
     sheet_ = SheetTarget{};
     sheet_.lyrics = true;
@@ -3079,7 +3092,7 @@ void App::open_lyrics_sheet(int64_t now)
 bool App::lyrics_sheet_ok() const
 {
     return phase_ == Phase::Np && np_.lyrics_shown() && !phone_.active && player_ &&
-           lyrics_.track == player_->track() && lyrics_id() == lyr_field_.id() &&
+           lyrics_.track == player_->track() && lyrics_id() == lyr_field_.id() && !lyr_hidden_ &&
            (lyrics_.pending || !lyrics_.src.empty());
 }
 
@@ -3141,6 +3154,7 @@ void App::shot_lyrics(Lyrics l, bool mode)
     l.track = player_ ? player_->track() : kNone;
     l.src = std::move(l.lines);
     lyrics_ = std::move(l);
+    lyrics_text();
     lyrics_loaded();
     np_.lyrics_changed();
     np_.set_lyrics_mode(mode);
@@ -3154,6 +3168,13 @@ void App::shot_plain_middle()
     Scroll& s = np_.plain_scroll();
     pos64 p = sz().npAlbumPitch;
     s.set(s.limit() / 2 / p * p);
+    np_.invalidate();
+}
+
+void App::shot_plain_end()
+{
+    Scroll& s = np_.plain_scroll();
+    s.set(s.limit());
     np_.invalidate();
 }
 #endif
@@ -3170,12 +3191,12 @@ bool App::lyrics_read() const
 
 bool App::lyrics_timed() const
 {
-    return lyrics_read() && lyrics_.timed;
+    return lyrics_read() && lyrics_.timed && !lyr_hidden_;
 }
 
 bool App::lyrics_any() const
 {
-    return lyrics_read() && (lyrics_.timed || !lyrics_.plain.empty());
+    return lyrics_read() && (lyrics_.timed || !lyrics_.plain.empty()) && !lyr_hidden_;
 }
 
 bool App::lyrics_hold() const
@@ -3357,7 +3378,7 @@ void App::undo_lyrics()
 int64_t App::saver_line_due() const
 {
     if (!player_ || phone_.active || !player_->playing() || player_->position_held() || lyrics_.track != player_->track() ||
-        lyrics_.pending || lyrics_.lines.empty())
+        lyrics_.pending || lyr_hidden_ || lyrics_.lines.empty())
         return -1;
     return lrc_due(lyrics_.lines, pos_seen_, pos_seen_at_, now_);
 }
@@ -3403,6 +3424,7 @@ bool App::file_read(FileRead& fr)
     lyrics_.plain = std::move(fr.plain);
     lyrics_.span = fr.span;
     lyrics_.pending = false;
+    lyrics_text();
     lyrics_loaded();
     np_.lyrics_changed();
     return true;
@@ -4223,12 +4245,12 @@ void App::saver_text()
         saver_.set_track(kNone, "", "", "");
     }
     std::string line;
-    if (!phone_track_ && lib && t == lyrics_.track && !lyrics_.pending && !lyrics_.lines.empty()) {
+    if (!phone_track_ && lib && t == lyrics_.track && !lyrics_.pending && !lyr_hidden_ && !lyrics_.lines.empty()) {
         int i = lrc_at(lyrics_.lines, player_->position_ms());
         if (i >= 0)
             line = lyrics_.lines[(size_t)i].text;
     }
-    saver_.set_lyric(line, now_);
+    saver_.set_lyric(line, lyric_line_dir(line, lyr_dir_), lyr_dir_ == Dir::Rtl, now_);
     saver_.set_lyric_on(prefs().saver_lyrics);
     saver_.set_drift_on(prefs().saver_drift);
     saver_.set_clock(clock_text());
@@ -10363,7 +10385,7 @@ void App::warm_tick(int64_t now)
     } else {
         warm_pd_.clear();
     }
-    bool lyr = !phone_track_ && lyrics_.track == cur && !lyrics_.pending && !lyrics_.lines.empty() &&
+    bool lyr = !phone_track_ && lyrics_.track == cur && !lyrics_.pending && !lyr_hidden_ && !lyrics_.lines.empty() &&
                ((phase_ == Phase::Np && np_.lyrics_shown()) || (saver_.shown() && prefs().saver_lyrics));
     if (lyr) {
         int line = lrc_at(lyrics_.lines, player_->position_ms());
@@ -10372,11 +10394,11 @@ void App::warm_tick(int64_t now)
             warm_lyr_track_ = lyrics_.track;
             warm_lyr_n_ = lyrics_.lines.size();
             std::vector<WarmText> l;
-            NowPlaying::warm_lyrics(lyrics_, line, l);
+            NowPlaying::warm_lyrics(lyrics_, lyr_dir_, line, l);
             for (size_t k = (size_t)std::max(line, 0); prefs().saver_lyrics && k < lyrics_.lines.size() &&
                                                        k < (size_t)std::max(line, 0) + 3;
                  k++)
-                Saver::warm_lyric(lyrics_.lines[k].text, l);
+                Saver::warm_lyric(lyrics_.lines[k].text, lyric_line_dir(lyrics_.lines[k].text, lyr_dir_), l);
             warm_list(std::move(l), Need::Predicted);
         }
     }
@@ -10401,6 +10423,8 @@ void App::warm_pass(std::deque<Warm>& q, bool idle)
             hub_.warm_pivot(w.pivot, l);
             for (size_t i = l.size(); i-- > 0;)
                 q.push_front({std::move(l[i]), w.need, true});
+        } else if (w.t.run) {
+            fonts_.warm(w.t.st, std::string_view(w.t.s), w.t.dir, w.need, w.t.bucket);
         } else {
             fonts_.warm(w.t.st, w.t.s.c_str(), w.need, w.t.bucket);
         }
@@ -10414,7 +10438,7 @@ void App::warm_pass(std::deque<Warm>& q, bool idle)
 bool App::text_ready(const std::vector<WarmText>& l)
 {
     for (const WarmText& t : l)
-        if (!fonts_.cached(t.st, t.s.c_str(), t.bucket))
+        if (!(t.run ? fonts_.cached(t.st, std::string_view(t.s), t.dir, t.bucket) : fonts_.cached(t.st, t.s.c_str(), t.bucket)))
             return false;
     return true;
 }
@@ -10442,7 +10466,9 @@ void App::post_holds()
     for (TextHold* h : {&toast_hold_, &np_hold_, &pd_hold_, &auto_hold_})
         for (size_t i = 0; h->on && i < h->text.size(); i++) {
             const WarmText& t = h->text[i];
-            hold_posted_ = fonts_.warm(t.st, t.s.c_str(), Need::Hold, t.bucket) && hold_posted_;
+            bool ok = t.run ? fonts_.warm(t.st, std::string_view(t.s), t.dir, Need::Hold, t.bucket)
+                            : fonts_.warm(t.st, t.s.c_str(), Need::Hold, t.bucket);
+            hold_posted_ = ok && hold_posted_;
         }
     if (!hold_posted_)
         fonts_.preload();

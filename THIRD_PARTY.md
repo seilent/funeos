@@ -26,6 +26,8 @@ copied from these sources.
 | zlib | 1.3.1 | Zlib | https://zlib.net/ | `zlib-1.3.1.tar.gz` |
 | dr_flac, dr_wav (dr_libs) | `dfe83776` | Unlicense or MIT-0 | https://github.com/mackron/dr_libs | `dr_flac.h`, `dr_wav.h` |
 | stb_truetype | `6e9f34d5` | MIT or Unlicense | https://github.com/nothings/stb | `stb_truetype.h` |
+| GNU FriBidi | 1.0.16 | LGPL-2.1-or-later | https://github.com/fribidi/fribidi | `fribidi-1.0.16.tar.xz` (sha256 `1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c`) |
+| HarfBuzz, built with `HB_TINY` | 14.3.0 | Old MIT; the USE table data from `src/ms-use/` MIT | https://github.com/harfbuzz/harfbuzz | `harfbuzz-14.3.0.tar.xz` (sha256 `16070d77cfc4ba1f1e7327e83bf9b3f55898081cabdb94e56a33e04fc8874eae`) |
 | QR Code generator (C) | 1.8.0 (`720f62bd`) | MIT | https://github.com/nayuki/QR-Code-generator | `qrcodegen.c`, `qrcodegen.h` |
 | bs2b filter (ported) | 3.1.0 | MIT | https://sourceforge.net/projects/bs2b/ | `libbs2b-3.1.0.tar.gz` |
 | libdbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
@@ -137,8 +139,13 @@ each release with a V1 kernel attaches them. `kernel/COPYING` is the kernel's GP
 | Font | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
 | Selawik (`/usr/share/funeos/fonts`) | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces |
+| Noto Sans Arabic (`/usr/share/funeos/fonts`, TempoTec V1 and HiBy R1) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
+| Noto Sans Hebrew (`/usr/share/funeos/fonts`, TempoTec V1 and HiBy R1) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
 
 Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Name Selawik.
+
+Noto Sans Arabic: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic).
+Noto Sans Hebrew: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/hebrew).
 
 ## Copyright Notices
 
@@ -155,6 +162,14 @@ Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Na
 - zlib: (C) 1995-2024 Jean-loup Gailly and Mark Adler.
 - dr_libs: Copyright 2023 David Reid.
 - stb_truetype: Copyright (c) 2017 Sean Barrett.
+- GNU FriBidi: Copyright (C) 2004 Sharif FarsiWeb, Inc., Copyright (C) 2001, 2002, 2004, 2005 Behdad Esfahbod,
+  Copyright (C) 1999, 2000, 2017, 2018, 2019 Dov Grobgeld.
+- HarfBuzz: Copyright © 2010-2022 Google, Inc., and the other holders its `COPYING` lists (in `harfbuzz.txt`).
+- HarfBuzz USE data (`src/ms-use/`): Copyright (c) Microsoft Corporation.
+- Unicode data in the FriBidi tables (`lib/*.tab.i`, from the Unicode 16.0.0 character database) and the HarfBuzz
+  tables generated from Unicode data (for example `src/hb-ucd-table.hh`, `src/hb-ot-shaper-arabic-table.hh`,
+  `src/hb-ot-shaper-use-table.hh`): Copyright © 1991-2026 Unicode, Inc., under the Unicode License v3 (in
+  `unicode.txt`).
 - bs2b: Copyright (c) 2005 Boris Mikhaylov.
 - musl: Copyright © 2005-2020 Rich Felker, et al.
 - bluez-alsa: Copyright (c) 2016-2025 BlueALSA developers.
@@ -177,6 +192,9 @@ License texts in `/usr/share/doc/funeos/licenses/`:
 | `zlib.txt` | zlib `LICENSE` |
 | `bs2b.txt` | libbs2b `COPYING` |
 | `stb_truetype.txt`, `dr_libs.txt` | the license section at the end of `stb_truetype.h` and `dr_flac.h` |
+| `fribidi.txt` | GNU FriBidi `COPYING` (LGPL-2.1) |
+| `harfbuzz.txt` | HarfBuzz `COPYING` (Old MIT), then `src/ms-use/COPYING` (MIT) |
+| `unicode.txt` | the Unicode License v3, the first section of ICU `LICENSE` at `release-79.1` (`ddc6b669`), for the Unicode data in the FriBidi and HarfBuzz tables |
 | `libmad.txt` | libmad `COPYING` (GPL-2.0) |
 | `libdemac.txt` | Rockbox `COPYING` (GPL-2.0) |
 | `fdk-aac.txt` | FDK AAC `NOTICE` |

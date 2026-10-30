@@ -25,8 +25,12 @@
 #include "../core/prof.h"
 #include "../lib/cards.h"
 #include "../lib/util.h"
+#include "fontkey.h"
+#include "shape.h"
 
 namespace fd {
+
+using namespace fontkey;
 
 namespace {
 
@@ -71,23 +75,6 @@ uint32_t next_cp(const char*& s)
     return c;
 }
 
-uint32_t apply_case(uint32_t c, Case k)
-{
-    if (k == Case::Lower && c >= 'A' && c <= 'Z')
-        return c + 32;
-    if (k == Case::Upper && c >= 'a' && c <= 'z')
-        return c - 32;
-    return c;
-}
-
-int scale64(int fu, int px, int upem) { return (int)((int64_t)fu * px * 64 / upem); }
-
-uint64_t key_of(int b, int fi, int px, int gid)
-{
-    return ((uint64_t)b << 56) | ((uint64_t)fi << 40) | ((uint64_t)px << 24) | (uint64_t)gid;
-}
-
-int key_bucket(uint64_t k) { return (int)(k >> 56); }
 int key_face(uint64_t k) { return (int)((k >> 40) & 0xFFFF); }
 int key_px(uint64_t k) { return (int)((k >> 24) & 0xFFFF); }
 int key_gid(uint64_t k) { return (int)(k & 0xFFFFFF); }
@@ -99,8 +86,6 @@ bool printable(const char* s)
             return false;
     return true;
 }
-
-int inside(int v, int lo, int hi) { return std::max(lo, std::min(hi - 1, v)); }
 
 int64_t mono_ms()
 {
@@ -124,11 +109,6 @@ bool squashfs(const std::string& path)
 
 uint32_t be32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
 
-struct Put {
-    uint64_t key;
-    int x, y;
-};
-
 }
 
 Fonts::Fonts()
@@ -151,6 +131,7 @@ Fonts::~Fonts()
         close(copy_.src);
     if (efd_ >= 0)
         close(efd_);
+    drop_hb();
     auto drop = [](Face& f) {
         delete f.info;
         if (f.map)
@@ -249,6 +230,20 @@ bool Fonts::load_face(Face& f, bool worker)
         lock_face(f);
     else
         fprintf(stderr, "funeos: fallback font %s unavailable\n", f.path.c_str());
+    if (ok && f.ranged) {
+        f.box.assign((size_t)f.info->numGlyphs * 4, 0);
+        for (int g = 0; g < f.info->numGlyphs; g++) {
+            int x0, y0, x1, y1;
+            if (!stbtt_GetGlyphBox(f.info, g, &x0, &y0, &x1, &y1))
+                continue;
+            int16_t* b = &f.box[(size_t)g * 4];
+            b[0] = (int16_t)x0;
+            b[1] = (int16_t)y0;
+            b[2] = (int16_t)x1;
+            b[3] = (int16_t)y1;
+        }
+        log_info("fonts: %s loaded\n", base_of(f.path).c_str());
+    }
     {
         std::lock_guard<std::mutex> lk(face_mu_);
         f.state.store(ok ? 1 : -1, std::memory_order_release);
@@ -265,7 +260,7 @@ void Fonts::wait_face(Face& f)
     face_cv_.wait(lk, [&] { return f.state.load(std::memory_order_acquire) != 2; });
 }
 
-std::vector<std::pair<size_t, size_t>> Fonts::lock_ranges(const uint8_t* d, size_t len)
+std::vector<std::pair<size_t, size_t>> Fonts::lock_ranges(const uint8_t* d, size_t len, bool shaped)
 {
     std::vector<std::pair<size_t, size_t>> out;
     if (len < 12)
@@ -279,7 +274,7 @@ std::vector<std::pair<size_t, size_t>> Fonts::lock_ranges(const uint8_t* d, size
         uint32_t tag = be32(r);
         size_t off = be32(r + 8), size = be32(r + 12);
         bool per_draw = tag == 0x636D6170 || tag == 0x68686561 || tag == 0x686D7478 || tag == 0x6B65726E ||
-                        tag == 0x47504F53;
+                        tag == 0x47504F53 || (shaped && (tag == 0x47535542 || tag == 0x47444546));
         if (per_draw && size > 0 && off <= len && size <= len - off)
             out.push_back({off, size});
     }
@@ -291,7 +286,7 @@ void Fonts::lock_face(Face& f)
     if (!f.map || f.copy || !(rootfs_ ? rootfs_(f.path) : squashfs(f.path)))
         return;
     static std::atomic<bool> told{false};
-    for (const std::pair<size_t, size_t>& r : lock_ranges((const uint8_t*)f.map, f.len)) {
+    for (const std::pair<size_t, size_t>& r : lock_ranges((const uint8_t*)f.map, f.len, f.ranged)) {
         lock_tries_++;
         uint8_t* at = (uint8_t*)f.map + r.first;
         if (mlock(at, r.second) == 0)
@@ -318,6 +313,33 @@ bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallbac
     for (const std::string& p : fallback) {
         fall_.emplace_back();
         fall_.back().path = p;
+    }
+    return ok;
+}
+
+bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallback, const std::vector<RangedFace>& ranged)
+{
+    bool ok = open(dir, fallback);
+    for (const RangedFace& r : ranged) {
+        if (access(r.path.c_str(), F_OK) != 0)
+            continue;
+        Face probe;
+        probe.path = r.path;
+        bool good = load(probe, true);
+        delete probe.info;
+        if (probe.map)
+            munmap(probe.map, probe.len);
+        if (!good) {
+            fprintf(stderr, "funeos: fallback font %s unavailable\n", r.path.c_str());
+            continue;
+        }
+        fall_.emplace_back();
+        Face& f = fall_.back();
+        f.path = r.path;
+        f.ranges = r.ranges;
+        f.script = r.script;
+        f.ranged = true;
+        f.joined = r.joined;
     }
     return ok;
 }
@@ -432,7 +454,7 @@ bool Fonts::start_worker()
 
 Fonts::Face& Fonts::face(int i) { return i < 3 ? prim_[i] : fall_[(size_t)i - 3]; }
 
-bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid)
+bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
 {
     int p = (int)w;
     if (prim_[p].state.load(std::memory_order_acquire) == 1) {
@@ -444,6 +466,8 @@ bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid)
     }
     for (size_t i = 0; i < fall_.size(); i++) {
         Face& f = fall_[i];
+        if (f.ranged && (!ranged || !in_ranges(f, cp)))
+            continue;
         int s = f.state.load(std::memory_order_acquire);
         if (s == 0) {
             load_face(f, false);
@@ -466,7 +490,7 @@ bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid)
     return false;
 }
 
-bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid)
+bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
 {
     int p = (int)w;
     fi = -1;
@@ -480,6 +504,8 @@ bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid)
     }
     for (size_t i = 0; i < fall_.size(); i++) {
         Face& f = fall_[i];
+        if (f.ranged && (!ranged || !in_ranges(f, cp)))
+            continue;
         int s = f.state.load(std::memory_order_acquire);
         if (s == 0 || s == 2)
             return false;
@@ -712,9 +738,15 @@ Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, int x, int y, bool& 
 
 int Fonts::width64(const TextStyle& st, const char* s)
 {
+    if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto)) {
+        std::shared_ptr<const TextLayout> l = find_layout(st, s, Dir::Auto, false, 0);
+        return run(st, *l, 0, l->text.size()).width64;
+    }
     int pen = 0, prev_face = -1, prev_gid = 0;
     while (*s) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
+        if (bidi_ignorable(cp))
+            continue;
         int fi, gid;
         resolve(st.weight, cp, fi, gid);
         if (fi < 0)
@@ -733,6 +765,8 @@ int Fonts::width64(const TextStyle& st, const char* s)
 
 bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int baseline, uint32_t rgb, int a)
 {
+    if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
+        return draw(c, run(st, s, Dir::Auto), x64, baseline, rgb, a);
     prof::Scope ps(prof::Glyph);
     bool hold = th_.joinable() && budget_ >= 0 && a > 0 && !printable(s);
     Put puts[kPuts];
@@ -745,6 +779,8 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     int right = (clip.x1 + st.px) * 64, ay = inside(baseline - st.px / 2, clip.y0, clip.y1);
     while (*s && pen < right) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
+        if (bidi_ignorable(cp))
+            continue;
         int fi, gid;
         resolve(st.weight, cp, fi, gid);
         if (fi < 0)
@@ -786,6 +822,8 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
 {
     if (!z.on())
         return draw(c, st, s, x64, baseline, rgb, a);
+    if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
+        return draw(c, run(st, s, Dir::Auto), x64, baseline, rgb, a, z);
     prof::Scope ps(prof::Glyph);
     bool hold = th_.joinable() && budget_ >= 0 && a > 0 && !printable(s);
     Put puts[kPuts];
@@ -800,6 +838,8 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     int right = (clip.x1 + st.px) * 64, ay = inside(base - st.px / 2, clip.y0, clip.y1);
     while (*s && z.x(pen) < right) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
+        if (bidi_ignorable(cp))
+            continue;
         int fi, gid;
         resolve(st.weight, cp, fi, gid);
         if (fi < 0)
@@ -855,6 +895,8 @@ bool Fonts::outside(const Rect& clip, int baseline, const TextStyle& st, const c
             take(f);
     bool ascii = printable(s) && prim_[(int)st.weight].state.load(std::memory_order_acquire) == 1;
     for (const Face& f : fall_) {
+        if (f.ranged)
+            continue;
         int state = f.state.load(std::memory_order_acquire);
         if (state == 1)
             take(f);
@@ -1074,9 +1116,13 @@ bool Fonts::warm(const TextStyle& st, const char* s, Need n, int bucket)
 {
     if (!th_.joinable())
         return false;
+    if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
+        return warm(st, std::string_view(s), Dir::Auto, n, bucket);
     bool all = true;
     while (*s) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
+        if (bidi_ignorable(cp))
+            continue;
         int fi, gid;
         if (!resolve_ready(st.weight, cp, fi, gid)) {
             all = false;
@@ -1095,8 +1141,12 @@ bool Fonts::cached(const TextStyle& st, const char* s, int bucket)
 {
     if (!th_.joinable())
         return true;
+    if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
+        return cached(st, std::string_view(s), Dir::Auto, bucket);
     while (*s) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
+        if (bidi_ignorable(cp))
+            continue;
         int fi, gid;
         if (!resolve_ready(st.weight, cp, fi, gid))
             return false;
@@ -1138,6 +1188,8 @@ void Fonts::preload()
 bool Fonts::faces_ready() const
 {
     for (const Face& f : fall_) {
+        if (f.ranged)
+            continue;
         int s = f.state.load(std::memory_order_acquire);
         if (s == 0 || s == 2)
             return false;
@@ -1397,6 +1449,35 @@ void Fonts::copy_item()
                  (long long)(mono_ms() - c.began));
     copy_end();
 }
+
+bool Fonts::in_ranges(const Face& f, uint32_t cp)
+{
+    for (const std::pair<uint32_t, uint32_t>& r : f.ranges)
+        if (cp >= r.first && cp <= r.second)
+            return true;
+    return false;
+}
+
+bool Fonts::covers(uint32_t cp) const
+{
+    for (const Face& f : prim_)
+        if (f.state.load(std::memory_order_acquire) == 1 && stbtt_FindGlyphIndex(f.info, (int)cp))
+            return true;
+    for (const Face& f : fall_) {
+        int s = f.state.load(std::memory_order_acquire);
+        if (f.ranged ? in_ranges(f, cp) && s != -1 : s == 1 && stbtt_FindGlyphIndex(f.info, (int)cp))
+            return true;
+    }
+    return false;
+}
+
+int Fonts::face_state(int i) const
+{
+    const Face& f = i < 3 ? prim_[i] : fall_[(size_t)i - 3];
+    return f.state.load(std::memory_order_acquire);
+}
+
+std::string Fonts::face_file(int i) const { return base_of(i < 3 ? prim_[i].path : fall_[(size_t)i - 3].path); }
 
 int Fonts::ascent(int px) const
 {

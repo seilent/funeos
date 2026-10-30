@@ -133,7 +133,6 @@ constexpr int64_t kArtHoldMs = 587;
 constexpr int64_t kAheadReadMs = 1000;
 constexpr int64_t kAheadBackoffMs = 32000;
 constexpr long kAheadLogStepKb = 1024;
-constexpr int64_t kWarmPassNs = 4000000;
 constexpr size_t kWarmBacklog = 128;
 constexpr size_t kWarmIdleCap = 1024;
 constexpr const char* kEqNotFound = "eq not found";
@@ -391,6 +390,9 @@ public:
     const PhoneArt* link_phone_art() const;
     uint32_t link_track_at(uint32_t slot) const { return player_ ? player_->track_at(slot) : kNone; }
     const Lyrics& lyrics() const { return lyrics_; }
+    Dir lyrics_dir() const { return lyr_dir_; }
+    bool lyrics_hidden() const { return lyr_hidden_; }
+    uint32_t lyrics_texts() const { return lyr_texts_; }
     int32_t lyric_offset(uint64_t id) const;
     void set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now);
     bool lyrics_key() const;
@@ -413,6 +415,7 @@ public:
     bool shot_pan_dump(bool front, int64_t now, const std::string& dir);
     void shot_lyrics(Lyrics l, bool mode);
     void shot_plain_middle();
+    void shot_plain_end();
     void shot_np_text(const std::string& title, const std::string& next, bool set_next)
     {
         np_.shot_text(title, next, set_next);
@@ -1031,6 +1034,7 @@ private:
     std::string card_status() const;
     void card_gone(int64_t now);
     void lyrics_loaded();
+    void lyrics_text();
     void lyrics_offset_changed();
     int32_t lyric_live(uint64_t id) const;
     uint64_t lyrics_id() const;
@@ -1470,6 +1474,9 @@ private:
     uint32_t upd_mark_ = 0;
     UptInfo upd_info_;
     Lyrics lyrics_;
+    Dir lyr_dir_ = Dir::Ltr;
+    bool lyr_hidden_ = false;
+    uint32_t lyr_texts_ = 0;
     int64_t lyrics_hold_at_ = -1;
     uint32_t lyr_hand_track_ = kNone, lyr_hold_hand_ = kNone;
     int lyr_want_hold_ = -1;

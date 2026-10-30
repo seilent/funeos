@@ -31,6 +31,7 @@ Captured on the AP80.
 - Lyrics mode on now playing. It stays on across songs and restarts until the lyrics key or back turns it off. Lyrics without timestamps scroll by touch
 - Lyrics offset per song, from -60 s to +60 s in 100 ms steps. Tap the lyrics in lyrics mode > Offset
 - Current lyric line on the saver. Settings > Display > Saver lyrics
+- Hebrew and Arabic lyrics read right to left
 - Saver drift on or off. Settings > Display > Saver drift
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
 - The playlist being played shows in the accent

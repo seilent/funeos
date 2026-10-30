@@ -14,6 +14,10 @@ inline std::vector<std::pair<int, std::string>> slide_case(const std::string& ho
         v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Sparks off"},
              {6000, "Sew my head again"}, {6000 + gap, "Under a broad dome"}, {7000 + gap, "Behind the still grove"},
              {8000 + gap, "Nothing lost to rest"}};
+    else if (how == "ar")
+        v = {{0, "صقيع على المرج"}, {2000, "كل موجة تغني مرة أخرى"}, {4000, "انطفأت الأقباس"},
+             {6000, "خط رأسي مرة أخرى"}, {6000 + gap, "تحت قبة رحبة جدا"}, {7000 + gap, "خلف أيك هادئ"},
+             {8000 + gap, "لا ضياع لنرتاح"}};
     else if (how == "long4")
         v = {{0, "Frost on the glade"}, {2000, "Every wave sings once more"}, {4000, "Under a broad dome"},
              {6000, large ? "We held on dancing towards the" : four}, {9000, "Sparks off"},

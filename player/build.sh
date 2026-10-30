@@ -111,11 +111,31 @@ cjk_url=https://raw.githubusercontent.com/googlefonts/noto-cjk/a384263c8b32e184c
 cjk_sha=f3e035dbcb69d828d6b61f9ea42f87f361977252ec398b8afaed484b50723472
 hangul_url=https://sources.debian.org/data/main/f/fonts-nanum/20140930-1/NanumGothicBold.ttf
 hangul_sha=9a83877e343381d01b0b39a83be28fa4ece1309e73583663feb656a3da2a0ad2
+noto_w=Light
+noto_ar=NotoSansArabic-v2.013
+noto_ar_url=https://github.com/notofonts/arabic/releases/download/$noto_ar/$noto_ar.zip
+noto_ar_sha=1301aceaea84c501cf2e6dcfb3182e2328c8eae5725817fcb239672bda7154f1
+noto_he=NotoSansHebrew-v3.001
+noto_he_url=https://github.com/notofonts/hebrew/releases/download/$noto_he/$noto_he.zip
+noto_he_sha=df0a71814b4e63644cf40fcc4529111b61266b7a2dafbe95068b29a7520cc3cb
+declare -A noto_sha=([NotoSansArabic-Light.ttf]=5d3a69f96142d4e11b27f65704f75d00fc69775b78fa041378a9f907af28fe01
+    [NotoSansArabic-OFL.txt]=a7a5a25eb188bf1cd96982030d53e23c33485c69b1044a562254226857ee13af
+    [NotoSansHebrew-Light.ttf]=3b0373eb776e76628e63b82e1698938f3174d7b45fc7f1a1abb761c23774f52c
+    [NotoSansHebrew-OFL.txt]=9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47)
+fb_ver=1.0.16
+fb_url=https://github.com/fribidi/fribidi/releases/download/v${fb_ver}/fribidi-${fb_ver}.tar.xz
+fb_sha=1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c
+hb_ver=14.3.0
+hb_url=https://github.com/harfbuzz/harfbuzz/releases/download/${hb_ver}/harfbuzz-${hb_ver}.tar.xz
+hb_sha=16070d77cfc4ba1f1e7327e83bf9b3f55898081cabdb94e56a33e04fc8874eae
 mbt_ver=3.6.7
 mbt_url=https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${mbt_ver}/mbedtls-${mbt_ver}.tar.bz2
 mbt_sha=a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6
 mpl_url=https://www.mozilla.org/media/MPL/2.0/index.txt
 mpl_sha=3f3d9e0024b1921b067d6f7f88deb4a60cbe7a78e76c64e3f1d7fc3b779b9d04
+uni_rev=ddc6b66926bfac6036144ca9902992a0d6d50af9
+uni_url=https://raw.githubusercontent.com/unicode-org/icu/$uni_rev/LICENSE
+uni_sha=e09827667e0bb3c808b2a463548ba814a5e6249b67353234d70c8dfc2bcc417d
 mbt_dir=$cache/src/mbedtls-$mbt_ver
 gcm_large=${FUNEOS_GCM_LARGE:-1}
 [[ $gcm_large == 0 || $gcm_large == 1 ]] || { echo "build.sh: FUNEOS_GCM_LARGE $gcm_large, want 0 or 1" >&2; exit 2; }
@@ -125,6 +145,8 @@ jpeg_dir=$cache/src/libjpeg-turbo-$jpeg_ver
 spng_dir=$cache/src/libspng-$spng_ver
 zlib_dir=$cache/src/zlib-$zlib_ver
 qr_dir=$cache/src/qrcodegen-${qr_rev:0:8}
+fb_dir=$cache/src/fribidi-$fb_ver
+hb_dir=$cache/src/harfbuzz-$hb_ver
 fall=${FUNEOS_FALLBACK_DIR:-$stock_root/usr/resource/fonts}
 [[ -n ${FUNEOS_FALLBACK_DIR:-} || -f $fall/default.otf ]] || fall=$cache/fallback
 
@@ -136,6 +158,16 @@ fetch() {
     curl -sSfL --retry 4 --retry-all-errors -o "$dst.part" "$url" ||
         curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$dst.part" "$url" || { echo "build.sh: download failed for $url" >&2; exit 1; }
     echo "$sha  $dst.part" | sha256sum -c --status || { echo "build.sh: sha256 mismatch for $url" >&2; exit 1; }
+    mv "$dst.part" "$dst"
+}
+
+noto_get() {
+    local zip=$1 name=$2 dst=$cache/$3 sha=${noto_sha[$3]}
+    if [[ -f $dst ]] && echo "$sha  $dst" | sha256sum -c --status; then
+        return
+    fi
+    unzip -p "$zip" "$name" > "$dst.part" || { echo "build.sh: no $name in $zip" >&2; exit 1; }
+    echo "$sha  $dst.part" | sha256sum -c --status || { echo "build.sh: sha256 mismatch for $name in $zip" >&2; exit 1; }
     mv "$dst.part" "$dst"
 }
 
@@ -187,6 +219,41 @@ deps() {
     unzip -o -q -j "$cache/Selawik_Release.zip" selawkl.ttf selawk.ttf selawkb.ttf -d "$out/fonts"
     fetch "$ofl_url" "$cache/Selawik-LICENSE.txt" "$ofl_sha"
     cp "$cache/Selawik-LICENSE.txt" "$out/fonts/OFL.txt"
+    fetch "$noto_ar_url" "$cache/$noto_ar.zip" "$noto_ar_sha"
+    fetch "$noto_he_url" "$cache/$noto_he.zip" "$noto_he_sha"
+    rm -f "${out:?}"/fonts/NotoSans*
+    local s z
+    for s in Arabic Hebrew; do
+        z=$cache/$noto_ar.zip
+        [[ $s == Hebrew ]] && z=$cache/$noto_he.zip
+        noto_get "$z" "NotoSans$s/unhinted/ttf/NotoSans$s-$noto_w.ttf" "NotoSans$s-$noto_w.ttf"
+        noto_get "$z" OFL.txt "NotoSans$s-OFL.txt"
+        cp "$cache/NotoSans$s-$noto_w.ttf" "$cache/NotoSans$s-OFL.txt" "$out/fonts/"
+    done
+    fetch "$uni_url" "$cache/icu-$uni_rev-LICENSE" "$uni_sha"
+    fetch "$fb_url" "$cache/fribidi-$fb_ver.tar.xz" "$fb_sha"
+    if [[ ! -d $fb_dir ]]; then
+        local v
+        IFS=. read -r -a v <<< "$fb_ver"
+        rm -rf "$fb_dir.part"
+        mkdir -p "$fb_dir.part"
+        tar -C "$fb_dir.part" --strip-components=1 -xJf "$cache/fribidi-$fb_ver.tar.xz"
+        sed -e "s/@configure_input@/made by funeos player\/build.sh/" -e "s/@PACKAGE@/fribidi/" \
+            -e "s/@PACKAGE_NAME@/GNU FriBidi/" -e "s|@PACKAGE_BUGREPORT@|https://github.com/fribidi/fribidi/issues/new|" \
+            -e "s/@FRIBIDI_VERSION@/$fb_ver/" -e "s/@FRIBIDI_MAJOR_VERSION@/${v[0]}/" -e "s/@FRIBIDI_MINOR_VERSION@/${v[1]}/" \
+            -e "s/@FRIBIDI_MICRO_VERSION@/${v[2]}/" -e "s/@FRIBIDI_INTERFACE_VERSION@/4/g" -e "s/@SIZEOF_INT@/4/" \
+            -e "s/@FRIBIDI_MSVC_BUILD_PLACEHOLDER@/#undef FRIBIDI_BUILT_WITH_MSVC/" \
+            "$fb_dir.part/lib/fribidi-config.h.in" > "$fb_dir.part/lib/fribidi-config.h"
+        mv "$fb_dir.part" "$fb_dir"
+    fi
+    fetch "$hb_url" "$cache/harfbuzz-$hb_ver.tar.xz" "$hb_sha"
+    if [[ ! -d $hb_dir ]]; then
+        rm -rf "$hb_dir.part"
+        mkdir -p "$hb_dir.part"
+        tar -C "$hb_dir.part" --strip-components=1 -xJf "$cache/harfbuzz-$hb_ver.tar.xz" "harfbuzz-$hb_ver/COPYING" \
+            "harfbuzz-$hb_ver/src"
+        mv "$hb_dir.part" "$hb_dir"
+    fi
     fetch "$musl_url" "$cache/musl-1.2.6-COPYRIGHT" "$musl_sha"
     fetch "$bs2b_url" "$cache/libbs2b-3.1.0.tar.gz" "$bs2b_sha"
     if [[ $fall == "$cache/fallback" ]]; then
@@ -227,6 +294,9 @@ deps() {
     sed -n '/^This software is available under 2 licenses/,$p' "$cache/inc/stb_truetype.h" | sed '$d' \
         > "$out/licenses/stb_truetype.txt"
     cp "$mbt_dir/LICENSE" "$out/licenses/mbedtls.txt"
+    cp "$fb_dir/COPYING" "$out/licenses/fribidi.txt"
+    cat "$hb_dir/COPYING" "$hb_dir/src/ms-use/COPYING" > "$out/licenses/harfbuzz.txt"
+    sed -n '1,/^SPDX-License-Identifier: Unicode-3.0$/p' "$cache/icu-$uni_rev-LICENSE" > "$out/licenses/unicode.txt"
     if ((net)); then
         cp "$cache/MPL-2.0.txt" "$out/licenses/ca-certificates.txt"
     fi
@@ -246,7 +316,7 @@ toolchain() {
 lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/mgmt.cpp bt/sdp.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
     link/artget.cpp link/frame.cpp link/image.cpp link/lyrics.cpp link/server.cpp link/update.cpp link/session.cpp link/phonelist.cpp link/svclink.cpp
     core/clock.cpp core/jpeg.cpp core/late.cpp core/log.cpp core/markers.cpp
-    core/gesture.cpp core/scroll.cpp gfx/backdrop.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp
+    core/gesture.cpp core/scroll.cpp gfx/backdrop.cpp gfx/bidi.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/shape.cpp
     gfx/mip.cpp gfx/warp.cpp lib/arena.cpp lib/remote.cpp lib/art.cpp lib/artstore.cpp lib/render.cpp lib/cards.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
     lib/bootlogo.cpp lib/m3u.cpp lib/persist.cpp lib/playlists.cpp lib/playlog.cpp lib/cardlog.cpp lib/ogg.cpp lib/rules.cpp lib/scan.cpp lib/search.cpp lib/section.cpp lib/tags.cpp lib/util.cpp
     sys/backlight.cpp sys/battery.cpp sys/carddir.cpp sys/fat.cpp sys/fatdir.cpp sys/led.cpp sys/memgate.cpp sys/rtc.cpp sys/sd.cpp sys/sleep.cpp
@@ -267,7 +337,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/cardlog_test.cpp tests/powerdown_test.cpp tests/markers_test.cpp tests/late_test.cpp tests/compose16_test.cpp tests/warp16_test.cpp tests/thumb16_test.cpp
     tests/present16_test.cpp tests/mip16_test.cpp tests/bootlogo_test.cpp tests/aicopen_test.cpp tests/touchcap_test.cpp
     tests/wdt_test.cpp tests/render_test.cpp tests/artsrc_test.cpp tests/fblogo_test.cpp tests/font_test.cpp tests/glyph_test.cpp
-    tests/ptbench.cpp)
+    tests/ptbench.cpp tests/bidi_test.cpp tests/shape_test.cpp)
 tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/fatls.cpp tools/syncfs.cpp tools/gfxbench.cpp
     tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp tools/tornprobe.cpp tools/wdt.cpp tools/render.cpp tools/fblogo.cpp
     tools/ptbench.cpp
@@ -283,6 +353,8 @@ flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/in
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 net_src=(net/clock.cpp net/sntp.cpp net/url.cpp net/dns.cpp net/http.cpp net/net.cpp core/json.cpp)
 mflags=(-I"$mbt_dir/include" -iquote "$here/net" "-DMBEDTLS_CONFIG_FILE=\"funeos_net_mbedtls.h\"" -DFD_GCM_LARGE=$gcm_large)
+fbflags=(-I"$fb_dir/lib" -DHAVE_STDLIB_H=1 -DHAVE_STRING_H=1 -DHAVE_MEMORY_H=1 -DHAVE_STRINGS_H=1 -DSTDC_HEADERS=1
+    -DHAVE_STRINGIZE=1 -DHAVE_MEMMOVE=1 -DHAVE_MEMSET=1 -DHAVE_STRDUP=1 -DFRIBIDI_BUILD -DFRIBIDI_LIB_STATIC)
 ((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp svc/builtin.cpp svc/broker.cpp svc/store.cpp svc/manager.cpp
     svc/remote.cpp svc/events.cpp svc/tracks.cpp svc/sinks.cpp svc/view.cpp) &&
     tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp tests/svcremote_test.cpp tests/svcsink_fuzz.cpp) &&
@@ -403,7 +475,15 @@ compile() {
     pool object "$dir/obj/qrcodegen.o" "$cc" "${cflags[@]}" "$@" -c "$qr_dir/qrcodegen.c"
     pool object "$dir/obj/jmemarena.o" "$cc" -O2 -Wall -Wno-unused-parameter "${img_inc[@]}" "$@" -c "$here/lib/jmemarena.c"
     objs+=("$dir/obj/spng.o" "$dir/obj/qrcodegen.o" "$dir/obj/jmemarena.o")
-    local nobj=() tobj=() mobj0=() mobj1=() m v tinc
+    local nobj=() tobj=() mobj0=() mobj1=() xobj=() m v tinc
+    for c in "$fb_dir"/lib/*.c; do
+        m=$(basename "${c%.c}")
+        pool object "$dir/obj/fb_$m.o" "$cc" -O2 -w -ffunction-sections -fdata-sections "${fbflags[@]}" "$@" -c "$c"
+        xobj+=("$dir/obj/fb_$m.o")
+    done
+    pool object "$dir/obj/harfbuzz.o" "$cxx" -DHB_TINY -Os -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections \
+        "$@" -c "$hb_dir/src/harfbuzz.cc"
+    xobj+=("$dir/obj/harfbuzz.o")
     if ((net)); then
         for c in "$mbt_dir"/library/*.c "$here/net/mbedtls_alt.c"; do
             m=$(basename "${c%.c}")
@@ -447,6 +527,8 @@ compile() {
         local o=$dir/obj/${s//\//_}.o
         local extra=()
         [[ $s == gfx/stb.cpp ]] && extra=(-w)
+        [[ $s == gfx/bidi.cpp ]] && extra=(-I"$fb_dir/lib")
+        [[ $s == gfx/shape.cpp ]] && extra=(-I"$hb_dir/src")
         [[ $s == bt/* ]] && extra=(-Os)
         [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
         [[ $s == net/clock.cpp && -n $build_utc ]] && extra=("-DFUNEOS_BUILD_UTC=$build_utc")
@@ -466,12 +548,12 @@ compile() {
     ((net)) && dtest=("$ob"/svc_demo_{streams,manifest}.cpp.o)
     local twrap=()
     ((tsan)) && twrap=(-Wl,--wrap=longjmp -ldl)
-    pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]:0:n-t}" "${nobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
-    pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${dtest[@]}" \
+    pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]:0:n-t}" "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
+    pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${xobj[@]}" "${dtest[@]}" \
         "$ob/gfx_fblogo.cpp.o" "${aobjs[@]}" "${atest[@]}" "${ld[@]}" "${twrap[@]}"
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o"
     pool binary "$dir/funeos-ptbench" "$cxx" "$@" "$ob/tools_ptbench.cpp.o" "$ob/tests_ptbench.cpp.o" "${objs[@]:0:n-t-1}" \
-        "${nobj[@]}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
+        "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
     pool binary "$dir/funeos-fwsig" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $dir == "$host" ]] &&
         pool binary "$dir/funeos-fwsig-test" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "${sobj1[@]}" "${mobj1[@]}" -Wl,--gc-sections

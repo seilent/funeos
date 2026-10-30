@@ -6,6 +6,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
+#include "../gfx/shape.h"
 #include "btstate.h"
 #include "tiles.h"
 
@@ -33,7 +34,7 @@ public:
     const std::string& artist() const { return artist_; }
     const std::string& album_title() const { return album_title_; }
     void set_clock(const std::string& c);
-    void set_lyric(const std::string& line, int64_t now);
+    void set_lyric(const std::string& line, Dir level, bool right, int64_t now);
     void set_lyric_on(bool on)
     {
         if (on == lyric_on_)
@@ -48,12 +49,12 @@ public:
         drift_on_ = on;
         text_dirty_ = true;
     }
-    const std::string& lyric() const { return lyric_; }
+    const std::string& lyric() const { return lyric_.s; }
     const std::string& clock() const { return clock_; }
     void render(Canvas& c, int64_t now);
     static void warm(const std::string& title, const std::string& artist, const std::string& album,
                      std::vector<WarmText>& out);
-    static void warm_lyric(const std::string& line, std::vector<WarmText>& out);
+    static void warm_lyric(const std::string& line, Dir level, std::vector<WarmText>& out);
     bool stale(int64_t now) const;
     int64_t wake_at(int64_t now) const;
     void invalidate() { drawn_drift_ = 1 << 30; }
@@ -64,6 +65,13 @@ private:
     int64_t dim_start() const;
     fx dim(int64_t now) const;
     fx lyric_alpha(int64_t now) const;
+    struct Line {
+        std::string s;
+        Dir level = Dir::Ltr;
+        bool right = false, laid = false;
+        GlyphRun run;
+    };
+    void lay(Line& l);
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -74,10 +82,10 @@ private:
     Tween fade_;
     int64_t shown_at_ = 0;
     uint32_t track_ = 0xFFFFFFFFu;
-    std::string title_, artist_, album_title_, clock_, lyric_;
+    std::string title_, artist_, album_title_, clock_;
+    Line lyric_, lyric_old_;
     bool lyric_on_ = false, drift_on_ = true;
     int64_t lyric_at_ = -1000000;
-    std::string lyric_old_;
     int drawn_drift_ = 1 << 30, drawn_dim_ = -1, drawn_lyric_ = -1;
     bool text_dirty_ = true, retry_ = false;
 };

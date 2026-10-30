@@ -65,15 +65,32 @@ void Saver::set_clock(const std::string& c)
     text_dirty_ = true;
 }
 
-void Saver::set_lyric(const std::string& line, int64_t now)
+void Saver::set_lyric(const std::string& line, Dir level, bool right, int64_t now)
 {
-    if (line == lyric_)
+    if (line == lyric_.s && (line.empty() || (level == lyric_.level && right == lyric_.right)))
         return;
     lyric_old_ = std::move(lyric_);
-    lyric_ = line;
+    lyric_ = Line{line, level, right};
     lyric_at_ = now;
     if (lyric_on_)
         text_dirty_ = true;
+}
+
+void Saver::lay(Line& l)
+{
+    if (l.laid)
+        return;
+    TextStyle st = lyric_role().style();
+    if (bidi_plain(l.s, l.level)) {
+        l.run = GlyphRun();
+        l.run.st = st;
+        l.run.is_plain = true;
+        l.run.plain = l.s;
+        l.run.width64 = fonts_.width64(st, l.s.c_str());
+    } else {
+        l.run = fonts_.run(st, l.s, l.level);
+    }
+    l.laid = l.run.complete;
 }
 
 fx Saver::lyric_alpha(int64_t now) const
@@ -145,9 +162,9 @@ void Saver::warm(const std::string& title, const std::string& artist, const std:
     warm_add(out, album_role().style(), album);
 }
 
-void Saver::warm_lyric(const std::string& line, std::vector<WarmText>& out)
+void Saver::warm_lyric(const std::string& line, Dir level, std::vector<WarmText>& out)
 {
-    warm_add(out, lyric_role().style(), line);
+    warm_add(out, lyric_role().style(), line, level);
 }
 
 void Saver::render(Canvas& c, int64_t now)
@@ -185,11 +202,14 @@ void Saver::render(Canvas& c, int64_t now)
                      alpha256(artist_role().alpha)) && ok;
     ok = fonts_.draw(c, album_role().style(), album_title_.c_str(), x64, px(album) + d, kWhite,
                      alpha256(album_role().alpha)) && ok;
-    const std::string& line = now - lyric_at_ < ms(tok::motion_valueChange) ? lyric_old_ : lyric_;
-    if (lyric_on_ && !line.empty()) {
-        c.set_clip({px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH});
-        ok = fonts_.draw(c, lyric_role().style(), line.c_str(), to64(tok::edge), px(tok::saverLyricBaseline) + d, kWhite,
-                         alpha256(fx_mul(lyric_role().alpha, lyric_alpha(now)))) && ok;
+    Line& line = now - lyric_at_ < ms(tok::motion_valueChange) ? lyric_old_ : lyric_;
+    if (lyric_on_ && !line.s.empty()) {
+        lay(line);
+        const GlyphRun& r = line.run;
+        int x1 = std::min(kPortraitW, px(tok::canvasW - tok::edge) + ((r.ink_right64 + 63) >> 6));
+        c.set_clip({px(tok::edge), 0, x1, kPortraitH});
+        ok = fonts_.draw(c, r, line.right ? right64 - r.width64 : to64(tok::edge), px(tok::saverLyricBaseline) + d, kWhite,
+                         alpha256(fx_mul(lyric_role().alpha, lyric_alpha(now)))) && line.laid && ok;
     }
     c.set_clip(keep);
     if (!ok)

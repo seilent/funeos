@@ -5,17 +5,24 @@
 #include <deque>
 #include <functional>
 #include <list>
+#include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <sys/types.h>
 #include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "bidi.h"
 #include "canvas.h"
 
 struct stbtt_fontinfo;
+struct hb_blob_t;
+struct hb_face_t;
+struct hb_font_t;
+struct hb_buffer_t;
 
 namespace fd {
 
@@ -34,16 +41,39 @@ struct TextStyle {
     Case tcase = Case::Mixed;
 };
 
+constexpr int64_t kWarmPassNs = 4000000;
+
 struct WarmText {
     TextStyle st;
     std::string s;
     int bucket = 0;
+    Dir dir = Dir::Auto;
+    bool run = false;
 };
+
+struct RangedFace {
+    std::string path;
+    std::vector<std::pair<uint32_t, uint32_t>> ranges;
+    uint32_t script = 0;
+    bool joined = false;
+};
+
+struct TextLayout;
+struct GlyphRun;
+struct TextPrefix;
 
 inline void warm_add(std::vector<WarmText>& out, const TextStyle& st, const std::string& s, int bucket = 0)
 {
     if (!s.empty())
         out.push_back({st, s, bucket});
+}
+
+inline void warm_add(std::vector<WarmText>& out, const TextStyle& st, const std::string& s, Dir d)
+{
+    if (bidi_plain(s, d))
+        warm_add(out, st, s);
+    else if (!s.empty())
+        out.push_back({st, s, 0, d, true});
 }
 
 class Fonts {
@@ -56,6 +86,7 @@ public:
     Fonts& operator=(const Fonts&) = delete;
 
     bool open(const std::string& dir, const std::vector<std::string>& fallback);
+    bool open(const std::string& dir, const std::vector<std::string>& fallback, const std::vector<RangedFace>& ranged);
     void use_copy(const std::string& image, const std::string& dir, const std::string& build, bool crashed);
     uint64_t drop_copy();
     void set_copy_card(const std::string& dir);
@@ -106,7 +137,7 @@ public:
               const Zoom& z);
     static int press_buckets(int px);
     static int press_bucket(int px, fx s);
-    static std::vector<std::pair<size_t, size_t>> lock_ranges(const uint8_t* data, size_t len);
+    static std::vector<std::pair<size_t, size_t>> lock_ranges(const uint8_t* data, size_t len, bool shaped = false);
     size_t scaled_bytes() const { return scaled_.bytes; }
     size_t plain_bytes() const { return plain_.bytes; }
     size_t plain_count() const { return plain_.map.size(); }
@@ -124,6 +155,25 @@ public:
     int ascent(int px) const;
     int descent(int px) const;
 
+    bool covers(uint32_t cp) const;
+    std::shared_ptr<const TextLayout> layout(const TextStyle& st, std::string_view s, Dir d);
+    GlyphRun run(const TextStyle& st, const TextLayout& l, size_t b, size_t e);
+    GlyphRun run(const TextStyle& st, std::string_view s, Dir d);
+    int span64(const TextStyle& st, const TextLayout& l, size_t b, size_t e);
+    bool prefix64(const TextStyle& st, const TextLayout& l, TextPrefix& p);
+    bool draw(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a256);
+    bool draw(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a256, const Zoom& z);
+    bool warm(const TextStyle& st, std::string_view s, Dir d, Need n, int bucket = 0);
+    bool cached(const TextStyle& st, std::string_view s, Dir d, int bucket = 0);
+    size_t layout_entries() const { return lru_.size(); }
+    size_t layout_bytes() const { return lru_bytes_; }
+    uint32_t layouts() const { return layouts_; }
+    uint32_t hb_objects() const { return hb_made_; }
+    size_t face_count() const { return 3 + fall_.size(); }
+    int face_state(int i) const;
+    std::string face_file(int i) const;
+    void set_text_runs(bool on) { runs_ = on; }
+
 private:
     struct Face {
         std::string path;
@@ -134,7 +184,22 @@ private:
         int upem = 0, top = 0, bottom = 0;
         std::string image;
         bool copy = false;
+        std::vector<std::pair<uint32_t, uint32_t>> ranges;
+        uint32_t script = 0;
+        bool ranged = false, joined = false;
+        std::vector<int16_t> box;
+        hb_blob_t* blob = nullptr;
+        hb_face_t* hface = nullptr;
+        hb_font_t* hfont = nullptr;
         std::atomic<int> state{0};
+    };
+    struct Layout {
+        std::string text;
+        Weight weight = Weight::Regular;
+        Case tcase = Case::Mixed;
+        Dir dir = Dir::Auto;
+        size_t bytes = 0;
+        std::shared_ptr<const TextLayout> l;
     };
     struct Copy {
         std::string image, dir, file, stamp, tmp, build, card;
@@ -166,6 +231,10 @@ private:
         Job job;
         Glyph g;
     };
+    struct Put {
+        uint64_t key;
+        int x, y;
+    };
 
     bool load(Face& f, bool mapped);
     bool load_face(Face& f, bool worker);
@@ -174,8 +243,16 @@ private:
     int64_t copy_at(int64_t now);
     void copy_item();
     void copy_end();
-    bool resolve(Weight w, uint32_t cp, int& face, int& gid);
-    bool resolve_ready(Weight w, uint32_t cp, int& face, int& gid);
+    bool resolve(Weight w, uint32_t cp, int& face, int& gid, bool ranged = false);
+    bool resolve_ready(Weight w, uint32_t cp, int& face, int& gid, bool ranged = false);
+    static bool in_ranges(const Face& f, uint32_t cp);
+    hb_font_t* hb(Face& f);
+    std::shared_ptr<const TextLayout> lay(const TextStyle& st, std::string_view s, Dir d, bool ready);
+    std::shared_ptr<const TextLayout> find_layout(const TextStyle& st, std::string_view s, Dir d, bool ready, int keep);
+    bool draw_run(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a, const Zoom* z);
+    void drop_hb();
+    int place(const TextStyle& st, const TextLayout& l, const std::vector<int>& order,
+              std::vector<std::pair<int, int>>& at, std::vector<std::pair<int, int>>* starts = nullptr);
     Face& face(int i);
     Glyph* glyph(int face, int px, int gid, int x, int y, bool& pending, bool& miss);
     Glyph* find(Cache& c, uint64_t key);
@@ -229,6 +306,15 @@ private:
     std::function<ssize_t(int, const void*, size_t, off_t)> copy_write_;
     std::function<bool(const std::string&)> rootfs_;
     std::atomic<uint32_t> lock_tries_{0};
+
+    hb_buffer_t* hb_buf_ = nullptr;
+    uint32_t hb_made_ = 0, layouts_ = 0;
+    std::list<Layout> lru_;
+    std::unordered_map<uint64_t, std::vector<std::list<Layout>::iterator>> lru_map_;
+    size_t lru_bytes_ = 0, lru_high_ = 0;
+    std::vector<Put> run_puts_;
+    bool runs_ = false;
+    std::vector<uint8_t> mask_;
 };
 
 }

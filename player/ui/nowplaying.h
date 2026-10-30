@@ -1,6 +1,8 @@
 #pragma once
+#include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 
 #include "../core/input.h"
 #include "../core/press.h"
@@ -9,6 +11,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
+#include "../gfx/shape.h"
 #include "../bt/bt.h"
 #include "../lib/lrc.h"
 #include "btstate.h"
@@ -21,6 +24,8 @@
 namespace fd {
 
 std::string format_time(int64_t ms);
+Dir lyric_dir(const Lyrics& l, uint32_t* first = nullptr);
+Dir lyric_line_dir(std::string_view line, Dir lyric);
 
 class NowPlaying {
 public:
@@ -41,7 +46,7 @@ public:
     void warm(const std::string& artist, const std::string& album, const std::string& title, const std::string& next,
               std::vector<WarmText>& out) const;
     void warm_shown(std::vector<WarmText>& out) const;
-    static void warm_lyrics(const Lyrics& l, int line, std::vector<WarmText>& out);
+    static void warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmText>& out);
     void set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now);
     void trim_backdrop(int64_t now)
     {
@@ -102,6 +107,13 @@ public:
         svc_path_ = path;
     }
     void set_lyrics(const Lyrics* l) { lyrics_ = l; }
+    void set_lyric_dir(Dir d, bool hidden)
+    {
+        lyr_dir_ = d;
+        lyr_hidden_ = hidden;
+    }
+    void set_wrap_clock(std::function<int64_t()> c) { wrap_clock_ = std::move(c); }
+    bool plain_wrapped() const { return lyrics_ && plain_track_ == lyrics_->track && plain_next_ >= lyrics_->plain.size(); }
     void set_lyrics_mode(bool on);
     bool lyrics_mode() const { return lyrics_mode_; }
     bool lyrics_shown() const { return lyrics_mode_ && !variant_; }
@@ -197,6 +209,12 @@ public:
     int slide_ms() const { return slide_at_ >= 0 ? slide_d_ : 0; }
     void end_slide() { slide_at_ = -1; }
     const std::vector<ColumnRow>& column_rows() const { return col_rows_; }
+    struct RowDraw {
+        int line, x64, width64, base;
+        Rect clip;
+        bool plain;
+    };
+    const std::vector<RowDraw>& row_draws() const { return row_draws_; }
     fx column_bottom() const { return col_bottom_; }
 
 private:
@@ -243,6 +261,7 @@ private:
         return variant_ || (shown_.track != kNone && (!remote_track(shown_.track) || svc_heart() >= 0));
     }
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
+    void draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int base, int a, Rect clip, int cap);
     int lyric_index() const;
     int64_t line_due(int64_t pos, int64_t seen_at, int64_t now) const;
     void step_lyrics(int64_t now);
@@ -251,7 +270,7 @@ private:
     bool plain_shown() const { return lyrics_shown() && line_shown_ == kNoLyrics && has_lyrics(); }
     fx lyrics_bottom(fx pitch) const;
     void draw_lyrics(Canvas& c, const Look& l, int64_t now);
-    const std::vector<std::string>& wrapped(int i, bool big);
+    const std::vector<GlyphRun>& wrapped(int i, bool big);
     struct LyricBlock {
         int line;
         bool big;
@@ -317,6 +336,8 @@ private:
     const std::string* svc_path_ = nullptr;
     int heart_drawn_ = -1;
     const Lyrics* lyrics_ = nullptr;
+    Dir lyr_dir_ = Dir::Ltr;
+    bool lyr_hidden_ = false;
     int line_shown_ = kNoLyrics, slide_from_ = kNoLyrics, slide_d_ = 0;
     bool lyrics_mode_ = false;
     Scroll plain_scroll_;
@@ -324,10 +345,13 @@ private:
     bool plain_down_ = false, plain_drag_ = false, plain_caught_ = false;
     Thumb plain_bar_, plain_thumb_;
     ThumbFade plain_fade_;
-    std::vector<std::string> plain_lines_;
+    std::vector<GlyphRun> plain_lines_;
+    size_t plain_next_ = 0;
+    int64_t plain_ns_ = 0;
+    std::function<int64_t()> wrap_clock_;
     uint32_t plain_track_ = kNone;
     const SizeTable* plain_size_ = nullptr;
-    std::vector<std::vector<std::string>> wrap_[2];
+    std::vector<std::vector<GlyphRun>> wrap_[2];
     std::vector<uint8_t> wrap_done_[2];
     uint32_t wrap_track_ = kNone, wrap_shown_ = kNone;
     const SizeTable* wrap_size_ = nullptr;
@@ -340,6 +364,7 @@ private:
     std::vector<LyricBlock> col_a_, col_b_;
     std::vector<ColumnDraw> col_draws_;
     std::vector<ColumnRow> col_rows_;
+    std::vector<RowDraw> row_draws_;
     fx col_bottom_ = 0;
     BtSend* send_ = nullptr;
     bool phone_track_ = false;

@@ -89,7 +89,7 @@ struct FatCheck {
     uint32_t revisit = 0, into_free = 0, through_bad = 0, short_chain = 0, start_range = 0, start0_size = 0;
     uint32_t range_reached = 0, depth = 0;
     bool bad_bpb = false, media_both = false, media_fat1 = false;
-    uint32_t lost = 0, lost_chains = 0, range_lost = 0, long_chain = 0, size0_start = 0;
+    uint32_t lost = 0, lost_chains = 0, range_lost = 0, long_chain = 0, long_svc = 0, size0_start = 0;
     uint32_t range[64] = {};
     uint32_t range_n = 0;
     uint64_t walk_bytes = 0, walk_reads = 0, budget = 0, files = 0, dirs = 0;
@@ -97,7 +97,7 @@ struct FatCheck {
     size_t heap_peak = 0;
     bool has_crc = false;
     uint32_t fat_crc = 0;
-    uint32_t fix_lost = 0, fix_mirror = 0, redo = 0, restored = 0, writes = 0, guard = 0;
+    uint32_t fix_lost = 0, fix_mirror = 0, fix_long = 0, redo = 0, restored = 0, writes = 0, guard = 0;
     bool fix_dirty_state = false, fix_dirty_fat1 = false, fix_fsinfo_free = false, fix_fsinfo_next = false;
     std::string redo_drop, fp, vol;
     bool dirty() const { return dirty_state || dirty_fat1; }
@@ -150,7 +150,7 @@ struct FatFileStore : FatStore {
 
 struct FatGuard {
     FatGeom g;
-    std::vector<uint32_t> entries;
+    std::vector<uint32_t> entries, ends;
     std::vector<std::pair<uint64_t, uint64_t>> windows;
     bool entry1 = false;
     uint32_t fires = 0;

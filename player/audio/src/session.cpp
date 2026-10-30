@@ -309,9 +309,10 @@ uint64_t Session::position() const
     return pos_valid_ ? eng_->position() : start_pos_;
 }
 
-void Session::restore(const PlayState& st, bool paused)
+void Session::restore(PlayState&& st, bool paused)
 {
-    q_->set(st.paths, int(st.index), false, st.spans);
+    q_->set(std::move(st.paths), int(st.index), false, st.spans);
+    std::vector<Span>().swap(st.spans);
     if (!st.entry_origin.empty())
         q_->set_origins(st.origins, st.entry_origin);
     q_->set_repeat(st.repeat);

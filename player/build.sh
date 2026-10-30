@@ -266,9 +266,11 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/usbdac_test.cpp tests/cards_test.cpp tests/scansum_test.cpp tests/gesture_test.cpp tests/navbar_test.cpp tests/stream_test.cpp tests/svcpage_test.cpp tests/svclink_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
     tests/cardlog_test.cpp tests/powerdown_test.cpp tests/markers_test.cpp tests/late_test.cpp tests/compose16_test.cpp tests/warp16_test.cpp tests/thumb16_test.cpp
     tests/present16_test.cpp tests/mip16_test.cpp tests/bootlogo_test.cpp tests/aicopen_test.cpp tests/touchcap_test.cpp
-    tests/wdt_test.cpp tests/render_test.cpp tests/artsrc_test.cpp tests/fblogo_test.cpp tests/font_test.cpp tests/glyph_test.cpp)
+    tests/wdt_test.cpp tests/render_test.cpp tests/artsrc_test.cpp tests/fblogo_test.cpp tests/font_test.cpp tests/glyph_test.cpp
+    tests/ptbench.cpp)
 tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/fatls.cpp tools/syncfs.cpp tools/gfxbench.cpp
     tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp tools/tornprobe.cpp tools/wdt.cpp tools/render.cpp tools/fblogo.cpp
+    tools/ptbench.cpp
     gfx/fblogo.cpp)
 jpeg_c=(jaricom jcomapi jdapimin jdapistd jdarith jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
     jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jquant1 jquant2 jsimd_none
@@ -468,6 +470,8 @@ compile() {
     pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${dtest[@]}" \
         "$ob/gfx_fblogo.cpp.o" "${aobjs[@]}" "${atest[@]}" "${ld[@]}" "${twrap[@]}"
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o"
+    pool binary "$dir/funeos-ptbench" "$cxx" "$@" "$ob/tools_ptbench.cpp.o" "$ob/tests_ptbench.cpp.o" "${objs[@]:0:n-t-1}" \
+        "${nobj[@]}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
     pool binary "$dir/funeos-fwsig" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $dir == "$host" ]] &&
         pool binary "$dir/funeos-fwsig-test" "$cxx" "$@" "$ob/tools_fwsig.cpp.o" "${sobj1[@]}" "${mobj1[@]}" -Wl,--gc-sections
@@ -564,7 +568,8 @@ build_mips() {
         "$out/mips/funeos-btcheck" "$out/mips/funeos-bipcheck" "$out/mips/funeos-fbprobe" "$out/mips/funeos-fbband" \
         "$out/mips/funeos-fbmsg" "$out/mips/funeos-fblogo" "$out/mips/funeos-fatck" "$out/mips/funeos-fatls" "$out/mips/funeos-gfxbench" \
         "$out/mips/funeos-fwsig" \
-        "$out/mips/funeos-flipprobe" "$out/mips/funeos-tornprobe" "$out/mips/funeos-wdt" "$out/mips/funeos-render"
+        "$out/mips/funeos-flipprobe" "$out/mips/funeos-tornprobe" "$out/mips/funeos-wdt" "$out/mips/funeos-render" \
+        "$out/mips/funeos-ptbench"
     ((net)) && "$bin/mipsel-linux-strip" "$out/mips/funeos-svcprobe" "$out/mips/funeos-svcexe" "$out/mips/funeos-svcdemo" \
         "$out/mips/funeos-tidal"
     local outs

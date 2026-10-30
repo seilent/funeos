@@ -9955,6 +9955,10 @@ void App::set_player(Player* p)
     if (p) {
         p->set_folders(hub_.folders());
         p->set_screen_off(off_);
+        p->set_art_hold([w = std::weak_ptr<const App*>(self_)](bool on) {
+            if (std::shared_ptr<const App*> a = w.lock())
+                (*a)->tiles_.hold_decodes(on);
+        });
         p->set_remote_holder([w = std::weak_ptr<const App*>(self_)](RemoteHeld& h) {
             if (std::shared_ptr<const App*> a = w.lock())
                 (*a)->remote_held(h);
@@ -11042,6 +11046,8 @@ long App::ahead_reserve_kb() const
 
 bool App::ahead_admit(size_t bytes)
 {
+    if (tiles_.decodes_held())
+        return false;
     long anon = -1, avail = -1;
     if (!ahead_mem_ || !ahead_mem_(anon, avail) || anon < 0 || avail < 0) {
         ahead_wait_ms_ = std::min(ahead_wait_ms_ * 2, kAheadBackoffMs);

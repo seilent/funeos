@@ -1334,6 +1334,15 @@ void ArtService::ahead(const std::vector<AheadJob>& set)
     cv_.notify_one();
 }
 
+void ArtService::hold_decodes(bool on)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        decode_hold_ = on;
+    }
+    cv_.notify_all();
+}
+
 void ArtService::ahead_suspend(bool on)
 {
     std::lock_guard<std::mutex> l(mu_);
@@ -3607,14 +3616,20 @@ void ArtService::run()
             busy_ = false;
             visible_idle_ = !visible_queued_locked();
             cv_.notify_all();
-            auto ready = [this] {
-                return quit_ || dir_pending_ || (held_ && ack_.load() != gen_.load()) || boot_file() ||
-                       ((!jobs_.empty() || first_on_ || !thumb_writes_.empty() || (!ahead_.empty() && !ahead_off_) ||
-                         !reads_.empty() ||
-                         (writable_ && !fills_.empty()) || !pushes_.empty() ||
-                         bd_pending_ || bd_keep_ || reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !boots_.empty() ||
-                         !gets_.empty() || !upds_.empty() || upd_sweep_ || (artists_ && store_.walking()) ||
-                         (writable_ && (!renders_.empty() || floor_due_ || sweep_due_))) &&
+            auto pushes = [this] {
+                return !pushes_.empty() && !(decode_hold_.load() && pushes_.front().kind == PushJob::Import);
+            };
+            auto decodes = [this] {
+                return !decode_hold_.load() &&
+                       (!jobs_.empty() || first_on_ || (!ahead_.empty() && !ahead_off_) || (writable_ && !fills_.empty()) ||
+                        bd_pending_ || !boots_.empty() || !gets_.empty() || (writable_ && !renders_.empty()));
+            };
+            auto ready = [this, &decodes, &pushes] {
+                return quit_ || dir_pending_ || (held_ && ack_.load() != gen_.load()) ||
+                       (boot_file() && !decode_hold_.load()) ||
+                       ((decodes() || !thumb_writes_.empty() || !reads_.empty() || pushes() || bd_keep_ ||
+                         reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !upds_.empty() || upd_sweep_ ||
+                         (artists_ && store_.walking()) || (writable_ && (floor_due_ || sweep_due_))) &&
                         !held_);
             };
             bool idle = false;
@@ -3679,10 +3694,11 @@ void ArtService::run()
             };
             if (walking && (prune_due_ || blocked()))
                 walk_rush_ = true;
-            bool others = !jobs_.empty() || first_on_ || !thumb_writes_.empty() || !reads_.empty() || !lrcs_.empty() ||
-                          !gets_.empty() || !upds_.empty() || bd_pending_ || bd_keep_ ||
-                          (!pushes_.empty() && !blocked());
-            if (!boots_.empty() && (!held_ || boot_file())) {
+            bool dec = !decode_hold_.load();
+            bool others = (dec && (!jobs_.empty() || first_on_ || !gets_.empty() || bd_pending_)) ||
+                          !thumb_writes_.empty() || !reads_.empty() || !lrcs_.empty() || !upds_.empty() || bd_keep_ ||
+                          (pushes() && !blocked());
+            if (dec && !boots_.empty() && (!held_ || boot_file())) {
                 bj = std::move(boots_.front());
                 boots_.pop_front();
                 task = 11;
@@ -3712,21 +3728,21 @@ void ArtService::run()
                 lj = std::move(lrcs_.front());
                 lrcs_.pop_front();
                 task = 5;
-            } else if (!pushes_.empty() && !(walking && blocked())) {
+            } else if (pushes() && !(walking && blocked())) {
                 pj = std::move(pushes_.front());
                 pushes_.pop_front();
                 if (pj.kind == PushJob::Data)
                     backlog_ -= pj.bytes.size();
                 task = 2;
-            } else if (!gets_.empty()) {
+            } else if (dec && !gets_.empty()) {
                 gj = std::move(gets_.front());
                 gets_.pop_front();
                 task = 6;
-            } else if (first_on_) {
+            } else if (dec && first_on_) {
                 j = std::move(first_);
                 first_on_ = false;
                 first = true;
-            } else if (bd_pending_ && !(bd_yield_ && (!jobs_.empty() || !reads_.empty()))) {
+            } else if (dec && bd_pending_ && !(bd_yield_ && (!jobs_.empty() || !reads_.empty()))) {
                 bk = bd_want_;
                 bc = bd_want_crc_;
                 bd_pending_ = bd_yield_ = false;
@@ -3735,7 +3751,7 @@ void ArtService::run()
                 bk = bd_keep_;
                 bd_keep_ = 0;
                 task = 8;
-            } else if (!thumb_writes_.empty() && !bd_pending_) {
+            } else if (!thumb_writes_.empty() && (!bd_pending_ || !dec)) {
                 tw = std::move(thumb_writes_.front());
                 thumb_writes_.pop_front();
                 task = 12;
@@ -3746,10 +3762,10 @@ void ArtService::run()
                     rd = std::move(reads_.front());
                     reads_.pop_front();
                     read = true;
-                } else if (!jobs_.empty()) {
+                } else if (dec && !jobs_.empty()) {
                     j = std::move(jobs_.back());
                     jobs_.pop_back();
-                } else if (!ahead_.empty() && !ahead_off_) {
+                } else if (dec && !ahead_.empty() && !ahead_off_) {
                     j = std::move(ahead_.front());
                     ahead_.pop_front();
                     ahead = true;
@@ -3758,11 +3774,11 @@ void ArtService::run()
                     run_promoted_ = run_first_ = run_posted_ = false;
                     ahead_stop_ = false;
                     ahead_run_ = true;
-                } else if (writable_ && !fills_.empty()) {
+                } else if (dec && writable_ && !fills_.empty()) {
                     j = std::move(fills_.front());
                     fills_.pop_front();
                     fill = true;
-                } else if (writable_ && !renders_.empty()) {
+                } else if (dec && writable_ && !renders_.empty()) {
                     rk = renders_.front();
                     renders_.pop_front();
                     low = 1;

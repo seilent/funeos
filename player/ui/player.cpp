@@ -36,6 +36,7 @@ constexpr int64_t kSaveEveryMs = 10000;
 constexpr int64_t kVolumeSaveMs = 500;
 constexpr size_t kEdgesKept = 16;
 constexpr int kBuildNice = 10;
+constexpr int64_t kArtDrainMs = 100;
 std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 
 template <class Remote>
@@ -670,11 +671,17 @@ bool Player::restore(Resume mode)
         }
         return false;
     }
-    if (!eng_ || !fa::load_state(dir_, st))
+    if (!eng_)
         return false;
+    art_restore(true);
+    if (!fa::load_state(dir_, st)) {
+        art_restore(false);
+        return false;
+    }
     if (mode == Resume::Off) {
         q_.set_repeat(st.repeat);
         q_.set_shuffle(st.shuffle);
+        art_restore(false);
         return false;
     }
     if (mode == Resume::Track)
@@ -683,13 +690,15 @@ bool Player::restore(Resume mode)
         st.rate = fa::dsd_pcm_file_rate(st.paths[st.index]);
     rows_.assign(st.paths.size(), kUnresolved);
     missing_.clear();
-    session_.restore(st, true);
+    uint64_t pos = st.position;
+    session_.restore(std::move(st), true);
     link_rev_up();
     saved_rev_ = q_.rev();
     queue_saved_ = true;
     last_key_ = current_key();
     log_info("funeos: restored %u tracks at %u, %llu frames, paused\n", q_.count(), q_.current_row(),
-           (unsigned long long)st.position);
+           (unsigned long long)pos);
+    art_restore(false);
     return true;
 }
 
@@ -726,16 +735,19 @@ void Player::attach_card(const std::string& dir, bool adopted)
         queue_saved_ = false;
     }
     fa::PlayState st;
+    art_restore(true);
     if (card_.empty() || !eng_ || !fa::load_state(card_, st, kSpotFile)) {
+        art_restore(false);
         save_state();
         return;
     }
     if (card_ready_) {
         restore_spot(std::move(st));
-        return;
+    } else {
+        stash_ = std::move(st);
+        stashed_ = true;
     }
-    stash_ = std::move(st);
-    stashed_ = true;
+    art_restore(false);
 }
 
 void Player::set_card_ready(bool on)
@@ -747,6 +759,7 @@ void Player::set_card_ready(bool on)
 
 void Player::restore_spot(fa::PlayState st)
 {
+    art_restore(true);
     cancel_append();
     stashed_ = false;
     Resume mode = first_ ? resume_ : Resume::Position;
@@ -754,6 +767,7 @@ void Player::restore_spot(fa::PlayState st)
     st.repeat = q_.repeat();
     if (mode == Resume::Off) {
         q_.set_shuffle(st.shuffle);
+        art_restore(false);
         return;
     }
     if (mode == Resume::Track)
@@ -763,14 +777,16 @@ void Player::restore_spot(fa::PlayState st)
         st.rate = fa::dsd_pcm_file_rate(st.paths[st.index]);
     rows_.assign(st.paths.size(), kUnresolved);
     missing_.clear();
-    session_.restore(st, true);
+    uint64_t pos = st.position;
+    session_.restore(std::move(st), true);
     link_rev_up();
     saved_rev_ = q_.rev();
     queue_saved_ = true;
     last_key_ = current_key();
     restores_++;
     log_info("funeos: restored %u tracks at %u, %llu frames, paused, %s\n", q_.count(), q_.current_row(),
-             (unsigned long long)st.position, card_.c_str());
+             (unsigned long long)pos, card_.c_str());
+    art_restore(false);
 }
 
 void Player::set_library(std::shared_ptr<const Snapshot> s)
@@ -789,12 +805,14 @@ void Player::set_play_through(PlayThrough m)
         cancel_append();
     }
     through_ = m;
+    art_hold();
 }
 
 void Player::through_changed()
 {
     through_key_ = 0;
     cancel_append();
+    art_hold();
 }
 
 void Player::play_through()
@@ -880,6 +898,7 @@ void Player::play_through()
         append_job_ = a;
     }
     build_cv_.notify_all();
+    art_hold();
 }
 
 void Player::build_append(Append& a)
@@ -916,9 +935,12 @@ void Player::land_append()
 {
     std::shared_ptr<Append> a = std::move(append_);
     if (a->cancel || !a->built || a->mode != through_ || q_.empty() || q_.repeat() != fa::Repeat::Off ||
-        !card_ready() || q_.key(q_.row_at(q_.count() - 1)) != a->tail || q_.key(q_.count() - 1) != a->anchor)
+        !card_ready() || q_.key(q_.row_at(q_.count() - 1)) != a->tail || q_.key(q_.count() - 1) != a->anchor) {
+        art_hold();
         return;
+    }
     through_add(*a);
+    art_hold();
 }
 
 void Player::through_add(Append& a)
@@ -947,6 +969,11 @@ void Player::through_add(Append& a)
         rows_.insert(rows_.end(), a.rows.begin(), a.rows.end());
     else
         rows_.resize(old + n, kUnresolved);
+    std::vector<std::string>().swap(a.paths);
+    std::vector<fa::Span>().swap(a.spans);
+    std::vector<uint32_t>().swap(a.rows);
+    std::vector<uint32_t>().swap(a.tracks);
+    std::unordered_map<uint32_t, TrackView>().swap(a.remote);
     log_info("funeos: play through adds %zu tracks\n", n);
     if (eng_ && session_.status() != fa::Session::Status::Stopped) {
         session_.requeue();
@@ -956,7 +983,9 @@ void Player::through_add(Append& a)
         else
             q_.select_slot(first);
     }
-    save_queue();
+    uint64_t seq = save_queue();
+    if (a.origin == kLibraryOrigin && seq)
+        art_seq_ = seq;
     save_state();
 }
 
@@ -1035,7 +1064,7 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuf
     rows_.clear();
     missing_.clear();
     paths_of(tracks, paths, spans, rows_);
-    q_.set(paths, (int)start, shuffle || q_.shuffle(), spans, origin);
+    q_.set(std::move(paths), (int)start, shuffle || q_.shuffle(), spans, origin);
     if (eng_)
         session_.play_slot(q_.current_slot(), 0, false);
     else
@@ -1090,6 +1119,7 @@ uint32_t Player::request(PlayReq r)
     build_ = b;
     if (!b->valid) {
         b->ready = true;
+        art_hold();
         return b->gen;
     }
     b->track = r.tracks[r.start];
@@ -1104,9 +1134,11 @@ uint32_t Player::request(PlayReq r)
                 b->remote.emplace(t, *v);
     b->q = q_.blank();
     b->q.set_repeat(rep);
+    b->encode = encode_hook_;
     if (!eng_) {
         build(*b);
         b->ready = true;
+        art_hold();
         return b->gen;
     }
     if (!build_th_.joinable()) {
@@ -1118,6 +1150,7 @@ uint32_t Player::request(PlayReq r)
         job_ = b;
     }
     build_cv_.notify_all();
+    art_hold();
     return b->gen;
 }
 
@@ -1133,8 +1166,11 @@ void Player::build(Build& b)
     };
     if (!fill_paths(*b.snap, b.root, b.tracks, remote, paths, spans, b.rows, &b.cancel))
         return;
-    b.q.set(paths, (int)b.start, b.shuffle, spans, b.origin);
+    b.q.set(std::move(paths), (int)b.start, b.shuffle, spans, b.origin);
+    std::vector<fa::Span>().swap(spans);
     b.rev = b.q.rev();
+    if (b.encode)
+        b.encode();
     b.bytes = fa::encode_queue(b.q);
 }
 
@@ -1248,6 +1284,7 @@ void Player::veto(uint32_t gen)
         return;
     run_held(unheld(*take_build()));
     readopt();
+    art_hold();
 }
 
 void Player::supersede()
@@ -1263,6 +1300,7 @@ void Player::supersede()
             adds_.push_back(std::move(h));
     run_held(std::move(keep));
     readopt();
+    art_hold();
 }
 
 void Player::readopt()
@@ -1298,6 +1336,7 @@ Commit Player::finish()
     if (done_ != Commit::Done) {
         run_held(unheld(*b));
         readopt();
+        art_hold();
         return done_;
     }
     uint32_t rev = std::max(b->rev, q_.rev() + 1);
@@ -1316,9 +1355,14 @@ Commit Player::finish()
     batch_ = true;
     run_held(std::move(b->held), true);
     batch_ = false;
-    save_queue(q_.rev() == b->rev ? &b->bytes : nullptr);
+    if (q_.rev() != b->rev)
+        std::vector<uint8_t>().swap(b->bytes);
+    uint64_t seq = save_queue(q_.rev() == b->rev ? &b->bytes : nullptr);
+    if (b->origin == kLibraryOrigin && seq)
+        art_seq_ = seq;
     save_state();
     readopt();
+    art_hold();
     return Commit::Done;
 }
 
@@ -1842,6 +1886,7 @@ uint32_t Player::file_rate() const
 bool Player::tick(int64_t now)
 {
     now_ = now;
+    art_hold();
     if (!respan_.empty()) {
         bool moved = false;
         for (const auto& r : respan_) {
@@ -1971,6 +2016,8 @@ int64_t Player::due() const
     int64_t at = playing() ? last_save_ + kSaveEveryMs : -1;
     if (vol_changed_ >= 0)
         at = at < 0 ? vol_changed_ + kVolumeSaveMs : std::min(at, vol_changed_ + kVolumeSaveMs);
+    if (art_seq_)
+        at = at < 0 ? now_ + kArtDrainMs : std::min(at, now_ + kArtDrainMs);
     return at;
 }
 
@@ -1980,16 +2027,38 @@ void Player::save_now()
     save_state();
 }
 
-void Player::save_queue(std::vector<uint8_t>* built)
+uint64_t Player::save_queue(std::vector<uint8_t>* built)
 {
     std::string qd = cards_ ? card_ : dir_;
     if (batch_ || !persist_ || !eng_ || q_.empty() || qd.empty())
-        return;
+        return 0;
     if (queue_saved_ && q_.rev() == saved_rev_)
-        return;
-    persist_->write(qd + "/queue.bin", built ? std::move(*built) : fa::encode_queue(q_));
+        return 0;
+    if (!built && encode_hook_)
+        encode_hook_();
+    uint64_t seq = persist_->write(qd + "/queue.bin", built ? std::move(*built) : fa::encode_queue(q_));
     saved_rev_ = q_.rev();
     queue_saved_ = true;
+    return seq;
+}
+
+void Player::art_restore(bool on)
+{
+    art_restoring_ += on ? 1 : -1;
+    art_hold();
+}
+
+void Player::art_hold()
+{
+    if (art_seq_ && (!persist_ || persist_->done_below() > art_seq_))
+        art_seq_ = 0;
+    bool on = art_restoring_ > 0 || art_seq_ || (build_ && build_->valid && build_->origin == kLibraryOrigin) ||
+              (append_ && append_->origin == kLibraryOrigin);
+    if (on == art_on_)
+        return;
+    art_on_ = on;
+    if (art_hold_fn_)
+        art_hold_fn_(on);
 }
 
 void Player::save_state()

@@ -36,7 +36,8 @@ public:
     bool ended() const { return ended_; }
     uint32_t took_live() const { return took_live_; }
     void handle(const EngineEvent& ev);
-    void restore(const PlayState& st, bool paused);
+    void restore(const PlayState& st, bool paused) { restore(PlayState(st), paused); }
+    void restore(PlayState&& st, bool paused);
     PlayState snapshot() const;
 
     Status status() const { return status_; }

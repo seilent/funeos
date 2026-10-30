@@ -436,36 +436,52 @@ bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::strin
         base = off;
     };
     auto has = [&](uint64_t off, uint64_t n) { return off >= base && off + n <= base + buf.size(); };
-    for (uint32_t k = 0; k < (uint32_t)order.size(); k++) {
-        if (cancel && !(k & 255) && cancel->load(std::memory_order_relaxed))
-            return false;
-        uint64_t off = at(k);
-        if (!has(off, kRecHead)) {
-            uint32_t j = k;
-            while (j + 1 < order.size() && at(j + 1) < off + kWindow)
-                j++;
-            load(off, at(j) - off + kRecHead + kSlack);
+    std::vector<uint16_t> lens(tracks.size(), 0);
+    auto walk = [&](bool fill) {
+        buf.clear();
+        base = 0;
+        for (uint32_t k = 0; k < (uint32_t)order.size(); k++) {
+            if (cancel && !(k & 255) && cancel->load(std::memory_order_relaxed))
+                return false;
+            uint64_t off = at(k);
+            if (!has(off, kRecHead)) {
+                uint32_t j = k;
+                while (j + 1 < order.size() && at(j + 1) < off + kWindow)
+                    j++;
+                load(off, at(j) - off + kRecHead + kSlack);
+            }
+            if (!has(off, kRecHead))
+                continue;
+            uint16_t len;
+            memcpy(&len, buf.data() + (off - base) + 40, 2);
+            if (!has(off, kRecHead + len))
+                load(off, kRecHead + len);
+            if (!has(off, kRecHead + len))
+                continue;
+            uint32_t i = order[k], t = tracks[i], first = t;
+            while (first && tracks_[first].sub && tracks_[first - 1].path == tracks_[t].path)
+                first--;
+            uint64_t id;
+            memcpy(&id, buf.data() + (off - base), 8);
+            if (id != tracks_[first].id)
+                continue;
+            if (!fill) {
+                lens[i] = len;
+                ok[i] = 1;
+                continue;
+            }
+            out[i].append(prefix).append((const char*)buf.data() + (off - base) + kRecHead, len);
+            ok[i] = 1;
         }
-        if (!has(off, kRecHead))
-            continue;
-        uint16_t len;
-        memcpy(&len, buf.data() + (off - base) + 40, 2);
-        if (!has(off, kRecHead + len))
-            load(off, kRecHead + len);
-        if (!has(off, kRecHead + len))
-            continue;
-        uint32_t i = order[k], t = tracks[i], first = t;
-        while (first && tracks_[first].sub && tracks_[first - 1].path == tracks_[t].path)
-            first--;
-        uint64_t id;
-        memcpy(&id, buf.data() + (off - base), 8);
-        if (id != tracks_[first].id)
-            continue;
-        out[i].reserve(prefix.size() + len);
-        out[i].append(prefix).append((const char*)buf.data() + (off - base) + kRecHead, len);
-        ok[i] = 1;
-    }
-    return true;
+        return true;
+    };
+    if (!walk(false))
+        return false;
+    for (size_t i = 0; i < tracks.size(); i++)
+        if (ok[i])
+            out[i].reserve(prefix.size() + lens[i]);
+    std::fill(ok.begin(), ok.end(), 0);
+    return walk(true);
 }
 
 PathsWriter::~PathsWriter() { abort(); }

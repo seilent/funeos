@@ -52,6 +52,12 @@ public:
     bool ahead_running() const { return svc_ && svc_->ahead_running(); }
     uint64_t ahead_stops() const { return stops_; }
     bool service_waiting() const { return !svc_ || svc_->idle(); }
+    void hold_decodes(bool on)
+    {
+        if (svc_)
+            svc_->hold_decodes(on);
+    }
+    bool decodes_held() const { return svc_ && svc_->decodes_held(); }
     uint64_t gen() const { return gen_; }
     void pin(uint32_t track);
     void ahead_set(const std::vector<uint32_t>& tracks, int px);

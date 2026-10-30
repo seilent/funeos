@@ -6,6 +6,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace fa {
@@ -15,6 +16,7 @@ namespace {
 const char kQueueMagic[4] = {'F', 'D', 'Q', '3'};
 const char kQueueMagic2[4] = {'F', 'D', 'Q', '2'};
 const char kQueueMagic1[4] = {'F', 'D', 'Q', '1'};
+constexpr off_t kQueueFileMax = off_t(64) << 20;
 
 void put32(std::vector<uint8_t>& s, uint32_t v)
 {
@@ -22,9 +24,9 @@ void put32(std::vector<uint8_t>& s, uint32_t v)
     s.insert(s.end(), b, b + 4);
 }
 
-bool get32(const std::string& s, size_t& at, uint32_t& v)
+bool get32(const std::string& s, size_t end, size_t& at, uint32_t& v)
 {
-    if (s.size() < 4 || at > s.size() - 4)
+    if (end < 4 || at > end - 4)
         return false;
     memcpy(&v, s.data() + at, 4);
     at += 4;
@@ -166,6 +168,31 @@ uint32_t crc32(const void* data, size_t n)
     return ~c;
 }
 
+bool read_exact(const std::string& path, std::string& out)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    struct stat sb;
+    if (fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_size > kQueueFileMax) {
+        ::close(fd);
+        return false;
+    }
+    std::string().swap(out);
+    out.resize(size_t(sb.st_size));
+    size_t done = 0;
+    while (done < out.size()) {
+        ssize_t n = ::read(fd, &out[done], out.size() - done);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        done += size_t(n);
+    }
+    ::close(fd);
+    return done == out.size();
+}
+
 namespace {
 
 bool write_bytes(const std::string& path, const char* data, size_t size)
@@ -249,46 +276,50 @@ bool decode_queue(const std::string& d, PlayState& st)
     memcpy(&crc, d.data() + d.size() - 4, 4);
     if (crc != crc32(d.data(), d.size() - 4))
         return false;
-    std::string body = d.substr(0, d.size() - 4);
-    size_t at = 4;
+    size_t end = d.size() - 4, at = 4;
     uint32_t count, n;
-    if (!get32(body, at, st.rev) || !get32(body, at, st.index) || !get32(body, at, count))
+    if (!get32(d, end, at, st.rev) || !get32(d, end, at, st.index) || !get32(d, end, at, count) ||
+        count > (d.size() - 24) / (spans ? 12 : 4))
         return false;
-    st.paths.clear();
-    st.spans.clear();
+    std::vector<std::string>().swap(st.paths);
+    std::vector<Span>().swap(st.spans);
+    st.paths.reserve(count);
+    if (spans)
+        st.spans.reserve(count);
     for (uint32_t i = 0; i < count; i++) {
-        if (!get32(body, at, n) || n > body.size() - at)
+        if (!get32(d, end, at, n) || n > end - at)
             return false;
-        st.paths.push_back(body.substr(at, n));
+        st.paths.emplace_back(d, at, n);
         at += n;
         Span sp;
-        if (spans && (!get32(body, at, sp.begin_ms) || !get32(body, at, sp.end_ms)))
+        if (spans && (!get32(d, end, at, sp.begin_ms) || !get32(d, end, at, sp.end_ms)))
             return false;
         if (spans)
             st.spans.push_back(sp);
     }
-    if (!get32(body, at, n) || n > (body.size() - at) / 4 || (!tagged && n * 4 != body.size() - at))
+    if (!get32(d, end, at, n) || n > (end - at) / 4 || (!tagged && n * 4 != end - at))
         return false;
     st.order.resize(n);
     for (uint32_t i = 0; i < n; i++)
-        get32(body, at, st.order[i]);
+        get32(d, end, at, st.order[i]);
     st.origins.clear();
     st.entry_origin.clear();
     if (tagged) {
         uint32_t items;
-        if (!get32(body, at, items) || items > kMaxOrigins)
+        if (!get32(d, end, at, items) || items > kMaxOrigins || items > (end - at) / 4)
             return false;
+        st.origins.reserve(items);
         for (uint32_t i = 0; i < items; i++) {
-            if (!get32(body, at, n) || n > body.size() - at)
+            if (!get32(d, end, at, n) || n > end - at)
                 return false;
-            st.origins.push_back(body.substr(at, n));
+            st.origins.emplace_back(d, at, n);
             at += n;
         }
-        if (body.size() - at != size_t(count) * 2)
+        if (end - at != size_t(count) * 2)
             return false;
         st.entry_origin.resize(count);
         for (uint32_t i = 0; i < count; i++) {
-            memcpy(&st.entry_origin[i], body.data() + at, 2);
+            memcpy(&st.entry_origin[i], d.data() + at, 2);
             at += 2;
             if (st.entry_origin[i] != kNoOrigin && st.entry_origin[i] >= items)
                 return false;
@@ -354,13 +385,17 @@ bool load_state(const std::string& dir, PlayState& st, const char* name)
 {
     std::string q, s;
     PlayState fromq;
-    if (!read_all(dir + "/queue.bin", q) || !decode_queue(q, fromq) || fromq.paths.empty())
+    if (!read_exact(dir + "/queue.bin", q) || !decode_queue(q, fromq) || fromq.paths.empty())
         return false;
+    std::string().swap(q);
     PlayState fs;
     uint32_t qrev = 0;
     bool have_state = read_all(dir + "/" + name, s) && decode_state(s, fs, qrev);
-    st = fromq;
-    st.shuffle = !fromq.order.empty();
+    uint32_t rev = fromq.rev;
+    size_t count = fromq.paths.size();
+    bool shuffled = !fromq.order.empty();
+    st = std::move(fromq);
+    st.shuffle = shuffled;
     st.repeat = Repeat::Off;
     st.position = 0;
     st.playing = false;
@@ -371,7 +406,7 @@ bool load_state(const std::string& dir, PlayState& st, const char* name)
     st.volume = fs.volume;
     st.gain = fs.gain;
     st.number = fs.number;
-    if (qrev != fromq.rev || fs.index >= fromq.paths.size())
+    if (qrev != rev || fs.index >= count)
         return true;
     st.index = fs.index;
     st.position = fs.position;

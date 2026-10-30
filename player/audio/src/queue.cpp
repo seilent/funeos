@@ -112,14 +112,37 @@ bool PlayQueue::clear_origin(const std::string& origin)
     return hit;
 }
 
+uint16_t PlayQueue::clear_for(size_t n, const std::string& origin)
+{
+    std::vector<Entry>().swap(entries_);
+    std::vector<uint32_t>().swap(order_);
+    entries_.reserve(n);
+    order_.reserve(n);
+    origins_.clear();
+    return intern(origin);
+}
+
 void PlayQueue::set(const std::vector<std::string>& paths, int start, bool shuffle, const std::vector<Span>& spans,
                     const std::string& origin)
 {
-    entries_.clear();
-    origins_.clear();
-    uint16_t o = intern(origin);
+    uint16_t o = clear_for(paths.size(), origin);
     for (size_t i = 0; i < paths.size(); i++)
-        entries_.push_back(make(paths, spans, i, o));
+        entries_.push_back(make(paths[i], spans, i, o));
+    arrange(start, shuffle);
+}
+
+void PlayQueue::set(std::vector<std::string>&& paths, int start, bool shuffle, const std::vector<Span>& spans,
+                    const std::string& origin)
+{
+    uint16_t o = clear_for(paths.size(), origin);
+    for (size_t i = 0; i < paths.size(); i++)
+        entries_.push_back(make(std::move(paths[i]), spans, i, o));
+    std::vector<std::string>().swap(paths);
+    arrange(start, shuffle);
+}
+
+void PlayQueue::arrange(int start, bool shuffle)
+{
     shuffle_ = shuffle;
     identity();
     slot_ = 0;
@@ -180,8 +203,10 @@ uint32_t PlayQueue::enqueue(const std::vector<std::string>& paths, const std::ve
     bool was_empty = entries_.empty();
     uint32_t first = uint32_t(entries_.size());
     uint16_t o = intern(origin);
+    entries_.reserve(entries_.size() + paths.size());
+    order_.reserve(entries_.size() + paths.size());
     for (size_t i = 0; i < paths.size(); i++)
-        entries_.push_back(make(paths, spans, i, o));
+        entries_.push_back(make(paths[i], spans, i, o));
     if (!shuffle_) {
         identity();
     } else if (was_empty) {
@@ -229,7 +254,7 @@ uint32_t PlayQueue::play_next(const std::vector<std::string>& paths, const std::
     uint16_t o = intern(origin);
     std::vector<Entry> add;
     for (size_t i = 0; i < paths.size(); i++)
-        add.push_back(make(paths, spans, i, o));
+        add.push_back(make(paths[i], spans, i, o));
     entries_.insert(entries_.begin() + at, add.begin(), add.end());
     if (!shuffle_) {
         identity();

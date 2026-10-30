@@ -244,6 +244,8 @@ public:
     void drop(uint64_t id, int px);
     void ahead(const std::vector<AheadJob>& set);
     void ahead_suspend(bool on);
+    void hold_decodes(bool on);
+    bool decodes_held() const { return decode_hold_.load(); }
     bool visible_idle() const { return visible_idle_.load(); }
     bool ahead_running() const { return ahead_run_.load(); }
     bool idle()
@@ -478,6 +480,7 @@ private:
     std::deque<uint64_t> renders_;
     std::atomic<uint32_t> renders_done_{0};
     std::atomic<bool> bt_play_{false};
+    std::atomic<bool> decode_hold_{false};
     int64_t art_free_ = -1;
     bool floor_due_ = false, sweep_due_ = false, failed_clear_ = false, bd_yield_ = false, evicted_ = false;
     CutWhy cut_why_ = CutWhy::None;

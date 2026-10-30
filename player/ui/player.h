@@ -139,6 +139,9 @@ public:
     int build_fd() const { return build_fd_; }
     void set_build_hook(std::function<void()> f);
     void set_append_hook(std::function<void(const std::atomic<bool>& cancel)> f);
+    void set_encode_hook(std::function<void()> f) { encode_hook_ = std::move(f); }
+    void set_art_hold(std::function<void(bool)> f) { art_hold_fn_ = std::move(f); }
+    bool art_held() const { return art_on_; }
     void set_start_hold(std::function<bool()> f) { start_hold_ = std::move(f); }
     bool appending() const { return append_ != nullptr; }
     int add(const std::vector<uint32_t>& tracks, bool next, const std::string& origin = {});
@@ -316,6 +319,7 @@ private:
         std::vector<uint32_t> rows;
         std::vector<uint8_t> bytes;
         uint32_t rev = 0;
+        std::function<void()> encode;
         std::vector<Held> held, carry;
         std::atomic<bool> cancel{false}, boost{false}, ready{false};
     };
@@ -365,8 +369,10 @@ private:
     uint32_t current_key() const;
     uint32_t file_rate() const;
     void save_state();
-    void save_queue(std::vector<uint8_t>* built = nullptr);
+    uint64_t save_queue(std::vector<uint8_t>* built = nullptr);
     void restore_spot(fa::PlayState st);
+    void art_hold();
+    void art_restore(bool on);
     void eq_run();
     void eq_mark(int o, const fa::EqProfile& set, const fa::EqStages& s, const fa::EqProfile* alone, bool peaks);
     void eq_publish(int o, const fa::EqPeaks& p, bool alone);
@@ -453,6 +459,11 @@ private:
     std::atomic<pid_t> build_tid_{0};
     std::function<void()> build_hook_;
     std::function<void(const std::atomic<bool>&)> append_hook_;
+    std::function<void()> encode_hook_;
+    std::function<void(bool)> art_hold_fn_;
+    uint64_t art_seq_ = 0;
+    int art_restoring_ = 0;
+    bool art_on_ = false;
     std::function<bool()> start_hold_;
     std::function<ThroughList()> through_list_;
     bool cards_ = false, card_ready_ = false, first_ = true, stashed_ = false, legacy_on_ = false;

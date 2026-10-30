@@ -30,6 +30,7 @@ void clean_tmp(const std::string& dir);
 std::vector<uint8_t> encode_queue(const PlayState& st);
 std::vector<uint8_t> encode_queue(const PlayQueue& q);
 bool decode_queue(const std::string& data, PlayState& st);
+bool read_exact(const std::string& path, std::string& out);
 std::string encode_state(const PlayState& st);
 bool decode_state(const std::string& text, PlayState& st, uint32_t& queue_rev);
 bool save_queue(const std::string& dir, const PlayState& st);

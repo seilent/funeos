@@ -25,6 +25,8 @@ public:
 
     void set(const std::vector<std::string>& paths, int start, bool shuffle, const std::vector<Span>& spans = {},
              const std::string& origin = {});
+    void set(std::vector<std::string>&& paths, int start, bool shuffle, const std::vector<Span>& spans = {},
+             const std::string& origin = {});
     void set_shuffle(bool on);
     void set_repeat(Repeat r) { repeat_ = r; }
     bool set_order(const std::vector<uint32_t>& order);
@@ -47,6 +49,7 @@ public:
     std::vector<uint32_t> upcoming(uint32_t n) const;
 
     uint32_t count() const { return uint32_t(entries_.size()); }
+    size_t capacity() const { return entries_.capacity(); }
     bool empty() const { return entries_.empty(); }
     bool shuffle() const { return shuffle_; }
     Repeat repeat() const { return repeat_; }
@@ -79,11 +82,13 @@ private:
     };
     uint32_t random(uint32_t n);
     void identity();
+    uint16_t clear_for(size_t n, const std::string& origin);
+    void arrange(int start, bool shuffle);
     void shuffle_after(uint32_t first);
     uint16_t intern(const std::string& origin);
-    Entry make(const std::vector<std::string>& paths, const std::vector<Span>& spans, size_t i, uint16_t origin)
+    Entry make(std::string path, const std::vector<Span>& spans, size_t i, uint16_t origin)
     {
-        return Entry{paths[i], next_key_++, i < spans.size() ? spans[i] : Span{}, origin};
+        return Entry{std::move(path), next_key_++, i < spans.size() ? spans[i] : Span{}, origin};
     }
 
     std::vector<Entry> entries_;

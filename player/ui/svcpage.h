@@ -94,6 +94,8 @@ public:
     Want want() const { return want_; }
     const SvcRow& picked() const { return picked_; }
     bool tracks(std::vector<SvcRow>& out, uint32_t& start) const;
+    bool tracks_from(int item, std::vector<SvcRow>& out, uint32_t& start) const;
+    bool sheet_row(SvcRow& out, int& item) const;
     int pivot() const { return pivot_; }
     int pivots() const { return chrome_.pivots(); }
     void switch_pivot(int p, int64_t now);

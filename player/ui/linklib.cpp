@@ -110,6 +110,7 @@ LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tr
     default:
         return LinkResult(proto::err::badValue);
     }
+    svc_fetch_ = SvcFetch();
     poll_player(now);
     queue_.sync(now);
     np_.invalidate();

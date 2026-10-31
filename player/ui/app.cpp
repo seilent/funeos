@@ -1594,6 +1594,8 @@ void App::svc_model(const std::vector<SvcView>& v, int64_t now)
 
 void App::svc_page_reply(const SvcPageReply& r, int64_t now)
 {
+    if (svc_fetch_reply(r, now))
+        return;
     for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
         if (pg->answer(r, now))
             return;
@@ -1705,10 +1707,11 @@ void App::svc_sheet_tick(int64_t now)
 
 void App::svc_tick(int64_t now)
 {
+    svc_fetch_tick(now);
     if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value) && !over_closing_ && prefs().streaming)
         svc_sheet_tick(now);
     if (!prefs().streaming) {
-        if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value) && !over_closing_) {
+        if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value || sheet_.svc_row) && !over_closing_) {
             cancel_touch();
             close_overlay(now);
         }
@@ -1724,14 +1727,15 @@ void App::svc_tick(int64_t now)
         }
     }
     PageId t = top();
-    const std::string* id = t == PageId::Service     ? &svc_page_.id()
-                            : t == PageId::SvcArtist ? &svc_artist_.id()
-                            : t == PageId::SvcAlbum  ? &svc_album_.id()
-                            : t == PageId::SvcLogin  ? &svc_login_.id()
-                                                     : nullptr;
+    SvcPage* sp = svc_on(t);
+    const std::string* id = sp ? &sp->id() : t == PageId::SvcLogin ? &svc_login_.id() : nullptr;
     if (id && phase_ == Phase::Page && svc_gone(*id)) {
         if (over_ == Over::Keyboard && kbd_.request().target == KbTarget::SvcSearch && !over_closing_)
             close_keyboard(now);
+        if (over_ == Over::Sheet && sheet_.svc_row && !over_closing_) {
+            cancel_touch();
+            close_overlay(now);
+        }
         if (over_ == Over::None)
             pop_page(now);
         return;
@@ -1770,20 +1774,16 @@ void App::replace_page(PageId id, int64_t now)
     replacing_ = phase_ == Phase::PageExit && pending_page_ == id && !popping_;
 }
 
-void App::svc_play(SvcPage& pg, DetailPage::Act a, int64_t now)
+std::vector<uint32_t> App::svc_queue(const std::string& id, const std::vector<SvcRow>& rows)
 {
-    std::vector<SvcRow> rows;
-    uint32_t start = 0;
-    if (!player_ || !svc_view(pg.id()) || !pg.tracks(rows, start))
-        return;
     std::vector<TrackView> views;
     views.reserve(rows.size());
     for (const SvcRow& r : rows) {
         TrackView v;
         v.valid = v.remote = true;
         v.kind = RemoteKind::Service;
-        v.service = pg.id();
-        v.path = svc_track_path(pg.id(), r.key);
+        v.service = id;
+        v.path = svc_track_path(id, r.key);
         v.title = r.title;
         v.artist = r.artist.empty() ? r.subtitle : r.artist;
         v.art = r.art;
@@ -1792,6 +1792,16 @@ void App::svc_play(SvcPage& pg, DetailPage::Act a, int64_t now)
     }
     std::vector<uint32_t> q = player_->remote().add_batch(RemoteKind::Service, views);
     player_->remote_changed();
+    return q;
+}
+
+void App::svc_play(SvcPage& pg, DetailPage::Act a, int64_t now)
+{
+    std::vector<SvcRow> rows;
+    uint32_t start = 0;
+    if (!player_ || !svc_view(pg.id()) || !pg.tracks(rows, start))
+        return;
+    std::vector<uint32_t> q = svc_queue(pg.id(), rows);
     if (a == DetailPage::Act::Add) {
         add_tracks(q, false, pg.title(), now);
         return;
@@ -1806,6 +1816,128 @@ void App::svc_play(SvcPage& pg, DetailPage::Act a, int64_t now)
         poll_player(at);
         auto_now_playing(ok, from, deep, now, at);
     }, now);
+}
+
+SvcPage* App::svc_on(PageId id)
+{
+    return id == PageId::Service     ? &svc_page_
+           : id == PageId::SvcArtist ? &svc_artist_
+           : id == PageId::SvcAlbum  ? &svc_album_
+                                     : nullptr;
+}
+
+void App::svc_row_verb(const std::string& verb, int64_t now)
+{
+    SvcPage* pg = svc_on(top());
+    if (!player_ || !pg || pg->id() != svc_target_ ||
+        (verb != "play" && verb != "shuffle" && verb != "play next" && verb != "add to queue"))
+        return;
+    if (svc_gone(svc_target_)) {
+        const SvcView* v = svc_view(svc_target_);
+        if (v && v->needs_card && prefs().streaming)
+            toast_.show(now, kCardUnavailable, "");
+        return;
+    }
+    if (svc_row_.kind != SvcRowKind::Track) {
+        svc_fetch_ = SvcFetch{svc_target_, verb, sheet_.title, SvcFeed()};
+        svc_fetch_.feed.reset(svc_row_.node, false, true);
+        svc_fetch_tick(now);
+        return;
+    }
+    std::vector<SvcRow> rows;
+    uint32_t start = 0;
+    if (verb == "play" && pg->tracks_from(svc_item_, rows, start) && rows[start].key != svc_row_.key) {
+        auto at = std::find_if(rows.begin(), rows.end(), [&](const SvcRow& r) { return r.key == svc_row_.key; });
+        start = (uint32_t)(at - rows.begin());
+    }
+    if (verb != "play" || start >= rows.size()) {
+        rows = {svc_row_};
+        start = 0;
+    }
+    svc_row_play(svc_target_, rows, start, verb, sheet_.title, now);
+}
+
+void App::svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, uint32_t start, const std::string& verb,
+                       const std::string& title, int64_t now)
+{
+    bool add = verb == "play next" || verb == "add to queue", shuffle = verb == "shuffle";
+    if (rows.empty() || (!add && !shuffle && verb != "play"))
+        return;
+    std::vector<uint32_t> q = svc_queue(id, rows);
+    if (add) {
+        add_tracks(q, verb == "play next", title, now);
+        return;
+    }
+    local_play([this, q, start, shuffle](int64_t at) {
+        if (!(shuffle ? player_->play_source(q, true) : player_->play(q, start)))
+            log_info("funeos: nothing to play\n");
+        poll_player(at);
+    }, now);
+}
+
+bool App::svc_fetch_shown()
+{
+    for (PageId p : {PageId::Service, PageId::SvcArtist, PageId::SvcAlbum})
+        if (in_stack(p) && svc_on(p)->id() == svc_fetch_.id)
+            return true;
+    return false;
+}
+
+void App::svc_fetch_tick(int64_t now)
+{
+    SvcFetch& f = svc_fetch_;
+    if (f.id.empty())
+        return;
+    if (!svc_send_ || !prefs().streaming || !svc_view(f.id) || !svc_fetch_shown()) {
+        f = SvcFetch();
+        return;
+    }
+    for (uint32_t off : f.feed.wants(0, 0)) {
+        uint32_t a = svc_send_->page_get(f.id, f.feed.node(), off, (uint16_t)kSvcWindow);
+        if (!a) {
+            svc_fetch_fail(SvcPageErr::Refused, now);
+            return;
+        }
+        f.feed.asked(off, a);
+    }
+}
+
+bool App::svc_fetch_reply(const SvcPageReply& r, int64_t now)
+{
+    SvcFetch& f = svc_fetch_;
+    if (f.id.empty() || r.id != f.id || !f.feed.waiting(r.ask))
+        return false;
+    if (!prefs().streaming || !svc_fetch_shown()) {
+        f = SvcFetch();
+        return true;
+    }
+    if (r.err != SvcPageErr::None || (r.rows.empty() && r.offset < std::min(r.total, SvcFeed::kAllMax))) {
+        svc_fetch_fail(r.err == SvcPageErr::None ? SvcPageErr::Refused : r.err, now);
+        return true;
+    }
+    f.feed.answer(r);
+    uint32_t n = std::min(f.feed.total(), SvcFeed::kAllMax);
+    for (uint32_t i = 0; i < n; i++)
+        if (!f.feed.row(i))
+            return true;
+    std::vector<SvcRow> rows;
+    for (uint32_t i = 0; i < n; i++)
+        if (f.feed.row(i)->kind == SvcRowKind::Track)
+            rows.push_back(*f.feed.row(i));
+    SvcFetch done = std::move(f);
+    f = SvcFetch();
+    svc_row_play(done.id, rows, 0, done.verb, done.title, now);
+    return true;
+}
+
+void App::svc_fetch_fail(SvcPageErr e, int64_t now)
+{
+    std::string title = svc_fetch_.title;
+    svc_fetch_ = SvcFetch();
+    if (e == SvcPageErr::NoNetwork || e == SvcPageErr::NoCard)
+        toast_.show(now, e == SvcPageErr::NoNetwork ? "no network" : kCardUnavailable, "");
+    else
+        toast_.show(now, kQueueUnchanged, title);
 }
 
 void App::svc_act(SvcPage& pg, DetailPage::Act a, int64_t now)
@@ -3255,6 +3387,7 @@ void App::toggle_favorite(int64_t now)
 void App::add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::string& source, int64_t now,
                      const std::string& origin)
 {
+    svc_fetch_ = SvcFetch();
     int n = player_ ? player_->add(tracks, next, origin) : 0;
     if (n <= 0)
         return;
@@ -3272,6 +3405,7 @@ void App::open_queue(int64_t now)
 
 void App::run_queue_verb(const std::string& verb, uint32_t slot, int64_t now)
 {
+    svc_fetch_ = SvcFetch();
     if (!player_)
         return;
     ListView& l = queue_.pane();
@@ -4440,6 +4574,7 @@ void App::usb_dac_take(int64_t now)
         refuse_usb_dac(now);
         return;
     }
+    svc_fetch_ = SvcFetch();
     usb_dac_page_.open(now);
     usb_dac_rows();
     usb_dac_page_.set_state(usb_dac_, -1, now);
@@ -5989,6 +6124,17 @@ bool App::sheet_target(SheetTarget& t)
         t.slot = (uint32_t)i;
         return true;
     }
+    if (SvcPage* pg = svc_on(top())) {
+        if (!svc_view(pg->id()) || !pg->sheet_row(svc_row_, svc_item_))
+            return false;
+        t.svc_row = true;
+        t.title = svc_row_.title;
+        svc_target_ = pg->id();
+        sheet_verbs_ = {"play", "play next", "add to queue"};
+        if (svc_row_.kind != SvcRowKind::Track)
+            sheet_verbs_.push_back("shuffle");
+        return true;
+    }
     if (top() == PageId::List) {
         uint32_t row, track;
         std::shared_ptr<const Snapshot> lib = hub_.library();
@@ -6280,6 +6426,10 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
     }
     if (sheet_.wifi) {
         wifi_page_.sheet_verb(verb);
+        return;
+    }
+    if (sheet_.svc_row) {
+        svc_row_verb(verb, now);
         return;
     }
     if (verb == "forget") {
@@ -13078,6 +13228,7 @@ void App::set_bt_sending(bool sending)
 
 void App::local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen)
 {
+    svc_fetch_ = SvcFetch();
     if (player_ && !player_->card_ready()) {
         toast_.show(now, kCardUnavailable, "");
         return;
@@ -13094,6 +13245,7 @@ void App::local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen)
 
 void App::local_play(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now, std::function<bool()> keep)
 {
+    svc_fetch_ = SvcFetch();
     if (!player_->card_ready()) {
         toast_.show(now, kCardUnavailable, "");
         return;
@@ -13562,8 +13714,10 @@ void App::take_bt(const BtModel& m, int64_t now)
     if (bt_.up)
         bt_lost_ = false;
     phone_ = bt_phone(bt_, bt_scope());
-    if (phone_.active && !was.active)
+    if (phone_.active && !was.active) {
         phone_active_at_ = now;
+        svc_fetch_ = SvcFetch();
+    }
     nudge(now);
     BtPhone was_view = phone_view_;
     phone_view_ = nudge_ != Nudge::Idle ? nudge_phone_ : phone_;

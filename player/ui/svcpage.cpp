@@ -707,6 +707,11 @@ void SvcPage::switch_pivot(int p, int64_t now)
 
 bool SvcPage::tracks(std::vector<SvcRow>& out, uint32_t& start) const
 {
+    return tracks_from(want_ == Want::Play ? picked_item_ : -1, out, start);
+}
+
+bool SvcPage::tracks_from(int item, std::vector<SvcRow>& out, uint32_t& start) const
+{
     out.clear();
     start = 0;
     if (levels_.empty())
@@ -716,7 +721,7 @@ bool SvcPage::tracks(std::vector<SvcRow>& out, uint32_t& start) const
     auto take = [&](int i, const SvcRow& r) {
         if (r.kind != SvcRowKind::Track)
             return;
-        if (i == picked_item_ && want_ == Want::Play)
+        if (i == item)
             start = (uint32_t)out.size();
         out.push_back(r);
     };
@@ -730,6 +735,23 @@ bool SvcPage::tracks(std::vector<SvcRow>& out, uint32_t& start) const
                 take((int)(w.first + j), w.second[j]);
     }
     return !out.empty();
+}
+
+bool SvcPage::sheet_row(SvcRow& out, int& item) const
+{
+    if (levels_.empty() || (mode_ == Mode::Artist && on_rings_))
+        return false;
+    const ListView& p = pane();
+    const SvcRows& m = rows_[pivot_];
+    item = p.model() && m.count() ? m.item(p.focus_row(), p.focus_col()) : -1;
+    const SvcRow* r = item >= 0 ? feed().row((uint32_t)item) : nullptr;
+    if (!r)
+        return false;
+    bool list = r->kind == SvcRowKind::Album || r->kind == SvcRowKind::Playlist || r->kind == SvcRowKind::Mix;
+    if (r->kind != SvcRowKind::Track && (!list || r->node.empty()))
+        return false;
+    out = *r;
+    return true;
 }
 
 bool SvcPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const

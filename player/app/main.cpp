@@ -693,7 +693,7 @@ struct ShotSvc : SvcSend {
                                             "Low Sun", "Echo Park"};
         static const char* const artists[] = {"Mira Vale", "The Lanterns", "Oslo Rain", "June Harper", "Kite Theory",
                                               "Amber Coast"};
-        bool lng = how == "long" || how == "albumlong";
+        bool lng = how == "long" || how == "albumlong" || how == "sheetlong";
         std::string longt = "An Extremely Long Title That Runs Past The Right Edge Of The Screen";
         std::vector<SvcRow> v;
         auto song = [&](int i, const std::string& by) {
@@ -763,10 +763,11 @@ struct ShotSvc : SvcSend {
             return a;
         }
 #endif
-        r.err = how == "nonetwork" ? SvcPageErr::NoNetwork
-                : how == "refused" ? SvcPageErr::Refused
-                : how == "nocard"  ? SvcPageErr::NoCard
-                                   : SvcPageErr::None;
+        r.err = how == "nonetwork"                                        ? SvcPageErr::NoNetwork
+                : how == "refused"                                        ? SvcPageErr::Refused
+                : how == "nocard"                                         ? SvcPageErr::NoCard
+                : how == "sheetfail" && node.compare(0, 6, "album:") == 0 ? SvcPageErr::Refused
+                                                                          : SvcPageErr::None;
         if (r.err == SvcPageErr::None && how != "nothing") {
             std::vector<SvcRow> all = rows(node, query);
             r.total = (uint32_t)all.size();
@@ -2245,6 +2246,41 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 at += 1800;
                 acts.push_back({at, [&app, how](int t) { app.svc_model(shot_svc_views(how, true), t); }});
                 at += how == "phoneexpired" ? 1500 : 400;
+            }
+        } else if (how.compare(0, 5, "sheet") == 0) {
+            at = knob(1000, 1);
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            if (how == "sheetalbum" || how == "sheetalbumtrack" || how == "sheetfail")
+                pivot(1);
+            else if (how == "sheetartist" || how == "sheetartistsong")
+                pivot(2);
+            else if (how == "sheetplaylist" || how == "sheetmix")
+                pivot(3);
+            if (how == "sheetalbumtrack" || how == "sheetartist" || how == "sheetartistsong") {
+                key(at, Ev::KnobSelect);
+                at += 1800;
+            }
+            if (how == "sheetartistsong") {
+                acts.push_back({at, [&app](int t) { app.svc_artist().switch_pivot(1, t); }});
+                at += 800;
+            }
+            int moves = how == "sheettrack"                                ? 2
+                        : how == "sheetmix"                                ? 5
+                        : how == "sheetartist" || how == "sheetartistsong" ? 3
+                        : how == "sheetalbumtrack"                         ? 1
+                                                                           : 0;
+            for (int i = 0; i < moves; i++) {
+                acts.push_back({at, [&app](int t) { app.event({Ev::KnobCw, t}, t); }});
+                at += 300;
+            }
+            acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+            at += 800;
+            if (how == "sheetfail") {
+                key(at, Ev::KnobSelect);
+                at += 800;
             }
         } else {
             at = knob(1000, 1);

@@ -126,6 +126,7 @@ constexpr int64_t kJackSettleMs = 500;
 constexpr int64_t kLyrOffsetSaveMs = 1000;
 constexpr const char* kFavsUnreadable = "favorites not readable";
 constexpr const char* kFavsUnchanged = "favorites not changed";
+constexpr const char* kQueueUnchanged = "queue not changed";
 constexpr int64_t kBootAnswerMs = 150;
 constexpr int64_t kHoldCapMs = 500;
 constexpr int64_t kArtHoldMs = 587;
@@ -612,7 +613,7 @@ private:
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
              choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false,
-             svc = false, svc_value = false, library = false, playlists = false;
+             svc = false, svc_value = false, svc_row = false, library = false, playlists = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -669,6 +670,15 @@ private:
     void svc_act(SvcPage& pg, DetailPage::Act a, int64_t now);
     void svc_login_act(DetailPage::Act a, int64_t now);
     void svc_play(SvcPage& pg, DetailPage::Act a, int64_t now);
+    std::vector<uint32_t> svc_queue(const std::string& id, const std::vector<SvcRow>& rows);
+    SvcPage* svc_on(PageId id);
+    void svc_row_verb(const std::string& verb, int64_t now);
+    void svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, uint32_t start, const std::string& verb,
+                      const std::string& title, int64_t now);
+    bool svc_fetch_shown();
+    void svc_fetch_tick(int64_t now);
+    bool svc_fetch_reply(const SvcPageReply& r, int64_t now);
+    void svc_fetch_fail(SvcPageErr e, int64_t now);
     void open_svc_sheet(const std::string& id, int64_t now);
     bool svc_sheet_phone(const SvcView& v) const;
     void svc_sheet_menu(const SvcView& v, int64_t now);
@@ -1613,6 +1623,13 @@ private:
     SvcFav np_fav_;
     std::map<uint32_t, SvcFavWrite> fav_writes_;
     std::string svc_target_;
+    SvcRow svc_row_;
+    int svc_item_ = -1;
+    struct SvcFetch {
+        std::string id, verb, title;
+        SvcFeed feed;
+    };
+    SvcFetch svc_fetch_;
     std::vector<std::string> svc_values_;
     std::vector<std::string> svc_keys_;
     std::string svc_key_;

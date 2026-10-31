@@ -74,6 +74,7 @@ Captured on the AP80.
 - TIDAL plays scrobble as card plays
 - Artist photos from the app as the now playing backdrop. Settings > Display > Artist photo. Long press the backdrop to block the photo or pick one on the phone
 - TIDAL rows show covers and artist pictures. A photo from the app wins over the TIDAL picture
+- The row menu on TIDAL tracks, albums, playlists and mixes: play, play next, add to queue, shuffle on albums, playlists and mixes
 - Wi-Fi join, 2.4 GHz, WPA2 or open (TempoTec V1, HiBy R1). Settings > System > Wi-Fi
 - Settings and EQ presets backup to the SD card `Backup` folder, Wi-Fi and pairings stay on the player. Settings > System > Export settings, Import settings
 - Wi-Fi networks from `wifi.txt` on the card root: `ssid=` and `password=` lines, a blank line between networks. Deleted after the import

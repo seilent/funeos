@@ -26,8 +26,9 @@ class SvcTracks {
 public:
     bool load(const std::string& path, uint64_t key = 0);
     bool put(const TrackView& v);
-    bool get(const std::string& path, TrackView& out);
-    void keep(const std::set<std::string>& paths);
+    bool get(const std::string& path, TrackView& out, bool cache = true);
+    void keep(const std::set<std::string>& paths, const std::vector<uint64_t>& history = {});
+    std::vector<TrackView> history(const std::vector<uint64_t>& want);
     bool save();
     bool dirty() const { return !pending_.empty() || evicted_dirty_; }
     bool full() const { return pending_bytes_ >= kSvcTracksPending; }
@@ -64,6 +65,7 @@ private:
     };
 
     bool slot_of(const std::string& path, uint8_t& svc, uint64_t& key, bool add);
+    uint64_t history_id(uint8_t svc, uint64_t key) const;
     Entry* find(uint8_t svc, uint64_t key);
     Pending* find_pending(uint8_t svc, uint64_t key);
     Cached* find_cached(uint8_t svc, uint64_t key);

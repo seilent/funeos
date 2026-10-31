@@ -7,6 +7,8 @@
 
 #include "../link/proto.h"
 #include "../net/url.h"
+#include "../ui/marks.h"
+#include "../ui/player.h"
 
 namespace fd {
 
@@ -188,6 +190,14 @@ void SvcStream::set_pref(const std::string& id, const std::string& key, const st
     p[key] = value;
     prefs_rev++;
     m->set_prefs(id, std::vector<std::pair<std::string, std::string>>(p.begin(), p.end()));
+}
+
+void svc_keep(SvcManager& m, const Player& player, const Marks& marks)
+{
+    std::vector<std::string> paths = player.remote_paths();
+    const std::vector<uint64_t>& h = marks.history();
+    m.keep_tracks(std::set<std::string>(paths.begin(), paths.end()),
+                  std::vector<uint64_t>(h.begin(), h.begin() + (long)std::min(h.size(), kSvcHistoryIds)));
 }
 
 std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)

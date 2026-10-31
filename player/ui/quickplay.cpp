@@ -21,10 +21,17 @@ int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits)
 
 }
 
-void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest)
+void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest,
+                      const SvcRecent& svc)
 {
+    auto key = [this](const QpTile& t) { return t.svc ? t.svc : snap_ ? mark_key(*snap_, t.kind, t.index) : 0; };
+    const QpTile* was = m && m->rev() == rev_ && s == snap_ && svc.rev != svc_rev_ ? focused() : nullptr;
+    QpTile keep = was ? *was : QpTile();
+    uint64_t keep_key = was ? key(keep) : 0;
+    int from = focus_;
     snap_ = std::move(s);
     rev_ = m ? m->rev() : 0;
+    svc_rev_ = svc.rev;
     tiles_v_.clear();
     std::fill(counts_, counts_ + 3, 0);
     unresolved_.clear();
@@ -77,12 +84,27 @@ void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const s
             else
                 unresolved_.push_back(p);
         }
+        size_t at = 0;
         for (uint64_t id : m->history()) {
             if ((size_t)counts_[1] >= kTiles)
                 break;
+            bool near = at++ < kSvcHistoryIds;
             uint32_t i = songs[id];
-            if (i != kNone)
+            if (i != kNone) {
                 add(Kind::Song, i, 1);
+                continue;
+            }
+            const TrackView* v = near && svc.view ? svc.view(id) : nullptr;
+            if (!v)
+                continue;
+            QpTile t;
+            t.section = 1;
+            t.title = v->title;
+            t.svc = id;
+            t.service = v->service;
+            t.art = v->art;
+            tiles_v_.push_back(t);
+            counts_[1]++;
         }
         for (uint32_t a : newest) {
             if ((size_t)counts_[2] >= kTiles)
@@ -91,7 +113,13 @@ void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const s
                 add(Kind::Album, a, 2);
         }
     }
+    for (int i = 0; keep_key && i < count(); i++)
+        if (tiles_v_[i].section == keep.section && tiles_v_[i].kind == keep.kind && key(tiles_v_[i]) == keep_key) {
+            focus_ = i;
+            break;
+        }
     focus_ = std::clamp(focus_, 0, std::max(0, count() - 1));
+    refocus_ = refocus_ || (keep_key && focus_ != from);
     down_ = drag_ = false;
     down_tile_ = -1;
     press_.reset();
@@ -201,9 +229,10 @@ void Quickplay::render(Canvas& c, int64_t now, bool active, bool hide_focus)
         if (y >= kPortraitH || y + side + b <= 0)
             continue;
         const QpTile& t = tiles_v_[i];
-        const Image* img = t.kind == Kind::Song ? tiles_.track(t.index, side)
-                           : t.album != kNone    ? tiles_.get(t.album, side)
-                                                 : nullptr;
+        const Image* img = t.svc                  ? tiles_.service(t.service, t.art, side, SvcArtPrio::Tile)
+                           : t.kind == Kind::Song ? tiles_.track(t.index, side)
+                           : t.album != kNone     ? tiles_.get(t.album, side)
+                                                  : nullptr;
         Rect r{x, y, x + side, y + side};
         draw_art_tile(c, img, r, active && !hide_focus && i == focus_ ? b : 0, tile_zoom(r, press_.draw(i, now)));
     }
@@ -297,6 +326,10 @@ void Quickplay::clamp_focus_to_view()
 
 bool Quickplay::step(int64_t now)
 {
+    if (refocus_) {
+        refocus_ = false;
+        ensure_visible(now, ms(tok::motion_scroll));
+    }
     bool fl = scroll_.flinging();
     bool moved = scroll_.step(now);
     if (fl)
@@ -378,10 +411,18 @@ Quickplay::Act Quickplay::event(const Event& e, int64_t now)
     }
 }
 
+bool Quickplay::shows_art(const std::string& id, const std::string& ref) const
+{
+    for (const QpTile& t : tiles_v_)
+        if (t.svc && t.service == id && t.art == ref && !ref.empty())
+            return true;
+    return false;
+}
+
 bool Quickplay::tracks(const QpTile& t, std::vector<uint32_t>& out) const
 {
     out.clear();
-    if (!snap_)
+    if (!snap_ || t.svc)
         return false;
     if (t.kind == Kind::Song) {
         out.push_back(t.index);

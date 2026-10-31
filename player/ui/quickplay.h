@@ -19,6 +19,8 @@ struct QpTile {
     uint32_t album = kNone;
     int section = 0;
     std::string title;
+    uint64_t svc = 0;
+    std::string service, art;
 };
 
 class Quickplay {
@@ -26,8 +28,11 @@ public:
     enum class Act { None, Play };
 
     Quickplay(Fonts& f, TileCache& t) : fonts_(f), tiles_(t) {}
-    void build(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest);
+    void build(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest,
+               const SvcRecent& svc = {});
     uint32_t built_rev() const { return rev_; }
+    uint64_t built_svc() const { return svc_rev_; }
+    bool shows_art(const std::string& id, const std::string& ref) const;
     void set_status(const std::string& s);
     const std::string& status() const { return status_; }
     void set_waiting(bool on) { waiting_ = on; }
@@ -96,6 +101,8 @@ private:
     bool waiting_ = false;
     std::vector<Pin> unresolved_;
     uint32_t rev_ = 0;
+    uint64_t svc_rev_ = 0;
+    bool refocus_ = false;
     int focus_ = 0;
     Scroll scroll_;
     Velocity vel_;

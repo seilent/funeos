@@ -926,7 +926,7 @@ void SvcManager::end_clear(const std::string& id, Slot& s)
 {
     s.clearing = s.wiped = false;
     s.clear_uid = -1;
-    s.signed_in = -1;
+    s.signed_in = 0;
     s.account.clear();
     s.prefs.clear();
     s.prefs_new = false;
@@ -1695,6 +1695,11 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
         }
         if (views.empty())
             return;
+        for (const TrackView& v : views)
+            if (std::find(hist_ids_.begin(), hist_ids_.end(), svc_history_id(v.path)) != hist_ids_.end()) {
+                hist_[svc_history_id(v.path)] = v;
+                hist_rev_++;
+            }
         Job j;
         j.kind = Job::TracksPut;
         j.key = tracks_key_;
@@ -2066,13 +2071,38 @@ void SvcManager::track_want(const std::string& path)
         want_paths_.insert(path);
 }
 
-void SvcManager::keep_tracks(const std::set<std::string>& paths)
+void SvcManager::keep_tracks(const std::set<std::string>& paths, const std::vector<uint64_t>& history)
+{
+    keep_paths_.assign(paths.begin(), paths.end());
+    if (history != hist_ids_) {
+        hist_ids_ = history;
+        size_t n = hist_.size();
+        for (auto it = hist_.begin(); it != hist_.end();)
+            it = std::find(hist_ids_.begin(), hist_ids_.end(), it->first) == hist_ids_.end() ? hist_.erase(it)
+                                                                                         : std::next(it);
+        if (hist_.size() != n)
+            hist_rev_++;
+    }
+    post_keep();
+}
+
+void SvcManager::post_keep()
 {
     Job j;
     j.kind = Job::TracksKeep;
     j.key = tracks_key_;
-    j.paths.assign(paths.begin(), paths.end());
+    j.paths = keep_paths_;
+    j.ids = hist_ids_;
+    for (uint64_t id : hist_ids_)
+        if (!hist_.count(id))
+            j.want.push_back(id);
     post(std::move(j));
+}
+
+const TrackView* SvcManager::history_view(uint64_t id) const
+{
+    auto it = hist_.find(id);
+    return it == hist_.end() ? nullptr : &it->second;
 }
 
 void SvcManager::track_info(const std::string& id, const std::vector<uint64_t>& keys)
@@ -2298,6 +2328,11 @@ void SvcManager::poll(int64_t now)
         j.key = card_key_;
         j.text = tp;
         post(std::move(j));
+        if (!hist_.empty())
+            hist_rev_++;
+        hist_.clear();
+        if (!hist_ids_.empty() || !keep_paths_.empty())
+            post_keep();
     }
     if (!want_paths_.empty() && !tracks_path_.empty()) {
         Job j;
@@ -2466,6 +2501,14 @@ bool SvcManager::post(Job j)
                     it->paths.insert(it->paths.end(), j.paths.begin(), j.paths.end());
                     return true;
                 }
+        if (j.kind == Job::TracksKeep)
+            for (auto it = jobs_.rbegin(); it != jobs_.rend() && it->kind != Job::TracksLoad &&
+                                           it->kind != Job::CardClose;
+                 ++it)
+                if (it->kind == Job::TracksKeep) {
+                    jobs_.erase(std::next(it).base());
+                    break;
+                }
         auto helper = [](Job::Kind k) {
             return k == Job::File || k == Job::Store || k == Job::Lyrics || k == Job::TracksPut;
         };
@@ -2587,6 +2630,17 @@ void SvcManager::take_done(int64_t now)
                 track_info(e.first, e.second);
             break;
         }
+        case Job::TracksKeep:
+            if (!d.ok || d.key != tracks_key_)
+                break;
+            for (TrackView& v : d.views) {
+                uint64_t id = svc_history_id(v.path);
+                if (!hist_.count(id) && std::find(hist_ids_.begin(), hist_ids_.end(), id) != hist_ids_.end()) {
+                    hist_[id] = std::move(v);
+                    hist_rev_++;
+                }
+            }
+            break;
         case Job::Lyrics:
             if (d.ok && o_.on_lyrics)
                 o_.on_lyrics(d.id, d.key);
@@ -2882,7 +2936,11 @@ void SvcManager::io_loop()
             if (j.key != tracks.key())
                 break;
             std::set<std::string> keep(j.paths.begin(), j.paths.end());
-            tracks.keep(keep);
+            tracks.keep(keep, j.ids);
+            d.ok = ours();
+            if (d.ok)
+                d.views = tracks.history(j.want);
+            track_reads_ = tracks.reads();
             break;
         }
         case Job::Lyrics:

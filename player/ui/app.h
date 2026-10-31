@@ -532,6 +532,7 @@ public:
     const std::string& stream_sub() const { return stream_sub_; }
     void set_svc_send(SvcSend* s);
     void set_svc_art(SvcArt* a);
+    void set_svc_history(const SvcHistory* h) { svc_hist_ = h; }
     void svc_model(const std::vector<SvcView>& v, int64_t now);
     void svc_page_reply(const SvcPageReply& r, int64_t now);
     void svc_fav_reply(const SvcFavReply& r, int64_t now);
@@ -665,6 +666,11 @@ private:
     void stream_tick(int64_t now);
     const SvcView* svc_view(const std::string& id) const;
     bool svc_gone(const std::string& id) const;
+    bool svc_recent(const std::string& id) const;
+    SvcRecent recent() const;
+    uint64_t recent_sig() const;
+    bool qp_stale() const;
+    uint32_t recent_row(uint64_t id, std::string& origin);
     void svc_tick(int64_t now);
     void svc_open(const std::string& id, int64_t now);
     void svc_act(SvcPage& pg, DetailPage::Act a, int64_t now);
@@ -1606,6 +1612,7 @@ private:
     SvcLoginPage svc_login_;
     SvcSend* svc_send_ = nullptr;
     SvcArt* svc_art_ = nullptr;
+    const SvcHistory* svc_hist_ = nullptr;
     std::set<std::string> svc_asked_;
     std::vector<std::string> svc_ahead_;
     std::vector<SvcView> svc_views_;

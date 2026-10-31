@@ -222,7 +222,9 @@ public:
     uint32_t play_event(const std::string& id, const SvcEvent& e);
     const SvcEvents& events() const { return events_; }
     void track_want(const std::string& path);
-    void keep_tracks(const std::set<std::string>& paths);
+    void keep_tracks(const std::set<std::string>& paths, const std::vector<uint64_t>& history);
+    const TrackView* history_view(uint64_t id) const;
+    uint32_t history_rev() const { return hist_rev_; }
     uint32_t track_reads() const { return track_reads_.load(); }
     uint32_t track_asks() const { return track_asks_.load(); }
     size_t track_ram() const { return track_ram_.load(); }
@@ -378,6 +380,7 @@ private:
         std::vector<uint8_t> blob;
         std::vector<TrackView> views;
         std::vector<std::string> paths;
+        std::vector<uint64_t> ids, want;
         std::string ref;
     };
     struct Done {
@@ -428,6 +431,7 @@ private:
     bool post(Job j);
     void run_fault(SvcFault f, int64_t now);
     void flush_events();
+    void post_keep();
     void take_done(int64_t now);
     void io_loop();
     void writer_loop();
@@ -531,6 +535,10 @@ private:
     std::set<std::string> want_paths_;
     std::string tracks_path_;
     uint64_t tracks_key_ = 0;
+    std::vector<std::string> keep_paths_;
+    std::vector<uint64_t> hist_ids_;
+    std::map<uint64_t, TrackView> hist_;
+    uint32_t hist_rev_ = 1;
     std::atomic<uint32_t> track_reads_{0};
     std::atomic<uint32_t> track_asks_{0};
     std::atomic<size_t> track_ram_{0};

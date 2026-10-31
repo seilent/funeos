@@ -868,6 +868,31 @@ struct ShotArt : SvcArt {
     void shown(uint64_t) override {}
 };
 
+struct ShotHistory : SvcHistory {
+    std::map<uint64_t, TrackView> views;
+    uint64_t add(uint64_t key, const std::string& title, const std::string& artist, const std::string& art)
+    {
+        TrackView v;
+        v.path = svc_track_path("tidal", key);
+        v.service = "tidal";
+        v.title = title;
+        v.artist = artist;
+        v.artists = {artist};
+        v.album = "Quiet Harbor";
+        v.dur_ms = 245000;
+        v.art = art;
+        uint64_t id = svc_history_id(v.path);
+        views[id] = v;
+        return id;
+    }
+    const TrackView* view(uint64_t id) const override
+    {
+        auto it = views.find(id);
+        return it == views.end() ? nullptr : &it->second;
+    }
+    uint32_t history_rev() const override { return (uint32_t)views.size(); }
+};
+
 const char* story_peer(const char* name, const char* other)
 {
     return std::string(board::kDeviceName) == name ? other : name;
@@ -1624,6 +1649,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         app.svc_model(shot_svc_views(shot_svc.how, false), 0);
     }
     ShotArt shot_art;
+    ShotHistory shot_hist;
     if (!sf.empty() && sf[0] == "tidal") {
         shot_svc.rows_dir = env("FUNEOS_SHOT_SVCROWS", "");
         app.stream_model(shot_stream(""), 0);
@@ -1633,6 +1659,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         shot_art.art = &art;
         shot_art.pictures = sf.size() > 2 && (sf[2] == "npphoto" || sf[2] == "artsheet");
         app.set_svc_art(&shot_art);
+        app.set_svc_history(&shot_hist);
     }
     app.start(0);
     app.set_led(*board::kLed != 0);
@@ -2355,6 +2382,30 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at += 800;
         }
         end = at + num(1, 500);
+    } else if (kind == "tidal" && f.size() > 2 && (f[2] == "qp" || f[2] == "history")) {
+        seed("full");
+        std::string title = "A TIDAL Song Title Long Enough To Clip At The Right Edge";
+        marks.played(shot_hist.add(0x5a11, title, "Low Sun", ""));
+        for (uint32_t i = 0; snap && i < 2 && i < snap->tracks(); i++)
+            marks.played(snap->track(i).id);
+        std::string art = "c:00000010-0000-4000-8000-000000000010";
+        uint64_t harbor = shot_hist.add(0x5a10, "Signal Waters", "Quiet Harbor", art);
+        marks.played(harbor);
+        if (f[2] == "qp") {
+            tap(1000, peek_x, peek_y);
+            end = 2050 + num(1, 500);
+            if (num(3, 0) > 0)
+                end = knob(1600, num(3, 0)) + num(1, 500);
+        } else {
+            if (f.size() > 3 && f[3] == "play")
+                acts.push_back({900, [&player, &shot_hist, harbor](int) {
+                                    if (const TrackView* v = shot_hist.view(harbor))
+                                        player.play({player.remote().add(RemoteKind::Service, *v)}, 0);
+                                }});
+            int at = knob(1000, 4) + 120;
+            key(at, Ev::KnobSelect);
+            end = at + 1800 + num(1, 500);
+        }
     } else if (kind == "tidal") {
         std::string how = f.size() > 2 ? f[2] : "favorites";
         shot_svc.heart = how;
@@ -6139,7 +6190,7 @@ int main(int argc, char** argv)
     uint32_t svc_link_gen = 0;
     App* svc_app = nullptr;
     std::string svc_path;
-    uint32_t svc_qrev = 0;
+    uint32_t svc_qrev = 0, svc_mrev = 0;
     if (sys_on) {
         SvcOptions svo;
         svo.paths.dir = dirs.data + "/svc";
@@ -6287,6 +6338,7 @@ int main(int argc, char** argv)
         app.set_stream_send(&svc_stream_send);
         app.set_svc_send(&svc_stream_send);
         app.set_svc_art(&svc_stream_send);
+        app.set_svc_history(&svc_stream_send);
         app.stream_model(sm, start_ms);
         svc_views_rev = svc_stream_send.rev;
         app.svc_model(svc_views(*svc, svc_stream_send), start_ms);
@@ -6912,10 +6964,10 @@ int main(int argc, char** argv)
                         svc->lyrics_get(sid, skey);
                     }
                 }
-                if (moved || player.queue_rev() != svc_qrev) {
+                if (moved || player.queue_rev() != svc_qrev || marks.rev() != svc_mrev) {
                     svc_qrev = player.queue_rev();
-                    std::vector<std::string> keep = player.remote_paths();
-                    svc->keep_tracks(std::set<std::string>(keep.begin(), keep.end()));
+                    svc_mrev = marks.rev();
+                    svc_keep(*svc, player, marks);
                 }
             }
 #endif

@@ -193,6 +193,13 @@ size_t SvcTracks::ram() const
     return n;
 }
 
+uint64_t SvcTracks::history_id(uint8_t svc, uint64_t key) const
+{
+    char b[48];
+    int n = snprintf(b, sizeof b, "%s:%016" PRIx64, ids_[svc].c_str(), key);
+    return svc_history_id(std::string_view(b, (size_t)std::clamp(n, 0, (int)sizeof b - 1)));
+}
+
 bool SvcTracks::slot_of(const std::string& path, uint8_t& svc, uint64_t& key, bool add)
 {
     std::string id;
@@ -422,7 +429,7 @@ void SvcTracks::drop_pending()
     dropped_++;
 }
 
-bool SvcTracks::get(const std::string& path, TrackView& out)
+bool SvcTracks::get(const std::string& path, TrackView& out, bool cache)
 {
     uint8_t svc = 0;
     uint64_t key = 0;
@@ -434,6 +441,8 @@ bool SvcTracks::get(const std::string& path, TrackView& out)
     };
     for (size_t i = 0; i < lru_.size(); i++)
         if (lru_[i].key == key && lru_[i].svc == svc) {
+            if (!cache)
+                return parse(lru_[i].rec);
             if (i)
                 std::rotate(lru_.begin(), lru_.begin() + (long)i, lru_.begin() + (long)i + 1);
             return parse(lru_[0].rec);
@@ -444,11 +453,12 @@ bool SvcTracks::get(const std::string& path, TrackView& out)
     std::string rec;
     if (!e || !stored(*e, rec) || !parse(rec))
         return false;
-    lru_put(svc, key, std::move(rec));
+    if (cache)
+        lru_put(svc, key, std::move(rec));
     return true;
 }
 
-void SvcTracks::keep(const std::set<std::string>& paths)
+void SvcTracks::keep(const std::set<std::string>& paths, const std::vector<uint64_t>& history)
 {
     std::vector<std::pair<uint64_t, uint8_t>> k;
     k.reserve(paths.size());
@@ -459,10 +469,38 @@ void SvcTracks::keep(const std::set<std::string>& paths)
             k.push_back({key, svc});
     }
     std::sort(k.begin(), k.end());
+    std::vector<uint64_t> h(history);
+    std::sort(h.begin(), h.end());
+    auto kept = [&](uint8_t svc, uint64_t key) {
+        return std::binary_search(k.begin(), k.end(), std::make_pair(key, svc)) ||
+               (!h.empty() && std::binary_search(h.begin(), h.end(), history_id(svc, key)));
+    };
     for (Entry& e : index_)
-        e.kept = std::binary_search(k.begin(), k.end(), std::make_pair(e.key, e.svc));
+        e.kept = kept(e.svc, e.key);
     for (Pending& p : pending_)
-        p.kept = std::binary_search(k.begin(), k.end(), std::make_pair(p.key, p.svc));
+        p.kept = kept(p.svc, p.key);
+}
+
+std::vector<TrackView> SvcTracks::history(const std::vector<uint64_t>& want)
+{
+    std::vector<TrackView> out;
+    if (want.empty())
+        return out;
+    std::vector<uint64_t> h(want);
+    std::sort(h.begin(), h.end());
+    std::vector<std::string> paths;
+    for (const Entry& e : index_)
+        if (std::binary_search(h.begin(), h.end(), history_id(e.svc, e.key)))
+            paths.push_back(svc_track_path(ids_[e.svc], e.key));
+    for (const Pending& p : pending_)
+        if (!p.stored && std::binary_search(h.begin(), h.end(), history_id(p.svc, p.key)))
+            paths.push_back(svc_track_path(ids_[p.svc], p.key));
+    for (const std::string& p : paths) {
+        TrackView v;
+        if (get(p, v, false))
+            out.push_back(std::move(v));
+    }
+    return out;
 }
 
 void SvcTracks::trim()
@@ -494,7 +532,7 @@ void SvcTracks::trim()
             pending_.erase(pending_.begin());
         }
         if (!any_free && !logged)
-            fprintf(stderr, "funeos: svc: svctracks.bin full with queue rows alone, %zu kept\n", size());
+            fprintf(stderr, "funeos: svc: svctracks.bin full with kept rows alone, %zu kept\n", size());
         logged = logged || !any_free;
         evicted_++;
         evicted_dirty_ = true;

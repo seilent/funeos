@@ -1,11 +1,18 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
+#include "../core/fx.h"
+#include "../lib/remote.h"
 #include "../svc/page.h"
+#include "tokens.h"
 
 namespace fd {
+
+constexpr size_t kSvcHistoryIds = (size_t)(tok::history_rows >> kFxBits);
 
 struct SvcPivotView {
     std::string node, label;
@@ -50,6 +57,18 @@ public:
     virtual void set_pref(const std::string& id, const std::string& key, const std::string& value) = 0;
     virtual uint32_t favorite_get(const std::string& id, uint64_t key) = 0;
     virtual uint32_t favorite_set(const std::string& id, uint64_t key, bool on) = 0;
+};
+
+class SvcHistory {
+public:
+    virtual ~SvcHistory() {}
+    virtual const TrackView* view(uint64_t id) const = 0;
+    virtual uint32_t history_rev() const = 0;
+};
+
+struct SvcRecent {
+    std::function<const TrackView*(uint64_t id)> view;
+    uint64_t rev = 0;
 };
 
 class SvcArt {

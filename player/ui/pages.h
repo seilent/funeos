@@ -109,10 +109,16 @@ private:
     int64_t count_at_ = -1;
 };
 
+struct HistorySvc {
+    uint64_t id = 0;
+    std::string title, artist;
+};
+
 class HistoryRows : public ListModel {
 public:
     std::shared_ptr<const Snapshot> s;
     std::vector<uint32_t> items;
+    std::vector<HistorySvc> svc;
     bool albums = false;
     const Player* player = nullptr;
     const Playing* lit = nullptr;
@@ -127,10 +133,11 @@ public:
     HistoryPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void start();
-    void open(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest, int64_t now);
+    void open(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest, int64_t now,
+              const SvcRecent& svc = {});
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
-    void refresh(const Marks* m, const std::vector<uint32_t>& newest, int64_t now);
-    bool stale(const Marks* m) const { return m && m->rev() != rev_; }
+    void refresh(const Marks* m, const std::vector<uint32_t>& newest, int64_t now, const SvcRecent& svc = {});
+    bool stale(const Marks* m, uint64_t svc = 0) const { return m && (m->rev() != rev_ || svc != svc_rev_); }
     void set_player(const Player* p)
     {
         rows_[0].player = p;
@@ -161,6 +168,7 @@ public:
     void land();
     void set_scratch(Surface s) { scratch_ = s; }
     bool row_target(Kind& k, uint32_t& index) const;
+    bool svc_target(uint64_t& id) const;
     void reset_presses() override
     {
         panes_[0].reset_presses();
@@ -177,7 +185,7 @@ protected:
     Thumb thumb(int64_t now) override { return motion_.thumb(from_thumb_, DetailPage::thumb(now), now); }
 
 private:
-    void load(const Marks* m, const std::vector<uint32_t>& newest);
+    void load(const Marks* m, const std::vector<uint32_t>& newest, const SvcRecent& svc);
     void draw_motion(Canvas& c, int64_t now);
 
     Chrome chrome_;
@@ -188,6 +196,7 @@ private:
     ListView panes_[2];
     int pivot_ = 0, from_pivot_ = 0;
     uint32_t rev_ = 0;
+    uint64_t svc_rev_ = 0;
     std::vector<uint32_t> newest_;
     std::vector<std::pair<uint64_t, uint32_t>> ids_;
     const Snapshot* ids_for_ = nullptr;

@@ -343,7 +343,7 @@ void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> n
 
 void App::rebuild_quickplay()
 {
-    qp_.build(hub_.library(), marks_, newest_);
+    qp_.build(hub_.library(), marks_, newest_, recent());
     qp_dirty();
 }
 
@@ -1252,6 +1252,19 @@ void App::play_tile(int64_t now)
 {
     const QpTile* t = qp_.focused();
     std::vector<uint32_t> tracks;
+    if (t && t->svc) {
+        std::string origin;
+        uint32_t row = recent_row(t->svc, origin);
+        if (row == kNone)
+            return;
+        local_play([this, row, origin](int64_t at) {
+            if (!player_->play({row}, 0, false, origin))
+                log_info("funeos: nothing to play\n");
+            poll_player(at);
+            front_dirty_ = true;
+        }, now);
+        return;
+    }
     if (!player_ || !t || !qp_.tracks(*t, tracks))
         return;
     local_play({std::move(tracks), 0, false, true, {}}, [this](bool ok, int64_t at) {
@@ -1314,9 +1327,14 @@ void App::record_play()
         return;
     std::shared_ptr<const Snapshot> lib = player_->library();
     uint32_t t = player_->track();
-    if (!lib || t >= lib->tracks())
+    const TrackView* v = player_->remote().get(t);
+    uint64_t id = 0, key = 0;
+    if (v && v->kind == RemoteKind::Service && svc_path_key(v->service, v->path, key))
+        id = svc_history_id(svc_track_path(v->service, key));
+    else if (lib && t < lib->tracks())
+        id = lib->track(t).id;
+    else
         return;
-    uint64_t id = lib->track(t).id;
     if (id == last_played_)
         return;
     last_played_ = id;
@@ -1340,7 +1358,7 @@ void App::track_play()
     PlaySample s;
     s.boot_ms = boot_now();
     s.key = player_->key();
-    s.track = v ? std::max<uint64_t>(1, hash64(svc_track_path(v->service, key)))
+    s.track = v ? svc_history_id(svc_track_path(v->service, key))
                 : lib && t < lib->tracks() ? lib->track(t).id : 0;
     s.pos_ms = player_->position_ms();
     s.dur_ms = player_->duration_ms();
@@ -1564,6 +1582,8 @@ void App::svc_art_ready(const std::string& id, const std::string& ref)
         np_.invalidate();
         saver_.invalidate();
     }
+    if (qp_.shows_art(id, ref))
+        qp_dirty();
     for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
         if (pg->shows_art(id, ref))
             pg->invalidate();
@@ -1669,6 +1689,52 @@ bool App::svc_gone(const std::string& id) const
 {
     const SvcView* v = svc_view(id);
     return !v || !prefs().streaming || (v->needs_card && !card_mounted());
+}
+
+bool App::svc_recent(const std::string& id) const
+{
+    const SvcView* v = svc_view(id);
+    return v && v->signed_in != 0 && prefs().streaming && card_mounted();
+}
+
+SvcRecent App::recent() const
+{
+    SvcRecent r;
+    r.rev = recent_sig();
+    if (svc_hist_)
+        r.view = [this](uint64_t id) -> const TrackView* {
+            const TrackView* v = svc_hist_->view(id);
+            return v && svc_recent(v->service) ? v : nullptr;
+        };
+    return r;
+}
+
+uint64_t App::recent_sig() const
+{
+    if (!svc_hist_)
+        return 0;
+    uint64_t h = svc_hist_->history_rev();
+    for (const SvcView& v : svc_views_)
+        if (svc_recent(v.id))
+            h = hash64(v.id, h);
+    return h;
+}
+
+bool App::qp_stale() const
+{
+    return marks_ && (marks_->rev() != qp_.built_rev() || recent_sig() != qp_.built_svc());
+}
+
+uint32_t App::recent_row(uint64_t id, std::string& origin)
+{
+    const TrackView* v = svc_hist_ ? svc_hist_->view(id) : nullptr;
+    if (!player_ || !v || !svc_recent(v->service))
+        return kNone;
+    origin = v->service + ":history";
+    uint32_t row = player_->remote().add(RemoteKind::Service, *v);
+    if (row != kNone)
+        player_->remote_changed();
+    return row;
 }
 
 void App::svc_sheet_tick(int64_t now)
@@ -2227,7 +2293,7 @@ void App::select(int64_t now)
         playlists_.open(hub_.library(), shown_lists_, player_, now);
     } else if (strcmp(name, "history") == 0) {
         id = PageId::History;
-        history_.open(hub_.library(), marks_, newest_, now);
+        history_.open(hub_.library(), marks_, newest_, now, recent());
     } else if (strcmp(name, "bluetooth") == 0) {
         id = PageId::Bt;
         bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
@@ -3448,6 +3514,23 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
         }
         return;
     case DetailPage::Act::Play: {
+        uint64_t sid = 0;
+        if (&pg == &history_ && history_.svc_target(sid)) {
+            std::string origin;
+            uint32_t row = recent_row(sid, origin);
+            if (row == kNone)
+                return;
+            PageId from = top();
+            size_t deep = depth();
+            local_play([this, row, origin, from, deep, now](int64_t at) {
+                bool ok = player_->play({row}, 0, false, origin);
+                if (!ok)
+                    log_info("funeos: nothing to play\n");
+                poll_player(at);
+                auto_now_playing(ok, from, deep, now, at);
+            }, now);
+            return;
+        }
         if (!player_ || !pg.selection(tracks, start))
             return;
         if (&pg == &queue_) {
@@ -11974,7 +12057,7 @@ bool App::animating() const
         return true;
     if (phase_ == Phase::Page && top() == PageId::Hub && hub_.lists_stale(player_))
         return true;
-    if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_))
+    if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_, recent_sig()))
         return true;
     if (phase_ == Phase::Page && top() == PageId::Album && album_.status_stale())
         return true;
@@ -11989,13 +12072,13 @@ bool App::animating() const
         return true;
     if (qp_front_)
         return front_dirty_ || qp_.animating(now_) ||
-               (marks_ && marks_->rev() != qp_.built_rev() && !pan_drag_ && !qp_.pressed());
+               (qp_stale() && !pan_drag_ && !qp_.pressed());
     if (home_press_.stale(now_) || home_items_.stale(now_))
         return true;
     if (alpha256(peek_alpha(now_)) != peek_drawn_ || ring_alpha(now_) != ring_drawn_ || peek_enter_.end() > drawn_at_ ||
         peek_exit_.end() > drawn_at_)
         return true;
-    if (marks_ && marks_->rev() != qp_.built_rev() && !pan_drag_)
+    if (qp_stale() && !pan_drag_)
         return true;
     if (bar_y_.end() > drawn_at_)
         return true;
@@ -12662,7 +12745,7 @@ void App::apply_library(int64_t now)
     pending_.reset();
     turn_gen_++;
     newest_ = std::move(pending_newest_);
-    history_.refresh(marks_, newest_, now);
+    history_.refresh(marks_, newest_, now, recent());
     rebuild_quickplay();
     if (marks_ && hub_.library()->tracks() > 0 && (!pending_card_.gen || pending_card_.scanned))
         for (Pin pin : std::vector<Pin>(qp_.unresolved()))
@@ -12721,8 +12804,7 @@ void App::frame(int64_t now, Presenter& p)
         }
         return;
     }
-    if (marks_ && marks_->rev() != qp_.built_rev() && over_ == Over::None && !pan_moving_ && !pan_drag_ &&
-        (phase_ != Phase::Home || !qp_.pressed()))
+    if (qp_stale() && over_ == Over::None && !pan_moving_ && !pan_drag_ && (phase_ != Phase::Home || !qp_.pressed()))
         rebuild_quickplay();
     bool wanted = storage_wanted();
     bool first = !framed_;
@@ -12828,8 +12910,8 @@ void App::frame(int64_t now, Presenter& p)
         eq_.sync(now);
     else if (EqPane* q = phase_ == Phase::Page ? eq_pane() : nullptr)
         q->sync(now);
-    if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_) && history_.idle(now))
-        history_.refresh(marks_, newest_, now);
+    if (phase_ == Phase::Page && top() == PageId::History && history_.stale(marks_, recent_sig()) && history_.idle(now))
+        history_.refresh(marks_, newest_, now, recent());
     resume_keyboard();
     if (lift_ && over_ == Over::None) {
         lift_->drop(now, ms(tok::motion_scroll), Curve::EaseIn);

@@ -11,10 +11,14 @@
 
 namespace fd {
 
+class Marks;
+class Player;
+
 std::string svc_run_word(const SvcInfo& i, bool needs_card);
+void svc_keep(SvcManager& m, const Player& player, const Marks& marks);
 StreamModel svc_stream(const SvcManager& svc);
 
-struct SvcStream : StreamSend, SvcSend, SvcArt {
+struct SvcStream : StreamSend, SvcSend, SvcArt, SvcHistory {
     SvcManager* m = nullptr;
     uint32_t rev = 0;
     bool sync(bool streaming, StreamModel& out, int64_t now);
@@ -45,6 +49,8 @@ struct SvcStream : StreamSend, SvcSend, SvcArt {
     void bad(const std::string& id, const std::string& ref) override;
     void good(const std::string& id, const std::string& ref) override;
     void shown(uint64_t frame) override;
+    const TrackView* view(uint64_t id) const override { return m ? m->history_view(id) : nullptr; }
+    uint32_t history_rev() const override { return m ? m->history_rev() : 0; }
 };
 
 std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send);

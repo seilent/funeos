@@ -445,6 +445,16 @@ void HistoryRows::fill(int row, Row& out) const
 {
     out.kind = Row::Item;
     uint32_t i = items[(size_t)row];
+    if (remote_track(i)) {
+        const HistorySvc& v = svc[i - kRemoteBase];
+        const TrackView* now = player ? player->remote().get(player->track()) : nullptr;
+        uint64_t key = 0;
+        out.primary = v.title;
+        out.secondary = v.artist;
+        out.accent = now && now->kind == RemoteKind::Service && svc_path_key(now->service, now->path, key) &&
+                     svc_history_id(svc_track_path(now->service, key)) == v.id;
+        return;
+    }
     if (!s)
         return;
     if (albums) {
@@ -461,6 +471,8 @@ void HistoryRows::fill(int row, Row& out) const
 uint64_t HistoryRows::key(int row, int) const
 {
     uint32_t i = items[(size_t)row];
+    if (remote_track(i))
+        return svc[i - kRemoteBase].id >> 1;
     return (albums ? album_key(*s, i) : s->track(i).id) >> 1;
 }
 
@@ -486,13 +498,15 @@ void HistoryPage::start()
     }
 }
 
-void HistoryPage::load(const Marks* m, const std::vector<uint32_t>& newest)
+void HistoryPage::load(const Marks* m, const std::vector<uint32_t>& newest, const SvcRecent& svc)
 {
     newest_ = newest;
     rev_ = m ? m->rev() : 0;
+    svc_rev_ = svc.rev;
     for (HistoryRows& r : rows_) {
         r.s = snap_;
         r.items.clear();
+        r.svc.clear();
     }
     if (!snap_)
         return;
@@ -504,12 +518,21 @@ void HistoryPage::load(const Marks* m, const std::vector<uint32_t>& newest)
             std::sort(ids_.begin(), ids_.end());
             ids_for_ = snap_.get();
         }
+        size_t at = 0;
         for (uint64_t id : m->history()) {
             if (rows_[0].items.size() >= kRows)
                 break;
+            bool near = at++ < kSvcHistoryIds;
             auto it = std::lower_bound(ids_.begin(), ids_.end(), std::make_pair(id, 0u));
-            if (it != ids_.end() && it->first == id)
+            if (it != ids_.end() && it->first == id) {
                 rows_[0].items.push_back(it->second);
+                continue;
+            }
+            const TrackView* v = near && svc.view ? svc.view(id) : nullptr;
+            if (v) {
+                rows_[0].items.push_back(kRemoteBase + (uint32_t)rows_[0].svc.size());
+                rows_[0].svc.push_back({id, v->title, v->artist});
+            }
         }
     }
     for (uint32_t a : newest)
@@ -518,10 +541,10 @@ void HistoryPage::load(const Marks* m, const std::vector<uint32_t>& newest)
 }
 
 void HistoryPage::open(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest,
-                       int64_t now)
+                       int64_t now, const SvcRecent& svc)
 {
     snap_ = std::move(s);
-    load(m, newest);
+    load(m, newest, svc);
     lit_.update(rows_[0].player, snap_, nullptr);
     for (int i = 0; i < 2; i++) {
         panes_[i].reset_model(&rows_[i], now, 0);
@@ -542,16 +565,17 @@ void HistoryPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
     for (int i = 0; i < 2; i++) {
         rows_[i].s = snap_;
         rows_[i].items.clear();
+        rows_[i].svc.clear();
         panes_[i].reset_model(&rows_[i], now);
     }
     rev_ = 0;
     dirty_ = true;
 }
 
-void HistoryPage::refresh(const Marks* m, const std::vector<uint32_t>& newest, int64_t now)
+void HistoryPage::refresh(const Marks* m, const std::vector<uint32_t>& newest, int64_t now, const SvcRecent& svc)
 {
     uint64_t keys[2] = {panes_[0].focus_key(), panes_[1].focus_key()};
-    load(m, newest);
+    load(m, newest, svc);
     for (int i = 0; i < 2; i++)
         panes_[i].reset_model(&rows_[i], now, keys[i]);
     dirty_ = true;
@@ -687,6 +711,18 @@ bool HistoryPage::row_target(Kind& k, uint32_t& index) const
         return false;
     k = pivot_ == 0 ? Kind::Song : Kind::Album;
     index = rows_[pivot_].items[(size_t)p.focus_row()];
+    return !remote_track(index);
+}
+
+bool HistoryPage::svc_target(uint64_t& id) const
+{
+    const ListView& p = panes_[pivot_];
+    if (p.model()->count() == 0)
+        return false;
+    uint32_t i = rows_[pivot_].items[(size_t)p.focus_row()];
+    if (!remote_track(i))
+        return false;
+    id = rows_[pivot_].svc[i - kRemoteBase].id;
     return true;
 }
 

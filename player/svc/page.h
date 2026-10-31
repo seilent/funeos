@@ -1,10 +1,14 @@
 #pragma once
+#include <algorithm>
 #include <cinttypes>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <string_view>
 #include <vector>
+
+#include "../lib/util.h"
 
 namespace fd {
 
@@ -19,6 +23,8 @@ inline std::string svc_track_path(const std::string& id, uint64_t key)
     snprintf(b, sizeof b, "%016" PRIx64, key);
     return id + ":" + b;
 }
+
+inline uint64_t svc_history_id(std::string_view path) { return std::max<uint64_t>(1, hash64(path)); }
 
 inline std::string svc_page_file(const std::string& node)
 {

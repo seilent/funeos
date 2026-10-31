@@ -101,6 +101,7 @@ private:
     SvcArt* svc_art_ = nullptr;
     RemoteArt remote_;
     std::unordered_map<uint64_t, std::pair<std::string, std::string>> svc_refs_;
+    size_t svc_sweep_at_ = 0;
     uint32_t pin_track_ = kNone;
     std::shared_ptr<const Snapshot> snap_;
     std::string root_;

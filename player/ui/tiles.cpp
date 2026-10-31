@@ -1,6 +1,7 @@
 #include "tiles.h"
 
 #include <algorithm>
+#include <unordered_set>
 
 #include "../lib/util.h"
 
@@ -170,8 +171,14 @@ bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px,
         if (kThumbSizes[i] == px)
             out.want |= 1u << i;
     out.thumbs = false;
-    if (svc_refs_.size() >= kTrackSources * 4)
-        svc_refs_.clear();
+    if (svc_refs_.size() >= std::max(kTrackSources * 4, svc_sweep_at_)) {
+        std::unordered_set<uint64_t> busy;
+        for (const auto& p : pending_)
+            busy.insert(p.second.src.id);
+        for (auto it = svc_refs_.begin(); it != svc_refs_.end();)
+            it = busy.count(it->first) ? std::next(it) : svc_refs_.erase(it);
+        svc_sweep_at_ = svc_refs_.size() + kTrackSources * 2;
+    }
     svc_refs_[out.id] = {id, ref};
     return true;
 }

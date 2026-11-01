@@ -97,6 +97,8 @@ done
 tar -C "$cache/src" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=go-w,a+rX --format=gnu \
     --transform "s|^demac-$rev|libdemac-${rev:0:8}|" -cf - "demac-$rev" | gzip -n > "$dst/libdemac-${rev:0:8}.tar.gz"
 
+qr_rev=$(sed -n 's/^qr_rev=//p' "$repo/player/build.sh")
+[[ $qr_rev =~ ^[0-9a-f]{40}$ ]] || die "no qr_rev in player/build.sh"
 missing=0
 : > "$tmp/keep"
 while read -r n; do
@@ -112,7 +114,7 @@ while read -r n; do
         continue
     else
         src=
-        for c in "$cache/$n" "$cache/src/$n" "$cache/inc/$n"; do
+        for c in "$cache/src/qrcodegen-${qr_rev:0:8}/$n" "$cache/$n" "$cache/src/$n" "$cache/inc/$n"; do
             [[ -f $c ]] && src=$c && break
         done
         [[ $n == OFL.txt ]] && src=$cache/Selawik-LICENSE.txt

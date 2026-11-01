@@ -133,7 +133,7 @@ void EqPane::build(int64_t now, uint64_t focus)
                        !store_ || store_->on(p) ? "on" : "off"});
     }
     out.push_back({ERow::Mode, -1, EqField::Type, "mode", graphic ? "graphic" : "parametric"});
-    ERow head{ERow::Headroom, -1, EqField::Type, "total preamp", ""}, peak{ERow::Peak, -1, EqField::Type, "peak gain", ""};
+    ERow head{ERow::Headroom, -1, EqField::Type, "total", ""}, peak{ERow::Peak, -1, EqField::Type, "peak gain", ""};
     peak_line_.clear();
     bool headed = false, peaked = false;
     if (store_) {

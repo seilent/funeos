@@ -16,6 +16,7 @@ namespace fd {
 namespace {
 
 const char* const kStrings[] = {"00\n", "01\n", "64\n", "6401\n", "6402\n", "6403\n", "6404\n", "6405\n"};
+const char* const kSpeeds[] = {"780\n", "500\n", "300\n"};
 
 bool hex2(const std::string& s, size_t& at, int& v)
 {
@@ -250,6 +251,92 @@ void Charge::write(int code)
         return;
     stopped_ = true;
     fprintf(stderr, "funeos: charge writes stopped after 3 failures\n");
+}
+
+const char* speed_string(int ma)
+{
+    for (const char* k : kSpeeds)
+        if (atoi(k) == ma)
+            return k;
+    return nullptr;
+}
+
+int speed_parse(const std::string& s)
+{
+    std::string t = trim(s);
+    if (t.empty() || t.size() > 5 || t.find_first_not_of("0123456789") != std::string::npos)
+        return -1;
+    return atoi(t.c_str());
+}
+
+FileSpeedOps::FileSpeedOps(const std::string& path, WriteFn w) : path_(path), write_(w ? w : ::write) {}
+
+bool FileSpeedOps::exists() { return access(path_.c_str(), F_OK) == 0; }
+
+int FileSpeedOps::read() { return speed_parse(read_small(path_)); }
+
+bool FileSpeedOps::put(const char* s)
+{
+    const char* k = nullptr;
+    for (const char* x : kSpeeds)
+        if (s && strcmp(s, x) == 0)
+            k = x;
+    if (!k)
+        return false;
+    int fd = ::open(path_.c_str(), O_WRONLY | O_TRUNC | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    size_t n = strlen(k);
+    bool ok = write_(fd, k, n) == (ssize_t)n;
+    ::close(fd);
+    return ok;
+}
+
+void ChargeSpeed::start()
+{
+    started_ = true;
+    if (!ops_.exists()) {
+        log_info("funeos: charge speed unavailable, no constant_charge_current_max\n");
+        return;
+    }
+    int r = ops_.read();
+    if (r < 100 || r > 2000) {
+        fprintf(stderr, "funeos: charge speed unavailable, constant_charge_current_max reads %d\n", r);
+        return;
+    }
+    avail_ = true;
+    if (pref_ ? r != pref_ : r == 500 || r == 300)
+        write(pref_ ? pref_ : normal_);
+}
+
+void ChargeSpeed::set(int ma)
+{
+    int v = ma == 500 || ma == 300 ? ma : 0;
+    if (v == pref_)
+        return;
+    pref_ = v;
+    if (started_ && avail_)
+        write(pref_ ? pref_ : normal_);
+}
+
+void ChargeSpeed::write(int ma)
+{
+    const char* s = speed_string(ma);
+    if (!s)
+        return;
+    log_info("funeos: charge speed write %d\n", ma);
+    const char* why = nullptr;
+    if (!ops_.put(s)) {
+        why = "short write";
+    } else {
+        int r = ops_.read();
+        if (r < 0)
+            why = "readback unreadable";
+        else if (r != ma)
+            why = "readback differs";
+    }
+    if (why)
+        fprintf(stderr, "funeos: charge speed write %d failed, %s\n", ma, why);
 }
 
 }

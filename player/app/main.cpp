@@ -1698,6 +1698,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     app.start(0);
     app.set_led(*board::kLed != 0);
     app.set_charge(*board::kAxpReg != 0);
+    app.set_speed_ok(*board::kChargeCurrent != 0);
     ShotPhone phone;
     int64_t link_t = 0;
     ShotLinkSvc shot_link_svc;
@@ -1731,6 +1732,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     if (std::find(f.begin(), f.end(), "chargeon") != f.end()) {
         Prefs pr = shot_prefs.get();
         pr.charge_limit = true;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+    }
+    if (std::find(f.begin(), f.end(), "speed300") != f.end()) {
+        Prefs pr = shot_prefs.get();
+        pr.charge_speed = 300;
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
     }
@@ -2785,6 +2792,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 {"codec", K::BtCodec},           {"gain", K::Gain},           {"dsdoutput", K::DsdOutput},
                 {"width", K::Width},             {"priority", K::OutputPriority}, {"scrobble", K::Scrobble},
                 {"chargelimit", K::ChargeLimit}, {"navbar", K::NavBar}, {"navorder", K::NavOrder},
+                {"chargespeed", K::ChargeSpeed},
                 {"navbutton", K::NavButton},     {"bootlogo", K::BootLogo},
             };
             K k = K::None;
@@ -2946,10 +2954,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             at = mode == "swap" ? out_at : at + 600;
         } else if (how == "focus") {
             std::string which = f.size() > 3 ? f[3] : "";
-            K fk = which == "playthrough" ? K::PlayThrough
-                   : which == "statvol"   ? K::StatusVolume
-                   : which == "eareq"     ? K::EarEq
-                                          : K::None;
+            K fk = which == "playthrough"   ? K::PlayThrough
+                   : which == "statvol"     ? K::StatusVolume
+                   : which == "eareq"       ? K::EarEq
+                   : which == "chargespeed" ? K::ChargeSpeed
+                                            : K::None;
             if (fk == K::None) {
                 fprintf(stderr, "shot: unknown settings focus %s\n", which.c_str());
                 return 2;
@@ -5655,7 +5664,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
-                        "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a max30 field MAX VOLUME 30; "
+                        "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
         return 2;
     }
@@ -6311,6 +6320,7 @@ int main(int argc, char** argv)
     int64_t light_at = -1, log_at = 0;
     if (sys) {
         sys->set_charge_limit(prefs.get().charge_limit);
+        sys->set_charge_speed(prefs.get().charge_speed);
         sys->start(now_ns() / 1000000);
         sys->set_usb_mode(prefs.get().usb_mode, false);
         sys->set_usb_feedback(prefs.get().usb_feedback);
@@ -6354,6 +6364,7 @@ int main(int argc, char** argv)
         app.set_sys(link.get());
         sys->set_mtp_hook([&app] { return app.mtp_starting(); });
         app.set_charge(sys->charge_available());
+        app.set_speed_ok(sys->speed_ok());
     }
     app.eq_store().attach(&persist, dirs.data, dirs.root);
     rd.eq = &app.eq_store();

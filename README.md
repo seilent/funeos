@@ -96,6 +96,7 @@ Captured on the AP80.
 - Sleep timer, idle shutdown
 - Power off shows POWERING OFF until the power is cut
 - Charge limit: charging stops at 4.20 V (TempoTec V1, HiBy R1). Settings > Power > Charge limit
+- Charge speed: normal, 500 mA or 300 mA (TempoTec V1, HiBy R1). Settings > Power > Charge speed
 - Status clock, 24 or 12 hour, battery percent and volume. Settings > Display
 - Status LED by stream rate, codec and charging (TempoTec V1, HiBy R1). Settings > Display > LED
 - Quickplay panel on or off. Settings > Display > Quickplay

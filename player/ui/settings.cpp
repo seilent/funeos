@@ -183,6 +183,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Idle:
     case Key::WhenIdle:
     case Key::ChargeLimit:
+    case Key::ChargeSpeed:
     case Key::LockKnob:
     case Key::OffKeys:
     case Key::BootLogo:
@@ -330,6 +331,9 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         row(Key::WhenIdle, "when idle", prefs_.when_idle == WhenIdle::Sleep ? "sleep" : "power off", false);
     if (*board::kAxpReg && info_.charge)
         row(Key::ChargeLimit, "charge limit", prefs_.charge_limit ? "4.20 v" : "off", false);
+    if (*board::kChargeCurrent && info_.speed)
+        row(Key::ChargeSpeed, "charge speed",
+            prefs_.charge_speed ? std::to_string(prefs_.charge_speed) + " ma" : std::string("normal"), false);
     row(Key::LockKnob, "lock volume", prefs_.lock_knob ? "on" : "off", false);
     row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
     row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
@@ -740,6 +744,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::OutputPriority:
     case Key::Scrobble:
     case Key::ChargeLimit:
+    case Key::ChargeSpeed:
     case Key::BootLogo:
     case Key::PlayThrough:
         return RowKind::Draft;
@@ -826,6 +831,8 @@ std::vector<int> SettingsPage::codes(Key k) const
         return c;
     case Key::Gain:
         return {(int)OutputGain::High, (int)OutputGain::Mid, (int)OutputGain::Low};
+    case Key::ChargeSpeed:
+        return {0, 500, 300};
     case Key::Width:
         return std::vector<int>(std::begin(kWidths), std::end(kWidths));
     case Key::Led:
@@ -934,6 +941,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.when_idle == WhenIdle::Sleep;
     case Key::ChargeLimit:
         return p.charge_limit;
+    case Key::ChargeSpeed:
+        return p.charge_speed;
     case Key::Accent:
         return p.accent_hue;
     default:
@@ -1068,6 +1077,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::ChargeLimit:
         p.charge_limit = v != 0;
+        break;
+    case Key::ChargeSpeed:
+        p.charge_speed = v == 500 || v == 300 ? v : 0;
         break;
     case Key::Accent:
         p.accent_hue = v;

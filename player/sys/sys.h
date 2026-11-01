@@ -74,7 +74,7 @@ enum class PowerOff { Started, NeedConfirm, Refused };
 class Sys : private SdHooks {
 public:
     Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, const std::string& data_dir,
-        SysOps& ops, SysReaders& r, ChargeOps* charge = nullptr);
+        SysOps& ops, SysReaders& r, ChargeOps* charge = nullptr, SpeedOps* speed = nullptr);
     bool open();
     int fd() const { return sock_.fd(); }
     void start(int64_t now_ms);
@@ -170,6 +170,8 @@ public:
         cable_ = cable();
         charge_.set(on, cable_);
     }
+    bool speed_ok() const { return speed_.available(); }
+    void set_charge_speed(int ma) { speed_.set(ma); }
 
 private:
     bool charge_full() const { return charge_.done() && cable_ && cable(); }
@@ -216,6 +218,8 @@ private:
     Battery batt_;
     AxpOps axp_;
     Charge charge_;
+    FileSpeedOps speed_ops_;
+    ChargeSpeed speed_;
     UeventSocket sock_;
     std::deque<Uevent> pending_;
     std::deque<SysEvent> ev_;

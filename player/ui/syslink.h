@@ -37,6 +37,7 @@ public:
     virtual bool set_usb_mode(UsbMode m) = 0;
     virtual void set_usb_feedback(bool on) = 0;
     virtual void set_charge_limit(bool on) { (void)on; }
+    virtual void set_charge_speed(int ma) { (void)ma; }
     virtual PowerOff power_off(bool confirmed) = 0;
     virtual void power_off_now() = 0;
     virtual bool power_pending() const { return false; }
@@ -84,6 +85,7 @@ public:
     bool set_usb_mode(UsbMode m) override { return s_.set_usb_mode(m); }
     void set_usb_feedback(bool on) override { s_.set_usb_feedback(on); }
     void set_charge_limit(bool on) override { s_.set_charge_limit(on); }
+    void set_charge_speed(int ma) override { s_.set_charge_speed(ma); }
     PowerOff power_off(bool confirmed) override { return s_.power_off(confirmed); }
     void power_off_now() override { s_.power_off_now(false); }
     bool power_pending() const override { return s_.power_pending(); }

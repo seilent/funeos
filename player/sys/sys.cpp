@@ -49,12 +49,16 @@ const char* note_name(SdNote n)
 
 }
 
+static_assert(!board::kChargeCurrent[0] || board::kChargeNormal == 780,
+              "kChargeNormal must be in the charge speed table");
+
 Sys::Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, const std::string& data_dir,
-         SysOps& ops, SysReaders& r, ChargeOps* charge)
+         SysOps& ops, SysReaders& r, ChargeOps* charge, SpeedOps* speed)
     : r_(r), ops_(ops), sd_(SdPaths::at(root, run_dir, data_dir), ops, *this), mtp_(MtpPaths::at(root, run_dir), ops),
       usb_(UsbPaths::at(root, run_dir, dev_dir), sd_, ops, &mtp_),
       batt_(BatteryPaths::at(root, dev_dir)), axp_(root + board::kAxpReg, root + board::kAxpVoltage),
-      charge_(charge ? *charge : axp_), upt_root_(root + board::kMount)
+      charge_(charge ? *charge : axp_), speed_ops_(root + board::kChargeCurrent),
+      speed_(speed ? *speed : speed_ops_, board::kChargeNormal), upt_root_(root + board::kMount)
 {
 }
 
@@ -67,6 +71,8 @@ void Sys::start(int64_t now)
     cable_ = cable();
     if (*board::kAxpReg)
         charge_.start(cable_);
+    if (*board::kChargeCurrent)
+        speed_.start();
     std::string rel = trim(read_small(sd_.paths().release));
     ::unlink(sd_.paths().release.c_str());
     sd_.reconcile();

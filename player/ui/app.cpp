@@ -4558,6 +4558,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     if (!jack_detect_ && p.output_priority == OutputPriority::Newest)
         p.output_priority = prefs().output_priority;
     bool was = prefs().companion, feedback = prefs().usb_feedback, charge = prefs().charge_limit;
+    int speed = prefs().charge_speed;
     NavOrder nav_order = prefs().nav_order;
     NavButton nav_button = prefs().nav_button;
     int boot = prefs().boot_logo;
@@ -4586,6 +4587,8 @@ void App::apply_prefs(const Prefs& in, int64_t now)
         sys_->set_usb_feedback(p.usb_feedback);
     if (p.charge_limit != charge && sys_)
         sys_->set_charge_limit(p.charge_limit);
+    if (p.charge_speed != speed && sys_)
+        sys_->set_charge_speed(p.charge_speed);
     apply_boot_logo(boot, p.boot_logo);
     post_output();
     player_prefs(p);
@@ -4901,6 +4904,7 @@ SettingsInfo App::settings_info() const
     i.nos = player_ ? player_->has_nos() : board::kNosFilter >= 0;
     i.led = led_ok_;
     i.charge = charge_ok_;
+    i.speed = speed_ok_;
     i.version = version_;
     i.binary = binary_;
     i.root = root_;

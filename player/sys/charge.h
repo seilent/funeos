@@ -59,4 +59,42 @@ private:
     bool bad_logged_ = false, zero_logged_ = false;
 };
 
+class SpeedOps {
+public:
+    virtual ~SpeedOps() {}
+    virtual bool exists() = 0;
+    virtual int read() = 0;
+    virtual bool put(const char* s) = 0;
+};
+
+class FileSpeedOps : public SpeedOps {
+public:
+    explicit FileSpeedOps(const std::string& path, WriteFn w = nullptr);
+    bool exists() override;
+    int read() override;
+    bool put(const char* s) override;
+
+private:
+    std::string path_;
+    WriteFn write_;
+};
+
+const char* speed_string(int ma);
+int speed_parse(const std::string& s);
+
+class ChargeSpeed {
+public:
+    ChargeSpeed(SpeedOps& ops, int normal) : ops_(ops), normal_(normal) {}
+    void start();
+    void set(int ma);
+    bool available() const { return avail_; }
+
+private:
+    void write(int ma);
+
+    SpeedOps& ops_;
+    int normal_, pref_ = 0;
+    bool started_ = false, avail_ = false;
+};
+
 }

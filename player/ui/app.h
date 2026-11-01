@@ -468,6 +468,7 @@ public:
     void jack_wake(JackState s, int64_t now);
     void set_led(bool writable) { led_ok_ = writable; }
     void set_charge(bool available) { charge_ok_ = available; }
+    void set_speed_ok(bool available) { speed_ok_ = available; }
     void set_jack_detect(bool on) { jack_detect_ = on; }
     LedState led_state() const;
     void set_clock(std::function<int64_t()> wall, std::function<bool(int64_t)> set)
@@ -1460,7 +1461,7 @@ private:
     bool toast_touch_ = false;
     fx toast_x_ = 0, toast_y_ = 0;
     int64_t toast_at_ = 0;
-    bool off_ = false, black_pending_ = false, led_ok_ = false, charge_ok_ = false;
+    bool off_ = false, black_pending_ = false, led_ok_ = false, charge_ok_ = false, speed_ok_ = false;
     SleepFacts sleep_facts_;
     int64_t off_at_ = 0, sleep_from_ = 0;
     bool sleep_logged_ = false, menu_sleep_ = false;

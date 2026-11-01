@@ -19,7 +19,7 @@ namespace {
 const char* kSecretKeys[] = {"btLastPhone", "btLastPhoneName", "btLastHeadset", "btPhonesA2dp", "companionPhone"};
 const char* kLoudKeys[] = {"replaygain", "crossfeed", "tube", "outputPriority", "dsdOutput", "usbOutput", "btAudio"};
 const char* kBoardKeys[] = {"maxVolume", "powerOnVolume", "powerOnScale", "balance", "outputGain",
-                            "digitalFilter", "size", "led", "chargeLimit"};
+                            "digitalFilter", "size", "led", "chargeLimit", "chargeSpeed"};
 const std::vector<std::string> kImportKeys = {"eqHeadphones",        "eqBluetooth",        "eqModeHeadphones",
                                               "eqModeBluetooth",     "eqGraphicHeadphones", "eqGraphicBluetooth",
                                               "size",                "btCodec",             "btCodecHeadphones",
@@ -73,6 +73,8 @@ bool louder_balance(const std::string& was, const std::string& to)
     int a = atoi(was.c_str()), b = atoi(to.c_str());
     return a != 0 && (b == 0 || (a < 0) != (b < 0) || std::abs(b) < std::abs(a));
 }
+
+int speed_rank(const std::string& v) { return v == "300" ? 2 : v == "500" ? 1 : 0; }
 
 fa::EqProfile combined(const EqProfileI* corr, const EqProfileI* user)
 {
@@ -247,6 +249,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         keep = keep || (listed(kLoudKeys, std::size(kLoudKeys), k) && differs);
         keep = keep || (k == "stereoWidth" && differs && known[k] != "off");
         keep = keep || (k == "chargeLimit" && differs && kv.second != "4200");
+        keep = keep || (k == "chargeSpeed" && differs && speed_rank(kv.second) < speed_rank(known[k]));
         keep = keep || (k == "balance" && differs && louder_balance(known[k], kv.second));
         if (keep) {
             stayed = stayed || differs;

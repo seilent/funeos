@@ -92,6 +92,8 @@ constexpr std::array<LedPwm, 0> kLedPwm{};
 constexpr const char* kPowerSupply = "/sys/class/power_supply";
 constexpr const char* kAxpReg = "/sys/class/axp/axp_reg";
 constexpr const char* kAxpVoltage = "/sys/module/axp2101/parameters/charge_voltage_limit";
+constexpr const char* kChargeCurrent = "/sys/class/power_supply/usb/constant_charge_current_max";
+constexpr int kChargeNormal = 780;
 constexpr const char* kCardPresent = "/sys/bus/platform/drivers/md_ingenic,mmc/md_ingenic,mmc.1/present";
 constexpr Gadget kGadget = Gadget::Configfs;
 constexpr const char* kGadgetPath = "/sys/kernel/config/usb_gadget/adb_demo";

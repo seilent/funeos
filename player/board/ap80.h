@@ -93,6 +93,8 @@ constexpr std::array<LedPwm, 0> kLedPwm{};
 constexpr const char* kPowerSupply = "/sys/class/power_supply";
 constexpr const char* kAxpReg = "";
 constexpr const char* kAxpVoltage = "";
+constexpr const char* kChargeCurrent = "";
+constexpr int kChargeNormal = 0;
 constexpr const char* kCardPresent = "/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present";
 constexpr Gadget kGadget = Gadget::AndroidUsb;
 constexpr const char* kGadgetPath = "/sys/class/android_usb/android0";

@@ -101,7 +101,8 @@ private:
         int px, rank;
     };
     struct Cell {
-        int64_t gap = -1, seen = -1, art = -1;
+        int64_t gap = -1, seen = -1, art = -1, worst = 0;
+        uint32_t last = ~0u;
         bool hit = false;
         ArtPath path = ArtPath::Decoded;
     };
@@ -110,8 +111,8 @@ private:
         std::unordered_map<uint64_t, Cell> cells;
         std::vector<int64_t> settles;
         int64_t offset = 0, moved = -1;
-        bool settling = false, still = false, gaps = false;
-        uint32_t frames = 0, cancelled = 0, stale = 0;
+        bool settling = false, still = false, gaps = false, clean = false;
+        uint32_t frames = 0, cancelled = 0, stale = 0, draws = 0;
         size_t queue = 0;
     };
     struct TrackArt {

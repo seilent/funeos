@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "../core/log.h"
 #include "../lib/library.h"
 #include "../lib/util.h"
 #include "accent.h"
@@ -990,8 +991,14 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
                         tiles_.ask(album, tile, rank + (i - 1) * cols + col);
                 }
         }
-        if (grid)
-            tiles_.keep(&pane, set_ == HubSet::Search ? "search albums" : "albums", now, pane.offset(), !pane.moving());
+        if (grid) {
+            const char* name = set_ == HubSet::Search ? "search albums" : "albums";
+            tiles_.keep(&pane, name, now, pane.offset(), !pane.moving());
+            if (last == n - 1 && !bottom_said_ && log_info_on()) {
+                bottom_said_ = true;
+                log_info("funeos: %s grid bottom row %d shown\n", name, last);
+            }
+        }
         if (set_ == HubSet::Search && hits_ && !static_cast<const QueryModel*>(pane.model())->hits()) {
             std::string word = std::string("no ") + kPivotNames[pivot_] + " found";
             pos64 top = (pos64)tok::contentTop + pane.pitch() - pane.offset();

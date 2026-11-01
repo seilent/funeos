@@ -255,7 +255,7 @@ private:
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0, grid_off_ = 0;
-    bool grid_up_ = false;
+    bool grid_up_ = false, bottom_said_ = false;
     bool touch_content_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
 };

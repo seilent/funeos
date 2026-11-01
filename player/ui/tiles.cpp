@@ -153,15 +153,21 @@ void TileCache::note(const void* pane, uint64_t k, int64_t now)
         return;
     Pane& st = panes_[pane];
     Cell& c = st.cells[k];
+    bool run = c.last != ~0u && c.last + 1 >= st.draws;
+    c.last = st.draws;
     if (e == map_.end()) {
         st.gaps = true;
-        if (c.gap < 0 && c.art < 0)
-            c.gap = now;
-        if (c.art < 0)
+        if (c.art < 0) {
+            if (c.gap < 0 || !run)
+                c.gap = now;
             c.seen = now;
+            c.worst = std::max(c.worst, now - c.gap);
+        }
     } else if (c.art < 0) {
         c.art = now;
         c.hit = c.gap < 0;
+        if (run && c.gap >= 0)
+            c.worst = std::max(c.worst, now - c.gap);
         c.path = e->second.path;
     }
 }
@@ -212,18 +218,24 @@ void TileCache::keep(const void* pane, const char* name, int64_t now, int64_t of
     if (st.gaps)
         st.frames++;
     if (st.moved < 0 || offset != st.offset) {
-        if (st.settling && st.still)
+        if (st.settling && st.still) {
             st.settles.push_back(now - st.moved);
+            log_info("funeos: %s settle %lld ms, cut by a move\n", name, (long long)(now - st.moved));
+        }
         st.offset = offset;
         st.moved = now;
         st.settling = true;
+        st.clean = !st.gaps;
     }
-    if (st.settling && still && !st.gaps) {
-        st.settles.push_back(now - st.moved);
+    if (st.settling && still && (st.clean || !st.gaps)) {
+        int64_t ms = st.clean ? 0 : now - st.moved;
+        st.settles.push_back(ms);
+        log_info("funeos: %s settle %lld ms\n", name, (long long)ms);
         st.settling = false;
     }
     st.still = still;
     st.gaps = false;
+    st.draws++;
 }
 
 void TileCache::leave(const void* pane)
@@ -267,11 +279,11 @@ void TileCache::log_pane(const Pane& p) const
         const Cell& c = it.second;
         if (c.art < 0) {
             if (c.gap >= 0)
-                shown.push_back(c.seen - c.gap);
+                shown.push_back(c.worst);
             continue;
         }
         if (!c.hit)
-            waits.push_back(c.art - c.gap);
+            waits.push_back(c.worst);
         if (c.hit)
             hits++;
         else if (c.path == ArtPath::Decoded)

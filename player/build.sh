@@ -518,7 +518,7 @@ compile() {
         "$@" -c "$here/sig/sig.cpp"
     for s in sig/sig.cpp tests/sig_test.cpp; do
         pool object "$dir/obj/sig1_${s//\//_}.o" "$cxx" "${flags[@]}" "${sflags[@]}" -I"$out/sig" -DFD_NET_TEST=1 \
-            -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY "$@" -c "$here/$s"
+            -DFUNEOS_SEQ=0 -DFD_SIG_TESTKEY -DFD_TEST_FW_TRUSTED=$((testkey)) "$@" -c "$here/$s"
     done
     local sobj0=("$dir/obj/sig0_sig.cpp.o") sobj1=("$dir/obj/sig1_sig_sig.cpp.o")
     nobj+=("${sobj0[@]}" "${mobj0[@]}")

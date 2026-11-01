@@ -202,7 +202,7 @@ private:
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
     Thumb thumb(int64_t now);
-    void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now);
+    void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now, int rank);
     static bool grid_pivot(int p) { return p == 1; }
     bool query_row(int r) const { return set_ == HubSet::Search && r == 0; }
     std::string label_text(const std::string& path);
@@ -254,7 +254,8 @@ private:
     ThumbFade fade_;
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
-    pos64 drawn_off_ = 0;
+    pos64 drawn_off_ = 0, grid_off_ = 0;
+    bool grid_up_ = false;
     bool touch_content_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
 };

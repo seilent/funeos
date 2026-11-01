@@ -314,6 +314,8 @@ void ArtistPage::load(uint32_t artist)
         }
         key_ = artist_key(*snap_, artist);
     }
+    rows_off_ = 0;
+    rows_up_ = false;
 }
 
 void ArtistPage::open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_t now)
@@ -451,11 +453,12 @@ void ArtistPage::set_pivot(int p)
 
 Rect ArtistPage::content_rect() const { return {0, px(tok::detailRowsTop), kPortraitW, px(content_bottom())}; }
 
-void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, fx press)
+void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank,
+                                fx press)
 {
     int side = px(tok::tileL), x = px(tok::hubEdge);
     Rect art{x, top, x + side, top + side};
-    draw_art_tile(c, tiles_.get_list(album, side, &panes_[0], now), art, 0, tile_zoom(art, press));
+    draw_art_tile(c, tiles_.get_list(album, side, &panes_[0], now, rank), art, 0, tile_zoom(art, press));
     int ring = px(tok::detailRing);
     draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2, ring,
               focused);
@@ -489,10 +492,17 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     bool bar = !on_rings_ && !hide_focus;
     if (bar)
         draw_focus_bar(c, px64((pos64)p.top() + p.bar_top(now) - p.offset()), p.pitch());
-    for (int r = p.first_visible(); r <= p.last_visible(); r++) {
+    if (pivot_ == 0 && p.offset() != rows_off_)
+        rows_up_ = p.offset() < rows_off_;
+    if (pivot_ == 0)
+        rows_off_ = p.offset();
+    bool down = pivot_ == 0 && !rows_up_ && p.moving();
+    int first = p.first_visible(), last = p.last_visible();
+    for (int r = first; r <= last; r++) {
         int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
         if (pivot_ == 0) {
-            draw_album_row(c, albums_.albums[r], top, r, now, bar && r == p.focus_row(), p.press_draw(r, 0, now));
+            draw_album_row(c, albums_.albums[r], top, r, now, bar && r == p.focus_row(), down ? last - r : r - first,
+                           p.press_draw(r, 0, now));
         } else {
             Row& row = p.slot(r);
             fx a = on_rings_ ? tok::type_listPrimary_alphaDim
@@ -501,6 +511,12 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
                 retry_ = true;
         }
     }
+    if (pivot_ == 0 && p.slow())
+        for (int i = 1; i <= kAheadRows; i++) {
+            int r = rows_up_ ? first - i : last + i;
+            if (r >= 0 && r < n)
+                tiles_.ask(albums_.albums[r], px(tok::tileL), last - first + i);
+        }
     if (pivot_ == 0)
         tiles_.keep(&p, "artist albums", now, p.offset(), !p.moving());
 }

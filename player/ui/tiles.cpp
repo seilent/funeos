@@ -117,23 +117,33 @@ const Image* TileCache::get(uint32_t album, int px)
     return fetch(s, px);
 }
 
-const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64_t now)
+const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64_t now, int rank)
 {
     ArtSource s;
     if (!source(album, s))
         return nullptr;
     uint64_t k = key(s, px);
-    bool asked = pending_.count(k);
-    const Image* img = fetch(s, px);
-    auto p = pending_.find(k);
-    if (p != pending_.end()) {
-        if (!asked || p->second.pane)
-            p->second.pane = pane;
-        p->second.drawn = draw_;
+    auto it = map_.find(k);
+    if (it == map_.end()) {
+        asks_.push_back({k, s, px, rank});
+    } else {
+        lru_.splice(lru_.begin(), lru_, it->second.lru);
+        it->second.seen = frame_;
+        it->second.ahead = false;
     }
     if (log_info_on())
         note(pane, k, now);
-    return img;
+    return it != map_.end() && it->second.ok ? &it->second.img : nullptr;
+}
+
+void TileCache::ask(uint32_t album, int px, int rank)
+{
+    ArtSource s;
+    if (!source(album, s))
+        return;
+    uint64_t k = key(s, px);
+    if (!map_.count(k))
+        asks_.push_back({k, s, px, rank});
 }
 
 void TileCache::note(const void* pane, uint64_t k, int64_t now)
@@ -159,18 +169,45 @@ void TileCache::note(const void* pane, uint64_t k, int64_t now)
 void TileCache::keep(const void* pane, const char* name, int64_t now, int64_t offset, bool still)
 {
     uint32_t d = draw_++;
-    if (!log_info_on())
-        return;
-    Pane& st = panes_[pane];
-    st.name = name;
+    Pane* sp = log_info_on() ? &panes_[pane] : nullptr;
     size_t queued = 0;
-    for (auto& it : pending_) {
-        Pending& p = it.second;
-        if (p.pane != pane)
-            continue;
-        queued++;
-        p.in = p.drawn == d;
+    if (svc_) {
+        std::vector<std::pair<ArtSource, int>> asks;
+        std::stable_sort(asks_.begin(), asks_.end(), [](const Ask& a, const Ask& b) { return a.rank > b.rank; });
+        for (const Ask& a : asks_) {
+            auto p = pending_.find(a.k);
+            if (p == pending_.end())
+                p = pending_.emplace(a.k, Pending{a.src, ArtSource(), false, a.px, pane}).first;
+            else if (p->second.pane)
+                p->second.pane = pane;
+            p->second.ahead = false;
+            p->second.drawn = d;
+            asks.push_back({a.src, a.px});
+        }
+        if (!asks.empty())
+            svc_->request(asks);
+        for (auto it = pending_.begin(); it != pending_.end();) {
+            Pending& p = it->second;
+            if (p.pane != pane) {
+                ++it;
+                continue;
+            }
+            p.in = p.drawn == d;
+            if (!p.in && svc_->cancel(p.src.id, p.px)) {
+                if (sp)
+                    sp->cancelled++;
+                it = pending_.erase(it);
+                continue;
+            }
+            queued++;
+            ++it;
+        }
     }
+    asks_.clear();
+    if (!sp)
+        return;
+    Pane& st = *sp;
+    st.name = name;
     st.queue = std::max(st.queue, queued);
     if (st.gaps)
         st.frames++;
@@ -192,11 +229,23 @@ void TileCache::keep(const void* pane, const char* name, int64_t now, int64_t of
 void TileCache::leave(const void* pane)
 {
     auto at = panes_.find(pane);
+    for (auto it = pending_.begin(); svc_ && it != pending_.end();) {
+        Pending& p = it->second;
+        if (p.pane != pane) {
+            ++it;
+            continue;
+        }
+        if (svc_->cancel(p.src.id, p.px)) {
+            if (at != panes_.end())
+                at->second.cancelled++;
+            it = pending_.erase(it);
+            continue;
+        }
+        p.in = false;
+        ++it;
+    }
     if (at == panes_.end())
         return;
-    for (auto& it : pending_)
-        if (it.second.pane == pane)
-            it.second.in = false;
     if (log_info_on())
         log_pane(at->second);
     panes_.erase(at);
@@ -390,8 +439,10 @@ const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, 
     } else if (p->second.ahead) {
         p->second.ahead = false;
         svc_->request(s, px, alt, asking_);
-    } else if (asking_) {
-        svc_->promote(s.id, px);
+    } else {
+        p->second.pane = nullptr;
+        if (asking_)
+            svc_->promote(s.id, px);
     }
     if (asking_)
         first_key_ = k;

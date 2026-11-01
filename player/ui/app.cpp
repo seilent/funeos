@@ -11495,6 +11495,8 @@ void App::open_now_playing(int64_t now)
     strip_.drop();
     cancel_touch();
     snapshot_page(now, false);
+    if (phase_ == Phase::Page)
+        leave_tiles(top());
     np_.set_variant(phone_track_, now);
     np_.set_lyrics_mode(lyrics_target());
     np_.set_dim(np_.lyrics_shown(), now);

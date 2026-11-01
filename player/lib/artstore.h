@@ -59,6 +59,7 @@ struct ArtOptions {
     std::function<void(const std::atomic<bool>&)> on_dir;
     std::function<int(const std::string&)> fail_dir;
     std::function<void()> on_job;
+    std::function<void()> on_turn;
     std::function<void()> on_walk;
     std::function<void()> on_decode;
     std::function<void()> on_stat;

@@ -245,7 +245,8 @@ protected:
 private:
     void load(uint32_t artist);
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
-    void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, fx press = kOne);
+    void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank,
+                        fx press = kOne);
     Act activate();
     void draw_motion(Canvas& c, int64_t now);
 
@@ -267,6 +268,8 @@ private:
     Press press_[3];
     int64_t swap_at_[3] = {-1000000, -1000000, -1000000};
     int64_t now_ = 0;
+    pos64 rows_off_ = 0;
+    bool rows_up_ = false;
 };
 
 class AlbumPage : public DetailPage {

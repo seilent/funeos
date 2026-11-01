@@ -135,6 +135,7 @@ struct PushJob {
     ImgHead head;
     std::vector<uint8_t> bytes;
     std::string name, ref;
+    int64_t at = 0;
 };
 
 struct ImportDone {
@@ -159,6 +160,7 @@ struct LrcJob {
     std::vector<uint32_t> tracks;
     std::vector<int32_t> offsets;
     std::string text;
+    int64_t at = 0;
 };
 
 struct LrcDone {
@@ -178,6 +180,7 @@ struct GetJob {
     std::shared_ptr<const Snapshot> snap;
     uint32_t track = ~0u;
     int px = 0;
+    int64_t at = 0;
 };
 
 struct GetDone {
@@ -243,6 +246,8 @@ public:
     bool start_sync(const std::string& cache_root, const std::string& data_dir);
     void stop();
     void request(const ArtSource& s, int px, const ArtSource* alt = nullptr, bool first = false);
+    void request(const std::vector<std::pair<ArtSource, int>>& asks);
+    bool cancel(uint64_t id, int px);
     void promote(uint64_t id, int px);
     void drop(uint64_t id, int px);
     void ahead(const std::vector<AheadJob>& set);
@@ -367,6 +372,7 @@ private:
         ArtSource src;
         int px;
         ArtSource alt;
+        bool pane = false;
     };
     struct Read {
         std::string path;
@@ -374,6 +380,7 @@ private:
         std::shared_ptr<const Snapshot> snap;
         uint32_t track = ~0u;
         std::shared_ptr<const TrackView> view;
+        int64_t at = 0;
     };
     struct Bad {
         uint64_t id;
@@ -391,6 +398,7 @@ private:
         std::string root;
     };
     void run();
+    bool queue(const ArtSource& s, int px, const ArtSource* alt, bool first, bool pane);
     void work(const Job& j, bool fill = false, bool first = false, bool ahead = false);
     bool serve_write(const ArtSource& src, const Job& j, bool fill, bool first, bool ahead);
     void run_write(ThumbWrite& w);
@@ -481,6 +489,8 @@ private:
     int run_px_ = 0;
     int64_t stop_at_ = 0;
     bool run_promoted_ = false, run_first_ = false, run_posted_ = false, ahead_off_ = false;
+    uint64_t fly_id_ = 0;
+    int fly_px_ = -1;
     std::deque<uint64_t> renders_;
     std::atomic<uint32_t> renders_done_{0};
     std::atomic<bool> bt_play_{false};

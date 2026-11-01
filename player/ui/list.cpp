@@ -118,6 +118,12 @@ int ListView::last_visible() const
     return std::min(n - 1, (int)((end - 1) / pitch_));
 }
 
+bool ListView::slow() const
+{
+    int64_t v = scroll_.velocity();
+    return (v < 0 ? -v : v) < (int64_t)(bottom_ - top_);
+}
+
 pos64 ListView::bar_top(int64_t now) const
 {
     int d = ms_of(tok::motion_focusCursor);

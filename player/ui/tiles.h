@@ -17,6 +17,7 @@
 namespace fd {
 
 using RemoteArt = std::function<bool(uint32_t track, std::string& id, std::string& ref)>;
+constexpr int kAheadRows = 2;
 
 class TileCache {
 public:
@@ -31,7 +32,8 @@ public:
     void set_library(std::shared_ptr<const Snapshot> s);
     void reload();
     const Image* get(uint32_t album, int px);
-    const Image* get_list(uint32_t album, int px, const void* pane, int64_t now);
+    const Image* get_list(uint32_t album, int px, const void* pane, int64_t now, int rank);
+    void ask(uint32_t album, int px, int rank);
     void keep(const void* pane, const char* name, int64_t now, int64_t offset, bool still);
     void leave(const void* pane);
     void log_panes() const;
@@ -93,6 +95,11 @@ private:
         uint32_t drawn = 0;
         bool in = true;
     };
+    struct Ask {
+        uint64_t k;
+        ArtSource src;
+        int px, rank;
+    };
     struct Cell {
         int64_t gap = -1, seen = -1, art = -1;
         bool hit = false;
@@ -135,6 +142,7 @@ private:
     std::unordered_map<uint64_t, Entry> map_;
     std::unordered_map<uint64_t, Pending> pending_;
     std::unordered_map<const void*, Pane> panes_;
+    std::vector<Ask> asks_;
     std::list<uint64_t> lru_;
     std::vector<uint64_t> pins_, set_;
     size_t bytes_ = 0;

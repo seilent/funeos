@@ -100,6 +100,7 @@ public:
     fx collapse() const { return collapse_; }
     int first_visible() const;
     int last_visible() const;
+    bool slow() const;
     pos64 bar_top(int64_t now) const;
     fx row_alpha(int row, int64_t now, fx focused, fx other) const;
 

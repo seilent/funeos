@@ -661,6 +661,8 @@ void Hub::build(int64_t now, const uint64_t* keys)
         }
         models_[i] = std::move(next[i]);
     }
+    grid_off_ = panes_[1].offset();
+    grid_up_ = false;
     dirty_ = true;
 }
 
@@ -851,7 +853,7 @@ void Hub::draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x6
         retry_ = true;
 }
 
-void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now)
+void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now, int rank)
 {
     ListView& pane = panes_[pivot_];
     int tile = px(tok::tileS);
@@ -872,7 +874,7 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
                       alpha256(letter_role().alpha), t, z);
             continue;
         }
-        const Image* img = cell.album != kNone ? tiles_.get_list(cell.album, tile, &pane, now) : nullptr;
+        const Image* img = cell.album != kNone ? tiles_.get_list(cell.album, tile, &pane, now, rank + i) : nullptr;
         draw_art_tile(c, img, t, focused ? px(tok::focus_border) : 0, z);
         Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
         int ta = cell.accent ? 256 : alpha256(focused ? tok::alpha_full : caption_role().alpha);
@@ -943,6 +945,12 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
     if (n > 0) {
         int first = pane.first_visible(), last = pane.last_visible();
         bool grid = grid_pivot(pivot_);
+        if (grid && pane.offset() != grid_off_)
+            grid_up_ = pane.offset() < grid_off_;
+        if (grid)
+            grid_off_ = pane.offset();
+        bool down = grid && !grid_up_ && pane.moving();
+        int cols = (int)pane.cell_x.size();
         if ((!grid || on_query()) && !hide_focus) {
             pos64 bar = (pos64)tok::contentTop + pane.bar_top(now) - pane.offset();
             int by = px64(bar);
@@ -960,7 +968,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
                     retry_ = true;
             } else if (grid) {
                 c.set_clip((px64(top) >= area.y0 ? edge : area).intersect(keep));
-                draw_grid_row(c, row, px64(top), r, hide_focus, now);
+                draw_grid_row(c, row, px64(top), r, hide_focus, now, (down ? last - r : r - first) * cols);
                 c.set_clip(area.intersect(keep));
             } else if (row.kind == Row::Label)
                 draw_text(c, label_role().style(), label_text(row.primary), to64(tok::hubEdge),
@@ -971,6 +979,16 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
                                              : pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
                                     !hide_focus && r == pane.focus_row(), pane.press_draw(r, 0, now)))
                 retry_ = true;
+        }
+        if (grid && pane.slow()) {
+            int tile = px(tok::tileS), rank = (last - first + 1) * cols;
+            for (int i = 1; i <= kAheadRows; i++)
+                for (int col = 0; col < cols; col++) {
+                    Kind k;
+                    uint32_t album = kNone;
+                    if (models_[pivot_]->item(grid_up_ ? first - i : last + i, col, k, album) && k == Kind::Album)
+                        tiles_.ask(album, tile, rank + (i - 1) * cols + col);
+                }
         }
         if (grid)
             tiles_.keep(&pane, set_ == HubSet::Search ? "search albums" : "albums", now, pane.offset(), !pane.moving());

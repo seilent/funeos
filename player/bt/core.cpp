@@ -3007,6 +3007,12 @@ void BtCore::check_device(BtDevice& d, int64_t now)
             return;
         }
         BtWindow w = bonding ? BtWindow::Receiver : m_.window;
+        if (w == BtWindow::Source) {
+            m_.last_headset = d.path;
+            allowed_headset_ = d.path;
+            search_resume_.clear();
+            dirty_ = true;
+        }
         if (!bonding || m_.window == BtWindow::Receiver)
             close_window();
         if (w == BtWindow::Receiver)

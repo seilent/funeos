@@ -565,7 +565,8 @@ StreamModel shot_stream(const std::string& how)
 {
     static const std::pair<const char*, const char*> states[] = {
         {"notsigned", "not signed in"}, {"homeout", "not signed in"}, {"signedin", "signed in"},
-        {"stopped", "stopped"},         {"broken", "broken"},          {"nocard", "no card"}};
+        {"stopped", "stopped"},         {"broken", "broken"},          {"nocard", "no card"},
+        {"clearing", "clearing"}};
     StreamModel m;
     StreamRow tidal;
     tidal.id = "tidal";
@@ -652,6 +653,12 @@ std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
     v.pivots = {{"favorites", "favorites"}, {"albums", "albums"}, {"artists", "artists"}, {"playlists", "playlists"},
                 {"search", "search"}};
     v.settings = {{"quality", "quality", {"max", "lossless", "high"}, 1}};
+    bool dl = how.compare(0, 2, "dl") == 0 || how.compare(0, 7, "signout") == 0;
+    v.download = dl;
+    v.online = how != "dloffline";
+    v.downloads = how == "dlremovesheet" || how == "dlremoveall" ? 3 : 0;
+    if (how == "dloffline")
+        v.pivots.push_back({"downloads", "downloads", true});
     if (live) {
         SvcLogin& l = v.login;
         l.status = how == "loginstarting" || how == "phonestarting"     ? SvcLoginStatus::Starting
@@ -693,6 +700,7 @@ struct ShotSvc : SvcSend {
     uint32_t asks = 0;
     std::vector<SvcPageReply> out;
     std::vector<SvcFavReply> favs;
+    std::vector<SvcActReply> acts;
     std::vector<std::string> sent;
 
     static SvcRow row(SvcRowKind k, const std::string& title, const std::string& sub, const std::string& node = "",
@@ -753,6 +761,37 @@ struct ShotSvc : SvcSend {
             v.push_back(song(1, artists[1]));
             v.push_back(song(7, artists[3]));
             v.push_back(song(8, artists[0]));
+        } else if (node == "downloads") {
+            v.push_back(row(SvcRowKind::Header, "albums", ""));
+            for (int i = 0; i < 2; i++)
+                v.push_back(row(SvcRowKind::Album, std::string(songs[(i + 3) % 12]) + " Sessions", artists[i],
+                                "dl:album:" + std::to_string(i)));
+            v.push_back(row(SvcRowKind::Header, "tracks", ""));
+            for (int i = 0; i < 4; i++)
+                v.push_back(song(i + 2, artists[(i + 2) % 6]));
+            v.push_back(row(SvcRowKind::Node, "old downloads", "12 MB", "old"));
+        }
+        namespace sp = svcproto;
+        if (how.compare(0, 2, "dl") == 0)
+            for (size_t i = 0; i < v.size(); i++) {
+                uint32_t f = 0;
+                if (node == "favorites")
+                    f = i == 1   ? sp::rowDownloadFailed
+                        : i == 2 ? sp::rowDownloaded | sp::rowDownloadBelow | sp::rowLocal
+                        : i == 3 ? sp::rowDownloaded | sp::rowLocal
+                        : i == 4 ? sp::rowDownloading
+                                 : 0;
+                else if (node == "albums")
+                    f = i == 0 ? sp::rowDownloading : i == 1 ? sp::rowDownloaded | sp::rowLocal : 0;
+                else if (node == "downloads")
+                    f = v[i].kind == SvcRowKind::Header ? 0 : v[i].kind == SvcRowKind::Node ? sp::rowDownloaded
+                                                                                             : sp::rowDownloaded | sp::rowLocal;
+                v[i].flags = f;
+            }
+        if (how == "dlsheetold" && node == "playlists") {
+            SvcRow o = row(SvcRowKind::Node, "old downloads", "12 MB", "old");
+            o.flags = (uint32_t)sp::rowDownloaded;
+            v.insert(v.begin() + 4, o);
         }
         return v;
     }
@@ -797,7 +836,7 @@ struct ShotSvc : SvcSend {
         out.push_back(std::move(r));
         return a;
     }
-    uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count) override
+    uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count, bool) override
     {
         return ask(id, node, "", offset, count);
     }
@@ -808,7 +847,32 @@ struct ShotSvc : SvcSend {
     void login_start(const std::string& id) override { sent.push_back("login " + id); }
     void login_phone(const std::string& id) override { sent.push_back("phone " + id); }
     void login_cancel(const std::string& id) override { sent.push_back("cancel " + id); }
-    void logout(const std::string& id) override { sent.push_back("logout " + id); }
+    SvcLogout logout(const std::string& id) override
+    {
+        sent.push_back("logout " + id);
+        return how == "signoutcard"      ? SvcLogout::NoCard
+               : how == "signoutstopped" ? SvcLogout::Stopped
+               : how == "signoutbroken"  ? SvcLogout::Refused
+                                         : SvcLogout::Queued;
+    }
+    uint32_t action(const std::string& id, const std::string&, uint64_t, uint8_t verb) override
+    {
+        SvcActReply r;
+        r.id = id;
+        r.ask = ++asks;
+        r.verb = verb;
+        r.changed = {"downloads"};
+        if (how == "dltoastsignedout")
+            r.err = SvcActErr::SignedOut;
+        acts.push_back(r);
+        return r.ask;
+    }
+    std::vector<SvcActReply> take_acts()
+    {
+        std::vector<SvcActReply> r;
+        r.swap(acts);
+        return r;
+    }
     void set_pref(const std::string& id, const std::string& key, const std::string& value) override
     {
         sent.push_back("pref " + id + " " + key + " " + value);
@@ -2376,7 +2440,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
     ShotSvc shot_svc;
     if (!sf.empty() && sf[0] == "svcbrowse") {
         shot_svc.how = sf.size() > 2 ? sf[2] : "hub";
-        app.stream_model(shot_stream(""), 0);
+        app.stream_model(shot_stream(shot_svc.how == "clearing" ? "clearing" : ""), 0);
         app.set_svc_send(&shot_svc);
         app.svc_model(shot_svc_views(shot_svc.how, false), 0);
     }
@@ -3013,6 +3077,52 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 acts.push_back({at, [&app, how](int t) { app.svc_model(shot_svc_views(how, true), t); }});
                 at += how == "phoneexpired" ? 1500 : 400;
             }
+        } else if (how.compare(0, 7, "dlsheet") == 0 || how.compare(0, 7, "dltoast") == 0) {
+            at = knob(1000, 1);
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            if (how == "dlsheetalbum")
+                pivot(1);
+            else if (how == "dlsheetold")
+                pivot(3);
+            int moves = how == "dlsheetfailed" ? 1 : how == "dlsheetbelow" ? 2 : how == "dlsheetold" ? 4 : 0;
+            for (int i = 0; i < moves; i++) {
+                acts.push_back({at, [&app](int t) { app.event({Ev::KnobCw, t}, t); }});
+                at += 300;
+            }
+            acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+            at += 800;
+            for (int i = 0; how.compare(0, 7, "dltoast") == 0 && i < 3; i++) {
+                acts.push_back({at, [&app](int t) { app.event({Ev::KnobCw, t}, t); }});
+                at += 300;
+            }
+            if (how.compare(0, 7, "dltoast") == 0) {
+                key(at, Ev::KnobSelect);
+                at += 800;
+            }
+        } else if (how == "dlremovesheet" || how == "dlremoveall" || how.compare(0, 7, "signout") == 0 ||
+                   how == "clearing") {
+            at = knob(1000, 1);
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            if (how != "clearing") {
+                acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+                at += 800;
+            }
+            for (int i = 0; how == "dlremoveall" && i < 2; i++) {
+                acts.push_back({at, [&app](int t) { app.event({Ev::KnobCw, t}, t); }});
+                at += 300;
+            }
+            if (how == "dlremoveall" || how.compare(0, 7, "signout") == 0) {
+                key(at, Ev::KnobSelect);
+                at += 800;
+            }
+            if (how == "signoutswap") {
+                acts.push_back({at, [&app](int t) { app.svc_note(SvcNote{"tidal", SvcLogout::Dropped, true}, t); }});
+                at += 800;
+            }
         } else if (how.compare(0, 5, "sheet") == 0) {
             at = knob(1000, 1);
             key(at, Ev::KnobSelect);
@@ -3096,6 +3206,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
             acts.push_back({t, [&app, &shot_svc](int at) {
                                 for (const SvcPageReply& r : shot_svc.take())
                                     app.svc_page_reply(r, at);
+                                for (const SvcActReply& r : shot_svc.take_acts())
+                                    app.svc_act_reply(r, at);
                             }});
     } else if (kind == "tidal" && (f.size() > 2 && (f[2] == "settings" || f[2] == "quality"))) {
         if (board::kHasWifi) {
@@ -8033,11 +8145,20 @@ int main(int argc, char** argv)
                     svc_link_gen++;
                     svc->set_link(up, svc_link_gen);
                 }
+                bool starved = svc->starved(svc->bulk());
+                if (starved != svc->bulk())
+                    svc->set_bulk(starved);
                 svc->poll(nms);
                 for (const SvcPageReply& r : svc->take_pages())
                     app.svc_page_reply(r, nms);
                 for (const SvcFavReply& r : svc->take_favs())
                     app.svc_fav_reply(r, nms);
+                for (const SvcActReply& r : svc->take_acts())
+                    app.svc_act_reply(r, nms);
+                for (const SvcRefresh& r : svc->take_refresh())
+                    app.svc_refresh(r);
+                for (const SvcNote& n : svc->take_notes())
+                    app.svc_note(n, nms);
                 bool moved = player.path() != svc_path;
                 if (moved) {
                     svc_path = player.path();

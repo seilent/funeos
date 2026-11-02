@@ -17,6 +17,7 @@
 #include "../lib/persist.h"
 #include "../lib/tags.h"
 #include "../lib/util.h"
+#include "../svc/proto.h"
 #include "accent.h"
 #include "busydots.h"
 #include "qppan.h"
@@ -118,6 +119,8 @@ std::string lower(std::string s)
     return s;
 }
 
+bool svc_dl_row(const SvcView& v) { return v.download && (v.downloads || v.queued || v.removing); }
+
 std::vector<std::string> svc_sheet_verbs(const SvcView& v, bool phone)
 {
     std::vector<std::string> out{v.signed_in == 1 ? "sign out" : "sign in"};
@@ -125,6 +128,8 @@ std::vector<std::string> svc_sheet_verbs(const SvcView& v, bool phone)
         out.push_back("sign in on phone");
     for (const SvcSettingView& st : v.settings)
         out.push_back(st.label);
+    if (svc_dl_row(v))
+        out.push_back("remove all");
     out.push_back("clear data");
     return out;
 }
@@ -134,6 +139,8 @@ std::vector<std::string> svc_sheet_keys(const SvcView& v, bool phone)
     std::vector<std::string> out(phone ? 2 : 1);
     for (const SvcSettingView& st : v.settings)
         out.push_back(st.key);
+    if (svc_dl_row(v))
+        out.push_back("");
     out.push_back("");
     return out;
 }
@@ -143,8 +150,31 @@ std::vector<std::string> svc_sheet_cells(const SvcView& v, bool phone)
     std::vector<std::string> out(phone ? 2 : 1);
     for (const SvcSettingView& st : v.settings)
         out.push_back(st.value >= 0 && st.value < (int)st.choices.size() ? st.choices[(size_t)st.value] : "");
+    if (svc_dl_row(v))
+        out.push_back("");
     out.push_back("");
     return out;
+}
+
+void svc_dl_items(uint32_t flags, std::vector<std::string>& out)
+{
+    namespace sp = svcproto;
+    if (!(flags & (sp::rowDownloaded | sp::rowDownloading | sp::rowDownloadFailed)))
+        out.push_back("download");
+    if (flags & sp::rowDownloading)
+        out.push_back("cancel download");
+    if (flags & sp::rowDownloadFailed)
+        out.push_back("retry download");
+    if (flags & sp::rowDownloaded)
+        out.push_back("remove download");
+    if ((flags & sp::rowDownloaded) && (flags & sp::rowDownloadBelow) && !(flags & sp::rowDownloading))
+        out.push_back("download again");
+}
+
+bool svc_dl_verb(const std::string& v)
+{
+    return v == "download" || v == "retry download" || v == "download again" || v == "cancel download" ||
+           v == "remove download" || v == "remove";
 }
 
 const SvcSettingView* svc_setting(const SvcView& v, const std::string& key)
@@ -2271,6 +2301,8 @@ void App::svc_model(const std::vector<SvcView>& v, int64_t now)
         cancel_touch();
         close_overlay(now);
     }
+    if (over_ == Over::Dialog && dialog_ == DialogKind::SvcRemove && !over_closing_ && !svc_view(svc_target_))
+        close_overlay(now);
     if (phase_ == Phase::Page && top() == PageId::Settings)
         settings_.set_info(settings_info(), now);
 }
@@ -2348,6 +2380,59 @@ void App::svc_fav_reply(const SvcFavReply& r, int64_t now)
                 "");
     if (drawn && svc_send_)
         np_fav_.get = svc_send_->favorite_get(w.id, w.key);
+}
+
+void App::svc_act_reply(const SvcActReply& r, int64_t now)
+{
+    auto it = act_writes_.find(r.ask);
+    if (it == act_writes_.end())
+        return;
+    SvcActWrite w = it->second;
+    act_writes_.erase(it);
+    if (r.err == SvcActErr::None) {
+        toast_.show(now, w.verb == svcproto::val::VERB::download ? "added to downloads" : "removed from downloads",
+                    w.title);
+        for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
+            pg->changed(r.id, r.changed);
+        return;
+    }
+    toast_.show(now, r.err == SvcActErr::SignedOut ? "not signed in"
+                     : r.err == SvcActErr::NoCard  ? kCardUnavailable
+                     : r.err == SvcActErr::NoSpace ? "card full"
+                     : r.err == SvcActErr::Full    ? "downloads full"
+                                                   : kDownloadsUnchanged,
+                "");
+}
+
+void App::svc_refresh(const SvcRefresh& r)
+{
+    for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
+        pg->changed(r.id, r.nodes);
+}
+
+void App::svc_note(const SvcNote& n, int64_t now)
+{
+    if (n.why == SvcLogout::Dropped)
+        svc_logout_toast(n.why, n.swap ? "" : "no card", now);
+}
+
+void App::svc_act_send(const std::string& id, const std::string& node, uint64_t key, uint8_t verb,
+                       const std::string& title, int64_t now)
+{
+    uint32_t a = svc_send_ ? svc_send_->action(id, node, key, verb) : 0;
+    if (!a) {
+        toast_.show(now, kDownloadsUnchanged, "");
+        return;
+    }
+    act_writes_[a] = SvcActWrite{id, title, verb};
+}
+
+void App::svc_logout_toast(SvcLogout r, const std::string& word, int64_t now)
+{
+    if (r == SvcLogout::NoCard)
+        toast_.show(now, kCardUnavailable, "");
+    else if (r == SvcLogout::Stopped || r == SvcLogout::Refused || r == SvcLogout::Clearing || r == SvcLogout::Dropped)
+        toast_.show(now, kSignOutNotDone, word);
 }
 
 bool App::svc_gone(const std::string& id) const
@@ -2446,7 +2531,8 @@ void App::svc_tick(int64_t now)
             cancel_touch();
             close_overlay(now);
         }
-        if (over_ == Over::Dialog && dialog_ == DialogKind::SvcClear && !over_closing_)
+        if (over_ == Over::Dialog && (dialog_ == DialogKind::SvcClear || dialog_ == DialogKind::SvcRemove) &&
+            !over_closing_)
             close_overlay(now);
         if (over_ == Over::Keyboard && kbd_.request().target == KbTarget::SvcSearch && !over_closing_)
             close_keyboard(now);
@@ -2561,8 +2647,9 @@ SvcPage* App::svc_on(PageId id)
 void App::svc_row_verb(const std::string& verb, int64_t now)
 {
     SvcPage* pg = svc_on(top());
-    if (!player_ || !pg || pg->id() != svc_target_ ||
-        (verb != "play" && verb != "shuffle" && verb != "play next" && verb != "add to queue"))
+    bool dl = svc_dl_verb(verb);
+    if (!pg || pg->id() != svc_target_ ||
+        (!dl && (!player_ || (verb != "play" && verb != "shuffle" && verb != "play next" && verb != "add to queue"))))
         return;
     if (svc_gone(svc_target_)) {
         const SvcView* v = svc_view(svc_target_);
@@ -2570,9 +2657,15 @@ void App::svc_row_verb(const std::string& verb, int64_t now)
             toast_.show(now, kCardUnavailable, "");
         return;
     }
+    if (dl) {
+        bool add = verb == "download" || verb == "retry download" || verb == "download again";
+        svc_act_send(svc_target_, svc_row_.kind == SvcRowKind::Track ? std::string() : svc_row_.node, svc_row_.key,
+                     add ? svcproto::val::VERB::download : svcproto::val::VERB::remove, sheet_.title, now);
+        return;
+    }
     if (svc_row_.kind != SvcRowKind::Track) {
         svc_fetch_ = SvcFetch{svc_target_, verb, sheet_.title, svc_target_ + ":" + svc_row_.node, SvcFeed()};
-        svc_fetch_.feed.reset(svc_row_.node, false, true);
+        svc_fetch_.feed.reset(svc_row_.node, false, true, svc_row_.flags & svcproto::rowLocal);
         svc_fetch_tick(now);
         return;
     }
@@ -2625,7 +2718,7 @@ void App::svc_fetch_tick(int64_t now)
         return;
     }
     for (uint32_t off : f.feed.wants(0, 0)) {
-        uint32_t a = svc_send_->page_get(f.id, f.feed.node(), off, (uint16_t)kSvcWindow);
+        uint32_t a = svc_send_->page_get(f.id, f.feed.node(), off, (uint16_t)kSvcWindow, f.feed.local());
         if (!a) {
             svc_fetch_fail(SvcPageErr::Refused, now);
             return;
@@ -2763,18 +2856,21 @@ void App::svc_sheet_pick(int i, int64_t now)
     const std::string verb = sheet_verbs_[(size_t)i];
     const std::string key = i < (int)svc_keys_.size() ? svc_keys_[(size_t)i] : "";
     if (key.empty() && verb == "sign out") {
-        if (svc_send_)
-            svc_send_->logout(v->id);
+        SvcLogout r = svc_send_ ? svc_send_->logout(v->id) : SvcLogout::Off;
         close_overlay(now);
+        svc_logout_toast(r, r == SvcLogout::Stopped ? "stopped" : r == SvcLogout::Refused ? "broken" : "clearing", now);
         return;
     }
-    if (key.empty() && (verb == "sign in" || verb == "sign in on phone" || verb == "clear data")) {
+    if (key.empty() && (verb == "sign in" || verb == "sign in on phone" || verb == "clear data" ||
+                        verb == "remove all")) {
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
         full_redraw();
         if (verb == "clear data") {
             stream_target_ = v->id;
             svc_clear_ask(v->name, now);
+        } else if (verb == "remove all") {
+            svc_remove_ask(v->name, now);
         } else {
             svc_login_.open(*v, now, verb == "sign in on phone" && svc_sheet_phone(*v));
             push_page(PageId::SvcLogin, now);
@@ -2809,6 +2905,20 @@ void App::svc_clear_ask(const std::string& name, int64_t now)
         return;
     }
     open_dialog(DialogKind::SvcClear, "clear data?", {lines[0], "clear data", "keep data"}, 2, now, 1);
+    menu_.lead_parts({lines.size() > 1 ? lines[1] : ""});
+}
+
+void App::svc_remove_ask(const std::string& name, int64_t now)
+{
+    TextStyle ms = sz().dialogItem.style();
+    ms.tcase = Case::Mixed;
+    std::vector<std::string> lines = stream_split(name, to64(tok::canvasW - tok::edge) - to64(tok::edge),
+                                                  [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
+    if (lines.empty()) {
+        open_dialog(DialogKind::SvcRemove, "remove downloads?", {"remove all", "keep all"}, 1, now);
+        return;
+    }
+    open_dialog(DialogKind::SvcRemove, "remove downloads?", {lines[0], "remove all", "keep all"}, 2, now, 1);
     menu_.lead_parts({lines.size() > 1 ? lines[1] : ""});
 }
 
@@ -4699,6 +4809,12 @@ void App::dialog_accept(int64_t now)
     }
     if (dialog_ == DialogKind::SvcKeys) {
         keys_answer(item == "replace keys");
+        return;
+    }
+    if (dialog_ == DialogKind::SvcRemove) {
+        const SvcView* v = svc_view(svc_target_);
+        if (item == "remove all" && v && prefs().streaming)
+            svc_act_send(v->id, "downloads", 0, svcproto::val::VERB::remove, v->name, now);
         return;
     }
     if (item == "screen off") {
@@ -7046,14 +7162,21 @@ bool App::sheet_target(SheetTarget& t)
         return true;
     }
     if (SvcPage* pg = svc_on(top())) {
-        if (!svc_view(pg->id()) || !pg->sheet_row(svc_row_, svc_item_))
+        const SvcView* v = svc_view(pg->id());
+        if (!v || !pg->sheet_row(svc_row_, svc_item_) || (svc_row_.kind == SvcRowKind::Node && !v->download))
             return false;
         t.svc_row = true;
         t.title = svc_row_.title;
         svc_target_ = pg->id();
+        if (svc_row_.kind == SvcRowKind::Node) {
+            sheet_verbs_ = {"remove"};
+            return true;
+        }
         sheet_verbs_ = {"play", "play next", "add to queue"};
         if (svc_row_.kind != SvcRowKind::Track)
             sheet_verbs_.push_back("shuffle");
+        if (v->download)
+            svc_dl_items(svc_row_.flags, sheet_verbs_);
         return true;
     }
     if (top() == PageId::List) {

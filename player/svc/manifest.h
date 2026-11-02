@@ -11,6 +11,7 @@ namespace fd {
 
 struct SvcPivot {
     std::string node, label;
+    bool local = false;
 };
 
 struct SvcSetting {

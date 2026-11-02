@@ -25,6 +25,8 @@ std::string upper(std::string s)
 
 std::string svc_run_word(const SvcInfo& i, bool needs_card)
 {
+    if (i.clearing)
+        return "clearing";
     if (i.refused)
         return "broken";
     if (i.stopped)
@@ -108,9 +110,15 @@ void SvcStream::keys_confirm(const std::string& id, bool yes)
         m->keys_confirm(id, yes, clock());
 }
 
-uint32_t SvcStream::page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count)
+uint32_t SvcStream::page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count,
+                             bool local)
 {
-    return m && clock ? m->page_get(id, node, offset, count, clock()) : 0;
+    return m && clock ? m->page_get(id, node, offset, count, clock(), local) : 0;
+}
+
+uint32_t SvcStream::action(const std::string& id, const std::string& node, uint64_t key, uint8_t verb)
+{
+    return m && clock ? m->action(id, node, key, verb, clock()) : 0;
 }
 
 uint32_t SvcStream::search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count)
@@ -187,10 +195,9 @@ void SvcStream::login_cancel(const std::string& id)
         m->login_cancel(id, clock());
 }
 
-void SvcStream::logout(const std::string& id)
+SvcLogout SvcStream::logout(const std::string& id)
 {
-    if (m && clock)
-        m->logout(id, clock());
+    return m && clock ? m->logout(id, clock()) : SvcLogout::Off;
 }
 
 void SvcStream::set_pref(const std::string& id, const std::string& key, const std::string& value)
@@ -233,7 +240,7 @@ std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)
             sh.version = man->version;
             sh.needs_card = man->needs_card;
             for (const SvcPivot& p : man->pivots)
-                sh.pivots.push_back({p.node, p.label});
+                sh.pivots.push_back({p.node, p.label, p.local});
             for (const SvcSetting& st : man->settings)
                 sh.settings.push_back({st.key, st.label, st.choices, st.initial < st.choices.size() ? (int)st.initial : 0});
         }
@@ -248,6 +255,11 @@ std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)
                   !svc.helper_lacks(id, svcproto::feature::loginRedirect);
         v.favorites = man && man->can(svcproto::val::CAP::favorites) &&
                       !svc.helper_lacks(id, svcproto::feature::favoriteKeys);
+        v.download = man && man->can(svcproto::val::CAP::download);
+        v.downloads = i.downloads;
+        v.queued = i.queued;
+        v.removing = i.removing;
+        v.online = svc.link_up();
         v.pivots = sh.pivots;
         v.settings = sh.settings;
         std::vector<std::pair<std::string, std::string>> picks = svc.prefs(id);

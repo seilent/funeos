@@ -1,7 +1,7 @@
 const uuid acea834d-5b8f-48c8-bacf-193072b2d711
 const magic 0x56534446
 const major 1
-const minor 12
+const minor 13
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 61434
@@ -25,6 +25,7 @@ const readBytes 65536
 const noticeGapMs 5000
 const netHoldPerSec 4
 const statusPerSec 1
+const refreshPerSec 1
 const loginStatePerSec 1
 const capStrikes 3
 const capWindowMs 10000
@@ -47,6 +48,11 @@ const cardFloorMbMin 512
 const connsMax 4
 const changedMax 4
 const changedWindowMs 60000
+const rowLocal 0x1
+const rowDownloaded 0x2
+const rowDownloading 0x4
+const rowDownloadFailed 0x8
+const rowDownloadBelow 0x10
 err unknown 1
 err badValue 2
 err busy 3
@@ -60,6 +66,7 @@ err held 10
 err cancelled 11
 err noNetwork 12
 err signedOut 13
+err full 14
 feature resume 0
 feature bulk 1
 feature changed 2
@@ -198,6 +205,7 @@ msg STORE_DEL 0x62 helper req
 msg STORE_CLEAR 0x63 helper req
 msg NOTICE 0x68 helper push
 msg STATUS 0x69 helper push
+msg REFRESH 0x6a helper push
 msg ROLE 0x70 funeos push
 tag HELLO 1 magic u32 one
 tag HELLO 2 major u8 one
@@ -213,6 +221,7 @@ tag HELLO.reply 5 image str one 64
 tag HELLO.reply 6 imageSeq u32 one
 tag HELLO.reply 7 board BOARD one
 tag HELLO.reply 8 format FORMAT list:16
+tag HELLO.reply 9 lastFault bool one
 tag QUIT 1 reason QUIT_REASON one
 tag SET_LINK 1 up bool one
 tag SET_LINK 2 generation u32 one
@@ -283,6 +292,8 @@ tag TrackView 12 format FORMAT one
 tag TrackView 14 trackGain i32 one
 tag TrackView 15 trackPeak u32 one
 tag TrackView 16 artistArt str one 64
+tag TrackView 17 albumGain i32 one
+tag TrackView 18 albumPeak u32 one
 tag OPEN 1 stream u32 one
 tag OPEN 2 path str one 128
 tag OPEN 3 atMs u32 one
@@ -361,6 +372,8 @@ tag FILE_OPEN.reply 1 size u64 one
 tag FILE_RENAME 1 from str one 128
 tag FILE_RENAME 2 to str one 128
 tag FILE_UNLINK 1 path str one 128
+tag FILE_UNLINK 2 tree bool one
+tag FILE_UNLINK.reply 1 more bool one
 tag FILE_MKDIR 1 path str one 128
 tag FILE_SYNC 1 path str one 128
 tag FILE_LIST 1 path str one 128
@@ -392,6 +405,9 @@ tag STATUS 3 locked bool one
 tag STATUS 4 downloads u32 one
 tag STATUS 5 queued u32 one
 tag STATUS 6 secret str list:8 32
+tag STATUS 7 dlKey bytes one 8
+tag STATUS 8 removing bool one
+tag REFRESH 1 node str list:8 128
 tag Manifest 1 id str one 12
 tag Manifest 2 name str one 24
 tag Manifest 3 version u32 one
@@ -418,6 +434,7 @@ tag Manifest 23 storeFormat u32 one
 tag Manifest 24 dev bool one
 tag Pivot 1 node str one 128
 tag Pivot 2 label str one 24
+tag Pivot 3 local bool one
 tag Setting 1 key str one 16
 tag Setting 2 label str one 24
 tag Setting 3 choice str list:8 16

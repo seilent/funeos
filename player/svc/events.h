@@ -8,7 +8,8 @@
 
 namespace fd {
 
-constexpr size_t kSvcEventsRam = 16u << 10;
+constexpr size_t kSvcEventsRam = 64u << 10;
+constexpr size_t kSvcPlayWindow = 16u << 10;
 constexpr size_t kSvcEventsRead = 256u << 10;
 constexpr size_t kSvcPlayIdBytes = 16;
 constexpr size_t kSvcPlayActions = 64;
@@ -55,7 +56,8 @@ public:
     std::vector<SvcEvent> pending(const std::string& id) const;
     std::vector<std::string> due(const std::string& id, uint32_t run, int64_t now) const;
     const SvcEvent* find(const std::string& id, const std::string& play) const;
-    void sent(const std::string& id, const std::string& play, uint32_t run, int64_t now);
+    void sent(const std::string& id, const std::string& play, uint32_t run, int64_t now, size_t frame = 0);
+    size_t flight(const std::string& id, uint32_t run) const;
     bool answer(const std::string& id, const std::string& play, uint32_t run, uint8_t result, uint32_t retry_ms,
                 int64_t now);
     void exited(const std::string& id, uint32_t run, bool counted);
@@ -86,7 +88,7 @@ private:
     struct Rec {
         std::string id;
         SvcEvent e;
-        size_t bytes = 0;
+        size_t bytes = 0, frame = 0;
         uint32_t waits = 0, run = 0;
         int64_t due = 0, sent_at = 0;
         SvcPlayHold hold = SvcPlayHold::None;

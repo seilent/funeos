@@ -16,11 +16,12 @@ public:
     static constexpr size_t kKeep = 3;
     static constexpr uint32_t kAllMax = 1000;
 
-    void reset(const std::string& node, bool search, bool all = false);
+    void reset(const std::string& node, bool search, bool all = false, bool local = false);
     void reload();
     bool fresh(uint32_t i) const;
     const std::string& node() const { return node_; }
     bool search() const { return search_; }
+    bool local() const { return local_; }
     bool known() const { return known_; }
     uint32_t total() const { return total_; }
     SvcPageErr err() const { return err_; }
@@ -39,7 +40,7 @@ private:
     bool covered(const std::set<uint32_t>& offs, uint32_t i, uint32_t& next) const;
 
     std::string node_;
-    bool search_ = false, all_ = false, known_ = false, headed_ = false, mixed_ = false;
+    bool search_ = false, all_ = false, local_ = false, known_ = false, headed_ = false, mixed_ = false;
     uint32_t total_ = 0;
     SvcPageErr err_ = SvcPageErr::None;
     std::map<uint32_t, std::vector<SvcRow>> wins_;

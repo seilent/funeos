@@ -592,6 +592,22 @@ size_t RemoteHub::live() const
     return rings_.size();
 }
 
+bool RemoteHub::starved(bool bulk) const
+{
+    std::lock_guard<std::mutex> g(mu_);
+    for (const auto& e : rings_) {
+        std::lock_guard<std::mutex> rg(e.second->mu);
+        const RemoteRing& r = *e.second;
+        bool lead = r.role == fa::StreamRole::Current || r.role == fa::StreamRole::Fade;
+        if (!lead || !(r.asked || r.opened) || r.failed || r.changed || r.ended || (r.size >= 0 && r.hi >= r.size))
+            continue;
+        int64_t held = std::max<int64_t>(0, r.hi - r.read_hi), cap = r.cap_bytes();
+        if (held * 4 < cap || (bulk && held * 2 <= cap))
+            return true;
+    }
+    return false;
+}
+
 size_t RemoteHub::wanting() const
 {
     std::lock_guard<std::mutex> g(mu_);

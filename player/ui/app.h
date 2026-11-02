@@ -143,6 +143,8 @@ constexpr int64_t kLyrOffsetSaveMs = 1000;
 constexpr const char* kFavsUnreadable = "favorites not readable";
 constexpr const char* kFavsUnchanged = "favorites not changed";
 constexpr const char* kQueueUnchanged = "queue not changed";
+constexpr const char* kDownloadsUnchanged = "downloads not changed";
+constexpr const char* kSignOutNotDone = "sign out not done";
 constexpr int64_t kBootAnswerMs = 150;
 constexpr int64_t kHoldCapMs = 500;
 constexpr int64_t kArtHoldMs = 587;
@@ -624,6 +626,9 @@ public:
     void svc_model(const std::vector<SvcView>& v, int64_t now);
     void svc_page_reply(const SvcPageReply& r, int64_t now);
     void svc_fav_reply(const SvcFavReply& r, int64_t now);
+    void svc_act_reply(const SvcActReply& r, int64_t now);
+    void svc_refresh(const SvcRefresh& r);
+    void svc_note(const SvcNote& n, int64_t now);
     int np_favorite() const { return np_fav_.state; }
     bool svc_sheet_open() const { return over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value); }
     const std::vector<std::string>& svc_sheet_values() const { return svc_values_; }
@@ -698,7 +703,7 @@ private:
 
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
-        PairAsk, BootLogo, SvcClear, SvcKeys, Rebuild,
+        PairAsk, BootLogo, SvcClear, SvcKeys, Rebuild, SvcRemove,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,
@@ -785,6 +790,10 @@ private:
     void svc_sheet_tick(int64_t now);
     void svc_sheet_pick(int i, int64_t now);
     void svc_clear_ask(const std::string& name, int64_t now);
+    void svc_remove_ask(const std::string& name, int64_t now);
+    void svc_act_send(const std::string& id, const std::string& node, uint64_t key, uint8_t verb,
+                      const std::string& title, int64_t now);
+    void svc_logout_toast(SvcLogout r, const std::string& word, int64_t now);
     void keys_tick(int64_t now);
     void keys_answer(bool yes);
     bool keys_guard(const Event& e, int64_t now);
@@ -1856,8 +1865,13 @@ private:
         uint64_t key = 0;
         bool on = false;
     };
+    struct SvcActWrite {
+        std::string id, title;
+        uint8_t verb = 0;
+    };
     SvcFav np_fav_;
     std::map<uint32_t, SvcFavWrite> fav_writes_;
+    std::map<uint32_t, SvcActWrite> act_writes_;
     std::string svc_target_;
     SvcRow svc_row_;
     int svc_item_ = -1;

@@ -94,6 +94,29 @@ struct SvcFavReply {
     std::vector<std::string> changed;
 };
 
+enum class SvcActErr : uint8_t { None, SignedOut, NoCard, NoSpace, Full, Refused };
+
+struct SvcActReply {
+    std::string id;
+    uint32_t ask = 0;
+    uint8_t verb = 0;
+    SvcActErr err = SvcActErr::None;
+    std::vector<std::string> changed;
+};
+
+struct SvcRefresh {
+    std::string id;
+    std::vector<std::string> nodes;
+};
+
+enum class SvcLogout : uint8_t { Queued, Off, NoCard, Stopped, Refused, Clearing, Dropped };
+
+struct SvcNote {
+    std::string id;
+    SvcLogout why = SvcLogout::Dropped;
+    bool swap = false;
+};
+
 enum class SvcLoginStatus : uint8_t { None, Starting, Pending, Done, Failed, SignedOut, Cancelled };
 
 struct SvcLogin {

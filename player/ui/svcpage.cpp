@@ -4,6 +4,7 @@
 #include <iterator>
 
 #include "../core/gesture.h"
+#include "../svc/proto.h"
 #include "accent.h"
 #include "hub.h"
 #include "size.h"
@@ -35,11 +36,12 @@ uint64_t mix(uint64_t h, uint64_t v)
 
 }
 
-void SvcFeed::reset(const std::string& node, bool search, bool all)
+void SvcFeed::reset(const std::string& node, bool search, bool all, bool local)
 {
     node_ = node;
     search_ = search;
     all_ = all;
+    local_ = local;
     known_ = headed_ = mixed_ = false;
     total_ = 0;
     err_ = SvcPageErr::None;
@@ -54,7 +56,7 @@ void SvcFeed::reset(const std::string& node, bool search, bool all)
 void SvcFeed::reload()
 {
     if (!known_) {
-        reset(node_, search_, all_);
+        reset(node_, search_, all_, local_);
         return;
     }
     old_.clear();
@@ -479,7 +481,7 @@ void SvcPage::retry()
     SvcFeed& f = cur();
     if (f.err() == SvcPageErr::None)
         return;
-    f.reset(f.node(), f.search(), mode_ == Mode::Artist);
+    f.reset(f.node(), f.search(), mode_ == Mode::Artist, f.local());
     refilter();
     pane().invalidate();
     dirty_ = true;
@@ -493,15 +495,18 @@ void SvcPage::open_hub(const SvcView& v, int64_t now)
     title_ = v.name;
     labels_.clear();
     nodes_.clear();
+    std::vector<bool> local;
     for (const SvcPivotView& p : v.pivots) {
         if ((int)labels_.size() >= kPivotsMax)
             break;
         labels_.push_back(ascii_lower(p.label));
         nodes_.push_back(p.node);
+        local.push_back(p.local);
     }
     if (labels_.empty()) {
         labels_.push_back("home");
         nodes_.push_back("home");
+        local.push_back(false);
     }
     std::vector<const char*> names;
     for (const std::string& l : labels_)
@@ -514,13 +519,18 @@ void SvcPage::open_hub(const SvcView& v, int64_t now)
             search_pivot_ = (int)p;
     for (size_t p = 0; p < labels_.size(); p++) {
         bool s = (int)p == search_pivot_;
-        levels_[p][0].feed.reset(s ? std::string() : nodes_[p], s);
+        levels_[p][0].feed.reset(s ? std::string() : nodes_[p], s, false, local[p]);
         rows_[p] = SvcRows();
         panes_[p] = ListView();
         bind((int)p, now, 0);
     }
     pivot_ = 0;
-    chrome_.set_active(0);
+    for (size_t p = 0; !v.online && p < local.size(); p++)
+        if (local[p]) {
+            pivot_ = (int)p;
+            break;
+        }
+    chrome_.set_active(pivot_);
 }
 
 void SvcPage::open_detail(const SvcView& v, const SvcRow& r, int64_t now)
@@ -531,7 +541,7 @@ void SvcPage::open_detail(const SvcView& v, const SvcRow& r, int64_t now)
     subtitle_ = r.subtitle;
     art_ = r.art;
     levels_.assign(1, std::vector<Level>(1));
-    levels_[0][0].feed.reset(r.node, false, mode_ == Mode::Artist);
+    levels_[0][0].feed.reset(r.node, false, mode_ == Mode::Artist, r.flags & svcproto::rowLocal);
     int n = mode_ == Mode::Artist ? 2 : 1;
     for (int p = 0; p < n; p++) {
         rows_[p] = SvcRows();
@@ -590,7 +600,7 @@ void SvcPage::tick(int64_t now, bool on_top)
     int a = std::max(0, m.item(std::max(first, 0), 0)), b = std::max(a, m.item(std::max(last, 0), m.cells(last) - 1));
     for (uint32_t off : f.wants((uint32_t)a, (uint32_t)b)) {
         uint32_t ask = f.search() ? send_->search(id_, f.node(), off, (uint16_t)kSvcWindow)
-                                  : send_->page_get(id_, f.node(), off, (uint16_t)kSvcWindow);
+                                  : send_->page_get(id_, f.node(), off, (uint16_t)kSvcWindow, f.local());
         f.asked(off, ask);
         dirty_ = true;
     }
@@ -747,7 +757,8 @@ bool SvcPage::sheet_row(SvcRow& out, int& item) const
     const SvcRow* r = item >= 0 ? feed().row((uint32_t)item) : nullptr;
     if (!r)
         return false;
-    bool list = r->kind == SvcRowKind::Album || r->kind == SvcRowKind::Playlist || r->kind == SvcRowKind::Mix;
+    bool list = r->kind == SvcRowKind::Album || r->kind == SvcRowKind::Playlist || r->kind == SvcRowKind::Mix ||
+                (r->kind == SvcRowKind::Node && (r->flags & svcproto::rowDownloaded));
     if (r->kind != SvcRowKind::Track && (!list || r->node.empty()))
         return false;
     out = *r;
@@ -805,7 +816,7 @@ DetailPage::Act SvcPage::pick(int row, int col, int64_t now)
         if (r->node.empty() || mode_ != Mode::Hub || levels_[(size_t)pivot_].size() >= kLevelsMax)
             return Act::None;
         Level l;
-        l.feed.reset(r->node, false);
+        l.feed.reset(r->node, false, false, r->flags & svcproto::rowLocal);
         l.back_key = pane().focus_key();
         l.title = r->title;
         levels_[(size_t)pivot_].push_back(std::move(l));

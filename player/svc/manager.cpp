@@ -49,7 +49,7 @@ constexpr uint64_t kAsSlack = 16ull << 20;
 constexpr off_t kLogCap = 65536;
 constexpr int kLogLines = 50;
 constexpr size_t kLogLine = 512;
-constexpr int kNofile = 64, kNproc = 8;
+constexpr int kNofile = kSvcHelperFds, kNproc = 8;
 constexpr int64_t kHeldRetryMs = 500;
 constexpr long kTmpfsMagic = 0x01021994;
 constexpr int kDirFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
@@ -162,6 +162,17 @@ bool zombie(const std::string& status)
     size_t at = status.find("\nState:");
     size_t i = at == std::string::npos ? at : status.find_first_not_of(" \t", at + 7);
     return i != std::string::npos && status[i] == 'Z';
+}
+
+std::string hex_of(const std::string& b)
+{
+    static const char hex[] = "0123456789abcdef";
+    std::string out;
+    for (unsigned char c : b) {
+        out += hex[c >> 4];
+        out += hex[c & 15];
+    }
+    return out;
 }
 
 bool proc_cpu(const std::string& stat, uint64_t* ticks)
@@ -339,6 +350,12 @@ uint64_t SvcOps::free_bytes(const std::string& path)
     if (statvfs(path.c_str(), &v) != 0)
         return 0;
     return (uint64_t)v.f_bavail * (uint64_t)v.f_frsize;
+}
+
+bool SvcOps::read_only(const std::string& path)
+{
+    struct statvfs v;
+    return statvfs(path.c_str(), &v) == 0 && (v.f_flag & ST_RDONLY);
 }
 
 void SvcUids::load(const std::string& path, int base, int count)
@@ -526,7 +543,6 @@ struct SvcManager::Run {
     int mem_over = 0;
     std::deque<std::pair<int64_t, uint64_t>> cpu;
     int64_t quiet_since = 0, sample_at = 0, ready_at = 0;
-    uint64_t written = 0;
     bool sample_out = false;
     std::string notice_title, notice_text;
     int sent_link = -1, sent_card = -1, sent_bulk = -1, sent_debug = -1;
@@ -543,7 +559,8 @@ struct SvcManager::Run {
     std::deque<uint64_t> lyric_asks;
     std::map<uint16_t, PageAsk> page_asks;
     std::map<uint16_t, FavAsk> fav_sets;
-    uint16_t get_seq = 0;
+    uint16_t get_seq = 0, act_seq = 0;
+    ActAsk act;
     std::set<uint16_t> secret_asks;
     uint64_t feats = 0;
     int64_t asks_by = INT64_MAX;
@@ -744,8 +761,14 @@ void SvcManager::set_enabled(bool on, int64_t now)
         for (const PageAsk& a : s.page_out)
             page_answer(e.first, a, SvcPageErr::Refused);
         s.page_out.clear();
+        for (const ActAsk& a : s.act_out)
+            act_answer(e.first, a, SvcActErr::Refused);
+        s.act_out.clear();
         fav_drop(e.first, s, SvcFavErr::Refused);
         login_wipe(s);
+        bool keyed = logout_gated(e.first) && s.logout_key != card_key_;
+        if (keyed)
+            logout_drop(e.first, s, true);
         s.login_out.erase(std::remove_if(s.login_out.begin(), s.login_out.end(),
                                          [](uint8_t t) { return t != kLoginOut; }),
                           s.login_out.end());
@@ -781,11 +804,16 @@ bool SvcManager::clear(const std::string& id)
     for (const PageAsk& a : s.page_out)
         page_answer(id, a, SvcPageErr::Refused);
     s.page_out.clear();
+    for (const ActAsk& a : s.act_out)
+        act_answer(id, a, SvcActErr::Refused);
+    s.act_out.clear();
     fav_drop(id, s, SvcFavErr::Refused);
     login_wipe(s);
     s.login = SvcLogin();
     s.login_out.clear();
     s.login_cancels = 0;
+    dl_forget(s);
+    s.dl_hold = false;
     if (s.keys.on && s.keys.result == SvcKeysResult::Wait)
         keys_end(id, s, SvcKeysResult::Refused, now_);
     s.keys_held.clear();
@@ -837,6 +865,7 @@ void SvcManager::end_clear(const std::string& id, Slot& s)
 {
     s.clearing = s.wiped = false;
     s.clear_uid = -1;
+    dl_forget(s);
     s.signed_in = 0;
     s.account.clear();
     s.prefs.clear();
@@ -933,8 +962,22 @@ bool SvcManager::forget(const std::string& id)
     j.id = id;
     j.store_dir = o_.paths.dir;
     j.card_dir = card_ok() ? card_dir_ : "";
+    j.key = card_key_;
+    j.holds = holds_.load();
     post(std::move(j));
     return true;
+}
+
+void SvcManager::forget_end(const std::string& id, bool ok, int64_t now)
+{
+    Slot& s = slot(id);
+    s.forgetting = false;
+    s.forgotten = ok;
+    if (ok && !s.forget_live)
+        uids_.drop(id);
+    rev_++;
+    log_info("funeos: svc: %s forgotten%s\n", id.c_str(), ok ? "" : ", files left");
+    clear_step(now);
 }
 
 bool SvcManager::forgotten(const std::string& id) const
@@ -959,6 +1002,11 @@ SvcInfo SvcManager::info(const std::string& id) const
         i.starts = it->second.starts;
         i.why = it->second.why;
         i.clearing = it->second.clearing;
+        i.locked = it->second.dl_locked;
+        i.removing = it->second.dl_removing;
+        i.dl_hold = it->second.dl_hold;
+        i.downloads = it->second.dl_downloads;
+        i.queued = it->second.dl_queued;
     }
     for (const SvcListed& l : builtin_)
         if (l.id == id) {
@@ -984,11 +1032,16 @@ SvcInfo SvcManager::info(const std::string& id) const
 void SvcManager::set_link(bool up, uint32_t gen)
 {
     bool edge = up && !link_up_;
+    if (up != link_up_)
+        rev_++;
     link_up_ = up;
     link_gen_ = gen;
     if (edge)
         for (const std::string& id : events_.ids())
             events_.release(id, SvcPlayHold::Offline);
+    if (edge)
+        for (auto& e : slots_)
+            dl_stat(e.first, e.second);
     push_env(false);
     if (!edge || !run_ || run_->phase != SvcPhase::Ready)
         return;
@@ -1029,6 +1082,14 @@ void SvcManager::set_bulk(bool paused)
     push_env(false);
 }
 
+bool SvcManager::starved(bool bulk) const
+{
+    for (const auto& e : hubs_)
+        if (e.second->starved(bulk))
+            return true;
+    return false;
+}
+
 void SvcManager::set_debug(bool on)
 {
     debug_ = on;
@@ -1048,6 +1109,9 @@ void SvcManager::card_hold()
 {
     holding_ = true;
     io_card_ = false;
+    holds_++;
+    for (auto& e : slots_)
+        logout_drop(e.first, e.second, false);
     close_posted_++;
     Job j;
     j.kind = Job::CardClose;
@@ -1102,6 +1166,11 @@ void SvcManager::card_masked(bool on)
 
 void SvcManager::card_key(uint64_t key)
 {
+    if (key != card_key_) {
+        for (auto& e : slots_)
+            e.second.dl_pending = e.second.dl_rdonly = false;
+        card_shown_ = false;
+    }
     card_key_ = key;
     {
         std::lock_guard<std::mutex> l(key_mu_);
@@ -1275,8 +1344,10 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
     pid_t pid = ops_->spawn(spn);
     for (int f : {cs[1], ds[1], lp[1], v.fd})
         ::close(f);
-    if (pid > 0)
+    if (pid > 0) {
         live_gen_ = gen_ + 1;
+        live_pid_ = pid;
+    }
     if (pid < 0) {
         for (int f : {cs[0], ds[0], lp[0]})
             ::close(f);
@@ -1316,6 +1387,7 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
     j.format = m.store_format;
     post(std::move(j));
     s.starts++;
+    s.dl_pending = false;
     if (s.why == "tmp")
         s.why.clear();
     log_info("funeos: svc: %s started, pid %d uid %d\n", id.c_str(), (int)pid, uid);
@@ -1372,6 +1444,7 @@ void SvcManager::kill_run(const char* why, bool counted, int64_t now)
     ops_->kill(run_->pid);
     detach_streams(*run_);
     live_gen_ = 0;
+    live_pid_ = 0;
     sweep((int)run_->uid);
     run_->phase = SvcPhase::Kill;
     run_->reap_by = now + kReapMs;
@@ -1398,6 +1471,7 @@ void SvcManager::finish(int64_t now)
     if (r.net_hold && o_.net_hold)
         o_.net_hold(false);
     live_gen_ = 0;
+    live_pid_ = 0;
     sweep((int)r.uid);
     if (r.why == "hup" && r.status >= 0 &&
         (WIFEXITED(r.status) || (WIFSIGNALED(r.status) && WTERMSIG(r.status) != SIGKILL)))
@@ -1427,6 +1501,9 @@ void SvcManager::finish(int64_t now)
     if (s.login.status == SvcLoginStatus::Starting &&
         std::find(s.login_out.begin(), s.login_out.end(), (uint8_t)kLoginStart) == s.login_out.end())
         s.login_out.push_back(kLoginStart);
+    s.last_fault = counted;
+    s.dl_hold = counted;
+    bool restat = !counted && (s.dl_queued || s.dl_removing);
     if (counted) {
         s.exits.push_back(now);
         while (!s.exits.empty() && now - s.exits.front() > kExitWindowMs)
@@ -1469,6 +1546,15 @@ void SvcManager::finish(int64_t now)
     std::sort(sets.begin(), sets.end(), [](const FavAsk& x, const FavAsk& y) { return x.ask < y.ask; });
     s.fav_out.insert(s.fav_out.begin(), sets.begin(), sets.end());
     r.fav_sets.clear();
+    if (r.act_seq && gone != SvcPageErr::None)
+        act_answer(r.id, r.act, gone == SvcPageErr::NoCard ? SvcActErr::NoCard : SvcActErr::Refused);
+    else if (r.act_seq)
+        s.act_out.push_front(r.act);
+    if (s.act_out.size() > kSvcActsQueued) {
+        act_answer(r.id, s.act_out.back(), SvcActErr::Refused);
+        s.act_out.pop_back();
+    }
+    r.act_seq = 0;
     if (r.art.on && !s.clearing)
         art_want(s, r.art.want);
     r.art = Run::ArtOut();
@@ -1476,7 +1562,10 @@ void SvcManager::finish(int64_t now)
         s.get = FavGet::Wait;
     std::string id = r.id;
     run_.reset();
+    if (restat)
+        dl_stat(id, s);
     fav_done(id, now);
+    page_done(id, now);
 }
 
 void SvcManager::retire(int64_t now)
@@ -1560,7 +1649,7 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
             return;
         }
         send(sp::msg::HELLO, (uint8_t)sp::flagReply, seq,
-             svc_hello_reply(o_.image, o_.image_seq, o_.board, o_.features));
+             svc_hello_reply(o_.image, o_.image_seq, o_.board, o_.features, slot(r.id).last_fault));
         if (!run_ || run_->phase == SvcPhase::Kill)
             return;
         r.phase = SvcPhase::Ready;
@@ -1591,6 +1680,11 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
         bool on = m.body.u("hold") != 0;
         if (on != r.net_hold) {
             r.net_hold = on;
+            const char* why = "none";
+            for (const proto::EnumValue& e : sp::kEnums)
+                if (!strcmp(e.kind, "HOLD_REASON") && m.body.has("reason") && (uint64_t)e.value == m.body.u("reason"))
+                    why = e.name;
+            log_info("funeos: svc: %s net hold %d %s\n", r.id.c_str(), on ? 1 : 0, why);
             if (o_.net_hold)
                 o_.net_hold(on);
         }
@@ -1697,9 +1791,26 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
         page_reply(r, m, now);
         return;
     case sp::msg::ACTION:
+        if (reply && r.act_seq && seq == r.act_seq)
+            act_reply(r, m, now);
+        else
+            fav_reply(r, m, now);
+        return;
     case sp::msg::FAVORITE_GET:
         fav_reply(r, m, now);
         return;
+    case sp::msg::REFRESH: {
+        SvcRefresh f;
+        f.id = r.id;
+        for (const LinkField* n : m.body.all("node"))
+            f.nodes.push_back(n->s);
+        if (f.nodes.empty())
+            return;
+        if (refresh_.size() >= kSvcRefreshQueued)
+            refresh_.erase(refresh_.begin());
+        refresh_.push_back(std::move(f));
+        return;
+    }
     case sp::msg::LOGIN_STATE: {
         Slot& s = slot(r.id);
         SvcLogin l;
@@ -1739,6 +1850,12 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
                 s.keys_held.insert(f->s);
             s.keys_known = true;
         }
+        s.dl_queued = (uint32_t)m.body.u("queued");
+        s.dl_downloads = (uint32_t)m.body.u("downloads");
+        s.dl_locked = m.body.u("locked") != 0;
+        s.dl_removing = m.body.u("removing") != 0;
+        if (m.body.has("dlKey"))
+            s.dl_key = m.body.str("dlKey");
         rev_++;
         return;
     }
@@ -1973,6 +2090,9 @@ void SvcManager::push_wants()
     push_favs();
     if (!run_ || run_->phase != SvcPhase::Ready)
         return;
+    push_acts();
+    if (!run_ || run_->phase != SvcPhase::Ready)
+        return;
     Run& r = *run_;
     Slot& s = slot(r.id);
     while (!s.want_tracks.empty() && r.pipes->ctl->queued() < (size_t)sp::queueBytes / 2) {
@@ -2025,6 +2145,7 @@ void SvcManager::push_plays()
         slot(run_->id).signed_in == 0)
         return;
     Run& r = *run_;
+    size_t flight = events_.flight(r.id, r.gen);
     for (const std::string& p : events_.due(r.id, r.gen, now_)) {
         const SvcEvent* e = events_.find(r.id, p);
         if (!e)
@@ -2048,11 +2169,20 @@ void SvcManager::push_plays()
         if (!e->report.empty())
             w.bytes(t::report, e->report.data(), e->report.size());
         w.bytes(t::play, e->play.data(), e->play.size());
+        size_t frame = (size_t)sp::headerBytes + w.size();
+        if (flight && flight + frame > kSvcPlayWindow)
+            return;
         send(sp::msg::PLAY_EVENT, 0, ++r.seq, w);
         if (!run_ || run_->phase != SvcPhase::Ready)
             return;
-        events_.sent(r.id, p, r.gen, now_);
+        events_.sent(r.id, p, r.gen, now_, frame);
+        flight += frame;
     }
+}
+
+size_t SvcManager::play_flight(const std::string& id) const
+{
+    return run_ && run_->id == id ? events_.flight(id, run_->gen) : 0;
 }
 
 void SvcManager::track_want(const std::string& path)
@@ -2305,6 +2435,9 @@ void SvcManager::poll(int64_t now)
     if (card_ok() != card_shown_) {
         card_shown_ = card_ok();
         rev_++;
+        if (card_shown_)
+            for (auto& e : slots_)
+                dl_stat(e.first, e.second);
     }
     if (run_ && !run_->exited) {
         int st;
@@ -2364,6 +2497,9 @@ void SvcManager::poll(int64_t now)
         finish(now);
     for (const auto& e : hubs_)
         need(e.first, kNeedItem, e.second->wanting() > 0, now);
+    for (auto& e : slots_)
+        if (dl_on(e.first) || (e.second.needs & kNeedDownload))
+            need(e.first, kNeedDownload, dl_want(e.first, e.second), now);
     std::string tp = card_ok() ? card_dir_ + "/svctracks.bin" : std::string();
     if (tp != tracks_path_ || (!tp.empty() && card_key_ != tracks_key_)) {
         tracks_path_ = tp;
@@ -2416,13 +2552,15 @@ void SvcManager::poll(int64_t now)
     }
     clear_step(now);
     page_poll(now);
+    act_poll(now);
     fav_poll(now);
     login_poll(now);
     keys_poll(now);
     art_poll(now);
     if (run_ && run_->phase == SvcPhase::Ready) {
         Slot& rs = slot(run_->id);
-        if (!rs.page_out.empty() || !rs.login_out.empty() || !rs.fav_out.empty() || rs.get == FavGet::Wait ||
+        if (!rs.page_out.empty() || !rs.login_out.empty() || !rs.fav_out.empty() ||
+            (!rs.act_out.empty() && !run_->act_seq) || rs.get == FavGet::Wait ||
             (rs.get == FavGet::Soft && run_->gen > rs.fav_get.soft_run))
             push_wants();
     }
@@ -2458,6 +2596,8 @@ int64_t SvcManager::next_at(int64_t now) const
                 at(a.second.at + o_.page_ms);
             for (const auto& a : r.fav_sets)
                 at(a.second.sent + o_.page_ms);
+            if (r.act_seq)
+                at(r.act.sent + o_.act_ms);
             if (r.get_seq)
                 at(slots_.at(r.id).fav_get.sent + o_.page_ms);
             if (r.art.on)
@@ -2501,6 +2641,8 @@ int64_t SvcManager::next_at(int64_t now) const
             at(a.at + o_.page_ms);
         for (const FavAsk& a : s.fav_out)
             at(a.at + o_.page_ms);
+        for (const ActAsk& a : s.act_out)
+            at(a.at + o_.act_ms);
         if (s.login.status == SvcLoginStatus::Pending)
             at(s.login.expires_at);
         if (s.login.status == SvcLoginStatus::Starting)
@@ -2577,7 +2719,8 @@ bool SvcManager::post(Job j)
             static const char* const names[] = {"begin", "file",     "store",     "stat",     "cardclose", "end",
                                                 "forget", "sweep",   "sample",    "verify",   "clean",     "list",
                                                 "lyrics", "tracksload", "tracksget", "tracksput", "trackskeep",
-                                                "events", "prefs",   "art",       "artload",  "artdrop"};
+                                                "events", "prefs",   "art",       "artload",  "artdrop",
+                                                "pending", "forgetstep"};
             static_assert(sizeof names / sizeof names[0] == Job::Count, "a name for every job kind");
             io_peak_ = n;
             io_peak_kinds_.clear();
@@ -2653,10 +2796,9 @@ void SvcManager::take_done(int64_t now)
         case Job::Stat:
             if (!live)
                 break;
-            if (d.written > run_->written)
+            if (d.written)
                 run_->quiet_since = now;
-            run_->written = d.written;
-            if (d.card && d.free + kFloorStop < ((uint64_t)run_->m.card_floor_mb << 20))
+            if (d.card && d.written && d.free + kFloorStop < ((uint64_t)run_->m.card_floor_mb << 20))
                 stop("floor", sp::val::QUIT_REASON::fault, true, now);
             break;
         case Job::CardClose:
@@ -2742,17 +2884,55 @@ void SvcManager::take_done(int64_t now)
         }
         case Job::Forget: {
             Slot& s = slot(d.id);
-            s.forgetting = false;
-            s.forgotten = d.ok;
             if (d.prefs_gone)
                 s.prefs_file = false;
             if (d.live > 0)
                 live_uids_[d.uid] = d.first;
-            if (d.ok && d.live == 0)
-                uids_.drop(d.id);
-            rev_++;
-            log_info("funeos: svc: %s forgotten%s\n", d.id.c_str(), d.ok ? "" : ", files left");
-            clear_step(now);
+            s.forget_ok = d.ok;
+            s.forget_live = d.live > 0;
+            if (d.text.empty()) {
+                forget_end(d.id, false, now);
+                break;
+            }
+            Job j;
+            j.kind = Job::ForgetStep;
+            j.id = d.id;
+            j.card_dir = j.text = d.text;
+            j.key = d.key;
+            j.holds = d.holds;
+            post(std::move(j));
+            break;
+        }
+        case Job::ForgetStep: {
+            Slot& s = slot(d.id);
+            if (!s.forgetting)
+                break;
+            if (d.stopped) {
+                forget_end(d.id, false, now);
+                break;
+            }
+            s.forget_ok = s.forget_ok && d.ok;
+            if (!d.more && d.step) {
+                forget_end(d.id, s.forget_ok, now);
+                break;
+            }
+            Job j;
+            j.kind = Job::ForgetStep;
+            j.id = d.id;
+            j.card_dir = j.text = d.text;
+            j.key = d.key;
+            j.holds = d.holds;
+            j.step = d.more ? d.step : 1;
+            post(std::move(j));
+            break;
+        }
+        case Job::Pending: {
+            Slot& s = slot(d.id);
+            if (d.key != card_key_ || d.text != hex_of(s.dl_key) || d.gen != (uint32_t)s.starts ||
+                (run_ && run_->id == d.id))
+                break;
+            s.dl_pending = d.ok;
+            s.dl_rdonly = d.rdonly;
             break;
         }
         case Job::List:
@@ -2856,7 +3036,8 @@ void SvcManager::io_loop()
                 Done s;
                 s.kind = Job::Stat;
                 s.gen = gen;
-                s.card = broker.stat(&s.written, &s.free);
+                pid_t p = live_pid_.load();
+                s.card = broker.stat(&s.written, &s.free, p > 0 ? ops_->proc + "/" + std::to_string(p) + "/fd" : "");
                 if (!s.card && io_card_.load()) {
                     s.free = ops_->free_bytes(wcard);
                     s.card = true;
@@ -2880,6 +3061,7 @@ void SvcManager::io_loop()
         d.id = j.id;
         d.key = j.key;
         d.text = j.text;
+        d.holds = j.holds;
         bool dead = quit_.load() || j.gen != live_gen_.load();
         switch (j.kind) {
         case Job::Begin:
@@ -2908,7 +3090,7 @@ void SvcManager::io_loop()
                 break;
             }
             if (!broker.active())
-                broker.begin(j.card_dir, id, floor, ops_);
+                broker.begin(j.card_dir, id, floor, ops_, o_.broker_ops);
             d.reply = broker.handle(j.type, j.body);
             if (broker.wrote()) {
                 wrote = true;
@@ -3068,7 +3250,7 @@ void SvcManager::io_loop()
                 d.live = sw.live;
                 d.first = sw.first;
             }
-            bool store_gone = false, card_gone = false;
+            bool store_gone = false;
             int dd = ::open(j.store_dir.c_str(), kDirFlags);
             if (dd >= 0) {
                 store_gone = svc_remove_tree(dd, (j.id + ".store").c_str());
@@ -3079,20 +3261,32 @@ void SvcManager::io_loop()
                 fsync(dd);
                 ::close(dd);
             }
-            if (!j.card_dir.empty()) {
-                card_gone = true;
-                for (const char* root : {"/svc", "/svcsink"}) {
-                    int cd = ::open((j.card_dir + root).c_str(), kDirFlags);
-                    if (cd >= 0) {
-                        card_gone = svc_remove_tree(cd, j.id.c_str()) && card_gone;
-                        fsync(cd);
-                        ::close(cd);
-                    } else {
-                        card_gone = errno == ENOENT && card_gone;
-                    }
-                }
+            d.ok = store_gone;
+            d.text = j.card_dir;
+            break;
+        }
+        case Job::ForgetStep: {
+            d.step = j.step;
+            if (quit_.load() || !io_card_.load() || io_key() != j.key || holds_.load() != j.holds) {
+                d.stopped = true;
+                break;
             }
-            d.ok = store_gone && card_gone;
+            int cd = ::open((j.card_dir + (j.step ? "/svcsink" : "/svc")).c_str(), kDirFlags);
+            if (cd < 0) {
+                d.ok = errno == ENOENT;
+                break;
+            }
+            SvcTreeStep st = svc_remove_step(o_.broker_ops ? *o_.broker_ops : svc_broker_ops(), cd, j.id, !j.step);
+            ::close(cd);
+            d.ok = st.ok;
+            d.more = !st.done;
+            break;
+        }
+        case Job::Pending: {
+            std::string path = j.card_dir + "/svc/" + j.id + "/k/" + j.text + "/pending";
+            struct stat st;
+            d.ok = io_card_.load() && io_key() == j.key && ::stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+            d.rdonly = io_card_.load() && ops_->read_only(j.card_dir);
             break;
         }
         default:
@@ -3195,9 +3389,9 @@ const SvcManifest* SvcManager::manifest(const std::string& id) const
 }
 
 uint32_t SvcManager::page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count,
-                              int64_t now)
+                              int64_t now, bool local)
 {
-    return node.size() > 128 ? 0 : page_ask(id, false, node, offset, count, now);
+    return node.size() > 128 ? 0 : page_ask(id, false, node, offset, count, now, local);
 }
 
 uint32_t SvcManager::search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count,
@@ -3207,13 +3401,14 @@ uint32_t SvcManager::search(const std::string& id, const std::string& query, uin
 }
 
 uint32_t SvcManager::page_ask(const std::string& id, bool search, const std::string& text, uint32_t offset,
-                              uint16_t count, int64_t now)
+                              uint16_t count, int64_t now, bool local)
 {
     if (!started_ || down_ || !svc_id_ok(id))
         return 0;
     PageAsk a;
     a.ask = ++page_seq_ ? page_seq_ : ++page_seq_;
     a.search = search;
+    a.local = local;
     a.text = text;
     a.offset = offset;
     a.count = (uint16_t)std::clamp<int>(count, 1, (int)sp::pageMax);
@@ -3225,7 +3420,7 @@ uint32_t SvcManager::page_ask(const std::string& id, bool search, const std::str
         e = SvcPageErr::Refused;
     else if (m && m->needs_card && !card_ok())
         e = SvcPageErr::NoCard;
-    else if (!link_up_)
+    else if (!link_up_ && !local)
         e = SvcPageErr::NoNetwork;
     if (e != SvcPageErr::None) {
         page_answer(id, a, e);
@@ -3258,7 +3453,8 @@ std::vector<SvcPageReply> SvcManager::take_pages()
 void SvcManager::page_done(const std::string& id, int64_t now)
 {
     Slot& s = slot(id);
-    if (s.page_out.empty() && (!run_ || run_->id != id || run_->page_asks.empty()))
+    bool mine = run_ && run_->id == id;
+    if (s.page_out.empty() && s.act_out.empty() && (!mine || (run_->page_asks.empty() && !run_->act_seq)))
         need(id, kNeedBrowse, false, now);
 }
 
@@ -3290,7 +3486,7 @@ void SvcManager::page_poll(int64_t now)
                                                                             : SvcPageErr::None;
         bool done = false;
         for (auto it = s.page_out.begin(); it != s.page_out.end();) {
-            SvcPageErr x = held;
+            SvcPageErr x = held == SvcPageErr::NoNetwork && it->local ? SvcPageErr::None : held;
             if (x == SvcPageErr::None && now >= it->at + o_.page_ms)
                 x = SvcPageErr::Refused;
             if (x == SvcPageErr::None) {
@@ -3348,6 +3544,10 @@ void SvcManager::push_pages()
                 svc_wipe(w);
             }
             svc_wipe(s.login_url);
+        } else if (t == kLoginOut && logout_gated(id) && (s.logout_key != card_key_ || !card_ok())) {
+            bool swap = s.logout_key != card_key_;
+            notes_.push_back(SvcNote{id, SvcLogout::Dropped, swap});
+            log_info("funeos: svc: %s sign out dropped, %s\n", id.c_str(), swap ? "the card changed" : "no card");
         } else {
             send(t == kLoginCancel ? sp::msg::LOGIN_CANCEL : sp::msg::LOGOUT, 0, ++r.seq, LinkWriter());
             if (t == kLoginCancel) {
@@ -3667,6 +3867,218 @@ void SvcManager::fav_reply(Run& r, const SvcMessage& m, int64_t now)
     fav_done(id, now);
 }
 
+uint32_t SvcManager::action(const std::string& id, const std::string& node, uint64_t key, uint8_t verb, int64_t now)
+{
+    if (!started_ || down_ || !svc_id_ok(id) || node.size() > 128 ||
+        (verb != sp::val::VERB::download && verb != sp::val::VERB::remove))
+        return 0;
+    ActAsk a;
+    a.ask = ++act_seq_ ? act_seq_ : ++act_seq_;
+    a.node = node;
+    a.key = key;
+    a.verb = verb;
+    a.at = now;
+    Slot& s = slot(id);
+    const SvcManifest* m = manifest(id);
+    SvcActErr e = SvcActErr::None;
+    if (!enabled_ || s.clearing || s.stopped || s.refused || !m || !m->can(sp::val::CAP::download) ||
+        s.act_out.size() >= kSvcActsQueued)
+        e = SvcActErr::Refused;
+    else if (m->needs_card && !card_ok())
+        e = SvcActErr::NoCard;
+    if (e != SvcActErr::None) {
+        act_answer(id, a, e);
+        return a.ask;
+    }
+    uint32_t ask = a.ask;
+    s.act_out.push_back(std::move(a));
+    need(id, kNeedBrowse, true, now);
+    if (run_ && run_->id == id)
+        push_wants();
+    return ask;
+}
+
+void SvcManager::act_answer(const std::string& id, const ActAsk& a, SvcActErr e)
+{
+    SvcActReply r;
+    r.id = id;
+    r.ask = a.ask;
+    r.verb = a.verb;
+    r.err = e;
+    acts_.push_back(std::move(r));
+}
+
+std::vector<SvcActReply> SvcManager::take_acts()
+{
+    std::vector<SvcActReply> out;
+    out.swap(acts_);
+    return out;
+}
+
+std::vector<SvcRefresh> SvcManager::take_refresh()
+{
+    std::vector<SvcRefresh> out;
+    out.swap(refresh_);
+    return out;
+}
+
+std::vector<SvcNote> SvcManager::take_notes()
+{
+    std::vector<SvcNote> out;
+    out.swap(notes_);
+    return out;
+}
+
+void SvcManager::act_poll(int64_t now)
+{
+    if (run_ && run_->phase == SvcPhase::Ready && run_->act_seq && now >= run_->act.sent + o_.act_ms) {
+        act_answer(run_->id, run_->act, SvcActErr::Refused);
+        run_->act_seq = 0;
+        page_done(run_->id, now);
+    }
+    for (auto& e : slots_) {
+        Slot& s = e.second;
+        if (s.act_out.empty())
+            continue;
+        const SvcManifest* m = manifest(e.first);
+        SvcActErr held = !enabled_ || s.clearing || s.stopped || s.refused || !m ? SvcActErr::Refused
+                         : m->needs_card && !card_ok()                         ? SvcActErr::NoCard
+                                                                               : SvcActErr::None;
+        bool done = false;
+        for (auto it = s.act_out.begin(); it != s.act_out.end();) {
+            SvcActErr x = held;
+            if (x == SvcActErr::None && now >= it->at + o_.act_ms)
+                x = SvcActErr::Refused;
+            if (x == SvcActErr::None) {
+                ++it;
+                continue;
+            }
+            act_answer(e.first, *it, x);
+            it = s.act_out.erase(it);
+            done = true;
+        }
+        if (done)
+            page_done(e.first, now);
+    }
+}
+
+void SvcManager::push_acts()
+{
+    if (!run_ || run_->phase != SvcPhase::Ready)
+        return;
+    Run& r = *run_;
+    Slot& s = slot(r.id);
+    if (r.act_seq || s.act_out.empty())
+        return;
+    ActAsk a = s.act_out.front();
+    s.act_out.pop_front();
+    LinkWriter w;
+    if (!a.node.empty())
+        w.str(sp::tag::ACTION::node, a.node);
+    w.u64(sp::tag::ACTION::key, a.key).u8(sp::tag::ACTION::verb, a.verb);
+    if (!++r.seq)
+        ++r.seq;
+    uint16_t q = r.seq;
+    a.sent = now_;
+    r.act = a;
+    r.act_seq = q;
+    send(sp::msg::ACTION, (uint8_t)sp::flagWant, q, w);
+}
+
+void SvcManager::act_reply(Run& r, const SvcMessage& m, int64_t now)
+{
+    bool err = m.frame.flags & sp::flagError;
+    uint64_t code = m.body.u("code");
+    SvcActReply out;
+    out.id = r.id;
+    out.ask = r.act.ask;
+    out.verb = r.act.verb;
+    out.err = !err                                           ? SvcActErr::None
+              : code == sp::err::signedOut                   ? SvcActErr::SignedOut
+              : code == sp::err::noCard || code == sp::err::held ? SvcActErr::NoCard
+              : code == sp::err::noSpace                     ? SvcActErr::NoSpace
+              : code == sp::err::full                        ? SvcActErr::Full
+                                                             : SvcActErr::Refused;
+    for (const LinkField* f : m.body.all("changed"))
+        if (!err)
+            out.changed.push_back(f->s);
+    r.act_seq = 0;
+    acts_.push_back(std::move(out));
+    page_done(r.id, now);
+}
+
+const std::string& SvcManager::dl_key(const std::string& id) const
+{
+    static const std::string none;
+    auto it = slots_.find(id);
+    return it == slots_.end() ? none : it->second.dl_key;
+}
+
+bool SvcManager::dl_on(const std::string& id) const
+{
+    const SvcManifest* m = manifest(id);
+    return m && m->can(sp::val::CAP::download);
+}
+
+bool SvcManager::dl_want(const std::string& id, const Slot& s) const
+{
+    if (!enabled_ || !dl_on(id) || !card_ok() || s.dl_rdonly || s.dl_hold || s.clearing)
+        return false;
+    bool mine = run_ && run_->id == id;
+    bool live = mine && run_->phase == SvcPhase::Ready;
+    if (mine && run_->phase == SvcPhase::Hello)
+        return (s.needs & kNeedDownload) != 0;
+    if (live && s.dl_removing)
+        return true;
+    if (!mine && s.dl_removing && s.dl_pending && !s.dl_key.empty())
+        return true;
+    if (!link_up_)
+        return false;
+    if (live)
+        return s.dl_queued > 0;
+    return !mine && s.dl_pending && !s.dl_key.empty();
+}
+
+void SvcManager::dl_stat(const std::string& id, Slot& s)
+{
+    if (!dl_on(id) || s.dl_key.empty() || !card_ok() || s.clearing || (run_ && run_->id == id))
+        return;
+    Job j;
+    j.kind = Job::Pending;
+    j.gen = (uint32_t)s.starts;
+    j.id = id;
+    j.card_dir = card_dir_;
+    j.key = card_key_;
+    j.text = hex_of(s.dl_key);
+    post(std::move(j));
+}
+
+void SvcManager::dl_forget(Slot& s)
+{
+    s.dl_key.clear();
+    s.dl_queued = s.dl_downloads = 0;
+    s.dl_locked = s.dl_removing = s.dl_pending = s.dl_rdonly = false;
+}
+
+bool SvcManager::logout_gated(const std::string& id) const
+{
+    const SvcManifest* m = manifest(id);
+    return m && m->needs_card && m->can(sp::val::CAP::download);
+}
+
+void SvcManager::logout_drop(const std::string& id, Slot& s, bool swap)
+{
+    auto out = std::find(s.login_out.begin(), s.login_out.end(), (uint8_t)kLoginOut);
+    if (out == s.login_out.end() || !logout_gated(id))
+        return;
+    s.login_out.erase(std::remove(s.login_out.begin(), s.login_out.end(), (uint8_t)kLoginOut), s.login_out.end());
+    notes_.push_back(SvcNote{id, SvcLogout::Dropped, swap});
+    log_info("funeos: svc: %s sign out dropped, %s\n", id.c_str(), swap ? "the card changed" : "no card");
+    need(id, kNeedLogin,
+         !s.login_out.empty() || s.login.status == SvcLoginStatus::Starting || s.login.status == SvcLoginStatus::Pending,
+         now_);
+}
+
 void SvcManager::login_wipe(Slot& s)
 {
     s.login_out.erase(std::remove(s.login_out.begin(), s.login_out.end(), (uint8_t)kLoginRedirect), s.login_out.end());
@@ -3745,22 +4157,32 @@ void SvcManager::login_cancel(const std::string& id, int64_t now)
         push_wants();
 }
 
-void SvcManager::logout(const std::string& id, int64_t now)
+SvcLogout SvcManager::logout(const std::string& id, int64_t now)
 {
     if (!started_ || down_ || !enabled_ || !svc_id_ok(id))
-        return;
+        return SvcLogout::Off;
     Slot& s = slot(id);
     if (s.clearing)
-        return;
+        return SvcLogout::Clearing;
+    if (logout_gated(id)) {
+        if (s.refused)
+            return SvcLogout::Refused;
+        if (s.stopped)
+            return SvcLogout::Stopped;
+        if (!card_ok())
+            return SvcLogout::NoCard;
+    }
     login_wipe(s);
     if (!s.login_out.empty() && s.login_out.back() == kLoginStart)
         s.login_out.pop_back();
     s.login = SvcLogin();
     s.login_out.push_back(kLoginOut);
+    s.logout_key = card_key_;
     need(id, kNeedLogin, true, now);
     rev_++;
     if (run_ && run_->id == id)
         push_wants();
+    return SvcLogout::Queued;
 }
 
 void SvcManager::login_poll(int64_t now)

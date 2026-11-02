@@ -53,6 +53,7 @@ public:
     virtual std::vector<SvcIpcObj> ipc(uid_t uid);
     virtual void ipc_remove(const SvcIpcObj& o);
     virtual uint64_t free_bytes(const std::string& path);
+    virtual bool read_only(const std::string& path);
 
     std::string proc = "/proc", sysvipc = "/proc/sysvipc";
 };
@@ -95,6 +96,8 @@ struct SvcOptions {
     int uid_base = 1020, uid_count = 8;
     int sample_ms = 5000, spin_ms = 60000, spin_pct = 90, stat_ms = 1000, idle_ms = 60000;
     int ask_ms = 10000, page_ms = (int)svcproto::pageTimeoutMs, confirm_ms = 60000;
+    int act_ms = (int)svcproto::requestTimeoutMs;
+    SvcBrokerOps* broker_ops = nullptr;
     bool enabled = false;
     uint64_t features = svc_features();
     std::function<void(bool)> net_hold;
@@ -118,6 +121,8 @@ struct SvcOptions {
 
 constexpr size_t kSvcArtWants = 32;
 constexpr size_t kSvcReportsQueued = 16;
+constexpr size_t kSvcActsQueued = 16;
+constexpr size_t kSvcRefreshQueued = 16;
 
 struct SvcReport {
     std::string id, report;
@@ -144,6 +149,8 @@ struct SvcInfo {
     int uid = -1;
     bool stopped = false, refused = false, net_hold = false, touched = false, seen = false;
     bool clearing = false, builtin = false, card = false;
+    bool locked = false, removing = false, dl_hold = false;
+    uint32_t downloads = 0, queued = 0;
     int exits = 0, starts = 0;
     int8_t signed_in = -1;
     std::string why, notice_title, notice_text, name, account;
@@ -216,6 +223,7 @@ public:
     bool ping_out(const std::string& id) const;
     uint32_t play_event(const std::string& id, const SvcEvent& e, bool quit = false);
     const SvcEvents& events() const { return events_; }
+    size_t play_flight(const std::string& id) const;
     void track_want(const std::string& path);
     void keep_tracks(const std::set<std::string>& paths, const std::vector<uint64_t>& history);
     const TrackView* history_view(uint64_t id) const;
@@ -230,21 +238,30 @@ public:
     void set_link(bool up, uint32_t gen);
     void set_clock(int64_t unix_ms, uint8_t source, int64_t anchor_s);
     void set_bulk(bool paused);
+    bool bulk() const { return bulk_; }
+    bool starved(bool bulk) const;
     void set_debug(bool on);
     void card_ready(bool mounted);
 
     const SvcManifest* manifest(const std::string& id) const;
-    uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count, int64_t now);
+    uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count, int64_t now,
+                      bool local = false);
     uint32_t search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count, int64_t now);
     std::vector<SvcPageReply> take_pages();
     uint32_t favorite_get(const std::string& id, const std::vector<uint64_t>& keys, int64_t now);
     uint32_t favorite_set(const std::string& id, uint64_t key, bool on, int64_t now);
     std::vector<SvcFavReply> take_favs();
     std::vector<SvcReport> take_reports();
+    uint32_t action(const std::string& id, const std::string& node, uint64_t key, uint8_t verb, int64_t now);
+    std::vector<SvcActReply> take_acts();
+    std::vector<SvcRefresh> take_refresh();
+    std::vector<SvcNote> take_notes();
+    bool link_up() const { return link_up_; }
+    const std::string& dl_key(const std::string& id) const;
     void login_start(const std::string& id, int64_t now, bool phone = false);
     bool login_redirect(const std::string& id, uint32_t seq, const std::string& url, int64_t now);
     void login_cancel(const std::string& id, int64_t now);
-    void logout(const std::string& id, int64_t now);
+    SvcLogout logout(const std::string& id, int64_t now);
     SvcLogin login(const std::string& id) const;
     bool helper_lacks(const std::string& id, int bit) const;
     SvcKeysResult keys_set(const std::string& id, uint32_t session, std::vector<std::pair<std::string, std::string>>&& kv,
@@ -268,11 +285,18 @@ public:
 private:
     struct PageAsk {
         uint32_t ask = 0;
-        bool search = false;
+        bool search = false, local = false;
         std::string text;
         uint32_t offset = 0;
         uint16_t count = 0;
         int64_t at = 0;
+    };
+    struct ActAsk {
+        uint32_t ask = 0;
+        std::string node;
+        uint64_t key = 0;
+        uint8_t verb = 0;
+        int64_t at = 0, sent = 0;
     };
     struct FavAsk {
         uint32_t ask = 0;
@@ -326,11 +350,13 @@ private:
         std::deque<uint64_t> want_lyrics;
         std::vector<std::pair<uint64_t, int64_t>> lyric_miss;
         std::deque<PageAsk> page_out;
+        std::deque<ActAsk> act_out;
         std::deque<FavAsk> fav_out;
         FavAsk fav_get;
         FavGet get = FavGet::None;
         SvcLogin login;
         std::deque<uint8_t> login_out;
+        uint64_t logout_key = 0;
         int login_cancels = 0;
         int64_t login_at = 0;
         bool login_phone = false, feats_known = false;
@@ -341,6 +367,10 @@ private:
         bool keys_known = false;
         int64_t play_force = 0;
         bool clock_told = false;
+        std::string dl_key;
+        uint32_t dl_queued = 0, dl_downloads = 0;
+        bool dl_locked = false, dl_removing = false, dl_hold = false, dl_pending = false, dl_rdonly = false;
+        bool last_fault = false, forget_ok = false, forget_live = false;
         std::vector<ArtWant> art_wants;
         std::map<std::string, ArtFile> art_files;
         std::map<std::string, int64_t> art_miss;
@@ -366,10 +396,10 @@ private:
     struct Job {
         enum Kind {
             Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean, List, Lyrics, TracksLoad,
-            TracksGet, TracksPut, TracksKeep, Events, Prefs, Art, ArtLoad, ArtDrop, Count
+            TracksGet, TracksPut, TracksKeep, Events, Prefs, Art, ArtLoad, ArtDrop, Pending, ForgetStep, Count
         } kind = File;
-        uint32_t gen = 0;
-        int uid = -1;
+        uint32_t gen = 0, holds = 0;
+        int uid = -1, step = 0;
         uint8_t type = 0;
         uint16_t seq = 0;
         LinkBody body;
@@ -386,13 +416,13 @@ private:
     };
     struct Done {
         Job::Kind kind = Job::File;
-        uint32_t gen = 0;
+        uint32_t gen = 0, holds = 0;
         uint8_t type = 0;
         uint16_t seq = 0;
         SvcFileReply reply;
         uint64_t written = 0, free = 0, kb = 0, ticks = 0;
-        bool card = false, ok = false, prefs_gone = false;
-        int uid = -1, live = 0, fd = -1;
+        bool card = false, ok = false, prefs_gone = false, more = false, stopped = false, rdonly = false;
+        int uid = -1, live = 0, fd = -1, step = 0;
         pid_t first = 0;
         std::string id, why, text;
         SvcManifest manifest;
@@ -446,10 +476,21 @@ private:
     void clear_step(int64_t now);
     void end_clear(const std::string& id, Slot& s);
     uint32_t page_ask(const std::string& id, bool search, const std::string& text, uint32_t offset, uint16_t count,
-                      int64_t now);
+                      int64_t now, bool local = false);
     void page_answer(const std::string& id, const PageAsk& a, SvcPageErr e);
     void page_done(const std::string& id, int64_t now);
     void page_poll(int64_t now);
+    void act_answer(const std::string& id, const ActAsk& a, SvcActErr e);
+    void act_poll(int64_t now);
+    void act_reply(Run& r, const SvcMessage& m, int64_t now);
+    void push_acts();
+    bool dl_on(const std::string& id) const;
+    bool dl_want(const std::string& id, const Slot& s) const;
+    void dl_stat(const std::string& id, Slot& s);
+    void dl_forget(Slot& s);
+    void logout_drop(const std::string& id, Slot& s, bool swap);
+    bool logout_gated(const std::string& id) const;
+    void forget_end(const std::string& id, bool ok, int64_t now);
     bool page_reply(Run& r, const SvcMessage& m, int64_t now);
     SvcFavErr fav_refusal(const std::string& id, const Slot& s) const;
     void fav_answer(const std::string& id, const FavAsk& a, SvcFavErr e);
@@ -498,6 +539,10 @@ private:
     uint32_t rev_ = 1, page_seq_ = 0, fav_seq_ = 0;
     std::vector<SvcPageReply> pages_;
     std::vector<SvcFavReply> favs_;
+    std::vector<SvcActReply> acts_;
+    std::vector<SvcRefresh> refresh_;
+    std::vector<SvcNote> notes_;
+    uint32_t act_seq_ = 0;
 
     bool holding_ = false, card_mounted_ = false, card_writable_ = false, card_masked_ = false;
     std::string card_dir_;
@@ -528,6 +573,7 @@ private:
     std::thread io_;
     int io_fd_ = -1;
     std::atomic<bool> io_card_{false};
+    std::atomic<uint32_t> holds_{0};
     mutable std::mutex key_mu_;
     uint64_t io_key_ = 0;
     uint64_t io_key() const
@@ -536,6 +582,7 @@ private:
         return io_key_;
     }
     std::atomic<uint32_t> live_gen_{0};
+    std::atomic<pid_t> live_pid_{0};
 
     std::map<std::string, std::shared_ptr<RemoteHub>> hubs_;
     SvcEvents events_;

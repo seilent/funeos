@@ -17,7 +17,8 @@ constexpr size_t kSvcHistoryIds = (size_t)(tok::history_rows >> kFxBits);
 
 struct SvcPivotView {
     std::string node, label;
-    bool operator==(const SvcPivotView& o) const { return node == o.node && label == o.label; }
+    bool local = false;
+    bool operator==(const SvcPivotView& o) const { return node == o.node && label == o.label && local == o.local; }
 };
 
 struct SvcSettingView {
@@ -33,15 +34,17 @@ struct SvcSettingView {
 struct SvcView {
     std::string id, name, account;
     int signed_in = -1;
-    bool needs_card = false, phone = false, favorites = false;
+    bool needs_card = false, phone = false, favorites = false, download = false, removing = false, online = false;
+    uint32_t downloads = 0, queued = 0;
     std::vector<SvcPivotView> pivots;
     std::vector<SvcSettingView> settings;
     SvcLogin login;
     bool operator==(const SvcView& o) const
     {
         return id == o.id && name == o.name && account == o.account && signed_in == o.signed_in &&
-               needs_card == o.needs_card && phone == o.phone && favorites == o.favorites && pivots == o.pivots &&
-               settings == o.settings && login == o.login;
+               needs_card == o.needs_card && phone == o.phone && favorites == o.favorites && download == o.download &&
+               removing == o.removing && online == o.online && downloads == o.downloads && queued == o.queued &&
+               pivots == o.pivots && settings == o.settings && login == o.login;
     }
     bool operator!=(const SvcView& o) const { return !(*this == o); }
 };
@@ -49,17 +52,19 @@ struct SvcView {
 class SvcSend {
 public:
     virtual ~SvcSend() {}
-    virtual uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count) = 0;
+    virtual uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count,
+                              bool local) = 0;
     virtual uint32_t search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count) = 0;
     virtual void login_start(const std::string& id) = 0;
     virtual void login_phone(const std::string& id) = 0;
     virtual void login_cancel(const std::string& id) = 0;
-    virtual void logout(const std::string& id) = 0;
+    virtual SvcLogout logout(const std::string& id) = 0;
     virtual void set_pref(const std::string& id, const std::string& key, const std::string& value) = 0;
     virtual uint32_t favorite_get(const std::string& id, uint64_t key) = 0;
     virtual uint32_t favorite_set(const std::string& id, uint64_t key, bool on) = 0;
     virtual void play_event(const std::string&, const SvcEvent&, bool) {}
     virtual void lyrics_get(const std::string&, uint64_t) {}
+    virtual uint32_t action(const std::string&, const std::string&, uint64_t, uint8_t) { return 0; }
 };
 
 class SvcHistory {

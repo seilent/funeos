@@ -7,6 +7,8 @@
 #include <elf.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/vfs.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "proto.h"
@@ -20,6 +22,8 @@ namespace {
 constexpr int kTreeDepth = 16;
 constexpr int kDirFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 constexpr int kFileFlags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+constexpr int kHeldFlags = O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC;
+constexpr long kMsdosMagic = 0x4d44;
 constexpr const char* kRetired[] = {"bin",           "floor.bin",     "index.seq",       "index.cache",
                                     "index.host",    "floor.bin.tmp", "index.seq.tmp",   "index.cache.tmp",
                                     "index.host.tmp"};
@@ -131,6 +135,225 @@ const char* file_why(int fd, uid_t owner, mode_t mode, struct stat& st)
 }
 
 bool svc_remove_tree(int at, const char* name) { return remove_at(at, name, 0); }
+
+int SvcBrokerOps::openat(int at, const char* name, int flags, mode_t mode) { return ::openat(at, name, flags, mode); }
+
+int SvcBrokerOps::mkdirat(int at, const char* name, mode_t mode) { return ::mkdirat(at, name, mode); }
+
+int SvcBrokerOps::unlinkat(int at, const char* name, int flags) { return ::unlinkat(at, name, flags); }
+
+int SvcBrokerOps::fstatat(int at, const char* name, struct stat* st, int flags) { return ::fstatat(at, name, st, flags); }
+
+int SvcBrokerOps::fstatfs(int fd, struct statfs* st) { return ::fstatfs(fd, st); }
+
+int SvcBrokerOps::ftruncate(int fd, off_t size) { return ::ftruncate(fd, size); }
+
+int SvcBrokerOps::fsync(int fd) { return ::fsync(fd); }
+
+int SvcBrokerOps::close(int fd) { return ::close(fd); }
+
+int64_t SvcBrokerOps::now_ms()
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+SvcBrokerOps& svc_broker_ops()
+{
+    static SvcBrokerOps ops;
+    return ops;
+}
+
+namespace {
+
+struct Held {
+    std::string name;
+    int fd = -1;
+    bool dir = false;
+};
+
+struct Walk {
+    SvcBrokerOps& o;
+    SvcTreeStep& st;
+    bool cut = false, out = false;
+    uint64_t cluster = 512;
+    int left = 0, err = 0;
+    int64_t until = INT64_MAX;
+    std::vector<Held> batch;
+    uint64_t sum = 0;
+
+    void fail(int e)
+    {
+        st.ok = false;
+        if (!err)
+            err = e;
+    }
+};
+
+void fs_of(Walk& w, int at, bool cut)
+{
+    struct statfs f;
+    bool got = w.o.fstatfs(at, &f) == 0;
+    w.cut = cut && got && (long)f.f_type == kMsdosMagic;
+    w.cluster = got && f.f_bsize > 0 ? (uint64_t)f.f_bsize : 512;
+}
+
+uint64_t clusters(uint64_t size, uint64_t cluster) { return (size + cluster - 1) / cluster; }
+
+void flush(Walk& w, int d)
+{
+    if (w.batch.empty())
+        return;
+    for (const Held& h : w.batch) {
+        if (w.o.unlinkat(d, h.name.c_str(), h.dir ? AT_REMOVEDIR : 0) == 0)
+            w.st.removed++;
+        else
+            w.fail(errno);
+    }
+    w.o.fsync(d);
+    for (const Held& h : w.batch)
+        if (h.fd >= 0)
+            w.o.close(h.fd);
+    w.o.fsync(d);
+    w.left -= (int)w.batch.size();
+    w.batch.clear();
+    w.sum = 0;
+}
+
+bool take(Walk& w, int d, const std::string& name)
+{
+    bool any = w.st.removed > 0 || !w.batch.empty();
+    if ((int)w.batch.size() >= w.left || (any && w.o.now_ms() >= w.until)) {
+        flush(w, d);
+        w.out = true;
+        return false;
+    }
+    struct stat st;
+    if (w.o.fstatat(d, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0) {
+        if (errno != ENOENT)
+            w.fail(errno);
+        return true;
+    }
+    bool dir = S_ISDIR(st.st_mode), reg = S_ISREG(st.st_mode);
+    uint64_t c = reg || dir ? clusters((uint64_t)st.st_size, w.cluster) : 0;
+    bool big = reg && w.cut && c > kSvcHeldClusters;
+    uint64_t left = big ? c - (c - 1) / kSvcHeldClusters * kSvcHeldClusters : c;
+    if (!w.batch.empty() && ((int)w.batch.size() >= kSvcHeldEntries || w.sum + left > kSvcHeldClusters))
+        flush(w, d);
+    Held h{name, -1, dir};
+    if (reg || dir) {
+        h.fd = w.o.openat(d, name.c_str(), (dir ? O_RDONLY | O_DIRECTORY : big ? O_RDWR : O_RDONLY) | kHeldFlags, 0);
+        if (h.fd < 0) {
+            if (errno != ENOENT)
+                w.fail(errno);
+            return true;
+        }
+    }
+    off_t size = st.st_size;
+    while (big && clusters((uint64_t)size, w.cluster) > kSvcHeldClusters) {
+        size -= (off_t)(kSvcHeldClusters * w.cluster);
+        if (w.o.ftruncate(h.fd, size) != 0 || w.o.fsync(h.fd) != 0) {
+            w.fail(errno);
+            w.o.close(h.fd);
+            return true;
+        }
+        w.st.cuts++;
+    }
+    w.batch.push_back(std::move(h));
+    w.sum += left;
+    return true;
+}
+
+std::vector<std::string> names_in(int d)
+{
+    std::vector<std::string> out;
+    int f = ::openat(d, ".", kDirFlags);
+    DIR* dp = f < 0 ? nullptr : fdopendir(f);
+    if (!dp) {
+        if (f >= 0)
+            ::close(f);
+        return out;
+    }
+    while (dirent* e = readdir(dp))
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
+            out.push_back(e->d_name);
+    closedir(dp);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+void empty_dir(Walk& w, int d, int depth)
+{
+    std::vector<std::string> names = names_in(d);
+    for (const std::string& n : names) {
+        struct stat st;
+        if (w.o.fstatat(d, n.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISDIR(st.st_mode))
+            continue;
+        if (depth >= kTreeDepth) {
+            w.fail(ELOOP);
+            continue;
+        }
+        int s = w.o.openat(d, n.c_str(), kDirFlags, 0);
+        if (s < 0) {
+            w.fail(errno);
+            continue;
+        }
+        empty_dir(w, s, depth + 1);
+        w.o.close(s);
+        if (w.out)
+            return;
+    }
+    for (const std::string& n : names)
+        if (!take(w, d, n))
+            return;
+    flush(w, d);
+}
+
+}
+
+int svc_unlink_held(SvcBrokerOps& o, int at, const std::string& name, bool cut)
+{
+    SvcTreeStep st;
+    Walk w{o, st};
+    w.left = 1;
+    fs_of(w, at, cut);
+    struct stat s;
+    if (o.fstatat(at, name.c_str(), &s, AT_SYMLINK_NOFOLLOW) != 0)
+        return errno;
+    take(w, at, name);
+    flush(w, at);
+    return w.err;
+}
+
+SvcTreeStep svc_remove_step(SvcBrokerOps& o, int at, const std::string& name, bool cut, int entries, int64_t ms)
+{
+    SvcTreeStep st;
+    Walk w{o, st};
+    w.left = entries;
+    w.until = o.now_ms() + ms;
+    fs_of(w, at, cut);
+    struct stat s;
+    if (o.fstatat(at, name.c_str(), &s, AT_SYMLINK_NOFOLLOW) != 0) {
+        st.done = true;
+        st.ok = errno == ENOENT;
+        return st;
+    }
+    if (S_ISDIR(s.st_mode)) {
+        int d = o.openat(at, name.c_str(), kDirFlags, 0);
+        if (d < 0) {
+            st.done = true;
+            st.ok = false;
+            return st;
+        }
+        empty_dir(w, d, 1);
+        o.close(d);
+    }
+    if (!w.out && take(w, at, name))
+        flush(w, at);
+    st.done = !w.out || (!st.removed && !st.ok);
+    return st;
+}
 
 int SvcBuiltin::root(const std::string& path, mode_t deny) const
 {

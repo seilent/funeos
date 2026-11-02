@@ -231,4 +231,17 @@ vec('duplicate', H, C, 'NOTICE', 0, 63, [('title', 'a'), ('title', 'b')], act='f
 vec('width', H, C, 'STATUS', 0, 64, [], act='fault codec', raw=struct.pack('<HBBH', 5, msgs['STATUS'], 0, 64) + b'\x01\x02\x00\x01\x00')
 vec('error_without_reply', F, C, 'FILE_OPEN', 2, 65, [], act='fault codec', raw=struct.pack('<HBBH', 4, msgs['FILE_OPEN'], 2, 65) + b'\x01\x01\x00\x09')
 vec('art_get_error', H, C, 'ART_GET', 3, 66, ('error', [('code', 6), ('text', 'not found')]))
+vec('page_flags', H, C, 'PAGE', 0, 87, [('node', 'downloads'), ('offset', 0), ('total', 3),
+    ('row', [('kind', 'album'), ('key', 2 << 56 | 101), ('title', 'Album A'), ('node', 'dl:album:6c1e0f2a9b3d4e57'), ('flags', int(consts['rowLocal'], 16) | int(consts['rowDownloaded'], 16))]),
+    ('row', [('kind', 'track'), ('key', 202), ('title', 'Track'), ('flags', int(consts['rowDownloading'], 16) | int(consts['rowDownloadFailed'], 16))]),
+    ('row', [('kind', 'node'), ('title', 'old downloads'), ('subtitle', '12 MB'), ('node', 'old'), ('flags', int(consts['rowDownloaded'], 16) | int(consts['rowDownloadBelow'], 16))])])
+vec('refresh', H, C, 'REFRESH', 0, 88, [('node', 'downloads'), ('node', 'dl:album:6c1e0f2a9b3d4e57')])
+vec('tracks_album_gain', H, C, 'TRACKS', 0, 89, [('track', [('key', 202), ('trackGain', -650), ('trackPeak', 988000), ('albumGain', -720), ('albumPeak', 999000)])])
+vec('tracks_album_gain_max', H, C, 'TRACKS', 0, 90, [('track', [('key', 202), ('albumGain', 5101)])], act='fault value')
+vec('status_download', H, C, 'STATUS', 0, 91, [('signedIn', True), ('downloads', 12), ('queued', 3), ('dlKey', bytes.fromhex('5d10a73c0042e918')), ('removing', True)])
+vec('hello_reply_fault', F, C, 'HELLO', 1, 92, [('magic', magic), ('major', 1), ('minor', int(consts['minor'])), ('features', 0), ('board', 'v1'), ('lastFault', True)])
+vec('file_unlink_tree', H, C, 'FILE_UNLINK', 4, 93, [('path', 'k/5d10a73c0042e918'), ('tree', True)])
+vec('file_unlink_more', F, C, 'FILE_UNLINK', 1, 93, [('more', True)])
+vec('action_download', F, C, 'ACTION', 4, 94, [('node', 'album:101'), ('key', 2 << 56 | 101), ('verb', 'download')])
+vec('action_full', H, C, 'ACTION', 3, 94, ('error', [('code', 14), ('text', 'downloads full')]))
 print('\n'.join(vecs))

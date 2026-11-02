@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "12"},
+    {"minor", "13"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -40,6 +40,7 @@ inline constexpr Const kConsts[] = {
     {"noticeGapMs", "5000"},
     {"netHoldPerSec", "4"},
     {"statusPerSec", "1"},
+    {"refreshPerSec", "1"},
     {"loginStatePerSec", "1"},
     {"capStrikes", "3"},
     {"capWindowMs", "10000"},
@@ -62,8 +63,13 @@ inline constexpr Const kConsts[] = {
     {"connsMax", "4"},
     {"changedMax", "4"},
     {"changedWindowMs", "60000"},
+    {"rowLocal", "0x1"},
+    {"rowDownloaded", "0x2"},
+    {"rowDownloading", "0x4"},
+    {"rowDownloadFailed", "0x8"},
+    {"rowDownloadBelow", "0x10"},
 };
-inline constexpr int kConstCount = 49;
+inline constexpr int kConstCount = 55;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -79,8 +85,9 @@ inline constexpr Code kErrs[] = {
     {"cancelled", 11},
     {"noNetwork", 12},
     {"signedOut", 13},
+    {"full", 14},
 };
-inline constexpr int kErrCount = 13;
+inline constexpr int kErrCount = 14;
 
 inline constexpr Code kFeatures[] = {
     {"resume", 0},
@@ -229,9 +236,10 @@ inline constexpr Msg kMsgs[] = {
     {"STORE_CLEAR", 0x63, "helper", "req"},
     {"NOTICE", 0x68, "helper", "push"},
     {"STATUS", 0x69, "helper", "push"},
+    {"REFRESH", 0x6a, "helper", "push"},
     {"ROLE", 0x70, "funeos", "push"},
 };
-inline constexpr int kMsgCount = 50;
+inline constexpr int kMsgCount = 51;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -248,6 +256,7 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 6, "imageSeq", "u32", Kind::U32, false},
     {"HELLO.reply", 7, "board", "BOARD", Kind::Enum, false},
     {"HELLO.reply", 8, "format", "FORMAT", Kind::Enum, true, 0, 16},
+    {"HELLO.reply", 9, "lastFault", "bool", Kind::Bool, false},
     {"QUIT", 1, "reason", "QUIT_REASON", Kind::Enum, false},
     {"SET_LINK", 1, "up", "bool", Kind::Bool, false},
     {"SET_LINK", 2, "generation", "u32", Kind::U32, false},
@@ -318,6 +327,8 @@ inline constexpr Tag kTags[] = {
     {"TrackView", 14, "trackGain", "i32", Kind::I32, false},
     {"TrackView", 15, "trackPeak", "u32", Kind::U32, false},
     {"TrackView", 16, "artistArt", "str", Kind::Str, false, 64u, 0},
+    {"TrackView", 17, "albumGain", "i32", Kind::I32, false},
+    {"TrackView", 18, "albumPeak", "u32", Kind::U32, false},
     {"OPEN", 1, "stream", "u32", Kind::U32, false},
     {"OPEN", 2, "path", "str", Kind::Str, false, 128u, 0},
     {"OPEN", 3, "atMs", "u32", Kind::U32, false},
@@ -396,6 +407,8 @@ inline constexpr Tag kTags[] = {
     {"FILE_RENAME", 1, "from", "str", Kind::Str, false, 128u, 0},
     {"FILE_RENAME", 2, "to", "str", Kind::Str, false, 128u, 0},
     {"FILE_UNLINK", 1, "path", "str", Kind::Str, false, 128u, 0},
+    {"FILE_UNLINK", 2, "tree", "bool", Kind::Bool, false},
+    {"FILE_UNLINK.reply", 1, "more", "bool", Kind::Bool, false},
     {"FILE_MKDIR", 1, "path", "str", Kind::Str, false, 128u, 0},
     {"FILE_SYNC", 1, "path", "str", Kind::Str, false, 128u, 0},
     {"FILE_LIST", 1, "path", "str", Kind::Str, false, 128u, 0},
@@ -427,6 +440,9 @@ inline constexpr Tag kTags[] = {
     {"STATUS", 4, "downloads", "u32", Kind::U32, false},
     {"STATUS", 5, "queued", "u32", Kind::U32, false},
     {"STATUS", 6, "secret", "str", Kind::Str, true, 32u, 8},
+    {"STATUS", 7, "dlKey", "bytes", Kind::Bytes, false, 8u, 0},
+    {"STATUS", 8, "removing", "bool", Kind::Bool, false},
+    {"REFRESH", 1, "node", "str", Kind::Str, true, 128u, 8},
     {"Manifest", 1, "id", "str", Kind::Str, false, 12u, 0},
     {"Manifest", 2, "name", "str", Kind::Str, false, 24u, 0},
     {"Manifest", 3, "version", "u32", Kind::U32, false},
@@ -453,6 +469,7 @@ inline constexpr Tag kTags[] = {
     {"Manifest", 24, "dev", "bool", Kind::Bool, false},
     {"Pivot", 1, "node", "str", Kind::Str, false, 128u, 0},
     {"Pivot", 2, "label", "str", Kind::Str, false, 24u, 0},
+    {"Pivot", 3, "local", "bool", Kind::Bool, false},
     {"Setting", 1, "key", "str", Kind::Str, false, 16u, 0},
     {"Setting", 2, "label", "str", Kind::Str, false, 24u, 0},
     {"Setting", 3, "choice", "str", Kind::Str, true, 16u, 8},
@@ -460,12 +477,12 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false, 64u, 0},
 };
-inline constexpr int kTagCount = 225;
+inline constexpr int kTagCount = 234;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 12;
+inline constexpr int64_t minor = 13;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -489,6 +506,7 @@ inline constexpr int64_t readBytes = 65536;
 inline constexpr int64_t noticeGapMs = 5000;
 inline constexpr int64_t netHoldPerSec = 4;
 inline constexpr int64_t statusPerSec = 1;
+inline constexpr int64_t refreshPerSec = 1;
 inline constexpr int64_t loginStatePerSec = 1;
 inline constexpr int64_t capStrikes = 3;
 inline constexpr int64_t capWindowMs = 10000;
@@ -511,6 +529,11 @@ inline constexpr int64_t cardFloorMbMin = 512;
 inline constexpr int64_t connsMax = 4;
 inline constexpr int64_t changedMax = 4;
 inline constexpr int64_t changedWindowMs = 60000;
+inline constexpr int64_t rowLocal = 0x1;
+inline constexpr int64_t rowDownloaded = 0x2;
+inline constexpr int64_t rowDownloading = 0x4;
+inline constexpr int64_t rowDownloadFailed = 0x8;
+inline constexpr int64_t rowDownloadBelow = 0x10;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -526,6 +549,7 @@ inline constexpr uint8_t held = 10;
 inline constexpr uint8_t cancelled = 11;
 inline constexpr uint8_t noNetwork = 12;
 inline constexpr uint8_t signedOut = 13;
+inline constexpr uint8_t full = 14;
 }
 
 namespace feature {
@@ -590,6 +614,7 @@ inline constexpr uint8_t STORE_DEL = 0x62;
 inline constexpr uint8_t STORE_CLEAR = 0x63;
 inline constexpr uint8_t NOTICE = 0x68;
 inline constexpr uint8_t STATUS = 0x69;
+inline constexpr uint8_t REFRESH = 0x6a;
 inline constexpr uint8_t ROLE = 0x70;
 }
 
@@ -724,6 +749,7 @@ inline constexpr uint8_t image = 5;
 inline constexpr uint8_t imageSeq = 6;
 inline constexpr uint8_t board = 7;
 inline constexpr uint8_t format = 8;
+inline constexpr uint8_t lastFault = 9;
 }
 namespace QUIT {
 inline constexpr uint8_t reason = 1;
@@ -840,6 +866,8 @@ inline constexpr uint8_t format = 12;
 inline constexpr uint8_t trackGain = 14;
 inline constexpr uint8_t trackPeak = 15;
 inline constexpr uint8_t artistArt = 16;
+inline constexpr uint8_t albumGain = 17;
+inline constexpr uint8_t albumPeak = 18;
 }
 namespace OPEN {
 inline constexpr uint8_t stream = 1;
@@ -960,6 +988,10 @@ inline constexpr uint8_t to = 2;
 }
 namespace FILE_UNLINK {
 inline constexpr uint8_t path = 1;
+inline constexpr uint8_t tree = 2;
+}
+namespace FILE_UNLINK_reply {
+inline constexpr uint8_t more = 1;
 }
 namespace FILE_MKDIR {
 inline constexpr uint8_t path = 1;
@@ -1017,6 +1049,11 @@ inline constexpr uint8_t locked = 3;
 inline constexpr uint8_t downloads = 4;
 inline constexpr uint8_t queued = 5;
 inline constexpr uint8_t secret = 6;
+inline constexpr uint8_t dlKey = 7;
+inline constexpr uint8_t removing = 8;
+}
+namespace REFRESH {
+inline constexpr uint8_t node = 1;
 }
 namespace Manifest {
 inline constexpr uint8_t id = 1;
@@ -1047,6 +1084,7 @@ inline constexpr uint8_t dev = 24;
 namespace Pivot {
 inline constexpr uint8_t node = 1;
 inline constexpr uint8_t label = 2;
+inline constexpr uint8_t local = 3;
 }
 namespace Setting {
 inline constexpr uint8_t key = 1;

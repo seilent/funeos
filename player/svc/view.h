@@ -34,12 +34,14 @@ struct SvcStream : StreamSend, SvcSend, SvcArt, SvcHistory {
     void clear(const std::string& id) override;
     void keys_shown(const std::string& id) override;
     void keys_confirm(const std::string& id, bool yes) override;
-    uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count) override;
+    uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count,
+                      bool local) override;
     uint32_t search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count) override;
     void login_start(const std::string& id) override;
     void login_phone(const std::string& id) override;
     void login_cancel(const std::string& id) override;
-    void logout(const std::string& id) override;
+    SvcLogout logout(const std::string& id) override;
+    uint32_t action(const std::string& id, const std::string& node, uint64_t key, uint8_t verb) override;
     void set_pref(const std::string& id, const std::string& key, const std::string& value) override;
     uint32_t favorite_get(const std::string& id, uint64_t key) override;
     uint32_t favorite_set(const std::string& id, uint64_t key, bool on) override;

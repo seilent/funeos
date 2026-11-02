@@ -1,31 +1,31 @@
 vec hello helper control
-hex hello 2b000104010001040046445356020100010301000c040800030000000000000005070073766364656d6f060400a0283501
+hex hello 2b000104010001040046445356020100010301000d040800030000000000000005070073766364656d6f060400a0283501
 dec hello len 43
 dec hello type HELLO
 dec hello flags 0x04
 dec hello seq 1
 dec hello body.magic 1448297542
 dec hello body.major 1
-dec hello body.minor 12
+dec hello body.minor 13
 dec hello body.features 3
 dec hello body.id svcdemo
 dec hello body.version 20261024
 act hello accept
 vec hello_stream helper control
-hex hello_stream 290001044c0001040046445356020100010301000c040800f801000000000000050500746964616c060400a5283501
+hex hello_stream 290001044c0001040046445356020100010301000d040800f801000000000000050500746964616c060400a5283501
 dec hello_stream len 41
 dec hello_stream type HELLO
 dec hello_stream flags 0x04
 dec hello_stream seq 76
 dec hello_stream body.magic 1448297542
 dec hello_stream body.major 1
-dec hello_stream body.minor 12
+dec hello_stream body.minor 13
 dec hello_stream body.features 504
 dec hello_stream body.id tidal
 dec hello_stream body.version 20261029
 act hello_stream accept
 vec hello_reply funeos control
-hex hello_reply 5e000101010001040046445356020100010301000c040800fc0100000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
+hex hello_reply 5e000101010001040046445356020100010301000d040800fc0100000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
 hex hello_reply 080100000801000108010002080100030801000408010005080100060801000708010008
 dec hello_reply len 94
 dec hello_reply type HELLO
@@ -33,7 +33,7 @@ dec hello_reply flags 0x01
 dec hello_reply seq 1
 dec hello_reply body.magic 1448297542
 dec hello_reply body.major 1
-dec hello_reply body.minor 12
+dec hello_reply body.minor 13
 dec hello_reply body.features 508
 dec hello_reply body.image v0.3.2-50-g59cfc7c
 dec hello_reply body.imageSeq 3002
@@ -1051,3 +1051,114 @@ dec art_get_error seq 66
 dec art_get_error body.code 6
 dec art_get_error body.text not found
 act art_get_error accept
+vec page_flags helper control
+hex page_flags a60029005700010900646f776e6c6f6164730204000000000003040003000000043c00010100020208006500000000000002030700416c62756d204107190064
+hex page_flags 6c3a616c62756d3a3663316530663261396233643465353706040003000000041e0001010001020800ca00000000000000030500547261636b0604000c000000
+hex page_flags 04290001010000030d006f6c6420646f776e6c6f6164730405003132204d420703006f6c6406040012000000
+dec page_flags len 166
+dec page_flags type PAGE
+dec page_flags flags 0x00
+dec page_flags seq 87
+dec page_flags body.node downloads
+dec page_flags body.offset 0
+dec page_flags body.total 3
+dec page_flags body.row[0].kind album
+dec page_flags body.row[0].key 144115188075855973
+dec page_flags body.row[0].title Album A
+dec page_flags body.row[0].node dl:album:6c1e0f2a9b3d4e57
+dec page_flags body.row[0].flags 3
+dec page_flags body.row[1].kind track
+dec page_flags body.row[1].key 202
+dec page_flags body.row[1].title Track
+dec page_flags body.row[1].flags 12
+dec page_flags body.row[2].kind node
+dec page_flags body.row[2].title old downloads
+dec page_flags body.row[2].subtitle 12 MB
+dec page_flags body.row[2].node old
+dec page_flags body.row[2].flags 18
+act page_flags accept
+vec refresh helper control
+hex refresh 28006a005800010900646f776e6c6f616473011900646c3a616c62756d3a36633165306632613962336434653537
+dec refresh len 40
+dec refresh type REFRESH
+dec refresh flags 0x00
+dec refresh seq 88
+dec refresh body.node[0] downloads
+dec refresh body.node[1] dl:album:6c1e0f2a9b3d4e57
+act refresh accept
+vec tracks_album_gain helper control
+hex tracks_album_gain 2a0031005900012700010800ca000000000000000e040076fdffff0f040060130f0011040030fdffff120400583e0f00
+dec tracks_album_gain len 42
+dec tracks_album_gain type TRACKS
+dec tracks_album_gain flags 0x00
+dec tracks_album_gain seq 89
+dec tracks_album_gain body.track[0].key 202
+dec tracks_album_gain body.track[0].trackGain -650
+dec tracks_album_gain body.track[0].trackPeak 988000
+dec tracks_album_gain body.track[0].albumGain -720
+dec tracks_album_gain body.track[0].albumPeak 999000
+act tracks_album_gain accept
+vec tracks_album_gain_max helper control
+hex tracks_album_gain_max 150031005a00011200010800ca00000000000000110400ed130000
+act tracks_album_gain_max fault value
+vec status_download helper control
+hex status_download 210069005b00010100010404000c000000050400030000000708005d10a73c0042e91808010001
+dec status_download len 33
+dec status_download type STATUS
+dec status_download flags 0x00
+dec status_download seq 91
+dec status_download body.signedIn true
+dec status_download body.downloads 12
+dec status_download body.queued 3
+dec status_download body.dlKey 5d10a73c0042e918
+dec status_download body.removing true
+act status_download accept
+vec hello_reply_fault funeos control
+hex hello_reply_fault 220001015c0001040046445356020100010301000d04080000000000000000000701000109010001
+dec hello_reply_fault len 34
+dec hello_reply_fault type HELLO
+dec hello_reply_fault flags 0x01
+dec hello_reply_fault seq 92
+dec hello_reply_fault body.magic 1448297542
+dec hello_reply_fault body.major 1
+dec hello_reply_fault body.minor 13
+dec hello_reply_fault body.features 0
+dec hello_reply_fault body.board v1
+dec hello_reply_fault body.lastFault true
+act hello_reply_fault accept
+vec file_unlink_tree helper control
+hex file_unlink_tree 19005a045d000112006b2f3564313061373363303034326539313802010001
+dec file_unlink_tree len 25
+dec file_unlink_tree type FILE_UNLINK
+dec file_unlink_tree flags 0x04
+dec file_unlink_tree seq 93
+dec file_unlink_tree body.path k/5d10a73c0042e918
+dec file_unlink_tree body.tree true
+act file_unlink_tree accept
+vec file_unlink_more funeos control
+hex file_unlink_more 04005a015d0001010001
+dec file_unlink_more len 4
+dec file_unlink_more type FILE_UNLINK
+dec file_unlink_more flags 0x01
+dec file_unlink_more seq 93
+dec file_unlink_more body.more true
+act file_unlink_more accept
+vec action_download funeos control
+hex action_download 1b002b045e00010900616c62756d3a313031020800650000000000000203010004
+dec action_download len 27
+dec action_download type ACTION
+dec action_download flags 0x04
+dec action_download seq 94
+dec action_download body.node album:101
+dec action_download body.key 144115188075855973
+dec action_download body.verb download
+act action_download accept
+vec action_full helper control
+hex action_full 15002b035e000101000e020e00646f776e6c6f6164732066756c6c
+dec action_full len 21
+dec action_full type ACTION
+dec action_full flags 0x03
+dec action_full seq 94
+dec action_full body.code 14
+dec action_full body.text downloads full
+act action_full accept

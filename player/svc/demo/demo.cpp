@@ -47,13 +47,20 @@ int park[2] = {-1, -1};
 void* mapped = nullptr;
 std::atomic<bool> spinning{false};
 std::atomic<int> grow_fd{-1};
+std::atomic<bool> in_place{false};
 bool flooding = false, writing = false;
 int burst_ok = 0, burst_busy = 0;
 uint64_t written = 0;
 DemoServer* server = nullptr;
 bool lyrics_bad = false;
-std::string tracks_mode, login_mode, page_mode, fav_mode;
+std::string tracks_mode, login_mode, page_mode, fav_mode, dl_mode;
 std::set<uint64_t> fav_keys;
+std::map<std::string, uint32_t> dl_rows;
+uint32_t dl_queued = 0;
+bool dl_removing = false, dl_tree = false, last_fault = false;
+int dl_trees = 0;
+uint16_t dl_held = 0;
+std::string dl_key(kSvcDemoDlKey, 8);
 int64_t login_sent = -1000000;
 bool deafened = false, dropped = false, pkce_login = false, store_clear = false, forget_due = false, debug_on = false;
 int prefs_seen = 0;
@@ -79,6 +86,7 @@ struct DemoRow {
     uint8_t kind = 0;
     uint64_t key = 0;
     std::string title, subtitle, node;
+    uint32_t flags = 0;
 };
 
 bool put(const std::vector<uint8_t>& p, int pass = -1, bool wait = true)
@@ -159,7 +167,7 @@ void* spin_main(void*)
     while (spinning.load()) {
         int f = grow_fd.load();
         if (f >= 0) {
-            ssize_t r = write(f, buf.data(), buf.size());
+            ssize_t r = in_place.load() ? pwrite(f, buf.data(), buf.size(), 0) : write(f, buf.data(), buf.size());
             (void)r;
             struct timespec t0, t;
             clock_gettime(CLOCK_MONOTONIC, &t0);
@@ -359,6 +367,17 @@ void start(const std::string& mode)
         notice("sysv", std::to_string(id));
     } else if (mode == "store") {
         store_put();
+    } else if (mode == "rewrite" || mode == "spinrewrite") {
+        open_card("r.bin", sp::val::FILE_MODE::rdwr);
+    } else if (mode == "grow" || mode == "fallocate") {
+        open_card("g.bin", sp::val::FILE_MODE::rdwr);
+    } else if (mode == "netflip") {
+        LinkWriter w;
+        w.flag(sp::tag::NET_HOLD::hold, true).u8(sp::tag::NET_HOLD::reason, sp::val::HOLD_REASON::stream);
+        send(sp::msg::NET_HOLD, 0, ++seq, w);
+        LinkWriter z;
+        z.flag(sp::tag::NET_HOLD::hold, false).u8(sp::tag::NET_HOLD::reason, sp::val::HOLD_REASON::report);
+        send(sp::msg::NET_HOLD, 0, ++seq, z);
     } else if (mode == "card" || mode == "fsize" || mode == "spinwrite") {
         open_card(mode == "card" ? "hog.bin" : mode == "fsize" ? "big.bin" : "grow.bin", sp::val::FILE_MODE::create);
     } else if (mode == "spin") {
@@ -445,6 +464,20 @@ void opened(int f)
         }
         close(f);
         notice("fork", std::to_string(c));
+    } else if (hog == "rewrite" || hog == "grow") {
+        std::vector<char> buf(hog == "grow" ? kMiB : 128 * 1024, 'r');
+        ssize_t n = hog == "grow" ? pwrite(f, buf.data(), buf.size(), lseek(f, 0, SEEK_END))
+                                  : pwrite(f, buf.data(), buf.size(), 0);
+        close(f);
+        notice(hog, std::to_string(n));
+    } else if (hog == "fallocate") {
+        int r = fallocate(f, FALLOC_FL_KEEP_SIZE, lseek(f, 0, SEEK_END), kMiB);
+        grow_fd = f;
+        notice(hog, std::to_string(r));
+    } else if (hog == "spinrewrite") {
+        in_place = true;
+        grow_fd = f;
+        spin();
     } else if (hog == "spinwrite") {
         grow_fd = f;
         spin();
@@ -477,6 +510,16 @@ void reply(const SvcMessage& m, int f)
         if (err && f >= 0)
             close(f);
         opened(err ? -1 : f);
+    } else if (m.frame.type == sp::msg::FILE_UNLINK && dl_tree) {
+        dl_trees++;
+        if (!err && m.body.u("more")) {
+            LinkWriter w;
+            w.str(sp::tag::FILE_UNLINK::path, "k").flag(sp::tag::FILE_UNLINK::tree, true);
+            ask(sp::msg::FILE_UNLINK, w);
+        } else {
+            dl_tree = false;
+            notice("tree", err ? "refused" : std::to_string(dl_trees));
+        }
     } else if (m.frame.type == sp::msg::FILE_UNLINK) {
         writing = !err;
         if (err)
@@ -626,6 +669,17 @@ std::vector<DemoRow> demo_rows(const std::string& node, const std::string& query
         int n = atoi(node.c_str() + node.find(':') + 1);
         for (int j = 1; j <= 8; j++)
             v.push_back(demo_song((uint8_t)((n * 8 + j) % 250 + 1), kSvcDemoId));
+    } else if (node == "downloads") {
+        for (const auto& e : dl_rows) {
+            DemoRow r = e.first.compare(0, 6, "album:") == 0 ? demo_link(k::album, "Demo Album " + e.first.substr(6),
+                                                                         kSvcDemoId, e.first)
+                                                             : demo_song((uint8_t)atoi(e.first.c_str()), kSvcDemoId);
+            r.flags = e.second;
+            v.push_back(r);
+        }
+        DemoRow o = demo_link(k::node, "old downloads", "12 MB", "old");
+        o.flags = (uint32_t)sp::rowDownloaded;
+        v.push_back(o);
     } else if (node.compare(0, 7, "artist:") == 0) {
         int n = atoi(node.c_str() + 7);
         for (int j = 1; j <= 2; j++)
@@ -673,6 +727,8 @@ void page(const SvcMessage& m, bool search)
         e.u8(r::kind, rows[i].kind).u64(r::key, rows[i].key).str(r::title, rows[i].title).str(r::subtitle, rows[i].subtitle);
         if (!rows[i].node.empty())
             e.str(r::node, rows[i].node);
+        if (rows[i].flags)
+            e.u32(r::flags, rows[i].flags);
         w.rec(t::row, e);
     }
     send(sp::msg::PAGE, 0, m.frame.seq, w);
@@ -787,15 +843,100 @@ void store_forget()
     send(sp::msg::STORE_DEL, (uint8_t)sp::flagWant, store_out, w);
 }
 
+int64_t status_last = -1000000;
+bool status_due = false, status_in = false;
+
 void status(bool in)
 {
+    status_in = in;
+    if (mono_ms() - status_last < 1100) {
+        status_due = true;
+        return;
+    }
+    status_due = false;
+    status_last = mono_ms();
     LinkWriter w;
     w.flag(sp::tag::STATUS::signedIn, in);
     if (in)
         w.str(sp::tag::STATUS::account, "demo listener");
     for (const std::string& h : held)
         w.str(sp::tag::STATUS::secret, h);
+    uint32_t done = 0;
+    for (const auto& e : dl_rows)
+        done += (e.second & sp::rowDownloaded) != 0;
+    w.u32(sp::tag::STATUS::downloads, done)
+        .u32(sp::tag::STATUS::queued, dl_queued)
+        .bytes(sp::tag::STATUS::dlKey, dl_key.data(), dl_key.size());
+    if (dl_removing)
+        w.flag(sp::tag::STATUS::removing, true);
     send(sp::msg::STATUS, 0, ++seq, w);
+}
+
+void download(const SvcMessage& m)
+{
+    std::string node = m.body.str("node");
+    uint64_t key = m.body.u("key");
+    bool add = m.body.u("verb") == sp::val::VERB::download;
+    fprintf(stderr, "dl %s %s %016llx\n", add ? "download" : "remove", node.c_str(), (unsigned long long)key);
+    if (dl_mode == "hold") {
+        dl_held = m.frame.seq;
+        return;
+    }
+    if (dl_mode == "signedout" || dl_mode == "full" || dl_mode == "nospace" || dl_mode == "nocard" ||
+        dl_mode == "refused") {
+        LinkWriter e;
+        e.u8(sp::tag::error::code, dl_mode == "signedout" ? sp::err::signedOut
+                                   : dl_mode == "full"    ? sp::err::full
+                                   : dl_mode == "nospace" ? sp::err::noSpace
+                                   : dl_mode == "nocard"  ? sp::err::noCard
+                                                          : sp::err::refused);
+        send(sp::msg::ACTION, (uint8_t)(sp::flagReply | sp::flagError), m.frame.seq, e);
+        return;
+    }
+    std::string id = node.empty() ? std::to_string(key >> 40 & 0xff) : node;
+    if (node == "downloads" && !add)
+        dl_rows.clear();
+    else if (add)
+        dl_rows[id] = (uint32_t)(sp::rowDownloaded | sp::rowLocal);
+    else
+        dl_rows.erase(id);
+    LinkWriter w;
+    w.str(sp::tag::ACTION_reply::changed, "downloads");
+    send(sp::msg::ACTION, (uint8_t)sp::flagReply, m.frame.seq, w);
+    LinkWriter r;
+    r.str(sp::tag::REFRESH::node, "downloads");
+    send(sp::msg::REFRESH, 0, ++seq, r);
+    status(status_in);
+}
+
+void dl_pref(const std::string& v)
+{
+    dl_mode = v;
+    if (v == "release" && dl_held) {
+        LinkWriter w;
+        w.str(sp::tag::ACTION_reply::changed, "downloads");
+        send(sp::msg::ACTION, (uint8_t)sp::flagReply, dl_held, w);
+        dl_held = 0;
+    }
+    if (v.compare(0, 6, "queued") == 0) {
+        dl_queued = (uint32_t)atoi(v.c_str() + 6);
+        status(status_in);
+    }
+    if (v == "key2") {
+        dl_key = std::string(kSvcDemoDlKey2, 8);
+        status(status_in);
+    }
+    if (v == "removing" || v == "removed") {
+        dl_removing = v == "removing";
+        status(status_in);
+    }
+    if (v == "tree") {
+        dl_tree = true;
+        dl_trees = 0;
+        LinkWriter w;
+        w.str(sp::tag::FILE_UNLINK::path, "k").flag(sp::tag::FILE_UNLINK::tree, true);
+        ask(sp::msg::FILE_UNLINK, w);
+    }
 }
 
 void stream_pref(const std::string& v)
@@ -846,12 +987,22 @@ void handle(const SvcMessage& m, int f)
             server->set_changes(m.body.u("features") >> sp::feature::changed & 1);
         if (rep)
             store_clear = m.body.u("features") >> sp::feature::storeClear & 1;
+        if (rep) {
+            last_fault = m.body.u("lastFault") != 0;
+            fprintf(stderr, "hello lastFault %d\n", last_fault ? 1 : 0);
+        }
         break;
     case sp::msg::PING:
         if (!rep)
             send(sp::msg::PING, (uint8_t)sp::flagReply, m.frame.seq, LinkWriter());
         break;
     case sp::msg::QUIT:
+        if (dl_mode == "quitstatus") {
+            status_last = -1000000;
+            dl_removing = true;
+            status(status_in);
+            usleep(500000);
+        }
         if (hog != "mmap" && hog != "park" && hog != "sendfd")
             _exit(0);
         break;
@@ -880,6 +1031,8 @@ void handle(const SvcMessage& m, int f)
                 page_mode = b.str("value");
             if (b.str("key") == "fav")
                 fav_mode = b.str("value");
+            if (b.str("key") == "dl")
+                dl_pref(b.str("value"));
             if (b.str("key") == "art") {
                 art_script.clear();
                 std::string v = b.str("value");
@@ -946,6 +1099,11 @@ void handle(const SvcMessage& m, int f)
         page(m, type == sp::msg::SEARCH);
         break;
     case sp::msg::ACTION:
+        if (m.body.u("verb") == sp::val::VERB::download || m.body.u("verb") == sp::val::VERB::remove)
+            download(m);
+        else
+            favorite(m);
+        break;
     case sp::msg::FAVORITE_GET:
         favorite(m);
         break;
@@ -976,6 +1134,7 @@ void handle(const SvcMessage& m, int f)
         login_state(sp::val::LOGIN_STATUS::cancelled);
         break;
     case sp::msg::LOGOUT:
+        fprintf(stderr, "logout\n");
         held.clear();
         login_state(sp::val::LOGIN_STATUS::signedOut);
         status(false);
@@ -1105,10 +1264,10 @@ int main(int argc, char** argv)
     if (argc == 4 && strcmp(argv[1], "manifest") == 0)
         return write_manifest(argv[2], argv[3]);
     prctl(PR_SET_NAME, "funeos-svcdemo", 0, 0, 0);
-    prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
     signal(SIGPIPE, SIG_IGN);
     SvcMessage first;
     int f;
+    bool dumpable = false;
     if (take(first, &f, false) && first.known && first.frame.type == sp::msg::SET_PREFS) {
         for (const LinkField* p : first.body.all("pref")) {
             LinkBody b;
@@ -1121,8 +1280,12 @@ int main(int argc, char** argv)
                 abort();
             if (b.str("key") == "features" && v == "none")
                 hello_feats = 0;
+            if (b.str("key") == "dumpable" && v == "1")
+                dumpable = true;
         }
     }
+    if (!dumpable)
+        prctl(PR_SET_DUMPABLE, 0, 0, 0, 0);
     if (f >= 0)
         close(f);
     LinkWriter h;
@@ -1161,6 +1324,8 @@ int main(int argc, char** argv)
             _exit(0);
         if (flooding)
             flood();
+        if (status_due && mono_ms() - status_last >= 1100)
+            status(status_in);
         if (writing && card_fd >= 0) {
             if (write(card_fd, chunk.data(), chunk.size()) == (ssize_t)chunk.size())
                 written += chunk.size();

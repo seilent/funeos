@@ -291,12 +291,22 @@ const SvcEvent* SvcEvents::find(const std::string& id, const std::string& play) 
     return nullptr;
 }
 
-void SvcEvents::sent(const std::string& id, const std::string& play, uint32_t run, int64_t now)
+void SvcEvents::sent(const std::string& id, const std::string& play, uint32_t run, int64_t now, size_t frame)
 {
     if (Rec* r = rec(id, play)) {
         r->run = run;
         r->sent_at = now;
+        r->frame = frame;
     }
+}
+
+size_t SvcEvents::flight(const std::string& id, uint32_t run) const
+{
+    size_t n = 0;
+    for (const Rec& r : recs_)
+        if (r.id == id && run && r.run == run)
+            n += r.frame;
+    return n;
 }
 
 bool SvcEvents::answer(const std::string& id, const std::string& play, uint32_t run, uint8_t result,

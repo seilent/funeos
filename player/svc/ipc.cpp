@@ -62,7 +62,8 @@ SvcFault values(uint8_t type, const LinkBody& b)
             for (const LinkField& f : t->rec) {
                 if (f.def && !strcmp(f.def->field, "rate") && !svc_rate_ok((uint32_t)f.u))
                     return SvcFault::Value;
-                if (f.def && !strcmp(f.def->field, "trackGain") && (f.i < -sp::maxTrackGain || f.i > sp::maxTrackGain))
+                if (f.def && (!strcmp(f.def->field, "trackGain") || !strcmp(f.def->field, "albumGain")) &&
+                    (f.i < -sp::maxTrackGain || f.i > sp::maxTrackGain))
                     return SvcFault::Value;
             }
         return SvcFault::None;
@@ -289,7 +290,8 @@ uint64_t svc_features()
            uint64_t(1) << sp::feature::favoriteKeys;
 }
 
-LinkWriter svc_hello_reply(const std::string& image, uint32_t image_seq, uint8_t board, uint64_t features)
+LinkWriter svc_hello_reply(const std::string& image, uint32_t image_seq, uint8_t board, uint64_t features,
+                           bool last_fault)
 {
     namespace t = sp::tag::HELLO_reply;
     LinkWriter w;
@@ -302,6 +304,8 @@ LinkWriter svc_hello_reply(const std::string& image, uint32_t image_seq, uint8_t
         .u8(t::board, board);
     for (uint8_t f : svc_formats())
         w.u8(t::format, f);
+    if (last_fault)
+        w.flag(t::lastFault, true);
     return w;
 }
 
@@ -344,6 +348,9 @@ SvcRates::Verdict SvcRates::check(uint8_t type, int64_t now_ms)
         break;
     case sp::msg::LOGIN_STATE:
         hit = over(login_, (int)sp::loginStatePerSec, now_ms);
+        break;
+    case sp::msg::REFRESH:
+        hit = over(refresh_, (int)sp::refreshPerSec, now_ms);
         break;
     default:
         break;

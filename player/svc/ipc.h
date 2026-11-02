@@ -73,7 +73,8 @@ bool svc_page_parse(const LinkBody& b, bool search, const std::string& node, uin
 bool svc_login_parse(const LinkBody& b, const SvcManifest& m, int64_t now, SvcLogin& out);
 std::vector<uint8_t> svc_formats();
 uint64_t svc_features();
-LinkWriter svc_hello_reply(const std::string& image, uint32_t image_seq, uint8_t board, uint64_t features);
+LinkWriter svc_hello_reply(const std::string& image, uint32_t image_seq, uint8_t board, uint64_t features,
+                           bool last_fault = false);
 
 class SvcRates {
 public:
@@ -88,7 +89,7 @@ private:
 
     bool noticed_ = false;
     int64_t notice_at_ = 0;
-    std::deque<int64_t> hold_, status_, login_, store_, strikes_;
+    std::deque<int64_t> hold_, status_, login_, refresh_, store_, strikes_;
 };
 
 struct SvcBudget {

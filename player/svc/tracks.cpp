@@ -62,6 +62,7 @@ struct In {
 };
 
 constexpr uint32_t kVersion = 4;
+constexpr size_t kGains = 16;
 
 std::string encode(const TrackView& v)
 {
@@ -72,6 +73,10 @@ std::string encode(const TrackView& v)
     put_n(o, v.track_no, 4);
     put_n(o, v.disc_no, 4);
     put_n(o, v.rate, 4);
+    put_n(o, (uint32_t)v.track_gain, 4);
+    put_n(o, v.track_peak, 4);
+    put_n(o, (uint32_t)v.album_gain, 4);
+    put_n(o, v.album_peak, 4);
     o.shrink_to_fit();
     return o;
 }
@@ -91,6 +96,12 @@ bool decode(In& in, TrackView& v, uint32_t version = kVersion)
     v.track_no = (uint32_t)in.num(4);
     v.disc_no = (uint32_t)in.num(4);
     v.rate = (uint32_t)in.num(4);
+    if (!in.bad && in.n - in.at >= kGains) {
+        v.track_gain = (int32_t)(uint32_t)in.num(4);
+        v.track_peak = (uint32_t)in.num(4);
+        v.album_gain = (int32_t)(uint32_t)in.num(4);
+        v.album_peak = (uint32_t)in.num(4);
+    }
     std::string id;
     uint64_t key;
     if (in.bad || !svc_track_key(v.path, id, key))
@@ -129,6 +140,9 @@ bool svc_track_view(const std::string& id, const LinkField& rec, TrackView& out)
     if (b.has("trackGain"))
         out.track_gain = (int32_t)b.i("trackGain");
     out.track_peak = (uint32_t)b.u("trackPeak");
+    if (b.has("albumGain"))
+        out.album_gain = (int32_t)b.i("albumGain");
+    out.album_peak = (uint32_t)b.u("albumPeak");
     return true;
 }
 

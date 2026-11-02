@@ -150,6 +150,7 @@ public:
     void tick();
     size_t live() const;
     size_t wanting() const;
+    bool starved(bool bulk) const;
     RemoteStat stat() const;
 
     void post_seek(RemoteRing& r);

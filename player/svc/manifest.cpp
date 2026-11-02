@@ -187,7 +187,7 @@ SvcManifestError svc_manifest_parse(const uint8_t* p, size_t n, SvcManifest& out
         return E::Redirect;
     for (const LinkField* f : b.all("pivot")) {
         LinkBody r{f->rec};
-        SvcPivot v{r.str("node"), r.str("label")};
+        SvcPivot v{r.str("node"), r.str("label"), r.u("local") != 0};
         if (v.node.empty() || v.label.empty())
             return E::Pivot;
         m.pivots.push_back(std::move(v));
@@ -267,6 +267,8 @@ LinkWriter svc_manifest_write(const SvcManifest& m)
     for (const SvcPivot& p : m.pivots) {
         LinkWriter r;
         r.str(sp::tag::Pivot::node, p.node).str(sp::tag::Pivot::label, p.label);
+        if (p.local)
+            r.flag(sp::tag::Pivot::local, true);
         w.rec(t::pivot, r);
     }
     for (const SvcSetting& s : m.settings) {

@@ -4,6 +4,8 @@
 #include <cerrno>
 #include <cstring>
 #include <dirent.h>
+#include <map>
+#include <utility>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -53,11 +55,25 @@ SvcFileReply fail(uint8_t code)
 
 bool part_name(const std::string& leaf) { return leaf.size() > 5 && leaf.compare(leaf.size() - 5, 5, ".part") == 0; }
 
-int sub(int at, const char* name)
+std::map<std::pair<dev_t, ino_t>, std::pair<uint64_t, uint64_t>> held_sizes(const std::string& fds)
 {
-    if (mkdirat(at, name, 0770) != 0 && errno != EEXIST)
-        return -1;
-    return openat(at, name, kDirFlags);
+    std::map<std::pair<dev_t, ino_t>, std::pair<uint64_t, uint64_t>> out;
+    DIR* d = opendir(fds.c_str());
+    if (!d)
+        return out;
+    for (int n = 0; n < kSvcHelperFds;) {
+        dirent* e = readdir(d);
+        if (!e)
+            break;
+        if (e->d_name[0] == '.')
+            continue;
+        n++;
+        struct stat st;
+        if (::stat((fds + "/" + e->d_name).c_str(), &st) == 0 && S_ISREG(st.st_mode))
+            out[{st.st_dev, st.st_ino}] = {(uint64_t)st.st_size, (uint64_t)st.st_blocks * 512};
+    }
+    closedir(d);
+    return out;
 }
 
 }
@@ -85,39 +101,81 @@ bool svc_rel_ok(std::string_view rel, bool root_ok)
     return true;
 }
 
-void SvcBroker::begin(const std::string& card_dir, const std::string& id, uint64_t floor_bytes, SvcOps* ops)
+void SvcBroker::begin(const std::string& card_dir, const std::string& id, uint64_t floor_bytes, SvcOps* ops,
+                      SvcBrokerOps* bops)
 {
     end();
     card_dir_ = card_dir;
     id_ = id;
     floor_ = floor_bytes;
     ops_ = ops;
+    bops_ = bops ? bops : &svc_broker_ops();
 }
 
 void SvcBroker::end()
 {
     tracks_.clear();
     wrote_ = false;
-    if (dir_ >= 0)
-        ::close(dir_);
-    dir_ = -1;
+    drop(fat_);
+    drop(dir_);
+    fat_ = dir_ = -1;
     card_dir_.clear();
+}
+
+void SvcBroker::drop(int fd)
+{
+    if (fd >= 0)
+        bops_->close(fd);
+}
+
+int SvcBroker::sub(int at, const char* name)
+{
+    int made = bops_->mkdirat(at, name, 0770);
+    if (made != 0 && errno != EEXIST)
+        return -1;
+    if (made == 0)
+        bops_->fsync(at);
+    return bops_->openat(at, name, kDirFlags, 0);
 }
 
 int SvcBroker::root()
 {
     if (dir_ >= 0 || card_dir_.empty())
         return dir_;
-    int c = ::open(card_dir_.c_str(), kDirFlags);
+    int c = bops_->openat(AT_FDCWD, card_dir_.c_str(), kDirFlags, 0);
     if (c < 0)
         return -1;
     int s = sub(c, "svc");
-    ::close(c);
+    drop(c);
     if (s < 0)
         return -1;
     dir_ = sub(s, id_.c_str());
-    ::close(s);
+    drop(s);
     return dir_;
+}
+
+bool SvcBroker::fat()
+{
+    if (fat_ >= 0)
+        return true;
+    int at = root();
+    if (at < 0)
+        return false;
+    int f = bops_->openat(at, kSvcFatSync, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
+    if (f < 0 && errno == ENOENT) {
+        int c = bops_->openat(at, kSvcFatSync, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_NOCTTY, 0660);
+        if (c < 0 && errno != EEXIST)
+            return false;
+        if (c >= 0) {
+            bops_->fsync(at);
+            drop(c);
+        }
+        f = bops_->openat(at, kSvcFatSync, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
+    }
+    if (f < 0)
+        return false;
+    fat_ = f;
+    return true;
 }
 
 int SvcBroker::parent(const std::string& rel, std::string& leaf, int& owned)
@@ -133,10 +191,9 @@ int SvcBroker::parent(const std::string& rel, std::string& leaf, int& owned)
             leaf = rel.substr(a);
             return at;
         }
-        int next = openat(at, rel.substr(a, b - a).c_str(), kDirFlags);
+        int next = bops_->openat(at, rel.substr(a, b - a).c_str(), kDirFlags, 0);
         int e = errno;
-        if (owned >= 0)
-            ::close(owned);
+        drop(owned);
         owned = next;
         if (next < 0) {
             errno = e;
@@ -199,24 +256,30 @@ SvcFileReply SvcBroker::open_file(const LinkBody& b)
     default:
         return fail(sp::err::badValue);
     }
-    if (write) {
-        uint64_t free = free_bytes(), reserve = b.u("reserve");
+    if (write && rel == kSvcFatSync)
+        return fail(sp::err::refused);
+    uint64_t reserve = b.u("reserve");
+    if (write && !(b.u("mode") == sp::val::FILE_MODE::rdwr && reserve == 0)) {
+        uint64_t free = free_bytes();
         if (free < floor_ || free - floor_ < reserve)
             return fail(sp::err::noSpace);
     }
+    if (write)
+        fat();
     int owned;
     int at = parent(rel, leaf, owned);
     if (at < 0)
         return fail(dir_ < 0 ? sp::err::noCard : code_of(errno));
-    int f = openat(at, leaf.c_str(), flags | O_NOFOLLOW | O_CLOEXEC | O_NOCTTY, 0660);
+    int f = bops_->openat(at, leaf.c_str(), flags | O_NOFOLLOW | O_CLOEXEC | O_NOCTTY, 0660);
     int e = errno;
-    if (owned >= 0)
-        ::close(owned);
+    if (f >= 0 && (flags & O_CREAT))
+        bops_->fsync(at);
+    drop(owned);
     if (f < 0)
         return fail(code_of(e));
     struct stat st;
     if (fstat(f, &st) != 0 || !S_ISREG(st.st_mode)) {
-        ::close(f);
+        drop(f);
         return fail(sp::err::refused);
     }
     if (write) {
@@ -249,10 +312,8 @@ SvcFileReply SvcBroker::rename(const LinkBody& b)
         for (Track& t : tracks_)
             if (t.rel == from)
                 t.rel = to;
-    if (of >= 0)
-        ::close(of);
-    if (ot >= 0)
-        ::close(ot);
+    drop(of);
+    drop(ot);
     return rc == 0 ? SvcFileReply{} : fail(code_of(e));
 }
 
@@ -265,16 +326,20 @@ SvcFileReply SvcBroker::unlink(const LinkBody& b)
     int at = parent(rel, leaf, owned);
     if (at < 0)
         return fail(dir_ < 0 ? sp::err::noCard : code_of(errno));
-    int rc = unlinkat(at, leaf.c_str(), 0);
-    if (rc != 0 && (errno == EISDIR || errno == EPERM)) {
-        struct stat st;
-        if (fstatat(at, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(st.st_mode))
-            rc = unlinkat(at, leaf.c_str(), AT_REMOVEDIR);
+    SvcFileReply r;
+    if (b.u("tree")) {
+        SvcTreeStep st = svc_remove_step(*bops_, at, leaf, true);
+        if (!st.done)
+            r.body.flag(sp::tag::FILE_UNLINK_reply::more, true);
+        else if (!st.ok)
+            r.code = sp::err::refused;
+    } else {
+        int e = svc_unlink_held(*bops_, at, leaf, true);
+        if (e)
+            r.code = code_of(e);
     }
-    int e = errno;
-    if (owned >= 0)
-        ::close(owned);
-    return rc == 0 ? SvcFileReply{} : fail(code_of(e));
+    drop(owned);
+    return r;
 }
 
 SvcFileReply SvcBroker::mkdir(const LinkBody& b)
@@ -282,14 +347,21 @@ SvcFileReply SvcBroker::mkdir(const LinkBody& b)
     std::string rel = b.str("path"), leaf;
     if (!svc_rel_ok(rel, false))
         return fail(sp::err::badValue);
+    if (free_bytes() < floor_)
+        return fail(sp::err::noSpace);
+    fat();
     int owned;
     int at = parent(rel, leaf, owned);
     if (at < 0)
         return fail(dir_ < 0 ? sp::err::noCard : code_of(errno));
-    int rc = mkdirat(at, leaf.c_str(), 0770);
+    int rc = bops_->mkdirat(at, leaf.c_str(), 0770);
     int e = errno;
-    if (owned >= 0)
-        ::close(owned);
+    if (rc == 0) {
+        if (fat_ >= 0)
+            bops_->fsync(fat_);
+        bops_->fsync(at);
+    }
+    drop(owned);
     return rc == 0 ? SvcFileReply{} : fail(code_of(e));
 }
 
@@ -306,8 +378,7 @@ SvcFileReply SvcBroker::sync(const LinkBody& b)
         int at = parent(rel, leaf, owned);
         f = at < 0 ? -1 : openat(at, leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
         int e = errno;
-        if (owned >= 0)
-            ::close(owned);
+        drop(owned);
         errno = e;
     }
     if (f < 0)
@@ -331,8 +402,7 @@ SvcFileReply SvcBroker::list(const LinkBody& b)
         int at = parent(rel, leaf, owned);
         f = at < 0 ? -1 : openat(at, leaf.c_str(), kDirFlags);
         int e = errno;
-        if (owned >= 0)
-            ::close(owned);
+        drop(owned);
         errno = e;
     }
     if (f < 0)
@@ -390,8 +460,7 @@ SvcFileReply SvcBroker::stat_path(const LinkBody& b)
         int at = parent(rel, leaf, owned);
         rc = at < 0 ? -1 : fstatat(at, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW);
         int e = errno;
-        if (owned >= 0)
-            ::close(owned);
+        drop(owned);
         errno = e;
     }
     if (rc != 0)
@@ -411,36 +480,52 @@ void SvcBroker::track(const std::string& rel, int fd)
     struct stat st;
     if (fstat(fd, &st) != 0)
         return;
-    for (Track& t : tracks_)
-        if (t.dev == st.st_dev && t.ino == st.st_ino) {
+    for (auto it = tracks_.begin(); it != tracks_.end(); ++it)
+        if (it->dev == st.st_dev && it->ino == st.st_ino) {
+            Track t = *it;
             t.rel = rel;
+            tracks_.erase(it);
+            tracks_.push_back(t);
             return;
         }
     if (tracks_.size() >= kTracks)
         tracks_.pop_front();
-    tracks_.push_back({rel, st.st_dev, st.st_ino});
+    tracks_.push_back({rel, st.st_dev, st.st_ino, (uint64_t)st.st_size, (uint64_t)st.st_blocks * 512});
 }
 
-bool SvcBroker::stat(uint64_t* written, uint64_t* free)
+bool SvcBroker::stat(uint64_t* growth, uint64_t* free, const std::string& fds)
 {
     uint64_t sum = 0;
     std::deque<Track> keep;
-    for (const Track& t : tracks_) {
+    std::map<std::pair<dev_t, ino_t>, std::pair<uint64_t, uint64_t>> held;
+    bool read = false;
+    for (Track t : tracks_) {
         std::string leaf;
         int owned;
         int at = parent(t.rel, leaf, owned);
         struct stat st;
         bool ok = at >= 0 && fstatat(at, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 && st.st_dev == t.dev &&
                   st.st_ino == t.ino;
-        if (owned >= 0)
-            ::close(owned);
+        drop(owned);
+        uint64_t size = ok ? (uint64_t)st.st_size : 0, alloc = ok ? (uint64_t)st.st_blocks * 512 : 0;
+        if (!ok && !fds.empty()) {
+            if (!read)
+                held = held_sizes(fds);
+            read = true;
+            auto h = held.find({t.dev, t.ino});
+            ok = h != held.end();
+            size = ok ? h->second.first : 0;
+            alloc = ok ? h->second.second : 0;
+        }
         if (!ok)
             continue;
-        sum += (uint64_t)st.st_size;
+        sum += std::max<uint64_t>(size > t.base ? size - t.base : 0, alloc > t.alloc ? alloc - t.alloc : 0);
+        t.base = size;
+        t.alloc = alloc;
         keep.push_back(t);
     }
     tracks_.swap(keep);
-    *written = sum;
+    *growth = sum;
     *free = free_bytes();
     return active();
 }

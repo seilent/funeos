@@ -32,6 +32,7 @@ shared=(usr/bin/funeos.sh usr/libexec/funeos-bounded.sh etc/init.d/S92_03_start_
     usr/libexec/funeos-bt/funeos-bt etc/funeos-bt/main.conf.in etc/funeos-bt/system.conf
     etc/funeos-bt/system.d/bluetooth.conf etc/funeos-bt/system.d/org.bluealsa.conf)
 vfw=$repo/kernel/boards/a105/vendor-fw.txt
+dt004=$repo/build/a105/dtbo-004.txt
 fromx1600=(usr/libexec/funeos-wifi/funeos-wifi usr/libexec/funeos-wifi/udhcpc.script)
 tools=(funeos funeos-abrefill funeos-fbmsg funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt funeos-drmprobe funeos-gl)
 dirs=(bin sbin usr usr/bin usr/sbin usr/share etc etc/init.d etc/funeos dev proc sys tmp data vendor mnt mnt/sd_0 root
@@ -59,13 +60,19 @@ the unit's slot b boot image with the recovery ramdisk in place of its own, kept
 slot-b/md5.txt): \$FUNEOS_A105_BOOTB (default work/nw-a105/root/ap/apatch-boot-r2.img, the APatch r2 image; any
 image of a bootb row in build/a105/stock.txt). upt writes \$FUNEOS_WORK/out/a105.upt (a105-bringup.upt
 for a bring up build) from the packed system, dtbo, vbmeta and boot images; a seq 0 build signs it with the test key
-into a105.upt.sig, a release build is signed by fw-sign.sh.
+into a105.upt.sig, a release build is signed by fw-sign.sh. pack also writes dtbo-004.img for icx1293_004: the six
+DTBs with the u32 property of build/a105/dtbo-004.txt (node path, name, value) added by fdtput.
 EOF
     exit 2
 }
 
 kv() {
     awk -v k="$1" '$1 == k {print $2}' "$table"
+}
+
+dt004_row() {
+    [[ $(grep -c . "$dt004") == 1 ]] && read -r dn dp dv < "$dt004" && [[ $dn == /* && $dv =~ ^(0|[1-9][0-9]*)$ ]] ||
+        die "$dt004 is not one node, property, value row"
 }
 
 release=$(kv release)
@@ -351,7 +358,7 @@ EOF
 }
 
 cmd_pack() {
-    local a=() i
+    local a=() b=() i dn dp dv
     kernel_check
     inputs
     [[ -f $out/system.img ]] || die "no $out/system.img, run build/a105/fw.sh rootfs"
@@ -370,15 +377,26 @@ with open(sys.argv[1], "r+b") as f:
     f.seek(28)
     f.write(struct.pack("<I", int(sys.argv[2], 0) + 0x3000000))
 EOF
+    dt004_row
+    rm -rf "$dir/dtb-004"
+    mkdir -p "$dir/dtb-004"
     for i in 0 1 2 3 4 5; do
         a+=("$kernel/dtb/sony-imx8mm-icx1293-$i.dtb" "--id=$i")
+        b+=("$dir/dtb-004/sony-imx8mm-icx1293-$i.dtb" "--id=$i")
+        cp "$kernel/dtb/sony-imx8mm-icx1293-$i.dtb" "$dir/dtb-004/"
     done
     python3 "$avb/mkdtboimg.py" create "$out/dtbo.img" --page_size=2048 "${a[@]}" > /dev/null
+    "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
+    "${pm[@]}" run --rm --network none -v "$dir/dtb-004:/w" "$image" sh -c \
+        'for f in /w/*.dtb; do fdtput -t u "$f" "$1" "$2" "$3" || exit 1; done' sh "$dn" "$dp" "$dv" ||
+        die "fdtput $dn $dp $dv failed"
+    python3 "$avb/mkdtboimg.py" create "$out/dtbo-004.img" --page_size=2048 "${b[@]}" > /dev/null
     python3 "$avb/avbtool.py" make_vbmeta_image --flags 3 --rollback_index 0 --padding_size 4096 \
         --output "$out/vbmeta.img"
     head -c "$vbmeta_max" /dev/zero > "$out/vbmeta-zero.img"
     (( $(stat -c %s "$out/boot.img") <= boot_max )) || die "boot.img above $boot_max bytes"
     (( $(stat -c %s "$out/dtbo.img") <= dtbo_max )) || die "dtbo.img above $dtbo_max bytes"
+    (( $(stat -c %s "$out/dtbo-004.img") <= dtbo_max )) || die "dtbo-004.img above $dtbo_max bytes"
     {
         echo "kernel $(kv rev) $kernel"
         echo "release $release"
@@ -386,8 +404,9 @@ EOF
         echo "vbmeta flags 3"
         echo "bringup $bringup"
         echo "boot_b slot-b/boot_b.img, not in md5.txt, flashed only through the slot-b/build.txt gate"
+        echo "dtbo-004 dtbo-004.img md5 $(md5sum < "$out/dtbo-004.img" | cut -c1-32) icx1293_004 $dn $dp $dv"
     } > "$out/build.txt"
-    (cd "$out" && md5sum boot.img dtbo.img system.img vbmeta.img vbmeta-zero.img > md5.txt)
+    (cd "$out" && md5sum boot.img dtbo.img dtbo-004.img system.img vbmeta.img vbmeta-zero.img > md5.txt)
     echo "fw-a105: packed $out:"
     sed 's/^/fw-a105:   /' "$out/md5.txt"
 }
@@ -657,14 +676,14 @@ EOF
 }
 
 cmd_verify() {
-    local t=$dir/verify bad p type mode from src got want n a m
+    local t=$dir/verify bad p type mode from src got want n a m i dn dp dv
     kernel_check
     inputs
     release_keys
     [[ -f $outb/boot_b.img && -f $outb/md5.txt ]] || die "no $outb/boot_b.img, run build/a105/fw.sh all"
     (cd "$outb" && md5sum -c --quiet md5.txt) || die "slot-b/md5.txt does not match slot-b/boot_b.img"
     [[ $(awk '{print $2}' "$out/md5.txt") != *boot_b* ]] || die "md5.txt lists boot_b.img"
-    for p in boot.img dtbo.img system.img vbmeta.img vbmeta-zero.img; do
+    for p in boot.img dtbo.img dtbo-004.img system.img vbmeta.img vbmeta-zero.img; do
         [[ -f $out/$p ]] || die "no $out/$p, run build/a105/fw.sh all"
     done
     rm -rf "$t"
@@ -717,6 +736,41 @@ if os.path.exists(stock):
     note = ", table equal to the stock dtbo.img table" if s == d[:total] else ", table differs from stock (a DT change)"
 print(f"fw-a105: dtbo.img 6 entries id 0 to 5, each the output DTB, {len(d)} of {cap} bytes{note}")
 EOF
+    for p in fdtget fdtput dtc; do
+        command -v "$p" > /dev/null || die "no $p on this host (dtc)"
+    done
+    dt004_row
+    python3 - "$out/dtbo.img" "$out/dtbo-004.img" "$t" "$dtbo_max" <<'EOF' || die "dtbo-004.img check failed"
+import os, struct, sys
+base, img, t, cap = sys.argv[1:5]
+for path, sub in ((base, "dtb"), (img, "dtb-004")):
+    name = os.path.basename(path)
+    d = open(path, "rb").read()
+    magic, total, hsize, esize, count, eoff, page, ver = struct.unpack_from(">8I", d, 0)
+    assert magic == 0xd7b7ab1e and count == 6 and page == 2048 and ver == 0, f"{name} dt_table header"
+    assert len(d) <= int(cap), f"{name} {len(d)} bytes"
+    os.mkdir(os.path.join(t, sub))
+    for i in range(count):
+        size, off, eid, rev = struct.unpack_from(">4I", d, eoff + i * esize)
+        assert eid == i and rev == 0, f"{name} entry {i} id {eid} rev {rev}"
+        open(os.path.join(t, sub, f"{i}.dtb"), "wb").write(d[off:off + size])
+EOF
+    for i in 0 1 2 3 4 5; do
+        [[ $(fdtget -t u "$t/dtb-004/$i.dtb" "$dn" "$dp") == "$dv" ]] ||
+            die "dtbo-004.img entry $i has no $dp $dv on $dn"
+        fdtget -p "$t/dtb/$i.dtb" "$dn" > "$t/props" || die "dtbo.img entry $i has no $dn"
+        ! grep -qxF "$dp" "$t/props" || die "dtbo.img entry $i has $dp on $dn"
+        cp "$t/dtb-004/$i.dtb" "$t/del.dtb"
+        fdtput -d "$t/del.dtb" "$dn" "$dp" &&
+            cmp -s <(dtc -I dtb -O dts "$t/del.dtb" 2> /dev/null) <(dtc -I dtb -O dts "$t/dtb/$i.dtb" 2> /dev/null) ||
+            die "dtbo-004.img entry $i differs from dtbo.img entry $i in more than $dp"
+    done
+    m=$(md5sum < "$out/dtbo-004.img" | cut -c1-32)
+    grep -qxF "$m  dtbo-004.img" "$out/md5.txt" || die "md5.txt does not list dtbo-004.img as $m"
+    grep -qxF "dtbo-004 dtbo-004.img md5 $m icx1293_004 $dn $dp $dv" "$out/build.txt" ||
+        die "build.txt has no dtbo-004 line for these bytes"
+    echo "fw-a105: dtbo-004.img 6 entries id 0 to 5, $dp $dv on $dn in each, none on that node in dtbo.img," \
+        "md5 $m in md5.txt and build.txt"
     python3 "$avb/avbtool.py" info_image --image "$out/vbmeta.img" > "$t/vbmeta.txt"
     if ! { grep -qx 'Minimum libavb version:   1.0' "$t/vbmeta.txt" &&
         grep -qx 'Flags:                    3' "$t/vbmeta.txt" && grep -qx 'Algorithm:                NONE' "$t/vbmeta.txt" &&

@@ -1,0 +1,1 @@
+/i2c@30a30000/fusb303d@31 sink-only 1

@@ -14,8 +14,7 @@ table=$repo/kernel/boards/a105/kernel.txt
 kernel=${FUNEOS_A105_KERNEL:-$repo/$(awk '$1 == "dir" {print $2}' "$table")}
 stock=${FUNEOS_A105_STOCK:-$repo/work/nw-a105/ota/img000}
 bootb_src=${FUNEOS_A105_BOOTB:-$repo/work/nw-a105/root/ap/apatch-boot-r2.img}
-bootb_md5s=2f086681579d62b06285d5517676f57e
-[[ ${FUNEOS_A105_BOOTB_STOCK:-0} == 1 ]] && bootb_md5s+=" fb3a547d5d7fac002409d1a0cd4b0273"
+bootb_md5s=$(awk '$2 == "bootb" {printf "%s ", $3}' "$repo/build/a105/stock.txt")
 outb=$out/slot-b
 image=funeos-fw:$(cat "$repo/build/lib/container/Containerfile" "$repo/build/lib/container/ubi-requirements.txt" | sha256sum | cut -c1-12)
 pm=(podman)
@@ -57,8 +56,8 @@ table. Scratch: \$FUNEOS_A105_SCRATCH (default \$FUNEOS_WORK/a105-fw). Output: \
 out/a105-bringup. Stock 4.06
 images for the verify comparisons: \$FUNEOS_A105_STOCK (default work/nw-a105/ota/img000). slot-b/boot_b.img is
 the unit's slot b boot image with the recovery ramdisk in place of its own, kept out of md5.txt (its own
-slot-b/md5.txt): \$FUNEOS_A105_BOOTB (default work/nw-a105/root/ap/apatch-boot-r2.img, the APatch r2 image; the APatch
-r1 boot_b backup only with \$FUNEOS_A105_BOOTB_STOCK=1). upt writes \$FUNEOS_WORK/out/a105.upt (a105-bringup.upt
+slot-b/md5.txt): \$FUNEOS_A105_BOOTB (default work/nw-a105/root/ap/apatch-boot-r2.img, the APatch r2 image; any
+image of a bootb row in build/a105/stock.txt). upt writes \$FUNEOS_WORK/out/a105.upt (a105-bringup.upt
 for a bring up build) from the packed system, dtbo, vbmeta and boot images; a seq 0 build signs it with the test key
 into a105.upt.sig, a release build is signed by fw-sign.sh.
 EOF

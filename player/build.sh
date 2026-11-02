@@ -1077,6 +1077,9 @@ shot_todo() {
     for s in "${large_nav_list[@]}"; do
         todo+=("$out/shots/large-navbar-${s%%=*}.png|${s#*=}|-large")
     done
+    local dup
+    dup=$(for j in "${todo[@]}"; do f=${j%%|*}; echo "${f##*/}"; done | sort | uniq -d)
+    [[ -z $dup ]] || { echo "build.sh: shots listed twice on $board: ${dup//$'\n'/ }" >&2; return 1; }
     ((${#shot_only[@]})) || return 0
     for g in "${shot_only[@]}"; do
         hit=0
@@ -1128,6 +1131,15 @@ shots() {
         wait_one || failed=1
     done
     ((!failed)) || { echo "build.sh: a shot failed" >&2; return 1; }
+    local pre f sums
+    for pre in "" large-; do
+        sums=()
+        for f in "$out/shots/${pre}settings-500.png" "$out/shots/${pre}settings-1200-pivot-"{effects,library,display,screens,power,connect,system}.png; do
+            [[ -f $f ]] && sums+=("$(md5sum < "$f")")
+        done
+        (($(printf '%s\n' "${sums[@]}" | sort -u | grep -c .) == ${#sums[@]})) ||
+            { echo "build.sh: two ${pre}settings pivot shots are the same picture" >&2; return 1; }
+    done
 }
 
 if ((${#shot_only[@]})); then

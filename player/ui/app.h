@@ -318,7 +318,11 @@ public:
     const MipLevel& shot_qp_level() const { return qp1_; }
     int shot_qp_renders() const { return qp_renders_; }
     bool shot_qp_ready(bool active) const { return qp_ready(active); }
-    void shot_apply_prefs(const Prefs& p, int64_t now) { apply_prefs(p, now); }
+    void shot_apply_prefs(const Prefs& p, int64_t now)
+    {
+        apply_prefs(p, now);
+        settings_.set_prefs(p, now);
+    }
     bool shot_peek_stale() const { return peek_stale_; }
     int shot_press_layer() const { return pan_press_.layer; }
     bool bt_scope() const;

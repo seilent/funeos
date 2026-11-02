@@ -158,7 +158,7 @@ public:
 #endif
         Count
     };
-    enum class Pivot : uint8_t { Output, Effects, Library, Display, Power, System, Count };
+    enum class Pivot : uint8_t { Output, Effects, Library, Display, Screens, Power, Connect, System, Count };
     enum class RowKind : uint8_t { None, Live, Draft, Step };
     struct Values {
         std::vector<std::string> words;
@@ -188,6 +188,8 @@ public:
     void set_prefs(const Prefs& p, int64_t now);
     void set_scratch(Surface s) { scratch_ = s; }
     int pivot() const { return pivot_; }
+    static int pivot_named(const std::string& name);
+    static const char* pivot_name(int p);
     void switch_pivot(int p, int64_t now);
     void to_top(int64_t now);
     void land();

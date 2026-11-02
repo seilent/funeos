@@ -18,8 +18,8 @@ namespace kind = proto::val::ROW_KIND;
 namespace flag = proto::val::ROW_FLAG;
 using K = SettingsPage::Key;
 
-const char* kLinkPivots[] = {"output", "effects", "library", "display", "power", "system", "bluetooth"};
-constexpr int kBluetoothPivot = 6;
+constexpr int kBluetoothPivot = (int)SettingsPage::Pivot::Count;
+const char* link_pivot(int p) { return p == kBluetoothPivot ? "bluetooth" : SettingsPage::pivot_name(p); }
 const char* kUsbWords[] = {"storage", "dock", "audio", "mtp", "prompt"};
 const uint8_t kBandTypes[] = {proto::val::BAND_TYPE::off, proto::val::BAND_TYPE::peak, proto::val::BAND_TYPE::lowShelf,
                               proto::val::BAND_TYPE::highShelf};
@@ -571,18 +571,21 @@ LinkSchema App::link_schema(int64_t now, bool legacy) const
         return out;
     link_memo_.schema_gen[legacy] = gen;
     out = {};
-    std::vector<std::string> live(std::size(kLinkPivots));
-    for (const char* name : kLinkPivots) {
-        out.rows.push_back({name, {}});
+    std::vector<std::string> live(kBluetoothPivot + 1);
+    for (int p = 0; p <= kBluetoothPivot; p++) {
+        out.rows.push_back({link_pivot(p), {}});
         if (legacy)
-            out.legacy.push_back({name, {}});
+            out.legacy.push_back({link_pivot(p), {}});
     }
     namespace r = proto::tag::Row;
     for (const LiveRow& x : link_memo_.rows) {
         bool fallback = x.d.words.empty() && x.d.kind != kind::range && !x.value.empty();
         auto row = [&](bool word) {
             LinkWriter w;
-            w.str(r::key, x.d.id).str(r::label, row_upper(x.title)).str(r::pivot, kLinkPivots[(int)x.pivot]).u8(r::kind, x.d.kind);
+            w.str(r::key, x.d.id)
+                .str(r::label, row_upper(x.title))
+                .str(r::pivot, link_pivot((int)x.pivot))
+                .u8(r::kind, x.d.kind);
             for (const std::string& v : x.d.values)
                 w.str(r::value, v);
             if (x.d.kind == kind::range)

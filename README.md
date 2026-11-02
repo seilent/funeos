@@ -31,9 +31,9 @@ Captured on the AP80.
 - Lyrics mode on now playing: hold power 0.5 s or tap the lyrics mark. It stays on across songs and restarts until the power hold or back turns it off. Lyrics without timestamps scroll by touch
 - Lyrics mode background is the song's cover, the artist photo when the song has none
 - Lyrics offset per song, from -60 s to +60 s in 100 ms steps. Tap the lyrics in lyrics mode > Offset
-- Current lyric line on the saver. Settings > Display > Saver lyrics
+- Current lyric line on the saver. Settings > Screens > Saver lyrics
 - Hebrew and Arabic lyrics read right to left
-- Saver drift on or off. Settings > Display > Saver drift
+- Saver drift on or off. Settings > Screens > Saver drift
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
 - The playlist being played shows in the accent
 - The playing song's artists, album, genre and folders show in the accent
@@ -74,20 +74,20 @@ Captured on the AP80.
 - Android companion app over Bluetooth: playback, queue, library with genres, settings, EQ, track art, lyrics, clock, plays for scrobbling and firmware images. Settings > System > Phone app, then Pair phone app
 - Plays past the scrobble rule go to the phone app, to `.scrobbler.log` on the SD card root, or nowhere. Settings > System > Scrobble
 - TIDAL plays scrobble as card plays
-- Artist photos from the app as the now playing backdrop. Settings > Display > Artist photo. Long press the backdrop to block the photo or pick one on the phone
+- Artist photos from the app as the now playing backdrop. Settings > Screens > Artist photo. Long press the backdrop to block the photo or pick one on the phone
 - TIDAL rows show covers and artist pictures. A photo from the app wins over the TIDAL picture
 - TIDAL lyrics on now playing. Synced lyrics win, then lyrics from the app over TIDAL's
 - The row menu on TIDAL tracks, albums, playlists and mixes: play, play next, add to queue, shuffle on albums, playlists and mixes
 - TIDAL plays show in History and Quickplay
 - TIDAL plays go to TIDAL's Recently played, whatever the Scrobble setting
-- Wi-Fi join, 2.4 GHz, WPA2 or open (TempoTec V1, HiBy R1). Settings > System > Wi-Fi
+- Wi-Fi join, 2.4 GHz, WPA2 or open (TempoTec V1, HiBy R1). Settings > Connect > Wi-Fi
 - Wi-Fi comes up while a TIDAL page is open
 - Settings and EQ presets backup to the SD card `Backup` folder, Wi-Fi and pairings stay on the player. Settings > System > Export settings, Import settings
 - Wi-Fi networks from `wifi.txt` on the card root: `ssid=` and `password=` lines, a blank line between networks. Deleted after the import
 - The player shows as fune v1, fune r1 or fune ap80 over USB, MTP and Bluetooth, and as fune-v1 or fune-r1 on Wi-Fi
-- USB storage. A plug asks: USB storage, MTP (TempoTec V1 and HiBy R1), USB audio or cancel. Settings > System > USB mode > Prompt, or Storage to go straight in
-- MTP on the TempoTec V1 and the HiBy R1: the card stays on the player and keeps playing. Settings > System > USB mode > MTP, or MTP in the plug dialog. A plug in MTP mode reconnects once
-- USB DAC page (TempoTec V1, HiBy R1): host rate and EQ, gain, USB DAC feedback and output (jack or Bluetooth headset). Settings > System > USB mode > Audio
+- USB storage. A plug asks: USB storage, MTP (TempoTec V1 and HiBy R1), USB audio or cancel. Settings > Connect > USB mode > Prompt, or Storage to go straight in
+- MTP on the TempoTec V1 and the HiBy R1: the card stays on the player and keeps playing. Settings > Connect > USB mode > MTP, or MTP in the plug dialog. A plug in MTP mode reconnects once
+- USB DAC page (TempoTec V1, HiBy R1): host rate and EQ, gain, USB DAC feedback and output (jack or Bluetooth headset). Settings > Connect > USB mode > Audio
 - Each SD card keeps its own library, queue, history and pins. With no card the lists show NO CARD
 - A card insert shows MOUNTING SD CARD until its library is loaded, a new card until its first scan ends. At power on a known card opens on the home screen
 - Rescan library shows a SCANNING page with the song count until the scan ends. Settings > Library > Rescan library. Long press it to read every file again
@@ -102,8 +102,8 @@ Captured on the AP80.
 - Charge speed: normal, 500 mA or 300 mA (TempoTec V1, HiBy R1). Settings > Power > Charge speed
 - Status clock, 24 or 12 hour, battery percent and volume. Settings > Display
 - Status LED by stream rate, codec and charging (TempoTec V1, HiBy R1). Settings > Display > LED
-- Quickplay panel on or off. Settings > Display > Quickplay
-- Nav bar with back, home and a custom button (play/pause, now playing, bluetooth, next, shuffle all, search or settings), back on the left or right. Off by default. Settings > Display > Nav bar, Nav order, Nav button. Hidden on home and on now playing. On now playing swipe up from the bottom edge to show it, swipe up on it for the queue. Above menus and dialogs on pages, its back closes them
+- Quickplay panel on or off. Settings > Screens > Quickplay
+- Nav bar with back, home and a custom button (play/pause, now playing, bluetooth, next, shuffle all, search or settings), back on the left or right. Off by default. Settings > Screens > Nav bar, Nav order, Nav button. Hidden on home and on now playing. On now playing swipe up from the bottom edge to show it, swipe up on it for the queue. Above menus and dialogs on pages, its back closes them
 - Shortcut panel: drag down from the status row. Bluetooth, Wi-Fi, gain, sleep timer, brightness and playback
 
 ## Controls

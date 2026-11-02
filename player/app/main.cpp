@@ -2568,6 +2568,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         sf.flag = true;
         app.set_sleep_facts(sf);
     }
+    if (std::find(f.begin(), f.end(), "usbon") != f.end()) {
+        shot_sys.offered = true;
+        app.set_sys(&shot_sys);
+    }
     bool nocard = kind == "nocard" || kind == "cardbad";
     std::string target = nocard && f.size() > 2 ? f[2] : "";
     bool empty_hub = kind == "hub" && f.size() > 3 && f[2] == "empty";
@@ -2587,6 +2591,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     }
     auto num = [&](size_t i, int def) { return f.size() > i && !f[i].empty() ? atoi(f[i].c_str()) : def; };
     std::vector<ShotAct> acts;
+    if (board::kHasWifi && std::find(f.begin(), f.end(), "wifion") != f.end()) {
+        app.set_wifi(&shot_wifi_send);
+        acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
+    }
     int end = 1000;
     bool broken = false;
     Image boot_img;
@@ -3105,7 +3113,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             key(at, Ev::KnobSelect);
             at += 1800;
             acts.push_back({at, [&app](int t) {
-                                app.settings_page().switch_pivot((int)SettingsPage::Pivot::System, t);
+                                app.settings_page().switch_pivot((int)SettingsPage::Pivot::Connect, t);
                                 app.settings_page().land();
                             }});
             at += 300;
@@ -3303,7 +3311,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         key(at, Ev::KnobSelect);
         at += 1800;
         acts.push_back({at, [&app](int t) {
-                            app.settings_page().switch_pivot((int)SettingsPage::Pivot::System, t);
+                            app.settings_page().switch_pivot((int)SettingsPage::Pivot::Connect, t);
                             app.settings_page().land();
                         }});
         at += 300;
@@ -4083,10 +4091,15 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         } else if (how == "bottom") {
             at = knob(at, 30);
         } else if (how == "pivot") {
-            int n = num(3, 1);
-            for (int i = 0; i < n; i++)
-                tab(at + i * 1000, Ev::Next, false);
-            at += (n - 1) * 1000;
+            std::string word = f.size() > 3 ? f[3] : "1";
+            int n = SettingsPage::pivot_named(word);
+            if (n < 0 && !word.empty() && std::all_of(word.begin(), word.end(), ::isdigit))
+                n = atoi(word.c_str());
+            if (n < 0 || n >= (int)SettingsPage::Pivot::Count) {
+                fprintf(stderr, "shot: unknown settings pivot %s\n", word.c_str());
+                return 2;
+            }
+            acts.push_back({at, [&app, n](int t) { app.settings_page().switch_pivot(n, t); }});
         } else {
             at = knob(at, num(2, 0));
         }
@@ -6091,7 +6104,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 int at = tile(pull(2600), PullDown::Sleep) + 1500;
                 key(at, Ev::KnobDouble);
                 at += 1500;
-                acts.push_back({at, [&app](int t) { app.settings_page().switch_pivot(4, t); }});
+                acts.push_back(
+                    {at, [&app](int t) { app.settings_page().switch_pivot((int)SettingsPage::Pivot::Connect, t); }});
                 at += 1200;
                 model(at, {});
                 at += 400;
@@ -6574,7 +6588,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         int at = knob(1000, 4) + 120;
         key(at, Ev::KnobSelect);
         at += 1800;
-        acts.push_back({at, [&app](int t) { app.settings_page().switch_pivot(4, t); }});
+        acts.push_back({at, [&app](int t) { app.settings_page().switch_pivot((int)SettingsPage::Pivot::Connect, t); }});
         at += 1200;
         acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::UsbMode, t); }});
         key(at + 20, Ev::KnobSelect);
@@ -6642,7 +6656,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]|:play]], hub:MS:empty:PIVOT, "
                         "usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
+                        "settings:MS[:N|edit[:N]|editkey:ROW[:N]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:dim|toast|dialog], added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "

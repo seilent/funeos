@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 #include "../audio/src/tube.h"
 #include "../audio/src/xfeed.h"
@@ -20,7 +21,8 @@ constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
 
-const char* kPivotNames[] = {"output", "effects", "library", "display", "power", "system"};
+const char* kPivotNames[] = {"output", "effects", "library", "display", "screens", "power", "connect", "system"};
+static_assert(std::size(kPivotNames) == (size_t)SettingsPage::Pivot::Count);
 const char* kUsbNames[] = {"storage", "dock", "audio", "mtp", "prompt"};
 const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kBootLogoNames[] = {"fune", "stock", "picture"};
@@ -68,6 +70,16 @@ std::tm local_of(int64_t wall)
     return t;
 }
 
+}
+
+const char* SettingsPage::pivot_name(int p) { return kPivotNames[p]; }
+
+int SettingsPage::pivot_named(const std::string& name)
+{
+    for (int i = 0; i < (int)Pivot::Count; i++)
+        if (name == kPivotNames[i])
+            return i;
+    return -1;
 }
 
 void SettingsPage::start()
@@ -312,12 +324,13 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
             false);
     else
         row(Key::Scale, "scale", "1.5", true);
-    row(Key::Saver, "saver", minutes(prefs_.saver_s), false);
-    row(Key::SaverLyrics, "saver lyrics", prefs_.saver_lyrics ? "on" : "off", false);
-    row(Key::SaverDrift, "saver drift", prefs_.saver_drift ? "on" : "off", false);
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
     row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);
+    pv = Pivot::Screens;
+    row(Key::Saver, "saver", minutes(prefs_.saver_s), false);
+    row(Key::SaverLyrics, "saver lyrics", prefs_.saver_lyrics ? "on" : "off", false);
+    row(Key::SaverDrift, "saver drift", prefs_.saver_drift ? "on" : "off", false);
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
     row(Key::ArtistPhoto, "artist photo", prefs_.artist_photo ? "on" : "off", false);
     row(Key::NavBar, "nav bar", prefs_.nav_bar ? "on" : "off", false);
@@ -346,20 +359,12 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         row(Key::SwapKeys, "swap prev/next", prefs_.swap_keys ? "on" : "off", false);
     if (*board::kInputRemote)
         row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
-    pv = Pivot::System;
+    pv = Pivot::Connect;
     UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
     bool dock = !board::kUsbCleared || info_.dock_file;
     row(Key::UsbMode, "usb mode", dock ? "dock" : kUsbNames[(int)um], dock);
     if (info_.usb_offered)
         row(Key::UsbStorage, "usb storage", "", true);
-    if (info_.card)
-        row(Key::ExportSettings, "export settings", "", true);
-    if (info_.card && info_.backups)
-        row(Key::ImportSettings, "import settings", "", true);
-    std::tm w = local_of(info_.wall);
-    char dt[64];
-    snprintf(dt, sizeof dt, "%04d-%02d-%02d %02d:%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour, w.tm_min);
-    row(Key::DateTime, "date/time", dt, true);
     if (board::kHasWifi && info_.wifi_saved >= 0)
         row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);
     if (board::kHasWifi && info_.streaming)
@@ -368,6 +373,15 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         out.push_back({pv, Key::Service, info_.services[i].name, info_.services[i].value, true});
         out.back().svc = info_.services[i].id;
     }
+    pv = Pivot::System;
+    if (info_.card)
+        row(Key::ExportSettings, "export settings", "", true);
+    if (info_.card && info_.backups)
+        row(Key::ImportSettings, "import settings", "", true);
+    std::tm w = local_of(info_.wall);
+    char dt[64];
+    snprintf(dt, sizeof dt, "%04d-%02d-%02d %02d:%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour, w.tm_min);
+    row(Key::DateTime, "date/time", dt, true);
     if (board::kCompanionCleared)
         row(Key::Companion, "phone app", prefs_.companion ? "on" : "off", false);
     if (board::kCompanionCleared && prefs_.companion)

@@ -26,17 +26,17 @@ display|accentHue|accentHue|range|ACCENT|||0|359|1|
 display|bootLogo|bootLogo|choice|BOOT LOGO|fune,stock,picture|FUNE,STOCK,PICTURE||||boardOnly
 display|scale|-|info|SCALE||1.5||||readOnly
 display|size|size|choice|SIZE|small,medium,large|SMALL,MEDIUM,LARGE||||boardOnly,restart
-display|saverSeconds|saverSeconds|steps|SAVER|10,15,30,60,120,300|10 S,15 S,30 S,1 MIN,2 MIN,5 MIN||||
-display|saverLyrics|saverLyrics|toggle|SAVER LYRICS|off,on|OFF,ON||||
-display|saverDrift|saverDrift|toggle|SAVER DRIFT|off,on|OFF,ON||||
 display|clock|clock|choice|CLOCK|24h,12h,off|24H,12H,OFF||||
 display|batteryPercent|batteryPercent|toggle|BATTERY PERCENT|off,on|OFF,ON||||
 display|statusVolume|statusVolume|toggle|STATUS VOLUME|off,on|OFF,ON||||
-display|quickplay|quickplay|toggle|QUICKPLAY|off,on|OFF,ON||||
-display|artistPhoto|artistPhoto|toggle|ARTIST PHOTO|off,on|OFF,ON||||
-display|navBar|navBar|toggle|NAV BAR|off,on|OFF,ON||||
-display|navOrder|navOrder|choice|NAV ORDER|backLeft,backRight|BACK LEFT,BACK RIGHT||||
-display|navButton|navButton|choice|NAV BUTTON|play,np,bt,next,shuffle,search,settings|PLAY/PAUSE,NOW PLAYING,BLUETOOTH,NEXT,SHUFFLE ALL,SEARCH,SETTINGS||||
+screens|saverSeconds|saverSeconds|steps|SAVER|10,15,30,60,120,300|10 S,15 S,30 S,1 MIN,2 MIN,5 MIN||||
+screens|saverLyrics|saverLyrics|toggle|SAVER LYRICS|off,on|OFF,ON||||
+screens|saverDrift|saverDrift|toggle|SAVER DRIFT|off,on|OFF,ON||||
+screens|quickplay|quickplay|toggle|QUICKPLAY|off,on|OFF,ON||||
+screens|artistPhoto|artistPhoto|toggle|ARTIST PHOTO|off,on|OFF,ON||||
+screens|navBar|navBar|toggle|NAV BAR|off,on|OFF,ON||||
+screens|navOrder|navOrder|choice|NAV ORDER|backLeft,backRight|BACK LEFT,BACK RIGHT||||
+screens|navButton|navButton|choice|NAV BUTTON|play,np,bt,next,shuffle,search,settings|PLAY/PAUSE,NOW PLAYING,BLUETOOTH,NEXT,SHUFFLE ALL,SEARCH,SETTINGS||||
 power|screenOffSeconds|screenOffSeconds|steps|SCREEN OFF AFTER|0,60,120,300,600,1800|OFF,1 MIN,2 MIN,5 MIN,10 MIN,30 MIN||||
 power|sleep|-|draft|SLEEP TIMER|0,15,30,45,60,90,120|OFF,15 MIN,30 MIN,45 MIN,60 MIN,90 MIN,120 MIN,120 MIN LEFT|0|999||
 power|idleShutdownMinutes|idleShutdownMinutes|steps|IDLE SHUTDOWN|0,5,10,30,60|OFF,5 MIN,10 MIN,30 MIN,60 MIN||||
@@ -48,13 +48,13 @@ power|screenOffKeys|screenOffKeys|choice|SCREEN OFF KEYS|all,play,none|ALL,PLAY 
 power|hold|hold|choice|HOLD|screen,keys,both|SCREEN ONLY,KEYS ONLY,BOTH||||boardOnly
 power|swapTrackKeys|swapTrackKeys|toggle|SWAP PREV/NEXT|off,on|OFF,ON||||boardOnly
 power|inlineRemote|inlineRemote|toggle|IN-LINE REMOTE|off,on|OFF,ON||||
-system|usbMode|usbMode|draft|USB MODE|storage,dock,audio,mtp|STORAGE,DOCK,AUDIO,MTP||||
-system|usbFeedback|usbFeedback|toggle|USB DAC FEEDBACK|off,on|OFF,ON||||boardOnly
-system|usbOutput|usbOutput|choice|USB DAC OUTPUT|headphones,bluetooth|JACK,BLUETOOTH (NOT PRESENT)||||boardOnly
-system|usbStorage|-|action|USB STORAGE||||||
+connect|usbMode|usbMode|draft|USB MODE|storage,dock,audio,mtp|STORAGE,DOCK,AUDIO,MTP||||
+connect|usbFeedback|usbFeedback|toggle|USB DAC FEEDBACK|off,on|OFF,ON||||boardOnly
+connect|usbOutput|usbOutput|choice|USB DAC OUTPUT|headphones,bluetooth|JACK,BLUETOOTH (NOT PRESENT)||||boardOnly
+connect|usbStorage|-|action|USB STORAGE||||||
+connect|wifi|-|info|WI-FI||12 SAVED||||readOnly,boardOnly
+connect|streaming|streaming|toggle|STREAMING|off,on|OFF,ON||||boardOnly
 system|dateTime|-|draft|DATE/TIME||2026-10-16 23:59||||
-system|wifi|-|info|WI-FI||12 SAVED||||readOnly,boardOnly
-system|streaming|streaming|toggle|STREAMING|off,on|OFF,ON||||boardOnly
 system|companion|companion|toggle|PHONE APP|off,on|OFF,ON||||
 system|companionPair|-|action|PAIR PHONE APP||||||readOnly
 system|scrobble|scrobble|choice|SCROBBLE|phone,card,off|PHONE,CARD LOG,OFF||||

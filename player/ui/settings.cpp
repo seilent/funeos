@@ -24,6 +24,41 @@ int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits)
 const char* kPivotNames[] = {"output", "effects", "library", "display", "screens", "power", "connect", "system"};
 static_assert(std::size(kPivotNames) == (size_t)SettingsPage::Pivot::Count);
 const char* kUsbNames[] = {"storage", "dock", "audio", "mtp", "prompt"};
+
+const char* key_sub(SettingsPage::Key k)
+{
+    using K = SettingsPage::Key;
+    switch (k) {
+    case K::OutputPriority: return "jack or headset when both are there";
+    case K::Gain: return "jack level: high 2 V, mid 1 V, low 0.5 V";
+    case K::DsdOutput: return "DoP sends DSD as is, PCM converts it";
+    case K::EarEq: return "earphone correction before the EQ";
+    case K::Crossfeed: return "blends left and right a little, jack only";
+    case K::Tube: return "tube stage harmonics, jack only";
+    case K::Replaygain: return "level from ReplayGain tags";
+    case K::Format: return "erases the whole card";
+    case K::PlayThrough: return "what plays after the queue ends";
+    case K::Resume: return "where playback starts after power on";
+    case K::AutoNp: return "opens now playing when a list plays";
+    case K::Size: return "row and text size, restarts";
+    case K::SaverDrift: return "the saver moves slowly";
+    case K::Quickplay: return "the left panel on home";
+    case K::ArtistPhoto: return "artist picture behind now playing";
+    case K::NavButton: return "the custom button on the bar";
+    case K::WhenIdle: return "what idle shutdown does";
+    case K::ChargeSpeed: return "charge current, not while switched off";
+    case K::LockKnob: return "no volume change with the screen off";
+    case K::OffKeys: return "keys that work with the screen off";
+    case K::Hold: return "what the hold switch locks";
+    case K::UsbMode: return "what a USB cable connects as";
+    case K::Companion: return "funeCOMP over Bluetooth";
+    case K::Scrobble: return "where played songs are logged";
+#ifdef FD_BOARD_A105
+    case K::RestoreAndroid: return "erases funeOS data, next boot is stock";
+#endif
+    default: return nullptr;
+    }
+}
 const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kBootLogoNames[] = {"fune", "stock", "picture"};
 const char* kHoldNames[] = {"screen only", "keys only", "both"};
@@ -73,6 +108,8 @@ std::tm local_of(int64_t wall)
 }
 
 const char* SettingsPage::pivot_name(int p) { return kPivotNames[p]; }
+
+const char* SettingsPage::sub_of(Key k) { return key_sub(k); }
 
 int SettingsPage::pivot_named(const std::string& name)
 {
@@ -137,6 +174,7 @@ void SettingsPage::open(const Prefs& p, const SettingsInfo& info, int64_t now)
     focus_ = nearest(0, 1);
     prev_focus_ = -1;
     bar_from_ = bar_to_ = tops_.empty() ? 0 : tops_[(size_t)focus_];
+    bar_h_from_ = bar_h_to_ = heights_.empty() ? sz().settingsPitch : heights_[(size_t)focus_];
     bar_start_ = now - 1000000;
     alpha_in_.set(kOne);
     alpha_out_.set(0);
@@ -397,8 +435,11 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
 
     for (SRow& r : out) {
         r.lines = {r.title};
-        if (r.swatch)
+        r.sub = key_sub(r.key);
+        if (r.swatch) {
+            measure(r, {});
             continue;
+        }
         r.words = values(r.key).words;
         if (r.key == Key::CheckCard)
             r.words.push_back("checking");
@@ -420,6 +461,7 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
             cands.push_back(s.next);
         }
         r.lines = settings_title_lines(fonts_, r.title, cands);
+        measure(r, cands);
     }
     all_ = std::move(out);
     rows_.clear();
@@ -427,13 +469,17 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         if ((int)r.pivot == pivot_)
             rows_.push_back(r);
     tops_.assign(rows_.size(), 0);
+    heights_.assign(rows_.size(), 0);
     fx y = 0;
     for (size_t i = 0; i < rows_.size(); i++) {
         tops_[i] = y;
-        y += sz().settingsPitch;
+        heights_[i] = rows_[i].height;
+        y += rows_[i].height;
     }
     content_h_ = y;
-    scroll_.set_limit((pos64)content_h_ - view());
+    if (motion_.entering(now) && (tops_ != in_tops_ || heights_ != in_heights_))
+        motion_.clear_in_ready();
+    scroll_.set_limit(overflow());
     int k = keep == Key::None ? -1 : row_of(keep, keep_svc);
     if (k >= 0 && k != focus_) {
         focus_ = k;
@@ -443,8 +489,9 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         focus_ = f < 0 ? nearest((int)rows_.size() - 1, -1) : f;
         prev_focus_ = -1;
     }
-    if (bar_to_ != tops_[(size_t)focus_]) {
+    if (bar_to_ != tops_[(size_t)focus_] || bar_h_to_ != heights_[(size_t)focus_]) {
         bar_from_ = bar_to_ = tops_[(size_t)focus_];
+        bar_h_from_ = bar_h_to_ = heights_[(size_t)focus_];
         bar_start_ = now - 1000000;
     }
     if (editing_ && !keyed_ && (focus_key() != edit_key_ || rows_[(size_t)focus_].read_only)) {
@@ -454,6 +501,36 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
             end_edit(false, now);
     }
     dirty_ = true;
+}
+
+pos64 SettingsPage::overflow() const
+{
+    pos64 over = (pos64)content_h_ - view();
+    return px64(over) <= 1 ? 0 : over;
+}
+
+void SettingsPage::measure(SRow& r, const std::vector<std::string>& cands) const
+{
+    int pitch = px(sz().settingsPitch);
+    r.band = pitch;
+    r.sub_y = 0;
+    r.height = sz().settingsPitch;
+    if (!r.sub)
+        return;
+    TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style(), ss = sz().settingsSub.style();
+    int title = fonts_.ascent(ts.px) + fonts_.descent(ts.px), value = fonts_.ascent(vs.px) + fonts_.descent(vs.px);
+    int two_title = title + px(sz().settingsTitlePitch);
+    int two_value = value + (size_large() ? px(tok::saverAlbumPitch) : value);
+    int drawn = r.lines.size() > 1 ? two_title : title;
+    for (const std::string& v : cands)
+        if (r.lines.size() < 2 && settings_value_lines(fonts_, r.title, v).size() > 1)
+            drawn = std::max(drawn, two_value);
+    int block = r.key == Key::EarEq ? std::max(two_title, two_value) : drawn;
+    int pad = (pitch - title) / 2;
+    r.band = pitch - title + drawn;
+    r.sub_y = pad + drawn + px(kOne);
+    int h = pad + block + px(kOne) + fonts_.ascent(ss.px) + fonts_.descent(ss.px) + pitch - title - pad;
+    r.height = fx_div(fx_int(h), tok::u);
 }
 
 int SettingsPage::nearest(int from, int dir) const
@@ -475,6 +552,8 @@ void SettingsPage::set_focus(int i, int64_t now, bool animate)
     alpha_in_.run(now, 0, kOne, animate ? a : 0, Curve::Linear);
     bar_from_ = animate ? bar_top(now) : (pos64)tops_[(size_t)i];
     bar_to_ = tops_[(size_t)i];
+    bar_h_from_ = animate ? bar_height(now) : (pos64)heights_[(size_t)i];
+    bar_h_to_ = heights_[(size_t)i];
     bar_start_ = animate ? now : now - 1000000;
     focus_ = i;
 }
@@ -488,9 +567,11 @@ void SettingsPage::show_pivot(int p, int64_t now)
     focus_ = s.row;
     build(now, s.key, s.svc);
     pos64 top = tops_[(size_t)focus_];
-    scroll_.set(std::clamp<pos64>(std::clamp<pos64>(s.off, top + sz().settingsPitch - view(), top), 0, scroll_.limit()));
+    scroll_.set(std::clamp<pos64>(std::clamp<pos64>(s.off, top + heights_[(size_t)focus_] - view(), top), 0,
+                                  scroll_.limit()));
     prev_focus_ = -1;
     bar_from_ = bar_to_ = tops_[(size_t)focus_];
+    bar_h_from_ = bar_h_to_ = heights_[(size_t)focus_];
     bar_start_ = now - 1000000;
     alpha_in_.set(kOne);
     alpha_out_.set(0);
@@ -533,7 +614,8 @@ void SettingsPage::switch_pivot(int p, int64_t now)
     draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
     from_off_ = scroll_.pos();
-    from_rows_ = (int)rows_.size();
+    from_tops_ = tops_;
+    from_heights_ = heights_;
     from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     show_pivot(p, now);
@@ -573,6 +655,23 @@ pos64 SettingsPage::bar_top(int64_t now) const
     return bar_from_ + (((bar_to_ - bar_from_) * t) >> kFxBits);
 }
 
+pos64 SettingsPage::bar_height(int64_t now) const
+{
+    int d = ms_of(tok::motion_focusCursor);
+    int64_t e = now - bar_start_;
+    if (e >= d)
+        return bar_h_to_;
+    if (e <= 0)
+        return bar_h_from_;
+    fx t = curve(Curve::Sine, (fx)(e * kOne / d));
+    return bar_h_from_ + (((bar_h_to_ - bar_h_from_) * t) >> kFxBits);
+}
+
+fx SettingsPage::sub_alpha(int row, int64_t now) const
+{
+    return fx_lerp(tok::type_settingsSub_alphaDim, tok::type_settingsSub_alpha, focus_mix(row, now));
+}
+
 fx SettingsPage::focus_mix(int row, int64_t now) const
 {
     if (row == focus_)
@@ -595,7 +694,7 @@ void SettingsPage::ensure_visible(int64_t now)
 {
     if (rows_.empty())
         return;
-    pos64 top = tops_[(size_t)focus_], h = sz().settingsPitch;
+    pos64 top = tops_[(size_t)focus_], h = heights_[(size_t)focus_];
     pos64 off = scroll_.target(), want = off;
     if (top < off)
         want = top;
@@ -611,7 +710,7 @@ bool SettingsPage::lift_focus(fx y, int64_t now)
     if (rows_.empty())
         return false;
     pos64 top = tops_[(size_t)focus_], off = scroll_.target();
-    pos64 by = (pos64)tok::contentTop + top + sz().settingsPitch - off - y;
+    pos64 by = (pos64)tok::contentTop + top + heights_[(size_t)focus_] - off - y;
     if (by <= 0 || top - off < by)
         return false;
     pos64 to = *std::lower_bound(tops_.begin(), tops_.end(), (fx)(off + by));
@@ -634,7 +733,7 @@ void SettingsPage::clamp_focus_to_view(int64_t now)
         return;
     pos64 top = scroll_.pos(), bottom = top + view();
     pos64 rt = tops_[(size_t)focus_];
-    if (rt >= top && rt + sz().settingsPitch <= bottom)
+    if (rt >= top && rt + heights_[(size_t)focus_] <= bottom)
         return;
     int t = -1;
     if (rt < top) {
@@ -646,7 +745,7 @@ void SettingsPage::clamp_focus_to_view(int64_t now)
         int i = row_at(bottom);
         if (i < 0)
             i = (int)rows_.size() - 1;
-        if ((pos64)tops_[(size_t)i] + sz().settingsPitch > bottom)
+        if ((pos64)tops_[(size_t)i] + heights_[(size_t)i] > bottom)
             i--;
         t = nearest(i, -1);
     }
@@ -699,11 +798,11 @@ void SettingsPage::end_edit(bool revert, int64_t now)
 void SettingsPage::fit_bottom()
 {
     if (rows_.empty()) {
-        scroll_.set_limit((pos64)content_h_ - view());
+        scroll_.set_limit(overflow());
         return;
     }
     pos64 top = tops_[(size_t)focus_];
-    scroll_.fit((pos64)content_h_ - view(), top + sz().settingsPitch - view(), top);
+    scroll_.fit(overflow(), top + heights_[(size_t)focus_] - view(), top);
     dirty_ = true;
 }
 
@@ -1610,7 +1709,7 @@ bool SettingsPage::idle(int64_t now) const { return !scroll_.moving() && !down_ 
 bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
 {
     const SRow& r = rows_[(size_t)i];
-    int h = px(sz().settingsPitch);
+    int h = r.band;
     fx mix = focus_mix(i, now);
     fx ta = fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix);
@@ -1629,11 +1728,18 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
             bool edit = editing_ && r.key == edit_key_;
             fx a = fx_mul(edit ? kOne : va, swap_alpha(sw, now));
             ok = draw_settings_value(c, fonts_, r.title, v, top, edit ? accent() : kWhite, alpha256(a), clip_x,
-                                     r.lines.size() < 2) &&
+                                     r.lines.size() < 2, h) &&
                  ok;
         }
     }
-    return draw_settings_title(c, fonts_, r.lines, top, alpha256(ta), clip_x) && ok;
+    if (r.sub) {
+        TextStyle ss = sz().settingsSub.style();
+        Rect clip{0, top, right64 >> 6, top + px(r.height)};
+        ok = draw_clipped(c, fonts_, ss, r.sub, to64(tok::hubEdge), top + r.sub_y + fonts_.ascent(ss.px),
+                          alpha256(sub_alpha(i, now)), clip) &&
+             ok;
+    }
+    return draw_settings_title(c, fonts_, r.lines, top, alpha256(ta), clip_x, h) && ok;
 }
 
 void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
@@ -1654,10 +1760,10 @@ void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         return;
     pos64 off = scroll_.pos();
     if (!hide_focus)
-        draw_focus_bar(c, px64((pos64)tok::contentTop + bar_top(now) - off), sz().settingsPitch);
+        draw_focus_bar(c, px64((pos64)tok::contentTop + bar_top(now) - off), (fx)bar_height(now));
     for (int i = 0; i < (int)rows_.size(); i++) {
         pos64 y = (pos64)tops_[(size_t)i] - off;
-        if (y + sz().settingsPitch <= 0 || y >= view())
+        if (y + heights_[(size_t)i] <= 0 || y >= view())
             continue;
         if (!draw_row(c, i, px64((pos64)tok::contentTop + y), now))
             retry_ = true;
@@ -1683,6 +1789,8 @@ void SettingsPage::draw_motion(Canvas& c, int64_t now)
         fonts_.begin_frame(-1);
         draw_content(sc, now, false);
         fonts_.begin_frame(kGlyphCap);
+        in_tops_ = tops_;
+        in_heights_ = heights_;
         if (!retry_ && fonts_.owed_epoch() == owed)
             motion_.set_in_ready();
         retry_ = keep || retry_;
@@ -1692,11 +1800,15 @@ void SettingsPage::draw_motion(Canvas& c, int64_t now)
     c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
     bool in = motion_.entering(now);
     pos64 off = in ? scroll_.pos() : from_off_;
-    int n = in ? (int)rows_.size() : from_rows_;
-    pos64 pitch = sz().settingsPitch;
-    if (n > 0)
-        motion_.compose(scratch_, c, area, tok::contentTop, sz().settingsPitch, off, (int)(off / pitch),
-                        std::min(n - 1, (int)((off + view() - 1) / pitch)), now);
+    const std::vector<fx>& tops = in ? in_tops_ : from_tops_;
+    const std::vector<fx>& heights = in ? in_heights_ : from_heights_;
+    int n = (int)tops.size(), first = 0, last = n - 1;
+    while (first < n && (pos64)tops[(size_t)first] + heights[(size_t)first] <= off)
+        first++;
+    while (last > first && (pos64)tops[(size_t)last] >= off + view())
+        last--;
+    if (first < n)
+        motion_.compose(scratch_, c, area, tok::contentTop, tops, heights, off, first, last, now);
     c.set_clip(keep);
 }
 

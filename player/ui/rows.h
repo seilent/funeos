@@ -62,12 +62,17 @@ public:
     }
     bool needs_in(int64_t now) const { return entering(now) && !in_ready_; }
     void set_in_ready() { in_ready_ = true; }
+    void clear_in_ready() { in_ready_ = false; }
     fx alpha(int64_t now, int row) const;
     Thumb thumb(const Thumb& out, const Thumb& in, int64_t now) const;
     void compose(const Surface& layer, Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last,
                  int64_t now) const;
+    void compose(const Surface& layer, Canvas& c, Rect area, pos64 top, const std::vector<fx>& tops,
+                 const std::vector<fx>& heights, pos64 off, int first, int last, int64_t now) const;
 
 private:
+    void blend_row(const Surface& layer, Canvas& c, Rect clip, pos64 y, fx h, int row, int64_t now) const;
+
     int64_t at_ = -1;
     int dir_ = 1;
     bool in_ready_ = false;
@@ -81,8 +86,9 @@ void draw_focus_bar(Canvas& c, int y, fx pitch);
 std::vector<std::string> settings_value_lines(Fonts& f, const std::string& title, const std::string& value);
 std::vector<std::string> settings_title_lines(Fonts& f, const std::string& title, const std::vector<std::string>& values);
 bool draw_settings_value(Canvas& c, Fonts& f, const std::string& title, const std::string& value, int top, uint32_t rgb,
-                         int a256, int& clip_x, bool split = true);
-bool draw_settings_title(Canvas& c, Fonts& f, const std::vector<std::string>& lines, int top, int a256, int clip_x);
+                         int a256, int& clip_x, bool split = true, int h = -1);
+bool draw_settings_title(Canvas& c, Fonts& f, const std::vector<std::string>& lines, int top, int a256, int clip_x,
+                         int h = -1);
 bool draw_settings_row(Canvas& c, Fonts& f, const std::string& title, const std::string& value, int top, fx focus,
                        const std::vector<std::string>& words = {});
 Zoom tile_zoom(Rect t, fx press);

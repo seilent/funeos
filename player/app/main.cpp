@@ -3621,8 +3621,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Rescan, t); }});
         auto row_y = [&app] {
             SettingsPage& s = app.settings_page();
-            return (fx)(tok::contentTop + s.row_top(s.row_of(SettingsPage::Key::Rescan)) + sz().settingsPitch / 2 -
-                        s.offset());
+            int row = s.row_of(SettingsPage::Key::Rescan);
+            return (fx)(tok::contentTop + s.row_top(row) + s.row_height(row) / 2 - s.offset());
         };
         at += 1000;
         acts.push_back({at, [&app, row_y](int t) { app.event({Ev::TouchDown, t, fx_int(120), row_y()}, t); }});
@@ -3858,13 +3858,48 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             at = mode == "swap" ? out_at : at + 600;
         } else if (how == "focus") {
             std::string which = f.size() > 3 ? f[3] : "";
-            K fk = which == "playthrough"   ? K::PlayThrough
-                   : which == "statvol"     ? K::StatusVolume
-                   : which == "eareq"       ? K::EarEq
-                   : which == "chargespeed" ? K::ChargeSpeed
-                   : which == "hold"        ? K::Hold
-                   : which == "swapkeys"    ? K::SwapKeys
-                                            : K::None;
+            static const std::map<std::string, K> keys = {
+                {"playthrough", K::PlayThrough}, {"statvol", K::StatusVolume}, {"eareq", K::EarEq},
+                {"chargespeed", K::ChargeSpeed}, {"hold", K::Hold},             {"swapkeys", K::SwapKeys},
+                {"priority", K::OutputPriority}, {"volume", K::VolumeStep},     {"gain", K::Gain},
+                {"dsdoutput", K::DsdOutput},     {"crossfeed", K::Crossfeed},   {"tube", K::Tube},
+                {"replaygain", K::Replaygain},   {"resume", K::Resume},         {"autonp", K::AutoNp},
+                {"size", K::Size},               {"saverdrift", K::SaverDrift}, {"quickplay", K::Quickplay},
+                {"artistphoto", K::ArtistPhoto}, {"lockknob", K::LockKnob},     {"offkeys", K::OffKeys},
+                {"usbmode", K::UsbMode},         {"phoneapp", K::Companion},    {"scrobble", K::Scrobble},
+                {"saver", K::Saver},             {"format", K::Format},         {"navbutton", K::NavButton},
+                {"whenidle", K::WhenIdle},
+#ifdef FD_BOARD_A105
+                {"restore", K::RestoreAndroid},
+#endif
+            };
+            auto it = keys.find(which);
+            K fk = it == keys.end() ? K::None : it->second;
+            if (fk == K::Format)
+                app.set_sys(&shot_sys);
+            bool split = std::find(f.begin(), f.end(), "earsplit") != f.end();
+            if (split || std::find(f.begin(), f.end(), "earlong") != f.end()) {
+                std::string path =
+                    dirs.data + (split ? "/eq/HD 800 S Oratory.txt" : "/eq/Sennheiser HD 800 S Oratory1990.txt");
+                const std::string text = "Preamp: -3.0 dB\nFilter 1: ON PK Fc 2400 Hz Gain -3.0 dB Q 1.41\n";
+                write_atomic(path, text.data(), text.size());
+                acts.push_back({at - 300, [&app, path](int t) {
+                                    EqStore& st = app.eq_store();
+                                    st.relist(true);
+                                    while (st.listing()) {
+                                        usleep(1000);
+                                        app.tick(t);
+                                    }
+                                    st.set_profile(eq_correction_slot(0), path, t);
+                                    app.shot_eq_changed(t);
+                                }});
+            }
+#ifdef FD_BOARD_A105
+            if (fk == K::RestoreAndroid) {
+                app.set_sys(&shot_sys);
+                app.set_restore([] { return true; });
+            }
+#endif
             if (fk == K::None) {
                 fprintf(stderr, "shot: unknown settings focus %s\n", which.c_str());
                 return 2;

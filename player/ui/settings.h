@@ -243,6 +243,10 @@ public:
     int row_count() const { return (int)rows_.size(); }
     int row_of(Key k, const std::string& svc = std::string()) const;
     fx row_top(int i) const { return tops_[(size_t)i]; }
+    fx row_height(int i) const { return heights_[(size_t)i]; }
+    static const char* sub_of(Key k);
+    fx sub_alpha(int row, int64_t now) const;
+    pos64 bar_height(int64_t now) const;
     const std::string& title_of(Key k, const std::string& svc = std::string()) const;
     const std::string& value_of(Key k, const std::string& svc = std::string()) const;
     const std::string& service() const { return service_; }
@@ -259,6 +263,9 @@ private:
         bool swatch = false;
         std::vector<std::string> words, lines;
         std::string svc;
+        const char* sub = nullptr;
+        int band = 0, sub_y = 0;
+        fx height = 0;
     };
     struct Swap {
         std::string shown, next;
@@ -279,6 +286,8 @@ private:
     Swap& swap_of(const SRow& r) { return r.key == Key::Service ? svc_swaps_[r.svc] : swaps_[(int)r.key]; }
     void build(int64_t now) { build(now, focus_key(), focus_svc()); }
     void build(int64_t now, Key keep, const std::string& keep_svc = std::string());
+    void measure(SRow& r, const std::vector<std::string>& cands) const;
+    pos64 overflow() const;
     void show_pivot(int p, int64_t now);
     void draw_motion(Canvas& c, int64_t now);
     void begin_edit(int64_t now, Key k = Key::None);
@@ -317,11 +326,11 @@ private:
     int pivot_ = 0;
     Spot spots_[(int)Pivot::Count];
     pos64 from_off_ = 0;
-    int from_rows_ = 0;
+    std::vector<fx> from_tops_, from_heights_, in_tops_, in_heights_;
     Prefs prefs_, original_;
     SettingsInfo info_;
     std::vector<SRow> all_, rows_;
-    std::vector<fx> tops_;
+    std::vector<fx> tops_, heights_;
     fx content_h_ = 0;
     bool editing_ = false, keyed_ = false;
     Key edit_key_ = Key::None;
@@ -339,7 +348,7 @@ private:
     Velocity vel_;
     int focus_ = 0, prev_focus_ = -1;
     std::string service_;
-    pos64 bar_from_ = 0, bar_to_ = 0;
+    pos64 bar_from_ = 0, bar_to_ = 0, bar_h_from_ = 0, bar_h_to_ = 0;
     int64_t bar_start_ = -1000000;
     Tween alpha_in_, alpha_out_;
     bool down_ = false, drag_ = false, touch_header_ = false;

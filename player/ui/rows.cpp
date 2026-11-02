@@ -197,16 +197,27 @@ Thumb PivotMotion::thumb(const Thumb& out, const Thumb& in, int64_t now) const
 void PivotMotion::compose(const Surface& layer, Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last,
                           int64_t now) const
 {
-    int dir = now - at_ < (tok::motion_pivotOut >> kFxBits) ? -dir_ : dir_;
     Rect clip = area.intersect(c.clip());
-    for (int r = first; r <= last; r++) {
-        pos64 y = top + (pos64)r * pitch - off;
-        int y0 = (int)((((y * tok::u) >> kFxBits) + kHalf) >> kFxBits);
-        int y1 = (int)(((((y + pitch) * tok::u) >> kFxBits) + kHalf) >> kFxBits);
-        fx p = alpha(now, r - first);
-        int dx = dir * fx_round(to_px(fx_mul(tok::motion_pivotShift, kOne - p)));
-        blend_band(layer, c.surface(), Rect{0, y0, kPortraitW, y1}.intersect(clip), dx, alpha256(p));
-    }
+    for (int r = first; r <= last; r++)
+        blend_row(layer, c, clip, top + (pos64)r * pitch - off, pitch, r - first, now);
+}
+
+void PivotMotion::compose(const Surface& layer, Canvas& c, Rect area, pos64 top, const std::vector<fx>& tops,
+                          const std::vector<fx>& heights, pos64 off, int first, int last, int64_t now) const
+{
+    Rect clip = area.intersect(c.clip());
+    for (int r = first; r <= last; r++)
+        blend_row(layer, c, clip, top + (pos64)tops[(size_t)r] - off, heights[(size_t)r], r - first, now);
+}
+
+void PivotMotion::blend_row(const Surface& layer, Canvas& c, Rect clip, pos64 y, fx h, int row, int64_t now) const
+{
+    int dir = now - at_ < (tok::motion_pivotOut >> kFxBits) ? -dir_ : dir_;
+    int y0 = (int)((((y * tok::u) >> kFxBits) + kHalf) >> kFxBits);
+    int y1 = (int)(((((y + h) * tok::u) >> kFxBits) + kHalf) >> kFxBits);
+    fx p = alpha(now, row);
+    int dx = dir * fx_round(to_px(fx_mul(tok::motion_pivotShift, kOne - p)));
+    blend_band(layer, c.surface(), Rect{0, y0, kPortraitW, y1}.intersect(clip), dx, alpha256(p));
 }
 
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused, fx press)
@@ -398,9 +409,10 @@ std::vector<std::string> settings_title_lines(Fonts& f, const std::string& title
 }
 
 bool draw_settings_value(Canvas& c, Fonts& f, const std::string& title, const std::string& value, int top, uint32_t rgb,
-                         int a256, int& clip_x, bool split)
+                         int a256, int& clip_x, bool split, int h)
 {
-    int h = px(sz().settingsPitch);
+    if (h < 0)
+        h = px(sz().settingsPitch);
     TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style();
     int right64 = to64(tok::canvasW - tok::hubEdge);
     std::vector<std::string> lines = split ? settings_value_lines(f, title, value) : std::vector<std::string>{value};
@@ -419,9 +431,11 @@ bool draw_settings_value(Canvas& c, Fonts& f, const std::string& title, const st
     return ok;
 }
 
-bool draw_settings_title(Canvas& c, Fonts& f, const std::vector<std::string>& lines, int top, int a256, int clip_x)
+bool draw_settings_title(Canvas& c, Fonts& f, const std::vector<std::string>& lines, int top, int a256, int clip_x,
+                         int h)
 {
-    int h = px(sz().settingsPitch);
+    if (h < 0)
+        h = px(sz().settingsPitch);
     TextStyle ts = sz().settingsItem.style();
     int asc = f.ascent(ts.px), desc = f.descent(ts.px);
     int pitch = lines.size() < 2 ? 0 : px(sz().settingsTitlePitch);

@@ -240,6 +240,21 @@ struct BackdropDone {
     Backdrop img;
 };
 
+struct CoverAsk {
+    uint64_t id = 0;
+    int w = 0, h = 0;
+    Image tile;
+};
+
+struct CoverDone {
+    uint64_t id = 0;
+    bool ok = false, held = false;
+    Backdrop img;
+};
+
+long cover_need_kb(int w, int h);
+int cover_radius();
+
 class ArtService {
 public:
     ~ArtService();
@@ -353,6 +368,15 @@ public:
     size_t push_backlog() const { return backlog_.load(); }
     void backdrop(uint64_t key, uint32_t crc, uint64_t keep = 0);
     bool take_backdrop(BackdropDone& out);
+    void cover(CoverAsk a);
+    bool take_cover(CoverDone& out);
+    uint32_t covers_built() const { return covers_built_.load(); }
+    void set_cover_mem(std::function<bool(long&, long&)> f, long gate_kb = board::kMem.gate_total_kb)
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        cover_mem_ = std::move(f);
+        cover_gate_kb_ = gate_kb;
+    }
     bool take_keys(std::vector<std::pair<uint64_t, uint32_t>>& out);
     ArtistEntry backdrop_entry()
     {
@@ -461,6 +485,9 @@ private:
     };
     static bool render_cut(void* p);
     Draw draw_backdrop(uint64_t key, bool first, Backdrop* img);
+    bool cover_room(uint64_t id, long need);
+    bool tile_cover(const CoverAsk& a, Backdrop& out, size_t& peak);
+    void cover_job(CoverAsk& a);
     void queue_render(uint64_t key);
     PushCode floor_gate(uint64_t key, uint64_t need);
     int64_t art_free();
@@ -534,6 +561,13 @@ private:
     std::vector<uint64_t> blocked_;
     std::atomic<uint32_t> imports_{0}, floor_steps_{0};
     std::deque<BackdropDone> bd_done_;
+    CoverAsk cover_ask_;
+    uint64_t cover_want_ = 0;
+    bool cover_pending_ = false;
+    std::deque<CoverDone> cover_done_;
+    std::function<bool(long&, long&)> cover_mem_;
+    long cover_gate_kb_ = board::kMem.gate_total_kb;
+    std::atomic<uint32_t> covers_built_{0};
     std::deque<LrcJob> lrcs_;
     std::deque<LrcDone> lrc_done_;
     std::atomic<uint32_t> lyric_jobs_{0}, lyric_done_{0};

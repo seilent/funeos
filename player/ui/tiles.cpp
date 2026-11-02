@@ -464,6 +464,56 @@ const Image* TileCache::track(uint32_t track, int px)
     return e != map_.end() && e->second.ok ? &e->second.img : nullptr;
 }
 
+CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile, uint64_t& key)
+{
+    tile = nullptr;
+    key = 0;
+    ArtSource src, album;
+    if (remote_track(track)) {
+        std::string id, ref;
+        if (!remote_ || !remote_(track, id, ref) || !svc_ready(id, ref, px, SvcArtPrio::Queue, src))
+            return CoverTile::None;
+    } else {
+        if (!snap_ || track >= snap_->tracks())
+            return CoverTile::None;
+        const LibTrack& t = snap_->track(track);
+        if (t.art_kind) {
+            const TrackArt* a = track_art(track);
+            if (a->src.kind != ArtKind::None)
+                src = a->src;
+        }
+        ArtSource s;
+        if (source(t.album, s)) {
+            if (src.kind == ArtKind::None)
+                src = s;
+            else if (s.id != src.id)
+                album = s;
+        }
+        if (src.kind == ArtKind::None)
+            return CoverTile::None;
+    }
+    for (uint64_t v : {src.id, (uint64_t)src.mtime, (uint64_t)src.size, album.id, (uint64_t)album.mtime,
+                       (uint64_t)album.size})
+        key = (key ^ v) * 0x100000001b3ull;
+    if (ask) {
+        tile = this->track(track, px);
+    } else {
+        auto have = [&](const ArtSource& a, bool& failed) -> const Image* {
+            auto e = map_.find(this->key(a, px));
+            failed = e != map_.end() && !e->second.ok;
+            return e != map_.end() && e->second.ok ? &e->second.img : nullptr;
+        };
+        bool failed = false, unused = false;
+        tile = have(src, failed);
+        if (!tile && failed && album.kind != ArtKind::None)
+            tile = have(album, unused);
+    }
+    if (tile)
+        return CoverTile::Ready;
+    bool wait = pending_.count(this->key(src, px)) || (album.kind != ArtKind::None && pending_.count(this->key(album, px)));
+    return wait ? CoverTile::Wait : CoverTile::None;
+}
+
 bool TileCache::first(uint32_t track, int px)
 {
     uint64_t prev = first_key_;
@@ -634,6 +684,30 @@ bool TileCache::evictable(uint64_t k, const Entry& e) const
     if (e.seen >= mark_ || std::find(pins_.begin(), pins_.end(), k) != pins_.end())
         return false;
     return !e.ahead || std::find(set_.begin(), set_.end(), k) == set_.end();
+}
+
+bool TileCache::yields(uint64_t k, const Entry& e, const Image* keep) const
+{
+    return &e.img != keep && !e.preloaded && tile_maps(e.img) && evictable(k, e) &&
+           std::find(set_.begin(), set_.end(), k) == set_.end();
+}
+
+size_t TileCache::yield(size_t want, const Image* keep)
+{
+    size_t freed = 0;
+    std::vector<uint64_t> out;
+    for (auto it = lru_.rbegin(); it != lru_.rend() && freed < want; ++it) {
+        const Entry& e = map_.at(*it);
+        if (!yields(*it, e, keep))
+            continue;
+        freed += tile_cost(e.img);
+        out.push_back(*it);
+    }
+    if (freed < want)
+        return 0;
+    for (uint64_t k : out)
+        drop(map_.find(k));
+    return freed;
 }
 
 bool TileCache::ahead_room(size_t cost, bool evict)

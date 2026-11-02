@@ -1168,6 +1168,11 @@ private:
     void end_np_fade();
     void np_back(int64_t now);
     void backdrop_tick(int64_t now);
+    bool cover_view() const;
+    bool cover_room(int64_t now);
+    void cover_drop();
+    void show_cover(std::shared_ptr<const Backdrop> img, uint64_t id, int64_t now);
+    void cover_tick(int64_t now);
     void ahead_tick(int64_t now);
     bool ahead_admit(size_t bytes);
     void np_layer(int64_t now);
@@ -1934,7 +1939,17 @@ private:
     std::vector<std::pair<uint64_t, uint32_t>> bd_keys_;
     uint64_t bd_want_ = 0, bd_shown_ = 0;
     uint32_t bd_crc_ = 0, bd_shown_crc_ = 0, bd_track_ = kNone;
-    bool bd_phone_ = false, bd_dirty_ = false, bd_on_ = true;
+    bool bd_phone_ = false, bd_dirty_ = false, bd_on_ = true, bd_ask_ = false, bd_cover_ = false;
+    bool bd_view_ = false, bd_exit_view_ = false, cover_wait_ = false;
+    uint64_t cover_want_ = 0, cover_asked_ = 0, cover_shown_ = 0, cover_fail_ = 0, cover_held_ = 0;
+    uint64_t cover_key_ = 0, cover_pic_ = 0, cover_img_id_ = 0, cover_img_key_ = 0, cover_ask_key_ = 0;
+    const Image* cover_tile_ = nullptr;
+    std::shared_ptr<const Backdrop> cover_img_;
+    int64_t cover_read_at_ = -1000000, cover_wait_ms_ = kAheadReadMs;
+    long cover_anon_ = -1, cover_avail_ = -1;
+#ifndef FD_ALSA
+    bool cover_land_ = false;
+#endif
     std::string bd_svc_artist_;
     int64_t bd_change_at_ = -1, bd_seen_at_ = -1, art_ask_ns_ = 0;
     uint32_t art_ask_track_ = kNone;

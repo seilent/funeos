@@ -18,6 +18,7 @@
 namespace fd {
 
 using RemoteArt = std::function<bool(uint32_t track, std::string& id, std::string& ref)>;
+enum class CoverTile { None, Wait, Ready };
 constexpr int kAheadRows = 2;
 constexpr size_t kPreloadWindow = 4;
 constexpr size_t kPreloadReserve = 7u << 20;
@@ -30,6 +31,14 @@ inline size_t tile_cost(const Image& img)
     } else {
         return img.mem.size() * sizeof(Pix) + 64;
     }
+}
+
+constexpr size_t kMallocMapBytes = 131052;
+
+inline bool tile_maps(const Image& img)
+{
+    size_t n = img.mem.capacity() * sizeof(Pix);
+    return n >= (board::kMem.ledger ? kOwnMapBytes : kMallocMapBytes);
 }
 
 template <bool Ledger> struct TileSlot {};
@@ -60,6 +69,7 @@ public:
     void log_panes() const;
     std::string sizes() const;
     const Image* track(uint32_t track, int px);
+    CoverTile cover(uint32_t track, int px, bool ask, const Image*& tile, uint64_t& key);
     bool first(uint32_t track, int px);
     bool take_first() { return std::exchange(first_done_, false); }
     bool pump();
@@ -91,6 +101,7 @@ public:
     void ahead_set(const std::vector<uint32_t>& tracks, int px);
     bool ahead_want(const std::vector<uint32_t>& tracks, int px);
     bool ahead_send(const std::vector<uint32_t>& tracks, int px, const std::function<bool(size_t)>& admit);
+    size_t yield(size_t want, const Image* keep);
     void ahead_suspend(bool on);
 #ifndef FD_ALSA
     size_t pin_count() const { return pins_.size(); }
@@ -99,6 +110,19 @@ public:
         return std::find(pins_.begin(), pins_.end(), key(s, px)) != pins_.end();
     }
     size_t set_count() const { return set_.size(); }
+    size_t yieldable(const Image* keep) const
+    {
+        size_t n = 0;
+        for (const auto& it : map_)
+            if (yields(it.first, it.second, keep))
+                n += tile_cost(it.second.img);
+        return n;
+    }
+    bool cached(uint32_t track, int px)
+    {
+        ArtSource s, alt;
+        return resolve(track, s, alt) && map_.count(key(s, px));
+    }
 #endif
     void set_preload(bool ok, uint32_t top, int gap_ms);
     void stop_preload();
@@ -149,6 +173,7 @@ private:
     const TrackArt* track_art(uint32_t track);
     bool resolve(uint32_t track, ArtSource& src, ArtSource& alt);
     bool evictable(uint64_t k, const Entry& e) const;
+    bool yields(uint64_t k, const Entry& e, const Image* keep) const;
     bool ahead_room(size_t cost, bool evict);
     void drop(std::unordered_map<uint64_t, Entry>::iterator it);
     uint64_t key(const ArtSource& s, int px) const;

@@ -3879,6 +3879,11 @@ void App::lyrics_text()
 void App::card_back()
 {
     tiles_.reload();
+    if (cover_asked_ && bd_src_)
+        bd_src_->cover(CoverAsk{});
+    cover_img_.reset();
+    cover_tile_ = nullptr;
+    cover_img_id_ = cover_img_key_ = cover_key_ = cover_asked_ = cover_fail_ = cover_held_ = 0;
     drop_art_ask();
     lyrics_.track = kNone;
     bd_want_ = 0;
@@ -4062,6 +4067,7 @@ void App::shot_lyrics(Lyrics l, bool mode)
     np_.set_dim(np_.lyrics_shown(), 0);
     set_lyrics_want(mode, now_);
     lyr_hand_track_ = mode && !lyrics_timed() ? lyrics_.track : kNone;
+    cover_land_ = mode;
 }
 
 void App::shot_plain_middle()
@@ -7353,7 +7359,7 @@ bool App::art_sheet(SheetTarget& t)
     sheet_verbs_.clear();
     art_names_.clear();
     art_mbids_.clear();
-    if (!prefs().artist_photo)
+    if (!prefs().artist_photo || cover_shown_)
         return false;
     bool block = link_ && link_->can_ask(m::ART_BLOCK), pick = link_ && link_->can_ask(m::ART_PICK);
     if (bd_src_ && bd_shown_ && np_.backdrop_image()) {
@@ -12347,21 +12353,32 @@ void App::backdrop_tick(int64_t now)
         if (want != bd_want_ || crc != bd_crc_) {
             bd_want_ = want;
             bd_crc_ = crc;
-            if (!want) {
-                np_.set_backdrop(nullptr, now);
-                bd_shown_ = 0;
-                bd_src_->backdrop(0, 0);
-            } else if (want != bd_shown_ || crc != bd_shown_crc_ || !np_.backdrop_image()) {
-                bd_src_->backdrop(want, crc);
-            } else {
+            bd_ask_ = true;
+        }
+    }
+    cover_tick(now);
+    bool cover = cover_want_ ? cover_want_ != cover_fail_ && cover_want_ != cover_held_ : cover_wait_;
+    if (cover != bd_cover_ || (!cover && bd_ask_)) {
+        bd_cover_ = cover;
+        bd_ask_ = false;
+        if (cover) {
+            if (bd_want_)
                 bd_src_->backdrop(0, 0, bd_shown_);
-            }
+        } else if (!bd_want_) {
+            np_.set_backdrop(nullptr, now);
+            bd_shown_ = 0;
+            cover_shown_ = 0;
+            bd_src_->backdrop(0, 0);
+        } else if (bd_want_ != bd_shown_ || bd_crc_ != bd_shown_crc_ || !np_.backdrop_image()) {
+            bd_src_->backdrop(bd_want_, bd_crc_);
+        } else {
+            bd_src_->backdrop(0, 0, bd_shown_);
         }
     }
     if (bd_seen_at_ < 0 && np_.shown_track() == bd_track_)
         bd_seen_at_ = now;
     BackdropDone d;
-    if (bd_src_->take_backdrop(d) && bd_want_ && d.key == bd_want_ && d.crc == bd_crc_) {
+    if (bd_src_->take_backdrop(d) && !bd_cover_ && bd_want_ && d.key == bd_want_ && d.crc == bd_crc_) {
         if (bd_change_at_ >= 0 && d.ok)
             log_info("funeos: backdrop %016llx handed off %lld ms after the track change, %lld ms after its track "
                      "showed\n",
@@ -12370,7 +12387,150 @@ void App::backdrop_tick(int64_t now)
         bd_change_at_ = -1;
         bd_shown_ = d.ok ? d.key : 0;
         bd_shown_crc_ = d.crc;
+        cover_shown_ = 0;
         np_.set_backdrop(d.ok ? std::make_shared<const Backdrop>(std::move(d.img)) : nullptr, now);
+    }
+}
+
+bool App::cover_view() const
+{
+    if (phone_track())
+        return false;
+    if (phase_ == Phase::Np || phase_ == Phase::NpEnter)
+        return np_.lyrics_shown();
+    if (phase_ == Phase::NpExit)
+        return bd_exit_view_;
+    return lyrics_read() ? lyrics_target() : bd_view_;
+}
+
+bool App::cover_room(int64_t now)
+{
+    if (!ahead_mem_)
+        return true;
+    auto read = [&] {
+        cover_read_at_ = now;
+        if (!ahead_mem_(cover_anon_, cover_avail_))
+            cover_anon_ = cover_avail_ = -1;
+    };
+    if (now - cover_read_at_ >= kAheadReadMs)
+        read();
+    long need = cover_need_kb(kPortraitW, kPortraitH), limit = ahead_gate_kb_ - board::kAheadMarginKb;
+    long copy = cover_tile_ ? (long)(page_round(cover_tile_->mem.size() * sizeof(Pix)) >> 10) : 0;
+    auto floor_ok = [&] {
+        return cover_anon_ >= 0 && cover_avail_ >= 0 && cover_avail_ - copy - need >= board::kAheadFloorKb;
+    };
+    auto anon_ok = [&] { return cover_anon_ + copy + need <= limit; };
+    if (floor_ok() && !anon_ok() && cover_read_at_ != now)
+        read();
+    if (floor_ok() && !anon_ok()) {
+        long want = cover_anon_ + copy + need - limit;
+        size_t freed = tiles_.yield((size_t)want << 10, cover_tile_);
+        if (freed) {
+            read();
+            log_info("funeos: cover %016llx tiles yield %zu kB of %ld kB short, anon %ld kB after\n",
+                     (unsigned long long)cover_want_, freed >> 10, want, cover_anon_);
+        }
+    }
+    bool ok = floor_ok() && anon_ok();
+    if (!ok)
+        log_info("funeos: cover %016llx held at the ask, avail %ld kB anon %ld kB copy %ld kB need %ld kB\n",
+                 (unsigned long long)cover_want_, cover_avail_, cover_anon_, copy, need);
+    return ok;
+}
+
+void App::cover_drop()
+{
+    if (cover_img_ && cover_shown_ != cover_img_id_) {
+        cover_img_.reset();
+        cover_img_id_ = cover_img_key_ = 0;
+    }
+}
+
+void App::show_cover(std::shared_ptr<const Backdrop> img, uint64_t id, int64_t now)
+{
+    if (bd_change_at_ >= 0)
+        log_info("funeos: cover %016llx handed off %lld ms after the track change\n", (unsigned long long)id,
+                 (long long)(now - bd_change_at_));
+    bd_change_at_ = -1;
+    cover_shown_ = id;
+    bd_shown_ = 0;
+    bd_shown_crc_ = 0;
+    if (over_ == Over::Sheet && (sheet_.art || sheet_.artists))
+        close_overlay(now);
+#ifndef FD_ALSA
+    if (cover_land_) {
+        cover_land_ = false;
+        np_.shot_land_next();
+    }
+#endif
+    np_.set_backdrop(std::move(img), now);
+}
+
+void App::cover_tick(int64_t now)
+{
+    bd_view_ = cover_view();
+    uint32_t t = player_ ? player_->track() : kNone;
+    const Image* tile = nullptr;
+    uint64_t key = 0, want = 0;
+    bool phone = phone_track();
+    CoverTile st = t == kNone || phone ? CoverTile::None : tiles_.cover(t, px(tok::npArt), bd_view_, tile, key);
+    if (st == CoverTile::Ready && (tile != cover_tile_ || key != cover_key_)) {
+        cover_tile_ = tile;
+        cover_key_ = key;
+        uint64_t c = crc32(tile->mem.data(), tile->mem.size() * sizeof(Pix));
+        cover_pic_ = c << 32 | (uint32_t)tile->w << 16 | (uint32_t)tile->h;
+    }
+    if (!phone && (st == CoverTile::Ready ? cover_pic_ != cover_img_id_ : key != cover_img_key_))
+        cover_drop();
+    if (bd_view_ && st == CoverTile::Ready)
+        want = cover_pic_;
+    bool wait = bd_view_ && st == CoverTile::Wait;
+    if (want != cover_want_) {
+        cover_want_ = want;
+        cover_held_ = cover_fail_ = 0;
+        cover_wait_ms_ = kAheadReadMs;
+        if (cover_asked_) {
+            cover_asked_ = 0;
+            bd_src_->cover(CoverAsk{});
+        }
+    }
+    cover_wait_ = wait;
+    if (want && cover_held_ == want && now - cover_read_at_ >= cover_wait_ms_)
+        cover_held_ = 0;
+    if (want && want != cover_shown_ && want != cover_asked_ && want != cover_fail_ && !cover_held_) {
+        if (cover_img_ && cover_img_id_ == want) {
+            show_cover(cover_img_, want, now);
+        } else if (!cover_room(now)) {
+            cover_held_ = want;
+            cover_wait_ms_ = std::min(cover_wait_ms_ * 2, kAheadBackoffMs);
+            cover_drop();
+        } else {
+            CoverAsk a;
+            a.id = want;
+            a.w = kPortraitW;
+            a.h = kPortraitH;
+            a.tile = *tile;
+            cover_asked_ = want;
+            cover_ask_key_ = key;
+            bd_src_->cover(std::move(a));
+        }
+    }
+    CoverDone d;
+    if (!bd_src_->take_cover(d) || !d.id || d.id != cover_asked_ || d.id != cover_want_)
+        return;
+    cover_asked_ = 0;
+    if (d.ok) {
+        cover_img_ = std::make_shared<const Backdrop>(std::move(d.img));
+        cover_img_id_ = d.id;
+        cover_img_key_ = cover_ask_key_;
+        show_cover(cover_img_, d.id, now);
+    } else if (d.held) {
+        cover_held_ = d.id;
+        cover_read_at_ = now;
+        cover_wait_ms_ = std::min(cover_wait_ms_ * 2, kAheadBackoffMs);
+        cover_drop();
+    } else {
+        cover_fail_ = d.id;
     }
 }
 
@@ -12412,8 +12572,10 @@ bool App::ahead_admit(size_t bytes)
         ahead_log_anon_ = anon;
         ahead_log_avail_ = avail;
     }
-    if (!ok)
+    if (!ok) {
         ahead_wait_ms_ = std::min(ahead_wait_ms_ * 2, kAheadBackoffMs);
+        cover_drop();
+    }
     return ok;
 }
 
@@ -12602,6 +12764,7 @@ void App::close_now_playing(int64_t now)
     np_.hold_dim(now);
     fonts_.begin_frame(-1);
     np_layer(now);
+    bd_exit_view_ = !phone_track() && np_.lyrics_shown();
     np_.set_lyrics_mode(false);
     lyr_hand_track_ = kNone;
     fonts_.begin_frame(kGlyphCap);

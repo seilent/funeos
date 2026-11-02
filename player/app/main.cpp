@@ -2332,11 +2332,15 @@ struct ShotAct {
 
 constexpr int kShotWaitMs = 2000;
 
-int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
+int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
 {
+    std::string screen = asked;
 #ifndef FD_ALSA
     if (screen.compare(0, 6, "ffrev:") == 0)
         return run_ffrev(fonts, path, split(screen));
+    std::vector<std::string> lw = split(asked);
+    if (lw.size() > 2 && lw[0] == "lybg" && lw[2] == "tidal")
+        screen = "tidal:" + lw[1] + ":lyrics";
 #endif
 #ifdef FD_BOARD_A105
     if (screen.compare(0, 6, "setup:") == 0)
@@ -2713,6 +2717,27 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         key(at + 200, Ev::KnobSelect);
         return at + 200;
     };
+#ifndef FD_ALSA
+    auto lybg_play = [&](const std::vector<std::string>& dirs) {
+        std::vector<uint32_t> list;
+        for (const std::string& dir : dirs) {
+            std::string pre = "lybg/" + dir + "/";
+            PathRec pr;
+            uint32_t i = 0;
+            while (snap && i < snap->tracks() && !(snap->path(i, pr) && pr.path.compare(0, pre.size(), pre) == 0))
+                i++;
+            if (!snap || i >= snap->tracks()) {
+                fprintf(stderr, "funeos: shot: no track under %s\n", pre.c_str());
+                broken = true;
+                continue;
+            }
+            list.push_back(i);
+        }
+        acts.push_back({500, [&player, list](int) { player.play(list, 0); }});
+        acts.push_back({1200, [&app](int t) { app.open_now_playing(t); }});
+        return 2400;
+    };
+#endif
     auto now_playing = [&](int pivot, int detents) {
         enter_hub(pivot);
         int at = knob(2600, detents);
@@ -5255,7 +5280,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
         }
         bool toggle = how == "enter" || how == "leave";
         std::string text = how == "long" || how == "plain" ? how : "short";
-        int at = now_playing(1, 3) + 1000;
+        int at = lybg_play({"plain"});
         acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
         acts.push_back({at + 100, [&app, text, how](int) { app.shot_lyrics(shot_lyric(text), how != "enter"); }});
         at += 100;
@@ -5276,6 +5301,42 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                                     !shot_push(art, snap->str(snap->track(t).artist), jpg))
                                     fprintf(stderr, "funeos: shot backdrop second push failed\n");
                             }});
+        }
+        end = at + num(1, 1000);
+    } else if (kind == "lybg") {
+        std::string how = f.size() > 2 ? f[2] : "busy";
+        if (snap && how != "none")
+            shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
+        if (how == "off") {
+            Prefs pr = shot_prefs.get();
+            pr.artist_photo = false;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+        }
+        if (how == "bt") {
+            std::vector<uint8_t> jpg;
+            if (!read_file(env("FUNEOS_SHOT_BACKDROP2", ""), jpg, (size_t)proto::imgMaxBytes) ||
+                !shot_push(art, "FW7", jpg))
+                fprintf(stderr, "funeos: shot lybg: phone artist photo push failed\n");
+            app.set_bt(&shot_bt_send);
+            app.force_bt_scope(true);
+        }
+        bool plain = how == "artist" || how == "none";
+        bool busy = how == "enter" || how == "leave" || how == "off" || how == "bt";
+        int at = lybg_play(how == "t10" ? std::vector<std::string>{"bright", "busy"}
+                                        : std::vector<std::string>{plain ? "plain" : busy ? "busy" : how});
+        acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
+        acts.push_back({at + 100, [&app, how](int) { app.shot_lyrics(shot_lyric("short"), how != "enter"); }});
+        at += 100;
+        if (how == "enter" || how == "leave") {
+            at += 600;
+            acts.push_back({at, [&app](int t) { app.shot_toggle_lyrics(t); }});
+        } else if (how == "t10") {
+            at += 600;
+            acts.push_back({at, [&player](int) { player.next(); }});
+        } else if (how == "bt") {
+            at += 600;
+            acts.push_back({at, [&app](int t) { shot_model(app, {"active"}, t); }});
         }
         end = at + num(1, 1000);
     } else if (kind == "lyfade") {
@@ -7283,14 +7344,16 @@ int main(int argc, char** argv)
     app.set_backdrops(&art);
     app.set_update_art(&art);
     app.set_ahead_gate(gate.gate_kb());
-    app.set_ahead_mem([](long& anon, long& avail) {
+    auto mem = [](long& anon, long& avail) {
         long swap = 0;
         if (!anon_swap_kb("/proc/self", &anon, &swap))
             return false;
         anon += swap;
         avail = mem_available_kb("/proc/meminfo");
         return avail >= 0;
-    });
+    };
+    app.set_ahead_mem(mem);
+    art.set_cover_mem(mem, gate.gate_kb());
     if (access((dev_dir + "/noahead").c_str(), F_OK) == 0) {
         app.set_ahead(false);
         log_info("funeos: art ahead off (dev/noahead)\n");

@@ -960,7 +960,7 @@ demo_cue() {
 
 demo_large() {
     local d
-    for d in demo demo-props demo-big demo-cue demo-group; do
+    for d in demo demo-props demo-big demo-cue demo-group demo-lybg; do
         rm -rf "$out/$d-large"
         cp -a "$out/$d" "$out/$d-large"
         echo size=large > "$out/$d-large/data/settings.ini"
@@ -983,6 +983,14 @@ demo_group() {
     "$out/host/funeos" --scan "$out/demo-group/root" "$out/demo-group/data" "$out/demo-group" > /dev/null
 }
 
+demo_lybg() {
+    rm -rf "$out/demo-lybg"
+    cp -a "$out/demo" "$out/demo-lybg"
+    cp -a "$out/fixtures/lybg" "$out/demo-lybg/root/"
+    find "$out/demo-lybg/root" -exec touch -h -d @1791640260 {} +
+    "$out/host/funeos" --scan "$out/demo-lybg/root" "$out/demo-lybg/data" "$out/demo-lybg" > /dev/null
+}
+
 demo_props() {
     rm -rf "$out/demo-props"
     cp -a "$out/demo" "$out/demo-props"
@@ -1002,6 +1010,7 @@ shot() {
     [[ $screen == lydim:*:white || $screen == lydim:*:hi ]] && bdimg=${screen##*:}
     local bd=$out/fixtures/img/bd${bdw}
     [[ $screen == props:* ]] && d=$out/demo-props
+    [[ ($screen == lybg:* && $screen != lybg:*:tidal) || $screen == lydim:* ]] && d=$out/demo-lybg
     [[ $screen == lycue:* || $screen == lyslide:*:cue* ]] && d=$out/demo-cue
     [[ $screen == big:* ]] && d=$out/demo-big screen=${screen#big:}
     [[ $screen == group:* ]] && d=$out/demo-group screen=${screen#group:}
@@ -1011,6 +1020,8 @@ shot() {
     [[ $screen == bd* || $screen == abl* || $screen == lydim* || $screen == lyfade* ]] && art=art-bd
     [[ $screen == lyind:*:white ]] && art=art-white
     [[ $screen == lydim:*:none ]] && art=art-none
+    [[ $screen == lybg:* && $screen != lybg:*:tidal ]] && art=art-bd
+    [[ $screen == lybg:*:none ]] && art=art-none
     [[ $screen == apk:* ]] && art=art-apk
     [[ $screen == apk:*:one || $screen == apk:*:multi || $screen == apk:*:artists ]] && art=art-apk0
     local mt rc=0
@@ -1092,6 +1103,7 @@ shots() {
     fixtures
     demo
     demo_props
+    demo_lybg
     demo_big
     demo_cue
     demo_group

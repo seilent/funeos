@@ -655,8 +655,10 @@ inline constexpr Token kTokens[] = {
     {"adjustExit", "54", "u", 3538944},
     {"adjustColumn", "47", "u", 3080192},
     {"adjustNumberDrop", "0.35", "ratio", 22938},
+    {"backdrop.coverSigma", "6", "u", 393216},
+    {"backdrop.coverGrid", "0.25", "ratio", 16384},
 };
-inline constexpr int kTokenCount = 644;
+inline constexpr int kTokenCount = 646;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1302,5 +1304,7 @@ inline constexpr int32_t navGlyph = (int32_t)kTokens[640].num;
 inline constexpr int32_t adjustExit = (int32_t)kTokens[641].num;
 inline constexpr int32_t adjustColumn = (int32_t)kTokens[642].num;
 inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[643].num;
+inline constexpr int32_t backdrop_coverSigma = (int32_t)kTokens[644].num;
+inline constexpr int32_t backdrop_coverGrid = (int32_t)kTokens[645].num;
 
 }

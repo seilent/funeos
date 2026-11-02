@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <utility>
 
 #include "../core/curves.h"
 #include "../core/log.h"
@@ -884,6 +885,14 @@ void NowPlaying::set_backdrop(std::shared_ptr<const fd::Backdrop> img,
 {
     if (img == bd_)
         return;
+    if (std::exchange(land_next_, false)) {
+        bd_ = std::move(img);
+        bd_old_.reset();
+        bd_new_.reset();
+        bd_fade_at_ = -1;
+        dirty_ = true;
+        return;
+    }
     Backdrop cur = backdrop(now);
     cur.dim = 0;
     if (cur.a > 0 || cur.old_a > 0) {

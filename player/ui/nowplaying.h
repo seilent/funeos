@@ -57,6 +57,9 @@ public:
         bd_fade_at_ = -1;
     }
     int test_backdrop_frames() const { return !!bd_old_ + !!bd_new_; }
+#ifndef FD_ALSA
+    void shot_land_next() { land_next_ = true; }
+#endif
     bool has_backdrop() const { return bd_ || bd_old_; }
     const fd::Backdrop* backdrop_image() const { return bd_.get(); }
     void draw_backdrop(Canvas& c, int64_t now, Rect r);
@@ -384,6 +387,7 @@ private:
     std::unique_ptr<Image> bd_old_, bd_new_;
     Backdrop bd_drawn_;
     int64_t bd_fade_at_ = -1;
+    bool land_next_ = false;
     Tween dim_;
     int64_t dim_back_ = -1;
     fx dim_at(int64_t now) const { return dim_.at(dim_back_ < 0 ? now : 2 * dim_back_ - now); }

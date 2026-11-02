@@ -33,6 +33,7 @@ void SetupPage::choose(std::vector<std::string> values, std::vector<std::string>
     line_ = "internal storage for funeos";
     focus_ = 0;
     down_ = false;
+    next_ = Over::None;
     prev_focus_ = -1;
     bar_y_.set(0);
     mix_.set(kOne);
@@ -50,7 +51,7 @@ void SetupPage::hold(const std::string& value)
         bar_y_.set(0);
         down_ = false;
         mix_.set(kOne);
-        over_ = Over::None;
+        over_ = next_ = Over::None;
         dirty_ = true;
     }
     if (held_ != value) {
@@ -63,7 +64,7 @@ void SetupPage::working(const std::string& line)
 {
     form_ = Form::Working;
     line_ = line;
-    over_ = Over::None;
+    over_ = next_ = Over::None;
     toast_.hide();
     dirty_ = true;
 }
@@ -72,14 +73,15 @@ void SetupPage::error(const std::string& why, int64_t now)
 {
     form_ = Form::Blank;
     line_.clear();
-    open(Over::Error, "storage check failed", {why, "power off", "fastboot"}, 0, 1, now);
+    open(Over::Error, "storage check failed", {why, "power off", "reboot to fastboot"}, 0, 1, now);
 }
 
 void SetupPage::choice(int64_t now)
 {
     form_ = Form::Blank;
     line_.clear();
-    open(Over::Choice, "erases funeos data", {"erase and format", "power off"}, 1, 0, now);
+    open(Over::Choice, "erases funeos data", {"erase and format", "boot android", "reboot to fastboot", "power off"},
+         3, 0, now);
 }
 
 void SetupPage::open_sheet(int64_t now)
@@ -101,12 +103,33 @@ void SetupPage::toast(const std::string& line, const std::string& sub, int64_t n
     dirty_ = true;
 }
 
+void SetupPage::failed(const std::string& line, const std::string& sub, int64_t now)
+{
+    if (over_ == Over::Android && !closing_) {
+        close(now);
+        next_ = Over::Choice;
+    }
+    toast(line, sub, now);
+}
+
+void SetupPage::open_next(int64_t now)
+{
+    Over n = next_;
+    next_ = Over::None;
+    if (n == Over::Android)
+        open(Over::Android, "android becomes default", {"boot android", "cancel"}, 1, 0, now);
+    else if (n == Over::Choice)
+        choice(now);
+}
+
 void SetupPage::open(Over o, const std::string& title, std::vector<std::string> items, int focus, int lead, int64_t now)
 {
     over_ = o;
+    next_ = Over::None;
     closing_ = false;
     over_at_ = now;
     lead_ = lead;
+    title_ = title;
     menu_items_ = std::move(items);
     menu_.open(o == Over::Sheet ? Menu::Sheet : Menu::Dialog, title, menu_items_, now, false, lead ? 0 : -1, false, lead);
     menu_.list().set_focus(lead + focus, 0, now, false);
@@ -147,8 +170,15 @@ SetupPage::Act SetupPage::accept(int item, int64_t now)
     }
     if (o == Over::Error)
         return item == 0 ? Act::PowerOff : item == 1 ? Act::Fastboot : Act::None;
+    if ((o == Over::Choice && item == 1) || (o == Over::Android && item == 1)) {
+        close(now);
+        next_ = o == Over::Choice ? Over::Android : Over::Choice;
+        return Act::None;
+    }
     if (o == Over::Choice)
-        return item == 0 ? Act::Format : item == 1 ? Act::PowerOff : Act::None;
+        return item == 0 ? Act::Format : item == 2 ? Act::Fastboot : item == 3 ? Act::PowerOff : Act::None;
+    if (o == Over::Android)
+        return item == 0 ? Act::Android : Act::None;
     return Act::None;
 }
 
@@ -195,6 +225,11 @@ SetupPage::Act SetupPage::event(const Event& e, int64_t now)
     }
     if (over_ != Over::None && closing_)
         over_ = Over::None;
+    if (over_ == Over::None && next_ != Over::None) {
+        open_next(now);
+        down_ = false;
+        return Act::None;
+    }
     bool up = e.kind == Ev::Prev || e.kind == Ev::VolUp || e.kind == Ev::KnobCcw;
     bool down = e.kind == Ev::Next || e.kind == Ev::VolDown || e.kind == Ev::KnobCw;
     bool select = e.kind == Ev::Play || e.kind == Ev::KnobSelect;
@@ -215,7 +250,7 @@ SetupPage::Act SetupPage::event(const Event& e, int64_t now)
                 dirty_ = true;
             return Act::None;
         }
-        bool keep = over_ == Over::Error || over_ == Over::Choice;
+        bool keep = over_ == Over::Error || over_ == Over::Choice || over_ == Over::Android;
         if (e.kind == Ev::PowerTap && !keep) {
             close(now);
             return Act::None;
@@ -306,6 +341,8 @@ void SetupPage::frame(int64_t now, Presenter& p)
     fonts_.begin_frame(-1);
     if (over_ != Over::None && closing_ && !moving(now))
         over_ = Over::None;
+    if (over_ == Over::None && next_ != Over::None)
+        open_next(now);
     Surface dst = p.draw_target();
     Canvas c(dst);
     if (over_ == Over::None) {
@@ -327,8 +364,9 @@ void SetupPage::frame(int64_t now, Presenter& p)
 
 bool SetupPage::animating(int64_t now) const
 {
-    return dirty_ || moving(now) || (over_ != Over::None && (closing_ || menu_.animating(now))) ||
-           toast_.moving(now) || !bar_y_.done(now) || !mix_.done(now);
+    return dirty_ || moving(now) || next_ != Over::None ||
+           (over_ != Over::None && (closing_ || menu_.animating(now))) || toast_.moving(now) || !bar_y_.done(now) ||
+           !mix_.done(now);
 }
 
 int64_t SetupPage::wake_at(int64_t now) const { return toast_.wake_at(now); }

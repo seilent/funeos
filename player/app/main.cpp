@@ -2058,11 +2058,17 @@ int run_setup_shot(Fonts& fonts, const std::string& path, const std::string& scr
         page.working("restarting");
     } else if (how == "choice") {
         page.choice(0);
+    } else if (how == "android") {
+        page.choice(0);
+        page.event({Ev::Prev, 1000}, 1000);
+        page.event({Ev::Prev, 1100}, 1100);
+        page.event({Ev::Play, 1200}, 1200);
+        end = std::max(end, 2200);
     } else if (how == "error" && arg >= 0 && arg < (int)(sizeof kSetupWhys / sizeof *kSetupWhys)) {
         page.error(kSetupWhys[arg], 0);
     } else {
         fprintf(stderr, "funeos: setup shot %s, want offer, sheet, confirm, battery, hold, hold:copy, hold:confirm, "
-                        "writing, formatting, restoring, restarting, choice or error:N\n",
+                        "writing, formatting, restoring, restarting, choice, android or error:N\n",
                 how.c_str());
         return 2;
     }
@@ -2327,12 +2333,17 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
                 mk.poweroff();
                 mk.stop();
                 running = false;
-            } else if (a == SetupPage::Act::Fastboot) {
-                std::string misc = misc_device();
-                if (!misc.empty() && bcb_write(misc, BcbCommand::Bootloader) == AbError::Ok)
+            } else if (a == SetupPage::Act::Fastboot || a == SetupPage::Act::Android) {
+                BootTarget t = a == SetupPage::Act::Fastboot ? BootTarget::Fastboot : BootTarget::Android;
+                std::string why = boot_target(t);
+                printf("funeos: setup %s%s%s\n", boot_target_name(t), why.empty() ? "" : ", ", why.c_str());
+                if (why.empty()) {
+                    page.working("restarting");
+                    tell("restarting");
                     reboot = true;
-                else
-                    page.toast("fastboot failed", "misc not written", nms);
+                } else {
+                    page.failed(std::string(boot_target_name(t)) + " failed", why, nms);
+                }
             }
         }
         if (busy && done.load()) {

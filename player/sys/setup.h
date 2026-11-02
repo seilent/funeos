@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "abdata.h"
 #include "gpt.h"
 
 namespace fd {
@@ -29,7 +30,12 @@ struct SetupPlan {
 
 struct RestoreIo {
     std::string setup_dir;
-    std::function<bool()> slot_b;
+    std::function<bool()> stock_slot, fastboot;
+};
+
+struct HoldRead {
+    bool end = false, skip = false;
+    std::string value = "waiting";
 };
 
 struct FormatIo {
@@ -76,5 +82,11 @@ std::string disk_guid(const DiskCheck& k);
 bool fresh_guid(uint8_t* g);
 FormatIo format_io(const std::string& dev, const std::string& mnt);
 std::vector<std::pair<std::string, std::vector<uint8_t>>> setup_files(const std::string& dir);
+HoldRead hold_read(const std::string& text);
+bool stock_slot_active(const std::string& misc, const std::string& ab_conf, const std::string& cmdline,
+                       const MiscIo& io = {});
+std::string hold_status(SetupState s);
+bool restore_to_fastboot(bool restore, const std::string& end, const std::string& boot_id, int64_t now);
+std::string stop_copy(const std::string& pid_file, int term_ms = 10000, int kill_ms = 10000);
 
 }

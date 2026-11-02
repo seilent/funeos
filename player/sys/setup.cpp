@@ -545,10 +545,14 @@ std::string setup_restore(BlockDev& d, const DiskCheck& k, const RestoreIo& io)
         if (!write_copy(d, op, true))
             return "primary write";
     }
-    if (!io.slot_b || !io.slot_b())
-        return "slot b";
+    if (!io.stock_slot || !io.stock_slot())
+        return "android slot";
     r.state = SetupState::Restored;
-    return record_write(d, r, false) ? "" : "record write";
+    if (!record_write(d, r, false))
+        return "record write";
+    if (io.fastboot && !io.fastboot())
+        fprintf(stderr, "funeos: setup way back: bootonce-bootloader not written\n");
+    return "";
 }
 
 std::string size_word(const SizeChoice& c)
@@ -625,6 +629,81 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> setup_files(const std:
         out.emplace_back(name, std::move(b));
     }
     return out;
+}
+
+HoldRead hold_read(const std::string& text)
+{
+    HoldRead h;
+    size_t nl = text.find('\n');
+    std::string first = trim(text.substr(0, nl));
+    std::string second = nl == std::string::npos ? "" : trim(text.substr(nl + 1, text.find('\n', nl + 1) - nl - 1));
+    size_t digits = second.find_first_not_of("0123456789");
+    bool percent = digits > 0 && digits <= 3 && digits + 1 == second.size() && second[digits] == '%';
+    if (first == "done") {
+        h.end = true;
+        h.value = "done";
+    } else if (first == "skip") {
+        h.end = h.skip = true;
+    } else if (first == "copying" && percent && atoi(second.c_str()) <= 100) {
+        h.value = std::to_string(atoi(second.c_str())) + "%";
+    }
+    return h;
+}
+
+bool stock_slot_active(const std::string& misc, const std::string& ab_conf, const std::string& cmdline,
+                       const MiscIo& io)
+{
+    AbConfig cfg;
+    return !misc.empty() && ab_config(ab_conf, cmdline, cfg) && cfg.other == SlotRole::Stock &&
+           ab_write(misc, 1 - cfg.own, AbEdit::Reset, io) == AbError::Ok;
+}
+
+std::string hold_status(SetupState s)
+{
+    std::string w = setup_state_name(s);
+    std::replace(w.begin(), w.end(), ' ', '-');
+    return "hold " + w;
+}
+
+bool restore_to_fastboot(bool restore, const std::string& end, const std::string& boot_id, int64_t now)
+{
+    std::string t = trim(end), id = trim(boot_id);
+    size_t a = t.find(' '), b = a == std::string::npos ? a : t.find(' ', a + 1);
+    if (!restore || id.empty() || b == std::string::npos || t.compare(0, a, "fastboot") != 0 ||
+        t.substr(a + 1, b - a - 1) != id)
+        return false;
+    std::string at = t.substr(b + 1);
+    if (at.empty() || at.size() > 18 || at.find_first_not_of("0123456789") != std::string::npos)
+        return false;
+    int64_t age = now - (int64_t)strtoll(at.c_str(), nullptr, 10);
+    return age >= 0 && age < 1800;
+}
+
+std::string stop_copy(const std::string& pid_file, int term_ms, int kill_ms)
+{
+    pid_t p = (pid_t)atoi(trim(read_text(pid_file)).c_str());
+    std::string proc = "/proc/" + std::to_string(p);
+    auto copy = [&proc, p] {
+        std::string cmd = p > 1 ? read_text(proc + "/cmdline") : "";
+        std::replace(cmd.begin(), cmd.end(), '\0', ' ');
+        return cmd.find("stock-copy") != std::string::npos;
+    };
+    auto gone = [&proc] {
+        std::string st = read_text(proc + "/stat");
+        size_t r = st.rfind(')');
+        return r == std::string::npos || r + 2 >= st.size() || st[r + 2] == 'Z' || st[r + 2] == 'X';
+    };
+    for (int sig : {SIGTERM, SIGKILL}) {
+        if (!copy())
+            return "";
+        kill(p, sig);
+        for (int waited = 0; waited < (sig == SIGTERM ? term_ms : kill_ms); waited += 50) {
+            if (gone())
+                return "";
+            usleep(50000);
+        }
+    }
+    return gone() ? "" : "stock copy running";
 }
 
 }

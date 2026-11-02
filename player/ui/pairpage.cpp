@@ -163,6 +163,7 @@ void PairPage::refresh_count(int64_t now)
 void PairPage::open(int64_t now)
 {
     paired_ = connected_ = false;
+    bound_.clear();
     ring_pulse_ = -1000000;
     count_at_ = -1;
     now_ = now;
@@ -175,9 +176,11 @@ void PairPage::open(int64_t now)
 
 void PairPage::close() { post(BtCommand::CompanionPair, 0); }
 
-void PairPage::bound(int64_t now)
+void PairPage::bound(int64_t now, const std::string& path)
 {
     paired_ = true;
+    connected_ = false;
+    bound_ = path;
     ring_pulse_ = now;
     set_model(m_, present_, lost_, now);
     dirty_ = true;

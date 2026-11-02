@@ -1013,6 +1013,8 @@ private:
     }
     void land_pages();
     void leave_tiles(PageId id);
+    void leave_pages(size_t from, size_t to, int64_t now);
+    void home_under(int64_t now);
     bool saver_armed() const;
     void show_saver(int64_t now);
     void hide_saver(int64_t now);
@@ -1448,6 +1450,9 @@ private:
     bool headset_streams() const;
     void pair_window(bool ring, int64_t now);
     void pair_start(bool ring, int64_t now);
+    bool pair_busy() const;
+    int64_t pair_leave_at(int64_t now) const;
+    void pair_leave(int64_t now);
     void take_bt(const BtModel& m, int64_t now);
     void draw_np_variant(int64_t now, Presenter& p);
     int eq_output() const { return bt_sending_ ? 1 : 0; }
@@ -1879,7 +1884,10 @@ private:
     uint32_t pair_token_ = 0, pair_passkey_ = 0;
     bool pair_code_ = true, pair_ask_ring_ = false, pair_receiver_ = false;
     std::string pair_name_, pair_watch_;
-    bool pair_wait_ = false;
+    bool pair_wait_ = false, pair_yes_ = false, pair_cancel_ = false;
+    bool pair_due_ = false, pair_held_ = false, pair_shut_ = false;
+    int pair_np_ = -1;
+    int64_t pair_lit_ = -1;
     std::string pair_title_;
     struct BtTap : BtSend {
         App* app = nullptr;

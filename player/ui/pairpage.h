@@ -45,8 +45,10 @@ public:
     void set_model(const BtModel& m, bool present, bool lost, int64_t now);
     void open(int64_t now);
     void close();
-    void bound(int64_t now);
+    void bound(int64_t now, const std::string& path);
     void hello(int64_t now);
+    const std::string& bound_phone() const { return bound_; }
+    int64_t swap_at() const { return count_at_; }
     Act event(const Event& e, int64_t now);
     Act back_key() { return header_action(); }
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
@@ -99,7 +101,7 @@ private:
     PairingDraw pairing_;
     Press press_;
     int64_t ring_pulse_ = -1000000, count_at_ = -1;
-    std::string shown_count_, next_count_;
+    std::string shown_count_, next_count_, bound_;
     int drawn_secs_ = -1;
     bool dirty_ = true, retry_ = false, touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;

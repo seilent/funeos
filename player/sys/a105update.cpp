@@ -134,17 +134,25 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file)
         return "unsigned, " + sg.why;
     if (sg.sign == UptSign::Older)
         return "older";
+    std::string dtbo = slot_part(env, "dtbo", fs);
+    if (dtbo.empty())
+        return "no dtbo partition";
+    int pick = upt_pick(h, [&](uint64_t n, uint8_t* sha) { return part_sha(dtbo, n, sha, {}, env.io); },
+                        read_text(env.model));
+    if (pick < 0)
+        return "model: dtbo" + slot_suffix(fs) + " equals no dtbo entry and " + env.model + " names no known model";
     for (size_t i = 0; i < kRecEntries; i++) {
-        std::string dev = slot_part(env, kUptNames[i], fs);
+        const UptEntry& c = h.e[upt_entry(i, (size_t)pick)];
+        std::string dev = slot_part(env, kRecNames[i], fs);
         if (dev.empty())
-            return std::string("no ") + kUptNames[i] + " partition";
-        if (h.e[i].size > part_bytes(env, dev))
-            return std::string(kUptNames[i]) + " above its partition";
-        r.e[i].name = h.e[i].name;
-        r.e[i].size = h.e[i].size;
-        memcpy(r.e[i].sha, h.e[i].sha, 32);
+            return std::string("no ") + kRecNames[i] + " partition";
+        if (c.size > part_bytes(env, dev))
+            return std::string(kRecNames[i]) + " above its partition";
+        r.e[i].name = kRecNames[i];
+        r.e[i].size = c.size;
+        memcpy(r.e[i].sha, c.sha, 32);
     }
-    if (!part_sha(slot_part(env, "boot", fs), h.e[kRecEntries - 1].size, r.boot_before, {}, env.io))
+    if (!part_sha(slot_part(env, "boot", fs), r.e[kRecEntries - 1].size, r.boot_before, {}, env.io))
         return "boot not read";
     uint64_t n = 0;
     if (size_of(env.data_dir + "/" + name, n) && n == (uint64_t)st.st_size)
@@ -294,6 +302,7 @@ private:
     uint8_t boot_[32] = {};
     bool have_ab_ = false, have_boot_ = false;
     int fs_ = -1;
+    size_t dtbo_ = kUptDtbo;
     std::string copy_;
     UptHead head_;
 };
@@ -372,10 +381,10 @@ UpdEnd Engine::finish()
 bool Engine::hash_slot(bool* equal, uint8_t* boot)
 {
     for (size_t i = 0; i < kRecEntries; i++) {
-        std::string dev = slot_part(env_, kUptNames[i], fs_);
+        std::string dev = slot_part(env_, kRecNames[i], fs_);
         uint8_t sha[32];
         if (dev.empty() || !part_sha(dev, r_.e[i].size, sha, h_.feed, env_.io)) {
-            log(std::string(kUptNames[i]) + " partition not read");
+            log(std::string(kRecNames[i]) + " partition not read");
             return false;
         }
         equal[i] = memcmp(sha, r_.e[i].sha, 32) == 0;
@@ -545,23 +554,26 @@ bool Engine::source(std::string& why)
         why = "badsig";
         return false;
     }
+    const UptEntry& d4 = head_.e[kUptDtbo004];
+    dtbo_ = d4.size == r_.e[1].size && memcmp(d4.sha, r_.e[1].sha, 32) == 0 ? kUptDtbo004 : kUptDtbo;
     for (size_t i = 0; i < kRecEntries; i++) {
-        const UptEntry& c = head_.e[i];
-        if (c.name != r_.e[i].name || c.size != r_.e[i].size || memcmp(c.sha, r_.e[i].sha, 32) != 0 ||
-            c.size > part_bytes(env_, slot_part(env_, kUptNames[i], fs_))) {
-            log(std::string("entry ") + kUptNames[i] + " differs from the record or its partition");
+        const UptEntry& c = head_.e[upt_entry(i, dtbo_)];
+        if (c.size != r_.e[i].size || memcmp(c.sha, r_.e[i].sha, 32) != 0 ||
+            c.size > part_bytes(env_, slot_part(env_, kRecNames[i], fs_))) {
+            log("entry " + c.name + " differs from the record or its partition");
             why = "size";
             return false;
         }
     }
-    log("container checked, seq " + std::to_string(head_.seq) + ", " + sign_word(sg.sign));
+    log("container checked, seq " + std::to_string(head_.seq) + ", " + sign_word(sg.sign) + ", dtbo from entry " +
+        head_.e[dtbo_].name);
     return true;
 }
 
 bool Engine::write_image(size_t i)
 {
-    std::string dev = slot_part(env_, kUptNames[i], fs_), mark = env_.run_dir + "/funeos.writing";
-    const UptEntry& e = head_.e[i];
+    std::string dev = slot_part(env_, kRecNames[i], fs_), mark = env_.run_dir + "/funeos.writing";
+    const UptEntry& e = head_.e[upt_entry(i, dtbo_)];
     std::vector<uint8_t> buf(kChunk);
     if (!touch(mark))
         log("funeos.writing not written");
@@ -582,11 +594,11 @@ bool Engine::write_image(size_t i)
             close(out);
         uint8_t sha[32];
         if (ok && part_sha(dev, e.size, sha, h_.feed, env_.io) && memcmp(sha, e.sha, 32) == 0) {
-            log(std::string(kUptNames[i]) + " written and read back");
+            log(std::string(kRecNames[i]) + " written and read back");
             unlink(mark.c_str());
             return true;
         }
-        log(std::string(kUptNames[i]) + (attempt ? " differs again" : " differs after the write, rewriting"));
+        log(std::string(kRecNames[i]) + (attempt ? " differs again" : " differs after the write, rewriting"));
     }
     unlink(mark.c_str());
     return false;
@@ -670,7 +682,7 @@ UpdEnd Engine::run()
                 return UpdEnd::Reboot;
         }
         if (equal[i]) {
-            log(std::string(kUptNames[i]) + " already the new image");
+            log(std::string(kRecNames[i]) + " already the new image");
             continue;
         }
         r_.state = RecState::Writing;
@@ -680,7 +692,7 @@ UpdEnd Engine::run()
         show("writing " + std::to_string(i + 1) + " of " + std::to_string(kRecEntries), true);
         if (!write_image(i))
             return exit("write");
-        if (stop(kUptNames[i]))
+        if (stop(kRecNames[i]))
             return UpdEnd::Reboot;
     }
     r_.state = RecState::Writing;

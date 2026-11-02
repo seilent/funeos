@@ -17,6 +17,7 @@ constexpr size_t kAbSize = 32, kAbCrcSpan = 28, kBcbCommandSize = 32;
 constexpr size_t kMiscSector = 512, kStatusAt = 32, kStatusSize = 32, kRecordAt = 64, kRecordSize = 448;
 constexpr size_t kRecEntries = 4, kRecName = 16, kRecFile = 64, kRecReserved = 52;
 constexpr uint8_t kAbMajor = 1, kAbMaxPriority = 15, kAbMaxTries = 7, kRecVersion = 1;
+constexpr const char* kRecNames[kRecEntries] = {"system", "dtbo", "vbmeta", "boot"};
 
 struct AbSlot {
     uint8_t priority = 0, tries = 0, successful = 0, verified = 0;

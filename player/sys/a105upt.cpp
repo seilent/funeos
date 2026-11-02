@@ -188,6 +188,22 @@ UptError upt_sig(const std::string& sig_path, const uint8_t* sha, uint64_t size,
     return UptError::Ok;
 }
 
+int upt_pick(const UptHead& h, const std::function<bool(uint64_t n, uint8_t* sha)>& table, const std::string& model)
+{
+    for (size_t c : {kUptDtbo, kUptDtbo004}) {
+        uint8_t sha[32];
+        if (table && table(h.e[c].size, sha) && memcmp(sha, h.e[c].sha, sizeof(sha)) == 0)
+            return (int)c;
+    }
+    static const char* const kModels[] = {"icx1293_000", "icx1293_001", "icx1293_002",
+                                          "icx1293_003", "icx1293_004", "icx1293_005"};
+    std::string m = trim(model);
+    for (const char* k : kModels)
+        if (m == k)
+            return (int)(m == "icx1293_004" ? kUptDtbo004 : kUptDtbo);
+    return -1;
+}
+
 UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,
                         uint32_t floor)
 {
@@ -337,12 +353,19 @@ std::string upt_arm_text(const std::string& why)
         return f + " is not signed";
     if (why == "older")
         return f + " is older";
+    if (why.rfind("model:", 0) == 0)
+        return "model unknown, use the computer";
     if (why == "no file" || why.rfind("file not in ", 0) == 0)
         return f + " is gone";
     if (why.rfind("container: ", 0) == 0 || why.rfind("statement seq ", 0) == 0 ||
         why.find(" above its partition") != std::string::npos)
         return f + " does not check";
     return "the update record was not written";
+}
+
+std::string upt_result_title(const std::string& word)
+{
+    return word.rfind("arm model:", 0) == 0 ? "update refused" : "update failed";
 }
 
 std::string upt_result_text(const std::string& word)

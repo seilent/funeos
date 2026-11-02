@@ -27,7 +27,6 @@ bool io_all(ssize_t got, size_t n) { return got >= 0 && (size_t)got == n; }
 constexpr size_t kAlign = 4096;
 constexpr uint8_t kRecMagic[8] = {'F', 'N', 'U', 'P', 'D', '1', 0, 0};
 constexpr const char* kResult = "funeos res=";
-constexpr const char* kRecNames[kRecEntries] = {"system", "dtbo", "vbmeta", "boot"};
 
 struct Buf {
     uint8_t* p = (uint8_t*)aligned_alloc(kAlign, kAlign);

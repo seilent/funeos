@@ -513,10 +513,10 @@ d = open(upt, "rb").read(4096)
 if len(d) != 4096 or d[:8] != b"FNA105U1":
     sys.exit(f"{upt}: not an a105 container")
 ver, count, seq = struct.unpack_from("<IIQ", d, 8)
-if ver != 1 or count != 4 or struct.unpack_from("<I", d, 4092)[0] != zlib.crc32(d[:4092]):
+if ver != 2 or count != 5 or struct.unpack_from("<I", d, 4092)[0] != zlib.crc32(d[:4092]):
     sys.exit(f"{upt}: version {ver}, {count} entries or a bad header crc")
 with open(upt, "rb") as f:
-    for i, n in enumerate(["system", "dtbo", "vbmeta", "boot"]):
+    for i, n in enumerate(["system", "dtbo", "dtbo-004", "vbmeta", "boot"]):
         e, off, size, sha = struct.unpack_from("<16sQQ32s", d, 24 + 64 * i)
         img = open(os.path.join(images, n + ".img"), "rb").read()
         f.seek(off)
@@ -526,12 +526,12 @@ print(seq)
 EOF
 ) || die "$upt refused, nothing flashed"
     [[ -f $upt.sig ]] || die "no $upt.sig"
-    say "$upt seq $img_seq, entries equal to system.img, dtbo.img, vbmeta.img, boot.img"
+    say "$upt seq $img_seq, entries equal to system.img, dtbo.img, dtbo-004.img, vbmeta.img, boot.img"
 }
 
 check_images() {
     local f
-    for f in boot.img dtbo.img system.img vbmeta.img md5.txt; do
+    for f in boot.img dtbo.img dtbo-004.img system.img vbmeta.img md5.txt; do
         [[ -f $images/$f ]] || die "no $images/$f, run build/a105/fw.sh all"
     done
     for f in boot.img dtbo.img system.img vbmeta.img; do
@@ -733,6 +733,7 @@ cmd_install() {
     fi
     [[ -n $model ]] || die "no model id read over adb"
     check_stock "$model"
+    [[ $model != icx1293_004 ]] || die "model id $model takes dtbo-004.img, this tool flashes dtbo.img only"
     for p in m4_os_a:m4_os.img vendor_a:vendor.img; do
         fits "${p%%:*}" "$stock/${p#*:}"
     done

@@ -18,7 +18,7 @@ struct UptStamp {
 
 struct UptInfo {
     UptSign sign = UptSign::Unsigned;
-    std::string name, version, other, why;
+    std::string name, version, other, why, title;
 };
 
 int update_battery_min();

@@ -11,11 +11,14 @@
 
 namespace fd {
 
-constexpr size_t kUptHead = 4096, kUptEntries = 4, kUptName = 16, kUptEntrySize = 64, kUptRelease = 64;
-constexpr uint32_t kUptVersion = 1;
+constexpr size_t kUptHead = 4096, kUptEntries = 5, kUptName = 16, kUptEntrySize = 64, kUptRelease = 64;
+constexpr size_t kUptDtbo = 1, kUptDtbo004 = 2;
+constexpr uint32_t kUptVersion = 2;
 constexpr uint64_t kUptTotalMax = 256ull << 20;
-constexpr const char* kUptNames[kUptEntries] = {"system", "dtbo", "vbmeta", "boot"};
-constexpr uint64_t kUptCaps[kUptEntries] = {3145728000ull, 4194304, 1048576, 50331648};
+constexpr const char* kUptNames[kUptEntries] = {"system", "dtbo", "dtbo-004", "vbmeta", "boot"};
+constexpr uint64_t kUptCaps[kUptEntries] = {3145728000ull, 4194304, 4194304, 1048576, 50331648};
+
+constexpr size_t upt_entry(size_t part, size_t dtbo) { return part == 0 ? 0 : part == 1 ? dtbo : part + 1; }
 
 struct UptEntry {
     std::string name;
@@ -45,6 +48,7 @@ UptError upt_scan(int fd, uint64_t file_size, UptHead& out, uint8_t* sha, const 
                   const std::function<void()>& tick = {});
 UptError upt_sig(const std::string& sig_path, const uint8_t* sha, uint64_t size, uint64_t head_seq, uint32_t floor,
                  UptSig& out);
+int upt_pick(const UptHead& h, const std::function<bool(uint64_t n, uint8_t* sha)>& table, const std::string& model);
 UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,
                         uint32_t floor);
 
@@ -61,6 +65,7 @@ struct UptKeepIo {
 std::string upt_confirm(const UptInfo& info);
 std::string upt_keep(const std::string& path, const std::string& dir, const UptKeepIo& io = {});
 std::string upt_result_text(const std::string& word);
+std::string upt_result_title(const std::string& word);
 std::string upt_arm_text(const std::string& why);
 std::string upt_keep_text(const std::string& why);
 std::string upt_confirm_text(const UptInfo& info);

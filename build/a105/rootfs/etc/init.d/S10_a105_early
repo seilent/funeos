@@ -141,6 +141,26 @@ fsck() {
     return 1
 }
 
+model() {
+    local m f
+    f=$r/data/funeos/model
+    m=$(sed -n 's/^ro\.product\.vendor\.name=//p' "$r/vendor/build.prop" 2> /dev/null)
+    case $m in
+        icx1293_00[0-5]) ;;
+        *)
+            say "no model id in /vendor/build.prop, /data/funeos/model kept"
+            return
+            ;;
+    esac
+    [ "$(cat "$f" 2> /dev/null)" = "$m" ] && return
+    if mkdir -p "$r/data/funeos" && echo "$m" > "$f.tmp" && sync && mv -f "$f.tmp" "$f" && sync; then
+        say "model $m in /data/funeos/model"
+    else
+        rm -f "$f.tmp"
+        say "/data/funeos/model not written"
+    fi
+}
+
 pick() {
     local mode p
     set -- $(parts funeos)
@@ -169,6 +189,9 @@ pick() {
     [ $mode = normal ] || "$r/bin/mount" -t tmpfs -o mode=755,size=64m,nodev,nosuid tmpfs "$r/data"
     echo $mode > "$t/funeos.mode"
     say "data ${p:-none} $mode"
+    if [ $mode = normal ]; then
+        model
+    fi
 }
 
 early() {

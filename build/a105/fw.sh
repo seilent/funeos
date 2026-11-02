@@ -59,9 +59,10 @@ images for the verify comparisons: \$FUNEOS_A105_STOCK (default work/nw-a105/ota
 the unit's slot b boot image with the recovery ramdisk in place of its own, kept out of md5.txt (its own
 slot-b/md5.txt): \$FUNEOS_A105_BOOTB (default work/nw-a105/root/ap/apatch-boot-r2.img, the APatch r2 image; any
 image of a bootb row in build/a105/stock.txt). upt writes \$FUNEOS_WORK/out/a105.upt (a105-bringup.upt
-for a bring up build) from the packed system, dtbo, vbmeta and boot images; a seq 0 build signs it with the test key
-into a105.upt.sig, a release build is signed by fw-sign.sh. pack also writes dtbo-004.img for icx1293_004: the six
-DTBs with the u32 property of build/a105/dtbo-004.txt (node path, name, value) added by fdtput.
+for a bring up build), container v2, from the packed system, dtbo, dtbo-004, vbmeta and boot images; a seq 0 build
+signs it with the test key into a105.upt.sig, a release build is signed by fw-sign.sh. pack also writes dtbo-004.img
+for icx1293_004: the six DTBs with the u32 property of build/a105/dtbo-004.txt (node path, name, value) added by
+fdtput.
 EOF
     exit 2
 }
@@ -582,22 +583,24 @@ self_check() {
 
 cmd_upt() {
     local p seq ver sha md5 note
-    for p in system boot dtbo vbmeta; do
+    for p in system boot dtbo dtbo-004 vbmeta; do
         [[ -f $out/$p.img ]] || die "no $out/$p.img, run build/a105/fw.sh pack"
     done
     release_keys
     test_keys
     seq=$(cat "$o/seq")
-    python3 - "$upt.tmp" "$seq" "$release" "$out/system.img" "$out/dtbo.img" "$out/vbmeta.img" "$out/boot.img" <<'EOF' || die "container not written"
+    python3 - "$upt.tmp" "$seq" "$release" "$out/system.img" "$out/dtbo.img" "$out/dtbo-004.img" "$out/vbmeta.img" \
+        "$out/boot.img" <<'EOF' || die "container not written"
 import hashlib, struct, sys, zlib
 dst, seq, release, *imgs = sys.argv[1:]
-names = ["system", "dtbo", "vbmeta", "boot"]
+names = ["system", "dtbo", "dtbo-004", "vbmeta", "boot"]
 head = bytearray(4096)
 head[0:8] = b"FNA105U1"
-struct.pack_into("<IIQ", head, 8, 1, len(names), int(seq))
+struct.pack_into("<IIQ", head, 8, 2, len(names), int(seq))
 r = release.encode()
 assert 0 < len(r) <= 64, f"release {release}"
-head[280:280 + len(r)] = r
+at = 24 + 64 * len(names)
+head[at:at + len(r)] = r
 at, body = 4096, []
 for i, (n, p) in enumerate(zip(names, imgs)):
     d = open(p, "rb").read()
@@ -640,13 +643,13 @@ d = open(upt, "rb").read()
 h = d[:4096]
 assert len(h) == 4096 and h[:8] == b"FNA105U1", "magic"
 ver, count, s = struct.unpack_from("<IIQ", h, 8)
-assert ver == 1 and count == 4, f"version {ver}, entry count {count}"
+assert ver == 2 and count == 5, f"version {ver}, entry count {count}"
 assert struct.unpack_from("<I", h, 4092)[0] == zlib.crc32(h[:4092]), "header crc"
 assert s == seq, f"seq {s}, the build has {seq}"
-assert h[280:344].rstrip(b"\0").decode() == release, f"release {h[280:344]}"
-assert not h[344:4092].strip(b"\0"), "reserved header bytes set"
+assert h[344:408].rstrip(b"\0").decode() == release, f"release {h[344:408]}"
+assert not h[408:4092].strip(b"\0"), "reserved header bytes set"
 at = 4096
-for i, n in enumerate(["system", "dtbo", "vbmeta", "boot"]):
+for i, n in enumerate(["system", "dtbo", "dtbo-004", "vbmeta", "boot"]):
     e, off, size, sha = struct.unpack_from("<16sQQ32s", h, 24 + 64 * i)
     assert e.rstrip(b"\0").decode() == n, f"entry {i} is {e}, want {n}"
     img = open(os.path.join(out, n + ".img"), "rb").read()
@@ -671,7 +674,7 @@ if os.path.exists(upt + ".sig"):
         f"{name}.sig is for board {board} seq {sseq} size {ssize}, not these bytes"
     sig = f", {name}.sig key {b[8:16].hex()} version {version}"
 assert seq != 0 or sig, f"seq 0 with no {name}.sig"
-print(f"fw-a105: {name} container v1, seq {seq}, release {release}, system dtbo vbmeta boot equal to the packed images, {len(d)} bytes, sha256 {sha}{sig}")
+print(f"fw-a105: {name} container v2, seq {seq}, release {release}, system dtbo dtbo-004 vbmeta boot equal to the packed images, {len(d)} bytes, sha256 {sha}{sig}")
 EOF
 }
 

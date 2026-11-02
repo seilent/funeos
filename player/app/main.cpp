@@ -4003,6 +4003,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                                                           : w < 12 ? upt_keep_text(words[w])
                                                                    : upt_confirm_text(unknown);
                                         }
+                                        if (w == 13) {
+                                            std::string model = "arm model: dtbo_a equals no dtbo entry and "
+                                                                "/data/funeos/model names no known model";
+                                            e.update = UpdateNote::Result;
+                                            e.upt.other = upt_result_text(model);
+                                            e.upt.title = upt_result_title(model);
+                                        }
                                     }
                                     app.sys_event(e, t);
                                 }});

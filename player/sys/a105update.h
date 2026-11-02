@@ -10,11 +10,12 @@ namespace fd {
 constexpr uint8_t kArmTriesMin = 5, kUpdBoots = 3;
 constexpr const char* kUpdDataDir = "/data/funeos/update";
 constexpr const char* kUpdDataRel = "/funeos/update";
+constexpr const char* kUpdModel = "/data/funeos/model";
 
 struct UpdEnv {
     std::string misc, sys_block = "/sys/class/block", dev_dir = "/dev";
     std::string ab_conf, cmdline;
-    std::string data_dir = kUpdDataDir, card_root;
+    std::string data_dir = kUpdDataDir, model = kUpdModel, card_root;
     std::string run_dir = "/tmp/funeos", tmp_dir = "/tmp/funeos/update";
     uint32_t own_seq = 0;
     bool test_ok = true;

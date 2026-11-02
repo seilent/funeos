@@ -667,6 +667,7 @@ arm_words() {
         "unsigned, statement size") echo "$board.upt does not check." ;;
         unsigned*) echo "$board.upt is not signed." ;;
         older) echo "$board.upt is older." ;;
+        "model: "*) echo "$board.upt cannot tell this player's model; install through the computer." ;;
         "no file" | "file not in "*) echo "$board.upt is gone." ;;
         "container: "* | "statement seq "* | *" above its partition") echo "$board.upt does not check." ;;
         *) echo "The update record was not written." ;;
@@ -726,7 +727,7 @@ crashnet() {
                 fi
                 sync
                 unmount_gate
-                case $x in *" boot tries left, want "*) kind=host ;; esac
+                case $x in *" boot tries left, want "* | "model: "*) kind=host ;; esac
                 to_stock $1 $kind "The reflash did not start." "$(arm_words "$x")"
             fi
             say "n $1, crash net, recovery for $build"

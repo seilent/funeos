@@ -7,16 +7,21 @@ s=$work/a105-fw
 n=$work/a105-fw-uneg
 o=$work/out/a105
 u=$work/out/a105.upt
-[[ -f $u && -f $s/a105.files ]] || { echo "a105-upt-neg: no $u or $s/a105.files, run build/a105/fw.sh all" >&2; exit 2; }
-cp "$u" "$u.keep"
-cp "$o/build.txt" "$o/build.txt.keep"
+missing() {
+    echo "a105-upt-neg: $1" >&2
+    echo "uptneg: 0 passed, 1 failed"
+    exit 2
+}
+
+[[ -f $u && -f $s/a105.files ]] || missing "no $u or $s/a105.files, run build/a105/fw.sh all"
+k=$(mktemp -d) || missing "no scratch dir"
+cp "$u" "$k/upt" && cp "$o/build.txt" "$k/build.txt" || { rm -rf "${k:?}"; missing "$u or $o/build.txt not copied"; }
 pass=0 fail=0
 
 restore() {
-    cp "$u.keep" "$u"
-    cp "$o/build.txt.keep" "$o/build.txt"
-    rm -rf "${n:?}"
+    cp "$k/upt" "$u" && cp "$k/build.txt" "$o/build.txt" && rm -rf "${n:?}"
 }
+trap 'restore && rm -rf "${k:?}" || echo "a105-upt-neg: restore failed, copies in $k" >&2' EXIT
 
 run() {
     local what=$1 want=$2 out rc=0
@@ -38,11 +43,16 @@ edit() {
 import struct, sys, zlib
 path, how = sys.argv[1], sys.argv[2]
 d = bytearray(open(path, "rb").read())
-if how == "byte":
-    off, size = struct.unpack_from("<QQ", d, 24 + 64 + 16)
+if how in ("byte", "byte004"):
+    off, size = struct.unpack_from("<QQ", d, 24 + 64 * (1 if how == "byte" else 2) + 16)
     d[off + size // 2] ^= 0x40
-elif how == "count":
-    struct.pack_into("<I", d, 12, 3)
+elif how.startswith("count"):
+    struct.pack_into("<I", d, 12, int(how[5:]))
+elif how == "version":
+    struct.pack_into("<I", d, 8, 1)
+elif how == "order":
+    d[88:152], d[152:216] = d[152:216], d[88:152]
+if how != "byte" and how != "byte004":
     struct.pack_into("<I", d, 4092, zlib.crc32(bytes(d[:4092])))
 open(path, "wb").write(bytes(d))
 EOF
@@ -86,8 +96,16 @@ keyed() {
 
 edit byte
 run "a dtbo byte in the container differs from dtbo.img" "entry dtbo differs from dtbo.img"
-edit count
-run "a container with 3 entries" "entry count 3"
+edit byte004
+run "a dtbo-004 byte in the container differs from dtbo-004.img" "entry dtbo-004 differs from dtbo-004.img"
+edit count4
+run "a container with 4 entries" "entry count 4"
+edit count6
+run "a container with 6 entries" "entry count 6"
+edit version
+run "a version 1 container" "version 1, entry count 5"
+edit order
+run "dtbo-004 before dtbo" "entry 1 is b'dtbo-004"
 sed -i '/^upt /d' "$o/build.txt"
 run "a container absent from build.txt" "build.txt has no a105.upt line"
 rm -f "$u"
@@ -101,12 +119,11 @@ done
 keyed ramdisk-b.files usr/bin/funeos stop
 run "seq 1000000 with the update debug stops in ramdisk-b.files usr/bin/funeos" \
     "ramdisk-b.files: release seq 1000000 with the update debug stops in a binary" FUNEOS_A105_SCRATCH="$n"
-rm -f "$u.keep" "$o/build.txt.keep"
 if "$repo/build/a105/fw.sh" verify > /dev/null 2>&1; then
-    echo "PASS untouched"
+    echo "PASS upt-neg untouched"
     pass=$((pass + 1))
 else
-    echo "FAIL untouched"
+    echo "FAIL upt-neg untouched"
     fail=$((fail + 1))
 fi
 echo "uptneg: $pass passed, $fail failed"

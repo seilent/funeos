@@ -91,6 +91,7 @@ void Sys::start(int64_t now)
         if (!text.empty()) {
             UptInfo info;
             info.other = text;
+            info.title = upt_result_title(word);
             update_note(UpdateNote::Result, ("result " + word).c_str(), info);
         }
     }

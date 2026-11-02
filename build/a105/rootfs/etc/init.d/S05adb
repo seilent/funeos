@@ -32,7 +32,7 @@ gadget() {
     echo 0x18d1 > "$g/idVendor"
     echo 0xd002 > "$g/idProduct"
     echo 0x200 > "$g/bcdUSB"
-    echo 0x100 > "$g/bcdDevice"
+    echo 0x101 > "$g/bcdDevice"
     mkdir -p "$g/strings/0x409"
     echo fune > "$g/strings/0x409/manufacturer"
     echo 'fune a105' > "$g/strings/0x409/product"
@@ -40,6 +40,10 @@ gadget() {
     mkdir -p "$g/configs/c.1/strings/0x409" "$g/functions/ffs.adb"
     echo 500 > "$g/configs/c.1/MaxPower"
     echo adb > "$g/configs/c.1/strings/0x409/configuration"
+    echo 1 > "$g/os_desc/use"
+    echo 0xcd > "$g/os_desc/b_vendor_code"
+    echo MSFT100 > "$g/os_desc/qw_sign"
+    ln -s "$g/configs/c.1" "$g/os_desc/c.1"
     ln -s "$g/functions/ffs.adb" "$g/configs/c.1/ffs.adb"
 }
 
@@ -59,7 +63,7 @@ stop() {
     killall adbd
     echo > "$g/UDC"
     "$r/bin/umount" "$ffs"
-    rm -f "$g/configs/c.1/ffs.adb"
+    rm -f "$g/os_desc/c.1" "$g/configs/c.1/ffs.adb"
     rmdir "$g/functions/ffs.adb" "$g/configs/c.1/strings/0x409" "$g/configs/c.1" "$g/strings/0x409" "$g"
 }
 

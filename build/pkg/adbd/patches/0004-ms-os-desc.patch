@@ -1,0 +1,158 @@
+--- a/core/adbd/functionfs.h
++++ b/core/adbd/functionfs.h
+@@ -10,7 +10,14 @@
+ 
+ enum {
+ 	FUNCTIONFS_DESCRIPTORS_MAGIC = 1,
+-	FUNCTIONFS_STRINGS_MAGIC     = 2
++	FUNCTIONFS_STRINGS_MAGIC     = 2,
++	FUNCTIONFS_DESCRIPTORS_MAGIC_V2 = 3
++};
++
++enum functionfs_flags {
++	FUNCTIONFS_HAS_FS_DESC = 1,
++	FUNCTIONFS_HAS_HS_DESC = 2,
++	FUNCTIONFS_HAS_MS_OS_DESC = 8
+ };
+ 
+ 
+@@ -38,6 +45,40 @@
+ 	__le32 hs_count;
+ } __attribute__((packed));
+ 
++struct usb_functionfs_descs_head_v2 {
++	__le32 magic;
++	__le32 length;
++	__le32 flags;
++} __attribute__((packed));
++
++struct usb_os_desc_header {
++	__u8	interface;
++	__le32	dwLength;
++	__le16	bcdVersion;
++	__le16	wIndex;
++	union {
++		struct {
++			__u8	bCount;
++			__u8	Reserved;
++		};
++		__le16	wCount;
++	};
++} __attribute__((packed));
++
++struct usb_ext_compat_desc {
++	__u8	bFirstInterfaceNumber;
++	__u8	Reserved1;
++	__u8	CompatibleID[8];
++	__u8	SubCompatibleID[8];
++	__u8	Reserved2[6];
++};
++
++struct usb_ext_prop_desc {
++	__le32	dwSize;
++	__le32	dwPropertyDataType;
++	__le16	wPropertyNameLength;
++} __attribute__((packed));
++
+ /*
+  * Descriptors format:
+  *
+--- a/core/adbd/usb_linux_client.c
++++ b/core/adbd/usb_linux_client.c
+@@ -66,7 +66,7 @@
+ 
+ static const struct {
+     struct usb_functionfs_descs_head header;
+-    struct {
++    struct func_desc {
+         struct usb_interface_descriptor intf;
+         struct usb_endpoint_descriptor_no_audio source;
+         struct usb_endpoint_descriptor_no_audio sink;
+@@ -132,6 +132,64 @@
+     },
+ };
+ 
++#define WINUSB_GUID_NAME "DeviceInterfaceGUID"
++#define WINUSB_GUID "{99976949-2152-4273-AEE4-9B6B29ACF769}"
++
++static struct {
++    struct usb_functionfs_descs_head_v2 header;
++    __le32 fs_count;
++    __le32 hs_count;
++    __le32 os_count;
++    struct func_desc fs_descs, hs_descs;
++    struct usb_os_desc_header compat_header;
++    struct usb_ext_compat_desc compat;
++    struct usb_os_desc_header prop_header;
++    struct {
++        struct usb_ext_prop_desc head;
++        char name[sizeof(WINUSB_GUID_NAME)];
++        __le32 data_length;
++        char data[sizeof(WINUSB_GUID)];
++    } __attribute__((packed)) prop;
++} __attribute__((packed)) v2_descriptors = {
++    .header = {
++        .magic = cpu_to_le32(FUNCTIONFS_DESCRIPTORS_MAGIC_V2),
++        .length = cpu_to_le32(sizeof(v2_descriptors)),
++        .flags = cpu_to_le32(FUNCTIONFS_HAS_FS_DESC | FUNCTIONFS_HAS_HS_DESC | FUNCTIONFS_HAS_MS_OS_DESC),
++    },
++    .fs_count = cpu_to_le32(3),
++    .hs_count = cpu_to_le32(3),
++    .os_count = cpu_to_le32(2),
++    .compat_header = {
++        .interface = 0,
++        .dwLength = cpu_to_le32(sizeof(v2_descriptors.compat_header) + sizeof(v2_descriptors.compat)),
++        .bcdVersion = cpu_to_le16(1),
++        .wIndex = cpu_to_le16(4),
++        .bCount = 1,
++    },
++    .compat = {
++        .bFirstInterfaceNumber = 0,
++        .Reserved1 = 1,
++        .CompatibleID = "WINUSB",
++    },
++    .prop_header = {
++        .interface = 0,
++        .dwLength = cpu_to_le32(sizeof(v2_descriptors.prop_header) + sizeof(v2_descriptors.prop)),
++        .bcdVersion = cpu_to_le16(1),
++        .wIndex = cpu_to_le16(5),
++        .wCount = cpu_to_le16(1),
++    },
++    .prop = {
++        .head = {
++            .dwSize = cpu_to_le32(sizeof(v2_descriptors.prop)),
++            .dwPropertyDataType = cpu_to_le32(1),
++            .wPropertyNameLength = cpu_to_le16(sizeof(WINUSB_GUID_NAME)),
++        },
++        .name = WINUSB_GUID_NAME,
++        .data_length = cpu_to_le32(sizeof(WINUSB_GUID)),
++        .data = WINUSB_GUID,
++    },
++};
++
+ #define STR_INTERFACE_ "ADB Interface"
+ 
+ static const struct {
+@@ -280,7 +338,11 @@
+         goto err;
+     }
+ 
+-    ret = adb_write(h->control, &descriptors, sizeof(descriptors));
++    ret = adb_write(h->control, &v2_descriptors, sizeof(v2_descriptors));
++    if (ret < 0) {
++        D("[ %s: write v2 descriptors failed: errno=%d ]\n", USB_FFS_ADB_EP0, errno);
++        ret = adb_write(h->control, &descriptors, sizeof(descriptors));
++    }
+     if (ret < 0) {
+         D("[ %s: write descriptors failed: errno=%d ]\n", USB_FFS_ADB_EP0, errno);
+         goto err;
+@@ -463,6 +525,9 @@
+     h->bulk_out = -1;
+     h->bulk_out = -1;
+ 
++    v2_descriptors.fs_descs = descriptors.fs_descs;
++    v2_descriptors.hs_descs = descriptors.hs_descs;
++
+     adb_cond_init(&h->notify, 0);
+     adb_mutex_init(&h->lock, 0);
+ 

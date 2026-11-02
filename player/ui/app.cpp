@@ -2294,6 +2294,14 @@ void App::svc_model(const std::vector<SvcView>& v, int64_t now)
     now = step_time(now);
     if (v == svc_views_)
         return;
+    for (const SvcView& n : v) {
+        const SvcView* o = svc_view(n.id);
+        if (!n.online || !o || o->online)
+            continue;
+        for (PageId p : {PageId::Service, PageId::SvcArtist, PageId::SvcAlbum})
+            if (in_stack(p) && svc_on(p)->id() == n.id)
+                svc_on(p)->retry_net();
+    }
     svc_views_ = v;
     if (const SvcView* lv = svc_login_.id().empty() ? nullptr : svc_view(svc_login_.id()))
         svc_login_.set_login(lv->login, now);
@@ -2581,7 +2589,7 @@ void App::svc_open(const std::string& id, int64_t now)
         push_page(PageId::SvcLogin, now);
         return;
     }
-    svc_page_.open_hub(*v, now);
+    svc_page_.open_hub(*v, now, radio_possible());
     push_page(PageId::Service, now);
 }
 
@@ -2700,6 +2708,71 @@ void App::svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, u
     }, now);
 }
 
+bool App::radio_possible() const { return wifi_send_ && !storage_ && wifi_page_.model().saved_count > 0; }
+
+void App::page_hold_tick(int64_t now)
+{
+    auto shown = [&](const std::string& id) {
+        for (PageId p : stack_)
+            if (SvcPage* s = svc_on(p))
+                if (s->shown() && s->id() == id)
+                    return true;
+        return false;
+    };
+    for (auto it = page_ids_.begin(); it != page_ids_.end();) {
+        if (shown(*it)) {
+            ++it;
+            continue;
+        }
+        if (svc_send_)
+            svc_send_->pages_gone(*it);
+        it = page_ids_.erase(it);
+    }
+    for (PageId p : stack_)
+        if (SvcPage* s = svc_on(p))
+            if (s->shown() && std::find(page_ids_.begin(), page_ids_.end(), s->id()) == page_ids_.end())
+                page_ids_.push_back(s->id());
+    if (!net_hold_)
+        return;
+    SvcPage* pg = nullptr;
+    PageId on = PageId::Hub;
+    for (auto it = stack_.rbegin(); it != stack_.rend() && !pg && *it != PageId::Np; ++it) {
+        pg = svc_on(*it);
+        on = *it;
+    }
+    bool moved = pg && (on != page_gave_on_ || pg->pivot() != page_gave_pivot_);
+    if (page_gave_ >= 0 && (last_input_ > page_gave_ || moved))
+        page_gave_ = -1;
+    bool hard = !prefs().streaming || off_ || storage_ || !radio_possible() || (pg && svc_gone(pg->id()));
+    bool np = phase_ == Phase::NpEnter || phase_ == Phase::Np;
+    bool fetch = pg && !svc_fetch_.id.empty() && svc_fetch_.id == pg->id() && !svc_fetch_.feed.local();
+    bool want = pg && !hard && !np && (pg->wants_net() || fetch) && page_gave_ < 0;
+    const SvcView* v = pg ? svc_view(pg->id()) : nullptr;
+    bool online = v && v->online;
+    if (want) {
+        page_tail_ = -1;
+        if (!page_held_ || online)
+            page_up_at_ = now;
+        if (!page_held_) {
+            page_held_ = true;
+            net_hold_(true);
+        } else if (now >= page_up_at_ + kPageHoldGiveUpMs) {
+            page_held_ = false;
+            page_gave_ = now;
+            page_gave_on_ = on;
+            page_gave_pivot_ = pg->pivot();
+            net_hold_(false);
+        }
+    } else if (page_held_ && !hard && page_tail_ < 0) {
+        page_tail_ = now + kPageHoldTailMs;
+    } else if (page_held_ && (hard || now >= page_tail_)) {
+        page_held_ = false;
+        page_tail_ = -1;
+        net_hold_(false);
+    }
+    page_give_at_ = page_held_ && page_tail_ < 0 && !online ? page_up_at_ + kPageHoldGiveUpMs : -1;
+}
+
 bool App::svc_fetch_shown()
 {
     for (PageId p : {PageId::Service, PageId::SvcArtist, PageId::SvcAlbum})
@@ -2809,7 +2882,7 @@ void App::svc_login_act(DetailPage::Act a, int64_t now)
     const SvcView* v = svc_view(svc_login_.id());
     if (a != DetailPage::Act::Open || !v)
         return;
-    svc_page_.open_hub(*v, now);
+    svc_page_.open_hub(*v, now, radio_possible());
     replace_page(PageId::Service, now);
 }
 
@@ -11764,6 +11837,7 @@ void App::tick_at(int64_t now)
         c.n = held ? 1 : 0;
         wifi_send_->post(c);
     }
+    page_hold_tick(now);
     if (!(sys_ && sys_->card_changing()) && ((format_open() && format_stale()) || (check_open() && check_stale()) ||
                                               (rebuild_open() && rebuild_stale())))
         close_overlay(now);
@@ -12059,6 +12133,10 @@ int64_t App::wake_step() const
         take(ahead_due_);
     if (hold_at_ >= 0)
         take(hold_at_ + kHoldCapMs);
+    if (page_tail_ >= 0)
+        take(page_tail_);
+    if (page_give_at_ >= 0)
+        take(page_give_at_);
     if ((!warm_now_.empty() && fonts_.faces_ready()) || warm_due() ||
         (hold_at_ >= 0 && !hold_posted_ && fonts_.faces_ready()))
         take(now_ + 1);

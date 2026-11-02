@@ -28,6 +28,7 @@ constexpr int kPrioRefresh = 0, kPrioManifest = 1, kPrioCatalog = 2, kPrioReport
 constexpr int kStreamCurrent = 0, kStreamNext = 1;
 constexpr int kNetSlots = 4;
 constexpr uint32_t kNetHoldSvc = 1;
+constexpr uint32_t kNetHoldPage = 2;
 
 struct HttpRequest {
     std::string method = "GET", url;

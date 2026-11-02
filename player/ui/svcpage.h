@@ -80,11 +80,13 @@ public:
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void start();
     void set_send(SvcSend* s) { send_ = s; }
-    void open_hub(const SvcView& v, int64_t now);
+    void open_hub(const SvcView& v, int64_t now, bool radio = false);
     void open_detail(const SvcView& v, const SvcRow& r, int64_t now);
     void close();
     const std::string& id() const { return id_; }
     bool shown() const { return !id_.empty(); }
+    bool wants_net() const { return shown() && !levels_.empty() && !feed().local(); }
+    void retry_net();
     Mode mode() const { return mode_; }
     void tick(int64_t now, bool on_top = true);
     bool answer(const SvcPageReply& r, int64_t now);

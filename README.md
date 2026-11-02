@@ -80,6 +80,7 @@ Captured on the AP80.
 - TIDAL plays show in History and Quickplay
 - TIDAL plays go to TIDAL's Recently played, whatever the Scrobble setting
 - Wi-Fi join, 2.4 GHz, WPA2 or open (TempoTec V1, HiBy R1). Settings > System > Wi-Fi
+- Wi-Fi comes up while a TIDAL page is open
 - Settings and EQ presets backup to the SD card `Backup` folder, Wi-Fi and pairings stay on the player. Settings > System > Export settings, Import settings
 - Wi-Fi networks from `wifi.txt` on the card root: `ssid=` and `password=` lines, a blank line between networks. Deleted after the import
 - The player shows as fune v1, fune r1 or fune ap80 over USB, MTP and Bluetooth, and as fune-v1 or fune-r1 on Wi-Fi

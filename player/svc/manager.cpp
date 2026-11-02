@@ -2637,8 +2637,11 @@ int64_t SvcManager::next_at(int64_t now) const
         const Slot& s = e.second;
         if (s.clearing && s.wiped && !s.forgetting && s.clear_uid >= 0 && live_uids_.count(s.clear_uid))
             at(held_check_at_);
-        for (const PageAsk& a : s.page_out)
+        for (const PageAsk& a : s.page_out) {
             at(a.at + o_.page_ms);
+            if (!link_up_ && !a.local && radio_)
+                at(a.at + o_.link_ms);
+        }
         for (const FavAsk& a : s.fav_out)
             at(a.at + o_.page_ms);
         for (const ActAsk& a : s.act_out)
@@ -3420,7 +3423,7 @@ uint32_t SvcManager::page_ask(const std::string& id, bool search, const std::str
         e = SvcPageErr::Refused;
     else if (m && m->needs_card && !card_ok())
         e = SvcPageErr::NoCard;
-    else if (!link_up_ && !local)
+    else if (!link_up_ && !local && !radio_)
         e = SvcPageErr::NoNetwork;
     if (e != SvcPageErr::None) {
         page_answer(id, a, e);
@@ -3448,6 +3451,16 @@ std::vector<SvcPageReply> SvcManager::take_pages()
     std::vector<SvcPageReply> out;
     out.swap(pages_);
     return out;
+}
+
+void SvcManager::pages_gone(const std::string& id, int64_t now)
+{
+    auto it = slots_.find(id);
+    if (it == slots_.end())
+        return;
+    std::deque<PageAsk>& q = it->second.page_out;
+    q.erase(std::remove_if(q.begin(), q.end(), [](const PageAsk& a) { return !a.local; }), q.end());
+    page_done(id, now);
 }
 
 void SvcManager::page_done(const std::string& id, int64_t now)
@@ -3486,7 +3499,8 @@ void SvcManager::page_poll(int64_t now)
                                                                             : SvcPageErr::None;
         bool done = false;
         for (auto it = s.page_out.begin(); it != s.page_out.end();) {
-            SvcPageErr x = held == SvcPageErr::NoNetwork && it->local ? SvcPageErr::None : held;
+            bool wait = it->local || (radio_ && now < it->at + o_.link_ms);
+            SvcPageErr x = held == SvcPageErr::NoNetwork && wait ? SvcPageErr::None : held;
             if (x == SvcPageErr::None && now >= it->at + o_.page_ms)
                 x = SvcPageErr::Refused;
             if (x == SvcPageErr::None) {
@@ -3509,9 +3523,13 @@ void SvcManager::push_pages()
     Run& r = *run_;
     std::string id = r.id;
     Slot& s = slot(id);
-    while (!s.page_out.empty() && r.pipes->ctl->queued() < (size_t)sp::queueBytes / 2) {
-        PageAsk a = s.page_out.front();
-        s.page_out.pop_front();
+    for (size_t i = 0; i < s.page_out.size() && r.pipes->ctl->queued() < (size_t)sp::queueBytes / 2;) {
+        if (!link_up_ && !s.page_out[i].local) {
+            i++;
+            continue;
+        }
+        PageAsk a = s.page_out[i];
+        s.page_out.erase(s.page_out.begin() + (std::ptrdiff_t)i);
         LinkWriter w;
         if (a.search)
             w.str(sp::tag::SEARCH::query, a.text).u32(sp::tag::SEARCH::offset, a.offset).u16(sp::tag::SEARCH::count, a.count);

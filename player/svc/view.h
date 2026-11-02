@@ -37,6 +37,7 @@ struct SvcStream : StreamSend, SvcSend, SvcArt, SvcHistory {
     uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count,
                       bool local) override;
     uint32_t search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count) override;
+    void pages_gone(const std::string& id) override;
     void login_start(const std::string& id) override;
     void login_phone(const std::string& id) override;
     void login_cancel(const std::string& id) override;

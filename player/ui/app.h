@@ -138,6 +138,8 @@ constexpr int64_t kPreloadIdleMs = 5000;
 constexpr int kPreloadGapMs = 50;
 constexpr int64_t kSleepAlarmFloorMs = 15000;
 constexpr int64_t kEqWaitMs = 3000;
+constexpr int64_t kPageHoldTailMs = 30000;
+constexpr int64_t kPageHoldGiveUpMs = 45000;
 constexpr int64_t kJackSettleMs = 500;
 constexpr int64_t kLyrOffsetSaveMs = 1000;
 constexpr const char* kFavsUnreadable = "favorites not readable";
@@ -231,6 +233,8 @@ public:
         wifi_page_.set_send(s);
     }
     void wifi_model(const WifiModel& m, int64_t now);
+    void set_net_hold(std::function<void(bool)> f) { net_hold_ = std::move(f); }
+    bool radio_possible() const;
     int wifi_glyph() const { return wifi_glyph_; }
     void set_bt(BtSend* s, bool page = true);
     void bt_model(const BtModel& m, int64_t now);
@@ -781,6 +785,7 @@ private:
     void svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, uint32_t start, const std::string& verb,
                       const std::string& title, const std::string& origin, int64_t now);
     bool svc_fetch_shown();
+    void page_hold_tick(int64_t now);
     void svc_fetch_tick(int64_t now);
     bool svc_fetch_reply(const SvcPageReply& r, int64_t now);
     void svc_fetch_fail(SvcPageErr e, int64_t now);
@@ -1894,6 +1899,12 @@ private:
     std::map<uint32_t, int64_t> keys_sessions_;
     WifiSend* wifi_send_ = nullptr;
     bool wifi_held_ = false, wifi_blocked_ = false;
+    std::function<void(bool)> net_hold_;
+    bool page_held_ = false;
+    int64_t page_up_at_ = -1, page_tail_ = -1, page_give_at_ = -1, page_gave_ = -1;
+    PageId page_gave_on_ = PageId::Hub;
+    int page_gave_pivot_ = -1;
+    std::vector<std::string> page_ids_;
     int wifi_glyph_ = -1, wifi_txt_ = 0;
     uint32_t pair_token_ = 0, pair_passkey_ = 0;
     bool pair_code_ = true, pair_ask_ring_ = false, pair_receiver_ = false;

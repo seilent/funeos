@@ -65,6 +65,7 @@ public:
     virtual void play_event(const std::string&, const SvcEvent&, bool) {}
     virtual void lyrics_get(const std::string&, uint64_t) {}
     virtual uint32_t action(const std::string&, const std::string&, uint64_t, uint8_t) { return 0; }
+    virtual void pages_gone(const std::string&) {}
 };
 
 class SvcHistory {

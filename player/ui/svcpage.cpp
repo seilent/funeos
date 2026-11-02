@@ -487,7 +487,25 @@ void SvcPage::retry()
     dirty_ = true;
 }
 
-void SvcPage::open_hub(const SvcView& v, int64_t now)
+void SvcPage::retry_net()
+{
+    bool any = false;
+    for (std::vector<Level>& lv : levels_)
+        for (Level& l : lv)
+            if (l.feed.err() == SvcPageErr::NoNetwork) {
+                l.feed.reset(l.feed.node(), l.feed.search(), mode_ == Mode::Artist, l.feed.local());
+                any = true;
+            }
+    if (!any)
+        return;
+    refilter();
+    for (ListView& p : panes_)
+        if (p.model())
+            p.invalidate();
+    dirty_ = true;
+}
+
+void SvcPage::open_hub(const SvcView& v, int64_t now, bool radio)
 {
     close();
     id_ = v.id;
@@ -525,7 +543,7 @@ void SvcPage::open_hub(const SvcView& v, int64_t now)
         bind((int)p, now, 0);
     }
     pivot_ = 0;
-    for (size_t p = 0; !v.online && p < local.size(); p++)
+    for (size_t p = 0; !v.online && !radio && p < local.size(); p++)
         if (local[p]) {
             pivot_ = (int)p;
             break;

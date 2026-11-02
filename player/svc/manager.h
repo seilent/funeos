@@ -95,7 +95,7 @@ struct SvcOptions {
     uint8_t board = 0;
     int uid_base = 1020, uid_count = 8;
     int sample_ms = 5000, spin_ms = 60000, spin_pct = 90, stat_ms = 1000, idle_ms = 60000;
-    int ask_ms = 10000, page_ms = (int)svcproto::pageTimeoutMs, confirm_ms = 60000;
+    int ask_ms = 10000, page_ms = (int)svcproto::pageTimeoutMs, link_ms = 20000, confirm_ms = 60000;
     int act_ms = (int)svcproto::requestTimeoutMs;
     SvcBrokerOps* broker_ops = nullptr;
     bool enabled = false;
@@ -236,6 +236,7 @@ public:
     bool track_dirty() const { return track_dirty_.load(); }
 
     void set_link(bool up, uint32_t gen);
+    void set_radio(bool on) { radio_ = on; }
     void set_clock(int64_t unix_ms, uint8_t source, int64_t anchor_s);
     void set_bulk(bool paused);
     bool bulk() const { return bulk_; }
@@ -248,6 +249,7 @@ public:
                       bool local = false);
     uint32_t search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count, int64_t now);
     std::vector<SvcPageReply> take_pages();
+    void pages_gone(const std::string& id, int64_t now);
     uint32_t favorite_get(const std::string& id, const std::vector<uint64_t>& keys, int64_t now);
     uint32_t favorite_set(const std::string& id, uint64_t key, bool on, int64_t now);
     std::vector<SvcFavReply> take_favs();
@@ -554,7 +556,7 @@ private:
     size_t io_peak_ = 0;
     std::string io_peak_kinds_;
 
-    bool link_up_ = false, bulk_ = false, bulk_set_ = false, debug_ = false;
+    bool link_up_ = false, radio_ = true, bulk_ = false, bulk_set_ = false, debug_ = false;
     uint32_t link_gen_ = 0;
     int64_t clock_ms_ = 0, anchor_s_ = 0, clock_boot_ = 0;
     uint8_t clock_src_ = 0;

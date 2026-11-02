@@ -655,9 +655,9 @@ std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
     v.settings = {{"quality", "quality", {"max", "lossless", "high"}, 1}};
     bool dl = how.compare(0, 2, "dl") == 0 || how.compare(0, 7, "signout") == 0;
     v.download = dl;
-    v.online = how != "dloffline";
+    v.online = how != "dloffline" && how != "dlopenhold";
     v.downloads = how == "dlremovesheet" || how == "dlremoveall" ? 3 : 0;
-    if (how == "dloffline")
+    if (how == "dloffline" || how == "dlopenhold")
         v.pivots.push_back({"downloads", "downloads", true});
     if (live) {
         SvcLogin& l = v.login;
@@ -836,9 +836,10 @@ struct ShotSvc : SvcSend {
         out.push_back(std::move(r));
         return a;
     }
-    uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count, bool) override
+    uint32_t page_get(const std::string& id, const std::string& node, uint32_t offset, uint16_t count,
+                      bool local) override
     {
-        return ask(id, node, "", offset, count);
+        return how == "dlopenhold" && !local ? ++asks : ask(id, node, "", offset, count);
     }
     uint32_t search(const std::string& id, const std::string& query, uint32_t offset, uint16_t count) override
     {
@@ -3159,6 +3160,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& screen)
                 at += 800;
             }
         } else {
+            if (how == "dlopenhold" && board::kHasWifi) {
+                app.set_wifi(&shot_wifi_send);
+                acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
+            }
             at = knob(1000, 1);
             key(at, Ev::KnobSelect);
             at += 1800;
@@ -7177,7 +7182,7 @@ int main(int argc, char** argv)
     svd.test_image = sig::test_image();
     SvcBuiltin svc_builtin(svd);
     std::unique_ptr<SvcManager> svc;
-    bool svc_link = false;
+    bool svc_link = false, svc_radio = true;
     uint32_t svc_link_gen = 0;
     App* svc_app = nullptr;
     std::string svc_path;
@@ -7314,6 +7319,10 @@ int main(int argc, char** argv)
     app.jack_edge(jack.state(), start_ms);
     app.set_bt(bt.get(), board::kBtCleared);
     app.set_wifi(wifi.get());
+#if FD_NET
+    if (net)
+        app.set_net_hold([n = net.get()](bool on) { n->hold(kNetHoldPage, on); });
+#endif
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
     app.set_snap_check(access((dev_dir + "/snapcheck").c_str(), F_OK) == 0);
@@ -8144,6 +8153,11 @@ int main(int argc, char** argv)
                     svc_link = up;
                     svc_link_gen++;
                     svc->set_link(up, svc_link_gen);
+                }
+                bool radio = app.radio_possible();
+                if (radio != svc_radio) {
+                    svc_radio = radio;
+                    svc->set_radio(radio);
                 }
                 bool starved = svc->starved(svc->bulk());
                 if (starved != svc->bulk())

@@ -126,6 +126,12 @@ uint32_t SvcStream::search(const std::string& id, const std::string& query, uint
     return m && clock ? m->search(id, query, offset, count, clock()) : 0;
 }
 
+void SvcStream::pages_gone(const std::string& id)
+{
+    if (m && clock)
+        m->pages_gone(id, clock());
+}
+
 uint32_t SvcStream::favorite_get(const std::string& id, uint64_t key)
 {
     return m && clock ? m->favorite_get(id, {key}, clock()) : 0;

@@ -1,12 +1,17 @@
 #include "abdata.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <linux/fs.h>
 #include <sys/file.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
 
+#include "../lib/md5.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -101,6 +106,200 @@ bool get_text(const uint8_t* p, size_t n, std::string& out)
             return false;
     out.assign((const char*)p, len);
     return true;
+}
+
+constexpr uint64_t kDiskSector = 512;
+
+struct Chunk {
+    uint8_t* p = (uint8_t*)aligned_alloc(kAlign, kCopyChunk);
+    ~Chunk() { free(p); }
+};
+
+bool read_all(int fd, uint8_t* buf, size_t want, size_t need, off_t at, const MiscIo& io)
+{
+    size_t done = 0;
+    while (done < want) {
+        ssize_t r = io.read(fd, buf + done, want - done, at + (off_t)done);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            break;
+        done += (size_t)r;
+    }
+    return done >= need;
+}
+
+bool write_all(int fd, const uint8_t* buf, size_t n, off_t at, const MiscIo& io)
+{
+    for (size_t done = 0; done < n;) {
+        ssize_t w = io.write(fd, buf + done, n - done, at + (off_t)done);
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w <= 0)
+            return false;
+        done += (size_t)w;
+    }
+    return true;
+}
+
+bool put_out(int fd, const uint8_t* buf, size_t n)
+{
+    for (size_t done = 0; done < n;) {
+        ssize_t w = ::write(fd, buf + done, n - done);
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w <= 0)
+            return false;
+        done += (size_t)w;
+    }
+    return true;
+}
+
+AbError scan(int fd, uint64_t at, uint64_t bytes, const MiscIo& io,
+             const std::function<bool(const uint8_t*, size_t)>& fn)
+{
+    Chunk b;
+    if (!b.p || at % kDiskSector)
+        return AbError::Io;
+    for (uint64_t done = 0; done < bytes;) {
+        size_t n = (size_t)std::min<uint64_t>(kCopyChunk, bytes - done);
+        size_t want = (size_t)((n + kDiskSector - 1) / kDiskSector * kDiskSector);
+        if (!read_all(fd, b.p, want, n, (off_t)(at + done), io) || !fn(b.p, n))
+            return AbError::Io;
+        done += n;
+    }
+    return AbError::Ok;
+}
+
+struct CopyPair {
+    std::string kind, src, dst, src_name, row_md5, full;
+    uint64_t row_bytes = 0, size = 0;
+};
+
+enum class CopyEnd { Copied, Differs, Io, Stopped };
+
+bool halted(const StockCopyIo& c) { return c.stop && *c.stop; }
+
+CopyEnd copy_once(const CopyPair& p, const StockCopyIo& c)
+{
+    const MiscIo& io = c.io;
+    int in = io.open(p.src.c_str(), O_RDONLY | O_CLOEXEC | io.direct);
+    int out = io.open(p.dst.c_str(), O_RDWR | O_CLOEXEC | O_DSYNC | io.direct);
+    Chunk b;
+    Buf h;
+    bool head = false;
+    auto zero = [&] {
+        memset(h.p, 0, kCopyHead);
+        return write_all(out, h.p, kDiskSector, 0, io) &&
+               write_all(out, h.p + kDiskSector, kCopyHead - kDiskSector, (off_t)kDiskSector, io);
+    };
+    auto run = [&]() -> CopyEnd {
+        if (in < 0 || out < 0 || !b.p || !h.p || flock(out, LOCK_EX) != 0)
+            return CopyEnd::Io;
+        if (halted(c))
+            return CopyEnd::Stopped;
+        if (!zero())
+            return CopyEnd::Io;
+        Md5 body, back, all;
+        for (uint64_t at = kCopyHead; at < p.size;) {
+            size_t n = (size_t)std::min<uint64_t>(kCopyChunk - at % kCopyChunk, p.size - at);
+            if (halted(c))
+                return CopyEnd::Stopped;
+            if (!read_all(in, b.p, n, n, (off_t)at, io) || !write_all(out, b.p, n, (off_t)at, io))
+                return CopyEnd::Io;
+            body.update(b.p, n);
+            at += n;
+        }
+        auto add = [&c](Md5& m) {
+            return [&c, &m](const uint8_t* d, size_t n) {
+                m.update(d, n);
+                return !halted(c);
+            };
+        };
+        if (scan(out, kCopyHead, p.size - kCopyHead, io, add(back)) != AbError::Ok)
+            return halted(c) ? CopyEnd::Stopped : CopyEnd::Io;
+        if (back.hex() != body.hex())
+            return CopyEnd::Differs;
+        if (halted(c))
+            return CopyEnd::Stopped;
+        if (!read_all(in, h.p, kCopyHead, kCopyHead, 0, io))
+            return CopyEnd::Io;
+        head = true;
+        if (!write_all(out, h.p + kDiskSector, kCopyHead - kDiskSector, (off_t)kDiskSector, io) ||
+            !write_all(out, h.p, kDiskSector, 0, io))
+            return CopyEnd::Io;
+        if (scan(out, 0, p.size, io, add(all)) != AbError::Ok)
+            return halted(c) ? CopyEnd::Stopped : CopyEnd::Io;
+        return all.hex() == p.full ? CopyEnd::Copied : CopyEnd::Differs;
+    };
+    CopyEnd e = run();
+    if (head && e != CopyEnd::Copied && !zero())
+        e = CopyEnd::Io;
+    if (in >= 0)
+        close(in);
+    if (out >= 0)
+        close(out);
+    return e;
+}
+
+bool mark_head(const CopyPair& p, const StockCopyIo& c)
+{
+    const MiscIo& io = c.io;
+    int in = io.open(p.src.c_str(), O_RDONLY | O_CLOEXEC | io.direct);
+    int out = io.open(p.dst.c_str(), O_RDWR | O_CLOEXEC | O_DSYNC | io.direct);
+    Buf h;
+    bool ok = in >= 0 && out >= 0 && h.p && read_all(in, h.p, kDiskSector, kDiskSector, 0, io) &&
+              flock(out, LOCK_EX) == 0 && io.ro(out, 0) == 0;
+    if (ok) {
+        for (size_t i = 0; i < kDiskSector; i++)
+            h.p[i] = (uint8_t)~h.p[i];
+        ok = write_all(out, h.p, kDiskSector, 0, io);
+    }
+    if (out >= 0) {
+        ok = io.ro(out, 1) == 0 && ok;
+        close(out);
+    }
+    if (in >= 0)
+        close(in);
+    return ok;
+}
+
+bool mounted(const std::string& mounts, const std::string& dev)
+{
+    for (size_t at = 0; at < mounts.size();) {
+        size_t end = mounts.find('\n', at);
+        std::string line = mounts.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? mounts.size() : end + 1;
+        if (line.compare(0, dev.size() + 1, dev + " ") == 0)
+            return true;
+    }
+    return false;
+}
+
+std::vector<std::string> words(const std::string& line)
+{
+    std::vector<std::string> w;
+    for (size_t at = 0; at < line.size();) {
+        size_t b = line.find_first_not_of(" \t\r", at);
+        if (b == std::string::npos)
+            break;
+        size_t e = line.find_first_of(" \t\r", b);
+        w.push_back(line.substr(b, e == std::string::npos ? std::string::npos : e - b));
+        at = e == std::string::npos ? line.size() : e;
+    }
+    return w;
+}
+
+bool md5_text(const std::string& s)
+{
+    return s.size() == 32 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+uint64_t count_of(const std::string& s)
+{
+    if (s.empty() || s.find_first_not_of("0123456789") != std::string::npos || s.size() > 18)
+        return 0;
+    return strtoull(s.c_str(), nullptr, 10);
 }
 
 }
@@ -437,6 +636,219 @@ std::string emmc_part(const std::string& part, const std::string& sys_block, con
 std::string misc_device(const std::string& sys_block, const std::string& dev_dir)
 {
     return emmc_part("misc", sys_block, dev_dir);
+}
+
+int part_ro(int fd, int on) { return ioctl(fd, BLKROSET, &on); }
+
+std::string slot_suffix(int slot) { return slot == 0 ? "_a" : slot == 1 ? "_b" : ""; }
+
+std::string block_path(const std::string& name, const std::string& sys_block, const std::string& dev_dir)
+{
+    if (name != "mmcblk2" && name != "mmcblk2boot0" && name != "mmcblk2boot1")
+        return emmc_part(name, sys_block, dev_dir);
+    if (read_text(sys_block + "/mmcblk2/device/type") != "MMC\n" || access((sys_block + "/" + name).c_str(), F_OK) != 0)
+        return "";
+    return dev_dir + "/" + name;
+}
+
+bool block_size(const std::string& path, uint64_t& bytes, const MiscIo& io)
+{
+    int fd = io.open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    struct stat st;
+    bool ok = ioctl(fd, BLKGETSIZE64, &bytes) == 0;
+    if (!ok && fstat(fd, &st) == 0 && S_ISREG(st.st_mode)) {
+        bytes = (uint64_t)st.st_size;
+        ok = true;
+    }
+    close(fd);
+    return ok;
+}
+
+AbError block_md5(const std::string& path, uint64_t at, uint64_t bytes, std::string& hex, int out, const MiscIo& io)
+{
+    int fd = io.open(path.c_str(), O_RDONLY | O_CLOEXEC | io.direct);
+    if (fd < 0)
+        return AbError::Io;
+    Md5 m;
+    AbError r = scan(fd, at, bytes, io, [&m, out](const uint8_t* d, size_t n) {
+        m.update(d, n);
+        return out < 0 || put_out(out, d, n);
+    });
+    close(fd);
+    if (r == AbError::Ok)
+        hex = m.hex();
+    return r;
+}
+
+AbError block_dump(const std::string& path, uint64_t at, uint64_t bytes, int out, const std::string& sums,
+                   const MiscIo& io)
+{
+    std::string hex;
+    unlink(sums.c_str());
+    AbError r = block_md5(path, at, bytes, hex, out, io);
+    if (r != AbError::Ok)
+        return r;
+    std::string line = hex + " " + std::to_string(bytes) + "\n";
+    return write_atomic(sums, line.data(), line.size()) ? AbError::Ok : AbError::Io;
+}
+
+std::string prop_value(const std::string& text, const std::string& key)
+{
+    std::string want = key + "=";
+    for (size_t at = 0; at < text.size();) {
+        size_t end = text.find('\n', at);
+        std::string line = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? text.size() : end + 1;
+        if (line.compare(0, want.size(), want) == 0)
+            return trim(line.substr(want.size()));
+    }
+    return "";
+}
+
+bool stock_rows(const std::string& table, const std::string& model, StockRows& out)
+{
+    out = StockRows{};
+    for (size_t at = 0; at < table.size();) {
+        size_t end = table.find('\n', at);
+        std::vector<std::string> f = words(table.substr(at, end == std::string::npos ? std::string::npos : end - at));
+        at = end == std::string::npos ? table.size() : end + 1;
+        if (f.size() < 3 || f[0] != model)
+            continue;
+        if (f[1] == "version") {
+            out.version = f[2];
+        } else if (f[1] == "vendor.img" && f.size() == 4 && md5_text(f[2])) {
+            out.vendor_md5 = f[2];
+            out.vendor_bytes = count_of(f[3]);
+        } else if (f[1] == "m4_os.img" && f.size() == 4 && md5_text(f[2])) {
+            out.m4_os_md5 = f[2];
+            out.m4_os_bytes = count_of(f[3]);
+        } else if (f[1] == "part" && f.size() == 5) {
+            out.parts.emplace_back(f[2], count_of(f[4]));
+        }
+    }
+    return !out.vendor_md5.empty() && out.vendor_bytes && !out.m4_os_md5.empty() && out.m4_os_bytes;
+}
+
+int stock_copy(const StockCopyIo& c)
+{
+    static const char* const kKinds[] = {"vendor", "m4_os"};
+    auto say = [&c](const std::string& s) {
+        if (c.say)
+            c.say(s);
+    };
+    auto all = [&say](const std::string& what, int rc) {
+        for (const char* k : kKinds)
+            say(std::string("stockcopy ") + k + " " + what);
+        return rc;
+    };
+    auto refuse = [&all](const std::string& why) { return all("refused " + why, 2); };
+    int f = slot_of(c.cmdline);
+    AbConfig cfg;
+    if (f < 0)
+        return refuse("no slot on the cmdline");
+    if (!ab_config(c.ab_conf, c.cmdline, cfg) || cfg.self != SlotRole::Funeos || cfg.other != SlotRole::Stock)
+        return refuse("ab.conf is not other=stock");
+    std::string model = prop_value(c.build_prop, "ro.product.vendor.name");
+    StockRows rows;
+    if (model.empty())
+        return refuse("no model id in /vendor/build.prop");
+    if (!stock_rows(c.table, model, rows))
+        return refuse("no stock rows for " + model);
+    CopyPair pairs[2];
+    for (int i = 0; i < 2; i++) {
+        CopyPair& p = pairs[i];
+        p.kind = kKinds[i];
+        p.row_md5 = i == 0 ? rows.vendor_md5 : rows.m4_os_md5;
+        p.row_bytes = i == 0 ? rows.vendor_bytes : rows.m4_os_bytes;
+        for (int s : {1 - f, f}) {
+            std::string name = p.kind + slot_suffix(s), path = block_path(name, c.sys_block, c.dev_dir);
+            uint64_t want = 0, have = 0;
+            for (const auto& r : rows.parts)
+                if (r.first == name && !want)
+                    want = r.second * kDiskSector;
+            if (path.empty())
+                return refuse(name + " not one partition on mmcblk2");
+            if (!want)
+                return refuse("no part row for " + name);
+            if (!block_size(path, have, c.io) || have != want)
+                return refuse(name + " " + std::to_string(have) + " bytes, the table has " + std::to_string(want));
+            if (s == f && want != p.size)
+                return refuse(name + " " + std::to_string(want) + " bytes, " + p.src_name + " " +
+                              std::to_string(p.size));
+            if (s == f) {
+                p.dst = path;
+            } else {
+                p.src = path;
+                p.src_name = name;
+                p.size = want;
+            }
+        }
+        if (p.size <= kCopyHead || p.row_bytes > p.size)
+            return refuse(p.src_name + " " + std::to_string(p.size) + " bytes, " + p.kind + " image " +
+                          std::to_string(p.row_bytes));
+    }
+    for (CopyPair& p : pairs) {
+        int fd = c.io.open(p.src.c_str(), O_RDONLY | O_CLOEXEC | c.io.direct);
+        Md5 pre, whole;
+        bool zero = true;
+        uint64_t seen = 0;
+        AbError r = fd < 0 ? AbError::Io : scan(fd, 0, p.size, c.io, [&](const uint8_t* d, size_t n) {
+            size_t k = seen < p.row_bytes ? (size_t)std::min<uint64_t>(n, p.row_bytes - seen) : 0;
+            pre.update(d, k);
+            whole.update(d, n);
+            zero = zero && std::all_of(d + k, d + n, [](uint8_t v) { return v == 0; });
+            seen += n;
+            return !halted(c);
+        });
+        if (fd >= 0)
+            close(fd);
+        if (r != AbError::Ok)
+            return all(halted(c) ? "stopped" : "failed " + p.src_name + " unreadable", 4);
+        std::string have = pre.hex();
+        if (have != p.row_md5)
+            return refuse(p.src_name + " md5 " + have + ", " + model + " has " + p.row_md5);
+        if (!zero)
+            return refuse(p.src_name + " not zero after " + std::to_string(p.row_bytes) + " bytes");
+        p.full = whole.hex();
+    }
+    int rc = 0;
+    for (const CopyPair& p : pairs) {
+        std::string line = "stockcopy " + p.kind + " ";
+        int fd = c.io.open(p.dst.c_str(), O_RDONLY | O_CLOEXEC | c.io.direct);
+        Md5 m;
+        AbError r = fd < 0 ? AbError::Io : scan(fd, 0, p.size, c.io, [&](const uint8_t* d, size_t n) {
+            m.update(d, n);
+            return !halted(c);
+        });
+        if (fd >= 0)
+            close(fd);
+        CopyEnd e = CopyEnd::Copied;
+        if (halted(c)) {
+            e = CopyEnd::Stopped;
+        } else if (r != AbError::Ok) {
+            e = CopyEnd::Io;
+        } else if (m.hex() == p.full) {
+            say(line + "ok");
+            continue;
+        } else if (mounted(c.mounts, p.dst)) {
+            bool ok = mark_head(p, c);
+            say(line + (ok ? "refused mounted" : "failed io"));
+            rc = std::max(rc, ok ? 2 : 4);
+            continue;
+        } else {
+            e = copy_once(p, c);
+            if (e == CopyEnd::Differs)
+                e = copy_once(p, c);
+        }
+        say(line + (e == CopyEnd::Copied    ? "copied"
+                    : e == CopyEnd::Differs ? "failed read back differs"
+                    : e == CopyEnd::Stopped ? "stopped"
+                                            : "failed io"));
+        rc = std::max(rc, e == CopyEnd::Copied ? 0 : e == CopyEnd::Differs ? 3 : 4);
+    }
+    return rc;
 }
 
 }

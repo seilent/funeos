@@ -25,6 +25,51 @@ slot() {
     done
 }
 
+other() {
+    case $1 in
+        _a) echo _b ;;
+        _b) echo _a ;;
+    esac
+}
+
+head4k() {
+    [ "$(dd if="$1" bs=4096 count=1 2> /dev/null | wc -c)" = 4096 ] && dd if="$1" bs=4096 count=1 2> /dev/null | md5sum
+}
+
+mount_ro() {
+    "$r/usr/bin/funeos-abrefill" setro "vendor$1" < /dev/null > /dev/null 2>&1 || say "vendor$1 not set read only"
+    "$r/bin/mount" -t ext4 -o ro,noload "$r/dev/$2" "$r/vendor" || return 1
+    echo "vendor$1" > "$t/funeos.vendor"
+    say "vendor$1 on /vendor"
+}
+
+vendor() {
+    local f o u v h s=
+    f=$(slot)
+    set -- $(parts "vendor$f")
+    v=${1:-}
+    if [ -z "$f" ] || [ $# != 1 ]; then
+        say "no single vendor$f partition"
+        return
+    fi
+    o=$(other "$f")
+    u=$f
+    set -- $(parts "vendor$o")
+    if [ $# != 1 ]; then
+        say "no single vendor$o partition, vendor$f"
+    elif ! h=$(head4k "$r/dev/$1"); then
+        say "vendor$o head unreadable, vendor$f"
+    elif [ "$(head4k "$r/dev/$v")" != "$h" ]; then
+        u=$o
+        v=$1
+    else
+        s=$1
+    fi
+    mount_ro "$u" "$v" && return
+    say "/dev/$v not mounted on /vendor"
+    [ -n "$s" ] && ! mount_ro "$o" "$s" && say "/dev/$s not mounted on /vendor"
+}
+
 answer() {
     local d n f
     for d in "$r"/sys/class/firmware/*/; do
@@ -180,17 +225,9 @@ wl_boot() {
 }
 
 start() {
-    local s v
     mkdir -m 755 "$t"
     early
-    s=$(slot)
-    set -- $(parts "vendor$s")
-    v=${1:-}
-    if [ -z "$s" ] || [ $# != 1 ]; then
-        say "no single vendor$s partition"
-    elif ! "$r/bin/mount" -t ext4 -o ro,noload "$r/dev/$v" "$r/vendor"; then
-        say "/dev/$v not mounted on /vendor"
-    fi
+    vendor
     answer
     if [ -c "$r/dev/galcore" ] && chown root:gl "$r/dev/galcore" && chmod 660 "$r/dev/galcore"; then
         say "galcore root:gl 660"

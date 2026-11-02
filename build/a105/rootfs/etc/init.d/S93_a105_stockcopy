@@ -1,0 +1,40 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+t=$r/tmp/funeos
+pid=$t/funeos-stockcopy.pid
+
+say() {
+    echo "funeos-stockcopy: $*" 2> /dev/null >> "$r/dev/kmsg"
+}
+
+start() {
+    if [ -e "$r/data/funeos/dev/nostockcopy" ]; then
+        say "dev/nostockcopy, no copy"
+        return
+    fi
+    ( setsid sh -c 'echo $$ > "$1"; while [ ! -e "$2" ]; do sleep 1; done; exec nice -n 19 "$3" stock-copy' \
+        stockcopy "$pid" "$t/funeos.hb" "$r/usr/bin/funeos-abrefill" < /dev/null > "$t/funeos.stockcopy" 2>&1 & )
+}
+
+stop() {
+    local p i=0
+    p=$(cat "$pid" 2> /dev/null)
+    case $(tr '\0' ' ' 2> /dev/null < "/proc/${p:-0}/cmdline") in
+        *stock-copy*) ;;
+        *) return 0 ;;
+    esac
+    kill -TERM "$p" 2> /dev/null
+    while kill -0 "$p" 2> /dev/null && [ $i -lt 50 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    kill -0 "$p" 2> /dev/null && say "copy $p still running after 5 s"
+}
+
+case "$1" in
+    start) start ;;
+    stop) stop ;;
+esac
+
+exit 0

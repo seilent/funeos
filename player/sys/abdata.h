@@ -1,10 +1,14 @@
 #pragma once
+#include <csignal>
 #include <cstddef>
 #include <cstdint>
 #include <fcntl.h>
+#include <functional>
 #include <string>
 #include <sys/types.h>
 #include <unistd.h>
+#include <utility>
+#include <vector>
 
 namespace fd {
 
@@ -54,15 +58,33 @@ struct AbConfig {
 };
 
 constexpr const char* kAbConfig = "/etc/funeos/ab.conf";
+constexpr const char* kStockTable = "/etc/funeos/stock.txt";
+constexpr size_t kCopyChunk = 1048576, kCopyHead = 4096;
 
 int misc_open(const char* path, int flags);
+int part_ro(int fd, int on);
 
 struct MiscIo {
     ssize_t (*read)(int fd, void* buf, size_t n, off_t at) = ::pread;
     ssize_t (*write)(int fd, const void* buf, size_t n, off_t at) = ::pwrite;
     int (*sync)(int fd) = ::fsync;
     int (*open)(const char* path, int flags) = misc_open;
+    int (*ro)(int fd, int on) = part_ro;
     int direct = O_DIRECT;
+};
+
+struct StockRows {
+    std::string version, vendor_md5, m4_os_md5;
+    uint64_t vendor_bytes = 0, m4_os_bytes = 0;
+    std::vector<std::pair<std::string, uint64_t>> parts;
+};
+
+struct StockCopyIo {
+    MiscIo io;
+    std::string sys_block = "/sys/class/block", dev_dir = "/dev";
+    std::string cmdline, ab_conf, table, build_prop, mounts;
+    volatile sig_atomic_t* stop = nullptr;
+    std::function<void(const std::string&)> say;
 };
 
 const char* ab_error_name(AbError e);
@@ -89,5 +111,16 @@ bool ab_config(const std::string& text, const std::string& cmdline, AbConfig& ou
 std::string emmc_part(const std::string& part, const std::string& sys_block = "/sys/class/block",
                       const std::string& dev_dir = "/dev");
 std::string misc_device(const std::string& sys_block = "/sys/class/block", const std::string& dev_dir = "/dev");
+std::string slot_suffix(int slot);
+std::string block_path(const std::string& name, const std::string& sys_block = "/sys/class/block",
+                       const std::string& dev_dir = "/dev");
+bool block_size(const std::string& path, uint64_t& bytes, const MiscIo& io = {});
+AbError block_md5(const std::string& path, uint64_t at, uint64_t bytes, std::string& hex, int out = -1,
+                  const MiscIo& io = {});
+AbError block_dump(const std::string& path, uint64_t at, uint64_t bytes, int out, const std::string& sums,
+                   const MiscIo& io = {});
+std::string prop_value(const std::string& text, const std::string& key);
+bool stock_rows(const std::string& table, const std::string& model, StockRows& out);
+int stock_copy(const StockCopyIo& c);
 
 }

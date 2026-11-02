@@ -225,6 +225,7 @@ cmd_rootfs() {
     while IFS= read -r p; do
         add "$( [[ -x $repo/build/a105/rootfs/$p ]] && echo 755 || echo 644)" "$repo/build/a105/rootfs/$p" "$p" a105
     done < <(cd "$repo/build/a105/rootfs" && find . -type f | sed 's|^\./||' | LC_ALL=C sort)
+    add 644 "$repo/build/a105/stock.txt" etc/funeos/stock.txt a105
     for f in wlan.ko modules.dep; do
         add 644 "$kernel/lib/modules/$release/$f" "lib/modules/$release/$f" kernel
     done
@@ -244,7 +245,7 @@ cmd_rootfs() {
     "${pm[@]}" run --rm --network none -v "$dir:/w" "$image" mksquashfs /w/stage /w/system.new -comp gzip -b 131072 \
         -noappend -no-xattrs -all-root -quiet -no-progress -all-time "$epoch" -mkfs-time "$epoch" > /dev/null
     truncate -s %4096 "$dir/system.new"
-    (( $(stat -c %s "$dir/system.new") <= system_max )) || die "system.img $(stat -c %s "$dir/system.new") bytes, system_a holds $system_max"
+    (( $(stat -c %s "$dir/system.new") <= system_max )) || die "system.img $(stat -c %s "$dir/system.new") bytes, the system partition holds $system_max"
     mkdir -p "$out"
     mv "$dir/system.new" "$out/system.img"
     echo "fw-a105: $out/system.img $(stat -c %s "$out/system.img") bytes, $(wc -l < "$manifest") entries"

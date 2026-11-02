@@ -1,7 +1,11 @@
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <string>
+#include <unistd.h>
+#include <vector>
 
 #include "../board/board.h"
 #include "../lib/util.h"
@@ -10,11 +14,104 @@
 
 namespace {
 
+volatile sig_atomic_t g_stop = 0;
+
 int usage()
 {
     fprintf(stderr, "usage: funeos-abrefill [--misc DEV] [show|reset|unbootable|recovery|bootloader|clear|result|early]\n"
-                    "       funeos-abrefill [--misc DEV] arm update|reflash FILE\n");
+                    "       funeos-abrefill [--misc DEV] arm update|reflash FILE\n"
+                    "       funeos-abrefill md5 NAME [BYTES] | md5 disk OFFSET BYTES\n"
+                    "       funeos-abrefill dump NAME MD5FILE | dump disk OFFSET BYTES MD5FILE\n"
+                    "       funeos-abrefill setro NAME | stock-copy\n");
     return 64;
+}
+
+std::string file_text(const std::string& path)
+{
+    std::vector<uint8_t> b;
+    return fd::read_file(path, b, 1 << 20) ? std::string(b.begin(), b.end()) : std::string();
+}
+
+bool count(const char* s, uint64_t& out)
+{
+    char* end = nullptr;
+    if (!*s || strspn(s, "0123456789") != strlen(s))
+        return false;
+    out = strtoull(s, &end, 10);
+    return *end == 0;
+}
+
+int stock_copy()
+{
+    struct sigaction sa {};
+    sa.sa_handler = [](int) { g_stop = 1; };
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGTERM, &sa, nullptr);
+    fd::StockCopyIo c;
+    c.cmdline = fd::read_text("/proc/cmdline");
+    c.ab_conf = fd::read_text(fd::kAbConfig);
+    c.table = file_text(fd::kStockTable);
+    c.build_prop = file_text("/vendor/build.prop");
+    c.mounts = fd::read_text("/proc/mounts");
+    c.stop = &g_stop;
+    c.say = [](const std::string& line) {
+        printf("%s\n", line.c_str());
+        fflush(stdout);
+    };
+    return fd::stock_copy(c);
+}
+
+int disk_verb(const std::string& op, int n, char** a)
+{
+    if (op == "stock-copy")
+        return n == 0 ? stock_copy() : usage();
+    bool disk = n > 0 && strcmp(a[0], "disk") == 0;
+    if (op == "setro" ? n != 1 || disk
+                      : op == "md5" ? (disk ? n != 3 : n != 1 && n != 2) : (disk ? n != 4 : n != 2))
+        return usage();
+    std::string name = disk ? "mmcblk2" : a[0];
+    if (!disk && name == "mmcblk2")
+        return usage();
+    std::string path = fd::block_path(name);
+    if (path.empty()) {
+        fprintf(stderr, "funeos-abrefill: no single %s on mmcblk2\n", name.c_str());
+        return 1;
+    }
+    if (op == "setro") {
+        int f = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+        if (f < 0 || fd::part_ro(f, 1) != 0) {
+            perror(("funeos-abrefill: setro " + path).c_str());
+            if (f >= 0)
+                close(f);
+            return 1;
+        }
+        close(f);
+        return 0;
+    }
+    uint64_t size = 0, at = 0, bytes = 0;
+    if (!fd::block_size(path, size)) {
+        fprintf(stderr, "funeos-abrefill: %s has no size\n", path.c_str());
+        return 1;
+    }
+    bool given = disk || (op == "md5" && n == 2);
+    if ((disk && !count(a[1], at)) || (given && !count(a[disk ? 2 : 1], bytes)))
+        return usage();
+    if (!given)
+        bytes = size;
+    if (at % 512 || at > size || bytes > size - at) {
+        fprintf(stderr, "funeos-abrefill: %llu bytes at %llu, %s holds %llu\n", (unsigned long long)bytes,
+                (unsigned long long)at, path.c_str(), (unsigned long long)size);
+        return 1;
+    }
+    std::string hex;
+    fd::AbError e = op == "dump" ? fd::block_dump(path, at, bytes, 1, a[n - 1]) : fd::block_md5(path, at, bytes, hex);
+    if (e != fd::AbError::Ok) {
+        fprintf(stderr, "funeos-abrefill: %s %s failed\n", op.c_str(), path.c_str());
+        return 1;
+    }
+    if (op == "md5")
+        printf("%s %llu\n", hex.c_str(), (unsigned long long)bytes);
+    return 0;
 }
 
 int fail(const char* what, fd::AbError e)
@@ -63,6 +160,8 @@ int main(int argc, char** argv)
     if (i < argc)
         op = argv[i++];
     bool update = fd::board::kUpdateKind == fd::board::UpdateKind::A105Ab;
+    if (update && misc.empty() && (op == "md5" || op == "dump" || op == "setro" || op == "stock-copy"))
+        return disk_verb(op, argc - i, argv + i);
     if (op == "arm" ? !update || i + 2 != argc : i != argc)
         return usage();
     if (op != "refill" && op != "show" && op != "reset" && op != "unbootable" && op != "recovery" &&

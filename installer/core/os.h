@@ -1,0 +1,33 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <vector>
+
+namespace fd::inst {
+
+std::string data_dir();
+std::string path_join(const std::string& a, const std::string& b);
+std::string dir_of(const std::string& path);
+bool make_dirs(const std::string& path);
+bool file_exists(const std::string& path);
+bool file_size(const std::string& path, uint64_t& size);
+bool read_file(const std::string& path, std::string& out);
+bool write_file(const std::string& path, const std::string& data, bool owner_only = false);
+bool append_sync(const std::string& path, const std::string& data);
+bool remove_file(const std::string& path);
+std::vector<std::string> list_dir(const std::string& dir);
+FILE* open_file(const std::string& path, const char* mode);
+bool random_bytes(void* out, size_t n);
+std::string random_hex(size_t bytes);
+std::string host_name();
+bool running_as_root();
+std::string exe_dir();
+
+#ifdef _WIN32
+std::wstring wide(const std::string& s);
+std::string narrow(const wchar_t* s);
+#endif
+
+}

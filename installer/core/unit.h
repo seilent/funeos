@@ -1,0 +1,44 @@
+#pragma once
+#include <string>
+#include <vector>
+
+#include "adbkey.h"
+#include "clock.h"
+#include "log.h"
+#include "stock.h"
+#include "usb.h"
+
+namespace fd::inst {
+
+constexpr uint16_t kSonyVid = 0x054c, kGoogleVid = 0x18d1, kUbootVid = 0x0525, kUbootPid = 0xa4a5;
+constexpr uint16_t kRecoveryPid = 0x4ee7, kFuneosPid = 0xd002, kFuneosMtpPid = 0x4ee2;
+constexpr uint64_t kStatusAllowMs = 10000;
+
+enum class UnitKind { None, StockMtp, StockAdb, StockRecovery, Fastboot, Funeos };
+
+const char* unit_kind_name(UnitKind k);
+UnitKind unit_kind(const UsbDevice& d);
+std::string unit_tail(const UsbDevice& d);
+std::string udev_command();
+std::string cmdline_value(const std::string& cmdline, const std::string& key);
+bool cmdline_has(const std::string& cmdline, const std::string& word);
+std::string prop_value(const std::string& text, const std::string& key);
+
+struct UnitStatus {
+    std::string state, serial, usb_serial, mode, model, version, orientation, bootloader, devlock, fingerprint;
+    std::vector<std::string> notes;
+};
+
+struct StatusIo {
+    Transport& usb;
+    Clock& clock;
+    Log& log;
+    const AdbKey* key;
+    const StockTable& stock;
+    std::string data;
+};
+
+UnitStatus unit_status(StatusIo& io);
+std::string status_text(const UnitStatus& s);
+
+}

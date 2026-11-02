@@ -1,0 +1,47 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace fd::inst {
+
+constexpr const char* kJournalFile = "journal.txt";
+
+bool journal_key_ok(const std::string& key);
+bool journal_closes(const std::string& key);
+std::string unit_dir(const std::string& data, const std::string& serial);
+
+class Journal {
+public:
+    bool open(const std::string& path, std::string& why);
+    const std::string& path() const { return path_; }
+    bool add(const std::string& key, const std::string& value = "");
+    bool start(const std::string& kind, const std::string& run, int64_t at);
+    bool flow_open() const;
+    std::string flow() const;
+    bool has(const std::string& key) const;
+    bool later(const std::string& key, const std::string& than) const;
+    std::string get(const std::string& key) const;
+    std::string kept(const std::string& key) const;
+    bool bind_unit(const std::string& serial, std::string& why);
+    bool set_folder(const std::string& folder);
+    const std::string& folder() const { return folder_; }
+    bool copy() const;
+    bool load_copy(const std::string& folder, const std::string& serial, std::string& why);
+    const std::vector<std::pair<std::string, std::string>>& lines() const { return lines_; }
+    const std::string& last_error() const { return err_; }
+
+private:
+    void parse(const std::string& text);
+    std::string text() const;
+
+    std::string path_, folder_, err_;
+    std::vector<std::pair<std::string, std::string>> lines_;
+    size_t flow_at_ = 0;
+    bool has_flow_ = false, broken_ = false;
+};
+
+bool journal_unlock_running(const Journal& j);
+
+}

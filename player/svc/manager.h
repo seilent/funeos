@@ -258,6 +258,7 @@ public:
     pid_t card_holder() override;
     void card_resume() override;
     void card_dir(const std::string& path) override;
+    const std::string& card_path() const { return card_dir_; }
     void card_writable(bool on) override;
     void card_masked(bool on) override;
     void card_key(uint64_t key) override;

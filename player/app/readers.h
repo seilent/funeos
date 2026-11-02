@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "../lib/util.h"
 #include "../sys/sys.h"
 
 namespace fa {
@@ -67,7 +68,7 @@ private:
 
     unsigned late_ = 0;
     bool left_ = false, same_ = false;
-    std::string card_;
+    std::string card_, dir_ = kCardDir;
 };
 
 }

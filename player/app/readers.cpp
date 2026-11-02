@@ -204,6 +204,7 @@ void Readers::card_dir(const std::string& name)
 {
     if (stopped)
         return;
+    dir_ = name;
     art->set_card_dir(prefix + name);
     if (svc)
         svc->card_dir(prefix + name);
@@ -245,8 +246,11 @@ void Readers::card_mounted(const std::string& names, bool canonical) { library->
 
 void Readers::card_masked(bool on)
 {
-    if (svc)
-        svc->card_masked(on);
+    if (!svc)
+        return;
+    if (!stopped)
+        svc->card_dir(prefix + dir_);
+    svc->card_masked(on);
 }
 
 void Readers::card_formatted(const FatVolume& v, const std::string& cid) { library->formatted(card_of(v, cid)); }

@@ -1,0 +1,45 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "adb.h"
+#include "fastboot.h"
+
+namespace fd::inst {
+
+constexpr const char* kRunDir = "/tmp/funeos";
+constexpr const char* kDumpMd5 = "/tmp/funeos/funeos.dump.md5";
+constexpr const char* kSetupDir = "/data/funeos/setup";
+constexpr const char* kCard = "/mnt/sd_0";
+constexpr const char* kUpdateDir = "/data/funeos/update";
+constexpr uint64_t kVbmetaZero = 1048576, kMiscZero = 512, kUserdataHead = 4194304;
+
+std::string run_file(const std::string& name);
+std::string trimmed(std::string s);
+std::vector<std::string> lines_of(const std::string& text);
+std::string quoted(const std::string& s);
+
+bool sh(Adb& a, const std::string& cmd, std::string& out, int& rc, uint64_t idle_ms = kAdbMsgMs);
+bool sh_ok(Adb& a, const std::string& cmd, uint64_t idle_ms = kAdbMsgMs);
+std::string sh_text(Adb& a, const std::string& cmd, uint64_t idle_ms = kAdbMsgMs);
+bool sh_cat(Adb& a, const std::string& path, std::string& out);
+bool put_text(Adb& a, const std::string& path, const std::vector<std::string>& lines);
+
+struct SlotVars {
+    bool ok = false;
+    std::string successful, unbootable;
+    int tries = -1;
+};
+
+std::string fb_var(Fastboot& fb, const std::string& name, bool& ok);
+SlotVars slot_vars(Fastboot& fb, int index);
+bool part_bytes(Fastboot& fb, const std::string& name, uint64_t& bytes);
+
+std::string md5_cmd(const std::string& name, uint64_t bytes);
+std::string dump_cmd(const std::string& name);
+std::string dump_disk_cmd(uint64_t offset, uint64_t bytes);
+bool unit_md5(Adb& a, const std::string& name, uint64_t bytes, std::string& md5, uint64_t idle_ms);
+bool parse_sum(const std::string& line, std::string& md5, uint64_t& bytes);
+
+}

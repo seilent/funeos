@@ -1,0 +1,117 @@
+#include "evidence.h"
+
+#include <vector>
+
+namespace fd::inst {
+
+FState read_f_state(Fastboot& fb, const Orientation& o)
+{
+    FState f;
+    SlotVars v = slot_vars(fb, o.f());
+    bool cur = false;
+    f.current = fb_var(fb, "current-slot", cur);
+    f.successful = v.successful;
+    f.unbootable = v.unbootable;
+    f.tries = v.tries;
+    f.ok = v.ok && cur;
+    return f;
+}
+
+std::string f_state_text(const FState& f)
+{
+    return f.successful + " " + std::to_string(f.tries) + " " + f.unbootable + " " + f.current;
+}
+
+bool f_state_parse(const std::string& text, FState& f)
+{
+    std::vector<std::string> w;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t sp = text.find(' ', at);
+        w.push_back(text.substr(at, sp == std::string::npos ? std::string::npos : sp - at));
+        if (sp == std::string::npos)
+            break;
+        at = sp + 1;
+    }
+    if (w.size() != 4 || w[1].empty() || w[1].size() > 3 || w[1].find_first_not_of("0123456789") != std::string::npos)
+        return false;
+    f = FState();
+    f.successful = w[0];
+    f.tries = std::stoi(w[1]);
+    f.unbootable = w[2];
+    f.current = w[3];
+    f.ok = true;
+    return true;
+}
+
+bool f_state_before_unlock(const Journal& j, FState& f)
+{
+    size_t fi = 0, ui = 0, i = 0;
+    std::string text;
+    for (const auto& l : j.lines()) {
+        i++;
+        if (l.first == "f_state") {
+            fi = i;
+            text = l.second;
+        } else if (l.first == "unlock_start") {
+            ui = i;
+        }
+    }
+    return fi && ui > fi && f_state_parse(text, f);
+}
+
+bool f_never_used(const FState& f, const Orientation& o)
+{
+    return f.ok && f.tries == kFactoryTries && f.successful == "no" && f.unbootable == "no" &&
+           slot_index(f.current) == o.s();
+}
+
+bool kept_record(const Journal& j)
+{
+    std::string k = j.kept("kept");
+    return k.rfind("done ", 0) == 0 || k.rfind("full_stock_restored ", 0) == 0;
+}
+
+std::string stock_fallback(const SlotVars& s, bool stock_seen, bool stock_verified)
+{
+    if (!s.ok)
+        return "the stock copy's A/B state did not read";
+    if (s.unbootable != "no")
+        return "the stock copy reads unbootable";
+    if (s.successful == "yes")
+        return "";
+    if (s.tries < kStockTriesMin)
+        return "the stock copy has " + std::to_string(s.tries) + " boot tries left";
+    if (!stock_seen && !stock_verified)
+        return "the stock copy was not seen running";
+    return "";
+}
+
+StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, bool with_system)
+{
+    StockCheck c;
+    std::string v, m4;
+    bool vr = unit_md5(a, o.s_part("vendor"), kVendorBytes, v, kMd5BigMs);
+    bool mr = unit_md5(a, o.s_part("m4_os"), kM4osBytes, m4, kAdbMsgMs);
+    c.read_ok = vr && mr;
+    c.source_ok = c.read_ok && v == m.vendor.md5 && m4 == m.m4_os.md5;
+    for (const StockRelock& r : m.relock) {
+        if (r.name == "system" && !with_system)
+            continue;
+        std::string got;
+        bool ok = r.name == "vendor" ? vr : unit_md5(a, o.s_part(r.name), r.bytes, got, kMd5BigMs);
+        if (r.name == "vendor")
+            got = v;
+        if (!ok)
+            c.read_ok = false;
+        if (!ok || got != r.md5) {
+            c.mismatch = r.name;
+            break;
+        }
+    }
+    if (m.relock.empty())
+        c.mismatch = "relock rows";
+    return c;
+}
+
+}

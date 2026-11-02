@@ -4,6 +4,7 @@
 
 #include "adb.h"
 #include "fastboot.h"
+#include "gates.h"
 #include "journal.h"
 #include "lock.h"
 #include "os.h"
@@ -30,8 +31,6 @@ std::string lower(std::string s)
     return s;
 }
 
-constexpr const char* kBusyText = "Another program uses the player's connection (often adb or fastboot). Close it.";
-
 std::string open_state(UsbError e)
 {
 #ifdef _WIN32
@@ -44,7 +43,7 @@ std::string open_state(UsbError e)
 void open_failed(UnitStatus& st, const char* what, UsbError e)
 {
     st.state = open_state(e);
-    st.notes.push_back(st.state == "busy" ? std::string(kBusyText) : std::string(what) + " open: " + usb_error_name(e));
+    st.notes.push_back(st.state == "busy" ? gate_text(Gate::Busy) : std::string(what) + " open: " + usb_error_name(e));
 }
 
 std::string busy_unlock_serial(const std::string& data)
@@ -114,11 +113,11 @@ void stock_orientation(StatusIo& io, UnitStatus& st, const std::string& slot)
     }
     int c = version_cmp(st.version, m->version);
     if (c < 0) {
-        st.notes.push_back("Update the player to " + m->version + " with Sony's updater first, then run this again.");
+        st.notes.push_back(fill(kStopUpdateFirst, {m->version}));
         return;
     }
     if (c > 0) {
-        st.notes.push_back("This Android version is not supported yet.");
+        st.notes.push_back(kStopNotSupported);
         return;
     }
     Orientation o = Orientation::stock_on(slot);
@@ -145,9 +144,7 @@ void stock_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
             std::string fp = io.key->fingerprint();
             st.state = "stock-unauth";
             st.fingerprint = fp;
-            st.notes.push_back("Unlock the player's screen. In \"Allow USB debugging?\", tick Always allow from this "
-                               "computer, then OK. The key ends in " +
-                               fp.substr(fp.size() > 8 ? fp.size() - 8 : 0) + ".");
+            st.notes.push_back(gate_text(Gate::Allow, {fp.substr(fp.size() > 8 ? fp.size() - 8 : 0)}));
             return;
         }
         st.state = "error";
@@ -357,13 +354,13 @@ UnitStatus unit_status(StatusIo& io)
             units.push_back(d);
     if (units.empty()) {
         st.state = "none";
-        st.notes.push_back("Connect the player to this computer with a USB data cable and turn it on.");
+        st.notes.push_back(gate_text(Gate::Plug));
         return st;
     }
     for (const UsbDevice& d : units)
         if (unit_tail(d) != unit_tail(units[0]) || (units.size() > 1 && unit_tail(d).empty())) {
             st.state = "two-units";
-            st.notes.push_back("More than one player is connected. Disconnect the others.");
+            st.notes.push_back(gate_text(Gate::One));
             return st;
         }
     const UsbDevice& d = units[0];
@@ -373,11 +370,10 @@ UnitStatus unit_status(StatusIo& io)
     if (d.access == UsbError::Access) {
 #ifdef _WIN32
         st.state = "busy";
-        st.notes.push_back(kBusyText);
+        st.notes.push_back(gate_text(Gate::Busy));
 #else
         st.state = "noperm";
-        st.notes.push_back("Linux does not let this program open the player. Run once: " + udev_command() +
-                           ", then reconnect the player.");
+        st.notes.push_back(gate_text(Gate::Udev, {udev_command()}));
 #endif
         return st;
     }
@@ -385,16 +381,14 @@ UnitStatus unit_status(StatusIo& io)
         st.state = k == UnitKind::StockAdb   ? "stock-nodriver"
                    : k == UnitKind::Fastboot ? "fastboot-nodriver"
                                              : "funeos-nodriver";
-        st.notes.push_back("Windows needs a driver for the player's debug connection.");
+        st.notes.push_back(gate_text(Gate::Driver));
         return st;
     }
     switch (k) {
     case UnitKind::StockMtp:
         st.state = "stock-mtp";
         st.mode = "stock Android, USB debugging off";
-        st.notes.push_back("On the player: 1. Settings > About, tap Build number 7 times. 2. Developer options: turn on "
-                           "OEM unlocking and confirm (enter the screen lock PIN if asked). 3. Developer options: turn "
-                           "on USB debugging and confirm.");
+        st.notes.push_back(gate_text(Gate::Prepare));
         break;
     case UnitKind::StockRecovery:
         st.state = "stock-recovery";

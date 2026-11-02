@@ -4,6 +4,7 @@
 #include <cstring>
 #include <vector>
 
+#include "gpt.h"
 #include "os.h"
 #include "stock.h"
 
@@ -36,25 +37,6 @@ bool padded(const uint8_t* p, size_t n, std::string& out)
 
 }
 
-uint32_t upt_crc32(const uint8_t* p, size_t n)
-{
-    static uint32_t table[256];
-    static bool made = false;
-    if (!made) {
-        for (uint32_t i = 0; i < 256; i++) {
-            uint32_t c = i;
-            for (int k = 0; k < 8; k++)
-                c = c & 1 ? 0xedb88320u ^ (c >> 1) : c >> 1;
-            table[i] = c;
-        }
-        made = true;
-    }
-    uint32_t c = 0xffffffffu;
-    for (size_t i = 0; i < n; i++)
-        c = table[(c ^ p[i]) & 0xff] ^ (c >> 8);
-    return c ^ 0xffffffffu;
-}
-
 std::string hex(const uint8_t* p, size_t n)
 {
     static const char* x = "0123456789abcdef";
@@ -74,7 +56,7 @@ std::string upt_parse(const uint8_t* raw, uint64_t file_size, UptHeader& out)
     out.version = le32(raw + 8);
     if (out.version != kUptVersion)
         return "container version " + std::to_string(out.version) + ", want " + std::to_string(kUptVersion);
-    if (le32(raw + kCrcAt) != upt_crc32(raw, kCrcAt))
+    if (le32(raw + kCrcAt) != crc32(raw, kCrcAt))
         return "bad header crc";
     if (le32(raw + 12) != kUptEntries)
         return "container has " + std::to_string(le32(raw + 12)) + " entries, want " + std::to_string(kUptEntries);

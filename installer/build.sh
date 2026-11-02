@@ -47,6 +47,8 @@ mbt_sha=$(pin mbt_sha)
 mbt_dir=$cache/src/mbedtls-$mbt_ver
 read -r usb_ver usb_url usb_sha < <(awk '$1 == "libusb" {print $2, $3, $4}' "$here/deps.txt")
 usb_dir=$cache/src/libusb-$usb_ver
+tool_ver=${FUNEOS_INSTALL_VERSION:-$(git -C "$repo" describe --tags --always --dirty 2> /dev/null || echo dev)}
+[[ $tool_ver =~ ^[A-Za-z0-9._+-]+$ ]] || tool_ver=dev
 
 fetch() {
     local url=$1 dst=$2 sha=$3
@@ -113,7 +115,7 @@ libusb() {
     rm -rf "${dir:?}/libusb-build"
 }
 
-core=(clock os log fastboot adb adbkey release stock slots journal lock awake unit)
+core=(clock os log fastboot adb adbkey release stock slots journal lock awake unit gpt gates ops evidence backup flow restore report)
 
 objects() {
     local dir=$1 cxx=$2 cc=$3 usb=$4
@@ -138,12 +140,15 @@ objects() {
     objs+=("$dir/obj/sig.o")
     if [[ $usb == usb ]]; then
         pool object "$dir/obj/core_usbdev.o" "$cxx" "${flags[@]}" -I"$dir/libusb/include/libusb-1.0" -c "$here/core/usbdev.cpp"
-        pool object "$dir/obj/cli_main.o" "$cxx" "${flags[@]}" -c "$here/cli/main.cpp"
+        pool object "$dir/obj/cli_main.o" "$cxx" "${flags[@]}" "-DFUNEOS_INSTALL_VERSION=\"$tool_ver\"" \
+            -c "$here/cli/main.cpp"
         objs+=("$dir/obj/core_usbdev.o")
         fobjs+=("$dir/obj/cli_main.o")
     else
-        pool object "$dir/obj/fake_fakeunit.o" "$cxx" "${flags[@]}" -c "$here/fake/fakeunit.cpp"
-        tobjs+=("$dir/obj/fake_fakeunit.o")
+        for c in fakeunit fakeshell; do
+            pool object "$dir/obj/fake_$c.o" "$cxx" "${flags[@]}" -c "$here/fake/$c.cpp"
+            tobjs+=("$dir/obj/fake_$c.o")
+        done
         for c in "$here"/tests/*.cpp; do
             o=$dir/obj/test_$(basename "$c" .cpp).o
             pool object "$o" "$cxx" "${flags[@]}" -c "$c"
@@ -179,7 +184,8 @@ linux_build() {
     gen "$dir"
     mkdir -p "$dir/tmp"
     "${pm[@]}" run --rm --network none --memory=14g --cpus=6 -v "$repo:/src:ro" -v "$cache:/cache:ro" -v "$dir:/out" \
-        -e FUNEOS_CACHE=/cache -e TMPDIR=/out/tmp -e OMP_NUM_THREADS="$cj" -e FUNEOS_INSTALLER_INNER=1 "$image" \
+        -e FUNEOS_CACHE=/cache -e TMPDIR=/out/tmp -e OMP_NUM_THREADS="$cj" -e FUNEOS_INSTALLER_INNER=1 \
+        -e FUNEOS_INSTALL_VERSION="$tool_ver" "$image" \
         bash /src/installer/build.sh linux-in
     rm -rf "${dir:?}/tmp"
     local bin=$dir/funeos-install size needed

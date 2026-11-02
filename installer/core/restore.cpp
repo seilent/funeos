@@ -1,0 +1,449 @@
+#include <algorithm>
+
+#include "adb.h"
+#include "evidence.h"
+#include "fastboot.h"
+#include "flow.h"
+#include "gpt.h"
+#include "ops.h"
+#include "os.h"
+
+#include "../../player/lib/md5.h"
+
+namespace fd::inst {
+
+namespace {
+
+std::string file_md5(const std::string& data)
+{
+    Md5 m;
+    m.update(data.data(), data.size());
+    return m.hex();
+}
+
+constexpr int64_t kLockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
+
+}
+
+Flow::Step Flow::restore_dispatch(const Seen& s)
+{
+    if (kind_ == "r1")
+        return r1_step(s);
+    if (kind_ == "r2")
+        return r2_step(s);
+    return r3_step(s);
+}
+
+Flow::Step Flow::r1_step(const Seen& s)
+{
+    if (s.kind == UnitKind::StockMtp || s.kind == UnitKind::StockAdb) {
+        if (!j_.has("restore_asked"))
+            return stop("not_funeos", "Android runs on the player. restore android starts from funeOS.");
+        Orientation o = recorded();
+        j_.add("done", unix_text());
+        if (o.valid())
+            j_.add("kept", "done " + o.text() + " " + unix_text());
+        return done("done");
+    }
+    if (s.kind == UnitKind::StockRecovery) {
+        show(Gate::Wipe);
+        return again();
+    }
+    if (s.kind == UnitKind::Fastboot) {
+        Fastboot fb(usb_, io_.clock, io_.log);
+        if (fb.open(s.dev, false) == UsbError::Ok)
+            fb.reboot();
+        return again();
+    }
+    Adb a(usb_, io_.clock, io_.log);
+    Step w;
+    if (!adb_up(s, a, w, false))
+        return w;
+    std::string cmdline;
+    sh_cat(a, "/proc/cmdline", cmdline);
+    if (cmdline_value(cmdline, "androidboot.mode") == "charger") {
+        show(Gate::Charger);
+        return again();
+    }
+    Orientation f = Orientation::funeos_on(cmdline_value(cmdline, "androidboot.slot_suffix"));
+    if (!recorded().valid() && f.valid())
+        j_.add("orientation", f.text());
+    if (!cmdline_has(cmdline, "skip_initramfs")) {
+        show(Gate::RecMenu);
+        return again();
+    }
+    std::string mode = trimmed(sh_text(a, "cat " + run_file("funeos.mode")));
+    if (mode != "normal") {
+        wait_line(kSetupRestarts);
+        return again();
+    }
+    if (!j_.has("restore_asked")) {
+        if (!io_.ui.ask(Ask::Restore, "Android comes back with its original storage. This erases funeOS's data on "
+                                      "the player. Go on?"))
+            return cancelled();
+        if (!unit_lock(a, w))
+            return w;
+        sh_ok(a, "rm -f " + run_file("funeos.restore.end"));
+        unit_unlock(a);
+        if (!j_.add("restore_asked", unix_text()))
+            return journal_failed();
+    }
+    none_line(std::string(kWipePrompt) + " " + kDarkScreen);
+    show(Gate::RestoreUnit);
+    return again();
+}
+
+std::string Flow::gpt_source(std::string& data)
+{
+    std::vector<std::string> paths = {path_join(path_join(unit_dir(io_.data, serial_), "gpt"), "gpt-primary-34.img"),
+                                      path_join(path_join(folder_, "gpt"), "gpt-primary-34.img")};
+    if (!io_.gpt_file.empty())
+        paths.insert(paths.begin(), io_.gpt_file);
+    for (const std::string& p : paths)
+        if (read_file(p, data))
+            return p;
+    return "";
+}
+
+Flow::Step Flow::r2_step(const Seen& s)
+{
+    if (s.kind == UnitKind::StockMtp || s.kind == UnitKind::StockAdb) {
+        if (!j_.has("gpt_written"))
+            return stop("android_runs", "Android runs on the player. restore fastboot is for a player where funeOS "
+                                        "does not start.");
+        Orientation o = recorded();
+        j_.add("done", unix_text());
+        if (o.valid())
+            j_.add("kept", "done " + o.text() + " " + unix_text());
+        return done("done");
+    }
+    if (s.kind == UnitKind::StockRecovery) {
+        show(Gate::Wipe);
+        return again();
+    }
+    if (s.kind == UnitKind::Funeos) {
+        Adb a(usb_, io_.clock, io_.log);
+        Step w;
+        if (!adb_up(s, a, w, false))
+            return w;
+        std::string cmdline, conf;
+        sh_cat(a, "/proc/cmdline", cmdline);
+        if (cmdline_value(cmdline, "androidboot.mode") == "charger") {
+            show(Gate::Charger);
+            return again();
+        }
+        std::string slot = cmdline_value(cmdline, "androidboot.slot_suffix");
+        Orientation f = Orientation::funeos_on(slot);
+        if (!cmdline_has(cmdline, "skip_initramfs") && sh_cat(a, "/etc/funeos/ab.conf", conf) &&
+            conf.find("own=stock") != std::string::npos)
+            f = Orientation::stock_on(slot);
+        if (!f.valid())
+            return fail("funeOS reports no slot");
+        if (recorded() != f)
+            j_.add("orientation", f.text());
+        if (model().empty()) {
+            std::string mm = prop_value(sh_text(a, "cat /vendor/build.prop"), "ro.product.vendor.name");
+            if (mm.empty())
+                mm = sh_text(a, "cat /data/funeos/model");
+            if (!mm.empty())
+                j_.add("model", mm);
+        }
+        if (gate_ == Gate::ToFastboot)
+            gate_ = Gate::None;
+        return to_fastboot(a);
+    }
+    Orientation o = recorded();
+    if (!o.valid())
+        o = Orientation::parse(j_.kept("orientation"));
+    Fastboot fb(usb_, io_.clock, io_.log);
+    UsbError e = fb.open(s.dev, false);
+    if (e != UsbError::Ok)
+        return open_failed(e);
+    if (!o.valid()) {
+        fb.close();
+        show(Gate::ToFastboot);
+        return again();
+    }
+    if (!recorded().valid())
+        j_.add("orientation", o.text());
+    return r2_fastboot(fb, o);
+}
+
+Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
+{
+    bool ok = false;
+    if (j_.has("gpt_written")) {
+        if (!j_.has("r2_active")) {
+            if (!fb.set_active(o.s_slot()).ok())
+                return again();
+            j_.add("r2_active");
+        }
+        none_line(std::string(kWipePrompt) + " " + kDarkScreen);
+        fb.reboot();
+        return again();
+    }
+    std::string data, src = gpt_source(data);
+    if (src.empty())
+        return stop("no_gpt", "No copy of the player's original partition table is on this computer. Pick "
+                              "gpt-primary-34.img from the card's .funeos/a105-gpt folder with --gpt.");
+    GptTable t;
+    std::string why = gpt_parse(data, t);
+    const StockModel* m = rows();
+    if (why.empty() && m)
+        why = gpt_stock_check(t, *m);
+    if (!m)
+        why = "no stock rows for the model " + model();
+    if (!why.empty())
+        return stop("gpt", "The partition table in " + src + " is not the player's original one: " + why + ".");
+    if (fb_var(fb, "unlocked", ok) != "yes")
+        return stop("locked", "The player's loader is locked; this restore needs it unlocked.");
+    const GptEntry* ud = t.find("userdata");
+    uint64_t all = 0, have = 0, kept = 0;
+    if (!ud || !part_bytes(fb, "all", all))
+        return fail("the loader did not give the disk size");
+    if (ud->last > all / kSector - 34)
+        return stop("gpt", "The partition table in " + src + " is larger than this player's disk.");
+    uint64_t ud_bytes = (ud->last - ud->first + 1) * kSector;
+    bool same = !part_bytes(fb, "funeos", kept);
+    for (const GptEntry& e : t.parts) {
+        if (e.name == "userdata")
+            continue;
+        if (!part_bytes(fb, e.name, have) || have != (e.last - e.first + 1) * kSector)
+            return stop("gpt", "The player's " + e.name + " differs from the table in " + src + ".");
+    }
+    if (!part_bytes(fb, "userdata", have) || (same ? have != ud_bytes : have > ud_bytes))
+        return stop("gpt", "The player's userdata differs from the table in " + src + ".");
+    if (!io_.ui.ask(Ask::Restore, std::string("This puts back the player's original partition table. It erases "
+                                              "funeOS's data and Android's storage. ") +
+                                      kKeepConnected + " Go on?"))
+        return cancelled();
+    wait_line(kKeepConnected);
+    std::string w;
+    if (!same) {
+        std::string head(kUserdataHead, '\0');
+        if (!write(fb, "userdata", head, w))
+            return w.empty() ? soft_fail("writing userdata: no answer") : fail("writing " + w);
+    }
+    if (!write(fb, "gpt", data, w))
+        return w.empty() ? soft_fail("writing gpt: no answer") : fail("writing " + w);
+    if (part_bytes(fb, "funeos", kept) || !part_bytes(fb, "userdata", have) || have != ud_bytes)
+        return fail("the table did not read back after the write");
+    j_.add("gpt_written", file_md5(data));
+    j_.copy();
+    return now();
+}
+
+Flow::Step Flow::r3_step(const Seen& s)
+{
+    if (s.kind == UnitKind::StockMtp || s.kind == UnitKind::StockAdb) {
+        if (j_.has("locked")) {
+            Orientation o = recorded();
+            j_.add("full_stock_restored", unix_text());
+            if (o.valid())
+                j_.add("kept", "full_stock_restored " + o.text() + " " + unix_text());
+            return done("full_stock_restored");
+        }
+        if (!j_.has("end_written"))
+            return stop("not_funeos", "Android runs on the player. restore locked starts from funeOS.");
+        if (s.kind == UnitKind::StockMtp) {
+            show(Gate::AndroidSetup);
+            return again();
+        }
+        Adb a(usb_, io_.clock, io_.log);
+        Step w;
+        if (!adb_up(s, a, w, true))
+            return w;
+        none_line(kToLoader);
+        a.reboot_bootloader();
+        return again();
+    }
+    if (s.kind == UnitKind::StockRecovery) {
+        show(Gate::Wipe);
+        return again();
+    }
+    if (s.kind == UnitKind::Fastboot) {
+        Orientation o = recorded();
+        bool busy = j_.flow_open() && j_.later("lock_start", "lock_done");
+        Fastboot fb(usb_, io_.clock, io_.log);
+        UsbError e = fb.open(s.dev, busy);
+        if (e != UsbError::Ok)
+            return open_failed(e);
+        if (busy)
+            return lock_wait(fb);
+        if (!o.valid()) {
+            fb.reboot();
+            return again();
+        }
+        return r3_fastboot(fb, o);
+    }
+    Adb a(usb_, io_.clock, io_.log);
+    Step w;
+    if (!adb_up(s, a, w, false))
+        return w;
+    std::string cmdline;
+    sh_cat(a, "/proc/cmdline", cmdline);
+    if (cmdline_value(cmdline, "androidboot.mode") == "charger") {
+        show(Gate::Charger);
+        return again();
+    }
+    std::string slot = cmdline_value(cmdline, "androidboot.slot_suffix"), conf;
+    Orientation f = Orientation::funeos_on(slot);
+    if (!cmdline_has(cmdline, "skip_initramfs") && sh_cat(a, "/etc/funeos/ab.conf", conf) &&
+        conf.find("own=stock") != std::string::npos)
+        f = Orientation::stock_on(slot);
+    if (!f.valid())
+        return fail("funeOS reports no slot");
+    if (!recorded().valid())
+        j_.add("orientation", f.text());
+    else if (recorded() != f)
+        return fail("funeOS runs from the copy recorded as Android's");
+    if (!cmdline_has(cmdline, "skip_initramfs")) {
+        show(Gate::RecMenu);
+        return again();
+    }
+    if (j_.get("model").empty()) {
+        std::string mm = prop_value(sh_text(a, "cat /vendor/build.prop"), "ro.product.vendor.name");
+        if (!mm.empty())
+            j_.add("model", mm);
+    }
+    return r3_funeos(a, f);
+}
+
+Flow::Step Flow::r3_funeos(Adb& a, const Orientation& o)
+{
+    std::string mode = trimmed(sh_text(a, "cat " + run_file("funeos.mode")));
+    if (mode != "normal") {
+        wait_line(kSetupRestarts);
+        return again();
+    }
+    if (!io_.dev_boot_stock.empty() && !release_build() && !j_.has("dev_boot"))
+        return to_fastboot(a);
+    const StockModel* m = rows();
+    if (!m || m->relock.empty())
+        return stop("rows", "This installer has no relock rows for " + model() + ".");
+    if (!relock_checked_) {
+        wait_line("Checking Android's copy. This takes a few minutes.");
+        StockCheck c = check_stock_slot(a, *m, o, true);
+        if (!c.read_ok)
+            return fail("Android's copy did not read");
+        if (!c.mismatch.empty())
+            return stop("relock_row", fill(kStopRelockPart, {c.mismatch}));
+        relock_checked_ = true;
+        j_.add("relock_rows", "ok");
+    }
+    if (!j_.has("relock_asked")) {
+        if (!io_.ui.ask(Ask::Relock, "This erases funeOS's data and Android's storage, then locks the player's loader "
+                                     "with Sony's Android. Go on?"))
+            return cancelled();
+        if (!j_.add("relock_asked", unix_text()))
+            return journal_failed();
+    }
+    Step w;
+    if (!unit_lock(a, w))
+        return w;
+    std::string boot = sh_text(a, "cat /proc/sys/kernel/random/boot_id"), t = sh_text(a, "date +%s");
+    bool set = !boot.empty() && !t.empty() && put_text(a, run_file("funeos.restore.end"), {"fastboot " + boot + " " + t});
+    unit_unlock(a);
+    if (!set)
+        return fail("the way back to the loader was not set on the player");
+    if (!j_.has("end_written"))
+        j_.add("end_written", unix_text());
+    none_line(kToLoader);
+    show(Gate::RestoreUnit);
+    return again();
+}
+
+Flow::Step Flow::r3_fastboot(Fastboot& fb, const Orientation& o)
+{
+    bool ok = false;
+    std::string why;
+    if (!io_.dev_boot_stock.empty() && !release_build() && !j_.has("dev_boot")) {
+        std::string data;
+        const StockModel* m = rows();
+        const StockRelock* b = m ? m->relock_row("boot") : nullptr;
+        if (!b || !read_file(io_.dev_boot_stock, data) || data.size() != b->bytes || file_md5(data) != b->md5)
+            return stop("dev_boot", "The file is not this model's stock boot image.");
+        if (slot_index(fb_var(fb, "current-slot", ok)) != o.f() || fb_var(fb, "slot-unbootable:" + o.f_slot(), ok) != "no")
+            return fail("the funeOS copy is not the active one");
+        if (!write(fb, o.s_part("boot"), data, why))
+            return stop("dev_boot", "Stay in fastboot and run the step again. " + why);
+        j_.add("dev_boot", unix_text());
+        fb.reboot();
+        return again();
+    }
+    if (j_.has("locked")) {
+        fb.reboot();
+        return again();
+    }
+    if (!j_.has("end_written")) {
+        fb.reboot();
+        return again();
+    }
+    uint64_t kept = 0;
+    if (part_bytes(fb, "funeos", kept)) {
+        fb.reboot();
+        return again();
+    }
+    if (!relock_checked_)
+        return stop("relock_run", "The lock checks run in funeOS, and the installer restarted after the way back. "
+                                  "Install funeOS again, then run restore locked.");
+    if (fb_var(fb, "unlocked", ok) != "yes")
+        return fail("the loader is already locked");
+    if (fb_ability(fb.unlock_ability()) != 1)
+        return stop("ability", "The player's loader does not allow the lock and unlock now.");
+    SlotVars s = slot_vars(fb, o.s());
+    reads_.push_back("stock slot successful " + s.successful + " tries " + std::to_string(s.tries) + " unbootable " +
+                     s.unbootable);
+    if (!s.ok || s.unbootable != "no")
+        return stop("fallback", "Android's copy is not bootable; the player is not locked.");
+    uint64_t vbs = 0;
+    if (!part_bytes(fb, o.f_part("vbmeta"), vbs))
+        return fail("the loader did not give the vbmeta size");
+    std::string zero(std::min<uint64_t>(kVbmetaZero, vbs), '\0');
+    if (!write(fb, o.f_part("vbmeta"), zero, why))
+        return why.empty() ? soft_fail("writing " + o.f_part("vbmeta") + ": no answer") : fail("writing " + why);
+    j_.add("vbmeta_zero", unix_text());
+    wait_line(kLocking);
+    if (!j_.add("lock_start", unix_text()))
+        return journal_failed();
+    FbReply r = fb.flashing_lock();
+    if (r.status == FbStatus::Fail) {
+        j_.add("lock_done", "no " + unix_text());
+        return stop("lock", "The player refused the lock: " + r.text);
+    }
+    if (!r.ok())
+        return again();
+    bool locked = fb_var(fb, "unlocked", ok) == "no";
+    j_.add("lock_done", (locked ? std::string() : std::string("no ")) + unix_text());
+    if (!locked)
+        return fail("the loader still reads unlocked");
+    j_.add("locked", unix_text());
+    none_line(std::string(kWipePrompt) + " " + kDarkScreen);
+    fb.reboot();
+    return again();
+}
+
+Flow::Step Flow::lock_wait(Fastboot& fb)
+{
+    fb.drain();
+    bool ok = false;
+    std::string v = fb_var(fb, "unlocked", ok);
+    if (!ok) {
+        if (io_.clock.unix_s() - journal_time(j_.get("lock_start")) < kLockWaitS) {
+            wait_line(kLocking);
+            return again();
+        }
+        j_.add("lock_done", "lost " + unix_text());
+        show(Gate::Reconnect);
+        return again();
+    }
+    j_.add("lock_done", (v == "no" ? std::string() : std::string("no ")) + unix_text());
+    if (v != "no")
+        return fail("the loader still reads unlocked after the lock");
+    j_.add("locked", unix_text());
+    none_line(std::string(kWipePrompt) + " " + kDarkScreen);
+    fb.reboot();
+    return again();
+}
+
+}

@@ -1,0 +1,122 @@
+#include "gates.h"
+
+namespace fd::inst {
+
+namespace {
+
+struct Row {
+    Gate g;
+    const char* name;
+    const char* text;
+};
+
+const Row kRows[] = {
+    {Gate::None, "", ""},
+    {Gate::Plug, "G_PLUG", "Connect the player to this computer with a USB data cable and turn it on."},
+    {Gate::Prepare, "G_PREPARE",
+     "On the player: 1. Settings > About, tap Build number 7 times. 2. Developer options: turn on OEM unlocking and "
+     "confirm (enter the screen lock PIN if asked). 3. Developer options: turn on USB debugging and confirm."},
+    {Gate::Driver, "G_DRIVER",
+     "Windows needs a driver for the player's debug connection. Select Install driver, then Yes in the Windows "
+     "prompt. A standard account needs an administrator's password here."},
+    {Gate::Allow, "G_ALLOW",
+     "Unlock the player's screen. In \"Allow USB debugging?\", tick Always allow from this computer, then OK. The key "
+     "ends in {0}. No question on the player: disconnect the cable and connect it again."},
+    {Gate::OemUnlock, "G_OEMUNLOCK", "Developer options: turn on OEM unlocking and confirm."},
+    {Gate::Battery, "G_BATTERY", "Charge the player to 50 % (now {0} %). Leave it connected."},
+    {Gate::Space, "G_SPACE", "This needs {0} GB free on {1} (now {2} GB). Free space or choose another folder."},
+    {Gate::Setup, "G_SETUP", "On the player: choose the internal storage size, then set up storage, then erase and set up."},
+    {Gate::SetupBattery, "G_SETUP_BATTERY",
+     "The player wants 50 % charge for the setup. Leave it connected, then choose set up storage again."},
+    {Gate::Wipe, "G_WIPE",
+     "The player shows Android recovery. Pick Wipe data/factory reset with the volume keys, press the power key, "
+     "confirm."},
+    {Gate::AndroidSetup, "G_ANDROID_SETUP",
+     "Android starts as new. Finish its first screens, then turn on USB debugging again: Settings > About, tap Build "
+     "number 7 times; Developer options > USB debugging."},
+    {Gate::Charger, "G_CHARGER", "The player is charging while off. Hold the power key until it starts."},
+    {Gate::Card, "G_CARD", "The player shares its card as USB storage. On the player, leave USB storage."},
+    {Gate::RecMenu, "G_RECMENU",
+     "The player shows the funeOS recovery menu. Choose BOOT FUNEOS (volume keys to move, power key to choose)."},
+    {Gate::ToFastboot, "G_TO_FASTBOOT",
+     "If the player is on, hold the power key until it turns off. Then hold Volume down and press the power key until "
+     "the funeOS recovery menu shows, and choose REBOOT TO FASTBOOT."},
+    {Gate::Reconnect, "G_RECONNECT", "Disconnect the cable and connect it again."},
+    {Gate::RestoreUnit, "G_RESTORE_UNIT",
+     "On the player: Settings > System > restore android storage, then erase and restore."},
+    {Gate::DevLock, "G_DEVLOCK", "Another tool is working on the player. Wait for it or close it."},
+    {Gate::Busy, "G_BUSY", "Another program uses the player's connection (often adb or fastboot). Close it."},
+    {Gate::Udev, "G_UDEV", "Linux does not let this program open the player. Run once: {0}, then reconnect the player."},
+    {Gate::One, "G_ONE", "More than one player is connected. Disconnect the others."},
+    {Gate::Same, "G_SAME",
+     "This is another player (serial {0}). Connect the player you started with, or start over with this one."},
+    {Gate::Wait, "", "{0}"},
+};
+
+}
+
+const char* const kKeepAwake = "Keep this computer awake and its lid open while it works.";
+const char* const kUnlocking = "Unlocking, about 2 minutes. Keep the cable in. If the player asks to confirm, confirm it.";
+const char* const kToLoader = "The player restarts into its loader; the screen may stay dark.";
+const char* const kAfterWrites = "The player restarts. It shows an unlocked notice for about 10 s.";
+const char* const kSetupRestarts = "The player sets up its storage and restarts twice.";
+const char* const kWipePrompt = "If the player shows Android recovery asking to wipe data: pick Wipe data/factory reset "
+                                "with the volume keys, press the power key, confirm.";
+const char* const kDarkScreen = "If the screen stays dark, hold the power key until the player restarts.";
+const char* const kScreenOff = "If the screen is off, press the power key.";
+const char* const kUsbCancel = "If the player asks about USB, choose CANCEL.";
+const char* const kUpdating = "The player is updating, wait.";
+const char* const kLocking = "Locking the player, about 1 minute. Keep the cable in.";
+const char* const kUnplugged = "The player was disconnected. Connect it again; the installer goes on where it was.";
+
+const char* const kStopOutsideUpdate = "Android was updated on this player since the installer last ran; start again.";
+const char* const kStopNotSupported = "This Android version is not supported yet.";
+const char* const kStopNeverUsed =
+    "The Android copy funeOS would go to was never used on this player, so it may hold no working loader; funeOS "
+    "cannot go there yet. Nothing was changed. This check is a precaution not yet tested on such a player.";
+const char* const kStopWentBack =
+    "funeOS did not start; the player went back to Android. Either funeOS stopped before its first minute, or the "
+    "player's loader for the copy funeOS was written to did not load. Run install again to try once more.";
+const char* const kStopWentBackAgain =
+    "funeOS could not start from the copy it was written to. Android works as before on the other copy. The loader of "
+    "the copy funeOS was written to may not work (not checked yet).";
+const char* const kStopCrashNet = "funeOS does not start on the player.";
+const char* const kStopUpdateFirst = "Update the player to {0} with Sony's updater first, then run this again.";
+const char* const kOneCopyReplaced =
+    "One of the player's two Android copies is replaced by funeOS and is not in the backup; the other stays.";
+const char* const kNoLockedRestore =
+    "Android's boot image is not Sony's stock for this model; the locked restore is not available.";
+const char* const kStopRelockPart = "Android's {0} is not Sony's stock for this model, so the player cannot be relocked. "
+                                    "Restore Android without relocking instead.";
+const char* const kUncheckedCopy = "The player was unlocked outside the installer, so the copy funeOS goes to could not "
+                                   "be checked.";
+const char* const kKeepConnected = "Do not turn the player off now. Keep it connected; this restarts the step.";
+
+const char* gate_name(Gate g)
+{
+    for (const Row& r : kRows)
+        if (r.g == g)
+            return r.name;
+    return "";
+}
+
+std::string fill(const std::string& text, const std::vector<std::string>& args)
+{
+    std::string t = text;
+    for (size_t i = 0; i < args.size(); i++) {
+        std::string mark = "{" + std::to_string(i) + "}";
+        for (size_t at = t.find(mark); at != std::string::npos; at = t.find(mark, at + args[i].size()))
+            t.replace(at, mark.size(), args[i]);
+    }
+    return t;
+}
+
+std::string gate_text(Gate g, const std::vector<std::string>& args)
+{
+    for (const Row& r : kRows)
+        if (r.g == g)
+            return fill(r.text, args);
+    return "";
+}
+
+}

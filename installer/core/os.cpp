@@ -5,6 +5,7 @@
 #include <vector>
 
 #ifdef _WIN32
+#include <io.h>
 #include <windows.h>
 #include <ntsecapi.h>
 #else
@@ -13,6 +14,7 @@
 #include <limits.h>
 #include <sys/random.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #endif
 
@@ -63,6 +65,31 @@ std::wstring wide(const std::string& s)
     std::wstring w((size_t)n, L'\0');
     MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n);
     return w;
+}
+
+std::wstring wpath(const std::string& path)
+{
+    std::string p = path;
+    for (char& c : p)
+        if (c == '/')
+            c = '\\';
+    if (p.rfind("\\\\?\\", 0) == 0)
+        return wide(p);
+    std::wstring w = wide(p);
+    DWORD n = w.empty() ? 0 : GetFullPathNameW(w.c_str(), 0, nullptr, nullptr);
+    if (n) {
+        std::wstring full(n, L'\0');
+        DWORD m = GetFullPathNameW(w.c_str(), n, &full[0], nullptr);
+        if (m && m < n) {
+            full.resize(m);
+            p = narrow(full.c_str());
+        }
+    }
+    if (p.size() > 2 && p[1] == ':' && p[2] == '\\')
+        return wide("\\\\?\\" + p);
+    if (p.rfind("\\\\", 0) == 0)
+        return wide("\\\\?\\UNC\\" + p.substr(2));
+    return wide(p);
 }
 
 std::string narrow(const wchar_t* s)
@@ -125,7 +152,7 @@ bool make_dirs(const std::string& path)
 #ifdef _WIN32
         if (part.back() == ':')
             continue;
-        if (!CreateDirectoryW(wide(part).c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
+        if (!CreateDirectoryW(wpath(part).c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
             return false;
 #else
         if (mkdir(part.c_str(), 0755) != 0 && errno != EEXIST)
@@ -138,7 +165,7 @@ bool make_dirs(const std::string& path)
 bool file_exists(const std::string& path)
 {
 #ifdef _WIN32
-    return GetFileAttributesW(wide(path).c_str()) != INVALID_FILE_ATTRIBUTES;
+    return GetFileAttributesW(wpath(path).c_str()) != INVALID_FILE_ATTRIBUTES;
 #else
     struct stat st;
     return stat(path.c_str(), &st) == 0;
@@ -149,7 +176,7 @@ bool file_size(const std::string& path, uint64_t& size)
 {
 #ifdef _WIN32
     WIN32_FILE_ATTRIBUTE_DATA a;
-    if (!GetFileAttributesExW(wide(path).c_str(), GetFileExInfoStandard, &a) ||
+    if (!GetFileAttributesExW(wpath(path).c_str(), GetFileExInfoStandard, &a) ||
         (a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
         return false;
     size = (uint64_t)a.nFileSizeHigh << 32 | a.nFileSizeLow;
@@ -166,7 +193,7 @@ bool file_size(const std::string& path, uint64_t& size)
 FILE* open_file(const std::string& path, const char* mode)
 {
 #ifdef _WIN32
-    return _wfopen(wide(path).c_str(), wide(mode).c_str());
+    return _wfopen(wpath(path).c_str(), wide(mode).c_str());
 #else
     return fopen(path.c_str(), mode);
 #endif
@@ -192,7 +219,7 @@ bool write_file(const std::string& path, const std::string& data, bool owner_onl
     std::string tmp = path + ".part";
 #ifdef _WIN32
     (void)owner_only;
-    std::wstring wt = wide(tmp);
+    std::wstring wt = wpath(tmp);
     HANDLE h = CreateFileW(wt.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE)
         return false;
@@ -200,7 +227,7 @@ bool write_file(const std::string& path, const std::string& data, bool owner_onl
     bool ok = data.empty() || (WriteFile(h, data.data(), (DWORD)data.size(), &w, nullptr) && w == data.size());
     ok = ok && FlushFileBuffers(h);
     CloseHandle(h);
-    ok = ok && MoveFileExW(wt.c_str(), wide(path).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+    ok = ok && MoveFileExW(wt.c_str(), wpath(path).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
     if (!ok)
         DeleteFileW(wt.c_str());
     return ok;
@@ -220,7 +247,7 @@ bool write_file(const std::string& path, const std::string& data, bool owner_onl
 bool append_sync(const std::string& path, const std::string& data)
 {
 #ifdef _WIN32
-    HANDLE h = CreateFileW(wide(path).c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
+    HANDLE h = CreateFileW(wpath(path).c_str(), FILE_APPEND_DATA, FILE_SHARE_READ, nullptr, OPEN_ALWAYS,
                            FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE)
         return false;
@@ -242,9 +269,53 @@ bool append_sync(const std::string& path, const std::string& data)
 bool remove_file(const std::string& path)
 {
 #ifdef _WIN32
-    return DeleteFileW(wide(path).c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
+    return DeleteFileW(wpath(path).c_str()) || GetLastError() == ERROR_FILE_NOT_FOUND;
 #else
     return unlink(path.c_str()) == 0 || errno == ENOENT;
+#endif
+}
+
+bool rename_file(const std::string& from, const std::string& to)
+{
+#ifdef _WIN32
+    return MoveFileExW(wpath(from).c_str(), wpath(to).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+#else
+    return rename(from.c_str(), to.c_str()) == 0 && sync_dir(to);
+#endif
+}
+
+bool flush_file(FILE* f)
+{
+    if (fflush(f) != 0)
+        return false;
+#ifdef _WIN32
+    return _commit(_fileno(f)) == 0;
+#else
+    return fsync(fileno(f)) == 0;
+#endif
+}
+
+uint64_t free_space(const std::string& dir)
+{
+    std::string d = dir;
+    while (!d.empty() && !file_exists(d) && dir_of(d) != d)
+        d = dir_of(d);
+#ifdef _WIN32
+    ULARGE_INTEGER free;
+    return GetDiskFreeSpaceExW(wpath(d).c_str(), &free, nullptr, nullptr) ? free.QuadPart : 0;
+#else
+    struct statvfs v;
+    return statvfs(d.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
+#endif
+}
+
+std::string home_dir()
+{
+#ifdef _WIN32
+    return narrow(_wgetenv(L"USERPROFILE"));
+#else
+    const char* h = getenv("HOME");
+    return h ? h : "";
 #endif
 }
 
@@ -253,7 +324,7 @@ std::vector<std::string> list_dir(const std::string& dir)
     std::vector<std::string> out;
 #ifdef _WIN32
     WIN32_FIND_DATAW f;
-    HANDLE h = FindFirstFileW(wide(path_join(dir, "*")).c_str(), &f);
+    HANDLE h = FindFirstFileW(wpath(path_join(dir, "*")).c_str(), &f);
     if (h == INVALID_HANDLE_VALUE)
         return out;
     do {

@@ -1,0 +1,145 @@
+#include "ops.h"
+
+#include "slots.h"
+
+namespace fd::inst {
+
+std::string run_file(const std::string& name) { return std::string(kRunDir) + "/" + name; }
+
+std::string trimmed(std::string s)
+{
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r' || s.back() == ' ' || s.back() == '\t'))
+        s.pop_back();
+    size_t at = 0;
+    while (at < s.size() && (s[at] == ' ' || s[at] == '\t'))
+        at++;
+    return s.substr(at);
+}
+
+std::vector<std::string> lines_of(const std::string& text)
+{
+    std::vector<std::string> out;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t end = text.find('\n', at);
+        std::string l = text.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        if (!l.empty() && l.back() == '\r')
+            l.pop_back();
+        out.push_back(l);
+        if (end == std::string::npos)
+            break;
+        at = end + 1;
+    }
+    return out;
+}
+
+std::string quoted(const std::string& s)
+{
+    std::string q = "'";
+    for (char c : s)
+        q += c == '\'' ? std::string("'\\''") : std::string(1, c);
+    return q + "'";
+}
+
+bool sh(Adb& a, const std::string& cmd, std::string& out, int& rc, uint64_t idle_ms)
+{
+    return a.run(cmd, out, rc, idle_ms);
+}
+
+bool sh_ok(Adb& a, const std::string& cmd, uint64_t idle_ms)
+{
+    std::string out;
+    int rc = -1;
+    return a.run(cmd, out, rc, idle_ms) && rc == 0;
+}
+
+std::string sh_text(Adb& a, const std::string& cmd, uint64_t idle_ms)
+{
+    std::string out;
+    int rc = -1;
+    return a.run(cmd, out, rc, idle_ms) && rc == 0 ? trimmed(out) : "";
+}
+
+bool sh_cat(Adb& a, const std::string& path, std::string& out)
+{
+    int rc = -1;
+    out.clear();
+    return a.run("cat " + path, out, rc) && rc == 0;
+}
+
+bool put_text(Adb& a, const std::string& path, const std::vector<std::string>& lines)
+{
+    std::string cmd = "printf '%s\\n'";
+    for (const std::string& l : lines)
+        cmd += " " + quoted(l);
+    return sh_ok(a, cmd + " > " + path + ".tmp && mv " + path + ".tmp " + path);
+}
+
+std::string fb_var(Fastboot& fb, const std::string& name, bool& ok)
+{
+    FbReply r = fb.getvar(name);
+    ok = r.ok();
+    return ok ? r.text : "";
+}
+
+SlotVars slot_vars(Fastboot& fb, int index)
+{
+    SlotVars v;
+    std::string l = slot_letter(index);
+    bool a = false, b = false, c = false;
+    v.successful = fb_var(fb, "slot-successful:" + l, a);
+    v.unbootable = fb_var(fb, "slot-unbootable:" + l, b);
+    std::string t = fb_var(fb, "slot-retry-count:" + l, c);
+    uint64_t n = 0;
+    if (c && fb_number(t, n))
+        v.tries = (int)n;
+    v.ok = a && b && c && v.tries >= 0;
+    return v;
+}
+
+bool part_bytes(Fastboot& fb, const std::string& name, uint64_t& bytes)
+{
+    bool ok = false;
+    std::string t = fb_var(fb, "partition-size:" + name, ok);
+    return ok && fb_number(t, bytes);
+}
+
+std::string md5_cmd(const std::string& name, uint64_t bytes)
+{
+    return "funeos-abrefill md5 " + name + (bytes ? " " + std::to_string(bytes) : std::string());
+}
+
+std::string dump_cmd(const std::string& name)
+{
+    return "funeos-abrefill dump " + name + " " + kDumpMd5 + " 2>/dev/null";
+}
+
+std::string dump_disk_cmd(uint64_t offset, uint64_t bytes)
+{
+    return "funeos-abrefill dump disk " + std::to_string(offset) + " " + std::to_string(bytes) + " " + kDumpMd5 +
+           " 2>/dev/null";
+}
+
+bool parse_sum(const std::string& line, std::string& md5, uint64_t& bytes)
+{
+    size_t sp = line.find(' ');
+    if (sp != 32)
+        return false;
+    md5 = line.substr(0, 32);
+    for (char c : md5)
+        if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f'))
+            return false;
+    std::string n = trimmed(line.substr(33));
+    if (n.empty() || n.find_first_not_of("0123456789") != std::string::npos || n.size() > 19)
+        return false;
+    bytes = std::stoull(n);
+    return true;
+}
+
+bool unit_md5(Adb& a, const std::string& name, uint64_t bytes, std::string& md5, uint64_t idle_ms)
+{
+    uint64_t got = 0;
+    return parse_sum(sh_text(a, md5_cmd(name, bytes), idle_ms), md5, got) && (bytes == 0 || got == bytes);
+}
+
+}

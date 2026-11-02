@@ -31,6 +31,7 @@ public:
     bool load_copy(const std::string& folder, const std::string& serial, std::string& why);
     const std::vector<std::pair<std::string, std::string>>& lines() const { return lines_; }
     const std::string& last_error() const { return err_; }
+    bool broken() const { return broken_; }
 
 private:
     void parse(const std::string& text);
@@ -43,5 +44,6 @@ private:
 };
 
 bool journal_unlock_running(const Journal& j);
+int64_t journal_time(const std::string& v);
 
 }

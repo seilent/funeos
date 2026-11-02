@@ -17,6 +17,10 @@ bool read_file(const std::string& path, std::string& out);
 bool write_file(const std::string& path, const std::string& data, bool owner_only = false);
 bool append_sync(const std::string& path, const std::string& data);
 bool remove_file(const std::string& path);
+bool rename_file(const std::string& from, const std::string& to);
+bool flush_file(FILE* f);
+uint64_t free_space(const std::string& dir);
+std::string home_dir();
 std::vector<std::string> list_dir(const std::string& dir);
 FILE* open_file(const std::string& path, const char* mode);
 bool random_bytes(void* out, size_t n);
@@ -27,6 +31,7 @@ std::string exe_dir();
 
 #ifdef _WIN32
 std::wstring wide(const std::string& s);
+std::wstring wpath(const std::string& path);
 std::string narrow(const wchar_t* s);
 #endif
 

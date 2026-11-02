@@ -45,7 +45,6 @@ struct Release {
     const UptEntry* dtbo_for(const std::string& model) const;
 };
 
-uint32_t upt_crc32(const uint8_t* p, size_t n);
 std::string upt_parse(const uint8_t* raw, uint64_t file_size, UptHeader& out);
 bool release_build();
 ReleasePolicy release_policy();

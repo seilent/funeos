@@ -4139,6 +4139,12 @@ bool App::file_read(FileRead& fr)
     uint64_t id = lib && lyrics_.track < lib->tracks() ? lib->track(lyrics_.track).id : 0;
     if (lyrics_.path.empty() || fr.path != lyrics_.path || (fr.track && fr.track != id))
         return false;
+    if (remote_track(lyrics_.track) && fr.lines.empty() && !fr.sink && svc_send_) {
+        TrackView v = player_->info(lyrics_.track);
+        uint64_t key = 0;
+        if (v.valid && v.kind == RemoteKind::Service && svc_path_key(v.service, v.path, key))
+            svc_send_->lyrics_get(v.service, key);
+    }
     lyrics_.src = std::move(fr.lines);
     lyrics_.plain = std::move(fr.plain);
     lyrics_.span = fr.span;

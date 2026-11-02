@@ -81,6 +81,7 @@ struct SvcPaths {
 };
 
 constexpr size_t kSvcJobsMax = 64;
+constexpr size_t kSvcLyricMisses = 1024, kSvcLyricAsks = 128;
 constexpr int kSvcAskTries = 3;
 constexpr int64_t kSvcTracksSaveMs = 2000;
 
@@ -104,7 +105,8 @@ struct SvcOptions {
     int64_t play_wait_ms = kSvcPlayWaitMs, play_sent_ms = kSvcPlaySentMs;
     int cover_px = 0, picture_px = 0;
     int art_first_ms = 45000, art_next_ms = (int)svcproto::requestTimeoutMs, art_busy_ms = 30000;
-    int64_t art_miss_ms = 24ll * 3600 * 1000;
+    int64_t art_miss_ms = 24ll * 3600 * 1000, lyric_miss_ms = 24ll * 3600 * 1000;
+    size_t lyric_misses = kSvcLyricMisses, lyric_asks = kSvcLyricAsks;
     uint64_t art_cap = kSvcArtCap;
     std::function<void(const std::string& id, const std::string& ref)> on_art;
     std::function<void(const std::string& id, const std::string& ref, const std::string& name,
@@ -320,7 +322,9 @@ private:
         bool seen_on = false;
         int8_t signed_in = -1;
         std::string account;
-        std::set<uint64_t> want_tracks, want_lyrics;
+        std::set<uint64_t> want_tracks;
+        std::deque<uint64_t> want_lyrics;
+        std::vector<std::pair<uint64_t, int64_t>> lyric_miss;
         std::deque<PageAsk> page_out;
         std::deque<FavAsk> fav_out;
         FavAsk fav_get;
@@ -463,6 +467,8 @@ private:
     bool art_on(const std::string& id) const;
     bool art_missed(Slot& s, const std::string& ref, int64_t now);
     void art_miss(Slot& s, const std::string& ref, int64_t now);
+    bool lyric_missed(Slot& s, uint64_t key, int64_t now);
+    void lyric_miss(Slot& s, uint64_t key, int64_t now);
     bool art_want(Slot& s, ArtWant w);
     bool art_out(Slot& s, const std::string& id, const ArtWant& w);
     void art_ask(int64_t now);

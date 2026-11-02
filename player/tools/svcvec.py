@@ -173,7 +173,7 @@ vec('end_changed', H, D, 'END', 0, 70, [('stream', 1), ('gen', 2), ('status', 'c
 vec('end_failed', H, D, 'END', 0, 25, [('stream', 1), ('gen', 2), ('status', 'failed'), ('reason', 'refused')])
 vec('close', F, D, 'CLOSE', 0, 26, [('stream', 1)])
 vec('lyrics_get', F, C, 'LYRICS_GET', 4, 27, [('key', 202)])
-vec('lyrics', H, C, 'LYRICS', 0, 27, [('key', 202), ('synced', True), ('rtl', False), ('text', b'[00:01.00]one\n[00:02.50]two\n')])
+vec('lyrics', H, C, 'LYRICS', 0, 27, [('key', 202), ('text', b'[00:01.00]one\n[00:02.50]two\n')])
 vec('lyrics_none', H, C, 'LYRICS', 0, 28, [('key', 203), ('none', True)])
 vec('art_get', F, C, 'ART_GET', 4, 29, [('art', 'a101'), ('px', 320), ('offset', 0), ('gen', 1)])
 vec('art_data', H, D, 'ART_DATA', 0, 29, [('art', 'a101'), ('total', 6), ('offset', 0), ('data', b'\xff\xd8\xff\xe0\x00\x10'), ('last', True), ('gen', 1)])

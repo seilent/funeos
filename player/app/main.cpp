@@ -8043,10 +8043,8 @@ int main(int argc, char** argv)
                     svc_path = player.path();
                     std::string sid;
                     uint64_t skey = 0;
-                    if (svc_track_key(svc_path, sid, skey)) {
+                    if (svc_track_key(svc_path, sid, skey))
                         svc->track_want(svc_path);
-                        svc->lyrics_get(sid, skey);
-                    }
                 }
                 if (moved || player.queue_rev() != svc_qrev || marks.rev() != svc_mrev) {
                     svc_qrev = player.queue_rev();

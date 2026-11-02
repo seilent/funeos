@@ -75,6 +75,7 @@ Captured on the AP80.
 - TIDAL plays scrobble as card plays
 - Artist photos from the app as the now playing backdrop. Settings > Display > Artist photo. Long press the backdrop to block the photo or pick one on the phone
 - TIDAL rows show covers and artist pictures. A photo from the app wins over the TIDAL picture
+- TIDAL lyrics on now playing. Synced lyrics win, then lyrics from the app over TIDAL's
 - The row menu on TIDAL tracks, albums, playlists and mixes: play, play next, add to queue, shuffle on albums, playlists and mixes
 - TIDAL plays show in History and Quickplay
 - TIDAL plays go to TIDAL's Recently played, whatever the Scrobble setting

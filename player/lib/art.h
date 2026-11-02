@@ -126,7 +126,7 @@ struct FileRead {
     std::vector<LrcLine> lines;
     std::vector<std::string> plain;
     uint64_t track = 0;
-    bool span = false;
+    bool span = false, sink = false;
 };
 
 struct PushJob {
@@ -290,7 +290,7 @@ public:
     uint32_t lyric_jobs() const { return lyric_jobs_.load(); }
     bool lyrics_idle() const { return lyric_done_.load() == lyric_jobs_.load(); }
     LyricsFound lyrics_for(const Snapshot& s, uint32_t t, const std::string& beside);
-    LyricsFound lyrics_for(const TrackView& v);
+    LyricsFound lyrics_for(const TrackView& v, bool* sink = nullptr);
     bool holding()
     {
         std::lock_guard<std::mutex> l(mu_);

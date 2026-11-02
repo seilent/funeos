@@ -559,6 +559,7 @@ void tracks(const SvcMessage& m)
 
 void lyrics(const SvcMessage& m)
 {
+    fprintf(stderr, "lyricsget %016llx\n", (unsigned long long)m.body.u("key"));
     uint64_t key = m.body.u("key") + (lyrics_bad ? 1 : 0);
     DemoTrack t;
     LinkWriter w;
@@ -567,7 +568,7 @@ void lyrics(const SvcMessage& m)
         w.flag(sp::tag::LYRICS::none, true);
     } else {
         std::string text = "[00:00.00]demo " + std::to_string(t.track) + "\n[00:01.00]svcdemo\n";
-        w.flag(sp::tag::LYRICS::synced, true).bytes(sp::tag::LYRICS::text, text.data(), text.size());
+        w.bytes(sp::tag::LYRICS::text, text.data(), text.size());
     }
     send(sp::msg::LYRICS, 0, ++seq, w);
     LinkWriter tw;

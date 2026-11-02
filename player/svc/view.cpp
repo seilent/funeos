@@ -134,6 +134,12 @@ void SvcStream::play_event(const std::string& id, const SvcEvent& e, bool quit)
         m->play_event(id, e, quit);
 }
 
+void SvcStream::lyrics_get(const std::string& id, uint64_t key)
+{
+    if (m)
+        m->lyrics_get(id, key);
+}
+
 SvcArtState SvcStream::cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
                              SvcArtFile& out)
 {

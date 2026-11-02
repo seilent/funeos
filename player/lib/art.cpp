@@ -2498,13 +2498,17 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
     return found;
 }
 
-LyricsFound ArtService::lyrics_for(const TrackView& v)
+LyricsFound ArtService::lyrics_for(const TrackView& v, bool* sink)
 {
     LyricsFound found;
-    auto take = [&found](const std::string& path, LrcSource src) {
+    if (sink)
+        *sink = false;
+    auto take = [&found](const std::string& path, LrcSource src, bool* had) {
         std::vector<uint8_t> b;
         if (!read_file(path, b, kLrcCap))
             return false;
+        if (had)
+            *had = true;
         std::vector<std::string> plain;
         std::vector<LrcLine> lines = lrc_parse(b.data(), b.size(), &plain);
         if (!lines.empty()) {
@@ -2515,10 +2519,10 @@ LyricsFound ArtService::lyrics_for(const TrackView& v)
             found = {{}, std::move(plain), src};
         return false;
     };
-    if (v.path.empty() || card_dir_.empty() || take(lrc_store_path(card_dir_, v.path), LrcSource::Store) ||
-        v.service.empty())
+    if (v.path.empty() || card_dir_.empty() ||
+        take(lrc_store_path(card_dir_, v.path), LrcSource::Store, nullptr) || v.service.empty())
         return found;
-    take(lrc_store_path(card_dir_ + "/svcsink/" + v.service, v.path), LrcSource::Store);
+    take(lrc_store_path(card_dir_ + "/svcsink/" + v.service, v.path), LrcSource::Store, sink);
     return found;
 }
 
@@ -4267,7 +4271,7 @@ void ArtService::run()
         FileRead fr;
         fr.path = std::move(rd.path);
         if (rd.lrc && rd.view) {
-            LyricsFound l = lyrics_for(*rd.view);
+            LyricsFound l = lyrics_for(*rd.view, &fr.sink);
             fr.lines = std::move(l.lines);
             fr.plain = std::move(l.plain);
             fr.status = fr.lines.empty() && fr.plain.empty() ? 0 : 1;

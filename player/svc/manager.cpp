@@ -443,6 +443,13 @@ uint64_t svc_fd_bytes(const std::string& fd_dir, std::set<std::pair<uint64_t, ui
 
 namespace {
 
+using Miss = std::pair<uint64_t, int64_t>;
+
+std::vector<Miss>::iterator miss_at(std::vector<Miss>& v, uint64_t key)
+{
+    return std::lower_bound(v.begin(), v.end(), Miss(key, INT64_MIN));
+}
+
 uint64_t tree_bytes(int at, uid_t uid, int depth, std::set<std::pair<uint64_t, uint64_t>>& seen)
 {
     uint64_t sum = 0;
@@ -533,7 +540,7 @@ struct SvcManager::Run {
         bool done = false;
     };
     std::map<uint64_t, Ask> track_asks;
-    std::set<uint64_t> lyric_asks;
+    std::deque<uint64_t> lyric_asks;
     std::map<uint16_t, PageAsk> page_asks;
     std::map<uint16_t, FavAsk> fav_sets;
     uint16_t get_seq = 0;
@@ -788,6 +795,8 @@ bool SvcManager::clear(const std::string& id)
     events_.drop(id);
     flush_events();
     art_drop(s);
+    s.want_lyrics.clear();
+    s.lyric_miss.clear();
     if (run_ && run_->id == id)
         run_->art = Run::ArtOut();
     if (run_ && run_->id == id)
@@ -1633,11 +1642,19 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
     }
     case sp::msg::LYRICS: {
         uint64_t key = m.body.u("key");
-        if (!r.lyric_asks.erase(key)) {
+        auto asked = std::find(r.lyric_asks.begin(), r.lyric_asks.end(), key);
+        if (asked == r.lyric_asks.end()) {
             log_line("svc: lyrics for a key not asked dropped");
             return;
         }
-        if (m.body.u("none") || !card_ok())
+        r.lyric_asks.erase(asked);
+        if (m.body.u("none")) {
+            Slot& s = slot(r.id);
+            if (!s.clearing)
+                lyric_miss(s, key, now);
+            return;
+        }
+        if (!card_ok())
             return;
         Job j;
         j.kind = Job::Lyrics;
@@ -1981,11 +1998,17 @@ void SvcManager::push_wants()
         if (!run_ || run_->phase != SvcPhase::Ready)
             return;
     }
-    for (auto it = s.want_lyrics.begin(); it != s.want_lyrics.end();) {
+    if (!r.m.can(sp::val::CAP::lyrics))
+        s.want_lyrics.clear();
+    while (!s.want_lyrics.empty()) {
+        uint64_t key = s.want_lyrics.front();
+        s.want_lyrics.pop_front();
         LinkWriter w;
-        w.u64(sp::tag::LYRICS_GET::key, *it);
-        r.lyric_asks.insert(*it);
-        it = s.want_lyrics.erase(it);
+        w.u64(sp::tag::LYRICS_GET::key, key);
+        if (std::find(r.lyric_asks.begin(), r.lyric_asks.end(), key) == r.lyric_asks.end())
+            r.lyric_asks.push_back(key);
+        while (r.lyric_asks.size() > o_.lyric_asks)
+            r.lyric_asks.pop_front();
         send(sp::msg::LYRICS_GET, (uint8_t)sp::flagWant, ++r.seq, w);
         if (!run_ || run_->phase != SvcPhase::Ready)
             return;
@@ -2087,9 +2110,18 @@ void SvcManager::track_info(const std::string& id, const std::vector<uint64_t>& 
 
 void SvcManager::lyrics_get(const std::string& id, uint64_t key)
 {
-    if (!svc_id_ok(id))
+    const SvcManifest* m = svc_id_ok(id) ? manifest(id) : nullptr;
+    if (!m || !m->can(sp::val::CAP::lyrics))
         return;
-    slot(id).want_lyrics.insert(key);
+    Slot& s = slot(id);
+    if (s.clearing || lyric_missed(s, key, now_))
+        return;
+    auto at = std::find(s.want_lyrics.begin(), s.want_lyrics.end(), key);
+    if (at != s.want_lyrics.end())
+        s.want_lyrics.erase(at);
+    s.want_lyrics.push_back(key);
+    while (s.want_lyrics.size() > o_.lyric_asks)
+        s.want_lyrics.pop_front();
     if (run_ && run_->id == id)
         push_wants();
 }
@@ -3965,6 +3997,34 @@ void SvcManager::art_miss(Slot& s, const std::string& ref, int64_t now)
     int64_t until = now + o_.art_miss_ms;
     s.art_miss[ref] = until;
     s.art_miss_order.push_back({ref, until});
+}
+
+bool SvcManager::lyric_missed(Slot& s, uint64_t key, int64_t now)
+{
+    auto it = miss_at(s.lyric_miss, key);
+    if (it == s.lyric_miss.end() || it->first != key)
+        return false;
+    if (now < it->second)
+        return true;
+    s.lyric_miss.erase(it);
+    return false;
+}
+
+void SvcManager::lyric_miss(Slot& s, uint64_t key, int64_t now)
+{
+    if (!o_.lyric_misses)
+        return;
+    auto it = miss_at(s.lyric_miss, key);
+    if (it == s.lyric_miss.end() || it->first != key) {
+        if (s.lyric_miss.size() >= o_.lyric_misses) {
+            auto old = std::min_element(s.lyric_miss.begin(), s.lyric_miss.end(),
+                                        [](const Miss& a, const Miss& b) { return a.second < b.second; });
+            s.lyric_miss.erase(old);
+            it = miss_at(s.lyric_miss, key);
+        }
+        it = s.lyric_miss.insert(it, {key, 0});
+    }
+    it->second = now + o_.lyric_miss_ms;
 }
 
 bool SvcManager::art_want(Slot& s, ArtWant w)

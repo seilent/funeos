@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "11"},
+    {"minor", "12"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -361,8 +361,6 @@ inline constexpr Tag kTags[] = {
     {"ROLE", 2, "role", "STREAM_ROLE", Kind::Enum, false},
     {"LYRICS_GET", 1, "key", "u64", Kind::U64, false},
     {"LYRICS", 1, "key", "u64", Kind::U64, false},
-    {"LYRICS", 2, "synced", "bool", Kind::Bool, false},
-    {"LYRICS", 3, "rtl", "bool", Kind::Bool, false},
     {"LYRICS", 4, "text", "bytes", Kind::Bytes, false, 15360u, 0},
     {"LYRICS", 5, "none", "bool", Kind::Bool, false},
     {"ART_GET", 1, "art", "str", Kind::Str, false, 64u, 0},
@@ -462,12 +460,12 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false, 64u, 0},
 };
-inline constexpr int kTagCount = 227;
+inline constexpr int kTagCount = 225;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 11;
+inline constexpr int64_t minor = 12;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -907,8 +905,6 @@ inline constexpr uint8_t key = 1;
 }
 namespace LYRICS {
 inline constexpr uint8_t key = 1;
-inline constexpr uint8_t synced = 2;
-inline constexpr uint8_t rtl = 3;
 inline constexpr uint8_t text = 4;
 inline constexpr uint8_t none = 5;
 }

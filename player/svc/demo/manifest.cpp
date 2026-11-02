@@ -16,7 +16,7 @@ SvcManifest svc_demo_manifest(bool dev)
     m.minor = (uint8_t)sp::minor;
     m.boards = {sp::val::BOARD::v1, sp::val::BOARD::a105};
     m.caps = 1u << sp::val::CAP::stream | 1u << sp::val::CAP::streamTimed | 1u << sp::val::CAP::favorites |
-             1u << sp::val::CAP::playEvents;
+             1u << sp::val::CAP::playEvents | 1u << sp::val::CAP::lyrics;
     m.mem_kb = 8192;
     m.store_kb = 64;
     m.max_file_mb = 64;

@@ -59,6 +59,7 @@ public:
     virtual uint32_t favorite_get(const std::string& id, uint64_t key) = 0;
     virtual uint32_t favorite_set(const std::string& id, uint64_t key, bool on) = 0;
     virtual void play_event(const std::string&, const SvcEvent&, bool) {}
+    virtual void lyrics_get(const std::string&, uint64_t) {}
 };
 
 class SvcHistory {

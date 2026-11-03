@@ -4271,6 +4271,8 @@ void SvcManager::keys_end(const std::string& id, Slot& s, SvcKeysResult r, int64
         svc_wipe(f.second);
     s.keys.result = r;
     s.keys.asked = false;
+    if (run_ && run_->id == id)
+        run_->secret_asks.clear();
     need(id, kNeedSecrets, false, now);
     rev_++;
     log_info("funeos: svc: %s keys %s, %zu fields\n", id.c_str(),

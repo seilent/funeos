@@ -53,7 +53,8 @@ int burst_ok = 0, burst_busy = 0;
 uint64_t written = 0;
 DemoServer* server = nullptr;
 bool lyrics_bad = false;
-std::string tracks_mode, login_mode, page_mode, fav_mode, dl_mode;
+std::string tracks_mode, login_mode, page_mode, fav_mode, dl_mode, secret_mode;
+std::vector<uint16_t> secret_held;
 std::set<uint64_t> fav_keys;
 std::map<std::string, uint32_t> dl_rows;
 uint32_t dl_queued = 0;
@@ -1031,6 +1032,16 @@ void handle(const SvcMessage& m, int f)
                 page_mode = b.str("value");
             if (b.str("key") == "fav")
                 fav_mode = b.str("value");
+            if (b.str("key") == "secret") {
+                std::string v = b.str("value");
+                bool release = v.compare(0, 7, "release") == 0;
+                size_t n = !release ? 0 : v.size() > 7 ? strtoul(v.c_str() + 7, nullptr, 10) : secret_held.size();
+                n = std::min(n, secret_held.size());
+                for (size_t i = 0; i < n; i++)
+                    send(sp::msg::SET_SECRET, (uint8_t)sp::flagReply, secret_held[i], LinkWriter());
+                secret_held.erase(secret_held.begin(), secret_held.begin() + (std::ptrdiff_t)n);
+                secret_mode = v == "release" ? "" : release ? "hold" : v;
+            }
             if (b.str("key") == "dl")
                 dl_pref(b.str("value"));
             if (b.str("key") == "art") {
@@ -1127,7 +1138,12 @@ void handle(const SvcMessage& m, int f)
         std::string name = m.body.str("name");
         if (std::find(held.begin(), held.end(), name) == held.end())
             held.push_back(name);
-        send(sp::msg::SET_SECRET, (uint8_t)sp::flagReply, m.frame.seq, LinkWriter());
+        if (secret_mode == "hold") {
+            secret_held.push_back(m.frame.seq);
+            notice("secret", std::to_string(secret_held.size()));
+        } else {
+            send(sp::msg::SET_SECRET, (uint8_t)sp::flagReply, m.frame.seq, LinkWriter());
+        }
         break;
     }
     case sp::msg::LOGIN_CANCEL:

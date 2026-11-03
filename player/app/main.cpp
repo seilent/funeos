@@ -7281,9 +7281,15 @@ int main(int argc, char** argv)
             watch(jack_fd);
     };
     jack_watch();
+    int jack_sent = -1;
     auto jack_to_engine = [&]() {
-        if (board::kPcmNeedsJack && engine && !null_sink)
-            engine->set_jack(engine_jack_in(jack.state()));
+        if (!board::kPcmNeedsJack || !engine || null_sink)
+            return;
+        JackState s = jack.state();
+        if (int(s) != jack_sent)
+            log_info("funeos: jack %s\n", s == JackState::In ? "in" : s == JackState::Out ? "out" : "unknown");
+        jack_sent = int(s);
+        fd::jack_to_engine(*engine, s);
     };
     jack_to_engine();
     player.start_volume(jack.keeps_volume(), prefs.get().power_on_volume, prefs.get().max_volume,

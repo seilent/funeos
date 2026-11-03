@@ -378,6 +378,7 @@ private:
     uint64_t save_queue(std::vector<uint8_t>* built = nullptr);
     void restore_spot(fa::PlayState st);
     void art_hold();
+    void lost_pause(const char* why);
     void art_restore(bool on);
     void eq_run();
     void eq_mark(int o, const fa::EqProfile& set, const fa::EqStages& s, const fa::EqProfile* alone, bool peaks);
@@ -477,7 +478,7 @@ private:
     bool cards_ = false, card_ready_ = false, first_ = true, stashed_ = false, legacy_on_ = false;
     Resume resume_ = Resume::Position;
     fa::PlayState stash_, legacy_;
-    int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1, idle_pos_ = 0;
+    int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1, idle_pos_ = 0, lost_at_ = -1;
     fa::Session::Status last_status_ = fa::Session::Status::Stopped;
     std::vector<PlayEdge> edges_;
     std::function<int64_t()> boot_;

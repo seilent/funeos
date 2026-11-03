@@ -163,6 +163,7 @@ bool PipeSink::push(const uint8_t* p, size_t n)
             continue;
         }
         if (w < 0 && errno != EAGAIN && errno != EINTR) {
+            gone_ = gone_ || seq_.load() == applied_;
             lost_ = true;
             left_ = n;
             return false;
@@ -303,6 +304,7 @@ void PipeSink::close()
     open_ = false;
     drained_ = false;
     holding_ = false;
+    gone_ = false;
     unsent_ = 0;
     rs_.reset();
     take();

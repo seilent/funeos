@@ -541,7 +541,23 @@ void Engine::set_balance(int half_db)
 
 void Engine::set_jack(bool in)
 {
-    jack_out_.store(!in, std::memory_order_release);
+    set_jack(in ? JackRead::In : JackRead::Out);
+}
+
+void Engine::set_jack(JackRead r)
+{
+    if (r == JackRead::Unknown && !fd::board::kJackDetectMs)
+        r = JackRead::In;
+    if (r != JackRead::Unknown) {
+        jack_grace_.store(0, std::memory_order_release);
+        jack_out_.store(r == JackRead::Out, std::memory_order_release);
+    } else if (!jack_known_.load() || jack_out_.load()) {
+        jack_out_.store(true, std::memory_order_release);
+    } else if (!jack_grace_.load()) {
+        if (!++grace_seq_)
+            ++grace_seq_;
+        jack_grace_.store(grace_seq_, std::memory_order_release);
+    }
     jack_known_.store(true, std::memory_order_release);
     out_w_.wake(WakeCmd);
 }
@@ -599,7 +615,7 @@ bool Engine::lpa_sample(LpaSample& s) const
 bool Engine::lpa_ready() const
 {
     LpaSample s;
-    if (!lpa_sample(s) || !s.on || !s.full || !s.fresh)
+    if (jack_grace_.load() || !lpa_sample(s) || !s.on || !s.full || !s.fresh)
         return false;
     int64_t off = clock_ns(CLOCK_BOOTTIME) - clock_ns(CLOCK_MONOTONIC);
     return off - s.off_ns <= kLpaWakeJumpNs;

@@ -37,6 +37,7 @@ constexpr int64_t kVolumeSaveMs = 500;
 constexpr size_t kEdgesKept = 16;
 constexpr int kBuildNice = 10;
 constexpr int64_t kArtDrainMs = 100;
+constexpr int64_t kLostPauseMs = 3000;
 std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 
 template <class Remote>
@@ -1552,6 +1553,13 @@ void Player::pause()
     save_state();
 }
 
+void Player::lost_pause(const char* why)
+{
+    lost_at_ = -1;
+    fprintf(stderr, "funeos: output lost (%s), paused at %lld ms\n", why, (long long)position_ms());
+    pause();
+}
+
 void Player::resume()
 {
     if (hold({Held::Resume}))
@@ -1991,7 +1999,9 @@ bool Player::tick(int64_t now)
                          ev.sink.format == fa::OutFormat::S16 ? 16 : ev.sink.format == fa::OutFormat::S24 ? 24 : 32,
                          ev.sink.channels, out_dop_ ? " dop" : "");
             } else if (ev.type == fa::EngineEvent::SinkLost) {
-                log_info("funeos: engine sink lost\n");
+                log_info("funeos: engine sink lost, %s\n", fa::lost_why_name(ev.token));
+                if (ev.token != fa::LostPipe && playing() && eng_->paused())
+                    lost_pause(fa::lost_why_name(ev.token));
             } else if (char line[64]; fa::output_line(ev, line, sizeof line)) {
                 log_info("%s\n", line);
             } else if (ev.type == fa::EngineEvent::LpaFallback && ev.token == fa::LpaRefused) {
@@ -2002,6 +2012,9 @@ bool Player::tick(int64_t now)
             } else if (ev.type == fa::EngineEvent::LpaWake) {
                 log_info("funeos: lpa wake after %u ms asleep, first step %u ms later, hw +%llu, %u queued\n", ev.token,
                          ev.delay, (unsigned long long)ev.frame, ev.track);
+            } else if (ev.type == fa::EngineEvent::LpaGuard) {
+                log_info("funeos: lpa guard window, %u rebases, closed by %s after %u ms, lead %lld ms, main %u ms\n",
+                         ev.token, ev.fresh ? "hw" : "time", ev.ms, (long long)int64_t(ev.frame), ev.delay);
             } else if (ev.type == fa::EngineEvent::DecodeFailed || ev.type == fa::EngineEvent::ReadFailed) {
                 int row = q_.row_of_key(ev.track);
                 fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",
@@ -2029,6 +2042,12 @@ bool Player::tick(int64_t now)
                         row < 0 ? "?" : q_.path((uint32_t)row).c_str());
             }
         }
+        if (!playing() || !eng_->paused() || eng_->output_held())
+            lost_at_ = -1;
+        else if (lost_at_ < 0)
+            lost_at_ = now;
+        else if (now - lost_at_ >= kLostPauseMs)
+            lost_pause("engine paused");
     }
     if (want_ && build_->ready)
         finish();
@@ -2085,6 +2104,8 @@ int64_t Player::due() const
         at = at < 0 ? vol_changed_ + kVolumeSaveMs : std::min(at, vol_changed_ + kVolumeSaveMs);
     if (art_seq_)
         at = at < 0 ? now_ + kArtDrainMs : std::min(at, now_ + kArtDrainMs);
+    if (lost_at_ >= 0)
+        at = at < 0 ? lost_at_ + kLostPauseMs : std::min(at, lost_at_ + kLostPauseMs);
     return at;
 }
 

@@ -615,6 +615,8 @@ void BtLink::set_wired(bool wired, int64_t now)
         skipped_path_ = reattach_path_;
         src_path_ = reattach_path_;
         route_back(now, "wired in the hold", true);
+        if (engine_ && player_ && player_->playing())
+            engine_->resume();
         log_info("funeos: bluetooth hold ended, output headphones\n");
         return;
     }

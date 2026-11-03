@@ -202,6 +202,9 @@ int main(int argc, char** argv)
     bool have_jack = headset.open(jack);
     if (have_jack)
         printf("headset %d, %s\n", headset.state(), headset.fd() < 0 ? "polled" : "uevents");
+    auto jack_read = [&]() {
+        return headset.state() == 1 ? JackRead::In : headset.state() == 0 ? JackRead::Out : JackRead::Unknown;
+    };
 
     Engine eng(&sink, mx);
     eng.set_silent(silent);
@@ -214,7 +217,7 @@ int main(int argc, char** argv)
     eng.set_sink_request(req);
     eng.set_run_ahead_ms(fd::board::kRunAheadMs);
     if (have_jack && fd::board::kPcmNeedsJack)
-        eng.set_jack(fd::board::kJackDetectMs ? headset.state() == 1 : headset.state() != 0);
+        eng.set_jack(jack_read());
     if (silent)
         printf("output forced to digital silence\n");
     if (eqfile || earfile) {
@@ -331,6 +334,10 @@ int main(int argc, char** argv)
                 printf("lpa wake after %u ms asleep, first step %u ms later, hw +%llu, %u queued\n", ev.token, ev.delay,
                        (unsigned long long)ev.frame, ev.track);
                 break;
+            case EngineEvent::LpaGuard:
+                printf("lpa guard window, %u rebases, closed by %s after %u ms, lead %lld ms, main %u ms\n", ev.token,
+                       ev.fresh ? "hw" : "time", ev.ms, (long long)int64_t(ev.frame), ev.delay);
+                break;
             }
         }
         if (g_toggle) {
@@ -355,7 +362,7 @@ int main(int argc, char** argv)
         if (jack_changed) {
             printf("headset %d at %.3f s\n", headset.state(), now_sec() - t0);
             if (fd::board::kPcmNeedsJack)
-                eng.set_jack(fd::board::kJackDetectMs ? headset.state() == 1 : headset.state() != 0);
+                eng.set_jack(jack_read());
             if (headset.state() == 0 && session.status() == Session::Status::Playing) {
                 session.pause();
                 printf("paused on unplug\n");

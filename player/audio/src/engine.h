@@ -12,6 +12,7 @@
 #include "../../board/board.h"
 #include "eq.h"
 #include "format.h"
+#include "jack.h"
 #include "live.h"
 #include "prefetch.h"
 #include "resample.h"
@@ -49,7 +50,8 @@ inline int volume_index(int value)
 struct EngineEvent {
     enum Type : uint8_t {
         Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost,
-        LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked, Drained, Reopened, Retuned, LpaFallback, LpaWake
+        LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked, Drained, Reopened, Retuned, LpaFallback, LpaWake,
+        LpaGuard
     } type;
     uint32_t gen = 0;
     uint32_t track = 0;
@@ -65,12 +67,20 @@ struct EngineEvent {
 
 bool output_line(const EngineEvent& ev, char* out, size_t n);
 
-enum LpaWhy : uint32_t { LpaPause, LpaEdit, LpaDsp, LpaNoStep, LpaXrun, LpaRefused };
+enum LpaWhy : uint32_t { LpaPause, LpaEdit, LpaDsp, LpaNoStep, LpaXrun, LpaRefused, LpaAhead };
 
 inline const char* lpa_why_name(uint32_t why)
 {
-    static const char* const names[] = {"pause", "edit", "dsp", "no step", "xrun", "open refused"};
-    return why <= LpaRefused ? names[why] : "?";
+    static const char* const names[] = {"pause", "edit", "dsp", "no step", "xrun", "open refused", "ahead"};
+    return why <= LpaAhead ? names[why] : "?";
+}
+
+enum LostWhy : uint32_t { LostPipe, LostJackOut, LostJackUnknown, LostAhead };
+
+inline const char* lost_why_name(uint32_t why)
+{
+    static const char* const names[] = {"pipe", "jack out", "jack unknown", "run ahead"};
+    return why <= LostAhead ? names[why] : "?";
 }
 
 struct LpaSample {
@@ -263,6 +273,7 @@ public:
     bool has_nos() const { return fd::board::kNosFilter >= 0 && (waits() || (mixer_ && mixer_->has_nos())); }
     void set_balance(int half_db);
     void set_jack(bool in);
+    void set_jack(JackRead r);
     void set_run_ahead_ms(uint32_t ms) { run_ahead_ms_ = ms; }
     void set_eq(EqSet* set, EqOut out = EqOut::Dac);
     void gate_dac_eq(bool on);
@@ -454,6 +465,8 @@ private:
     std::atomic<int> dac_cap_{kMaxVolume};
     std::atomic<bool> jack_out_{false};
     std::atomic<bool> jack_known_{false};
+    std::atomic<uint32_t> jack_grace_{0};
+    uint32_t grace_seq_ = 0;
     std::atomic<uint32_t> run_ahead_ms_{0};
     std::atomic<uint32_t> catchups_{0};
     std::atomic<uint32_t> catchup_low_ms_{UINT32_MAX};

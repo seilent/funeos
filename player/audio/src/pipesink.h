@@ -29,7 +29,7 @@ public:
     uint32_t delay() const { return pcm_delay_.load(); }
     uint32_t frames() const { return frames_.load(); }
     bool lost() const { return lost_.load(); }
-    bool stalled() const override { return lost_.load(); }
+    bool stalled() const override { return lost_.load() || gone_; }
     bool dac() const override { return false; }
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     bool attached() const { return attached_.load(); }
@@ -71,7 +71,7 @@ private:
     std::atomic<uint32_t> pcm_delay_{0}, frames_{0};
     std::atomic<bool> lost_{false};
     std::atomic<bool> attached_{false};
-    bool open_ = false, drained_ = false, holding_ = false;
+    bool open_ = false, drained_ = false, holding_ = false, gone_ = false;
     uint32_t held_ = 0, unsent_ = 0;
     uint64_t sent_ = 0, bound_at_ = 0;
     uint32_t bound_in_ = 0;

@@ -1,7 +1,10 @@
 #pragma once
+#include <cstdint>
 #include <string>
 
 namespace fa {
+
+enum class JackRead : uint8_t { In, Out, Unknown };
 
 class Headset {
 public:

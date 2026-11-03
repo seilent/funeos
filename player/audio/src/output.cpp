@@ -727,37 +727,86 @@ void Engine::output_loop()
         return written > delay ? written - delay : 0;
     };
 
+    uint32_t grace_id = 0;
+    int64_t grace_end = 0;
+    auto jack_gone = [&]() {
+        if (jack_out_.load(std::memory_order_acquire))
+            return true;
+        uint32_t g = jack_grace_.load(std::memory_order_acquire);
+        if (!g)
+            return false;
+        int64_t now = Engine::clock_ns(CLOCK_MONOTONIC);
+        if (g != grace_id) {
+            grace_id = g;
+            grace_end = now + int64_t(fd::board::kJackDetectMs) * 1000000;
+        }
+        return !(open && sink_->dac()) || now >= grace_end;
+    };
+
+    auto jack_why = [&]() { return jack_out_.load(std::memory_order_acquire) ? LostJackOut : LostJackUnknown; };
+
     auto route_due = [&]() {
         return fd::board::kJackDetectMs && !port_on && !open && jack_known_.load(std::memory_order_acquire) &&
-               !jack_out_.load(std::memory_order_acquire) && sink_->next_dac();
+               !jack_gone() && sink_->next_dac();
     };
 
     auto jack_waiting = [&]() { return jack_wait_until && mono_ns() < jack_wait_until; };
 
     auto cmd_ready = [&]() {
         bool eq_due = !retire_pending && (eq_next_[0].load() || eq_next_[1].load());
-        bool jack_out = jack_out_.load(std::memory_order_acquire);
+        bool jack_out = jack_gone();
         return !ui_out_.empty() || !dec_out_.empty() || eq_due || (retire_pending && !retired_.full()) || quit_.load() ||
                (port_on && !(open && sink_->dac()) && jack_out && !jack_waiting()) || route_due();
     };
 
-    auto jack_ready = [&]() { return cmd_ready() || !jack_out_.load(std::memory_order_acquire); };
+    auto jack_ready = [&]() { return cmd_ready() || !jack_gone(); };
 
-    int64_t ra_t = 0, ra_over = 0;
+    int64_t ra_t = 0, ra_over = 0, ra_off = 0;
     uint64_t ra_hw = 0;
+    bool ra_win = false;
+    uint64_t ra_wake_hw = 0;
+    int64_t ra_wake_boot = 0, ra_wake_mono = 0, ra_win_at = 0, ra_shadow = 0, ra_main = 0;
+    uint32_t ra_rebases = 0;
     auto ran_ahead = [&]() {
         uint32_t ms = run_ahead_ms_.load(std::memory_order_relaxed);
-        if (!ms || !sink_->dac())
+        uint32_t delay = 0;
+        timespec ts{};
+        if (!ms || !open || !sink_->dac() || !sink_->position(delay, ts))
             return false;
-        uint64_t hw = hw_frames();
-        int64_t t = Engine::clock_ns(CLOCK_BOOTTIME);
+        uint64_t hw = written > delay ? written - delay : 0;
+        int64_t t = Engine::clock_ns(CLOCK_BOOTTIME), mono = Engine::clock_ns(CLOCK_MONOTONIC);
+        int64_t moved = 0;
         if (ra_t && hw >= ra_hw) {
             int64_t us = std::min<int64_t>(t - ra_t, 1000000000000) / 1000;
-            int64_t due = us * fmt.rate * 101 / 100000000;
-            ra_over = std::max<int64_t>(0, ra_over + int64_t(hw - ra_hw) - due);
+            moved = int64_t(hw - ra_hw) - us * fmt.rate * 101 / 100000000;
         }
+        bool rebase = ra_t && t - mono - ra_off > kLpaWakeJumpNs;
+        if (ra_win) {
+            ra_shadow = std::max<int64_t>(0, ra_shadow + moved);
+            ra_main = std::max(ra_main, ra_shadow);
+            uint64_t est = ra_wake_hw + uint64_t(std::max<int64_t>(0, t - ra_wake_boot)) * fmt.rate / 1000000000;
+            bool by_hw = hw + fmt.rate >= est;
+            bool cap = !by_hw && mono - ra_wake_mono >= int64_t(fd::board::kLpaNoStepMs) * 1000000;
+            rebase = rebase || !cap;
+            ra_rebases += rebase;
+            if (by_hw || cap) {
+                ra_win = false;
+                if (debug_.load(std::memory_order_relaxed)) {
+                    EngineEvent ge;
+                    ge.type = EngineEvent::LpaGuard;
+                    ge.token = ra_rebases;
+                    ge.frame = uint64_t((int64_t(hw) - int64_t(est)) * 1000 / int64_t(fmt.rate));
+                    ge.delay = uint32_t(ra_main * 1000 / fmt.rate);
+                    ge.ms = uint32_t((t - ra_win_at) / 1000000);
+                    ge.fresh = by_hw;
+                    post(ge);
+                }
+            }
+        }
+        ra_over = rebase ? 0 : std::max<int64_t>(0, ra_over + moved);
         ra_t = t;
         ra_hw = hw;
+        ra_off = t - mono;
         return ra_over > int64_t(fmt.rate) * ms / 1000 + (lng ? std::max(info.period, lp_shallow) : info.buffer);
     };
 
@@ -818,6 +867,7 @@ void Engine::output_loop()
         lp_step_boot = boot;
         lp_ref_mono = mono;
         lp_off = boot - mono;
+        ra_win = false;
         lp_xr = sink_->xruns();
         xf_seen = xfeed_want_.load(std::memory_order_relaxed);
         wd_seen = width_want_.load(std::memory_order_relaxed);
@@ -833,6 +883,15 @@ void Engine::output_loop()
                 lp_wlog_mono = mono;
                 lp_wlog_hw = lp_last_hw;
             }
+            if (!ra_win) {
+                ra_win = true;
+                ra_wake_hw = lp_step_hw;
+                ra_wake_boot = lp_step_boot;
+                ra_win_at = boot;
+                ra_rebases = 0;
+                ra_shadow = ra_main = ra_over;
+            }
+            ra_wake_mono = mono;
             lp_woke = lp_wlog = true;
             lp_wake_steps = lp_steps;
             lp_wake_mono = lp_ref_mono = mono;
@@ -1591,17 +1650,29 @@ void Engine::output_loop()
         have_resume = true;
     };
 
-    auto sink_lost = [&]() {
+    auto sink_lost = [&](uint32_t why) {
         do_pause();
         paused_ = true;
         EngineEvent ev;
         ev.type = EngineEvent::SinkLost;
+        ev.token = why;
         post(ev);
     };
     auto check_lost = [&]() {
-        if (!sink_->stalled() && !ran_ahead() && !(jack_out_.load(std::memory_order_acquire) && sink_->dac()))
+        if (sink_->stalled()) {
+            sink_lost(LostPipe);
+            return true;
+        }
+        if (ran_ahead()) {
+            if (lng)
+                recover(LpaAhead);
+            else
+                sink_lost(LostAhead);
+            return true;
+        }
+        if (!(jack_gone() && sink_->dac()))
             return false;
-        sink_lost();
+        sink_lost(jack_why());
         return true;
     };
 
@@ -1626,13 +1697,13 @@ void Engine::output_loop()
         paused = false;
         if (!have_resume)
             return;
-        if (jack_out_.load(std::memory_order_acquire) && sink_->next_dac()) {
+        if (jack_gone() && sink_->next_dac()) {
             if (jack_wait()) {
                 paused = true;
                 resume_jack = true;
                 return;
             }
-            sink_lost();
+            sink_lost(jack_why());
             return;
         }
         have_resume = false;
@@ -1916,9 +1987,9 @@ void Engine::output_loop()
             if (paused && !stalled && !stalled_.load() && !out_hold_.load() && !paused_.load())
                 do_resume();
         }
-        if (resume_jack && (!jack_out_.load(std::memory_order_acquire) || mono_ns() >= jack_wait_until)) {
+        if (resume_jack && (!jack_gone() || mono_ns() >= jack_wait_until)) {
             resume_jack = false;
-            if (!jack_out_.load(std::memory_order_acquire))
+            if (!jack_gone())
                 jack_wait_until = 0;
             if (paused && !stalled && !out_hold_.load() && !paused_.load())
                 do_resume();
@@ -2029,9 +2100,9 @@ void Engine::output_loop()
         }
         if (got_cmd)
             r = ring_.peek();
-        if (jack_out_.load(std::memory_order_acquire)) {
+        if (jack_gone()) {
             if (open && sink_->dac())
-                sink_lost();
+                sink_lost(jack_why());
             if (port_on && !(open && sink_->dac()) && !jack_waiting()) {
                 mix_sync(MixPort, fd::board::kOutputPortOff);
                 port_on = false;
@@ -2147,13 +2218,13 @@ void Engine::output_loop()
         }
         if (!open)
             take_eq();
-        if (!open && jack_out_.load(std::memory_order_acquire) && sink_->next_dac()) {
+        if (!open && jack_gone() && sink_->next_dac()) {
             if (jack_wait()) {
                 sink_open_ = open;
                 out_w_.wait_deadline(WakeCmd, jack_wait_until, 5000, jack_ready);
                 continue;
             }
-            sink_lost();
+            sink_lost(jack_why());
             continue;
         }
         jack_wait_until = 0;

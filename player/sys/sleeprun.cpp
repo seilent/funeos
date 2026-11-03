@@ -220,7 +220,8 @@ SleepWake SleepRun::prime(int64_t now)
     if (sync_due_)
         io.sync();
     s_.log("enter play boot " + std::to_string(io.boot_ms()) + " alarm " + std::to_string(user_) + " refill " +
-           std::to_string(refill_) + " battery " + std::to_string(p_.battery()) + " flag " + (flag_ ? "1" : "0"));
+           std::to_string(refill_) + " battery " + std::to_string(p_.battery()) + " flag " + (flag_ ? "1" : "0") +
+           " rtc " + std::to_string(wall));
     window_ = io.mono_ms();
     count_job(now);
     return {};
@@ -258,7 +259,7 @@ SleepWake SleepRun::enter_play(const std::string& count)
     s_.disarm();
     std::string note = p_.lpa_note();
     s_.log("wake play slept " + std::to_string(slept) + " cause " + cls + " window " + std::to_string(window) +
-           (note.empty() ? "" : " " + note));
+           (note.empty() ? "" : " " + note) + " rtc " + std::to_string(at));
     log_info("funeos: sleep %lld ms while playing, wake %s, window %lld ms\n", (long long)slept, cls, (long long)window);
     s_.returned();
     fails_ = 0;

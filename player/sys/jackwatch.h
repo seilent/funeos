@@ -42,6 +42,16 @@ inline bool engine_jack_in(JackState s)
     return board::kJackDetectMs ? s == JackState::In : s != JackState::Out;
 }
 
+inline fa::JackRead engine_jack(JackState s)
+{
+    return s == JackState::In ? fa::JackRead::In : s == JackState::Out ? fa::JackRead::Out : fa::JackRead::Unknown;
+}
+
+template <class E> void jack_to_engine(E& e, JackState s)
+{
+    e.set_jack(engine_jack(s));
+}
+
 using JackWatch =
     JackWatchT<std::conditional_t<board::kJackKind == board::JackKind::Extcon, fa::ExtconJack, fa::Headset>>;
 constexpr const char* kJackSource =

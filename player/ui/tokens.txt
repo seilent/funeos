@@ -305,6 +305,7 @@ settingsLabelBaselineInset 8 u
 settingsSwatch 12 u
 settingsSwatchGap 4 u
 settingsTitlePitch 17 u
+settingsSubPad 0.3259 ratio
 settingsValueFocused 0.85 alpha
 settingsValueDim 0.4 alpha
 eqValueGap 8 u
@@ -568,8 +569,8 @@ eq.fileMaxKib 64 kib
 eq.importMs 2500 ms
 volume.stepDefault 5 pct
 settings.volumeSteps 2,5,10 pct
-settings.saverSteps 10,15,30,60,120,300 s
-settings.screenOffSteps 0,60,120,300,600,1800 s
+settings.saverSteps 0,10,15,30,60,120,300 s
+settings.screenOffSteps 0,10,30,60,120,300,600,1800 s
 settings.sleepSteps 0,15,30,45,60,90,120 min
 settings.idleSteps 0,5,10,30,60 min
 settings.saverDefault 30 s

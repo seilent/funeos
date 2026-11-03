@@ -2563,6 +2563,18 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
     }
+    if (std::find(f.begin(), f.end(), "saveroff") != f.end()) {
+        Prefs pr = shot_prefs.get();
+        pr.saver_s = 0;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+    }
+    if (std::find(f.begin(), f.end(), "off10") != f.end()) {
+        Prefs pr = shot_prefs.get();
+        pr.screen_off_s = 10;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+    }
     if (std::find(f.begin(), f.end(), "sleepflag") != f.end() || std::find(f.begin(), f.end(), "whenidle") != f.end()) {
         SleepFacts sf;
         sf.flag = true;
@@ -6227,6 +6239,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             std::string how = f.size() > 2 ? f[2] : "idle";
             Prefs pr;
             pr.companion = true;
+            if (std::find(f.begin(), f.end(), "off10") != f.end())
+                pr.screen_off_s = 10;
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
             app.set_sys(&shot_sys);
@@ -6713,7 +6727,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
-                        "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30; "
+                        "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
+                        "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
         return 2;
     }

@@ -70,6 +70,11 @@ std::string row_upper(std::string s)
     return s;
 }
 
+std::string row_minutes(int s)
+{
+    return s <= 0 ? "off" : s < 60 ? std::to_string(s) + " s" : std::to_string((s + 30) / 60) + " min";
+}
+
 bool RowDesc::has(uint8_t f) const { return std::find(flags.begin(), flags.end(), f) != flags.end(); }
 
 bool RowDesc::settable() const
@@ -214,9 +219,7 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return d;
     }
     case K::Saver:
-        return steps("saverSeconds", k, [](int s) {
-            return s < 60 ? std::to_string(s) + " S" : std::to_string((s + 30) / 60) + " MIN";
-        });
+        return steps("saverSeconds", k, [](int s) { return row_upper(row_minutes(s)); });
     case K::ClockFormat:
         return words("clock", kind::choice, true, {"24h", "12h", "off"}, {"24H", "12H", "OFF"});
     case K::BatteryPercent:
@@ -224,7 +227,7 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     case K::StatusVolume:
         return words("statusVolume", kind::toggle, true, toggle, toggle_words);
     case K::ScreenOff:
-        return steps("screenOffSeconds", k, [](int s) { return off_or((s + 30) / 60, "MIN"); });
+        return steps("screenOffSeconds", k, [](int s) { return row_upper(row_minutes(s)); });
     case K::Sleep: {
         RowDesc d = steps("sleep", k, [](int m) { return off_or(m, "MIN"); });
         d.kind = kind::draft;

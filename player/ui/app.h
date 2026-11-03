@@ -444,6 +444,8 @@ public:
     void set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now);
     bool lyrics_key() const;
     bool lyrics_hold() const;
+    int64_t code_end(int64_t now) const;
+    bool screen_hold(int64_t now) const;
     int64_t saver_line_due() const;
     static constexpr uint16_t kLayerMenu = 1, kLayerQp = 2;
 #ifndef FD_ALSA
@@ -1678,7 +1680,7 @@ private:
     bool lyr_hold_toast_ = false, lyr_art_wait_ = false;
     int64_t pos_seen_ = -1, pos_seen_at_ = -1, lyr_save_at_ = -1;
     LyricsOffsetField lyr_field_;
-    bool lyrics_held_ = false;
+    bool screen_held_ = false;
     uint32_t favs_rev_ = 0;
     std::vector<uint32_t> newest_, pending_newest_;
     AlbumMoves pending_moves_;

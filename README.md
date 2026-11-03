@@ -34,6 +34,7 @@ Captured on the AP80.
 - Current lyric line on the saver. Settings > Screens > Saver lyrics
 - Hebrew and Arabic lyrics read right to left
 - Saver drift on or off. Settings > Screens > Saver drift
+- Saver off. Settings > Screens > Saver
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
 - The playlist being played shows in the accent
 - The playing song's artists, album, genre and folders show in the accent

@@ -29,32 +29,32 @@ const char* key_sub(SettingsPage::Key k)
 {
     using K = SettingsPage::Key;
     switch (k) {
-    case K::OutputPriority: return "jack or headset when both are there";
+    case K::OutputPriority: return "jack or headset when both connect";
     case K::Gain: return "jack level: high 2 V, mid 1 V, low 0.5 V";
-    case K::DsdOutput: return "DoP sends DSD as is, PCM converts it";
-    case K::EarEq: return "earphone correction before the EQ";
-    case K::Crossfeed: return "blends left and right a little, jack only";
-    case K::Tube: return "tube stage harmonics, jack only";
-    case K::Replaygain: return "level from ReplayGain tags";
-    case K::Format: return "erases the whole card";
-    case K::PlayThrough: return "what plays after the queue ends";
-    case K::Resume: return "where playback starts after power on";
-    case K::AutoNp: return "opens now playing when a list plays";
+    case K::DsdOutput: return "DoP sends DSD, PCM converts it";
+    case K::EarEq: return "headphone correction before EQ";
+    case K::Crossfeed: return "blends left and right on the jack";
+    case K::Tube: return "adds tube harmonics on the jack";
+    case K::Replaygain: return "plays at the ReplayGain tag level";
+    case K::Format: return "erases everything on the card";
+    case K::PlayThrough: return "what plays when the queue ends";
+    case K::Resume: return "restores the queue at power on";
+    case K::AutoNp: return "opens now playing as a list starts";
     case K::Size: return "row and text size, restarts";
-    case K::SaverDrift: return "the saver moves slowly";
-    case K::Quickplay: return "the left panel on home";
-    case K::ArtistPhoto: return "artist picture behind now playing";
-    case K::NavButton: return "the custom button on the bar";
-    case K::WhenIdle: return "what idle shutdown does";
-    case K::ChargeSpeed: return "charge current, not while switched off";
-    case K::LockKnob: return "no volume change with the screen off";
-    case K::OffKeys: return "keys that work with the screen off";
-    case K::Hold: return "what the hold switch locks";
-    case K::UsbMode: return "what a USB cable connects as";
-    case K::Companion: return "funeCOMP over Bluetooth";
-    case K::Scrobble: return "where played songs are logged";
+    case K::SaverDrift: return "slowly moves the saver around";
+    case K::Quickplay: return "the tile panel left of home";
+    case K::ArtistPhoto: return "drawn behind now playing";
+    case K::NavButton: return "assignable button on the nav bar";
+    case K::WhenIdle: return "sleep or power off at idle shutdown";
+    case K::ChargeSpeed: return "charge current while funeOS runs";
+    case K::LockKnob: return "volume holds with the screen off";
+    case K::OffKeys: return "keys that work while the screen is off";
+    case K::Hold: return "locked while the hold switch is on";
+    case K::UsbMode: return "mode when a USB cable plugs in";
+    case K::Companion: return "keeps Bluetooth on for funeCOMP";
+    case K::Scrobble: return "logs plays to the phone or card";
 #ifdef FD_BOARD_A105
-    case K::RestoreAndroid: return "erases funeOS data, next boot is stock";
+    case K::RestoreAndroid: return "erases funeOS data, boots stock next";
 #endif
     default: return nullptr;
     }
@@ -76,8 +76,6 @@ std::string balance_text(int b)
     int n = b < 0 ? -b : b;
     return std::string(b < 0 ? "l " : "r ") + std::to_string(n / 2) + (n % 2 ? ".5" : "") + " db";
 }
-
-std::string minutes(int s) { return s < 60 ? std::to_string(s) + " s" : std::to_string((s + 30) / 60) + " min"; }
 
 std::string off_or(int v, const char* unit) { return v <= 0 ? "off" : std::to_string(v) + " " + unit; }
 
@@ -366,9 +364,11 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
     row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);
     pv = Pivot::Screens;
-    row(Key::Saver, "saver", minutes(prefs_.saver_s), false);
-    row(Key::SaverLyrics, "saver lyrics", prefs_.saver_lyrics ? "on" : "off", false);
-    row(Key::SaverDrift, "saver drift", prefs_.saver_drift ? "on" : "off", false);
+    row(Key::Saver, "saver", row_minutes(prefs_.saver_s), false);
+    if ((editing_ && edit_key_ == Key::Saver ? original_.saver_s : prefs_.saver_s) > 0) {
+        row(Key::SaverLyrics, "saver lyrics", prefs_.saver_lyrics ? "on" : "off", false);
+        row(Key::SaverDrift, "saver drift", prefs_.saver_drift ? "on" : "off", false);
+    }
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
     row(Key::ArtistPhoto, "artist photo", prefs_.artist_photo ? "on" : "off", false);
     row(Key::NavBar, "nav bar", prefs_.nav_bar ? "on" : "off", false);
@@ -377,7 +377,7 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         row(Key::NavButton, "nav button", nav_button_shown(prefs_.nav_button), false);
     }
     pv = Pivot::Power;
-    row(Key::ScreenOff, "screen off after", off_or((prefs_.screen_off_s + 30) / 60, "min"), false);
+    row(Key::ScreenOff, "screen off after", row_minutes(prefs_.screen_off_s), false);
     std::string sv = info_.sleep_left > 0 ? std::to_string(info_.sleep_left) + " min left" : "off";
     row(Key::Sleep, "sleep timer", editing_ && edit_key_ == Key::Sleep ? off_or(sleep_draft_, "min") : sv, false);
     row(Key::Idle, "idle shutdown", off_or(prefs_.idle_min, "min"), false);
@@ -512,6 +512,7 @@ pos64 SettingsPage::overflow() const
 void SettingsPage::measure(SRow& r, const std::vector<std::string>& cands) const
 {
     int pitch = px(sz().settingsPitch);
+    r.pad = 0;
     r.band = pitch;
     r.sub_y = 0;
     r.height = sz().settingsPitch;
@@ -526,10 +527,11 @@ void SettingsPage::measure(SRow& r, const std::vector<std::string>& cands) const
         if (r.lines.size() < 2 && settings_value_lines(fonts_, r.title, v).size() > 1)
             drawn = std::max(drawn, two_value);
     int block = r.key == Key::EarEq ? std::max(two_title, two_value) : drawn;
-    int pad = (pitch - title) / 2;
-    r.band = pitch - title + drawn;
-    r.sub_y = pad + drawn + px(kOne);
-    int h = pad + block + px(kOne) + fonts_.ascent(ss.px) + fonts_.descent(ss.px) + pitch - title - pad;
+    int gap = px(kOne), sub = fonts_.ascent(ss.px) + fonts_.descent(ss.px);
+    int h = block + gap + sub + 2 * fx_floor(ts.px * tok::settingsSubPad);
+    r.pad = (h - drawn - gap - sub) / 2;
+    r.band = drawn;
+    r.sub_y = r.pad + drawn + gap;
     r.height = fx_div(fx_int(h), tok::u);
 }
 
@@ -1709,7 +1711,7 @@ bool SettingsPage::idle(int64_t now) const { return !scroll_.moving() && !down_ 
 bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
 {
     const SRow& r = rows_[(size_t)i];
-    int h = r.band;
+    int h = r.band, y = top + r.pad;
     fx mix = focus_mix(i, now);
     fx ta = fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix);
@@ -1718,7 +1720,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
     bool ok = true;
     if (r.swatch) {
         int s = px(tok::settingsSwatch);
-        int sx = (right64 >> 6) - s, sy = top + (h - s) / 2;
+        int sx = (right64 >> 6) - s, sy = y + (h - s) / 2;
         c.blend({sx, sy, sx + s, sy + s}, accent(), alpha256(fx_div(va, tok::settingsValueFocused)));
         clip_x = sx - px(tok::gutter);
     } else {
@@ -1727,7 +1729,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
         if (!v.empty()) {
             bool edit = editing_ && r.key == edit_key_;
             fx a = fx_mul(edit ? kOne : va, swap_alpha(sw, now));
-            ok = draw_settings_value(c, fonts_, r.title, v, top, edit ? accent() : kWhite, alpha256(a), clip_x,
+            ok = draw_settings_value(c, fonts_, r.title, v, y, edit ? accent() : kWhite, alpha256(a), clip_x,
                                      r.lines.size() < 2, h) &&
                  ok;
         }
@@ -1739,7 +1741,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
                           alpha256(sub_alpha(i, now)), clip) &&
              ok;
     }
-    return draw_settings_title(c, fonts_, r.lines, top, alpha256(ta), clip_x, h) && ok;
+    return draw_settings_title(c, fonts_, r.lines, y, alpha256(ta), clip_x, h) && ok;
 }
 
 void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)

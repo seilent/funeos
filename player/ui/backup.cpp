@@ -23,7 +23,8 @@ const char* kBoardKeys[] = {"maxVolume", "powerOnVolume", "powerOnScale", "balan
 const std::vector<std::string> kImportKeys = {"eqHeadphones",        "eqBluetooth",        "eqModeHeadphones",
                                               "eqModeBluetooth",     "eqGraphicHeadphones", "eqGraphicBluetooth",
                                               "size",                "btCodec",             "btCodecHeadphones",
-                                              "powerOnScale",        "screenOffKeys",       "inlineRemote"};
+                                              "powerOnScale",        "screenOffKeys",       "inlineRemote",
+                                              "saverLyrics",         "saverDrift"};
 
 std::string folded(std::string s)
 {

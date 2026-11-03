@@ -242,6 +242,9 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
                 ok = false;
             if (k == "playThrough" && v == "playlist" && !import && !(marks_ && !marks_->through().empty()))
                 ok = false;
+        } else if (ok && (k == "saverLyrics" || k == "saverDrift")) {
+            std::string v = trim(std::string_view(line).substr(eq + 1));
+            ok = v == "on" || v == "off";
         }
         std::vector<std::string>& to = ok ? kept : refused;
         if (std::find(to.begin(), to.end(), k) == to.end())
@@ -283,7 +286,7 @@ uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, s
                       int64_t now)
 {
     link_cancel(now);
-    uint8_t r = merge_prefs(text, {}, kept, refused, now);
+    uint8_t r = merge_prefs(text, {"saverLyrics", "saverDrift"}, kept, refused, now);
     if (!r)
         log_info("funeos: companion SET %zu kept, %zu refused\n", kept.size(), refused.size());
     return r;

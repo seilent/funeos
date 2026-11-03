@@ -25,11 +25,11 @@ display|led|led|choice|LED|off,low,mid,high|OFF,LOW,MID,HIGH||||boardOnly
 display|accentHue|accentHue|range|ACCENT|||0|359|1|
 display|bootLogo|bootLogo|choice|BOOT LOGO|fune,stock,picture|FUNE,STOCK,PICTURE||||boardOnly
 display|scale|-|info|SCALE||1.5||||readOnly
-display|size|size|choice|SIZE|small,medium,large|SMALL,MEDIUM,LARGE||||boardOnly,restart
+display|size|size|choice|SIZE|standard,large|STANDARD,LARGE||||boardOnly,restart
 display|clock|clock|choice|CLOCK|24h,12h,off|24H,12H,OFF||||
 display|batteryPercent|batteryPercent|toggle|BATTERY PERCENT|off,on|OFF,ON||||
 display|statusVolume|statusVolume|toggle|STATUS VOLUME|off,on|OFF,ON||||
-screens|saverSeconds|saverSeconds|steps|SAVER|10,15,30,60,120,300|10 S,15 S,30 S,1 MIN,2 MIN,5 MIN||||
+screens|saverSeconds|saverSeconds|steps|SAVER|0,10,15,30,60,120,300|OFF,10 S,15 S,30 S,1 MIN,2 MIN,5 MIN||||
 screens|saverLyrics|saverLyrics|toggle|SAVER LYRICS|off,on|OFF,ON||||
 screens|saverDrift|saverDrift|toggle|SAVER DRIFT|off,on|OFF,ON||||
 screens|quickplay|quickplay|toggle|QUICKPLAY|off,on|OFF,ON||||
@@ -37,7 +37,7 @@ screens|artistPhoto|artistPhoto|toggle|ARTIST PHOTO|off,on|OFF,ON||||
 screens|navBar|navBar|toggle|NAV BAR|off,on|OFF,ON||||
 screens|navOrder|navOrder|choice|NAV ORDER|backLeft,backRight|BACK LEFT,BACK RIGHT||||
 screens|navButton|navButton|choice|NAV BUTTON|play,np,bt,next,shuffle,search,settings|PLAY/PAUSE,NOW PLAYING,BLUETOOTH,NEXT,SHUFFLE ALL,SEARCH,SETTINGS||||
-power|screenOffSeconds|screenOffSeconds|steps|SCREEN OFF AFTER|0,60,120,300,600,1800|OFF,1 MIN,2 MIN,5 MIN,10 MIN,30 MIN||||
+power|screenOffSeconds|screenOffSeconds|steps|SCREEN OFF AFTER|0,10,30,60,120,300,600,1800|OFF,10 S,30 S,1 MIN,2 MIN,5 MIN,10 MIN,30 MIN||||
 power|sleep|-|draft|SLEEP TIMER|0,15,30,45,60,90,120|OFF,15 MIN,30 MIN,45 MIN,60 MIN,90 MIN,120 MIN,120 MIN LEFT|0|999||
 power|idleShutdownMinutes|idleShutdownMinutes|steps|IDLE SHUTDOWN|0,5,10,30,60|OFF,5 MIN,10 MIN,30 MIN,60 MIN||||
 power|whenIdle|whenIdle|choice|WHEN IDLE|sleep,powerOff|SLEEP,POWER OFF||||boardOnly

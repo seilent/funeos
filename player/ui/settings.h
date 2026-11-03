@@ -264,7 +264,7 @@ private:
         std::vector<std::string> words, lines;
         std::string svc;
         const char* sub = nullptr;
-        int band = 0, sub_y = 0;
+        int pad = 0, band = 0, sub_y = 0;
         fx height = 0;
     };
     struct Swap {

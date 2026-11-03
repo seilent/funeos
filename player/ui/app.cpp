@@ -5171,10 +5171,23 @@ const Playlist* App::shown_list(const std::string& source) const
 
 bool App::saver_armed() const
 {
-    return player_ && (player_->playing() || phone_.active) && prefs().saver_s > 0 && !off_ && !po_ && over_ == Over::None && page_settled() &&
-           !storage_ && !saver_.visible(now_) && !kbd_.active() && !lyrics_hold() &&
-           !(phase_ == Phase::Page && top() == PageId::Rescan);
+    return player_ && (player_->playing() || phone_.active) && prefs().saver_s > 0 &&
+           (prefs().screen_off_s == 0 || prefs().screen_off_s > prefs().saver_s) && !off_ && !po_ &&
+           over_ == Over::None && page_settled() && !storage_ && !saver_.visible(now_) && !kbd_.active() &&
+           !screen_hold(now_) && !(phase_ == Phase::Page && top() == PageId::Rescan);
 }
+
+int64_t App::code_end(int64_t now) const
+{
+    int64_t end = -1;
+    if ((bt_.window == BtWindow::Receiver || bt_.window == BtWindow::Companion) && bt_seconds(bt_, now) > 0)
+        end = bt_.window_end;
+    if (phase_ == Phase::Page && top() == PageId::SvcLogin && svc_login_.shown(now) == SvcLoginShown::Pending)
+        end = std::max(end, svc_login_.login().expires_at);
+    return end;
+}
+
+bool App::screen_hold(int64_t now) const { return lyrics_hold() || code_end(now) >= 0; }
 
 void App::saver_text()
 {
@@ -12051,10 +12064,10 @@ void App::tick_at(int64_t now)
                 eqs_.relist(card_mounted());
             }
         }
-    bool lyrics_now = lyrics_hold();
-    if (lyrics_held_ && !lyrics_now)
+    bool hold_now = screen_hold(now);
+    if (screen_held_ && !hold_now)
         last_input_ = now;
-    lyrics_held_ = lyrics_now;
+    screen_held_ = hold_now;
     if (saver_armed() && now - last_input_ >= (int64_t)prefs().saver_s * 1000)
         show_saver(now);
     if (saver_.shown())
@@ -12074,7 +12087,7 @@ void App::tick_at(int64_t now)
         status_volume_ = vol;
     }
     int64_t off_ms = (int64_t)prefs().screen_off_s * 1000;
-    if (!off_ && !po_ && off_ms > 0 && now - last_input_ >= off_ms && !lyrics_hold())
+    if (!off_ && !po_ && off_ms > 0 && now - last_input_ >= off_ms && !screen_hold(now))
         screen_off(now);
     if (phase_ == Phase::Page && top() == PageId::Settings)
         settings_.set_info(settings_info(), now);
@@ -12171,8 +12184,10 @@ int64_t App::wake_step() const
         take(seek_next_);
     if (nav_rep_ && !off_)
         take(nav_rep_at_);
-    if (!off_ && !po_ && prefs().screen_off_s > 0 && !lyrics_hold())
+    if (!off_ && !po_ && prefs().screen_off_s > 0 && !screen_hold(now_))
         take(last_input_ + (int64_t)prefs().screen_off_s * 1000);
+    if (!off_ && !po_)
+        take(code_end(now_));
     if (saver_armed())
         take(last_input_ + (int64_t)prefs().saver_s * 1000);
     if (saver_.shown() && !off_) {

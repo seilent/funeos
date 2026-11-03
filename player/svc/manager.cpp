@@ -30,6 +30,7 @@
 #include "../core/jpeg.h"
 #include "../core/log.h"
 #include "../lib/util.h"
+#include "keystxt.h"
 #include "proto.h"
 
 namespace fd {
@@ -44,6 +45,34 @@ constexpr int64_t kRestartMs[] = {1000, 2000, 4000};
 constexpr int64_t kExitWindowMs = 600000;
 constexpr size_t kExitsMax = 4;
 constexpr uint64_t kTmpFloor = 8ull << 20;
+
+bool keys_read(const std::string& path, std::string& buf, struct stat& st)
+{
+    int f = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (f < 0)
+        return false;
+    bool ok = fstat(f, &st) == 0 && S_ISREG(st.st_mode);
+    buf.resize(kSvcKeysTxtMax + 1);
+    size_t got = 0;
+    while (ok && got < buf.size()) {
+        ssize_t n = ::read(f, &buf[got], buf.size() - got);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            break;
+        got += (size_t)n;
+    }
+    ::close(f);
+    buf.resize(got);
+    return ok;
+}
+
+void keys_wipe(std::string& buf)
+{
+    buf.resize(kSvcKeysTxtMax + 1);
+    explicit_bzero(&buf[0], buf.size());
+    buf.clear();
+}
 constexpr uint64_t kFloorStop = 64ull << 20;
 constexpr uint64_t kAsSlack = 16ull << 20;
 constexpr off_t kLogCap = 65536;
@@ -818,6 +847,7 @@ bool SvcManager::clear(const std::string& id)
         keys_end(id, s, SvcKeysResult::Refused, now_);
     s.keys_held.clear();
     s.keys_known = false;
+    s.txt.last = 0;
     if (verify_id_ == id)
         verify_gen_++;
     events_.drop(id);
@@ -2558,6 +2588,7 @@ void SvcManager::poll(int64_t now)
     fav_poll(now);
     login_poll(now);
     keys_poll(now);
+    keys_txt_poll();
     art_poll(now);
     if (run_ && run_->phase == SvcPhase::Ready) {
         Slot& rs = slot(run_->id);
@@ -2725,7 +2756,7 @@ bool SvcManager::post(Job j)
                                                 "forget", "sweep",   "sample",    "verify",   "clean",     "list",
                                                 "lyrics", "tracksload", "tracksget", "tracksput", "trackskeep",
                                                 "events", "prefs",   "art",       "artload",  "artdrop",
-                                                "pending", "forgetstep"};
+                                                "pending", "forgetstep", "keystxt", "keysdel"};
             static_assert(sizeof names / sizeof names[0] == Job::Count, "a name for every job kind");
             io_peak_ = n;
             io_peak_kinds_.clear();
@@ -2929,6 +2960,45 @@ void SvcManager::take_done(int64_t now)
             j.holds = d.holds;
             j.step = d.more ? d.step : 1;
             post(std::move(j));
+            break;
+        }
+        case Job::KeysTxt: {
+            Slot& s = slot(d.id);
+            Slot::Txt& t = s.txt;
+            t.busy = false;
+            t.key = d.key;
+            t.hash = d.hash;
+            t.size = d.size;
+            t.mtime = d.mtime;
+            t.n = (int)d.kv.size();
+            if (d.key != card_key_ || !card_ok() || d.why.empty()) {
+                for (auto& f : d.kv)
+                    svc_wipe(f.second);
+                break;
+            }
+            if (d.why == "same") {
+                keys_txt_del(d.id, s);
+            } else if (d.why == "bad") {
+                fprintf(stderr, "funeos: svc: %s.txt line %d not read\n", d.id.c_str(), d.line);
+                keys_note(d.id, SvcKeysImport::Bad, d.line);
+            } else {
+                log_info("funeos: svc: %s.txt read, %d keys\n", d.id.c_str(), t.n);
+                SvcKeysResult r = keys_set(d.id, kSvcCardSession, std::move(d.kv), now, now + o_.keys_card_ms);
+                if (r == SvcKeysResult::Wait)
+                    t.set = t.busy = true;
+                else if (r == SvcKeysResult::Busy)
+                    t.due = true;
+                else if (r == SvcKeysResult::BadValue)
+                    keys_txt_end(d.id, s, r);
+            }
+            break;
+        }
+        case Job::KeysDel: {
+            slot(d.id).txt.busy = false;
+            if (d.ok)
+                log_info("funeos: svc: %s.txt removed\n", d.id.c_str());
+            else
+                fprintf(stderr, "funeos: svc: %s.txt not removed\n", d.id.c_str());
             break;
         }
         case Job::Pending: {
@@ -3285,6 +3355,37 @@ void SvcManager::io_loop()
             ::close(cd);
             d.ok = st.ok;
             d.more = !st.done;
+            break;
+        }
+        case Job::KeysTxt: {
+            d.id = j.id;
+            d.key = j.key;
+            std::string buf;
+            buf.reserve(kSvcKeysTxtMax + 1);
+            struct stat st;
+            if (!io_card_.load() || io_key() != j.key || !keys_read(j.card_dir + "/" + j.id + ".txt", buf, st)) {
+                keys_wipe(buf);
+                break;
+            }
+            d.hash = hash64(buf);
+            d.size = (uint64_t)st.st_size;
+            d.mtime = (int64_t)st.st_mtime;
+            if (j.hash && d.hash == j.hash)
+                d.why = "same";
+            else
+                d.why = svc_keys_txt(buf, j.paths, d.kv, d.line) ? "read" : "bad";
+            keys_wipe(buf);
+            break;
+        }
+        case Job::KeysDel: {
+            d.id = j.id;
+            std::string path = j.card_dir + "/" + j.id + ".txt", buf;
+            buf.reserve(kSvcKeysTxtMax + 1);
+            struct stat st;
+            if (io_card_.load() && io_key() == j.key && keys_read(path, buf, st))
+                d.ok = (uint64_t)st.st_size == j.size && (int64_t)st.st_mtime == j.mtime && hash64(buf) == j.hash &&
+                       ::unlink(path.c_str()) == 0 && fsync_dir(j.card_dir);
+            keys_wipe(buf);
             break;
         }
         case Job::Pending: {
@@ -4259,8 +4360,9 @@ SvcKeysResult SvcManager::keys_set(const std::string& id, uint32_t session,
     s.keys = Slot::Keys();
     s.keys.on = true;
     s.keys.session = session;
+    s.keys.card = session == kSvcCardSession;
     s.keys.kv = std::move(kv);
-    s.keys.by = now + o_.ask_ms;
+    s.keys.by = now + (s.keys.card ? o_.keys_card_ms : o_.ask_ms);
     s.keys.until = until;
     need(id, kNeedSecrets, true, now);
     return SvcKeysResult::Wait;
@@ -4311,13 +4413,13 @@ void SvcManager::keys_poll(int64_t now)
             continue;
         if (!k.checked) {
             bool held = run_->feats >> sp::feature::heldKeys & 1;
-            if (held && !s.keys_known && now < run_->ready_at + o_.ask_ms)
+            if (held && !s.keys_known && now < run_->ready_at + (k.card ? o_.keys_card_ms : o_.ask_ms))
                 continue;
             k.checked = true;
             for (const auto& f : k.kv)
                 if (!held || !s.keys_known || s.keys_held.count(f.first))
                     k.fields.push_back(f.first);
-            if (!k.fields.empty()) {
+            if (!k.fields.empty() && !k.card) {
                 k.asked = true;
                 rev_++;
                 continue;
@@ -4348,6 +4450,90 @@ SvcKeysResult SvcManager::keys_result(const std::string& id)
     if (r != SvcKeysResult::Wait)
         it->second.keys = Slot::Keys();
     return r;
+}
+
+void SvcManager::keys_txt_poll()
+{
+    bool want = listed_ && card_ok() && card_writable_ && enabled_ && started_;
+    bool edge = want && (!txt_edge_ || txt_key_ != card_key_);
+    txt_edge_ = want;
+    txt_key_ = card_key_;
+    for (const SvcListed& l : builtin_) {
+        const SvcManifest* m = manifest(l.id);
+        if (!m || !m->can(sp::val::CAP::secrets) || !svc_id_ok(l.id))
+            continue;
+        Slot& s = slot(l.id);
+        Slot::Txt& t = s.txt;
+        if (edge)
+            t.due = true;
+        if (t.set) {
+            if (!s.keys.on || !s.keys.card) {
+                t.set = t.busy = false;
+            } else if (s.keys.result != SvcKeysResult::Wait) {
+                t.set = false;
+                keys_txt_end(l.id, s, keys_result(l.id));
+            }
+            continue;
+        }
+        if (!t.due || t.busy || !want || s.keys.on || s.clearing || s.forgetting)
+            continue;
+        t.due = false;
+        t.busy = true;
+        t.holds = holds_.load();
+        Job j;
+        j.kind = Job::KeysTxt;
+        j.id = l.id;
+        j.card_dir = dir_of(card_dir_);
+        j.key = card_key_;
+        j.hash = t.last;
+        j.paths = m->secrets;
+        if (!post(std::move(j))) {
+            t.busy = false;
+            t.due = true;
+        }
+    }
+}
+
+void SvcManager::keys_txt_end(const std::string& id, Slot& s, SvcKeysResult r)
+{
+    Slot::Txt& t = s.txt;
+    if (r == SvcKeysResult::Ok) {
+        t.last = t.hash;
+        keys_note(id, SvcKeysImport::Saved, t.n);
+        keys_txt_del(id, s);
+        return;
+    }
+    t.busy = false;
+    if (r == SvcKeysResult::Off || !card_ok() || card_key_ != t.key || holds_.load() != t.holds)
+        return;
+    fprintf(stderr, "funeos: svc: %s.txt keys not saved\n", id.c_str());
+    keys_note(id, SvcKeysImport::Failed, 0);
+}
+
+void SvcManager::keys_txt_del(const std::string& id, Slot& s)
+{
+    Slot::Txt& t = s.txt;
+    t.busy = true;
+    Job j;
+    j.kind = Job::KeysDel;
+    j.id = id;
+    j.card_dir = dir_of(card_dir_);
+    j.key = t.key;
+    j.hash = t.hash;
+    j.size = t.size;
+    j.mtime = t.mtime;
+    if (!post(std::move(j)))
+        t.busy = false;
+}
+
+void SvcManager::keys_note(const std::string& id, SvcKeysImport k, int n)
+{
+    SvcNote note;
+    note.id = id;
+    note.kind = SvcNoteKind::Keys;
+    note.keys = k;
+    note.n = n;
+    notes_.push_back(note);
 }
 
 void SvcManager::keys_drop(const std::string& id, int64_t now)

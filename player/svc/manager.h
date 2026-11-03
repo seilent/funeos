@@ -96,7 +96,7 @@ struct SvcOptions {
     int uid_base = 1020, uid_count = 8;
     int sample_ms = 5000, spin_ms = 60000, spin_pct = 90, stat_ms = 1000, idle_ms = 60000;
     int ask_ms = 10000, page_ms = (int)svcproto::pageTimeoutMs, link_ms = 20000, confirm_ms = 60000;
-    int act_ms = (int)svcproto::requestTimeoutMs;
+    int act_ms = (int)svcproto::requestTimeoutMs, keys_card_ms = 60000;
     SvcBrokerOps* broker_ops = nullptr;
     bool enabled = false;
     uint64_t features = svc_features();
@@ -123,6 +123,7 @@ constexpr size_t kSvcArtWants = 32;
 constexpr size_t kSvcReportsQueued = 16;
 constexpr size_t kSvcActsQueued = 16;
 constexpr size_t kSvcRefreshQueued = 16;
+constexpr uint32_t kSvcCardSession = 0;
 
 struct SvcReport {
     std::string id, report;
@@ -368,6 +369,13 @@ private:
         std::string login_url;
         std::set<std::string> keys_held;
         bool keys_known = false;
+        struct Txt {
+            bool due = false, busy = false, set = false;
+            uint32_t holds = 0;
+            int n = 0;
+            uint64_t key = 0, hash = 0, size = 0, last = 0;
+            int64_t mtime = 0;
+        } txt;
         int64_t play_force = 0;
         bool clock_told = false;
         std::string dl_key;
@@ -387,7 +395,7 @@ private:
         bool art_loaded = false, art_waiting = false;
         int64_t art_wait_by = 0, art_covers_at = 0;
         struct Keys {
-            bool on = false, checked = false, asked = false, confirmed = false, sent = false;
+            bool on = false, checked = false, asked = false, confirmed = false, sent = false, card = false;
             uint32_t session = 0;
             int acks = 0;
             int64_t by = 0, ask_by = 0, until = 0;
@@ -400,7 +408,8 @@ private:
     struct Job {
         enum Kind {
             Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean, List, Lyrics, TracksLoad,
-            TracksGet, TracksPut, TracksKeep, Events, Prefs, Art, ArtLoad, ArtDrop, Pending, ForgetStep, Count
+            TracksGet, TracksPut, TracksKeep, Events, Prefs, Art, ArtLoad, ArtDrop, Pending, ForgetStep, KeysTxt, KeysDel,
+            Count
         } kind = File;
         uint32_t gen = 0, holds = 0;
         int uid = -1, step = 0;
@@ -409,7 +418,8 @@ private:
         LinkBody body;
         std::string id, store_dir, card_dir;
         uint64_t floor = 0, store_cap = 0;
-        uint64_t key = 0;
+        uint64_t key = 0, hash = 0, size = 0;
+        int64_t mtime = 0;
         uint32_t format = 0;
         std::string text;
         std::vector<uint8_t> blob;
@@ -437,6 +447,9 @@ private:
         std::string ref, name;
         int64_t mtime = 0;
         std::vector<SvcArtListed> art;
+        uint64_t hash = 0, size = 0;
+        int line = 0;
+        std::vector<std::pair<std::string, std::string>> kv;
     };
 
     Slot& slot(const std::string& id);
@@ -506,6 +519,10 @@ private:
     void push_favs();
     void login_poll(int64_t now);
     void keys_poll(int64_t now);
+    void keys_txt_poll();
+    void keys_txt_end(const std::string& id, Slot& s, SvcKeysResult r);
+    void keys_txt_del(const std::string& id, Slot& s);
+    void keys_note(const std::string& id, SvcKeysImport k, int n);
     void login_wipe(Slot& s);
     void keys_end(const std::string& id, Slot& s, SvcKeysResult r, int64_t now);
     void push_pages();
@@ -540,7 +557,8 @@ private:
     int64_t now_ = 0;
     int ep_ = -1;
     bool started_ = false, child_ = false, down_ = false;
-    bool enabled_ = false, listed_ = false, card_shown_ = false;
+    bool enabled_ = false, listed_ = false, card_shown_ = false, txt_edge_ = false;
+    uint64_t txt_key_ = 0;
     std::vector<SvcListed> builtin_;
     uint32_t rev_ = 1, page_seq_ = 0, fav_seq_ = 0;
     std::vector<SvcPageReply> pages_;

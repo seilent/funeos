@@ -111,10 +111,17 @@ struct SvcRefresh {
 
 enum class SvcLogout : uint8_t { Queued, Off, NoCard, Stopped, Refused, Clearing, Dropped };
 
+enum class SvcNoteKind : uint8_t { Logout, Keys };
+
+enum class SvcKeysImport : uint8_t { Saved, Bad, Failed };
+
 struct SvcNote {
     std::string id;
     SvcLogout why = SvcLogout::Dropped;
     bool swap = false;
+    SvcNoteKind kind = SvcNoteKind::Logout;
+    SvcKeysImport keys = SvcKeysImport::Saved;
+    int n = 0;
 };
 
 enum class SvcLoginStatus : uint8_t { None, Starting, Pending, Done, Failed, SignedOut, Cancelled };

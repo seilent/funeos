@@ -84,6 +84,7 @@ Captured on the AP80.
 - Wi-Fi comes up while a TIDAL page is open
 - Settings and EQ presets backup to the SD card `Backup` folder, Wi-Fi and pairings stay on the player. Settings > System > Export settings, Import settings
 - Wi-Fi networks from `wifi.txt` on the card root: `ssid=` and `password=` lines, a blank line between networks. Deleted after the import
+- TIDAL client keys from `tidal.txt` on the card root: `client_id=`, `client_secret=`, `pkce_client_id=` and `pkce_client_secret=` lines. Deleted after the import, with streaming on
 - The player shows as fune v1, fune r1 or fune ap80 over USB, MTP and Bluetooth, and as fune-v1 or fune-r1 on Wi-Fi
 - USB storage. A plug asks: USB storage, MTP (TempoTec V1 and HiBy R1), USB audio or cancel. Settings > Connect > USB mode > Prompt, or Storage to go straight in
 - MTP on the TempoTec V1 and the HiBy R1: the card stays on the player and keeps playing. Settings > Connect > USB mode > MTP, or MTP in the plug dialog. A plug in MTP mode reconnects once

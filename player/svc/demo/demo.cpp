@@ -1136,11 +1136,16 @@ void handle(const SvcMessage& m, int f)
     }
     case sp::msg::SET_SECRET: {
         std::string name = m.body.str("name");
+        fprintf(stderr, "secret %s\n", name.c_str());
         if (std::find(held.begin(), held.end(), name) == held.end())
             held.push_back(name);
         if (secret_mode == "hold") {
             secret_held.push_back(m.frame.seq);
             notice("secret", std::to_string(secret_held.size()));
+        } else if (secret_mode == "error") {
+            LinkWriter e;
+            e.u8(sp::tag::error::code, sp::err::refused);
+            send(sp::msg::SET_SECRET, (uint8_t)(sp::flagReply | sp::flagError), m.frame.seq, e);
         } else {
             send(sp::msg::SET_SECRET, (uint8_t)sp::flagReply, m.frame.seq, LinkWriter());
         }

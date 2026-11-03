@@ -6409,6 +6409,19 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             }
             end = at + ms;
         }
+    } else if (kind == "keys" && f.size() > 2 && f[2].compare(0, 3, "txt") == 0) {
+        std::string how = f[2];
+        acts.push_back({1000, [&app, how](int t) {
+                            SvcNote k;
+                            k.id = "tidal";
+                            k.kind = SvcNoteKind::Keys;
+                            k.keys = how == "txtbad"    ? SvcKeysImport::Bad
+                                     : how == "txtfail" ? SvcKeysImport::Failed
+                                                        : SvcKeysImport::Saved;
+                            k.n = how == "txtbad" ? 3 : how == "txtone" ? 1 : 4;
+                            app.svc_note(k, t);
+                        }});
+        end = 1000 + num(1, 500);
     } else if (kind == "wifi" && f.size() > 2 && f[2].compare(0, 3, "txt") == 0) {
         std::string how = f[2];
         app.set_wifi(&shot_wifi_send);

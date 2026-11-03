@@ -2420,6 +2420,17 @@ void App::svc_refresh(const SvcRefresh& r)
 
 void App::svc_note(const SvcNote& n, int64_t now)
 {
+    if (n.kind == SvcNoteKind::Keys) {
+        std::string c = std::to_string(n.n);
+        const SvcView* v = svc_view(n.id);
+        if (n.keys == SvcKeysImport::Saved)
+            toast_.show(now, lower(v ? v->name : n.id), c + (n.n == 1 ? " key saved" : " keys saved"));
+        else if (n.keys == SvcKeysImport::Bad)
+            toast_.show(now, n.id + ".txt", "line " + c + " not read");
+        else
+            toast_.show(now, n.id + ".txt", "keys not saved");
+        return;
+    }
     if (n.why == SvcLogout::Dropped)
         svc_logout_toast(n.why, n.swap ? "" : "no card", now);
 }

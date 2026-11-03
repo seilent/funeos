@@ -406,8 +406,8 @@ net_src=(net/clock.cpp net/sntp.cpp net/url.cpp net/dns.cpp net/http.cpp net/net
 mflags=(-I"$mbt_dir/include" -iquote "$here/net" "-DMBEDTLS_CONFIG_FILE=\"funeos_net_mbedtls.h\"" -DFD_GCM_LARGE=$gcm_large)
 fbflags=(-I"$fb_dir/lib" -DHAVE_STDLIB_H=1 -DHAVE_STRING_H=1 -DHAVE_MEMORY_H=1 -DHAVE_STRINGS_H=1 -DSTDC_HEADERS=1
     -DHAVE_STRINGIZE=1 -DHAVE_MEMMOVE=1 -DHAVE_MEMSET=1 -DHAVE_STRDUP=1 -DFRIBIDI_BUILD -DFRIBIDI_LIB_STATIC)
-((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp svc/builtin.cpp svc/broker.cpp svc/store.cpp svc/manager.cpp
-    svc/remote.cpp svc/events.cpp svc/tracks.cpp svc/sinks.cpp svc/view.cpp) &&
+((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp svc/builtin.cpp svc/broker.cpp svc/store.cpp svc/keystxt.cpp
+    svc/manager.cpp svc/remote.cpp svc/events.cpp svc/tracks.cpp svc/sinks.cpp svc/view.cpp) &&
     tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp tests/svcremote_test.cpp tests/svcsink_fuzz.cpp) &&
     tools+=(tools/svcprobe.cpp tools/svcimage.cpp svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp)
 tidal_src=(svc/tidal/creds.cpp svc/tidal/keys.cpp svc/tidal/port.cpp svc/tidal/store.cpp svc/tidal/auth.cpp svc/tidal/api.cpp

@@ -2247,8 +2247,13 @@ void Engine::output_loop()
                 uint64_t ahead = bounds[0].pos > e ? bounds[0].pos - e : 0;
                 sink_open_ = open;
                 lp_publish();
-                out_w_.wait(WakeCmd, backstop(int64_t(ahead * 1000000000 / std::max(1u, fmt.rate)) + 1000000), 1000,
-                            cmd_ready);
+                int64_t until = backstop(int64_t(ahead * 1000000000 / std::max(1u, fmt.rate)) + 1000000);
+                if (jack_grace_.load(std::memory_order_acquire)) {
+                    int64_t left = grace_end - Engine::clock_ns(CLOCK_MONOTONIC);
+                    if (left > 0)
+                        until = std::min(until, mono_ns() + left);
+                }
+                out_w_.wait(WakeCmd, until, 1000, cmd_ready);
                 continue;
             }
         }

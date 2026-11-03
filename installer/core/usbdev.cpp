@@ -3,6 +3,7 @@
 #include <libusb.h>
 
 #include "os.h"
+#include "unit.h"
 
 namespace fd::inst {
 
@@ -38,19 +39,33 @@ UsbError err(int r)
 
 bool wanted(uint16_t vid) { return vid == 0x054c || vid == 0x18d1 || vid == 0x0525; }
 
-std::string kernel_serial(const std::string& id)
+bool recovery_id(const libusb_device_descriptor& dd)
+{
+    return dd.idVendor == kGoogleVid && dd.idProduct == kRecoveryPid;
+}
+
+std::string kernel_string(const std::string& id, const char* name)
 {
 #ifdef __linux__
     std::string s;
-    if (!read_file("/sys/bus/usb/devices/" + id + "/serial", s))
+    if (!read_file("/sys/bus/usb/devices/" + id + "/" + name, s))
         return "";
     while (!s.empty() && (s.back() == '\n' || s.back() == '\r'))
         s.pop_back();
     return s;
 #else
     (void)id;
+    (void)name;
     return "";
 #endif
+}
+
+void read_string(libusb_device_handle* h, uint8_t index, std::string& s)
+{
+    unsigned char b[256];
+    int k = s.empty() && index ? libusb_get_string_descriptor_ascii(h, index, b, sizeof b) : 0;
+    if (k > 0)
+        s.assign((const char*)b, (size_t)k);
 }
 
 std::string path_of(libusb_device* d)
@@ -120,17 +135,20 @@ public:
             u.pid = dd.idProduct;
             u.bcd = dd.bcdDevice;
             read_ifaces(dev, u);
-            u.serial = kernel_serial(u.id);
+            u.serial = kernel_string(u.id, "serial");
+            if (recovery_id(dd)) {
+                u.manufacturer = kernel_string(u.id, "manufacturer");
+                u.product = kernel_string(u.id, "product");
+            }
             libusb_device_handle* own = h_ && libusb_get_device(h_) == dev ? h_ : nullptr;
             libusb_device_handle* h = own;
             int r = h ? 0 : libusb_open(dev, &h);
             if (r == 0) {
-                unsigned char s[256];
-                int k = u.serial.empty() && dd.iSerialNumber
-                            ? libusb_get_string_descriptor_ascii(h, dd.iSerialNumber, s, sizeof s)
-                            : 0;
-                if (k > 0)
-                    u.serial.assign((const char*)s, (size_t)k);
+                read_string(h, dd.iSerialNumber, u.serial);
+                if (recovery_id(dd)) {
+                    read_string(h, dd.iManufacturer, u.manufacturer);
+                    read_string(h, dd.iProduct, u.product);
+                }
                 if (h != own)
                     libusb_close(h);
             } else {

@@ -314,25 +314,18 @@ void Flow::none_line(const std::string& text) { none_ = text; }
 Seen Flow::look()
 {
     Seen s;
-    std::vector<UsbDevice> units;
-    for (const UsbDevice& d : io_.usb.list())
-        if (unit_kind(d) != UnitKind::None)
-            units.push_back(d);
-    if (units.empty()) {
-        s.state = "none";
+    bool loader = bound_ && (journal_unlock_running(j_) || journal_lock_running(j_));
+    UnitPick p = unit_pick(io_.usb.list(), io_.data, serial_, loader);
+    if (!p.state.empty()) {
+        s.state = p.state;
         return s;
     }
-    for (const UsbDevice& d : units)
-        if (unit_tail(d) != unit_tail(units[0]) || (units.size() > 1 && unit_tail(d).empty())) {
-            s.state = "two-units";
-            return s;
-        }
-    const UsbDevice& d = units[0];
+    const UsbDevice& d = p.dev;
     std::string mine = serial_.size() >= 4 ? serial_.substr(serial_.size() - 4) : "";
     for (char& c : mine)
         if (c >= 'A' && c <= 'Z')
             c = (char)(c - 'A' + 'a');
-    UnitKind k = unit_kind(d);
+    UnitKind k = p.kind;
     bool full = k != UnitKind::Funeos && d.serial.size() > 4;
     bool other = full ? lowered(d.serial) != lowered(serial_) : !unit_tail(d).empty() && unit_tail(d) != mine;
     if (!mine.empty() && other) {
@@ -340,7 +333,7 @@ Seen Flow::look()
         s.dev = d;
         return s;
     }
-    if (d.access == UsbError::Access) {
+    if (d.access == UsbError::Access && k != UnitKind::StockRecovery) {
 #ifdef _WIN32
         s.state = "busy";
 #else
@@ -414,6 +407,22 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
     if (gate_ == Gate::Allow)
         gate_ = Gate::None;
     return true;
+}
+
+bool Flow::fb_ours(Fastboot& fb, const Seen& s, Step& w)
+{
+    if (!s.dev.serial.empty())
+        return true;
+    FbReply r = fb.getvar("serialno");
+    if (r.ok() && lowered(r.text) == lowered(serial_))
+        return true;
+    fb.close();
+    if (r.ok() || r.status == FbStatus::Fail)
+        show(Gate::Same, {r.ok() ? r.text : "unknown"});
+    else
+        show(Gate::Reconnect);
+    w = again();
+    return false;
 }
 
 Flow::Step Flow::open_failed(UsbError e)
@@ -778,7 +787,10 @@ Flow::Step Flow::fastboot_step(const Seen& s)
     if (e != UsbError::Ok)
         return open_failed(e);
     if (busy)
-        return busy_unlock(fb);
+        return busy_unlock(fb, s);
+    Step w;
+    if (!fb_ours(fb, s, w))
+        return w;
     bool ok = false;
     std::string unlocked = fb_var(fb, "unlocked", ok);
     if (!ok) {
@@ -823,7 +835,7 @@ Flow::Step Flow::fastboot_step(const Seen& s)
     return again();
 }
 
-Flow::Step Flow::busy_unlock(Fastboot& fb)
+Flow::Step Flow::busy_unlock(Fastboot& fb, const Seen& s)
 {
     fb.drain();
     bool ok = false;
@@ -837,6 +849,9 @@ Flow::Step Flow::busy_unlock(Fastboot& fb)
         show(Gate::Reconnect);
         return again();
     }
+    Step w;
+    if (!fb_ours(fb, s, w))
+        return w;
     j_.add("unlock_done", (v == "yes" ? std::string() : std::string("no ")) + unix_text());
     none_line(kWipePrompt);
     return now();

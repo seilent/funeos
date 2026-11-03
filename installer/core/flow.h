@@ -154,6 +154,7 @@ private:
     std::string state_name() const;
 
     bool adb_up(const Seen& s, Adb& a, Step& w, bool auth);
+    bool fb_ours(Fastboot& fb, const Seen& s, Step& w);
     Step open_failed(UsbError e);
     StockProps props(Adb& a);
     Orientation recorded() const;
@@ -166,7 +167,7 @@ private:
     Step stock_step(const Seen& s);
     Step preflight(Adb& a, const StockProps& p, const Orientation& run);
     Step fastboot_step(const Seen& s);
-    Step busy_unlock(Fastboot& fb);
+    Step busy_unlock(Fastboot& fb, const Seen& s);
     Step unlock(Fastboot& fb, const Orientation& o);
     Step flash_f(Fastboot& fb, const Orientation& o);
     bool write(Fastboot& fb, const std::string& part, const std::string& data, std::string& why);
@@ -193,7 +194,7 @@ private:
     Step r2_fastboot(Fastboot& fb, const Orientation& o);
     Step r3_funeos(Adb& a, const Orientation& o);
     Step r3_fastboot(Fastboot& fb, const Orientation& o);
-    Step lock_wait(Fastboot& fb);
+    Step lock_wait(Fastboot& fb, const Seen& s);
     std::string gpt_source(std::string& data);
 
     FlowIo& io_;

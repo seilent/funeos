@@ -51,9 +51,10 @@ Flow::Step Flow::r1_step(const Seen& s)
     }
     if (s.kind == UnitKind::Fastboot) {
         Fastboot fb(usb_, io_.clock, io_.log);
-        if (fb.open(s.dev, false) == UsbError::Ok)
+        Step w = again();
+        if (fb.open(s.dev, false) == UsbError::Ok && fb_ours(fb, s, w))
             fb.reboot();
-        return again();
+        return w;
     }
     Adb a(usb_, io_.clock, io_.log);
     Step w;
@@ -159,6 +160,9 @@ Flow::Step Flow::r2_step(const Seen& s)
     UsbError e = fb.open(s.dev, false);
     if (e != UsbError::Ok)
         return open_failed(e);
+    Step w;
+    if (!fb_ours(fb, s, w))
+        return w;
     if (!o.valid()) {
         fb.close();
         show(Gate::ToFastboot);
@@ -263,13 +267,16 @@ Flow::Step Flow::r3_step(const Seen& s)
     }
     if (s.kind == UnitKind::Fastboot) {
         Orientation o = recorded();
-        bool busy = j_.flow_open() && j_.later("lock_start", "lock_done");
+        bool busy = journal_lock_running(j_);
         Fastboot fb(usb_, io_.clock, io_.log);
         UsbError e = fb.open(s.dev, busy);
         if (e != UsbError::Ok)
             return open_failed(e);
         if (busy)
-            return lock_wait(fb);
+            return lock_wait(fb, s);
+        Step w;
+        if (!fb_ours(fb, s, w))
+            return w;
         if (!o.valid()) {
             fb.reboot();
             return again();
@@ -423,7 +430,7 @@ Flow::Step Flow::r3_fastboot(Fastboot& fb, const Orientation& o)
     return again();
 }
 
-Flow::Step Flow::lock_wait(Fastboot& fb)
+Flow::Step Flow::lock_wait(Fastboot& fb, const Seen& s)
 {
     fb.drain();
     bool ok = false;
@@ -437,6 +444,9 @@ Flow::Step Flow::lock_wait(Fastboot& fb)
         show(Gate::Reconnect);
         return again();
     }
+    Step w;
+    if (!fb_ours(fb, s, w))
+        return w;
     j_.add("lock_done", (v == "no" ? std::string() : std::string("no ")) + unix_text());
     if (v != "no")
         return fail("the loader still reads unlocked after the lock");

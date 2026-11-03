@@ -44,6 +44,7 @@ private:
 };
 
 bool journal_unlock_running(const Journal& j);
+bool journal_lock_running(const Journal& j);
 int64_t journal_time(const std::string& v);
 
 }

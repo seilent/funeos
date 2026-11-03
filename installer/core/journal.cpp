@@ -32,6 +32,8 @@ bool journal_closes(const std::string& key) { return key == "done" || key == "fu
 
 bool journal_unlock_running(const Journal& j) { return j.flow_open() && j.later("unlock_start", "unlock_done"); }
 
+bool journal_lock_running(const Journal& j) { return j.flow_open() && j.later("lock_start", "lock_done"); }
+
 int64_t journal_time(const std::string& v)
 {
     return v.empty() || v.find_first_not_of("0123456789") != std::string::npos ? 0 : std::stoll(v);

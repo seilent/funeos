@@ -48,7 +48,7 @@ constexpr uint64_t kTmpFloor = 8ull << 20;
 
 bool keys_read(const std::string& path, std::string& buf, struct stat& st)
 {
-    int f = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    int f = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (f < 0)
         return false;
     bool ok = fstat(f, &st) == 0 && S_ISREG(st.st_mode);
@@ -733,6 +733,8 @@ void SvcManager::shutdown(int bound_ms)
             if (f >= 0)
                 ::close(f);
         svc_wipe(d.reply.body);
+        for (auto& f : d.kv)
+            svc_wipe(f.second);
     }
     done_.clear();
     {
@@ -848,6 +850,7 @@ bool SvcManager::clear(const std::string& id)
     s.keys_held.clear();
     s.keys_known = false;
     s.txt.last = 0;
+    s.txt.held.clear();
     if (verify_id_ == id)
         verify_gen_++;
     events_.drop(id);
@@ -2971,6 +2974,9 @@ void SvcManager::take_done(int64_t now)
             t.size = d.size;
             t.mtime = d.mtime;
             t.n = (int)d.kv.size();
+            t.names.clear();
+            for (const auto& f : d.kv)
+                t.names.push_back(f.first);
             if (d.key != card_key_ || !card_ok() || d.why.empty()) {
                 for (auto& f : d.kv)
                     svc_wipe(f.second);
@@ -4485,7 +4491,9 @@ void SvcManager::keys_txt_poll()
         j.id = l.id;
         j.card_dir = dir_of(card_dir_);
         j.key = card_key_;
-        j.hash = t.last;
+        bool held = std::all_of(t.held.begin(), t.held.end(),
+                                [&](const std::string& f) { return s.keys_held.count(f) > 0; });
+        j.hash = held ? t.last : 0;
         j.paths = m->secrets;
         if (!post(std::move(j))) {
             t.busy = false;
@@ -4499,6 +4507,7 @@ void SvcManager::keys_txt_end(const std::string& id, Slot& s, SvcKeysResult r)
     Slot::Txt& t = s.txt;
     if (r == SvcKeysResult::Ok) {
         t.last = t.hash;
+        t.held = t.names;
         keys_note(id, SvcKeysImport::Saved, t.n);
         keys_txt_del(id, s);
         return;

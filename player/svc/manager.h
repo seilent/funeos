@@ -375,6 +375,7 @@ private:
             int n = 0;
             uint64_t key = 0, hash = 0, size = 0, last = 0;
             int64_t mtime = 0;
+            std::vector<std::string> names, held;
         } txt;
         int64_t play_force = 0;
         bool clock_told = false;

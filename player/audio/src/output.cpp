@@ -234,7 +234,7 @@ void* Engine::output_main(void* self)
 
 void Engine::post(const EngineEvent& ev)
 {
-    events_out_.push(ev);
+    start_wait_.post(events_out_, ev);
     note_event();
 }
 
@@ -453,6 +453,7 @@ void Engine::output_loop()
         std::atomic_thread_fence(std::memory_order_release);
         pos_lo_.store(uint32_t(v), std::memory_order_relaxed);
         pos_hi_.store(uint32_t(v >> 32), std::memory_order_relaxed);
+        pos_gen_.store(playing.gen, std::memory_order_relaxed);
         pos_t_lo_.store(uint32_t(uint64_t(t)), std::memory_order_relaxed);
         pos_t_hi_.store(uint32_t(uint64_t(t) >> 32), std::memory_order_relaxed);
         pos_cap_.store(cap, std::memory_order_relaxed);
@@ -811,7 +812,10 @@ void Engine::output_loop()
     };
 
     auto advance_to = [&](uint64_t hw) {
-        bool started = false;
+        bool had = start_wait_.on;
+        if (had || start_wait_.held)
+            start_wait_.retry(events_out_);
+        bool started = had && !start_wait_.on;
         while (nb && hw >= bounds[0].pos) {
             playing = bounds[0];
             have_playing = true;
@@ -827,13 +831,17 @@ void Engine::output_loop()
             ev.sink = info;
             ev.stream = playing.stream;
             ev.fresh = playing.fresh;
+            ev.frame = playing.start_frame;
             if (playing.track == kLiveTrack)
                 continue;
-            if (events_out_.push(ev))
+            if (start_wait_.started(events_out_, ev))
                 started = true;
             else
-                fprintf(stderr, "funeos: output: started %u lost, event queue full\n", playing.track);
+                fprintf(stderr, "funeos: output: started %u waits, event queue full\n", playing.track);
         }
+        if (started)
+            if (void (*fn)() = bound_fn_.load(std::memory_order_relaxed))
+                fn();
         if (have_playing && hw >= playing.pos && lng && open && lp_steps) {
             uint64_t lim = std::min(written, nb ? bounds[0].pos : written);
             uint64_t cap = lim > hw ? lim - hw : 0;

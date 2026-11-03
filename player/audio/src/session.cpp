@@ -29,6 +29,7 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
     mark_fed(entries, keys, 1);
     feeds_++;
     if (fresh) {
+        floor_gen_ = eng_->written_gen();
         eng_->play(entries, 0, frame, &keys, rate);
         expecting_ = true;
         pos_valid_ = false;
@@ -219,6 +220,7 @@ void Session::seek(uint64_t frame, uint32_t rate)
     start_pos_rate_ = rate;
     if (live_held())
         return;
+    floor_gen_ = eng_->written_gen();
     eng_->seek_key(frame, cur_key_, rate);
     pos_valid_ = false;
 }
@@ -260,19 +262,22 @@ void Session::stop_all()
     start_pos_rate_ = 0;
 }
 
-void Session::handle(const EngineEvent& ev)
+bool Session::handle(const EngineEvent& ev)
 {
     if (status_ == Status::Stopped || yielded_)
-        return;
+        return false;
     if (ev.type == EngineEvent::Started) {
-        if (expecting_ && ev.track != cur_key_)
-            return;
+        if (ev.gen <= floor_gen_ || (expecting_ && ev.track != cur_key_))
+            return false;
         expecting_ = false;
         pos_valid_ = true;
         stream_rate_ = ev.fmt.rate;
+        pos_gen_ = ev.gen;
+        pos_last_ = ev.frame;
         if (q_->select_key(ev.track))
             cur_key_ = ev.track;
         top_up();
+        return true;
     } else if (ev.type == EngineEvent::Decoding) {
         fails_ = 0;
         decoding_key_ = ev.track;
@@ -291,7 +296,7 @@ void Session::handle(const EngineEvent& ev)
         }
     } else if (ev.type == EngineEvent::Ended) {
         if (!eng_->final_end(ev.gen))
-            return;
+            return false;
         if (q_->follow(last_slot_, 1).empty()) {
             status_ = Status::Stopped;
             ended_ = true;
@@ -302,11 +307,17 @@ void Session::handle(const EngineEvent& ev)
             top_up();
         }
     }
+    return false;
 }
 
 uint64_t Session::position() const
 {
-    return pos_valid_ ? eng_->position() : start_pos_;
+    if (!pos_valid_)
+        return start_pos_;
+    PlayPos p = eng_->play_pos();
+    if (p.gen == pos_gen_)
+        pos_last_ = p.frame;
+    return pos_last_;
 }
 
 void Session::restore(PlayState&& st, bool paused)

@@ -1581,11 +1581,12 @@ void Player::next()
     }
 }
 
-void Player::edge(PlayEdge::Kind k, uint32_t key, int64_t pos, uint32_t stream, bool fresh)
+void Player::edge(PlayEdge::Kind k, uint32_t key, int64_t pos, uint32_t stream, bool fresh, int64_t back)
 {
     if (edges_.size() >= kEdgesKept)
         edges_.erase(edges_.begin());
-    edges_.push_back({k, key, pos, boot_ ? boot_() : clock_ms(CLOCK_BOOTTIME), stream, fresh});
+    edge_at_ = std::max((boot_ ? boot_() : clock_ms(CLOCK_BOOTTIME)) - back, edge_at_);
+    edges_.push_back({k, key, pos, edge_at_, stream, fresh});
 }
 
 void Player::prev()
@@ -1985,12 +1986,15 @@ bool Player::tick(int64_t now)
             if (ev.type == fa::EngineEvent::LiveEnded)
                 live_ended_ = ev.token;
             bool going = session_.status() != fa::Session::Status::Stopped;
-            session_.handle(ev);
+            bool took = session_.handle(ev);
             if (ev.type == fa::EngineEvent::Ended && going && session_.status() == fa::Session::Status::Stopped)
                 edge(PlayEdge::Ended, current_key(), duration_ms());
             if (ev.type == fa::EngineEvent::Started) {
-                if (current_key() == ev.track)
-                    edge(PlayEdge::Started, ev.track, position_ms(), ev.stream, ev.fresh);
+                if (current_key() == ev.track && (ev.fresh || took)) {
+                    int64_t start = ev.fmt.rate ? int64_t(ev.frame * 1000 / ev.fmt.rate) : position_ms();
+                    int64_t back = took ? std::max<int64_t>(0, position_ms() - start) : 0;
+                    edge(PlayEdge::Started, ev.track, start, ev.stream, ev.fresh, back);
+                }
                 rate_ = ev.fmt.rate;
                 rate_key_ = ev.track;
                 out_format_ = ev.sink.format;

@@ -664,12 +664,13 @@ bool output_line(const EngineEvent& ev, char* out, size_t n)
     return true;
 }
 
-uint64_t Engine::position() const
+PlayPos Engine::play_pos() const
 {
     for (;;) {
         uint32_t s0 = pos_seq_.load(std::memory_order_acquire);
         uint32_t lo = pos_lo_.load(std::memory_order_relaxed);
         uint32_t hi = pos_hi_.load(std::memory_order_relaxed);
+        uint32_t gen = pos_gen_.load(std::memory_order_relaxed);
         std::atomic_thread_fence(std::memory_order_acquire);
         uint32_t tlo = pos_t_lo_.load(std::memory_order_relaxed);
         uint32_t thi = pos_t_hi_.load(std::memory_order_relaxed);
@@ -685,7 +686,7 @@ uint64_t Engine::position() const
             if (el > 0)
                 v += std::min<uint64_t>(cap, uint64_t(el) * rate / 1000000000);
         }
-        return v;
+        return PlayPos{v, gen};
     }
 }
 
@@ -1878,11 +1879,11 @@ void Engine::decode_loop()
             }
             if (c.type == DecodeCmd::Hold) {
                 if (!held) {
-                    uint32_t pg = play_gen_.load();
-                    Hist* h = pg >= floor_gen ? find_hist(pg) : nullptr;
+                    PlayPos p = play_pos();
+                    Hist* h = p.gen >= floor_gen ? find_hist(p.gen) : nullptr;
                     Hist* g = find_hist(gen);
                     held_track = h ? h->track : dec || pending.on || parked ? cur : UINT32_MAX;
-                    held_frame = h ? position() : dec && g ? g->at : 0;
+                    held_frame = h ? p.frame : dec && g ? g->at : 0;
                     held_rate = h ? h->rate : dec && g ? g->rate : 0;
                     if (pending.on) {
                         held_track = pending.i;

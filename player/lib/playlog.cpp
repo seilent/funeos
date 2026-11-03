@@ -587,7 +587,7 @@ void PlayTracker::start(uint32_t key, uint64_t track, int64_t pos, int64_t boot)
 
 void PlayTracker::add(int64_t pos, int64_t boot, bool live)
 {
-    int64_t n = std::clamp<int64_t>(pos - pos_, 0, boot - boot_ + 50);
+    int64_t n = std::clamp<int64_t>(pos - pos_, 0, std::max<int64_t>(0, boot - boot_ + 50));
     played_ += (uint32_t)n;
     if (live)
         linked_ += n;

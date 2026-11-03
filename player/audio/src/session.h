@@ -35,7 +35,7 @@ public:
     bool yielded() const { return yielded_; }
     bool ended() const { return ended_; }
     uint32_t took_live() const { return took_live_; }
-    void handle(const EngineEvent& ev);
+    bool handle(const EngineEvent& ev);
     void restore(const PlayState& st, bool paused) { restore(PlayState(st), paused); }
     void restore(PlayState&& st, bool paused);
     PlayState snapshot() const;
@@ -97,6 +97,9 @@ private:
     uint64_t start_pos_ = 0;
     uint32_t start_pos_rate_ = 0;
     uint32_t stream_rate_ = 0;
+    uint32_t pos_gen_ = 0;
+    uint32_t floor_gen_ = 0;
+    mutable uint64_t pos_last_ = 0;
     uint32_t fails_ = 0;
     uint32_t first_fail_ = 0;
     uint32_t took_live_ = 0;

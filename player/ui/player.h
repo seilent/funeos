@@ -232,7 +232,11 @@ public:
     bool tick(int64_t now);
     int64_t due() const;
     std::vector<PlayEdge> take_edges() { return std::exchange(edges_, {}); }
-    void set_boot_clock(std::function<int64_t()> f) { boot_ = std::move(f); }
+    void set_boot_clock(std::function<int64_t()> f)
+    {
+        boot_ = std::move(f);
+        edge_at_ = 0;
+    }
     uint32_t key() const { return current_key(); }
     bool track_moved() const { return current_key() != last_key_; }
     bool event_wakes() const { return eng_ && eng_->event_fd() >= 0; }
@@ -386,7 +390,7 @@ private:
     bool eq_scan(std::unique_lock<std::mutex>& l);
     void play_through();
     void through_add(Append& a);
-    void edge(PlayEdge::Kind k, uint32_t key, int64_t pos, uint32_t stream = 0, bool fresh = false);
+    void edge(PlayEdge::Kind k, uint32_t key, int64_t pos, uint32_t stream = 0, bool fresh = false, int64_t back = 0);
 
     fa::Engine* eng_ = nullptr;
     Persist* persist_ = nullptr;
@@ -482,6 +486,7 @@ private:
     fa::Session::Status last_status_ = fa::Session::Status::Stopped;
     std::vector<PlayEdge> edges_;
     std::function<int64_t()> boot_;
+    int64_t edge_at_ = 0;
     std::function<void()> eq_hook_, eq_scan_hook_;
     std::string eq_owner_[fa::kEqOuts];
     bool eq_owned_ = false;

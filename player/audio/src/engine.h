@@ -176,6 +176,48 @@ struct StartStat {
     bool up = false;
 };
 
+struct PlayPos {
+    uint64_t frame = 0;
+    uint32_t gen = 0;
+};
+
+struct StartWait {
+    EngineEvent ev{}, kept{};
+    bool on = false, held = false;
+    template <class Q>
+    bool retry(Q& q)
+    {
+        if (held && q.push(kept))
+            held = false;
+        if (!held && on && q.push(ev))
+            on = false;
+        return !held && !on;
+    }
+    template <class Q>
+    bool started(Q& q, const EngineEvent& e)
+    {
+        if (retry(q) && q.push(e))
+            return true;
+        ev = e;
+        on = true;
+        return false;
+    }
+    template <class Q>
+    bool post(Q& q, const EngineEvent& e)
+    {
+        bool was = on;
+        if (!retry(q))
+            return false;
+        if (q.push(e))
+            return true;
+        if (!was)
+            return false;
+        kept = e;
+        held = true;
+        return true;
+    }
+};
+
 struct QueueEntry {
     std::string path;
     uint32_t begin_ms = 0, end_ms = 0;
@@ -313,6 +355,7 @@ public:
     static void set_drain_hook(void (*fn)()) { drain_fn_ = fn; }
     static void set_live_hook(void (*fn)()) { live_fn_ = fn; }
     static void set_start_hook(void (*fn)()) { start_fn_ = fn; }
+    static void set_bound_hook(void (*fn)()) { bound_fn_ = fn; }
     static void set_live_end_hook(void (*fn)()) { live_end_fn_ = fn; }
     static void set_stall_ms(uint32_t ms) { stall_ms_ = ms; }
     static void set_debug(bool on) { debug_ = on; }
@@ -357,7 +400,8 @@ public:
     uint32_t xruns() const { return xruns_.load(); }
     uint32_t playing_gen() const { return play_gen_.load(); }
     uint32_t playing_track() const { return play_track_.load(); }
-    uint64_t position() const;
+    uint64_t position() const { return play_pos().frame; }
+    PlayPos play_pos() const;
     uint32_t written_gen() const { return written_gen_.load(); }
     std::vector<StreamStat> streams() const;
     uint32_t read_kib() const { return read_kib_.load(); }
@@ -444,6 +488,7 @@ private:
     inline static std::atomic<void (*)()> drain_fn_{nullptr};
     inline static std::atomic<void (*)()> live_fn_{nullptr};
     inline static std::atomic<void (*)()> start_fn_{nullptr};
+    inline static std::atomic<void (*)()> bound_fn_{nullptr};
     inline static std::atomic<void (*)()> live_end_fn_{nullptr};
     inline static std::atomic<uint32_t> stall_ms_{60000};
     inline static std::atomic<bool> debug_{false};
@@ -485,6 +530,7 @@ private:
     SpscQueue<OutputCmd, 32> ui_out_;
     SpscQueue<OutputCmd, 64> dec_out_;
     SpscQueue<EngineEvent, 256> events_out_;
+    StartWait start_wait_;
     SpscQueue<EngineEvent, 64> events_dec_;
     SpscQueue<EqSet*, 16> retired_;
     std::atomic<EqSet*> eq_next_[kEqOuts] = {};
@@ -562,6 +608,7 @@ private:
     std::atomic<uint32_t> pos_lo_{0};
     std::atomic<uint32_t> pos_hi_{0};
     std::atomic<uint32_t> pos_seq_{0};
+    std::atomic<uint32_t> pos_gen_{0};
     std::atomic<uint32_t> written_gen_{0};
     std::atomic<uint32_t> read_kib_{0};
     std::atomic<uint32_t> read_calls_{0};

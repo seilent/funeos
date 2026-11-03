@@ -129,6 +129,7 @@ struct SvcReport {
     uint32_t stream = 0;
 };
 constexpr size_t kSvcArtMisses = 1024;
+constexpr size_t kSvcArtParked = 1024;
 
 enum SvcNeed : uint32_t {
     kNeedPage = 1,
@@ -378,6 +379,7 @@ private:
         std::map<std::string, int64_t> art_miss;
         std::deque<std::pair<std::string, int64_t>> art_miss_order;
         std::map<std::string, int> art_fails;
+        std::deque<uint64_t> art_parked;
         std::string art_dir;
         ArtWant art_wait;
         uint64_t art_bytes = 0, art_use = 0, art_order = 0, art_card = 0;
@@ -510,6 +512,8 @@ private:
     bool art_on(const std::string& id) const;
     bool art_missed(Slot& s, const std::string& ref, int64_t now);
     void art_miss(Slot& s, const std::string& ref, int64_t now);
+    void art_park(Slot& s, const std::string& ref);
+    bool art_parked(const Slot& s, const std::string& ref) const;
     bool lyric_missed(Slot& s, uint64_t key, int64_t now);
     void lyric_miss(Slot& s, uint64_t key, int64_t now);
     bool art_want(Slot& s, ArtWant w);

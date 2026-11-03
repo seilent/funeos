@@ -1040,8 +1040,10 @@ void SvcManager::set_link(bool up, uint32_t gen)
         for (const std::string& id : events_.ids())
             events_.release(id, SvcPlayHold::Offline);
     if (edge)
-        for (auto& e : slots_)
+        for (auto& e : slots_) {
             dl_stat(e.first, e.second);
+            e.second.art_parked.clear();
+        }
     push_env(false);
     if (!edge || !run_ || run_->phase != SvcPhase::Ready)
         return;
@@ -4507,11 +4509,28 @@ bool SvcManager::art_out(Slot& s, const std::string& id, const ArtWant& w)
     return true;
 }
 
+void SvcManager::art_park(Slot& s, const std::string& ref)
+{
+    uint64_t h = hash64(ref);
+    if (std::find(s.art_parked.begin(), s.art_parked.end(), h) != s.art_parked.end())
+        return;
+    if (s.art_parked.size() >= kSvcArtParked)
+        s.art_parked.pop_front();
+    s.art_parked.push_back(h);
+}
+
+bool SvcManager::art_parked(const Slot& s, const std::string& ref) const
+{
+    uint64_t h = hash64(ref);
+    return std::find(s.art_parked.begin(), s.art_parked.end(), h) != s.art_parked.end();
+}
+
 void SvcManager::art_ask(int64_t now)
 {
-    if (!run_ || run_->phase != SvcPhase::Ready || run_->art.on || run_->art_refused || !link_up_ ||
-        !run_->m.can(sp::val::CAP::art))
+    if (!run_ || run_->phase != SvcPhase::Ready || run_->art.on || run_->art_refused ||
+        !run_->m.can(sp::val::CAP::art) || (!link_up_ && !run_->m.can(sp::val::CAP::download)))
         return;
+    bool offline = !link_up_;
     Run& r = *run_;
     Slot& s = slot(r.id);
     if (s.art_waiting || s.clearing)
@@ -4520,6 +4539,8 @@ void SvcManager::art_ask(int64_t now)
     auto best = s.art_wants.end();
     for (auto it = s.art_wants.begin(); it != s.art_wants.end(); ++it) {
         if (it->after > now || (it->picture ? o_.picture_px <= 0 : !covers))
+            continue;
+        if (offline && (it->picture || art_parked(s, it->ref)))
             continue;
         bool better = best == s.art_wants.end() || it->prio < best->prio ||
                       (it->prio == best->prio && it->misses < best->misses);
@@ -4595,6 +4616,8 @@ void SvcManager::art_error(uint8_t code, int64_t now)
         art_end(false, false, now);
         return;
     case sp::err::noNetwork:
+        if (!link_up_)
+            art_park(s, a.want.ref);
         art_end(true, link_up_, now);
         return;
     case sp::err::busy:
@@ -4698,6 +4721,7 @@ void SvcManager::art_trim(const std::string& id, Slot& s, const std::string& kee
 void SvcManager::art_drop(Slot& s)
 {
     s.art_wants.clear();
+    s.art_parked.clear();
     s.art_files.clear();
     s.art_miss.clear();
     s.art_miss_order.clear();
@@ -4726,6 +4750,7 @@ void SvcManager::art_poll(int64_t now)
         s.art_dir = dir;
         s.art_card = card_key_;
         s.art_files.clear();
+        s.art_parked.clear();
         s.art_bytes = 0;
         s.art_covers_at = 0;
         s.art_loaded = false;

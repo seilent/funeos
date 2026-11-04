@@ -265,6 +265,11 @@ public:
     void link_ask_done(const LinkAnswer& a, int64_t now);
     void set_bt_sending(bool sending);
     void set_bt_holding(bool holding) { bt_holding_ = holding; }
+    void set_con_active(bool working, bool busy)
+    {
+        con_active_ = working;
+        con_hold_ = busy;
+    }
     void set_phone_paused(int64_t at);
     const BtPhone& phone() const { return phone_; }
     BtArtTarget art_target();
@@ -1581,7 +1586,7 @@ private:
     Saver saver_;
     int64_t last_input_ = 0;
     int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1, slept_ms_ = 0;
-    bool idle_hold_ = false;
+    bool idle_hold_ = false, con_active_ = false, con_hold_ = false;
     int holds_ = 0, phone_holds_ = 0, seek_holds_ = 0;
     bool saver_touch_ = false;
     std::shared_ptr<const PlaylistSet> lists_, pending_lists_;

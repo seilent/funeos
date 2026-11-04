@@ -1,14 +1,19 @@
 #include "core.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
+#include <fcntl.h>
 #include <random>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "../board/board.h"
+#include "../con/proto.h"
 #include "../core/log.h"
 #include "../link/proto.h"
 #include "../ui/player.h"
@@ -1361,6 +1366,20 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
         return;
     }
     if (iface == "org.bluez.Device1") {
+        if (con_is(path)) {
+            apply_console(path, p, now, !con_dev(path));
+            return;
+        }
+        std::string ca;
+        if (con_addr(path, ca) && !con_listed(ca) &&
+            std::find(con_arm_.allow.begin(), con_arm_.allow.end(), ca) != con_arm_.allow.end()) {
+            bool paired = false;
+            flag(p, "Paired", paired);
+            if (paired) {
+                con_remove(path, "bond to allow address with no entry");
+                return;
+            }
+        }
         BtDevice* d = dev(path);
         bool fresh = !d;
         if (fresh) {
@@ -1452,6 +1471,14 @@ void BtCore::on_removed(const std::string& path, const std::string& iface, int64
         return;
     }
     if (iface == "org.bluez.Device1") {
+        if (con_dev(path)) {
+            removing_.erase(path);
+            con_connect_clear(now, "removed");
+            cons_.erase(std::remove_if(cons_.begin(), cons_.end(),
+                                       [&](const BtConDevice& d) { return d.path == path; }),
+                        cons_.end());
+            return;
+        }
         if (removing_.count(path))
             post(BtEvent::Removed, path);
         removing_.erase(path);
@@ -1529,6 +1556,10 @@ void BtCore::on_changed(const std::string& path, const std::string& iface, const
         return;
     }
     if (iface == "org.bluez.Device1") {
+        if (con_dev(path)) {
+            apply_console(path, p, now, false);
+            return;
+        }
         if (BtDevice* d = dev(path))
             apply_device(*d, p, now);
         return;
@@ -1640,6 +1671,17 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         if (!r.ok) {
             printf("funeos: bluetooth RegisterProfile failed: %s\n", r.error.c_str());
             fail(BtRow::Policy, now);
+        }
+        return;
+    }
+    if (id && id == con_profile_call_) {
+        con_profile_call_ = 0;
+        if (r.ok) {
+            con_probe_at_ = now;
+            con_probe_tries_ = 0;
+        } else {
+            printf("funeos: console RegisterProfile failed: %s\n", r.error.c_str());
+            con_profile_ = false;
         }
         return;
     }
@@ -2821,6 +2863,12 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
             ev_.push_back(e);
             dirty_ = true;
         }
+        if (method == "Cancel" && cpair_.open)
+            con_pair_close("bluetoothd cancel", 0);
+        return;
+    }
+    if (!device.empty() && con_is(device)) {
+        con_agent(token, method, device, passkey);
         return;
     }
     if (method == "AuthorizeService") {
@@ -3729,6 +3777,23 @@ void BtCore::tick(int64_t now)
                 poll_at_ = now + kBtPositionMs;
             }
     }
+    con_probe_check(now);
+    if (con_connecting_.load() && con_conn_at_ >= 0 && now - con_conn_at_ >= kBtResolveMs)
+        con_connect_clear(now, "connect timeout");
+    if (!con_connecting_.load() && con_clear_at_ >= 0 && now - con_clear_at_ >= kBtSwitchMs && !con_live_) {
+        for (auto& d : cons_)
+            if (d.connected)
+                call(kBluez, d.path, "org.bluez.Device1", "Disconnect");
+        con_clear_at_ = -1;
+    }
+    if (con_ready() || cpair_.open) {
+        if (cpair_.poll_at < 0)
+            cpair_.poll_at = now;
+        if (now >= cpair_.poll_at)
+            con_pair_poll(now);
+    } else if (cpair_.poll_at >= 0) {
+        cpair_.poll_at = -1;
+    }
 }
 
 int64_t BtCore::next_at() const
@@ -3781,7 +3846,410 @@ int64_t BtCore::next_at() const
         if (w.second.pending >= 0 && w.second.id == 0)
             min(w.second.at + kBtVolumeGapMs);
     min(poll_at_);
+    if (con_probe_at_ >= 0)
+        min(con_probe_at_);
+    if (con_connecting_.load() && con_conn_at_ >= 0)
+        min(con_conn_at_ + kBtResolveMs);
+    if (!con_connecting_.load() && con_clear_at_ >= 0)
+        min(con_clear_at_ + kBtSwitchMs);
+    if (cpair_.open || con_ready())
+        min(cpair_.poll_at);
     return t;
+}
+
+con::Paths BtCore::con_paths() const
+{
+    con::Paths p;
+    p.root = con_root_;
+    p.uid = con_uid_;
+    return p;
+}
+
+int64_t BtCore::con_realtime() const
+{
+    if (con_clock_)
+        return con_clock_(CLOCK_REALTIME);
+    timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+BtConDevice* BtCore::con_dev(const std::string& path)
+{
+    for (auto& d : cons_)
+        if (d.path == path)
+            return &d;
+    return nullptr;
+}
+
+bool BtCore::con_addr(const std::string& path, std::string& addr) const
+{
+    addr = con::path_addr(path);
+    return !addr.empty();
+}
+
+bool BtCore::con_listed(const std::string& addr) const
+{
+    return std::find(con_bonds_.begin(), con_bonds_.end(), addr) != con_bonds_.end();
+}
+
+bool BtCore::con_is(const std::string& path) const
+{
+    std::string a = con::path_addr(path);
+    if (a.empty())
+        return false;
+    if (con_listed(a))
+        return true;
+    return cpair_.open && std::find(con_arm_.allow.begin(), con_arm_.allow.end(), a) != con_arm_.allow.end();
+}
+
+void BtCore::con_read_bonds()
+{
+    con::Paths p = con_paths();
+    std::vector<std::string> out;
+    bool ok = false;
+    if (con::read_list(p.bonds(), con_uid_, true, out, ok)) {
+        con_bonds_ = out;
+        con_bonds_ok_ = ok;
+        return;
+    }
+    struct stat st;
+    if (lstat(p.bonds().c_str(), &st) != 0) {
+        con_bonds_.clear();
+        con_bonds_ok_ = true;
+    } else {
+        con_bonds_ok_ = false;
+    }
+}
+
+bool BtCore::con_ready() const
+{
+    return con_arm_.armed() && con_bonds_ok_ && !m_.safe && !exiting_ && !m_.adapter.empty();
+}
+
+void BtCore::set_con_env(const std::string& root, uid_t uid, std::function<int64_t(clockid_t)> clock)
+{
+    con_root_ = root;
+    con_uid_ = uid;
+    con_clock_ = std::move(clock);
+    con_read_bonds();
+}
+
+void BtCore::set_con_live(bool live, int64_t now)
+{
+    (void)now;
+    con_live_ = live;
+}
+
+void BtCore::clear_connecting(int64_t now) { con_connect_clear(now, "helper started"); }
+
+void BtCore::con_connect_clear(int64_t now, const char* why)
+{
+    if (!con_connecting_.load())
+        return;
+    con_connecting_.store(false);
+    con_clear_at_ = now;
+    (void)why;
+    dirty_ = true;
+}
+
+void BtCore::set_arm(const con::Arm& a, int64_t now)
+{
+    bool changed = a != con_arm_;
+    con_arm_ = a;
+    if (changed) {
+        con_read_bonds();
+        con_resort(now);
+    }
+    con_profile(con_ready());
+}
+
+void BtCore::con_profile(bool on)
+{
+    if (on == con_profile_)
+        return;
+    con_profile_ = on;
+    dirty_ = true;
+    if (on) {
+        con_profile_call_ = call(kBluez, "/org/bluez", "org.bluez.ProfileManager1", "RegisterProfile",
+                                 {BtArg::path(con::kProfilePath), BtArg::str(con::kUuid),
+                                  BtArg::dict({"Name", "Role", "Channel", "RequireAuthentication",
+                                               "RequireAuthorization", "AutoConnect"},
+                                              {BtArg::var_str("funeos console"), BtArg::var_str("server"),
+                                               BtArg::var_u16((uint16_t)con::kChannel), BtArg::var(true),
+                                               BtArg::var(false), BtArg::var(false)})});
+        con_probe_at_ = -1;
+        con_probe_tries_ = 0;
+        log_info("funeos: console profile registered on channel %d\n", con::kChannel);
+        return;
+    }
+    con_profile_call_ = 0;
+    con_probe_at_ = -1;
+    if (cpair_.open)
+        con_pair_close("profile off", 0);
+    call(kBluez, "/org/bluez", "org.bluez.ProfileManager1", "UnregisterProfile", {BtArg::path(con::kProfilePath)});
+    log_info("funeos: console profile unregistered\n");
+}
+
+void BtCore::con_probe_check(int64_t now)
+{
+    if (con_probe_at_ < 0 || now < con_probe_at_)
+        return;
+    con_probe_at_ = -1;
+    int r = con_probe_ ? con_probe_(m_.address, con::kChannel) : EADDRINUSE;
+    if (r == EADDRINUSE) {
+        log_info("funeos: console channel %d owned by bluetoothd\n", con::kChannel);
+        return;
+    }
+    if (++con_probe_tries_ < 2) {
+        con_probe_at_ = now + 1000;
+        return;
+    }
+    printf("funeos: console channel %d not held by bluetoothd (%d), unregistering\n", con::kChannel, r);
+    con_profile(false);
+}
+
+void BtCore::con_resort(int64_t now)
+{
+    for (size_t i = 0; i < m_.devices.size();) {
+        if (con_is(m_.devices[i].path) && !con_dev(m_.devices[i].path)) {
+            BtConDevice c;
+            c.path = m_.devices[i].path;
+            c.address = m_.devices[i].address.empty() ? con::path_addr(c.path) : m_.devices[i].address;
+            c.paired = m_.devices[i].paired;
+            c.bonded = m_.devices[i].paired;
+            c.connected = m_.devices[i].connected;
+            cons_.push_back(c);
+            log_info("funeos: console device %s adopted\n", c.address.empty() ? c.path.c_str() : c.address.c_str());
+            m_.devices.erase(m_.devices.begin() + i);
+        } else {
+            i++;
+        }
+    }
+    for (size_t i = 0; i < cons_.size();) {
+        if (!con_is(cons_[i].path)) {
+            if (!dev(cons_[i].path)) {
+                BtDevice d;
+                d.path = cons_[i].path;
+                d.address = cons_[i].address;
+                d.paired = cons_[i].paired;
+                d.connected = cons_[i].connected;
+                m_.devices.push_back(d);
+            }
+            cons_.erase(cons_.begin() + i);
+        } else {
+            i++;
+        }
+    }
+    (void)now;
+}
+
+void BtCore::con_remove(const std::string& path, const char* why)
+{
+    const BtConDevice* d = con_dev(path);
+    printf("funeos: console forget %s (%s)\n", d && !d->address.empty() ? d->address.c_str() : path.c_str(), why);
+    if (!m_.adapter.empty())
+        removes_[call(kBluez, m_.adapter, "org.bluez.Adapter1", "RemoveDevice", {BtArg::path(path)})] = path;
+    removing_.insert(path);
+    dirty_ = true;
+}
+
+void BtCore::apply_console(const std::string& path, const BtProps& p, int64_t now, bool fresh)
+{
+    BtConDevice* d = con_dev(path);
+    if (!d) {
+        cons_.push_back(BtConDevice());
+        d = &cons_.back();
+        d->path = path;
+        d->address = con::path_addr(path);
+    }
+    bool was_conn = d->connected, was_paired = d->paired;
+    std::string a;
+    str(p, "Address", a);
+    if (!a.empty())
+        d->address = a;
+    flag(p, "Paired", d->paired);
+    flag(p, "Bonded", d->bonded);
+    flag(p, "Connected", d->connected);
+    if (d->connected && !was_conn) {
+        con_connecting_.store(true);
+        con_conn_at_ = now;
+        con_clear_at_ = -1;
+        dirty_ = true;
+    }
+    if (!d->connected && was_conn)
+        con_connect_clear(now, "disconnected");
+    if (d->paired && !was_paired && !con_listed(d->address))
+        con_remove(path, "console pairing with no confirm");
+    (void)fresh;
+}
+
+bool BtCore::con_window_open() const
+{
+    return m_.window != BtWindow::None || m_.pending != BtWindow::None;
+}
+
+BtCore::ConClass BtCore::console_class(const std::string& device, std::string& addr, int64_t now)
+{
+    ConClass cls = ConClass::None;
+    if (con_addr(device, addr) && con_dev(device)) {
+        BtConDevice* d = con_dev(device);
+        if (!con_listed(addr) || !d->bonded)
+            cls = ConClass::Reject;
+        else
+            cls = ConClass::Ok;
+    }
+    if (cls != ConClass::Ok)
+        con_connect_clear(now, "refused");
+    return cls;
+}
+
+bool BtCore::con_bond_add(const std::string& addr, int64_t now)
+{
+    (void)now;
+    bool added = !con_listed(addr);
+    if (added)
+        con_bonds_.push_back(addr);
+    if (con::write_list(con_paths().bonds(), con_uid_, con_bonds_)) {
+        con_bonds_ok_ = true;
+        log_info("funeos: console bond %s written\n", addr.c_str());
+        return true;
+    }
+    if (added)
+        con_bonds_.pop_back();
+    printf("funeos: console bond list write failed\n");
+    return false;
+}
+
+void BtCore::con_pair_open(int64_t now)
+{
+    cpair_.open = true;
+    cpair_.poll_at = now + 500;
+    adapter_set("Pairable", true);
+    adapter_set("Discoverable", true);
+    con_resort(now);
+    log_info("funeos: console pair mode open\n");
+    dirty_ = true;
+}
+
+void BtCore::con_pair_close(const char* why, int64_t now)
+{
+    bool was = cpair_.open;
+    if (cpair_.held)
+        port_.agent_reply(cpair_.held, false, "");
+    cpair_ = ConPair();
+    if (!was)
+        return;
+    unlink(con_paths().pair().c_str());
+    adapter_set("Discoverable", false);
+    if (m_.bonding.empty() && m_.window == BtWindow::None)
+        adapter_set("Pairable", false);
+    log_info("funeos: console pair mode closed (%s)\n", why);
+    con_resort(now);
+    dirty_ = true;
+}
+
+void BtCore::con_pair_poll(int64_t now)
+{
+    cpair_.poll_at = now + 500;
+    if (!con_ready() || con_window_open()) {
+        if (cpair_.open)
+            con_pair_close(con_window_open() ? "user window" : "disarmed", now);
+        return;
+    }
+    int64_t rt = con_realtime();
+    if (cpair_.open) {
+        if (rt >= cpair_.end_rt) {
+            con_pair_close("window end", now);
+            return;
+        }
+        if (cpair_.held && rt - cpair_.hold_rt >= kBtResolveMs * 3) {
+            con_pair_close("confirm timeout", now);
+            return;
+        }
+    }
+    con::Paths pth = con_paths();
+    int fd = ::open(pth.pair().c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        if (cpair_.open)
+            con_pair_close("file gone", now);
+        return;
+    }
+    struct stat st;
+    std::string s;
+    char b[64];
+    bool okread = fstat(fd, &st) == 0 && con::trusted(st, con_uid_, false);
+    if (okread)
+        for (ssize_t n; (n = read(fd, b, sizeof b)) != 0;) {
+            if (n < 0) {
+                if (errno == EINTR)
+                    continue;
+                okread = false;
+                break;
+            }
+            s.append(b, (size_t)n);
+            if (s.size() > 32) {
+                okread = false;
+                break;
+            }
+        }
+    ::close(fd);
+    if (!okread) {
+        if (cpair_.open)
+            con_pair_close("file untrusted", now);
+        return;
+    }
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r'))
+        s.pop_back();
+    int64_t ctime_rt = (int64_t)st.st_ctim.tv_sec * 1000 + st.st_ctim.tv_nsec / 1000000;
+    if (s.empty()) {
+        if (!cpair_.open) {
+            cpair_.end_rt = ctime_rt + kBtWindowMs;
+            con_pair_open(now);
+        }
+        return;
+    }
+    if (!cpair_.open) {
+        unlink(pth.pair().c_str());
+        return;
+    }
+    if (!cpair_.held || ctime_rt <= cpair_.hold_rt)
+        return;
+    bool six = s.size() == 6;
+    for (char c : s)
+        six = six && c >= '0' && c <= '9';
+    uint32_t got = 0;
+    if (six)
+        got = (uint32_t)strtoul(s.c_str(), nullptr, 10);
+    bool yes = six && got == cpair_.passkey;
+    uint32_t tok = cpair_.held;
+    std::string addr;
+    con_addr(cpair_.held_dev, addr);
+    bool ok = yes && con_bond_add(addr, now);
+    port_.agent_reply(tok, ok, "");
+    cpair_.held = 0;
+    log_info("funeos: console pairing confirm %s for %s\n", ok ? "accepted" : "rejected", addr.c_str());
+    con_pair_close(ok ? "paired" : "rejected", now);
+}
+
+bool BtCore::con_agent(uint32_t token, const std::string& method, const std::string& device, uint32_t passkey)
+{
+    std::string addr;
+    con_addr(device, addr);
+    if (method == "RequestConfirmation" && cpair_.open && con_ready() && !con_window_open() &&
+        std::find(con_arm_.allow.begin(), con_arm_.allow.end(), addr) != con_arm_.allow.end() && !cpair_.held) {
+        cpair_.held = token;
+        cpair_.held_dev = device;
+        cpair_.passkey = passkey;
+        cpair_.hold_rt = con_realtime();
+        cpair_.poll_at = 0;
+        log_info("funeos: console pairing confirm held from %s\n", addr.c_str());
+        dirty_ = true;
+        return true;
+    }
+    port_.agent_reply(token, false, "");
+    printf("funeos: console agent %s from %s refused\n", method.c_str(), addr.empty() ? device.c_str() : addr.c_str());
+    return true;
 }
 
 }

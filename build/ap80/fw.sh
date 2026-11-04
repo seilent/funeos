@@ -55,6 +55,8 @@ player_files() {
         compgen -G "$repo/build/sign/fw-keys/*.pub" > /dev/null || { echo "fw: release version with no build/sign/fw-keys key" >&2; exit 1; }
         python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "$o/mips/funeos" "$o/mips/funeos-fwsig" ||
             { echo "fw: release version with a test key in funeos or funeos-fwsig" >&2; exit 1; }
+        [[ -f $o/con && $(cat "$o/con") == 1 ]] && { echo "fw: release version built with FUNEOS_CON=1" >&2; exit 1; }
+        [[ -e $o/mips/funeos-con ]] && { echo "fw: release version with funeos-con in the player out" >&2; exit 1; }
     fi
     install -D -m 775 "$o/mips/funeos" "$dst/usr/bin/funeos"
     install -D -m 775 "$o/mips/funeos-fatck" "$dst/usr/bin/funeos-fatck"

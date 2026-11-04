@@ -57,6 +57,10 @@ testkey=${FUNEOS_SIG_TESTKEY:-0} fwtest=0
 [[ $testkey == 0 || $testkey == 1 ]] || { echo "build.sh: FUNEOS_SIG_TESTKEY $testkey, want 0 or 1" >&2; exit 2; }
 [[ $testkey == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
     { echo "build.sh: FUNEOS_SIG_TESTKEY=1 with the release version $version" >&2; exit 2; }
+con=${FUNEOS_CON:-0}
+[[ $con == 0 || $con == 1 ]] || { echo "build.sh: FUNEOS_CON $con, want 0 or 1" >&2; exit 2; }
+[[ $con == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] &&
+    { echo "build.sh: FUNEOS_CON=1 with the release version $version" >&2; exit 2; }
 [[ $asan == 0 || $asan == 1 ]] || { echo "build.sh: FUNEOS_ASAN $asan, want 0 or 1" >&2; exit 2; }
 [[ $tsan == 0 || $tsan == 1 ]] || { echo "build.sh: FUNEOS_TSAN $tsan, want 0 or 1" >&2; exit 2; }
 [[ $asan == 1 && $tsan == 1 ]] && { echo "build.sh: FUNEOS_ASAN and FUNEOS_TSAN together" >&2; exit 2; }
@@ -301,6 +305,7 @@ deps() {
     python3 "$here/sig/keys.py" "$repo/build/sign" "$out/sig/keys.inc"
     echo "$seq" > "$out/seq"
     echo "$testkey" > "$out/testkey"
+    echo "$con" > "$out/con"
     if ((net)); then
         fetch "$mpl_url" "$cache/MPL-2.0.txt" "$mpl_sha"
         "$repo/build/lib/cacerts.sh" "$out/ca"
@@ -341,7 +346,7 @@ toolchain() {
     tc_unpack
 }
 
-lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/mgmt.cpp bt/sdp.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
+lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/conctl.cpp bt/core.cpp bt/dbus.cpp bt/l2cap.cpp bt/link.cpp bt/mgmt.cpp bt/sdp.cpp bt/spawn.cpp core/curves.cpp core/input.cpp
     link/artget.cpp link/frame.cpp link/image.cpp link/lyrics.cpp link/server.cpp link/update.cpp link/session.cpp link/phonelist.cpp link/svclink.cpp
     core/clock.cpp core/jpeg.cpp core/late.cpp core/log.cpp core/markers.cpp
     core/gesture.cpp core/scroll.cpp gfx/backdrop.cpp gfx/bidi.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/shape.cpp
@@ -355,7 +360,9 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/core.cpp b
     ui/keyboard.cpp ui/navbar.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/playing.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
     ui/saver.cpp ui/scrollbar.cpp ui/settings.cpp ui/size.cpp ui/streampage.cpp ui/svcpage.cpp ui/svclogin.cpp ui/qr.cpp
     ui/tiles.cpp ui/usbdacpage.cpp ui/wifipage.cpp
-    ui/linkset.cpp ui/rowdesc.cpp ui/backup.cpp ui/bootlogo.cpp ui/busydots.cpp ui/frame.cpp)
+    ui/linkset.cpp ui/rowdesc.cpp ui/backup.cpp ui/bootlogo.cpp ui/busydots.cpp ui/frame.cpp
+    con/proto.cpp con/trust.cpp)
+con_helper=(con/exec.cpp con/helper.cpp)
 tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp tests/screens_test.cpp
     tests/sys_test.cpp tests/sysui_test.cpp tests/settings_test.cpp tests/pages_test.cpp tests/eq_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
@@ -365,7 +372,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/cardlog_test.cpp tests/powerdown_test.cpp tests/markers_test.cpp tests/late_test.cpp tests/compose16_test.cpp tests/rotrows_test.cpp tests/warp16_test.cpp tests/thumb16_test.cpp
     tests/present16_test.cpp tests/mip16_test.cpp tests/mip32_test.cpp tests/bootlogo_test.cpp tests/aicopen_test.cpp tests/touchcap_test.cpp
     tests/wdt_test.cpp tests/render_test.cpp tests/artsrc_test.cpp tests/fblogo_test.cpp tests/scene_test.cpp tests/frame_test.cpp tests/font_test.cpp tests/glyph_test.cpp
-    tests/ptbench.cpp tests/bidi_test.cpp tests/shape_test.cpp)
+    tests/ptbench.cpp tests/bidi_test.cpp tests/shape_test.cpp tests/con_test.cpp)
 tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/fatls.cpp tools/syncfs.cpp tools/gfxbench.cpp
     tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp tools/tornprobe.cpp tools/wdt.cpp tools/render.cpp tools/fblogo.cpp
     tools/ptbench.cpp
@@ -594,13 +601,15 @@ compile() {
     local sobj0=("$dir/obj/sig0_sig.cpp.o") sobj1=("$dir/obj/sig1_sig_sig.cpp.o")
     nobj+=("${sobj0[@]}" "${mobj0[@]}")
     tobj+=("${sobj1[@]}" "$dir/obj/sig1_tests_sig_test.cpp.o" "${mobj1[@]}")
-    for s in "${lib[@]}" gfx/stb.cpp app/main.cpp "${tests[@]}" "${tools[@]}"; do
+    for s in "${lib[@]}" "${con_helper[@]}" gfx/stb.cpp app/main.cpp "${tests[@]}" "${tools[@]}"; do
         local o=$dir/obj/${s//\//_}.o
         local extra=()
         [[ $s == gfx/stb.cpp ]] && extra=(-w)
         [[ $s == gfx/bidi.cpp ]] && extra=(-I"$fb_dir/lib")
         [[ $s == gfx/shape.cpp ]] && extra=(-I"$hb_dir/src")
         [[ $s == bt/* ]] && extra=(-Os)
+        [[ $s == bt/core.cpp || $s == bt/conctl.cpp ]] && ((con)) && extra+=(-DFD_CON)
+        [[ $s == con/proto.cpp ]] && extra=("${sflags[@]}" -I"$out/sig")
         [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"" -DFUNEOS_SEQ=$seq)
         [[ $s == net/clock.cpp && -n $build_utc ]] && extra=("-DFUNEOS_BUILD_UTC=$build_utc")
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
@@ -612,8 +621,11 @@ compile() {
         [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")
         [[ $s == tests/aicopen_test.cpp ]] && extra=(-I"$cache/src/tinyalsa-2.0.0/include")
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
-        [[ $s == tools/* || $s == svc/demo/* || $s == svc/tidal/main.cpp || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp ]] || objs+=("$o")
+        [[ $s == tools/* || $s == svc/demo/* || $s == svc/tidal/main.cpp || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == con/exec.cpp || $s == con/helper.cpp ]] || objs+=("$o")
     done
+    ((con)) && pool object "$dir/obj/con_main.cpp.o" "$cxx" "${flags[@]}" -DFD_CON "$@" -c "$here/con/main.cpp"
+    ((con)) && [[ $dir == "$host" ]] &&
+        pool object "$dir/obj/con_main_ts.cpp.o" "$cxx" "${flags[@]}" -DFD_CON -DFUNEOS_CON_TEST_SERVE "$@" -c "$here/con/main.cpp"
     drain
     local n=${#objs[@]} t=${#tests[@]} ob=$dir/obj
     local ld=(-Wl,--gc-sections -L"$dbus_dir/lib" -ldbus-1 -lpthread) dtest=()
@@ -622,7 +634,7 @@ compile() {
     ((tsan)) && twrap=(-Wl,--wrap=longjmp -ldl)
     pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]:0:n-t}" "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
     pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${xobj[@]}" "${dtest[@]}" \
-        "$ob/gfx_fblogo.cpp.o" "${aobjs[@]}" "${atest[@]}" "${ld[@]}" "${twrap[@]}"
+        "$ob/con_exec.cpp.o" "$ob/con_helper.cpp.o" "$ob/gfx_fblogo.cpp.o" "${aobjs[@]}" "${atest[@]}" "${ld[@]}" "${twrap[@]}"
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o" "$ob/lib_util.cpp.o" "$ob/lib_section.cpp.o"
     pool binary "$dir/funeos-ptbench" "$cxx" "$@" "$ob/tools_ptbench.cpp.o" "$ob/tests_ptbench.cpp.o" "${objs[@]:0:n-t-1}" \
         "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
@@ -632,8 +644,8 @@ compile() {
     [[ $dir == "$host" ]] &&
         pool binary "$dir/funeos-libdump" "$cxx" "$@" "$ob/tools_libdump.cpp.o" "$ob"/lib_{index,util}.cpp.o
     [[ $dir == "$host" ]] && pool binary "$dir/funeos-fb2png" "$cxx" "$@" "$ob/tools_fb2png.cpp.o" "$ob/gfx_png.cpp.o"
-    pool binary "$dir/funeos-btcheck" "$cxx" "$@" "$ob/tools_btcheck.cpp.o" "$ob"/bt_{bt,core,dbus,mgmt,spawn}.cpp.o \
-        "$ob/core_log.cpp.o" "${ld[@]}"
+    pool binary "$dir/funeos-btcheck" "$cxx" "$@" "$ob/tools_btcheck.cpp.o" "$ob"/bt_{bt,conctl,core,dbus,mgmt,spawn}.cpp.o \
+        "$ob"/con_{proto,trust}.cpp.o "${mobj0[@]}" "$ob/core_log.cpp.o" "${ld[@]}" -Wl,--gc-sections
     pool binary "$dir/funeos-bipcheck" "$cxx" "$@" "$ob/tools_bipcheck.cpp.o" "$ob"/bt_{bip,dbus,l2cap,sdp}.cpp.o \
         "${ld[@]}"
     pool binary "$dir/funeos-fbprobe" "$cxx" "$@" "$ob/tools_fbprobe.cpp.o"
@@ -701,6 +713,11 @@ compile() {
     pool binary "$dir/funeos-mipbench" "$cxx" "$@" "$ob/tools_mipbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,glyph,mip,present,warp}.cpp.o \
         "${kern[@]}" "$ob/core_curves.cpp.o" -lpthread
     pool binary "$dir/funeos-wdt" "$cxx" "$@" "$ob/tools_wdt.cpp.o"
+    ((con)) && pool binary "$dir/funeos-con" "$cxx" "$@" "$ob"/con_{proto,trust,exec,helper,main}.cpp.o "${mobj0[@]}" \
+        -Wl,--gc-sections
+    ((con)) && [[ $dir == "$host" ]] &&
+        pool binary "$dir/funeos-con-testserve" "$cxx" "$@" "$ob"/con_{proto,trust,exec,helper}.cpp.o "$ob/con_main_ts.cpp.o" \
+            "${mobj0[@]}" -Wl,--gc-sections
     drain
     if [[ $testkey == 0 && -z ${link_only+x} ]]; then
         if [[ $fwtest == 1 ]]; then

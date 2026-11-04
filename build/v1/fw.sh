@@ -45,6 +45,8 @@ die() {
 
 release_keys() {
     [[ $(cat "$1/seq") == 0 ]] && return 0
+    [[ -f $1/con && $(cat "$1/con") == 1 ]] && die "release version (seq $(cat "$1/seq")) built with FUNEOS_CON=1"
+    [[ -e $1/mips/funeos-con ]] && die "release version (seq $(cat "$1/seq")) with funeos-con in the player out"
     compgen -G "$repo/build/sign/fw-keys/*.pub" > /dev/null || die "release version (seq $(cat "$1/seq")) with no build/sign/fw-keys key"
     python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "$1/mips/funeos" "$1/mips/funeos-fwsig" ||
         die "release version (seq $(cat "$1/seq")) with a test key in funeos or funeos-fwsig"
@@ -157,6 +159,13 @@ player_files() {
     rm -rf "$g"
     install -D -m 775 -t "$g/usr/bin" "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" \
         "$o/mips/funeos-syncfs" "$o/mips/funeos-fwsig" "$o/mips/funeos-wdt"
+    if [[ -f $o/con && $(cat "$o/con") == 1 ]]; then
+        [[ -f $o/mips/funeos-con ]] || die "FUNEOS_CON=1 build with no $o/mips/funeos-con"
+        grep -qaF FUNECON_FD_CON_HELPER "$o/mips/funeos-con" || die "funeos-con carries no FD_CON tag"
+        ! grep -qaF -- --test-serve "$o/mips/funeos-con" || die "funeos-con carries the --test-serve seam"
+        grep -qaF FUNECON_FD_CON_PLAYER "$o/mips/funeos" || die "FUNEOS_CON=1 player carries no FD_CON tag"
+        install -D -m 775 "$o/mips/funeos-con" "$g/usr/bin/funeos-con"
+    fi
     install -D -m 664 -t "$g/usr/share/funeos/fonts" "${fonts[@]}"
     install -D -m 664 -t "$g/usr/share/funeos" "$o/ca/ca.der" "$o/ca/ca.idx"
     install -D -m 664 -t "$g/usr/share/doc/funeos" "$repo/LICENSE" "$repo/THIRD_PARTY.md"
@@ -476,6 +485,8 @@ cmd_verify() {
         "$(wc -l < "$dir/v1.deleted") deleted, $(wc -l < "$dir/v1.modes") modes, nothing else changed"
     python3 "$repo/build/lib/rootset.py" "$dir/rootfs" "$t" v1 "$dir/v1.deleted" "$dir/v1.overlay"
     "$repo/build/lib/svcpack.sh" verify v1 "${FUNEOS_PLAYER_OUT:-$repo/player/out}/v1" "$t/rn"
+    [[ $(sudo -n cat "$t/rn/etc/funeos/seq") == 0 ]] || ! sudo -n test -e "$t/rn/usr/bin/funeos-con" ||
+        die "release image (seq $(sudo -n cat "$t/rn/etc/funeos/seq")) packs usr/bin/funeos-con"
     bad=$(sudo -n find "$t/rn" -perm /6000 -printf '/%P\n')
     [[ -z $bad ]] || die "setuid or setgid in the image: $(echo $bad)"
     grep -qxE 'Xattrs are not stored|Number of xattr ids 0' <<< "$(sudo -n unsquashfs -s "$t/rootfs.squashfs")" || die "xattrs in the image"

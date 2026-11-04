@@ -7323,6 +7323,7 @@ int main(int argc, char** argv)
     BtOptions bo;
     if ((board::kBtCleared || board::kCompanionCleared) && sys_on && access(bo.tool.c_str(), F_OK) == 0) {
         bo.safe = safe;
+        bo.con_seq = sig::running_seq();
         bo.companion_only = !board::kBtCleared;
         const Prefs& pp = prefs.get();
         bo.settings.role = pp.bt_role;
@@ -8261,6 +8262,8 @@ int main(int argc, char** argv)
             prof::src_end(ps);
         }
         app.set_idle_hold(uac.live() || (sys && sys->external_power()));
+        if (bt)
+            app.set_con_active(bt->con_working(), bt->con_busy());
         in.set_remote(app.prefs().remote);
         remote_sw.set(app.prefs().remote);
         bool ps = prof::src_begin(prof::Input);

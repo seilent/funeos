@@ -14,6 +14,16 @@
 
 namespace fd {
 
+ConCfg make_con_cfg(const BtOptions& o)
+{
+    ConCfg c;
+    c.root = o.con_root;
+    c.build = con_build_tag() != nullptr;
+    c.seq = o.con_seq;
+    c.uid = 0;
+    return c;
+}
+
 namespace {
 
 void kick(int fd)
@@ -39,7 +49,7 @@ int64_t bt_now_ms()
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-Bt::Bt(const BtOptions& o) : o_(o), dbus_(o.address), core_(*this, o.settings) {}
+Bt::Bt(const BtOptions& o) : o_(o), dbus_(o.address), core_(*this, o.settings), con_(make_con_cfg(o)) {}
 
 bool Bt::start()
 {
@@ -67,6 +77,7 @@ void Bt::stop()
         kick(wake_);
     if (th_.joinable())
         th_.join();
+    con_.stop();
     BtEvent e;
     while (take(e))
         if (e.type == BtEvent::Companion && e.pcm_fd >= 0)
@@ -178,6 +189,9 @@ void Bt::deliver(int64_t now)
         case BtInput::Profile:
             core_.on_profile(in.id, in.name, in.device, in.fd, now);
             break;
+        case BtInput::Console:
+            con_profile_input(in.id, in.name, in.device, in.fd, now);
+            break;
         case BtInput::Gone:
             core_.on_gone(in.path, in.name, now);
             break;
@@ -185,6 +199,28 @@ void Bt::deliver(int64_t now)
             core_.on_bus_lost(now);
             return;
         }
+    }
+}
+
+void Bt::con_profile_input(uint32_t token, const std::string& method, const std::string& device, int fd, int64_t now)
+{
+    if (method != "NewConnection") {
+        if (fd >= 0)
+            ::close(fd);
+        dbus_.profile_reply(token, true);
+        return;
+    }
+    std::string addr;
+    BtCore::ConClass c = core_.console_class(device, addr, now);
+    if (c == BtCore::ConClass::Ok) {
+        dbus_.profile_reply(token, true);
+        con_.accept(fd, addr, now);
+        if (!con_.live())
+            core_.clear_connecting(now);
+    } else {
+        dbus_.profile_reply(token, false);
+        if (fd >= 0)
+            ::close(fd);
     }
 }
 
@@ -317,19 +353,31 @@ void Bt::publish()
     blocks_ = core_.blocks_suspend();
     playing_ = core_.playing();
     transport_ = core_.transport_active();
+    int64_t cnow = bt_now_ms();
+    con_working_ = con_.working(cnow, core_.console_connecting());
+    con_busy_ = con_.holds_idle(cnow);
     if (any)
         kick(efd_);
 }
 
 void Bt::loop()
 {
+    con_.start(bt_now_ms());
+    core_.set_con_env(o_.con_root, 0, nullptr);
+    core_.set_con_probe(con_probe_bind);
     core_.start(o_.safe, bt_now_ms());
+    core_.set_arm(con_.arm(), bt_now_ms());
+    if (const char* tag = con_build_tag())
+        log_info("funeos: %s\n", tag);
     publish();
     for (;;) {
-        pollfd p[3] = {{wake_, POLLIN, 0}, {dbus_.fd(), POLLIN, 0}, {mgmt_.fd(), POLLIN, 0}};
-        int64_t now = bt_now_ms(), at = core_.next_at();
+        pollfd p[4] = {{wake_, POLLIN, 0}, {dbus_.fd(), POLLIN, 0}, {mgmt_.fd(), POLLIN, 0},
+                       {con_.status_fd(), POLLIN, 0}};
+        int64_t now = bt_now_ms(), at = core_.next_at(), cat = con_.next_at();
+        if (cat >= 0 && (at < 0 || cat < at))
+            at = cat;
         int timeout = at < 0 ? -1 : (int)std::max<int64_t>(0, std::min<int64_t>(at - now, 60000));
-        poll(p, 3, timeout);
+        poll(p, 4, timeout);
         drain(wake_);
         if (p[2].revents & (POLLERR | POLLHUP | POLLNVAL)) {
             mgmt_.close();
@@ -338,6 +386,8 @@ void Bt::loop()
             if (!mgmt_.waiting())
                 mgmt_.close();
         }
+        if (con_.status_fd() >= 0 && (p[3].revents & (POLLIN | POLLHUP | POLLERR)))
+            con_.on_status(bt_now_ms());
         std::deque<BtCommand> cmds;
         {
             std::lock_guard<std::mutex> l(mu_);
@@ -350,6 +400,11 @@ void Bt::loop()
         deliver(now);
         for (auto& c : cmds)
             command(c, bt_now_ms());
+        con_.tick(bt_now_ms());
+        core_.set_arm(con_.arm(), bt_now_ms());
+        core_.set_con_live(con_.live(), bt_now_ms());
+        if (con_.started())
+            core_.clear_connecting(bt_now_ms());
         core_.converge(bt_now_ms());
         core_.tick(bt_now_ms());
         dbus_.pump();

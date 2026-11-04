@@ -181,6 +181,13 @@ cmd_rootfs() {
     for f in "${tools[@]}"; do
         add 755 "$o/a64/$f" "usr/bin/$f" player
     done
+    if [[ -f $o/con && $(cat "$o/con") == 1 ]]; then
+        [[ -f $o/a64/funeos-con ]] || die "FUNEOS_CON=1 build with no $o/a64/funeos-con"
+        grep -qaF FUNECON_FD_CON_HELPER "$o/a64/funeos-con" || die "funeos-con carries no FD_CON tag"
+        ! grep -qaF -- --test-serve "$o/a64/funeos-con" || die "funeos-con carries the --test-serve seam"
+        grep -qaF FUNECON_FD_CON_PLAYER "$o/a64/funeos" || die "FUNEOS_CON=1 player carries no FD_CON tag"
+        add 755 "$o/a64/funeos-con" usr/bin/funeos-con player
+    fi
     helpers=$("$repo/build/lib/svcpack.sh" files a105 "$o") || die "svcpack.sh files a105 failed"
     while read -r m p f; do
         [[ -n $m ]] || continue
@@ -549,6 +556,7 @@ release_keys() {
         [[ -n $s && -f $s ]] || die "${m##*/}: no etc/funeos/seq"
         [[ $(cat "$s") == 0 ]] && continue
         compgen -G "$repo/build/sign/fw-keys/*.pub" > /dev/null || die "release seq $(cat "$s") with no build/sign/fw-keys key"
+        ! grep -qE '^\./usr/bin/funeos-con f ' "$m" || die "${m##*/}: release seq $(cat "$s") packs usr/bin/funeos-con"
         mapfile -t bins < <(awk '$1 ~ /^\.\/usr\/bin\/funeos/ && $2 == "f" {print $5}' "$m")
         ((${#bins[@]})) || die "${m##*/}: no usr/bin/funeos binaries"
         python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "${bins[@]}" ||

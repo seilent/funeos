@@ -8962,7 +8962,7 @@ void App::power_tick(int64_t now)
             player_->pause();
         sleep_off_at_ = now + kSleepFadeMs;
     }
-    if ((player_ && player_->playing()) || phone_.active || idle_hold_ || hub_.scanning() ||
+    if ((player_ && player_->playing()) || phone_.active || idle_hold_ || con_hold_ || hub_.scanning() ||
         (sys_ && (sys_->formatting() || sys_->card_changing() || sys_->card_run())))
         idle_from_ = now;
     int64_t idle_ms = (int64_t)prefs().idle_min * 60000;
@@ -9046,6 +9046,8 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::BtScope;
     if (f.link_hold)
         return SleepBlock::LinkHold;
+    if (con_active_)
+        return SleepBlock::Bluetooth;
     if (f.ride) {
         if (link_ && link_->working(now))
             return SleepBlock::Link;

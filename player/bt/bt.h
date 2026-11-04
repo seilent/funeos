@@ -6,6 +6,7 @@
 #include <thread>
 #include <vector>
 
+#include "conctl.h"
 #include "core.h"
 #include "dbus.h"
 #include "mgmt.h"
@@ -33,7 +34,11 @@ struct BtOptions {
     std::string marker = "/tmp/funeos/funeos-bt.ok";
     bool safe = false, companion_only = false, mgmt = true;
     BtSettings settings;
+    std::string con_root;
+    uint32_t con_seq = 0;
 };
+
+ConCfg make_con_cfg(const BtOptions& o);
 
 class BtSend {
 public:
@@ -56,6 +61,8 @@ public:
     bool blocks_suspend() const { return blocks_.load(); }
     bool playing() const { return playing_.load(); }
     bool transport_active() const { return transport_.load(); }
+    bool con_working() const { return con_working_.load(); }
+    bool con_busy() const { return con_busy_.load(); }
 
 private:
     bool marked() override;
@@ -72,12 +79,14 @@ private:
     void loop();
     void deliver(int64_t now);
     void command(const BtCommand& c, int64_t now);
+    void con_profile_input(uint32_t token, const std::string& method, const std::string& device, int fd, int64_t now);
     void publish();
 
     BtOptions o_;
     BtDbus dbus_;
     BtMgmt mgmt_;
     BtCore core_;
+    ConCtl con_;
     std::thread th_;
     std::mutex mu_;
     std::deque<BtCommand> cmds_;
@@ -86,6 +95,7 @@ private:
     bool fresh_ = false, quit_ = false, mgmt_logged_ = false;
     int efd_ = -1, wake_ = -1;
     std::atomic<bool> blocks_{false}, playing_{false}, transport_{false}, down_{false};
+    std::atomic<bool> con_working_{false}, con_busy_{false};
 };
 
 int64_t bt_now_ms();

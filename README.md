@@ -307,6 +307,9 @@ build/ap80/fw.sh all
 `build/ap80/fw.sh all` writes `work/out/funeos-player.upt`, the AP80 `update.upt`. `build/ap80/kverify.sh` (passwordless
 `sudo -n`, the `nandsim` module) mounts each image and checks it against stock.
 
+funeCON, a Bluetooth developer console, is a `FUNEOS_CON=1` build only, never in a release. Armed by root pushed
+`/data/funeos/dev/funecon*`, disarmed by `funecon disarm`.
+
 ## Issues and Pull Requests
 
 Issues and pull requests are off for now. funeOS is still in active development, with bugs and optimization left to do. Bug reports open once development slows down.

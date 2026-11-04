@@ -4,6 +4,8 @@
 #include <dbus/dbus.h>
 #include <unistd.h>
 
+#include "../con/proto.h"
+
 namespace fd {
 
 namespace {
@@ -443,6 +445,10 @@ bool BtDbus::handle(DBusMessage* m)
         on_profile(m);
         return true;
     }
+    if (t == DBUS_MESSAGE_TYPE_METHOD_CALL && dbus_message_has_path(m, con::kProfilePath)) {
+        on_con(m);
+        return true;
+    }
     return false;
 }
 
@@ -617,6 +623,39 @@ void BtDbus::on_profile(DBusMessage* m)
             return;
         in.fd = -1;
         in_.push_back(in);
+        return;
+    }
+    in.id = next_++;
+    dbus_message_ref(m);
+    profile_[in.id] = m;
+    in_.push_back(in);
+}
+
+void BtDbus::on_con(DBusMessage* m)
+{
+    BtInput in;
+    in.type = BtInput::Console;
+    in.name = dbus_message_get_member(m) ? dbus_message_get_member(m) : "";
+    DBusMessageIter it;
+    if (dbus_message_iter_init(m, &it) && dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_OBJECT_PATH) {
+        const char* d = nullptr;
+        dbus_message_iter_get_basic(&it, &d);
+        in.device = d ? d : "";
+        dbus_message_iter_next(&it);
+        if (dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_UNIX_FD)
+            dbus_message_iter_get_basic(&it, &in.fd);
+    }
+    bool held = in.name == "NewConnection" && in.fd >= 0 && !in.device.empty();
+    if (!held) {
+        bool known = in.name == "RequestDisconnection" || in.name == "Release";
+        DBusMessage* r = known ? dbus_message_new_method_return(m)
+                               : dbus_message_new_error(m, "org.bluez.Error.Rejected", "rejected");
+        if (conn_ && r && !dbus_message_get_no_reply(m))
+            dbus_connection_send(conn_, r, nullptr);
+        if (r)
+            dbus_message_unref(r);
+        if (in.fd >= 0)
+            ::close(in.fd);
         return;
     }
     in.id = next_++;

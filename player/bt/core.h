@@ -1,5 +1,7 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
+#include <ctime>
 #include <deque>
 #include <functional>
 #include <map>
@@ -7,6 +9,7 @@
 #include <string>
 #include <vector>
 
+#include "../con/trust.h"
 #include "value.h"
 
 namespace fd {
@@ -53,6 +56,11 @@ struct BtDevice {
     int64_t connected_at = -1, paired_at = -1, avrcp_at = -1;
     bool window_paired = false, checked = false;
     bool absolute = false, by_run = false, by_call = false;
+};
+
+struct BtConDevice {
+    std::string path, address;
+    bool paired = false, bonded = false, connected = false;
 };
 
 struct BtPcm {
@@ -158,6 +166,19 @@ public:
     void pair_confirm(uint32_t token, bool yes, int64_t now);
     void tick(int64_t now);
     int64_t next_at() const;
+
+    enum class ConClass { None, Reject, Ok };
+    void set_con_env(const std::string& root, uid_t uid, std::function<int64_t(clockid_t)> clock = nullptr);
+    void set_con_probe(std::function<int(const std::string&, int)> probe) { con_probe_ = std::move(probe); }
+    void set_arm(const con::Arm& a, int64_t now);
+    void set_con_live(bool live, int64_t now);
+    void clear_connecting(int64_t now);
+    bool console_connecting() const { return con_connecting_.load(); }
+    ConClass console_class(const std::string& device, std::string& addr, int64_t now);
+    const std::vector<BtConDevice>& consoles() const { return cons_; }
+    bool con_profile_on() const { return con_profile_; }
+    bool con_pairing() const { return cpair_.open; }
+    const std::vector<std::string>& con_bonds() const { return con_bonds_; }
 
     void set_role(BtRole r, const std::string& target, int64_t now);
     void connect(const std::string& dev, int64_t now);
@@ -399,6 +420,27 @@ private:
     void pcm_ready(BtPcm& c);
     static const char* codec_name(BtCodec c);
 
+    con::Paths con_paths() const;
+    int64_t con_realtime() const;
+    BtConDevice* con_dev(const std::string& path);
+    bool con_addr(const std::string& path, std::string& addr) const;
+    bool con_listed(const std::string& addr) const;
+    bool con_is(const std::string& path) const;
+    void con_read_bonds();
+    bool con_ready() const;
+    void con_resort(int64_t now);
+    void con_remove(const std::string& path, const char* why);
+    void apply_console(const std::string& path, const BtProps& p, int64_t now, bool fresh);
+    void con_profile(bool on);
+    void con_probe_check(int64_t now);
+    bool con_window_open() const;
+    void con_pair_poll(int64_t now);
+    void con_pair_open(int64_t now);
+    void con_pair_close(const char* why, int64_t now);
+    bool con_agent(uint32_t token, const std::string& method, const std::string& device, uint32_t passkey);
+    bool con_bond_add(const std::string& addr, int64_t now);
+    void con_connect_clear(int64_t now, const char* why);
+
     BtPort& port_;
     BtModel m_;
     bool dirty_ = true, connected_ = false, bluez_ = false, ready_ = false, adapter_seen_ = false;
@@ -443,6 +485,27 @@ private:
     bool headsets_ = false;
     Kept kept_ = Kept::None;
     std::string kept_path_;
+
+    std::vector<BtConDevice> cons_;
+    con::Arm con_arm_;
+    std::string con_root_;
+    uid_t con_uid_ = 0;
+    std::function<int64_t(clockid_t)> con_clock_;
+    std::function<int(const std::string&, int)> con_probe_;
+    std::vector<std::string> con_bonds_;
+    bool con_bonds_ok_ = true, con_profile_ = false, con_live_ = false;
+    uint32_t con_profile_call_ = 0;
+    int64_t con_probe_at_ = -1;
+    int con_probe_tries_ = 0;
+    std::atomic<bool> con_connecting_{false};
+    int64_t con_conn_at_ = -1, con_clear_at_ = -1;
+    struct ConPair {
+        bool open = false;
+        uint32_t held = 0, passkey = 0;
+        std::string held_dev;
+        int64_t end_rt = -1, poll_at = -1, hold_rt = -1;
+    };
+    ConPair cpair_;
 };
 
 }

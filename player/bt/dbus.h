@@ -14,7 +14,7 @@ struct DBusPendingCall;
 namespace fd {
 
 struct BtInput {
-    enum Type { Name, Added, Removed, Changed, Reply, Agent, Lost, Remote, Profile, Gone } type = Name;
+    enum Type { Name, Added, Removed, Changed, Reply, Agent, Lost, Remote, Profile, Console, Gone } type = Name;
     std::string path, iface, name, owner, device, uuid;
     BtProps props;
     BtReply reply;
@@ -52,6 +52,7 @@ private:
     void on_signal(DBusMessage* m);
     void on_method(DBusMessage* m);
     void on_profile(DBusMessage* m);
+    void on_con(DBusMessage* m);
     void on_done(Pending* p, DBusMessage* r);
     void on_player(DBusMessage* m);
     void player_props(void* iter, bool all);

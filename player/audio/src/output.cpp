@@ -786,9 +786,9 @@ void Engine::output_loop()
             ra_shadow = std::max<int64_t>(0, ra_shadow + moved);
             ra_main = std::max(ra_main, ra_shadow);
             uint64_t est = ra_wake_hw + uint64_t(std::max<int64_t>(0, t - ra_wake_boot)) * fmt.rate / 1000000000;
-            bool by_hw = hw + fmt.rate >= est;
+            bool by_hw = hw + lp_shallow >= est;
             bool cap = !by_hw && mono - ra_wake_mono >= int64_t(fd::board::kLpaNoStepMs) * 1000000;
-            rebase = rebase || !cap;
+            rebase = rebase || !cap || hw + fmt.rate >= est;
             ra_rebases += rebase;
             if (by_hw || cap) {
                 ra_win = false;

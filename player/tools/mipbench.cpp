@@ -270,7 +270,7 @@ int main(int argc, char** argv)
         auto draw = [&](GlyphCache& gc) {
             Canvas c(live);
             c.ground(c.surface().rect(), tok::color_bg);
-            draw_centered(c, gc.ring(size, px(tok::ringStrokeIdle)), rr, rr, kWhite, ra);
+            draw_centered(c, gc.ring(size, px(tok::homeRingStroke)), rr, rr, kWhite, ra);
             draw_centered(c, gc.glyph("play", size / 2), rr, rr, kWhite, ra);
         };
         GlyphCache cold;

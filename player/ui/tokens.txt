@@ -278,6 +278,7 @@ homeSubtitleX 10 u
 homeSubtitleDrop 8 u
 homeWatermarkBaseline 304 u
 qpPeekScale 0.30 ratio
+qpPeekX 0 u
 qpPeekY 130 u
 qpPeekAlpha 0.4 alpha
 headerBand 70 u
@@ -662,6 +663,7 @@ settings.brightnessDefault 55 pct
 homeRingX 50 u
 homeRingY 42.9 u
 homeRingSize 28.6 u
+homeRingStroke 3 u
 homeRingHitBottom 64 u
 npSeekBandX0 8 u
 npSeekBandX1 100 u

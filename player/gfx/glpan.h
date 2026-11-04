@@ -29,8 +29,7 @@ struct GlPanDraw {
     const GlPanTex* tex = nullptr;
 };
 
-GlFrameCmd gl_pan_cmd(uint32_t ground, const GlPanDraw& menu, const GlPanDraw& ring, const GlPanDraw& qp,
-                      const GlPanDraw& bar);
+GlFrameCmd gl_pan_cmd(uint32_t ground, const GlPanDraw& menu, const GlPanDraw& ring, const GlPanDraw& qp);
 int gl_pan_cover(const MipViewT<X888>& lv, bool coverage, const double* m, int x, int y);
 
 }

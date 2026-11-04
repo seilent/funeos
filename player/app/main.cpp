@@ -81,6 +81,7 @@
 #include "../ui/app.h"
 #include "../ui/fill.h"
 #include "../ui/player.h"
+#include "../ui/qppan.h"
 #include "../ui/size.h"
 #include "../ui/tiles.h"
 #include "powerdown.h"
@@ -2748,7 +2749,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             marks.played(snap->track(snap->album_track(a.first + (uint32_t)i % a.count)).id);
         }
     };
-    fx peek_x = fx_int(32), peek_y = fx_int(178);
+    fx peek_x = peek_tap_x(), peek_y = peek_tap_y();
     auto pick = [&](int at, const std::string& who) {
         if (who.empty() || who[0] != '@')
             return knob(at, atoi(who.c_str()));
@@ -3502,6 +3503,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             pr.quickplay = false;
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
+        } else if (f.size() > 2 && f[2] == "knob") {
+            end = knob(1000, num(3, 1)) + 1000;
         } else if (f.size() > 2 && (f[2] == "slide" || f[2] == "slideup")) {
             key(1000, Ev::KnobCw);
             end = 1000 + num(3, 1000);
@@ -3512,9 +3515,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }
     } else if (kind == "qpbar") {
         seed("full");
-        knob(400, 2);
-        std_tap(1000, peek_x, peek_y);
-        end = 1050 + num(1, 16);
+        int at = knob(400, 2) + (int)((tok::motion_idle + tok::motion_focusAlpha) >> kFxBits);
+        std_tap(at, peek_x, peek_y);
+        end = at + 50 + num(1, 16);
     } else if (kind == "qp" || kind == "qpx") {
         seed(f.size() > 2 ? f[2] : "full");
         std_tap(1000, peek_x, peek_y);

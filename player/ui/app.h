@@ -583,6 +583,7 @@ public:
         return storage_ && (storage_form_ == StoreForm::WorkingUsb || storage_form_ == StoreForm::WorkingCard);
     }
     bool quickplay_front() const { return qp_front_; }
+    bool knob_focus_shown() const { return knob_at_ >= 0; }
     bool pan_dragging() const { return pan_drag_; }
     Rect menu_ink() const { return menu_ink_; }
     Surface menu_layer() { return layer_[1].surface(); }
@@ -1297,6 +1298,8 @@ private:
     void render_menu_layer(int64_t now, int watermark_a, int64_t press_at);
     void draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy);
     fx peek_alpha(int64_t now) const;
+    fx knob_bar(int64_t now) const;
+    void knob_focus(int64_t now, bool on);
     int ring_alpha(int64_t now) const;
     void render_front(Canvas& c, int64_t now, bool hide_focus, int menu_a = -1);
     void draw_pan(int64_t now, Presenter& p);
@@ -1774,12 +1777,12 @@ private:
     MipLevel qp1_, menu1_;
     MipBlocks menu0_, qp0_;
     MipScratch mip_sc_;
-    MipLayer lq_, lm_, lb_, lr_;
+    MipLayer lq_, lm_, lr_;
     Layer ring_{0, 0};
 #ifdef FD_BOARD_A105
     Presenter* gpu_p_ = nullptr;
-    GlPanTex gpu_tex_[6];
-    int gpu_rows_[6] = {};
+    GlPanTex gpu_tex_[5];
+    int gpu_rows_[5] = {};
     bool gpu_bad_ = false;
     GlFrameCmd gpu_cmd_;
     int64_t gpu_cmd_at_ = -1;
@@ -1787,7 +1790,8 @@ private:
 #endif
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
     bool swipe_home_ = false;
-    Tween pan_, peek_enter_, peek_exit_;
+    Tween pan_, peek_enter_, peek_exit_, knob_bar_;
+    int64_t knob_at_ = -1;
     int peek_drawn_ = -1, ring_drawn_ = -1;
     Sprite peek_sprite_, menu_sprite_;
 #ifndef FD_ROT

@@ -362,6 +362,7 @@ void App::start(int64_t now)
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].alpha.set(i == (size_t)focus_ ? tok::type_homeItem_alpha : tok::type_homeItem_alphaDim);
     bar_y_.set(item_baseline(focus_) - tok::homeBarTop);
+    home_limit();
     begin_home_enter(now, ms(tok::motion_homeEnterStagger));
     motion_begin(now);
     started_ = true;
@@ -394,9 +395,25 @@ void App::qp_dirty()
     peek_drawn_ = -1;
 }
 
+fx App::knob_bar(int64_t now) const
+{
+    fx off_music = fx_clamp(fx_div(bar_y_.at(now) - (item_baseline(0) - tok::homeBarTop), tok::homePitch), 0, kOne);
+    return fx_mul(off_music, knob_bar_.at(now));
+}
+
 fx App::peek_alpha(int64_t now) const
 {
-    return fx_mul(fx_mul(tok::qpPeekAlpha, peek_enter_.at(now)), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
+    fx shown = fx_mul(peek_enter_.at(now), kOne - knob_bar(now));
+    return fx_mul(fx_mul(tok::qpPeekAlpha, shown), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
+}
+
+void App::knob_focus(int64_t now, bool on)
+{
+    knob_at_ = on ? now : -1;
+    if (knob_bar_.to == (on ? kOne : 0) && (on || knob_bar_.at(now) == 0))
+        return;
+    knob_bar_.retarget(now, on ? kOne : 0, ms(tok::motion_focusAlpha), Curve::Linear);
+    menu_stale_ = pan_stale_ = true;
 }
 
 int App::ring_alpha(int64_t now) const
@@ -625,6 +642,11 @@ bool App::pan_layers(bool front, int64_t now)
 #ifdef FD_BOARD_A105
     pan_step_ = false;
 #endif
+    if (knob_at_ >= 0 || knob_bar_.at(now) > 0) {
+        knob_at_ = -1;
+        knob_bar_.set(0);
+        menu_stale_ = pan_stale_ = true;
+    }
     hide_toast();
     if (home_scroll_.pos() != home_scroll_.target())
         menu_stale_ = true;
@@ -658,7 +680,7 @@ bool App::pan_layers(bool front, int64_t now)
         Rect rr = home_ring_rect(home_off());
         lr_ = {};
 #ifdef FD_BOARD_A105
-        gpu_rows_[5] = 0;
+        gpu_rows_[4] = 0;
 #endif
         home_press_.drop();
         if (!rr.intersect(kScreen).empty()) {
@@ -1119,7 +1141,6 @@ void App::pan_levels()
         uint8_t* mm = mask_of(layer_[1]);
         Rect panel = qp_.panel();
         uint8_t* qm = mask_of(qp_layer());
-        lb_ = menu_bar_.empty() ? MipLayer{} : MipLayer{mip_view(ms, mm, menu_bar_, tok::color_bg), MipView{}};
         qp_band_ = -1;
         if (qp_kept_) {
             lq_ = {mip_view(qs, qm, panel, tok::color_bg, &qp0_), mip_view(qp1_)};
@@ -1137,7 +1158,6 @@ void App::pan_levels()
 #ifdef FD_BOARD_A105
         if (!qp_kept_)
             gpu_rows_[0] = gpu_rows_[1] = 0;
-        gpu_rows_[4] = 0;
         if (!menu_kept)
             gpu_rows_[2] = gpu_rows_[3] = 0;
 #endif
@@ -1408,7 +1428,7 @@ void App::start_icons()
     {
         Scope scope(Fit::Std, "home");
         int home = px(tok::homeRingSize);
-        icons_.push_back({nullptr, home, px(tok::ringStrokeIdle)});
+        icons_.push_back({nullptr, home, px(tok::homeRingStroke)});
         icons_.push_back({"play", home / 2});
     }
     back_ring_icons(icons_);
@@ -1518,7 +1538,8 @@ void App::pan_frame_project(int64_t now, fx t, const Surface& dst)
     Canvas c(dst);
     c.set_clip(kScreen);
     c.ground(kScreen, tok::color_bg);
-    fx peek = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
+    fx peek = fx_mul(fx_mul(peek_enter_.at(now), kOne - knob_bar(now)),
+                     kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
     fx am = kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne);
     with_mask(layer_[1], [&](const Surface& s, auto... m) {
         project(s, m..., kScreen, c.surface(), kScreen, menu_projection(t), tok::color_bg, alpha256(am));
@@ -1527,11 +1548,6 @@ void App::pan_frame_project(int64_t now, fx t, const Surface& dst)
         project(s, m..., qp_.panel(), c.surface(), kScreen, qp_projection(t), tok::color_bg,
                 alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek)));
     });
-    if (!menu_bar_.empty())
-        with_mask(layer_[1], [&](const Surface& s, auto... m) {
-            project(s, m..., menu_bar_, c.surface(), kScreen, menu_projection(t), tok::color_bg,
-                    alpha256(fx_mul(am, kOne - t)));
-        });
 }
 
 void App::pan_frame(int64_t now, fx t, const Surface& dst)
@@ -1543,7 +1559,8 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
             pan_levels();
         pan_press(now);
         pan_watermark(t);
-        fx peek = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
+        fx peek = fx_mul(fx_mul(peek_enter_.at(now), kOne - knob_bar(now)),
+                         kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
         int aq = alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek));
         int am = alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne));
         Rect panel = qp_.panel();
@@ -1558,7 +1575,7 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
         Rect qb = pq.scale > 0 ? projected_bounds(panel, pq).intersect(kScreen) : Rect{};
         MipForm fq = form(panel, pq, Rect{}, pan_form_.qp), fm = form(kScreen, pm, qb, pan_form_.menu);
         fx fade = fx_mul(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne), kOne - t);
-        int ab = mip_alpha<LiveF>(alpha256(fade)), ar = mip_alpha<LiveF>(alpha256(fx_mul(fade, peek)));
+        int ar = mip_alpha<LiveF>(alpha256(fx_mul(fade, peek)));
         {
             prof::Scope pm5(prof::MipMenu);
             MipLayer ink = lm_;
@@ -1566,8 +1583,6 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
             mip_pan(lq_, ink, dst, pq, mip_alpha<LiveF>(aq), fq, lq, pm, mip_alpha<LiveF>(am), fm, lm, tok::color_bg,
                     mip_sc_, lr_, ar);
         }
-        if (ab > 0 && lb_.l0.v)
-            mip_menu(lb_, dst, pm, ab, fm, 0, mip_sc_, kScreen);
     } else {
         pan_frame_project(now, t, dst);
     }
@@ -1734,25 +1749,23 @@ std::vector<GpuSlotSize> App::gpu_slots()
         return GpuSlotSize{((r.x1 + d) >> sh) - (r.x0 >> sh) + 2, ((r.y1 + d) >> sh) - (r.y0 >> sh) + 2};
     };
     Rect panel{0, 0, px(tok::qpW), kPortraitH};
-    Rect bar{px(tok::homeBarX), 0, px(tok::homeBarX + tok::focus_barWidth), px(tok::homeBarH)};
-    return {size(panel, 0), size(panel, 1), size(kScreen, 0), size(kScreen, 1), size(bar, 0),
-            size(home_ring_rect(0), 0)};
+    return {size(panel, 0), size(panel, 1), size(kScreen, 0), size(kScreen, 1), size(home_ring_rect(0), 0)};
 }
 
 int App::shot_gpu_textures(int& bad) const
 {
-    const MipView* views[6] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1, &lb_.l0, &lr_.l0};
+    const MipView* views[5] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1, &lr_.l0};
     auto half = [](Rect r) { return Rect{r.x0 >> 1, r.y0 >> 1, (r.x1 + 1) >> 1, (r.y1 + 1) >> 1}; };
     Rect wm = watermark_rect(), wr[2] = {wm.grow(1), half(wm).grow(1)};
     Rect pr[2] = {pan_press_.r.grow(1), half(pan_press_.r).grow(1)};
     int n = 0;
     bad = 0;
-    for (int s = 0; s < 6 && gpu_p_; s++) {
+    for (int s = 0; s < 5 && gpu_p_; s++) {
         if (!views[s]->v || gpu_rows_[s] < views[s]->r.y1 - views[s]->r.y0 + 2)
             continue;
         GlPanTex ref;
         gl_pan_texture(*views[s], true, ref);
-        bool press = s < 5 && pan_press_.gpu > 0 && (pan_press_.layer == 2) == (s >= 2);
+        bool press = s < 4 && pan_press_.gpu > 0 && (pan_press_.layer == 2) == (s >= 2);
         for (int other = 0; other < 2; other++) {
             int stride = 0;
             const uint32_t* px = gpu_p_->gpu_layer_now(s + 1, &stride, other != 0);
@@ -1764,7 +1777,7 @@ int App::shot_gpu_textures(int& bad) const
             for (int y = 0; y < ref.h; y++) {
                 int vy = views[s]->r.y0 - 1 + y;
                 auto in = [&](Rect r) { return vy >= r.y0 && vy < r.y1; };
-                if ((press && in(pr[s & 1])) || (other && s >= 2 && s < 5 && in(wr[s & 1])))
+                if ((press && in(pr[s & 1])) || (other && s >= 2 && s < 4 && in(wr[s & 1])))
                     continue;
                 bad += memcmp(px + (size_t)y * stride, ref.px.data() + (size_t)y * ref.w, (size_t)ref.w * 4) != 0;
             }
@@ -1850,10 +1863,11 @@ int App::gpu_pan(int64_t now, fx t, Presenter& p)
     if (!board::kMipPan || gpu_bad_ || !p.gpu_up())
         return 0;
     Rect wr = pan_watermark(t);
-    fx peek = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
+    fx peek = fx_mul(fx_mul(peek_enter_.at(now), kOne - knob_bar(now)),
+                     kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
     int aq = alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek));
     fx fm = kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne);
-    int am = alpha256(fm), ab = lb_.l0.v ? alpha256(fx_mul(fm, kOne - t)) : 0;
+    int am = alpha256(fm);
     int ar = lr_.l0.v ? alpha256(fx_mul(fx_mul(fm, kOne - t), peek)) : 0;
     Projection pq = qp_projection(t), pm = menu_projection(t);
     int lq = mip_pick(qp_.panel(), pq, pan_form_.sw), lm = mip_pick(kScreen, pm, pan_form_.sw);
@@ -1861,22 +1875,18 @@ int App::gpu_pan(int64_t now, fx t, Presenter& p)
         qp_level(lq > 0);
     menu_bands(lm > 0);
     int vq = lq > 0, vm = lm > 0;
-    const MipView* views[5] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1, &lb_.l0};
+    const MipView* views[4] = {&lq_.l0, &lq_.l1, &lm_.l0, &lm_.l1};
     for (int s : {vq, 2 + vm})
         if ((s < 2 ? aq : am) > 0 && !gpu_fill(p, s, *views[s], gpu_avail(s), INT_MAX))
             return gpu_bad_ ? 0 : -1;
-    if (ab > 0 && !gpu_flat(p, 4, lb_.l0))
-        return gpu_bad_ ? 0 : -1;
-    if (ar > 0 && !gpu_flat(p, 5, lr_.l0))
+    if (ar > 0 && !gpu_flat(p, 4, lr_.l0))
         return gpu_bad_ ? 0 : -1;
     auto half = [](Rect r) { return Rect{r.x0 >> 1, r.y0 >> 1, (r.x1 + 1) >> 1, (r.y1 + 1) >> 1}; };
     Rect mr[2] = {wr.grow(1), half(wr).grow(1)};
     bool press = pan_press_.gpu > 0;
     Rect pr[2] = {pan_press_.r.grow(1), half(pan_press_.r).grow(1)};
-    for (int s = 0; s < 5; s++) {
+    for (int s = 0; s < 4; s++) {
         bool menu = s >= 2, mark = s == 2 || s == 3, at_press = press && (pan_press_.layer == 2) == menu;
-        if (s == 4 && at_press)
-            at_press = !pr[0].intersect(lb_.l0.r.grow(1)).empty();
         if ((!mark && !at_press) || !gpu_rows_[s])
             continue;
         prof::Scope pc(prof::Copy);
@@ -1898,9 +1908,8 @@ int App::gpu_pan(int64_t now, fx t, Presenter& p)
             gpu_fill(p, s, *views[s], gpu_avail(s), kGpuBandRows);
     if (gpu_bad_)
         return 0;
-    GlPanDraw dq{1 + vq, aq, pq, &gpu_tex_[vq]}, dm{3 + vm, am, pm, &gpu_tex_[2 + vm]}, db{5, ab, pm, &gpu_tex_[4]};
-    GlPanDraw dr{6, ar, pm, &gpu_tex_[5]};
-    gpu_cmd_ = gl_pan_cmd(tok::color_bg, dm, dr, dq, db);
+    GlPanDraw dq{1 + vq, aq, pq, &gpu_tex_[vq]}, dm{3 + vm, am, pm, &gpu_tex_[2 + vm]}, dr{5, ar, pm, &gpu_tex_[4]};
+    gpu_cmd_ = gl_pan_cmd(tok::color_bg, dm, dr, dq);
     gpu_cmd_at_ = -1;
     if (!p.gpu_present(gpu_cmd_))
         return 0;
@@ -2192,6 +2201,10 @@ void App::move_focus(int to, int64_t now, bool animate)
     to = std::clamp(to, 0, (int)items_.size() - 1);
     if (to == focus_)
         return;
+    if (knob_at_ < 0 && knob_bar_.at(now) > 0) {
+        knob_bar_.set(0);
+        menu_stale_ = true;
+    }
     if (board::kMipPan && !qp_front_ && menu_level_ok_ && !menu_stale_ && items_.size() <= 32)
         menu_moved_ |= 1u << focus_ | 1u << to;
     else
@@ -4610,17 +4623,17 @@ bool App::peek_hit(const Event& in) const
     Scope scope(Fit::Std, "qp.peek");
     Event e = scoped(in);
     fx peek_bottom = tok::qpPeekY + fx_mul(tok::canvasH, tok::qpPeekScale);
-    return e.x < fx_mul(tok::qpW, tok::qpPeekScale) && e.y >= tok::qpPeekY && e.y < peek_bottom;
+    return e.x < tok::qpPeekX + fx_mul(tok::qpW, tok::qpPeekScale) && e.y >= tok::qpPeekY && e.y < peek_bottom;
 }
 
 int App::home_hit(const Event& in) const
 {
-    if (peek_hit(in))
+    if (knob_bar(now_) == 0 && peek_hit(in))
         return -2;
     Scope scope(Fit::Std, "home.hit");
     Event e = scoped(in);
     fx x = e.x, y = e.y, off = home_off();
-    if (x < std::min(tok::homeBarX, tok::homeRingX + tok::homeRingSize / 2) && y < tok::homeRingHitBottom - off)
+    if (x < tok::homeBarX && y < tok::homeRingHitBottom - off)
         return -3;
     if (x < tok::homeBarX)
         return -1;
@@ -11394,6 +11407,7 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         if (home) {
             move_focus(focus_ + (e.kind == Ev::KnobCw ? 1 : -1), now);
             home_into(now);
+            knob_focus(now, true);
         }
         break;
     case Ev::KnobSelect:
@@ -11425,6 +11439,7 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         home_vel_.clear();
         home_vel_.add(e.ms, e.y);
         touch_item_ = home ? home_hit(e) : -1;
+        knob_focus(now, false);
         if (caught && touch_item_ != -2)
             touch_item_ = -1;
         if (touch_item_ >= 0) {
@@ -12021,6 +12036,8 @@ void App::tick_at(int64_t now)
 {
     System sys(*this);
     now_ = now;
+    if (knob_at_ >= 0 && now - knob_at_ >= ms(tok::motion_idle))
+        knob_focus(now, false);
     power_sync(now);
     adjust_tick(now);
     if (!po_ && !po_queue_.empty() && !toast_.visible(now)) {
@@ -12389,6 +12406,8 @@ int64_t App::wake_step() const
         take(hold_at_ + kHoldCapMs);
     if (page_tail_ >= 0)
         take(page_tail_);
+    if (knob_at_ >= 0)
+        take(knob_at_ + ms(tok::motion_idle));
     if (page_give_at_ >= 0)
         take(page_give_at_);
     if ((!warm_now_.empty() && fonts_.faces_ready()) || warm_due() ||
@@ -13606,7 +13625,7 @@ bool App::animating() const
     if (home_press_.stale(now_) || home_items_.stale(now_))
         return true;
     if (alpha256(peek_alpha(now_)) != peek_drawn_ || ring_alpha(now_) != ring_drawn_ || peek_enter_.end() > drawn_at_ ||
-        peek_exit_.end() > drawn_at_)
+        peek_exit_.end() > drawn_at_ || knob_bar_.end() > drawn_at_)
         return true;
     if (qp_stale() && !pan_drag_)
         return true;
@@ -13648,9 +13667,8 @@ void App::home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar)
     fx enter = items_[0].enter.at(now);
     fx exitc = curve(Curve::ExpOut6, items_[focus_].exit.at(now));
     fx bar_y = bar_y_.at(now);
-    fx off_music = fx_clamp(fx_div(bar_y - (item_baseline(0) - tok::homeBarTop), tok::homePitch), 0, kOne);
     bar.base = fx_round(to_px(bar_y - home_off()));
-    bar.a = alpha256(fx_mul(off_music, fx_mul(enter, kOne - exitc)));
+    bar.a = alpha256(fx_mul(knob_bar(now), fx_mul(enter, kOne - exitc)));
     bar.r = Rect{px(tok::homeBarX), bar.base, px(tok::homeBarX + tok::focus_barWidth), bar.base + px(tok::homeBarH)};
 }
 
@@ -13659,7 +13677,7 @@ void App::draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy)
     Scope scope(Fit::Std, "home");
     int size = px(tok::homeRingSize);
     int cx = px(tok::homeRingX) - ox, cy = px(tok::homeRingY - home_off()) - oy;
-    draw_centered(c, glyphs_.ring(size, px(tok::ringStrokeIdle), ps), cx, cy, kWhite, a);
+    draw_centered(c, glyphs_.ring(size, px(tok::homeRingStroke), ps), cx, cy, kWhite, a);
     draw_centered(c, glyphs_.glyph("play", size / 2, ps), cx, cy, kWhite, a);
 }
 
@@ -13811,8 +13829,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
 #ifndef FD_ROT
 namespace {
 
-constexpr uint16_t kOpPeek = 1, kOpMark = 2, kOpBar = 3, kOpRing = 4, kOpMenu = 5, kOpQp = 6, kOpMenuBar = 7,
-                   kOpHome = 8, kOpItem = 16;
+constexpr uint16_t kOpPeek = 1, kOpMark = 2, kOpBar = 3, kOpRing = 4, kOpMenu = 5, kOpQp = 6, kOpHome = 8, kOpItem = 16;
 
 const Op* op_of(const Frame& f, uint16_t id)
 {
@@ -13983,7 +14000,8 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
 {
     Scope scope(Fit::Std, "home");
     pan_head(f);
-    fx peek = fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
+    fx peek = fx_mul(fx_mul(peek_enter_.at(now), kOne - knob_bar(now)),
+                     kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
     int aq = alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek));
     int am = alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne));
     Rect panel = qp_.panel();
@@ -14011,15 +14029,6 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
         o->level = lm;
     }
     fx fade = fx_mul(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne), kOne - t);
-    int ab = alpha256(fade);
-    if (mip_alpha<LiveF>(ab) > 0 && lb_.l0.v)
-        if (Op* o = f.add(OpKind::Quad, kOpMenuBar)) {
-            o->layer = kLayerMenu;
-            o->src = menu_bar_;
-            o->xf = Xform::of(pm);
-            o->a = ab;
-            o->sample = op_sample(fm);
-        }
     if (Op* o = f.add(OpKind::Quad, kOpRing)) {
         o->xf = Xform::of(pm);
         o->a = alpha256(fx_mul(fade, peek));
@@ -14031,7 +14040,6 @@ void App::pan_compose(const Frame& f, const Surface& dst)
     Scope scope(Fit::Std, "home");
     const Op* q = op_of(f, kOpQp);
     const Op* m = op_of(f, kOpMenu);
-    const Op* b = op_of(f, kOpMenuBar);
     const Op* r = op_of(f, kOpRing);
     if (!q || !m)
         return;
@@ -14042,8 +14050,6 @@ void App::pan_compose(const Frame& f, const Surface& dst)
         mip_pan(lq_, ink, dst, q->xf.projection(), mip_alpha<LiveF>(q->a), mip_form(*q), q->level, m->xf.projection(),
                 mip_alpha<LiveF>(m->a), mip_form(*m), m->level, f.ground, mip_sc_, lr_, r ? mip_alpha<LiveF>(r->a) : 0);
     }
-    if (b)
-        mip_menu(lb_, dst, b->xf.projection(), mip_alpha<LiveF>(b->a), mip_form(*b), b->level, mip_sc_, kScreen);
 }
 
 void App::cpu_begin(const Frame& f, Presenter& p)

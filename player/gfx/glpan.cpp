@@ -148,12 +148,11 @@ int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, 
     return gl_pan_write_rect(lv, coverage, texels, &dst, 1, stride);
 }
 
-GlFrameCmd gl_pan_cmd(uint32_t ground, const GlPanDraw& menu, const GlPanDraw& ring, const GlPanDraw& qp,
-                      const GlPanDraw& bar)
+GlFrameCmd gl_pan_cmd(uint32_t ground, const GlPanDraw& menu, const GlPanDraw& ring, const GlPanDraw& qp)
 {
     GlFrameCmd c;
     c.ground = ground & 0xFFFFFF;
-    for (const GlPanDraw* d : {&menu, &ring, &qp, &bar}) {
+    for (const GlPanDraw* d : {&menu, &ring, &qp}) {
         if (d->alpha <= 0 || !d->tex || d->slot <= 0)
             continue;
         GlDraw& g = c.draws[c.count++];

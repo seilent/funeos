@@ -97,6 +97,7 @@ Projection menu_at(fx t)
 Projection qp_at(fx t)
 {
     Projection pr;
+    pr.x = to_px(fx_mul(kOne - t, tok::qpPeekX));
     pr.y = to_px(fx_mul(kOne - t, tok::qpPeekY));
     pr.scale = tok::qpPeekScale + fx_mul(kOne - tok::qpPeekScale, t);
     return pr;

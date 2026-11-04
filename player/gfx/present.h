@@ -369,7 +369,7 @@ public:
 
     S draw_target() const { return mode_ == PresentMode::Direct ? fb_ : back_; }
     S warp_target() const { return mode_ == PresentMode::Copy ? back_ : fb_; }
-    S screen() const { return fb_; }
+    S screen() const { return mode_ == PresentMode::Warp && !warped_ ? back_ : fb_; }
     S last() const { return {}; }
     uint32_t frame_presents() const { return frame_presents_; }
     uint32_t fulls() const { return fulls_; }
@@ -392,6 +392,7 @@ private:
     uint32_t frame_presents_ = 0;
     uint32_t fulls_ = 0;
     int show_lead_ms_ = 0;
+    bool warped_ = false;
     S back_;
     S fb_;
 };
@@ -404,7 +405,7 @@ struct GpuStats {
     bool up = false, gone = false;
     uint32_t frames = 0, flips = 0, drops = 0, skips = 0, late = 0, hung = 0, exits = 0, retries = 0, caps = 0;
     uint64_t upload = 0;
-    int fences = 0;
+    int fences = 0, ready = 0;
 };
 
 class DrmPresenter {
@@ -417,7 +418,7 @@ public:
     bool open_drm(const std::string& spec, int fd, DrmIoctl io, DrmMap map);
     void record(std::vector<PresentCall>* v) { rec_ = v; }
     void set_tefail(const std::string&) {}
-    void begin_frame(int64_t, int64_t) {}
+    void begin_frame(int64_t, int64_t) { scope_ = on_; }
     int64_t next_tick(int64_t, int64_t fallback) const { return fallback; }
     bool take_pace(PaceFrame&) { return false; }
     PresentMode mode() const { return mem_.mode(); }
@@ -462,11 +463,7 @@ public:
     void present_turn();
     bool fb_burst() const { return false; }
     bool burst_rows(const std::function<void(int, int)>&) { return false; }
-    void flip()
-    {
-        note(PresentOp::Flip);
-        mem_.flip();
-    }
+    void flip();
     void sleep(bool on);
     void flush();
     void stop();
@@ -522,6 +519,7 @@ private:
     void drm_lost(const char* why);
     void drm_done(const drm_event_vblank& e);
     void drm_frame(Rect portrait);
+    void drm_post(std::unique_lock<std::mutex>& lk, int b);
     void drm_flip(int b);
     bool drm_expire();
     void drm_settle(std::unique_lock<std::mutex>& lk);
@@ -574,6 +572,8 @@ private:
     uint32_t waits_ = 0;
     bool retry_ = false;
     bool dark_ = false;
+    bool scope_ = false, held_ = false;
+    int scope_buf_ = 0;
     int last_err_ = 0;
     bool dthread_ = false;
     pthread_t dtid_{};

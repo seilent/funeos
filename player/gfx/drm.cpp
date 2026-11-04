@@ -99,10 +99,13 @@ void PresenterT<X888, Rows>::copy_rows(Rect p)
 void PresenterT<X888, Rows>::present(Rect dirty)
 {
     presents_++;
-    if (covers(dirty))
+    bool full = covers(dirty);
+    if (full)
         fulls_++;
-    if (mode_ != PresentMode::Direct)
+    if (mode_ == PresentMode::Copy || (mode_ == PresentMode::Warp && warped_ && !full))
         copy_rows(dirty);
+    if (full)
+        warped_ = false;
 }
 
 void PresenterT<X888, Rows>::present_warp()
@@ -111,6 +114,7 @@ void PresenterT<X888, Rows>::present_warp()
     fulls_++;
     if (mode_ == PresentMode::Copy)
         copy_rows(kScreen);
+    warped_ = true;
 }
 
 DrmPresenter::~DrmPresenter()
@@ -612,29 +616,41 @@ void DrmPresenter::drm_settle(std::unique_lock<std::mutex>& lk)
 void DrmPresenter::drm_frame(Rect p)
 {
     std::unique_lock<std::mutex> lk(mu_);
-    if (pending_) {
-        int64_t t0 = mono_ns();
-        drm_settle(lk);
-        waits_++;
-        wait_ns_ += mono_ns() - t0;
+    if (!held_) {
+        if (pending_) {
+            int64_t t0 = mono_ns();
+            drm_settle(lk);
+            waits_++;
+            wait_ns_ += mono_ns() - t0;
+        }
+        cpu_seq_ = ++seq_;
+        scope_buf_ = front_ < 2 ? 1 - front_ : 1 - cpu_last_;
+        held_ = scope_;
+        conv_ns_ = 0;
     }
-    cpu_seq_ = ++seq_;
+    int b = scope_buf_;
     p = p.intersect(kScreen);
     owed_[0] = owed_[0].unite(p);
     owed_[1] = owed_[1].unite(p);
-    int b = front_ < 2 ? 1 - front_ : 1 - cpu_last_;
     Rect r = owed_[b];
     owed_[b] = {};
     retry_ = false;
     lk.unlock();
     int64_t t0 = mono_ns();
     size_t line = buf_[b].pitch / 4;
+    S src = mem_.screen();
     for (int y = r.y0; y < r.y1; y++)
-        copy_px(buf_[b].px + (size_t)y * line + r.x0, mem_.screen().row(y) + r.x0, r.x1 - r.x0);
+        copy_px(buf_[b].px + (size_t)y * line + r.x0, src.row(y) + r.x0, r.x1 - r.x0);
     int64_t t1 = mono_ns();
     lk.lock();
     convert_ns_ += t1 - t0;
-    conv_ns_ = t1 - t0;
+    conv_ns_ += t1 - t0;
+    if (!held_)
+        drm_post(lk, b);
+}
+
+void DrmPresenter::drm_post(std::unique_lock<std::mutex>& lk, int b)
+{
     if (dark_) {
         retry_ = true;
         retry_buf_ = b;
@@ -882,7 +898,7 @@ void DrmPresenter::gpu_tick()
 
 void DrmPresenter::gpu_flip()
 {
-    if (pending_ || dark_)
+    if (pending_ || dark_ || held_)
         return;
     int best = -1;
     for (int i = 0; i < 2; i++)
@@ -1113,6 +1129,7 @@ GpuStats DrmPresenter::gpu_stats() const
     GpuStats g = gstats_;
     g.up = gpu_up_;
     g.gone = gpu_gone_;
+    g.ready = (gst_[0] == GState::Ready) + (gst_[1] == GState::Ready);
     return g;
 }
 
@@ -1177,6 +1194,20 @@ void DrmPresenter::present_turn()
     mem_.present_warp();
     if (on_)
         drm_frame(kScreen);
+}
+
+void DrmPresenter::flip()
+{
+    note(PresentOp::Flip);
+    mem_.flip();
+    if (!scope_)
+        return;
+    scope_ = false;
+    std::unique_lock<std::mutex> lk(mu_);
+    if (!held_)
+        return;
+    held_ = false;
+    drm_post(lk, scope_buf_);
 }
 
 void DrmPresenter::sleep(bool on)

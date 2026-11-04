@@ -3191,6 +3191,7 @@ bool ArtService::render_cut(void* p)
         s.backlog_ -= pj.bytes.size();
     l.unlock();
     s.push_job(pj);
+    s.link_done_++;
     s.wake();
     ArtistEntry now = s.store_.drawn(c.key);
     if (now.crc != c.crc || now.fx != c.fx || now.fy != c.fy) {
@@ -4430,6 +4431,7 @@ void ArtService::run()
             }
         } else if (task == 2) {
             push_job(pj);
+            link_done_++;
         } else if (task == 3) {
             decode_backdrop_job(bk, bc);
         } else if (task == 13) {
@@ -4446,6 +4448,7 @@ void ArtService::run()
             stat_card();
         } else if (task == 7) {
             upd_job(uj);
+            link_done_++;
         } else if (task == 5) {
             lrc_job(lj);
         } else if (task == 6) {

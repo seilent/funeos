@@ -12,6 +12,7 @@ namespace fd {
 
 constexpr size_t kLinkQueueBytes = 65536;
 constexpr size_t kLinkReadBytes = 65536;
+constexpr int64_t kLinkWriteHoldMs = 1000;
 
 struct LinkEqSlot {
     std::string key, label;
@@ -80,11 +81,13 @@ public:
     void hold_read(bool held, int64_t now);
     void pause_reads(bool paused, int64_t now);
     bool open() const { return open_ && !closing_ && fd_ >= 0; }
+    bool listening() const { return fd_ >= 0 && !closing_ && !read_held_; }
     bool closed() const { return fd_ < 0; }
     const std::string& why() const { return why_; }
     int fd() const { return fd_; }
     size_t queued() const { return queued_; }
     uint32_t interval(int64_t now) const;
+    int64_t hold_until(int64_t now) const;
 
     bool push(uint8_t type, const LinkWriter& body, int64_t now);
     uint16_t ask(uint8_t type, const LinkWriter& body, int64_t now, int64_t timeout_ms = proto::requestTimeoutMs);
@@ -121,7 +124,7 @@ private:
     struct Open {
         uint8_t type;
         uint16_t seq;
-        int64_t deadline;
+        int64_t deadline, at;
     };
     struct Read {
         uint16_t seq;
@@ -172,7 +175,7 @@ private:
     size_t queued_ = 0;
     uint16_t seq_ = 0;
     bool open_ = false, closing_ = false, busy_ = false, fast_ = false, read_held_ = false, reads_paused_ = false;
-    int64_t frozen_at_ = -1;
+    int64_t frozen_at_ = -1, work_at_ = -1, wrote_at_ = -1;
     int64_t start_, last_rx_, last_ping_ = -1, last_tx_, anchor_, closing_at_ = 0, busy_since_ = -1;
     std::string why_;
     std::function<void(int)> closer_;

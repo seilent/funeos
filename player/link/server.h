@@ -23,6 +23,9 @@ constexpr const char* kLinkUsbDac = "usb dac";
 inline constexpr char kCardUnavailable[] = "card not available";
 constexpr uint16_t kLinkNoCardMinor = 15;
 constexpr int64_t kLinkSvcMarginMs = 2000;
+constexpr int64_t kLinkWakeJumpMs = 10;
+constexpr uint32_t kLinkRideIdleMs = 120000;
+constexpr int64_t kLinkArtStallMs = 10000;
 
 class App;
 class ArtService;
@@ -127,6 +130,7 @@ public:
     uint32_t pull_session() const { return pull_gen_; }
     size_t pull_items() const { return pull_list_.size(); }
     void set_stream_owner(std::function<std::string()> f) { stream_owner_ = std::move(f); }
+    void set_lpa_fresh(std::function<bool()> f) { lpa_fresh_ = std::move(f); }
     void art_done(int64_t now);
     void open(int fd, const std::string& device, bool refused, int64_t now);
     void end(const std::string& device, const std::string& why);
@@ -136,6 +140,9 @@ public:
     void poll(int64_t now);
     int64_t next_at() const;
     bool connected() const;
+    bool working(int64_t now);
+    bool has_session() const;
+    std::vector<int> session_fds() const;
     bool live_peer(const std::string& device) const;
     size_t sessions() const { return peers_.size(); }
     bool can_ask(uint8_t type) const { return ask_peer(type) != nullptr; }
@@ -174,6 +181,9 @@ private:
     void unwatch(int fd);
     void state(Peer& p, int64_t now);
     bool state_push(Peer& p, int64_t now);
+    bool drifted(int64_t position, int64_t now);
+    bool quiet() const;
+    int64_t hold_until(int64_t now);
     bool card_cause();
     uint8_t card_err(const Peer& p) const;
     void card_state(Peer& p, int64_t now);
@@ -288,7 +298,7 @@ private:
     std::weak_ptr<const PlaylistSet> lists_;
     std::vector<int> gone_;
     LinkSig sent_;
-    int64_t sent_at_ = -1, next_at_ = -1, seen_ = -1, card_at_ = -1;
+    int64_t sent_at_ = -1, next_at_ = -1, seen_ = -1, card_at_ = -1, sent_off_ = 0, seen_off_ = 0, woke_at_ = -1;
     std::vector<LinkPivot> schema_, legacy_;
     std::string schema_sig_, legacy_sig_, live_, settings_text_, eq_sig_[4];
     size_t eq_names_[4] = {0, 0, 0, 0};
@@ -305,6 +315,9 @@ private:
     ArtCache art_cache_;
     LyrCache lyr_cache_;
     std::function<std::string()> stream_owner_;
+    std::function<bool()> lpa_fresh_;
+    uint32_t art_done_ = 0;
+    int64_t art_from_ = -1;
     std::string pull_flag_, pull_spec_, pull_key_;
     LinkPull pull_;
     std::vector<PhoneItem> pull_list_;

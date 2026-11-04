@@ -92,43 +92,13 @@ struct PanForm {
 
 struct SleepFacts {
     bool flag = false, healthy = false, latched = false, disabled = false, cable = true, usb_audio = false;
-    bool link_hold = false;
+    bool link_hold = false, ride = false;
     bool lpa_on = false, lpa_ready = false;
     bool route_up = false, jack_in = false;
 };
 
 struct PreloadFacts {
     bool cable = false, mtp = false, usb_audio = false;
-};
-
-enum class SleepBlock : uint8_t {
-    None,
-    Board,
-    Flag,
-    PowerOff,
-    Latch,
-    Disabled,
-    Healthy,
-    ScreenOn,
-    Wait,
-    Playing,
-    Phone,
-    BtScope,
-    LinkHold,
-    Bluetooth,
-    Storage,
-    Format,
-    UsbAudio,
-    Update,
-    Cable,
-    Wifi,
-    Scan,
-    Fade,
-    Keyboard,
-    Alarm,
-    Check,
-    Refill,
-    Route
 };
 
 const char* sleep_block_name(SleepBlock b);
@@ -676,6 +646,7 @@ public:
     int64_t sleep_alarm_ms(int64_t now, bool* timer = nullptr) const;
     bool bt_holds_sleep() const;
     bool bt_link_holds() const;
+    bool bt_audio_connected() const { return bt_connected(bt_, bt_scope()) != nullptr; }
     bool sleep_log_due(SleepBlock b);
     void note_off_input(int64_t now)
     {
@@ -1609,7 +1580,7 @@ private:
     EqProfileI eq_sent_p_[kEqOutputs], eq_sent_c_[kEqOutputs];
     Saver saver_;
     int64_t last_input_ = 0;
-    int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1;
+    int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1, slept_ms_ = 0;
     bool idle_hold_ = false;
     int holds_ = 0, phone_holds_ = 0, seek_holds_ = 0;
     bool saver_touch_ = false;

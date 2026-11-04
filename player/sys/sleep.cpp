@@ -1,5 +1,6 @@
 #include "sleep.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdlib>
 #include <fcntl.h>
@@ -9,6 +10,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../board/board.h"
 #include "../core/clock.h"
 #include "../lib/util.h"
 #include "sd.h"
@@ -43,6 +45,13 @@ SleepPaths SleepPaths::at(const std::string& root, const std::string& data_dir, 
     p.alarm = root + "/sys/class/rtc/rtc0/wakealarm";
     p.log = data_dir + "/sleep.log";
     p.hung = dev_dir + "/sleep.hung";
+    p.wake_irq = root + "/sys/power/pm_wakeup_irq";
+    p.irqs = root + "/proc/interrupts";
+    if (*board::kBtUart) {
+        std::string tty = root + "/sys/class/tty/" + board::kBtUart + "/power/";
+        p.tty_wake = tty + "wakeup";
+        p.tty_count = tty + "wakeup_count";
+    }
     return p;
 }
 
@@ -139,6 +148,12 @@ int Sleeper::arm(int64_t at)
     return number(io_.get(p_.alarm), back) && back == at ? 0 : EIO;
 }
 
+int64_t Sleeper::armed()
+{
+    int64_t v = 0;
+    return number(io_.get(p_.alarm), v) ? v : -1;
+}
+
 int64_t Sleeper::epoch()
 {
     int64_t v = 0;
@@ -149,11 +164,51 @@ int Sleeper::write_count(const std::string& count) { return io_.put(p_.count, tr
 
 int Sleeper::enter() { return io_.put(p_.state, "mem"); }
 
-SleepCause Sleeper::cause(int64_t alarm)
+void Sleeper::read_irqs()
 {
-    int64_t e = epoch();
-    return alarm > 0 && e >= alarm ? SleepCause::Rtc : SleepCause::Other;
+    irq_rtc_.clear();
+    irq_bt_.clear();
+    std::istringstream in(io_.get(p_.irqs));
+    std::string line;
+    auto names = [&](const auto& set) {
+        std::string t = trim(line);
+        for (const char* name : set) {
+            std::string tail = std::string(" ") + name;
+            if ((t.size() >= tail.size() && t.compare(t.size() - tail.size(), tail.size(), tail) == 0) ||
+                t.find(tail + ",") != std::string::npos)
+                return true;
+        }
+        return false;
+    };
+    while (std::getline(in, line)) {
+        irqs_ = true;
+        int irq = atoi(line.c_str());
+        if (line.find(':') == std::string::npos || trim(line.substr(0, line.find(':'))) != std::to_string(irq))
+            continue;
+        if (names(board::kWakeIrqRtc))
+            irq_rtc_.push_back(irq);
+        if (names(board::kWakeIrqBt))
+            irq_bt_.push_back(irq);
+    }
 }
+
+WakeIrq Sleeper::wake_irq()
+{
+    int64_t n = 0;
+    if ((board::kWakeIrqRtc.empty() && board::kWakeIrqBt.empty()) || !number(io_.get(p_.wake_irq), n))
+        return WakeIrq::None;
+    auto in = [&](const std::vector<int>& v) { return std::find(v.begin(), v.end(), (int)n) != v.end(); };
+    bool fresh = !irqs_;
+    if (fresh)
+        read_irqs();
+    if (!fresh && !in(irq_rtc_) && !in(irq_bt_))
+        read_irqs();
+    return in(irq_rtc_) ? WakeIrq::Rtc : in(irq_bt_) ? WakeIrq::Bt : WakeIrq::Other;
+}
+
+bool Sleeper::tty_wake() { return !p_.tty_wake.empty() && trim(io_.get(p_.tty_wake)) == "enabled"; }
+
+std::string Sleeper::tty_count() { return p_.tty_count.empty() ? "" : trim(io_.get(p_.tty_count)); }
 
 void Sleeper::log(const std::string& line)
 {

@@ -147,6 +147,28 @@ bool LinkSession::busy(int64_t now) const { return busy_since_ >= 0 && now - bus
 
 uint32_t LinkSession::interval(int64_t now) const { return busy(now) ? hello_.busy_ms : hello_.idle_ms; }
 
+int64_t LinkSession::hold_until(int64_t now) const
+{
+    int64_t t = -1;
+    auto upto = [&](int64_t end) {
+        if (end > now && end > t)
+            t = end;
+    };
+    if (fd_ < 0)
+        return t;
+    for (const Open& o : opens_)
+        upto(o.deadline > 0 ? o.deadline : o.at + proto::requestTimeoutMs);
+    if (ask_.type)
+        upto(ask_.deadline);
+    for (const Read& r : reads_)
+        upto(r.issued + proto::requestTimeoutMs);
+    if (work_at_ >= 0)
+        upto(work_at_ + proto::keepaliveBusyMs);
+    if (wrote_at_ >= 0)
+        upto(wrote_at_ + kLinkWriteHoldMs);
+    return t;
+}
+
 bool LinkSession::has(uint8_t type) const
 {
     int g = group_of(type);
@@ -390,7 +412,9 @@ void LinkSession::write(int64_t now)
         if (r > 0) {
             o.sent += (size_t)r;
             queued_ -= (size_t)r;
-            last_tx_ = now;
+            last_tx_ = wrote_at_ = now;
+            if (o.type != proto::msg::PING)
+                work_at_ = now;
             if (o.sent == o.bytes.size())
                 out_.pop_front();
         } else if (r < 0 && errno == EINTR) {
@@ -458,6 +482,8 @@ void LinkSession::timers(int64_t now)
 
 void LinkSession::frame(LinkFrame& f, int64_t now)
 {
+    if (f.type != proto::msg::PING)
+        work_at_ = now;
     LinkCommand c;
     c.type = f.type;
     c.flags = f.flags;
@@ -569,7 +595,7 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
 void LinkSession::dispatch(LinkCommand& c, int64_t now)
 {
     if (c.want())
-        opens_.push_back({c.type, c.seq, 0});
+        opens_.push_back({c.type, c.seq, 0, now});
     const proto::Msg* m = link_msg(c.type);
     if (!from_app(m) || !has(c.type)) {
         if (c.want())

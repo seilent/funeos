@@ -21,11 +21,11 @@ public:
     virtual void bt_post(bool suspend) = 0;
     virtual void heartbeat() = 0;
     virtual bool input_pending() = 0;
+    virtual bool link_pending() { return false; }
     virtual int battery() = 0;
-    virtual void woke() {}
+    virtual bool woke() { return false; }
     virtual bool lpa_ready() { return false; }
     virtual int64_t lpa_remaining_ms() { return -1; }
-    virtual bool jack_pending() { return false; }
     virtual std::string lpa_note() { return ""; }
     virtual bool dirty() { return true; }
 #ifdef FD_PREFETCH
@@ -36,14 +36,45 @@ public:
 using CountRead = std::function<bool(const std::string& path, std::string& out)>;
 bool read_count(const std::string& path, std::string& out);
 
+enum class SleepBlock : uint8_t {
+    None,
+    Board,
+    Flag,
+    PowerOff,
+    Latch,
+    Disabled,
+    Healthy,
+    ScreenOn,
+    Wait,
+    Playing,
+    Phone,
+    BtScope,
+    LinkHold,
+    Bluetooth,
+    Link,
+    Storage,
+    Format,
+    UsbAudio,
+    Update,
+    Cable,
+    Wifi,
+    Scan,
+    Fade,
+    Keyboard,
+    Alarm,
+    Check,
+    Refill,
+    Route
+};
+
 enum class SleepStage : uint8_t { Idle, Winding, Counting };
-enum class SleepEnd : uint8_t { None, Aborted, Rtc, Other, Retry, Key, Jack, Refill };
+enum class SleepEnd : uint8_t { None, Aborted, Rtc, Other, Retry, Key, Jack, Refill, Bt };
 enum class SleepMode : uint8_t { Idle, Play };
 
 struct SleepWake {
     SleepEnd end = SleepEnd::None;
     int64_t slept_ms = 0;
-    bool play = false;
+    bool play = false, bt = false;
 };
 
 constexpr int64_t kSleepWindMs = 5000;
@@ -71,9 +102,9 @@ public:
     SleepMode mode() const { return mode_; }
     int64_t retry_at() const { return retry_at_; }
     void screen_on();
-    bool start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode = SleepMode::Idle);
+    bool start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode = SleepMode::Idle, bool ride = false);
     void bt_suspended(bool ok);
-    SleepWake tick(int64_t now, bool gate_ok);
+    SleepWake tick(int64_t now, SleepBlock gate);
     void stop();
 
 private:
@@ -83,6 +114,9 @@ private:
         std::string value;
     };
     SleepWake abort(const char* stage, int err, bool fail);
+    const char* moved(const char* stage);
+    const char* mem_why(int err);
+    SleepEnd woke_end(bool jack);
     SleepWake enter(int64_t now, const std::string& count);
     SleepWake prime(int64_t now);
     SleepWake enter_play(const std::string& count);
@@ -102,8 +136,9 @@ private:
     SleepStage stage_ = SleepStage::Idle;
     int64_t at_ = 0, alarm_at_ = -1, alarm_ = 0, user_ = 0, refill_ = 0, window_ = 0;
     SleepMode mode_ = SleepMode::Idle;
-    bool play_primed_ = false, bt_held_ = false, sync_due_ = false;
-    int stage_n_ = 0;
+    bool play_primed_ = false, bt_held_ = false, sync_due_ = false, ride_ = false;
+    int stage_n_ = 0, bt_n_ = 0;
+    std::string tty_seen_;
     int64_t now_ = 0, retry_at_ = 0;
     void bt_release();
     bool flag_ = false, posted_ = false, detached_ = false;

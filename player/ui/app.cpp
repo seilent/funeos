@@ -4910,9 +4910,9 @@ void App::dialog_accept(int64_t now)
     if (item == "screen off") {
         screen_off(now);
     } else if (item == "suspend") {
-        if (bt_link_holds()) {
+        if (!sleep_facts_.ride && bt_link_holds()) {
             toast_.show(now, "bluetooth connected", "disconnect to suspend");
-        } else if (bt_holds_sleep()) {
+        } else if (!sleep_facts_.ride && bt_holds_sleep()) {
             toast_.show(now, "bluetooth playing", "pause to suspend");
         } else if (board::kSleep && sleep_facts_.flag) {
             screen_off(now);
@@ -8982,9 +8982,9 @@ const char* sleep_block_name(SleepBlock b)
 {
     static const char* const names[] = {"none",     "board",    "flag",    "poweroff",  "latch",   "disabled",
                                         "healthy",  "screen",   "wait",    "playing",   "phone",   "btscope",
-                                        "linkhold", "bluetooth", "storage", "format",   "usbaudio", "update",
-                                        "cable",    "wifi",     "scan",    "fade",      "keyboard", "alarm",
-                                        "check",    "refill",   "route"};
+                                        "linkhold", "bluetooth", "link",   "storage",   "format",  "usbaudio",
+                                        "update",   "cable",    "wifi",    "scan",      "fade",    "keyboard",
+                                        "alarm",    "check",    "refill",  "route"};
     return names[(int)b];
 }
 
@@ -9046,8 +9046,12 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::BtScope;
     if (f.link_hold)
         return SleepBlock::LinkHold;
-    if (bt_holds_sleep())
+    if (f.ride) {
+        if (link_ && link_->working(now))
+            return SleepBlock::Link;
+    } else if (bt_holds_sleep()) {
         return SleepBlock::Bluetooth;
+    }
     if (storage_ || (sys_ && (sys_->exported() || sys_->card_changing() || sys_->card_run())))
         return SleepBlock::Storage;
     if (sys_ && sys_->formatting())
@@ -9095,6 +9099,8 @@ void App::slept(int64_t d)
     last_input_ -= d;
     battery_at_ = -1;
     status_minute_ = -1;
+    if constexpr (board::kLpaSleep)
+        slept_ms_ += d;
 }
 
 void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
@@ -9104,7 +9110,7 @@ void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
     if (w.end == SleepEnd::None || w.end == SleepEnd::Aborted || w.end == SleepEnd::Retry)
         return;
     slept(w.slept_ms);
-    if (w.play && w.end != SleepEnd::Rtc)
+    if (w.end == SleepEnd::Bt || (w.play && w.end != SleepEnd::Rtc))
         return;
     if (w.end == SleepEnd::Other) {
         finger_ = false;
@@ -16041,7 +16047,7 @@ const PhoneArt* App::link_phone_art() const
 LinkSig App::link_sig(int64_t now, bool card_cause) const
 {
     LinkSig s;
-    s.sleep_at = sleep_at_;
+    s.sleep_at = board::kLpaSleep && sleep_at_ >= 0 ? sleep_at_ + slept_ms_ : sleep_at_;
     s.play_log = playlog_ ? playlog_->newest() : 0;
     s.receiver = receiver_hold();
     bool phone = phone_track();

@@ -84,6 +84,7 @@
 #include "../ui/size.h"
 #include "../ui/tiles.h"
 #include "powerdown.h"
+#include "sleeploop.h"
 #include "readers.h"
 #include "slidecases.h"
 #include "stats.h"
@@ -6875,6 +6876,7 @@ struct RunPorts : SleepPorts {
     EqStore* eq = nullptr;
     fa::Engine* engine = nullptr;
     Bt* bt_ = nullptr;
+    LinkServer* link = nullptr;
     Markers* mk = nullptr;
     Input* in = nullptr;
     Sys* sys = nullptr;
@@ -6906,12 +6908,16 @@ struct RunPorts : SleepPorts {
             fds.push_back({fd, POLLIN, 0});
         return !fds.empty() && poll(fds.data(), fds.size(), 0) > 0;
     }
-    int battery() override { return sys ? sys->battery_capacity() : -1; }
-    void woke() override
+    bool link_pending() override
     {
-        if (on_woke)
-            on_woke();
+        std::vector<pollfd> fds;
+        if (link)
+            for (int fd : link->session_fds())
+                fds.push_back({fd, POLLIN, 0});
+        return !fds.empty() && poll(fds.data(), fds.size(), 0) > 0;
     }
+    int battery() override { return sys ? sys->battery_capacity() : -1; }
+    bool woke() override { return on_woke && on_woke(); }
     bool lpa_ready() override { return engine && engine->lpa_ready(); }
     int64_t lpa_remaining_ms() override
     {
@@ -6919,11 +6925,6 @@ struct RunPorts : SleepPorts {
         if (!engine || !engine->lpa_sample(s))
             return -1;
         return fa::lpa_remaining_ms(s, fa::Engine::clock_ns(CLOCK_BOOTTIME));
-    }
-    bool jack_pending() override
-    {
-        pollfd p{jack_fd ? *jack_fd : -1, POLLIN, 0};
-        return p.fd >= 0 && poll(&p, 1, 0) > 0;
     }
     std::string lpa_note() override
     {
@@ -6937,8 +6938,7 @@ struct RunPorts : SleepPorts {
 #ifdef FD_PREFETCH
     bool prefetching() override { return fa::prefetch::busy(); }
 #endif
-    std::function<void()> on_woke;
-    const int* jack_fd = nullptr;
+    std::function<bool()> on_woke;
 };
 
 int run_scan(int argc, char** argv)
@@ -7589,6 +7589,13 @@ int main(int argc, char** argv)
     LinkServer companion(app, lh, link_time);
     companion.set_epoll(ep);
     companion.set_art(&art);
+    if constexpr (board::kLpaSleep)
+        companion.set_lpa_fresh([&engine] {
+            fa::LpaSample s;
+            return engine && engine->lpa_sample(s) && s.on && s.fresh &&
+                   fa::Engine::clock_ns(CLOCK_BOOTTIME) - fa::Engine::clock_ns(CLOCK_MONOTONIC) - s.off_ns <=
+                       fa::kLpaWakeJumpNs;
+        });
     companion.set_pull(dev_dir + "/pull");
 #if FD_NET
     if (svc)
@@ -7616,40 +7623,37 @@ int main(int argc, char** argv)
     RunPorts ports;
     std::unique_ptr<Sleeper> sleeper;
     std::unique_ptr<SleepRun> sleep_run;
+    std::unique_ptr<SleepLoop> sleep_loop;
     SleepFacts sf;
     std::string sleep_flag = dev_dir + "/sleep";
     int64_t sleep_flag_at = 0;
-    bool sleep_menu = false, menu_wait = false, alarm_timer = false;
     if (board::kSleep && sys) {
         ports.player = &player;
         ports.prefs = &prefs;
         ports.eq = &app.eq_store();
         ports.engine = engine.get();
         ports.bt_ = bt.get();
+        ports.link = &companion;
         ports.mk = &mk;
         ports.in = &in;
         ports.sys = sys.get();
-        ports.jack_fd = &jack_fd;
         ports.on_woke = [&] {
-            if (jack.reread()) {
+            bool changed = jack.reread();
+            if (changed) {
                 jack_to_engine();
                 app.jack_wake(jack.state(), now_ns() / 1000000);
             }
             jack_watch();
+            return changed;
         };
         sleeper = std::make_unique<Sleeper>(SleepPaths::at(env("FUNEOS_SYS_ROOT", ""), dirs.data, dev_dir), sleep_io);
         sleep_run = std::make_unique<SleepRun>(*sleeper, ports);
+        sleep_loop = std::make_unique<SleepLoop>(
+            app, *sleep_run, *sleeper, in, &companion, [] { return (int64_t)(now_ns() / 1000000); },
+            [&] { return sys->cable(); });
         if (sleep_run->event_fd() >= 0)
             watch(sleep_run->event_fd());
     }
-    auto start_sleep = [&](int64_t now, bool menu) {
-        int64_t ms = app.sleep_alarm_ms(now, &alarm_timer);
-        SleepMode mode = sf.lpa_on && player.playing() ? SleepMode::Play : SleepMode::Idle;
-        if (!sleep_run->start(now, ms < 0 ? -1 : now + ms, sf.flag, mode))
-            return false;
-        sleep_menu = menu;
-        return true;
-    };
     printf("funeos: start %s%s, debug log %s\n", FUNEOS_VERSION, safe ? ", safe" : "", log_info_on() ? "on" : "off");
     log_info("funeos: present %s, fonts %s, library %s, healthy after %d s\n", p.describe().c_str(), font_dir.c_str(),
              dirs.root.c_str(), mk.healthy_s());
@@ -7942,7 +7946,7 @@ int main(int argc, char** argv)
             limit(bt_link.next_at(nms));
         if (late.next_at() >= 0)
             limit(late.next_at());
-        if (sleep_run && (sleep_run->active() || menu_wait))
+        if (sleep_loop && sleep_loop->busy())
             limit(nms + 20);
         if constexpr (board::kCpuBoost)
             if (boost.next_at() >= 0)
@@ -8439,35 +8443,7 @@ int main(int argc, char** argv)
             sf.lpa_ready = engine && engine->lpa_ready();
             sf.route_up = engine && engine->port_up();
             sf.jack_in = jack.state() == JackState::In;
-            app.set_sleep_facts(sf);
-            if (app.screen_on()) {
-                sleep_run->screen_on();
-                menu_wait = false;
-            }
-            if (app.take_menu_sleep())
-                menu_wait = true;
-            if (menu_wait && !sleep_run->active() && in.all_up()) {
-                menu_wait = false;
-                SleepBlock b = app.sleep_ready(nms, true);
-                if (b != SleepBlock::None)
-                    sleeper->log(std::string("gate ") + sleep_block_name(b));
-                else if (start_sleep(nms, true))
-                    sleeper->clear_latch();
-            } else if (!sleep_run->active() && !app.screen_on()) {
-                SleepBlock b = app.sleep_ready(nms, false);
-                if (b == SleepBlock::None)
-                    start_sleep(nms, false);
-                else if (app.sleep_log_due(b))
-                    sleeper->log(std::string("gate ") + sleep_block_name(b));
-            } else if (sleep_run->active()) {
-                SleepWake w = sleep_run->tick(nms, app.sleep_ready(nms, sleep_menu) == SleepBlock::None);
-                int64_t t = now_ns() / 1000000;
-                if (w.end == SleepEnd::Other && !w.play)
-                    in.after_wake(t);
-                app.sleep_woke(w, w.end == SleepEnd::Rtc && sys->cable(), alarm_timer, t);
-                if (w.end != SleepEnd::None)
-                    sleep_menu = false;
-            }
+            sleep_loop->step(nms, sf, player.playing());
         }
 #ifdef FD_BOARD_A105
         if (running && !powered_off && boot_req.take(dirs.run))

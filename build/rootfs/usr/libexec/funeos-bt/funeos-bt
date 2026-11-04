@@ -179,9 +179,18 @@ rf_unblock() {
     done
 }
 
+uart_wake() {
+    if echo "$1" > "$r/sys/class/tty/ttymxc0/power/wakeup" 2> /dev/null; then
+        say "uart wake $1"
+    else
+        say "uart wake $1 not written"
+    fi
+}
+
 stop_body() {
     reap bluealsad bluetoothd hciattach bus
     rm -f "$run/bluealsad.role" "$sock"
+    [ $fam = a105 ] && uart_wake disabled
     rf_off
     say "rfkill 0"
     rm -f "$ok"
@@ -351,6 +360,7 @@ cmd_init() {
     wait_for 10 hci_up || failed "no hci0"
     say "hci0 up"
     if [ $fam = a105 ]; then
+        uart_wake enabled
         controller || failed "no controller"
         say "controller up"
         rf_unblock

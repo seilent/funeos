@@ -11,6 +11,12 @@
 
 namespace fd {
 
+namespace {
+
+const char* const kEndNames[] = {"none", "aborted", "rtc", "other", "retry", "key", "jack", "refill", "bt"};
+
+}
+
 bool read_count(const std::string& path, std::string& out)
 {
     out = read_small(path);
@@ -44,6 +50,7 @@ void SleepRun::stop()
     job_.reset();
     if (stage_ != SleepStage::Idle) {
         s_.disarm();
+        p_.woke();
         finish();
     }
     bt_release();
@@ -61,7 +68,7 @@ void SleepRun::screen_on()
     off_screen_ = false;
     fails_ = 0;
     play_primed_ = false;
-    stage_n_ = 0;
+    stage_n_ = bt_n_ = 0;
     retry_at_ = 0;
     if (stage_ == SleepStage::Idle)
         bt_release();
@@ -79,11 +86,11 @@ void SleepRun::reap()
     }
 }
 
-bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode)
+bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode, bool ride)
 {
     reap();
     now_ = now;
-    if (active() || disabled() || counting() || (mode == SleepMode::Play && now < retry_at_))
+    if (active() || disabled() || counting() || now < retry_at_)
         return false;
     stage_ = SleepStage::Winding;
     at_ = now;
@@ -92,6 +99,7 @@ bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode)
     flag_ = flag;
     reply_ = -1;
     mode_ = mode;
+    ride_ = ride;
 #ifdef FD_PREFETCH
     pf_from_ = -1;
     pf_done_ = false;
@@ -103,11 +111,11 @@ bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode)
         p_.hold(true);
     if (mode_ == SleepMode::Play)
         play_primed_ = true;
-    posted_ = !bt_held_ && p_.bt();
+    posted_ = !ride && !bt_held_ && p_.bt();
     if (posted_)
         p_.bt_post(true);
-    log_info("funeos: sleep winding%s, alarm in %lld ms\n", mode_ == SleepMode::Play ? " while playing" : "",
-             (long long)(alarm_at < 0 ? -1 : alarm_at - now));
+    log_info("funeos: sleep winding%s%s, alarm in %lld ms\n", mode_ == SleepMode::Play ? " while playing" : "",
+             ride ? ", bluetooth up" : "", (long long)(alarm_at < 0 ? -1 : alarm_at - now));
     return true;
 }
 
@@ -119,7 +127,6 @@ void SleepRun::bt_suspended(bool ok)
 
 void SleepRun::finish()
 {
-    p_.woke();
     if (posted_ && mode_ == SleepMode::Play && reply_ == 1)
         bt_held_ = true;
     else if (posted_)
@@ -139,23 +146,61 @@ SleepWake SleepRun::abort(const char* stage, int err, bool fail)
     s_.disarm();
     s_.log(std::string("abort ") + stage + " " + std::to_string(err));
     log_info("funeos: sleep abort %s %d\n", stage, err);
+    p_.woke();
     finish();
+    std::string st(stage);
+    bool bt = st == "uart" || st == "link";
+    bt_n_ = bt ? bt_n_ + 1 : 0;
+    if (bt_n_ >= kSleepFails)
+        retry_at_ = now_ + std::min<int64_t>(60000, int64_t(1000) << std::min(bt_n_ - kSleepFails, 6));
     if (mode_ == SleepMode::Play) {
-        bool counts = std::string(stage) != "input";
+        bool counts = !bt && st != "input";
         stage_n_ += counts;
         if (counts && stage_n_ >= 3)
             retry_at_ = now_ + std::min<int64_t>(60000, int64_t(1000) << std::min(stage_n_ - 3, 6));
-        return {SleepEnd::Retry, 0, true};
+        return {SleepEnd::Retry, 0, true, bt};
     }
+    if (bt)
+        return {SleepEnd::Retry, 0, false, true};
     if (fail && ++fails_ >= kSleepFails)
         off_screen_ = true;
     return {SleepEnd::Aborted, 0};
+}
+
+const char* SleepRun::moved(const char* stage)
+{
+    return ride_ && !tty_seen_.empty() && s_.tty_count() != tty_seen_ ? "uart" : stage;
+}
+
+const char* SleepRun::mem_why(int err)
+{
+    WakeIrq irq = err == EBUSY ? s_.wake_irq() : WakeIrq::None;
+    return irq == WakeIrq::Bt ? "uart" : irq == WakeIrq::Rtc ? "rtc" : irq == WakeIrq::Other ? "other" : moved("mem");
+}
+
+SleepEnd SleepRun::woke_end(bool jack)
+{
+    bool play = mode_ == SleepMode::Play;
+    int64_t at = s_.epoch();
+    SleepEnd timed = !play                     ? (alarm_ > 0 && at >= alarm_ ? SleepEnd::Rtc : SleepEnd::Other)
+                     : user_ > 0 && at >= user_ ? SleepEnd::Rtc
+                     : at >= refill_            ? SleepEnd::Refill
+                                                : SleepEnd::Other;
+    WakeIrq irq = s_.wake_irq();
+    if (irq == WakeIrq::None && !play)
+        return timed;
+    bool key = p_.input_pending();
+    if (key || jack)
+        return !play ? SleepEnd::Other : key ? SleepEnd::Key : SleepEnd::Jack;
+    return irq == WakeIrq::Bt ? SleepEnd::Bt : irq == WakeIrq::Other ? SleepEnd::Other : timed;
 }
 
 SleepWake SleepRun::enter(int64_t now, const std::string& count)
 {
     if (p_.input_pending())
         return abort("input", 0, false);
+    if (ride_ && p_.link_pending())
+        return abort("link", 0, false);
     int e = s_.disarm();
     if (e)
         return abort("alarm", e, false);
@@ -175,7 +220,7 @@ SleepWake SleepRun::enter(int64_t now, const std::string& count)
            std::to_string(p_.battery()) + " flag " + (flag_ ? "1" : "0"));
     e = s_.write_count(count);
     if (e)
-        return abort("count", e, false);
+        return abort(moved("count"), e, false);
     int64_t b0 = io.boot_ms(), m0 = io.mono_ms();
     e = s_.enter();
     int64_t b1 = io.boot_ms(), m1 = io.mono_ms();
@@ -183,23 +228,27 @@ SleepWake SleepRun::enter(int64_t now, const std::string& count)
     if (e) {
         if (e == EINVAL || e == ENOENT)
             off_boot_ = true;
-        return abort("mem", e, true);
+        return abort(mem_why(e), e, true);
     }
     int64_t slept = std::max<int64_t>(0, (b1 - b0) - (m1 - m0));
-    SleepCause c = s_.cause(alarm_);
+    SleepEnd end = woke_end(p_.woke());
+    const char* cls = kEndNames[int(end)];
     s_.disarm();
-    s_.log("wake slept " + std::to_string(slept) + " cause " + (c == SleepCause::Rtc ? "rtc" : "other"));
-    log_info("funeos: sleep %lld ms, wake %s\n", (long long)slept, c == SleepCause::Rtc ? "rtc" : "other");
+    s_.log("wake slept " + std::to_string(slept) + " cause " + cls);
+    log_info("funeos: sleep %lld ms, wake %s\n", (long long)slept, cls);
     s_.returned();
-    fails_ = 0;
+    fails_ = bt_n_ = 0;
+    retry_at_ = 0;
     finish();
-    return {c == SleepCause::Rtc ? SleepEnd::Rtc : SleepEnd::Other, slept};
+    return {end, slept};
 }
 
 SleepWake SleepRun::prime(int64_t now)
 {
     if (p_.input_pending())
         return abort("input", 0, false);
+    if (ride_ && p_.link_pending())
+        return abort("link", 0, false);
     int e = s_.disarm();
     if (e)
         return abort("alarm", e, false);
@@ -231,12 +280,17 @@ SleepWake SleepRun::enter_play(const std::string& count)
 {
     if (p_.input_pending())
         return abort("input", 0, false);
+    if (ride_ && p_.link_pending())
+        return abort("link", 0, false);
     if (!p_.lpa_ready())
         return abort("lpa", 0, false);
     SleepIo& io = s_.io();
     int e = s_.write_count(count);
     if (e)
-        return abort("count", e, false);
+        return abort(moved("count"), e, false);
+    int64_t armed = s_.armed();
+    if (armed < 0 || armed <= s_.epoch())
+        return abort("alarm", 0, false);
     int64_t b0 = io.boot_ms(), m0 = io.mono_ms();
     int64_t window = m0 - window_;
     e = s_.enter();
@@ -245,25 +299,19 @@ SleepWake SleepRun::enter_play(const std::string& count)
     if (e) {
         if (e == EINVAL || e == ENOENT)
             off_boot_ = true;
-        return abort("mem", e, false);
+        return abort(mem_why(e), e, false);
     }
     int64_t slept = std::max<int64_t>(0, (b1 - b0) - (m1 - m0));
     int64_t at = s_.epoch();
-    SleepEnd end = p_.input_pending()                  ? SleepEnd::Key
-                   : p_.jack_pending()                 ? SleepEnd::Jack
-                   : user_ > 0 && at >= user_          ? SleepEnd::Rtc
-                   : at >= refill_                     ? SleepEnd::Refill
-                                                       : SleepEnd::Other;
-    static const char* const names[] = {"none", "aborted", "rtc", "other", "retry", "key", "jack", "refill"};
-    const char* cls = names[int(end)];
+    SleepEnd end = woke_end(p_.woke());
+    const char* cls = kEndNames[int(end)];
     s_.disarm();
     std::string note = p_.lpa_note();
     s_.log("wake play slept " + std::to_string(slept) + " cause " + cls + " window " + std::to_string(window) +
            (note.empty() ? "" : " " + note) + " rtc " + std::to_string(at));
     log_info("funeos: sleep %lld ms while playing, wake %s, window %lld ms\n", (long long)slept, cls, (long long)window);
     s_.returned();
-    fails_ = 0;
-    stage_n_ = 0;
+    fails_ = stage_n_ = bt_n_ = 0;
     retry_at_ = 0;
     finish();
     return {end, slept, true};
@@ -275,6 +323,7 @@ void SleepRun::count_job(int64_t now)
     std::string path = s_.paths().count;
     CountRead rd = read_;
     int efd = efd_;
+    tty_seen_ = ride_ ? s_.tty_count() : "";
     job_ = job;
     th_ = std::thread([job, path, rd, efd] {
         std::string v;
@@ -314,14 +363,14 @@ bool SleepRun::wait_prefetch(int64_t now)
 }
 #endif
 
-SleepWake SleepRun::tick(int64_t now, bool gate_ok)
+SleepWake SleepRun::tick(int64_t now, SleepBlock gate)
 {
     reap();
     now_ = now;
     if (stage_ == SleepStage::Idle)
         return {};
-    if (!gate_ok)
-        return abort(stage_ == SleepStage::Winding ? "wind" : "count", 0, false);
+    if (gate != SleepBlock::None)
+        return abort(gate == SleepBlock::Link ? "link" : stage_ == SleepStage::Winding ? "wind" : "count", 0, false);
     if (stage_ == SleepStage::Winding) {
         if (posted_ && reply_ == 0)
             return abort("bt", EBUSY, false);
@@ -349,11 +398,11 @@ SleepWake SleepRun::tick(int64_t now, bool gate_ok)
             th_.join();
         std::shared_ptr<Job> job = std::move(job_);
         if (!job->ok)
-            return abort("count", EIO, true);
+            return abort(moved("count"), EIO, true);
         return mode_ == SleepMode::Play ? enter_play(job->value) : enter(now, job->value);
     }
     if (now - at_ >= kSleepCountMs)
-        return abort("count", ETIMEDOUT, true);
+        return abort(moved("count"), ETIMEDOUT, true);
     return {};
 }
 

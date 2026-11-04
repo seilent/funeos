@@ -88,6 +88,8 @@ void LinkServer::open(int fd, const std::string& device, bool refused, int64_t n
     hello_.phone_mime.assign(std::begin(kPhoneMime), std::end(kPhoneMime));
     hello_.phone_max_rate = kPhoneMaxRate;
     hello_.phone_max_bits = kPhoneMaxBits;
+    if constexpr (board::kBtRidesSleep)
+        hello_.idle_ms = kLinkRideIdleMs;
     p->s = std::make_unique<LinkSession>(fd, hello_, this, now);
     p->s->on_close([this](int f) { unwatch(f); });
     log_info("funeos: companion session %u from %s%s\n", p->gen, device.c_str(), refused ? ", refused" : "");
@@ -133,6 +135,44 @@ bool LinkServer::connected() const
         if (p->hello && !p->refused && p->s->open())
             return true;
     return false;
+}
+
+int64_t LinkServer::hold_until(int64_t now)
+{
+    int64_t t = -1;
+    for (auto& p : peers_)
+        t = std::max(t, p->s->hold_until(now));
+    if (!art_ || art_->push_backlog() == 0) {
+        art_from_ = -1;
+        return t;
+    }
+    uint32_t done = art_->link_jobs_done();
+    if (art_from_ < 0 || done != art_done_) {
+        art_from_ = now;
+        art_done_ = done;
+    }
+    if (now - art_from_ < kLinkArtStallMs)
+        t = std::max(t, art_from_ + kLinkArtStallMs);
+    return t;
+}
+
+bool LinkServer::working(int64_t now) { return hold_until(now) > now; }
+
+bool LinkServer::has_session() const
+{
+    for (auto& p : peers_)
+        if (!p->s->closed())
+            return true;
+    return false;
+}
+
+std::vector<int> LinkServer::session_fds() const
+{
+    std::vector<int> fds;
+    for (auto& p : peers_)
+        if (p->s->listening())
+            fds.push_back(p->s->fd());
+    return fds;
 }
 
 uint32_t LinkServer::lib_rev()
@@ -248,10 +288,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     if (art_ && sent_at_ >= 0 && rev != sent_rev_)
         art_->card_stat();
     bool due = sent_at_ < 0 || !sig.same(sent_) || rev != sent_rev_;
-    if (!due && sig.playing) {
-        int64_t expect = sent_.position + (sent_.playing ? now - sent_at_ : 0);
-        due = now - sent_at_ >= proto::stateIntervalMs || (moved && std::llabs(sig.position - expect) > 2000);
-    }
+    if (!due && sig.playing)
+        due = (!quiet() && now - sent_at_ >= proto::stateIntervalMs) || (moved && drifted(sig.position, now));
     if (!due && !sig.playing && sent_.position != sig.position)
         due = true;
     if (!due)
@@ -285,8 +323,30 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     sent_ = sig;
     sent_rev_ = rev;
     sent_at_ = now;
+    if constexpr (board::kLpaSleep)
+        sent_off_ = seen_off_ = at.boot - at.mono;
     return true;
 }
+
+bool LinkServer::drifted(int64_t position, int64_t now)
+{
+    int64_t ran = now - sent_at_;
+    if constexpr (board::kLpaSleep) {
+        LinkTime t = clock_();
+        int64_t off = t.boot - t.mono;
+        if (off - seen_off_ > kLinkWakeJumpMs)
+            woke_at_ = now;
+        seen_off_ = off;
+        if (woke_at_ >= 0 && now - woke_at_ < (int64_t)board::kLpaNoStepMs && lpa_fresh_ && !lpa_fresh_())
+            return false;
+        woke_at_ = -1;
+        ran += off - sent_off_;
+    }
+    int64_t expect = sent_.position + (sent_.playing ? ran : 0);
+    return std::llabs(position - expect) > 2000;
+}
+
+bool LinkServer::quiet() const { return board::kBtRidesSleep && !app_.screen_on(); }
 
 void LinkServer::poll(int64_t now)
 {
@@ -334,9 +394,14 @@ void LinkServer::poll(int64_t now)
     }
     if (svc_)
         svc_poll(now);
-    if (connected() && sent_.playing && sent_at_ >= 0) {
+    if (connected() && sent_.playing && sent_at_ >= 0 && !quiet()) {
         int64_t t = sent_at_ + proto::stateIntervalMs;
         if (next_at_ < 0 || t < next_at_)
+            next_at_ = t;
+    }
+    if constexpr (board::kLpaSleep) {
+        int64_t t = woke_at_ + (int64_t)board::kLpaNoStepMs;
+        if (woke_at_ >= 0 && t > now && (next_at_ < 0 || t < next_at_))
             next_at_ = t;
     }
     if (art_ && connected() && (next_at_ < 0 || card_at_ + kLinkCardMs < next_at_))
@@ -347,12 +412,17 @@ void LinkServer::poll(int64_t now)
             next_at_ = t;
     }
     for (const auto& p : peers_)
-        if (p->hello && !p->refused && p->s->open() && live_rows(*p)) {
+        if (p->hello && !p->refused && p->s->open() && live_rows(*p) && !quiet()) {
             int64_t t = now + (60 - app_.link_wall() % 60) * 1000 + 50;
             if (next_at_ < 0 || t < next_at_)
                 next_at_ = t;
             break;
         }
+    if (board::kBtRidesSleep && quiet()) {
+        int64_t t = hold_until(now);
+        if (t > now && (next_at_ < 0 || t < next_at_))
+            next_at_ = t;
+    }
 }
 
 bool LinkServer::old_peer() const
@@ -898,7 +968,7 @@ void LinkServer::settings(Peer& p, int64_t now)
         bool live = live_rows(p);
         if (!live && !legacy_on_)
             refresh(now, false, false);
-        if (live && p.live_rev != live_rev_) {
+        if (live && p.live_rev != live_rev_ && (p.live_rev == 0 || !quiet())) {
             LinkWriter w;
             w.u32(proto::tag::LIVE::rev, live_rev_).str(proto::tag::LIVE::text, live_);
             p.s->push(proto::msg::LIVE, w, now);

@@ -1,0 +1,110 @@
+#include "sleeploop.h"
+
+#include "../board/board.h"
+#include "../core/input.h"
+#include "../link/server.h"
+#include "../sys/sleep.h"
+#include "../sys/sleeprun.h"
+#include "../ui/app.h"
+
+namespace fd {
+
+SleepLoop::SleepLoop(App& app, SleepRun& run, Sleeper& sleeper, Input& in, LinkServer* link,
+                     std::function<int64_t()> clock, std::function<bool()> cable)
+    : app_(app), run_(run), sleeper_(sleeper), in_(in), link_(link), clock_(std::move(clock)), cable_(std::move(cable))
+{
+}
+
+bool SleepLoop::busy() const { return run_.active() || menu_wait_; }
+
+bool SleepLoop::ride(int64_t now)
+{
+    if (!board::kBtRidesSleep || !link_ || !link_->has_session() || app_.bt_audio_connected())
+        return false;
+    bool due = app_.screen_on() ? tty_at_ < 0 || now - tty_at_ >= kSleepTtyReadMs : !run_.active();
+    if (due) {
+        tty_ = sleeper_.tty_wake();
+        tty_at_ = now;
+    }
+    return tty_;
+}
+
+bool SleepLoop::start(int64_t now, bool menu, bool playing)
+{
+    const SleepFacts& f = app_.sleep_facts();
+    int64_t ms = app_.sleep_alarm_ms(now, &timer_);
+    SleepMode mode = f.lpa_on && playing ? SleepMode::Play : SleepMode::Idle;
+    if (!run_.start(now, ms < 0 ? -1 : now + ms, f.flag, mode, f.ride))
+        return false;
+    menu_ = menu;
+    return true;
+}
+
+void SleepLoop::menu_entry(int64_t now, bool playing)
+{
+    SleepBlock b = app_.sleep_ready(now, true);
+    if (b == SleepBlock::None) {
+        linked_ = false;
+        if (start(now, true, playing))
+            sleeper_.clear_latch();
+    } else if (pending_ && b == SleepBlock::Link) {
+        if (!linked_)
+            sleeper_.log("gate link");
+        linked_ = true;
+    } else {
+        sleeper_.log(std::string("gate ") + sleep_block_name(b));
+        pending_ = false;
+    }
+}
+
+void SleepLoop::pend(const SleepWake& w)
+{
+    bool other = w.end == SleepEnd::Aborted || (w.end == SleepEnd::Retry && !w.bt);
+    others_ = other ? others_ + 1 : 0;
+    if (w.end == SleepEnd::Rtc || others_ > kSleepFails)
+        pending_ = false;
+}
+
+SleepWake SleepLoop::step(int64_t now, const SleepFacts& facts, bool playing)
+{
+    SleepFacts f = facts;
+    f.ride = ride(now);
+    app_.set_sleep_facts(f);
+    if (app_.screen_on()) {
+        run_.screen_on();
+        menu_wait_ = pending_ = false;
+    }
+    if (app_.take_menu_sleep()) {
+        menu_wait_ = true;
+        pending_ = board::kBtRidesSleep;
+        linked_ = false;
+        others_ = 0;
+    }
+    if (menu_wait_ && !run_.active() && in_.all_up()) {
+        menu_wait_ = false;
+        menu_entry(now, playing);
+    } else if (pending_ && !menu_wait_ && !run_.active() && !app_.screen_on()) {
+        menu_entry(now, playing);
+    } else if (!run_.active() && !app_.screen_on()) {
+        SleepBlock b = app_.sleep_ready(now, false);
+        if (b == SleepBlock::None)
+            start(now, false, playing);
+        else if (app_.sleep_log_due(b))
+            sleeper_.log(std::string("gate ") + sleep_block_name(b));
+    } else if (run_.active()) {
+        SleepWake w = run_.tick(now, app_.sleep_ready(now, menu_));
+        int64_t t = clock_();
+        if (w.end == SleepEnd::Other && !w.play)
+            in_.after_wake(t);
+        app_.sleep_woke(w, w.end == SleepEnd::Rtc && cable_(), timer_, t);
+        if (w.end != SleepEnd::None) {
+            menu_ = false;
+            if (pending_)
+                pend(w);
+        }
+        return w;
+    }
+    return {};
+}
+
+}

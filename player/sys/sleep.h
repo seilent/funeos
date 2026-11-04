@@ -1,11 +1,12 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace fd {
 
 struct SleepPaths {
-    std::string state, count, epoch, alarm, log, hung;
+    std::string state, count, epoch, alarm, log, hung, tty_wake, tty_count, wake_irq, irqs;
     static SleepPaths at(const std::string& root, const std::string& data_dir, const std::string& dev_dir);
 };
 
@@ -30,7 +31,7 @@ public:
     void sync() override;
 };
 
-enum class SleepCause : uint8_t { Rtc, Other };
+enum class WakeIrq : uint8_t { None, Rtc, Bt, Other };
 enum class SleepLatch : uint8_t { None, Once, Hung, Battery };
 
 constexpr size_t kSleepLogCap = 64 * 1024;
@@ -47,16 +48,22 @@ public:
     void returned();
     int disarm();
     int arm(int64_t at);
+    int64_t armed();
     int64_t epoch();
     int write_count(const std::string& count);
     int enter();
-    SleepCause cause(int64_t alarm);
+    WakeIrq wake_irq();
+    bool tty_wake();
+    std::string tty_count();
     void log(const std::string& line);
 
 private:
+    void read_irqs();
+
     SleepPaths p_;
     SleepIo& io_;
-    bool boot_off_ = false;
+    bool boot_off_ = false, irqs_ = false;
+    std::vector<int> irq_rtc_, irq_bt_;
 };
 
 }

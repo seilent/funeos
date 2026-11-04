@@ -366,6 +366,7 @@ public:
     }
     uint32_t renders_done() const { return renders_done_.load(); }
     size_t push_backlog() const { return backlog_.load(); }
+    uint32_t link_jobs_done() const { return link_done_.load(); }
     void backdrop(uint64_t key, uint32_t crc, uint64_t keep = 0);
     bool take_backdrop(BackdropDone& out);
     void cover(CoverAsk a);
@@ -604,6 +605,7 @@ private:
     uint32_t active_push_ = 0, failed_push_ = 0;
     PushCode failed_code_ = PushCode::Ok;
     std::atomic<size_t> backlog_{0};
+    std::atomic<uint32_t> link_done_{0};
     bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false, prune_due_ = false;
     bool gone_ = false, clear_ = false, rerun_ = false, dir_pending_ = false, incomplete_logged_ = false;
     bool walk_rush_ = false, writable_ = true, screen_ = true;

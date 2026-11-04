@@ -247,7 +247,7 @@ int ListView::col_at(fx x) const
     if (cell_x.empty())
         return 0;
     for (size_t i = 0; i < cell_x.size(); i++)
-        if (x >= cell_x[i] && x < cell_x[i] + tok::tileS)
+        if (x >= cell_x[i] && x < cell_x[i] + kept_u(tok::tileS))
             return (int)i;
     return -1;
 }
@@ -288,7 +288,7 @@ void ListView::move_touch(fx x, fx y, int64_t at, int64_t now)
         return;
     }
     int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;
-    int64_t slop = tok::touchSlop;
+    int64_t slop = std_u(tok::touchSlop);
     if (dx * dx + dy * dy <= slop * slop)
         return;
     press_.cancel(now);
@@ -312,7 +312,7 @@ bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& t
         return false;
     }
     int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;
-    int64_t slop = tok::touchSlop;
+    int64_t slop = std_u(tok::touchSlop);
     if (dx * dx + dy * dy > slop * slop || down_row_ < 0) {
         press_.cancel(now);
         return false;

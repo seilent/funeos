@@ -10,9 +10,9 @@ namespace fd {
 
 namespace {
 
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
-int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
 const char* kFieldTitles[4] = {"type", "frequency", "gain", "q"};
 
@@ -624,7 +624,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     auto it = std::find_if(swaps_.begin(), swaps_.end(), [&](const auto& s) { return s.first == k; });
     const std::string& v = it != swaps_.end() && it->second.at >= 0 ? it->second.shown : r.value;
     TextStyle vs = sz().settingsValue.style();
-    int right64 = to64(tok::canvasW - tok::hubEdge) + shift;
+    int right64 = to64(canvas_w() - tok::hubEdge) + shift;
     bool ok = fonts_.draw(c, ts, r.title.c_str(), x64, base, kWhite, alpha256(fx_mul(ta, enter)));
     if (v.empty())
         return ok;

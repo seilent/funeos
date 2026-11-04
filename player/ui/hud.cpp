@@ -13,7 +13,7 @@ namespace fd {
 namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
@@ -83,6 +83,7 @@ int VolumeHud::fade_ms() { return ms(tok::motion_volumeFade); }
 
 void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& artist, const std::string& title)
 {
+    Scope scope(Fit::Kept, "vol");
     if (!visible(now)) {
         in_from_ = 0;
         in_at_ = now;
@@ -102,6 +103,7 @@ void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& 
 
 fx VolumeHud::opacity(int64_t now) const
 {
+    Scope scope(Fit::Kept, "vol");
     if (!shown_)
         return 0;
     if (fade_at_ >= 0 && now >= fade_at_)
@@ -111,6 +113,7 @@ fx VolumeHud::opacity(int64_t now) const
 
 bool VolumeHud::moving(int64_t now) const
 {
+    Scope scope(Fit::Kept, "vol");
     if (!shown_)
         return false;
     return now < in_at_ + ms(tok::motion_volumeShow) || now < pop_at_ + ms(tok::motion_volumePop) ||
@@ -127,6 +130,7 @@ fx VolumeHud::pop(int64_t now) const
 void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, uint8_t* mask,
                         const Surface& dst, int64_t now)
 {
+    Scope scope(Fit::Kept, "vol");
     fx o = opacity(now);
     std::string num = std::to_string(percent_);
     TextStyle ns = role::overlayNumber.style();
@@ -169,6 +173,7 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
 
 void VolumeHud::warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out)
 {
+    Scope scope(Fit::Kept, "vol");
     warm_add(out, hud_title().style(), title);
     warm_add(out, hud_artist().style(), artist);
 }
@@ -226,7 +231,9 @@ int AdjustHud::col_x(int i) const
 
 int AdjustHud::hit(fx x, fx y) const
 {
-    int hx = px(x), hy = px(y), e = px(tok::adjustExit), r = px(tok::overlayRing) / 2;
+    int hx = px(x), hy = px(y);
+    Scope scope(Fit::Kept, "adjust");
+    int e = px(tok::adjustExit), r = px(tok::overlayRing) / 2;
     if (hx < e && hy < e)
         return Exit;
     for (int i = 0; i < (int)cols_.size() && i < 2; i++) {
@@ -244,13 +251,18 @@ int AdjustHud::hit(fx x, fx y) const
 
 void AdjustHud::center(int h, fx& x, fx& y) const
 {
-    if (h == Exit) {
-        x = y = tok::adjustExit / 2;
-        return;
+    {
+        Scope scope(Fit::Kept, "adjust");
+        int i = (h - Up0) / 2;
+        if (h == Exit) {
+            x = y = tok::adjustExit / 2;
+        } else {
+            x = cols_.size() < 2 ? tok::canvasW / 2 : i == 0 ? tok::edge + tok::adjustColumn : tok::canvasW - tok::edge - tok::adjustColumn;
+            y = (h - Up0) % 2 ? tok::overlayMinusY : tok::overlayPlusY;
+        }
     }
-    int i = (h - Up0) / 2;
-    x = cols_.size() < 2 ? tok::canvasW / 2 : i == 0 ? tok::edge + tok::adjustColumn : tok::canvasW - tok::edge - tok::adjustColumn;
-    y = (h - Up0) % 2 ? tok::overlayMinusY : tok::overlayPlusY;
+    x = u_from(x, tok::u);
+    y = u_from(y, tok::u);
 }
 
 int AdjustHud::number_at(fx x, fx y) const
@@ -267,6 +279,7 @@ int AdjustHud::number_at(fx x, fx y) const
 void AdjustHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, uint8_t* mask,
                         const Surface& dst, int64_t now)
 {
+    Scope scope(Fit::Kept, "adjust");
     fx o = opacity(now);
     TextStyle ns = role::overlayNumber.style(), ls = role::overlayLabel.style();
     int base = px(tok::overlayRingY) + fx_round(fx_mul(fx_int(ns.px), tok::adjustNumberDrop));
@@ -313,6 +326,7 @@ void AdjustHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
 
 void Toast::show(int64_t now, const std::string& artist, const std::string& title, bool track)
 {
+    Scope scope(Fit::Page, "toast");
     shows_++;
     Phase p = phase(now);
     if (p == In || p == Hold) {
@@ -381,6 +395,7 @@ fx Toast::text_alpha(int64_t now) const
 
 bool Toast::moving(int64_t now) const
 {
+    Scope scope(Fit::Page, "toast");
     Phase p = phase(now);
     return p == In || p == Out || (swap_at_ >= 0 && now < swap_at_ + 2 * ms(tok::motion_valueChange)) ||
            (p != Hidden && (press_.stale(now) || eased(now) != drawn_e_ || text_alpha(now) != drawn_ta_));
@@ -388,6 +403,7 @@ bool Toast::moving(int64_t now) const
 
 int64_t Toast::wake_at(int64_t now) const
 {
+    Scope scope(Fit::Page, "toast");
     Phase p = phase(now);
     int64_t w = p == Hold ? hold_at_ + ms(tok::motion_toastHold) : -1, d = press_.due(now);
     return w < 0 ? d : d < 0 ? w : std::min(w, d);
@@ -395,17 +411,23 @@ int64_t Toast::wake_at(int64_t now) const
 
 bool Toast::hit(int64_t now, fx x, fx y) const
 {
+    Scope scope(Fit::Page, "toast");
     fx e = eased(now);
     if (e <= 0 || !track())
         return false;
     fx top = fx_mul(-sz().toastTravel, kOne - e);
-    return x >= 0 && x < tok::canvasW && y >= top && y < top + sz().toastHeight;
+    return x >= 0 && x < canvas_w() && y >= top && y < top + sz().toastHeight;
 }
 
-Rect Toast::rect() const { return {0, 0, kPortraitW, px(sz().toastHeight)}; }
+Rect Toast::rect() const
+{
+    Scope scope(Fit::Page, "toast");
+    return {0, 0, kPortraitW, px(sz().toastHeight)};
+}
 
 void Toast::draw(Canvas& c, Fonts& f, int64_t now)
 {
+    Scope scope(Fit::Page, "toast");
     if (swap_at_ >= 0 && now >= swap_at_ + ms(tok::motion_valueChange)) {
         artist_ = next_artist_;
         title_ = next_title_;
@@ -423,7 +445,7 @@ void Toast::draw(Canvas& c, Fonts& f, int64_t now)
     Rect strip{0, y, kPortraitW, y + px(sz().toastHeight)};
     Rect keep = c.clip();
     c.blend(strip, tok::color_black, mul_a(e, tok::scrim_overlay_alpha));
-    Rect clip = Rect{px(tok::edge), y, px(tok::canvasW - tok::edge), strip.y1};
+    Rect clip = Rect{px(tok::edge), y, px(canvas_w() - tok::edge), strip.y1};
     fx a = fx_mul(e, ta);
     Zoom z = tile_zoom(clip, press_.draw(now));
     text(c, f, toast_artist(), artist_, to64(tok::edge), y + px(sz().toastArtistBaseline), mul_a(a, toast_artist().alpha), clip, z);
@@ -433,6 +455,7 @@ void Toast::draw(Canvas& c, Fonts& f, int64_t now)
 
 void Toast::warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out)
 {
+    Scope scope(Fit::Page, "toast");
     warm_add(out, toast_artist().style(), artist);
     warm_add(out, toast_title().style(), title);
 }

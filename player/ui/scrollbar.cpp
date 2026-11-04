@@ -4,12 +4,13 @@
 
 #include "list.h"
 #include "roles.h"
+#include "size.h"
 
 namespace fd {
 
 namespace {
 
-int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
 constexpr int kHold = tok::scrollbar_hold >> kFxBits;
 constexpr int kFade = tok::scrollbar_fade >> kFxBits;
@@ -76,7 +77,7 @@ Thumb thumb_of(int top, int bottom, int64_t view, int64_t content, int64_t scrol
     int len = m + (int)(((int64_t)(t - m) * view + content / 2) / content);
     int64_t room = content - view;
     int y = top + (int)(((int64_t)(t - len) * std::clamp<int64_t>(scrolled, 0, room) + room / 2) / room);
-    return {{px(tok::scrollbar_x), y, px(tok::scrollbar_x + tok::scrollbar_width), y + len}, tok::scrollbar_alpha};
+    return {{px(canvas_w() - tok::scrollbar_width), y, px(canvas_w()), y + len}, tok::scrollbar_alpha};
 }
 
 Thumb thumb_of(const Scroll& s, fx top, fx bottom)

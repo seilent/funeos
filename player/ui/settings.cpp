@@ -17,9 +17,9 @@ namespace fd {
 
 namespace {
 
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
-int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
 const char* kPivotNames[] = {"output", "effects", "library", "display", "screens", "power", "connect", "system"};
 static_assert(std::size(kPivotNames) == (size_t)SettingsPage::Pivot::Count);
@@ -40,7 +40,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::PlayThrough: return "what plays when the queue ends";
     case K::Resume: return "restores the queue at power on";
     case K::AutoNp: return "opens now playing as a list starts";
-    case K::Size: return "row and text size, restarts";
+    case K::Size: return "UI scale, restarts";
     case K::SaverDrift: return "slowly moves the saver around";
     case K::Quickplay: return "the tile panel left of home";
     case K::ArtistPhoto: return "drawn behind now playing";
@@ -521,7 +521,7 @@ void SettingsPage::measure(SRow& r, const std::vector<std::string>& cands) const
     TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style(), ss = sz().settingsSub.style();
     int title = fonts_.ascent(ts.px) + fonts_.descent(ts.px), value = fonts_.ascent(vs.px) + fonts_.descent(vs.px);
     int two_title = title + px(sz().settingsTitlePitch);
-    int two_value = value + (size_large() ? px(tok::saverAlbumPitch) : value);
+    int two_value = 2 * value;
     int drawn = r.lines.size() > 1 ? two_title : title;
     for (const std::string& v : cands)
         if (r.lines.size() < 2 && settings_value_lines(fonts_, r.title, v).size() > 1)
@@ -532,7 +532,7 @@ void SettingsPage::measure(SRow& r, const std::vector<std::string>& cands) const
     r.pad = (h - drawn - gap - sub) / 2;
     r.band = drawn;
     r.sub_y = r.pad + drawn + gap;
-    r.height = fx_div(fx_int(h), tok::u);
+    r.height = fx_div(fx_int(h), ppu());
 }
 
 int SettingsPage::nearest(int from, int dir) const
@@ -1715,7 +1715,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
     fx mix = focus_mix(i, now);
     fx ta = fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix);
-    int right64 = to64(tok::canvasW - tok::hubEdge);
+    int right64 = to64(canvas_w() - tok::hubEdge);
     int clip_x = right64 >> 6;
     bool ok = true;
     if (r.swatch) {

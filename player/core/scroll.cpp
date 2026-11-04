@@ -111,9 +111,9 @@ int64_t Velocity::per_s() const
 
 int64_t fling_velocity(int64_t v)
 {
-    if (abs64(v) < tok::flingMin)
+    if (abs64(v) < std_u(tok::flingMin))
         return 0;
-    v = std::clamp<int64_t>(v, -(int64_t)tok::flingCap, tok::flingCap);
+    v = std::clamp<int64_t>(v, -(int64_t)std_u(tok::flingCap), std_u(tok::flingCap));
     return -v;
 }
 
@@ -194,8 +194,8 @@ void Scroll::stop()
 
 bool Scroll::grab(int64_t at)
 {
-    int64_t v = abs64(v_);
-    bool fast = fling_ && (at < last_ ? v >= decay(tok::flingMin, last_ - at) : decay(v, at - last_) >= tok::flingMin);
+    int64_t v = abs64(v_), min = std_u(tok::flingMin);
+    bool fast = fling_ && (at < last_ ? v >= decay(min, last_ - at) : decay(v, at - last_) >= min);
     if (anim_)
         pos_ = to_;
     stop();
@@ -219,7 +219,7 @@ void Scroll::release(int64_t now, int64_t v_finger)
     stop();
     fit_at_ = -1;
     int64_t v = fling_velocity(v_finger);
-    if (abs64(v) < tok::flingStop)
+    if (abs64(v) < std_u(tok::flingStop))
         return;
     v_ = v;
     last_ = now;
@@ -265,7 +265,7 @@ bool Scroll::step(int64_t now)
         return true;
     bool inside = write(pos_ + ((v_ * kTab.travel[dt]) >> kQ));
     v_ = (v_ * kTab.keep[dt]) >> kQ;
-    if (!inside || abs64(v_) < tok::flingStop)
+    if (!inside || abs64(v_) < std_u(tok::flingStop))
         stop();
     return true;
 }

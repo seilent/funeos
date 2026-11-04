@@ -77,6 +77,7 @@ public:
     const Press& press() const { return press_; }
     const Press& phone_press() const { return phone_press_; }
     ListView& list() { return list_; }
+    const PairingDraw& pairing() const { return pairing_; }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
     void key_down(int64_t now);

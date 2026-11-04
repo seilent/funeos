@@ -764,6 +764,10 @@ int Fonts::width64(const TextStyle& st, const char* s)
 
 bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int baseline, uint32_t rgb, int a)
 {
+#ifndef FD_ALSA
+    if (draws_)
+        draws_->push_back({x64, baseline, width64(st, s), st.px, c.clip()});
+#endif
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
         return draw(c, run(st, s, Dir::Auto), x64, baseline, rgb, a);
     prof::Scope ps(prof::Glyph);
@@ -821,6 +825,10 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
 {
     if (!z.on())
         return draw(c, st, s, x64, baseline, rgb, a);
+#ifndef FD_ALSA
+    if (draws_)
+        draws_->push_back({x64, baseline, width64(st, s), st.px, c.clip()});
+#endif
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
         return draw(c, run(st, s, Dir::Auto), x64, baseline, rgb, a, z);
     prof::Scope ps(prof::Glyph);

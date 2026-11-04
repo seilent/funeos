@@ -279,7 +279,7 @@ public:
     static constexpr fx kDock = tok::albumArtTop - tok::npTextTop + fx_mul(tok::capHeight, tok::type_npArtist_size);
     void start()
     {
-        list_.attach(&rows_, sz().rowHeight, tok::albumRowsTop, content_bottom(), kShrink + kDock);
+        list_.attach(&rows_, sz().rowHeight, kept_u(tok::albumRowsTop), content_bottom(), kept_u(kShrink + kDock));
         list_.press_rows = true;
     }
     void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now, uint32_t track = kNone);
@@ -312,12 +312,12 @@ public:
                (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_) ||
                (volume_ && *volume_ != volume_drawn_);
     }
-    pos64 dock() const { return std::max<pos64>(0, list_.lift() - kShrink); }
-    pos64 art_side() const { return (pos64)tok::tileL - std::min<pos64>(list_.lift(), kShrink); }
-    pos64 art_top() const { return (pos64)tok::albumArtTop - dock(); }
+    pos64 dock() const { return std::max<pos64>(0, list_.lift() - kept_u(kShrink)); }
+    pos64 art_side() const { return (pos64)kept_u(tok::tileL) - std::min<pos64>(list_.lift(), kept_u(kShrink)); }
+    pos64 art_top() const { return (pos64)kept_u(tok::albumArtTop) - dock(); }
     pos64 text_rise() const;
     pos64 text_x() const;
-    pos64 rows_top() const { return art_top() + art_side() + tok::albumRowsGap; }
+    pos64 rows_top() const { return art_top() + art_side() + kept_u(tok::albumRowsGap); }
     void cancel_touch() override
     {
         touch_back_ = false;

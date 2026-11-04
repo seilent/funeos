@@ -24,7 +24,7 @@ bool NavBar::Look::operator==(const Look& o) const
     for (int i = 0; i < kSlots; i++)
         if (alpha256(alpha[i]) != alpha256(o.alpha[i]) || press[i] != o.press[i])
             return false;
-    return strcmp(custom, o.custom) == 0 && y == o.y && pop == o.pop;
+    return strcmp(custom, o.custom) == 0 && y == o.y && pop == o.pop && ppu == o.ppu;
 }
 
 const char* NavBar::glyph_of(NavButton b, bool playing)
@@ -68,14 +68,14 @@ void NavBar::press_icons(std::vector<Icon>& out, NavButton custom)
 fx NavBar::center(int slot) const
 {
     int at = order_ == NavOrder::BackLeft ? slot : kSlots - 1 - slot;
-    return at == 0 ? tok::npRingX0 : at == 1 ? tok::npRingX1 : tok::npRingX2;
+    return at == 0 ? tok::npRingX0 : at == 1 ? canvas_w() / 2 : canvas_w() - tok::npRingX0;
 }
 
 int NavBar::hit(fx x, fx y, const fx alpha[kSlots]) const
 {
-    if (y < top() || y >= tok::canvasH || x < 0 || x >= tok::canvasW)
+    if (y < top() || y >= canvas_h() || x < 0 || x >= canvas_w())
         return -1;
-    fx half = (tok::npRingX1 - tok::npRingX0) / 2;
+    fx half = (canvas_w() / 2 - tok::npRingX0) / 2;
     for (int i = 0; i < kSlots; i++) {
         fx cx = center(i);
         if (alpha256(alpha[i]) > 0 && x >= cx - half && x < cx + half)
@@ -94,6 +94,7 @@ NavBar::Look NavBar::look(const fx alpha[kSlots], const char* custom, fx pop, in
     l.custom = custom;
     l.pop = pop;
     l.y = y;
+    l.ppu = ppu();
     return l;
 }
 

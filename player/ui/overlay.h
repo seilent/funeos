@@ -2,6 +2,7 @@
 #include <string>
 #include <vector>
 
+#include "../core/input.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
@@ -107,8 +108,11 @@ public:
     Rect render_press(Canvas& c, Fonts& f, int64_t now);
     int hit(fx x, fx y) const;
     bool has(int i) const { return i >= 0 && i < kSectionCount && avail_[i]; }
+    void press(const Event& e, int64_t now);
     void press(fx x, fx y, int64_t now);
+    bool move_touch(const Event& e, int64_t now);
     bool move_touch(fx x, fx y, int64_t now);
+    int release(const Event& e, int64_t now);
     int release(fx x, fx y, int64_t now);
     bool advance(int64_t now);
     bool moving() const { return scroll_.moving(); }
@@ -117,7 +121,7 @@ public:
     void cancel_touch();
     pos64 offset() const { return scroll_.pos(); }
     pos64 limit() const { return scroll_.limit(); }
-    void set_bottom(fx b);
+    void set_bottom(fx b, fx at);
     void key_down(int64_t now) { press_.key_down(focus_, focus_ != kExit, now); }
     void set_glyphs(GlyphCache* g) { glyphs_ = g; }
     static void icons(std::vector<Icon>& out);

@@ -173,9 +173,19 @@ public:
     size_t face_count() const { return 3 + fall_.size(); }
     int face_state(int i) const;
     std::string face_file(int i) const;
+#ifndef FD_ALSA
+    struct DrawRec {
+        int x64, base, w64, px;
+        Rect clip;
+    };
+    void record_draws(std::vector<DrawRec>* out) { draws_ = out; }
+#endif
     void set_text_runs(bool on) { runs_ = on; }
 
 private:
+#ifndef FD_ALSA
+    std::vector<DrawRec>* draws_ = nullptr;
+#endif
     struct Face {
         std::string path;
         std::vector<uint8_t> data;

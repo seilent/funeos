@@ -315,7 +315,7 @@ fx canvas_at(int32_t size, int per_mille) { return (fx)((int64_t)size * per_mill
 void apply_step(const Step& st, int64_t ms, App& app, PrefStore& prefs, std::vector<Event>& out)
 {
     fx x = fx_int(120), y = fx_int(st.arg);
-    fx rx = canvas_at(tok::canvasW, st.x), ry = canvas_at(tok::canvasH, st.arg);
+    fx rx = canvas_at(canvas_w(), st.x), ry = canvas_at(canvas_h(), st.arg);
     switch (st.what) {
     case RDown:
         out.push_back({Ev::TouchDown, ms, rx, ry});
@@ -1220,7 +1220,7 @@ void shot_phone_art(App& app)
     Thumbs th;
     th.want = 0;
     for (int i = 0; i < kThumbCount; i++)
-        if (kThumbSizes[i] == px(tok::npArt) || kThumbSizes[i] == px(tok::saverArt))
+        if (kThumbSizes[i] == std_px(tok::npArt) || kThumbSizes[i] == std_px(tok::saverArt))
             th.want |= 1u << i;
     if (path.empty() || !read_file(path, b, 1 << 20) || !a.init(kBtArtArena) ||
         decode_art_mem(b.data(), b.size(), a, th, &why) != ArtStatus::Ok) {
@@ -1236,7 +1236,7 @@ void shot_phone_art(App& app)
     e.handle = "0000001";
     e.ok = true;
     for (int i = 0; i < kThumbCount; i++) {
-        Image* img = th.px[i] == px(tok::npArt) ? &e.np : th.px[i] == px(tok::saverArt) ? &e.saver : nullptr;
+        Image* img = th.px[i] == std_px(tok::npArt) ? &e.np : th.px[i] == std_px(tok::saverArt) ? &e.saver : nullptr;
         if (img)
             thumb_image(th.mem[i].data(), th.px[i], *img);
     }
@@ -2644,6 +2644,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         acts.push_back({at, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
         acts.push_back({at + 50, [&app, x, y](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
     };
+    auto std_ev = [&](int at, Ev k, fx x, fx y) {
+        acts.push_back({at, [&app, k, x, y](int t) { app.event(std_event({k, t, x, y}), t); }});
+    };
+    auto std_tap = [&](int at, fx x, fx y) {
+        std_ev(at, Ev::TouchDown, x, y);
+        std_ev(at + 50, Ev::TouchUp, x, y);
+    };
     auto drag = [&](int at, int x0, int y0, std::vector<std::pair<int, int>> pts) {
         acts.push_back({at, [&app, x0, y0](int t) { app.event({Ev::TouchDown, t, fx_int(x0), fx_int(y0)}, t); }});
         for (size_t i = 0; i < pts.size(); i++) {
@@ -2668,11 +2675,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                                 return;
                             fx dx = d == KbDir::Left ? -o : d == KbDir::Right ? o : 0;
                             fx dy = d == KbDir::Up ? -o : d == KbDir::Down ? o : 0;
-                            app.event({Ev::TouchDown, t, x, y}, t);
+                            app.event(std_event({Ev::TouchDown, t, x, y}), t);
                             if (dx || dy)
-                                app.event({Ev::TouchMove, t, x + dx, y + dy}, t);
+                                app.event(std_event({Ev::TouchMove, t, x + dx, y + dy}), t);
                             if (up)
-                                app.event({Ev::TouchUp, t, x + dx, y + dy}, t);
+                                app.event(std_event({Ev::TouchUp, t, x + dx, y + dy}), t);
                         }});
         return at + 60;
     };
@@ -3349,7 +3356,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         uint64_t harbor = shot_hist.add(0x5a10, "Signal Waters", "Quiet Harbor", art);
         marks.played(harbor);
         if (f[2] == "qp") {
-            tap(1000, peek_x, peek_y);
+            std_tap(1000, peek_x, peek_y);
             end = 2050 + num(1, 500);
             if (num(3, 0) > 0)
                 end = knob(1600, num(3, 0)) + num(1, 500);
@@ -3415,11 +3422,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             if (how == "npbuffering")
                 acts.push_back({at, [&player](int) { player.shot_buffering(true); }});
             if (how == "queue") {
-                tap(at, fx_int(60), tok::npTitleY + fx_int(2));
+                std_tap(at, fx_int(60), tok::npTitleY + fx_int(2));
                 at += 1000;
             }
             if (heart && how != "npheart" && how != "npheartoff") {
-                tap(at, tok::npRingX2, tok::npRingY);
+                std_tap(at, tok::npRingX2, tok::npRingY);
                 at += 1000;
             }
 #ifndef FD_ALSA
@@ -3428,8 +3435,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
 #endif
             if (how == "artsheet") {
                 at += 1000;
-                acts.push_back({at, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(200), fx_int(150)}, t); }});
-                acts.push_back({at + 500, [&app](int t) { app.event({Ev::TouchUp, t, fx_int(200), fx_int(150)}, t); }});
+                std_ev(at, Ev::TouchDown, fx_int(200), fx_int(150));
+                std_ev(at + 500, Ev::TouchUp, fx_int(200), fx_int(150));
                 at += 500;
             }
         }
@@ -3459,17 +3466,17 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     } else if (kind == "qpbar") {
         seed("full");
         knob(400, 2);
-        tap(1000, peek_x, peek_y);
+        std_tap(1000, peek_x, peek_y);
         end = 1050 + num(1, 16);
     } else if (kind == "qp" || kind == "qpx") {
         seed(f.size() > 2 ? f[2] : "full");
-        tap(1000, peek_x, peek_y);
+        std_tap(1000, peek_x, peek_y);
         end = 1050 + num(1, 1000);
         if (kind == "qp") {
             if (num(3, 0) > 0)
                 end = knob(1600, num(3, 0)) + num(1, 1000);
         } else {
-            tap(1800, fx_int(228), fx_int(160));
+            std_tap(1800, fx_int(228), fx_int(160));
             end = 1850 + num(1, 1000);
         }
     } else if (kind == "artist" || kind == "album" || kind == "artistx" || kind == "albumx") {
@@ -3484,7 +3491,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                             }});
         if (kind.back() == 'x') {
             fx bx = art ? fx_int(40) : fx_int(10), by = art ? fx_int(40) : fx_int(10);
-            tap(at + 1200, bx, by);
+            std_tap(at + 1200, bx, by);
             end = at + 1250 + num(1, 0);
         } else {
             if (f.size() > 4 && f[4] == "songs")
@@ -3496,8 +3503,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             if ((f.size() > 4 && f[4] == "play") || (f.size() > 5 && f[5] == "play"))
                 key(k + 100, Ev::KnobSelect);
             if (!art && f.size() > 5)
-                acts.push_back({k + 400, [&app, off = pos_int(num(5, 0))](int) {
-                                    app.album_page().pane().scroll().set(off);
+                acts.push_back({k + 400, [&app, off = num(5, 0)](int) {
+                                    app.album_page().pane().scroll().set(kept_u(fx_int(off)));
                                     app.album_page().invalidate();
                                 }});
         }
@@ -4421,7 +4428,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             at = keys(at, Ev::Next, 2);
         } else if (what == "quickplay") {
             seed("full");
-            tap(at, peek_x, peek_y);
+            std_tap(at, peek_x, peek_y);
             at = keys(at + 800, Ev::Next, 2);
         } else if (what == "settings" || what == "settingsedit" || what == "eqedit") {
             at = keys(at, Ev::Next, 4);
@@ -4504,7 +4511,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     } else if (kind == "navbar") {
         std::string what = f.size() > 2 ? f[2] : "press";
         fx bar_y = NavBar::top() + tok::navH / 2;
-        int h = (int)(tok::canvasH >> kFxBits), x = (int)(tok::canvasW >> kFxBits) / 2;
+        int h = (int)(canvas_h() >> kFxBits), x = (int)(canvas_w() >> kFxBits) / 2;
         auto slot = [&](int at, int s, bool up) {
             fx sx = app.nav_bar().center(s);
             acts.push_back({at, [&app, sx, bar_y](int t) { app.event({Ev::TouchDown, t, sx, bar_y}, t); }});
@@ -4546,6 +4553,18 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         } else if (what == "home") {
             at = detail(1, "1") + 1000;
             slot(at, NavBar::Home, true);
+        } else if (what == "pairing" || what == "pairpress") {
+            app.set_bt(&shot_bt_send);
+            acts.push_back({0, [&app](int t) { shot_model(app, {"none"}, t); }});
+            key(900, Ev::KnobCw);
+            key(1000, Ev::KnobSelect);
+            acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Pairing, t); }});
+            at = 3400;
+            if (what == "pairpress")
+                acts.push_back({at, [&app](int t) {
+                                    fx y = kPairRingY - fx_div(fx_int(app.bt_page().pairing().ring_lift()), ppu());
+                                    app.event({Ev::TouchDown, t, canvas_w() / 2, y}, t);
+                                }});
         } else if (what == "np" || what == "reveal" || what == "queue" || what == "lyrics" || what == "bt" ||
                    what == "playing") {
             if (what == "bt") {
@@ -4663,7 +4682,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             key(at, Ev::KnobSelect);
             key(at + 1000, Ev::PlayDouble);
             at += 2400;
-            acts.push_back({at, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), tok::npTitleY - fx_int(8)}, t); }});
+            std_ev(at, Ev::TouchDown, fx_int(120), tok::npTitleY - fx_int(8));
             at += 400;
         } else {
             acts.push_back({at, [&](int t) { app.open_sheet(t); }});
@@ -4973,8 +4992,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                                 if (e.name.empty() || !shot_push(art, e.name, jpg, !one, "Wikimedia Commons", credit))
                                     fprintf(stderr, "funeos: shot backdrop meta push failed\n");
                             }});
-        acts.push_back({at + 2400, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(200), fx_int(150)}, t); }});
-        acts.push_back({at + 2900, [&app](int t) { app.event({Ev::TouchUp, t, fx_int(200), fx_int(150)}, t); }});
+        std_ev(at + 2400, Ev::TouchDown, fx_int(200), fx_int(150));
+        std_ev(at + 2900, Ev::TouchUp, fx_int(200), fx_int(150));
         end = at + 2900 + num(1, 500);
         bool sheet = how == "sheet" || how == "one" || how == "long" || how == "bt" || how == "photo" ||
                      how == "photoold" || how == "pickonly" || how == "multi";
@@ -4997,8 +5016,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             int shown = how == "posted" ? 0 : 1;
             int reply = at + 3500;
             if (how == "asking") {
-                acts.push_back({at + 4000, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(200), fx_int(150)}, t); }});
-                acts.push_back({at + 4500, [&app](int t) { app.event({Ev::TouchUp, t, fx_int(200), fx_int(150)}, t); }});
+                std_ev(at + 4000, Ev::TouchDown, fx_int(200), fx_int(150));
+                std_ev(at + 4500, Ev::TouchUp, fx_int(200), fx_int(150));
                 reply = at + 5000;
             }
             if (how == "timeout") {
@@ -5040,7 +5059,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         if (how == "card")
             acts.push_back({at - 10, [&favs](int) { favs.reload(); }});
         if (how == "tap")
-            tap(at, tok::npRingX2, tok::npRingY);
+            std_tap(at, tok::npRingX2, tok::npRingY);
         else
             key(at, Ev::NextHold);
         if (how == "off") {
@@ -5050,13 +5069,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         end = at + num(1, 500);
     } else if (kind == "queue" || kind == "queuex" || kind == "queuesheet") {
         int at = now_playing(1, 2) + 1000;
-        tap(at, fx_int(60), tok::npTitleY + fx_int(2));
+        std_tap(at, fx_int(60), tok::npTitleY + fx_int(2));
         end = at + 50 + num(1, 1000);
         if (kind == "queue" && f.size() > 2 && f[2] == "empty") {
             acts.push_back({at + 1000, [&player](int) { player.clear(); }});
             end = at + 1000 + num(1, 1000);
         } else if (kind == "queuex") {
-            tap(at + 1200, fx_int(40), fx_int(30));
+            std_tap(at + 1200, fx_int(40), fx_int(30));
             end = at + 1250 + num(1, 0);
         } else {
             int k = move(at + 1000, 2, [&app]() -> ListView& { return app.queue_page().pane(); },
@@ -5071,7 +5090,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         bool* state = kind == "nocard" ? &shot_sys.out : &shot_sys.unread;
         if (target == "queue") {
             int at = now_playing(1, 2) + 1000;
-            tap(at, fx_int(60), tok::npTitleY + fx_int(2));
+            std_tap(at, fx_int(60), tok::npTitleY + fx_int(2));
             acts.push_back({at + 1000, [&app, &player, state](int) {
                                 *state = true;
                                 player.clear();
@@ -5081,7 +5100,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         } else {
             *state = true;
             if (target == "qp") {
-                tap(1000, peek_x, peek_y);
+                std_tap(1000, peek_x, peek_y);
                 end = 1050 + num(1, 1000);
             } else if (target == "plpage" || target == "history") {
                 int at = knob(1000, target == "history" ? 3 : 2) + 120;
@@ -5115,7 +5134,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         int at = 0;
         if (where == "qp" || where == "qplong") {
             seed(where == "qp" ? "full" : "long");
-            tap(1000, peek_x, peek_y);
+            std_tap(1000, peek_x, peek_y);
             at = 1800;
         } else if (where == "albums" || where == "songs" || where == "genres" || where == "playlists" ||
                    where == "folders") {
@@ -5373,9 +5392,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         acts.push_back({at, [&app, lrc, mode](int) { app.shot_lyrics(shot_lyric(lrc), mode); }});
         if (how == "press" || how == "tap") {
             fx mx = NowPlaying::kMarkX, my = NowPlaying::kMarkY;
-            acts.push_back({at + 20, [&app, mx, my](int t) { app.event({Ev::TouchDown, t, mx, my}, t); }});
+            std_ev(at + 20, Ev::TouchDown, mx, my);
             if (how == "tap")
-                acts.push_back({at + 70, [&app, mx, my](int t) { app.event({Ev::TouchUp, t, mx, my}, t); }});
+                std_ev(at + 70, Ev::TouchUp, mx, my);
         }
         if (how == "longtitle")
             acts.push_back({at + 10, [&app](int) { app.shot_np_text("Gypsy jigs in quaggy yards", "", false); }});
@@ -5538,16 +5557,18 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 touch(in - 2 * kStep, in, fx_int(120), fx_int(20));
         } else if (c == "pan") {
             seed("full");
-            tap(1000, peek_x, peek_y);
+            std_tap(1000, peek_x, peek_y);
             s = 1050;
             in = fwd ? -1 : s + ix(tok::motion_quickplay) * n / 100;
             if (in >= 0) {
                 auto at = std::make_shared<std::pair<fx, fx>>();
                 acts.push_back({in, [&app, at](int t) {
                                     app.quickplay().tile_center(0, at->first, at->second);
-                                    app.event({Ev::TouchDown, t, at->first, at->second}, t);
+                                    app.event(std_event({Ev::TouchDown, t, at->first, at->second}), t);
                                 }});
-                acts.push_back({in + 50, [&app, at](int t) { app.event({Ev::TouchUp, t, at->first, at->second}, t); }});
+                acts.push_back({in + 50, [&app, at](int t) {
+                                    app.event(std_event({Ev::TouchUp, t, at->first, at->second}), t);
+                                }});
             }
         } else if (c == "lyrics") {
             if (snap)
@@ -5578,7 +5599,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             auto hy = std::make_shared<fx>(-1);
             acts.push_back({at + 100, [&app, hy](int) {
                                 int lo = -1, hi = -1;
-                                for (int y = 0; y < (int)(tok::canvasH >> kFxBits); y++)
+                                for (int y = 0; y < (int)(canvas_h() >> kFxBits); y++)
                                     if (app.menu().hit(fx_int(y)) == 3) {
                                         lo = lo < 0 ? y : lo;
                                         hi = y;
@@ -5674,7 +5695,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             key(1000, Ev::KnobSelect);
             acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Pairing, t); }});
             at = 3400;
-            x = tok::canvasW / 2;
+            x = canvas_w() / 2;
             y = kPairRingY;
         } else if (ring == "pairapp") {
             app.set_bt(&shot_bt_send);
@@ -5694,7 +5715,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::CompanionPair, t); }});
             key(at + 20, Ev::KnobSelect);
             at += 2800;
-            x = tok::canvasW / 2;
+            x = canvas_w() / 2;
             y = kPairRingY;
         } else {
             fprintf(stderr, "funeos: ringpress ring %s unknown\n", ring.c_str());
@@ -5702,10 +5723,16 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }
         at += num(1, 0);
         int up = phase == "tap" ? 50 : phase == "up" ? 150 : -1;
+        bool kept = ring != "pairbt" && ring != "pairapp", app_ring = ring == "pairapp";
+        auto touch = [&app, x, y, kept, app_ring](Ev k, int t) {
+            int lift = app_ring ? app.pair_page().pairing().ring_lift() : app.bt_page().pairing().ring_lift();
+            Event e{k, t, x, kept ? y : y - fx_div(fx_int(lift), ppu())};
+            app.event(kept ? std_event(e) : e, t);
+        };
         if (phase != "rest")
-            acts.push_back({at, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
+            acts.push_back({at, [touch](int t) { touch(Ev::TouchDown, t); }});
         if (up >= 0)
-            acts.push_back({at + up, [&app, x, y](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
+            acts.push_back({at + up, [touch](int t) { touch(Ev::TouchUp, t); }});
         end = at + (phase == "rest" ? 0 : phase == "down" ? 50 : phase == "held" ? 150 : phase == "tap" ? 200 : 400);
     } else if (kind == "rowpress") {
         std::string item = f.size() > 2 ? f[2] : "hubsongs", phase = f.size() > 3 ? f[3] : "held";
@@ -5723,7 +5750,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                     if (l.slot(c).kind == Row::Item)
                         r = c;
                 }
-                x = tok::canvasW / 2;
+                x = canvas_w() / 2;
                 y = row_y(l, r);
             };
         };
@@ -5733,8 +5760,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 for (int r = l.first_visible(); r <= l.last_visible(); r++)
                     for (int c = l.slot(r).ncells - 1; c >= 0; c--)
                         if (l.slot(r).cells[c].letter == letter) {
-                            x = l.cell_x[(size_t)c] + tok::tileS / 2;
-                            y = (fx)((pos64)l.top() + (pos64)r * l.pitch() - l.offset()) + tok::tileS / 2;
+                            x = l.cell_x[(size_t)c] + kept_u(tok::tileS) / 2;
+                            y = (fx)((pos64)l.top() + (pos64)r * l.pitch() - l.offset()) + kept_u(tok::tileS) / 2;
                             return;
                         }
             };
@@ -5772,15 +5799,15 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             at = detail(0, "1") + 1000;
             where = [&app](fx& x, fx& y) {
                 const ListView& l = app.artist_page().pane();
-                x = tok::hubEdge + tok::tileL / 2;
-                y = (fx)((pos64)l.top() - l.offset()) + tok::tileL / 2;
+                x = kept_u(tok::hubEdge) + kept_u(tok::tileL) / 2;
+                y = (fx)((pos64)l.top() - l.offset()) + kept_u(tok::tileL) / 2;
             };
         } else if (item == "album") {
             at = detail(1, "1") + 1000;
             list_row([&app]() -> ListView& { return app.album_page().pane(); }, 0, false);
         } else if (item == "queue") {
             at = now_playing(1, 2) + 1000;
-            tap(at, fx_int(60), tok::npTitleY + fx_int(2));
+            std_tap(at, fx_int(60), tok::npTitleY + fx_int(2));
             at += 1400;
             list_row([&app]() -> ListView& { return app.queue_page().pane(); }, 1, false);
         } else if (item == "playlists" || item == "favorites") {
@@ -5806,7 +5833,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         } else if (item == "btphone") {
             at = bt_open({"active"}, BtPage::Phone);
             where = [](fx& x, fx& y) {
-                x = tok::canvasW / 2;
+                x = canvas_w() / 2;
                 y = tok::contentTop + sz().btRowDrop + sz().rowHeight / 2;
             };
         } else if (item == "bthead" || item == "btarc") {
@@ -5838,7 +5865,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             };
         } else if (item == "quickplay") {
             seed("full");
-            tap(1000, peek_x, peek_y);
+            std_tap(1000, peek_x, peek_y);
             at = 2600;
             where = [&app](fx& x, fx& y) { app.quickplay().tile_center(0, x, y); };
         } else if (item == "jump") {
@@ -5853,22 +5880,27 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         at += num(1, 0);
         int up = phase == "tap" ? 50 : phase == "up" ? 150 : -1;
         auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
+        bool kept = item == "quickplay" || item == "jump";
+        auto touch = [&app, pt, kept](Ev k, int t) {
+            Event e{k, t, pt->first, pt->second};
+            app.event(kept ? std_event(e) : e, t);
+        };
         if (phase != "rest")
-            acts.push_back({at, [&app, where, pt](int t) {
+            acts.push_back({at, [where, pt, touch](int t) {
                                 where(pt->first, pt->second);
-                                app.event({Ev::TouchDown, t, pt->first, pt->second}, t);
+                                touch(Ev::TouchDown, t);
                             }});
         if (up >= 0)
-            acts.push_back({at + up, [&app, pt](int t) { app.event({Ev::TouchUp, t, pt->first, pt->second}, t); }});
+            acts.push_back({at + up, [touch](int t) { touch(Ev::TouchUp, t); }});
         end = at + (phase == "rest" ? 0 : phase == "down" ? 50 : phase == "held" ? 150 : phase == "up" ? 650 : 200);
     } else if (kind == "nptitle" || kind == "npswap") {
         int at = now_playing(1, 1) + 1000;
         if (kind == "nptitle") {
-            acts.push_back({at, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), tok::npTitleY - fx_int(8)}, t); }});
+            std_ev(at, Ev::TouchDown, fx_int(120), tok::npTitleY - fx_int(8));
             end = at + num(1, 1000);
         } else {
-            tap(at, fx_int(120), tok::npRingY);
-            tap(at + 600, fx_int(120), tok::npRingY);
+            std_tap(at, fx_int(120), tok::npRingY);
+            std_tap(at + 600, fx_int(120), tok::npRingY);
             end = at + 650 + num(1, 0);
         }
     } else if (kind.rfind("bt", 0) == 0) {
@@ -6118,7 +6150,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             std::string how = f.size() > 2 ? f[2] : "";
             bool hp = how == "headphones";
             auto pull = [&](int at) {
-                fx x = tok::canvasW / 2;
+                fx x = canvas_w() / 2;
                 const fx ys[] = {fx_int(8), fx_int(40), fx_int(90)};
                 for (int i = 0; i < 3; i++)
                     acts.push_back({at + i * 20, [&app, x, y = ys[i], i](int t) {
@@ -6511,9 +6543,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                                             return;
                                         fx dx = d == KbDir::Left ? -o : d == KbDir::Right ? o : 0;
                                         fx dy = d == KbDir::Up ? -o : d == KbDir::Down ? o : 0;
-                                        app.event({Ev::TouchDown, t, x, y}, t);
-                                        app.event({Ev::TouchMove, t, x + dx, y + dy}, t);
-                                        app.event({Ev::TouchUp, t, x + dx, y + dy}, t);
+                                        app.event(std_event({Ev::TouchDown, t, x, y}), t);
+                                        app.event(std_event({Ev::TouchMove, t, x + dx, y + dy}), t);
+                                        app.event(std_event({Ev::TouchUp, t, x + dx, y + dy}), t);
                                     }});
                     at += 400;
                 }
@@ -6521,8 +6553,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                                     fx x, y;
                                     if (!kb.center(Keyboard::Done, x, y))
                                         return;
-                                    app.event({Ev::TouchDown, t, x, y}, t);
-                                    app.event({Ev::TouchUp, t, x, y}, t);
+                                    app.event(std_event({Ev::TouchDown, t, x, y}), t);
+                                    app.event(std_event({Ev::TouchUp, t, x, y}), t);
                                 }});
                 at += 800;
             }
@@ -6550,7 +6582,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
 #ifndef FD_ALSA
     } else if (kind == "pulldown") {
         std::string how = f.size() > 2 ? f[2] : "rest", item = f.size() > 3 ? f[3] : "";
-        int at = how == "home" ? 1000 : now_playing(1, 1) + 1000;
+        int at = how == "home" ? 1000 : how == "page" ? 3400 : now_playing(1, 1) + 1000;
+        if (how == "page")
+            enter_hub(0);
         if (how == "bt")
             acts.push_back({at - 100, [&app](int) { app.shot_bt_glyph(); }});
         if (how == "wifi" && board::kHasWifi) {
@@ -6559,7 +6593,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }
         if (how == "sleep")
             acts.push_back({at - 100, [&app](int t) { app.start_sleep(45, t); }});
-        fx x = tok::canvasW / 2;
+        fx x = canvas_w() / 2;
         const fx ys[] = {fx_int(8), fx_int(40), fx_int(90)};
         for (int i = 0; i < 3; i++)
             acts.push_back({at + i * 20, [&app, x, y = ys[i], i](int t) {
@@ -6670,7 +6704,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             key(at + 50, Ev::KnobDouble);
             at += 50;
         } else if (how == "pull") {
-            fx x = tok::canvasW / 2;
+            fx x = canvas_w() / 2;
             const fx ys[] = {fx_int(8), fx_int(40), fx_int(90)};
             for (int i = 0; i < 3; i++)
                 acts.push_back({at + i * 20, [&app, x, y = ys[i], i](int t) {

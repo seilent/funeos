@@ -32,7 +32,8 @@ class Persist;
 class Snapshot;
 
 constexpr int kArtMaxWidth = 8192;
-constexpr int kThumbSizes[] = {px(tok::tileL), px(tok::qpTile), px(tok::npArt), px(tok::saverArt), px(tok::tileS)};
+constexpr int kThumbSizes[] = {std_px(tok::tileL), std_px(tok::qpTile), std_px(tok::npArt), std_px(tok::saverArt),
+                               std_px(tok::tileS)};
 constexpr int kThumbCount = (int)(sizeof kThumbSizes / sizeof kThumbSizes[0]);
 constexpr int kThumbMax = *std::max_element(std::begin(kThumbSizes), std::end(kThumbSizes));
 constexpr size_t thumb_work(int top)

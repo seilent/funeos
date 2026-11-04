@@ -8,7 +8,7 @@ namespace fd {
 
 namespace {
 
-int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
 uint64_t hash_id(const std::string& s)
 {

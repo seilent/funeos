@@ -51,6 +51,8 @@ enum class HoldLock : uint8_t { Screen, Keys, Both };
 enum class KeyUse : uint8_t { Track, Menu };
 enum class Src : uint8_t { Board, Remote, Avrcp };
 
+constexpr fx kNoPx = INT32_MIN;
+
 struct Event {
     Ev kind;
     int64_t ms = 0;
@@ -60,8 +62,31 @@ struct Event {
     int64_t tap_at = -1;
     bool bare_lift = false;
     int64_t press_at = -1;
+    fx px_x = kNoPx, px_y = kNoPx, ppu = 0;
     int64_t pressed() const { return press_at < 0 ? ms : press_at; }
 };
+
+inline Event std_event(Event e)
+{
+    e.ppu = tok::u;
+    e.px_x = fx_mul(e.x, tok::u);
+    e.px_y = fx_mul(e.y, tok::u);
+    return e;
+}
+
+inline Event scoped(Event e)
+{
+    if (e.px_x == kNoPx) {
+        e.ppu = fd::ppu();
+        e.px_x = fx_mul(e.x, e.ppu);
+        e.px_y = fx_mul(e.y, e.ppu);
+    } else if (e.ppu != fd::ppu()) {
+        e.ppu = fd::ppu();
+        e.x = fx_div(e.px_x, e.ppu);
+        e.y = fx_div(e.px_y, e.ppu);
+    }
+    return e;
+}
 
 constexpr int64_t kWakeDropMs = 500;
 
@@ -147,6 +172,7 @@ private:
 
 bool key_device(const char* name);
 TouchCal touch_cal(int x0, int x1, int y0, int y1);
+void touch_to_px(const TouchCal& cal, int rx, int ry, fx& x, fx& y);
 void touch_to_u(const TouchCal& cal, int rx, int ry, fx& x, fx& y);
 
 }

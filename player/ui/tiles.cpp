@@ -11,11 +11,11 @@ namespace fd {
 namespace {
 
 constexpr size_t kTrackSources = 64;
-static_assert(!board::kMem.ledger || (size_t)px(tok::tileS) * px(tok::tileS) * sizeof(Pix) >= kOwnMapBytes,
+static_assert(!board::kMem.ledger || (size_t)std_px(tok::tileS) * std_px(tok::tileS) * sizeof(Pix) >= kOwnMapBytes,
               "every thumbnail size is page backed on ledger boards");
 static_assert(!board::kArtPreload || board::kMem.tiles > kPreloadReserve, "a preload board has a preload share");
 constexpr size_t kPreloadShare = board::kMem.tiles - kPreloadReserve;
-constexpr size_t kTileSBytes = (size_t)px(tok::tileS) * px(tok::tileS) * sizeof(Pix);
+constexpr size_t kTileSBytes = (size_t)std_px(tok::tileS) * std_px(tok::tileS) * sizeof(Pix);
 constexpr size_t kTileSCost = board::kMem.ledger ? page_round(kTileSBytes) : kTileSBytes + 64;
 
 inline void publish(const TileCache* t, size_t bytes) { mem::set(t, mem::Class::Tiles, board::kMem.tiles, bytes); }
@@ -34,7 +34,7 @@ constexpr uint32_t track_sizes()
 {
     uint32_t w = 0;
     for (int i = 0; i < kThumbCount; i++)
-        if (kThumbSizes[i] == px(tok::npArt) || kThumbSizes[i] == px(tok::saverArt) || kThumbSizes[i] == px(tok::qpTile))
+        if (kThumbSizes[i] == std_px(tok::npArt) || kThumbSizes[i] == std_px(tok::saverArt) || kThumbSizes[i] == std_px(tok::qpTile))
             w |= 1u << i;
     return w;
 }
@@ -442,7 +442,7 @@ const Image* TileCache::track(uint32_t track, int px)
         if (!remote_ || !remote_(track, id, ref) || !svc_ready(id, ref, px, SvcArtPrio::Now, s))
             return nullptr;
         uint64_t k = key(s, px);
-        if (track == pin_track_ && (px == fd::px(tok::npArt) || px == fd::px(tok::saverArt)) &&
+        if (track == pin_track_ && (px == fd::std_px(tok::npArt) || px == fd::std_px(tok::saverArt)) &&
             std::find(pins_.begin(), pins_.end(), k) == pins_.end())
             pins_.push_back(k);
         return fetch(s, px);
@@ -743,14 +743,14 @@ void TileCache::pin(uint32_t track)
     ArtSource s, alt;
     std::string id, ref;
     if (remote_track(track) && remote_ && remote_(track, id, ref)) {
-        for (int p : {px(tok::npArt), px(tok::saverArt)})
+        for (int p : {std_px(tok::npArt), std_px(tok::saverArt)})
             if (svc_ready(id, ref, p, SvcArtPrio::Queue, s))
                 pins_.push_back(key(s, p));
         return;
     }
     if (track == kNone || !resolve(track, s, alt))
         return;
-    for (int p : {px(tok::npArt), px(tok::saverArt)})
+    for (int p : {std_px(tok::npArt), std_px(tok::saverArt)})
         pins_.push_back(key(s, p));
 }
 
@@ -895,7 +895,7 @@ void TileCache::feed()
     if (!pre_on_ || !svc_ || !snap_)
         return;
     uint32_t n = snap_->albums();
-    int tile = px(tok::tileS);
+    int tile = std_px(tok::tileS);
     size_t q = svc_->preloads();
     while (q < kPreloadWindow && pre_i_ < n) {
         if (bytes_ + kTileSCost > kPreloadShare) {

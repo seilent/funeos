@@ -14,7 +14,7 @@ namespace fd {
 
 namespace {
 
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms(fx t) { return t >> kFxBits; }
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
@@ -211,7 +211,7 @@ void SetupPage::move_row(int to, int64_t now)
 
 int SetupPage::row_hit(fx x, fx y) const
 {
-    if (x < tok::hubEdge - tok::focus_barOffset || x >= tok::canvasW - tok::hubEdge || y < tok::contentTop)
+    if (x < tok::hubEdge - tok::focus_barOffset || x >= canvas_w() - tok::hubEdge || y < tok::contentTop)
         return -1;
     int r = (int)((y - tok::contentTop) / sz().settingsPitch);
     return r < kRowCount ? r : -1;
@@ -265,7 +265,7 @@ SetupPage::Act SetupPage::event(const Event& e, int64_t now)
             return accept(i - lead_, now);
         }
         bool scrim = menu_.form() == Menu::Dialog ? !menu_.title_hit(down_x_, down_y_)
-                                                  : down_y_ < fx_div(fx_int(kPortraitH - menu_.panel_h()), tok::u);
+                                                  : down_y_ < fx_div(fx_int(kPortraitH - menu_.panel_h()), ppu());
         if (scrim && !keep)
             close(now);
         return Act::None;

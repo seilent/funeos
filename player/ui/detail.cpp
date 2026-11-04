@@ -13,11 +13,11 @@ namespace fd {
 
 namespace {
 
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
 const char* kRingGlyphs[3] = {"play", "plus", "shuffle"};
 const fx kRingX[3] = {tok::detailRingX0, tok::detailRingX1, tok::detailRingX2};
 
-int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
 }
 
@@ -128,6 +128,7 @@ std::vector<GlyphRun> wrap_runs(Fonts& f, const TextStyle& st, const std::string
 
 void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press)
 {
+    Scope scope(Fit::Std, "backring");
     Rect keep = c.clip();
     Rect back{0, 0, px(tok::backRingX + tok::backRing), px(tok::backRingY + tok::backRing)};
     c.set_clip(back.intersect(keep));
@@ -141,17 +142,22 @@ void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press)
 
 void back_ring_icons(std::vector<Icon>& out)
 {
+    Scope scope(Fit::Std, "backring");
     back_ring_press_icons(out);
     out.push_back({nullptr, px(tok::backRing), px(tok::ringStrokeIdle)});
 }
 
 void back_ring_press_icons(std::vector<Icon>& out)
 {
+    Scope scope(Fit::Std, "backring");
     out.push_back({nullptr, px(tok::backRing), px(tok::backRingStroke)});
     out.push_back({"back", px(tok::backRing) / 2});
 }
 
-bool back_ring_hit(fx x, fx y) { return x < tok::backRingX + tok::backRing && y < tok::backRingY + tok::backRing; }
+bool back_ring_hit(fx x, fx y)
+{
+    return to_std(x) < tok::backRingX + tok::backRing && to_std(y) < tok::backRingY + tok::backRing;
+}
 
 void TrackRows::fill(int row, Row& out) const
 {
@@ -288,8 +294,8 @@ DetailPage::Act DetailPage::list_touch(const Event& e, int64_t now, int& row)
 void ArtistPage::start()
 {
     chrome_.measure(fonts_, "artist", {"albums", "songs"});
-    panes_[0].attach(&albums_, tok::detailRow, tok::detailRowsTop, content_bottom());
-    panes_[1].attach(&songs_, sz().rowHeight, tok::detailRowsTop, content_bottom());
+    panes_[0].attach(&albums_, kept_u(tok::detailRow), kept_u(tok::detailRowsTop), content_bottom());
+    panes_[1].attach(&songs_, sz().rowHeight, kept_u(tok::detailRowsTop), content_bottom());
     panes_[0].press_rows = panes_[1].press_rows = true;
     albums_.lit = &lit_;
     songs_.mode = TrackRows::Mode::Artist;
@@ -451,12 +457,13 @@ void ArtistPage::set_pivot(int p)
     dirty_ = true;
 }
 
-Rect ArtistPage::content_rect() const { return {0, px(tok::detailRowsTop), kPortraitW, px(content_bottom())}; }
+Rect ArtistPage::content_rect() const { return {0, std_px(tok::detailRowsTop), kPortraitW, px(content_bottom())}; }
 
 void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank,
                                 fx press)
 {
-    int side = px(tok::tileL), x = px(tok::hubEdge);
+    Scope scope(Fit::Std, "artist.albums");
+    int side = std_px(tok::tileL), x = px(tok::hubEdge);
     Rect art{x, top, x + side, top + side};
     draw_art_tile(c, tiles_.get_list(album, side, &panes_[0], now, rank), art, 0, tile_zoom(art, press));
     int ring = px(tok::detailRing);
@@ -464,7 +471,7 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
               focused);
     const LibAlbum& a = snap_->album(album);
     TextStyle ts = role::detailTitle.style();
-    int tx = px(tok::detailTextX), right = px(tok::canvasW - tok::hubEdge);
+    int tx = px(tok::detailTextX), right = px(canvas_w() - tok::hubEdge);
     std::vector<std::string> lines = wrap_lines(fonts_, ts, snap_->str(a.title), (right - tx) * 64,
                                                 (size_t)(tok::detailTitleLines >> kFxBits));
     fx al = on_rings_ ? tok::alpha_high : pane().row_alpha(row, now, tok::alpha_full, tok::alpha_high);
@@ -490,8 +497,14 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     if (n == 0)
         return;
     bool bar = !on_rings_ && !hide_focus;
-    if (bar)
+    if (bar && pivot_ == 0) {
+        int y = px64((pos64)p.top() + p.bar_top(now) - p.offset());
+        fx pitch = to_std(p.pitch());
+        Scope scope(Fit::Std, "artist.albums");
+        draw_focus_bar(c, y, pitch);
+    } else if (bar) {
         draw_focus_bar(c, px64((pos64)p.top() + p.bar_top(now) - p.offset()), p.pitch());
+    }
     if (pivot_ == 0 && p.offset() != rows_off_)
         rows_up_ = p.offset() < rows_off_;
     if (pivot_ == 0)
@@ -515,7 +528,7 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         for (int i = 1; i <= kAheadRows; i++) {
             int r = rows_up_ ? first - i : last + i;
             if (r >= 0 && r < n)
-                tiles_.ask(albums_.albums[r], px(tok::tileL), last - first + i);
+                tiles_.ask(albums_.albums[r], std_px(tok::tileL), last - first + i);
         }
     if (pivot_ == 0)
         tiles_.keep(&p, "artist albums", now, p.offset(), !p.moving());
@@ -536,13 +549,16 @@ void ArtistPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
         if (!draw_clipped(c, fonts_, role::detailName.style(), name, to64(tok::hubEdge), px(tok::detailNameBaseline),
                           alpha256(role::detailName.alpha), {px(tok::hubEdge), 0, kPortraitW, kPortraitH}))
             retry_ = true;
-        draw_rings(c, now, hide_focus);
-        for (int64_t at : swap_at_)
-            if (now - at < (tok::motion_toggle >> kFxBits))
+        {
+            Scope scope(Fit::Std, "artist.block");
+            draw_rings(c, now, hide_focus);
+            for (int64_t at : swap_at_)
+                if (now - at < (tok::motion_toggle >> kFxBits))
+                    retry_ = true;
+            if (!fonts_.draw(c, role::sectionLabel.style(), "in collection", to64(tok::hubEdge), px(tok::detailLabelBaseline),
+                             kWhite, alpha256(role::sectionLabel.alpha)))
                 retry_ = true;
-        if (!fonts_.draw(c, role::sectionLabel.style(), "in collection", to64(tok::hubEdge), px(tok::detailLabelBaseline), kWhite,
-                         alpha256(role::sectionLabel.alpha)))
-            retry_ = true;
+        }
         Rect area = content_rect();
         c.set_clip(area);
         if (motion_.active(now))
@@ -559,6 +575,7 @@ void ArtistPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
 
 void ArtistPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
 {
+    Scope scope(Fit::Std, "artist.block");
     int ring = px(tok::detailRing);
     for (int i = 0; i < 3; i++)
         draw_ring(c, kRingGlyphs[i], px(kRingX[i]) + ring / 2, px(tok::detailRingTop) + ring / 2, ring,
@@ -567,6 +584,7 @@ void ArtistPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
 
 Rect ArtistPage::draw_press(Canvas& c, int64_t now)
 {
+    Scope scope(Fit::Std, "artist.block");
     int top = px(tok::detailRingTop);
     Rect area{0, top - 1, kPortraitW, top + px(tok::detailRing) + 1};
     Rect keep = c.clip();
@@ -714,13 +732,13 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
-        touch_list_ = e.y >= tok::detailRowsTop;
+        touch_list_ = e.y >= kept_u(tok::detailRowsTop);
         touch_ring_ = -1;
         fx half = (tok::detailRing + tok::detailRingGap) / 2;
-        fx cy = tok::detailRingTop + tok::detailRing / 2;
+        fx cy = tok::detailRingTop + tok::detailRing / 2, sx = to_std(e.x), sy = to_std(e.y);
         for (int i = 0; i < 3; i++) {
             fx cx = kRingX[i] + tok::detailRing / 2;
-            if (e.x >= cx - half && e.x < cx + half && e.y >= cy - half && e.y < cy + half)
+            if (sx >= cx - half && sx < cx + half && sy >= cy - half && sy < cy + half)
                 touch_ring_ = i;
         }
         if (touch_ring_ >= 0) {
@@ -839,14 +857,15 @@ void AlbumPage::release(int64_t now)
 
 pos64 AlbumPage::text_rise() const
 {
-    fx descent = fx_div(fx_int(fonts_.descent(role::npAlbum.style().px)), tok::u);
-    return std::max<pos64>(1, (pos64)tok::albumArtTop - tok::npAlbumBaseline - descent);
+    fx descent = fx_div(fx_int(fonts_.descent(role::npAlbum.std_style().px)), ppu());
+    return std::max<pos64>(1, (pos64)kept_u(tok::albumArtTop - tok::npAlbumBaseline) - descent);
 }
 
 pos64 AlbumPage::text_x() const
 {
     pos64 end = text_rise();
-    return (pos64)tok::edge + (pos64)(tok::albumArtX + tok::tileS + tok::tileLGutter - tok::edge) * std::min(dock(), end) / end;
+    return (pos64)kept_u(tok::edge) +
+           (pos64)kept_u(tok::albumArtX + tok::tileS + tok::tileLGutter - tok::edge) * std::min(dock(), end) / end;
 }
 
 int AlbumPage::art_side_px() const { return px64(art_top() + art_side()) - px64(art_top()); }
@@ -855,7 +874,7 @@ Rect AlbumPage::content_rect() const
 {
     int top = px64(rows_top()), art = std::min(px64(art_top()), art_top_drawn_);
     if (to64((fx)text_x()) != text_drawn_)
-        top = std::min(art, px(std::max(tok::backRingY + tok::backRing, tok::statusTop + tok::statusHeight)));
+        top = std::min(art, std::max(std_px(tok::backRingY + tok::backRing), px(tok::statusTop + tok::statusHeight)));
     else if (art_side_px() != art_drawn_ || px64(art_top()) != art_top_drawn_)
         top = art;
     return {0, top, kPortraitW, px(content_bottom())};
@@ -863,12 +882,13 @@ Rect AlbumPage::content_rect() const
 
 void AlbumPage::draw_header(Canvas& c)
 {
-    int x64 = to64((fx)text_x());
+    int x64 = to64((fx)text_x()), x = px64(text_x());
     text_drawn_ = x64;
+    Scope scope(Fit::Std, "album.block");
     if (!snap_ || album_ >= snap_->albums() || c.clip().y0 >= px(tok::npAlbumBaseline) + fonts_.descent(role::npAlbum.style().px))
         return;
     const LibAlbum& a = snap_->album(album_);
-    Rect clip{px64(text_x()), 0, px(tok::canvasW - tok::edge), kPortraitH};
+    Rect clip{x, 0, px(canvas_w() - tok::edge), kPortraitH};
     if (!draw_clipped(c, fonts_, role::npArtist.style(), snap_->str(a.artist), x64, px(tok::npTextTop),
                       alpha256(role::npArtist.alpha), clip) ||
         !draw_clipped(c, fonts_, role::npAlbum.style(), snap_->str(a.title), x64, px(tok::npAlbumBaseline),
@@ -878,11 +898,11 @@ void AlbumPage::draw_header(Canvas& c)
 
 void AlbumPage::draw_art(Canvas& c)
 {
-    int side = art_side_px(), ax = px(tok::albumArtX), ay = px64(art_top());
+    int side = art_side_px(), ax = std_px(tok::albumArtX), ay = px64(art_top());
     art_drawn_ = side;
     art_top_drawn_ = ay;
     bool ok = snap_ && album_ < snap_->albums();
-    int small = px(tok::tileS), large = px(tok::tileL);
+    int small = std_px(tok::tileS), large = std_px(tok::tileL);
     const Image* img = ok && side <= small ? tiles_.get(album_, small) : nullptr;
     if (img && img->w != small)
         img = nullptr;
@@ -956,7 +976,7 @@ int64_t AlbumPage::press_due(int64_t now) const
 
 Rect AlbumPage::draw_press(Canvas& c, int64_t now)
 {
-    Rect area{0, 0, px(tok::backRingX + tok::backRing), px(tok::backRingY + tok::backRing)};
+    Rect area{0, 0, std_px(tok::backRingX + tok::backRing), std_px(tok::backRingY + tok::backRing)};
     Rect keep = c.clip();
     c.set_clip(area);
     c.fill(area, tok::color_bg);

@@ -9,7 +9,7 @@ namespace fd {
 
 namespace {
 
-int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
 uint64_t hash_row(const std::string& s, int tag)
 {
@@ -471,7 +471,7 @@ void WifiPage::draw_motion(Canvas& c, int64_t now)
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
-    motion_.compose(scratch_, c, area, tok::contentTop, tok::canvasH - tok::contentTop, 0, 0, 0, now);
+    motion_.compose(scratch_, c, area, tok::contentTop, canvas_h() - tok::contentTop, 0, 0, 0, now);
     c.set_clip(keep);
 }
 

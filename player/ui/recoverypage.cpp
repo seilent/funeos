@@ -16,7 +16,7 @@ namespace fd {
 
 namespace {
 
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms(fx t) { return t >> kFxBits; }
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
@@ -120,7 +120,7 @@ void RecoveryPage::move_row(int to, int64_t now)
 
 int RecoveryPage::row_hit(fx x, fx y) const
 {
-    if (x < tok::hubEdge - tok::focus_barOffset || x >= tok::canvasW - tok::hubEdge || y < tok::contentTop)
+    if (x < tok::hubEdge - tok::focus_barOffset || x >= canvas_w() - tok::hubEdge || y < tok::contentTop)
         return -1;
     int r = (int)((y - tok::contentTop) / sz().settingsPitch);
     return r < kRows ? r : -1;

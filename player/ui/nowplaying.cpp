@@ -13,13 +13,14 @@
 #include "detail.h"
 #include "roles.h"
 #include "scrollbar.h"
+#include "size.h"
 
 namespace fd {
 
 namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int kTickMs = ms(tok::motion_progress);
 constexpr int64_t kHourMs = 3600000;
 
@@ -162,6 +163,7 @@ void NowPlaying::note_next()
 
 bool NowPlaying::next_moved()
 {
+    Scope scope(Fit::Kept, "np");
     if (!player_ || (variant_ && phone_) ||
         (player_->queue_rev() == next_rev_ && player_->remote_rev() == next_remote_ &&
          (int)player_->repeat() == next_repeat_))
@@ -172,12 +174,14 @@ bool NowPlaying::next_moved()
 
 void NowPlaying::next_changed()
 {
+    Scope scope(Fit::Kept, "np");
     (has_pending_ ? pending_ : shown_).next = current().next;
     dirty_ = true;
 }
 
 void NowPlaying::sync(int64_t now)
 {
+    Scope scope(Fit::Kept, "np");
     note_next();
     shown_ = current();
     mark_ = has_lyrics();
@@ -190,6 +194,7 @@ void NowPlaying::sync(int64_t now)
 
 void NowPlaying::track_changed(int64_t now)
 {
+    Scope scope(Fit::Kept, "np");
     note_next();
     Shown n = current();
     if (n.track == shown_.track && !has_pending_) {
@@ -211,6 +216,7 @@ void NowPlaying::track_changed(int64_t now)
 
 void NowPlaying::rows_changed()
 {
+    Scope scope(Fit::Kept, "np");
     if (variant_)
         return;
     Shown n = current();
@@ -225,6 +231,7 @@ void NowPlaying::rows_changed()
 
 bool NowPlaying::track_moving(int64_t now) const
 {
+    Scope scope(Fit::Kept, "np");
     return has_pending_ || (anim_at_ >= 0 && now - anim_at_ < ms(tok::motion_trackHide) + ms(tok::motion_trackShow));
 }
 
@@ -358,6 +365,7 @@ void NowPlaying::step_lyrics(int64_t now)
 
 const std::string& NowPlaying::lyric_text() const
 {
+    Scope scope(Fit::Kept, "np");
     if (!lyrics_shown() || line_shown_ < 0 || !lyrics_ || lyrics_->track != line_track_ || line_shown_ >= (int)lyrics_->lines.size())
         return kNoText;
     return lyrics_->lines[(size_t)line_shown_].text;
@@ -389,6 +397,7 @@ bool NowPlaying::mark_hit(fx x, fx y, int64_t now) const
 
 void NowPlaying::set_lyrics_mode(bool on)
 {
+    Scope scope(Fit::Kept, "np");
     if (on == lyrics_mode_)
         return;
     lyrics_mode_ = on;
@@ -754,6 +763,7 @@ void NowPlaying::wrap_plain()
 
 void NowPlaying::lyrics_changed()
 {
+    Scope scope(Fit::Kept, "np");
     plain_track_ = kNone;
     plain_down_ = plain_drag_ = plain_caught_ = false;
     wrap_track_ = kNone;
@@ -765,6 +775,7 @@ void NowPlaying::lyrics_changed()
 
 void NowPlaying::lyrics_retimed()
 {
+    Scope scope(Fit::Kept, "np");
     line_track_ = kNone;
     slide_at_ = -1;
     dirty_ = true;
@@ -870,6 +881,7 @@ void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
 
 void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r)
 {
+    Scope scope(Fit::Kept, "np");
     Backdrop b = backdrop(now);
     if (bd_old_ && b.old_a == 0) {
         bd_old_.reset();
@@ -883,6 +895,7 @@ void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r)
 void NowPlaying::set_backdrop(std::shared_ptr<const fd::Backdrop> img,
                               int64_t now)
 {
+    Scope scope(Fit::Kept, "np");
     if (img == bd_)
         return;
     if (std::exchange(land_next_, false)) {
@@ -912,6 +925,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<const fd::Backdrop> img,
 
 void NowPlaying::set_variant(bool v, int64_t now)
 {
+    Scope scope(Fit::Kept, "np");
     if (v == variant_)
         return;
     variant_ = v;
@@ -938,7 +952,7 @@ void NowPlaying::draw_times(Canvas& c, const Look& l, int64_t now)
         return;
     }
     int dx = fx_round(to_px(l.shift));
-    int x0 = px(tok::npTextX) + dx, w = px(tok::npArt);
+    int x0 = px(tok::npTextX) + dx, w = std_px(tok::npArt);
     int y0 = px(tok::npProgressY), h = px(tok::npProgressThick);
     c.blend({x0, y0, x0 + w, y0 + h}, kWhite, alpha256(fx_mul(l.alpha, tok::alpha_low)));
     int fill = dur > 0 ? (int)(std::clamp<int64_t>(pos, 0, dur) * w / dur) : 0;
@@ -1005,6 +1019,7 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
 
 void NowPlaying::icons(std::vector<Icon>& out)
 {
+    Scope scope(Fit::Kept, "np");
     int size = px(tok::npRing);
     out.push_back({nullptr, size, px(tok::ringStrokeFocused)});
     out.push_back({nullptr, size, px(tok::ringStrokeIdle)});
@@ -1017,6 +1032,7 @@ void NowPlaying::icons(std::vector<Icon>& out)
 void NowPlaying::warm(const std::string& artist, const std::string& album, const std::string& title,
                       const std::string& next, std::vector<WarmText>& out) const
 {
+    Scope scope(Fit::Kept, "np");
     if (lyrics_shown()) {
         warm_add(out, lyric_role(true).style(), title, Dir::Auto);
         warm_add(out, lyric_role(false).style(), next, Dir::Auto);
@@ -1030,6 +1046,7 @@ void NowPlaying::warm(const std::string& artist, const std::string& album, const
 
 void NowPlaying::warm_shown(std::vector<WarmText>& out) const
 {
+    Scope scope(Fit::Kept, "np");
     Shown s = current();
     if (variant_)
         warm_add(out, from_role().style(), s.from);
@@ -1038,6 +1055,7 @@ void NowPlaying::warm_shown(std::vector<WarmText>& out) const
 
 void NowPlaying::warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmText>& out)
 {
+    Scope scope(Fit::Kept, "np");
     for (size_t k = (size_t)std::max(line, 0); k < l.lines.size() && k < (size_t)std::max(line, 0) + 3; k++) {
         Dir level = lyric_line_dir(l.lines[k].text, d);
         warm_add(out, lyric_role(true).style(), l.lines[k].text, level);
@@ -1047,6 +1065,7 @@ void NowPlaying::warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmT
 
 void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, uint32_t under)
 {
+    Scope scope(Fit::Kept, "np");
     Look l = look(now);
     dirty_ = false;
     seek_dirty_ = false;
@@ -1075,7 +1094,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
               alpha256(artist_role().alpha), text_clip);
     draw_text(c, album_role().style(), shown_.album_title, to64(tok::npTextX), px(tok::npAlbumBaseline),
               alpha256(album_role().alpha), text_clip);
-    int side = px(tok::npArt), ax = px(tok::npTextX), ay = px(tok::npArtTop);
+    int side = std_px(tok::npArt), ax = px(tok::npTextX), ay = px(tok::npArtTop);
     int aa = alpha256(l.art_alpha);
     const Image* phone_art =
         variant_ && art_ && phone_ && art_->matches(phone_->address, shown_.img) && art_->np.w == side ? &art_->np
@@ -1141,6 +1160,7 @@ void NowPlaying::draw_status_bar(Canvas& c, int64_t now)
 
 bool NowPlaying::stale(int64_t now)
 {
+    Scope scope(Fit::Kept, "np");
     if (!idle_ && now - input_at_ >= ms(tok::motion_idle)) {
         idle_ = true;
         idle_fade_.run(now, idle_alpha(now), tok::motion_idleAlpha, ms(tok::motion_idleFade), Curve::Decel);
@@ -1155,6 +1175,7 @@ bool NowPlaying::stale(int64_t now)
 
 Rect NowPlaying::update(Canvas& c, int64_t now)
 {
+    Scope scope(Fit::Kept, "np");
     if (stale(now)) {
         render(c, now, false);
         return kScreen;
@@ -1185,6 +1206,7 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
 
 bool NowPlaying::ticking() const
 {
+    Scope scope(Fit::Kept, "np");
     if (variant_)
         return phone_ && phone_->playing() && phone_->duration > 0;
     return player_ && player_->playing() && !lyrics_shown();
@@ -1194,6 +1216,7 @@ bool NowPlaying::animating(int64_t now) const { return (ticking() && now >= next
 
 bool NowPlaying::moving(int64_t now) const
 {
+    Scope scope(Fit::Kept, "np");
     return dirty_ || seek_dirty_ || anim_at_ >= 0 ||
            (lyrics_shown() && anim_at_ < 0 && shown_.track == line_track_ && lyric_index() != line_shown_) ||
            (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale() || backdrop_stale(now) ||
@@ -1210,6 +1233,7 @@ bool NowPlaying::pressing(int64_t now) const
 
 int64_t NowPlaying::press_due(int64_t now) const
 {
+    Scope scope(Fit::Kept, "np");
     int64_t w = -1;
     for (const Press& p : press_) {
         int64_t d = p.due(now);
@@ -1259,6 +1283,7 @@ void NowPlaying::release_presses(bool tap, int64_t now)
 
 int64_t NowPlaying::wake_at(int64_t pos, int64_t seen_at, int64_t now) const
 {
+    Scope scope(Fit::Kept, "np");
     int64_t idle = idle_ ? -1 : input_at_ + ms(tok::motion_idle);
     int64_t tick = ticking() ? next_tick_ : -1;
     int64_t due = line_due(pos, seen_at, now);
@@ -1269,6 +1294,7 @@ int64_t NowPlaying::wake_at(int64_t pos, int64_t seen_at, int64_t now) const
 
 void NowPlaying::touched(int64_t now)
 {
+    Scope scope(Fit::Kept, "np");
     input_at_ = now;
     if (idle_) {
         idle_ = false;
@@ -1279,6 +1305,7 @@ void NowPlaying::touched(int64_t now)
 
 void NowPlaying::clear_title_focus()
 {
+    Scope scope(Fit::Kept, "np");
     if (!title_focus_)
         return;
     title_focus_ = false;
@@ -1287,6 +1314,7 @@ void NowPlaying::clear_title_focus()
 
 void NowPlaying::reset_focus(int64_t now)
 {
+    Scope scope(Fit::Kept, "np");
     ring_ = 0;
     title_focus_ = false;
     idle_ = false;
@@ -1351,7 +1379,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         plain_vel_.add(now, e.y);
         if (!plain_drag_) {
             int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
-            int64_t slop = tok::touchSlop;
+            int64_t slop = std_u(tok::touchSlop);
             if (dx * dx + dy * dy <= slop * slop)
                 return Act::None;
             if (axis_of(dx, dy) == Axis::Horizontal) {
@@ -1379,7 +1407,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         }
         plain_down_ = false;
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
-        int64_t slop = tok::touchSlop;
+        int64_t slop = std_u(tok::touchSlop);
         if (dx * dx + dy * dy > slop * slop || plain_caught_)
             return Act::None;
         fx x = touch_x_, y = touch_y_;
@@ -1403,18 +1431,22 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
 
 int64_t NowPlaying::seek_target() const
 {
+    Scope scope(Fit::Kept, "np");
     fx x = std::clamp(seek_x_, tok::npTextX, tok::npTextX + tok::npArt);
     return (int64_t)shown_.dur * (x - tok::npTextX) / tok::npArt;
 }
 
-bool NowPlaying::seek_band_hit(fx x, fx y) const
+bool NowPlaying::seek_band_hit(const Event& in) const
 {
-    return !lyrics_shown() && !variant_ && player_ && shown_.track != kNone && shown_.dur > 0 &&
-           x >= tok::npSeekBandX0 && x < tok::npSeekBandX1 && y >= tok::npProgressY && y < tok::npSeekBandBottom;
+    Scope scope(Fit::Kept, "np");
+    Event e = scoped(in);
+    return !lyrics_shown() && !variant_ && player_ && shown_.track != kNone && shown_.dur > 0 && e.x >= tok::npSeekBandX0 &&
+           e.x < tok::npSeekBandX1 && e.y >= tok::npProgressY && e.y < tok::npSeekBandBottom;
 }
 
 bool NowPlaying::title_pressed() const
 {
+    Scope scope(Fit::Kept, "np");
     fx title_top = tok::npTitleY - fx_mul(tok::capHeight, tok::type_npTitle_size);
     return touch_down_ && !variant_ && !lyrics_mode_ && shown_.track != kNone && touch_x_ >= tok::npTextX &&
            touch_x_ < tok::canvasW - tok::edge && touch_y_ >= title_top && touch_y_ < tok::npTitleY + tok::npNextPitch;
@@ -1422,6 +1454,7 @@ bool NowPlaying::title_pressed() const
 
 bool NowPlaying::backdrop_pressed() const
 {
+    Scope scope(Fit::Kept, "np");
     if (!touch_down_ || seeking_)
         return false;
     fx x = touch_x_, y = touch_y_;
@@ -1441,18 +1474,22 @@ bool NowPlaying::backdrop_pressed() const
 
 void NowPlaying::shuffle_key(int64_t now)
 {
+    Scope scope(Fit::Kept, "np");
     touched(now);
     toggle_ring(variant_ ? 1 : 0, now);
 }
 
 void NowPlaying::repeat_key(int64_t now)
 {
+    Scope scope(Fit::Kept, "np");
     touched(now);
     toggle_ring(variant_ ? 2 : 1, now);
 }
 
-NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
+NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
 {
+    Scope scope(Fit::Kept, "np");
+    Event e = scoped(in);
     if (e.kind != Ev::TouchMove && e.kind != Ev::TouchUp)
         touched(now);
     if (seeking_ && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)) {
@@ -1469,7 +1506,7 @@ NowPlaying::Act NowPlaying::event(const Event& e, int64_t now)
         return lyrics_event(e, now);
     switch (e.kind) {
     case Ev::TouchDown: {
-        if (seek_band_hit(e.x, e.y)) {
+        if (seek_band_hit(e)) {
             seeking_ = seek_dirty_ = true;
             seek_x_ = e.x;
             seek_track_ = shown_.track;

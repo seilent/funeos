@@ -64,7 +64,7 @@ public:
         KbDir d;
     };
     std::vector<Key> keys() const;
-    void set_bottom(fx b) { bottom_ = b; }
+    void set_bottom(fx b, fx at);
     std::vector<Cell> petal_cells() const;
     bool center(int code, fx& x, fx& y) const;
     int focus_code() const { return focus_ >= 0 && focus_ < (int)order_.size() ? order_[(size_t)focus_] : -1; }
@@ -78,7 +78,7 @@ public:
     bool hidden() const { return hidden_; }
 
 private:
-    fx bottom_ = tok::canvasH;
+    fx bottom_ = tok::canvasH, lift_ = 0;
     enum Petal { PetalOff, PetalTouch, PetalKnob };
     std::string label(int code) const;
     bool password() const { return req_.kind == KbKind::Password; }

@@ -13,7 +13,7 @@ namespace fd {
 namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int kCols = 4;
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
@@ -86,6 +86,7 @@ bool PullDown::moving(int64_t now) const
 
 Rect PullDown::damage(int64_t now) const
 {
+    Scope scope(Fit::Kept, "pull");
     if (!shown_)
         return {};
     if (drawn_a_ < 0 || now < in_at_ + ms(tok::motion_volumeShow) || fade_at_ >= 0 ||
@@ -158,7 +159,7 @@ int PullDown::slot(int item) const
 
 fx PullDown::grid_top() const { return tok::qpFirstBaseline + tok::qpContentDrop; }
 
-fx PullDown::ring_y() const { return tok::canvasH - tok::overlayBottomMargin - tok::overlayRing / 2; }
+fx PullDown::ring_y() const { return canvas_h() - tok::overlayBottomMargin - tok::overlayRing / 2; }
 
 Rect PullDown::cell(int item) const
 {
@@ -178,10 +179,10 @@ Rect PullDown::cell(int item) const
         return box(col_x(kCols - 1), row2, col_x(kCols - 1) + w, row2 + w);
     case Track: {
         fx y1 = ring_y() - tok::overlayRing / 2 - tok::gutter;
-        return box(tok::edge, y1 - tok::overlayTextPitch - role::toastTitle.size, tok::canvasW - tok::edge, y1);
+        return box(tok::edge, y1 - tok::overlayTextPitch - role::toastTitle.size, canvas_w() - tok::edge, y1);
     }
     default: {
-        fx cx = tok::canvasW / 2 + (item - Play) * tok::overlayGlyphOffset, r = tok::overlayRing / 2;
+        fx cx = canvas_w() / 2 + (item - Play) * tok::overlayGlyphOffset, r = tok::overlayRing / 2;
         return box(cx - r, ring_y() - r, cx + r, ring_y() + r);
     }
     }
@@ -195,7 +196,7 @@ Rect PullDown::box_of(int item) const
     case Next:
         return cell(item).grow(1);
     case Track:
-        return box(tok::edge, grid_top() + 2 * tok::kb_keyW + tok::qpGutter, tok::canvasW - tok::edge,
+        return box(tok::edge, grid_top() + 2 * tok::kb_keyW + tok::qpGutter, canvas_w() - tok::edge,
                    ring_y() - tok::overlayRing / 2);
     default:
         return cell(item);
@@ -217,6 +218,7 @@ Rect PullDown::value_box() const
 int PullDown::hit(fx x, fx y) const
 {
     int px_x = fx_round(to_px(x)), px_y = fx_round(to_px(y));
+    Scope scope(Fit::Kept, "pull");
     for (int i = 0; i < kItems; i++) {
         if (!has(i))
             continue;
@@ -231,9 +233,13 @@ bool PullDown::center(int item, fx& x, fx& y) const
 {
     if (!has(item))
         return false;
-    Rect r = cell(item);
-    x = fx_div(fx_int(r.x0 + r.x1) / 2, tok::u);
-    y = fx_div(fx_int(r.y0 + r.y1) / 2, tok::u);
+    Rect r;
+    {
+        Scope scope(Fit::Kept, "pull");
+        r = cell(item);
+    }
+    x = fx_div(fx_int(r.x0 + r.x1) / 2, ppu());
+    y = fx_div(fx_int(r.y0 + r.y1) / 2, ppu());
     return true;
 }
 
@@ -293,7 +299,7 @@ void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int a, int64_t no
     int tb = px(ring_y() - tok::overlayRing / 2 - tok::gutter) - f.descent(ts.px);
     Zoom z = tile_zoom(cell(Track), press_.draw(Track, now));
     Rect keep = c.clip();
-    c.set_clip(z.rect(Rect{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH}).intersect(keep));
+    c.set_clip(z.rect(Rect{px(tok::edge), 0, px(canvas_w() - tok::edge), kPortraitH}).intersect(keep));
     f.draw(c, ts, info_.title.c_str(), to64(tok::edge), tb, kWhite, mul_a(a, track_title().alpha), z);
     f.draw(c, as, info_.artist.c_str(), to64(tok::edge), tb - px(tok::overlayTextPitch), kWhite,
            mul_a(a, track_artist().alpha), z);
@@ -302,6 +308,7 @@ void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int a, int64_t no
 
 void PullDown::warm_track(const std::string& artist, const std::string& title, bool buckets, std::vector<WarmText>& out)
 {
+    Scope scope(Fit::Kept, "pull");
     const std::pair<TextStyle, const std::string*> lines[] = {{track_title().style(), &title},
                                                               {track_artist().style(), &artist}};
     for (const auto& l : lines) {
@@ -313,6 +320,7 @@ void PullDown::warm_track(const std::string& artist, const std::string& title, b
 
 void PullDown::icons(std::vector<Icon>& out)
 {
+    Scope scope(Fit::Kept, "pull");
     int gpx = px(tok::overlayGlyph), ring = px(tok::overlayRing);
     for (const char* n : {"bluetooth", "minus", "plus", "previous", "next"})
         out.push_back({n, gpx});
@@ -324,6 +332,7 @@ void PullDown::icons(std::vector<Icon>& out)
 
 void PullDown::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now, Rect d)
 {
+    Scope scope(Fit::Kept, "pull");
     d = d.intersect(kScreen);
     fx o = opacity(now);
     scrim(page, dst, d, tok::color_black, alpha256(fx_mul(o, tok::scrim_overlay_alpha)));

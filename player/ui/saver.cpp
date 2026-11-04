@@ -1,12 +1,13 @@
 #include "saver.h"
 
 #include "roles.h"
+#include "size.h"
 
 namespace fd {
 
 namespace {
 
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms(fx t) { return t >> kFxBits; }
 
 const Role& title_role() { return role::saverTitle; }
@@ -21,6 +22,7 @@ const Role& lyric_role() { return role::npNext; }
 
 void Saver::show(int64_t now)
 {
+    Scope scope(Fit::Kept, "saver");
     if (shown_)
         return;
     shown_ = true;
@@ -32,6 +34,7 @@ void Saver::show(int64_t now)
 
 void Saver::hide(int64_t now)
 {
+    Scope scope(Fit::Kept, "saver");
     if (!shown_)
         return;
     shown_ = false;
@@ -40,6 +43,7 @@ void Saver::hide(int64_t now)
 
 void Saver::land()
 {
+    Scope scope(Fit::Kept, "saver");
     shown_ = false;
     fade_.set(0);
 }
@@ -47,6 +51,7 @@ void Saver::land()
 void Saver::set_track(uint32_t track, const std::string& title, const std::string& artist, const std::string& album_title,
                       bool bluetooth)
 {
+    Scope scope(Fit::Kept, "saver");
     if (track == track_ && title == title_ && artist == artist_ && album_title == album_title_ && bluetooth == bluetooth_)
         return;
     bluetooth_ = bluetooth;
@@ -59,6 +64,7 @@ void Saver::set_track(uint32_t track, const std::string& title, const std::strin
 
 void Saver::set_clock(const std::string& c)
 {
+    Scope scope(Fit::Kept, "saver");
     if (c == clock_)
         return;
     clock_ = c;
@@ -67,6 +73,7 @@ void Saver::set_clock(const std::string& c)
 
 void Saver::set_lyric(const std::string& line, Dir level, bool right, int64_t now)
 {
+    Scope scope(Fit::Kept, "saver");
     if (line == lyric_.s && (line.empty() || (level == lyric_.level && right == lyric_.right)))
         return;
     lyric_old_ = std::move(lyric_);
@@ -135,6 +142,7 @@ fx Saver::dim(int64_t now) const
 
 bool Saver::stale(int64_t now) const
 {
+    Scope scope(Fit::Kept, "saver");
     int64_t start = dim_start();
     return text_dirty_ || retry_ || (lyric_on_ && now - lyric_at_ < 2 * ms(tok::motion_valueChange)) ||
            (now >= start && now < start + ms(tok::motion_dim)) || px(drift(now)) != drawn_drift_ ||
@@ -143,6 +151,7 @@ bool Saver::stale(int64_t now) const
 
 int64_t Saver::wake_at(int64_t now) const
 {
+    Scope scope(Fit::Kept, "saver");
     int span = px(tok::motion_saverDriftFrom) - px(tok::motion_saverDriftTo);
     int64_t step = span > 0 ? ms(tok::motion_saverDrift) / (2 * span) : 1000;
     int64_t w = now + (step > 0 ? step : 1);
@@ -157,6 +166,7 @@ int64_t Saver::wake_at(int64_t now) const
 void Saver::warm(const std::string& title, const std::string& artist, const std::string& album,
                  std::vector<WarmText>& out)
 {
+    Scope scope(Fit::Kept, "saver");
     warm_add(out, title_role().style(), title);
     warm_add(out, artist_role().style(), artist);
     warm_add(out, album_role().style(), album);
@@ -164,11 +174,13 @@ void Saver::warm(const std::string& title, const std::string& artist, const std:
 
 void Saver::warm_lyric(const std::string& line, Dir level, std::vector<WarmText>& out)
 {
+    Scope scope(Fit::Kept, "saver");
     warm_add(out, lyric_role().style(), line, level);
 }
 
 void Saver::render(Canvas& c, int64_t now)
 {
+    Scope scope(Fit::Kept, "saver");
     retry_ = false;
     c.set_clip(kScreen);
     c.fill(kScreen, tok::color_bg);
@@ -179,7 +191,7 @@ void Saver::render(Canvas& c, int64_t now)
                      kWhite, alpha256(role::saverClock.alpha)))
         retry_ = true;
     int d = px(drift(now));
-    int side = px(tok::saverArt), ax = px(tok::edge), ay = px(tok::saverArtY) + d;
+    int side = std_px(tok::saverArt), ax = px(tok::edge), ay = px(tok::saverArtY) + d;
     const Image* img = track_ != 0xFFFFFFFFu && !bluetooth_ ? tiles_.track(track_, side) : nullptr;
     if (bluetooth_ && art_ && phone_ && art_->matches(*phone_) && art_->saver.w == side)
         c.blit(art_->saver, ax, ay);

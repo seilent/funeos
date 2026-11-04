@@ -25,9 +25,11 @@ class PairingDraw {
 public:
     bool draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& name, const std::string& state,
               const std::string& hint, int sweep, fx scale, fx press = kOne);
-    static bool ring_hit(fx x, fx y);
+    bool ring_hit(fx x, fx y) const;
+    int ring_lift() const { return lift_; }
 
 private:
+    int lift_ = 0;
     std::vector<std::string> hint_lines_;
     std::string hint_for_;
     Coverage arc_[kPressSteps + 1];
@@ -49,6 +51,7 @@ public:
     void hello(int64_t now);
     const std::string& bound_phone() const { return bound_; }
     int64_t swap_at() const { return count_at_; }
+    const PairingDraw& pairing() const { return pairing_; }
     Act event(const Event& e, int64_t now);
     Act back_key() { return header_action(); }
     void render(Canvas& c, int64_t now, fx fly, bool hide_focus);

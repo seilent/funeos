@@ -87,7 +87,7 @@ public:
     bool seeking() const { return seeking_; }
     bool touching() const { return touch_down_; }
     bool track_moving(int64_t now) const;
-    bool seek_band_hit(fx x, fx y) const;
+    bool seek_band_hit(const Event& e) const;
     int64_t seek_target() const;
     void shuffle_key(int64_t now);
     void repeat_key(int64_t now);

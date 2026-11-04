@@ -122,6 +122,7 @@ public:
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
     Rect content_rect() const override;
+    fx rows_top() const;
 
 private:
     struct Level {

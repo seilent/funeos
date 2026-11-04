@@ -12,18 +12,19 @@ namespace fd {
 namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr size_t kTiles = (size_t)(tok::quickplay_tiles >> kFxBits);
 constexpr const char* kHint = "press and hold an item to pin it to quickplay.";
 const char* kHeaders[3] = {"Pins", "History", "New"};
 
-int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
 }
 
 void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest,
                       const SvcRecent& svc)
 {
+    Scope scope(Fit::Kept, "qp");
     auto key = [this](const QpTile& t) { return t.svc ? t.svc : snap_ ? mark_key(*snap_, t.kind, t.index) : 0; };
     const QpTile* was = m && m->rev() == rev_ && s == snap_ && svc.rev != svc_rev_ ? focused() : nullptr;
     QpTile keep = was ? *was : QpTile();
@@ -154,6 +155,7 @@ void Quickplay::wrap_hint()
 
 void Quickplay::set_status(const std::string& s)
 {
+    Scope scope(Fit::Kept, "qp");
     if (s == status_)
         return;
     status_ = s;
@@ -188,6 +190,7 @@ int Quickplay::local(int i) const
 
 fx Quickplay::tile_top(int i) const
 {
+    Scope scope(Fit::Kept, "qp");
     return section_top(tiles_v_[i].section) + tok::qpContentDrop + (local(i) / 2) * (tok::qpTile + tok::qpGutter);
 }
 
@@ -207,14 +210,16 @@ void Quickplay::layout()
 
 Rect Quickplay::tile_rect(int i, pos64 off) const
 {
-    int x = px(tile_x(i)), y = px64((pos64)tile_top(i) - off), side = px(tok::qpTile);
+    Scope scope(Fit::Kept, "qp");
+    int x = px(tile_x(i)), y = px64((pos64)tile_top(i) - off), side = std_px(tok::qpTile);
     return {x, y, x + side, y + side};
 }
 
-Rect Quickplay::panel() const { return {0, 0, px(tok::qpW), kPortraitH}; }
+Rect Quickplay::panel() const { return {0, 0, std_px(tok::qpW), kPortraitH}; }
 
 void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses)
 {
+    Scope scope(Fit::Kept, "qp");
     Rect keep = c.clip();
     c.set_clip(Rect{0, 0, kPortraitW, kPortraitH}.intersect(keep));
     TextStyle hs = role::quickplayHeader.style();
@@ -228,7 +233,7 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
                         px64((pos64)tok::qpFirstBaseline + tok::qpHintDrop + (fx)i * tok::qpHintPitch - off), kWhite,
                         alpha256(role::quickplayHint.alpha));
     }
-    int side = px(tok::qpTile), b = px(tok::focus_border);
+    int side = std_px(tok::qpTile), b = px(tok::focus_border);
     for (int i = 0; !waiting_ && i < count(); i++) {
         int x = px(tile_x(i)), y = px64((pos64)tile_top(i) - off);
         if (y >= kPortraitH || y + side + b <= 0)
@@ -250,7 +255,7 @@ bool Quickplay::focus_span(pos64& top, pos64& bottom) const
     if (focus_ < 0 || focus_ >= count())
         return false;
     const QpTile& t = tiles_v_[focus_];
-    fx side = fx_div(fx_int(px(tok::qpTile)), tok::u);
+    fx side = fx_div(fx_int(std_px(tok::qpTile)), tok::u);
     top = tile_top(focus_) - tok::focus_border;
     bottom = top + side + 2 * tok::focus_border;
     if (local(focus_) < 2) {
@@ -266,6 +271,7 @@ bool Quickplay::focus_span(pos64& top, pos64& bottom) const
 
 pos64 Quickplay::visible_pos() const
 {
+    Scope scope(Fit::Kept, "qp");
     pos64 top = 0, bottom = 0;
     pos64 y = scroll_.target();
     if (!focus_span(top, bottom))
@@ -280,6 +286,7 @@ pos64 Quickplay::visible_pos() const
 
 void Quickplay::ensure_visible(int64_t now, int dur)
 {
+    Scope scope(Fit::Kept, "qp");
     pos64 top = 0, bottom = 0;
     if (!focus_span(top, bottom))
         return;
@@ -294,6 +301,7 @@ void Quickplay::ensure_visible(int64_t now, int dur)
 
 void Quickplay::move(int delta, int64_t now)
 {
+    Scope scope(Fit::Kept, "qp");
     int to = std::clamp(focus_ + delta, 0, std::max(0, count() - 1));
     if (to == focus_)
         return;
@@ -340,6 +348,7 @@ void Quickplay::clamp_focus_to_view()
 
 bool Quickplay::step(int64_t now)
 {
+    Scope scope(Fit::Kept, "qp");
     if (refocus_) {
         refocus_ = false;
         ensure_visible(now, ms(tok::motion_scroll));
@@ -353,8 +362,10 @@ bool Quickplay::step(int64_t now)
 
 bool Quickplay::animating(int64_t now) const { return scroll_.moving() || drag_ || press_.stale(now); }
 
-Quickplay::Act Quickplay::event(const Event& e, int64_t now)
+Quickplay::Act Quickplay::event(const Event& in, int64_t now)
 {
+    Scope scope(Fit::Kept, "qp");
+    Event e = scoped(in);
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw:
@@ -387,7 +398,7 @@ Quickplay::Act Quickplay::event(const Event& e, int64_t now)
             return Act::None;
         }
         int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
-        int64_t slop = tok::touchSlop;
+        int64_t slop = std_u(tok::touchSlop);
         if (dx * dx + dy * dy <= slop * slop)
             return Act::None;
         press_.cancel(now);
@@ -411,7 +422,7 @@ Quickplay::Act Quickplay::event(const Event& e, int64_t now)
             return Act::None;
         }
         int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
-        int64_t slop = tok::touchSlop;
+        int64_t slop = std_u(tok::touchSlop);
         if (dx * dx + dy * dy > slop * slop || down_tile_ < 0) {
             press_.cancel(now);
             return Act::None;
@@ -427,6 +438,7 @@ Quickplay::Act Quickplay::event(const Event& e, int64_t now)
 
 bool Quickplay::shows_art(const std::string& id, const std::string& ref) const
 {
+    Scope scope(Fit::Kept, "qp");
     for (const QpTile& t : tiles_v_)
         if (t.svc && t.service == id && t.art == ref && !ref.empty())
             return true;
@@ -435,6 +447,7 @@ bool Quickplay::shows_art(const std::string& id, const std::string& ref) const
 
 bool Quickplay::tracks(const QpTile& t, std::vector<uint32_t>& out) const
 {
+    Scope scope(Fit::Kept, "qp");
     out.clear();
     if (!snap_ || t.svc)
         return false;

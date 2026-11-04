@@ -11,7 +11,7 @@ namespace fd {
 
 namespace {
 
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 
 constexpr fx kNameBase = tok::contentTop + tok::btNameDrop;
@@ -183,7 +183,7 @@ void UsbDacPage::move_row(int to, int64_t now)
 
 int UsbDacPage::row_hit(fx x, fx y) const
 {
-    if (x < tok::hubEdge - tok::focus_barOffset || x >= tok::canvasW - tok::hubEdge || y < tok::contentTop)
+    if (x < tok::hubEdge - tok::focus_barOffset || x >= canvas_w() - tok::hubEdge || y < tok::contentTop)
         return -1;
     int r = (int)((y - tok::contentTop) / sz().settingsPitch);
     return r < (int)rows_.size() ? r : -1;
@@ -249,7 +249,7 @@ void UsbDacPage::switch_pivot(int p, int64_t now)
 void UsbDacPage::draw_host(Canvas& c, int64_t now, bool hide_focus)
 {
     Rect keep = c.clip();
-    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), px(content_bottom())};
+    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
     c.set_clip(clip.intersect(keep));
     bool ok = c.clip().empty() || fonts_.draw(c, role::npArtist.style(), name_.c_str(), to64(tok::hubEdge), px(kNameBase),
                                               kWhite, alpha256(role::npArtist.alpha));
@@ -313,7 +313,7 @@ void UsbDacPage::draw_motion(Canvas& c, int64_t now)
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
-    motion_.compose(scratch_, c, area, tok::contentTop, tok::canvasH - tok::contentTop, 0, 0, 0, now);
+    motion_.compose(scratch_, c, area, tok::contentTop, canvas_h() - tok::contentTop, 0, 0, 0, now);
     c.set_clip(keep);
 }
 

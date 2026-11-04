@@ -68,13 +68,18 @@ TouchCal touch_cal(int x0, int x1, int y0, int y1)
     return {x0, x1, y0, y1, false};
 }
 
-void touch_to_u(const TouchCal& c, int rx, int ry, fx& x, fx& y)
+void touch_to_px(const TouchCal& c, int rx, int ry, fx& x, fx& y)
 {
     int a = c.swap ? ry : rx, b = c.swap ? rx : ry;
-    int64_t px = (int64_t)(a - c.rx0) * (kPortraitW - 1) * kOne / (c.rx1 == c.rx0 ? 1 : c.rx1 - c.rx0);
-    int64_t py = (int64_t)(b - c.ry0) * (kPortraitH - 1) * kOne / (c.ry1 == c.ry0 ? 1 : c.ry1 - c.ry0);
-    x = fx_div((fx)px, tok::u);
-    y = fx_div((fx)py, tok::u);
+    x = (fx)((int64_t)(a - c.rx0) * (kPortraitW - 1) * kOne / (c.rx1 == c.rx0 ? 1 : c.rx1 - c.rx0));
+    y = (fx)((int64_t)(b - c.ry0) * (kPortraitH - 1) * kOne / (c.ry1 == c.ry0 ? 1 : c.ry1 - c.ry0));
+}
+
+void touch_to_u(const TouchCal& c, int rx, int ry, fx& x, fx& y)
+{
+    touch_to_px(c, rx, ry, x, y);
+    x = fx_div(x, tok::u);
+    y = fx_div(y, tok::u);
 }
 
 Input::~Input()
@@ -651,7 +656,10 @@ void Input::touch_sync(int64_t ms, std::vector<Event>& out)
     bool on = touching_ && !lock_touch_;
     if (on || was_touching_) {
         Event e{on ? (was_touching_ ? Ev::TouchMove : Ev::TouchDown) : Ev::TouchUp, ms};
-        touch_to_u(cal_, raw_x_, raw_y_, e.x, e.y);
+        touch_to_px(cal_, raw_x_, raw_y_, e.px_x, e.px_y);
+        e.ppu = tok::u;
+        e.x = fx_div(e.px_x, tok::u);
+        e.y = fx_div(e.px_y, tok::u);
         e.bare_lift = e.kind == Ev::TouchUp && !moved_;
         if (e.kind != Ev::TouchMove || moved_)
             out.push_back(e);

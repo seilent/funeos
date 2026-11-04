@@ -11,7 +11,7 @@ namespace fd {
 
 namespace {
 
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
 const char* kPendingHint = "scan the code or open the address on your phone";
 const char* kPhoneHint = "finish signing in on your phone";
 
@@ -139,7 +139,7 @@ void SvcLoginPage::set_login(const SvcLogin& l, int64_t now)
         if (qr_for_.empty() || !qr_encode(qr_for_, qr_))
             qr_ = QrGrid();
     }
-    int limit = to64(tok::canvasW - 2 * tok::hubEdge);
+    int limit = to64(canvas_w() - 2 * tok::hubEdge);
     code_fits_ = fonts_.width64(mixed(role::npArtist), login_.code.c_str()) <= limit;
     code_lines_ = code_fits_ ? std::vector<std::string>{login_.code}
                              : wrap_lines(fonts_, mixed(role::listPrimary), login_.code, limit, kCodeLines);
@@ -203,7 +203,7 @@ Rect SvcLoginPage::content_rect() const { return {0, px(tok::contentTop), kPortr
 std::vector<std::string> SvcLoginPage::hint_lines(const std::string& h) const
 {
     TextStyle st = role::listCount.style();
-    int limit = to64(tok::canvasW - 2 * tok::hubEdge);
+    int limit = to64(canvas_w() - 2 * tok::hubEdge);
     std::vector<std::string> out;
     std::string line, word;
     for (size_t i = 0; i <= h.size(); i++) {
@@ -235,17 +235,17 @@ Rect SvcLoginPage::qr_box() const
     int lines = std::max<int>(1, (int)code_lines_.size());
     int top = px(kPairNameBase + tok::qpHintDrop) + (lines - 1) * code_pitch();
     int bottom = px(url_base(hint_lines(kPendingHint).size()) - tok::qpHintDrop);
-    int side = std::min(px(tok::canvasW - 2 * tok::hubEdge), bottom - top);
+    int side = std::min(px(canvas_w() - 2 * tok::hubEdge), bottom - top);
     if (side <= 0)
         return {};
-    int x0 = px(tok::canvasW / 2) - side / 2;
+    int x0 = px(canvas_w() / 2) - side / 2;
     return {x0, top, x0 + side, top + side};
 }
 
 void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     (void)hide_focus;
-    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), px(content_bottom())};
+    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
     auto text = [&](const TextStyle& st, const std::string& s, int x64, int base, int a) {
         Rect keep = c.clip();
         c.set_clip(clip.intersect(keep));
@@ -255,7 +255,7 @@ void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
             retry_ = true;
     };
     TextStyle hs = role::listCount.style();
-    int center64 = to64(tok::canvasW / 2), limit = to64(tok::canvasW - 2 * tok::hubEdge);
+    int center64 = to64(canvas_w() / 2), limit = to64(canvas_w() - 2 * tok::hubEdge);
     std::vector<std::string> hints = hint_lines(svc_login_hint(login_, name_, now, phone_));
     fx first = url_base(hints.size()) + tok::qpHintPitch;
     for (size_t i = 0; i < hints.size(); i++) {

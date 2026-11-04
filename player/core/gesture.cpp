@@ -13,27 +13,27 @@ Axis axis_of(int64_t dx, int64_t dy) { return mag(dy) < mag(dx) ? Axis::Horizont
 bool touch_tap(fx x0, fx y0, fx x1, fx y1)
 {
     int64_t dx = (int64_t)x1 - x0, dy = (int64_t)y1 - y0;
-    int64_t slop = tok::touchSlop;
+    int64_t slop = std_u(tok::touchSlop);
     return dx * dx + dy * dy <= slop * slop;
 }
 
 Swipe swipe_of(int64_t dx, int64_t dy)
 {
-    if (mag(dx) <= tok::gesture_swipe || mag(dx) * 10 <= mag(dy) * 14)
+    if (mag(dx) <= std_u(tok::gesture_swipe) || mag(dx) * 10 <= mag(dy) * 14)
         return Swipe::None;
     return dx < 0 ? Swipe::Left : Swipe::Right;
 }
 
 Swipe swipe_up_of(int64_t dx, int64_t dy)
 {
-    if (dy >= -(int64_t)tok::gesture_swipe || mag(dy) * 10 <= mag(dx) * 14)
+    if (dy >= -(int64_t)std_u(tok::gesture_swipe) || mag(dy) * 10 <= mag(dx) * 14)
         return Swipe::None;
     return Swipe::Up;
 }
 
 Swipe swipe_down_of(int64_t dx, int64_t dy)
 {
-    if (dy <= (int64_t)tok::gesture_swipe || mag(dy) * 10 <= mag(dx) * 14)
+    if (dy <= (int64_t)std_u(tok::gesture_swipe) || mag(dy) * 10 <= mag(dx) * 14)
         return Swipe::None;
     return Swipe::Down;
 }

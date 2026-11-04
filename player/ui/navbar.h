@@ -6,6 +6,7 @@
 #include "../gfx/glyph.h"
 #include "prefs.h"
 #include "roles.h"
+#include "size.h"
 
 namespace fd {
 
@@ -18,11 +19,12 @@ public:
         int press[kSlots] = {};
         int y = 0;
         fx pop = kOne;
+        fx ppu = 0;
         bool operator==(const Look& o) const;
         bool operator!=(const Look& o) const { return !(*this == o); }
     };
 
-    static fx top() { return tok::canvasH - tok::navH; }
+    static fx top() { return canvas_h() - tok::navH; }
     static Rect band() { return {0, px(top()), kPortraitW, kPortraitH}; }
     static const char* glyph_of(NavButton b, bool playing);
     static void icons(std::vector<Icon>& out);

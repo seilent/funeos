@@ -11,7 +11,8 @@ namespace fd {
 
 namespace {
 
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
+constexpr int std64(fx u) { return (std_to_px(u) + 512) >> 10; }
 
 const Role& primary_role(const Row& r) { return r.bold ? sz().listPlaylist : sz().listPrimary; }
 
@@ -24,7 +25,7 @@ const Role& divider_role() { return role::letterGlyph; }
 int number_column64(Fonts& f, size_t digits)
 {
     static int digit64[2], gap64[2];
-    int k = size_large();
+    int k = ppu() != tok::u;
     if (digit64[k] <= 0) {
         int d = 0, s = 0;
         for (char c = '0'; c <= '9'; c++) {
@@ -63,12 +64,16 @@ void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots
 {
     word_ = word;
     names_ = std::move(pivots);
-    header_w64_ = f.width64(role::hubHeader.style(), word);
-    for (int k = 0; k < 2; k++)
+    header_w64_ = f.width64(role::hubHeader.std_style(), word);
+    for (int k = 0; k < 2; k++) {
         w64_[k].clear();
+        std64_[k].clear();
+    }
     for (const char* n : names_) {
         w64_[0].push_back(f.width64(role::pivotInactive.style(), n));
         w64_[1].push_back(f.width64(role::pivotActive.style(), n));
+        std64_[0].push_back(f.width64(role::pivotInactive.std_style(), n));
+        std64_[1].push_back(f.width64(role::pivotActive.std_style(), n));
     }
     active_ = 0;
 }
@@ -97,10 +102,28 @@ int Chrome::row64(int64_t now) const
     return from_row_ + (int)(((int64_t)(rest_row64() - from_row_) * p) >> kFxBits);
 }
 
-int Chrome::header_x64(int row) const
+int Chrome::std_pos64(int i) const
 {
-    int edge = to64(tok::hubEdge);
-    return edge + (int)(((int64_t)(row - edge) * tok::motion_pivotHeaderParallax) >> kFxBits);
+    int x = 0;
+    for (int k = 0; k < i; k++)
+        x += std64_[k == active_][k] + std64(k == active_ - 1 ? tok::pivotLeadGap : tok::pivotGap);
+    return x;
+}
+
+int Chrome::std_row64(int64_t now) const
+{
+    int dur = tok::motion_pivotStrip >> kFxBits, rest = std64(tok::hubEdge) - std_pos64(active_);
+    int64_t e = now - at_;
+    if (e >= dur || e < 0)
+        return rest;
+    fx p = curve(Curve::Strip, (fx)(e * kOne / dur));
+    return from_std_ + (int)(((int64_t)(rest - from_std_) * p) >> kFxBits);
+}
+
+int Chrome::header_x64(int std_row) const
+{
+    int pen = std64(tok::hubEdge);
+    return pen + (int)(((int64_t)(std_row - pen) * tok::motion_pivotHeaderParallax) >> kFxBits);
 }
 
 void Chrome::switch_to(int i, int64_t now)
@@ -108,6 +131,7 @@ void Chrome::switch_to(int i, int64_t now)
     if (i == active_)
         return;
     from_row_ = row64(now);
+    from_std_ = std_row64(now);
     from_active_ = active_;
     active_ = i;
     at_ = now;
@@ -120,9 +144,9 @@ bool Chrome::draw(Canvas& c, Fonts& f, fx fly, int64_t now) const
     int fy = fx_round(to_px(fx_mul(fly, tok::motion_headerOutDistance)));
     int a = alpha256(kOne - fly);
     int row = row64(now);
-    c.set_clip(Rect{0, fy, kPortraitW, fy + px(tok::headerBand)}.intersect(keep));
-    ok = f.draw(c, role::hubHeader.style(), word_, header_x64(row), px(tok::headerXHeightBottom) + fy, kWhite,
-                alpha256(role::hubHeader.alpha) * a >> 8) && ok;
+    c.set_clip(Rect{0, fy, kPortraitW, fy + std_px(tok::headerBand)}.intersect(keep));
+    ok = f.draw(c, role::hubHeader.std_style(), word_, header_x64(std_row64(now)), std_px(tok::headerXHeightBottom) + fy,
+                kWhite, alpha256(role::hubHeader.alpha) * a >> 8) && ok;
     c.set_clip(keep);
     int label = tok::motion_pivotLabel >> kFxBits;
     int64_t e = now - at_;
@@ -156,8 +180,8 @@ int Chrome::pivot_hit(fx x, fx y) const
 bool Chrome::header_hit(fx x, fx y) const
 {
     int64_t x64 = (int64_t)to_px(x) >> 10;
-    int hx = header_x64(rest_row64());
-    return y < tok::headerBand && x64 >= hx && x64 < hx + header_w64_;
+    int hx = header_x64(std64(tok::hubEdge) - std_pos64(active_));
+    return y < kept_u(tok::headerBand) && x64 >= hx && x64 < hx + header_w64_;
 }
 
 void PivotMotion::begin(int64_t now, int dir)
@@ -213,8 +237,8 @@ void PivotMotion::compose(const Surface& layer, Canvas& c, Rect area, pos64 top,
 void PivotMotion::blend_row(const Surface& layer, Canvas& c, Rect clip, pos64 y, fx h, int row, int64_t now) const
 {
     int dir = now - at_ < (tok::motion_pivotOut >> kFxBits) ? -dir_ : dir_;
-    int y0 = (int)((((y * tok::u) >> kFxBits) + kHalf) >> kFxBits);
-    int y1 = (int)(((((y + h) * tok::u) >> kFxBits) + kHalf) >> kFxBits);
+    int y0 = (int)((((y * ppu()) >> kFxBits) + kHalf) >> kFxBits);
+    int y1 = (int)(((((y + h) * ppu()) >> kFxBits) + kHalf) >> kFxBits);
     fx p = alpha(now, row);
     int dx = dir * fx_round(to_px(fx_mul(tok::motion_pivotShift, kOne - p)));
     blend_band(layer, c.surface(), Rect{0, y0, kPortraitW, y1}.intersect(clip), dx, alpha256(p));
@@ -224,7 +248,7 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
 {
     bool ok = true;
     int h = px(sz().rowHeight);
-    int right = px(tok::canvasW - tok::hubEdge);
+    int right = px(canvas_w() - tok::hubEdge);
     Rect band{0, top, kPortraitW, top + h};
     if (r.kind == Row::Divider) {
         TextStyle st = divider_role().style();
@@ -358,7 +382,7 @@ void draw_focus_bar(Canvas& c, int y, fx pitch)
 std::vector<std::string> settings_value_lines(Fonts& f, const std::string& title, const std::string& value)
 {
     TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style();
-    int right64 = to64(tok::canvasW - tok::hubEdge), end64 = to64(tok::hubEdge) + f.width64(ts, title.c_str());
+    int right64 = to64(canvas_w() - tok::hubEdge), end64 = to64(tok::hubEdge) + f.width64(ts, title.c_str());
     auto fits = [&](int w64) { return end64 + (px(tok::gutter) << 6) + w64 <= right64; };
     if (fits(f.width64(vs, value.c_str())))
         return {value};
@@ -380,7 +404,7 @@ std::vector<std::string> settings_value_lines(Fonts& f, const std::string& title
 std::vector<std::string> settings_title_lines(Fonts& f, const std::string& title, const std::vector<std::string>& values)
 {
     TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style();
-    int room64 = to64(tok::canvasW - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6);
+    int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6);
     auto fits = [&](int t64, const std::string& v) { return t64 + f.width64(vs, v.c_str()) <= room64; };
     int whole = f.width64(ts, title.c_str());
     bool need = false;
@@ -414,10 +438,10 @@ bool draw_settings_value(Canvas& c, Fonts& f, const std::string& title, const st
     if (h < 0)
         h = px(sz().settingsPitch);
     TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style();
-    int right64 = to64(tok::canvasW - tok::hubEdge);
+    int right64 = to64(canvas_w() - tok::hubEdge);
     std::vector<std::string> lines = split ? settings_value_lines(f, title, value) : std::vector<std::string>{value};
     int vasc = f.ascent(vs.px), vdesc = f.descent(vs.px);
-    int pitch = lines.size() < 2 ? 0 : size_large() ? px(tok::saverAlbumPitch) : vasc + vdesc;
+    int pitch = lines.size() < 2 ? 0 : vasc + vdesc;
     int asc = lines.size() < 2 ? f.ascent(ts.px) : vasc, desc = lines.size() < 2 ? f.descent(ts.px) : vdesc;
     int base = top + (h - asc - pitch - desc) / 2 + asc;
     int left64 = right64;
@@ -511,7 +535,7 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
                  const std::string& clock, bool percent, int wifi, int volume)
 {
     int size = px(tok::statusHeight), top = px(tok::statusTop), gap = px(tok::statusGap);
-    int right = px(tok::canvasW - tok::edge);
+    int right = px(canvas_w() - tok::edge);
     TextStyle ts = role::time.style();
     int base = top + (size - f.ascent(ts.px) - f.descent(ts.px)) / 2 + f.ascent(ts.px);
     int ta = alpha256(role::time.alpha) * a >> 8;
@@ -553,7 +577,7 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
         ok = f.draw(c, ts, clock.c_str(), right * 64 - w64, base, kWhite, ta) && ok;
         right -= (w64 + 63) / 64 + gap;
     }
-    int left = px(tok::backRingX + tok::backRing) + gap;
+    int left = std_px(tok::backRingX + tok::backRing) + gap;
     std::string n = volume >= 0 ? std::to_string(volume) : "";
     int w64 = n.empty() ? 0 : f.width64(ts, n.c_str());
     if (!n.empty() && right - (w64 + 63) / 64 - gap - size >= left) {

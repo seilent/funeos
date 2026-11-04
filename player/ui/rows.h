@@ -39,14 +39,16 @@ public:
 private:
     const char* word_ = "";
     std::vector<const char*> names_;
-    std::vector<int> w64_[2];
+    std::vector<int> w64_[2], std64_[2];
     int pos64(int i) const;
     int rest_row64() const;
     int row64(int64_t now) const;
-    int header_x64(int row) const;
+    int std_pos64(int i) const;
+    int std_row64(int64_t now) const;
+    int header_x64(int std_row) const;
 
     int header_w64_ = 0;
-    int active_ = 0, from_active_ = 0, from_row_ = 0;
+    int active_ = 0, from_active_ = 0, from_row_ = 0, from_std_ = 0;
     int64_t at_ = -1000000;
 };
 

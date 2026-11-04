@@ -13,6 +13,7 @@ struct Role {
     fx tracking;
 
     TextStyle style() const { return {weight, text_px(size), fx_round(to_px(tracking) * 64), tcase}; }
+    TextStyle std_style() const { return {weight, std_text_px(size), fx_round(std_to_px(tracking) * 64), tcase}; }
 };
 
 constexpr Weight weight_of(const char* s) { return s[0] == 'L' ? Weight::Light : s[0] == 'B' ? Weight::Bold : Weight::Regular; }

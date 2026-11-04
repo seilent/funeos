@@ -289,6 +289,7 @@ public:
     void shot_prebuild(bool on) { prebuild_on_ = on; }
     void shot_menu_changed() { menu_stale_ = pan_stale_ = full_ = true; }
     Surface shot_qp_layer() { return qp_layer().surface(); }
+    Surface shot_menu_layer() { return layer_[1].surface(); }
     const uint8_t* shot_qp_mask();
     const MipLevel& shot_qp_level() const { return qp1_; }
     int shot_qp_renders() const { return qp_renders_; }
@@ -299,6 +300,8 @@ public:
         settings_.set_prefs(p, now);
     }
     bool shot_peek_stale() const { return peek_stale_; }
+    const Sprite& shot_peek_sprite() const { return peek_sprite_; }
+    int shot_home_w64(int i, bool sub) const { return sub ? items_[(size_t)i].sub_w64 : items_[(size_t)i].name_w64; }
     int shot_press_layer() const { return pan_press_.layer; }
     bool bt_scope() const;
     bool receiver_hold() const;
@@ -1194,9 +1197,9 @@ private:
     void open_search_page(int64_t now);
     void open_wifi_page(int64_t now);
     void bar_transport(Ev k, int64_t now);
-    fx nav_bottom() const { return nav_on() ? NavBar::top() : tok::canvasH; }
+    fx nav_bottom() const { return nav_on() ? NavBar::top() : canvas_h(); }
     bool nav_here() const { return nav_on() && !stack_.empty() && top() != PageId::Np; }
-    fx surface_bottom() const { return nav_here() ? NavBar::top() : tok::canvasH; }
+    fx surface_bottom() const { return nav_here() ? NavBar::top() : canvas_h(); }
     bool bar_kind() const
     {
         return over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Jump || over_ == Over::Keyboard;
@@ -1218,8 +1221,10 @@ private:
     void draw_nav(Canvas& c, int64_t now);
     Rect nav_tail(Presenter& p, Rect d, int64_t now, bool was);
     void draw_strip(Canvas& c, int64_t now);
-    bool strip_hit(fx y, int64_t now) const;
+    bool strip_hit(const Event& e, int64_t now) const;
+    NavBar::Look strip_look(int64_t now);
     bool bar_event(const Event& e, int64_t now);
+    bool bar_touch(const Event& e, int64_t now, int& act);
     void bar_act(int slot, int64_t now);
     void pd_np(int64_t now);
     void go_np(int64_t now);
@@ -1247,7 +1252,8 @@ private:
     void open_wifi_security(int64_t now);
     void close_keyboard(int64_t now);
     void resume_keyboard();
-    int home_hit(fx x, fx y) const;
+    bool peek_hit(const Event& e) const;
+    int home_hit(const Event& e) const;
     Rect item_rect(const Item& it, int x64, int base) const;
     bool page_settled() const
     {
@@ -1349,6 +1355,7 @@ private:
     void pan_drop();
     void pan_end(bool commit, int64_t now);
     void quickplay_event(const Event& e, int64_t now);
+    bool quickplay_touch(const Event& e, int64_t now);
     void play_tile(int64_t now);
     void record_play();
     void track_play();
@@ -1428,6 +1435,8 @@ private:
     void stall_drop();
     void phone_sent(const BtCommand& c);
     void handle(Event e, int64_t now);
+    enum class HomeGo : uint8_t { None, Select, Quickplay, Shuffle };
+    HomeGo home_event(const Event& e, bool home, int64_t now);
     bool exit_ready() const
     {
         return !off_ && !storage_ &&
@@ -1745,6 +1754,7 @@ private:
     fx gpu_cmd_t_ = 0;
 #endif
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
+    bool swipe_home_ = false;
     Tween pan_, peek_enter_, peek_exit_;
     int peek_drawn_ = -1, ring_drawn_ = -1;
     Sprite peek_sprite_, menu_sprite_;

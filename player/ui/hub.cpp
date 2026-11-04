@@ -25,9 +25,9 @@ constexpr uint64_t kFolderKey = kLetterKey | (1ull << 61);
 
 const char* kPivotNames[kPivots] = {"artists", "albums", "songs", "genres", "playlists", "folders"};
 
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
 
-int px64(pos64 u) { return (int)((((u * tok::u) >> kFxBits) + kHalf) >> kFxBits); }
+int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
 const Role& caption_role() { return role::gridCaption; }
 
@@ -37,6 +37,7 @@ const Role& label_role() { return role::sectionLabel; }
 
 void warm_grid_row(const Row& r, std::vector<WarmText>& out)
 {
+    Scope scope(Fit::Std, "hub.grid");
     for (int i = 0; i < r.ncells; i++) {
         const Cell& cell = r.cells[i];
         if (cell.letter) {
@@ -648,12 +649,13 @@ void Hub::build(int64_t now, const uint64_t* keys)
     for (int i = 0; i < pivots(); i++) {
         bool grid = i == 1;
         if (!models_[i]) {
-            panes_[i].attach(next[i].get(), grid ? tok::tileRowPitch : sz().rowHeight, tok::contentTop, content_bottom());
+            panes_[i].attach(next[i].get(), grid ? kept_u(tok::tileRowPitch) : sz().rowHeight, tok::contentTop,
+                             content_bottom());
             panes_[i].press_rows = true;
             if (grid) {
-                panes_[i].cell_h = tok::tileCellH;
-                panes_[i].cell_x = {tok::hubEdge, tok::hubEdge + tok::tileS + tok::gutter,
-                                    tok::hubEdge + 2 * (tok::tileS + tok::gutter)};
+                panes_[i].cell_h = kept_u(tok::tileCellH);
+                panes_[i].cell_x = {kept_u(tok::hubEdge), kept_u(tok::hubEdge + tok::tileS + tok::gutter),
+                                    kept_u(tok::hubEdge + 2 * (tok::tileS + tok::gutter))};
             }
         } else if (keys) {
             panes_[i].reset_model(next[i].get(), now, keys[i]);
@@ -857,11 +859,12 @@ void Hub::draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x6
 void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now, int rank)
 {
     ListView& pane = panes_[pivot_];
-    int tile = px(tok::tileS);
-    TextStyle cs = caption_role().style();
     for (int i = 0; i < r.ncells; i++) {
         const Cell& cell = r.cells[i];
         int x = px(pane.cell_x[i]);
+        Scope scope(Fit::Std, "hub.grid");
+        int tile = std_px(tok::tileS);
+        TextStyle cs = caption_role().style();
         bool focused = !hide_focus && row == pane.focus_row() && i == pane.focus_col();
         Rect t{x, top, x + tile, top + tile};
         Zoom z = tile_zoom(t, pane.press_draw(row, i, now));
@@ -974,7 +977,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
             } else if (row.kind == Row::Label)
                 draw_text(c, label_role().style(), label_text(row.primary), to64(tok::hubEdge),
                           px64(top) + px(sz().rowHeight) - px(sz().settingsLabelBaselineInset),
-                          alpha256(label_role().alpha), {0, px64(top), px(tok::canvasW - tok::hubEdge), px64(top + sz().rowHeight)});
+                          alpha256(label_role().alpha), {0, px64(top), px(canvas_w() - tok::hubEdge), px64(top + sz().rowHeight)});
             else if (!draw_list_row(c, fonts_, &glyphs_, row, px64(top),
                                     row.bold ? pane.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
                                              : pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
@@ -982,7 +985,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
                 retry_ = true;
         }
         if (grid && pane.slow()) {
-            int tile = px(tok::tileS), rank = (last - first + 1) * cols;
+            int tile = std_px(tok::tileS), rank = (last - first + 1) * cols;
             for (int i = 1; i <= kAheadRows; i++)
                 for (int col = 0; col < cols; col++) {
                     Kind k;
@@ -1020,7 +1023,7 @@ void Hub::warm_track(const std::string& title, const std::string& artist, std::v
 std::string Hub::label_text(const std::string& path)
 {
     TextStyle ls = label_role().style();
-    return fit_path(path, to64(tok::canvasW - tok::hubEdge) - to64(tok::hubEdge), "...",
+    return fit_path(path, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge), "...",
                     [&](const std::string& s) { return fonts_.width64(ls, s.c_str()); });
 }
 
@@ -1341,7 +1344,7 @@ Hub::Act Hub::event(const Event& e, int64_t now)
             return m->is_letter(r, c) ? Act::Jump : Act::Select;
         }
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
-        int64_t slop = tok::touchSlop;
+        int64_t slop = std_u(tok::touchSlop);
         if (dx * dx + dy * dy > slop * slop)
             return Act::None;
         int pv = chrome_.pivot_hit(touch_x_, touch_y_);

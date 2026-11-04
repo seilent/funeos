@@ -10,7 +10,7 @@ namespace fd {
 
 namespace {
 
-constexpr int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 
 std::string word_of(const std::string& s) { return s.substr(0, s.find(' ')); }
@@ -37,17 +37,16 @@ fx pulse_scale(int64_t at, int64_t now)
 
 std::string bt_own_name(const BtModel& m) { return m.alias.empty() ? board::kDeviceName : m.alias; }
 
-bool PairingDraw::ring_hit(fx x, fx y)
+bool PairingDraw::ring_hit(fx x, fx y) const
 {
-    fx half = tok::backRing / 2;
-    return x >= tok::canvasW / 2 - half && x < tok::canvasW / 2 + half && y >= kPairRingY - half &&
-           y < kPairRingY + half;
+    fx half = tok::backRing / 2, cy = kPairRingY - fx_div(fx_int(lift_), ppu());
+    return x >= canvas_w() / 2 - half && x < canvas_w() / 2 + half && y >= cy - half && y < cy + half;
 }
 
 bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& name, const std::string& state,
                        const std::string& h, int sweep, fx scale, fx press)
 {
-    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(tok::canvasW - tok::hubEdge), px(content_bottom())};
+    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
     auto text = [&](const TextStyle& st, const std::string& s, int x64, int base, int a) {
         Rect keep = c.clip();
         c.set_clip(clip.intersect(keep));
@@ -59,9 +58,20 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
     if (!state.empty())
         ok = text(sz().listCount.style(), state, to64(tok::hubEdge), px(tok::contentTop + sz().btStateDrop),
                   alpha256(sz().listCount.alpha)) && ok;
+    TextStyle st = role::listCount.style();
+    if (h != hint_for_) {
+        hint_for_ = h;
+        hint_lines_ = pair_hint_lines(fonts, st, h);
+    }
     int base = px(tok::backRing), stroke = px(tok::ringStrokeFocused);
     int d = fx_round(base * scale);
-    int cx = px(tok::canvasW / 2), cy = px(kPairRingY);
+    int cx = px(canvas_w() / 2), cy = px(kPairRingY);
+    int lines = std::max<int>(0, (int)hint_lines_.size() - 1);
+    int last = px(kPairHintBase + (fx)lines * tok::qpHintPitch) + fonts.descent(st.px);
+    int above = state.empty() ? px(kPairNameBase) + fonts.descent(role::npArtist.style().px)
+                              : px(tok::contentTop + sz().btStateDrop) + fonts.descent(sz().listCount.style().px);
+    lift_ = hint_lines_.empty() ? 0 : std::clamp(last - px(content_bottom()), 0, std::max(0, cy - base / 2 - above));
+    cy -= lift_;
     if (scale == kOne) {
         draw_centered(c, glyphs.ring(d, stroke, press), cx, cy, kWhite, 256);
         draw_centered(c, glyphs.glyph("bluetooth", d / 2, press), cx, cy, kWhite, 256);
@@ -90,15 +100,10 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
             draw_centered(c, a, cx, cy, accent(), 256);
         }
     }
-    TextStyle st = role::listCount.style();
-    if (h != hint_for_) {
-        hint_for_ = h;
-        hint_lines_ = pair_hint_lines(fonts, st, h);
-    }
-    int center64 = to64(tok::canvasW / 2);
+    int center64 = to64(canvas_w() / 2);
     for (size_t i = 0; i < hint_lines_.size(); i++) {
         int w = fonts.width64(st, hint_lines_[i].c_str());
-        ok = text(st, hint_lines_[i], center64 - w / 2, px(kPairHintBase + (fx)i * tok::qpHintPitch),
+        ok = text(st, hint_lines_[i], center64 - w / 2, px(kPairHintBase + (fx)i * tok::qpHintPitch) - lift_,
                   alpha256(role::listCount.alpha)) && ok;
     }
     return ok;
@@ -107,7 +112,7 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
 std::vector<std::string> pair_hint_lines(Fonts& fonts, const TextStyle& st, const std::string& h)
 {
     std::vector<std::string> lines;
-    int limit = to64(tok::canvasW - 2 * tok::hubEdge);
+    int limit = to64(canvas_w() - 2 * tok::hubEdge);
     std::string line, word;
     for (size_t i = 0; i <= h.size(); i++) {
         if (i < h.size() && h[i] != ' ') {
@@ -341,7 +346,7 @@ PairPage::Act PairPage::event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
-        if (!blocked() && PairingDraw::ring_hit(e.x, e.y))
+        if (!blocked() && pairing_.ring_hit(e.x, e.y))
             press_.down(now);
         return Act::None;
     case Ev::TouchMove:
@@ -359,7 +364,7 @@ PairPage::Act PairPage::event(const Event& e, int64_t now)
         press_.tap(now);
         if (chrome_.header_hit(touch_x_, touch_y_))
             return header_action();
-        if (PairingDraw::ring_hit(touch_x_, touch_y_))
+        if (pairing_.ring_hit(touch_x_, touch_y_))
             return ring_action();
         return Act::None;
     }

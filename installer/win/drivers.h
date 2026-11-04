@@ -1,0 +1,50 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "../core/usb.h"
+
+namespace fd::inst {
+
+constexpr const char* kDriverGuid = "{99976949-2152-4273-AEE4-9B6B29ACF769}";
+constexpr const char* kDriversFlag = "--drivers";
+constexpr const char* kDriverDecline = "Installing the driver needs an administrator's password.";
+constexpr const char* kDriverFailed = "Windows did not install the driver.";
+constexpr const char* kAdbCompat = "USB\\Class_ff&SubClass_42&Prot_01";
+constexpr const char* kFastbootCompat = "USB\\Class_ff&SubClass_42&Prot_03";
+constexpr uint16_t kStockAdbPid = 0x0d00;
+constexpr unsigned kDriverWaitMs = 600000;
+
+struct DriverDev {
+    uint16_t vid = 0, pid = 0;
+    uint8_t mi = 0;
+    bool composite = false;
+    std::string compatible, desc;
+};
+
+struct DriverPkg {
+    DriverDev dev;
+    int from = -1;
+    std::string inf;
+};
+
+struct DriverPolicy {
+    bool stage_fastboot = false;
+};
+
+bool driver_dev(const UsbDevice& d, DriverDev& out);
+std::string driver_id(const DriverDev& d);
+bool driver_id_parse(const std::string& s, DriverDev& out);
+std::vector<DriverPkg> driver_plan(const std::vector<DriverDev>& driverless, const std::vector<DriverDev>& wanted,
+                                   const DriverPolicy& policy);
+std::string driver_text(const DriverPkg& p);
+std::string driver_gate_text(const UsbDevice& d, bool cli);
+std::string driver_refused(const std::string& arg);
+
+#ifdef _WIN32
+int drivers_main(const std::vector<std::string>& args, bool dll_dirs);
+bool drivers_elevate(void* owner, const std::string& data, const DriverDev& dev, std::string& log, std::string& why);
+#endif
+
+}

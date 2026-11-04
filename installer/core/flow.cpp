@@ -343,6 +343,7 @@ Seen Flow::look()
     }
     if (d.access == UsbError::NoDriver && k != UnitKind::StockMtp && k != UnitKind::StockRecovery) {
         s.state = "nodriver";
+        s.dev = d;
         return s;
     }
     s.dev = d;
@@ -375,16 +376,18 @@ Flow::Step Flow::wait_state(const Seen& s)
         show(Gate::Udev, {udev_command()});
     else if (s.state == "busy")
         show(Gate::Busy);
-    else if (s.state == "nodriver")
+    else if (s.state == "nodriver") {
+        io_.ui.driver(s.dev);
         show(Gate::Driver);
-    return again(s.state == "busy" || s.state == "noperm" ? kSlowMs : 1000);
+    }
+    return again(s.state == "busy" || s.state == "noperm" || s.state == "nodriver" ? kSlowMs : 1000);
 }
 
 bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
 {
     UsbError e = a.open(s.dev);
     if (e != UsbError::Ok) {
-        w = open_failed(e);
+        w = open_failed(e, s.dev);
         return false;
     }
     AdbState st = a.connect(auth ? &io_.key : nullptr, kConnectMs);
@@ -425,18 +428,23 @@ bool Flow::fb_ours(Fastboot& fb, const Seen& s, Step& w)
     return false;
 }
 
-Flow::Step Flow::open_failed(UsbError e)
+Flow::Step Flow::open_failed(UsbError e, const UsbDevice& d)
 {
 #ifdef _WIN32
     bool busy = e == UsbError::Busy || e == UsbError::Access;
+    if (e == UsbError::NoDriver) {
+        io_.ui.driver(d);
+        show(Gate::Driver);
+    }
 #else
+    (void)d;
     bool busy = e == UsbError::Busy;
     if (e == UsbError::Access)
         show(Gate::Udev, {udev_command()});
 #endif
     if (busy)
         show(Gate::Busy);
-    return again(busy || e == UsbError::Access ? kSlowMs : 1000);
+    return again(busy || e == UsbError::Access || e == UsbError::NoDriver ? kSlowMs : 1000);
 }
 
 bool Flow::bind(const std::string& serial, std::string& why)
@@ -785,7 +793,7 @@ Flow::Step Flow::fastboot_step(const Seen& s)
     Fastboot fb(usb_, io_.clock, io_.log);
     UsbError e = fb.open(s.dev, busy);
     if (e != UsbError::Ok)
-        return open_failed(e);
+        return open_failed(e, s.dev);
     if (busy)
         return busy_unlock(fb, s);
     Step w;

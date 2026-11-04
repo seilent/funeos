@@ -27,12 +27,12 @@ mingw=x86_64-w64-mingw32
 usage() {
     cat >&2 <<EOF
 usage: installer/build.sh TARGET...
-  deps     fetch libusb and Mbed TLS into \$FUNEOS_CACHE (default ~/.cache/funeos), build the Alpine image
+  deps     fetch libusb, libwdi and Mbed TLS into \$FUNEOS_CACHE (default ~/.cache/funeos), build the Alpine image
   linux    static x86_64 funeos-install in the Alpine container (podman)
-  win64    funeos-install.exe with $mingw-g++
+  win64    funeos-install.exe with $mingw-g++ (wizard, CLI and drivers), then wintest
   test     host unit tests on the fake unit
   asan     the same under ASan and UBSan
-  wintest  the host unit tests for Windows
+  wintest  the host unit tests for Windows, out/wintest/installer-test.exe (built, not run)
   release  the release archives
 Output: \$FUNEOS_INSTALLER_OUT (default installer/out). The last line is "installer: N passed, M failed".
 EOF
@@ -47,6 +47,11 @@ mbt_sha=$(pin mbt_sha)
 mbt_dir=$cache/src/mbedtls-$mbt_ver
 read -r usb_ver usb_url usb_sha < <(awk '$1 == "libusb" {print $2, $3, $4}' "$here/deps.txt")
 usb_dir=$cache/src/libusb-$usb_ver
+read -r wdi_ver wdi_url wdi_sha < <(awk '$1 == "libwdi" {print $2, $3, $4}' "$here/deps.txt")
+wdi_dir=$cache/src/libwdi-$wdi_ver
+known_dlls=(advapi32 combase comdlg32 gdi32 imm32 kernel32 msvcrt ole32 oleaut32 psapi rpcrt4 sechost setupapi shell32
+    shlwapi user32 ws2_32)
+winsrc=()
 tool_ver=${FUNEOS_INSTALL_VERSION:-$(git -C "$repo" describe --tags --always --dirty 2> /dev/null || echo dev)}
 [[ $tool_ver =~ ^[A-Za-z0-9._+-]+$ ]] || tool_ver=dev
 
@@ -67,7 +72,7 @@ unpack() {
     [[ -d $dir ]] && return
     rm -rf "${dir:?}.part.$$"
     mkdir -p "$dir.part.$$"
-    tar -C "$dir.part.$$" --strip-components=1 -xjf "$tar"
+    tar -C "$dir.part.$$" --strip-components=1 -xf "$tar"
     mv "$dir.part.$$" "$dir" 2> /dev/null || rm -rf "${dir:?}.part.$$"
 }
 
@@ -76,11 +81,15 @@ sources() {
         { echo "installer: no Mbed TLS pin in player/build.sh" >&2; return 1; }
     [[ $usb_ver =~ ^[0-9]+(\.[0-9]+)+$ && $usb_sha =~ ^[0-9a-f]{64}$ && $usb_url == https://* ]] ||
         { echo "installer: no libusb row in installer/deps.txt" >&2; return 1; }
+    [[ $wdi_ver =~ ^[0-9]+(\.[0-9]+)+$ && $wdi_sha =~ ^[0-9a-f]{64}$ && $wdi_url == https://* ]] ||
+        { echo "installer: no libwdi row in installer/deps.txt" >&2; return 1; }
     mkdir -p "$cache/src"
     fetch "$mbt_url" "$cache/mbedtls-$mbt_ver.tar.bz2" "$mbt_sha"
     unpack "$cache/mbedtls-$mbt_ver.tar.bz2" "$mbt_dir"
     fetch "$usb_url" "$cache/libusb-$usb_ver.tar.bz2" "$usb_sha"
     unpack "$cache/libusb-$usb_ver.tar.bz2" "$usb_dir"
+    fetch "$wdi_url" "$cache/libwdi-$wdi_ver.tar.gz" "$wdi_sha"
+    unpack "$cache/libwdi-$wdi_ver.tar.gz" "$wdi_dir"
 }
 
 container() {
@@ -115,6 +124,51 @@ libusb() {
     rm -rf "${dir:?}/libusb-build"
 }
 
+libwdi() {
+    local dir=$1/libwdi src=$1/libwdi/src/libwdi c
+    local config=('#define OPT_M64 1' '#define WDF_VER 1011' '#define _GNU_SOURCE 1')
+    local flags=(-std=gnu99 -Os -w -m64 -D_WIN64 -DWINVER=0x0601 -D_WIN32_WINNT=0x0601 -D_WIN32_IE=0x0700 -DCOBJMACROS
+        -ffile-prefix-map="$dir/src"=libwdi -I"$src")
+    local stamp="$wdi_ver $wdi_sha $(sha256sum < "$here/patches/libwdi-winusb-inbox.patch" | cut -c1-64)"
+    stamp+=" ${config[*]} ${flags[*]}"
+    stamp+=" $("$mingw-gcc" --version | head -n 1) $(gcc --version | head -n 1)"
+    [[ -f $dir/libwdi.a && $(cat "$dir/stamp" 2> /dev/null) == "$stamp" ]] && return
+    rm -rf "${dir:?}"
+    mkdir -p "$src" "$dir/include"
+    cp -R "$wdi_dir/libwdi/." "$src/"
+    patch -s -d "$dir/src" -p1 < "$here/patches/libwdi-winusb-inbox.patch"
+    printf '%s\n' "${config[@]}" > "$src/config.h"
+    "$mingw-gcc" "${flags[@]}" -static -s -o "$src/installer_x64.exe" "$src/installer.c" -lsetupapi -lnewdev -lole32
+    imports_check "$src/installer_x64.exe" newdev
+    gcc -w -I"$src" -o "$src/embedder" "$src/embedder.c"
+    (cd "$src" && ./embedder embedded.h > embedder.log)
+    for c in logging tokenizer vid_data pki libwdi_dlg libwdi; do
+        "$mingw-gcc" "${flags[@]}" -ffunction-sections -fdata-sections -c -o "$src/$c.o" "$src/$c.c"
+    done
+    "$mingw-ar" rcs "$dir/libwdi.a" "$src"/logging.o "$src"/tokenizer.o "$src"/vid_data.o "$src"/pki.o \
+        "$src"/libwdi_dlg.o "$src"/libwdi.o
+    cp "$src/libwdi.h" "$dir/include/"
+    echo "installer: libwdi $wdi_ver installer_x64.exe $(stat -c %s "$src/installer_x64.exe") bytes, libwdi.a" \
+        "$(stat -c %s "$dir/libwdi.a") bytes, imports of installer_x64.exe" \
+        "$("$mingw-objdump" -p "$src/installer_x64.exe" | sed -n 's/^\tDLL Name: //p' | tr '\n' ' ')"
+    echo "$stamp" > "$dir/stamp"
+}
+
+imports_check() {
+    local bin=$1 bad=() all=() d n
+    shift
+    while read -r d; do
+        all+=("$d")
+        n=${d,,}
+        n=${n%.dll}
+        [[ " ${known_dlls[*]} $* " == *" $n "* || $n == api-ms-win-crt-* ]] || bad+=("$d")
+    done < <("$mingw-objdump" -p "$bin" | sed -n 's/^\tDLL Name: //p')
+    [[ " ${all[*],,} " == *" kernel32.dll "* ]] ||
+        { echo "installer: $bin import list reads '${all[*]}', no KERNEL32.dll" >&2; return 1; }
+    ((${#bad[@]} == 0)) ||
+        { echo "installer: $bin imports ${bad[*]}: not a KnownDLL, a UCRT set or one of: $*" >&2; return 1; }
+}
+
 core=(clock os log fastboot adb adbkey release stock slots journal lock awake unit gpt gates ops evidence backup flow restore report)
 
 objects() {
@@ -142,8 +196,13 @@ objects() {
         pool object "$dir/obj/core_usbdev.o" "$cxx" "${flags[@]}" -I"$dir/libusb/include/libusb-1.0" -c "$here/core/usbdev.cpp"
         pool object "$dir/obj/cli_main.o" "$cxx" "${flags[@]}" "-DFUNEOS_INSTALL_VERSION=\"$tool_ver\"" \
             -c "$here/cli/main.cpp"
-        objs+=("$dir/obj/core_usbdev.o")
+        pool object "$dir/obj/core_run.o" "$cxx" "${flags[@]}" -c "$here/core/run.cpp"
+        objs+=("$dir/obj/core_usbdev.o" "$dir/obj/core_run.o")
         fobjs+=("$dir/obj/cli_main.o")
+        for c in "${winsrc[@]}"; do
+            pool object "$dir/obj/win_$c.o" "$cxx" "${flags[@]}" -c "$here/win/$c.cpp"
+            fobjs+=("$dir/obj/win_$c.o")
+        done
     else
         for c in fakeunit fakeshell; do
             pool object "$dir/obj/fake_$c.o" "$cxx" "${flags[@]}" -c "$here/fake/$c.cpp"
@@ -153,6 +212,10 @@ objects() {
             o=$dir/obj/test_$(basename "$c" .cpp).o
             pool object "$o" "$cxx" "${flags[@]}" -c "$c"
             tobjs+=("$o")
+        done
+        for c in route drivers; do
+            pool object "$dir/obj/win_$c.o" "$cxx" "${flags[@]}" -c "$here/win/$c.cpp"
+            tobjs+=("$dir/obj/win_$c.o")
         done
     fi
     drain
@@ -196,18 +259,45 @@ linux_build() {
     ((size < 2 * 1024 * 1024)) || { echo "installer: $bin is $size bytes, want under 2 MiB" >&2; return 1; }
 }
 
+win_flags() {
+    winflags=(-D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -D__USE_MINGW_ANSI_STDIO=1 -I"$out/win64/libwdi/include")
+}
+
+win_libs=(-lcomctl32 -lsetupapi -lole32 -luuid -lshell32 -lntdll)
+
 win64_build() {
-    local dir=$out/win64
+    local dir=$out/win64 winflags winsrc=(route drivers wizard)
     sources
     gen "$dir"
     libusb "$dir" "$mingw" "$mingw-gcc"
-    objects "$dir" "$mingw-g++" "$mingw-gcc" usb -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 -D__USE_MINGW_ANSI_STDIO=1
-    "$mingw-g++" -static -static-libgcc -static-libstdc++ -municode -s -o "$dir/funeos-install.exe.$$" \
-        "${fobjs[@]}" "${objs[@]}" "$dir/libusb/lib/libusb-1.0.a" -Wl,--gc-sections
+    libwdi "$dir"
+    win_flags
+    objects "$dir" "$mingw-g++" "$mingw-gcc" usb "${winflags[@]}"
+    (cd "$here/win" && "$mingw-windres" -O coff -o "$dir/obj/pages.o.$$" pages.rc)
+    mv "$dir/obj/pages.o.$$" "$dir/obj/pages.o"
+    "$mingw-g++" -static -static-libgcc -static-libstdc++ -municode -mwindows -s -o "$dir/funeos-install.exe.$$" \
+        "${fobjs[@]}" "$dir/obj/pages.o" "${objs[@]}" "$dir/libusb/lib/libusb-1.0.a" "$dir/libwdi/libwdi.a" \
+        "${win_libs[@]}" -Wl,--gc-sections
     mv "$dir/funeos-install.exe.$$" "$dir/funeos-install.exe"
     local bin=$dir/funeos-install.exe
     echo "installer: win64 $bin $(stat -c %s "$bin") bytes, $(file -b "$bin")"
     echo "installer: win64 imports $("$mingw-objdump" -p "$bin" | sed -n 's/^\tDLL Name: //p' | tr '\n' ' ')"
+    imports_check "$bin" comctl32 ntdll
+}
+
+wintest_build() {
+    local dir=$out/win64 to=$out/wintest winflags
+    sources
+    gen "$dir"
+    libwdi "$dir"
+    win_flags
+    objects "$dir" "$mingw-g++" "$mingw-gcc" host "${winflags[@]}"
+    mkdir -p "$to"
+    "$mingw-g++" -static -static-libgcc -static-libstdc++ -s -o "$to/installer-test.exe.$$" "${tobjs[@]}" "${objs[@]}" \
+        "$dir/libwdi/libwdi.a" "${win_libs[@]}" -Wl,--gc-sections
+    mv "$to/installer-test.exe.$$" "$to/installer-test.exe"
+    echo "installer: wintest $to/installer-test.exe $(stat -c %s "$to/installer-test.exe") bytes," \
+        "$(file -b "$to/installer-test.exe")"
 }
 
 step() {
@@ -290,10 +380,13 @@ for t in "$@"; do
             step image container
             ;;
         linux) step linux linux_build ;;
-        win64) step win64 win64_build ;;
+        win64)
+            step win64 win64_build
+            step wintest wintest_build
+            ;;
         test) run_tests host ;;
         asan) run_tests asan -fsanitize=address,undefined -fno-sanitize=vptr -fno-omit-frame-pointer -g ;;
-        wintest) echo "installer: wintest is not built yet (Step 5)"; failed=$((failed + 1)) ;;
+        wintest) step wintest wintest_build ;;
         release) echo "installer: release is not built yet (Step 7)"; failed=$((failed + 1)) ;;
         *) usage; failed=$((failed + 1)) ;;
     esac

@@ -57,6 +57,12 @@ const Row kRows[] = {
 }
 
 const char* const kKeepAwake = "Keep this computer awake and its lid open while it works.";
+const char* const kPcBattery = "This computer runs on battery under {0} %; connect its charger.";
+const char* const kExtractFirst = "Extract the zip first.";
+const char* const kDriverCli = "Windows needs a driver for the player's debug connection. Type yes below, then select "
+                               "Yes in the Windows prompt. A standard account needs an administrator's password here.";
+const char* const kDriverFuneos =
+    "Windows has no driver for the funeOS now on the player. Update funeOS from its card, then connect it again.";
 const char* const kUnlocking = "Unlocking, about 2 minutes. Keep the cable in. If the player asks to confirm, confirm it.";
 const char* const kToLoader = "The player restarts into its loader; the screen may stay dark.";
 const char* const kAfterWrites = "The player restarts. It shows an unlocked notice for about 10 s.";

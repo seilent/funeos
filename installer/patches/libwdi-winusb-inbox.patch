@@ -1,0 +1,166 @@
+diff -ruN a/libwdi/embedder.h b/libwdi/embedder.h
+--- a/libwdi/embedder.h
++++ b/libwdi/embedder.h
+@@ -2,6 +2,7 @@
+  * embedder : converts binary resources into a .h include
+  * "If you can think of a better way to get ice, I'd like to hear it."
+  * Copyright (c) 2010-2023 Pete Batard <pete@akeo.ie>
++ * Modified for funeos-install, 2026-11-04: WinUSB installs from the inbox winusb.inf with no co-installer.
+  *
+  * This library is free software; you can redistribute it and/or
+  * modify it under the terms of the GNU Lesser General Public
+@@ -23,10 +24,6 @@
+ #error both 32 and 64 bit support have been disabled - check your config.h
+ #endif
+ 
+-#if !defined(WDK_DIR) && !defined(LIBUSB0_DIR) && !defined(USER_DIR) && !defined(LIBUSBK_DIR)
+-#error at least one of WDK_DIR, LIBUSB0_DIR, LIBUSBK_DIR or USER_DIR must be defined - check your config.h
+-#endif
+-
+ // Some adjustment is needed for MSVC
+ #if defined(_MSC_VER)
+ #pragma warning(disable:6385)
+diff -ruN a/libwdi/libwdi.c b/libwdi/libwdi.c
+--- a/libwdi/libwdi.c
++++ b/libwdi/libwdi.c
+@@ -1,6 +1,7 @@
+ /*
+  * Library for USB automated driver installation
+  * Copyright (c) 2010-2023 Pete Batard <pete@akeo.ie>
++ * Modified for funeos-install, 2026-11-04: WinUSB installs from the inbox winusb.inf with no co-installer.
+  * Parts of the code from libusb by Daniel Drake, Johannes Erdfelt et al.
+  * For more info, please visit http://libwdi.akeo.ie
+  *
+@@ -723,11 +724,7 @@
+ 
+ 	switch (driver_type) {
+ 	case WDI_WINUSB:
+-#if defined(WDK_DIR)
+ 		return TRUE;
+-#else
+-		return FALSE;
+-#endif
+ 	case WDI_LIBUSB0:
+ #if defined(LIBUSB0_DIR)
+ 		return (platform_arch == IMAGE_FILE_MACHINE_ARM64 || platform_arch == IMAGE_FILE_MACHINE_AMD64 || platform_arch == IMAGE_FILE_MACHINE_I386);
+@@ -1484,6 +1481,10 @@
+ 	static_sprintf(inf_entities[DRIVER_VERSION].replace, "%d.%d.%d.%d",
+ 		(int)driver_version[driver_type].dwFileVersionMS>>16, (int)driver_version[driver_type].dwFileVersionMS&0xFFFF,
+ 		(int)driver_version[driver_type].dwFileVersionLS>>16, (int)driver_version[driver_type].dwFileVersionLS&0xFFFF);
++	if (driver_type == WDI_WINUSB) {
++		static_strcpy(inf_entities[DRIVER_DATE].replace, "11/04/2026");
++		static_strcpy(inf_entities[DRIVER_VERSION].replace, "1.5.1.1");
++	}
+ 
+ 	// Tokenize the inf
+ 	if ((options != NULL) && (options->external_inf))
+diff -ruN a/libwdi/winusb.cat.in b/libwdi/winusb.cat.in
+--- a/libwdi/winusb.cat.in
++++ b/libwdi/winusb.cat.in
+@@ -1,5 +1,4 @@
++# Copyright (c) 2010-2023 Pete Batard <pete@akeo.ie> (GNU LGPL)
++# Modified for funeos-install, 2026-11-04: names no file, the catalog covers the INF alone
+ # List of the binaries referenced by the WinUSB inf
+-# These are used to generate and self-sign a .cat file
+-
+-WdfCoInstaller#WDF_VERSION#.dll
+-winusbcoinstaller2.dll
+\ No newline at end of file
++# These are used to generate and self-sign a .cat file
+\ No newline at end of file
+diff -ruN a/libwdi/winusb.inf.in b/libwdi/winusb.inf.in
+--- a/libwdi/winusb.inf.in
++++ b/libwdi/winusb.inf.in
+@@ -1,9 +1,9 @@
+ ; #INF_FILENAME#
+ ; Copyright (c) 2010-2023 Pete Batard <pete@akeo.ie> (GNU LGPL)
++; Modified for funeos-install, 2026-11-04: the Windows 10 WinUSB INF form, no co-installer
+ [Strings]
+ DeviceName = "#DEVICE_DESCRIPTION#"
+ VendorName = "#DEVICE_MANUFACTURER#"
+-SourceName = "#DEVICE_DESCRIPTION# Install Disk"
+ DeviceID   = "#DEVICE_HARDWARE_ID#"
+ DeviceGUID = "#DEVICE_INTERFACE_GUID#"
+ 
+@@ -14,13 +14,7 @@
+ Provider    = "libwdi"
+ CatalogFile = #CAT_FILENAME#
+ DriverVer   = #DRIVER_DATE#, #DRIVER_VERSION#
+-
+-[ClassInstall32]
+-Addreg = WinUSBDeviceClassReg
+-
+-[WinUSBDeviceClassReg]
+-HKR,,,0,"Universal Serial Bus devices"
+-HKR,,Icon,,-20
++PnpLockdown = 1
+ 
+ [Manufacturer]
+ %VendorName% = libusbDevice_WinUSB,NTx86,NTamd64,NTarm64
+@@ -39,21 +33,8 @@
+ Needs   = WINUSB.NT
+ 
+ [USB_Install.Services]
+-Include    = winusb.inf
+-AddService = WinUSB,0x00000002,WinUSB_ServiceInstall
+-
+-[WinUSB_ServiceInstall]
+-DisplayName   = "WinUSB - Kernel Driver #DRIVER_DATE# #DRIVER_VERSION#"
+-ServiceType   = 1
+-StartType     = 3
+-ErrorControl  = 1
+-ServiceBinary = %12%\WinUSB.sys
+-
+-[USB_Install.Wdf]
+-KmdfService = WINUSB, WinUsb_Install
+-
+-[WinUSB_Install]
+-KmdfLibraryVersion = #KMDF_VERSION#
++Include = winusb.inf
++Needs   = WINUSB.NT.Services
+ 
+ [USB_Install.HW]
+ AddReg = #USE_DEVICE_INTERFACE_GUID#
+@@ -62,39 +43,4 @@
+ ; Avoids adding a DeviceInterfaceGUID for generic driver
+ 
+ [AddDeviceInterfaceGUID]
+-HKR,,DeviceInterfaceGUIDs,0x10000,%DeviceGUID%
+-
+-[USB_Install.NTx86.CoInstallers]
+-AddReg    = CoInstallers_AddReg
+-CopyFiles = CoInstallers_CopyFiles
+-
+-[USB_Install.NTamd64.CoInstallers]
+-AddReg    = CoInstallers_AddReg
+-CopyFiles = CoInstallers_CopyFiles
+-
+-[USB_Install.NTarm64.CoInstallers]
+-;
+-
+-[CoInstallers_AddReg]
+-HKR,,CoInstallers32,0x00010000,"WdfCoInstaller#WDF_VERSION#.dll,WdfCoInstaller","WinUSBCoInstaller2.dll"
+-
+-[CoInstallers_CopyFiles]
+-WinUSBCoInstaller2.dll
+-WdfCoInstaller#WDF_VERSION#.dll
+-
+-[DestinationDirs]
+-CoInstallers_CopyFiles = 11
+-
+-[SourceDisksNames]
+-1 = %SourceName%
+-
+-[SourceDisksFiles.x86]
+-WinUSBCoInstaller2.dll = 1,x86
+-WdfCoInstaller#WDF_VERSION#.dll = 1,x86
+-
+-[SourceDisksFiles.amd64]
+-WinUSBCoInstaller2.dll = 1,amd64
+-WdfCoInstaller#WDF_VERSION#.dll = 1,amd64
+-
+-[SourceDisksFiles.arm64]
+-;
+\ No newline at end of file
++HKR,,DeviceInterfaceGUIDs,0x10000,%DeviceGUID%
+\ No newline at end of file

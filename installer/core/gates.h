@@ -36,6 +36,10 @@ std::string gate_text(Gate g, const std::vector<std::string>& args = {});
 std::string fill(const std::string& text, const std::vector<std::string>& args);
 
 extern const char* const kKeepAwake;
+extern const char* const kPcBattery;
+extern const char* const kExtractFirst;
+extern const char* const kDriverCli;
+extern const char* const kDriverFuneos;
 extern const char* const kUnlocking;
 extern const char* const kToLoader;
 extern const char* const kAfterWrites;

@@ -5,7 +5,6 @@
 #include <vector>
 
 #include "../core/adbkey.h"
-#include "../core/awake.h"
 #include "../core/clock.h"
 #include "../core/flow.h"
 #include "../core/lock.h"
@@ -14,12 +13,16 @@
 #include "../core/os.h"
 #include "../core/release.h"
 #include "../core/report.h"
+#include "../core/run.h"
 #include "../core/stock.h"
 #include "../core/unit.h"
 #include "../core/usb.h"
 
 #ifdef _WIN32
 #include <windows.h>
+
+#include "../win/drivers.h"
+#include "../win/wizard.h"
 #endif
 
 #ifndef FUNEOS_INSTALL_VERSION
@@ -31,9 +34,22 @@ using namespace fd::inst;
 namespace {
 
 constexpr uint64_t kStatusMs = 30000;
-constexpr size_t kReportLines = 5000;
 
 std::atomic<int> g_stop{0};
+#ifdef _WIN32
+bool g_gui = false;
+#endif
+
+void show(const std::string& text)
+{
+#ifdef _WIN32
+    if (g_gui) {
+        MessageBoxW(nullptr, wide(text).c_str(), L"funeOS installer", MB_OK | MB_ICONERROR);
+        return;
+    }
+#endif
+    fprintf(stderr, "%s\n", text.c_str());
+}
 
 #ifdef _WIN32
 BOOL WINAPI on_ctrl(DWORD type)
@@ -71,16 +87,41 @@ std::string read_line()
 
 class ConsoleUi : public Ui {
 public:
-    explicit ConsoleUi(Clock& c) : clock_(c) {}
+    ConsoleUi(Clock& c, Log& l, const std::string& data) : clock_(c), log_(l), data_(data) {}
 
     void gate(Gate g, const std::string& text) override
     {
         name_ = g == Gate::Wait ? "" : gate_name(g);
-        printf("\n%s%s%s\n", name_.c_str(), name_.empty() ? "" : ": ", text.c_str());
+        text_ = text;
+#ifdef _WIN32
+        if (g == Gate::Driver)
+            text_ = driver_text_.empty() ? kDriverCli : driver_text_;
+#endif
+        printf("\n%s%s%s\n", name_.c_str(), name_.empty() ? "" : ": ", text_.c_str());
         fflush(stdout);
         last_ = clock_.now_ms();
-        text_ = text;
+#ifdef _WIN32
+        if (g == Gate::Driver)
+            offer();
+#endif
     }
+
+#ifdef _WIN32
+    void driver(const UsbDevice& d) override
+    {
+        if (!driver_dev(d, dev_))
+            dev_ = DriverDev();
+        std::string text = driver_gate_text(d, true);
+        if (text == driver_text_)
+            return;
+        driver_text_ = text;
+        if (name_ != gate_name(Gate::Driver))
+            return;
+        text_ = text;
+        printf("\n%s: %s\n", name_.c_str(), text_.c_str());
+        fflush(stdout);
+    }
+#endif
 
     void say(const std::string& line) override
     {
@@ -135,10 +176,37 @@ public:
         last_ = clock_.now_ms();
         printf("still waiting%s%s\n", name_.empty() ? ": " : " at ", name_.empty() ? text_.c_str() : name_.c_str());
         fflush(stdout);
+#ifdef _WIN32
+        if (name_ == gate_name(Gate::Driver))
+            offer();
+#endif
     }
 
 private:
+#ifdef _WIN32
+    void offer()
+    {
+        if (!dev_.vid)
+            return;
+        printf("Type yes to install the driver: ");
+        fflush(stdout);
+        if (read_line() != "yes")
+            return;
+        std::string log, why;
+        bool ok = drivers_elevate(nullptr, data_, dev_, log, why);
+        for (const std::string& l : lines_of(log))
+            log_.line("driver: " + l);
+        if (!ok)
+            printf("%s\n", why.c_str());
+        last_ = clock_.now_ms();
+    }
+
+    DriverDev dev_;
+    std::string driver_text_;
+#endif
     Clock& clock_;
+    Log& log_;
+    std::string data_;
     uint64_t last_ = 0;
     bool told_ = false;
     std::string name_, text_;
@@ -146,14 +214,19 @@ private:
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-install [--release DIR] [--backup DIR] [--gpt FILE] install | restore "
-                    "android|fastboot|locked | status | report\n");
+#ifdef _WIN32
+    show("usage: funeos-install [--cli] [--release DIR] [--backup DIR] [--gpt FILE] install | restore "
+         "android|fastboot|locked | status | report");
+#else
+    show("usage: funeos-install [--release DIR] [--backup DIR] [--gpt FILE] install | restore "
+         "android|fastboot|locked | status | report");
+#endif
     return 2;
 }
 
 int fail(const std::string& why)
 {
-    fprintf(stderr, "funeos-install: %s\n", why.c_str());
+    show("funeos-install: " + why);
     return 1;
 }
 
@@ -199,7 +272,7 @@ int status(const std::string& data, const Args& args)
         printf("release: %s seq %u%s, %s\n", r.version.c_str(), r.seq, r.test_signed ? " test signed" : "",
                r.sha_hex.c_str());
     else
-        printf("release: %s%s\n", why.c_str(), file_exists(r.upt) ? "" : ". Extract the zip first.");
+        printf("release: %s%s\n", why.c_str(), file_exists(r.upt) ? "" : (std::string(". ") + kExtractFirst).c_str());
     AdbKey key;
     if (!key.load_or_make(path_join(data, "adbkey"), why))
         return fail(why);
@@ -225,7 +298,7 @@ int report(const std::string& data, const Args& args)
     in.outcome = "report";
     in.journal = serial.empty() ? nullptr : &j;
     in.at = system_clock().unix_s();
-    in.log = unit_log(data, serial, kReportLines);
+    in.log = unit_log(data, serial, kRunReportLines);
     std::string path = write_report(in, why);
     if (path.empty())
         return fail(why);
@@ -239,34 +312,20 @@ int flow(const std::string& data, const Args& args)
     Log log(clock);
     log.open(log_path(data, clock.unix_s(), ""));
     log.line(std::string("funeos-install ") + FUNEOS_INSTALL_VERSION + " on " + os_text());
-    std::string why;
-    const StockTable& stock = stock_builtin(&why);
+    bool install = args.words[0] == "install";
+    RunEnv env;
+    std::string why = run_start(data, args.release_dir, install, env);
     if (!why.empty())
         return fail(why);
-    Release rel;
-    bool install = args.words[0] == "install";
-    if (install) {
-        why = release_check(args.release_dir, release_policy(), rel);
-        if (!why.empty())
-            return fail(why + (file_exists(rel.upt) ? "" : ". Extract the zip first."));
-        printf("funeOS %s, seq %u\n", rel.version.c_str(), rel.seq);
-    }
-    AdbKey key;
-    if (!key.load_or_make(path_join(data, "adbkey"), why))
-        return fail(why);
-    std::unique_ptr<Transport> usb = usb_transport(why);
-    if (!usb)
-        return fail(why);
-    Awake awake;
-    if (!awake.start(why))
-        printf("warning: %s\n", why.c_str());
+    if (install)
+        printf("%s\n", release_line(env.release).c_str());
     printf("%s\n", kKeepAwake);
-    if (pc_battery_low(pc_power()))
-        printf("warning: this computer runs on battery under %d %%; connect its charger.\n", kPcBatteryLow);
+    for (const std::string& w : env.warnings)
+        printf("warning: %s\n", w.c_str());
     catch_stop();
-    ConsoleUi ui(clock);
-    FlowIo io{*usb, clock, log, key, stock, ui};
-    io.release = install ? &rel : nullptr;
+    ConsoleUi ui(clock, log, data);
+    FlowIo io{*env.usb, clock, log, env.key, *env.stock, ui};
+    io.release = install ? &env.release : nullptr;
     io.data = data;
     io.folder = args.backup;
     io.gpt_file = args.gpt;
@@ -274,29 +333,20 @@ int flow(const std::string& data, const Args& args)
     io.version = FUNEOS_INSTALL_VERSION;
     Flow f(io);
     FlowResult r = install ? f.install() : f.restore(args.words[1]);
-    awake.stop();
+    env.awake.stop();
     printf("\n%s%s%s\n%s\n", outcome_name(r.outcome), r.text.empty() ? "" : ": ", r.text.c_str(), r.state.c_str());
     if (r.outcome == Outcome::Done) {
         printf("Backup folder: %s\n", f.folder().c_str());
         return 0;
     }
-    ReportIn in;
-    in.version = FUNEOS_INSTALL_VERSION;
-    in.serial = f.serial();
-    in.folder = f.folder();
-    in.data = data;
-    in.outcome = std::string(outcome_name(r.outcome)) + " " + r.code;
-    in.journal = &f.journal();
-    in.log = f.serial().empty() ? log.tail() : unit_log(data, f.serial(), kReportLines);
-    in.reads = f.reads();
-    in.at = clock.unix_s();
+    ReportIn in = run_report(f, log, data, FUNEOS_INSTALL_VERSION, std::string(outcome_name(r.outcome)) + " " + r.code);
     std::string path = write_report(in, why);
     if (!path.empty())
         printf("Report: %s\n", path.c_str());
     return r.outcome == Outcome::Cancelled ? 3 : 1;
 }
 
-int run(const std::vector<std::string>& argv)
+int run(const std::vector<std::string>& argv, bool wizard)
 {
     Args args;
     args.release_dir = exe_dir();
@@ -315,7 +365,7 @@ int run(const std::vector<std::string>& argv)
             return usage();
         args.words.push_back(a);
     }
-    if (!known(args.words))
+    if (wizard ? !args.words.empty() : !known(args.words))
         return usage();
     if (!args.dev_boot.empty() && release_build())
         return fail("--dev-boot-stock is for developer builds only");
@@ -330,6 +380,10 @@ int run(const std::vector<std::string>& argv)
     std::string why;
     if (!lock.take(data, why))
         return fail(why);
+#ifdef _WIN32
+    if (wizard)
+        return wizard_main({data, args.release_dir, args.backup, args.gpt, FUNEOS_INSTALL_VERSION});
+#endif
     if (args.words[0] == "status")
         return status(data, args);
     if (args.words[0] == "report")
@@ -342,12 +396,37 @@ int run(const std::vector<std::string>& argv)
 #ifdef _WIN32
 int wmain(int argc, wchar_t** argv)
 {
-    SetConsoleOutputCP(CP_UTF8);
+    bool dll_dirs = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) != FALSE;
     std::vector<std::string> a;
-    for (int i = 1; i < argc; i++)
-        a.push_back(narrow(argv[i]));
-    return run(a);
+    bool cli = false;
+    for (int i = 1; i < argc; i++) {
+        std::string s = narrow(argv[i]);
+        if (s == "--cli")
+            cli = true;
+        else
+            a.push_back(s);
+    }
+    if (!a.empty() && a[0] == kDriversFlag)
+        return drivers_main(a, dll_dirs);
+    if (!cli) {
+        g_gui = true;
+        return run(a, true);
+    }
+    bool own = GetFileType(GetStdHandle(STD_OUTPUT_HANDLE)) == FILE_TYPE_UNKNOWN && AllocConsole();
+    if (own) {
+        freopen("CONIN$", "r", stdin);
+        freopen("CONOUT$", "w", stdout);
+        freopen("CONOUT$", "w", stderr);
+    }
+    SetConsoleOutputCP(CP_UTF8);
+    int rc = run(a, false);
+    if (own) {
+        printf("\nPress Enter to close.");
+        fflush(stdout);
+        read_line();
+    }
+    return rc;
 }
 #else
-int main(int argc, char** argv) { return run(std::vector<std::string>(argv + 1, argv + argc)); }
+int main(int argc, char** argv) { return run(std::vector<std::string>(argv + 1, argv + argc), false); }
 #endif

@@ -43,6 +43,7 @@ public:
     virtual bool choose(Choices& c, const std::vector<std::string>& notes) = 0;
     virtual bool cancelled() = 0;
     virtual void tick() {}
+    virtual void driver(const UsbDevice&) {}
 };
 
 enum class Outcome { Done, Stopped, Cancelled, Failed };
@@ -155,7 +156,7 @@ private:
 
     bool adb_up(const Seen& s, Adb& a, Step& w, bool auth);
     bool fb_ours(Fastboot& fb, const Seen& s, Step& w);
-    Step open_failed(UsbError e);
+    Step open_failed(UsbError e, const UsbDevice& d);
     StockProps props(Adb& a);
     Orientation recorded() const;
     bool flash_done() const;

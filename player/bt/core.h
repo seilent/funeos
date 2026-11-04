@@ -179,6 +179,7 @@ public:
     bool con_profile_on() const { return con_profile_; }
     bool con_pairing() const { return cpair_.open; }
     const std::vector<std::string>& con_bonds() const { return con_bonds_; }
+    bool con_listed(const std::string& addr) const;
 
     void set_role(BtRole r, const std::string& target, int64_t now);
     void connect(const std::string& dev, int64_t now);
@@ -424,7 +425,6 @@ private:
     int64_t con_realtime() const;
     BtConDevice* con_dev(const std::string& path);
     bool con_addr(const std::string& path, std::string& addr) const;
-    bool con_listed(const std::string& addr) const;
     bool con_is(const std::string& path) const;
     void con_read_bonds();
     bool con_ready() const;
@@ -432,6 +432,7 @@ private:
     void con_remove(const std::string& path, const char* why);
     void apply_console(const std::string& path, const BtProps& p, int64_t now, bool fresh);
     void con_profile(bool on);
+    bool con_list_only_diff() const;
     void con_probe_check(int64_t now);
     bool con_window_open() const;
     void con_pair_poll(int64_t now);
@@ -493,7 +494,7 @@ private:
     std::function<int64_t(clockid_t)> con_clock_;
     std::function<int(const std::string&, int)> con_probe_;
     std::vector<std::string> con_bonds_;
-    bool con_bonds_ok_ = true, con_profile_ = false, con_live_ = false;
+    bool con_bonds_ok_ = true, con_profile_ = false, con_live_ = false, con_profile_block_ = false;
     uint32_t con_profile_call_ = 0;
     int64_t con_probe_at_ = -1;
     int con_probe_tries_ = 0;

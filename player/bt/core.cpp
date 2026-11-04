@@ -162,6 +162,8 @@ std::vector<std::string> BtCore::allow_list() const
         for (const char* u : kHeadphonesList)
             l.push_back(std::string(u) + kBase);
     }
+    if (con_profile_)
+        l.push_back(con::kUuid);
     return l;
 }
 
@@ -1187,6 +1189,8 @@ void BtCore::converge(int64_t now)
     }
     else if (!enabled() && !m_.stopped)
         begin_exit(now);
+    else if (enabled() && !m_.stopped && ready_ && !sw_.active && pol_.phase == 0 && applied_ && con_list_only_diff())
+        policy(false, now);
     else if (enabled() && !m_.stopped && ready_ && !sw_.active && pol_.phase == 0 && !list_targeted())
         retarget(now);
     else if (trust_ready() && !trust_targeted())
@@ -1314,6 +1318,7 @@ void BtCore::on_name(const std::string& name, const std::string& owner, int64_t 
         if (bluez_)
             return;
         bluez_ = true;
+        con_profile_block_ = false;
         call(kBluez, "/org/bluez", "org.bluez.AgentManager1", "RegisterAgent",
              {BtArg::path(kAgent), BtArg::str("DisplayYesNo")});
         call(kBluez, "/org/bluez", "org.bluez.AgentManager1", "RequestDefaultAgent", {BtArg::path(kAgent)});
@@ -1682,6 +1687,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         } else {
             printf("funeos: console RegisterProfile failed: %s\n", r.error.c_str());
             con_profile_ = false;
+            con_profile_block_ = true;
         }
         return;
     }
@@ -3958,6 +3964,7 @@ void BtCore::set_arm(const con::Arm& a, int64_t now)
     bool changed = a != con_arm_;
     con_arm_ = a;
     if (changed) {
+        con_profile_block_ = false;
         con_read_bonds();
         con_resort(now);
     }
@@ -3966,6 +3973,8 @@ void BtCore::set_arm(const con::Arm& a, int64_t now)
 
 void BtCore::con_profile(bool on)
 {
+    if (on && con_profile_block_)
+        return;
     if (on == con_profile_)
         return;
     con_profile_ = on;
@@ -3991,6 +4000,27 @@ void BtCore::con_profile(bool on)
     log_info("funeos: console profile unregistered\n");
 }
 
+bool BtCore::con_list_only_diff() const
+{
+    std::set<std::string> a(applied_list_.begin(), applied_list_.end());
+    std::vector<std::string> b = allow_list();
+    std::set<std::string> bs(b.begin(), b.end());
+    int extra = 0;
+    for (const std::string& u : bs)
+        if (!a.count(u)) {
+            if (u != con::kUuid)
+                return false;
+            extra++;
+        }
+    for (const std::string& u : a)
+        if (!bs.count(u)) {
+            if (u != con::kUuid)
+                return false;
+            extra++;
+        }
+    return extra == 1;
+}
+
 void BtCore::con_probe_check(int64_t now)
 {
     if (con_probe_at_ < 0 || now < con_probe_at_)
@@ -4007,6 +4037,7 @@ void BtCore::con_probe_check(int64_t now)
     }
     printf("funeos: console channel %d not held by bluetoothd (%d), unregistering\n", con::kChannel, r);
     con_profile(false);
+    con_profile_block_ = true;
 }
 
 void BtCore::con_resort(int64_t now)

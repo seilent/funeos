@@ -218,6 +218,10 @@ void Bt::con_profile_input(uint32_t token, const std::string& method, const std:
         if (!con_.live())
             core_.clear_connecting(now);
     } else {
+        const char* reason = c == BtCore::ConClass::None ? "not a console device"
+                             : core_.con_listed(addr)    ? "not bonded"
+                                                         : "not listed";
+        con_.denied(addr, reason, now);
         dbus_.profile_reply(token, false);
         if (fd >= 0)
             ::close(fd);

@@ -44,12 +44,14 @@ public:
 
     void start(int64_t now);
     void accept(int sock, const std::string& addr, int64_t now);
+    void denied(const std::string& addr, const char* reason, int64_t now);
     void on_status(int64_t now);
     void tick(int64_t now);
     int64_t next_at() const;
     void stop();
 
     int status_fd() const { return status_; }
+    size_t deny_count() const { return deny_.size(); }
     bool live() const { return pid_ > 0; }
     bool started() const { return byte_; }
     bool armed() const { return arm_.armed(); }
@@ -75,6 +77,7 @@ private:
     int64_t spawn_at_ = -1, run_at_ = -1, exit_at_ = -1;
     std::deque<int64_t> rate_;
     std::map<std::string, std::pair<int, int64_t>> lock_;
+    std::map<std::string, std::pair<int, int64_t>> deny_;
     int dev_miss_ = 0;
 };
 

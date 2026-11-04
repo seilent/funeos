@@ -193,6 +193,30 @@ void ConCtl::refuse(int sock, const std::string& addr, const char* reason)
     ::close(sock);
 }
 
+void ConCtl::denied(const std::string& addr, const char* reason, int64_t now)
+{
+    const char* who = addr.empty() ? "?" : addr.c_str();
+    auto it = deny_.find(addr);
+    if (it == deny_.end()) {
+        printf("funeos: console connect from %s refused, %s\n", who, reason);
+        deny_[addr] = {0, now};
+    } else if (now - it->second.second < kConRateMs) {
+        it->second.first++;
+    } else {
+        if (it->second.first > 0)
+            printf("funeos: console connect from %s refused, %s (%d suppressed)\n", who, reason, it->second.first);
+        else
+            printf("funeos: console connect from %s refused, %s\n", who, reason);
+        it->second = {0, now};
+    }
+    for (auto p = deny_.begin(); p != deny_.end();) {
+        if (p->first != addr && now - p->second.second >= kConRateMs)
+            p = deny_.erase(p);
+        else
+            ++p;
+    }
+}
+
 void ConCtl::accept(int sock, const std::string& addr, int64_t now)
 {
     read_arm(now);

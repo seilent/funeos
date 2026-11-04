@@ -47,6 +47,7 @@ public:
     void tidy();
     std::function<uint64_t()> free_bytes, drop_cache;
     uint64_t floor = kCardFloor, margin = kCardMargin;
+    std::string dev_bin;
 
 private:
     std::vector<std::string> entries() const;

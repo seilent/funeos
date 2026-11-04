@@ -56,6 +56,15 @@ bool ends_with(const std::string& s, const char* tail)
     return s.size() >= n && s.compare(s.size() - n, n, tail) == 0;
 }
 
+uint64_t dev_bytes(const std::string& path, dev_t on)
+{
+    struct stat st;
+    if (lstat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 022) ||
+        !(st.st_mode & 0111) || st.st_nlink != 1 || st.st_dev != on)
+        return 0;
+    return (uint64_t)st.st_size;
+}
+
 uint64_t tree_bytes(const std::string& dir)
 {
     uint64_t n = 0;
@@ -385,7 +394,12 @@ void CardStore::prune(const std::string& keep)
     uint64_t need = card_need(keep, floor, margin);
     if (free >= need)
         return;
-    if (drop_cache)
+    uint64_t dev = 0;
+    struct stat ds;
+    if (!dev_bin.empty() && stat(data_.c_str(), &ds) == 0)
+        dev = dev_bytes(dev_bin, ds.st_dev) + dev_bytes(dev_bin + ".tmp", ds.st_dev);
+    free += dev;
+    if (drop_cache && free < need)
         free += drop_cache();
     struct Entry {
         uint64_t used;
@@ -408,9 +422,15 @@ void CardStore::prune(const std::string& keep)
         remove(d);
         gone_.push_back(e.name);
         free += n;
-        fprintf(stderr, "funeos: cards: %s dropped, %llu kB, %llu kB free of %llu kB wanted\n", d.c_str(),
-                (unsigned long long)(n >> 10), (unsigned long long)(free >> 10), (unsigned long long)(need >> 10));
+        std::string counted = dev ? ", " + std::to_string(dev >> 10) + " kB dev binary counted" : "";
+        fprintf(stderr, "funeos: cards: %s dropped, %llu kB, %llu kB free of %llu kB wanted%s\n", d.c_str(),
+                (unsigned long long)(n >> 10), (unsigned long long)((free - dev) >> 10),
+                (unsigned long long)(need >> 10), counted.c_str());
     }
+    if (dev && free - dev < need)
+        log_info("funeos: cards: %s %llu kB counted as free, %llu kB short of %llu kB wanted\n", dev_bin.c_str(),
+                 (unsigned long long)(dev >> 10), (unsigned long long)((need - (free - dev)) >> 10),
+                 (unsigned long long)(need >> 10));
 }
 
 void CardStore::drop(const CardId& c)

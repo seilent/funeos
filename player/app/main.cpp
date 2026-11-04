@@ -7162,6 +7162,7 @@ int main(int argc, char** argv)
     fonts.use_copy(fall + "/default.otf", dirs.data + "/fonts", FUNEOS_VERSION,
                    Markers::early_crash(dirs.data + "/runs"));
     library.store().drop_cache = [&fonts] { return fonts.drop_copy(); };
+    library.store().dev_bin = dev_dir + "/funeos";
     bool sys_on = env("FUNEOS_SYS", "0") == "1";
     Readers rd;
     rd.library = &library;

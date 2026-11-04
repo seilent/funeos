@@ -31,9 +31,9 @@ void Xform::inverse(double* m) const
 {
     const double kPi = 3.14159265358979323846;
     double ang = angle / 65536.0 * kPi / 180.0, c = std::cos(ang), s = std::sin(ang);
-    double h = hinge, dd = d ? d : 1, sc = scale / 65536.0, px = x / 65536.0, py = y / 65536.0;
+    double h = hinge, dd = d ? d : 1, sc = scale / 65536.0, px = x / 65536.0, py = y / 65536.0, es = eye * s / dd;
     double sm[9] = {1 / sc, 0, -px / sc, 0, 1 / sc, -py / sc, 0, 0, 1};
-    double ay[9] = {1 - h * s / dd, 0, h * c - h + h * h * s / dd, 0, c, 0, -s / dd, 0, c + h * s / dd};
+    double ay[9] = {1 - h * s / dd, 0, h * c - h + h * h * s / dd, -es, c, es * h, -s / dd, 0, c + h * s / dd};
     double ax[9] = {c, 0, 0, 0, 1 - h * s / dd, h * c - h + h * h * s / dd, 0, -s / dd, c + h * s / dd};
     mat3_mul(swivel ? ax : ay, sm, m);
 }

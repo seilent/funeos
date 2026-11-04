@@ -4,6 +4,9 @@
 #include <cmath>
 #include <type_traits>
 
+#include "../core/curves.h"
+#include "../gfx/compose.h"
+
 namespace fd {
 
 namespace {
@@ -258,6 +261,49 @@ Rect preimage(const Op& q, Rect r)
     return b.grow(2).intersect(cap);
 }
 
+constexpr bool kMipRows = std::is_same_v<LiveL, Rows> && std::is_same_v<MipT<LiveF>, LiveF>;
+
+bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t, Rect clip, FrameScratch& sc)
+{
+    if (t.m)
+        return false;
+    const Xform& xf = q.xf;
+    Rect c = clip.intersect(t.clip).intersect(t.s.rect());
+    if (l.fmt == LayerFmt::Mip) {
+        if constexpr (kMipRows) {
+            if (!l.mip || xf.swivel || xf.eye || xf.d <= 0)
+                return false;
+            MipLayer ink = *l.mip;
+            ink.l0.src = ink.l0.src.intersect(q.src);
+            if (ink.l0.src.empty())
+                return true;
+            if (!sc.mip)
+                sc.mip = std::make_unique<MipScratch>();
+            mip_menu(ink, t.s, xf.projection(), mip_alpha<LiveF>(std::min(q.a, 256)),
+                     q.sample == Sample::Nearest ? MipForm::Nearest : MipForm::Bilinear, q.level, *sc.mip, kScreen, c);
+            return true;
+        }
+        return false;
+    }
+    if (l.fmt == LayerFmt::Masked && l.mask && xf.angle == 0 && xf.scale > 0 && q.sample == Sample::Nearest) {
+        Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+        blend_scaled_rect(l.s, l.mask, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, xf.scale,
+                          xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, l.key, q.a, true);
+        return true;
+    }
+    Rect full = t.s.rect(), have{0, 0, l.s.w, l.s.h};
+    bool whole = l.ox == 0 && l.oy == 0 && l.s.w == t.s.w && l.s.h == t.s.h && t.s.w == kPortraitW &&
+                 same_rect(q.src.intersect(have), have) && same_rect(c, full);
+    if (first && whole && l.fmt == LayerFmt::Opaque && q.sample == Sample::Nearest && xf.angle != 0 && !xf.swivel &&
+        xf.d > 0 && cos_deg(xf.angle) > 0 && xf.scale == kOne && xf.x == 0 && xf.y == 0) {
+        sc.rows.resize(kPortraitW);
+        turnstile_rows(xf.angle, xf.hinge, xf.d, sc.rows.data());
+        warp(l.s, t.s, sc.rows.data(), f.ground, q.a, true, xf.eye);
+        return true;
+    }
+    return false;
+}
+
 Surface surface_of(Pix* px, int w, int h)
 {
     Surface s;
@@ -269,7 +315,7 @@ Surface surface_of(Pix* px, int w, int h)
 }
 
 void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip, const FrameSources& src,
-                FrameScratch& sc, int level)
+                FrameScratch& sc, int level, int first, bool& ok)
 {
     for (int i = i0; i < i1; i++) {
         const Op& o = f.ops[i];
@@ -279,8 +325,9 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
         if (o.kind == OpKind::Group) {
             int end = group_end(f, i, i1);
             if ((o.xf.plain() && o.a >= 256 && !o.frozen) || level >= kFrameDepth) {
-                draw_range(f, i + 1, end, t, dx + o.xf.x, dy + o.xf.y, oc, src, sc, level);
+                draw_range(f, i + 1, end, t, dx + o.xf.x, dy + o.xf.y, oc, src, sc, level, -1, ok);
             } else {
+                ok = false;
                 Op q = o;
                 q.kind = OpKind::Quad;
                 q.xf.x += dx;
@@ -295,7 +342,8 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                     lv.m.assign((size_t)w * h, 0);
                     Surface s = surface_of(lv.px.data(), w, h);
                     Tgt st{s, lv.m.data(), s.rect()};
-                    draw_range(f, i + 1, end, st, fx_int(-area.x0), fx_int(-area.y0), st.clip, src, sc, level + 1);
+                    draw_range(f, i + 1, end, st, fx_int(-area.x0), fx_int(-area.y0), st.clip, src, sc, level + 1, -1,
+                               ok);
                     LayerRef lr{s, lv.m.data(), 0, LayerFmt::Masked, area.x0, area.y0};
                     q.src = area;
                     quad_px(q, lr, t, oc);
@@ -306,16 +354,32 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
         }
         if (o.kind == OpKind::Quad) {
             LayerRef lr;
-            if (!src.layer(o.layer, lr))
+            if (!src.layer(o.layer, lr)) {
+                ok = false;
                 continue;
+            }
             Op q = o;
             q.xf.x += dx;
             q.xf.y += dy;
-            quad_px(q, lr, t, oc);
+            if (run_quad(f, i == first, q, lr, t, oc, sc))
+                continue;
+            ok = false;
+            if (lr.fmt != LayerFmt::Mip)
+                quad_px(q, lr, t, oc);
             continue;
         }
         Rect r = shift(o.src, dx, dy);
         Canvas c(t.s, t.m);
+        if (o.kind == OpKind::Paint) {
+            Op q = o;
+            q.xf.x += dx;
+            q.xf.y += dy;
+            q.src = r;
+            q.clip = oc;
+            c.set_clip(r.intersect(oc).intersect(t.clip));
+            ok = src.paint(q, c) && ok;
+            continue;
+        }
         c.set_clip(oc.intersect(t.clip));
         if (o.kind == OpKind::Fill) {
             c.blend(r, o.rgb, o.a);
@@ -328,6 +392,46 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             if (src.strip(o.layer, y - r.y0, rgb, ra))
                 c.blend(Rect{r.x0, y, r.x1, y + 1}, rgb, ra * o.a / 256);
         }
+    }
+}
+
+void ground_rows(const Frame& f, Canvas& c, const FrameSources& src)
+{
+    Rect clip = c.clip();
+    int strips[Frame::kOps], n = 0, depth = 0;
+    for (int i = 0; i < f.n; i++) {
+        const Op& o = f.ops[i];
+        if (o.kind == OpKind::Group)
+            depth++;
+        else if (o.kind == OpKind::End)
+            depth -= depth > 0;
+        else if (depth == 0 && o.kind == OpKind::Strip && o.a >= 256) {
+            Rect p = o.src.intersect(o.clip).intersect(kScreen).intersect(clip);
+            if (!p.empty() && p.x0 <= clip.x0 && p.x1 >= clip.x1)
+                strips[n++] = i;
+        }
+    }
+    auto covered = [&](int y) {
+        for (int k = 0; k < n; k++) {
+            const Op& o = f.ops[strips[k]];
+            Rect p = o.src.intersect(o.clip).intersect(kScreen).intersect(clip);
+            uint32_t rgb = 0;
+            int ra = 0;
+            if (y >= p.y0 && y < p.y1 && src.strip(o.layer, y - o.src.y0, rgb, ra) && ra * o.a / 256 >= 256)
+                return true;
+        }
+        return false;
+    };
+    for (int y = clip.y0; y < clip.y1;) {
+        if (n && covered(y)) {
+            y++;
+            continue;
+        }
+        int e = y + 1;
+        while (e < clip.y1 && !(n && covered(e)))
+            e++;
+        c.ground(Rect{clip.x0, y, clip.x1, e}, f.ground);
+        y = e;
     }
 }
 
@@ -344,9 +448,12 @@ Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }
 
 size_t FrameScratch::bytes() const
 {
-    size_t n = 0;
+    size_t n = rows.capacity() * sizeof(WarpRow);
     for (const Level& l : lv)
         n += l.px.capacity() * sizeof(Pix) + l.m.capacity();
+    if (mip)
+        n += mip->cols.capacity() * sizeof(MipCol) + mip->runs.capacity() * sizeof(MipRun) +
+             mip->idx.capacity() * sizeof(int);
     return n;
 }
 
@@ -356,6 +463,8 @@ void FrameScratch::release()
         std::vector<Pix>().swap(l.px);
         std::vector<uint8_t>().swap(l.m);
     }
+    std::vector<WarpRow>().swap(rows);
+    mip.reset();
 }
 
 Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src)
@@ -427,11 +536,16 @@ Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src)
     return d.intersect(kScreen);
 }
 
-void frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc)
+bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc)
 {
-    c.ground(c.clip(), f.ground);
+    ground_rows(f, c, src);
     Tgt t{c.surface(), c.mask(), c.clip()};
-    draw_range(f, 0, f.n, t, 0, 0, kScreen, src, sc, 0);
+    int first = 0;
+    while (first < f.n && f.ops[first].kind == OpKind::End)
+        first++;
+    bool ok = true;
+    draw_range(f, 0, f.n, t, 0, 0, kScreen, src, sc, 0, first, ok);
+    return ok;
 }
 
 }

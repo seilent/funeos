@@ -188,6 +188,107 @@ void blend_scaled_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const S
     }
 }
 
+int64_t floor_div(int64_t a, int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+
+struct NearTap {
+    int i;
+    int64_t r, s;
+
+    NearTap(int v, fx t, fx scale) : s(scale)
+    {
+        int64_t n = ((int64_t)v << kFxBits) + kHalf - t;
+        i = (int)floor_div(n, s);
+        r = n - (int64_t)i * s;
+    }
+    void next()
+    {
+        for (r += kOne; r >= s; r -= s)
+            i++;
+    }
+};
+
+int rect_taps(Taps& taps, int c0, int c1, int s0, int s1, fx t, fx scale, int& lo)
+{
+    lo = c1;
+    int hi = c1;
+    NearTap n(c0, t, scale);
+    for (int v = c0; v < c1 && n.i < s1; v++, n.next())
+        if (n.i >= s0) {
+            if (lo == c1)
+                lo = v;
+            taps[v] = n.i;
+            hi = v + 1;
+        }
+    return hi;
+}
+
+template <class F, class L>
+void rect_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect c, fx scale,
+               fx tx, fx ty, uint32_t ground, int a, bool motion)
+{
+    using T = typename F::T;
+    s = s.intersect(layer.rect());
+    c = c.intersect(dst.rect());
+    if (s.empty() || c.empty() || a <= 0 || scale <= 0)
+        return;
+    a = std::min(a, 256);
+    Taps sx(dst.w), sy(dst.h);
+    int xa = 0, ya = 0;
+    int xb = rect_taps(sx, c.x0, c.x1, s.x0, s.x1, tx, scale, xa);
+    int yb = rect_taps(sy, c.y0, c.y1, s.y0, s.y1, ty, scale, ya);
+    if (xa >= xb || ya >= yb)
+        return;
+    T key = F::pack(ground);
+    auto run = [&](auto px) {
+        if constexpr (std::is_same_v<L, Rot>) {
+            for (int x = xa; x < xb; x++) {
+                size_t col = (size_t)(layer.w - 1 - sx[x]) * layer.stride;
+                const T* l = layer.px + col;
+                const uint8_t* m = mask ? mask + col : nullptr;
+                T* row = dst.mem_row(dst.w - 1 - x);
+                for (int y = ya; y < yb; y++)
+                    row[y] = px(row[y], l, m, sy[y]);
+            }
+        } else {
+            for (int y = ya; y < yb; y++) {
+                size_t at = layer.index(0, sy[y]);
+                const T* l = layer.px + at;
+                const uint8_t* m = mask ? mask + at : nullptr;
+                T* d = dst.row(y);
+                if constexpr (std::is_same_v<F, R565>)
+                    pair_span(d, xa, xb, [&](int x) { return px(d[x], l, m, sx[x]); });
+                else
+                    for (int x = xa; x < xb; x++)
+                        d[x] = px(d[x], l, m, sx[x]);
+            }
+        }
+    };
+    if (!mask) {
+        run([&](T d, const T* l, const uint8_t*, int i) {
+            T v = l[i];
+            return v == key ? d : a >= 256 ? v : F::blend(d, v, a);
+        });
+    } else if constexpr (std::is_same_v<F, R565>) {
+        uint32_t g = unpack565(key);
+        int a5 = alpha5(a);
+        if (motion && a < 256)
+            run([&](T d, const T* l, const uint8_t* m, int i) {
+                int mm = m[i];
+                return mm ? over_ground5(d, l[i], mm, key, a5) : d;
+            });
+        else
+            run([&](T d, const T* l, const uint8_t* m, int i) {
+                int mm = m[i];
+                return mm ? over_ground(d, l[i], mm, g, a) : d;
+            });
+    } else {
+        run([&](T d, const T* l, const uint8_t* m, int i) {
+            int mm = m[i];
+            return !mm ? d : mm >= 255 && a >= 256 ? l[i] : over_ground256(d, l[i], mm, key, a);
+        });
+    }
+}
+
 struct PremulTops {
     uint8_t c5[256], c6[256];
 };
@@ -993,6 +1094,14 @@ void blend_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const Surfac
 }
 
 template <class F, class L>
+void blend_scaled_rect(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,
+                       fx scale, fx tx, fx ty, uint32_t ground, int a, bool motion)
+{
+    prof::Scope ps(prof::BlendScaled);
+    rect_impl(layer, mask, src, dst, clip, scale, tx, ty, ground, a, motion);
+}
+
+template <class F, class L>
 void scrim_scaled(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, uint32_t color,
                   int scrim_a, fx scale, int cx, int cy, uint32_t bg, int a, bool motion)
 {
@@ -1257,6 +1366,8 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
                                         int, uint32_t, int, bool);                                                    \
     template void blend_scaled<F, L>(const SurfaceT<F, L>&, const uint8_t*, const SurfaceT<F, L>&, fx, int, int,      \
                                      uint32_t, int, bool);                                                            \
+    template void blend_scaled_rect<F, L>(const SurfaceT<F, L>&, const uint8_t*, Rect, const SurfaceT<F, L>&, Rect,   \
+                                          fx, fx, fx, uint32_t, int, bool);                                           \
     template void scrim_scaled<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const uint8_t*,                    \
                                      const SurfaceT<F, L>&, uint32_t, int, fx, int, int, uint32_t, int, bool);        \
     template void blend_scaled_premul<F, L>(const SurfaceT<F, L>&, const uint8_t*, const SurfaceT<F, L>&, fx, int,    \

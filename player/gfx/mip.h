@@ -29,8 +29,8 @@ template <class F> struct MipLevelT {
     using T = typename F::T;
     int ox = 0, oy = 0, w = 0, h = 0;
     Rect src, r;
-    T k = 0;
-    bool built = false;
+    T k = 0, tint = 0;
+    bool built = false, cover = false;
     std::vector<T> v;
     std::vector<uint8_t> m;
     MipBlocks blocks;
@@ -43,7 +43,7 @@ template <class F> struct MipViewT {
     size_t stride = 0;
     int shift = 0, ox = 0, oy = 0;
     Rect r, src;
-    T k = 0;
+    T k = 0, tint = 0;
     const MipBlocks* blocks = nullptr;
 };
 
@@ -104,11 +104,14 @@ MipViewT<MipT<F>> mip_view(const SurfaceT<F, L>& src, const uint8_t* mask, Rect 
 template <class F = LiveF, class L = LiveL>
 MipViewT<MipT<F>> mip_view(const SurfaceT<F, L>& src, const uint8_t* mask, int x, int y, uint32_t ground);
 MipViewT<R565> mip_view(const MipLevelT<R565>& l);
+void mip_build(const uint8_t* cov, size_t stride, Rect r, uint32_t tint, MipLevelT<R565>& out);
 #ifdef FD_MIP_X888
 void mip_alloc(MipLevelT<X888>& out, Rect r0, bool coverage);
 void mip_drop(MipLevelT<X888>& out);
 MipViewT<X888> mip_view(const MipLevelT<X888>& l);
+void mip_build(const uint8_t* cov, size_t stride, Rect r, uint32_t tint, MipLevelT<X888>& out);
 #endif
+template <class F = MipT<LiveF>> MipViewT<F> mip_cover(const uint8_t* cov, size_t stride, Rect r, uint32_t tint);
 fx mip_step(Rect src, const Projection& pr);
 int mip_pick(Rect src, const Projection& pr, fx sw);
 template <class F = LiveF, class L = LiveL>

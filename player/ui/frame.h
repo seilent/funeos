@@ -1,9 +1,11 @@
 #pragma once
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 #include "../core/fx.h"
 #include "../gfx/canvas.h"
+#include "../gfx/mip.h"
 #include "../gfx/xform.h"
 
 namespace fd {
@@ -11,7 +13,7 @@ namespace fd {
 constexpr Rect kNoClip{-(1 << 28), -(1 << 28), 1 << 28, 1 << 28};
 constexpr int kFrameDepth = 4;
 
-enum class OpKind : uint8_t { Quad, Fill, Strip, Group, End };
+enum class OpKind : uint8_t { Quad, Fill, Strip, Group, End, Paint };
 enum class Sample : uint8_t { Nearest, Linear };
 enum class Blend : uint8_t { Copy, Over };
 
@@ -80,7 +82,7 @@ struct Frame {
     }
 };
 
-enum class LayerFmt : uint8_t { Opaque, Masked };
+enum class LayerFmt : uint8_t { Opaque, Masked, Mip };
 
 struct LayerRef {
     Surface s;
@@ -88,6 +90,7 @@ struct LayerRef {
     uint32_t key = 0;
     LayerFmt fmt = LayerFmt::Opaque;
     int ox = 0, oy = 0;
+    const MipLayer* mip = nullptr;
 };
 
 struct FrameSources {
@@ -95,6 +98,7 @@ struct FrameSources {
     virtual bool layer(uint16_t, LayerRef&) const { return false; }
     virtual bool strip(uint16_t, int, uint32_t&, int&) const { return false; }
     virtual bool damage(uint16_t, uint32_t, uint32_t, Rect&) const { return false; }
+    virtual bool paint(const Op&, Canvas&) const { return false; }
 };
 
 struct FrameScratch {
@@ -103,6 +107,8 @@ struct FrameScratch {
         std::vector<uint8_t> m;
     };
     Level lv[kFrameDepth];
+    std::vector<WarpRow> rows;
+    std::unique_ptr<MipScratch> mip;
 
     size_t bytes() const;
     void release();
@@ -110,6 +116,6 @@ struct FrameScratch {
 
 Rect op_bounds(const Op& o);
 Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src);
-void frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc);
+bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc);
 
 }

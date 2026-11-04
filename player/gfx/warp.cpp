@@ -42,11 +42,32 @@ uint32_t lerp8(uint32_t d, uint32_t s, int a)
     return out;
 }
 
-int column_span(int64_t h, fx step)
+int64_t floor_div(int64_t a, int64_t b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+
+struct EyeRun {
+    int y0 = 0, n = 0;
+    uint32_t acc = 0;
+};
+
+EyeRun eye_run(int h, fx step, int eye)
 {
-    if (step <= kOne)
-        return (int)h;
-    return (int)std::min<int64_t>(h, ((h << kFxBits) + step - 1) / step);
+    EyeRun r;
+    int64_t e = (int64_t)eye << kFxBits;
+    if (step <= 0) {
+        if (step == 0 && eye >= 0 && eye < h) {
+            r.n = h;
+            r.acc = (uint32_t)e;
+        }
+        return r;
+    }
+    int64_t up = std::min<int64_t>(eye, floor_div(e, step)), a0 = e - up * step, y0 = eye - up;
+    int64_t end = (int64_t)h << kFxBits;
+    if (a0 >= end || y0 >= h)
+        return r;
+    r.y0 = (int)y0;
+    r.n = (int)std::min<int64_t>(h - y0, (end - 1 - a0) / step + 1);
+    r.acc = (uint32_t)a0;
+    return r;
 }
 
 int row_span(int w, int lw, fx step)
@@ -62,7 +83,8 @@ int row_span(int w, int lw, fx step)
 }
 
 template <class F, class L>
-void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* rows, uint32_t bg, int a, bool motion)
+void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* rows, uint32_t bg, int a, bool motion,
+          int eye)
 {
     prof::Scope ps(prof::Warp);
     using T = typename F::T;
@@ -75,14 +97,16 @@ void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* r
                 continue;
             }
             const uint32_t* s = src.mem_row(r.src);
-            int n = dst.h;
-            if (r.step > kOne)
-                n = (int)std::min<int64_t>(dst.h, (((int64_t)dst.h << kFxBits) + r.step - 1) / r.step);
-            uint32_t acc = 0, step = (uint32_t)r.step;
+            EyeRun e = eye_run(dst.h, r.step, eye);
+            if (e.y0)
+                fill_px(d, bg, e.y0);
+            d += e.y0;
+            int n = e.n, tail = dst.h - e.y0;
+            uint32_t acc = e.acc, step = (uint32_t)r.step;
             int i = 0;
             if (a >= 256) {
                 if (step == (uint32_t)kOne) {
-                    copy_px(d, s, n);
+                    copy_px(d, s + (acc >> kFxBits), n);
                     i = n;
                 } else {
                     for (; i + 4 <= n; i += 4) {
@@ -102,14 +126,14 @@ void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* r
                 for (; i < n; i++, acc += step)
                     d[i] = blend_px(bg, s[acc >> kFxBits], a);
             }
-            if (n < dst.h)
-                fill_px(d + n, bg, dst.h - n);
+            if (n < tail)
+                fill_px(d + n, bg, tail - n);
         }
     } else {
         struct Col {
             const T* p;
             uint32_t acc, step;
-            int n;
+            int y0, n;
         };
         int w = dst.w, h = dst.h;
         T g = F::pack(bg);
@@ -117,18 +141,25 @@ void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* r
         for (int x = 0; x < w; x++) {
             const WarpRow& r = rows[w - 1 - x];
             Col& k = cols[x];
-            k.acc = 0;
+            EyeRun e = r.src < 0 || a <= 0 ? EyeRun{} : eye_run(h, r.step, eye);
+            k.acc = e.acc;
             k.step = (uint32_t)r.step;
-            k.n = r.src < 0 || a <= 0 ? 0 : column_span(h, r.step);
+            k.y0 = e.y0;
+            k.n = e.n;
             k.p = k.n ? src.px + (w - 1 - r.src) : nullptr;
         }
         size_t stride = src.stride;
-        auto run = [&](auto px) {
+        auto run = [&](auto px, auto at_eye) {
             for (int y = 0; y < h; y++) {
                 T* d = dst.row(y);
                 for (int x = 0; x < w; x++) {
                     Col& k = cols[x];
-                    if (y >= k.n) {
+                    if constexpr (decltype(at_eye)::value) {
+                        if ((uint32_t)(y - k.y0) >= (uint32_t)k.n) {
+                            d[x] = g;
+                            continue;
+                        }
+                    } else if (y >= k.n) {
                         d[x] = g;
                         continue;
                     }
@@ -138,16 +169,22 @@ void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* r
                 }
             }
         };
+        auto go = [&](auto px) {
+            if (eye)
+                run(px, std::true_type{});
+            else
+                run(px, std::false_type{});
+        };
         if (a >= 256)
-            run([](T v) { return v; });
+            go([](T v) { return v; });
         else if constexpr (std::is_same_v<F, R565>) {
             int k5 = alpha5(a);
             if (motion)
-                run([&](T v) { return lerp565(g, v, k5); });
+                go([&](T v) { return lerp565(g, v, k5); });
             else
-                run([&](T v) { return blend565(g, v, a); });
+                go([&](T v) { return blend565(g, v, a); });
         } else
-            run([&](T v) { return F::blend(g, v, a); });
+            go([&](T v) { return F::blend(g, v, a); });
     }
 }
 
@@ -631,19 +668,19 @@ using S = SurfaceT<X888, Rot>;
 using SR = SurfaceT<X888, Rows>;
 using S16 = SurfaceT<R565, Rows>;
 
-template void warp<X888, Rot>(const S&, const S&, const WarpRow*, uint32_t, int, bool);
+template void warp<X888, Rot>(const S&, const S&, const WarpRow*, uint32_t, int, bool, int);
 template void project<X888, Rot>(const S&, Rect, const S&, Rect, const Projection&, uint32_t, int);
 template void project_sprite<X888, Rot>(const S&, Rect, const Projection&, uint32_t, SpriteT<X888, Rot>&);
 template void draw_sprite<X888, Rot>(CanvasT<X888, Rot>&, const SpriteT<X888, Rot>&, int);
 template void swivel<X888, Rot>(const S&, const S&, const S&, const SwivelCol*, uint32_t, int, int, bool);
 
-template void warp<X888, Rows>(const SR&, const SR&, const WarpRow*, uint32_t, int, bool);
+template void warp<X888, Rows>(const SR&, const SR&, const WarpRow*, uint32_t, int, bool, int);
 template void project<X888, Rows>(const SR&, Rect, const SR&, Rect, const Projection&, uint32_t, int);
 template void project_sprite<X888, Rows>(const SR&, Rect, const Projection&, uint32_t, SpriteT<X888, Rows>&);
 template void draw_sprite<X888, Rows>(CanvasT<X888, Rows>&, const SpriteT<X888, Rows>&, int);
 template void swivel<X888, Rows>(const SR&, const SR&, const SR&, const SwivelCol*, uint32_t, int, int, bool);
 
-template void warp<R565, Rows>(const S16&, const S16&, const WarpRow*, uint32_t, int, bool);
+template void warp<R565, Rows>(const S16&, const S16&, const WarpRow*, uint32_t, int, bool, int);
 template void project<R565, Rows>(const S16&, const uint8_t*, Rect, const S16&, Rect, const Projection&, uint32_t, int);
 template void project_sprite<R565, Rows>(const S16&, const uint8_t*, Rect, const Projection&, uint32_t,
                                          SpriteT<R565, Rows>&);

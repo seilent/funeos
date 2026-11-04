@@ -21,6 +21,7 @@
 #include "../gfx/backdrop.h"
 #include "../gfx/canvas.h"
 #include "../gfx/compose.h"
+#include "../gfx/mip.h"
 #include "../gfx/pairs.h"
 #include "../gfx/present.h"
 #include "../gfx/warp.h"
@@ -2657,6 +2658,144 @@ void pd_forms(const std::vector<std::string>& pages)
     }
 }
 
+#ifndef FD_ROT
+std::vector<uint8_t> zk_glyphs(int w, int h)
+{
+    std::vector<uint8_t> cov((size_t)w * h);
+    int gw = std::max(4, h * 6 / 10), sw = std::max(1, h / 8);
+    for (int j = 0; j < h; j++)
+        for (int i = 0; i < w; i++) {
+            int u = i % gw;
+            bool body = j >= h / 6 && j <= h * 5 / 6 && u <= gw * 3 / 4;
+            bool stem = u < sw || (u >= gw / 2 && u < gw / 2 + sw);
+            bool bar = j >= h / 2 - sw / 2 && j < h / 2 - sw / 2 + sw;
+            bool edge = u == sw || u == gw / 2 + sw;
+            cov[(size_t)j * w + i] = (uint8_t)(!body ? 0 : stem || bar ? 255 : edge ? 110 : 0);
+        }
+    return cov;
+}
+
+void zk_text(Canvas& c, int x, int y, int w, int h, uint32_t rgb)
+{
+    std::vector<uint8_t> cov = zk_glyphs(w, h);
+    c.coverage(cov.data(), w, h, x, y, rgb, 256);
+}
+
+void zk_page(Layer& l, int kind)
+{
+    int w = kPortraitW, h = kPortraitH, pitch = h / 9, text = std::max(6, pitch * 2 / 5);
+    Canvas c(l);
+    c.ground(kScreen, tok::color_bg);
+    if (kind == 0) {
+        int tile = w * 10 / 34, gap = (w - 3 * tile) / 4;
+        std::vector<uint32_t> art((size_t)tile * tile);
+        for (int y = gap; y < h; y += tile + 3 * gap)
+            for (int col = 0; col < 3; col++) {
+                noise(art.data(), art.size());
+                int x = gap + col * (tile + gap);
+                c.blit(Image::from_portrait(art.data(), tile, tile), x, y);
+                zk_text(c, x, y + tile + gap / 2, tile, text, 0xFFFFFF);
+            }
+        return;
+    }
+    for (int y = 0; y < h; y += pitch) {
+        if (kind == 2) {
+            c.blend(Rect{0, y, w, y + pitch - 2}, 0xFFFFFF, 24);
+            c.fill_aa({0, (y + pitch - 2) * 64 + 21, w * 64, (y + pitch - 1) * 64 + 13}, 0x808080, 256);
+        }
+        zk_text(c, w / 12, y + pitch / 8, w * 2 / 3, text, 0xFFFFFF);
+        zk_text(c, w / 12, y + pitch / 2, w / 2, text * 3 / 4, 0x9A9A9A);
+    }
+}
+
+void zk_forms()
+{
+    const char* names[] = {"albums", "songs", "rows"};
+    Layer page;
+    Buffer d;
+    Surface ds = d.surface();
+    Canvas dc(ds);
+    Rect content{0, kPortraitH * 3 / 10, kPortraitW, kPortraitH};
+    int ox = kPortraitW / 2, oy = kPortraitH * 39 / 80;
+    for (int kind = 0; kind < 3; kind++) {
+        zk_page(page, kind);
+        Surface ls = page.surface();
+        for (double s : {0.71, 0.9, 0.99, 1.0}) {
+            fx f = (fx)(s * kOne + 0.5), tx = fx_int(ox) - fx_mul(f, fx_int(ox));
+            fx ty = fx_int(oy) - fx_mul(f, fx_int(oy));
+            char name[64];
+            for (int a : {256, 128}) {
+                snprintf(name, sizeof name, "zk rect %s %.2f a%d", names[kind], s, a);
+                bench(name, kPx, [&] {
+                    blend_scaled_rect(ls, page.mask.data(), content, ds, kScreen, f, tx, ty, tok::color_bg, a, true);
+                });
+            }
+            snprintf(name, sizeof name, "zk step %s %.2f", names[kind], s);
+            bench(name, kPx, [&] {
+                for (int y = 0; y < kPortraitH; y++)
+                    dc.blend(Rect{0, y, kPortraitW, y + 1}, 0x101828 + (uint32_t)(y & 15), 256);
+                blend_scaled_rect(ls, page.mask.data(), content, ds, kScreen, f, tx, ty, tok::color_bg, 256, true);
+            });
+        }
+    }
+    zk_page(page, 1);
+    Surface ss = page.surface();
+    std::vector<WarpRow> rows((size_t)kPortraitW);
+    int dp = kPortraitW * 23 / 10;
+    const struct {
+        const char* name;
+        int hinge, eye;
+        double ang[3];
+        int n;
+    } legs[] = {{"out", -kPortraitW * 63 / 100, kPortraitH * 492 / 1000, {3.5, 18.6, 29.5}, 3},
+                {"in", kPortraitW * 103 / 1000, kPortraitH * 464 / 1000, {-22.0, 0, 0}, 1}};
+    for (const auto& leg : legs)
+        for (int k = 0; k < leg.n; k++)
+            for (int a : {256, 128}) {
+                char name[64];
+                turnstile_rows((fx)(leg.ang[k] * kOne), leg.hinge, dp, rows.data());
+                snprintf(name, sizeof name, "zk warp %s %.1f a%d", leg.name, leg.ang[k], a);
+                bench(name, kPx, [&] { warp(ss, ds, rows.data(), tok::color_bg, a, true, leg.eye); });
+                snprintf(name, sizeof name, "zk warp %s top %.1f a%d", leg.name, leg.ang[k], a);
+                bench(name, kPx, [&] { warp(ss, ds, rows.data(), tok::color_bg, a, true); });
+            }
+    int ww = kPortraitW * 4, wh = kPortraitH / 2;
+    Rect wr{0, 0, ww, wh};
+    LayerT<LiveF, LiveL> word(ww, wh);
+    Canvas wc(word);
+    wc.ground(wr, tok::color_bg);
+    zk_text(wc, 0, 0, ww, wh, 0xFFFFFF);
+    std::vector<uint8_t> cov = zk_glyphs(ww, wh);
+    MipLevel c1, t1;
+    MipBlocks c0;
+    bench("zk word build color", ww * wh, [&] {
+        mip_build(word.surface(), word.mask.data(), wr, tok::color_bg, c1);
+        mip_blocks(word.surface(), word.mask.data(), wr, tok::color_bg, wr, c0);
+    });
+    bench("zk word build tint", ww * wh, [&] { mip_build(cov.data(), (size_t)ww, wr, 0xFFFFFF, t1); });
+    MipLayer color{mip_view(word.surface(), word.mask.data(), wr, tok::color_bg, &c0), mip_view(c1)};
+    MipLayer tint{mip_cover(cov.data(), (size_t)ww, wr, 0xFFFFFF), mip_view(t1)};
+    MipScratch sc;
+    for (double s : {1.0, 0.96, 0.6, 0.3}) {
+        Projection pr;
+        pr.scale = (fx)(s * kOne);
+        pr.x = -(fx)(kPortraitW * kOne / 10);
+        pr.y = (fx)(kPortraitH * kOne / 20);
+        int lv = mip_pick(wr, pr, kMipSwitch);
+        char name[64];
+        snprintf(name, sizeof name, "zk word color %.2f l%d", s, lv);
+        bench(name, kPx, [&] { mip_menu(color, ds, pr, mip_alpha<LiveF>(256), MipForm::Nearest, lv, sc); });
+        snprintf(name, sizeof name, "zk word tint %.2f l%d", s, lv);
+        bench(name, kPx, [&] { mip_menu(tint, ds, pr, mip_alpha<LiveF>(256), MipForm::Nearest, lv, sc); });
+    }
+    bench("zk ground", kPx, [&] { dc.ground(kScreen, tok::color_bg); });
+    bench("zk strips a256", kPx, [&] {
+        for (int y = 0; y < kPortraitH; y++)
+            dc.blend(Rect{0, y, kPortraitW, y + 1}, 0x101828 + (uint32_t)(y & 15), 256);
+    });
+}
+#endif
+
 int main(int argc, char** argv)
 {
     bool fb = true, x32 = true, coh = true;
@@ -2702,6 +2841,14 @@ int main(int argc, char** argv)
             np_forms();
             return 0;
         }
+#ifndef FD_ROT
+        if (!strcmp(argv[i], "zk")) {
+            printf("gfxbench zk %dx%d, %d px, median of %d runs\n", kPortraitW, kPortraitH, kPx, kRuns);
+            cpu_clock();
+            zk_forms();
+            return 0;
+        }
+#endif
         if (!strcmp(argv[i], "perf")) {
             printf("gfxbench perf %dx%d, %d px\n", kPortraitW, kPortraitH, kPx);
             clock_costs();

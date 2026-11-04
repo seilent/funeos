@@ -32,6 +32,7 @@ public:
     bool animating(int64_t now) const;
     bool idle(int64_t now) const;
     bool header_hit(fx x, fx y) const { return chrome().header_hit(x, y); }
+    const Chrome& chrome() const { return chromes_[stage_]; }
     bool pressed_item() const { return eq_pane().pressed_item(); }
     void cancel_touch();
     void invalidate() { dirty_ = true; }
@@ -63,7 +64,6 @@ private:
     Chrome chromes_[2];
     int stage_ = 0;
     Chrome& chrome() { return chromes_[stage_]; }
-    const Chrome& chrome() const { return chromes_[stage_]; }
     PivotMotion motion_;
     Surface scratch_;
     EqPane panes_[kEqOutputs];

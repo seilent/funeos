@@ -78,6 +78,7 @@ public:
 
     SvcPage(Fonts& f, TileCache& t, GlyphCache& g, Mode m) : DetailPage(f, t, g), mode_(m) {}
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
+    const Chrome& chrome() const { return chrome_; }
     void start();
     void set_send(SvcSend* s) { send_ = s; }
     void open_hub(const SvcView& v, int64_t now, bool radio = false);

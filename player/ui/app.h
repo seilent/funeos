@@ -71,6 +71,14 @@ enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 
+struct StackEntry {
+    PageId id = PageId::Hub;
+    bool from = false;
+    PageId src = PageId::Hub;
+    int pivot = -1;
+    std::string word;
+};
+
 struct BandStep {
     std::string text;
     bool count = false;
@@ -151,9 +159,10 @@ public:
     }
     bool animating() const;
     Phase phase() const { return phase_; }
-    PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back(); }
+    PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back().id; }
     const char* page_name() const;
     size_t depth() const { return stack_.size(); }
+    const StackEntry& stack_entry(size_t i) const { return stack_[i]; }
     ArtistPage& artist_page() { return artist_; }
     const GlyphCache& glyphs() const { return glyphs_; }
     const std::vector<Icon>& icons() const { return icons_; }
@@ -1076,6 +1085,11 @@ private:
     bool pan_pressed(const Event& e) const { return e.pressed() >= pan_from_ && e.pressed() < pan_until_; }
     bool continuation(const Event& e) const;
     bool motion_input(const Event& e, int64_t now);
+    void stack_root(PageId id);
+    void stack_push(PageId id, PageId src);
+    void stack_pop();
+    void stack_erase(size_t from, size_t to);
+    void stack_remove(PageId id);
     void exit_stack();
     void turn_land(int64_t now);
     void np_end();
@@ -1260,7 +1274,10 @@ private:
         return (phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Page || phase_ == Phase::Np;
     }
     void qp_dirty();
-    bool in_stack(PageId id) const { return std::find(stack_.begin(), stack_.end(), id) != stack_.end(); }
+    bool in_stack(PageId id) const
+    {
+        return std::any_of(stack_.begin(), stack_.end(), [id](const StackEntry& s) { return s.id == id; });
+    }
     bool status_shown() const { return phase_ == Phase::Np || (phase_ == Phase::Page && top() == PageId::Album); }
     void ensure_sprites(int64_t now);
     void render_menu_layer(int64_t now, int watermark_a, int64_t press_at);
@@ -1404,6 +1421,7 @@ private:
     bool phone_key(const Event& e);
     bool pivot_key(const Event& e, int64_t now);
     bool pivot_page(PageId id) const;
+    const Chrome* page_chrome(PageId id) const;
     bool turn_target(PageId& id) const;
     bool switch_pivot_of(PageId id, int d, int64_t now);
     void home_pan(int d, int64_t now);
@@ -1489,7 +1507,7 @@ private:
     int64_t now_ = 0;
     bool full_ = true;
     bool page_full_ = true;
-    std::vector<PageId> stack_;
+    std::vector<StackEntry> stack_;
     PageId pending_page_ = PageId::Hub, turn_from_ = PageId::Hub;
     bool popping_ = false;
     Turn turn_ = Turn::In80;

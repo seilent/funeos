@@ -21,6 +21,7 @@ class Chrome {
 public:
     void measure(Fonts& f, const char* word, std::vector<const char*> pivots);
     int pivots() const { return (int)names_.size(); }
+    const char* name(int i) const { return names_[i]; }
     int active() const { return active_; }
     void set_active(int i)
     {

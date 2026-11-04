@@ -232,6 +232,7 @@ public:
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
     bool idle(int64_t now) const;
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
+    const Chrome& chrome() const { return chrome_; }
     bool pressed_item() const { return down_ && !drag_ && down_row_ >= 0; }
     void cancel_touch();
     void invalidate() { dirty_ = true; }

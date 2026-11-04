@@ -132,6 +132,7 @@ class HistoryPage : public DetailPage {
 public:
     HistoryPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
+    const Chrome& chrome() const { return chrome_; }
     void start();
     void open(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest, int64_t now,
               const SvcRecent& svc = {});

@@ -57,6 +57,7 @@ public:
     int64_t wake_at(int64_t now) const;
     bool pressed_item() const;
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
+    const Chrome& chrome() const { return chrome_; }
     bool header_pressed() const;
     bool headset_target(std::string& path, std::string& name) const;
     bool phone_target(std::string& path, std::string& name) const;

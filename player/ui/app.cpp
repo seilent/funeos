@@ -2764,8 +2764,8 @@ bool App::radio_possible() const { return wifi_send_ && !storage_ && wifi_page_.
 void App::page_hold_tick(int64_t now)
 {
     auto shown = [&](const std::string& id) {
-        for (PageId p : stack_)
-            if (SvcPage* s = svc_on(p))
+        for (const StackEntry& e : stack_)
+            if (SvcPage* s = svc_on(e.id))
                 if (s->shown() && s->id() == id)
                     return true;
         return false;
@@ -2779,17 +2779,17 @@ void App::page_hold_tick(int64_t now)
             svc_send_->pages_gone(*it);
         it = page_ids_.erase(it);
     }
-    for (PageId p : stack_)
-        if (SvcPage* s = svc_on(p))
+    for (const StackEntry& e : stack_)
+        if (SvcPage* s = svc_on(e.id))
             if (s->shown() && std::find(page_ids_.begin(), page_ids_.end(), s->id()) == page_ids_.end())
                 page_ids_.push_back(s->id());
     if (!net_hold_)
         return;
     SvcPage* pg = nullptr;
     PageId on = PageId::Hub;
-    for (auto it = stack_.rbegin(); it != stack_.rend() && !pg && *it != PageId::Np; ++it) {
-        pg = svc_on(*it);
-        on = *it;
+    for (auto it = stack_.rbegin(); it != stack_.rend() && !pg && it->id != PageId::Np; ++it) {
+        pg = svc_on(it->id);
+        on = it->id;
     }
     bool moved = pg && (on != page_gave_on_ || pg->pivot() != page_gave_pivot_);
     if (page_gave_ >= 0 && (last_input_ > page_gave_ || moved))
@@ -3677,13 +3677,13 @@ void App::leave_tiles(PageId id)
 void App::leave_pages(size_t from, size_t to, int64_t now)
 {
     for (size_t i = from; i < to; i++) {
-        page_leave(stack_[i], now);
-        leave_tiles(stack_[i]);
-        if (stack_[i] == PageId::Eq)
+        page_leave(stack_[i].id, now);
+        leave_tiles(stack_[i].id);
+        if (stack_[i].id == PageId::Eq)
             eq_.confirm();
-        if (stack_[i] == PageId::Bt)
+        if (stack_[i].id == PageId::Bt)
             bt_page_.eq_pane().confirm();
-        if (stack_[i] == PageId::UsbDac)
+        if (stack_[i].id == PageId::UsbDac)
             usb_dac_page_.eq_pane().confirm();
     }
 }
@@ -3754,18 +3754,53 @@ void App::settle_phase()
     full_redraw();
 }
 
+void App::stack_root(PageId id) { stack_.assign(1, StackEntry{id}); }
+
+void App::stack_push(PageId id, PageId src)
+{
+    StackEntry e{id};
+    if (!stack_.empty() && top() == src) {
+        e.from = true;
+        e.src = src;
+        const Chrome* c = pivot_page(src) ? page_chrome(src) : nullptr;
+        if (c && c->active() >= 0 && c->active() < c->pivots()) {
+            e.pivot = c->active();
+            e.word = c->name(e.pivot);
+        }
+    }
+    stack_.push_back(std::move(e));
+}
+
+void App::stack_pop() { stack_.pop_back(); }
+
+void App::stack_erase(size_t from, size_t to)
+{
+    if (from < to && to < stack_.size())
+        stack_[to] = StackEntry{stack_[to].id};
+    stack_.erase(stack_.begin() + from, stack_.begin() + to);
+}
+
+void App::stack_remove(PageId id)
+{
+    for (size_t i = 1; i < stack_.size(); i++)
+        if (stack_[i - 1].id == id)
+            stack_[i] = StackEntry{stack_[i].id};
+    stack_.erase(std::remove_if(stack_.begin(), stack_.end(), [id](const StackEntry& s) { return s.id == id; }),
+                 stack_.end());
+}
+
 void App::exit_stack()
 {
     if (phase_ == Phase::HomeExit) {
         retry_ = false;
-        stack_.assign(1, pending_page_);
+        stack_root(pending_page_);
     } else if (popping_) {
-        stack_.pop_back();
+        stack_pop();
         device_pop_ = false;
     } else {
         if (replacing_)
-            stack_.pop_back();
-        stack_.push_back(pending_page_);
+            stack_pop();
+        stack_push(pending_page_, turn_from_);
     }
     replacing_ = false;
 }
@@ -3802,14 +3837,14 @@ void App::np_end()
     std::vector<uint8_t>().swap(np_alpha_);
     if (phase_ == Phase::NpEnter) {
         if (pair_np_ >= 0) {
-            stack_.resize(std::min(stack_.size(), (size_t)pair_np_));
+            stack_erase(std::min(stack_.size(), (size_t)pair_np_), stack_.size());
             if (stack_.empty())
                 home_under(now_);
             if (!in_stack(PageId::Hub))
                 hub_.folder_root(now_);
             pair_np_ = -1;
         }
-        stack_.push_back(PageId::Np);
+        stack_push(PageId::Np, turn_from_);
     }
 }
 
@@ -3967,13 +4002,13 @@ void App::card_gone(int64_t now)
         return;
     gone_pop_ = false;
     size_t i = stack_.size() - 1;
-    while (i > 0 && music(stack_[i - 1]))
+    while (i > 0 && music(stack_[i - 1].id))
         i--;
     if (i > 0) {
-        pd_page(stack_[i - 1], now);
+        pd_page(stack_[i - 1].id, now);
         return;
     }
-    stack_.erase(stack_.begin(), stack_.end() - 1);
+    stack_erase(0, stack_.size() - 1);
     pop_page(now);
 }
 
@@ -6996,7 +7031,7 @@ void App::rescan_tick(int64_t now)
             pop_page(now);
         } else {
             bool shown = top() == PageId::Rescan;
-            stack_.erase(std::remove(stack_.begin(), stack_.end(), PageId::Rescan), stack_.end());
+            stack_remove(PageId::Rescan);
             if (shown) {
                 settings_.set_info(settings_info(), now);
                 full_redraw();
@@ -9971,7 +10006,7 @@ void App::leave_held(int64_t now)
 void App::leave_mode_page(PageId id)
 {
     (id == PageId::Bt ? bt_page_.eq_pane() : usb_dac_page_.eq_pane()).confirm();
-    stack_.erase(std::remove(stack_.begin(), stack_.end(), id), stack_.end());
+    stack_remove(id);
 }
 
 void App::user_back(int64_t now)
@@ -12853,6 +12888,7 @@ void App::open_now_playing(int64_t now)
     fonts_.begin_frame(-1);
     np_layer(now);
     fonts_.begin_frame(kGlyphCap);
+    turn_from_ = top();
     phase_ = Phase::NpEnter;
     phase_start_ = now;
     motion_begin(now);
@@ -12866,7 +12902,7 @@ void App::close_now_playing(int64_t now)
     turns_++;
     end_np_fade();
     strip_.drop();
-    stack_.pop_back();
+    stack_pop();
     show_page_thumb(now);
     snapshot_page(now, false);
     np_.hold_dim(now);
@@ -13068,7 +13104,7 @@ void App::pd_page(PageId id, int64_t now)
     bool np = phase_ == Phase::Np;
     int n = (int)stack_.size(), at = -1;
     for (int i = np ? n - 2 : n - 1; i >= 0 && at < 0; i--)
-        if (stack_[(size_t)i] == id)
+        if (stack_[(size_t)i].id == id)
             at = i;
     if (at < 0) {
         push_page(id, now);
@@ -13077,8 +13113,8 @@ void App::pd_page(PageId id, int64_t now)
     if (!np && at == n - 1)
         return;
     for (int i = at + 1; i < n - 1; i++)
-        page_leave(stack_[(size_t)i], now);
-    stack_.erase(stack_.begin() + at + 1, stack_.end() - 1);
+        page_leave(stack_[(size_t)i].id, now);
+    stack_erase((size_t)at + 1, stack_.size() - 1);
     if (np)
         close_now_playing(now);
     else
@@ -13162,7 +13198,10 @@ void App::go_np(int64_t now)
         return;
     }
     auto last = [this](PageId id) {
-        return (int)(std::find(stack_.rbegin(), stack_.rend(), id).base() - stack_.begin()) - 1;
+        int i = (int)stack_.size() - 1;
+        while (i >= 0 && stack_[(size_t)i].id != id)
+            i--;
+        return i;
     };
     int np = last(PageId::Np), bt = last(PageId::Bt);
     if (np >= 0 && !(bt > np && gate_shut(PageId::Bt)))
@@ -15149,6 +15188,35 @@ bool App::pivot_page(PageId id) const
            (id == PageId::Service && svc_page_.pivots() > 1) || id == PageId::SvcArtist;
 }
 
+const Chrome* App::page_chrome(PageId id) const
+{
+    switch (id) {
+    case PageId::Hub:
+    case PageId::Search:
+        return &hub_at(id).chrome();
+    case PageId::Artist:
+        return &artist_.chrome();
+    case PageId::History:
+        return &history_.chrome();
+    case PageId::Eq:
+        return &eq_.chrome();
+    case PageId::Bt:
+        return &bt_page_.chrome();
+    case PageId::UsbDac:
+        return &usb_dac_page_.chrome();
+    case PageId::Wifi:
+        return &wifi_page_.chrome();
+    case PageId::Settings:
+        return &settings_.chrome();
+    case PageId::Service:
+        return &svc_page_.chrome();
+    case PageId::SvcArtist:
+        return &svc_artist_.chrome();
+    default:
+        return nullptr;
+    }
+}
+
 bool App::turn_target(PageId& id) const
 {
     switch (phase_) {
@@ -15165,7 +15233,7 @@ bool App::turn_target(PageId& id) const
         }
         if (stack_.size() < 2)
             return false;
-        id = stack_[stack_.size() - 2];
+        id = stack_[stack_.size() - 2].id;
         return true;
     default:
         return false;
@@ -16067,15 +16135,17 @@ void App::pair_leave(int64_t now)
     int64_t at = pair_leave_at(now);
     if (at < 0 || at > now)
         return;
-    size_t page = (size_t)(std::find(stack_.begin(), stack_.end(), PageId::CompanionPair) - stack_.begin());
+    size_t page = 0;
+    while (page < stack_.size() && stack_[page].id != PageId::CompanionPair)
+        page++;
     size_t from = 0;
     for (size_t i = 0; i < page; i++)
-        if (stack_[i] == PageId::Bt && gate_shut(PageId::Bt))
+        if (stack_[i].id == PageId::Bt && gate_shut(PageId::Bt))
             from = i + 1;
     if (top() != PageId::CompanionPair) {
         leave_pages(from, page + 1, now);
-        stack_.erase(stack_.begin() + from, stack_.begin() + page + 1);
-        if (stack_.front() == PageId::Np)
+        stack_erase(from, page + 1);
+        if (stack_.front().id == PageId::Np)
             home_under(now);
         if (!in_stack(PageId::Hub))
             hub_.folder_root(now);
@@ -16471,7 +16541,12 @@ PageId App::jump_mode() const
 bool App::jump_blocked(PageId to) const
 {
     PageId mode = jump_mode();
-    auto at = [this](PageId id) { return (int)(std::find(stack_.begin(), stack_.end(), id) - stack_.begin()); };
+    auto at = [this](PageId id) {
+        int i = 0;
+        while (i < (int)stack_.size() && stack_[(size_t)i].id != id)
+            i++;
+        return i;
+    };
     bool kept = mode == to || (in_stack(to) && at(to) > at(mode));
     return mode != PageId::Hub && gate_shut(mode) && !kept;
 }
@@ -16559,13 +16634,13 @@ void App::go_home(int64_t now)
     bt_page_.eq_pane().confirm();
     usb_dac_page_.eq_pane().confirm();
     if (phase_ == Phase::Np) {
-        stack_.assign(1, PageId::Np);
+        stack_root(PageId::Np);
         home_under(now);
         close_now_playing(now);
         hub_.folder_root(now);
         return;
     }
-    stack_.assign(1, top());
+    stack_root(top());
     pop_page(now);
     turn_ = Turn::Out50;
     hub_.folder_root(now);
@@ -16629,7 +16704,7 @@ unsigned App::nav_next_set() const
     if (phase_ == Phase::PageExit && popping_) {
         if (stack_.size() < 2)
             return 0;
-        to = stack_[stack_.size() - 2];
+        to = stack_[stack_.size() - 2].id;
     }
     return to == PageId::Np ? 0 : nav_set_of(false, to);
 }

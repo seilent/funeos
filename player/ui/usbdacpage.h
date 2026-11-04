@@ -59,6 +59,7 @@ public:
     int64_t wake_at(int64_t now) const;
     bool pressed_item() const { return pivot_ == Eq && eq_.pressed_item(); }
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
+    const Chrome& chrome() const { return chrome_; }
     bool header_pressed() const;
     void cancel_touch();
     void land();

@@ -475,6 +475,7 @@ public:
     {
         np_.shot_text(title, next, set_next);
     }
+    void shot_np_view(const std::string& artist, uint32_t dur) { np_.shot_view(artist, dur); }
     void shot_bt_glyph()
     {
         bt_glyph_ = true;
@@ -1399,7 +1400,7 @@ private:
     };
     bool holds() const { return fonts_.worker() && !holds_off_; }
     void warm_list(std::vector<WarmText> l, Need n, bool hub = false);
-    void warm_track(uint32_t t, uint32_t next, Need n, bool toast);
+    void warm_track(uint32_t t, uint32_t ahead, Need n, bool toast);
     void warm_hub();
     void warm_home();
     void warm_tick(int64_t now);

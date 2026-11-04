@@ -99,10 +99,19 @@ void draw_art_tile(Canvas& c, const Image* img, Rect t, int border, const Zoom& 
 void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, const Zoom& z);
 
 enum class PlayState { None, Playing, Paused };
-Rect status_rect();
+struct StatusBox {
+    fx top, height, right, gap, left, battery_w, battery_h, text;
+};
+inline constexpr StatusBox kStatus{tok::statusTop, tok::statusHeight, tok::edge, tok::statusGap,
+                                   tok::backRingX + tok::backRing, 0, 0, tok::type_time_size};
+inline constexpr StatusBox kNpStatus{tok::npStatusTop, tok::npStatusHeight, tok::npStatusRight, tok::npStatusGap,
+                                     tok::npBackRingX + tok::npBackRing, tok::npStatusBatteryW, tok::npStatusBatteryH,
+                                     tok::npStatusText};
+Rect status_rect(const StatusBox& box = kStatus);
 bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a256, bool bluetooth = false,
-                 const std::string& clock = "", bool percent = false, int wifi = -1, int volume = -1);
-void status_icons(std::vector<Icon>& out);
+                 const std::string& clock = "", bool percent = false, int wifi = -1, int volume = -1,
+                 const StatusBox& box = kStatus);
+void status_icons(std::vector<Icon>& out, const StatusBox& box = kStatus);
 void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a256, fx press = kOne);
 void wifi_icons(std::vector<Icon>& out, int size);
 void draw_mic(Canvas& c, GlyphCache& g, int size, int cx, int cy, int a256, fx scale = kOne);

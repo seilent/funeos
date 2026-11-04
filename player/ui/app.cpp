@@ -292,6 +292,7 @@ void App::start(int64_t now)
     fonts_.input();
     set_content_bottom(nav_bottom());
     nav_.set_order(prefs().nav_order);
+    np_.set_nav(prefs().nav_bar);
     fonts_.begin_frame(-1);
     {
         Scope scope(Fit::Std, "home");
@@ -1425,6 +1426,7 @@ void App::start_icons()
     icon_press_at_ = icons_.size();
     std::vector<Icon> pressed;
     back_ring_press_icons(pressed);
+    back_ring_press_icons(pressed, kNpBackRing);
     PullDown::icons(pressed);
     if (nav_on())
         NavBar::press_icons(pressed, prefs().nav_button);
@@ -5443,6 +5445,7 @@ void App::set_prefs(PrefStore* p)
     eqs_.relist(eq_card_);
     apply_eq();
     nav_.set_order(prefs().nav_order);
+    np_.set_nav(prefs().nav_bar);
     if (started_ && nav_bottom() != content_bottom())
         nav_layout();
 }
@@ -5587,6 +5590,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
         full_redraw();
     }
     nav_.set_order(p.nav_order);
+    np_.set_nav(p.nav_bar);
     if (!p.nav_bar)
         strip_.drop();
     if (nav_bottom() != content_bottom())
@@ -10162,11 +10166,11 @@ bool App::header_word(fx x, fx y) const
 
 bool App::back_target(fx x, fx y, int64_t now) const
 {
-    if (phase_ == Phase::NpExit && back_ring_hit(x, y))
+    if (phase_ == Phase::NpExit && back_ring_hit(x, y, kNpBackRing))
         return true;
     if (phase_ == Phase::PageExit &&
-        (((top() == PageId::Album || top() == PageId::SvcAlbum || top() == PageId::Np) && back_ring_hit(x, y)) ||
-         header_word(x, y)))
+        (((top() == PageId::Album || top() == PageId::SvcAlbum) && back_ring_hit(x, y)) ||
+         (top() == PageId::Np && back_ring_hit(x, y, kNpBackRing)) || header_word(x, y)))
         return true;
     bool band = bar_over() && y >= NavBar::top();
     if (over_ == Over::Sheet && over_motion() && !over_closing_ && !band) {
@@ -11468,7 +11472,7 @@ void App::warm_list(std::vector<WarmText> l, Need n, bool hub)
         q.pop_front();
 }
 
-void App::warm_track(uint32_t t, uint32_t next, Need n, bool toast)
+void App::warm_track(uint32_t t, uint32_t ahead, Need n, bool toast)
 {
     if (!player_ || t == kNone)
         return;
@@ -11479,7 +11483,12 @@ void App::warm_track(uint32_t t, uint32_t next, Need n, bool toast)
     if (toast)
         Toast::warm(v.artist, v.title, l);
     PullDown::warm_track(v.artist, v.title, false, l);
-    np_.warm(v.artist, v.album, v.title, next == kNone ? std::string() : player_->info(next).title, l);
+    std::vector<std::string> next;
+    for (uint32_t i = 0; ahead && i < (uint32_t)(tok::npNextCount >> kFxBits); i++) {
+        uint32_t x = player_->upcoming_track(ahead + i);
+        next.push_back(x == kNone ? std::string() : player_->info(x).title);
+    }
+    np_.warm(v.artist, v.album, v.title, next, l);
     Hub::warm_track(v.title, v.artist, l);
     VolumeHud::warm(v.artist, v.title, l);
     Saver::warm(v.title, v.artist, v.album, l);
@@ -11532,8 +11541,8 @@ void App::warm_tick(int64_t now)
             warm_cur_ = player_->track();
             warm_rev_ = player_->queue_rev();
             warm_next_ = player_->upcoming_track(1);
-            warm_track(warm_cur_, warm_next_, Need::Predicted, true);
-            warm_track(warm_next_, player_->upcoming_track(2), Need::Warm, true);
+            warm_track(warm_cur_, 1, Need::Predicted, true);
+            warm_track(warm_next_, 2, Need::Warm, true);
         }
         warm_hub();
         warm_home();
@@ -11559,19 +11568,19 @@ void App::warm_tick(int64_t now)
     uint32_t cur = player_->track();
     if (cur != warm_cur_ || player_->queue_rev() != warm_rev_) {
         if (cur != warm_cur_)
-            warm_track(cur, player_->upcoming_track(1), Need::Predicted, false);
+            warm_track(cur, 1, Need::Predicted, false);
         warm_cur_ = cur;
         warm_rev_ = player_->queue_rev();
         uint32_t next = player_->upcoming_track(1);
         if (next != warm_next_) {
             warm_next_ = next;
-            warm_track(next, player_->upcoming_track(2), Need::Warm, true);
+            warm_track(next, 2, Need::Warm, true);
         }
     }
     uint32_t b = player_->build_track();
     if (b != warm_build_) {
         warm_build_ = b;
-        warm_track(b, kNone, Need::Predicted, true);
+        warm_track(b, 0, Need::Predicted, true);
     }
     if (over_ == Over::PullDown && !pull_.closing()) {
         std::string artist, title;
@@ -16889,7 +16898,9 @@ void App::draw_strip(Canvas& c, int64_t now)
         return;
     c.blend(Rect{0, px(NavBar::top()) + l.y, kPortraitW, kPortraitH + l.y}, tok::color_black,
             alpha256(fx_mul(e, tok::scrim_overlay_alpha)));
+    nav_.set_rings(true);
     nav_.draw(c, glyphs_, l, alpha256(e));
+    nav_.set_rings(false);
 }
 
 bool App::strip_hit(const Event& in, int64_t now) const
@@ -16927,7 +16938,9 @@ bool App::bar_touch(const Event& in, int64_t now, int& act)
             return true;
         fx a[NavBar::kSlots];
         nav_alpha(now, a);
+        nav_.set_rings(np);
         bar_slot_ = nav_.hit(e.x, e.y, a);
+        nav_.set_rings(false);
         if (bar_slot_ >= 0)
             nav_.press.down(bar_slot_, now);
         return true;

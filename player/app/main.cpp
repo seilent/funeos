@@ -5893,6 +5893,14 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         if (up >= 0)
             acts.push_back({at + up, [touch](int t) { touch(Ev::TouchUp, t); }});
         end = at + (phase == "rest" ? 0 : phase == "down" ? 50 : phase == "held" ? 150 : phase == "up" ? 650 : 200);
+#ifndef FD_ALSA
+    } else if (kind == "npartist" || kind == "nphour") {
+        int at = now_playing(1, 1) + 1000;
+        bool hour = kind == "nphour";
+        acts.push_back(
+            {at, [&app, hour](int) { app.shot_np_view(hour ? "" : "Wayfare, Ray-K (Tomes)", hour ? 3601000 : 0); }});
+        end = at + num(1, 1000);
+#endif
     } else if (kind == "nptitle" || kind == "npswap") {
         int at = now_playing(1, 1) + 1000;
         if (kind == "nptitle") {
@@ -6758,7 +6766,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback], scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
+                        "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "

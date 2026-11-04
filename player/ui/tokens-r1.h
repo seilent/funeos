@@ -120,7 +120,7 @@ inline constexpr Token kTokens[] = {
     {"type.npNext.style", "Light", "style", 0},
     {"type.npNext.case", "mixed", "case", 0},
     {"type.npNext.alpha", "0.6", "alpha", 39322},
-    {"type.npCount.size", "13", "u", 851968},
+    {"type.npCount.size", "9.45", "u", 619315},
     {"type.npCount.style", "Light", "style", 0},
     {"type.npCount.case", "upper", "case", 0},
     {"type.npCount.alpha", "0.6", "alpha", 39322},
@@ -128,6 +128,26 @@ inline constexpr Token kTokens[] = {
     {"type.time.style", "Regular", "style", 0},
     {"type.time.case", "mixed", "case", 0},
     {"type.time.alpha", "0.85", "alpha", 55706},
+    {"type.npViewArtist.size", "23.8", "u", 1559757},
+    {"type.npViewArtist.style", "Bold", "style", 0},
+    {"type.npViewArtist.case", "upper", "case", 0},
+    {"type.npViewArtist.alpha", "1.0", "alpha", 65536},
+    {"type.npViewAlbum.size", "23.8", "u", 1559757},
+    {"type.npViewAlbum.style", "Regular", "style", 0},
+    {"type.npViewAlbum.case", "upper", "case", 0},
+    {"type.npViewAlbum.alpha", "0.85", "alpha", 55706},
+    {"type.npViewTitle.size", "20.3", "u", 1330381},
+    {"type.npViewTitle.style", "Regular", "style", 0},
+    {"type.npViewTitle.case", "mixed", "case", 0},
+    {"type.npViewTitle.alpha", "1.0", "alpha", 65536},
+    {"type.npViewNext.size", "9.45", "u", 619315},
+    {"type.npViewNext.style", "Light", "style", 0},
+    {"type.npViewNext.case", "mixed", "case", 0},
+    {"type.npViewNext.alpha", "0.6", "alpha", 39322},
+    {"type.npViewTime.size", "13.5", "u", 884736},
+    {"type.npViewTime.style", "Bold", "style", 0},
+    {"type.npViewTime.case", "mixed", "case", 0},
+    {"type.npViewTime.alpha", "0.85", "alpha", 55706},
     {"type.overlayNumber.size", "48", "u", 3145728},
     {"type.overlayNumber.style", "Light", "style", 0},
     {"type.overlayNumber.alpha", "0.6", "alpha", 39322},
@@ -328,29 +348,47 @@ inline constexpr Token kTokens[] = {
     {"backRingStroke", "4", "u", 262144},
     {"backRingX", "-6", "u", -393216},
     {"backRingY", "-15", "u", -983040},
+    {"npBackRing", "68.7", "u", 4502323},
+    {"npBackRingStroke", "5.2", "u", 340787},
+    {"npBackRingX", "-3.9", "u", -255590},
+    {"npBackRingY", "-14.4", "u", -943718},
+    {"npBackGlyph", "42.5", "u", 2785280},
     {"touchSlop", "25", "u", 1638400},
     {"flingCap", "2000", "u_per_s", 131072000},
     {"flingStop", "1", "u_per_s", 65536},
     {"flingMin", "50", "u_per_s", 3276800},
     {"npTextTop", "86", "u", 5636096},
     {"npAlbumBaseline", "110", "u", 7208960},
-    {"npFromBaseline", "66", "u", 4325376},
-    {"npArtTop", "124", "u", 8126464},
-    {"npArt", "156", "u", 10223616},
-    {"npProgressY", "280", "u", 18350080},
+    {"npArtistY", "87.5", "u", 5734400},
+    {"npAlbumY", "111.9", "u", 7333478},
+    {"npFromBaseline", "67.5", "u", 4423680},
+    {"npArtTop", "117.2", "u", 7680819},
+    {"npArt", "149.4", "u", 9791078},
+    {"npProgressY", "266.6", "u", 17471898},
     {"npProgressThick", "2", "u", 131072},
     {"npTimeDrop", "14", "u", 917504},
-    {"npTitleY", "318", "u", 20840448},
-    {"npTextX", "16", "u", 1048576},
-    {"npNextIndent", "40", "u", 2621440},
+    {"npBarHeight", "2.6", "u", 170394},
+    {"npTimeBaseline", "15.9", "u", 1042022},
+    {"npTitleY", "306.1", "u", 20060570},
+    {"npTextX", "14.3", "u", 937165},
+    {"npArtX", "14.1", "u", 924058},
+    {"npTextRight", "221.5", "u", 14516224},
+    {"npNextIndent", "35.7", "u", 2339635},
     {"npNextPitch", "18", "u", 1179648},
-    {"npNextCount", "1", "count", 65536},
-    {"npRing", "32", "u", 2097152},
-    {"npRingStroke", "3", "u", 196608},
-    {"npRingY", "360", "u", 23592960},
+    {"npNextDrop", "15.2", "u", 996147},
+    {"npNextLinePitch", "11.8", "u", 773325},
+    {"npNextCount", "3", "count", 196608},
+    {"npNextNavCount", "2", "count", 131072},
+    {"npRing", "29.7", "u", 1946419},
+    {"npRingStroke", "2.5", "u", 163840},
+    {"npRingY", "371.8", "u", 24366285},
+    {"npRingNavY", "361.15", "u", 23668326},
     {"npRingX0", "31.2", "u", 2044723},
     {"npRingX1", "120", "u", 7864320},
     {"npRingX2", "208.8", "u", 13683917},
+    {"npRingCx0", "31.9", "u", 2090598},
+    {"npRingCx1", "119.9", "u", 7857766},
+    {"npRingCx2", "207.4", "u", 13592166},
     {"npBtGlyph", "64", "u", 4194304},
     {"seekStepMs", "10000", "ms", 655360000},
     {"seekHoldMs", "400", "ms", 26214400},
@@ -360,11 +398,19 @@ inline constexpr Token kTokens[] = {
     {"statusHeight", "12", "u", 786432},
     {"statusTop", "10", "u", 655360},
     {"statusGap", "8", "u", 524288},
+    {"npStatusHeight", "11.5", "u", 753664},
+    {"npStatusTop", "5.9", "u", 386662},
+    {"npStatusRight", "13.7", "u", 897843},
+    {"npStatusGap", "7.7", "u", 504627},
+    {"npStatusText", "11.3", "u", 740557},
+    {"npStatusBatteryW", "18.1", "u", 1186202},
+    {"npStatusBatteryH", "7.7", "u", 504627},
     {"statusBatteryX", "6", "box", 393216},
     {"statusBatteryY", "12", "box", 786432},
     {"statusBatteryW", "16", "box", 1048576},
     {"statusBatteryH", "8", "box", 524288},
     {"saverArt", "56", "u", 3670016},
+    {"saverBtGlyph", "22.5", "u", 1474560},
     {"saverBottomMargin", "24", "u", 1572864},
     {"saverArtY", "320", "u", 20971520},
     {"saverTextX", "80", "u", 5242880},
@@ -609,11 +655,12 @@ inline constexpr Token kTokens[] = {
     {"homeRingY", "42.9", "u", 2811494},
     {"homeRingSize", "28.6", "u", 1874330},
     {"homeRingHitBottom", "64", "u", 4194304},
-    {"npSeekBandX0", "8", "u", 524288},
-    {"npSeekBandX1", "100", "u", 6553600},
-    {"npSeekBandBottom", "299.8", "u", 19647693},
+    {"npSeekBandX0", "6.1", "u", 399770},
+    {"npSeekBandX1", "171.5", "u", 11239424},
+    {"npSeekBandBottom", "291.89", "u", 19129303},
     {"npMarkHit", "54", "u", 3538944},
     {"npLyricPitch", "31.2", "u", 2044723},
+    {"npLyricBottom", "336", "u", 22020096},
     {"saverLyricBaseline", "304", "u", 19922944},
     {"size.largeScale", "120", "pct", 7864320},
     {"large.type.npTitle.size", "32", "u", 2097152},
@@ -637,7 +684,7 @@ inline constexpr Token kTokens[] = {
     {"backdrop.coverSigma", "6", "u", 393216},
     {"backdrop.coverGrid", "0.25", "ratio", 16384},
 };
-inline constexpr int kTokenCount = 625;
+inline constexpr int kTokenCount = 672;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -756,513 +803,560 @@ inline constexpr int32_t type_time_size = (int32_t)kTokens[113].num;
 inline constexpr const char* type_time_style = kTokens[114].value;
 inline constexpr const char* type_time_case = kTokens[115].value;
 inline constexpr int32_t type_time_alpha = (int32_t)kTokens[116].num;
-inline constexpr int32_t type_overlayNumber_size = (int32_t)kTokens[117].num;
-inline constexpr const char* type_overlayNumber_style = kTokens[118].value;
-inline constexpr int32_t type_overlayNumber_alpha = (int32_t)kTokens[119].num;
-inline constexpr int32_t type_overlayLabel_size = (int32_t)kTokens[120].num;
-inline constexpr const char* type_overlayLabel_style = kTokens[121].value;
-inline constexpr const char* type_overlayLabel_case = kTokens[122].value;
-inline constexpr int32_t type_overlayLabel_alpha = (int32_t)kTokens[123].num;
-inline constexpr int32_t type_jumpExit_size = (int32_t)kTokens[124].num;
-inline constexpr const char* type_jumpExit_style = kTokens[125].value;
-inline constexpr const char* type_jumpExit_case = kTokens[126].value;
-inline constexpr int32_t type_jumpExit_alpha = (int32_t)kTokens[127].num;
-inline constexpr int32_t type_toastArtist_size = (int32_t)kTokens[128].num;
-inline constexpr const char* type_toastArtist_style = kTokens[129].value;
-inline constexpr const char* type_toastArtist_case = kTokens[130].value;
-inline constexpr int32_t type_toastArtist_alpha = (int32_t)kTokens[131].num;
-inline constexpr int32_t type_toastTitle_size = (int32_t)kTokens[132].num;
-inline constexpr const char* type_toastTitle_style = kTokens[133].value;
-inline constexpr const char* type_toastTitle_case = kTokens[134].value;
-inline constexpr int32_t type_toastTitle_alpha = (int32_t)kTokens[135].num;
-inline constexpr int32_t type_saverClock_size = (int32_t)kTokens[136].num;
-inline constexpr const char* type_saverClock_style = kTokens[137].value;
-inline constexpr int32_t type_saverClock_alpha = (int32_t)kTokens[138].num;
-inline constexpr int32_t type_saverTitle_size = (int32_t)kTokens[139].num;
-inline constexpr const char* type_saverTitle_style = kTokens[140].value;
-inline constexpr int32_t type_saverTitle_alpha = (int32_t)kTokens[141].num;
-inline constexpr int32_t type_saverArtist_size = (int32_t)kTokens[142].num;
-inline constexpr const char* type_saverArtist_style = kTokens[143].value;
-inline constexpr int32_t type_saverArtist_alpha = (int32_t)kTokens[144].num;
-inline constexpr int32_t type_saverAlbum_size = (int32_t)kTokens[145].num;
-inline constexpr const char* type_saverAlbum_style = kTokens[146].value;
-inline constexpr int32_t type_saverAlbum_alpha = (int32_t)kTokens[147].num;
-inline constexpr int32_t type_jumpLetter_size = (int32_t)kTokens[148].num;
-inline constexpr const char* type_jumpLetter_style = kTokens[149].value;
-inline constexpr const char* type_jumpLetter_case = kTokens[150].value;
-inline constexpr int32_t type_jumpLetter_alpha = (int32_t)kTokens[151].num;
-inline constexpr int32_t type_dialogTitle_size = (int32_t)kTokens[152].num;
-inline constexpr const char* type_dialogTitle_style = kTokens[153].value;
-inline constexpr const char* type_dialogTitle_case = kTokens[154].value;
-inline constexpr int32_t type_dialogTitle_alpha = (int32_t)kTokens[155].num;
-inline constexpr int32_t type_dialogItem_size = (int32_t)kTokens[156].num;
-inline constexpr const char* type_dialogItem_style = kTokens[157].value;
-inline constexpr const char* type_dialogItem_case = kTokens[158].value;
-inline constexpr int32_t type_dialogItem_alpha = (int32_t)kTokens[159].num;
-inline constexpr int32_t type_dialogItem_alphaDim = (int32_t)kTokens[160].num;
-inline constexpr int32_t type_watermark_size = (int32_t)kTokens[161].num;
-inline constexpr const char* type_watermark_style = kTokens[162].value;
-inline constexpr const char* type_watermark_case = kTokens[163].value;
-inline constexpr int32_t type_watermark_alpha = (int32_t)kTokens[164].num;
-inline constexpr uint32_t color_bg = (uint32_t)kTokens[165].num;
-inline constexpr uint32_t color_bgElevated = (uint32_t)kTokens[166].num;
-inline constexpr uint32_t color_tile = (uint32_t)kTokens[167].num;
-inline constexpr uint32_t color_tilePressed = (uint32_t)kTokens[168].num;
-inline constexpr uint32_t color_border = (uint32_t)kTokens[169].num;
-inline constexpr int32_t alpha_full = (int32_t)kTokens[170].num;
-inline constexpr int32_t alpha_high = (int32_t)kTokens[171].num;
-inline constexpr int32_t alpha_mid = (int32_t)kTokens[172].num;
-inline constexpr int32_t alpha_low = (int32_t)kTokens[173].num;
-inline constexpr int32_t alpha_faint = (int32_t)kTokens[174].num;
-inline constexpr int32_t scrim_sheet_alpha = (int32_t)kTokens[175].num;
-inline constexpr int32_t scrim_overlay_alpha = (int32_t)kTokens[176].num;
-inline constexpr uint32_t color_black = (uint32_t)kTokens[177].num;
-inline constexpr int32_t dim_alpha = (int32_t)kTokens[178].num;
-inline constexpr int32_t backdrop_stop0_pos = (int32_t)kTokens[179].num;
-inline constexpr int32_t backdrop_stop0_alpha = (int32_t)kTokens[180].num;
-inline constexpr int32_t backdrop_stop1_pos = (int32_t)kTokens[181].num;
-inline constexpr int32_t backdrop_stop1_alpha = (int32_t)kTokens[182].num;
-inline constexpr int32_t backdrop_stop2_pos = (int32_t)kTokens[183].num;
-inline constexpr int32_t backdrop_stop2_alpha = (int32_t)kTokens[184].num;
-inline constexpr int32_t pageSurface_alphaTop = (int32_t)kTokens[185].num;
-inline constexpr int32_t accent_hueDefault = (int32_t)kTokens[186].num;
-inline constexpr int32_t accent_hueStep = (int32_t)kTokens[187].num;
-inline constexpr int32_t accent_hueCount = (int32_t)kTokens[188].num;
-inline constexpr int32_t accent_value = (int32_t)kTokens[189].num;
-inline constexpr int32_t accent_satMax = (int32_t)kTokens[190].num;
-inline constexpr int32_t accent_satMin = (int32_t)kTokens[191].num;
-inline constexpr int32_t accent_lumFloor = (int32_t)kTokens[192].num;
-inline constexpr int32_t accent_brightSat = (int32_t)kTokens[193].num;
-inline constexpr uint32_t accent_default = (uint32_t)kTokens[194].num;
-inline constexpr uint32_t accent_brightDefault = (uint32_t)kTokens[195].num;
-inline constexpr uint32_t accent_h0 = (uint32_t)kTokens[196].num;
-inline constexpr uint32_t accent_h10 = (uint32_t)kTokens[197].num;
-inline constexpr uint32_t accent_h20 = (uint32_t)kTokens[198].num;
-inline constexpr uint32_t accent_h30 = (uint32_t)kTokens[199].num;
-inline constexpr uint32_t accent_h40 = (uint32_t)kTokens[200].num;
-inline constexpr uint32_t accent_h50 = (uint32_t)kTokens[201].num;
-inline constexpr uint32_t accent_h60 = (uint32_t)kTokens[202].num;
-inline constexpr uint32_t accent_h70 = (uint32_t)kTokens[203].num;
-inline constexpr uint32_t accent_h80 = (uint32_t)kTokens[204].num;
-inline constexpr uint32_t accent_h90 = (uint32_t)kTokens[205].num;
-inline constexpr uint32_t accent_h100 = (uint32_t)kTokens[206].num;
-inline constexpr uint32_t accent_h110 = (uint32_t)kTokens[207].num;
-inline constexpr uint32_t accent_h120 = (uint32_t)kTokens[208].num;
-inline constexpr uint32_t accent_h130 = (uint32_t)kTokens[209].num;
-inline constexpr uint32_t accent_h140 = (uint32_t)kTokens[210].num;
-inline constexpr uint32_t accent_h150 = (uint32_t)kTokens[211].num;
-inline constexpr uint32_t accent_h160 = (uint32_t)kTokens[212].num;
-inline constexpr uint32_t accent_h170 = (uint32_t)kTokens[213].num;
-inline constexpr uint32_t accent_h180 = (uint32_t)kTokens[214].num;
-inline constexpr uint32_t accent_h190 = (uint32_t)kTokens[215].num;
-inline constexpr uint32_t accent_h200 = (uint32_t)kTokens[216].num;
-inline constexpr uint32_t accent_h210 = (uint32_t)kTokens[217].num;
-inline constexpr uint32_t accent_h220 = (uint32_t)kTokens[218].num;
-inline constexpr uint32_t accent_h230 = (uint32_t)kTokens[219].num;
-inline constexpr uint32_t accent_h240 = (uint32_t)kTokens[220].num;
-inline constexpr uint32_t accent_h250 = (uint32_t)kTokens[221].num;
-inline constexpr uint32_t accent_h260 = (uint32_t)kTokens[222].num;
-inline constexpr uint32_t accent_h270 = (uint32_t)kTokens[223].num;
-inline constexpr uint32_t accent_h280 = (uint32_t)kTokens[224].num;
-inline constexpr uint32_t accent_h290 = (uint32_t)kTokens[225].num;
-inline constexpr uint32_t accent_h300 = (uint32_t)kTokens[226].num;
-inline constexpr uint32_t accent_h310 = (uint32_t)kTokens[227].num;
-inline constexpr uint32_t accent_h320 = (uint32_t)kTokens[228].num;
-inline constexpr uint32_t accent_h330 = (uint32_t)kTokens[229].num;
-inline constexpr uint32_t accent_h340 = (uint32_t)kTokens[230].num;
-inline constexpr uint32_t accent_h350 = (uint32_t)kTokens[231].num;
-inline constexpr int32_t focus_border = (int32_t)kTokens[232].num;
-inline constexpr int32_t focus_barWidth = (int32_t)kTokens[233].num;
-inline constexpr int32_t focus_barOffset = (int32_t)kTokens[234].num;
-inline constexpr int32_t scrollbar_width = (int32_t)kTokens[235].num;
-inline constexpr int32_t scrollbar_x = (int32_t)kTokens[236].num;
-inline constexpr int32_t scrollbar_min = (int32_t)kTokens[237].num;
-inline constexpr int32_t scrollbar_alpha = (int32_t)kTokens[238].num;
-inline constexpr int32_t scrollbar_hold = (int32_t)kTokens[239].num;
-inline constexpr int32_t scrollbar_fade = (int32_t)kTokens[240].num;
-inline constexpr int32_t edge = (int32_t)kTokens[241].num;
-inline constexpr int32_t hubEdge = (int32_t)kTokens[242].num;
-inline constexpr int32_t homeTextX = (int32_t)kTokens[243].num;
-inline constexpr int32_t homePitch = (int32_t)kTokens[244].num;
-inline constexpr int32_t homeFirstBaseline = (int32_t)kTokens[245].num;
-inline constexpr int32_t homeSubtitleX = (int32_t)kTokens[246].num;
-inline constexpr int32_t homeSubtitleDrop = (int32_t)kTokens[247].num;
-inline constexpr int32_t homeWatermarkBaseline = (int32_t)kTokens[248].num;
-inline constexpr int32_t qpPeekScale = (int32_t)kTokens[249].num;
-inline constexpr int32_t qpPeekY = (int32_t)kTokens[250].num;
-inline constexpr int32_t qpPeekAlpha = (int32_t)kTokens[251].num;
-inline constexpr int32_t headerBand = (int32_t)kTokens[252].num;
-inline constexpr int32_t headerXHeightBottom = (int32_t)kTokens[253].num;
-inline constexpr int32_t pivotTop = (int32_t)kTokens[254].num;
-inline constexpr int32_t pivotBottom = (int32_t)kTokens[255].num;
-inline constexpr int32_t pivotBaseline = (int32_t)kTokens[256].num;
-inline constexpr int32_t pivotGap = (int32_t)kTokens[257].num;
-inline constexpr int32_t pivotLeadGap = (int32_t)kTokens[258].num;
-inline constexpr int32_t contentTop = (int32_t)kTokens[259].num;
-inline constexpr int32_t tileS = (int32_t)kTokens[260].num;
-inline constexpr int32_t gutter = (int32_t)kTokens[261].num;
-inline constexpr int32_t gridCols = (int32_t)kTokens[262].num;
-inline constexpr int32_t tileCaptionDrop = (int32_t)kTokens[263].num;
-inline constexpr int32_t tileCaptionPitch = (int32_t)kTokens[264].num;
-inline constexpr int32_t tileCaptionBand = (int32_t)kTokens[265].num;
-inline constexpr int32_t tileCellH = (int32_t)kTokens[266].num;
-inline constexpr int32_t tileRowPitch = (int32_t)kTokens[267].num;
-inline constexpr int32_t tileL = (int32_t)kTokens[268].num;
-inline constexpr int32_t tileLGutter = (int32_t)kTokens[269].num;
-inline constexpr int32_t letterTileBorder = (int32_t)kTokens[270].num;
-inline constexpr int32_t letterTileBorderAlpha = (int32_t)kTokens[271].num;
-inline constexpr int32_t letterTileBorderFocused = (int32_t)kTokens[272].num;
-inline constexpr int32_t letterInsetX = (int32_t)kTokens[273].num;
-inline constexpr int32_t letterInsetBaseline = (int32_t)kTokens[274].num;
-inline constexpr int32_t rowHeight = (int32_t)kTokens[275].num;
-inline constexpr int32_t rowTextInset = (int32_t)kTokens[276].num;
-inline constexpr int32_t rowRing = (int32_t)kTokens[277].num;
-inline constexpr int32_t songIndent = (int32_t)kTokens[278].num;
-inline constexpr int32_t detailRow = (int32_t)kTokens[279].num;
-inline constexpr int32_t detailNameDrop = (int32_t)kTokens[280].num;
-inline constexpr int32_t detailNameBaseline = (int32_t)kTokens[281].num;
-inline constexpr int32_t detailRingTop = (int32_t)kTokens[282].num;
-inline constexpr int32_t detailRing = (int32_t)kTokens[283].num;
-inline constexpr int32_t detailRingGap = (int32_t)kTokens[284].num;
-inline constexpr int32_t detailRingCount = (int32_t)kTokens[285].num;
-inline constexpr int32_t detailRingInset = (int32_t)kTokens[286].num;
-inline constexpr int32_t detailLabelDrop = (int32_t)kTokens[287].num;
-inline constexpr int32_t detailLabelBaseline = (int32_t)kTokens[288].num;
-inline constexpr int32_t detailRowsTop = (int32_t)kTokens[289].num;
-inline constexpr int32_t detailTextX = (int32_t)kTokens[290].num;
-inline constexpr int32_t detailTitleDrop = (int32_t)kTokens[291].num;
-inline constexpr int32_t detailTitlePitch = (int32_t)kTokens[292].num;
-inline constexpr int32_t detailTitleLines = (int32_t)kTokens[293].num;
-inline constexpr int32_t detailSubPitch = (int32_t)kTokens[294].num;
-inline constexpr int32_t detailRingX0 = (int32_t)kTokens[295].num;
-inline constexpr int32_t detailRingX1 = (int32_t)kTokens[296].num;
-inline constexpr int32_t detailRingX2 = (int32_t)kTokens[297].num;
-inline constexpr int32_t albumArtX = (int32_t)kTokens[298].num;
-inline constexpr int32_t albumArtTop = (int32_t)kTokens[299].num;
-inline constexpr int32_t albumRowsGap = (int32_t)kTokens[300].num;
-inline constexpr int32_t albumRowsTop = (int32_t)kTokens[301].num;
-inline constexpr int32_t settingsPitch = (int32_t)kTokens[302].num;
-inline constexpr int32_t settingsLabelBaselineInset = (int32_t)kTokens[303].num;
-inline constexpr int32_t settingsSwatch = (int32_t)kTokens[304].num;
-inline constexpr int32_t settingsSwatchGap = (int32_t)kTokens[305].num;
-inline constexpr int32_t settingsTitlePitch = (int32_t)kTokens[306].num;
-inline constexpr int32_t settingsSubPad = (int32_t)kTokens[307].num;
-inline constexpr int32_t settingsValueFocused = (int32_t)kTokens[308].num;
-inline constexpr int32_t settingsValueDim = (int32_t)kTokens[309].num;
-inline constexpr int32_t eqValueGap = (int32_t)kTokens[310].num;
-inline constexpr int32_t queueCountBaseline = (int32_t)kTokens[311].num;
-inline constexpr int32_t queueRowsTop = (int32_t)kTokens[312].num;
-inline constexpr int32_t backRing = (int32_t)kTokens[313].num;
-inline constexpr int32_t backRingStroke = (int32_t)kTokens[314].num;
-inline constexpr int32_t backRingX = (int32_t)kTokens[315].num;
-inline constexpr int32_t backRingY = (int32_t)kTokens[316].num;
-inline constexpr int32_t touchSlop = (int32_t)kTokens[317].num;
-inline constexpr int32_t flingCap = (int32_t)kTokens[318].num;
-inline constexpr int32_t flingStop = (int32_t)kTokens[319].num;
-inline constexpr int32_t flingMin = (int32_t)kTokens[320].num;
-inline constexpr int32_t npTextTop = (int32_t)kTokens[321].num;
-inline constexpr int32_t npAlbumBaseline = (int32_t)kTokens[322].num;
-inline constexpr int32_t npFromBaseline = (int32_t)kTokens[323].num;
-inline constexpr int32_t npArtTop = (int32_t)kTokens[324].num;
-inline constexpr int32_t npArt = (int32_t)kTokens[325].num;
-inline constexpr int32_t npProgressY = (int32_t)kTokens[326].num;
-inline constexpr int32_t npProgressThick = (int32_t)kTokens[327].num;
-inline constexpr int32_t npTimeDrop = (int32_t)kTokens[328].num;
-inline constexpr int32_t npTitleY = (int32_t)kTokens[329].num;
-inline constexpr int32_t npTextX = (int32_t)kTokens[330].num;
-inline constexpr int32_t npNextIndent = (int32_t)kTokens[331].num;
-inline constexpr int32_t npNextPitch = (int32_t)kTokens[332].num;
-inline constexpr int32_t npNextCount = (int32_t)kTokens[333].num;
-inline constexpr int32_t npRing = (int32_t)kTokens[334].num;
-inline constexpr int32_t npRingStroke = (int32_t)kTokens[335].num;
-inline constexpr int32_t npRingY = (int32_t)kTokens[336].num;
-inline constexpr int32_t npRingX0 = (int32_t)kTokens[337].num;
-inline constexpr int32_t npRingX1 = (int32_t)kTokens[338].num;
-inline constexpr int32_t npRingX2 = (int32_t)kTokens[339].num;
-inline constexpr int32_t npBtGlyph = (int32_t)kTokens[340].num;
-inline constexpr int32_t seekStepMs = (int32_t)kTokens[341].num;
-inline constexpr int32_t seekHoldMs = (int32_t)kTokens[342].num;
-inline constexpr int32_t seekTickMs = (int32_t)kTokens[343].num;
-inline constexpr int32_t seekTickStepMs = (int32_t)kTokens[344].num;
-inline constexpr int32_t seekEndMarginMs = (int32_t)kTokens[345].num;
-inline constexpr int32_t statusHeight = (int32_t)kTokens[346].num;
-inline constexpr int32_t statusTop = (int32_t)kTokens[347].num;
-inline constexpr int32_t statusGap = (int32_t)kTokens[348].num;
-inline constexpr int32_t statusBatteryX = (int32_t)kTokens[349].num;
-inline constexpr int32_t statusBatteryY = (int32_t)kTokens[350].num;
-inline constexpr int32_t statusBatteryW = (int32_t)kTokens[351].num;
-inline constexpr int32_t statusBatteryH = (int32_t)kTokens[352].num;
-inline constexpr int32_t saverArt = (int32_t)kTokens[353].num;
-inline constexpr int32_t saverBottomMargin = (int32_t)kTokens[354].num;
-inline constexpr int32_t saverArtY = (int32_t)kTokens[355].num;
-inline constexpr int32_t saverTextX = (int32_t)kTokens[356].num;
-inline constexpr int32_t saverTitleDrop = (int32_t)kTokens[357].num;
-inline constexpr int32_t saverArtistPitch = (int32_t)kTokens[358].num;
-inline constexpr int32_t saverAlbumPitch = (int32_t)kTokens[359].num;
-inline constexpr int32_t saverClockBaseline = (int32_t)kTokens[360].num;
-inline constexpr int32_t overlayRing = (int32_t)kTokens[361].num;
-inline constexpr int32_t overlayGlyph = (int32_t)kTokens[362].num;
-inline constexpr int32_t overlayGlyphOffset = (int32_t)kTokens[363].num;
-inline constexpr int32_t toastHeight = (int32_t)kTokens[364].num;
-inline constexpr int32_t toastArtistBaseline = (int32_t)kTokens[365].num;
-inline constexpr int32_t toastTitleBaseline = (int32_t)kTokens[366].num;
-inline constexpr int32_t jumpCols = (int32_t)kTokens[367].num;
-inline constexpr int32_t jumpGap = (int32_t)kTokens[368].num;
-inline constexpr int32_t jumpExitCells = (int32_t)kTokens[369].num;
-inline constexpr int32_t jumpCells = (int32_t)kTokens[370].num;
-inline constexpr int32_t jumpTop = (int32_t)kTokens[371].num;
-inline constexpr int32_t jumpSearchGlyph = (int32_t)kTokens[372].num;
-inline constexpr int32_t kb_fieldTop = (int32_t)kTokens[373].num;
-inline constexpr int32_t kb_fieldH = (int32_t)kTokens[374].num;
-inline constexpr int32_t kb_fieldPad = (int32_t)kTokens[375].num;
-inline constexpr int32_t kb_fieldBorder = (int32_t)kTokens[376].num;
-inline constexpr int32_t kb_cursorW = (int32_t)kTokens[377].num;
-inline constexpr int32_t kb_keyW = (int32_t)kTokens[378].num;
-inline constexpr int32_t kb_keyH = (int32_t)kTokens[379].num;
-inline constexpr int32_t kb_top = (int32_t)kTokens[380].num;
-inline constexpr int32_t glyphBox = (int32_t)kTokens[381].num;
-inline constexpr int32_t glyphStroke = (int32_t)kTokens[382].num;
-inline constexpr int32_t ringStrokeFocused = (int32_t)kTokens[383].num;
-inline constexpr int32_t ringStrokeIdle = (int32_t)kTokens[384].num;
-inline constexpr int32_t ringArcStart = (int32_t)kTokens[385].num;
-inline constexpr int32_t overlayPlusY = (int32_t)kTokens[386].num;
-inline constexpr int32_t overlayNumberBaseline = (int32_t)kTokens[387].num;
-inline constexpr int32_t overlayAnchorH = (int32_t)kTokens[388].num;
-inline constexpr int32_t overlayAnchorScale = (int32_t)kTokens[389].num;
-inline constexpr int32_t overlayRingY = (int32_t)kTokens[390].num;
-inline constexpr int32_t overlayMinusY = (int32_t)kTokens[391].num;
-inline constexpr int32_t overlayBottomMargin = (int32_t)kTokens[392].num;
-inline constexpr int32_t overlayTextPitch = (int32_t)kTokens[393].num;
-inline constexpr int32_t overlayTitleBottom = (int32_t)kTokens[394].num;
-inline constexpr int32_t overlayLit = (int32_t)kTokens[395].num;
-inline constexpr int32_t overlayDim = (int32_t)kTokens[396].num;
-inline constexpr int32_t batteryLowPercent = (int32_t)kTokens[397].num;
-inline constexpr int32_t qpEdge = (int32_t)kTokens[398].num;
-inline constexpr int32_t qpTile = (int32_t)kTokens[399].num;
-inline constexpr int32_t qpGutter = (int32_t)kTokens[400].num;
-inline constexpr int32_t qpW = (int32_t)kTokens[401].num;
-inline constexpr int32_t qpFirstBaseline = (int32_t)kTokens[402].num;
-inline constexpr int32_t qpContentDrop = (int32_t)kTokens[403].num;
-inline constexpr int32_t qpSectionGap = (int32_t)kTokens[404].num;
-inline constexpr int32_t qpHintDrop = (int32_t)kTokens[405].num;
-inline constexpr int32_t qpHintPitch = (int32_t)kTokens[406].num;
-inline constexpr int32_t qpHintW = (int32_t)kTokens[407].num;
-inline constexpr int32_t qpTilePad = (int32_t)kTokens[408].num;
-inline constexpr int32_t homeBarX = (int32_t)kTokens[409].num;
-inline constexpr int32_t homeBarTop = (int32_t)kTokens[410].num;
-inline constexpr int32_t homeBarH = (int32_t)kTokens[411].num;
-inline constexpr int32_t focusBandBottom = (int32_t)kTokens[412].num;
-inline constexpr int32_t motion_perspectiveRatio = (int32_t)kTokens[413].num;
-inline constexpr int32_t motion_perspective = (int32_t)kTokens[414].num;
-inline constexpr int32_t motion_turnstileOut = (int32_t)kTokens[415].num;
-inline constexpr int32_t motion_turnstileOutHold = (int32_t)kTokens[416].num;
-inline constexpr int32_t motion_turnstileIn = (int32_t)kTokens[417].num;
-inline constexpr int32_t motion_turnstileInFade = (int32_t)kTokens[418].num;
-inline constexpr int32_t motion_turnstileOutAngle = (int32_t)kTokens[419].num;
-inline constexpr int32_t motion_turnstileInAngle = (int32_t)kTokens[420].num;
-inline constexpr int32_t motion_headerOut = (int32_t)kTokens[421].num;
-inline constexpr int32_t motion_headerOutShift = (int32_t)kTokens[422].num;
-inline constexpr int32_t motion_headerOutDistance = (int32_t)kTokens[423].num;
-inline constexpr int32_t motion_homeEnter = (int32_t)kTokens[424].num;
-inline constexpr int32_t motion_homeEnterPeek = (int32_t)kTokens[425].num;
-inline constexpr int32_t motion_homeEnterStagger = (int32_t)kTokens[426].num;
-inline constexpr int32_t motion_homeEnterShift = (int32_t)kTokens[427].num;
-inline constexpr int32_t motion_homeOut = (int32_t)kTokens[428].num;
-inline constexpr int32_t motion_homeOutStagger = (int32_t)kTokens[429].num;
-inline constexpr int32_t motion_homeOutShift = (int32_t)kTokens[430].num;
-inline constexpr int32_t motion_homeOutDistance = (int32_t)kTokens[431].num;
-inline constexpr int32_t motion_pivotOut = (int32_t)kTokens[432].num;
-inline constexpr int32_t motion_pivotStrip = (int32_t)kTokens[433].num;
-inline constexpr int32_t motion_pivotLabel = (int32_t)kTokens[434].num;
-inline constexpr int32_t motion_pivotRows = (int32_t)kTokens[435].num;
-inline constexpr int32_t motion_pivotShift = (int32_t)kTokens[436].num;
-inline constexpr int32_t motion_pivotRowStagger = (int32_t)kTokens[437].num;
-inline constexpr int32_t motion_pivotRowCap = (int32_t)kTokens[438].num;
-inline constexpr int32_t motion_pivotHeaderParallax = (int32_t)kTokens[439].num;
-inline constexpr int32_t motion_quickplay = (int32_t)kTokens[440].num;
-inline constexpr int32_t motion_quickplayAngle = (int32_t)kTokens[441].num;
-inline constexpr int32_t motion_quickplayScale = (int32_t)kTokens[442].num;
-inline constexpr int32_t motion_quickplayAlpha = (int32_t)kTokens[443].num;
-inline constexpr int32_t motion_quickplayMenuInset = (int32_t)kTokens[444].num;
-inline constexpr int32_t motion_quickplayMenuX = (int32_t)kTokens[445].num;
-inline constexpr int32_t motion_quickplayMenuY = (int32_t)kTokens[446].num;
-inline constexpr int32_t motion_nowPlayingIn = (int32_t)kTokens[447].num;
-inline constexpr int32_t motion_nowPlayingScale = (int32_t)kTokens[448].num;
-inline constexpr int32_t motion_nowPlayingOriginX = (int32_t)kTokens[449].num;
-inline constexpr int32_t motion_nowPlayingOriginY = (int32_t)kTokens[450].num;
-inline constexpr int32_t motion_nowPlayingOut = (int32_t)kTokens[451].num;
-inline constexpr int32_t motion_nowPlayingFade = (int32_t)kTokens[452].num;
-inline constexpr int32_t motion_trackHide = (int32_t)kTokens[453].num;
-inline constexpr int32_t motion_trackShow = (int32_t)kTokens[454].num;
-inline constexpr int32_t motion_trackArtScale = (int32_t)kTokens[455].num;
-inline constexpr int32_t motion_trackArtOriginX = (int32_t)kTokens[456].num;
-inline constexpr int32_t motion_trackArtOriginY = (int32_t)kTokens[457].num;
-inline constexpr int32_t motion_trackShiftOut = (int32_t)kTokens[458].num;
-inline constexpr int32_t motion_trackShiftIn = (int32_t)kTokens[459].num;
-inline constexpr int32_t motion_variantFade = (int32_t)kTokens[460].num;
-inline constexpr int32_t motion_sheet = (int32_t)kTokens[461].num;
-inline constexpr int32_t motion_sheetScrim = (int32_t)kTokens[462].num;
-inline constexpr int32_t motion_dialog = (int32_t)kTokens[463].num;
-inline constexpr int32_t motion_dialogHide = (int32_t)kTokens[464].num;
-inline constexpr int32_t motion_dialogScale = (int32_t)kTokens[465].num;
-inline constexpr int32_t motion_dialogScrim = (int32_t)kTokens[466].num;
-inline constexpr int32_t motion_swivelIn = (int32_t)kTokens[467].num;
-inline constexpr int32_t motion_swivelOut = (int32_t)kTokens[468].num;
-inline constexpr int32_t motion_swivelAngle = (int32_t)kTokens[469].num;
-inline constexpr int32_t motion_swivelDim = (int32_t)kTokens[470].num;
-inline constexpr int32_t motion_swivelHingeY = (int32_t)kTokens[471].num;
-inline constexpr int32_t motion_jumpHold = (int32_t)kTokens[472].num;
-inline constexpr int32_t motion_jumpFade = (int32_t)kTokens[473].num;
-inline constexpr int32_t motion_saver = (int32_t)kTokens[474].num;
-inline constexpr int32_t motion_dim = (int32_t)kTokens[475].num;
-inline constexpr int32_t motion_dimDelay = (int32_t)kTokens[476].num;
-inline constexpr int32_t motion_dimAlpha = (int32_t)kTokens[477].num;
-inline constexpr int32_t motion_focusCursor = (int32_t)kTokens[478].num;
-inline constexpr int32_t motion_focusAlpha = (int32_t)kTokens[479].num;
-inline constexpr int32_t motion_scroll = (int32_t)kTokens[480].num;
-inline constexpr int32_t motion_page = (int32_t)kTokens[481].num;
-inline constexpr int32_t motion_press = (int32_t)kTokens[482].num;
-inline constexpr int32_t motion_pressScale = (int32_t)kTokens[483].num;
-inline constexpr int32_t motion_touchReturnDelay = (int32_t)kTokens[484].num;
-inline constexpr int32_t motion_flingRetention = (int32_t)kTokens[485].num;
-inline constexpr int32_t motion_flingTick = (int32_t)kTokens[486].num;
-inline constexpr int32_t motion_flingWindow = (int32_t)kTokens[487].num;
-inline constexpr int32_t motion_flingMaxStep = (int32_t)kTokens[488].num;
-inline constexpr int32_t motion_toggle = (int32_t)kTokens[489].num;
-inline constexpr int32_t motion_toggleScale = (int32_t)kTokens[490].num;
-inline constexpr int32_t motion_toggleSwap = (int32_t)kTokens[491].num;
-inline constexpr int32_t motion_idle = (int32_t)kTokens[492].num;
-inline constexpr int32_t motion_idleFade = (int32_t)kTokens[493].num;
-inline constexpr int32_t motion_idleAlpha = (int32_t)kTokens[494].num;
-inline constexpr int32_t motion_progress = (int32_t)kTokens[495].num;
-inline constexpr int32_t motion_elapsedTick = (int32_t)kTokens[496].num;
-inline constexpr int32_t motion_valueChange = (int32_t)kTokens[497].num;
-inline constexpr int32_t motion_valueDip = (int32_t)kTokens[498].num;
-inline constexpr int32_t motion_pulse_t1 = (int32_t)kTokens[499].num;
-inline constexpr int32_t motion_pulse_s1 = (int32_t)kTokens[500].num;
-inline constexpr int32_t motion_pulse_t2 = (int32_t)kTokens[501].num;
-inline constexpr int32_t motion_pulse_s2 = (int32_t)kTokens[502].num;
-inline constexpr int32_t motion_pulse_t3 = (int32_t)kTokens[503].num;
-inline constexpr int32_t motion_pulse_s3 = (int32_t)kTokens[504].num;
-inline constexpr int32_t motion_pulse_t4 = (int32_t)kTokens[505].num;
-inline constexpr int32_t motion_pulse_s4 = (int32_t)kTokens[506].num;
-inline constexpr int32_t motion_volumeShow = (int32_t)kTokens[507].num;
-inline constexpr int32_t motion_volumePop = (int32_t)kTokens[508].num;
-inline constexpr int32_t motion_volumeHide = (int32_t)kTokens[509].num;
-inline constexpr int32_t motion_volumeFade = (int32_t)kTokens[510].num;
-inline constexpr int32_t motion_toastIn = (int32_t)kTokens[511].num;
-inline constexpr int32_t motion_toastHold = (int32_t)kTokens[512].num;
-inline constexpr int32_t motion_toastOut = (int32_t)kTokens[513].num;
-inline constexpr int32_t motion_toastTravel = (int32_t)kTokens[514].num;
-inline constexpr int32_t motion_lyricSlide = (int32_t)kTokens[515].num;
-inline constexpr int32_t motion_listChange = (int32_t)kTokens[516].num;
-inline constexpr int32_t motion_listChangeStagger = (int32_t)kTokens[517].num;
-inline constexpr int32_t motion_listChangeCap = (int32_t)kTokens[518].num;
-inline constexpr int32_t motion_listChangeShift = (int32_t)kTokens[519].num;
-inline constexpr int32_t motion_saverDrift = (int32_t)kTokens[520].num;
-inline constexpr int32_t motion_saverDriftFrom = (int32_t)kTokens[521].num;
-inline constexpr int32_t motion_saverDriftTo = (int32_t)kTokens[522].num;
-inline constexpr int32_t motion_backdropFade = (int32_t)kTokens[523].num;
-inline constexpr int32_t motion_decel_x1 = (int32_t)kTokens[524].num;
-inline constexpr int32_t motion_decel_y1 = (int32_t)kTokens[525].num;
-inline constexpr int32_t motion_decel_x2 = (int32_t)kTokens[526].num;
-inline constexpr int32_t motion_decel_y2 = (int32_t)kTokens[527].num;
-inline constexpr int32_t motion_strip_x1 = (int32_t)kTokens[528].num;
-inline constexpr int32_t motion_strip_y1 = (int32_t)kTokens[529].num;
-inline constexpr int32_t motion_strip_x2 = (int32_t)kTokens[530].num;
-inline constexpr int32_t motion_strip_y2 = (int32_t)kTokens[531].num;
-inline constexpr int32_t input_keyHoldMs = (int32_t)kTokens[532].num;
-inline constexpr int32_t input_volumeHoldMs = (int32_t)kTokens[533].num;
-inline constexpr int32_t input_volumeRepeatMs = (int32_t)kTokens[534].num;
-inline constexpr int32_t input_remoteDoubleMs = (int32_t)kTokens[535].num;
-inline constexpr int32_t input_remoteHoldMs = (int32_t)kTokens[536].num;
-inline constexpr int32_t input_knobDoubleMs = (int32_t)kTokens[537].num;
-inline constexpr int32_t input_knobHoldMs = (int32_t)kTokens[538].num;
-inline constexpr int32_t input_knobHoldLongMs = (int32_t)kTokens[539].num;
-inline constexpr int32_t input_modeExitHoldMs = (int32_t)kTokens[540].num;
-inline constexpr int32_t input_searchDebounceMs = (int32_t)kTokens[541].num;
-inline constexpr int32_t power_screenOffDefaultS = (int32_t)kTokens[542].num;
-inline constexpr int32_t power_saverDefaultS = (int32_t)kTokens[543].num;
-inline constexpr int32_t history_rows = (int32_t)kTokens[544].num;
-inline constexpr int32_t history_tableCap = (int32_t)kTokens[545].num;
-inline constexpr int32_t quickplay_tiles = (int32_t)kTokens[546].num;
-inline constexpr int32_t bt_pairingS = (int32_t)kTokens[547].num;
-inline constexpr int32_t bt_discoverS = (int32_t)kTokens[548].num;
-inline constexpr int32_t btNameDrop = (int32_t)kTokens[549].num;
-inline constexpr int32_t btStateDrop = (int32_t)kTokens[550].num;
-inline constexpr int32_t btRowDrop = (int32_t)kTokens[551].num;
-inline constexpr int32_t btRingDrop = (int32_t)kTokens[552].num;
-inline constexpr int32_t eq_preampMin = (int32_t)kTokens[553].num;
-inline constexpr int32_t eq_preampMax = (int32_t)kTokens[554].num;
-inline constexpr int32_t eq_gainMin = (int32_t)kTokens[555].num;
-inline constexpr int32_t eq_gainMax = (int32_t)kTokens[556].num;
-inline constexpr int32_t eq_qMin = (int32_t)kTokens[557].num;
-inline constexpr int32_t eq_qMax = (int32_t)kTokens[558].num;
-inline constexpr int32_t eq_freqMin = (int32_t)kTokens[559].num;
-inline constexpr int32_t eq_freqMax = (int32_t)kTokens[560].num;
-inline constexpr int32_t eq_freqPoints = (int32_t)kTokens[561].num;
-inline constexpr int32_t eq_bands = (int32_t)kTokens[562].num;
-inline constexpr int32_t eq_profilesMax = (int32_t)kTokens[563].num;
-inline constexpr int32_t eq_importsMax = (int32_t)kTokens[564].num;
-inline constexpr int32_t settings_backupsMax = (int32_t)kTokens[565].num;
-inline constexpr int32_t settings_backupMaxKib = (int32_t)kTokens[566].num;
-inline constexpr int32_t eq_fileMaxKib = (int32_t)kTokens[567].num;
-inline constexpr int32_t eq_importMs = (int32_t)kTokens[568].num;
-inline constexpr int32_t volume_stepDefault = (int32_t)kTokens[569].num;
-inline constexpr const char* settings_volumeSteps = kTokens[570].value;
-inline constexpr const char* settings_saverSteps = kTokens[571].value;
-inline constexpr const char* settings_screenOffSteps = kTokens[572].value;
-inline constexpr const char* settings_sleepSteps = kTokens[573].value;
-inline constexpr const char* settings_idleSteps = kTokens[574].value;
-inline constexpr int32_t settings_saverDefault = (int32_t)kTokens[575].num;
-inline constexpr int32_t settings_screenOffDefault = (int32_t)kTokens[576].num;
-inline constexpr int32_t settings_idleDefault = (int32_t)kTokens[577].num;
-inline constexpr int32_t settings_writeDelay = (int32_t)kTokens[578].num;
-inline constexpr int32_t settings_yearMin = (int32_t)kTokens[579].num;
-inline constexpr int32_t settings_yearMax = (int32_t)kTokens[580].num;
-inline constexpr int32_t settings_clockYearMin = (int32_t)kTokens[581].num;
-inline constexpr int32_t update_batteryMin = (int32_t)kTokens[582].num;
-inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[583].num;
-inline constexpr int32_t settings_filterCount = (int32_t)kTokens[584].num;
-inline constexpr int32_t settings_balanceMax = (int32_t)kTokens[585].num;
-inline constexpr int32_t settings_balanceStep = (int32_t)kTokens[586].num;
-inline constexpr const char* settings_maxVolumeSteps = kTokens[587].value;
-inline constexpr int32_t settings_maxVolumeDefault = (int32_t)kTokens[588].num;
-inline constexpr const char* settings_powerOnSteps = kTokens[589].value;
-inline constexpr const char* settings_crossfadeSteps = kTokens[590].value;
-inline constexpr int32_t settings_crossfadeDefault = (int32_t)kTokens[591].num;
-inline constexpr const char* settings_brightnessSteps = kTokens[592].value;
-inline constexpr int32_t settings_brightnessDefault = (int32_t)kTokens[593].num;
-inline constexpr int32_t homeRingX = (int32_t)kTokens[594].num;
-inline constexpr int32_t homeRingY = (int32_t)kTokens[595].num;
-inline constexpr int32_t homeRingSize = (int32_t)kTokens[596].num;
-inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[597].num;
-inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[598].num;
-inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[599].num;
-inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[600].num;
-inline constexpr int32_t npMarkHit = (int32_t)kTokens[601].num;
-inline constexpr int32_t npLyricPitch = (int32_t)kTokens[602].num;
-inline constexpr int32_t saverLyricBaseline = (int32_t)kTokens[603].num;
-inline constexpr int32_t size_largeScale = (int32_t)kTokens[604].num;
-inline constexpr int32_t large_type_npTitle_size = (int32_t)kTokens[605].num;
-inline constexpr int32_t large_type_npNext_size = (int32_t)kTokens[606].num;
-inline constexpr int32_t large_type_npAlbum_size = (int32_t)kTokens[607].num;
-inline constexpr int32_t large_npLyricPitch = (int32_t)kTokens[608].num;
-inline constexpr int32_t large_npNextPitch = (int32_t)kTokens[609].num;
-inline constexpr int32_t large_npAlbumPitch = (int32_t)kTokens[610].num;
-inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[611].num;
-inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[612].num;
-inline constexpr int32_t gesture_swipe = (int32_t)kTokens[613].num;
-inline constexpr int32_t gesture_edge = (int32_t)kTokens[614].num;
-inline constexpr int32_t gesture_edgeRight = (int32_t)kTokens[615].num;
-inline constexpr int32_t gesture_bottom = (int32_t)kTokens[616].num;
-inline constexpr int32_t homeWatermarkGap = (int32_t)kTokens[617].num;
-inline constexpr int32_t navH = (int32_t)kTokens[618].num;
-inline constexpr int32_t navGlyph = (int32_t)kTokens[619].num;
-inline constexpr int32_t adjustExit = (int32_t)kTokens[620].num;
-inline constexpr int32_t adjustColumn = (int32_t)kTokens[621].num;
-inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[622].num;
-inline constexpr int32_t backdrop_coverSigma = (int32_t)kTokens[623].num;
-inline constexpr int32_t backdrop_coverGrid = (int32_t)kTokens[624].num;
+inline constexpr int32_t type_npViewArtist_size = (int32_t)kTokens[117].num;
+inline constexpr const char* type_npViewArtist_style = kTokens[118].value;
+inline constexpr const char* type_npViewArtist_case = kTokens[119].value;
+inline constexpr int32_t type_npViewArtist_alpha = (int32_t)kTokens[120].num;
+inline constexpr int32_t type_npViewAlbum_size = (int32_t)kTokens[121].num;
+inline constexpr const char* type_npViewAlbum_style = kTokens[122].value;
+inline constexpr const char* type_npViewAlbum_case = kTokens[123].value;
+inline constexpr int32_t type_npViewAlbum_alpha = (int32_t)kTokens[124].num;
+inline constexpr int32_t type_npViewTitle_size = (int32_t)kTokens[125].num;
+inline constexpr const char* type_npViewTitle_style = kTokens[126].value;
+inline constexpr const char* type_npViewTitle_case = kTokens[127].value;
+inline constexpr int32_t type_npViewTitle_alpha = (int32_t)kTokens[128].num;
+inline constexpr int32_t type_npViewNext_size = (int32_t)kTokens[129].num;
+inline constexpr const char* type_npViewNext_style = kTokens[130].value;
+inline constexpr const char* type_npViewNext_case = kTokens[131].value;
+inline constexpr int32_t type_npViewNext_alpha = (int32_t)kTokens[132].num;
+inline constexpr int32_t type_npViewTime_size = (int32_t)kTokens[133].num;
+inline constexpr const char* type_npViewTime_style = kTokens[134].value;
+inline constexpr const char* type_npViewTime_case = kTokens[135].value;
+inline constexpr int32_t type_npViewTime_alpha = (int32_t)kTokens[136].num;
+inline constexpr int32_t type_overlayNumber_size = (int32_t)kTokens[137].num;
+inline constexpr const char* type_overlayNumber_style = kTokens[138].value;
+inline constexpr int32_t type_overlayNumber_alpha = (int32_t)kTokens[139].num;
+inline constexpr int32_t type_overlayLabel_size = (int32_t)kTokens[140].num;
+inline constexpr const char* type_overlayLabel_style = kTokens[141].value;
+inline constexpr const char* type_overlayLabel_case = kTokens[142].value;
+inline constexpr int32_t type_overlayLabel_alpha = (int32_t)kTokens[143].num;
+inline constexpr int32_t type_jumpExit_size = (int32_t)kTokens[144].num;
+inline constexpr const char* type_jumpExit_style = kTokens[145].value;
+inline constexpr const char* type_jumpExit_case = kTokens[146].value;
+inline constexpr int32_t type_jumpExit_alpha = (int32_t)kTokens[147].num;
+inline constexpr int32_t type_toastArtist_size = (int32_t)kTokens[148].num;
+inline constexpr const char* type_toastArtist_style = kTokens[149].value;
+inline constexpr const char* type_toastArtist_case = kTokens[150].value;
+inline constexpr int32_t type_toastArtist_alpha = (int32_t)kTokens[151].num;
+inline constexpr int32_t type_toastTitle_size = (int32_t)kTokens[152].num;
+inline constexpr const char* type_toastTitle_style = kTokens[153].value;
+inline constexpr const char* type_toastTitle_case = kTokens[154].value;
+inline constexpr int32_t type_toastTitle_alpha = (int32_t)kTokens[155].num;
+inline constexpr int32_t type_saverClock_size = (int32_t)kTokens[156].num;
+inline constexpr const char* type_saverClock_style = kTokens[157].value;
+inline constexpr int32_t type_saverClock_alpha = (int32_t)kTokens[158].num;
+inline constexpr int32_t type_saverTitle_size = (int32_t)kTokens[159].num;
+inline constexpr const char* type_saverTitle_style = kTokens[160].value;
+inline constexpr int32_t type_saverTitle_alpha = (int32_t)kTokens[161].num;
+inline constexpr int32_t type_saverArtist_size = (int32_t)kTokens[162].num;
+inline constexpr const char* type_saverArtist_style = kTokens[163].value;
+inline constexpr int32_t type_saverArtist_alpha = (int32_t)kTokens[164].num;
+inline constexpr int32_t type_saverAlbum_size = (int32_t)kTokens[165].num;
+inline constexpr const char* type_saverAlbum_style = kTokens[166].value;
+inline constexpr int32_t type_saverAlbum_alpha = (int32_t)kTokens[167].num;
+inline constexpr int32_t type_jumpLetter_size = (int32_t)kTokens[168].num;
+inline constexpr const char* type_jumpLetter_style = kTokens[169].value;
+inline constexpr const char* type_jumpLetter_case = kTokens[170].value;
+inline constexpr int32_t type_jumpLetter_alpha = (int32_t)kTokens[171].num;
+inline constexpr int32_t type_dialogTitle_size = (int32_t)kTokens[172].num;
+inline constexpr const char* type_dialogTitle_style = kTokens[173].value;
+inline constexpr const char* type_dialogTitle_case = kTokens[174].value;
+inline constexpr int32_t type_dialogTitle_alpha = (int32_t)kTokens[175].num;
+inline constexpr int32_t type_dialogItem_size = (int32_t)kTokens[176].num;
+inline constexpr const char* type_dialogItem_style = kTokens[177].value;
+inline constexpr const char* type_dialogItem_case = kTokens[178].value;
+inline constexpr int32_t type_dialogItem_alpha = (int32_t)kTokens[179].num;
+inline constexpr int32_t type_dialogItem_alphaDim = (int32_t)kTokens[180].num;
+inline constexpr int32_t type_watermark_size = (int32_t)kTokens[181].num;
+inline constexpr const char* type_watermark_style = kTokens[182].value;
+inline constexpr const char* type_watermark_case = kTokens[183].value;
+inline constexpr int32_t type_watermark_alpha = (int32_t)kTokens[184].num;
+inline constexpr uint32_t color_bg = (uint32_t)kTokens[185].num;
+inline constexpr uint32_t color_bgElevated = (uint32_t)kTokens[186].num;
+inline constexpr uint32_t color_tile = (uint32_t)kTokens[187].num;
+inline constexpr uint32_t color_tilePressed = (uint32_t)kTokens[188].num;
+inline constexpr uint32_t color_border = (uint32_t)kTokens[189].num;
+inline constexpr int32_t alpha_full = (int32_t)kTokens[190].num;
+inline constexpr int32_t alpha_high = (int32_t)kTokens[191].num;
+inline constexpr int32_t alpha_mid = (int32_t)kTokens[192].num;
+inline constexpr int32_t alpha_low = (int32_t)kTokens[193].num;
+inline constexpr int32_t alpha_faint = (int32_t)kTokens[194].num;
+inline constexpr int32_t scrim_sheet_alpha = (int32_t)kTokens[195].num;
+inline constexpr int32_t scrim_overlay_alpha = (int32_t)kTokens[196].num;
+inline constexpr uint32_t color_black = (uint32_t)kTokens[197].num;
+inline constexpr int32_t dim_alpha = (int32_t)kTokens[198].num;
+inline constexpr int32_t backdrop_stop0_pos = (int32_t)kTokens[199].num;
+inline constexpr int32_t backdrop_stop0_alpha = (int32_t)kTokens[200].num;
+inline constexpr int32_t backdrop_stop1_pos = (int32_t)kTokens[201].num;
+inline constexpr int32_t backdrop_stop1_alpha = (int32_t)kTokens[202].num;
+inline constexpr int32_t backdrop_stop2_pos = (int32_t)kTokens[203].num;
+inline constexpr int32_t backdrop_stop2_alpha = (int32_t)kTokens[204].num;
+inline constexpr int32_t pageSurface_alphaTop = (int32_t)kTokens[205].num;
+inline constexpr int32_t accent_hueDefault = (int32_t)kTokens[206].num;
+inline constexpr int32_t accent_hueStep = (int32_t)kTokens[207].num;
+inline constexpr int32_t accent_hueCount = (int32_t)kTokens[208].num;
+inline constexpr int32_t accent_value = (int32_t)kTokens[209].num;
+inline constexpr int32_t accent_satMax = (int32_t)kTokens[210].num;
+inline constexpr int32_t accent_satMin = (int32_t)kTokens[211].num;
+inline constexpr int32_t accent_lumFloor = (int32_t)kTokens[212].num;
+inline constexpr int32_t accent_brightSat = (int32_t)kTokens[213].num;
+inline constexpr uint32_t accent_default = (uint32_t)kTokens[214].num;
+inline constexpr uint32_t accent_brightDefault = (uint32_t)kTokens[215].num;
+inline constexpr uint32_t accent_h0 = (uint32_t)kTokens[216].num;
+inline constexpr uint32_t accent_h10 = (uint32_t)kTokens[217].num;
+inline constexpr uint32_t accent_h20 = (uint32_t)kTokens[218].num;
+inline constexpr uint32_t accent_h30 = (uint32_t)kTokens[219].num;
+inline constexpr uint32_t accent_h40 = (uint32_t)kTokens[220].num;
+inline constexpr uint32_t accent_h50 = (uint32_t)kTokens[221].num;
+inline constexpr uint32_t accent_h60 = (uint32_t)kTokens[222].num;
+inline constexpr uint32_t accent_h70 = (uint32_t)kTokens[223].num;
+inline constexpr uint32_t accent_h80 = (uint32_t)kTokens[224].num;
+inline constexpr uint32_t accent_h90 = (uint32_t)kTokens[225].num;
+inline constexpr uint32_t accent_h100 = (uint32_t)kTokens[226].num;
+inline constexpr uint32_t accent_h110 = (uint32_t)kTokens[227].num;
+inline constexpr uint32_t accent_h120 = (uint32_t)kTokens[228].num;
+inline constexpr uint32_t accent_h130 = (uint32_t)kTokens[229].num;
+inline constexpr uint32_t accent_h140 = (uint32_t)kTokens[230].num;
+inline constexpr uint32_t accent_h150 = (uint32_t)kTokens[231].num;
+inline constexpr uint32_t accent_h160 = (uint32_t)kTokens[232].num;
+inline constexpr uint32_t accent_h170 = (uint32_t)kTokens[233].num;
+inline constexpr uint32_t accent_h180 = (uint32_t)kTokens[234].num;
+inline constexpr uint32_t accent_h190 = (uint32_t)kTokens[235].num;
+inline constexpr uint32_t accent_h200 = (uint32_t)kTokens[236].num;
+inline constexpr uint32_t accent_h210 = (uint32_t)kTokens[237].num;
+inline constexpr uint32_t accent_h220 = (uint32_t)kTokens[238].num;
+inline constexpr uint32_t accent_h230 = (uint32_t)kTokens[239].num;
+inline constexpr uint32_t accent_h240 = (uint32_t)kTokens[240].num;
+inline constexpr uint32_t accent_h250 = (uint32_t)kTokens[241].num;
+inline constexpr uint32_t accent_h260 = (uint32_t)kTokens[242].num;
+inline constexpr uint32_t accent_h270 = (uint32_t)kTokens[243].num;
+inline constexpr uint32_t accent_h280 = (uint32_t)kTokens[244].num;
+inline constexpr uint32_t accent_h290 = (uint32_t)kTokens[245].num;
+inline constexpr uint32_t accent_h300 = (uint32_t)kTokens[246].num;
+inline constexpr uint32_t accent_h310 = (uint32_t)kTokens[247].num;
+inline constexpr uint32_t accent_h320 = (uint32_t)kTokens[248].num;
+inline constexpr uint32_t accent_h330 = (uint32_t)kTokens[249].num;
+inline constexpr uint32_t accent_h340 = (uint32_t)kTokens[250].num;
+inline constexpr uint32_t accent_h350 = (uint32_t)kTokens[251].num;
+inline constexpr int32_t focus_border = (int32_t)kTokens[252].num;
+inline constexpr int32_t focus_barWidth = (int32_t)kTokens[253].num;
+inline constexpr int32_t focus_barOffset = (int32_t)kTokens[254].num;
+inline constexpr int32_t scrollbar_width = (int32_t)kTokens[255].num;
+inline constexpr int32_t scrollbar_x = (int32_t)kTokens[256].num;
+inline constexpr int32_t scrollbar_min = (int32_t)kTokens[257].num;
+inline constexpr int32_t scrollbar_alpha = (int32_t)kTokens[258].num;
+inline constexpr int32_t scrollbar_hold = (int32_t)kTokens[259].num;
+inline constexpr int32_t scrollbar_fade = (int32_t)kTokens[260].num;
+inline constexpr int32_t edge = (int32_t)kTokens[261].num;
+inline constexpr int32_t hubEdge = (int32_t)kTokens[262].num;
+inline constexpr int32_t homeTextX = (int32_t)kTokens[263].num;
+inline constexpr int32_t homePitch = (int32_t)kTokens[264].num;
+inline constexpr int32_t homeFirstBaseline = (int32_t)kTokens[265].num;
+inline constexpr int32_t homeSubtitleX = (int32_t)kTokens[266].num;
+inline constexpr int32_t homeSubtitleDrop = (int32_t)kTokens[267].num;
+inline constexpr int32_t homeWatermarkBaseline = (int32_t)kTokens[268].num;
+inline constexpr int32_t qpPeekScale = (int32_t)kTokens[269].num;
+inline constexpr int32_t qpPeekY = (int32_t)kTokens[270].num;
+inline constexpr int32_t qpPeekAlpha = (int32_t)kTokens[271].num;
+inline constexpr int32_t headerBand = (int32_t)kTokens[272].num;
+inline constexpr int32_t headerXHeightBottom = (int32_t)kTokens[273].num;
+inline constexpr int32_t pivotTop = (int32_t)kTokens[274].num;
+inline constexpr int32_t pivotBottom = (int32_t)kTokens[275].num;
+inline constexpr int32_t pivotBaseline = (int32_t)kTokens[276].num;
+inline constexpr int32_t pivotGap = (int32_t)kTokens[277].num;
+inline constexpr int32_t pivotLeadGap = (int32_t)kTokens[278].num;
+inline constexpr int32_t contentTop = (int32_t)kTokens[279].num;
+inline constexpr int32_t tileS = (int32_t)kTokens[280].num;
+inline constexpr int32_t gutter = (int32_t)kTokens[281].num;
+inline constexpr int32_t gridCols = (int32_t)kTokens[282].num;
+inline constexpr int32_t tileCaptionDrop = (int32_t)kTokens[283].num;
+inline constexpr int32_t tileCaptionPitch = (int32_t)kTokens[284].num;
+inline constexpr int32_t tileCaptionBand = (int32_t)kTokens[285].num;
+inline constexpr int32_t tileCellH = (int32_t)kTokens[286].num;
+inline constexpr int32_t tileRowPitch = (int32_t)kTokens[287].num;
+inline constexpr int32_t tileL = (int32_t)kTokens[288].num;
+inline constexpr int32_t tileLGutter = (int32_t)kTokens[289].num;
+inline constexpr int32_t letterTileBorder = (int32_t)kTokens[290].num;
+inline constexpr int32_t letterTileBorderAlpha = (int32_t)kTokens[291].num;
+inline constexpr int32_t letterTileBorderFocused = (int32_t)kTokens[292].num;
+inline constexpr int32_t letterInsetX = (int32_t)kTokens[293].num;
+inline constexpr int32_t letterInsetBaseline = (int32_t)kTokens[294].num;
+inline constexpr int32_t rowHeight = (int32_t)kTokens[295].num;
+inline constexpr int32_t rowTextInset = (int32_t)kTokens[296].num;
+inline constexpr int32_t rowRing = (int32_t)kTokens[297].num;
+inline constexpr int32_t songIndent = (int32_t)kTokens[298].num;
+inline constexpr int32_t detailRow = (int32_t)kTokens[299].num;
+inline constexpr int32_t detailNameDrop = (int32_t)kTokens[300].num;
+inline constexpr int32_t detailNameBaseline = (int32_t)kTokens[301].num;
+inline constexpr int32_t detailRingTop = (int32_t)kTokens[302].num;
+inline constexpr int32_t detailRing = (int32_t)kTokens[303].num;
+inline constexpr int32_t detailRingGap = (int32_t)kTokens[304].num;
+inline constexpr int32_t detailRingCount = (int32_t)kTokens[305].num;
+inline constexpr int32_t detailRingInset = (int32_t)kTokens[306].num;
+inline constexpr int32_t detailLabelDrop = (int32_t)kTokens[307].num;
+inline constexpr int32_t detailLabelBaseline = (int32_t)kTokens[308].num;
+inline constexpr int32_t detailRowsTop = (int32_t)kTokens[309].num;
+inline constexpr int32_t detailTextX = (int32_t)kTokens[310].num;
+inline constexpr int32_t detailTitleDrop = (int32_t)kTokens[311].num;
+inline constexpr int32_t detailTitlePitch = (int32_t)kTokens[312].num;
+inline constexpr int32_t detailTitleLines = (int32_t)kTokens[313].num;
+inline constexpr int32_t detailSubPitch = (int32_t)kTokens[314].num;
+inline constexpr int32_t detailRingX0 = (int32_t)kTokens[315].num;
+inline constexpr int32_t detailRingX1 = (int32_t)kTokens[316].num;
+inline constexpr int32_t detailRingX2 = (int32_t)kTokens[317].num;
+inline constexpr int32_t albumArtX = (int32_t)kTokens[318].num;
+inline constexpr int32_t albumArtTop = (int32_t)kTokens[319].num;
+inline constexpr int32_t albumRowsGap = (int32_t)kTokens[320].num;
+inline constexpr int32_t albumRowsTop = (int32_t)kTokens[321].num;
+inline constexpr int32_t settingsPitch = (int32_t)kTokens[322].num;
+inline constexpr int32_t settingsLabelBaselineInset = (int32_t)kTokens[323].num;
+inline constexpr int32_t settingsSwatch = (int32_t)kTokens[324].num;
+inline constexpr int32_t settingsSwatchGap = (int32_t)kTokens[325].num;
+inline constexpr int32_t settingsTitlePitch = (int32_t)kTokens[326].num;
+inline constexpr int32_t settingsSubPad = (int32_t)kTokens[327].num;
+inline constexpr int32_t settingsValueFocused = (int32_t)kTokens[328].num;
+inline constexpr int32_t settingsValueDim = (int32_t)kTokens[329].num;
+inline constexpr int32_t eqValueGap = (int32_t)kTokens[330].num;
+inline constexpr int32_t queueCountBaseline = (int32_t)kTokens[331].num;
+inline constexpr int32_t queueRowsTop = (int32_t)kTokens[332].num;
+inline constexpr int32_t backRing = (int32_t)kTokens[333].num;
+inline constexpr int32_t backRingStroke = (int32_t)kTokens[334].num;
+inline constexpr int32_t backRingX = (int32_t)kTokens[335].num;
+inline constexpr int32_t backRingY = (int32_t)kTokens[336].num;
+inline constexpr int32_t npBackRing = (int32_t)kTokens[337].num;
+inline constexpr int32_t npBackRingStroke = (int32_t)kTokens[338].num;
+inline constexpr int32_t npBackRingX = (int32_t)kTokens[339].num;
+inline constexpr int32_t npBackRingY = (int32_t)kTokens[340].num;
+inline constexpr int32_t npBackGlyph = (int32_t)kTokens[341].num;
+inline constexpr int32_t touchSlop = (int32_t)kTokens[342].num;
+inline constexpr int32_t flingCap = (int32_t)kTokens[343].num;
+inline constexpr int32_t flingStop = (int32_t)kTokens[344].num;
+inline constexpr int32_t flingMin = (int32_t)kTokens[345].num;
+inline constexpr int32_t npTextTop = (int32_t)kTokens[346].num;
+inline constexpr int32_t npAlbumBaseline = (int32_t)kTokens[347].num;
+inline constexpr int32_t npArtistY = (int32_t)kTokens[348].num;
+inline constexpr int32_t npAlbumY = (int32_t)kTokens[349].num;
+inline constexpr int32_t npFromBaseline = (int32_t)kTokens[350].num;
+inline constexpr int32_t npArtTop = (int32_t)kTokens[351].num;
+inline constexpr int32_t npArt = (int32_t)kTokens[352].num;
+inline constexpr int32_t npProgressY = (int32_t)kTokens[353].num;
+inline constexpr int32_t npProgressThick = (int32_t)kTokens[354].num;
+inline constexpr int32_t npTimeDrop = (int32_t)kTokens[355].num;
+inline constexpr int32_t npBarHeight = (int32_t)kTokens[356].num;
+inline constexpr int32_t npTimeBaseline = (int32_t)kTokens[357].num;
+inline constexpr int32_t npTitleY = (int32_t)kTokens[358].num;
+inline constexpr int32_t npTextX = (int32_t)kTokens[359].num;
+inline constexpr int32_t npArtX = (int32_t)kTokens[360].num;
+inline constexpr int32_t npTextRight = (int32_t)kTokens[361].num;
+inline constexpr int32_t npNextIndent = (int32_t)kTokens[362].num;
+inline constexpr int32_t npNextPitch = (int32_t)kTokens[363].num;
+inline constexpr int32_t npNextDrop = (int32_t)kTokens[364].num;
+inline constexpr int32_t npNextLinePitch = (int32_t)kTokens[365].num;
+inline constexpr int32_t npNextCount = (int32_t)kTokens[366].num;
+inline constexpr int32_t npNextNavCount = (int32_t)kTokens[367].num;
+inline constexpr int32_t npRing = (int32_t)kTokens[368].num;
+inline constexpr int32_t npRingStroke = (int32_t)kTokens[369].num;
+inline constexpr int32_t npRingY = (int32_t)kTokens[370].num;
+inline constexpr int32_t npRingNavY = (int32_t)kTokens[371].num;
+inline constexpr int32_t npRingX0 = (int32_t)kTokens[372].num;
+inline constexpr int32_t npRingX1 = (int32_t)kTokens[373].num;
+inline constexpr int32_t npRingX2 = (int32_t)kTokens[374].num;
+inline constexpr int32_t npRingCx0 = (int32_t)kTokens[375].num;
+inline constexpr int32_t npRingCx1 = (int32_t)kTokens[376].num;
+inline constexpr int32_t npRingCx2 = (int32_t)kTokens[377].num;
+inline constexpr int32_t npBtGlyph = (int32_t)kTokens[378].num;
+inline constexpr int32_t seekStepMs = (int32_t)kTokens[379].num;
+inline constexpr int32_t seekHoldMs = (int32_t)kTokens[380].num;
+inline constexpr int32_t seekTickMs = (int32_t)kTokens[381].num;
+inline constexpr int32_t seekTickStepMs = (int32_t)kTokens[382].num;
+inline constexpr int32_t seekEndMarginMs = (int32_t)kTokens[383].num;
+inline constexpr int32_t statusHeight = (int32_t)kTokens[384].num;
+inline constexpr int32_t statusTop = (int32_t)kTokens[385].num;
+inline constexpr int32_t statusGap = (int32_t)kTokens[386].num;
+inline constexpr int32_t npStatusHeight = (int32_t)kTokens[387].num;
+inline constexpr int32_t npStatusTop = (int32_t)kTokens[388].num;
+inline constexpr int32_t npStatusRight = (int32_t)kTokens[389].num;
+inline constexpr int32_t npStatusGap = (int32_t)kTokens[390].num;
+inline constexpr int32_t npStatusText = (int32_t)kTokens[391].num;
+inline constexpr int32_t npStatusBatteryW = (int32_t)kTokens[392].num;
+inline constexpr int32_t npStatusBatteryH = (int32_t)kTokens[393].num;
+inline constexpr int32_t statusBatteryX = (int32_t)kTokens[394].num;
+inline constexpr int32_t statusBatteryY = (int32_t)kTokens[395].num;
+inline constexpr int32_t statusBatteryW = (int32_t)kTokens[396].num;
+inline constexpr int32_t statusBatteryH = (int32_t)kTokens[397].num;
+inline constexpr int32_t saverArt = (int32_t)kTokens[398].num;
+inline constexpr int32_t saverBtGlyph = (int32_t)kTokens[399].num;
+inline constexpr int32_t saverBottomMargin = (int32_t)kTokens[400].num;
+inline constexpr int32_t saverArtY = (int32_t)kTokens[401].num;
+inline constexpr int32_t saverTextX = (int32_t)kTokens[402].num;
+inline constexpr int32_t saverTitleDrop = (int32_t)kTokens[403].num;
+inline constexpr int32_t saverArtistPitch = (int32_t)kTokens[404].num;
+inline constexpr int32_t saverAlbumPitch = (int32_t)kTokens[405].num;
+inline constexpr int32_t saverClockBaseline = (int32_t)kTokens[406].num;
+inline constexpr int32_t overlayRing = (int32_t)kTokens[407].num;
+inline constexpr int32_t overlayGlyph = (int32_t)kTokens[408].num;
+inline constexpr int32_t overlayGlyphOffset = (int32_t)kTokens[409].num;
+inline constexpr int32_t toastHeight = (int32_t)kTokens[410].num;
+inline constexpr int32_t toastArtistBaseline = (int32_t)kTokens[411].num;
+inline constexpr int32_t toastTitleBaseline = (int32_t)kTokens[412].num;
+inline constexpr int32_t jumpCols = (int32_t)kTokens[413].num;
+inline constexpr int32_t jumpGap = (int32_t)kTokens[414].num;
+inline constexpr int32_t jumpExitCells = (int32_t)kTokens[415].num;
+inline constexpr int32_t jumpCells = (int32_t)kTokens[416].num;
+inline constexpr int32_t jumpTop = (int32_t)kTokens[417].num;
+inline constexpr int32_t jumpSearchGlyph = (int32_t)kTokens[418].num;
+inline constexpr int32_t kb_fieldTop = (int32_t)kTokens[419].num;
+inline constexpr int32_t kb_fieldH = (int32_t)kTokens[420].num;
+inline constexpr int32_t kb_fieldPad = (int32_t)kTokens[421].num;
+inline constexpr int32_t kb_fieldBorder = (int32_t)kTokens[422].num;
+inline constexpr int32_t kb_cursorW = (int32_t)kTokens[423].num;
+inline constexpr int32_t kb_keyW = (int32_t)kTokens[424].num;
+inline constexpr int32_t kb_keyH = (int32_t)kTokens[425].num;
+inline constexpr int32_t kb_top = (int32_t)kTokens[426].num;
+inline constexpr int32_t glyphBox = (int32_t)kTokens[427].num;
+inline constexpr int32_t glyphStroke = (int32_t)kTokens[428].num;
+inline constexpr int32_t ringStrokeFocused = (int32_t)kTokens[429].num;
+inline constexpr int32_t ringStrokeIdle = (int32_t)kTokens[430].num;
+inline constexpr int32_t ringArcStart = (int32_t)kTokens[431].num;
+inline constexpr int32_t overlayPlusY = (int32_t)kTokens[432].num;
+inline constexpr int32_t overlayNumberBaseline = (int32_t)kTokens[433].num;
+inline constexpr int32_t overlayAnchorH = (int32_t)kTokens[434].num;
+inline constexpr int32_t overlayAnchorScale = (int32_t)kTokens[435].num;
+inline constexpr int32_t overlayRingY = (int32_t)kTokens[436].num;
+inline constexpr int32_t overlayMinusY = (int32_t)kTokens[437].num;
+inline constexpr int32_t overlayBottomMargin = (int32_t)kTokens[438].num;
+inline constexpr int32_t overlayTextPitch = (int32_t)kTokens[439].num;
+inline constexpr int32_t overlayTitleBottom = (int32_t)kTokens[440].num;
+inline constexpr int32_t overlayLit = (int32_t)kTokens[441].num;
+inline constexpr int32_t overlayDim = (int32_t)kTokens[442].num;
+inline constexpr int32_t batteryLowPercent = (int32_t)kTokens[443].num;
+inline constexpr int32_t qpEdge = (int32_t)kTokens[444].num;
+inline constexpr int32_t qpTile = (int32_t)kTokens[445].num;
+inline constexpr int32_t qpGutter = (int32_t)kTokens[446].num;
+inline constexpr int32_t qpW = (int32_t)kTokens[447].num;
+inline constexpr int32_t qpFirstBaseline = (int32_t)kTokens[448].num;
+inline constexpr int32_t qpContentDrop = (int32_t)kTokens[449].num;
+inline constexpr int32_t qpSectionGap = (int32_t)kTokens[450].num;
+inline constexpr int32_t qpHintDrop = (int32_t)kTokens[451].num;
+inline constexpr int32_t qpHintPitch = (int32_t)kTokens[452].num;
+inline constexpr int32_t qpHintW = (int32_t)kTokens[453].num;
+inline constexpr int32_t qpTilePad = (int32_t)kTokens[454].num;
+inline constexpr int32_t homeBarX = (int32_t)kTokens[455].num;
+inline constexpr int32_t homeBarTop = (int32_t)kTokens[456].num;
+inline constexpr int32_t homeBarH = (int32_t)kTokens[457].num;
+inline constexpr int32_t focusBandBottom = (int32_t)kTokens[458].num;
+inline constexpr int32_t motion_perspectiveRatio = (int32_t)kTokens[459].num;
+inline constexpr int32_t motion_perspective = (int32_t)kTokens[460].num;
+inline constexpr int32_t motion_turnstileOut = (int32_t)kTokens[461].num;
+inline constexpr int32_t motion_turnstileOutHold = (int32_t)kTokens[462].num;
+inline constexpr int32_t motion_turnstileIn = (int32_t)kTokens[463].num;
+inline constexpr int32_t motion_turnstileInFade = (int32_t)kTokens[464].num;
+inline constexpr int32_t motion_turnstileOutAngle = (int32_t)kTokens[465].num;
+inline constexpr int32_t motion_turnstileInAngle = (int32_t)kTokens[466].num;
+inline constexpr int32_t motion_headerOut = (int32_t)kTokens[467].num;
+inline constexpr int32_t motion_headerOutShift = (int32_t)kTokens[468].num;
+inline constexpr int32_t motion_headerOutDistance = (int32_t)kTokens[469].num;
+inline constexpr int32_t motion_homeEnter = (int32_t)kTokens[470].num;
+inline constexpr int32_t motion_homeEnterPeek = (int32_t)kTokens[471].num;
+inline constexpr int32_t motion_homeEnterStagger = (int32_t)kTokens[472].num;
+inline constexpr int32_t motion_homeEnterShift = (int32_t)kTokens[473].num;
+inline constexpr int32_t motion_homeOut = (int32_t)kTokens[474].num;
+inline constexpr int32_t motion_homeOutStagger = (int32_t)kTokens[475].num;
+inline constexpr int32_t motion_homeOutShift = (int32_t)kTokens[476].num;
+inline constexpr int32_t motion_homeOutDistance = (int32_t)kTokens[477].num;
+inline constexpr int32_t motion_pivotOut = (int32_t)kTokens[478].num;
+inline constexpr int32_t motion_pivotStrip = (int32_t)kTokens[479].num;
+inline constexpr int32_t motion_pivotLabel = (int32_t)kTokens[480].num;
+inline constexpr int32_t motion_pivotRows = (int32_t)kTokens[481].num;
+inline constexpr int32_t motion_pivotShift = (int32_t)kTokens[482].num;
+inline constexpr int32_t motion_pivotRowStagger = (int32_t)kTokens[483].num;
+inline constexpr int32_t motion_pivotRowCap = (int32_t)kTokens[484].num;
+inline constexpr int32_t motion_pivotHeaderParallax = (int32_t)kTokens[485].num;
+inline constexpr int32_t motion_quickplay = (int32_t)kTokens[486].num;
+inline constexpr int32_t motion_quickplayAngle = (int32_t)kTokens[487].num;
+inline constexpr int32_t motion_quickplayScale = (int32_t)kTokens[488].num;
+inline constexpr int32_t motion_quickplayAlpha = (int32_t)kTokens[489].num;
+inline constexpr int32_t motion_quickplayMenuInset = (int32_t)kTokens[490].num;
+inline constexpr int32_t motion_quickplayMenuX = (int32_t)kTokens[491].num;
+inline constexpr int32_t motion_quickplayMenuY = (int32_t)kTokens[492].num;
+inline constexpr int32_t motion_nowPlayingIn = (int32_t)kTokens[493].num;
+inline constexpr int32_t motion_nowPlayingScale = (int32_t)kTokens[494].num;
+inline constexpr int32_t motion_nowPlayingOriginX = (int32_t)kTokens[495].num;
+inline constexpr int32_t motion_nowPlayingOriginY = (int32_t)kTokens[496].num;
+inline constexpr int32_t motion_nowPlayingOut = (int32_t)kTokens[497].num;
+inline constexpr int32_t motion_nowPlayingFade = (int32_t)kTokens[498].num;
+inline constexpr int32_t motion_trackHide = (int32_t)kTokens[499].num;
+inline constexpr int32_t motion_trackShow = (int32_t)kTokens[500].num;
+inline constexpr int32_t motion_trackArtScale = (int32_t)kTokens[501].num;
+inline constexpr int32_t motion_trackArtOriginX = (int32_t)kTokens[502].num;
+inline constexpr int32_t motion_trackArtOriginY = (int32_t)kTokens[503].num;
+inline constexpr int32_t motion_trackShiftOut = (int32_t)kTokens[504].num;
+inline constexpr int32_t motion_trackShiftIn = (int32_t)kTokens[505].num;
+inline constexpr int32_t motion_variantFade = (int32_t)kTokens[506].num;
+inline constexpr int32_t motion_sheet = (int32_t)kTokens[507].num;
+inline constexpr int32_t motion_sheetScrim = (int32_t)kTokens[508].num;
+inline constexpr int32_t motion_dialog = (int32_t)kTokens[509].num;
+inline constexpr int32_t motion_dialogHide = (int32_t)kTokens[510].num;
+inline constexpr int32_t motion_dialogScale = (int32_t)kTokens[511].num;
+inline constexpr int32_t motion_dialogScrim = (int32_t)kTokens[512].num;
+inline constexpr int32_t motion_swivelIn = (int32_t)kTokens[513].num;
+inline constexpr int32_t motion_swivelOut = (int32_t)kTokens[514].num;
+inline constexpr int32_t motion_swivelAngle = (int32_t)kTokens[515].num;
+inline constexpr int32_t motion_swivelDim = (int32_t)kTokens[516].num;
+inline constexpr int32_t motion_swivelHingeY = (int32_t)kTokens[517].num;
+inline constexpr int32_t motion_jumpHold = (int32_t)kTokens[518].num;
+inline constexpr int32_t motion_jumpFade = (int32_t)kTokens[519].num;
+inline constexpr int32_t motion_saver = (int32_t)kTokens[520].num;
+inline constexpr int32_t motion_dim = (int32_t)kTokens[521].num;
+inline constexpr int32_t motion_dimDelay = (int32_t)kTokens[522].num;
+inline constexpr int32_t motion_dimAlpha = (int32_t)kTokens[523].num;
+inline constexpr int32_t motion_focusCursor = (int32_t)kTokens[524].num;
+inline constexpr int32_t motion_focusAlpha = (int32_t)kTokens[525].num;
+inline constexpr int32_t motion_scroll = (int32_t)kTokens[526].num;
+inline constexpr int32_t motion_page = (int32_t)kTokens[527].num;
+inline constexpr int32_t motion_press = (int32_t)kTokens[528].num;
+inline constexpr int32_t motion_pressScale = (int32_t)kTokens[529].num;
+inline constexpr int32_t motion_touchReturnDelay = (int32_t)kTokens[530].num;
+inline constexpr int32_t motion_flingRetention = (int32_t)kTokens[531].num;
+inline constexpr int32_t motion_flingTick = (int32_t)kTokens[532].num;
+inline constexpr int32_t motion_flingWindow = (int32_t)kTokens[533].num;
+inline constexpr int32_t motion_flingMaxStep = (int32_t)kTokens[534].num;
+inline constexpr int32_t motion_toggle = (int32_t)kTokens[535].num;
+inline constexpr int32_t motion_toggleScale = (int32_t)kTokens[536].num;
+inline constexpr int32_t motion_toggleSwap = (int32_t)kTokens[537].num;
+inline constexpr int32_t motion_idle = (int32_t)kTokens[538].num;
+inline constexpr int32_t motion_idleFade = (int32_t)kTokens[539].num;
+inline constexpr int32_t motion_idleAlpha = (int32_t)kTokens[540].num;
+inline constexpr int32_t motion_progress = (int32_t)kTokens[541].num;
+inline constexpr int32_t motion_elapsedTick = (int32_t)kTokens[542].num;
+inline constexpr int32_t motion_valueChange = (int32_t)kTokens[543].num;
+inline constexpr int32_t motion_valueDip = (int32_t)kTokens[544].num;
+inline constexpr int32_t motion_pulse_t1 = (int32_t)kTokens[545].num;
+inline constexpr int32_t motion_pulse_s1 = (int32_t)kTokens[546].num;
+inline constexpr int32_t motion_pulse_t2 = (int32_t)kTokens[547].num;
+inline constexpr int32_t motion_pulse_s2 = (int32_t)kTokens[548].num;
+inline constexpr int32_t motion_pulse_t3 = (int32_t)kTokens[549].num;
+inline constexpr int32_t motion_pulse_s3 = (int32_t)kTokens[550].num;
+inline constexpr int32_t motion_pulse_t4 = (int32_t)kTokens[551].num;
+inline constexpr int32_t motion_pulse_s4 = (int32_t)kTokens[552].num;
+inline constexpr int32_t motion_volumeShow = (int32_t)kTokens[553].num;
+inline constexpr int32_t motion_volumePop = (int32_t)kTokens[554].num;
+inline constexpr int32_t motion_volumeHide = (int32_t)kTokens[555].num;
+inline constexpr int32_t motion_volumeFade = (int32_t)kTokens[556].num;
+inline constexpr int32_t motion_toastIn = (int32_t)kTokens[557].num;
+inline constexpr int32_t motion_toastHold = (int32_t)kTokens[558].num;
+inline constexpr int32_t motion_toastOut = (int32_t)kTokens[559].num;
+inline constexpr int32_t motion_toastTravel = (int32_t)kTokens[560].num;
+inline constexpr int32_t motion_lyricSlide = (int32_t)kTokens[561].num;
+inline constexpr int32_t motion_listChange = (int32_t)kTokens[562].num;
+inline constexpr int32_t motion_listChangeStagger = (int32_t)kTokens[563].num;
+inline constexpr int32_t motion_listChangeCap = (int32_t)kTokens[564].num;
+inline constexpr int32_t motion_listChangeShift = (int32_t)kTokens[565].num;
+inline constexpr int32_t motion_saverDrift = (int32_t)kTokens[566].num;
+inline constexpr int32_t motion_saverDriftFrom = (int32_t)kTokens[567].num;
+inline constexpr int32_t motion_saverDriftTo = (int32_t)kTokens[568].num;
+inline constexpr int32_t motion_backdropFade = (int32_t)kTokens[569].num;
+inline constexpr int32_t motion_decel_x1 = (int32_t)kTokens[570].num;
+inline constexpr int32_t motion_decel_y1 = (int32_t)kTokens[571].num;
+inline constexpr int32_t motion_decel_x2 = (int32_t)kTokens[572].num;
+inline constexpr int32_t motion_decel_y2 = (int32_t)kTokens[573].num;
+inline constexpr int32_t motion_strip_x1 = (int32_t)kTokens[574].num;
+inline constexpr int32_t motion_strip_y1 = (int32_t)kTokens[575].num;
+inline constexpr int32_t motion_strip_x2 = (int32_t)kTokens[576].num;
+inline constexpr int32_t motion_strip_y2 = (int32_t)kTokens[577].num;
+inline constexpr int32_t input_keyHoldMs = (int32_t)kTokens[578].num;
+inline constexpr int32_t input_volumeHoldMs = (int32_t)kTokens[579].num;
+inline constexpr int32_t input_volumeRepeatMs = (int32_t)kTokens[580].num;
+inline constexpr int32_t input_remoteDoubleMs = (int32_t)kTokens[581].num;
+inline constexpr int32_t input_remoteHoldMs = (int32_t)kTokens[582].num;
+inline constexpr int32_t input_knobDoubleMs = (int32_t)kTokens[583].num;
+inline constexpr int32_t input_knobHoldMs = (int32_t)kTokens[584].num;
+inline constexpr int32_t input_knobHoldLongMs = (int32_t)kTokens[585].num;
+inline constexpr int32_t input_modeExitHoldMs = (int32_t)kTokens[586].num;
+inline constexpr int32_t input_searchDebounceMs = (int32_t)kTokens[587].num;
+inline constexpr int32_t power_screenOffDefaultS = (int32_t)kTokens[588].num;
+inline constexpr int32_t power_saverDefaultS = (int32_t)kTokens[589].num;
+inline constexpr int32_t history_rows = (int32_t)kTokens[590].num;
+inline constexpr int32_t history_tableCap = (int32_t)kTokens[591].num;
+inline constexpr int32_t quickplay_tiles = (int32_t)kTokens[592].num;
+inline constexpr int32_t bt_pairingS = (int32_t)kTokens[593].num;
+inline constexpr int32_t bt_discoverS = (int32_t)kTokens[594].num;
+inline constexpr int32_t btNameDrop = (int32_t)kTokens[595].num;
+inline constexpr int32_t btStateDrop = (int32_t)kTokens[596].num;
+inline constexpr int32_t btRowDrop = (int32_t)kTokens[597].num;
+inline constexpr int32_t btRingDrop = (int32_t)kTokens[598].num;
+inline constexpr int32_t eq_preampMin = (int32_t)kTokens[599].num;
+inline constexpr int32_t eq_preampMax = (int32_t)kTokens[600].num;
+inline constexpr int32_t eq_gainMin = (int32_t)kTokens[601].num;
+inline constexpr int32_t eq_gainMax = (int32_t)kTokens[602].num;
+inline constexpr int32_t eq_qMin = (int32_t)kTokens[603].num;
+inline constexpr int32_t eq_qMax = (int32_t)kTokens[604].num;
+inline constexpr int32_t eq_freqMin = (int32_t)kTokens[605].num;
+inline constexpr int32_t eq_freqMax = (int32_t)kTokens[606].num;
+inline constexpr int32_t eq_freqPoints = (int32_t)kTokens[607].num;
+inline constexpr int32_t eq_bands = (int32_t)kTokens[608].num;
+inline constexpr int32_t eq_profilesMax = (int32_t)kTokens[609].num;
+inline constexpr int32_t eq_importsMax = (int32_t)kTokens[610].num;
+inline constexpr int32_t settings_backupsMax = (int32_t)kTokens[611].num;
+inline constexpr int32_t settings_backupMaxKib = (int32_t)kTokens[612].num;
+inline constexpr int32_t eq_fileMaxKib = (int32_t)kTokens[613].num;
+inline constexpr int32_t eq_importMs = (int32_t)kTokens[614].num;
+inline constexpr int32_t volume_stepDefault = (int32_t)kTokens[615].num;
+inline constexpr const char* settings_volumeSteps = kTokens[616].value;
+inline constexpr const char* settings_saverSteps = kTokens[617].value;
+inline constexpr const char* settings_screenOffSteps = kTokens[618].value;
+inline constexpr const char* settings_sleepSteps = kTokens[619].value;
+inline constexpr const char* settings_idleSteps = kTokens[620].value;
+inline constexpr int32_t settings_saverDefault = (int32_t)kTokens[621].num;
+inline constexpr int32_t settings_screenOffDefault = (int32_t)kTokens[622].num;
+inline constexpr int32_t settings_idleDefault = (int32_t)kTokens[623].num;
+inline constexpr int32_t settings_writeDelay = (int32_t)kTokens[624].num;
+inline constexpr int32_t settings_yearMin = (int32_t)kTokens[625].num;
+inline constexpr int32_t settings_yearMax = (int32_t)kTokens[626].num;
+inline constexpr int32_t settings_clockYearMin = (int32_t)kTokens[627].num;
+inline constexpr int32_t update_batteryMin = (int32_t)kTokens[628].num;
+inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[629].num;
+inline constexpr int32_t settings_filterCount = (int32_t)kTokens[630].num;
+inline constexpr int32_t settings_balanceMax = (int32_t)kTokens[631].num;
+inline constexpr int32_t settings_balanceStep = (int32_t)kTokens[632].num;
+inline constexpr const char* settings_maxVolumeSteps = kTokens[633].value;
+inline constexpr int32_t settings_maxVolumeDefault = (int32_t)kTokens[634].num;
+inline constexpr const char* settings_powerOnSteps = kTokens[635].value;
+inline constexpr const char* settings_crossfadeSteps = kTokens[636].value;
+inline constexpr int32_t settings_crossfadeDefault = (int32_t)kTokens[637].num;
+inline constexpr const char* settings_brightnessSteps = kTokens[638].value;
+inline constexpr int32_t settings_brightnessDefault = (int32_t)kTokens[639].num;
+inline constexpr int32_t homeRingX = (int32_t)kTokens[640].num;
+inline constexpr int32_t homeRingY = (int32_t)kTokens[641].num;
+inline constexpr int32_t homeRingSize = (int32_t)kTokens[642].num;
+inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[643].num;
+inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[644].num;
+inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[645].num;
+inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[646].num;
+inline constexpr int32_t npMarkHit = (int32_t)kTokens[647].num;
+inline constexpr int32_t npLyricPitch = (int32_t)kTokens[648].num;
+inline constexpr int32_t npLyricBottom = (int32_t)kTokens[649].num;
+inline constexpr int32_t saverLyricBaseline = (int32_t)kTokens[650].num;
+inline constexpr int32_t size_largeScale = (int32_t)kTokens[651].num;
+inline constexpr int32_t large_type_npTitle_size = (int32_t)kTokens[652].num;
+inline constexpr int32_t large_type_npNext_size = (int32_t)kTokens[653].num;
+inline constexpr int32_t large_type_npAlbum_size = (int32_t)kTokens[654].num;
+inline constexpr int32_t large_npLyricPitch = (int32_t)kTokens[655].num;
+inline constexpr int32_t large_npNextPitch = (int32_t)kTokens[656].num;
+inline constexpr int32_t large_npAlbumPitch = (int32_t)kTokens[657].num;
+inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[658].num;
+inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[659].num;
+inline constexpr int32_t gesture_swipe = (int32_t)kTokens[660].num;
+inline constexpr int32_t gesture_edge = (int32_t)kTokens[661].num;
+inline constexpr int32_t gesture_edgeRight = (int32_t)kTokens[662].num;
+inline constexpr int32_t gesture_bottom = (int32_t)kTokens[663].num;
+inline constexpr int32_t homeWatermarkGap = (int32_t)kTokens[664].num;
+inline constexpr int32_t navH = (int32_t)kTokens[665].num;
+inline constexpr int32_t navGlyph = (int32_t)kTokens[666].num;
+inline constexpr int32_t adjustExit = (int32_t)kTokens[667].num;
+inline constexpr int32_t adjustColumn = (int32_t)kTokens[668].num;
+inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[669].num;
+inline constexpr int32_t backdrop_coverSigma = (int32_t)kTokens[670].num;
+inline constexpr int32_t backdrop_coverGrid = (int32_t)kTokens[671].num;
 
 }

@@ -416,10 +416,16 @@ private:
     int64_t count_at_ = -1;
 };
 
-void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press = kOne);
-void back_ring_icons(std::vector<Icon>& out);
-void back_ring_press_icons(std::vector<Icon>& out);
-bool back_ring_hit(fx x, fx y);
+struct BackRing {
+    fx size, x, y, stroke, glyph;
+};
+inline constexpr BackRing kBackRing{tok::backRing, tok::backRingX, tok::backRingY, tok::backRingStroke, tok::backRing / 2};
+inline constexpr BackRing kNpBackRing{tok::npBackRing, tok::npBackRingX, tok::npBackRingY, tok::npBackRingStroke,
+                                      tok::npBackGlyph};
+void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press = kOne, const BackRing& r = kBackRing);
+void back_ring_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
+void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
+bool back_ring_hit(fx x, fx y, const BackRing& r = kBackRing);
 std::vector<std::pair<size_t, size_t>> wrap_ranges(std::string_view s, int width64, size_t max_rows,
                                                    const std::function<int(size_t, size_t)>& width,
                                                    const std::function<size_t(size_t, size_t)>& step);

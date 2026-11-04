@@ -126,38 +126,34 @@ std::vector<GlyphRun> wrap_runs(Fonts& f, const TextStyle& st, const std::string
     return out;
 }
 
-void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press)
+void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press, const BackRing& r)
 {
     Scope scope(Fit::Std, "backring");
     Rect keep = c.clip();
-    Rect back{0, 0, px(tok::backRingX + tok::backRing), px(tok::backRingY + tok::backRing)};
+    Rect back{0, 0, px(r.x + r.size), px(r.y + r.size)};
     c.set_clip(back.intersect(keep));
-    int bcx = px(tok::backRingX + tok::backRing / 2), bcy = px(tok::backRingY + tok::backRing / 2);
+    int bcx = px(r.x + r.size / 2), bcy = px(r.y + r.size / 2);
     int ba = alpha256(hide_focus ? tok::alpha_mid : tok::alpha_full);
-    draw_centered(c, g.ring(px(tok::backRing), px(hide_focus ? tok::ringStrokeIdle : tok::backRingStroke), press), bcx, bcy,
-                  kWhite, ba);
-    draw_centered(c, g.glyph("back", px(tok::backRing) / 2, press), bcx, bcy, kWhite, ba);
+    draw_centered(c, g.ring(px(r.size), px(hide_focus ? tok::ringStrokeIdle : r.stroke), press), bcx, bcy, kWhite, ba);
+    draw_centered(c, g.glyph("back", px(r.glyph), press), bcx, bcy, kWhite, ba);
     c.set_clip(keep);
 }
 
-void back_ring_icons(std::vector<Icon>& out)
+void back_ring_icons(std::vector<Icon>& out, const BackRing& r)
 {
     Scope scope(Fit::Std, "backring");
-    back_ring_press_icons(out);
-    out.push_back({nullptr, px(tok::backRing), px(tok::ringStrokeIdle)});
+    back_ring_press_icons(out, r);
+    out.push_back({nullptr, px(r.size), px(tok::ringStrokeIdle)});
 }
 
-void back_ring_press_icons(std::vector<Icon>& out)
+void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r)
 {
     Scope scope(Fit::Std, "backring");
-    out.push_back({nullptr, px(tok::backRing), px(tok::backRingStroke)});
-    out.push_back({"back", px(tok::backRing) / 2});
+    out.push_back({nullptr, px(r.size), px(r.stroke)});
+    out.push_back({"back", px(r.glyph)});
 }
 
-bool back_ring_hit(fx x, fx y)
-{
-    return to_std(x) < tok::backRingX + tok::backRing && to_std(y) < tok::backRingY + tok::backRing;
-}
+bool back_ring_hit(fx x, fx y, const BackRing& r) { return to_std(x) < r.x + r.size && to_std(y) < r.y + r.size; }
 
 void TrackRows::fill(int row, Row& out) const
 {

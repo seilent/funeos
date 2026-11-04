@@ -1,4 +1,6 @@
 #pragma once
+#include <algorithm>
+#include <array>
 #include <functional>
 #include <memory>
 #include <string>
@@ -17,6 +19,7 @@
 #include "btstate.h"
 #include "favorites.h"
 #include "player.h"
+#include "roles.h"
 #include "scrollbar.h"
 #include "size.h"
 #include "tiles.h"
@@ -43,8 +46,8 @@ public:
 
     void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg);
     static void icons(std::vector<Icon>& out);
-    void warm(const std::string& artist, const std::string& album, const std::string& title, const std::string& next,
-              std::vector<WarmText>& out) const;
+    void warm(const std::string& artist, const std::string& album, const std::string& title,
+              const std::vector<std::string>& next, std::vector<WarmText>& out) const;
     void warm_shown(std::vector<WarmText>& out) const;
     static void warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmText>& out);
     void set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now);
@@ -155,12 +158,29 @@ public:
     {
         if (!title.empty())
             shown_.title = title;
-        if (set_next)
+        if (set_next) {
             shown_.next = next;
+            shown_.later.fill(next);
+        }
         dirty_ = true;
     }
     uint32_t shown_track() const { return variant_ ? kNone : shown_.track; }
     const std::string& shown_next() const { return shown_.next; }
+    const std::string& shown_later(int i) const { return shown_.later[(size_t)i]; }
+    void shot_view(const std::string& artist, uint32_t dur)
+    {
+        if (!artist.empty())
+            shown_.artist = artist;
+        if (dur)
+            shown_.dur = dur;
+        dirty_ = true;
+    }
+    void set_nav(bool on)
+    {
+        if (on != nav_)
+            dirty_ = true;
+        nav_ = on;
+    }
     std::string shown_path() const { return variant_ ? std::string() : shown_.path; }
     std::string shown_service() const { return variant_ ? std::string() : shown_.service; }
     std::string shown_art() const { return variant_ ? std::string() : shown_.art; }
@@ -202,7 +222,17 @@ public:
     int64_t press_due(int64_t now) const;
     static constexpr int kBackPress = 3;
     static constexpr int kMarkPress = 4;
-    static constexpr fx kMarkX = tok::npTextX + tok::npArt + tok::tileLGutter + tok::npRing / 2,
+    static constexpr Role kArtistRole{tok::type_npViewArtist_size, weight_of(tok::type_npViewArtist_style),
+                                      case_of(tok::type_npViewArtist_case), tok::type_npViewArtist_alpha, tok::tracking};
+    static constexpr Role kAlbumRole{tok::type_npViewAlbum_size, weight_of(tok::type_npViewAlbum_style),
+                                     case_of(tok::type_npViewAlbum_case), tok::type_npViewAlbum_alpha, tok::tracking};
+    static constexpr Role kTitleRole{tok::type_npViewTitle_size, weight_of(tok::type_npViewTitle_style),
+                                     case_of(tok::type_npViewTitle_case), tok::type_npViewTitle_alpha, tok::tracking};
+    static constexpr Role kNextRole{tok::type_npViewNext_size, weight_of(tok::type_npViewNext_style),
+                                    case_of(tok::type_npViewNext_case), tok::type_npViewNext_alpha, tok::tracking};
+    static constexpr Role kTimeRole{tok::type_npViewTime_size, weight_of(tok::type_npViewTime_style),
+                                    case_of(tok::type_npViewTime_case), tok::type_npViewTime_alpha, tok::tracking};
+    static constexpr fx kMarkX = tok::npArtX + tok::npArt + tok::tileLGutter + tok::npRing / 2,
                         kMarkY = tok::npArtTop + tok::npArt - tok::npRing / 2;
 
     static constexpr int kNoLyrics = -2;
@@ -231,11 +261,12 @@ private:
         uint32_t dur = 0;
         uint32_t key = 0;
         std::string artist, album_title, title, next, from, img, path, service, art;
+        std::array<std::string, 2> later;
         bool operator==(const Shown& o) const
         {
             return track == o.track && album == o.album && dur == o.dur && key == o.key && artist == o.artist &&
-                   album_title == o.album_title && title == o.title && next == o.next && from == o.from &&
-                   img == o.img && path == o.path && service == o.service && art == o.art;
+                   album_title == o.album_title && title == o.title && next == o.next && later == o.later &&
+                   from == o.from && img == o.img && path == o.path && service == o.service && art == o.art;
         }
     };
     struct Look {
@@ -246,6 +277,13 @@ private:
         bool operator==(const Backdrop& o) const { return a == o.a && old_a == o.old_a && dim == o.dim; }
     };
     Shown current() const;
+    void fill_later(Shown& s) const;
+    fx ring_y() const { return nav_ ? tok::npRingNavY : tok::npRingY; }
+    int next_lines() const { return (nav_ ? tok::npNextNavCount : tok::npNextCount) >> kFxBits; }
+    fx title_bottom() const
+    {
+        return tok::npTitleY + tok::npNextDrop + std::max(next_lines() - 1, 0) * tok::npNextLinePitch;
+    }
     void note_next();
     Look look(int64_t now);
     void draw_times(Canvas& c, const Look& l, int64_t now);
@@ -306,6 +344,7 @@ private:
     GlyphCache& glyphs_;
     Player* player_ = nullptr;
     Shown shown_, pending_;
+    bool nav_ = false;
     bool has_pending_ = false;
     uint32_t next_rev_ = 0, next_remote_ = 0;
     int next_repeat_ = -1;

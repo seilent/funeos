@@ -31,6 +31,7 @@ public:
     static void press_icons(std::vector<Icon>& out, NavButton custom);
 
     void set_order(NavOrder o) { order_ = o; }
+    void set_rings(bool np) { np_ = np; }
     NavOrder order() const { return order_; }
     fx center(int slot) const;
     int hit(fx x, fx y, const fx alpha[kSlots]) const;
@@ -41,6 +42,7 @@ public:
 
 private:
     NavOrder order_ = NavOrder::BackLeft;
+    bool np_ = false;
 };
 
 }

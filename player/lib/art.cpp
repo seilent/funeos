@@ -44,7 +44,9 @@ constexpr size_t kSrcBuf = 16 * 1024;
 constexpr uint32_t kTileBg = tok::color_tile;
 constexpr size_t kFillMax = 64;
 constexpr size_t kThumbWriteMax = 2;
-#if !defined(FD_BOARD_R1) && !defined(FD_BOARD_A105)
+#ifdef FD_BOARD_V1
+static_assert(kArtArena == 4234924 && kBtArtArena == 1089196, "art arenas");
+#elif !defined(FD_BOARD_R1) && !defined(FD_BOARD_A105)
 static_assert(kArtArena == 4u << 20 && kBtArtArena == 1u << 20, "art arenas");
 #endif
 #ifdef FD_BOARD_R1

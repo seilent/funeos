@@ -111,8 +111,11 @@ public:
 
     void gate(Gate gt, const std::string& text) override
     {
-        last_ = gt;
-        show(gt, text);
+        Event* e = new Event;
+        e->gate = gt == Gate::Driver && !driver_ok_ ? Gate::Wait : gt;
+        e->page = gate_page(gt, journal(), want_);
+        e->text = text;
+        post(e);
     }
 
     void say(const std::string& line) override
@@ -156,32 +159,16 @@ public:
     void driver(const UsbDevice& d) override
     {
         DriverDev dev;
-        bool ok = driver_dev(d, dev);
+        driver_ok_ = driver_dev(d, dev);
         EnterCriticalSection(&g->lock);
-        g->driver_dev = ok ? dev : DriverDev();
+        g->driver_dev = driver_ok_ ? dev : DriverDev();
         LeaveCriticalSection(&g->lock);
-        std::string text = driver_gate_text(d, false);
-        if (text == driver_text_)
-            return;
-        driver_text_ = text;
-        if (last_ == Gate::Driver)
-            show(Gate::Driver, text);
     }
 
     void tick() override { service(); }
 
 private:
     const Journal& journal() const { return flow_ ? flow_->journal() : empty_; }
-
-    void show(Gate gt, const std::string& text)
-    {
-        bool own = gt == Gate::Driver && !driver_text_.empty();
-        Event* e = new Event;
-        e->gate = own && driver_text_ == kDriverFuneos ? Gate::Wait : gt;
-        e->page = gate_page(gt, journal(), want_);
-        e->text = own ? driver_text_ : text;
-        post(e);
-    }
 
     bool wait()
     {
@@ -211,8 +198,7 @@ private:
     Log& log_;
     const Flow* flow_ = nullptr;
     Journal empty_;
-    Gate last_ = Gate::None;
-    std::string driver_text_;
+    bool driver_ok_ = true;
 };
 
 DWORD WINAPI work(void*)
@@ -365,7 +351,9 @@ void start()
     InterlockedExchange(&g->report, 0);
     g->waiting = false;
     g->quit = false;
+    EnterCriticalSection(&g->lock);
     g->driver_dev = DriverDev();
+    LeaveCriticalSection(&g->lock);
     g->worker = CreateThread(nullptr, 0, work, nullptr, 0, nullptr);
     if (g->worker)
         return;

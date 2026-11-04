@@ -94,8 +94,8 @@ public:
         name_ = g == Gate::Wait ? "" : gate_name(g);
         text_ = text;
 #ifdef _WIN32
-        if (g == Gate::Driver)
-            text_ = driver_text_.empty() ? kDriverCli : driver_text_;
+        if (g == Gate::Driver && dev_.vid)
+            text_ = kDriverCli;
 #endif
         printf("\n%s%s%s\n", name_.c_str(), name_.empty() ? "" : ": ", text_.c_str());
         fflush(stdout);
@@ -111,15 +111,6 @@ public:
     {
         if (!driver_dev(d, dev_))
             dev_ = DriverDev();
-        std::string text = driver_gate_text(d, true);
-        if (text == driver_text_)
-            return;
-        driver_text_ = text;
-        if (name_ != gate_name(Gate::Driver))
-            return;
-        text_ = text;
-        printf("\n%s: %s\n", name_.c_str(), text_.c_str());
-        fflush(stdout);
     }
 #endif
 
@@ -202,7 +193,6 @@ private:
     }
 
     DriverDev dev_;
-    std::string driver_text_;
 #endif
     Clock& clock_;
     Log& log_;

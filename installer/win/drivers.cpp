@@ -3,7 +3,6 @@
 #include <cstdio>
 #include <cstring>
 
-#include "../core/gates.h"
 #include "../core/unit.h"
 
 #ifdef _WIN32
@@ -153,14 +152,6 @@ std::vector<DriverPkg> driver_plan(const std::vector<DriverDev>& driverless, con
         add(out, d, -1);
     }
     return out;
-}
-
-std::string driver_gate_text(const UsbDevice& d, bool cli)
-{
-    DriverDev dev;
-    if (!driver_dev(d, dev))
-        return kDriverFuneos;
-    return cli ? kDriverCli : gate_text(Gate::Driver);
 }
 
 std::string driver_refused(const std::string& arg)

@@ -199,17 +199,15 @@ void stock_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
 void fastboot_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
 {
     Journal j;
-    std::string why, path = path_join(unit_dir(io.data, st.serial), kJournalFile);
-    bool busy = false;
-    if (st.serial.empty()) {
-        st.serial = busy_loader_serial(io.data, false);
-        busy = !st.serial.empty();
-    } else {
-        busy = !io.data.empty() && file_exists(path) && j.open(path, why) && journal_unlock_running(j);
-    }
-    if (busy) {
-        st.state = "fastboot-busy-unlock";
-        st.mode = "fastboot, unlock running";
+    std::string why;
+    if (st.serial.empty())
+        st.serial = busy_loader_serial(io.data, true);
+    std::string path = path_join(unit_dir(io.data, st.serial), kJournalFile);
+    bool read = !st.serial.empty() && !io.data.empty() && file_exists(path) && j.open(path, why);
+    bool unlocking = read && journal_unlock_running(j), locking = read && !unlocking && journal_lock_running(j);
+    if (unlocking || locking) {
+        st.state = unlocking ? "fastboot-busy-unlock" : "fastboot-busy-lock";
+        st.mode = unlocking ? "fastboot, unlock running" : "fastboot, lock running";
         journal_orientation(io, st);
         return;
     }
@@ -220,7 +218,13 @@ void fastboot_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
         return;
     }
     st.mode = "fastboot";
-    FbReply r = fb.getvar("serialno");
+    FbReply r = d.serial.empty() ? fb.command("getvar:serialno", kFbGetvarMs) : fb.getvar("serialno");
+    if (d.serial.empty() && !r.ok()) {
+        fb.close();
+        st.state = "fastboot";
+        st.notes.push_back("the loader gave no serial");
+        return;
+    }
     if (r.ok() && !r.text.empty())
         st.serial = r.text;
     r = fb.getvar("unlocked");
@@ -363,6 +367,11 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
     return units[0];
 }
 
+std::string no_driver_text(const UsbDevice& d)
+{
+    return unit_kind(d) == UnitKind::Funeos ? kDriverFuneos : gate_text(Gate::Driver);
+}
+
 std::string udev_command()
 {
     const char* ids[] = {"ATTR{idVendor}==\"054c\", ENV{ID_USB_INTERFACES}==\"*:ff4201:*\"",
@@ -443,7 +452,7 @@ UnitStatus unit_status(StatusIo& io)
         st.state = k == UnitKind::StockAdb   ? "stock-nodriver"
                    : k == UnitKind::Fastboot ? "fastboot-nodriver"
                                              : "funeos-nodriver";
-        st.notes.push_back(gate_text(Gate::Driver));
+        st.notes.push_back(no_driver_text(d));
         return st;
     }
     switch (k) {

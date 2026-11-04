@@ -28,6 +28,7 @@ enum class Gate {
     Udev,
     One,
     Same,
+    NotA105,
     Wait,
 };
 

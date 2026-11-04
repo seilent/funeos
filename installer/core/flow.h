@@ -155,8 +155,10 @@ private:
     std::string state_name() const;
 
     bool adb_up(const Seen& s, Adb& a, Step& w, bool auth);
+    bool adb_ours(Adb& a, const Seen& s);
     bool fb_ours(Fastboot& fb, const Seen& s, Step& w);
     Step open_failed(UsbError e, const UsbDevice& d);
+    void no_driver(const UsbDevice& d);
     StockProps props(Adb& a);
     Orientation recorded() const;
     bool flash_done() const;
@@ -210,10 +212,10 @@ private:
     bool bound_ = false, seen_ = false, oem_wait_ = false, end_cleared_ = false, relock_checked_ = false;
     std::vector<std::string> reads_;
     std::vector<DeviceFile> walk_;
-    bool walked_ = false, hb_moved_ = false;
-    std::string hb_, lock_owner_;
+    bool walked_ = false, hb_moved_ = false, props_seen_ = false;
+    std::string hb_, lock_owner_, unread_id_;
     uint64_t hb_at_ = 0, progress_at_ = 0;
-    int soft_ = 0;
+    int soft_ = 0, unread_ = 0, props_empty_ = 0;
 };
 
 }

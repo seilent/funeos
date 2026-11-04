@@ -39,7 +39,6 @@ bool driver_id_parse(const std::string& s, DriverDev& out);
 std::vector<DriverPkg> driver_plan(const std::vector<DriverDev>& driverless, const std::vector<DriverDev>& wanted,
                                    const DriverPolicy& policy);
 std::string driver_text(const DriverPkg& p);
-std::string driver_gate_text(const UsbDevice& d, bool cli);
 std::string driver_refused(const std::string& arg);
 
 #ifdef _WIN32

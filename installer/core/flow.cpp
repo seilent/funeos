@@ -22,6 +22,8 @@ constexpr uint64_t kSpaceSpare = 1ull << 30;
 constexpr int kBatteryMin = 50, kTriesMin = 3;
 constexpr int64_t kUnlockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
 constexpr uint64_t kFileWaitMs = 600000, kToFastbootMs = 60000;
+constexpr int kUnreadMax = 3;
+constexpr const char* kHardware = "icx1293";
 
 std::string lowered(std::string s)
 {
@@ -376,10 +378,8 @@ Flow::Step Flow::wait_state(const Seen& s)
         show(Gate::Udev, {udev_command()});
     else if (s.state == "busy")
         show(Gate::Busy);
-    else if (s.state == "nodriver") {
-        io_.ui.driver(s.dev);
-        show(Gate::Driver);
-    }
+    else if (s.state == "nodriver")
+        no_driver(s.dev);
     return again(s.state == "busy" || s.state == "noperm" || s.state == "nodriver" ? kSlowMs : 1000);
 }
 
@@ -409,14 +409,61 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
     }
     if (gate_ == Gate::Allow)
         gate_ = Gate::None;
+    if ((s.kind != UnitKind::Funeos && !s.dev.serial.empty()) || s.dev.id != unread_id_) {
+        unread_ = 0;
+        unread_id_ = s.dev.id;
+    }
+    if ((s.kind == UnitKind::Funeos || (bound_ && s.dev.serial.empty())) && !adb_ours(a, s)) {
+        a.close();
+        w = again();
+        return false;
+    }
     return true;
+}
+
+bool Flow::adb_ours(Adb& a, const Seen& s)
+{
+    std::string serial, cmdline;
+    bool fune = s.kind == UnitKind::Funeos;
+    if (fune && sh_cat(a, "/proc/cmdline", cmdline)) {
+        serial = cmdline_value(cmdline, "androidboot.serialno");
+        std::string hw = cmdline_value(cmdline, "androidboot.hardware");
+        if (hw != kHardware) {
+            io_.log.line("adb device " + s.dev.id + " is not an NW-A105 (cmdline hardware '" + hw + "')");
+            show(Gate::NotA105);
+            return false;
+        }
+    } else if (!fune) {
+        serial = sh_text(a, "getprop ro.serialno");
+    }
+    if (serial.empty()) {
+        if (unread_ + 1 < kUnreadMax) {
+            unread_++;
+            io_.log.line("adb device " + s.dev.id + ": serial unread, read again");
+            return false;
+        }
+        if (unread_ + 1 == kUnreadMax) {
+            unread_++;
+            io_.log.line("adb device " + s.dev.id + ": serial unread, replug");
+        }
+        show(Gate::Reconnect);
+        return false;
+    }
+    unread_ = 0;
+    if (gate_ == Gate::Reconnect)
+        gate_ = Gate::None;
+    if (!bound_ || lowered(serial) == lowered(serial_))
+        return true;
+    io_.log.line("adb device " + s.dev.id + " reads serial " + serial + ", not this run's player");
+    show(Gate::Same, {serial});
+    return false;
 }
 
 bool Flow::fb_ours(Fastboot& fb, const Seen& s, Step& w)
 {
     if (!s.dev.serial.empty())
         return true;
-    FbReply r = fb.getvar("serialno");
+    FbReply r = fb.command("getvar:serialno", kFbGetvarMs);
     if (r.ok() && lowered(r.text) == lowered(serial_))
         return true;
     fb.close();
@@ -432,10 +479,8 @@ Flow::Step Flow::open_failed(UsbError e, const UsbDevice& d)
 {
 #ifdef _WIN32
     bool busy = e == UsbError::Busy || e == UsbError::Access;
-    if (e == UsbError::NoDriver) {
-        io_.ui.driver(d);
-        show(Gate::Driver);
-    }
+    if (e == UsbError::NoDriver)
+        no_driver(d);
 #else
     (void)d;
     bool busy = e == UsbError::Busy;
@@ -445,6 +490,13 @@ Flow::Step Flow::open_failed(UsbError e, const UsbDevice& d)
     if (busy)
         show(Gate::Busy);
     return again(busy || e == UsbError::Access || e == UsbError::NoDriver ? kSlowMs : 1000);
+}
+
+void Flow::no_driver(const UsbDevice& d)
+{
+    io_.ui.driver(d);
+    if (!lost())
+        present(Gate::Driver, no_driver_text(d));
 }
 
 bool Flow::bind(const std::string& serial, std::string& why)
@@ -611,13 +663,19 @@ Flow::Step Flow::stock_step(const Seen& s)
     if (!adb_up(s, a, w, true))
         return w;
     StockProps p = props(a);
-    if (p.slot.empty() || p.model.empty())
+    if (!p.slot.empty() && !p.model.empty())
+        props_seen_ = true;
+    else if (props_seen_ || !model().empty() || ++props_empty_ < kUnreadMax)
         return again();
+    if (!model_known(p.model))
+        return stop("model", p.model.empty() ? gate_text(Gate::NotA105) : model_note(p.model));
+    const StockModel* m = io_.stock.find(p.model);
+    if (!m || m->version.empty() || m->relock.empty())
+        return stop("rows", "This installer has no stock rows for " + p.model + ".");
     Orientation run = Orientation::stock_on(p.slot);
     Orientation rec = recorded();
     if (!run.valid())
         return fail("Android reports no slot ('" + p.slot + "')");
-    const StockModel* m = io_.stock.find(p.model);
     if (rec.valid() && run.s() != rec.s()) {
         if (m && p.version == m->version && !j_.has("unlock_start"))
             return stop("outside_update", kStopOutsideUpdate);
@@ -738,10 +796,6 @@ Flow::Step Flow::stock_step(const Seen& s)
 Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
 {
     const StockModel* m = io_.stock.find(p.model);
-    if (!model_known(p.model))
-        return stop("model", model_note(p.model));
-    if (!m || m->version.empty() || m->relock.empty())
-        return stop("rows", "This installer has no stock rows for " + p.model + ".");
     if (!version_ok(p.version))
         return fail("Android's version reads '" + p.version + "'");
     int c = version_cmp(p.version, m->version);

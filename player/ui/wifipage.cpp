@@ -71,11 +71,11 @@ bool WifiPage::Rows::find(uint64_t k, int& row, int& col) const
 void WifiPage::start()
 {
     chrome_.measure(fonts_, "wi-fi", {"networks", "saved"});
-    list_.attach(&rows_, sz().rowHeight, tok::contentTop, content_bottom());
+    list_.attach(&rows_, sz().rowHeight, tok::page_contentTop, content_bottom());
     list_.press_rows = true;
 }
 
-Rect WifiPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
+Rect WifiPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
 
 void WifiPage::post(WifiCommand c)
 {
@@ -471,7 +471,7 @@ void WifiPage::draw_motion(Canvas& c, int64_t now)
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
-    motion_.compose(scratch_, c, area, tok::contentTop, canvas_h() - tok::contentTop, 0, 0, 0, now);
+    motion_.compose(scratch_, c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now);
     c.set_clip(keep);
 }
 
@@ -564,7 +564,7 @@ WifiPage::Act WifiPage::event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
-        touch_list_ = e.y >= tok::contentTop;
+        touch_list_ = e.y >= tok::page_contentTop;
         if (touch_list_)
             list_.press(e.x, e.y, e.ms, now);
         return Act::None;

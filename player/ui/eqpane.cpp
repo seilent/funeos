@@ -79,7 +79,7 @@ bool EqPane::Rows::find(uint64_t k, int& row, int& col) const
     return false;
 }
 
-void EqPane::start() { list_.attach(&rows_, sz().settingsPitch, tok::contentTop, content_bottom()); }
+void EqPane::start() { list_.attach(&rows_, sz().settingsPitch, tok::page_contentTop, content_bottom()); }
 
 void EqPane::open(EqStore* store, int output, int64_t now)
 {
@@ -197,7 +197,7 @@ void EqPane::build(int64_t now, uint64_t focus)
         out.push_back(head);
     for (ERow& r : out)
         if (r.kind != ERow::Band && r.value.find('\n') == std::string::npos) {
-            std::vector<std::string> l = settings_value_lines(fonts_, r.title, r.value);
+            std::vector<std::string> l = settings_value_lines(fonts_, role::pageRowTitle, r.title, r.value);
             if (l.size() == 2)
                 r.value = l[0] + "\n" + l[1];
         }
@@ -608,7 +608,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     fx enter = enter_of(i, now);
     int shift = enter < kOne ? to64(fx_mul(kOne - enter, tok::motion_listChangeShift)) : 0;
     int h = px(sz().settingsPitch);
-    TextStyle ts = sz().settingsItem.style();
+    TextStyle ts = role::pageRowTitle.style();
     fx mix = list_.row_alpha(i, now, kOne, 0), dim = 0;
     if (r.kind == ERow::EarStage || r.kind == ERow::UserStage) {
         int d = ms_of(tok::motion_focusAlpha);
@@ -616,7 +616,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
         dim = other_stage(r) ? t : kOne - t;
     }
     fx ta = fx_lerp(fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix),
-                    tok::type_pivotInactive_alpha, dim);
+                    tok::alpha_low, dim);
     int asc = fonts_.ascent(ts.px);
     int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
     int x64 = to64(tok::hubEdge) + shift;
@@ -625,10 +625,24 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     const std::string& v = it != swaps_.end() && it->second.at >= 0 ? it->second.shown : r.value;
     TextStyle vs = sz().settingsValue.style();
     int right64 = to64(canvas_w() - tok::hubEdge) + shift;
-    bool ok = fonts_.draw(c, ts, r.title.c_str(), x64, base, kWhite, alpha256(fx_mul(ta, enter)));
+    std::vector<std::string> tl{r.title};
+    if (!v.empty() && v.find('\n') == std::string::npos &&
+        ((x64 + fonts_.width64(ts, r.title.c_str())) >> 6) + px(tok::eqValueGap) >
+            (right64 - fonts_.width64(vs, v.c_str())) >> 6) {
+        tl = settings_title_lines(fonts_, role::pageRowTitle, r.title, {v});
+        int wide64 = fonts_.width64(ts, settings_wide_line(fonts_, role::pageRowTitle, tl).c_str());
+        if (((x64 + wide64) >> 6) + px(tok::eqValueGap) > (right64 - fonts_.width64(vs, v.c_str())) >> 6)
+            tl = {r.title};
+    }
+    int tpitch = tl.size() < 2 ? 0 : px(sz().settingsTitlePitch);
+    int tbase = top + (h - asc - tpitch - fonts_.descent(ts.px)) / 2 + asc;
+    bool ok = true;
+    for (size_t l = 0; l < tl.size(); l++)
+        ok = fonts_.draw(c, ts, tl[l].c_str(), x64, tbase + (int)l * tpitch, kWhite, alpha256(fx_mul(ta, enter))) && ok;
     if (v.empty())
         return ok;
-    int slot_x = ((x64 + fonts_.width64(ts, r.title.c_str())) >> 6) + px(tok::eqValueGap);
+    const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, tl);
+    int slot_x = ((x64 + fonts_.width64(ts, wide.c_str())) >> 6) + px(tok::eqValueGap);
     bool edit = editing_ && focused;
     fx va = fx_lerp(fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix), tok::settingsValueDim, dim);
     fx a = fx_mul(fx_mul(edit ? kOne : va, swap_alpha(k, now)), enter);
@@ -701,7 +715,7 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
-        touch_list_ = e.y >= tok::contentTop;
+        touch_list_ = e.y >= tok::page_contentTop;
         if (touch_list_)
             list_.press(e.x, e.y, e.ms, now);
         return Act::None;

@@ -72,7 +72,7 @@ bool ServiceRows::find(uint64_t k, int& row, int& col) const
 void StreamPage::start()
 {
     chrome_.measure(fonts_, "stream", {});
-    list_.attach(&rows_, sz().rowHeight, tok::contentTop, content_bottom());
+    list_.attach(&rows_, sz().rowHeight, tok::page_contentTop, content_bottom());
     list_.press_rows = true;
 }
 
@@ -122,7 +122,7 @@ void StreamPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
     snap_ = std::move(s);
 }
 
-Rect StreamPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
+Rect StreamPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
 
 void StreamPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
@@ -177,7 +177,7 @@ DetailPage::Act StreamPage::event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
-        touch_list_ = e.y >= tok::contentTop;
+        touch_list_ = e.y >= tok::page_contentTop;
         if (touch_list_) {
             int row;
             list_touch(e, now, row);

@@ -132,6 +132,7 @@ public:
     uint32_t deferrals() const { return deferrals_; }
     bool owes() const;
     int width64(const TextStyle& st, const char* utf8);
+    void ink64(const TextStyle& st, const char* utf8, int& left64, int& right64);
     bool draw(Canvas& c, const TextStyle& st, const char* utf8, int x64, int baseline, uint32_t rgb, int a256);
     bool draw(Canvas& c, const TextStyle& st, const char* utf8, int x64, int baseline, uint32_t rgb, int a256,
               const Zoom& z);

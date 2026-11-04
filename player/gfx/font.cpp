@@ -762,6 +762,43 @@ int Fonts::width64(const TextStyle& st, const char* s)
     return pen;
 }
 
+void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
+{
+    left64 = right64 = 0;
+    if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto)) {
+        right64 = width64(st, s);
+        return;
+    }
+    bool any = false;
+    int pen = 0, prev_face = -1, prev_gid = 0;
+    while (*s) {
+        uint32_t cp = apply_case(next_cp(s), st.tcase);
+        if (bidi_ignorable(cp))
+            continue;
+        int fi, gid;
+        resolve(st.weight, cp, fi, gid);
+        if (fi < 0)
+            continue;
+        Face& f = face(fi);
+        if (fi == prev_face)
+            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, f.upem);
+        int x0, y0, x1, y1;
+        if (stbtt_GetGlyphBox(f.info, gid, &x0, &y0, &x1, &y1)) {
+            int l = pen + scale64(x0, st.px, f.upem), r = pen + scale64(x1, st.px, f.upem);
+            left64 = any ? std::min(left64, l) : l;
+            right64 = any ? std::max(right64, r) : r;
+            any = true;
+        }
+        int adv, lsb;
+        stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
+        pen += scale64(adv, st.px, f.upem) + st.track64;
+        prev_face = fi;
+        prev_gid = gid;
+    }
+    if (!any)
+        right64 = pen;
+}
+
 bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int baseline, uint32_t rgb, int a)
 {
 #ifndef FD_ALSA

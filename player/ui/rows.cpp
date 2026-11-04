@@ -64,25 +64,42 @@ void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots
 {
     word_ = word;
     names_ = std::move(pivots);
-    header_w64_ = f.width64(role::hubHeader.std_style(), word);
+    clear_parts();
+    header_w64_ = f.width64(role::pageHeader.std_style(), word);
     for (int k = 0; k < 2; k++) {
         w64_[k].clear();
         std64_[k].clear();
+        ink_[k].clear();
+        std_ink_[k].clear();
     }
     for (const char* n : names_) {
         w64_[0].push_back(f.width64(role::pivotInactive.style(), n));
         w64_[1].push_back(f.width64(role::pivotActive.style(), n));
         std64_[0].push_back(f.width64(role::pivotInactive.std_style(), n));
         std64_[1].push_back(f.width64(role::pivotActive.std_style(), n));
+        for (int k = 0; k < 2; k++) {
+            const Role& r = k ? role::pivotActive : role::pivotInactive;
+            int l, rt;
+            f.ink64(r.style(), n, l, rt);
+            ink_[k].push_back({l, rt});
+            f.ink64(r.std_style(), n, l, rt);
+            std_ink_[k].push_back({l, rt});
+        }
     }
     active_ = 0;
+}
+
+fx Chrome::gap(int k) const
+{
+    return k == active_ - 1 ? tok::pivotLeadGap : k == active_ ? tok::pivotActiveGap : tok::pivotGap;
 }
 
 int Chrome::pos64(int i) const
 {
     int x = 0;
     for (int k = 0; k < i; k++)
-        x += w64_[k == active_][k] + to64(k == active_ - 1 ? tok::pivotLeadGap : tok::pivotGap);
+        x += k == active_ - 1 ? w64_[0][k] + to64(gap(k))
+                              : ink_[k == active_][k].second + to64(gap(k)) - ink_[k + 1 == active_][k + 1].first;
     return x;
 }
 
@@ -106,7 +123,9 @@ int Chrome::std_pos64(int i) const
 {
     int x = 0;
     for (int k = 0; k < i; k++)
-        x += std64_[k == active_][k] + std64(k == active_ - 1 ? tok::pivotLeadGap : tok::pivotGap);
+        x += k == active_ - 1
+                 ? std64_[0][k] + std64(gap(k))
+                 : std_ink_[k == active_][k].second + std64(gap(k)) - std_ink_[k + 1 == active_][k + 1].first;
     return x;
 }
 
@@ -122,8 +141,8 @@ int Chrome::std_row64(int64_t now) const
 
 int Chrome::header_x64(int std_row) const
 {
-    int pen = std64(tok::hubEdge);
-    return pen + (int)(((int64_t)(std_row - pen) * tok::motion_pivotHeaderParallax) >> kFxBits);
+    int edge = std64(tok::hubEdge);
+    return std64(tok::page_headerX) + (int)(((int64_t)(std_row - edge) * tok::motion_pivotHeaderParallax) >> kFxBits);
 }
 
 void Chrome::switch_to(int i, int64_t now)
@@ -144,24 +163,37 @@ bool Chrome::draw(Canvas& c, Fonts& f, fx fly, int64_t now) const
     int fy = fx_round(to_px(fx_mul(fly, tok::motion_headerOutDistance)));
     int a = alpha256(kOne - fly);
     int row = row64(now);
-    c.set_clip(Rect{0, fy, kPortraitW, fy + std_px(tok::headerBand)}.intersect(keep));
-    ok = f.draw(c, role::hubHeader.std_style(), word_, header_x64(std_row64(now)), std_px(tok::headerXHeightBottom) + fy,
-                kWhite, alpha256(role::hubHeader.alpha) * a >> 8) && ok;
-    c.set_clip(keep);
+    if (!header_part_.hidden) {
+        int hy = fy + header_part_.dy;
+        c.set_clip(Rect{0, hy, kPortraitW, hy + std_px(tok::pivotTop)}.intersect(keep));
+        ok = f.draw(c, role::pageHeader.std_style(), word_.c_str(), header_x64(std_row64(now)) + header_part_.dx64,
+                    std_px(tok::page_headerBaseline) + hy, tok::color_pageHeader,
+                    alpha256(fx_mul(role::pageHeader.alpha, header_part_.alpha)) * a >> 8) &&
+             ok;
+        c.set_clip(keep);
+    }
     int label = tok::motion_pivotLabel >> kFxBits;
     int64_t e = now - at_;
     fx lp = e >= label || e < 0 ? kOne : (fx)(e * kOne / label);
     for (int i = 0; i < pivots(); i++) {
+        const ChromePart& part = pivot_parts_[(size_t)i];
+        if (part.hidden)
+            continue;
         const Role& r = i == active_ ? role::pivotActive : role::pivotInactive;
-        fx la = r.alpha;
-        if (i == active_ && i != from_active_)
-            la = fx_lerp(role::pivotInactive.alpha, role::pivotActive.alpha, lp);
-        else if (i == from_active_ && i != active_)
-            la = fx_lerp(role::pivotActive.alpha, role::pivotInactive.alpha, lp);
-        ok = f.draw(c, r.style(), names_[i], row + pos64(i), px(tok::pivotBaseline) + fy, kWhite, alpha256(la) * a >> 8) &&
+        fx on = i == active_ ? (i != from_active_ ? lp : kOne) : i == from_active_ ? kOne - lp : 0;
+        fx la = fx_mul(fx_lerp(role::pivotInactive.alpha, role::pivotActive.alpha, on), part.alpha);
+        uint32_t rgb = blend_px(tok::color_pivotInactive, kWhite, alpha256(on));
+        ok = f.draw(c, r.style(), names_[i], row + pos64(i) + part.dx64, px(tok::page_pivotBaseline) + fy + part.dy, rgb,
+                    alpha256(la) * a >> 8) &&
              ok;
     }
     return ok;
+}
+
+void Chrome::clear_parts()
+{
+    header_part_ = {};
+    pivot_parts_.assign(names_.size(), {});
 }
 
 int Chrome::pivot_hit(fx x, fx y) const
@@ -379,9 +411,10 @@ void draw_focus_bar(Canvas& c, int y, fx pitch)
     c.fill({x, y, x + px(tok::focus_barWidth), y + px(pitch)}, kWhite);
 }
 
-std::vector<std::string> settings_value_lines(Fonts& f, const std::string& title, const std::string& value)
+std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,
+                                              const std::string& value)
 {
-    TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style();
+    TextStyle ts = role.style(), vs = sz().settingsValue.style();
     int right64 = to64(canvas_w() - tok::hubEdge), end64 = to64(tok::hubEdge) + f.width64(ts, title.c_str());
     auto fits = [&](int w64) { return end64 + (px(tok::gutter) << 6) + w64 <= right64; };
     if (fits(f.width64(vs, value.c_str())))
@@ -401,15 +434,16 @@ std::vector<std::string> settings_value_lines(Fonts& f, const std::string& title
     return best;
 }
 
-std::vector<std::string> settings_title_lines(Fonts& f, const std::string& title, const std::vector<std::string>& values)
+std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const std::string& title,
+                                              const std::vector<std::string>& values)
 {
-    TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style();
+    TextStyle ts = role.style(), vs = sz().settingsValue.style();
     int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6);
     auto fits = [&](int t64, const std::string& v) { return t64 + f.width64(vs, v.c_str()) <= room64; };
     int whole = f.width64(ts, title.c_str());
     bool need = false;
     for (const std::string& v : values)
-        need = need || (!fits(whole, v) && settings_value_lines(f, title, v).size() < 2);
+        need = need || (!fits(whole, v) && settings_value_lines(f, role, title, v).size() < 2);
     if (!need)
         return {title};
     std::vector<std::string> best{title};
@@ -426,20 +460,28 @@ std::vector<std::string> settings_title_lines(Fonts& f, const std::string& title
     }
     if (best.size() < 2)
         return best;
+    const std::string& wide = settings_wide_line(f, role, best);
     for (const std::string& v : values)
-        if (!fits(narrow, v))
+        if (!fits(narrow, v) && settings_value_lines(f, role, wide, v).size() < 2)
             return {title};
     return best;
 }
 
-bool draw_settings_value(Canvas& c, Fonts& f, const std::string& title, const std::string& value, int top, uint32_t rgb,
-                         int a256, int& clip_x, bool split, int h)
+const std::string& settings_wide_line(Fonts& f, const Role& role, const std::vector<std::string>& lines)
+{
+    TextStyle ts = role.style();
+    return lines.size() > 1 && f.width64(ts, lines[1].c_str()) > f.width64(ts, lines[0].c_str()) ? lines[1] : lines[0];
+}
+
+bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value,
+                         int top, uint32_t rgb, int a256, int& clip_x, bool split, int h)
 {
     if (h < 0)
         h = px(sz().settingsPitch);
-    TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style();
+    TextStyle ts = role.style(), vs = sz().settingsValue.style();
     int right64 = to64(canvas_w() - tok::hubEdge);
-    std::vector<std::string> lines = split ? settings_value_lines(f, title, value) : std::vector<std::string>{value};
+    std::vector<std::string> lines =
+        split ? settings_value_lines(f, role, title, value) : std::vector<std::string>{value};
     int vasc = f.ascent(vs.px), vdesc = f.descent(vs.px);
     int pitch = lines.size() < 2 ? 0 : vasc + vdesc;
     int asc = lines.size() < 2 ? f.ascent(ts.px) : vasc, desc = lines.size() < 2 ? f.descent(ts.px) : vdesc;
@@ -455,12 +497,12 @@ bool draw_settings_value(Canvas& c, Fonts& f, const std::string& title, const st
     return ok;
 }
 
-bool draw_settings_title(Canvas& c, Fonts& f, const std::vector<std::string>& lines, int top, int a256, int clip_x,
-                         int h)
+bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vector<std::string>& lines, int top, int a256,
+                         int clip_x, int h)
 {
     if (h < 0)
         h = px(sz().settingsPitch);
-    TextStyle ts = sz().settingsItem.style();
+    TextStyle ts = role.style();
     int asc = f.ascent(ts.px), desc = f.descent(ts.px);
     int pitch = lines.size() < 2 ? 0 : px(sz().settingsTitlePitch);
     int base = top + (h - asc - pitch - desc) / 2 + asc;
@@ -471,17 +513,18 @@ bool draw_settings_title(Canvas& c, Fonts& f, const std::vector<std::string>& li
     return ok;
 }
 
-bool draw_settings_row(Canvas& c, Fonts& f, const std::string& title, const std::string& value, int top, fx focus,
-                       const std::vector<std::string>& words)
+bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
+                       fx focus, const std::vector<std::string>& words)
 {
     fx ta = fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, focus);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, focus);
     std::vector<std::string> cands = words;
     cands.push_back(value);
-    std::vector<std::string> lines = settings_title_lines(f, title, cands);
+    std::vector<std::string> lines = settings_title_lines(f, role, title, cands);
     int clip_x = 0;
-    bool ok = draw_settings_value(c, f, title, value, top, kWhite, alpha256(va), clip_x, lines.size() < 2);
-    return draw_settings_title(c, f, lines, top, alpha256(ta), clip_x) && ok;
+    bool ok =
+        draw_settings_value(c, f, role, settings_wide_line(f, role, lines), value, top, kWhite, alpha256(va), clip_x);
+    return draw_settings_title(c, f, role, lines, top, alpha256(ta), clip_x) && ok;
 }
 
 Zoom tile_zoom(Rect t, fx press) { return {press, (t.x0 + t.x1) * 32, (t.y0 + t.y1) * 32}; }

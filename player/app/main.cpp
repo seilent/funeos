@@ -1540,7 +1540,9 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     app.start(0);
     app.set_library(snap);
     std::vector<std::pair<int, std::function<void(int)>>> acts;
-    auto row_y = [&](int row) { return tok::contentTop + app.hub().pane().pitch() * row + app.hub().pane().pitch() / 2; };
+    auto row_y = [&](int row) {
+        return tok::page_contentTop + app.hub().pane().pitch() * row + app.hub().pane().pitch() / 2;
+    };
     bool nosong = false;
     auto song_y = [&] {
         const SectionModel* m = app.hub().model();
@@ -3642,7 +3644,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         auto row_y = [&app] {
             SettingsPage& s = app.settings_page();
             int row = s.row_of(SettingsPage::Key::Rescan);
-            return (fx)(tok::contentTop + s.row_top(row) + s.row_height(row) / 2 - s.offset());
+            return (fx)(tok::page_contentTop + s.row_top(row) + s.row_height(row) / 2 - s.offset());
         };
         at += 1000;
         acts.push_back({at, [&app, row_y](int t) { app.event({Ev::TouchDown, t, fx_int(120), row_y()}, t); }});
@@ -5149,7 +5151,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         end = at + num(1, 500);
     } else if (kind == "hold") {
         enter_hub(2);
-        fx hx = fx_int(120), hy = fx_int(98 + 40 * 2 + 20);
+        fx hx = fx_int(120), hy = tok::page_contentTop + fx_int(40 * 2 + 20);
         acts.push_back({2800, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
         end = 2800 + num(1, 500);
     } else if (kind == "seek") {
@@ -5760,8 +5762,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 for (int r = l.first_visible(); r <= l.last_visible(); r++)
                     for (int c = l.slot(r).ncells - 1; c >= 0; c--)
                         if (l.slot(r).cells[c].letter == letter) {
-                            x = l.cell_x[(size_t)c] + kept_u(tok::tileS) / 2;
-                            y = (fx)((pos64)l.top() + (pos64)r * l.pitch() - l.offset()) + kept_u(tok::tileS) / 2;
+                            x = l.cell_x[(size_t)c] + kept_u(tok::gridTile) / 2;
+                            y = (fx)((pos64)l.top() + (pos64)r * l.pitch() - l.offset()) + kept_u(tok::gridTile) / 2;
                             return;
                         }
             };
@@ -5834,7 +5836,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             at = bt_open({"active"}, BtPage::Phone);
             where = [](fx& x, fx& y) {
                 x = canvas_w() / 2;
-                y = tok::contentTop + sz().btRowDrop + sz().rowHeight / 2;
+                y = tok::page_contentTop + sz().btRowDrop + sz().rowHeight / 2;
             };
         } else if (item == "bthead" || item == "btarc") {
             at = bt_open(item == "btarc" ? std::vector<std::string>{"headphones", "open"} : std::vector<std::string>{"headphones"},
@@ -5978,7 +5980,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 end = 2600 + ms;
             }
             if (has(fl, "tap")) {
-                tap(2600, fx_int(60), fx_int(110));
+                tap(2600, fx_int(60), tok::page_contentTop + fx_int(12));
                 end = 2650 + ms;
             }
             if (has(fl, "waits")) {
@@ -6001,7 +6003,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 end = 2600 + ms;
             }
             if (has(fl, "rowsheet")) {
-                fx hx = fx_int(120), hy = tok::contentTop + sz().btRowDrop + (has(fl, "active") ? sz().rowHeight : 0) +
+                fx hx = fx_int(120), hy = tok::page_contentTop + sz().btRowDrop + (has(fl, "active") ? sz().rowHeight : 0) +
                                           sz().rowHeight / 2;
                 acts.push_back({2600, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
                 end = 2600 + (int)(tok::input_keyHoldMs >> kFxBits) + ms;
@@ -6109,7 +6111,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 }
             }
             if (kind == "btsheet") {
-                fx hx = fx_int(120), hy = fx_int(98 + 40 + 20);
+                fx hx = fx_int(120), hy = tok::page_contentTop + fx_int(40 + 20);
                 acts.push_back({2600, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
                 end = 2600 + (int)(tok::input_keyHoldMs >> kFxBits) + ms;
             }

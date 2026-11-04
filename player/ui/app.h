@@ -851,9 +851,9 @@ private:
     std::string mount_line() const;
     BandStep mount_step() const;
     int mount_fill() const;
-    Rect mount_bar() const;
-    Rect mount_text_box() const;
-    void draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandStep& s);
+    Rect mount_bar(fx top) const;
+    Rect mount_text_box(fx top) const;
+    void draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandStep& s, fx top);
     bool band_due(const BusyBand& b, int64_t now, int fill, const BandStep& s) const;
     static bool band_text_due(const BusyBand& b, int64_t now, const BandStep& s);
     void draw_mount_band(Canvas& c, int64_t now);
@@ -1279,7 +1279,7 @@ private:
     {
         return std::any_of(stack_.begin(), stack_.end(), [id](const StackEntry& s) { return s.id == id; });
     }
-    bool status_shown() const { return phase_ == Phase::Np || (phase_ == Phase::Page && top() == PageId::Album); }
+    bool status_shown() const { return phase_ == Phase::Np; }
     void ensure_sprites(int64_t now);
     void render_menu_layer(int64_t now, int watermark_a, int64_t press_at);
     void draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy);

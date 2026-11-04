@@ -17,6 +17,12 @@ namespace fd {
 bool draw_clipped(Canvas& c, Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
                   const Zoom& z = {}, uint32_t color = kWhite);
 
+struct ChromePart {
+    int dx64 = 0, dy = 0;
+    fx alpha = kOne;
+    bool hidden = false;
+};
+
 class Chrome {
 public:
     void measure(Fonts& f, const char* word, std::vector<const char*> pivots);
@@ -36,11 +42,22 @@ public:
     bool draw(Canvas& c, Fonts& f, fx fly, int64_t now) const;
     int pivot_hit(fx x, fx y) const;
     bool header_hit(fx x, fx y) const;
+    void set_header_part(const ChromePart& p) { header_part_ = p; }
+    void set_pivot_part(int i, const ChromePart& p)
+    {
+        if (i >= 0 && i < (int)pivot_parts_.size())
+            pivot_parts_[(size_t)i] = p;
+    }
+    void clear_parts();
 
 private:
-    const char* word_ = "";
+    std::string word_;
     std::vector<const char*> names_;
+    ChromePart header_part_;
+    std::vector<ChromePart> pivot_parts_;
     std::vector<int> w64_[2], std64_[2];
+    std::vector<std::pair<int, int>> ink_[2], std_ink_[2];
+    fx gap(int k) const;
     int pos64(int i) const;
     int rest_row64() const;
     int row64(int64_t now) const;
@@ -86,14 +103,17 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
                    fx press = kOne);
 void warm_list_row(const Row& r, std::vector<WarmText>& out);
 void draw_focus_bar(Canvas& c, int y, fx pitch);
-std::vector<std::string> settings_value_lines(Fonts& f, const std::string& title, const std::string& value);
-std::vector<std::string> settings_title_lines(Fonts& f, const std::string& title, const std::vector<std::string>& values);
-bool draw_settings_value(Canvas& c, Fonts& f, const std::string& title, const std::string& value, int top, uint32_t rgb,
-                         int a256, int& clip_x, bool split = true, int h = -1);
-bool draw_settings_title(Canvas& c, Fonts& f, const std::vector<std::string>& lines, int top, int a256, int clip_x,
-                         int h = -1);
-bool draw_settings_row(Canvas& c, Fonts& f, const std::string& title, const std::string& value, int top, fx focus,
-                       const std::vector<std::string>& words = {});
+std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,
+                                              const std::string& value);
+std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const std::string& title,
+                                              const std::vector<std::string>& values);
+const std::string& settings_wide_line(Fonts& f, const Role& role, const std::vector<std::string>& lines);
+bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value,
+                         int top, uint32_t rgb, int a256, int& clip_x, bool split = true, int h = -1);
+bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vector<std::string>& lines, int top, int a256,
+                         int clip_x, int h = -1);
+bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
+                       fx focus, const std::vector<std::string>& words = {});
 Zoom tile_zoom(Rect t, fx press);
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int border, const Zoom& z);
 void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, const Zoom& z);

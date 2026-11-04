@@ -184,7 +184,7 @@ void PlaylistsPage::draw_count(Canvas& c, int64_t now)
     }
     if (!status_.empty())
         return;
-    if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline),
+    if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline),
                      kWhite, alpha256(fx_mul(a, role::listCount.alpha))))
         retry_ = true;
 }
@@ -364,7 +364,7 @@ void ListPage::draw_count(Canvas& c, int64_t now)
     }
     if (ready_ && rows_.count() == 0)
         return;
-    if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline),
+    if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline),
                      kWhite, alpha256(fx_mul(a, role::listCount.alpha))))
         retry_ = true;
 }
@@ -493,7 +493,7 @@ void HistoryPage::start()
     rows_[1].albums = true;
     rows_[1].lit = &lit_;
     for (int i = 0; i < 2; i++) {
-        panes_[i].attach(&rows_[i], sz().rowHeight, tok::contentTop, content_bottom());
+        panes_[i].attach(&rows_[i], sz().rowHeight, tok::page_contentTop, content_bottom());
         panes_[i].press_rows = true;
     }
 }
@@ -653,7 +653,7 @@ void HistoryPage::draw_motion(Canvas& c, int64_t now)
     c.set_clip(keep);
 }
 
-Rect HistoryPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
+Rect HistoryPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
 
 void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
@@ -764,7 +764,7 @@ DetailPage::Act HistoryPage::event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
-        touch_list_ = e.y >= tok::contentTop;
+        touch_list_ = e.y >= tok::page_contentTop;
         if (touch_list_) {
             int row;
             list_touch(e, now, row);

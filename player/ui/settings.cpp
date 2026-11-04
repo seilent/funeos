@@ -122,9 +122,9 @@ void SettingsPage::start()
     chrome_.measure(fonts_, "settings", std::vector<const char*>(kPivotNames, kPivotNames + (int)Pivot::Count));
 }
 
-pos64 SettingsPage::view() const { return (pos64)content_bottom() - tok::contentTop; }
+pos64 SettingsPage::view() const { return (pos64)content_bottom() - tok::page_contentTop; }
 
-Rect SettingsPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
+Rect SettingsPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
 
 int SettingsPage::row_of(Key k, const std::string& svc) const
 {
@@ -460,7 +460,7 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
             cands.push_back(s.shown);
             cands.push_back(s.next);
         }
-        r.lines = settings_title_lines(fonts_, r.title, cands);
+        r.lines = settings_title_lines(fonts_, role::pageRowTitle, r.title, cands);
         measure(r, cands);
     }
     all_ = std::move(out);
@@ -518,13 +518,14 @@ void SettingsPage::measure(SRow& r, const std::vector<std::string>& cands) const
     r.height = sz().settingsPitch;
     if (!r.sub)
         return;
-    TextStyle ts = sz().settingsItem.style(), vs = sz().settingsValue.style(), ss = sz().settingsSub.style();
+    TextStyle ts = role::pageRowTitle.style(), vs = sz().settingsValue.style(), ss = sz().settingsSub.style();
     int title = fonts_.ascent(ts.px) + fonts_.descent(ts.px), value = fonts_.ascent(vs.px) + fonts_.descent(vs.px);
     int two_title = title + px(sz().settingsTitlePitch);
     int two_value = 2 * value;
     int drawn = r.lines.size() > 1 ? two_title : title;
+    const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
     for (const std::string& v : cands)
-        if (r.lines.size() < 2 && settings_value_lines(fonts_, r.title, v).size() > 1)
+        if (settings_value_lines(fonts_, role::pageRowTitle, wide, v).size() > 1)
             drawn = std::max(drawn, two_value);
     int block = r.key == Key::EarEq ? std::max(two_title, two_value) : drawn;
     int gap = px(kOne), sub = fonts_.ascent(ss.px) + fonts_.descent(ss.px);
@@ -712,7 +713,7 @@ bool SettingsPage::lift_focus(fx y, int64_t now)
     if (rows_.empty())
         return false;
     pos64 top = tops_[(size_t)focus_], off = scroll_.target();
-    pos64 by = (pos64)tok::contentTop + top + heights_[(size_t)focus_] - off - y;
+    pos64 by = (pos64)tok::page_contentTop + top + heights_[(size_t)focus_] - off - y;
     if (by <= 0 || top - off < by)
         return false;
     pos64 to = *std::lower_bound(tops_.begin(), tops_.end(), (fx)(off + by));
@@ -1613,7 +1614,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         vel_.clear();
         vel_.add(e.ms, e.y);
         touch_header_ = chrome_.header_hit(e.x, e.y);
-        down_row_ = e.y >= tok::contentTop && !caught ? row_at((pos64)(e.y - tok::contentTop) + scroll_.pos()) : -1;
+        down_row_ = e.y >= tok::page_contentTop && !caught ? row_at((pos64)(e.y - tok::page_contentTop) + scroll_.pos()) : -1;
         if (!editing_ && focusable(down_row_))
             set_focus(down_row_, now, true);
         return Act::None;
@@ -1729,8 +1730,9 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
         if (!v.empty()) {
             bool edit = editing_ && r.key == edit_key_;
             fx a = fx_mul(edit ? kOne : va, swap_alpha(sw, now));
-            ok = draw_settings_value(c, fonts_, r.title, v, y, edit ? accent() : kWhite, alpha256(a), clip_x,
-                                     r.lines.size() < 2, h) &&
+            const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
+            ok = draw_settings_value(c, fonts_, role::pageRowTitle, wide, v, y, edit ? accent() : kWhite, alpha256(a),
+                                     clip_x, true, h) &&
                  ok;
         }
     }
@@ -1741,7 +1743,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
                           alpha256(sub_alpha(i, now)), clip) &&
              ok;
     }
-    return draw_settings_title(c, fonts_, r.lines, y, alpha256(ta), clip_x, h) && ok;
+    return draw_settings_title(c, fonts_, role::pageRowTitle, r.lines, y, alpha256(ta), clip_x, h) && ok;
 }
 
 void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
@@ -1762,19 +1764,19 @@ void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         return;
     pos64 off = scroll_.pos();
     if (!hide_focus)
-        draw_focus_bar(c, px64((pos64)tok::contentTop + bar_top(now) - off), (fx)bar_height(now));
+        draw_focus_bar(c, px64((pos64)tok::page_contentTop + bar_top(now) - off), (fx)bar_height(now));
     for (int i = 0; i < (int)rows_.size(); i++) {
         pos64 y = (pos64)tops_[(size_t)i] - off;
         if (y + heights_[(size_t)i] <= 0 || y >= view())
             continue;
-        if (!draw_row(c, i, px64((pos64)tok::contentTop + y), now))
+        if (!draw_row(c, i, px64((pos64)tok::page_contentTop + y), now))
             retry_ = true;
     }
 }
 
 Thumb SettingsPage::thumb(int64_t now)
 {
-    Thumb t = thumb_of(scroll_, tok::contentTop, content_bottom());
+    Thumb t = thumb_of(scroll_, tok::page_contentTop, content_bottom());
     fade_.track(t.on(), scroll_.moving() || drag_, now);
     return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
 }
@@ -1810,7 +1812,7 @@ void SettingsPage::draw_motion(Canvas& c, int64_t now)
     while (last > first && (pos64)tops[(size_t)last] >= off + view())
         last--;
     if (first < n)
-        motion_.compose(scratch_, c, area, tok::contentTop, tops, heights, off, first, last, now);
+        motion_.compose(scratch_, c, area, tok::page_contentTop, tops, heights, off, first, last, now);
     c.set_clip(keep);
 }
 

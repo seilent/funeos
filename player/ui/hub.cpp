@@ -649,13 +649,13 @@ void Hub::build(int64_t now, const uint64_t* keys)
     for (int i = 0; i < pivots(); i++) {
         bool grid = i == 1;
         if (!models_[i]) {
-            panes_[i].attach(next[i].get(), grid ? kept_u(tok::tileRowPitch) : sz().rowHeight, tok::contentTop,
+            panes_[i].attach(next[i].get(), grid ? kept_u(tok::tileRowPitch) : sz().rowHeight, tok::page_contentTop,
                              content_bottom());
             panes_[i].press_rows = true;
             if (grid) {
                 panes_[i].cell_h = kept_u(tok::tileCellH);
-                panes_[i].cell_x = {kept_u(tok::hubEdge), kept_u(tok::hubEdge + tok::tileS + tok::gutter),
-                                    kept_u(tok::hubEdge + 2 * (tok::tileS + tok::gutter))};
+                panes_[i].cell_x = {kept_u(tok::gridX), kept_u(tok::gridX + tok::gridTile + tok::gridGap),
+                                    kept_u(tok::gridX + 2 * (tok::gridTile + tok::gridGap))};
             }
         } else if (keys) {
             panes_[i].reset_model(next[i].get(), now, keys[i]);
@@ -863,7 +863,7 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         const Cell& cell = r.cells[i];
         int x = px(pane.cell_x[i]);
         Scope scope(Fit::Std, "hub.grid");
-        int tile = std_px(tok::tileS);
+        int tile = std_px(tok::gridTile);
         TextStyle cs = caption_role().style();
         bool focused = !hide_focus && row == pane.focus_row() && i == pane.focus_col();
         Rect t{x, top, x + tile, top + tile};
@@ -923,7 +923,7 @@ int64_t Hub::scan_wake() const
 
 void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
-    Rect area{0, px(tok::contentTop), kPortraitW, px(content_bottom())};
+    Rect area{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())};
     Rect edge{0, area.y0 - px(tok::focus_border), kPortraitW, px(content_bottom())};
     Rect keep = c.clip();
     c.set_clip(edge.intersect(keep));
@@ -931,14 +931,14 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
     c.set_clip(area.intersect(keep));
     if (!status_.empty() && set_ != HubSet::Search) {
         draw_text(c, role::quickplayHint.style(), status_, to64(tok::hubEdge),
-                  px64((pos64)tok::contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area);
+                  px64((pos64)tok::page_contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area);
         c.set_clip(keep);
         return;
     }
     std::string text = line(pivot_);
     if (!text.empty()) {
         draw_text(c, role::quickplayHint.style(), text, to64(tok::hubEdge),
-                  px64((pos64)tok::contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area);
+                  px64((pos64)tok::page_contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area);
         if (scan_shown()) {
             found_drawn_ = found_;
             scan_at_ = now;
@@ -956,14 +956,14 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
         bool down = grid && !grid_up_ && pane.moving();
         int cols = (int)pane.cell_x.size();
         if ((!grid || on_query()) && !hide_focus) {
-            pos64 bar = (pos64)tok::contentTop + pane.bar_top(now) - pane.offset();
+            pos64 bar = (pos64)tok::page_contentTop + pane.bar_top(now) - pane.offset();
             int by = px64(bar);
             c.fill({px(tok::hubEdge - tok::focus_barOffset), by, px(tok::hubEdge - tok::focus_barOffset + tok::focus_barWidth),
                     by + px(sz().rowHeight)},
                    kWhite);
         }
         for (int r = first; r <= last; r++) {
-            pos64 top = (pos64)tok::contentTop + (pos64)r * pane.pitch() - pane.offset();
+            pos64 top = (pos64)tok::page_contentTop + (pos64)r * pane.pitch() - pane.offset();
             Row& row = pane.slot(r);
             if (query_row(r)) {
                 if (!draw_list_row(c, fonts_, &glyphs_, row, px64(top),
@@ -985,7 +985,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
                 retry_ = true;
         }
         if (grid && pane.slow()) {
-            int tile = std_px(tok::tileS), rank = (last - first + 1) * cols;
+            int tile = std_px(tok::gridTile), rank = (last - first + 1) * cols;
             for (int i = 1; i <= kAheadRows; i++)
                 for (int col = 0; col < cols; col++) {
                     Kind k;
@@ -1004,7 +1004,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
         }
         if (set_ == HubSet::Search && hits_ && !static_cast<const QueryModel*>(pane.model())->hits()) {
             std::string word = std::string("no ") + kPivotNames[pivot_] + " found";
-            pos64 top = (pos64)tok::contentTop + pane.pitch() - pane.offset();
+            pos64 top = (pos64)tok::page_contentTop + pane.pitch() - pane.offset();
             draw_text(c, role::quickplayHint.style(), word, to64(tok::hubEdge), px64(top + tok::qpHintDrop),
                       alpha256(role::quickplayHint.alpha), area);
         }
@@ -1098,7 +1098,7 @@ void Hub::switch_pivot(int p, int64_t now)
     land();
     panes_[pivot_].reset_presses();
     Canvas sc(scratch_);
-    Rect area{0, px(tok::contentTop), kPortraitW, px(content_bottom())};
+    Rect area{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())};
     sc.set_clip(area);
     fonts_.begin_frame(-1);
     draw_content(sc, now, false);
@@ -1123,7 +1123,7 @@ void Hub::land()
 
 void Hub::draw_motion(Canvas& c, int64_t now)
 {
-    Rect area{0, px(tok::contentTop), kPortraitW, px(content_bottom())};
+    Rect area{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())};
     if (motion_.needs_in(now)) {
         Canvas sc(scratch_);
         sc.set_clip(area);
@@ -1143,10 +1143,10 @@ void Hub::draw_motion(Canvas& c, int64_t now)
     int shown = motion_.entering(now) ? pivot_ : from_pivot_;
     const ListView& pane = panes_[shown];
     if (pane.model() && pane.model()->count())
-        motion_.compose(scratch_, c, area, tok::contentTop, pane.pitch(), pane.offset(), pane.first_visible(),
+        motion_.compose(scratch_, c, area, tok::page_contentTop, pane.pitch(), pane.offset(), pane.first_visible(),
                         pane.last_visible(), now);
     else if (!line(shown).empty())
-        motion_.compose(scratch_, c, area, tok::contentTop, pane.pitch(), 0, 0, 0, now);
+        motion_.compose(scratch_, c, area, tok::page_contentTop, pane.pitch(), 0, 0, 0, now);
     c.set_clip(keep);
 }
 
@@ -1193,7 +1193,7 @@ Rect Hub::update(Canvas& c, int64_t now)
     Thumb t = thumb(now);
     if (!content && t == thumb_)
         return {};
-    Rect area = content ? Rect{0, px(tok::contentTop) - px(tok::focus_border), kPortraitW, px(content_bottom())}
+    Rect area = content ? Rect{0, px(tok::page_contentTop) - px(tok::focus_border), kPortraitW, px(content_bottom())}
                         : thumb_column(t, thumb_);
     retry_ = false;
     Rect keep = c.clip();
@@ -1317,7 +1317,7 @@ Hub::Act Hub::event(const Event& e, int64_t now)
     case Ev::TouchDown:
         touch_x_ = e.x;
         touch_y_ = e.y;
-        touch_content_ = e.y >= tok::contentTop && !scan_shown();
+        touch_content_ = e.y >= tok::page_contentTop && !scan_shown();
         if (touch_content_) {
             int was = pane.focus_row();
             pane.press(e.x, e.y, e.ms, now);

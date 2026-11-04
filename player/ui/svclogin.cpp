@@ -104,7 +104,7 @@ std::string svc_login_address(const std::string& uri)
     return uri.compare(0, scheme.size(), scheme) == 0 ? uri.substr(scheme.size()) : uri;
 }
 
-void SvcLoginPage::start() { list_.attach(&empty_, sz().rowHeight, tok::contentTop, content_bottom()); }
+void SvcLoginPage::start() { list_.attach(&empty_, sz().rowHeight, tok::page_contentTop, content_bottom()); }
 
 void SvcLoginPage::open(const SvcView& v, int64_t now, bool phone)
 {
@@ -198,7 +198,7 @@ bool SvcLoginPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) con
     return false;
 }
 
-Rect SvcLoginPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
+Rect SvcLoginPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
 
 std::vector<std::string> SvcLoginPage::hint_lines(const std::string& h) const
 {
@@ -245,7 +245,7 @@ Rect SvcLoginPage::qr_box() const
 void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     (void)hide_focus;
-    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
+    Rect clip{px(tok::hubEdge), px(tok::page_contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
     auto text = [&](const TextStyle& st, const std::string& s, int x64, int base, int a) {
         Rect keep = c.clip();
         c.set_clip(clip.intersect(keep));
@@ -290,7 +290,7 @@ void SvcLoginPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     std::string count = svc_login_count(login_, now);
-    if (!fonts_.draw(c, role::listCount.style(), count.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite,
+    if (!fonts_.draw(c, role::listCount.style(), count.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline), kWhite,
                      alpha256(role::listCount.alpha)))
         retry_ = true;
     c.set_clip(kScreen);
@@ -344,7 +344,7 @@ DetailPage::Act SvcLoginPage::event(const Event& e, int64_t now)
             return Act::None;
         if (chrome_.header_hit(touch_x_, touch_y_))
             return Act::Back;
-        return touch_y_ >= tok::contentTop ? act(now) : Act::None;
+        return touch_y_ >= tok::page_contentTop ? act(now) : Act::None;
     default:
         return Act::None;
     }

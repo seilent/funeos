@@ -14,6 +14,7 @@ namespace fd {
 namespace {
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
+constexpr int std64(fx u) { return (std_to_px(u) + 512) >> 10; }
 const char* kRingGlyphs[3] = {"play", "plus", "shuffle"};
 const fx kRingX[3] = {tok::detailRingX0, tok::detailRingX1, tok::detailRingX2};
 
@@ -154,6 +155,23 @@ void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r)
 }
 
 bool back_ring_hit(fx x, fx y, const BackRing& r) { return to_std(x) < r.x + r.size && to_std(y) < r.y + r.size; }
+
+bool draw_album_header(Canvas& c, Fonts& f)
+{
+    int band = std_px(tok::pivotTop);
+    if (c.clip().y0 >= band)
+        return true;
+    return draw_clipped(c, f, role::albumHeader.std_style(), "albums", std64(tok::page_albumHeaderX),
+                        std_px(tok::page_headerBaseline), alpha256(role::albumHeader.alpha), {0, 0, kPortraitW, band}, {},
+                        tok::color_pageHeader);
+}
+
+bool album_header_hit(Fonts& f, fx x, fx y)
+{
+    int64_t x64 = (int64_t)to_px(x) >> 10;
+    int hx = std64(tok::page_albumHeaderX);
+    return y < kept_u(tok::headerBand) && x64 >= hx && x64 < hx + f.width64(role::albumHeader.std_style(), "albums");
+}
 
 void TrackRows::fill(int row, Row& out) const
 {
@@ -814,8 +832,7 @@ void AlbumPage::open(std::shared_ptr<const Snapshot> s, uint32_t album, const Pl
     snap_ = std::move(s);
     rows_.player = p;
     load(album);
-    touch_back_ = touch_down_ = touch_list_ = false;
-    back_press_.reset();
+    touch_down_ = touch_list_ = false;
     list_.reset_model(&rows_, now, 0);
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
@@ -870,7 +887,7 @@ Rect AlbumPage::content_rect() const
 {
     int top = px64(rows_top()), art = std::min(px64(art_top()), art_top_drawn_);
     if (to64((fx)text_x()) != text_drawn_)
-        top = std::min(art, std::max(std_px(tok::backRingY + tok::backRing), px(tok::statusTop + tok::statusHeight)));
+        top = std::min(art, std_px(tok::pivotTop));
     else if (art_side_px() != art_drawn_ || px64(art_top()) != art_top_drawn_)
         top = art;
     return {0, top, kPortraitW, px(content_bottom())};
@@ -898,9 +915,9 @@ void AlbumPage::draw_art(Canvas& c)
     art_drawn_ = side;
     art_top_drawn_ = ay;
     bool ok = snap_ && album_ < snap_->albums();
-    int small = std_px(tok::tileS), large = std_px(tok::tileL);
-    const Image* img = ok && side <= small ? tiles_.get(album_, small) : nullptr;
-    if (img && img->w != small)
+    int grid = std_px(tok::gridTile), large = std_px(tok::tileL);
+    const Image* img = ok && side <= grid ? tiles_.get(album_, grid) : nullptr;
+    if (img && img->w != grid)
         img = nullptr;
     if (!img && ok) {
         img = tiles_.get(album_, large);
@@ -918,8 +935,12 @@ void AlbumPage::draw_art(Canvas& c)
     c.set_clip(keep);
 }
 
+bool AlbumPage::header_hit(fx x, fx y) const { return album_header_hit(fonts_, x, y); }
+
 void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
+    if (!draw_album_header(c, fonts_))
+        retry_ = true;
     draw_header(c);
     draw_art(c);
     int n = rows_.count();
@@ -944,44 +965,12 @@ void AlbumPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     retry_ = false;
     c.set_clip(kScreen);
     c.fill(kScreen, tok::color_bg);
-    draw_back_ring(c, glyphs_, hide_focus, back_press_.draw(now));
-    const Player* pl = rows_.player;
-    ps_drawn_ = !pl || pl->empty() ? PlayState::None : pl->playing() ? PlayState::Playing : PlayState::Paused;
-    battery_drawn_ = battery_ ? *battery_ : -1;
-    bt_drawn_ = bt_glyph_ && *bt_glyph_;
-    wifi_drawn_ = wifi_glyph_ ? *wifi_glyph_ : -1;
-    clock_drawn_ = clock_ ? *clock_ : "";
-    percent_drawn_ = percent_ && *percent_;
-    volume_drawn_ = volume_ ? *volume_ : -1;
-    if (!draw_status(c, fonts_, glyphs_, battery_drawn_, ps_drawn_, 256, bt_drawn_, clock_drawn_, percent_drawn_, wifi_drawn_,
-                     volume_drawn_))
-        retry_ = true;
     draw_content(c, now, hide_focus);
     paint_thumb(c, now);
     c.set_clip(kScreen);
     drawn_off_ = list_.offset();
     drawn_at_ = now;
     dirty_ = retry_;
-}
-
-int64_t AlbumPage::press_due(int64_t now) const
-{
-    int64_t a = back_press_.due(now), b = list_.press_due(now);
-    return a < 0 ? b : b < 0 ? a : std::min(a, b);
-}
-
-Rect AlbumPage::draw_press(Canvas& c, int64_t now)
-{
-    Rect area{0, 0, std_px(tok::backRingX + tok::backRing), std_px(tok::backRingY + tok::backRing)};
-    Rect keep = c.clip();
-    c.set_clip(area);
-    c.fill(area, tok::color_bg);
-    draw_back_ring(c, glyphs_, false, back_press_.draw(now));
-    if (!draw_status(c, fonts_, glyphs_, battery_drawn_, ps_drawn_, 256, bt_drawn_, clock_drawn_, percent_drawn_, wifi_drawn_,
-                     volume_drawn_))
-        retry_ = true;
-    c.set_clip(keep);
-    return area;
 }
 
 bool AlbumPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
@@ -1004,10 +993,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
-        touch_back_ = back_ring_hit(e.x, e.y);
-        if (touch_back_)
-            back_press_.down(now);
-        touch_list_ = !touch_back_ && (pos64)e.y >= rows_top();
+        touch_list_ = (pos64)e.y >= rows_top();
         if (touch_list_) {
             int row;
             list_touch(e, now, row);
@@ -1019,26 +1005,18 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
             int row;
             list_touch(e, now, row);
         }
-        if (touch_back_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
-            back_press_.cancel(now);
         return Act::None;
     case Ev::TouchUp: {
         if (!touch_down_)
             return Act::None;
         touch_down_ = false;
-        bool back = touch_back_;
-        touch_back_ = false;
-        if (back && touch_tap(touch_x_, touch_y_, e.x, e.y))
-            back_press_.tap(now);
-        else if (back)
-            back_press_.cancel(now);
         if (touch_list_) {
             touch_list_ = false;
             int row;
             list_touch(e, now, row);
             return row >= 0 ? Act::Play : Act::None;
         }
-        if (back && touch_tap(touch_x_, touch_y_, e.x, e.y) && back_ring_hit(e.x, e.y))
+        if (touch_tap(touch_x_, touch_y_, e.x, e.y) && header_hit(touch_x_, touch_y_))
             return Act::Back;
         return Act::None;
     }
@@ -1174,7 +1152,7 @@ void QueuePage::draw_count(Canvas& c, int64_t now)
     }
     if (!status_.empty() || (ready_ && rows_.count() == 0))
         return;
-    if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline),
+    if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline),
                      kWhite, alpha256(fx_mul(a, role::listCount.alpha))))
         retry_ = true;
 }

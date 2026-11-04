@@ -298,47 +298,17 @@ public:
             if (key_ == m.first)
                 key_ = m.second;
     }
-    void set_battery(const int* b) { battery_ = b; }
-    void set_bluetooth(const bool* b) { bt_glyph_ = b; }
-    void set_wifi(const int* level) { wifi_glyph_ = level; }
-    void set_clock(const std::string* clock, const bool* percent, const int* volume = nullptr)
-    {
-        clock_ = clock;
-        percent_ = percent;
-        volume_ = volume;
-    }
-    bool status_stale() const
-    {
-        return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) || (wifi_glyph_ && *wifi_glyph_ != wifi_drawn_) ||
-               (clock_ && *clock_ != clock_drawn_) || (percent_ && *percent_ != percent_drawn_) ||
-               (volume_ && *volume_ != volume_drawn_);
-    }
+    bool header_hit(fx x, fx y) const;
     pos64 dock() const { return std::max<pos64>(0, list_.lift() - kept_u(kShrink)); }
     pos64 art_side() const { return (pos64)kept_u(tok::tileL) - std::min<pos64>(list_.lift(), kept_u(kShrink)); }
     pos64 art_top() const { return (pos64)kept_u(tok::albumArtTop) - dock(); }
     pos64 text_rise() const;
     pos64 text_x() const;
     pos64 rows_top() const { return art_top() + art_side() + kept_u(tok::albumRowsGap); }
-    void cancel_touch() override
-    {
-        touch_back_ = false;
-        back_press_.drop();
-        DetailPage::cancel_touch();
-    }
-    bool pressing(int64_t now) const override { return back_press_.stale(now); }
-    void hold_presses(int64_t now) override
-    {
-        back_press_.hold(now);
-        list_.hold_presses(now);
-    }
-    bool presses_rest(int64_t now) const override { return back_press_.rest(now) && list_.presses().rest(now); }
-    int64_t press_due(int64_t now) const override;
-    const Press& back_press() const { return back_press_; }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
     Rect content_rect() const override;
-    Rect draw_press(Canvas& c, int64_t now) override;
 
 private:
     void load(uint32_t album);
@@ -349,23 +319,8 @@ private:
     uint32_t album_ = kNone;
     int art_drawn_ = -1, art_top_drawn_ = -1, text_drawn_ = -1;
     uint64_t key_ = 0;
-    const int* battery_ = nullptr;
-    int battery_drawn_ = -2;
-    PlayState ps_drawn_ = PlayState::None;
-    const bool* bt_glyph_ = nullptr;
-    bool bt_drawn_ = false;
-    const int* wifi_glyph_ = nullptr;
-    int wifi_drawn_ = -1;
-    const std::string* clock_ = nullptr;
-    const bool* percent_ = nullptr;
-    const int* volume_ = nullptr;
-    int volume_drawn_ = -1;
-    std::string clock_drawn_;
-    bool percent_drawn_ = false;
     TrackRows rows_;
     ListView list_;
-    bool touch_back_ = false;
-    Press back_press_;
 };
 
 class QueueRows : public ListModel {
@@ -426,6 +381,8 @@ void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press = kOne, 
 void back_ring_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 bool back_ring_hit(fx x, fx y, const BackRing& r = kBackRing);
+bool draw_album_header(Canvas& c, Fonts& f);
+bool album_header_hit(Fonts& f, fx x, fx y);
 std::vector<std::pair<size_t, size_t>> wrap_ranges(std::string_view s, int width64, size_t max_rows,
                                                    const std::function<int(size_t, size_t)>& width,
                                                    const std::function<size_t(size_t, size_t)>& step);

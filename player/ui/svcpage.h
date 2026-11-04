@@ -77,7 +77,10 @@ public:
     static constexpr int kPivotsMax = 8;
 
     SvcPage(Fonts& f, TileCache& t, GlyphCache& g, Mode m) : DetailPage(f, t, g), mode_(m) {}
-    bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
+    bool header_hit(fx x, fx y) const
+    {
+        return mode_ == Mode::Album ? album_header_hit(fonts_, x, y) : chrome_.header_hit(x, y);
+    }
     const Chrome& chrome() const { return chrome_; }
     void start();
     void set_send(SvcSend* s) { send_ = s; }

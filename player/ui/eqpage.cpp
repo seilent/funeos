@@ -15,7 +15,7 @@ void EqPage::start()
         q.start();
 }
 
-Rect EqPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
+Rect EqPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
 
 void EqPage::open(EqStore* store, int pivot, int64_t now, int stage)
 {

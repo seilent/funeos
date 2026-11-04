@@ -427,8 +427,8 @@ void SvcPage::layout(int p)
     panes_[p].attach(&m, pitch, rows_top(), bottom_);
     panes_[p].press_rows = true;
     panes_[p].cell_h = grid ? kept_u(tok::tileCellH) : 0;
-    panes_[p].cell_x = grid ? std::vector<int>{kept_u(tok::hubEdge), kept_u(tok::hubEdge + tok::tileS + tok::gutter),
-                                               kept_u(tok::hubEdge + 2 * (tok::tileS + tok::gutter))}
+    panes_[p].cell_x = grid ? std::vector<int>{kept_u(tok::gridX), kept_u(tok::gridX + tok::gridTile + tok::gridGap),
+                                               kept_u(tok::gridX + 2 * (tok::gridTile + tok::gridGap))}
                             : std::vector<int>{};
 }
 
@@ -852,7 +852,7 @@ DetailPage::Act SvcPage::pick(int row, int col, int64_t now)
 fx SvcPage::rows_top() const
 {
     if (mode_ == Mode::Hub)
-        return tok::contentTop;
+        return tok::page_contentTop;
     return kept_u(mode_ == Mode::Artist ? tok::detailRowsTop : tok::albumRowsTop);
 }
 
@@ -865,7 +865,7 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
         const Cell& cell = r.cells[i];
         int x = px(p.cell_x[(size_t)i]);
         Scope scope(Fit::Std, "svc.grid");
-        int tile = std_px(tok::tileS);
+        int tile = std_px(tok::gridTile);
         TextStyle cs = role::gridCaption.style();
         bool focused = !hide_focus && row == p.focus_row() && i == p.focus_col();
         Rect t{x, top, x + tile, top + tile};
@@ -1001,14 +1001,17 @@ void SvcPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     if (mode_ == Mode::Album) {
         c.set_clip(kScreen);
         c.fill(kScreen, tok::color_bg);
-        draw_back_ring(c, glyphs_, hide_focus);
         {
             Scope scope(Fit::Std, "svc.block");
             Rect clip{px(tok::edge), 0, px(canvas_w() - tok::edge), kPortraitH};
-            if (!draw_clipped(c, fonts_, role::npArtist.style(), subtitle_, to64(tok::edge), px(tok::npTextTop),
-                              alpha256(role::npArtist.alpha), clip) ||
-                !draw_clipped(c, fonts_, role::npAlbum.style(), title_, to64(tok::edge), px(tok::npAlbumBaseline),
-                              alpha256(role::npAlbum.alpha), clip))
+            bool drawn = draw_album_header(c, fonts_);
+            drawn = draw_clipped(c, fonts_, role::npArtist.style(), subtitle_, to64(tok::edge), px(tok::npTextTop),
+                                 alpha256(role::npArtist.alpha), clip) &&
+                    drawn;
+            drawn = draw_clipped(c, fonts_, role::npAlbum.style(), title_, to64(tok::edge), px(tok::npAlbumBaseline),
+                                 alpha256(role::npAlbum.alpha), clip) &&
+                    drawn;
+            if (!drawn)
                 retry_ = true;
             int ax = px(tok::albumArtX), ay = px(tok::albumArtTop), side = std_px(tok::tileL);
             const Image* img = tiles_.service(id_, art_, side, SvcArtPrio::Tile);
@@ -1129,7 +1132,7 @@ DetailPage::Act SvcPage::event(const Event& e, int64_t now)
         if (!touch_tap(touch_x_, touch_y_, e.x, e.y))
             return Act::None;
         if (mode_ == Mode::Album)
-            return back_ring_hit(touch_x_, touch_y_) ? Act::Back : Act::None;
+            return album_header_hit(fonts_, touch_x_, touch_y_) ? Act::Back : Act::None;
         if (mode_ == Mode::Artist) {
             fx half = (tok::detailRing + tok::detailRingGap) / 2;
             fx cy = tok::detailRingTop + tok::detailRing / 2, sx = to_std(touch_x_), sy = to_std(touch_y_);

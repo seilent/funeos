@@ -14,8 +14,8 @@ namespace {
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 
-constexpr fx kNameBase = tok::contentTop + tok::btNameDrop;
-fx state_base() { return tok::contentTop + sz().btStateDrop; }
+constexpr fx kNameBase = tok::page_contentTop + tok::btNameDrop;
+fx state_base() { return tok::page_contentTop + sz().btStateDrop; }
 fx name_cap_top() { return kNameBase - fx_mul(tok::capHeight, tok::type_npArtist_size); }
 
 }
@@ -32,7 +32,7 @@ void UsbDacPage::start()
     mix_.set(kOne);
 }
 
-Rect UsbDacPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
+Rect UsbDacPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
 
 void UsbDacPage::open(int64_t now)
 {
@@ -183,9 +183,9 @@ void UsbDacPage::move_row(int to, int64_t now)
 
 int UsbDacPage::row_hit(fx x, fx y) const
 {
-    if (x < tok::hubEdge - tok::focus_barOffset || x >= canvas_w() - tok::hubEdge || y < tok::contentTop)
+    if (x < tok::hubEdge - tok::focus_barOffset || x >= canvas_w() - tok::hubEdge || y < tok::page_contentTop)
         return -1;
-    int r = (int)((y - tok::contentTop) / sz().settingsPitch);
+    int r = (int)((y - tok::page_contentTop) / sz().settingsPitch);
     return r < (int)rows_.size() ? r : -1;
 }
 
@@ -249,7 +249,7 @@ void UsbDacPage::switch_pivot(int p, int64_t now)
 void UsbDacPage::draw_host(Canvas& c, int64_t now, bool hide_focus)
 {
     Rect keep = c.clip();
-    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
+    Rect clip{px(tok::hubEdge), px(tok::page_contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
     c.set_clip(clip.intersect(keep));
     bool ok = c.clip().empty() || fonts_.draw(c, role::npArtist.style(), name_.c_str(), to64(tok::hubEdge), px(kNameBase),
                                               kWhite, alpha256(role::npArtist.alpha));
@@ -271,13 +271,13 @@ void UsbDacPage::draw_settings(Canvas& c, int64_t now, bool hide_focus)
     if (rows_.empty())
         return;
     if (!hide_focus)
-        draw_focus_bar(c, px(tok::contentTop + bar_y_.at(now)), sz().settingsPitch);
+        draw_focus_bar(c, px(tok::page_contentTop + bar_y_.at(now)), sz().settingsPitch);
     fx m = mix_.at(now);
     for (int i = 0; i < (int)rows_.size(); i++) {
         fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
-        int top = px(tok::contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
+        int top = px(tok::page_contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
         const SRow& r = rows_[(size_t)i];
-        if (!draw_settings_row(c, fonts_, r.title, r.value, top, f, r.words))
+        if (!draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, f, r.words))
             retry_ = true;
     }
 }
@@ -313,7 +313,7 @@ void UsbDacPage::draw_motion(Canvas& c, int64_t now)
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
-    motion_.compose(scratch_, c, area, tok::contentTop, canvas_h() - tok::contentTop, 0, 0, 0, now);
+    motion_.compose(scratch_, c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now);
     c.set_clip(keep);
 }
 

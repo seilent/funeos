@@ -33,7 +33,7 @@ class Snapshot;
 
 constexpr int kArtMaxWidth = 8192;
 constexpr int kThumbSizes[] = {std_px(tok::tileL), std_px(tok::qpTile), std_px(tok::npArt), std_px(tok::saverArt),
-                               std_px(tok::tileS)};
+                               std_px(tok::gridTile)};
 constexpr int kThumbCount = (int)(sizeof kThumbSizes / sizeof kThumbSizes[0]);
 constexpr int kThumbMax = *std::max_element(std::begin(kThumbSizes), std::end(kThumbSizes));
 constexpr size_t thumb_work(int top)

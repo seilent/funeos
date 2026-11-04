@@ -311,7 +311,7 @@ void SetupPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
         std::vector<std::string> words = i != 0 ? std::vector<std::string>{}
                                          : held  ? std::vector<std::string>{"waiting", "100%"}
                                                  : values_;
-        draw_settings_row(c, fonts_, held ? kHoldRows[i] : kRows[i], v, top, f, words);
+        draw_settings_row(c, fonts_, sz().settingsItem, held ? kHoldRows[i] : kRows[i], v, top, f, words);
     }
 }
 

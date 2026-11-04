@@ -24,6 +24,9 @@ constexpr Case case_of(const char* s) { return s[0] == 'l' ? Case::Lower : s[0] 
 
 namespace role {
 inline constexpr Role hubHeader = FD_ROLE(hubHeader, tok::trackingHeader);
+inline constexpr Role pageHeader = FD_ROLE(pageHeader, tok::trackingHeader);
+inline constexpr Role albumHeader =
+    FD_ROLE(albumHeader, (fx)((int64_t)tok::tracking * tok::type_albumHeader_size / tok::type_pivotActive_size));
 inline constexpr Role homeItem = FD_ROLE(homeItem, tok::tracking);
 inline constexpr Role homeSubtitle = FD_ROLE(homeSubtitle, tok::tracking);
 inline constexpr Role pivotActive = FD_ROLE(pivotActive, tok::tracking);
@@ -33,6 +36,8 @@ inline constexpr Role quickplayHeader = FD_ROLE(quickplayHeader, tok::tracking);
 inline constexpr Role quickplayHint = FD_ROLE(quickplayHint, tok::tracking);
 inline constexpr Role sectionLabel = FD_ROLE(sectionLabel, tok::tracking);
 inline constexpr Role settingsItem = FD_ROLE(settingsItem, tok::tracking);
+inline constexpr Role pageRowTitle{tok::page_rowTitle, settingsItem.weight, settingsItem.tcase, settingsItem.alpha,
+                                   settingsItem.tracking};
 inline constexpr Role settingsValue = FD_ROLE(settingsValue, tok::tracking);
 inline constexpr Role settingsSub = FD_ROLE(settingsSub, tok::tracking);
 inline constexpr Role detailName = FD_ROLE(detailName, tok::tracking);

@@ -46,7 +46,7 @@ bool PairingDraw::ring_hit(fx x, fx y) const
 bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& name, const std::string& state,
                        const std::string& h, int sweep, fx scale, fx press)
 {
-    Rect clip{px(tok::hubEdge), px(tok::contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
+    Rect clip{px(tok::hubEdge), px(tok::page_contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
     auto text = [&](const TextStyle& st, const std::string& s, int x64, int base, int a) {
         Rect keep = c.clip();
         c.set_clip(clip.intersect(keep));
@@ -56,7 +56,7 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
     };
     bool ok = text(role::npArtist.style(), name, to64(tok::hubEdge), px(kPairNameBase), alpha256(role::npArtist.alpha));
     if (!state.empty())
-        ok = text(sz().listCount.style(), state, to64(tok::hubEdge), px(tok::contentTop + sz().btStateDrop),
+        ok = text(sz().listCount.style(), state, to64(tok::hubEdge), px(tok::page_contentTop + sz().btStateDrop),
                   alpha256(sz().listCount.alpha)) && ok;
     TextStyle st = role::listCount.style();
     if (h != hint_for_) {
@@ -69,7 +69,7 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
     int lines = std::max<int>(0, (int)hint_lines_.size() - 1);
     int last = px(kPairHintBase + (fx)lines * tok::qpHintPitch) + fonts.descent(st.px);
     int above = state.empty() ? px(kPairNameBase) + fonts.descent(role::npArtist.style().px)
-                              : px(tok::contentTop + sz().btStateDrop) + fonts.descent(sz().listCount.style().px);
+                              : px(tok::page_contentTop + sz().btStateDrop) + fonts.descent(sz().listCount.style().px);
     lift_ = hint_lines_.empty() ? 0 : std::clamp(last - px(content_bottom()), 0, std::max(0, cy - base / 2 - above));
     cy -= lift_;
     if (scale == kOne) {
@@ -252,7 +252,7 @@ PairPage::Act PairPage::header_action()
     return Act::Back;
 }
 
-Rect PairPage::content_rect() const { return {0, px(tok::contentTop), kPortraitW, px(content_bottom())}; }
+Rect PairPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
 
 void PairPage::draw_count(Canvas& c, int64_t now)
 {
@@ -273,7 +273,7 @@ void PairPage::draw_count(Canvas& c, int64_t now)
     }
     if (shown_count_.empty())
         return;
-    if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline),
+    if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline),
                      kWhite, alpha256(fx_mul(a, role::listCount.alpha))))
         retry_ = true;
 }

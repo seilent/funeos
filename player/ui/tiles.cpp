@@ -11,12 +11,13 @@ namespace fd {
 namespace {
 
 constexpr size_t kTrackSources = 64;
-static_assert(!board::kMem.ledger || (size_t)std_px(tok::tileS) * std_px(tok::tileS) * sizeof(Pix) >= kOwnMapBytes,
+constexpr int kThumbMin = *std::min_element(std::begin(kThumbSizes), std::end(kThumbSizes));
+static_assert(!board::kMem.ledger || (size_t)kThumbMin * kThumbMin * sizeof(Pix) >= kOwnMapBytes,
               "every thumbnail size is page backed on ledger boards");
 static_assert(!board::kArtPreload || board::kMem.tiles > kPreloadReserve, "a preload board has a preload share");
 constexpr size_t kPreloadShare = board::kMem.tiles - kPreloadReserve;
-constexpr size_t kTileSBytes = (size_t)std_px(tok::tileS) * std_px(tok::tileS) * sizeof(Pix);
-constexpr size_t kTileSCost = board::kMem.ledger ? page_round(kTileSBytes) : kTileSBytes + 64;
+constexpr size_t kGridBytes = (size_t)std_px(tok::gridTile) * std_px(tok::gridTile) * sizeof(Pix);
+constexpr size_t kGridCost = board::kMem.ledger ? page_round(kGridBytes) : kGridBytes + 64;
 
 inline void publish(const TileCache* t, size_t bytes) { mem::set(t, mem::Class::Tiles, board::kMem.tiles, bytes); }
 
@@ -895,10 +896,10 @@ void TileCache::feed()
     if (!pre_on_ || !svc_ || !snap_)
         return;
     uint32_t n = snap_->albums();
-    int tile = std_px(tok::tileS);
+    int tile = std_px(tok::gridTile);
     size_t q = svc_->preloads();
     while (q < kPreloadWindow && pre_i_ < n) {
-        if (bytes_ + kTileSCost > kPreloadShare) {
+        if (bytes_ + kGridCost > kPreloadShare) {
             pre_i_ = n;
             break;
         }

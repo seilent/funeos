@@ -196,7 +196,7 @@ void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
                     alpha256(role::listCount.alpha));
     if (form_ != Form::Menu) {
         for (size_t i = 0; i < info_.size(); i++)
-            draw_settings_row(c, fonts_, info_[i].first, info_[i].second,
+            draw_settings_row(c, fonts_, sz().settingsItem, info_[i].first, info_[i].second,
                               px(tok::contentTop + fx_mul(sz().settingsPitch, fx_int((int)i))), 0, {});
         return;
     }
@@ -206,7 +206,7 @@ void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
     for (int i = 0; i < kRows; i++) {
         fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
         int top = px(tok::contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
-        draw_settings_row(c, fonts_, kRowTitles[i], "", top, f, {});
+        draw_settings_row(c, fonts_, sz().settingsItem, kRowTitles[i], "", top, f, {});
     }
 }
 

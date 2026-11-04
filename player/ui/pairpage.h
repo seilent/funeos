@@ -12,8 +12,8 @@
 
 namespace fd {
 
-constexpr fx kPairNameBase = tok::contentTop + tok::btNameDrop;
-constexpr fx kPairRingY = tok::contentTop + tok::btRingDrop;
+constexpr fx kPairNameBase = tok::page_contentTop + tok::btNameDrop;
+constexpr fx kPairRingY = tok::page_contentTop + tok::btRingDrop;
 constexpr fx kPairHintBase =
     fx_int(fx_round(kPairRingY + fx_mul(tok::backRing / 2, tok::motion_pulse_s2) + tok::qpHintDrop));
 

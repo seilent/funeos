@@ -659,6 +659,8 @@ bool output_line(const EngineEvent& ev, char* out, size_t n)
     else if (ev.type == EngineEvent::Reopened || ev.type == EngineEvent::Retuned)
         snprintf(out, n, "funeos: output: %s %u/%u %u ms", ev.type == EngineEvent::Reopened ? "reopen" : "retune",
                  ev.fmt.rate, unsigned(ev.fmt.bits), ev.ms);
+    else if (ev.type == EngineEvent::LpaDeep)
+        snprintf(out, n, "funeos: output: lpa deep after %u ms, %u of %u", ev.ms, ev.token, kLpaRearms);
     else
         return false;
     return true;

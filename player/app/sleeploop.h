@@ -11,8 +11,9 @@ class Sleeper;
 class SleepRun;
 struct SleepFacts;
 struct SleepWake;
+enum class SleepBlock : uint8_t;
 
-constexpr int64_t kSleepTtyReadMs = 1000;
+constexpr int64_t kSleepTtyReadMs = 1000, kSleepGateLogMs = 10000;
 
 class SleepLoop {
 public:
@@ -27,6 +28,8 @@ private:
     void menu_entry(int64_t now, bool playing);
     void pend(const SleepWake& w);
     bool ride(int64_t now);
+    void held(int64_t now, SleepBlock b);
+    void reset_held();
 
     App& app_;
     SleepRun& run_;
@@ -37,7 +40,8 @@ private:
     std::function<bool()> cable_;
     bool menu_ = false, menu_wait_ = false, pending_ = false, linked_ = false, timer_ = false, tty_ = false;
     int others_ = 0;
-    int64_t tty_at_ = -1;
+    int64_t tty_at_ = -1, held_from_ = -1, held_at_ = INT64_MIN / 2;
+    uint32_t held_ = 0;
 };
 
 }

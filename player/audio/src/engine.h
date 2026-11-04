@@ -51,7 +51,7 @@ struct EngineEvent {
     enum Type : uint8_t {
         Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost,
         LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked, Drained, Reopened, Retuned, LpaFallback, LpaWake,
-        LpaGuard
+        LpaGuard, LpaDeep
     } type;
     uint32_t gen = 0;
     uint32_t track = 0;
@@ -100,6 +100,7 @@ inline int64_t lpa_remaining_ms(const LpaSample& s, int64_t boot_ns)
 }
 
 constexpr int64_t kLpaWakeJumpNs = 10000000, kLpaPollNs = 1000000;
+constexpr uint32_t kLpaCoolMs = 60000, kLpaRearms = 3;
 constexpr uint32_t kLpaBlock = 1024;
 
 inline SinkRequest lpa_geometry(uint32_t rate)
@@ -358,6 +359,8 @@ public:
     static void set_bound_hook(void (*fn)()) { bound_fn_ = fn; }
     static void set_live_end_hook(void (*fn)()) { live_end_fn_ = fn; }
     static void set_stall_ms(uint32_t ms) { stall_ms_ = ms; }
+    static void set_lpa_cool_ms(uint32_t ms) { lpa_cool_ms_ = ms; }
+    static uint32_t lpa_cool_ms() { return lpa_cool_ms_.load(std::memory_order_relaxed); }
     static void set_debug(bool on) { debug_ = on; }
     static constexpr uint32_t kStreamStepMs = 100;
     static void set_stream_step_ms(uint32_t ms) { stream_step_ms_ = std::max(1u, ms); }
@@ -491,6 +494,7 @@ private:
     inline static std::atomic<void (*)()> bound_fn_{nullptr};
     inline static std::atomic<void (*)()> live_end_fn_{nullptr};
     inline static std::atomic<uint32_t> stall_ms_{60000};
+    inline static std::atomic<uint32_t> lpa_cool_ms_{kLpaCoolMs};
     inline static std::atomic<bool> debug_{false};
     inline static std::atomic<uint32_t> stream_step_ms_{kStreamStepMs};
     static int64_t stream_step_ns() { return int64_t(stream_step_ms_.load(std::memory_order_relaxed)) * 1000000; }

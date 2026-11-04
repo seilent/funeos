@@ -439,12 +439,12 @@ void Engine::output_loop()
     bool tapping = false;
 
     bool lng = false, rb_hold = false, lp_woke = false, lp_end = false, dsp_moved = false, lp_started = false;
-    bool lp_ramp = false, lp_err = false, lp_wlog = false;
+    bool lp_ramp = false, lp_err = false, lp_wlog = false, lp_cool = false;
     int64_t vol_t = 0;
     uint32_t lp_steps = 0, lp_wake_steps = 0, lp_xr = 0, fail_epoch = UINT32_MAX, short_epoch = UINT32_MAX;
-    uint32_t lp_shallow = 0;
+    uint32_t lp_shallow = 0, lp_cool_ep = UINT32_MAX, lp_rearms = 0, lp_rearm_ep = UINT32_MAX;
     int64_t lp_step_boot = 0, lp_ref_mono = 0, lp_wake_mono = 0, lp_off = 0, lp_wlog_off = 0, lp_wlog_mono = 0;
-    uint64_t lp_step_hw = 0, lp_last_hw = 0, lp_wlog_hw = 0;
+    uint64_t lp_step_hw = 0, lp_last_hw = 0, lp_wlog_hw = 0, lp_cool_us = 0;
     int xf_seen = 0, wd_seen = kWidthOff, tb_seen = 0;
 
     auto publish_pos = [&](uint64_t v, int64_t t = 0, uint32_t cap = 0, uint32_t rate = 0) {
@@ -864,6 +864,10 @@ void Engine::output_loop()
     auto lp_allowed = [&](const PcmFormat& f) {
         return can_long(f) && short_epoch != long_epoch_.load(std::memory_order_relaxed);
     };
+    auto lp_cooling = [&]() {
+        return lp_cool && lp_cool_ep == long_epoch_.load(std::memory_order_relaxed) &&
+               long_want_.load(std::memory_order_relaxed);
+    };
     auto lp_period_ns = [&]() { return int64_t(info.period) * 1000000000 / std::max(1u, fmt.rate); };
     const int64_t lp_nostep_ns = int64_t(fd::board::kLpaNoStepMs) * 1000000;
 
@@ -918,6 +922,8 @@ void Engine::output_loop()
             note_event();
         }
         if (hw > lp_last_hw) {
+            if (lp_cooling())
+                lp_cool_us += (hw - lp_last_hw) * 1000000 / std::max(1u, fmt.rate);
             lp_steps++;
             lp_step_hw = lp_last_hw = hw;
             lp_step_boot = boot;
@@ -1322,6 +1328,7 @@ void Engine::output_loop()
         bool ok = lw && dac_open(f, si, lpa_geometry(f.rate));
         if (!ok && lw) {
             fail_epoch = short_epoch = long_epoch_.load();
+            lp_cool = false;
             EngineEvent fe;
             fe.type = EngineEvent::LpaFallback;
             fe.token = LpaRefused;
@@ -1620,6 +1627,9 @@ void Engine::output_loop()
             short_epoch = ep;
         fail_epoch = ep;
         rebuffer(why);
+        lp_cool = short_epoch != ep && (lp_rearm_ep != ep || lp_rearms < kLpaRearms);
+        lp_cool_ep = ep;
+        lp_cool_us = 0;
     };
 
     auto do_pause = [&]() {
@@ -1924,6 +1934,7 @@ void Engine::output_loop()
         if (sink_->xruns() != lp_xr && !want_long()) {
             lp_xr = sink_->xruns();
             lp_started = false;
+            lp_cool_us = 0;
         } else if (sink_->xruns() != lp_xr || (lp_err && lp_last_hw < written)) {
             recover(LpaXrun);
             return true;
@@ -1936,6 +1947,18 @@ void Engine::output_loop()
         if (lp_started && lp_last_hw < written && mono - lp_ref_mono > lp_nostep_ns) {
             recover(LpaNoStep);
             return true;
+        }
+        if (lp_cooling() && lp_cool_us >= uint64_t(lpa_cool_ms()) * 1000) {
+            fail_epoch = UINT32_MAX;
+            lp_cool = false;
+            lp_rearms = lp_rearm_ep == lp_cool_ep ? lp_rearms + 1 : 1;
+            lp_rearm_ep = lp_cool_ep;
+            EngineEvent de;
+            de.type = EngineEvent::LpaDeep;
+            de.token = lp_rearms;
+            de.ms = uint32_t(lp_cool_us / 1000);
+            post(de);
+            lp_cool_us = 0;
         }
         bool stale = lp_woke && lp_steps == lp_wake_steps && mono - lp_wake_mono < lp_nostep_ns;
         int xf = xfeed_want_.load(std::memory_order_relaxed), wd = width_want_.load(std::memory_order_relaxed),

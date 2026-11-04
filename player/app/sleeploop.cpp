@@ -2,6 +2,7 @@
 
 #include "../board/board.h"
 #include "../core/input.h"
+#include "../core/log.h"
 #include "../link/server.h"
 #include "../sys/sleep.h"
 #include "../sys/sleeprun.h"
@@ -37,7 +38,33 @@ bool SleepLoop::start(int64_t now, bool menu, bool playing)
     if (!run_.start(now, ms < 0 ? -1 : now + ms, f.flag, mode, f.ride))
         return false;
     menu_ = menu;
+    reset_held();
     return true;
+}
+
+void SleepLoop::reset_held()
+{
+    held_from_ = -1;
+    held_at_ = INT64_MIN / 2;
+    held_ = 0;
+}
+
+void SleepLoop::held(int64_t now, SleepBlock b)
+{
+    static_assert(int(SleepBlock::Route) < 32, "held reasons");
+    if (b == SleepBlock::None || b == SleepBlock::Board || b == SleepBlock::Flag || b == SleepBlock::PowerOff ||
+        b == SleepBlock::ScreenOn || b == SleepBlock::Wait || !log_info_on()) {
+        held_from_ = -1;
+        return;
+    }
+    if (held_from_ < 0)
+        held_from_ = now;
+    uint32_t bit = 1u << int(b);
+    if (now - held_from_ < kSleepGateLogMs || now - held_at_ < kSleepGateLogMs || (held_ & bit))
+        return;
+    sleeper_.log(std::string("gate ") + sleep_block_name(b) + " held");
+    held_ |= bit;
+    held_at_ = now;
 }
 
 void SleepLoop::menu_entry(int64_t now, bool playing)
@@ -73,6 +100,7 @@ SleepWake SleepLoop::step(int64_t now, const SleepFacts& facts, bool playing)
     if (app_.screen_on()) {
         run_.screen_on();
         menu_wait_ = pending_ = false;
+        reset_held();
     }
     if (app_.take_menu_sleep()) {
         menu_wait_ = true;
@@ -91,6 +119,7 @@ SleepWake SleepLoop::step(int64_t now, const SleepFacts& facts, bool playing)
             start(now, false, playing);
         else if (app_.sleep_log_due(b))
             sleeper_.log(std::string("gate ") + sleep_block_name(b));
+        held(now, b);
     } else if (run_.active()) {
         SleepWake w = run_.tick(now, app_.sleep_ready(now, menu_));
         int64_t t = clock_();

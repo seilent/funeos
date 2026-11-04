@@ -338,6 +338,9 @@ int main(int argc, char** argv)
                 printf("lpa guard window, %u rebases, closed by %s after %u ms, lead %lld ms, main %u ms\n", ev.token,
                        ev.fresh ? "hw" : "time", ev.ms, (long long)int64_t(ev.frame), ev.delay);
                 break;
+            case EngineEvent::LpaDeep:
+                printf("lpa deep after %u ms, %u of %u\n", ev.ms, ev.token, kLpaRearms);
+                break;
             }
         }
         if (g_toggle) {

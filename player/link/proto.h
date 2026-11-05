@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "16"},
+    {"minor", "17"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -143,8 +143,9 @@ inline constexpr Code kFeatures[] = {
     {"eqStages", 29},
     {"liveRows", 30},
     {"svcLogin", 32},
+    {"imgFocusX", 36},
 };
-inline constexpr int kFeatureCount = 32;
+inline constexpr int kFeatureCount = 33;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -733,7 +734,7 @@ inline constexpr int kTagCount = 421;
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 16;
+inline constexpr int64_t minor = 17;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -830,6 +831,7 @@ inline constexpr int imgSource = 28;
 inline constexpr int eqStages = 29;
 inline constexpr int liveRows = 30;
 inline constexpr int svcLogin = 32;
+inline constexpr int imgFocusX = 36;
 }
 
 namespace msg {

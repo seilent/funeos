@@ -490,8 +490,7 @@ Render render_in(const RenderIn& in, int w, int h, uint16_t focus_x, uint16_t fo
                 cw = std::max<int64_t>(1, (ih * w + h / 2) / h);
             else
                 ch = std::max<int64_t>(1, (iw * h + w / 2) / w);
-            (void)focus_x;
-            double fx = iw / 2.0;
+            double fx = focus_x <= 1000 ? focus_x * (double)iw / 1000 : iw / 2.0;
             double fy = focus_y <= 1000 ? focus_y * (double)ih / 1000 : ih / 3.0;
             int64_t x0 = std::max<int64_t>(0, std::min<int64_t>(iw - cw, std::llround(fx - cw / 2.0)));
             int64_t y0 = std::max<int64_t>(0, std::min<int64_t>(ih - ch, std::llround(fy - ch / 2.0)));

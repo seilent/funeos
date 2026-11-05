@@ -9074,7 +9074,8 @@ const char* sleep_block_name(SleepBlock b)
                                         "healthy",  "screen",   "wait",    "playing",   "phone",   "btscope",
                                         "linkhold", "bluetooth", "link",   "storage",   "format",  "usbaudio",
                                         "update",   "cable",    "wifi",    "scan",      "fade",    "keyboard",
-                                        "alarm",    "check",    "refill",  "route"};
+                                        "alarm",    "check",    "refill",  "route",     "input"};
+    static_assert(sizeof names / sizeof *names == int(SleepBlock::Input) + 1, "sleep block names");
     return names[(int)b];
 }
 
@@ -9170,12 +9171,14 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
     int64_t a = sleep_alarm_ms(now);
     if (a >= 0 && a < kSleepAlarmFloorMs)
         return SleepBlock::Alarm;
+    if (f.input_at > now)
+        return SleepBlock::Input;
     return SleepBlock::None;
 }
 
 bool App::sleep_log_due(SleepBlock b)
 {
-    if (b <= SleepBlock::Wait || sleep_logged_)
+    if (b <= SleepBlock::Wait || b == SleepBlock::Input || sleep_logged_)
         return false;
     sleep_logged_ = true;
     return true;

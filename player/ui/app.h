@@ -103,6 +103,7 @@ struct SleepFacts {
     bool link_hold = false, ride = false;
     bool lpa_on = false, lpa_ready = false;
     bool route_up = false, jack_in = false;
+    int64_t input_at = -1;
 };
 
 struct PreloadFacts {

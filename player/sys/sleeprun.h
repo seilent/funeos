@@ -64,7 +64,8 @@ enum class SleepBlock : uint8_t {
     Alarm,
     Check,
     Refill,
-    Route
+    Route,
+    Input
 };
 
 enum class SleepStage : uint8_t { Idle, Winding, Counting };

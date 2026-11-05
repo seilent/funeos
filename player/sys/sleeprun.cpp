@@ -369,8 +369,13 @@ SleepWake SleepRun::tick(int64_t now, SleepBlock gate)
     now_ = now;
     if (stage_ == SleepStage::Idle)
         return {};
-    if (gate != SleepBlock::None)
-        return abort(gate == SleepBlock::Link ? "link" : stage_ == SleepStage::Winding ? "wind" : "count", 0, false);
+    if (gate != SleepBlock::None) {
+        const char* st = gate == SleepBlock::Link        ? "link"
+                         : gate == SleepBlock::Input     ? "input"
+                         : stage_ == SleepStage::Winding ? "wind"
+                                                         : "count";
+        return abort(st, 0, false);
+    }
     if (stage_ == SleepStage::Winding) {
         if (posted_ && reply_ == 0)
             return abort("bt", EBUSY, false);

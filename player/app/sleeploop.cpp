@@ -51,9 +51,9 @@ void SleepLoop::reset_held()
 
 void SleepLoop::held(int64_t now, SleepBlock b)
 {
-    static_assert(int(SleepBlock::Route) < 32, "held reasons");
+    static_assert(int(SleepBlock::Input) < 32, "held reasons");
     if (b == SleepBlock::None || b == SleepBlock::Board || b == SleepBlock::Flag || b == SleepBlock::PowerOff ||
-        b == SleepBlock::ScreenOn || b == SleepBlock::Wait || !log_info_on()) {
+        b == SleepBlock::ScreenOn || b == SleepBlock::Wait || b == SleepBlock::Input || !log_info_on()) {
         held_from_ = -1;
         return;
     }
@@ -96,6 +96,7 @@ SleepWake SleepLoop::step(int64_t now, const SleepFacts& facts, bool playing)
 {
     SleepFacts f = facts;
     f.ride = ride(now);
+    f.input_at = in_.deadline();
     app_.set_sleep_facts(f);
     if (app_.screen_on()) {
         run_.screen_on();
@@ -108,10 +109,11 @@ SleepWake SleepLoop::step(int64_t now, const SleepFacts& facts, bool playing)
         linked_ = false;
         others_ = 0;
     }
-    if (menu_wait_ && !run_.active() && in_.all_up()) {
+    bool keyed = f.input_at > now;
+    if (menu_wait_ && !run_.active() && in_.all_up() && !keyed) {
         menu_wait_ = false;
         menu_entry(now, playing);
-    } else if (pending_ && !menu_wait_ && !run_.active() && !app_.screen_on()) {
+    } else if (pending_ && !menu_wait_ && !run_.active() && !app_.screen_on() && !keyed) {
         menu_entry(now, playing);
     } else if (!run_.active() && !app_.screen_on()) {
         SleepBlock b = app_.sleep_ready(now, false);

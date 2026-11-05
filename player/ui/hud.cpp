@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 
 #include "../core/curves.h"
+#include "../core/gesture.h"
 #include "../gfx/compose.h"
 #include "rows.h"
 #include "size.h"
@@ -13,6 +15,18 @@ namespace fd {
 namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
+
+std::string seek_text(int64_t t, int64_t dur)
+{
+    int64_t s = std::max<int64_t>(0, t / 1000);
+    char buf[32];
+    if (dur >= 3600000)
+        snprintf(buf, sizeof buf, "%lld:%02d:%02d", (long long)(s / 3600), (int)(s / 60 % 60), (int)(s % 60));
+    else
+        snprintf(buf, sizeof buf, "%lld:%02d", (long long)(s / 60), (int)(s % 60));
+    return buf;
+}
+
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
@@ -98,8 +112,156 @@ void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& 
     artist_ = artist;
     title_ = title;
     pop_at_ = now;
+    fade_at_ = held_ ? -1 : now + ms(tok::motion_volumeHide);
+}
+
+void VolumeHud::drop_touch()
+{
+    held_ = seeking_ = false;
+    drag_ = Drag::Tap;
+    if (own_) {
+        own_ = false;
+        drop_ = true;
+    }
+}
+
+void VolumeHud::cancel(int64_t now)
+{
+    if (!own_)
+        return;
+    drop_touch();
     fade_at_ = now + ms(tok::motion_volumeHide);
 }
+
+void VolumeHud::anchor(int percent)
+{
+    if (drag_ != Drag::Volume)
+        return;
+    from_ = to_ = keep_ = percent;
+    ay_ = ly_;
+}
+
+int VolumeHud::hit(fx x, fx y) const
+{
+    fx r = tok::overlayRing / 2, cx = tok::canvasW / 2;
+    if (x < tok::adjustExit && y < tok::adjustExit)
+        return Exit;
+    auto in = [&](fx gx, fx gy) { return x >= gx - r && x < gx + r && y >= gy - r && y < gy + r; };
+    if (in(cx, tok::overlayPlusY))
+        return Plus;
+    if (in(cx, tok::overlayMinusY))
+        return Minus;
+    if (in(cx - tok::overlayGlyphOffset, tok::overlayRingY))
+        return Prev;
+    if (in(cx, tok::overlayRingY))
+        return Ring;
+    if (in(cx + tok::overlayGlyphOffset, tok::overlayRingY))
+        return Next;
+    return None;
+}
+
+VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const Pos& at)
+{
+    Scope scope(Fit::Kept, "vol");
+    Event e = scoped(in);
+    if (e.kind == Ev::TouchDown) {
+        if (!visible(now) || closing(now) || e.y >= canvas_h() - std_u(tok::gesture_bottom))
+            return Act::Pass;
+        own_ = held_ = true;
+        drop_ = seeking_ = false;
+        fade_at_ = -1;
+        drag_ = Drag::Tap;
+        hit_ = hit(e.x, e.y);
+        row_ = e.y >= tok::overlayRingY - tok::overlayRing / 2 && e.y < tok::overlayRingY + tok::overlayRing / 2;
+        x0_ = e.x;
+        y0_ = ly_ = e.y;
+        return Act::None;
+    }
+    if (!own_)
+        return Act::None;
+    if (e.kind == Ev::TouchMove) {
+        fx was = ly_;
+        ly_ = e.y;
+        if (drag_ == Drag::Tap) {
+            if (touch_tap(x0_, y0_, e.x, e.y))
+                return Act::None;
+            ax_ = e.x;
+            ay_ = e.y;
+            from_ = to_ = keep_ = percent;
+            if (axis_of((int64_t)e.x - x0_, (int64_t)e.y - y0_) == Axis::Vertical) {
+                drag_ = Drag::Volume;
+                return Act::None;
+            }
+            drag_ = row_ && at.on ? Drag::Seek : Drag::Off;
+            if (drag_ == Drag::Off)
+                return Act::None;
+            at_ = at;
+            at_.ms = std::clamp<int64_t>(at.ms, 0, at.dur);
+            seek_to_ = at_.ms;
+            seeking_ = true;
+            readout_ = seek_text(seek_to_, at_.dur);
+            return Act::Draw;
+        }
+        if (drag_ == Drag::Volume) {
+            if (percent != keep_) {
+                from_ = to_ = keep_ = percent;
+                ay_ = was;
+                return Act::None;
+            }
+            int64_t span = tok::overlayMinusY - tok::overlayPlusY, d = ((int64_t)ay_ - e.y) * 100;
+            int n = std::clamp(from_ + (int)((d + (d < 0 ? -span : span) / 2) / span), 0, 100);
+            if (n == to_)
+                return Act::None;
+            to_ = n;
+            return Act::Volume;
+        }
+        if (drag_ != Drag::Seek)
+            return Act::None;
+        int64_t w = 2 * (int64_t)tok::overlayGlyphOffset;
+        seek_to_ = std::clamp<int64_t>(at_.ms + ((int64_t)e.x - ax_) * at_.dur / w, 0, at_.dur);
+        std::string s = seek_text(seek_to_, at_.dur);
+        if (s == readout_)
+            return Act::None;
+        readout_ = s;
+        return Act::Draw;
+    }
+    if (e.kind != Ev::TouchUp)
+        return Act::None;
+    own_ = held_ = false;
+    fade_at_ = now + ms(tok::motion_volumeHide);
+    Drag d = drag_;
+    drag_ = Drag::Tap;
+    if (d == Drag::Seek) {
+        seeking_ = false;
+        return Act::Seek;
+    }
+    if (d != Drag::Tap || !touch_tap(x0_, y0_, e.x, e.y))
+        return Act::None;
+    switch (hit_) {
+    case Plus:
+        return Act::Plus;
+    case Minus:
+        return Act::Minus;
+    case Prev:
+        return Act::Prev;
+    case Ring:
+        return Act::Ring;
+    case Next:
+        return Act::Next;
+    default:
+        hide(now);
+        return Act::None;
+    }
+}
+
+#ifndef FD_ALSA
+void VolumeHud::shot_seek(int64_t to, int64_t dur)
+{
+    seeking_ = true;
+    seek_to_ = to;
+    readout_ = seek_text(to, dur);
+}
+#endif
 
 fx VolumeHud::opacity(int64_t now) const
 {
@@ -150,6 +312,10 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
     draw_centered(c, g.glyph("plus", gpx), cx, px(tok::overlayPlusY), kWhite, lit);
     draw_centered(c, g.glyph("minus", gpx), cx, px(tok::overlayMinusY), kWhite, lit);
     int ry = px(tok::overlayRingY);
+    if (seeking_) {
+        int rb = ry + fx_round(fx_mul(fx_int(ns.px), tok::adjustNumberDrop));
+        text(c, f, role::overlayNumber, readout_, cx * 64 - f.width64(ns, readout_.c_str()) / 2, rb, dim, kScreen);
+    }
     draw_centered(c, g.glyph("previous", gpx), cx - px(tok::overlayGlyphOffset), ry, kWhite, dim);
     draw_centered(c, g.glyph("next", gpx), cx + px(tok::overlayGlyphOffset), ry, kWhite, dim);
     draw_centered(c, g.ring(px(tok::overlayRing), px(tok::ringStrokeFocused)), cx, ry, kWhite, dim);

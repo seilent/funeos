@@ -7767,6 +7767,21 @@ void App::cancel_touch()
     pan_end(false, now_);
 }
 
+void App::volume_sync()
+{
+    if (over_ == Over::Volume && player_)
+        vol_.anchor(player_->percent());
+}
+
+void App::touch_cut(int64_t now)
+{
+    cancel_touch();
+    if (over_ == Over::Volume && vol_.owns()) {
+        vol_.cancel(now);
+        over_dirty_ = true;
+    }
+}
+
 void App::take_touch()
 {
     qp_.cancel();
@@ -8827,14 +8842,12 @@ void App::overlay_event(const Event& e, int64_t now)
     if (over_ == Over::Volume) {
         if (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw) {
             player_->step_volume(vol_dir(e.kind), now);
+            vol_.anchor(player_->percent());
             open_volume(now);
         } else if (e.kind == Ev::KnobSelect) {
-            vol_.hide(now);
-        } else if (e.kind == Ev::TouchDown) {
-            vol_.dismiss();
-            over_ = Over::None;
-            full_redraw();
-            event(e, now);
+            vol_close(now);
+        } else if (e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp) {
+            vol_touch(e, now);
         }
         return;
     }
@@ -8969,6 +8982,87 @@ void App::overlay_event(const Event& e, int64_t now)
     default:
         break;
     }
+}
+
+void App::vol_touch(const Event& e, int64_t now)
+{
+    VolumeHud::Pos at;
+    at.track = player_->track();
+    at.dur = player_->duration_ms();
+    at.ms = player_->position_ms();
+    at.on = !phone_track_ && !in_stack(PageId::UsbDac) && at.track != kNone && at.dur > 0;
+    bool saver = e.kind == Ev::TouchDown && saver_.shown();
+    switch (saver ? VolumeHud::Act::Pass : vol_.event(e, now, player_->percent(), at)) {
+    case VolumeHud::Act::Pass:
+        vol_.dismiss();
+        over_ = Over::None;
+        full_redraw();
+        event(e, now);
+        break;
+    case VolumeHud::Act::Plus:
+        player_->step_volume(1, now);
+        open_volume(now);
+        break;
+    case VolumeHud::Act::Minus:
+        player_->step_volume(-1, now);
+        open_volume(now);
+        break;
+    case VolumeHud::Act::Prev:
+        bar_transport(Ev::Prev, now);
+        break;
+    case VolumeHud::Act::Ring:
+        bar_transport(Ev::Play, now);
+        break;
+    case VolumeHud::Act::Next:
+        bar_transport(Ev::Next, now);
+        break;
+    case VolumeHud::Act::Volume: {
+        int was = player_->percent();
+        player_->set_number(vol_.number(), now);
+        vol_.took(player_->percent());
+        if (player_->percent() != was)
+            open_volume(now);
+        break;
+    }
+    case VolumeHud::Act::Seek:
+        vol_seek();
+        over_dirty_ = true;
+        break;
+    case VolumeHud::Act::Draw:
+        over_dirty_ = true;
+        break;
+    case VolumeHud::Act::None:
+        break;
+    }
+}
+
+bool App::vol_drop(const Event& e)
+{
+    if (e.kind == Ev::TouchDown) {
+        vol_.touch();
+        return false;
+    }
+    if (vol_.owns() && over_ != Over::Volume)
+        vol_.drop_touch();
+    if (!vol_.drops())
+        return false;
+    if (e.kind == Ev::TouchUp)
+        vol_.touch();
+    return true;
+}
+
+void App::vol_close(int64_t now)
+{
+    if (vol_.seeking())
+        vol_seek();
+    vol_.hide(now);
+    over_dirty_ = true;
+}
+
+void App::vol_seek()
+{
+    if (player_ && vol_.seek_moved() && player_->track() == vol_.seek_track())
+        player_->seek_ms(vol_.seek_to());
 }
 
 void App::transport(const Event& e, int64_t now)
@@ -9329,7 +9423,7 @@ void App::overlay_back(int64_t now)
     else if (over_ == Over::PullDown)
         pull_.close(now);
     else if (over_ == Over::Volume)
-        vol_.hide(now);
+        vol_close(now);
     else if (over_ == Over::Keyboard)
         keyboard_act(kbd_.event({Ev::KnobDouble, now}, now), now);
     else if (over_ == Over::Dialog)
@@ -10888,6 +10982,8 @@ void App::handle(Event e, int64_t now)
         last_input_ = now;
         sleep_off_at_ = -1;
     }
+    if (touch && vol_drop(e))
+        return;
     if (off_) {
         if (hold_end) {
             end_hold(hb);
@@ -11009,6 +11105,7 @@ void App::handle(Event e, int64_t now)
             np_.clear_title_focus();
         }
         player_->step_volume(e.kind == Ev::VolUp ? 1 : -1, now);
+        vol_.anchor(player_->percent());
         open_volume(now);
         return;
     case Ev::KnobDouble:
@@ -12957,6 +13054,7 @@ void App::open_volume(int64_t now)
         strip_.drop();
         cancel_touch();
         ensure_sprites(now);
+        vol_.drop_touch();
         vol_.invalidate();
         toast_drawn_ = false;
         over_ = Over::Volume;
@@ -15953,6 +16051,12 @@ void App::bt_event(const BtEvent& e, int64_t now)
         return;
     }
     if (e.type == BtEvent::Volume) {
+        int k = over_ == Over::Volume ? vol_.keep() : -1;
+        if (k >= 0 && player_) {
+            if (player_->percent() != k)
+                player_->set_number(k, now);
+            return;
+        }
         if (!off_)
             open_volume(now);
         return;

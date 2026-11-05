@@ -190,6 +190,7 @@ public:
     void shot_eq_changed(int64_t now) { eq_changed(now); }
     bool row_sheet() const { return over_ == Over::Sheet && rows_open(); }
     const AdjustHud& adjust() const { return adj_hud_; }
+    const VolumeHud& volume_hud() const { return vol_; }
     HistoryPage& history_page() { return history_; }
     EqPage& eq_page() { return eq_; }
     EqPane* eq_pane();
@@ -477,6 +478,11 @@ public:
         np_.shot_text(title, next, set_next);
     }
     void shot_np_view(const std::string& artist, uint32_t dur) { np_.shot_view(artist, dur); }
+    void shot_vol_seek(int64_t to, int64_t dur)
+    {
+        vol_.shot_seek(to, dur);
+        over_dirty_ = true;
+    }
     void shot_bt_glyph()
     {
         bt_glyph_ = true;
@@ -525,6 +531,8 @@ public:
     void set_speed_ok(bool available) { speed_ok_ = available; }
     void set_jack_detect(bool on) { jack_detect_ = on; }
     void cancel_touch();
+    void touch_cut(int64_t now);
+    void volume_sync();
     LedState led_state() const;
     void set_clock(std::function<int64_t()> wall, std::function<bool(int64_t)> set)
     {
@@ -1201,6 +1209,10 @@ private:
     int overlay_dur() const;
     void compose_overlay(int64_t now, int64_t elapsed, const Surface& dst, bool& done, int r0 = 0, int r1 = -1);
     void overlay_event(const Event& e, int64_t now);
+    void vol_touch(const Event& e, int64_t now);
+    bool vol_drop(const Event& e);
+    void vol_close(int64_t now);
+    void vol_seek();
     bool pull_event(const Event& e, int64_t now);
     void pulldown_event(const Event& e, int64_t now);
     void drop_pulldown();

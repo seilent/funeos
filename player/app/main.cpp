@@ -6633,6 +6633,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         } else {
             knob(at + 200, 2);
         }
+#ifndef FD_ALSA
+        if (f.size() > 2 && f[2] == "seek")
+            acts.push_back({at + 200, [&app](int) { app.shot_vol_seek(3723000, 3723000); }});
+#endif
         end = at + 200 + num(1, 0);
 #ifndef FD_ALSA
     } else if (kind == "pulldown") {
@@ -6816,7 +6820,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "vol:MS[:home], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home|seek], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
@@ -8000,7 +8004,7 @@ int main(int argc, char** argv)
         int64_t nms = now / 1000000;
         app.fonts_ui(nms);
         if (in.set_hold(sys && sys->hold(), app.prefs().hold, nms, evs))
-            app.cancel_touch();
+            app.touch_cut(nms);
         int timeout = -1;
         auto limit = [&](int64_t at_ms) {
             int d = (int)std::clamp<int64_t>(at_ms - nms, 0, 60000);
@@ -8306,6 +8310,8 @@ int main(int argc, char** argv)
                         sleep_run->bt_suspended(be.volume != 0);
                     if (companion_route(be, companion, app, nms))
                         continue;
+                    if (be.type == BtEvent::Volume)
+                        app.volume_sync();
                     bt_link.on_event(be, nms);
                     if (be.type != BtEvent::Volume || bt_link.bt_audio())
                         app.bt_event(be, nms);

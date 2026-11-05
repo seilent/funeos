@@ -81,6 +81,7 @@ Captured on the AP80.
 - The row menu on TIDAL tracks, albums, playlists and mixes: play, play next, add to queue, shuffle on albums, playlists and mixes
 - TIDAL plays show in History and Quickplay
 - TIDAL plays go to TIDAL's Recently played, whatever the Scrobble setting
+- TIDAL downloads to the card for offline play, locked after 30 days offline
 - Wi-Fi join, 2.4 GHz, WPA2 or open (TempoTec V1, HiBy R1). Settings > Connect > Wi-Fi
 - Wi-Fi comes up while a TIDAL page is open
 - Settings and EQ presets backup to the SD card `Backup` folder, Wi-Fi and pairings stay on the player. Settings > System > Export settings, Import settings

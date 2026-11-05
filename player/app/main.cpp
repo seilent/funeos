@@ -681,7 +681,7 @@ std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
     return {v};
 }
 
-std::vector<SvcView> shot_tidal_views()
+std::vector<SvcView> shot_tidal_views(const std::string& how)
 {
     SvcView v;
     v.id = "tidal";
@@ -690,8 +690,12 @@ std::vector<SvcView> shot_tidal_views()
     v.account = "night owl";
     v.needs_card = true;
     v.favorites = true;
+    v.download = true;
+    v.online = how != "dloffline";
+    v.downloads = how == "dlremoveall" ? 9 : 0;
     v.pivots = {{"favorites", "favorites"}, {"albums", "albums"}, {"artists", "artists"},
-                {"playlists", "playlists"}, {"mixes", "mixes"},   {"search", "search"}};
+                {"playlists", "playlists"}, {"mixes", "mixes"},   {"search", "search"},
+                {"downloads", "downloads", true}};
     v.settings = {{kTidalQualityKey, kTidalQualityLabel, {std::begin(kTidalQualities), std::end(kTidalQualities)}, 0}};
     return {v};
 }
@@ -810,7 +814,10 @@ struct ShotSvc : SvcSend {
             std::vector<uint8_t> raw;
             SvcMessage m;
             SvcPageReply p;
-            if (read_file(rows_dir + "/" + svc_page_file(node), raw, (size_t)svcproto::controlMax) &&
+            std::string variant = rows_dir + "/" + svc_page_file(node + "@" + heart);
+            if (!read_file(variant, raw, (size_t)svcproto::controlMax))
+                raw.clear();
+            if ((!raw.empty() || read_file(rows_dir + "/" + svc_page_file(node), raw, (size_t)svcproto::controlMax)) &&
                 svc_parse(SvcSocket::Control, true, raw.data(), raw.size(), m) == SvcFault::None &&
                 svc_page_parse(m.body, node == "search", node, 0, (uint16_t)svcproto::pageMax, p)) {
                 r.total = p.total;
@@ -2513,7 +2520,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         shot_svc.rows_dir = env("FUNEOS_SHOT_SVCROWS", "");
         app.stream_model(shot_stream(""), 0);
         app.set_svc_send(&shot_svc);
-        app.svc_model(shot_tidal_views(), 0);
+        app.svc_model(shot_tidal_views(sf.size() > 2 ? sf[2] : ""), 0);
         shot_art.dir = env("FUNEOS_SHOT_PICTURES", "");
         shot_art.art = &art;
         shot_art.pictures = sf.size() > 2 && (sf[2] == "npphoto" || sf[2] == "artsheet");
@@ -3374,13 +3381,15 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }
     } else if (kind == "tidal") {
         std::string how = f.size() > 2 ? f[2] : "favorites";
-        shot_svc.heart = how;
+        shot_svc.heart = how == "dllockedalbum" ? "dllocked" : how;
         bool heart = how.compare(0, 7, "npheart") == 0;
         int at = knob(1000, 1);
         key(at, Ev::KnobSelect);
         at += 1800;
-        key(at, Ev::KnobSelect);
-        at += 1800;
+        if (how != "dlremoveall") {
+            key(at, Ev::KnobSelect);
+            at += 1800;
+        }
         const std::pair<const char*, int> pivots[] = {{"albums", 1},   {"album", 1},     {"artists", 2},
                                                       {"artist", 2},   {"artistsongs", 2}, {"playlists", 3},
                                                       {"playlist", 3}, {"mixes", 4},       {"mix", 4},
@@ -3394,6 +3403,40 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         if (how == "album" || how == "artist" || how == "artistsongs" || how == "playlist" || how == "mix") {
             key(at, Ev::KnobSelect);
             at += 1800;
+        }
+        bool dl = how == "downloads" || how.compare(0, 2, "dl") == 0;
+        if (dl)
+            shot_svc.how = how;
+        if (dl && how != "dloffline" && how != "dlremoveall" && how != "dltoast") {
+            acts.push_back({at, [&app](int t) { app.svc_page().switch_pivot(6, t); }});
+            at += 800;
+        }
+        int rows = how == "dlsheet" || how == "dlsheetalbum" || how == "dlalbum" || how == "dlplaylist" ? 1
+                   : how == "dlsheetfailed"                                                             ? 4
+                   : how == "dllocked6" || how == "dlother6" || how == "dllockedalbum"                  ? 6
+                   : how == "dlend"                                                                     ? 16
+                                                                                                        : 0;
+        for (int i = 0; i < rows; i++) {
+            acts.push_back({at, [&app](int t) { app.event({Ev::KnobCw, t}, t); }});
+            at += 300;
+        }
+        if (how == "dlalbum" || how == "dlplaylist" || how == "dllockedalbum") {
+            key(at, Ev::KnobSelect);
+            at += 1800;
+        }
+        if (how == "dlsheet" || how == "dlsheetfailed" || how == "dlsheetalbum" || how == "dltoast" ||
+            how == "dlremoveall") {
+            acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+            at += 800;
+            int moves = how == "dltoast" ? 3 : how == "dlremoveall" ? 2 : 0;
+            for (int i = 0; i < moves; i++) {
+                acts.push_back({at, [&app](int t) { app.event({Ev::KnobCw, t}, t); }});
+                at += 300;
+            }
+            if (moves) {
+                key(at, Ev::KnobSelect);
+                at += 800;
+            }
         }
         if (how == "artistsongs") {
             acts.push_back({at, [&app](int t) { app.svc_artist().switch_pivot(1, t); }});
@@ -3449,6 +3492,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                                     app.svc_page_reply(r, at);
                                 for (const SvcFavReply& r : shot_svc.take_favs())
                                     app.svc_fav_reply(r, at);
+                                for (const SvcActReply& r : shot_svc.take_acts())
+                                    app.svc_act_reply(r, at);
                             }});
     } else if (kind == "home") {
         seed(f.size() > 1 ? f[1] : "");

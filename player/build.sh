@@ -421,8 +421,9 @@ tidal_src=(svc/tidal/creds.cpp svc/tidal/keys.cpp svc/tidal/port.cpp svc/tidal/s
     svc/tidal/service.cpp svc/tidal/catalog.cpp svc/tidal/rows.cpp svc/tidal/embedded.cpp svc/tidal/manifest.cpp
     svc/tidal/fmp4.cpp svc/tidal/mp4idx.cpp svc/tidal/adts.cpp svc/tidal/flacseek.cpp svc/tidal/stream.cpp
     svc/tidal/quality.cpp svc/tidal/art.cpp svc/tidal/report.cpp svc/tidal/lyrics.cpp svc/tidal/vault.cpp
-    svc/tidal/vaultio.cpp svc/tidal/dlindex.cpp svc/tidal/offline.cpp svc/tidal/vaultplay.cpp)
-((net)) && tests+=(tests/tidal_test.cpp tests/tidalstream_test.cpp tests/tidalvault_test.cpp "${tidal_src[@]}") &&
+    svc/tidal/vaultio.cpp svc/tidal/dlindex.cpp svc/tidal/offline.cpp svc/tidal/vaultplay.cpp svc/tidal/download.cpp)
+((net)) && tests+=(tests/tidal_test.cpp tests/tidalstream_test.cpp tests/tidalvault_test.cpp tests/tidaldl_test.cpp
+    "${tidal_src[@]}") &&
     tools+=(svc/tidal/main.cpp)
 svc_link=(svc/ipc.cpp svc/manifest.cpp link/frame.cpp net/url.cpp audio/src/eq.cpp)
 svc_net=(net/clock.cpp net/sntp.cpp net/dns.cpp net/http.cpp net/net.cpp net/tls.cpp core/jpeg.cpp core/json.cpp core/log.cpp
@@ -699,7 +700,7 @@ compile() {
             "$ob/link_frame.cpp.o" "$ob/net_url.cpp.o" "$eqo" -lpthread
         pool binary "$dir/funeos-tidal" "$cxx" "$@" "$ob"/svc_tidal_{main,creds,keys,port,store,auth,api,service,catalog,rows}.cpp.o \
             "$ob"/svc_tidal_{manifest,fmp4,mp4idx,adts,flacseek,stream,quality,art,report,lyrics}.cpp.o \
-            "$ob"/svc_tidal_{vault,vaultio,dlindex,offline,vaultplay}.cpp.o \
+            "$ob"/svc_tidal_{vault,vaultio,dlindex,offline,vaultplay,download}.cpp.o \
             "$ob/tidal0_embedded.cpp.o" "$ob"/svc_{ipc,manifest}.cpp.o \
             "$ob"/{link_frame,net_url,net_clock,net_sntp,net_dns,net_http,net_net}.cpp.o \
             "$ob"/{core_jpeg,core_json,core_log,lib_util,lib_lrc}.cpp.o "$ob/net0_tls.cpp.o" "${mobj0[@]}" "$eqo" \

@@ -659,7 +659,7 @@ compile() {
     pool binary "$dir/funeos-syncfs" "$cxx" "$@" "$ob/tools_syncfs.cpp.o"
     local kern=()
     [[ $board == a105 ]] && kern=("$ob/gfx_kernels.cpp.o")
-    pool binary "$dir/funeos-gfxbench" "$cxx" "$@" "$ob/tools_gfxbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,mip,present,warp}.cpp.o \
+    pool binary "$dir/funeos-gfxbench" "$cxx" "$@" "$ob/tools_gfxbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,mip,present,stb,warp}.cpp.o \
         "${kern[@]}" "$ob/core_curves.cpp.o" -lpthread
     pool binary "$dir/funeos-flipprobe" "$cxx" "$@" "$ob/tools_flipprobe.cpp.o"
     pool binary "$dir/funeos-tornprobe" "$cxx" "$@" "$ob/tools_tornprobe.cpp.o"

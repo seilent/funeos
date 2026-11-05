@@ -68,6 +68,8 @@ inline uint16_t lerp565(uint16_t d, uint16_t s, int a5)
 
 constexpr int div255(int v) { return (v + 128 + ((v + 128) >> 8)) >> 8; }
 
+constexpr int div8160(int t) { return (int)(((uint32_t)(t + 522240) >> 5) * 32897u >> 23) - 64; }
+
 constexpr uint32_t spread565(uint16_t p) { return (p | (uint32_t)p << 16) & 0x07E0F81F; }
 
 constexpr uint16_t fold565(uint32_t x)
@@ -98,8 +100,20 @@ inline uint16_t over_ground5(uint16_t d, uint16_t v, int m, uint16_t k, int a5)
     auto lane = [&](int sh, int top) {
         int dc = d >> sh & top;
         int q = std::clamp((int)(v >> sh & top) * 255 + (dc - (int)(k >> sh & top)) * im, 0, top * 255);
-        int t = (q - dc * 255) * a5 + 4080;
-        return (uint16_t)((dc + (t >= 0 ? t / 8160 : -((8159 - t) / 8160))) << sh);
+        return (uint16_t)((dc + div8160((q - dc * 255) * a5 + 4080)) << sh);
+    };
+    return (uint16_t)(lane(11, 31) | lane(5, 63) | lane(0, 31));
+}
+
+inline uint16_t tint565(uint16_t d, uint16_t v, int m, int a5)
+{
+    if (m == 255 && a5 == 32)
+        return v;
+    int ma = m * a5;
+    bool solid = m == 255;
+    auto lane = [&](int sh, int top) {
+        int dc = d >> sh & top, e = (int)(v >> sh & top) - dc;
+        return (uint16_t)((dc + (solid ? (e * a5 + 16) >> 5 : div8160(e * ma + 4080))) << sh);
     };
     return (uint16_t)(lane(11, 31) | lane(5, 63) | lane(0, 31));
 }

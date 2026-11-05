@@ -111,7 +111,9 @@ void mip_drop(MipLevelT<X888>& out);
 MipViewT<X888> mip_view(const MipLevelT<X888>& l);
 void mip_build(const uint8_t* cov, size_t stride, Rect r, uint32_t tint, MipLevelT<X888>& out);
 #endif
-template <class F = MipT<LiveF>> MipViewT<F> mip_cover(const uint8_t* cov, size_t stride, Rect r, uint32_t tint);
+void mip_blocks(const uint8_t* cov, size_t stride, Rect r, Rect dirty, MipBlocks& out);
+template <class F = MipT<LiveF>>
+MipViewT<F> mip_cover(const uint8_t* cov, size_t stride, Rect r, uint32_t tint, const MipBlocks* blocks = nullptr);
 fx mip_step(Rect src, const Projection& pr);
 int mip_pick(Rect src, const Projection& pr, fx sw);
 template <class F = LiveF, class L = LiveL>

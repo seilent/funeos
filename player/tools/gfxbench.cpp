@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -26,6 +27,7 @@
 #include "../gfx/present.h"
 #include "../gfx/warp.h"
 #include "../ui/qppan.h"
+#include "stb_truetype.h"
 
 using namespace fd;
 
@@ -2708,6 +2710,136 @@ void zk_page(Layer& l, int kind)
     }
 }
 
+struct ZkWord {
+    std::vector<uint8_t> cov;
+    int w = 0, h = 0, x0 = 0, y0 = 0;
+};
+
+bool zk_raster(const std::string& file, const char* text, int size, ZkWord& out)
+{
+    FILE* f = fopen(file.c_str(), "rb");
+    if (!f)
+        return false;
+    std::vector<uint8_t> ttf;
+    uint8_t buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0)
+        ttf.insert(ttf.end(), buf, buf + n);
+    fclose(f);
+    stbtt_fontinfo font;
+    int off = ttf.empty() ? -1 : stbtt_GetFontOffsetForIndex(ttf.data(), 0);
+    if (off < 0 || !stbtt_InitFont(&font, ttf.data(), off))
+        return false;
+    float sc = stbtt_ScaleForMappingEmToPixels(&font, (float)size), pen = 0;
+    struct Glyph {
+        int g, x, x0, y0, x1, y1;
+    };
+    std::vector<Glyph> gs;
+    int prev = 0, bx0 = INT32_MAX, by0 = INT32_MAX, bx1 = INT32_MIN, by1 = INT32_MIN;
+    for (const char* c = text; *c; c++) {
+        int g = stbtt_FindGlyphIndex(&font, (unsigned char)*c), adv, lsb;
+        if (prev)
+            pen += stbtt_GetGlyphKernAdvance(&font, prev, g) * sc;
+        Glyph q{g, (int)lroundf(pen), 0, 0, 0, 0};
+        stbtt_GetGlyphBitmapBox(&font, g, sc, sc, &q.x0, &q.y0, &q.x1, &q.y1);
+        if (q.x1 > q.x0 && q.y1 > q.y0) {
+            bx0 = std::min(bx0, q.x + q.x0);
+            by0 = std::min(by0, q.y0);
+            bx1 = std::max(bx1, q.x + q.x1);
+            by1 = std::max(by1, q.y1);
+            gs.push_back(q);
+        }
+        stbtt_GetGlyphHMetrics(&font, g, &adv, &lsb);
+        pen += adv * sc;
+        prev = g;
+    }
+    if (gs.empty())
+        return false;
+    out.x0 = bx0;
+    out.y0 = by0;
+    out.w = bx1 - bx0;
+    out.h = by1 - by0;
+    out.cov.assign((size_t)out.w * out.h, 0);
+    std::vector<uint8_t> tmp;
+    for (const Glyph& q : gs) {
+        int gw = q.x1 - q.x0, gh = q.y1 - q.y0;
+        tmp.assign((size_t)gw * gh, 0);
+        stbtt_MakeGlyphBitmap(&font, tmp.data(), gw, gh, gw, sc, sc, q.g);
+        for (int y = 0; y < gh; y++)
+            for (int x = 0; x < gw; x++) {
+                uint8_t& d = out.cov[(size_t)(q.y0 - by0 + y) * out.w + (q.x + q.x0 - bx0 + x)];
+                d = std::max(d, tmp[(size_t)y * gw + x]);
+            }
+    }
+    return true;
+}
+
+void zk_header(Surface ds, Canvas& dc, MipScratch& sc)
+{
+    const char* env = getenv("FUNEOS_FONTS");
+    std::string dir = env ? env : "/usr/share/funeos/fonts";
+    const struct {
+        const char *name, *file, *text;
+        fx size, pen;
+        Rect clip;
+        double scale[2];
+        int n;
+    } words[] = {{"music", "selawkl.ttf", "music", fx_int(150), tok::page_headerX, kScreen, {1.0, 1.34}, 2},
+                 {"albums", "selawkb.ttf", "ALBUMS", tok::type_albumHeader_size, tok::page_albumHeaderX,
+                  Rect{0, 0, kPortraitW, std_px(tok::pivotTop)}, {1.0, 1.34}, 2}};
+    fx cx = to_px((fx)(92.4 * kOne)), cy = to_px((fx)(191.6 * kOne));
+    for (const auto& w : words) {
+        ZkWord wd;
+        if (!zk_raster(dir + "/" + w.file, w.text, text_px(w.size), wd)) {
+            printf("zk word header %s: no font %s/%s, skipped\n", w.name, dir.c_str(), w.file);
+            continue;
+        }
+        Rect wr{0, 0, wd.w, wd.h};
+        LayerT<LiveF, LiveL> word(wd.w, wd.h);
+        Canvas wc(word);
+        wc.ground(wr, tok::color_bg);
+        wc.coverage(wd.cov.data(), wd.w, wd.h, 0, 0, 0xFFFFFF, 256);
+        MipLevel c1, t1;
+        MipBlocks c0, b0;
+        char name[96];
+        snprintf(name, sizeof name, "zk word header build color %s", w.name);
+        bench(name, wd.w * wd.h, [&] {
+            mip_build(word.surface(), word.mask.data(), wr, tok::color_bg, c1);
+            mip_blocks(word.surface(), word.mask.data(), wr, tok::color_bg, wr, c0);
+        });
+        snprintf(name, sizeof name, "zk word header build tint %s", w.name);
+        bench(name, wd.w * wd.h, [&] {
+            mip_build(wd.cov.data(), (size_t)wd.w, wr, 0xFFFFFF, t1);
+            mip_blocks(wd.cov.data(), (size_t)wd.w, wr, wr, b0);
+        });
+        MipLayer color{mip_view(word.surface(), word.mask.data(), wr, tok::color_bg, &c0), mip_view(c1)};
+        MipLayer tint{mip_cover(wd.cov.data(), (size_t)wd.w, wr, 0xFFFFFF, &b0), mip_view(t1)};
+        fx rx = fx_int(px(w.pen) + wd.x0), ry = fx_int(px(tok::page_headerBaseline) + wd.y0);
+        for (int k = 0; k < w.n; k++) {
+            Projection pr;
+            pr.scale = (fx)(w.scale[k] * kOne + 0.5);
+            pr.x = cx + fx_mul(rx - cx, pr.scale);
+            pr.y = cy + fx_mul(ry - cy, pr.scale);
+            int lv = mip_pick(wr, pr, kMipSwitch);
+            Rect box = projected_bounds(wr, pr).intersect(kScreen).intersect(w.clip);
+            printf("zk word header %s %.2f: raster %dx%d, drawn box %d,%d to %d,%d, l%d\n", w.name, w.scale[k], wd.w,
+                   wd.h, box.x0, box.y0, box.x1, box.y1, lv);
+            snprintf(name, sizeof name, "zk word header ground %s %.2f", w.name, w.scale[k]);
+            int64_t g0 = bench(name, kPx, [&] { dc.ground(box, tok::color_bg); });
+            for (int a : {256, (int)(0.27 * 256 + 0.5)})
+                for (const MipLayer* l : {&tint, &color}) {
+                    snprintf(name, sizeof name, "zk word header %s %s %.2f a%d", l == &tint ? "tint" : "color", w.name,
+                             w.scale[k], a);
+                    int64_t t = bench(name, kPx, [&] {
+                        dc.ground(box, tok::color_bg);
+                        mip_menu(*l, ds, pr, mip_alpha<LiveF>(a), MipForm::Nearest, lv, sc, kScreen, w.clip);
+                    });
+                    printf("%s net %.2f ms\n", name, (t - g0) / 1e6);
+                }
+        }
+    }
+}
+
 void zk_forms()
 {
     const char* names[] = {"albums", "songs", "rows"};
@@ -2767,14 +2899,17 @@ void zk_forms()
     zk_text(wc, 0, 0, ww, wh, 0xFFFFFF);
     std::vector<uint8_t> cov = zk_glyphs(ww, wh);
     MipLevel c1, t1;
-    MipBlocks c0;
+    MipBlocks c0, b0;
     bench("zk word build color", ww * wh, [&] {
         mip_build(word.surface(), word.mask.data(), wr, tok::color_bg, c1);
         mip_blocks(word.surface(), word.mask.data(), wr, tok::color_bg, wr, c0);
     });
-    bench("zk word build tint", ww * wh, [&] { mip_build(cov.data(), (size_t)ww, wr, 0xFFFFFF, t1); });
+    bench("zk word build tint", ww * wh, [&] {
+        mip_build(cov.data(), (size_t)ww, wr, 0xFFFFFF, t1);
+        mip_blocks(cov.data(), (size_t)ww, wr, wr, b0);
+    });
     MipLayer color{mip_view(word.surface(), word.mask.data(), wr, tok::color_bg, &c0), mip_view(c1)};
-    MipLayer tint{mip_cover(cov.data(), (size_t)ww, wr, 0xFFFFFF), mip_view(t1)};
+    MipLayer tint{mip_cover(cov.data(), (size_t)ww, wr, 0xFFFFFF, &b0), mip_view(t1)};
     MipScratch sc;
     for (double s : {1.0, 0.96, 0.6, 0.3}) {
         Projection pr;
@@ -2788,6 +2923,7 @@ void zk_forms()
         snprintf(name, sizeof name, "zk word tint %.2f l%d", s, lv);
         bench(name, kPx, [&] { mip_menu(tint, ds, pr, mip_alpha<LiveF>(256), MipForm::Nearest, lv, sc); });
     }
+    zk_header(ds, dc, sc);
     bench("zk ground", kPx, [&] { dc.ground(kScreen, tok::color_bg); });
     bench("zk strips a256", kPx, [&] {
         for (int y = 0; y < kPortraitH; y++)

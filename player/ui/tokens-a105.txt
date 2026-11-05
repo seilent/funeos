@@ -13,11 +13,11 @@ type.hubHeader.alpha 0.4 alpha
 type.pageHeader.size 150 u
 type.pageHeader.style Light style
 type.pageHeader.case lower case
-type.pageHeader.alpha 0.4 alpha
+type.pageHeader.alpha 0.27 alpha
 type.albumHeader.size 143 u
 type.albumHeader.style Bold style
 type.albumHeader.case upper case
-type.albumHeader.alpha 0.4 alpha
+type.albumHeader.alpha 1.0 alpha
 type.homeItem.size 34 u
 type.homeItem.style Light style
 type.homeItem.case lower case
@@ -42,7 +42,7 @@ type.pivotActive.alpha 1.0 alpha
 type.pivotInactive.size 24.7 u
 type.pivotInactive.style Regular style
 type.pivotInactive.case upper case
-type.pivotInactive.alpha 0.4 alpha
+type.pivotInactive.alpha 0.28 alpha
 type.sectionLabel.size 8 u
 type.sectionLabel.style Regular style
 type.sectionLabel.case upper case

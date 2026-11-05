@@ -1773,7 +1773,7 @@ void Engine::output_loop()
         if (c.flush) {
             reopen_from = 0;
             rb_hold = false;
-            if (open && lng != lp_allowed(fmt)) {
+            if (open && (lng != lp_allowed(fmt) || (lng && long_want_.load(std::memory_order_relaxed)))) {
                 fill = 0;
                 dac_close(false);
                 forget_stream();
@@ -1811,7 +1811,7 @@ void Engine::output_loop()
                     replay = keep;
                 } else if (lng && !lp_replay()) {
                     if (bounds[i].pos > lp_est()) {
-                        rebuffer(LpaEdit, true);
+                        rebuffer(LpaEdit, !long_want_.load(std::memory_order_relaxed));
                         return;
                     }
                 } else {
@@ -1969,7 +1969,7 @@ void Engine::output_loop()
             wd_seen = wd;
             tb_seen = tb;
             if (written > lp_est() + lp_shallow + block) {
-                rebuffer(LpaDsp, true);
+                rebuffer(LpaDsp, !long_want_.load(std::memory_order_relaxed));
                 return true;
             }
         }

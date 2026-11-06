@@ -148,6 +148,11 @@ void Saver::set_ground(const std::shared_ptr<const Backdrop>& b, int64_t now)
     src_set_ = true;
     if (!shown_ || (!b && !ground_ && !old_))
         return;
+    if constexpr (board::kSaverGroundCut) {
+        ground_ = shaded(b, std::move(ground_));
+        full_ = true;
+        return;
+    }
     if (fade_at_ >= 0) {
         int a = alpha256((fx)std::min<int64_t>((now - fade_at_) * kOne / ms(tok::motion_backdropFade), kOne));
         if (!old_ && ground_) {

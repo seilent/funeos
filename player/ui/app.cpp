@@ -12671,7 +12671,7 @@ void App::backdrop_tick(int64_t now)
             if (bd_want_)
                 bd_src_->backdrop(0, 0, bd_shown_);
         } else if (!bd_want_) {
-            np_.set_backdrop(nullptr, now);
+            np_.set_backdrop(nullptr, now, board::kSaverGroundCut && saver_.visible(now));
             bd_shown_ = 0;
             cover_shown_ = 0;
             bd_src_->backdrop(0, 0);
@@ -12694,7 +12694,8 @@ void App::backdrop_tick(int64_t now)
         bd_shown_ = d.ok ? d.key : 0;
         bd_shown_crc_ = d.crc;
         cover_shown_ = 0;
-        np_.set_backdrop(d.ok ? std::make_shared<const Backdrop>(std::move(d.img)) : nullptr, now);
+        np_.set_backdrop(d.ok ? std::make_shared<const Backdrop>(std::move(d.img)) : nullptr, now,
+                         board::kSaverGroundCut && saver_.visible(now));
     }
 }
 
@@ -12771,7 +12772,7 @@ void App::show_cover(std::shared_ptr<const Backdrop> img, uint64_t id, int64_t n
         np_.shot_land_next();
     }
 #endif
-    np_.set_backdrop(std::move(img), now);
+    np_.set_backdrop(std::move(img), now, board::kSaverGroundCut && saver_.visible(now));
 }
 
 void App::cover_tick(int64_t now)

@@ -912,13 +912,12 @@ void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r)
     bd_drawn_ = b;
 }
 
-void NowPlaying::set_backdrop(std::shared_ptr<const fd::Backdrop> img,
-                              int64_t now)
+void NowPlaying::set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now, bool cut)
 {
     Scope scope(Fit::Kept, "np");
     if (img == bd_)
         return;
-    if (std::exchange(land_next_, false)) {
+    if (std::exchange(land_next_, false) || cut) {
         bd_ = std::move(img);
         bd_old_.reset();
         bd_new_.reset();

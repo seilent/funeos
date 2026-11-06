@@ -146,6 +146,7 @@ constexpr long kAheadSwitchKb = 12800;
 constexpr long kAheadMarginKb = 1024;
 constexpr bool kArtAskedFirst = false;
 constexpr bool kArtPreload = false;
+constexpr bool kSaverGroundCut = true;
 constexpr bool kBtCleared = true;
 constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;

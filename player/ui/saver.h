@@ -61,6 +61,7 @@ public:
     uint32_t sync_rasters() const { return sync_rasters_; }
     uint32_t ground_builds() const { return builds_; }
     bool ground_fading() const { return fade_at_ >= 0; }
+    int grounds() const { return !!ground_ + !!old_; }
     bool holds() const { return ground_ || old_ || !window_.empty(); }
 
 private:

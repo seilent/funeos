@@ -356,8 +356,66 @@ st_alsa() {
 st_bluez() {
     env_for $small
     unpack bluez-5.87.tar.xz bluez-5.87
-    rm -rf "$B/bluez" "$out/stage/bluez" && mkdir -p "$B/bluez" && cd "$B/bluez"
-    "$S/bluez-5.87/configure" --host=$H --prefix=/usr --sysconfdir=/etc/funeos-bt --localstatedir=/data/funeos/bt \
+    rm -rf "$B/bluez-src" "$B/bluez" "$out/stage/bluez"
+    cp -a "$S/bluez-5.87" "$B/bluez-src"
+    patch -d "$B/bluez-src" -p1 -s --no-backup-if-mismatch --fuzz=0 <<'X' || { echo "bt/build.sh: bluez imtu patch does not apply" >&2; exit 1; }
+--- a/profiles/audio/a2dp.c
++++ b/profiles/audio/a2dp.c
+@@ -2774,8 +2774,7 @@
+ 				BT_IO_OPT_MODE, mode,
+ 				BT_IO_OPT_SEC_LEVEL, BT_IO_SEC_MEDIUM,
+ 				BT_IO_OPT_CENTRAL, true,
+-				/* Set Input MTU to 0 for auto-tune attempt */
+-				BT_IO_OPT_IMTU, 0,
++				BT_IO_OPT_IMTU, 1021,
+ 				BT_IO_OPT_INVALID);
+ 	if (server->io)
+ 		return true;
+--- a/profiles/audio/avdtp.c
++++ b/profiles/audio/avdtp.c
+@@ -2520,28 +2520,16 @@
+ 	const bdaddr_t *src;
+ 	src = btd_adapter_get_address(device_get_adapter(session->device));
+ 
+-	if (session->phy)
+-		io = bt_io_connect(avdtp_connect_cb, session,
+-					NULL, &err,
+-					BT_IO_OPT_SOURCE_BDADDR, src,
+-					BT_IO_OPT_DEST_BDADDR,
+-					device_get_address(session->device),
+-					BT_IO_OPT_PSM, AVDTP_PSM,
+-					BT_IO_OPT_MODE, mode,
+-					BT_IO_OPT_SEC_LEVEL, BT_IO_SEC_MEDIUM,
+-					/* Set Input MTU to 0 to auto-tune */
+-					BT_IO_OPT_IMTU, 0,
+-					BT_IO_OPT_INVALID);
+-	else
+-		io = bt_io_connect(avdtp_connect_cb, session,
+-					NULL, &err,
+-					BT_IO_OPT_SOURCE_BDADDR, src,
+-					BT_IO_OPT_DEST_BDADDR,
+-					device_get_address(session->device),
+-					BT_IO_OPT_PSM, AVDTP_PSM,
+-					BT_IO_OPT_MODE, mode,
+-					BT_IO_OPT_SEC_LEVEL, BT_IO_SEC_MEDIUM,
+-					BT_IO_OPT_INVALID);
++	io = bt_io_connect(avdtp_connect_cb, session,
++				NULL, &err,
++				BT_IO_OPT_SOURCE_BDADDR, src,
++				BT_IO_OPT_DEST_BDADDR,
++				device_get_address(session->device),
++				BT_IO_OPT_PSM, AVDTP_PSM,
++				BT_IO_OPT_MODE, mode,
++				BT_IO_OPT_SEC_LEVEL, BT_IO_SEC_MEDIUM,
++				BT_IO_OPT_IMTU, 1021,
++				BT_IO_OPT_INVALID);
+ 	if (!io) {
+ 		error("%s", err->message);
+ 		g_error_free(err);
+X
+    echo "bt/build.sh: bluez avdtp imtu 1021"
+    mkdir -p "$B/bluez" && cd "$B/bluez"
+    "$B/bluez-src/configure" --host=$H --prefix=/usr --sysconfdir=/etc/funeos-bt --localstatedir=/data/funeos/bt \
         --enable-static --disable-shared --enable-library --enable-client --enable-monitor --enable-tools --enable-admin \
         --disable-udev --disable-cups --disable-obex --disable-mesh --disable-systemd --disable-manpages \
         --disable-hog --disable-hid --disable-network --disable-midi --disable-bap --disable-bass --disable-mcp \
@@ -635,6 +693,7 @@ all() {
     for s in "${stages[@]}"; do
         stage "$s"
     done
+    grep "^bt/build.sh: bluez " "$out/log/bluez.log"
     grep "^ldacrt: " "$out/log/ldacrt.log"
     grep "^aptxrt: " "$out/log/aptxrt.log"
     collect

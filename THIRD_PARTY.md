@@ -40,7 +40,7 @@ license text of each component in `/usr/share/doc/funeos/licenses/`, copied from
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
-| BlueZ (daemon, `libbluetooth-internal`, `libshared-glib`, `libgdbus-internal`) | 5.87 | GPL-2.0-or-later and LGPL-2.1-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
+| BlueZ (daemon, `libbluetooth-internal`, `libshared-glib`, `libgdbus-internal`) | 5.87, `a2dp.c` and `avdtp.c` patched by `player/bt/build.sh` | GPL-2.0-or-later and LGPL-2.1-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
 | GLib | 2.88.4 | LGPL-2.1-or-later | https://gitlab.gnome.org/GNOME/glib | `glib-2.88.4.tar.xz` |
 | libdbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |

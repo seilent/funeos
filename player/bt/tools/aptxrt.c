@@ -174,7 +174,7 @@ static void suite(const Codec *c) {
     long tol = c->hd ? 32 : 1;
     double *quiet = make_pcm(1, frames, frames);
     double *tone = make_pcm(1, frames, 0);
-    double *music = make_pcm(0, (size_t)kRate * 20, 0);
+    double *music = make_pcm(0, (size_t)kRate * 30, 0);
     double *late = make_pcm(1, frames, (size_t)kRate * 2);
 
     Buf b = encode(c, quiet, frames);
@@ -222,7 +222,7 @@ static void suite(const Codec *c) {
     }
     free(b.d);
 
-    b = encode(c, music, (size_t)kRate * 20);
+    b = encode(c, music, (size_t)kRate * 30);
     for (size_t pk = 1000; pk < 1004; pk++) {
         long from = (long)(pk * mtu / cw) + kRate / 4 / 2;
         Res r = run(c, &b, pk * mtu, from);
@@ -245,9 +245,11 @@ static void suite(const Codec *c) {
 int main(void) {
     static const Codec codecs[] = {
         {"aptx 656", 0, 4, 656},
+        {"aptx 1008", 0, 4, 1008},
         {"aptx-hd 648", 1, 6, 648},
         {"aptx-hd 660", 1, 6, 660},
         {"aptx-hd 666", 1, 6, 666},
+        {"aptx-hd 1008", 1, 6, 1008},
     };
     clock_t t0 = clock();
     for (size_t i = 0; i < sizeof(codecs) / sizeof(*codecs); i++)

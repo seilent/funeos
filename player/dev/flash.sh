@@ -7,11 +7,12 @@ repo=$(cd "$here/../.." && pwd)
 adb_bin=${FUNEOS_ADB:-adb}
 sadb=${FUNEOS_FLASH_HOST_ADB:-adb}
 conf=${FUNEOS_FLASH_CONF:-$HOME/.config/funeos/flash.conf}
-flash_cmd= flash_host= flash_data= flash_tmp=
+flash_cmd= flash_host= flash_data= flash_tmp= flash_tree= flash_stock=
 [[ ! -f $conf || -L $conf || ! -O $conf ]] || . "$conf"
 read -r -a bhost <<< "${FUNEOS_FLASH_CMD:-$flash_cmd}"
 shost=${FUNEOS_FLASH_HOST-$flash_host}
-tree=${FUNEOS_FLASH_TREE:-git/funeos}
+tree=${FUNEOS_FLASH_TREE:-$flash_tree}
+stock=${FUNEOS_FLASH_STOCK:-$flash_stock}
 store=${FUNEOS_FLASH_DATA:-$flash_data}
 stage=${FUNEOS_FLASH_OUT:-$repo/work/out}
 owner=${FUNEOS_DEVLOCK_OWNER:-flash.sh.$$}
@@ -38,8 +39,9 @@ usage: player/dev/flash.sh plan BOARD
        player/dev/flash.sh first BOARD TWIN IMG DESCRIBE
        player/dev/flash.sh tar BOARD DESCRIBE
 BOARD is v1 or r1. IMG is a path on the build host, DESCRIBE the version it carries.
-The build host, its tmp dir and the data store come from ~/.config/funeos/flash.conf (flash_cmd, flash_host,
-flash_tmp, flash_data; FUNEOS_FLASH_CONF names another file) or the FUNEOS_FLASH_* variables.
+The build host, its tmp dir, the data store, the build host tree this tree is synced to before fw.sh info and the stock
+unpack linked as its work/ come from ~/.config/funeos/flash.conf (flash_cmd, flash_host, flash_tmp, flash_data,
+flash_tree, flash_stock; FUNEOS_FLASH_CONF names another file) or the FUNEOS_FLASH_* variables.
 EOF
     exit 2
 }
@@ -57,6 +59,7 @@ need() {
             host) ((${#bhost[@]})) || die "$what needs the build host: set flash_cmd and flash_host in $conf (or FUNEOS_FLASH_CMD)" ;;
             tmp) [[ -n $stmp ]] || die "$what needs a tmp dir on the build host: set flash_tmp in $conf (or FUNEOS_FLASH_TMP)" ;;
             data) [[ -n $store ]] || die "$what needs the data store: set flash_data in $conf (or FUNEOS_FLASH_DATA)" ;;
+            tree) [[ -n $tree ]] || die "$what needs a tree of this branch on the build host: set flash_tree in $conf (or FUNEOS_FLASH_TREE)" ;;
         esac
     done
 }
@@ -129,6 +132,21 @@ lock_free() {
     locked=0
 }
 
+put_file() {
+    local f=$1 dst=$2 t
+    if [[ $where == laptop ]]; then
+        A push "$f" "$dst" > /dev/null
+        return
+    fi
+    [[ -n $stmp ]] || die "$what with the unit on the build host needs flash_tmp in $conf (or FUNEOS_FLASH_TMP)"
+    t=$(S "mktemp $stmp/flashsh.put.XXXXXX") && [[ -n $t ]] || die "no tmp file in $stmp on the build host"
+    if ! rsync -a "$f" "${shost:+$shost:}$t" || ! S "timeout $adb_s $sadb -s $ser push $t $dst > /dev/null"; then
+        S "rm -f $t" || true
+        die "$f not pushed through the build host"
+    fi
+    S "rm -f $t"
+}
+
 helper() {
     local want have
     want=$(md5sum < "$src" | cut -c1-32)
@@ -138,7 +156,7 @@ helper() {
         pushed=
         return 0
     fi
-    A push "$src" /tmp/funeos-cardfw > /dev/null
+    put_file "$src" /tmp/funeos-cardfw
     have=$(D "md5sum < $R/tmp/funeos-cardfw; true" | cut -c1-32)
     [[ $have == "$want" ]] || die "pushed funeos-cardfw md5 ${have:-none}, the tree has $want"
     H=$R/tmp/funeos-cardfw
@@ -179,8 +197,30 @@ job() {
     return 1
 }
 
+sync_tree() {
+    if [[ -z $shost && $(realpath -m "$tree") == "$repo" ]]; then
+        return 0
+    fi
+    S "[ ! -e $tree ] || [ -f $tree/player/dev/flash.sh ] || [ -z \"\$(ls -A $tree 2> /dev/null)\" ]" ||
+        die "the build host tree $tree is neither empty nor a funeos tree, not synced: set flash_tree in $conf"
+    S "mkdir -p $tree" || die "the build host tree $tree not made"
+    local ex
+    ex=$(git -C "$repo" rev-parse --path-format=absolute --git-path info/exclude 2> /dev/null) && [[ -f $ex ]] || ex=/dev/null
+    rsync -a --delete --exclude .git --exclude-from="$ex" \
+        --exclude bench/out --exclude player/out --exclude player/bt/out --exclude player/bt/out-a64 --exclude player/audio/out \
+        --exclude player/mtp/out --exclude build/pkg/out --exclude build/pkg/out-a64 --exclude work \
+        "$repo/" "${shost:+$shost:}$tree/" || die "the tree $repo not synced to the build host tree $tree"
+    if ! S "[ -e $tree/work ] || [ -L $tree/work ]"; then
+        [[ -n $stock ]] || die "the build host tree $tree has no work/: set flash_stock in $conf (or FUNEOS_FLASH_STOCK) to the stock unpack dir"
+        S "ln -s $stock $tree/work" || die "work/ of $tree not linked to $stock"
+    fi
+    S "test -x $tree/build/$board/fw.sh" || die "the build host tree $tree has no build/$board/fw.sh after the sync"
+    say "build host tree $tree synced from $repo"
+}
+
 info() {
     local out
+    sync_tree
     out=$(S "cd $tree && t=\$(mktemp -d $stmp/flashinfo.XXXXXX) && { TMPDIR=\$t build/$board/fw.sh info $(printf '%q' "$1") $(printf '%q' "$2"); rc=\$?; rmdir \$t; exit \$rc; }") ||
         die "fw.sh info $1 $2 failed"
     [[ $(awk '$1 == "board" {print $2}' <<< "$out") == "$board" ]] || die "$1 is not a $board image"
@@ -298,7 +338,7 @@ distance() {
     if n=$(git -C "$repo" rev-list --count "$ks..$xs" 2> /dev/null); then
         say "K $k to X $x: $n commits"
     else
-        say "K $k to X $x: commits not counted here"
+        say "K $k to X $x: commits not counted, $ks or $xs is not in the git tree $repo"
     fi
 }
 
@@ -660,12 +700,12 @@ case $v in
         (($# == 4 || $# == 5)) || usage
         opt=${5:-}
         [[ -z $opt || $opt == kboot=clear ]] || usage
-        need host tmp data
+        need host tmp data tree
         cmd_flash "$3" "$4"
         ;;
-    promote) (($# == 4)) || usage; need host tmp; cmd_promote "$3" "$4" ;;
+    promote) (($# == 4)) || usage; need host tmp tree; cmd_promote "$3" "$4" ;;
     place-k) (($# == 2)) || usage; cmd_place_k ;;
-    first) (($# == 5)) || usage; need host tmp; cmd_first "$3" "$4" "$5" ;;
+    first) (($# == 5)) || usage; need host tmp tree; cmd_first "$3" "$4" "$5" ;;
     tar) (($# == 3)) || usage; need host data; cmd_tar "$3" ;;
     *) usage ;;
 esac

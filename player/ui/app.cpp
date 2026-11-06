@@ -1423,6 +1423,7 @@ void App::start_icons()
 {
     icons_.clear();
     PullDown::icons(icons_);
+    VolumeHud::icons(icons_);
     NowPlaying::icons(icons_);
     NavBar::icons(icons_);
     {

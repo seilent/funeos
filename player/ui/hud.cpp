@@ -143,19 +143,19 @@ void VolumeHud::anchor(int percent)
 
 int VolumeHud::hit(fx x, fx y) const
 {
-    fx r = tok::overlayRing / 2, cx = tok::canvasW / 2;
+    fx r = tok::vol_hit / 2, cx = tok::canvasW / 2;
     if (x < tok::adjustExit && y < tok::adjustExit)
         return Exit;
-    auto in = [&](fx gx, fx gy) { return x >= gx - r && x < gx + r && y >= gy - r && y < gy + r; };
-    if (in(cx, tok::overlayPlusY))
+    auto in = [&](fx gx, fx gy, fx h) { return x >= gx - h && x < gx + h && y >= gy - h && y < gy + h; };
+    if (in(cx, tok::overlayPlusY, r))
         return Plus;
-    if (in(cx, tok::overlayMinusY))
+    if (in(cx, tok::overlayMinusY, r))
         return Minus;
-    if (in(cx - tok::overlayGlyphOffset, tok::overlayRingY))
+    if (in(cx - tok::overlayGlyphOffset, tok::overlayRingY, r))
         return Prev;
-    if (in(cx, tok::overlayRingY))
+    if (in(cx, tok::overlayRingY, tok::vol_ring / 2))
         return Ring;
-    if (in(cx + tok::overlayGlyphOffset, tok::overlayRingY))
+    if (in(cx + tok::overlayGlyphOffset, tok::overlayRingY, r))
         return Next;
     return None;
 }
@@ -172,7 +172,7 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         fade_at_ = -1;
         drag_ = Drag::Tap;
         hit_ = hit(e.x, e.y);
-        row_ = e.y >= tok::overlayRingY - tok::overlayRing / 2 && e.y < tok::overlayRingY + tok::overlayRing / 2;
+        row_ = e.y >= tok::overlayRingY - tok::vol_hit / 2 && e.y < tok::overlayRingY + tok::vol_hit / 2;
         x0_ = e.x;
         y0_ = ly_ = e.y;
         return Act::None;
@@ -294,39 +294,41 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
 {
     Scope scope(Fit::Kept, "vol");
     fx o = opacity(now);
-    std::string num = std::to_string(percent_);
-    TextStyle ns = role::overlayNumber.style();
+    std::string num = (percent_ < 10 ? "0" : "") + std::to_string(percent_);
     int base = px(tok::overlayNumberBaseline);
+    int cx = kPortraitW / 2;
     if (num_dirty_) {
         Canvas lc(layer, mask);
         lc.set_clip(kScreen);
-        num_rect_ = number_into(lc, f, ns, num, to64(tok::edge), base, num_rect_);
+        num_rect_ = number_into(lc, f, number_style(f, num), num, to64(tok::edge), base, num_rect_);
         num_dirty_ = false;
     }
     scrim(page, dst, tok::color_black, mul_a(o, tok::scrim_overlay_alpha));
     Canvas c(dst);
     c.set_clip(kScreen);
-    int cx = kPortraitW / 2;
     int lit = mul_a(o, tok::overlayLit), dim = mul_a(o, tok::overlayDim);
-    int gpx = px(tok::overlayGlyph);
-    draw_centered(c, g.glyph("plus", gpx), cx, px(tok::overlayPlusY), kWhite, lit);
-    draw_centered(c, g.glyph("minus", gpx), cx, px(tok::overlayMinusY), kWhite, lit);
+    draw_centered(c, g.glyph("plus", px(tok::vol_plus)), cx, px(tok::overlayPlusY), kWhite, lit);
+    draw_centered(c, g.glyph("minus", px(tok::vol_minus)), cx, px(tok::overlayMinusY), kWhite, lit);
     int ry = px(tok::overlayRingY);
     if (seeking_) {
-        int rb = ry + fx_round(fx_mul(fx_int(ns.px), tok::adjustNumberDrop));
-        text(c, f, role::overlayNumber, readout_, cx * 64 - f.width64(ns, readout_.c_str()) / 2, rb, dim, kScreen);
+        TextStyle rs = role::overlayNumber.style();
+        int rb = ry + fx_round(fx_mul(fx_int(rs.px), tok::adjustNumberDrop));
+        text(c, f, role::overlayNumber, readout_, cx * 64 - f.width64(rs, readout_.c_str()) / 2, rb, dim, kScreen);
     }
-    draw_centered(c, g.glyph("previous", gpx), cx - px(tok::overlayGlyphOffset), ry, kWhite, dim);
-    draw_centered(c, g.glyph("next", gpx), cx + px(tok::overlayGlyphOffset), ry, kWhite, dim);
-    draw_centered(c, g.ring(px(tok::overlayRing), px(tok::ringStrokeFocused)), cx, ry, kWhite, dim);
-    draw_centered(c, g.glyph(playing_ ? "pause" : "play", px(tok::overlayRing) / 2), cx, ry, kWhite, dim);
-    TextStyle ls = role::overlayLabel.style();
-    text(c, f, role::overlayLabel, "exit", to64(tok::edge), px(tok::edge) + f.ascent(ls.px), dim, kScreen);
-    int vw = f.width64(ls, "volume");
-    int vtop = px(tok::overlayMinusY + tok::overlayGlyph / 2);
-    text(c, f, role::overlayLabel, "volume", cx * 64 - vw / 2, vtop + f.ascent(ls.px), dim, kScreen);
-    TextStyle ts = hud_title().style();
+    int spx = px(tok::vol_skip);
+    draw_centered(c, g.glyph("skipPrevious", spx), cx - px(tok::overlayGlyphOffset), ry, kWhite, dim);
+    draw_centered(c, g.glyph("skipNext", spx), cx + px(tok::overlayGlyphOffset), ry, kWhite, dim);
+    draw_centered(c, g.ring(px(tok::vol_ring), px(tok::vol_ringStroke)), cx, ry, kWhite, dim);
+    draw_centered(c, g.glyph(playing_ ? "pause" : "play", pause_px()), cx, ry, kWhite, dim);
+    TextStyle es = role::volExit.style(), ls = role::volLabel.style(), ts = hud_title().style();
+    text(c, f, role::volExit, "exit", to64(tok::edge), px(tok::edge) + f.ascent(es.px), dim, kScreen);
     int tb = px(tok::overlayTitleBottom) - f.descent(ts.px);
+    int cap = tb - px(tok::overlayTextPitch) - fx_round(fx_mul(fx_int(hud_artist().style().px), tok::capHeight));
+    int vtop = px(tok::overlayMinusY + tok::overlayGlyph / 2);
+    while (ls.px > fx_round(tok::minTextPx) && vtop + f.ascent(ls.px) >= cap - 1)
+        ls.px--;
+    label_px_ = ls.px;
+    f.draw(c, ls, "volume", cx * 64 - f.width64(ls, "volume") / 2, vtop + f.ascent(ls.px), kWhite, dim);
     Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
     text(c, f, hud_title(), title_, to64(tok::edge), tb, mul_a(fx_mul(o, tok::overlayDim), hud_title().alpha), clip);
     text(c, f, hud_artist(), artist_, to64(tok::edge), tb - px(tok::overlayTextPitch),
@@ -335,6 +337,37 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
     drawn_a_ = alpha256(o);
     drawn_pop_ = s;
     number_blit(layer, mask, dst, num_rect_, s, lit);
+}
+
+int VolumeHud::pause_px()
+{
+    int p = px(tok::vol_pause);
+    if ((p - px(tok::vol_ring)) & 1)
+        p += to_px(tok::vol_pause) < fx_int(p) ? -1 : 1;
+    return p;
+}
+
+TextStyle VolumeHud::number_style(Fonts& f, const std::string& num)
+{
+    TextStyle ns = role::volNumber.style();
+    int room = (kPortraitW / 2 - px(tok::vol_plus) * 3 / 8) * 64 - to64(tok::edge), w = f.width64(ns, num.c_str());
+    if (w > room)
+        ns.px = ns.px * room / w;
+    while (ns.px > 1 && f.width64(ns, num.c_str()) > room)
+        ns.px--;
+    return ns;
+}
+
+void VolumeHud::icons(std::vector<Icon>& out)
+{
+    Scope scope(Fit::Kept, "vol");
+    out.push_back({"plus", px(tok::vol_plus)});
+    out.push_back({"minus", px(tok::vol_minus)});
+    out.push_back({"skipPrevious", px(tok::vol_skip)});
+    out.push_back({"skipNext", px(tok::vol_skip)});
+    out.push_back({nullptr, px(tok::vol_ring), px(tok::vol_ringStroke)});
+    out.push_back({"play", pause_px()});
+    out.push_back({"pause", pause_px()});
 }
 
 void VolumeHud::warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out)

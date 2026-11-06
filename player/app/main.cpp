@@ -6625,6 +6625,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     } else if (kind == "vol") {
         bool home = f.size() > 2 && f[2] == "home";
         int at = home ? 1000 : now_playing(1, 1) + 1000;
+        if (f.size() > 2 && f[2] == "full")
+            player.set_number(100, 0);
         if (home)
             key(at, Ev::PlayHold);
         if (max30) {
@@ -6633,6 +6635,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             for (int i = 0; i < 10; i++)
                 acts.push_back({at + 200 + i * 120, [&app, up](int t) { app.event({up, t}, t); }});
             at += 1080;
+        } else if (f.size() > 2 && f[2] == "full") {
+            Ev up = board::kCwLouder ? Ev::KnobCw : Ev::KnobCcw;
+            for (int i = 0; i < 2; i++)
+                acts.push_back({at + 200 + i * 120, [&app, up](int t) { app.event({up, t}, t); }});
         } else {
             knob(at + 200, 2);
         }
@@ -6823,7 +6829,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "vol:MS[:home|seek], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home|seek|full], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");

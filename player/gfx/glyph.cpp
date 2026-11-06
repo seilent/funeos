@@ -22,6 +22,8 @@ const GlyphPath kGlyphs[] = {
     {"pause", true, "M 7 5 H 13 V 27 H 7 Z M 19 5 H 25 V 27 H 19 Z"},
     {"next", true, "M 5 5 L 21 16 L 5 27 Z M 23 5 H 27 V 27 H 23 Z"},
     {"previous", true, "M 27 5 L 11 16 L 27 27 Z M 5 5 H 9 V 27 H 5 Z"},
+    {"skipNext", true, "M 1.7 8 L 13.8 16 L 1.7 24 Z M 13.8 8 L 25.9 16 L 13.8 24 Z M 27.35 8 H 30.3 V 24 H 27.35 Z"},
+    {"skipPrevious", true, "M 30.3 8 L 18.2 16 L 30.3 24 Z M 18.2 8 L 6.1 16 L 18.2 24 Z M 4.65 8 H 1.7 V 24 H 4.65 Z"},
     {"shuffle", false, "M 4 9 H 10 L 22 23 H 28 M 4 23 H 10 L 22 9 H 28 M 24 5 L 28 9 L 24 13 M 24 19 L 28 23 L 24 27"},
     {"repeat", false, "M 23 9 A 10 10 0 1 0 26 16 M 18 4 L 23 9 L 18 14"},
     {"repeatOne", false, "M 23 9 A 10 10 0 1 0 26 16 M 18 4 L 23 9 L 18 14 M 13 13 L 16 11 V 21"},

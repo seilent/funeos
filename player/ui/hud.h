@@ -49,6 +49,7 @@ public:
     void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, uint8_t* mask, const Surface& dst,
                  int64_t now);
     static void warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out);
+    static void icons(std::vector<Icon>& out);
     int hit(fx x, fx y) const;
     Act event(const Event& in, int64_t now, int percent, const Pos& at);
     int number() const { return to_; }
@@ -59,6 +60,7 @@ public:
     int64_t seek_to() const { return seek_to_; }
     uint32_t seek_track() const { return at_.track; }
     const std::string& readout() const { return readout_; }
+    int label_px() const { return label_px_; }
     bool held() const { return held_; }
     bool owns() const { return own_; }
     bool drops() const { return drop_; }
@@ -73,6 +75,8 @@ public:
 private:
     enum class Drag : uint8_t { Tap, Volume, Seek, Off };
     static int fade_ms();
+    static TextStyle number_style(Fonts& f, const std::string& num);
+    static int pause_px();
     fx pop(int64_t now) const;
     bool shown_ = false;
     int percent_ = 0;
@@ -86,7 +90,7 @@ private:
     fx drawn_pop_ = -1;
     bool held_ = false, own_ = false, drop_ = false, row_ = false, seeking_ = false;
     Drag drag_ = Drag::Tap;
-    int hit_ = None, from_ = 0, to_ = 0, keep_ = -1;
+    int hit_ = None, from_ = 0, to_ = 0, keep_ = -1, label_px_ = 0;
     fx x0_ = 0, y0_ = 0, ax_ = 0, ay_ = 0, ly_ = 0;
     int64_t seek_to_ = 0;
     Pos at_;

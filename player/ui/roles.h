@@ -77,6 +77,12 @@ inline constexpr Role saverAlbum = FD_ROLE_MIXED(saverAlbum);
 #undef FD_ROLE_MIXED
 inline constexpr Role overlayNumber{tok::type_overlayNumber_size, weight_of(tok::type_overlayNumber_style), Case::Mixed,
                                     tok::overlayLit, tok::tracking};
+inline constexpr Role volNumber{tok::vol_number, overlayNumber.weight, overlayNumber.tcase, overlayNumber.alpha,
+                                overlayNumber.tracking};
+inline constexpr Role volLabel{tok::vol_label, overlayLabel.weight, overlayLabel.tcase, overlayLabel.alpha,
+                               overlayLabel.tracking};
+inline constexpr Role volExit{tok::vol_exit, overlayLabel.weight, overlayLabel.tcase, overlayLabel.alpha,
+                              overlayLabel.tracking};
 }
 
 #undef FD_ROLE

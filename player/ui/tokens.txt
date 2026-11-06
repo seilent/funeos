@@ -463,6 +463,16 @@ overlayTextPitch 18 u
 overlayTitleBottom 296 u
 overlayLit 1.0 alpha
 overlayDim 0.4 alpha
+vol.ring 76.8 u
+vol.ringStroke 6.8 u
+vol.hit 64 u
+vol.plus 41.2 u
+vol.minus 43.47 u
+vol.pause 41.6 u
+vol.skip 46 u
+vol.number 82.1 u
+vol.label 11.5 u
+vol.exit 12.4 u
 batteryLowPercent 10 pct
 qpEdge 60 u
 qpTile 77 u

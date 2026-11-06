@@ -325,15 +325,27 @@ bool Menu::title_hit(fx x, fx y) const
     return px_x >= title_rect_.x0 && px_x < title_rect_.x1 && px_y >= title_rect_.y0 && px_y < title_rect_.y1;
 }
 
-int Menu::hit(fx y) const
+int Menu::row_at(fx y) const
 {
-    if (read_only_ || y < items_top_)
+    if (y < items_top_)
         return -1;
     fx rel = y - items_top_, pinned = pin_ * sz().settingsPitch + pin_extra_;
     if (rel < pinned)
-        return -1;
-    int i = pin_ + (int)((rel - pinned) / sz().settingsPitch), r = first_ + i - pin_;
-    return i < shown_ && r >= lead_ ? r : -1;
+        return pin_ - 1;
+    int i = pin_ + (int)((rel - pinned) / sz().settingsPitch);
+    return i < shown_ ? first_ + i - pin_ : -1;
+}
+
+int Menu::hit(fx y) const
+{
+    int r = read_only_ ? -1 : row_at(y);
+    return r >= lead_ ? r : -1;
+}
+
+bool Menu::lead_hit(fx y) const
+{
+    int r = row_at(y);
+    return r >= 0 && r < lead_;
 }
 
 void JumpGrid::open(const bool avail[kSectionCount], int section)

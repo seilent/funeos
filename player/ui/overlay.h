@@ -66,6 +66,7 @@ public:
     void set_held(bool h) { held_ = h; }
     bool scroll_to(int first, int64_t now);
     int hit(fx y) const;
+    bool lead_hit(fx y) const;
     bool title_hit(fx x, fx y) const;
     bool animating(int64_t now) const { return list_.animating(now) || list_.animating(drawn_at_); }
     bool thumb_stale(int64_t now) const { return fade_.fading(now) || bar_.faded(fade_.at(now)) != thumb_; }
@@ -74,6 +75,7 @@ public:
     const ThumbFade& thumb_fade() const { return fade_; }
 
 private:
+    int row_at(fx y) const;
     Form form_ = Dialog;
     bool read_only_ = false, mixed_title_ = false, value_ = false, wrap_ = false;
     int mixed_row_ = -1, lead_ = 0, mark_ = -1, edit_ = -1;

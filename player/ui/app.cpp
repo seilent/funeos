@@ -8975,7 +8975,7 @@ void App::overlay_event(const Event& e, int64_t now)
         if (dx * dx + dy * dy > slop * slop)
             break;
         int i = menu_.hit(touch_y_);
-        bool scrim = menu_.form() == Menu::Dialog ? !menu_.title_hit(touch_x_, touch_y_)
+        bool scrim = menu_.form() == Menu::Dialog ? !menu_.title_hit(touch_x_, touch_y_) && !menu_.lead_hit(touch_y_)
                                                   : touch_y_ < fx_div(fx_int(menu_.bottom_px() - menu_.panel_h()), ppu());
         if (row_field()) {
             if (i >= 0)
@@ -10288,7 +10288,7 @@ bool App::back_target(fx x, fx y, int64_t now) const
             return true;
     }
     if ((over_ == Over::Sheet || over_ == Over::Dialog) && !band && menu_.hit(y) < 0 &&
-        (menu_.form() == Menu::Dialog ? !menu_.title_hit(x, y)
+        (menu_.form() == Menu::Dialog ? !menu_.title_hit(x, y) && !menu_.lead_hit(y)
                                       : y < fx_div(fx_int(menu_.bottom_px() - menu_.panel_h()), ppu())))
         return true;
     if (!bar_here() || y < NavBar::top())

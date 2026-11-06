@@ -167,6 +167,9 @@ private:
         int fd = -1, events = -1;
         PhoneStage stage;
         uint32_t schema = 0, settings = 0, live_rev = 0;
+        std::vector<uint8_t> svc_state, svc_state_key;
+        int64_t svc_state_at = -1;
+        bool svc_stated = false;
         std::string eq[4];
         EqPush eq_push[4];
     };
@@ -206,8 +209,12 @@ private:
     void update(Peer& p, LinkCommand& c, int64_t now);
     void update_done(UpdDone& d, int64_t now);
     void svc_keys(Peer& p, LinkCommand& c, int64_t now);
+    void svc_ask(Peer& p, LinkCommand& c, int64_t now);
     void svc_poll(int64_t now);
     void svc_waits(int64_t now);
+    void svc_defers(int64_t now);
+    void svc_state(int64_t now);
+    bool svc_account(const Peer& p) const;
     void svc_relay(int64_t now);
     void svc_answer(const LinkAnswer& a);
     bool svc_open(const Peer& p) const;
@@ -268,9 +275,23 @@ private:
         std::string id;
         int64_t drop_at = 0;
     };
+    struct SvcDefer {
+        uint32_t gen = 0, out_gen = 0;
+        LinkCommand c;
+        std::string id;
+        int64_t drop_at = 0;
+        bool out = false;
+    };
     struct SvcRelay {
         uint32_t seq = 0;
         bool open = false, phone = false, asked = false;
+    };
+    struct SvcAsked {
+        uint32_t seq = 0;
+        std::string device;
+        uint64_t url = 0;
+        int64_t expires_at = 0;
+        bool held = false, ended = false;
     };
     bool svc_end(Peer& p, const std::string& id, const SvcRelay& r, uint8_t result, int64_t now);
     struct LyrCache {
@@ -325,8 +346,12 @@ private:
     int64_t pull_at_ = -1;
     LinkSvc* svc_ = nullptr;
     std::vector<SvcWait> svc_waits_;
+    std::vector<SvcDefer> svc_defers_;
     std::map<std::string, SvcRelay> relay_;
-    uint32_t relay_rev_ = 0, relay_gen_ = 0;
+    std::map<std::string, SvcAsked> asked_;
+    uint32_t relay_rev_ = 0, relay_gen_ = 0, state_rev_ = 0;
+    int64_t state_due_ = -1;
+    bool relay_due_ = false;
     std::string pkce_id_;
     uint32_t pkce_seq_ = 0;
     std::vector<uint32_t> svc_touched_;

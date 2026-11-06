@@ -548,6 +548,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return lyr_offset(*p, c, now);
     if (c.type == m::SVC_KEYS)
         return svc_keys(*p, c, now);
+    if (c.type == m::SVC_LOGIN_START || c.type == m::SVC_LOGOUT)
+        return svc_ask(*p, c, now);
     if (c.type >= m::UPD_BEGIN && c.type <= m::UPD_ABORT)
         return update(*p, c, now);
     if (library(*p, c, now))

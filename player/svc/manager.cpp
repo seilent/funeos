@@ -760,6 +760,14 @@ bool SvcManager::owns(int fd) const
 
 bool SvcManager::card_ok() const { return card_mounted_ && card_masked_ && !holding_ && !card_dir_.empty(); }
 
+void SvcManager::card_io()
+{
+    bool ok = card_ok();
+    if (ok != io_card_.load())
+        rev_++;
+    io_card_ = ok;
+}
+
 void SvcManager::need(const std::string& id, uint32_t why, bool on, int64_t now)
 {
     if (!svc_id_ok(id))
@@ -1040,7 +1048,19 @@ SvcInfo SvcManager::info(const std::string& id) const
         i.dl_hold = it->second.dl_hold;
         i.downloads = it->second.dl_downloads;
         i.queued = it->second.dl_queued;
+        i.logging_out = it->second.logging_out;
+        i.counted = it->second.dl_known && card_ok();
+        i.forgetting = it->second.forgetting;
+        i.logout_gen = it->second.logout_gen;
+        i.logout_end = it->second.logout_end;
+        i.logout_why = it->second.logout_why;
     }
+    i.up = started_ && !down_;
+    i.on = enabled_;
+    i.other_run = run_ && run_->id != id;
+    for (const auto& e : slots_)
+        i.other_login |= e.first != id && (e.second.login.status == SvcLoginStatus::Starting ||
+                                           e.second.login.status == SvcLoginStatus::Pending);
     for (const SvcListed& l : builtin_)
         if (l.id == id) {
             i.builtin = true;
@@ -1136,7 +1156,7 @@ void SvcManager::card_ready(bool mounted)
     if (mounted == card_mounted_)
         return;
     card_mounted_ = mounted;
-    io_card_ = card_ok();
+    card_io();
     push_env(false);
 }
 
@@ -1145,8 +1165,12 @@ void SvcManager::card_hold()
     holding_ = true;
     io_card_ = false;
     holds_++;
-    for (auto& e : slots_)
+    for (auto& e : slots_) {
         logout_drop(e.first, e.second, false);
+        e.second.dl_known = false;
+        e.second.dl_stale = true;
+    }
+    rev_++;
     close_posted_++;
     Job j;
     j.kind = Job::CardClose;
@@ -1175,7 +1199,7 @@ pid_t SvcManager::card_holder()
 void SvcManager::card_resume()
 {
     holding_ = false;
-    io_card_ = card_ok();
+    card_io();
     for (auto& e : slots_)
         if (e.second.needs)
             e.second.retry_at = std::min(e.second.retry_at, now_);
@@ -1185,7 +1209,7 @@ void SvcManager::card_resume()
 void SvcManager::card_dir(const std::string& path)
 {
     card_dir_ = path;
-    io_card_ = card_ok();
+    card_io();
 }
 
 void SvcManager::card_writable(bool on) { card_writable_ = on; }
@@ -1195,16 +1219,19 @@ void SvcManager::card_masked(bool on)
     if (on != card_masked_ && !on)
         fprintf(stderr, "funeos: svc: card mount not masked, broker held\n");
     card_masked_ = on;
-    io_card_ = card_ok();
+    card_io();
     push_env(false);
 }
 
 void SvcManager::card_key(uint64_t key)
 {
     if (key != card_key_) {
-        for (auto& e : slots_)
-            e.second.dl_pending = e.second.dl_rdonly = false;
+        for (auto& e : slots_) {
+            e.second.dl_pending = e.second.dl_rdonly = e.second.dl_known = false;
+            e.second.dl_stale = true;
+        }
         card_shown_ = false;
+        rev_++;
     }
     card_key_ = key;
     {
@@ -1404,6 +1431,7 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
     r.pipes = pipes;
     r.log = lp[0];
     r.hello_by = now + sp::helloTimeoutMs;
+    s.dl_stale = false;
     r.quiet_since = now;
     r.sample_at = now + o_.sample_ms;
     epoll_set(ep_, EPOLL_CTL_ADD, cs[0]);
@@ -1597,6 +1625,8 @@ void SvcManager::finish(int64_t now)
         s.get = FavGet::Wait;
     std::string id = r.id;
     run_.reset();
+    if (s.logging_out && s.logout_sent)
+        logout_done(s, SvcLogoutEnd::Cleared);
     if (restat)
         dl_stat(id, s);
     fav_done(id, now);
@@ -1864,6 +1894,12 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
         }
         if (l.status != SvcLoginStatus::Pending)
             need(r.id, kNeedLogin, !s.login_out.empty(), now);
+        if (l.status == SvcLoginStatus::Failed && s.logging_out && s.logout_sent) {
+            notes_.push_back(SvcNote{r.id, SvcLogout::Failed});
+            logout_done(s, SvcLogoutEnd::Failed, l.reason);
+        }
+        if (l.status == SvcLoginStatus::SignedOut && l.reason.empty() && s.logging_out && s.logout_sent)
+            logout_done(s, SvcLogoutEnd::Ok);
         l.seq = s.login.seq;
         if (l != s.login) {
             if (l.status == SvcLoginStatus::Pending)
@@ -1887,10 +1923,15 @@ void SvcManager::handle(SvcMessage& m, int64_t now)
         }
         s.dl_queued = (uint32_t)m.body.u("queued");
         s.dl_downloads = (uint32_t)m.body.u("downloads");
+        if (!m.body.has("downloads"))
+            s.dl_stale = false;
+        s.dl_known = !s.dl_stale && m.body.has("downloads");
         s.dl_locked = m.body.u("locked") != 0;
         s.dl_removing = m.body.u("removing") != 0;
         if (m.body.has("dlKey"))
             s.dl_key = m.body.str("dlKey");
+        if (s.logging_out && s.signed_in == 0 && (!s.logout_sent || s.dl_removing))
+            logout_done(s, SvcLogoutEnd::Ok);
         rev_++;
         return;
     }
@@ -3659,6 +3700,11 @@ void SvcManager::push_pages()
             s.login = SvcLogin();
             s.login.status = SvcLoginStatus::Failed;
             rev_++;
+        } else if (t == kLoginStart && s.signed_in == 1) {
+            s.login = SvcLogin();
+            s.login.status = SvcLoginStatus::Failed;
+            s.login.reason = "signed in";
+            rev_++;
         } else if (t == kLoginStart) {
             LinkWriter w;
             w.u8(sp::tag::LOGIN_START::kind, s.login_phone ? sp::val::LOGIN_KIND::pkce : sp::val::LOGIN_KIND::deviceCode);
@@ -3675,13 +3721,18 @@ void SvcManager::push_pages()
             bool swap = s.logout_key != card_key_;
             notes_.push_back(SvcNote{id, SvcLogout::Dropped, swap});
             log_info("funeos: svc: %s sign out dropped, %s\n", id.c_str(), swap ? "the card changed" : "no card");
+            logout_done(s, SvcLogoutEnd::Dropped);
         } else {
             send(t == kLoginCancel ? sp::msg::LOGIN_CANCEL : sp::msg::LOGOUT, 0, ++r.seq, LinkWriter());
             if (t == kLoginCancel) {
                 s.login_cancels++;
             } else {
-                s.signed_in = 0;
-                s.account.clear();
+                s.logout_sent = true;
+                if (!s.logging_out) {
+                    s.logging_out = true;
+                    s.logout_gen++;
+                    s.logout_end = SvcLogoutEnd::Wait;
+                }
                 rev_++;
             }
         }
@@ -4184,7 +4235,19 @@ void SvcManager::dl_forget(Slot& s)
 {
     s.dl_key.clear();
     s.dl_queued = s.dl_downloads = 0;
-    s.dl_locked = s.dl_removing = s.dl_pending = s.dl_rdonly = false;
+    s.dl_locked = s.dl_removing = s.dl_pending = s.dl_rdonly = s.dl_known = false;
+    if (s.logging_out)
+        logout_done(s, SvcLogoutEnd::Cleared);
+}
+
+void SvcManager::logout_done(Slot& s, SvcLogoutEnd e, const std::string& why)
+{
+    if (!s.logging_out)
+        return;
+    s.logging_out = s.logout_sent = false;
+    s.logout_end = e;
+    s.logout_why = why;
+    rev_++;
 }
 
 bool SvcManager::logout_gated(const std::string& id) const
@@ -4201,6 +4264,7 @@ void SvcManager::logout_drop(const std::string& id, Slot& s, bool swap)
     s.login_out.erase(std::remove(s.login_out.begin(), s.login_out.end(), (uint8_t)kLoginOut), s.login_out.end());
     notes_.push_back(SvcNote{id, SvcLogout::Dropped, swap});
     log_info("funeos: svc: %s sign out dropped, %s\n", id.c_str(), swap ? "the card changed" : "no card");
+    logout_done(s, SvcLogoutEnd::Dropped);
     need(id, kNeedLogin,
          !s.login_out.empty() || s.login.status == SvcLoginStatus::Starting || s.login.status == SvcLoginStatus::Pending,
          now_);
@@ -4291,7 +4355,10 @@ SvcLogout SvcManager::logout(const std::string& id, int64_t now)
     Slot& s = slot(id);
     if (s.clearing)
         return SvcLogout::Clearing;
-    if (logout_gated(id)) {
+    if (s.logging_out)
+        return SvcLogout::Busy;
+    bool gated = logout_gated(id);
+    if (gated) {
         if (s.refused)
             return SvcLogout::Refused;
         if (s.stopped)
@@ -4305,6 +4372,12 @@ SvcLogout SvcManager::logout(const std::string& id, int64_t now)
     s.login = SvcLogin();
     s.login_out.push_back(kLoginOut);
     s.logout_key = card_key_;
+    s.logout_sent = false;
+    if (gated || (!s.stopped && !s.refused)) {
+        s.logging_out = true;
+        s.logout_gen++;
+        s.logout_end = SvcLogoutEnd::Wait;
+    }
     need(id, kNeedLogin, true, now);
     rev_++;
     if (run_ && run_->id == id)
@@ -4312,10 +4385,27 @@ SvcLogout SvcManager::logout(const std::string& id, int64_t now)
     return SvcLogout::Queued;
 }
 
+void SvcManager::phone_login(const std::string& id, bool start, bool pkce, int64_t now)
+{
+    if (!svc_id_ok(id))
+        return;
+    if (start)
+        login_start(id, now, pkce);
+    Slot& s = slot(id);
+    SvcNote n;
+    n.id = id;
+    n.kind = SvcNoteKind::PhoneLogin;
+    n.phone = s.login_phone;
+    notes_.push_back(n);
+    rev_++;
+}
+
 void SvcManager::login_poll(int64_t now)
 {
     for (auto& e : slots_) {
         Slot& s = e.second;
+        if (s.logging_out && !s.logout_sent && (s.stopped || s.refused))
+            logout_done(s, SvcLogoutEnd::Cleared);
         bool late = (s.login.status == SvcLoginStatus::Pending && now >= s.login.expires_at) ||
                     (s.login.status == SvcLoginStatus::Starting && now >= s.login_at + o_.ask_ms);
         if (!late)
@@ -4600,6 +4690,12 @@ bool SvcManager::keys_confirm(const std::string& id, bool yes, int64_t now)
     k.confirmed = true;
     rev_++;
     return true;
+}
+
+bool SvcManager::redirected(const std::string& id) const
+{
+    auto it = slots_.find(id);
+    return it != slots_.end() && it->second.redirected && it->second.redirected == it->second.login.seq;
 }
 
 SvcLogin SvcManager::login(const std::string& id) const

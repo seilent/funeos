@@ -265,6 +265,7 @@ std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)
         v.downloads = i.downloads;
         v.queued = i.queued;
         v.removing = i.removing;
+        v.logging_out = i.logging_out;
         v.online = svc.link_up();
         v.pivots = sh.pivots;
         v.settings = sh.settings;
@@ -304,6 +305,70 @@ int keys_code(SvcKeysResult r)
 
 }
 
+LinkSvcFacts SvcLink::facts(const std::string& id) const
+{
+    LinkSvcFacts f;
+    if (!m)
+        return f;
+    f.id_ok = svc_id_ok(id);
+    const SvcManifest* man = f.id_ok ? m->manifest(id) : nullptr;
+    f.view = man && std::any_of(m->builtin().begin(), m->builtin().end(),
+                                [&](const SvcListed& b) { return b.id == id && b.why != "board"; });
+    SvcInfo i = m->info(id);
+    f.on = i.on;
+    f.up = i.up;
+    f.busy = i.clearing || i.forgetting;
+    f.stopped = i.stopped;
+    f.refused = i.refused;
+    f.can_login = man && (man->can(svcproto::val::CAP::loginPkce) || man->can(svcproto::val::CAP::loginDeviceCode));
+    f.pkce = man && man->can(svcproto::val::CAP::loginPkce) &&
+             !m->helper_lacks(id, svcproto::feature::loginRedirect);
+    f.needs_card = man && man->needs_card;
+    f.card = i.card;
+    f.gated = man && man->needs_card && man->can(svcproto::val::CAP::download);
+    f.removing = i.removing;
+    f.logging_out = i.logging_out;
+    f.other_run = i.other_run;
+    f.other_login = i.other_login;
+    f.counted = i.counted;
+    f.signed_in = i.signed_in;
+    f.downloads = i.downloads;
+    f.account = i.account;
+    f.logout_gen = i.logout_gen;
+    f.logout_why = i.logout_why;
+    f.logout_end = (LinkLogoutEnd)i.logout_end;
+    SvcLogin l = m->login(id);
+    f.seq = l.seq;
+    f.reason = l.reason;
+    f.login_phone = l.phone;
+    f.login = l.status == SvcLoginStatus::Starting    ? LinkLogin::Starting
+              : l.status == SvcLoginStatus::Pending   ? LinkLogin::Pending
+              : l.status == SvcLoginStatus::Done      ? LinkLogin::Done
+              : l.status == SvcLoginStatus::Failed    ? LinkLogin::Failed
+              : l.status == SvcLoginStatus::Cancelled ? LinkLogin::Cancelled
+                                                      : LinkLogin::None;
+    return f;
+}
+
+void SvcLink::login_phone(const std::string& id, bool start, bool pkce)
+{
+    if (m && clock)
+        m->phone_login(id, start, pkce, clock());
+}
+
+uint8_t SvcLink::logout(const std::string& id, std::string& text, uint32_t& gen)
+{
+    SvcLogout r = m && clock ? m->logout(id, clock()) : SvcLogout::Off;
+    text = r == SvcLogout::Stopped ? "stopped" : r == SvcLogout::Refused ? "broken" : "";
+    if (r == SvcLogout::Queued) {
+        gen = m->info(id).logout_gen;
+        return 0;
+    }
+    return r == SvcLogout::NoCard                               ? (uint8_t)proto::err::noCard
+           : r == SvcLogout::Stopped || r == SvcLogout::Refused ? (uint8_t)proto::err::refused
+                                                                : (uint8_t)proto::err::busy;
+}
+
 uint8_t SvcLink::keys(uint32_t session, const std::string& id, std::vector<std::pair<std::string, std::string>>&& kv,
                       int64_t until)
 {
@@ -339,6 +404,7 @@ std::vector<LinkSvcLogin> SvcLink::logins() const
         x.service = b.id;
         x.seq = l.seq;
         x.phone = l.phone;
+        x.redirected = m->redirected(b.id);
         x.open = l.status == SvcLoginStatus::Pending;
         x.result = l.status == SvcLoginStatus::Done                                 ? r::done
                    : l.status == SvcLoginStatus::Failed && l.reason == "expired" ? r::expired
@@ -387,6 +453,11 @@ std::vector<LinkSvcInfo> SvcLink::services() const
         s.name = b.manifest.name;
         s.secrets = b.manifest.secrets;
         s.pkce = b.manifest.can(svcproto::val::CAP::loginPkce);
+        SvcInfo i = m->info(b.id);
+        s.signed_in = i.signed_in;
+        s.account = i.account;
+        s.counted = i.counted;
+        s.downloads = i.downloads;
         out.push_back(std::move(s));
     }
     return out;

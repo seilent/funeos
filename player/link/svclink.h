@@ -10,7 +10,7 @@ constexpr int kLinkWait = -1;
 
 struct LinkSvcLogin {
     std::string service, uri, host, code, authorize, redirect_prefix;
-    bool open = false, phone = false;
+    bool open = false, phone = false, redirected = false;
     uint8_t result = 0;
     uint32_t seq = 0;
     int64_t expires_at = 0;
@@ -20,6 +20,26 @@ struct LinkSvcInfo {
     std::string id, name;
     std::vector<std::string> secrets;
     bool pkce = false;
+    std::string account;
+    int signed_in = -1;
+    bool counted = false;
+    uint32_t downloads = 0;
+};
+
+enum class LinkLogin : uint8_t { None, Starting, Pending, Done, Failed, Cancelled };
+
+enum class LinkLogoutEnd : uint8_t { Wait, Ok, Failed, Dropped, Cleared };
+
+struct LinkSvcFacts {
+    bool id_ok = false, view = false, on = false, up = false, busy = false, stopped = false, refused = false;
+    bool can_login = false;
+    bool pkce = false, needs_card = false, card = false, gated = false, removing = false, logging_out = false;
+    bool other_run = false, other_login = false, counted = false, login_phone = false;
+    int signed_in = -1;
+    uint32_t downloads = 0, seq = 0, logout_gen = 0;
+    std::string account, reason, logout_why;
+    LinkLogin login = LinkLogin::None;
+    LinkLogoutEnd logout_end = LinkLogoutEnd::Wait;
 };
 
 class LinkSvc {
@@ -34,6 +54,9 @@ public:
     virtual bool login_redirect(const std::string& id, uint32_t seq, const std::string& url) = 0;
     virtual void login_cancel(const std::string& id, uint32_t seq) = 0;
     virtual std::vector<LinkSvcInfo> services() const = 0;
+    virtual LinkSvcFacts facts(const std::string& id) const = 0;
+    virtual void login_phone(const std::string& id, bool start, bool pkce) = 0;
+    virtual uint8_t logout(const std::string& id, std::string& text, uint32_t& gen) = 0;
 };
 
 }

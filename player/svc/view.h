@@ -72,6 +72,9 @@ struct SvcLink : LinkSvc {
     bool login_redirect(const std::string& id, uint32_t seq, const std::string& url) override;
     void login_cancel(const std::string& id, uint32_t seq) override;
     std::vector<LinkSvcInfo> services() const override;
+    LinkSvcFacts facts(const std::string& id) const override;
+    void login_phone(const std::string& id, bool start, bool pkce) override;
+    uint8_t logout(const std::string& id, std::string& text, uint32_t& gen) override;
 };
 
 }

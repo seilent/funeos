@@ -647,7 +647,7 @@ bool svc_login_parse(const LinkBody& b, const SvcManifest& m, int64_t now, SvcLo
         out.status = SvcLoginStatus::Failed;
     else
         return false;
-    if (s == st::failed)
+    if (s == st::failed || s == st::signedOut)
         out.reason = b.str("reason");
     return true;
 }

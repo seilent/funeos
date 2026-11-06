@@ -34,7 +34,8 @@ struct SvcSettingView {
 struct SvcView {
     std::string id, name, account;
     int signed_in = -1;
-    bool needs_card = false, phone = false, favorites = false, download = false, removing = false, online = false;
+    bool needs_card = false, phone = false, favorites = false, download = false, removing = false, online = false,
+         logging_out = false;
     uint32_t downloads = 0, queued = 0;
     std::vector<SvcPivotView> pivots;
     std::vector<SvcSettingView> settings;
@@ -43,8 +44,9 @@ struct SvcView {
     {
         return id == o.id && name == o.name && account == o.account && signed_in == o.signed_in &&
                needs_card == o.needs_card && phone == o.phone && favorites == o.favorites && download == o.download &&
-               removing == o.removing && online == o.online && downloads == o.downloads && queued == o.queued &&
-               pivots == o.pivots && settings == o.settings && login == o.login;
+               removing == o.removing && online == o.online && logging_out == o.logging_out &&
+               downloads == o.downloads && queued == o.queued && pivots == o.pivots && settings == o.settings &&
+               login == o.login;
     }
     bool operator!=(const SvcView& o) const { return !(*this == o); }
 };

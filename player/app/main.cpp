@@ -642,6 +642,9 @@ struct ShotLinkSvc : LinkSvc {
     bool login_redirect(const std::string&, uint32_t, const std::string&) override { return false; }
     void login_cancel(const std::string&, uint32_t) override {}
     std::vector<LinkSvcInfo> services() const override { return {}; }
+    LinkSvcFacts facts(const std::string&) const override { return LinkSvcFacts(); }
+    void login_phone(const std::string&, bool, bool) override {}
+    uint8_t logout(const std::string&, std::string&, uint32_t&) override { return proto::err::refused; }
 };
 
 std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
@@ -649,8 +652,9 @@ std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
     SvcView v;
     v.id = "tidal";
     v.name = how == "setlong" ? "Night Radio Plus Extended" : "TIDAL";
-    bool phone = how.compare(0, 5, "phone") == 0;
-    v.signed_in = how.compare(0, 5, "login") == 0 || how == "setout" || phone ? 0 : 1;
+    bool start = how.compare(0, 10, "phonestart") == 0;
+    bool phone = how.compare(0, 5, "phone") == 0 && how != "phonestartcode";
+    v.signed_in = how.compare(0, 5, "login") == 0 || how == "setout" || phone || start ? 0 : 1;
     v.phone = phone;
     v.account = how == "setlong" ? "night.owl.listener.long@example.com" : "night owl";
     v.needs_card = true;
@@ -661,15 +665,16 @@ std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
     v.download = dl;
     v.online = how != "dloffline" && how != "dlopenhold";
     v.downloads = how == "dlremovesheet" || how == "dlremoveall" ? 3 : 0;
+    v.logging_out = how == "signoutflight";
     if (how == "dloffline" || how == "dlopenhold")
         v.pivots.push_back({"downloads", "downloads", true});
     if (live) {
         SvcLogin& l = v.login;
-        l.status = how == "loginstarting" || how == "phonestarting"     ? SvcLoginStatus::Starting
-                   : how == "logindone"                                 ? SvcLoginStatus::Done
-                   : how == "loginfailed"                               ? SvcLoginStatus::Failed
-                   : how == "logincancelled" || how == "phonecancelled" ? SvcLoginStatus::Cancelled
-                                                                        : SvcLoginStatus::Pending;
+        l.status = how == "loginstarting" || how == "phonestarting" || how == "phonestart" ? SvcLoginStatus::Starting
+                   : how == "logindone"                                                    ? SvcLoginStatus::Done
+                   : how == "loginfailed"                                                  ? SvcLoginStatus::Failed
+                   : how == "logincancelled" || how == "phonecancelled"                    ? SvcLoginStatus::Cancelled
+                                                                                           : SvcLoginStatus::Pending;
         l.phone = phone;
         if (l.status == SvcLoginStatus::Pending && phone) {
             l.authorize = "https://login.svcdemo.test/authorize?state=AB3XY";
@@ -3197,7 +3202,15 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             at += 1800;
             acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
             at += 800;
-            if (how != "rowsheet" && how != "phonesheet") {
+            if (how.compare(0, 10, "phonestart") == 0) {
+                acts.push_back({at, [&app, how](int t) {
+                                    app.svc_note(SvcNote{"tidal", SvcLogout::Dropped, false, how != "phonestartcode",
+                                                         SvcNoteKind::PhoneLogin},
+                                                 t);
+                                    app.svc_model(shot_svc_views(how, true), t);
+                                }});
+                at += 1800;
+            } else if (how != "rowsheet" && how != "phonesheet") {
                 acts.push_back({at, [&app](int t) { app.event({Ev::KnobCw, t}, t); }});
                 at += 300;
                 key(at, Ev::KnobSelect);
@@ -3243,12 +3256,16 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 acts.push_back({at, [&app](int t) { app.event({Ev::KnobCw, t}, t); }});
                 at += 300;
             }
-            if (how == "dlremoveall" || how.compare(0, 7, "signout") == 0) {
+            if (how == "dlremoveall" || (how.compare(0, 7, "signout") == 0 && how != "signoutflight")) {
                 key(at, Ev::KnobSelect);
                 at += 800;
             }
             if (how == "signoutswap") {
                 acts.push_back({at, [&app](int t) { app.svc_note(SvcNote{"tidal", SvcLogout::Dropped, true}, t); }});
+                at += 800;
+            }
+            if (how == "signoutfailed") {
+                acts.push_back({at, [&app](int t) { app.svc_note(SvcNote{"tidal", SvcLogout::Failed}, t); }});
                 at += 800;
             }
         } else if (how.compare(0, 5, "sheet") == 0) {

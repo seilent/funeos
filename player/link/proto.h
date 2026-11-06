@@ -143,9 +143,10 @@ inline constexpr Code kFeatures[] = {
     {"eqStages", 29},
     {"liveRows", 30},
     {"svcLogin", 32},
+    {"svcAccount", 35},
     {"imgFocusX", 36},
 };
-inline constexpr int kFeatureCount = 33;
+inline constexpr int kFeatureCount = 34;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -303,8 +304,11 @@ inline constexpr Msg kMsgs[] = {
     {"SVC_LOGIN_END", 0x44, "dev", "push"},
     {"SVC_PKCE", 0x45, "dev", "req"},
     {"SVC_KEYS", 0x46, "app", "req"},
+    {"SVC_LOGIN_START", 0x48, "app", "req"},
+    {"SVC_LOGOUT", 0x49, "app", "req"},
+    {"SVC_STATE", 0x4a, "dev", "push"},
 };
-inline constexpr int kMsgCount = 48;
+inline constexpr int kMsgCount = 51;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -636,6 +640,11 @@ inline constexpr Tag kTags[] = {
     {"SVC_PKCE.reply", 1, "redirect", "str", Kind::Str, false},
     {"SVC_KEYS", 1, "service", "str", Kind::Str, false},
     {"SVC_KEYS", 2, "key", "SvcKey", Kind::Rec, true},
+    {"SVC_LOGIN_START", 1, "service", "str", Kind::Str, false},
+    {"SVC_LOGIN_START.reply", 1, "seq", "u32", Kind::U32, false},
+    {"SVC_LOGOUT", 1, "service", "str", Kind::Str, false},
+    {"SVC_LOGOUT", 2, "account", "str", Kind::Str, false},
+    {"SVC_STATE", 1, "service", "SvcInfo", Kind::Rec, true},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -728,8 +737,11 @@ inline constexpr Tag kTags[] = {
     {"SvcInfo", 2, "name", "str", Kind::Str, false},
     {"SvcInfo", 3, "secret", "str", Kind::Str, true},
     {"SvcInfo", 4, "pkce", "bool", Kind::Bool, false},
+    {"SvcInfo", 5, "signedIn", "bool", Kind::Bool, false},
+    {"SvcInfo", 6, "account", "str", Kind::Str, false},
+    {"SvcInfo", 7, "downloads", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 421;
+inline constexpr int kTagCount = 429;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -831,6 +843,7 @@ inline constexpr int imgSource = 28;
 inline constexpr int eqStages = 29;
 inline constexpr int liveRows = 30;
 inline constexpr int svcLogin = 32;
+inline constexpr int svcAccount = 35;
 inline constexpr int imgFocusX = 36;
 }
 
@@ -883,6 +896,9 @@ inline constexpr uint8_t SVC_LOGIN = 0x43;
 inline constexpr uint8_t SVC_LOGIN_END = 0x44;
 inline constexpr uint8_t SVC_PKCE = 0x45;
 inline constexpr uint8_t SVC_KEYS = 0x46;
+inline constexpr uint8_t SVC_LOGIN_START = 0x48;
+inline constexpr uint8_t SVC_LOGOUT = 0x49;
+inline constexpr uint8_t SVC_STATE = 0x4a;
 }
 
 namespace val {
@@ -1499,6 +1515,19 @@ namespace SVC_KEYS {
 inline constexpr uint8_t service = 1;
 inline constexpr uint8_t key = 2;
 }
+namespace SVC_LOGIN_START {
+inline constexpr uint8_t service = 1;
+}
+namespace SVC_LOGIN_START_reply {
+inline constexpr uint8_t seq = 1;
+}
+namespace SVC_LOGOUT {
+inline constexpr uint8_t service = 1;
+inline constexpr uint8_t account = 2;
+}
+namespace SVC_STATE {
+inline constexpr uint8_t service = 1;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -1622,6 +1651,9 @@ inline constexpr uint8_t id = 1;
 inline constexpr uint8_t name = 2;
 inline constexpr uint8_t secret = 3;
 inline constexpr uint8_t pkce = 4;
+inline constexpr uint8_t signedIn = 5;
+inline constexpr uint8_t account = 6;
+inline constexpr uint8_t downloads = 7;
 }
 }
 

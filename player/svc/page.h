@@ -109,16 +109,16 @@ struct SvcRefresh {
     std::vector<std::string> nodes;
 };
 
-enum class SvcLogout : uint8_t { Queued, Off, NoCard, Stopped, Refused, Clearing, Dropped };
+enum class SvcLogout : uint8_t { Queued, Off, NoCard, Stopped, Refused, Clearing, Dropped, Busy, Failed };
 
-enum class SvcNoteKind : uint8_t { Logout, Keys };
+enum class SvcNoteKind : uint8_t { Logout, Keys, PhoneLogin };
 
 enum class SvcKeysImport : uint8_t { Saved, Bad, Failed };
 
 struct SvcNote {
     std::string id;
     SvcLogout why = SvcLogout::Dropped;
-    bool swap = false;
+    bool swap = false, phone = false;
     SvcNoteKind kind = SvcNoteKind::Logout;
     SvcKeysImport keys = SvcKeysImport::Saved;
     int n = 0;

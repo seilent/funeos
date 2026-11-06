@@ -145,6 +145,8 @@ enum SvcNeed : uint32_t {
 
 enum class SvcPhase : uint8_t { Off, Hello, Ready, Quit, Kill };
 
+enum class SvcLogoutEnd : uint8_t { Wait, Ok, Failed, Dropped, Cleared };
+
 struct SvcInfo {
     SvcPhase phase = SvcPhase::Off;
     pid_t pid = 0;
@@ -155,7 +157,11 @@ struct SvcInfo {
     uint32_t downloads = 0, queued = 0;
     int exits = 0, starts = 0;
     int8_t signed_in = -1;
-    std::string why, notice_title, notice_text, name, account;
+    bool logging_out = false, counted = false, forgetting = false, up = false, on = false, other_run = false;
+    bool other_login = false;
+    uint32_t logout_gen = 0;
+    SvcLogoutEnd logout_end = SvcLogoutEnd::Wait;
+    std::string why, notice_title, notice_text, name, account, logout_why;
 };
 
 enum class SvcKeysResult : uint8_t { Wait, Ok, Refused, BadValue, Busy, Off };
@@ -267,6 +273,8 @@ public:
     void login_cancel(const std::string& id, int64_t now);
     SvcLogout logout(const std::string& id, int64_t now);
     SvcLogin login(const std::string& id) const;
+    void phone_login(const std::string& id, bool start, bool pkce, int64_t now);
+    bool redirected(const std::string& id) const;
     bool helper_lacks(const std::string& id, int bit) const;
     SvcKeysResult keys_set(const std::string& id, uint32_t session, std::vector<std::pair<std::string, std::string>>&& kv,
                            int64_t now, int64_t until = 0);
@@ -361,6 +369,10 @@ private:
         SvcLogin login;
         std::deque<uint8_t> login_out;
         uint64_t logout_key = 0;
+        bool logging_out = false, logout_sent = false, dl_known = false, dl_stale = false;
+        uint32_t logout_gen = 0;
+        SvcLogoutEnd logout_end = SvcLogoutEnd::Wait;
+        std::string logout_why;
         int login_cancels = 0;
         int64_t login_at = 0;
         bool login_phone = false, feats_known = false;
@@ -490,6 +502,7 @@ private:
     void writer_loop();
     void wake_writer();
     bool card_ok() const;
+    void card_io();
     void retire(int64_t now);
     void clear_step(int64_t now);
     void end_clear(const std::string& id, Slot& s);
@@ -507,6 +520,7 @@ private:
     void dl_stat(const std::string& id, Slot& s);
     void dl_forget(Slot& s);
     void logout_drop(const std::string& id, Slot& s, bool swap);
+    void logout_done(Slot& s, SvcLogoutEnd e, const std::string& why = std::string());
     bool logout_gated(const std::string& id) const;
     void forget_end(const std::string& id, bool ok, int64_t now);
     bool page_reply(Run& r, const SvcMessage& m, int64_t now);

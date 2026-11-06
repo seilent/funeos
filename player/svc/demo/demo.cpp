@@ -53,12 +53,12 @@ int burst_ok = 0, burst_busy = 0;
 uint64_t written = 0;
 DemoServer* server = nullptr;
 bool lyrics_bad = false;
-std::string tracks_mode, login_mode, page_mode, fav_mode, dl_mode, secret_mode;
+std::string tracks_mode, login_mode, page_mode, fav_mode, dl_mode, secret_mode, logout_mode;
 std::vector<uint16_t> secret_held;
 std::set<uint64_t> fav_keys;
 std::map<std::string, uint32_t> dl_rows;
 uint32_t dl_queued = 0;
-bool dl_removing = false, dl_tree = false, last_fault = false;
+bool dl_removing = false, dl_tree = false, last_fault = false, dl_uncounted = false, logout_held = false;
 int dl_trees = 0;
 uint16_t dl_held = 0;
 std::string dl_key(kSvcDemoDlKey, 8);
@@ -865,9 +865,9 @@ void status(bool in)
     uint32_t done = 0;
     for (const auto& e : dl_rows)
         done += (e.second & sp::rowDownloaded) != 0;
-    w.u32(sp::tag::STATUS::downloads, done)
-        .u32(sp::tag::STATUS::queued, dl_queued)
-        .bytes(sp::tag::STATUS::dlKey, dl_key.data(), dl_key.size());
+    if (!dl_uncounted)
+        w.u32(sp::tag::STATUS::downloads, done);
+    w.u32(sp::tag::STATUS::queued, dl_queued).bytes(sp::tag::STATUS::dlKey, dl_key.data(), dl_key.size());
     if (dl_removing)
         w.flag(sp::tag::STATUS::removing, true);
     send(sp::msg::STATUS, 0, ++seq, w);
@@ -929,6 +929,10 @@ void dl_pref(const std::string& v)
     }
     if (v == "removing" || v == "removed") {
         dl_removing = v == "removing";
+        status(status_in);
+    }
+    if (v == "uncounted" || v == "counted") {
+        dl_uncounted = v == "uncounted";
         status(status_in);
     }
     if (v == "tree") {
@@ -1044,6 +1048,20 @@ void handle(const SvcMessage& m, int f)
             }
             if (b.str("key") == "dl")
                 dl_pref(b.str("value"));
+            if (b.str("key") == "logout") {
+                logout_mode = b.str("value");
+                if (logout_mode == "release" && logout_held) {
+                    logout_held = false;
+                    held.clear();
+                    login_state(sp::val::LOGIN_STATUS::signedOut);
+                    status(false);
+                    store_forget();
+                }
+                if (logout_mode == "expire" && logout_held) {
+                    login_state(sp::val::LOGIN_STATUS::signedOut, "session expired");
+                    status(false);
+                }
+            }
             if (b.str("key") == "art") {
                 art_script.clear();
                 std::string v = b.str("value");
@@ -1119,6 +1137,7 @@ void handle(const SvcMessage& m, int f)
         favorite(m);
         break;
     case sp::msg::LOGIN_START:
+        fprintf(stderr, "login start\n");
         pkce_login = m.body.u("kind") == sp::val::LOGIN_KIND::pkce;
         if (login_mode != "mute")
             login_state(sp::val::LOGIN_STATUS::pending);
@@ -1156,6 +1175,15 @@ void handle(const SvcMessage& m, int f)
         break;
     case sp::msg::LOGOUT:
         fprintf(stderr, "logout\n");
+        if (logout_mode == "hold") {
+            logout_held = true;
+            break;
+        }
+        if (logout_mode == "fail") {
+            login_state(sp::val::LOGIN_STATUS::failed, "store");
+            status(true);
+            break;
+        }
         held.clear();
         login_state(sp::val::LOGIN_STATUS::signedOut);
         status(false);

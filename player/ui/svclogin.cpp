@@ -44,7 +44,9 @@ SvcLoginShown svc_login_shown(const SvcLogin& l, int64_t now)
     case SvcLoginStatus::Done:
         return SvcLoginShown::Done;
     case SvcLoginStatus::Failed:
-        return l.reason == "expired" ? SvcLoginShown::Expired : SvcLoginShown::Failed;
+        return l.reason == "expired"     ? SvcLoginShown::Expired
+               : l.reason == "signed in" ? SvcLoginShown::Done
+                                         : SvcLoginShown::Failed;
     case SvcLoginStatus::SignedOut:
         return SvcLoginShown::Failed;
     case SvcLoginStatus::Cancelled:
@@ -106,7 +108,7 @@ std::string svc_login_address(const std::string& uri)
 
 void SvcLoginPage::start() { list_.attach(&empty_, sz().rowHeight, tok::page_contentTop, content_bottom()); }
 
-void SvcLoginPage::open(const SvcView& v, int64_t now, bool phone)
+void SvcLoginPage::open(const SvcView& v, int64_t now, bool phone, bool start)
 {
     id_ = v.id;
     phone_ = phone;
@@ -118,9 +120,9 @@ void SvcLoginPage::open(const SvcView& v, int64_t now, bool phone)
     qr_ = QrGrid();
     qr_for_.clear();
     touch_down_ = false;
-    if (send_ && phone_)
+    if (send_ && start && phone_)
         send_->login_phone(id_);
-    else if (send_)
+    else if (send_ && start)
         send_->login_start(id_);
     set_login(login_, now);
     dirty_ = true;

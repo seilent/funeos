@@ -82,6 +82,10 @@ int group_of(uint8_t type)
     case m::SVC_PKCE:
     case m::SVC_KEYS:
         return proto::feature::svcLogin;
+    case m::SVC_LOGIN_START:
+    case m::SVC_LOGOUT:
+    case m::SVC_STATE:
+        return proto::feature::svcAccount;
     default:
         return -1;
     }
@@ -624,7 +628,8 @@ void LinkSession::dispatch(LinkCommand& c, int64_t now)
         if (o.seq == c.seq && o.type == c.type) {
             if (!c.deferred)
                 fail(c, proto::err::unknown, "unknown", now);
-            else if (c.type == proto::msg::SVC_KEYS)
+            else if (c.type == proto::msg::SVC_KEYS || c.type == proto::msg::SVC_LOGIN_START ||
+                     c.type == proto::msg::SVC_LOGOUT)
                 o.deadline = now + proto::svcReplyMs;
             else
                 o.deadline = now + (c.type == proto::msg::IMG_END ? proto::imgEndReplyMs : proto::requestTimeoutMs);
@@ -709,7 +714,8 @@ bool LinkSession::push(uint8_t type, const LinkWriter& body, int64_t now)
 {
     if (!open() || !has(type) || body.size() > (size_t)proto::maxPayload)
         return false;
-    if (type == proto::msg::STATE || type == proto::msg::SETTINGS || type == proto::msg::LIVE) {
+    if (type == proto::msg::STATE || type == proto::msg::SETTINGS || type == proto::msg::LIVE ||
+        type == proto::msg::SVC_STATE) {
         for (auto it = out_.begin(); it != out_.end();) {
             if (it->type == type && !it->reply && it->sent == 0) {
                 queued_ -= it->bytes.size();

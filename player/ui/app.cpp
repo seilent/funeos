@@ -125,7 +125,9 @@ bool svc_dl_row(const SvcView& v) { return v.download && (v.downloads || v.queue
 
 std::vector<std::string> svc_sheet_verbs(const SvcView& v, bool phone)
 {
-    std::vector<std::string> out{v.signed_in == 1 ? "sign out" : "sign in"};
+    std::vector<std::string> out;
+    if (!v.logging_out)
+        out.push_back(v.signed_in == 1 ? "sign out" : "sign in");
     if (phone)
         out.push_back("sign in on phone");
     for (const SvcSettingView& st : v.settings)
@@ -138,7 +140,7 @@ std::vector<std::string> svc_sheet_verbs(const SvcView& v, bool phone)
 
 std::vector<std::string> svc_sheet_keys(const SvcView& v, bool phone)
 {
-    std::vector<std::string> out(phone ? 2 : 1);
+    std::vector<std::string> out((v.logging_out ? 0 : 1) + (phone ? 1 : 0));
     for (const SvcSettingView& st : v.settings)
         out.push_back(st.key);
     if (svc_dl_row(v))
@@ -149,7 +151,7 @@ std::vector<std::string> svc_sheet_keys(const SvcView& v, bool phone)
 
 std::vector<std::string> svc_sheet_cells(const SvcView& v, bool phone)
 {
-    std::vector<std::string> out(phone ? 2 : 1);
+    std::vector<std::string> out((v.logging_out ? 0 : 1) + (phone ? 1 : 0));
     for (const SvcSettingView& st : v.settings)
         out.push_back(st.value >= 0 && st.value < (int)st.choices.size() ? st.choices[(size_t)st.value] : "");
     if (svc_dl_row(v))
@@ -2341,8 +2343,10 @@ const SvcView* App::svc_view(const std::string& id) const
 void App::svc_model(const std::vector<SvcView>& v, int64_t now)
 {
     now = step_time(now);
-    if (v == svc_views_)
+    if (v == svc_views_) {
+        svc_phone_take(now);
         return;
+    }
     for (const SvcView& n : v) {
         const SvcView* o = svc_view(n.id);
         if (!n.online || !o || o->online)
@@ -2352,6 +2356,7 @@ void App::svc_model(const std::vector<SvcView>& v, int64_t now)
                 svc_on(p)->retry_net();
     }
     svc_views_ = v;
+    svc_phone_take(now);
     if (const SvcView* lv = svc_login_.id().empty() ? nullptr : svc_view(svc_login_.id()))
         svc_login_.set_login(lv->login, now);
     if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value) && !over_closing_ && !svc_view(svc_target_)) {
@@ -2480,8 +2485,61 @@ void App::svc_note(const SvcNote& n, int64_t now)
             toast_.show(now, n.id + ".txt", "keys not saved");
         return;
     }
+    if (n.kind == SvcNoteKind::PhoneLogin) {
+        svc_take_ = n.id;
+        svc_take_phone_ = n.phone;
+        return;
+    }
     if (n.why == SvcLogout::Dropped)
         svc_logout_toast(n.why, n.swap ? "" : "no card", now);
+    else if (n.why == SvcLogout::Failed)
+        svc_logout_toast(n.why, "", now);
+}
+
+bool App::svc_take_due() const { return !svc_take_.empty() && !storage_ && over_ != Over::Dialog && page_settled(); }
+
+void App::svc_phone_take(int64_t now)
+{
+    const SvcView* v = svc_take_.empty() ? nullptr : svc_view(svc_take_);
+    bool open = v && (v->login.status == SvcLoginStatus::Starting || v->login.status == SvcLoginStatus::Pending);
+    if (!open || jump_blocked(PageId::SvcLogin)) {
+        svc_take_.clear();
+        return;
+    }
+    if (!svc_take_due())
+        return;
+    bool here = in_stack(PageId::SvcLogin), other = here && svc_login_.id() != v->id;
+    SvcLoginShown o = svc_login_.shown(now);
+    bool phone = v->login.status == SvcLoginStatus::Pending ? v->login.phone : svc_take_phone_;
+    svc_take_.clear();
+    if (other && (o == SvcLoginShown::Starting || o == SvcLoginShown::Pending))
+        return;
+    bool swap = other && phase_ == Phase::Page && top() == PageId::SvcLogin;
+    if (!here || swap) {
+        cancel_touch();
+        if (over_ == Over::Volume)
+            vol_.dismiss();
+        else if (over_ == Over::PullDown)
+            pull_.dismiss();
+        guard_down_at_ = -1;
+        if (kbd_.active())
+            kbd_.close();
+        adjust_close(true, now);
+        close_value_sheet(true, true, now);
+        close_row_sheet(true, now);
+        over_ = Over::None;
+        over_moving_ = over_closing_ = false;
+        full_redraw();
+    }
+    hide_saver(now);
+    if (swap)
+        replace_page(PageId::SvcLogin, now);
+    svc_login_.open(*v, now, phone, false);
+    svc_login_.set_login(v->login, now);
+    if (!here && phase_ == Phase::Home)
+        leave_home(PageId::SvcLogin, now);
+    else if (!here)
+        push_page(PageId::SvcLogin, now);
 }
 
 void App::svc_act_send(const std::string& id, const std::string& node, uint64_t key, uint8_t verb,
@@ -2499,7 +2557,8 @@ void App::svc_logout_toast(SvcLogout r, const std::string& word, int64_t now)
 {
     if (r == SvcLogout::NoCard)
         toast_.show(now, kCardUnavailable, "");
-    else if (r == SvcLogout::Stopped || r == SvcLogout::Refused || r == SvcLogout::Clearing || r == SvcLogout::Dropped)
+    else if (r == SvcLogout::Stopped || r == SvcLogout::Refused || r == SvcLogout::Clearing ||
+             r == SvcLogout::Dropped || r == SvcLogout::Failed)
         toast_.show(now, kSignOutNotDone, word);
 }
 
@@ -2959,7 +3018,10 @@ void App::open_svc_sheet(const std::string& id, int64_t now)
     begin_overlay(Over::Sheet, now);
 }
 
-bool App::svc_sheet_phone(const SvcView& v) const { return v.signed_in != 1 && v.phone && link_ && link_->svc_phone(); }
+bool App::svc_sheet_phone(const SvcView& v) const
+{
+    return !v.logging_out && v.signed_in != 1 && v.phone && link_ && link_->svc_phone();
+}
 
 void App::svc_sheet_menu(const SvcView& v, int64_t now)
 {
@@ -13612,6 +13674,8 @@ bool App::animating(bool pan) const
         return true;
     if (pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled())
         return true;
+    if (svc_take_due())
+        return true;
     if (usb_dac_leave_ && phase_ == Phase::Page && top() == PageId::UsbDac)
         return true;
     if ((usb_pending_ || update_pending_ || row_return_.kind) && page_settled())
@@ -14820,6 +14884,7 @@ void App::frame_at(int64_t now, Presenter& p)
         mode_leave(now);
     }
     usb_dac_take(now);
+    svc_phone_take(now);
     if (usb_pending_ && slot_free() && page_settled()) {
         usb_pending_ = false;
         std::vector<std::string> items = {"usb storage"};

@@ -137,6 +137,7 @@ public:
         clip_ = clip_.intersect(bound_);
     }
     Rect bound() const { return bound_; }
+    void set_keyed(bool on) { keyed_ = on; }
 
     void fill(Rect r, uint32_t rgb);
     void ground(Rect r, uint32_t rgb);
@@ -163,6 +164,7 @@ private:
     uint8_t* mask_ = nullptr;
     Rect bound_ = kScreen;
     Rect clip_ = kScreen;
+    bool keyed_ = false;
 };
 
 template <class F, class L>

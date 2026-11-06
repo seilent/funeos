@@ -161,6 +161,12 @@ fx curve(Curve c, fx t)
         return fx_mul(t, 2 * kOne - t);
     case Curve::PowOut17:
         return lookup(TPowOut17, t);
+    case Curve::CubicOut: {
+        fx m = kOne - t;
+        return kOne - fx_mul(fx_mul(m, m), m);
+    }
+    case Curve::SmoothStep:
+        return fx_mul(fx_mul(t, t), 3 * kOne - 2 * t);
     }
     return t;
 }

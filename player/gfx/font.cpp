@@ -605,10 +605,16 @@ bool Fonts::glyph_box(int fi, int px, int gid, Rect& box)
     return true;
 }
 
-void Fonts::ask_direct(int fi, int px, int gid, int angle)
+bool Fonts::direct_key(uint64_t key)
+{
+    int b = key_bucket(key);
+    return b >= kTurnCcw && b <= kDirect;
+}
+
+void Fonts::ask_direct(int fi, int px, int gid, int angle, Need n)
 {
     if (th_.joinable())
-        ask(key_of(direct_bucket(angle), fi, px, gid), Need::Predicted, false, false, -1, -1);
+        ask(key_of(direct_bucket(angle), fi, px, gid), n, false, false, -1, -1);
 }
 
 bool Fonts::take_direct(int fi, int px, int gid, GlyphRaster& out, int angle)
@@ -708,7 +714,7 @@ Fonts::Glyph* Fonts::raster(Cache& c, uint64_t key, int fi, int px, int gid, flo
     return insert(c, key, make(fi, px, gid, factor), true);
 }
 
-Fonts::Glyph* Fonts::claim(Cache& c, uint64_t key, int fi, int px, int gid, float factor)
+Fonts::Glyph* Fonts::claim(Cache& c, uint64_t key, int fi, int px, int gid, float factor, bool* busy)
 {
     if (!th_.joinable())
         return raster(c, key, fi, px, gid, factor);
@@ -716,6 +722,10 @@ Fonts::Glyph* Fonts::claim(Cache& c, uint64_t key, int fi, int px, int gid, floa
     {
         std::unique_lock<std::mutex> lk(mu_);
         if (busy_on_ && busy_.key == key) {
+            if (busy) {
+                *busy = true;
+                return nullptr;
+            }
             waits_++;
             busy_nice_ = false;
             boost();
@@ -764,9 +774,16 @@ Fonts::Glyph* Fonts::glyph(int fi, int px, int gid, int x, int y, bool& pending,
         deferrals_++;
         return nullptr;
     }
+    bool busy = false;
+    Glyph* g = claim(plain_, key, fi, px, gid, 1.0f, budget_ > 0 ? &busy : nullptr);
+    if (busy) {
+        pending = true;
+        deferrals_++;
+        return nullptr;
+    }
     if (budget_ > 0)
         budget_--;
-    return claim(plain_, key, fi, px, gid, 1.0f);
+    return g;
 }
 
 int Fonts::press_buckets(int px)
@@ -797,15 +814,20 @@ Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, int x, int y, bool& 
         ask(got, whole ? Need::Visible : need_, whole || need_ == Need::Visible, whole, x, y);
         subst = true;
     } else {
+        bool busy = false;
         if (b != n && press_budget_ != 0 && !find(scaled_, key(n))) {
             if (press_budget_ > 0)
                 press_budget_--;
-            claim(scaled_, key(n), fi, px, gid, factor(px, n));
+            claim(scaled_, key(n), fi, px, gid, factor(px, n), press_budget_ >= 0 ? &busy : nullptr);
+            busy = false;
         }
         if (press_budget_ != 0) {
-            if (press_budget_ > 0)
-                press_budget_--;
-            return claim(scaled_, got, fi, px, gid, factor(px, b));
+            Glyph* g = claim(scaled_, got, fi, px, gid, factor(px, b), press_budget_ > 0 ? &busy : nullptr);
+            if (!busy) {
+                if (press_budget_ > 0)
+                    press_budget_--;
+                return g;
+            }
         }
         pending = true;
         deferrals_++;
@@ -1155,6 +1177,17 @@ void Fonts::boost()
         setpriority(PRIO_PROCESS, (id_t)t, 0);
 }
 
+void Fonts::post(std::function<void()> task)
+{
+    if (!th_.joinable()) {
+        task();
+        return;
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    tasks_.push_back(std::move(task));
+    cv_.notify_all();
+}
+
 void Fonts::signal()
 {
     uint64_t one = 1;
@@ -1328,7 +1361,7 @@ void Fonts::unhold()
         return;
     std::lock_guard<std::mutex> lk(mu_);
     auto drop = [](Job& j) {
-        if (j.need == Need::Hold)
+        if (j.need == Need::Hold && !direct_key(j.key))
             j.need = j.owed ? Need::Visible : Need::Predicted;
     };
     for (Job& j : jobs_)
@@ -1442,6 +1475,17 @@ void Fonts::run()
             load_face(face(fi), true);
             lk.lock();
             loading_ = false;
+            signal();
+            continue;
+        }
+        if (!tasks_.empty()) {
+            std::function<void()> task = std::move(tasks_.front());
+            tasks_.pop_front();
+            lk.unlock();
+            setpriority(PRIO_PROCESS, (id_t)tid_.load(), 0);
+            task();
+            tasks_run_++;
+            lk.lock();
             signal();
             continue;
         }

@@ -71,7 +71,7 @@ bool ServiceRows::find(uint64_t k, int& row, int& col) const
 
 void StreamPage::start()
 {
-    chrome_.measure(fonts_, "stream", {});
+    chrome_.measure(fonts_, "streaming", {});
     list_.attach(&rows_, sz().rowHeight, tok::page_contentTop, content_bottom());
     list_.press_rows = true;
 }
@@ -137,20 +137,17 @@ void StreamPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     }
 }
 
-void StreamPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+void StreamPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     retry_ = false;
-    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
-    c.set_clip(band);
-    page_ground(c, band);
-    if (!chrome_.draw(c, fonts_, fly, now))
+    c.set_clip(kScreen);
+    page_ground(c, kScreen);
+    if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
-    if (!fly) {
-        c.set_clip(content_rect());
-        draw_content(c, now, hide_focus);
-        paint_thumb(c, now);
-        drawn_off_ = list_.offset();
-    }
+    c.set_clip(content_rect());
+    draw_content(c, now, hide_focus);
+    paint_thumb(c, now);
+    drawn_off_ = list_.offset();
     c.set_clip(kScreen);
     drawn_at_ = now;
     dirty_ = retry_;

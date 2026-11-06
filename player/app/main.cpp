@@ -4870,10 +4870,54 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     } else if (kind == "t2") {
         acts.push_back({1000, [&](int t) { app.select(t); }});
         end = 1000 + num(1, 0);
-    } else if (kind == "t4") {
+    } else if (kind == "t2n") {
+        acts.push_back({800, [&](int t) { app.open_pulldown(t); }});
+        acts.push_back({1600, [&app](int t) {
+                            fx x = 0, y = 0;
+                            if (!app.pulldown().center(PullDown::Bluetooth, x, y))
+                                return;
+                            app.event({Ev::TouchDown, t, x, y}, t);
+                            app.event({Ev::TouchUp, t, x, y}, t);
+                        }});
+        end = 1600 + num(1, 0);
+    } else if (kind == "t4h" || kind == "t4n") {
         acts.push_back({1000, [&](int t) { app.select(t); }});
-        acts.push_back({3000, [&](int t) { app.back(t); }});
+        if (kind == "t4n")
+            acts.push_back({3000, [&](int t) { app.go_home(t); }});
+        else
+            acts.push_back({3000, [&](int t) { app.back(t); }});
         end = 3000 + num(1, 0);
+    } else if ((kind == "t3" || kind == "t4") && f.size() > 2 && f[2] == "settings") {
+        int at = knob(1000, 4) + 120;
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Eq, t); }});
+        at += 400;
+        key(at, Ev::KnobSelect);
+        if (kind == "t4") {
+            acts.push_back({at + 2000, [&](int t) { app.back(t); }});
+            at += 2000;
+        }
+        end = at + num(1, 0);
+    } else if (kind == "t3" || kind == "t4" || kind == "t3m" || kind == "t4m") {
+        bool grid = kind == "t3m" || kind == "t4m";
+        enter_hub(grid ? 1 : 0);
+        if (grid)
+            acts.push_back({2500, [&](int) {
+                                for (int i = 0; i < 500 && tiles.pending(); i++) {
+                                    usleep(10000);
+                                    if (tiles.pump())
+                                        app.art_ready();
+                                }
+                            }});
+        int at = knob(2600, 1);
+        key(at + 200, Ev::KnobSelect);
+        at += 200;
+        if (kind == "t4" || kind == "t4m") {
+            acts.push_back({at + 2000, [&](int t) { app.back(t); }});
+            at += 2000;
+        }
+        end = at + num(1, 0);
     } else if (kind == "thumbfade") {
         acts.push_back({1000, [&](int t) { app.select(t); }});
         acts.push_back({2000, [&app](int t) { app.hub().switch_pivot(kSongPivot, t); }});
@@ -5684,7 +5728,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             enter_hub(1);
             s = knob(2600, c == "push" ? 1 : 2) + 200;
             key(s, Ev::KnobSelect);
-            in = fwd ? -1 : s + ix(tok::motion_turnstileOut) * n / 100;
+            in = fwd ? -1 : s + ix(tok::motion_swap) * n / 100;
             if (in >= 0 && c == "push")
                 touch(std::max(s + 1, in - 32), in, fx_int(40), fx_int(20));
             else if (in >= 0 && board::kHasNav && !board::kPrevNextVol)
@@ -5696,8 +5740,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         } else if (c == "home") {
             s = 1000;
             acts.push_back({s, [&](int t) { app.select(t); }});
-            int exit = ix(tok::motion_homeOut) + ix(tok::motion_homeOutStagger) * (app.home_items_count() - 1);
-            in = fwd ? -1 : s + exit * n / 100;
+            in = fwd ? -1 : s + ix(tok::motion_t2Swap) * n / 100;
             if (in >= 0)
                 swipe(in);
         } else if (c == "sheet" || c == "dialog" || c == "grid") {
@@ -6949,7 +6992,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
-                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t4:MS, fling:PIVOT:MS, t12:MS, "
+                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings], t4h:MS, t4n:MS, t3:MS[:settings], t3m:MS, t4m:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home|seek|full|tilt:X:Y|tiltup:X:Y:UP], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
@@ -8713,12 +8756,12 @@ int main(int argc, char** argv)
             prof::idle();
         } else if ((frame || want_frame) && !p.claim()) {
             if constexpr (board::kCpuBoost)
-                boost.tick(now_ns() / 1000000, true);
+                boost.tick(now_ns() / 1000000, !board::kBoostMovesOnly || app.move_boost());
             want_frame = true;
             prof::ev_open();
         } else if (frame || want_frame) {
             if constexpr (board::kCpuBoost)
-                boost.tick(now_ns() / 1000000, true);
+                boost.tick(now_ns() / 1000000, !board::kBoostMovesOnly || app.move_boost());
             want_frame = false;
             std::string ph = stats_label(app, nms);
             if (board::kFbTe)

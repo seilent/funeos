@@ -228,7 +228,7 @@ public:
     Key field() const { return field_; }
     std::vector<Shown> shown() const;
     Act event(const Event& e, int64_t now);
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now);
     bool animating(int64_t now) const;

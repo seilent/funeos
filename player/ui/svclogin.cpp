@@ -283,24 +283,20 @@ void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     }
 }
 
-void SvcLoginPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+void SvcLoginPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     retry_ = false;
-    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
-    c.set_clip(band);
-    page_ground(c, band);
-    if (!chrome_.draw(c, fonts_, fly, now))
+    c.set_clip(kScreen);
+    page_ground(c, kScreen);
+    if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     std::string count = svc_login_count(login_, now);
     if (!fonts_.draw(c, role::listCount.style(), count.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline), kWhite,
                      alpha256(role::listCount.alpha)))
         retry_ = true;
+    c.set_clip(content_rect());
+    draw_content(c, now, hide_focus);
     c.set_clip(kScreen);
-    if (!fly) {
-        c.set_clip(content_rect());
-        draw_content(c, now, hide_focus);
-        c.set_clip(kScreen);
-    }
     drawn_left_ = svc_login_left(login_, now);
     drawn_shown_ = shown(now);
     drawn_at_ = now;

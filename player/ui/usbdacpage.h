@@ -50,7 +50,7 @@ public:
     void set_state(const UsbDacState& s, int64_t rise, int64_t now);
     void set_rows(const std::vector<SRow>& rows);
     Act event(const Event& e, int64_t now);
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now);
     bool animating(int64_t now) const;

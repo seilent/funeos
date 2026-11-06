@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <ctime>
 #include <deque>
@@ -47,6 +48,7 @@
 #include "navbar.h"
 #include "nowplaying.h"
 #include "overlay.h"
+#include "pagemove.h"
 #include "pages.h"
 #include "pledit.h"
 #include "pulldown.h"
@@ -71,6 +73,15 @@ enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter
 enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
+
+struct WordPath {
+    fx x0 = 0, s0 = kOne, x1 = 0, s1 = kOne;
+    bool on = false;
+    bool operator==(const WordPath& o) const
+    {
+        return on == o.on && (!on || (x0 == o.x0 && s0 == o.s0 && x1 == o.x1 && s1 == o.s1));
+    }
+};
 
 struct StackEntry {
     PageId id = PageId::Hub;
@@ -298,6 +309,9 @@ public:
     const Quickplay& quickplay() const { return qp_; }
     const char* home_sub(const char* name) const;
     Surface page_layer() { return layer_[0].surface(); }
+    Surface move_layer(bool arrive) { return move_buf(arrive ? mv_.arrive : mv_.leave).surface(); }
+    const uint8_t* move_mask(bool arrive);
+    bool move_arrived() const { return mv_.arrive_ok; }
     const Sprite& menu_sprite() const { return menu_sprite_; }
     void shot_prebuild(bool on) { prebuild_on_ = on; }
     void shot_menu_changed() { menu_stale_ = pan_stale_ = full_ = true; }
@@ -364,18 +378,41 @@ public:
         lock_under_ = lock_under_ || lock_shown_;
         if (tiles_.take_first())
             first_art();
+        if (move_.live() && mv_.tile_on)
+            move_tile_art(mv_);
     }
     void fonts_ready();
     bool fonts_busy() const { return off_ || animating(false); }
     void fonts_ui(int64_t now);
     bool copy_hold() const;
     uint32_t snapshots() const { return snapshots_; }
-    uint32_t warm_renders() const { return warm_renders_; }
-    uint32_t turn_renders() const { return turn_renders_; }
-    int64_t turn_shown_at() const { return turn_at_; }
-    fx turn_angle() const { return turn_angle_; }
-    int turn_alpha() const { return turn_alpha_; }
-    void set_turn_reuse(bool on) { turn_reuse_ = on; }
+    static constexpr uint16_t kMoveLeaveGround = 2, kMoveGround = 3, kMoveLeave = 4,
+                              kMoveLeaveChrome = 5, kMoveHome = 6, kMoveArrive = 7, kMoveTile = 8, kMoveChrome = 9,
+                              kMoveWord = 10, kMoveZoom = 11, kMoveLeaveWord = 12, kMoveFade = 13;
+    uint32_t move_renders() const { return move_renders_; }
+    uint32_t move_slices() const { return move_slices_; }
+    int64_t move_shown_at() const { return mv_.shown; }
+    const PageMove& page_move() const { return move_; }
+    bool page_moving() const { return move_.live(); }
+    bool move_boost() const { return move_.live() || phase_ == Phase::NpEnter || phase_ == Phase::NpExit; }
+    void set_move_forms(const MoveForms& f) { forms_ = f; }
+    const Frame& move_frame() const { return move_fr_; }
+    bool move_frame_ok() const { return move_ok_; }
+    bool word_shown() const { return mv_.word_drawn; }
+    bool start_shown() const { return mv_.start_drawn; }
+    size_t word_sets() const;
+    size_t word_area(const std::string& text) const;
+    int word_width(const std::string& text) const;
+    static constexpr size_t kWordResidents = 3;
+    size_t morph_sets() const;
+    size_t fade_sets() const;
+    std::string morph_words() const { return mv_.morph ? mv_.leave_word + "|" + mv_.word : std::string(); }
+    bool morph_leave_shown() const { return mv_.leave_sprite; }
+    bool morph_arrive_shown() const { return mv_.arrive_sprite; }
+    static constexpr size_t kWordArea = board::kWordColor      ? (size_t)1 << 21
+                                        : board::kWordResident ? (size_t)1 << 20
+                                                               : (size_t)1 << 19;
+    uint32_t word_builds() const { return word_builds_; }
     bool holding() const { return hold_at_ >= 0; }
     size_t warm_left() const { return warm_now_.size() + warm_idle_.size(); }
     bool warm_due() const;
@@ -465,10 +502,7 @@ public:
     void shot_press_return(bool on) { press_return_on_ = on; }
     void shot_home_enter(int64_t now) { begin_home_enter(now, 0); }
     void shot_pan_project(int64_t now, fx t, const Surface& dst) { pan_frame_project(now, t, dst); }
-    fx shot_pan_peek(int64_t now) const
-    {
-        return fx_mul(peek_enter_.at(now), kOne - curve(Curve::ExpOut6, peek_exit_.at(now)));
-    }
+    fx shot_pan_peek(int64_t now) const { return peek_enter_.at(now); }
     void shot_pan_form(const PanForm& f)
     {
         pan_form_ = f;
@@ -773,7 +807,7 @@ private:
     struct Item {
         const char* name;
         const char* sub;
-        Tween enter, exit, alpha;
+        Tween enter, alpha;
         int sub_w64 = 0, name_w64 = 0;
     };
     struct Rec {
@@ -787,7 +821,9 @@ private:
     fx watermark_baseline() const;
     int strip_offset(int64_t now) const;
     void home_limit();
+    pos64 home_want(int item) const;
     void home_into(int64_t now);
+    void home_show(int item);
     void home_focus_after_scroll(int64_t now);
     void stream_tick(int64_t now);
     const SvcView* svc_view(const std::string& id) const;
@@ -830,14 +866,12 @@ private:
     bool keys_held(int64_t now) const;
     void replace_page(PageId id, int64_t now);
     void begin_home_enter(int64_t now, int stagger);
-    int exit_span() const;
     void home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar);
     void render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, const Rec& bar, bool show_bar, bool peek,
-                     int watermark_a, int64_t press_at, int peek_a = -1);
+                     int watermark_a, int64_t press_at, int peek_a = -1, bool ground = true, int ring_a = -1);
     Rect draw_home(int64_t now, Presenter& p);
-    void draw_warp(int64_t now, int64_t at, Presenter& p);
     Rect draw_page(int64_t now, Presenter& p);
-    void render_page(PageId id, Canvas& c, int64_t now, fx fly, bool hide_focus);
+    void render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus);
     Rect update_page(PageId id, Canvas& c, int64_t now);
     bool page_animating(PageId id, int64_t now) const;
     const ThumbFade* page_fade(PageId id) const;
@@ -846,9 +880,7 @@ private:
     ThumbFade* page_fade(PageId id) { return const_cast<ThumbFade*>(static_cast<const App*>(this)->page_fade(id)); }
     ThumbFade* top_fade() { return stack_.empty() ? nullptr : page_fade(top()); }
     void push_page(PageId id, int64_t now);
-    void pop_page(int64_t now);
-    enum class Turn { In80, In50, Out50, Out80 };
-    void begin_enter(Turn t, int64_t now, bool junction = false);
+    void pop_page(int64_t now, bool morph = true);
     void settle_phase();
     void hub_select(int64_t now);
     Hub& hub_at(PageId id) { return id == PageId::Search ? search_hub_ : hub_; }
@@ -897,7 +929,7 @@ private:
     void open_rebuild(int64_t now);
     void rebuild_tick(int64_t now);
     BandStep rescan_step() const { return {count_label((uint32_t)hub_.found(), "song", "songs"), true}; }
-    void render_rescan(Canvas& c, int64_t now, fx fly);
+    void render_rescan(Canvas& c, int64_t now, bool bare);
     Rect update_rescan(Canvas& c, int64_t now);
     bool rescan_due(int64_t now) const { return band_due(rescan_band_, now, -1, rescan_step()); }
     void rescan_event(const Event& e, int64_t now);
@@ -1143,6 +1175,7 @@ private:
     bool continuation(const Event& e) const;
     bool motion_input(const Event& e, int64_t now);
     void stack_root(PageId id);
+    StackEntry stack_entry_for(PageId id, PageId src) const;
     void stack_push(PageId id, PageId src);
     void stack_pop();
     void stack_erase(size_t from, size_t to);
@@ -1233,7 +1266,47 @@ private:
     bool ahead_admit(size_t bytes);
     void np_layer(int64_t now);
     void np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now);
-    void warm_page(PageId id, int64_t now, bool all = false);
+    void move_start(MoveKind k, int64_t now);
+    void move_leave();
+    void move_swap(int64_t at);
+    bool move_held(int64_t at) const;
+    void move_slice(int64_t at, bool all);
+    void move_stop();
+    void draw_move(int64_t at, Presenter& p);
+    void move_ops(Frame& f, int64_t at);
+    bool move_paint(const Op& o, Canvas& c);
+    bool move_retargetable();
+    void move_retarget(int64_t now);
+    void move_touch_down(const Event& e);
+    void move_touch(Event& e);
+    LayerBuf& move_buf(int i) { return i ? content_ : layer_[0]; }
+    bool page_gradient(PageId id) const;
+    bool warm_class(PageId id) const;
+    Chrome* chrome_of(PageId id);
+    static bool album_header(PageId id) { return id == PageId::Album || id == PageId::SvcAlbum; }
+    const char* header_word(PageId id);
+    TextStyle header_style(PageId id) const;
+    fx header_alpha(PageId id) const;
+    void header_rest(PageId id, fx& x, fx& y);
+    void move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole);
+    void chrome_warm(PageId id);
+    int home_word(const char* word) const;
+    static WordPath rest_path(fx x) { return WordPath{x, kOne, x, kOne, true}; }
+    uint64_t word_seen_ = 0;
+    struct MorphSide {
+        std::string text;
+        TextStyle st;
+        fx x = 0, y = 0, s = kOne, look = kOne;
+        int pivot = -1;
+    };
+    bool morph_side(PageId id, bool pivot, MorphSide& s);
+    bool morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide& b, WordPath& path);
+    int word_find(const std::string& text, const TextStyle& st, const WordPath& path = {}) const;
+    int word_want(const std::string& text, const TextStyle& st, uint32_t move, bool resident,
+                  const WordPath& path = {});
+    void words_rest(int64_t now);
+    void words_tick();
+    void words_free(uint32_t move);
     void np_dump(fx scale, int cx, int cy);
     void np_precompose();
     void track_text(std::string& artist, std::string& title) const;
@@ -1307,7 +1380,7 @@ private:
     bool back_box(fx x, fx y) const;
     bool np_track() const;
     bool np_target() const;
-    void leave_home(PageId id, int64_t now);
+    void leave_home(PageId id, int64_t now, bool word = false);
     PullDown::Info pulldown_info(int64_t now) const;
     void accept_menu(int64_t now);
     bool menu_moving(int64_t now) const
@@ -1485,7 +1558,6 @@ private:
     bool pivot_key(const Event& e, int64_t now);
     bool pivot_page(PageId id) const;
     const Chrome* page_chrome(PageId id) const;
-    bool turn_target(PageId& id) const;
     bool switch_pivot_of(PageId id, int d, int64_t now);
     void home_pan(int d, int64_t now);
     void key_pan(bool front, int64_t now);
@@ -1573,8 +1645,8 @@ private:
     bool page_full_ = true;
     std::vector<StackEntry> stack_;
     PageId pending_page_ = PageId::Hub, turn_from_ = PageId::Hub;
+    StackEntry pending_entry_;
     bool popping_ = false;
-    Turn turn_ = Turn::In80;
     std::vector<Rec> drawn_;
     Rec bar_drawn_;
     LayerBuf layer_[2];
@@ -1589,7 +1661,6 @@ private:
     int64_t qp_changed_at_ = 0;
     int qp_renders_ = 0;
     bool qp_kept_ = false;
-    std::vector<WarpRow> rows_;
     std::vector<SwivelCol> cols_;
     int touch_item_ = -1;
     Press home_press_;
@@ -1603,7 +1674,7 @@ private:
     bool touch_down_ = false;
     bool retry_ = false;
     bool framing_ = false, snap_owed_ = false, snap_hide_ = false, snap_chrome_ = true;
-    bool turn_owed_ = false, menu_owed_ = false;
+    bool menu_owed_ = false;
     uint32_t snapshots_ = 0, warm_renders_ = 0;
     bool watermark_owed_ = false;
     int64_t drawn_at_ = -1;
@@ -1810,17 +1881,92 @@ private:
         }
     };
     WarmStamp warm_stamp() const;
-    int64_t warm_at_ = -1;
-    PageId warm_id_ = PageId::Hub;
-    WarmStamp warm_stamp_;
-    bool warm_whole_ = false;
-    Buffer turn_buf_;
-    Surface turn_src_;
-    uint32_t turn_gen_ = 0, turn_renders_ = 0;
-    bool turn_reuse_ = true;
-    int64_t turn_at_ = 0;
-    fx turn_angle_ = 0;
-    int turn_alpha_ = 256;
+    uint32_t turn_gen_ = 0;
+    struct WordSet {
+        struct Glyph {
+            uint16_t face = 0;
+            uint32_t gid = 0;
+            int x = 0, y = 0;
+            bool got = false;
+            GlyphRaster r;
+        };
+        struct Raster {
+            int px = 0, w = 0, h = 0, pen = 0, base = 0;
+            std::vector<Glyph> g;
+            std::vector<uint8_t> cov;
+            MipLevel l1;
+            MipBlocks b0;
+            Layer color{0, 0};
+            MipLayer layer;
+        };
+        struct Job {
+            Raster r[2];
+            std::atomic<bool> done{false};
+        };
+        std::string text;
+        TextStyle st;
+        uint32_t move = 0;
+        bool resident = false, ready = false, hold = false;
+        uint64_t seen = 0;
+        WordPath path;
+        Raster r[2];
+        std::shared_ptr<Job> job;
+    };
+    static void word_compose(WordSet::Raster* r);
+    void word_drop(const WordSet& w);
+    struct MoveCtx {
+        PageId from = PageId::Hub, to = PageId::Hub;
+        bool from_home = false, to_home = false;
+        int item = -1, leave = 0, arrive = 1, slice = 0, slices = 2;
+        uint32_t seq = 0;
+        bool leave_owed = false, arrive_ok = false, arrive_owed = false, arrive_on = false;
+        bool swapped = false, held = false, whole = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
+        int64_t swapped_at = -1, shown = -1;
+        std::string word, zoom, leave_word;
+        TextStyle word_st, zoom_st, leave_word_st;
+        bool morph = false, leave_sprite = false, arrive_sprite = false;
+        WordPath morph_path, zoom_path, leave_path;
+        int morph_leave = -1, morph_arrive = -1;
+        int64_t morph_end = 0;
+        fx leave_look = kOne, arrive_look = kOne;
+        struct Fade {
+            std::string text;
+            TextStyle st;
+            WordPath path;
+            fx s = kOne, x = 0, y = 0, a = 0;
+        } fade[2];
+        int64_t fade_at = 0;
+        bool fade_live = false;
+        fx ox = 0, oy = 0, zx = 0, zy = 0, zoom_pen = 0, zoom_base = 0, leave_pen = 0, leave_base = 0, peek = 0;
+        Rect tile_rect;
+        Image tile;
+        std::vector<uint8_t> tile_mask;
+        bool tile_on = false;
+        int tile_px = 0;
+        WarmStamp stamp, leave_stamp;
+        int touch_part = -1;
+        fx touch_s = kOne, touch_ox = 0, touch_oy = 0, touch_dx = 0, touch_dy = 0;
+    };
+    struct MoveSrc : FrameSources {
+        App* app = nullptr;
+        bool layer(uint16_t id, LayerRef& r) const override;
+        bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
+        bool paint(const Op& o, Canvas& c) const override;
+    };
+    PageMove move_;
+    MoveForms forms_ = MoveForms::board();
+    MoveCtx mv_;
+    void move_tile_art(MoveCtx& m);
+    MoveSrc move_src_;
+    Frame move_fr_;
+    bool move_ok_ = true, retargeting_ = false, prewarmed_ = false;
+    int64_t focus_at_ = 0;
+    LayerBuf content_;
+    std::vector<WordSet> words_;
+    bool word_build(WordSet& w);
+    const MipLayer* word_layer(int set, fx s, int& raster);
+    const MipLayer* word_view(WordSet::Raster& r);
+    uint32_t move_renders_ = 0, move_slices_ = 0, word_builds_ = 0, move_seq_ = 0;
     std::vector<Icon> icons_;
     size_t icon_at_ = 0, icon_press_at_ = 0;
     std::deque<Warm> warm_now_, warm_idle_;
@@ -1851,7 +1997,7 @@ private:
 #endif
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
     bool swipe_home_ = false;
-    Tween pan_, peek_enter_, peek_exit_, knob_bar_;
+    Tween pan_, peek_enter_, knob_bar_;
     int64_t knob_at_ = -1;
     int peek_drawn_ = -1, ring_drawn_ = -1;
     Sprite peek_sprite_, menu_sprite_;

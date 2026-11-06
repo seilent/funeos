@@ -55,7 +55,7 @@ public:
 
     DetailPage(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
     virtual ~DetailPage() = default;
-    virtual void render(Canvas& c, int64_t now, fx fly, bool hide_focus) = 0;
+    virtual void render(Canvas& c, int64_t now, bool bare, bool hide_focus) = 0;
     virtual void set_library(std::shared_ptr<const Snapshot> s, int64_t now) = 0;
     virtual void release(int64_t now) { (void)now; }
     virtual Act event(const Event& e, int64_t now) = 0;
@@ -167,7 +167,7 @@ public:
     void open(std::shared_ptr<const Snapshot> s, uint32_t artist, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void release(int64_t now) override;
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     void set_bottom(fx b) override
@@ -287,7 +287,7 @@ public:
     void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now, uint32_t track = kNone);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void release(int64_t now) override;
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
@@ -300,6 +300,9 @@ public:
                 key_ = m.second;
     }
     bool header_hit(fx x, fx y) const;
+    Rect art_rect() const;
+    const Image* art_image() const;
+    void hide_art(bool on) { no_art_ = on; }
     pos64 dock() const { return std::max<pos64>(0, list_.lift() - kept_u(kShrink)); }
     pos64 art_side() const { return (pos64)kept_u(tok::tileL) - std::min<pos64>(list_.lift(), kept_u(kShrink)); }
     pos64 art_top() const { return (pos64)kept_u(tok::albumArtTop) - dock(); }
@@ -319,6 +322,7 @@ private:
 
     uint32_t album_ = kNone;
     int art_drawn_ = -1, art_top_drawn_ = -1, text_drawn_ = -1;
+    bool bare_ = false, no_art_ = false;
     uint64_t key_ = 0;
     TrackRows rows_;
     ListView list_;
@@ -336,6 +340,7 @@ public:
 
 class QueuePage : public DetailPage {
 public:
+    const Chrome& chrome() const { return chrome_; }
     QueuePage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void start();
@@ -348,7 +353,7 @@ public:
         return p && (p->queue_rev() != rev_ || p->slot() != slot_ || p->slots() != slots_ ||
                      p->remote_rev() != remote_rev_);
     }
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }

@@ -54,6 +54,7 @@ std::string fit_path(const std::string& path, int max64, const std::string& dots
                      const std::function<int(const std::string&)>& width64);
 
 constexpr int kPivots = 6;
+constexpr int kAlbumPivot = 1;
 constexpr int kSongPivot = 2;
 constexpr int kGenrePivot = 3;
 constexpr int kListPivot = 4;
@@ -108,7 +109,7 @@ public:
     bool on_now_playing() const { return pivot_ == kListPivot && panes_[pivot_].focus_row() == 0; }
     const Playlist* focused_list() const;
 
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
     void set_scratch(Surface s) { scratch_ = s; }
     void switch_pivot(int p, int64_t now);
     void to_top(int64_t now);
@@ -211,13 +212,15 @@ public:
     void jump(int section, int64_t now);
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const;
     bool target(Kind& k, uint32_t& index) const;
+    bool grid_tile(Rect& r, uint32_t& album, fx& press, int64_t now);
+    void prewarm(int64_t now);
 
 private:
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
     Thumb thumb(int64_t now);
     void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now, int rank);
-    static bool grid_pivot(int p) { return p == 1; }
+    static bool grid_pivot(int p) { return p == kAlbumPivot; }
     bool query_row(int r) const { return set_ == HubSet::Search && r == 0; }
     std::string label_text(const std::string& path);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,

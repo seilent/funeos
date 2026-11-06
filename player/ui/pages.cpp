@@ -189,22 +189,19 @@ void PlaylistsPage::draw_count(Canvas& c, int64_t now)
         retry_ = true;
 }
 
-void PlaylistsPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+void PlaylistsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     retry_ = false;
-    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
-    c.set_clip(band);
-    page_ground(c, band);
-    if (!chrome_.draw(c, fonts_, fly, now))
+    c.set_clip(kScreen);
+    page_ground(c, kScreen);
+    if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     draw_count(c, now);
-    if (!fly) {
-        c.set_clip(content_rect());
-        draw_content(c, now, hide_focus);
-        paint_thumb(c, now);
-        c.set_clip(kScreen);
-        drawn_off_ = list_.offset();
-    }
+    c.set_clip(content_rect());
+    draw_content(c, now, hide_focus);
+    paint_thumb(c, now);
+    c.set_clip(kScreen);
+    drawn_off_ = list_.offset();
     c.set_clip(kScreen);
     drawn_at_ = now;
     dirty_ = retry_ || count_at_ >= 0;
@@ -369,22 +366,19 @@ void ListPage::draw_count(Canvas& c, int64_t now)
         retry_ = true;
 }
 
-void ListPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+void ListPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     retry_ = false;
-    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
-    c.set_clip(band);
-    page_ground(c, band);
-    if (!chrome_.draw(c, fonts_, fly, now))
+    c.set_clip(kScreen);
+    page_ground(c, kScreen);
+    if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     draw_count(c, now);
-    if (!fly) {
-        c.set_clip(content_rect());
-        draw_content(c, now, hide_focus);
-        paint_thumb(c, now);
-        c.set_clip(kScreen);
-        drawn_off_ = list_.offset();
-    }
+    c.set_clip(content_rect());
+    draw_content(c, now, hide_focus);
+    paint_thumb(c, now);
+    c.set_clip(kScreen);
+    drawn_off_ = list_.offset();
     c.set_clip(kScreen);
     drawn_at_ = now;
     dirty_ = retry_ || count_at_ >= 0;
@@ -679,27 +673,24 @@ void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     }
 }
 
-void HistoryPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+void HistoryPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     retry_ = false;
-    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
-    c.set_clip(band);
-    page_ground(c, band);
-    if (!chrome_.draw(c, fonts_, fly, now))
+    c.set_clip(kScreen);
+    page_ground(c, kScreen);
+    if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);
-    bool moving = !fly && (motion_.active(now) || chrome_.moving(now));
-    if (!fly) {
-        Rect area = content_rect();
-        c.set_clip(area);
-        if (motion_.active(now))
-            draw_motion(c, now);
-        else
-            draw_content(c, now, hide_focus);
-        paint_thumb(c, now);
-        c.set_clip(kScreen);
-        drawn_off_ = pane().offset();
-    }
+    bool moving = motion_.active(now) || chrome_.moving(now);
+    Rect area = content_rect();
+    c.set_clip(area);
+    if (motion_.active(now))
+        draw_motion(c, now);
+    else
+        draw_content(c, now, hide_focus);
+    paint_thumb(c, now);
+    c.set_clip(kScreen);
+    drawn_off_ = pane().offset();
     drawn_at_ = now;
     dirty_ = retry_ || moving;
 }

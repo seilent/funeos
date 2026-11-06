@@ -1848,25 +1848,22 @@ void SettingsPage::draw_motion(Canvas& c, int64_t now)
     c.set_clip(keep);
 }
 
-void SettingsPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+void SettingsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     retry_ = false;
-    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
-    c.set_clip(band);
-    page_ground(c, band);
-    if (!chrome_.draw(c, fonts_, fly, now))
+    c.set_clip(kScreen);
+    page_ground(c, kScreen);
+    if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
-    bool moving = !fly && (motion_.active(now) || chrome_.moving(now));
-    if (!fly) {
-        c.set_clip(content_rect());
-        if (motion_.active(now))
-            draw_motion(c, now);
-        else
-            draw_content(c, now, hide_focus);
-        thumb_ = thumb(now);
-        draw_thumb(c, thumb_);
-        drawn_off_ = scroll_.pos();
-    }
+    bool moving = motion_.active(now) || chrome_.moving(now);
+    c.set_clip(content_rect());
+    if (motion_.active(now))
+        draw_motion(c, now);
+    else
+        draw_content(c, now, hide_focus);
+    thumb_ = thumb(now);
+    draw_thumb(c, thumb_);
+    drawn_off_ = scroll_.pos();
     c.set_clip(kScreen);
     drawn_at_ = now;
     dirty_ = retry_ || moving;

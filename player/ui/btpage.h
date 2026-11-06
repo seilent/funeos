@@ -48,7 +48,7 @@ public:
     Act event(const Event& e, int64_t now);
     bool play_key();
     Act back_key() { return header_action(); }
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now);
     bool animating(int64_t now) const;

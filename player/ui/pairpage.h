@@ -39,6 +39,7 @@ private:
 
 class PairPage {
 public:
+    const Chrome& chrome() const { return chrome_; }
     enum class Act { None, Back, Open };
 
     PairPage(Fonts& f, GlyphCache& g) : fonts_(f), glyphs_(g) {}
@@ -54,7 +55,7 @@ public:
     const PairingDraw& pairing() const { return pairing_; }
     Act event(const Event& e, int64_t now);
     Act back_key() { return header_action(); }
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
     bool animating(int64_t now) const;
     bool idle(int64_t now) const { return !touch_down_ && !chrome_.moving(now); }

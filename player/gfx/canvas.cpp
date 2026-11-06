@@ -108,6 +108,10 @@ template <class F, class L> void CanvasT<F, L>::blend(Rect r, uint32_t rgb, int 
 template <class F, class L>
 void CanvasT<F, L>::vgradient(Rect r, uint32_t base, uint32_t over, int a_top, int a_bottom, int y_top, int y_bottom)
 {
+    if (keyed_) {
+        ground(r, base);
+        return;
+    }
     Rect p = r.intersect(clip_);
     if (p.empty())
         return;

@@ -20,6 +20,7 @@ std::string svc_login_address(const std::string& uri);
 
 class SvcLoginPage : public DetailPage {
 public:
+    const Chrome& chrome() const { return chrome_; }
     SvcLoginPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void start();
@@ -41,7 +42,7 @@ public:
     static constexpr int kQrFloorPx = 2;
     static constexpr size_t kCodeLines = 2;
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }

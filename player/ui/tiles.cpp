@@ -152,6 +152,15 @@ const Image* TileCache::get(uint32_t album, int px)
     return fetch(s, px);
 }
 
+const Image* TileCache::peek(uint32_t album, int px)
+{
+    ArtSource s;
+    if (!source(album, s))
+        return nullptr;
+    auto it = map_.find(key(s, px));
+    return it != map_.end() && it->second.ok ? &it->second.img : nullptr;
+}
+
 const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64_t now, int rank)
 {
     ArtSource s;

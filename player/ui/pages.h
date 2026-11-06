@@ -31,6 +31,7 @@ private:
 
 class PlaylistsPage : public DetailPage {
 public:
+    const Chrome& chrome() const { return chrome_; }
     PlaylistsPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void start();
@@ -44,7 +45,7 @@ public:
         return (rows_.player && (rows_.player->slots() != slots_ || rows_.player->origin() != origin_)) ||
                (rows_.favs && rows_.favs->rev() != fav_rev_);
     }
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
@@ -73,6 +74,7 @@ private:
 
 class ListPage : public DetailPage {
 public:
+    const Chrome& chrome() const { return chrome_; }
     ListPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void start();
@@ -84,7 +86,7 @@ public:
     bool writable() const { return writable_; }
     int rows() const { return rows_.count(); }
     void set_player(const Player* p) { rows_.player = p; }
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
@@ -151,7 +153,7 @@ public:
         panes_[1].invalidate();
         dirty_ = true;
     }
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     void set_bottom(fx b) override

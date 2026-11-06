@@ -18,6 +18,8 @@ enum class Curve {
     EaseIn,
     EaseOut,
     PowOut17,
+    CubicOut,
+    SmoothStep,
 };
 
 fx curve(Curve c, fx t);

@@ -41,7 +41,7 @@ public:
     void set_scratch(Surface s) { scratch_ = s; }
     Act event(const Event& e, int64_t now);
     Act back_key() { return Act::Back; }
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus);
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now) { return list_.step(now); }
     bool animating(int64_t now) const;

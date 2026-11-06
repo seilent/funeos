@@ -995,16 +995,16 @@ void SvcPage::draw_rings(Canvas& c, bool hide_focus)
                   on_rings_ && ring_ == i && !hide_focus);
 }
 
-void SvcPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     retry_ = false;
     if (mode_ == Mode::Album) {
         c.set_clip(kScreen);
-        c.fill(kScreen, tok::color_bg);
+        c.ground(kScreen, tok::color_bg);
         {
             Scope scope(Fit::Std, "svc.block");
             Rect clip{px(tok::edge), 0, px(canvas_w() - tok::edge), kPortraitH};
-            bool drawn = draw_album_header(c, fonts_);
+            bool drawn = bare || draw_album_header(c, fonts_);
             drawn = draw_clipped(c, fonts_, role::npArtist.style(), subtitle_, to64(tok::edge), px(tok::npTextTop),
                                  alpha256(role::npArtist.alpha), clip) &&
                     drawn;
@@ -1028,29 +1028,26 @@ void SvcPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
         dirty_ = retry_;
         return;
     }
-    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
-    c.set_clip(band);
+    c.set_clip(kScreen);
     if (mode_ == Mode::Hub)
-        page_ground(c, band);
+        page_ground(c, kScreen);
     else
-        c.fill(band, tok::color_bg);
-    if (!chrome_.draw(c, fonts_, fly, now))
+        c.ground(kScreen, tok::color_bg);
+    if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);
-    if (!fly) {
-        if (mode_ == Mode::Artist) {
-            if (!draw_clipped(c, fonts_, role::detailName.style(), title_, to64(tok::hubEdge), px(tok::detailNameBaseline),
-                              alpha256(role::detailName.alpha), {px(tok::hubEdge), 0, kPortraitW, kPortraitH}))
-                retry_ = true;
-            draw_rings(c, hide_focus);
-        }
-        c.set_clip(content_rect());
-        draw_content(c, now, hide_focus);
-        drawn_off_ = pane().offset();
+    if (mode_ == Mode::Artist) {
+        if (!draw_clipped(c, fonts_, role::detailName.style(), title_, to64(tok::hubEdge), px(tok::detailNameBaseline),
+                          alpha256(role::detailName.alpha), {px(tok::hubEdge), 0, kPortraitW, kPortraitH}))
+            retry_ = true;
+        draw_rings(c, hide_focus);
     }
+    c.set_clip(content_rect());
+    draw_content(c, now, hide_focus);
+    drawn_off_ = pane().offset();
     c.set_clip(kScreen);
     drawn_at_ = now;
-    dirty_ = retry_ || (!fly && chrome_.moving(now));
+    dirty_ = retry_ || chrome_.moving(now);
 }
 
 DetailPage::Act SvcPage::event(const Event& e, int64_t now)

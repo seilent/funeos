@@ -24,6 +24,7 @@ public:
 
 class StreamPage : public DetailPage {
 public:
+    const Chrome& chrome() const { return chrome_; }
     StreamPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void start();
@@ -33,7 +34,7 @@ public:
     const StreamRow* focused() const;
     const StreamRow* picked() const;
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }

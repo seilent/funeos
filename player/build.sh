@@ -357,7 +357,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/conctl.cpp
     link/library.cpp ui/linklib.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/lock.cpp ui/lyroff.cpp ui/marks.cpp ui/nowplaying.cpp
-    ui/keyboard.cpp ui/navbar.cpp ui/overlay.cpp ui/pages.cpp ui/pairpage.cpp ui/player.cpp ui/playing.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
+    ui/keyboard.cpp ui/navbar.cpp ui/overlay.cpp ui/pages.cpp ui/pagemove.cpp ui/pairpage.cpp ui/player.cpp ui/playing.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
     ui/saver.cpp ui/scrollbar.cpp ui/settings.cpp ui/size.cpp ui/streampage.cpp ui/svcpage.cpp ui/svclogin.cpp ui/qr.cpp
     ui/tiles.cpp ui/usbdacpage.cpp ui/wifipage.cpp
     ui/linkset.cpp ui/rowdesc.cpp ui/backup.cpp ui/bootlogo.cpp ui/busydots.cpp ui/frame.cpp
@@ -378,6 +378,7 @@ tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/b
     tools/ptbench.cpp tools/generic.cpp
     gfx/fblogo.cpp)
 mapfile -t generic < "$here/generic.txt"
+[[ $board != v1 ]] || lib+=(sys/cpuboost.cpp)
 if [[ $board == a105 ]]; then
     lib+=(gfx/drm.cpp gfx/glclient.cpp gfx/glpan.cpp gfx/kernels.cpp sys/cpuboost.cpp sys/abdata.cpp sys/boottarget.cpp sys/gpt.cpp sys/setup.cpp sys/a105upt.cpp
         sys/a105update.cpp ui/recoverypage.cpp ui/setuppage.cpp)

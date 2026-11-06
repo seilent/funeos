@@ -443,41 +443,38 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         tiles_.keep(&p, "artist albums", now, p.offset(), !p.moving());
 }
 
-void ArtistPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     retry_ = false;
-    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
-    c.set_clip(band);
-    c.fill(band, tok::color_bg);
-    if (!chrome_.draw(c, fonts_, fly, now))
+    c.set_clip(kScreen);
+    c.ground(kScreen, tok::color_bg);
+    if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);
-    bool moving = !fly && (motion_.active(now) || chrome_.moving(now));
-    if (!fly) {
-        std::string name = snap_ && artist_ < snap_->artists() ? snap_->str(snap_->artist(artist_).name) : "";
-        if (!draw_clipped(c, fonts_, role::detailName.style(), name, to64(tok::hubEdge), px(tok::detailNameBaseline),
-                          alpha256(role::detailName.alpha), {px(tok::hubEdge), 0, kPortraitW, kPortraitH}))
-            retry_ = true;
-        {
-            Scope scope(Fit::Std, "artist.block");
-            draw_rings(c, now, hide_focus);
-            for (int64_t at : swap_at_)
-                if (now - at < (tok::motion_toggle >> kFxBits))
-                    retry_ = true;
-            if (!fonts_.draw(c, role::sectionLabel.style(), "in collection", to64(tok::hubEdge), px(tok::detailLabelBaseline),
-                             kWhite, alpha256(role::sectionLabel.alpha)))
+    bool moving = motion_.active(now) || chrome_.moving(now);
+    std::string name = snap_ && artist_ < snap_->artists() ? snap_->str(snap_->artist(artist_).name) : "";
+    if (!draw_clipped(c, fonts_, role::detailName.style(), name, to64(tok::hubEdge), px(tok::detailNameBaseline),
+                      alpha256(role::detailName.alpha), {px(tok::hubEdge), 0, kPortraitW, kPortraitH}))
+        retry_ = true;
+    {
+        Scope scope(Fit::Std, "artist.block");
+        draw_rings(c, now, hide_focus);
+        for (int64_t at : swap_at_)
+            if (now - at < (tok::motion_toggle >> kFxBits))
                 retry_ = true;
-        }
-        Rect area = content_rect();
-        c.set_clip(area);
-        if (motion_.active(now))
-            draw_motion(c, now);
-        else
-            draw_content(c, now, hide_focus);
-        paint_thumb(c, now);
-        c.set_clip(kScreen);
-        drawn_off_ = pane().offset();
+        if (!fonts_.draw(c, role::sectionLabel.style(), "in collection", to64(tok::hubEdge), px(tok::detailLabelBaseline),
+                         kWhite, alpha256(role::sectionLabel.alpha)))
+            retry_ = true;
     }
+    Rect area = content_rect();
+    c.set_clip(area);
+    if (motion_.active(now))
+        draw_motion(c, now);
+    else
+        draw_content(c, now, hide_focus);
+    paint_thumb(c, now);
+    c.set_clip(kScreen);
+    drawn_off_ = pane().offset();
     drawn_at_ = now;
     dirty_ = retry_ || moving;
 }
@@ -804,11 +801,26 @@ void AlbumPage::draw_header(Canvas& c)
         retry_ = true;
 }
 
+Rect AlbumPage::art_rect() const
+{
+    int side = art_side_px(), ax = std_px(tok::albumArtX), ay = px64(art_top());
+    return Rect{ax, ay, ax + side, ay + side};
+}
+
+const Image* AlbumPage::art_image() const
+{
+    int large = std_px(tok::tileL);
+    const Image* img = snap_ && album_ < snap_->albums() ? tiles_.peek(album_, large) : nullptr;
+    return img && img->w == large ? img : nullptr;
+}
+
 void AlbumPage::draw_art(Canvas& c)
 {
     int side = art_side_px(), ax = std_px(tok::albumArtX), ay = px64(art_top());
     art_drawn_ = side;
     art_top_drawn_ = ay;
+    if (no_art_)
+        return;
     bool ok = snap_ && album_ < snap_->albums();
     int grid = std_px(tok::gridTile), large = std_px(tok::tileL);
     const Image* img = ok && side <= grid ? tiles_.get(album_, grid) : nullptr;
@@ -817,6 +829,11 @@ void AlbumPage::draw_art(Canvas& c)
     if (!img && ok) {
         img = tiles_.get(album_, large);
         if (img && img->w != large)
+            img = nullptr;
+    }
+    if (!img && ok) {
+        img = tiles_.peek(album_, grid);
+        if (img && img->w != grid)
             img = nullptr;
     }
     Rect keep = c.clip();
@@ -834,7 +851,7 @@ bool AlbumPage::header_hit(fx x, fx y) const { return album_header_hit(fonts_, x
 
 void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
-    if (!draw_album_header(c, fonts_))
+    if (!bare_ && !draw_album_header(c, fonts_))
         retry_ = true;
     draw_header(c);
     draw_art(c);
@@ -854,13 +871,14 @@ void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     c.set_clip(keep);
 }
 
-void AlbumPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+void AlbumPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
-    (void)fly;
     retry_ = false;
     c.set_clip(kScreen);
-    c.fill(kScreen, tok::color_bg);
+    c.ground(kScreen, tok::color_bg);
+    bare_ = bare;
     draw_content(c, now, hide_focus);
+    bare_ = false;
     paint_thumb(c, now);
     c.set_clip(kScreen);
     drawn_off_ = list_.offset();
@@ -1052,22 +1070,19 @@ void QueuePage::draw_count(Canvas& c, int64_t now)
         retry_ = true;
 }
 
-void QueuePage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+void QueuePage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     retry_ = false;
-    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
-    c.set_clip(band);
-    page_ground(c, band);
-    if (!chrome_.draw(c, fonts_, fly, now))
+    c.set_clip(kScreen);
+    page_ground(c, kScreen);
+    if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     draw_count(c, now);
-    if (!fly) {
-        c.set_clip(content_rect());
-        draw_content(c, now, hide_focus);
-        paint_thumb(c, now);
-        c.set_clip(kScreen);
-        drawn_off_ = list_.offset();
-    }
+    c.set_clip(content_rect());
+    draw_content(c, now, hide_focus);
+    paint_thumb(c, now);
+    c.set_clip(kScreen);
+    drawn_off_ = list_.offset();
     c.set_clip(kScreen);
     drawn_at_ = now;
     dirty_ = retry_ || count_at_ >= 0;

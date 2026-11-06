@@ -115,7 +115,7 @@ public:
     bool on_rings() const { return on_rings_; }
     int ring() const { return ring_; }
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
-    void render(Canvas& c, int64_t now, fx fly, bool hide_focus) override;
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     void set_bottom(fx b) override;

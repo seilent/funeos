@@ -126,27 +126,24 @@ Thumb EqPage::thumb(int64_t now)
     return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
 }
 
-void EqPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+void EqPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     retry_ = false;
-    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
-    c.set_clip(band);
-    page_ground(c, band);
-    if (!chrome().draw(c, fonts_, fly, now))
+    c.set_clip(kScreen);
+    page_ground(c, kScreen);
+    if (!bare && !chrome().draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);
-    bool moving = !fly && (motion_.active(now) || chrome().moving(now));
-    if (!fly) {
-        c.set_clip(content_rect());
-        if (motion_.active(now))
-            draw_motion(c, now);
-        else if (!eq_pane().draw_content(c, now, hide_focus))
-            retry_ = true;
-        thumb_ = thumb(now);
-        draw_thumb(c, thumb_);
-        c.set_clip(kScreen);
-        drawn_off_ = pane().offset();
-    }
+    bool moving = motion_.active(now) || chrome().moving(now);
+    c.set_clip(content_rect());
+    if (motion_.active(now))
+        draw_motion(c, now);
+    else if (!eq_pane().draw_content(c, now, hide_focus))
+        retry_ = true;
+    thumb_ = thumb(now);
+    draw_thumb(c, thumb_);
+    c.set_clip(kScreen);
+    drawn_off_ = pane().offset();
     drawn_at_ = now;
     for (EqPane& q : panes_)
         q.drawn();

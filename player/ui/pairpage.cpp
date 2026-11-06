@@ -289,24 +289,21 @@ void PairPage::draw_content(Canvas& c, int64_t now)
         retry_ = true;
 }
 
-void PairPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+void PairPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     (void)hide_focus;
     now_ = now;
     refresh_count(now);
     retry_ = false;
-    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
-    c.set_clip(band);
-    page_ground(c, band);
-    if (!chrome_.draw(c, fonts_, fly, now))
+    c.set_clip(kScreen);
+    page_ground(c, kScreen);
+    if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     draw_count(c, now);
     c.set_clip(kScreen);
-    if (!fly) {
-        c.set_clip(content_rect());
-        draw_content(c, now);
-        c.set_clip(kScreen);
-    }
+    c.set_clip(content_rect());
+    draw_content(c, now);
+    c.set_clip(kScreen);
     drawn_secs_ = bt_seconds(m_, now);
     dirty_ = retry_ || chrome_.moving(now);
 }

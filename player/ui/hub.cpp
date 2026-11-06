@@ -1165,25 +1165,22 @@ Thumb Hub::thumb(int64_t now)
     return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
 }
 
-void Hub::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
+void Hub::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     retry_ = false;
-    Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
-    c.set_clip(band);
-    page_ground(c, band);
-    if (!chrome_.draw(c, fonts_, fly, now))
+    c.set_clip(kScreen);
+    page_ground(c, kScreen);
+    if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);
-    bool moving = !fly && (motion_.active(now) || chrome_.moving(now));
-    if (!fly) {
-        if (motion_.active(now))
-            draw_motion(c, now);
-        else
-            draw_content(c, now, hide_focus);
-        thumb_ = thumb(now);
-        draw_thumb(c, thumb_);
-        drawn_off_ = panes_[pivot_].offset();
-    }
+    bool moving = motion_.active(now) || chrome_.moving(now);
+    if (motion_.active(now))
+        draw_motion(c, now);
+    else
+        draw_content(c, now, hide_focus);
+    thumb_ = thumb(now);
+    draw_thumb(c, thumb_);
+    drawn_off_ = panes_[pivot_].offset();
     drawn_at_ = now;
     dirty_ = retry_ || moving;
 }
@@ -1282,6 +1279,39 @@ bool Hub::target(Kind& k, uint32_t& index) const
     const ListView& pane = panes_[pivot_];
     const SectionModel* m = models_[pivot_].get();
     return m && m->count() && m->item(pane.focus_row(), pane.focus_col(), k, index);
+}
+
+bool Hub::grid_tile(Rect& r, uint32_t& album, fx& press, int64_t now)
+{
+    Kind k;
+    if (!grid_pivot(pivot_) || !target(k, album) || k != Kind::Album)
+        return false;
+    ListView& pane = panes_[pivot_];
+    int row = pane.focus_row(), col = pane.focus_col();
+    if (col < 0 || col >= (int)pane.cell_x.size())
+        return false;
+    int x = px(pane.cell_x[col]), top = px64((pos64)tok::page_contentTop + (pos64)row * pane.pitch() - pane.offset());
+    int tile = std_px(tok::gridTile);
+    r = Rect{x, top, x + tile, top + tile};
+    press = pane.press_draw(row, col, now);
+    return true;
+}
+
+void Hub::prewarm(int64_t now)
+{
+    const SectionModel* m = models_[kAlbumPivot].get();
+    const ListView& pane = panes_[kAlbumPivot];
+    if (!m || !m->count())
+        return;
+    int tile = std_px(tok::gridTile), rank = 0, cols = (int)pane.cell_x.size();
+    for (int r = pane.first_visible(); r <= pane.last_visible(); r++)
+        for (int c = 0; c < cols; c++) {
+            Kind k;
+            uint32_t album = kNone;
+            if (m->item(r, c, k, album) && k == Kind::Album)
+                tiles_.ask(album, tile, rank++);
+        }
+    tiles_.keep(&pane, "albums", now, pane.offset(), true);
 }
 
 void Hub::jump(int section, int64_t now)

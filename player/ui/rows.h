@@ -38,8 +38,10 @@ public:
     bool moving(int64_t now) const;
     void land() { at_ = -1000000; }
     int header_w64() const { return header_w64_; }
+    int header_x64() const;
+    const std::string& word() const { return word_; }
     int pivot_x64(int i) const;
-    bool draw(Canvas& c, Fonts& f, fx fly, int64_t now) const;
+    bool draw(Canvas& c, Fonts& f, int64_t now) const;
     int pivot_hit(fx x, fx y) const;
     bool header_hit(fx x, fx y) const;
     void set_header_part(const ChromePart& p) { header_part_ = p; }

@@ -156,19 +156,17 @@ void Chrome::switch_to(int i, int64_t now)
     at_ = now;
 }
 
-bool Chrome::draw(Canvas& c, Fonts& f, fx fly, int64_t now) const
+bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
 {
     bool ok = true;
     Rect keep = c.clip();
-    int fy = fx_round(to_px(fx_mul(fly, tok::motion_headerOutDistance)));
-    int a = alpha256(kOne - fly);
     int row = row64(now);
     if (!header_part_.hidden) {
-        int hy = fy + header_part_.dy;
+        int hy = header_part_.dy;
         c.set_clip(Rect{0, hy, kPortraitW, hy + std_px(tok::pivotTop)}.intersect(keep));
         ok = f.draw(c, role::pageHeader.std_style(), word_.c_str(), header_x64(std_row64(now)) + header_part_.dx64,
                     std_px(tok::page_headerBaseline) + hy, tok::color_pageHeader,
-                    alpha256(fx_mul(role::pageHeader.alpha, header_part_.alpha)) * a >> 8) &&
+                    alpha256(fx_mul(role::pageHeader.alpha, header_part_.alpha))) &&
              ok;
         c.set_clip(keep);
     }
@@ -183,8 +181,8 @@ bool Chrome::draw(Canvas& c, Fonts& f, fx fly, int64_t now) const
         fx on = i == active_ ? (i != from_active_ ? lp : kOne) : i == from_active_ ? kOne - lp : 0;
         fx la = fx_mul(fx_lerp(role::pivotInactive.alpha, role::pivotActive.alpha, on), part.alpha);
         uint32_t rgb = blend_px(tok::color_pivotInactive, kWhite, alpha256(on));
-        ok = f.draw(c, r.style(), names_[i], row + pos64(i) + part.dx64, px(tok::page_pivotBaseline) + fy + part.dy, rgb,
-                    alpha256(la) * a >> 8) &&
+        ok = f.draw(c, r.style(), names_[i], row + pos64(i) + part.dx64, px(tok::page_pivotBaseline) + part.dy, rgb,
+                    alpha256(la)) &&
              ok;
     }
     return ok;
@@ -209,10 +207,12 @@ int Chrome::pivot_hit(fx x, fx y) const
     return -1;
 }
 
+int Chrome::header_x64() const { return header_x64(std64(tok::hubEdge) - std_pos64(active_)); }
+
 bool Chrome::header_hit(fx x, fx y) const
 {
     int64_t x64 = (int64_t)to_px(x) >> 10;
-    int hx = header_x64(std64(tok::hubEdge) - std_pos64(active_));
+    int hx = header_x64();
     return y < kept_u(tok::headerBand) && x64 >= hx && x64 < hx + header_w64_;
 }
 

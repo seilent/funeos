@@ -185,7 +185,7 @@ RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
 void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
 {
     c.set_clip(kScreen);
-    c.vgradient(kScreen, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, kScreen);
     Rect band{0, 0, kPortraitW, px(tok::headerBand)};
     c.set_clip(band);
     fonts_.draw(c, role::hubHeader.style(), title_.c_str(), to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,

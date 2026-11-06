@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include "roles.h"
 #include "tokens.h"
 
 namespace fd {
@@ -43,6 +44,7 @@ constexpr Hues hues()
 constexpr Hues kHues = hues();
 
 int g_hue = (int)(tok::accent_hueDefault >> 16);
+bool g_off = false;
 
 }
 
@@ -55,10 +57,27 @@ int hue_on_grid(int hue)
 
 uint32_t accent_for(int hue) { return kHues.rgb[hue_on_grid(hue) / kStep]; }
 
-uint32_t accent() { return accent_for(g_hue); }
+uint32_t accent() { return g_off ? kWhite : accent_for(g_hue); }
 
 int accent_hue() { return g_hue; }
 
 void set_accent_hue(int hue) { g_hue = hue_on_grid(hue); }
+
+bool accent_off() { return g_off; }
+
+void set_accent_off(bool off) { g_off = off; }
+
+void page_ground(Canvas& c, Rect r)
+{
+    c.vgradient(r, tok::color_bg, accent(), g_off ? 0 : alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+}
+
+bool accent_bold(TextStyle& s)
+{
+    if (!g_off || s.weight == Weight::Bold)
+        return false;
+    s.weight = Weight::Bold;
+    return true;
+}
 
 }

@@ -153,6 +153,7 @@ public:
         ChargeSpeed,
         Hold,
         SwapKeys,
+        AccentOff,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
 #endif

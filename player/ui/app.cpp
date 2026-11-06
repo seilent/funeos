@@ -5482,6 +5482,7 @@ void App::set_prefs(PrefStore* p)
     bt_.role = prefs().bt_role;
     player_prefs(prefs());
     set_accent_hue(prefs().accent_hue);
+    set_accent_off(prefs().accent_off);
     eqs_.load(prefs().eq, prefs().eq_graphic, prefs().eq_preset, prefs().eq_on);
     eq_card_ = card_mounted();
     eqs_.relist(eq_card_);
@@ -5624,8 +5625,9 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     apply_boot_logo(boot, p.boot_logo);
     post_output();
     player_prefs(p);
-    if (p.accent_hue != accent_hue()) {
+    if (p.accent_hue != accent_hue() || p.accent_off != accent_off()) {
         set_accent_hue(p.accent_hue);
+        set_accent_off(p.accent_off);
         turn_gen_++;
         menu_stale_ = pan_stale_ = true;
         qp_dirty();
@@ -6248,7 +6250,7 @@ void App::value_menu(int keep, int64_t now)
     if (settings_.edit_key() == SettingsPage::Key::Accent) {
         std::vector<uint32_t> colors;
         for (const std::string& w : v.words)
-            colors.push_back(accent_for(atoi(w.c_str())));
+            colors.push_back(w == "off" ? kWhite : accent_for(atoi(w.c_str())));
         menu_.swatches(std::move(colors));
     }
 }
@@ -6910,7 +6912,7 @@ void App::apply_clock(int64_t now)
 void App::render_form(Canvas& c, const char* header, const char* line)
 {
     c.set_clip(kScreen);
-    c.vgradient(kScreen, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, kScreen);
     Rect band{0, 0, kPortraitW, std_px(tok::headerBand)};
     c.set_clip(band);
     fonts_.draw(c, role::hubHeader.std_style(), header, (std_to_px(tok::hubEdge) + 512) >> 10,
@@ -6989,7 +6991,7 @@ void App::draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandSte
 {
     Rect bar = mount_bar(top), box = mount_text_box(top);
     for (const Rect& r : {bar, box})
-        busy_surface(c, r, accent());
+        busy_surface(c, r);
     c.set_clip(bar);
     if (fill >= 0) {
         c.blend(bar, kWhite, alpha256(tok::alpha_low));
@@ -7155,7 +7157,7 @@ void App::render_rescan(Canvas& c, int64_t now, fx fly)
 {
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
-    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, band);
     rescan_chrome_.draw(c, fonts_, fly, now);
     c.set_clip(kScreen);
     if (fly)
@@ -16967,7 +16969,7 @@ void App::paint_band(Canvas& c)
     if (top() == PageId::Artist || top() == PageId::Album)
         c.fill(b, tok::color_bg);
     else
-        c.vgradient(b, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+        page_ground(c, b);
 }
 
 void App::draw_nav(Canvas& c, int64_t now)

@@ -72,14 +72,15 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
                               : px(tok::page_contentTop + sz().btStateDrop) + fonts.descent(sz().listCount.style().px);
     lift_ = hint_lines_.empty() ? 0 : std::clamp(last - px(content_bottom()), 0, std::max(0, cy - base / 2 - above));
     cy -= lift_;
+    int ring_a = sweep > 0 && accent_off() ? alpha256(tok::overlayDim) : 256;
     if (scale == kOne) {
-        draw_centered(c, glyphs.ring(d, stroke, press), cx, cy, kWhite, 256);
+        draw_centered(c, glyphs.ring(d, stroke, press), cx, cy, kWhite, ring_a);
         draw_centered(c, glyphs.glyph("bluetooth", d / 2, press), cx, cy, kWhite, 256);
     } else {
         Coverage rc, gc;
         scale_coverage(glyphs.ring(base, stroke, press), d, rc);
         scale_coverage(glyphs.glyph("bluetooth", base / 2, press), d / 2, gc);
-        draw_centered(c, rc, cx, cy, kWhite, 256);
+        draw_centered(c, rc, cx, cy, kWhite, ring_a);
         draw_centered(c, gc, cx, cy, kWhite, 256);
     }
     if (sweep > 0) {
@@ -296,7 +297,7 @@ void PairPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     retry_ = false;
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
-    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, band);
     if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     draw_count(c, now);

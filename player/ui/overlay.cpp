@@ -122,6 +122,12 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         ts.tcase = Case::Mixed;
     int pitch = px(sz().settingsPitch), edge = px(tok::edge);
     int n = model_.count();
+    auto value_style = [&](int i) {
+        TextStyle s = vs;
+        if (i == edit_)
+            accent_bold(s);
+        return s;
+    };
     int title_h = title_.empty() ? 0 : f.ascent(ts.px) + f.descent(ts.px);
     int top, title_base;
     Rect bounds;
@@ -135,7 +141,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         bool mixed = i == mixed_row_ || ((size_t)i < mixed_.size() && mixed_[(size_t)i]);
         int clip_x = kPortraitW - edge;
         if ((size_t)i < values_.size() && !values_[(size_t)i].empty()) {
-            vx[(size_t)i] = to64(canvas_w() - tok::edge) - f.width64(vs, values_[(size_t)i].c_str());
+            vx[(size_t)i] = to64(canvas_w() - tok::edge) - f.width64(value_style(i), values_[(size_t)i].c_str());
             clip_x = (vx[(size_t)i] >> 6) - px(tok::gutter);
         }
         int si = i - lead_;
@@ -230,13 +236,15 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
             fx va = i == edit_ ? kOne
                     : line     ? tok::settingsValueDim
                                : list_.row_alpha(i, now, tok::settingsValueFocused, tok::settingsValueDim);
-            f.draw(c, vs, v.c_str(), vx[(size_t)i], vb, i == edit_ ? accent() : kWhite, alpha256(va));
+            f.draw(c, value_style(i), v.c_str(), vx[(size_t)i], vb, i == edit_ ? accent() : kWhite, alpha256(va));
             clip_x = (vx[(size_t)i] >> 6) - px(tok::gutter);
         }
         if (line || cells_)
             c.set_clip(Rect{0, rt, clip_x, rt + rh}.intersect(keep));
         int si = i - lead_;
         uint32_t ink = i == mark_ ? accent() : kWhite;
+        if (i == mark_ && accent_off())
+            a = kOne;
         if (si >= 0 && (size_t)si < swatches_.size()) {
             int side = s.px, sx = px(tok::edge), sy = rt + (pitch - side) / 2;
             c.set_clip(keep);

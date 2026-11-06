@@ -149,7 +149,7 @@ Rect PlaylistsPage::content_rect() const { return {0, px(tok::queueRowsTop), kPo
 
 void PlaylistsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
-    c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, content_rect());
     if (!status_.empty()) {
         draw_card_status(c, (pos64)list_.top());
         return;
@@ -194,7 +194,7 @@ void PlaylistsPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     retry_ = false;
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
-    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, band);
     if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     draw_count(c, now);
@@ -329,7 +329,7 @@ Rect ListPage::content_rect() const { return {0, px(tok::queueRowsTop), kPortrai
 
 void ListPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
-    c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, content_rect());
     if (rows_.count() == 0) {
         if (ready_)
             draw_line(c, (pos64)list_.top(), "nothing here");
@@ -374,7 +374,7 @@ void ListPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     retry_ = false;
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
-    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, band);
     if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     draw_count(c, now);
@@ -644,7 +644,7 @@ void HistoryPage::draw_motion(Canvas& c, int64_t now)
     }
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
-    c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, area);
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
     if (p.model() && p.model()->count())
         motion_.compose(scratch_, c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now);
@@ -657,7 +657,7 @@ Rect HistoryPage::content_rect() const { return {0, px(tok::page_contentTop), kP
 
 void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
-    c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, content_rect());
     ListView& p = pane();
     int n = p.model() ? p.model()->count() : 0;
     if (!status_.empty()) {
@@ -684,7 +684,7 @@ void HistoryPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     retry_ = false;
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
-    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, band);
     if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     c.set_clip(kScreen);

@@ -209,6 +209,8 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     case K::Accent:
         return range("accentHue", 0, (int)((tok::accent_hueCount >> kFxBits) - 1) * (int)(tok::accent_hueStep >> kFxBits),
                      (int)(tok::accent_hueStep >> kFxBits));
+    case K::AccentOff:
+        return words("accentOff", kind::toggle, true, toggle, toggle_words);
     case K::Brightness:
         return steps("brightness", k, [](int v) { return std::to_string(v) + "%"; });
     case K::Scale:

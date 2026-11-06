@@ -233,6 +233,7 @@ std::string prefs_text(const Prefs& p)
     auto kv = [&](const char* k, const std::string& v) { o += std::string(k) + "=" + v + "\n"; };
     kv("outputPriority", priority_word(p.output_priority));
     kv("volumeStep", std::to_string(p.volume_step));
+    kv("accentOff", p.accent_off ? "on" : "off");
     kv("accentHue", std::to_string(p.accent_hue));
     kv("brightness", std::to_string(p.brightness));
     kv("saverSeconds", std::to_string(p.saver_s));
@@ -466,6 +467,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "statusVolume") {
             if (v == "on" || v == "off")
                 p.status_volume = v == "on";
+        } else if (k == "accentOff") {
+            if (v == "on" || v == "off")
+                p.accent_off = v == "on";
         } else if (k == "saverLyrics") {
             if (v == "on" || v == "off")
                 p.saver_lyrics = v == "on";

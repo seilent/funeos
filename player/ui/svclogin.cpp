@@ -286,7 +286,7 @@ void SvcLoginPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     retry_ = false;
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
-    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, band);
     if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     std::string count = svc_login_count(login_, now);

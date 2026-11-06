@@ -624,6 +624,9 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     auto it = std::find_if(swaps_.begin(), swaps_.end(), [&](const auto& s) { return s.first == k; });
     const std::string& v = it != swaps_.end() && it->second.at >= 0 ? it->second.shown : r.value;
     TextStyle vs = sz().settingsValue.style();
+    bool edit = editing_ && focused;
+    if (edit)
+        accent_bold(vs);
     int right64 = to64(canvas_w() - tok::hubEdge) + shift;
     std::vector<std::string> tl{r.title};
     if (!v.empty() && v.find('\n') == std::string::npos &&
@@ -643,7 +646,6 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
         return ok;
     const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, tl);
     int slot_x = ((x64 + fonts_.width64(ts, wide.c_str())) >> 6) + px(tok::eqValueGap);
-    bool edit = editing_ && focused;
     fx va = fx_lerp(fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix), tok::settingsValueDim, dim);
     fx a = fx_mul(fx_mul(edit ? kOne : va, swap_alpha(k, now)), enter);
     Rect keep = c.clip();

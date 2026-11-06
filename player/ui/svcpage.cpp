@@ -982,7 +982,7 @@ bool SvcPage::shows_art(const std::string& id, const std::string& ref) const
 void SvcPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     if (mode_ == Mode::Hub)
-        c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+        page_ground(c, content_rect());
     draw_rows(c, now, hide_focus);
 }
 
@@ -1031,7 +1031,7 @@ void SvcPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
     if (mode_ == Mode::Hub)
-        c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+        page_ground(c, band);
     else
         c.fill(band, tok::color_bg);
     if (!chrome_.draw(c, fonts_, fly, now))

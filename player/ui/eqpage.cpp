@@ -74,7 +74,7 @@ void EqPage::switch_pivot(int p, int64_t now)
     Canvas sc(scratch_);
     Rect area = content_rect();
     sc.set_clip(area);
-    sc.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(sc, area);
     fonts_.begin_frame(-1);
     eq_pane().draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
@@ -100,7 +100,7 @@ void EqPage::draw_motion(Canvas& c, int64_t now)
     if (motion_.needs_in(now)) {
         Canvas sc(scratch_);
         sc.set_clip(area);
-        sc.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+        page_ground(sc, area);
         uint32_t owed = fonts_.owed_epoch();
         fonts_.begin_frame(-1);
         bool ok = eq_pane().draw_content(sc, now, false);
@@ -111,7 +111,7 @@ void EqPage::draw_motion(Canvas& c, int64_t now)
     }
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
-    c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, area);
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_].list();
     if (p.model() && p.model()->count())
         motion_.compose(scratch_, c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now);
@@ -131,7 +131,7 @@ void EqPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     retry_ = false;
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
-    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, band);
     if (!chrome().draw(c, fonts_, fly, now))
         retry_ = true;
     c.set_clip(kScreen);
@@ -175,7 +175,7 @@ Rect EqPage::update(Canvas& c, int64_t now)
     Rect area = content ? content_rect() : thumb_column(t, thumb_).intersect(content_rect());
     Rect keep = c.clip();
     c.set_clip(area);
-    c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, area);
     if (!eq_pane().draw_content(c, now, false))
         retry_ = true;
     draw_thumb(c, t);

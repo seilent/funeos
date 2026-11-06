@@ -1112,7 +1112,7 @@ Rect QueuePage::content_rect() const { return {0, px(tok::queueRowsTop), kPortra
 
 void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
-    c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, content_rect());
     int n = rows_.count();
     if (!status_.empty()) {
         draw_card_status(c, (pos64)list_.top());
@@ -1162,7 +1162,7 @@ void QueuePage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     retry_ = false;
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
-    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, band);
     if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     draw_count(c, now);

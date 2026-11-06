@@ -109,7 +109,8 @@ std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const 
                                               const std::vector<std::string>& values);
 const std::string& settings_wide_line(Fonts& f, const Role& role, const std::vector<std::string>& lines);
 bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value,
-                         int top, uint32_t rgb, int a256, int& clip_x, bool split = true, int h = -1);
+                         int top, uint32_t rgb, int a256, int& clip_x, bool split = true, int h = -1,
+                         bool edit = false);
 bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vector<std::string>& lines, int top, int a256,
                          int clip_x, int h = -1);
 bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,

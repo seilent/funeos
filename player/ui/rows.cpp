@@ -354,8 +354,11 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     Rect clip{x64 >> 6, top, primary_right, top + h};
     Rect keep = c.clip();
     c.set_clip(z.rect(clip).intersect(keep));
+    TextStyle ts = ps;
+    if (r.accent)
+        accent_bold(ts);
     if (!c.clip().empty())
-        ok = f.draw(c, ps, r.primary.c_str(), x64, base, r.accent ? accent() : kWhite,
+        ok = f.draw(c, ts, r.primary.c_str(), x64, base, r.accent ? accent() : kWhite,
                     r.accent ? 256 : alpha256(alpha), z) && ok;
     c.set_clip(keep);
     if (!r.secondary.empty()) {
@@ -373,7 +376,10 @@ void warm_list_row(const Row& r, std::vector<WarmText>& out)
     }
     warm_add(out, count_role().style(), r.number);
     warm_add(out, count_role().style(), r.trailing);
-    warm_add(out, primary_role(r).style(), r.primary);
+    TextStyle ps = primary_role(r).style();
+    warm_add(out, ps, r.primary);
+    if (r.accent && accent_bold(ps))
+        warm_add(out, ps, r.primary);
     warm_add(out, secondary_role(r).style(), r.secondary);
 }
 
@@ -415,6 +421,7 @@ std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const 
                                               const std::string& value)
 {
     TextStyle ts = role.style(), vs = sz().settingsValue.style();
+    accent_bold(vs);
     int right64 = to64(canvas_w() - tok::hubEdge), end64 = to64(tok::hubEdge) + f.width64(ts, title.c_str());
     auto fits = [&](int w64) { return end64 + (px(tok::gutter) << 6) + w64 <= right64; };
     if (fits(f.width64(vs, value.c_str())))
@@ -438,6 +445,7 @@ std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const 
                                               const std::vector<std::string>& values)
 {
     TextStyle ts = role.style(), vs = sz().settingsValue.style();
+    accent_bold(vs);
     int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6);
     auto fits = [&](int t64, const std::string& v) { return t64 + f.width64(vs, v.c_str()) <= room64; };
     int whole = f.width64(ts, title.c_str());
@@ -474,11 +482,13 @@ const std::string& settings_wide_line(Fonts& f, const Role& role, const std::vec
 }
 
 bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value,
-                         int top, uint32_t rgb, int a256, int& clip_x, bool split, int h)
+                         int top, uint32_t rgb, int a256, int& clip_x, bool split, int h, bool edit)
 {
     if (h < 0)
         h = px(sz().settingsPitch);
     TextStyle ts = role.style(), vs = sz().settingsValue.style();
+    if (edit)
+        accent_bold(vs);
     int right64 = to64(canvas_w() - tok::hubEdge);
     std::vector<std::string> lines =
         split ? settings_value_lines(f, role, title, value) : std::vector<std::string>{value};
@@ -588,7 +598,7 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
     if (battery >= 0) {
         bool low = battery < (tok::batteryLowPercent >> kFxBits);
         uint32_t rgb = low ? accent() : kWhite;
-        if (percent) {
+        if (percent || (low && accent_off())) {
             std::string n = std::to_string(std::min(battery, 100)) + "%";
             int w64 = f.width64(ts, n.c_str());
             ok = f.draw(c, ts, n.c_str(), right * 64 - w64, base, rgb, ta) && ok;

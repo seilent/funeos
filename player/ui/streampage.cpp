@@ -126,7 +126,7 @@ Rect StreamPage::content_rect() const { return {0, px(tok::page_contentTop), kPo
 
 void StreamPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
-    c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, content_rect());
     if (!hide_focus && rows_.count())
         draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
@@ -142,7 +142,7 @@ void StreamPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     retry_ = false;
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
-    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, band);
     if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     if (!fly) {

@@ -536,6 +536,8 @@ void Keyboard::draw_key(Canvas& c, Fonts& f, const Key& k, bool bare)
         return;
     TextStyle ls = role::listPrimary.style();
     ls.tcase = Case::Mixed;
+    if (locked)
+        accent_bold(ls);
     int a = alpha256(tok::alpha_full);
     std::string s = label(k.code);
     if (!s.empty())
@@ -613,7 +615,9 @@ void Keyboard::draw_petal(Canvas& c, Fonts& f, const std::vector<Cell>& cells)
     for (const Cell& cell : cells) {
         Rect r = px_rect(cell.k);
         bool pick = cell.d == pick_;
-        c.fill(r, pick ? accent() : tok::color_tilePressed);
+        c.fill(r, pick ? (accent_off() ? tok::color_bg : accent()) : tok::color_tilePressed);
+        if (pick && accent_off())
+            border(c, r, px(tok::letterTileBorderFocused), kWhite, alpha256(tok::alpha_full));
         centered(c, f, gs, utf8(cell.ch), r, kWhite, alpha256(role::letterGlyph.alpha));
     }
 }

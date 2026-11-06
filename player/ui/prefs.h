@@ -42,6 +42,7 @@ struct Prefs {
     OutputPriority output_priority = OutputPriority::Headphones;
     int volume_step = (int)(tok::volume_stepDefault >> kFxBits);
     int accent_hue = (int)(tok::accent_hueDefault >> kFxBits);
+    bool accent_off = false;
     int brightness = (int)(tok::settings_brightnessDefault >> kFxBits);
     int saver_s = (int)(tok::settings_saverDefault >> kFxBits);
     int screen_off_s = (int)(tok::settings_screenOffDefault >> kFxBits);
@@ -101,7 +102,7 @@ struct Prefs {
 
     bool operator==(const Prefs& o) const
     {
-        return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && brightness == o.brightness &&
+        return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && brightness == o.brightness &&
                saver_s == o.saver_s && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
                lock_knob == o.lock_knob && off_keys == o.off_keys && hold == o.hold && swap_keys == o.swap_keys && boot_logo == o.boot_logo && remote == o.remote && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && saver_lyrics == o.saver_lyrics && saver_drift == o.saver_drift && quickplay == o.quickplay &&

@@ -43,7 +43,10 @@ void warm_grid_row(const Row& r, std::vector<WarmText>& out)
         if (cell.letter) {
             warm_add(out, letter_role().style(), cell.title);
         } else {
-            warm_add(out, caption_role().style(), cell.title);
+            TextStyle cs = caption_role().style();
+            warm_add(out, cs, cell.title);
+            if (cell.accent && accent_bold(cs))
+                warm_add(out, cs, cell.title);
             warm_add(out, caption_role().style(), cell.sub);
         }
     }
@@ -881,8 +884,11 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         const Image* img = cell.album != kNone ? tiles_.get_list(cell.album, tile, &pane, now, rank + i) : nullptr;
         draw_art_tile(c, img, t, focused ? px(tok::focus_border) : 0, z);
         Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
+        TextStyle ts = cs;
+        if (cell.accent)
+            accent_bold(ts);
         int ta = cell.accent ? 256 : alpha256(focused ? tok::alpha_full : caption_role().alpha);
-        draw_text(c, cs, cell.title, x * 64, top + tile + px(tok::tileCaptionDrop), ta, cap, z,
+        draw_text(c, ts, cell.title, x * 64, top + tile + px(tok::tileCaptionDrop), ta, cap, z,
                   cell.accent ? accent() : kWhite);
         draw_text(c, cs, cell.sub, x * 64, top + tile + px(tok::tileCaptionDrop + tok::tileCaptionPitch),
                   alpha256(caption_role().alpha), cap, z);
@@ -927,7 +933,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
     Rect edge{0, area.y0 - px(tok::focus_border), kPortraitW, px(content_bottom())};
     Rect keep = c.clip();
     c.set_clip(edge.intersect(keep));
-    c.vgradient(edge, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, edge);
     c.set_clip(area.intersect(keep));
     if (!status_.empty() && set_ != HubSet::Search) {
         draw_text(c, role::quickplayHint.style(), status_, to64(tok::hubEdge),
@@ -1017,6 +1023,7 @@ void Hub::warm_track(const std::string& title, const std::string& artist, std::v
     Row r;
     r.primary = title;
     r.secondary = artist;
+    r.accent = true;
     warm_list_row(r, out);
 }
 
@@ -1139,7 +1146,7 @@ void Hub::draw_motion(Canvas& c, int64_t now)
     }
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
-    c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, area);
     int shown = motion_.entering(now) ? pivot_ : from_pivot_;
     const ListView& pane = panes_[shown];
     if (pane.model() && pane.model()->count())
@@ -1163,7 +1170,7 @@ void Hub::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     retry_ = false;
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
-    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, band);
     if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     c.set_clip(kScreen);

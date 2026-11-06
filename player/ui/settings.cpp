@@ -19,6 +19,7 @@ namespace {
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
+constexpr int kAccentOff = -1;
 int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
 const char* kPivotNames[] = {"output", "effects", "library", "display", "screens", "power", "connect", "system"};
@@ -955,6 +956,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::WhenIdle:
         return {1, 0};
     case Key::Accent:
+        c.push_back(kAccentOff);
         for (int i = 0; i < (int)(tok::accent_hueCount >> kFxBits); i++)
             c.push_back(i * (int)(tok::accent_hueStep >> kFxBits));
         return c;
@@ -1081,7 +1083,7 @@ int SettingsPage::get(Key k, const Prefs& p) const
     case Key::SwapKeys:
         return p.swap_keys;
     case Key::Accent:
-        return p.accent_hue;
+        return p.accent_off ? kAccentOff : p.accent_hue;
     default:
         return 0;
     }
@@ -1225,7 +1227,11 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         p.swap_keys = v != 0;
         break;
     case Key::Accent:
-        p.accent_hue = v;
+        p.accent_off = v == kAccentOff;
+        if (!p.accent_off)
+            p.accent_hue = v;
+        else if (editing_ && edit_key_ == Key::Accent)
+            p.accent_hue = original_.accent_hue;
         break;
     default:
         break;
@@ -1239,7 +1245,7 @@ SettingsPage::Values SettingsPage::values(Key k) const
     std::vector<std::string> w = row_desc(k, info_.bt_role).words;
     if (k == Key::Accent)
         for (int h : c)
-            w.push_back(std::to_string(h));
+            w.push_back(h == kAccentOff ? "off" : std::to_string(h));
     if (c.empty() || w.size() < c.size())
         return out;
     if (k == Key::OutputPriority) {
@@ -1732,7 +1738,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
             fx a = fx_mul(edit ? kOne : va, swap_alpha(sw, now));
             const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
             ok = draw_settings_value(c, fonts_, role::pageRowTitle, wide, v, y, edit ? accent() : kWhite, alpha256(a),
-                                     clip_x, true, h) &&
+                                     clip_x, true, h, edit) &&
                  ok;
         }
     }
@@ -1748,7 +1754,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
 
 void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
-    c.vgradient(content_rect(), tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, content_rect());
     auto settle = [&](Swap& s) {
         if (s.at >= 0 && now - s.at >= ms_of(tok::motion_valueChange)) {
             s.shown = s.next;
@@ -1801,7 +1807,7 @@ void SettingsPage::draw_motion(Canvas& c, int64_t now)
     }
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
-    c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, area);
     bool in = motion_.entering(now);
     pos64 off = in ? scroll_.pos() : from_off_;
     const std::vector<fx>& tops = in ? in_tops_ : from_tops_;
@@ -1821,7 +1827,7 @@ void SettingsPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     retry_ = false;
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
-    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, band);
     if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     bool moving = !fly && (motion_.active(now) || chrome_.moving(now));

@@ -255,7 +255,7 @@ void WifiPage::switch_pivot(int p, int64_t now)
     Canvas sc(scratch_);
     Rect area = content_rect();
     sc.set_clip(area);
-    sc.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(sc, area);
     fonts_.begin_frame(-1);
     draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
@@ -457,7 +457,7 @@ void WifiPage::draw_motion(Canvas& c, int64_t now)
     if (motion_.needs_in(now)) {
         Canvas sc(scratch_);
         sc.set_clip(area);
-        sc.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+        page_ground(sc, area);
         bool keep = retry_;
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
@@ -470,7 +470,7 @@ void WifiPage::draw_motion(Canvas& c, int64_t now)
     }
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
-    c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, area);
     motion_.compose(scratch_, c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now);
     c.set_clip(keep);
 }
@@ -487,7 +487,7 @@ void WifiPage::render(Canvas& c, int64_t now, fx fly, bool hide_focus)
     retry_ = false;
     Rect band = fly ? Rect{0, 0, kPortraitW, px(tok::pivotBottom)} : kScreen;
     c.set_clip(band);
-    c.vgradient(band, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, band);
     if (!chrome_.draw(c, fonts_, fly, now))
         retry_ = true;
     c.set_clip(kScreen);
@@ -533,7 +533,7 @@ Rect WifiPage::update(Canvas& c, int64_t now)
     Rect area = content ? content_rect() : thumb_column(t, thumb_).intersect(content_rect());
     Rect keep = c.clip();
     c.set_clip(area);
-    c.vgradient(area, tok::color_bg, accent(), alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, area);
     draw_content(c, now, false);
     draw_thumb(c, t);
     c.set_clip(keep);

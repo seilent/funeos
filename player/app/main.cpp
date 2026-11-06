@@ -2552,6 +2552,14 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
     }
+    auto accent_off_at = std::find(f.begin() + 1, f.end(), "accentoff");
+    if (accent_off_at != f.end()) {
+        f.erase(accent_off_at);
+        Prefs pr = shot_prefs.get();
+        pr.accent_off = true;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+    }
     std::string kind = f[0];
     bool still = false;
     if (kind == "saver" || kind == "lysaver") {
@@ -2782,14 +2790,15 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         acts.push_back({at, [how, pane, redraw](int t) {
                             ListView& l = pane();
                             const ListModel* m = l.model();
-                            int n = m ? m->count() : 0, r = how == "@end" ? n - 1 : how[1] == '#' ? -1 : atoi(how.c_str() + 1);
-                            for (int k = 0; how[1] == '#' && how.size() > 2 && k < n; k++) {
+                            bool row_n = how.size() > 1 && how[1] >= '0' && how[1] <= '9';
+                            int n = m ? m->count() : 0, r = how == "@end" ? n - 1 : row_n ? atoi(how.c_str() + 1) : -1;
+                            std::string title = how.substr(1);
+                            std::replace(title.begin(), title.end(), '_', ' ');
+                            for (int k = 0; r < 0 && (how[1] != '#' || how.size() > 2) && k < n; k++) {
                                 Row row;
                                 m->fill(k, row);
-                                if (row.number == how.substr(2)) {
+                                if (how[1] == '#' ? row.number == how.substr(2) : row.primary == title)
                                     r = k;
-                                    break;
-                                }
                             }
                             if (r < 0 || r >= n) {
                                 fprintf(stderr, "funeos: shot focus %s not found\n", how.c_str());
@@ -3497,7 +3506,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     } else if (kind == "home") {
         seed(f.size() > 1 ? f[1] : "");
         if (f.size() > 2 && f[2] == "off") {
-            Prefs pr;
+            Prefs pr = shot_prefs.get();
             pr.quickplay = false;
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
@@ -4056,7 +4065,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             if (m == "day")
                 shot_wall = kShotNovWall;
             if (m == "hour12") {
-                Prefs pr;
+                Prefs pr = shot_prefs.get();
                 pr.clock = ClockMode::H12;
                 shot_prefs.set(pr, 0);
                 app.set_prefs(&shot_prefs);
@@ -4256,12 +4265,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     } else if (kind == "clock") {
         std::vector<std::string> fl(f.size() > 2 ? f.begin() + 2 : f.end(), f.end());
         auto has = [&fl](const char* w) { return std::find(fl.begin(), fl.end(), w) != fl.end(); };
-        Prefs pr;
+        Prefs pr = shot_prefs.get();
         pr.clock = has("12h") ? ClockMode::H12 : has("off") ? ClockMode::Off : ClockMode::H24;
         pr.battery_percent = has("percent");
         pr.status_volume = has("vol");
-        if (max30)
-            pr.max_volume = 30;
         if (pr.status_volume)
             player.set_volume(200, 0);
         shot_prefs.set(pr, 0);
@@ -4695,6 +4702,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             end = 3900;
         } else {
             end = move(2600, 2, [&app]() -> ListView& { return app.hub().pane(); }, [&app] { app.hub().invalidate(); }) + 1000;
+            if (f.size() > 4 && f[3] == "play" && f[4] == "up") {
+                key(end, Ev::KnobSelect);
+                key(end + 1000, Ev::KnobCcw);
+                end += 2000;
+            }
         }
     } else if (kind == "folders") {
         enter_hub(kFolderPivot);
@@ -5765,7 +5777,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             y = kPairRingY;
         } else if (ring == "pairapp") {
             app.set_bt(&shot_bt_send);
-            Prefs pr;
+            Prefs pr = shot_prefs.get();
             pr.companion = true;
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
@@ -6344,7 +6356,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             end = 1000 + ms;
         } else if (kind == "btpair") {
             std::string how = f.size() > 2 ? f[2] : "idle";
-            Prefs pr;
+            Prefs pr = shot_prefs.get();
             pr.companion = true;
             if (std::find(f.begin(), f.end(), "off10") != f.end())
                 pr.screen_off_s = 10;
@@ -6440,7 +6452,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         std::string how = fl.empty() ? "empty" : fl[0];
         app.set_dev_keyboard(true);
         if (flag("lime") || flag("yellow")) {
-            Prefs pr;
+            Prefs pr = shot_prefs.get();
             pr.accent_hue = flag("lime") ? 90 : 60;
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
@@ -6835,7 +6847,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }
         end = at + num(1, 500);
     } else {
-        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play]|:play]], hub:MS:empty:PIVOT, "
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|t10|cjk|accent|qj], added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
@@ -6847,8 +6859,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home|seek|full], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
-                        "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S; "
-                        "N of hub, folders, artist, album and queue is also @ROW, @end or @#NUMBER\n");
+                        "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF; "
+                        "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER or @TITLE (_ for a space)\n");
         return 2;
     }
     if ((kind == "hub" || kind == "folders" || kind == "history" || kind == "plview") && f.back() == "play" && !lit) {

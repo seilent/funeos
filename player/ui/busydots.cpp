@@ -2,6 +2,7 @@
 
 #include <cmath>
 
+#include "accent.h"
 #include "roles.h"
 
 namespace fd {
@@ -30,10 +31,10 @@ int busy_dot_x(Rect bar, int dot, int64_t t)
     return bar.x0 + (int)(busy_dot_at(lt) * (bar.x1 - bar.x0) / 100.0);
 }
 
-void busy_surface(Canvas& c, Rect r, uint32_t accent)
+void busy_surface(Canvas& c, Rect r)
 {
     c.set_clip(r);
-    c.vgradient(kScreen, tok::color_bg, accent, alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+    page_ground(c, kScreen);
 }
 
 void busy_dots(Canvas& c, Rect bar, uint32_t accent, int64_t t)

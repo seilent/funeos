@@ -44,6 +44,8 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
             d.words.erase(d.words.begin());
         }
         out.push_back({(int)s.pivot, std::move(d), s.title, s.value});
+        if (s.key == K::Accent)
+            out.push_back({(int)s.pivot, row_desc(K::AccentOff, info.bt_role), "accent off", p.accent_off ? "on" : "off"});
         if (s.key == K::UsbMode && board::kUacFeedback && board::kUsbCleared) {
             out.push_back({(int)s.pivot, row_desc(K::UsbFeedback, info.bt_role), "usb dac feedback",
                            p.usb_feedback ? "on" : "off"});

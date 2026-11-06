@@ -138,7 +138,8 @@ cmd_unpack() {
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/v1 bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
     local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id mtd bb
-    local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt"
+    local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/selawksl.ttf"
+        "$o/fonts/OFL.txt"
         "$o"/fonts/NotoSansArabic-*.ttf "$o"/fonts/NotoSansHebrew-*.ttf "$o/fonts/NotoSansArabic-OFL.txt"
         "$o/fonts/NotoSansHebrew-OFL.txt")
     for f in "$o/mips/funeos" "$o/mips/funeos-fbmsg" "$o/mips/funeos-fatck" "$o/mips/funeos-syncfs" \
@@ -395,7 +396,7 @@ listing() {
 }
 
 cmd_verify() {
-    local bad s92 p type mode from base want have got id
+    local bad s92 p type mode from base want have got id faces f
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run build/v1/fw.sh pack"
     kernel_check
@@ -527,6 +528,12 @@ cmd_verify() {
         die "card.opts does not turn exFAT delayed metadata off"
     [[ ,$("$repo/build/lib/vfatopts.sh" v1), != *,nodelayed_meta,* ]] || die "vfat.opts carries nodelayed_meta, vfat refuses it"
     echo "fw-v1: S92 starts funeos.sh, the launcher runs adbon first, adb and recovery tools in place"
+    faces=$(sed -n 's/^const char\* kFaceFiles\[Fonts::kPrimFaces\] = {\(.*\)};$/\1/p' "$repo/player/gfx/font.cpp" | tr -d '",')
+    [[ -n $faces ]] || die "no kFaceFiles list in player/gfx/font.cpp"
+    for f in $faces; do
+        sudo -n test -s "$t/rn/usr/share/funeos/fonts/$f" || die "usr/share/funeos/fonts/$f, a face Fonts::open needs, is not in the image"
+    done
+    echo "fw-v1: usr/share/funeos/fonts holds the player's faces $faces"
     for f in "${mtdtools[@]}"; do
         sudo -n cmp -s "$t/rn/usr/sbin/$f" "$dir/gen/usr/sbin/$f" || die "usr/sbin/$f is not the build/pkg/mtd-utils.sh one"
         ! sudo -n cmp -s "$t/rn/usr/sbin/$f" "$dir/rootfs/usr/sbin/$f" || die "usr/sbin/$f is the stock one"

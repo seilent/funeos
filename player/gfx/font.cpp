@@ -42,7 +42,8 @@ constexpr int kPuts = 96;
 constexpr unsigned long kSquashfsMagic = 0x73717368;
 constexpr uint64_t kCopyBlock = 131072;
 
-const char* kFaceFiles[3] = {"selawkl.ttf", "selawk.ttf", "selawkb.ttf"};
+const char* kFaceFiles[Fonts::kPrimFaces] = {"selawkl.ttf", "selawk.ttf", "selawkb.ttf", "selawksl.ttf"};
+static_assert((int)Weight::SemiLight + 1 == Fonts::kPrimFaces);
 
 uint32_t next_cp(const char*& s)
 {
@@ -300,11 +301,16 @@ void Fonts::lock_face(Face& f)
 bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallback)
 {
     bool ok = true;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < kPrimFaces; i++) {
         prim_[i].path = dir + "/" + kFaceFiles[i];
         bool got = load(prim_[i], false);
         prim_[i].state.store(got ? 1 : -1, std::memory_order_release);
-        if (!got) {
+        if (got)
+            continue;
+        if (i == (int)Weight::SemiLight) {
+            prim_at_[i] = (int)Weight::Light;
+            fprintf(stderr, "funeos: font %s missing, %s used\n", prim_[i].path.c_str(), kFaceFiles[prim_at_[i]]);
+        } else {
             fprintf(stderr, "funeos: font %s missing\n", prim_[i].path.c_str());
             ok = false;
         }
@@ -451,11 +457,11 @@ bool Fonts::start_worker()
     return true;
 }
 
-Fonts::Face& Fonts::face(int i) { return i < 3 ? prim_[i] : fall_[(size_t)i - 3]; }
+Fonts::Face& Fonts::face(int i) { return i < kPrimFaces ? prim_[i] : fall_[(size_t)(i - kPrimFaces)]; }
 
 bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
 {
-    int p = (int)w;
+    int p = prim_at_[(int)w];
     if (prim_[p].state.load(std::memory_order_acquire) == 1) {
         gid = stbtt_FindGlyphIndex(prim_[p].info, (int)cp);
         if (gid) {
@@ -480,7 +486,7 @@ bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
             continue;
         gid = stbtt_FindGlyphIndex(f.info, (int)cp);
         if (gid) {
-            fi = 3 + (int)i;
+            fi = kPrimFaces + (int)i;
             return true;
         }
     }
@@ -491,7 +497,7 @@ bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
 
 bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
 {
-    int p = (int)w;
+    int p = prim_at_[(int)w];
     fi = -1;
     gid = 0;
     if (prim_[p].state.load(std::memory_order_acquire) == 1) {
@@ -512,7 +518,7 @@ bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
             continue;
         gid = stbtt_FindGlyphIndex(f.info, (int)cp);
         if (gid) {
-            fi = 3 + (int)i;
+            fi = kPrimFaces + (int)i;
             return true;
         }
     }
@@ -613,7 +619,7 @@ Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any)
 Fonts::Glyph* Fonts::raster(Cache& c, uint64_t key, int fi, int px, int gid, float factor)
 {
     rasters_++;
-    if (fi >= 3)
+    if (fi >= kPrimFaces)
         fallback_rasters_++;
     return insert(c, key, make(fi, px, gid, factor), true);
 }
@@ -662,9 +668,9 @@ Fonts::Glyph* Fonts::glyph(int fi, int px, int gid, int x, int y, bool& pending,
     uint64_t key = key_of(0, fi, px, gid);
     if (Glyph* g = find(plain_, key))
         return g;
-    if (fi >= 3)
+    if (fi >= kPrimFaces)
         misses_++;
-    if (th_.joinable() && fi >= 3 && budget_ >= 0) {
+    if (th_.joinable() && fi >= kPrimFaces && budget_ >= 0) {
         ask(key, need_, need_ == Need::Visible, false, x, y);
         miss = true;
         return nullptr;
@@ -699,9 +705,9 @@ Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, int x, int y, bool& 
     got = key(b);
     if (Glyph* g = find(scaled_, got))
         return g;
-    if (fi >= 3)
+    if (fi >= kPrimFaces)
         misses_++;
-    bool later = th_.joinable() && fi >= 3;
+    bool later = th_.joinable() && fi >= kPrimFaces;
     if (later) {
         bool whole = budget_ < 0;
         ask(got, whole ? Need::Visible : need_, whole || need_ == Need::Visible, whole, x, y);
@@ -937,7 +943,7 @@ bool Fonts::outside(const Rect& clip, int baseline, const TextStyle& st, const c
     for (const Face& f : prim_)
         if (f.state.load(std::memory_order_acquire) == 1)
             take(f);
-    bool ascii = printable(s) && prim_[(int)st.weight].state.load(std::memory_order_acquire) == 1;
+    bool ascii = printable(s) && prim_[prim_at_[(int)st.weight]].state.load(std::memory_order_acquire) == 1;
     for (const Face& f : fall_) {
         if (f.ranged)
             continue;
@@ -1224,8 +1230,8 @@ void Fonts::preload()
     std::lock_guard<std::mutex> lk(mu_);
     for (size_t i = 0; i < fall_.size(); i++)
         if (fall_[i].state.load(std::memory_order_acquire) == 0 &&
-            std::find(loads_.begin(), loads_.end(), 3 + (int)i) == loads_.end())
-            loads_.push_back(3 + (int)i);
+            std::find(loads_.begin(), loads_.end(), kPrimFaces + (int)i) == loads_.end())
+            loads_.push_back(kPrimFaces + (int)i);
     cv_.notify_one();
 }
 
@@ -1517,11 +1523,14 @@ bool Fonts::covers(uint32_t cp) const
 
 int Fonts::face_state(int i) const
 {
-    const Face& f = i < 3 ? prim_[i] : fall_[(size_t)i - 3];
+    const Face& f = i < kPrimFaces ? prim_[i] : fall_[(size_t)(i - kPrimFaces)];
     return f.state.load(std::memory_order_acquire);
 }
 
-std::string Fonts::face_file(int i) const { return base_of(i < 3 ? prim_[i].path : fall_[(size_t)i - 3].path); }
+std::string Fonts::face_file(int i) const
+{
+    return base_of(i < kPrimFaces ? prim_[i].path : fall_[(size_t)(i - kPrimFaces)].path);
+}
 
 int Fonts::ascent(int px) const
 {

@@ -16,7 +16,14 @@ struct Role {
     TextStyle std_style() const { return {weight, std_text_px(size), fx_round(std_to_px(tracking) * 64), tcase}; }
 };
 
-constexpr Weight weight_of(const char* s) { return s[0] == 'L' ? Weight::Light : s[0] == 'B' ? Weight::Bold : Weight::Regular; }
+constexpr Weight weight_of(std::string_view s)
+{
+    if (s == "Light")
+        return Weight::Light;
+    if (s == "Bold")
+        return Weight::Bold;
+    return s == "SemiLight" ? Weight::SemiLight : Weight::Regular;
+}
 constexpr Case case_of(const char* s) { return s[0] == 'l' ? Case::Lower : s[0] == 'u' ? Case::Upper : Case::Mixed; }
 
 #define FD_ROLE(n, track) \

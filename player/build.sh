@@ -243,7 +243,7 @@ deps() {
     fi
     fetch "$font_url" "$cache/Selawik_Release.zip" "$font_sha"
     mkdir -p "$out/fonts"
-    unzip -o -q -j "$cache/Selawik_Release.zip" selawkl.ttf selawk.ttf selawkb.ttf -d "$out/fonts"
+    unzip -o -q -j "$cache/Selawik_Release.zip" selawkl.ttf selawk.ttf selawkb.ttf selawksl.ttf -d "$out/fonts"
     fetch "$ofl_url" "$cache/Selawik-LICENSE.txt" "$ofl_sha"
     cp "$cache/Selawik-LICENSE.txt" "$out/fonts/OFL.txt"
     fetch "$noto_ar_url" "$cache/$noto_ar.zip" "$noto_ar_sha"

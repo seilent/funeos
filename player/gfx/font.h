@@ -30,7 +30,7 @@ constexpr int kGlyphCap = 24;
 constexpr int kPressGlyphCap = 48;
 constexpr int kQuietMs = 500;
 
-enum class Weight { Light, Regular, Bold };
+enum class Weight { Light, Regular, Bold, SemiLight };
 enum class Case { Lower, Upper, Mixed };
 enum class Need { Hold, Visible, Predicted, Warm };
 
@@ -79,6 +79,7 @@ inline void warm_add(std::vector<WarmText>& out, const TextStyle& st, const std:
 class Fonts {
 public:
     static constexpr uint64_t kCopyItem = 0xFFull << 56;
+    static constexpr int kPrimFaces = 4;
 
     Fonts();
     ~Fonts();
@@ -171,7 +172,7 @@ public:
     size_t layout_bytes() const { return lru_bytes_; }
     uint32_t layouts() const { return layouts_; }
     uint32_t hb_objects() const { return hb_made_; }
-    size_t face_count() const { return 3 + fall_.size(); }
+    size_t face_count() const { return kPrimFaces + fall_.size(); }
     int face_state(int i) const;
     std::string face_file(int i) const;
 #ifndef FD_ALSA
@@ -283,7 +284,8 @@ private:
     int pick(int64_t now, int64_t& until) const;
     static float factor(int px, int bucket);
 
-    Face prim_[3];
+    Face prim_[kPrimFaces];
+    int prim_at_[kPrimFaces] = {0, 1, 2, 3};
     std::deque<Face> fall_;
     Cache plain_, scaled_;
     int budget_ = -1, press_budget_ = -1;

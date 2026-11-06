@@ -48,9 +48,10 @@ EOF
 
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$ovl/player
-    local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
+    local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/selawksl.ttf"
+        "$o/fonts/OFL.txt")
     [[ -f $o/mips/funeos && -f $o/mips/funeos-fatck && -f $o/mips/funeos-syncfs && -f $o/mips/funeos-fwsig && -f $o/seq &&
-        -f ${fonts[0]} && -f ${fonts[1]} && -f ${fonts[2]} && -f ${fonts[3]} ]] || { echo "fw: no player build in $o, run player/build.sh mips" >&2; exit 1; }
+        -f ${fonts[0]} && -f ${fonts[1]} && -f ${fonts[2]} && -f ${fonts[3]} && -f ${fonts[4]} ]] || { echo "fw: no player build in $o, run player/build.sh mips" >&2; exit 1; }
     if [[ $(cat "$o/seq") != 0 ]]; then
         compgen -G "$repo/build/sign/fw-keys/*.pub" > /dev/null || { echo "fw: release version with no build/sign/fw-keys key" >&2; exit 1; }
         python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "$o/mips/funeos" "$o/mips/funeos-fwsig" ||

@@ -105,7 +105,8 @@ inputs() {
     done
     BOARD=a105 FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
     avb=$("$repo/build/a105/avb/tools.sh")
-    fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/OFL.txt")
+    fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/selawksl.ttf"
+        "$o/fonts/OFL.txt")
     fall=("$o/fallback/default.otf" "$o/fallback/Korean.ttf")
     local f
     for f in "${tools[@]/#/$o/a64/}" "$o/seq" "${fonts[@]}" "${fall[@]}" "$o/ca/ca.der" "$o/ca/ca.idx"; do
@@ -687,7 +688,7 @@ EOF
 }
 
 cmd_verify() {
-    local t=$dir/verify bad p type mode from src got want n a m i dn dp dv
+    local t=$dir/verify bad p type mode from src got want n a m i dn dp dv faces f rd
     kernel_check
     inputs
     release_keys
@@ -845,6 +846,15 @@ EOF
     echo "fw-a105: system.img holds exactly the $(wc -l < "$dir/a105.files") built entries, owner 0:0, modes and contents as built, no setuid or setgid"
     fall_check "$t/rn/usr/resource/fonts"
     echo "fw-a105: usr/resource/fonts default.otf and Korean.ttf, sha256 as the player/build.sh pins"
+    faces=$(sed -n 's/^const char\* kFaceFiles\[Fonts::kPrimFaces\] = {\(.*\)};$/\1/p' "$repo/player/gfx/font.cpp" | tr -d '",')
+    [[ -n $faces ]] || die "no kFaceFiles list in player/gfx/font.cpp"
+    for f in $faces; do
+        [[ -s $t/rn/usr/share/funeos/fonts/$f ]] || die "usr/share/funeos/fonts/$f, a face Fonts::open needs, is not in system.img"
+        for rd in "$dir/ramdisk.files" "$dir/ramdisk-b.files"; do
+            grep -q "^\./usr/share/funeos/fonts/$f f " "$rd" || die "usr/share/funeos/fonts/$f, a face Fonts::open needs, is not in ${rd##*/}"
+        done
+    done
+    echo "fw-a105: usr/share/funeos/fonts in system.img and both recovery ramdisks holds the player's faces $faces"
     awk -F: '$2 !~ /^[*!]/ {f = 1} END {exit f}' "$t/rn/etc/shadow" || die "/etc/shadow leaves a password unlocked"
     awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
     grep -q '^-rwxr-xr-x 0/0 .* squashfs-root/usr/bin/funeos-gl$' "$t/list" || die "usr/bin/funeos-gl is not 0:0 755"

@@ -32,7 +32,7 @@ inline constexpr Token kTokens[] = {
     {"type.albumHeader.case", "upper", "case", 0},
     {"type.albumHeader.alpha", "1.0", "alpha", 65536},
     {"type.homeItem.size", "39.7", "u", 2601779},
-    {"type.homeItem.style", "Light", "style", 0},
+    {"type.homeItem.style", "SemiLight", "style", 0},
     {"type.homeItem.case", "lower", "case", 0},
     {"type.homeItem.alpha", "1.0", "alpha", 65536},
     {"type.homeItem.alphaDim", "0.6", "alpha", 39322},

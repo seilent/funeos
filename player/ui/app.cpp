@@ -5929,9 +5929,7 @@ SettingsInfo App::settings_info() const
 
 bool App::codec_pending() const
 {
-    if (bt_.role == BtRole::Receiver)
-        return bt_.codec_pending;
-    if (prefs().bt_codec_headphones == BtCodec::Auto)
+    if (bt_.role == BtRole::Receiver || prefs().bt_codec_headphones == BtCodec::Auto)
         return false;
     std::string want = lower(codec_word(prefs().bt_codec_headphones));
     for (const BtPcm& c : bt_.pcms)

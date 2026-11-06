@@ -65,7 +65,7 @@ Captured on the AP80.
 - Crossfeed, off by default. Settings > Effects > Crossfeed
 - Tube stage, off by default. Settings > Effects > Tube
 - Stereo width, 50% to 200%, off by default. Settings > Effects > Stereo width
-- Bluetooth in: phone audio with track info and cover art, LDAC (TempoTec V1, HiBy R1)
+- Bluetooth in: phone audio with track info and cover art, LDAC (TempoTec V1, HiBy R1, Sony NW-A105). When the player connects the phone it uses the codec set in Bluetooth > Settings > Codec, else the best one the phone has. A phone that connects on its own keeps its codec
 - The Bluetooth page connects the last used phone. Some phones stop a stream the player starts; the player then waits for the phone to connect. A stream the player starts runs at 48 kHz or lower
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC, reconnects after a dropout. Off with Bluetooth > Settings > Bluetooth
 - Headphones and cars pair from Bluetooth > Headphones > Search, or from their own screen while Bluetooth > Pairing is open

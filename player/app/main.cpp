@@ -1215,8 +1215,6 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
         m.players.clear();
         m.last_phone_name = has("long") ? "An Extremely Long Phone Name That Clips" : "Pixel 8";
     }
-    if (has("pending"))
-        m.codec_pending = true;
     return m;
 }
 

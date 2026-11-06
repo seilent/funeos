@@ -48,14 +48,28 @@ constexpr int64_t kBtHandoffMs = 3000;
 extern const char* const kBtSinkUuid;
 extern const char* const kBtSourceUuid;
 
+struct BtSep {
+    std::string path, codec;
+};
+
+struct BtRx {
+    bool started = false, selecting = false, readd = false, removed = false, ok = false;
+    bool retrying = false, retried = false;
+    uint32_t call = 0, recover = 0;
+    std::string from, to, failed;
+    int64_t by = -1, sep_at = -1, idle_at = -1, sent_at = -1, check_at = -1, recover_by = -1, drop_by = -1;
+};
+
 struct BtDevice {
-    std::string path, address, alias;
+    std::string path, address, alias, modalias;
     uint32_t cls = 0;
     bool paired = false, trusted = false, connected = false, resolved = false, avrcp = false;
     std::vector<std::string> uuids;
     int64_t connected_at = -1, paired_at = -1, avrcp_at = -1;
     bool window_paired = false, checked = false;
     bool absolute = false, by_run = false, by_call = false;
+    std::vector<BtSep> seps;
+    BtRx rx;
 };
 
 struct BtConDevice {
@@ -81,7 +95,7 @@ struct BtPlayer {
 };
 
 struct BtModel {
-    bool safe = false, up = false, off = false, switching = false, role_switch = false, codec_pending = false;
+    bool safe = false, up = false, off = false, switching = false, role_switch = false;
     bool live = false, stopped = false, output_bt = true;
     BtRole role = BtRole::Receiver;
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
@@ -237,6 +251,9 @@ public:
     static int bluealsa_v(int pct);
     static int initial_pct(int v);
     static int initial_arg(const std::string& s);
+    static std::vector<std::string> receiver_tiers(BtCodec c, bool apple, bool ldac);
+    static bool apple_source(const BtDevice& d);
+    static std::string sep_codec(int codec, const std::vector<uint8_t>& caps);
 
 private:
     struct Switch {
@@ -278,7 +295,7 @@ private:
         int64_t until = -1;
     };
     enum class Kind { Loss, Boot, Phone, Once };
-    enum class Origin { Loss, Entry, Tap, Wake };
+    enum class Origin { Loss, Entry, Tap, Wake, Recover };
     enum class Kept { None, Connect, Search, Pair };
     struct Run {
         bool active = false, acl = false, event = false, a2dp = false, tried = false, once = false, user = false;
@@ -289,6 +306,11 @@ private:
         int step = 0, busy = 0;
         uint32_t call = 0;
         int64_t lost_at = 0, at = -1, audio_by = -1, held_at = -1;
+    };
+    struct RxMem {
+        std::set<std::string> refused;
+        std::map<std::string, int> fails;
+        std::deque<int64_t> sent;
     };
     struct Write {
         uint32_t id = 0;
@@ -416,8 +438,22 @@ private:
     bool initial_echo(const BtPcm& c, const std::vector<uint8_t>& v, int64_t now);
     int pcm_v(const BtPcm& c, int n) const;
     int64_t window_end(const BtPcm& c) const;
-    void transport_ended(int64_t now);
     void finish_suspend();
+    const BtPcm* sink_of(const std::string& dev) const;
+    RxMem& rx_mem(const BtDevice& d);
+    bool rx_idle(const BtDevice& d) const;
+    bool rx_selecting(const std::string& except) const;
+    void rx_start(BtDevice& d, int64_t now);
+    int64_t rx_due(const BtDevice& d) const;
+    void rx_tick(BtDevice& d, int64_t now);
+    void rx_decide(BtDevice& d, int64_t now);
+    void rx_reply(BtDevice& d, uint32_t id, const BtReply& r, int64_t now);
+    void rx_fail(BtDevice& d, bool record);
+    void rx_check(BtDevice& d, int64_t now);
+    void rx_lost(BtDevice& d, int64_t now);
+    void rx_strand(const BtDevice& d, int64_t now);
+    void rx_abandon(const std::string& keep, int64_t now);
+    void rx_clear();
     void pcm_ready(BtPcm& c);
     static const char* codec_name(BtCodec c);
 
@@ -458,6 +494,7 @@ private:
     uint32_t profile_call_ = 0, power_call_ = 0;
     std::deque<int64_t> conns_;
     std::map<std::string, Write> writes_;
+    std::map<std::string, RxMem> rx_mem_;
     std::deque<BtEvent> ev_;
     std::deque<int64_t> restarts_;
     BtRow row_ = BtRow::Init;

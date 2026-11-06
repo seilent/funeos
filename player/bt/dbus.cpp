@@ -380,7 +380,7 @@ void BtDbus::on_done(Pending* p, DBusMessage* r)
                 dict(&ie, in.props, "");
                 std::string f = iface;
                 (f == "org.bluez.Adapter1" || f == "org.bluez.MediaPlayer1" || f == "org.bluealsa.PCM1" ||
-                         f == "org.bluez.MediaControl1"
+                         f == "org.bluez.MediaControl1" || f == "org.bluez.MediaEndpoint1"
                      ? later
                      : first)
                     .push_back(in);

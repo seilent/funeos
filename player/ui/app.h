@@ -158,7 +158,8 @@ public:
     {
         return over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard ? menu_.bounds() : Rect{};
     }
-    bool animating() const;
+    bool animating(bool pan = true) const;
+    bool saver_panning() const { return animating() && !animating(false); }
     Phase phase() const { return phase_; }
     PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back().id; }
     const char* page_name() const;
@@ -354,7 +355,6 @@ public:
         np_.invalidate();
         artist_.invalidate();
         album_.invalidate();
-        saver_.invalidate();
         svc_page_.invalidate();
         svc_artist_.invalidate();
         svc_album_.invalidate();
@@ -363,7 +363,7 @@ public:
             first_art();
     }
     void fonts_ready();
-    bool fonts_busy() const { return off_ || animating(); }
+    bool fonts_busy() const { return off_ || animating(false); }
     void fonts_ui(int64_t now);
     bool copy_hold() const;
     uint32_t snapshots() const { return snapshots_; }
@@ -442,6 +442,7 @@ public:
     {
         menu_stale_ = peek_stale_ = true;
         over_dirty_ = over_dirty_ || over_ != Over::None;
+        saver_.invalidate();
         full_redraw();
     }
     bool shot_pan_layers(bool front, int64_t now) { return pan_layers(front, now); }
@@ -491,6 +492,7 @@ public:
     void shot_toggle_lyrics(int64_t now) { lyrics_toggle_key(now, false); }
     void shot_toast(int64_t now, const std::string& title, const std::string& body) { toast_.show(now, title, body); }
     void shot_show_saver(int64_t now) { show_saver(now); }
+    void shot_saver_artist(std::string a) { shot_saver_artist_ = std::move(a); }
     void shot_nav_strip(int64_t now) { strip_.show(now); }
     void shot_idle_hook(std::function<void()> f) { idle_hook_ = std::move(f); }
     uint32_t snap_copies() const { return snap_copies_; }
@@ -1037,6 +1039,8 @@ private:
     bool saver_armed() const;
     void show_saver(int64_t now);
     void hide_saver(int64_t now);
+    void saver_cover_drop();
+    void land_saver();
     void saver_text();
     bool saver_event(const Event& e, int64_t now);
     void draw_saver(int64_t now, Presenter& p);
@@ -1633,6 +1637,9 @@ private:
     bool idle_hold_ = false, con_active_ = false, con_hold_ = false;
     int holds_ = 0, phone_holds_ = 0, seek_holds_ = 0;
     bool saver_touch_ = false;
+#ifndef FD_ALSA
+    std::string shot_saver_artist_;
+#endif
     std::shared_ptr<const PlaylistSet> lists_, pending_lists_;
     std::string lists_sub_ = kListsNone;
     bool idx_wait_ = false;

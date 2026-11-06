@@ -41,7 +41,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::Resume: return "restores the queue at power on";
     case K::AutoNp: return "opens now playing as a list starts";
     case K::Size: return "UI scale, restarts";
-    case K::SaverDrift: return "slowly moves the saver around";
+    case K::SaverDrift: return "pans the artist and title";
     case K::Quickplay: return "the tile panel left of home";
     case K::ArtistPhoto: return "drawn behind now playing";
     case K::NavButton: return "assignable button on the nav bar";

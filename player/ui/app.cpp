@@ -267,7 +267,7 @@ App::App(Fonts& fonts, TileCache& tiles)
       rows_(kPortraitW), cols_(kPortraitH), np_(fonts, tiles, glyphs_),
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
-      saver_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), usb_dac_page_(fonts),
+      saver_(fonts), qp_(fonts, tiles), bt_page_(fonts, glyphs_), usb_dac_page_(fonts),
       pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_), stream_page_(fonts, tiles, glyphs_),
       svc_page_(fonts, tiles, glyphs_, SvcPage::Mode::Hub), svc_artist_(fonts, tiles, glyphs_, SvcPage::Mode::Artist),
       svc_album_(fonts, tiles, glyphs_, SvcPage::Mode::Album), svc_login_(fonts, tiles, glyphs_)
@@ -336,7 +336,6 @@ void App::start(int64_t now)
     np_.set_phone(&phone_view_, bt_present_ ? &tap_ : nullptr);
     np_.set_art(&art_);
     np_.set_lyrics(&lyrics_);
-    saver_.set_phone_art(&art_, &phone_);
     artist_.start();
     album_.start();
     queue_.start();
@@ -1457,7 +1456,7 @@ void App::start_icons()
 
 bool App::icon_due() const
 {
-    return icon_at_ < icons_.size() && !off_ && !animating() &&
+    return icon_at_ < icons_.size() && !off_ && !animating(false) &&
            (icon_at_ < icon_press_at_ || (!fonts_.warm_queued() && warm_idle_.empty()));
 }
 
@@ -2322,10 +2321,8 @@ bool App::svc_cover_of(uint32_t track, std::string& id, std::string& ref) const
 
 void App::svc_art_ready(const std::string& id, const std::string& ref)
 {
-    if (np_.shown_service() == id && np_.shown_art() == ref) {
+    if (np_.shown_service() == id && np_.shown_art() == ref)
         np_.invalidate();
-        saver_.invalidate();
-    }
     if (qp_.shows_art(id, ref))
         qp_dirty();
     for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
@@ -4765,7 +4762,7 @@ void App::lift_opener(int64_t now)
 
 void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now, int lead)
 {
-    saver_.land();
+    land_saver();
     saver_touch_ = false;
     dialog_ = k;
     dialog_items_ = std::move(items);
@@ -4827,7 +4824,7 @@ void App::enter_power_off(bool update, int64_t now)
         pull_.dismiss();
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
-    saver_.land();
+    land_saver();
     cancel_touch();
     po_ = true;
     full_redraw();
@@ -5293,18 +5290,24 @@ void App::saver_text()
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     uint32_t t = player_ ? player_->track() : kNone;
+    std::string title, artist;
     if (phone_track_) {
-        saver_.set_track(kNone, phone_view_.title, phone_view_.artist, "from " + phone_view_.name, true);
+        title = phone_view_.title;
+        artist = phone_view_.artist;
     } else if (lib && t < lib->tracks()) {
         const LibTrack& tr = lib->track(t);
-        saver_.set_track(t, lib->str(tr.title), lib->str(tr.artist),
-                         tr.album < lib->albums() ? lib->str(lib->album(tr.album).title) : "");
+        title = lib->str(tr.title);
+        artist = lib->str(tr.artist);
     } else if (remote_track(t)) {
         TrackView v = player_->info(t);
-        saver_.set_track(kNone, v.title, v.artist, v.album);
-    } else {
-        saver_.set_track(kNone, "", "", "");
+        title = v.title;
+        artist = v.artist;
     }
+#ifndef FD_ALSA
+    if (!shot_saver_artist_.empty())
+        artist = shot_saver_artist_;
+#endif
+    saver_.set_track(title, artist, phone_track_, now_);
     std::string line;
     if (!phone_track_ && lib && t == lyrics_.track && !lyrics_.pending && !lyr_hidden_ && !lyrics_.lines.empty()) {
         int i = lrc_at(lyrics_.lines, player_->position_ms());
@@ -5336,6 +5339,7 @@ void App::show_saver(int64_t now)
     snapshot_page(now, false, false);
     fonts_.begin_frame(kGlyphCap);
     saver_text();
+    saver_.set_ground(np_.backdrop_ref(), now);
     saver_.show(now);
 }
 
@@ -5344,10 +5348,29 @@ void App::hide_saver(int64_t now)
     if (!saver_.shown())
         return;
     saver_.hide(now);
+    saver_cover_drop();
+    log_info("funeos: saver hide icons %zu of %zu, warm idle %zu, warm queued %d, font copy %d\n", icon_at_,
+             icons_.size(), warm_idle_.size(), fonts_.warm_queued(), fonts_.copying());
     if (pair_due_)
         pair_lit_ = now;
     snapshot_page(now, false, false);
     fonts_.begin_frame(kGlyphCap);
+}
+
+void App::saver_cover_drop()
+{
+    if (cover_shown_ && !bd_want_ && !cover_view()) {
+        np_.drop_backdrop();
+        cover_shown_ = 0;
+    }
+}
+
+void App::land_saver()
+{
+    bool was = saver_.visible(now_);
+    saver_.land();
+    if (was)
+        saver_cover_drop();
 }
 
 bool App::saver_event(const Event& e, int64_t now)
@@ -5415,6 +5438,7 @@ void App::draw_saver(int64_t now, Presenter& p)
             fonts_.begin_frame(-1);
             Canvas lc = layer_canvas(layer_[1]);
             saver_.render(lc, now);
+            saver_.invalidate();
             fonts_.begin_frame(kGlyphCap);
         }
         p.begin_full();
@@ -5427,20 +5451,28 @@ void App::draw_saver(int64_t now, Presenter& p)
             toast_.draw(c, fonts_, now);
         }
         p.present(kScreen);
-        if (!saver_.shown() && !saver_.moving(now))
+        if (!saver_.shown() && !saver_.moving(now)) {
+            saver_.release();
             full_redraw();
+        }
         return;
     }
     bool toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
-    if (!saver_.stale(now) && !toast)
+    Rect r = toast ? kScreen : saver_.damage(now);
+    if (r.empty())
         return;
-    p.begin_full();
+    if (r.y0 == 0 && r.y1 == kPortraitH)
+        p.begin_full();
+    else
+        p.begin_cover(r);
     Canvas c(p.draw_target());
-    saver_.render(c, now);
+    saver_.render(c, now, r);
     toast_drawn_ = toast_.visible(now);
-    if (toast_drawn_)
+    if (toast_drawn_) {
+        c.set_clip(r);
         toast_.draw(c, fonts_, now);
-    p.present(kScreen);
+    }
+    p.present(r);
 }
 
 void App::set_prefs(PrefStore* p)
@@ -8195,7 +8227,7 @@ void App::open_keyboard(KbRequest r, int64_t now)
 {
     if (!page_settled() || over_ != Over::None || storage_)
         return;
-    saver_.land();
+    land_saver();
     saver_touch_ = false;
     begin_overlay(Over::Keyboard, now);
     kbd_.open(std::move(r));
@@ -9919,7 +9951,7 @@ void App::open_guard(PageId mode, GuardGo go, int64_t now)
     guard_go_ = go;
     exit_hold_ = false;
     hide_toast();
-    saver_.land();
+    land_saver();
     saver_touch_ = false;
     nav_rep_ = nav_rep_bit_ = 0;
     menu_.open(Menu::Dialog, guard_title(mode), {guard_line()}, now, true, 0);
@@ -11603,7 +11635,6 @@ void App::warm_track(uint32_t t, uint32_t ahead, Need n, bool toast)
     np_.warm(v.artist, v.album, v.title, next, l);
     Hub::warm_track(v.title, v.artist, l);
     VolumeHud::warm(v.artist, v.title, l);
-    Saver::warm(v.title, v.artist, v.album, l);
     warm_list(std::move(l), n);
 }
 
@@ -11728,7 +11759,7 @@ void App::warm_tick(int64_t now)
 
 bool App::warm_idle_due() const
 {
-    return !warm_idle_.empty() && !off_ && !animating() && fonts_.faces_ready() && fonts_.queued() < kWarmBacklog;
+    return !warm_idle_.empty() && !off_ && !animating(false) && fonts_.faces_ready() && fonts_.queued() < kWarmBacklog;
 }
 
 void App::warm_pass(std::deque<Warm>& q, bool idle)
@@ -12312,6 +12343,10 @@ void App::tick_at(int64_t now)
         show_saver(now);
     if (saver_.shown())
         saver_text();
+    if (saver_.visible(now))
+        saver_.set_ground(np_.backdrop_ref(), now);
+    else
+        saver_.release();
     if (status_shown()) {
         int64_t minute = (wall_ ? wall_() : (int64_t)time(nullptr)) / 60;
         if (minute != status_minute_ || prefs().clock != status_mode_) {
@@ -12433,7 +12468,8 @@ int64_t App::wake_step() const
     if (saver_armed())
         take(last_input_ + (int64_t)prefs().saver_s * 1000);
     if (saver_.shown() && !off_) {
-        take(saver_.wake_at(now_));
+        if (over_ == Over::None && !saver_.stale(now_))
+            take(saver_.wake_at(now_));
         take(now_ + 1000);
         if (prefs().saver_lyrics)
             take(saver_line_due());
@@ -12664,6 +12700,8 @@ bool App::cover_view() const
 {
     if (phone_track())
         return false;
+    if (saver_.shown() && !bd_want_)
+        return true;
     if (phase_ == Phase::Np || phase_ == Phase::NpEnter)
         return np_.lyrics_shown();
     if (phase_ == Phase::NpExit)
@@ -12910,7 +12948,7 @@ void App::ahead_tick(int64_t now)
     }
     ahead_wait_ = false;
     ahead_due_ = -1;
-    if (t.empty() || susp || off_ || animating() || prebuild_due(now) || icon_at_ < icon_press_at_ ||
+    if (t.empty() || susp || off_ || animating(false) || prebuild_due(now) || icon_at_ < icon_press_at_ ||
         fonts_.warm_queued() || (fonts_.copying() && !copy_hold()) || tiles_.visible_pending() ||
         !tiles_.service_idle() || !tiles_.service_waiting() || tiles_.ahead_running() || library_pending() ||
         (sys_ && sys_->card_changing()) || storage_)
@@ -13476,7 +13514,7 @@ void App::screen_off(int64_t now)
     np_.end_slide();
     cancel_touch();
     reset_presses();
-    saver_.land();
+    land_saver();
     saver_touch_ = false;
     settings_.confirm(now);
     eq_.confirm();
@@ -13519,7 +13557,7 @@ void App::wake(int64_t now)
     log_info("funeos: screen on at %lld\n", (long long)now);
 }
 
-bool App::animating() const
+bool App::animating(bool pan) const
 {
     if (held_due_)
         return true;
@@ -13576,7 +13614,7 @@ bool App::animating() const
     if ((usb_pending_ || update_pending_ || row_return_.kind) && page_settled())
         return true;
     if (saver_.visible(now_))
-        return saver_.moving(now_) || saver_.stale(now_) || toast_.moving(now_) ||
+        return saver_.moving(now_) || saver_.stale(now_, pan) || toast_.moving(now_) ||
                toast_drawn_ != toast_.visible(now_);
     if (storage_ && page_settled())
         return page_full_ || mount_due(now_);
@@ -14753,7 +14791,7 @@ void App::frame_at(int64_t now, Presenter& p)
             pull_.dismiss();
             over_ = Over::None;
         }
-        saver_.land();
+        land_saver();
         storage_ = wanted;
         storage_form_ = storage_form();
         mount_band_.t0 = -1;
@@ -15819,8 +15857,6 @@ void App::take_bt(const BtModel& m, int64_t now)
         np_.invalidate();
         album_.invalidate();
     }
-    if (phone_.img != was.img)
-        saver_.invalidate();
     if (over_ == Over::Volume && phone_track_) {
         std::string artist, title;
         track_text(artist, title);
@@ -15854,7 +15890,6 @@ BtArtTarget App::art_target()
     if (art_.serial) {
         art_ = PhoneArt();
         np_.invalidate();
-        saver_.invalidate();
     }
     return t;
 }
@@ -15990,7 +16025,6 @@ void App::phone_art(BtArtEvent e)
         art_.h = e.h;
     }
     np_.invalidate();
-    saver_.invalidate();
 }
 
 void App::bt_event(const BtEvent& e, int64_t now)

@@ -33,7 +33,7 @@ Captured on the AP80.
 - Lyrics offset per song, from -60 s to +60 s in 100 ms steps. Tap the lyrics in lyrics mode > Offset
 - Current lyric line on the saver. Settings > Screens > Saver lyrics
 - Hebrew and Arabic lyrics read right to left
-- Saver drift on or off. Settings > Screens > Saver drift
+- Saver pans the artist and title over the artist photo, the song's cover when there is none. Settings > Screens > Saver drift
 - Saver off. Settings > Screens > Saver
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
 - The playlist being played shows in the accent

@@ -37,6 +37,7 @@ namespace {
 
 constexpr size_t kJobCap = 256;
 constexpr size_t kJobGrow = 256;
+constexpr int kDirect = 0xFE;
 constexpr int kWarmNice = 10;
 constexpr int kPuts = 96;
 constexpr unsigned long kSquashfsMagic = 0x73717368;
@@ -567,6 +568,71 @@ Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor)
     return g;
 }
 
+GlyphRaster Fonts::direct(int fi, int px, int gid)
+{
+    direct_rasters_++;
+    Glyph g = make(fi, px, gid, 1.0f);
+    return {g.w, g.h, g.xoff, g.yoff, std::move(g.rot)};
+}
+
+bool Fonts::glyph_box(int fi, int px, int gid, Rect& box)
+{
+    Face& f = face(fi);
+    if (f.state.load(std::memory_order_acquire) != 1)
+        return false;
+    float sc = stbtt_ScaleForMappingEmToPixels(f.info, (float)px);
+    stbtt_GetGlyphBitmapBox(f.info, gid, sc, sc, &box.x0, &box.y0, &box.x1, &box.y1);
+    if (box.x1 <= box.x0 || box.y1 <= box.y0)
+        box = {};
+    return true;
+}
+
+void Fonts::ask_direct(int fi, int px, int gid)
+{
+    if (th_.joinable())
+        ask(key_of(kDirect, fi, px, gid), Need::Predicted, false, false, -1, -1);
+}
+
+bool Fonts::take_direct(int fi, int px, int gid, GlyphRaster& out)
+{
+    if (!th_.joinable())
+        return false;
+    uint64_t key = key_of(kDirect, fi, px, gid);
+    std::lock_guard<std::mutex> lk(mu_);
+    for (size_t i = 0; i < direct_done_.size(); i++)
+        if (direct_done_[i].job.key == key) {
+            Glyph& g = direct_done_[i].g;
+            out = {g.w, g.h, g.xoff, g.yoff, std::move(g.rot)};
+            direct_done_.erase(direct_done_.begin() + (long)i);
+            return true;
+        }
+    return false;
+}
+
+void Fonts::drop_direct(int fi, int px, int gid)
+{
+    if (!th_.joinable())
+        return;
+    uint64_t key = key_of(kDirect, fi, px, gid);
+    std::lock_guard<std::mutex> lk(mu_);
+    auto is = [key](const auto& v) { return v.key == key; };
+    jobs_.erase(std::remove_if(jobs_.begin(), jobs_.end(), is), jobs_.end());
+    direct_done_.erase(
+        std::remove_if(direct_done_.begin(), direct_done_.end(), [key](const Done& d) { return d.job.key == key; }),
+        direct_done_.end());
+    if (busy_on_ && busy_.key == key)
+        busy_.dropped = true;
+}
+
+size_t Fonts::direct_held() const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    size_t n = 0;
+    for (const Done& d : direct_done_)
+        n += d.g.rot.size();
+    return n;
+}
+
 Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any)
 {
     auto at = c.map.find(key);
@@ -973,6 +1039,7 @@ void Fonts::ask(uint64_t key, Need n, bool owed, bool kept, int x, int y)
             j.need = n;
         j.owed = j.owed || owed;
         j.kept = j.kept || kept;
+        j.dropped = false;
         if (n == Need::Visible) {
             j.asked = frame_;
             j.x = x;
@@ -989,6 +1056,8 @@ void Fonts::ask(uint64_t key, Need n, bool owed, bool kept, int x, int y)
             renew(done_[i].job);
             found = true;
         }
+    for (size_t i = 0; i < direct_done_.size() && !found; i++)
+        found = direct_done_[i].job.key == key;
     for (size_t i = 0; i < jobs_.size() && !found; i++)
         if (jobs_[i].key == key) {
             renew(jobs_[i]);
@@ -1365,10 +1434,14 @@ void Fonts::run()
         }
         if (gate_)
             gate_(k);
-        Glyph g = make(key_face(k), key_px(k), key_gid(k), factor(key_px(k), key_bucket(k)));
-        worker_rasters_++;
+        bool direct = key_bucket(k) == kDirect;
+        Glyph g = make(key_face(k), key_px(k), key_gid(k), direct ? 1.0f : factor(key_px(k), key_bucket(k)));
+        (direct ? ahead_rasters_ : worker_rasters_)++;
         lk.lock();
-        done_.push_back({busy_, std::move(g)});
+        if (!direct)
+            done_.push_back({busy_, std::move(g)});
+        else if (!busy_.dropped)
+            direct_done_.push_back({busy_, std::move(g)});
         busy_on_ = busy_nice_ = false;
         done_cv_.notify_all();
         signal();

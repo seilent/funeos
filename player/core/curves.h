@@ -17,6 +17,7 @@ enum class Curve {
     BezierPop,
     EaseIn,
     EaseOut,
+    PowOut17,
 };
 
 fx curve(Curve c, fx t);

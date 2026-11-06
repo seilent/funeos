@@ -62,6 +62,11 @@ struct TextLayout;
 struct GlyphRun;
 struct TextPrefix;
 
+struct GlyphRaster {
+    int w = 0, h = 0, xoff = 0, yoff = 0;
+    std::vector<uint8_t> cov;
+};
+
 inline void warm_add(std::vector<WarmText>& out, const TextStyle& st, const std::string& s, int bucket = 0)
 {
     if (!s.empty())
@@ -168,6 +173,14 @@ public:
     bool draw(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a256, const Zoom& z);
     bool warm(const TextStyle& st, std::string_view s, Dir d, Need n, int bucket = 0);
     bool cached(const TextStyle& st, std::string_view s, Dir d, int bucket = 0);
+    GlyphRaster direct(int face, int px, int gid);
+    bool glyph_box(int face, int px, int gid, Rect& box);
+    void ask_direct(int face, int px, int gid);
+    bool take_direct(int face, int px, int gid, GlyphRaster& out);
+    void drop_direct(int face, int px, int gid);
+    uint32_t direct_rasters() const { return direct_rasters_; }
+    uint32_t ahead_rasters() const { return ahead_rasters_.load(); }
+    size_t direct_held() const;
     size_t layout_entries() const { return lru_.size(); }
     size_t layout_bytes() const { return lru_bytes_; }
     uint32_t layouts() const { return layouts_; }
@@ -238,7 +251,7 @@ private:
         Need need = Need::Warm;
         uint32_t seq = 0, asked = 0;
         int x = -1, y = -1;
-        bool owed = false, kept = false;
+        bool owed = false, kept = false, dropped = false;
     };
     struct Done {
         Job job;
@@ -304,13 +317,14 @@ private:
     std::condition_variable cv_, done_cv_;
     std::vector<Job> jobs_;
     std::vector<int> loads_;
-    std::vector<Done> done_;
+    std::vector<Done> done_, direct_done_;
     Job busy_;
     bool busy_on_ = false, busy_nice_ = false, loading_ = false, quit_ = false, ui_busy_ = false, idle_ahead_ = false;
     uint32_t seq_ = 0, rests_ = 0;
     int64_t last_input_ = 0;
     std::atomic<int> tid_{0};
-    std::atomic<uint32_t> worker_rasters_{0}, boosts_{0}, waits_{0};
+    std::atomic<uint32_t> worker_rasters_{0}, boosts_{0}, waits_{0}, ahead_rasters_{0};
+    uint32_t direct_rasters_ = 0;
     std::function<void(uint64_t key)> gate_;
     int efd_ = -1;
 

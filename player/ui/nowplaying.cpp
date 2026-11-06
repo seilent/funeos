@@ -86,15 +86,15 @@ template <class I> void backdrop_layer(Canvas& c, const I& img, Rect clip, const
     shade_backdrop(img, c.surface(), c.mask(), clip, shade, tok::color_bg);
 }
 
-std::unique_ptr<Image> new_frame()
+}
+
+std::unique_ptr<Image> screen_frame()
 {
     auto f = std::make_unique<Image>();
     f->w = kPortraitW;
     f->h = kPortraitH;
     f->mem.resize((size_t)kPortraitW * kPortraitH);
     return f;
-}
-
 }
 
 std::string format_time(int64_t t)
@@ -870,7 +870,7 @@ void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
         }
     } else if (b.a > 0 && bd_) {
         if (!bd_new_) {
-            bd_new_ = new_frame();
+            bd_new_ = screen_frame();
             Canvas nc(Surface{bd_new_->mem.data()});
             backdrop_layer(nc, *bd_, kScreen);
         }
@@ -896,6 +896,8 @@ void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
         c.fill(clip, bg);
     }
 }
+
+void NowPlaying::shade(Canvas& c, const fd::Backdrop& b) { backdrop_layer(c, b, kScreen); }
 
 void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r)
 {
@@ -927,7 +929,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<const fd::Backdrop> img,
     Backdrop cur = backdrop(now);
     cur.dim = 0;
     if (cur.a > 0 || cur.old_a > 0) {
-        std::unique_ptr<Image> f = !bd_old_ || !(cur.a > 0 && bd_) ? new_frame() : nullptr;
+        std::unique_ptr<Image> f = !bd_old_ || !(cur.a > 0 && bd_) ? screen_frame() : nullptr;
         Canvas fc(Surface{(f ? f : bd_old_)->mem.data()});
         paint_backdrop(fc, cur, kScreen);
         if (f)

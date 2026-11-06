@@ -29,6 +29,7 @@ namespace fd {
 std::string format_time(int64_t ms);
 Dir lyric_dir(const Lyrics& l, uint32_t* first = nullptr);
 Dir lyric_line_dir(std::string_view line, Dir lyric);
+std::unique_ptr<Image> screen_frame();
 
 class NowPlaying {
 public:
@@ -51,6 +52,16 @@ public:
     void warm_shown(std::vector<WarmText>& out) const;
     static void warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmText>& out);
     void set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now);
+    static void shade(Canvas& c, const fd::Backdrop& b);
+    const std::shared_ptr<const fd::Backdrop>& backdrop_ref() const { return bd_; }
+    void drop_backdrop()
+    {
+        bd_.reset();
+        bd_old_.reset();
+        bd_new_.reset();
+        bd_fade_at_ = -1;
+        dirty_ = true;
+    }
     void trim_backdrop(int64_t now)
     {
         if (backdrop_fading(now) || (!bd_old_ && !bd_new_))

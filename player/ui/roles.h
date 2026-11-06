@@ -71,10 +71,11 @@ inline constexpr Role toastTitle = FD_ROLE(toastTitle, tok::tracking);
 #define FD_ROLE_MIXED(n) \
     Role { tok::type_##n##_size, weight_of(tok::type_##n##_style), Case::Mixed, tok::type_##n##_alpha, tok::tracking }
 inline constexpr Role saverClock = FD_ROLE_MIXED(saverClock);
-inline constexpr Role saverTitle = FD_ROLE_MIXED(saverTitle);
-inline constexpr Role saverArtist = FD_ROLE_MIXED(saverArtist);
-inline constexpr Role saverAlbum = FD_ROLE_MIXED(saverAlbum);
 #undef FD_ROLE_MIXED
+inline constexpr Role saverWord = FD_ROLE(saverWord, tok::tracking);
+inline constexpr Role saverTitle = FD_ROLE(saverTitle, tok::tracking);
+inline constexpr Role saverLabel = FD_ROLE(saverLabel, tok::tracking);
+inline constexpr Role saverFourth = FD_ROLE(saverFourth, tok::tracking);
 inline constexpr Role overlayNumber{tok::type_overlayNumber_size, weight_of(tok::type_overlayNumber_style), Case::Mixed,
                                     tok::overlayLit, tok::tracking};
 inline constexpr Role volNumber{tok::vol_number, overlayNumber.weight, overlayNumber.tcase, overlayNumber.alpha,

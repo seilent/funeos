@@ -20,6 +20,21 @@ constexpr double cexp(double x)
     return sum;
 }
 
+constexpr double cln(double x)
+{
+    int k = 0;
+    while (x < 0.5) {
+        x *= 2;
+        k++;
+    }
+    double z = (x - 1) / (x + 1), term = z, sum = 0;
+    for (int i = 0; i < 40; i++) {
+        sum += term / (2 * i + 1);
+        term *= z * z;
+    }
+    return 2 * sum - k * 0.69314718055994530942;
+}
+
 constexpr double csin(double x)
 {
     double term = x, sum = x;
@@ -49,7 +64,7 @@ constexpr double bezier(double x1, double y1, double x2, double y2, double t)
     return cbez(y1, y2, (lo + hi) / 2);
 }
 
-enum Tab { TExpOut6, TExpIn6, TExpIn1, TExpOut1, TExpIn15, TDecel, TStrip, TSine, TPop, TCount };
+enum Tab { TExpOut6, TExpIn6, TExpIn1, TExpOut1, TExpIn15, TDecel, TStrip, TSine, TPop, TPowOut17, TCount };
 
 constexpr double eval(int k, double t)
 {
@@ -72,6 +87,8 @@ constexpr double eval(int k, double t)
         return csin(t * kPi / 2);
     case TPop:
         return 1 - cexp(-10 * t * 0.69314718055994530942);
+    case TPowOut17:
+        return t >= 1 ? 1 : 1 - cexp(1.7 * cln(1 - t));
     }
     return t;
 }
@@ -142,6 +159,8 @@ fx curve(Curve c, fx t)
         return fx_mul(t, t);
     case Curve::EaseOut:
         return fx_mul(t, 2 * kOne - t);
+    case Curve::PowOut17:
+        return lookup(TPowOut17, t);
     }
     return t;
 }

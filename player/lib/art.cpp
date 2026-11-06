@@ -2089,6 +2089,43 @@ std::string statement_hash(const std::string& sig)
     return hex_of(h, sizeof h);
 }
 
+bool lower_hex32(const std::string& s)
+{
+    return s.size() == 32 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+bool kept_record(const std::string& root)
+{
+    const std::string bn = board::kName, pre = std::string(board::kUpdateFile) + ".", p = root + "/" + pre + "k";
+    struct stat st;
+    std::vector<uint8_t> b;
+    if ((bn != "v1" && bn != "r1") || lstat(p.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size >= 256 ||
+        !read_file(p, b, 255))
+        return false;
+    std::string t(b.begin(), b.end());
+    if (t.empty() || t.find('\n') != t.size() - 1)
+        return false;
+    t.pop_back();
+    std::vector<std::string> f;
+    for (size_t a = 0;;) {
+        size_t e = t.find(' ', a);
+        f.push_back(t.substr(a, e == std::string::npos ? e : e - a));
+        if (e == std::string::npos)
+            break;
+        a = e + 1;
+    }
+    if (f.size() != 5)
+        return false;
+    const std::string& twin = f[2];
+    if (twin.size() <= pre.size() + 4 || twin.compare(0, pre.size(), pre) != 0 ||
+        twin.compare(twin.size() - 4, 4, ".bak") != 0)
+        return false;
+    std::string mid = twin.substr(pre.size(), twin.size() - pre.size() - 4);
+    return f[0] == bn && lower_hex32(f[1]) && lower_hex32(f[3]) && lower_hex32(f[4]) &&
+           mid.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-") ==
+               std::string::npos;
+}
+
 }
 
 bool ArtService::upd_other() const
@@ -2097,6 +2134,11 @@ bool ArtService::upd_other() const
         if (n != board::kUpdateFile)
             return true;
     return false;
+}
+
+bool ArtService::upd_kept() const
+{
+    return upd_floor_.load() == 0 && kept_record(card_root_);
 }
 
 void ArtService::upd_drop()
@@ -2116,6 +2158,8 @@ UpdCode ArtService::upd_begin(const UpdJob& j, uint32_t& offset)
         return UpdCode::WriteError;
     if (upd_other())
         return UpdCode::Other;
+    if (upd_kept())
+        return UpdCode::Kept;
     sig::FwStatement st;
     if (!sig::parse_fw((const uint8_t*)j.sig.data(), j.sig.size(), st) ||
         sig::check_fw(st, board::kName, j.size) != sig::FwCheck::Ok)
@@ -2232,7 +2276,7 @@ UpdCode ArtService::upd_store(const std::string& sig)
 
 void ArtService::upd_recover()
 {
-    if (card_root_.empty() || upd_.active || upd_hold_.load() || upd_other())
+    if (card_root_.empty() || upd_.active || upd_hold_.load() || upd_other() || upd_kept())
         return;
     std::string base = upd_dir() + "/" + board::kUpdateFile;
     std::vector<uint8_t> inf, sigb;

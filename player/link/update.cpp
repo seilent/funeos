@@ -22,6 +22,7 @@ uint8_t err_of(UpdCode c)
     switch (c) {
     case UpdCode::BadValue:
     case UpdCode::Other:
+    case UpdCode::Kept:
         return proto::err::badValue;
     case UpdCode::NoSpace:
         return proto::err::noSpace;
@@ -69,6 +70,8 @@ std::string text_of(UpdCode c, uint8_t code)
 {
     if (c == UpdCode::Other)
         return std::string("remove ") + board::kUpdateOther;
+    if (c == UpdCode::Kept)
+        return "card firmware kept on this player";
     if (c == UpdCode::Md5)
         return "md5";
     if (c == UpdCode::Signature)

@@ -63,6 +63,7 @@ usage: build/r1/fw.sh unpack
        build/r1/fw.sh pack
        build/r1/fw.sh verify
        build/r1/fw.sh all
+       build/r1/fw.sh info IMG [DESCRIBE]
 Stock image: \$FUNEOS_R1_STOCK (default work/r1/stock-v1.6-r1.upt), unpacked once to \$FUNEOS_R1_UNPACK
 (default work/hiby-r1). Scratch: \$FUNEOS_R1_SCRATCH (default \$FUNEOS_WORK/r1-fw). Output: \$FUNEOS_WORK/out/r1.upt.
 Kernel: \$FUNEOS_R1_XIMAGE kernel (default) takes the xImage of \$FUNEOS_R1_KERNEL (default the kernel/build.sh default
@@ -572,7 +573,7 @@ cmd_verify() {
     for p in usr/bin/adbon etc/init.d/adb/S440adb sbin/adbserver.sh usr/bin/adbd usr/bin/bootmode.sh usr/bin/funeos \
         usr/bin/funeos-fbmsg usr/bin/funeos-fatck usr/bin/funeos-syncfs usr/bin/funeos-fwsig bin/kill sbin/reboot \
         sbin/poweroff usr/bin/tail usr/bin/umtprd usr/libexec/funeos-wifi/funeos-wifi \
-        usr/libexec/funeos-wifi/udhcpc.script; do
+        usr/libexec/funeos-wifi/udhcpc.script usr/libexec/funeos-cardfw; do
         sudo -n test -x "$t/rn/$p" || die "$p not executable in the image"
     done
     id=$(mtp_id)
@@ -646,10 +647,63 @@ cmd_verify() {
     echo "fw-r1: verify ok $out md5 $(md5sum < "$out" | cut -c1-32)"
 }
 
+cmd_info() {
+    local img=${1:-} want=${2:-} m b bld bin seq ver sums n tag
+    [[ -f $img ]] || die "info: no image ${img:-given}"
+    [[ -f $u/iso/ota_config.in && -f $u/iso/ota_v0/ota_update.in ]] || die "info: no stock iso in $u/iso, run build/r1/fw.sh unpack"
+    it=$(mktemp -d "${TMPDIR:-$work}/fwinfo.XXXXXX")
+    trap 'sudo -n umount "$it/iso" 2> /dev/null; grep -qF " $it/iso " /proc/mounts || rm -rf "${it:?}"' EXIT
+    mkdir "$it/iso"
+    sudo -n mount -o loop,ro "$img" "$it/iso" || die "info: $img does not mount"
+    files() { (cd "$1" && find . -type f | sed -E 's/\.[0-9a-f]{32}$//; s/\.[0-9]{4}$/.N/' | LC_ALL=C sort -u); }
+    diff <(files "$u/iso") <(files "$it/iso") > /dev/null || die "info: $img iso file set differs from stock"
+    cmp -s "$u/iso/ota_config.in" "$it/iso/ota_config.in" && cmp -s "$u/iso/ota_v0/ota_v0.ok" "$it/iso/ota_v0/ota_v0.ok" ||
+        die "info: $img ota_config.in or ota_v0.ok differs from stock"
+    mask() { sed -E '/^img_name=(rootfs|xImage)/,/^$/ s/^img_(size|md5)=.*/img_\1=X/' "$1"; }
+    diff <(mask "$u/iso/ota_v0/ota_update.in") <(mask "$it/iso/ota_v0/ota_update.in") > /dev/null ||
+        die "info: $img ota_update.in differs from stock beyond the rootfs and kernel size and md5"
+    walk "$it/iso/ota_v0" xImage "$it/xImage" >&2
+    walk "$it/iso/ota_v0" rootfs.squashfs "$it/rootfs.squashfs" >&2
+    m=$(md5sum < "$img" | cut -c1-32)
+    sums=$(dirname "$img")/MD5SUMS
+    if [[ -f $sums ]]; then
+        n=$(basename "$img")
+        [[ $(awk -v n="$n" '{f = $2; sub(/^\*/, "", f); sub(/^\.\//, "", f)} f == n {print $1}' "$sums") == "$m" ]] || die "info: $img md5 $m is not its MD5SUMS line"
+    fi
+    unsquashfs -q -d "$it/rn" "$it/rootfs.squashfs" etc/funeos/board etc/funeos/build etc/funeos/seq usr/bin/funeos > /dev/null ||
+        die "info: $img rootfs does not unpack"
+    b=$(cat "$it/rn/etc/funeos/board")
+    bld=$(cat "$it/rn/etc/funeos/build")
+    seq=$(cat "$it/rn/etc/funeos/seq")
+    bin=$(md5sum < "$it/rn/usr/bin/funeos" | cut -c1-32)
+    [[ $b == r1 ]] || die "info: $img is for board '$b', not r1"
+    [[ $bld == "$bin" ]] || die "info: $img etc/funeos/build $bld is not the md5 $bin of usr/bin/funeos"
+    ver=$(sed -n 's/^FUNEOS_VERSION //p' < <(strings -n 8 "$it/rn/usr/bin/funeos") | LC_ALL=C sort -u)
+    [[ $ver != *$'\n'* ]] || die "info: $img usr/bin/funeos carries more than one version tag: ${ver//$'\n'/ }"
+    if [[ -n $ver ]]; then
+        tag=yes
+        [[ -z $want || $ver == "$want" ]] || die "info: $img is version $ver, not $want"
+    else
+        tag=no
+        if [[ -n $want ]]; then
+            grep -qxF -- "$want" < <(strings -n 3 "$it/rn/usr/bin/funeos") || die "info: $img usr/bin/funeos does not carry the version $want"
+            ver=$want
+        fi
+    fi
+    echo "board $b"
+    echo "build $bld"
+    echo "seq $seq"
+    echo "version ${ver:-unknown}"
+    echo "tag $tag"
+    echo "md5 $m"
+    echo "size $(stat -c %s "$img")"
+}
+
 case ${1:-} in
     unpack) scratch_check; cmd_unpack ;;
     pack) scratch_check; unpack_check; cmd_pack ;;
     verify) scratch_check; unpack_check; cmd_verify ;;
+    info) shift; cmd_info "$@" ;;
     all)
         scratch_check
         [[ -e $u ]] || cmd_unpack

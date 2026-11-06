@@ -193,13 +193,15 @@ fune stores no image whose signature does not check.
 2. Copy it to the root of the SD card. Keep no `update.upt` on a card used in the V1, its recovery flashes that file too.
 3. Run the firmware update in the stock player.
 
+Leave `v1.upt` on the card. Recovery flashes it again with no PC.
+
 ADB is on at boot, the serial is `fune_v1_` and the first 4 hex digits of the chip ID.
 
 ### HiBy R1
 
 Download `r1.upt` from the releases and copy it to the root of the SD card. Keep no other `.upt` there, the R1
 recovery flashes `update.upt` too. Hold Volume Up at power on for the recovery, or run the SD update in the stock
-player. From ADB: `bootmode.sh Recovery; reboot`.
+player. From ADB: `bootmode.sh Recovery; reboot`. Leave `r1.upt` on the card.
 
 ADB is on at boot, the serial is `fune_r1_` and the first 4 hex digits of the chip ID.
 
@@ -237,6 +239,9 @@ screen asks for the stock image and the button recovery.
 Before that reboot fune checks every image recovery would flash (`v1.upt` or `r1.upt`, and `update.upt`) against
 its `.sig`. An image that is not signed, is for another board or is older than the running build, no card, or a card
 that does not mount read only, keeps fune off with the reason on the screen and no reboot.
+
+On a dev build, when `v1.upt` (`r1.upt`) on the card is the known good image its `v1.upt.k` (`r1.upt.k`) record names,
+the screen asks only for the button recovery (V1: hold Volume Up at power on).
 
 AP80: three crashes in a row reboot into recovery, which flashes the `update.upt` on the SD card, after the same check
 (`ap80.upt`, `update.upt`).

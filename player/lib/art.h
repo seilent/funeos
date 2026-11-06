@@ -193,7 +193,7 @@ struct GetDone {
     ArtJpeg jpg;
 };
 
-enum class UpdCode : uint8_t { Ok, BadValue, Other, NoSpace, ReadOnly, WriteError, Busy, Md5, Offset, Signature, Older };
+enum class UpdCode : uint8_t { Ok, BadValue, Other, NoSpace, ReadOnly, WriteError, Busy, Md5, Offset, Signature, Older, Kept };
 
 struct UpdJob {
     enum Kind : uint8_t { Begin, Data, End, Hold };
@@ -503,6 +503,7 @@ private:
     UpdCode upd_store(const std::string& sig);
     void upd_drop();
     bool upd_other() const;
+    bool upd_kept() const;
     void upd_recover();
     std::string upd_dir() const { return card_dir_ + "/update"; }
     void upd_sweep();

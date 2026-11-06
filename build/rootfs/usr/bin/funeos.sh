@@ -70,6 +70,7 @@ ms=
 mw=
 hbs=
 st=0
+kept=
 
 say() {
     local up x
@@ -421,6 +422,7 @@ late() {
 
 marks() {
     late "$1"
+    [ $fam = x1600 ] && cardfw_mark
     if [ $seen_h = 0 ] && [ -e "$t/funeos.healthy" ]; then
         seen_h=1
         put_n 0
@@ -502,6 +504,11 @@ fix_words() {
     if [ $fam = a105 ]; then
         echo "Put a fixed, signed $board.upt on the card."
         echo "It is used on the next restart."
+    elif [ -n "$kept" ]; then
+        echo "Flash it with the button recovery."
+        if [ $board = v1 ]; then
+            echo "Hold Volume Up at power on."
+        fi
     else
         echo "Put the stock $board.upt on the card"
         echo "and flash it with the button recovery."
@@ -516,7 +523,7 @@ gate_msg() {
 $(fix_words)
 EOF
     [ -x "$r/usr/bin/funeos-fbmsg" ] &&
-        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$2" "$a" "$b" \
+        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "$2" "$a" ${b:+"$b"} \
             < /dev/null >> "$log" 2>&1
     return 1
 }
@@ -629,6 +636,7 @@ recovery_gate() {
         rc=0
         bounded_for 60 "$r/usr/bin/funeos-fwsig" "$f" "$f.sig" "$seq" || rc=$?
         [ $rc = 0 ] && continue
+        [ $fam = x1600 ] && [ $seq = 0 ] && [ $rc = 1 ] && [ "$n" = "$board.upt" ] && kept_k "$v"
         [ -n "$own" ] && umount "$v" 2> /dev/null
         case $rc in
             4) gate_msg "$n for another board" "$n on the card is for another board." ;;
@@ -708,6 +716,7 @@ crashnet() {
     read -r x 2>/dev/null < "$net"
     x=${x%% *}
     if [ -n "$build" ] && [ "$x" != "$build" ]; then
+        cardfw_net
         recovery_gate || quit "crash net"
         o=$(cat "$net" 2> /dev/null)
         if put "$net" "$build $1" && sync && put_n 0; then
@@ -743,6 +752,84 @@ crashnet() {
     "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." \
         "Put the stock $board.upt on the card" "and flash it with the button recovery." < /dev/null >> "$log" 2>&1
     quit "crash net"
+}
+
+cardfw_marker() {
+    local m=$d/cardfw.restore l=
+    [ $fam = x1600 ] && [ -n "$build" ] && [ -f "$m" ] && [ ! -L "$m" ] || return 1
+    read -r l 2> /dev/null < "$m"
+    [ "${l##* }" = "$build" ] && [ -f "$r/usr/libexec/funeos-cardfw" ] || return 1
+    [ "$(find "$m" -maxdepth 0 -type f -user "$(id -u)" -perm 600 2> /dev/null)" = "$m" ]
+}
+
+cardfw_live() {
+    local p a
+    p=$(cat "$t/funeos.cardfw.run/pid" 2> /dev/null)
+    case $p in '' | *[!0-9]*) return 1 ;; esac
+    a=$(tr '\0' ' ' 2> /dev/null < "$pr/$p/cmdline")
+    set -f
+    set -- $a
+    set +f
+    case ${1:-} in funeos-cardfw | */funeos-cardfw) return 0 ;; esac
+    case ${2:-} in funeos-cardfw | */funeos-cardfw) return 0 ;; esac
+    return 1
+}
+
+sd_rw() {
+    local x m y o z=
+    while read -r x m y o x; do
+        [ "$m" = "$sd" ] && z=$o
+    done < "$r/proc/mounts"
+    case ,$z, in *,rw,*) return 0 ;; esac
+    return 1
+}
+
+umtprd_on() {
+    local p x
+    p=
+    [ -r "$t/funeos-mtp/umtprd.pid" ] && read -r p x < "$t/funeos-mtp/umtprd.pid"
+    case $p in '' | *[!0-9]*) return 1 ;; esac
+    tr '\0' ' ' 2> /dev/null < "$pr/$p/cmdline" | grep -q umtprd
+}
+
+cardfw_mark() {
+    local x
+    [ ! -d "$t/funeos.cardfw.run" ] && cardfw_marker || return 0
+    [ -e "$t/funeos.home" ] || [ -e "$t/funeos.late" ] || return 0
+    sd_rw || return 0
+    x=
+    read -r x 2> /dev/null < "$k/functions/mass_storage.0/lun.0/file"
+    [ -z "$x" ] || return 0
+    ! umtprd_on || return 0
+    [ ! -e "$t/funeos.fatfix" ] && [ ! -e "$t/funeos.fatck" ] && [ ! -e "$t/funeos.mkfs" ] || return 0
+    ! pending || return 0
+    mkdir "$t/funeos.cardfw.run" 2> /dev/null || return 0
+    (
+        setsid nice -n 19 sh "$r/usr/libexec/funeos-cardfw" restore "$build" < /dev/null >> "$log" 2>&1 3>&- &
+        echo $! > "$t/funeos.cardfw.run/pid"
+    )
+}
+
+cardfw_net() {
+    local i=0 o=$t/funeos.cardfw.out
+    cardfw_marker || return 0
+    card
+    while cardfw_live && [ $i -lt 300 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    ! cardfw_live && cardfw_marker || return 0
+    : > "$o"
+    bounded_run 60 say "$o" : sh "$r/usr/libexec/funeos-cardfw" restore "$build"
+    cat "$o" >> "$log" 2> /dev/null
+}
+
+kept_k() {
+    local o=$t/funeos.cardfw.kept
+    [ -f "$r/usr/libexec/funeos-cardfw" ] && [ -n "$build" ] || return 1
+    : > "$o"
+    bounded_run 60 say "$o" : sh "$r/usr/libexec/funeos-cardfw" -c "$1" kept "$board" "$build" || return 1
+    kept=1
 }
 
 fixing() {

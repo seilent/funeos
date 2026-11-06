@@ -1,0 +1,893 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+pr=${FUNEOS_PROC:-/proc}
+c=$r/usr/data/mnt/sd_0
+d=$r/data/funeos
+u=$r/usr/data/funeos
+t=$r/tmp/funeos
+lk=$r/tmp/funeos-cardfw.lock
+mk=$d/cardfw.restore
+said=$d/cardfw.said
+note=$d/cardfw.dock
+gd=$r/sys/kernel/config/usb_gadget/adb_demo
+wait_s=30
+locked=0
+mnt=
+tw=
+kb= kid= ktwin= kmd5= kbuild= kx= kline=
+
+say() {
+    echo "cardfw: $*"
+}
+
+usage() {
+    cat >&2 << EOF
+usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
+       funeos-cardfw [-c CARD] [-w SECS] twin BOARD TWIN [MD5]
+       funeos-cardfw [-c CARD] [-w SECS] place BOARD X TWIN MD5
+       funeos-cardfw [-c CARD] [-w SECS] place BOARD K [TWIN MD5 BUILD]
+       funeos-cardfw [-c CARD] [-w SECS] place BOARD K --first TWIN MD5 BUILD
+       funeos-cardfw [-c CARD] kept BOARD BUILD
+       funeos-cardfw [-c CARD] mark BOARD XBUILD
+       funeos-cardfw [-w SECS] restore BUILD
+       funeos-cardfw [-w SECS] stopped BOARD
+       funeos-cardfw [-c CARD] unmark [stale]
+       funeos-cardfw flashed TWIN MD5 BUILD
+       funeos-cardfw unit [light] | tar | boot Recovery|Normal | kboot clear | dock on NAME | dock off
+EOF
+    exit 2
+}
+
+hex32() {
+    case $1 in '' | *[!0-9a-f]*) return 1 ;; esac
+    [ ${#1} = 32 ]
+}
+
+board_ok() {
+    case $1 in v1 | r1) return 0 ;; esac
+    return 1
+}
+
+twin_ok() {
+    local m
+    case $2 in "$1".upt.?*.bak) ;; *) return 1 ;; esac
+    m=${2#"$1".upt.}
+    m=${m%.bak}
+    case $m in '' | *[!A-Za-z0-9._+-]*) return 1 ;; esac
+}
+
+suffix_ok() {
+    local s=${1%.bak}
+    s=${s##*-}
+    [ "$s" = "$(echo "$2" | cut -c1-8)" ]
+}
+
+rec_read() {
+    local f=$1 b=$2 n=$3 s l
+    [ -f "$f" ] && [ ! -L "$f" ] || return 1
+    s=$(wc -c 2> /dev/null < "$f") || return 1
+    [ "$s" -lt 256 ] || return 1
+    [ "$(wc -l < "$f")" = 1 ] || return 1
+    l=$(cat "$f") || return 1
+    set -f
+    set -- $l
+    set +f
+    [ $# = "$n" ] || return 1
+    if [ "$n" = 6 ]; then
+        [ "$l" = "$1 $2 $3 $4 $5 $6" ] && hex32 "$6" || return 1
+        kx=$6
+    else
+        [ "$l" = "$1 $2 $3 $4 $5" ] || return 1
+    fi
+    board_ok "$1" || return 1
+    [ -z "$b" ] || [ "$1" = "$b" ] || return 1
+    hex32 "$2" && twin_ok "$1" "$3" && hex32 "$4" && hex32 "$5" || return 1
+    kb=$1 kid=$2 ktwin=$3 kmd5=$4 kbuild=$5
+    kline="$1 $2 $3 $4 $5"
+}
+
+md5of() {
+    local m
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    m=$(md5sum < "$1") || return 1
+    m=${m%% *}
+    hex32 "$m" || return 1
+    echo "$m"
+}
+
+mount_opts() {
+    local x m y o z
+    z=
+    while read -r x m y o x; do
+        [ "$m" = "$1" ] && z=$o
+    done < "$r/proc/mounts"
+    [ -n "$z" ] || return 1
+    echo "$z"
+}
+
+card_rw() {
+    case ,$(mount_opts "$1"), in *,rw,*) return 0 ;; esac
+    return 1
+}
+
+live() {
+    local a
+    case $1 in '' | *[!0-9]*) return 1 ;; esac
+    a=$(tr '\0' ' ' 2> /dev/null < "$pr/$1/cmdline")
+    set -f
+    set -- $a
+    set +f
+    case ${1:-} in funeos-cardfw | */funeos-cardfw) return 0 ;; esac
+    case ${2:-} in funeos-cardfw | */funeos-cardfw) return 0 ;; esac
+    return 1
+}
+
+sweep() {
+    local f p
+    for f in "$c"/v1.upt*.part.* "$c"/r1.upt*.part.*; do
+        [ -f "$f" ] && [ ! -L "$f" ] || continue
+        p=${f##*.part.}
+        case $p in '' | *[!0-9]*) continue ;; esac
+        [ "$p" = $$ ] && continue
+        live "$p" && continue
+        rm -f "${f:?}" && say "part ${f##*/} of a writer that is gone removed"
+    done
+}
+
+unlock() {
+    [ $locked = 1 ] || return 0
+    [ "$(cat "$lk/pid" 2> /dev/null)" = $$ ] && rm -rf "${lk:?}"
+    locked=0
+}
+
+lock() {
+    local i=0 p q s
+    [ $locked = 0 ] || return 0
+    while :; do
+        if mkdir "$lk" 2> /dev/null; then
+            if echo $$ > "$lk/pid.$$" && mv -f "$lk/pid.$$" "$lk/pid"; then
+                locked=1
+                sweep
+                return 0
+            fi
+            rm -rf "${lk:?}"
+            say "card writer lock not written"
+            return 1
+        fi
+        p=$(cat "$lk/pid" 2> /dev/null)
+        if [ -z "$p" ] && [ -z "$(find "$lk" -maxdepth 0 -mmin +1 2> /dev/null)" ]; then
+            :
+        elif ! live "$p"; then
+            s=$lk.stale.$$
+            if mv "$lk" "$s" 2> /dev/null; then
+                q=$(cat "$s/pid" 2> /dev/null)
+                if [ "$q" = "$p" ]; then
+                    rm -rf "${s:?}"
+                    say "stale card writer lock of ${p:-no pid} removed"
+                    continue
+                fi
+                [ -e "$lk" ] || mv "$s" "$lk"
+            fi
+        fi
+        if [ $i -ge "$wait_s" ]; then
+            say "card writer lock held by ${p:-no pid}"
+            return 1
+        fi
+        sleep 1
+        i=$((i + 1))
+    done
+}
+
+writable() {
+    card_rw "$c" || { say "card $c not mounted rw"; return 1; }
+    lock
+}
+
+put_image() {
+    local b=$1 n=$2 m=$3 dst=$c/$1.upt part sp= got
+    part=$dst.part.$$
+    if ! cp "$c/$n" "$part" 2> /dev/null; then
+        rm -f "${part:?}"
+        say "copy of $n failed"
+        return 1
+    fi
+    sync
+    got=$(md5of "$part")
+    if [ "$got" != "$m" ]; then
+        rm -f "${part:?}"
+        say "copy of $n reads md5 ${got:-none}, want $m"
+        return 1
+    fi
+    if [ -f "$c/$n.sig" ] && [ ! -L "$c/$n.sig" ]; then
+        sp=$dst.sig.part.$$
+        if ! cp "$c/$n.sig" "$sp" 2> /dev/null || ! cmp -s "$c/$n.sig" "$sp"; then
+            rm -f "${part:?}" ${sp:+"$sp"}
+            say "copy of $n.sig failed"
+            return 1
+        fi
+    fi
+    rm -f "${dst:?}.sig"
+    if ! mv -f "$part" "$dst"; then
+        rm -f "${part:?}" ${sp:+"$sp"}
+        say "rename onto $b.upt failed"
+        return 1
+    fi
+    sync
+    if [ -n "$sp" ] && ! mv -f "$sp" "$dst.sig"; then
+        rm -f "${sp:?}"
+        say "rename onto $b.upt.sig failed"
+        return 1
+    fi
+    sync
+    if ! echo 3 2> /dev/null > "$r/proc/sys/vm/drop_caches"; then
+        say "page cache not dropped, $b.upt not read back from the card"
+        return 1
+    fi
+    got=$(md5of "$dst")
+    if [ "$got" != "$m" ]; then
+        say "$b.upt reads md5 ${got:-none} after the rename, want $m"
+        return 1
+    fi
+}
+
+put_record() {
+    local f=$c/$1.upt.k p
+    p=$f.part.$$
+    if ! printf '%s\n' "$2" > "$p" || ! sync || ! mv -f "$p" "$f"; then
+        rm -f "${p:?}"
+        say "record $1.upt.k not written"
+        return 1
+    fi
+    sync
+    rec_read "$f" "$1" 5 && [ "$kline" = "$2" ] || { say "record $1.upt.k does not read back"; return 1; }
+}
+
+cmd_check() {
+    local b f n m bad=0 id= names= own
+    if [ "${1:-}" = --drop ]; then
+        shift
+        sync
+        echo 3 2> /dev/null > "$r/proc/sys/vm/drop_caches" || say "page cache not dropped"
+    fi
+    [ $# -gt 0 ] || usage
+    read -r own 2> /dev/null < "$r/etc/funeos/board"
+    for b in "$@"; do
+        board_ok "$b" || usage
+        if ! rec_read "$c/$b.upt.k" "$b" 5; then
+            if [ -e "$c/$b.upt.k" ] || [ -L "$c/$b.upt.k" ]; then
+                say "$b.upt.k fails its checks"
+            else
+                say "no K for $b"
+            fi
+            bad=$((bad + 1))
+            continue
+        fi
+        if [ -n "$id" ] && [ "$id" != "$kid" ]; then
+            say "$b.upt.k card id $kid, another record on the card has $id"
+            bad=$((bad + 1))
+        fi
+        id=$kid
+        names="$names $ktwin"
+        say "K for $b: $ktwin md5 $kmd5 build $kbuild card $kid"
+        m=$(md5of "$c/$ktwin")
+        [ "$m" = "$kmd5" ] || { say "$ktwin md5 ${m:-missing}, the record has $kmd5"; bad=$((bad + 1)); }
+        m=$(md5of "$c/$b.upt")
+        [ "$m" = "$kmd5" ] || { say "$b.upt md5 ${m:-missing}, the record has $kmd5"; bad=$((bad + 1)); }
+    done
+    if [ -e "$c/update.upt" ] || [ -L "$c/update.upt" ]; then
+        say "update.upt on the card"
+        bad=$((bad + 1))
+    fi
+    for f in "$c"/v1.upt*.part.* "$c"/r1.upt*.part.* "$c"/v1.upt*.push "$c"/r1.upt*.push; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        say "leftover ${f##*/}"
+        bad=$((bad + 1))
+    done
+    for f in "$c"/v1.upt*.sig "$c"/r1.upt*.sig; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        n=${f##*/}
+        if [ ! -f "${f%.sig}" ]; then
+            say "$n has no image"
+            bad=$((bad + 1))
+        elif [ "${n%%.*}" = "$own" ]; then
+            if "$r/usr/bin/funeos-fwsig" "${f%.sig}" "$f" 0 > /dev/null 2>&1; then
+                say "$n checks"
+            else
+                say "$n does not check"
+                bad=$((bad + 1))
+            fi
+        fi
+    done
+    for f in "$c"/v1.upt.*.bak "$c"/r1.upt.*.bak; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        n=${f##*/}
+        case " $names " in *" $n "*) ;; *) say "legacy $n" ;; esac
+    done
+    if [ $bad != 0 ]; then
+        say "check failed: $bad"
+        return 1
+    fi
+    say "check ok"
+}
+
+cmd_twin() {
+    local b=$1 n=$2 m=${3:-} src got w p sp
+    [ $# = 2 ] || [ $# = 3 ] || usage
+    board_ok "$b" || usage
+    twin_ok "$b" "$n" || { say "twin name $n refused"; return 1; }
+    [ -z "$m" ] || hex32 "$m" || { say "md5 $m refused"; return 1; }
+    writable || return 1
+    if [ -n "$m" ]; then
+        src=$c/$n.push
+        w=$m
+    else
+        src=$c/$b.upt
+        w=$(md5of "$src") || { say "no $b.upt to copy"; return 1; }
+    fi
+    if ! suffix_ok "$n" "$w"; then
+        [ -z "$m" ] || rm -f "${src:?}" "${c:?}/$n.sig.push"
+        say "$n does not end in the md5 $w"
+        return 1
+    fi
+    if [ -e "$c/$n" ] || [ -L "$c/$n" ]; then
+        got=$(md5of "$c/$n")
+        [ -z "$m" ] || rm -f "${src:?}" "${c:?}/$n.sig.push"
+        if [ "$got" = "$w" ]; then
+            say "$n already there, md5 $w"
+            return 0
+        fi
+        say "$n exists with md5 ${got:-unreadable}, not replaced"
+        return 1
+    fi
+    if [ -n "$m" ]; then
+        got=$(md5of "$src")
+        if [ "$got" != "$m" ]; then
+            rm -f "${src:?}" "${c:?}/$n.sig.push"
+            say "${src##*/} md5 ${got:-missing}, want $m, push removed"
+            return 1
+        fi
+        if [ -f "$c/$n.sig.push" ]; then
+            mv -f "$c/$n.sig.push" "$c/$n.sig" || { say "$n.sig not placed"; return 1; }
+        fi
+        mv -f "$src" "$c/$n" || { say "$n not placed"; return 1; }
+    else
+        p=$c/$n.part.$$ sp=$c/$n.sig.part.$$
+        cp "$src" "$p" 2> /dev/null && sync || { rm -f "${p:?}"; say "copy of $b.upt failed"; return 1; }
+        got=$(md5of "$p")
+        [ "$got" = "$w" ] || { rm -f "${p:?}"; say "copy of $b.upt reads md5 ${got:-none}, want $w"; return 1; }
+        if [ -f "$src.sig" ] && [ ! -L "$src.sig" ]; then
+            cp "$src.sig" "$sp" 2> /dev/null && cmp -s "$src.sig" "$sp" && mv -f "$sp" "$c/$n.sig" ||
+                { rm -f "${p:?}" "${sp:?}"; say "copy of $b.upt.sig failed"; return 1; }
+        fi
+        mv -f "$p" "$c/$n" || { rm -f "${p:?}"; say "$n not placed"; return 1; }
+    fi
+    sync
+    got=$(md5of "$c/$n")
+    [ "$got" = "$w" ] || { say "$n reads md5 ${got:-none}, want $w"; return 1; }
+    say "$n placed, md5 $w"
+}
+
+cmd_place() {
+    local b=$1 what=${2:-} n m x line id o cur ot=
+    board_ok "$b" || usage
+    case $what in
+        X)
+            [ $# = 4 ] || usage
+            n=$3 m=$4
+            twin_ok "$b" "$n" && hex32 "$m" || { say "twin $n or md5 $m refused"; return 1; }
+            writable || return 1
+            rec_read "$c/$b.upt.k" "$b" 5 || { say "no K record for $b, X not placed"; return 1; }
+            cur=$(md5of "$c/$b.upt")
+            [ "$cur" = "$kmd5" ] || { say "$b.upt md5 ${cur:-missing} is not the record's $kmd5, X not placed"; return 1; }
+            [ "$n" != "$ktwin" ] || { say "$n is K, X not placed"; return 1; }
+            x=$(md5of "$c/$n")
+            [ "$x" = "$m" ] || { say "$n md5 ${x:-missing}, want $m"; return 1; }
+            put_image "$b" "$n" "$m" || return 1
+            say "$b.upt is $n, the record names $ktwin"
+            ;;
+        K)
+            shift 2
+            if [ "${1:-}" = --first ]; then
+                [ $# = 4 ] || usage
+                n=$2 m=$3 x=$4
+            else
+                [ $# = 0 ] || [ $# = 3 ] || usage
+                n=${1:-} m=${2:-} x=${3:-}
+            fi
+            if [ -n "$n" ]; then
+                twin_ok "$b" "$n" && hex32 "$m" && hex32 "$x" || { say "twin $n, md5 $m or build $x refused"; return 1; }
+                suffix_ok "$n" "$m" || { say "$n does not end in the md5 $m"; return 1; }
+            fi
+            writable || return 1
+            if [ "${1:-}" = --first ]; then
+                if [ -e "$c/$b.upt.k" ] || [ -L "$c/$b.upt.k" ]; then
+                    say "$b.upt.k exists, no first record"
+                    return 1
+                fi
+                o=v1
+                [ "$b" = v1 ] && o=r1
+                if rec_read "$c/$o.upt.k" "$o" 5; then
+                    id=$kid
+                else
+                    id=$(tr -d '-' < "$r/proc/sys/kernel/random/uuid" 2> /dev/null)
+                fi
+                hex32 "$id" || { say "no card id"; return 1; }
+            else
+                rec_read "$c/$b.upt.k" "$b" 5 || { say "no K record for $b"; return 1; }
+                id=$kid
+                ot=$ktwin
+                [ -n "$n" ] || n=$ktwin m=$kmd5 x=$kbuild
+            fi
+            line="$b $id $n $m $x"
+            cur=$(md5of "$c/$n")
+            [ "$cur" = "$m" ] || { say "$n md5 ${cur:-missing}, want $m"; return 1; }
+            cur=$(md5of "$c/$b.upt")
+            if [ "$cur" != "$m" ]; then
+                put_image "$b" "$n" "$m" || return 1
+            fi
+            if [ "$kline" != "$line" ] && ! put_record "$b" "$line"; then
+                say "$b.upt is $n, the record still names ${ot:-no image}"
+                return 1
+            fi
+            say "$b.upt is K $n, md5 $m, record $line"
+            ;;
+        *) usage ;;
+    esac
+}
+
+cmd_kept() {
+    local b=$1 m
+    [ $# = 2 ] && board_ok "$b" || usage
+    rec_read "$c/$b.upt.k" "$b" 5 || return 1
+    [ "$kbuild" != "$2" ] || return 1
+    m=$(md5of "$c/$b.upt") || return 1
+    [ "$m" = "$kmd5" ]
+}
+
+cmd_mark() {
+    local b=$1 x=$2 p
+    [ $# = 2 ] && board_ok "$b" || usage
+    hex32 "$x" || { say "build $x refused"; return 1; }
+    rec_read "$c/$b.upt.k" "$b" 5 || { say "no K record for $b, no marker"; return 1; }
+    p=$mk.part.$$
+    if ! (umask 077 && printf '%s %s\n' "$kline" "$x" > "$p") || ! chmod 600 "$p" || ! sync || ! mv -f "$p" "$mk"; then
+        rm -f "${p:?}"
+        say "marker not written"
+        return 1
+    fi
+    sync
+    rec_read "$mk" "" 6 && [ "$kline $kx" = "$(cat "$mk")" ] || { say "marker does not read back"; return 1; }
+    say "marker $(cat "$mk")"
+}
+
+once() {
+    local m
+    m=$(md5sum < "$mk" 2> /dev/null)
+    m=${m%% *}
+    [ "$(cat "$said" 2> /dev/null)" = "$m" ] && return 0
+    echo "$m" > "$said.$$" && mv -f "$said.$$" "$said"
+    say "restore not done: $*"
+}
+
+marker_for() {
+    local l
+    [ -f "$mk" ] && [ ! -L "$mk" ] || return 1
+    [ "$(find "$mk" -maxdepth 0 -type f -user "$(id -u)" -perm 600 2> /dev/null)" = "$mk" ] || return 1
+    l=$(cat "$mk" 2> /dev/null)
+    [ "${l##* }" = "$1" ]
+}
+
+cmd_restore() {
+    local x mark
+    [ $# = 1 ] && hex32 "$1" || usage
+    if ! card_rw "$c"; then
+        marker_for "$1" && once "card not mounted rw"
+        return 1
+    fi
+    marker_for "$1" || return 0
+    rec_read "$mk" "" 6 || { once "marker fails its checks"; return 1; }
+    mark="$kline"
+    rec_read "$c/$kb.upt.k" "$kb" 5 || { once "no K record for $kb on the card"; return 1; }
+    [ "$kline" = "$mark" ] || { once "marker names another card or record"; return 1; }
+    x=$(md5of "$c/$ktwin")
+    [ "$x" = "$kmd5" ] || { once "$ktwin md5 ${x:-missing}, the record has $kmd5"; return 1; }
+    x=$(md5of "$c/$kb.upt")
+    if [ "$x" = "$kmd5" ]; then
+        rm -f "${mk:?}" "${said:?}"
+        sync
+        return 0
+    fi
+    lock || { once "card writer lock busy"; return 1; }
+    rec_read "$c/$kb.upt.k" "$kb" 5 && [ "$kline" = "$mark" ] || { once "the record changed while the lock was held"; return 1; }
+    x=$(md5of "$c/$ktwin")
+    [ "$x" = "$kmd5" ] || { once "$ktwin md5 ${x:-missing}, the record has $kmd5"; return 1; }
+    x=$(md5of "$c/$kb.upt")
+    if [ "$x" != "$kmd5" ]; then
+        put_image "$kb" "$ktwin" "$kmd5" || { once "copy failed"; return 1; }
+        say "$kb.upt back to $ktwin"
+    fi
+    rm -f "${mk:?}" "${said:?}"
+    sync
+}
+
+mtd5() {
+    local w x
+    "$r/usr/sbin/nanddump" -q -s 0 -l 256 -a "$r/dev/mtd5" 2> /dev/null | tr -d '\000' | head -c 256 | {
+        read -r w x
+        echo "$w"
+    }
+}
+
+cmd_boot() {
+    local w rc=0 m
+    case ${1:-} in
+        Recovery) w=ota:kernel2 ;;
+        Normal) w=ota:kernel ;;
+        *) usage ;;
+    esac
+    "$r/usr/bin/bootmode.sh" "$1" || rc=$?
+    m=$(mtd5)
+    say "bootmode.sh $1 rc $rc, mtd5 reads ${m:-nothing}"
+    [ $rc = 0 ] && [ "$m" = "$w" ]
+}
+
+cmd_kboot() {
+    [ "${1:-}" = clear ] || usage
+    echo 0 > "$u/kboot.tmp" && mv -f "$u/kboot.tmp" "$u/kboot" && sync || { say "kboot not cleared"; return 1; }
+    [ "$(cat "$u/kboot")" = 0 ] || { say "kboot reads $(cat "$u/kboot")"; return 1; }
+    say "kboot 0"
+}
+
+cmd_dock() {
+    case ${1:-} in
+        on)
+            [ $# = 2 ] || usage
+            if [ -e "$d/dev/dock" ] && [ ! -e "$note" ]; then
+                say "dock flag already set, not ours"
+                return 0
+            fi
+            mkdir -p "$d/dev" && echo "$2" > "$note" && : > "$d/dev/dock" && sync || { say "dock flag not set"; return 1; }
+            say "dock flag set"
+            ;;
+        off)
+            [ -e "$note" ] || return 0
+            rm -f "${d:?}/dev/dock" && rm -f "${note:?}" && sync || { say "dock flag not removed"; return 1; }
+            say "dock flag removed"
+            ;;
+        *) usage ;;
+    esac
+}
+
+cmd_unmark() {
+    local mark b
+    if [ "${1:-}" != stale ]; then
+        [ $# = 0 ] || usage
+        rm -f "${mk:?}" "${said:?}" && sync
+        return
+    fi
+    [ $# = 1 ] || usage
+    [ -e "$mk" ] || [ -L "$mk" ] || return 0
+    if rec_read "$mk" "" 6; then
+        mark=$kline
+        b=$kb
+        if rec_read "$c/$b.upt.k" "$b" 5 && [ "$kline" = "$mark" ]; then
+            say "marker names the current record, kept"
+            return 0
+        fi
+        rec_read "$c/$b.upt.k" "$b" 5 && [ "$(md5of "$c/$b.upt")" = "$kmd5" ] ||
+            { say "marker names no current record, $b.upt not at its record, kept"; return 1; }
+    fi
+    rm -f "${mk:?}" "${said:?}" && sync
+    say "stale marker removed"
+}
+
+hang_state() {
+    if [ -f "$d/hang.log" ]; then
+        echo "$(md5of "$d/hang.log") $(wc -c < "$d/hang.log")"
+    else
+        echo none
+    fi
+}
+
+kcrash_state() {
+    ls "$u/kcrash" 2> /dev/null | tr '\n' ' '
+}
+
+cmd_flashed() {
+    local p=$d/cardfw.flashed.$$
+    [ $# = 3 ] && hex32 "$2" && hex32 "$3" || usage
+    {
+        echo "twin $1 $2 $3"
+        echo "hang $(hang_state)"
+        echo "kcrash $(kcrash_state)"
+    } > "$p" && sync && mv -f "$p" "$d/cardfw.flashed" && sync || { rm -f "${p:?}"; say "cardfw.flashed not written"; return 1; }
+    say "cardfw.flashed written"
+}
+
+args_are() {
+    local f a p w="$*"
+    for f in "$pr"/[0-9]*/cmdline; do
+        a=$(tr '\0' ' ' 2> /dev/null < "$f")
+        set -f
+        set -- $a
+        set +f
+        for p in $w; do
+            [ "${1:-}" = "$p" ] || [ "${2:-}" = "$p" ] || continue
+            a=${f%/cmdline}
+            echo "${a##*/}"
+            break
+        done
+    done
+}
+
+players() {
+    args_are "$r/usr/bin/funeos" "$d/dev/funeos"
+}
+
+fatcks() {
+    args_are "$r/usr/bin/funeos-fatck"
+}
+
+gone() {
+    local i=0
+    while mount_opts "$1" > /dev/null; do
+        [ $i -lt 50 ] || return 1
+        sleep 0.2
+        i=$((i + 1))
+    done
+}
+
+unpark() {
+    "$r/bin/umount" "$mnt" 2> /dev/null
+    if gone "$mnt"; then
+        rmdir "${mnt:?}" 2> /dev/null
+    else
+        say "card still mounted at $mnt, dir kept"
+    fi
+    mnt=
+}
+
+on_exit() {
+    [ -z "$mnt" ] || unpark
+    unlock
+}
+
+cmd_stopped() {
+    local b=${1:-} dev x rc=0 o
+    [ $# = 1 ] && board_ok "$b" || usage
+    [ ! -d "$t/funeos.launcher.lock" ] || { say "the launcher runs"; return 1; }
+    [ -z "$(players)" ] || { say "funeos runs"; return 1; }
+    [ -z "$(fatcks)" ] || { say "funeos-fatck runs"; return 3; }
+    [ ! -e "$t/funeos.fatfix" ] || { say "a card repair is marked"; return 3; }
+    [ ! -s "$d/fatfix.pend" ] || { say "a card repair is pending"; return 3; }
+    x=
+    read -r x 2> /dev/null < "$gd/functions/mass_storage.0/lun.0/file"
+    [ -z "$x" ] || { say "the card is exported"; return 3; }
+    dev=$r/dev/mmcblk0p1
+    [ -e "$dev" ] || dev=$r/dev/mmcblk0
+    [ -e "$dev" ] || { say "no card"; return 1; }
+    lock || return 1
+    if mount_opts "$c" > /dev/null; then
+        "$r/bin/umount" "$c" 2> /dev/null
+        gone "$c" || { say "card at $c not unmounted"; return 1; }
+        say "card at $c unmounted"
+    fi
+    "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$d/fatcheck.vol" --pend "$d/fatfix.pend" || rc=$?
+    if [ $rc = 5 ]; then
+        rc=0
+        "$r/usr/bin/funeos-fatck" --out "$t/cardfw.check" 3< "$dev" || rc=$?
+        say "card check exit $rc: $(tr '\n' ' ' < "$t/cardfw.check" 2> /dev/null)"
+        rm -f "${t:?}/cardfw.check"
+        [ $rc = 0 ] || return 3
+    elif [ $rc != 0 ]; then
+        say "card probe exit $rc"
+        return 3
+    fi
+    mnt=$r/tmp/cardfw.mnt.$$
+    mkdir "$mnt" || { mnt=; say "no mount dir"; return 1; }
+    o=
+    read -r o 2> /dev/null < "$r/etc/funeos/vfat.opts"
+    if ! "$r/bin/mount" -t vfat ${o:+-o "$o"} "$dev" "$mnt" 2> /dev/null; then
+        o=
+        read -r o 2> /dev/null < "$r/etc/funeos/card.opts"
+        "$r/bin/mount" -t exfat ${o:+-o "$o"} "$dev" "$mnt" || { say "card does not mount"; return 1; }
+    fi
+    c=$mnt
+    cmd_place "$b" K || return 1
+    sync
+    cmd_check --drop "$b"
+}
+
+umtprd_on() {
+    local p x
+    p=
+    [ -r "$t/funeos-mtp/umtprd.pid" ] && read -r p x < "$t/funeos-mtp/umtprd.pid"
+    case $p in '' | *[!0-9]*) return 1 ;; esac
+    tr '\0' ' ' 2> /dev/null < "$pr/$p/cmdline" | grep -q umtprd
+}
+
+lastlog() {
+    cat "$t/funeos.log.1" "$t/funeos.log" 2> /dev/null | awk '
+        / funeos\.sh\[[0-9]+\]: start / {s = $0; at = $1; h = "no"}
+        / funeos\.sh\[[0-9]+\]: healthy$/ && s != "" {h = "yes"}
+        /^funeos: start / {v = $3; sub(/,$/, "", v)}
+        / crash net: .*, no recovery$/ {n = $0}
+        END {
+            sub(/^[^ ]* funeos\.sh\[[0-9]+\]: start [0-9]+ /, "", s)
+            print "start " (s == "" ? "none" : s)
+            print "start_at " (at == "" ? "none" : at)
+            print "healthy " (h == "" ? "no" : h)
+            print "version " (v == "" ? "none" : v)
+            print "crashstop " (n == "" ? "no" : "yes")
+        }'
+}
+
+cmd_tar() {
+    local s m x
+    [ $# = 0 ] || usage
+    tw=$r/tmp/funeos-cardfw.tar.$$
+    trap 'rm -rf "${tw:?}"' EXIT
+    trap 'exit 1' HUP INT TERM
+    mkdir -m 700 "$tw" 2> /dev/null && mkfifo "$tw/m" "$tw/s" 2> /dev/null || { say "tar work dir not made"; return 1; }
+    md5sum < "$tw/m" > "$tw/md5" 2> /dev/null &
+    wc -c < "$tw/s" > "$tw/size" 2> /dev/null &
+    tar -c -f - -C "$r/data" --exclude funeos/wifi --exclude 'funeos/svc/*.store' --exclude 'funeos/svc/*.format' \
+        --exclude '*.tmp' funeos 2> /dev/null | tee "$tw/m" "$tw/s" 2> /dev/null | base64 2> /dev/null
+    wait
+    read -r s 2> /dev/null < "$tw/size"
+    read -r m x 2> /dev/null < "$tw/md5"
+    say "tar $s $m"
+}
+
+unit_light() {
+    local x m l
+    m=$(mount_opts "$c")
+    case ,$m, in
+        *,rw,*) echo "card rw" ;;
+        ,,) echo "card none" ;;
+        *) echo "card ro" ;;
+    esac
+    l=
+    [ -e "$t/funeos.fatfix" ] && l="$l fatfix"
+    [ -e "$t/funeos.fatck" ] && l="$l fatck"
+    [ -e "$t/funeos.mkfs" ] && l="$l mkfs"
+    [ -s "$d/fatfix.pend" ] && l="$l pend"
+    [ -z "$(fatcks)" ] || l="$l fatckrun"
+    x=
+    read -r x 2> /dev/null < "$gd/functions/mass_storage.0/lun.0/file"
+    [ -z "$x" ] || l="$l lun"
+    echo "busy${l:- none}"
+    [ -d "$t/funeos.launcher.lock" ] && echo "launcher yes" || echo "launcher no"
+    l=$(players | tr '\n' ' ')
+    echo "player ${l:-none}"
+    x=$(cat "$t/funeos.cardfw.run/pid" 2> /dev/null)
+    live "$x" && echo "restoring $x" || echo "restoring none"
+    l=
+    [ -e "$gd/configs/c.1/ffs.mtp" ] && l="$l mtp"
+    [ -e "$gd/configs/c.1/mass_storage.0" ] && l="$l storage"
+    [ -e "$gd/configs/c.1/uac_sa.a" ] && l="$l audio"
+    umtprd_on && l="$l umtprd"
+    echo "usb${l:- dock}"
+    if [ -e "$note" ]; then
+        echo "dock mine"
+    elif [ -e "$d/dev/dock" ]; then
+        echo "dock other"
+    else
+        echo "dock none"
+    fi
+    if [ -e "$mk" ] || [ -L "$mk" ]; then
+        echo "marker $(head -c 255 "$mk" 2> /dev/null | head -n 1)"
+    else
+        echo "marker none"
+    fi
+    x=$(cat "$lk/pid" 2> /dev/null)
+    if [ ! -d "$lk" ]; then
+        echo "cardlock none"
+    elif live "$x"; then
+        echo "cardlock $x"
+    else
+        echo "cardlock stale"
+    fi
+}
+
+cmd_unit() {
+    local x m f l
+    if [ "${1:-}" = light ]; then
+        unit_light
+        return
+    fi
+    [ $# = 0 ] || usage
+    x=
+    read -r x 2> /dev/null < "$r/etc/funeos/board"
+    echo "board ${x:-none}"
+    x=
+    read -r x 2> /dev/null < "$r/etc/funeos/build"
+    echo "build ${x:-none}"
+    x=$(md5of "$r/usr/bin/funeos")
+    echo "bin ${x:-none}"
+    x=
+    read -r x 2> /dev/null < "$r/etc/funeos/seq"
+    echo "seq ${x:-none}"
+    x=$(grep -o '"volume":[0-9]*' "$d/state.json" 2> /dev/null | head -n 1)
+    echo "volume ${x#*:}"
+    x=$(grep -o '"status":"[a-z]*"' "$d/state.json" 2> /dev/null | head -n 1)
+    x=${x#*:\"}
+    echo "status ${x%\"}"
+    x=
+    read -r x 2> /dev/null < "$u/kboot"
+    echo "kboot ${x:-none}"
+    x=$(sed -n 's/^vendor //p' "$r/tmp/funeos-kernel-state" 2> /dev/null)
+    echo "vendor ${x:-none}"
+    x=
+    read -r x l 2> /dev/null < "$r/proc/uptime"
+    echo "uptime ${x%%.*}"
+    x=
+    read -r x 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+    echo "bootid ${x:-none}"
+    x=$(mtd5)
+    echo "mtd5 ${x:-none}"
+    lastlog
+    [ -e "$d/dev/funeos" ] || [ -L "$d/dev/funeos" ] && echo "devbin yes" || echo "devbin no"
+    echo "devflags $(ls "$d/dev" 2> /dev/null | tr '\n' ' ')"
+    [ -e "$d/crashnet" ] && echo "crashnet yes" || echo "crashnet no"
+    echo "hang $(hang_state)"
+    echo "kcrash $(kcrash_state)"
+    sed 's/^/flashed_/' "$d/cardfw.flashed" 2> /dev/null
+    l=
+    for x in v1 r1; do
+        [ -e "$c/$x.upt.k" ] && l="$l $x"
+    done
+    echo "records${l:- none}"
+    x=
+    read -r x 2> /dev/null < "$r/sys/class/power_supply/battery/capacity"
+    echo "battery ${x:-none}"
+    x=
+    read -r x 2> /dev/null < "$r/sys/class/power_supply/usb/online"
+    echo "usbpower ${x:-none}"
+    x=$(df -k "$c" 2> /dev/null | awk 'NR == 2 {print $4}')
+    echo "cardfree ${x:-none}"
+    unit_light
+}
+
+while [ $# -gt 0 ]; do
+    case $1 in
+        -c) [ $# -ge 2 ] || usage; c=$2; shift 2 ;;
+        -w) [ $# -ge 2 ] || usage; wait_s=$2; shift 2 ;;
+        *) break ;;
+    esac
+done
+case $wait_s in '' | *[!0-9]*) usage ;; esac
+v=${1:-}
+[ $# -gt 0 ] && shift
+case $v in
+    restore)
+        trap on_exit EXIT
+        trap 'exit 1' HUP INT TERM
+        cmd_restore "$@"
+        exit $?
+        ;;
+    kept) cmd_kept "$@"; exit $? ;;
+    unit) cmd_unit "$@"; exit 0 ;;
+    tar) cmd_tar "$@"; exit $? ;;
+    check | twin | place | mark | unmark | flashed | stopped | boot | kboot | dock) ;;
+    *) usage ;;
+esac
+trap on_exit EXIT
+trap 'exit 1' HUP INT TERM
+rc=0
+case $v in
+    check) cmd_check "$@" || rc=$? ;;
+    twin) cmd_twin "$@" || rc=$? ;;
+    place) cmd_place "$@" || rc=$? ;;
+    mark) cmd_mark "$@" || rc=$? ;;
+    unmark) cmd_unmark "$@" || rc=$? ;;
+    flashed) cmd_flashed "$@" || rc=$? ;;
+    stopped) cmd_stopped "$@" || rc=$? ;;
+    boot) cmd_boot "$@" || rc=$? ;;
+    kboot) cmd_kboot "$@" || rc=$? ;;
+    dock) cmd_dock "$@" || rc=$? ;;
+esac
+on_exit
+echo "cardfw: end $v rc $rc"
+exit $rc

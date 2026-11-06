@@ -1,0 +1,671 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+. "$here/boardid.sh"
+adb_bin=${FUNEOS_ADB:-adb}
+sadb=${FUNEOS_FLASH_HOST_ADB:-adb}
+conf=${FUNEOS_FLASH_CONF:-$HOME/.config/funeos/flash.conf}
+flash_cmd= flash_host= flash_data= flash_tmp=
+[[ ! -f $conf || -L $conf || ! -O $conf ]] || . "$conf"
+read -r -a bhost <<< "${FUNEOS_FLASH_CMD:-$flash_cmd}"
+shost=${FUNEOS_FLASH_HOST-$flash_host}
+tree=${FUNEOS_FLASH_TREE:-git/funeos}
+store=${FUNEOS_FLASH_DATA:-$flash_data}
+stage=${FUNEOS_FLASH_OUT:-$repo/work/out}
+owner=${FUNEOS_DEVLOCK_OWNER:-flash.sh.$$}
+gone_s=${FUNEOS_FLASH_GONE_S:-120}
+back_s=${FUNEOS_FLASH_BACK_S:-300}
+settle_s=${FUNEOS_FLASH_SETTLE_S:-600}
+grace_s=${FUNEOS_FLASH_GRACE_S:-30}
+job_s=${FUNEOS_FLASH_JOB_S:-900}
+poll=${FUNEOS_FLASH_POLL:-2}
+adb_s=${FUNEOS_FLASH_ADB_S:-300}
+stmp=${FUNEOS_FLASH_TMP:-$flash_tmp}
+src=$repo/build/x1600/rootfs/usr/libexec/funeos-cardfw
+R='${FUNEOS_ROOT:-}'
+card=/usr/data/mnt/sd_0
+lock=/tmp/funeos-devlock
+board= ser= where= H= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= k_line= opt= x_left= parked=
+
+usage() {
+    cat >&2 << EOF
+usage: player/dev/flash.sh plan BOARD
+       player/dev/flash.sh flash BOARD IMG DESCRIBE [kboot=clear]
+       player/dev/flash.sh promote BOARD IMG DESCRIBE
+       player/dev/flash.sh place-k BOARD
+       player/dev/flash.sh first BOARD TWIN IMG DESCRIBE
+       player/dev/flash.sh tar BOARD DESCRIBE
+BOARD is v1 or r1. IMG is a path on the build host, DESCRIBE the version it carries.
+The build host, its tmp dir and the data store come from ~/.config/funeos/flash.conf (flash_cmd, flash_host,
+flash_tmp, flash_data; FUNEOS_FLASH_CONF names another file) or the FUNEOS_FLASH_* variables.
+EOF
+    exit 2
+}
+
+say() { echo "$(date '+%H:%M:%S') flash.sh $board: $*"; }
+die() {
+    say "$*" >&2
+    exit 1
+}
+
+need() {
+    local v
+    for v in "$@"; do
+        case $v in
+            host) ((${#bhost[@]})) || die "$what needs the build host: set flash_cmd and flash_host in $conf (or FUNEOS_FLASH_CMD)" ;;
+            tmp) [[ -n $stmp ]] || die "$what needs a tmp dir on the build host: set flash_tmp in $conf (or FUNEOS_FLASH_TMP)" ;;
+            data) [[ -n $store ]] || die "$what needs the data store: set flash_data in $conf (or FUNEOS_FLASH_DATA)" ;;
+        esac
+    done
+}
+
+A() {
+    if [[ $where == laptop ]]; then
+        timeout "$adb_s" "$adb_bin" -s "$ser" "$@" < /dev/null
+    else
+        "${bhost[@]}" "timeout $adb_s $sadb -s $ser $(printf '%q ' "$@")" < /dev/null
+    fi
+}
+D() {
+    local out i=0
+    until out=$(A shell "$1" 2> /dev/null); do
+        ((++i < 5)) || return 1
+        sleep "$poll"
+    done
+    [[ -z $out ]] || printf '%s\n' "$out" | tr -d '\r'
+}
+up() { [[ $(A get-state 2> /dev/null | tr -d '\r') == device ]]; }
+S() { "${bhost[@]}" "$1" < /dev/null; }
+
+devices() {
+    if [[ $1 == laptop ]]; then
+        "$adb_bin" devices -l < /dev/null 2> /dev/null
+    else
+        "${bhost[@]}" "$sadb devices -l" < /dev/null 2> /dev/null
+    fi | tr -d '\r' | awk '$2 == "device" {u = ""; for (i = 3; i <= NF; i++) if ($i ~ /^usb:/) u = $i; print $1, u}'
+}
+
+find_unit() {
+    local w l n
+    for w in laptop bhost; do
+        [[ $w == laptop ]] || ((${#bhost[@]})) || continue
+        l=$(devices "$w" || true)
+        if [[ -n ${ANDROID_SERIAL:-} ]]; then
+            n=$(awk -v s="$ANDROID_SERIAL" '$1 == s || $2 == s {print; exit}' <<< "$l")
+        else
+            n=$(grep -E "^(fune|funeos)_${board}_" <<< "$l" || true)
+            [[ $n != *$'\n'* ]] || die "more than one ${board} unit on the $w adb: ${n//$'\n'/ }"
+        fi
+        [[ -n $n ]] || continue
+        where=$w ser=${n%% *}
+        [[ $board != r1 || -z ${n#* } || $n != *" usb:"* ]] || ser=${n##* }
+        return 0
+    done
+    die "no $board unit on this host's adb${bhost[*]:+ or the build host adb}"
+}
+
+ident() {
+    local id
+    id=$(D "$boardid" | head -n 1)
+    [[ $id == "$board" ]] || die "$ser on the $where adb is board '$id', not the $board"
+}
+
+lock_try() {
+    [[ $(D "mkdir $R$lock 2> /dev/null && echo $owner > $R$lock/owner; [ \"\$(cat $R$lock/owner 2> /dev/null)\" = $owner ] && echo ok; true") == ok ]] ||
+        { say "device lock held by '$(D "cat $R$lock/owner 2> /dev/null; true")'" >&2; return 1; }
+    locked=1
+}
+
+lock_take() {
+    lock_try || exit 75
+}
+
+lock_free() {
+    ((locked)) || return 0
+    [[ $(D "[ \"\$(cat $R$lock/owner 2> /dev/null)\" = $owner ] && rm -rf $R$lock && echo ok; true") == ok ]] ||
+        say "device lock not released, owner is not $owner" >&2
+    locked=0
+}
+
+helper() {
+    local want have
+    want=$(md5sum < "$src" | cut -c1-32)
+    have=$(D "md5sum < $R/usr/libexec/funeos-cardfw 2> /dev/null; true" | cut -c1-32)
+    if [[ $have == "$want" ]]; then
+        H=$R/usr/libexec/funeos-cardfw
+        pushed=
+        return 0
+    fi
+    A push "$src" /tmp/funeos-cardfw > /dev/null
+    have=$(D "md5sum < $R/tmp/funeos-cardfw; true" | cut -c1-32)
+    [[ $have == "$want" ]] || die "pushed funeos-cardfw md5 ${have:-none}, the tree has $want"
+    H=$R/tmp/funeos-cardfw
+    pushed=1
+}
+
+helper_drop() {
+    [[ -n $pushed ]] || return 0
+    D "rm -f $R/tmp/funeos-cardfw; true" > /dev/null
+    pushed=
+}
+
+unit() {
+    local f
+    f=$(D "sh $H unit ${1:-}") && [[ -n $f ]] || return 1
+    facts=$f
+}
+fact() { awk -v k="$1" '$1 == k {sub(/^[^ ]+ ?/, ""); print; exit}' <<< "$facts"; }
+
+job() {
+    local i=0 out rc
+    D "rm -f $R/tmp/cardfw-job.log; true" > /dev/null
+    A shell "cd / && sh -c 'nohup setsid sh $H $* > $R/tmp/cardfw-job.log 2>&1 < /dev/null &'; sleep 1" > /dev/null 2>&1 || true
+    [[ $(D "[ -e $R/tmp/cardfw-job.log ] && echo started; true") == started ]] ||
+        { say "funeos-cardfw $* did not start" >&2; return 1; }
+    while ((i < job_s)); do
+        out=$(D "cat $R/tmp/cardfw-job.log 2> /dev/null; true") || out=
+        if [[ $out == *"cardfw: end "* ]]; then
+            sed '/^cardfw: end /d; s/^/  /' <<< "$out"
+            rc=$(sed -n 's/^cardfw: end [a-z]* rc \([0-9]*\)$/\1/p' <<< "$out" | tail -n 1)
+            D "rm -f $R/tmp/cardfw-job.log; true" > /dev/null
+            return "${rc:-1}"
+        fi
+        sleep "$poll"
+        i=$((i + poll))
+    done
+    say "funeos-cardfw $* gave no end line in $job_s s" >&2
+    return 1
+}
+
+info() {
+    local out
+    out=$(S "cd $tree && t=\$(mktemp -d $stmp/flashinfo.XXXXXX) && { TMPDIR=\$t build/$board/fw.sh info $(printf '%q' "$1") $(printf '%q' "$2"); rc=\$?; rmdir \$t; exit \$rc; }") ||
+        die "fw.sh info $1 $2 failed"
+    [[ $(awk '$1 == "board" {print $2}' <<< "$out") == "$board" ]] || die "$1 is not a $board image"
+    [[ $(awk '$1 == "version" {print $2}' <<< "$out") == "$2" ]] || die "$1 does not carry $2"
+    if [[ $(awk '$1 == "tag" {print $2}' <<< "$out") != yes ]]; then
+        [[ ${3:-} == untagged ]] || die "$1 carries no version tag, so its version is not known"
+        say "$1 carries no version tag: $2 is one of its strings, not checked as its version"
+    fi
+    x_md5=$(awk '$1 == "md5" {print $2}' <<< "$out")
+    x_build=$(awk '$1 == "build" {print $2}' <<< "$out")
+    x_size=$(awk '$1 == "size" {print $2}' <<< "$out")
+    [[ $x_md5 =~ ^[0-9a-f]{32}$ && $x_build =~ ^[0-9a-f]{32}$ && $x_size =~ ^[0-9]+$ ]] || die "fw.sh info $1: $out"
+    x_twin=$board.upt.$2-${x_md5:0:8}.bak
+    [[ $x_twin =~ ^$board\.upt\.[A-Za-z0-9._+-]+\.bak$ ]] || die "twin name $x_twin"
+    say "$1: board $board, version $2, build $x_build, md5 $x_md5, $x_size bytes"
+}
+
+push_twin() {
+    local img=$1 twin=$2 md5=$3 have dst=$card/$2.push
+    have=$(D "md5sum < $R$card/$twin 2> /dev/null; true" | cut -c1-32)
+    if [[ $have == "$md5" ]]; then
+        say "$twin on the card, md5 $md5"
+        return 0
+    fi
+    if [[ $where == laptop ]]; then
+        mkdir -p "$stage"
+        rsync -a "${shost:+$shost:}$img" "$stage/$twin"
+        [[ $(md5sum < "$stage/$twin" | cut -c1-32) == "$md5" ]] || die "$stage/$twin md5 differs from $md5"
+        A push "$stage/$twin" "$dst" > /dev/null
+        if S "test -f $(printf '%q' "$img.sig")"; then
+            rsync -a "${shost:+$shost:}$img.sig" "$stage/$twin.sig"
+            A push "$stage/$twin.sig" "$card/$twin.sig.push" > /dev/null
+        fi
+        rm -f "${stage:?}/$twin" "${stage:?}/$twin.sig"
+    else
+        S "$sadb -s $ser push $(printf '%q' "$img") $dst > /dev/null"
+        if S "test -f $(printf '%q' "$img.sig")"; then
+            S "$sadb -s $ser push $(printf '%q' "$img.sig") $card/$twin.sig.push > /dev/null"
+        fi
+    fi
+    job twin "$board" "$twin" "$md5" || die "twin $twin not placed"
+}
+
+others() {
+    local b l=$board
+    for b in $(fact records); do
+        [[ $b == "$board" || $b == none ]] || l="$l $b"
+    done
+    echo "$l"
+}
+
+ago() {
+    local s
+    s=$(fact start_at)
+    s=${s%%.*}
+    [[ $s =~ ^[0-9]+$ && $(fact uptime) =~ ^[0-9]+$ ]] || { echo 0; return; }
+    echo $(($(fact uptime) - s))
+}
+
+promo() {
+    local bad=0 st rest f
+    st=$(fact start)
+    if [[ ${st%% *} == */usr/bin/funeos && $st != *--safe* && $(fact healthy) == yes && $(ago) -gt 600 ]]; then
+        say "promote: last start $st, healthy, up $(ago) s: ok"
+    else
+        say "promote: last start '$st', healthy $(fact healthy), up $(ago) s: no"
+        bad=1
+    fi
+    rest=off
+    [[ $board == r1 ]] && rest=nocpufreq
+    f=$(fact devflags)
+    f=${f%% }
+    if [[ $(fact devbin) == no && ( -z $f || $f == "$rest" ) ]]; then
+        say "promote: no dev binary, dev/ holds '${f}': ok"
+    else
+        say "promote: dev binary $(fact devbin), dev/ holds '$f': no"
+        bad=1
+    fi
+    if [[ $(fact vendor) == no && $(fact kboot) =~ ^[01]$ ]]; then
+        say "promote: vendor no, kboot $(fact kboot): ok"
+    else
+        say "promote: vendor $(fact vendor), kboot $(fact kboot): no"
+        bad=1
+    fi
+    [[ $(fact crashnet) == no ]] && say "promote: no crash net record: ok" || { say "promote: a crash net record: no"; bad=1; }
+    if [[ -z $(fact flashed_twin) ]]; then
+        say "promote: no cardfw.flashed, flashed before flash.sh: no"
+        bad=1
+    else
+        if [[ $(fact flashed_hang) == "$(fact hang)" && $(fact flashed_kcrash) == "$(fact kcrash)" ]]; then
+            say "promote: hang.log and kcrash/ as at the flash: ok"
+        else
+            say "promote: hang.log '$(fact hang)' kcrash '$(fact kcrash)', at the flash '$(fact flashed_hang)' '$(fact flashed_kcrash)': no"
+            bad=1
+        fi
+        local rtwin rmd5 rbuild
+        read -r rtwin rmd5 rbuild <<< "$(fact flashed_twin)"
+        if [[ $(D "md5sum < $R$card/$rtwin 2> /dev/null; true" | cut -c1-32) == "$rmd5" && $(fact bin) == "$rbuild" ]]; then
+            say "promote: $rtwin on the card, md5 $rmd5, /usr/bin/funeos is its build: ok"
+        else
+            say "promote: $rtwin md5 or /usr/bin/funeos differs from the flash: no"
+            bad=1
+        fi
+    fi
+    return $bad
+}
+
+distance() {
+    local k=${1#"$board".upt.} x=$2 ks xs n
+    k=${k%-*.bak}
+    ks=$(sed -n 's/.*-g\([0-9a-f]\{7,\}\)$/\1/p' <<< "$k")
+    xs=$(sed -n 's/.*-g\([0-9a-f]\{7,\}\)\(-dirty\)\{0,1\}$/\1/p' <<< "$x")
+    [[ -n $ks ]] || ks=$k
+    [[ -n $xs ]] || xs=$x
+    if n=$(git -C "$repo" rev-list --count "$ks..$xs" 2> /dev/null); then
+        say "K $k to X $x: $n commits"
+    else
+        say "K $k to X $x: commits not counted here"
+    fi
+}
+
+mode_check() {
+    local m
+    m=$(fact usb)
+    [[ $m == dock ]] && return 0
+    say "usb mode $m"
+    return 1
+}
+
+stale_dock() {
+    [[ $(fact dock) == mine ]] || return 0
+    say "a dock flag from an earlier run, removed"
+    D "sh $H dock off" > /dev/null
+}
+
+dock_on() {
+    local i=0
+    mode_check && return 0
+    D "sh $H dock on $owner" | sed 's/^/  /'
+    docked=1
+    while ((i < 60)); do
+        sleep "$poll"
+        i=$((i + poll))
+        up && unit light || continue
+        mode_check > /dev/null && { say "usb mode dock"; return 0; }
+    done
+    die "usb mode $(fact usb) 60 s after the dock flag"
+}
+
+dock_off() {
+    local i=0
+    ((docked)) || return 0
+    while ((i < 60)); do
+        if up && [[ $(D "sh $H dock off >/dev/null && echo ok; true") == ok ]]; then
+            docked=0
+            sleep "$poll"
+            i=0
+            until up || ((i >= 60)); do
+                sleep "$poll"
+                i=$((i + poll))
+            done
+            return 0
+        fi
+        sleep "$poll"
+        i=$((i + poll))
+    done
+    say "dock flag not removed: adb -s $ser shell 'rm /data/funeos/dev/dock /data/funeos/cardfw.dock'" >&2
+}
+
+finish() {
+    local rc=$?
+    set +e
+    [[ -z $x_left ]] || say "$board.upt is X, K is not back: run flash.sh place-k $board" >&2
+    dock_off
+    helper_drop
+    lock_free
+    return $rc
+}
+
+pre() {
+    find_unit
+    say "unit $ser on the $where adb"
+    ident
+    lock_take
+    trap finish EXIT
+    trap 'exit 1' HUP INT TERM
+    helper
+    unit
+    k_line=$(D "cat $R$card/$board.upt.k 2> /dev/null; true")
+}
+
+plan_checks() {
+    local bad=0 x out
+    say "battery $(fact battery) %, usb power $(fact usbpower), uptime $(fact uptime) s"
+    say "running $(fact version), build $(fact build), /usr/bin/funeos $(fact bin), seq $(fact seq)"
+    [[ $(fact volume) == 0 ]] || { say "state.json volume '$(fact volume)', want 0"; bad=1; }
+    [[ $(fact status) != playing ]] || { say "the player is playing"; bad=1; }
+    x=$(fact kboot)
+    [[ $x =~ ^[0-9]+$ ]] || x=0
+    if ((x >= 2)); then
+        say "kboot $x, vendor $(fact vendor)"
+        [[ ${opt:-} == kboot=clear ]] || bad=1
+    fi
+    say "card $(fact card), free $(fact cardfree) KB, busy $(fact busy), usb $(fact usb), dock flag $(fact dock)"
+    x=0
+    out=$(job check $(others)) || x=1
+    echo "$out"
+    ((x == 0)) || bad=1
+    [[ $out != *"  cardfw: $board.upt md5 "* ]] || say "$board.upt is not K: run flash.sh place-k $board"
+    [[ -n $k_line ]] && say "record $k_line" || { say "no K record for $board, run flash.sh first"; bad=1; }
+    [[ $(fact marker) == none ]] || say "restore marker $(fact marker)"
+    return $bad
+}
+
+cmd_plan() {
+    pre
+    stale_dock
+    D "sh $H unmark stale" | sed 's/^/  /'
+    unit
+    local rc=0
+    plan_checks || rc=1
+    [[ -z $k_line ]] || distance "$(awk '{print $3}' <<< "$k_line")" "$(fact version)"
+    promo || true
+    ((rc == 0)) && say "plan: ready to flash" || say "plan: not ready"
+    return $rc
+}
+
+boot_mode() {
+    local m
+    m=$(D "sh $H boot $1")
+    sed 's/^/  /' <<< "$m"
+    grep -qx "cardfw: bootmode.sh $1 rc 0, mtd5 reads $2" <<< "$m"
+}
+
+revert() {
+    local why=$1 ok=1
+    say "flash failed: $why, putting K back"
+    if ! up; then
+        say "unit not on adb, K not put back: run flash.sh place-k $board when it is" >&2
+        x_left=
+        exit 1
+    fi
+    helper
+    if ! boot_mode Normal ota:kernel && ! boot_mode Normal ota:kernel; then
+        say "mtd5 does not read back ota:kernel after a second try" >&2
+        ok=0
+    fi
+    if job place "$board" K; then
+        D "sh $H unmark" > /dev/null
+        x_left=
+        say "K back as $board.upt"
+    else
+        say "place K failed: $board.upt is X, the record names K" >&2
+        ok=0
+    fi
+    ((ok)) || say "revert incomplete, see above" >&2
+    exit 1
+}
+
+restore_wait() {
+    local i=0 rw=-1
+    while ((i < settle_s)); do
+        if up && unit light; then
+            if [[ $(fact marker) == none ]]; then
+                say "the launcher restore put K back"
+                return 0
+            fi
+            if [[ $(fact card) == rw ]]; then
+                ((rw >= 0)) || rw=$i
+            else
+                rw=-1
+            fi
+            if [[ $(fact restoring) == none && $(fact cardlock) != [0-9]* ]]; then
+                if [[ $(fact card) == rw ]] && ((i - rw >= grace_s)); then
+                    if [[ $(fact busy) == *lun* || $(fact usb) == *storage* || $(fact usb) == *umtprd* ]]; then
+                        blocked "usb $(fact usb), busy $(fact busy)"
+                    fi
+                    job place "$board" K || blocked "place K on the rw card failed"
+                    D "sh $H unmark" > /dev/null
+                    say "K back by place K on the rw card"
+                    return 0
+                fi
+                if [[ $(fact card) != rw && $(fact launcher) == no && $(fact player) == none ]]; then
+                    stopped_place
+                    return 0
+                fi
+            fi
+        fi
+        sleep "$poll"
+        i=$((i + poll))
+    done
+    blocked "K not back $settle_s s after the boot: card $(fact card), busy $(fact busy)"
+}
+
+blocked() {
+    local k
+    k=$(awk '{print $3}' <<< "$k_line")
+    say "blocked: $1. K is ${k:-named by the record on the card}, $board.upt is not K; the device lock stays with $owner" >&2
+    locked=0
+    exit 1
+}
+
+stopped_place() {
+    local b rc=0
+    b=$(fact busy)
+    [[ $b == none ]] || blocked "card busy: $b"
+    [[ $(fact usb) != *storage* && $(fact usb) != *umtprd* ]] || blocked "usb $(fact usb)"
+    job stopped "$board" || rc=$?
+    parked=1
+    ((rc != 3)) || blocked "the card check or a repair blocks the write"
+    ((rc == 0)) || blocked "place K with funeOS stopped failed"
+    D "sh $H unmark" > /dev/null
+    say "K back by place K with funeOS stopped"
+}
+
+after() {
+    local m
+    unit
+    if [[ -n $parked && $(fact card) == none ]]; then
+        say "card not mounted with funeOS stopped: checked on the private mount of the stopped place K"
+    else
+        job check --drop $(others) || die "check after the flash failed"
+        m=$(D "cat $R$card/$board.upt.k 2> /dev/null; true")
+        [[ $m == "$k_line" ]] || die "the record changed in the flash: $m"
+    fi
+    [[ $(fact marker) == none ]] || die "the restore marker is still there"
+}
+
+tar_pull() {
+    local desc=$1 dir=$store/$board name f p
+    [[ $desc =~ ^[A-Za-z0-9._+-]+$ ]] || die "describe $desc, want [A-Za-z0-9._+-]"
+    name=$(date -u +%Y%m%dT%H%M%SZ)-$desc.tar
+    p=$dir/$name
+    S "umask 077 && mkdir -p $dir && chmod 700 $dir"
+    if [[ $where == laptop ]]; then
+        A shell "sh $H tar" | tr -d '\r' | "${bhost[@]}" "umask 077 && cat > $p.b64" ||
+            { S "rm -f $p.b64"; die "the /data tar did not come over adb"; }
+    else
+        S "umask 077 && $sadb -s $ser shell 'sh $H tar' | tr -d '\\r' > $p.b64" ||
+            { S "rm -f $p.b64"; die "the /data tar did not come over adb"; }
+    fi
+    S "t=\$(sed -n 's/^cardfw: tar //p' $p.b64) && grep -E '^[A-Za-z0-9+/=]+\$' $p.b64 | base64 -d > $p.part &&
+        [ \"\$(wc -c < $p.part | tr -d ' ')\" = \"\${t% *}\" ] && [ \"\$(md5sum < $p.part | cut -c1-32)\" = \"\${t#* }\" ] &&
+        tar -tf $p.part > /dev/null && chmod 600 $p.part && mv $p.part $p && rm -f $p.b64" ||
+        { S "rm -f $p.part $p.b64"; die "the /data tar does not check against the unit's size and md5, removed"; }
+    for f in $(S "ls -1 $dir" | grep -E '^[0-9]{8}T[0-9]{6}Z-.*\.tar$' | LC_ALL=C sort -r | tail -n +3); do
+        S "rm $(printf '%q' "$dir/${f:?}")"
+        say "older tar $f removed"
+    done
+    say "/data/funeos tar $p, $(S "wc -c < $p" | tr -d ' ') bytes"
+}
+
+cmd_flash() {
+    local img=$1 desc=$2 b0 i
+    info "$img" "$desc"
+    pre
+    stale_dock
+    D "sh $H unmark stale" | sed 's/^/  /'
+    unit
+    plan_checks || die "plan checks failed, not flashed"
+    distance "$(awk '{print $3}' <<< "$k_line")" "$desc"
+    promo || true
+    [[ $x_build != "$(fact bin)" && $x_build != "$(fact build)" ]] || die "$desc is the running build, nothing to flash"
+    [[ $x_twin != "$(awk '{print $3}' <<< "$k_line")" ]] || die "$desc is K"
+    (($(fact cardfree) * 1024 >= 2 * x_size + 67108864)) || die "card free $(fact cardfree) KB, want two images and 64 MB"
+    dock_on
+    push_twin "$img" "$x_twin" "$x_md5"
+    D "sh $H mark $board $x_build" | sed 's/^/  /'
+    [[ $(D "sh $H unit" | awk '$1 == "marker" {print $NF}') == "$x_build" ]] || die "restore marker not written"
+    say "do not pull the card until this run ends"
+    x_left=1
+    job place "$board" X "$x_twin" "$x_md5" || revert "place X failed"
+    if [[ ${opt:-} == kboot=clear ]]; then
+        D "sh $H kboot clear" | sed 's/^/  /'
+    fi
+    unit
+    b0=$(fact bootid)
+    boot_mode Recovery ota:kernel2 || revert "mtd5 not set to ota:kernel2"
+    helper_drop
+    say "sync; reboot"
+    A shell 'sync; reboot' > /dev/null 2>&1 || true
+    i=0
+    while up; do
+        ((i < gone_s)) || revert "adb did not leave $gone_s s after the reboot"
+        sleep "$poll"
+        i=$((i + poll))
+    done
+    say "adb gone after $i s"
+    i=0
+    until up; do
+        ((i < back_s)) || { say "no adb $back_s s after the reboot: K is not back, run flash.sh place-k $board" >&2; x_left=; exit 1; }
+        sleep "$poll"
+        i=$((i + poll))
+    done
+    say "adb back after $i s"
+    locked=0
+    lock_try || { say "K is not back: run flash.sh place-k $board once the lock is free" >&2; x_left=; exit 75; }
+    helper
+    i=0
+    while :; do
+        unit && [[ $(fact version) != none ]] && break
+        ((i < back_s)) || break
+        sleep "$poll"
+        i=$((i + poll))
+    done
+    unit
+    [[ $(fact bootid) != "$b0" && $(fact bootid) != none ]] || revert "boot_id unchanged, no reboot"
+    [[ $(fact mtd5) == ota:kernel ]] || revert "mtd5 reads $(fact mtd5) after the boot"
+    [[ $(fact bin) == "$x_build" ]] || revert "/usr/bin/funeos $(fact bin) is not X's build $x_build"
+    [[ $(fact version) == "$desc" ]] || revert "the last funeos start names $(fact version), not $desc"
+    say "booted $desc, mtd5 ota:kernel, /usr/bin/funeos $x_build"
+    D "sh $H flashed $x_twin $x_md5 $x_build" | sed 's/^/  /'
+    restore_wait
+    x_left=
+    after
+    tar_pull "$desc"
+    say "flashed $desc, K $(awk '{print $3}' <<< "$k_line") on the card"
+}
+
+cmd_promote() {
+    local img=$1 desc=$2
+    info "$img" "$desc"
+    pre
+    D "sh $H unmark stale" | sed 's/^/  /'
+    unit
+    promo || die "promotion checks failed"
+    [[ $(fact marker) == none && $(fact restoring) == none && $(fact cardlock) != [0-9]* ]] ||
+        die "a restore marker, a running restore or a card writer on the unit (marker $(fact marker), restore $(fact restoring), card lock $(fact cardlock)), not promoted"
+    [[ $(fact flashed_twin) == "$x_twin $x_md5 $x_build" ]] || die "cardfw.flashed names $(fact flashed_twin), not $x_twin"
+    job place "$board" K "$x_twin" "$x_md5" "$x_build" || die "place K of $x_twin failed, see the lines above for where $board.upt and its record stand"
+    say "K is $x_twin"
+}
+
+cmd_place_k() {
+    pre
+    unit
+    if [[ $(fact card) == rw ]]; then
+        [[ -n $k_line ]] || die "no K record for $board"
+        [[ $(fact restoring) == none ]] || die "a launcher restore is running"
+        [[ $(fact busy) != *lun* && $(fact usb) != *storage* && $(fact usb) != *umtprd* ]] ||
+            blocked "usb $(fact usb), busy $(fact busy)"
+        job place "$board" K || die "place K failed"
+        D "sh $H unmark" > /dev/null
+    elif [[ $(fact launcher) == no && $(fact player) == none ]]; then
+        stopped_place
+    else
+        blocked "card $(fact card) with funeOS running"
+    fi
+    say "$board.upt is K"
+}
+
+cmd_first() {
+    local twin=$1 img=$2 desc=$3
+    info "$img" "$desc" untagged
+    [[ $twin =~ ^$board\.upt\.[A-Za-z0-9._+-]+-${x_md5:0:8}\.bak$ ]] || die "$twin does not end in $img's md5 ${x_md5:0:8}"
+    pre
+    [[ -z $k_line ]] || die "the card has a $board record: $k_line"
+    [[ $(fact card) == rw ]] || die "card $(fact card), want rw"
+    push_twin "$img" "$twin" "$x_md5"
+    job place "$board" K --first "$twin" "$x_md5" "$x_build" || die "first record not written"
+    say "first record $(D "cat $R$card/$board.upt.k")"
+}
+
+cmd_tar() {
+    pre
+    tar_pull "$1"
+}
+
+v=${1:-}
+board=${2:-}
+what="flash.sh $v"
+[[ $board == v1 || $board == r1 ]] || usage
+[[ $owner =~ ^[A-Za-z0-9._-]+$ ]] || { echo "flash.sh: bad FUNEOS_DEVLOCK_OWNER '$owner'" >&2; exit 2; }
+case $v in
+    plan) (($# == 2)) || usage; cmd_plan ;;
+    flash)
+        (($# == 4 || $# == 5)) || usage
+        opt=${5:-}
+        [[ -z $opt || $opt == kboot=clear ]] || usage
+        need host tmp data
+        cmd_flash "$3" "$4"
+        ;;
+    promote) (($# == 4)) || usage; need host tmp; cmd_promote "$3" "$4" ;;
+    place-k) (($# == 2)) || usage; cmd_place_k ;;
+    first) (($# == 5)) || usage; need host tmp; cmd_first "$3" "$4" "$5" ;;
+    tar) (($# == 3)) || usage; need host data; cmd_tar "$3" ;;
+    *) usage ;;
+esac

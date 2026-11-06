@@ -97,6 +97,8 @@ using namespace fd;
 
 namespace {
 
+const char kVersionTag[] = "FUNEOS_VERSION " FUNEOS_VERSION;
+const char* const kVersion = kVersionTag + sizeof("FUNEOS_VERSION ") - 1;
 constexpr int64_t kFrameNs = 16666667;
 constexpr int64_t kLightDelayMs = 100;
 static_assert(kLightDelayMs * 1000000 >= 2 * kFrameNs, "the backlight comes on two panel frames after the wake pan");
@@ -7786,7 +7788,7 @@ int main(int argc, char** argv)
         if (sleep_run->event_fd() >= 0)
             watch(sleep_run->event_fd());
     }
-    printf("funeos: start %s%s, debug log %s\n", FUNEOS_VERSION, safe ? ", safe" : "", log_info_on() ? "on" : "off");
+    printf("funeos: start %s%s, debug log %s\n", kVersion, safe ? ", safe" : "", log_info_on() ? "on" : "off");
     log_info("funeos: present %s, fonts %s, library %s, healthy after %d s\n", p.describe().c_str(), font_dir.c_str(),
              dirs.root.c_str(), mk.healthy_s());
 

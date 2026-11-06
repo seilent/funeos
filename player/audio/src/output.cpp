@@ -374,7 +374,8 @@ void Engine::output_loop()
     bool live = false, live_wait = false, live_paced = false, cap_logged = false, live_start = false, ramp_in = false;
     uint32_t live_tok = 0, tok_gen = 0, tok_val = 0, live_planned = 0;
     uint32_t live_gen = 0, live_rate = 0, live_t = 0, live_cap = 0, splices_seen = 0;
-    uint64_t prime_to = 0, settle_to = 0;
+    uint64_t prime_to = 0, settle_to = 0, gap_from = 0;
+    LiveGap gap{};
     LiveParams tok_lp{}, live_lp{};
     LiveDelayEma dly;
     bool dly_post = false;
@@ -1439,6 +1440,7 @@ void Engine::output_loop()
         ramp_in = false;
         live_rs_.setup_servo(f.rate);
         live_wait = true;
+        gap.rate = 0;
         prime_to = at + si.buffer;
         live_planned = live_plan(f.rate, live_lp, si.buffer);
         dly.start(f.rate);
@@ -2167,6 +2169,10 @@ void Engine::output_loop()
                     dly.reseed();
                     dly_post = false;
                     live_publish(live_planned, true);
+                    if (debug_.load(std::memory_order_relaxed)) {
+                        gap = LiveGap{live_tok, 0, servo_.fill(), live_pipe_now(), fmt.rate};
+                        gap_from = written + fill;
+                    }
                 }
                 live_wait = true;
                 silence();
@@ -2319,6 +2325,12 @@ void Engine::output_loop()
                     }
                 }
                 live_wait = false;
+                if (gap.rate) {
+                    gap.frames = uint32_t(written - gap_from);
+                    if (live_gaps_.push(gap))
+                        note_event();
+                    gap.rate = 0;
+                }
                 while (written < prime_to)
                     silence();
                 if (!live_paced) {

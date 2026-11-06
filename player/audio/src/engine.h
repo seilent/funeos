@@ -182,6 +182,14 @@ struct PlayPos {
     uint32_t gen = 0;
 };
 
+struct LiveGap {
+    uint32_t token = 0;
+    uint32_t frames = 0;
+    uint32_t fill = 0;
+    uint32_t pipe = 0;
+    uint32_t rate = 0;
+};
+
 struct StartWait {
     EngineEvent ev{}, kept{};
     bool on = false, held = false;
@@ -430,6 +438,7 @@ public:
         return token && t == token && live_dtok_.load() == t ? d : UINT32_MAX;
     }
     uint32_t live_pipe() const { return live_pipe_.load(); }
+    bool take_live_gap(LiveGap& g) { return live_gaps_.pop(g); }
     size_t rt_bytes() const { return rt_bytes_; }
     size_t locked_bytes() const { return locked_bytes_; }
 
@@ -536,6 +545,7 @@ private:
     SpscQueue<EngineEvent, 256> events_out_;
     StartWait start_wait_;
     SpscQueue<EngineEvent, 64> events_dec_;
+    SpscQueue<LiveGap, 64> live_gaps_;
     SpscQueue<EqSet*, 16> retired_;
     std::atomic<EqSet*> eq_next_[kEqOuts] = {};
     EqSet* eq_out_[kEqOuts] = {};

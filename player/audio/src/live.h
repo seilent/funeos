@@ -146,6 +146,7 @@ public:
     }
 
     uint32_t prebuffer() const { return p_; }
+    uint32_t fill() const { return uint32_t(ema_ >> 8); }
     uint32_t band() const { return b_; }
     uint32_t cap() const { return p_ + m_; }
 

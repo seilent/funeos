@@ -176,6 +176,7 @@ void BtLink::end_live(bool pause_phone, const char* why, int64_t now, bool reope
     live_ctl_ = -1;
     live_path_.clear();
     sent_delay_ = UINT32_MAX;
+    gap_at_ = -1;
 }
 
 bool BtLink::pcm_running(const std::string& path) const
@@ -289,7 +290,10 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             live_ctl_ = e.ctl_fd;
             live_path_ = e.path;
             live_rate_ = e.rate;
+            live_format_ = e.format;
             live_seen_ = false;
+            gap_at_ = now + kBtGapWindowMs;
+            gaps_ = gap_ms_ = gap_max_ = 0;
             if (e.path == reopen_path_) {
                 reopen_path_.clear();
                 retry_at_ = -1;
@@ -493,6 +497,8 @@ int64_t BtLink::next_at(int64_t now) const
     take(route_wait_);
     if (abs_pending_ && !src_path_.empty() && pipe_)
         take(now + kBtAbsPollMs);
+    if (log_info_on())
+        take(gap_at_);
     if (player_ && !live_path_.empty() &&
         (player_->live_delay(live_token_) != UINT32_MAX || player_->live_ended(live_token_)))
         take(now);
@@ -527,6 +533,32 @@ void BtLink::poll(int64_t now)
         player_->clear_live_delay();
         if (f != UINT32_MAX && engine_ && live_rate_ && uint32_t(uint64_t(f) * 10000 / live_rate_) != sent_delay_)
             send_delay(f);
+    }
+    auto codec = [&]() {
+        for (auto& c : m_.pcms)
+            if (c.path == live_path_ && !c.codec.empty())
+                return c.codec.c_str();
+        return "unknown codec";
+    };
+    fa::LiveGap g;
+    while (engine_ && engine_->take_live_gap(g)) {
+        if (live_path_.empty() || g.token != live_token_)
+            continue;
+        uint32_t ms = uint32_t(uint64_t(g.frames) * 1000 / g.rate);
+        gaps_++;
+        gap_ms_ += ms;
+        gap_max_ = std::max(gap_max_, ms);
+        log_info("funeos: bluetooth receive gap %u ms at %lld ms, ring avg %u ms, pipe %u ms, %s format 0x%04x, "
+                 "%u Hz\n",
+                 ms, (long long)now, uint32_t(uint64_t(g.fill) * 1000 / g.rate),
+                 uint32_t(uint64_t(g.pipe) * 1000 / g.rate), codec(), live_format_, g.rate);
+    }
+    if (gap_at_ >= 0 && now >= gap_at_) {
+        if (gaps_)
+            log_info("funeos: bluetooth receive gaps %u in %lld s, %u ms total, max %u ms, %s format 0x%04x, %u Hz\n",
+                     gaps_, (long long)(kBtGapWindowMs / 1000), gap_ms_, gap_max_, codec(), live_format_, live_rate_);
+        gaps_ = gap_ms_ = gap_max_ = 0;
+        gap_at_ = now + kBtGapWindowMs;
     }
     if (!live_path_.empty() && engine_) {
         uint32_t owner = engine_->live_owner();

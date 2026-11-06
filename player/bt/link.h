@@ -38,6 +38,7 @@ constexpr int64_t kBtAbsPollMs = 250;
 constexpr int kBtReopens = 3;
 constexpr int64_t kBtReopenWindowMs = 30000;
 constexpr int64_t kBtBusyRetryMs[] = {100, 300, 1000};
+constexpr int64_t kBtGapWindowMs = 10000;
 
 class BtLink {
 public:
@@ -96,12 +97,13 @@ private:
     BtModel m_;
     std::set<std::string> connected_;
     std::string live_path_, src_path_, reattach_path_, skipped_path_, reopen_path_, route_addr_;
-    int64_t reattach_until_ = -1, abs_hold_until_ = -1, paused_at_ = -1, retry_at_ = -1, route_wait_ = -1;
+    int64_t reattach_until_ = -1, abs_hold_until_ = -1, paused_at_ = -1, retry_at_ = -1, route_wait_ = -1, gap_at_ = -1;
     int retries_ = 0;
     std::vector<std::pair<std::string, int64_t>> reopens_;
     bool abs_pending_ = false, held_ = false;
     uint32_t abs_frames_ = 0;
-    uint32_t live_rate_ = 0, sent_delay_ = UINT32_MAX, pcm_delay_ = 0;
+    uint32_t live_rate_ = 0, sent_delay_ = UINT32_MAX, pcm_delay_ = 0, live_format_ = 0;
+    uint32_t gaps_ = 0, gap_ms_ = 0, gap_max_ = 0;
     int live_ctl_ = -1;
     int avrcp_fd_ = -1;
     int last_volume_ = -1, last_sent_ = -1, sent_cap_ = -1, last_num_ = -1;

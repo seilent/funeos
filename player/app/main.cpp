@@ -7308,6 +7308,7 @@ int main(int argc, char** argv)
     std::string dev_dir = env("FUNEOS_DEV_DIR", "/data/funeos/dev");
     if (access((dev_dir + "/nofontwork").c_str(), F_OK) != 0 && fonts.start_worker())
         watch(fonts.event_fd());
+    fonts.set_copy_need([](const std::string& d) { return card_need(d, kCardFloor, kCardMargin); });
     fonts.use_copy(fall + "/default.otf", dirs.data + "/fonts", FUNEOS_VERSION,
                    Markers::early_crash(dirs.data + "/runs"));
     library.store().drop_cache = [&fonts] { return fonts.drop_copy(); };

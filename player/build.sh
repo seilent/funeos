@@ -350,7 +350,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/conctl.cpp
     link/artget.cpp link/frame.cpp link/image.cpp link/lyrics.cpp link/server.cpp link/update.cpp link/session.cpp link/phonelist.cpp link/svclink.cpp
     core/clock.cpp core/jpeg.cpp core/late.cpp core/log.cpp core/markers.cpp
     core/gesture.cpp core/scroll.cpp gfx/backdrop.cpp gfx/bidi.cpp gfx/canvas.cpp gfx/compose.cpp gfx/font.cpp gfx/glyph.cpp gfx/png.cpp gfx/present.cpp gfx/shape.cpp
-    gfx/mip.cpp gfx/warp.cpp gfx/xform.cpp lib/arena.cpp lib/remote.cpp lib/art.cpp lib/artstore.cpp lib/render.cpp lib/cards.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
+    gfx/mip.cpp gfx/warp.cpp gfx/wrap.cpp gfx/xform.cpp lib/arena.cpp lib/remote.cpp lib/art.cpp lib/artstore.cpp lib/render.cpp lib/cards.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
     lib/bootlogo.cpp lib/m3u.cpp lib/persist.cpp lib/playlists.cpp lib/playlog.cpp lib/cardlog.cpp lib/ogg.cpp lib/rules.cpp lib/scan.cpp lib/search.cpp lib/section.cpp lib/svcplay.cpp lib/tags.cpp lib/util.cpp
     sys/backlight.cpp sys/battery.cpp sys/carddir.cpp sys/fat.cpp sys/fatdir.cpp sys/led.cpp sys/memgate.cpp sys/rtc.cpp sys/sd.cpp sys/sleep.cpp
     sys/sleeprun.cpp sys/sys.cpp sys/charge.cpp sys/mtp.cpp sys/uac.cpp lib/folders.cpp app/readers.cpp app/powerdown.cpp app/sleeploop.cpp
@@ -375,8 +375,9 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/ptbench.cpp tests/bidi_test.cpp tests/shape_test.cpp tests/con_test.cpp)
 tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/fatls.cpp tools/syncfs.cpp tools/gfxbench.cpp
     tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp tools/tornprobe.cpp tools/wdt.cpp tools/render.cpp tools/fblogo.cpp
-    tools/ptbench.cpp
+    tools/ptbench.cpp tools/generic.cpp
     gfx/fblogo.cpp)
+mapfile -t generic < "$here/generic.txt"
 if [[ $board == a105 ]]; then
     lib+=(gfx/drm.cpp gfx/glclient.cpp gfx/glpan.cpp gfx/kernels.cpp sys/cpuboost.cpp sys/abdata.cpp sys/boottarget.cpp sys/gpt.cpp sys/setup.cpp sys/a105upt.cpp
         sys/a105update.cpp ui/recoverypage.cpp ui/setuppage.cpp)
@@ -526,6 +527,11 @@ compile() {
     ver=$("$cxx" --version | head -n 1)
     out_dir=$dir
     guard
+    local gi=() f
+    for f in "${flags[@]}" "$@"; do
+        [[ $f == -I* ]] && gi+=("$f")
+    done
+    "$here/tools/generic.sh" "$here" "$out" "${gi[@]}"
     mkdir -p "$dir/obj"
     stale "$dir"
     local objs=()
@@ -629,6 +635,12 @@ compile() {
         pool object "$dir/obj/con_main_ts.cpp.o" "$cxx" "${flags[@]}" -DFD_CON -DFUNEOS_CON_TEST_SERVE "$@" -c "$here/con/main.cpp"
     drain
     local n=${#objs[@]} t=${#tests[@]} ob=$dir/obj
+    local gobj=("$ob/tools_generic.cpp.o")
+    for s in "${generic[@]}"; do
+        [[ $s == gfx/stb.cpp || ($s == *.cpp && " ${lib[*]} " == *" $s "*) ]] && gobj+=("$ob/${s//\//_}.o")
+    done
+    pool binary "$dir/funeos-generic" "$cxx" "$@" "${gobj[@]}" "${xobj[@]}" "$ob/spng.o" "$ob"/zlib_*.o "$ob/qrcodegen.o" \
+        -lpthread -lm
     local ld=(-Wl,--gc-sections -L"$dbus_dir/lib" -ldbus-1 -lpthread) dtest=()
     ((net)) && dtest=("$ob"/svc_demo_{streams,manifest}.cpp.o)
     local twrap=()
@@ -759,7 +771,48 @@ build_host() {
         plain_helpers
     fi
     compile g++ "$host" "" "${san[@]}" "${dbus_inc[@]}"
+    [[ $board == v1 && $htarget == host ]] && generic_out
     echo "build.sh: $host/funeos"
+}
+
+generic_out() {
+    local g=$out/generic ob=$out/generic/obj h=$host/obj ver s o p line deps objs=() extra=() bad=()
+    local gflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" "${img_inc[@]}" -DSPNG_STATIC
+        "-DFD_BOARD_HEADER=\"$here/tests/generic/board.h\"" "-DFD_TOKENS_HEADER=\"tokens-a105.h\"")
+    declare -A ok=([board/board.h]=1 [ui/tokens.h]=1 [ui/tokens-a105.h]=1 [gfx/present.h]=1 [tools/generic.cpp]=1
+        [tests/generic/board.h]=1)
+    ver=$(g++ --version | head -n 1)
+    out_dir=$g
+    mkdir -p "$ob"
+    stale "$g"
+    for s in "${generic[@]}" tools/generic.cpp; do
+        ok[$s]=1
+        [[ $s == *.cpp ]] || continue
+        extra=()
+        [[ $s == gfx/stb.cpp ]] && extra=(-w)
+        [[ $s == gfx/bidi.cpp ]] && extra=(-I"$fb_dir/lib")
+        [[ $s == gfx/shape.cpp ]] && extra=(-I"$hb_dir/src")
+        o=$ob/${s//\//_}.o
+        pool object "$o" g++ "${gflags[@]}" "${extra[@]}" -c "$here/$s"
+        objs+=("$o")
+    done
+    drain
+    for o in "${objs[@]}"; do
+        line=$(sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' -e q "$o.d")
+        read -r -a deps <<< "${line#*:}"
+        mapfile -t deps < <(realpath -ms -- "${deps[@]}")
+        for p in "${deps[@]}"; do
+            [[ $p == "$here"/* && -z ${ok[${p#"$here"/}]:-} ]] && bad+=("${o##*/} includes ${p#"$here"/}")
+        done
+    done
+    if ((${#bad[@]})); then
+        printf 'build.sh: generic profile: %s\n' "${bad[@]}" >&2
+        exit 1
+    fi
+    pool binary "$g/funeos-generic" g++ "${objs[@]}" "$h/harfbuzz.o" "$h"/fb_*.o "$h/spng.o" "$h"/zlib_*.o "$h/qrcodegen.o" \
+        -lpthread -lm
+    drain
+    echo "build.sh: $g/funeos-generic"
 }
 
 build_dev() {
@@ -775,7 +828,7 @@ build_dev() {
         "$d/funeos-fbmsg" "$d/funeos-fblogo" "$d/funeos-fatck" "$d/funeos-fatls" "$d/funeos-gfxbench" \
         "$d/funeos-fwsig" \
         "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
-        "$d/funeos-ptbench"
+        "$d/funeos-ptbench" "$d/funeos-generic"
     [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench" \
         "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench" "$d/funeos-gl" "$d/funeos-gltest" "$d/funeos-glerr"
     ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \
@@ -887,6 +940,7 @@ run_tests() {
     fixtures
     "$here/tests/cardwrite.sh"
     "$here/tests/rulesid.sh"
+    "$here/tests/generic.sh"
     local names t sum list rc n=0 f=0 bad=()
     guard
     [[ -x $host/funeos-test ]] || { echo "build.sh: no $host/funeos-test, run build.sh host" >&2; return 1; }

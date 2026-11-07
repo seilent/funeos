@@ -5,6 +5,8 @@
 #include <string>
 #include <vector>
 
+#include "util.h"
+
 namespace fd {
 
 constexpr uint32_t kLibVersion = 8;
@@ -61,11 +63,6 @@ struct LibHeader {
     uint32_t off_album_tracks, off_artist_tracks;
     uint32_t off_song_order, off_album_order, off_artist_order;
     uint32_t off_track_artists;
-};
-
-struct Segment {
-    const void* p;
-    size_t n;
 };
 
 struct LibParts {

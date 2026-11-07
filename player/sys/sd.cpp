@@ -24,6 +24,7 @@
 #include "../bt/spawn.h"
 #include "../core/clock.h"
 #include "../core/log.h"
+#include "../lib/cards.h"
 #include "../lib/util.h"
 #include "carddir.h"
 

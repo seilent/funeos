@@ -356,12 +356,20 @@ private:
     int64_t rest_est_ns_ = 4000000, show_call_ns_ = 0;
 };
 
-#ifdef FD_BOARD_A105
 template <> class PresenterT<X888, Rows> {
 public:
     using S = SurfaceT<X888, Rows>;
 
-    void open(PresentMode mode);
+    void open(PresentMode mode)
+    {
+        mode_ = mode;
+        if (mode_ != PresentMode::Direct) {
+            back_buf_.assign((size_t)kPortraitW * kPortraitH, 0);
+            back_ = {back_buf_.data(), kPortraitW};
+        }
+        mem_fb_.assign((size_t)kPortraitW * kPortraitH, 0);
+        fb_ = {mem_fb_.data(), kPortraitW};
+    }
     PresentMode mode() const { return mode_; }
     int64_t show_at(int64_t now_ms, bool = true) const { return now_ms + show_lead_ms_; }
     int period_ms() const { return 16; }
@@ -374,8 +382,25 @@ public:
     uint32_t frame_presents() const { return frame_presents_; }
     uint32_t fulls() const { return fulls_; }
 
-    void present(Rect portrait_dirty);
-    void present_warp();
+    void present(Rect dirty)
+    {
+        presents_++;
+        bool full = covers(dirty);
+        if (full)
+            fulls_++;
+        if (mode_ == PresentMode::Copy || (mode_ == PresentMode::Warp && warped_ && !full))
+            copy_rows(dirty);
+        if (full)
+            warped_ = false;
+    }
+    void present_warp()
+    {
+        presents_++;
+        fulls_++;
+        if (mode_ == PresentMode::Copy)
+            copy_rows(kScreen);
+        warped_ = true;
+    }
     void flip()
     {
         frame_presents_ = presents_;
@@ -383,7 +408,15 @@ public:
     }
 
 private:
-    void copy_rows(Rect portrait);
+    static bool covers(Rect r) { return r.x0 <= 0 && r.y0 <= 0 && r.x1 >= kPortraitW && r.y1 >= kPortraitH; }
+    void copy_rows(Rect p)
+    {
+        p = p.intersect(kScreen);
+        if (p.empty())
+            return;
+        for (int y = p.y0; y < p.y1; y++)
+            copy_px(fb_.row(y) + p.x0, back_.row(y) + p.x0, p.x1 - p.x0);
+    }
 
     PresentMode mode_ = PresentMode::Copy;
     std::vector<uint32_t> back_buf_;
@@ -397,6 +430,7 @@ private:
     S fb_;
 };
 
+#ifdef FD_BOARD_A105
 struct GpuSlotSize {
     int w = 0, h = 0;
 };
@@ -587,7 +621,7 @@ private:
 
 static_assert(board::kDisplay == board::Display::Drm, "the a105 presents through drm");
 using Presenter = DrmPresenter;
-#else
+#elif !defined(FD_BOARD_HEADER)
 using Presenter = PresenterT<LiveF, LiveL>;
 #endif
 

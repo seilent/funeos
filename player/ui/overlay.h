@@ -2,7 +2,7 @@
 #include <string>
 #include <vector>
 
-#include "../core/input.h"
+#include "../core/event.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"

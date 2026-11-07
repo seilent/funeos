@@ -2,8 +2,8 @@
 #include <string>
 #include <vector>
 
+#include "../core/event.h"
 #include "../core/fx.h"
-#include "../core/input.h"
 #include "../core/press.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"

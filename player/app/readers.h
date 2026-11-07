@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "../lib/cards.h"
 #include "../lib/util.h"
 #include "../sys/sys.h"
 

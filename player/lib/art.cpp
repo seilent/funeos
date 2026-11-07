@@ -24,6 +24,7 @@
 #include "../core/log.h"
 #include "../sys/update.h"
 #include "bootlogo.h"
+#include "cards.h"
 #include "index.h"
 #include "jpegio.h"
 #include "md5.h"

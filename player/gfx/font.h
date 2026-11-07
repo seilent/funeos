@@ -103,6 +103,7 @@ public:
         copy_gap_ = ms;
     }
     void set_copy_write(std::function<ssize_t(int, const void*, size_t, off_t)> w) { copy_write_ = std::move(w); }
+    void set_copy_need(std::function<uint64_t(const std::string& card)> f);
     void set_rootfs(std::function<bool(const std::string&)> f) { rootfs_ = std::move(f); }
     bool copying() const;
     uint32_t lock_tries() const { return lock_tries_.load(); }
@@ -332,6 +333,7 @@ private:
     Copy copy_;
     int copy_gap_ = 250;
     std::function<ssize_t(int, const void*, size_t, off_t)> copy_write_;
+    std::function<uint64_t(const std::string&)> copy_need_;
     std::function<bool(const std::string&)> rootfs_;
     std::atomic<uint32_t> lock_tries_{0};
 

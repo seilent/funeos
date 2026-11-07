@@ -5,12 +5,7 @@
 #include <sys/types.h>
 #include <vector>
 
-#include "index.h"
-
 namespace fd {
-
-constexpr const char* kCardDir = ".funeos";
-constexpr const char* kOldCardDir = ".flatdap";
 
 uint64_t hash64(std::string_view s, uint64_t salt = 0);
 uint64_t hash64_join(std::string_view a, char sep, std::string_view b);
@@ -22,6 +17,11 @@ std::string latin1_to_utf8(const char* s, size_t n);
 std::string utf16_to_utf8(const uint8_t* s, size_t n, bool big_endian);
 bool utf8_valid(const char* s, size_t n);
 std::string trim(std::string_view s);
+
+struct Segment {
+    const void* p;
+    size_t n;
+};
 
 bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp = "", mode_t mode = 0644);
 bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp = "",

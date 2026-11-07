@@ -4,7 +4,7 @@
 #include "../core/press.h"
 #include "../gfx/canvas.h"
 #include "../gfx/glyph.h"
-#include "prefs.h"
+#include "navkind.h"
 #include "roles.h"
 #include "size.h"
 

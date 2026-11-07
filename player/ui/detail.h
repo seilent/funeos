@@ -12,6 +12,7 @@
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
 #include "../gfx/shape.h"
+#include "../gfx/wrap.h"
 #include "../lib/index.h"
 #include "../lib/scan.h"
 #include "list.h"
@@ -383,10 +384,5 @@ void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r = kBackRing
 bool back_ring_hit(fx x, fx y, const BackRing& r = kBackRing);
 bool draw_album_header(Canvas& c, Fonts& f);
 bool album_header_hit(Fonts& f, fx x, fx y);
-std::vector<std::pair<size_t, size_t>> wrap_ranges(std::string_view s, int width64, size_t max_rows,
-                                                   const std::function<int(size_t, size_t)>& width,
-                                                   const std::function<size_t(size_t, size_t)>& step);
-std::vector<std::string> wrap_lines(Fonts& f, const TextStyle& st, const std::string& s, int width64, size_t max_lines);
-std::vector<GlyphRun> wrap_runs(Fonts& f, const TextStyle& st, const std::string& s, Dir d, int width64, size_t max_rows);
 
 }

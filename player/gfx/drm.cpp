@@ -25,8 +25,6 @@ namespace {
 
 int sys_ioctl(int fd, unsigned long req, void* arg) { return ioctl(fd, req, arg); }
 
-bool covers(Rect r) { return r.x0 <= 0 && r.y0 <= 0 && r.x1 >= kPortraitW && r.y1 >= kPortraitH; }
-
 void* sys_map(int fd, size_t len, uint64_t off)
 {
     void* p = mmap(nullptr, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, (off_t)off);
@@ -74,47 +72,6 @@ bool present_mode(const std::string& spec, PresentMode& mode, bool& kick)
     return true;
 }
 
-}
-
-void PresenterT<X888, Rows>::open(PresentMode mode)
-{
-    mode_ = mode;
-    if (mode_ != PresentMode::Direct) {
-        back_buf_.assign((size_t)kPortraitW * kPortraitH, 0);
-        back_ = {back_buf_.data(), kPortraitW};
-    }
-    mem_fb_.assign((size_t)kPortraitW * kPortraitH, 0);
-    fb_ = {mem_fb_.data(), kPortraitW};
-}
-
-void PresenterT<X888, Rows>::copy_rows(Rect p)
-{
-    p = p.intersect(kScreen);
-    if (p.empty())
-        return;
-    for (int y = p.y0; y < p.y1; y++)
-        copy_px(fb_.row(y) + p.x0, back_.row(y) + p.x0, p.x1 - p.x0);
-}
-
-void PresenterT<X888, Rows>::present(Rect dirty)
-{
-    presents_++;
-    bool full = covers(dirty);
-    if (full)
-        fulls_++;
-    if (mode_ == PresentMode::Copy || (mode_ == PresentMode::Warp && warped_ && !full))
-        copy_rows(dirty);
-    if (full)
-        warped_ = false;
-}
-
-void PresenterT<X888, Rows>::present_warp()
-{
-    presents_++;
-    fulls_++;
-    if (mode_ == PresentMode::Copy)
-        copy_rows(kScreen);
-    warped_ = true;
 }
 
 DrmPresenter::~DrmPresenter()

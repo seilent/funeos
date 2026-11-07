@@ -4,9 +4,9 @@
 #include <climits>
 
 #include "../core/gesture.h"
+#include "../gfx/wrap.h"
 #include "../lib/util.h"
 #include "accent.h"
-#include "detail.h"
 #include "rows.h"
 #include "scrollbar.h"
 #include "size.h"

@@ -12,6 +12,7 @@
 #include "../lib/folders.h"
 #include "../sys/ledstate.h"
 #include "../sys/usb.h"
+#include "navkind.h"
 #include "tokens.h"
 
 namespace fd {
@@ -33,9 +34,6 @@ enum class UsbOutput : uint8_t { Headphones, Bluetooth };
 constexpr bool kUsbBtOutput = board::kUacFeedback && board::kBtCleared;
 enum class OutputPriority : uint8_t { Newest, Headphones, Bluetooth };
 enum class Scrobble : uint8_t { Phone, Card, Off };
-enum class NavOrder : uint8_t { BackLeft, BackRight };
-enum class NavButton : uint8_t { Play, NowPlaying, Bluetooth, Next, Shuffle, Search, Settings };
-constexpr int kNavButtons = 7;
 constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
 
 struct Prefs {

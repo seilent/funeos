@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../lib/cards.h"
 #include "../lib/util.h"
 
 namespace fd {

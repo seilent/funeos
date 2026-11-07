@@ -2,9 +2,9 @@
 #include <string>
 #include <vector>
 
+#include "../core/event.h"
 #include "../core/fx.h"
 #include "../core/gesture.h"
-#include "../core/input.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"

@@ -24,7 +24,6 @@
 #include "../core/log.h"
 #include "../core/press.h"
 #include "../core/prof.h"
-#include "../lib/cards.h"
 #include "../lib/util.h"
 #include "fontkey.h"
 #include "shape.h"
@@ -416,6 +415,12 @@ uint64_t Fonts::drop_copy()
                 c.mapped ? ", the mapped copy frees its space at the next start" : "");
     }
     return freed;
+}
+
+void Fonts::set_copy_need(std::function<uint64_t(const std::string& card)> f)
+{
+    std::lock_guard<std::mutex> lk(copy_mu_);
+    copy_need_ = std::move(f);
 }
 
 void Fonts::set_copy_card(const std::string& dir)
@@ -1487,7 +1492,7 @@ void Fonts::copy_item()
         return copy_end();
     if (!c.checked) {
         c.checked = true;
-        uint64_t need = c.size + card_need(card, kCardFloor, kCardMargin);
+        uint64_t need = c.size + (copy_need_ ? copy_need_(card) : 0);
         struct statvfs v;
         uint64_t free = mkdirs(c.dir) && statvfs(c.dir.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
         if (free < need) {

@@ -90,6 +90,7 @@ public:
     uint32_t card_gen() const;
     MountSeq mount_seq() const;
     CardStore& store() { return store_; }
+    const std::string& card_data_dir() const { return dir_; }
     bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
     pid_t tid() const { return tid_.load(); }
     int event_fd() const { return efd_; }

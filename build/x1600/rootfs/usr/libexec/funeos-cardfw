@@ -742,6 +742,7 @@ cmd_tar() {
     md5sum < "$tw/m" > "$tw/md5" 2> /dev/null &
     wc -c < "$tw/s" > "$tw/size" 2> /dev/null &
     tar -c -f - -C "$r/data" --exclude 'funeos/wifi*' --exclude 'funeos/svc/*.store*' --exclude 'funeos/svc/*.format' \
+        --exclude 'funeos/svc/*.format.*' --exclude 'funeos/svc/*.floor' --exclude 'funeos/svc/apps' \
         --exclude '*.tmp' funeos 2> /dev/null | tee "$tw/m" "$tw/s" 2> /dev/null | base64 2> /dev/null
     wait
     read -r s 2> /dev/null < "$tw/size"

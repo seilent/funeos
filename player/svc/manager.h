@@ -22,6 +22,7 @@
 #include "broker.h"
 #include "builtin.h"
 #include "events.h"
+#include "install.h"
 #include "ipc.h"
 #include "manifest.h"
 #include "page.h"
@@ -56,6 +57,7 @@ public:
     virtual void ipc_remove(const SvcIpcObj& o);
     virtual uint64_t free_bytes(const std::string& path);
     virtual bool read_only(const std::string& path);
+    virtual bool rename_path(const std::string& from, const std::string& to);
     virtual uid_t owner(const struct stat& st, const char* name);
     virtual dev_t device(const struct stat& st, const char* name);
     virtual void stop(pid_t pid);
@@ -128,6 +130,39 @@ struct SvcOptions {
         on_artist;
     std::function<void(size_t bytes)> art_reserve;
     std::function<int64_t()> art_wall;
+    SvcInstalls* installs = nullptr;
+    std::function<uint64_t()> data_floor;
+    std::string card_apps = "apps";
+    int update_deadline_ms = 15 * 60 * 1000, progress_ms = 250;
+    bool dev_auto = false;
+};
+
+enum class SvcOfferRel : uint8_t { New, Newer, NotNewer };
+
+struct SvcOffer {
+    std::string file, id, name, misfit;
+    uint32_t version = 0, min_image = 0, max_image = 0, store_format = 0;
+    uint64_t size = 0;
+    int64_t mtime = 0;
+    uint8_t kind = 0;
+    SvcOfferRel rel = SvcOfferRel::New;
+    uint8_t sha[sig::kShaLen] = {};
+};
+
+struct SvcInstallResult {
+    std::string id, file, word;
+    bool ok = false, update = false;
+    uint64_t short_by = 0, prune_floor = 0;
+};
+
+struct SvcAsk {
+    std::string id, name;
+    uint32_t version = 0;
+    uint64_t size = 0;
+    uint8_t key[sig::kIdLen] = {};
+    uint8_t sha[sig::kShaLen] = {};
+    int64_t until = 0;
+    uint32_t store_format = 0;
 };
 
 constexpr size_t kSvcArtWants = 32;
@@ -175,7 +210,7 @@ struct SvcCanvasInput {
 constexpr int64_t kSvcCanvasHoldMs = 1000;
 constexpr int64_t kSvcCanvasStopMs = 1000;
 
-enum class SvcAppEventKind : uint8_t { Admitted, RefusedMemory, RefusedBusy, Refused, Started, FirstFrame, Exit };
+enum class SvcAppEventKind : uint8_t { Admitted, RefusedMemory, RefusedBusy, Refused, Started, FirstFrame, Exit, Installed };
 
 enum class SvcExitWhy : uint8_t { Crash, Exited, Limits, Fault, Lowmem, Timeout, Closed };
 
@@ -208,6 +243,9 @@ struct SvcInfo {
     bool logging_out = false, counted = false, forgetting = false, up = false, on = false, other_run = false;
     bool other_login = false;
     uint32_t logout_gen = 0;
+    bool app = false, update_pending = false, installing = false, removing_app = false;
+    uint32_t order = 0;
+    uint64_t progress_done = 0, progress_total = 0;
     SvcLogoutEnd logout_end = SvcLogoutEnd::Wait;
     std::string why, notice_title, notice_text, name, account, logout_why;
 };
@@ -246,6 +284,17 @@ public:
     void canvas_cancel(const std::string& id, int64_t now);
     void canvas_pause(const std::string& id, bool on, int64_t now);
     std::vector<SvcAppEvent> take_app_events();
+    std::vector<SvcOffer> offers() const;
+    uint32_t install_card(const std::string& file, int64_t now);
+    bool remove_app(const std::string& id, bool all, int64_t now);
+    std::vector<SvcInstallResult> take_installs();
+    bool app_icon(const std::string& id, std::string& png) const;
+    SvcStageErr stage_begin(const SvcClaim& c, uint64_t& have);
+    SvcStageErr stage_data(uint64_t off, const uint8_t* p, size_t n);
+    SvcStageErr stage_end(int64_t now);
+    void stage_abort();
+    std::vector<SvcAsk> asks() const;
+    bool confirm(const std::string& id, const uint8_t* sha, bool yes, int64_t now);
     void set_enabled(bool on, int64_t now);
     bool enabled() const { return enabled_; }
     bool clear(const std::string& id);
@@ -403,7 +452,7 @@ private:
         uint32_t needs = 0;
         int64_t need_end = -1, retry_at = 0;
         std::deque<int64_t> exits;
-        bool stopped = false, refused = false, forgetting = false, forgotten = false;
+        bool stopped = false, refused = false, forgetting = false, forgotten = false, list_refused = false;
         bool clearing = false, wiped = false, waiting = false;
         int clear_uid = -1;
         int starts = 0;
@@ -480,7 +529,7 @@ private:
         enum Kind {
             Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean, List, Lyrics, TracksLoad,
             TracksGet, TracksPut, TracksKeep, Events, Prefs, Art, ArtLoad, ArtDrop, Pending, ForgetStep, KeysTxt, KeysDel,
-            HashClose, Count
+            HashClose, Scan, Install, Remove, Check, StoreCopy, StoreDrop, StoreRestore, Count
         } kind = File;
         uint32_t gen = 0, holds = 0;
         int uid = -1, step = 0;
@@ -499,6 +548,8 @@ private:
         std::vector<uint64_t> ids, want;
         std::vector<std::pair<uint64_t, uint64_t>> seed;
         std::string ref;
+        SvcClaim claim;
+        bool hold = false, update = false, all = false;
     };
     struct Done {
         Job::Kind kind = Job::File;
@@ -522,9 +573,35 @@ private:
         uint64_t hash = 0, size = 0;
         int line = 0;
         std::vector<std::pair<std::string, std::string>> kv;
+        std::vector<SvcOffer> offers;
+        SvcSig sig = SvcSig::Io;
+        uint32_t store_format = 0;
+        SvcManifestError fit = SvcManifestError::None;
+        uint64_t need = 0, room_floor = 0;
+        uint32_t version = 0, epoch = 0;
+        bool hold = false, update = false;
+        uint8_t sha[sig::kShaLen] = {};
+        uint8_t key_id[sig::kIdLen] = {};
+    };
+    struct Pend {
+        std::string file;
+        SvcClaim claim;
+        bool staged = false, due = false, asked = false, quit = false, hold = false, posted = false, copied = false;
+        uint32_t quit_gen = 0;
+        int64_t due_at = -1;
     };
 
     Slot& slot(const std::string& id);
+    void scan_apps(int64_t now);
+    void apps_done(Done& d, int64_t now);
+    void apps_poll(int64_t now);
+    void apps_hash(Job& j, Done& d);
+    void apps_io(Job& j, Done& d);
+    void apps_exit(const std::string& id, bool counted, bool stopped, int64_t now);
+    void apps_wiped(const std::string& id);
+    void post_install(const std::string& id, Pend& p, int64_t now);
+    bool update_holds(const std::string& id) const;
+    void pend_erase(const std::string& id);
     Run* run_of(const std::string& id) const;
     Run* run_gen(uint32_t gen) const;
     Run* victim(int cls) const;
@@ -664,6 +741,19 @@ private:
     std::vector<SvcRefresh> refresh_;
     std::vector<SvcNote> notes_;
     std::vector<SvcAppEvent> app_events_;
+    std::vector<SvcOffer> offers_;
+    std::map<std::string, Pend> pends_;
+    std::set<std::string> removing_, gone_, copies_, windows_, installed_ids_, restoring_;
+    std::map<std::string, uint32_t> orders_;
+    std::vector<SvcOffer> hash_offers_, hash_refused_;
+    std::vector<SvcInstallResult> installs_out_;
+    std::vector<SvcAsk> asks_;
+    SvcStager stager_;
+    std::string installing_;
+    std::atomic<uint32_t> progress_done_{0}, progress_total_{0};
+    int64_t progress_at_ = -1;
+    uint64_t progress_shown_ = 0, apps_key_ = 0;
+    bool apps_edge_ = false;
     uint32_t act_seq_ = 0;
     int net_holds_ = 0, low_reads_ = 0, hard_reads_ = 0;
     int64_t mem_at_ = 0;

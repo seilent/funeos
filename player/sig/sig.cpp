@@ -255,8 +255,11 @@ bool parse_svc(const uint8_t* p, size_t n, SvcStatement& st, size_t& used)
     size_t body = r.at;
     if (!r.take(st.sig, kSigLen))
         return false;
-    if (st.app.empty() || st.app.size() > kSvcIdMax || !printable(st.app))
+    if (st.app.empty() || st.app.size() > kSvcIdMax)
         return false;
+    for (char c : st.app)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')))
+            return false;
     st.body.assign((const char*)p, body);
     used = r.at;
     return true;

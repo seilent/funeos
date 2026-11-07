@@ -44,6 +44,7 @@ public:
     void finish_tmp();
     bool adopt(const std::string& dir, const CardId& c, const std::string& card_root);
     void prune(const std::string& keep);
+    uint64_t floor_for(const std::string& keep) const { return card_need(keep, floor, margin); }
     void drop(const CardId& c);
     void wipe(const std::string& dir);
     void tidy();

@@ -80,6 +80,10 @@ using SourceOpener = std::function<std::shared_ptr<StreamSource>(const std::stri
 void register_stream(const std::string& prefix, SourceOpener opener);
 void unregister_stream(const std::string& prefix);
 bool stream_claimed(const std::string& path);
+void hold_stream(const std::string& prefix, bool on);
+void gone_stream(const std::string& prefix, bool on);
+bool stream_held(const std::string& path);
+bool stream_gone(const std::string& path);
 std::shared_ptr<StreamSource> open_stream(const std::string& path, StreamSource* replaces = nullptr);
 
 class ReadAhead {

@@ -20,7 +20,15 @@ namespace {
 struct Streams {
     std::mutex mu;
     std::vector<std::pair<std::string, SourceOpener>> list;
+    std::vector<std::string> held, gone;
 };
+
+void mark(std::vector<std::string>& v, const std::string& prefix, bool on)
+{
+    v.erase(std::remove(v.begin(), v.end(), prefix), v.end());
+    if (on)
+        v.push_back(prefix);
+}
 
 Streams& streams()
 {
@@ -54,8 +62,44 @@ void unregister_stream(const std::string& prefix)
     for (size_t i = 0; i < st.list.size(); i++)
         if (st.list[i].first == prefix) {
             st.list.erase(st.list.begin() + long(i));
-            return;
+            break;
         }
+    mark(st.held, prefix, false);
+    mark(st.gone, prefix, false);
+}
+
+void hold_stream(const std::string& prefix, bool on)
+{
+    Streams& st = streams();
+    std::lock_guard<std::mutex> g(st.mu);
+    mark(st.held, prefix, on);
+}
+
+void gone_stream(const std::string& prefix, bool on)
+{
+    Streams& st = streams();
+    std::lock_guard<std::mutex> g(st.mu);
+    mark(st.gone, prefix, on);
+}
+
+bool stream_held(const std::string& path)
+{
+    Streams& st = streams();
+    std::lock_guard<std::mutex> g(st.mu);
+    for (const std::string& p : st.held)
+        if (has_prefix(path, p))
+            return true;
+    return false;
+}
+
+bool stream_gone(const std::string& path)
+{
+    Streams& st = streams();
+    std::lock_guard<std::mutex> g(st.mu);
+    for (const std::string& p : st.gone)
+        if (has_prefix(path, p))
+            return true;
+    return false;
 }
 
 bool stream_claimed(const std::string& path)

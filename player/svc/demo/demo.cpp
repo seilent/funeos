@@ -60,6 +60,7 @@ std::set<uint64_t> fav_keys;
 std::map<std::string, uint32_t> dl_rows;
 uint32_t dl_queued = 0;
 bool dl_removing = false, dl_tree = false, last_fault = false, dl_uncounted = false, logout_held = false;
+bool job_on = false, job_told = false;
 int dl_trees = 0;
 uint16_t dl_held = 0;
 std::string dl_key(kSvcDemoDlKey, 8);
@@ -69,10 +70,12 @@ int prefs_seen = 0;
 std::map<std::string, std::string> prefs_now;
 uint16_t store_out = 0;
 uint8_t hello_minor = (uint8_t)sp::minor;
+uint32_t hello_version = kSvcDemoVersion;
 bool quit_log = false;
 uint64_t hello_feats = uint64_t(1) << sp::feature::storeClear | uint64_t(1) << sp::feature::heldKeys |
                        uint64_t(1) << sp::feature::loginRedirect | uint64_t(1) << sp::feature::role |
-                       uint64_t(1) << sp::feature::marks | uint64_t(1) << sp::feature::favoriteKeys;
+                       uint64_t(1) << sp::feature::marks | uint64_t(1) << sp::feature::favoriteKeys |
+                       uint64_t(1) << sp::feature::updateWait;
 std::vector<std::string> held;
 std::vector<std::string> art_script, event_script;
 size_t event_at = 0;
@@ -882,7 +885,12 @@ void status(bool in)
     w.u32(sp::tag::STATUS::queued, dl_queued).bytes(sp::tag::STATUS::dlKey, dl_key.data(), dl_key.size());
     if (dl_removing)
         w.flag(sp::tag::STATUS::removing, true);
+    if (job_on)
+        w.flag(sp::tag::STATUS::job, true);
     send(sp::msg::STATUS, 0, ++seq, w);
+    if (job_on && !job_told)
+        notice("job", "on");
+    job_told = job_on;
 }
 
 void download(const SvcMessage& m)
@@ -1025,6 +1033,10 @@ void handle(const SvcMessage& m, int f)
         if (hog != "mmap" && hog != "park" && hog != "sendfd")
             _exit(0);
         break;
+    case sp::msg::SET_UPDATE:
+        if (m.body.u("due"))
+            fprintf(stderr, "update due\n");
+        break;
     case sp::msg::SET_PREFS: {
         prefs_seen++;
         if (m.body.has("debug") && (m.body.u("debug") != 0) != debug_on) {
@@ -1062,6 +1074,10 @@ void handle(const SvcMessage& m, int f)
             }
             if (b.str("key") == "dl")
                 dl_pref(b.str("value"));
+            if (b.str("key") == "job") {
+                job_on = b.str("value") == "on";
+                status(status_in);
+            }
             if (b.str("key") == "net") {
                 LinkWriter w;
                 w.flag(sp::tag::NET_HOLD::hold, b.str("value") == "on")
@@ -1344,6 +1360,8 @@ int main(int argc, char** argv)
     std::string id = kSvcDemoId;
     if (argc > 0 && strncmp(argv[0], "funeos-", 7) == 0 && svc_id_ok(argv[0] + 7))
         id = argv[0] + 7;
+    if (const char* v = getenv("FUNEOS_SVCDEMO_VERSION"))
+        hello_version = (uint32_t)strtoul(v, nullptr, 10);
     signal(SIGPIPE, SIG_IGN);
     SvcMessage first;
     int f;
@@ -1378,7 +1396,7 @@ int main(int argc, char** argv)
         .u8(sp::tag::HELLO::minor, hello_minor)
         .u64(sp::tag::HELLO::features, hello_feats)
         .str(sp::tag::HELLO::id, id)
-        .u32(sp::tag::HELLO::version, kSvcDemoVersion);
+        .u32(sp::tag::HELLO::version, hello_version);
     send(sp::msg::HELLO, (uint8_t)sp::flagWant, ++seq, h);
     std::vector<char> chunk(kMiB, 'c');
     DemoServer streams(kData);

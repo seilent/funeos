@@ -47,6 +47,7 @@ constexpr int64_t kHupGraceMs = 300;
 constexpr int64_t kLowMemStepMs = 1000;
 constexpr uint8_t kSvcCanvasMinor = 14;
 constexpr int kCanvasUi = 1, kCanvasHold = 2;
+static_assert(kSvcBundleMax <= UINT32_MAX, "install progress counts a package in 32 bits");
 constexpr int64_t kSlotWaitMs = 100;
 constexpr int kClassKeep = 0, kClassUser = 1, kClassWork = 2;
 constexpr int64_t kRestartMs[] = {1000, 2000, 4000};
@@ -454,6 +455,11 @@ bool SvcOps::read_only(const std::string& path)
     return statvfs(path.c_str(), &v) == 0 && (v.f_flag & ST_RDONLY);
 }
 
+bool SvcOps::rename_path(const std::string& from, const std::string& to)
+{
+    return ::rename(from.c_str(), to.c_str()) == 0;
+}
+
 void SvcUids::load(const std::string& path, int base, int count, int base2, int count2)
 {
     path_ = path;
@@ -698,7 +704,7 @@ struct SvcManager::Run {
         int64_t by = 0;
     } art;
     uint32_t art_gen = 0;
-    bool art_refused = false;
+    bool art_refused = false, job = false;
     uint32_t stop_opens = 0;
     bool stop_seen = false;
     struct Canvas {
@@ -847,7 +853,8 @@ void SvcManager::start_next(int64_t now)
     std::vector<std::pair<int, std::string>> want;
     for (const auto& e : slots_) {
         const Slot& s = e.second;
-        if (!s.needs || s.stopped || s.refused || s.forgetting || s.clearing || now < s.retry_at || run_of(e.first))
+        if (!s.needs || s.stopped || s.refused || s.forgetting || s.clearing || now < s.retry_at || run_of(e.first) ||
+            update_holds(e.first))
             continue;
         want.push_back({need_class(s.needs), e.first});
     }
@@ -858,7 +865,7 @@ void SvcManager::start_next(int64_t now)
         if (at != want.end())
             std::rotate(want.begin(), at, at + 1);
         else if (f != slots_.end() && f->second.needs && !f->second.stopped && !f->second.refused &&
-                 !f->second.forgetting && !f->second.clearing && !run_of(slot_for_))
+                 !f->second.forgetting && !f->second.clearing && !run_of(slot_for_) && !update_holds(slot_for_))
             return;
         else
             slot_for_.clear();
@@ -1014,6 +1021,8 @@ void SvcManager::canvas_open(const std::string& id, int64_t now)
     }
     Slot& s = slot(id);
     no = s.stopped ? "stopped" : s.refused ? "broken" : s.clearing ? "clearing" : s.forgetting ? "forgetting" : nullptr;
+    if (!no && update_holds(id))
+        no = "update";
     if (no) {
         app_refused(id, no);
         return;
@@ -1492,6 +1501,7 @@ bool SvcManager::clear(const std::string& id)
     s.wiped = false;
     s.forgotten = false;
     rev_++;
+    apps_wiped(id);
     s.clear_uid = uids_.get(id);
     s.needs = 0;
     s.need_end = -1;
@@ -1575,7 +1585,7 @@ void SvcManager::end_clear(const std::string& id, Slot& s)
         if (l.why.empty()) {
             streams(id);
         } else {
-            s.refused = true;
+            s.refused = s.list_refused = true;
             s.why = l.why;
         }
     }
@@ -1626,7 +1636,7 @@ std::vector<std::string> SvcManager::prefs_ids() const
 void SvcManager::reset(const std::string& id)
 {
     Slot& s = slot(id);
-    s.stopped = s.refused = false;
+    s.stopped = s.refused = s.list_refused = false;
     rev_++;
     s.exits.clear();
     s.retry_at = 0;
@@ -1688,6 +1698,17 @@ bool SvcManager::forgotten(const std::string& id) const
 SvcInfo SvcManager::info(const std::string& id) const
 {
     SvcInfo i;
+    i.app = installed_ids_.count(id) != 0;
+    auto ord = orders_.find(id);
+    i.order = ord != orders_.end() ? ord->second : 0;
+    auto pd = pends_.find(id);
+    i.update_pending = pd != pends_.end() && pd->second.due && installing_ != id;
+    i.installing = installing_ == id || (pd != pends_.end() && pd->second.posted);
+    i.removing_app = removing_.count(id) != 0;
+    if (installing_ == id) {
+        i.progress_done = progress_done_.load();
+        i.progress_total = progress_total_.load();
+    }
     auto it = slots_.find(id);
     if (it != slots_.end()) {
         i.stopped = it->second.stopped;
@@ -2033,7 +2054,9 @@ void SvcManager::verified(Done& d, int64_t now)
         verify_id_.clear();
     auto it = slots_.find(d.id);
     int uid = uids_.get(d.id);
-    if (!current || it == slots_.end() || runs_.size() >= kSvcRunsMax || run_of(d.id) || holding_ ||
+    bool stale = o_.installs && d.epoch != o_.installs->epoch();
+    if (!current || stale || update_holds(d.id) || it == slots_.end() || runs_.size() >= kSvcRunsMax ||
+        run_of(d.id) || holding_ ||
         (uid < 0 ? sweeps_out_ > 0 : sweep_uids_.count(uid) > 0) ||
         down_ || !enabled_ || !it->second.needs || it->second.stopped || it->second.refused || it->second.forgetting ||
         it->second.clearing) {
@@ -2279,6 +2302,7 @@ void SvcManager::finish(Run& r, int64_t now)
         (WIFEXITED(r.status) || (WIFSIGNALED(r.status) && WTERMSIG(r.status) != SIGKILL)))
         r.why.clear();
     bool counted = r.counted || r.why.empty();
+    bool updated = r.why == "update";
     events_.exited(r.id, r.gen, counted);
     prune_events();
     flush_events();
@@ -2320,9 +2344,10 @@ void SvcManager::finish(Run& r, int64_t now)
         }
         fprintf(stderr, "funeos: svc: %s %s, %s\n", r.id.c_str(), st, s.why.c_str());
     } else {
-        s.retry_at = now;
+        s.retry_at = updated ? now + o_.update_deadline_ms : now;
         log_info("funeos: svc: %s %s, %s\n", r.id.c_str(), st, r.why.c_str());
     }
+    apps_exit(r.id, counted, s.stopped, now);
     bool exited = r.status >= 0 && WIFEXITED(r.status) && WEXITSTATUS(r.status) == 0;
     SvcAppEvent ev;
     ev.id = r.id;
@@ -2687,6 +2712,7 @@ void SvcManager::handle(Run& r, SvcMessage& m, int64_t now)
         return;
     }
     case sp::msg::STATUS: {
+        r.job = m.body.u("job") != 0;
         Slot& s = slot(r.id);
         s.signed_in = m.body.u("signedIn") ? 1 : 0;
         s.account = s.signed_in ? m.body.str("account") : std::string();
@@ -2773,6 +2799,8 @@ void SvcManager::handle(Run& r, SvcMessage& m, int64_t now)
             reply_error(r, type, seq, sp::err::busy);
             return;
         }
+        if (type == sp::msg::STORE_CLEAR)
+            apps_wiped(r.id);
         Job j;
         j.kind = Job::Store;
         j.gen = r.gen;
@@ -2866,7 +2894,7 @@ void SvcManager::wake_main()
 
 std::shared_ptr<RemoteHub> SvcManager::streams(const std::string& id)
 {
-    if (!svc_id_ok(id) || !started_ || down_)
+    if (!svc_id_ok(id) || !started_ || down_ || removing_.count(id))
         return nullptr;
     auto it = hubs_.find(id);
     if (it != hubs_.end())
@@ -2891,7 +2919,11 @@ std::shared_ptr<RemoteHub> SvcManager::streams(const std::string& id)
                         });
     hub->set_off(!enabled_);
     hub->set_timed(m->can(sp::val::CAP::streamTimed));
+    auto pd = pends_.find(id);
+    if (pd != pends_.end() && pd->second.due)
+        hub->hold(true);
     hubs_[id] = hub;
+    gone_.erase(id);
     rev_++;
     if (Run* r = run_of(id); r && r->phase == SvcPhase::Ready)
         attach_streams(*r);
@@ -3289,6 +3321,7 @@ void SvcManager::poll(int64_t now)
         return;
     now_ = now;
     take_done(now);
+    apps_poll(now);
     if (card_ok() != card_shown_) {
         card_shown_ = card_ok();
         rev_++;
@@ -3514,13 +3547,16 @@ int64_t SvcManager::next_at(int64_t now) const
         auto held = slots_.find(slot_for_);
         bool reserved = !slot_for_.empty() && held != slots_.end() && held->second.needs && !held->second.stopped &&
                         !held->second.refused && !held->second.forgetting && !held->second.clearing &&
-                        !run_of(slot_for_);
+                        !run_of(slot_for_) && !update_holds(slot_for_);
         for (const auto& e : slots_)
             if (e.second.needs && !e.second.stopped && !e.second.refused && !e.second.forgetting &&
-                !e.second.clearing && !run_of(e.first) && (!reserved || e.first == slot_for_) &&
-                (!full || (!wait && victim(need_class(e.second.needs)))))
+                !e.second.clearing && !run_of(e.first) && !update_holds(e.first) &&
+                (!reserved || e.first == slot_for_) && (!full || (!wait && victim(need_class(e.second.needs)))))
                 at(e.second.retry_at);
     }
+    for (const auto& e : pends_)
+        if (e.second.due && !e.second.posted)
+            at(e.second.due_at + o_.update_deadline_ms);
     for (const auto& e : slots_) {
         const Slot& s = e.second;
         if (s.clearing && s.wiped && !s.forgetting && s.clear_uid >= 0 && live_uids_.count(s.clear_uid))
@@ -3575,7 +3611,8 @@ bool SvcManager::post(Job j)
 {
     if (down_)
         return false;
-    if (j.kind == Job::Verify || j.kind == Job::HashClose) {
+    if (j.kind == Job::Verify || j.kind == Job::HashClose || j.kind == Job::Scan || j.kind == Job::Install ||
+        j.kind == Job::Remove || j.kind == Job::Check) {
         {
             std::lock_guard<std::mutex> l(jmu_);
             hjobs_.push_back(std::move(j));
@@ -3618,7 +3655,9 @@ bool SvcManager::post(Job j)
                                                 "forget", "sweep",   "sample",    "verify",   "clean",     "list",
                                                 "lyrics", "tracksload", "tracksget", "tracksput", "trackskeep",
                                                 "events", "prefs",   "art",       "artload",  "artdrop",
-                                                "pending", "forgetstep", "keystxt", "keysdel", "hashclose"};
+                                                "pending", "forgetstep", "keystxt", "keysdel", "hashclose",
+                                                "scan", "install", "remove", "check", "storecopy", "storedrop",
+                                                "storerestore"};
             static_assert(sizeof names / sizeof names[0] == Job::Count, "a name for every job kind");
             io_peak_ = n;
             io_peak_kinds_.clear();
@@ -3883,9 +3922,22 @@ void SvcManager::take_done(int64_t now)
             break;
         }
         case Job::List:
+            if (o_.installs && d.epoch != o_.installs->epoch()) {
+                Job l;
+                l.kind = Job::List;
+                post(std::move(l));
+                break;
+            }
             builtin_ = std::move(d.listed);
             listed_ = true;
             rev_++;
+            installed_ids_.clear();
+            orders_.clear();
+            if (o_.installs)
+                for (const std::string& id : o_.installs->installed()) {
+                    installed_ids_.insert(id);
+                    orders_[id] = o_.installs->order(id);
+                }
             for (const SvcListed& l : builtin_) {
                 std::vector<std::pair<std::string, std::string>>& p = slot(l.id).prefs;
                 auto known = [&](const std::pair<std::string, std::string>& e) {
@@ -3894,13 +3946,19 @@ void SvcManager::take_done(int64_t now)
                             return std::find(st.choices.begin(), st.choices.end(), e.second) != st.choices.end();
                     return false;
                 };
-                p.erase(std::remove_if(p.begin(), p.end(), [&](const auto& e) { return !known(e); }), p.end());
+                if (l.why.empty() && (cleaned_ || !o_.installs))
+                    p.erase(std::remove_if(p.begin(), p.end(), [&](const auto& e) { return !known(e); }), p.end());
                 if (l.why.empty()) {
+                    Slot& s = slot(l.id);
+                    if (s.list_refused) {
+                        s.refused = s.list_refused = false;
+                        s.why.clear();
+                    }
                     streams(l.id);
                     continue;
                 }
                 Slot& s = slot(l.id);
-                s.refused = true;
+                s.refused = s.list_refused = true;
                 s.why = l.why;
                 fprintf(stderr, "funeos: svc: %s not started, %s\n", l.id.c_str(), l.why.c_str());
             }
@@ -3910,6 +3968,51 @@ void SvcManager::take_done(int64_t now)
             break;
         case Job::Clean:
             cleaned_ = true;
+            if (o_.installs) {
+                Job l;
+                l.kind = Job::List;
+                post(std::move(l));
+            }
+            if (o_.installs)
+                for (const std::string& id : o_.installs->installed()) {
+                    std::string base = o_.paths.dir + "/" + id;
+                    struct stat st;
+                    bool prev = lstat((base + ".store.prev").c_str(), &st) == 0;
+                    bool store = lstat((base + ".store").c_str(), &st) == 0;
+                    bool window = !o_.installs->previous(id).empty();
+                    bool old = lstat((base + ".store.old").c_str(), &st) == 0 ||
+                               lstat((base + ".format.old").c_str(), &st) == 0;
+                    if (window)
+                        windows_.insert(id);
+                    uint32_t have = 0;
+                    SvcHeader h;
+                    bool newer = prev && !window && read_format(base + ".format", have) &&
+                                 o_.installs->header(id, h) == SvcSig::Ok && have > h.manifest.store_format;
+                    Job x;
+                    x.id = id;
+                    if (old || (prev && !window && newer)) {
+                        x.kind = Job::StoreRestore;
+                        x.all = true;
+                        x.update = !window;
+                        windows_.erase(id);
+                        restoring_.insert(id);
+                        post(std::move(x));
+                    } else if (prev && store && window) {
+                        copies_.insert(id);
+                    } else if (prev) {
+                        x.kind = Job::StoreDrop;
+                        post(std::move(x));
+                    }
+                }
+            break;
+        case Job::Scan:
+        case Job::Install:
+        case Job::Remove:
+        case Job::Check:
+        case Job::StoreCopy:
+        case Job::StoreDrop:
+        case Job::StoreRestore:
+            apps_done(d, now);
             break;
         case Job::Events:
             if (!d.ok) {
@@ -4206,8 +4309,16 @@ void SvcManager::io_loop()
         case Job::Clean:
             if (!quit_.load())
                 o_.verifier->clean();
+            if (!quit_.load())
+                apps_io(j, d);
+            break;
+        case Job::StoreCopy:
+        case Job::StoreDrop:
+        case Job::StoreRestore:
+            apps_io(j, d);
             break;
         case Job::List:
+            d.epoch = o_.installs ? o_.installs->epoch() : 0;
             if (!quit_.load())
                 d.listed = o_.verifier->list();
             break;
@@ -4225,6 +4336,8 @@ void SvcManager::io_loop()
                 store_gone = svc_remove_tree(dd, (j.id + ".store").c_str());
                 store_gone = svc_remove_tree(dd, (j.id + ".store.clr").c_str()) && store_gone;
                 store_gone = svc_remove_tree(dd, (j.id + ".format").c_str()) && store_gone;
+                for (const char* x : {".store.prev", ".store.prev.part", ".store.old", ".format.prev", ".format.old"})
+                    svc_remove_tree(dd, (j.id + x).c_str());
                 d.prefs_gone = svc_remove_tree(dd, (j.id + ".prefs").c_str());
                 store_gone = d.prefs_gone && store_gone;
                 fsync(dd);
@@ -4334,6 +4447,7 @@ void SvcManager::hash_loop()
         d.id = j.id;
         if (j.kind == Job::Verify) {
             SvcVerified v;
+            d.epoch = o_.installs ? o_.installs->epoch() : 0;
             if (!quit_.load())
                 d.ok = o_.verifier->open(j.id, v, d.why);
             if (d.ok && v.package && v.manifest.kind == sp::val::KIND::canvas) {
@@ -4364,6 +4478,8 @@ void SvcManager::hash_loop()
             }
             d.fd = v.fd;
             d.manifest = std::move(v.manifest);
+        } else if (j.kind != Job::HashClose) {
+            apps_hash(j, d);
         }
         deliver(std::move(d));
     }
@@ -5302,6 +5418,7 @@ SvcLogout SvcManager::logout(const std::string& id, int64_t now)
     }
     need(id, kNeedLogin, true, now);
     rev_++;
+    apps_wiped(id);
     if (Run* r = run_of(id))
         push_wants(*r);
     return SvcLogout::Queued;
@@ -6127,6 +6244,884 @@ bool SvcManager::ping_out(const std::string& id) const
 {
     const Run* r = run_of(id);
     return r && r->ping_out;
+}
+
+namespace {
+
+bool path_exists(const std::string& p)
+{
+    struct stat st;
+    return lstat(p.c_str(), &st) == 0;
+}
+
+bool file_sha(int fd, uint64_t size, uint8_t* out)
+{
+    sig::Sha256 sh;
+    std::vector<uint8_t> buf(1 << 16);
+    for (uint64_t at = 0; at < size;) {
+        size_t k = (size_t)std::min<uint64_t>(buf.size(), size - at);
+        ssize_t r = pread(fd, buf.data(), k, (off_t)at);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return false;
+        sh.add(buf.data(), (size_t)r);
+        at += (uint64_t)r;
+    }
+    sh.end(out);
+    return true;
+}
+
+bool copy_flat(const std::string& from, const std::string& to)
+{
+    if (mkdir(to.c_str(), 0700) != 0)
+        return false;
+    DIR* d = opendir(from.c_str());
+    if (!d)
+        return errno == ENOENT;
+    bool ok = true;
+    while (dirent* e = readdir(d)) {
+        if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, ".."))
+            continue;
+        std::string a = from + "/" + e->d_name, b = to + "/" + e->d_name;
+        int in = ::open(a.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+        struct stat st;
+        if (in < 0 || fstat(in, &st) != 0 || !S_ISREG(st.st_mode)) {
+            if (in >= 0)
+                ::close(in);
+            continue;
+        }
+        int out = ::open(b.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        char buf[16384];
+        ssize_t r = 0;
+        while (out >= 0 && ok && (r = read(in, buf, sizeof buf)) > 0)
+            ok = write(out, buf, (size_t)r) == r;
+        ok = ok && out >= 0 && r == 0 && fsync(out) == 0;
+        if (out >= 0)
+            ::close(out);
+        ::close(in);
+        if (!ok)
+            break;
+    }
+    closedir(d);
+    int dfd = ::open(to.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dfd >= 0) {
+        fsync(dfd);
+        ::close(dfd);
+    }
+    return ok;
+}
+
+bool copy_file(const std::string& from, const std::string& to)
+{
+    int in = ::open(from.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (in < 0)
+        return errno == ENOENT;
+    char buf[64];
+    ssize_t r = read(in, buf, sizeof buf);
+    ::close(in);
+    return r >= 0 && write_atomic(to, buf, (size_t)r, "", 0600);
+}
+
+void drop_path(const std::string& p)
+{
+    struct stat st;
+    if (lstat(p.c_str(), &st) != 0)
+        return;
+    std::string dir = dir_of(p), name = p.substr(dir.size() + 1);
+    int dfd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dfd < 0)
+        return;
+    if (S_ISDIR(st.st_mode))
+        svc_remove_tree(dfd, name.c_str());
+    else
+        unlinkat(dfd, name.c_str(), 0);
+    fsync(dfd);
+    ::close(dfd);
+}
+
+std::string install_word(SvcSig s)
+{
+    switch (s) {
+    case SvcSig::Ok:
+        return "installed";
+    case SvcSig::Key:
+    case SvcSig::Signature:
+        return "signature";
+    case SvcSig::Floor:
+    case SvcSig::Minimum:
+        return "older";
+    case SvcSig::Room:
+        return "no room";
+    case SvcSig::Board:
+        return "board";
+    case SvcSig::Layout:
+        return "layout";
+    case SvcSig::Proto:
+    case SvcSig::Band:
+    case SvcSig::Fit:
+        return "fit";
+    default:
+        return svc_sig_name(s);
+    }
+}
+
+}
+
+void SvcManager::scan_apps(int64_t)
+{
+    if (!o_.installs || !card_ok() || card_dir_.empty() || down_)
+        return;
+    Job j;
+    j.kind = Job::Scan;
+    j.card_dir = dir_of(card_dir_) + "/" + o_.card_apps;
+    j.key = card_key_;
+    post(std::move(j));
+}
+
+void SvcManager::apps_hash(Job& j, Done& d)
+{
+    d.text = j.text;
+    d.key = j.key;
+    if (!o_.installs || quit_.load())
+        return;
+    if (j.kind == Job::Scan) {
+        std::vector<SvcOffer> out;
+        DIR* dir = io_card_.load() && io_key() == j.key ? opendir(j.card_dir.c_str()) : nullptr;
+        while (dir) {
+            dirent* e = readdir(dir);
+            if (!e)
+                break;
+            std::string n = e->d_name;
+            if (n.size() < 7 || n.compare(n.size() - 6, 6, ".fnapp") != 0)
+                continue;
+            std::string path = j.card_dir + "/" + n;
+            struct stat st;
+            if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+                continue;
+            auto c = std::find_if(hash_offers_.begin(), hash_offers_.end(), [&](const SvcOffer& o) {
+                return o.file == path && o.size == (uint64_t)st.st_size && o.mtime == (int64_t)st.st_mtime;
+            });
+            if (c != hash_offers_.end()) {
+                out.push_back(*c);
+                continue;
+            }
+            auto same = [&](const SvcOffer& o) {
+                return o.file == path && o.size == (uint64_t)st.st_size && o.mtime == (int64_t)st.st_mtime;
+            };
+            if (std::any_of(hash_refused_.begin(), hash_refused_.end(), same))
+                continue;
+            int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+            if (fd < 0)
+                continue;
+            SvcHeader h;
+            SvcManifestError why = SvcManifestError::None;
+            SvcSig s = o_.installs->peek(fd, h, &why);
+            bool offer = s == SvcSig::Ok || s == SvcSig::Proto || s == SvcSig::Band || s == SvcSig::Fit ||
+                         s == SvcSig::Floor || s == SvcSig::Minimum;
+            SvcOffer o;
+            if (offer && file_sha(fd, (uint64_t)st.st_size, o.sha)) {
+                o.file = path;
+                o.id = h.st.app;
+                o.name = h.manifest.name;
+                o.version = h.st.version;
+                o.size = (uint64_t)st.st_size;
+                o.mtime = (int64_t)st.st_mtime;
+                o.kind = h.st.kind;
+                o.min_image = h.manifest.min_image;
+                o.max_image = h.manifest.max_image;
+                o.store_format = h.manifest.store_format;
+                const char* w = svc_fit_word(h.manifest, why);
+                if (s == SvcSig::Proto || s == SvcSig::Band || s == SvcSig::Fit)
+                    o.misfit = w ? w : "update needed";
+                if (o.misfit.empty() && o.kind == sp::val::KIND::canvas && o_.canvas_host.empty())
+                    o.misfit = "newer firmware";
+                if (s == SvcSig::Floor || s == SvcSig::Minimum)
+                    o.rel = SvcOfferRel::NotNewer;
+                out.push_back(o);
+            } else if (!offer && s != SvcSig::Io) {
+                SvcOffer r;
+                r.file = path;
+                r.size = (uint64_t)st.st_size;
+                r.mtime = (int64_t)st.st_mtime;
+                hash_refused_.erase(std::remove_if(hash_refused_.begin(), hash_refused_.end(),
+                                                   [&](const SvcOffer& x) { return x.file == path; }),
+                                    hash_refused_.end());
+                if (hash_refused_.size() < 256)
+                    hash_refused_.push_back(r);
+            }
+            ::close(fd);
+        }
+        if (dir)
+            closedir(dir);
+        std::sort(out.begin(), out.end(), [](const SvcOffer& a, const SvcOffer& b) { return a.file < b.file; });
+        hash_offers_ = out;
+        d.offers = std::move(out);
+        d.ok = true;
+        return;
+    }
+    if (j.kind == Job::Install) {
+        d.hold = j.hold;
+        d.update = j.update;
+        int fd = io_card_.load() && io_key() == j.key ? ::open(j.text.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC) : -1;
+        if (fd < 0) {
+            d.sig = SvcSig::File;
+            return;
+        }
+        SvcRoom room;
+        room.free = ops_->free_bytes(o_.paths.dir);
+        room.floor = j.floor;
+        SvcHeader h;
+        progress_done_ = 0;
+        progress_total_ = (uint32_t)std::min(j.claim.size, kSvcBundleMax);
+        d.sig = o_.installs->apply(fd, j.claim, h, &room, j.hold, &d.fit, [this](uint64_t a, uint64_t b) {
+            progress_done_ = (uint32_t)a;
+            progress_total_ = (uint32_t)b;
+        });
+        ::close(fd);
+        d.need = room.need;
+        d.room_floor = room.floor;
+        d.free = room.free;
+        d.version = h.st.version;
+        d.name = h.manifest.name;
+        d.epoch = o_.installs->epoch();
+        return;
+    }
+    if (j.kind == Job::Remove) {
+        d.sig = o_.installs->remove(j.id);
+        d.update = j.all;
+        d.epoch = o_.installs->epoch();
+        return;
+    }
+    if (j.kind == Job::Check) {
+        int fd = io_card_.load() && io_key() == j.key ? ::open(j.text.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC) : -1;
+        if (fd < 0) {
+            d.sig = SvcSig::File;
+            return;
+        }
+        SvcHeader h;
+        d.sig = o_.installs->peek(fd, h, &d.fit);
+        struct stat st;
+        uint8_t sum[sig::kShaLen];
+        if (d.sig == SvcSig::Ok && (fstat(fd, &st) != 0 || (uint64_t)st.st_size != j.claim.size ||
+                                    !file_sha(fd, (uint64_t)st.st_size, sum) ||
+                                    memcmp(sum, j.claim.sha, sig::kShaLen) != 0 || h.st.app != j.claim.id ||
+                                    h.st.version != j.claim.version))
+            d.sig = SvcSig::Transport;
+        ::close(fd);
+        if (d.sig == SvcSig::Ok) {
+            d.id = h.st.app;
+            d.name = h.manifest.name;
+            d.version = h.st.version;
+            d.size = j.claim.size;
+            memcpy(d.sha, j.claim.sha, sig::kShaLen);
+            memcpy(d.key_id, h.st.id, sig::kIdLen);
+            d.store_format = h.manifest.store_format;
+        }
+    }
+}
+
+void SvcManager::apps_io(Job& j, Done& d)
+{
+    if (j.kind == Job::Clean) {
+        DIR* dir = o_.installs ? opendir(o_.paths.dir.c_str()) : nullptr;
+        if (!dir)
+            return;
+        std::vector<std::string> ids = o_.installs->installed(), drop;
+        while (dirent* e = readdir(dir)) {
+            std::string n = e->d_name;
+            for (const char* x : {".store.prev.part", ".store.prev", ".format.prev", ".store.old", ".format.old"}) {
+                size_t k = strlen(x);
+                if (n.size() <= k || n.compare(n.size() - k, k, x) != 0)
+                    continue;
+                std::string id = n.substr(0, n.size() - k);
+                if (!strcmp(x, ".store.prev.part") || std::find(ids.begin(), ids.end(), id) == ids.end())
+                    drop.push_back(o_.paths.dir + "/" + n);
+                break;
+            }
+        }
+        closedir(dir);
+        for (const std::string& p : drop)
+            drop_path(p);
+        return;
+    }
+    std::string base = o_.paths.dir + "/" + j.id;
+    if (j.kind == Job::StoreCopy) {
+        drop_path(base + ".store.prev.part");
+        drop_path(base + ".store.prev");
+        drop_path(base + ".format.prev");
+        d.ok = copy_flat(base + ".store", base + ".store.prev.part") &&
+               rename((base + ".store.prev.part").c_str(), (base + ".store.prev").c_str()) == 0 &&
+               copy_file(base + ".format", base + ".format.prev") && fsync_dir(o_.paths.dir);
+        if (!d.ok)
+            drop_path(base + ".store.prev.part");
+        return;
+    }
+    if (j.kind == Job::StoreDrop) {
+        if (j.update && o_.installs && !o_.installs->release(j.id)) {
+            fprintf(stderr, "funeos: svc: %s window not released, the store copy kept\n", j.id.c_str());
+            return;
+        }
+        drop_path(base + ".store.prev.part");
+        drop_path(base + ".store.prev");
+        drop_path(base + ".format.prev");
+        d.ok = true;
+        return;
+    }
+    if (j.kind == Job::StoreRestore) {
+        auto mv = [this](const std::string& a, const std::string& b) { return ops_->rename_path(a, b); };
+        std::string store = base + ".store", old = base + ".store.old", prev = base + ".store.prev";
+        std::string fmt = base + ".format", fold = base + ".format.old", fprev = base + ".format.prev";
+        bool fresh = !path_exists(old) && !path_exists(fold);
+        bool promote = !j.update && o_.installs && !o_.installs->previous(j.id).empty();
+        if (!j.update && fresh && !(o_.installs && o_.installs->previous_ok(j.id))) {
+            fprintf(stderr, "funeos: svc: %s has no previous pair that checks, its store stays\n", j.id.c_str());
+            return;
+        }
+        if (j.all && path_exists(prev)) {
+            if (path_exists(store) && path_exists(old))
+                drop_path(store);
+            else if (path_exists(store) && !mv(store, old))
+                return;
+            fsync_dir(o_.paths.dir);
+            if (!mv(prev, store)) {
+                if (!path_exists(store))
+                    mv(old, store);
+                fsync_dir(o_.paths.dir);
+                return;
+            }
+            fsync_dir(o_.paths.dir);
+        } else if (!path_exists(store) && path_exists(old)) {
+            mv(old, store);
+        }
+        auto store_back = [&] {
+            if (j.all && !path_exists(prev) && mv(store, prev) && path_exists(old))
+                mv(old, store);
+            fsync_dir(o_.paths.dir);
+        };
+        if (j.all && path_exists(fprev)) {
+            if (path_exists(fmt) && !path_exists(fold) && !mv(fmt, fold)) {
+                store_back();
+                return;
+            }
+            if (!mv(fprev, fmt)) {
+                mv(fold, fmt);
+                store_back();
+                return;
+            }
+        }
+        fsync_dir(o_.paths.dir);
+        if (promote && !j.all) {
+            drop_path(store);
+            drop_path(fmt);
+        }
+        if (promote && !o_.installs->promote_previous(j.id)) {
+            if (j.all && !path_exists(fprev) && mv(fmt, fprev) && path_exists(fold))
+                mv(fold, fmt);
+            store_back();
+            fprintf(stderr, "funeos: svc: %s previous pair not promoted, the store put back\n", j.id.c_str());
+            return;
+        }
+        d.update = promote;
+        drop_path(old);
+        drop_path(fold);
+        d.ok = true;
+    }
+}
+
+bool SvcManager::update_holds(const std::string& id) const
+{
+    auto p = pends_.find(id);
+    return installing_ == id || restoring_.count(id) || (p != pends_.end() && (p->second.due || p->second.posted));
+}
+
+void SvcManager::pend_erase(const std::string& id)
+{
+    pends_.erase(id);
+    auto h = hubs_.find(id);
+    if (h != hubs_.end() && h->second->holding())
+        h->second->hold(false);
+}
+
+void SvcManager::post_install(const std::string& id, Pend& p, int64_t now)
+{
+    (void)now;
+    if (p.posted || !installing_.empty() || !cleaned_ || !card_ok() || restoring_.count(id))
+        return;
+    if (p.hold && !p.copied) {
+        p.posted = true;
+        Job c;
+        c.kind = Job::StoreCopy;
+        c.id = id;
+        post(std::move(c));
+        return;
+    }
+    p.posted = true;
+    installing_ = id;
+    progress_done_ = 0;
+    progress_total_ = (uint32_t)std::min(p.claim.size, kSvcBundleMax);
+    progress_shown_ = 0;
+    progress_at_ = -1;
+    Job j;
+    j.kind = Job::Install;
+    j.id = id;
+    j.text = p.file;
+    j.claim = p.claim;
+    j.hold = p.hold;
+    j.update = p.due;
+    j.key = card_key_;
+    j.floor = o_.data_floor ? o_.data_floor() : 0;
+    post(std::move(j));
+    rev_++;
+}
+
+void SvcManager::apps_done(Done& d, int64_t now)
+{
+    switch (d.kind) {
+    case Job::Scan: {
+        if (!d.ok || d.key != card_key_)
+            break;
+        offers_ = std::move(d.offers);
+        for (SvcOffer& o : offers_) {
+            const SvcManifest* m = manifest(o.id);
+            if (o.rel != SvcOfferRel::NotNewer)
+                o.rel = !m ? SvcOfferRel::New : o.version > m->version ? SvcOfferRel::Newer : SvcOfferRel::NotNewer;
+        }
+        rev_++;
+        if (o_.dev_auto)
+            for (const SvcOffer& o : offers_)
+                if (o.rel != SvcOfferRel::NotNewer && o.misfit.empty() && !pends_.count(o.id))
+                    install_card(o.file, now);
+        break;
+    }
+    case Job::Install: {
+        auto it = pends_.find(d.id);
+        bool update = d.update, hold_now = it != pends_.end() && it->second.hold;
+        installing_.clear();
+        SvcInstallResult res;
+        res.id = d.id;
+        res.file = d.text;
+        res.ok = d.sig == SvcSig::Ok;
+        res.update = update;
+        res.word = install_word(d.sig);
+        if (d.sig == SvcSig::Room) {
+            uint64_t have = d.free > d.room_floor ? d.free - d.room_floor : 0;
+            res.short_by = d.need > have ? d.need - have : 0;
+            res.prune_floor = d.room_floor;
+        }
+        if (it != pends_.end() && it->second.staged)
+            SvcStager::drop(dir_of(card_dir_), SvcStage::Link);
+        pend_erase(d.id);
+        slot(d.id).retry_at = now;
+        if (!res.ok && d.hold) {
+            copies_.erase(d.id);
+            Job x;
+            x.kind = Job::StoreDrop;
+            x.id = d.id;
+            post(std::move(x));
+        }
+        if (res.ok) {
+            Slot& s = slot(d.id);
+            s.seen_on = s.stopped = s.refused = s.list_refused = false;
+            s.exits.clear();
+            s.why.clear();
+            s.retry_at = now;
+            if (d.hold && hold_now) {
+                windows_.insert(d.id);
+                copies_.insert(d.id);
+            } else if (d.hold || windows_.count(d.id) || copies_.count(d.id)) {
+                windows_.erase(d.id);
+                copies_.erase(d.id);
+                Job x;
+                x.kind = Job::StoreDrop;
+                x.id = d.id;
+                x.update = d.hold;
+                post(std::move(x));
+            }
+            SvcAppEvent ev;
+            ev.id = d.id;
+            ev.kind = SvcAppEventKind::Installed;
+            ev.reason = d.name;
+            push_event(std::move(ev));
+            Job l;
+            l.kind = Job::List;
+            post(std::move(l));
+            fprintf(stderr, "funeos: svc: %s %u installed\n", d.id.c_str(), d.version);
+        } else {
+            fprintf(stderr, "funeos: svc: %s not installed, %s\n", d.id.c_str(), res.word.c_str());
+        }
+        installs_out_.push_back(std::move(res));
+        rev_++;
+        break;
+    }
+    case Job::Remove: {
+        removing_.erase(d.id);
+        slot(d.id).retry_at = now;
+        slot(d.id).seen_on = false;
+        auto h = hubs_.find(d.id);
+        if (h != hubs_.end()) {
+            fa::unregister_stream(h->second->prefix());
+            h->second->detach();
+            h->second->set_notify(nullptr);
+            h->second->set_wake(nullptr);
+            h->second->set_report(nullptr);
+            hubs_.erase(h);
+        }
+        windows_.erase(d.id);
+        if (copies_.erase(d.id) || path_exists(o_.paths.dir + "/" + d.id + ".store.prev")) {
+            Job x;
+            x.kind = Job::StoreDrop;
+            x.id = d.id;
+            post(std::move(x));
+        }
+        Job l;
+        l.kind = Job::List;
+        post(std::move(l));
+        if (d.update)
+            clear(d.id);
+        rev_++;
+        break;
+    }
+    case Job::Check: {
+        if (d.sig != SvcSig::Ok) {
+            SvcStager::drop(dir_of(card_dir_), SvcStage::Link);
+            SvcInstallResult res;
+            res.id = d.id;
+            res.word = install_word(d.sig);
+            installs_out_.push_back(std::move(res));
+            rev_++;
+            break;
+        }
+        SvcAsk a;
+        a.id = d.id;
+        a.name = d.name;
+        a.version = d.version;
+        a.size = d.size;
+        memcpy(a.sha, d.sha, sig::kShaLen);
+        memcpy(a.key, d.key_id, sig::kIdLen);
+        a.until = now + o_.confirm_ms;
+        a.store_format = d.store_format;
+        asks_.push_back(a);
+        rev_++;
+        break;
+    }
+    case Job::StoreCopy: {
+        auto it = pends_.find(d.id);
+        if (it == pends_.end()) {
+            Job x;
+            x.kind = Job::StoreDrop;
+            x.id = d.id;
+            post(std::move(x));
+            break;
+        }
+        if (!d.ok) {
+            SvcInstallResult res;
+            res.id = d.id;
+            res.file = it->second.file;
+            res.word = "io";
+            installs_out_.push_back(std::move(res));
+            pend_erase(d.id);
+            slot(d.id).retry_at = now;
+            rev_++;
+            break;
+        }
+        it->second.copied = true;
+        it->second.posted = false;
+        post_install(d.id, it->second, now);
+        break;
+    }
+    case Job::StoreRestore:
+    case Job::StoreDrop: {
+        if (d.kind == Job::StoreRestore && restoring_.erase(d.id)) {
+            Slot& s = slot(d.id);
+            s.retry_at = now;
+            if (d.ok && d.update) {
+                s.stopped = false;
+                s.exits.clear();
+                s.why.clear();
+            }
+        }
+        Job l;
+        l.kind = Job::List;
+        post(std::move(l));
+        rev_++;
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+void SvcManager::apps_poll(int64_t now)
+{
+    for (auto& e : slots_) {
+        bool hub = hubs_.count(e.first) != 0;
+        bool g = hub && (e.second.stopped || e.second.refused) && !pends_.count(e.first);
+        bool was = gone_.count(e.first) != 0;
+        if (g == was)
+            continue;
+        fa::gone_stream(e.first + ":", g);
+        if (g)
+            gone_.insert(e.first);
+        else
+            gone_.erase(e.first);
+    }
+    if (!o_.installs)
+        return;
+    bool want = listed_ && cleaned_ && card_ok() && started_;
+    bool edge = want && (!apps_edge_ || apps_key_ != card_key_);
+    apps_edge_ = want;
+    apps_key_ = card_key_;
+    if (edge)
+        scan_apps(now);
+    if (!card_ok() && !offers_.empty()) {
+        offers_.clear();
+        rev_++;
+    }
+    if (!installing_.empty()) {
+        uint64_t p = progress_done_.load();
+        if (p != progress_shown_ && (progress_at_ < 0 || now - progress_at_ >= o_.progress_ms)) {
+            progress_shown_ = p;
+            progress_at_ = now;
+            rev_++;
+        }
+    }
+    size_t n = asks_.size();
+    for (auto it = asks_.begin(); it != asks_.end();)
+        if (now >= it->until) {
+            SvcStager::drop(dir_of(card_dir_), SvcStage::Link);
+            it = asks_.erase(it);
+        } else {
+            ++it;
+        }
+    if (asks_.size() != n)
+        rev_++;
+    for (auto& e : pends_) {
+        const std::string& id = e.first;
+        Pend& p = e.second;
+        if (p.posted)
+            continue;
+        Run* r = run_of(id);
+        Slot& s = slot(id);
+        bool keep = (s.needs & kSvcNeedKeep) != 0;
+        auto h = hubs_.find(id);
+        if (!r && !keep && !p.due) {
+            post_install(id, p, now);
+            continue;
+        }
+        if (!p.due) {
+            p.due = true;
+            p.due_at = now;
+            if (h != hubs_.end())
+                h->second->hold(true);
+            rev_++;
+        }
+        bool open = h != hubs_.end() && h->second->wanting() > 0;
+        bool late = now - p.due_at >= o_.update_deadline_ms;
+        if (r) {
+            if (r->m.kind == sp::val::KIND::canvas)
+                continue;
+            if (!p.asked && (r->feats >> sp::feature::updateWait & 1) && r->phase == SvcPhase::Ready) {
+                LinkWriter w;
+                w.flag(sp::tag::SET_UPDATE::due, true);
+                send(*r, sp::msg::SET_UPDATE, 0, 0, w);
+                p.asked = true;
+            }
+            bool waits = r->job && (r->feats >> sp::feature::updateWait & 1);
+            if (p.quit_gen != r->gen && ((!open && !waits) || late)) {
+                stop(*r, "update", sp::val::QUIT_REASON::update, false, now);
+                p.quit = true;
+                p.quit_gen = r->gen;
+            }
+            continue;
+        }
+        post_install(id, p, now);
+    }
+}
+
+void SvcManager::apps_exit(const std::string& id, bool counted, bool stopped, int64_t now)
+{
+    (void)now;
+    if (!windows_.count(id))
+        return;
+    if (stopped) {
+        windows_.erase(id);
+        Job j;
+        j.kind = Job::StoreRestore;
+        j.id = id;
+        j.all = copies_.count(id) != 0;
+        copies_.erase(id);
+        restoring_.insert(id);
+        post(std::move(j));
+        fprintf(stderr, "funeos: svc: %s stopped after an update, the previous version back\n", id.c_str());
+        return;
+    }
+    if (counted)
+        return;
+    windows_.erase(id);
+    copies_.erase(id);
+    Job j;
+    j.kind = Job::StoreDrop;
+    j.id = id;
+    j.update = true;
+    post(std::move(j));
+}
+
+void SvcManager::apps_wiped(const std::string& id)
+{
+    auto p = pends_.find(id);
+    bool copying = p != pends_.end() && p->second.hold && p->second.posted && !p->second.copied;
+    if (p != pends_.end())
+        p->second.hold = false;
+    if (!copying && !copies_.count(id) && !path_exists(o_.paths.dir + "/" + id + ".store.prev"))
+        return;
+    copies_.erase(id);
+    Job j;
+    j.kind = Job::StoreDrop;
+    j.id = id;
+    post(std::move(j));
+}
+
+std::vector<SvcOffer> SvcManager::offers() const { return offers_; }
+
+uint32_t SvcManager::install_card(const std::string& file, int64_t now)
+{
+    (void)now;
+    auto o = std::find_if(offers_.begin(), offers_.end(), [&](const SvcOffer& x) { return x.file == file; });
+    if (!o_.installs || o == offers_.end() || removing_.count(o->id) || pends_.count(o->id))
+        return 0;
+    if (!o->misfit.empty()) {
+        SvcInstallResult res;
+        res.id = o->id;
+        res.file = file;
+        res.word = "fit";
+        installs_out_.push_back(std::move(res));
+        rev_++;
+        return 0;
+    }
+    Pend p;
+    p.file = file;
+    p.claim.id = o->id;
+    p.claim.version = o->version;
+    p.claim.size = o->size;
+    p.claim.has_sha = true;
+    memcpy(p.claim.sha, o->sha, sig::kShaLen);
+    uint32_t have = 0;
+    p.hold = installed_ids_.count(o->id) && read_format(o_.paths.dir + "/" + o->id + ".format", have) && have &&
+             o->store_format > have;
+    pends_[o->id] = p;
+    rev_++;
+    return 1;
+}
+
+bool SvcManager::remove_app(const std::string& id, bool all, int64_t now)
+{
+    if (!o_.installs || !installed_ids_.count(id) || removing_.count(id))
+        return false;
+    removing_.insert(id);
+    pend_erase(id);
+    if (Run* r = run_of(id))
+        stop(*r, "remove", sp::val::QUIT_REASON::user, false, now);
+    Job j;
+    j.kind = Job::Remove;
+    j.id = id;
+    j.all = all;
+    post(std::move(j));
+    rev_++;
+    return true;
+}
+
+std::vector<SvcInstallResult> SvcManager::take_installs()
+{
+    std::vector<SvcInstallResult> v;
+    v.swap(installs_out_);
+    return v;
+}
+
+bool SvcManager::app_icon(const std::string& id, std::string& png) const
+{
+    return o_.installs && installed_ids_.count(id) && o_.installs->icon(id, png);
+}
+
+SvcStageErr SvcManager::stage_begin(const SvcClaim& c, uint64_t& have)
+{
+    have = 0;
+    if (!o_.installs || !card_ok() || card_dir_.empty())
+        return SvcStageErr::NoCard;
+    bool pend = std::any_of(pends_.begin(), pends_.end(), [](const auto& e) { return e.second.staged; });
+    if (stager_.active() || !asks_.empty() || pend)
+        return SvcStageErr::Busy;
+    std::string root = dir_of(card_dir_);
+    return stager_.begin(root, SvcStage::Link, c, ops_->free_bytes(root), kSvcBundleMax, have);
+}
+
+SvcStageErr SvcManager::stage_data(uint64_t off, const uint8_t* p, size_t n)
+{
+    return stager_.active() ? stager_.write(off, p, n) : SvcStageErr::Claim;
+}
+
+SvcStageErr SvcManager::stage_end(int64_t)
+{
+    if (!stager_.active())
+        return SvcStageErr::Claim;
+    SvcClaim c = stager_.claim();
+    SvcStageErr e = stager_.end();
+    stager_.close();
+    if (e != SvcStageErr::Ok)
+        return e;
+    Job j;
+    j.kind = Job::Check;
+    j.id = c.id;
+    j.key = card_key_;
+    j.claim = c;
+    j.text = SvcStager::path(dir_of(card_dir_), SvcStage::Link);
+    post(std::move(j));
+    return SvcStageErr::Ok;
+}
+
+void SvcManager::stage_abort()
+{
+    stager_.close();
+    if (!card_dir_.empty())
+        SvcStager::drop(dir_of(card_dir_), SvcStage::Link);
+}
+
+std::vector<SvcAsk> SvcManager::asks() const { return asks_; }
+
+bool SvcManager::confirm(const std::string& id, const uint8_t* sha, bool yes, int64_t now)
+{
+    auto a = std::find_if(asks_.begin(), asks_.end(),
+                          [&](const SvcAsk& x) { return x.id == id && !memcmp(x.sha, sha, sig::kShaLen); });
+    if (a == asks_.end() || now >= a->until)
+        return false;
+    SvcAsk ask = *a;
+    asks_.erase(a);
+    rev_++;
+    if (!yes) {
+        SvcStager::drop(dir_of(card_dir_), SvcStage::Link);
+        return true;
+    }
+    if (pends_.count(ask.id) || removing_.count(ask.id)) {
+        SvcStager::drop(dir_of(card_dir_), SvcStage::Link);
+        SvcInstallResult res;
+        res.id = ask.id;
+        res.word = "busy";
+        installs_out_.push_back(std::move(res));
+        return false;
+    }
+    Pend p;
+    p.file = SvcStager::path(dir_of(card_dir_), SvcStage::Link);
+    p.staged = true;
+    p.claim.id = ask.id;
+    p.claim.version = ask.version;
+    p.claim.size = ask.size;
+    p.claim.has_sha = true;
+    memcpy(p.claim.sha, ask.sha, sig::kShaLen);
+    uint32_t have = 0;
+    p.hold = installed_ids_.count(ask.id) && read_format(o_.paths.dir + "/" + ask.id + ".format", have) && have &&
+             ask.store_format > have;
+    pends_[ask.id] = p;
+    return true;
 }
 
 }

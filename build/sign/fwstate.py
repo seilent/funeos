@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 TAG = b"funeos-fw-v1"
+SVC_TAG = b"funeos-svc-v1"
 P256_DER = bytes.fromhex("06082a8648ce3d030107")
 
 
@@ -107,6 +108,37 @@ def sign(a):
           f"sha256 {sha.hex()}")
 
 
+def raw(a):
+    with open(a.body, "rb") as f:
+        body = f.read()
+    if not body.startswith(b"FNSVCST2") or len(body) < 16:
+        fail(f"{a.body} is not an FNSVCST2 statement")
+    point = public_point(a.key)
+    kid = hashlib.sha256(point).digest()[:8]
+    if body[8:16] != kid:
+        fail(f"{a.body} names key {body[8:16].hex()}, the key file is {kid.hex()}")
+    with tempfile.TemporaryDirectory() as d:
+        msg = os.path.join(d, "msg")
+        with open(msg, "wb") as f:
+            f.write(SVC_TAG + b"\0" + body)
+        der = openssl("dgst", "-sha256", "-sign", a.key, msg)
+        sig = raw_signature(der)
+        pub = os.path.join(d, "pub.pem")
+        with open(pub, "wb") as f:
+            f.write(openssl("pkey", "-in", a.key, "-pubout"))
+        sigf = os.path.join(d, "sig.der")
+        with open(sigf, "wb") as f:
+            f.write(der)
+        openssl("dgst", "-sha256", "-verify", pub, "-signature", sigf, msg)
+    tmp = a.out + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(sig)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, a.out)
+    print(f"fwstate.py: {a.out} key {kid.hex()} statement sha256 {hashlib.sha256(body).hexdigest()}")
+
+
 def test_key(a):
     d = hashlib.sha256(a.seed.encode()).digest()
     der = bytes.fromhex("30310201010420") + d + bytes.fromhex("a00a") + P256_DER
@@ -137,9 +169,15 @@ def main():
     t.add_argument("--out", required=True)
     k = sub.add_parser("pub")
     k.add_argument("--key", required=True)
+    r = sub.add_parser("raw")
+    r.add_argument("--key", required=True)
+    r.add_argument("--body", required=True)
+    r.add_argument("--out", required=True)
     a = p.parse_args()
     if a.cmd == "sign":
         sign(a)
+    elif a.cmd == "raw":
+        raw(a)
     elif a.cmd == "test-key":
         if not a.seed.startswith("funeos-") or "-test-" not in a.seed:
             fail("test-key takes a test seed only")

@@ -36,7 +36,7 @@ struct RemoteRing {
     std::string path;
     uint32_t gen = 0, want_gen = 0;
     bool asked = false, resume = false, opened = false, seeking = false, seek_out = false, ended = false, failed = false;
-    bool moved = false, changed = false, timed = false, ever = false, seeked = false;
+    bool moved = false, changed = false, timed = false, ever = false, seeked = false, held = false;
     int64_t size = -1;
     uint64_t length = 0, start = 0, delay = 0;
     uint32_t rate = 0;
@@ -139,6 +139,8 @@ public:
     }
     void attach(Send send, const void* owner, uint64_t feats);
     void detach();
+    void hold(bool on);
+    bool holding() const;
     void set_off(bool on);
     void set_timed(bool on)
     {
@@ -189,7 +191,7 @@ private:
     bool told_ = false;
     uint32_t next_ = 0;
     Send send_;
-    bool attached_ = false, off_ = false, timed_ok_ = false;
+    bool attached_ = false, off_ = false, timed_ok_ = false, holding_ = false;
     uint64_t feats_ = 0;
     const void* owner_ = nullptr;
     std::mutex fn_mu_;

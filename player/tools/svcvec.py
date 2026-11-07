@@ -129,7 +129,7 @@ tok = bytes([1]) + bytes(range(16, 32)) + (40213377).to_bytes(8, 'little') + byt
 play = bytes(range(0x40, 0x50))
 vec('hello', H, C, 'HELLO', 4, 1, [('magic', magic), ('major', 1), ('minor', int(consts['minor'])), ('features', 3), ('id', 'svcdemo'), ('version', 20261024)])
 vec('hello_stream', H, C, 'HELLO', 4, 76, [('magic', magic), ('major', 1), ('minor', int(consts['minor'])), ('features', 1 << feats['storeClear'] | 1 << feats['heldKeys'] | 1 << feats['loginRedirect'] | 1 << feats['role'] | 1 << feats['marks'] | 1 << feats['favoriteKeys']), ('id', 'tidal'), ('version', 20261029)])
-vec('hello_reply', F, C, 'HELLO', 1, 1, [('magic', magic), ('major', 1), ('minor', int(consts['minor'])), ('features', 1 << feats['changed'] | 1 << feats['storeClear'] | 1 << feats['heldKeys'] | 1 << feats['loginRedirect'] | 1 << feats['role'] | 1 << feats['marks'] | 1 << feats['favoriteKeys']), ('image', 'v0.3.2-50-g59cfc7c'), ('imageSeq', 3002), ('board', 'v1')] + [('format', f) for f in ['flac', 'mp4', 'wav', 'aiff', 'caf', 'mp3', 'vorbis', 'opus', 'adts']])
+vec('hello_reply', F, C, 'HELLO', 1, 1, [('magic', magic), ('major', 1), ('minor', int(consts['minor'])), ('features', 1 << feats['changed'] | 1 << feats['storeClear'] | 1 << feats['heldKeys'] | 1 << feats['loginRedirect'] | 1 << feats['role'] | 1 << feats['marks'] | 1 << feats['favoriteKeys'] | 1 << feats['updateWait']), ('image', 'v0.3.2-50-g59cfc7c'), ('imageSeq', 3002), ('board', 'v1')] + [('format', f) for f in ['flac', 'mp4', 'wav', 'aiff', 'caf', 'mp3', 'vorbis', 'opus', 'adts']])
 vec('ping', F, C, 'PING', 4, 2, [])
 vec('ping_reply', H, C, 'PING', 1, 2, [])
 vec('ping_helper', H, C, 'PING', 4, 3, [])

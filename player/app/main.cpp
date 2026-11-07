@@ -45,6 +45,7 @@
 #if FD_NET
 #include "../sig/sig.h"
 #include "../svc/builtin.h"
+#include "../svc/install.h"
 #include "../svc/ipc.h"
 #include "../svc/manager.h"
 #include "../svc/view.h"
@@ -7711,6 +7712,19 @@ int main(int argc, char** argv)
     svd.image_seq = sig::running_seq();
     svd.test_image = sig::test_image();
     SvcBuiltin svc_builtin(svd);
+    SvcImage svi;
+    svi.board = board::kSvcBoard;
+    svi.seq = sig::running_seq();
+    svi.dev = sig::test_image();
+    svi.owner = geteuid();
+    SvcInstalls svc_installs(dirs.data + "/svc", svi);
+    svc_installs.set_image_version([&svc_builtin](const std::string& id) {
+        for (const SvcListed& l : svc_builtin.list())
+            if (l.id == id && !l.dev && l.why.empty())
+                return l.manifest.version;
+        return (uint32_t)0;
+    });
+    SvcAppVerifier svc_verifier(svc_builtin, svc_installs);
     std::unique_ptr<SvcManager> svc;
     bool svc_link = false, svc_radio = true;
     uint32_t svc_link_gen = 0;
@@ -7721,7 +7735,10 @@ int main(int argc, char** argv)
         SvcOptions svo;
         svo.paths.dir = dirs.data + "/svc";
         svo.paths.run = dirs.run;
-        svo.verifier = &svc_builtin;
+        svo.verifier = &svc_verifier;
+        svo.installs = &svc_installs;
+        svo.dev_auto = svd.test_image && access(svd.dev.c_str(), F_OK) == 0;
+        svo.data_floor = [&library]() { return library.store().floor_for(library.card_data_dir()); };
         svo.enabled = prefs.get().streaming;
         svo.image = FUNEOS_VERSION;
         svo.image_seq = sig::running_seq();

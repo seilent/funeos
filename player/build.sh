@@ -303,6 +303,7 @@ deps() {
     fi
     mkdir -p "$out/sig"
     python3 "$here/sig/keys.py" "$repo/build/sign" "$out/sig/keys.inc"
+    python3 "$here/svc/svcmin.py" "$repo/build/sign/svc-min.txt" "$out/sig/svcmin.inc"
     echo "$seq" > "$out/seq"
     echo "$testkey" > "$out/testkey"
     echo "$con" > "$out/con"
@@ -416,9 +417,11 @@ mflags=(-I"$mbt_dir/include" -iquote "$here/net" "-DMBEDTLS_CONFIG_FILE=\"funeos
 fbflags=(-I"$fb_dir/lib" -DHAVE_STDLIB_H=1 -DHAVE_STRING_H=1 -DHAVE_MEMORY_H=1 -DHAVE_STRINGS_H=1 -DSTDC_HEADERS=1
     -DHAVE_STRINGIZE=1 -DHAVE_MEMMOVE=1 -DHAVE_MEMSET=1 -DHAVE_STRDUP=1 -DFRIBIDI_BUILD -DFRIBIDI_LIB_STATIC)
 ((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp svc/builtin.cpp svc/broker.cpp svc/store.cpp svc/keystxt.cpp
-    svc/manager.cpp svc/remote.cpp svc/events.cpp svc/tracks.cpp svc/sinks.cpp svc/view.cpp) &&
-    tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp tests/svcremote_test.cpp tests/svcsink_fuzz.cpp) &&
-    tools+=(tools/svcprobe.cpp tools/svcimage.cpp svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp
+    svc/manager.cpp svc/remote.cpp svc/events.cpp svc/tracks.cpp svc/sinks.cpp svc/view.cpp svc/bundle.cpp svc/floor.cpp
+    svc/install.cpp) &&
+    tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp tests/svcremote_test.cpp tests/svcsink_fuzz.cpp
+        tests/svcsig_test.cpp tests/svcsig_fuzz.cpp tests/svcsig_inst.cpp) &&
+    tools+=(tools/svcprobe.cpp tools/svcimage.cpp tools/svcpkg.cpp svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp
         svc/canvastest/manifest.cpp svc/canvastest/write.cpp)
 tidal_src=(svc/tidal/creds.cpp svc/tidal/keys.cpp svc/tidal/port.cpp svc/tidal/store.cpp svc/tidal/auth.cpp svc/tidal/api.cpp
     svc/tidal/service.cpp svc/tidal/catalog.cpp svc/tidal/rows.cpp svc/tidal/embedded.cpp svc/tidal/manifest.cpp
@@ -620,6 +623,8 @@ compile() {
         [[ $s == bt/* ]] && extra=(-Os)
         [[ $s == bt/core.cpp || $s == bt/conctl.cpp ]] && ((con)) && extra+=(-DFD_CON)
         [[ $s == con/proto.cpp ]] && extra=("${sflags[@]}" -I"$out/sig")
+        [[ $s == svc/floor.cpp ]] && extra=(-I"$out/sig")
+        [[ $s == tests/svcsig_* ]] && extra=("${sflags[@]}")
         [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"" -DFUNEOS_SEQ=$seq)
         [[ $s == net/clock.cpp && -n $build_utc ]] && extra=("-DFUNEOS_BUILD_UTC=$build_utc")
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
@@ -713,6 +718,10 @@ compile() {
         [[ $eqo == */fa/eq.o ]] || { echo "build.sh: no fa/eq.o in the audio objects for the svc helpers" >&2; return 1; }
         pool binary "$dir/funeos-svcdemo" "$cxx" "$@" "$ob"/svc_demo_{demo,streams,manifest}.cpp.o "$ob"/svc_{ipc,manifest}.cpp.o \
             "$ob/link_frame.cpp.o" "$ob/net_url.cpp.o" "$eqo" -lpthread
+        [[ $dir == "$host" ]] &&
+            pool binary "$dir/funeos-svcpkg" "$cxx" "$@" "$ob/tools_svcpkg.cpp.o" "$ob"/svc_{bundle,manifest,ipc}.cpp.o \
+                "$ob/link_frame.cpp.o" "$ob/net_url.cpp.o" "$eqo" "${sobj0[@]}" "${mobj0[@]}" -lpthread \
+                -Wl,--gc-sections
         pool binary "$dir/funeos-tidal" "$cxx" "$@" "$ob"/svc_tidal_{main,creds,keys,port,store,auth,api,service,catalog,rows}.cpp.o \
             "$ob"/svc_tidal_{manifest,fmp4,mp4idx,adts,flacseek,stream,quality,art,report,lyrics}.cpp.o \
             "$ob"/svc_tidal_{vault,vaultio,dlindex,offline,vaultplay,download}.cpp.o \

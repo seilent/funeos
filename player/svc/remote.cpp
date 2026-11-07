@@ -387,10 +387,13 @@ std::shared_ptr<fa::StreamSource> RemoteHub::open(const std::string& path, fa::S
         rings_[ring->id] = ring;
         stat_.opens++;
         std::lock_guard<std::mutex> rg(ring->mu);
-        if (off_)
+        if (off_) {
             off_locked(*ring);
-        else if (attached_)
-            open_locked(*ring);
+        } else {
+            ring->held = holding_;
+            if (attached_ && !holding_)
+                open_locked(*ring);
+        }
     }
     call(notify_);
     return std::make_shared<RemoteSource>(shared_from_this(), ring);
@@ -405,6 +408,8 @@ bool RemoteHub::send_locked(uint8_t type, const LinkWriter& w)
 
 void RemoteHub::open_locked(RemoteRing& r)
 {
+    if (r.held)
+        return;
     namespace t = sp::tag::OPEN;
     r.resume = r.ever && !r.seeking && !r.seeked && r.hi > 0;
     LinkWriter w;
@@ -458,7 +463,7 @@ void RemoteHub::attach(Send send, const void* owner, uint64_t feats)
     told_ = false;
     for (auto& e : rings_) {
         std::lock_guard<std::mutex> rg(e.second->mu);
-        if ((e.second->ended && !e.second->seeking) || e.second->failed || e.second->changed)
+        if ((e.second->ended && !e.second->seeking) || e.second->failed || e.second->changed || e.second->held)
             continue;
         if (e.second->ever)
             stat_.restarts++;
@@ -608,13 +613,40 @@ bool RemoteHub::starved(bool bulk) const
     return false;
 }
 
+void RemoteHub::hold(bool on)
+{
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        if (holding_ == on)
+            return;
+        holding_ = on;
+        if (!on)
+            for (auto& e : rings_) {
+                std::lock_guard<std::mutex> rg(e.second->mu);
+                if (!e.second->held)
+                    continue;
+                e.second->held = false;
+                if (attached_ && !e.second->asked)
+                    open_locked(*e.second);
+            }
+    }
+    fa::hold_stream(prefix(), on);
+    call(notify_);
+}
+
+bool RemoteHub::holding() const
+{
+    std::lock_guard<std::mutex> g(mu_);
+    return holding_;
+}
+
 size_t RemoteHub::wanting() const
 {
     std::lock_guard<std::mutex> g(mu_);
     size_t n = 0;
     for (const auto& e : rings_) {
         std::lock_guard<std::mutex> rg(e.second->mu);
-        n += (!e.second->ended || e.second->seeking) && !e.second->failed && !e.second->changed;
+        n += !e.second->held && (!e.second->ended || e.second->seeking) && !e.second->failed && !e.second->changed;
     }
     return n;
 }

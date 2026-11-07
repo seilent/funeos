@@ -1518,6 +1518,10 @@ void Engine::decode_loop()
             return;
         }
         const QueueEntry& e = queue[i + 1];
+        if ((stream_held(e.path) && !primed_for(i + 1)) || stream_gone(e.path)) {
+            prime_drop();
+            return;
+        }
         if (stream_claimed(e.path)) {
             if (primed_for(i + 1)) {
                 prime_index = i + 1;
@@ -1573,6 +1577,8 @@ void Engine::decode_loop()
         const QueueEntry& e = queue[cur + 1];
         ReadAhead* o = nullptr;
         std::unique_ptr<Decoder> d;
+        if (stream_held(e.path) || stream_gone(e.path))
+            return false;
         if (stream_claimed(e.path)) {
             PcmFormat pf;
             uint64_t plen = 0;
@@ -1757,6 +1763,13 @@ void Engine::decode_loop()
         };
         while (i < queue.size()) {
             const std::string& p = queue[i].path;
+            if (stream_gone(p)) {
+                event(EngineEvent::ReadFailed, key_of(i));
+                stream_fails = 0;
+                i++;
+                announce = true;
+                continue;
+            }
             bool stream = stream_claimed(p);
             std::unique_ptr<Decoder> handed;
             bool ok;

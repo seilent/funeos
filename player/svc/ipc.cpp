@@ -287,7 +287,7 @@ uint64_t svc_features()
     return uint64_t(1) << sp::feature::changed | uint64_t(1) << sp::feature::storeClear |
            uint64_t(1) << sp::feature::heldKeys | uint64_t(1) << sp::feature::loginRedirect |
            uint64_t(1) << sp::feature::role | uint64_t(1) << sp::feature::marks |
-           uint64_t(1) << sp::feature::favoriteKeys;
+           uint64_t(1) << sp::feature::favoriteKeys | uint64_t(1) << sp::feature::updateWait;
 }
 
 LinkWriter svc_hello_reply(const std::string& image, uint32_t image_seq, uint8_t board, uint64_t features,

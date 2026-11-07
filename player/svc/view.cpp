@@ -42,8 +42,16 @@ std::string svc_app_word(const SvcInfo& i, const SvcListed& l)
 {
     if (i.clearing)
         return "clearing";
+    if (i.removing_app)
+        return "removing";
+    if (i.installing)
+        return "installing";
+    if (i.update_pending)
+        return "update pending";
     if (const char* w = svc_fit_word(l.manifest, l.fit))
         return w;
+    if (i.refused && i.why == "host")
+        return "newer firmware";
     if (i.refused)
         return "broken";
     if (i.stopped)
@@ -75,6 +83,12 @@ std::vector<SvcAppView> svc_apps(const SvcManager& svc)
         a.signed_in = i.signed_in;
         a.account = i.account;
         a.restarts_left = i.restarts_left;
+        a.order = i.order;
+        a.removing = i.removing_app;
+        a.done = i.progress_done;
+        a.total = i.progress_total;
+        if (i.app)
+            svc.app_icon(l.id, a.icon);
         out.push_back(std::move(a));
     }
     return out;

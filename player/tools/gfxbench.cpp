@@ -860,7 +860,7 @@ void r565_tests(bool fb, bool coh)
         coverage_scaled(kl, cov, o, dlg, dscale, cx, cy, 0xFFFFFF, 200);
     });
     {
-        double ay = tok::motion_volumeTiltAngle / 65536.0 * 3.14159265358979323846 / 180, d = persp;
+        double ay = 17.19 * 3.14159265358979323846 / 180, d = persp;
         double hx = cx, hy = cy;
         const double turn[9] = {d * std::cos(ay), 0, 0, 0, d, 0, -std::sin(ay), 0, d};
         const double to[9] = {1, 0, -hx, 0, 1, -hy, 0, 0, 1}, back[9] = {1, 0, hx, 0, 1, hy, 0, 0, 1};

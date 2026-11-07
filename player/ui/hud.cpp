@@ -18,6 +18,8 @@ namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
 
+constexpr bool kTilt = tok::motion_volumeTiltAngle > 0;
+
 std::string seek_text(int64_t t, int64_t dur)
 {
     int64_t s = std::max<int64_t>(0, t / 1000);
@@ -223,19 +225,22 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         row_ = e.y >= tok::vol_ringY - tok::vol_hit / 2 && e.y < tok::vol_ringY + tok::vol_hit / 2;
         x0_ = e.x;
         y0_ = ly_ = e.y;
-        built_ = built_ && tilt_;
-        tilt_ = true;
-        up_at_ = -1;
-        tilt_at(e.x, e.y);
+        if (kTilt) {
+            built_ = built_ && tilt_;
+            tilt_ = true;
+            up_at_ = -1;
+            tilt_at(e.x, e.y);
+        }
         return Act::Draw;
     }
     if (!own_)
         return Act::None;
     if (e.kind == Ev::TouchMove) {
         Act a = slide(e, percent, at);
-        tilt_at(e.x, e.y);
+        if (tilt_)
+            tilt_at(e.x, e.y);
         bool far = std::max(std::abs(e.x - drawn_tx_), std::abs(e.y - drawn_ty_)) >= fx_int(1);
-        plate_moved_ = far && corners_moved();
+        plate_moved_ = tilt_ && far && corners_moved();
         bool lit = exit_lit_;
         exit_lit_ = lit && drag_ == Drag::Tap;
         return a == Act::None && (plate_moved_ || lit != exit_lit_) ? Act::Draw : a;
@@ -390,8 +395,13 @@ bool VolumeHud::corners_moved() const
 
 int64_t VolumeHud::wake_at(int64_t now) const
 {
-    int64_t r = tilt_ && up_at_ >= 0 ? up_at_ + ms(tok::motion_volumeTiltHold) : -1;
-    return r > now && (fade_at_ <= now || r < fade_at_) ? r : fade_at_;
+    int64_t hold = ms(tok::motion_volumeTiltHold), w = fade_at_;
+    int64_t r = tilt_ && up_at_ >= 0 ? up_at_ + hold : -1;
+    int64_t still = board::kTiltNearMove && tilt_ && near_drawn_ && up_at_ < 0 ? moved_at_ + hold : -1;
+    for (int64_t c : {r, still})
+        if (c > now && (w <= now || c < w))
+            w = c;
+    return w;
 }
 
 #ifndef FD_ALSA
@@ -431,7 +441,9 @@ bool VolumeHud::moving(int64_t now) const
     return now < in_at_ + ms(tok::motion_volumeShow) || now < pop_at_ + ms(tok::motion_volumePop) ||
            (fade_at_ >= 0 && now >= fade_at_ && now < fade_at_ + fade_ms()) ||
            alpha256(opacity(now)) != drawn_a_ || pop(now) != drawn_pop_ || tilt_k(now) != drawn_k_ ||
-           (tilt_ && up_at_ >= 0 && now >= up_at_ + ms(tok::motion_volumeTiltHold) && drawn_k_ != 0);
+           (tilt_ && up_at_ >= 0 && now >= up_at_ + ms(tok::motion_volumeTiltHold) && drawn_k_ != 0) ||
+           (board::kTiltNearMove && tilt_ && near_drawn_ &&
+            (up_at_ >= 0 || now >= moved_at_ + ms(tok::motion_volumeTiltHold)));
 }
 
 fx VolumeHud::pop(int64_t now) const
@@ -526,7 +538,7 @@ void VolumeHud::draw_box(int i, Fonts& f, GlyphCache& g, Canvas& lc, bool fresh)
 }
 
 void VolumeHud::draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_t* mask, const Surface& dst, fx o,
-                           fx k, fx s)
+                           fx k, fx s, int64_t now)
 {
     Canvas lc(layer, mask);
     bool fresh = !built_;
@@ -551,7 +563,10 @@ void VolumeHud::draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_
         const double flat[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
         corners(flat, was);
     }
-    bool motion = !std::equal(c, c + kBoxes * 8, was);
+    bool moved = !std::equal(c, c + kBoxes * 8, was);
+    int64_t hold = ms(tok::motion_volumeTiltHold);
+    bool settle = near_drawn_ && (up_at_ >= 0 ? now < up_at_ + hold : now >= moved_at_ + hold);
+    bool near = board::kTiltNearMove && moved && !settle, motion = board::kTiltNearMove ? near : moved;
     fx line = fx_mul(o, tok::overlayDim);
     int lit = mul_a(o, tok::overlayLit), dim = mul_a(o, tok::overlayDim);
     const int alpha[kBoxes] = {exit_lit_ ? lit : dim, lit, lit, dim, lit, dim, mul_a(line, hud_artist().alpha),
@@ -569,12 +584,15 @@ void VolumeHud::draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_
         }
         if constexpr (!std::is_same_v<LiveL, Rot>) {
             if (i == BRow && !read_.empty())
-                coverage_homography(layer, nullptr, dst, read_, q, kWhite, alpha[i], false, motion);
-            coverage_homography(layer, mask, dst, box_[i], q, kWhite, alpha[i], false, motion);
+                coverage_homography(layer, nullptr, dst, read_, q, kWhite, alpha[i], near, motion);
+            coverage_homography(layer, mask, dst, box_[i], q, kWhite, alpha[i], near, motion);
         }
     }
     std::copy(c, c + kBoxes * 8, corner_);
     plated_ = true;
+    near_drawn_ = near;
+    if (near)
+        moved_at_ = now;
     drawn_tx_ = tx_;
     drawn_ty_ = ty_;
 }
@@ -606,11 +624,11 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
     drawn_k_ = k;
     if constexpr (!std::is_same_v<LiveL, Rot>) {
         if (k && mask) {
-            draw_plate(f, g, layer, mask, dst, o, k, s);
+            draw_plate(f, g, layer, mask, dst, o, k, s, now);
             return;
         }
     }
-    plated_ = false;
+    plated_ = near_drawn_ = false;
     Canvas c(dst);
     c.set_clip(kScreen);
     int lit = mul_a(o, tok::overlayLit), dim = mul_a(o, tok::overlayDim);

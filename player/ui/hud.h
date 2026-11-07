@@ -83,6 +83,7 @@ public:
     Rect box(int i) const { return i >= 0 && i < kBoxes ? box_[i] : Rect{}; }
     Rect readout_box() const { return read_; }
     bool plate_moved() const { return plate_moved_; }
+    bool plate_nearest() const { return near_drawn_; }
 #ifndef FD_ALSA
     void shot_seek(int64_t to, int64_t dur);
     void shot_tilt(double rx, double ry, double depth);
@@ -107,8 +108,8 @@ private:
     void corners(const double* h, int* out) const;
     bool corners_moved() const;
     void draw_box(int i, Fonts& f, GlyphCache& g, Canvas& lc, bool fresh);
-    void draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_t* mask, const Surface& dst, fx o, fx k,
-                    fx s);
+    void draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_t* mask, const Surface& dst, fx o, fx k, fx s,
+                    int64_t now);
     bool shown_ = false;
     int percent_ = 0;
     bool playing_ = false;
@@ -127,9 +128,9 @@ private:
     Pos at_;
     std::string readout_;
     bool tilt_ = false, built_ = false, row_playing_ = false, row_seeking_ = false, plate_moved_ = false,
-         plated_ = false;
+         plated_ = false, near_drawn_ = false;
     double rx_ = 0, ry_ = 0, depth_ = 0;
-    int64_t up_at_ = -1;
+    int64_t up_at_ = -1, moved_at_ = 0;
     fx tx_ = 0, ty_ = 0, drawn_tx_ = 0, drawn_ty_ = 0, drawn_k_ = 0;
     Rect box_[kBoxes], row_ink_[2], read_;
     int corner_[kBoxes * 8] = {};

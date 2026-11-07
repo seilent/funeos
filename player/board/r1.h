@@ -64,6 +64,7 @@ constexpr bool kHasFullScale = true;
 constexpr int kGainDefault = 0;
 constexpr bool kNpMoveFast = true;
 constexpr bool kPanNearMove = true;
+constexpr bool kTiltNearMove = false;
 constexpr bool kMipPan = true;
 constexpr bool kCpuBoost = false;
 constexpr bool kBoostMovesOnly = false;

@@ -662,8 +662,8 @@ motion.volumeShow 200 ms
 motion.volumePop 400 ms
 motion.volumeHide 1500 ms
 motion.volumeFade 380 ms
-motion.volumeTiltAngle 17.19 deg
-motion.volumeTiltDepth 12.5 u
+motion.volumeTiltAngle 0 deg
+motion.volumeTiltDepth 0 u
 motion.volumeTiltHold 200 ms
 motion.volumeTiltReturn 100 ms
 motion.toastIn 350 ms

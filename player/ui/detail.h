@@ -378,7 +378,8 @@ struct BackRing {
 inline constexpr BackRing kBackRing{tok::backRing, tok::backRingX, tok::backRingY, tok::backRingStroke, tok::backRing / 2};
 inline constexpr BackRing kNpBackRing{tok::npBackRing, tok::npBackRingX, tok::npBackRingY, tok::npBackRingStroke,
                                       tok::npBackGlyph};
-void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press = kOne, const BackRing& r = kBackRing);
+void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press = kOne, const BackRing& r = kBackRing,
+                    int a256 = 256);
 void back_ring_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 bool back_ring_hit(fx x, fx y, const BackRing& r = kBackRing);

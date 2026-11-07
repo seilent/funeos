@@ -26,6 +26,7 @@
 #include "../gfx/mip.h"
 #include "../gfx/pairs.h"
 #include "../gfx/present.h"
+#include "../gfx/turn.h"
 #include "../gfx/warp.h"
 #include "../gfx/xform.h"
 #include "../ui/qppan.h"
@@ -3053,6 +3054,197 @@ void zk_forms()
 }
 #endif
 
+bool saver_font(const std::string& file, std::vector<uint8_t>& ttf, stbtt_fontinfo& font)
+{
+    FILE* f = fopen(file.c_str(), "rb");
+    if (!f)
+        return false;
+    uint8_t buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0)
+        ttf.insert(ttf.end(), buf, buf + n);
+    fclose(f);
+    int off = ttf.empty() ? -1 : stbtt_GetFontOffsetForIndex(ttf.data(), 0);
+    return off >= 0 && stbtt_InitFont(&font, ttf.data(), off);
+}
+
+struct SaverGlyph {
+    int w = 0, h = 0, x = 0, y = 0;
+    std::vector<uint8_t> rows, box;
+};
+
+void saver_lane(const stbtt_fontinfo& f, const char* text, fx size, fx across, int angle, std::vector<SaverGlyph>& out)
+{
+    int px_ = text_px(size);
+    float sc = stbtt_ScaleForMappingEmToPixels(&f, (float)px_), r = 0.70710678f;
+    float cx = kPortraitW / 2.0f, cy = kPortraitH / 2.0f, c = (float)to_px(across) / 65536.0f;
+    float nx = angle > 0 ? -r : r, ny = r, dx = r, dy = angle > 0 ? r : -r;
+    float pen = -(float)std::max(kPortraitW, kPortraitH) / 2;
+    for (const unsigned char* t = (const unsigned char*)text; *t;) {
+        int cp = *t++, more = cp >= 0xF0 ? 3 : cp >= 0xE0 ? 2 : cp >= 0xC0 ? 1 : 0;
+        cp &= more == 3 ? 0x07 : more == 2 ? 0x0F : more == 1 ? 0x1F : 0x7F;
+        for (; more > 0 && *t; more--)
+            cp = cp << 6 | (*t++ & 0x3F);
+        int g = stbtt_FindGlyphIndex(&f, cp), adv, lsb;
+        SaverGlyph q;
+        if (turn_glyph(&f, px_, g, angle, q.w, q.h, q.x, q.y, q.rows)) {
+            float ox = cx + c * nx + pen * dx, oy = cy + c * ny + pen * dy;
+            q.x += (int)lroundf(ox);
+            q.y += (int)lroundf(oy);
+            q.box.assign((size_t)q.w * q.h, 0);
+            size_t run = (size_t)q.h * 4;
+            for (int y = 0; y < q.h; y++) {
+                const uint8_t* hd = q.rows.data() + (size_t)y * 4;
+                int a = hd[0] | hd[1] << 8, k = hd[2] | hd[3] << 8;
+                for (int i = 0; i < k; i++)
+                    q.box[LiveL::index(q.w, q.h, a + i, y)] = q.rows[run + i];
+                run += k;
+            }
+            out.push_back(std::move(q));
+        }
+        stbtt_GetGlyphHMetrics(&f, g, &adv, &lsb);
+        pen += adv * sc;
+    }
+}
+
+void saver_forms()
+{
+    const char* env = getenv("FUNEOS_FONTS");
+    const char* fenv = getenv("FUNEOS_FALLBACK");
+    std::string dir = env ? env : "/usr/share/funeos/fonts", fall = fenv ? fenv : "/usr/resource/fonts";
+    std::vector<uint8_t> semi, cjk;
+    stbtt_fontinfo fs, fc;
+    if (!saver_font(dir + "/selawksl.ttf", semi, fs)) {
+        printf("saver: no font %s/selawksl.ttf, skipped\n", dir.c_str());
+        return;
+    }
+    bool has_cjk = saver_font(fall + "/default.otf", cjk, fc);
+    const struct {
+        const char* name;
+        fx size;
+    } classes[] = {{"giant", tok::saverGiant},       {"giant digits", tok::saverGiantDigits},
+                   {"giant cjk", tok::saverGiantCjk}, {"large", tok::saverLarge},
+                   {"large black", tok::saverLargeBlack}, {"large cjk", tok::saverLargeCjk},
+                   {"digits", tok::saverDigits},     {"row", tok::saverRow},
+                   {"small", tok::saverSmall}};
+    for (const auto& k : classes) {
+        int p = text_px(k.size);
+        for (int script = 0; script < (has_cjk ? 2 : 1); script++) {
+            const stbtt_fontinfo& f = script ? fc : fs;
+            int g = stbtt_FindGlyphIndex(&f, script ? 0x611B : 'W');
+            float sc = stbtt_ScaleForMappingEmToPixels(&f, (float)p);
+            for (int angle : {0, 45, -45}) {
+                char name[96];
+                snprintf(name, sizeof name, "saver raster %s %d px %s %+d", k.name, p, script ? "cjk" : "W", angle);
+                std::vector<uint8_t> out;
+                int w = 0, h = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+                if (!angle)
+                    stbtt_GetGlyphBitmapBox(&f, g, sc, sc, &x0, &y0, &x1, &y1);
+                bench(name, 0, [&] {
+                    if (angle) {
+                        turn_glyph(&f, p, g, angle, w, h, x0, y0, out);
+                    } else {
+                        out.assign((size_t)(x1 - x0) * (y1 - y0), 0);
+                        stbtt_MakeGlyphBitmap(&f, out.data(), x1 - x0, y1 - y0, x1 - x0, sc, sc, g);
+                    }
+                }, 10);
+                printf("%s bytes %zu\n", name, out.size());
+            }
+        }
+    }
+    const stbtt_fontinfo& big = has_cjk ? fc : fs;
+    std::vector<SaverGlyph> d;
+    saver_lane(fs, "0:15", tok::saverGiantDigits, tok::saverD1Across, 45, d);
+    saver_lane(fs, "VENEEN", tok::saverGiant, tok::saverD4Across, 45, d);
+    saver_lane(fs, "VENEEN FIELDWORK VENEEN", tok::saverRow, tok::saverD2Across, 45, d);
+    saver_lane(fs, "WE RODE AT NIGHT", tok::saverSmall, tok::saverD3Across, 45, d);
+    if (has_cjk) {
+        std::vector<SaverGlyph> c;
+        saver_lane(big, "\xE5\x8F\x99\xE6\x83\x85", tok::saverGiantDigits, tok::saverD1Across, 45, c);
+        d.insert(d.end(), std::make_move_iterator(c.begin()), std::make_move_iterator(c.end()));
+    }
+    std::vector<uint32_t> noise_art((size_t)std_px(tok::npArt) * std_px(tok::npArt));
+    for (size_t i = 0; i < noise_art.size(); i++)
+        noise_art[i] = (uint32_t)(i * 2654435761u) & 0xFFFFFF;
+    Image art = Image::from_portrait(noise_art.data(), std_px(tok::npArt), std_px(tok::npArt)), tile;
+    std::vector<uint8_t> tile_cov;
+    bench("saver tile build d5 +45", 0, [&] { tile_into(art, text_px(tok::saverTileD5), text_px(tok::saverTileD5), 45, tile, tile_cov); }, 10);
+    bench("saver tile build h1 0", 0, [&] {
+        Image up;
+        std::vector<uint8_t> none;
+        tile_into(art, text_px(tok::saverTileH1), text_px(tok::saverTileH1), 0, up, none);
+    }, 10);
+    std::vector<uint32_t> ground_px((size_t)kPx);
+    for (size_t i = 0; i < ground_px.size(); i++)
+        ground_px[i] = (uint32_t)(i * 40503u) & 0x3F3F3F;
+    Image ground = Image::from_portrait(ground_px.data(), kPortraitW, kPortraitH);
+    Buffer out;
+    Canvas c(out.surface());
+    size_t span_bytes = 0, box_bytes = 0;
+    for (const SaverGlyph& g : d) {
+        span_bytes += g.rows.size();
+        box_bytes += g.box.size();
+    }
+    printf("saver d composite: %zu glyphs, %zu kB as spans, %zu kB as boxes, tile %zu kB\n", d.size(), span_bytes >> 10,
+           box_bytes >> 10, (tile.mem.size() * sizeof(Pix) + tile_cov.size()) >> 10);
+    for (bool spans : {true, false}) {
+        bench(spans ? "saver d composite spans" : "saver d composite boxes", kPx, [&] {
+            c.blit(ground, 0, 0);
+            for (const SaverGlyph& g : d)
+                if (spans)
+                    c.spans(g.rows.data(), g.h, g.x, g.y, 0xFFFFFF, 256);
+                else
+                    c.coverage(g.box.data(), g.w, g.h, g.x, g.y, 0xFFFFFF, 256);
+            c.blit_cov(tile, tile_cov.data(), kPortraitW / 2 - tile.w / 2, kPortraitH / 3, 256);
+        });
+    }
+    const struct {
+        const char* text;
+        fx size, base;
+    } e[] = {{"VENEEN", tok::saverGiant, tok::saverE1Across},
+             {"WE RODE AT NIGHT", tok::saverRowE, tok::saverE2Across},
+             {"VENEEN", tok::saverSmallE, tok::saverE3Across},
+             {"WE RODE AT NIGHT 1:15", tok::type_saverFourth_size, tok::saverFourthBaseline}};
+    struct Up {
+        int x, y, w, h;
+        std::vector<uint8_t> cov;
+    };
+    std::vector<Up> ups;
+    Rect bands;
+    for (const auto& l : e) {
+        int p = text_px(l.size), base = px(l.base);
+        float sc = stbtt_ScaleForMappingEmToPixels(&fs, (float)p), pen = kPortraitW / 4.0f;
+        for (const char* t = l.text; *t; t++) {
+            int g = stbtt_FindGlyphIndex(&fs, (unsigned char)*t), adv, lsb, x0, y0, x1, y1;
+            stbtt_GetGlyphBitmapBox(&fs, g, sc, sc, &x0, &y0, &x1, &y1);
+            if (x1 > x0 && y1 > y0) {
+                Up u{(int)pen + x0, base + y0, x1 - x0, y1 - y0, {}};
+                std::vector<uint8_t> tmp((size_t)u.w * u.h);
+                stbtt_MakeGlyphBitmap(&fs, tmp.data(), u.w, u.h, u.w, sc, sc, g);
+                u.cov.resize(tmp.size());
+                for (int y = 0; y < u.h; y++)
+                    for (int x = 0; x < u.w; x++)
+                        u.cov[LiveL::index(u.w, u.h, x, y)] = tmp[(size_t)y * u.w + x];
+                bands = bands.unite(Rect{0, u.y, kPortraitW, u.y + u.h}.intersect(kScreen));
+                ups.push_back(std::move(u));
+            }
+            stbtt_GetGlyphHMetrics(&fs, g, &adv, &lsb);
+            pen += adv * sc;
+        }
+    }
+    printf("saver e bands: rows %d to %d of %d\n", bands.y0, bands.y1, kPortraitH);
+    for (bool full : {false, true}) {
+        Rect r = full ? kScreen : bands;
+        bench(full ? "saver e full frame" : "saver e bands", (r.x1 - r.x0) * (r.y1 - r.y0), [&] {
+            c.set_clip(r);
+            c.blit(ground, 0, 0);
+            for (const Up& u : ups)
+                c.coverage(u.cov.data(), u.w, u.h, u.x, u.y, 0xFFFFFF, 256);
+            c.set_clip(kScreen);
+        });
+    }
+}
+
 int main(int argc, char** argv)
 {
     bool fb = true, x32 = true, coh = true;
@@ -3106,6 +3298,12 @@ int main(int argc, char** argv)
             return 0;
         }
 #endif
+        if (!strcmp(argv[i], "saver")) {
+            printf("gfxbench saver %dx%d, %d px\n", kPortraitW, kPortraitH, kPx);
+            cpu_clock();
+            saver_forms();
+            return 0;
+        }
         if (!strcmp(argv[i], "perf")) {
             printf("gfxbench perf %dx%d, %d px\n", kPortraitW, kPortraitH, kPx);
             clock_costs();

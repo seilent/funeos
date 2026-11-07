@@ -31,6 +31,10 @@ Dir lyric_dir(const Lyrics& l, uint32_t* first = nullptr);
 Dir lyric_line_dir(std::string_view line, Dir lyric);
 std::unique_ptr<Image> screen_frame();
 
+struct NpParts {
+    int content = 256, back = 256, rings = 256;
+};
+
 class NowPlaying {
 public:
     enum class Act { None, Back, Queue, Favorite, LyricsSheet, Lyrics };
@@ -45,7 +49,8 @@ public:
     void invalidate() { dirty_ = true; }
     bool dirty() const { return dirty_; }
 
-    void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg);
+    void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg,
+                NpParts parts = {});
     static void icons(std::vector<Icon>& out);
     void warm(const std::string& artist, const std::string& album, const std::string& title,
               const std::vector<std::string>& next, std::vector<WarmText>& out) const;
@@ -354,6 +359,7 @@ private:
     TileCache& tiles_;
     GlyphCache& glyphs_;
     Player* player_ = nullptr;
+    NpParts parts_;
     Shown shown_, pending_;
     bool nav_ = false;
     bool has_pending_ = false;

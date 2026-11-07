@@ -496,6 +496,7 @@ public:
     void shot_toggle_lyrics(int64_t now) { lyrics_toggle_key(now, false); }
     void shot_toast(int64_t now, const std::string& title, const std::string& body) { toast_.show(now, title, body); }
     void shot_show_saver(int64_t now) { show_saver(now); }
+    void shot_saver_scene(int scene, int64_t now) { saver_.shot_scene(scene, now); }
     void shot_saver_artist(std::string a) { shot_saver_artist_ = std::move(a); }
     void shot_backup_ask(std::string path) { backup_ask_ = std::move(path); }
     void shot_nav_strip(int64_t now) { strip_.show(now); }
@@ -620,6 +621,7 @@ public:
     }
     bool saver_shown() const { return saver_.shown(); }
     size_t fade_alpha_bytes() const { return var_alpha_.capacity() + np_alpha_.capacity(); }
+    bool np_buffers() const { return np_bd_ || np_q_ || fade_alpha_bytes(); }
     const Saver& saver() const { return saver_; }
     bool lock_shown() const { return lock_shown_; }
     bool lock_armed() const { return lock_armed_; }
@@ -628,6 +630,7 @@ public:
     bool lock_stale() const { return lock_sheet_ || lock_under_; }
     uint32_t lock_sheets() const { return lock_sheets_; }
     uint32_t lock_unders() const { return lock_unders_; }
+    bool cover_kept() const { return cover_img_ != nullptr; }
     void show_quickplay(bool front, int64_t now);
 
     void open_power(int64_t now);
@@ -1056,9 +1059,17 @@ private:
     void show_saver(int64_t now);
     void hide_saver(int64_t now);
     void saver_cover_drop();
+    void saver_start(int64_t now);
+    void saver_drop();
+    void saver_restore();
     void land_saver();
     void saver_text();
+    int64_t saver_position() const;
+    const Image* saver_art();
+    void saver_np(int64_t now);
+    bool saver_np_stale(int64_t now) const;
     bool saver_event(const Event& e, int64_t now);
+    void saver_frame(Canvas& c, int64_t now, Rect r);
     void draw_saver(int64_t now, Presenter& p);
     void lock_show(int64_t now);
     void lock_hide();
@@ -1674,6 +1685,12 @@ private:
     bool idle_hold_ = false, con_active_ = false, con_hold_ = false;
     int holds_ = 0, phone_holds_ = 0, seek_holds_ = 0;
     bool saver_touch_ = false;
+    uint32_t starts_seen_ = 0, start_key_ = kNone;
+    bool start_cut_ = false;
+    int saver_mode_seen_ = -1;
+    bool saver_dropped_ = false;
+    int64_t saver_ask_at_ = -1;
+    int64_t phone_start_at_ = -1000000;
 #ifndef FD_ALSA
     std::string shot_saver_artist_;
 #endif

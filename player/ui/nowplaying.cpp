@@ -320,7 +320,7 @@ void NowPlaying::draw_text(Canvas& c, const TextStyle& st, const std::string& s,
 {
     Rect keep = c.clip();
     c.set_clip(clip.intersect(keep));
-    if (!c.clip().empty() && !fonts_.draw(c, st, s.c_str(), x64, base, kWhite, a))
+    if (!c.clip().empty() && !fonts_.draw(c, st, s.c_str(), x64, base, kWhite, a * parts_.content >> 8))
         dirty_ = true;
     c.set_clip(keep);
 }
@@ -331,7 +331,7 @@ void NowPlaying::draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int b
     row_draws_.push_back({line, x64, r.width64, base, clip, r.is_plain});
     Rect keep = c.clip();
     c.set_clip(clip.intersect(keep));
-    if (!c.clip().empty() && !fonts_.draw(c, r, x64, base, kWhite, a))
+    if (!c.clip().empty() && !fonts_.draw(c, r, x64, base, kWhite, a * parts_.content >> 8))
         dirty_ = true;
     c.set_clip(keep);
 }
@@ -391,7 +391,7 @@ const std::string& NowPlaying::lyric_text() const
 
 void NowPlaying::draw_mark(Canvas& c, const Look& l, int ax, int ay, int side, fx press)
 {
-    int a = alpha256(fx_mul(l.art_alpha, tok::alpha_mid));
+    int a = alpha256(fx_mul(l.art_alpha, tok::alpha_mid)) * parts_.content >> 8;
     if (a <= 0)
         return;
     int ring = px(tok::npRing);
@@ -973,9 +973,9 @@ void NowPlaying::draw_times(Canvas& c, const Look& l, int64_t now)
     int dx = fx_round(to_px(l.shift));
     int x0 = px(tok::npArtX) + dx, w = std_px(tok::npArt);
     int y0 = px(tok::npProgressY), h = px(tok::npBarHeight);
-    c.blend({x0, y0, x0 + w, y0 + h}, kWhite, alpha256(fx_mul(l.alpha, tok::alpha_low)));
+    c.blend({x0, y0, x0 + w, y0 + h}, kWhite, alpha256(fx_mul(l.alpha, tok::alpha_low)) * parts_.content >> 8);
     int fill = dur > 0 ? (int)(std::clamp<int64_t>(pos, 0, dur) * w / dur) : 0;
-    c.blend({x0, y0, x0 + fill, y0 + h}, accent(), alpha256(l.alpha));
+    c.blend({x0, y0, x0 + fill, y0 + h}, accent(), alpha256(l.alpha) * parts_.content >> 8);
     TextStyle ts = NowPlaying::kTimeRole.style();
     int a = alpha256(fx_mul(l.alpha, NowPlaying::kTimeRole.alpha));
     int base = px(tok::npProgressY + tok::npTimeBaseline);
@@ -1021,7 +1021,7 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
         glyph_shown_[i] = names[i];
         bool focused = !hide_focus && !title_focus_ && ring_ == i;
         bool lit = variant_ && i == 0 ? focused : on[i];
-        fx ra = fx_mul(lit ? tok::alpha_full : tok::alpha_mid, focused ? kOne : idle);
+        fx ra = fx_mul(fx_mul(lit ? tok::alpha_full : tok::alpha_mid, focused ? kOne : idle), parts_.rings << 8);
         int cx = px(kRingX[i]);
         fx ps = press_[i].draw(now);
         draw_centered(c, glyphs_.ring(size, px(focused ? tok::ringStrokeFocused : tok::npRingStroke), ps), cx, cy, kWhite,
@@ -1088,9 +1088,10 @@ void NowPlaying::warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmT
     }
 }
 
-void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, uint32_t under)
+void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, uint32_t under, NpParts parts)
 {
     Scope scope(Fit::Kept, "np");
+    parts_ = parts;
     Look l = look(now);
     dirty_ = false;
     seek_dirty_ = false;
@@ -1101,7 +1102,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         draw_backdrop(c, now, kScreen);
     else
         c.ground(kScreen, under);
-    draw_back_ring(c, glyphs_, hide_focus, press_[kBackPress].draw(now), kNpBackRing);
+    draw_back_ring(c, glyphs_, hide_focus, press_[kBackPress].draw(now), kNpBackRing, parts.back);
     fx mark_press = press_[kMarkPress].draw(now);
     Rect text_clip{px(tok::npTextX), 0, px(tok::npTextRight), kPortraitH};
     if (variant_)
@@ -1120,7 +1121,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     draw_text(c, album_role().style(), shown_.album_title, to64(tok::npTextX), px(tok::npAlbumY),
               alpha256(album_role().alpha), text_clip);
     int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = px(tok::npArtTop);
-    int aa = alpha256(l.art_alpha);
+    int aa = alpha256(l.art_alpha) * parts.content >> 8;
     const Image* phone_art =
         variant_ && art_ && phone_ && art_->matches(phone_->address, shown_.img) && art_->np.w == side ? &art_->np
                                                                                                         : nullptr;
@@ -1156,7 +1157,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
                   px(tok::npTitleY + tok::npNextDrop + i * tok::npNextLinePitch), next_a, group_clip);
     if (title_focus_ && !hide_focus) {
         int bx = px(tok::npTextX - tok::focus_barOffset) + dx, by = px(kTitleTop);
-        c.blend({bx, by, bx + px(tok::focus_barWidth), by + px(tok::npTitleY - kTitleTop)}, kWhite, alpha256(l.alpha));
+        c.blend({bx, by, bx + px(tok::focus_barWidth), by + px(tok::npTitleY - kTitleTop)}, kWhite,
+                alpha256(l.alpha) * parts.content >> 8);
     }
     draw_rings(c, now, hide_focus);
     draw_status_bar(c, now);
@@ -1175,8 +1177,8 @@ void NowPlaying::draw_status_bar(Canvas& c, int64_t now)
     clock_drawn_ = clock_ ? *clock_ : "";
     percent_drawn_ = percent_ && *percent_;
     volume_drawn_ = volume_ ? *volume_ : -1;
-    if (!draw_status(c, fonts_, glyphs_, bat, ps, alpha256(idle_alpha(now)), bt, clock_drawn_, percent_drawn_, wifi,
-                     volume_drawn_, kNpStatus))
+    if (!draw_status(c, fonts_, glyphs_, bat, ps, alpha256(idle_alpha(now)) * parts_.content >> 8, bt, clock_drawn_,
+                     percent_drawn_, wifi, volume_drawn_, kNpStatus))
         dirty_ = true;
     battery_drawn_ = bat;
     bt_drawn_ = bt;

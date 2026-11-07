@@ -38,6 +38,7 @@ gfx/png.h
 gfx/shape.cpp
 gfx/shape.h
 gfx/stb.cpp
+gfx/turn.h
 gfx/warp.cpp
 gfx/warp.h
 gfx/wrap.cpp

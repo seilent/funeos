@@ -640,17 +640,177 @@ inline constexpr Token kTokens[] = {
     {"motion.listChangeStagger", "50", "ms", 3276800},
     {"motion.listChangeCap", "10", "count", 655360},
     {"motion.listChangeShift", "-5", "u", -327680},
-    {"motion.saverWordSpeed", "35.25", "u_per_s", 2310144},
-    {"motion.saverTitleSpeed", "35.0", "u_per_s", 2293760},
-    {"motion.saverLabelSpeed", "14.2", "u_per_s", 930611},
-    {"motion.saverFourthSpeed", "24.2", "u_per_s", 1585971},
     {"motion.saverWordDelay", "645", "ms", 42270720},
-    {"motion.saverTitleDelay", "2610", "ms", 171048960},
-    {"motion.saverLabelDelay", "3040", "ms", 199229440},
-    {"motion.saverFourthDelay", "12640", "ms", 828375040},
     {"motion.saverWordEntry", "450", "ms", 29491200},
     {"motion.saverWordEntryShift", "83.3", "u", 5459149},
     {"motion.saverWordFadeIn", "170", "ms", 11141120},
+    {"saverGiant", "267.5", "u", 17530880},
+    {"saverGiantDigits", "172.5", "u", 11304960},
+    {"saverGiantCjk", "170", "u", 11141120},
+    {"saverLarge", "113.3", "u", 7425229},
+    {"saverLargeBlack", "115.8", "u", 7589069},
+    {"saverLargeCjk", "65", "u", 4259840},
+    {"saverDigits", "70", "u", 4587520},
+    {"saverRow", "47.1", "u", 3086746},
+    {"saverRowE", "47.5", "u", 3112960},
+    {"saverSmall", "23.8", "u", 1559757},
+    {"saverSmallE", "24.7", "u", 1618739},
+    {"saverB1Size", "213.3", "u", 13978829},
+    {"saverF2Size", "110.7", "u", 7254835},
+    {"saverS1Size", "41.7", "u", 2732851},
+    {"saverS4Size", "98.9", "u", 6481510},
+    {"saverS5Size", "53.6", "u", 3512730},
+    {"saverTileA5", "119.2", "u", 7811891},
+    {"saverTileB5", "117.5", "u", 7700480},
+    {"saverTileB7", "118.3", "u", 7752909},
+    {"saverTileD5", "125", "u", 8192000},
+    {"saverTileD6", "118.3", "u", 7752909},
+    {"saverTileE5", "51.2", "u", 3355443},
+    {"saverTileE5Tall", "51.8", "u", 3394765},
+    {"saverTileF4", "85.8", "u", 5622989},
+    {"saverTileH1", "204.6", "u", 13408666},
+    {"saverTileH7", "127.1", "u", 8329626},
+    {"saverTileS3", "54.2", "u", 3552051},
+    {"motion.saverA1Speed", "-23.4", "u_per_s", -1533542},
+    {"motion.saverA1In", "0", "s", 0},
+    {"motion.saverA2Speed", "17.8", "u_per_s", 1166541},
+    {"motion.saverA2In", "0", "s", 0},
+    {"motion.saverA3Speed", "-28", "u_per_s", -1835008},
+    {"motion.saverA3In", "5.24", "s", 343409},
+    {"motion.saverA4Speed", "-10.3", "u_per_s", -675021},
+    {"motion.saverA4In", "42.24", "s", 2768241},
+    {"motion.saverA5Speed", "-18.1", "u_per_s", -1186202},
+    {"motion.saverA5In", "35.24", "s", 2309489},
+    {"motion.saverB1Speed", "20.1", "u_per_s", 1317274},
+    {"motion.saverB1In", "1.74", "s", 114033},
+    {"motion.saverB2Speed", "-19.6", "u_per_s", -1284506},
+    {"motion.saverB2In", "6.74", "s", 441713},
+    {"motion.saverB3Speed", "26.8", "u_per_s", 1756365},
+    {"motion.saverB3In", "57.74", "s", 3784049},
+    {"motion.saverB4Speed", "-17.7", "u_per_s", -1159987},
+    {"motion.saverB4In", "28.74", "s", 1883505},
+    {"motion.saverB5Speed", "-21.4", "u_per_s", -1402470},
+    {"motion.saverB5In", "48.74", "s", 3194225},
+    {"motion.saverB6Speed", "13.3", "u_per_s", 871629},
+    {"motion.saverB6In", "11.74", "s", 769393},
+    {"motion.saverB7Speed", "42.9", "u_per_s", 2811494},
+    {"motion.saverB7In", "0", "s", 0},
+    {"motion.saverD1Speed", "-28.9", "u_per_s", -1893990},
+    {"motion.saverD1In", "0", "s", 0},
+    {"motion.saverD2Speed", "-37.1", "u_per_s", -2431386},
+    {"motion.saverD2In", "31.74", "s", 2080113},
+    {"motion.saverD3Speed", "33.1", "u_per_s", 2169242},
+    {"motion.saverD3In", "18.74", "s", 1228145},
+    {"motion.saverD4Speed", "25.1", "u_per_s", 1644954},
+    {"motion.saverD4In", "40.74", "s", 2669937},
+    {"motion.saverD5Speed", "24.8", "u_per_s", 1625293},
+    {"motion.saverD5In", "42.74", "s", 2801009},
+    {"motion.saverD6Speed", "26.3", "u_per_s", 1723597},
+    {"motion.saverD6In", "13.74", "s", 900465},
+    {"motion.saverE1Speed", "-35.5", "u_per_s", -2326528},
+    {"motion.saverE1In", "0", "s", 0},
+    {"motion.saverE2Speed", "34.8", "u_per_s", 2280653},
+    {"motion.saverE2In", "2.64", "s", 173015},
+    {"motion.saverE3Speed", "14.7", "u_per_s", 963379},
+    {"motion.saverE3In", "4.64", "s", 304087},
+    {"motion.saverE4Speed", "-23.9", "u_per_s", -1566310},
+    {"motion.saverE4In", "12.64", "s", 828375},
+    {"motion.saverE5Speed", "-18.7", "u_per_s", -1225523},
+    {"motion.saverE5In", "38.24", "s", 2506097},
+    {"motion.saverE5On", "38.39", "s", 2515927},
+    {"motion.saverE5Off", "52.92", "s", 3468165},
+    {"motion.saverF1Speed", "31.4", "u_per_s", 2057830},
+    {"motion.saverF1In", "0", "s", 0},
+    {"motion.saverF2Speed", "-23.8", "u_per_s", -1559757},
+    {"motion.saverF2In", "6.64", "s", 435159},
+    {"motion.saverF3Speed", "-17.6", "u_per_s", -1153434},
+    {"motion.saverF3In", "37.64", "s", 2466775},
+    {"motion.saverF4Speed", "21.1", "u_per_s", 1382810},
+    {"motion.saverF4In", "31.64", "s", 2073559},
+    {"motion.saverH1Speed", "-27.7", "u_per_s", -1815347},
+    {"motion.saverH1In", "0", "s", 0},
+    {"motion.saverH2Speed", "-36.1", "u_per_s", -2365850},
+    {"motion.saverH2In", "0", "s", 0},
+    {"motion.saverH3Speed", "-29.6", "u_per_s", -1939866},
+    {"motion.saverH3In", "9.34", "s", 612106},
+    {"motion.saverH4Speed", "-35.5", "u_per_s", -2326528},
+    {"motion.saverH4In", "1.34", "s", 87818},
+    {"motion.saverH5Speed", "-42.8", "u_per_s", -2804941},
+    {"motion.saverH5In", "34.34", "s", 2250506},
+    {"motion.saverH6Speed", "27.1", "u_per_s", 1776026},
+    {"motion.saverH6In", "13.34", "s", 874250},
+    {"motion.saverH7Speed", "13.4", "u_per_s", 878182},
+    {"motion.saverH7In", "36.34", "s", 2381578},
+    {"motion.saverH8Speed", "-29.5", "u_per_s", -1933312},
+    {"motion.saverH8In", "38.34", "s", 2512650},
+    {"motion.saverS1Speed", "33.8", "u_per_s", 2215117},
+    {"motion.saverS1In", "0", "s", 0},
+    {"motion.saverS2In", "0", "s", 0},
+    {"motion.saverS3Speed", "38.3", "u_per_s", 2510029},
+    {"motion.saverS3In", "9.5", "s", 622592},
+    {"motion.saverS4Speed", "-46.3", "u_per_s", -3034317},
+    {"motion.saverS4In", "13", "s", 851968},
+    {"motion.saverS5Speed", "-41.7", "u_per_s", -2732851},
+    {"motion.saverS5In", "20", "s", 1310720},
+    {"motion.saverALength", "70.6", "s", 4626842},
+    {"motion.saverBLength", "73.17", "s", 4795269},
+    {"motion.saverDLength", "65.27", "s", 4277535},
+    {"motion.saverELength", "82.97", "s", 5437522},
+    {"motion.saverFLength", "66.07", "s", 4329964},
+    {"motion.saverHLength", "66.37", "s", 4349624},
+    {"motion.saverSLength", "66.4", "s", 4351590},
+    {"motion.saverWhoosh", "285", "ms", 18677760},
+    {"motion.saverGapMin", "220", "ms", 14417920},
+    {"motion.saverGapMax", "600", "ms", 39321600},
+    {"motion.saverTileIn", "240", "ms", 15728640},
+    {"motion.saverNpIn", "250", "ms", 16384000},
+    {"motion.saverNpContentIn", "230", "ms", 15073280},
+    {"motion.saverNpBackDelay", "34", "ms", 2228224},
+    {"motion.saverNpRingsDelay", "50", "ms", 3276800},
+    {"motion.saverNpHold", "5468", "ms", 358350848},
+    {"motion.saverNpOut", "375", "ms", 24576000},
+    {"motion.saverNpRingsOut", "270", "ms", 17694720},
+    {"motion.saverNpBlack", "540", "ms", 35389440},
+    {"saver.aheadMs", "51", "ms", 3342336},
+    {"saverA1Across", "121.9", "u", 7988838},
+    {"saverA2Across", "156.8", "u", 10276045},
+    {"saverA3Across", "175.1", "u", 11475354},
+    {"saverA4Across", "191.8", "u", 12569805},
+    {"saverA5Across", "-82.4", "u", -5400166},
+    {"saverB1Across", "199.3", "u", 13061325},
+    {"saverB2Across", "52.7", "u", 3453747},
+    {"saverB3Across", "16", "u", 1048576},
+    {"saverB4Across", "-113.2", "u", -7418675},
+    {"saverB5Across", "0.2", "u", 13107},
+    {"saverB6Across", "-124.9", "u", -8185446},
+    {"saverB7Across", "210.1", "u", 13769114},
+    {"saverD1Across", "102.7", "u", 6730547},
+    {"saverD2Across", "-30.4", "u", -1992294},
+    {"saverD3Across", "-15.7", "u", -1028915},
+    {"saverD4Across", "-59.6", "u", -3905946},
+    {"saverD5Across", "221", "u", 14483456},
+    {"saverD6Across", "195.1", "u", 12786074},
+    {"saverE1Across", "289.2", "u", 18953011},
+    {"saverE2Across", "324.2", "u", 21246771},
+    {"saverE3Across", "101.2", "u", 6632243},
+    {"saverE5Across", "84.9", "u", 5564006},
+    {"saverF1Across", "-34", "u", -2228224},
+    {"saverF2Across", "51.8", "u", 3394765},
+    {"saverF3Across", "193.5", "u", 12681216},
+    {"saverF4Across", "121.8", "u", 7982285},
+    {"saverH1Across", "303.8", "u", 19909837},
+    {"saverH2Across", "524.2", "u", 34353971},
+    {"saverH3Across", "45", "u", 2949120},
+    {"saverH4Across", "487.3", "u", 31935693},
+    {"saverH5Across", "263.3", "u", 17255629},
+    {"saverH6Across", "301.7", "u", 19772211},
+    {"saverH7Across", "167.5", "u", 10977280},
+    {"saverH8Across", "184.2", "u", 12071731},
+    {"saverS1Across", "2.5", "u", 163840},
+    {"saverS2Across", "37.5", "u", 2457600},
+    {"saverS3Across", "220.8", "u", 14470349},
+    {"saverS4Across", "377.5", "u", 24739840},
+    {"saverS5Across", "42.5", "u", 2785280},
     {"motion.backdropFade", "2000", "ms", 131072000},
     {"motion.lockDrift", "18000", "ms", 1179648000},
     {"motion.lockDriftFrom", "8", "u", 524288},
@@ -762,7 +922,7 @@ inline constexpr Token kTokens[] = {
     {"backdrop.coverSigma", "6", "u", 393216},
     {"backdrop.coverGrid", "0.25", "ratio", 16384},
 };
-inline constexpr int kTokenCount = 750;
+inline constexpr int kTokenCount = 910;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1393,126 +1553,286 @@ inline constexpr int32_t motion_listChange = (int32_t)kTokens[625].num;
 inline constexpr int32_t motion_listChangeStagger = (int32_t)kTokens[626].num;
 inline constexpr int32_t motion_listChangeCap = (int32_t)kTokens[627].num;
 inline constexpr int32_t motion_listChangeShift = (int32_t)kTokens[628].num;
-inline constexpr int32_t motion_saverWordSpeed = (int32_t)kTokens[629].num;
-inline constexpr int32_t motion_saverTitleSpeed = (int32_t)kTokens[630].num;
-inline constexpr int32_t motion_saverLabelSpeed = (int32_t)kTokens[631].num;
-inline constexpr int32_t motion_saverFourthSpeed = (int32_t)kTokens[632].num;
-inline constexpr int32_t motion_saverWordDelay = (int32_t)kTokens[633].num;
-inline constexpr int32_t motion_saverTitleDelay = (int32_t)kTokens[634].num;
-inline constexpr int32_t motion_saverLabelDelay = (int32_t)kTokens[635].num;
-inline constexpr int32_t motion_saverFourthDelay = (int32_t)kTokens[636].num;
-inline constexpr int32_t motion_saverWordEntry = (int32_t)kTokens[637].num;
-inline constexpr int32_t motion_saverWordEntryShift = (int32_t)kTokens[638].num;
-inline constexpr int32_t motion_saverWordFadeIn = (int32_t)kTokens[639].num;
-inline constexpr int32_t motion_backdropFade = (int32_t)kTokens[640].num;
-inline constexpr int32_t motion_lockDrift = (int32_t)kTokens[641].num;
-inline constexpr int32_t motion_lockDriftFrom = (int32_t)kTokens[642].num;
-inline constexpr int32_t motion_lockDriftTo = (int32_t)kTokens[643].num;
-inline constexpr int32_t motion_lockCommit = (int32_t)kTokens[644].num;
-inline constexpr int32_t motion_decel_x1 = (int32_t)kTokens[645].num;
-inline constexpr int32_t motion_decel_y1 = (int32_t)kTokens[646].num;
-inline constexpr int32_t motion_decel_x2 = (int32_t)kTokens[647].num;
-inline constexpr int32_t motion_decel_y2 = (int32_t)kTokens[648].num;
-inline constexpr int32_t motion_strip_x1 = (int32_t)kTokens[649].num;
-inline constexpr int32_t motion_strip_y1 = (int32_t)kTokens[650].num;
-inline constexpr int32_t motion_strip_x2 = (int32_t)kTokens[651].num;
-inline constexpr int32_t motion_strip_y2 = (int32_t)kTokens[652].num;
-inline constexpr int32_t input_keyHoldMs = (int32_t)kTokens[653].num;
-inline constexpr int32_t input_volumeHoldMs = (int32_t)kTokens[654].num;
-inline constexpr int32_t input_volumeRepeatMs = (int32_t)kTokens[655].num;
-inline constexpr int32_t input_remoteDoubleMs = (int32_t)kTokens[656].num;
-inline constexpr int32_t input_remoteHoldMs = (int32_t)kTokens[657].num;
-inline constexpr int32_t input_knobDoubleMs = (int32_t)kTokens[658].num;
-inline constexpr int32_t input_knobHoldMs = (int32_t)kTokens[659].num;
-inline constexpr int32_t input_knobHoldLongMs = (int32_t)kTokens[660].num;
-inline constexpr int32_t input_modeExitHoldMs = (int32_t)kTokens[661].num;
-inline constexpr int32_t input_searchDebounceMs = (int32_t)kTokens[662].num;
-inline constexpr int32_t power_screenOffDefaultS = (int32_t)kTokens[663].num;
-inline constexpr int32_t power_saverDefaultS = (int32_t)kTokens[664].num;
-inline constexpr int32_t history_rows = (int32_t)kTokens[665].num;
-inline constexpr int32_t history_tableCap = (int32_t)kTokens[666].num;
-inline constexpr int32_t quickplay_tiles = (int32_t)kTokens[667].num;
-inline constexpr int32_t bt_pairingS = (int32_t)kTokens[668].num;
-inline constexpr int32_t bt_discoverS = (int32_t)kTokens[669].num;
-inline constexpr int32_t btNameDrop = (int32_t)kTokens[670].num;
-inline constexpr int32_t btStateDrop = (int32_t)kTokens[671].num;
-inline constexpr int32_t btRowDrop = (int32_t)kTokens[672].num;
-inline constexpr int32_t btRingDrop = (int32_t)kTokens[673].num;
-inline constexpr int32_t eq_preampMin = (int32_t)kTokens[674].num;
-inline constexpr int32_t eq_preampMax = (int32_t)kTokens[675].num;
-inline constexpr int32_t eq_gainMin = (int32_t)kTokens[676].num;
-inline constexpr int32_t eq_gainMax = (int32_t)kTokens[677].num;
-inline constexpr int32_t eq_qMin = (int32_t)kTokens[678].num;
-inline constexpr int32_t eq_qMax = (int32_t)kTokens[679].num;
-inline constexpr int32_t eq_freqMin = (int32_t)kTokens[680].num;
-inline constexpr int32_t eq_freqMax = (int32_t)kTokens[681].num;
-inline constexpr int32_t eq_freqPoints = (int32_t)kTokens[682].num;
-inline constexpr int32_t eq_bands = (int32_t)kTokens[683].num;
-inline constexpr int32_t eq_profilesMax = (int32_t)kTokens[684].num;
-inline constexpr int32_t eq_importsMax = (int32_t)kTokens[685].num;
-inline constexpr int32_t settings_backupsMax = (int32_t)kTokens[686].num;
-inline constexpr int32_t settings_backupMaxKib = (int32_t)kTokens[687].num;
-inline constexpr int32_t eq_fileMaxKib = (int32_t)kTokens[688].num;
-inline constexpr int32_t eq_importMs = (int32_t)kTokens[689].num;
-inline constexpr int32_t volume_stepDefault = (int32_t)kTokens[690].num;
-inline constexpr const char* settings_volumeSteps = kTokens[691].value;
-inline constexpr const char* settings_saverSteps = kTokens[692].value;
-inline constexpr const char* settings_saverDelaySteps = kTokens[693].value;
-inline constexpr const char* settings_screenOffSteps = kTokens[694].value;
-inline constexpr const char* settings_sleepSteps = kTokens[695].value;
-inline constexpr const char* settings_idleSteps = kTokens[696].value;
-inline constexpr int32_t settings_saverDefault = (int32_t)kTokens[697].num;
-inline constexpr int32_t settings_screenOffDefault = (int32_t)kTokens[698].num;
-inline constexpr int32_t settings_idleDefault = (int32_t)kTokens[699].num;
-inline constexpr int32_t settings_writeDelay = (int32_t)kTokens[700].num;
-inline constexpr int32_t settings_yearMin = (int32_t)kTokens[701].num;
-inline constexpr int32_t settings_yearMax = (int32_t)kTokens[702].num;
-inline constexpr int32_t settings_clockYearMin = (int32_t)kTokens[703].num;
-inline constexpr int32_t update_batteryMin = (int32_t)kTokens[704].num;
-inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[705].num;
-inline constexpr int32_t settings_filterCount = (int32_t)kTokens[706].num;
-inline constexpr int32_t settings_balanceMax = (int32_t)kTokens[707].num;
-inline constexpr int32_t settings_balanceStep = (int32_t)kTokens[708].num;
-inline constexpr const char* settings_maxVolumeSteps = kTokens[709].value;
-inline constexpr int32_t settings_maxVolumeDefault = (int32_t)kTokens[710].num;
-inline constexpr const char* settings_powerOnSteps = kTokens[711].value;
-inline constexpr const char* settings_crossfadeSteps = kTokens[712].value;
-inline constexpr int32_t settings_crossfadeDefault = (int32_t)kTokens[713].num;
-inline constexpr const char* settings_brightnessSteps = kTokens[714].value;
-inline constexpr int32_t settings_brightnessDefault = (int32_t)kTokens[715].num;
-inline constexpr int32_t homeRingX = (int32_t)kTokens[716].num;
-inline constexpr int32_t homeRingY = (int32_t)kTokens[717].num;
-inline constexpr int32_t homeRingSize = (int32_t)kTokens[718].num;
-inline constexpr int32_t homeRingStroke = (int32_t)kTokens[719].num;
-inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[720].num;
-inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[721].num;
-inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[722].num;
-inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[723].num;
-inline constexpr int32_t npMarkHit = (int32_t)kTokens[724].num;
-inline constexpr int32_t npLyricPitch = (int32_t)kTokens[725].num;
-inline constexpr int32_t npLyricBottom = (int32_t)kTokens[726].num;
-inline constexpr int32_t saverLyricBaseline = (int32_t)kTokens[727].num;
-inline constexpr int32_t lockLyricBaseline = (int32_t)kTokens[728].num;
-inline constexpr int32_t size_largeScale = (int32_t)kTokens[729].num;
-inline constexpr int32_t large_type_npTitle_size = (int32_t)kTokens[730].num;
-inline constexpr int32_t large_type_npNext_size = (int32_t)kTokens[731].num;
-inline constexpr int32_t large_type_npAlbum_size = (int32_t)kTokens[732].num;
-inline constexpr int32_t large_npLyricPitch = (int32_t)kTokens[733].num;
-inline constexpr int32_t large_npNextPitch = (int32_t)kTokens[734].num;
-inline constexpr int32_t large_npAlbumPitch = (int32_t)kTokens[735].num;
-inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[736].num;
-inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[737].num;
-inline constexpr int32_t gesture_swipe = (int32_t)kTokens[738].num;
-inline constexpr int32_t gesture_edge = (int32_t)kTokens[739].num;
-inline constexpr int32_t gesture_edgeRight = (int32_t)kTokens[740].num;
-inline constexpr int32_t gesture_bottom = (int32_t)kTokens[741].num;
-inline constexpr int32_t homeWatermarkGap = (int32_t)kTokens[742].num;
-inline constexpr int32_t navH = (int32_t)kTokens[743].num;
-inline constexpr int32_t navGlyph = (int32_t)kTokens[744].num;
-inline constexpr int32_t adjustExit = (int32_t)kTokens[745].num;
-inline constexpr int32_t adjustColumn = (int32_t)kTokens[746].num;
-inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[747].num;
-inline constexpr int32_t backdrop_coverSigma = (int32_t)kTokens[748].num;
-inline constexpr int32_t backdrop_coverGrid = (int32_t)kTokens[749].num;
+inline constexpr int32_t motion_saverWordDelay = (int32_t)kTokens[629].num;
+inline constexpr int32_t motion_saverWordEntry = (int32_t)kTokens[630].num;
+inline constexpr int32_t motion_saverWordEntryShift = (int32_t)kTokens[631].num;
+inline constexpr int32_t motion_saverWordFadeIn = (int32_t)kTokens[632].num;
+inline constexpr int32_t saverGiant = (int32_t)kTokens[633].num;
+inline constexpr int32_t saverGiantDigits = (int32_t)kTokens[634].num;
+inline constexpr int32_t saverGiantCjk = (int32_t)kTokens[635].num;
+inline constexpr int32_t saverLarge = (int32_t)kTokens[636].num;
+inline constexpr int32_t saverLargeBlack = (int32_t)kTokens[637].num;
+inline constexpr int32_t saverLargeCjk = (int32_t)kTokens[638].num;
+inline constexpr int32_t saverDigits = (int32_t)kTokens[639].num;
+inline constexpr int32_t saverRow = (int32_t)kTokens[640].num;
+inline constexpr int32_t saverRowE = (int32_t)kTokens[641].num;
+inline constexpr int32_t saverSmall = (int32_t)kTokens[642].num;
+inline constexpr int32_t saverSmallE = (int32_t)kTokens[643].num;
+inline constexpr int32_t saverB1Size = (int32_t)kTokens[644].num;
+inline constexpr int32_t saverF2Size = (int32_t)kTokens[645].num;
+inline constexpr int32_t saverS1Size = (int32_t)kTokens[646].num;
+inline constexpr int32_t saverS4Size = (int32_t)kTokens[647].num;
+inline constexpr int32_t saverS5Size = (int32_t)kTokens[648].num;
+inline constexpr int32_t saverTileA5 = (int32_t)kTokens[649].num;
+inline constexpr int32_t saverTileB5 = (int32_t)kTokens[650].num;
+inline constexpr int32_t saverTileB7 = (int32_t)kTokens[651].num;
+inline constexpr int32_t saverTileD5 = (int32_t)kTokens[652].num;
+inline constexpr int32_t saverTileD6 = (int32_t)kTokens[653].num;
+inline constexpr int32_t saverTileE5 = (int32_t)kTokens[654].num;
+inline constexpr int32_t saverTileE5Tall = (int32_t)kTokens[655].num;
+inline constexpr int32_t saverTileF4 = (int32_t)kTokens[656].num;
+inline constexpr int32_t saverTileH1 = (int32_t)kTokens[657].num;
+inline constexpr int32_t saverTileH7 = (int32_t)kTokens[658].num;
+inline constexpr int32_t saverTileS3 = (int32_t)kTokens[659].num;
+inline constexpr int32_t motion_saverA1Speed = (int32_t)kTokens[660].num;
+inline constexpr int32_t motion_saverA1In = (int32_t)kTokens[661].num;
+inline constexpr int32_t motion_saverA2Speed = (int32_t)kTokens[662].num;
+inline constexpr int32_t motion_saverA2In = (int32_t)kTokens[663].num;
+inline constexpr int32_t motion_saverA3Speed = (int32_t)kTokens[664].num;
+inline constexpr int32_t motion_saverA3In = (int32_t)kTokens[665].num;
+inline constexpr int32_t motion_saverA4Speed = (int32_t)kTokens[666].num;
+inline constexpr int32_t motion_saverA4In = (int32_t)kTokens[667].num;
+inline constexpr int32_t motion_saverA5Speed = (int32_t)kTokens[668].num;
+inline constexpr int32_t motion_saverA5In = (int32_t)kTokens[669].num;
+inline constexpr int32_t motion_saverB1Speed = (int32_t)kTokens[670].num;
+inline constexpr int32_t motion_saverB1In = (int32_t)kTokens[671].num;
+inline constexpr int32_t motion_saverB2Speed = (int32_t)kTokens[672].num;
+inline constexpr int32_t motion_saverB2In = (int32_t)kTokens[673].num;
+inline constexpr int32_t motion_saverB3Speed = (int32_t)kTokens[674].num;
+inline constexpr int32_t motion_saverB3In = (int32_t)kTokens[675].num;
+inline constexpr int32_t motion_saverB4Speed = (int32_t)kTokens[676].num;
+inline constexpr int32_t motion_saverB4In = (int32_t)kTokens[677].num;
+inline constexpr int32_t motion_saverB5Speed = (int32_t)kTokens[678].num;
+inline constexpr int32_t motion_saverB5In = (int32_t)kTokens[679].num;
+inline constexpr int32_t motion_saverB6Speed = (int32_t)kTokens[680].num;
+inline constexpr int32_t motion_saverB6In = (int32_t)kTokens[681].num;
+inline constexpr int32_t motion_saverB7Speed = (int32_t)kTokens[682].num;
+inline constexpr int32_t motion_saverB7In = (int32_t)kTokens[683].num;
+inline constexpr int32_t motion_saverD1Speed = (int32_t)kTokens[684].num;
+inline constexpr int32_t motion_saverD1In = (int32_t)kTokens[685].num;
+inline constexpr int32_t motion_saverD2Speed = (int32_t)kTokens[686].num;
+inline constexpr int32_t motion_saverD2In = (int32_t)kTokens[687].num;
+inline constexpr int32_t motion_saverD3Speed = (int32_t)kTokens[688].num;
+inline constexpr int32_t motion_saverD3In = (int32_t)kTokens[689].num;
+inline constexpr int32_t motion_saverD4Speed = (int32_t)kTokens[690].num;
+inline constexpr int32_t motion_saverD4In = (int32_t)kTokens[691].num;
+inline constexpr int32_t motion_saverD5Speed = (int32_t)kTokens[692].num;
+inline constexpr int32_t motion_saverD5In = (int32_t)kTokens[693].num;
+inline constexpr int32_t motion_saverD6Speed = (int32_t)kTokens[694].num;
+inline constexpr int32_t motion_saverD6In = (int32_t)kTokens[695].num;
+inline constexpr int32_t motion_saverE1Speed = (int32_t)kTokens[696].num;
+inline constexpr int32_t motion_saverE1In = (int32_t)kTokens[697].num;
+inline constexpr int32_t motion_saverE2Speed = (int32_t)kTokens[698].num;
+inline constexpr int32_t motion_saverE2In = (int32_t)kTokens[699].num;
+inline constexpr int32_t motion_saverE3Speed = (int32_t)kTokens[700].num;
+inline constexpr int32_t motion_saverE3In = (int32_t)kTokens[701].num;
+inline constexpr int32_t motion_saverE4Speed = (int32_t)kTokens[702].num;
+inline constexpr int32_t motion_saverE4In = (int32_t)kTokens[703].num;
+inline constexpr int32_t motion_saverE5Speed = (int32_t)kTokens[704].num;
+inline constexpr int32_t motion_saverE5In = (int32_t)kTokens[705].num;
+inline constexpr int32_t motion_saverE5On = (int32_t)kTokens[706].num;
+inline constexpr int32_t motion_saverE5Off = (int32_t)kTokens[707].num;
+inline constexpr int32_t motion_saverF1Speed = (int32_t)kTokens[708].num;
+inline constexpr int32_t motion_saverF1In = (int32_t)kTokens[709].num;
+inline constexpr int32_t motion_saverF2Speed = (int32_t)kTokens[710].num;
+inline constexpr int32_t motion_saverF2In = (int32_t)kTokens[711].num;
+inline constexpr int32_t motion_saverF3Speed = (int32_t)kTokens[712].num;
+inline constexpr int32_t motion_saverF3In = (int32_t)kTokens[713].num;
+inline constexpr int32_t motion_saverF4Speed = (int32_t)kTokens[714].num;
+inline constexpr int32_t motion_saverF4In = (int32_t)kTokens[715].num;
+inline constexpr int32_t motion_saverH1Speed = (int32_t)kTokens[716].num;
+inline constexpr int32_t motion_saverH1In = (int32_t)kTokens[717].num;
+inline constexpr int32_t motion_saverH2Speed = (int32_t)kTokens[718].num;
+inline constexpr int32_t motion_saverH2In = (int32_t)kTokens[719].num;
+inline constexpr int32_t motion_saverH3Speed = (int32_t)kTokens[720].num;
+inline constexpr int32_t motion_saverH3In = (int32_t)kTokens[721].num;
+inline constexpr int32_t motion_saverH4Speed = (int32_t)kTokens[722].num;
+inline constexpr int32_t motion_saverH4In = (int32_t)kTokens[723].num;
+inline constexpr int32_t motion_saverH5Speed = (int32_t)kTokens[724].num;
+inline constexpr int32_t motion_saverH5In = (int32_t)kTokens[725].num;
+inline constexpr int32_t motion_saverH6Speed = (int32_t)kTokens[726].num;
+inline constexpr int32_t motion_saverH6In = (int32_t)kTokens[727].num;
+inline constexpr int32_t motion_saverH7Speed = (int32_t)kTokens[728].num;
+inline constexpr int32_t motion_saverH7In = (int32_t)kTokens[729].num;
+inline constexpr int32_t motion_saverH8Speed = (int32_t)kTokens[730].num;
+inline constexpr int32_t motion_saverH8In = (int32_t)kTokens[731].num;
+inline constexpr int32_t motion_saverS1Speed = (int32_t)kTokens[732].num;
+inline constexpr int32_t motion_saverS1In = (int32_t)kTokens[733].num;
+inline constexpr int32_t motion_saverS2In = (int32_t)kTokens[734].num;
+inline constexpr int32_t motion_saverS3Speed = (int32_t)kTokens[735].num;
+inline constexpr int32_t motion_saverS3In = (int32_t)kTokens[736].num;
+inline constexpr int32_t motion_saverS4Speed = (int32_t)kTokens[737].num;
+inline constexpr int32_t motion_saverS4In = (int32_t)kTokens[738].num;
+inline constexpr int32_t motion_saverS5Speed = (int32_t)kTokens[739].num;
+inline constexpr int32_t motion_saverS5In = (int32_t)kTokens[740].num;
+inline constexpr int32_t motion_saverALength = (int32_t)kTokens[741].num;
+inline constexpr int32_t motion_saverBLength = (int32_t)kTokens[742].num;
+inline constexpr int32_t motion_saverDLength = (int32_t)kTokens[743].num;
+inline constexpr int32_t motion_saverELength = (int32_t)kTokens[744].num;
+inline constexpr int32_t motion_saverFLength = (int32_t)kTokens[745].num;
+inline constexpr int32_t motion_saverHLength = (int32_t)kTokens[746].num;
+inline constexpr int32_t motion_saverSLength = (int32_t)kTokens[747].num;
+inline constexpr int32_t motion_saverWhoosh = (int32_t)kTokens[748].num;
+inline constexpr int32_t motion_saverGapMin = (int32_t)kTokens[749].num;
+inline constexpr int32_t motion_saverGapMax = (int32_t)kTokens[750].num;
+inline constexpr int32_t motion_saverTileIn = (int32_t)kTokens[751].num;
+inline constexpr int32_t motion_saverNpIn = (int32_t)kTokens[752].num;
+inline constexpr int32_t motion_saverNpContentIn = (int32_t)kTokens[753].num;
+inline constexpr int32_t motion_saverNpBackDelay = (int32_t)kTokens[754].num;
+inline constexpr int32_t motion_saverNpRingsDelay = (int32_t)kTokens[755].num;
+inline constexpr int32_t motion_saverNpHold = (int32_t)kTokens[756].num;
+inline constexpr int32_t motion_saverNpOut = (int32_t)kTokens[757].num;
+inline constexpr int32_t motion_saverNpRingsOut = (int32_t)kTokens[758].num;
+inline constexpr int32_t motion_saverNpBlack = (int32_t)kTokens[759].num;
+inline constexpr int32_t saver_aheadMs = (int32_t)kTokens[760].num;
+inline constexpr int32_t saverA1Across = (int32_t)kTokens[761].num;
+inline constexpr int32_t saverA2Across = (int32_t)kTokens[762].num;
+inline constexpr int32_t saverA3Across = (int32_t)kTokens[763].num;
+inline constexpr int32_t saverA4Across = (int32_t)kTokens[764].num;
+inline constexpr int32_t saverA5Across = (int32_t)kTokens[765].num;
+inline constexpr int32_t saverB1Across = (int32_t)kTokens[766].num;
+inline constexpr int32_t saverB2Across = (int32_t)kTokens[767].num;
+inline constexpr int32_t saverB3Across = (int32_t)kTokens[768].num;
+inline constexpr int32_t saverB4Across = (int32_t)kTokens[769].num;
+inline constexpr int32_t saverB5Across = (int32_t)kTokens[770].num;
+inline constexpr int32_t saverB6Across = (int32_t)kTokens[771].num;
+inline constexpr int32_t saverB7Across = (int32_t)kTokens[772].num;
+inline constexpr int32_t saverD1Across = (int32_t)kTokens[773].num;
+inline constexpr int32_t saverD2Across = (int32_t)kTokens[774].num;
+inline constexpr int32_t saverD3Across = (int32_t)kTokens[775].num;
+inline constexpr int32_t saverD4Across = (int32_t)kTokens[776].num;
+inline constexpr int32_t saverD5Across = (int32_t)kTokens[777].num;
+inline constexpr int32_t saverD6Across = (int32_t)kTokens[778].num;
+inline constexpr int32_t saverE1Across = (int32_t)kTokens[779].num;
+inline constexpr int32_t saverE2Across = (int32_t)kTokens[780].num;
+inline constexpr int32_t saverE3Across = (int32_t)kTokens[781].num;
+inline constexpr int32_t saverE5Across = (int32_t)kTokens[782].num;
+inline constexpr int32_t saverF1Across = (int32_t)kTokens[783].num;
+inline constexpr int32_t saverF2Across = (int32_t)kTokens[784].num;
+inline constexpr int32_t saverF3Across = (int32_t)kTokens[785].num;
+inline constexpr int32_t saverF4Across = (int32_t)kTokens[786].num;
+inline constexpr int32_t saverH1Across = (int32_t)kTokens[787].num;
+inline constexpr int32_t saverH2Across = (int32_t)kTokens[788].num;
+inline constexpr int32_t saverH3Across = (int32_t)kTokens[789].num;
+inline constexpr int32_t saverH4Across = (int32_t)kTokens[790].num;
+inline constexpr int32_t saverH5Across = (int32_t)kTokens[791].num;
+inline constexpr int32_t saverH6Across = (int32_t)kTokens[792].num;
+inline constexpr int32_t saverH7Across = (int32_t)kTokens[793].num;
+inline constexpr int32_t saverH8Across = (int32_t)kTokens[794].num;
+inline constexpr int32_t saverS1Across = (int32_t)kTokens[795].num;
+inline constexpr int32_t saverS2Across = (int32_t)kTokens[796].num;
+inline constexpr int32_t saverS3Across = (int32_t)kTokens[797].num;
+inline constexpr int32_t saverS4Across = (int32_t)kTokens[798].num;
+inline constexpr int32_t saverS5Across = (int32_t)kTokens[799].num;
+inline constexpr int32_t motion_backdropFade = (int32_t)kTokens[800].num;
+inline constexpr int32_t motion_lockDrift = (int32_t)kTokens[801].num;
+inline constexpr int32_t motion_lockDriftFrom = (int32_t)kTokens[802].num;
+inline constexpr int32_t motion_lockDriftTo = (int32_t)kTokens[803].num;
+inline constexpr int32_t motion_lockCommit = (int32_t)kTokens[804].num;
+inline constexpr int32_t motion_decel_x1 = (int32_t)kTokens[805].num;
+inline constexpr int32_t motion_decel_y1 = (int32_t)kTokens[806].num;
+inline constexpr int32_t motion_decel_x2 = (int32_t)kTokens[807].num;
+inline constexpr int32_t motion_decel_y2 = (int32_t)kTokens[808].num;
+inline constexpr int32_t motion_strip_x1 = (int32_t)kTokens[809].num;
+inline constexpr int32_t motion_strip_y1 = (int32_t)kTokens[810].num;
+inline constexpr int32_t motion_strip_x2 = (int32_t)kTokens[811].num;
+inline constexpr int32_t motion_strip_y2 = (int32_t)kTokens[812].num;
+inline constexpr int32_t input_keyHoldMs = (int32_t)kTokens[813].num;
+inline constexpr int32_t input_volumeHoldMs = (int32_t)kTokens[814].num;
+inline constexpr int32_t input_volumeRepeatMs = (int32_t)kTokens[815].num;
+inline constexpr int32_t input_remoteDoubleMs = (int32_t)kTokens[816].num;
+inline constexpr int32_t input_remoteHoldMs = (int32_t)kTokens[817].num;
+inline constexpr int32_t input_knobDoubleMs = (int32_t)kTokens[818].num;
+inline constexpr int32_t input_knobHoldMs = (int32_t)kTokens[819].num;
+inline constexpr int32_t input_knobHoldLongMs = (int32_t)kTokens[820].num;
+inline constexpr int32_t input_modeExitHoldMs = (int32_t)kTokens[821].num;
+inline constexpr int32_t input_searchDebounceMs = (int32_t)kTokens[822].num;
+inline constexpr int32_t power_screenOffDefaultS = (int32_t)kTokens[823].num;
+inline constexpr int32_t power_saverDefaultS = (int32_t)kTokens[824].num;
+inline constexpr int32_t history_rows = (int32_t)kTokens[825].num;
+inline constexpr int32_t history_tableCap = (int32_t)kTokens[826].num;
+inline constexpr int32_t quickplay_tiles = (int32_t)kTokens[827].num;
+inline constexpr int32_t bt_pairingS = (int32_t)kTokens[828].num;
+inline constexpr int32_t bt_discoverS = (int32_t)kTokens[829].num;
+inline constexpr int32_t btNameDrop = (int32_t)kTokens[830].num;
+inline constexpr int32_t btStateDrop = (int32_t)kTokens[831].num;
+inline constexpr int32_t btRowDrop = (int32_t)kTokens[832].num;
+inline constexpr int32_t btRingDrop = (int32_t)kTokens[833].num;
+inline constexpr int32_t eq_preampMin = (int32_t)kTokens[834].num;
+inline constexpr int32_t eq_preampMax = (int32_t)kTokens[835].num;
+inline constexpr int32_t eq_gainMin = (int32_t)kTokens[836].num;
+inline constexpr int32_t eq_gainMax = (int32_t)kTokens[837].num;
+inline constexpr int32_t eq_qMin = (int32_t)kTokens[838].num;
+inline constexpr int32_t eq_qMax = (int32_t)kTokens[839].num;
+inline constexpr int32_t eq_freqMin = (int32_t)kTokens[840].num;
+inline constexpr int32_t eq_freqMax = (int32_t)kTokens[841].num;
+inline constexpr int32_t eq_freqPoints = (int32_t)kTokens[842].num;
+inline constexpr int32_t eq_bands = (int32_t)kTokens[843].num;
+inline constexpr int32_t eq_profilesMax = (int32_t)kTokens[844].num;
+inline constexpr int32_t eq_importsMax = (int32_t)kTokens[845].num;
+inline constexpr int32_t settings_backupsMax = (int32_t)kTokens[846].num;
+inline constexpr int32_t settings_backupMaxKib = (int32_t)kTokens[847].num;
+inline constexpr int32_t eq_fileMaxKib = (int32_t)kTokens[848].num;
+inline constexpr int32_t eq_importMs = (int32_t)kTokens[849].num;
+inline constexpr int32_t volume_stepDefault = (int32_t)kTokens[850].num;
+inline constexpr const char* settings_volumeSteps = kTokens[851].value;
+inline constexpr const char* settings_saverSteps = kTokens[852].value;
+inline constexpr const char* settings_saverDelaySteps = kTokens[853].value;
+inline constexpr const char* settings_screenOffSteps = kTokens[854].value;
+inline constexpr const char* settings_sleepSteps = kTokens[855].value;
+inline constexpr const char* settings_idleSteps = kTokens[856].value;
+inline constexpr int32_t settings_saverDefault = (int32_t)kTokens[857].num;
+inline constexpr int32_t settings_screenOffDefault = (int32_t)kTokens[858].num;
+inline constexpr int32_t settings_idleDefault = (int32_t)kTokens[859].num;
+inline constexpr int32_t settings_writeDelay = (int32_t)kTokens[860].num;
+inline constexpr int32_t settings_yearMin = (int32_t)kTokens[861].num;
+inline constexpr int32_t settings_yearMax = (int32_t)kTokens[862].num;
+inline constexpr int32_t settings_clockYearMin = (int32_t)kTokens[863].num;
+inline constexpr int32_t update_batteryMin = (int32_t)kTokens[864].num;
+inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[865].num;
+inline constexpr int32_t settings_filterCount = (int32_t)kTokens[866].num;
+inline constexpr int32_t settings_balanceMax = (int32_t)kTokens[867].num;
+inline constexpr int32_t settings_balanceStep = (int32_t)kTokens[868].num;
+inline constexpr const char* settings_maxVolumeSteps = kTokens[869].value;
+inline constexpr int32_t settings_maxVolumeDefault = (int32_t)kTokens[870].num;
+inline constexpr const char* settings_powerOnSteps = kTokens[871].value;
+inline constexpr const char* settings_crossfadeSteps = kTokens[872].value;
+inline constexpr int32_t settings_crossfadeDefault = (int32_t)kTokens[873].num;
+inline constexpr const char* settings_brightnessSteps = kTokens[874].value;
+inline constexpr int32_t settings_brightnessDefault = (int32_t)kTokens[875].num;
+inline constexpr int32_t homeRingX = (int32_t)kTokens[876].num;
+inline constexpr int32_t homeRingY = (int32_t)kTokens[877].num;
+inline constexpr int32_t homeRingSize = (int32_t)kTokens[878].num;
+inline constexpr int32_t homeRingStroke = (int32_t)kTokens[879].num;
+inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[880].num;
+inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[881].num;
+inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[882].num;
+inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[883].num;
+inline constexpr int32_t npMarkHit = (int32_t)kTokens[884].num;
+inline constexpr int32_t npLyricPitch = (int32_t)kTokens[885].num;
+inline constexpr int32_t npLyricBottom = (int32_t)kTokens[886].num;
+inline constexpr int32_t saverLyricBaseline = (int32_t)kTokens[887].num;
+inline constexpr int32_t lockLyricBaseline = (int32_t)kTokens[888].num;
+inline constexpr int32_t size_largeScale = (int32_t)kTokens[889].num;
+inline constexpr int32_t large_type_npTitle_size = (int32_t)kTokens[890].num;
+inline constexpr int32_t large_type_npNext_size = (int32_t)kTokens[891].num;
+inline constexpr int32_t large_type_npAlbum_size = (int32_t)kTokens[892].num;
+inline constexpr int32_t large_npLyricPitch = (int32_t)kTokens[893].num;
+inline constexpr int32_t large_npNextPitch = (int32_t)kTokens[894].num;
+inline constexpr int32_t large_npAlbumPitch = (int32_t)kTokens[895].num;
+inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[896].num;
+inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[897].num;
+inline constexpr int32_t gesture_swipe = (int32_t)kTokens[898].num;
+inline constexpr int32_t gesture_edge = (int32_t)kTokens[899].num;
+inline constexpr int32_t gesture_edgeRight = (int32_t)kTokens[900].num;
+inline constexpr int32_t gesture_bottom = (int32_t)kTokens[901].num;
+inline constexpr int32_t homeWatermarkGap = (int32_t)kTokens[902].num;
+inline constexpr int32_t navH = (int32_t)kTokens[903].num;
+inline constexpr int32_t navGlyph = (int32_t)kTokens[904].num;
+inline constexpr int32_t adjustExit = (int32_t)kTokens[905].num;
+inline constexpr int32_t adjustColumn = (int32_t)kTokens[906].num;
+inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[907].num;
+inline constexpr int32_t backdrop_coverSigma = (int32_t)kTokens[908].num;
+inline constexpr int32_t backdrop_coverGrid = (int32_t)kTokens[909].num;
 
 }

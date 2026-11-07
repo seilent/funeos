@@ -28,6 +28,7 @@
 #include "../gfx/png.h"
 #include "../gfx/present.h"
 #include "../gfx/shape.h"
+#include "../gfx/turn.h"
 #include "../gfx/warp.h"
 #include "../gfx/wrap.h"
 #include "../gfx/xform.h"

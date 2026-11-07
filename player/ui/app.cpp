@@ -339,6 +339,8 @@ void App::start(int64_t now)
     np_.set_art(&art_);
     np_.set_lyrics(&lyrics_);
     lock_.set_phone_art(&art_, &phone_);
+    saver_.set_position([this] { return saver_position(); });
+    saver_.set_art([this] { return saver_art(); });
     artist_.start();
     album_.start();
     queue_.start();
@@ -5367,24 +5369,27 @@ void App::saver_text()
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     uint32_t t = player_ ? player_->track() : kNone;
-    std::string title, artist;
+    std::string title, artist, album;
     if (phone_track_) {
         title = phone_view_.title;
         artist = phone_view_.artist;
+        album = phone_view_.album;
     } else if (lib && t < lib->tracks()) {
         const LibTrack& tr = lib->track(t);
         title = lib->str(tr.title);
         artist = lib->str(tr.artist);
+        album = tr.album < lib->albums() ? lib->str(lib->album(tr.album).title) : "";
     } else if (remote_track(t)) {
         TrackView v = player_->info(t);
         title = v.title;
         artist = v.artist;
+        album = v.album;
     }
 #ifndef FD_ALSA
     if (!shot_saver_artist_.empty())
         artist = shot_saver_artist_;
 #endif
-    saver_.set_track(title, artist, phone_track_, now_);
+    saver_.set_track(title, artist, album, phone_track_);
     std::string line;
     if (!phone_track_ && lib && t == lyrics_.track && !lyrics_.pending && !lyr_hidden_ && !lyrics_.lines.empty()) {
         int i = lrc_at(lyrics_.lines, player_->position_ms());
@@ -5393,7 +5398,7 @@ void App::saver_text()
     }
     saver_.set_lyric(line, lyric_line_dir(line, lyr_dir_), lyr_dir_ == Dir::Rtl, now_);
     saver_.set_lyric_on(prefs().saver_lyrics);
-    saver_.set_drift_on(prefs().saver_drift);
+    saver_.set_drift_on(prefs().saver_drift, now_);
     saver_.set_clock(clock_text());
 }
 
@@ -5408,6 +5413,39 @@ std::string App::clock_text() const
     return std::to_string(h) + ":" + (w.tm_min < 10 ? "0" : "") + std::to_string(w.tm_min);
 }
 
+int64_t App::saver_position() const
+{
+    if (phone_track_)
+        return phone_view_.position_at > 0 ? phone_view_.position_ms(now_) : -1;
+    return player_ && !player_->empty() ? player_->position_ms() : -1;
+}
+
+const Image* App::saver_art()
+{
+    if (phone_track_)
+        return art_.matches(phone_view_) ? &art_.np : nullptr;
+    return player_ ? tiles_.track(player_->track(), std_px(tok::npArt)) : nullptr;
+}
+
+void App::saver_np(int64_t now)
+{
+    if (saver_.start_at() < 0 || saver_.light_at() >= 0)
+        return;
+    bool art = phone_track_ ? phone_view_.img.empty() || art_.matches(phone_view_) : saver_art() != nullptr;
+    if (!art && !phone_track_ && player_ && !remote_track(player_->track())) {
+        const Image* tile = nullptr;
+        uint64_t key = 0;
+        art = tiles_.cover(player_->track(), std_px(tok::npArt), false, tile, key) == CoverTile::None;
+    }
+    if ((art && !np_hold_.on) || now >= saver_.ask_from() + kHoldCapMs)
+        saver_.np_ready(now);
+}
+
+bool App::saver_np_stale(int64_t now) const
+{
+    return saver_.np_shown(now) && (np_.dirty() || np_.animating(now));
+}
+
 void App::show_saver(int64_t now)
 {
     cancel_touch();
@@ -5416,7 +5454,8 @@ void App::show_saver(int64_t now)
     snapshot_page(now, false, false);
     fonts_.begin_frame(kGlyphCap);
     saver_text();
-    saver_.set_ground(np_.backdrop_ref(), now);
+    saver_.set_ground(np_.backdrop_ref());
+    saver_.set_seed((uint32_t)now);
     saver_.show(now);
 }
 
@@ -5448,6 +5487,40 @@ void App::land_saver()
     saver_.land();
     if (was)
         saver_cover_drop();
+    saver_restore();
+}
+
+void App::saver_start(int64_t now)
+{
+    saver_.track_start(now);
+    if constexpr (board::kSaverGroundCut) {
+        if (saver_.start_at() >= 0) {
+            saver_drop();
+            saver_ask_at_ = now + Saver::kAskHoldMs;
+        } else if (saver_.shown()) {
+            saver_restore();
+        }
+    }
+}
+
+void App::saver_drop()
+{
+    bool cover = cover_img_ && np_.backdrop_ref() == cover_img_;
+    np_.drop_backdrop();
+    if (cover) {
+        cover_shown_ = 0;
+        cover_drop();
+    }
+    saver_dropped_ = true;
+}
+
+void App::saver_restore()
+{
+    saver_ask_at_ = -1;
+    if (!std::exchange(saver_dropped_, false))
+        return;
+    bd_ask_ = true;
+    cover_shown_ = 0;
 }
 
 bool App::saver_event(const Event& e, int64_t now)
@@ -5507,6 +5580,17 @@ bool App::saver_event(const Event& e, int64_t now)
     }
 }
 
+void App::saver_frame(Canvas& c, int64_t now, Rect r)
+{
+    if (!saver_.np_shown(now)) {
+        saver_.render(c, now, r);
+        return;
+    }
+    saver_.step(now);
+    np_.render(c, now, true, false, tok::color_black, saver_.np_parts(now));
+    saver_.drew(now);
+}
+
 void App::draw_saver(int64_t now, Presenter& p)
 {
     if (saver_.moving(now)) {
@@ -5514,7 +5598,7 @@ void App::draw_saver(int64_t now, Presenter& p)
             prof::Scope pl(prof::Layer1);
             fonts_.begin_frame(-1);
             Canvas lc = layer_canvas(layer_[1]);
-            saver_.render(lc, now);
+            saver_frame(lc, now, kScreen);
             saver_.invalidate();
             fonts_.begin_frame(kGlyphCap);
         }
@@ -5535,7 +5619,7 @@ void App::draw_saver(int64_t now, Presenter& p)
         return;
     }
     bool toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
-    Rect r = toast ? kScreen : saver_.damage(now);
+    Rect r = toast || saver_np_stale(now) ? kScreen : saver_.damage(now);
     if (r.empty())
         return;
     if (r.y0 == 0 && r.y1 == kPortraitH)
@@ -5543,7 +5627,7 @@ void App::draw_saver(int64_t now, Presenter& p)
     else
         p.begin_cover(r);
     Canvas c(p.draw_target());
-    saver_.render(c, now, r);
+    saver_frame(c, now, r);
     toast_drawn_ = toast_.visible(now);
     if (toast_drawn_) {
         c.set_clip(r);
@@ -12330,7 +12414,7 @@ void App::hold_tick(int64_t now)
         np_rows_hold_ = false;
         if (rows)
             np_.rows_changed();
-        else if (phase_ != Phase::Np)
+        else if (phase_ != Phase::Np || saver_.shown())
             np_.sync(now);
         else if (np_hold_next_)
             np_.next_changed();
@@ -12431,6 +12515,16 @@ void App::poll_player(int64_t now)
     if (playing && !was_playing_)
         bt_want(false);
     was_playing_ = playing;
+    uint32_t key = player_->track();
+    bool keyed = key != start_key_, started = player_->starts() != starts_seen_, fire = keyed;
+    start_key_ = key;
+    starts_seen_ = player_->starts();
+    if (keyed)
+        start_cut_ = !started;
+    else if (started)
+        fire = !std::exchange(start_cut_, false);
+    if (fire && !phone_track_)
+        saver_start(now);
     if (player_->remote_rev() != np_rows_) {
         np_rows_ = player_->remote_rev();
         if (!changed && phase_ == Phase::Np && holds()) {
@@ -12462,19 +12556,18 @@ void App::poll_player(int64_t now)
     album_.playing_changed();
     list_page_.playing_changed();
     history_.playing_changed();
-    if (phase_ == Phase::Np) {
-        if (!off_)
-            ask_art();
-        if (holds()) {
-            np_hold_next_ = false;
-            hold_np(now);
-        } else {
-            np_.track_changed(now);
-        }
-        return;
+    bool np = phase_ == Phase::Np;
+    if ((np || saver_.shown()) && !off_)
+        ask_art();
+    if (np && holds()) {
+        np_hold_next_ = false;
+        hold_np(now);
+    } else if (np && !saver_.shown()) {
+        np_.track_changed(now);
+    } else {
+        np_.sync(now);
     }
-    np_.sync(now);
-    if (off_ || (phase_ != Phase::Home && phase_ != Phase::Page) || player_->restore_only())
+    if (np || off_ || (phase_ != Phase::Home && phase_ != Phase::Page) || player_->restore_only())
         return;
     TrackView v = player_->info(player_->track());
     if (!v.valid)
@@ -12809,12 +12902,28 @@ void App::tick_at(int64_t now)
     powered_was_ = powered;
     if (saver_armed() && now - last_input_ >= (int64_t)prefs().saver_s * 1000)
         show_saver(now);
+    if ((int)prefs().saver_mode != saver_mode_seen_) {
+        saver_mode_seen_ = (int)prefs().saver_mode;
+        if (prefs().saver_mode == SaverMode::Off && saver_.shown())
+            hide_saver(now);
+    }
     if (saver_.shown())
         saver_text();
-    if (saver_.visible(now))
-        saver_.set_ground(np_.backdrop_ref(), now);
-    else
+    if (saver_.visible(now)) {
+        if (!saver_dropped_ || np_.backdrop_ref())
+            saver_.set_ground(np_.backdrop_ref());
+        saver_np(now);
+        saver_.step(now);
+        saver_.ask(now);
+        if constexpr (board::kSaverGroundCut)
+            if (saver_.shown() && !saver_.moving(now) && saver_.latched(np_.backdrop_ref()))
+                saver_drop();
+        if (saver_ask_at_ >= 0 && now >= saver_ask_at_)
+            saver_restore();
+    } else {
         saver_.release();
+        saver_restore();
+    }
     if (lock_shown_) {
         lock_text();
         lock_.set_ground(np_.backdrop_ref());
@@ -12945,6 +13054,14 @@ int64_t App::wake_step() const
     if (saver_.shown() && !off_) {
         if (over_ == Over::None && !saver_.stale(now_))
             take(saver_.wake_at(now_));
+        else if (over_ != Over::None)
+            take(saver_.event_at(now_));
+        if (saver_.np_shown(now_))
+            take(np_.wake_at(pos_seen_, pos_seen_at_, now_));
+        if (saver_.start_at() >= 0 && saver_.light_at() < 0)
+            take(saver_.ask_from() + kHoldCapMs);
+        if (saver_ask_at_ >= 0)
+            take(saver_ask_at_);
         take(now_ + 1000);
         if (prefs().saver_lyrics)
             take(saver_line_due());
@@ -13143,14 +13260,15 @@ void App::backdrop_tick(int64_t now)
     }
     cover_tick(now);
     bool cover = cover_want_ ? cover_want_ != cover_fail_ && cover_want_ != cover_held_ : cover_wait_;
-    if (cover != bd_cover_ || (!cover && bd_ask_)) {
+    bool held = board::kSaverGroundCut && saver_ask_at_ > now;
+    if (!held && (cover != bd_cover_ || (!cover && bd_ask_))) {
         bd_cover_ = cover;
         bd_ask_ = false;
         if (cover) {
             if (bd_want_)
                 bd_src_->backdrop(0, 0, bd_shown_);
         } else if (!bd_want_) {
-            np_.set_backdrop(nullptr, now, board::kSaverGroundCut && (saver_.visible(now) || lock_shown_));
+            np_.set_backdrop(nullptr, now, saver_.visible(now) || (board::kSaverGroundCut && lock_shown_));
             bd_shown_ = 0;
             cover_shown_ = 0;
             bd_src_->backdrop(0, 0);
@@ -13174,7 +13292,7 @@ void App::backdrop_tick(int64_t now)
         bd_shown_crc_ = d.crc;
         cover_shown_ = 0;
         np_.set_backdrop(d.ok ? std::make_shared<const Backdrop>(std::move(d.img)) : nullptr, now,
-                         board::kSaverGroundCut && (saver_.visible(now) || lock_shown_));
+                         saver_.visible(now) || (board::kSaverGroundCut && lock_shown_));
     }
 }
 
@@ -13182,7 +13300,9 @@ bool App::cover_view() const
 {
     if (phone_track())
         return false;
-    if ((saver_.shown() || lock_shown_) && !bd_want_)
+    if (saver_.shown() && !bd_want_)
+        return !saver_dropped_;
+    if (lock_shown_ && !bd_want_)
         return true;
     if (phase_ == Phase::Np || phase_ == Phase::NpEnter)
         return np_.lyrics_shown();
@@ -13251,7 +13371,7 @@ void App::show_cover(std::shared_ptr<const Backdrop> img, uint64_t id, int64_t n
         np_.shot_land_next();
     }
 #endif
-    np_.set_backdrop(std::move(img), now, board::kSaverGroundCut && (saver_.visible(now) || lock_shown_));
+    np_.set_backdrop(std::move(img), now, saver_.visible(now) || (board::kSaverGroundCut && lock_shown_));
 }
 
 void App::cover_tick(int64_t now)
@@ -14109,7 +14229,7 @@ bool App::animating(bool pan) const
     if ((usb_pending_ || update_pending_ || row_return_.kind) && page_settled())
         return true;
     if (saver_.visible(now_))
-        return saver_.moving(now_) || saver_.stale(now_, pan) || toast_.moving(now_) ||
+        return saver_.moving(now_) || saver_.stale(now_, pan) || saver_np_stale(now_) || toast_.moving(now_) ||
                toast_drawn_ != toast_.visible(now_);
     if (lock_shown_)
         return lock_due();
@@ -16321,8 +16441,15 @@ void App::take_bt(const BtModel& m, int64_t now)
     }
     nudge(now);
     BtPhone was_view = phone_view_;
+    bool was_track = phone_track_;
     phone_view_ = nudge_ != Nudge::Idle ? nudge_phone_ : phone_;
     phone_track_ = phone_track();
+    if (was_track && phone_track_ && now - phone_start_at_ >= kHoldCapMs &&
+        (phone_view_.title != was_view.title || phone_view_.artist != was_view.artist ||
+         phone_view_.album != was_view.album)) {
+        phone_start_at_ = now;
+        saver_start(now);
+    }
     np_.set_phone_track(phone_track_);
     bt_stall(now);
     bt_glyph_ = bt_connected(bt_, bt_scope()) != nullptr;
@@ -16360,8 +16487,11 @@ void App::take_bt(const BtModel& m, int64_t now)
                 np_.set_dim(np_.lyrics_shown(), now);
         }
     } else if (np_.variant() && phone_view_ != was_view) {
-        if (phone_view_.title != was_view.title || phone_view_.artist != was_view.artist ||
-            phone_view_.album != was_view.album || phone_view_.img != was_view.img)
+        bool track = phone_view_.title != was_view.title || phone_view_.artist != was_view.artist ||
+                     phone_view_.album != was_view.album || phone_view_.img != was_view.img;
+        if (track && saver_.shown())
+            np_.sync(now);
+        else if (track)
             np_.track_changed(now);
         else
             np_.invalidate();

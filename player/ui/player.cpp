@@ -1994,6 +1994,7 @@ bool Player::tick(int64_t now)
                     int64_t start = ev.fmt.rate ? int64_t(ev.frame * 1000 / ev.fmt.rate) : position_ms();
                     int64_t back = took ? std::max<int64_t>(0, position_ms() - start) : 0;
                     edge(PlayEdge::Started, ev.track, start, ev.stream, ev.fresh, back);
+                    starts_ += ev.fresh;
                 }
                 rate_ = ev.fmt.rate;
                 rate_key_ = ev.track;
@@ -2065,6 +2066,8 @@ bool Player::tick(int64_t now)
     last_key_ = current_key();
     if (changed)
         idle_pos_ = 0;
+    if (moved && !eng_)
+        starts_++;
     if (eng_) {
         int out = eng_->sink_open() | eng_->dac_route() << 1 | eng_->paused() << 2 | eng_->output_held() << 3;
         if (out != out_seen_) {

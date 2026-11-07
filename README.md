@@ -33,7 +33,8 @@ Captured on the AP80.
 - Lyrics offset per song, from -60 s to +60 s in 100 ms steps. Tap the lyrics in lyrics mode > Offset
 - Current lyric line on the saver and the lock screen. Settings > Screens > Saver lyrics
 - Hebrew and Arabic lyrics read right to left
-- Saver pans the artist and title over the artist photo, the song's cover when there is none. The lock screen drifts too. Settings > Screens > Saver drift
+- Saver scenes pan the artist, title, album, elapsed time and cover in upright, upward and 45 degree rows over the artist photo, the song's cover when there is none. Each new song shows now playing for a few seconds. The lock screen drifts too. Settings > Screens > Saver drift
+- Saver drift off holds the artist and title still over the artist photo, the song's cover when there is none
 - Saver off, on, or only while charging. Settings > Screens > Saver
 - Saver delay, 10 s to 5 min. Settings > Screens > Saver delay
 - Lock screen at each wake, swipe up to unlock. Play, previous, next and volume work on it. Off by default. Settings > Screens > Screen lock

@@ -232,6 +232,7 @@ public:
     bool tick(int64_t now);
     int64_t due() const;
     std::vector<PlayEdge> take_edges() { return std::exchange(edges_, {}); }
+    uint32_t starts() const { return starts_; }
     void set_boot_clock(std::function<int64_t()> f)
     {
         boot_ = std::move(f);
@@ -485,6 +486,7 @@ private:
     int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1, idle_pos_ = 0, lost_at_ = -1;
     fa::Session::Status last_status_ = fa::Session::Status::Stopped;
     std::vector<PlayEdge> edges_;
+    uint32_t starts_ = 0;
     std::function<int64_t()> boot_;
     int64_t edge_at_ = 0;
     std::function<void()> eq_hook_, eq_scan_hook_;

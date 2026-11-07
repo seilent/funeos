@@ -27,6 +27,7 @@
 #include "../lib/util.h"
 #include "fontkey.h"
 #include "shape.h"
+#include "turn.h"
 
 namespace fd {
 
@@ -37,6 +38,8 @@ namespace {
 constexpr size_t kJobCap = 256;
 constexpr size_t kJobGrow = 256;
 constexpr int kDirect = 0xFE;
+constexpr int kTurnCw = 0xFD;
+constexpr int kTurnCcw = 0xFC;
 constexpr int kWarmNice = 10;
 constexpr int kPuts = 96;
 constexpr unsigned long kSquashfsMagic = 0x73717368;
@@ -78,6 +81,8 @@ uint32_t next_cp(const char*& s)
 int key_face(uint64_t k) { return (int)((k >> 40) & 0xFFFF); }
 int key_px(uint64_t k) { return (int)((k >> 24) & 0xFFFF); }
 int key_gid(uint64_t k) { return (int)(k & 0xFFFFFF); }
+
+int direct_bucket(int angle) { return angle > 0 ? kTurnCw : angle < 0 ? kTurnCcw : kDirect; }
 
 bool printable(const char* s)
 {
@@ -573,11 +578,19 @@ Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor)
     return g;
 }
 
-GlyphRaster Fonts::direct(int fi, int px, int gid)
+Fonts::Glyph Fonts::turned(int fi, int px, int gid, int angle)
+{
+    Glyph g;
+    if (!turn_glyph(face(fi).info, px, gid, angle, g.w, g.h, g.xoff, g.yoff, g.rot))
+        g.w = g.h = 0;
+    return g;
+}
+
+GlyphRaster Fonts::direct(int fi, int px, int gid, int angle)
 {
     direct_rasters_++;
-    Glyph g = make(fi, px, gid, 1.0f);
-    return {g.w, g.h, g.xoff, g.yoff, std::move(g.rot)};
+    Glyph g = angle ? turned(fi, px, gid, angle) : make(fi, px, gid, 1.0f);
+    return {g.w, g.h, g.xoff, g.yoff, std::move(g.rot), angle != 0};
 }
 
 bool Fonts::glyph_box(int fi, int px, int gid, Rect& box)
@@ -592,33 +605,33 @@ bool Fonts::glyph_box(int fi, int px, int gid, Rect& box)
     return true;
 }
 
-void Fonts::ask_direct(int fi, int px, int gid)
+void Fonts::ask_direct(int fi, int px, int gid, int angle)
 {
     if (th_.joinable())
-        ask(key_of(kDirect, fi, px, gid), Need::Predicted, false, false, -1, -1);
+        ask(key_of(direct_bucket(angle), fi, px, gid), Need::Predicted, false, false, -1, -1);
 }
 
-bool Fonts::take_direct(int fi, int px, int gid, GlyphRaster& out)
+bool Fonts::take_direct(int fi, int px, int gid, GlyphRaster& out, int angle)
 {
     if (!th_.joinable())
         return false;
-    uint64_t key = key_of(kDirect, fi, px, gid);
+    uint64_t key = key_of(direct_bucket(angle), fi, px, gid);
     std::lock_guard<std::mutex> lk(mu_);
     for (size_t i = 0; i < direct_done_.size(); i++)
         if (direct_done_[i].job.key == key) {
             Glyph& g = direct_done_[i].g;
-            out = {g.w, g.h, g.xoff, g.yoff, std::move(g.rot)};
+            out = {g.w, g.h, g.xoff, g.yoff, std::move(g.rot), angle != 0};
             direct_done_.erase(direct_done_.begin() + (long)i);
             return true;
         }
     return false;
 }
 
-void Fonts::drop_direct(int fi, int px, int gid)
+void Fonts::drop_direct(int fi, int px, int gid, int angle)
 {
     if (!th_.joinable())
         return;
-    uint64_t key = key_of(kDirect, fi, px, gid);
+    uint64_t key = key_of(direct_bucket(angle), fi, px, gid);
     std::lock_guard<std::mutex> lk(mu_);
     auto is = [key](const auto& v) { return v.key == key; };
     jobs_.erase(std::remove_if(jobs_.begin(), jobs_.end(), is), jobs_.end());
@@ -1468,8 +1481,11 @@ void Fonts::run()
         }
         if (gate_)
             gate_(k);
-        bool direct = key_bucket(k) == kDirect;
-        Glyph g = make(key_face(k), key_px(k), key_gid(k), direct ? 1.0f : factor(key_px(k), key_bucket(k)));
+        int b = key_bucket(k);
+        bool direct = b >= kTurnCcw && b <= kDirect;
+        Glyph g = b == kTurnCw || b == kTurnCcw
+                      ? turned(key_face(k), key_px(k), key_gid(k), b == kTurnCw ? 45 : -45)
+                      : make(key_face(k), key_px(k), key_gid(k), direct ? 1.0f : factor(key_px(k), b));
         (direct ? ahead_rasters_ : worker_rasters_)++;
         lk.lock();
         if (!direct)

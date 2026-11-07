@@ -4262,15 +4262,38 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }
         end = at + num(1, 500);
     } else if (kind == "saver") {
-        if (still) {
+        const std::pair<const char*, int> scenes[] = {{"a", Saver::A}, {"b", Saver::B}, {"d", Saver::D},
+                                                      {"e", Saver::E}, {"f", Saver::F}, {"h", Saver::H},
+                                                      {"s1", Saver::S1}};
+        std::string form = f.size() > 1 ? f[1] : "";
+        int scene = -1;
+        for (const auto& s : scenes)
+            if (form == s.first)
+                scene = s.second;
+        bool interlude = form == "interlude", gap = form == "gap", off = form == "off";
+        size_t ms_at = scene >= 0 || interlude || off ? 2 : 1;
+        if (still || off) {
             Prefs pr = shot_prefs.get();
             pr.saver_drift = false;
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
         }
         int at = now_playing(1, 1) + (int)(tok::settings_saverDefault >> kFxBits) * 1000;
-        std::string how = f.size() > 2 ? f[2] : "";
-        end = at + num(1, 500);
+        std::string how = f.size() > ms_at + 1 ? f[ms_at + 1] : "";
+        end = at + num(ms_at, 500);
+#ifndef FD_ALSA
+        if (scene >= 0) {
+            acts.push_back({at + 500, [&app, scene](int t) { app.shot_saver_scene(scene, t); }});
+            end = at + 500 + num(ms_at, 500);
+        }
+#endif
+        if (interlude) {
+            acts.push_back({at + 1000, [&player](int) { player.next(); }});
+            end = at + 1000 + num(ms_at, 500);
+        }
+        if (gap)
+            end = at + (int)((tok::motion_saverWordDelay >> kFxBits) - Saver::secs_ms(tok::motion_saverE1In) +
+                             Saver::secs_ms(tok::motion_saverELength) + (tok::motion_saverWhoosh >> kFxBits) + 100);
 #ifndef FD_ALSA
         const std::pair<const char*, const char*> artists[] = {
             {"cjk", "吹野多ミハル"}, {"accent", "ÉLODIE ÅBERG"}, {"qj", "Quinn Jaqueline"}};
@@ -4278,19 +4301,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             if (how == a.first)
                 app.shot_saver_artist(a.second);
 #endif
-        if ((how == "photo" || how == "t10") && snap)
+        if (how == "photo" && snap)
             shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
-        if (how == "t10") {
-            acts.push_back({at + 1000, [&art, &player, &snap](int) {
-                                std::vector<uint8_t> jpg;
-                                uint32_t t = player.track();
-                                if (snap && t < snap->tracks() &&
-                                    read_file(env("FUNEOS_SHOT_BACKDROP2", ""), jpg, (size_t)proto::imgMaxBytes) &&
-                                    !shot_push(art, snap->str(snap->track(t).artist), jpg))
-                                    fprintf(stderr, "funeos: shot saver second backdrop push failed\n");
-                            }});
-            end = at + 1000 + num(1, 500);
-        }
         if (how == "phone") {
             app.force_bt_scope(true);
             app.set_bt(&shot_bt_send);
@@ -6932,7 +6944,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
-                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|t10|cjk|accent|qj], added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj], saver:a|b|d|e|f|h|s1|interlude|off:MS, saver:gap, added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback], scan:N[:PIVOT], "

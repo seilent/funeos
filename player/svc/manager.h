@@ -60,7 +60,7 @@ public:
 
 class SvcUids {
 public:
-    void load(const std::string& path, int base, int count);
+    void load(const std::string& path, int base, int count, int base2 = 0, int count2 = 0);
     int get(const std::string& id) const;
     int take(const std::string& id);
     bool drop(const std::string& id);
@@ -68,9 +68,10 @@ public:
 
 private:
     bool save() const;
+    bool owns(int uid) const;
 
     std::string path_;
-    int base_ = 0, count_ = 0;
+    int base_ = 0, count_ = 0, base2_ = 0, count2_ = 0;
     std::vector<std::pair<int, std::string>> map_;
 };
 
@@ -93,7 +94,7 @@ struct SvcOptions {
     std::string image;
     uint32_t image_seq = 0;
     uint8_t board = 0;
-    int uid_base = 1020, uid_count = 8;
+    int uid_base = 1020, uid_count = 8, uid_base2 = 1040, uid_count2 = 20;
     int sample_ms = 5000, spin_ms = 60000, spin_pct = 90, stat_ms = 1000, idle_ms = 60000;
     int ask_ms = 10000, page_ms = (int)svcproto::pageTimeoutMs, link_ms = 20000, confirm_ms = 60000;
     int act_ms = (int)svcproto::requestTimeoutMs, keys_card_ms = 60000;

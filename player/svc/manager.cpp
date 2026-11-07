@@ -387,11 +387,13 @@ bool SvcOps::read_only(const std::string& path)
     return statvfs(path.c_str(), &v) == 0 && (v.f_flag & ST_RDONLY);
 }
 
-void SvcUids::load(const std::string& path, int base, int count)
+void SvcUids::load(const std::string& path, int base, int count, int base2, int count2)
 {
     path_ = path;
     base_ = base;
     count_ = count;
+    base2_ = base2;
+    count2_ = count2;
     map_.clear();
     std::string text = slurp(path, 4096);
     size_t a = 0;
@@ -404,8 +406,7 @@ void SvcUids::load(const std::string& path, int base, int count)
         char id[16];
         int uid;
         char extra;
-        if (sscanf(line.c_str(), "%d %15s %c", &uid, id, &extra) != 2 || uid < base || uid >= base + count ||
-            !svc_id_ok(id) || get(id) >= 0)
+        if (sscanf(line.c_str(), "%d %15s %c", &uid, id, &extra) != 2 || !owns(uid) || !svc_id_ok(id) || get(id) >= 0)
             continue;
         bool used = false;
         for (const auto& e : map_)
@@ -413,6 +414,11 @@ void SvcUids::load(const std::string& path, int base, int count)
         if (!used)
             map_.push_back({uid, id});
     }
+}
+
+bool SvcUids::owns(int uid) const
+{
+    return (uid >= base_ && uid < base_ + count_) || (uid >= base2_ && uid < base2_ + count2_);
 }
 
 int SvcUids::get(const std::string& id) const
@@ -428,19 +434,20 @@ int SvcUids::take(const std::string& id)
     int have = get(id);
     if (have >= 0)
         return have;
-    for (int u = base_; u < base_ + count_; u++) {
-        bool used = false;
-        for (const auto& e : map_)
-            used = used || e.first == u;
-        if (used)
-            continue;
-        map_.push_back({u, id});
-        if (!save()) {
-            map_.pop_back();
-            return -1;
+    for (const auto& [b, n] : {std::pair<int, int>{base_, count_}, {base2_, count2_}})
+        for (int u = b; u < b + n; u++) {
+            bool used = false;
+            for (const auto& e : map_)
+                used = used || e.first == u;
+            if (used)
+                continue;
+            map_.push_back({u, id});
+            if (!save()) {
+                map_.pop_back();
+                return -1;
+            }
+            return u;
         }
-        return u;
-    }
     return -1;
 }
 
@@ -628,7 +635,7 @@ bool SvcManager::start(int64_t now)
         down_ = true;
         return false;
     }
-    uids_.load(o_.paths.dir + "/uids.bin", o_.uid_base, o_.uid_count);
+    uids_.load(o_.paths.dir + "/uids.bin", o_.uid_base, o_.uid_count, o_.uid_base2, o_.uid_count2);
     if (DIR* d = opendir(o_.paths.dir.c_str())) {
         std::vector<std::string> orphans, aside, kept;
         while (dirent* e = readdir(d)) {
@@ -682,8 +689,9 @@ bool SvcManager::start(int64_t now)
     writer_ = std::thread([this] { writer_loop(); });
     io_ = std::thread([this] { io_loop(); });
     started_ = true;
-    for (int u = o_.uid_base; u < o_.uid_base + o_.uid_count; u++)
-        sweep(u);
+    for (const auto& [b, n] : {std::pair<int, int>{o_.uid_base, o_.uid_count}, {o_.uid_base2, o_.uid_count2}})
+        for (int u = b; u < b + n; u++)
+            sweep(u);
     return true;
 }
 

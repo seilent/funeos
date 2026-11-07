@@ -1028,7 +1028,7 @@ mtp_strays() {
 
 svc_live() {
     local s n st x
-    for s in $(grep -lE "^Uid:[[:space:]]+102[0-7][[:space:]]" "$sp"/[0-9]*/status 2> /dev/null); do
+    for s in $(grep -lE "^Uid:[[:space:]]+(102[0-7]|10[45][0-9])[[:space:]]" "$sp"/[0-9]*/status 2> /dev/null); do
         st=
         while read -r n st x; do
             [ "$n" = State: ] && break
@@ -1067,9 +1067,17 @@ svc_strays() {
             "$r/tmp/"* | "$r/dev/shm/"*) say "mount $m under the svc sweep dirs, files not swept"; return 0 ;;
         esac
     done < "$r/proc/mounts"
-    find "$r/tmp" "$r/dev/shm" -depth -mindepth 1 \( -user 1020 -o -user 1021 -o -user 1022 -o -user 1023 -o -user 1024 \
-        -o -user 1025 -o -user 1026 -o -user 1027 \) \( -type d -exec rmdir {} \; -o ! -type d -exec rm -f {} \; \) -print \
-        2> /dev/null | while read -r x; do
+    set --
+    for x in 1020:8 1040:20; do
+        i=${x%:*}
+        while [ $i -lt $((${x%:*} + ${x#*:})) ]; do
+            set -- "$@" -o -user $i
+            i=$((i + 1))
+        done
+    done
+    shift
+    find "$r/tmp" "$r/dev/shm" -depth -mindepth 1 \( "$@" \) \
+        \( -type d -exec rmdir {} \; -o ! -type d -exec rm -f {} \; \) -print 2> /dev/null | while read -r x; do
         say "svc uid file ${x#$r} removed"
     done
 }

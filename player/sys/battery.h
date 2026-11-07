@@ -25,6 +25,7 @@ public:
     bool charging() const { return status_ == "Charging" || status_ == "Full"; }
     bool charging_now() const { return status_ == "Charging"; }
     bool external() const { return ext_; }
+    bool powered() const { return powered_; }
     bool cable() const;
     bool take(BatteryEvent& e);
 
@@ -34,7 +35,7 @@ private:
     std::string status_;
     int64_t start_ = 0;
     int cap_ = -1, flags_ = 0, low_n_ = 0;
-    bool ext_ = false, fired_ = false;
+    bool ext_ = false, powered_ = false, fired_ = false;
 };
 
 }

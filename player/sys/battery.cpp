@@ -42,7 +42,10 @@ void Battery::read()
     int c = number(access(p_.dev_capacity.c_str(), F_OK) == 0 ? p_.dev_capacity : p_.capacity, -1);
     cap_ = c <= 100 ? c : -1;
     status_ = trim(read_small(p_.status));
-    ext_ = (number(p_.ac, 0) == 1 || number(p_.usb, 0) == 1) && access(p_.dev_onbatt.c_str(), F_OK) != 0;
+    int ac = number(p_.ac, -1), usb = number(p_.usb, -1);
+    bool onbatt = access(p_.dev_onbatt.c_str(), F_OK) == 0;
+    ext_ = (ac == 1 || usb == 1) && !onbatt;
+    powered_ = !onbatt && (ac >= 0 || usb >= 0 ? ac == 1 || usb == 1 : status_ == "Charging");
 }
 
 bool Battery::cable() const

@@ -28,6 +28,7 @@ enum class Tube : uint8_t { Off, Low, Mid, High };
 enum class Resume : uint8_t { Off, Track, Position };
 enum class UiSize : uint8_t { Standard, Large };
 enum class WhenIdle : uint8_t { PowerOff, Sleep };
+enum class SaverMode : uint8_t { Off, On, Charge };
 enum class OutputGain : uint8_t { Low = 0, Mid = 1, High = 3 };
 enum class DsdOutput : uint8_t { Dop, Pcm };
 enum class UsbOutput : uint8_t { Headphones, Bluetooth };
@@ -42,6 +43,7 @@ struct Prefs {
     int accent_hue = (int)(tok::accent_hueDefault >> kFxBits);
     bool accent_off = false;
     int brightness = (int)(tok::settings_brightnessDefault >> kFxBits);
+    SaverMode saver_mode = SaverMode::On;
     int saver_s = (int)(tok::settings_saverDefault >> kFxBits);
     int screen_off_s = (int)(tok::settings_screenOffDefault >> kFxBits);
     int idle_min = (int)(tok::settings_idleDefault >> kFxBits);
@@ -101,7 +103,7 @@ struct Prefs {
     bool operator==(const Prefs& o) const
     {
         return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && brightness == o.brightness &&
-               saver_s == o.saver_s && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
+               saver_mode == o.saver_mode && saver_s == o.saver_s && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
                lock_knob == o.lock_knob && off_keys == o.off_keys && hold == o.hold && swap_keys == o.swap_keys && boot_logo == o.boot_logo && remote == o.remote && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && saver_lyrics == o.saver_lyrics && saver_drift == o.saver_drift && quickplay == o.quickplay &&
                artist_photo == o.artist_photo && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
@@ -139,6 +141,7 @@ const char* nav_order_shown(NavOrder v);
 const char* nav_button_shown(NavButton v);
 bool output_bt(const Prefs& p, bool jack_in);
 const char* led_word(LedLevel l);
+const char* saver_mode_word(SaverMode m);
 int power_on_n(int power, int max);
 int power_on_at(int n, int max);
 void gain_raise(Prefs& p, const Prefs& before);
@@ -149,6 +152,8 @@ struct PrefsRead {
     OutputWord output = OutputWord::None;
     bool bt_audio = false;
     bool priority = false;
+    bool saver_mode = false;
+    bool saver_delay = false;
 };
 
 Prefs parse_prefs(const std::string& text, PrefsRead* read = nullptr);

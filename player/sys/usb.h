@@ -12,6 +12,7 @@ namespace fd {
 
 enum class UsbMode { Storage, Dock, Audio, Mtp, Prompt };
 constexpr int64_t kMtpHookMs = 300;
+constexpr int64_t kUsbHostMs = 5000;
 
 inline std::vector<UsbMode> usb_picks()
 {

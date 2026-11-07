@@ -669,6 +669,7 @@ eq.importMs 2500 ms
 volume.stepDefault 5 pct
 settings.volumeSteps 2,5,10 pct
 settings.saverSteps 0,10,15,30,60,120,300 s
+settings.saverDelaySteps 10,15,30,60,120,300 s
 settings.screenOffSteps 0,10,30,60,120,300,600,1800 s
 settings.sleepSteps 0,15,30,45,60,90,120 min
 settings.idleSteps 0,5,10,30,60 min

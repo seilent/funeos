@@ -657,6 +657,7 @@ public:
     bool restart_wanted() const { return restart_; }
     void set_idle_hold(bool on) { idle_hold_ = on; }
     int64_t idle_start() const { return std::max(idle_from_, last_input_); }
+    int64_t screen_off_from() const { return std::max(last_input_, unplug_at_); }
     int64_t sleep_at() const { return sleep_at_; }
     void idle_warning(int64_t now);
     void start_sleep(int minutes, int64_t now);
@@ -1634,7 +1635,8 @@ private:
     BusyBand mount_band_;
     EqProfileI eq_sent_p_[kEqOutputs], eq_sent_c_[kEqOutputs];
     Saver saver_;
-    int64_t last_input_ = 0;
+    int64_t last_input_ = 0, unplug_at_ = -1, usb_settle_at_ = -1;
+    bool powered_was_ = false;
     int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1, slept_ms_ = 0;
     bool idle_hold_ = false, con_active_ = false, con_hold_ = false;
     int holds_ = 0, phone_holds_ = 0, seek_holds_ = 0;

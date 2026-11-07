@@ -29,6 +29,7 @@ const char* kPlayThrough[] = {"off", "folders", "albums", "playlist", "library"}
 const char* kResumes[] = {"off", "track", "position"};
 const char* kNavOrders[] = {"backLeft", "backRight"};
 const char* kNavButtonWords[] = {"play", "np", "bt", "next", "shuffle", "search", "settings"};
+const char* kSaverModes[] = {"off", "on", "charge"};
 
 bool parse_codec(const std::string& v, BtRole r, BtCodec& out)
 {
@@ -121,6 +122,8 @@ const char* led_word(LedLevel l)
     static const char* const w[] = {"off", "low", "mid", "high"};
     return w[(int)l];
 }
+
+const char* saver_mode_word(SaverMode m) { return kSaverModes[(int)m]; }
 
 const char* gain_word(OutputGain g) { return g == OutputGain::High ? "high" : g == OutputGain::Mid ? "mid" : "low"; }
 
@@ -236,7 +239,9 @@ std::string prefs_text(const Prefs& p)
     kv("accentOff", p.accent_off ? "on" : "off");
     kv("accentHue", std::to_string(p.accent_hue));
     kv("brightness", std::to_string(p.brightness));
-    kv("saverSeconds", std::to_string(p.saver_s));
+    kv("saverMode", kSaverModes[(int)p.saver_mode]);
+    kv("saverDelay", std::to_string(p.saver_s));
+    kv("saverSeconds", std::to_string(p.saver_mode == SaverMode::Off ? 0 : p.saver_s));
     kv("saverLyrics", p.saver_lyrics ? "on" : "off");
     kv("saverLyricsDefault", "on");
     kv("saverDrift", p.saver_drift ? "on" : "off");
@@ -387,8 +392,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
     Prefs p;
     PrefsRead r;
     bool steps = false, has_max = false, has_power = false, has_scale = false, scale_last = false;
-    bool lyrics_default = false, prompt_default = false;
-    int max_in = 0, power_in = 0, scale_in = 0;
+    bool lyrics_default = false, prompt_default = false, has_seconds = false;
+    int max_in = 0, power_in = 0, scale_in = 0, seconds_in = 0;
     size_t at = 0;
     while (at < text.size()) {
         size_t nl = text.find('\n', at);
@@ -476,6 +481,12 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "saverDrift") {
             if (v == "on" || v == "off")
                 p.saver_drift = v == "on";
+        } else if (k == "saverMode") {
+            for (size_t i = 0; i < std::size(kSaverModes); i++)
+                if (v == kSaverModes[i]) {
+                    r.saver_mode = true;
+                    p.saver_mode = (SaverMode)i;
+                }
         } else if (k == "artistPhoto") {
             if (v == "on" || v == "off")
                 p.artist_photo = v == "on";
@@ -582,7 +593,11 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "brightness") {
             p.brightness = nearest(token_steps(tok::settings_brightnessSteps), n);
         } else if (k == "saverSeconds") {
-            p.saver_s = nearest(token_steps(tok::settings_saverSteps), n);
+            has_seconds = true;
+            seconds_in = nearest(token_steps(tok::settings_saverSteps), n);
+        } else if (k == "saverDelay") {
+            r.saver_delay = true;
+            p.saver_s = nearest(token_steps(tok::settings_saverDelaySteps), n);
         } else if (k == "screenOffSeconds") {
             p.screen_off_s = nearest(token_steps(tok::settings_screenOffSteps), n);
         } else if (k == "idleShutdownMinutes") {
@@ -619,6 +634,10 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
     };
     if (!lyrics_default)
         p.saver_lyrics = true;
+    if (!r.saver_mode && has_seconds)
+        p.saver_mode = seconds_in > 0 ? SaverMode::On : SaverMode::Off;
+    if (!r.saver_delay && has_seconds && seconds_in > 0)
+        p.saver_s = seconds_in;
     if (!prompt_default && (p.usb_mode == UsbMode::Storage || p.usb_mode == UsbMode::Dock))
         p.usb_mode = UsbMode::Prompt;
     if (has_max)

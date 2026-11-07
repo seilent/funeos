@@ -45,6 +45,7 @@ public:
     virtual bool recovery_wanted() const { return false; }
     virtual int battery() const = 0;
     virtual bool charging() const = 0;
+    virtual bool powered() const { return false; }
     virtual bool battery_ok() const = 0;
     virtual bool update_check() = 0;
     virtual bool update_checking() const = 0;
@@ -93,6 +94,7 @@ public:
     bool recovery_wanted() const override { return s_.recovery_wanted(); }
     int battery() const override { return s_.battery_capacity(); }
     bool charging() const override { return s_.charging(); }
+    bool powered() const override { return s_.powered(); }
     bool battery_ok() const override { return s_.battery_ok(); }
     bool update_check() override { return s_.update_check(); }
     bool update_checking() const override { return s_.update_checking(); }

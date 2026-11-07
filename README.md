@@ -34,7 +34,8 @@ Captured on the AP80.
 - Current lyric line on the saver. Settings > Screens > Saver lyrics
 - Hebrew and Arabic lyrics read right to left
 - Saver pans the artist and title over the artist photo, the song's cover when there is none. Settings > Screens > Saver drift
-- Saver off. Settings > Screens > Saver
+- Saver off, on, or only while charging. Settings > Screens > Saver
+- Saver delay, 10 s to 5 min. Settings > Screens > Saver delay
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
 - The playlist being played shows in the accent
 - The playing song's artists, album, genre and folders show in the accent

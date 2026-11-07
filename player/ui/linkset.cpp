@@ -218,7 +218,8 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
     refused.clear();
     Prefs cur = prefs();
     std::vector<LiveRow> rows = live_rows(fonts_, cur, settings_info(), now);
-    std::string lines;
+    std::string lines, seconds;
+    bool mode = false, mode_ok = false;
     size_t at = 0;
     while (at < text.size()) {
         size_t nl = text.find('\n', at);
@@ -247,26 +248,55 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         } else if (ok && (k == "saverLyrics" || k == "saverDrift")) {
             std::string v = trim(std::string_view(line).substr(eq + 1));
             ok = v == "on" || v == "off";
+        } else if (ok && k == "saverMode") {
+            std::string v = trim(std::string_view(line).substr(eq + 1));
+            ok = v == "off" || v == "on" || v == "charge";
+        } else if (ok && (k == "saverDelay" || k == "saverSeconds")) {
+            ok = whole(trim(std::string_view(line).substr(eq + 1)));
         }
+        if (ok && k == "saverSeconds")
+            seconds = trim(std::string_view(line).substr(eq + 1));
+        mode = mode || k == "saverMode";
+        mode_ok = mode_ok || (ok && k == "saverMode");
         std::vector<std::string>& to = ok ? kept : refused;
         if (std::find(to.begin(), to.end(), k) == to.end())
             to.push_back(k);
         if (ok)
             lines += line + "\n";
     }
+    if (mode && !mode_ok && !seconds.empty()) {
+        kept.erase(std::find(kept.begin(), kept.end(), "saverSeconds"));
+        refused.push_back("saverSeconds");
+        seconds.clear();
+    }
     if (kept.empty())
         return proto::err::refused;
+    if (!seconds.empty() && !mode) {
+        Prefs old = parse_prefs("saverSeconds=" + seconds + "\n");
+        std::vector<std::pair<const char*, std::string>> mapped;
+        if (old.saver_mode == SaverMode::Off || cur.saver_mode == SaverMode::Off)
+            mapped.push_back({"saverMode", saver_mode_word(old.saver_mode)});
+        if (old.saver_mode != SaverMode::Off)
+            mapped.push_back({"saverDelay", std::to_string(old.saver_s)});
+        for (const auto& [k, v] : mapped) {
+            lines += std::string(k) + "=" + v + "\n";
+            if (std::find(kept.begin(), kept.end(), k) == kept.end())
+                kept.push_back(k);
+        }
+    }
     Prefs merged = parse_prefs(prefs_text(cur) + lines);
     std::map<std::string, std::string> a = ini_map(prefs_text(cur)), b = ini_map(prefs_text(merged));
     for (const auto& kv : b)
         a.emplace(kv.first, "");
     auto in_kept = [&kept](const char* k) { return std::find(kept.begin(), kept.end(), k) != kept.end(); };
     bool power_row = in_kept("powerOnScale") || in_kept("maxVolume");
+    bool saver_row = in_kept("saverMode") || in_kept("saverDelay");
     std::vector<std::string> smuggled;
     for (const auto& kv : a) {
         auto o = b.find(kv.first);
         bool differs = o == b.end() ? !kv.second.empty() : o->second != kv.second;
-        if (differs && !in_kept(kv.first.c_str()) && !(power_row && kv.first == "powerOnVolume"))
+        if (differs && !in_kept(kv.first.c_str()) && !(power_row && kv.first == "powerOnVolume") &&
+            !(saver_row && kv.first == "saverSeconds"))
             smuggled.push_back(kv.first);
     }
     if (!smuggled.empty()) {
@@ -288,7 +318,8 @@ uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, s
                       int64_t now)
 {
     link_cancel(now);
-    uint8_t r = merge_prefs(text, {"saverLyrics", "saverDrift"}, kept, refused, now);
+    uint8_t r = merge_prefs(text, {"saverMode", "saverDelay", "saverSeconds", "saverLyrics", "saverDrift"}, kept, refused,
+                            now);
     if (!r)
         log_info("funeos: companion SET %zu kept, %zu refused\n", kept.size(), refused.size());
     return r;
@@ -622,7 +653,7 @@ LinkSchema App::link_schema(int64_t now, bool legacy) const
 
 std::string App::link_settings(int64_t now) const
 {
-    std::vector<std::string> keys = {"btCodec", "btCodecHeadphones"};
+    std::vector<std::string> keys = {"btCodec", "btCodecHeadphones", "saverSeconds"};
     link_gen(now);
     for (const LiveRow& x : link_memo_.rows)
         if (x.d.ini)

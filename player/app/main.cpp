@@ -1537,7 +1537,7 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     prefs.attach(nullptr, base + "/data");
     Prefs pr = prefs.get();
     pr.screen_off_s = 0;
-    pr.saver_s = 0;
+    pr.saver_mode = SaverMode::Off;
     pr.auto_np = cs == "autonp";
     prefs.set(pr, 0);
     TileCache tiles;
@@ -2605,7 +2605,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     }
     if (std::find(f.begin(), f.end(), "saveroff") != f.end()) {
         Prefs pr = shot_prefs.get();
-        pr.saver_s = 0;
+        pr.saver_mode = SaverMode::Off;
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
     }
@@ -3799,6 +3799,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             std::string which = f.size() > 3 ? f[3] : "";
             static const std::pair<const char*, K> keys[] = {
                 {"usbmode", K::UsbMode},         {"usbmodemtp", K::UsbMode},  {"saver", K::Saver},
+                {"saverdelay", K::SaverDelay},
                 {"saverlyrics", K::SaverLyrics},
                 {"saverdrift", K::SaverDrift},
                 {"screenoff", K::ScreenOff},     {"idle", K::Idle},           {"sleep", K::Sleep},
@@ -3987,7 +3988,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 {"size", K::Size},               {"saverdrift", K::SaverDrift}, {"quickplay", K::Quickplay},
                 {"artistphoto", K::ArtistPhoto}, {"lockknob", K::LockKnob},     {"offkeys", K::OffKeys},
                 {"usbmode", K::UsbMode},         {"phoneapp", K::Companion},    {"scrobble", K::Scrobble},
-                {"saver", K::Saver},             {"format", K::Format},         {"navbutton", K::NavButton},
+                {"saver", K::Saver},             {"saverdelay", K::SaverDelay}, {"format", K::Format},
+                {"navbutton", K::NavButton},
                 {"whenidle", K::WhenIdle},
 #ifdef FD_BOARD_A105
                 {"restore", K::RestoreAndroid},

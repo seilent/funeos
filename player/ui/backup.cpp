@@ -24,6 +24,7 @@ const std::vector<std::string> kImportKeys = {"eqHeadphones",        "eqBluetoot
                                               "eqModeBluetooth",     "eqGraphicHeadphones", "eqGraphicBluetooth",
                                               "size",                "btCodec",             "btCodecHeadphones",
                                               "powerOnScale",        "screenOffKeys",       "inlineRemote",
+                                              "saverMode",           "saverDelay",          "saverSeconds",
                                               "saverLyrics",         "saverDrift"};
 
 std::string folded(std::string s)

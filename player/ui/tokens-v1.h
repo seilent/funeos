@@ -682,6 +682,7 @@ inline constexpr Token kTokens[] = {
     {"volume.stepDefault", "5", "pct", 327680},
     {"settings.volumeSteps", "2,5,10", "pct", 0},
     {"settings.saverSteps", "0,10,15,30,60,120,300", "s", 0},
+    {"settings.saverDelaySteps", "10,15,30,60,120,300", "s", 0},
     {"settings.screenOffSteps", "0,10,30,60,120,300,600,1800", "s", 0},
     {"settings.sleepSteps", "0,15,30,45,60,90,120", "min", 0},
     {"settings.idleSteps", "0,5,10,30,60", "min", 0},
@@ -738,7 +739,7 @@ inline constexpr Token kTokens[] = {
     {"backdrop.coverSigma", "6", "u", 393216},
     {"backdrop.coverGrid", "0.25", "ratio", 16384},
 };
-inline constexpr int kTokenCount = 726;
+inline constexpr int kTokenCount = 727;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1411,60 +1412,61 @@ inline constexpr int32_t eq_importMs = (int32_t)kTokens[667].num;
 inline constexpr int32_t volume_stepDefault = (int32_t)kTokens[668].num;
 inline constexpr const char* settings_volumeSteps = kTokens[669].value;
 inline constexpr const char* settings_saverSteps = kTokens[670].value;
-inline constexpr const char* settings_screenOffSteps = kTokens[671].value;
-inline constexpr const char* settings_sleepSteps = kTokens[672].value;
-inline constexpr const char* settings_idleSteps = kTokens[673].value;
-inline constexpr int32_t settings_saverDefault = (int32_t)kTokens[674].num;
-inline constexpr int32_t settings_screenOffDefault = (int32_t)kTokens[675].num;
-inline constexpr int32_t settings_idleDefault = (int32_t)kTokens[676].num;
-inline constexpr int32_t settings_writeDelay = (int32_t)kTokens[677].num;
-inline constexpr int32_t settings_yearMin = (int32_t)kTokens[678].num;
-inline constexpr int32_t settings_yearMax = (int32_t)kTokens[679].num;
-inline constexpr int32_t settings_clockYearMin = (int32_t)kTokens[680].num;
-inline constexpr int32_t update_batteryMin = (int32_t)kTokens[681].num;
-inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[682].num;
-inline constexpr int32_t settings_filterCount = (int32_t)kTokens[683].num;
-inline constexpr int32_t settings_balanceMax = (int32_t)kTokens[684].num;
-inline constexpr int32_t settings_balanceStep = (int32_t)kTokens[685].num;
-inline constexpr const char* settings_maxVolumeSteps = kTokens[686].value;
-inline constexpr int32_t settings_maxVolumeDefault = (int32_t)kTokens[687].num;
-inline constexpr const char* settings_powerOnSteps = kTokens[688].value;
-inline constexpr const char* settings_crossfadeSteps = kTokens[689].value;
-inline constexpr int32_t settings_crossfadeDefault = (int32_t)kTokens[690].num;
-inline constexpr const char* settings_brightnessSteps = kTokens[691].value;
-inline constexpr int32_t settings_brightnessDefault = (int32_t)kTokens[692].num;
-inline constexpr int32_t homeRingX = (int32_t)kTokens[693].num;
-inline constexpr int32_t homeRingY = (int32_t)kTokens[694].num;
-inline constexpr int32_t homeRingSize = (int32_t)kTokens[695].num;
-inline constexpr int32_t homeRingStroke = (int32_t)kTokens[696].num;
-inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[697].num;
-inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[698].num;
-inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[699].num;
-inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[700].num;
-inline constexpr int32_t npMarkHit = (int32_t)kTokens[701].num;
-inline constexpr int32_t npLyricPitch = (int32_t)kTokens[702].num;
-inline constexpr int32_t npLyricBottom = (int32_t)kTokens[703].num;
-inline constexpr int32_t saverLyricBaseline = (int32_t)kTokens[704].num;
-inline constexpr int32_t size_largeScale = (int32_t)kTokens[705].num;
-inline constexpr int32_t large_type_npTitle_size = (int32_t)kTokens[706].num;
-inline constexpr int32_t large_type_npNext_size = (int32_t)kTokens[707].num;
-inline constexpr int32_t large_type_npAlbum_size = (int32_t)kTokens[708].num;
-inline constexpr int32_t large_npLyricPitch = (int32_t)kTokens[709].num;
-inline constexpr int32_t large_npNextPitch = (int32_t)kTokens[710].num;
-inline constexpr int32_t large_npAlbumPitch = (int32_t)kTokens[711].num;
-inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[712].num;
-inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[713].num;
-inline constexpr int32_t gesture_swipe = (int32_t)kTokens[714].num;
-inline constexpr int32_t gesture_edge = (int32_t)kTokens[715].num;
-inline constexpr int32_t gesture_edgeRight = (int32_t)kTokens[716].num;
-inline constexpr int32_t gesture_bottom = (int32_t)kTokens[717].num;
-inline constexpr int32_t homeWatermarkGap = (int32_t)kTokens[718].num;
-inline constexpr int32_t navH = (int32_t)kTokens[719].num;
-inline constexpr int32_t navGlyph = (int32_t)kTokens[720].num;
-inline constexpr int32_t adjustExit = (int32_t)kTokens[721].num;
-inline constexpr int32_t adjustColumn = (int32_t)kTokens[722].num;
-inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[723].num;
-inline constexpr int32_t backdrop_coverSigma = (int32_t)kTokens[724].num;
-inline constexpr int32_t backdrop_coverGrid = (int32_t)kTokens[725].num;
+inline constexpr const char* settings_saverDelaySteps = kTokens[671].value;
+inline constexpr const char* settings_screenOffSteps = kTokens[672].value;
+inline constexpr const char* settings_sleepSteps = kTokens[673].value;
+inline constexpr const char* settings_idleSteps = kTokens[674].value;
+inline constexpr int32_t settings_saverDefault = (int32_t)kTokens[675].num;
+inline constexpr int32_t settings_screenOffDefault = (int32_t)kTokens[676].num;
+inline constexpr int32_t settings_idleDefault = (int32_t)kTokens[677].num;
+inline constexpr int32_t settings_writeDelay = (int32_t)kTokens[678].num;
+inline constexpr int32_t settings_yearMin = (int32_t)kTokens[679].num;
+inline constexpr int32_t settings_yearMax = (int32_t)kTokens[680].num;
+inline constexpr int32_t settings_clockYearMin = (int32_t)kTokens[681].num;
+inline constexpr int32_t update_batteryMin = (int32_t)kTokens[682].num;
+inline constexpr int32_t volume_percentDbDivisor = (int32_t)kTokens[683].num;
+inline constexpr int32_t settings_filterCount = (int32_t)kTokens[684].num;
+inline constexpr int32_t settings_balanceMax = (int32_t)kTokens[685].num;
+inline constexpr int32_t settings_balanceStep = (int32_t)kTokens[686].num;
+inline constexpr const char* settings_maxVolumeSteps = kTokens[687].value;
+inline constexpr int32_t settings_maxVolumeDefault = (int32_t)kTokens[688].num;
+inline constexpr const char* settings_powerOnSteps = kTokens[689].value;
+inline constexpr const char* settings_crossfadeSteps = kTokens[690].value;
+inline constexpr int32_t settings_crossfadeDefault = (int32_t)kTokens[691].num;
+inline constexpr const char* settings_brightnessSteps = kTokens[692].value;
+inline constexpr int32_t settings_brightnessDefault = (int32_t)kTokens[693].num;
+inline constexpr int32_t homeRingX = (int32_t)kTokens[694].num;
+inline constexpr int32_t homeRingY = (int32_t)kTokens[695].num;
+inline constexpr int32_t homeRingSize = (int32_t)kTokens[696].num;
+inline constexpr int32_t homeRingStroke = (int32_t)kTokens[697].num;
+inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[698].num;
+inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[699].num;
+inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[700].num;
+inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[701].num;
+inline constexpr int32_t npMarkHit = (int32_t)kTokens[702].num;
+inline constexpr int32_t npLyricPitch = (int32_t)kTokens[703].num;
+inline constexpr int32_t npLyricBottom = (int32_t)kTokens[704].num;
+inline constexpr int32_t saverLyricBaseline = (int32_t)kTokens[705].num;
+inline constexpr int32_t size_largeScale = (int32_t)kTokens[706].num;
+inline constexpr int32_t large_type_npTitle_size = (int32_t)kTokens[707].num;
+inline constexpr int32_t large_type_npNext_size = (int32_t)kTokens[708].num;
+inline constexpr int32_t large_type_npAlbum_size = (int32_t)kTokens[709].num;
+inline constexpr int32_t large_npLyricPitch = (int32_t)kTokens[710].num;
+inline constexpr int32_t large_npNextPitch = (int32_t)kTokens[711].num;
+inline constexpr int32_t large_npAlbumPitch = (int32_t)kTokens[712].num;
+inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[713].num;
+inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[714].num;
+inline constexpr int32_t gesture_swipe = (int32_t)kTokens[715].num;
+inline constexpr int32_t gesture_edge = (int32_t)kTokens[716].num;
+inline constexpr int32_t gesture_edgeRight = (int32_t)kTokens[717].num;
+inline constexpr int32_t gesture_bottom = (int32_t)kTokens[718].num;
+inline constexpr int32_t homeWatermarkGap = (int32_t)kTokens[719].num;
+inline constexpr int32_t navH = (int32_t)kTokens[720].num;
+inline constexpr int32_t navGlyph = (int32_t)kTokens[721].num;
+inline constexpr int32_t adjustExit = (int32_t)kTokens[722].num;
+inline constexpr int32_t adjustColumn = (int32_t)kTokens[723].num;
+inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[724].num;
+inline constexpr int32_t backdrop_coverSigma = (int32_t)kTokens[725].num;
+inline constexpr int32_t backdrop_coverGrid = (int32_t)kTokens[726].num;
 
 }

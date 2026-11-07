@@ -146,7 +146,7 @@ void Usb::poll()
         stuck_ms_ = -1;
     else if (stuck_ms_ < 0)
         stuck_ms_ = now;
-    else if (!stuck_logged_ && now - stuck_ms_ > 5000) {
+    else if (!stuck_logged_ && now - stuck_ms_ > kUsbHostMs) {
         stuck_logged_ = true;
         fprintf(stderr, "funeos: usb stuck addressed %lld s\n", (long long)((now - stuck_ms_) / 1000));
     }

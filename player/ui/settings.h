@@ -154,6 +154,7 @@ public:
         Hold,
         SwapKeys,
         AccentOff,
+        SaverDelay,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
 #endif

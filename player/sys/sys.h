@@ -167,6 +167,7 @@ public:
     bool charging() const { return batt_.charging() || charge_full(); }
     bool charging_now() const { return batt_.charging_now() && !charge_full(); }
     bool external_power() const { return batt_.external(); }
+    bool powered() const { return batt_.powered(); }
     bool cable() const { return batt_.cable() || !usb_.unplugged(); }
     bool battery_ok() const;
     void dispatch(const Uevent& e);

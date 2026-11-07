@@ -42,6 +42,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::Resume: return "restores the queue at power on";
     case K::AutoNp: return "opens now playing as a list starts";
     case K::Size: return "UI scale, restarts";
+    case K::Saver: return "CHARGE shows it on external power";
     case K::SaverDrift: return "pans the artist and title";
     case K::Quickplay: return "the tile panel left of home";
     case K::ArtistPhoto: return "drawn behind now playing";
@@ -228,6 +229,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Led:
     case Key::Accent:
     case Key::Saver:
+    case Key::SaverDelay:
     case Key::ScreenOff:
     case Key::Sleep:
     case Key::Idle:
@@ -365,8 +367,9 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
     row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);
     pv = Pivot::Screens;
-    row(Key::Saver, "saver", row_minutes(prefs_.saver_s), false);
-    if ((editing_ && edit_key_ == Key::Saver ? original_.saver_s : prefs_.saver_s) > 0) {
+    row(Key::Saver, "saver", saver_mode_word(prefs_.saver_mode), false);
+    if ((editing_ && edit_key_ == Key::Saver ? original_.saver_mode : prefs_.saver_mode) != SaverMode::Off) {
+        row(Key::SaverDelay, "saver delay", row_minutes(prefs_.saver_s), false);
         row(Key::SaverLyrics, "saver lyrics", prefs_.saver_lyrics ? "on" : "off", false);
         row(Key::SaverDrift, "saver drift", prefs_.saver_drift ? "on" : "off", false);
     }
@@ -835,6 +838,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Resume:
     case Key::Brightness:
     case Key::Saver:
+    case Key::SaverDelay:
     case Key::ClockFormat:
     case Key::ScreenOff:
     case Key::Idle:
@@ -916,6 +920,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Scrobble:
     case Key::Replaygain:
     case Key::Resume:
+    case Key::Saver:
     case Key::ClockFormat:
     case Key::OffKeys:
     case Key::BootLogo:
@@ -1009,6 +1014,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
     case Key::Brightness:
         return p.brightness;
     case Key::Saver:
+        return (int)p.saver_mode;
+    case Key::SaverDelay:
         return p.saver_s;
     case Key::ClockFormat:
         return (int)p.clock;
@@ -1132,6 +1139,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         p.brightness = v;
         break;
     case Key::Saver:
+        p.saver_mode = (SaverMode)v;
+        break;
+    case Key::SaverDelay:
         p.saver_s = v;
         break;
     case Key::ClockFormat:

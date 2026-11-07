@@ -217,7 +217,7 @@ stash() {
 }
 
 walk_keys() {
-    for k in autoNowPlaying saverSeconds screenOffSeconds; do
+    for k in autoNowPlaying saverMode saverDelay saverSeconds screenOffSeconds; do
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
     done
@@ -861,7 +861,7 @@ if [ -e "$D/state.json" ]; then
 else
     state_default
 fi
-for kv in autoNowPlaying=on saverSeconds=300 screenOffSeconds=0; do
+for kv in autoNowPlaying=on saverMode=off screenOffSeconds=0; do
     sed -i "/^${kv%%=*}=/d" "$D/settings.ini" 2> /dev/null
     echo "$kv" >> "$D/settings.ini"
 done

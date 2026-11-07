@@ -5226,6 +5226,7 @@ void App::sys_event(const SysEvent& e, int64_t now)
         break;
     case SysEvent::UsbDialog:
         usb_pending_ = true;
+        usb_settle_at_ = -1;
         break;
     case SysEvent::UsbDialogClose:
         usb_pending_ = false;
@@ -5330,7 +5331,10 @@ const Playlist* App::shown_list(const std::string& source) const
 
 bool App::saver_armed() const
 {
-    return player_ && (player_->playing() || phone_.active) && prefs().saver_s > 0 &&
+    bool charge = prefs().saver_mode == SaverMode::Charge;
+    bool usb_wait = prefs().usb_mode == UsbMode::Prompt && (usb_pending_ || now_ < usb_settle_at_);
+    return player_ && (player_->playing() || phone_.active) && prefs().saver_mode != SaverMode::Off &&
+           (!charge || (sys_ && sys_->powered() && !usb_wait)) && prefs().saver_s > 0 &&
            (prefs().screen_off_s == 0 || prefs().screen_off_s > prefs().saver_s) && !off_ && !po_ &&
            over_ == Over::None && page_settled() && !storage_ && !saver_.visible(now_) && !kbd_.active() &&
            !screen_hold(now_) && !(phase_ == Phase::Page && top() == PageId::Rescan);
@@ -12405,6 +12409,15 @@ void App::tick_at(int64_t now)
     if (screen_held_ && !hold_now)
         last_input_ = now;
     screen_held_ = hold_now;
+    bool powered = sys_ && sys_->powered();
+    if (powered && !powered_was_)
+        usb_settle_at_ = now + kUsbHostMs;
+    if (saver_.shown() && prefs().saver_mode == SaverMode::Charge && !powered) {
+        if (powered_was_)
+            unplug_at_ = now;
+        hide_saver(now);
+    }
+    powered_was_ = powered;
     if (saver_armed() && now - last_input_ >= (int64_t)prefs().saver_s * 1000)
         show_saver(now);
     if (saver_.shown())
@@ -12428,7 +12441,7 @@ void App::tick_at(int64_t now)
         status_volume_ = vol;
     }
     int64_t off_ms = (int64_t)prefs().screen_off_s * 1000;
-    if (!off_ && !po_ && off_ms > 0 && now - last_input_ >= off_ms && !screen_hold(now))
+    if (!off_ && !po_ && off_ms > 0 && now - screen_off_from() >= off_ms && !screen_hold(now))
         screen_off(now);
     if (phase_ == Phase::Page && top() == PageId::Settings)
         settings_.set_info(settings_info(), now);
@@ -12528,11 +12541,13 @@ int64_t App::wake_step() const
     if (nav_rep_ && !off_)
         take(nav_rep_at_);
     if (!off_ && !po_ && prefs().screen_off_s > 0 && !screen_hold(now_))
-        take(last_input_ + (int64_t)prefs().screen_off_s * 1000);
+        take(screen_off_from() + (int64_t)prefs().screen_off_s * 1000);
     if (!off_ && !po_)
         take(code_end(now_));
     if (saver_armed())
         take(last_input_ + (int64_t)prefs().saver_s * 1000);
+    if (usb_settle_at_ > now_ && prefs().saver_mode == SaverMode::Charge)
+        take(usb_settle_at_);
     if (saver_.shown() && !off_) {
         if (over_ == Over::None && !saver_.stale(now_))
             take(saver_.wake_at(now_));

@@ -36,6 +36,10 @@ void LockPage::set_track(uint32_t track, const std::string& title, const std::st
     track_ = track;
     title_ = title;
     artist_ = artist;
+    if (album_title != album_title_ || album_ink_ < 0) {
+        Scope scope(Fit::Kept, "lock");
+        album_ink_ = fonts_.ink_descent(role::lockAlbum.style(), album_title.c_str());
+    }
     album_title_ = album_title;
     bluetooth_ = bluetooth;
     text_dirty_ = true;
@@ -114,7 +118,8 @@ int LockPage::drift_cap() const
     Scope scope(Fit::Kept, "lock");
     fx album = tok::lockArtY + tok::lockTitleDrop + tok::lockArtistPitch + tok::lockAlbumPitch;
     TextStyle st = role::lockAlbum.style();
-    int ink = std::max(px(album) + fonts_.ink_descent(st.weight, st.px), px(tok::lockArtY) + std_px(tok::lockArt));
+    int down = album_ink_ >= 0 ? album_ink_ : fonts_.ink_descent(st.weight, st.px);
+    int ink = std::max(px(album) + down, px(tok::lockArtY) + std_px(tok::lockArt));
     return bar_rect().y0 - px(fx_int(1)) - ink;
 }
 

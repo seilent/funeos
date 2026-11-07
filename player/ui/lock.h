@@ -101,6 +101,7 @@ private:
     bool full_ = true, text_dirty_ = false, lyric_dirty_ = false, art_dirty_ = false, art_owed_ = false;
     bool retry_ = false;
     uint32_t text_gen_ = 0;
+    int album_ink_ = -1;
     bool drag_ = false, commit_ = false;
     fx off_ = 0, base_ = 0, py0_ = 0, x0_ = 0, y0_ = 0;
     Tween ease_;

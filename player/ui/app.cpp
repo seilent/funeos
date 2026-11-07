@@ -14133,7 +14133,7 @@ void App::screen_off(int64_t now)
     bool locked = lock_shown_;
     lock_shown_ = false;
     lock_.rest();
-    if (locked)
+    if (locked && board::kSaverGroundCut)
         saver_cover_drop();
     settings_.confirm(now);
     eq_.confirm();

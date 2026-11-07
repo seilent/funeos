@@ -1723,8 +1723,30 @@ int Fonts::ink_descent(Weight w, int px) const
 {
     const Face& f = prim_[prim_at_[(int)w]];
     if (f.state.load(std::memory_order_acquire) != 1)
-        return px / 4;
+        return (px * 3 + 9) / 10;
     return (int)(((int64_t)f.bottom * px + f.upem - 1) / f.upem);
+}
+
+int Fonts::ink_descent(const TextStyle& st, const char* s)
+{
+    bool ranged = runs_ && !printable(s) && !bidi_plain(s, Dir::Auto);
+    int prim = prim_at_[(int)st.weight], down = ink_descent(st.weight, st.px);
+    while (*s) {
+        uint32_t cp = apply_case(next_cp(s), st.tcase);
+        if (bidi_ignorable(cp))
+            continue;
+        int fi, gid;
+        resolve(st.weight, cp, fi, gid, ranged);
+        if (fi < 0 || fi == prim)
+            continue;
+        const Face& f = face(fi);
+        Rect r;
+        if (ranged && f.state.load(std::memory_order_acquire) == 1)
+            down = std::max(down, (int)(((int64_t)f.bottom * st.px + f.upem - 1) / f.upem));
+        else if (!ranged && glyph_box(fi, st.px, gid, r) && !r.empty())
+            down = std::max(down, r.y1);
+    }
+    return down;
 }
 
 }

@@ -166,6 +166,7 @@ public:
     int ascent(int px) const;
     int descent(int px) const;
     int ink_descent(Weight w, int px) const;
+    int ink_descent(const TextStyle& st, const char* utf8);
 
     bool covers(uint32_t cp) const;
     std::shared_ptr<const TextLayout> layout(const TextStyle& st, std::string_view s, Dir d);

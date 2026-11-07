@@ -34,25 +34,32 @@ sa=$(sha256sum < "$img" | cut -c1-64)
 sb=$(sha256sum < "$b/work/out/$name" | cut -c1-64)
 [[ $sa == "$sb" ]] || die "the mirrors' images differ: $sa and $sb"
 [[ -r $key ]] || die "no key $key"
+pubs() {
+    [[ -d $1/build/sign/$2 ]] || return 0
+    (cd "$1/build/sign" && find "$2" -maxdepth 1 -name '*.pub' -type f | LC_ALL=C sort)
+}
 tables() {
     local d
     for d in fw-keys svc-keys; do
-        [[ -d $1/build/sign/$d ]] || continue
-        (cd "$1/build/sign" && find "$d" -maxdepth 1 -name '*.pub' -type f | LC_ALL=C sort | xargs -r sha256sum)
+        pubs "$1" "$d" | (cd "$1/build/sign" && xargs -r sha256sum)
     done | sha256sum | cut -c1-64
 }
 ids() {
-    local d f l
+    local d l
     for d in fw-keys svc-keys; do
-        l=
-        for f in "$1/build/sign/$d"/*.pub; do
-            [[ -f $f ]] || continue
-            f=${f##*/}
-            l="$l ${f%.pub}"
-        done
-        echo "fw-sign: $1 $d:${l:- none}" >&2
+        l=$(pubs "$1" "$d" | sed 's|^.*/||; s|\.pub$||' | tr '\n' ' ')
+        l=${l% }
+        echo "fw-sign: $1 $d: ${l:-none}" >&2
     done
 }
+for m in "$a" "$b"; do
+    for d in fw-keys svc-keys; do
+        [[ ! -L $m/build/sign/$d ]] || die "$m/build/sign/$d is a symlink, want a directory"
+        [[ -d $m/build/sign/$d ]] || continue
+        x=$(cd "$m/build/sign" && find "$d" -maxdepth 1 -name '*.pub' ! -type f | LC_ALL=C sort | tr '\n' ' ')
+        [[ -z $x ]] || die "$m/build/sign/$d holds a .pub that is not a regular file: ${x% }"
+    done
+done
 kt=$(tables "$a")
 [[ $kt == "$(tables "$b")" ]] || { ids "$a"; ids "$b"; die "the mirrors' key tables differ"; }
 rot=${FUNEOS_SIGN_ROTATION:-}

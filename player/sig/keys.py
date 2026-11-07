@@ -17,10 +17,14 @@ def fail(msg):
 
 def load(path):
     keys = []
+    if os.path.islink(path):
+        fail(f"{path}: a symlink, want a directory")
     if not os.path.isdir(path):
         return keys
     for name in sorted(os.listdir(path)):
         full = os.path.join(path, name)
+        if os.path.islink(full):
+            fail(f"{full}: a symlink, want a regular file")
         if os.path.isdir(full):
             continue
         m = re.fullmatch(r"([0-9a-f]{16})\.pub", name)

@@ -69,6 +69,7 @@ public:
     const std::string& readout() const { return readout_; }
     int label_px() const { return label_px_; }
     bool held() const { return held_; }
+    bool exit_lit() const { return exit_lit_; }
     bool owns() const { return own_; }
     bool drops() const { return drop_; }
     void touch() { own_ = drop_ = false; }
@@ -118,7 +119,7 @@ private:
     Rect num_rect_;
     int drawn_a_ = -1;
     fx drawn_pop_ = -1;
-    bool held_ = false, own_ = false, drop_ = false, row_ = false, seeking_ = false;
+    bool held_ = false, own_ = false, drop_ = false, row_ = false, seeking_ = false, exit_lit_ = false;
     Drag drag_ = Drag::Tap;
     int hit_ = None, from_ = 0, to_ = 0, keep_ = -1, label_px_ = 0;
     fx x0_ = 0, y0_ = 0, ax_ = 0, ay_ = 0, ly_ = 0;

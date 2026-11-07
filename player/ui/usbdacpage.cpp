@@ -200,6 +200,7 @@ void UsbDacPage::land()
 void UsbDacPage::cancel_touch()
 {
     touch_down_ = false;
+    lit_.up();
     eq_.cancel_touch();
 }
 
@@ -277,7 +278,7 @@ void UsbDacPage::draw_settings(Canvas& c, int64_t now, bool hide_focus)
         fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
         int top = px(tok::page_contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
         const SRow& r = rows_[(size_t)i];
-        if (!draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, f, r.words))
+        if (!draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, f, r.words, lit_.on(i, now)))
             retry_ = true;
     }
 }
@@ -448,16 +449,24 @@ UsbDacPage::Act UsbDacPage::event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
+        lit_.up();
         if (pivot_ == Settings) {
             int r = row_hit(e.x, e.y);
-            if (r >= 0)
+            if (r >= 0) {
                 move_row(r, now);
+                lit_.down(r, mix_.end());
+            }
         }
+        return Act::None;
+    case Ev::TouchMove:
+        if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
+            lit_.up();
         return Act::None;
     case Ev::TouchUp: {
         if (!touch_down_)
             return Act::None;
         touch_down_ = false;
+        lit_.up();
         if (!touch_tap(touch_x_, touch_y_, e.x, e.y))
             return Act::None;
         fx x = touch_x_, y = touch_y_;

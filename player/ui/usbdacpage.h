@@ -122,6 +122,7 @@ private:
     ThumbFade fade_;
     bool touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
+    LitRow lit_;
 };
 
 }

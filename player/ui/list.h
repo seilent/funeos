@@ -55,6 +55,7 @@ public:
     const ListModel* model() const { return m_; }
 
     int focus_row() const { return row_; }
+    int64_t focus_end() const { return alpha_in_.end(); }
     int focus_col() const { return col_; }
     void set_focus(int row, int col, int64_t now, bool animate);
     bool move(int delta, int64_t now);

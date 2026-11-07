@@ -147,6 +147,7 @@ void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& 
         in_from_ = opacity(now);
         in_at_ = now;
     }
+    exit_lit_ = exit_lit_ && own_;
     num_dirty_ = num_dirty_ || percent != percent_ || !shown_;
     shown_ = true;
     percent_ = percent;
@@ -175,6 +176,7 @@ void VolumeHud::cancel(int64_t now)
         return;
     tilt_up(now);
     drop_touch();
+    exit_lit_ = false;
     fade_at_ = now + ms(tok::motion_volumeHide);
 }
 
@@ -217,6 +219,7 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         fade_at_ = -1;
         drag_ = Drag::Tap;
         hit_ = hit(e.x, e.y);
+        exit_lit_ = hit_ == Exit;
         row_ = e.y >= tok::vol_ringY - tok::vol_hit / 2 && e.y < tok::vol_ringY + tok::vol_hit / 2;
         x0_ = e.x;
         y0_ = ly_ = e.y;
@@ -233,7 +236,9 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         tilt_at(e.x, e.y);
         bool far = std::max(std::abs(e.x - drawn_tx_), std::abs(e.y - drawn_ty_)) >= fx_int(1);
         plate_moved_ = far && corners_moved();
-        return a == Act::None && plate_moved_ ? Act::Draw : a;
+        bool lit = exit_lit_;
+        exit_lit_ = lit && drag_ == Drag::Tap;
+        return a == Act::None && (plate_moved_ || lit != exit_lit_) ? Act::Draw : a;
     }
     if (e.kind != Ev::TouchUp)
         return Act::None;
@@ -246,8 +251,11 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         seeking_ = false;
         return Act::Seek;
     }
-    if (d != Drag::Tap || !touch_tap(x0_, y0_, e.x, e.y))
-        return Act::None;
+    if (d != Drag::Tap || !touch_tap(x0_, y0_, e.x, e.y)) {
+        bool lit = exit_lit_;
+        exit_lit_ = false;
+        return lit ? Act::Draw : Act::None;
+    }
     switch (hit_) {
     case Plus:
         return Act::Plus;
@@ -546,7 +554,7 @@ void VolumeHud::draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_
     bool motion = !std::equal(c, c + kBoxes * 8, was);
     fx line = fx_mul(o, tok::overlayDim);
     int lit = mul_a(o, tok::overlayLit), dim = mul_a(o, tok::overlayDim);
-    const int alpha[kBoxes] = {dim, lit, lit, dim, lit, dim, mul_a(line, hud_artist().alpha),
+    const int alpha[kBoxes] = {exit_lit_ ? lit : dim, lit, lit, dim, lit, dim, mul_a(line, hud_artist().alpha),
                                mul_a(line, hud_title().alpha)};
     for (int i = 0; i < kBoxes; i++) {
         if (box_[i].empty())
@@ -622,7 +630,7 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
     TextStyle es = role::volExit.style(), ts = hud_title().style();
     int ex64, ebase;
     exit_place(f, es, ex64, ebase);
-    text(c, f, role::volExit, "exit", ex64, ebase, dim, kScreen);
+    text(c, f, role::volExit, "exit", ex64, ebase, exit_lit_ ? lit : dim, kScreen);
     int vtop;
     TextStyle ls = label_style(f, vtop);
     label_px_ = ls.px;

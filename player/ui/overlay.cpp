@@ -94,6 +94,7 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     shown_ = (int)items.size();
     fade_ = ThumbFade{};
     held_ = false;
+    press_ = -1;
 }
 
 void Menu::value(int focus, int mark, bool wrap, int64_t now)
@@ -243,7 +244,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
             c.set_clip(Rect{0, rt, clip_x, rt + rh}.intersect(keep));
         int si = i - lead_;
         uint32_t ink = i == mark_ ? accent() : kWhite;
-        if (i == mark_ && accent_off())
+        if ((i == mark_ && accent_off()) || i == press_)
             a = kOne;
         if (si >= 0 && (size_t)si < swatches_.size()) {
             int side = s.px, sx = px(tok::edge), sy = rt + (pitch - side) / 2;

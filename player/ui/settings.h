@@ -358,6 +358,7 @@ private:
     bool down_ = false, drag_ = false, touch_header_ = false;
     fx down_x_ = 0, down_y_ = 0;
     int down_row_ = -1;
+    LitRow lit_;
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;

@@ -6100,6 +6100,79 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         if (up >= 0)
             acts.push_back({at + up, [touch](int t) { touch(Ev::TouchUp, t); }});
         end = at + (phase == "rest" ? 0 : phase == "down" ? 50 : phase == "held" ? 150 : phase == "up" ? 650 : 200);
+    } else if (kind == "press") {
+        std::string item = f.size() > 2 ? f[2] : "header", phase = f.size() > 3 ? f[3] : "held";
+        int at = 0;
+        std::function<void(fx&, fx&)> where;
+        auto settings = [&]() {
+            int a = knob(1000, 4) + 120;
+            key(a, Ev::KnobSelect);
+            return a + 1800;
+        };
+        auto row = [](fx& x, fx& y) {
+            x = canvas_w() / 2;
+            y = tok::page_contentTop + sz().settingsPitch * 3 / 2;
+        };
+        if (item == "header" || item == "pivot") {
+            enter_hub(0);
+            at = 3000;
+            if (item == "header")
+                where = [](fx& x, fx& y) {
+                    x = fx_int(40);
+                    y = fx_int(20);
+                };
+            else
+                where = [&app](fx& x, fx& y) {
+                    x = fx_div(fx_int((app.hub().chrome().pivot_x64(1) >> 6) + 4), ppu());
+                    y = (tok::pivotTop + tok::pivotBottom) / 2;
+                };
+        } else if (item == "home") {
+            seed("");
+            at = 1000;
+            where = [](fx& x, fx& y) {
+                x = tok::homeTextX + fx_int(20);
+                y = tok::homeFirstBaseline - tok::homeBarTop + tok::homePitch * 3 / 2;
+            };
+        } else if (item == "setting") {
+            at = settings();
+            where = row;
+        } else if (item == "eq") {
+            at = settings();
+            acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Eq, t); }});
+            key(at + 20, Ev::KnobSelect);
+            at += 1800;
+            where = row;
+        } else if (item == "dialog") {
+            enter_hub(0);
+            acts.push_back({2600, [&app](int t) { app.open_sheet(t); }});
+            at = 3600;
+            where = [&app](fx& x, fx& y) {
+                x = canvas_w() / 2;
+                y = 0;
+                while (y < canvas_h() && app.menu().hit(y) != 1)
+                    y += fx_int(1);
+            };
+        } else if (item == "volexit") {
+            seed("");
+            key(1000, Ev::PlayHold);
+            at = 2000;
+            where = [](fx& x, fx& y) {
+                x = tok::vol_exitX;
+                y = tok::vol_exitY;
+            };
+        } else {
+            fprintf(stderr, "funeos: press item %s unknown\n", item.c_str());
+            return 2;
+        }
+        at += num(1, 0);
+        auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
+        acts.push_back({at, [&app, where, pt](int t) {
+                            where(pt->first, pt->second);
+                            app.event({Ev::TouchDown, t, pt->first, pt->second}, t);
+                        }});
+        if (phase == "up")
+            acts.push_back({at + 150, [&app, pt](int t) { app.event({Ev::TouchUp, t, pt->first, pt->second}, t); }});
+        end = at + (phase == "down" ? 50 : phase == "held" ? 150 : 170);
 #ifndef FD_ALSA
     } else if (kind == "npartist" || kind == "nphour") {
         int at = now_playing(1, 1) + 1000;
@@ -6992,7 +7065,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
-                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings], t4h:MS, t4n:MS, t3:MS[:settings], t3m:MS, t4m:MS, fling:PIVOT:MS, t12:MS, "
+                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings], t4h:MS, t4n:MS, t3:MS[:settings], t3m:MS, t4m:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "vol:MS[:home|seek|full|tilt:X:Y|tiltup:X:Y:UP], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "

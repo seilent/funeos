@@ -64,6 +64,8 @@ public:
     int first() const { return first_; }
     bool at_top() const { return first_ <= pin_; }
     void set_held(bool h) { held_ = h; }
+    void press(int i) { press_ = i >= lead_ && !read_only_ ? i : -1; }
+    int pressed() const { return press_; }
     bool scroll_to(int first, int64_t now);
     int hit(fx y) const;
     bool lead_hit(fx y) const;
@@ -96,6 +98,7 @@ private:
     ThumbFade fade_;
     int drawn_first_ = 0;
     bool held_ = false;
+    int press_ = -1;
 };
 
 class JumpGrid {

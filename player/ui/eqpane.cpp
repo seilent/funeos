@@ -571,6 +571,7 @@ void EqPane::cancel_touch()
 {
     drop_touch();
     list_.cancel();
+    lit_.up();
 }
 
 fx EqPane::enter_of(int row, int64_t now) const
@@ -615,8 +616,9 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
         fx t = stage_at_ < 0 || now - stage_at_ >= d ? kOne : (fx)(std::max<int64_t>(0, now - stage_at_) * kOne / d);
         dim = other_stage(r) ? t : kOne - t;
     }
-    fx ta = fx_lerp(fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix),
-                    tok::alpha_low, dim);
+    fx ta = lit_.on(i, now) ? tok::alpha_full
+                            : fx_lerp(fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix),
+                                      tok::alpha_low, dim);
     int asc = fonts_.ascent(ts.px);
     int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
     int x64 = to64(tok::hubEdge) + shift;
@@ -718,10 +720,16 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_list_ = e.y >= tok::page_contentTop;
-        if (touch_list_)
+        lit_.up();
+        if (touch_list_) {
             list_.press(e.x, e.y, e.ms, now);
+            if (list_.pressed_row() >= 0)
+                lit_.down(list_.pressed_row(), list_.focus_end());
+        }
         return Act::None;
     case Ev::TouchMove:
+        if (!touch_tap(touch_x_, touch_y_, e.x, e.y))
+            lit_.up();
         if (touch_list_)
             list_.move_touch(e.x, e.y, e.ms, now);
         return Act::None;
@@ -729,6 +737,7 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
         if (!touch_down_)
             return Act::None;
         touch_down_ = false;
+        lit_.up();
         if (touch_list_) {
             touch_list_ = false;
             int row = -1, col = 0;

@@ -574,6 +574,7 @@ void SettingsPage::show_pivot(int p, int64_t now)
 {
     spots_[pivot_] = {focus_key(), focus_, scroll_.target(), focus_svc()};
     pivot_ = p;
+    lit_.reset();
     Spot s = spots_[p];
     scroll_.stop();
     focus_ = s.row;
@@ -1619,6 +1620,7 @@ void SettingsPage::cancel_touch()
 {
     down_ = drag_ = touch_header_ = false;
     down_row_ = -1;
+    lit_.up();
 }
 
 SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
@@ -1647,8 +1649,11 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         vel_.add(e.ms, e.y);
         touch_header_ = chrome_.header_hit(e.x, e.y);
         down_row_ = e.y >= tok::page_contentTop && !caught ? row_at((pos64)(e.y - tok::page_contentTop) + scroll_.pos()) : -1;
-        if (!editing_ && focusable(down_row_))
+        lit_.up();
+        if (!editing_ && focusable(down_row_)) {
             set_focus(down_row_, now, true);
+            lit_.down(down_row_, alpha_in_.end());
+        }
         return Act::None;
     }
     case Ev::TouchMove:
@@ -1659,6 +1664,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             scroll_.drag(e.y);
             clamp_focus_to_view(now);
         } else if (!touch_tap(down_x_, down_y_, e.x, e.y)) {
+            lit_.up();
             int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
             if (editing_ || axis_of(dx, dy) == Axis::Horizontal) {
                 down_ = false;
@@ -1672,6 +1678,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         if (!down_)
             return Act::None;
         down_ = false;
+        lit_.up();
         vel_.add(e.ms, e.y);
         if (drag_) {
             drag_ = false;
@@ -1746,7 +1753,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
     const SRow& r = rows_[(size_t)i];
     int h = r.band, y = top + r.pad;
     fx mix = focus_mix(i, now);
-    fx ta = fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
+    fx ta = lit_.on(i, now) ? tok::alpha_full : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix);
     int right64 = to64(canvas_w() - tok::hubEdge);
     int clip_x = right64 >> 6;

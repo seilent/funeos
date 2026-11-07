@@ -105,6 +105,25 @@ struct Press {
     }
 };
 
+struct LitRow {
+    int row = -1;
+    int64_t end = 0, until = -1;
+
+    void down(int r, int64_t fade_end)
+    {
+        row = r;
+        end = fade_end;
+        until = -1;
+    }
+    void up()
+    {
+        if (row >= 0 && until < 0)
+            until = end;
+    }
+    void reset() { row = -1; }
+    bool on(int r, int64_t now) const { return r >= 0 && r == row && (until < 0 || now < until); }
+};
+
 struct PressSlots {
     struct Slot {
         Press p;

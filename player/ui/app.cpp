@@ -4726,6 +4726,7 @@ void App::begin_overlay(Over k, int64_t now)
     land_np_fade();
     strip_.drop();
     cancel_touch();
+    press_clear();
     reset_presses();
     ensure_sprites(now);
     over_ = k;
@@ -8331,9 +8332,14 @@ void App::take_touch()
     kbd_.cancel_touch();
     home_press_.drop();
     home_items_.drop();
+    home_lit_.up();
     if (home_drag_) {
         home_drag_ = false;
         home_scroll_.release(now_, 0);
+    }
+    if (touch_down_ && menu_.pressed() >= 0) {
+        menu_.press(-1);
+        over_dirty_ = true;
     }
     touch_down_ = touch_menu_ = lp_armed_ = exit_hold_ = toast_touch_ = false;
     menu_.set_held(false);
@@ -8342,6 +8348,11 @@ void App::take_touch()
     touch_item_ = -1;
     row_lp_ = -1;
     hdr_hold_at_ = -1;
+    if (press_chrome_) {
+        press_chrome_->drop();
+        if (press_chrome_->pressed() == Chrome::kNoPress)
+            press_clear();
+    }
     if (bar_slot_ >= 0)
         nav_.press.cancel(now_);
     bar_touch_ = false;
@@ -9424,9 +9435,17 @@ void App::overlay_event(const Event& e, int64_t now)
             int was = jump_.focus();
             jump_.press(e, now);
             over_dirty_ = over_dirty_ || jump_.focus() != was;
+        } else {
+            int was = menu_.pressed();
+            menu_.press(menu_.hit(e.y));
+            over_dirty_ = over_dirty_ || menu_.pressed() != was;
         }
         break;
     case Ev::TouchMove:
+        if (!jump && menu_.pressed() >= 0 && !touch_tap(touch_x_, touch_y_, e.x, e.y)) {
+            menu_.press(-1);
+            over_dirty_ = true;
+        }
         if (row_lp_ >= 0 && !touch_tap(lp_x_, lp_y_, e.x, e.y)) {
             lp_armed_ = false;
             row_lp_ = -1;
@@ -10738,50 +10757,67 @@ bool App::player_key(const Event& e) const
 
 bool App::header_word(fx x, fx y) const
 {
-    switch (top()) {
-    case PageId::Hub:
-    case PageId::Search:
-        return hub_at(top()).header_hit(x, y);
-    case PageId::Artist:
-        return artist_.header_hit(x, y);
-    case PageId::Queue:
-        return queue_.header_hit(x, y);
-    case PageId::Settings:
-        return settings_.header_hit(x, y);
-    case PageId::Playlists:
-        return playlists_.header_hit(x, y);
-    case PageId::History:
-        return history_.header_hit(x, y);
-    case PageId::Eq:
-        return eq_.header_hit(x, y);
-    case PageId::Bt:
-        return bt_page_.header_hit(x, y);
-    case PageId::List:
-        return list_page_.header_hit(x, y);
-    case PageId::CompanionPair:
-        return pair_page_.header_hit(x, y);
-    case PageId::Wifi:
-        return wifi_page_.header_hit(x, y);
-    case PageId::UsbDac:
-        return usb_dac_page_.header_hit(x, y);
-    case PageId::Stream:
-        return stream_page_.header_hit(x, y);
-    case PageId::Service:
-        return svc_page_.header_hit(x, y);
-    case PageId::SvcArtist:
-        return svc_artist_.header_hit(x, y);
-    case PageId::SvcLogin:
-        return svc_login_.header_hit(x, y);
-    case PageId::Rescan:
-        return rescan_chrome_.header_hit(x, y);
-    case PageId::Album:
+    if (top() == PageId::Album)
         return album_.header_hit(x, y);
-    case PageId::SvcAlbum:
+    if (top() == PageId::SvcAlbum)
         return svc_album_.header_hit(x, y);
-    case PageId::Np:
-        return false;
+    const Chrome* c = header_chrome(top());
+    return c && c->header_hit(x, y);
+}
+
+void App::press_event(const Event& e)
+{
+    if (e.kind == Ev::TouchDown) {
+        if (!move_.live() || !mv_.leave_lit)
+            press_clear();
+        Chrome* c = phase_ == Phase::Page ? header_chrome(top()) : nullptr;
+        bool head = c && c->header_hit(e.x, e.y);
+        int pv = c ? c->pivot_hit(e.x, e.y) : -1;
+        if (head && (top() == PageId::Bt || top() == PageId::UsbDac || top() == PageId::Wifi))
+            pv = -1;
+        if (!head && pv < 0)
+            return;
+        c->press(pv >= 0 ? pv : Chrome::kHeader);
+        press_chrome_ = c;
+        press_x_ = e.x;
+        press_y_ = e.y;
+    } else if (press_chrome_ && e.kind == Ev::TouchMove && !touch_tap(press_x_, press_y_, e.x, e.y)) {
+        press_clear();
+    } else if (press_chrome_ && e.kind == Ev::TouchUp) {
+        press_chrome_->lift();
     }
-    return false;
+}
+
+void App::press_up(int64_t now)
+{
+    if (menu_.pressed() >= 0 && !over_closing_) {
+        menu_.press(-1);
+        over_dirty_ = true;
+    }
+    if (!press_chrome_)
+        return;
+    press_chrome_->lift();
+    press_chrome_->settle();
+    press_tick(now);
+}
+
+void App::press_tick(int64_t now)
+{
+    Chrome* c = press_chrome_;
+    if (!c)
+        return;
+    int part = c->pressed();
+    if (part == Chrome::kNoPress ||
+        (c->lifted() && !(part == Chrome::kHeader ? move_.live() && mv_.leave_lit : c->lit(part, now))))
+        press_clear();
+}
+
+void App::press_clear()
+{
+    if (!press_chrome_)
+        return;
+    press_chrome_->clear();
+    press_chrome_ = nullptr;
 }
 
 bool App::back_target(fx x, fx y, int64_t now) const
@@ -11282,6 +11318,8 @@ void App::run_event(const Event& e, int64_t now)
     if (e.kind == Ev::TouchUp)
         swipe_lift(e, now);
     handle(e, now);
+    if (e.kind == Ev::TouchUp)
+        press_up(now);
     if (arm && exit_ready()) {
         exit_hold_ = true;
         exit_over_ = over_;
@@ -11685,6 +11723,8 @@ void App::handle(Event e, int64_t now)
         lp_armed_ = false;
         return;
     }
+    if (touch)
+        press_event(e);
     if (phase_ == Phase::Home && qp_front_) {
         quickplay_event(e, now);
         return;
@@ -11947,6 +11987,7 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             home_press_.cancel(now);
             home_items_.cancel(now);
+            home_lit_.up();
             if (home && home_scroll_.limit() > 0 && axis_of(e.x - touch_x_, e.y - touch_y_) == Axis::Vertical) {
                 home_drag_ = true;
                 home_scroll_.begin(e.y);
@@ -11965,9 +12006,11 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         knob_focus(now, false);
         if (caught && touch_item_ != -2)
             touch_item_ = -1;
+        home_lit_.up();
         if (touch_item_ >= 0) {
             move_focus(touch_item_, now);
             home_items_.down(touch_item_, now);
+            home_lit_.down(touch_item_, items_[(size_t)touch_item_].alpha.end());
         }
         if (touch_item_ == -3)
             home_press_.down(now);
@@ -11977,6 +12020,7 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         if (!touch_down_)
             break;
         touch_down_ = false;
+        home_lit_.up();
         if (home_drag_) {
             home_drag_ = false;
             home_vel_.add(e.ms, e.y);
@@ -12918,9 +12962,13 @@ void App::tick_at(int64_t now)
         long_press(lp_at_ + ms(tok::input_keyHoldMs));
     if (hdr_hold_at_ >= 0 && now - hdr_hold_at_ >= ms(tok::input_modeExitHoldMs)) {
         hdr_hold_at_ = -1;
-        if (exit_ready() && over_ == Over::None)
+        if (exit_ready() && over_ == Over::None) {
+            if (press_chrome_)
+                press_chrome_->lift();
             pop_page(now);
+        }
     }
+    press_tick(now);
     if (guard_down_at_ >= 0 && now - guard_down_at_ >= ms(tok::input_modeExitHoldMs)) {
         guard_down_at_ = -1;
         if (exit_ready() && over_ == Over::Guard && !over_closing_)
@@ -13791,11 +13839,14 @@ bool App::pull_event(const Event& e, int64_t now)
         pd_at_ = e.ms;
         if (pd_arm_ && over_ == Over::None && toast_.hit(now, e.x, e.y))
             toast_.down(now);
+        if (pd_arm_ && over_ == Over::None)
+            press_event(e);
         return pd_arm_;
     }
     if (!pd_arm_)
         return false;
     if (e.kind == Ev::TouchMove) {
+        press_event(e);
         if (!touch_tap(pd_x_, pd_y_, e.x, e.y))
             toast_.cancel(now);
         if (e.y - pd_y_ > std_u(tok::touchSlop)) {
@@ -14227,7 +14278,7 @@ bool App::animating(bool pan) const
     if (phase_ == Phase::Page && top() == PageId::Hub && hub_.scan_stale(now_))
         return true;
     if (phase_ == Phase::Page || phase_ == Phase::Np)
-        return page_full_ || page_animating(top(), now_);
+        return page_full_ || (phase_ == Phase::Page && press_stale()) || page_animating(top(), now_);
     if (phase_ != Phase::Home || full_ || retry_ || watermark_owed_ || pan_moving_ ||
         (pan_drag_ && pan_.at(now_) != pan_drawn_))
         return true;
@@ -14274,7 +14325,7 @@ void App::home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar)
         Rec& r = recs[i];
         r.x64 = to64(x);
         r.base = fx_round(to_px(y));
-        r.a = alpha256(fx_mul(v, it.alpha.at(now)));
+        r.a = alpha256(fx_mul(v, home_lit_.on((int)i, now) ? tok::alpha_full : it.alpha.at(now)));
         r.v = alpha256(fx_mul(v, role::homeSubtitle.alpha));
         r.r = item_rect(it, r.x64, r.base);
     }
@@ -15275,6 +15326,8 @@ void App::move_start(MoveKind k, int64_t now)
     PageId from = m.from, to = m.to;
     bool from_home = m.from_home, to_home = m.to_home;
     int item = m.item;
+    m.leave_lit = !from_home && press_chrome_ && press_chrome_ == chrome_of(from) &&
+                  press_chrome_->pressed() == Chrome::kHeader;
     m.leave_gradient = !from_home && page_gradient(from);
     m.arrive_gradient = !to_home && page_gradient(to);
     if constexpr (!board::kMoveMaskResident)
@@ -15405,7 +15458,7 @@ void App::move_start(MoveKind k, int64_t now)
             m.word_st = b.st;
             m.morph_leave = a.pivot;
             m.morph_arrive = b.pivot;
-            m.leave_look = a.look;
+            m.leave_look = m.leave_lit && a.pivot < 0 ? tok::alpha_full : a.look;
             m.arrive_look = b.look;
             e.morph = true;
             e.morph_s0 = a.s;
@@ -15695,7 +15748,8 @@ void App::move_ops(Frame& f, int64_t at)
         PageId hp = move_.kind() == MoveKind::T3m || move_.kind() == MoveKind::T4m ? PageId::Album
                     : m.to_home                                                    ? m.from
                                                                                    : m.to;
-        int a = alpha256(fx_mul(header_alpha(hp), kOne - v.at(Part::Look, Prop::A, at)));
+        fx look = m.leave_lit && hp == m.from ? tok::alpha_full : header_alpha(hp);
+        int a = alpha256(fx_mul(look, kOne - v.at(Part::Look, Prop::A, at)));
         fx s = v.at(Part::Word, Prop::S, at), y = v.at(Part::Word, Prop::Y, at);
         const Leg* lg = v.leg(Part::Word, Prop::S);
         fx p = lg && lg->to != lg->from ? std::clamp(fx_div(s - lg->from, lg->to - lg->from), (fx)0, kOne) : kOne;
@@ -15710,7 +15764,8 @@ void App::move_ops(Frame& f, int64_t at)
     if (!m.morph && !m.leave_word.empty() && v.at(Part::LeaveWord, Prop::A, at) > 0) {
         fx s = v.at(Part::LeaveWord, Prop::S, at), y = m.zy + fx_mul(m.leave_base - m.zy, s);
         sprite(kMoveLeaveWord, kMvLeaveWord, m.leave_word, m.leave_word_st, s, m.zx + fx_mul(m.leave_pen - m.zx, s), y,
-               alpha256(fx_mul(header_alpha(m.from), v.at(Part::LeaveWord, Prop::A, at))), m.leave_path,
+               alpha256(fx_mul(m.leave_lit ? tok::alpha_full : header_alpha(m.from), v.at(Part::LeaveWord, Prop::A, at))),
+               m.leave_path,
                fx_round(y + fx_mul(hext, s)));
     }
     if (!m.zoom.empty() && v.at(Part::Zoom, Prop::A, at) > 0 && v.at(Part::Header, Prop::A, at) <= 0) {
@@ -16051,6 +16106,11 @@ void App::draw_move(int64_t at, Presenter& p)
 
 Rect App::draw_page(int64_t now, Presenter& p)
 {
+    if (press_stale()) {
+        page_full_ = true;
+        press_drawn_c_ = press_chrome_;
+        press_drawn_ = press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress;
+    }
     if (page_full_)
         p.begin_full();
     Canvas c(p.draw_target());

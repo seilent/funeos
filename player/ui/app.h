@@ -574,6 +574,13 @@ public:
     void set_jack_detect(bool on) { jack_detect_ = on; }
     void cancel_touch();
     void touch_cut(int64_t now);
+    Chrome* header_chrome(PageId id) { return chrome_of(id); }
+    const Chrome* header_chrome(PageId id) const { return const_cast<App*>(this)->chrome_of(id); }
+    void shot_page(PageId id)
+    {
+        stack_push(id, top());
+        settle_phase();
+    }
     void volume_sync();
     LedState led_state() const;
     void set_clock(std::function<int64_t()> wall, std::function<bool(int64_t)> set)
@@ -1146,6 +1153,10 @@ private:
     Shown shown_at(int64_t t) const;
     bool player_key(const Event& e) const;
     bool header_word(fx x, fx y) const;
+    void press_event(const Event& e);
+    void press_up(int64_t now);
+    void press_tick(int64_t now);
+    void press_clear();
     bool back_target(fx x, fx y, int64_t now) const;
     bool hold_starts(const Event& e, int64_t now) const;
     bool hold_event(const Event& e, int64_t now);
@@ -1663,6 +1674,7 @@ private:
     bool qp_kept_ = false;
     std::vector<SwivelCol> cols_;
     int touch_item_ = -1;
+    LitRow home_lit_;
     Press home_press_;
     PressSlots home_items_;
     Scroll home_scroll_;
@@ -1936,7 +1948,7 @@ private:
             fx s = kOne, x = 0, y = 0, a = 0;
         } fade[2];
         int64_t fade_at = 0;
-        bool fade_live = false;
+        bool fade_live = false, leave_lit = false;
         fx ox = 0, oy = 0, zx = 0, zy = 0, zoom_pen = 0, zoom_base = 0, leave_pen = 0, leave_base = 0, peek = 0;
         Rect tile_rect;
         Image tile;
@@ -2278,6 +2290,14 @@ private:
     int64_t exit_at_ = -1;
     int64_t hdr_hold_at_ = -1;
     fx hdr_x_ = 0, hdr_y_ = 0;
+    Chrome* press_chrome_ = nullptr;
+    const Chrome* press_drawn_c_ = nullptr;
+    int press_drawn_ = Chrome::kNoPress;
+    fx press_x_ = 0, press_y_ = 0;
+    bool press_stale() const
+    {
+        return press_chrome_ != press_drawn_c_ || (press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress) != press_drawn_;
+    }
     int64_t guard_down_at_ = -1;
     fx guard_x_ = 0, guard_y_ = 0;
     PageId guard_page_ = PageId::Bt;

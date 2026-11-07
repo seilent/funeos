@@ -59,7 +59,11 @@ public:
     bool touch_held() const { return touch_down_ && !touch_list_; }
     bool settled() const { return !list_.moving() && !list_.pressed() && !touch_down_; }
     bool pressed_item() const { return touch_list_ && list_.pressed_row() >= 0; }
-    void drop_touch() { touch_list_ = touch_down_ = false; }
+    void drop_touch()
+    {
+        touch_list_ = touch_down_ = false;
+        lit_.up();
+    }
     void cancel_touch();
     void to_top(int64_t now)
     {
@@ -125,6 +129,7 @@ private:
     std::vector<std::pair<std::string, std::string>> pick_choices_;
     bool dirty_ = true;
     bool touch_list_ = false, touch_down_ = false;
+    LitRow lit_;
     fx touch_x_ = 0, touch_y_ = 0;
 };
 

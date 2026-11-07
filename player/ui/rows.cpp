@@ -65,6 +65,7 @@ void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots
     word_ = word;
     names_ = std::move(pivots);
     clear_parts();
+    clear();
     header_w64_ = f.width64(role::pageHeader.std_style(), word);
     for (int k = 0; k < 2; k++) {
         w64_[k].clear();
@@ -164,9 +165,10 @@ bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
     if (!header_part_.hidden) {
         int hy = header_part_.dy;
         c.set_clip(Rect{0, hy, kPortraitW, hy + std_px(tok::pivotTop)}.intersect(keep));
+        fx ha = lit(kHeader, now) ? tok::alpha_full : role::pageHeader.alpha;
         ok = f.draw(c, role::pageHeader.std_style(), word_.c_str(), header_x64(std_row64(now)) + header_part_.dx64,
                     std_px(tok::page_headerBaseline) + hy, tok::color_pageHeader,
-                    alpha256(fx_mul(role::pageHeader.alpha, header_part_.alpha))) &&
+                    alpha256(fx_mul(ha, header_part_.alpha))) &&
              ok;
         c.set_clip(keep);
     }
@@ -179,7 +181,8 @@ bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
             continue;
         const Role& r = i == active_ ? role::pivotActive : role::pivotInactive;
         fx on = i == active_ ? (i != from_active_ ? lp : kOne) : i == from_active_ ? kOne - lp : 0;
-        fx la = fx_mul(fx_lerp(role::pivotInactive.alpha, role::pivotActive.alpha, on), part.alpha);
+        fx la = fx_mul(lit(i, now) ? tok::alpha_full : fx_lerp(role::pivotInactive.alpha, role::pivotActive.alpha, on),
+                       part.alpha);
         uint32_t rgb = blend_px(tok::color_pivotInactive, kWhite, alpha256(on));
         ok = f.draw(c, r.style(), names_[i], row + pos64(i) + part.dx64, px(tok::page_pivotBaseline) + part.dy, rgb,
                     alpha256(la)) &&
@@ -524,9 +527,9 @@ bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vecto
 }
 
 bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
-                       fx focus, const std::vector<std::string>& words)
+                       fx focus, const std::vector<std::string>& words, bool lit)
 {
-    fx ta = fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, focus);
+    fx ta = lit ? tok::alpha_full : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, focus);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, focus);
     std::vector<std::string> cands = words;
     cands.push_back(value);

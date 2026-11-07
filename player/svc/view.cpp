@@ -38,6 +38,48 @@ std::string svc_run_word(const SvcInfo& i, bool needs_card)
     return "not signed in";
 }
 
+std::string svc_app_word(const SvcInfo& i, const SvcListed& l)
+{
+    if (i.clearing)
+        return "clearing";
+    if (const char* w = svc_fit_word(l.manifest, l.fit))
+        return w;
+    if (i.refused)
+        return "broken";
+    if (i.stopped)
+        return "stopped";
+    if (l.manifest.needs_card && !i.card)
+        return "no card";
+    return i.phase == SvcPhase::Hello || i.phase == SvcPhase::Ready ? "running" : "idle";
+}
+
+std::vector<SvcAppView> svc_apps(const SvcManager& svc)
+{
+    std::vector<SvcAppView> out;
+    if (!svc.listed())
+        return out;
+    for (const SvcListed& l : svc.builtin()) {
+        if (l.why == "board")
+            continue;
+        SvcInfo i = svc.info(l.id);
+        const SvcManifest* m = svc.manifest(l.id);
+        const SvcManifest& mf = m ? *m : l.manifest;
+        SvcAppView a;
+        a.id = l.id;
+        a.name = i.name.empty() ? upper(l.id) : i.name;
+        a.state = svc_app_word(i, l);
+        a.kind = mf.kind;
+        a.home = mf.home;
+        a.screen_hold = mf.screen_hold;
+        a.keys = mf.keys;
+        a.signed_in = i.signed_in;
+        a.account = i.account;
+        a.restarts_left = i.restarts_left;
+        out.push_back(std::move(a));
+    }
+    return out;
+}
+
 StreamModel svc_stream(const SvcManager& svc)
 {
     StreamModel m;

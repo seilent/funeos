@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "../net/url.h"
+#include "admit.h"
 #include "ipc.h"
 
 namespace fd {
@@ -149,6 +150,8 @@ const char* svc_manifest_error_name(SvcManifestError e)
         return "api";
     case SvcManifestError::Tls:
         return "tls";
+    case SvcManifestError::Memory:
+        return "memory";
     }
     return "?";
 }
@@ -269,6 +272,8 @@ SvcManifestError svc_manifest_parse(const uint8_t* p, size_t n, SvcManifest& out
     m.api = (uint16_t)b.u("api");
     if (b.has("api") && m.kind != sp::val::KIND::canvas)
         return E::Kind;
+    if (m.kind == sp::val::KIND::canvas && m.mem_kb < kSvcLuaHostKb)
+        return E::Memory;
     for (const LinkField* f : b.all("icon")) {
         LinkBody r{f->rec};
         const LinkField* board = r.get("board");

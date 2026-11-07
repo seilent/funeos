@@ -74,14 +74,15 @@ bool elf_static(int fd, uint64_t size, bool swap)
     return load;
 }
 
-bool remove_at(int at, const char* name, int depth)
+bool remove_at(int at, const char* name, int depth, dev_t dev,
+               const std::function<dev_t(const struct stat&, const char*)>& device)
 {
     struct stat st;
     if (fstatat(at, name, &st, AT_SYMLINK_NOFOLLOW) != 0)
         return errno == ENOENT;
     if (!S_ISDIR(st.st_mode))
         return unlinkat(at, name, 0) == 0 || errno == ENOENT;
-    if (depth >= kTreeDepth)
+    if (depth >= kTreeDepth || (device ? device(st, name) : st.st_dev) != dev)
         return false;
     int d = openat(at, name, kDirFlags);
     if (d < 0)
@@ -97,7 +98,7 @@ bool remove_at(int at, const char* name, int depth)
             names.push_back(e->d_name);
     bool ok = true;
     for (const std::string& n : names)
-        ok = remove_at(dirfd(dp), n.c_str(), depth + 1) && ok;
+        ok = remove_at(dirfd(dp), n.c_str(), depth + 1, dev, device) && ok;
     closedir(dp);
     return unlinkat(at, name, AT_REMOVEDIR) == 0 || (ok && errno == ENOENT);
 }
@@ -134,7 +135,12 @@ const char* file_why(int fd, uid_t owner, mode_t mode, struct stat& st)
 
 }
 
-bool svc_remove_tree(int at, const char* name) { return remove_at(at, name, 0); }
+bool svc_remove_tree(int at, const char* name,
+                     const std::function<dev_t(const struct stat&, const char*)>& device)
+{
+    struct stat top;
+    return fstat(at, &top) == 0 && remove_at(at, name, 0, device ? device(top, ".") : top.st_dev, device);
+}
 
 int SvcBrokerOps::openat(int at, const char* name, int flags, mode_t mode) { return ::openat(at, name, flags, mode); }
 
@@ -430,6 +436,7 @@ bool SvcBuiltin::check(const std::string& id, int* out_fd, SvcListed& out) const
         why = "manifest";
     if (!why) {
         SvcManifestError e = svc_manifest_fits(out.manifest, d_.board, d_.image_seq, d_.test_image);
+        out.fit = e;
         if (e == SvcManifestError::ProtoOld || e == SvcManifestError::ProtoNew)
             why = "proto";
         else if (e == SvcManifestError::BandLow || e == SvcManifestError::BandHigh)

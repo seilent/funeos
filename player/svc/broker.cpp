@@ -206,6 +206,20 @@ int SvcBroker::parent(const std::string& rel, std::string& leaf, int& owned)
 
 uint64_t SvcBroker::free_bytes() { return ops_ ? ops_->free_bytes(card_dir_) : 0; }
 
+uint64_t SvcBroker::room()
+{
+    uint64_t free = free_bytes(), other = other_ ? other_->booked() : 0;
+    return free > other ? free - other : 0;
+}
+
+uint64_t SvcBroker::booked() const
+{
+    uint64_t sum = 0;
+    for (const Track& t : tracks_)
+        sum += t.left();
+    return sum;
+}
+
 SvcFileReply SvcBroker::handle(uint8_t type, const LinkBody& b)
 {
     if (!active())
@@ -260,7 +274,7 @@ SvcFileReply SvcBroker::open_file(const LinkBody& b)
         return fail(sp::err::refused);
     uint64_t reserve = b.u("reserve");
     if (write && !(b.u("mode") == sp::val::FILE_MODE::rdwr && reserve == 0)) {
-        uint64_t free = free_bytes();
+        uint64_t free = room();
         if (free < floor_ || free - floor_ < reserve)
             return fail(sp::err::noSpace);
     }
@@ -284,7 +298,7 @@ SvcFileReply SvcBroker::open_file(const LinkBody& b)
     }
     if (write) {
         wrote_ = true;
-        track(rel, f);
+        track(rel, f, reserve);
     }
     SvcFileReply r;
     r.body.u64(sp::tag::FILE_OPEN_reply::size, (uint64_t)st.st_size);
@@ -347,7 +361,7 @@ SvcFileReply SvcBroker::mkdir(const LinkBody& b)
     std::string rel = b.str("path"), leaf;
     if (!svc_rel_ok(rel, false))
         return fail(sp::err::badValue);
-    if (free_bytes() < floor_)
+    if (room() < floor_)
         return fail(sp::err::noSpace);
     fat();
     int owned;
@@ -475,22 +489,31 @@ SvcFileReply SvcBroker::stat_path(const LinkBody& b)
     return r;
 }
 
-void SvcBroker::track(const std::string& rel, int fd)
+void SvcBroker::track(const std::string& rel, int fd, uint64_t reserve)
 {
     struct stat st;
     if (fstat(fd, &st) != 0)
         return;
+    uint64_t alloc = (uint64_t)st.st_blocks * 512;
     for (auto it = tracks_.begin(); it != tracks_.end(); ++it)
         if (it->dev == st.st_dev && it->ino == st.st_ino) {
             Track t = *it;
             t.rel = rel;
+            if (reserve) {
+                t.reserve = reserve;
+                t.start = alloc;
+                t.seen = false;
+            }
             tracks_.erase(it);
             tracks_.push_back(t);
             return;
         }
     if (tracks_.size() >= kTracks)
         tracks_.pop_front();
-    tracks_.push_back({rel, st.st_dev, st.st_ino, (uint64_t)st.st_size, (uint64_t)st.st_blocks * 512});
+    Track t{rel, st.st_dev, st.st_ino, (uint64_t)st.st_size, alloc};
+    t.reserve = reserve;
+    t.start = alloc;
+    tracks_.push_back(t);
 }
 
 bool SvcBroker::stat(uint64_t* growth, uint64_t* free, const std::string& fds)
@@ -522,6 +545,14 @@ bool SvcBroker::stat(uint64_t* growth, uint64_t* free, const std::string& fds)
         sum += std::max<uint64_t>(size > t.base ? size - t.base : 0, alloc > t.alloc ? alloc - t.alloc : 0);
         t.base = size;
         t.alloc = alloc;
+        if (t.left() && !fds.empty()) {
+            if (!read)
+                held = held_sizes(fds);
+            read = true;
+            if (t.seen && !held.count({t.dev, t.ino}))
+                t.reserve = 0;
+            t.seen = true;
+        }
         keep.push_back(t);
     }
     tracks_.swap(keep);

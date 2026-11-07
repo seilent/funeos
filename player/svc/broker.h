@@ -39,6 +39,8 @@ public:
     bool stat(uint64_t* growth, uint64_t* free, const std::string& fds = "");
     size_t writes() const { return tracks_.size(); }
     bool wrote() const { return wrote_; }
+    void set_other(const SvcBroker* o) { other_ = o; }
+    uint64_t booked() const;
 
 private:
     int root();
@@ -54,7 +56,8 @@ private:
     SvcFileReply list(const LinkBody& b);
     SvcFileReply stat_path(const LinkBody& b);
     uint64_t free_bytes();
-    void track(const std::string& rel, int fd);
+    uint64_t room();
+    void track(const std::string& rel, int fd, uint64_t reserve);
 
     std::string card_dir_, id_;
     uint64_t floor_ = 0;
@@ -66,8 +69,16 @@ private:
         dev_t dev;
         ino_t ino;
         uint64_t base, alloc;
+        uint64_t reserve = 0, start = 0;
+        bool seen = false;
+        uint64_t left() const
+        {
+            uint64_t used = alloc > start ? alloc - start : 0;
+            return reserve > used ? reserve - used : 0;
+        }
     };
     std::deque<Track> tracks_;
+    const SvcBroker* other_ = nullptr;
     bool wrote_ = false;
 };
 

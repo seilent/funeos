@@ -9,6 +9,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <thread>
 #include <utility>
@@ -48,12 +49,15 @@ public:
     virtual pid_t spawn(SvcSpawn& s) { return svc_spawn(s); }
     virtual bool reap(pid_t pid, int* status);
     virtual void kill(pid_t pid);
+    virtual void term(pid_t pid);
     virtual void kill_uid(uid_t uid);
     virtual std::vector<pid_t> pids(uid_t uid);
     virtual std::vector<SvcIpcObj> ipc(uid_t uid);
     virtual void ipc_remove(const SvcIpcObj& o);
     virtual uint64_t free_bytes(const std::string& path);
     virtual bool read_only(const std::string& path);
+    virtual uid_t owner(const struct stat& st, const char* name);
+    virtual dev_t device(const struct stat& st, const char* name);
 
     std::string proc = "/proc", sysvipc = "/proc/sysvipc";
 };
@@ -83,6 +87,8 @@ struct SvcPaths {
 };
 
 constexpr size_t kSvcJobsMax = 64;
+constexpr size_t kSvcRunsMax = 2;
+constexpr size_t kSvcAppEventsMax = 64;
 constexpr size_t kSvcLyricMisses = 1024, kSvcLyricAsks = 128;
 constexpr int kSvcAskTries = 3;
 constexpr int64_t kSvcTracksSaveMs = 2000;
@@ -142,7 +148,27 @@ enum SvcNeed : uint32_t {
     kNeedEvents = 32,
     kNeedBrowse = 64,
     kNeedFavorite = 128,
+    kNeedCanvas = 256,
 };
+
+constexpr uint32_t kSvcNeedKeep = kNeedItem | kNeedDownload;
+constexpr uint32_t kSvcNeedWork = kNeedEvents;
+
+enum class SvcAppEventKind : uint8_t { Admitted, RefusedMemory, RefusedBusy, Refused, Started, FirstFrame, Exit };
+
+enum class SvcExitWhy : uint8_t { Crash, Exited, Limits, Fault, Lowmem, Timeout, Closed };
+
+struct SvcAppEvent {
+    std::string id;
+    uint32_t gen = 0;
+    SvcAppEventKind kind = SvcAppEventKind::Admitted;
+    SvcExitWhy why = SvcExitWhy::Crash;
+    int restarts_left = 0;
+    std::string busy_id, reason;
+    bool busy_ends = false;
+};
+
+const char* svc_exit_name(SvcExitWhy w);
 
 enum class SvcPhase : uint8_t { Off, Hello, Ready, Quit, Kill };
 
@@ -156,7 +182,7 @@ struct SvcInfo {
     bool clearing = false, builtin = false, card = false;
     bool locked = false, removing = false, dl_hold = false;
     uint32_t downloads = 0, queued = 0;
-    int exits = 0, starts = 0;
+    int exits = 0, starts = 0, restarts_left = 0;
     int8_t signed_in = -1;
     bool logging_out = false, counted = false, forgetting = false, up = false, on = false, other_run = false;
     bool other_login = false;
@@ -191,6 +217,9 @@ public:
     void on_child() { child_ = true; }
 
     void need(const std::string& id, uint32_t why, bool on, int64_t now);
+    void canvas_open(const std::string& id, int64_t now);
+    void canvas_close(const std::string& id, int64_t now);
+    std::vector<SvcAppEvent> take_app_events();
     void set_enabled(bool on, int64_t now);
     bool enabled() const { return enabled_; }
     bool clear(const std::string& id);
@@ -349,7 +378,7 @@ private:
         int64_t need_end = -1, retry_at = 0;
         std::deque<int64_t> exits;
         bool stopped = false, refused = false, forgetting = false, forgotten = false;
-        bool clearing = false, wiped = false;
+        bool clearing = false, wiped = false, waiting = false;
         int clear_uid = -1;
         int starts = 0;
         std::string why;
@@ -423,7 +452,7 @@ private:
         enum Kind {
             Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean, List, Lyrics, TracksLoad,
             TracksGet, TracksPut, TracksKeep, Events, Prefs, Art, ArtLoad, ArtDrop, Pending, ForgetStep, KeysTxt, KeysDel,
-            Count
+            HashClose, Count
         } kind = File;
         uint32_t gen = 0, holds = 0;
         int uid = -1, step = 0;
@@ -467,32 +496,49 @@ private:
     };
 
     Slot& slot(const std::string& id);
+    Run* run_of(const std::string& id) const;
+    Run* run_gen(uint32_t gen) const;
+    Run* victim(int cls) const;
+    const Run* blocker() const;
+    bool quitting() const;
+    bool admit(const std::string& id, const SvcManifest& m, const Run* gone = nullptr) const;
+    void start_next(int64_t now);
+    void evict(Run& r, int64_t now);
+    void refuse_user(const std::string& id, Slot& s, SvcAppEventKind k, int64_t now);
+    void drop_user(const std::string& id, Slot& s, const char* why, int64_t now);
+    void app_event(const Run& r, SvcAppEventKind k);
+    void app_refused(const std::string& id, const std::string& why);
+    void push_event(SvcAppEvent&& e);
+    void mem_poll(int64_t now);
+    void net_drop(Run& r);
     void begin(const std::string& id, Slot& s, int64_t now);
     bool ready(const std::string& id, Slot& s, const SvcManifest& m, int64_t now);
     void verified(Done& d, int64_t now);
     void launch(const std::string& id, Slot& s, Done& d, int64_t now);
-    void stop(const char* why, uint8_t reason, bool counted, int64_t now);
-    void kill_run(const char* why, bool counted, int64_t now);
-    void finish(int64_t now);
+    void stop(Run& r, const char* why, uint8_t reason, bool counted, int64_t now);
+    void kill_run(Run& r, const char* why, bool counted, int64_t now);
+    void finish(Run& r, int64_t now);
     void sweep(int uid);
     void io_sweep(int uid, Done& d);
     void io_sample(int uid, Done& d);
-    void judge(const Done& d, int64_t now);
-    void read_run(int64_t now);
-    void handle(SvcMessage& m, int64_t now);
-    void send(uint8_t type, uint8_t flags, uint16_t seq, const LinkWriter& w, int fd = -1);
-    void reply_error(uint8_t type, uint16_t seq, uint8_t code);
-    void push_env(bool all);
-    void push_wants();
-    void push_plays();
-    void attach_streams();
+    void judge(Run& r, const Done& d, int64_t now);
+    void read_run(Run& r, int64_t now);
+    void handle(Run& r, SvcMessage& m, int64_t now);
+    void send(Run& r, uint8_t type, uint8_t flags, uint16_t seq, const LinkWriter& w, int fd = -1);
+    void reply_error(Run& r, uint8_t type, uint16_t seq, uint8_t code);
+    void push_env(Run& r, bool all);
+    void push_envs();
+    void push_wants(Run& r);
+    void push_plays(Run& r);
+    void attach_streams(Run& r);
     void detach_streams(Run& r);
     void wake_main();
-    void read_log(bool flush);
-    void log_line(const std::string& line, bool force = false);
-    void sample(int64_t now);
+    void read_log(Run& r, bool flush);
+    void log_line(Run& r, const std::string& line, bool force = false);
+    void sample(Run& r, int64_t now);
     bool post(Job j);
-    void run_fault(SvcFault f, int64_t now);
+    void deliver(Done&& d);
+    void run_fault(Run& r, SvcFault f, int64_t now);
     void flush_events(bool quit = false);
     void post_keep();
     bool events_want(const std::string& id, int64_t now);
@@ -500,6 +546,7 @@ private:
     int64_t boot_now() const;
     void take_done(int64_t now);
     void io_loop();
+    void hash_loop();
     void writer_loop();
     void wake_writer();
     bool card_ok() const;
@@ -515,7 +562,7 @@ private:
     void act_answer(const std::string& id, const ActAsk& a, SvcActErr e);
     void act_poll(int64_t now);
     void act_reply(Run& r, const SvcMessage& m, int64_t now);
-    void push_acts();
+    void push_acts(Run& r);
     bool dl_on(const std::string& id) const;
     bool dl_want(const std::string& id, const Slot& s) const;
     void dl_stat(const std::string& id, Slot& s);
@@ -532,7 +579,7 @@ private:
     void fav_drop(const std::string& id, Slot& s, SvcFavErr e);
     void fav_poll(int64_t now);
     void fav_reply(Run& r, const SvcMessage& m, int64_t now);
-    void push_favs();
+    void push_favs(Run& r);
     void login_poll(int64_t now);
     void keys_poll(int64_t now);
     void keys_txt_poll();
@@ -541,7 +588,7 @@ private:
     void keys_note(const std::string& id, SvcKeysImport k, int n);
     void login_wipe(Slot& s);
     void keys_end(const std::string& id, Slot& s, SvcKeysResult r, int64_t now);
-    void push_pages();
+    void push_pages(Run& r);
     bool art_on(const std::string& id) const;
     bool art_missed(Slot& s, const std::string& ref, int64_t now);
     void art_miss(Slot& s, const std::string& ref, int64_t now);
@@ -551,12 +598,13 @@ private:
     void lyric_miss(Slot& s, uint64_t key, int64_t now);
     bool art_want(Slot& s, ArtWant w);
     bool art_out(Slot& s, const std::string& id, const ArtWant& w);
-    void art_ask(int64_t now);
+    void art_ask(Run& r, int64_t now);
+    void art_asks(int64_t now);
     void art_send(Run& r, uint32_t offset, int64_t now);
-    void art_data(SvcMessage& m, int64_t now);
-    void art_error(uint8_t code, int64_t now);
-    void art_end(bool keep, bool count, int64_t now);
-    void art_complete(int64_t now);
+    void art_data(Run& r, SvcMessage& m, int64_t now);
+    void art_error(Run& r, uint8_t code, int64_t now);
+    void art_end(Run& r, bool keep, bool count, int64_t now);
+    void art_complete(Run& r, int64_t now);
     void art_poll(int64_t now);
     void art_trim(const std::string& id, Slot& s, const std::string& keep);
     void art_drop(Slot& s);
@@ -566,14 +614,14 @@ private:
     SvcOps* ops_;
     SvcUids uids_;
     std::map<std::string, Slot> slots_;
-    std::unique_ptr<Run> run_;
+    std::vector<std::unique_ptr<Run>> runs_;
     std::vector<std::shared_ptr<Pipes>> retired_;
     uint32_t gen_ = 0, verify_gen_ = 0;
-    std::string verify_id_;
+    std::string verify_id_, slot_for_;
     int64_t now_ = 0;
     int ep_ = -1;
     bool started_ = false, child_ = false, down_ = false;
-    bool enabled_ = false, listed_ = false, card_shown_ = false, txt_edge_ = false;
+    bool enabled_ = false, listed_ = false, cleaned_ = false, card_shown_ = false, txt_edge_ = false;
     uint64_t txt_key_ = 0;
     std::vector<SvcListed> builtin_;
     uint32_t rev_ = 1, page_seq_ = 0, fav_seq_ = 0;
@@ -582,13 +630,17 @@ private:
     std::vector<SvcActReply> acts_;
     std::vector<SvcRefresh> refresh_;
     std::vector<SvcNote> notes_;
+    std::vector<SvcAppEvent> app_events_;
     uint32_t act_seq_ = 0;
+    int net_holds_ = 0, low_reads_ = 0, hard_reads_ = 0;
+    int64_t mem_at_ = 0;
 
     bool holding_ = false, card_mounted_ = false, card_writable_ = false, card_masked_ = false;
     std::string card_dir_;
     uint64_t card_key_ = 0;
-    uint64_t close_posted_ = 0, close_done_ = 0;
+    uint64_t close_posted_ = 0, close_done_ = 0, hclose_posted_ = 0, hclose_done_ = 0;
     int sweeps_out_ = 0;
+    std::multiset<int> sweep_uids_;
     std::map<int, pid_t> live_uids_;
     int64_t held_check_at_ = 0;
     size_t io_peak_ = 0;
@@ -608,9 +660,10 @@ private:
 
     mutable std::mutex jmu_;
     std::condition_variable jcv_;
-    std::deque<Job> jobs_;
+    std::deque<Job> jobs_, hjobs_;
     std::deque<Done> done_;
-    std::thread io_;
+    std::condition_variable hcv_;
+    std::thread io_, hash_;
     int io_fd_ = -1;
     std::atomic<bool> io_card_{false};
     std::atomic<uint32_t> holds_{0};
@@ -621,8 +674,8 @@ private:
         std::lock_guard<std::mutex> l(key_mu_);
         return io_key_;
     }
-    std::atomic<uint32_t> live_gen_{0};
-    std::atomic<pid_t> live_pid_{0};
+    std::atomic<uint32_t> live_gen_[kSvcRunsMax] = {};
+    std::atomic<pid_t> live_pid_[kSvcRunsMax] = {};
 
     std::map<std::string, std::shared_ptr<RemoteHub>> hubs_;
     SvcEvents events_;

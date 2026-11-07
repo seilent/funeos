@@ -15,6 +15,8 @@ class Marks;
 class Player;
 
 std::string svc_run_word(const SvcInfo& i, bool needs_card);
+std::string svc_app_word(const SvcInfo& i, const SvcListed& l);
+std::vector<SvcAppView> svc_apps(const SvcManager& svc);
 void svc_keep(SvcManager& m, const Player& player, const Marks& marks);
 StreamModel svc_stream(const SvcManager& svc);
 

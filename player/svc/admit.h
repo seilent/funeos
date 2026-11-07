@@ -1,0 +1,33 @@
+#pragma once
+#include <cstdint>
+
+#include "proto.h"
+
+namespace fd {
+
+struct SvcFloors {
+    uint8_t board;
+    uint32_t start_kb, stop_kb, hard_kb;
+    uint32_t frame_bytes;
+};
+
+constexpr SvcFloors kSvcFloors[] = {
+    {svcproto::val::BOARD::v1, 5360, 3072, 2048, 240 * 320 * 2},
+    {svcproto::val::BOARD::r1, 4724, 3072, 2048, 480 * 800 * 2},
+    {svcproto::val::BOARD::a105, 8192, 4096, 2048, 720 * 1280 * 4},
+};
+
+constexpr uint32_t kSvcLuaHostKb = 1024;
+constexpr uint8_t kSvcLowMemoryMinor = 14;
+
+constexpr const SvcFloors& svc_floors(uint8_t board)
+{
+    for (const SvcFloors& f : kSvcFloors)
+        if (f.board == board)
+            return f;
+    return kSvcFloors[2];
+}
+
+constexpr uint64_t svc_frames_kb(const SvcFloors& f) { return (2ull * f.frame_bytes + 1023) / 1024; }
+
+}

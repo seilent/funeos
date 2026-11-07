@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../ipc.h"
+#include "demo.h"
 
 namespace fd {
 
@@ -79,6 +80,7 @@ class DemoServer {
 public:
     explicit DemoServer(int fd) : fd_(fd) {}
     void set_identity(const std::string& v) { ident_ = v; }
+    void set_id(const std::string& v) { id_ = v; }
     void set_drip(bool on) { drip_ = on; }
     void set_sized(bool on) { sized_ = on; }
     void set_lengths(bool on) { lengths_ = on; }
@@ -132,6 +134,7 @@ private:
 
     int fd_;
     std::string ident_ = "1";
+    std::string id_ = kSvcDemoId;
     bool drip_ = false, sized_ = true, changes_ = false, cross_ = false, timed_ = true, starve_ = false, lengths_ = true;
     bool marks_ = false, log_ = false, reports_ = false;
     uint32_t report_seq_ = 0;

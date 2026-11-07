@@ -244,7 +244,7 @@ size_t DemoBytes::read(uint64_t off, uint8_t* dst, size_t n)
     return done;
 }
 
-std::string DemoServer::identity(uint64_t key) const { return svc_track_path(kSvcDemoId, key) + "/" + ident_; }
+std::string DemoServer::identity(uint64_t key) const { return svc_track_path(id_, key) + "/" + ident_; }
 
 void DemoServer::put(uint8_t type, const LinkWriter& w) { out_.push_back(svc_packet(type, 0, 0, w)); }
 
@@ -285,7 +285,7 @@ void DemoServer::handle(const SvcMessage& m)
         Stream s;
         s.gen = ++gens_;
         std::string sid;
-        if (!svc_track_key(m.body.str("path"), sid, s.key) || sid != kSvcDemoId || !demo_track(s.key, s.t)) {
+        if (!svc_track_key(m.body.str("path"), sid, s.key) || sid != id_ || !demo_track(s.key, s.t)) {
             end(id, s.gen, sp::val::END_STATUS::failed, "not found");
             return;
         }

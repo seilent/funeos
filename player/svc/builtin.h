@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -18,6 +19,7 @@ struct SvcVerified {
 struct SvcListed {
     std::string id, why;
     SvcManifest manifest;
+    SvcManifestError fit = SvcManifestError::None;
     bool dev = false;
 };
 
@@ -37,7 +39,8 @@ struct SvcImageDirs {
     uid_t owner = 0;
 };
 
-bool svc_remove_tree(int at, const char* name);
+bool svc_remove_tree(int at, const char* name,
+                     const std::function<dev_t(const struct stat&, const char*)>& device = nullptr);
 
 class SvcBrokerOps {
 public:

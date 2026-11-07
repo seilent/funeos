@@ -77,6 +77,7 @@ enum class SvcManifestError : uint8_t {
     Key,
     Api,
     Tls,
+    Memory,
 };
 
 const char* svc_manifest_error_name(SvcManifestError e);

@@ -48,7 +48,8 @@ void* mapped = nullptr;
 std::atomic<bool> spinning{false};
 std::atomic<int> grow_fd{-1};
 std::atomic<bool> in_place{false};
-bool flooding = false, writing = false;
+bool flooding = false, writing = false, reserving = false;
+int reserved_fd = -1;
 int burst_ok = 0, burst_busy = 0;
 uint64_t written = 0;
 DemoServer* server = nullptr;
@@ -67,6 +68,8 @@ bool deafened = false, dropped = false, pkce_login = false, store_clear = false,
 int prefs_seen = 0;
 std::map<std::string, std::string> prefs_now;
 uint16_t store_out = 0;
+uint8_t hello_minor = (uint8_t)sp::minor;
+bool quit_log = false;
 uint64_t hello_feats = uint64_t(1) << sp::feature::storeClear | uint64_t(1) << sp::feature::heldKeys |
                        uint64_t(1) << sp::feature::loginRedirect | uint64_t(1) << sp::feature::role |
                        uint64_t(1) << sp::feature::marks | uint64_t(1) << sp::feature::favoriteKeys;
@@ -325,6 +328,8 @@ void start(const std::string& mode)
         abort();
     } else if (mode == "exit") {
         _exit(3);
+    } else if (mode == "close") {
+        _exit(0);
     } else if (mode == "artpush") {
         art_push();
     } else if (mode == "hangup") {
@@ -507,7 +512,14 @@ void reply(const SvcMessage& m, int f)
     }
     wait_seq = 0;
     bool err = m.frame.flags & sp::flagError;
-    if (m.frame.type == sp::msg::FILE_OPEN) {
+    if (m.frame.type == sp::msg::FILE_OPEN && reserving) {
+        reserving = false;
+        if (err && f >= 0)
+            close(f);
+        else if (f >= 0)
+            reserved_fd = f;
+        notice("reserve", err ? "refused " + std::to_string(m.body.u("code")) : "ok");
+    } else if (m.frame.type == sp::msg::FILE_OPEN) {
         if (err && f >= 0)
             close(f);
         opened(err ? -1 : f);
@@ -1002,6 +1014,8 @@ void handle(const SvcMessage& m, int f)
             send(sp::msg::PING, (uint8_t)sp::flagReply, m.frame.seq, LinkWriter());
         break;
     case sp::msg::QUIT:
+        if (quit_log)
+            fprintf(stderr, "quit reason %u\n", (unsigned)m.body.u("reason"));
         if (dl_mode == "quitstatus") {
             status_last = -1000000;
             dl_removing = true;
@@ -1048,6 +1062,20 @@ void handle(const SvcMessage& m, int f)
             }
             if (b.str("key") == "dl")
                 dl_pref(b.str("value"));
+            if (b.str("key") == "net") {
+                LinkWriter w;
+                w.flag(sp::tag::NET_HOLD::hold, b.str("value") == "on")
+                    .u8(sp::tag::NET_HOLD::reason, sp::val::HOLD_REASON::stream);
+                send(sp::msg::NET_HOLD, 0, ++seq, w);
+            }
+            if (b.str("key") == "reserve") {
+                LinkWriter w;
+                w.str(sp::tag::FILE_OPEN::path, "res.bin")
+                    .u8(sp::tag::FILE_OPEN::mode, sp::val::FILE_MODE::create)
+                    .u64(sp::tag::FILE_OPEN::reserve, strtoull(b.str("value").c_str(), nullptr, 10));
+                reserving = true;
+                ask(sp::msg::FILE_OPEN, w);
+            }
             if (b.str("key") == "logout") {
                 logout_mode = b.str("value");
                 if (logout_mode == "release" && logout_held) {
@@ -1313,6 +1341,9 @@ int main(int argc, char** argv)
     if (argc == 4 && strcmp(argv[1], "manifest") == 0)
         return write_manifest(argv[2], argv[3]);
     prctl(PR_SET_NAME, "funeos-svcdemo", 0, 0, 0);
+    std::string id = kSvcDemoId;
+    if (argc > 0 && strncmp(argv[0], "funeos-", 7) == 0 && svc_id_ok(argv[0] + 7))
+        id = argv[0] + 7;
     signal(SIGPIPE, SIG_IGN);
     SvcMessage first;
     int f;
@@ -1331,6 +1362,10 @@ int main(int argc, char** argv)
                 hello_feats = 0;
             if (b.str("key") == "dumpable" && v == "1")
                 dumpable = true;
+            if (b.str("key") == "minor")
+                hello_minor = (uint8_t)atoi(v.c_str());
+            if (b.str("key") == "quitlog" && v == "1")
+                quit_log = true;
         }
     }
     if (!dumpable)
@@ -1340,13 +1375,14 @@ int main(int argc, char** argv)
     LinkWriter h;
     h.u32(sp::tag::HELLO::magic, (uint32_t)sp::magic)
         .u8(sp::tag::HELLO::major, (uint8_t)sp::major)
-        .u8(sp::tag::HELLO::minor, (uint8_t)sp::minor)
+        .u8(sp::tag::HELLO::minor, hello_minor)
         .u64(sp::tag::HELLO::features, hello_feats)
-        .str(sp::tag::HELLO::id, kSvcDemoId)
+        .str(sp::tag::HELLO::id, id)
         .u32(sp::tag::HELLO::version, kSvcDemoVersion);
     send(sp::msg::HELLO, (uint8_t)sp::flagWant, ++seq, h);
     std::vector<char> chunk(kMiB, 'c');
     DemoServer streams(kData);
+    streams.set_id(id);
     streams.set_reports(true);
     server = &streams;
     bool busy = false;

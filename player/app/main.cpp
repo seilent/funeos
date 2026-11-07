@@ -4307,6 +4307,35 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 acts.push_back({ev, [&app](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
             end = ev + num(1, 500);
         }
+    } else if (kind == "lock") {
+        Prefs pr = shot_prefs.get();
+        pr.screen_lock = true;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+        int at = now_playing(1, 1);
+        acts.push_back({at, [&app](int t) { app.screen_off(t); }});
+        acts.push_back({at + 500, [&app](int t) { app.wake(t); }});
+        std::string how = f.size() > 2 ? f[2] : "";
+        int t0 = at + 500 + num(1, 500);
+        end = t0;
+        fx x = fx_int(120), y0 = tok::canvasH - fx_int(30);
+        if (how == "drag") {
+            fx dy = fx_int(num(3, 100));
+            std_ev(t0, Ev::TouchDown, x, y0);
+            std_ev(t0 + kStep, Ev::TouchMove, x, y0 - dy / 2);
+            std_ev(t0 + 2 * kStep, Ev::TouchMove, x, y0 - dy);
+            end = t0 + 3 * kStep;
+        } else if (how == "commit" || how == "spring") {
+            bool commit = how == "commit";
+            int n = commit ? 6 : 20;
+            fx dy = commit ? tok::canvasH * 3 / 5 : fx_int(30);
+            std_ev(t0, Ev::TouchDown, x, y0);
+            for (int i = 1; i <= n; i++)
+                std_ev(t0 + i * kStep, Ev::TouchMove, x, y0 - dy * i / n);
+            int up = t0 + n * kStep + (commit ? 0 : 200);
+            std_ev(up, Ev::TouchUp, x, y0 - dy);
+            end = up + num(3, 100);
+        }
     } else if (kind == "clock") {
         std::vector<std::string> fl(f.size() > 2 ? f.begin() + 2 : f.end(), f.end());
         auto has = [&fl](const char* w) { return std::find(fl.begin(), fl.end(), w) != fl.end(); };

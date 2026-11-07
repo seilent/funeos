@@ -269,7 +269,7 @@ App::App(Fonts& fonts, TileCache& tiles)
       rows_(kPortraitW), cols_(kPortraitH), np_(fonts, tiles, glyphs_),
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
-      saver_(fonts), qp_(fonts, tiles), bt_page_(fonts, glyphs_), usb_dac_page_(fonts),
+      saver_(fonts), lock_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), usb_dac_page_(fonts),
       pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_), stream_page_(fonts, tiles, glyphs_),
       svc_page_(fonts, tiles, glyphs_, SvcPage::Mode::Hub), svc_artist_(fonts, tiles, glyphs_, SvcPage::Mode::Artist),
       svc_album_(fonts, tiles, glyphs_, SvcPage::Mode::Album), svc_login_(fonts, tiles, glyphs_)
@@ -338,6 +338,7 @@ void App::start(int64_t now)
     np_.set_phone(&phone_view_, bt_present_ ? &tap_ : nullptr);
     np_.set_art(&art_);
     np_.set_lyrics(&lyrics_);
+    lock_.set_phone_art(&art_, &phone_);
     artist_.start();
     album_.start();
     queue_.start();
@@ -603,7 +604,7 @@ void App::render_menu_layer(int64_t now, int watermark_a, int64_t press_at)
 
 void App::ensure_sprites(int64_t now)
 {
-    if (over_ != Over::None || pan_moving_ || pan_drag_ || (!peek_stale_ && !menu_stale_))
+    if (over_ != Over::None || lock_shown_ || pan_moving_ || pan_drag_ || (!peek_stale_ && !menu_stale_))
         return;
     fonts_.begin_frame(-1);
     if (qp_front_ && menu_stale_) {
@@ -1288,7 +1289,7 @@ void App::qp_level(bool all)
 bool App::prebuild_due(int64_t now) const
 {
     if (!board::kMipPan || !prebuild_on_ || phase_ != Phase::Home || over_ != Over::None || pan_moving_ || pan_drag_ ||
-        finger_ || off_ || saver_.shown() || !prefs().quickplay || home_moving(now))
+        finger_ || off_ || saver_.shown() || lock_shown_ || !prefs().quickplay || home_moving(now))
         return false;
     bool qp = (!qp_ready(!qp_front_) || (qpb_.ok && qpb_.rev != tiles_.rev())) && !qp_.scrolling();
     if (qp_front_)
@@ -4318,7 +4319,7 @@ void App::lyrics_follow(int64_t now)
         art = tiles_.track(player_->track(), std_px(tok::npArt)) || !tiles_.pending();
     if (!lyrics_follow_due())
         return;
-    if (off_ || saver_.shown()) {
+    if (off_ || saver_.shown() || lock_shown_) {
         np_.set_lyrics_mode(!np_.lyrics_mode());
         np_.set_dim(np_.lyrics_shown(), 0);
         return;
@@ -4724,7 +4725,7 @@ void App::snapshot_state(int64_t now)
         ensure_sprites(now);
 }
 
-void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool chrome)
+void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool chrome, bool under)
 {
     fonts_.begin_frame(-1);
     Canvas c(dst);
@@ -4736,11 +4737,16 @@ void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool
         c.blit(boot_preview_, 0, 0);
         return;
     }
+    if (lock_shown_ && !under && !saver_.shown()) {
+        lock_.render(c, now);
+        lock_.invalidate();
+        return;
+    }
     if (kbd_.active()) {
         kbd_.render(c, fonts_, hide_focus);
         return;
     }
-    if (saver_.shown()) {
+    if (saver_.shown() && !under) {
         saver_.render(c, now);
         saver_.invalidate();
         return;
@@ -4773,7 +4779,7 @@ void App::begin_overlay(Over k, int64_t now)
     ensure_sprites(now);
     over_ = k;
     guard_down_at_ = -1;
-    over_nav_ = nav_here();
+    over_nav_ = nav_here() && !lock_shown_;
     fx bottom = surface_bottom();
     menu_.set_frame(px(tok::statusTop + tok::statusHeight), px(bottom));
     kbd_.set_bottom(bottom, ppu());
@@ -5009,7 +5015,7 @@ bool App::confirm_dialog() const
     }
 }
 
-void App::dialog_dismiss(int64_t now)
+void App::dialog_cancel(int64_t now)
 {
     discard_slot_ = -1;
     if (dialog_ == DialogKind::BootLogo)
@@ -5020,6 +5026,11 @@ void App::dialog_dismiss(int64_t now)
         pair_answer(false);
     if (dialog_ == DialogKind::SvcKeys)
         keys_answer(false);
+}
+
+void App::dialog_dismiss(int64_t now)
+{
+    dialog_cancel(now);
     close_overlay(now);
 }
 
@@ -5535,6 +5546,349 @@ void App::draw_saver(int64_t now, Presenter& p)
     saver_.render(c, now, r);
     toast_drawn_ = toast_.visible(now);
     if (toast_drawn_) {
+        c.set_clip(r);
+        toast_.draw(c, fonts_, now);
+    }
+    p.present(r);
+}
+
+void App::lock_show(int64_t now)
+{
+    if (over_ == Over::Keyboard) {
+        over_ = Over::None;
+        over_moving_ = over_closing_ = false;
+    }
+    lock_armed_ = false;
+    lock_shown_ = lock_sheet_ = lock_under_ = true;
+    lock_text();
+    lock_.set_ground(np_.backdrop_ref());
+    lock_.show(now);
+    lock_sig_ = lock_sig();
+    lock_gen_ = lock_gen();
+}
+
+void App::lock_hide()
+{
+    lock_shown_ = false;
+    lock_armed_ = true;
+    lock_.rest();
+    saver_cover_drop();
+}
+
+void App::lock_end()
+{
+    lock_shown_ = lock_armed_ = false;
+    lock_.rest();
+    menu_stale_ = peek_stale_ = true;
+    saver_cover_drop();
+    full_redraw();
+}
+
+void App::lock_text()
+{
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    uint32_t t = player_ ? player_->track() : kNone;
+    if (phone_track_) {
+        lock_.set_track(kNone, phone_view_.title, phone_view_.artist, "from " + phone_view_.name, true);
+    } else if (lib && t < lib->tracks()) {
+        const LibTrack& tr = lib->track(t);
+        lock_.set_track(t, lib->str(tr.title), lib->str(tr.artist),
+                        tr.album < lib->albums() ? lib->str(lib->album(tr.album).title) : "", false);
+    } else if (remote_track(t)) {
+        TrackView v = player_->info(t);
+        lock_.set_track(kNone, v.title, v.artist, v.album, false);
+    } else {
+        lock_.set_track(kNone, "", "", "", false);
+    }
+    std::string line;
+    if (!phone_track_ && lib && t == lyrics_.track && !lyrics_.pending && !lyr_hidden_ && !lyrics_.lines.empty()) {
+        int i = lrc_at(lyrics_.lines, player_->position_ms());
+        if (i >= 0)
+            line = lyrics_.lines[(size_t)i].text;
+    }
+    lock_.set_lyric(line, lyric_line_dir(line, lyr_dir_), lyr_dir_ == Dir::Rtl, now_);
+    lock_.set_lyric_on(prefs().saver_lyrics);
+    lock_.set_drift_on(prefs().saver_drift);
+    lock_.set_clock(clock_text());
+}
+
+uint64_t App::lock_sig() const
+{
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    mix((uint64_t)phase_);
+    mix(qp_front_);
+    for (const StackEntry& e : stack_)
+        mix((uint64_t)e.id + 1);
+    return h;
+}
+
+uint64_t App::lock_gen() const
+{
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    mix(full_gen_);
+    mix(player_ ? player_->track() : kNone);
+    mix(np_.lyrics_shown());
+    mix(phone_track_ ? (uint64_t)lock_.text_gen() + 1 : 0);
+    return h;
+}
+
+void App::lock_check()
+{
+    uint64_t s = lock_sig(), g = lock_gen();
+    if (s != lock_sig_)
+        lock_sheet_ = lock_under_ = true;
+    if (g != lock_gen_)
+        lock_under_ = true;
+    lock_sig_ = s;
+    lock_gen_ = g;
+}
+
+bool App::lock_keeps() const
+{
+    if (over_ == Over::Guard)
+        return true;
+    if (over_ != Over::Dialog)
+        return false;
+    switch (dialog_) {
+    case DialogKind::Power:
+    case DialogKind::Usb:
+    case DialogKind::Leave:
+    case DialogKind::Update:
+    case DialogKind::PairCode:
+    case DialogKind::ImportSettings:
+    case DialogKind::SvcKeys:
+#ifdef FD_BOARD_A105
+    case DialogKind::BootAndroid:
+#endif
+        return true;
+    default:
+        return false;
+    }
+}
+
+void App::lock_drop(int64_t now)
+{
+    if (over_ == Over::PullDown) {
+        pull_.dismiss();
+    } else if (over_ == Over::Adjust) {
+        adj_ = Adj::None;
+        adj_hud_.drop();
+    } else if (over_ == Over::Jump) {
+        jump_.stop_scroll();
+    } else if (over_ == Over::Dialog) {
+        dialog_cancel(now);
+    }
+    over_ = Over::None;
+    over_moving_ = over_closing_ = rise_tag_ = false;
+    full_redraw();
+    motion_end(now);
+}
+
+void App::render_page_under(int64_t now)
+{
+    snapshot_state(now);
+    {
+        prof::Scope pl(prof::Layer0);
+        render_snapshot(layer_[0].surface(), now, false, true, true);
+    }
+    fonts_.begin_frame(kGlyphCap);
+    lock_under_ = false;
+    lock_unders_++;
+    lock_sig_ = lock_sig();
+    lock_gen_ = lock_gen();
+}
+
+void App::lock_layers(int64_t now)
+{
+    if (lock_seq_ != frame_seq_)
+        lock_sheet_ = lock_under_ = true;
+    lock_seq_ = frame_seq_;
+    if (turning()) {
+        turn_land(now);
+        lock_sheet_ = lock_under_ = true;
+    }
+    lock_check();
+    if (lock_sheet_) {
+        prof::Scope pl(prof::Layer1);
+        fonts_.begin_frame(-1);
+        Canvas lc(layer_[1].surface());
+        lock_.render(lc, now);
+        fonts_.begin_frame(kGlyphCap);
+        lock_sheet_ = false;
+        lock_sheets_++;
+    }
+    if (lock_under_)
+        render_page_under(now);
+}
+
+void App::lock_touch(const Event& in, int64_t now)
+{
+    Scope scope(Fit::Kept, "lock");
+    Event e = scoped(in);
+    if (e.kind == Ev::TouchDown)
+        lock_.down(e.px_y, e.x, e.y, e.ms, now);
+    else if (e.kind == Ev::TouchMove)
+        lock_.move(e.px_y, e.y, e.ms);
+    else
+        lock_.up(e.px_y, e.x, e.y, e.ms, now);
+}
+
+bool App::lock_event(const Event& e, int64_t now)
+{
+    if (!lock_shown_)
+        return false;
+    bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
+    if (touch && lock_.dragging()) {
+        swipe_watched_ = true;
+        lock_touch(e, now);
+        return true;
+    }
+    if (lock_keeps() || (touch && over_ == Over::Volume))
+        return false;
+    if (e.kind == Ev::TouchDown && over_ != Over::None)
+        lock_drop(now);
+    int hb = hold_bit(e.kind);
+    bool hold_end = e.kind == Ev::PrevHoldEnd || e.kind == Ev::NextHoldEnd || e.kind == Ev::RemoteRewEnd ||
+                    e.kind == Ev::RemoteFfEnd;
+    if (saver_event(e, now)) {
+        if (hb && !hold_end)
+            holds_ &= ~hb;
+        return true;
+    }
+    if (touch) {
+        swipe_watched_ = true;
+        if (e.kind == Ev::TouchDown) {
+            if (saver_.visible(now))
+                land_saver();
+            lock_layers(now);
+            lock_touch(e, now);
+        }
+        return true;
+    }
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        if (board::kPrevNextVol && phase_ != Phase::Np)
+            return true;
+        [[fallthrough]];
+    case Ev::VolUp:
+    case Ev::VolDown:
+        if (player_) {
+            player_->step_volume(vol_dir(e.kind), now);
+            vol_.anchor(player_->percent());
+        }
+        open_volume(now);
+        return true;
+    case Ev::Play:
+    case Ev::Prev:
+    case Ev::Next:
+        if (!phone_key(e) && !dac_held())
+            transport(e, now);
+        return true;
+    case Ev::PrevHold:
+    case Ev::NextHold:
+    case Ev::RemoteRew:
+    case Ev::RemoteFf:
+        if (!phone_key(e))
+            seek_hold(e, now);
+        return true;
+    case Ev::PrevHoldEnd:
+    case Ev::NextHoldEnd:
+    case Ev::RemoteRewEnd:
+    case Ev::RemoteFfEnd:
+        end_hold(hb);
+        return true;
+    case Ev::PowerTap:
+        screen_off(now);
+        return true;
+    case Ev::PowerHold:
+        open_power(now);
+        return true;
+    default:
+        return true;
+    }
+}
+
+bool App::lock_due() const
+{
+    if (lock_sheet_ || lock_under_ || lock_seq_ != frame_seq_ || lock_sig() != lock_sig_ || lock_gen() != lock_gen_)
+        return true;
+    if ((!lock_.dragging() && (lock_.moving(now_) || lock_.committing())) ||
+        lock_.offset(now_) != lock_.drawn_offset() || !lock_.damage(now_).empty())
+        return true;
+    return toast_.moving(now_) || toast_drawn_ != toast_.visible(now_);
+}
+
+void App::draw_lock(int64_t now, Presenter& p)
+{
+    if (lock_seq_ + 1 != frame_seq_ || turning())
+        lock_sheet_ = lock_under_ = true;
+    lock_seq_ = frame_seq_;
+    if (turning())
+        turn_land(now);
+    lock_check();
+    int64_t at = p.show_at(now);
+    int off = lock_.offset(at);
+    bool shifted = off > 0 || lock_.drawn_offset() > 0 || (lock_.moving(at) && !lock_.dragging());
+    Rect r;
+    if (lock_sheet_) {
+        r = kScreen;
+        prof::Scope pl(prof::Layer1);
+        fonts_.begin_frame(-1);
+        Canvas lc(layer_[1].surface());
+        lock_.render(lc, now);
+        fonts_.begin_frame(kGlyphCap);
+        lock_sheet_ = false;
+        lock_sheets_++;
+    } else {
+        r = lock_.damage(now);
+        if (!r.empty()) {
+            prof::Scope pl(prof::Layer1);
+            fonts_.begin_frame(-1);
+            Canvas lc(layer_[1].surface());
+            lock_.render(lc, now, r);
+            fonts_.begin_frame(kGlyphCap);
+        }
+    }
+    if (shifted) {
+        if (lock_under_)
+            render_page_under(now);
+        p.begin_full();
+        Surface dst = p.draw_target();
+        blend_shifted(layer_[1].surface(), dst, kScreen, -off, 256);
+        if (off > 0)
+            blend_band(layer_[0].surface(), dst, {0, kPortraitH - off, kPortraitW, kPortraitH}, 0, 256);
+        toast_drawn_ = toast_.visible(now);
+        if (toast_drawn_) {
+            Canvas c(dst);
+            toast_.draw(c, fonts_, now);
+        }
+        p.present(kScreen);
+        lock_.set_drawn_offset(off);
+        if (!lock_.moving(at) && lock_.committing() && off >= kPortraitH)
+            lock_end();
+        else if (!lock_.moving(at) && off == 0)
+            lock_.rest();
+        return;
+    }
+    if (toast_.moving(now) || toast_drawn_ != toast_.visible(now))
+        r = kScreen;
+    if (r.empty()) {
+        if (lock_under_)
+            render_page_under(now);
+        return;
+    }
+    if (whole(r))
+        p.begin_full();
+    else
+        p.begin_cover(r);
+    Surface dst = p.draw_target();
+    blend_band(layer_[1].surface(), dst, r, 0, 256);
+    toast_drawn_ = toast_.visible(now);
+    if (toast_drawn_) {
+        Canvas c(dst);
         c.set_clip(r);
         toast_.draw(c, fonts_, now);
     }
@@ -7877,6 +8231,10 @@ void App::cancel_touch()
     take_touch();
     swipe_.cancel();
     pan_end(false, now_);
+    if (lock_shown_ && lock_.committing() && !lock_.dragging())
+        lock_end();
+    else
+        lock_.rest();
 }
 
 void App::volume_sync()
@@ -8053,7 +8411,7 @@ void App::select_edge(bool down, int64_t now)
         wifi_page_.key_up(now);
         return;
     }
-    if (off_ || storage_ || saver_.shown() || kbd_.active())
+    if (off_ || storage_ || saver_.shown() || lock_shown_ || kbd_.active())
         return;
     if (over_ == Over::Jump && !over_moving_) {
         jump_.key_down(now);
@@ -8303,17 +8661,17 @@ void App::open_keyboard(KbRequest r, int64_t now)
 
 bool App::secret(Rect& r) const
 {
-    bool under = over_ == Over::Dialog && kbd_.active();
+    bool under = (over_ == Over::Dialog || lock_shown_) && kbd_.active();
     if ((over_ != Over::Keyboard && !under) || !kbd_.secret(r))
         return false;
     if (over_moving_)
         r = kScreen;
-    return over_moving_ || over_ == Over::Keyboard;
+    return over_moving_ || over_ == Over::Keyboard || (lock_shown_ && lock_.drawn_offset() > 0);
 }
 
 void App::resume_keyboard()
 {
-    if (over_ != Over::None || !kbd_.active() || pair_wait_ || !page_settled())
+    if (over_ != Over::None || !kbd_.active() || pair_wait_ || !page_settled() || lock_shown_)
         return;
     over_ = Over::Keyboard;
     over_moving_ = over_closing_ = rise_tag_ = false;
@@ -9103,7 +9461,7 @@ void App::vol_touch(const Event& e, int64_t now)
     at.dur = player_->duration_ms();
     at.ms = player_->position_ms();
     at.on = !phone_track_ && !in_stack(PageId::UsbDac) && at.track != kNone && at.dur > 0;
-    bool saver = e.kind == Ev::TouchDown && saver_.shown();
+    bool saver = e.kind == Ev::TouchDown && (saver_.shown() || lock_shown_);
     switch (saver ? VolumeHud::Act::Pass : vol_.event(e, now, player_->percent(), at)) {
     case VolumeHud::Act::Pass:
         vol_.dismiss();
@@ -10849,7 +11207,8 @@ void App::run_event(const Event& e, int64_t now)
     Shown pressed_on = shown_at(e.pressed());
     bool on_bl1 = pressed_on.over == Over::Guard && (pressed_on.phase == Phase::Page || pressed_on.phase == Phase::Np);
     bool on_mode = (pressed_on.phase == Phase::Page || pressed_on.phase == Phase::PageEnter) && guarded(top());
-    bool arm = e.kind == Ev::PlayHold && e.src == Src::Board && !continuation(e) && (on_bl1 || on_mode) && exit_ready() &&
+    bool arm = e.kind == Ev::PlayHold && e.src == Src::Board && !continuation(e) &&
+               (on_bl1 || (on_mode && !lock_shown_)) && exit_ready() &&
                (over_ == Over::None || over_ == Over::Volume || (over_ == Over::Guard && !over_closing_));
     bool tap = e.src == Src::Board && e.tap_at >= 0;
     if ((e.kind != Ev::PlayHoldLong || e.src != Src::Board) && !(tap && e.tap_at < exit_at_))
@@ -11129,6 +11488,8 @@ void App::handle(Event e, int64_t now)
         }
         return;
     }
+    if (lock_event(e, now))
+        return;
     if (over_ == Over::Guard) {
         bool early = e.src == Src::Board && player_key(e) && shown_at(e.pressed()).over != Over::Guard;
         if (!early || !guard_player_key(e, now))
@@ -11705,6 +12066,8 @@ void App::warm_track(uint32_t t, uint32_t ahead, Need n, bool toast)
     np_.warm(v.artist, v.album, v.title, next, l);
     Hub::warm_track(v.title, v.artist, l);
     VolumeHud::warm(v.artist, v.title, l);
+    if (prefs().screen_lock)
+        LockPage::warm(v.title, v.artist, v.album, l);
     warm_list(std::move(l), n);
 }
 
@@ -11809,7 +12172,8 @@ void App::warm_tick(int64_t now)
         warm_pd_.clear();
     }
     bool lyr = !phone_track_ && lyrics_.track == cur && !lyrics_.pending && !lyr_hidden_ && !lyrics_.lines.empty() &&
-               ((phase_ == Phase::Np && np_.lyrics_shown()) || (saver_.shown() && prefs().saver_lyrics));
+               ((phase_ == Phase::Np && np_.lyrics_shown()) ||
+                ((saver_.shown() || lock_shown_) && prefs().saver_lyrics));
     if (lyr) {
         int line = lrc_at(lyrics_.lines, player_->position_ms());
         if (line != warm_line_ || lyrics_.track != warm_lyr_track_ || lyrics_.lines.size() != warm_lyr_n_) {
@@ -11820,8 +12184,11 @@ void App::warm_tick(int64_t now)
             NowPlaying::warm_lyrics(lyrics_, lyr_dir_, line, l);
             for (size_t k = (size_t)std::max(line, 0); prefs().saver_lyrics && k < lyrics_.lines.size() &&
                                                        k < (size_t)std::max(line, 0) + 3;
-                 k++)
+                 k++) {
                 Saver::warm_lyric(lyrics_.lines[k].text, lyric_line_dir(lyrics_.lines[k].text, lyr_dir_), l);
+                if (lock_shown_)
+                    LockPage::warm_lyric(lyrics_.lines[k].text, lyric_line_dir(lyrics_.lines[k].text, lyr_dir_), l);
+            }
             warm_list(std::move(l), Need::Predicted);
         }
     }
@@ -11984,6 +12351,7 @@ void App::fonts_ready()
 
 void App::full_redraw()
 {
+    full_gen_++;
     full_ = page_full_ = front_dirty_ = true;
     hub_.invalidate();
     search_hub_.invalidate();
@@ -12426,6 +12794,11 @@ void App::tick_at(int64_t now)
         saver_.set_ground(np_.backdrop_ref(), now);
     else
         saver_.release();
+    if (lock_shown_) {
+        lock_text();
+        lock_.set_ground(np_.backdrop_ref());
+        lock_check();
+    }
     if (status_shown()) {
         int64_t minute = (wall_ ? wall_() : (int64_t)time(nullptr)) / 60;
         if (minute != status_minute_ || prefs().clock != status_mode_) {
@@ -12551,6 +12924,12 @@ int64_t App::wake_step() const
     if (saver_.shown() && !off_) {
         if (over_ == Over::None && !saver_.stale(now_))
             take(saver_.wake_at(now_));
+        take(now_ + 1000);
+        if (prefs().saver_lyrics)
+            take(saver_line_due());
+    }
+    if (lock_shown_ && !off_) {
+        take(lock_.wake_at(now_));
         take(now_ + 1000);
         if (prefs().saver_lyrics)
             take(saver_line_due());
@@ -12750,7 +13129,7 @@ void App::backdrop_tick(int64_t now)
             if (bd_want_)
                 bd_src_->backdrop(0, 0, bd_shown_);
         } else if (!bd_want_) {
-            np_.set_backdrop(nullptr, now, board::kSaverGroundCut && saver_.visible(now));
+            np_.set_backdrop(nullptr, now, board::kSaverGroundCut && (saver_.visible(now) || lock_shown_));
             bd_shown_ = 0;
             cover_shown_ = 0;
             bd_src_->backdrop(0, 0);
@@ -12774,7 +13153,7 @@ void App::backdrop_tick(int64_t now)
         bd_shown_crc_ = d.crc;
         cover_shown_ = 0;
         np_.set_backdrop(d.ok ? std::make_shared<const Backdrop>(std::move(d.img)) : nullptr, now,
-                         board::kSaverGroundCut && saver_.visible(now));
+                         board::kSaverGroundCut && (saver_.visible(now) || lock_shown_));
     }
 }
 
@@ -12782,7 +13161,7 @@ bool App::cover_view() const
 {
     if (phone_track())
         return false;
-    if (saver_.shown() && !bd_want_)
+    if ((saver_.shown() || lock_shown_) && !bd_want_)
         return true;
     if (phase_ == Phase::Np || phase_ == Phase::NpEnter)
         return np_.lyrics_shown();
@@ -12851,7 +13230,7 @@ void App::show_cover(std::shared_ptr<const Backdrop> img, uint64_t id, int64_t n
         np_.shot_land_next();
     }
 #endif
-    np_.set_backdrop(std::move(img), now, board::kSaverGroundCut && saver_.visible(now));
+    np_.set_backdrop(std::move(img), now, board::kSaverGroundCut && (saver_.visible(now) || lock_shown_));
 }
 
 void App::cover_tick(int64_t now)
@@ -13243,7 +13622,7 @@ void App::pd_reference(const Surface& dst, int64_t now, int inset)
 bool App::open_copy() const
 {
     if (!pres_ || !pres_->last().px || over_ != Over::None || off_ || po_ || boot_logo_shown() || kbd_.active() ||
-        saver_.shown() || storage_ || toast_drawn_ || strip_drawn_)
+        saver_.shown() || lock_shown_ || storage_ || toast_drawn_ || strip_drawn_)
         return false;
     if (animating() || play_state() != play_state_ || (player_ && player_->track_moved()) || frame_deferred_ ||
         fonts_.owes() || !presses_rest(now_) || touch_down_ || bar_touch_ || qp_.pressed() ||
@@ -13598,6 +13977,12 @@ void App::screen_off(int64_t now)
     reset_presses();
     land_saver();
     saver_touch_ = false;
+    lock_armed_ = prefs().screen_lock;
+    bool locked = lock_shown_;
+    lock_shown_ = false;
+    lock_.rest();
+    if (locked)
+        saver_cover_drop();
     settings_.confirm(now);
     eq_.confirm();
     bt_page_.eq_pane().confirm();
@@ -13634,8 +14019,13 @@ void App::wake(int64_t now)
         if (b->t0 >= 0)
             b->t0 += now - off_at_;
     full_redraw();
-    if (over_ != Over::None)
+    if (lock_armed_ && prefs().screen_lock && !storage_)
+        lock_show(now);
+    if (over_ != Over::None) {
         over_dirty_ = true;
+        if (lock_shown_)
+            snapshot_page(now, false);
+    }
     log_info("funeos: screen on at %lld\n", (long long)now);
 }
 
@@ -13676,7 +14066,7 @@ bool App::animating(bool pan) const
                (bar_over() && look_due(now_));
     if (lift_)
         return true;
-    if (kbd_.active() && page_settled())
+    if (kbd_.active() && page_settled() && !lock_shown_)
         return true;
     if (pending_ && library_due(now_))
         return true;
@@ -13700,6 +14090,8 @@ bool App::animating(bool pan) const
     if (saver_.visible(now_))
         return saver_.moving(now_) || saver_.stale(now_, pan) || toast_.moving(now_) ||
                toast_drawn_ != toast_.visible(now_);
+    if (lock_shown_)
+        return lock_due();
     if (storage_ && page_settled())
         return page_full_ || mount_due(now_);
     if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit || (phase_ == Phase::Np && var_at_ >= 0))
@@ -14814,6 +15206,7 @@ void App::frame_at(int64_t now, Presenter& p)
     FrameMark mark(fonts_, tiles_, p, framing_);
     System sys(*this);
     now_ = now;
+    frame_seq_++;
     fonts_ui(now);
     fonts_.begin_frame(land_glyphs_ ? -1 : kGlyphCap);
     land_glyphs_ = false;
@@ -14876,6 +15269,8 @@ void App::frame_at(int64_t now, Presenter& p)
             over_ = Over::None;
         }
         land_saver();
+        if (wanted && lock_shown_)
+            lock_hide();
         storage_ = wanted;
         storage_form_ = storage_form();
         mount_band_.t0 = -1;
@@ -14995,6 +15390,10 @@ void App::frame_at(int64_t now, Presenter& p)
     }
     if (saver_.visible(now)) {
         draw_saver(now, p);
+        return;
+    }
+    if (lock_shown_) {
+        draw_lock(now, p);
         return;
     }
     int64_t at = now;
@@ -15914,7 +16313,7 @@ void App::take_bt(const BtModel& m, int64_t now)
             track_toast(now, "from " + phone_view_.name, phone_view_.title);
     }
     if (np_.want_variant() != np_.variant()) {
-        if (phase_ == Phase::Np && over_ == Over::None && !off_) {
+        if (phase_ == Phase::Np && over_ == Over::None && !off_ && !lock_shown_) {
             fonts_.begin_frame(-1);
             np_content(layer_[0], var_alpha_, now);
             np_.set_variant(np_.want_variant(), now);
@@ -15975,6 +16374,7 @@ BtArtTarget App::art_target()
     if (art_.serial) {
         art_ = PhoneArt();
         np_.invalidate();
+        lock_.art_changed();
     }
     return t;
 }
@@ -16110,6 +16510,7 @@ void App::phone_art(BtArtEvent e)
         art_.h = e.h;
     }
     np_.invalidate();
+    lock_.art_changed();
 }
 
 void App::bt_event(const BtEvent& e, int64_t now)
@@ -17007,7 +17408,7 @@ void App::nav_settle(int64_t now)
 
 bool App::nav_due(int64_t now) const
 {
-    if (!nav_on() || stack_.empty() || storage_ || off_ || saver_.visible(now) || over_ != Over::None)
+    if (!nav_on() || stack_.empty() || storage_ || off_ || saver_.visible(now) || lock_shown_ || over_ != Over::None)
         return false;
     if (phase_ != Phase::Home && phase_ != Phase::Page && phase_ != Phase::Np)
         return false;

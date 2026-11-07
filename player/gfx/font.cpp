@@ -1659,4 +1659,12 @@ int Fonts::descent(int px) const
     return (int)(((int64_t)-d * px + f.upem - 1) / f.upem);
 }
 
+int Fonts::ink_descent(Weight w, int px) const
+{
+    const Face& f = prim_[prim_at_[(int)w]];
+    if (f.state.load(std::memory_order_acquire) != 1)
+        return px / 4;
+    return (int)(((int64_t)f.bottom * px + f.upem - 1) / f.upem);
+}
+
 }

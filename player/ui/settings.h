@@ -115,6 +115,7 @@ public:
         Gain,
         SaverLyrics,
         SaverDrift,
+        ScreenLock,
         ClockFormat,
         BatteryPercent,
         StatusVolume,

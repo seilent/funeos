@@ -897,7 +897,7 @@ void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
     }
 }
 
-void NowPlaying::shade(Canvas& c, const fd::Backdrop& b) { backdrop_layer(c, b, kScreen); }
+void NowPlaying::shade(Canvas& c, const fd::Backdrop& b, Rect clip) { backdrop_layer(c, b, clip); }
 
 void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r)
 {

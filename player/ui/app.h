@@ -42,6 +42,7 @@
 #include "frame.h"
 #include "hud.h"
 #include "keyboard.h"
+#include "lock.h"
 #include "lyroff.h"
 #include "navbar.h"
 #include "nowplaying.h"
@@ -359,6 +360,8 @@ public:
         svc_artist_.invalidate();
         svc_album_.invalidate();
         qp_dirty();
+        lock_.art_ready();
+        lock_under_ = lock_under_ || lock_shown_;
         if (tiles_.take_first())
             first_art();
     }
@@ -443,6 +446,7 @@ public:
         menu_stale_ = peek_stale_ = true;
         over_dirty_ = over_dirty_ || over_ != Over::None;
         saver_.invalidate();
+        lock_.invalidate();
         full_redraw();
     }
     bool shot_pan_layers(bool front, int64_t now) { return pan_layers(front, now); }
@@ -493,6 +497,7 @@ public:
     void shot_toast(int64_t now, const std::string& title, const std::string& body) { toast_.show(now, title, body); }
     void shot_show_saver(int64_t now) { show_saver(now); }
     void shot_saver_artist(std::string a) { shot_saver_artist_ = std::move(a); }
+    void shot_backup_ask(std::string path) { backup_ask_ = std::move(path); }
     void shot_nav_strip(int64_t now) { strip_.show(now); }
     void shot_idle_hook(std::function<void()> f) { idle_hook_ = std::move(f); }
     uint32_t snap_copies() const { return snap_copies_; }
@@ -616,6 +621,13 @@ public:
     bool saver_shown() const { return saver_.shown(); }
     size_t fade_alpha_bytes() const { return var_alpha_.capacity() + np_alpha_.capacity(); }
     const Saver& saver() const { return saver_; }
+    bool lock_shown() const { return lock_shown_; }
+    bool lock_armed() const { return lock_armed_; }
+    const LockPage& lock() const { return lock_; }
+    int lock_offset() const { return lock_.offset(now_); }
+    bool lock_stale() const { return lock_sheet_ || lock_under_; }
+    uint32_t lock_sheets() const { return lock_sheets_; }
+    uint32_t lock_unders() const { return lock_unders_; }
     void show_quickplay(bool front, int64_t now);
 
     void open_power(int64_t now);
@@ -852,6 +864,7 @@ private:
     void delete_song(int64_t now);
     void delete_tick(int64_t now);
     void dialog_accept(int64_t now);
+    void dialog_cancel(int64_t now);
     void dialog_dismiss(int64_t now);
     void open_eq_delete(int64_t now);
     void eq_export(int64_t now);
@@ -1047,6 +1060,21 @@ private:
     void saver_text();
     bool saver_event(const Event& e, int64_t now);
     void draw_saver(int64_t now, Presenter& p);
+    void lock_show(int64_t now);
+    void lock_hide();
+    void lock_end();
+    void lock_text();
+    uint64_t lock_sig() const;
+    uint64_t lock_gen() const;
+    void lock_check();
+    bool lock_keeps() const;
+    void lock_drop(int64_t now);
+    void lock_layers(int64_t now);
+    void lock_touch(const Event& in, int64_t now);
+    bool lock_event(const Event& e, int64_t now);
+    bool lock_due() const;
+    void draw_lock(int64_t now, Presenter& p);
+    void render_page_under(int64_t now);
     bool sheet_target(SheetTarget& t);
     bool art_sheet(SheetTarget& t);
     void art_ask(uint8_t type, uint8_t cmd, const std::string& name, const std::string& mbid, int64_t now);
@@ -1201,7 +1229,7 @@ private:
     void full_redraw();
     void snapshot_page(int64_t now, bool hide_focus, bool chrome = true);
     void snapshot_state(int64_t now);
-    void render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool chrome);
+    void render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool chrome, bool under = false);
     bool open_copy() const;
     void copy_page(const Surface& shown, int64_t now);
     void begin_overlay(Over k, int64_t now);
@@ -1635,6 +1663,10 @@ private:
     BusyBand mount_band_;
     EqProfileI eq_sent_p_[kEqOutputs], eq_sent_c_[kEqOutputs];
     Saver saver_;
+    LockPage lock_;
+    bool lock_armed_ = false, lock_shown_ = false, lock_sheet_ = false, lock_under_ = false;
+    uint64_t frame_seq_ = 0, lock_seq_ = 0, full_gen_ = 0, lock_gen_ = 0, lock_sig_ = 0;
+    uint32_t lock_sheets_ = 0, lock_unders_ = 0;
     int64_t last_input_ = 0, unplug_at_ = -1, usb_settle_at_ = -1;
     bool powered_was_ = false;
     int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1, slept_ms_ = 0;

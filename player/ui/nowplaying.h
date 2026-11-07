@@ -52,7 +52,7 @@ public:
     void warm_shown(std::vector<WarmText>& out) const;
     static void warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmText>& out);
     void set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now, bool cut = false);
-    static void shade(Canvas& c, const fd::Backdrop& b);
+    static void shade(Canvas& c, const fd::Backdrop& b, Rect clip = kScreen);
     const std::shared_ptr<const fd::Backdrop>& backdrop_ref() const { return bd_; }
     void drop_backdrop()
     {

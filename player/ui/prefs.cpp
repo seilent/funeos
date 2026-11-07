@@ -245,6 +245,7 @@ std::string prefs_text(const Prefs& p)
     kv("saverLyrics", p.saver_lyrics ? "on" : "off");
     kv("saverLyricsDefault", "on");
     kv("saverDrift", p.saver_drift ? "on" : "off");
+    kv("screenLock", p.screen_lock ? "on" : "off");
     kv("screenOffSeconds", std::to_string(p.screen_off_s));
     kv("idleShutdownMinutes", std::to_string(p.idle_min));
     if (board::kSleep)
@@ -487,6 +488,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                     r.saver_mode = true;
                     p.saver_mode = (SaverMode)i;
                 }
+        } else if (k == "screenLock") {
+            if (v == "on" || v == "off")
+                p.screen_lock = v == "on";
         } else if (k == "artistPhoto") {
             if (v == "on" || v == "off")
                 p.artist_photo = v == "on";

@@ -177,6 +177,13 @@ bool output_bt(const Prefs& p, bool jack_in)
     return !jack_in || p.output_priority != OutputPriority::Headphones;
 }
 
+bool pick_stands(const Prefs& p, bool detect)
+{
+    return !detect && p.bt_pick && p.bt_audio && p.output_priority == OutputPriority::Headphones;
+}
+
+bool boot_output_bt(const Prefs& p, bool jack_in, bool detect) { return output_bt(p, jack_in) || pick_stands(p, detect); }
+
 int power_on_n(int power, int max) { return scale_n(power, percent_volume(max)); }
 
 int power_on_at(int n, int max)
@@ -323,6 +330,8 @@ std::string prefs_text(const Prefs& p)
         kv("btLastPhoneName", p.bt_last_phone_name);
     if (!p.bt_last_headset.empty())
         kv("btLastHeadset", p.bt_last_headset);
+    if (p.bt_pick)
+        kv("btPick", "on");
     if (!p.bt_phones_a2dp.empty()) {
         std::string v;
         for (const std::string& a : p.bt_phones_a2dp)
@@ -343,6 +352,7 @@ std::string prefs_backup_text(const Prefs& p)
     q.bt_last_phone_name.clear();
     q.bt_last_headset.clear();
     q.bt_phones_a2dp.clear();
+    q.bt_pick = false;
     q.companion_phone.clear();
     q.lyrics_mode = false;
     return prefs_text(q);
@@ -441,6 +451,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                 (k == "btLastPhone" ? p.bt_last_phone : p.bt_last_headset) = v;
         } else if (k == "btLastPhoneName") {
             p.bt_last_phone_name = v;
+        } else if (k == "btPick") {
+            p.bt_pick = v == "on";
         } else if (k == "btPhonesA2dp") {
             p.bt_phones_a2dp.clear();
             for (size_t from = 0, comma = 0; comma != std::string::npos; from = comma + 1) {

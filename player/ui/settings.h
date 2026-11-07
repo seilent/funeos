@@ -67,7 +67,7 @@ public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         Size, KeyboardTest, Wifi, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
-        BootPicture, Service, ThroughPick,
+        BootPicture, Service, ThroughPick, Jack,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
 #endif

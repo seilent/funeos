@@ -73,7 +73,7 @@ Captured on the AP80.
 - Bluetooth out: LDAC, aptX HD, aptX, AAC, SBC, reconnects after a dropout. Off with Bluetooth > Settings > Bluetooth
 - Headphones and cars pair from Bluetooth > Headphones > Search, or from their own screen while Bluetooth > Pairing is open
 - Plugged in headphones take over from a Bluetooth headset and turn Bluetooth off, or the last plugged or connected plays, or the headset stays. Settings > Output > Priority
-- The TempoTec V1 has no headphone detect: Jack plays on the jack, Bluetooth on a connected headset
+- The TempoTec V1 has no headphone detect: Jack plays on the jack, Bluetooth on a connected headset. A headset picked on the Bluetooth page stays the output under Jack until the jack or another headset is picked
 - EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ
 - Android companion app over Bluetooth: playback, queue, library with genres, settings, EQ, track art, lyrics, clock, plays for scrobbling and firmware images. Settings > System > Phone app, then Pair phone app
 - Plays past the scrobble rule go to the phone app, to `.scrobbler.log` on the SD card root, or nowhere. Settings > System > Scrobble

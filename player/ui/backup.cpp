@@ -16,7 +16,7 @@ namespace fd {
 
 namespace {
 
-const char* kSecretKeys[] = {"btLastPhone", "btLastPhoneName", "btLastHeadset", "btPhonesA2dp", "companionPhone"};
+const char* kSecretKeys[] = {"btLastPhone", "btLastPhoneName", "btLastHeadset", "btPhonesA2dp", "btPick", "companionPhone"};
 const char* kLoudKeys[] = {"replaygain", "crossfeed", "tube", "outputPriority", "dsdOutput", "usbOutput", "btAudio"};
 const char* kBoardKeys[] = {"maxVolume", "powerOnVolume", "powerOnScale", "balance", "outputGain",
                             "digitalFilter", "size", "led", "chargeLimit", "chargeSpeed", "swapTrackKeys"};

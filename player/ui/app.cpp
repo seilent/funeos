@@ -6008,6 +6008,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     Prefs p = in;
     if (p.usb_mode == UsbMode::Audio)
         p.usb_mode = prefs().usb_mode;
+    p.bt_pick = prefs().bt_pick;
     if (!jack_detect_ && p.output_priority == OutputPriority::Newest)
         p.output_priority = prefs().output_priority;
     bool was = prefs().companion, feedback = prefs().usb_feedback, charge = prefs().charge_limit;
@@ -6023,6 +6024,8 @@ void App::apply_prefs(const Prefs& in, int64_t now)
         prefs_->set(p, now);
     else
         local_prefs_ = p;
+    if (p.bt_pick && (p.output_priority != OutputPriority::Headphones || !p.bt_audio))
+        pick_to(false, now);
     if (p.companion != was) {
         bind_.clear();
         printf("funeos: settings companion %s\n", p.companion ? "on" : "off");
@@ -6061,6 +6064,21 @@ void App::apply_prefs(const Prefs& in, int64_t now)
         nav_layout();
     if (p.nav_order != nav_order || p.nav_button != nav_button)
         full_redraw();
+}
+
+void App::pick_to(bool on, int64_t now)
+{
+    if (on == prefs().bt_pick)
+        return;
+    Prefs p = prefs();
+    p.bt_pick = on;
+    log_info("funeos: settings btPick %s\n", on ? "on" : "off");
+    if (prefs_)
+        prefs_->set(p, now);
+    else
+        local_prefs_ = p;
+    settings_.set_prefs(p, now);
+    post_output();
 }
 
 bool App::usb_mode_to(UsbMode m, int64_t now)
@@ -6125,7 +6143,7 @@ bool App::bt_wired() const
     if (usb_dac_on() || usb_dac_.feeding)
         return prefs().usb_output != UsbOutput::Bluetooth;
     bool in = route_in(jack_) || route_in(jack_settled_);
-    bool pick = !pick_path_.empty() && (!pick_gone_ || bt_sending_ || bt_holding_);
+    bool pick = pick_stands(prefs(), jack_detect_) || (!pick_path_.empty() && (!pick_gone_ || bt_sending_ || bt_holding_));
     if (jack_first(in, pick))
         return true;
     return prefs().output_priority == OutputPriority::Newest && in && newest_jack_;
@@ -6142,7 +6160,7 @@ bool App::output_effective() const
 {
     if (audio_off())
         return true;
-    bool pick = !pick_path_.empty() && !pick_gone_;
+    bool pick = pick_stands(prefs(), jack_detect_) || (!pick_path_.empty() && !pick_gone_);
     return jack_first(route_in(jack_settled_), pick);
 }
 
@@ -6575,6 +6593,9 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         return;
     case SettingsPage::Act::ThroughPick:
         open_through_sheet(now);
+        return;
+    case SettingsPage::Act::Jack:
+        pick_to(false, now);
         return;
     }
 }
@@ -15512,7 +15533,7 @@ void App::set_bt(BtSend* s, bool page)
 {
     bt_send_ = s;
     tap_.app = this;
-    output_sent_ = output_bt(prefs(), route_in(jack_));
+    output_sent_ = boot_output_bt(prefs(), route_in(jack_), jack_detect_);
     bt_present_ = s != nullptr && page;
     bt_page_.set_send(bt_present_ ? &tap_ : nullptr);
     pair_page_.set_send(bt_send_ ? &tap_ : nullptr);
@@ -15561,7 +15582,7 @@ void App::bt_want(bool page)
         if (audio_off())
             return;
         const BtDevice* d = bt_audio_peer(bt_);
-        bool pick = !pick_path_.empty() && !pick_gone_;
+        bool pick = pick_stands(prefs(), jack_detect_) || (!pick_path_.empty() && !pick_gone_);
         if (output_effective() || jack_first(route_in(jack_), pick) ||
             phone_.active || (d && bt_headset(*d)))
             return;
@@ -15606,6 +15627,8 @@ void App::post_output()
 
 void App::headset_tap(const BtCommand& c)
 {
+    if (c.type == BtCommand::Disconnect && c.path == bt_.last_headset)
+        pick_to(false, now_);
     const BtDevice* d = bt_device(bt_, c.path);
     bool headset = c.type == BtCommand::Pair || (c.type == BtCommand::Connect && d && bt_headset(*d));
     if (!headset)
@@ -15620,9 +15643,13 @@ void App::headset_tap(const BtCommand& c)
     }
     if (!jack_first(route_in(jack_) || route_in(jack_settled_), false))
         return;
+    log_info("funeos: bluetooth headset picked with the jack in\n");
+    if (!jack_detect_) {
+        pick_to(true, now_);
+        return;
+    }
     pick_path_ = c.path;
     pick_up_ = pick_gone_ = false;
-    log_info("funeos: bluetooth headset picked with the jack in\n");
     post_output();
 }
 
@@ -16248,12 +16275,15 @@ void App::apply_bt_prefs(int64_t now)
     if (p == prefs())
         return;
     bool bound = p.companion_phone != prefs().companion_phone;
+    bool forgot_headset = p.bt_last_headset.empty() && !prefs().bt_last_headset.empty();
     const std::string& was = prefs().bt_last_phone;
     if (p.bt_last_phone != was)
         printf("funeos: settings btLastPhone %s -> %s\n", was.empty() ? "none" : was.c_str(),
                p.bt_last_phone.empty() ? "none" : p.bt_last_phone.c_str());
     apply_prefs(p, now);
     settings_.set_prefs(p, now);
+    if (forgot_headset)
+        pick_to(false, now);
     if (bound && prefs_)
         prefs_->flush();
 }
@@ -16519,6 +16549,11 @@ void App::bt_event(const BtEvent& e, int64_t now)
     now = step_time(now);
     if (e.type == BtEvent::Removed) {
         eqs_.forget_headset(bt_address(e.path), now);
+        return;
+    }
+    if (e.type == BtEvent::KeyMissing) {
+        if (e.path == bt_.last_headset)
+            pick_to(false, now);
         return;
     }
     if (e.type == BtEvent::Lost) {

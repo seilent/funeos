@@ -1496,6 +1496,7 @@ private:
     void settle_jack();
     void headset_tap(const BtCommand& c);
     void headset_edges(const BtModel& m);
+    void pick_to(bool on, int64_t now);
     void eq_headset(int64_t now);
     void eq_cap();
     void eq_peaks();

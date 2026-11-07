@@ -794,6 +794,7 @@ void SettingsPage::end_edit(bool revert, int64_t now)
         prefs_.bt_last_phone_name = keep.bt_last_phone_name;
         prefs_.bt_last_headset = keep.bt_last_headset;
         prefs_.bt_phones_a2dp = keep.bt_phones_a2dp;
+        prefs_.bt_pick = keep.bt_pick;
         prefs_.companion = keep.companion;
         prefs_.bt_audio = keep.bt_audio;
         prefs_.companion_phone = keep.companion_phone;
@@ -1380,6 +1381,7 @@ SettingsPage::Act SettingsPage::pick(int i, int64_t now)
     bool sleep = k == Key::Sleep && (sleep_draft_ > 0 || info_.sleep_left > 0);
     bool picture = k == Key::BootLogo && boot_draft_ == kBootPicture;
     bool playlist = k == Key::PlayThrough && through_draft_ == (int)PlayThrough::Playlist;
+    bool jack = k == Key::OutputPriority && !info_.jack_detect && prefs_.output_priority == OutputPriority::Headphones;
     end_edit(false, now);
     if (picture)
         return Act::BootPicture;
@@ -1393,6 +1395,8 @@ SettingsPage::Act SettingsPage::pick(int i, int64_t now)
         return Act::Codec;
     if (gain)
         return Act::FullScale;
+    if (jack)
+        return Act::Jack;
     return sleep ? Act::Sleep : Act::None;
 }
 

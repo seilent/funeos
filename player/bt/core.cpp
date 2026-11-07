@@ -1757,6 +1757,8 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
                    r.message.c_str());
             m_.connect_failed = cn->second;
             dirty_ = true;
+            if (r.message == "br-connection-key-missing" && m_.role == BtRole::Headphones)
+                post(BtEvent::KeyMissing, cn->second);
         }
         std::string path = cn->second;
         connects_.erase(cn);
@@ -2411,6 +2413,8 @@ void BtCore::run_reply(const BtReply& r, int64_t now)
         return;
     }
     if (stop) {
+        if (msg == "br-connection-key-missing" && run_.kind != Kind::Phone)
+            post(BtEvent::KeyMissing, run_.target);
         run_fail();
         return;
     }

@@ -7546,7 +7546,7 @@ int main(int argc, char** argv)
         bo.settings.last_phone = bt_path(pp.bt_last_phone);
         bo.settings.last_phone_name = pp.bt_last_phone_name;
         bo.settings.live = bt_scope;
-        bo.settings.output_bt = output_bt(pp, !jack.detects() || jack.state() == JackState::In);
+        bo.settings.output_bt = boot_output_bt(pp, !jack.detects() || jack.state() == JackState::In, jack.detects());
         bo.settings.last_headset = bt_path(pp.bt_last_headset);
         bo.settings.companion = pp.companion;
         bo.settings.companion_phone = bt_path(pp.companion_phone);

@@ -79,6 +79,7 @@ struct Prefs {
     BtCodec bt_codec = BtCodec::Auto, bt_codec_headphones = BtCodec::Auto;
     std::string bt_last_phone, bt_last_headset, bt_last_phone_name;
     std::vector<std::string> bt_phones_a2dp;
+    bool bt_pick = false;
     int filter = 0;
     OutputGain output_gain = OutputGain(board::kGainDefault);
     LedLevel led = LedLevel::High;
@@ -113,7 +114,7 @@ struct Prefs {
                bt_role == o.bt_role && bt_codec == o.bt_codec &&
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name &&
-               bt_phones_a2dp == o.bt_phones_a2dp && filter == o.filter &&
+               bt_phones_a2dp == o.bt_phones_a2dp && bt_pick == o.bt_pick && filter == o.filter &&
                output_gain == o.output_gain && led == o.led && dsd_output == o.dsd_output && balance == o.balance &&
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume && auto_np == o.auto_np &&
@@ -141,6 +142,8 @@ const char* scrobble_shown(Scrobble v);
 const char* nav_order_shown(NavOrder v);
 const char* nav_button_shown(NavButton v);
 bool output_bt(const Prefs& p, bool jack_in);
+bool pick_stands(const Prefs& p, bool detect);
+bool boot_output_bt(const Prefs& p, bool jack_in, bool detect);
 const char* led_word(LedLevel l);
 const char* saver_mode_word(SaverMode m);
 int power_on_n(int power, int max);

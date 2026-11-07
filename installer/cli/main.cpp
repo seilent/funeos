@@ -6,6 +6,7 @@
 
 #include "../core/adbkey.h"
 #include "../core/clock.h"
+#include "../core/fastboot.h"
 #include "../core/flow.h"
 #include "../core/lock.h"
 #include "../core/log.h"
@@ -239,11 +240,11 @@ bool known(const std::vector<std::string>& w)
         return false;
     if (w[0] == "restore")
         return w.size() == 2 && (w[1] == "android" || w[1] == "fastboot" || w[1] == "locked");
-    return w.size() == 1 && (w[0] == "install" || w[0] == "status" || w[0] == "report");
+    return w.size() == 1 && (w[0] == "install" || w[0] == "status" || w[0] == "report" || w[0] == "fbcheck");
 }
 
 struct Args {
-    std::string release_dir, backup, gpt, dev_boot;
+    std::string release_dir, backup, gpt, dev_boot, serial;
     std::vector<std::string> words;
 };
 
@@ -272,6 +273,40 @@ int status(const std::string& data, const Args& args)
     StatusIo io{*usb, clock, log, &key, stock, data};
     printf("%s", status_text(unit_status(io)).c_str());
     return 0;
+}
+
+int fbcheck(const std::string& data, const Args& args)
+{
+    if (args.serial.empty())
+        return fail("fbcheck needs --serial");
+    Clock& clock = system_clock();
+    Log log(clock);
+    log.open(log_path(data, clock.unix_s(), args.serial));
+    std::string why;
+    std::unique_ptr<Transport> usb = usb_transport(why);
+    if (!usb)
+        return fail(why);
+    for (const UsbDevice& d : usb->list()) {
+        if (unit_kind(d) != UnitKind::Fastboot || (!d.serial.empty() && lower(d.serial) != lower(args.serial)))
+            continue;
+        Fastboot fb(*usb, clock, log);
+        UsbError e = fb.open(d, false, args.serial);
+        if (e != UsbError::Ok)
+            return fail(std::string("fastboot open: ") + usb_error_name(e));
+        if (fb.probe() == FbProbe::Other) {
+            fb.close();
+            continue;
+        }
+        if (fb.probe() != FbProbe::Ours)
+            return fail("probe: " + fb.probe_text());
+        FbReply r = fb.getvar("current-slot");
+        fb.close();
+        std::string line = "current-slot: " + (r.ok() ? r.text : fb_reply_text(r));
+        log.line(line);
+        printf("%s\n", line.c_str());
+        return r.ok() ? 0 : 1;
+    }
+    return fail("no u-boot fastboot device with serial " + args.serial);
 }
 
 int report(const std::string& data, const Args& args)
@@ -346,6 +381,7 @@ int run(const std::vector<std::string>& argv, bool wizard)
                           : a == "--backup"         ? &args.backup
                           : a == "--gpt"            ? &args.gpt
                           : a == "--dev-boot-stock" ? &args.dev_boot
+                          : a == "--serial"         ? &args.serial
                                                     : nullptr;
         if (to && i + 1 < argv.size()) {
             *to = argv[++i];
@@ -359,6 +395,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return usage();
     if (!args.dev_boot.empty() && release_build())
         return fail("--dev-boot-stock is for developer builds only");
+    if (!args.words.empty() && args.words[0] == "fbcheck" && release_build())
+        return fail("fbcheck is for developer builds only");
     if (running_as_root())
         return fail("Do not run this as root. To let it open the player as your own user, run once: " + udev_command());
     if (arm64_windows())
@@ -378,6 +416,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return status(data, args);
     if (args.words[0] == "report")
         return report(data, args);
+    if (args.words[0] == "fbcheck")
+        return fbcheck(data, args);
     return flow(data, args);
 }
 

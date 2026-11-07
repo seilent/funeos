@@ -192,11 +192,6 @@ public:
         return err(r);
     }
 
-    UsbError set_alt(uint8_t iface, uint8_t alt) override
-    {
-        return h_ ? err(libusb_set_interface_alt_setting(h_, iface, alt)) : UsbError::NoDevice;
-    }
-
     UsbError bulk_out(uint8_t ep, const void* data, size_t n, unsigned timeout_ms) override
     {
         if (!h_)
@@ -205,6 +200,8 @@ public:
         int r = libusb_bulk_transfer(h_, ep, (unsigned char*)data, (int)n, &done, timeout_ms);
         if (r == 0 && (size_t)done != n)
             return UsbError::Io;
+        if (r == LIBUSB_ERROR_TIMEOUT && done > 0)
+            return UsbError::Partial;
         return err(r);
     }
 
@@ -217,16 +214,6 @@ public:
         int r = libusb_bulk_transfer(h_, ep, (unsigned char*)data, (int)cap, &done, timeout_ms);
         if (r == 0)
             got = (size_t)done;
-        return err(r);
-    }
-
-    UsbError reset() override
-    {
-        if (!h_)
-            return UsbError::NoDevice;
-        int r = libusb_reset_device(h_);
-        if (r != 0)
-            close();
         return err(r);
     }
 

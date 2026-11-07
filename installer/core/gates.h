@@ -22,6 +22,7 @@ enum class Gate {
     RecMenu,
     ToFastboot,
     Reconnect,
+    PowerOff,
     RestoreUnit,
     DevLock,
     Busy,

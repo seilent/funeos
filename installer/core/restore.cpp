@@ -52,7 +52,7 @@ Flow::Step Flow::r1_step(const Seen& s)
     if (s.kind == UnitKind::Fastboot) {
         Fastboot fb(usb_, io_.clock, io_.log);
         Step w = again();
-        if (fb.open(s.dev, false) == UsbError::Ok && fb_ours(fb, s, w))
+        if (fb.open(s.dev, false, serial_) == UsbError::Ok && fb_ours(fb, s, w))
             fb.reboot();
         return w;
     }
@@ -157,12 +157,16 @@ Flow::Step Flow::r2_step(const Seen& s)
     if (!o.valid())
         o = Orientation::parse(j_.kept("orientation"));
     Fastboot fb(usb_, io_.clock, io_.log);
-    UsbError e = fb.open(s.dev, false);
+    UsbError e = fb.open(s.dev, false, serial_);
     if (e != UsbError::Ok)
         return open_failed(e, s.dev);
     Step w;
     if (!fb_ours(fb, s, w))
         return w;
+    if (fb_blocked())
+        return leave_blocked(fb);
+    if (gate_ == Gate::PowerOff)
+        gate_ = Gate::None;
     if (!o.valid()) {
         fb.close();
         show(Gate::ToFastboot);
@@ -178,8 +182,15 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
     bool ok = false;
     if (j_.has("gpt_written")) {
         if (!j_.has("r2_active")) {
-            if (!fb.set_active(o.s_slot()).ok())
-                return again();
+            FbReply r = fb.set_active(o.s_slot());
+            if (!r.ok())
+                return r.status == FbStatus::Fail ? fail("set_active: " + fb_reply_text(r))
+                                                  : soft_fail("set_active: " + fb_reply_text(r));
+            FbReply c = fb.getvar("current-slot");
+            if (!c.ok() || slot_index(c.text) != o.s())
+                return fb.tainted() ? soft_fail("current-slot: no answer")
+                                    : fail("Android's copy is not active after set_active (current-slot " +
+                                           fb_reply_text(c) + ")");
             j_.add("r2_active");
         }
         none_line(std::string(kWipePrompt) + " " + kDarkScreen);
@@ -200,38 +211,45 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
     if (!why.empty())
         return stop("gpt", "The partition table in " + src + " is not the player's original one: " + why + ".");
     if (fb_var(fb, "unlocked", ok) != "yes")
-        return stop("locked", "The player's loader is locked; this restore needs it unlocked.");
+        return fb.tainted() ? soft_fail("the loader reads: no answer")
+                            : stop("locked", "The player's loader is locked; this restore needs it unlocked.");
     const GptEntry* ud = t.find("userdata");
     uint64_t all = 0, have = 0, kept = 0;
     if (!ud || !part_bytes(fb, "all", all))
-        return fail("the loader did not give the disk size");
+        return fb.tainted() ? soft_fail("the loader reads: no answer")
+                            : fail("the loader did not give the disk size");
     if (ud->last > all / kSector - 34)
         return stop("gpt", "The partition table in " + src + " is larger than this player's disk.");
     uint64_t ud_bytes = (ud->last - ud->first + 1) * kSector;
     bool same = !part_bytes(fb, "funeos", kept);
+    if (fb.tainted())
+        return soft_fail("the loader reads: no answer");
     for (const GptEntry& e : t.parts) {
         if (e.name == "userdata")
             continue;
         if (!part_bytes(fb, e.name, have) || have != (e.last - e.first + 1) * kSector)
-            return stop("gpt", "The player's " + e.name + " differs from the table in " + src + ".");
+            return fb.tainted() ? soft_fail("the loader reads: no answer")
+                                : stop("gpt", "The player's " + e.name + " differs from the table in " + src + ".");
     }
     if (!part_bytes(fb, "userdata", have) || (same ? have != ud_bytes : have > ud_bytes))
-        return stop("gpt", "The player's userdata differs from the table in " + src + ".");
+        return fb.tainted() ? soft_fail("the loader reads: no answer")
+                            : stop("gpt", "The player's userdata differs from the table in " + src + ".");
     if (!io_.ui.ask(Ask::Restore, std::string("This puts back the player's original partition table. It erases "
                                               "funeOS's data and Android's storage. ") +
                                       kKeepConnected + " Go on?"))
         return cancelled();
     wait_line(kKeepConnected);
-    std::string w;
+    Step w;
     if (!same) {
         std::string head(kUserdataHead, '\0');
         if (!write(fb, "userdata", head, w))
-            return w.empty() ? soft_fail("writing userdata: no answer") : fail("writing " + w);
+            return w;
     }
     if (!write(fb, "gpt", data, w))
-        return w.empty() ? soft_fail("writing gpt: no answer") : fail("writing " + w);
+        return w;
     if (part_bytes(fb, "funeos", kept) || !part_bytes(fb, "userdata", have) || have != ud_bytes)
-        return fail("the table did not read back after the write");
+        return fb.tainted() ? soft_fail("the table read back: no answer")
+                            : fail("the table did not read back after the write");
     j_.add("gpt_written", file_md5(data));
     j_.copy();
     return now();
@@ -269,7 +287,7 @@ Flow::Step Flow::r3_step(const Seen& s)
         Orientation o = recorded();
         bool busy = journal_lock_running(j_);
         Fastboot fb(usb_, io_.clock, io_.log);
-        UsbError e = fb.open(s.dev, busy);
+        UsbError e = fb.open(s.dev, busy, serial_);
         if (e != UsbError::Ok)
             return open_failed(e, s.dev);
         if (busy)
@@ -277,6 +295,10 @@ Flow::Step Flow::r3_step(const Seen& s)
         Step w;
         if (!fb_ours(fb, s, w))
             return w;
+        if (fb_blocked())
+            return leave_blocked(fb);
+        if (gate_ == Gate::PowerOff)
+            gate_ = Gate::None;
         if (!o.valid()) {
             fb.reboot();
             return again();
@@ -363,7 +385,7 @@ Flow::Step Flow::r3_funeos(Adb& a, const Orientation& o)
 Flow::Step Flow::r3_fastboot(Fastboot& fb, const Orientation& o)
 {
     bool ok = false;
-    std::string why;
+    Step w;
     if (!io_.dev_boot_stock.empty() && !release_build() && !j_.has("dev_boot")) {
         std::string data;
         const StockModel* m = rows();
@@ -371,9 +393,10 @@ Flow::Step Flow::r3_fastboot(Fastboot& fb, const Orientation& o)
         if (!b || !read_file(io_.dev_boot_stock, data) || data.size() != b->bytes || file_md5(data) != b->md5)
             return stop("dev_boot", "The file is not this model's stock boot image.");
         if (slot_index(fb_var(fb, "current-slot", ok)) != o.f() || fb_var(fb, "slot-unbootable:" + o.f_slot(), ok) != "no")
-            return fail("the funeOS copy is not the active one");
-        if (!write(fb, o.s_part("boot"), data, why))
-            return stop("dev_boot", "Stay in fastboot and run the step again. " + why);
+            return fb.tainted() ? soft_fail("the slot reads: no answer")
+                                : fail("the funeOS copy is not the active one");
+        if (!write(fb, o.s_part("boot"), data, w))
+            return w;
         j_.add("dev_boot", unix_text());
         fb.reboot();
         return again();
@@ -387,28 +410,44 @@ Flow::Step Flow::r3_fastboot(Fastboot& fb, const Orientation& o)
         return again();
     }
     uint64_t kept = 0;
-    if (part_bytes(fb, "funeos", kept)) {
+    bool split = part_bytes(fb, "funeos", kept);
+    if (fb.tainted())
+        return soft_fail("the loader reads: no answer");
+    if (split) {
         fb.reboot();
         return again();
     }
+    if (j_.has("lock_start") && fb_var(fb, "unlocked", ok) == "no") {
+        j_.add("lock_done", unix_text());
+        j_.add("locked", unix_text());
+        none_line(std::string(kWipePrompt) + " " + kDarkScreen);
+        fb.reboot();
+        return again();
+    }
+    if (fb.tainted())
+        return soft_fail("the loader reads: no answer");
     if (!relock_checked_)
         return stop("relock_run", "The lock checks run in funeOS, and the installer restarted after the way back. "
                                   "Install funeOS again, then run restore locked.");
     if (fb_var(fb, "unlocked", ok) != "yes")
-        return fail("the loader is already locked");
+        return fb.tainted() ? soft_fail("the loader reads: no answer") : fail("the loader is already locked");
     if (fb_ability(fb.unlock_ability()) != 1)
-        return stop("ability", "The player's loader does not allow the lock and unlock now.");
+        return fb.tainted() ? soft_fail("the loader reads: no answer")
+                            : stop("ability", "The player's loader does not allow the lock and unlock now.");
     SlotVars s = slot_vars(fb, o.s());
+    if (fb.tainted())
+        return soft_fail("the loader reads: no answer");
     reads_.push_back("stock slot successful " + s.successful + " tries " + std::to_string(s.tries) + " unbootable " +
                      s.unbootable);
     if (!s.ok || s.unbootable != "no")
         return stop("fallback", "Android's copy is not bootable; the player is not locked.");
     uint64_t vbs = 0;
     if (!part_bytes(fb, o.f_part("vbmeta"), vbs))
-        return fail("the loader did not give the vbmeta size");
+        return fb.tainted() ? soft_fail("the loader reads: no answer")
+                            : fail("the loader did not give the vbmeta size");
     std::string zero(std::min<uint64_t>(kVbmetaZero, vbs), '\0');
-    if (!write(fb, o.f_part("vbmeta"), zero, why))
-        return why.empty() ? soft_fail("writing " + o.f_part("vbmeta") + ": no answer") : fail("writing " + why);
+    if (!write(fb, o.f_part("vbmeta"), zero, w))
+        return w;
     j_.add("vbmeta_zero", unix_text());
     wait_line(kLocking);
     if (!j_.add("lock_start", unix_text()))
@@ -435,14 +474,17 @@ Flow::Step Flow::lock_wait(Fastboot& fb, const Seen& s)
     fb.drain();
     bool ok = false;
     std::string v = fb_var(fb, "unlocked", ok);
+    if (ok && v.empty()) {
+        fb.drain();
+        v = fb_var(fb, "unlocked", ok);
+    }
     if (!ok) {
         if (io_.clock.unix_s() - journal_time(j_.get("lock_start")) < kLockWaitS) {
             wait_line(kLocking);
             return again();
         }
         j_.add("lock_done", "lost " + unix_text());
-        show(Gate::Reconnect);
-        return again();
+        return power_off();
     }
     Step w;
     if (!fb_ours(fb, s, w))

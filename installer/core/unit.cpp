@@ -23,14 +23,6 @@ std::string trim(std::string s)
     return s;
 }
 
-std::string lower(std::string s)
-{
-    for (char& c : s)
-        if (c >= 'A' && c <= 'Z')
-            c = (char)(c - 'A' + 'a');
-    return s;
-}
-
 bool serial_form(const std::string& s)
 {
     return s.size() == 16 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
@@ -218,13 +210,30 @@ void fastboot_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
         return;
     }
     st.mode = "fastboot";
-    FbReply r = d.serial.empty() ? fb.command("getvar:serialno", kFbGetvarMs) : fb.getvar("serialno");
-    if (d.serial.empty() && !r.ok()) {
+    FbProbe p = fb.probe();
+    if (p == FbProbe::Other) {
         fb.close();
         st.state = "fastboot";
         st.notes.push_back("the loader gave no serial");
         return;
     }
+    if (p != FbProbe::Ours) {
+        fb.close();
+        st.state = "fastboot-silent";
+        if (d.serial.empty())
+            st.notes.push_back("the loader gave no serial");
+        st.notes.push_back("The player's loader does not answer. It may be writing: wait a few minutes, then run "
+                           "status again. If it still does not answer: " +
+                           gate_text(Gate::PowerOff));
+        std::string w = read ? j.get("fb_write") : "";
+        if (w.rfind("start ", 0) == 0)
+            st.notes.push_back("the journal shows a write to " + w.substr(6, w.find(' ', 6) - 6) + " with no answer");
+        journal_orientation(io, st);
+        return;
+    }
+    if (d.serial.empty())
+        st.serial = fb.serial();
+    FbReply r = d.serial.empty() ? FbReply() : fb.getvar("serialno");
     if (r.ok() && !r.text.empty())
         st.serial = r.text;
     r = fb.getvar("unlocked");
@@ -385,6 +394,14 @@ std::string udev_command()
         c += std::string(" 'SUBSYSTEM==\"usb\", ") + i + ", TAG+=\"uaccess\"'";
     return c + " | sudo tee /etc/udev/rules.d/70-funeos-a105.rules > /dev/null && sudo udevadm control --reload && " +
            "sudo udevadm trigger";
+}
+
+std::string lower(std::string s)
+{
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z')
+            c = (char)(c - 'A' + 'a');
+    return s;
 }
 
 std::string unit_tail(const UsbDevice& d)

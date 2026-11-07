@@ -8,7 +8,7 @@
 
 namespace fd::inst {
 
-enum class UsbError { Ok, Io, Pipe, Timeout, NoDevice, Busy, Access, NotFound, Overflow, NoDriver, Other };
+enum class UsbError { Ok, Io, Pipe, Timeout, Partial, NoDevice, Busy, Access, NotFound, Overflow, NoDriver, Other };
 
 inline const char* usb_error_name(UsbError e)
 {
@@ -21,6 +21,8 @@ inline const char* usb_error_name(UsbError e)
         return "pipe";
     case UsbError::Timeout:
         return "timeout";
+    case UsbError::Partial:
+        return "partial";
     case UsbError::NoDevice:
         return "no device";
     case UsbError::Busy:
@@ -69,10 +71,8 @@ public:
     virtual std::vector<UsbDevice> list() = 0;
     virtual UsbError open(const std::string& id) = 0;
     virtual UsbError claim(uint8_t iface) = 0;
-    virtual UsbError set_alt(uint8_t iface, uint8_t alt) = 0;
     virtual UsbError bulk_out(uint8_t ep, const void* data, size_t n, unsigned timeout_ms) = 0;
     virtual UsbError bulk_in(uint8_t ep, void* data, size_t cap, size_t& got, unsigned timeout_ms) = 0;
-    virtual UsbError reset() = 0;
     virtual void close() = 0;
 
     std::vector<UsbEvent> events()

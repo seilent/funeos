@@ -27,6 +27,7 @@ UnitKind unit_kind(const UsbDevice& d);
 UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, const std::string& bound,
                    bool loader_busy);
 std::string unit_tail(const UsbDevice& d);
+std::string lower(std::string s);
 std::string udev_command();
 std::string no_driver_text(const UsbDevice& d);
 std::string cmdline_value(const std::string& cmdline, const std::string& key);

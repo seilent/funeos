@@ -82,7 +82,6 @@ public:
     std::vector<UsbDevice> list() override { return t_.list(); }
     UsbError open(const std::string& id) override { return seen(t_.open(id)); }
     UsbError claim(uint8_t iface) override { return seen(t_.claim(iface)); }
-    UsbError set_alt(uint8_t iface, uint8_t alt) override { return seen(t_.set_alt(iface, alt)); }
     UsbError bulk_out(uint8_t ep, const void* data, size_t n, unsigned timeout_ms) override
     {
         return seen(t_.bulk_out(ep, data, n, timeout_ms));
@@ -91,7 +90,6 @@ public:
     {
         return seen(t_.bulk_in(ep, data, cap, got, timeout_ms));
     }
-    UsbError reset() override { return seen(t_.reset()); }
     void close() override { t_.close(); }
 
 private:
@@ -157,6 +155,14 @@ private:
     bool adb_up(const Seen& s, Adb& a, Step& w, bool auth);
     bool adb_ours(Adb& a, const Seen& s);
     bool fb_ours(Fastboot& fb, const Seen& s, Step& w);
+    Step power_off();
+    Step desync(Fastboot& fb, const std::string& what, bool flush);
+    Step leave_fastboot(Fastboot& fb);
+    Step leave_blocked(Fastboot& fb);
+    bool gone(const std::string& id);
+    bool fb_blocked() const;
+    int64_t flash_until() const;
+    void seen_outside();
     Step open_failed(UsbError e, const UsbDevice& d);
     void no_driver(const UsbDevice& d);
     StockProps props(Adb& a);
@@ -173,7 +179,7 @@ private:
     Step busy_unlock(Fastboot& fb, const Seen& s);
     Step unlock(Fastboot& fb, const Orientation& o);
     Step flash_f(Fastboot& fb, const Orientation& o);
-    bool write(Fastboot& fb, const std::string& part, const std::string& data, std::string& why);
+    bool write(Fastboot& fb, const std::string& part, const std::string& data, Step& w);
     bool allowed(const std::string& part) const;
     Step funeos_step(const Seen& s);
     Step recovery_menu(Adb& a, bool fastboot_needed);
@@ -215,7 +221,7 @@ private:
     bool walked_ = false, hb_moved_ = false, props_seen_ = false;
     std::string hb_, lock_owner_, unread_id_;
     uint64_t hb_at_ = 0, progress_at_ = 0;
-    int soft_ = 0, unread_ = 0, props_empty_ = 0;
+    int soft_ = 0, unread_ = 0, props_empty_ = 0, left_blocked_ = 0;
 };
 
 }

@@ -42,6 +42,8 @@ const Row kRows[] = {
      "If the player is on, hold the power key until it turns off. Then hold Volume down and press the power key until "
      "the funeOS recovery menu shows, and choose REBOOT TO FASTBOOT."},
     {Gate::Reconnect, "G_RECONNECT", "Disconnect the cable and connect it again."},
+    {Gate::PowerOff, "G_POWER_OFF",
+     "Hold the power key until the player turns off. If it stays off, press the power key."},
     {Gate::RestoreUnit, "G_RESTORE_UNIT",
      "On the player: Settings > System > restore android storage, then erase and restore."},
     {Gate::DevLock, "G_DEVLOCK", "Another tool is working on the player. Wait for it or close it."},

@@ -59,13 +59,16 @@ pid_t svc_spawn(const SvcSpawn& s)
     setsid();
     int exe = fcntl(s.exe, F_DUPFD_CLOEXEC, 10), ctl = fcntl(s.ctl, F_DUPFD, 10);
     int data = s.data < 0 ? -1 : fcntl(s.data, F_DUPFD, 10), log = fcntl(s.log, F_DUPFD, 10);
-    if (exe < 0 || ctl < 0 || (s.data >= 0 && data < 0) || log < 0)
+    int payload = s.payload < 0 ? -1 : fcntl(s.payload, F_DUPFD, 10);
+    if (exe < 0 || ctl < 0 || (s.data >= 0 && data < 0) || log < 0 || (s.payload >= 0 && payload < 0))
         _exit(110);
     int null = ::open("/dev/null", O_RDWR | O_CLOEXEC);
     if (null < 0 || dup2(null, 0) != 0 || dup2(log, 1) != 1 || dup2(log, 2) != 2 || dup2(ctl, 3) != 3 ||
-        (data >= 0 && dup2(data, 4) != 4))
+        (data >= 0 && dup2(data, 4) != 4) || (payload >= 0 && dup2(payload, 5) != 5))
         _exit(111);
-    int low = data >= 0 ? 5 : 4;
+    if (data < 0 && payload >= 0)
+        ::close(4);
+    int low = payload >= 0 ? 6 : data >= 0 ? 5 : 4;
     int pd = ::open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     if (pd >= 0) {
         for (bool more = true; more;) {

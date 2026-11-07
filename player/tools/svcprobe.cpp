@@ -163,6 +163,28 @@ void seqpacket()
     close(pfd[0]);
 }
 
+void canvas()
+{
+    int cfd = (int)syscall(SYS_memfd_create, "svcprobe-canvas", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+    say("canvas-memfd", cfd, errno);
+    if (cfd < 0)
+        return;
+    const off_t size = 240 * 320 * 2;
+    say("canvas-ftruncate", ftruncate(cfd, size), errno);
+    say("canvas-fallocate", fallocate(cfd, 0, 0, size), errno);
+    say("canvas-seal", fcntl(cfd, F_ADD_SEALS, F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL), errno);
+    printf("svcprobe canvas-seals 0x%x\n", fcntl(cfd, F_GET_SEALS));
+    struct stat st;
+    if (fstat(cfd, &st) == 0)
+        printf("svcprobe canvas-size %lld blocks %lld\n", (long long)st.st_size, (long long)st.st_blocks);
+    void* m = mmap(nullptr, (size_t)size, PROT_READ, MAP_SHARED, cfd, 0);
+    say("canvas-map", m == MAP_FAILED ? -1 : 0, errno);
+    if (m != MAP_FAILED)
+        munmap(m, (size_t)size);
+    fflush(stdout);
+    close(cfd);
+}
+
 void probe()
 {
     printf("svcprobe uid %d pid %d\n", (int)getuid(), (int)getpid());
@@ -191,6 +213,7 @@ void probe()
         run_child("execveat-memfd", child_execveat_memfd, mfd);
         close(mfd);
     }
+    canvas();
     run_child("drop-1020-execveat", child_drop, 0);
     run_child("limits", child_limits, 0);
     seqpacket();
@@ -287,6 +310,14 @@ int main(int argc, char** argv)
     if (argc > 1 && !strcmp(argv[1], "view")) {
         view();
         return 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "canvas")) {
+        canvas();
+        return 0;
+    }
+    if (argc > 1) {
+        fprintf(stderr, "usage: funeos-svcprobe [canvas]\n");
+        return 2;
     }
     probe();
     return 0;

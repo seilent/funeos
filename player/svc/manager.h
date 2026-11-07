@@ -58,6 +58,9 @@ public:
     virtual bool read_only(const std::string& path);
     virtual uid_t owner(const struct stat& st, const char* name);
     virtual dev_t device(const struct stat& st, const char* name);
+    virtual void stop(pid_t pid);
+    virtual void cont(pid_t pid);
+    virtual int64_t fd_size(int fd);
 
     std::string proc = "/proc", sysvipc = "/proc/sysvipc";
 };
@@ -105,6 +108,7 @@ struct SvcOptions {
     int ask_ms = 10000, page_ms = (int)svcproto::pageTimeoutMs, link_ms = 20000, confirm_ms = 60000;
     int act_ms = (int)svcproto::requestTimeoutMs, keys_card_ms = 60000;
     SvcBrokerOps* broker_ops = nullptr;
+    std::string canvas_host;
     bool enabled = false;
     uint64_t features = svc_features();
     std::function<void(bool)> net_hold;
@@ -153,6 +157,23 @@ enum SvcNeed : uint32_t {
 
 constexpr uint32_t kSvcNeedKeep = kNeedItem | kNeedDownload;
 constexpr uint32_t kSvcNeedWork = kNeedEvents;
+
+struct SvcCanvasFrame {
+    const uint8_t* pixels = nullptr;
+    uint32_t stride = 0, gen = 0;
+    uint16_t width = 0, height = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    uint8_t index = 0, format = 0;
+};
+
+struct SvcCanvasInput {
+    uint8_t kind = 0, pointer = 0, key = 0;
+    uint16_t x = 0, y = 0;
+    uint32_t ms = 0;
+    int32_t steps = 0;
+};
+
+constexpr int64_t kSvcCanvasHoldMs = 1000;
+constexpr int64_t kSvcCanvasStopMs = 1000;
 
 enum class SvcAppEventKind : uint8_t { Admitted, RefusedMemory, RefusedBusy, Refused, Started, FirstFrame, Exit };
 
@@ -219,6 +240,11 @@ public:
     void need(const std::string& id, uint32_t why, bool on, int64_t now);
     void canvas_open(const std::string& id, int64_t now);
     void canvas_close(const std::string& id, int64_t now);
+    bool canvas_frame(const std::string& id, SvcCanvasFrame& out) const;
+    void canvas_done(const std::string& id, uint8_t index, int64_t now);
+    void canvas_input(const std::string& id, const SvcCanvasInput& in, int64_t now);
+    void canvas_cancel(const std::string& id, int64_t now);
+    void canvas_pause(const std::string& id, bool on, int64_t now);
     std::vector<SvcAppEvent> take_app_events();
     void set_enabled(bool on, int64_t now);
     bool enabled() const { return enabled_; }
@@ -381,6 +407,8 @@ private:
         bool clearing = false, wiped = false, waiting = false;
         int clear_uid = -1;
         int starts = 0;
+        uint32_t canvas_opens = 0;
+        bool canvas_ui = false;
         std::string why;
         std::vector<std::pair<std::string, std::string>> prefs;
         bool prefs_new = false, prefs_file = false;
@@ -469,6 +497,7 @@ private:
         std::vector<TrackView> views;
         std::vector<std::string> paths;
         std::vector<uint64_t> ids, want;
+        std::vector<std::pair<uint64_t, uint64_t>> seed;
         std::string ref;
     };
     struct Done {
@@ -479,7 +508,7 @@ private:
         SvcFileReply reply;
         uint64_t written = 0, free = 0, kb = 0, ticks = 0;
         bool card = false, ok = false, prefs_gone = false, more = false, stopped = false, rdonly = false;
-        int uid = -1, live = 0, fd = -1, step = 0;
+        int uid = -1, live = 0, fd = -1, step = 0, payload = -1;
         pid_t first = 0;
         std::string id, why, text;
         SvcManifest manifest;
@@ -501,7 +530,11 @@ private:
     Run* victim(int cls) const;
     const Run* blocker() const;
     bool quitting() const;
-    bool admit(const std::string& id, const SvcManifest& m, const Run* gone = nullptr) const;
+    bool admit(const std::string& id, const SvcManifest& m, const Run* gone = nullptr, bool back = false) const;
+    bool canvas_buffers(Run& r, int64_t now);
+    void canvas_fault(Run& r, const char* what, int64_t now);
+    void canvas_frame_in(Run& r, const LinkBody& b, bool dropped, int64_t now);
+    void canvas_reason(Run& r, int bit, bool on, int64_t now);
     void start_next(int64_t now);
     void evict(Run& r, int64_t now);
     void refuse_user(const std::string& id, Slot& s, SvcAppEventKind k, int64_t now);
@@ -520,7 +553,7 @@ private:
     void finish(Run& r, int64_t now);
     void sweep(int uid);
     void io_sweep(int uid, Done& d);
-    void io_sample(int uid, Done& d);
+    void io_sample(int uid, Done& d, const std::vector<std::pair<uint64_t, uint64_t>>& seed);
     void judge(Run& r, const Done& d, int64_t now);
     void read_run(Run& r, int64_t now);
     void handle(Run& r, SvcMessage& m, int64_t now);

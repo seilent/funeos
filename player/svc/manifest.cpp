@@ -274,6 +274,8 @@ SvcManifestError svc_manifest_parse(const uint8_t* p, size_t n, SvcManifest& out
         return E::Kind;
     if (m.kind == sp::val::KIND::canvas && m.mem_kb < kSvcLuaHostKb)
         return E::Memory;
+    if ((m.kind == sp::val::KIND::canvas) != m.can(sp::val::CAP::canvas))
+        return E::Kind;
     for (const LinkField* f : b.all("icon")) {
         LinkBody r{f->rec};
         const LinkField* board = r.get("board");

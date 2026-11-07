@@ -352,6 +352,9 @@ SvcRates::Verdict SvcRates::check(uint8_t type, int64_t now_ms)
     case sp::msg::REFRESH:
         hit = over(refresh_, (int)sp::refreshPerSec, now_ms);
         break;
+    case sp::msg::FRAME:
+        hit = over(frame_, (int)sp::framePerSec, now_ms);
+        break;
     default:
         break;
     }
@@ -503,9 +506,12 @@ SvcRead SvcChannel::read(int64_t now_ms, SvcBudget& budget, std::vector<SvcMessa
         SvcMessage msg;
         SvcFault f = (m.msg_flags & MSG_TRUNC) ? SvcFault::Oversize
                                                : svc_parse(kind_, true, buf_.data(), (size_t)n, msg);
+        bool canvas =
+            (size_t)n >= (size_t)sp::headerBytes && buf_[2] >= sp::msg::BUFFER && buf_[2] <= sp::msg::RESUME;
         explicit_bzero(buf_.data(), std::min(buf_.size(), (size_t)n));
         if (f != SvcFault::None) {
             fault(f);
+            r.stop = r.stop || canvas;
             continue;
         }
         if (!msg.known)
@@ -544,8 +550,9 @@ SvcRead SvcChannel::read(int64_t now_ms, SvcBudget& budget, std::vector<SvcMessa
             r.why = SvcFault::Rate;
             break;
         }
-        if (v == SvcRates::Drop)
+        if (v == SvcRates::Drop && msg.frame.type != sp::msg::FRAME)
             continue;
+        msg.busy = msg.busy || v == SvcRates::Drop;
         out.push_back(std::move(msg));
     }
     return r;

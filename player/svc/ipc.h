@@ -89,7 +89,7 @@ private:
 
     bool noticed_ = false;
     int64_t notice_at_ = 0;
-    std::deque<int64_t> hold_, status_, login_, refresh_, store_, strikes_;
+    std::deque<int64_t> hold_, status_, login_, refresh_, store_, frame_, strikes_;
 };
 
 struct SvcBudget {

@@ -14,6 +14,7 @@ namespace fd {
 struct SvcVerified {
     int fd = -1;
     SvcManifest manifest;
+    bool package = false;
 };
 
 struct SvcListed {

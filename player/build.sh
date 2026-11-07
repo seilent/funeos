@@ -418,7 +418,8 @@ fbflags=(-I"$fb_dir/lib" -DHAVE_STDLIB_H=1 -DHAVE_STRING_H=1 -DHAVE_MEMORY_H=1 -
 ((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp svc/builtin.cpp svc/broker.cpp svc/store.cpp svc/keystxt.cpp
     svc/manager.cpp svc/remote.cpp svc/events.cpp svc/tracks.cpp svc/sinks.cpp svc/view.cpp) &&
     tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp tests/svcremote_test.cpp tests/svcsink_fuzz.cpp) &&
-    tools+=(tools/svcprobe.cpp tools/svcimage.cpp svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp)
+    tools+=(tools/svcprobe.cpp tools/svcimage.cpp svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp
+        svc/canvastest/manifest.cpp svc/canvastest/write.cpp)
 tidal_src=(svc/tidal/creds.cpp svc/tidal/keys.cpp svc/tidal/port.cpp svc/tidal/store.cpp svc/tidal/auth.cpp svc/tidal/api.cpp
     svc/tidal/service.cpp svc/tidal/catalog.cpp svc/tidal/rows.cpp svc/tidal/embedded.cpp svc/tidal/manifest.cpp
     svc/tidal/fmp4.cpp svc/tidal/mp4idx.cpp svc/tidal/adts.cpp svc/tidal/flacseek.cpp svc/tidal/stream.cpp
@@ -431,6 +432,7 @@ svc_link=(svc/ipc.cpp svc/manifest.cpp link/frame.cpp net/url.cpp audio/src/eq.c
 svc_net=(net/clock.cpp net/sntp.cpp net/dns.cpp net/http.cpp net/net.cpp net/tls.cpp core/jpeg.cpp core/json.cpp core/log.cpp
     lib/util.cpp)
 declare -A svc_src=([svcdemo]="svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp"
+    [canvastest]="svc/canvastest/manifest.cpp svc/canvastest/write.cpp"
     [tidal]="svc/tidal/main.cpp ${tidal_src[*]} ${svc_net[*]} lib/lrc.cpp")
 svc_tls=(tidal)
 ((net)) || [[ $board == a105 ]] && lib+=(svc/spawn.cpp)
@@ -629,7 +631,7 @@ compile() {
         [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")
         [[ $s == tests/aicopen_test.cpp ]] && extra=(-I"$cache/src/tinyalsa-2.0.0/include")
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
-        [[ $s == tools/* || $s == svc/demo/* || $s == svc/tidal/main.cpp || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == con/exec.cpp || $s == con/helper.cpp ]] || objs+=("$o")
+        [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == svc/tidal/main.cpp || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == con/exec.cpp || $s == con/helper.cpp ]] || objs+=("$o")
     done
     ((con)) && pool object "$dir/obj/con_main.cpp.o" "$cxx" "${flags[@]}" -DFD_CON "$@" -c "$here/con/main.cpp"
     ((con)) && [[ $dir == "$host" ]] &&
@@ -643,7 +645,7 @@ compile() {
     pool binary "$dir/funeos-generic" "$cxx" "$@" "${gobj[@]}" "${xobj[@]}" "$ob/spng.o" "$ob"/zlib_*.o "$ob/qrcodegen.o" \
         -lpthread -lm
     local ld=(-Wl,--gc-sections -L"$dbus_dir/lib" -ldbus-1 -lpthread) dtest=()
-    ((net)) && dtest=("$ob"/svc_demo_{streams,manifest}.cpp.o)
+    ((net)) && dtest=("$ob"/svc_demo_{streams,manifest}.cpp.o "$ob/svc_canvastest_manifest.cpp.o")
     local twrap=()
     ((tsan)) && twrap=(-Wl,--wrap=longjmp -ldl)
     pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]:0:n-t}" "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
@@ -723,6 +725,7 @@ compile() {
         local xarch=()
         [[ $dir == "$host" ]] || xarch=("${tc_cpu[@]}")
         pool binary "$dir/funeos-svcexe" "$cc" -O2 -Wall -static "${xarch[@]}" "$here/tools/svcexe.c"
+        pool binary "$dir/funeos-canvastest" "$cc" -O2 -Wall -static "${xarch[@]}" "$here/svc/canvastest/canvastest.c"
     fi
     pool binary "$dir/funeos-mipbench" "$cxx" "$@" "$ob/tools_mipbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,glyph,mip,present,warp,xform}.cpp.o \
         "${kern[@]}" "$ob/core_curves.cpp.o" -lpthread
@@ -833,7 +836,7 @@ build_dev() {
     [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench" \
         "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench" "$d/funeos-gl" "$d/funeos-gltest" "$d/funeos-glerr"
     ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \
-        "$d/funeos-tidal"
+        "$d/funeos-tidal" "$d/funeos-canvastest"
     local outs
     mapfile -t outs < <(find "$d" -maxdepth 1 -type f -name 'funeos*' ! -name '*.map' | sort)
     repro_check "$repo" "$cache" "$out" "$bt_out" -- "${outs[@]}"

@@ -13,6 +13,7 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/ipc.h>
+#include <sys/mman.h>
 #include <sys/msg.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -44,6 +45,8 @@ namespace {
 constexpr int64_t kReapMs = 10000;
 constexpr int64_t kHupGraceMs = 300;
 constexpr int64_t kLowMemStepMs = 1000;
+constexpr uint8_t kSvcCanvasMinor = 14;
+constexpr int kCanvasUi = 1, kCanvasHold = 2;
 constexpr int64_t kSlotWaitMs = 100;
 constexpr int kClassKeep = 0, kClassUser = 1, kClassWork = 2;
 constexpr int64_t kRestartMs[] = {1000, 2000, 4000};
@@ -427,6 +430,24 @@ uid_t SvcOps::owner(const struct stat& st, const char*) { return st.st_uid; }
 
 dev_t SvcOps::device(const struct stat& st, const char*) { return st.st_dev; }
 
+void SvcOps::stop(pid_t pid)
+{
+    if (pid > 0)
+        ::kill(pid, SIGSTOP);
+}
+
+void SvcOps::cont(pid_t pid)
+{
+    if (pid > 0)
+        ::kill(pid, SIGCONT);
+}
+
+int64_t SvcOps::fd_size(int fd)
+{
+    struct stat st;
+    return fstat(fd, &st) == 0 ? (int64_t)st.st_size : -1;
+}
+
 bool SvcOps::read_only(const std::string& path)
 {
     struct statvfs v;
@@ -678,6 +699,32 @@ struct SvcManager::Run {
     } art;
     uint32_t art_gen = 0;
     bool art_refused = false;
+    uint32_t stop_opens = 0;
+    bool stop_seen = false;
+    struct Canvas {
+        int fd[2] = {-1, -1};
+        const uint8_t* map[2] = {nullptr, nullptr};
+        uint64_t dev[2] = {0, 0}, ino[2] = {0, 0};
+        size_t size = 0;
+        uint16_t width = 0, height = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        uint32_t stride = 0;
+        uint8_t format = 0;
+        int held = -1, last = -1, reasons = 0;
+        bool first = false, paused = false, sigstopped = false, cancel = false;
+        int64_t held_at = 0, frame_by = 0, paused_at = 0;
+        void drop()
+        {
+            for (int i = 0; i < 2; i++) {
+                if (map[i])
+                    munmap(const_cast<uint8_t*>(map[i]), size);
+                if (fd[i] >= 0)
+                    ::close(fd[i]);
+                map[i] = nullptr;
+                fd[i] = -1;
+            }
+        }
+        ~Canvas() { drop(); }
+    } cv;
 };
 
 SvcManager::SvcManager(const SvcOptions& o) : o_(o), ops_(o.ops ? o.ops : &default_ops_), enabled_(o.enabled)
@@ -752,15 +799,23 @@ const SvcManager::Run* SvcManager::blocker() const
     return runs_.empty() ? nullptr : runs_.front().get();
 }
 
-bool SvcManager::admit(const std::string& id, const SvcManifest& m, const Run* gone) const
+bool SvcManager::admit(const std::string& id, const SvcManifest& m, const Run* gone, bool back) const
 {
     long avail = mem_available_kb(ops_->proc + "/meminfo");
     if (avail < 0)
         return true;
+    const SvcFloors& f = svc_floors(o_.board);
+    long frames = (long)svc_frames_kb(f);
+    auto held = [&](const Run& r) { return r.m.kind == sp::val::KIND::canvas && r.cv.map[0] ? frames : 0l; };
     if (gone && gone->sampled)
         avail += (long)gone->kb;
-    const SvcFloors& f = svc_floors(o_.board);
-    int64_t need = (int64_t)m.mem_kb + (m.kind == sp::val::KIND::canvas ? (int64_t)svc_frames_kb(f) : 0);
+    if (gone)
+        avail += held(*gone);
+    if (back)
+        for (const auto& p : runs_)
+            if (p.get() != gone && (p->phase == SvcPhase::Quit || (p->phase == SvcPhase::Kill && !p->stuck)))
+                avail += (p->sampled ? (long)p->kb : 0l) + held(*p);
+    int64_t need = (int64_t)m.mem_kb + (m.kind == sp::val::KIND::canvas ? (int64_t)frames : 0);
     int64_t reserve = 0;
     bool lone = true;
     for (const auto& p : runs_) {
@@ -769,6 +824,8 @@ bool SvcManager::admit(const std::string& id, const SvcManifest& m, const Run* g
             continue;
         lone = false;
         reserve += r.sampled ? (r.m.mem_kb > r.kb ? (int64_t)(r.m.mem_kb - r.kb) : 0) : (int64_t)r.m.mem_kb;
+        if (r.m.kind == sp::val::KIND::canvas && !r.cv.map[0])
+            reserve += frames;
     }
     return (int64_t)avail - reserve - need >= (int64_t)(lone ? f.stop_kb : f.start_kb);
 }
@@ -964,17 +1021,20 @@ void SvcManager::canvas_open(const std::string& id, int64_t now)
     if (!run_of(id)) {
         const SvcManifest* m = manifest(id);
         bool full = runs_.size() >= kSvcRunsMax;
-        const Run* v = full ? victim(kClassUser) : nullptr;
+        const Run* v = victim(kClassUser);
         if (full && !v && !quitting()) {
             refuse_user(id, s, SvcAppEventKind::RefusedBusy, now);
             return;
         }
-        if (m && !admit(id, *m, v)) {
+        if (m && !admit(id, *m, nullptr, true) && (!v || !admit(id, *m, v, true))) {
             refuse_user(id, s, SvcAppEventKind::RefusedMemory, now);
             return;
         }
     }
+    s.canvas_opens++;
     need(id, kNeedCanvas, true, now);
+    if (Run* r = run_of(id); r && r->phase == SvcPhase::Ready && r->m.kind == sp::val::KIND::canvas && !r->cv.map[0])
+        canvas_buffers(*r, now);
 }
 
 void SvcManager::canvas_close(const std::string& id, int64_t now)
@@ -982,8 +1042,213 @@ void SvcManager::canvas_close(const std::string& id, int64_t now)
     if (!svc_id_ok(id))
         return;
     need(id, kNeedCanvas, false, now);
+    slot(id).canvas_ui = false;
     if (Run* r = run_of(id); r && r->m.kind == sp::val::KIND::canvas)
         stop(*r, "closed", sp::val::QUIT_REASON::user, false, now);
+}
+
+bool SvcManager::canvas_buffers(Run& r, int64_t now)
+{
+    const SvcFloors& f = svc_floors(o_.board);
+    Run::Canvas& c = r.cv;
+    if (r.minor < kSvcCanvasMinor || !r.m.can(sp::val::CAP::canvas)) {
+        canvas_fault(r, "minor", now);
+        return false;
+    }
+    c.width = f.width;
+    c.height = f.height;
+    c.format = f.format;
+    c.stride = (uint32_t)f.width * (f.format == sp::val::PIXEL::xrgb8888 ? 4 : 2);
+    c.size = (size_t)c.stride * f.height;
+    const int seals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL;
+    for (int i = 0; i < 2; i++) {
+        int fd = (int)syscall(SYS_memfd_create, "funeos-canvas", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+        struct stat st;
+        bool ok = fd >= 0 && ftruncate(fd, (off_t)c.size) == 0 && fallocate(fd, 0, 0, (off_t)c.size) == 0 &&
+                  fcntl(fd, F_ADD_SEALS, seals) == 0 && fcntl(fd, F_GET_SEALS) == seals &&
+                  ops_->fd_size(fd) == (int64_t)c.size && fstat(fd, &st) == 0;
+        void* m = ok ? mmap(nullptr, c.size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+        if (m == MAP_FAILED) {
+            if (fd >= 0)
+                ::close(fd);
+            c.drop();
+            canvas_fault(r, "buffer", now);
+            return false;
+        }
+        c.fd[i] = fd;
+        c.map[i] = (const uint8_t*)m;
+        c.dev[i] = (uint64_t)st.st_dev;
+        c.ino[i] = (uint64_t)st.st_ino;
+    }
+    for (int i = 0; i < 2; i++) {
+        int pass = fcntl(c.fd[i], F_DUPFD_CLOEXEC, 0);
+        if (pass < 0) {
+            c.drop();
+            canvas_fault(r, "buffer", now);
+            return false;
+        }
+        LinkWriter w;
+        w.u8(sp::tag::BUFFER::index, (uint8_t)i)
+            .u16(sp::tag::BUFFER::width, c.width)
+            .u16(sp::tag::BUFFER::height, c.height)
+            .u32(sp::tag::BUFFER::stride, c.stride)
+            .u8(sp::tag::BUFFER::format, c.format);
+        send(r, sp::msg::BUFFER, 0, 0, w, pass);
+        if (r.phase != SvcPhase::Ready)
+            return false;
+    }
+    c.frame_by = r.hello_by > now ? r.hello_by : now + sp::helloTimeoutMs;
+    if (slot(r.id).canvas_ui)
+        canvas_reason(r, kCanvasUi, true, now);
+    return true;
+}
+
+void SvcManager::canvas_fault(Run& r, const char* what, int64_t now)
+{
+    if (r.phase == SvcPhase::Kill)
+        return;
+    log_line(r, std::string("svc: canvas ") + what + " fault");
+    fprintf(stderr, "funeos: svc: %s canvas %s fault\n", r.id.c_str(), what);
+    kill_run(r, "fault", true, now);
+}
+
+void SvcManager::canvas_frame_in(Run& r, const LinkBody& b, bool dropped, int64_t now)
+{
+    Run::Canvas& c = r.cv;
+    uint64_t i = b.u("index", 9), x0 = b.u("x0"), y0 = b.u("y0"), x1 = b.u("x1"), y1 = b.u("y1");
+    const char* bad = nullptr;
+    if (i > 1 || !c.map[i])
+        bad = "index";
+    else if (x0 >= x1 || y0 >= y1 || x1 > c.width || y1 > c.height)
+        bad = "rect";
+    else if (c.held >= 0)
+        bad = "flight";
+    else if ((int)i == c.last)
+        bad = "held";
+    if (bad) {
+        canvas_fault(r, bad, now);
+        return;
+    }
+    if (dropped) {
+        c.last = (int)i;
+        LinkWriter w;
+        w.u8(sp::tag::DONE::index, (uint8_t)i);
+        send(r, sp::msg::DONE, 0, 0, w);
+        return;
+    }
+    if (r.phase == SvcPhase::Ready && c.paused && !c.sigstopped && now - c.paused_at >= kSvcCanvasStopMs) {
+        ops_->stop(r.pid);
+        c.sigstopped = true;
+        log_info("funeos: svc: %s stopped, frames while paused\n", r.id.c_str());
+    }
+    c.held = (int)i;
+    c.last = (int)i;
+    c.x0 = (uint16_t)x0;
+    c.y0 = (uint16_t)y0;
+    c.x1 = (uint16_t)x1;
+    c.y1 = (uint16_t)y1;
+    c.held_at = now;
+    if (!c.first) {
+        c.first = true;
+        app_event(r, SvcAppEventKind::FirstFrame);
+    }
+}
+
+void SvcManager::canvas_reason(Run& r, int bit, bool on, int64_t now)
+{
+    Run::Canvas& c = r.cv;
+    if (r.phase != SvcPhase::Ready || !c.map[0])
+        return;
+    int was = c.reasons;
+    c.reasons = on ? c.reasons | bit : c.reasons & ~bit;
+    if (!was && c.reasons) {
+        c.paused = true;
+        c.paused_at = now;
+        send(r, sp::msg::PAUSE, 0, 0, LinkWriter());
+    } else if (was && !c.reasons) {
+        if (c.sigstopped) {
+            ops_->cont(r.pid);
+            c.sigstopped = false;
+            r.ping_out = false;
+            r.ping_at = now + sp::pingMs;
+        }
+        if (c.cancel) {
+            c.cancel = false;
+            send(r, sp::msg::CANCEL, 0, 0, LinkWriter());
+        }
+        if (!c.first)
+            c.frame_by += now - c.paused_at;
+        c.paused = false;
+        send(r, sp::msg::RESUME, 0, 0, LinkWriter());
+    }
+}
+
+bool SvcManager::canvas_frame(const std::string& id, SvcCanvasFrame& out) const
+{
+    const Run* r = run_of(id);
+    if (!r || r->phase != SvcPhase::Ready || r->cv.held < 0)
+        return false;
+    const Run::Canvas& c = r->cv;
+    out.pixels = c.map[c.held];
+    out.stride = c.stride;
+    out.gen = r->gen;
+    out.width = c.width;
+    out.height = c.height;
+    out.x0 = c.x0;
+    out.y0 = c.y0;
+    out.x1 = c.x1;
+    out.y1 = c.y1;
+    out.index = (uint8_t)c.held;
+    out.format = c.format;
+    return true;
+}
+
+void SvcManager::canvas_done(const std::string& id, uint8_t index, int64_t now)
+{
+    Run* r = run_of(id);
+    if (!r || r->phase != SvcPhase::Ready || r->cv.held != (int)index)
+        return;
+    r->cv.held = -1;
+    LinkWriter w;
+    w.u8(sp::tag::DONE::index, index);
+    send(*r, sp::msg::DONE, 0, 0, w);
+    canvas_reason(*r, kCanvasHold, false, now);
+}
+
+void SvcManager::canvas_input(const std::string& id, const SvcCanvasInput& in, int64_t)
+{
+    Run* r = run_of(id);
+    if (!r || r->phase != SvcPhase::Ready || !r->cv.map[0] || r->cv.sigstopped)
+        return;
+    LinkWriter w;
+    w.u8(sp::tag::INPUT::kind, in.kind)
+        .u16(sp::tag::INPUT::x, in.x)
+        .u16(sp::tag::INPUT::y, in.y)
+        .u8(sp::tag::INPUT::pointer, in.pointer)
+        .u32(sp::tag::INPUT::ms, in.ms)
+        .u8(sp::tag::INPUT::key, in.key)
+        .i32(sp::tag::INPUT::steps, in.steps);
+    send(*r, sp::msg::INPUT, 0, 0, w);
+}
+
+void SvcManager::canvas_cancel(const std::string& id, int64_t)
+{
+    Run* r = run_of(id);
+    if (!r || r->phase != SvcPhase::Ready || !r->cv.map[0])
+        return;
+    if (r->cv.sigstopped)
+        r->cv.cancel = true;
+    else
+        send(*r, sp::msg::CANCEL, 0, 0, LinkWriter());
+}
+
+void SvcManager::canvas_pause(const std::string& id, bool on, int64_t now)
+{
+    if (!svc_id_ok(id))
+        return;
+    slot(id).canvas_ui = on;
+    if (Run* r = run_of(id))
+        canvas_reason(*r, kCanvasUi, on, now);
 }
 
 bool SvcManager::start(int64_t now)
@@ -1116,7 +1381,7 @@ void SvcManager::shutdown(int bound_ms)
     if (writer_.joinable())
         writer_.join();
     for (Done& d : done_) {
-        for (int f : {d.fd, d.reply.fd})
+        for (int f : {d.fd, d.reply.fd, d.payload})
             if (f >= 0)
                 ::close(f);
         svc_wipe(d.reply.body);
@@ -1671,10 +1936,10 @@ void SvcManager::io_sweep(int uid, Done& d)
     d.first = left.empty() ? 0 : left.front();
 }
 
-void SvcManager::io_sample(int uid, Done& d)
+void SvcManager::io_sample(int uid, Done& d, const std::vector<std::pair<uint64_t, uint64_t>>& seed)
 {
     long page_kb = sysconf(_SC_PAGESIZE) / 1024;
-    std::set<std::pair<uint64_t, uint64_t>> seen;
+    std::set<std::pair<uint64_t, uint64_t>> seen(seed.begin(), seed.end());
     uint64_t bytes = dir_bytes(o_.paths.tmp, (uid_t)uid, seen) + dir_bytes(o_.paths.shm, (uid_t)uid, seen);
     for (pid_t p : ops_->pids((uid_t)uid)) {
         std::string base = ops_->proc + "/" + std::to_string(p);
@@ -1775,6 +2040,9 @@ void SvcManager::verified(Done& d, int64_t now)
         if (d.fd >= 0)
             ::close(d.fd);
         d.fd = -1;
+        if (d.payload >= 0)
+            ::close(d.payload);
+        d.payload = -1;
         return;
     }
     launch(d.id, it->second, d, now);
@@ -1786,9 +2054,13 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
     v.fd = d.fd;
     v.manifest = std::move(d.manifest);
     d.fd = -1;
+    int payload = d.payload;
+    d.payload = -1;
     if (!d.ok || v.fd < 0 || v.manifest.id != id) {
         if (v.fd >= 0)
             ::close(v.fd);
+        if (payload >= 0)
+            ::close(payload);
         s.refused = true;
         rev_++;
         s.why = d.why.empty() ? "refused" : d.why;
@@ -1802,11 +2074,15 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
     const SvcManifest& m = v.manifest;
     if (!ready(id, s, m, now)) {
         ::close(v.fd);
+        if (payload >= 0)
+            ::close(payload);
         return;
     }
     int uid = uids_.take(id);
     if (uid < 0) {
         ::close(v.fd);
+        if (payload >= 0)
+            ::close(payload);
         s.refused = true;
         rev_++;
         s.why = "no slot";
@@ -1817,7 +2093,7 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
     int cs[2] = {-1, -1}, ds[2] = {-1, -1}, lp[2] = {-1, -1};
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, cs) != 0 ||
         socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, ds) != 0 || pipe2(lp, O_CLOEXEC) != 0) {
-        for (int f : {cs[0], cs[1], ds[0], ds[1], lp[0], lp[1], v.fd})
+        for (int f : {cs[0], cs[1], ds[0], ds[1], lp[0], lp[1], v.fd, payload})
             if (f >= 0)
                 ::close(f);
         s.retry_at = now + 1000;
@@ -1833,10 +2109,12 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
     spn.data = ds[1];
     spn.log = lp[1];
     spn.funeos_ctl = cs[0];
+    spn.payload = payload;
     spn.uid = (uid_t)uid;
     spn.gid = (gid_t)uid;
     spn.name = "funeos-" + id;
-    spn.limits = {{RLIMIT_AS, (uint64_t)m.mem_kb * 1024 + exe_size + kAsSlack},
+    uint64_t frames = m.kind == sp::val::KIND::canvas ? 2ull * svc_floors(o_.board).frame_bytes : 0;
+    spn.limits = {{RLIMIT_AS, (uint64_t)m.mem_kb * 1024 + exe_size + frames + kAsSlack},
                  {RLIMIT_FSIZE, (uint64_t)m.max_file_mb << 20},
                  {RLIMIT_NOFILE, (uint64_t)kNofile},
                  {RLIMIT_NPROC, (uint64_t)kNproc},
@@ -1844,8 +2122,9 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
                  {RLIMIT_MSGQUEUE, 0},
                  {RLIMIT_CORE, 0}};
     pid_t pid = ops_->spawn(spn);
-    for (int f : {cs[1], ds[1], lp[1], v.fd})
-        ::close(f);
+    for (int f : {cs[1], ds[1], lp[1], v.fd, payload})
+        if (f >= 0)
+            ::close(f);
     int io = 0;
     while (io + 1 < (int)kSvcRunsMax && live_gen_[io].load())
         io++;
@@ -1932,6 +2211,12 @@ void SvcManager::stop(Run& r, const char* why, uint8_t reason, bool counted, int
 {
     if (r.phase == SvcPhase::Quit || r.phase == SvcPhase::Kill)
         return;
+    r.stop_opens = slot(r.id).canvas_opens;
+    r.stop_seen = true;
+    if (r.cv.sigstopped) {
+        ops_->cont(r.pid);
+        r.cv.sigstopped = false;
+    }
     r.why = why;
     r.counted = counted;
     r.phase = SvcPhase::Quit;
@@ -1948,6 +2233,10 @@ void SvcManager::kill_run(Run& r, const char* why, bool counted, int64_t now)
 {
     if (r.phase == SvcPhase::Kill)
         return;
+    if (!r.stop_seen) {
+        r.stop_opens = slot(r.id).canvas_opens;
+        r.stop_seen = true;
+    }
     if (r.phase != SvcPhase::Quit || r.why.empty()) {
         r.why = why;
         r.counted = counted;
@@ -2043,7 +2332,7 @@ void SvcManager::finish(Run& r, int64_t now)
         ev.why = SvcExitWhy::Lowmem;
     else if (r.why == "memory" || r.why == "cpu" || r.why == "floor")
         ev.why = SvcExitWhy::Limits;
-    else if (r.why == "no hello")
+    else if (r.why == "no hello" || r.why == "no frame")
         ev.why = SvcExitWhy::Timeout;
     else if (r.why.empty())
         ev.why = exited ? SvcExitWhy::Exited : SvcExitWhy::Crash;
@@ -2053,7 +2342,8 @@ void SvcManager::finish(Run& r, int64_t now)
         ev.why = counted ? SvcExitWhy::Fault : SvcExitWhy::Closed;
     ev.restarts_left = s.stopped ? 0 : (int)(kExitsMax - std::min(kExitsMax, recent(s.exits, now)));
     push_event(std::move(ev));
-    if (r.m.kind == sp::val::KIND::canvas && r.why != "closed")
+    r.cv.drop();
+    if (r.m.kind == sp::val::KIND::canvas && (!r.stop_seen || s.canvas_opens == r.stop_opens))
         need(r.id, kNeedCanvas, false, now);
     for (auto& e : slots_)
         if (e.second.waiting)
@@ -2170,7 +2460,7 @@ void SvcManager::handle(Run& r, SvcMessage& m, int64_t now)
     uint8_t type = m.frame.type;
     bool reply = m.frame.flags & (sp::flagReply | sp::flagError);
     uint16_t seq = m.frame.seq;
-    if (type != sp::msg::PING)
+    if (type != sp::msg::PING && r.m.kind != sp::val::KIND::canvas)
         r.quiet_since = now;
     if (r.phase == SvcPhase::Hello && type != sp::msg::HELLO) {
         kill_run(r, "before hello", true, now);
@@ -2208,8 +2498,16 @@ void SvcManager::handle(Run& r, SvcMessage& m, int64_t now)
         attach_streams(r);
         push_wants(r);
         log_info("funeos: svc: %s hello, version %u\n", r.id.c_str(), hi.version);
+        if (r.m.kind == sp::val::KIND::canvas && r.phase == SvcPhase::Ready && (slot(r.id).needs & kNeedCanvas))
+            canvas_buffers(r, now);
         return;
     }
+    case sp::msg::FRAME:
+        if (r.m.kind != sp::val::KIND::canvas)
+            run_fault(r, SvcFault::Unasked, now);
+        else
+            canvas_frame_in(r, m.body, m.busy, now);
+        return;
     case sp::msg::PING:
         if (!reply)
             send(r, sp::msg::PING, (uint8_t)sp::flagReply, seq, LinkWriter());
@@ -2953,6 +3251,9 @@ void SvcManager::sample(Run& r, int64_t now)
     j.kind = Job::Sample;
     j.gen = r.gen;
     j.uid = (int)r.uid;
+    for (int i = 0; i < 2; i++)
+        if (r.cv.fd[i] >= 0)
+            j.seed.push_back({r.cv.dev[i], r.cv.ino[i]});
     post(std::move(j));
 }
 
@@ -3020,15 +3321,20 @@ void SvcManager::poll(int64_t now)
             kill_run(r, "socket", true, now);
         } else if (r.phase == SvcPhase::Hello && now >= r.hello_by) {
             kill_run(r, "no hello", true, now);
+        } else if (r.phase == SvcPhase::Ready && r.cv.map[0] && !r.cv.first && !r.cv.paused && now >= r.cv.frame_by) {
+            kill_run(r, "no frame", true, now);
         } else if (r.phase == SvcPhase::Quit && now >= r.quit_by && r.lowmem && !r.termed) {
             ops_->term(r.pid);
             r.termed = true;
             r.quit_by = now + kLowMemStepMs;
         } else if (r.phase == SvcPhase::Quit && now >= r.quit_by) {
             kill_run(r, r.why.c_str(), r.counted, now);
-        } else if (r.phase == SvcPhase::Ready && r.ping_out && now >= r.pong_by) {
+        } else if (r.phase == SvcPhase::Ready && r.ping_out && !r.cv.sigstopped && now >= r.pong_by) {
             kill_run(r, "hang", true, now);
         }
+        if (r.phase == SvcPhase::Ready && r.cv.held >= 0 && !(r.cv.reasons & kCanvasHold) &&
+            now - r.cv.held_at >= kSvcCanvasHoldMs)
+            canvas_reason(r, kCanvasHold, true, now);
         if (r.phase == SvcPhase::Kill && !r.stuck && now >= r.reap_by) {
             r.stuck = true;
             s.stopped = true;
@@ -3037,7 +3343,7 @@ void SvcManager::poll(int64_t now)
             net_drop(r);
             fprintf(stderr, "funeos: svc: %s not reaped in 10 s, stopped\n", r.id.c_str());
         }
-        if (r.phase == SvcPhase::Ready) {
+        if (r.phase == SvcPhase::Ready && !r.cv.sigstopped) {
             if (!r.ping_out && now >= r.ping_at) {
                 r.ping_seq = ++r.seq;
                 r.ping_out = true;
@@ -3153,7 +3459,12 @@ int64_t SvcManager::next_at(int64_t now) const
             at(r.hello_by);
             break;
         case SvcPhase::Ready:
-            at(r.ping_out ? std::min(r.pong_by, r.ping_at) : r.ping_at);
+            if (!r.cv.sigstopped)
+                at(r.ping_out ? std::min(r.pong_by, r.ping_at) : r.ping_at);
+            if (r.cv.map[0] && !r.cv.first && !r.cv.paused)
+                at(r.cv.frame_by);
+            if (r.cv.held >= 0 && !(r.cv.reasons & kCanvasHold))
+                at(r.cv.held_at + kSvcCanvasHoldMs);
             if (r.asks_by != INT64_MAX)
                 at(r.asks_by);
             for (const auto& a : r.page_asks)
@@ -3386,7 +3697,7 @@ void SvcManager::take_done(int64_t now)
         case Job::Stat:
             if (!live)
                 break;
-            if (d.written)
+            if (d.written && lr->m.kind != sp::val::KIND::canvas)
                 lr->quiet_since = now;
             if (d.card && d.written && d.free + kFloorStop < ((uint64_t)lr->m.card_floor_mb << 20))
                 stop(*lr, "floor", sp::val::QUIT_REASON::fault, true, now);
@@ -3789,7 +4100,7 @@ void SvcManager::io_loop()
             break;
         case Job::Sample:
             if (!dead)
-                io_sample(j.uid, d);
+                io_sample(j.uid, d, j.seed);
             break;
         case Job::Sweep:
             io_sweep(j.uid, d);
@@ -4025,10 +4336,29 @@ void SvcManager::hash_loop()
             SvcVerified v;
             if (!quit_.load())
                 d.ok = o_.verifier->open(j.id, v, d.why);
+            if (d.ok && v.package && v.manifest.kind == sp::val::KIND::canvas) {
+                SvcVerified h;
+                std::string hw;
+                if (o_.canvas_host.empty() || !o_.verifier->open(o_.canvas_host, h, hw) || h.package ||
+                    h.manifest.kind != sp::val::KIND::canvas) {
+                    if (h.fd >= 0)
+                        ::close(h.fd);
+                    ::close(v.fd);
+                    v.fd = -1;
+                    d.ok = false;
+                    d.why = "host";
+                } else {
+                    d.payload = v.fd;
+                    v.fd = h.fd;
+                }
+            }
             uint32_t have = 0;
             if (d.ok && (!read_format(o_.paths.dir + "/" + j.id + ".format", have) || have > v.manifest.store_format)) {
                 ::close(v.fd);
                 v.fd = -1;
+                if (d.payload >= 0)
+                    ::close(d.payload);
+                d.payload = -1;
                 d.ok = false;
                 d.why = "store";
             }

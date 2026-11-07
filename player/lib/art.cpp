@@ -3648,7 +3648,8 @@ void ArtService::clear_suspect(const ArtSource& s)
         return;
     suspect_.erase(it, suspect_.end());
     std::vector<uint8_t> b(suspect_.size() * sizeof(Bad));
-    memcpy(b.data(), suspect_.data(), b.size());
+    if (!b.empty())
+        memcpy(b.data(), suspect_.data(), b.size());
     std::string path = data_ + "/art.suspect";
     if (persist_)
         persist_->write(path, std::move(b));
@@ -3699,11 +3700,13 @@ void ArtService::recover()
     std::vector<uint8_t> b;
     if (read_file(data_ + "/art.bad", b, 1 << 20) && b.size() % sizeof(Bad) == 0) {
         bad_.resize(b.size() / sizeof(Bad));
-        memcpy(bad_.data(), b.data(), b.size());
+        if (!b.empty())
+            memcpy(bad_.data(), b.data(), b.size());
     }
     if (board::kArtAskedFirst && read_file(data_ + "/art.suspect", b, 1 << 20) && b.size() % sizeof(Bad) == 0) {
         suspect_.resize(b.size() / sizeof(Bad));
-        memcpy(suspect_.data(), b.data(), b.size());
+        if (!b.empty())
+            memcpy(suspect_.data(), b.data(), b.size());
     }
     if (read_file(data_ + "/art.inflight", b, 1024) && b.size() == sizeof(Bad)) {
         Bad x;

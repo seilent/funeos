@@ -15,6 +15,7 @@ namespace {
 #include "keys.inc"
 
 constexpr char kFwMagic[] = "FNFWSIG1";
+constexpr char kSvcMagic[] = "FNSVCST2";
 constexpr size_t kMagicLen = 8;
 
 struct Table {
@@ -27,6 +28,8 @@ Table release_table(Purpose p)
     switch (p) {
     case Purpose::Firmware:
         return {kFwKeys.data(), kFwKeys.size()};
+    case Purpose::Svc:
+        return {kSvcKeys.data(), kSvcKeys.size()};
     }
     return {nullptr, 0};
 }
@@ -37,6 +40,8 @@ Table test_table(Purpose p)
     switch (p) {
     case Purpose::Firmware:
         return {kFwKeysTest.data(), kFwKeysTest.size()};
+    case Purpose::Svc:
+        return {kSvcKeysTest.data(), kSvcKeysTest.size()};
     }
 #elif defined(FD_SIG_FWTEST)
     if (p == Purpose::Firmware)
@@ -113,6 +118,8 @@ const char* tag(Purpose p)
     switch (p) {
     case Purpose::Firmware:
         return "funeos-fw-v1";
+    case Purpose::Svc:
+        return "funeos-svc-v1";
     }
     return "";
 }
@@ -228,6 +235,45 @@ FwCheck check_fw(const FwStatement& st, const char* board, uint64_t size)
 }
 
 FwCheck check_seq(const FwStatement& st, uint32_t floor) { return st.seq < floor ? FwCheck::Older : FwCheck::Ok; }
+
+bool parse_svc(const uint8_t* p, size_t n, SvcStatement& st, size_t& used)
+{
+    st = SvcStatement();
+    used = 0;
+    Reader r{p, n};
+    char magic[kMagicLen];
+    uint8_t count = 0;
+    if (!r.take(magic, kMagicLen) || memcmp(magic, kSvcMagic, kMagicLen) != 0)
+        return false;
+    if (!r.take(st.id, kIdLen) || !r.text(st.app) || !r.take(&count, 1) || count == 0 || count > kSvcBoardsMax)
+        return false;
+    st.boards.resize(count);
+    if (!r.take(st.boards.data(), count) || !r.le(st.version) || !r.take(&st.major, 1) || !r.take(&st.kind, 1) ||
+        !r.le(st.manifest_len) || !r.take(st.manifest_sha, kShaLen) || !r.le(st.icons_len) ||
+        !r.take(st.icons_sha, kShaLen) || !r.le(st.payload_len) || !r.take(st.payload_sha, kShaLen))
+        return false;
+    size_t body = r.at;
+    if (!r.take(st.sig, kSigLen))
+        return false;
+    if (st.app.empty() || st.app.size() > kSvcIdMax || !printable(st.app))
+        return false;
+    st.body.assign((const char*)p, body);
+    used = r.at;
+    return true;
+}
+
+SvcCheck verify_svc(const SvcStatement& st)
+{
+    switch (verify(Purpose::Svc, st.id, (const uint8_t*)st.body.data(), st.body.size(), st.sig)) {
+    case Verdict::Ok:
+        return SvcCheck::Ok;
+    case Verdict::UnknownKey:
+        return SvcCheck::Key;
+    case Verdict::Bad:
+        break;
+    }
+    return SvcCheck::Signature;
+}
 
 FwCheck verify_fw(const FwStatement& st)
 {

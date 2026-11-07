@@ -35,8 +35,11 @@ sb=$(sha256sum < "$b/work/out/$name" | cut -c1-64)
 [[ $sa == "$sb" ]] || die "the mirrors' images differ: $sa and $sb"
 [[ -r $key ]] || die "no key $key"
 tables() {
-    (cd "$1/build/sign" && find fw-keys -maxdepth 1 -name '*.pub' -type f | LC_ALL=C sort | xargs -r sha256sum) |
-        sha256sum | cut -c1-64
+    local d
+    for d in fw-keys svc-keys; do
+        [[ -d $1/build/sign/$d ]] || continue
+        (cd "$1/build/sign" && find "$d" -maxdepth 1 -name '*.pub' -type f | LC_ALL=C sort | xargs -r sha256sum)
+    done | sha256sum | cut -c1-64
 }
 kt=$(tables "$a")
 [[ $kt == "$(tables "$b")" ]] || die "the mirrors' key tables differ"

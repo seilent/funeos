@@ -2,10 +2,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace fd::sig {
 
-enum class Purpose { Firmware };
+enum class Purpose { Firmware, Svc };
 enum class Verdict { Ok, UnknownKey, Bad };
 
 constexpr size_t kIdLen = 8;
@@ -14,6 +15,8 @@ constexpr size_t kSigLen = 64;
 constexpr size_t kShaLen = 32;
 constexpr size_t kVersionMax = 64;
 constexpr size_t kFwStatementMax = 512;
+constexpr size_t kSvcIdMax = 12;
+constexpr size_t kSvcBoardsMax = 3;
 
 struct Key {
     uint8_t id[kIdLen];
@@ -63,5 +66,27 @@ FwCheck check_seq(const FwStatement& st, uint32_t floor);
 const char* fw_reason(FwCheck c);
 std::string fw_problem(const uint8_t* p, size_t n, const char* board, uint64_t size, const uint8_t* sha,
                        FwStatement& st);
+
+struct SvcStatement {
+    uint8_t id[kIdLen] = {};
+    std::string app;
+    std::vector<uint8_t> boards;
+    uint32_t version = 0;
+    uint8_t major = 0;
+    uint8_t kind = 0;
+    uint32_t manifest_len = 0;
+    uint8_t manifest_sha[kShaLen] = {};
+    uint32_t icons_len = 0;
+    uint8_t icons_sha[kShaLen] = {};
+    uint32_t payload_len = 0;
+    uint8_t payload_sha[kShaLen] = {};
+    uint8_t sig[kSigLen] = {};
+    std::string body;
+};
+
+enum class SvcCheck { Ok, Layout, Key, Signature };
+
+bool parse_svc(const uint8_t* p, size_t n, SvcStatement& st, size_t& used);
+SvcCheck verify_svc(const SvcStatement& st);
 
 }

@@ -4,8 +4,8 @@ import os
 import re
 import sys
 
-tables = [("kFwKeys", "fw-keys")]
-test_ids = {"f35ad3afb9592032", "40641c5f7b95a20f"}
+tables = [("kFwKeys", "fw-keys"), ("kSvcKeys", "svc-keys")]
+test_ids = {"f35ad3afb9592032", "40641c5f7b95a20f", "9a455e4f49dc3706", "f672c69e6b8a1aee"}
 p256 = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF
 b256 = 0x5AC635D8AA3A93E7B3EBBD55769886BC651D06B0CC53B0F63BCE3C3E27D2604B
 

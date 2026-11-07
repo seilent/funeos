@@ -41,8 +41,23 @@ tables() {
         (cd "$1/build/sign" && find "$d" -maxdepth 1 -name '*.pub' -type f | LC_ALL=C sort | xargs -r sha256sum)
     done | sha256sum | cut -c1-64
 }
+ids() {
+    local d f l
+    for d in fw-keys svc-keys; do
+        l=
+        for f in "$1/build/sign/$d"/*.pub; do
+            [[ -f $f ]] || continue
+            f=${f##*/}
+            l="$l ${f%.pub}"
+        done
+        echo "fw-sign: $1 $d:${l:- none}" >&2
+    done
+}
 kt=$(tables "$a")
-[[ $kt == "$(tables "$b")" ]] || die "the mirrors' key tables differ"
+[[ $kt == "$(tables "$b")" ]] || { ids "$a"; ids "$b"; die "the mirrors' key tables differ"; }
+rot=${FUNEOS_SIGN_ROTATION:-}
+[[ -z $rot || $rot == "$kt" ]] ||
+    { ids "$a"; die "FUNEOS_SIGN_ROTATION $rot is not the key table hash $kt of the mirrors"; }
 if [[ -f $ledger ]]; then
     ! awk -v t="$tag" -v b="$board" '$1 == t && $2 == b {f = 1} END {exit !f}' "$ledger" ||
         die "$tag is already signed for $board in $ledger"
@@ -56,8 +71,10 @@ if [[ -f $ledger ]]; then
     fi
     newest=$(tail -n 1 "$ledger")
     lkt=$(awk '{print $6}' <<< "$newest")
-    [[ $kt == "$lkt" || ${FUNEOS_SIGN_ROTATION:-0} == 1 ]] ||
-        die "key tables changed since $(awk '{print $1, $2}' <<< "$newest") ($lkt to $kt); set FUNEOS_SIGN_ROTATION=1 for a planned rotation"
+    [[ $kt == "$lkt" || -n $rot ]] || {
+        ids "$a"
+        die "key tables changed since $(awk '{print $1, $2}' <<< "$newest") ($lkt to $kt); a planned rotation sets FUNEOS_SIGN_ROTATION to the new table hash"
+    }
 fi
 read -r kid point < <(python3 "$repo/build/sign/fwstate.py" pub --key "$key")
 [[ -f $a/build/sign/fw-keys/$kid.pub && $(cat "$a/build/sign/fw-keys/$kid.pub") == "$point" ]] ||

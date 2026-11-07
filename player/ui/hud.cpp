@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 
 #include "../core/curves.h"
 #include "../core/gesture.h"
 #include "../gfx/compose.h"
+#include "../gfx/xform.h"
 #include "rows.h"
 #include "size.h"
 
@@ -58,15 +60,53 @@ std::string upper(std::string s)
     return s;
 }
 
-Rect number_into(Canvas& lc, Fonts& f, const TextStyle& ns, const std::string& num, int x64, int base, Rect old)
+Rect number_into(Canvas& lc, Fonts& f, const TextStyle& ns, const std::string& num, int x64, int base, Rect r, Rect old)
 {
     if (!old.empty())
         lc.ground(old, tok::color_black);
-    int w = (f.width64(ns, num.c_str()) + 63) >> 6, x0 = x64 >> 6;
-    Rect r = Rect{x0, base - f.ascent(ns.px), x0 + w + 1, base + f.descent(ns.px)}.intersect(kScreen);
+    r = r.intersect(kScreen);
     lc.ground(r, tok::color_black);
     f.draw(lc, ns, num.c_str(), x64, base, kWhite, 256);
     return r;
+}
+
+Rect ascent_box(Fonts& f, const TextStyle& ns, const std::string& num, int x64, int base)
+{
+    int w = (f.width64(ns, num.c_str()) + 63) >> 6, x0 = x64 >> 6;
+    return {x0, base - f.ascent(ns.px), x0 + w + 1, base + f.descent(ns.px)};
+}
+
+Rect ink_box(Fonts& f, const TextStyle& st, const std::string& s, int x64, int base)
+{
+    int l, r, t, b;
+    f.ink64(st, s.c_str(), l, r);
+    f.ink_rows(st, s.c_str(), t, b);
+    return {((x64 + l) >> 6) - 1, base + t, ((x64 + r + 63) >> 6) + 1, base + b};
+}
+
+Rect cover_box(const Coverage& cv, int cx, int cy)
+{
+    Rect r{cv.w, cv.h, 0, 0};
+    for (int y = 0; y < cv.h; y++)
+        for (int x = 0; x < cv.w; x++)
+            if (cv.rot[cv.index(x, y)]) {
+                r.x0 = std::min(r.x0, x);
+                r.y0 = std::min(r.y0, y);
+                r.x1 = std::max(r.x1, x + 1);
+                r.y1 = std::max(r.y1, y + 1);
+            }
+    if (r.empty())
+        return {};
+    int x0 = cx - cv.w / 2, y0 = cy - cv.h / 2;
+    return {x0 + r.x0, y0 + r.y0, x0 + r.x1, y0 + r.y1};
+}
+
+void exit_place(Fonts& f, const TextStyle& es, int& x64, int& base)
+{
+    int l, r;
+    f.ink64(es, "exit", l, r);
+    x64 = to64(tok::vol_exitX) - (l + r) / 2;
+    base = px(tok::vol_exitY) + fx_round(fx_mul(fx_int(es.px), tok::capHeight / 2));
 }
 
 void number_blit(const Surface& layer, uint8_t* mask, const Surface& dst, Rect r, fx s, int a)
@@ -101,6 +141,8 @@ void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& 
     if (!visible(now)) {
         in_from_ = 0;
         in_at_ = now;
+        tilt_ = false;
+        up_at_ = -1;
     } else if (fade_at_ >= 0 && now >= fade_at_) {
         in_from_ = opacity(now);
         in_at_ = now;
@@ -117,6 +159,8 @@ void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& 
 
 void VolumeHud::drop_touch()
 {
+    if (tilt_ && up_at_ < 0)
+        tilt_ = false;
     held_ = seeking_ = false;
     drag_ = Drag::Tap;
     if (own_) {
@@ -129,6 +173,7 @@ void VolumeHud::cancel(int64_t now)
 {
     if (!own_)
         return;
+    tilt_up(now);
     drop_touch();
     fade_at_ = now + ms(tok::motion_volumeHide);
 }
@@ -144,18 +189,18 @@ void VolumeHud::anchor(int percent)
 int VolumeHud::hit(fx x, fx y) const
 {
     fx r = tok::vol_hit / 2, cx = tok::canvasW / 2;
-    if (x < tok::adjustExit && y < tok::adjustExit)
-        return Exit;
     auto in = [&](fx gx, fx gy, fx h) { return x >= gx - h && x < gx + h && y >= gy - h && y < gy + h; };
-    if (in(cx, tok::overlayPlusY, r))
+    if (in(tok::vol_exitX, tok::vol_exitY, tok::adjustExit / 2))
+        return Exit;
+    if (in(cx, tok::vol_plusY, r))
         return Plus;
-    if (in(cx, tok::overlayMinusY, r))
+    if (in(cx, tok::vol_minusY, r))
         return Minus;
-    if (in(cx - tok::overlayGlyphOffset, tok::overlayRingY, r))
+    if (in(cx - tok::overlayGlyphOffset, tok::vol_ringY, r))
         return Prev;
-    if (in(cx, tok::overlayRingY, tok::vol_ring / 2))
+    if (in(cx, tok::vol_ringY, tok::vol_ring / 2))
         return Ring;
-    if (in(cx + tok::overlayGlyphOffset, tok::overlayRingY, r))
+    if (in(cx + tok::overlayGlyphOffset, tok::vol_ringY, r))
         return Next;
     return None;
 }
@@ -172,61 +217,27 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         fade_at_ = -1;
         drag_ = Drag::Tap;
         hit_ = hit(e.x, e.y);
-        row_ = e.y >= tok::overlayRingY - tok::vol_hit / 2 && e.y < tok::overlayRingY + tok::vol_hit / 2;
+        row_ = e.y >= tok::vol_ringY - tok::vol_hit / 2 && e.y < tok::vol_ringY + tok::vol_hit / 2;
         x0_ = e.x;
         y0_ = ly_ = e.y;
-        return Act::None;
+        built_ = built_ && tilt_;
+        tilt_ = true;
+        up_at_ = -1;
+        tilt_at(e.x, e.y);
+        return Act::Draw;
     }
     if (!own_)
         return Act::None;
     if (e.kind == Ev::TouchMove) {
-        fx was = ly_;
-        ly_ = e.y;
-        if (drag_ == Drag::Tap) {
-            if (touch_tap(x0_, y0_, e.x, e.y))
-                return Act::None;
-            ax_ = e.x;
-            ay_ = e.y;
-            from_ = to_ = keep_ = percent;
-            if (axis_of((int64_t)e.x - x0_, (int64_t)e.y - y0_) == Axis::Vertical) {
-                drag_ = Drag::Volume;
-                return Act::None;
-            }
-            drag_ = row_ && at.on ? Drag::Seek : Drag::Off;
-            if (drag_ == Drag::Off)
-                return Act::None;
-            at_ = at;
-            at_.ms = std::clamp<int64_t>(at.ms, 0, at.dur);
-            seek_to_ = at_.ms;
-            seeking_ = true;
-            readout_ = seek_text(seek_to_, at_.dur);
-            return Act::Draw;
-        }
-        if (drag_ == Drag::Volume) {
-            if (percent != keep_) {
-                from_ = to_ = keep_ = percent;
-                ay_ = was;
-                return Act::None;
-            }
-            int64_t span = tok::overlayMinusY - tok::overlayPlusY, d = ((int64_t)ay_ - e.y) * 100;
-            int n = std::clamp(from_ + (int)((d + (d < 0 ? -span : span) / 2) / span), 0, 100);
-            if (n == to_)
-                return Act::None;
-            to_ = n;
-            return Act::Volume;
-        }
-        if (drag_ != Drag::Seek)
-            return Act::None;
-        int64_t w = 2 * (int64_t)tok::overlayGlyphOffset;
-        seek_to_ = std::clamp<int64_t>(at_.ms + ((int64_t)e.x - ax_) * at_.dur / w, 0, at_.dur);
-        std::string s = seek_text(seek_to_, at_.dur);
-        if (s == readout_)
-            return Act::None;
-        readout_ = s;
-        return Act::Draw;
+        Act a = slide(e, percent, at);
+        tilt_at(e.x, e.y);
+        bool far = std::max(std::abs(e.x - drawn_tx_), std::abs(e.y - drawn_ty_)) >= fx_int(1);
+        plate_moved_ = far && corners_moved();
+        return a == Act::None && plate_moved_ ? Act::Draw : a;
     }
     if (e.kind != Ev::TouchUp)
         return Act::None;
+    tilt_up(now);
     own_ = held_ = false;
     fade_at_ = now + ms(tok::motion_volumeHide);
     Drag d = drag_;
@@ -254,12 +265,143 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
     }
 }
 
+VolumeHud::Act VolumeHud::slide(const Event& e, int percent, const Pos& at)
+{
+    fx was = ly_;
+    ly_ = e.y;
+    if (drag_ == Drag::Tap) {
+        if (touch_tap(x0_, y0_, e.x, e.y))
+            return Act::None;
+        ax_ = e.x;
+        ay_ = e.y;
+        from_ = to_ = keep_ = percent;
+        if (axis_of((int64_t)e.x - x0_, (int64_t)e.y - y0_) == Axis::Vertical) {
+            drag_ = Drag::Volume;
+            return Act::None;
+        }
+        drag_ = row_ && at.on ? Drag::Seek : Drag::Off;
+        if (drag_ == Drag::Off)
+            return Act::None;
+        at_ = at;
+        at_.ms = std::clamp<int64_t>(at.ms, 0, at.dur);
+        seek_to_ = at_.ms;
+        seeking_ = true;
+        readout_ = seek_text(seek_to_, at_.dur);
+        return Act::Draw;
+    }
+    if (drag_ == Drag::Volume) {
+        if (percent != keep_) {
+            from_ = to_ = keep_ = percent;
+            ay_ = was;
+            return Act::None;
+        }
+        int64_t span = tok::vol_minusY - tok::vol_plusY, d = ((int64_t)ay_ - e.y) * 100;
+        int n = std::clamp(from_ + (int)((d + (d < 0 ? -span : span) / 2) / span), 0, 100);
+        if (n == to_)
+            return Act::None;
+        to_ = n;
+        return Act::Volume;
+    }
+    if (drag_ != Drag::Seek)
+        return Act::None;
+    int64_t w = 2 * (int64_t)tok::overlayGlyphOffset;
+    seek_to_ = std::clamp<int64_t>(at_.ms + ((int64_t)e.x - ax_) * at_.dur / w, 0, at_.dur);
+    std::string s = seek_text(seek_to_, at_.dur);
+    if (s == readout_)
+        return Act::None;
+    readout_ = s;
+    return Act::Draw;
+}
+
+void VolumeHud::tilt_at(fx x, fx y)
+{
+    constexpr double kPi = 3.14159265358979323846;
+    double nx = std::clamp((double)x / canvas_w(), 0.0, 1.0), ny = std::clamp((double)y / canvas_h(), 0.0, 1.0);
+    double xm = std::fabs(nx - 0.5), ym = std::fabs(ny - 0.5), mag = xm + ym, s = mag > 0 ? xm / mag : 0;
+    double angle = mag * tok::motion_volumeTiltAngle / 65536.0 * kPi / 180;
+    auto sign = [](double v) { return v > 0 ? 1.0 : v < 0 ? -1.0 : 0.0; };
+    ry_ = angle * s * -sign(nx - 0.5);
+    rx_ = angle * (1 - s) * sign(ny - 0.5);
+    depth_ = (1 - mag) * to_px(tok::motion_volumeTiltDepth) / 65536.0;
+    tx_ = x;
+    ty_ = y;
+}
+
+fx VolumeHud::tilt_k(int64_t now) const
+{
+    if (!tilt_)
+        return 0;
+    if (up_at_ < 0)
+        return kOne;
+    return kOne - progress(now - up_at_ - ms(tok::motion_volumeTiltHold), ms(tok::motion_volumeTiltReturn));
+}
+
+void VolumeHud::tilt(int64_t now, double& rx, double& ry, double& depth) const
+{
+    double q = tilt_k(now) / 65536.0;
+    rx = rx_ * q;
+    ry = ry_ * q;
+    depth = depth_ * q;
+}
+
+void VolumeHud::plate(fx k, double* h) const
+{
+    Scope scope(Fit::Kept, "vol");
+    double q = k / 65536.0, ax = rx_ * q, ay = ry_ * q, dz = depth_ * q;
+    double d = to_px(tok::motion_perspective) / 65536.0, cx = kPortraitW / 2.0, cy = kPortraitH / 2.0;
+    double ca = std::cos(ax), sa = std::sin(ax), cb = std::cos(ay), sb = std::sin(ay);
+    const double to[9] = {1, 0, -cx, 0, 1, -cy, 0, 0, 1}, back[9] = {1, 0, cx, 0, 1, cy, 0, 0, 1};
+    const double turn[9] = {d * cb, d * sa * sb, 0, 0, d * ca, 0, -sb, sa * cb, d + dz};
+    double m[9];
+    mat3_mul(turn, to, m);
+    mat3_mul(back, m, h);
+}
+
+void VolumeHud::corners(const double* h, int* out) const
+{
+    for (int i = 0; i < kBoxes; i++) {
+        const Rect& r = box_[i];
+        int j = i * 8;
+        for (int y : {r.y0, r.y1})
+            for (int x : {r.x0, r.x1}) {
+                double w = h[6] * x + h[7] * y + h[8];
+                out[j++] = (int)std::lround((h[0] * x + h[1] * y + h[2]) / w);
+                out[j++] = (int)std::lround((h[3] * x + h[4] * y + h[5]) / w);
+            }
+    }
+}
+
+bool VolumeHud::corners_moved() const
+{
+    double h[9];
+    plate(kOne, h);
+    int c[kBoxes * 8];
+    corners(h, c);
+    return !std::equal(c, c + kBoxes * 8, corner_);
+}
+
+int64_t VolumeHud::wake_at(int64_t now) const
+{
+    int64_t r = tilt_ && up_at_ >= 0 ? up_at_ + ms(tok::motion_volumeTiltHold) : -1;
+    return r > now && (fade_at_ <= now || r < fade_at_) ? r : fade_at_;
+}
+
 #ifndef FD_ALSA
 void VolumeHud::shot_seek(int64_t to, int64_t dur)
 {
     seeking_ = true;
     seek_to_ = to;
     readout_ = seek_text(to, dur);
+}
+
+void VolumeHud::shot_tilt(double rx, double ry, double depth)
+{
+    built_ = built_ && tilt_;
+    tilt_ = true;
+    up_at_ = -1;
+    rx_ = rx;
+    ry_ = ry;
+    depth_ = depth;
 }
 #endif
 
@@ -280,7 +422,8 @@ bool VolumeHud::moving(int64_t now) const
         return false;
     return now < in_at_ + ms(tok::motion_volumeShow) || now < pop_at_ + ms(tok::motion_volumePop) ||
            (fade_at_ >= 0 && now >= fade_at_ && now < fade_at_ + fade_ms()) ||
-           alpha256(opacity(now)) != drawn_a_ || pop(now) != drawn_pop_;
+           alpha256(opacity(now)) != drawn_a_ || pop(now) != drawn_pop_ || tilt_k(now) != drawn_k_ ||
+           (tilt_ && up_at_ >= 0 && now >= up_at_ + ms(tok::motion_volumeTiltHold) && drawn_k_ != 0);
 }
 
 fx VolumeHud::pop(int64_t now) const
@@ -289,27 +432,183 @@ fx VolumeHud::pop(int64_t now) const
                    curve(Curve::BezierPop, progress(now - pop_at_, ms(tok::motion_volumePop))));
 }
 
+void VolumeHud::draw_box(int i, Fonts& f, GlyphCache& g, Canvas& lc, bool fresh)
+{
+    int cx = kPortraitW / 2, ry = px(tok::vol_ringY);
+    auto begin = [&](Rect r) {
+        if (!fresh && !box_[i].empty())
+            lc.ground(box_[i], tok::color_black);
+        box_[i] = r.intersect(kScreen);
+        lc.ground(box_[i], tok::color_black);
+        lc.set_clip(box_[i]);
+    };
+    switch (i) {
+    case BExit: {
+        TextStyle es = role::volExit.style();
+        int x64, base;
+        exit_place(f, es, x64, base);
+        begin(ink_box(f, es, "exit", x64, base));
+        f.draw(lc, es, "exit", x64, base, kWhite, 256);
+        break;
+    }
+    case BPlus:
+    case BMinus: {
+        const char* name = i == BPlus ? "plus" : "minus";
+        int gpx = px(i == BPlus ? tok::vol_plus : tok::vol_minus);
+        int y = px(i == BPlus ? tok::vol_plusY : tok::vol_minusY);
+        begin(cover_box(g.glyph(name, gpx), cx, y));
+        draw_centered(lc, g.glyph(name, gpx), cx, y, kWhite, 256);
+        break;
+    }
+    case BRow: {
+        int spx = px(tok::vol_skip), gx = px(tok::overlayGlyphOffset), rpx = px(tok::vol_ring),
+            stroke = px(tok::vol_ringStroke);
+        const char* mid = playing_ ? "pause" : "play";
+        if (fresh) {
+            Rect sides = cover_box(g.glyph("skipPrevious", spx), cx - gx, ry)
+                             .unite(cover_box(g.glyph("skipNext", spx), cx + gx, ry))
+                             .unite(cover_box(g.ring(rpx, stroke), cx, ry));
+            row_ink_[0] = sides.unite(cover_box(g.glyph("pause", pause_px()), cx, ry));
+            row_ink_[1] = sides.unite(cover_box(g.glyph("play", pause_px()), cx, ry));
+        }
+        TextStyle rs = role::overlayNumber.style();
+        int rb = ry + fx_round(fx_mul(fx_int(rs.px), tok::adjustNumberDrop));
+        int rx64 = cx * 64 - f.width64(rs, readout_.c_str()) / 2;
+        read_ = seeking_ ? ink_box(f, rs, readout_, rx64, rb).intersect(kScreen) : Rect{};
+        begin(row_ink_[playing_ ? 0 : 1].unite(read_));
+        draw_centered(lc, g.glyph("skipPrevious", spx), cx - gx, ry, kWhite, 256);
+        draw_centered(lc, g.glyph("skipNext", spx), cx + gx, ry, kWhite, 256);
+        draw_centered(lc, g.ring(rpx, stroke), cx, ry, kWhite, 256);
+        draw_centered(lc, g.glyph(mid, pause_px()), cx, ry, kWhite, 256);
+        if (!read_.empty()) {
+            Canvas pc(lc.surface());
+            pc.set_clip(read_);
+            pc.fill(read_, tok::color_black);
+            f.draw(pc, rs, readout_.c_str(), rx64, rb, kWhite, 256);
+        }
+        row_playing_ = playing_;
+        row_seeking_ = seeking_;
+        row_readout_ = readout_;
+        break;
+    }
+    case BLabel: {
+        int top;
+        TextStyle ls = label_style(f, top);
+        label_px_ = ls.px;
+        int x64 = cx * 64 - f.width64(ls, "volume") / 2, base = top + f.ascent(ls.px);
+        begin(ink_box(f, ls, "volume", x64, base));
+        f.draw(lc, ls, "volume", x64, base, kWhite, 256);
+        break;
+    }
+    default: {
+        bool artist = i == BArtist;
+        TextStyle st = (artist ? hud_artist() : hud_title()).style();
+        const std::string& line = artist ? artist_ : title_;
+        int base = px(tok::overlayTitleBottom) - f.descent(hud_title().style().px);
+        if (artist)
+            base -= px(tok::overlayTextPitch);
+        Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
+        begin(line.empty() ? Rect{} : ink_box(f, st, line, to64(tok::edge), base).intersect(clip));
+        if (!box_[i].empty())
+            f.draw(lc, st, line.c_str(), to64(tok::edge), base, kWhite, 256);
+        (artist ? box_artist_ : box_title_) = line;
+        break;
+    }
+    }
+}
+
+void VolumeHud::draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_t* mask, const Surface& dst, fx o,
+                           fx k, fx s)
+{
+    Canvas lc(layer, mask);
+    bool fresh = !built_;
+    bool row = row_playing_ != playing_ || row_seeking_ != seeking_ || (seeking_ && row_readout_ != readout_);
+    for (int i = 0; i < kBoxes; i++) {
+        bool dirty = fresh || (i == BRow && row) || (i == BArtist && box_artist_ != artist_) ||
+                     (i == BTitle && box_title_ != title_);
+        if (i == BNumber || !dirty)
+            continue;
+        lc.set_clip(kScreen);
+        draw_box(i, f, g, lc, fresh);
+    }
+    built_ = true;
+    box_[BNumber] = num_rect_;
+    double h[9];
+    plate(k, h);
+    int c[kBoxes * 8], was[kBoxes * 8];
+    corners(h, c);
+    if (plated_) {
+        std::copy(corner_, corner_ + kBoxes * 8, was);
+    } else {
+        const double flat[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        corners(flat, was);
+    }
+    bool motion = !std::equal(c, c + kBoxes * 8, was);
+    fx line = fx_mul(o, tok::overlayDim);
+    int lit = mul_a(o, tok::overlayLit), dim = mul_a(o, tok::overlayDim);
+    const int alpha[kBoxes] = {dim, lit, lit, dim, lit, dim, mul_a(line, hud_artist().alpha),
+                               mul_a(line, hud_title().alpha)};
+    for (int i = 0; i < kBoxes; i++) {
+        if (box_[i].empty())
+            continue;
+        double m[9];
+        const double* q = h;
+        if (i == BNumber && s != kOne) {
+            double z = s / 65536.0, bx = (box_[i].x0 + box_[i].x1) / 2.0, by = (box_[i].y0 + box_[i].y1) / 2.0;
+            const double pop[9] = {z, 0, bx * (1 - z), 0, z, by * (1 - z), 0, 0, 1};
+            mat3_mul(h, pop, m);
+            q = m;
+        }
+        if constexpr (!std::is_same_v<LiveL, Rot>) {
+            if (i == BRow && !read_.empty())
+                coverage_homography(layer, nullptr, dst, read_, q, kWhite, alpha[i], false, motion);
+            coverage_homography(layer, mask, dst, box_[i], q, kWhite, alpha[i], false, motion);
+        }
+    }
+    std::copy(c, c + kBoxes * 8, corner_);
+    plated_ = true;
+    drawn_tx_ = tx_;
+    drawn_ty_ = ty_;
+}
+
 void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, uint8_t* mask,
                         const Surface& dst, int64_t now)
 {
     Scope scope(Fit::Kept, "vol");
-    fx o = opacity(now);
-    std::string num = (percent_ < 10 ? "0" : "") + std::to_string(percent_);
-    int base = px(tok::overlayNumberBaseline);
+    fx o = opacity(now), k = tilt_k(now);
+    if (!k) {
+        tilt_ = false;
+        up_at_ = -1;
+    }
     int cx = kPortraitW / 2;
-    if (num_dirty_) {
+    if (num_dirty_ || (k && !built_)) {
+        std::string num = (percent_ < 10 ? "0" : "") + std::to_string(percent_);
+        TextStyle ns = number_style(f, num);
+        int nx64, base;
+        number_place(f, ns, num, nx64, base);
         Canvas lc(layer, mask);
         lc.set_clip(kScreen);
-        num_rect_ = number_into(lc, f, number_style(f, num), num, to64(tok::edge), base, num_rect_);
+        num_rect_ = number_into(lc, f, ns, num, nx64, base, ink_box(f, ns, num, nx64, base), num_rect_);
         num_dirty_ = false;
     }
     scrim(page, dst, tok::color_black, mul_a(o, tok::scrim_overlay_alpha));
+    fx s = pop(now);
+    drawn_a_ = alpha256(o);
+    drawn_pop_ = s;
+    drawn_k_ = k;
+    if constexpr (!std::is_same_v<LiveL, Rot>) {
+        if (k && mask) {
+            draw_plate(f, g, layer, mask, dst, o, k, s);
+            return;
+        }
+    }
+    plated_ = false;
     Canvas c(dst);
     c.set_clip(kScreen);
     int lit = mul_a(o, tok::overlayLit), dim = mul_a(o, tok::overlayDim);
-    draw_centered(c, g.glyph("plus", px(tok::vol_plus)), cx, px(tok::overlayPlusY), kWhite, lit);
-    draw_centered(c, g.glyph("minus", px(tok::vol_minus)), cx, px(tok::overlayMinusY), kWhite, lit);
-    int ry = px(tok::overlayRingY);
+    draw_centered(c, g.glyph("plus", px(tok::vol_plus)), cx, px(tok::vol_plusY), kWhite, lit);
+    draw_centered(c, g.glyph("minus", px(tok::vol_minus)), cx, px(tok::vol_minusY), kWhite, lit);
+    int ry = px(tok::vol_ringY);
     if (seeking_) {
         TextStyle rs = role::overlayNumber.style();
         int rb = ry + fx_round(fx_mul(fx_int(rs.px), tok::adjustNumberDrop));
@@ -320,22 +619,19 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
     draw_centered(c, g.glyph("skipNext", spx), cx + px(tok::overlayGlyphOffset), ry, kWhite, dim);
     draw_centered(c, g.ring(px(tok::vol_ring), px(tok::vol_ringStroke)), cx, ry, kWhite, dim);
     draw_centered(c, g.glyph(playing_ ? "pause" : "play", pause_px()), cx, ry, kWhite, dim);
-    TextStyle es = role::volExit.style(), ls = role::volLabel.style(), ts = hud_title().style();
-    text(c, f, role::volExit, "exit", to64(tok::edge), px(tok::edge) + f.ascent(es.px), dim, kScreen);
-    int tb = px(tok::overlayTitleBottom) - f.descent(ts.px);
-    int cap = tb - px(tok::overlayTextPitch) - fx_round(fx_mul(fx_int(hud_artist().style().px), tok::capHeight));
-    int vtop = px(tok::overlayMinusY + tok::overlayGlyph / 2);
-    while (ls.px > fx_round(tok::minTextPx) && vtop + f.ascent(ls.px) >= cap - 1)
-        ls.px--;
+    TextStyle es = role::volExit.style(), ts = hud_title().style();
+    int ex64, ebase;
+    exit_place(f, es, ex64, ebase);
+    text(c, f, role::volExit, "exit", ex64, ebase, dim, kScreen);
+    int vtop;
+    TextStyle ls = label_style(f, vtop);
     label_px_ = ls.px;
     f.draw(c, ls, "volume", cx * 64 - f.width64(ls, "volume") / 2, vtop + f.ascent(ls.px), kWhite, dim);
+    int tb = px(tok::overlayTitleBottom) - f.descent(ts.px);
     Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
     text(c, f, hud_title(), title_, to64(tok::edge), tb, mul_a(fx_mul(o, tok::overlayDim), hud_title().alpha), clip);
     text(c, f, hud_artist(), artist_, to64(tok::edge), tb - px(tok::overlayTextPitch),
          mul_a(fx_mul(o, tok::overlayDim), hud_artist().alpha), clip);
-    fx s = pop(now);
-    drawn_a_ = alpha256(o);
-    drawn_pop_ = s;
     number_blit(layer, mask, dst, num_rect_, s, lit);
 }
 
@@ -347,15 +643,42 @@ int VolumeHud::pause_px()
     return p;
 }
 
+int VolumeHud::number_right64() { return to64(tok::canvasW / 2 - tok::vol_plus * 3 / 8 - tok::vol_numberGap); }
+
 TextStyle VolumeHud::number_style(Fonts& f, const std::string& num)
 {
     TextStyle ns = role::volNumber.style();
-    int room = (kPortraitW / 2 - px(tok::vol_plus) * 3 / 8) * 64 - to64(tok::edge), w = f.width64(ns, num.c_str());
+    int room = number_right64() - to64(tok::edge);
+    auto ink = [&] {
+        int l, r;
+        f.ink64(ns, num.c_str(), l, r);
+        return r - l;
+    };
+    int w = ink();
     if (w > room)
         ns.px = ns.px * room / w;
-    while (ns.px > 1 && f.width64(ns, num.c_str()) > room)
+    while (ns.px > 1 && ink() > room)
         ns.px--;
     return ns;
+}
+
+void VolumeHud::number_place(Fonts& f, const TextStyle& ns, const std::string& num, int& x64, int& base)
+{
+    int l, r;
+    f.ink64(ns, num.c_str(), l, r);
+    x64 = ns.px < role::volNumber.style().px ? to64(tok::edge) - l : number_right64() - r;
+    base = px(tok::vol_numberY) + fx_round(fx_mul(fx_int(ns.px), tok::capHeight / 2));
+}
+
+TextStyle VolumeHud::label_style(Fonts& f, int& top)
+{
+    TextStyle ls = role::volLabel.style(), ts = hud_title().style();
+    int tb = px(tok::overlayTitleBottom) - f.descent(ts.px);
+    int cap = tb - px(tok::overlayTextPitch) - fx_round(fx_mul(fx_int(hud_artist().style().px), tok::capHeight));
+    top = px(tok::vol_minusY + tok::overlayGlyph / 2);
+    while (ls.px > fx_round(tok::minTextPx) && top + f.ascent(ls.px) >= cap - 1)
+        ls.px--;
+    return ls;
 }
 
 void VolumeHud::icons(std::vector<Icon>& out)
@@ -490,7 +813,7 @@ void AdjustHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
             const std::string& num = cols_[(size_t)i].num;
             int w64 = f.width64(ns, num.c_str());
             int x64 = n < 2 ? to64(tok::edge) : col_x(i) * 64 - w64 / 2;
-            num_rect_[i] = number_into(lc, f, ns, num, x64, base, num_rect_[i]);
+            num_rect_[i] = number_into(lc, f, ns, num, x64, base, ascent_box(f, ns, num, x64, base), num_rect_[i]);
         }
         dirty_ = false;
     }

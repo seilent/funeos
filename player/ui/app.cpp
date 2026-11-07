@@ -9130,6 +9130,8 @@ void App::vol_touch(const Event& e, int64_t now)
         vol_.took(player_->percent());
         if (player_->percent() != was)
             open_volume(now);
+        else if (vol_.plate_moved())
+            over_dirty_ = true;
         break;
     }
     case VolumeHud::Act::Seek:
@@ -12643,7 +12645,7 @@ int64_t App::wake_step() const
     if (status_shown())
         take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
     if (over_ == Over::Volume)
-        take(vol_.wake_at());
+        take(vol_.wake_at(now_));
     if (over_ == Over::Keyboard) {
         take(kbd_.wake_at());
         take(toast_.wake_at(now_));

@@ -1,11 +1,13 @@
 #include "compose.h"
 
 #include <algorithm>
+#include <cmath>
 #include <type_traits>
 #include <vector>
 
 #include "../core/prof.h"
 #include "pairs.h"
+#include "xform.h"
 
 namespace fd {
 
@@ -1077,6 +1079,177 @@ void coverage_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const Sur
     coverage_impl(layer, std::is_same_v<F, R565> ? mask : nullptr, dst, p, scale, cx, cy, color, a, motion);
 }
 
+bool homography_fx(const double* inv, HomographyFx& out)
+{
+    double s = 0;
+    for (int x : {0, kPortraitW})
+        for (int y : {0, kPortraitH})
+            s = std::max(s, std::fabs(inv[6] * x + inv[7] * y + inv[8]));
+    if (!(s > 0))
+        return false;
+    for (int i = 0; i < 9; i++) {
+        double v = inv[i] / s * (double)(1 << 30);
+        if (!(std::fabs(v) < 1e17))
+            return false;
+        out.m[i] = std::llround(v);
+    }
+    return true;
+}
+
+namespace {
+
+void homography_at(int64_t U, int64_t V, int64_t W, int& u, int& v)
+{
+    constexpr int64_t kFar = (int64_t)1 << 30;
+    if (W <= 0) {
+        u = v = (int)-kFar;
+        return;
+    }
+    u = (int)std::clamp(U * 65536 / W, -kFar, kFar);
+    v = (int)std::clamp(V * 65536 / W, -kFar, kFar);
+}
+
+Rect homography_bounds(const double* h, Rect r)
+{
+    double x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
+    for (int px : {r.x0, r.x1})
+        for (int py : {r.y0, r.y1}) {
+            double w = h[6] * px + h[7] * py + h[8];
+            if (!(w > 0))
+                return kScreen;
+            double u = (h[0] * px + h[1] * py + h[2]) / w, v = (h[3] * px + h[4] * py + h[5]) / w;
+            x0 = std::min(x0, u);
+            y0 = std::min(y0, v);
+            x1 = std::max(x1, u);
+            y1 = std::max(y1, v);
+        }
+    auto clamp = [](double v) { return std::clamp(v, -1e6, 1e6); };
+    return Rect{(int)std::floor(clamp(x0)), (int)std::floor(clamp(y0)), (int)std::ceil(clamp(x1)),
+                (int)std::ceil(clamp(y1))}
+        .grow(1);
+}
+
+}
+
+void homography_span(const HomographyFx& h, int y, int x0, int n, int* u, int* v)
+{
+    const int64_t* m = h.m;
+    int64_t yy = 2 * (int64_t)y + 1, xx = 2 * (int64_t)x0 + 1;
+    int64_t U = m[0] * xx + m[1] * yy + 2 * m[2], V = m[3] * xx + m[4] * yy + 2 * m[5],
+            W = m[6] * xx + m[7] * yy + 2 * m[8];
+    int ua, va;
+    homography_at(U, V, W, ua, va);
+    for (int i = 0; i < n; i += 16) {
+        U += m[0] * 32;
+        V += m[3] * 32;
+        W += m[6] * 32;
+        int ub, vb;
+        homography_at(U, V, W, ub, vb);
+        int k = std::min(16, n - i);
+        for (int j = 0; j < k; j++) {
+            u[i + j] = ua + (int)(((int64_t)(ub - ua) * j) >> 4);
+            v[i + j] = va + (int)(((int64_t)(vb - va) * j) >> 4);
+        }
+        ua = ub;
+        va = vb;
+    }
+}
+
+namespace {
+
+template <bool Green, class F, class L>
+void homography_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, Rect p,
+                     const HomographyFx& hf, Rect b, uint32_t color, int a, bool nearest, bool motion)
+{
+    using T = typename F::T;
+    auto green = [](T v) -> uint32_t { return F::unpack(v) >> 8 & 0xFF; };
+    auto tap = [&](int x, int y) -> uint32_t {
+        if (x < p.x0 || x >= p.x1 || y < p.y0 || y >= p.y1)
+            return 0;
+        if constexpr (Green)
+            return green(layer.row(y)[x]);
+        else
+            return mask[layer.index(x, y)];
+    };
+    T c = F::pack(color);
+    int ax = b.x0 & ~15, n = b.x1 - ax;
+    size_t rs = layer.index(0, 1) - layer.index(0, 0);
+    Taps us(n), vs(n);
+    for (int y = b.y0; y < b.y1; y++) {
+        homography_span(hf, y, ax, n, &us[0], &vs[0]);
+        T* row = dst.row(y) + ax;
+        for (int i = b.x0 - ax; i < n; i++) {
+            int cov;
+            if (nearest) {
+                cov = (int)tap(us[i] >> 16, vs[i] >> 16);
+            } else {
+                int uu = us[i] - 32768, vv = vs[i] - 32768, si = uu >> 16, sj = vv >> 16;
+                if (si < p.x0 - 1 || si >= p.x1 || sj < p.y0 - 1 || sj >= p.y1)
+                    continue;
+                uint32_t c00, c10, c01, c11;
+                if (si >= p.x0 && si + 1 < p.x1 && sj >= p.y0 && sj + 1 < p.y1) {
+                    if constexpr (Green) {
+                        const T* r0 = layer.row(sj) + si;
+                        const T* r1 = layer.row(sj + 1) + si;
+                        c00 = green(r0[0]);
+                        c10 = green(r0[1]);
+                        c01 = green(r1[0]);
+                        c11 = green(r1[1]);
+                    } else {
+                        const uint8_t* m0 = mask + layer.index(si, sj);
+                        c00 = m0[0];
+                        c10 = m0[1];
+                        c01 = m0[rs];
+                        c11 = m0[rs + 1];
+                    }
+                } else {
+                    c00 = tap(si, sj);
+                    c10 = tap(si + 1, sj);
+                    c01 = tap(si, sj + 1);
+                    c11 = tap(si + 1, sj + 1);
+                }
+                if (!(c00 | c10 | c01 | c11))
+                    continue;
+                uint32_t fu = ((uint32_t)(uu & 0xFFFF) + 8) >> 4, fv = ((uint32_t)(vv & 0xFFFF) + 8) >> 4;
+                cov = (int)(((c00 * (4096 - fu) + c10 * fu) * (4096 - fv) + (c01 * (4096 - fu) + c11 * fu) * fv +
+                             (1u << 23)) >>
+                            24);
+            }
+            if (!cov)
+                continue;
+            int aa = (cov + 1) * a >> 8;
+            if constexpr (std::is_same_v<F, R565>)
+                row[i] = motion ? lerp565(row[i], c, alpha5(aa)) : blend565(row[i], c, aa);
+            else
+                row[i] = F::blend(row[i], c, aa);
+        }
+    }
+}
+
+}
+
+template <class F, class L>
+void coverage_homography(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, Rect p,
+                         const double* h, uint32_t color, int a, bool nearest, bool motion)
+{
+    static_assert(!std::is_same_v<L, Rot>);
+    prof::Scope ps(prof::Coverage);
+    p = p.intersect(layer.rect());
+    if (p.empty() || a <= 0)
+        return;
+    double inv[9];
+    HomographyFx hf;
+    if (!mat3_invert(h, inv) || !homography_fx(inv, hf))
+        return;
+    Rect b = homography_bounds(h, nearest ? p : p.grow(1)).intersect(dst.rect());
+    if (b.empty())
+        return;
+    if (mask)
+        homography_impl<false>(layer, mask, dst, p, hf, b, color, a, nearest, motion);
+    else
+        homography_impl<true>(layer, mask, dst, p, hf, b, color, a, nearest, motion);
+}
+
 template <class F, class L>
 void blend_scaled(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, fx scale, int cx, int cy, uint32_t bg,
                   int a, bool motion)
@@ -1398,5 +1571,12 @@ FD_COMPOSE(X888, Rows)
 FD_COMPOSE(R565, Rows)
 FD_COMPOSE_KEYED(X888, Rot)
 FD_COMPOSE_KEYED(X888, Rows)
+
+#define FD_COMPOSE_ROWS(F, L)                                                                                         \
+    template void coverage_homography<F, L>(const SurfaceT<F, L>&, const uint8_t*, const SurfaceT<F, L>&, Rect,       \
+                                            const double*, uint32_t, int, bool, bool);
+
+FD_COMPOSE_ROWS(X888, Rows)
+FD_COMPOSE_ROWS(R565, Rows)
 
 }

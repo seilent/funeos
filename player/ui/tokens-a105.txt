@@ -459,7 +459,6 @@ ringStrokeFocused 4 u
 ringStrokeIdle 3 u
 ringArcStart -90 deg
 overlayPlusY 72 u
-overlayNumberBaseline 142.22667 u
 overlayAnchorH 480 u
 overlayAnchorScale 0.88893 ratio
 overlayRingY 192 u
@@ -479,6 +478,13 @@ vol.skip 46 u
 vol.number 82.1 u
 vol.label 11.5 u
 vol.exit 12.4 u
+vol.plusY 96 u
+vol.numberY 92.45 u
+vol.numberGap 3 u
+vol.ringY 206.23 u
+vol.minusY 309.35 u
+vol.exitX 51.18 u
+vol.exitY 40 u
 batteryLowPercent 10 pct
 qpEdge 60 u
 qpTile 77 u
@@ -590,6 +596,10 @@ motion.volumeShow 200 ms
 motion.volumePop 400 ms
 motion.volumeHide 1500 ms
 motion.volumeFade 380 ms
+motion.volumeTiltAngle 17.19 deg
+motion.volumeTiltDepth 12.5 u
+motion.volumeTiltHold 200 ms
+motion.volumeTiltReturn 100 ms
 motion.toastIn 350 ms
 motion.toastHold 3500 ms
 motion.toastOut 250 ms

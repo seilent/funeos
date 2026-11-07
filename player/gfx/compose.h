@@ -30,6 +30,14 @@ void coverage_scaled(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rec
 template <class F = LiveF, class L = LiveL>
 void coverage_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, Rect portrait,
                      fx scale, int cx, int cy, uint32_t color, int a256, bool motion = false);
+struct HomographyFx {
+    int64_t m[9];
+};
+bool homography_fx(const double* inv, HomographyFx& out);
+void homography_span(const HomographyFx& h, int y, int x0, int n, int* u, int* v);
+template <class F = LiveF, class L = LiveL>
+void coverage_homography(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, Rect src,
+                         const double* h, uint32_t color, int a256, bool nearest = false, bool motion = false);
 template <class F = LiveF, class L = LiveL>
 void blend_scaled(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, fx scale, int cx, int cy, uint32_t bg,
                   int a256, bool motion = false);

@@ -876,6 +876,35 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
         right64 = pen;
 }
 
+void Fonts::ink_rows(const TextStyle& st, const char* s, int& top, int& bottom)
+{
+    top = -ascent(st.px);
+    bottom = descent(st.px);
+    if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
+        return;
+    int t = 0, b = 0;
+    bool any = false;
+    while (*s) {
+        uint32_t cp = apply_case(next_cp(s), st.tcase);
+        if (bidi_ignorable(cp))
+            continue;
+        int fi, gid;
+        resolve(st.weight, cp, fi, gid);
+        if (fi < 0)
+            continue;
+        Rect r;
+        if (!glyph_box(fi, st.px, gid, r))
+            return;
+        if (r.empty())
+            continue;
+        t = any ? std::min(t, r.y0) : r.y0;
+        b = any ? std::max(b, r.y1) : r.y1;
+        any = true;
+    }
+    top = t;
+    bottom = b;
+}
+
 bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int baseline, uint32_t rgb, int a)
 {
 #ifndef FD_ALSA

@@ -22,10 +22,12 @@
 #include "../gfx/backdrop.h"
 #include "../gfx/canvas.h"
 #include "../gfx/compose.h"
+#include "../gfx/glyph.h"
 #include "../gfx/mip.h"
 #include "../gfx/pairs.h"
 #include "../gfx/present.h"
 #include "../gfx/warp.h"
+#include "../gfx/xform.h"
 #include "../ui/qppan.h"
 #include "stb_truetype.h"
 
@@ -856,6 +858,125 @@ void r565_tests(bool fb, bool coh)
         scrim(a, o, bg, dialog);
         coverage_scaled(kl, cov, o, dlg, dscale, cx, cy, 0xFFFFFF, 200);
     });
+    {
+        double ay = tok::motion_volumeTiltAngle / 65536.0 * 3.14159265358979323846 / 180, d = persp;
+        double hx = cx, hy = cy;
+        const double turn[9] = {d * std::cos(ay), 0, 0, 0, d, 0, -std::sin(ay), 0, d};
+        const double to[9] = {1, 0, -hx, 0, 1, -hy, 0, 0, 1}, back[9] = {1, 0, hx, 0, 1, hy, 0, 0, 1};
+        double m[9], h[9];
+        mat3_mul(turn, to, m);
+        mat3_mul(back, m, h);
+        struct Part {
+            std::vector<uint8_t> cov;
+            int w = 0, h = 0, x = 0, y = 0, a = 0, box = 0;
+        };
+        auto text = [](int w, int ht) {
+            Part q;
+            q.w = std::max(1, w);
+            q.h = std::max(1, ht);
+            q.cov.resize((size_t)q.w * q.h);
+            int period = std::max(4, q.h / 3);
+            for (int y = 0; y < q.h; y++)
+                for (int x = 0; x < q.w; x++) {
+                    int ph = x % period;
+                    q.cov[(size_t)y * q.w + x] = ph < period * 2 / 5 ? 255 : ph == period * 2 / 5 ? 128 : 0;
+                }
+            return q;
+        };
+        auto glyph = [](const Coverage& g) {
+            Part q;
+            q.w = g.w;
+            q.h = g.h;
+            q.cov = g.rot;
+            return q;
+        };
+        int lit = 256, dim = alpha256(tok::overlayDim), line = alpha256(fx_mul(tok::overlayDim, kOne * 6 / 10));
+        int ry = px(tok::vol_ringY), gx = px(tok::overlayGlyphOffset), e = px(tok::vol_exit), nu = px(tok::vol_number);
+        int lb = px(tok::vol_label), tb = px(tok::overlayTitleBottom), pitch = px(tok::overlayTextPitch);
+        Coverage cv;
+        std::vector<Part> parts;
+        auto add = [&](Part q, int x, int y, int a, int box) {
+            q.x = x;
+            q.y = y;
+            q.a = a;
+            q.box = box;
+            parts.push_back(std::move(q));
+        };
+        add(text(e * 62 * 4 / 100, e * 7 / 10), px(tok::vol_exitX) - e * 124 / 100, px(tok::vol_exitY) - e * 7 / 20,
+            dim, 0);
+        int right = px(tok::canvasW / 2 - tok::vol_plus * 3 / 8 - tok::vol_numberGap);
+        add(text(nu * 110 / 100, nu * 7 / 10), right - nu * 110 / 100, px(tok::vol_numberY) - nu * 7 / 20, lit, 1);
+        glyph_coverage("plus", px(tok::vol_plus), cv);
+        add(glyph(cv), cx - cv.w / 2, px(tok::vol_plusY) - cv.h / 2, lit, 2);
+        for (int side : {-1, 1}) {
+            glyph_coverage(side < 0 ? "skipPrevious" : "skipNext", px(tok::vol_skip), cv);
+            add(glyph(cv), cx + side * gx - cv.w / 2, ry - cv.h / 2, dim, 3);
+        }
+        ring_coverage(px(tok::vol_ring), px(tok::vol_ringStroke), cv);
+        add(glyph(cv), cx - cv.w / 2, ry - cv.h / 2, dim, 3);
+        glyph_coverage("pause", px(tok::vol_pause), cv);
+        add(glyph(cv), cx - cv.w / 2, ry - cv.h / 2, dim, 3);
+        glyph_coverage("minus", px(tok::vol_minus), cv);
+        add(glyph(cv), cx - cv.w / 2, px(tok::vol_minusY) - cv.h / 2, lit, 4);
+        add(text(lb * 65 * 6 / 100, lb * 7 / 10), cx - lb * 195 / 100, px(tok::vol_minusY + tok::overlayGlyph / 2), dim,
+            5);
+        int ew = px(tok::canvasW - 2 * tok::edge), ex = px(tok::edge);
+        add(text(ew, pitch * 4 / 10), ex, tb - pitch - pitch * 4 / 10, line, 6);
+        add(text(ew, pitch * 7 / 10), ex, tb - pitch * 7 / 10, line, 7);
+        B16 plate16;
+        B8 plate8, out8;
+        std::vector<uint8_t> pmask((size_t)kPx);
+        S16 l16 = plate16.surface();
+        S8 l8 = plate8.surface(), o8 = out8.surface();
+        CanvasT<R565, Rows> lc(l16, pmask.data());
+        lc.ground(kScreen, 0x000000);
+        Rect boxes[8];
+        int area = 0;
+        for (const Part& q : parts) {
+            lc.coverage(q.cov.data(), q.w, q.h, q.x, q.y, 0xFFFFFF, 256);
+            boxes[q.box] = boxes[q.box].unite(Rect{q.x, q.y, q.x + q.w, q.y + q.h}.intersect(kScreen));
+        }
+        int alpha[8] = {};
+        for (const Part& q : parts)
+            alpha[q.box] = q.a;
+        for (const Rect& r : boxes)
+            area += (r.x1 - r.x0) * (r.y1 - r.y0);
+        printf("r565: plate at %.2f deg about y, d %d px, 8 boxes from the vol tokens, %d px (%d %% of the screen)\n",
+               ay * 180 / 3.14159265358979323846, persp, area, area * 100 / kPx);
+        auto plate = [&](bool near) {
+            for (int i = 0; i < 8; i++)
+                coverage_homography(l16, pmask.data(), o, boxes[i], h, 0xFFFFFF, alpha[i], near, true);
+        };
+        auto plate8x = [&](bool near) {
+            for (int i = 0; i < 8; i++)
+                coverage_homography(l8, pmask.data(), o8, boxes[i], h, 0xFFFFFF, alpha[i], near);
+        };
+        auto direct = [&] {
+            CanvasT<R565, Rows> c(o);
+            for (const Part& q : parts)
+                c.coverage(q.cov.data(), q.w, q.h, q.x, q.y, 0xFFFFFF, q.a);
+        };
+        auto direct8 = [&] {
+            CanvasT<X888, Rows> c(o8);
+            for (const Part& q : parts)
+                c.coverage(q.cov.data(), q.w, q.h, q.x, q.y, 0xFFFFFF, q.a);
+        };
+        bench("565 plate scrim", kPx, [&] { scrim(a, o, 0x000000, 205); });
+        bench("565 plate boxes bilinear", kPx, [&] { plate(false); });
+        bench("565 plate boxes nearest", kPx, [&] { plate(true); });
+        bench("565 plate frame scrim + boxes bilinear", kPx, [&] {
+            scrim(a, o, 0x000000, 205);
+            plate(false);
+        });
+        bench("565 flat direct draws of the same elements", kPx, direct);
+        bench("565 flat frame scrim + direct draws", kPx, [&] {
+            scrim(a, o, 0x000000, 205);
+            direct();
+        });
+        bench("8888 rows plate boxes bilinear", kPx, [&] { plate8x(false); });
+        bench("8888 rows plate boxes nearest", kPx, [&] { plate8x(true); });
+        bench("8888 rows flat direct draws of the same elements", kPx, direct8);
+    }
     bench("565 blend_scaled mask 0.9", kPx, [&] { blend_scaled(kl, mask, o, np, cx, cy, 0x000000, 200); });
     bench("565 blend_scaled_premul 0.9", kPx, [&] { blend_scaled_premul(pl, alpha, o, np, cx, cy, 200); });
     bench("565 np mix + premul", kPx, [&] {

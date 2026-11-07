@@ -26,9 +26,15 @@ public:
     {
         fade_at_ = -1;
         shown_ = false;
+        tilt_ = false;
+        up_at_ = -1;
         drop_touch();
     }
-    void invalidate() { num_dirty_ = true; }
+    void invalidate()
+    {
+        num_dirty_ = true;
+        built_ = false;
+    }
     void set_track(bool playing, const std::string& artist, const std::string& title)
     {
         playing_ = playing;
@@ -39,12 +45,13 @@ public:
     {
         if (held_ || fade_at_ > now)
             fade_at_ = now;
+        tilt_up(now);
         drop_touch();
     }
     bool visible(int64_t now) const { return shown_ && (fade_at_ < 0 || now < fade_at_ + fade_ms()); }
     bool closing(int64_t now) const { return fade_at_ >= 0 && now >= fade_at_; }
     bool moving(int64_t now) const;
-    int64_t wake_at() const { return fade_at_; }
+    int64_t wake_at(int64_t now) const;
     fx opacity(int64_t now) const;
     void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, uint8_t* mask, const Surface& dst,
                  int64_t now);
@@ -68,16 +75,39 @@ public:
     void drop_touch();
     void cancel(int64_t now);
     int keep() const { return own_ && drag_ == Drag::Volume ? keep_ : -1; }
+    enum Box { BExit, BNumber, BPlus, BRow, BMinus, BLabel, BArtist, BTitle, kBoxes };
+    fx tilt_k(int64_t now) const;
+    void tilt(int64_t now, double& rx, double& ry, double& depth) const;
+    void plate(fx k, double* h) const;
+    Rect box(int i) const { return i >= 0 && i < kBoxes ? box_[i] : Rect{}; }
+    Rect readout_box() const { return read_; }
+    bool plate_moved() const { return plate_moved_; }
 #ifndef FD_ALSA
     void shot_seek(int64_t to, int64_t dur);
+    void shot_tilt(double rx, double ry, double depth);
 #endif
 
 private:
     enum class Drag : uint8_t { Tap, Volume, Seek, Off };
     static int fade_ms();
+    static int number_right64();
     static TextStyle number_style(Fonts& f, const std::string& num);
+    static void number_place(Fonts& f, const TextStyle& ns, const std::string& num, int& x64, int& base);
+    static TextStyle label_style(Fonts& f, int& top);
     static int pause_px();
     fx pop(int64_t now) const;
+    Act slide(const Event& e, int percent, const Pos& at);
+    void tilt_at(fx x, fx y);
+    void tilt_up(int64_t now)
+    {
+        if (tilt_ && up_at_ < 0)
+            up_at_ = now;
+    }
+    void corners(const double* h, int* out) const;
+    bool corners_moved() const;
+    void draw_box(int i, Fonts& f, GlyphCache& g, Canvas& lc, bool fresh);
+    void draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_t* mask, const Surface& dst, fx o, fx k,
+                    fx s);
     bool shown_ = false;
     int percent_ = 0;
     bool playing_ = false;
@@ -95,6 +125,14 @@ private:
     int64_t seek_to_ = 0;
     Pos at_;
     std::string readout_;
+    bool tilt_ = false, built_ = false, row_playing_ = false, row_seeking_ = false, plate_moved_ = false,
+         plated_ = false;
+    double rx_ = 0, ry_ = 0, depth_ = 0;
+    int64_t up_at_ = -1;
+    fx tx_ = 0, ty_ = 0, drawn_tx_ = 0, drawn_ty_ = 0, drawn_k_ = 0;
+    Rect box_[kBoxes], row_ink_[2], read_;
+    int corner_[kBoxes * 8] = {};
+    std::string row_readout_, box_artist_, box_title_;
 };
 
 class AdjustHud {

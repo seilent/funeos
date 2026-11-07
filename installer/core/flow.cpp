@@ -19,11 +19,12 @@ namespace {
 
 constexpr uint64_t kAllowMs = 1000, kBatteryMs = 30000, kSpaceMs = 5000, kSlowMs = 2000, kConnectMs = 5000;
 constexpr uint64_t kHbStillMs = 10000, kHbGapMs = 3000, kProgressMs = 2000, kSayMs = 30000;
+constexpr uint64_t kStartMs = 40000, kHealthyMs = 900000, kOffBusMs = 60000;
 constexpr uint64_t kSpaceSpare = 1ull << 30;
 constexpr int kBatteryMin = 50, kTriesMin = 3;
 constexpr int64_t kUnlockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
 constexpr uint64_t kFileWaitMs = 600000, kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500;
-constexpr int kUnreadMax = 3;
+constexpr int kUnreadMax = 3, kLostMax = 10, kBootsMax = 4;
 constexpr const char* kHardware = "icx1293";
 
 std::string lowered(std::string s)
@@ -189,6 +190,12 @@ Flow::Step Flow::now()
 
 Flow::Step Flow::reconnect()
 {
+    if (flash_done()) {
+        io_.log.line("the player left the bus after the F writes: a restart");
+        if (none_.empty())
+            none_line(kAfterWrites);
+        return again(kSlowMs);
+    }
     io_.log.line("the connection to the player was lost in this step");
     present(Gate::Wait, kUnplugged);
     return again(kSlowMs);
@@ -370,6 +377,8 @@ Flow::Step Flow::wait_state(const Seen& s)
             show(Gate::ToFastboot);
         } else if (!seen_) {
             show(Gate::Plug);
+        } else if (none_ == kAfterWrites && flash_done() && io_.clock.now_ms() + 1 - none_since_ >= kOffBusMs) {
+            wait_line(kUnplugged);
         } else {
             std::string t = none_.empty() ? std::string(kScreenOff) : none_ + " " + kScreenOff;
             wait_line(t);
@@ -418,6 +427,7 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
         gate_ = Gate::None;
     if ((s.kind != UnitKind::Funeos && !s.dev.serial.empty()) || s.dev.id != unread_id_) {
         unread_ = 0;
+        unanswered_ = 0;
         unread_id_ = s.dev.id;
     }
     if ((s.kind == UnitKind::Funeos || (bound_ && s.dev.serial.empty())) && !adb_ours(a, s)) {
@@ -445,6 +455,12 @@ bool Flow::adb_ours(Adb& a, const Seen& s)
         serial = sh_text(a, "getprop ro.serialno");
     }
     if (serial.empty()) {
+        bool answered = !fune || sh_text(a, "echo ok") == "ok";
+        unanswered_ = answered ? 0 : unanswered_ + 1;
+        if (!answered && unanswered_ < kLostMax) {
+            io_.log.line("adb device " + s.dev.id + ": the session was lost, read again");
+            return false;
+        }
         if (unread_ + 1 < kUnreadMax) {
             unread_++;
             io_.log.line("adb device " + s.dev.id + ": serial unread, read again");
@@ -454,10 +470,11 @@ bool Flow::adb_ours(Adb& a, const Seen& s)
             unread_++;
             io_.log.line("adb device " + s.dev.id + ": serial unread, replug");
         }
-        show(Gate::Reconnect);
+        present(Gate::Reconnect, gate_text(Gate::Reconnect));
         return false;
     }
     unread_ = 0;
+    unanswered_ = 0;
     if (gate_ == Gate::Reconnect)
         gate_ = Gate::None;
     if (!bound_ || lowered(serial) == lowered(serial_))
@@ -505,7 +522,7 @@ Flow::Step Flow::desync(Fastboot& fb, const std::string& what, bool flush)
     for (char c : what)
         if ((unsigned char)c >= 0x20 && c != 0x7f)
             line += c;
-    bool twice = j_.has("desync");
+    bool twice = j_.later("desync", "run");
     io_.log.line("fastboot out of step: " + line);
     if (!j_.add("desync", line)) {
         fb.close();
@@ -737,6 +754,8 @@ Flow::Step Flow::dispatch(const Seen& s)
             return fail(why);
         if (!begin(s.kind == UnitKind::Funeos, fmode))
             return unstarted(fmode);
+        if (!j_.add("run", run_id_ + " " + unix_text()))
+            return journal_failed();
     }
     if (s.kind == UnitKind::StockMtp || s.kind == UnitKind::StockRecovery)
         seen_outside();
@@ -1268,19 +1287,96 @@ Flow::Step Flow::to_fastboot(Adb& a)
     return again();
 }
 
-bool Flow::crash_net(Adb& a)
+bool Flow::crash_net(Adb& a, Step& w)
 {
-    if (!sh_ok(a, "pidof funeos"))
-        return true;
-    std::string hb = sh_text(a, "cat " + run_file("funeos.hb"));
-    uint64_t t = io_.clock.now_ms();
-    if (hb != hb_ || hb_at_ == 0) {
-        hb_moved_ = hb_moved_ || hb_at_ != 0;
-        hb_ = hb;
-        hb_at_ = t;
+    auto starting = [&] {
+        waits_.erase("stockcopy");
+        waits_.erase("model");
+        wait_line("funeOS is starting.");
+        w = again(kSlowMs);
         return false;
+    };
+    auto dead = [&](const std::string& why, const std::string& text) {
+        io_.log.line("crash net: " + why);
+        w = stop("crash_net", text);
+        return false;
+    };
+    if (flash_done())
+        none_line(kAfterWrites);
+    const std::string marks = "pcryh";
+    std::string cmd = "cat /proc/sys/kernel/random/boot_id; echo p; pidof funeos; echo c; cat /data/funeos/crashnet; "
+                      "echo r; cat /data/funeos/runs; echo y; test -e " + run_file("funeos.healthy") +
+                      " && echo healthy; echo h; cat " + run_file("funeos.hb");
+    std::string out, got[6];
+    int rc = -1;
+    size_t k = 0;
+    if (sh(a, cmd, out, rc))
+        for (const std::string& l : lines_of(out)) {
+            std::string t = trimmed(l);
+            if (k < marks.size() && t == marks.substr(k, 1))
+                k++;
+            else if (got[k].empty())
+                got[k] = t;
+        }
+    uint64_t t = io_.clock.now_ms();
+    if (k < marks.size() || got[0].empty()) {
+        if (lost()) {
+            w = reconnect();
+            return false;
+        }
+        if (!read_at_ || t - polled_at_ >= kStartMs)
+            read_at_ = t;
+        polled_at_ = t;
+        if (t - read_at_ >= kStartMs)
+            return dead("no full read for " + std::to_string(kStartMs / 1000) + " s", kStopCrashNet);
+        return starting();
     }
-    return t - hb_at_ >= kHbStillMs;
+    const std::string &boot = got[0], &pid = got[1], &net = got[2], &runs = got[3], &hb = got[5];
+    bool healthy = got[4] == "healthy";
+    if (boot != boot_) {
+        if (++boots_ > kBootsMax)
+            return dead(std::to_string(kBootsMax) + " boots without healthy",
+                        "The player restarted " + std::to_string(kBootsMax) + " times without funeOS starting fully.");
+        boot_ = boot;
+        net_ = net;
+        pid_.clear();
+        hb_.clear();
+        hb_moved_ = false;
+        beat_at_ = 0;
+        alive_at_ = hb_at_ = t;
+    } else if (t - polled_at_ >= kStartMs) {
+        alive_at_ = hb_at_ = t;
+    }
+    polled_at_ = read_at_ = t;
+    if (healthy)
+        boots_ = 0;
+    if (!pid.empty() && pid != pid_) {
+        pid_ = pid;
+        hb_at_ = t;
+        beat_at_ = 0;
+    }
+    if (!pid.empty() && !hb.empty() && hb != hb_) {
+        hb_moved_ = hb_moved_ || !hb_.empty();
+        hb_ = hb;
+        hb_at_ = alive_at_ = t;
+        if (!beat_at_)
+            beat_at_ = t;
+    }
+    if (!healthy && beat_at_ && t - beat_at_ >= kHealthyMs)
+        return dead("no healthy " + std::to_string(kHealthyMs / 1000) + " s after the first heartbeat",
+                    "funeOS on the player did not report healthy (funeos.healthy) in 15 minutes.");
+    if (pid.empty() || hb.empty()) {
+        if (pid.empty() && !net.empty() && net != net_ && head_word(net) == head_word(runs.substr(runs.find(' ') + 1)))
+            return dead("the player's crash net acted (" + net + ")", kStopCrashNet);
+        if (t - alive_at_ >= kStartMs)
+            return dead("no player for " + std::to_string(kStartMs / 1000) + " s", kStopCrashNet);
+        return starting();
+    }
+    if (t - hb_at_ >= kStartMs)
+        return dead("heartbeat still for " + std::to_string(kStartMs / 1000) + " s", kStopCrashNet);
+    if (t - hb_at_ >= kHbStillMs)
+        return starting();
+    return true;
 }
 
 Flow::Step Flow::recovery_menu(Adb& a, bool fastboot_needed)
@@ -1356,8 +1452,8 @@ Flow::Step Flow::funeos_step(const Seen& s)
     if (mode == "setup")
         return setup_step(a, o);
     if (mode == "normal") {
-        if (crash_net(a))
-            return stop("crash_net", kStopCrashNet);
+        if (!crash_net(a, w))
+            return w;
         if (!j_.has("setup") && j_.has("parts"))
             j_.add("setup", "done");
         return finish(a, o);
@@ -1642,7 +1738,7 @@ Flow::Step Flow::finish(Adb& a, const Orientation& o)
             refused = what + " " + how;
     }
     if (mounted) {
-        if (j_.has("stockcopy_reboot"))
+        if (j_.later("stockcopy_reboot", "run"))
             return fail("the stock copy stays refused while vendor is mounted");
         Step w;
         if (!unit_lock(a, w))
@@ -1730,8 +1826,9 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
         return again();
     }
     if (!j_.has("again") || flash_done()) {
-        if (crash_net(a))
-            return stop("crash_net", kStopCrashNet);
+        Step w;
+        if (!crash_net(a, w))
+            return w;
         if (!hb_moved_) {
             wait_line("funeOS is starting.");
             return again(kHbGapMs);

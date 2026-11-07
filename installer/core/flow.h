@@ -187,7 +187,7 @@ private:
     Step parts_step(Adb& a, const Orientation& o, bool live_gpt);
     Step finish(Adb& a, const Orientation& o);
     Step reinstall(Adb& a, const Orientation& o);
-    bool crash_net(Adb& a);
+    bool crash_net(Adb& a, Step& w);
     Step to_fastboot(Adb& a);
     bool unit_lock(Adb& a, Step& w);
     void unit_unlock(Adb& a);
@@ -219,9 +219,9 @@ private:
     std::vector<std::string> reads_;
     std::vector<DeviceFile> walk_;
     bool walked_ = false, hb_moved_ = false, props_seen_ = false;
-    std::string hb_, lock_owner_, unread_id_;
-    uint64_t hb_at_ = 0, progress_at_ = 0;
-    int soft_ = 0, unread_ = 0, props_empty_ = 0, left_blocked_ = 0;
+    std::string hb_, lock_owner_, unread_id_, boot_, pid_, net_;
+    uint64_t hb_at_ = 0, progress_at_ = 0, alive_at_ = 0, beat_at_ = 0, polled_at_ = 0, read_at_ = 0;
+    int soft_ = 0, unread_ = 0, unanswered_ = 0, props_empty_ = 0, left_blocked_ = 0, boots_ = 0;
 };
 
 }

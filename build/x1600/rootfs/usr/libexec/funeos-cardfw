@@ -470,10 +470,14 @@ once() {
     say "restore not done: $*"
 }
 
+mine() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    [ "$(find "$1" -maxdepth 0 -type f -user "$(id -u)" -perm 600 2> /dev/null)" = "$1" ]
+}
+
 marker_for() {
     local l
-    [ -f "$mk" ] && [ ! -L "$mk" ] || return 1
-    [ "$(find "$mk" -maxdepth 0 -type f -user "$(id -u)" -perm 600 2> /dev/null)" = "$mk" ] || return 1
+    mine "$mk" || return 1
     l=$(cat "$mk" 2> /dev/null)
     [ "${l##* }" = "$1" ]
 }
@@ -498,6 +502,9 @@ cmd_restore() {
         sync
         return 0
     fi
+    while [ -n "$(players)" ] && grep -q '"status":"playing"' "$d/state.json" 2> /dev/null; do
+        sleep 2
+    done
     lock || { once "card writer lock busy"; return 1; }
     rec_read "$c/$kb.upt.k" "$kb" 5 && [ "$kline" = "$mark" ] || { once "the record changed while the lock was held"; return 1; }
     x=$(md5of "$c/$ktwin")
@@ -595,13 +602,15 @@ kcrash_state() {
 }
 
 cmd_flashed() {
-    local p=$d/cardfw.flashed.$$
+    local p=$d/cardfw.flashed.part.$$
     [ $# = 3 ] && hex32 "$2" && hex32 "$3" || usage
-    {
-        echo "twin $1 $2 $3"
-        echo "hang $(hang_state)"
-        echo "kcrash $(kcrash_state)"
-    } > "$p" && sync && mv -f "$p" "$d/cardfw.flashed" && sync || { rm -f "${p:?}"; say "cardfw.flashed not written"; return 1; }
+    if ! (umask 077 && printf 'twin %s %s %s\nhang %s\nkcrash %s\n' "$1" "$2" "$3" "$(hang_state)" "$(kcrash_state)" > "$p") ||
+        ! chmod 600 "$p" || ! sync || ! mv -f "$p" "$d/cardfw.flashed"; then
+        rm -f "${p:?}"
+        say "cardfw.flashed not written"
+        return 1
+    fi
+    sync
     say "cardfw.flashed written"
 }
 
@@ -833,7 +842,11 @@ cmd_unit() {
     [ -e "$d/crashnet" ] && echo "crashnet yes" || echo "crashnet no"
     echo "hang $(hang_state)"
     echo "kcrash $(kcrash_state)"
-    sed 's/^/flashed_/' "$d/cardfw.flashed" 2> /dev/null
+    if mine "$d/cardfw.flashed"; then
+        sed 's/^/flashed_/' "$d/cardfw.flashed"
+    elif [ -e "$d/cardfw.flashed" ] || [ -L "$d/cardfw.flashed" ]; then
+        echo "flashed not root 600"
+    fi
     l=
     for x in v1 r1; do
         [ -e "$c/$x.upt.k" ] && l="$l $x"

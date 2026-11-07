@@ -52,14 +52,21 @@ die() {
     exit 1
 }
 
+lp() {
+    case $1 in
+        "$HOME" | "$HOME"/*) echo "~${1#"$HOME"}" ;;
+        *) echo "$1" ;;
+    esac
+}
+
 need() {
     local v
     for v in "$@"; do
         case $v in
-            host) ((${#bhost[@]})) || die "$what needs the build host: set flash_cmd and flash_host in $conf (or FUNEOS_FLASH_CMD)" ;;
-            tmp) [[ -n $stmp ]] || die "$what needs a tmp dir on the build host: set flash_tmp in $conf (or FUNEOS_FLASH_TMP)" ;;
-            data) [[ -n $store ]] || die "$what needs the data store: set flash_data in $conf (or FUNEOS_FLASH_DATA)" ;;
-            tree) [[ -n $tree ]] || die "$what needs a tree of this branch on the build host: set flash_tree in $conf (or FUNEOS_FLASH_TREE)" ;;
+            host) ((${#bhost[@]})) || die "$what needs the build host: set flash_cmd and flash_host in $(lp "$conf") (or FUNEOS_FLASH_CMD)" ;;
+            tmp) [[ -n $stmp ]] || die "$what needs a tmp dir on the build host: set flash_tmp in $(lp "$conf") (or FUNEOS_FLASH_TMP)" ;;
+            data) [[ -n $store ]] || die "$what needs the data store: set flash_data in $(lp "$conf") (or FUNEOS_FLASH_DATA)" ;;
+            tree) [[ -n $tree ]] || die "$what needs a tree of this branch on the build host: set flash_tree in $(lp "$conf") (or FUNEOS_FLASH_TREE)" ;;
         esac
     done
 }
@@ -138,11 +145,11 @@ put_file() {
         A push "$f" "$dst" > /dev/null
         return
     fi
-    [[ -n $stmp ]] || die "$what with the unit on the build host needs flash_tmp in $conf (or FUNEOS_FLASH_TMP)"
+    [[ -n $stmp ]] || die "$what with the unit on the build host needs flash_tmp in $(lp "$conf") (or FUNEOS_FLASH_TMP)"
     t=$(S "mktemp $stmp/flashsh.put.XXXXXX") && [[ -n $t ]] || die "no tmp file in $stmp on the build host"
     if ! rsync -a "$f" "${shost:+$shost:}$t" || ! S "timeout $adb_s $sadb -s $ser push $t $dst > /dev/null"; then
         S "rm -f $t" || true
-        die "$f not pushed through the build host"
+        die "$(lp "$f") not pushed through the build host"
     fi
     S "rm -f $t"
 }
@@ -177,12 +184,13 @@ unit() {
 fact() { awk -v k="$1" '$1 == k {sub(/^[^ ]+ ?/, ""); print; exit}' <<< "$facts"; }
 
 job() {
-    local i=0 out rc
+    local t0 out rc
     D "rm -f $R/tmp/cardfw-job.log; true" > /dev/null
     A shell "cd / && sh -c 'nohup setsid sh $H $* > $R/tmp/cardfw-job.log 2>&1 < /dev/null &'; sleep 1" > /dev/null 2>&1 || true
     [[ $(D "[ -e $R/tmp/cardfw-job.log ] && echo started; true") == started ]] ||
         { say "funeos-cardfw $* did not start" >&2; return 1; }
-    while ((i < job_s)); do
+    t0=$SECONDS
+    while ((SECONDS - t0 < job_s)); do
         out=$(D "cat $R/tmp/cardfw-job.log 2> /dev/null; true") || out=
         if [[ $out == *"cardfw: end "* ]]; then
             sed '/^cardfw: end /d; s/^/  /' <<< "$out"
@@ -191,7 +199,6 @@ job() {
             return "${rc:-1}"
         fi
         sleep "$poll"
-        i=$((i + poll))
     done
     say "funeos-cardfw $* gave no end line in $job_s s" >&2
     return 1
@@ -202,20 +209,20 @@ sync_tree() {
         return 0
     fi
     S "[ ! -e $tree ] || [ -f $tree/player/dev/flash.sh ] || [ -z \"\$(ls -A $tree 2> /dev/null)\" ]" ||
-        die "the build host tree $tree is neither empty nor a funeos tree, not synced: set flash_tree in $conf"
+        die "the build host tree $tree is neither empty nor a funeos tree, not synced: set flash_tree in $(lp "$conf")"
     S "mkdir -p $tree" || die "the build host tree $tree not made"
     local ex
     ex=$(git -C "$repo" rev-parse --path-format=absolute --git-path info/exclude 2> /dev/null) && [[ -f $ex ]] || ex=/dev/null
     rsync -a --delete --exclude .git --exclude-from="$ex" \
         --exclude bench/out --exclude player/out --exclude player/bt/out --exclude player/bt/out-a64 --exclude player/audio/out \
         --exclude player/mtp/out --exclude build/pkg/out --exclude build/pkg/out-a64 --exclude work \
-        "$repo/" "${shost:+$shost:}$tree/" || die "the tree $repo not synced to the build host tree $tree"
+        "$repo/" "${shost:+$shost:}$tree/" || die "the tree $(lp "$repo") not synced to the build host tree $tree"
     if ! S "[ -e $tree/work ] || [ -L $tree/work ]"; then
-        [[ -n $stock ]] || die "the build host tree $tree has no work/: set flash_stock in $conf (or FUNEOS_FLASH_STOCK) to the stock unpack dir"
+        [[ -n $stock ]] || die "the build host tree $tree has no work/: set flash_stock in $(lp "$conf") (or FUNEOS_FLASH_STOCK) to the stock unpack dir"
         S "ln -s $stock $tree/work" || die "work/ of $tree not linked to $stock"
     fi
     S "test -x $tree/build/$board/fw.sh" || die "the build host tree $tree has no build/$board/fw.sh after the sync"
-    say "build host tree $tree synced from $repo"
+    say "build host tree $tree synced from $(lp "$repo")"
 }
 
 info() {
@@ -248,7 +255,7 @@ push_twin() {
     if [[ $where == laptop ]]; then
         mkdir -p "$stage"
         rsync -a "${shost:+$shost:}$img" "$stage/$twin"
-        [[ $(md5sum < "$stage/$twin" | cut -c1-32) == "$md5" ]] || die "$stage/$twin md5 differs from $md5"
+        [[ $(md5sum < "$stage/$twin" | cut -c1-32) == "$md5" ]] || die "$(lp "$stage/$twin") md5 differs from $md5"
         A push "$stage/$twin" "$dst" > /dev/null
         if S "test -f $(printf '%q' "$img.sig")"; then
             rsync -a "${shost:+$shost:}$img.sig" "$stage/$twin.sig"
@@ -306,7 +313,10 @@ promo() {
         bad=1
     fi
     [[ $(fact crashnet) == no ]] && say "promote: no crash net record: ok" || { say "promote: a crash net record: no"; bad=1; }
-    if [[ -z $(fact flashed_twin) ]]; then
+    if [[ -n $(fact flashed) ]]; then
+        say "promote: cardfw.flashed $(fact flashed): no"
+        bad=1
+    elif [[ -z $(fact flashed_twin) ]]; then
         say "promote: no cardfw.flashed, flashed before flash.sh: no"
         bad=1
     else
@@ -338,7 +348,7 @@ distance() {
     if n=$(git -C "$repo" rev-list --count "$ks..$xs" 2> /dev/null); then
         say "K $k to X $x: $n commits"
     else
-        say "K $k to X $x: commits not counted, $ks or $xs is not in the git tree $repo"
+        say "K $k to X $x: commits not counted, $ks or $xs is not in the git tree $(lp "$repo")"
     fi
 }
 
@@ -357,13 +367,13 @@ stale_dock() {
 }
 
 dock_on() {
-    local i=0
+    local t0
     mode_check && return 0
     D "sh $H dock on $owner" | sed 's/^/  /'
     docked=1
-    while ((i < 60)); do
+    t0=$SECONDS
+    while ((SECONDS - t0 < 60)); do
         sleep "$poll"
-        i=$((i + poll))
         up && unit light || continue
         mode_check > /dev/null && { say "usb mode dock"; return 0; }
     done
@@ -371,29 +381,39 @@ dock_on() {
 }
 
 dock_off() {
-    local i=0
+    local t0=$SECONDS
     ((docked)) || return 0
-    while ((i < 60)); do
+    while ((SECONDS - t0 < 60)); do
         if up && [[ $(D "sh $H dock off >/dev/null && echo ok; true") == ok ]]; then
             docked=0
             sleep "$poll"
-            i=0
-            until up || ((i >= 60)); do
+            t0=$SECONDS
+            until up || ((SECONDS - t0 >= 60)); do
                 sleep "$poll"
-                i=$((i + poll))
             done
             return 0
         fi
         sleep "$poll"
-        i=$((i + poll))
     done
     say "dock flag not removed: adb -s $ser shell 'rm /data/funeos/dev/dock /data/funeos/cardfw.dock'" >&2
+}
+
+upt_now() {
+    local m
+    m=$(D "md5sum < $R$card/$board.upt 2> /dev/null; true" | cut -c1-32)
+    if [[ -n $m && $m == "$(awk '{print $4}' <<< "$k_line")" ]]; then
+        echo K
+    elif [[ -n $m && $m == "$x_md5" ]]; then
+        echo X
+    else
+        echo "md5 ${m:-none}"
+    fi
 }
 
 finish() {
     local rc=$?
     set +e
-    [[ -z $x_left ]] || say "$board.upt is X, K is not back: run flash.sh place-k $board" >&2
+    [[ -z $x_left ]] || say "$board.upt reads $(upt_now), not read back from the card: run flash.sh place-k $board" >&2
     dock_off
     helper_drop
     lock_free
@@ -473,7 +493,8 @@ revert() {
         x_left=
         say "K back as $board.upt"
     else
-        say "place K failed: $board.upt is X, the record names K" >&2
+        say "place K failed: $board.upt reads $(upt_now), not read back from the card: run flash.sh place-k $board" >&2
+        x_left=
         ok=0
     fi
     ((ok)) || say "revert incomplete, see above" >&2
@@ -481,20 +502,20 @@ revert() {
 }
 
 restore_wait() {
-    local i=0 rw=-1
-    while ((i < settle_s)); do
+    local t0=$SECONDS rw=-1
+    while ((SECONDS - t0 < settle_s)); do
         if up && unit light; then
             if [[ $(fact marker) == none ]]; then
                 say "the launcher restore put K back"
                 return 0
             fi
             if [[ $(fact card) == rw ]]; then
-                ((rw >= 0)) || rw=$i
+                ((rw >= 0)) || rw=$SECONDS
             else
                 rw=-1
             fi
             if [[ $(fact restoring) == none && $(fact cardlock) != [0-9]* ]]; then
-                if [[ $(fact card) == rw ]] && ((i - rw >= grace_s)); then
+                if [[ $(fact card) == rw ]] && ((SECONDS - rw >= grace_s)); then
                     if [[ $(fact busy) == *lun* || $(fact usb) == *storage* || $(fact usb) == *umtprd* ]]; then
                         blocked "usb $(fact usb), busy $(fact busy)"
                     fi
@@ -510,7 +531,6 @@ restore_wait() {
             fi
         fi
         sleep "$poll"
-        i=$((i + poll))
     done
     blocked "K not back $settle_s s after the boot: card $(fact card), busy $(fact busy)"
 }
@@ -574,7 +594,7 @@ tar_pull() {
 }
 
 cmd_flash() {
-    local img=$1 desc=$2 b0 i
+    local img=$1 desc=$2 b0 t0
     info "$img" "$desc"
     pre
     stale_dock
@@ -602,29 +622,26 @@ cmd_flash() {
     helper_drop
     say "sync; reboot"
     A shell 'sync; reboot' > /dev/null 2>&1 || true
-    i=0
+    t0=$SECONDS
     while up; do
-        ((i < gone_s)) || revert "adb did not leave $gone_s s after the reboot"
+        ((SECONDS - t0 < gone_s)) || revert "adb did not leave $gone_s s after the reboot"
         sleep "$poll"
-        i=$((i + poll))
     done
-    say "adb gone after $i s"
-    i=0
+    say "adb gone after $((SECONDS - t0)) s"
+    t0=$SECONDS
     until up; do
-        ((i < back_s)) || { say "no adb $back_s s after the reboot: K is not back, run flash.sh place-k $board" >&2; x_left=; exit 1; }
+        ((SECONDS - t0 < back_s)) || { say "no adb $back_s s after the reboot: K is not back, run flash.sh place-k $board" >&2; x_left=; exit 1; }
         sleep "$poll"
-        i=$((i + poll))
     done
-    say "adb back after $i s"
+    say "adb back after $((SECONDS - t0)) s"
     locked=0
     lock_try || { say "K is not back: run flash.sh place-k $board once the lock is free" >&2; x_left=; exit 75; }
     helper
-    i=0
+    t0=$SECONDS
     while :; do
         unit && [[ $(fact version) != none ]] && break
-        ((i < back_s)) || break
+        ((SECONDS - t0 < back_s)) || break
         sleep "$poll"
-        i=$((i + poll))
     done
     unit
     [[ $(fact bootid) != "$b0" && $(fact bootid) != none ]] || revert "boot_id unchanged, no reboot"

@@ -5896,13 +5896,14 @@ dec svc_login_start_retry 0.body.code 4
 dec svc_login_start_retry 0.body.text retry later
 act svc_login_start_retry accept
 vec svc_logout app
-hex svc_logout 14004904fa00010500746964616c0209006e69676874206f776c
-dec svc_logout 0.len 20
+hex svc_logout 1b004904fa00010500746964616c0209006e69676874206f776c0304000c000000
+dec svc_logout 0.len 27
 dec svc_logout 0.type SVC_LOGOUT
 dec svc_logout 0.flags 0x04
 dec svc_logout 0.seq 250
 dec svc_logout 0.body.service tidal
 dec svc_logout 0.body.account night owl
+dec svc_logout 0.body.downloads 12
 act svc_logout accept
 vec svc_logout_reply dev
 hex svc_logout_reply 00004901fa00
@@ -5962,6 +5963,16 @@ dec svc_logout_stale 0.seq 250
 dec svc_logout_stale 0.body.code 7
 dec svc_logout_stale 0.body.text stale
 act svc_logout_stale accept
+vec svc_logout_changed dev
+hex svc_logout_changed 18004903fa0001010007021100646f776e6c6f616473206368616e676564
+re svc_logout_changed svc_logout
+dec svc_logout_changed 0.len 24
+dec svc_logout_changed 0.type SVC_LOGOUT
+dec svc_logout_changed 0.flags 0x03
+dec svc_logout_changed 0.seq 250
+dec svc_logout_changed 0.body.code 7
+dec svc_logout_changed 0.body.text downloads changed
+act svc_logout_changed accept
 vec svc_logout_refused dev
 hex svc_logout_refused 0e004903fa000101000402070072656675736564
 re svc_logout_refused svc_logout

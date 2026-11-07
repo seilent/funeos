@@ -190,7 +190,11 @@ void LinkServer::svc_ask(Peer& p, LinkCommand& c, int64_t now)
         a = svc_say(proto::err::busy);
     else if ((out ? f.gated : f.needs_card) && !f.card)
         a = svc_say(proto::err::noCard);
-    else if (out && f.gated && !f.counted)
+    else if (out && f.gated && f.counted &&
+             (c.body.has("downloads") ? c.body.u("downloads") != f.downloads : f.downloads > 0)) {
+        a = svc_say(proto::err::staleRev, "downloads changed");
+        p.svc_state_now = true;
+    } else if (out && f.gated && !f.counted)
         a = svc_say(proto::err::busy, "downloads not counted");
     else if (out && f.other_run)
         a = svc_say(proto::err::busy);
@@ -300,8 +304,9 @@ void LinkServer::svc_state(int64_t now)
 {
     namespace si = proto::tag::SvcInfo;
     uint32_t rev = svc_->login_rev();
-    bool fresh = std::any_of(peers_.begin(), peers_.end(),
-                             [&](const std::unique_ptr<Peer>& p) { return svc_account(*p) && !p->svc_stated; });
+    bool fresh = std::any_of(peers_.begin(), peers_.end(), [&](const std::unique_ptr<Peer>& p) {
+        return svc_account(*p) && (!p->svc_stated || p->svc_state_now);
+    });
     if (rev == state_rev_ && !fresh && (state_due_ < 0 || now < state_due_))
         return;
     state_rev_ = rev;
@@ -331,15 +336,16 @@ void LinkServer::svc_state(int64_t now)
                 r.u32(si::downloads, s.downloads);
             w.rec(proto::tag::SVC_STATE::service, r);
         }
-        if (p->svc_stated && w.data() == p->svc_state)
+        if (p->svc_stated && !p->svc_state_now && w.data() == p->svc_state)
             continue;
-        bool counts = p->svc_stated && k.data() == p->svc_state_key;
+        bool counts = p->svc_stated && !p->svc_state_now && k.data() == p->svc_state_key;
         if (counts && now < p->svc_state_at + proto::stateIntervalMs) {
             int64_t t = p->svc_state_at + proto::stateIntervalMs;
             if (state_due_ < 0 || t < state_due_)
                 state_due_ = t;
             continue;
         }
+        p->svc_state_now = false;
         if (!p->s->push(proto::msg::SVC_STATE, w, now))
             continue;
         p->svc_stated = true;

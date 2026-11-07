@@ -169,7 +169,7 @@ private:
         uint32_t schema = 0, settings = 0, live_rev = 0;
         std::vector<uint8_t> svc_state, svc_state_key;
         int64_t svc_state_at = -1;
-        bool svc_stated = false;
+        bool svc_stated = false, svc_state_now = false;
         std::string eq[4];
         EqPush eq_push[4];
     };

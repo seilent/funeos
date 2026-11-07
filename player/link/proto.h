@@ -644,6 +644,7 @@ inline constexpr Tag kTags[] = {
     {"SVC_LOGIN_START.reply", 1, "seq", "u32", Kind::U32, false},
     {"SVC_LOGOUT", 1, "service", "str", Kind::Str, false},
     {"SVC_LOGOUT", 2, "account", "str", Kind::Str, false},
+    {"SVC_LOGOUT", 3, "downloads", "u32", Kind::U32, false},
     {"SVC_STATE", 1, "service", "SvcInfo", Kind::Rec, true},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
@@ -741,7 +742,7 @@ inline constexpr Tag kTags[] = {
     {"SvcInfo", 6, "account", "str", Kind::Str, false},
     {"SvcInfo", 7, "downloads", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 429;
+inline constexpr int kTagCount = 430;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -1524,6 +1525,7 @@ inline constexpr uint8_t seq = 1;
 namespace SVC_LOGOUT {
 inline constexpr uint8_t service = 1;
 inline constexpr uint8_t account = 2;
+inline constexpr uint8_t downloads = 3;
 }
 namespace SVC_STATE {
 inline constexpr uint8_t service = 1;

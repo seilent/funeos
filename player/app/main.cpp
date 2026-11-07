@@ -47,7 +47,6 @@
 #include "../svc/builtin.h"
 #include "../svc/ipc.h"
 #include "../svc/manager.h"
-#include "../svc/tidal/quality.h"
 #include "../svc/view.h"
 #endif
 #include "../sys/a105upt.h"
@@ -565,22 +564,22 @@ struct ShotStream : StreamSend {
     void keys_confirm(const std::string&, bool) override {}
 };
 
-StreamModel shot_stream(const std::string& how)
+StreamModel shot_stream(const std::string& how, const std::string& id, const std::string& name)
 {
     static const std::pair<const char*, const char*> states[] = {
         {"notsigned", "not signed in"}, {"homeout", "not signed in"}, {"signedin", "signed in"},
         {"stopped", "stopped"},         {"broken", "broken"},          {"nocard", "no card"},
         {"clearing", "clearing"}};
     StreamModel m;
-    StreamRow tidal;
-    tidal.id = "tidal";
-    tidal.name = "TIDAL";
-    tidal.signed_in = 1;
-    tidal.state = "night owl";
+    StreamRow svc;
+    svc.id = id;
+    svc.name = name;
+    svc.signed_in = 1;
+    svc.state = "night owl";
     for (const auto& st : states)
         if (how == st.first) {
-            tidal.state = st.second;
-            tidal.signed_in = how == "signedin" ? 1 : how == "notsigned" || how == "homeout" ? 0 : -1;
+            svc.state = st.second;
+            svc.signed_in = how == "signedin" ? 1 : how == "notsigned" || how == "homeout" ? 0 : -1;
         }
     StreamRow demo;
     demo.id = "svcdemo";
@@ -597,13 +596,13 @@ StreamModel shot_stream(const std::string& how)
     gone.name = "NIGHTRADIO";
     gone.state = "not in firmware";
     if (how == "longname" || how == "longaccount" || how == "longclear")
-        m.rows = {radio, tidal, demo};
+        m.rows = {radio, svc, demo};
     else if (how == "hometwo")
-        m.rows = {tidal, radio, demo};
+        m.rows = {svc, radio, demo};
     else if (how == "notinfw" || how == "notinfwclear")
-        m.rows = {tidal, gone};
+        m.rows = {svc, gone};
     else
-        m.rows = {tidal, demo};
+        m.rows = {svc, demo};
     if (how == "many" || how == "manyend")
         for (const char* n : {"Harbor FM", "kitchen radio", "Old Office Mix", "North Wind", "Cafe Mocha", "Lab Sessions"}) {
             StreamRow r;
@@ -620,7 +619,7 @@ StreamModel shot_stream(const std::string& how)
 
 StreamModel shot_keys(const std::string& how)
 {
-    StreamModel m = shot_stream("");
+    StreamModel m = shot_stream("", "tidal", "TIDAL");
     m.keys.id = "tidal";
     m.keys.name = "TIDAL";
     m.keys.fields = {"client_id", "client_secret"};
@@ -689,23 +688,30 @@ std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
     return {v};
 }
 
-std::vector<SvcView> shot_tidal_views(const std::string& how)
+SvcView shot_svc_fixture(const std::string& dir)
 {
     SvcView v;
-    v.id = "tidal";
-    v.name = "TIDAL";
-    v.signed_in = 1;
-    v.account = "night owl";
-    v.needs_card = true;
-    v.favorites = true;
-    v.download = true;
-    v.online = how != "dloffline";
-    v.downloads = how == "dlremoveall" ? 9 : 0;
-    v.pivots = {{"favorites", "favorites"}, {"albums", "albums"}, {"artists", "artists"},
-                {"playlists", "playlists"}, {"mixes", "mixes"},   {"search", "search"},
-                {"downloads", "downloads", true}};
-    v.settings = {{kTidalQualityKey, kTidalQualityLabel, {std::begin(kTidalQualities), std::end(kTidalQualities)}, 0}};
-    return {v};
+    std::vector<uint8_t> b;
+    if (dir.empty() || !read_file(dir + "/view.txt", b, 1u << 16))
+        return v;
+    for (const std::string& line : split(std::string(b.begin(), b.end()), '\n')) {
+        std::vector<std::string> f = split(line, '\t');
+        if (f[0] == "id" && f.size() > 1)
+            v.id = f[1];
+        else if (f[0] == "name" && f.size() > 1)
+            v.name = f[1];
+        else if (f[0] == "needs_card")
+            v.needs_card = true;
+        else if (f[0] == "favorites")
+            v.favorites = true;
+        else if (f[0] == "download")
+            v.download = true;
+        else if (f[0] == "pivot" && f.size() > 2)
+            v.pivots.push_back({f[1], f[2], f.size() > 3 && f[3] == "local"});
+        else if (f[0] == "setting" && f.size() > 3)
+            v.settings.push_back({f[1], f[2], {f.begin() + 4, f.end()}, atoi(f[3].c_str())});
+    }
+    return v;
 }
 
 struct ShotSvc : SvcSend {
@@ -970,12 +976,13 @@ struct ShotArt : SvcArt {
 };
 
 struct ShotHistory : SvcHistory {
+    std::string service;
     std::map<uint64_t, TrackView> views;
     uint64_t add(uint64_t key, const std::string& title, const std::string& artist, const std::string& art)
     {
         TrackView v;
-        v.path = svc_track_path("tidal", key);
-        v.service = "tidal";
+        v.path = svc_track_path(service, key);
+        v.service = service;
         v.title = title;
         v.artist = artist;
         v.artists = {artist};
@@ -2406,12 +2413,13 @@ constexpr int kShotWaitMs = 2000;
 int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
 {
     std::string screen = asked;
+    SvcView shot_fx = shot_svc_fixture(env("FUNEOS_SHOT_SVCROWS", ""));
 #ifndef FD_ALSA
     if (screen.compare(0, 6, "ffrev:") == 0)
         return run_ffrev(fonts, path, split(screen));
     std::vector<std::string> lw = split(asked);
-    if (lw.size() > 2 && lw[0] == "lybg" && lw[2] == "tidal")
-        screen = "tidal:" + lw[1] + ":lyrics";
+    if (lw.size() > 2 && lw[0] == "lybg" && !shot_fx.id.empty() && lw[2] == shot_fx.id)
+        screen = shot_fx.id + ":" + lw[1] + ":lyrics";
 #endif
 #ifdef FD_BOARD_A105
     if (screen.compare(0, 6, "setup:") == 0)
@@ -2469,6 +2477,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     int64_t shot_wall = kShotWall;
     app.set_clock([&shot_wall] { return shot_wall; }, [](int64_t) { return true; });
     std::vector<std::string> sf = split(screen);
+    bool fx_kind = !shot_fx.id.empty() && !sf.empty() && sf[0] == shot_fx.id;
     bool writes = sf.size() > 2 && (sf[0] == "eq" || sf[0] == "settings") && sf[2] == "export";
     if (sf.size() > 2 && sf[0] == "settings" && sf[2].compare(0, 6, "import") == 0)
         for (int seq : {1, 2}) {
@@ -2502,7 +2511,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                     pr.nav_button = b.second;
         }
         std::string how = sf.size() > 2 ? sf[2] : "";
-        if (!sf.empty() && (sf[0] == "stream" || sf[0] == "svcpage" || sf[0] == "svcbrowse" || sf[0] == "tidal") &&
+        if (!sf.empty() && (sf[0] == "stream" || sf[0] == "svcpage" || sf[0] == "svcbrowse" || fx_kind) &&
             how != "homeoff" && how != "settingsoff" && how != "setoff")
             pr.streaming = true;
         if (pr != shot_prefs.get())
@@ -2512,21 +2521,28 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     ShotStream shot_stream_send;
     app.set_stream_send(&shot_stream_send);
     if (!sf.empty() && (sf[0] == "stream" || sf[0] == "svcpage"))
-        app.stream_model(shot_stream(sf[0] == "svcpage" && sf.size() > 2 ? sf[2] : ""), 0);
+        app.stream_model(shot_stream(sf[0] == "svcpage" && sf.size() > 2 ? sf[2] : "", "tidal", "TIDAL"), 0);
     ShotSvc shot_svc;
     if (!sf.empty() && sf[0] == "svcbrowse") {
         shot_svc.how = sf.size() > 2 ? sf[2] : "hub";
-        app.stream_model(shot_stream(shot_svc.how == "clearing" ? "clearing" : ""), 0);
+        app.stream_model(shot_stream(shot_svc.how == "clearing" ? "clearing" : "", "tidal", "TIDAL"), 0);
         app.set_svc_send(&shot_svc);
         app.svc_model(shot_svc_views(shot_svc.how, false), 0);
     }
     ShotArt shot_art;
     ShotHistory shot_hist;
-    if (!sf.empty() && sf[0] == "tidal") {
+    if (fx_kind) {
         shot_svc.rows_dir = env("FUNEOS_SHOT_SVCROWS", "");
-        app.stream_model(shot_stream(""), 0);
+        app.stream_model(shot_stream("", shot_fx.id, shot_fx.name), 0);
         app.set_svc_send(&shot_svc);
-        app.svc_model(shot_tidal_views(sf.size() > 2 ? sf[2] : ""), 0);
+        SvcView v = shot_fx;
+        std::string how = sf.size() > 2 ? sf[2] : "";
+        v.signed_in = 1;
+        v.account = "night owl";
+        v.online = how != "dloffline";
+        v.downloads = how == "dlremoveall" ? 9 : 0;
+        app.svc_model({v}, 0);
+        shot_hist.service = shot_fx.id;
         shot_art.dir = env("FUNEOS_SHOT_PICTURES", "");
         shot_art.art = &art;
         shot_art.pictures = sf.size() > 2 && (sf[2] == "npphoto" || sf[2] == "artsheet");
@@ -3358,7 +3374,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                                 for (const SvcActReply& r : shot_svc.take_acts())
                                     app.svc_act_reply(r, at);
                             }});
-    } else if (kind == "tidal" && (f.size() > 2 && (f[2] == "settings" || f[2] == "quality"))) {
+    } else if (fx_kind && (f.size() > 2 && (f[2] == "settings" || f[2] == "quality"))) {
         if (board::kHasWifi) {
             app.set_wifi(&shot_wifi_send);
             acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
@@ -3382,9 +3398,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             at += 800;
         }
         end = at + num(1, 500);
-    } else if (kind == "tidal" && f.size() > 2 && (f[2] == "qp" || f[2] == "history")) {
+    } else if (fx_kind && f.size() > 2 && (f[2] == "qp" || f[2] == "history")) {
         seed("full");
-        std::string title = "A TIDAL Song Title Long Enough To Clip At The Right Edge";
+        std::string title = "A " + shot_fx.name + " Song Title Long Enough To Clip At The Right Edge";
         marks.played(shot_hist.add(0x5a11, title, "Low Sun", ""));
         for (uint32_t i = 0; snap && i < 2 && i < snap->tracks(); i++)
             marks.played(snap->track(i).id);
@@ -3406,7 +3422,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             key(at, Ev::KnobSelect);
             end = at + 1800 + num(1, 500);
         }
-    } else if (kind == "tidal") {
+    } else if (fx_kind) {
         std::string how = f.size() > 2 ? f[2] : "favorites";
         shot_svc.heart = how == "dllockedalbum" ? "dllocked" : how;
         bool heart = how.compare(0, 7, "npheart") == 0;
@@ -3417,13 +3433,19 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             key(at, Ev::KnobSelect);
             at += 1800;
         }
-        const std::pair<const char*, int> pivots[] = {{"albums", 1},   {"album", 1},     {"artists", 2},
-                                                      {"artist", 2},   {"artistsongs", 2}, {"playlists", 3},
-                                                      {"playlist", 3}, {"mixes", 4},       {"mix", 4},
-                                                      {"search", 5}};
+        auto pivot_of = [&shot_fx](const std::string& node, bool local) {
+            for (size_t i = 0; i < shot_fx.pivots.size(); i++)
+                if (local ? shot_fx.pivots[i].local : shot_fx.pivots[i].node == node)
+                    return (int)i;
+            return -1;
+        };
+        const std::pair<const char*, const char*> pivots[] = {
+            {"albums", "albums"},       {"album", "albums"},       {"artists", "artists"}, {"artist", "artists"},
+            {"artistsongs", "artists"}, {"playlists", "playlists"}, {"playlist", "playlists"}, {"mixes", "mixes"},
+            {"mix", "mixes"},           {"search", "search"}};
         for (const auto& p : pivots)
-            if (how == p.first) {
-                int n = p.second;
+            if (how == p.first && pivot_of(p.second, false) >= 0) {
+                int n = pivot_of(p.second, false);
                 acts.push_back({at, [&app, n](int t) { app.svc_page().switch_pivot(n, t); }});
                 at += 800;
             }
@@ -3435,7 +3457,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         if (dl)
             shot_svc.how = how;
         if (dl && how != "dloffline" && how != "dlremoveall" && how != "dltoast") {
-            acts.push_back({at, [&app](int t) { app.svc_page().switch_pivot(6, t); }});
+            int n = pivot_of("", true);
+            acts.push_back({at, [&app, n](int t) { app.svc_page().switch_pivot(n, t); }});
             at += 800;
         }
         int rows = how == "dlsheet" || how == "dlsheetalbum" || how == "dlalbum" || how == "dlplaylist" ? 1
@@ -3476,10 +3499,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         bool photo = how == "npphoto" || how == "artsheet";
         if (how == "np" || how == "npbuffering" || how == "queue" || how == "lyrics" || heart || photo) {
             key(at, Ev::KnobSelect);
-            acts.push_back({at + 300, [&player, &broken, how](int) {
+            acts.push_back({at + 300, [&player, &broken, how, kind, name = shot_fx.name](int) {
                                 TrackView v = player.info(player.track());
                                 if (!v.valid) {
-                                    fprintf(stderr, "funeos: shot tidal %s: no TIDAL row playing\n", how.c_str());
+                                    fprintf(stderr, "funeos: shot %s %s: no %s row playing\n", kind.c_str(),
+                                            how.c_str(), name.c_str());
                                     broken = true;
                                     return;
                                 }

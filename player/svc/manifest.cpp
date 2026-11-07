@@ -66,6 +66,28 @@ uint32_t known_caps()
     return m;
 }
 
+bool tls_parts(std::string_view s, uint32_t (&v)[3])
+{
+    size_t at = 0;
+    for (int k = 0; k < 3; k++) {
+        size_t n = 0;
+        v[k] = 0;
+        for (; at < s.size() && s[at] >= '0' && s[at] <= '9' && n < 4; at++, n++)
+            v[k] = v[k] * 10 + (uint32_t)(s[at] - '0');
+        if (!n || (k < 2 && (at >= s.size() || s[at++] != '.')))
+            return false;
+    }
+    return at == s.size();
+}
+
+bool tls_under(const std::string& text)
+{
+    uint32_t have[3], want[3];
+    if (!tls_parts(text, have) || !tls_parts(kSvcMbedtlsMin, want))
+        return true;
+    return std::lexicographical_compare(have, have + 3, want, want + 3);
+}
+
 template <class T>
 bool unique(const std::vector<T>& v)
 {
@@ -107,12 +129,26 @@ const char* svc_manifest_error_name(SvcManifestError e)
         return "setting";
     case SvcManifestError::Secret:
         return "secret";
-    case SvcManifestError::Proto:
-        return "proto";
-    case SvcManifestError::Band:
-        return "band";
+    case SvcManifestError::ProtoOld:
+        return "protoOld";
+    case SvcManifestError::ProtoNew:
+        return "protoNew";
+    case SvcManifestError::BandLow:
+        return "bandLow";
+    case SvcManifestError::BandHigh:
+        return "bandHigh";
     case SvcManifestError::Capability:
         return "capability";
+    case SvcManifestError::Kind:
+        return "kind";
+    case SvcManifestError::Icon:
+        return "icon";
+    case SvcManifestError::Key:
+        return "key";
+    case SvcManifestError::Api:
+        return "api";
+    case SvcManifestError::Tls:
+        return "tls";
     }
     return "?";
 }
@@ -225,19 +261,72 @@ SvcManifestError svc_manifest_parse(const uint8_t* p, size_t n, SvcManifest& out
     m.dev = b.u("dev");
     if (!m.mem_kb)
         return E::Missing;
+    if (const LinkField* k = b.get("kind")) {
+        if (!k->known)
+            return E::Kind;
+        m.kind = (uint8_t)k->u;
+    }
+    m.api = (uint16_t)b.u("api");
+    if (b.has("api") && m.kind != sp::val::KIND::canvas)
+        return E::Kind;
+    for (const LinkField* f : b.all("icon")) {
+        LinkBody r{f->rec};
+        const LinkField* board = r.get("board");
+        if (!board || !r.has("px") || !r.has("bytes") || !r.has("sha"))
+            return E::Icon;
+        if (!board->known)
+            continue;
+        SvcIcon i{(uint8_t)board->u, (uint16_t)r.u("px"), (uint32_t)r.u("bytes"), r.str("sha")};
+        bool seen = std::any_of(m.icons.begin(), m.icons.end(), [&](const SvcIcon& o) { return o.board == i.board; });
+        if (seen || std::find(m.boards.begin(), m.boards.end(), i.board) == m.boards.end() || !i.px || !i.bytes ||
+            i.sha.size() != 32)
+            return E::Icon;
+        m.icons.push_back(std::move(i));
+    }
+    for (const LinkField* f : b.all("key"))
+        if (f->known)
+            m.keys.push_back((uint8_t)f->u);
+    if (!unique(m.keys))
+        return E::Key;
+    m.screen_hold = b.u("screenHold");
+    m.home = b.u("home");
     out = std::move(m);
     return E::None;
 }
 
 SvcManifestError svc_manifest_fits(const SvcManifest& m, uint8_t board, uint32_t image_seq, bool dev_image)
 {
+    using E = SvcManifestError;
     if (m.major != (uint8_t)sp::major)
-        return SvcManifestError::Proto;
+        return m.major < (uint8_t)sp::major ? E::ProtoOld : E::ProtoNew;
     if (std::find(m.boards.begin(), m.boards.end(), board) == m.boards.end())
-        return SvcManifestError::Board;
-    if (!dev_image && ((m.min_image && image_seq < m.min_image) || (m.max_image && image_seq > m.max_image)))
-        return SvcManifestError::Band;
-    return SvcManifestError::None;
+        return E::Board;
+    if (!dev_image && m.min_image && image_seq < m.min_image)
+        return E::BandLow;
+    if (!dev_image && m.max_image && image_seq > m.max_image)
+        return E::BandHigh;
+    if (m.kind == sp::val::KIND::canvas && (m.api < kSvcApiMin || m.api > kSvcApiMax))
+        return E::Api;
+    if (!m.mbedtls.empty() && tls_under(m.mbedtls))
+        return E::Tls;
+    return E::None;
+}
+
+const char* svc_fit_word(const SvcManifest& m, SvcManifestError e)
+{
+    switch (e) {
+    case SvcManifestError::BandLow:
+    case SvcManifestError::ProtoNew:
+        return "newer firmware";
+    case SvcManifestError::BandHigh:
+    case SvcManifestError::ProtoOld:
+    case SvcManifestError::Tls:
+        return "update needed";
+    case SvcManifestError::Api:
+        return m.api > kSvcApiMax ? "newer firmware" : "update needed";
+    default:
+        return nullptr;
+    }
 }
 
 LinkWriter svc_manifest_write(const SvcManifest& m)
@@ -291,6 +380,22 @@ LinkWriter svc_manifest_write(const SvcManifest& m)
         w.u32(t::storeFormat, m.store_format);
     if (m.dev)
         w.flag(t::dev, true);
+    if (m.kind)
+        w.u8(t::kind, m.kind);
+    for (const SvcIcon& i : m.icons) {
+        LinkWriter r;
+        r.u8(sp::tag::Icon::board, i.board).u16(sp::tag::Icon::px, i.px).u32(sp::tag::Icon::bytes, i.bytes);
+        r.bytes(sp::tag::Icon::sha, i.sha.data(), i.sha.size());
+        w.rec(t::icon, r);
+    }
+    if (m.api)
+        w.u16(t::api, m.api);
+    for (uint8_t k : m.keys)
+        w.u8(t::key, k);
+    if (m.screen_hold)
+        w.flag(t::screenHold, true);
+    if (m.home)
+        w.flag(t::home, true);
     return w;
 }
 

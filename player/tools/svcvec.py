@@ -109,6 +109,19 @@ def vec(name, frm, sock, typ, flags, seq, fields, act='accept', raw=None):
     vecs.append('\n'.join(lines))
 
 
+def man(name, fields, act='accept'):
+    lines = ['vec %s helper manifest' % name]
+    h = enc('Manifest', fields).hex()
+    for i in range(0, len(h), 128):
+        lines.append('hex %s %s' % (name, h[i:i + 128]))
+    if act == 'accept':
+        out = []
+        dec('Manifest', fields, 'body.', out)
+        lines += ['dec %s %s' % (name, o) for o in out]
+    lines.append('act %s %s' % (name, act))
+    vecs.append('\n'.join(lines))
+
+
 magic = int(consts['magic'], 16)
 H, F = 'helper', 'funeos'
 C, D = 'control', 'data'
@@ -244,4 +257,47 @@ vec('file_unlink_tree', H, C, 'FILE_UNLINK', 4, 93, [('path', 'k/5d10a73c0042e91
 vec('file_unlink_more', F, C, 'FILE_UNLINK', 1, 93, [('more', True)])
 vec('action_download', F, C, 'ACTION', 4, 94, [('node', 'album:101'), ('key', 2 << 56 | 101), ('verb', 'download')])
 vec('action_full', H, C, 'ACTION', 3, 94, ('error', [('code', 14), ('text', 'downloads full')]))
+vec('set_update', F, C, 'SET_UPDATE', 0, 95, [('due', True)])
+vec('status_job', H, C, 'STATUS', 0, 96, [('signedIn', True), ('downloads', 12), ('queued', 3), ('job', True)])
+vec('quit_low_memory', F, C, 'QUIT', 0, 97, [('reason', 'lowMemory')])
+vec('hello_update_wait', H, C, 'HELLO', 4, 98, [('magic', magic), ('major', 1), ('minor', int(consts['minor'])), ('features', 1 << feats['updateWait']), ('id', 'paddle'), ('version', 1)])
+vec('buffer', F, C, 'BUFFER', 0, 99, [('index', 0), ('width', 240), ('height', 320), ('stride', 480), ('format', 'rgb565')])
+vec('buffer_a105', F, C, 'BUFFER', 0, 100, [('index', 1), ('width', 720), ('height', 1280), ('stride', 2880), ('format', 'xrgb8888')])
+vec('frame', H, C, 'FRAME', 0, 101, [('index', 0), ('x0', 0), ('y0', 0), ('x1', 240), ('y1', 320)])
+vec('frame_rect', H, C, 'FRAME', 0, 102, [('index', 1), ('x0', 96), ('y0', 140), ('x1', 112), ('y1', 156)])
+vec('done', F, C, 'DONE', 0, 103, [('index', 1)])
+vec('input_down', F, C, 'INPUT', 0, 104, [('kind', 'down'), ('x', 120), ('y', 200), ('pointer', 0), ('ms', 1500)])
+vec('input_move', F, C, 'INPUT', 0, 105, [('kind', 'move'), ('x', 124), ('y', 210), ('pointer', 0), ('ms', 1516)])
+vec('input_up', F, C, 'INPUT', 0, 106, [('kind', 'up'), ('x', 124), ('y', 212), ('pointer', 0), ('ms', 1532)])
+vec('input_key', F, C, 'INPUT', 0, 107, [('kind', 'keyDown'), ('key', 'knobSelect'), ('ms', 1600)])
+vec('input_key_up', F, C, 'INPUT', 0, 108, [('kind', 'keyUp'), ('key', 'knobSelect'), ('ms', 1700)])
+vec('input_turn', F, C, 'INPUT', 0, 109, [('kind', 'turn'), ('key', 'knobTurn'), ('steps', -2), ('ms', 1800)])
+vec('cancel', F, C, 'CANCEL', 0, 110, [])
+vec('pause', F, C, 'PAUSE', 0, 111, [])
+vec('resume', F, C, 'RESUME', 0, 112, [])
+vec('frame_index', H, C, 'FRAME', 0, 113, [('index', 2), ('x0', 0), ('y0', 0), ('x1', 8), ('y1', 8)], act='fault cap')
+vec('frame_from_funeos', F, C, 'FRAME', 0, 114, [('index', 0), ('x0', 0), ('y0', 0), ('x1', 8), ('y1', 8)], act='fault direction')
+vec('buffer_from_helper', H, C, 'BUFFER', 0, 115, [('index', 0), ('width', 240), ('height', 320), ('stride', 480), ('format', 'rgb565')], act='fault direction')
+vec('frame_on_data', H, D, 'FRAME', 0, 116, [('index', 0), ('x0', 0), ('y0', 0), ('x1', 8), ('y1', 8)], act='fault socket')
+mhead = [('id', 'paddle'), ('name', 'PADDLE'), ('version', 1), ('major', 1), ('minor', int(consts['minor']))]
+msize = [('memKb', 4096), ('storeKb', 64), ('maxFileMb', 1)]
+canvas = [('caps', 1 << enums['CAP']['canvas'])] + msize + [('kind', 'canvas')]
+
+
+def icon(b, px, sha):
+    return ('icon', [('board', b), ('px', px), ('bytes', 4096), ('sha', sha)])
+
+
+man('manifest_canvas', mhead + [('board', 'v1'), ('board', 'r1'), ('board', 'a105')] + canvas +
+    [icon('v1', 116, bytes(range(32))), icon('r1', 232, bytes(range(32, 64))), icon('a105', 348, bytes(range(64, 96))),
+     ('api', 1), ('key', 'knobSelect'), ('screenHold', True)])
+man('manifest_pages_home', mhead + [('board', 'v1')] + msize + [('kind', 'pages'), icon('v1', 116, bytes(range(32))), ('home', True)])
+man('manifest_icon_board', mhead + [('board', 'v1')] + canvas + [icon('a105', 348, bytes(range(32))), ('api', 1)], act='refuse icon')
+man('manifest_icon_twice', mhead + [('board', 'v1')] + canvas + [icon('v1', 116, bytes(range(32))), icon('v1', 58, bytes(range(32))), ('api', 1)], act='refuse icon')
+man('manifest_icon_sha', mhead + [('board', 'v1')] + canvas + [icon('v1', 116, bytes(range(31))), ('api', 1)], act='refuse icon')
+man('manifest_icon_px', mhead + [('board', 'v1')] + canvas + [icon('v1', 513, bytes(range(32))), ('api', 1)], act='refuse caps')
+man('manifest_pages_api', mhead + [('board', 'v1')] + msize + [('kind', 'pages'), ('api', 1)], act='refuse kind')
+man('manifest_api_no_kind', mhead + [('board', 'v1')] + msize + [('api', 1)], act='refuse kind')
+man('manifest_kind_unknown', mhead + [('board', 'v1')] + msize + [('kind', 2)], act='refuse kind')
+man('manifest_key_twice', mhead + [('board', 'v1')] + canvas + [('api', 1), ('key', 'knobSelect'), ('key', 'knobSelect')], act='refuse key')
 print('\n'.join(vecs))

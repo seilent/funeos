@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "13"},
+    {"minor", "14"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -68,8 +68,9 @@ inline constexpr Const kConsts[] = {
     {"rowDownloading", "0x4"},
     {"rowDownloadFailed", "0x8"},
     {"rowDownloadBelow", "0x10"},
+    {"framePerSec", "60"},
 };
-inline constexpr int kConstCount = 55;
+inline constexpr int kConstCount = 56;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -99,8 +100,9 @@ inline constexpr Code kFeatures[] = {
     {"role", 6},
     {"marks", 7},
     {"favoriteKeys", 8},
+    {"updateWait", 9},
 };
-inline constexpr int kFeatureCount = 9;
+inline constexpr int kFeatureCount = 10;
 
 inline constexpr EnumValue kEnums[] = {
     {"BOARD", 0, "ap80"},
@@ -119,6 +121,7 @@ inline constexpr EnumValue kEnums[] = {
     {"CAP", 9, "art"},
     {"CAP", 10, "favorites"},
     {"CAP", 11, "playEvents"},
+    {"CAP", 12, "canvas"},
     {"QUIT_REASON", 0, "idle"},
     {"QUIT_REASON", 1, "hold"},
     {"QUIT_REASON", 2, "memory"},
@@ -126,6 +129,7 @@ inline constexpr EnumValue kEnums[] = {
     {"QUIT_REASON", 4, "user"},
     {"QUIT_REASON", 5, "shutdown"},
     {"QUIT_REASON", 6, "fault"},
+    {"QUIT_REASON", 7, "lowMemory"},
     {"CLOCK_SOURCE", 0, "floor"},
     {"CLOCK_SOURCE", 1, "bootstrap"},
     {"CLOCK_SOURCE", 2, "wall"},
@@ -183,8 +187,20 @@ inline constexpr EnumValue kEnums[] = {
     {"PLAY_RESULT", 2, "refused"},
     {"PLAY_RESULT", 3, "parked"},
     {"PLAY_RESULT", 4, "offline"},
+    {"KIND", 0, "pages"},
+    {"KIND", 1, "canvas"},
+    {"KEY", 0, "knobSelect"},
+    {"KEY", 1, "knobTurn"},
+    {"PIXEL", 0, "rgb565"},
+    {"PIXEL", 1, "xrgb8888"},
+    {"INPUT_KIND", 0, "down"},
+    {"INPUT_KIND", 1, "move"},
+    {"INPUT_KIND", 2, "up"},
+    {"INPUT_KIND", 3, "keyDown"},
+    {"INPUT_KIND", 4, "keyUp"},
+    {"INPUT_KIND", 5, "turn"},
 };
-inline constexpr int kEnumCount = 80;
+inline constexpr int kEnumCount = 94;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "helper", "req"},
@@ -196,6 +212,7 @@ inline constexpr Msg kMsgs[] = {
     {"SET_PREFS", 0x13, "funeos", "push"},
     {"SET_BULK", 0x14, "funeos", "push"},
     {"SET_SECRET", 0x15, "funeos", "req"},
+    {"SET_UPDATE", 0x16, "funeos", "push"},
     {"NET_HOLD", 0x18, "helper", "push"},
     {"LOGIN_START", 0x20, "funeos", "push"},
     {"LOGIN_CANCEL", 0x21, "funeos", "push"},
@@ -238,8 +255,15 @@ inline constexpr Msg kMsgs[] = {
     {"STATUS", 0x69, "helper", "push"},
     {"REFRESH", 0x6a, "helper", "push"},
     {"ROLE", 0x70, "funeos", "push"},
+    {"BUFFER", 0x78, "funeos", "push"},
+    {"FRAME", 0x79, "helper", "push"},
+    {"DONE", 0x7a, "funeos", "push"},
+    {"INPUT", 0x7b, "funeos", "push"},
+    {"CANCEL", 0x7c, "funeos", "push"},
+    {"PAUSE", 0x7d, "funeos", "push"},
+    {"RESUME", 0x7e, "funeos", "push"},
 };
-inline constexpr int kMsgCount = 51;
+inline constexpr int kMsgCount = 59;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -273,6 +297,7 @@ inline constexpr Tag kTags[] = {
     {"SET_BULK", 1, "paused", "bool", Kind::Bool, false},
     {"SET_SECRET", 1, "name", "str", Kind::Str, false, 32u, 0},
     {"SET_SECRET", 2, "value", "bytes", Kind::Bytes, false, 4096u, 0},
+    {"SET_UPDATE", 1, "due", "bool", Kind::Bool, false},
     {"NET_HOLD", 1, "hold", "bool", Kind::Bool, false},
     {"NET_HOLD", 2, "reason", "HOLD_REASON", Kind::Enum, false},
     {"LOGIN_START", 1, "kind", "LOGIN_KIND", Kind::Enum, false},
@@ -442,7 +467,26 @@ inline constexpr Tag kTags[] = {
     {"STATUS", 6, "secret", "str", Kind::Str, true, 32u, 8},
     {"STATUS", 7, "dlKey", "bytes", Kind::Bytes, false, 8u, 0},
     {"STATUS", 8, "removing", "bool", Kind::Bool, false},
+    {"STATUS", 9, "job", "bool", Kind::Bool, false},
     {"REFRESH", 1, "node", "str", Kind::Str, true, 128u, 8},
+    {"BUFFER", 1, "index", "u8", Kind::U8, false, 1u, 0},
+    {"BUFFER", 2, "width", "u16", Kind::U16, false},
+    {"BUFFER", 3, "height", "u16", Kind::U16, false},
+    {"BUFFER", 4, "stride", "u32", Kind::U32, false},
+    {"BUFFER", 5, "format", "PIXEL", Kind::Enum, false},
+    {"FRAME", 1, "index", "u8", Kind::U8, false, 1u, 0},
+    {"FRAME", 2, "x0", "u16", Kind::U16, false},
+    {"FRAME", 3, "y0", "u16", Kind::U16, false},
+    {"FRAME", 4, "x1", "u16", Kind::U16, false},
+    {"FRAME", 5, "y1", "u16", Kind::U16, false},
+    {"DONE", 1, "index", "u8", Kind::U8, false, 1u, 0},
+    {"INPUT", 1, "kind", "INPUT_KIND", Kind::Enum, false},
+    {"INPUT", 2, "x", "u16", Kind::U16, false},
+    {"INPUT", 3, "y", "u16", Kind::U16, false},
+    {"INPUT", 4, "pointer", "u8", Kind::U8, false},
+    {"INPUT", 5, "ms", "u32", Kind::U32, false},
+    {"INPUT", 6, "key", "KEY", Kind::Enum, false},
+    {"INPUT", 7, "steps", "i32", Kind::I32, false},
     {"Manifest", 1, "id", "str", Kind::Str, false, 12u, 0},
     {"Manifest", 2, "name", "str", Kind::Str, false, 24u, 0},
     {"Manifest", 3, "version", "u32", Kind::U32, false},
@@ -467,9 +511,19 @@ inline constexpr Tag kTags[] = {
     {"Manifest", 22, "conns", "u8", Kind::U8, false},
     {"Manifest", 23, "storeFormat", "u32", Kind::U32, false},
     {"Manifest", 24, "dev", "bool", Kind::Bool, false},
+    {"Manifest", 25, "kind", "KIND", Kind::Enum, false},
+    {"Manifest", 26, "icon", "Icon", Kind::Rec, true, 0, 4},
+    {"Manifest", 27, "api", "u16", Kind::U16, false},
+    {"Manifest", 28, "key", "KEY", Kind::Enum, true, 0, 4},
+    {"Manifest", 29, "screenHold", "bool", Kind::Bool, false},
+    {"Manifest", 30, "home", "bool", Kind::Bool, false},
     {"Pivot", 1, "node", "str", Kind::Str, false, 128u, 0},
     {"Pivot", 2, "label", "str", Kind::Str, false, 24u, 0},
     {"Pivot", 3, "local", "bool", Kind::Bool, false},
+    {"Icon", 1, "board", "BOARD", Kind::Enum, false},
+    {"Icon", 2, "px", "u16", Kind::U16, false, 512u, 0},
+    {"Icon", 3, "bytes", "u32", Kind::U32, false, 65536u, 0},
+    {"Icon", 4, "sha", "bytes", Kind::Bytes, false, 32u, 0},
     {"Setting", 1, "key", "str", Kind::Str, false, 16u, 0},
     {"Setting", 2, "label", "str", Kind::Str, false, 24u, 0},
     {"Setting", 3, "choice", "str", Kind::Str, true, 16u, 8},
@@ -477,12 +531,12 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false, 64u, 0},
 };
-inline constexpr int kTagCount = 234;
+inline constexpr int kTagCount = 264;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 13;
+inline constexpr int64_t minor = 14;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -534,6 +588,7 @@ inline constexpr int64_t rowDownloaded = 0x2;
 inline constexpr int64_t rowDownloading = 0x4;
 inline constexpr int64_t rowDownloadFailed = 0x8;
 inline constexpr int64_t rowDownloadBelow = 0x10;
+inline constexpr int64_t framePerSec = 60;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -562,6 +617,7 @@ inline constexpr int loginRedirect = 5;
 inline constexpr int role = 6;
 inline constexpr int marks = 7;
 inline constexpr int favoriteKeys = 8;
+inline constexpr int updateWait = 9;
 }
 
 namespace msg {
@@ -574,6 +630,7 @@ inline constexpr uint8_t SET_CARD = 0x12;
 inline constexpr uint8_t SET_PREFS = 0x13;
 inline constexpr uint8_t SET_BULK = 0x14;
 inline constexpr uint8_t SET_SECRET = 0x15;
+inline constexpr uint8_t SET_UPDATE = 0x16;
 inline constexpr uint8_t NET_HOLD = 0x18;
 inline constexpr uint8_t LOGIN_START = 0x20;
 inline constexpr uint8_t LOGIN_CANCEL = 0x21;
@@ -616,6 +673,13 @@ inline constexpr uint8_t NOTICE = 0x68;
 inline constexpr uint8_t STATUS = 0x69;
 inline constexpr uint8_t REFRESH = 0x6a;
 inline constexpr uint8_t ROLE = 0x70;
+inline constexpr uint8_t BUFFER = 0x78;
+inline constexpr uint8_t FRAME = 0x79;
+inline constexpr uint8_t DONE = 0x7a;
+inline constexpr uint8_t INPUT = 0x7b;
+inline constexpr uint8_t CANCEL = 0x7c;
+inline constexpr uint8_t PAUSE = 0x7d;
+inline constexpr uint8_t RESUME = 0x7e;
 }
 
 namespace val {
@@ -638,6 +702,7 @@ inline constexpr uint8_t lyrics = 8;
 inline constexpr uint8_t art = 9;
 inline constexpr uint8_t favorites = 10;
 inline constexpr uint8_t playEvents = 11;
+inline constexpr uint8_t canvas = 12;
 }
 namespace QUIT_REASON {
 inline constexpr uint8_t idle = 0;
@@ -647,6 +712,7 @@ inline constexpr uint8_t update = 3;
 inline constexpr uint8_t user = 4;
 inline constexpr uint8_t shutdown = 5;
 inline constexpr uint8_t fault = 6;
+inline constexpr uint8_t lowMemory = 7;
 }
 namespace CLOCK_SOURCE {
 inline constexpr uint8_t floor = 0;
@@ -729,6 +795,26 @@ inline constexpr uint8_t refused = 2;
 inline constexpr uint8_t parked = 3;
 inline constexpr uint8_t offline = 4;
 }
+namespace KIND {
+inline constexpr uint8_t pages = 0;
+inline constexpr uint8_t canvas = 1;
+}
+namespace KEY {
+inline constexpr uint8_t knobSelect = 0;
+inline constexpr uint8_t knobTurn = 1;
+}
+namespace PIXEL {
+inline constexpr uint8_t rgb565 = 0;
+inline constexpr uint8_t xrgb8888 = 1;
+}
+namespace INPUT_KIND {
+inline constexpr uint8_t down = 0;
+inline constexpr uint8_t move = 1;
+inline constexpr uint8_t up = 2;
+inline constexpr uint8_t keyDown = 3;
+inline constexpr uint8_t keyUp = 4;
+inline constexpr uint8_t turn = 5;
+}
 }
 
 namespace tag {
@@ -782,6 +868,9 @@ inline constexpr uint8_t paused = 1;
 namespace SET_SECRET {
 inline constexpr uint8_t name = 1;
 inline constexpr uint8_t value = 2;
+}
+namespace SET_UPDATE {
+inline constexpr uint8_t due = 1;
 }
 namespace NET_HOLD {
 inline constexpr uint8_t hold = 1;
@@ -1051,9 +1140,36 @@ inline constexpr uint8_t queued = 5;
 inline constexpr uint8_t secret = 6;
 inline constexpr uint8_t dlKey = 7;
 inline constexpr uint8_t removing = 8;
+inline constexpr uint8_t job = 9;
 }
 namespace REFRESH {
 inline constexpr uint8_t node = 1;
+}
+namespace BUFFER {
+inline constexpr uint8_t index = 1;
+inline constexpr uint8_t width = 2;
+inline constexpr uint8_t height = 3;
+inline constexpr uint8_t stride = 4;
+inline constexpr uint8_t format = 5;
+}
+namespace FRAME {
+inline constexpr uint8_t index = 1;
+inline constexpr uint8_t x0 = 2;
+inline constexpr uint8_t y0 = 3;
+inline constexpr uint8_t x1 = 4;
+inline constexpr uint8_t y1 = 5;
+}
+namespace DONE {
+inline constexpr uint8_t index = 1;
+}
+namespace INPUT {
+inline constexpr uint8_t kind = 1;
+inline constexpr uint8_t x = 2;
+inline constexpr uint8_t y = 3;
+inline constexpr uint8_t pointer = 4;
+inline constexpr uint8_t ms = 5;
+inline constexpr uint8_t key = 6;
+inline constexpr uint8_t steps = 7;
 }
 namespace Manifest {
 inline constexpr uint8_t id = 1;
@@ -1080,11 +1196,23 @@ inline constexpr uint8_t cardFloorMb = 21;
 inline constexpr uint8_t conns = 22;
 inline constexpr uint8_t storeFormat = 23;
 inline constexpr uint8_t dev = 24;
+inline constexpr uint8_t kind = 25;
+inline constexpr uint8_t icon = 26;
+inline constexpr uint8_t api = 27;
+inline constexpr uint8_t key = 28;
+inline constexpr uint8_t screenHold = 29;
+inline constexpr uint8_t home = 30;
 }
 namespace Pivot {
 inline constexpr uint8_t node = 1;
 inline constexpr uint8_t label = 2;
 inline constexpr uint8_t local = 3;
+}
+namespace Icon {
+inline constexpr uint8_t board = 1;
+inline constexpr uint8_t px = 2;
+inline constexpr uint8_t bytes = 3;
+inline constexpr uint8_t sha = 4;
 }
 namespace Setting {
 inline constexpr uint8_t key = 1;

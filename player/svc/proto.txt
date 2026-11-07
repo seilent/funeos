@@ -1,7 +1,7 @@
 const uuid acea834d-5b8f-48c8-bacf-193072b2d711
 const magic 0x56534446
 const major 1
-const minor 13
+const minor 14
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 61434
@@ -53,6 +53,7 @@ const rowDownloaded 0x2
 const rowDownloading 0x4
 const rowDownloadFailed 0x8
 const rowDownloadBelow 0x10
+const framePerSec 60
 err unknown 1
 err badValue 2
 err busy 3
@@ -76,6 +77,7 @@ feature loginRedirect 5
 feature role 6
 feature marks 7
 feature favoriteKeys 8
+feature updateWait 9
 enum BOARD 0 ap80
 enum BOARD 1 v1
 enum BOARD 2 r1
@@ -92,6 +94,7 @@ enum CAP 8 lyrics
 enum CAP 9 art
 enum CAP 10 favorites
 enum CAP 11 playEvents
+enum CAP 12 canvas
 enum QUIT_REASON 0 idle
 enum QUIT_REASON 1 hold
 enum QUIT_REASON 2 memory
@@ -99,6 +102,7 @@ enum QUIT_REASON 3 update
 enum QUIT_REASON 4 user
 enum QUIT_REASON 5 shutdown
 enum QUIT_REASON 6 fault
+enum QUIT_REASON 7 lowMemory
 enum CLOCK_SOURCE 0 floor
 enum CLOCK_SOURCE 1 bootstrap
 enum CLOCK_SOURCE 2 wall
@@ -156,6 +160,18 @@ enum PLAY_RESULT 1 kept
 enum PLAY_RESULT 2 refused
 enum PLAY_RESULT 3 parked
 enum PLAY_RESULT 4 offline
+enum KIND 0 pages
+enum KIND 1 canvas
+enum KEY 0 knobSelect
+enum KEY 1 knobTurn
+enum PIXEL 0 rgb565
+enum PIXEL 1 xrgb8888
+enum INPUT_KIND 0 down
+enum INPUT_KIND 1 move
+enum INPUT_KIND 2 up
+enum INPUT_KIND 3 keyDown
+enum INPUT_KIND 4 keyUp
+enum INPUT_KIND 5 turn
 msg HELLO 0x01 helper req
 msg PING 0x02 both req
 msg QUIT 0x03 funeos push
@@ -165,6 +181,7 @@ msg SET_CARD 0x12 funeos push
 msg SET_PREFS 0x13 funeos push
 msg SET_BULK 0x14 funeos push
 msg SET_SECRET 0x15 funeos req
+msg SET_UPDATE 0x16 funeos push
 msg NET_HOLD 0x18 helper push
 msg LOGIN_START 0x20 funeos push
 msg LOGIN_CANCEL 0x21 funeos push
@@ -207,6 +224,13 @@ msg NOTICE 0x68 helper push
 msg STATUS 0x69 helper push
 msg REFRESH 0x6a helper push
 msg ROLE 0x70 funeos push
+msg BUFFER 0x78 funeos push
+msg FRAME 0x79 helper push
+msg DONE 0x7a funeos push
+msg INPUT 0x7b funeos push
+msg CANCEL 0x7c funeos push
+msg PAUSE 0x7d funeos push
+msg RESUME 0x7e funeos push
 tag HELLO 1 magic u32 one
 tag HELLO 2 major u8 one
 tag HELLO 3 minor u8 one
@@ -238,6 +262,7 @@ tag Pref 2 value str one 16
 tag SET_BULK 1 paused bool one
 tag SET_SECRET 1 name str one 32
 tag SET_SECRET 2 value bytes one 4096
+tag SET_UPDATE 1 due bool one
 tag NET_HOLD 1 hold bool one
 tag NET_HOLD 2 reason HOLD_REASON one
 tag LOGIN_START 1 kind LOGIN_KIND one
@@ -407,7 +432,26 @@ tag STATUS 5 queued u32 one
 tag STATUS 6 secret str list:8 32
 tag STATUS 7 dlKey bytes one 8
 tag STATUS 8 removing bool one
+tag STATUS 9 job bool one
 tag REFRESH 1 node str list:8 128
+tag BUFFER 1 index u8 one 1
+tag BUFFER 2 width u16 one
+tag BUFFER 3 height u16 one
+tag BUFFER 4 stride u32 one
+tag BUFFER 5 format PIXEL one
+tag FRAME 1 index u8 one 1
+tag FRAME 2 x0 u16 one
+tag FRAME 3 y0 u16 one
+tag FRAME 4 x1 u16 one
+tag FRAME 5 y1 u16 one
+tag DONE 1 index u8 one 1
+tag INPUT 1 kind INPUT_KIND one
+tag INPUT 2 x u16 one
+tag INPUT 3 y u16 one
+tag INPUT 4 pointer u8 one
+tag INPUT 5 ms u32 one
+tag INPUT 6 key KEY one
+tag INPUT 7 steps i32 one
 tag Manifest 1 id str one 12
 tag Manifest 2 name str one 24
 tag Manifest 3 version u32 one
@@ -432,9 +476,19 @@ tag Manifest 21 cardFloorMb u32 one
 tag Manifest 22 conns u8 one
 tag Manifest 23 storeFormat u32 one
 tag Manifest 24 dev bool one
+tag Manifest 25 kind KIND one
+tag Manifest 26 icon Icon list:4
+tag Manifest 27 api u16 one
+tag Manifest 28 key KEY list:4
+tag Manifest 29 screenHold bool one
+tag Manifest 30 home bool one
 tag Pivot 1 node str one 128
 tag Pivot 2 label str one 24
 tag Pivot 3 local bool one
+tag Icon 1 board BOARD one
+tag Icon 2 px u16 one 512
+tag Icon 3 bytes u32 one 65536
+tag Icon 4 sha bytes one 32
 tag Setting 1 key str one 16
 tag Setting 2 label str one 24
 tag Setting 3 choice str list:8 16

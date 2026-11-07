@@ -430,10 +430,12 @@ bool SvcBuiltin::check(const std::string& id, int* out_fd, SvcListed& out) const
         why = "manifest";
     if (!why) {
         SvcManifestError e = svc_manifest_fits(out.manifest, d_.board, d_.image_seq, d_.test_image);
-        why = e == SvcManifestError::Proto  ? "proto"
-              : e == SvcManifestError::Board ? "board"
-              : e == SvcManifestError::Band  ? "band"
-                                             : nullptr;
+        if (e == SvcManifestError::ProtoOld || e == SvcManifestError::ProtoNew)
+            why = "proto";
+        else if (e == SvcManifestError::BandLow || e == SvcManifestError::BandHigh)
+            why = "band";
+        else if (e != SvcManifestError::None)
+            why = svc_manifest_error_name(e);
     }
     if (!why && out.manifest.dev && !d_.test_image)
         why = "dev";

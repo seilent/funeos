@@ -1,31 +1,31 @@
 vec hello helper control
-hex hello 2b000104010001040046445356020100010301000d040800030000000000000005070073766364656d6f060400a0283501
+hex hello 2b000104010001040046445356020100010301000e040800030000000000000005070073766364656d6f060400a0283501
 dec hello len 43
 dec hello type HELLO
 dec hello flags 0x04
 dec hello seq 1
 dec hello body.magic 1448297542
 dec hello body.major 1
-dec hello body.minor 13
+dec hello body.minor 14
 dec hello body.features 3
 dec hello body.id svcdemo
 dec hello body.version 20261024
 act hello accept
 vec hello_stream helper control
-hex hello_stream 290001044c0001040046445356020100010301000d040800f801000000000000050500746964616c060400a5283501
+hex hello_stream 290001044c0001040046445356020100010301000e040800f801000000000000050500746964616c060400a5283501
 dec hello_stream len 41
 dec hello_stream type HELLO
 dec hello_stream flags 0x04
 dec hello_stream seq 76
 dec hello_stream body.magic 1448297542
 dec hello_stream body.major 1
-dec hello_stream body.minor 13
+dec hello_stream body.minor 14
 dec hello_stream body.features 504
 dec hello_stream body.id tidal
 dec hello_stream body.version 20261029
 act hello_stream accept
 vec hello_reply funeos control
-hex hello_reply 5e000101010001040046445356020100010301000d040800fc0100000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
+hex hello_reply 5e000101010001040046445356020100010301000e040800fc0100000000000005120076302e332e322d35302d6735396366633763060400ba0b000007010001
 hex hello_reply 080100000801000108010002080100030801000408010005080100060801000708010008
 dec hello_reply len 94
 dec hello_reply type HELLO
@@ -33,7 +33,7 @@ dec hello_reply flags 0x01
 dec hello_reply seq 1
 dec hello_reply body.magic 1448297542
 dec hello_reply body.major 1
-dec hello_reply body.minor 13
+dec hello_reply body.minor 14
 dec hello_reply body.features 508
 dec hello_reply body.image v0.3.2-50-g59cfc7c
 dec hello_reply body.imageSeq 3002
@@ -1114,14 +1114,14 @@ dec status_download body.dlKey 5d10a73c0042e918
 dec status_download body.removing true
 act status_download accept
 vec hello_reply_fault funeos control
-hex hello_reply_fault 220001015c0001040046445356020100010301000d04080000000000000000000701000109010001
+hex hello_reply_fault 220001015c0001040046445356020100010301000e04080000000000000000000701000109010001
 dec hello_reply_fault len 34
 dec hello_reply_fault type HELLO
 dec hello_reply_fault flags 0x01
 dec hello_reply_fault seq 92
 dec hello_reply_fault body.magic 1448297542
 dec hello_reply_fault body.major 1
-dec hello_reply_fault body.minor 13
+dec hello_reply_fault body.minor 14
 dec hello_reply_fault body.features 0
 dec hello_reply_fault body.board v1
 dec hello_reply_fault body.lastFault true
@@ -1162,3 +1162,283 @@ dec action_full seq 94
 dec action_full body.code 14
 dec action_full body.text downloads full
 act action_full accept
+vec set_update funeos control
+hex set_update 040016005f0001010001
+dec set_update len 4
+dec set_update type SET_UPDATE
+dec set_update flags 0x00
+dec set_update seq 95
+dec set_update body.due true
+act set_update accept
+vec status_job helper control
+hex status_job 160069006000010100010404000c0000000504000300000009010001
+dec status_job len 22
+dec status_job type STATUS
+dec status_job flags 0x00
+dec status_job seq 96
+dec status_job body.signedIn true
+dec status_job body.downloads 12
+dec status_job body.queued 3
+dec status_job body.job true
+act status_job accept
+vec quit_low_memory funeos control
+hex quit_low_memory 04000300610001010007
+dec quit_low_memory len 4
+dec quit_low_memory type QUIT
+dec quit_low_memory flags 0x00
+dec quit_low_memory seq 97
+dec quit_low_memory body.reason lowMemory
+act quit_low_memory accept
+vec hello_update_wait helper control
+hex hello_update_wait 2a000104620001040046445356020100010301000e0408000002000000000000050600706164646c6506040001000000
+dec hello_update_wait len 42
+dec hello_update_wait type HELLO
+dec hello_update_wait flags 0x04
+dec hello_update_wait seq 98
+dec hello_update_wait body.magic 1448297542
+dec hello_update_wait body.major 1
+dec hello_update_wait body.minor 14
+dec hello_update_wait body.features 512
+dec hello_update_wait body.id paddle
+dec hello_update_wait body.version 1
+act hello_update_wait accept
+vec buffer funeos control
+hex buffer 19007800630001010000020200f0000302004001040400e001000005010000
+dec buffer len 25
+dec buffer type BUFFER
+dec buffer flags 0x00
+dec buffer seq 99
+dec buffer body.index 0
+dec buffer body.width 240
+dec buffer body.height 320
+dec buffer body.stride 480
+dec buffer body.format rgb565
+act buffer accept
+vec buffer_a105 funeos control
+hex buffer_a105 19007800640001010001020200d0020302000005040400400b000005010001
+dec buffer_a105 len 25
+dec buffer_a105 type BUFFER
+dec buffer_a105 flags 0x00
+dec buffer_a105 seq 100
+dec buffer_a105 body.index 1
+dec buffer_a105 body.width 720
+dec buffer_a105 body.height 1280
+dec buffer_a105 body.stride 2880
+dec buffer_a105 body.format xrgb8888
+act buffer_a105 accept
+vec frame helper control
+hex frame 1800790065000101000002020000000302000000040200f0000502004001
+dec frame len 24
+dec frame type FRAME
+dec frame flags 0x00
+dec frame seq 101
+dec frame body.index 0
+dec frame body.x0 0
+dec frame body.y0 0
+dec frame body.x1 240
+dec frame body.y1 320
+act frame accept
+vec frame_rect helper control
+hex frame_rect 1800790066000101000102020060000302008c0004020070000502009c00
+dec frame_rect len 24
+dec frame_rect type FRAME
+dec frame_rect flags 0x00
+dec frame_rect seq 102
+dec frame_rect body.index 1
+dec frame_rect body.x0 96
+dec frame_rect body.y0 140
+dec frame_rect body.x1 112
+dec frame_rect body.y1 156
+act frame_rect accept
+vec done funeos control
+hex done 04007a00670001010001
+dec done len 4
+dec done type DONE
+dec done flags 0x00
+dec done seq 103
+dec done body.index 1
+act done accept
+vec input_down funeos control
+hex input_down 19007b006800010100000202007800030200c80004010000050400dc050000
+dec input_down len 25
+dec input_down type INPUT
+dec input_down flags 0x00
+dec input_down seq 104
+dec input_down body.kind down
+dec input_down body.x 120
+dec input_down body.y 200
+dec input_down body.pointer 0
+dec input_down body.ms 1500
+act input_down accept
+vec input_move funeos control
+hex input_move 19007b006900010100010202007c00030200d20004010000050400ec050000
+dec input_move len 25
+dec input_move type INPUT
+dec input_move flags 0x00
+dec input_move seq 105
+dec input_move body.kind move
+dec input_move body.x 124
+dec input_move body.y 210
+dec input_move body.pointer 0
+dec input_move body.ms 1516
+act input_move accept
+vec input_up funeos control
+hex input_up 19007b006a00010100020202007c00030200d40004010000050400fc050000
+dec input_up len 25
+dec input_up type INPUT
+dec input_up flags 0x00
+dec input_up seq 106
+dec input_up body.kind up
+dec input_up body.x 124
+dec input_up body.y 212
+dec input_up body.pointer 0
+dec input_up body.ms 1532
+act input_up accept
+vec input_key funeos control
+hex input_key 0f007b006b00010100030601000005040040060000
+dec input_key len 15
+dec input_key type INPUT
+dec input_key flags 0x00
+dec input_key seq 107
+dec input_key body.kind keyDown
+dec input_key body.key knobSelect
+dec input_key body.ms 1600
+act input_key accept
+vec input_key_up funeos control
+hex input_key_up 0f007b006c000101000406010000050400a4060000
+dec input_key_up len 15
+dec input_key_up type INPUT
+dec input_key_up flags 0x00
+dec input_key_up seq 108
+dec input_key_up body.kind keyUp
+dec input_key_up body.key knobSelect
+dec input_key_up body.ms 1700
+act input_key_up accept
+vec input_turn funeos control
+hex input_turn 16007b006d000101000506010001070400feffffff05040008070000
+dec input_turn len 22
+dec input_turn type INPUT
+dec input_turn flags 0x00
+dec input_turn seq 109
+dec input_turn body.kind turn
+dec input_turn body.key knobTurn
+dec input_turn body.steps -2
+dec input_turn body.ms 1800
+act input_turn accept
+vec cancel funeos control
+hex cancel 00007c006e00
+dec cancel len 0
+dec cancel type CANCEL
+dec cancel flags 0x00
+dec cancel seq 110
+act cancel accept
+vec pause funeos control
+hex pause 00007d006f00
+dec pause len 0
+dec pause type PAUSE
+dec pause flags 0x00
+dec pause seq 111
+act pause accept
+vec resume funeos control
+hex resume 00007e007000
+dec resume len 0
+dec resume type RESUME
+dec resume flags 0x00
+dec resume seq 112
+act resume accept
+vec frame_index helper control
+hex frame_index 180079007100010100020202000000030200000004020008000502000800
+act frame_index fault cap
+vec frame_from_funeos funeos control
+hex frame_from_funeos 180079007200010100000202000000030200000004020008000502000800
+act frame_from_funeos fault direction
+vec buffer_from_helper helper control
+hex buffer_from_helper 19007800730001010000020200f0000302004001040400e001000005010000
+act buffer_from_helper fault direction
+vec frame_on_data helper data
+hex frame_on_data 180079007400010100000202000000030200000004020008000502000800
+act frame_on_data fault socket
+vec manifest_canvas helper manifest
+hex manifest_canvas 010600706164646c65020600504144444c4503040001000000050100010601000e0901000109010002090100030c040000100000120400001000001304004000
+hex manifest_canvas 000014040001000000190100011a330001010001020200740003040000100000042000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c
+hex manifest_canvas 1d1e1f1a330001010002020200e80003040000100000042000202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f1a330001010003
+hex manifest_canvas 0202005c0103040000100000042000404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f1b020001001c0100001d010001
+dec manifest_canvas body.id paddle
+dec manifest_canvas body.name PADDLE
+dec manifest_canvas body.version 1
+dec manifest_canvas body.major 1
+dec manifest_canvas body.minor 14
+dec manifest_canvas body.board[0] v1
+dec manifest_canvas body.board[1] r1
+dec manifest_canvas body.board[2] a105
+dec manifest_canvas body.caps 4096
+dec manifest_canvas body.memKb 4096
+dec manifest_canvas body.storeKb 64
+dec manifest_canvas body.maxFileMb 1
+dec manifest_canvas body.kind canvas
+dec manifest_canvas body.icon[0].board v1
+dec manifest_canvas body.icon[0].px 116
+dec manifest_canvas body.icon[0].bytes 4096
+dec manifest_canvas body.icon[0].sha 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+dec manifest_canvas body.icon[1].board r1
+dec manifest_canvas body.icon[1].px 232
+dec manifest_canvas body.icon[1].bytes 4096
+dec manifest_canvas body.icon[1].sha 202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f
+dec manifest_canvas body.icon[2].board a105
+dec manifest_canvas body.icon[2].px 348
+dec manifest_canvas body.icon[2].bytes 4096
+dec manifest_canvas body.icon[2].sha 404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f
+dec manifest_canvas body.api 1
+dec manifest_canvas body.key[0] knobSelect
+dec manifest_canvas body.screenHold true
+act manifest_canvas accept
+vec manifest_pages_home helper manifest
+hex manifest_pages_home 010600706164646c65020600504144444c4503040001000000050100010601000e09010001120400001000001304004000000014040001000000190100001a33
+hex manifest_pages_home 0001010001020200740003040000100000042000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f1e010001
+dec manifest_pages_home body.id paddle
+dec manifest_pages_home body.name PADDLE
+dec manifest_pages_home body.version 1
+dec manifest_pages_home body.major 1
+dec manifest_pages_home body.minor 14
+dec manifest_pages_home body.board[0] v1
+dec manifest_pages_home body.memKb 4096
+dec manifest_pages_home body.storeKb 64
+dec manifest_pages_home body.maxFileMb 1
+dec manifest_pages_home body.kind pages
+dec manifest_pages_home body.icon[0].board v1
+dec manifest_pages_home body.icon[0].px 116
+dec manifest_pages_home body.icon[0].bytes 4096
+dec manifest_pages_home body.icon[0].sha 000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+dec manifest_pages_home body.home true
+act manifest_pages_home accept
+vec manifest_icon_board helper manifest
+hex manifest_icon_board 010600706164646c65020600504144444c4503040001000000050100010601000e090100010c0400001000001204000010000013040040000000140400010000
+hex manifest_icon_board 00190100011a3300010100030202005c0103040000100000042000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f1b02000100
+act manifest_icon_board refuse icon
+vec manifest_icon_twice helper manifest
+hex manifest_icon_twice 010600706164646c65020600504144444c4503040001000000050100010601000e090100010c0400001000001204000010000013040040000000140400010000
+hex manifest_icon_twice 00190100011a330001010001020200740003040000100000042000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f1a33000101
+hex manifest_icon_twice 00010202003a0003040000100000042000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f1b02000100
+act manifest_icon_twice refuse icon
+vec manifest_icon_sha helper manifest
+hex manifest_icon_sha 010600706164646c65020600504144444c4503040001000000050100010601000e090100010c0400001000001204000010000013040040000000140400010000
+hex manifest_icon_sha 00190100011a320001010001020200740003040000100000041f00000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1b02000100
+act manifest_icon_sha refuse icon
+vec manifest_icon_px helper manifest
+hex manifest_icon_px 010600706164646c65020600504144444c4503040001000000050100010601000e090100010c0400001000001204000010000013040040000000140400010000
+hex manifest_icon_px 00190100011a330001010001020200010203040000100000042000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f1b02000100
+act manifest_icon_px refuse caps
+vec manifest_pages_api helper manifest
+hex manifest_pages_api 010600706164646c65020600504144444c4503040001000000050100010601000e09010001120400001000001304004000000014040001000000190100001b02
+hex manifest_pages_api 000100
+act manifest_pages_api refuse kind
+vec manifest_api_no_kind helper manifest
+hex manifest_api_no_kind 010600706164646c65020600504144444c4503040001000000050100010601000e090100011204000010000013040040000000140400010000001b02000100
+act manifest_api_no_kind refuse kind
+vec manifest_kind_unknown helper manifest
+hex manifest_kind_unknown 010600706164646c65020600504144444c4503040001000000050100010601000e0901000112040000100000130400400000001404000100000019010002
+act manifest_kind_unknown refuse kind
+vec manifest_key_twice helper manifest
+hex manifest_key_twice 010600706164646c65020600504144444c4503040001000000050100010601000e090100010c0400001000001204000010000013040040000000140400010000
+hex manifest_key_twice 00190100011b020001001c0100001c010000
+act manifest_key_twice refuse key

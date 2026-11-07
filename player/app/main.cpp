@@ -3054,9 +3054,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                             }});
         };
         bool sub = how == "freq" || how == "freqtyped" || how == "offgrid" || how == "gain" || how == "q";
-        if (how == "graphic") {
+        if (how == "graphic" || how == "lift") {
             at = eq_walk(at, "graphic", [pane] { return pane()->output(); });
-            focus(at + 600, R::Gain, EqField::Gain, 2);
+            focus(at + 600, R::Gain, EqField::Gain, how == "lift" ? fa::kEqStageBands - 1 : 2);
         } else {
             at = eq_walk(at, "custom", [pane] { return pane()->output(); });
             if (how == "wide")
@@ -3099,6 +3099,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }
         if (how == "offgrid" || how == "refused")
             at = flick(at, Keyboard::Done, KbDir::Tap, true) + (how == "offgrid" ? 1200 : 200);
+        if (how == "lift")
+            flick(at, Keyboard::Done, KbDir::Tap, true);
         return at;
     };
     if (kind == "stream") {
@@ -4247,6 +4249,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             at += 600;
         } else if (how == "bottom") {
             at = knob(at, 30);
+        } else if (how == "lift") {
+            bool pick = f.size() > 3 && f[3] == "pick";
+            open(at, K::StatusVolume);
+            if (pick)
+                key(at + 500, Ev::KnobCw);
+            at += 1000;
+            key(at, pick ? Ev::KnobSelect : Ev::KnobDouble);
         } else if (how == "pivot") {
             std::string word = f.size() > 3 ? f[3] : "1";
             int n = SettingsPage::pivot_named(word);

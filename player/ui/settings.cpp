@@ -1746,6 +1746,20 @@ bool SettingsPage::animating(int64_t now) const
     return false;
 }
 
+void SettingsPage::land_rows()
+{
+    auto land = [](Swap& s) {
+        if (s.at >= 0) {
+            s.shown = s.next;
+            s.at = -1;
+        }
+    };
+    for (Swap& s : swaps_)
+        land(s);
+    for (auto& e : svc_swaps_)
+        land(e.second);
+}
+
 bool SettingsPage::idle(int64_t now) const { return !scroll_.moving() && !down_ && !animating(now); }
 
 bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)

@@ -742,12 +742,27 @@ template <bool Motion> uint16_t shifted_px(uint16_t d, uint16_t s, int k)
         return blend565(d, s, k);
 }
 
+template <class F, class L>
+const typename F::T* shift_row(const SurfaceT<F, L>& page, const PageShift<F, L>& sh, int y,
+                               std::vector<typename F::T>& fill)
+{
+    int y1 = std::min(sh.y1, page.h);
+    if (!sh.ground || sh.dy <= 0 || y < sh.y0 || y >= y1)
+        return page.row(y);
+    if (y + sh.dy < y1)
+        return page.row(y + sh.dy);
+    fill.assign((size_t)page.w, sh.ground->at(0, y));
+    return fill.data();
+}
+
 template <bool Motion>
 void scrim_shifted565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows>& layer,
-                      const SurfaceT<R565, Rows>& dst, uint16_t v, int sa, int la, Rect q, int y0, int y1, int dy)
+                      const SurfaceT<R565, Rows>& dst, uint16_t v, int sa, int la, Rect q, int y0, int y1, int dy,
+                      const PageShift<R565, Rows>& sh)
 {
+    std::vector<uint16_t> fill;
     for (int y = 0; y < dst.h; y++) {
-        const uint16_t* s = page.row(y);
+        const uint16_t* s = shift_row(page, sh, y, fill);
         uint16_t* d = dst.row(y);
         int x0 = y >= y0 && y < y1 ? q.x0 : dst.w, x1 = x0 < dst.w ? q.x1 : dst.w;
         for (int x = 0; x < x0; x++)
@@ -954,7 +969,8 @@ inline uint32_t scrim_px(uint32_t s, uint32_t color, int a) { return a <= 0 ? s 
 
 template <class F, class L>
 void scrim_shifted_rows(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst,
-                        uint32_t color, int scrim_a, Rect p, int dy, int a, int r0, int r1)
+                        uint32_t color, int scrim_a, Rect p, int dy, int a, int r0, int r1,
+                        const PageShift<F, L>& shift)
 {
     if constexpr (std::is_same_v<L, Rot>) {
         prof::Scope ps(prof::ScrimShifted);
@@ -962,8 +978,16 @@ void scrim_shifted_rows(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer,
         int j0 = std::max(m.x0 + dy, 0), j1 = std::min(m.x1 + dy, dst.h);
         r0 = std::max(r0, 0);
         r1 = std::min(r1, dst.w);
+        std::vector<uint32_t> tmp(shift.ground && shift.dy > 0 ? (size_t)dst.h : 0);
         for (int r = r0; r < r1; r++) {
             const uint32_t* s = page.mem_row(r);
+            if (!tmp.empty()) {
+                std::copy(s, s + dst.h, tmp.begin());
+                int y1 = std::min(shift.y1, dst.h);
+                for (int j = std::max(shift.y0, 0); j < y1; j++)
+                    tmp[(size_t)j] = j + shift.dy < y1 ? s[j + shift.dy] : shift.ground->at(0, j);
+                s = tmp.data();
+            }
             uint32_t* d = dst.mem_row(r);
             if (a <= 0 || r < m.y0 || r >= m.y1 || j1 <= j0) {
                 scrim_row(s, d, 0, dst.h, color, scrim_a);
@@ -979,7 +1003,7 @@ void scrim_shifted_rows(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer,
             scrim_row(s, d, j1, dst.h, color, scrim_a);
         }
     } else {
-        scrim_shifted(page, layer, dst, color, scrim_a, p, dy, a);
+        scrim_shifted(page, layer, dst, color, scrim_a, p, dy, a, false, shift);
     }
 }
 
@@ -1037,13 +1061,25 @@ void scrim_coverage_rows(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer
 
 template <class F, class L>
 void scrim_shifted(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, uint32_t color,
-                   int scrim_a, Rect p, int dy, int a, bool motion)
+                   int scrim_a, Rect p, int dy, int a, bool motion, const PageShift<F, L>& shift)
 {
     if constexpr (std::is_same_v<L, Rot>) {
-        scrim_shifted_rows(page, layer, dst, color, scrim_a, p, dy, a, 0, dst.w);
+        scrim_shifted_rows(page, layer, dst, color, scrim_a, p, dy, a, 0, dst.w, shift);
     } else if constexpr (!std::is_same_v<F, R565>) {
         prof::Scope ps(prof::ScrimShifted);
-        scrim(page, dst, color, scrim_a);
+        if (shift.ground && shift.dy > 0) {
+            using T = typename F::T;
+            T v = F::pack(color);
+            std::vector<T> fill;
+            for (int y = 0; y < dst.h; y++) {
+                const T* s = shift_row(page, shift, y, fill);
+                T* d = dst.row(y);
+                for (int x = 0; x < dst.w; x++)
+                    d[x] = scrim_a <= 0 ? s[x] : scrim_a >= 256 ? v : F::blend(s[x], v, scrim_a);
+            }
+        } else {
+            scrim(page, dst, color, scrim_a);
+        }
         blend_shifted(layer, dst, p, dy, a);
     } else {
         prof::Scope ps(prof::ScrimShifted);
@@ -1057,9 +1093,9 @@ void scrim_shifted(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, cons
         int y0 = q.empty() || a <= 0 ? 0 : std::max(q.y0 + dy, 0);
         int y1 = q.empty() || a <= 0 ? 0 : std::min(q.y1 + dy, dst.h);
         if (motion)
-            scrim_shifted565<true>(page, layer, dst, v, sa, la, q, y0, y1, dy);
+            scrim_shifted565<true>(page, layer, dst, v, sa, la, q, y0, y1, dy, shift);
         else
-            scrim_shifted565<false>(page, layer, dst, v, sa, la, q, y0, y1, dy);
+            scrim_shifted565<false>(page, layer, dst, v, sa, la, q, y0, y1, dy, shift);
     }
 }
 
@@ -1534,7 +1570,7 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
     template void scrim<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, Rect, uint32_t, int, bool);               \
     template void blend_shifted<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, Rect, int, int, bool);            \
     template void scrim_shifted<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const SurfaceT<F, L>&, uint32_t,  \
-                                      int, Rect, int, int, bool);                                                     \
+                                      int, Rect, int, int, bool, const PageShift<F, L>&);                             \
     template void coverage_scaled<F, L>(const SurfaceT<F, L>&, const uint8_t*, const SurfaceT<F, L>&, Rect, fx, int,  \
                                         int, uint32_t, int, bool);                                                    \
     template void blend_scaled<F, L>(const SurfaceT<F, L>&, const uint8_t*, const SurfaceT<F, L>&, fx, int, int,      \
@@ -1554,7 +1590,7 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
                                    int, bool);                                                                        \
     template void blend_band<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, Rect, int, int);                   \
     template void scrim_shifted_rows<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const SurfaceT<F, L>&,       \
-                                           uint32_t, int, Rect, int, int, int, int);                                  \
+                                           uint32_t, int, Rect, int, int, int, int, const PageShift<F, L>&);          \
     template void scrim_coverage_rows<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const SurfaceT<F, L>&,      \
                                             uint32_t, int, Rect, fx, int, int, uint32_t, int, int, int);
 

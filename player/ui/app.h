@@ -385,6 +385,9 @@ public:
     bool fonts_busy() const { return off_ || animating(false); }
     void fonts_ui(int64_t now);
     bool copy_hold() const;
+    void shot_snapshot(const Surface& dst, int64_t now, bool hide);
+    int lift_page_dy() const;
+    void shot_page_owed() { snap_owed_ = true; }
     uint32_t snapshots() const { return snapshots_; }
     static constexpr uint16_t kMoveLeaveGround = 2, kMoveGround = 3, kMoveLeave = 4,
                               kMoveLeaveChrome = 5, kMoveHome = 6, kMoveArrive = 7, kMoveTile = 8, kMoveChrome = 9,
@@ -1323,6 +1326,7 @@ private:
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw();
     void snapshot_page(int64_t now, bool hide_focus, bool chrome = true);
+    void snapshot_lift_end(int64_t now);
     void snapshot_state(int64_t now);
     void render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool chrome, bool under = false);
     bool open_copy() const;
@@ -1706,7 +1710,9 @@ private:
     bool rise_tag_ = false, own_open_ = false;
     int rise_seq_ = -1, back_ms_ = -1;
     fx back_from_ = 0, back_o_ = 0;
-    bool lift_open_ = false, lifting_ = false;
+    bool lift_open_ = false, lifting_ = false, lift_owed_ = false;
+    Rect lift_band_{};
+    Buffer lift_ground_{1, kPortraitH};
     Scroll* lift_ = nullptr;
     Menu menu_;
     JumpGrid jump_;

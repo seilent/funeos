@@ -32,6 +32,7 @@ namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
+int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 constexpr int64_t kSettled = 1 << 30;
 constexpr int64_t kSleepFadeMs = 500;
 constexpr int64_t kIdleWarnMs = 60000;
@@ -4721,6 +4722,31 @@ void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool
         draw_nav(c, now);
 }
 
+void App::shot_snapshot(const Surface& dst, int64_t now, bool hide)
+{
+    render_snapshot(dst, now, hide, true);
+    fonts_.begin_frame(kGlyphCap);
+}
+
+void App::snapshot_lift_end(int64_t now)
+{
+    EqPane* q = eq_pane();
+    if (lift_ == &settings_.scroll())
+        settings_.land_rows();
+    else if (q && lift_ == &q->list().scroll())
+        q->land_rows();
+    Scroll held = *lift_;
+    lift_->drop(now, 0, Curve::EaseIn);
+    snapshot_page(now, snap_hide_);
+    fonts_.begin_frame(kGlyphCap);
+    *lift_ = held;
+}
+
+int App::lift_page_dy() const
+{
+    return lift_ && !lift_band_.empty() ? std::max(0, px64(lift_->pos()) - px64(lift_->base())) : 0;
+}
+
 void App::begin_overlay(Over k, int64_t now)
 {
     land_np_fade();
@@ -4747,7 +4773,8 @@ void App::begin_overlay(Over k, int64_t now)
     back_ms_ = -1;
     over_dirty_ = true;
     lift_open_ = k == Over::Sheet && (sheet_.value || sheet_.choice || sheet_.eq);
-    lifting_ = false;
+    lifting_ = lift_owed_ = false;
+    lift_band_ = {};
     snapshot_page(now, k == Over::Dialog || k == Over::Guard || (k == Over::Sheet && (sheet_.value || rows_open())));
 }
 
@@ -6775,6 +6802,8 @@ void App::close_value_sheet(bool revert, bool instant, int64_t now)
     if (over_ != Over::Sheet)
         return;
     if (instant) {
+        if (lift_)
+            lift_->drop(now, 0, Curve::EaseIn);
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
         full_redraw();
@@ -8647,7 +8676,11 @@ void App::close_overlay(int64_t now)
     over_moving_ = true;
     over_start_ = now;
     motion_begin(now);
-    if (back_ms_ < 0 && (over_ == Over::Dialog || over_ == Over::Guard || over_ == Over::Keyboard))
+    if (lift_) {
+        lift_->drop(now, std::min(overlay_dur(), ms(tok::motion_scroll)), Curve::Decel);
+        lifting_ = lift_owed_ = lift_->moving();
+    }
+    if (back_ms_ < 0 && (over_ == Over::Dialog || over_ == Over::Guard || (over_ == Over::Keyboard && !lift_owed_)))
         snapshot_page(now, false);
 }
 
@@ -8656,7 +8689,8 @@ bool App::overlay_settle(int64_t now)
     over_moving_ = false;
     if (over_closing_) {
         over_ = Over::None;
-        over_closing_ = rise_tag_ = false;
+        over_closing_ = rise_tag_ = lift_owed_ = false;
+        lift_band_ = {};
         full_ = page_full_ = front_dirty_ = true;
         motion_end(now);
         return false;
@@ -12436,7 +12470,9 @@ void App::fonts_ready()
     art_ready();
     if (menu_owed_)
         menu_stale_ = pan_stale_ = true;
-    if (snap_owed_ && (over_ != Over::None || phase_ == Phase::NpEnter || phase_ == Phase::NpExit)) {
+    if (snap_owed_ && lift_ && !lift_band_.empty()) {
+        snapshot_lift_end(now_);
+    } else if (snap_owed_ && (over_ != Over::None || phase_ == Phase::NpEnter || phase_ == Phase::NpExit)) {
         snapshot_page(now_, snap_hide_, snap_chrome_);
         fonts_.begin_frame(kGlyphCap);
     }
@@ -16242,12 +16278,14 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
         done = e >= dur;
         int b = menu_.bottom_px(), h = over_ == Over::Keyboard ? b : menu_.panel_h();
         int dy = fx_round(fx_mul(kOne - p, fx_int(h)));
+        Surface ground = lift_ground_.surface();
+        PageShift<> shift{&ground, lift_band_.y0, lift_band_.y1, lift_page_dy()};
         if (rows)
             scrim_shifted_rows(page, layer, dst, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)),
-                               {0, b - h, kPortraitW, b}, dy, alpha256(p), r0, r1);
+                               {0, b - h, kPortraitW, b}, dy, alpha256(p), r0, r1, shift);
         else
             scrim_shifted(page, layer, dst, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)),
-                          {0, b - h, kPortraitW, b}, dy, alpha256(p), !done);
+                          {0, b - h, kPortraitW, b}, dy, alpha256(p), !done, shift);
     } else if (over_ == Over::Dialog || over_ == Over::Guard) {
         int dur = overlay_dur();
         bool back = over_closing_ && back_ms_ >= 0;
@@ -16357,10 +16395,30 @@ void App::draw_overlay(int64_t now, Presenter& p)
         bool layered = over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard || over_ == Over::Keyboard;
         if (lift_open_ && !over_closing_)
             lift_opener(now);
+        if (lifting_ && lift_ && over_closing_) {
+            EqPane* q = phase_ == Phase::Page ? eq_pane() : nullptr;
+            bool settings = phase_ == Phase::Page && top() == PageId::Settings && lift_ == &settings_.scroll();
+            bool shown = (settings || (q && lift_ == &q->list().scroll())) && !kbd_.active();
+            if (!shown || (over_ != Over::Sheet && over_ != Over::Keyboard)) {
+                lift_->drop(now, 0, Curve::EaseIn);
+                lifting_ = false;
+                if (shown)
+                    snapshot_lift_end(now);
+            } else if (lift_owed_) {
+                snapshot_lift_end(now);
+                lift_band_ = settings ? Rect{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}
+                                      : Rect{0, px(q->list().top()), kPortraitW, px(q->list().bottom())};
+                Canvas gc(lift_ground_.surface());
+                page_ground(gc, {0, 0, 1, kPortraitH});
+            }
+            lift_owed_ = false;
+        }
         if (lifting_ && lift_) {
             lifting_ = lift_->step(now) && lift_->moving();
-            snapshot_page(now, sheet_.value || rows_open());
-            fonts_.begin_frame(kGlyphCap);
+            if (!over_closing_) {
+                snapshot_page(now, sheet_.value || rows_open());
+                fonts_.begin_frame(kGlyphCap);
+            }
         }
         p.begin_full();
         bool toasted = (over_ == Over::Keyboard || over_ == Over::Sheet) && toast_.visible(now);
@@ -16810,7 +16868,7 @@ void App::frame_at(int64_t now, Presenter& p)
         history_.refresh(marks_, newest_, now, recent());
     resume_keyboard();
     if (lift_ && over_ == Over::None) {
-        lift_->drop(now, ms(tok::motion_scroll), Curve::EaseIn);
+        lift_->drop(now, 0, Curve::EaseIn);
         lift_ = nullptr;
         lifting_ = false;
     }

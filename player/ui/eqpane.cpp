@@ -704,6 +704,16 @@ bool EqPane::animating(int64_t now, int64_t drawn_at) const
     return false;
 }
 
+void EqPane::land_rows()
+{
+    for (auto& s : swaps_)
+        if (s.second.at >= 0) {
+            s.second.shown = s.second.next;
+            s.second.at = -1;
+        }
+    enter_at_ = -1;
+}
+
 EqPane::Act EqPane::event(const Event& e, int64_t now)
 {
     stage_at_ = -1;

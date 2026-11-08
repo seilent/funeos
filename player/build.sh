@@ -360,7 +360,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/conctl.cpp
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/lock.cpp ui/lyroff.cpp ui/marks.cpp ui/nowplaying.cpp
     ui/keyboard.cpp ui/navbar.cpp ui/overlay.cpp ui/pages.cpp ui/pagemove.cpp ui/pairpage.cpp ui/player.cpp ui/playing.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
     ui/lyrsched.cpp ui/saver.cpp ui/scrollbar.cpp ui/settings.cpp ui/size.cpp ui/streampage.cpp ui/svcpage.cpp ui/svclogin.cpp ui/qr.cpp
-    ui/tiles.cpp ui/usbdacpage.cpp ui/wifipage.cpp
+    ui/tiles.cpp ui/usbdacpage.cpp ui/wifipage.cpp ui/appspage.cpp ui/appsmodel.cpp
     ui/linkset.cpp ui/rowdesc.cpp ui/backup.cpp ui/bootlogo.cpp ui/busydots.cpp ui/frame.cpp
     con/proto.cpp con/trust.cpp)
 con_helper=(con/exec.cpp con/helper.cpp)

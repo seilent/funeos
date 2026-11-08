@@ -301,6 +301,7 @@ App::App(Fonts& fonts, TileCache& tiles)
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
       saver_(fonts), lock_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), usb_dac_page_(fonts),
       pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_), stream_page_(fonts, tiles, glyphs_),
+      apps_page_(fonts, tiles, glyphs_),
       svc_page_(fonts, tiles, glyphs_, SvcPage::Mode::Hub), svc_artist_(fonts, tiles, glyphs_, SvcPage::Mode::Artist),
       svc_album_(fonts, tiles, glyphs_, SvcPage::Mode::Album), svc_login_(fonts, tiles, glyphs_)
 {
@@ -314,6 +315,7 @@ App::App(Fonts& fonts, TileCache& tiles)
         {"bluetooth", "not connected"},
         {"playlists", kListsNone},
         {"history", "recent new"},
+        {"apps", apps_sub_.c_str()},
         {"settings", "output library display power"},
     };
 }
@@ -392,6 +394,7 @@ void App::start(int64_t now)
     rescan_chrome_.set_header_look(tok::page_headerX, tok::page_settingsHeaderAlpha);
     wifi_page_.start();
     stream_page_.start();
+    apps_page_.start();
     svc_page_.start();
     svc_artist_.start();
     svc_album_.start();
@@ -2302,6 +2305,256 @@ void App::stream_model(const StreamModel& m, int64_t now)
     stream_tick(now);
 }
 
+std::vector<AppsRow> App::apps_rows() const
+{
+    std::vector<AppsRow> rows = apps_m_.rows;
+    for (AppsRow& r : rows) {
+        if (!r.installed && !r.installing && apps_carded_.count(r.id)) {
+            r.word = apps_progress_word(0, 0);
+            r.installing = true;
+        }
+        if (!prefs().streaming && r.installed && r.pages && r.fits && !r.installing && r.word != "clearing" &&
+            r.word != "removing" && r.word != "update pending")
+            r.word = "streaming off";
+    }
+    return rows;
+}
+
+void App::apps_sub()
+{
+    Scope scope(Fit::Std, "home");
+    TextStyle hs = role::homeSubtitle.style();
+    std::string sub = apps_home_sub(apps_m_.rows, to64(canvas_w()) - to64(tok::homeTextX + tok::homeSubtitleX),
+                                    [&](const std::string& x) { return fonts_.width64(hs, x.c_str()); });
+    if (sub == apps_sub_)
+        return;
+    apps_sub_ = sub;
+    for (Item& it : items_)
+        if (strcmp(it.name, "apps") == 0) {
+            it.sub = apps_sub_.c_str();
+            it.sub_w64 = fonts_.width64(hs, it.sub);
+        }
+    menu_stale_ = pan_stale_ = true;
+    full_ = true;
+}
+
+void App::apps_model(const AppsModel& m, int64_t now)
+{
+    now = step_time(now);
+    if (m == apps_m_)
+        return;
+    bool fresh = !m.asks.empty();
+    for (const AppsAsk& a : apps_m_.asks)
+        fresh = fresh && !(a.id == m.asks.front().id && a.sha == m.asks.front().sha);
+    apps_m_ = m;
+    apps_streaming_ = prefs().streaming;
+    for (auto it = apps_carded_.begin(); it != apps_carded_.end();) {
+        bool keep = false, gone = false;
+        for (const AppsRow& r : m.rows) {
+            keep = keep || (r.id == *it && (!r.installed || r.installing || r.update_pending));
+            gone = gone || (r.installed && r.id == *it && r.removing);
+        }
+        it = keep && !gone ? std::next(it) : apps_carded_.erase(it);
+    }
+    bool asked = false;
+    for (const AppsAsk& a : m.asks)
+        asked = asked || (a.id == apps_asked_ && a.sha == apps_asked_sha_);
+    if (!asked) {
+        apps_asked_.clear();
+        apps_asked_sha_.clear();
+    }
+    if (fresh && off_ && !storage_ && apps_waiting())
+        wake(now);
+    apps_page_.set_rows(apps_rows(), now);
+    apps_sub();
+    if (over_ == Over::Sheet && sheet_.apps && !over_closing_) {
+        bool here = false;
+        for (const AppsRow& r : m.rows)
+            here = here || (r.installed && r.id == apps_target_);
+        if (!here)
+            close_overlay(now);
+        return;
+    }
+    if (over_ != Over::Dialog || over_closing_)
+        return;
+    bool kept = false;
+    for (const AppsRow& r : apps_m_.rows)
+        kept = kept || (dialog_ == DialogKind::AppInstall ? !r.installed && r.file == apps_file_
+                                                          : r.installed && r.id == apps_target_);
+    bool mine =
+        dialog_ == DialogKind::AppInstall || dialog_ == DialogKind::AppRemove || dialog_ == DialogKind::AppClear;
+    if (!kept && mine)
+        close_overlay(now);
+}
+
+void App::apps_done(const AppsDone& d, int64_t now)
+{
+    now = step_time(now);
+    std::string name = d.name;
+    for (const AppsRow& r : apps_m_.rows)
+        if (r.id == d.id && !r.name.empty())
+            name = r.name;
+    if (d.link) {
+        if (apps_carded_.erase(d.id)) {
+            apps_page_.set_rows(apps_rows(), now);
+            return;
+        }
+        toast_.show(now, name + " installed", "");
+        return;
+    }
+    if (d.ok)
+        return;
+    if (apps_carded_.erase(d.id))
+        apps_page_.set_rows(apps_rows(), now);
+    std::string why = apps_error_word(d.word);
+    if (!d.fit_word.empty())
+        why = d.fit_word;
+    else if (d.word == "fit")
+        for (const AppsRow& r : apps_m_.rows)
+            if (!r.installed && r.id == d.id && !r.fits)
+                why = r.word;
+    apps_errors_.push_back({name, why});
+    apps_tick(now);
+}
+
+void App::apps_ask(const std::string& title, std::vector<std::string> leads, const std::string& yes,
+                   const std::string& no, DialogKind k, bool focus_yes, int64_t now)
+{
+    std::vector<std::string> items, wraps, whole;
+    int end = 0;
+    bool kept = keep_dialog(
+        no.empty() ? 1 : 2, wraps, {},
+        [&] {
+            TextStyle ms = sz().dialogItem.style();
+            ms.tcase = Case::Mixed;
+            int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
+            items.clear();
+            wraps.clear();
+            whole.clear();
+            for (const std::string& l : leads) {
+                std::vector<std::string> parts =
+                    stream_split_clip(l, max64, [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
+                if (parts.empty())
+                    continue;
+                whole.push_back(l);
+                items.push_back(parts[0]);
+                wraps.push_back(parts.size() > 1 ? parts[1] : "");
+            }
+        },
+        &end);
+    if (end > px(surface_bottom())) {
+        items = whole;
+        wraps.assign(wraps.size(), "");
+    }
+    int lead = (int)items.size();
+    items.push_back(yes);
+    if (!no.empty())
+        items.push_back(no);
+    open_dialog(k, title.c_str(), items, focus_yes || no.empty() ? lead : lead + 1, now, lead, wraps, {}, kept);
+    if (lead)
+        menu_.cells({}, std::vector<bool>((size_t)lead, true), -1);
+}
+
+void App::apps_open(const AppsRow& r, int64_t now)
+{
+    if (r.installing)
+        return;
+    if (!r.fits) {
+        toast_.show(now, r.name, r.word);
+        return;
+    }
+    if (!r.installed) {
+        apps_file_ = r.file;
+        apps_target_ = r.id;
+        apps_ask(r.update ? "update app?" : "install app?",
+                 {r.name, apps_version_word(r.version) + ", " + size_mb_word(r.size)},
+                 r.update ? "update app" : "install app", "cancel", DialogKind::AppInstall, true, now);
+        return;
+    }
+    if (r.word == "stopped") {
+        apps_target_ = r.id;
+        apps_ask("app stopped", {r.name}, "close", "", DialogKind::AppStopped, true, now);
+        return;
+    }
+    if (r.pages && !prefs().streaming) {
+        toast_.show(now, "streaming is off", "settings > streaming");
+        return;
+    }
+    if (r.pages) {
+        svc_open(r.id, now);
+        return;
+    }
+    log_info("funeos: apps: %s is a canvas app, nothing opens it yet\n", r.id.c_str());
+}
+
+void App::apps_tick(int64_t now)
+{
+    if (in_stack(PageId::Apps))
+        apps_page_.prepare();
+    else
+        apps_page_.drop_icons();
+    if (apps_streaming_ != prefs().streaming) {
+        apps_streaming_ = prefs().streaming;
+        apps_page_.set_rows(apps_rows(), now);
+    }
+    if (apps_ask_by_ >= 0) {
+        bool open = over_ == Over::Dialog && dialog_ == DialogKind::AppAsk && !over_closing_;
+        bool held = false;
+        for (const AppsAsk& a : apps_m_.asks)
+            held = held || (a.id == apps_ask_id_ && a.sha == apps_sha_);
+        if (!open || !held || now >= apps_ask_by_) {
+            log_info("funeos: apps: ask %s closed, %s\n", apps_ask_id_.c_str(),
+                     !held ? "gone" : now >= apps_ask_by_ ? "deadline" : "dismissed");
+            if (apps_send_ && held) {
+                apps_send_->confirm(apps_ask_id_, apps_sha_, false);
+                log_info("funeos: apps: ask %s answered no\n", apps_ask_id_.c_str());
+            }
+            apps_ask_id_.clear();
+            apps_ask_by_ = -1;
+            if (open)
+                close_overlay(now);
+        }
+        return;
+    }
+    if (!apps_free())
+        return;
+    if (!apps_errors_.empty()) {
+        std::vector<std::string> leads = std::move(apps_errors_.front());
+        apps_errors_.erase(apps_errors_.begin());
+        apps_ask("not installed", leads, "close", "", DialogKind::AppError, true, now);
+        return;
+    }
+    if (!apps_waiting())
+        return;
+    const AppsAsk& a = apps_m_.asks.front();
+    bool update = false;
+    for (const AppsRow& r : apps_m_.rows)
+        update = update || (r.installed && r.id == a.id);
+    apps_ask_id_ = a.id;
+    apps_sha_ = a.sha;
+    apps_asked_ = a.id;
+    apps_asked_sha_ = a.sha;
+    apps_ask_by_ = a.until > 0 ? a.until : now + kSvcAskMs;
+    log_info("funeos: apps: ask %s version %u opened, until %lld\n", a.id.c_str(), a.version,
+             (long long)apps_ask_by_);
+    apps_ask(update ? "update app?" : "install app?",
+             {a.name, apps_version_word(a.version) + ", " + size_mb_word(a.size)},
+             update ? "update app" : "install app", "cancel", DialogKind::AppAsk, true, now);
+}
+
+bool App::apps_waiting() const
+{
+    if (!apps_send_ || apps_ask_by_ >= 0 || apps_m_.asks.empty())
+        return false;
+    const AppsAsk& a = apps_m_.asks.front();
+    return !(a.id == apps_asked_ && a.sha == apps_asked_sha_);
+}
+
+bool App::apps_free() const
+{
+    return started_ && !off_ && !storage_ && over_ == Over::None && page_settled();
+}
+
 void App::set_svc_send(SvcSend* s)
 {
     svc_send_ = s;
@@ -3099,9 +3352,9 @@ void App::svc_sheet_pick(int i, int64_t now)
         full_redraw();
         if (verb == "clear data") {
             stream_target_ = v->id;
-            svc_clear_ask(v->name, now);
+            svc_name_ask(DialogKind::SvcClear, "clear data?", v->name, "clear data", "keep data", now);
         } else if (verb == "remove all") {
-            svc_remove_ask(v->name, now);
+            svc_name_ask(DialogKind::SvcRemove, "remove downloads?", v->name, "remove all", "keep all", now);
         } else {
             svc_login_.open(*v, now, verb == "sign in on phone" && svc_sheet_phone(*v));
             push_page(PageId::SvcLogin, now);
@@ -3125,32 +3378,25 @@ void App::svc_sheet_pick(int i, int64_t now)
     over_start_ = now;
 }
 
-void App::svc_clear_ask(const std::string& name, int64_t now)
+void App::svc_name_ask(DialogKind kind, const char* title, const std::string& name, const char* yes, const char* no,
+                       int64_t now)
 {
-    TextStyle ms = sz().dialogItem.style();
-    ms.tcase = Case::Mixed;
-    std::vector<std::string> lines = stream_split(name, to64(canvas_w() - tok::edge) - to64(tok::edge),
-                                                  [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
+    std::vector<std::string> lines, wraps;
+    bool kept = keep_dialog(
+        2, wraps, {},
+        [&] {
+            TextStyle ms = sz().dialogItem.style();
+            ms.tcase = Case::Mixed;
+            lines = stream_split_clip(name, to64(canvas_w() - tok::edge) - to64(tok::edge),
+                                      [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
+            wraps.assign(lines.empty() ? 0 : 1, lines.size() > 1 ? lines[1] : "");
+        },
+        nullptr);
     if (lines.empty()) {
-        open_dialog(DialogKind::SvcClear, "clear data?", {"clear data", "keep data"}, 1, now);
+        open_dialog(kind, title, {yes, no}, 1, now);
         return;
     }
-    open_dialog(DialogKind::SvcClear, "clear data?", {lines[0], "clear data", "keep data"}, 2, now, 1);
-    menu_.lead_parts({lines.size() > 1 ? lines[1] : ""});
-}
-
-void App::svc_remove_ask(const std::string& name, int64_t now)
-{
-    TextStyle ms = sz().dialogItem.style();
-    ms.tcase = Case::Mixed;
-    std::vector<std::string> lines = stream_split(name, to64(canvas_w() - tok::edge) - to64(tok::edge),
-                                                  [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
-    if (lines.empty()) {
-        open_dialog(DialogKind::SvcRemove, "remove downloads?", {"remove all", "keep all"}, 1, now);
-        return;
-    }
-    open_dialog(DialogKind::SvcRemove, "remove downloads?", {lines[0], "remove all", "keep all"}, 2, now, 1);
-    menu_.lead_parts({lines.size() > 1 ? lines[1] : ""});
+    open_dialog(kind, title, {lines[0], yes, no}, 2, now, 1, wraps, {}, kept);
 }
 
 void App::keys_answer(bool yes)
@@ -3183,16 +3429,23 @@ void App::keys_tick(int64_t now)
     if (k.id.empty() || k.id == keys_done_ || !started_ || off_ || storage_ || over_ != Over::None || !page_settled() ||
         !stream_send_)
         return;
-    TextStyle ms = sz().dialogItem.style(), cs = sz().listCount.style();
-    ms.tcase = Case::Mixed;
-    int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
-    std::vector<std::string> name =
-        stream_split(k.name, max64, [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
-    std::string sub;
-    for (const std::string& f : k.fields)
-        sub += (sub.empty() ? "" : ", ") + f;
-    if (fonts_.width64(cs, sub.c_str()) > max64)
-        sub = std::to_string(k.fields.size()) + " keys";
+    std::vector<std::string> name, wraps, subs;
+    bool kept = keep_dialog(
+        2, wraps, subs,
+        [&] {
+            TextStyle ms = sz().dialogItem.style(), cs = sz().listCount.style();
+            ms.tcase = Case::Mixed;
+            int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
+            name = stream_split(k.name, max64, [&](const std::string& x) { return fonts_.width64(ms, x.c_str()); });
+            std::string sub;
+            for (const std::string& f : k.fields)
+                sub += (sub.empty() ? "" : ", ") + f;
+            if (fonts_.width64(cs, sub.c_str()) > max64)
+                sub = std::to_string(k.fields.size()) + " keys";
+            wraps.assign(name.empty() ? 0 : 1, name.size() > 1 ? name[1] : "");
+            subs.assign(name.empty() ? 0 : 1, sub);
+        },
+        nullptr);
     for (auto s = keys_sessions_.begin(); s != keys_sessions_.end();) {
         if (now - s->second >= kSvcAskMs || (link_ && !link_->linked(s->first)))
             s = keys_sessions_.erase(s);
@@ -3211,8 +3464,8 @@ void App::keys_tick(int64_t now)
     keys_drop_ = false;
     keys_touch_ = touch_live_;
     stream_send_->keys_shown(k.id);
-    open_dialog(DialogKind::SvcKeys, "replace keys?", {name[0], "replace keys", "keep current"}, 2, now, 1);
-    menu_.lead_parts({name.size() > 1 ? name[1] : ""}, {sub});
+    open_dialog(DialogKind::SvcKeys, "replace keys?", {name[0], "replace keys", "keep current"}, 2, now, 1, wraps, subs,
+                kept);
 }
 
 bool App::keys_guard(const Event& e, int64_t now)
@@ -3314,6 +3567,9 @@ void App::select(int64_t now)
     } else if (strcmp(name, "streaming") == 0) {
         id = PageId::Stream;
         stream_page_.open(now);
+    } else if (strcmp(name, "apps") == 0) {
+        id = PageId::Apps;
+        apps_page_.open(now);
     } else if (focus_ != 0) {
         log_info("funeos: %s has no page yet\n", items_[focus_].name);
         return;
@@ -3387,6 +3643,8 @@ const char* App::page_name() const
         return "usbdac";
     case PageId::Stream:
         return "stream";
+    case PageId::Apps:
+        return "apps";
     case PageId::Rescan:
         return "rescan";
     case PageId::Service:
@@ -3453,6 +3711,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_fo
         break;
     case PageId::Stream:
         stream_page_.render(c, now, bare, hide_focus);
+        break;
+    case PageId::Apps:
+        apps_page_.render(c, now, bare, hide_focus);
         break;
     case PageId::Rescan:
         render_rescan(c, now, bare);
@@ -3523,6 +3784,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::Stream:
         stream_page_.step(now);
         return stream_page_.update(c, now);
+    case PageId::Apps:
+        apps_page_.step(now);
+        return apps_page_.update(c, now);
     case PageId::Rescan:
         return update_rescan(c, now);
     case PageId::Service:
@@ -3588,6 +3852,8 @@ const ThumbFade* App::page_fade(PageId id) const
         return &wifi_page_.thumb_fade();
     case PageId::Stream:
         return &stream_page_.thumb_fade();
+    case PageId::Apps:
+        return &apps_page_.thumb_fade();
     case PageId::Service:
         return &svc_page_.thumb_fade();
     case PageId::SvcArtist:
@@ -3641,6 +3907,8 @@ bool App::page_animating(PageId id, int64_t now) const
         return wifi_page_.animating(now);
     case PageId::Stream:
         return stream_page_.animating(now);
+    case PageId::Apps:
+        return apps_page_.animating(now);
     case PageId::Rescan:
         return rescan_due(now);
     case PageId::Service:
@@ -3691,6 +3959,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return wifi_page_.idle(now);
     case PageId::Stream:
         return stream_page_.idle(now);
+    case PageId::Apps:
+        return apps_page_.idle(now);
     case PageId::Rescan:
         return !rescan_touch_;
     case PageId::Service:
@@ -4680,6 +4950,15 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
             }
             return;
         }
+        if (&pg == &apps_page_) {
+            if (const AppsRow* r = apps_page_.picked()) {
+                AppsRow row = *r;
+                push_row_ = apps_page_.pane().focus_row();
+                apps_open(row, now);
+                push_row_ = -1;
+            }
+            return;
+        }
         if (lib && pg.target() < lib->albums()) {
             album_.open(lib, pg.target(), player_, now);
             push_page(PageId::Album, now);
@@ -4909,7 +5188,8 @@ void App::begin_overlay(Over k, int64_t now)
     back_ms_ = -1;
     over_dirty_ = true;
     lift_open_ = k == Over::Sheet && (sheet_.value || sheet_.choice || sheet_.eq);
-    bool kept = board::kKeptSheet && size_large() && lift_open_, capped = false;
+    bool large = board::kKeptSheet && size_large();
+    bool kept = large && lift_open_, capped = false;
     int room = 0;
     if (kept) {
         EqPane* q = eq_pane();
@@ -4921,6 +5201,9 @@ void App::begin_overlay(Over k, int64_t now)
             capped = true;
         }
     }
+    if (large && k == Over::Dialog &&
+        Menu::dialog_end(fonts_, (int)menu_.items().size(), menu_.wraps(), menu_.subs()) > px(bottom))
+        kept = true;
     menu_.set_kept(kept, capped, room);
     lifting_ = lift_owed_ = false;
     lift_band_ = {};
@@ -4956,15 +5239,35 @@ void App::lift_opener(int64_t now)
     over_start_ = now + ms(tok::motion_scroll);
 }
 
-void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now, int lead)
+bool App::keep_dialog(int verbs, const std::vector<std::string>& wraps, const std::vector<std::string>& subs,
+                      const std::function<void()>& build, int* end)
+{
+    build();
+    int bottom = px(surface_bottom()), at = Menu::dialog_end(fonts_, (int)wraps.size() + verbs, wraps, subs);
+    bool kept = board::kKeptSheet && size_large() && at > bottom;
+    if (kept) {
+        Scope scope(Fit::Kept, "dialog");
+        build();
+        at = Menu::dialog_end(fonts_, (int)wraps.size() + verbs, wraps, subs);
+    }
+    if (end)
+        *end = at;
+    return kept;
+}
+
+void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now, int lead,
+                      std::vector<std::string> wraps, std::vector<std::string> subs, bool kept)
 {
     land_saver();
     saver_touch_ = false;
     dialog_ = k;
     dialog_items_ = std::move(items);
     menu_.open(Menu::Dialog, title, dialog_items_, now, false, lead ? 0 : -1, false, lead);
+    menu_.lead_parts(std::move(wraps), std::move(subs));
     menu_.list().set_focus(focus, 0, now, false);
     begin_overlay(Over::Dialog, now);
+    if (kept && !menu_.kept())
+        menu_.set_kept(true, false, 0);
 }
 
 void App::open_power(int64_t now)
@@ -5137,6 +5440,8 @@ bool App::confirm_dialog() const
     case DialogKind::Discard:
     case DialogKind::BootLogo:
     case DialogKind::Rebuild:
+    case DialogKind::AppRemove:
+    case DialogKind::AppClear:
         return true;
     default:
         return false;
@@ -5185,6 +5490,50 @@ void App::dialog_accept(int64_t now)
             open_rebuild(now);
         return;
     }
+    if (dialog_ == DialogKind::AppInstall) {
+        if ((item == "install app" || item == "update app") && apps_send_ && !apps_file_.empty()) {
+            std::string why = apps_send_->install(apps_file_);
+            if (why.empty()) {
+                apps_carded_.insert(apps_target_);
+                apps_page_.set_rows(apps_rows(), now);
+            } else if (why != "fit") {
+                std::string name = apps_target_;
+                for (const AppsRow& r : apps_m_.rows)
+                    if (r.id == apps_target_ && !r.installed)
+                        name = r.name;
+                apps_errors_.push_back({name, apps_error_word(why)});
+            }
+        }
+        apps_file_.clear();
+        return;
+    }
+    if (dialog_ == DialogKind::AppAsk) {
+        bool yes = item == "install app" || item == "update app";
+        if (apps_send_ && !apps_ask_id_.empty()) {
+            apps_send_->confirm(apps_ask_id_, apps_sha_, yes);
+            log_info("funeos: apps: ask %s answered %s\n", apps_ask_id_.c_str(), yes ? "yes" : "no");
+            log_info("funeos: apps: ask %s closed, answer\n", apps_ask_id_.c_str());
+        }
+        apps_ask_id_.clear();
+        apps_ask_by_ = -1;
+        return;
+    }
+    if (dialog_ == DialogKind::AppRemove) {
+        if (item == "remove app" && apps_send_ && !apps_target_.empty())
+            apps_send_->remove(apps_target_);
+        return;
+    }
+    if (dialog_ == DialogKind::AppClear) {
+        if (item == "clear data" && stream_send_ && !apps_target_.empty()) {
+            stream_send_->clear(apps_target_);
+            if (bd_src_)
+                bd_src_->clear_svc(apps_target_);
+            svc_asked_.clear();
+        }
+        return;
+    }
+    if (dialog_ == DialogKind::AppError || dialog_ == DialogKind::AppStopped)
+        return;
     if (dialog_ == DialogKind::SvcClear) {
         if (item == "clear data" && stream_send_ && prefs().streaming) {
             stream_send_->clear(stream_target_);
@@ -6182,6 +6531,7 @@ bool App::lock_keeps() const
     case DialogKind::PairCode:
     case DialogKind::ImportSettings:
     case DialogKind::SvcKeys:
+    case DialogKind::AppAsk:
 #ifdef FD_BOARD_A105
     case DialogKind::BootAndroid:
 #endif
@@ -8338,6 +8688,19 @@ bool App::sheet_target(SheetTarget& t)
         t.wifi = true;
         return wifi_page_.sheet_target(t.title, sheet_verbs_);
     }
+    if (top() == PageId::Apps) {
+        const AppsRow* r = apps_page_.focused();
+        if (!r || !r->installed)
+            return false;
+        t.apps = true;
+        t.title = r->name;
+        apps_target_ = r->id;
+        if (r->removable)
+            sheet_verbs_ = {"remove app", "clear data"};
+        else
+            sheet_verbs_ = {"clear data"};
+        return true;
+    }
     if (top() == PageId::Stream) {
         const StreamRow* r = stream_page_.focused();
         if (!r)
@@ -8662,7 +9025,7 @@ void App::open_sheet(int64_t now)
     if (!page_settled() || over_ != Over::None || !sheet_target(sheet_))
         return;
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, sheet_.info, sheet_.info ? sheet_path_row_ : -1,
-               sheet_.wifi || sheet_.stream);
+               sheet_.wifi || sheet_.stream || sheet_.apps);
     begin_overlay(Over::Sheet, now);
 }
 
@@ -8764,6 +9127,8 @@ bool App::pressed_item() const
         return wifi_page_.pressed_item();
     case PageId::Stream:
         return stream_page_.pressed_item();
+    case PageId::Apps:
+        return apps_page_.pressed_item();
     case PageId::Service:
         return svc_page_.pressed_item();
     case PageId::SvcArtist:
@@ -8826,6 +9191,7 @@ void App::take_touch()
     pair_page_.cancel_touch();
     wifi_page_.cancel_touch();
     stream_page_.cancel_touch();
+    apps_page_.cancel_touch();
     rescan_touch_ = false;
     svc_page_.cancel_touch();
     svc_artist_.cancel_touch();
@@ -8935,7 +9301,7 @@ bool App::presses_rest(int64_t now) const
            hub_.presses_rest(now) && search_hub_.presses_rest(now) && artist_.presses_rest(now) &&
            album_.presses_rest(now) && albcol_.presses_rest(now) && queue_.presses_rest(now) &&
            playlists_.presses_rest(now) && list_page_.presses_rest(now) && history_.presses_rest(now) &&
-           stream_page_.presses_rest(now) &&
+           stream_page_.presses_rest(now) && apps_page_.presses_rest(now) &&
            bt_page_.presses_rest(now) && pair_page_.presses_rest(now) && wifi_page_.presses_rest(now) &&
            svc_page_.presses_rest(now) && svc_artist_.presses_rest(now) && svc_album_.presses_rest(now);
 }
@@ -9554,6 +9920,29 @@ void App::accept_menu(int64_t now)
             }
             return;
         }
+        if (sheet_.apps && verb == "clear data" && !prefs().streaming) {
+            close_overlay(now);
+            toast_.show(now, "streaming is off", "settings > streaming");
+            return;
+        }
+        if (sheet_.apps && (verb == "clear data" || verb == "remove app")) {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw();
+            if (verb == "clear data") {
+                apps_ask("clear data?", {sheet_.title}, "clear data", "keep data", DialogKind::AppClear, false, now);
+                return;
+            }
+            std::string at = player_ && player_->playing() ? player_->path() : std::string();
+            bool plays = false;
+            for (const AppsRow& r : apps_m_.rows)
+                plays = plays || (r.installed && r.id == apps_target_ && r.pages && at.rfind(r.id + ":", 0) == 0);
+            std::vector<std::string> leads = {sheet_.title};
+            if (plays)
+                leads.push_back("playback stops");
+            apps_ask("remove app?", leads, "remove app", "keep app", DialogKind::AppRemove, false, now);
+            return;
+        }
         if (sheet_.stream && verb == "clear data" && !prefs().streaming) {
             close_overlay(now);
             return;
@@ -9562,7 +9951,7 @@ void App::accept_menu(int64_t now)
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
             full_redraw();
-            svc_clear_ask(sheet_.title, now);
+            svc_name_ask(DialogKind::SvcClear, "clear data?", sheet_.title, "clear data", "keep data", now);
             return;
         }
         if (verb == "open playlist" || verb == "delete playlist") {
@@ -12445,6 +12834,10 @@ void App::handle(Event e, int64_t now)
         detail_act(stream_page_, stream_page_.event(e, now), now);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::Apps) {
+        detail_act(apps_page_, apps_page_.event(e, now), now);
+        return;
+    }
     if (phase_ == Phase::Page && top() == PageId::Rescan) {
         rescan_event(e, now);
         return;
@@ -13271,6 +13664,7 @@ void App::tick_at(int64_t now)
         sys_event(e, now);
     }
     stream_tick(now);
+    apps_tick(now);
     svc_tick(now);
     if (pending_ && library_due(now)) {
         if (run_waits())
@@ -14899,6 +15293,8 @@ bool App::animating(bool pan) const
         return true;
     if ((usb_pending_ || update_pending_ || row_return_.kind) && page_settled())
         return true;
+    if (apps_free() && apps_errors_.empty() && apps_waiting())
+        return true;
     if (wake_.t0 >= 0)
         return true;
     if (saver_.visible(now_))
@@ -15545,6 +15941,8 @@ Chrome* App::chrome_of(PageId id)
         return const_cast<Chrome*>(&list_page_.chrome());
     case PageId::Stream:
         return const_cast<Chrome*>(&stream_page_.chrome());
+    case PageId::Apps:
+        return const_cast<Chrome*>(&apps_page_.chrome());
     case PageId::CompanionPair:
         return const_cast<Chrome*>(&pair_page_.chrome());
     case PageId::SvcLogin:
@@ -16116,6 +16514,8 @@ ListView* App::list_view(PageId id)
         return &list_page_.pane();
     case PageId::Stream:
         return &stream_page_.pane();
+    case PageId::Apps:
+        return &apps_page_.pane();
     case PageId::Eq:
         return &eq_.pane();
     case PageId::Bt:
@@ -20210,7 +20610,8 @@ void App::nav_layout()
     search_hub_.set_bottom(b);
     for (DetailPage* pg :
          std::initializer_list<DetailPage*>{&artist_, &album_, &albcol_, &queue_, &playlists_, &list_page_, &history_,
-                                            &stream_page_, &svc_page_, &svc_artist_, &svc_album_, &svc_login_})
+                                            &stream_page_, &apps_page_, &svc_page_, &svc_artist_, &svc_album_,
+                                            &svc_login_})
         pg->set_bottom(b);
     eq_.set_bottom(b);
     bt_page_.list().set_bottom(b);

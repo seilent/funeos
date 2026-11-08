@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "../link/svclink.h"
+#include "../ui/appsmodel.h"
 #include "../ui/streammodel.h"
 #include "../ui/svcmodel.h"
 #include "manager.h"
@@ -16,11 +17,15 @@ class Player;
 
 std::string svc_run_word(const SvcInfo& i, bool needs_card);
 std::string svc_app_word(const SvcInfo& i, const SvcListed& l);
-std::vector<SvcAppView> svc_apps(const SvcManager& svc);
+std::vector<SvcAppView> svc_apps(const SvcManager& svc, bool icons = true);
 void svc_keep(SvcManager& m, const Player& player, const Marks& marks);
 StreamModel svc_stream(const SvcManager& svc);
+std::string svc_apps_word(const SvcAppView& a);
+using AppsIcons = std::map<std::string, std::pair<uint32_t, std::shared_ptr<const std::string>>>;
+AppsModel svc_apps_model(const SvcManager& svc, AppsIcons& icons);
+std::vector<AppsDone> svc_apps_done(SvcManager& svc);
 
-struct SvcStream : StreamSend, SvcSend, SvcArt, SvcHistory {
+struct SvcStream : StreamSend, SvcSend, SvcArt, SvcHistory, AppsSend {
     SvcManager* m = nullptr;
     uint32_t rev = 0;
     bool sync(bool streaming, StreamModel& out, int64_t now);
@@ -57,6 +62,9 @@ struct SvcStream : StreamSend, SvcSend, SvcArt, SvcHistory {
     void good(const std::string& id, const std::string& ref) override;
     void shown(uint64_t frame) override;
     const TrackView* view(uint64_t id) const override { return m ? m->history_view(id) : nullptr; }
+    std::string install(const std::string& file) override;
+    void confirm(const std::string& id, const std::vector<uint8_t>& sha, bool yes) override;
+    void remove(const std::string& id) override;
     uint32_t history_rev() const override { return m ? m->history_rev() : 0; }
 };
 

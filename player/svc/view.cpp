@@ -62,7 +62,7 @@ std::string svc_app_word(const SvcInfo& i, const SvcListed& l)
     return i.phase == SvcPhase::Hello || i.phase == SvcPhase::Ready ? "running" : "idle";
 }
 
-std::vector<SvcAppView> svc_apps(const SvcManager& svc)
+std::vector<SvcAppView> svc_apps(const SvcManager& svc, bool icons)
 {
     std::vector<SvcAppView> out;
     if (!svc.listed())
@@ -86,11 +86,133 @@ std::vector<SvcAppView> svc_apps(const SvcManager& svc)
         a.restarts_left = i.restarts_left;
         a.order = i.order;
         a.removing = i.removing_app;
+        a.app = i.app;
+        a.update_pending = i.update_pending;
         a.done = i.progress_done;
         a.total = i.progress_total;
-        if (i.app)
+        if (icons && i.app)
             svc.app_icon(l.id, a.icon);
         out.push_back(std::move(a));
+    }
+    return out;
+}
+
+std::string svc_apps_word(const SvcAppView& a)
+{
+    if (a.state == "installing")
+        return apps_progress_word(a.done, a.total);
+    if (a.state == "running" || a.state == "idle") {
+        if (a.kind != svcproto::val::KIND::pages)
+            return "";
+        return a.signed_in == 1 ? (a.account.empty() ? "signed in" : a.account) : "not signed in";
+    }
+    return a.state;
+}
+
+AppsModel svc_apps_model(const SvcManager& svc, AppsIcons& icons)
+{
+    AppsModel m;
+    AppsIcons kept;
+    std::vector<SvcAppView> apps = svc_apps(svc, false);
+    std::stable_sort(apps.begin(), apps.end(),
+                     [](const SvcAppView& x, const SvcAppView& y) { return x.order < y.order; });
+    for (const SvcAppView& a : apps) {
+        AppsRow r;
+        r.id = a.id;
+        r.name = a.name;
+        r.word = svc_apps_word(a);
+        r.account = a.account;
+        r.kind = a.kind;
+        r.pages = a.kind == svcproto::val::KIND::pages;
+        r.order = a.order;
+        r.fits = a.state != "newer firmware" && a.state != "update needed";
+        r.removable = a.app;
+        r.update_pending = a.update_pending;
+        r.installing = a.state == "installing";
+        r.removing = a.removing;
+        if (r.removable) {
+            const SvcManifest* mf = svc.manifest(a.id);
+            uint32_t ver = mf ? mf->version : 0;
+            auto it = icons.find(a.id);
+            if (it != icons.end() && it->second.first == ver) {
+                kept[a.id] = it->second;
+            } else {
+                std::string png;
+                std::shared_ptr<const std::string> p;
+                if (svc.app_icon(a.id, png) && !png.empty())
+                    p = std::make_shared<const std::string>(std::move(png));
+                kept[a.id] = {ver, p};
+            }
+            r.icon = kept[a.id].second;
+        }
+        m.rows.push_back(std::move(r));
+    }
+    icons = std::move(kept);
+    for (const SvcOffer& o : svc.offers()) {
+        if (o.rel == SvcOfferRel::NotNewer)
+            continue;
+        SvcInfo oi = svc.info(o.id);
+        bool listed = false;
+        for (const AppsRow& x : m.rows)
+            listed = listed || (x.installed && x.id == o.id);
+        if (listed && (oi.installing || oi.removing_app || oi.update_pending))
+            continue;
+        AppsRow r;
+        r.id = o.id;
+        r.name = o.name;
+        r.file = o.file;
+        r.installed = false;
+        r.update = o.rel == SvcOfferRel::Newer;
+        r.fits = o.misfit.empty();
+        r.word = !r.fits ? o.misfit : r.update ? "update" : "install";
+        if (oi.installing) {
+            r.word = apps_progress_word(oi.progress_done, oi.progress_total);
+            r.installing = true;
+        }
+        r.kind = o.kind;
+        r.pages = o.kind == svcproto::val::KIND::pages;
+        r.version = o.version;
+        r.size = o.size;
+        r.sha.assign(o.sha, o.sha + sizeof o.sha);
+        m.rows.push_back(std::move(r));
+    }
+    for (const SvcAsk& a : svc.asks()) {
+        AppsAsk k;
+        k.id = a.id;
+        k.name = a.name;
+        k.version = a.version;
+        k.size = a.size;
+        k.until = a.until;
+        k.sha.assign(a.sha, a.sha + sizeof a.sha);
+        m.asks.push_back(std::move(k));
+    }
+    return m;
+}
+
+std::vector<AppsDone> svc_apps_done(SvcManager& svc)
+{
+    std::vector<AppsDone> out;
+    for (const SvcInstallResult& r : svc.take_installs()) {
+        AppsDone d;
+        d.id = r.id;
+        d.word = r.word;
+        d.fit_word = r.fit_word;
+        d.ok = r.ok;
+        d.update = r.update;
+        SvcInfo i = svc.info(r.id);
+        d.name = i.name.empty() ? upper(r.id) : i.name;
+        out.push_back(std::move(d));
+    }
+    for (const SvcAppEvent& e : svc.take_app_events()) {
+        if (e.kind != SvcAppEventKind::Installed)
+            continue;
+        AppsDone d;
+        d.id = e.id;
+        d.ok = true;
+        d.link = true;
+        SvcInfo i = svc.info(e.id);
+        d.name = !e.reason.empty() ? e.reason : i.name.empty() ? upper(e.id) : i.name;
+        out.push_back(std::move(d));
     }
     return out;
 }
@@ -147,6 +269,34 @@ bool SvcStream::sync(bool streaming, StreamModel& out, int64_t now)
     rev = m->rev();
     out = svc_stream(*m);
     return true;
+}
+
+std::string SvcStream::install(const std::string& file)
+{
+    if (!m || !clock)
+        return "gone";
+    std::string why;
+    if (m->install_card(file, clock(), &why))
+        return "";
+    if (why == "removing")
+        return "removing";
+    if (why == "pending")
+        return "busy";
+    if (why == "misfit")
+        return "fit";
+    return "gone";
+}
+
+void SvcStream::confirm(const std::string& id, const std::vector<uint8_t>& sha, bool yes)
+{
+    if (m && clock && sha.size() == sig::kShaLen)
+        m->confirm(id, sha.data(), yes, clock());
+}
+
+void SvcStream::remove(const std::string& id)
+{
+    if (m && clock)
+        m->remove_app(id, false, clock());
 }
 
 void SvcStream::clear(const std::string& id)

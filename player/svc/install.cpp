@@ -311,6 +311,38 @@ bool SvcInstalls::floors(SvcFloor& a, SvcFloor& b, const std::string& id) const
     return b.load(dir_ + "/" + id + ".floor", img_.owner) && ok;
 }
 
+std::map<std::pair<std::string, uint8_t>, uint32_t>
+SvcInstalls::floor_versions(const std::vector<std::pair<std::string, uint8_t>>& keys) const
+{
+    std::map<std::pair<std::string, uint8_t>, uint32_t> out;
+    SvcFloor a;
+    a.minimum_ = minimum_;
+    bool shared = a.load(dir_ + "/apps/floor.bin", img_.owner);
+    std::map<std::string, std::pair<bool, SvcFloor>> own;
+    for (const auto& k : keys) {
+        if (out.count(k))
+            continue;
+        auto it = own.find(k.first);
+        if (it == own.end()) {
+            SvcFloor b;
+            b.minimum_ = minimum_;
+            bool ok = b.load(dir_ + "/" + k.first + ".floor", img_.owner);
+            it = own.emplace(k.first, std::make_pair(ok, std::move(b))).first;
+        }
+        uint32_t v = 0;
+        if (shared && it->second.first) {
+            for (const SvcMinimum& m : minimum_)
+                if (m.id == k.first)
+                    v = std::max(v, m.version);
+            for (const SvcFloor* f : {&a, &it->second.second})
+                if (const SvcFloorEntry* e = f->find(k.first, k.second))
+                    v = std::max(v, e->version);
+        }
+        out[k] = v;
+    }
+    return out;
+}
+
 SvcSig SvcInstalls::floor_check(const std::string& id, uint8_t major, uint32_t version) const
 {
     SvcFloor a, b;

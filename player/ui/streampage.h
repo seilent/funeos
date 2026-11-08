@@ -12,6 +12,8 @@ namespace fd {
 
 std::vector<std::string> stream_split(const std::string& text, int max64,
                                       const std::function<int(const std::string&)>& width64);
+std::vector<std::string> stream_split_clip(const std::string& text, int max64,
+                                           const std::function<int(const std::string&)>& width64);
 
 class ServiceRows : public ListModel {
 public:

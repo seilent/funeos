@@ -53,6 +53,8 @@ public:
     const std::string& title() const { return title_; }
     const std::vector<std::string>& items() const { return model_.items; }
     Rect render(Canvas& c, Fonts& f, int64_t now);
+    static int dialog_end(Fonts& f, int rows, const std::vector<std::string>& wraps,
+                          const std::vector<std::string>& subs);
     void set_frame(int top, int bottom)
     {
         top_px_ = top;

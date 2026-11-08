@@ -565,6 +565,82 @@ struct ShotStream : StreamSend {
     void keys_confirm(const std::string&, bool) override {}
 };
 
+struct ShotApps : AppsSend {
+    std::string install(const std::string&) override { return ""; }
+    void confirm(const std::string&, const std::vector<uint8_t>&, bool) override {}
+    void remove(const std::string&) override {}
+};
+
+AppsModel shot_apps(const std::string& how)
+{
+    auto app = [](const char* id, const char* name, const char* word, uint32_t order, bool pages) {
+        AppsRow r;
+        r.id = id;
+        r.name = name;
+        r.word = word;
+        r.order = order;
+        r.pages = pages;
+        r.removable = !pages;
+        return r;
+    };
+    auto offer = [](const char* id, const char* name, bool update, const char* misfit) {
+        AppsRow r;
+        r.id = id;
+        r.name = name;
+        r.installed = false;
+        r.update = update;
+        r.fits = !*misfit;
+        r.word = *misfit ? misfit : update ? "update" : "install";
+        r.file = std::string("/card/apps/") + id + ".fnapp";
+        r.version = 3;
+        r.size = 1234567;
+        r.sha.assign(32, 7);
+        return r;
+    };
+    AppsModel m;
+    if (how == "empty" || how == "homeempty")
+        return m;
+    if (how == "one") {
+        m.rows = {app("snake", "SNAKE", "", 0, false)};
+        return m;
+    }
+    if (how == "many") {
+        const std::pair<const char*, const char*> names[] = {
+            {"snake", "SNAKE"}, {"paddle", "PADDLE"},    {"chess", "CHESS"}, {"maze", "MAZE"},
+            {"orbit", "ORBIT"}, {"battle", "SPACE BATTLE"}, {"tetra", "TETRA"}, {"mines", "MINES"},
+            {"golf", "GOLF"},   {"tanks", "TANKS"},       {"racer", "RACER"}, {"cards", "SOLITAIRE"}};
+        uint32_t order = 0;
+        for (const auto& n : names)
+            m.rows.push_back(app(n.first, n.second, "", order++, false));
+        return m;
+    }
+    m.rows = {app("tidal", "TIDAL", "night owl", 0, true),     app("snake", "SNAKE", "", 1, false),
+              app("paddle", "PADDLE", "stopped", 2, false),    app("chess", "CHESS", "update needed", 3, false),
+              offer("maze", "MAZE", false, ""),                offer("paddle", "PADDLE", true, ""),
+              offer("orbit", "ORBIT", false, "newer firmware")};
+    if (how == "installing") {
+        m.rows[4].word = "installing 40 %";
+        m.rows[4].installing = true;
+    } else if (how == "updating") {
+        m.rows[2].word = "installing 60 %";
+        m.rows[2].installing = true;
+        m.rows.erase(m.rows.begin() + 5);
+    } else if (how == "longname" || how == "longnamecancel") {
+        m.rows[4].name = "THE VERY LONG NAMED SPACE BATTLE ARENA DELUXE EDITION FOR EVERY SINGLE BOARD";
+    } else if (how == "removeplaying") {
+        m.rows[0].removable = true;
+    } else if (how == "linkask") {
+        AppsAsk a;
+        a.id = "tanks";
+        a.name = "TANKS";
+        a.version = 2;
+        a.size = 2345678;
+        a.sha.assign(32, 9);
+        m.asks = {a};
+    }
+    return m;
+}
+
 StreamModel shot_stream(const std::string& how, const std::string& id, const std::string& name)
 {
     static const std::pair<const char*, const char*> states[] = {
@@ -2601,8 +2677,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                     pr.nav_button = b.second;
         }
         std::string how = sf.size() > 2 ? sf[2] : "";
-        if (!sf.empty() && (sf[0] == "stream" || sf[0] == "svcpage" || sf[0] == "svcbrowse" || fx_kind) &&
-            how != "homeoff" && how != "settingsoff" && how != "setoff")
+        if (!sf.empty() &&
+            (sf[0] == "stream" || sf[0] == "svcpage" || sf[0] == "svcbrowse" || sf[0] == "apps" || fx_kind) &&
+            how != "homeoff" && how != "settingsoff" && how != "setoff" && how != "streamoff" && how != "streamtoast")
             pr.streaming = true;
         if (pr != shot_prefs.get())
             shot_prefs.set(pr, 0);
@@ -2610,8 +2687,19 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     app.set_prefs(&shot_prefs);
     ShotStream shot_stream_send;
     app.set_stream_send(&shot_stream_send);
+    ShotApps shot_apps_send;
+    app.set_apps_send(&shot_apps_send);
     if (!sf.empty() && (sf[0] == "stream" || sf[0] == "svcpage"))
         app.stream_model(shot_stream(sf[0] == "svcpage" && sf.size() > 2 ? sf[2] : "", "tidal", "TIDAL"), 0);
+    if (!sf.empty() && sf[0] == "apps") {
+        AppsModel am = shot_apps(sf.size() > 2 ? sf[2] : "");
+        std::vector<uint8_t> png;
+        read_file(env("FUNEOS_SHOT_PICTURES", "") + "/flat1000.png", png, (size_t)proto::imgMaxBytes);
+        for (AppsRow& r : am.rows)
+            if (r.installed && r.id == "snake" && !png.empty())
+                r.icon = std::make_shared<const std::string>(png.begin(), png.end());
+        app.apps_model(am, 0);
+    }
     ShotSvc shot_svc;
     if (!sf.empty() && sf[0] == "svcbrowse") {
         shot_svc.how = sf.size() > 2 ? sf[2] : "hub";
@@ -3195,14 +3283,14 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         int at = 1000;
         fx ix = tok::homeTextX + fx_int(20), iy = tok::homeFirstBaseline - tok::homeBarTop + tok::homePitch * 3 / 2;
         if (how == "end") {
-            at = knob(1000, 5);
+            at = knob(1000, 6);
         } else if (how == "page") {
             at = knob(1000, 1);
             key(at, Ev::KnobSelect);
         } else if (how == "fling") {
             at = drag(1000, 150, 250, line(150, 250, 150, 205, 3));
         } else if (how == "flingback") {
-            at = knob(1000, 5) + 600;
+            at = knob(1000, 6) + 600;
             at = drag(at, 150, 150, line(150, 150, 150, 195, 3));
         } else if (how == "press") {
             acts.push_back({1000, [&app, ix, iy](int t) { app.event({Ev::TouchDown, t, ix, iy}, t); }});
@@ -3211,15 +3299,97 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             at = drag(1300, 150, 250, line(150, 250, 150, 205, 3));
         } else if (how == "saver") {
             tap(1000, fx_int(20), fx_int(30));
-            at = knob(1200, 5) + 600 + (int)(tok::settings_saverStart >> kFxBits) * 1000;
+            at = knob(1200, 6) + 600 + (int)(tok::settings_saverStart >> kFxBits) * 1000;
         }
         end = at + num(1, 1000);
+    } else if (kind == "apps") {
+        std::string how = f.size() > 2 ? f[2] : "rows";
+        bool walk = how != "home" && how != "homeempty" && how != "linkask";
+        int at = how == "linkask" ? 1000 : knob(1000, 4) + 120;
+        if (walk) {
+            key(at, Ev::KnobSelect);
+            at += 1800;
+        }
+        auto pick = [&](int row) {
+            if (row > 0)
+                at = knob(at, row) + 300;
+            key(at, Ev::KnobSelect);
+            at += 800;
+        };
+        if (how == "removeplaying")
+            acts.push_back({500, [&player](int) {
+                                TrackView v;
+                                v.path = svc_track_path("tidal", 1);
+                                v.service = "tidal";
+                                v.kind = RemoteKind::Service;
+                                v.title = "Low Sun";
+                                v.artist = "Harbor";
+                                v.artists = {"Harbor"};
+                                v.dur_ms = 245000;
+                                player.play({player.remote().add(RemoteKind::Service, v)}, 0);
+                            }});
+        if (how == "streamtoast")
+            pick(0);
+        if (how == "stopped")
+            pick(2);
+        else if (how == "newer")
+            pick(6);
+        else if (how == "install" || how == "longname")
+            pick(4);
+        else if (how == "longnamecancel") {
+            pick(4);
+            at = knob(at, 1) + 300;
+        } else if (how == "update")
+            pick(5);
+        else if (how == "many")
+            at = knob(at, 8) + 600;
+        else if (how == "installing" || how == "offer")
+            at = knob(at, 4) + 600;
+        else if (how == "updating")
+            at = knob(at, 2) + 600;
+        if (how == "remove" || how == "clear" || how == "helpersheet" || how == "removeplaying") {
+            if (how == "remove" || how == "clear")
+                at = knob(at, 1) + 300;
+            acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+            at += 800;
+            if (how == "clear")
+                at = knob(at, 1) + 300;
+            if (how != "helpersheet") {
+                key(at, Ev::KnobSelect);
+                at += 800;
+            }
+        }
+        if (how == "sheet") {
+            at = knob(at, 1) + 300;
+            acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+            at += 800;
+        } else if (how == "installerror") {
+            acts.push_back({at, [&app](int t) {
+                                AppsDone d;
+                                d.id = "maze";
+                                d.name = "MAZE";
+                                d.word = "signature";
+                                app.apps_done(d, t);
+                            }});
+            at += 800;
+        } else if (how == "pushed") {
+            acts.push_back({at, [&app](int t) {
+                                AppsDone d;
+                                d.id = "tanks";
+                                d.name = "TANKS";
+                                d.ok = true;
+                                d.link = true;
+                                app.apps_done(d, t);
+                            }});
+            at += 800;
+        }
+        end = at + num(1, 500);
     } else if (kind == "svcpage") {
         std::string how = f.size() > 2 ? f[2] : "rows";
         bool clear = how == "clear" || how == "longclear" || how == "notinfwclear";
         int at = 1000;
         if (how == "settings" || how == "settingsoff") {
-            at = knob(1000, how == "settings" ? 5 : 4) + 120;
+            at = knob(1000, how == "settings" ? 6 : 5) + 120;
             key(at, Ev::KnobSelect);
             at += 1800;
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Streaming, t); }});
@@ -3258,7 +3428,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 app.set_wifi(&shot_wifi_send);
                 acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
             }
-            at = knob(1000, how == "setoff" ? 4 : 5);
+            at = knob(1000, how == "setoff" ? 5 : 6);
             key(at, Ev::KnobSelect);
             at += 1800;
             acts.push_back({at, [&app](int t) {
@@ -3468,7 +3638,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             app.set_wifi(&shot_wifi_send);
             acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
         }
-        int at = knob(1000, 5);
+        int at = knob(1000, 6);
         key(at, Ev::KnobSelect);
         at += 1800;
         acts.push_back({at, [&app](int t) {
@@ -3824,7 +3994,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         app.set_sys(&shot_sys);
         app.set_rescan([] { return 1u; });
         app.set_rebuild([] { return 1u; });
-        int at = knob(1000, 4) + 120;
+        int at = knob(1000, 5) + 120;
         key(at, Ev::KnobSelect);
         at += 1800;
         acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Rescan, t); }});
@@ -3844,7 +4014,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         std::string how = f.size() > 2 ? f[2] : "";
         bool vol = f[1].size() > 4 && f[1].compare(f[1].size() - 4, 4, "+vol") == 0;
         int found = !how.empty() && isdigit((unsigned char)how[0]) ? num(2, 1234) : 1234;
-        int at = knob(1000, 4) + 120;
+        int at = knob(1000, 5) + 120;
         key(at, Ev::KnobSelect);
         at += 1800;
         acts.push_back({at, [&app, &shot_sys, how, found](int t) {
@@ -3868,7 +4038,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             end += 400;
         }
     } else if (kind == "settings") {
-        int at = knob(1000, 4) + 120;
+        int at = knob(1000, 5) + 120;
         key(at, Ev::KnobSelect);
         at += 1800;
         std::string how = f.size() > 2 ? f[2] : "";
@@ -4483,7 +4653,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         int at = has("album") ? detail(kAlbumPivot, "1") : now_playing(kAlbumPivot, 1);
         end = at + num(1, 1000);
     } else if (kind == "eq" || kind == "eqkbd") {
-        int at = knob(1000, 4) + 120;
+        int at = knob(1000, 5) + 120;
         key(at, Ev::KnobSelect);
         at += 1800;
         std::string how = f.size() > 2 ? f[2] : "";
@@ -4805,7 +4975,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             at = 2600;
             key(at, Ev::PowerHold);
         } else if (what == "display" || what == "settings" || what == "trip" || what == "liveon") {
-            at = knob(1000, 4) + 120;
+            at = knob(1000, 5) + 120;
             key(at, Ev::KnobSelect);
             at += 1800;
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::NavBar, t); }});
@@ -5005,7 +5175,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             acts.push_back({3000, [&](int t) { app.back(t); }});
         end = 3000 + num(1, 0);
     } else if ((kind == "t3" || kind == "t4") && f.size() > 2 && f[2] == "settings") {
-        int at = knob(1000, 4) + 120;
+        int at = knob(1000, 5) + 120;
         key(at, Ev::KnobSelect);
         at += 1800;
         acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Eq, t); }});
@@ -5893,7 +6063,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                                     app.event({Ev::PowerHoldShort, t}, t);
                                 }});
         } else if (c == "reopen") {
-            int at = knob(1000, 4) + 120;
+            int at = knob(1000, 5) + 120;
             key(at, Ev::KnobSelect);
             at += 1800;
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::DateTime, t); }});
@@ -6014,7 +6184,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                                 m.companion = true;
                                 app.bt_model(m, t);
                             }});
-            at = knob(1000, 4) + 120;
+            at = knob(1000, 5) + 120;
             key(at, Ev::KnobSelect);
             at += 1800;
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::CompanionPair, t); }});
@@ -6152,7 +6322,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         } else if (item == "wifi") {
             app.set_wifi(&shot_wifi_send);
             acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("starting"), t); }});
-            at = knob(1000, 4) + 120;
+            at = knob(1000, 5) + 120;
             key(at, Ev::KnobSelect);
             at += 1800;
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Wifi, t); }});
@@ -6203,7 +6373,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         int at = 0;
         std::function<void(fx&, fx&)> where;
         auto settings = [&]() {
-            int a = knob(1000, 4) + 120;
+            int a = knob(1000, 5) + 120;
             key(a, Ev::KnobSelect);
             return a + 1800;
         };
@@ -6688,7 +6858,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                                 }});
             };
             pair_model(0, false, false, false);
-            int at = knob(1000, 4) + 120;
+            int at = knob(1000, 5) + 120;
             key(at, Ev::KnobSelect);
             at += 1800;
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::CompanionPair, t); }});
@@ -6760,7 +6930,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         int ms = num(1, 500), at = 1600;
         bool pass = how.rfind("pass", 0) == 0;
         if (how == "row" || how == "devecho") {
-            int s = knob(1000, 4) + 120;
+            int s = knob(1000, 5) + 120;
             key(s, Ev::KnobSelect);
             s += 1800;
             acts.push_back({s, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::KeyboardTest, t); }});
@@ -6877,7 +7047,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }
         app.set_wifi(&shot_wifi_send);
         acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("starting"), t); }});
-        int at = knob(1000, 4) + 120;
+        int at = knob(1000, 5) + 120;
         key(at, Ev::KnobSelect);
         at += 1800;
         acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Wifi, t); }});
@@ -7091,7 +7261,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         s.dop = state == "dop";
         s.rate = s.dop ? 176400 : num(4, 44100);
         acts.push_back({4000, [&app, s](int) { app.set_usb_dac(s); }});
-        int at = knob(1000, 4) + 120;
+        int at = knob(1000, 5) + 120;
         key(at, Ev::KnobSelect);
         at += 1800;
         acts.push_back({at, [&app](int t) { app.settings_page().switch_pivot((int)SettingsPage::Pivot::Connect, t); }});
@@ -8025,7 +8195,8 @@ int main(int argc, char** argv)
     SvcLink link_svc;
     link_svc.m = svc.get();
     link_svc.clock = [] { return now_ns() / 1000000; };
-    uint32_t svc_views_rev = 0, svc_prefs_rev = 0;
+    uint32_t svc_views_rev = 0, svc_prefs_rev = 0, svc_apps_rev = 0;
+    AppsIcons apps_icons;
     if (svc) {
         StreamModel sm;
         svc_stream_send.sync(prefs.get().streaming, sm, start_ms);
@@ -8036,6 +8207,9 @@ int main(int argc, char** argv)
         app.stream_model(sm, start_ms);
         svc_views_rev = svc_stream_send.rev;
         app.svc_model(svc_views(*svc, svc_stream_send), start_ms);
+        app.set_apps_send(&svc_stream_send);
+        app.apps_model(svc_apps_model(*svc, apps_icons), start_ms);
+        svc_apps_rev = svc->rev();
     }
 #endif
     app.set_rescan([&library] { return library.rescan(); });
@@ -8907,6 +9081,13 @@ int main(int argc, char** argv)
             svc_views_rev = svc_stream_send.rev;
             svc_prefs_rev = svc_stream_send.prefs_rev;
             app.svc_model(svc_views(*svc, svc_stream_send), nms);
+        }
+        if (svc)
+            for (const AppsDone& d : svc_apps_done(*svc))
+                app.apps_done(d, nms);
+        if (svc && svc->rev() != svc_apps_rev) {
+            svc_apps_rev = svc->rev();
+            app.apps_model(svc_apps_model(*svc, apps_icons), nms);
         }
 #endif
         app.set_led(led.writable());

@@ -2,8 +2,11 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 #include <sys/types.h>
 
 #include "builtin.h"
@@ -72,6 +75,8 @@ using SvcProgress = std::function<void(uint64_t done, uint64_t total)>;
 class SvcInstalls {
 public:
     SvcInstalls(const std::string& dir, const SvcImage& img) : dir_(dir), img_(img) { }
+    std::map<std::pair<std::string, uint8_t>, uint32_t>
+    floor_versions(const std::vector<std::pair<std::string, uint8_t>>& keys) const;
 
     void set_image_version(std::function<uint32_t(const std::string&)> f) { image_version_ = std::move(f); }
     SvcSig check(int src, const SvcClaim& claim, SvcHeader& out, SvcRoom* room = nullptr,

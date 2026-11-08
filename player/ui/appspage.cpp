@@ -1,0 +1,297 @@
+#include "appspage.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <iterator>
+
+#include "../core/gesture.h"
+#include "../gfx/wrap.h"
+#include "../lib/arena.h"
+#include "../lib/art.h"
+#include "accent.h"
+#include "rows.h"
+#include "size.h"
+
+namespace fd {
+
+namespace {
+
+int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
+
+uint64_t hash_id(const std::string& s)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned char ch : s)
+        h = (h ^ ch) * 1099511628211ull;
+    return h | 1;
+}
+
+}
+
+void AppRows::fill(int row, Row& out) const
+{
+    const AppsRow& r = v[(size_t)row];
+    out.kind = Row::Item;
+    out.primary = r.name;
+    out.secondary = r.word;
+}
+
+uint64_t AppRows::key(int row, int) const
+{
+    const AppsRow& r = v[(size_t)row];
+    return hash_id(r.installed ? r.id : r.file);
+}
+
+bool AppRows::find(uint64_t k, int& row, int& col) const
+{
+    for (int r = 0; r < count(); r++)
+        if (key(r, 0) == k) {
+            row = r;
+            col = 0;
+            return true;
+        }
+    return false;
+}
+
+void AppsPage::start()
+{
+    chrome_.measure(fonts_, "apps", {});
+    list_.attach(&rows_, kept_u(tok::detailRow), tok::page_contentTop, content_bottom());
+    list_.press_rows = true;
+}
+
+void AppsPage::open(int64_t now)
+{
+    pick_ = -1;
+    list_.reset_model(&rows_, now, 0);
+    if (rows_.count())
+        list_.set_focus(0, 0, now, false);
+    list_.scroll().set(0);
+    dirty_ = true;
+}
+
+void AppsPage::set_rows(const std::vector<AppsRow>& rows, int64_t now)
+{
+    if (rows == rows_.v)
+        return;
+    bool same = rows.size() == rows_.v.size();
+    for (size_t i = 0; same && i < rows.size(); i++)
+        same = rows[i].id == rows_.v[i].id && rows[i].file == rows_.v[i].file;
+    uint64_t key = list_.model() && rows_.count() ? list_.focus_key() : 0;
+    const AppsRow* was = focused();
+    std::string was_id = was && !was->installed ? was->id : std::string();
+    rows_.v = rows;
+    int fr, fc;
+    if (!was_id.empty() && !rows_.find(key, fr, fc))
+        for (const AppsRow& r : rows_.v)
+            if (r.installed && r.id == was_id)
+                key = hash_id(r.id);
+    if (!list_.model())
+        return;
+    if (!same) {
+        pick_ = -1;
+        list_.reset_model(&rows_, now, key);
+    }
+    list_.invalidate();
+    dirty_ = true;
+}
+
+const AppsRow* AppsPage::focused() const
+{
+    int r = list_.focus_row();
+    return r >= 0 && r < rows_.count() ? &rows_.v[(size_t)r] : nullptr;
+}
+
+const AppsRow* AppsPage::picked() const
+{
+    return pick_ >= 0 && pick_ < rows_.count() ? &rows_.v[(size_t)pick_] : nullptr;
+}
+
+bool AppsPage::has_icon(const std::string& id) const
+{
+    auto it = icons_.find(id);
+    return it != icons_.end() && it->second.ok;
+}
+
+void AppsPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
+{
+    (void)now;
+    snap_ = std::move(s);
+}
+
+Rect AppsPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
+
+void AppsPage::prepare()
+{
+    int lo = std::max(0, list_.first_visible() - kAheadRows);
+    int hi = std::min(rows_.count() - 1, list_.last_visible() + kAheadRows);
+    for (auto it = icons_.begin(); it != icons_.end();) {
+        bool kept = false;
+        for (int r = lo; r <= hi; r++)
+            kept = kept || (rows_.v[(size_t)r].id == it->first && rows_.v[(size_t)r].icon == it->second.png);
+        it = kept ? std::next(it) : icons_.erase(it);
+    }
+    for (int i = lo; i <= hi; i++) {
+        const AppsRow& r = rows_.v[(size_t)i];
+        if (!r.installed || !r.icon || r.icon->empty() || icons_.count(r.id))
+            continue;
+        Icon& ic = icons_[r.id];
+        ic.png = r.icon;
+        Arena arena;
+        Thumbs th;
+        th.want = 1u;
+        std::string why;
+        if (arena.init(kBtArtArena) &&
+            decode_art_mem((const uint8_t*)r.icon->data(), r.icon->size(), arena, th, &why) == ArtStatus::Ok &&
+            th.px[0] > 0 && !th.mem[0].empty()) {
+            thumb_image(th.mem[0].data(), th.px[0], ic.img);
+            ic.ok = true;
+        } else {
+            fprintf(stderr, "funeos: apps: %s icon not decoded: %s\n", r.id.c_str(), why.c_str());
+        }
+        dirty_ = true;
+        return;
+    }
+}
+
+void AppsPage::drop_icons() { icons_.clear(); }
+
+const Image* AppsPage::icon(const AppsRow& r) const
+{
+    auto it = icons_.find(r.id);
+    return it != icons_.end() && it->second.ok && it->second.png == r.icon ? &it->second.img : nullptr;
+}
+
+void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t now)
+{
+    Scope scope(Fit::Std, "apps.rows");
+    int side = std_px(tok::tileL), x = px(tok::hubEdge);
+    Rect art{x, top, x + side, top + side};
+    const Image* img = icon(r);
+    auto ic = icons_.find(r.id);
+    bool missing = !r.icon || (ic != icons_.end() && ic->second.png == r.icon && !ic->second.ok);
+    if (!draw_art_tile(c, fonts_, img, missing, r.name, art, 0, list_.press_frame(row, 0, now)))
+        retry_ = true;
+    TextStyle ts = kept_text(role::detailTitle).style();
+    int tx = px(tok::detailTextX);
+    int dot = fx_round(fx_mul(tok::capHeight, fx_int(role::detailTitle.style().px)));
+    int cap = fx_round(fx_mul(tok::capHeight, fx_int(ts.px)));
+    int stroke = std::max(1, dot * px(tok::ringStrokeFocused) / px(tok::rowPlayRing));
+    int base = top + px(tok::detailTitleDrop);
+    draw_centered(c, glyphs_.ring(dot, stroke), tx + dot / 2, base - (cap + 1) / 2, kWhite, alpha256(tok::alpha_full));
+    int nx64 = (tx + dot) * 64 + fonts_.width64(ts, " "), right = px(canvas_w() - tok::hubEdge);
+    std::vector<std::string> lines =
+        wrap_lines(fonts_, ts, r.name, right * 64 - nx64, (size_t)(tok::detailTitleLines >> kFxBits));
+    fx al = list_.row_alpha(row, now, tok::alpha_full, tok::alpha_high);
+    Rect clip{tx, top, right, top + px(tok::detailRow)};
+    fx pitch = size_large() ? tok::detailTitlePitchLarge : tok::detailTitlePitch;
+    fx subp = size_large() ? tok::detailSubPitchLarge : tok::detailSubPitch;
+    PressGlow* glow = list_.glow(row, now);
+    std::vector<GlowText> gt;
+    for (size_t i = 0; glow && i < lines.size(); i++)
+        gt.push_back({ts, lines[i], nx64, top + px(tok::detailTitleDrop + (fx)i * pitch)});
+    if (glow && !glow->draw(c, fonts_, gt, clip, {}, now))
+        retry_ = true;
+    for (size_t i = 0; i < lines.size(); i++)
+        if (!draw_clipped(c, fonts_, ts, lines[i], nx64, top + px(tok::detailTitleDrop + (fx)i * pitch), alpha256(al),
+                          clip))
+            retry_ = true;
+    if (r.word.empty())
+        return;
+    int n = std::max<int>(1, (int)lines.size());
+    int sub = top + px(tok::detailTitleDrop + (n - 1) * pitch + subp);
+    if (!draw_clipped(c, fonts_, kept_text(role::detailSub).style(), r.word, tx * 64, sub,
+                      alpha256(role::detailSub.alpha), {tx, top, right, top + px(tok::detailRow)}))
+        retry_ = true;
+}
+
+void AppsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+{
+    page_ground(c, content_rect());
+    if (!rows_.count()) {
+        draw_line(c, (pos64)list_.top() - list_.offset(), "no apps");
+        return;
+    }
+    bool bar = !hide_focus;
+    if (bar) {
+        int y = px64((pos64)list_.top() + list_.bar_top(now) - list_.offset());
+        fx pitch = to_std(list_.pitch());
+        Scope scope(Fit::Std, "apps.rows");
+        draw_focus_bar(c, y, pitch);
+    }
+    for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
+        int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
+        draw_row(c, rows_.v[(size_t)r], top, r, now);
+    }
+}
+
+void AppsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
+{
+    retry_ = false;
+    c.set_clip(kScreen);
+    page_ground(c, kScreen);
+    if (!bare && !chrome_.draw(c, fonts_, now))
+        retry_ = true;
+    c.set_clip(content_rect());
+    draw_content(c, now, hide_focus);
+    paint_thumb(c, now);
+    drawn_off_ = list_.offset();
+    c.set_clip(kScreen);
+    drawn_at_ = now;
+    dirty_ = retry_;
+}
+
+bool AppsPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
+{
+    tracks.clear();
+    start = 0;
+    return false;
+}
+
+DetailPage::Act AppsPage::event(const Event& e, int64_t now)
+{
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        list_.move(e.kind == Ev::KnobCw ? 1 : -1, now);
+        return Act::None;
+    case Ev::KnobSelect:
+        pick_ = list_.focus_row();
+        return picked() ? Act::Open : Act::None;
+    case Ev::TouchDown:
+        touch_down_ = true;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        touch_list_ = e.y >= tok::page_contentTop;
+        if (touch_list_) {
+            int row;
+            list_touch(e, now, row);
+        }
+        return Act::None;
+    case Ev::TouchMove:
+        if (touch_list_) {
+            int row;
+            list_touch(e, now, row);
+        }
+        return Act::None;
+    case Ev::TouchUp: {
+        if (!touch_down_)
+            return Act::None;
+        touch_down_ = false;
+        if (touch_list_) {
+            touch_list_ = false;
+            int row;
+            list_touch(e, now, row);
+            pick_ = row;
+            return picked() ? Act::Open : Act::None;
+        }
+        if (touch_tap(touch_x_, touch_y_, e.x, e.y) && chrome_.header_hit(touch_x_, touch_y_))
+            return Act::Back;
+        return Act::None;
+    }
+    default:
+        return Act::None;
+    }
+}
+
+}

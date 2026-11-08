@@ -1314,9 +1314,7 @@ bool SvcManager::start(int64_t now)
     }
     epoll_set(ep_, EPOLL_CTL_ADD, io_fd_);
     if (o_.verifier) {
-        Job l;
-        l.kind = Job::List;
-        post(std::move(l));
+        post_list();
         Job j;
         j.kind = Job::Clean;
         post(std::move(j));
@@ -1708,11 +1706,13 @@ SvcInfo SvcManager::info(const std::string& id) const
     i.order = ord != orders_.end() ? ord->second : 0;
     auto pd = pends_.find(id);
     i.update_pending = pd != pends_.end() && pd->second.due && installing_ != id;
-    i.installing = installing_ == id || (pd != pends_.end() && pd->second.posted);
+    i.installing = installing_ == id || (pd != pends_.end() && pd->second.posted) || listing_.count(id);
     i.removing_app = removing_.count(id) != 0;
     if (installing_ == id) {
         i.progress_done = progress_done_.load();
         i.progress_total = progress_total_.load();
+    } else if (listing_.count(id)) {
+        i.progress_done = i.progress_total = 1;
     }
     auto it = slots_.find(id);
     if (it != slots_.end()) {
@@ -3959,13 +3959,14 @@ void SvcManager::take_done(int64_t now)
         }
         case Job::List:
             if (o_.installs && d.epoch != o_.installs->epoch()) {
-                Job l;
-                l.kind = Job::List;
-                post(std::move(l));
+                post_list();
                 break;
             }
             builtin_ = std::move(d.listed);
             listed_ = true;
+            listing_.clear();
+            floors_ = std::move(d.floors);
+            offer_rels();
             rev_++;
             installed_ids_.clear();
             orders_.clear();
@@ -4005,9 +4006,7 @@ void SvcManager::take_done(int64_t now)
         case Job::Clean:
             cleaned_ = true;
             if (o_.installs) {
-                Job l;
-                l.kind = Job::List;
-                post(std::move(l));
+                post_list();
             }
             if (o_.installs)
                 for (const std::string& id : o_.installs->installed()) {
@@ -4361,6 +4360,8 @@ void SvcManager::io_loop()
             d.epoch = o_.installs ? o_.installs->epoch() : 0;
             if (!quit_.load())
                 d.listed = o_.verifier->list();
+            if (o_.installs && !quit_.load())
+                d.floors = o_.installs->floor_versions(j.floor_keys);
             break;
         case Job::Forget: {
             if (j.uid >= 0) {
@@ -4650,6 +4651,31 @@ void SvcManager::writer_loop()
                     wake_main();
                 }
         }
+    }
+}
+
+void SvcManager::post_list()
+{
+    Job l;
+    l.kind = Job::List;
+    for (const SvcOffer& o : offers_) {
+        std::pair<std::string, uint8_t> k{o.id, o.major};
+        if (std::find(l.floor_keys.begin(), l.floor_keys.end(), k) == l.floor_keys.end())
+            l.floor_keys.push_back(std::move(k));
+    }
+    post(std::move(l));
+}
+
+void SvcManager::offer_rels()
+{
+    for (SvcOffer& o : offers_) {
+        const SvcManifest* m = manifest(o.id);
+        auto f = floors_.find({o.id, o.major});
+        bool low = o.floor || (f != floors_.end() && o.version < f->second);
+        o.rel = low                     ? SvcOfferRel::NotNewer
+                : !m                    ? SvcOfferRel::New
+                : o.version > m->version ? SvcOfferRel::Newer
+                                         : SvcOfferRel::NotNewer;
     }
 }
 
@@ -6519,6 +6545,7 @@ void SvcManager::apps_hash(Job& j, Done& d)
                 o.id = h.st.app;
                 o.name = h.manifest.name;
                 o.version = h.st.version;
+                o.major = h.st.major;
                 o.size = (uint64_t)st.st_size;
                 o.mtime = (int64_t)st.st_mtime;
                 o.kind = h.st.kind;
@@ -6530,7 +6557,8 @@ void SvcManager::apps_hash(Job& j, Done& d)
                     o.misfit = w ? w : "update needed";
                 if (o.misfit.empty() && o.kind == sp::val::KIND::canvas && o_.canvas_host.empty())
                     o.misfit = "newer firmware";
-                if (s == SvcSig::Floor || s == SvcSig::Minimum)
+                o.floor = s == SvcSig::Floor || s == SvcSig::Minimum;
+                if (o.floor)
                     o.rel = SvcOfferRel::NotNewer;
                 out.push_back(o);
             } else if (!offer && s != SvcSig::Io) {
@@ -6611,6 +6639,8 @@ void SvcManager::apps_hash(Job& j, Done& d)
             memcpy(d.sha, j.claim.sha, sig::kShaLen);
             memcpy(d.key_id, h.st.id, sig::kIdLen);
             d.store_format = h.manifest.store_format;
+        } else {
+            d.manifest = h.manifest;
         }
     }
 }
@@ -6776,11 +6806,7 @@ void SvcManager::apps_done(Done& d, int64_t now)
         if (!d.ok || d.key != card_key_)
             break;
         offers_ = std::move(d.offers);
-        for (SvcOffer& o : offers_) {
-            const SvcManifest* m = manifest(o.id);
-            if (o.rel != SvcOfferRel::NotNewer)
-                o.rel = !m ? SvcOfferRel::New : o.version > m->version ? SvcOfferRel::Newer : SvcOfferRel::NotNewer;
-        }
+        offer_rels();
         rev_++;
         if (o_.dev_auto)
             for (const SvcOffer& o : offers_)
@@ -6840,9 +6866,8 @@ void SvcManager::apps_done(Done& d, int64_t now)
             ev.kind = SvcAppEventKind::Installed;
             ev.reason = d.name;
             push_event(std::move(ev));
-            Job l;
-            l.kind = Job::List;
-            post(std::move(l));
+            listing_.insert(d.id);
+            post_list();
             fprintf(stderr, "funeos: svc: %s %u installed\n", d.id.c_str(), d.version);
         } else {
             fprintf(stderr, "funeos: svc: %s not installed, %s\n", d.id.c_str(), res.word.c_str());
@@ -6871,9 +6896,7 @@ void SvcManager::apps_done(Done& d, int64_t now)
             x.id = d.id;
             post(std::move(x));
         }
-        Job l;
-        l.kind = Job::List;
-        post(std::move(l));
+        post_list();
         if (d.update)
             clear(d.id);
         rev_++;
@@ -6949,6 +6972,8 @@ void SvcManager::apps_done(Done& d, int64_t now)
             SvcInstallResult res;
             res.id = d.id;
             res.word = install_word(d.sig);
+            if (const char* w = svc_fit_word(d.manifest, d.fit))
+                res.fit_word = w;
             stage_.word = res.word;
             stage_.sig = d.sig;
             log_info("funeos: svc: %s stage %u refused, %s\n", d.id.c_str(), stage_.seq, res.word.c_str());
@@ -7011,9 +7036,7 @@ void SvcManager::apps_done(Done& d, int64_t now)
                 s.why.clear();
             }
         }
-        Job l;
-        l.kind = Job::List;
-        post(std::move(l));
+        post_list();
         rev_++;
         break;
     }
@@ -7158,17 +7181,26 @@ void SvcManager::apps_wiped(const std::string& id)
 
 std::vector<SvcOffer> SvcManager::offers() const { return offers_; }
 
-uint32_t SvcManager::install_card(const std::string& file, int64_t now)
+uint32_t SvcManager::install_card(const std::string& file, int64_t now, std::string* why)
 {
     (void)now;
     auto o = std::find_if(offers_.begin(), offers_.end(), [&](const SvcOffer& x) { return x.file == file; });
-    if (!o_.installs || o == offers_.end() || removing_.count(o->id) || pends_.count(o->id))
+    const char* no = !o_.installs ? "no installs"
+                     : o == offers_.end() ? "no offer"
+                     : removing_.count(o->id) ? "removing"
+                     : pends_.count(o->id) || listing_.count(o->id) ? "pending"
+                     : !o->misfit.empty() ? "misfit"
+                                          : nullptr;
+    if (no && why)
+        *why = no;
+    if (no && strcmp(no, "misfit"))
         return 0;
     if (!o->misfit.empty()) {
         SvcInstallResult res;
         res.id = o->id;
         res.file = file;
         res.word = "fit";
+        res.fit_word = o->misfit;
         installs_out_.push_back(std::move(res));
         rev_++;
         return 0;

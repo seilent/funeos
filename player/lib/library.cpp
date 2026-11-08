@@ -22,6 +22,12 @@
 
 namespace fd {
 
+std::string size_mb_word(uint64_t bytes)
+{
+    uint64_t tenths = (bytes + 50000) / 100000;
+    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " mb";
+}
+
 namespace {
 
 constexpr size_t kNewest = (size_t)(tok::history_rows >> 16);
@@ -918,10 +924,8 @@ std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::stri
         snprintf(d, sizeof d, "%u:%02u", t.dur_ms / 60000, t.dur_ms / 1000 % 60);
         out.push_back(d);
     }
-    if (rec.size >= 0) {
-        uint64_t tenths = ((uint64_t)rec.size + 50000) / 100000;
-        out.push_back(std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " mb");
-    }
+    if (rec.size >= 0)
+        out.push_back(size_mb_word((uint64_t)rec.size));
     path = rec.path;
     return out;
 }

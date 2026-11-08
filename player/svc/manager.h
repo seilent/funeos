@@ -146,11 +146,13 @@ struct SvcOffer {
     int64_t mtime = 0;
     uint8_t kind = 0;
     SvcOfferRel rel = SvcOfferRel::New;
+    uint8_t major = 0;
+    bool floor = false;
     uint8_t sha[sig::kShaLen] = {};
 };
 
 struct SvcInstallResult {
-    std::string id, file, word;
+    std::string id, file, word, fit_word;
     bool ok = false, update = false;
     uint64_t short_by = 0, prune_floor = 0;
 };
@@ -306,7 +308,7 @@ public:
     void canvas_pause(const std::string& id, bool on, int64_t now);
     std::vector<SvcAppEvent> take_app_events();
     std::vector<SvcOffer> offers() const;
-    uint32_t install_card(const std::string& file, int64_t now);
+    uint32_t install_card(const std::string& file, int64_t now, std::string* why = nullptr);
     bool remove_app(const std::string& id, bool all, int64_t now);
     std::vector<SvcInstallResult> take_installs();
     bool app_icon(const std::string& id, std::string& png) const;
@@ -571,6 +573,7 @@ private:
         std::vector<std::string> paths;
         std::vector<uint64_t> ids, want;
         std::vector<std::pair<uint64_t, uint64_t>> seed;
+        std::vector<std::pair<std::string, uint8_t>> floor_keys;
         std::string ref;
         SvcClaim claim;
         bool hold = false, update = false, all = false;
@@ -598,6 +601,7 @@ private:
         int line = 0;
         std::vector<std::pair<std::string, std::string>> kv;
         std::vector<SvcOffer> offers;
+        std::map<std::pair<std::string, uint8_t>, uint32_t> floors;
         SvcSig sig = SvcSig::Io;
         SvcStageErr stage = SvcStageErr::Ok;
         uint32_t store_format = 0;
@@ -688,6 +692,8 @@ private:
     void io_loop();
     void hash_loop();
     void stage_loop();
+    void offer_rels();
+    void post_list();
     void stage_io(Job& j, Done& d);
     void writer_loop();
     void wake_writer();
@@ -775,7 +781,8 @@ private:
     std::vector<SvcAppEvent> app_events_;
     std::vector<SvcOffer> offers_;
     std::map<std::string, Pend> pends_;
-    std::set<std::string> removing_, gone_, copies_, windows_, installed_ids_, restoring_;
+    std::set<std::string> removing_, gone_, copies_, windows_, installed_ids_, restoring_, listing_;
+    std::map<std::pair<std::string, uint8_t>, uint32_t> floors_;
     std::map<std::string, uint32_t> orders_;
     std::vector<SvcOffer> hash_offers_, hash_refused_;
     std::vector<SvcInstallResult> installs_out_;

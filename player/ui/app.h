@@ -39,6 +39,7 @@
 #include "btstate.h"
 #include "hub.h"
 #include "albcol.h"
+#include "appspage.h"
 #include "detail.h"
 #include "eqpage.h"
 #include "frame.h"
@@ -71,7 +72,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol, Apps };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 
@@ -194,6 +195,7 @@ public:
     PlaylistsPage& playlists_page() { return playlists_; }
     ListPage& list_page() { return list_page_; }
     StreamPage& stream_page() { return stream_page_; }
+    AppsPage& apps_page() { return apps_page_; }
     SvcPage& svc_page() { return svc_page_; }
     SvcPage& svc_artist() { return svc_artist_; }
     SvcPage& svc_album() { return svc_album_; }
@@ -741,6 +743,10 @@ public:
     void set_dev_keyboard(bool on) { dev_kbd_ = on; }
     void set_stream_send(StreamSend* s) { stream_send_ = s; }
     void stream_model(const StreamModel& m, int64_t now);
+    void set_apps_send(AppsSend* s) { apps_send_ = s; }
+    void apps_model(const AppsModel& m, int64_t now);
+    void apps_done(const AppsDone& d, int64_t now);
+    const AppsModel& apps() const { return apps_m_; }
     bool stream_shown() const { return stream_; }
     const std::string& stream_sub() const { return stream_sub_; }
     void set_svc_send(SvcSend* s);
@@ -756,6 +762,8 @@ public:
     bool svc_sheet_open() const { return over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value); }
     const std::vector<std::string>& svc_sheet_values() const { return svc_values_; }
     int home_items_count() const { return (int)items_.size(); }
+    const char* home_item_name(int i) const { return items_[(size_t)i].name; }
+    const char* home_item_sub(int i) const { return items_[(size_t)i].sub; }
     const Scroll& home_scroll() const { return home_scroll_; }
 
     void set_player(Player* p);
@@ -831,7 +839,8 @@ private:
 
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
-        PairAsk, BootLogo, SvcClear, SvcKeys, Rebuild, SvcRemove,
+        PairAsk, BootLogo, SvcClear, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped, AppAsk,
+        AppClear,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,
@@ -841,7 +850,7 @@ private:
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
              choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false,
-             svc = false, svc_value = false, svc_row = false, library = false, playlists = false;
+             svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -893,6 +902,14 @@ private:
     void home_show(int item);
     void home_focus_after_scroll(int64_t now);
     void stream_tick(int64_t now);
+    void apps_tick(int64_t now);
+    bool apps_waiting() const;
+    bool apps_free() const;
+    void apps_open(const AppsRow& r, int64_t now);
+    void apps_ask(const std::string& title, std::vector<std::string> leads, const std::string& yes,
+                  const std::string& no, DialogKind k, bool focus_yes, int64_t now);
+    void apps_sub();
+    std::vector<AppsRow> apps_rows() const;
     const SvcView* svc_view(const std::string& id) const;
     bool svc_gone(const std::string& id) const;
     bool svc_recent(const std::string& id) const;
@@ -922,8 +939,8 @@ private:
     void svc_sheet_menu(const SvcView& v, int64_t now);
     void svc_sheet_tick(int64_t now);
     void svc_sheet_pick(int i, int64_t now);
-    void svc_clear_ask(const std::string& name, int64_t now);
-    void svc_remove_ask(const std::string& name, int64_t now);
+    void svc_name_ask(DialogKind kind, const char* title, const std::string& name, const char* yes, const char* no,
+                      int64_t now);
     void svc_act_send(const std::string& id, const std::string& node, uint64_t key, uint8_t verb,
                       const std::string& title, int64_t now);
     void svc_logout_toast(SvcLogout r, const std::string& word, int64_t now);
@@ -964,7 +981,10 @@ private:
     void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now);
     void open_queue(int64_t now);
     void open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now,
-                     int lead = 0);
+                     int lead = 0, std::vector<std::string> wraps = {}, std::vector<std::string> subs = {},
+                     bool kept = false);
+    bool keep_dialog(int verbs, const std::vector<std::string>& wraps, const std::vector<std::string>& subs,
+                     const std::function<void()>& build, int* end);
     void go_to_album(uint32_t track, int64_t now);
     void delete_song(int64_t now);
     void delete_tick(int64_t now);
@@ -2289,6 +2309,16 @@ private:
     PairPage pair_page_;
     WifiPage wifi_page_;
     StreamPage stream_page_;
+    AppsPage apps_page_;
+    AppsSend* apps_send_ = nullptr;
+    AppsModel apps_m_;
+    std::string apps_sub_ = "no apps", apps_target_, apps_file_, apps_ask_id_;
+    std::vector<uint8_t> apps_sha_, apps_asked_sha_;
+    std::string apps_asked_;
+    std::vector<std::vector<std::string>> apps_errors_;
+    bool apps_streaming_ = false;
+    std::set<std::string> apps_carded_;
+    int64_t apps_ask_by_ = -1;
     SvcPage svc_page_, svc_artist_, svc_album_;
     SvcLoginPage svc_login_;
     SvcSend* svc_send_ = nullptr;

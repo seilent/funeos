@@ -403,6 +403,17 @@ bool Menu::title_hit(fx x, fx y) const
     return px_x >= title_rect_.x0 && px_x < title_rect_.x1 && px_y >= title_rect_.y0 && px_y < title_rect_.y1;
 }
 
+int Menu::dialog_end(Fonts& f, int rows, const std::vector<std::string>& wraps, const std::vector<std::string>& subs)
+{
+    int is = sz().dialogItem.style().px, cs = sz().listCount.style().px;
+    int end = px(tok::contentTop) + rows * px(sz().settingsPitch);
+    for (const std::string& w : wraps)
+        end += w.empty() ? 0 : f.ascent(is) + f.descent(is);
+    for (const std::string& t : subs)
+        end += t.empty() ? 0 : f.ascent(cs) + f.descent(cs);
+    return end;
+}
+
 fx Menu::row_pitch() const { return kept_ ? kept_u(sz().settingsPitch) : sz().settingsPitch; }
 
 int Menu::row_at(fx y) const

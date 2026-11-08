@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <string_view>
+#include <utility>
 
 #include "util.h"
 
@@ -68,6 +69,95 @@ bool offset(std::string_view t, int64_t& ms)
     return true;
 }
 
+size_t next_stamp(std::string_view line, size_t i)
+{
+    size_t j = i;
+    while (j < line.size() && (unsigned char)line[j] <= ' ')
+        j++;
+    if (j == i || j >= line.size() || line[j] != '[')
+        return i;
+    size_t e = line.find(']', j);
+    int64_t v;
+    return e != std::string_view::npos && stamp(line.substr(j + 1, e - j - 1), v) ? j : i;
+}
+
+bool word_stamp(std::string_view s, size_t k, size_t& e, int64_t& ms)
+{
+    char close = s[k] == '<' ? '>' : ']';
+    size_t j = k + 1;
+    while (j < s.size() && ((s[j] >= '0' && s[j] <= '9') || s[j] == ':' || s[j] == '.'))
+        j++;
+    if (j >= s.size() || s[j] != close || !stamp(s.substr(k + 1, j - k - 1), ms))
+        return false;
+    e = j + 1;
+    return true;
+}
+
+int32_t strip(std::string_view s, const std::vector<int64_t>& stamps, std::string& text, std::vector<LrcWord>& words)
+{
+    std::vector<std::pair<uint32_t, int64_t>> at;
+    std::string gap;
+    int64_t first = -1, last = -1;
+    bool pend = false;
+    size_t k = 0;
+    while (k < s.size() && (unsigned char)s[k] <= ' ')
+        k++;
+    while (k < s.size()) {
+        unsigned char c = (unsigned char)s[k];
+        size_t e = 0;
+        int64_t v = 0;
+        if ((c == '<' || c == '[') && word_stamp(s, k, e, v)) {
+            if (first < 0)
+                first = v;
+            last = v;
+            pend = true;
+            k = e;
+            continue;
+        }
+        if (c <= ' ') {
+            gap += (char)c;
+            k++;
+            continue;
+        }
+        if (!pend)
+            text += gap;
+        else if (!text.empty() && !gap.empty())
+            text += ' ';
+        gap.clear();
+        if (pend)
+            at.push_back({(uint32_t)text.size(), last});
+        pend = false;
+        text += (char)c;
+        k++;
+    }
+    if (first < 0)
+        return -1;
+    int64_t base = -1;
+    for (int64_t v : stamps)
+        if (v <= first && v > base)
+            base = v;
+    if (base < 0)
+        base = stamps[0];
+    auto rel = [base](int64_t v) { return (int32_t)std::clamp<int64_t>(v - base, 0, INT32_MAX); };
+    int32_t prev = 0;
+    for (const auto& w : at) {
+        prev = std::max(prev, rel(w.second));
+        words.push_back({w.first, prev});
+    }
+    return pend ? std::max(prev, rel(last)) : -1;
+}
+
+void rebase(LrcLine& l, int64_t by)
+{
+    std::vector<LrcWord> kept;
+    for (const LrcWord& w : l.words)
+        if (w.ms + by >= 0)
+            kept.push_back({w.byte, (int32_t)(w.ms + by)});
+    l.words = std::move(kept);
+    if (l.end_ms >= 0)
+        l.end_ms = l.end_ms + by >= 0 ? (int32_t)(l.end_ms + by) : -1;
+}
+
 bool id_tag(std::string_view t)
 {
     size_t c = t.find(':');
@@ -118,13 +208,16 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::stri
                 break;
             std::string_view tag = line.substr(i + 1, e - i - 1);
             int64_t v;
-            if (stamp(tag, v))
+            bool timed = stamp(tag, v);
+            if (timed)
                 stamps.push_back(v);
             else if (offset(tag, v))
                 shift = v;
             i = e + 1;
             tags++;
             ids += id_tag(tag);
+            if (timed)
+                i = next_stamp(line, i);
         }
         if (stamps.empty()) {
             std::string rest = trim(line.substr(i));
@@ -132,12 +225,15 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::stri
                 plain->push_back(tags ? trim(line) : rest);
             continue;
         }
-        std::string words = trim(line.substr(i));
+        std::string line_text;
+        std::vector<LrcWord> words;
+        int32_t end_ms = strip(line.substr(i), stamps, line_text, words);
+        size_t cost = line_text.size() + words.size() * sizeof(LrcWord);
         for (int64_t v : stamps) {
-            if (out.size() >= kMaxLines || kept + words.size() > kLrcCap)
+            if (out.size() >= kMaxLines || kept + cost > kLrcCap)
                 break;
-            kept += words.size();
-            out.push_back({v, words});
+            kept += cost;
+            out.push_back({v, line_text, words, end_ms});
         }
     }
     if (plain && !out.empty())
@@ -187,8 +283,12 @@ std::string_view lrc_cut(std::string_view text)
 std::vector<LrcLine> lyrics_shift(const std::vector<LrcLine>& lines, int64_t ms)
 {
     std::vector<LrcLine> out = lines;
-    for (LrcLine& l : out)
-        l.ms = std::clamp<int64_t>(l.ms - ms, 0, kMaxStampMs);
+    for (LrcLine& l : out) {
+        int64_t at = l.ms - ms;
+        l.ms = std::clamp<int64_t>(at, 0, kMaxStampMs);
+        if (at < 0)
+            rebase(l, at);
+    }
     return out;
 }
 
@@ -196,11 +296,17 @@ std::vector<LrcLine> lyrics_span(const std::vector<LrcLine>& lines, int64_t begi
 {
     std::vector<LrcLine> out;
     for (const LrcLine& l : lines)
-        if (l.ms >= begin && (end <= 0 || l.ms < end))
-            out.push_back({l.ms - begin, l.text});
+        if (l.ms >= begin && (end <= 0 || l.ms < end)) {
+            out.push_back(l);
+            out.back().ms -= begin;
+        }
     int carry = lrc_at(lines, begin);
-    if (carry >= 0 && lines[(size_t)carry].ms < begin && (out.empty() || out[0].ms > 0))
-        out.insert(out.begin(), {0, lines[(size_t)carry].text});
+    if (carry >= 0 && lines[(size_t)carry].ms < begin && (out.empty() || out[0].ms > 0)) {
+        LrcLine c = lines[(size_t)carry];
+        rebase(c, c.ms - begin);
+        c.ms = 0;
+        out.insert(out.begin(), std::move(c));
+    }
     return out;
 }
 

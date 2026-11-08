@@ -14,9 +14,16 @@ constexpr int64_t kLrcWakeSlackMs = 25;
 enum class LrcHave : uint8_t { None, Synced, Plain };
 enum class LrcSource : uint8_t { None, Beside, Tag, Store };
 
+struct LrcWord {
+    uint32_t byte = 0;
+    int32_t ms = 0;
+};
+
 struct LrcLine {
     int64_t ms = 0;
     std::string text;
+    std::vector<LrcWord> words;
+    int32_t end_ms = -1;
 };
 
 struct Lyrics {

@@ -29,7 +29,7 @@ Captured on the AP80.
 - Resume from the last track and position, the last track or nothing. Settings > Library > Resume
 - Open now playing when a song starts from a list. Settings > Library > Auto now playing
 - Favorites in `Playlists/favorites.m3u8` on the SD card
-- Lyrics on now playing from an `.lrc` file beside the track, embedded tags, or sent by the phone app. Synced lyrics win
+- Lyrics on now playing from an `.lrc` file beside the track, embedded tags, or sent by the phone app. Synced lyrics win. Word timed `.lrc` files show as line synced lyrics
 - Lyrics mode on now playing: hold power 0.5 s or tap the lyrics mark. It stays on across songs and restarts until the power hold or back turns it off. Lyrics without timestamps scroll by touch
 - Lyrics mode background is the song's cover, the artist photo when the song has none
 - Lyrics offset per song, from -60 s to +60 s in 100 ms steps. Tap the lyrics in lyrics mode > Offset

@@ -1332,9 +1332,17 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     const Role& nr = next_role(variant_);
     int next_x64 = to64(tok::npTextX + tok::npNextIndent + l.shift),
         next_a = alpha256(fx_mul(tl.alpha, nr.alpha)) * parts.title >> 8;
-    for (int i = 0; i < next_lines(); i++)
-        draw_text(c, nr.style(), i ? shown_.later[(size_t)i - 1] : shown_.next, next_x64,
-                  px(next_base(i)), next_a, group_clip);
+    if (parts.next > 0) {
+        TextStyle ns = nr.style();
+        int x64 = saver_rtl_ ? to64(tok::canvasW - tok::edge + l.shift) - fonts_.width64(ns, saver_line_.c_str())
+                             : next_x64;
+        if (!saver_line_.empty())
+            draw_text(c, ns, saver_line_, x64, px(next_base(0)), next_a * parts.next >> 8, group_clip);
+    } else {
+        for (int i = 0; i < next_lines(); i++)
+            draw_text(c, nr.style(), i ? shown_.later[(size_t)i - 1] : shown_.next, next_x64, px(next_base(i)),
+                      next_a, group_clip);
+    }
     if (title_focus_ && !hide_focus) {
         int bx = px(tok::npTextX - tok::focus_barOffset) + dx, by = px(kTitleTop);
         c.blend({bx, by, bx + px(tok::focus_barWidth), by + px(tok::npTitleY - kTitleTop)}, kWhite,

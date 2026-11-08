@@ -32,7 +32,7 @@ Dir lyric_line_dir(std::string_view line, Dir lyric);
 std::unique_ptr<Image> screen_frame();
 
 struct NpParts {
-    int content = 256, back = 256, rings = 256, status = 256, title = 256, top = 256;
+    int content = 256, back = 256, rings = 256, status = 256, title = 256, top = 256, next = 0;
     fx top_dy = 0;
 };
 
@@ -154,6 +154,11 @@ public:
         svc_path_ = path;
     }
     void set_lyrics(const Lyrics* l) { lyrics_ = l; }
+    void set_saver_line(const std::string& s, bool rtl)
+    {
+        saver_line_ = s;
+        saver_rtl_ = rtl;
+    }
     void set_lyric_dir(Dir d, bool hidden)
     {
         lyr_dir_ = d;
@@ -405,6 +410,8 @@ private:
     GlyphCache& glyphs_;
     Player* player_ = nullptr;
     NpParts parts_;
+    std::string saver_line_;
+    bool saver_rtl_ = false;
     Shown shown_, pending_;
     bool nav_ = false;
     bool has_pending_ = false;

@@ -1179,7 +1179,8 @@ private:
     void draw_saver(int64_t now, Presenter& p);
     bool np_zooming(int64_t now) const;
     bool np_whole() const;
-    void np_source(int64_t now, bool all, uint32_t ground);
+    void np_source(int64_t now, bool all, uint32_t ground, bool line = false);
+    bool saver_line(int64_t now);
     void vol_behind(int64_t now);
     void np_zoom_draw(const Surface& dst, int64_t now, uint32_t ground);
     int64_t wake_end() const;
@@ -1901,6 +1902,18 @@ private:
     int saver_mode_seen_ = -1;
     bool saver_dropped_ = false;
     int64_t saver_ask_at_ = -1, saver_logged_at_ = -1;
+    struct SaverLyrKey {
+        uint32_t crc = 0, track = 0;
+        int32_t offset = 0;
+        uint32_t texts = 0;
+        bool on = false, hidden = false;
+        bool operator==(const SaverLyrKey& o) const
+        {
+            return crc == o.crc && track == o.track && offset == o.offset && texts == o.texts && on == o.on &&
+                   hidden == o.hidden;
+        }
+    };
+    SaverLyrKey saver_lyr_key_{0, UINT32_MAX - 1, 0, 0, false, false};
     int64_t phone_start_at_ = -1000000;
 #ifndef FD_ALSA
     std::string shot_saver_artist_, shot_saver_album_;

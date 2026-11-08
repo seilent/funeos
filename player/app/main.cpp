@@ -1413,6 +1413,84 @@ Lyrics slide_lyric(const std::string& how, int gap, bool large, int& from)
     l.lines = lrc_parse((const uint8_t*)lrc.data(), lrc.size(), &l.plain);
     return l;
 }
+
+std::vector<std::pair<int, std::string>> scene_case(const std::string& how)
+{
+    std::vector<std::pair<int, std::string>> v;
+    int t = 2000;
+    auto add = [&](const std::string& s, int gap) {
+        v.push_back({t, s});
+        t += gap;
+    };
+    if (how == "lyslow") {
+        const char* x[] = {"THE LONG ROAD OUT", "SLOW LIGHT ON THE HILL", "HOLD IT", "WE WAIT FOR THE MORNING",
+                           "SOFT RAIN ON THE ROOF", "NOTHING MOVES", "A QUIET TOWN", "STAY", "THE LAST BELL", "HOME"};
+        for (int i = 0; i < 10; i++)
+            add(x[i], i == 2 ? 10500 : 5000 + 250 * (i % 11));
+    } else if (how == "lydense") {
+        const int gaps[] = {400, 900, 1400, 420, 1100, 600, 1300, 430, 800, 1000, 700, 1200};
+        for (int i = 0; i < 24; i++)
+            add(i % 3 ? "RUN" : "FASTER NOW", gaps[i % 12]);
+    } else if (how == "lycjk") {
+        std::string longer;
+        for (int i = 0; i < 9; i++)
+            longer += std::string("\xE5\xA4\xA2\xE3\x81\xAB\xE8\xA6\x8B") + (i % 3 == 2 ? "\xE3\x80\x81" : "");
+        const std::string x[] = {"\xE6\x84\x9B",
+                                 "\xE5\xA4\xA2\xE3\x81\xAB\xE8\xA6\x8B\xE3\x81\x9B\xE3\x82\x8B", longer,
+                                 "\xE5\xA4\x9C LOVE \xE5\xA4\x9C"};
+        for (int i = 0; i < 12; i++)
+            add(x[i % 4], 2000 + 750 * (i % 5));
+    } else if (how == "lylatin" || how == "lytrack") {
+        const char* x[] = {"SEABIRDS CLEAR ABOUT HER SHELLS", "EVERY WINDOW HUMS", "GO", "THE TRAIN IS LATE AGAIN",
+                           "SLOW DOWN", "WE KEEP THE NIGHT", "COUNTING STEPS BY THE RIVER", "HOLD ON",
+                           "A SONG FOR THE QUIET STREETS", "TURN", "NOTHING ELSE TONIGHT", "THE RADIO PLAYS ON",
+                           "STILL AWAKE AT FOUR", "ONE MORE TIME", "WAIT", "HOME AT LAST"};
+        if (how == "lytrack")
+            t = 1000;
+        for (int i = 0; i < 16; i++)
+            add(x[i], how == "lytrack" ? 2000 : i == 2 || i == 9 || i == 14 ? 1500 : 2000 + 500 * (i % 5));
+    } else if (how == "lybreak") {
+        for (int i = 0; i < 5; i++)
+            add("FIRST PART " + std::to_string(i + 1), 3000);
+        v.push_back({t - 1000, ""});
+        t += 16000;
+        for (int i = 0; i < 5; i++)
+            add("SECOND PART " + std::to_string(i + 1), 3000);
+        t += 4000;
+        for (int i = 0; i < 4; i++)
+            add("LAST PART " + std::to_string(i + 1), 3000);
+    } else if (how == "lychorus") {
+        const char* verse[] = {"FIRST VERSE OPENS", "STREETLIGHTS IN THE RAIN", "WE WALK IT SLOW", "UNTIL THE MORNING"};
+        const char* chorus[] = {"SING IT LOUD", "SING IT LOUDER", "ALL THE WAY HOME", "SING IT LOUD"};
+        const char* verse2[] = {"SECOND VERSE TURNS", "THE CITY SLEEPS", "A DOOR LEFT OPEN", "WE STAY OUT LATE"};
+        for (const char* const* x : {verse, chorus, verse2, chorus, chorus})
+            for (int i = 0; i < 4; i++)
+                add(x[i], 3000);
+    } else if (how == "lyrtl") {
+        const char* x[] = {"\xD7\x9B\xD7\xA4\xD7\x95\xD7\xA8 \xD7\xA2\xD7\x9C \xD7\x94\xD7\x90\xD7\x97\xD7\x95",
+                           "\xD7\x97\xD7\x9B\xD7\x94 \xD7\xA2\xD7\x93 \xD7\x94\xD7\xA2\xD7\xA8\xD7\x91",
+                           "\xD8\xB5\xD9\x82\xD9\x8A\xD8\xB9 \xD8\xB9\xD9\x84\xD9\x89 Broad Dome "
+                           "\xD8\xA7\xD9\x84\xD9\x85\xD8\xB1\xD8\xAC",
+                           "\xD8\xB9\xD8\xA7\xD9\x85 2026 \xD9\x83\xD8\xA7\xD9\x86 "
+                           "\xD9\x84\xD8\xB7\xD9\x8A\xD9\x81\xD8\xA7"};
+        for (int i = 0; i < 8; i++)
+            add(x[i % 4], 3000);
+    }
+    return v;
+}
+
+Lyrics scene_lyric(const std::string& how)
+{
+    std::string lrc;
+    for (auto& [t, text] : scene_case(how)) {
+        char b[32];
+        snprintf(b, sizeof b, "[%02d:%02d.%02d]", t / 60000, t / 1000 % 60, t / 10 % 100);
+        lrc += b + text + "\n";
+    }
+    Lyrics l;
+    l.lines = lrc_parse((const uint8_t*)lrc.data(), lrc.size(), &l.plain);
+    return l;
+}
 #endif
 
 void shot_model(App& app, const std::vector<std::string>& fl, int t)
@@ -2562,6 +2640,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     std::unique_ptr<LinkServer> link;
     std::string err;
     std::vector<std::string> f = split(screen);
+    int lys_from = -1, lys_fps = 0;
+    std::vector<int> lys_ticks;
     static const char* const nav_flags[] = {"navon", "navright", "navnp", "navbt", "navnext", "navshuffle", "navsearch",
                                             "navsettings"};
     f.erase(std::remove_if(f.begin() + 1, f.end(),
@@ -4324,6 +4404,31 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 acts.push_back({ev, [&app](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
             end = ev + num(1, 500);
         }
+    } else if (kind == "lyscene") {
+        Prefs pr = shot_prefs.get();
+        pr.saver_lyrics_scene = true;
+        shot_prefs.set(pr, 0);
+        std::string how = f.size() > 1 ? f[1] : "lylatin";
+        int play = now_playing(kAlbumPivot, 1);
+        int at = play + (int)(tok::settings_saverStart >> kFxBits) * 1000;
+#ifndef FD_ALSA
+        acts.push_back({play + 100, [&app, &player, how](int) {
+                            player.seek_ms(0);
+                            app.shot_lyrics(scene_lyric(how), false);
+                        }});
+        for (auto& [st, text] : scene_case(how))
+            if (!text.empty())
+                lys_ticks.push_back(st);
+#endif
+        if (f.size() > 4) {
+            lys_from = num(2, 0);
+            lys_fps = std::max(1, num(4, 30));
+            end = play + num(3, 30000) + 2000;
+        } else {
+            end = at + num(2, 500);
+        }
+        if (how == "lytrack")
+            acts.push_back({play + 5000, [&player](int) { player.next(); }});
     } else if (kind == "lock") {
         Prefs pr = shot_prefs.get();
         pr.screen_lock = true;
@@ -7049,7 +7154,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
-                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum], saver:gap, added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum], saver:gap, lyscene:CASE[:MS|:FROM:TO:FPS] (lyslow, lydense, lycjk, lylatin, lybreak, lychorus, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback], scan:N[:PIVOT], "
@@ -7069,7 +7174,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     std::stable_sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.at < b.at; });
     size_t next = 0;
     std::string frames = env("FUNEOS_SHOT_FRAMES", "");
-    int fps = std::max(1, atoi(env("FUNEOS_SHOT_FPS", "30").c_str()));
+    int fps = lys_fps > 0 ? lys_fps : std::max(1, atoi(env("FUNEOS_SHOT_FPS", "30").c_str()));
     int from = end - atoi(env("FUNEOS_SHOT_FROM", "0").c_str()), idx = 0;
     if (!frames.empty() && !mkdirs(frames)) {
         fprintf(stderr, "funeos: frames dir %s not made\n", frames.c_str());
@@ -7116,7 +7221,19 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             app.frame(t, p);
             p.flip();
         }
-        for (; !frames.empty() && from + (int64_t)idx * 1000 / fps <= t; idx++) {
+        bool lys_ready = app.saver_shown() && app.saver().clock_ready();
+        for (; !frames.empty() && lys_from >= 0 && lys_ready &&
+               lys_from + (int64_t)idx * 1000 / fps <= app.saver().clock(t);
+             idx++) {
+            char name[32];
+            snprintf(name, sizeof name, "/f%04d.png", idx);
+            p.flush();
+            if (!write_png(frames + name, p.screen())) {
+                fprintf(stderr, "funeos: cannot write %s%s\n", frames.c_str(), name);
+                return 1;
+            }
+        }
+        for (; !frames.empty() && lys_from < 0 && from + (int64_t)idx * 1000 / fps <= t; idx++) {
             char name[32];
             snprintf(name, sizeof name, "/f%04d.png", idx);
             p.flush();
@@ -7127,6 +7244,14 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }
         if (t >= end)
             break;
+    }
+    if (!frames.empty() && lys_from >= 0) {
+        FILE* tf = fopen((frames + "/ticks.txt").c_str(), "w");
+        for (int st : lys_ticks)
+            if (tf && st >= lys_from)
+                fprintf(tf, "%d\n", st - lys_from);
+        if (tf)
+            fclose(tf);
     }
     if (!frames.empty())
         printf("funeos: %s %d frames at %d fps -> %s\n", screen.c_str(), idx, fps, frames.c_str());

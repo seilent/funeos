@@ -5521,6 +5521,22 @@ void App::saver_text()
         album = shot_saver_album_;
 #endif
     saver_.set_track(title, artist, album, phone_track_);
+    bool on = prefs().saver_lyrics_scene && !phone_track_ && player_ && lyrics_.track == t && !lyrics_.pending &&
+              lyrics_.timed;
+    SaverLyrKey key{lyrics_.crc, t, lyrics_.offset_ms, lyr_texts_, on, lyr_hidden_};
+    if (!(key == saver_lyr_key_)) {
+        saver_lyr_key_ = key;
+        std::vector<LrcLine> base;
+        if (on) {
+            base = lyrics_shift(lyrics_.src, 0);
+            if (lyrics_.span && lib && t < lib->tracks())
+                base = lyrics_span(base, lib->track(t).begin_ms, lib->track(t).end_ms);
+        }
+        saver_.set_lyrics(base, lyrics_crc(base, lyrics_.plain), lyr_dir_, lyr_hidden_, on, lyrics_.offset_ms, now_);
+    }
+    if (player_)
+        saver_.set_play(pos_seen_, pos_seen_at_,
+                        player_->playing() && !player_->position_held() && !player_->buffering(), now_);
     if (saver_.shown() && saver_.scene_at() != saver_logged_at_) {
         saver_logged_at_ = saver_.scene_at();
         log_info("funeos: saver scene %s at %lld\n", Saver::name(saver_.scene()), (long long)saver_logged_at_);
@@ -5566,7 +5582,7 @@ void App::saver_np(int64_t now)
         np_src_ = 0;
     bool zoom = std::strcmp(tok::motion_npWakeZoom, "zoom") == 0;
     if (art && zoom && !np_whole() && !np_.track_moving(now) && !move_.live() && saver_.key_until() <= now)
-        np_source(now, false, tok::color_black);
+        np_source(now, false, tok::color_black, true);
     if ((art && !np_hold_.on && (np_whole() || !zoom)) || now >= saver_.ask_from() + kHoldCapMs)
         saver_.np_ready(now);
 }
@@ -5583,14 +5599,26 @@ bool App::np_zooming(int64_t now) const
            !move_.live() && over_ != Over::Volume && std::strcmp(tok::motion_npWakeZoom, "zoom") == 0;
 }
 
+bool App::saver_line(int64_t now)
+{
+    std::string line = saver_.lyric_line(now);
+    np_.set_saver_line(line, !line.empty() && lyric_line_dir(line, saver_.lyric_dir()) == Dir::Rtl);
+    return !line.empty();
+}
+
 bool App::np_whole() const { return np_src_ >= std::max(1, tok::motion_npSlices >> kFxBits); }
 
-void App::np_source(int64_t now, bool all, uint32_t ground)
+void App::np_source(int64_t now, bool all, uint32_t ground, bool line)
 {
     int n = std::max(1, tok::motion_npSlices >> kFxBits);
     int k = all ? n : std::min(n, np_src_ + std::max(1, tok::motion_npPace >> kFxBits));
     NpParts q;
     q.status = 0;
+    if (line && saver_.lyric_scene()) {
+        if (np_src_ == 0)
+            saver_line(now);
+        q.next = 256;
+    }
     np_src_ground_ = ground;
     fonts_.begin_frame(-1);
     for (; np_src_ < k; np_src_++, np_src_slices_++) {
@@ -5989,10 +6017,12 @@ void App::saver_frame(Canvas& c, int64_t now, Rect r)
         return;
     }
     saver_.step(now);
-    if (np_zooming(now))
+    if (np_zooming(now)) {
         np_zoom_draw(c.surface(), now, tok::color_black);
-    else
+    } else {
+        saver_line(now);
         np_.render(c, now, true, false, tok::color_black, saver_.np_parts(now));
+    }
     saver_.drew(now);
 }
 

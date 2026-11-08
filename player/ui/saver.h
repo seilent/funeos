@@ -11,6 +11,7 @@
 #include "../gfx/font.h"
 #include "../gfx/shape.h"
 #include "../lib/art.h"
+#include "lyrsched.h"
 #include "nowplaying.h"
 
 namespace fd {
@@ -18,9 +19,9 @@ namespace fd {
 class Saver {
 public:
     enum Layer { Word, Title, Label, Fourth, kLayers };
-    enum Scene { A, B, D, E, F, H, S1, K, P, R, J, L, M, N, Q, kScenes };
+    enum Scene { A, B, D, E, F, H, S1, K, P, R, J, L, M, N, Q, Lyr, kScenes };
     static constexpr int kTemplates = Q + 1;
-    enum class Src : uint8_t { None, Title, Artist, Album, Time, First, Art };
+    enum class Src : uint8_t { None, Title, Artist, Album, Time, First, Art, Lyric };
     enum class Stage { Scene, Whoosh, Gap, Cut, In, Hold, Out, Black };
     enum class Look : uint8_t { Plain, Ease, FadeIn, Slide };
     struct Pt {
@@ -65,6 +66,18 @@ public:
     void set_position(std::function<int64_t()> f) { pos_ = std::move(f); }
     void set_art(std::function<const Image*()> f) { art_ = std::move(f); }
     void set_seed(uint32_t s) { seed_ = s; }
+    void set_play(int64_t pos, int64_t seen_at, bool running, int64_t now);
+    void set_lyrics(const std::vector<LrcLine>& lines, uint32_t crc, Dir dir, bool hidden, bool on, int32_t offset,
+                    int64_t now);
+    bool lyric_scene() const { return lyr_on_; }
+    int64_t clock(int64_t now) const;
+    std::string lyric_line(int64_t now) const;
+    Dir lyric_dir() const { return lyr_dir_; }
+    const LyrSched& sched() const { return sched_; }
+    bool lane_lyric(int i) const { return has(i) && lanes_[(size_t)i].lyric; }
+    bool lane_giant(int i) const { return has(i) && lanes_[(size_t)i].giant; }
+    int lane_section(int i) const { return has(i) ? lanes_[(size_t)i].section : -1; }
+    bool clock_ready() const { return clock_set_; }
     void track_start(int64_t now);
     void skip(int64_t now, int64_t window);
     bool cut_pending() const { return cut_due_ >= 0; }
@@ -168,9 +181,16 @@ private:
         std::vector<uint8_t> cover;
         Pt drawn{kNoPen, kNoPen};
         int drawn_a = -1;
+        std::unique_ptr<Spec> own;
+        std::string text;
+        bool lyric = false, dim = false, giant = false;
+        int section = -1, cls = 0, rows = 0;
+        uint32_t part = 0;
+        int64_t lit = -1, rest_at = -1, latch_s = -1, latch_w = -1, stamp = 0;
+        uint32_t line = 0;
     };
     void lay(Lane& l);
-    int compose(const Spec& sp, const std::string& time, Text& t);
+    int compose(const Spec& sp, const std::string& time, Text& t, const std::string& lyric = kNoText);
     void place(Lane& l);
     void begin(int scene, int64_t at, bool first);
     int draw(bool other);
@@ -201,6 +221,17 @@ private:
     void draw_ground(Canvas& c, Rect r, int64_t now);
     bool draw_lane(Canvas& c, Lane& l, Pt pen, Rect r, int64_t now);
     bool changed(int64_t now) const;
+    int64_t lt(const Lane& l, int64_t now) const;
+    void latch(Lane& l, int64_t now);
+    int64_t wall_of(const Lane& l, int64_t t, int64_t now) const;
+    void lyr_step(int64_t now);
+    int pick(int64_t at, bool other);
+    int64_t lead_at(int64_t now) const;
+    void lyr_lane(const LyrSched::Group& g, const LyrSched::Row& r, bool first, int64_t now);
+    void lyr_giant(const LyrSched::Giant& gi, int64_t now);
+    void lyr_start();
+    int64_t raw_at(int64_t now) const;
+    int64_t measure(std::string_view text, LyrSched::Cls c, bool cjk, LyrSched::Run& out);
 
     Fonts& fonts_;
     bool shown_ = false, bluetooth_ = false;
@@ -229,6 +260,19 @@ private:
     int drawn_scene_ = -1;
     int64_t drawn_scene_at_ = -1;
     bool full_ = true;
+    LyrSched sched_;
+    std::vector<LrcLine> lyr_lines_;
+    Dir lyr_dir_ = Dir::Auto;
+    bool lyr_on_ = false, lyr_set_ = false, lyr_paused_ = false, lyr_resync_ = false, ilude_ = false;
+    uint32_t lyr_crc_ = 0;
+    int32_t lyr_offset_ = 0;
+    int lyr_section_ = -1, lyr_giant_ = -1;
+    int64_t end_at_ = -1, seek_to_ = -1, pause_at_ = -1;
+    int64_t s0_ = 0, w0_ = 0, slew_end_ = -1, seen_at_ = -1, raw_pos_ = 0, raw_seen_ = -1, lyr_slice_ = 0;
+    int rate_ = 1000;
+    bool running_ = false, clock_set_ = false, stalled_ = false, skipped_ = false;
+    int64_t ticked_at_ = -1;
+    std::vector<int64_t> beats_;
 };
 
 }

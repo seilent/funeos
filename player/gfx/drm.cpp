@@ -19,9 +19,30 @@
 
 #include "../core/log.h"
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 namespace fd {
 
 namespace {
+
+void copy_x888(uint32_t* d, const uint32_t* s, int n)
+{
+#if defined(__aarch64__)
+    int i = 0;
+    for (; i + 16 <= n; i += 16) {
+        uint32x4_t a = vld1q_u32(s + i), b = vld1q_u32(s + i + 4), c = vld1q_u32(s + i + 8), e = vld1q_u32(s + i + 12);
+        vst1q_u32(d + i, a);
+        vst1q_u32(d + i + 4, b);
+        vst1q_u32(d + i + 8, c);
+        vst1q_u32(d + i + 12, e);
+    }
+    copy_px(d + i, s + i, n - i);
+#else
+    copy_px(d, s, n);
+#endif
+}
 
 int sys_ioctl(int fd, unsigned long req, void* arg) { return ioctl(fd, req, arg); }
 
@@ -617,7 +638,7 @@ void DrmPresenter::drm_frame(Rect p)
     size_t line = buf_[b].pitch / 4;
     S src = mem_.screen();
     for (int y = r.y0; y < r.y1; y++)
-        copy_px(buf_[b].px + (size_t)y * line + kOutX + r.x0, src.row(y) + r.x0, r.x1 - r.x0);
+        copy_x888(buf_[b].px + (size_t)y * line + kOutX + r.x0, src.row(y) + r.x0, r.x1 - r.x0);
     int64_t t1 = mono_ns();
     lk.lock();
     convert_ns_ += t1 - t0;

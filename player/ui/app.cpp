@@ -2522,7 +2522,7 @@ void App::svc_phone_take(int64_t now)
         over_moving_ = over_closing_ = false;
         full_redraw();
     }
-    hide_saver(now);
+    hide_saver(now, Hide::Land);
     if (swap)
         replace_page(PageId::SvcLogin, now);
     svc_login_.open(*v, now, phone, false);
@@ -5466,14 +5466,174 @@ void App::saver_np(int64_t now)
         uint64_t key = 0;
         art = tiles_.cover(player_->track(), std_px(tok::npArt), false, tile, key) == CoverTile::None;
     }
-    if ((art && !np_hold_.on) || now >= saver_.ask_from() + kHoldCapMs)
+    if (np_src_at_ != saver_.start_at())
+        np_src_ = 0;
+    bool zoom = std::strcmp(tok::motion_npWakeZoom, "zoom") == 0;
+    if (art && zoom && !np_whole() && !np_.track_moving(now) && !move_.live())
+        np_source(now, false, tok::color_black);
+    if ((art && !np_hold_.on && (np_whole() || !zoom)) || now >= saver_.ask_from() + kHoldCapMs)
         saver_.np_ready(now);
 }
 
 bool App::saver_np_stale(int64_t now) const
 {
-    return saver_.np_shown(now) && (np_.dirty() || np_.animating(now));
+    return saver_.np_shown(now) && (np_.dirty() || np_.animating(now) || np_zooming(now));
 }
+
+bool App::np_zooming(int64_t now) const
+{
+    int64_t at = saver_.np_zoom();
+    return at >= 0 && now < at + ms(tok::motion_npWake) && np_whole() && np_src_at_ == saver_.start_at() &&
+           !move_.live() && over_ != Over::Volume && std::strcmp(tok::motion_npWakeZoom, "zoom") == 0;
+}
+
+bool App::np_whole() const { return np_src_ >= std::max(1, tok::motion_npSlices >> kFxBits); }
+
+void App::np_source(int64_t now, bool all, uint32_t ground)
+{
+    int n = std::max(1, tok::motion_npSlices >> kFxBits);
+    int k = all ? n : std::min(n, np_src_ + std::max(1, tok::motion_npPace >> kFxBits));
+    NpParts q;
+    q.status = 0;
+    np_src_ground_ = ground;
+    fonts_.begin_frame(-1);
+    for (; np_src_ < k; np_src_++, np_src_slices_++) {
+        Canvas c = layer_canvas(content_);
+        Rect band{0, kPortraitH * np_src_ / n, kPortraitW, kPortraitH * (np_src_ + 1) / n};
+        np_.render(c, now, true, false, ground, q, band);
+    }
+    fonts_.begin_frame(kGlyphCap);
+    np_src_at_ = saver_.start_at();
+}
+
+fx App::wake_scale(int band, int64_t now) const
+{
+    int64_t at = wake_.t0 >= 0 ? wake_.zoom_at : saver_.np_zoom();
+    if (at < 0 || std::strcmp(tok::motion_npWakeZoom, "zoom") != 0)
+        return kOne;
+    int64_t d = ms(tok::motion_npWake);
+    fx p = now <= at ? 0 : now - at >= d ? kOne : (fx)((now - at) * kOne / d);
+    bool title = band == NowPlaying::kWakeTitle || band == NowPlaying::kWakeNext;
+    fx s0 = title ? tok::motion_npWakeTitleScale : tok::motion_npWakeScale;
+    return s0 - fx_mul(s0 - kOne, curve(Curve::EaseOut, p));
+}
+
+int App::wake_alpha(int band, int64_t now) const
+{
+    NpParts q;
+    if (wake_.t0 < 0) {
+        q = saver_.np_parts(now);
+    } else if (wake_.stage == Saver::Stage::In || wake_.stage == Saver::Stage::Hold) {
+        q = Saver::np_ramps(wake_.light_at, INT64_MAX / 4, now);
+    } else if (wake_.stage == Saver::Stage::Out) {
+        int64_t d = ms(tok::motion_saverNpOut), up = d > 0 ? (now - wake_.t0) * 256 / d : 256;
+        auto rise = [&](int a) { return (int)std::min<int64_t>(256, a + std::max<int64_t>(up, 0)); };
+        q = {rise(wake_.from.content), rise(wake_.from.back), rise(wake_.from.rings)};
+    } else {
+        auto leg = [&](fx delay, fx dur, Curve c) {
+            int64_t e = now - wake_.t0 - ms(delay), d = ms(dur);
+            fx p = e <= 0 ? 0 : d <= 0 || e >= d ? kOne : (fx)(e * kOne / d);
+            return alpha256(curve(c, p));
+        };
+        if (band == NowPlaying::kWakeTop)
+            return leg(tok::motion_npWakeBackDelay, tok::motion_npWakeBack, Curve::SmoothStep);
+        if (band == NowPlaying::kWakeRings)
+            return leg(tok::motion_npWakeRingsDelay, tok::motion_npWakeRings, Curve::SmoothStep);
+        if (band == NowPlaying::kWakeNext)
+            return leg(tok::motion_npWakeNextDelay, tok::motion_npWakeContent, Curve::CubicOut);
+        return leg(tok::motion_npWakeContentDelay, tok::motion_npWakeContent, Curve::CubicOut);
+    }
+    return band == NowPlaying::kWakeTop ? q.back : band == NowPlaying::kWakeRings ? q.rings : q.content;
+}
+
+int64_t App::wake_end() const
+{
+    if (wake_.t0 < 0)
+        return -1;
+    int64_t zoom = ms(tok::motion_npWake);
+    if (wake_.stage == Saver::Stage::In || wake_.stage == Saver::Stage::Hold)
+        return std::max(wake_.zoom_at + zoom, wake_.light_at + ms(tok::motion_saverNpIn));
+    if (wake_.stage == Saver::Stage::Out) {
+        int lo = std::min({wake_.from.content, wake_.from.back, wake_.from.rings});
+        return wake_.t0 + ((256 - lo) * ms(tok::motion_saverNpOut) + 255) / 256;
+    }
+    return wake_.t0 + zoom;
+}
+
+void App::wake_land()
+{
+    wake_.t0 = -1;
+    np_src_ = 0;
+    full_redraw();
+}
+
+bool App::wake_input(const Event& e)
+{
+    if (wake_.t0 < 0)
+        return false;
+    if (saver_touch_ && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp))
+        return false;
+    if (press_end(e.kind) || e.pressed() <= wake_.t0)
+        return false;
+    wake_land();
+    return true;
+}
+
+void App::np_zoom_draw(const Surface& dst, int64_t now, uint32_t ground)
+{
+    Canvas c(dst);
+    c.ground(kScreen, ground);
+    Rect bands[NowPlaying::kWakeBands];
+    np_.wake_bands(bands);
+    const int cx[2] = {kPortraitW / 2, px(tok::npWakeTitleX)};
+    const int cy[2] = {kPortraitH / 2, px(tok::npTitleY + tok::npWakeTitleDrop)};
+    for (int b = 0; b < NowPlaying::kWakeBands; b++) {
+        int a = wake_alpha(b, now);
+        if (a <= 0 || bands[b].empty())
+            continue;
+        fx s = wake_scale(b, now);
+        int g = b == NowPlaying::kWakeTitle || b == NowPlaying::kWakeNext;
+        blend_scaled_rect(content_.surface(), nullptr, bands[b], dst, kScreen, s, (fx)cx[g] * (kOne - s),
+                          (fx)cy[g] * (kOne - s), np_src_ground_, a, true);
+    }
+}
+
+bool App::draw_wake(int64_t now, Presenter& p)
+{
+    if (wake_.t0 < 0)
+        return false;
+    if (phase_ != Phase::Np || move_.live() || lock_shown_ || now >= wake_end()) {
+        wake_land();
+        return false;
+    }
+    Saver::Stage s = wake_.stage;
+    bool held = s == Saver::Stage::In || s == Saver::Stage::Hold || s == Saver::Stage::Out;
+    if (!np_whole())
+        np_source(now, held || now >= wake_.t0 + ms(tok::motion_npWakeContentDelay), tok::color_bg);
+    p.begin_full();
+    Surface dst = p.draw_target();
+    np_zoom_draw(dst, now, tok::color_bg);
+    toast_drawn_ = toast_.visible(now);
+    if (toast_drawn_) {
+        Canvas c(dst);
+        toast_.draw(c, fonts_, now);
+    }
+    p.present(kScreen);
+    return true;
+}
+
+void App::np_changed(int64_t now)
+{
+    if (!np_sync_change()) {
+        np_.track_changed(now);
+        return;
+    }
+    np_.sync(now);
+    if (now < wake_.t0 + ms(tok::motion_npWakeContentDelay))
+        np_src_ = 0;
+}
+
+bool App::np_sync_change() const { return wake_.t0 >= 0; }
 
 void App::show_saver(int64_t now)
 {
@@ -5488,17 +5648,52 @@ void App::show_saver(int64_t now)
     saver_.show(now);
 }
 
-void App::hide_saver(int64_t now)
+void App::hide_saver(int64_t now, Hide h)
 {
+    if (wake_.t0 >= 0)
+        wake_land();
     if (!saver_.shown())
         return;
-    saver_.hide(now);
-    saver_cover_drop();
+    if (h == Hide::Wake && (phase_ != Phase::Np || lock_shown_ || np_.lyrics_mode()))
+        h = Hide::Fade;
+    if (h == Hide::Wake) {
+        Wake w;
+        w.t0 = w.zoom_at = now;
+        w.stage = saver_.stage(now);
+        w.light_at = saver_.light_at();
+        w.out_at = saver_.out_at();
+        if (w.stage == Saver::Stage::In || w.stage == Saver::Stage::Hold) {
+            w.zoom_at = saver_.np_zoom();
+            bool kept = np_whole() && np_src_at_ == saver_.start_at();
+            if (!kept || (w.stage == Saver::Stage::Hold && now >= w.zoom_at + ms(tok::motion_npWake)))
+                h = Hide::Land;
+        } else {
+            np_src_ = 0;
+            if (w.stage == Saver::Stage::Out) {
+                w.from = saver_.np_parts(now);
+                w.zoom_at = -1;
+            }
+        }
+        if (h == Hide::Wake)
+            wake_ = w;
+    }
+    if (h == Hide::Fade) {
+        saver_.hide(now);
+        saver_cover_drop();
+        np_src_ = 0;
+    } else {
+        land_saver();
+    }
     log_info("funeos: saver hide icons %zu of %zu, warm idle %zu, warm queued %d, font copy %d\n", icon_at_,
              icons_.size(), warm_idle_.size(), fonts_.warm_queued(), fonts_.copying());
     if (pair_due_)
         pair_lit_ = now;
-    snapshot_page(now, false, false);
+    if (h == Hide::Fade)
+        snapshot_page(now, false, false);
+    if (h == Hide::Land) {
+        np_src_ = 0;
+        full_redraw();
+    }
     fonts_.begin_frame(kGlyphCap);
 }
 
@@ -5559,19 +5754,24 @@ bool App::saver_event(const Event& e, int64_t now)
             saver_touch_ = false;
         return true;
     }
+    if (saver_.shown() && over_ == Over::Volume && e.kind == Ev::TouchDown) {
+        vol_.dismiss();
+        over_ = Over::None;
+        full_redraw();
+    }
     if (!saver_.shown() || over_ != Over::None)
         return false;
     switch (e.kind) {
     case Ev::TouchDown:
         saver_touch_ = true;
-        hide_saver(now);
+        hide_saver(now, Hide::Wake);
         return true;
     case Ev::KnobCw:
     case Ev::KnobCcw:
     case Ev::VolUp:
     case Ev::VolDown:
         if (board::kPrevNextVol && phase_ != Phase::Np && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw)) {
-            hide_saver(now);
+            hide_saver(now, Hide::Fade);
             return true;
         }
         if (player_)
@@ -5585,26 +5785,28 @@ bool App::saver_event(const Event& e, int64_t now)
                 transport(e, now);
             return true;
         }
-        hide_saver(now);
+        hide_saver(now, Hide::Fade);
         return false;
     case Ev::PlayDouble:
-        hide_saver(now);
+        hide_saver(now, phase_ == Phase::Np ? Hide::Wake : Hide::Land);
         return phase_ == Phase::Np;
-    case Ev::Play:
-    case Ev::PlayHold:
     case Ev::PowerTap:
     case Ev::PowerHold:
     case Ev::PowerHoldShort:
+        hide_saver(now, Hide::Fade);
+        return false;
+    case Ev::Play:
+    case Ev::PlayHold:
     case Ev::PrevHoldEnd:
     case Ev::NextHoldEnd:
     case Ev::RemoteRew:
     case Ev::RemoteFf:
     case Ev::RemoteRewEnd:
     case Ev::RemoteFfEnd:
-        hide_saver(now);
+        hide_saver(now, Hide::Wake);
         return false;
     default:
-        hide_saver(now);
+        hide_saver(now, Hide::Wake);
         return true;
     }
 }
@@ -5616,7 +5818,10 @@ void App::saver_frame(Canvas& c, int64_t now, Rect r)
         return;
     }
     saver_.step(now);
-    np_.render(c, now, true, false, tok::color_black, saver_.np_parts(now));
+    if (np_zooming(now))
+        np_zoom_draw(c.surface(), now, tok::color_black);
+    else
+        np_.render(c, now, true, false, tok::color_black, saver_.np_parts(now));
     saver_.drew(now);
 }
 
@@ -6337,7 +6542,7 @@ void App::usb_dac_take(int64_t now)
     usb_dac_page_.open(now);
     usb_dac_rows();
     usb_dac_page_.set_state(usb_dac_, -1, now);
-    hide_saver(now);
+    hide_saver(now, Hide::Land);
     if (phase_ == Phase::Home)
         leave_home(PageId::UsbDac, now);
     else
@@ -10771,7 +10976,7 @@ void App::mode_leave(int64_t now)
     close_row_sheet(true, now);
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
-    hide_saver(now);
+    hide_saver(now, Hide::Land);
     full_redraw();
     pop_page(now);
 }
@@ -11309,7 +11514,7 @@ bool App::motion_input(const Event& e, int64_t now)
         if (e.kind == Ev::VolUpRelease || e.kind == Ev::VolDownRelease)
             vol_release(e.kind == Ev::VolDownRelease);
         swipe_watched_ = swipe_watched_ || touch;
-        hide_saver(now);
+        hide_saver(now, Hide::Fade);
         return true;
     }
     bool closing = phase_ == Phase::NpExit || shown_at(e.pressed()).phase == Phase::NpExit;
@@ -11326,7 +11531,7 @@ bool App::motion_input(const Event& e, int64_t now)
     if (overlay_unprompted() && !over_closing_ && pick_or_move(e.kind) && (rise_end_ < 0 || e.pressed() <= rise_end_)) {
         if (over_motion())
             overlay_land(now);
-        hide_saver(now);
+        hide_saver(now, Hide::Fade);
         return true;
     }
     if (!(over_motion() || turning()))
@@ -11511,7 +11716,7 @@ bool App::nav_event(Event& e, int64_t now)
             return false;
         if (phase_ != Phase::Np)
             return true;
-        hide_saver(now);
+        hide_saver(now, Hide::Land);
         if (over_ == Over::Volume) {
             vol_.dismiss();
             over_ = Over::None;
@@ -11530,7 +11735,7 @@ bool App::nav_event(Event& e, int64_t now)
                 e.kind == Ev::PlayHold || e.kind == Ev::PrevHold || e.kind == Ev::NextHold ||
                 e.kind == Ev::PowerDouble;
     if (!menu && !storage_ && saver_.shown() && acts) {
-        hide_saver(now);
+        hide_saver(now, e.kind == Ev::PowerDouble || e.kind == Ev::PlayDouble ? Hide::Land : Hide::Fade);
         if (e.kind == Ev::PlayHold)
             open_sheet(now);
         if (e.kind != Ev::PowerDouble)
@@ -11686,6 +11891,7 @@ void App::handle(Event e, int64_t now)
     }
     if (boot_event(e, now))
         return;
+    wake_input(e);
     if (motion_input(e, now))
         return;
     move_touch(e);
@@ -12514,7 +12720,7 @@ void App::hold_tick(int64_t now)
         else if (np_hold_next_)
             np_.next_changed();
         else
-            np_.track_changed(now);
+            np_changed(now);
         np_hold_next_ = false;
     }
     if (!toast_hold_.on && !np_hold_.on && !pd_hold_.on && !auto_hold_.on) {
@@ -12659,7 +12865,7 @@ void App::poll_player(int64_t now)
         np_hold_next_ = false;
         hold_np(now);
     } else if (np && !saver_.shown()) {
-        np_.track_changed(now);
+        np_changed(now);
     } else {
         np_.sync(now);
     }
@@ -13000,7 +13206,7 @@ void App::tick_at(int64_t now)
     if (saver_.shown() && prefs().saver_mode == SaverMode::Charge && !powered) {
         if (powered_was_)
             unplug_at_ = now;
-        hide_saver(now);
+        hide_saver(now, Hide::Fade);
     }
     powered_was_ = powered;
     if (saver_armed() && now - last_input_ >= (int64_t)prefs().saver_s * 1000)
@@ -13008,7 +13214,7 @@ void App::tick_at(int64_t now)
     if ((int)prefs().saver_mode != saver_mode_seen_) {
         saver_mode_seen_ = (int)prefs().saver_mode;
         if (prefs().saver_mode == SaverMode::Off && saver_.shown())
-            hide_saver(now);
+            hide_saver(now, Hide::Fade);
     }
     if (saver_.shown())
         saver_text();
@@ -14347,6 +14553,8 @@ bool App::animating(bool pan) const
     if (usb_dac_leave_ && phase_ == Phase::Page && top() == PageId::UsbDac)
         return true;
     if ((usb_pending_ || update_pending_ || row_return_.kind) && page_settled())
+        return true;
+    if (wake_.t0 >= 0)
         return true;
     if (saver_.visible(now_))
         return saver_.moving(now_) || saver_.stale(now_, pan) || saver_np_stale(now_) || toast_.moving(now_) ||
@@ -16809,7 +17017,10 @@ void App::np_touch_down(const Event& e)
     m.touch_dy = to_px(e.y) - (fx)std::lround(v * 65536);
 }
 
-bool App::np_paced() const { return np_moving() && move_.live() && (tok::motion_npPace >> kFxBits) > 1; }
+bool App::np_paced() const
+{
+    return ((np_moving() && move_.live()) || wake_.t0 >= 0 || np_zooming(now_)) && (tok::motion_npPace >> kFxBits) > 1;
+}
 
 size_t App::content_mask_bytes() const { return mask_size(content_); }
 
@@ -17533,6 +17744,8 @@ void App::frame_at(int64_t now, Presenter& p)
         }
         return;
     }
+    if (draw_wake(now, p))
+        return;
     if (saver_.visible(now)) {
         draw_saver(now, p);
         return;
@@ -18485,7 +18698,7 @@ void App::take_bt(const BtModel& m, int64_t now)
         if (track && saver_.shown())
             np_.sync(now);
         else if (track)
-            np_.track_changed(now);
+            np_changed(now);
         else
             np_.invalidate();
     }

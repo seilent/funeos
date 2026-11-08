@@ -32,12 +32,13 @@ Dir lyric_line_dir(std::string_view line, Dir lyric);
 std::unique_ptr<Image> screen_frame();
 
 struct NpParts {
-    int content = 256, back = 256, rings = 256;
+    int content = 256, back = 256, rings = 256, status = 256;
 };
 
 class NowPlaying {
 public:
     enum class Act { None, Back, Queue, Favorite, LyricsSheet, Lyrics };
+    enum WakeBand { kWakeTop, kWakeText, kWakeArt, kWakeTimes, kWakeTitle, kWakeNext, kWakeRings, kWakeBands };
 
     NowPlaying(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
     void set_player(Player* p) { player_ = p; }
@@ -51,6 +52,7 @@ public:
 
     void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg,
                 NpParts parts = {}, Rect band = kScreen);
+    void wake_bands(Rect* out) const;
     static void icons(std::vector<Icon>& out);
     void warm(const std::string& artist, const std::string& album, const std::string& title,
               const std::vector<std::string>& next, std::vector<WarmText>& out) const;

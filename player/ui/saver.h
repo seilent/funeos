@@ -65,6 +65,8 @@ public:
     void np_ready(int64_t now);
     bool np_shown(int64_t now) const;
     NpParts np_parts(int64_t now) const;
+    static NpParts np_ramps(int64_t light_at, int64_t out_at, int64_t now);
+    int64_t np_zoom() const;
     void set_ground(const std::shared_ptr<const Backdrop>& b);
     void set_clock(const std::string& c);
     void set_lyric(const std::string& line, Dir level, bool right, int64_t now);

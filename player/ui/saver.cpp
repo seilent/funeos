@@ -573,32 +573,38 @@ bool Saver::np_shown(int64_t now) const
     return s == Stage::In || s == Stage::Hold || s == Stage::Out;
 }
 
-NpParts Saver::np_parts(int64_t now) const
+NpParts Saver::np_ramps(int64_t light_at, int64_t out_at, int64_t now)
 {
     auto ramp = [](int64_t e, int64_t d) { return d <= 0 || e >= d ? 256 : e <= 0 ? 0 : (int)(e * 256 / d); };
     NpParts p;
-    switch (stage(now)) {
-    case Stage::In: {
-        int64_t e = now - light_at_, in = ms(tok::motion_saverNpIn), b = ms(tok::motion_saverNpBackDelay),
-                r = ms(tok::motion_saverNpRingsDelay);
+    int64_t in = ms(tok::motion_saverNpIn);
+    if (now < light_at + in) {
+        int64_t e = now - light_at, b = ms(tok::motion_saverNpBackDelay), r = ms(tok::motion_saverNpRingsDelay);
         p.content = ramp(e, ms(tok::motion_saverNpContentIn));
         p.back = ramp(e - b, in - b);
         p.rings = ramp(e - r, in - r);
-        break;
-    }
-    case Stage::Hold:
-        break;
-    case Stage::Out: {
-        int64_t e = now - out_at();
+    } else if (now >= out_at) {
+        int64_t e = now - out_at;
         p.content = p.back = 256 - ramp(e, ms(tok::motion_saverNpOut));
         p.rings = 256 - ramp(e, ms(tok::motion_saverNpRingsOut));
-        break;
-    }
-    default:
-        p = {0, 0, 0};
-        break;
     }
     return p;
+}
+
+NpParts Saver::np_parts(int64_t now) const
+{
+    Stage s = stage(now);
+    if (s != Stage::In && s != Stage::Hold && s != Stage::Out)
+        return {0, 0, 0, 0};
+    return np_ramps(light_at_, out_at(), now);
+}
+
+int64_t Saver::np_zoom() const
+{
+    if (start_at_ < 0)
+        return -1;
+    int64_t lead = ms(tok::motion_npWakeLight);
+    return light_at_ >= 0 && light_at_ - lead > start_at_ ? light_at_ - lead : start_at_;
 }
 
 void Saver::set_drift_on(bool on, int64_t now)
@@ -1037,8 +1043,6 @@ Rect Saver::damage(int64_t now) const
 int64_t Saver::wake_at(int64_t now) const
 {
     Scope scope(Fit::Kept, "saver");
-    if (!drift_on_)
-        return -1;
     int64_t w = event_at(now);
     auto take = [&](int64_t t) {
         if (t > now && (w < 0 || t < w))

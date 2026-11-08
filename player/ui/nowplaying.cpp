@@ -1167,6 +1167,22 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         dirty_ = true;
 }
 
+void NowPlaying::wake_bands(Rect* out) const
+{
+    int e[kWakeBands + 1] = {0,
+                             px(tok::npBackRingY + tok::npBackRing),
+                             px(tok::npArtTop),
+                             px(tok::npProgressY + tok::npBarHeight),
+                             px((tok::npProgressY + tok::npTimeBaseline + kTitleTop) / 2),
+                             px(tok::npTitleY + tok::npNextDrop / 3),
+                             px(ring_y() - tok::npRing / 2 - tok::npRingStroke),
+                             kPortraitH};
+    for (int i = 1; i <= kWakeBands; i++)
+        e[i] = std::min(std::max(e[i], e[i - 1]), kPortraitH);
+    for (int i = 0; i < kWakeBands; i++)
+        out[i] = {0, e[i], kPortraitW, e[i + 1]};
+}
+
 void NowPlaying::draw_status_bar(Canvas& c, int64_t now)
 {
     PlayState ps = !player_ || player_->empty() ? PlayState::None : player_->playing() ? PlayState::Playing : PlayState::Paused;
@@ -1178,8 +1194,8 @@ void NowPlaying::draw_status_bar(Canvas& c, int64_t now)
     clock_drawn_ = clock_ ? *clock_ : "";
     percent_drawn_ = percent_ && *percent_;
     volume_drawn_ = volume_ ? *volume_ : -1;
-    if (!draw_status(c, fonts_, glyphs_, bat, ps, alpha256(idle_alpha(now)) * parts_.content >> 8, bt, clock_drawn_,
-                     percent_drawn_, wifi, volume_drawn_, kNpStatus))
+    int sa = (alpha256(idle_alpha(now)) * parts_.content >> 8) * parts_.status >> 8;
+    if (!draw_status(c, fonts_, glyphs_, bat, ps, sa, bt, clock_drawn_, percent_drawn_, wifi, volume_drawn_, kNpStatus))
         dirty_ = true;
     battery_drawn_ = bat;
     bt_drawn_ = bt;

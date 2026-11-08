@@ -401,7 +401,10 @@ public:
     int64_t move_shown_at() const { return mv_.shown; }
     const PageMove& page_move() const { return move_; }
     bool page_moving() const { return move_.live(); }
-    bool move_boost() const { return move_.live() || phase_ == Phase::NpEnter || phase_ == Phase::NpExit; }
+    bool move_boost() const
+    {
+        return move_.live() || phase_ == Phase::NpEnter || phase_ == Phase::NpExit || wake_.t0 >= 0;
+    }
     void set_move_forms(const MoveForms& f) { forms_ = f; }
     const Frame& move_frame() const { return move_fr_; }
     bool move_frame_ok() const { return move_ok_; }
@@ -690,6 +693,10 @@ public:
         return (menu_stale_ && qp_front_) || (peek_stale_ && !qp_front_ && prefs().quickplay);
     }
     bool saver_shown() const { return saver_.shown(); }
+    bool wake_live() const { return wake_.t0 >= 0; }
+    uint32_t np_src_slices() const { return np_src_slices_; }
+    fx wake_scale(int band, int64_t now) const;
+    int wake_alpha(int band, int64_t now) const;
     size_t fade_alpha_bytes() const { return var_alpha_.capacity() + np_alpha_.capacity(); }
     bool np_buffers() const { return fade_alpha_bytes() != 0; }
     const Saver& saver() const { return saver_; }
@@ -1125,7 +1132,8 @@ private:
     void home_under(int64_t now);
     bool saver_armed() const;
     void show_saver(int64_t now);
-    void hide_saver(int64_t now);
+    enum class Hide : uint8_t { Fade, Wake, Land };
+    void hide_saver(int64_t now, Hide h);
     void saver_cover_drop();
     void saver_start(int64_t now);
     void saver_drop();
@@ -1139,6 +1147,16 @@ private:
     bool saver_event(const Event& e, int64_t now);
     void saver_frame(Canvas& c, int64_t now, Rect r);
     void draw_saver(int64_t now, Presenter& p);
+    bool np_zooming(int64_t now) const;
+    bool np_whole() const;
+    void np_source(int64_t now, bool all, uint32_t ground);
+    void np_zoom_draw(const Surface& dst, int64_t now, uint32_t ground);
+    int64_t wake_end() const;
+    void wake_land();
+    bool wake_input(const Event& e);
+    bool draw_wake(int64_t now, Presenter& p);
+    void np_changed(int64_t now);
+    bool np_sync_change() const;
     void lock_show(int64_t now);
     void lock_hide();
     void lock_end();
@@ -1821,6 +1839,14 @@ private:
     bool idle_hold_ = false, con_active_ = false, con_hold_ = false;
     int holds_ = 0, phone_holds_ = 0, seek_holds_ = 0;
     bool saver_touch_ = false;
+    struct Wake {
+        int64_t t0 = -1, zoom_at = -1, light_at = -1, out_at = -1;
+        Saver::Stage stage = Saver::Stage::Off;
+        NpParts from;
+    };
+    Wake wake_;
+    int64_t np_src_at_ = -1;
+    int np_src_ = 0;
     uint32_t starts_seen_ = 0, start_key_ = kNone;
     bool start_cut_ = false;
     int saver_mode_seen_ = -1;

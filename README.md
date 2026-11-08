@@ -154,7 +154,7 @@ Touch, on every device:
 | Swipe up from the bottom edge on now playing | Queue |
 | Swipe up on the lock screen | Unlock, past halfway or with a flick |
 | Progress line on now playing | Tap or drag to seek |
-| Play ring on home | Shuffle the library |
+| Play ring on home | Now playing while a track is loaded or a phone is playing (the ring is lit). With nothing loaded, shuffle the library |
 | Heart on now playing | Add or remove the favorite |
 | Cover on now playing | Volume overlay |
 | Long press on a row or tile | Menu: play next, add to now playing, add to playlist, pin to Quickplay; on songs track info, go to album, delete. On a Quickplay tile: pin or unpin, add to now playing |

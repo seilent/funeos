@@ -457,7 +457,7 @@ void App::knob_focus(int64_t now, bool on)
 
 int App::ring_alpha(int64_t now) const
 {
-    return alpha256(fx_mul(home_press_.held() ? tok::alpha_full : tok::alpha_mid, peek_enter_.at(now)));
+    return alpha256(fx_mul(np_track() || home_press_.held() ? tok::alpha_full : tok::alpha_mid, peek_enter_.at(now)));
 }
 
 namespace {
@@ -730,7 +730,7 @@ bool App::pan_layers(bool front, int64_t now)
                 ring_ = Layer(rr.x1 - rr.x0, rr.y1 - rr.y0);
             Canvas rc(ring_);
             rc.ground(rc.surface().rect(), tok::color_bg);
-            draw_home_ring(rc, alpha256(tok::alpha_mid), kOne, rr.x0, rr.y0);
+            draw_home_ring(rc, alpha256(np_track() ? tok::alpha_full : tok::alpha_mid), kOne, rr.x0, rr.y0);
             lr_.l0 = mip_view(ring_.surface(), ring_.mask.data(), rr.x0, rr.y0, tok::color_bg);
         }
         pan_press_pick(front, now);
@@ -12502,6 +12502,9 @@ void App::handle(Event e, int64_t now)
     case HomeGo::Shuffle:
         shuffle_library(now);
         break;
+    case HomeGo::NowPlaying:
+        open_now_playing(now);
+        break;
     case HomeGo::None:
         break;
     }
@@ -12559,8 +12562,10 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
             home_items_.down(touch_item_, now);
             home_lit_.down(touch_item_, items_[(size_t)touch_item_].alpha.end());
         }
-        if (touch_item_ == -3)
+        if (touch_item_ == -3) {
+            ring_open_ = np_track();
             home_press_.down(now);
+        }
         break;
     }
     case Ev::TouchUp: {
@@ -12590,7 +12595,7 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         if (phase_ == Phase::Home && touch_item_ == -2 && home_hit(e) == -2)
             return HomeGo::Quickplay;
         if (phase_ == Phase::Home && touch_item_ == -3 && home_hit(e) == -3)
-            return HomeGo::Shuffle;
+            return ring_open_ ? HomeGo::NowPlaying : HomeGo::Shuffle;
         break;
     }
     default:

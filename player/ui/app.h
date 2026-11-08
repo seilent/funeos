@@ -1703,7 +1703,7 @@ private:
     void stall_drop();
     void phone_sent(const BtCommand& c);
     void handle(Event e, int64_t now);
-    enum class HomeGo : uint8_t { None, Select, Quickplay, Shuffle };
+    enum class HomeGo : uint8_t { None, Select, Quickplay, Shuffle, NowPlaying };
     HomeGo home_event(const Event& e, bool home, int64_t now);
     bool exit_ready() const
     {
@@ -1779,6 +1779,7 @@ private:
     int qp_renders_ = 0;
     bool qp_kept_ = false;
     int touch_item_ = -1;
+    bool ring_open_ = false;
     LitRow home_lit_;
     Press home_press_;
     PressSlots home_items_;

@@ -64,7 +64,7 @@ private:
     TouchCal cal_;
     bool log_touch_ = false;
     int raw_x_ = 0, raw_y_ = 0, slot_ = 0;
-    bool touching_ = false, was_touching_ = false, moved_ = false, held_touch_ = false;
+    bool touching_ = false, was_touching_ = false, moved_ = false, held_touch_ = false, outside_ = false;
     int64_t key_down_[6] = {-1, -1, -1, -1, -1, -1};
     int key_fd_[6] = {-1, -1, -1, -1, -1, -1};
     int key_code_[6] = {};

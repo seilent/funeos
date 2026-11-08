@@ -9,7 +9,7 @@
 #include <vector>
 
 #include "canvas.h"
-#ifdef FD_BOARD_A105
+#if defined(FD_BOARD_A105) || defined(FD_BOARD_PB)
 #include <deque>
 #include <memory>
 
@@ -39,7 +39,7 @@ struct PanDone {
     uint32_t seq;
     int64_t write_ns, pan_ns, end_ns;
     bool ok = true;
-#ifdef FD_BOARD_A105
+#if defined(FD_BOARD_A105) || defined(FD_BOARD_PB)
     int64_t gpu_ns = -1, ready_ns = -1, post_ns = -1;
 #endif
 };
@@ -430,7 +430,7 @@ private:
     S fb_;
 };
 
-#ifdef FD_BOARD_A105
+#if defined(FD_BOARD_A105) || defined(FD_BOARD_PB)
 struct GpuSlotSize {
     int w = 0, h = 0;
     bool opaque = false;
@@ -667,7 +667,9 @@ private:
     std::atomic<uint32_t> pans_{0}, missed_{0}, busy_{0}, stale_{0}, failed_{0}, blind_{0};
 };
 
+#ifdef FD_BOARD_A105
 static_assert(board::kDisplay == board::Display::Drm, "the a105 presents through drm");
+#endif
 using Presenter = DrmPresenter;
 #elif !defined(FD_BOARD_HEADER)
 using Presenter = PresenterT<LiveF, LiveL>;

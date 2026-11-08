@@ -1,6 +1,6 @@
 # fune
 
-A music player firmware for the TempoTec V1 and the HiBy R1, in place of the stock player. It also builds for the Hidizs AP80 and the Sony NW-A105 (no installer yet).
+A music player firmware for the TempoTec V1 and the HiBy R1, in place of the stock player. It also builds for the Hidizs AP80 and the Sony NW-A105 (no installer yet). On the Pocket Block it builds as an app for the Blockie image.
 
 Initially developed with the AP80 in mind, but I bought a TempoTec V1 and it's simply the better device. AP80 support
 will be added after the release, and other devices once I have them.

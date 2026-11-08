@@ -50,6 +50,7 @@
 #include "../svc/manager.h"
 #include "../svc/view.h"
 #endif
+#include "../svc/proto.h"
 #include "../sys/a105upt.h"
 #include "../sys/backlight.h"
 #include "../sys/cpuboost.h"
@@ -89,7 +90,7 @@
 #include "readers.h"
 #include "slidecases.h"
 #include "stats.h"
-#ifdef FD_ALSA
+#if defined(FD_ALSA) && !defined(FD_BOARD_PB)
 #include "../audio/src/alsa.h"
 #endif
 
@@ -7856,7 +7857,7 @@ int main(int argc, char** argv)
         watch(art.event_fd());
     }
 
-#ifdef FD_ALSA
+#if defined(FD_ALSA) && !defined(FD_BOARD_PB)
     std::unique_ptr<fa::AlsaSink> sink;
     std::unique_ptr<fa::AlsaMixer> mixer;
 #endif
@@ -7864,7 +7865,7 @@ int main(int argc, char** argv)
     std::unique_ptr<fa::RouteSink> route;
     std::unique_ptr<fa::Engine> engine;
     std::unique_ptr<fa::NullSink> null_sink;
-#ifdef FD_ALSA
+#if defined(FD_ALSA) && !defined(FD_BOARD_PB)
     if (env("FUNEOS_NO_AUDIO", "0") == "0" && access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/noaudio").c_str(), F_OK) != 0) {
         sink = std::make_unique<fa::AlsaSink>(board::kPcmCard, board::kPcmDevice);
         route = std::make_unique<fa::RouteSink>(sink.get(), &bt_pipe);
@@ -8329,7 +8330,7 @@ int main(int argc, char** argv)
     if (late.fd() >= 0)
         watch(late.fd());
     auto start_audio = [&] {
-#ifdef FD_ALSA
+#if defined(FD_ALSA) && !defined(FD_BOARD_PB)
         if (!engine || !engine->waits())
             return;
         if (!mixer->open() && board::kMixerStrict) {

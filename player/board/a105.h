@@ -20,6 +20,8 @@ constexpr bool kFbRotated = false;
 constexpr bool kFbFlip = false;
 constexpr bool kFbTe = false;
 constexpr Display kDisplay = Display::Drm;
+constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
+constexpr bool kHosted = false;
 
 constexpr const char* kInputTouch = "himax-touchscreen";
 constexpr const char* kInputKeys = "gpio-keys";
@@ -30,6 +32,10 @@ constexpr const char* kInputRemote = "";
 constexpr const char* kJackSwitch = "";
 constexpr const char* kRemoteSw = "";
 constexpr const char* kRemoteOurs = "";
+constexpr const char* kInputPad = "";
+constexpr uint16_t kPadBus = 0, kPadVendor = 0, kPadProduct = 0;
+constexpr const char* kPadPhys = "";
+constexpr const char* kPadLink = "";
 constexpr JackKind kJackKind = JackKind::Extcon;
 constexpr const char* kJackExtcon = "/sys/class/extcon/2-004e";
 constexpr const char* kHoldSwitch = "/sys/devices/platform/hold_switch/state";
@@ -45,6 +51,7 @@ constexpr bool kCwLouder = false;
 constexpr int kAdcHoldMs = 500;
 
 constexpr unsigned kPcmCard = 1, kPcmDevice = 2;
+constexpr const char* kPcmName = "";
 constexpr const char* kCtlLeft = "master volume";
 constexpr const char* kCtlRight = "";
 constexpr const char* kCtlBalanceL = "l balance volume";

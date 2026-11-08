@@ -399,6 +399,10 @@ if [[ $board == a105 ]]; then
     cmp -s "$out/gen/a105-stock.inc.tmp" "$out/gen/a105-stock.inc" || mv "$out/gen/a105-stock.inc.tmp" "$out/gen/a105-stock.inc"
     rm -f "$out/gen/a105-stock.inc.tmp"
 fi
+if [[ $board == pb ]]; then
+    lib+=(gfx/drm.cpp gfx/glclient.cpp)
+    tests+=(tests/drm_test.cpp)
+fi
 pixman_c=(pixman pixman-access pixman-access-accessors pixman-arm pixman-bits-image pixman-combine32 pixman-combine-float
     pixman-conical-gradient pixman-edge pixman-edge-accessors pixman-fast-path pixman-filter pixman-glyph pixman-general
     pixman-gradient-walker pixman-image pixman-implementation pixman-linear-gradient pixman-matrix pixman-mips pixman-noop
@@ -443,7 +447,7 @@ declare -A svc_src=([svcdemo]="svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/m
     [canvastest]="svc/canvastest/manifest.cpp svc/canvastest/write.cpp"
     [tidal]="svc/tidal/main.cpp ${tidal_src[*]} ${svc_net[*]} lib/lrc.cpp")
 svc_tls=(tidal)
-((net)) || [[ $board == a105 ]] && lib+=(svc/spawn.cpp)
+((net)) || [[ $board == a105 || $board == pb ]] && lib+=(svc/spawn.cpp)
 if ((net)); then
     sflags=("${mflags[@]}")
 else
@@ -465,17 +469,23 @@ audio() {
         aobjs+=("$a/fa/$s.o")
     done
     [[ $board == a105 ]] && aobjs+=("$a/fa/jackext.o" "$a/fa/prefetch.o")
-    [[ $target == "$arch" ]] && aobjs+=("$a/fa/alsa.o" "$a/fa/alsamixer.o")
+    [[ $target == "$arch" && $board != pb ]] && aobjs+=("$a/fa/alsa.o" "$a/fa/alsamixer.o")
     local more
     mapfile -t more < <(find "$a/fdk" "$a/mad" "$a/alac" "$a/ogg" "$a/tremor" "$a/opus" "$a/opusfile" "$a/demac" -name '*.o' |
         sort)
     aobjs+=("${more[@]}")
-    if [[ $target == "$arch" ]]; then
+    if [[ $board == pb ]]; then
+        for s in "${aobjs[@]}"; do
+            [[ $s != */tinyalsa/* && $s != */fa/alsa.o && $s != */fa/alsamixer.o ]] ||
+                { echo "build.sh: $s in a pb link" >&2; exit 1; }
+        done
+    fi
+    if [[ $target == "$arch" && $board != pb ]]; then
         mapfile -t more < <(find "$a/tinyalsa" -name '*.o' | sort)
         aobjs+=("${more[@]}")
     fi
     atest=("$a/tests/memsink.o")
-    if [[ $target != "$arch" ]]; then
+    if [[ $target != "$arch" && $board != pb ]]; then
         atest+=("$a/fa/alsa.o" "$a/tests/fakepcm.o" "$a/tinyalsa/pcm.o")
     fi
 }
@@ -656,7 +666,7 @@ compile() {
     done
     pool binary "$dir/funeos-generic" "$cxx" "$@" "${gobj[@]}" "${xobj[@]}" "$ob/spng.o" "$ob"/zlib_*.o "$ob/qrcodegen.o" \
         -lpthread -lm
-    local ld=(-Wl,--gc-sections -L"$dbus_dir/lib" -ldbus-1 -lpthread) dtest=()
+    local ld=(-Wl,--gc-sections -L"$dbus_lib" -ldbus-1 -lpthread) dtest=()
     ((net)) && dtest=("$ob"/svc_demo_{streams,manifest}.cpp.o "$ob/svc_canvastest_manifest.cpp.o")
     local twrap=()
     ((tsan)) && twrap=(-Wl,--wrap=longjmp -ldl)
@@ -771,10 +781,23 @@ bt_out=$here/bt/out
 bt_out=${FUNEOS_BT_OUT:-$bt_out}
 
 dbus_for() {
-    dbus_dir=$1
-    [[ -f $dbus_dir/lib/libdbus-1.a ]] ||
+    dbus_dir=$1 dbus_lib=$1/lib
+    [[ -f $dbus_dir/lib64/libdbus-1.so ]] && dbus_lib=$dbus_dir/lib64
+    [[ -f $dbus_lib/libdbus-1.a || -f $dbus_lib/libdbus-1.so ]] ||
         { echo "build.sh: no libdbus in $dbus_dir, run player/bt/build.sh" >&2; exit 1; }
-    dbus_inc=(-I"$dbus_dir/include/dbus-1.0" -I"$dbus_dir/lib/dbus-1.0/include")
+    dbus_inc=(-I"$dbus_dir/include/dbus-1.0" -I"$dbus_lib/dbus-1.0/include")
+}
+
+no_hw() {
+    local nm=$1 f
+    shift
+    for f in "$@"; do
+        if grep -qxE 'pcm_open|pcm_params_get|mixer_open' < <("$nm" -a "$f" 2> /dev/null | awk '{print $NF}') ||
+            "$here/tools/hwname.sh" "$f" > /dev/null; then
+            echo "build.sh: $f has a tinyalsa symbol or a hw: name" >&2
+            exit 1
+        fi
+    done
 }
 
 plain_helpers() {
@@ -793,6 +816,7 @@ build_host() {
         plain_helpers
     fi
     compile g++ "$host" "" "${san[@]}" "${dbus_inc[@]}"
+    [[ $board == pb ]] && no_hw nm "$host/funeos" "$host/funeos-test"
     [[ $board == v1 && $htarget == host ]] && generic_out
     echo "build.sh: $host/funeos"
 }
@@ -882,10 +906,25 @@ build_dev() {
     toolchain
     local bin=$cache/$tc_name/bin d=$out/$arch
     audio "$arch"
-    dbus_for "$bt_out/sysroot/usr"
-    compile "$bin/$tc_host-g++" "$d" "-Wl,-T,$here/audio/src/rt.ld -Wl,-Map,$d/funeos.map" \
-        "${tc_cpu[@]}" -static -DFD_ALSA -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache "${dbus_inc[@]}"
-    python3 "$here/audio/tests/rtcheck.py" "$aout/$arch/rt-probe.map" "$d/funeos.map"
+    if [[ $arch == a64g ]]; then
+        sysroot_unpack
+        dbus_for "$sysroot/usr"
+        compile "$bin/$tc_host-g++" "$d" \
+            "-Wl,-T,$here/audio/src/rt-pb.ld -Wl,-Map,$d/funeos.map -Wl,-z,now -lasound -lwayland-client" \
+            "${tc_cpu[@]}" --sysroot="$sysroot" -Wl,-rpath-link,"$sysroot/usr/lib64" -static-libstdc++ -static-libgcc \
+            -DFD_ALSA -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache "${dbus_inc[@]}"
+        python3 "$here/audio/tests/rtcheck.py" --pb "$here/audio/src/rt-pb.ld" "$here/audio/src/rt-pb.plt" \
+            "$d/funeos.map" "$d/funeos" "$bin/$tc_host-objdump"
+        local all
+        mapfile -t all < <(find "$d" -maxdepth 1 -type f -name 'funeos*' ! -name '*.map' | sort)
+        no_hw "$bin/$tc_host-nm" "${all[@]}"
+        elf_check "$d/funeos" funeos libc.so.6
+    else
+        dbus_for "$bt_out/sysroot/usr"
+        compile "$bin/$tc_host-g++" "$d" "-Wl,-T,$here/audio/src/rt.ld -Wl,-Map,$d/funeos.map" \
+            "${tc_cpu[@]}" -static -DFD_ALSA -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache "${dbus_inc[@]}"
+        python3 "$here/audio/tests/rtcheck.py" "$aout/$arch/rt-probe.map" "$d/funeos.map"
+    fi
     "$bin/$tc_host-strip" "$d/funeos" "$d/funeos-test" "$d/funeos-gen" \
         "$d/funeos-btcheck" "$d/funeos-bipcheck" "$d/funeos-fbprobe" "$d/funeos-fbband" \
         "$d/funeos-fbmsg" "$d/funeos-fblogo" "$d/funeos-fatck" "$d/funeos-fatls" "$d/funeos-gfxbench" \
@@ -1005,6 +1044,7 @@ run_tests() {
     "$here/tests/rulesid.sh"
     "$here/tests/generic.sh"
     "$here/tests/nocursor.sh"
+    "$here/tests/hwname.sh"
     local names t sum list rc n=0 f=0 bad=()
     guard
     [[ -x $host/funeos-test ]] || { echo "build.sh: no $host/funeos-test, run build.sh host" >&2; return 1; }

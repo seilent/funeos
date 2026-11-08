@@ -50,6 +50,10 @@ a105)
     lock=${lock:-/tmp/funeos-devlock}
     arch=a64
     ;;
+pb)
+    echo "dev.sh: pb runs under Blockie's image, the dev push is for the boards" >&2
+    exit 2
+    ;;
 *)
     echo "usage: dev.sh [ap80|v1|r1|a105] [SERIAL] [--svc ID]" >&2
     exit 2

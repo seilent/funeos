@@ -318,6 +318,7 @@ UptCheck check_fd(int fd, const std::atomic<bool>* cancel)
     case board::UpdateKind::V1Ota:
         return check_v1(fd, cancel);
     case board::UpdateKind::A105Ab:
+    case board::UpdateKind::None:
         return UptCheck::Bad;
     }
     return UptCheck::Bad;

@@ -20,6 +20,8 @@ constexpr bool kFbRotated = false;
 constexpr bool kFbFlip = false;
 constexpr bool kFbTe = false;
 constexpr Display kDisplay = Display::Fbdev;
+constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
+constexpr bool kHosted = false;
 
 constexpr const char* kInputTouch = "hyn_ts";
 constexpr const char* kInputKeys = "md-gpio-keys";
@@ -30,6 +32,10 @@ constexpr const char* kInputRemote = "earpods_adc";
 constexpr const char* kJackSwitch = "";
 constexpr const char* kRemoteSw = "";
 constexpr const char* kRemoteOurs = "";
+constexpr const char* kInputPad = "";
+constexpr uint16_t kPadBus = 0, kPadVendor = 0, kPadProduct = 0;
+constexpr const char* kPadPhys = "";
+constexpr const char* kPadLink = "";
 constexpr JackKind kJackKind = JackKind::None;
 constexpr const char* kJackExtcon = "";
 constexpr const char* kHoldSwitch = "";
@@ -45,6 +51,7 @@ constexpr bool kCwLouder = false;
 constexpr int kAdcHoldMs = 500;
 
 constexpr unsigned kPcmCard = 0, kPcmDevice = 0;
+constexpr const char* kPcmName = "";
 constexpr const char* kCtlLeft = "Left Playback Volume";
 constexpr const char* kCtlRight = "Right Playback Volume";
 constexpr const char* kCtlBalanceL = "";

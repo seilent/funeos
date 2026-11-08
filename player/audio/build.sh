@@ -326,7 +326,18 @@ build() {
         if ((!dev)); then
             "$cxx" $arch_flags -o "$out/$target/audio-tests" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" \
                 "$obj/tests/m3u.o" "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
+            local t=$out/$target/audio-tests
+            if grep -qxE 'pcm_open|pcm_params_get|mixer_open' < <(nm -a "$t" | awk '{print $NF}') ||
+                "$here/../tools/hwname.sh" "$t" > /dev/null; then
+                echo "build.sh: $out/$target/audio-tests has a tinyalsa symbol or a hw: name" >&2
+                exit 1
+            fi
         fi
+        local o nm=${strip%strip}nm
+        for o in "${fa_objs[@]}" "${libobjs[@]}" "$obj/tests/memsink.o"; do
+            ! grep -qxE 'pcm_open|pcm_params_get|mixer_open' < <("$nm" -a "$o" | awk '{print $NF}') ||
+                { echo "build.sh: $o has a tinyalsa symbol" >&2; exit 1; }
+        done
         echo "build.sh: $out/$target"
         return 0
     fi

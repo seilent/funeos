@@ -80,8 +80,9 @@ TouchCal touch_cal(int x0, int x1, int y0, int y1)
 void touch_to_px(const TouchCal& c, int rx, int ry, fx& x, fx& y)
 {
     int a = c.swap ? ry : rx, b = c.swap ? rx : ry;
-    x = (fx)((int64_t)(a - c.rx0) * (kPortraitW - 1) * kOne / (c.rx1 == c.rx0 ? 1 : c.rx1 - c.rx0));
-    y = (fx)((int64_t)(b - c.ry0) * (kPortraitH - 1) * kOne / (c.ry1 == c.ry0 ? 1 : c.ry1 - c.ry0));
+    x = (fx)((int64_t)(a - c.rx0) * (board::kOutputW - 1) * kOne / (c.rx1 == c.rx0 ? 1 : c.rx1 - c.rx0)) -
+        fx_int((board::kOutputW - kPortraitW) / 2);
+    y = (fx)((int64_t)(b - c.ry0) * (board::kOutputH - 1) * kOne / (c.ry1 == c.ry0 ? 1 : c.ry1 - c.ry0));
 }
 
 void touch_to_u(const TouchCal& c, int rx, int ry, fx& x, fx& y)
@@ -113,13 +114,13 @@ void Input::open_all(bool log_touch)
         char name[128] = "";
         ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
         int kind = DevOther;
-        if (strstr(name, board::kInputTouch))
+        if (*board::kInputTouch && strstr(name, board::kInputTouch))
             kind = DevTouch;
         else if (key_device(name))
             kind = DevKeys;
         else if (*board::kInputRing && !strcmp(name, board::kInputRing))
             kind = DevRing;
-        else if (!strcmp(name, board::kInputRemote))
+        else if (*board::kInputRemote && !strcmp(name, board::kInputRemote))
             kind = DevRemote;
         if (kind == DevOther) {
             ::close(fd);
@@ -674,6 +675,18 @@ void Input::touch_sync(int64_t ms, std::vector<Event>& out)
     if (on || was_touching_) {
         Event e{on ? (was_touching_ ? Ev::TouchMove : Ev::TouchDown) : Ev::TouchUp, ms};
         touch_to_px(cal_, raw_x_, raw_y_, e.px_x, e.px_y);
+        if constexpr (board::kOutputW != kPortraitW) {
+            if (e.kind == Ev::TouchDown)
+                outside_ = e.px_x < 0 || e.px_x > fx_int(kPortraitW - 1);
+            if (outside_) {
+                if (e.kind == Ev::TouchUp)
+                    outside_ = false;
+                was_touching_ = on;
+                moved_ = false;
+                return;
+            }
+            e.px_x = fx_clamp(e.px_x, 0, fx_int(kPortraitW - 1));
+        }
         e.ppu = tok::u;
         e.x = fx_div(e.px_x, tok::u);
         e.y = fx_div(e.px_y, tok::u);

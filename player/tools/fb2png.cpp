@@ -16,7 +16,8 @@ struct Panel {
 };
 
 const Panel kPanels[] = {
-    {"ap80", 360, 480, false}, {"v1", 240, 320, false}, {"r1", 480, 800, false}, {"a105", 720, 1280, true}};
+    {"ap80", 360, 480, false}, {"v1", 240, 320, false}, {"r1", 480, 800, false}, {"a105", 720, 1280, true},
+    {"pb", 540, 720, true}};
 
 bool slurp(const char* path, std::vector<uint8_t>& out)
 {

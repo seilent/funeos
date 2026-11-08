@@ -47,7 +47,7 @@ constexpr size_t kFillMax = 64;
 constexpr size_t kThumbWriteMax = 2;
 #ifdef FD_BOARD_V1
 static_assert(kArtArena == 4234924 && kBtArtArena == 1089196, "art arenas");
-#elif !defined(FD_BOARD_R1) && !defined(FD_BOARD_A105)
+#elif !defined(FD_BOARD_R1) && !defined(FD_BOARD_A105) && !defined(FD_BOARD_PB)
 static_assert(kArtArena == 4u << 20 && kBtArtArena == 1u << 20, "art arenas");
 #endif
 #ifdef FD_BOARD_R1
@@ -58,6 +58,9 @@ static_assert(kThumbSizes[0] == 116 && kThumbSizes[1] == 74 && kThumbSizes[4] ==
               "thumbnail sizes");
 #elif defined(FD_BOARD_A105)
 static_assert(kThumbSizes[0] == 348 && kThumbSizes[1] == 222 && kThumbSizes[4] == 60 && kThumbSizes[5] == 195,
+              "thumbnail sizes");
+#elif defined(FD_BOARD_PB)
+static_assert(kThumbSizes[0] == 261 && kThumbSizes[1] == 167 && kThumbSizes[4] == 45 && kThumbSizes[5] == 146,
               "thumbnail sizes");
 #else
 static_assert(kThumbSizes[0] == 174 && kThumbSizes[1] == 116 && kThumbSizes[4] == 30 && kThumbSizes[5] == 98,
@@ -2282,7 +2285,8 @@ UpdCode ArtService::upd_store(const std::string& sig)
 
 void ArtService::upd_recover()
 {
-    if (card_root_.empty() || upd_.active || upd_hold_.load() || upd_other() || upd_kept())
+    if (board::kUpdateKind == board::UpdateKind::None || card_root_.empty() || upd_.active || upd_hold_.load() ||
+        upd_other() || upd_kept())
         return;
     std::string base = upd_dir() + "/" + board::kUpdateFile;
     std::vector<uint8_t> inf, sigb;
@@ -2330,6 +2334,14 @@ void ArtService::upd_job(UpdJob& j)
     UpdDone d;
     d.kind = j.kind;
     d.id = j.id;
+    if (board::kUpdateKind == board::UpdateKind::None) {
+        if (j.kind == UpdJob::Data)
+            return;
+        d.code = UpdCode::BadValue;
+        std::lock_guard<std::mutex> l(mu_);
+        upd_done_.push_back(d);
+        return;
+    }
     std::string part = upd_dir() + "/" + board::kUpdateFile + ".part";
     if (j.kind == UpdJob::Begin) {
         d.code = upd_begin(j, d.offset);

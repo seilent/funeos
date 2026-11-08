@@ -407,8 +407,9 @@ bool Quickplay::focus_span(pos64& top, pos64& bottom) const
         return false;
     const QpTile& t = tiles_v_[focus_];
     fx side = fx_div(fx_int(std_px(tile_side(focus_))), tok::u);
-    top = tile_top(focus_) - tok::focus_border;
-    bottom = top + side + 2 * tok::focus_border;
+    fx b = fx_div(fx_int(std_px(tok::focus_border)), tok::u);
+    top = tile_top(focus_) - b;
+    bottom = top + side + 2 * b;
     if (local(focus_) < 2) {
         if (t.section == first_section()) {
             top = 0;

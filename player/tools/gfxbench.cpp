@@ -893,7 +893,7 @@ void r565_tests(bool fb, bool coh)
         };
         int lit = 256, dim = alpha256(tok::overlayDim), line = alpha256(fx_mul(tok::overlayDim, kOne * 6 / 10));
         int ry = px(tok::vol_ringY), gx = px(tok::overlayGlyphOffset), e = px(tok::vol_exit), nu = px(tok::vol_number);
-        int lb = px(tok::vol_label), tb = px(tok::overlayTitleBottom), pitch = px(tok::overlayTextPitch);
+        int lb = px(tok::vol_label), pitch = px(tok::overlayTextPitch);
         Coverage cv;
         std::vector<Part> parts;
         auto add = [&](Part q, int x, int y, int a, int box) {
@@ -921,9 +921,16 @@ void r565_tests(bool fb, bool coh)
         add(glyph(cv), cx - cv.w / 2, px(tok::vol_minusY) - cv.h / 2, lit, 4);
         add(text(lb * 65 * 6 / 100, lb * 7 / 10), cx - lb * 195 / 100, px(tok::vol_minusY + tok::overlayGlyph / 2), dim,
             5);
-        int ew = px(tok::canvasW - 2 * tok::edge), ex = px(tok::edge);
-        add(text(ew, pitch * 4 / 10), ex, tb - pitch - pitch * 4 / 10, line, 6);
+        int vc = px(tok::vol_minusY + tok::overlayGlyph / 2) + lb * 7 / 20;
+        int ac = std::max(px(tok::vol_textY), vc + px(tok::vol_textGap)), ab = ac + pitch * 2 / 10, tb = ab + pitch;
+        int ex = px(tok::vol_textX), ew = px(tok::vol_queueX - tok::vol_queueRing / 2 - tok::vol_numberGap) - ex;
+        add(text(ew, pitch * 4 / 10), ex, ab - pitch * 4 / 10, line, 6);
         add(text(ew, pitch * 7 / 10), ex, tb - pitch * 7 / 10, line, 7);
+        int qx = px(tok::vol_queueX), qy = ac + px(tok::vol_queueDrop), qr = px(tok::vol_queueRing);
+        ring_coverage(qr, px(tok::vol_queueStroke), cv);
+        add(glyph(cv), qx - cv.w / 2, qy - cv.h / 2, lit, 8);
+        glyph_coverage("queue", qr, cv);
+        add(glyph(cv), qx - cv.w / 2, qy - cv.h / 2, lit, 8);
         B16 plate16;
         B8 plate8, out8;
         std::vector<uint8_t> pmask((size_t)kPx);
@@ -931,25 +938,25 @@ void r565_tests(bool fb, bool coh)
         S8 l8 = plate8.surface(), o8 = out8.surface();
         CanvasT<R565, Rows> lc(l16, pmask.data());
         lc.ground(kScreen, 0x000000);
-        Rect boxes[8];
+        Rect boxes[9];
         int area = 0;
         for (const Part& q : parts) {
             lc.coverage(q.cov.data(), q.w, q.h, q.x, q.y, 0xFFFFFF, 256);
             boxes[q.box] = boxes[q.box].unite(Rect{q.x, q.y, q.x + q.w, q.y + q.h}.intersect(kScreen));
         }
-        int alpha[8] = {};
+        int alpha[9] = {};
         for (const Part& q : parts)
             alpha[q.box] = q.a;
         for (const Rect& r : boxes)
             area += (r.x1 - r.x0) * (r.y1 - r.y0);
-        printf("r565: plate at %.2f deg about y, d %d px, 8 boxes from the vol tokens, %d px (%d %% of the screen)\n",
+        printf("r565: plate at %.2f deg about y, d %d px, 9 boxes from the vol tokens, %d px (%d %% of the screen)\n",
                ay * 180 / 3.14159265358979323846, persp, area, area * 100 / kPx);
         auto plate = [&](bool near) {
-            for (int i = 0; i < 8; i++)
+            for (int i = 0; i < 9; i++)
                 coverage_homography(l16, pmask.data(), o, boxes[i], h, 0xFFFFFF, alpha[i], near, true);
         };
         auto plate8x = [&](bool near) {
-            for (int i = 0; i < 8; i++)
+            for (int i = 0; i < 9; i++)
                 coverage_homography(l8, pmask.data(), o8, boxes[i], h, 0xFFFFFF, alpha[i], near);
         };
         auto direct = [&] {

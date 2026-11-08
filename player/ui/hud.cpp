@@ -37,6 +37,8 @@ int to64(fx u) { return (to_px(u) + 512) >> 10; }
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
+int cap_mid(int size) { return fx_round(fx_mul(fx_int(size), tok::capHeight / 2)); }
+
 int mul_a(fx a, fx b) { return alpha256(fx_mul(a, b)); }
 
 const Role& toast_artist() { return sz().toastArtist; }
@@ -280,7 +282,7 @@ VolumeHud::Look VolumeHud::look(int64_t now) const
 {
     Look l;
     if (!shown_) {
-        l.group = l.number = l.exit = l.text = l.scrim = 0;
+        l.group = l.number = l.exit = l.text = l.scrim = l.queue = 0;
         return l;
     }
     fx r = rest(now);
@@ -306,6 +308,7 @@ VolumeHud::Look VolumeHud::look(int64_t now) const
     fx exit = curve(Curve::CubicOut, progress(e - ms(tok::motion_volumeExitAt), ms(tok::motion_volumeExitIn)));
     l.exit = fx_mul(exit, r);
     fx text = curve(Curve::EaseOut, progress(e - ms(tok::motion_volumeTextFadeAt), ms(tok::motion_volumeTextFadeIn)));
+    l.queue = fx_mul(text, r);
     if (cross_at_ >= 0) {
         int out = ms(tok::motion_volumeCrossOut);
         text = fx_mul(text, now < cross_at_ + out ? kOne - progress(now - cross_at_, out)
@@ -357,6 +360,8 @@ int VolumeHud::hit(fx x, fx y, fx k, fx size) const
     auto in = [&](fx gx, fx gy, fx h) { return x >= gx - h && x < gx + h && y >= gy - h && y < gy + h; };
     if (in(tok::vol_exitX, tok::vol_exitY, tok::adjustExit / 2))
         return Exit;
+    if (queue_ && queue_y_ >= 0 && in(tok::vol_queueX, queue_y_, tok::vol_hit / 2))
+        return Queue;
     struct Part {
         int hit;
         fx x, y, h;
@@ -454,6 +459,8 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         return Act::Ring;
     case Next:
         return Act::Next;
+    case Queue:
+        return Act::Queue;
     default:
         hide(now);
         return Act::None;
@@ -712,24 +719,35 @@ void VolumeHud::draw_box(int i, Fonts& f, GlyphCache& g, Canvas& lc, bool fresh)
     }
     case BLabel: {
         int top;
-        TextStyle ls = label_style(f, top);
+        TextStyle ls = label_style(top);
         label_px_ = ls.px;
         int x64 = cx * 64 - f.width64(ls, "volume") / 2, base = top + f.ascent(ls.px);
         begin(ink_box(f, ls, "volume", x64, base));
         f.draw(lc, ls, "volume", x64, base, kWhite, 256);
         break;
     }
+    case BQueue: {
+        int qx = px(tok::vol_queueX), qy = text_top(f) + px(tok::vol_queueDrop), rpx = px(tok::vol_queueRing);
+        queue_y_ = fx_div(fx_int(qy), ppu());
+        const Coverage& ring = g.ring(rpx, px(tok::vol_queueStroke));
+        begin(queue_ ? cover_box(ring, qx, qy).unite(cover_box(g.glyph("queue", rpx), qx, qy)) : Rect{});
+        if (!box_[i].empty()) {
+            draw_centered(lc, ring, qx, qy, kWhite, 256);
+            draw_centered(lc, g.glyph("queue", rpx), qx, qy, kWhite, 256);
+        }
+        break;
+    }
     default: {
         bool artist = i == BArtist;
         TextStyle st = (artist ? hud_artist() : hud_title()).style();
         const std::string& line = artist ? artist_ : title_;
-        int base = px(tok::overlayTitleBottom) - f.descent(hud_title().style().px);
-        if (artist)
-            base -= px(tok::overlayTextPitch);
-        Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
-        begin(line.empty() ? Rect{} : ink_box(f, st, line, to64(tok::edge), base).intersect(clip));
+        int base = text_top(f) + cap_mid(hud_artist().style().px);
+        if (!artist)
+            base += px(tok::overlayTextPitch);
+        Rect clip{px(tok::vol_textX), 0, text_right(), kPortraitH};
+        begin(line.empty() ? Rect{} : ink_box(f, st, line, to64(tok::vol_textX), base).intersect(clip));
         if (!box_[i].empty())
-            f.draw(lc, st, line.c_str(), to64(tok::edge), base, kWhite, 256);
+            f.draw(lc, st, line.c_str(), to64(tok::vol_textX), base, kWhite, 256);
         (artist ? box_artist_ : box_title_) = line;
         break;
     }
@@ -802,7 +820,8 @@ void VolumeHud::draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_
                                lit,
                                lit,
                                mul_a(line, hud_artist().alpha),
-                               mul_a(line, hud_title().alpha)};
+                               mul_a(line, hud_title().alpha),
+                               mul_a(l.queue, tok::overlayLit)};
     for (int i = 0; i < kBoxes; i++) {
         if (box_[i].empty())
             continue;
@@ -922,22 +941,29 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
         draw_centered(c, g.ring(px(tok::vol_ring), px(tok::vol_ringStroke)), cx, ry, kWhite, lit);
         draw_centered(c, g.glyph(playing_ ? "pauseWide" : "play", pause_px()), cx, ry, kWhite, lit);
         int vtop;
-        TextStyle ls = label_style(f, vtop);
+        TextStyle ls = label_style(vtop);
         label_px_ = ls.px;
         int vy = vtop + f.ascent(ls.px), vc = vtop + f.ascent(ls.px) / 2;
         f.draw(c, ls, "volume", cx * 64 - f.width64(ls, "volume") / 2, vy + place(vc, ry) - vc, kWhite, lit);
     }
-    TextStyle es = role::volExit.style(), ts = hud_title().style();
+    TextStyle es = role::volExit.style();
     int ex64, ebase;
     exit_place(f, es, ex64, ebase);
     text(c, f, role::volExit, "exit", ex64, ebase, mul_a(l.exit, exit_lit_ ? tok::overlayLit : tok::overlayDim),
          kScreen);
-    int tb = px(tok::overlayTitleBottom) - f.descent(ts.px);
-    Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
+    int top = text_top(f), ab = top + cap_mid(hud_artist().style().px);
+    Rect clip{px(tok::vol_textX), 0, text_right(), kPortraitH};
     fx line = fx_mul(l.text, tok::overlayLit);
-    text(c, f, hud_title(), title_, to64(tok::edge + l.text_dx), tb, mul_a(line, hud_title().alpha), clip);
-    text(c, f, hud_artist(), artist_, to64(tok::edge + l.text_dx), tb - px(tok::overlayTextPitch),
-         mul_a(line, hud_artist().alpha), clip);
+    text(c, f, hud_title(), title_, to64(tok::vol_textX + l.text_dx), ab + px(tok::overlayTextPitch),
+         mul_a(line, hud_title().alpha), clip);
+    text(c, f, hud_artist(), artist_, to64(tok::vol_textX + l.text_dx), ab, mul_a(line, hud_artist().alpha), clip);
+    int qy = top + px(tok::vol_queueDrop);
+    queue_y_ = fx_div(fx_int(qy), ppu());
+    if (queue_) {
+        int qx = px(tok::vol_queueX + l.text_dx), rpx = px(tok::vol_queueRing), qa = mul_a(l.queue, tok::overlayLit);
+        draw_centered(c, g.ring(rpx, px(tok::vol_queueStroke)), qx, qy, kWhite, qa);
+        draw_centered(c, g.glyph("queue", rpx), qx, qy, kWhite, qa);
+    }
     number_blit(layer, mask, dst, num_rect_, s, mul_a(l.number, tok::overlayLit));
 }
 
@@ -976,15 +1002,24 @@ void VolumeHud::number_place(Fonts& f, const TextStyle& ns, const std::string& n
     base = px(tok::vol_numberY) + fx_round(fx_mul(fx_int(ns.px), tok::capHeight / 2));
 }
 
-TextStyle VolumeHud::label_style(Fonts& f, int& top)
+TextStyle VolumeHud::label_style(int& top)
 {
-    TextStyle ls = role::volLabel.style(), ts = hud_title().style();
-    int tb = px(tok::overlayTitleBottom) - f.descent(ts.px);
-    int cap = tb - px(tok::overlayTextPitch) - fx_round(fx_mul(fx_int(hud_artist().style().px), tok::capHeight));
     top = px(tok::vol_minusY + tok::overlayGlyph / 2);
-    while (ls.px > fx_round(tok::minTextPx) && top + f.ascent(ls.px) >= cap - 1)
-        ls.px--;
-    return ls;
+    return role::volLabel.style();
+}
+
+int VolumeHud::text_top(Fonts& f)
+{
+    Scope scope(Fit::Kept, "vol");
+    int top;
+    TextStyle ls = label_style(top);
+    int label = top + f.ascent(ls.px) - cap_mid(ls.px);
+    return std::max(px(tok::vol_textY), label + px(tok::vol_textGap));
+}
+
+int VolumeHud::text_right() const
+{
+    return px(queue_ ? tok::vol_queueX - tok::vol_queueRing / 2 - tok::vol_numberGap : tok::canvasW - tok::edge);
 }
 
 void VolumeHud::icons(std::vector<Icon>& out)
@@ -997,6 +1032,8 @@ void VolumeHud::icons(std::vector<Icon>& out)
     out.push_back({nullptr, px(tok::vol_ring), px(tok::vol_ringStroke)});
     out.push_back({"play", pause_px()});
     out.push_back({"pauseWide", pause_px()});
+    out.push_back({nullptr, px(tok::vol_queueRing), px(tok::vol_queueStroke)});
+    out.push_back({"queue", px(tok::vol_queueRing)});
 }
 
 void VolumeHud::warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out)

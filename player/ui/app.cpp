@@ -10054,6 +10054,12 @@ void App::vol_touch(const Event& e, int64_t now)
     case VolumeHud::Act::Next:
         bar_transport(Ev::Next, now);
         break;
+    case VolumeHud::Act::Queue:
+        vol_.dismiss();
+        over_ = Over::None;
+        full_redraw();
+        open_queue(now);
+        break;
     case VolumeHud::Act::Volume: {
         int was = player_->percent();
         player_->set_number(vol_.number(), now);
@@ -14290,6 +14296,7 @@ void App::open_volume(int64_t now)
         ensure_sprites(now);
         vol_.drop_touch();
         vol_.invalidate();
+        vol_.set_queue(phase_ == Phase::Np);
         toast_drawn_ = false;
         over_ = Over::Volume;
         status_volume_ = -1;
@@ -17665,6 +17672,8 @@ void App::draw_overlay(int64_t now, Presenter& p)
         std::string artist, title;
         track_text(artist, title);
         if (player_ && vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now))
+            over_dirty_ = true;
+        if (vol_.set_queue(phase_ == Phase::Np))
             over_dirty_ = true;
         if (over_dirty_ || vol_.moving(now)) {
             fonts_.begin_frame(-1);

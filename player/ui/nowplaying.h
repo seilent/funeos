@@ -50,7 +50,7 @@ public:
     bool dirty() const { return dirty_; }
 
     void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg,
-                NpParts parts = {});
+                NpParts parts = {}, Rect band = kScreen);
     static void icons(std::vector<Icon>& out);
     void warm(const std::string& artist, const std::string& album, const std::string& title,
               const std::vector<std::string>& next, std::vector<WarmText>& out) const;

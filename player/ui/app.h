@@ -394,7 +394,8 @@ public:
     static constexpr uint16_t kMoveLeaveGround = 2, kMoveGround = 3, kMoveLeave = 4,
                               kMoveLeaveChrome = 5, kMoveHome = 6, kMoveArrive = 7, kMoveTile = 8, kMoveChrome = 9,
                               kMoveWord = 10, kMoveZoom = 11, kMoveLeaveWord = 12, kMoveFade = 13, kMoveBand = 16,
-                              kMoveLeaveBand = 28;
+                              kMoveLeaveBand = 28,
+                              kMoveNpPane = 15, kMoveNpPeek = 40, kMoveNpBand = 41;
     uint32_t move_renders() const { return move_renders_; }
     uint32_t move_slices() const { return move_slices_; }
     int64_t move_shown_at() const { return mv_.shown; }
@@ -404,6 +405,14 @@ public:
     void set_move_forms(const MoveForms& f) { forms_ = f; }
     const Frame& move_frame() const { return move_fr_; }
     bool move_frame_ok() const { return move_ok_; }
+    void test_np_gate(int ms) { np_gate_ = ms; }
+    Event test_move_map(Event e)
+    {
+        move_touch(e);
+        return e;
+    }
+    size_t content_mask_bytes() const;
+    bool np_paced() const;
     bool word_shown() const { return mv_.word_drawn; }
     bool move_rows() const { return mv_.rows; }
     bool move_bands_drawn() const { return mv_.bands_drawn; }
@@ -682,7 +691,7 @@ public:
     }
     bool saver_shown() const { return saver_.shown(); }
     size_t fade_alpha_bytes() const { return var_alpha_.capacity() + np_alpha_.capacity(); }
-    bool np_buffers() const { return np_bd_ || np_q_ || fade_alpha_bytes(); }
+    bool np_buffers() const { return fade_alpha_bytes() != 0; }
     const Saver& saver() const { return saver_; }
     bool lock_shown() const { return lock_shown_; }
     bool lock_armed() const { return lock_armed_; }
@@ -1230,7 +1239,6 @@ private:
     void toggle_favorite(int64_t now);
     void svc_favorite(int64_t now);
     void svc_fav_tick();
-    void draw_np_move(int64_t now, Presenter& p);
     void transport(const Event& e, int64_t now);
     void hub_play(int64_t now);
     void shuffle_library(int64_t now);
@@ -1295,8 +1303,8 @@ private:
     void cover_tick(int64_t now);
     void ahead_tick(int64_t now);
     bool ahead_admit(size_t bytes);
-    void np_layer(int64_t now);
     void np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now);
+    void np_home_layer(int64_t now);
     void move_start(MoveKind k, int64_t now);
     void move_leave();
     void move_swap(int64_t at);
@@ -1309,6 +1317,14 @@ private:
     bool move_retargetable();
     void move_retarget(int64_t now);
     void move_touch_down(const Event& e);
+    static bool np_move(MoveKind k) { return k == MoveKind::T7 || k == MoveKind::T8; }
+    bool np_slice(int64_t at, bool all);
+    void np_band(int y0, int y1);
+    void np_front_copy();
+    void np_pane_draw(Canvas& c, int64_t at);
+    bool np_ops(Frame& f, int64_t at);
+    bool np_paint(const Op& o, Canvas& c);
+    void np_touch_down(const Event& e);
     void move_touch(Event& e);
     LayerBuf& move_buf(int i) { return i ? content_ : layer_[0]; }
     bool page_gradient(PageId id) const;
@@ -1350,8 +1366,6 @@ private:
     void words_rest(int64_t now);
     void words_tick();
     void words_free(uint32_t move);
-    void np_dump(fx scale, int cx, int cy);
-    void np_precompose();
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw();
     void snapshot_page(int64_t now, bool hide_focus, bool chrome = true);
@@ -2015,6 +2029,14 @@ private:
         bool tile_live = false;
         Image tile_img;
         std::vector<uint8_t> tile_keep;
+        bool np = false, leave_opaque = false, arrive_opaque = false, np_whole = false, np_late = false,
+             np_copied = false;
+        NpForm np_form = NpForm::Page;
+        int np_slice = 0, np_slices = 2, np_per = 1, np_hinge = 0, np_eye = 0, np_in_hinge = 0, np_in_eye = 0,
+            np_pane_hinge = 0, np_d = 1, np_music = -1;
+        fx np_peek = 0;
+        Rect np_pane;
+        std::vector<Rect> np_bands;
     };
     struct MoveSrc : FrameSources {
         App* app = nullptr;
@@ -2029,6 +2051,7 @@ private:
     MoveKind push_kind(PageId from, PageId to, MoveCtx& req, int64_t now);
     MoveKind pop_kind(PageId from, PageId to, const StackEntry& e);
     bool word_ends(MoveKind k, MoveCtx& m, MoveEnds& e);
+    bool np_ends(MoveKind k, MoveCtx& m, MoveEnds& e);
     void tile_retarget(PageMove& n);
     void scroll_land_move(MoveCtx& m);
     MoveSrc move_src_;
@@ -2292,13 +2315,8 @@ private:
         std::string name;
     } art_ask_;
     const Snapshot* bd_lib_ = nullptr;
-    std::unique_ptr<Buffer> np_bd_;
-    std::unique_ptr<Buffer> np_q_;
-    bool np_q_ok_ = false;
-    int64_t np_dumped_ = -1, np_path_at_ = -1;
-    bool np_fast_ = false;
-    int np_dumps_ = 0;
-    bool np_bd_fade_ = false;
+    NpForm np_req_ = NpForm::Page;
+    int np_gate_ = 0;
     std::vector<uint8_t> np_alpha_, var_alpha_;
     std::string bind_;
     BtTap tap_;

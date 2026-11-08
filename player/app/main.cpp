@@ -8200,7 +8200,7 @@ int main(int argc, char** argv)
     auto arm = [&](int64_t now) {
         if (armed)
             return;
-        int64_t t = p.next_tick(now, std::max(frame_target + kFrameNs, now));
+        int64_t t = p.next_tick(now, std::max(frame_target + (app.np_paced() ? 2 * kFrameNs : kFrameNs), now));
 #ifdef FD_BOARD_A105
         if (app.pan_shown() && app.gpu_pan_on()) {
             if (!p.claim()) {

@@ -1088,7 +1088,7 @@ void NowPlaying::warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmT
     }
 }
 
-void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, uint32_t under, NpParts parts)
+void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, uint32_t under, NpParts parts, Rect band)
 {
     Scope scope(Fit::Kept, "np");
     parts_ = parts;
@@ -1097,11 +1097,12 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     seek_dirty_ = false;
     if (!plain_shown())
         plain_fade_.track(false, false, now);
-    c.set_clip(kScreen);
+    c.set_bound(band.intersect(c.bound()));
+    c.set_clip(band);
     if (backdrop)
-        draw_backdrop(c, now, kScreen);
+        draw_backdrop(c, now, band);
     else
-        c.ground(kScreen, under);
+        c.ground(band, under);
     draw_back_ring(c, glyphs_, hide_focus, press_[kBackPress].draw(now), kNpBackRing, parts.back);
     fx mark_press = press_[kMarkPress].draw(now);
     Rect text_clip{px(tok::npTextX), 0, px(tok::npTextRight), kPortraitH};

@@ -144,6 +144,23 @@ constexpr Tables make_tables()
 
 constexpr Tables kTables = make_tables();
 
+uint32_t isqrt(uint64_t v)
+{
+    uint64_t r = 0, b = 1ull << 62;
+    while (b > v)
+        b >>= 2;
+    while (b) {
+        if (v >= r + b) {
+            v -= r + b;
+            r = (r >> 1) + b;
+        } else {
+            r >>= 1;
+        }
+        b >>= 2;
+    }
+    return (uint32_t)r;
+}
+
 fx lookup(int k, fx t)
 {
     int64_t p = (int64_t)t * kSeg;
@@ -202,6 +219,12 @@ fx curve(Curve c, fx t)
         return lookup(TPowOut15, t);
     case Curve::WordOpen:
         return lookup(TWordOpen, t);
+    case Curve::QuartOut: {
+        fx m = kOne - t, m2 = fx_mul(m, m);
+        return kOne - fx_mul(m2, m2);
+    }
+    case Curve::PowIn15:
+        return fx_mul(t, (fx)isqrt((uint64_t)t << kFxBits));
     }
     return t;
 }

@@ -230,6 +230,14 @@ template <class B> uint8_t* mask_of(B& l)
         return nullptr;
 }
 
+template <class B> size_t mask_size(const B& l)
+{
+    if constexpr (board::kMipPan)
+        return l.mask.size();
+    else
+        return 0;
+}
+
 template <class B> void mask_alloc(B& l)
 {
     if constexpr (board::kMipPan)
@@ -3739,6 +3747,8 @@ void App::pop_page(int64_t now, bool morph)
         k = pop_kind(top(), under, stack_.back());
     }
     move_start(k, now);
+    if (k == MoveKind::T4 && mv_.to == PageId::Np)
+        move_.np_pop(ms(tok::motion_npContentDelay));
 }
 
 void App::page_leave(PageId id, int64_t now)
@@ -3900,9 +3910,10 @@ void App::turn_land(int64_t now)
 
 void App::np_end()
 {
-    np_bd_.reset();
     std::vector<uint8_t>().swap(np_alpha_);
     if (phase_ == Phase::NpEnter) {
+        if (player_ && !player_->empty() && !off_)
+            ask_art();
         if (pair_np_ >= 0) {
             stack_erase(std::min(stack_.size(), (size_t)pair_np_), stack_.size());
             if (stack_.empty())
@@ -12639,6 +12650,8 @@ void App::poll_player(int64_t now)
     album_.playing_changed();
     list_page_.playing_changed();
     history_.playing_changed();
+    if (phase_ == Phase::NpEnter && move_.live())
+        turn_land(now);
     bool np = phase_ == Phase::Np;
     if ((np || saver_.shown()) && !off_)
         ask_art();
@@ -13684,34 +13697,6 @@ void App::np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now)
     });
 }
 
-void App::np_layer(int64_t now)
-{
-    prof::Scope pl(prof::Layer1);
-    np_bd_.reset();
-    std::vector<uint8_t>().swap(np_alpha_);
-    if (!np_.has_backdrop()) {
-        Canvas c = layer_canvas(layer_[1]);
-        np_.render(c, now, false, false);
-        return;
-    }
-    np_content(layer_[1], np_alpha_, now);
-    np_bd_ = std::make_unique<Buffer>();
-    Canvas bc(np_bd_->surface());
-    np_.draw_backdrop(bc, now, kScreen);
-    np_bd_fade_ = np_.backdrop_fading(now);
-    np_q_ok_ = false;
-    if constexpr (board::kNpMoveFast)
-        np_precompose();
-}
-
-void App::np_precompose()
-{
-    if (!np_q_)
-        np_q_ = std::make_unique<Buffer>();
-    precompose_premul(np_bd_->surface(), layer_[1].surface(), np_alpha_.data(), np_q_->surface());
-    np_q_ok_ = true;
-}
-
 bool App::np_track() const { return (player_ && !player_->empty()) || phone_track_; }
 
 bool App::np_target() const
@@ -13735,23 +13720,52 @@ void App::open_now_playing(int64_t now)
     hide_toast();
     strip_.drop();
     cancel_touch();
-    snapshot_page(now, false);
-    if (phase_ == Phase::Page)
+    bool home = phase_ == Phase::Home;
+    np_req_ = !home ? NpForm::Page : qp_front_ ? NpForm::Front : NpForm::Ring;
+    if (home) {
+        snapshot_state(now);
+        np_home_layer(now);
+    } else {
+        snapshot_page(now, false, false);
         leave_tiles(top());
+    }
     np_.set_variant(phone_track_, now);
     np_.set_lyrics_mode(lyrics_target());
     np_.set_dim(np_.lyrics_shown(), now);
     np_.sync(now);
     np_.reset_focus(now);
     np_.thumb_fade().show(now);
-    fonts_.begin_frame(-1);
-    np_layer(now);
-    fonts_.begin_frame(kGlyphCap);
+    std::vector<WarmText> warm;
+    np_.warm_shown(warm);
+    for (const WarmText& w : warm)
+        fonts_.warm(w.st, w.s, w.dir, Need::Predicted, w.bucket);
     turn_from_ = top();
+    mv_ = MoveCtx{};
+    mv_.from_home = home;
+    if (!home)
+        mv_.from = top();
+    mv_.to = PageId::Np;
     phase_ = Phase::NpEnter;
-    phase_start_ = now;
-    motion_begin(now);
-    phase_end_ = now + std::max(ms(tok::motion_nowPlayingIn), ms(tok::motion_nowPlayingFade));
+    move_start(MoveKind::T7, now);
+    phase_end_ = move_.end_at();
+}
+
+void App::np_home_layer(int64_t now)
+{
+    Scope scope(Fit::Std, "home");
+    fonts_.begin_frame(-1);
+    Canvas c = layer_canvas(layer_[0]);
+    c.set_clip(kScreen);
+    if (np_req_ == NpForm::Front) {
+        c.ground(kScreen, tok::color_bg);
+        qp_.render(c, now, true, true);
+    } else {
+        std::vector<Rec> recs;
+        Rec bar;
+        home_recs(now, recs, bar);
+        render_home(c, now, recs, bar, false, true, 0, -1, 0, true, -1);
+    }
+    fonts_.begin_frame(kGlyphCap);
 }
 
 void App::close_now_playing(int64_t now)
@@ -13763,18 +13777,27 @@ void App::close_now_playing(int64_t now)
     strip_.drop();
     stack_pop();
     show_page_thumb(now);
-    snapshot_page(now, false);
+    snapshot_state(now);
     np_.hold_dim(now);
     fonts_.begin_frame(-1);
-    np_layer(now);
+    {
+        Canvas c = layer_canvas(content_);
+        np_.render(c, now, true, false, tok::color_bg);
+    }
     bd_exit_view_ = !phone_track() && np_.lyrics_shown();
     np_.set_lyrics_mode(false);
     lyr_hand_track_ = kNone;
     fonts_.begin_frame(kGlyphCap);
+    np_req_ = stack_.empty() && qp_front_ ? NpForm::Front : NpForm::Page;
+    mv_ = MoveCtx{};
+    mv_.from = PageId::Np;
+    if (stack_.empty())
+        mv_.to_home = true;
+    else
+        mv_.to = top();
     phase_ = Phase::NpExit;
-    phase_start_ = now;
-    motion_begin(now);
-    phase_end_ = now + std::max(ms(tok::motion_nowPlayingOut), ms(tok::motion_nowPlayingFade));
+    move_start(MoveKind::T8, now);
+    phase_end_ = move_.end_at();
 }
 
 void App::track_text(std::string& artist, std::string& title) const
@@ -14860,6 +14883,8 @@ namespace {
 constexpr uint16_t kMvLeave = 1, kMvArrive = 2, kMvTile = 4, kMvStrip = 5, kMvWord = 8, kMvZoom = 10,
                    kMvLeaveWord = 12, kMvFade = 14;
 
+bool mode_on(const char* mode, const char* want) { return std::strcmp(mode, want) == 0; }
+
 fx fx_of64(int x64) { return (fx)((int64_t)x64 * 1024); }
 
 std::string fold_word(std::string s)
@@ -14885,7 +14910,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
     if (id == kMvLeave || id == kMvArrive) {
         LayerBuf& b = app->move_buf(id == kMvLeave ? m.leave : m.arrive);
         r.s = b.surface();
-        r.mask = mask_of(b);
+        r.mask = (id == kMvLeave ? m.leave_opaque : m.arrive_opaque) ? nullptr : mask_of(b);
         r.key = tok::color_bg;
         r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
         return true;
@@ -14933,7 +14958,7 @@ bool App::MoveSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
     return true;
 }
 
-bool App::MoveSrc::paint(const Op& o, Canvas& c) const { return app->move_paint(o, c); }
+bool App::MoveSrc::paint(const Op& o, Canvas& c) const { return app->np_paint(o, c) || app->move_paint(o, c); }
 
 const uint8_t* App::move_mask(bool arrive) { return mask_of(move_buf(arrive ? mv_.arrive : mv_.leave)); }
 
@@ -15414,7 +15439,7 @@ void App::move_leave()
 {
     mv_.leave_owed = false;
     mv_.leave_stamp = warm_stamp();
-    if (mv_.from_home)
+    if (mv_.from_home || mv_.np)
         return;
     move_render(mv_.from, move_buf(mv_.leave), kScreen, mv_.leave_owed, true);
     move_renders_++;
@@ -15582,6 +15607,8 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         header_rest(to, m.zoom_pen, m.zoom_base);
     }
     uint32_t id = m.seq;
+    if (np_move(k))
+        return np_ends(k, m, e);
     if (k == MoveKind::T2 || k == MoveKind::T4h) {
         PageId p = k == MoveKind::T2 ? to : from;
         std::vector<Rec> recs;
@@ -15731,7 +15758,7 @@ void App::move_start(MoveKind k, int64_t now)
     m.leave_gradient = !from_home && page_gradient(from);
     m.arrive_gradient = !to_home && page_gradient(to);
     if constexpr (!board::kMoveMaskResident)
-        if (!retargeting_)
+        if (!retargeting_ && !np_move(k))
             mask_alloc(content_);
     MoveEnds e;
     e.retarget = retargeting_;
@@ -15901,6 +15928,8 @@ void App::move_swap(int64_t at)
 
 void App::move_slice(int64_t at, bool all)
 {
+    if (np_slice(at, all))
+        return;
     MoveCtx& m = mv_;
     if (m.to_home || move_.reversed())
         return;
@@ -16006,6 +16035,8 @@ void App::move_stop()
 
 void App::move_ops(Frame& f, int64_t at)
 {
+    if (np_ops(f, at))
+        return;
     const MoveCtx& m = mv_;
     const PageMove& v = move_;
     f.reset(tok::color_bg, "move", (int)phase_, (int)Over::None, kFrameFull);
@@ -16490,6 +16521,7 @@ void App::move_touch_down(const Event& e)
         mv_.touch_dx = fx_int(fx_round(move_.at(Part::Pivots, Prop::X, at)));
         mv_.touch_dy = fx_int(fx_round(move_.at(Part::Pivots, Prop::Y, at)));
     }
+    np_touch_down(e);
 }
 
 void App::move_touch(Event& e)
@@ -16497,7 +16529,7 @@ void App::move_touch(Event& e)
     bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
     if (!touch || mv_.touch_part < 0)
         return;
-    Scope scope(page_fit(top()), "move");
+    Scope scope(stack_.empty() ? Fit::Std : page_fit(top()), "move");
     fx x = to_px(e.x), y = to_px(e.y);
     if (mv_.touch_part == 1) {
         x = mv_.touch_ox + fx_div(x - mv_.touch_ox, mv_.touch_s);
@@ -16511,6 +16543,275 @@ void App::move_touch(Event& e)
     if (e.kind == Ev::TouchUp)
         mv_.touch_part = -1;
 }
+
+bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
+{
+    m.np = true;
+    m.np_form = np_req_;
+    m.leave_opaque = m.arrive_opaque = true;
+    m.leave = k == MoveKind::T8 ? 1 : 0;
+    m.arrive = k == MoveKind::T8 ? 0 : 1;
+    m.zoom.clear();
+    e.zoom = e.pivots = e.grounds = false;
+    e.np_form = m.np_form;
+    e.np_cut = !mode_on(tok::motion_npIn, "turn");
+    m.np_slices = std::max(1, tok::motion_npSlices >> kFxBits);
+    int pace = std::max(1, tok::motion_npPace >> kFxBits);
+    int frames = std::max(1, ms(tok::motion_npDark) * 3 / (pace * 50));
+    m.np_per = (m.np_slices + frames - 1) / frames;
+    Scope scope(Fit::Std, "move");
+    auto whole = [](fx u) { return fx_round(to_px(u)); };
+    auto eye = [](fx r) { return fx_round(fx_mul(r, fx_int(kPortraitH))); };
+    m.np_d = std::max(1, whole(tok::motion_perspective));
+    if (k == MoveKind::T8) {
+        bool page = m.np_form != NpForm::Front;
+        m.np_hinge = whole(tok::motion_t8OutHinge);
+        m.np_eye = eye(tok::motion_t8OutEye);
+        m.np_in_hinge = whole(tok::motion_t8InHinge);
+        m.np_in_eye = eye(tok::motion_t8InEye);
+        e.np_x = fx_int(whole(page ? tok::motion_t8PageX : tok::motion_t8SlideX));
+        e.np_y = page ? 0 : fx_int(whole(tok::motion_t8SlideY));
+        return true;
+    }
+    m.np_hinge = whole(tok::motion_t7Hinge);
+    m.np_eye = eye(tok::motion_t7Eye);
+    m.np_pane_hinge = whole(tok::motion_t7PaneHinge);
+    e.np_left = fx_int(whole(tok::motion_t7PaneLeft));
+    e.np_right = fx_int(whole(tok::motion_t7PaneRight));
+    e.np_back = fx_int(whole(tok::motion_t7PaneBack));
+    e.np_x = fx_int(whole(tok::motion_t7RingX));
+    e.end_at = PageMove::np_ink(m.np_form, forms_) + (e.np_cut ? 0 : ms(tok::motion_t7Rest));
+    if (m.np_form == NpForm::Front) {
+        m.np_pane = qp_.panel();
+        m.np_peek = tok::motion_quickplayAlpha;
+    } else if (m.np_form == NpForm::Ring) {
+        m.np_peek = prefs().quickplay ? peek_alpha(m.t0) : 0;
+        std::vector<Rec> recs;
+        Rec bar;
+        home_recs(m.t0, recs, bar);
+        Rect ring = home_ring_rect(home_off());
+        for (size_t i = 0; i < recs.size() && i < items_.size(); i++) {
+            Rect r{0, recs[i].r.y0, kPortraitW, recs[i].r.y1};
+            if (std::strcmp(items_[i].name, "music") == 0) {
+                m.np_music = (int)i;
+                r.y0 = std::min(r.y0, ring.y0);
+                r.y1 = std::max(r.y1, ring.y1);
+            }
+            m.np_bands.push_back(r);
+        }
+    }
+    return true;
+}
+
+bool App::np_slice(int64_t at, bool all)
+{
+    MoveCtx& m = mv_;
+    if (!m.np)
+        return false;
+    bool t8 = move_.kind() == MoveKind::T8;
+    int64_t e = at - move_.t0();
+    if (!t8 && m.np_form == NpForm::Front && !m.np_copied && e >= ms(tok::motion_t7PaneDraw))
+        np_front_copy();
+    if (m.np_whole)
+        return true;
+    const Leg* in = move_.leg(Part::NpIn, Prop::A);
+    int64_t due = t8 ? ms(tok::motion_t8OutEnd) + ms(tok::motion_npDark) : in ? in->delay : 0;
+    int64_t start = t8                              ? ms(tok::motion_t8OutEnd)
+                    : m.np_form == NpForm::Front    ? ms(tok::motion_t7PaneDraw)
+                                                    : due - ms(tok::motion_npDark);
+    bool gated = e < np_gate_;
+    if (!t8 && !m.np_late && e >= due && (gated || m.np_slice + m.np_per < m.np_slices)) {
+        m.np_late = true;
+        move_.np_shift(ms(tok::motion_npDark));
+        phase_end_ = move_.end_at();
+        due += ms(tok::motion_npDark);
+    }
+    bool rest = all || e >= due;
+    if ((gated && e < due) || (e < start && !all))
+        return true;
+    fonts_.begin_frame(-1);
+    if (t8 && m.to_home) {
+        render_snapshot(layer_[0].surface(), now_, false, false);
+        m.np_slice = m.np_slices;
+    } else {
+        int n = rest ? m.np_slices - m.np_slice : std::min(m.np_per, m.np_slices - m.np_slice);
+        for (int i = 0; i < n; i++, m.np_slice++) {
+            np_band(kPortraitH * m.np_slice / m.np_slices, kPortraitH * (m.np_slice + 1) / m.np_slices);
+            move_slices_++;
+        }
+    }
+    fonts_.begin_frame(kGlyphCap);
+    if (m.np_slice >= m.np_slices) {
+        m.np_whole = true;
+        move_renders_++;
+    }
+    return true;
+}
+
+void App::np_band(int y0, int y1)
+{
+    MoveCtx& m = mv_;
+    Rect band{0, y0, kPortraitW, y1};
+    Canvas c = layer_canvas(move_buf(m.arrive));
+    c.set_bound(band);
+    c.set_clip(band);
+    if (move_.kind() == MoveKind::T8)
+        render_page(m.to, c, now_, false, false);
+    else
+        np_.render(c, now_, true, false, tok::color_bg, {}, band);
+}
+
+void App::np_pane_draw(Canvas& c, int64_t at)
+{
+    const MoveCtx& m = mv_;
+    const PageMove& v = move_;
+    Rect p = m.np_pane;
+    int w = std::max(1, p.x1 - p.x0);
+    fx l = fx_int(p.x0) + v.at(Part::NpLeave, Prop::X, at);
+    fx r = fx_int(p.x1) + v.at(Part::NpEdge, Prop::X, at) + v.at(Part::NpEdge, Prop::Y, at);
+    fx s = std::max<fx>(fx_div(r - l, fx_int(w)), 1);
+    fx cy = fx_int(p.y0 + p.y1) / 2;
+    blend_scaled_rect(layer_[0].surface(), nullptr, p, c.surface(), c.clip(), s, l - fx_mul(fx_int(p.x0), s),
+                      cy - fx_mul(cy, s), tok::color_bg, 256, true);
+}
+
+void App::np_front_copy()
+{
+    MoveCtx& m = mv_;
+    m.np_copied = true;
+    Canvas c(content_.surface());
+    c.ground(kScreen, tok::color_bg);
+    np_pane_draw(c, move_.t0() + ms(tok::motion_t7PaneShift));
+    m.leave = 1;
+    m.arrive = 0;
+    m.np_slice = 0;
+}
+
+bool App::np_ops(Frame& f, int64_t at)
+{
+    const MoveCtx& m = mv_;
+    if (!m.np)
+        return false;
+    const PageMove& v = move_;
+    f.reset(tok::color_bg, "move", (int)phase_, (int)Over::None, kFrameFull);
+    auto quad = [&](uint16_t layer, uint16_t id, Rect src, fx angle, int hinge, int eye, fx x, fx y, int a) {
+        if (a <= 0)
+            return false;
+        Op* o = f.add(OpKind::Quad, id);
+        if (!o)
+            return false;
+        o->layer = layer;
+        o->src = src;
+        o->a = a;
+        o->xf.x = fx_int(fx_round(x));
+        o->xf.y = fx_int(fx_round(y));
+        o->xf.angle = angle;
+        o->xf.hinge = hinge;
+        o->xf.d = m.np_d;
+        o->xf.eye = eye;
+        return true;
+    };
+    if (v.kind() == MoveKind::T8) {
+        quad(kMvLeave, kMoveLeave, kScreen, v.at(Part::NpOut, Prop::R, at), m.np_hinge, m.np_eye, 0, 0,
+             alpha256(v.at(Part::NpOut, Prop::A, at)));
+        if (m.np_whole)
+            quad(kMvArrive, kMoveArrive, kScreen, v.at(Part::NpUnder, Prop::R, at), m.np_in_hinge, m.np_in_eye,
+                 v.at(Part::NpUnder, Prop::X, at), v.at(Part::NpUnder, Prop::Y, at),
+                 alpha256(v.at(Part::NpUnder, Prop::A, at)));
+        return true;
+    }
+    bool pane = false;
+    switch (m.np_form) {
+    case NpForm::Page:
+        quad(kMvLeave, kMoveLeave, kScreen, 0, 0, 0, 0, 0, alpha256(v.at(Part::NpLeave, Prop::A, at)));
+        break;
+    case NpForm::Front:
+        if (!m.np_copied) {
+            if (Op* o = f.add(OpKind::Paint, kMoveNpPane))
+                o->src = kScreen;
+            if (alpha256(fx_mul(m.np_peek, v.at(Part::NpPeek, Prop::A, at))) > 0)
+                if (Op* o = f.add(OpKind::Paint, kMoveNpPeek))
+                    o->src = kScreen;
+            pane = true;
+        } else {
+            pane = quad(kMvLeave, kMoveLeave, kScreen, v.at(Part::NpLeave, Prop::R, at), m.np_pane_hinge, m.np_eye, 0,
+                        0, alpha256(v.at(Part::NpLeave, Prop::A, at)));
+        }
+        break;
+    case NpForm::Ring: {
+        fx x = v.at(Part::NpLeave, Prop::X, at), mx = v.at(Part::NpMusic, Prop::X, at);
+        int a = alpha256(v.at(Part::NpLeave, Prop::A, at)), ma = alpha256(v.at(Part::NpMusic, Prop::A, at));
+        for (size_t i = 0; i < m.np_bands.size(); i++) {
+            bool music = (int)i == m.np_music;
+            quad(kMvLeave, (uint16_t)(kMoveNpBand + i), m.np_bands[i], 0, 0, 0, music ? mx : x, 0, music ? ma : a);
+        }
+        if (alpha256(fx_mul(m.np_peek, v.at(Part::NpPeek, Prop::A, at))) > 0)
+            if (Op* o = f.add(OpKind::Paint, kMoveNpPeek))
+                o->src = kScreen;
+        break;
+    }
+    }
+    if (!pane && m.np_whole)
+        quad(kMvArrive, kMoveArrive, kScreen, v.at(Part::NpIn, Prop::R, at), m.np_hinge, m.np_eye, 0, 0,
+             alpha256(v.at(Part::NpIn, Prop::A, at)));
+    return true;
+}
+
+bool App::np_paint(const Op& o, Canvas& c)
+{
+    const MoveCtx& m = mv_;
+    if (!m.np || (o.id != kMoveNpPane && o.id != kMoveNpPeek))
+        return false;
+    int64_t at = m.shown;
+    if (o.id == kMoveNpPane) {
+        np_pane_draw(c, at);
+        return true;
+    }
+    int a = alpha256(fx_mul(m.np_peek, move_.at(Part::NpPeek, Prop::A, at)));
+    if (a <= 0)
+        return true;
+    if (m.np_form == NpForm::Ring) {
+        draw_sprite(c, peek_sprite_, a);
+        return true;
+    }
+    int dx = fx_round(move_.at(Part::NpEdge, Prop::X, at) + move_.at(Part::NpEdge, Prop::Y, at));
+    Rect rest = menu_sprite_.r;
+    menu_sprite_.r = Rect{rest.x0 + dx, rest.y0, rest.x1 + dx, rest.y1};
+    draw_sprite(c, menu_sprite_, a);
+    menu_sprite_.r = rest;
+    return true;
+}
+
+void App::np_touch_down(const Event& e)
+{
+    MoveCtx& m = mv_;
+    if (!m.np || !move_.live() || e.kind != Ev::TouchDown || move_.kind() != MoveKind::T8 || !m.np_whole)
+        return;
+    int64_t at = m.shown;
+    if (move_.at(Part::NpUnder, Prop::A, at) <= 0)
+        return;
+    Xform xf;
+    xf.x = fx_int(fx_round(move_.at(Part::NpUnder, Prop::X, at)));
+    xf.y = fx_int(fx_round(move_.at(Part::NpUnder, Prop::Y, at)));
+    xf.angle = move_.at(Part::NpUnder, Prop::R, at);
+    xf.hinge = m.np_in_hinge;
+    xf.d = m.np_d;
+    xf.eye = m.np_in_eye;
+    Scope scope(stack_.empty() ? Fit::Std : page_fit(top()), "move");
+    double inv[9];
+    xf.inverse(inv);
+    double x = to_px(e.x) / 65536.0, y = to_px(e.y) / 65536.0, w = inv[6] * x + inv[7] * y + inv[8];
+    if (!(w > 0))
+        return;
+    double u = (inv[0] * x + inv[1] * y + inv[2]) / w, v = (inv[3] * x + inv[4] * y + inv[5]) / w;
+    m.touch_part = 2;
+    m.touch_dx = to_px(e.x) - (fx)std::lround(u * 65536);
+    m.touch_dy = to_px(e.y) - (fx)std::lround(v * 65536);
+}
+
+bool App::np_paced() const { return np_moving() && move_.live() && (tok::motion_npPace >> kFxBits) > 1; }
+
+size_t App::content_mask_bytes() const { return mask_size(content_); }
 
 void App::draw_move(int64_t at, Presenter& p)
 {
@@ -16569,84 +16870,6 @@ Rect App::draw_page(int64_t now, Presenter& p)
         return kScreen;
     }
     return update_page(top(), c, now);
-}
-
-#ifndef FD_ALSA
-void App::np_dump(fx scale, int cx, int cy)
-{
-    const char* dir = getenv("FUNEOS_NP_OUT");
-    if (!dir || !*dir)
-        return;
-    std::string d = std::string(dir) + "/np-" + std::to_string(np_dumps_++);
-    if (!mkdirs(d))
-        return;
-    auto put = [&](const char* name, const void* data, size_t n) { return write_atomic(d + "/" + name, data, n); };
-    size_t px = (size_t)kPortraitW * kPortraitH;
-    bool ok = put("layer.raw", layer_[1].surface().px, px * sizeof(*layer_[1].surface().px)) &&
-              put("page.raw", layer_[0].surface().px, px * sizeof(*layer_[0].surface().px));
-    if (uint8_t* m = mask_of(layer_[1]))
-        ok = ok && put("layer.mask", m, px);
-    if (!np_alpha_.empty())
-        ok = ok && put("alpha.raw", np_alpha_.data(), np_alpha_.size());
-    if (np_bd_)
-        ok = ok && put("backdrop.raw", np_bd_->surface().px, px * sizeof(*np_bd_->surface().px));
-    char info[256];
-    int n = snprintf(info, sizeof info,
-                     "format=%s\nlayout=%s\nw=%d\nh=%d\nscale=%d\ncx=%d\ncy=%d\nbackdrop=%d\ndirection=%s\n",
-                     kPix16 ? "rgb565" : "x888", std::is_same_v<LiveL, Rot> ? "rot" : "rows", kPortraitW, kPortraitH,
-                     (int)scale, cx, cy, np_bd_ ? 1 : 0, phase_ == Phase::NpEnter ? "in" : "out");
-    if (!ok || !put("info.txt", info, (size_t)n))
-        fprintf(stderr, "funeos: np dump to %s failed\n", d.c_str());
-}
-#endif
-
-void App::draw_np_move(int64_t now, Presenter& p)
-{
-    int64_t e = now - phase_start_;
-    bool in = phase_ == Phase::NpEnter;
-    fx fade = curve(Curve::Pop, progress(e, ms(tok::motion_nowPlayingFade)));
-    fx t = curve(Curve::EaseIn, progress(e, ms(in ? tok::motion_nowPlayingIn : tok::motion_nowPlayingOut)));
-    fx base = in ? fade : kOne - fade;
-    fx scale = in ? fx_lerp(tok::motion_nowPlayingScale, kOne, t) : fx_lerp(kOne, tok::motion_nowPlayingScale, t);
-    fx a = in ? t : kOne - t;
-    bool motion =
-        e < ms(tok::motion_nowPlayingFade) || e < ms(in ? tok::motion_nowPlayingIn : tok::motion_nowPlayingOut);
-    p.begin_full();
-    Surface dst = p.warp_target();
-    int cx = fx_round(kPortraitW * tok::motion_nowPlayingOriginX), cy = fx_round(kPortraitH * tok::motion_nowPlayingOriginY);
-#ifndef FD_ALSA
-    if (np_dumped_ != phase_start_) {
-        np_dumped_ = phase_start_;
-        np_dump(scale, cx, cy);
-    }
-#endif
-    if (np_path_at_ != phase_start_) {
-        np_path_at_ = phase_start_;
-        np_fast_ = board::kNpMoveFast && !np_bd_fade_ && !np_.backdrop_fading(now);
-    }
-    if (np_bd_) {
-        if (np_fast_) {
-            if (!np_q_ok_)
-                np_precompose();
-            mix_scaled(layer_[0].surface(), np_q_->surface(), dst, alpha256(base), scale, cx, cy, motion);
-        } else {
-            if (np_bd_fade_ || np_.backdrop_fading(now)) {
-                Canvas bc(np_bd_->surface());
-                np_.draw_backdrop(bc, now, kScreen);
-                np_bd_fade_ = np_.backdrop_fading(now);
-                np_q_ok_ = false;
-            }
-            mix_scaled_premul(np_bd_->surface(), layer_[0].surface(), 256 - alpha256(base), layer_[1].surface(),
-                              np_alpha_.data(), dst, scale, cx, cy, alpha256(a), motion);
-        }
-    } else {
-        with_mask(layer_[1], [&](const Surface& s, auto... m) {
-            scrim_scaled(layer_[0].surface(), s, m..., dst, tok::color_bg, alpha256(base), scale, cx, cy, tok::color_bg,
-                         alpha256(a), motion);
-        });
-    }
-    p.present_warp();
-    full_redraw();
 }
 
 void App::overlay_layer(int64_t now)
@@ -17285,7 +17508,8 @@ void App::frame_at(int64_t now, Presenter& p)
         lift_ = nullptr;
         lifting_ = false;
     }
-    if (np_moving() && now >= phase_end_) {
+    if (np_moving() && move_.live() && !storage_ && p.show_at(now, false) >= move_.end_at()) {
+        move_stop();
         np_end();
         settle_phase();
     }
@@ -17362,9 +17586,13 @@ void App::frame_at(int64_t now, Presenter& p)
     } else {
         if (move_.live()) {
             draw_move(at, p);
-            if ((phase_ == Phase::PageEnter || phase_ == Phase::HomeEnter) && at >= move_.end_at()) {
+            bool np = np_moving();
+            if ((phase_ == Phase::PageEnter || phase_ == Phase::HomeEnter || np) && at >= move_.end_at()) {
                 move_stop();
-                if (phase_ == Phase::PageEnter) {
+                if (np) {
+                    np_end();
+                    settle_phase();
+                } else if (phase_ == Phase::PageEnter) {
                     settle_phase();
                 } else {
                     phase_ = Phase::Home;
@@ -17410,7 +17638,8 @@ void App::frame_at(int64_t now, Presenter& p)
             break;
         case Phase::NpEnter:
         case Phase::NpExit:
-            draw_np_move(now, p);
+            np_end();
+            settle_phase();
             return;
         }
     }
@@ -18230,6 +18459,9 @@ void App::take_bt(const BtModel& m, int64_t now)
         if (!off_ && page)
             track_toast(now, "from " + phone_view_.name, phone_view_.title);
     }
+    if (phase_ == Phase::NpEnter && move_.live() &&
+        (np_.want_variant() != np_.variant() || (np_.variant() && phone_view_ != was_view)))
+        turn_land(now);
     if (np_.want_variant() != np_.variant()) {
         if (phase_ == Phase::Np && over_ == Over::None && !off_ && !lock_shown_) {
             fonts_.begin_frame(-1);

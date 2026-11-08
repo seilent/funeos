@@ -291,14 +291,22 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
                           xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, l.key, q.a, true);
         return true;
     }
+    bool px_whole = (xf.x & (kOne - 1)) == 0 && (xf.y & (kOne - 1)) == 0;
+    if (l.fmt == LayerFmt::Opaque && xf.angle == 0 && !xf.swivel && xf.scale == kOne && px_whole &&
+        q.sample == Sample::Nearest) {
+        Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+        blend_scaled_rect(l.s, nullptr, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, kOne,
+                          xf.x + fx_int(l.ox), xf.y + fx_int(l.oy), l.key, q.a, true);
+        return true;
+    }
     Rect full = t.s.rect(), have{0, 0, l.s.w, l.s.h};
     bool whole = l.ox == 0 && l.oy == 0 && l.s.w == t.s.w && l.s.h == t.s.h && t.s.w == kPortraitW &&
                  same_rect(q.src.intersect(have), have) && same_rect(c, full);
     if (first && whole && l.fmt == LayerFmt::Opaque && q.sample == Sample::Nearest && xf.angle != 0 && !xf.swivel &&
-        xf.d > 0 && cos_deg(xf.angle) > 0 && xf.scale == kOne && xf.x == 0 && xf.y == 0) {
+        xf.d > 0 && cos_deg(xf.angle) > 0 && xf.scale == kOne && px_whole) {
         sc.rows.resize(kPortraitW);
         turnstile_rows(xf.angle, xf.hinge, xf.d, sc.rows.data());
-        warp(l.s, t.s, sc.rows.data(), f.ground, q.a, true, xf.eye);
+        warp(l.s, t.s, sc.rows.data(), f.ground, q.a, true, xf.eye, xf.x >> kFxBits, xf.y >> kFxBits);
         return true;
     }
     return false;

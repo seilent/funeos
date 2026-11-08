@@ -8,7 +8,7 @@
 
 namespace fd {
 
-enum class MoveKind : uint8_t { T2, T2n, T4h, T4n, T3, T4, T3m, T4m };
+enum class MoveKind : uint8_t { T2, T2n, T4h, T4n, T3, T4, T3m, T4m, T7, T8 };
 
 enum class Part : uint8_t {
     Leave,
@@ -27,6 +27,14 @@ enum class Part : uint8_t {
     Sub,
     Peek,
     Tile,
+    NpIn,
+    NpOut,
+    NpLeave,
+    NpEdge,
+    NpPeek,
+    NpMusic,
+    NpUnder,
+    NpPhoto,
     Count
 };
 
@@ -37,6 +45,8 @@ enum class ContentForm : uint8_t { Zoom, Step, Rest };
 enum class WordLeg : uint8_t { HomeOpen, HomeBack, Push, Pop, Grow, Shrink, Hold };
 
 enum class MorphKind : uint8_t { None, Pivot, Row };
+
+enum class NpForm : uint8_t { Page, Front, Ring };
 
 struct Leg {
     Part part = Part::Leave;
@@ -80,6 +90,9 @@ struct MoveEnds {
     fx row_ascent = 0, row_band = 0, rows_dx = 0;
     bool row_live = false;
     int end_at = 0;
+    NpForm np_form = NpForm::Page;
+    bool np_cut = false;
+    fx np_x = 0, np_y = 0, np_left = 0, np_right = 0, np_back = 0;
 };
 
 class PageMove {
@@ -105,6 +118,9 @@ public:
     int release_words(int64_t at);
     int word_end() const { return word_end_; }
     int word_legs(WordLeg k, const MoveEnds& e, int delay = 0);
+    void np_shift(int ms);
+    void np_pop(int delay);
+    static int np_ink(NpForm form, const MoveForms& f);
     void set(Part p, Prop q, fx v);
     void from(Part p, Prop q, fx v);
     void add(const Leg& l);
@@ -118,6 +134,7 @@ private:
     void pop_in(const MoveEnds& e, const MoveForms& f);
     void tie(Part p) { tied_ |= 1u << (int)p; }
     fx eval(const Leg& l, int64_t e) const;
+    void np_legs(MoveKind k, const MoveEnds& e, const MoveForms& f);
     void finish();
 
     MoveKind kind_ = MoveKind::T3;

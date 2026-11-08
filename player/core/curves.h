@@ -22,6 +22,8 @@ enum class Curve {
     SmoothStep,
     PowOut15,
     WordOpen,
+    QuartOut,
+    PowIn15,
 };
 
 fx curve(Curve c, fx t);

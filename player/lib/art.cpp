@@ -3424,8 +3424,8 @@ bool ArtService::take_backdrop(BackdropDone& out)
 
 long cover_need_kb(int w, int h)
 {
-    uint64_t px = (uint64_t)w * h, move = px * sizeof(Pix) + px + (board::kNpMoveFast ? px * sizeof(Pix) : 0);
-    return (long)(256 + ((px * 4 + move) >> 10));
+    uint64_t px = (uint64_t)w * h;
+    return (long)(256 + ((px * 4 + px) >> 10));
 }
 
 int cover_radius()

@@ -258,6 +258,87 @@ void PageMove::pop_in(const MoveEnds& e, const MoveForms& f)
         set(Part::Content, Prop::S, kOne);
 }
 
+int PageMove::np_ink(NpForm form, const MoveForms& f)
+{
+    switch (form) {
+    case NpForm::Front:
+        return ms(tok::motion_t7PaneInk);
+    case NpForm::Ring:
+        return (f.leave_fade ? ms(tok::motion_t7RingLeave) : 0) + ms(tok::motion_t7RingDark);
+    case NpForm::Page:
+        break;
+    }
+    return ms(tok::motion_t7Leave) + ms(tok::motion_npDark);
+}
+
+void PageMove::np_legs(MoveKind k, const MoveEnds& e, const MoveForms& f)
+{
+    if (k == MoveKind::T8) {
+        int out = ms(tok::motion_t8OutEnd), in = out + ms(tok::motion_npDark);
+        ramp(Part::NpOut, Prop::R, 0, tok::motion_t8OutAngle, ms(tok::motion_t8OutDelay), ms(tok::motion_t8Out),
+             Curve::PowIn15);
+        step(Part::NpOut, Prop::A, kOne, 0, out);
+        if (e.np_cut) {
+            step(Part::NpUnder, Prop::A, 0, kOne, in);
+        } else if (e.np_form == NpForm::Front) {
+            ramp(Part::NpUnder, Prop::A, 0, kOne, in, ms(tok::motion_t8InFade), Curve::Linear);
+            ramp(Part::NpUnder, Prop::R, tok::motion_t8InAngle, 0, in + ms(tok::motion_t8InDelay), ms(tok::motion_t8In),
+                 Curve::CubicOut);
+            int sd = in + ms(tok::motion_t8SlideDelay), sl = ms(tok::motion_t8Slide);
+            ramp(Part::NpUnder, Prop::X, e.np_x, 0, sd, sl, Curve::CubicOut);
+            ramp(Part::NpUnder, Prop::Y, e.np_y, 0, sd, sl, Curve::CubicOut);
+        } else {
+            ramp(Part::NpUnder, Prop::A, 0, kOne, in + ms(tok::motion_t8PageFadeDelay), ms(tok::motion_t8PageFade),
+                 Curve::Linear);
+            ramp(Part::NpUnder, Prop::X, e.np_x, 0, in, ms(tok::motion_t8Page), Curve::CubicOut);
+        }
+        return;
+    }
+    switch (e.np_form) {
+    case NpForm::Page:
+        if (f.leave_fade)
+            ramp(Part::NpLeave, Prop::A, kOne, 0, 0, ms(tok::motion_t7Leave), Curve::Linear);
+        else
+            step(Part::NpLeave, Prop::A, kOne, 0, 0);
+        break;
+    case NpForm::Front: {
+        int sh = ms(tok::motion_t7PaneShift), st = ms(tok::motion_t7PaneStep);
+        ramp(Part::NpLeave, Prop::X, 0, e.np_left, 0, sh, Curve::Linear);
+        ramp(Part::NpEdge, Prop::X, 0, e.np_right, 0, st, Curve::Linear);
+        ramp(Part::NpEdge, Prop::Y, 0, e.np_back - e.np_right, st, st, Curve::Linear);
+        ramp(Part::NpPeek, Prop::A, kOne, 0, 0, sh, Curve::Linear);
+        ramp(Part::NpLeave, Prop::R, 0, tok::motion_t7PaneAngle, ms(tok::motion_t7PaneDelay), ms(tok::motion_t7PaneTurn),
+             Curve::PowIn15);
+        step(Part::NpLeave, Prop::A, kOne, 0, ms(tok::motion_t7PaneEnd));
+        break;
+    }
+    case NpForm::Ring:
+        if (f.leave_fade) {
+            int rl = ms(tok::motion_t7RingLeave), md = ms(tok::motion_t7RingMusicDelay), ml = ms(tok::motion_t7RingMusic);
+            ramp(Part::NpLeave, Prop::X, 0, e.np_x, 0, rl, Curve::Linear);
+            ramp(Part::NpLeave, Prop::A, kOne, 0, 0, rl, Curve::Linear);
+            ramp(Part::NpPeek, Prop::A, kOne, 0, 0, rl, Curve::Linear);
+            ramp(Part::NpMusic, Prop::X, 0, e.np_x, md, ml, Curve::Linear);
+            ramp(Part::NpMusic, Prop::A, kOne, 0, md, ml, Curve::Linear);
+        } else {
+            step(Part::NpLeave, Prop::A, kOne, 0, 0);
+            step(Part::NpPeek, Prop::A, kOne, 0, 0);
+            step(Part::NpMusic, Prop::A, kOne, 0, 0);
+        }
+        break;
+    }
+    int ink = np_ink(e.np_form, f);
+    if (e.np_cut) {
+        step(Part::NpIn, Prop::A, 0, kOne, ink);
+        step(Part::NpPhoto, Prop::A, 0, kOne, ink);
+        return;
+    }
+    ramp(Part::NpIn, Prop::A, 0, kOne, ink, ms(tok::motion_t7Fade), Curve::EaseOut);
+    ramp(Part::NpIn, Prop::R, tok::motion_t7Angle, 0, ink + ms(tok::motion_t7TurnDelay), ms(tok::motion_t7Turn),
+         Curve::QuartOut);
+    step(Part::NpPhoto, Prop::A, 0, kOne, ink + ms(tok::motion_t7Rest));
+}
+
 void PageMove::page_in(const MoveEnds& e, const MoveForms& f)
 {
     int hd = ms(tok::motion_headerDelay), hl = ms(tok::motion_header);
@@ -480,6 +561,10 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
         }
         break;
     }
+    case MoveKind::T7:
+    case MoveKind::T8:
+        np_legs(k, e, f);
+        break;
     }
     if (k != MoveKind::T3m &&
         std::any_of(legs_.begin(), legs_.end(), [](const Leg& l) { return l.part == Part::Content; }))
@@ -578,6 +663,29 @@ int PageMove::release_words(int64_t at)
     word_end_ += d;
     finish();
     return d;
+}
+
+void PageMove::np_pop(int delay)
+{
+    for (Leg& l : legs_)
+        if (l.part == Part::Content && l.delay < delay) {
+            int end = (int)l.end();
+            l.delay = delay;
+            l.dur = std::max(0, end - delay);
+        }
+    finish();
+}
+
+void PageMove::np_shift(int ms)
+{
+    if (ms <= 0)
+        return;
+    for (Leg& l : legs_)
+        if (l.part == Part::NpIn || l.part == Part::NpPhoto)
+            l.delay += ms;
+    if (end_at_ > 0)
+        end_at_ += ms;
+    finish();
 }
 
 }

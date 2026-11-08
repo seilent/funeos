@@ -26,7 +26,7 @@ int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int kTickMs = ms(tok::motion_progress);
 constexpr int64_t kHourMs = 3600000;
 
-const Role& from_role() { return role::sectionLabel; }
+Role from_role() { return kept_text(role::sectionLabel); }
 
 const Role& artist_role() { return NowPlaying::kArtistRole; }
 
@@ -34,7 +34,11 @@ const Role& album_role() { return NowPlaying::kAlbumRole; }
 
 const Role& title_role() { return NowPlaying::kTitleRole; }
 
-const Role& next_role(bool variant) { return variant ? role::npCount : NowPlaying::kNextRole; }
+Role next_role(bool variant) { return kept_text(variant ? role::npCount : NowPlaying::kNextRole); }
+
+Role time_role() { return kept_text(NowPlaying::kTimeRole); }
+
+fx time_base() { return size_large() ? tok::npTimeBaselineLarge : tok::npTimeBaseline; }
 
 const Role& lyric_role(bool big) { return big ? sz().npLyric : sz().npLyricNext; }
 
@@ -46,6 +50,9 @@ constexpr int kNextLines = tok::npNextCount >> kFxBits;
 constexpr fx kTitleTop = tok::npTitleY - fx_mul(tok::capHeight, tok::type_npViewTitle_size);
 static_assert(kNextLines >= 1 && kNextLines <= 3, "next lines fit Shown::later");
 static_assert(tok::npNextNavCount >= 0 && tok::npNextNavCount <= tok::npNextCount, "NAV BAR ON next lines");
+static_assert(tok::npNextCountLarge <= tok::npNextCount && tok::npNextNavCountLarge >= 0 &&
+                  tok::npNextNavCountLarge <= tok::npNextCountLarge,
+              "LARGE next lines");
 
 struct Shade {
     int a[kPortraitH];
@@ -1107,16 +1114,18 @@ void NowPlaying::draw_times(Canvas& c, const Look& l, int64_t now)
     c.blend(bar, kWhite, alpha256(fx_mul(l.alpha, tok::npBarTrack)) * parts_.content >> 8);
     int fill = dur > 0 ? (int)(std::clamp<int64_t>(pos, 0, dur) * w / dur) : 0;
     c.blend({bar.x0, bar.y0, bar.x0 + fill, bar.y1}, accent(), alpha256(l.alpha) * parts_.content >> 8);
-    TextStyle ts = NowPlaying::kTimeRole.style();
+    TextStyle ts = time_role().style();
     int a = alpha256(fx_mul(l.alpha, NowPlaying::kTimeRole.alpha));
-    int base = px(tok::npProgressY + tok::npTimeBaseline);
+    int base = px(tok::npProgressY + time_base());
     int sx = to64(tok::npArtX + l.shift);
     bool buffering = !variant_ && !seeking_ && !(key_seek_ && *key_seek_) && player_ && player_->buffering() &&
                      player_->playing();
-    draw_text(c, ts, buffering ? "BUFFERING" : format_time(pos), sx, base, a, kScreen);
+    std::string left = buffering ? "BUFFERING" : format_time(pos);
+    draw_text(c, ts, left, sx, base, a, kScreen);
     if (dur > 0 && !buffering) {
         std::string rem = "-" + format_time(dur - std::min(pos, dur));
-        fx right = dur >= kHourMs ? tok::canvasW - tok::edge : tok::npArtX + tok::npArt;
+        int pair = fonts_.width64(ts, left.c_str()) + to64(tok::npTimePairGap) + fonts_.width64(ts, rem.c_str());
+        fx right = dur >= kHourMs || pair > to64(tok::npArt) ? tok::canvasW - tok::edge : tok::npArtX + tok::npArt;
         draw_text(c, ts, rem, to64(right + l.shift) - fonts_.width64(ts, rem.c_str()), base, a, kScreen);
     }
     next_tick_ = now + kTickMs;
@@ -1325,7 +1334,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         next_a = alpha256(fx_mul(tl.alpha, nr.alpha)) * parts.title >> 8;
     for (int i = 0; i < next_lines(); i++)
         draw_text(c, nr.style(), i ? shown_.later[(size_t)i - 1] : shown_.next, next_x64,
-                  px(tok::npTitleY + tok::npNextDrop + i * tok::npNextLinePitch), next_a, group_clip);
+                  px(next_base(i)), next_a, group_clip);
     if (title_focus_ && !hide_focus) {
         int bx = px(tok::npTextX - tok::focus_barOffset) + dx, by = px(kTitleTop);
         c.blend({bx, by, bx + px(tok::focus_barWidth), by + px(tok::npTitleY - kTitleTop)}, kWhite,
@@ -1409,8 +1418,8 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
     if (lyrics_shown() || (!seek_dirty_ && (!ticking() || now < next_tick_)))
         return {};
     seek_dirty_ = false;
-    TextStyle ts = NowPlaying::kTimeRole.style();
-    Rect band{0, bar_rect(0).y0, kPortraitW, px(tok::npProgressY + tok::npTimeBaseline) + fonts_.descent(ts.px) + 1};
+    TextStyle ts = time_role().style();
+    Rect band{0, bar_rect(0).y0, kPortraitW, px(tok::npProgressY + time_base()) + fonts_.descent(ts.px) + 1};
     c.set_clip(band);
     paint_backdrop(c, bd_drawn_, band);
     draw_times(c, Look{}, now);

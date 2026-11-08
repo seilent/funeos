@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <climits>
+#include <optional>
 
 #include "../core/gesture.h"
 #include "../gfx/wrap.h"
@@ -136,6 +137,9 @@ void Menu::cells(std::vector<std::string> values, std::vector<bool> mixed, int e
 
 Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
 {
+    std::optional<Scope> std_scope;
+    if (kept_)
+        std_scope.emplace(Fit::Kept, "menu");
     TextStyle ts = role::dialogTitle.std_style(), is = sz().dialogItem.style(), ms = is, vs = sz().settingsValue.style(),
               cs = sz().listCount.style();
     Rect keep = c.clip();
@@ -206,6 +210,21 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
                 used += h[(size_t)(first_ + vis++)];
         } else {
             vis = std::clamp(pin_ + (room_h - pin_h) / pitch, std::min(n, pin_ + 1), n);
+            if (capped_) {
+                int fit = vis, least = std::min(n, pin_ + 1);
+                auto over = [&] { return 2 * edge + title_h + pin_h + (vis - pin_) * pitch > max_panel_; };
+                vis = std::clamp(pin_ + (max_panel_ - 2 * edge - title_h - pin_h) / pitch, least, fit);
+                if (title_h > 0 && over()) {
+                    title_h = 0;
+                    vis = std::clamp(pin_ + (max_panel_ - 2 * edge - pin_h) / pitch, least, fit);
+                }
+                if (pin_ > 0 && over()) {
+                    int rows = std::max(1, std::min(n - pin_, fit - pin_));
+                    pin_ = 0;
+                    pin_h = 0;
+                    vis = std::clamp((max_panel_ - 2 * edge) / pitch, 1, rows);
+                }
+            }
             int room = vis - pin_, fr = std::clamp(list_.focus_row(), pin_, n - 1);
             max_first_ = n - room;
             first_ = free_ ? std::clamp(first_, pin_, std::max(pin_, n - room))
@@ -236,7 +255,8 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
     items_top_ = fx_div(fx_int(top), ppu());
     pin_extra_ = fx_div(fx_int(pin_h - pin_ * pitch), ppu());
     title_rect_ = {};
-    if (!title_.empty()) {
+    title_shown_ = !title_.empty() && title_h > 0;
+    if (title_shown_) {
         f.draw(c, ts, title_.c_str(), to64(tok::edge), title_base, kWhite, alpha256(role::dialogTitle.alpha));
         int x0 = px(tok::edge);
         title_rect_ = {x0, title_base - f.ascent(ts.px), x0 + (f.width64(ts, title_.c_str()) >> 6),
@@ -365,8 +385,12 @@ bool Menu::title_hit(fx x, fx y) const
     return px_x >= title_rect_.x0 && px_x < title_rect_.x1 && px_y >= title_rect_.y0 && px_y < title_rect_.y1;
 }
 
+fx Menu::row_pitch() const { return kept_ ? kept_u(sz().settingsPitch) : sz().settingsPitch; }
+
 int Menu::row_at(fx y) const
 {
+    if (kept_)
+        y = fx_div(fx_mul(y, ppu()), tok::u);
     if (y < items_top_)
         return -1;
     fx rel = y - items_top_, pinned = pin_ * sz().settingsPitch + pin_extra_;

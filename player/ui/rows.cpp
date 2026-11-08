@@ -682,9 +682,10 @@ bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& nam
     Rect keep = c.clip();
     c.set_clip(in.intersect(keep));
     bool ok = l->complete;
+    fx pitch = (fx)((int64_t)tok::boxCaptionPitch * role.size / tok::type_boxCaptionLib_size);
     for (size_t i = 0; i < rows.size(); i++) {
         GlyphRun r = f.run(ts, *l, rows[i].first, i + 1 == rows.size() ? l->text.size() : rows[i].second);
-        int base = t.y1 - px(tok::boxInset + tok::boxCaptionBase + (fx)(rows.size() - 1 - i) * tok::boxCaptionPitch);
+        int base = t.y1 - px(tok::boxInset + tok::boxCaptionBase + (fx)(rows.size() - 1 - i) * pitch);
         ok = f.draw(c, r, rtl ? x64 - r.width64 : x64, base, kWhite, alpha256(role.alpha)) && ok;
     }
     c.set_clip(keep);

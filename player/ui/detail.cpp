@@ -386,22 +386,24 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     if (album != hidden)
         draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2,
                   ring, focused);
-    TextStyle ts = role::detailTitle.style();
+    TextStyle ts = kept_text(role::detailTitle).style();
     int tx = px(tok::detailTextX), right = px(canvas_w() - tok::hubEdge);
     std::vector<std::string> lines = wrap_lines(fonts_, ts, snap_->str(a.title), (right - tx) * 64,
                                                 (size_t)(tok::detailTitleLines >> kFxBits));
     fx al = on_rings_ ? tok::alpha_high : pane().row_alpha(row, now, tok::alpha_full, tok::alpha_high);
     bool lit = lit_.album(album);
     Rect clip{tx, top, right, top + px(tok::detailRow)};
+    fx pitch = size_large() ? tok::detailTitlePitchLarge : tok::detailTitlePitch;
+    fx sub = size_large() ? tok::detailSubPitchLarge : tok::detailSubPitch;
     for (size_t i = 0; i < lines.size(); i++)
-        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * tok::detailTitlePitch),
+        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * pitch),
                           lit ? 256 : alpha256(al), clip, {}, lit ? accent() : kWhite))
             retry_ = true;
     if (a.year) {
         int n = std::max<int>(1, (int)lines.size());
-        int base = top + px(tok::detailTitleDrop + (n - 1) * tok::detailTitlePitch + tok::detailSubPitch);
-        if (!draw_clipped(c, fonts_, role::detailSub.style(), std::to_string(a.year), tx * 64, base, alpha256(role::detailSub.alpha),
-                          {tx, top, right, top + px(tok::detailRow)}))
+        int base = top + px(tok::detailTitleDrop + (n - 1) * pitch + sub);
+        if (!draw_clipped(c, fonts_, kept_text(role::detailSub).style(), std::to_string(a.year), tx * 64, base,
+                          alpha256(role::detailSub.alpha), {tx, top, right, top + px(tok::detailRow)}))
             retry_ = true;
     }
 }
@@ -469,8 +471,8 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         for (int64_t at : swap_at_)
             if (now - at < (tok::motion_toggle >> kFxBits))
                 retry_ = true;
-        if (!fonts_.draw(c, role::sectionLabel.style(), "in collection", to64(tok::hubEdge), px(tok::detailLabelBaseline),
-                         kWhite, alpha256(role::sectionLabel.alpha)))
+        if (!fonts_.draw(c, kept_text(role::sectionLabel).style(), "in collection", to64(tok::hubEdge),
+                         px(tok::detailLabelBaseline), kWhite, alpha256(role::sectionLabel.alpha)))
             retry_ = true;
     }
     Rect area = content_rect();

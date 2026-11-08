@@ -32,7 +32,7 @@ int to64(fx u) { return (to_px(u) + 512) >> 10; }
 
 int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
-const Role& caption_role() { return role::gridCaption; }
+Role caption_role() { return kept_text(role::gridCaption); }
 
 const Role& letter_role() { return role::letterGlyph; }
 
@@ -53,7 +53,7 @@ void warm_grid_row(const Row& r, TileCache& tiles, std::vector<WarmText>& out)
             warm_add(out, caption_role().style(), cell.sub);
             if (cell.album != kNone && !cell.title.empty() &&
                 tiles.album_cover(cell.album, std_px(tok::gridTile)) != CoverTile::Ready)
-                out.push_back({role::boxCaptionLib.style(), cell.title, 0, Dir::Auto, true});
+                out.push_back({kept_text(role::boxCaptionLib).style(), cell.title, 0, Dir::Auto, true});
         }
     }
 }
@@ -692,11 +692,13 @@ void Hub::build(int64_t now, const uint64_t* keys)
     for (int i = 0; i < pivots(); i++) {
         bool grid = grid_pivot(i);
         if (!models_[i]) {
-            fx pitch = grid ? kept_u(tok::tileRowPitch) : next[i]->collection() ? tok::rowCollection : sz().rowHeight;
+            fx pitch = grid                    ? kept_u(size_large() ? tok::tileRowPitchLarge : tok::tileRowPitch)
+                       : next[i]->collection() ? tok::rowCollection
+                                               : sz().rowHeight;
             panes_[i].attach(next[i].get(), pitch, tok::page_contentTop, content_bottom());
             panes_[i].press_rows = true;
             if (grid) {
-                panes_[i].cell_h = kept_u(tok::tileCellH);
+                panes_[i].cell_h = kept_u(size_large() ? tok::tileCellHLarge : tok::tileCellH);
                 panes_[i].cell_x = {kept_u(tok::gridX), kept_u(tok::gridX + tok::gridTile + tok::gridGap),
                                     kept_u(tok::gridX + 2 * (tok::gridTile + tok::gridGap))};
             }
@@ -927,16 +929,19 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         CoverTile cover = CoverTile::Wait;
         const Image* img = cell.album != kNone ? tiles_.get_list(cell.album, tile, &pane, now, rank + i, &cover) : nullptr;
         if (cell.album != hidden && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t,
-                                                   focused ? px(tok::focus_border) : 0, framed))
+                                                   focused ? px(tok::focus_border) : 0, framed,
+                                                   kept_text(role::boxCaptionLib)))
             retry_ = true;
-        Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
+        bool large = size_large();
+        fx drop = large ? tok::tileCaptionDropLarge : tok::tileCaptionDrop;
+        fx pitch = large ? tok::tileCaptionPitchLarge : tok::tileCaptionPitch;
+        Rect cap{x, top + tile, x + tile, top + tile + px(large ? tok::tileCaptionBandLarge : tok::tileCaptionBand)};
         TextStyle ts = cs;
         if (cell.accent)
             accent_bold(ts);
         int ta = cell.accent ? 256 : alpha256(focused ? tok::alpha_full : caption_role().alpha);
-        draw_text(c, ts, cell.title, x * 64, top + tile + px(tok::tileCaptionDrop), ta, cap, {},
-                  cell.accent ? accent() : kWhite);
-        draw_text(c, cs, cell.sub, x * 64, top + tile + px(tok::tileCaptionDrop + tok::tileCaptionPitch),
+        draw_text(c, ts, cell.title, x * 64, top + tile + px(drop), ta, cap, {}, cell.accent ? accent() : kWhite);
+        draw_text(c, cs, cell.sub, x * 64, top + tile + px(drop + pitch),
                   alpha256(caption_role().alpha), cap);
     }
 }

@@ -4909,6 +4909,19 @@ void App::begin_overlay(Over k, int64_t now)
     back_ms_ = -1;
     over_dirty_ = true;
     lift_open_ = k == Over::Sheet && (sheet_.value || sheet_.choice || sheet_.eq);
+    bool kept = board::kKeptSheet && size_large() && lift_open_, capped = false;
+    int room = 0;
+    if (kept) {
+        EqPane* q = eq_pane();
+        if (top() == PageId::Settings && settings_.row_count() > 0) {
+            room = fx_floor(to_px(bottom - tok::page_contentTop - settings_.row_height(settings_.focus_row()) - tok::gutter));
+            capped = true;
+        } else if (q) {
+            room = fx_floor(to_px(bottom - q->list().top() - q->list().pitch() - tok::gutter));
+            capped = true;
+        }
+    }
+    menu_.set_kept(kept, capped, room);
     lifting_ = lift_owed_ = false;
     lift_band_ = {};
     snapshot_page(now, k == Over::Dialog || k == Over::Guard || (k == Over::Sheet && (sheet_.value || rows_open())));
@@ -4930,9 +4943,9 @@ void App::lift_opener(int64_t now)
     fx y = fx_div(fx_int(menu_.bottom_px() - menu_.panel_h()), ppu()) - tok::gutter;
     EqPane* q = eq_pane();
     Scroll* s = nullptr;
-    if (top() == PageId::Settings && settings_.lift_focus(y, now))
+    if (top() == PageId::Settings && settings_.lift_focus(y, now, menu_.kept()))
         s = &settings_.scroll();
-    else if (q && q->list().lift_focus(y, now))
+    else if (q && q->list().lift_focus(y, now, menu_.kept()))
         s = &q->list().scroll();
     if (!s)
         return;
@@ -9982,7 +9995,7 @@ void App::overlay_event(const Event& e, int64_t now)
                 over_dirty_ = true;
             drag_scrolled_ = drag_scrolled_ || jump_.offset() != off;
         }
-        if (!jump && touch_down_ && !row_field() && menu_.scroll_to(touch_first_ + (int)((touch_y_ - e.y) / sz().settingsPitch), now)) {
+        if (!jump && touch_down_ && !row_field() && menu_.scroll_to(touch_first_ + (int)((touch_y_ - e.y) / menu_.row_pitch()), now)) {
             over_dirty_ = true;
             drag_scrolled_ = true;
             menu_.set_held(true);

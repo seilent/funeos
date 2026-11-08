@@ -421,12 +421,12 @@ void SvcPage::layout(int p)
     if (!first && grid == m.grid)
         return;
     m.grid = grid;
-    fx pitch = grid                               ? kept_u(tok::tileRowPitch)
+    fx pitch = grid                               ? kept_u(size_large() ? tok::tileRowPitchLarge : tok::tileRowPitch)
                : mode_ == Mode::Artist && p == 0 ? kept_u(tok::detailRow)
                                                  : sz().rowHeight;
     panes_[p].attach(&m, pitch, rows_top(), bottom_);
     panes_[p].press_rows = true;
-    panes_[p].cell_h = grid ? kept_u(tok::tileCellH) : 0;
+    panes_[p].cell_h = grid ? kept_u(size_large() ? tok::tileCellHLarge : tok::tileCellH) : 0;
     panes_[p].cell_x = grid ? std::vector<int>{kept_u(tok::gridX), kept_u(tok::gridX + tok::gridTile + tok::gridGap),
                                                kept_u(tok::gridX + 2 * (tok::gridTile + tok::gridGap))}
                             : std::vector<int>{};
@@ -868,21 +868,24 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
         int x = px(p.cell_x[(size_t)i]);
         Scope scope(Fit::Std, "svc.grid");
         int tile = std_px(tok::gridTile);
-        TextStyle cs = role::gridCaption.style();
+        Role cr = kept_text(role::gridCaption);
+        TextStyle cs = cr.style();
         bool focused = !hide_focus && row == p.focus_row() && i == p.focus_col();
         Rect t{x, top, x + tile, top + tile};
         int item = rows_[pivot_].item(row, i);
         const SvcRow* sr = item >= 0 ? feed().row((uint32_t)item) : nullptr;
         CoverTile cover = CoverTile::Wait;
         const Image* img = sr ? tiles_.service(id_, sr->art, tile, SvcArtPrio::Tile, &cover) : nullptr;
-        Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
-        int ta = alpha256(focused ? tok::alpha_full : role::gridCaption.alpha);
+        bool large = size_large();
+        fx drop = large ? tok::tileCaptionDropLarge : tok::tileCaptionDrop;
+        fx pitch = large ? tok::tileCaptionPitchLarge : tok::tileCaptionPitch;
+        Rect cap{x, top + tile, x + tile, top + tile + px(large ? tok::tileCaptionBandLarge : tok::tileCaptionBand)};
+        int ta = alpha256(focused ? tok::alpha_full : cr.alpha);
         if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t, focused ? px(tok::focus_border) : 0,
-                           p.press_frame(row, i, now)))
+                           p.press_frame(row, i, now), kept_text(role::boxCaptionLib)))
             retry_ = true;
-        if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, top + tile + px(tok::tileCaptionDrop), ta, cap) ||
-            !draw_clipped(c, fonts_, cs, cell.sub, x * 64, top + tile + px(tok::tileCaptionDrop + tok::tileCaptionPitch),
-                          alpha256(role::gridCaption.alpha), cap))
+        if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, top + tile + px(drop), ta, cap) ||
+            !draw_clipped(c, fonts_, cs, cell.sub, x * 64, top + tile + px(drop + pitch), alpha256(cr.alpha), cap))
             retry_ = true;
     }
 }
@@ -901,20 +904,22 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
               focused);
     if (!r)
         return;
-    TextStyle ts = role::detailTitle.style();
+    TextStyle ts = kept_text(role::detailTitle).style();
     int tx = px(tok::detailTextX);
     std::vector<std::string> lines =
         wrap_lines(fonts_, ts, r->title, (kPortraitW - tx) * 64, (size_t)(tok::detailTitleLines >> kFxBits));
     fx al = on_rings_ ? tok::alpha_high : pane().row_alpha(row, now, tok::alpha_full, tok::alpha_high);
     Rect clip{tx, top, kPortraitW, top + px(tok::detailRow)};
+    fx pitch = size_large() ? tok::detailTitlePitchLarge : tok::detailTitlePitch;
+    fx sub = size_large() ? tok::detailSubPitchLarge : tok::detailSubPitch;
     for (size_t i = 0; i < lines.size(); i++)
-        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * tok::detailTitlePitch),
+        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * pitch),
                           alpha256(al), clip))
             retry_ = true;
     if (!r->subtitle.empty()) {
         int n = std::max<int>(1, (int)lines.size());
-        int base = top + px(tok::detailTitleDrop + (n - 1) * tok::detailTitlePitch + tok::detailSubPitch);
-        if (!draw_clipped(c, fonts_, role::detailSub.style(), r->subtitle, tx * 64, base,
+        int base = top + px(tok::detailTitleDrop + (n - 1) * pitch + sub);
+        if (!draw_clipped(c, fonts_, kept_text(role::detailSub).style(), r->subtitle, tx * 64, base,
                           alpha256(role::detailSub.alpha), {tx, top, px(canvas_w() - tok::hubEdge), top + px(tok::detailRow)}))
             retry_ = true;
     }

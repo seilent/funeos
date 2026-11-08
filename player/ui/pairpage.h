@@ -30,8 +30,8 @@ public:
 
 private:
     int lift_ = 0;
-    std::vector<std::string> hint_lines_;
-    std::string hint_for_;
+    std::vector<std::string> hint_lines_[2];
+    std::string hint_for_[2];
     Coverage arc_[kPressSteps + 1];
     uint32_t arc_have_ = 0;
     int arc_sweep_ = -1;

@@ -707,12 +707,14 @@ void SettingsPage::ensure_visible(int64_t now)
         scroll_.animate(now, want, ms_of(tok::motion_scroll), Curve::EaseIn);
 }
 
-bool SettingsPage::lift_focus(fx y, int64_t now)
+bool SettingsPage::lift_focus(fx y, int64_t now, bool to_top)
 {
     if (rows_.empty())
         return false;
     pos64 top = tops_[(size_t)focus_], off = scroll_.target();
     pos64 by = (pos64)tok::page_contentTop + top + heights_[(size_t)focus_] - off - y;
+    if (to_top)
+        by = std::min(by, top - off);
     if (by <= 0 || top - off < by)
         return false;
     pos64 to = *std::lower_bound(tops_.begin(), tops_.end(), (fx)(off + by));

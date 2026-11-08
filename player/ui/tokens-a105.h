@@ -1390,8 +1390,24 @@ inline constexpr Token kTokens[] = {
     {"adjustNumberDrop", "0.35", "ratio", 22938},
     {"backdrop.coverSigma", "6", "u", 393216},
     {"backdrop.coverGrid", "0.25", "ratio", 16384},
+    {"size.keptTextMax", "16.8", "u", 1101005},
+    {"npNextDropLarge", "16.52", "u", 1082655},
+    {"npNextLinePitchLarge", "14.16", "u", 927990},
+    {"npNextCountLarge", "2", "count", 131072},
+    {"npNextNavCountLarge", "1", "count", 65536},
+    {"npTimeBaselineLarge", "17.79", "u", 1165885},
+    {"npTimePairGap", "2", "u", 131072},
+    {"tileCaptionDropLarge", "13.2", "u", 865075},
+    {"tileCaptionPitchLarge", "13.2", "u", 865075},
+    {"tileCaptionBandLarge", "28.8", "u", 1887437},
+    {"tileCellHLarge", "93.8", "u", 6147277},
+    {"tileRowPitchLarge", "105.8", "u", 6933709},
+    {"qpHintBaseLarge", "13.44", "u", 880804},
+    {"qpHintStepLarge", "12.0", "u", 786432},
+    {"detailTitlePitchLarge", "18", "u", 1179648},
+    {"detailSubPitchLarge", "15.6", "u", 1022362},
 };
-inline constexpr int kTokenCount = 1379;
+inline constexpr int kTokenCount = 1395;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -2772,5 +2788,21 @@ inline constexpr int32_t adjustColumn = (int32_t)kTokens[1375].num;
 inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[1376].num;
 inline constexpr int32_t backdrop_coverSigma = (int32_t)kTokens[1377].num;
 inline constexpr int32_t backdrop_coverGrid = (int32_t)kTokens[1378].num;
+inline constexpr int32_t size_keptTextMax = (int32_t)kTokens[1379].num;
+inline constexpr int32_t npNextDropLarge = (int32_t)kTokens[1380].num;
+inline constexpr int32_t npNextLinePitchLarge = (int32_t)kTokens[1381].num;
+inline constexpr int32_t npNextCountLarge = (int32_t)kTokens[1382].num;
+inline constexpr int32_t npNextNavCountLarge = (int32_t)kTokens[1383].num;
+inline constexpr int32_t npTimeBaselineLarge = (int32_t)kTokens[1384].num;
+inline constexpr int32_t npTimePairGap = (int32_t)kTokens[1385].num;
+inline constexpr int32_t tileCaptionDropLarge = (int32_t)kTokens[1386].num;
+inline constexpr int32_t tileCaptionPitchLarge = (int32_t)kTokens[1387].num;
+inline constexpr int32_t tileCaptionBandLarge = (int32_t)kTokens[1388].num;
+inline constexpr int32_t tileCellHLarge = (int32_t)kTokens[1389].num;
+inline constexpr int32_t tileRowPitchLarge = (int32_t)kTokens[1390].num;
+inline constexpr int32_t qpHintBaseLarge = (int32_t)kTokens[1391].num;
+inline constexpr int32_t qpHintStepLarge = (int32_t)kTokens[1392].num;
+inline constexpr int32_t detailTitlePitchLarge = (int32_t)kTokens[1393].num;
+inline constexpr int32_t detailSubPitchLarge = (int32_t)kTokens[1394].num;
 
 }

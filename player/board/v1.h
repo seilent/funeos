@@ -76,6 +76,7 @@ constexpr int kRowWordSets = 2;
 constexpr bool kTilePrewarm = false;
 constexpr bool kHasNav = true;
 constexpr bool kHasSize = true;
+constexpr bool kKeptSheet = true;
 constexpr bool kBootLogo = true;
 constexpr bool kHasWifi = true;
 constexpr int kWifiHelperMs = 10000;

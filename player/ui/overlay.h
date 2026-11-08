@@ -63,6 +63,17 @@ public:
     int panel_h() const { return panel_h_; }
     int first() const { return first_; }
     bool at_top() const { return first_ <= pin_; }
+    void set_kept(bool kept, bool capped, int max_panel)
+    {
+        kept_ = kept;
+        capped_ = kept && capped;
+        max_panel_ = capped_ ? max_panel : 0;
+    }
+    bool kept() const { return kept_; }
+    bool title_shown() const { return title_shown_; }
+    int shown() const { return shown_; }
+    int pinned() const { return pin_; }
+    fx row_pitch() const;
     void set_held(bool h) { held_ = h; }
     void press(int i) { press_ = i >= lead_ && !read_only_ ? i : -1; }
     int pressed() const { return press_; }
@@ -99,6 +110,8 @@ private:
     int drawn_first_ = 0;
     bool held_ = false;
     bool free_ = false;
+    bool kept_ = false, capped_ = false, title_shown_ = false;
+    int max_panel_ = 0;
     int press_ = -1;
 };
 

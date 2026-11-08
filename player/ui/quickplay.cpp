@@ -24,6 +24,10 @@ const char* kHeaders[3] = {"Pins", "History", "New"};
 
 int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
+fx hint_base() { return size_large() ? tok::qpHintBaseLarge : tok::qpHintBase; }
+
+fx hint_step() { return size_large() ? tok::qpHintStepLarge : tok::qpHintStep; }
+
 constexpr fx kPlayingArt = 2 * tok::qpTile + tok::qpGutter;
 constexpr fx kPlayingSpan = tok::qpPlayTop + kPlayingArt + tok::qpPlayGap;
 
@@ -171,7 +175,7 @@ void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const s
 void Quickplay::wrap_hint()
 {
     hint_.clear();
-    TextStyle st = role::qpHint.style();
+    TextStyle st = kept_text(role::qpHint).style();
     int limit = to64(tok::qpHintW);
     std::string line, word;
     std::string text = status_.empty() ? kHint : status_;
@@ -206,7 +210,7 @@ void Quickplay::set_status(const std::string& s)
 fx Quickplay::section_height(int s) const
 {
     if (s == 0 && counts_[0] == 0)
-        return tok::qpHintBase + tok::qpHintStep * std::max(0, (int)hint_.size() - 1);
+        return hint_base() + hint_step() * std::max(0, (int)hint_.size() - 1);
     int rows = (counts_[s] + 1) / 2;
     return tok::qpTileTop + (rows ? rows * tok::qpTile + (rows - 1) * tok::qpGutter : 0);
 }
@@ -283,10 +287,10 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
     for (int s = 0; s < 3; s++)
         fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s) - off), kWhite, ha);
     if (counts_[0] == 0 && !waiting_) {
-        TextStyle ts = role::qpHint.style();
+        TextStyle ts = kept_text(role::qpHint).style();
         for (size_t i = 0; i < hint_.size(); i++)
             fonts_.draw(c, ts, hint_[i].c_str(), to64(tok::qpTextX),
-                        px64((pos64)section_top(0) + tok::qpHintBase + (fx)i * tok::qpHintStep - off), kWhite,
+                        px64((pos64)section_top(0) + hint_base() + (fx)i * hint_step() - off), kWhite,
                         alpha256(role::qpHint.alpha));
     }
     int b = px(tok::focus_border);
@@ -332,7 +336,7 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
                     draw_press_frame(c, r);
             } else {
                 if (!draw_art_tile(c, fonts_, nullptr, cover == CoverTile::None, t.title, r, border, frame,
-                                   role::boxCaption, tok::boxLinesPlaying >> kFxBits))
+                                   kept_text(role::boxCaption), tok::boxLinesPlaying >> kFxBits))
                     ok = false;
             }
             continue;
@@ -348,7 +352,8 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
         if (presses)
             press_.draw(i, now);
         bool framed = presses && press_.framed(i, now);
-        if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, t.title, r, border, framed, role::boxCaption))
+        if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, t.title, r, border, framed,
+                           kept_text(role::boxCaption)))
             ok = false;
     }
     retry_ = !ok;

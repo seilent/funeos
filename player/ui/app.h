@@ -629,6 +629,30 @@ public:
     int idle_after_min() const { return board::kHosted ? 0 : prefs().idle_min; }
     void set_background(bool on, int64_t now);
     bool background() const { return background_; }
+    void keep_prompt(const std::string& target, bool playing, int64_t now);
+    int take_keep()
+    {
+        int k = keep_pick_;
+        keep_pick_ = 0;
+        return k;
+    }
+    void keep_cancel(int64_t now);
+    bool keep_up() const { return over_ == Over::Dialog && dialog_ == DialogKind::Keep; }
+    void set_mini(bool on, int64_t now);
+    bool mini() const { return mini_; }
+    bool take_mini_hide()
+    {
+        bool h = mini_hide_;
+        mini_hide_ = false;
+        return h;
+    }
+    bool take_mini_close()
+    {
+        bool c = mini_close_;
+        mini_close_ = false;
+        return c;
+    }
+    void host_toast(const char* text, int64_t now) { toast_.show(now, text, ""); }
     bool lock_on() const { return !board::kHosted && prefs().screen_lock; }
     void set_about(std::string version, std::string binary, std::string root)
     {
@@ -932,7 +956,7 @@ private:
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk, BootLogo, SvcClear, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped, AppAsk,
-        AppClear,
+        AppClear, Keep,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,
@@ -1561,6 +1585,9 @@ private:
     void compose_overlay(int64_t now, int64_t elapsed, const Surface& dst, bool& done, int r0 = 0, int r1 = -1);
     void overlay_event(const Event& e, int64_t now);
     void vol_touch(const Event& e, int64_t now);
+    bool mini_close_hit(const Event& e) const;
+    void host_drop(int64_t now);
+    void mini_caption(const Surface& dst, int64_t now);
     bool vol_drop(const Event& e);
     void vol_close(int64_t now);
     void vol_seek();
@@ -1959,7 +1986,9 @@ private:
     int64_t now_ = 0;
     bool full_ = true;
     bool page_full_ = true;
-    bool background_ = false;
+    bool background_ = false, mini_ = false, mini_hide_ = false, mini_close_ = false, mini_down_ = false;
+    int keep_pick_ = 0;
+    std::string keep_title_;
     std::vector<StackEntry> stack_;
     PageId pending_page_ = PageId::Hub, turn_from_ = PageId::Hub;
     StackEntry pending_entry_;

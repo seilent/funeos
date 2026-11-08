@@ -28,6 +28,8 @@ namespace fd {
 
 enum class WlTouchKind : uint8_t { Down, Motion, Up, Frame, Cancel };
 
+uint32_t layer_px(uint32_t rgb);
+
 struct WlTouch {
     WlTouchKind kind;
     int32_t id = 0;
@@ -49,6 +51,7 @@ public:
     void set_output(int w, int h);
     void set_connect_fd(int fd) { connect_fd_ = fd; }
     void set_keyboard(bool on) { kbd_on_ = on; }
+    void set_layer_focus(bool on) { layer_focus_ = on; }
     void set_key_handler(std::function<void(uint32_t code, bool pressed)> f) { key_cb_ = std::move(f); }
     void set_keymap_handler(std::function<void(int fd, uint32_t size)> f) { keymap_cb_ = std::move(f); }
     void set_focus_handler(std::function<void(bool in)> f) { focus_cb_ = std::move(f); }
@@ -93,6 +96,7 @@ public:
     bool show_layer();
     void hide_layer();
     bool layer_live() const { return live_ == &layer_; }
+    bool layer_shown() const { return layer_.wl != nullptr; }
     bool take_touch(std::vector<WlTouch>& out);
 
 private:
@@ -117,7 +121,7 @@ private:
         Rect owed[2];
         wl_callback* cb = nullptr;
         uint32_t serial = 0;
-        bool serial_due = false, configured = false, closed = false, fresh = false;
+        bool serial_due = false, configured = false, closed = false, fresh = false, argb = false;
     };
 
     void bind_global(wl_registry* reg, uint32_t name, const char* iface, uint32_t version);
@@ -196,7 +200,7 @@ private:
     uint32_t ping_ = 0, commits_ = 0, activations_ = 0;
     bool ping_due_ = false;
     bool full_ = false, posted_ = false, waiting_ = false, blocked_ = false, lost_ = false, closed_ = false;
-    bool kbd_on_ = false;
+    bool kbd_on_ = false, layer_focus_ = false;
     bool act_ = false, activated_ = false, ever_ = false, background_ = false;
 };
 

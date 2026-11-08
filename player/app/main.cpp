@@ -42,6 +42,13 @@
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "../lib/watch.h"
+#ifdef FD_BOARD_PB
+#include <sys/wait.h>
+
+#include "ctl.h"
+#include "hostflow.h"
+#include "keep.h"
+#endif
 #include "../link/server.h"
 #include "../net/net.h"
 #include "../net/wifi.h"
@@ -3893,6 +3900,21 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                                     app.album_page().invalidate();
                                 }});
         }
+#ifdef FD_BOARD_PB
+    } else if (kind == "keep" || kind == "mini") {
+        int ms = num(1, 500);
+        auto flag = [&](const char* x) { return f.size() > 2 && std::find(f.begin() + 2, f.end(), x) != f.end(); };
+        bool paused = flag("paused");
+        std::string target = flag("long") ? "a-very-long-session-name-that-runs-past-the-dialog-edge" : "emulation";
+        int at = kind == "mini" && flag("np") ? now_playing(kAlbumPivot, 1) + 1000 : 1000;
+        if (kind == "keep")
+            acts.push_back({at, [&, paused, target](int t) { app.keep_prompt(target, !paused, t); }});
+        else
+            acts.push_back({at, [&](int t) { app.set_mini(true, t); }});
+        if (kind == "mini" && flag("toast"))
+            acts.push_back({at + 100, [&](int t) { app.host_toast("switching", t); }});
+        end = at + ms;
+#endif
     } else if (kind == "usbdialog" || kind == "storage" || kind == "note" || kind == "lowbatt" || kind == "powerusb" ||
                kind == "mount" || kind == "poweroff") {
         app.set_sys(&shot_sys);
@@ -7360,7 +7382,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         end = at + num(1, 500);
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
-                        "usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
+                        "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum], saver:gap, lyscene:CASE[:MS|:FROM:TO:FPS] (lyslow, lydense, lycjk, lylatin, lybreak, lychorus, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
@@ -7501,6 +7523,17 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                     path.c_str(), shown, outside, clipped);
             return 1;
         }
+    }
+#endif
+#ifdef FD_BOARD_PB
+    if (kind == "mini") {
+        Surface sc = p.screen();
+        for (int y = 0; y < sc.h; y++)
+            for (int x = 0; x < sc.w; x++) {
+                uint32_t v = layer_px(sc.at(x, y) & 0xFFFFFF), a = v >> 24;
+                auto mix = [&](int sh) { return (((v >> sh) & 0xFF) + (255 - a) * 0x80 / 255) << sh; };
+                sc.at(x, y) = mix(16) | mix(8) | mix(0);
+            }
     }
 #endif
     if (!write_png(path, p.screen())) {
@@ -8553,6 +8586,43 @@ int main(int argc, char** argv)
     bool armed = false, first = true, running = true, want_frame = false;
 #ifdef FD_BOARD_PB
     std::vector<WlTouch> wl_touch;
+    auto nms_now = [] { return now_ns() / 1000000; };
+    CtlServer ctl;
+    std::string ctl_err;
+    if (ctl.open(dirs.run, ctl_err))
+        watch(ctl.fd());
+    else
+        fprintf(stderr, "funeos: ctl: %s\n", ctl_err.c_str());
+    KeepMarker keep;
+    keep.open(dirs.run);
+    keep.remove();
+    SwitchGuard guard;
+    guard.set_file(env("FUNEOS_SWITCH_FILE", ""));
+    uint32_t guard_starts = 0;
+    if (p.wayland())
+        p.wl().set_layer_focus(access((dirs.dev + "/layerfocus").c_str(), F_OK) == 0);
+    HostHooks hooks;
+    hooks.in_front = [&] { return p.activated() && !p.background(); };
+    hooks.blanked = [&] { return in.pad_blanked(); };
+    hooks.layer_shell = [&] { return p.wayland() && p.wl().layer_shell(); };
+    hooks.playing = [&] { return player.playing(); };
+    hooks.prompt_up = [&] { return app.keep_up(); };
+    hooks.layer = [&](bool on) {
+        if (on)
+            p.wl().show_layer();
+        else
+            p.wl().hide_layer();
+        app.set_mini(on, nms_now());
+        want_frame = true;
+    };
+    hooks.pad_blank = [&](bool on) { in.pad_blank(on, nms_now()); };
+    hooks.pad_hide = [&] { in.pad_hide(); };
+    hooks.pause = [&] { player.pause(); };
+    hooks.cancel_prompt = [&] { app.keep_cancel(nms_now()); };
+    hooks.prompt = [&](const std::string& t, bool playing) { app.keep_prompt(t, playing, nms_now()); };
+    hooks.toast = [&](const char* text) { app.host_toast(text, nms_now()); };
+    hooks.spawn = leave_spawn;
+    HostFlow flow(keep, guard, hooks, env("FUNEOS_LEAVE_CMD", "blockie-session switch {} app"));
 #endif
     std::map<std::string, uint32_t> multi;
     std::vector<Event> evs;
@@ -8809,6 +8879,14 @@ int main(int argc, char** argv)
             limit(late.next_at());
         if (lib_watch.next_at() >= 0)
             limit(lib_watch.next_at());
+#ifdef FD_BOARD_PB
+        if (ctl.next_at() >= 0)
+            limit(ctl.next_at());
+        if (guard.next_at() >= 0)
+            limit(guard.next_at());
+        if (flow.next_at() >= 0)
+            limit(flow.next_at());
+#endif
         if (sleep_loop && sleep_loop->busy())
             limit(nms + 20);
         if constexpr (board::kCpuBoost)
@@ -8938,6 +9016,18 @@ int main(int argc, char** argv)
 #endif
             } else if (fd == lib_watch.fd()) {
                 lib_watch.read(nms);
+#ifdef FD_BOARD_PB
+            } else if (fd == ctl.fd()) {
+                int c = ctl.accept(nms);
+                if (c >= 0)
+                    watch(c);
+            } else if (ctl.owns(fd)) {
+                CtlReq q;
+                if (ctl.read(fd, nms, q) && !ctl.reply(fd, flow.ctl(q, nms)))
+                    flow.reply_lost();
+            } else if (fd == guard.fd()) {
+                guard.read(nms);
+#endif
             } else if (fd == p.event_fd()) {
                 uint64_t x;
                 if (read(fd, &x, sizeof x) > 0)
@@ -9171,6 +9261,7 @@ int main(int argc, char** argv)
                     if (in.host_touch(t, evs))
                         app.touch_cut(nms);
             if (p.background() != app.background()) {
+                flow.edge(p.background(), nms);
                 app.set_background(p.background(), nms);
                 if (!app.background()) {
                     mount_poll();
@@ -9178,10 +9269,36 @@ int main(int argc, char** argv)
                     want_frame = true;
                 }
             }
+            if (flow.overlay_on() && !p.wl().layer_shown())
+                flow.mini_hide();
             if (p.lost() || p.closed())
                 running = false;
         }
-        in.set_gate(p.activated() && !p.background(), false, nms);
+        flow.after_reply(nms);
+        flow.pick(app.take_keep(), nms);
+        if (app.take_mini_close())
+            flow.mini_close(nms);
+        if (app.take_mini_hide())
+            flow.mini_hide();
+        int leave_st = 0;
+        pid_t lp = flow.leave_pid();
+        if (lp > 0 && waitpid(lp, &leave_st, WNOHANG) == lp)
+            flow.child(lp, leave_st);
+        flow.reap();
+        flow.tick(nms);
+        if (flow.exit_wanted())
+            running = false;
+        if (guard.starts() != guard_starts) {
+            guard_starts = guard.starts();
+            if (guard.fd() >= 0)
+                watch(guard.fd());
+        }
+        ctl.expire(nms, [&](int cfd) {
+            CtlReq q;
+            if (ctl.read(cfd, nms, q) && !ctl.reply(cfd, flow.ctl(q, nms)))
+                flow.reply_lost();
+        });
+        in.set_gate(p.activated() && !p.background(), flow.overlay_on(), nms);
 #endif
         if (lib_watch.on()) {
             std::vector<std::string> changed;
@@ -9428,7 +9545,7 @@ int main(int argc, char** argv)
         int depth = gpu_depth2 && app.gpu_frames() ? 2 : app.gpu_depth();
         p.gpu_depth(depth);
 #endif
-        if (!app.animating() || app.frame_held(nms) || app.background()) {
+        if (!app.animating() || app.frame_held(nms) || (app.background() && !app.mini())) {
             if constexpr (board::kCpuBoost)
                 boost.tick(now_ns() / 1000000, false);
             want_frame = false;
@@ -9553,7 +9670,7 @@ int main(int argc, char** argv)
 #ifdef FD_BOARD_PB
         frame_wait = p.wayland() && want_frame;
 #endif
-        if (app.animating() && !p.pacing() && !app.background() && !frame_wait)
+        if (app.animating() && !p.pacing() && !(app.background() && !app.mini()) && !frame_wait)
             arm(now_ns());
         if (st.log_from >= 0)
             st.log(now_ns());

@@ -4,6 +4,7 @@
 
 #include "wayland.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -15,6 +16,8 @@
 
 #include <wlr-layer-shell-unstable-v1-client-protocol.h>
 #include <xdg-shell-client-protocol.h>
+
+#include "../ui/tokens.h"
 
 namespace fd {
 
@@ -32,6 +35,9 @@ wl_touch_listener g_touch_l{};
 wl_keyboard_listener g_kbd_l{};
 
 enum : uint8_t { kKey, kKeymap, kEnter, kLeave };
+
+constexpr uint32_t kLayerAlpha = (uint32_t)(((int64_t)tok::scrim_overlay_alpha * 255 + 32768) >> 16);
+constexpr uint32_t kLayerSide = kLayerAlpha << 24;
 
 int64_t mono_ms()
 {
@@ -288,10 +294,11 @@ bool WaylandPresenter::make_pool(Surf& s)
         Buf& b = s.buf[i];
         size_t off = (size_t)i * frame;
         b.surf = &s;
-        b.wl = wl_shm_pool_create_buffer(s.pool, (int32_t)off, out_w_, out_h_, out_w_ * 4, WL_SHM_FORMAT_XRGB8888);
+        b.wl = wl_shm_pool_create_buffer(s.pool, (int32_t)off, out_w_, out_h_, out_w_ * 4,
+                                         s.argb ? WL_SHM_FORMAT_ARGB8888 : WL_SHM_FORMAT_XRGB8888);
         b.px = reinterpret_cast<uint32_t*>(static_cast<char*>(s.map) + off);
         b.busy = false;
-        std::memset(b.px, 0, frame);
+        std::fill(b.px, b.px + (size_t)out_w_ * out_h_, s.argb ? kLayerSide : 0u);
         s.owed[i] = kScreen;
         wl_buffer_add_listener(b.wl, &g_buf_l, &b);
     }
@@ -405,12 +412,25 @@ void WaylandPresenter::present_warp()
     inner_.present_warp();
 }
 
+uint32_t layer_px(uint32_t rgb)
+{
+    uint32_t m = std::max({(rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF});
+    return ((kLayerAlpha + ((255 - kLayerAlpha) * m + 127) / 255) << 24) | (rgb & 0xFFFFFF);
+}
+
 void WaylandPresenter::copy_rows(Buf& b, Rect r)
 {
     S src = inner_.screen();
     int n = r.x1 - r.x0;
-    for (int y = r.y0; y < r.y1; y++)
-        std::memcpy(b.px + (size_t)(y + off_y_) * out_w_ + off_x_ + r.x0, src.row(y) + r.x0, (size_t)n * 4);
+    for (int y = r.y0; y < r.y1; y++) {
+        uint32_t* d = b.px + (size_t)(y + off_y_) * out_w_ + off_x_ + r.x0;
+        const uint32_t* s = src.row(y) + r.x0;
+        if (!b.surf->argb)
+            std::memcpy(d, s, (size_t)n * 4);
+        else
+            for (int x = 0; x < n; x++)
+                d[x] = layer_px(s[x]);
+    }
 }
 
 int WaylandPresenter::pick_buf(const Surf& s) const
@@ -619,12 +639,12 @@ bool WaylandPresenter::show_layer()
     g_layer_l.configure = layer_configure;
     g_layer_l.closed = layer_closed;
     zwlr_layer_surface_v1_add_listener(layer_.layer, &g_layer_l, &layer_);
-    zwlr_layer_surface_v1_set_size(layer_.layer, 0, 0);
-    uint32_t all = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM |
-                   ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
-    zwlr_layer_surface_v1_set_anchor(layer_.layer, all);
+    layer_.argb = true;
+    zwlr_layer_surface_v1_set_size(layer_.layer, (uint32_t)out_w_, (uint32_t)out_h_);
     zwlr_layer_surface_v1_set_exclusive_zone(layer_.layer, -1);
-    zwlr_layer_surface_v1_set_keyboard_interactivity(layer_.layer, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    zwlr_layer_surface_v1_set_keyboard_interactivity(
+        layer_.layer, layer_focus_ && shell_ver_ >= 4 ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND
+                                                      : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
     wl_surface_commit(layer_.wl);
     return true;
 }

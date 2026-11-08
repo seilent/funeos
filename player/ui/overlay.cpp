@@ -95,6 +95,7 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
 {
     form_ = f;
     read_only_ = read_only;
+    title_clip_ = false;
     value_ = wrap_ = cells_ = false;
     mark_ = edit_ = -1;
     values_.clear();
@@ -259,10 +260,15 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
     title_rect_ = {};
     title_shown_ = !title_.empty() && title_h > 0;
     if (title_shown_) {
+        if (title_clip_)
+            c.set_clip(Rect{keep.x0, keep.y0, kPortraitW - edge, keep.y1}.intersect(keep));
         f.draw(c, ts, title_.c_str(), to64(tok::edge), title_base, kWhite, alpha256(role::dialogTitle.alpha));
-        int x0 = px(tok::edge);
-        title_rect_ = {x0, title_base - f.ascent(ts.px), x0 + (f.width64(ts, title_.c_str()) >> 6),
-                       title_base + f.descent(ts.px)};
+        int x0 = px(tok::edge), x1 = x0 + (f.width64(ts, title_.c_str()) >> 6);
+        if (title_clip_) {
+            c.set_clip(keep);
+            x1 = std::min(x1, kPortraitW - edge);
+        }
+        title_rect_ = {x0, title_base - f.ascent(ts.px), x1, title_base + f.descent(ts.px)};
     }
     int rt = top;
     for (int row = 0; row < vis; row++) {

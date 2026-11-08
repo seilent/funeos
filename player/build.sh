@@ -462,8 +462,9 @@ if [[ $board == a105 ]]; then
     rm -f "$out/gen/a105-stock.inc.tmp"
 fi
 if [[ $board == pb ]]; then
-    lib+=(gfx/drm.cpp gfx/glclient.cpp gfx/wayland.cpp gfx/hostpresent.cpp)
-    tests+=(tests/drm_test.cpp tests/pbaudio_test.cpp tests/wayland_test.cpp tests/wlfake.cpp)
+    lib+=(gfx/drm.cpp gfx/glclient.cpp gfx/wayland.cpp gfx/hostpresent.cpp app/ctl.cpp app/keep.cpp app/hostflow.cpp)
+    tools+=(tools/ctl.cpp)
+    tests+=(tests/drm_test.cpp tests/pbaudio_test.cpp tests/wayland_test.cpp tests/wlfake.cpp tests/hosted_test.cpp)
 fi
 pixman_c=(pixman pixman-access pixman-access-accessors pixman-arm pixman-bits-image pixman-combine32 pixman-combine-float
     pixman-conical-gradient pixman-edge pixman-edge-accessors pixman-fast-path pixman-filter pixman-glyph pixman-general
@@ -776,6 +777,7 @@ compile() {
         "${kern[@]}" "$ob/core_curves.cpp.o" -lpthread
     pool binary "$dir/funeos-flipprobe" "$cxx" "$@" "$ob/tools_flipprobe.cpp.o"
     pool binary "$dir/funeos-tornprobe" "$cxx" "$@" "$ob/tools_tornprobe.cpp.o"
+    [[ $board == pb ]] && pool binary "$dir/funeos-ctl" "$cxx" "$@" "$ob/tools_ctl.cpp.o" "$ob/app_ctl.cpp.o"
     pool binary "$dir/funeos-render" "$cxx" "$@" "$ob/tools_render.cpp.o" "$ob"/lib_{render,arena,util}.cpp.o "$ob"/jpeg_*.o \
         "$ob/jmemarena.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-drmprobe" "$cxx" "$@" "$ob/tools_drmprobe.cpp.o" \
@@ -1012,6 +1014,7 @@ build_dev() {
         "$d/funeos-fwsig" \
         "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
         "$d/funeos-ptbench" "$d/funeos-generic"
+    [[ $board == pb ]] && "$bin/$tc_host-strip" "$d/funeos-ctl"
     [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench" \
         "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench" "$d/funeos-gl" "$d/funeos-gltest" "$d/funeos-glerr"
     ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \

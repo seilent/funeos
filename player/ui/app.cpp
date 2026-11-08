@@ -5934,6 +5934,8 @@ bool App::confirm_dialog() const
 void App::dialog_cancel(int64_t now)
 {
     discard_slot_ = -1;
+    if (dialog_ == DialogKind::Keep)
+        keep_pick_ = 3;
     if (dialog_ == DialogKind::BootLogo)
         boot_end(false, now);
     if (dialog_ == DialogKind::Usb && sys_)
@@ -5959,6 +5961,10 @@ void App::dialog_accept(int64_t now)
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
     full_redraw();
+    if (dialog_ == DialogKind::Keep) {
+        keep_pick_ = item == "close player" ? 1 : item == "keep in background" ? 2 : 3;
+        return;
+    }
     if (dialog_ == DialogKind::PairAsk) {
         if (item == "pair phone app")
             pair_start(pair_ask_ring_, now);
@@ -10986,9 +10992,27 @@ void App::vol_touch(const Event& e, int64_t now)
     at.ms = player_->position_ms();
     at.on = !phone_track_ && !in_stack(PageId::UsbDac) && at.track != kNone && at.dur > 0;
     bool saver = e.kind == Ev::TouchDown && (saver_.shown() || lock_shown_);
+    if (mini_ && e.kind == Ev::TouchDown && mini_close_hit(e)) {
+        mini_down_ = true;
+        over_dirty_ = true;
+        return;
+    }
+    if (mini_ && mini_down_ && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)) {
+        bool in = mini_close_hit(e);
+        if (!in || e.kind == Ev::TouchUp) {
+            mini_down_ = false;
+            over_dirty_ = true;
+        }
+        mini_close_ = mini_close_ || (in && e.kind == Ev::TouchUp);
+        return;
+    }
     vol_.set_step(player_->volume_step_pct());
     switch (saver ? VolumeHud::Act::Pass : vol_.event(e, now, player_->percent(), at)) {
     case VolumeHud::Act::Pass:
+        if (mini_) {
+            mini_hide_ = true;
+            break;
+        }
         vol_.dismiss();
         over_ = Over::None;
         full_redraw();
@@ -12889,6 +12913,10 @@ void App::side_key(const Event& e, int64_t now)
 
 bool App::nav_event(Event& e, int64_t now)
 {
+    if (mini_ && e.kind == Ev::KnobDouble) {
+        mini_hide_ = true;
+        return true;
+    }
     if (e.kind == Ev::PivotPrev || e.kind == Ev::PivotNext) {
         int d = e.kind == Ev::PivotNext ? 1 : -1;
         tab_tap(d, d, e.ms, now);
@@ -13991,6 +14019,75 @@ void App::set_background(bool on, int64_t now)
     saver_.invalidate();
     lock_.invalidate();
     full_redraw();
+}
+
+void App::host_drop(int64_t now)
+{
+    if (over_ == Over::Dialog)
+        dialog_cancel(now);
+    keep_pick_ = 0;
+    if (over_ == Over::Jump)
+        jump_.stop_scroll();
+    if (over_ == Over::Volume)
+        vol_.dismiss();
+    if (over_ == Over::PullDown)
+        pull_.dismiss();
+    kbd_.close();
+    adjust_close(true, now);
+    close_value_sheet(true, true, now);
+    close_row_sheet(true, now);
+    row_return_ = {};
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+}
+
+void App::keep_prompt(const std::string& target, bool playing, int64_t now)
+{
+    host_drop(now);
+    keep_title_ = target;
+    open_dialog(DialogKind::Keep, keep_title_.c_str(), {"close player", "keep in background"}, playing ? 1 : 0, now);
+    menu_.set_title_clip(true);
+}
+
+void App::keep_cancel(int64_t now)
+{
+    if (keep_up())
+        dialog_dismiss(now);
+}
+
+void App::set_mini(bool on, int64_t now)
+{
+    if (on == mini_)
+        return;
+    mini_ = on;
+    mini_hide_ = mini_close_ = mini_down_ = false;
+    if (over_ == Over::Volume || on)
+        host_drop(now);
+    full_redraw();
+    if (on)
+        open_volume(now);
+}
+
+bool App::mini_close_hit(const Event& in) const
+{
+    Scope scope(Fit::Kept, "vol");
+    Event e = scoped(in);
+    fx cx = canvas_w() - tok::vol_exitX, h = tok::adjustExit / 2;
+    return e.x >= cx - h && e.x <= cx + h && e.y >= tok::vol_exitY - h && e.y <= tok::vol_exitY + h;
+}
+
+void App::mini_caption(const Surface& dst, int64_t now)
+{
+    Scope scope(Fit::Kept, "vol");
+    TextStyle es = role::volExit.style();
+    int l = 0, r = 0;
+    fonts_.ink64(es, "close", l, r);
+    int x64 = ((to_px(canvas_w() - tok::vol_exitX) + 512) >> 10) - (l + r) / 2;
+    int base = px(tok::vol_exitY) + fx_round(fx_mul(fx_int(es.px), tok::capHeight / 2));
+    fx lit = mini_down_ ? tok::overlayLit : tok::overlayDim;
+    int a = (int)(((int64_t)fx_mul(vol_.look(now).exit, lit) * 256) >> kFxBits);
+    Canvas c(dst);
+    fonts_.draw(c, es, "close", x64, base, kWhite, a);
 }
 
 void App::full_redraw()
@@ -15307,7 +15404,7 @@ void App::open_volume(int64_t now)
         ensure_sprites(now);
         vol_.drop_touch();
         vol_.invalidate();
-        vol_.set_queue(phase_ == Phase::Np);
+        vol_.set_queue(phase_ == Phase::Np && !mini_);
         toast_drawn_ = false;
         over_ = Over::Volume;
         status_volume_ = -1;
@@ -15796,7 +15893,8 @@ bool App::animating(bool pan) const
         return page_full_;
     if (over_ == Over::Volume)
         return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_) ||
-               ((behind_ >= 0 || np_.dirty()) && np_behind() && !np_.in_motion(now_));
+               ((behind_ >= 0 || np_.dirty()) && np_behind() && !np_.in_motion(now_)) ||
+               (mini_ && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)));
     if (over_ == Over::PullDown)
         return over_dirty_ || !pull_.visible(now_) || !pull_.damage(now_).empty();
     if (over_ == Over::Adjust)
@@ -19079,6 +19177,8 @@ void App::overlay_layer(int64_t now)
 
 Toast::Place App::toast_place(int64_t now) const
 {
+    if (mini_)
+        return Toast::Bottom;
     bool dlg = (over_ == Over::Dialog || over_ == Over::Guard) && hold_toast_up(now);
     bool over = (over_ == Over::Sheet || over_ == Over::Keyboard || dlg) && !over_closing_;
     return over || phase_ == Phase::Np || phase_ == Phase::NpEnter ? Toast::Top : Toast::Bottom;
@@ -19202,10 +19302,12 @@ void App::draw_overlay(int64_t now, Presenter& p)
     }
     if (over_ == Over::Volume) {
         if (!vol_.visible(now)) {
+            mini_hide_ = mini_hide_ || mini_;
             vol_.release();
             over_ = Over::None;
             full_redraw();
-            frame_at(now, p);
+            if (!mini_)
+                frame_at(now, p);
             return;
         }
         vol_behind(now);
@@ -19213,14 +19315,25 @@ void App::draw_overlay(int64_t now, Presenter& p)
         track_text(artist, title);
         if (player_ && vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now))
             over_dirty_ = true;
-        if (vol_.set_queue(phase_ == Phase::Np))
+        if (vol_.set_queue(phase_ == Phase::Np && !mini_))
             over_dirty_ = true;
-        if (over_dirty_ || vol_.moving(now)) {
+        bool toast = mini_ && (toast_.moving(now) || toast_drawn_ != toast_.visible(now));
+        if (over_dirty_ || vol_.moving(now) || toast) {
             fonts_.begin_frame(-1);
             p.begin_full();
             menu_scratch();
+            if (mini_)
+                Canvas(layer_[0].surface()).fill(kScreen, tok::color_black);
             vol_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), mask_of(layer_[1]),
                          p.draw_target(), now);
+            if (mini_) {
+                mini_caption(p.draw_target(), now);
+                toast_drawn_ = toast_.visible(now);
+                if (toast_drawn_) {
+                    Canvas c(p.draw_target());
+                    toast_.draw(c, fonts_, now);
+                }
+            }
             fonts_.begin_frame(kGlyphCap);
             p.present(kScreen);
             over_dirty_ = false;

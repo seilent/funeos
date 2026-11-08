@@ -72,6 +72,7 @@ public:
         max_panel_ = capped_ ? max_panel : 0;
     }
     bool kept() const { return kept_; }
+    void set_title_clip(bool on) { title_clip_ = on; }
     bool title_shown() const { return title_shown_; }
     int shown() const { return shown_; }
     int pinned() const { return pin_; }
@@ -127,7 +128,7 @@ private:
     int drawn_first_ = 0;
     bool held_ = false;
     bool free_ = false;
-    bool kept_ = false, capped_ = false, title_shown_ = false;
+    bool kept_ = false, capped_ = false, title_shown_ = false, title_clip_ = false;
     int max_panel_ = 0;
     int press_ = -1;
     bool unglow_ = false;

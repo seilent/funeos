@@ -5,7 +5,10 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 work=${FUNEOS_WORK:-$repo/work}
 s=$work/a105-fw
 n=$work/a105-fw-neg
+k=${FUNEOS_A105_KERNEL:-$repo/$(awk '$1 == "dir" {print $2}' "$repo/kernel/boards/a105/kernel.txt")}
+kn=$work/a105-kernel-neg
 [[ -f $s/ramdisk.files ]] || { echo "a105-rd-neg: no $s/ramdisk.files, run build/a105/fw.sh all" >&2; exit 2; }
+[[ -f $k/config ]] || { echo "a105-rd-neg: no $k/config" >&2; exit 2; }
 pass=0 fail=0
 
 run() {
@@ -38,7 +41,11 @@ run "funeos content differs from its source" "usr/bin/funeos: content differs fr
 fresh
 sed -i 's|^\./bin/sh l 777 link .*|./bin/sh l 777 link ../bin/true|' "$n/ramdisk.files"
 run "a link target differs" "bin/sh: link to ../bin/busybox, built ../bin/true"
-rm -rf "${n:?}"
+rm -rf "${kn:?}"
+mkdir -p "$kn"
+sed '/^CONFIG_EXFAT_FS=y$/d' "$k/config" > "$kn/config"
+FUNEOS_A105_KERNEL=$kn run "a kernel config without exfat" "needs CONFIG_EXFAT_FS=y, $kn/config does not have it"
+rm -rf "${n:?}" "${kn:?}"
 if "$repo/build/a105/fw.sh" verify > /dev/null 2>&1; then
     echo "PASS untouched: verify ok"
     pass=$((pass + 1))

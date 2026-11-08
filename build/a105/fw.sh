@@ -52,7 +52,8 @@ usage: build/a105/fw.sh rootfs
        build/a105/fw.sh verify
        build/a105/fw.sh all
 Kernel: \$FUNEOS_A105_KERNEL (default the dir in kernel/boards/a105/kernel.txt), every file checked against that
-table. Scratch: \$FUNEOS_A105_SCRATCH (default \$FUNEOS_WORK/a105-fw). Output: \$FUNEOS_WORK/out/a105/.
+table, its config with CONFIG_EXFAT_FS=y. Scratch: \$FUNEOS_A105_SCRATCH (default \$FUNEOS_WORK/a105-fw). Output:
+\$FUNEOS_WORK/out/a105/.
 \$FUNEOS_A105_BRINGUP=1 adds /etc/funeos/norefill (no A/B refill on any path) and builds into a105-fw-bringup and
 out/a105-bringup. Stock 4.06
 images for the verify comparisons: \$FUNEOS_A105_STOCK (default work/nw-a105/ota/img000). slot-b/boot_b.img is
@@ -82,6 +83,8 @@ upt=$work/out/a105$sfx.upt
 kernel_check() {
     local p want have
     [[ -d $kernel ]] || die "no kernel output $kernel"
+    grep -qsx CONFIG_EXFAT_FS=y "$kernel/config" ||
+        die "the card's exfat mount needs CONFIG_EXFAT_FS=y, $kernel/config does not have it"
     while read -r p want; do
         case $p in dir | rev | release) continue ;; esac
         [[ -f $kernel/$p ]] || die "no $kernel/$p"

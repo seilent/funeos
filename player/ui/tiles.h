@@ -107,6 +107,7 @@ public:
     size_t yield(size_t want, const Image* keep);
     void ahead_suspend(bool on);
 #ifndef FD_ALSA
+    bool kept(const void* pane) const { return panes_.count(pane) > 0; }
     size_t pin_count() const { return pins_.size(); }
     bool pinned(const ArtSource& s, int px) const
     {

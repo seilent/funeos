@@ -51,7 +51,7 @@ public:
 
 class DetailPage {
 public:
-    enum class Act { None, Back, Open, Play, Add, Shuffle };
+    enum class Act { None, Back, Open, Play, Add, Shuffle, Jump };
 
     DetailPage(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
     virtual ~DetailPage() = default;
@@ -243,6 +243,8 @@ public:
             dirty_ = true;
         hidden_ = album;
     }
+    int album_row(uint32_t album) const;
+    bool album_art_rect(int row, Rect& r) const;
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;

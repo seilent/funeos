@@ -8,7 +8,7 @@
 
 namespace fd {
 
-enum class MoveKind : uint8_t { T2, T2n, T4h, T4n, T3, T4, T3m, T4m, T7, T8 };
+enum class MoveKind : uint8_t { T2, T2n, T4h, T4n, T3, T4, T3m, T4m, T7, T8, T3c, T3a, T4a, None };
 
 enum class Part : uint8_t {
     Leave,
@@ -93,6 +93,7 @@ struct MoveEnds {
     NpForm np_form = NpForm::Page;
     bool np_cut = false;
     fx np_x = 0, np_y = 0, np_left = 0, np_right = 0, np_back = 0;
+    bool col_hold = false, tile_back = false;
 };
 
 class PageMove {
@@ -136,6 +137,10 @@ private:
     fx eval(const Leg& l, int64_t e) const;
     void np_legs(MoveKind k, const MoveEnds& e, const MoveForms& f);
     void finish();
+    void col_legs(const MoveEnds& e, const MoveForms& f);
+    void art_legs(const MoveEnds& e, const MoveForms& f);
+    void art_back_legs(const MoveEnds& e, const MoveForms& f);
+    void tile_back(const MoveEnds& e);
 
     MoveKind kind_ = MoveKind::T3;
     int64_t t0_ = 0;

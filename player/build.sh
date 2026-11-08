@@ -355,7 +355,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/conctl.cpp
     sys/backlight.cpp sys/battery.cpp sys/carddir.cpp sys/fat.cpp sys/fatdir.cpp sys/led.cpp sys/memgate.cpp sys/rtc.cpp sys/sd.cpp sys/sleep.cpp
     sys/sleeprun.cpp sys/sys.cpp sys/charge.cpp sys/mtp.cpp sys/uac.cpp lib/folders.cpp app/readers.cpp app/powerdown.cpp app/sleeploop.cpp
     link/library.cpp ui/linklib.cpp
-    sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
+    sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/albcol.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/lock.cpp ui/lyroff.cpp ui/marks.cpp ui/nowplaying.cpp
     ui/keyboard.cpp ui/navbar.cpp ui/overlay.cpp ui/pages.cpp ui/pagemove.cpp ui/pairpage.cpp ui/player.cpp ui/playing.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
     ui/saver.cpp ui/scrollbar.cpp ui/settings.cpp ui/size.cpp ui/streampage.cpp ui/svcpage.cpp ui/svclogin.cpp ui/qr.cpp

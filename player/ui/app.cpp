@@ -296,7 +296,8 @@ const char* phase_name(Phase p)
 App::App(Fonts& fonts, TileCache& tiles)
     : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles, glyphs_), search_hub_(fonts, tiles, glyphs_, HubSet::Search),
       np_(fonts, tiles, glyphs_),
-      artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
+      artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), albcol_(fonts, tiles, glyphs_),
+      queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
       saver_(fonts), lock_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), usb_dac_page_(fonts),
       pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_), stream_page_(fonts, tiles, glyphs_),
@@ -376,6 +377,7 @@ void App::start(int64_t now)
     saver_.set_art([this] { return saver_art(); });
     artist_.start();
     album_.start();
+    albcol_.start();
     queue_.start();
     settings_.start();
     playlists_.start();
@@ -2962,6 +2964,7 @@ void App::svc_act(SvcPage& pg, DetailPage::Act a, int64_t now)
 {
     switch (a) {
     case DetailPage::Act::None:
+    case DetailPage::Act::Jump:
         return;
     case DetailPage::Act::Back:
         pop_page(now);
@@ -3324,6 +3327,8 @@ const char* App::page_name() const
         return "artist";
     case PageId::Album:
         return "album";
+    case PageId::AlbumCol:
+        return "albcol";
     case PageId::Np:
         return "nowplaying";
     case PageId::Queue:
@@ -3377,6 +3382,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_fo
         break;
     case PageId::Album:
         album_.render(c, now, bare, hide_focus);
+        break;
+    case PageId::AlbumCol:
+        albcol_.render(c, now, bare, hide_focus);
         break;
     case PageId::Np:
         np_.render(c, now, hide_focus);
@@ -3446,6 +3454,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::Album:
         album_.step(now);
         return album_.update(c, now);
+    case PageId::AlbumCol:
+        albcol_.step(now);
+        return albcol_.update(c, now);
     case PageId::Np:
         return np_.update(c, now);
     case PageId::Queue:
@@ -3521,6 +3532,8 @@ const ThumbFade* App::page_fade(PageId id) const
         return &artist_.thumb_fade();
     case PageId::Album:
         return &album_.thumb_fade();
+    case PageId::AlbumCol:
+        return &albcol_.thumb_fade();
     case PageId::Np:
         return &np_.thumb_fade();
     case PageId::Queue:
@@ -3570,6 +3583,8 @@ bool App::page_animating(PageId id, int64_t now) const
         return artist_.animating(now);
     case PageId::Album:
         return album_.animating(now);
+    case PageId::AlbumCol:
+        return albcol_.animating(now);
     case PageId::Np:
         return np_.animating(now);
     case PageId::Queue:
@@ -3618,6 +3633,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return artist_.idle(now);
     case PageId::Album:
         return album_.idle(now);
+    case PageId::AlbumCol:
+        return albcol_.idle(now);
     case PageId::Np:
         return true;
     case PageId::Queue:
@@ -3681,6 +3698,7 @@ void App::push_page(PageId id, int64_t now)
     popping_ = false;
     push_row_ = row;
     pending_entry_ = stack_entry_for(id, from);
+    albcol_entry(pending_entry_, req);
     push_row_ = -1;
     phase_ = Phase::PageExit;
     mv_ = std::move(req);
@@ -3689,6 +3707,8 @@ void App::push_page(PageId id, int64_t now)
 
 MoveKind App::push_kind(PageId from, PageId to, MoveCtx& req, int64_t now)
 {
+    if (MoveKind k = albcol_push_kind(from, to, req, now); k != MoveKind::None)
+        return k;
     if (to != PageId::Album || !hub_page(from) || hub_at(from).pivot() != hub_at(from).album_pivot())
         return MoveKind::T3;
     uint32_t album = kNone;
@@ -3706,6 +3726,8 @@ MoveKind App::push_kind(PageId from, PageId to, MoveCtx& req, int64_t now)
 
 MoveKind App::pop_kind(PageId from, PageId to, const StackEntry& e)
 {
+    if (MoveKind k = albcol_pop_kind(from, to, e); k != MoveKind::None)
+        return k;
     const Chrome* ch = page_chrome(to);
     if (album_header(from) && e.from && e.src == to && ch && e.pivot == ch->active() && e.word == "albums")
         return MoveKind::T4m;
@@ -3779,6 +3801,8 @@ void App::leave_tiles(PageId id)
         hub_at(id).leave_tiles();
     else if (id == PageId::Artist)
         artist_.leave_tiles();
+    else if (id == PageId::AlbumCol)
+        albcol_.leave_tiles();
 }
 
 void App::leave_pages(size_t from, size_t to, int64_t now)
@@ -4074,8 +4098,10 @@ std::string App::card_status() const
 
 void App::card_gone(int64_t now)
 {
+    albcol_drop();
     auto music = [](PageId p) {
-        return p == PageId::Artist || p == PageId::Album || p == PageId::List || p == PageId::Search;
+        return p == PageId::Artist || p == PageId::Album || p == PageId::AlbumCol || p == PageId::List ||
+               p == PageId::Search;
     };
     if (stack_.empty() || !music(top())) {
         gone_pop_ = false;
@@ -4610,6 +4636,9 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
     case DetailPage::Act::Back:
         pop_page(now);
         return;
+    case DetailPage::Act::Jump:
+        open_jump(now);
+        return;
     case DetailPage::Act::Open:
         if (&pg == &stream_page_) {
             if (const StreamRow* r = stream_page_.picked()) {
@@ -4820,6 +4849,7 @@ int App::lift_page_dy() const
 
 void App::begin_overlay(Over k, int64_t now)
 {
+    albcol_drop();
     land_np_fade();
     strip_.drop();
     cancel_touch();
@@ -8304,6 +8334,9 @@ bool App::sheet_target(SheetTarget& t)
     } else if (top() == PageId::History) {
         if (!history_.row_target(k, idx) || !library_sheet(k, idx, t))
             return false;
+    } else if (top() == PageId::AlbumCol) {
+        if (!albcol_.row_target(k, idx) || !library_sheet(k, idx, t))
+            return false;
     } else if (top() == PageId::Album) {
         std::vector<uint32_t> rows;
         uint32_t start = 0;
@@ -8592,6 +8625,8 @@ bool App::pressed_item() const
         return artist_.pressed_item();
     case PageId::Album:
         return album_.pressed_item();
+    case PageId::AlbumCol:
+        return albcol_.pressed_item();
     case PageId::Queue:
         return queue_.pressed_item();
     case PageId::Settings:
@@ -8662,6 +8697,7 @@ void App::take_touch()
     search_hub_.cancel_touch();
     artist_.cancel_touch();
     album_.cancel_touch();
+    albcol_.cancel_touch();
     queue_.cancel_touch();
     settings_.cancel_touch();
     playlists_.cancel_touch();
@@ -8762,6 +8798,7 @@ void App::hold_presses(int64_t now)
     search_hub_.hold_presses(now);
     artist_.hold_presses(now);
     album_.hold_presses(now);
+    albcol_.hold_presses(now);
     queue_.hold_presses(now);
     playlists_.hold_presses(now);
     list_page_.hold_presses(now);
@@ -8778,8 +8815,9 @@ bool App::presses_rest(int64_t now) const
 {
     return home_press_.rest(now) && home_items_.rest(now) && qp_.presses().rest(now) && np_.presses_rest(now) &&
            hub_.presses_rest(now) && search_hub_.presses_rest(now) && artist_.presses_rest(now) &&
-           album_.presses_rest(now) && queue_.presses_rest(now) && playlists_.presses_rest(now) &&
-           list_page_.presses_rest(now) && history_.presses_rest(now) && stream_page_.presses_rest(now) &&
+           album_.presses_rest(now) && albcol_.presses_rest(now) && queue_.presses_rest(now) &&
+           playlists_.presses_rest(now) && list_page_.presses_rest(now) && history_.presses_rest(now) &&
+           stream_page_.presses_rest(now) &&
            bt_page_.presses_rest(now) && pair_page_.presses_rest(now) && wifi_page_.presses_rest(now) &&
            svc_page_.presses_rest(now) && svc_artist_.presses_rest(now) && svc_album_.presses_rest(now);
 }
@@ -8796,6 +8834,7 @@ void App::reset_presses()
     search_hub_.reset_presses();
     artist_.reset_presses();
     album_.reset_presses();
+    albcol_.reset_presses();
     queue_.reset_presses();
     playlists_.reset_presses();
     list_page_.reset_presses();
@@ -8814,6 +8853,7 @@ void App::select_edge(bool down, int64_t now)
         search_hub_.key_up(now);
         artist_.key_up(now);
         album_.key_up(now);
+        albcol_.key_up(now);
         queue_.key_up(now);
         playlists_.key_up(now);
         list_page_.key_up(now);
@@ -8853,6 +8893,9 @@ void App::select_edge(bool down, int64_t now)
         break;
     case PageId::Album:
         album_.key_down(now);
+        break;
+    case PageId::AlbumCol:
+        albcol_.key_down(now);
         break;
     case PageId::Queue:
         queue_.key_down(now);
@@ -8955,12 +8998,60 @@ void App::long_press(int64_t now)
 
 void App::open_jump(int64_t now)
 {
-    if (phase_ != Phase::Page || !hub_page(top()) || over_ != Over::None)
+    bool col = top() == PageId::AlbumCol;
+    if (phase_ != Phase::Page || (!hub_page(top()) && !col) || over_ != Over::None)
         return;
     bool avail[kSectionCount];
-    hub_at(top()).sections(avail);
-    jump_.open(avail, hub_at(top()).focus_section());
+    if (col)
+        albcol_.sections(avail);
+    else
+        hub_at(top()).sections(avail);
+    jump_.open(avail, col ? albcol_.focus_section() : hub_at(top()).focus_section());
     begin_overlay(Over::Jump, now);
+}
+
+void App::albcol_pick_letter(int section, int64_t now)
+{
+    if (top() == PageId::AlbumCol) {
+        albcol_.jump(section, now);
+    } else if (top() == PageId::Hub && hub_.pivot() == kAlbumPivot) {
+        albcol_pending_ = section;
+        return;
+    } else {
+        hub_at(top()).jump(section, now);
+    }
+    snapshot_page(now, false);
+}
+
+void App::albcol_settle()
+{
+    if (albcol_pending_ >= 0)
+        albcol_due_ = true;
+}
+
+void App::albcol_fire(int64_t now)
+{
+    if (!albcol_due_)
+        return;
+    int section = albcol_pending_;
+    albcol_drop();
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (phase_ != Phase::Page || top() != PageId::Hub || over_ != Over::None || hub_.pivot() != kAlbumPivot || !lib)
+        return;
+    bool avail[kSectionCount];
+    hub_.sections(avail);
+    if (section < 0 || section >= kSectionCount || !avail[section])
+        return;
+    albcol_.open(lib, &hub_, section, now);
+    push_page(PageId::AlbumCol, now);
+}
+
+bool App::albcol_drop()
+{
+    bool held = albcol_pending_ >= 0 || albcol_due_;
+    albcol_pending_ = -1;
+    albcol_due_ = false;
+    return held;
 }
 
 void App::close_overlay(int64_t now)
@@ -9009,9 +9100,14 @@ bool App::overlay_settle(int64_t now)
 {
     over_moving_ = false;
     if (over_closing_) {
+        bool jump = over_ == Over::Jump;
         over_ = Over::None;
         over_closing_ = rise_tag_ = lift_owed_ = false;
         lift_band_ = {};
+        if (jump)
+            albcol_settle();
+        else
+            albcol_drop();
         full_ = page_full_ = front_dirty_ = true;
         motion_end(now);
         return false;
@@ -9412,7 +9508,7 @@ void App::open_search(int64_t now)
         over_moving_ = over_closing_ = false;
         full_redraw();
     }
-    if (phase_ != Phase::Page || !hub_page(top()) || over_ != Over::None)
+    if (phase_ != Phase::Page || (!hub_page(top()) && top() != PageId::AlbumCol) || over_ != Over::None)
         return;
     search_kbd_ = true;
     if (top() == PageId::Search)
@@ -9765,10 +9861,8 @@ void App::overlay_event(const Event& e, int64_t now)
         } else if (jump_.focus() == JumpGrid::kSearch) {
             open_search(now);
         } else {
-            if (jump_.focus() >= 0) {
-                hub_at(top()).jump(jump_.focus(), now);
-                snapshot_page(now, false);
-            }
+            if (jump_.focus() >= 0)
+                albcol_pick_letter(jump_.focus(), now);
             close_overlay(now);
         }
         break;
@@ -9843,10 +9937,8 @@ void App::overlay_event(const Event& e, int64_t now)
                 open_search(now);
                 break;
             }
-            if (h >= 0) {
-                hub_at(top()).jump(h, now);
-                snapshot_page(now, false);
-            }
+            if (h >= 0)
+                albcol_pick_letter(h, now);
             if (h >= JumpGrid::kExit)
                 close_overlay(now);
             break;
@@ -10741,6 +10833,8 @@ void App::adjust_typed(int side, int64_t now)
 
 void App::knob_back(int64_t now)
 {
+    if (albcol_drop())
+        return;
     if (over_ != Over::None) {
         overlay_back(now);
         return;
@@ -11117,6 +11211,8 @@ bool App::header_word(fx x, fx y) const
 {
     if (top() == PageId::Album)
         return album_.header_hit(x, y);
+    if (top() == PageId::AlbumCol)
+        return albcol_.header_hit(x, y);
     if (top() == PageId::SvcAlbum)
         return svc_album_.header_hit(x, y);
     const Chrome* c = header_chrome(top());
@@ -12162,6 +12258,10 @@ void App::handle(Event e, int64_t now)
         detail_act(album_, album_.event(e, now), now);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::AlbumCol) {
+        detail_act(albcol_, albcol_.event(e, now), now);
+        return;
+    }
     if (phase_ == Phase::Page && top() == PageId::Queue) {
         detail_act(queue_, queue_.event(e, now), now);
         return;
@@ -12833,6 +12933,7 @@ void App::full_redraw()
     np_.invalidate();
     artist_.invalidate();
     album_.invalidate();
+    albcol_.invalidate();
     queue_.invalidate();
     settings_.invalidate();
     playlists_.invalidate();
@@ -12924,6 +13025,7 @@ void App::poll_player(int64_t now)
     search_hub_.playing_changed();
     artist_.playing_changed();
     album_.playing_changed();
+    albcol_.playing_changed();
     list_page_.playing_changed();
     history_.playing_changed();
     if (phase_ == Phase::NpEnter && move_.live())
@@ -13003,6 +13105,7 @@ void App::tick_at(int64_t now)
         }
     power_sync(now);
     adjust_tick(now);
+    albcol_fire(now);
     if (!po_ && !po_queue_.empty() && !toast_.visible(now)) {
         SysEvent e = po_queue_.front();
         po_queue_.erase(po_queue_.begin());
@@ -13535,6 +13638,7 @@ int64_t App::wake_step() const
         take(now_ + 1);
     take(artist_.press_due(now_));
     take(album_.press_due(now_));
+    take(albcol_.press_due(now_));
     take(queue_.press_due(now_));
     take(playlists_.press_due(now_));
     take(list_page_.press_due(now_));
@@ -14495,6 +14599,7 @@ void App::pulldown_event(const Event& e, int64_t now)
 
 void App::screen_off(int64_t now)
 {
+    albcol_drop();
     if (off_ || !page_settled())
         return;
     end_np_fade();
@@ -15256,6 +15361,7 @@ bool App::page_gradient(PageId id) const
     switch (id) {
     case PageId::Artist:
     case PageId::Album:
+    case PageId::AlbumCol:
     case PageId::Np:
     case PageId::SvcArtist:
     case PageId::SvcAlbum:
@@ -15714,6 +15820,7 @@ void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole)
         c.ground(band, tok::color_bg);
         bool art = id == PageId::Album && move_.kind() == MoveKind::T3m && mv_.tile_on;
         album_.hide_art(art);
+        albcol_hide(id);
         hide_row_word(id, id == mv_.hide_page ? mv_.hide_row : -1);
         render_page(id, c, now_, true, false);
         hide_row_word(id, -1);
@@ -15834,6 +15941,8 @@ ListView* App::list_view(PageId id)
         return &artist_.pane();
     case PageId::Album:
         return &album_.pane();
+    case PageId::AlbumCol:
+        return &albcol_.pane();
     case PageId::Queue:
         return &queue_.pane();
     case PageId::History:
@@ -15946,7 +16055,7 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         e.peek1 = prefs().quickplay ? fx_mul(tok::qpPeekAlpha, kOne - knob_bar(now)) : 0;
         e.sub = role::homeSubtitle.alpha;
     }
-    if (k == MoveKind::T4m || k == MoveKind::T3m) {
+    if (k == MoveKind::T4m || k == MoveKind::T3m || k == MoveKind::T3c) {
         bool pop = k == MoveKind::T4m;
         PageId hubp = pop ? to : from;
         const Chrome* ch = page_chrome(hubp);
@@ -15987,6 +16096,7 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
             e.tile_y1 = fx_int(art.y0 + art.y1) / 2;
         }
     }
+    albcol_tile_ends(k, m, e);
     return true;
 }
 
@@ -16291,6 +16401,7 @@ bool App::warm_class(PageId id) const
     case PageId::Search:
     case PageId::Artist:
     case PageId::Album:
+    case PageId::AlbumCol:
     case PageId::Queue:
     case PageId::Playlists:
     case PageId::History:
@@ -16315,6 +16426,7 @@ void App::move_stop()
     hide_row_word(mv_.hide_page, -1);
     if (retargeting_)
         return;
+    albcol_hide_clear();
     mv_.tile_on = false;
     Image().mem.swap(mv_.tile.mem);
     std::vector<uint8_t>().swap(mv_.tile_mask);
@@ -16740,15 +16852,179 @@ void App::tile_retarget(PageMove& n)
     MoveCtx& m = mv_;
     if (!m.tile_live)
         return;
-    int leave = ms(n.kind() == MoveKind::T4h || n.kind() == MoveKind::T4n ? tok::motion_t4hContent : tok::motion_leave);
     m.tile = std::move(m.tile_img);
     m.tile_mask = std::move(m.tile_keep);
     m.tile_on = true;
     m.tile_live = false;
+    if (n.has(Part::Tile, Prop::S)) {
+        for (Prop q : {Prop::S, Prop::X, Prop::Y})
+            if (const Leg* l = n.leg(Part::Tile, q)) {
+                Leg b = *l;
+                b.from = q == Prop::S ? m.tile_s : q == Prop::X ? m.tile_x : m.tile_y;
+                b.curve = Curve::EaseIn;
+                n.add(b);
+            }
+        n.set(Part::Tile, Prop::A, kOne);
+        return;
+    }
+    int leave = ms(n.kind() == MoveKind::T4h || n.kind() == MoveKind::T4n ? tok::motion_t4hContent : tok::motion_leave);
     n.set(Part::Tile, Prop::S, m.tile_s);
     n.set(Part::Tile, Prop::X, m.tile_x);
     n.set(Part::Tile, Prop::Y, m.tile_y);
     n.add(Leg{Part::Tile, Prop::A, kOne, 0, 0, leave, Curve::Linear});
+}
+
+MoveKind App::albcol_push_kind(PageId from, PageId to, MoveCtx& req, int64_t now)
+{
+    (void)now;
+    if (to == PageId::AlbumCol)
+        return from == PageId::Hub ? MoveKind::T3c : MoveKind::None;
+    Rect r;
+    uint32_t album = album_.album();
+    if (to != PageId::Album || (from != PageId::AlbumCol && from != PageId::Artist) || !albcol_cell(from, album, r))
+        return MoveKind::None;
+    req.tile_rect = r;
+    req.tile_album = album;
+    move_tile_art(req);
+    return MoveKind::T3a;
+}
+
+MoveKind App::albcol_pop_kind(PageId from, PageId to, const StackEntry& e)
+{
+    Rect r;
+    if (from != PageId::Album || !e.tile || (to != PageId::AlbumCol && to != PageId::Artist))
+        return MoveKind::None;
+    if (!albcol_cell(to, e.album, r))
+        return MoveKind::None;
+    return MoveKind::T4a;
+}
+
+void App::albcol_entry(StackEntry& e, const MoveCtx& req)
+{
+    if (e.id != PageId::Album)
+        return;
+    e.album = album_.album();
+    e.tile = req.tile_on;
+}
+
+bool App::albcol_cell(PageId id, uint32_t album, Rect& r)
+{
+    if (album == kNone)
+        return false;
+    if (id == PageId::AlbumCol)
+        return albcol_.art_rect(album, r);
+    if (id == PageId::Artist)
+        return artist_.album_art_rect(artist_.album_row(album), r);
+    if (id != PageId::Hub || hub_.pivot() != kAlbumPivot)
+        return false;
+    uint32_t a = kNone;
+    fx press = kOne;
+    Scope scope(page_fit(id), "move");
+    return hub_.grid_tile(r, a, press, now_) && a == album && r.y0 >= px(tok::page_contentTop) &&
+           r.y1 <= px(content_bottom());
+}
+
+void App::albcol_word(MoveCtx& m, MoveEnds& e, PageId page, bool grow, bool hold)
+{
+    fx ax = 0, ay = 0, px0 = 0, py0 = 0;
+    header_rest(PageId::Album, ax, ay);
+    TextStyle as = role::albumHeader.std_style();
+    fx sp = kOne;
+    if (!hold) {
+        const Chrome* ch = page_chrome(page);
+        Scope scope(page_fit(page), "move");
+        px0 = ch ? fx_of64(ch->pivot_x64(0)) : 0;
+        py0 = fx_int(px(tok::page_pivotBaseline));
+        sp = fx_div(fx_int(role::pivotActive.style().px), fx_int(std::max(1, as.px)));
+    }
+    e.word = true;
+    e.col_hold = hold;
+    e.word_s0 = hold || !grow ? kOne : sp;
+    e.word_s1 = hold || grow ? kOne : sp;
+    e.word_x0 = hold || !grow ? ax : px0;
+    e.word_x1 = hold || grow ? ax : px0;
+    e.word_y0 = hold || !grow ? ay : py0;
+    e.word_y1 = hold || grow ? ay : py0;
+    m.word = "albums";
+    m.word_st = as;
+    word_want(m.word, m.word_st, m.seq, false);
+}
+
+void App::albcol_tile_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
+{
+    auto ends = [&](Rect a, Rect b) {
+        e.tile_s0 = fx_int(a.x1 - a.x0);
+        e.tile_x0 = fx_int(a.x0 + a.x1) / 2;
+        e.tile_y0 = fx_int(a.y0 + a.y1) / 2;
+        e.tile_s1 = fx_int(b.x1 - b.x0);
+        e.tile_x1 = fx_int(b.x0 + b.x1) / 2;
+        e.tile_y1 = fx_int(b.y0 + b.y1) / 2;
+    };
+    if (k == MoveKind::T3a) {
+        e.zoom = false;
+        ends(m.tile_rect, album_.art_rect());
+        albcol_word(m, e, m.from, true, m.from == PageId::AlbumCol);
+        return;
+    }
+    if ((k != MoveKind::T4a && k != MoveKind::T4m) || stack_.empty())
+        return;
+    const StackEntry& se = stack_.back();
+    Rect cell;
+    if (!se.tile || !albcol_cell(m.to, se.album, cell))
+        return;
+    m.tile_rect = cell;
+    m.tile_album = se.album;
+    move_tile_art(m);
+    ends(album_.art_rect(), cell);
+    e.tile_back = true;
+    if (k == MoveKind::T4a)
+        albcol_word(m, e, m.to, false, m.to == PageId::AlbumCol);
+}
+
+void App::albcol_hide(PageId id)
+{
+    MoveKind k = move_.kind();
+    bool tile = move_.live() && mv_.tile_on && move_.has(Part::Tile, Prop::S);
+    bool ours = tile && (k == MoveKind::T3a || k == MoveKind::T4a || k == MoveKind::T4m);
+    if (id == PageId::Album && ours)
+        album_.hide_art(true);
+    if (id == PageId::AlbumCol)
+        albcol_.hide_album(ours ? mv_.tile_album : kNone);
+    if (id == PageId::Artist)
+        artist_.hide_tile(ours ? mv_.tile_album : kNone);
+    if (id == PageId::Hub) {
+        uint32_t a = !tile ? kNone : k == MoveKind::T3m ? album_.album() : k == MoveKind::T4m ? mv_.tile_album : kNone;
+        hub_.hide_tile(a);
+    }
+}
+
+void App::albcol_hide_clear()
+{
+    album_.hide_art(false);
+    albcol_.hide_album(kNone);
+    artist_.hide_tile(kNone);
+    hub_.hide_tile(kNone);
+}
+
+void App::albcol_remap()
+{
+    std::shared_ptr<const Snapshot> old = hub_.library();
+    for (StackEntry& e : stack_) {
+        if (e.album == kNone)
+            continue;
+        uint64_t key = old && e.album < old->albums() ? album_key(*old, e.album) : 0;
+        for (const auto& mv : pending_moves_)
+            if (key == mv.first)
+                key = mv.second;
+        e.album = kNone;
+        for (uint32_t i = 0; key && pending_ && i < pending_->albums(); i++)
+            if (album_key(*pending_, i) == key) {
+                e.album = i;
+                break;
+            }
+        if (e.album == kNone)
+            e.tile = false;
+    }
 }
 
 void App::move_tile_art(MoveCtx& m)
@@ -17521,6 +17797,7 @@ void App::close_card_overlays(int64_t now)
 
 void App::apply_library(int64_t now)
 {
+    albcol_remap();
     warm_cur_ = warm_next_ = kNone;
     prewarmed_ = false;
     if (player_)
@@ -17539,6 +17816,13 @@ void App::apply_library(int64_t now)
         album_.set_library(pending_, now);
     } else {
         album_.release(now);
+    }
+    albcol_drop();
+    if (in_stack(PageId::AlbumCol)) {
+        albcol_.move_key(pending_moves_);
+        albcol_.set_library(pending_, now);
+    } else {
+        albcol_.release(now);
     }
     bool marks_load = false;
     if (pending_card_.gen && (pending_card_.dir != card_dir_ || pending_card_.adopted)) {
@@ -19749,9 +20033,9 @@ void App::nav_layout()
     set_content_bottom(b);
     hub_.set_bottom(b);
     search_hub_.set_bottom(b);
-    for (DetailPage* pg : std::initializer_list<DetailPage*>{&artist_, &album_, &queue_, &playlists_, &list_page_, &history_,
-                                                             &stream_page_, &svc_page_, &svc_artist_, &svc_album_,
-                                                             &svc_login_})
+    for (DetailPage* pg :
+         std::initializer_list<DetailPage*>{&artist_, &album_, &albcol_, &queue_, &playlists_, &list_page_, &history_,
+                                            &stream_page_, &svc_page_, &svc_artist_, &svc_album_, &svc_login_})
         pg->set_bottom(b);
     eq_.set_bottom(b);
     bt_page_.list().set_bottom(b);
@@ -19911,7 +20195,7 @@ NavBar::Look App::nav_glyphs(int64_t now, int y)
 void App::paint_band(Canvas& c)
 {
     Rect b = NavBar::band();
-    if (top() == PageId::Artist || top() == PageId::Album)
+    if (top() == PageId::Artist || top() == PageId::Album || top() == PageId::AlbumCol)
         c.fill(b, tok::color_bg);
     else
         page_ground(c, b);

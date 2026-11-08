@@ -562,6 +562,23 @@ DetailPage::Act ArtistPage::activate()
     return Act::Play;
 }
 
+int ArtistPage::album_row(uint32_t album) const
+{
+    auto at = std::find(albums_.albums.begin(), albums_.albums.end(), album);
+    return at == albums_.albums.end() ? -1 : (int)(at - albums_.albums.begin());
+}
+
+bool ArtistPage::album_art_rect(int row, Rect& r) const
+{
+    const ListView& p = panes_[0];
+    if (pivot_ != 0 || row < 0 || row >= (int)albums_.albums.size())
+        return false;
+    int top = px64((pos64)p.top() + (pos64)row * p.pitch() - p.offset());
+    int side = std_px(tok::tileL), x = std_px(tok::hubEdge);
+    r = {x, top, x + side, top + side};
+    return top >= std_px(tok::detailRowsTop) && r.y1 <= px(content_bottom());
+}
+
 bool ArtistPage::row_target(Kind& k, uint32_t& index) const
 {
     const ListView& p = panes_[pivot_];

@@ -38,6 +38,7 @@
 #include "btpage.h"
 #include "btstate.h"
 #include "hub.h"
+#include "albcol.h"
 #include "detail.h"
 #include "eqpage.h"
 #include "frame.h"
@@ -70,7 +71,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 
@@ -91,6 +92,8 @@ struct StackEntry {
     std::string word;
     int row = -1;
     std::string row_word;
+    uint32_t album = kNone;
+    bool tile = false;
 };
 
 struct BandStep {
@@ -184,6 +187,7 @@ public:
     const std::vector<Icon>& icons() const { return icons_; }
     size_t icons_left() const { return icons_.size() - icon_at_; }
     AlbumPage& album_page() { return album_; }
+    AlbumColPage& albcol_page() { return albcol_; }
     QueuePage& queue_page() { return queue_; }
     SettingsPage& settings_page() { return settings_; }
     PlaylistsPage& playlists_page() { return playlists_; }
@@ -714,6 +718,10 @@ public:
     void open_power(int64_t now);
     void open_sheet(int64_t now);
     void open_jump(int64_t now);
+    void albcol_pick_letter(int section, int64_t now);
+    void albcol_settle();
+    void albcol_fire(int64_t now);
+    bool albcol_drop();
     void close_overlay(int64_t now);
     void open_keyboard(KbRequest r, int64_t now);
     Keyboard& keyboard() { return kbd_; }
@@ -1358,7 +1366,10 @@ private:
     bool page_gradient(PageId id) const;
     bool warm_class(PageId id) const;
     Chrome* chrome_of(PageId id);
-    static bool album_header(PageId id) { return id == PageId::Album || id == PageId::SvcAlbum; }
+    static bool album_header(PageId id)
+    {
+        return id == PageId::Album || id == PageId::SvcAlbum || id == PageId::AlbumCol;
+    }
     const char* header_word(PageId id);
     TextStyle header_style(PageId id) const;
     fx header_alpha(PageId id) const;
@@ -1802,6 +1813,7 @@ private:
     NowPlaying np_;
     ArtistPage artist_;
     AlbumPage album_;
+    AlbumColPage albcol_;
     QueuePage queue_;
     SettingsPage settings_;
     PlaylistsPage playlists_;
@@ -1941,6 +1953,8 @@ private:
     uint32_t favs_rev_ = 0;
     std::vector<uint32_t> newest_, pending_newest_;
     AlbumMoves pending_moves_;
+    int albcol_pending_ = -1;
+    bool albcol_due_ = false;
     uint64_t last_played_ = 0;
     bool qp_front_ = false, pan_moving_ = false, pan_drag_ = false, pan_finishing_ = false;
     bool front_dirty_ = true;
@@ -2048,6 +2062,7 @@ private:
         std::vector<uint8_t> tile_mask;
         bool tile_on = false;
         int tile_px = 0;
+        uint32_t tile_album = kNone;
         WarmStamp stamp, leave_stamp;
         int touch_part = -1;
         fx touch_s = kOne, touch_ox = 0, touch_oy = 0, touch_dx = 0, touch_dy = 0;
@@ -2089,6 +2104,15 @@ private:
     void move_tile_art(MoveCtx& m);
     MoveKind push_kind(PageId from, PageId to, MoveCtx& req, int64_t now);
     MoveKind pop_kind(PageId from, PageId to, const StackEntry& e);
+    MoveKind albcol_push_kind(PageId from, PageId to, MoveCtx& req, int64_t now);
+    MoveKind albcol_pop_kind(PageId from, PageId to, const StackEntry& e);
+    void albcol_entry(StackEntry& e, const MoveCtx& req);
+    void albcol_tile_ends(MoveKind k, MoveCtx& m, MoveEnds& e);
+    void albcol_word(MoveCtx& m, MoveEnds& e, PageId page, bool grow, bool hold);
+    bool albcol_cell(PageId id, uint32_t album, Rect& r);
+    void albcol_hide(PageId id);
+    void albcol_hide_clear();
+    void albcol_remap();
     bool word_ends(MoveKind k, MoveCtx& m, MoveEnds& e);
     bool np_ends(MoveKind k, MoveCtx& m, MoveEnds& e);
     void tile_retarget(PageMove& n);

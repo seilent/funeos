@@ -22,6 +22,7 @@ Captured on the AP80.
 
 - Home with Quickplay, music hub (albums, artists, playlists, songs, genres, folders), artist and album pages, now playing, queue, playlists, history
 - Search from the jump grid. Matches titles, artists and albums, kana and romaji
+- Album column: a letter picked in the Albums jump grid opens the album list at that letter, each album with its tracks
 - Albums with no album artist tag group by folder. Mixed artists show as various artists, CD1 and CD2 folders are one album
 - Play through: at the end of the queue the next folder or album, a picked playlist or the whole library plays. Settings > Library > Play through
 - Resume from the last track and position, the last track or nothing. Settings > Library > Resume

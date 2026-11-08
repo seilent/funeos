@@ -1,0 +1,73 @@
+#pragma once
+#include <memory>
+#include <vector>
+
+#include "detail.h"
+#include "hub.h"
+
+namespace fd {
+
+class AlbumColRows : public ListModel {
+public:
+    const Hub* hub = nullptr;
+    int count() const override;
+    void fill(int row, Row& out) const override;
+    uint64_t key(int row, int col) const override;
+    bool find(uint64_t key, int& row, int& col) const override;
+    int section(int row) const;
+    int row_of(int section) const;
+    bool has(int section) const { return src() && src()->has(section); }
+    uint32_t album(int row) const;
+
+private:
+    const SectionModel* src() const { return hub && hub->pivot() == kAlbumPivot ? hub->model() : nullptr; }
+    int cols() const;
+};
+
+class AlbumColPage : public DetailPage {
+public:
+    AlbumColPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    void start();
+    void open(std::shared_ptr<const Snapshot> s, const Hub* hub, int section, int64_t now);
+    void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
+    void release(int64_t now) override;
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
+    Act event(const Event& e, int64_t now) override;
+    bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
+    ListView& pane() override { return list_; }
+    const ListView& pane() const override { return list_; }
+    void jump(int section, int64_t now);
+    void sections(bool avail[kSectionCount]) const;
+    int focus_section() const;
+    bool row_target(Kind& k, uint32_t& index) const;
+    bool art_rect(uint32_t album, Rect& r) const;
+    uint32_t album_at(int row) const { return rows_.album(row); }
+    void move_key(const AlbumMoves& moves);
+    void leave_tiles() { tiles_.leave(&list_); }
+    bool header_hit(fx x, fx y) const { return album_header_hit(fonts_, x, y); }
+    void hide_album(uint32_t album)
+    {
+        if (album != hidden_)
+            dirty_ = true;
+        hidden_ = album;
+    }
+
+protected:
+    void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
+    Rect content_rect() const override;
+
+private:
+    Act activate(int row);
+    int row_top(int row) const;
+    void draw_letter(Canvas& c, const Cell& cell, int top, bool focused, bool frame);
+    void draw_entry(Canvas& c, const Cell& cell, int top, int row, int64_t now, bool focused, int rank);
+    void place(int row, int64_t now);
+
+    AlbumColRows rows_;
+    ListView list_;
+    uint64_t top_key_ = 0;
+    int top_section_ = -1;
+    uint32_t hidden_ = kNone;
+};
+
+}

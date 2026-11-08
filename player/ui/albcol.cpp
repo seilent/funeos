@@ -1,0 +1,381 @@
+#include "albcol.h"
+
+#include <algorithm>
+
+#include "../core/gesture.h"
+#include "../lib/section.h"
+#include "accent.h"
+#include "size.h"
+
+namespace fd {
+
+namespace {
+
+int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
+
+fx kept_exact(fx v) { return ppu() == tok::u ? v : (fx)(((int64_t)std_to_px(v) * kOne + ppu() - 1) / ppu()); }
+
+}
+
+int AlbumColRows::cols() const
+{
+    const SectionModel* m = src();
+    return m && m->count() > 0 ? std::max(1, m->cells(0)) : 1;
+}
+
+int AlbumColRows::count() const
+{
+    const SectionModel* m = src();
+    int n = m ? m->count() : 0;
+    return n ? (n - 1) * cols() + m->cells(n - 1) : 0;
+}
+
+void AlbumColRows::fill(int row, Row& out) const
+{
+    Row grid;
+    int n = cols();
+    src()->fill(row / n, grid);
+    const Cell& cell = grid.cells[row % n];
+    out.kind = Row::Item;
+    out.primary = cell.title;
+    out.secondary = cell.sub;
+    out.accent = cell.accent;
+    out.ncells = 1;
+    out.cells[0] = cell;
+}
+
+uint64_t AlbumColRows::key(int row, int) const
+{
+    int n = cols();
+    return src()->key(row / n, row % n);
+}
+
+bool AlbumColRows::find(uint64_t k, int& row, int& col) const
+{
+    const SectionModel* m = src();
+    int r = 0, c = 0;
+    if (!m || !m->find(k, r, c))
+        return false;
+    row = r * cols() + c;
+    col = 0;
+    return true;
+}
+
+int AlbumColRows::section(int row) const
+{
+    int n = cols();
+    return src()->section_at(row / n, row % n);
+}
+
+int AlbumColRows::row_of(int sec) const
+{
+    if (!has(sec))
+        return -1;
+    return src()->row_of(sec) * cols() + src()->col_of(sec);
+}
+
+uint32_t AlbumColRows::album(int row) const
+{
+    const SectionModel* m = src();
+    if (!m || row < 0 || row >= count())
+        return kNone;
+    int n = cols();
+    Kind k = Kind::Song;
+    uint32_t a = kNone;
+    return m->item(row / n, row % n, k, a) && k == Kind::Album ? a : kNone;
+}
+
+void AlbumColPage::start()
+{
+    list_.attach(&rows_, kept_exact(tok::albcolPitch), kept_exact(tok::albcolTop), content_bottom());
+    list_.press_rows = true;
+}
+
+void AlbumColPage::open(std::shared_ptr<const Snapshot> s, const Hub* hub, int section, int64_t now)
+{
+    snap_ = std::move(s);
+    rows_.hub = hub;
+    touch_down_ = touch_list_ = false;
+    list_.reset_model(&rows_, now, 0);
+    list_.set_focus(0, 0, now, false);
+    list_.scroll().set(0);
+    jump(section, now);
+    dirty_ = true;
+}
+
+void AlbumColPage::place(int row, int64_t now)
+{
+    list_.set_focus(row, 0, now, false);
+    list_.scroll().set((pos64)row * list_.pitch());
+    dirty_ = true;
+}
+
+void AlbumColPage::jump(int section, int64_t now)
+{
+    int row = rows_.row_of(section);
+    if (row >= 0)
+        place(row, now);
+}
+
+void AlbumColPage::sections(bool avail[kSectionCount]) const
+{
+    for (int i = 0; i < kSectionCount; i++)
+        avail[i] = rows_.has(i);
+}
+
+int AlbumColPage::focus_section() const
+{
+    if (rows_.count() == 0)
+        return -1;
+    return rows_.section(list_.focus_row());
+}
+
+void AlbumColPage::move_key(const AlbumMoves& moves)
+{
+    for (const auto& m : moves)
+        if (top_key_ == m.first >> 1)
+            top_key_ = m.second >> 1;
+}
+
+void AlbumColPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
+{
+    snap_ = std::move(s);
+    list_.reset_model(&rows_, now, 0);
+    int n = rows_.count();
+    if (n == 0) {
+        dirty_ = true;
+        return;
+    }
+    int r = 0, c = 0;
+    if (top_key_ && rows_.find(top_key_, r, c)) {
+        place(r, now);
+        return;
+    }
+    if (top_section_ >= 0)
+        for (int d = 0; d < kSectionCount; d++)
+            for (int sec : {top_section_ - d, top_section_ + d})
+                if (rows_.has(sec)) {
+                    jump(sec, now);
+                    return;
+                }
+    place(0, now);
+}
+
+void AlbumColPage::release(int64_t now)
+{
+    snap_.reset();
+    rows_.hub = nullptr;
+    top_key_ = 0;
+    top_section_ = -1;
+    list_.reset_model(&rows_, now, 0);
+}
+
+bool AlbumColPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
+{
+    tracks.clear();
+    start = 0;
+    uint32_t a = album_at(list_.focus_row());
+    if (!snap_ || a >= snap_->albums())
+        return false;
+    const LibAlbum& al = snap_->album(a);
+    for (uint32_t k = 0; k < al.count; k++)
+        tracks.push_back(snap_->album_track(al.first + k));
+    return !tracks.empty();
+}
+
+bool AlbumColPage::row_target(Kind& k, uint32_t& index) const
+{
+    uint32_t a = album_at(list_.focus_row());
+    if (a == kNone)
+        return false;
+    k = Kind::Album;
+    index = a;
+    return true;
+}
+
+int AlbumColPage::row_top(int row) const
+{
+    return px64((pos64)list_.top() + (pos64)row * list_.pitch() - list_.offset());
+}
+
+bool AlbumColPage::art_rect(uint32_t album, Rect& r) const
+{
+    int first = list_.first_visible(), last = list_.last_visible();
+    for (int i = first; i <= last; i++)
+        if (album_at(i) == album) {
+            int top = row_top(i), side = std_px(tok::tileL);
+            r = {0, top, side, top + side};
+            return top >= std_px(tok::albcolTop) && r.y1 <= px(content_bottom());
+        }
+    return false;
+}
+
+Rect AlbumColPage::content_rect() const { return {0, std_px(tok::albcolTop), kPortraitW, px(content_bottom())}; }
+
+void AlbumColPage::draw_letter(Canvas& c, const Cell& cell, int top, bool focused, bool frame)
+{
+    Scope scope(Fit::Std, "albcol");
+    int side = px(tok::tileL), tile = px(tok::albcolLetter);
+    Rect t{side - tile, top + side - tile, side, top + side};
+    int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
+    int ba = alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha);
+    draw_letter_tile(c, t, bw, ba, {}, frame);
+    TextStyle ls = role::letterGlyph.style();
+    int w = fonts_.width64(ls, cell.title.c_str());
+    int x64 = (t.x1 - px(tok::letterInsetX)) * 64 - w, base = t.y1 - px(tok::letterInsetBaseline);
+    if (!draw_clipped(c, fonts_, ls, cell.title, x64, base, alpha256(role::letterGlyph.alpha), t))
+        retry_ = true;
+}
+
+void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int64_t now, bool focused, int rank)
+{
+    Scope scope(Fit::Std, "albcol");
+    int side = px(tok::tileL);
+    Rect art{0, top, side, top + side};
+    CoverTile cover = CoverTile::Wait;
+    const Image* img = tiles_.get_list(cell.album, side, &list_, now, rank, &cover);
+    bool frame = list_.press_frame(row, 0, now);
+    if (cell.album != hidden_ && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, art, 0, frame))
+        retry_ = true;
+    int ring = px(tok::albcolRing);
+    if (cell.album != hidden_)
+        draw_ring(c, "play", side - px(tok::albcolRingInset), top + px(tok::albcolRingDrop), ring, focused);
+    if (!snap_ || cell.album >= snap_->albums())
+        return;
+    int tx = side + px(tok::albcolTextGap), right = px(canvas_w() - tok::edge);
+    Rect clip{tx, top, right, top + side};
+    TextStyle ts = role::albcolTitle.style();
+    std::vector<std::string> lines = wrap_lines(fonts_, ts, cell.title, (right - tx) * 64,
+                                                (size_t)(tok::albcolTitleLines >> kFxBits));
+    int base = top + px(tok::albcolTitleTop + fx_mul(tok::capHeight, tok::type_albcolTitle_size));
+    uint32_t color = cell.accent ? accent() : kWhite;
+    for (size_t i = 0; i < lines.size(); i++)
+        if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, base + px((fx)i * tok::albcolTitlePitch),
+                          alpha256(role::albcolTitle.alpha), clip, {}, color))
+            retry_ = true;
+    int n = std::max<int>(1, (int)lines.size());
+    int line = base + px((fx)(n - 1) * tok::albcolTitlePitch + tok::albcolArtistPitch);
+    int aa = alpha256(role::albcolArtist.alpha);
+    if (!draw_clipped(c, fonts_, role::albcolArtist.style(), cell.sub, tx * 64, line, aa, clip))
+        retry_ = true;
+    const LibAlbum& a = snap_->album(cell.album);
+    TextStyle ks = role::sectionLabel.style();
+    int y = line + px(tok::albcolTrackDrop);
+    for (uint32_t k = 0; k < a.count && y <= top + side; k++, y += px(tok::albcolTrackPitch))
+        if (!draw_clipped(c, fonts_, ks, snap_->str(snap_->track(snap_->album_track(a.first + k)).title), tx * 64, y,
+                          alpha256(role::sectionLabel.alpha), clip))
+            retry_ = true;
+}
+
+void AlbumColPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+{
+    ListView& p = list_;
+    int n = rows_.count();
+    if (n == 0)
+        return;
+    int first = p.first_visible(), last = p.last_visible();
+    top_key_ = rows_.key(first, 0);
+    top_section_ = rows_.section(first);
+    if (!hide_focus && album_at(p.focus_row()) != kNone && album_at(p.focus_row()) != hidden_) {
+        int y = px64((pos64)p.top() + p.bar_top(now) - p.offset());
+        fx pitch = to_std(p.pitch());
+        Scope scope(Fit::Std, "albcol");
+        draw_focus_bar(c, y, pitch);
+    }
+    for (int r = first; r <= last; r++) {
+        const Row& row = p.slot(r);
+        const Cell& cell = row.cells[0];
+        bool focused = !hide_focus && r == p.focus_row();
+        if (cell.letter)
+            draw_letter(c, cell, row_top(r), focused, p.press_frame(r, 0, now));
+        else
+            draw_entry(c, cell, row_top(r), r, now, focused, r - first);
+    }
+    if (p.slow())
+        for (int i = 1; i <= kAheadRows; i++) {
+            uint32_t a = album_at(last + i);
+            if (a != kNone)
+                tiles_.ask(a, std_px(tok::tileL), last - first + i);
+        }
+    tiles_.keep(&p, "albcol", now, p.offset(), !p.moving());
+}
+
+void AlbumColPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
+{
+    retry_ = false;
+    c.set_clip(kScreen);
+    c.ground(kScreen, tok::color_bg);
+    if (!bare && !draw_album_header(c, fonts_))
+        retry_ = true;
+    c.set_clip(content_rect());
+    draw_content(c, now, hide_focus);
+    c.set_clip(kScreen);
+    paint_thumb(c, now);
+    c.set_clip(kScreen);
+    drawn_off_ = list_.offset();
+    drawn_at_ = now;
+    dirty_ = retry_;
+}
+
+DetailPage::Act AlbumColPage::activate(int row)
+{
+    if (row < 0 || row >= rows_.count())
+        return Act::None;
+    if (list_.slot(row).cells[0].letter)
+        return Act::Jump;
+    uint32_t a = album_at(row);
+    if (a == kNone)
+        return Act::None;
+    target_ = a;
+    return Act::Open;
+}
+
+DetailPage::Act AlbumColPage::event(const Event& e, int64_t now)
+{
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        list_.move(e.kind == Ev::KnobCw ? 1 : -1, now);
+        return Act::None;
+    case Ev::KnobSelect:
+        return activate(list_.focus_row());
+    case Ev::TouchDown: {
+        touch_down_ = true;
+        touch_x_ = e.x;
+        touch_y_ = e.y;
+        touch_list_ = e.y >= list_.top();
+        if (touch_list_) {
+            int row;
+            list_touch(e, now, row);
+        }
+        return Act::None;
+    }
+    case Ev::TouchMove:
+        if (touch_list_) {
+            int row;
+            list_touch(e, now, row);
+        }
+        return Act::None;
+    case Ev::TouchUp: {
+        if (!touch_down_)
+            return Act::None;
+        touch_down_ = false;
+        if (touch_list_) {
+            touch_list_ = false;
+            int row;
+            list_touch(e, now, row);
+            if (row < 0)
+                return Act::None;
+            list_.set_focus(row, 0, now, false);
+            return activate(row);
+        }
+        if (touch_tap(touch_x_, touch_y_, e.x, e.y) && header_hit(touch_x_, touch_y_))
+            return Act::Back;
+        return Act::None;
+    }
+    default:
+        return Act::None;
+    }
+}
+
+}

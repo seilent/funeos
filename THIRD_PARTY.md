@@ -36,6 +36,24 @@ license text of each component in `/usr/share/doc/funeos/licenses/`, copied from
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libstdc++, libgcc, libgcc_eh | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached (the exception covers the linked runtime) |
 
+## funeos on the Pocket Block (`BOARD=pb`, built into the Blockie image)
+
+The `pb` build links the table above, except musl and tinyalsa, with the GCC 14.3.0 runtime of
+`aarch64--glibc--stable-2025.08-1` (libstdc++, libgcc and libgcc_eh linked statically, GPL-3.0-or-later with the GCC
+Runtime Library Exception), and links these Fedora 44 libraries dynamically, as `build/pb/sysroot.txt` pins them:
+
+| Library | Fedora package | License (Fedora) | Upstream | Source |
+|---|---|---|---|---|
+| glibc (`libc.so.6`, `libm.so.6`, `ld-linux-aarch64.so.1`) | glibc 2.43-2.fc44 | LGPL-2.1-or-later and others (the package's License tag) | https://www.gnu.org/software/glibc/ | `glibc-2.43-2.fc44.src.rpm` |
+| alsa-lib (`libasound.so.2`) | alsa-lib 1.2.15.3-3.fc44 | LGPL-2.1-or-later | https://www.alsa-project.org/ | `alsa-lib-1.2.15.3-3.fc44.src.rpm` |
+| libwayland-client (`libwayland-client.so.0`) | libwayland-client 1.24.0-3.fc44 | MIT | https://wayland.freedesktop.org/ | `wayland-1.24.0-3.fc44.src.rpm` |
+| libdbus (`libdbus-1.so.3`) | dbus-libs 1.16.2-1.fc44 | (AFL-2.1 or GPL-2.0-or-later) and GPL-2.0-or-later | https://www.freedesktop.org/wiki/Software/dbus/ | `dbus-1.16.2-1.fc44.src.rpm` |
+| libffi (`libffi.so.8`, needed by libwayland-client) | libffi 3.5.2-2.fc44 | MIT and others (the package's License tag) | https://sourceware.org/libffi/ | `libffi-3.5.2-2.fc44.src.rpm` |
+| libsystemd (`libsystemd.so.0`, needed by libdbus) | systemd-libs 259.5-1.fc44 | LGPL-2.1-or-later and MIT | https://systemd.io/ | `systemd-259.5-1.fc44.src.rpm` |
+| libgcc_s (`libgcc_s.so.1`, needed by libsystemd) | libgcc 16.0.1-0.10.fc44 | GPL-3.0-or-later with the GCC Runtime Library Exception and others (the package's License tag) | https://gcc.gnu.org/ | `gcc-16.0.1-0.10.fc44.src.rpm` |
+
+The image provides these libraries from its own Fedora packages; funeOS ships none of them.
+
 ## bluetoothd (`/usr/libexec/funeos-bt/bluetoothd`)
 
 | Component | Version | License | Upstream | Source asset |
@@ -281,6 +299,8 @@ The release ships as built:
   `cywdhd` in their modinfo, no source published), keeps each stock module it replaces in `/module_driver/vendor`, and
   carries the part of the stock rootfs a funeOS boot runs.
 - `funeos` links libmad and libdemac (GPL-2.0-or-later) together with FDK AAC.
+- The `pb` `funeos` with libmad, libdemac and FDK AAC ships in the public image `ghcr.io/seilent/blockie`, with the
+  source of every source asset this file names for the `pb` link under `/usr/share/blockie/sources/funeos`.
 - `bluealsad` links libbluetooth (GPL-2.0-or-later) and libopenaptx (GPL-3.0-or-later) together with FDK AAC.
 - libopenaptx's README adds use restrictions beyond GPL-3.0-or-later; `bluealsad` ships with it as built.
 

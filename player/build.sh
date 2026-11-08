@@ -16,7 +16,9 @@ case $board in
         stock_root=$repo/work/hiby-r1/rootfs arch=mips ;;
     a105) net=1 board_flags=(-DFD_BOARD_A105 -DFD_NET=1) bdw=720 tokens=$here/ui/tokens-a105.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/a105
         stock_root= arch=a64 ;;
-    *) echo "build.sh: BOARD $board, want ap80, v1, r1 or a105" >&2; exit 2 ;;
+    pb) net=0 board_flags=(-DFD_BOARD_PB -DFD_NET=0) bdw=540 tokens=$here/ui/tokens-pb.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/pb
+        stock_root= arch=a64g ;;
+    *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105 or pb" >&2; exit 2 ;;
 esac
 export BOARD=$board
 aout=$out/audio
@@ -765,6 +767,7 @@ compile() {
 
 bt_out=$here/bt/out
 [[ $arch == mips ]] || bt_out=$here/bt/out-$arch
+[[ $board == pb ]] && bt_out=$here/bt/out-pb
 bt_out=${FUNEOS_BT_OUT:-$bt_out}
 
 dbus_for() {
@@ -832,6 +835,47 @@ generic_out() {
         -lpthread -lm
     drain
     echo "build.sh: $g/funeos-generic"
+}
+
+elf_check() {
+    local f=$1 tag=$2 bin=$cache/$tc_name/bin n v bad=()
+    shift 2
+    mapfile -t elf_need < <("$bin/$tc_host-readelf" -d "$f" | sed -nE 's/.*\(NEEDED\).*\[(.*)\]$/\1/p')
+    for n in "${elf_need[@]}"; do
+        case $n in
+            libasound.so.2 | libwayland-client.so.0 | libdbus-1.so.3 | libc.so.6 | libm.so.6 | ld-linux-aarch64.so.1) ;;
+            *) bad+=("NEEDED $n") ;;
+        esac
+    done
+    for n in "$@"; do
+        [[ " ${elf_need[*]} " == *" $n "* ]] || bad+=("no NEEDED $n")
+    done
+    elf_ceil=$(awk '$1 == "glibc" {print $2}' "$repo/build/pb/sysroot.txt")
+    [[ $elf_ceil =~ ^[0-9]+\.[0-9]+$ ]] || bad+=("no glibc line in build/pb/sysroot.txt")
+    while read -r v; do
+        [[ -z $v || $(printf '%s\n%s\n' "$v" "$elf_ceil" | sort -V | tail -n 1) == "$elf_ceil" ]] ||
+            bad+=("GLIBC_$v above $elf_ceil")
+    done < <("$bin/$tc_host-readelf" -V "$f" | grep -oE 'GLIBC_[0-9]+(\.[0-9]+)+' | sed 's/^GLIBC_//' | sort -uV)
+    for n in "${bad[@]}"; do
+        echo "$tag: $n" >&2
+    done
+    ((${#bad[@]} == 0)) || exit 1
+}
+
+probe() {
+    [[ $arch == a64g ]] || { echo "build.sh: probe wants BOARD=pb" >&2; exit 2; }
+    toolchain
+    sysroot_unpack
+    local bin=$cache/$tc_name/bin d=$out/probe
+    mkdir -p "$d"
+    "$bin/$tc_host-g++" -std=c++17 -O2 -Wall -Wextra "${tc_cpu[@]}" --sysroot="$sysroot" -ffile-prefix-map="$repo"=. \
+        -ffile-prefix-map="$cache"=cache -I"$sysroot/usr/include/dbus-1.0" -I"$sysroot/usr/lib64/dbus-1.0/include" \
+        -o "$d/funeos-probe" "$here/tools/probe.cpp" -Wl,-rpath-link,"$sysroot/usr/lib64" -lasound -lwayland-client -ldbus-1 \
+        -static-libstdc++ -static-libgcc -lpthread
+    "$bin/$tc_host-strip" "$d/funeos-probe"
+    elf_check "$d/funeos-probe" probe libasound.so.2 libwayland-client.so.0 libdbus-1.so.3 libc.so.6
+    repro_check "$repo" "$cache" "$out" -- "$d/funeos-probe"
+    echo "probe: ok, NEEDED ${elf_need[*]}, no GLIBC_ above $elf_ceil, $(stat -c %s "$d/funeos-probe") bytes"
 }
 
 build_dev() {
@@ -1262,6 +1306,7 @@ fi
 case $what in
     host) deps; build_host ;;
     dev | "$arch") deps; build_dev ;;
+    probe) probe ;;
     test) run_tests ;;
     shots) shots ;;
     shotlist)
@@ -1292,5 +1337,5 @@ case $what in
         wait "$tests_pid"
         wait "$dev_pid"
         ;;
-    *) echo "usage: build.sh [all|host|dev|$arch|test|shots|shotlist|shotenv|source]" >&2; exit 2 ;;
+    *) echo "usage: build.sh [all|host|dev|$arch|probe|test|shots|shotlist|shotenv|source]" >&2; exit 2 ;;
 esac

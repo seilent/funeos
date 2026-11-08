@@ -11,7 +11,8 @@ case $board in
     v1) board_flags=(-DFD_BOARD_V1 -DFD_NET=1) out=${2:-$here/out}/v1 arch=mips ;;
     r1) board_flags=(-DFD_BOARD_R1 -DFD_NET=1) out=${2:-$here/out}/r1 arch=mips ;;
     a105) board_flags=(-DFD_BOARD_A105 -DFD_NET=1) out=${2:-$here/out}/a105 arch=a64 ;;
-    *) echo "build.sh: BOARD $board, want ap80, v1, r1 or a105" >&2; exit 2 ;;
+    pb) board_flags=(-DFD_BOARD_PB -DFD_NET=0) out=${2:-$here/out}/pb arch=a64g ;;
+    *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105 or pb" >&2; exit 2 ;;
 esac
 
 fa_srcs=(eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_adts dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state
@@ -98,6 +99,7 @@ done
 fetch "$demac_copying_url" "$demac/COPYING" "$demac_copying_sha"
 for d in "${tarballs[@]}"; do
     read -r name url sha <<<"$d"
+    [[ $board == pb && $name == tinyalsa-* ]] && continue
     fetch "$url" "$cache/src/$name.tar.gz" "$sha"
     unpack "$name" "$cache/src/$name.tar.gz"
 done
@@ -137,7 +139,7 @@ cp "$ogg/COPYING" "$lic/libogg.txt"
 cp "$tremor/COPYING" "$lic/tremor.txt"
 cp "$opus/COPYING" "$lic/opus.txt"
 cp "$opusfile/COPYING" "$lic/opusfile.txt"
-cp "$tinyalsa/NOTICE" "$lic/tinyalsa.txt"
+[[ $board == pb ]] || cp "$tinyalsa/NOTICE" "$lic/tinyalsa.txt"
 sed -n '/^This software is available as a choice/,$p' "$cache/inc/dr_flac.h" | sed '$d' > "$lic/dr_libs.txt"
 
 mk_list() {
@@ -179,8 +181,9 @@ tubegen() {
 
 build() {
     local target=$1 cc=$2 cxx=$3 strip=$4 arch_flags=$5 sizeof_long=$6
-    local obj=$out/$target/obj dev=0
+    local obj=$out/$target/obj dev=0 pb=0
     [[ $target == "$arch" ]] && dev=1
+    [[ $board == pb ]] && pb=1
     local base=(-O2 -Wall -ffunction-sections -fdata-sections $arch_flags "${board_flags[@]}")
     local list=()
     local s
@@ -263,40 +266,42 @@ build() {
     done
     local supp=
     [[ $target == asan ]] && supp="-DFD_UBSAN_SUPP=\"$here/tests/ubsan.supp\""
-    list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$out/gen -I$here/tests -I$tinyalsa/include $supp")
+    ((pb && dev)) || list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$out/gen -I$here/tests -I$tinyalsa/include $supp")
     list+=("$cxx|$here/tests/memsink.cpp|$obj/tests/memsink.o|-std=c++17 -Wextra -Wno-unused-parameter $inc")
-    list+=("$cxx|$here/src/alsa.cpp|$obj/fa/alsa.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
-    list+=("$cxx|$here/../lib/m3u.cpp|$obj/tests/m3u.o|-std=c++17 -Wextra -Wno-unused-parameter")
+    ((pb)) || list+=("$cxx|$here/src/alsa.cpp|$obj/fa/alsa.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
+    ((pb && dev)) || list+=("$cxx|$here/../lib/m3u.cpp|$obj/tests/m3u.o|-std=c++17 -Wextra -Wno-unused-parameter")
 
-    local gen=$out/$target/gen
-    local psed=(-e 's/int err = pcm_sync_ptr(pcm, 0);/int err = pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN);/')
-    if [[ $target == mips ]]; then
-        mkdir -p "$gen/inc/sound"
-        local sysroot
-        sysroot=$("$cc" -print-sysroot)
-        sed 's/^#define __snd_timespec\t\t\ttimespec$/struct __snd_timespec { __s32 tv_sec; __s32 tv_nsec; };/' \
-            "$sysroot/usr/include/sound/asound.h" > "$gen/inc/sound/asound.h.tmp"
-        grep -q 'struct __snd_timespec { __s32' "$gen/inc/sound/asound.h.tmp" || { echo "build.sh: asound.h patch failed" >&2; exit 1; }
-        mv "$gen/inc/sound/asound.h.tmp" "$gen/inc/sound/asound.h"
-        psed+=(-e 's/\*tstamp = pcm->mmap_status->tstamp;/tstamp->tv_sec = pcm->mmap_status->tstamp.tv_sec; tstamp->tv_nsec = pcm->mmap_status->tstamp.tv_nsec;/')
-    fi
-    mkdir -p "$gen"
-    sed "${psed[@]}" "$tinyalsa/src/pcm.c" > "$gen/pcm.c.tmp"
-    [[ $(grep -c 'pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN)' "$gen/pcm.c.tmp") == 1 ]] &&
-        [[ $target != mips || $(grep -c 'tstamp->tv_sec = pcm->mmap_status' "$gen/pcm.c.tmp") == 2 ]] ||
-        { echo "build.sh: pcm.c patch failed" >&2; exit 1; }
-    cmp -s "$gen/pcm.c.tmp" "$gen/pcm.c" 2>/dev/null && rm "$gen/pcm.c.tmp" || mv "$gen/pcm.c.tmp" "$gen/pcm.c"
-    local tinc="-I$gen/inc -I$tinyalsa/include -I$tinyalsa/src"
-    list+=("$cc|$gen/pcm.c|$obj/tinyalsa/pcm.o|-w $tinc")
-    list+=("$cc|$here/tests/fakepcm.c|$obj/tests/fakepcm.o|-Wextra -Wno-unused-parameter $tinc")
-    list+=("$cc|$here/tests/fakemixer.c|$obj/tests/fakemixer.o|-Wextra -Wno-unused-parameter $tinc")
-    list+=("$cxx|$here/src/alsamixer.cpp|$obj/fa/alsamixer.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
+    if ((!pb)); then
+        local gen=$out/$target/gen
+        local psed=(-e 's/int err = pcm_sync_ptr(pcm, 0);/int err = pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN);/')
+        if [[ $target == mips ]]; then
+            mkdir -p "$gen/inc/sound"
+            local sysroot
+            sysroot=$("$cc" -print-sysroot)
+            sed 's/^#define __snd_timespec\t\t\ttimespec$/struct __snd_timespec { __s32 tv_sec; __s32 tv_nsec; };/' \
+                "$sysroot/usr/include/sound/asound.h" > "$gen/inc/sound/asound.h.tmp"
+            grep -q 'struct __snd_timespec { __s32' "$gen/inc/sound/asound.h.tmp" || { echo "build.sh: asound.h patch failed" >&2; exit 1; }
+            mv "$gen/inc/sound/asound.h.tmp" "$gen/inc/sound/asound.h"
+            psed+=(-e 's/\*tstamp = pcm->mmap_status->tstamp;/tstamp->tv_sec = pcm->mmap_status->tstamp.tv_sec; tstamp->tv_nsec = pcm->mmap_status->tstamp.tv_nsec;/')
+        fi
+        mkdir -p "$gen"
+        sed "${psed[@]}" "$tinyalsa/src/pcm.c" > "$gen/pcm.c.tmp"
+        [[ $(grep -c 'pcm_sync_ptr(pcm, SNDRV_PCM_SYNC_PTR_APPL | SNDRV_PCM_SYNC_PTR_AVAIL_MIN)' "$gen/pcm.c.tmp") == 1 ]] &&
+            [[ $target != mips || $(grep -c 'tstamp->tv_sec = pcm->mmap_status' "$gen/pcm.c.tmp") == 2 ]] ||
+            { echo "build.sh: pcm.c patch failed" >&2; exit 1; }
+        cmp -s "$gen/pcm.c.tmp" "$gen/pcm.c" 2>/dev/null && rm "$gen/pcm.c.tmp" || mv "$gen/pcm.c.tmp" "$gen/pcm.c"
+        local tinc="-I$gen/inc -I$tinyalsa/include -I$tinyalsa/src"
+        list+=("$cc|$gen/pcm.c|$obj/tinyalsa/pcm.o|-w $tinc")
+        list+=("$cc|$here/tests/fakepcm.c|$obj/tests/fakepcm.o|-Wextra -Wno-unused-parameter $tinc")
+        list+=("$cc|$here/tests/fakemixer.c|$obj/tests/fakemixer.o|-Wextra -Wno-unused-parameter $tinc")
+        list+=("$cxx|$here/src/alsamixer.cpp|$obj/fa/alsamixer.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
 
-    if ((dev)); then
-        for s in pcm_hw mixer mixer_hw limits snd_card_plugin; do
-            list+=("$cc|$tinyalsa/src/$s.c|$obj/tinyalsa/$s.o|-w $tinc")
-        done
-        list+=("$cxx|$here/src/play.cpp|$obj/fa/play.o|-std=c++17 -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
+        if ((dev)); then
+            for s in pcm_hw mixer mixer_hw limits snd_card_plugin; do
+                list+=("$cc|$tinyalsa/src/$s.c|$obj/tinyalsa/$s.o|-w $tinc")
+            done
+            list+=("$cxx|$here/src/play.cpp|$obj/fa/play.o|-std=c++17 -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
+        fi
     fi
 
     local item c src o flags ver
@@ -317,6 +322,14 @@ build() {
     done
     local ldflags=(-Wl,--gc-sections -lpthread)
     ((dev)) && ldflags=(-static -Wl,-T,"$here/src/rt.ld" "${ldflags[@]}")
+    if ((pb)); then
+        if ((!dev)); then
+            "$cxx" $arch_flags -o "$out/$target/audio-tests" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" \
+                "$obj/tests/m3u.o" "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
+        fi
+        echo "build.sh: $out/$target"
+        return 0
+    fi
     "$cxx" $arch_flags -o "$out/$target/audio-tests" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" "$obj/tests/m3u.o" \
         "$obj/tests/fakepcm.o" "$obj/tests/fakemixer.o" "$obj/tinyalsa/pcm.o" "$obj/fa/alsa.o" "$obj/fa/alsamixer.o" "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
     if ((dev)); then
@@ -348,8 +361,13 @@ if [[ $what == "$arch" || $what == all ]]; then
     fetch "$tc_url" "$cache/$tc_name.tar.xz" "$tc_sha"
     tc_unpack
     bin=$cache/$tc_name/bin
+    root=
+    if [[ $arch == a64g ]]; then
+        sysroot_unpack
+        root=" --sysroot=$sysroot"
+    fi
     build "$arch" "$bin/$tc_host-gcc" "$bin/$tc_host-g++" "$bin/$tc_host-strip" \
-        "${tc_cpu[*]} -ffile-prefix-map=$repo=. -ffile-prefix-map=$cache=cache" "$tc_long"
+        "${tc_cpu[*]} -ffile-prefix-map=$repo=. -ffile-prefix-map=$cache=cache$root" "$tc_long"
 fi
 if [[ $what == host || $what == all ]]; then
     build host gcc g++ strip "" 8

@@ -5,6 +5,7 @@ exec {jobfd}<>"$slots/fifo"
 rm -r "$slots"
 printf "%${jobs}s" "" >&"$jobfd"
 repro_epoch=1703156807
+fun_repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 repro_check() {
     local paths=() day clock bad f s
@@ -15,6 +16,7 @@ repro_check() {
     shift
     (($#)) || { echo "build.sh: repro_check has no files" >&2; exit 1; }
     ((${#paths[@]})) || { echo "build.sh: repro_check has no paths" >&2; exit 1; }
+    [[ -n ${sysroot:-} ]] && paths+=(-e "$sysroot")
     day=$(LC_ALL=C date -u -d "@$repro_epoch" '+%b %e %Y')
     clock=$(LC_ALL=C date -u -d "@$repro_epoch" '+%T')
     for f in "$@"; do
@@ -33,7 +35,10 @@ tc_vars() {
         a64) tc_name=aarch64--musl--stable-2026.08-1 tc_host=aarch64-linux tc_reloc=R_AARCH64_ABS64 tc_long=8
             tc_sha=b388c480a48e8e9f9b99e3d14e69219c4d61e5a2424a82faecb88a015b781a60
             tc_cpu=(-mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics) ;;
-        *) echo "build.sh: arch $1, want mips or a64" >&2; exit 2 ;;
+        a64g) tc_name=aarch64--glibc--stable-2025.08-1 tc_host=aarch64-linux tc_reloc=R_AARCH64_ABS64 tc_long=8
+            tc_sha=dfb47eee874eef9e8a7fc042eee4e0a183f444b6bcde6a82fef8f009918389c9
+            tc_cpu=(-mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics) ;;
+        *) echo "build.sh: arch $1, want mips, a64 or a64g" >&2; exit 2 ;;
     esac
     tc_url=https://toolchains.bootlin.com/downloads/releases/toolchains/${tc_name%%--*}/tarballs/$tc_name.tar.xz
 }
@@ -45,6 +50,49 @@ tc_unpack() {
     tar -C "$cache/$tc_name.part" --no-same-owner -xJf "$cache/$tc_name.tar.xz"
     mv "$cache/$tc_name.part/$tc_name" "$cache/$tc_name"
     rmdir "$cache/$tc_name.part"
+}
+
+sysroot_unpack() {
+    local f=$fun_repo/build/pb/sysroot.txt name= rel= arc= key w p v r sha t lk
+    [[ -f $f ]] || { echo "build.sh: no $f" >&2; exit 1; }
+    while read -r w p v r sha; do
+        case $w in
+            name) name=$p ;;
+            releases) rel=$p ;;
+            archives) arc=$p ;;
+        esac
+    done < "$f"
+    [[ -n $name && -n $rel && -n $arc ]] || { echo "build.sh: $f wants name, releases and archives lines" >&2; exit 1; }
+    key=$(sha256sum < "$f" | cut -c1-16)
+    sysroot=$cache/$name-$key
+    mkdir -p "$cache/rpm"
+    exec {lk}> "$sysroot.lock"
+    flock "$lk"
+    if [[ ! -f $sysroot/.key || $(cat "$sysroot/.key") != "$key" ]]; then
+        rm -rf "${sysroot:?}.part"
+        mkdir -p "$sysroot.part/usr/lib" "$sysroot.part/usr/lib64"
+        ln -s usr/lib "$sysroot.part/lib"
+        ln -s usr/lib64 "$sysroot.part/lib64"
+        while read -r w p v r sha; do
+            [[ $w == rpm ]] || continue
+            t=$cache/rpm/${r##*/}
+            if [[ ! -f $t ]] || ! echo "$sha  $t" | sha256sum -c --status; then
+                curl -sSfL --retry 4 --retry-all-errors -o "$t.part" "$rel/$r" ||
+                    curl -sSfL --retry 4 --retry-all-errors -o "$t.part" "$arc/$r" ||
+                    { echo "build.sh: download failed for $r" >&2; exit 1; }
+                echo "$sha  $t.part" | sha256sum -c --status || { echo "build.sh: sha256 mismatch for $r" >&2; exit 1; }
+                mv "$t.part" "$t"
+            fi
+            (cd "$sysroot.part" && rpm2cpio "$t" | cpio -idm --quiet --no-absolute-filenames) ||
+                { echo "build.sh: $r does not unpack" >&2; exit 1; }
+        done < "$f"
+        [[ -z $(find "$sysroot.part" -type l -lname '/*' -print -quit) ]] ||
+            { echo "build.sh: an absolute link in $sysroot.part" >&2; exit 1; }
+        echo "$key" > "$sysroot.part/.key"
+        rm -rf "${sysroot:?}"
+        mv "$sysroot.part" "$sysroot"
+    fi
+    exec {lk}>&-
 }
 
 ccache=$(command -v ccache || true)

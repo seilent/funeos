@@ -21,8 +21,9 @@ constexpr int kMixWaitUs = 200000;
 constexpr uint32_t kNosMaxRate = 352800;
 constexpr int kVolTickMs = 20;
 
-__attribute__((noinline)) void lock_stack()
+__attribute__((noinline)) void thread_setup(std::atomic<int>& tid)
 {
+    tid = thread_id();
     volatile uint8_t touch[64 * 1024];
     for (size_t i = 0; i < sizeof touch; i += 1024)
         touch[i] = 0;
@@ -288,8 +289,7 @@ bool Engine::mix_sync(MixOp op, int arg)
 
 void Engine::output_loop()
 {
-    out_tid_ = thread_id();
-    lock_stack();
+    thread_setup(out_tid_);
 
     struct Range {
         uint32_t lo, hi;

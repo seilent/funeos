@@ -6,6 +6,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 case ${BOARD:-} in
     a105) bt_arch=a64 cpu_family=aarch64 cpu=cortex-a53 call=R_AARCH64_CALL26 out=$here/out-a64 ;;
+    pb) bt_arch=a64g cpu_family=aarch64 cpu=cortex-a53 call=R_AARCH64_CALL26 out=$here/out-pb ;;
     *) bt_arch=mips cpu_family=mips cpu=mips32r2 call=R_MIPS_CALL16 out=$here/out ;;
 esac
 out=${FUNEOS_BT_OUT:-$out}
@@ -680,6 +681,10 @@ all() {
             bt "$mt" "$root" "$(cd "$out" && pwd)" "$here/build.sh" || rc=$?
         exit "$rc"
     fi
+    if [[ $bt_arch == a64g ]]; then
+        host_only
+        return 0
+    fi
     deps
     [[ -f $P/.usr ]] || rm -rf "${P:?}" "${out:?}/stamp"
     mkdir -p "$S" "$B" "$P" "$out/stamp" "$out/log" "$out/tmp" "$out/hostbin"
@@ -700,6 +705,23 @@ all() {
     tools
     repro
     list
+    key out > "$out/stamp/out"
+}
+
+host_only() {
+    local e name url sha f
+    for e in "${sources[@]}"; do
+        read -r name url sha <<< "$e"
+        case $name in expat-* | dbus-*) fetch "$url" "$cache/$name" "$sha" ;; esac
+    done
+    mkdir -p "$S" "$B" "$P" "$out/stamp" "$out/log" "$out/tmp"
+    rm -f "$out/stamp/out"
+    export TMPDIR=$out/tmp
+    stage host
+    for f in "$out/host/bin/dbus-daemon" "$out/host/lib/libdbus-1.a"; do
+        [[ -f $f ]] || { echo "bt/build.sh: no $f" >&2; exit 1; }
+        echo "bt/build.sh: $f $(stat -c %s "$f") bytes $(md5sum < "$f" | cut -c1-32)"
+    done
     key out > "$out/stamp/out"
 }
 

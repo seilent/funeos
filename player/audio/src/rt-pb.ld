@@ -1,0 +1,34 @@
+SECTIONS
+{
+    .rtsetup :
+    {
+        */fa/output.o(.text.*thread_setup*)
+        */fa/resample.o(.text._ZN2fa9Resampler4lockEv)
+    }
+    .rt : ALIGN(4096)
+    {
+        __rt_start = .;
+        */fa/output.o(.text .text.* .rodata .rodata.*)
+        */fa/resample.o(.text .text.* .rodata .rodata.*)
+        */fa/ratestage.o(.text .text.* .rodata .rodata.*)
+        */fa/eq.o(.text._ZN2fa6eq_run* .text._ZN2fa8gain_run* .text._ZN2fa9gain_ramp* .text._ZN2fa6eq_row* .text._ZN2fa8eq_reset*
+                  .text._ZN2faL10direct_run* .text._ZN2faL9delta_run* .rodata .rodata.*)
+        */fa/engine.o(.text._ZN2fa6WakerT*)
+        */fa/xfeed.o(.text._ZN2fa9xfeed_run* .text._ZN2fa11xfeed_reset* .text._ZN2fa10xfeed_step*)
+        */fa/width.o(.text._ZN2fa9width_run* .text._ZN2fa10width_coef* .text._ZN2fa13width_between* .text._ZN2fa10width_step*)
+        */fa/tube.o(.text .text.* .rodata .rodata.*)
+        *libgcc.a:addtf3.o(.text)
+        *libgcc.a:eqtf2.o(.text)
+        *libgcc.a:extenddftf2.o(.text)
+        *libgcc.a:fixtfsi.o(.text)
+        *libgcc.a:fixunstfsi.o(.text)
+        *libgcc.a:floatsitf.o(.text)
+        *libgcc.a:floatunsitf.o(.text)
+        *libgcc.a:multf3.o(.text)
+        *libgcc.a:sfp-exceptions.o(.text)
+        *libgcc.a:subtf3.o(.text)
+        . = ALIGN(4096);
+        __rt_end = .;
+    }
+}
+INSERT BEFORE .text;

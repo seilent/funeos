@@ -1,0 +1,16 @@
+name fedora44-a64
+releases https://dl.fedoraproject.org/pub/fedora/linux/releases/44/Everything/aarch64/os/Packages
+archives https://archives.fedoraproject.org/pub/archive/fedora/linux/releases/44/Everything/aarch64/os/Packages
+glibc 2.43
+rpm glibc 2.43-2.fc44 g/glibc-2.43-2.fc44.aarch64.rpm da11fcb4a16d008b4cf66955fc48e5bf6a7f436e8347d8f443f8193709c98098
+rpm glibc-devel 2.43-2.fc44 g/glibc-devel-2.43-2.fc44.aarch64.rpm f9be5029b37063f71a9c9129c6f9b1d6bcf2c49eb756d7362e09638a573e94a8
+rpm kernel-headers 6.19.6-300.fc44 k/kernel-headers-6.19.6-300.fc44.aarch64.rpm bdf36642683e84519de03542b1ca5f9791f6d41bcf7f52d91b7f3bd89c644f2a
+rpm libgcc 16.0.1-0.10.fc44 l/libgcc-16.0.1-0.10.fc44.aarch64.rpm 466c6944756709ad5593d97a576878a9edfb605f1628b040ffb978ae934122e6
+rpm alsa-lib 1.2.15.3-3.fc44 a/alsa-lib-1.2.15.3-3.fc44.aarch64.rpm e164376d48ad06b545929d8f1efc829e1dad34294648de370272927bbfb61814
+rpm alsa-lib-devel 1.2.15.3-3.fc44 a/alsa-lib-devel-1.2.15.3-3.fc44.aarch64.rpm e1bcef51d5bbb2c71076a200479bd7aa1d8da13b8e2be7e798e348fc128265bc
+rpm libffi 3.5.2-2.fc44 l/libffi-3.5.2-2.fc44.aarch64.rpm 941cecc00a29a5a7837a0dfe13107080402b2994d64d1400d3f1a8090fa1281f
+rpm libwayland-client 1.24.0-3.fc44 l/libwayland-client-1.24.0-3.fc44.aarch64.rpm 3bdca4766964b46e87d8201dfe999e21e14c1a85ba801be0d49e91ba857dd558
+rpm wayland-devel 1.24.0-3.fc44 w/wayland-devel-1.24.0-3.fc44.aarch64.rpm fc1b70a6bc9d44e8eec18d791b12610bcb57a5e2ce436d4b78e72a12c580d6b8
+rpm systemd-libs 259.5-1.fc44 s/systemd-libs-259.5-1.fc44.aarch64.rpm 3de31c1ce4c914025d3f7327363e5ceb99bf71f725b102bf4a5d72881624db34
+rpm dbus-libs 1.16.2-1.fc44 d/dbus-libs-1.16.2-1.fc44.aarch64.rpm efd62f2d1dc00b6c5c61a57d2d6cdd7d919dcdb825f583d883a2c557ebb79e87
+rpm dbus-devel 1.16.2-1.fc44 d/dbus-devel-1.16.2-1.fc44.aarch64.rpm b0366bcdee531f79c5d2a7aca556971cb1babb4558704042360eaa182cb6829a

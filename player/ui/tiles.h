@@ -56,14 +56,16 @@ public:
     }
     void set_svc_art(SvcArt* a) { svc_art_ = a; }
     void set_remote(RemoteArt f) { remote_ = std::move(f); }
-    const Image* service(const std::string& id, const std::string& ref, int px, SvcArtPrio prio);
+    const Image* service(const std::string& id, const std::string& ref, int px, SvcArtPrio prio,
+                         CoverTile* cover = nullptr);
     void set_library(std::shared_ptr<const Snapshot> s);
     const Snapshot* library() const { return snap_.get(); }
     size_t waiting() const { return pending_.size(); }
     void reload();
     const Image* get(uint32_t album, int px);
     const Image* peek(uint32_t album, int px);
-    const Image* get_list(uint32_t album, int px, const void* pane, int64_t now, int rank);
+    const Image* get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover = nullptr);
+    CoverTile album_cover(uint32_t album, int px);
     void ask(uint32_t album, int px, int rank);
     void keep(const void* pane, const char* name, int64_t now, int64_t offset, bool still);
     void leave(const void* pane);
@@ -170,7 +172,8 @@ private:
         ArtSource src, alt;
     };
     bool source(uint32_t album, ArtSource& out);
-    bool svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out);
+    bool svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out,
+                   SvcArtState* state = nullptr);
     const TrackArt* track_art(uint32_t track);
     bool resolve(uint32_t track, ArtSource& src, ArtSource& alt);
     bool evictable(uint64_t k, const Entry& e) const;

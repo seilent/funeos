@@ -80,6 +80,11 @@ public:
     bool press_rows = false;
     fx press_draw(int row, int col, int64_t now) { return press_.draw(item(row, col), now); }
     fx press_scale(int row, int col, int64_t now) const { return press_.scale(item(row, col), now); }
+    bool press_frame(int row, int col, int64_t now)
+    {
+        press_.draw(item(row, col), now);
+        return press_.framed(item(row, col), now);
+    }
     bool press_stale(int64_t now) const;
     int64_t press_due(int64_t now) const { return press_.due(now); }
     void hold_presses(int64_t now) { press_.hold(now); }

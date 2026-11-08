@@ -36,7 +36,7 @@ const Role& letter_role() { return role::letterGlyph; }
 
 const Role& label_role() { return role::sectionLabel; }
 
-void warm_grid_row(const Row& r, std::vector<WarmText>& out)
+void warm_grid_row(const Row& r, TileCache& tiles, std::vector<WarmText>& out)
 {
     Scope scope(Fit::Std, "hub.grid");
     for (int i = 0; i < r.ncells; i++) {
@@ -49,6 +49,9 @@ void warm_grid_row(const Row& r, std::vector<WarmText>& out)
             if (cell.accent && accent_bold(cs))
                 warm_add(out, cs, cell.title);
             warm_add(out, caption_role().style(), cell.sub);
+            if (cell.album != kNone && !cell.title.empty() &&
+                tiles.album_cover(cell.album, std_px(tok::gridTile)) != CoverTile::Ready)
+                out.push_back({role::boxCaptionLib.style(), cell.title, 0, Dir::Auto, true});
         }
     }
 }
@@ -863,7 +866,8 @@ void Hub::draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x6
         retry_ = true;
 }
 
-void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now, int rank)
+void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now, int rank,
+                        uint32_t hidden)
 {
     ListView& pane = panes_[pivot_];
     for (int i = 0; i < r.ncells; i++) {
@@ -874,28 +878,31 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         TextStyle cs = caption_role().style();
         bool focused = !hide_focus && row == pane.focus_row() && i == pane.focus_col();
         Rect t{x, top, x + tile, top + tile};
-        Zoom z = tile_zoom(t, pane.press_draw(row, i, now));
+        bool framed = pane.press_frame(row, i, now);
         if (cell.letter) {
             int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
             int ba = alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha);
-            draw_letter_tile(c, t, bw, ba, z);
+            draw_letter_tile(c, t, bw, ba, {}, framed);
             TextStyle ls = letter_role().style();
             int w = fonts_.width64(ls, cell.title.c_str());
             draw_text(c, ls, cell.title, (x + tile - px(tok::letterInsetX)) * 64 - w, top + tile - px(tok::letterInsetBaseline),
-                      alpha256(letter_role().alpha), t, z);
+                      alpha256(letter_role().alpha), t);
             continue;
         }
-        const Image* img = cell.album != kNone ? tiles_.get_list(cell.album, tile, &pane, now, rank + i) : nullptr;
-        draw_art_tile(c, img, t, focused ? px(tok::focus_border) : 0, z);
+        CoverTile cover = CoverTile::Wait;
+        const Image* img = cell.album != kNone ? tiles_.get_list(cell.album, tile, &pane, now, rank + i, &cover) : nullptr;
+        if (cell.album != hidden && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t,
+                                                   focused ? px(tok::focus_border) : 0, framed))
+            retry_ = true;
         Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
         TextStyle ts = cs;
         if (cell.accent)
             accent_bold(ts);
         int ta = cell.accent ? 256 : alpha256(focused ? tok::alpha_full : caption_role().alpha);
-        draw_text(c, ts, cell.title, x * 64, top + tile + px(tok::tileCaptionDrop), ta, cap, z,
+        draw_text(c, ts, cell.title, x * 64, top + tile + px(tok::tileCaptionDrop), ta, cap, {},
                   cell.accent ? accent() : kWhite);
         draw_text(c, cs, cell.sub, x * 64, top + tile + px(tok::tileCaptionDrop + tok::tileCaptionPitch),
-                  alpha256(caption_role().alpha), cap, z);
+                  alpha256(caption_role().alpha), cap);
     }
 }
 
@@ -982,7 +989,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
                     retry_ = true;
             } else if (grid) {
                 c.set_clip((px64(top) >= area.y0 ? edge : area).intersect(keep));
-                draw_grid_row(c, row, px64(top), r, hide_focus, now, (down ? last - r : r - first) * cols);
+                draw_grid_row(c, row, px64(top), r, hide_focus, now, (down ? last - r : r - first) * cols, hidden_);
                 c.set_clip(area.intersect(keep));
             } else if (row.kind == Row::Label)
                 draw_text(c, label_role().style(), label_text(row.primary), to64(tok::hubEdge),
@@ -1068,7 +1075,7 @@ void Hub::warm_pivot(int p, std::vector<WarmText>& out)
         if (query_row(r))
             warm_list_row(row, out);
         else if (grid_pivot(p))
-            warm_grid_row(row, out);
+            warm_grid_row(row, tiles_, out);
         else if (row.kind == Row::Label)
             warm_add(out, label_role().style(), label_text(row.primary));
         else
@@ -1300,7 +1307,8 @@ bool Hub::grid_tile(Rect& r, uint32_t& album, fx& press, int64_t now)
     int x = px(pane.cell_x[col]), top = px64((pos64)tok::page_contentTop + (pos64)row * pane.pitch() - pane.offset());
     int tile = std_px(tok::gridTile);
     r = Rect{x, top, x + tile, top + tile};
-    press = pane.press_draw(row, col, now);
+    press = kOne;
+    (void)now;
     return true;
 }
 

@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "../gfx/compose.h"
+#include "../gfx/wrap.h"
 #include "accent.h"
 #include "size.h"
 
@@ -21,6 +22,22 @@ const Role& secondary_role(const Row& r) { return r.count_line || r.bold ? sz().
 const Role& count_role() { return sz().listCount; }
 
 const Role& divider_role() { return role::letterGlyph; }
+
+void ring(Canvas& c, Rect r, int w, int a)
+{
+    for (Rect q : {Rect{r.x0 - w, r.y0 - w, r.x1 + w, r.y0}, Rect{r.x0 - w, r.y1, r.x1 + w, r.y1 + w},
+                   Rect{r.x0 - w, r.y0, r.x0, r.y1}, Rect{r.x1, r.y0, r.x1 + w, r.y1}})
+        if (a >= 256)
+            c.fill(q, kWhite);
+        else
+            c.blend(q, kWhite, a);
+}
+
+void inset_ring(Canvas& c, Rect t, fx center, fx width, int a)
+{
+    int in = px(center + width / 2);
+    ring(c, t.grow(-in), std::max(1, in - px(center - width / 2)), a);
+}
 
 int number_column64(Fonts& f, size_t digits)
 {
@@ -589,12 +606,8 @@ void draw_art_tile(Canvas& c, const Image* img, Rect t, int b, const Zoom& z)
             c.blit(*img, t.x0, t.y0);
         else
             c.fill(t, tok::color_tile);
-        if (b) {
-            c.fill({t.x0 - b, t.y0 - b, t.x1 + b, t.y0}, kWhite);
-            c.fill({t.x0 - b, t.y1, t.x1 + b, t.y1 + b}, kWhite);
-            c.fill({t.x0 - b, t.y0, t.x0, t.y1}, kWhite);
-            c.fill({t.x1, t.y0, t.x1 + b, t.y1}, kWhite);
-        }
+        if (b)
+            ring(c, t, b, 256);
         return;
     }
     Rect64 r = Rect64::of(t, z);
@@ -606,7 +619,58 @@ void draw_art_tile(Canvas& c, const Image* img, Rect t, int b, const Zoom& z)
         c.fill_aa(r, tok::color_tile, 256);
 }
 
-void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z)
+bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int b, bool frame,
+                   const Role& role, int lines)
+{
+    bool ok = true;
+    if (img && img->w == t.x1 - t.x0)
+        c.blit(*img, t.x0, t.y0);
+    else if (box)
+        ok = draw_box_tile(c, f, role, name, t, lines);
+    else
+        c.fill(t, tok::color_tile);
+    if (b)
+        ring(c, t, b, 256);
+    if (frame)
+        draw_press_frame(c, t);
+    return ok;
+}
+
+bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& name, Rect t, int lines)
+{
+    inset_ring(c, t, tok::boxInset, tok::boxLine, alpha256(tok::boxLineAlpha));
+    if (name.empty() || lines <= 0)
+        return true;
+    Rect in = t.grow(-px(tok::boxInset + tok::boxLine / 2));
+    TextStyle ts = role.style();
+    std::shared_ptr<const TextLayout> l = f.layout(ts, name, Dir::Auto);
+    bool rtl = l->para.base & 1;
+    int inset64 = to64(tok::boxInset + tok::boxCaptionX);
+    int x64 = rtl ? t.x1 * 64 - inset64 : t.x0 * 64 + inset64;
+    TextPrefix pre;
+    f.prefix64(ts, *l, pre);
+    auto width = [&](size_t b, size_t e) {
+        int w = 0;
+        return pre.span64(*l, b, e, w) ? w : f.span64(ts, *l, b, e);
+    };
+    auto step = [&](size_t p, size_t end) { return cluster_next(*l, p, end); };
+    std::vector<std::pair<size_t, size_t>> rows =
+        wrap_ranges(l->text, rtl ? x64 - in.x0 * 64 : in.x1 * 64 - x64, (size_t)lines, width, step);
+    Rect keep = c.clip();
+    c.set_clip(in.intersect(keep));
+    bool ok = l->complete;
+    for (size_t i = 0; i < rows.size(); i++) {
+        GlyphRun r = f.run(ts, *l, rows[i].first, i + 1 == rows.size() ? l->text.size() : rows[i].second);
+        int base = t.y1 - px(tok::boxInset + tok::boxCaptionBase + (fx)(rows.size() - 1 - i) * tok::boxCaptionPitch);
+        ok = f.draw(c, r, rtl ? x64 - r.width64 : x64, base, kWhite, alpha256(role.alpha)) && ok;
+    }
+    c.set_clip(keep);
+    return ok;
+}
+
+void draw_press_frame(Canvas& c, Rect t) { inset_ring(c, t, tok::boxInset, tok::pressFrame, 256); }
+
+void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z, bool frame)
 {
     if (!z.on()) {
         c.fill(t, tok::color_bg);
@@ -614,6 +678,8 @@ void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z)
         c.blend({t.x0, t.y1 - bw, t.x1, t.y1}, kWhite, ba);
         c.blend({t.x0, t.y0 + bw, t.x0 + bw, t.y1 - bw}, kWhite, ba);
         c.blend({t.x1 - bw, t.y0 + bw, t.x1, t.y1 - bw}, kWhite, ba);
+        if (frame)
+            draw_press_frame(c, t);
         return;
     }
     Rect64 r = Rect64::of(t, z);

@@ -158,7 +158,11 @@ bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string&
                        fx focus, const std::vector<std::string>& words = {}, bool lit = false);
 Zoom tile_zoom(Rect t, fx press);
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int border, const Zoom& z);
-void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, const Zoom& z);
+bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int border,
+                   bool frame, const Role& role = role::boxCaptionLib, int lines = tok::boxLines >> kFxBits);
+bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& name, Rect t, int lines);
+void draw_press_frame(Canvas& c, Rect t);
+void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, const Zoom& z, bool frame = false);
 
 enum class PlayState { None, Playing, Paused };
 struct StatusBox {

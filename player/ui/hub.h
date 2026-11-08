@@ -221,13 +221,20 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const;
     bool target(Kind& k, uint32_t& index) const;
     bool grid_tile(Rect& r, uint32_t& album, fx& press, int64_t now);
+    void hide_tile(uint32_t album)
+    {
+        if (album != hidden_)
+            dirty_ = true;
+        hidden_ = album;
+    }
     void prewarm(int64_t now);
 
 private:
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
     Thumb thumb(int64_t now);
-    void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now, int rank);
+    void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now, int rank,
+                       uint32_t hidden);
     bool grid_pivot(int p) const { return p == album_pivot(); }
     bool query_row(int r) const { return set_ == HubSet::Search && r == 0; }
     std::string label_text(const std::string& path);
@@ -245,7 +252,7 @@ private:
     std::shared_ptr<const Snapshot> snap_;
     std::shared_ptr<const PlaylistSet> lists_;
     std::shared_ptr<const Folders> folders_;
-    uint32_t folder_ = 0;
+    uint32_t folder_ = 0, hidden_ = kNone;
     const Player* player_ = nullptr;
     const Player* playing_ = nullptr;
     Playing lit_;

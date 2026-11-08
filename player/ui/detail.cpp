@@ -371,16 +371,20 @@ void ArtistPage::set_pivot(int p)
 Rect ArtistPage::content_rect() const { return {0, std_px(tok::detailRowsTop), kPortraitW, px(content_bottom())}; }
 
 void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank,
-                                fx press)
+                                bool frame, uint32_t hidden)
 {
     Scope scope(Fit::Std, "artist.albums");
     int side = std_px(tok::tileL), x = px(tok::hubEdge);
     Rect art{x, top, x + side, top + side};
-    draw_art_tile(c, tiles_.get_list(album, side, &panes_[0], now, rank), art, 0, tile_zoom(art, press));
-    int ring = px(tok::detailRing);
-    draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2, ring,
-              focused);
     const LibAlbum& a = snap_->album(album);
+    CoverTile cover = CoverTile::Wait;
+    const Image* img = tiles_.get_list(album, side, &panes_[0], now, rank, &cover);
+    if (album != hidden && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, snap_->str(a.title), art, 0, frame))
+        retry_ = true;
+    int ring = px(tok::detailRing);
+    if (album != hidden)
+        draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2,
+                  ring, focused);
     TextStyle ts = role::detailTitle.style();
     int tx = px(tok::detailTextX), right = px(canvas_w() - tok::hubEdge);
     std::vector<std::string> lines = wrap_lines(fonts_, ts, snap_->str(a.title), (right - tx) * 64,
@@ -426,7 +430,7 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
         if (pivot_ == 0) {
             draw_album_row(c, albums_.albums[r], top, r, now, bar && r == p.focus_row(), down ? last - r : r - first,
-                           p.press_draw(r, 0, now));
+                           p.press_frame(r, 0, now), hidden_);
         } else {
             Row& row = p.slot(r);
             fx a = on_rings_ ? tok::type_listPrimary_alphaDim

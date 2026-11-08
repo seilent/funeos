@@ -161,9 +161,11 @@ const Image* TileCache::peek(uint32_t album, int px)
     return it != map_.end() && it->second.ok ? &it->second.img : nullptr;
 }
 
-const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64_t now, int rank)
+const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover)
 {
     ArtSource s;
+    if (cover)
+        *cover = CoverTile::None;
     if (!source(album, s))
         return nullptr;
     uint64_t k = key(s, px);
@@ -181,7 +183,18 @@ const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64
         note(pane, k, now);
     if constexpr (board::kMem.ledger)
         drawn(it == map_.end() ? 0 : it->second.ok ? 1 : -1);
+    if (cover)
+        *cover = it == map_.end() ? CoverTile::Wait : it->second.ok ? CoverTile::Ready : CoverTile::None;
     return it != map_.end() && it->second.ok ? &it->second.img : nullptr;
+}
+
+CoverTile TileCache::album_cover(uint32_t album, int px)
+{
+    ArtSource s;
+    if (!source(album, s))
+        return CoverTile::None;
+    auto it = map_.find(key(s, px));
+    return it == map_.end() ? CoverTile::Wait : it->second.ok ? CoverTile::Ready : CoverTile::None;
 }
 
 void TileCache::ask(uint32_t album, int px, int rank)
@@ -410,10 +423,14 @@ bool TileCache::resolve(uint32_t track, ArtSource& src, ArtSource& alt)
     return source(t.album, src);
 }
 
-bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out)
+bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out,
+                          SvcArtState* state)
 {
     SvcArtFile f;
-    if (!svc_art_ || ref.empty() || svc_art_->cover(id, ref, prio, frame_, f) != SvcArtState::Ready)
+    SvcArtState st = svc_art_ && !ref.empty() ? svc_art_->cover(id, ref, prio, frame_, f) : SvcArtState::Missed;
+    if (state)
+        *state = st;
+    if (st != SvcArtState::Ready)
         return false;
     out = ArtSource();
     out.id = hash64("svc\n" + id + "\n" + ref);
@@ -438,10 +455,15 @@ bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px,
     return true;
 }
 
-const Image* TileCache::service(const std::string& id, const std::string& ref, int px, SvcArtPrio prio)
+const Image* TileCache::service(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, CoverTile* cover)
 {
     ArtSource s;
-    return svc_ready(id, ref, px, prio, s) ? fetch(s, px) : nullptr;
+    SvcArtState st = SvcArtState::Missed;
+    bool failed = false;
+    const Image* img = svc_ready(id, ref, px, prio, s, &st) ? fetch(s, px, nullptr, &failed) : nullptr;
+    if (cover)
+        *cover = img ? CoverTile::Ready : st == SvcArtState::Missed || failed ? CoverTile::None : CoverTile::Wait;
+    return img;
 }
 
 const Image* TileCache::track(uint32_t track, int px, SvcArtPrio prio)

@@ -84,6 +84,7 @@ struct Press {
     }
 
     bool held() const { return t.to != kOne && release_at < 0; }
+    bool framed(int64_t now) const { return t.to != kOne && (release_at < 0 || now < release_at); }
     bool rest(int64_t now) const { return !moving(now) && scale(now) == kOne; }
     bool stale(int64_t now) const { return moving(now) || press_step(scale(now)) != shown; }
     int64_t end() const { return release_at >= 0 ? release_at + kMs : t.end(); }
@@ -225,6 +226,11 @@ struct PressSlots {
         if (item >= 0 && item == back.item)
             return back.p.scale(now);
         return kOne;
+    }
+
+    bool framed(int item, int64_t now) const
+    {
+        return item >= 0 && ((item == on.item && on.p.framed(now)) || (item == back.item && back.p.framed(now)));
     }
 
     bool stale(int item, int64_t now) const

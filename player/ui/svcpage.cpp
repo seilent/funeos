@@ -871,26 +871,31 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
         TextStyle cs = role::gridCaption.style();
         bool focused = !hide_focus && row == p.focus_row() && i == p.focus_col();
         Rect t{x, top, x + tile, top + tile};
-        Zoom z = tile_zoom(t, p.press_draw(row, i, now));
         int item = rows_[pivot_].item(row, i);
         const SvcRow* sr = item >= 0 ? feed().row((uint32_t)item) : nullptr;
-        const Image* img = sr ? tiles_.service(id_, sr->art, tile, SvcArtPrio::Tile) : nullptr;
-        draw_art_tile(c, img, t, focused ? px(tok::focus_border) : 0, z);
+        CoverTile cover = CoverTile::Wait;
+        const Image* img = sr ? tiles_.service(id_, sr->art, tile, SvcArtPrio::Tile, &cover) : nullptr;
         Rect cap{x, top + tile, x + tile, top + tile + px(tok::tileCaptionBand)};
         int ta = alpha256(focused ? tok::alpha_full : role::gridCaption.alpha);
-        if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, top + tile + px(tok::tileCaptionDrop), ta, cap, z) ||
+        if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t, focused ? px(tok::focus_border) : 0,
+                           p.press_frame(row, i, now)))
+            retry_ = true;
+        if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, top + tile + px(tok::tileCaptionDrop), ta, cap) ||
             !draw_clipped(c, fonts_, cs, cell.sub, x * 64, top + tile + px(tok::tileCaptionDrop + tok::tileCaptionPitch),
-                          alpha256(role::gridCaption.alpha), cap, z))
+                          alpha256(role::gridCaption.alpha), cap))
             retry_ = true;
     }
 }
 
-void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, fx press)
+void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, bool frame)
 {
     Scope scope(Fit::Std, "svc.albums");
     int side = std_px(tok::tileL), x = px(tok::hubEdge);
     Rect art{x, top, x + side, top + side};
-    draw_art_tile(c, r ? tiles_.service(id_, r->art, side, SvcArtPrio::Tile) : nullptr, art, 0, tile_zoom(art, press));
+    CoverTile cover = CoverTile::Wait;
+    const Image* img = r ? tiles_.service(id_, r->art, side, SvcArtPrio::Tile, &cover) : nullptr;
+    if (!draw_art_tile(c, fonts_, img, r && cover == CoverTile::None, r ? r->title : std::string(), art, 0, frame))
+        retry_ = true;
     int ring = px(tok::detailRing);
     draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2, ring,
               focused);
@@ -955,7 +960,7 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
         if (mode_ == Mode::Artist && pivot_ == 0) {
             int i = m.item(r, 0);
             draw_album_row(c, i >= 0 ? feed().row((uint32_t)i) : nullptr, top, r, now,
-                           bar && r == p.focus_row(), p.press_draw(r, 0, now));
+                           bar && r == p.focus_row(), p.press_frame(r, 0, now));
             continue;
         }
         fx a = mode_ == Mode::Artist && on_rings_

@@ -237,6 +237,12 @@ public:
     void key_up(int64_t now) override;
     const Press& press(int i) const { return press_[i]; }
     bool row_target(Kind& k, uint32_t& index) const;
+    void hide_tile(uint32_t album)
+    {
+        if (album != hidden_)
+            dirty_ = true;
+        hidden_ = album;
+    }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
@@ -247,8 +253,8 @@ protected:
 private:
     void load(uint32_t artist);
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
-    void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank,
-                        fx press = kOne);
+    void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank, bool frame,
+                        uint32_t hidden);
     Act activate();
     void draw_motion(Canvas& c, int64_t now);
 
@@ -256,7 +262,7 @@ private:
     PivotMotion motion_;
     Surface scratch_;
     int from_pivot_ = 0;
-    uint32_t artist_ = kNone;
+    uint32_t artist_ = kNone, hidden_ = kNone;
     uint64_t key_ = 0;
     Playing lit_;
     AlbumRows albums_;

@@ -12038,6 +12038,7 @@ void App::handle(Event e, int64_t now)
         return;
     if (phase_ == Phase::Np) {
         np_.set_mark_live(var_at_ < 0);
+        np_.set_slide_ok(!dac_held());
         switch (np_.event(e, now)) {
         case NowPlaying::Act::Back:
             np_back(now);
@@ -12054,6 +12055,9 @@ void App::handle(Event e, int64_t now)
         case NowPlaying::Act::Lyrics:
             if (!np_.lyrics_mode() && lyrics_any())
                 lyrics_toggle_key(now, false);
+            break;
+        case NowPlaying::Act::Controls:
+            open_volume(now);
             break;
         case NowPlaying::Act::None:
             break;
@@ -18503,9 +18507,11 @@ void App::swipe_act(Swipe s, int64_t now)
             strip_.show(now);
         else if (!np_.lyrics_shown())
             open_queue(now);
-    } else if (phase_ == Phase::Np)
-        np_skip({d > 0 ? Ev::Next : Ev::Prev, now}, now);
-    else if (phase_ == Phase::Page && pivot_page(top()))
+    } else if (phase_ == Phase::Np) {
+        if (!np_.slide_touch() || (player_ && player_->track() == np_.slide_start() && card_queue_ok() &&
+                                   np_.slide_commit(d, kHoldCapMs)))
+            np_skip({d > 0 ? Ev::Next : Ev::Prev, now}, now);
+    } else if (phase_ == Phase::Page && pivot_page(top()))
         switch_pivot_of(top(), d, now);
     else if (phase_ == Phase::Home)
         home_pan(d, now);

@@ -37,7 +37,7 @@ struct NpParts {
 
 class NowPlaying {
 public:
-    enum class Act { None, Back, Queue, Favorite, LyricsSheet, Lyrics };
+    enum class Act { None, Back, Queue, Favorite, LyricsSheet, Lyrics, Controls };
     enum WakeBand { kWakeTop, kWakeText, kWakeArt, kWakeTimes, kWakeTitle, kWakeNext, kWakeRings, kWakeBands };
 
     NowPlaying(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
@@ -105,7 +105,19 @@ public:
         plain_scroll_.end_drag();
         seek_dirty_ = seek_dirty_ || seeking_;
         seeking_ = false;
+        if (drag_.live || slide_busy())
+            dirty_ = true;
+        drag_ = Slide{};
     }
+    void set_slide_ok(bool on) { slide_ok_ = on; }
+    bool slide_live() const { return drag_.live; }
+    bool slide_touch() const { return drag_.touch; }
+    uint32_t slide_start() const { return drag_.start; }
+    fx slide_offset(int64_t now) const;
+    bool slide_commit(int dir, int64_t cap);
+    uint32_t slide_target() const { return drag_.target; }
+    bool slide_busy() const { return drag_.up || drag_.land_at >= 0 || drag_.target != kNone; }
+    fx slide_text(int64_t now) const;
     bool seeking() const { return seeking_; }
     bool touching() const { return touch_down_; }
     bool track_moving(int64_t now) const;
@@ -292,6 +304,13 @@ private:
     struct Look {
         fx shift = 0, alpha = kOne, art_alpha = kOne, art_scale = kOne;
     };
+    struct Slide {
+        bool touch = false, armed = false, locked = false, live = false, up = false;
+        fx lock = 0, d = 0, from = 0;
+        uint32_t start = kNone, next = kNone, prev = kNone, target = kNone;
+        int dir = 0;
+        int64_t up_at = -1, land_at = -1, landed_at = -1, shown_at = -1, back_at = -1, cap = 0;
+    };
     struct Backdrop {
         int a = 0, old_a = 0, dim = 0;
         bool operator==(const Backdrop& o) const { return a == o.a && old_a == o.old_a && dim == o.dim; }
@@ -306,6 +325,9 @@ private:
     }
     void note_next();
     Look look(int64_t now);
+    void slide_lock(fx x);
+    void slide_step(int64_t now);
+    void draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown);
     void draw_times(Canvas& c, const Look& l, int64_t now);
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     void draw_status_bar(Canvas& c, int64_t now);
@@ -453,6 +475,8 @@ private:
     fx dim_at(int64_t now) const { return dim_.at(dim_back_ < 0 ? now : 2 * dim_back_ - now); }
     uint32_t seek_track_ = 0xFFFFFFFFu;
     fx seek_x_ = 0;
+    Slide drag_;
+    bool slide_ok_ = true;
 };
 
 }

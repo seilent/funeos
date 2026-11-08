@@ -2342,6 +2342,14 @@ uint32_t Player::prev_track() const
     return s < 0 ? kNone : track_of_row(q_.row_at((uint32_t)s));
 }
 
+uint32_t Player::prev_target() const
+{
+    uint32_t cur = track(), pv = prev_track();
+    if (eng_ && session_.status() != fa::Session::Status::Stopped && position_ms() >= kRestartMs)
+        return cur;
+    return pv == kNone ? cur : pv;
+}
+
 uint32_t Player::upcoming_track(uint32_t n) const
 {
     if (q_.empty() || n == 0)

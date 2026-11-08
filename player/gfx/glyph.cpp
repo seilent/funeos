@@ -26,7 +26,7 @@ const GlyphPath kGlyphs[] = {
     {"skipPrevious", true, "M 30.3 8 L 18.2 16 L 30.3 24 Z M 18.2 8 L 6.1 16 L 18.2 24 Z M 4.65 8 H 1.7 V 24 H 4.65 Z"},
     {"shuffle", false, "M 4 9 H 10 L 22 23 H 28 M 4 23 H 10 L 22 9 H 28 M 24 5 L 28 9 L 24 13 M 24 19 L 28 23 L 24 27"},
     {"repeat", false, "M 23 9 A 10 10 0 1 0 26 16 M 18 4 L 23 9 L 18 14"},
-    {"repeatOne", false, "M 23 9 A 10 10 0 1 0 26 16 M 18 4 L 23 9 L 18 14 M 13 13 L 16 11 V 21"},
+    {"one", false, "M 18.2 10.19 V 22.24 M 12.9 13.79 L 16.3 11.39"},
     {"heart", true, "M 16 28 L 5.5 17 A 7 7 0 0 1 16 9 A 7 7 0 0 1 26.5 17 Z"},
     {"plus", false, "M 16 4 V 28 M 4 16 H 28"},
     {"minus", false, "M 4 16 H 28"},
@@ -504,15 +504,17 @@ void scale_coverage(const Coverage& src, int px, Coverage& out)
     }
 }
 
-const Coverage& GlyphCache::arc(int px, int stroke_px, int start_deg, int sweep_deg)
+const Coverage& GlyphCache::arc(int px, int stroke_px, int start_deg, int sweep_deg, fx scale)
 {
     std::string k = "arc:" + std::to_string(px) + ":" + std::to_string(stroke_px) + ":" + std::to_string(start_deg) + ":" +
                     std::to_string(sweep_deg);
+    if (scale != kOne)
+        k += ":s" + std::to_string(scale);
     auto it = map_.find(k);
     if (it != map_.end())
         return it->second;
     Coverage& cv = map_[k];
-    arc_coverage(px, stroke_px, start_deg, sweep_deg, cv);
+    arc_coverage(px, stroke_px, start_deg, sweep_deg, cv, scale);
     misses_++;
     bytes_ += cv.rot.size();
     return cv;

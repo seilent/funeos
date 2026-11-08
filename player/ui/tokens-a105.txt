@@ -408,6 +408,10 @@ npNextCount 3 count
 npNextNavCount 2 count
 npRing 29.7 u
 npRingStroke 2.5 u
+npRepeatOne 20 u
+npRepeatOneR 15.5 u
+npRepeatOneAt 317 deg
+npRepeatOneSweep 270 deg
 npRingY 398.46667 u
 npRingNavY 387.81667 u
 npRingX0 31.2 u
@@ -687,6 +691,9 @@ motion.trackArtOriginX 0.2 ratio
 motion.trackArtOriginY 0.5 ratio
 motion.trackShiftOut 50 u
 motion.trackShiftIn -20 u
+motion.npSlideLand 600 ms
+motion.npSlideTextDelay 300 ms
+motion.npSlideText 200 ms
 motion.variantFade 380 ms
 motion.sheet 380 ms
 motion.sheetScrim 0.55 alpha

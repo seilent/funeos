@@ -1,8 +1,10 @@
 #include "nowplaying.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <utility>
 
 #include "../core/curves.h"
@@ -215,6 +217,28 @@ void NowPlaying::track_changed(int64_t now)
     Scope scope(Fit::Kept, "np");
     note_next();
     Shown n = current();
+    if (drag_.target != kNone && n.track == drag_.target) {
+        shown_ = n;
+        mark_ = has_lyrics();
+        has_pending_ = false;
+        anim_at_ = -1;
+        if (drag_.shown_at < 0)
+            drag_.shown_at = now;
+        dirty_ = true;
+        return;
+    }
+    if (drag_.target != kNone)
+        drag_ = Slide{};
+    if (drag_.armed && n.track != drag_.start) {
+        if (drag_.live) {
+            drag_.up = true;
+            drag_.up_at = drag_.land_at = now;
+            drag_.from = drag_.d;
+        }
+        drag_.armed = drag_.live = false;
+        drag_.start = drag_.next = drag_.prev = kNone;
+        dirty_ = true;
+    }
     if (n.track == shown_.track && !has_pending_) {
         shown_ = n;
         mark_ = has_lyrics();
@@ -284,6 +308,114 @@ NowPlaying::Look NowPlaying::look(int64_t now)
     l.shift = fx_lerp(tok::motion_trackShiftIn, 0, p);
     l.alpha = p;
     return l;
+}
+
+void NowPlaying::slide_lock(fx x)
+{
+    drag_.live = drag_.locked = true;
+    drag_.lock = x;
+    drag_.d = 0;
+    drag_.next = player_->next_track();
+    drag_.prev = player_->prev_target();
+    int side = std_px(tok::npArt);
+    if (drag_.next != kNone)
+        tiles_.track(drag_.next, side, SvcArtPrio::Queue);
+    if (drag_.prev != kNone && drag_.prev != drag_.start)
+        tiles_.track(drag_.prev, side, SvcArtPrio::Queue);
+    clear_title_focus();
+}
+
+bool NowPlaying::slide_commit(int dir, int64_t cap)
+{
+    Scope scope(Fit::Kept, "np");
+    if (!drag_.up || drag_.target != kNone || drag_.land_at >= 0 || !player_)
+        return false;
+    if (!drag_.locked) {
+        drag_.next = player_->next_track();
+        drag_.prev = player_->prev_target();
+    }
+    uint32_t to = dir > 0 ? drag_.next : drag_.prev;
+    if (to == kNone)
+        return false;
+    drag_.target = to;
+    drag_.dir = dir > 0 ? 1 : -1;
+    drag_.from = drag_.d + (dir > 0 ? tok::canvasW : -tok::canvasW);
+    drag_.land_at = drag_.up_at;
+    drag_.landed_at = -1;
+    drag_.cap = cap;
+    drag_.shown_at = shown_.track == to ? drag_.up_at : -1;
+    dirty_ = true;
+    return true;
+}
+
+fx NowPlaying::slide_offset(int64_t now) const
+{
+    if (drag_.land_at >= 0)
+        return drag_.landed_at >= 0
+                   ? 0
+                   : fx_mul(drag_.from,
+                            kOne - curve(Curve::ExpOut6, progress(now - drag_.land_at, ms(tok::motion_npSlideLand))));
+    return drag_.live || drag_.up ? drag_.d : 0;
+}
+
+fx NowPlaying::slide_text(int64_t now) const
+{
+    int ramp = ms(tok::motion_npSlideText);
+    if (drag_.target != kNone) {
+        if (drag_.shown_at < 0 || shown_.track != drag_.target)
+            return 0;
+        return progress(now - std::max(drag_.up_at + ms(tok::motion_npSlideTextDelay), drag_.shown_at), ramp);
+    }
+    if (drag_.back_at >= 0)
+        return progress(now - drag_.back_at, ramp);
+    fx q = kOne - std::min<fx>(kOne, fx_div(std::abs(slide_offset(now)), tok::canvasW));
+    return fx_mul(q, q);
+}
+
+void NowPlaying::slide_step(int64_t now)
+{
+    if (drag_.up && drag_.target == kNone && drag_.land_at < 0) {
+        drag_.land_at = drag_.up_at;
+        drag_.from = drag_.d;
+    }
+    if (drag_.land_at >= 0 && drag_.landed_at < 0 && std::abs(slide_offset(now)) < kOne)
+        drag_.landed_at = now;
+    if (drag_.landed_at < 0)
+        return;
+    int ramp = ms(tok::motion_npSlideText);
+    if (drag_.target != kNone) {
+        if (shown_.track == drag_.target && drag_.shown_at >= 0) {
+            if (now >= std::max(drag_.up_at + ms(tok::motion_npSlideTextDelay), drag_.shown_at) + ramp)
+                drag_ = Slide{};
+            return;
+        }
+        if (now >= drag_.landed_at + drag_.cap) {
+            int dir = drag_.dir;
+            uint32_t out = drag_.target;
+            drag_ = Slide{};
+            drag_.up = true;
+            drag_.back_at = drag_.up_at = drag_.land_at = now;
+            drag_.from = dir > 0 ? -tok::canvasW : tok::canvasW;
+            (dir > 0 ? drag_.next : drag_.prev) = out;
+        }
+        return;
+    }
+    if (drag_.back_at < 0 || now >= drag_.back_at + ramp)
+        drag_ = Slide{};
+}
+
+void NowPlaying::draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown)
+{
+    const Image* img = nullptr;
+    uint64_t key = 0;
+    if (shown)
+        img = tiles_.track(track, side);
+    else
+        tiles_.cover(track, side, false, img, key);
+    if (img && img->w == side)
+        c.blit(*img, x, y, a);
+    else
+        c.blend({x, y, x + side, y + side}, tok::color_tile, a);
 }
 
 Dir lyric_dir(const Lyrics& l, uint32_t* first)
@@ -1022,17 +1154,27 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
         bool focused = !hide_focus && !title_focus_ && ring_ == i;
         bool lit = variant_ && i == 0 ? focused : on[i];
         fx ra = fx_mul(fx_mul(lit ? tok::alpha_full : tok::alpha_mid, focused ? kOne : idle), parts_.rings << 8);
-        int cx = px(kRingX[i]);
+        int cx = px(kRingX[i]), stroke = px(focused ? tok::ringStrokeFocused : tok::npRingStroke);
         fx ps = press_[i].draw(now);
-        draw_centered(c, glyphs_.ring(size, px(focused ? tok::ringStrokeFocused : tok::npRingStroke), ps), cx, cy, kWhite,
-                      alpha256(ra));
+        bool one = !strcmp(names[i], "repeatOne");
+        draw_centered(c,
+                      one ? glyphs_.arc(size, stroke, tok::ringArcStart >> kFxBits, tok::npRepeatOneSweep >> kFxBits, ps)
+                          : glyphs_.ring(size, stroke, ps),
+                      cx, cy, kWhite, alpha256(ra));
+        if (one) {
+            double a = tok::npRepeatOneAt / 65536.0 * 3.14159265358979323846 / 180,
+                   r = to_px(fx_mul(tok::npRepeatOneR, ps)) / 65536.0;
+            draw_centered(c, glyphs_.glyph("one", px(tok::npRepeatOne), ps), cx + (int)std::lround(r * std::sin(a)),
+                          cy - (int)std::lround(r * std::cos(a)), kWhite, alpha256(ra));
+        }
         int64_t e = now - swap_at_[i];
         fx scale = kOne, ga = kOne;
         if (e < ms(tok::motion_toggle)) {
             scale = fx_lerp(tok::motion_toggleScale, kOne, curve(Curve::BezierPop, progress(e, ms(tok::motion_toggle))));
             ga = progress(e, ms(tok::motion_toggleSwap));
         }
-        draw_centered(c, glyphs_.glyph(names[i], fx_round((size / 2) * scale), ps), cx, cy, kWhite, alpha256(fx_mul(ra, ga)));
+        draw_centered(c, glyphs_.glyph(one ? "repeat" : names[i], fx_round((size / 2) * scale), ps), cx, cy, kWhite,
+                      alpha256(fx_mul(ra, ga)));
     }
 }
 
@@ -1042,8 +1184,9 @@ void NowPlaying::icons(std::vector<Icon>& out)
     int size = px(tok::npRing);
     out.push_back({nullptr, size, px(tok::ringStrokeFocused)});
     out.push_back({nullptr, size, px(tok::npRingStroke)});
-    for (const char* n : {"shuffle", "repeat", "repeatOne", "heart", "play", "pause"})
+    for (const char* n : {"shuffle", "repeat", "heart", "play", "pause"})
         out.push_back({n, size / 2});
+    out.push_back({"one", px(tok::npRepeatOne)});
     mic_icons(out, size / 2);
     out.push_back({"bluetooth", px(tok::npBtGlyph)});
     back_ring_icons(out, kNpBackRing);
@@ -1093,6 +1236,11 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     Scope scope(Fit::Kept, "np");
     parts_ = parts;
     Look l = look(now);
+    slide_step(now);
+    fx sa = slide_text(now);
+    bool sliding = drag_.live || slide_busy();
+    Look tl = l;
+    tl.alpha = fx_mul(l.alpha, sa);
     dirty_ = false;
     seek_dirty_ = false;
     if (!plain_shown())
@@ -1118,9 +1266,9 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         return;
     }
     draw_text(c, artist_role().style(), shown_.artist, to64(tok::npTextX), px(tok::npArtistY),
-              alpha256(artist_role().alpha), text_clip);
+              alpha256(fx_mul(artist_role().alpha, sa)), text_clip);
     draw_text(c, album_role().style(), shown_.album_title, to64(tok::npTextX), px(tok::npAlbumY),
-              alpha256(album_role().alpha), text_clip);
+              alpha256(fx_mul(album_role().alpha, sa)), text_clip);
     int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = px(tok::npArtTop);
     int aa = alpha256(l.art_alpha) * parts.content >> 8;
     const Image* phone_art =
@@ -1129,6 +1277,18 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     if (variant_ && !phone_art && aa > 0) {
         int gs = fx_round(px(tok::npBtGlyph) * l.art_scale);
         draw_centered(c, glyphs_.glyph("bluetooth", gs), ax + side / 2, ay + side / 2, kWhite, aa);
+    } else if (aa > 0 && sliding) {
+        int o = fx_round(to_px(slide_offset(now))), w = px(tok::canvasW);
+        if (drag_.target != kNone) {
+            draw_cover(c, drag_.target, ax + o, ay, side, aa, shown_.track == drag_.target);
+            draw_cover(c, drag_.start, ax + o - drag_.dir * w, ay, side, aa, shown_.track == drag_.start);
+        } else {
+            draw_cover(c, shown_.track, ax + o, ay, side, aa, true);
+            if (drag_.next != kNone)
+                draw_cover(c, drag_.next, ax + o + w, ay, side, aa, false);
+            if (drag_.prev != kNone)
+                draw_cover(c, drag_.prev, ax + o - w, ay, side, aa, false);
+        }
     } else if (aa > 0) {
         int ox = (side * tok::motion_trackArtOriginX) >> kFxBits, oy = (side * tok::motion_trackArtOriginY) >> kFxBits;
         const Image* img = variant_ ? phone_art : tiles_.track(shown_.track, side);
@@ -1144,26 +1304,29 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
             c.blend({sc(ax, cx), sc(ay, cy), sc(ax + side, cx), sc(ay + side, cy)}, tok::color_tile, aa);
         }
     }
-    if (mark_shown())
-        draw_mark(c, l, ax, ay, side, mark_press);
-    draw_times(c, l, now);
-    int a = alpha256(fx_mul(l.alpha, title_role().alpha));
+    if (mark_shown()) {
+        Look ml = l;
+        ml.art_alpha = fx_mul(l.art_alpha, sa);
+        draw_mark(c, ml, ax, ay, side, mark_press);
+    }
+    draw_times(c, tl, now);
+    int a = alpha256(fx_mul(tl.alpha, title_role().alpha));
     int dx = fx_round(to_px(l.shift));
     Rect group_clip{text_clip.x0 + dx, 0, text_clip.x1 + dx, kPortraitH};
     draw_text(c, title_role().style(), shown_.title, to64(tok::npTextX + l.shift), px(tok::npTitleY), a, group_clip);
     const Role& nr = next_role(variant_);
-    int next_x64 = to64(tok::npTextX + tok::npNextIndent + l.shift), next_a = alpha256(fx_mul(l.alpha, nr.alpha));
+    int next_x64 = to64(tok::npTextX + tok::npNextIndent + l.shift), next_a = alpha256(fx_mul(tl.alpha, nr.alpha));
     for (int i = 0; i < next_lines(); i++)
         draw_text(c, nr.style(), i ? shown_.later[(size_t)i - 1] : shown_.next, next_x64,
                   px(tok::npTitleY + tok::npNextDrop + i * tok::npNextLinePitch), next_a, group_clip);
     if (title_focus_ && !hide_focus) {
         int bx = px(tok::npTextX - tok::focus_barOffset) + dx, by = px(kTitleTop);
         c.blend({bx, by, bx + px(tok::focus_barWidth), by + px(tok::npTitleY - kTitleTop)}, kWhite,
-                alpha256(l.alpha) * parts.content >> 8);
+                alpha256(tl.alpha) * parts.content >> 8);
     }
     draw_rings(c, now, hide_focus);
     draw_status_bar(c, now);
-    if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || backdrop_fading(now) || pressing(now))
+    if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || backdrop_fading(now) || pressing(now) || slide_busy())
         dirty_ = true;
 }
 
@@ -1214,7 +1377,7 @@ bool NowPlaying::stale(int64_t now)
         dirty_ = true;
     if (!dirty_ && lyrics_shown() && anim_at_ < 0 && shown_.track == line_track_ && lyric_index() != line_shown_)
         dirty_ = true;
-    return dirty_ || anim_at_ >= 0 || pressing(now);
+    return dirty_ || anim_at_ >= 0 || pressing(now) || slide_busy();
 }
 
 Rect NowPlaying::update(Canvas& c, int64_t now)
@@ -1264,7 +1427,7 @@ bool NowPlaying::moving(int64_t now) const
     return dirty_ || seek_dirty_ || anim_at_ >= 0 ||
            (lyrics_shown() && anim_at_ < 0 && shown_.track == line_track_ && lyric_index() != line_shown_) ||
            (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale() || backdrop_stale(now) ||
-           backdrop_fading(now) || (plain_shown() && plain_scroll_.moving()) || pressing(now);
+           backdrop_fading(now) || (plain_shown() && plain_scroll_.moving()) || pressing(now) || slide_busy();
 }
 
 bool NowPlaying::pressing(int64_t now) const
@@ -1545,6 +1708,19 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
         }
         return Act::None;
     }
+    bool pending = drag_.target != kNone;
+    if (e.kind == Ev::TouchDown) {
+        if (pending) {
+            if (drag_.landed_at < 0)
+                drag_.landed_at = now;
+            drag_.touch = drag_.armed = drag_.live = drag_.locked = false;
+            dirty_ = true;
+        } else {
+            if (drag_.live || slide_busy())
+                dirty_ = true;
+            drag_ = Slide{};
+        }
+    }
     if (lyrics_shown())
         return lyrics_event(e, now);
     switch (e.kind) {
@@ -1558,6 +1734,10 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
+        drag_.touch = drag_.armed = !pending && slide_ok_ && !variant_ && player_ && shown_.track != kNone &&
+                                    anim_at_ < 0 && !has_pending_ && e.y < canvas_h() - std_u(tok::gesture_bottom);
+        if (!pending)
+            drag_.start = drag_.armed ? shown_.track : kNone;
         press_down(e.x, e.y, now);
         if (e.x >= tok::npTextX && e.x < tok::canvasW - tok::edge && e.y >= kTitleTop && e.y < title_bottom() &&
             !title_focus_) {
@@ -1569,12 +1749,30 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
     case Ev::TouchMove:
         if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
             release_presses(false, now);
+        if (drag_.armed && !drag_.live) {
+            int64_t dx = e.x - touch_x_, dy = e.y - touch_y_, slop = std_u(tok::touchSlop);
+            if (dx * dx + dy * dy > slop * slop) {
+                if (axis_of(dx, dy) == Axis::Horizontal)
+                    slide_lock(e.x);
+                else
+                    drag_.armed = false;
+            }
+        }
+        if (drag_.live) {
+            drag_.d = std::clamp<fx>(e.x - drag_.lock, -tok::canvasW, tok::canvasW);
+            dirty_ = true;
+        }
         return Act::None;
     case Ev::TouchUp: {
         if (!touch_down_)
             return Act::None;
         touch_down_ = false;
-        bool tap = touch_tap(touch_x_, touch_y_, e.x, e.y);
+        bool tap = touch_tap(touch_x_, touch_y_, e.x, e.y), slid = drag_.locked;
+        if (drag_.armed && (drag_.live || !tap)) {
+            drag_.up = true;
+            drag_.up_at = now;
+        }
+        drag_.armed = drag_.live = false;
         release_presses(tap, now);
         if (!tap) {
             clear_title_focus();
@@ -1598,6 +1796,10 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
         }
         if (x >= tok::npTextX && x < tok::canvasW - tok::edge && y >= kTitleTop && y < title_bottom())
             return Act::Queue;
+        if (slid)
+            return Act::None;
+        if (x >= tok::npArtX && x < tok::npArtX + tok::npArt && y >= tok::npArtTop && y < tok::npArtTop + tok::npArt)
+            return Act::Controls;
         return Act::None;
     }
     default:

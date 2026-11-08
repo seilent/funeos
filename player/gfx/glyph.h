@@ -39,7 +39,7 @@ class GlyphCache {
 public:
     const Coverage& glyph(const char* name, int px, fx scale = kOne);
     const Coverage& ring(int px, int stroke_px, fx scale = kOne);
-    const Coverage& arc(int px, int stroke_px, int start_deg, int sweep_deg);
+    const Coverage& arc(int px, int stroke_px, int start_deg, int sweep_deg, fx scale = kOne);
     bool warm(const Icon& i);
     size_t size() const { return map_.size(); }
     size_t misses() const { return misses_; }

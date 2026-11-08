@@ -69,7 +69,7 @@ public:
     void leave(const void* pane);
     void log_panes() const;
     std::string sizes() const;
-    const Image* track(uint32_t track, int px);
+    const Image* track(uint32_t track, int px, SvcArtPrio prio = SvcArtPrio::Now);
     CoverTile cover(uint32_t track, int px, bool ask, const Image*& tile, uint64_t& key);
     bool first(uint32_t track, int px);
     bool take_first() { return std::exchange(first_done_, false); }

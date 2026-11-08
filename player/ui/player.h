@@ -273,6 +273,7 @@ public:
     uint32_t track() const;
     uint32_t next_track() const;
     uint32_t prev_track() const;
+    uint32_t prev_target() const;
     uint32_t upcoming_track(uint32_t n) const;
     int64_t position_ms() const;
     bool position_held() const;

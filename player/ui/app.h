@@ -169,6 +169,7 @@ public:
     void set_presenter(Presenter* p) { pres_ = p; }
     void set_snap_check(bool on) { snap_check_ = on; }
     void set_step_clock(bool on);
+    void saver_walk(bool on) { saver_.set_walk(on); }
     bool step_clock() const { return step_on_; }
     int64_t time_now() const { return now_; }
     Rect menu_rect() const
@@ -513,6 +514,7 @@ public:
     bool screen_hold(int64_t now) const;
     int64_t saver_line_due() const;
     void shot_saver_after(int64_t ms) { saver_after_ms_ = ms; }
+    void shot_saver_pin(int scene) { saver_.pin_next(scene); }
     static constexpr uint16_t kLayerMenu = 1, kLayerQp = 2;
 #ifndef FD_ALSA
     void shot_full_redraw()
@@ -568,8 +570,14 @@ public:
     void shot_toggle_lyrics(int64_t now) { lyrics_toggle_key(now, false); }
     void shot_toast(int64_t now, const std::string& title, const std::string& body) { toast_.show(now, title, body); }
     void shot_show_saver(int64_t now) { show_saver(now); }
-    void shot_saver_scene(int scene, int64_t now) { saver_.shot_scene(scene, now); }
+    void shot_saver_scene(int scene, int64_t now)
+    {
+        saver_.shot_scene(scene, now);
+        saver_logged_at_ = saver_.scene_at();
+    }
     void shot_saver_artist(std::string a) { shot_saver_artist_ = std::move(a); }
+    void shot_saver_album(std::string a) { shot_saver_album_ = std::move(a); }
+    bool shot_np_whole() const { return np_whole(); }
     void shot_backup_ask(std::string path) { backup_ask_ = std::move(path); }
     void shot_nav_strip(int64_t now) { strip_.show(now); }
     void shot_idle_hook(std::function<void()> f) { idle_hook_ = std::move(f); }
@@ -1160,6 +1168,7 @@ private:
     void saver_np(int64_t now);
     bool saver_np_stale(int64_t now) const;
     bool saver_event(const Event& e, int64_t now);
+    bool saver_skip(const Event& e, int64_t now);
     void saver_frame(Canvas& c, int64_t now, Rect r);
     void draw_saver(int64_t now, Presenter& p);
     bool np_zooming(int64_t now) const;
@@ -1867,7 +1876,7 @@ private:
     bool saver_touch_ = false;
     struct Wake {
         int64_t t0 = -1, zoom_at = -1, light_at = -1, out_at = -1;
-        Saver::Stage stage = Saver::Stage::Off;
+        Saver::Stage stage = Saver::Stage::Scene;
         NpParts from;
     };
     Wake wake_;
@@ -1880,10 +1889,10 @@ private:
     bool start_cut_ = false;
     int saver_mode_seen_ = -1;
     bool saver_dropped_ = false;
-    int64_t saver_ask_at_ = -1;
+    int64_t saver_ask_at_ = -1, saver_logged_at_ = -1;
     int64_t phone_start_at_ = -1000000;
 #ifndef FD_ALSA
-    std::string shot_saver_artist_;
+    std::string shot_saver_artist_, shot_saver_album_;
 #endif
     std::shared_ptr<const PlaylistSet> lists_, pending_lists_;
     std::string lists_sub_ = kListsNone;

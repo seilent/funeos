@@ -5498,16 +5498,14 @@ void App::saver_text()
 #ifndef FD_ALSA
     if (!shot_saver_artist_.empty())
         artist = shot_saver_artist_;
+    if (!shot_saver_album_.empty())
+        album = shot_saver_album_;
 #endif
     saver_.set_track(title, artist, album, phone_track_);
-    std::string line;
-    if (!phone_track_ && lib && t == lyrics_.track && !lyrics_.pending && !lyr_hidden_ && !lyrics_.lines.empty()) {
-        int i = lrc_at(lyrics_.lines, player_->position_ms());
-        if (i >= 0)
-            line = lyrics_.lines[(size_t)i].text;
+    if (saver_.shown() && saver_.scene_at() != saver_logged_at_) {
+        saver_logged_at_ = saver_.scene_at();
+        log_info("funeos: saver scene %s at %lld\n", Saver::name(saver_.scene()), (long long)saver_logged_at_);
     }
-    saver_.set_lyric(line, lyric_line_dir(line, lyr_dir_), lyr_dir_ == Dir::Rtl, now_);
-    saver_.set_clock(clock_text());
 }
 
 std::string App::clock_text() const
@@ -5548,7 +5546,7 @@ void App::saver_np(int64_t now)
     if (np_src_at_ != saver_.start_at())
         np_src_ = 0;
     bool zoom = std::strcmp(tok::motion_npWakeZoom, "zoom") == 0;
-    if (art && zoom && !np_whole() && !np_.track_moving(now) && !move_.live())
+    if (art && zoom && !np_whole() && !np_.track_moving(now) && !move_.live() && saver_.key_until() <= now)
         np_source(now, false, tok::color_black);
     if ((art && !np_hold_.on && (np_whole() || !zoom)) || now >= saver_.ask_from() + kHoldCapMs)
         saver_.np_ready(now);
@@ -5840,8 +5838,10 @@ void App::land_saver()
 void App::saver_start(int64_t now)
 {
     saver_.track_start(now);
+    if (saver_.start_at() >= 0 && saver_.light_at() < 0)
+        np_src_ = 0;
     if constexpr (board::kSaverGroundCut) {
-        if (saver_.start_at() >= 0) {
+        if (saver_.start_at() >= 0 || saver_.cut_pending()) {
             saver_drop();
             saver_ask_at_ = now + Saver::kAskHoldMs;
         } else if (saver_.shown()) {
@@ -5903,13 +5903,7 @@ bool App::saver_event(const Event& e, int64_t now)
         return true;
     case Ev::Prev:
     case Ev::Next:
-        if ((phase_ == Phase::Page && pivot_page(top())) || phase_ == Phase::Home) {
-            if (!phone_key(e) && !dac_held())
-                transport(e, now);
-            return true;
-        }
-        hide_saver(now, Hide::Fade);
-        return false;
+        return saver_skip(e, now);
     case Ev::PlayDouble:
         hide_saver(now, phase_ == Phase::Np ? Hide::Wake : Hide::Land);
         return phase_ == Phase::Np;
@@ -5932,6 +5926,21 @@ bool App::saver_event(const Event& e, int64_t now)
         hide_saver(now, Hide::Wake);
         return true;
     }
+}
+
+bool App::saver_skip(const Event& e, int64_t now)
+{
+    bool phone = phone_key(e), local = !phone && !dac_held();
+    if (phone || local) {
+        saver_.skip(now, ms(tok::motion_saverKeyWindow));
+        if constexpr (board::kSaverGroundCut) {
+            saver_drop();
+            saver_ask_at_ = now + ms(tok::motion_saverWhoosh) + Saver::kAskHoldMs;
+        }
+    }
+    if (local)
+        transport(e, now);
+    return true;
 }
 
 void App::saver_frame(Canvas& c, int64_t now, Rect r)
@@ -13577,7 +13586,6 @@ int64_t App::wake_step() const
             take(saver_.ask_from() + kHoldCapMs);
         if (saver_ask_at_ >= 0)
             take(saver_ask_at_);
-        take(now_ + 1000);
     }
     if (lock_shown_ && !off_) {
         take(now_ + 1000);
@@ -13796,7 +13804,7 @@ void App::backdrop_tick(int64_t now)
     if (bd_seen_at_ < 0 && np_.shown_track() == bd_track_)
         bd_seen_at_ = now;
     BackdropDone d;
-    if (bd_src_->take_backdrop(d) && !bd_cover_ && bd_want_ && d.key == bd_want_ && d.crc == bd_crc_) {
+    if (!held && bd_src_->take_backdrop(d) && !bd_cover_ && bd_want_ && d.key == bd_want_ && d.crc == bd_crc_) {
         if (bd_change_at_ >= 0 && d.ok)
             log_info("funeos: backdrop %016llx handed off %lld ms after the track change, %lld ms after its track "
                      "showed\n",
@@ -13907,7 +13915,7 @@ void App::cover_tick(int64_t now)
         cover_drop();
     if (bd_view_ && st == CoverTile::Ready)
         want = cover_pic_;
-    bool wait = bd_view_ && st == CoverTile::Wait;
+    bool wait = bd_view_ && st == CoverTile::Wait, held = board::kSaverGroundCut && saver_ask_at_ > now;
     if (want != cover_want_) {
         cover_want_ = want;
         cover_held_ = cover_fail_ = 0;
@@ -13920,7 +13928,7 @@ void App::cover_tick(int64_t now)
     cover_wait_ = wait;
     if (want && cover_held_ == want && now - cover_read_at_ >= cover_wait_ms_)
         cover_held_ = 0;
-    if (want && want != cover_shown_ && want != cover_asked_ && want != cover_fail_ && !cover_held_) {
+    if (!held && want && want != cover_shown_ && want != cover_asked_ && want != cover_fail_ && !cover_held_) {
         if (cover_img_ && cover_img_id_ == want) {
             show_cover(cover_img_, want, now);
         } else if (!cover_room(now)) {
@@ -13939,7 +13947,7 @@ void App::cover_tick(int64_t now)
         }
     }
     CoverDone d;
-    if (!bd_src_->take_cover(d) || !d.id || d.id != cover_asked_ || d.id != cover_want_)
+    if (held || !bd_src_->take_cover(d) || !d.id || d.id != cover_asked_ || d.id != cover_want_)
         return;
     cover_asked_ = 0;
     if (d.ok) {

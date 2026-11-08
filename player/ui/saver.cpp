@@ -1,6 +1,7 @@
 #include "saver.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "nowplaying.h"
 #include "roles.h"
@@ -18,29 +19,22 @@ int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms(fx t) { return t >> kFxBits; }
 int rnd(int64_t v) { return (int)((v + 32768) >> 16); }
 
-const Role& lyric_role() { return role::npNext; }
-
 using S = Saver::Src;
-using K = Saver::Look;
 constexpr Weight kSemi = Weight::SemiLight, kReg = Weight::Regular, kBold = Weight::Bold;
 
 #define FD_LANE(sc, id, ang, s1, s2, w1, w2, size, rep, look)                                                       \
     Saver::Spec                                                                                                      \
     {                                                                                                                \
         Saver::sc, ang, S::s1, S::s2, w1, w2, size, tok::motion_saver##id##Speed, tok::motion_saver##id##In,        \
-            tok::saver##id##Across, rep, K::look                                                                     \
+            tok::saver##id##Across, rep, Saver::Look::look                                                           \
     }
 
-const Saver::Spec kOff[Saver::kLayers] = {
-    {-1, 0, S::Artist, S::None, weight_of(tok::type_saverWord_style), kSemi, tok::type_saverWord_size, 0, 0,
-     tok::saverWordBaseline, false, K::Plain},
-    {-1, 0, S::Title, S::None, weight_of(tok::type_saverTitle_style), kSemi, tok::type_saverTitle_size, 0, 0,
-     tok::saverTitleBaseline, false, K::Plain},
-    {-1, 0, S::Artist, S::None, weight_of(tok::type_saverLabel_style), kSemi, tok::type_saverLabel_size, 0, 0,
-     tok::saverLabelBaseline, false, K::Plain},
-    {-1, 0, S::Title, S::None, weight_of(tok::type_saverFourth_style), kSemi, tok::type_saverFourth_size, 0, 0,
-     tok::saverFourthBaseline, false, K::Plain},
-};
+#define FD_LANX(sc, id, ang, s1, s2, w1, w2, size, rep, look, ...)                                                  \
+    Saver::Spec                                                                                                      \
+    {                                                                                                                \
+        Saver::sc, ang, S::s1, S::s2, w1, w2, size, tok::motion_saver##id##Speed, tok::motion_saver##id##In,        \
+            tok::saver##id##Across, rep, Saver::Look::look, __VA_ARGS__                                              \
+    }
 
 fx length(int scene)
 {
@@ -57,8 +51,26 @@ fx length(int scene)
         return tok::motion_saverFLength;
     case Saver::H:
         return tok::motion_saverHLength;
-    default:
+    case Saver::S1:
         return tok::motion_saverSLength;
+    case Saver::K:
+        return tok::motion_saverKLength;
+    case Saver::P:
+        return tok::motion_saverPLength;
+    case Saver::R:
+        return tok::motion_saverRLength;
+    case Saver::J:
+        return tok::motion_saverJLength;
+    case Saver::L:
+        return tok::motion_saverLLength;
+    case Saver::M:
+        return tok::motion_saverMLength;
+    case Saver::N:
+        return tok::motion_saverNLength;
+    case Saver::Q:
+        return tok::motion_saverQLength;
+    default:
+        return 0;
     }
 }
 
@@ -94,51 +106,125 @@ const std::string Saver::kNoText;
 const std::vector<Saver::Spec>& Saver::specs()
 {
     static const std::vector<Spec> s = {
-        FD_LANE(A, A1, -45, Artist, None, kSemi, kSemi, tok::saverGiant, false, Plain),
+        FD_LANX(A, A1, -45, Artist, None, kSemi, kSemi, tok::saverGiant, false, Ease, 0, 0, 0, 0, 0, 0, 0,
+                tok::saverA1Shift, tok::motion_saverA1Entry),
         FD_LANE(A, A2, -45, Artist, Album, kReg, kReg, tok::saverRow, true, Plain),
-        FD_LANE(A, A3, -45, Album, None, kSemi, kSemi, tok::saverSmall, false, Plain),
+        FD_LANX(A, A3, -45, Time, Album, kSemi, kSemi, tok::saverSmall, true, Plain, 0, 0, 0, tok::motion_saverA3Stop),
         FD_LANE(A, A4, -45, Title, None, kSemi, kSemi, tok::saverSmall, false, Plain),
         FD_LANE(A, A5, -45, Art, None, kSemi, kSemi, tok::saverTileA5, false, Plain),
+        FD_LANE(A, A6, 45, Time, None, kBold, kBold, tok::saverDigits, false, Plain),
         FD_LANE(B, B1, 45, Title, None, kSemi, kSemi, tok::saverB1Size, false, Plain),
         FD_LANE(B, B2, 45, Artist, Album, kReg, kReg, tok::saverRow, true, Plain),
         FD_LANE(B, B3, 45, Title, Time, kSemi, kSemi, tok::saverSmall, false, Plain),
-        FD_LANE(B, B4, 45, Album, Time, kReg, kSemi, tok::saverLargeCjk, false, Plain),
+        FD_LANX(B, B4, 45, Album, Time, kReg, kSemi, tok::saverLargeCjk, true, Plain, 0, 0, 0, 0, 0,
+                tok::saverB4Period),
         FD_LANE(B, B5, 45, Art, None, kSemi, kSemi, tok::saverTileB5, false, Plain),
         FD_LANE(B, B6, -45, Time, None, kSemi, kSemi, tok::saverDigits, false, Plain),
         FD_LANE(B, B7, -45, Art, None, kSemi, kSemi, tok::saverTileB7, false, Plain),
-        FD_LANE(D, D1, 45, Time, Album, kSemi, kReg, tok::saverGiantDigits, false, Plain),
+        FD_LANX(D, D1, 45, Time, Album, kSemi, kBold, tok::saverGiantDigits, false, Plain, 0, 0, 0, 0,
+                tok::saverD1Join),
         FD_LANE(D, D2, 45, Artist, Album, kReg, kReg, tok::saverRow, true, Plain),
         FD_LANE(D, D3, 45, Title, None, kSemi, kSemi, tok::saverSmall, false, Plain),
         FD_LANE(D, D4, 45, Artist, None, kSemi, kSemi, tok::saverGiant, false, Plain),
         FD_LANE(D, D5, 45, Art, None, kSemi, kSemi, tok::saverTileD5, false, Plain),
         FD_LANE(D, D6, -45, Art, None, kSemi, kSemi, tok::saverTileD6, false, Plain),
-        FD_LANE(E, E1, 0, Artist, None, kSemi, kSemi, tok::saverGiant, true, Ease),
-        FD_LANE(E, E2, 0, Title, None, kBold, kBold, tok::saverRowE, false, Plain),
+        FD_LANX(E, E1, 0, Artist, None, kSemi, kSemi, tok::saverGiant, true, Ease, 0, 0, 0, 0, 0, 0, 0,
+                tok::saverE1Shift, tok::motion_saverE1Entry),
+        FD_LANX(E, E2, 0, Album, Title, kReg, kBold, tok::saverRowE, true, Plain, 0, 0, 0, 0, 0, tok::saverE2Period,
+                0, 0, 0, 0, 0, false, false, true),
         FD_LANE(E, E3, 0, Artist, None, kSemi, kSemi, tok::saverSmallE, false, Plain),
         {E, 0, S::Title, S::Time, weight_of(tok::type_saverFourth_style), kBold, tok::type_saverFourth_size,
-         tok::motion_saverE4Speed, tok::motion_saverE4In, tok::saverFourthBaseline, false, K::Plain},
+         tok::motion_saverE4Speed, tok::motion_saverE4In, tok::saverFourthBaseline, true, Look::Plain, 0, 0, 0, 0, 0,
+         tok::saverE4Period},
         {E, 0, S::Art, S::None, kSemi, kSemi, tok::saverTileE5, tok::motion_saverE5Speed, tok::motion_saverE5In,
-         tok::saverE5Across, false, K::Plain, tok::motion_saverE5On, tok::motion_saverE5Off, tok::saverTileE5Tall},
-        FD_LANE(F, F1, 45, Artist, None, kSemi, kSemi, tok::saverLarge, false, Plain),
-        FD_LANE(F, F2, 45, Album, None, kReg, kReg, tok::saverF2Size, false, Plain),
+         tok::saverE5Across, false, Look::Plain, tok::motion_saverE5On, tok::motion_saverE5Off, tok::saverTileE5Tall},
+        FD_LANX(F, F1, 45, Artist, None, kSemi, kSemi, tok::saverLarge, true, Slide, 0, 0, 0, 0, 0, 0, tok::saverF1Gap,
+                tok::saverF1Shift, tok::motion_saverF1Entry, tok::motion_saverFFade, tok::saverF1Trail, false, true),
+        FD_LANX(F, F2, 45, Album, None, kBold, kBold, tok::saverF2Size, true, Slide, 0, 0, 0, 0, 0, 0, tok::saverF2Gap,
+                tok::saverF2Shift, tok::motion_saverF2Entry, tok::motion_saverFFade, tok::saverF2Trail, false, true),
         FD_LANE(F, F3, 45, First, None, kBold, kBold, tok::saverGiantCjk, false, Plain),
         FD_LANE(F, F4, -45, Art, None, kSemi, kSemi, tok::saverTileF4, false, Plain),
+        FD_LANE(F, F5, 45, Title, None, kSemi, kSemi, tok::saverSmall, false, Plain),
         FD_LANE(H, H1, 0, Art, None, kSemi, kSemi, tok::saverTileH1, false, FadeIn),
-        FD_LANE(H, H2, 0, First, None, kSemi, kSemi, tok::saverGiant, false, Plain),
+        FD_LANX(H, H2, 0, First, None, kSemi, kSemi, tok::saverGiant, false, Plain, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                true),
         FD_LANE(H, H3, 0, Album, Title, kReg, kReg, tok::saverRowE, true, Plain),
-        FD_LANE(H, H4, 0, Title, None, kSemi, kSemi, tok::saverGiant, false, Plain),
+        FD_LANX(H, H4, 0, Title, None, kSemi, kSemi, tok::saverGiant, true, Plain, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                true),
         FD_LANE(H, H5, 0, Artist, None, kBold, kBold, tok::saverLargeBlack, false, Plain),
-        FD_LANE(H, H6, 0, Album, None, kReg, kReg, tok::saverRowE, false, Plain),
+        FD_LANE(H, H6, 0, Album, Title, kReg, kReg, tok::saverRowE, true, Plain),
         FD_LANE(H, H7, 0, Art, None, kSemi, kSemi, tok::saverTileH7, false, Plain),
-        FD_LANE(H, H8, 0, Time, Title, kSemi, kSemi, tok::saverSmall, true, Plain),
+        FD_LANX(H, H8, 0, Time, Title, kSemi, kSemi, tok::saverSmall, true, Plain, 0, 0, 0, tok::motion_saverH8Stop),
         FD_LANE(S1, S1, 90, Title, None, kBold, kBold, tok::saverS1Size, false, Plain),
-        {S1, 90, S::Artist, S::None, kSemi, kSemi, tok::saverSmall, tok::motion_saverS1Speed, tok::motion_saverS2In,
-         tok::saverS2Across, false, K::Plain},
+        FD_LANE(S1, S2, 90, Artist, None, kSemi, kSemi, tok::saverSmall, false, Plain),
         FD_LANE(S1, S3, 0, Art, None, kSemi, kSemi, tok::saverTileS3, false, Plain),
-        FD_LANE(S1, S4, 0, Title, Album, kSemi, kSemi, tok::saverS4Size, false, Plain),
-        FD_LANE(S1, S5, 0, Title, Time, kBold, kBold, tok::saverS5Size, true, Plain),
+        FD_LANX(S1, S4, 0, Title, Album, kSemi, kBold, tok::saverS4Size, true, Plain, 0, 0, 0, 0, 0,
+                tok::saverS4Period),
+        FD_LANX(S1, S5, 0, Title, Time, kBold, kBold, tok::saverS5Size, true, Plain, 0, 0, 0, tok::motion_saverS5Stop),
+        FD_LANE(S1, S6, 0, Art, None, kSemi, kSemi, tok::saverTileS6, false, Plain),
+        FD_LANE(S1, S7, 0, Artist, None, kReg, kReg, tok::saverRowE, false, Plain),
+        FD_LANX(K, K1, 0, Album, None, kSemi, kSemi, tok::saverGiant, true, Ease, 0, 0, 0, 0, 0, 0, 0,
+                tok::saverK1Shift, tok::motion_saverK1Entry, 0, 0, true),
+        FD_LANE(K, K2, 0, Artist, Album, kSemi, kBold, tok::saverRowE, true, Plain),
+        FD_LANE(K, K3, 0, Art, None, kSemi, kSemi, tok::saverTileK3, false, Plain),
+        FD_LANX(K, K4, 0, Title, Time, kSemi, kSemi, tok::saverSmall, true, Plain, 0, 0, 0, tok::motion_saverK4Stop),
+        FD_LANE(K, K5, 0, Album, None, kSemi, kSemi, tok::saverLarge, true, Plain),
+        FD_LANE(K, K6, 0, Art, None, kSemi, kSemi, tok::saverTileK6, false, Plain),
+        FD_LANX(P, P1, 0, Artist, None, kSemi, kSemi, tok::saverGiant, true, Slide, 0, 0, 0, 0, 0, 0, 0,
+                tok::saverP1Shift, tok::motion_saverP1Entry, 0, 0, true),
+        FD_LANX(P, P2, 0, Album, None, kSemi, kSemi, tok::saverSmall, true, Plain, 0, 0, 0, tok::motion_saverP2Stop),
+        FD_LANE(P, P3, 0, Title, None, kSemi, kSemi, tok::saverLargeCjk, true, Plain),
+        FD_LANE(P, P4, 0, Art, None, kSemi, kSemi, tok::saverTileP4, false, Plain),
+        FD_LANE(P, P5, 0, Artist, None, kBold, kBold, tok::saverS5Size, false, Plain),
+        FD_LANX(R, R1, 0, Album, None, kSemi, kSemi, tok::saverR1Size, true, Slide, 0, 0, 0, 0, 0, 0, 0,
+                tok::saverR1Shift, tok::motion_saverR1Entry),
+        FD_LANX(R, R2, 0, Title, Time, kSemi, kSemi, tok::saverLargeCjk, true, Plain, 0, 0, 0, tok::motion_saverR2Stop),
+        FD_LANE(R, R3, 0, Artist, None, kSemi, kSemi, tok::saverR3Size, true, Plain),
+        FD_LANE(R, R4, 0, Art, None, kSemi, kSemi, tok::saverTileR4, false, Plain),
+        FD_LANX(J, J1, -45, Title, None, kSemi, kSemi, tok::saverB1Size, true, Ease, 0, 0, 0, 0, 0, 0, 0,
+                tok::saverA1Shift, tok::motion_saverA1Entry),
+        FD_LANE(J, J2, -45, Artist, Album, kReg, kReg, tok::saverRow, true, Plain),
+        FD_LANE(J, J3, -45, Artist, None, kSemi, kSemi, tok::saverLarge, true, Plain),
+        FD_LANE(J, J4, -45, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
+        FD_LANE(J, J5, -45, Title, Time, kSemi, kSemi, tok::saverSmall, false, Plain),
+        FD_LANE(J, J6, 45, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
+        FD_LANX(L, L1, -45, Time, Album, kSemi, kBold, tok::saverGiantDigits, true, Ease, 0, 0, 0, 0, 0, 0, 0,
+                tok::saverA1Shift, tok::motion_saverA1Entry),
+        FD_LANE(L, L2, -45, Artist, Title, kReg, kReg, tok::saverRow, true, Plain),
+        FD_LANE(L, L3, -45, Album, None, kSemi, kSemi, tok::saverSmall, false, Plain),
+        FD_LANE(L, L4, -45, Title, None, kSemi, kSemi, tok::saverLarge, true, Plain),
+        FD_LANE(L, L5, 45, Art, None, kSemi, kSemi, tok::saverTileS, false, Plain),
+        FD_LANX(M, M1, 0, Time, Album, kSemi, kBold, tok::saverGiantDigits, true, Ease, 0, 0, 0, 0, 0, 0, 0,
+                tok::saverE1Shift, tok::motion_saverE1Entry),
+        FD_LANE(M, M2, 0, Title, None, kBold, kBold, tok::saverRowE, true, Plain),
+        FD_LANE(M, M3, 0, Artist, None, kBold, kBold, tok::saverLargeBlack, true, Plain),
+        FD_LANE(M, M4, 0, Album, None, kSemi, kSemi, tok::saverSmall, false, Plain),
+        FD_LANE(M, M5, 0, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
+        FD_LANE(M, M6, 0, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
+        FD_LANX(N, N1, 0, Artist, None, kSemi, kSemi, tok::saverGiant, true, Ease, 0, 0, 0, 0, 0, 0, 0,
+                tok::saverE1Shift, tok::motion_saverE1Entry),
+        FD_LANE(N, N2, 0, Album, None, kReg, kReg, tok::saverRowE, true, Plain),
+        FD_LANE(N, N3, 0, Title, Time, kSemi, kSemi, tok::saverSmall, false, Plain),
+        FD_LANE(N, N4, 0, Art, None, kSemi, kSemi, tok::saverTileM, false, Plain),
+        FD_LANE(N, N5, 90, Title, None, kBold, kBold, tok::saverRowE, true, Plain),
+        FD_LANE(N, N6, 90, Artist, None, kSemi, kSemi, tok::saverSmall, false, Plain),
+        FD_LANX(Q, Q1, 0, Time, Album, kSemi, kBold, tok::saverGiantDigits, true, Slide, 0, 0, 0, 0, 0, 0, 0,
+                tok::saverP1Shift, tok::motion_saverP1Entry),
+        FD_LANE(Q, Q2, 0, Artist, None, kReg, kReg, tok::saverRowE, true, Plain),
+        FD_LANE(Q, Q3, 0, Title, None, kSemi, kSemi, tok::saverSmall, false, Plain),
+        FD_LANE(Q, Q4, 0, Art, None, kSemi, kSemi, tok::saverTileL, false, Plain),
+        FD_LANE(Q, Q5, 90, Album, Title, kReg, kReg, tok::saverRowE, true, Plain),
+        FD_LANE(Q, Q6, 90, Artist, None, kSemi, kSemi, tok::saverSmall, false, Plain),
+        FD_LANE(Q, Q7, 0, Art, None, kSemi, kSemi, tok::saverTileL, false, Plain),
     };
     return s;
+}
+
+const char* Saver::name(int scene)
+{
+    static const char* const n[] = {"A", "B", "D", "E", "F", "H", "S1", "K", "P", "R", "J", "L", "M", "N", "Q"};
+    static_assert(sizeof(n) / sizeof(n[0]) == kScenes, "a name per scene");
+    return scene >= 0 && scene < kScenes ? n[scene] : "";
 }
 
 void Saver::show(int64_t now)
@@ -147,18 +233,14 @@ void Saver::show(int64_t now)
     if (shown_)
         return;
     shown_ = true;
-    lyric_at_ = -1000000;
     fade_.run(now, fade_.at(now), kOne, ms(tok::motion_saver), Curve::Decel);
     rng_.seed(seed_);
     ground_ = shaded(src_.lock(), std::move(ground_));
     latched_ = src_;
     full_ = true;
-    start_at_ = -1;
+    start_at_ = cut_due_ = key_until_ = -1;
     after_change_ = false;
-    if (drift_on_)
-        begin(E, now + ms(tok::motion_saverWordDelay) - secs_ms(tok::motion_saverE1In));
-    else
-        off_lanes();
+    begin(draw(false), now + ms(tok::motion_saverWordDelay), true);
     latch_due_ = false;
     mark_++;
     for (Lane& l : lanes_)
@@ -171,6 +253,7 @@ void Saver::hide(int64_t now)
     if (!shown_)
         return;
     shown_ = false;
+    cut_due_ = key_until_ = -1;
     fade_.run(now, fade_.at(now), 0, ms(tok::motion_saver), Curve::Decel);
 }
 
@@ -190,7 +273,7 @@ void Saver::release()
     latched_.reset();
     lanes_.clear();
     drop_window();
-    start_at_ = -1;
+    start_at_ = cut_due_ = key_until_ = -1;
     full_ = true;
 }
 
@@ -209,7 +292,7 @@ void Saver::set_track(const std::string& title, const std::string& artist, const
     want_artist_ = artist;
     want_album_ = album;
     want_bluetooth_ = bluetooth;
-    if (drift_on_ && shown_ && !lanes_.empty() && !lanes_[0].still && bluetooth == bluetooth_)
+    if (shown_ && !lanes_.empty() && bluetooth == bluetooth_)
         return;
     if (title == title_ && artist == artist_ && album == album_ && bluetooth == bluetooth_)
         return;
@@ -225,7 +308,7 @@ void Saver::set_track(const std::string& title, const std::string& artist, const
     for (Lane& l : lanes_)
         if (uses(*l.spec)) {
             lay(l);
-            l.skip = l.still ? l.t.g.empty() : l.skip || (l.spec->src != Src::Art && l.t.g.empty());
+            l.skip = l.skip || (l.spec->src != Src::Art && l.t.g.empty());
         }
     full_ = true;
 }
@@ -240,7 +323,7 @@ void Saver::lay(Lane& l)
 {
     const Spec& sp = *l.spec;
     l.time.clear();
-    l.period = 0;
+    l.period = l.count = 0;
     l.ahead.clear();
     if (sp.src == Src::Art) {
         int s = px(sp.size);
@@ -252,16 +335,20 @@ void Saver::lay(Lane& l)
     bool timed = sp.src == Src::Time || sp.src2 == Src::Time;
     std::string tm = timed ? time_text() : std::string();
     int pen64 = compose(sp, tm, l.t);
-    if (!l.t.g.empty() && sp.repeat)
-        l.period = std::max(1, (pen64 + fonts_.width64(l.t.st, " ") + 32) >> 6);
+    if (!l.t.g.empty() && sp.repeat) {
+        int adv64 = pen64 + (sp.gap ? to64(sp.gap) : fonts_.width64(l.t.st, " "));
+        l.period = std::max({1, (adv64 + 32) >> 6, sp.period ? px(sp.period) : 0});
+        if (sp.stop > sp.in) {
+            int64_t run = (int64_t)(sp.stop - sp.in) * std::abs((int64_t)to_px(sp.speed)) >> kFxBits;
+            l.count = (int)(run / ((int64_t)l.period * kOne)) + 1;
+        }
+    }
     if (tm.empty())
         return;
     l.time = tm;
     Text next;
     compose(sp, format_time((pos_() / 1000 + 1) * 1000), next);
-    for (const G& g : next.g)
-        if (std::none_of(l.t.g.begin(), l.t.g.end(), [&](const G& o) { return o.face == g.face && o.gid == g.gid; }))
-            l.ahead.push_back(g);
+    l.ahead = std::move(next.g);
 }
 
 int Saver::compose(const Spec& sp, const std::string& time, Text& t)
@@ -285,13 +372,17 @@ int Saver::compose(const Spec& sp, const std::string& time, Text& t)
             continue;
         TextStyle st = t.st;
         st.weight = part ? sp.w2 : sp.w;
-        if (!t.s.empty()) {
-            pen64 += fonts_.width64(st, " ");
-            t.s += " ";
+        GlyphRun run = fonts_.run(st, s, Dir::Auto);
+        if (part && sp.join) {
+            pen64 = to64(sp.join);
+        } else if (!t.s.empty()) {
+            int space64 = fonts_.width64(st, " ");
+            pen64 += sp.even ? std::max(space64, (to64(sp.period) - pen64 - run.width64) / 2) : space64;
         }
+        if (!t.s.empty())
+            t.s += " ";
         t.s += s;
         bool time = src == Src::Time;
-        GlyphRun run = fonts_.run(st, s, Dir::Auto);
         int cell64 = time ? fonts_.width64(st, "0") : 0, at64 = 0;
         for (const GlyphRun::G& rg : run.g) {
             int x64 = rg.x64;
@@ -325,27 +416,23 @@ int Saver::compose(const Spec& sp, const std::string& time, Text& t)
 void Saver::place(Lane& l)
 {
     const Text& t = l.t;
-    if (l.still) {
-        l.rest = {px(tok::edge), px(l.spec->across)};
-        l.dir = {};
-        return;
-    }
-    int angle = l.spec->angle;
+    const Spec& sp = *l.spec;
+    int angle = sp.angle;
     int64_t dx, dy;
     dir_of(angle, dx, dy);
-    int64_t nx = -dy, ny = dx, c = to_px(l.spec->across), W = (int64_t)kPortraitW << 16, H = (int64_t)kPortraitH << 16;
+    int64_t nx = -dy, ny = dx, c = to_px(sp.across), W = (int64_t)kPortraitW << 16, H = (int64_t)kPortraitH << 16;
     int64_t ox = angle == 0 ? 0 : angle == 90 ? W - c : W / 2 + (c * nx >> 16);
-    int64_t oy = angle == 0 ? c : angle == 90 ? H : H / 2 + (c * ny >> 16);
-    struct P {
+    int64_t oy = angle == 0 ? c - (sp.top ? (int64_t)t.top * kOne : 0) : angle == 90 ? H : H / 2 + (c * ny >> 16);
+    struct UV {
         int64_t u, v;
     };
-    std::vector<P> poly;
+    std::vector<UV> poly;
     for (auto [x, y] : {std::pair<int64_t, int64_t>{0, 0}, {W, 0}, {W, H}, {0, H}})
         poly.push_back({((x - ox) * dx + (y - oy) * dy) >> 16, ((x - ox) * nx + (y - oy) * ny) >> 16});
     auto clip = [&](int64_t lim, bool below) {
-        std::vector<P> out;
+        std::vector<UV> out;
         for (size_t i = 0; i < poly.size(); i++) {
-            P a = poly[i], b = poly[(i + 1) % poly.size()];
+            UV a = poly[i], b = poly[(i + 1) % poly.size()];
             bool ia = below ? a.v <= lim : a.v >= lim, ib = below ? b.v <= lim : b.v >= lim;
             if (ia)
                 out.push_back(a);
@@ -361,12 +448,15 @@ void Saver::place(Lane& l)
         return;
     }
     l.umin = l.umax = poly[0].u;
-    for (const P& p : poly) {
+    for (const UV& p : poly) {
         l.umin = std::min(l.umin, p.u);
         l.umax = std::max(l.umax, p.u);
     }
-    int s = l.spec->speed >= 0 ? 1 : -1;
-    int64_t u = s > 0 ? l.umin - ((int64_t)t.ink1 * kOne) : l.umax - ((int64_t)t.ink0 * kOne);
+    int s = sp.speed >= 0 ? 1 : -1;
+    int lead0 = sp.join ? std::min(t.ink0, 0) : t.ink0;
+    int64_t u = sp.tail ? to_px(sp.trail) - (int64_t)(s > 0 ? t.ink0 : t.ink1) * kOne - s * (int64_t)to_px(sp.shift)
+                : s > 0 ? l.umin - ((int64_t)t.ink1 * kOne)
+                        : l.umax - ((int64_t)lead0 * kOne);
     l.rest = {rnd(ox + (u * dx >> 16)), rnd(oy + (u * dy >> 16))};
     l.u0 = ((((int64_t)l.rest.x * kOne) - ox) * dx + (((int64_t)l.rest.y * kOne) - oy) * dy) >> 16;
     l.dir = angle == 0 ? Pt{s, 0} : angle == 90 ? Pt{0, -s} : angle > 0 ? Pt{s, s} : Pt{s, -s};
@@ -380,7 +470,7 @@ void Saver::take_strings()
     bluetooth_ = want_bluetooth_;
 }
 
-void Saver::begin(int scene, int64_t at)
+void Saver::begin(int scene, int64_t at, bool first)
 {
     take_strings();
     asked_at_ = -1;
@@ -394,6 +484,8 @@ void Saver::begin(int scene, int64_t at)
             Lane l;
             l.spec = &sp;
             l.t0 = at + secs_ms(sp.in);
+            l.out = scene_end();
+            l.first = first;
             lay(l);
             l.skip = sp.src != Src::Art && l.t.g.empty();
             if (!l.skip)
@@ -402,19 +494,19 @@ void Saver::begin(int scene, int64_t at)
         }
 }
 
-void Saver::off_lanes()
+int Saver::draw(bool other)
 {
-    take_strings();
-    lanes_.clear();
-    for (const Spec& sp : kOff) {
-        Lane l;
-        l.spec = &sp;
-        l.still = true;
-        lay(l);
-        l.skip = l.t.g.empty();
-        place(l);
-        lanes_.push_back(std::move(l));
+    if (pin_ >= 0)
+        return std::exchange(pin_, -1);
+    if (walk_) {
+        int n = walk_at_;
+        walk_at_ = (walk_at_ + 1) % kTemplates;
+        return n;
     }
+    if (!other)
+        return std::uniform_int_distribution<int>(0, kTemplates - 1)(rng_);
+    int n = std::uniform_int_distribution<int>(0, kTemplates - 2)(rng_);
+    return n >= scene_ ? n + 1 : n;
 }
 
 int64_t Saver::scene_end() const { return scene_at_ + secs_ms(length(scene_)); }
@@ -430,8 +522,6 @@ int64_t Saver::next_at() const
 
 Saver::Stage Saver::stage(int64_t now) const
 {
-    if (!drift_on_)
-        return Stage::Off;
     if (start_at_ >= 0) {
         if (light_at_ < 0 || now < light_at_)
             return Stage::Cut;
@@ -444,6 +534,8 @@ Saver::Stage Saver::stage(int64_t now) const
         if (now < next_at())
             return Stage::Black;
     }
+    if (cut_due_ >= 0)
+        return now < cut_due_ ? Stage::Whoosh : Stage::Cut;
     if (now < scene_at_)
         return Stage::Gap;
     if (now < scene_end())
@@ -456,12 +548,16 @@ Saver::Stage Saver::stage(int64_t now) const
 void Saver::step(int64_t now)
 {
     Scope scope(Fit::Kept, "saver");
-    if (!drift_on_ || !visible(now))
+    if (!visible(now))
         return;
+    if (key_until_ >= 0 && now >= key_until_)
+        key_until_ = -1;
+    if (cut_due_ >= 0 && now >= cut_due_)
+        cut(std::exchange(cut_due_, -1));
     if (start_at_ >= 0) {
         if (hold_at_ >= 0 && lanes_.empty() && (now >= ask_from_ + kAskHoldMs || now >= next_at())) {
             after_change_ = false;
-            begin(D, next_at());
+            begin(draw(false), next_at(), false);
             mark_++;
             for (Lane& l : lanes_)
                 want(l, now);
@@ -469,16 +565,10 @@ void Saver::step(int64_t now)
         if (!lanes_.empty() && now >= next_at())
             start_at_ = -1;
     }
-    if (start_at_ < 0)
+    if (start_at_ < 0 && cut_due_ < 0)
         while (now >= scene_end() + ms(tok::motion_saverWhoosh)) {
-            int next = D;
-            if (after_change_) {
-                after_change_ = false;
-            } else {
-                int n = std::uniform_int_distribution<int>(0, kScenes - 2)(rng_);
-                next = n >= scene_ ? n + 1 : n;
-            }
-            begin(next, scene_end() + ms(tok::motion_saverWhoosh) + gap_);
+            int next = draw(!std::exchange(after_change_, false));
+            begin(next, scene_end() + ms(tok::motion_saverWhoosh) + gap_, false);
         }
     Stage st = stage(now);
     bool same = !src_.owner_before(latched_) && !latched_.owner_before(src_);
@@ -500,7 +590,12 @@ void Saver::step(int64_t now)
             read = true;
         }
         if (!tm.empty() && tm != l.time) {
+            int period = l.period, count = l.count;
             lay(l);
+            if (period && l.period) {
+                l.period = std::max(l.period, period);
+                l.count = count;
+            }
             time_lays_++;
         }
     }
@@ -509,9 +604,14 @@ void Saver::step(int64_t now)
 void Saver::track_start(int64_t now)
 {
     Scope scope(Fit::Kept, "saver");
-    if (!drift_on_ || !shown_)
+    if (!shown_)
         return;
     step(now);
+    key_until_ = -1;
+    if (cut_due_ >= 0) {
+        full_ = true;
+        return;
+    }
     switch (stage(now)) {
     case Stage::Scene:
     case Stage::Whoosh:
@@ -540,10 +640,37 @@ void Saver::track_start(int64_t now)
         ground_.reset();
         latched_.reset();
         break;
+    }
+    full_ = true;
+}
+
+void Saver::skip(int64_t now, int64_t window)
+{
+    Scope scope(Fit::Kept, "saver");
+    if (!shown_)
+        return;
+    step(now);
+    key_until_ = now + window;
+    full_ = true;
+    if (cut_due_ >= 0)
+        return;
+    switch (stage(now)) {
+    case Stage::Scene:
+        for (Lane& l : lanes_) {
+            l.skip = l.skip || l.t0 >= now;
+            l.out = std::min(l.out, now);
+        }
+        cut_due_ = now + ms(tok::motion_saverWhoosh);
+        break;
+    case Stage::Whoosh:
+        cut_due_ = scene_end() + ms(tok::motion_saverWhoosh);
+        break;
+    case Stage::Gap:
+        cut(now);
+        break;
     default:
         break;
     }
-    full_ = true;
 }
 
 void Saver::cut(int64_t now)
@@ -561,7 +688,7 @@ void Saver::cut(int64_t now)
 
 void Saver::np_ready(int64_t now)
 {
-    if (start_at_ < 0 || ready_at_ >= 0)
+    if (start_at_ < 0 || ready_at_ >= 0 || (key_until_ >= 0 && now < key_until_))
         return;
     ready_at_ = now;
     light_at_ = hold_at_ = now;
@@ -607,37 +734,13 @@ int64_t Saver::np_zoom() const
     return light_at_ >= 0 && light_at_ - lead > start_at_ ? light_at_ - lead : start_at_;
 }
 
-void Saver::set_drift_on(bool on, int64_t now)
-{
-    Scope scope(Fit::Kept, "saver");
-    if (on == drift_on_)
-        return;
-    drift_on_ = on;
-    full_ = true;
-    if (!shown_)
-        return;
-    start_at_ = -1;
-    drop_window();
-    if (on) {
-        after_change_ = false;
-        begin(E, now + ms(tok::motion_saverWordDelay) - secs_ms(tok::motion_saverE1In));
-        return;
-    }
-    off_lanes();
-    bool same = !src_.owner_before(latched_) && !latched_.owner_before(src_);
-    if (same && ground_ && src_.expired())
-        return;
-    ground_ = shaded(src_.lock(), std::move(ground_));
-    latched_ = src_;
-}
-
 void Saver::shot_scene(int scene, int64_t first_ink)
 {
     Scope scope(Fit::Kept, "saver");
-    start_at_ = -1;
+    start_at_ = cut_due_ = key_until_ = -1;
     after_change_ = false;
     drop_window();
-    begin(scene, first_ink);
+    begin(scene, first_ink, false);
     full_ = true;
 }
 
@@ -648,11 +751,6 @@ void Saver::set_ground(const std::shared_ptr<const Backdrop>& b)
         return;
     src_ = b;
     src_set_ = true;
-    if (!shown_ || drift_on_)
-        return;
-    ground_ = shaded(b, std::move(ground_));
-    latched_ = src_;
-    full_ = true;
 }
 
 std::unique_ptr<Image> Saver::shaded(const std::shared_ptr<const Backdrop>& b, std::unique_ptr<Image> reuse)
@@ -667,60 +765,34 @@ std::unique_ptr<Image> Saver::shaded(const std::shared_ptr<const Backdrop>& b, s
     return img;
 }
 
-void Saver::set_clock(const std::string& c)
+bool Saver::entry(const Lane& l, fx& shift, int64_t& dur) const
 {
-    Scope scope(Fit::Kept, "saver");
-    clock_ = c;
-}
-
-void Saver::set_lyric(const std::string& line, Dir level, bool right, int64_t now)
-{
-    Scope scope(Fit::Kept, "saver");
-    if (line == lyric_.s && (line.empty() || (level == lyric_.level && right == lyric_.right)))
-        return;
-    lyric_old_ = std::move(lyric_);
-    lyric_ = Line{line, level, right};
-    lyric_at_ = now;
-    if (lyric_on_)
-        lyric_dirty_ = true;
-}
-
-void Saver::lay(Line& l)
-{
-    if (l.laid)
-        return;
-    TextStyle st = lyric_role().style();
-    if (bidi_plain(l.s, l.level)) {
-        l.run = GlyphRun();
-        l.run.st = st;
-        l.run.is_plain = true;
-        l.run.plain = l.s;
-        l.run.width64 = fonts_.width64(st, l.s.c_str());
-    } else {
-        l.run = fonts_.run(st, l.s, l.level);
+    const Spec& sp = *l.spec;
+    if (l.first && sp.scene == E && sp.look == Look::Ease) {
+        shift = tok::motion_saverWordEntryShift;
+        dur = ms(tok::motion_saverWordEntry);
+        return true;
     }
-    l.laid = l.run.complete;
-}
-
-fx Saver::lyric_alpha(int64_t now) const
-{
-    int d = ms(tok::motion_valueChange);
-    int64_t e = now - lyric_at_;
-    if (e < d)
-        return fx_lerp(kOne, tok::motion_valueDip, (fx)(e * kOne / d));
-    if (e < 2 * d)
-        return fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
-    return kOne;
+    shift = sp.shift;
+    dur = ms(sp.shift_t);
+    return (sp.look == Look::Ease || sp.look == Look::Slide) && shift && dur > 0;
 }
 
 int64_t Saver::travel(const Lane& l, int64_t e) const
 {
     if (e <= 0)
         return 0;
+    int64_t eo = std::max<int64_t>(l.out - l.t0, 0);
+    if (e > eo) {
+        fx w = l.spec->scene == P ? tok::motion_saverPWhooshSpeed : tok::motion_saverWhooshSpeed;
+        return travel(l, eo) + (e - eo) * to_px(w) / 1000;
+    }
     int64_t d = e * std::abs(to_px(l.spec->speed)) / 1000;
-    if (l.spec->look == Look::Ease) {
-        fx u = (fx)std::min<int64_t>(e * kOne / ms(tok::motion_saverWordEntry), kOne);
-        d += (int64_t)to_px(tok::motion_saverWordEntryShift) * curve(Curve::PowOut17, u) >> kFxBits;
+    fx shift = 0;
+    int64_t dur = 0;
+    if (entry(l, shift, dur)) {
+        fx u = (fx)std::min<int64_t>(e * kOne / dur, kOne);
+        d += (int64_t)to_px(shift) * (l.spec->look == Look::Slide ? u : curve(Curve::PowOut17, u)) >> kFxBits;
     }
     return d;
 }
@@ -738,24 +810,21 @@ bool Saver::lane_in(const Lane& l, int64_t now) const
 {
     if (l.skip)
         return false;
-    if (l.still)
-        return true;
-    if (now < l.t0 || now < lane_on(l) || now < scene_at_ || now >= scene_end() + ms(tok::motion_saverWhoosh))
+    if (now < l.t0 || now < lane_on(l) || now < scene_at_ || now >= l.out + ms(tok::motion_saverWhoosh))
         return false;
     if (l.spec->off && now >= scene_at_ + secs_ms(l.spec->off))
         return false;
-    if (l.period)
+    if (l.period && !l.count)
         return true;
-    int64_t u = along(l, now);
-    return l.spec->speed >= 0 ? u + ((int64_t)l.t.ink0 * kOne) < l.umax : u + ((int64_t)l.t.ink1 * kOne) > l.umin;
+    int s = l.spec->speed >= 0 ? 1 : -1;
+    int64_t u = along(l, now) - s * (int64_t)std::max(l.count - 1, 0) * l.period * kOne;
+    return s > 0 ? u + ((int64_t)l.t.ink0 * kOne) < l.umax : u + ((int64_t)l.t.ink1 * kOne) > l.umin;
 }
 
 Saver::Pt Saver::pen_of(const Lane& l, int64_t now) const
 {
     if (!lane_in(l, now))
         return {kNoPen, kNoPen};
-    if (l.still)
-        return l.rest;
     int k = steps(l, now - l.t0);
     return {l.rest.x + k * l.dir.x, l.rest.y + k * l.dir.y};
 }
@@ -768,7 +837,7 @@ Saver::Pt Saver::pen(int i, int64_t now) const
 
 int64_t Saver::step_at(const Lane& l, int64_t now) const
 {
-    if (l.still || l.skip)
+    if (l.skip)
         return -1;
     if (now < l.t0)
         return l.t0;
@@ -777,33 +846,46 @@ int64_t Saver::step_at(const Lane& l, int64_t now) const
     int64_t v = std::abs(to_px(l.spec->speed)), len = step_len(l.spec->angle);
     if (v <= 0)
         return -1;
-    int64_t e = now - l.t0;
+    int64_t e = now - l.t0, eo = std::max<int64_t>(l.out - l.t0, 0), end = eo + ms(tok::motion_saverWhoosh);
     int k = steps(l, e);
-    int64_t entry = l.spec->look == Look::Ease ? ms(tok::motion_saverWordEntry) : 0;
-    if (e < entry && steps(l, entry) > k) {
-        int64_t lo = e, hi = entry;
+    auto first_after = [&](int64_t lo, int64_t hi) -> int64_t {
+        if (lo >= hi || steps(l, hi) <= k)
+            return -1;
         while (hi - lo > 1) {
             int64_t mid = (lo + hi) / 2;
             (steps(l, mid) > k ? hi : lo) = mid;
         }
         return l.t0 + hi;
+    };
+    if (e >= eo)
+        return first_after(e, end);
+    fx shift = 0;
+    int64_t dur = 0;
+    bool in = entry(l, shift, dur);
+    if (in && e < dur) {
+        int64_t at = first_after(e, std::min(dur, eo));
+        if (at >= 0)
+            return at;
+        if (dur >= eo)
+            return first_after(eo, end);
     }
-    int64_t shift = l.spec->look == Look::Ease ? travel(l, entry) - entry * v / 1000 : 0;
-    int64_t want = (k + 1) * len - shift;
-    return l.t0 + std::max(e + 1, (1000 * want + v - 1) / v);
+    int64_t settled = in ? travel(l, dur) - dur * v / 1000 : 0;
+    int64_t at = std::max(e + 1, (1000 * ((k + 1) * len - settled) + v - 1) / v);
+    return at <= eo ? l.t0 + at : first_after(eo, end);
 }
 
 int Saver::alpha(const Lane& l, int64_t now) const
 {
-    if (l.still)
-        return 256;
     fx a = kOne;
     int64_t e = std::max<int64_t>(now - l.t0, 0);
-    if (l.spec->look == Look::Ease && e < ms(tok::motion_saverWordFadeIn))
+    const Spec& sp = *l.spec;
+    if (l.first && sp.scene == E && sp.look == Look::Ease && e < ms(tok::motion_saverWordFadeIn))
         a = (fx)(e * kOne / ms(tok::motion_saverWordFadeIn));
-    if (l.spec->look == Look::FadeIn && e < ms(tok::motion_saverTileIn))
+    if (sp.fade_t && e < ms(sp.fade_t))
+        a = (fx)(e * kOne / ms(sp.fade_t));
+    if (sp.look == Look::FadeIn && e < ms(tok::motion_saverTileIn))
         a = (fx)(e * kOne / ms(tok::motion_saverTileIn));
-    int64_t w = now - scene_end();
+    int64_t w = now - l.out;
     if (w >= 0)
         a = fx_mul(a, (fx)std::max<int64_t>(0, kOne - w * kOne / ms(tok::motion_saverWhoosh)));
     return alpha256(a);
@@ -846,12 +928,14 @@ void Saver::copies(const Lane& l, int64_t at, int& c0, int& c1) const
     c0 = c1 = 0;
     if (!l.period)
         return;
-    int64_t pu = along(l, at), per = (int64_t)l.period << 16;
+    int64_t pu = along(l, at), per = (int64_t)l.period * kOne;
     bool fwd = l.spec->speed >= 0;
     int64_t lo = fwd ? pu + ((int64_t)l.t.ink0 * kOne) - l.umax : l.umin - pu - ((int64_t)l.t.ink1 * kOne);
     int64_t hi = fwd ? pu + ((int64_t)l.t.ink1 * kOne) - l.umin : l.umax - pu - ((int64_t)l.t.ink0 * kOne);
     c0 = (int)std::max<int64_t>(0, lo / per);
     c1 = (int)std::max<int64_t>(c0, std::min<int64_t>(hi / per + 1, c0 + 255));
+    if (l.count)
+        c1 = std::min(c1, l.count - 1);
 }
 
 bool Saver::moved(const Lane& l, int64_t now) const
@@ -860,28 +944,43 @@ bool Saver::moved(const Lane& l, int64_t now) const
            (!l.time.empty() && lane_in(l, now) && !time_text().empty() && time_text() != l.time);
 }
 
-const GlyphRaster* Saver::hold(const Lane& l, const G& g, bool sync)
+Saver::Held* Saver::find(const Lane& l, const G& g)
 {
     int angle = turned(l.spec->angle) ? l.spec->angle : 0, px = l.t.st.px;
     auto it = std::find_if(window_.begin(), window_.end(), [&](const Held& h) {
         return h.face == g.face && h.gid == g.gid && h.px == px && h.angle == angle;
     });
-    if (it == window_.end()) {
+    return it == window_.end() ? nullptr : &*it;
+}
+
+const GlyphRaster* Saver::hold(const Lane& l, const G& g, bool sync)
+{
+    int angle = turned(l.spec->angle) ? l.spec->angle : 0, px = l.t.st.px;
+    Held* h = find(l, g);
+    if (!h) {
         window_.push_back({g.face, g.gid, px, angle, {}, false, mark_});
-        it = window_.end() - 1;
+        h = &window_.back();
     }
-    it->mark = mark_;
-    if (!it->ready && fonts_.take_direct(g.face, px, (int)g.gid, it->r, angle))
-        it->ready = true;
-    if (!it->ready && sync) {
+    h->mark = mark_;
+    if (!h->ready && fonts_.take_direct(g.face, px, (int)g.gid, h->r, angle))
+        h->ready = true;
+    if (!h->ready && sync) {
         fonts_.drop_direct(g.face, px, (int)g.gid, angle);
-        it->r = fonts_.direct(g.face, px, (int)g.gid, angle);
-        it->ready = true;
+        h->r = fonts_.direct(g.face, px, (int)g.gid, angle);
+        h->ready = true;
         sync_rasters_++;
-    } else if (!it->ready) {
+    } else if (!h->ready) {
         fonts_.ask_direct(g.face, px, (int)g.gid, angle);
     }
-    return it->ready ? &it->r : nullptr;
+    return h->ready ? &h->r : nullptr;
+}
+
+const GlyphRaster* Saver::held(const Lane& l, const G& g)
+{
+    Held* h = find(l, g);
+    if (h && !h->ready && fonts_.take_direct(g.face, h->px, (int)g.gid, h->r, h->angle))
+        h->ready = true;
+    return h && h->ready ? &h->r : nullptr;
 }
 
 void Saver::want(Lane& l, int64_t now)
@@ -895,13 +994,22 @@ void Saver::want(Lane& l, int64_t now)
         l.skip = true;
         return;
     }
+    if (now >= l.out)
+        return;
     int64_t ahead = 2 * (int64_t)ms(tok::saver_aheadMs), next = step_at(l, now);
     if (next < now || next > now + kAskTickMs + ahead)
         next = now;
-    const int64_t times[] = {now, now + ahead, next, next + ahead};
-    for (int k = 0; k < (next == now ? 2 : 4); k++) {
+    fx shift = 0;
+    int64_t dur = 0;
+    bool late = entry(l, shift, dur) && now >= lane_on(l) - ahead && now < l.t0 + dur;
+    const int64_t times[] = {now, now + ahead, next, next + ahead, l.t0 + dur};
+    for (int k = 0; k < 5; k++) {
+        if ((k == 2 || k == 3) && next == now)
+            continue;
+        if (k == 4 && !late)
+            continue;
         int64_t at = times[k];
-        if (!lane_in(l, at))
+        if (at >= l.out || !lane_in(l, at))
             continue;
         if (tile) {
             if (!l.tile && !make_tile(l) && at == now)
@@ -912,13 +1020,11 @@ void Saver::want(Lane& l, int64_t now)
         int c0, c1;
         copies(l, at, c0, c1);
         for (int c = c0; c <= c1; c++)
-            for (const G& g : l.t.g)
-                if (!g.box.empty() && !glyph_rect(l, p, g, c).intersect(kScreen).empty())
-                    hold(l, g, false);
+            for (const std::vector<G>* v : {&l.t.g, &l.ahead})
+                for (const G& g : *v)
+                    if (!g.box.empty() && !glyph_rect(l, p, g, c).intersect(kScreen).empty())
+                        hold(l, g, false);
     }
-    if (lane_in(l, now))
-        for (const G& g : l.ahead)
-            hold(l, g, false);
 }
 
 void Saver::ask(int64_t now)
@@ -930,7 +1036,7 @@ void Saver::ask(int64_t now)
     mark_++;
     for (Lane& l : lanes_)
         want(l, now);
-    prune();
+    prune(now);
 }
 
 bool Saver::make_tile(Lane& l)
@@ -944,8 +1050,11 @@ bool Saver::make_tile(Lane& l)
     return true;
 }
 
-void Saver::prune()
+void Saver::prune(int64_t now)
 {
+    for (const Lane& l : lanes_)
+        if (!l.skip && now >= l.out && now < l.out + ms(tok::motion_saverWhoosh))
+            return;
     window_.erase(std::remove_if(window_.begin(), window_.end(),
                                  [&](const Held& h) {
                                      if (h.mark == mark_)
@@ -987,18 +1096,6 @@ Rect Saver::band(int i) const
     return Rect{0, l.rest.y + l.t.top, kPortraitW, l.rest.y + l.t.bottom}.intersect(kScreen);
 }
 
-Rect Saver::lyric_band() const
-{
-    int base = px(tok::saverLyricBaseline), p = lyric_role().style().px;
-    return Rect{0, base - 2 * p, kPortraitW, base + p}.intersect(kScreen);
-}
-
-Rect Saver::clock_band() const
-{
-    int base = px(tok::saverClockBaseline), p = role::saverClock.style().px;
-    return Rect{0, base - 2 * p, kPortraitW, base + p / 2}.intersect(kScreen);
-}
-
 bool Saver::changed(int64_t now) const
 {
     Stage st = stage(now);
@@ -1009,8 +1106,7 @@ bool Saver::changed(int64_t now) const
 bool Saver::stale(int64_t now, bool pan) const
 {
     Scope scope(Fit::Kept, "saver");
-    if (changed(now) || retry_ || lyric_dirty_ || clock_ != clock_drawn_ ||
-        (lyric_on_ && alpha256(lyric_alpha(now)) != drawn_lyric_))
+    if (changed(now))
         return true;
     if (!pan)
         return false;
@@ -1033,10 +1129,6 @@ Rect Saver::damage(int64_t now) const
             return kScreen;
         d = d.unite(band((int)i));
     }
-    if (lyric_dirty_ || (lyric_on_ && alpha256(lyric_alpha(now)) != drawn_lyric_) || retry_)
-        d = d.unite(lyric_band());
-    if (clock_ != clock_drawn_ || retry_)
-        d = d.unite(clock_band());
     return d.empty() ? Rect{} : Rect{0, d.y0, kPortraitW, d.y1};
 }
 
@@ -1066,8 +1158,8 @@ int64_t Saver::event_at(int64_t now) const
         if (t > now && (w < 0 || t < w))
             w = t;
     };
-    if (!drift_on_)
-        return -1;
+    take(cut_due_);
+    take(key_until_);
     if (start_at_ >= 0) {
         take(light_at_);
         if (light_at_ >= 0)
@@ -1085,9 +1177,9 @@ int64_t Saver::event_at(int64_t now) const
     }
     int64_t ahead = 2 * (int64_t)ms(tok::saver_aheadMs);
     for (const Lane& l : lanes_) {
-        if (!l.still && !l.skip && now < lane_on(l))
+        if (!l.skip && now < lane_on(l))
             take(lane_on(l) - ahead);
-        if (!l.still && !l.skip && l.spec->off) {
+        if (!l.skip && l.spec->off) {
             take(lane_on(l));
             take(scene_at_ + secs_ms(l.spec->off));
         }
@@ -1098,7 +1190,7 @@ int64_t Saver::event_at(int64_t now) const
 void Saver::draw_ground(Canvas& c, Rect r, int64_t now)
 {
     Stage st = stage(now);
-    bool scene = st == Stage::Off || st == Stage::Scene || st == Stage::Whoosh || st == Stage::Gap;
+    bool scene = st == Stage::Scene || st == Stage::Whoosh || st == Stage::Gap;
     if (ground_ && scene)
         c.blit(*ground_, 0, 0);
     else
@@ -1121,27 +1213,39 @@ bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
     }
     int c0, c1;
     copies(l, now, c0, c1);
-    bool sync = drift_on_ || !fonts_.worker();
     auto in_r = [&](const G& g, int k) { return !g.box.empty() && !glyph_rect(l, p, g, k).intersect(r).empty(); };
-    if (!sync)
+    auto put = [&](const G& g, int k, const GlyphRaster* gr) {
+        Pt o = origin(l, p, g, k);
+        if (gr->spans)
+            c.spans(gr->cov.data(), gr->h, o.x + gr->xoff, o.y + gr->yoff, kWhite, a);
+        else if (l.spec->angle == 90)
+            c.coverage_turn(gr->cov.data(), gr->w, gr->h, o.x + gr->yoff, o.y - gr->xoff - gr->w, kWhite, a);
+        else
+            c.coverage(gr->cov.data(), gr->w, gr->h, o.x + gr->xoff, o.y + gr->yoff, kWhite, a);
+    };
+    size_t n = l.t.g.size();
+    bool fwd = l.spec->speed >= 0;
+    if (now >= l.out) {
         for (int k = c0; k <= c1; k++)
-            for (const G& g : l.t.g)
-                if (in_r(g, k) && !hold(l, g, false))
-                    return false;
+            for (size_t j = 0; j < n; j++) {
+                const G& g = l.t.g[fwd ? n - 1 - j : j];
+                if (!in_r(g, k))
+                    continue;
+                const GlyphRaster* gr = held(l, g);
+                if (!gr)
+                    break;
+                if (gr->w > 0)
+                    put(g, k, gr);
+            }
+        return true;
+    }
     for (int k = c0; k <= c1; k++)
         for (const G& g : l.t.g) {
             if (!in_r(g, k))
                 continue;
             const GlyphRaster* gr = hold(l, g, true);
-            if (!gr || gr->w <= 0)
-                continue;
-            Pt o = origin(l, p, g, k);
-            if (gr->spans)
-                c.spans(gr->cov.data(), gr->h, o.x + gr->xoff, o.y + gr->yoff, kWhite, a);
-            else if (l.spec->angle == 90)
-                c.coverage_turn(gr->cov.data(), gr->w, gr->h, o.x + gr->yoff, o.y - gr->xoff - gr->w, kWhite, a);
-            else
-                c.coverage(gr->cov.data(), gr->w, gr->h, o.x + gr->xoff, o.y + gr->yoff, kWhite, a);
+            if (gr && gr->w > 0)
+                put(g, k, gr);
         }
     return true;
 }
@@ -1152,17 +1256,6 @@ void Saver::drew(int64_t now)
     drawn_stage_ = stage(now);
     drawn_scene_ = scene_;
     drawn_scene_at_ = scene_at_;
-    if (np_shown(now)) {
-        clock_drawn_ = clock_;
-        lyric_dirty_ = retry_ = false;
-        drawn_lyric_ = alpha256(lyric_alpha(now));
-    }
-}
-
-void Saver::warm_lyric(const std::string& line, Dir level, std::vector<WarmText>& out)
-{
-    Scope scope(Fit::Kept, "saver");
-    warm_add(out, lyric_role().style(), line, level);
 }
 
 void Saver::render(Canvas& c, int64_t now, Rect r)
@@ -1195,38 +1288,7 @@ void Saver::render(Canvas& c, int64_t now, Rect r)
             }
         }
     if (fresh)
-        prune();
-    bool lyric_in = inside(lyric_band()), clock_in = inside(clock_band());
-    if (lyric_in && clock_in)
-        retry_ = false;
-    bool ok = true;
-    Line& line = now - lyric_at_ < ms(tok::motion_valueChange) ? lyric_old_ : lyric_;
-    if (lyric_on_ && !line.s.empty() && !lyric_band().intersect(r).empty()) {
-        lay(line);
-        const GlyphRun& run = line.run;
-        int right64 = to64(tok::canvasW - tok::edge);
-        int x1 = std::min(kPortraitW, px(tok::canvasW - tok::edge) + ((run.ink_right64 + 63) >> 6));
-        c.set_clip(Rect{px(tok::edge), 0, x1, kPortraitH}.intersect(r));
-        ok = fonts_.draw(c, run, line.right ? right64 - run.width64 : to64(tok::edge), px(tok::saverLyricBaseline), kWhite,
-                         alpha256(fx_mul(lyric_role().alpha, lyric_alpha(now)))) &&
-             line.laid;
-        c.set_clip(r);
-    }
-    if (lyric_in) {
-        drawn_lyric_ = alpha256(lyric_alpha(now));
-        lyric_dirty_ = false;
-    }
-    if (!clock_.empty() && !clock_band().intersect(r).empty()) {
-        TextStyle cs = role::saverClock.style();
-        int right64 = to64(tok::canvasW - tok::edge);
-        ok = fonts_.draw(c, cs, clock_.c_str(), right64 - fonts_.width64(cs, clock_.c_str()),
-                         px(tok::saverClockBaseline), kWhite, alpha256(role::saverClock.alpha)) &&
-             ok;
-    }
-    if (clock_in)
-        clock_drawn_ = clock_;
-    if (!ok)
-        retry_ = true;
+        prune(now);
     c.set_clip(keep);
     if (r.y0 == 0 && r.y1 == kPortraitH)
         drew(now);

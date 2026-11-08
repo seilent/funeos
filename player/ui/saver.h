@@ -18,10 +18,11 @@ namespace fd {
 class Saver {
 public:
     enum Layer { Word, Title, Label, Fourth, kLayers };
-    enum Scene { A, B, D, E, F, H, S1, kScenes };
+    enum Scene { A, B, D, E, F, H, S1, K, P, R, J, L, M, N, Q, kScenes };
+    static constexpr int kTemplates = Q + 1;
     enum class Src : uint8_t { None, Title, Artist, Album, Time, First, Art };
-    enum class Stage { Off, Scene, Whoosh, Gap, Cut, In, Hold, Out, Black };
-    enum class Look : uint8_t { Plain, Ease, FadeIn };
+    enum class Stage { Scene, Whoosh, Gap, Cut, In, Hold, Out, Black };
+    enum class Look : uint8_t { Plain, Ease, FadeIn, Slide };
     struct Pt {
         int x = 0, y = 0;
         bool operator==(const Pt& o) const { return x == o.x && y == o.y; }
@@ -35,8 +36,11 @@ public:
         bool repeat;
         Look look;
         fx on = 0, off = 0, tall = 0;
+        fx stop = 0, join = 0, period = 0, gap = 0, shift = 0, shift_t = 0, fade_t = 0, trail = 0;
+        bool top = false, tail = false, even = false;
     };
     static const std::vector<Spec>& specs();
+    static const char* name(int scene);
     static constexpr int kNoPen = -(1 << 30);
     static const Spec kNoSpec;
     static const std::string kNoText;
@@ -62,31 +66,26 @@ public:
     void set_art(std::function<const Image*()> f) { art_ = std::move(f); }
     void set_seed(uint32_t s) { seed_ = s; }
     void track_start(int64_t now);
+    void skip(int64_t now, int64_t window);
+    bool cut_pending() const { return cut_due_ >= 0; }
+    int64_t key_until() const { return key_until_; }
     void np_ready(int64_t now);
     bool np_shown(int64_t now) const;
     NpParts np_parts(int64_t now) const;
     static NpParts np_ramps(int64_t light_at, int64_t out_at, int64_t now);
     int64_t np_zoom() const;
     void set_ground(const std::shared_ptr<const Backdrop>& b);
-    void set_clock(const std::string& c);
-    void set_lyric(const std::string& line, Dir level, bool right, int64_t now);
-    void set_lyric_on(bool on)
+    void pin_next(int scene) { pin_ = scene; }
+    void set_walk(bool on)
     {
-        if (on == lyric_on_)
-            return;
-        lyric_on_ = on;
-        full_ = true;
+        walk_ = on;
+        walk_at_ = 0;
     }
-    void set_drift_on(bool on, int64_t now);
-    bool drift_on() const { return drift_on_; }
-    const std::string& lyric() const { return lyric_.s; }
-    const std::string& clock() const { return clock_; }
     void step(int64_t now);
     void ask(int64_t now);
     void render(Canvas& c, int64_t now, Rect r = kScreen);
     void drew(int64_t now);
     Rect damage(int64_t now) const;
-    static void warm_lyric(const std::string& line, Dir level, std::vector<WarmText>& out);
     bool stale(int64_t now, bool pan = true) const;
     int64_t wake_at(int64_t now) const;
     int64_t event_at(int64_t now) const;
@@ -107,6 +106,15 @@ public:
     bool lane_live(int i, int64_t now) const { return has(i) && lane_in(lanes_[(size_t)i], now); }
     const std::string& lane_text(int i) const { return has(i) ? lanes_[(size_t)i].t.s : kNoText; }
     int period(int i) const { return has(i) ? lanes_[(size_t)i].period : 0; }
+    int count(int i) const { return has(i) ? lanes_[(size_t)i].count : 0; }
+    Rect ink(int i) const
+    {
+        return has(i) ? Rect{lanes_[(size_t)i].t.ink0, lanes_[(size_t)i].t.top, lanes_[(size_t)i].t.ink1,
+                             lanes_[(size_t)i].t.bottom}
+                      : Rect{};
+    }
+    int64_t lane_out(int i) const { return has(i) ? lanes_[(size_t)i].out : -1; }
+    int lane_alpha(int i, int64_t now) const { return has(i) ? alpha(lanes_[(size_t)i], now) : 0; }
     Pt pen(int i, int64_t now) const;
     Pt drawn_pen(int i) const { return has(i) ? lanes_[(size_t)i].drawn : Pt{kNoPen, kNoPen}; }
     int pen(Layer l, int64_t now) const { return pen((int)l, now).x; }
@@ -152,30 +160,24 @@ private:
         std::string time;
         std::vector<G> ahead;
         Pt rest, dir;
-        int64_t t0 = 0, u0 = 0, umin = 0, umax = 0;
-        int period = 0;
-        bool still = false, skip = false;
+        int64_t t0 = 0, u0 = 0, umin = 0, umax = 0, out = 0;
+        int period = 0, count = 0;
+        bool skip = false, first = false;
         std::unique_ptr<Image> tile;
         std::vector<uint8_t> cover;
         Pt drawn{kNoPen, kNoPen};
         int drawn_a = -1;
     };
-    struct Line {
-        std::string s;
-        Dir level = Dir::Ltr;
-        bool right = false, laid = false;
-        GlyphRun run;
-    };
     void lay(Lane& l);
     int compose(const Spec& sp, const std::string& time, Text& t);
     void place(Lane& l);
-    void lay(Line& l);
-    void begin(int scene, int64_t at);
-    void off_lanes();
+    void begin(int scene, int64_t at, bool first);
+    int draw(bool other);
     void take_strings();
     void cut(int64_t now);
     void drop_window();
     std::string time_text() const;
+    bool entry(const Lane& l, fx& shift, int64_t& dur) const;
     int64_t travel(const Lane& l, int64_t e) const;
     int steps(const Lane& l, int64_t e) const;
     int64_t along(const Lane& l, int64_t at) const;
@@ -188,16 +190,15 @@ private:
     Rect glyph_rect(const Lane& l, Pt pen, const G& g, int copy) const;
     void copies(const Lane& l, int64_t at, int& c0, int& c1) const;
     bool moved(const Lane& l, int64_t now) const;
+    Held* find(const Lane& l, const G& g);
     const GlyphRaster* hold(const Lane& l, const G& g, bool sync);
+    const GlyphRaster* held(const Lane& l, const G& g);
     void want(Lane& l, int64_t now);
-    void prune();
+    void prune(int64_t now);
     bool make_tile(Lane& l);
     std::unique_ptr<Image> shaded(const std::shared_ptr<const Backdrop>& b, std::unique_ptr<Image> reuse);
     void draw_ground(Canvas& c, Rect r, int64_t now);
     bool draw_lane(Canvas& c, Lane& l, Pt pen, Rect r, int64_t now);
-    fx lyric_alpha(int64_t now) const;
-    Rect lyric_band() const;
-    Rect clock_band() const;
     bool changed(int64_t now) const;
 
     Fonts& fonts_;
@@ -212,24 +213,21 @@ private:
     std::function<const Image*()> art_;
     uint32_t seed_ = 1;
     std::mt19937 rng_;
-    int scene_ = E;
+    int scene_ = E, pin_ = -1, walk_at_ = 0;
+    bool walk_ = false;
     int64_t scene_at_ = 0, gap_ = 0;
     bool after_change_ = false, latch_due_ = false;
     int64_t asked_at_ = -1;
     int64_t start_at_ = -1, ask_from_ = -1, ready_at_ = -1, light_at_ = -1, hold_at_ = -1, black_ = 0;
+    int64_t cut_due_ = -1, key_until_ = -1;
     std::weak_ptr<const Backdrop> src_, latched_;
     bool src_set_ = false;
     std::unique_ptr<Image> ground_;
     uint32_t builds_ = 0;
-    std::string clock_, clock_drawn_;
-    Line lyric_, lyric_old_;
-    bool lyric_on_ = false, drift_on_ = true;
-    int64_t lyric_at_ = -1000000;
-    int drawn_lyric_ = -1;
-    Stage drawn_stage_ = Stage::Off;
+    Stage drawn_stage_ = Stage::Scene;
     int drawn_scene_ = -1;
     int64_t drawn_scene_at_ = -1;
-    bool full_ = true, lyric_dirty_ = false, retry_ = false;
+    bool full_ = true;
 };
 
 }

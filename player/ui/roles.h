@@ -82,9 +82,6 @@ inline constexpr Role lockTitle = FD_ROLE_MIXED(lockTitle);
 inline constexpr Role lockArtist = FD_ROLE_MIXED(lockArtist);
 inline constexpr Role lockAlbum = FD_ROLE_MIXED(lockAlbum);
 #undef FD_ROLE_MIXED
-inline constexpr Role saverWord = FD_ROLE(saverWord, tok::tracking);
-inline constexpr Role saverTitle = FD_ROLE(saverTitle, tok::tracking);
-inline constexpr Role saverLabel = FD_ROLE(saverLabel, tok::tracking);
 inline constexpr Role saverFourth = FD_ROLE(saverFourth, tok::tracking);
 inline constexpr Role overlayNumber{tok::type_overlayNumber_size, weight_of(tok::type_overlayNumber_style), Case::Mixed,
                                     tok::overlayLit, tok::tracking};

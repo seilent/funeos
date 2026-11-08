@@ -260,7 +260,7 @@ template <class B> void mask_drop(B& l)
 
 template <class B, class Fn> void with_mask(B& l, Fn f)
 {
-    if constexpr (kPix16)
+    if constexpr (board::kMipPan)
         f(l.surface(), l.mask.data());
     else
         f(l.surface());

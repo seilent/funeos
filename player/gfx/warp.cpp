@@ -700,6 +700,11 @@ template void project<X888, Rows>(const SR&, Rect, const SR&, Rect, const Projec
 template void project_sprite<X888, Rows>(const SR&, Rect, const Projection&, uint32_t, SpriteT<X888, Rows>&);
 template void draw_sprite<X888, Rows>(CanvasT<X888, Rows>&, const SpriteT<X888, Rows>&, int);
 template void swivel<X888, Rows>(const SR&, const SR&, const SR&, const SwivelCol*, uint32_t, int, int, bool);
+template void project<X888, Rows>(const SR&, const uint8_t*, Rect, const SR&, Rect, const Projection&, uint32_t, int);
+template void project_sprite<X888, Rows>(const SR&, const uint8_t*, Rect, const Projection&, uint32_t,
+                                         SpriteT<X888, Rows>&);
+template void swivel<X888, Rows>(const SR&, const SR&, const uint8_t*, const SR&, const SwivelCol*, uint32_t, int, int,
+                                 bool);
 
 template void warp<R565, Rows>(const S16&, const S16&, const WarpRow*, uint32_t, int, bool, int, int, int);
 template void project<R565, Rows>(const S16&, const uint8_t*, Rect, const S16&, Rect, const Projection&, uint32_t, int);

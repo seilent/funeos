@@ -117,7 +117,7 @@ void exit_place(Fonts& f, const TextStyle& es, int& x64, int& base)
 
 void part_blit(const Surface& layer, uint8_t* mask, const Surface& dst, Rect r, fx s, int cx, int cy, int a)
 {
-    if constexpr (kPix16)
+    if constexpr (board::kMipPan)
         coverage_scaled(layer, (const uint8_t*)mask, dst, r, s, cx, cy, kWhite, a);
     else
         coverage_scaled(layer, dst, r, s, cx, cy, kWhite, a);
@@ -126,7 +126,7 @@ void part_blit(const Surface& layer, uint8_t* mask, const Surface& dst, Rect r, 
 void number_blit(const Surface& layer, uint8_t* mask, const Surface& dst, Rect r, fx s, int a)
 {
     int cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
-    if constexpr (kPix16)
+    if constexpr (board::kMipPan)
         coverage_scaled(layer, (const uint8_t*)mask, dst, r, s, cx, cy, kWhite, a);
     else
         coverage_scaled(layer, dst, r, s, cx, cy, kWhite, a);

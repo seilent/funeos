@@ -174,13 +174,15 @@ void blend_scaled_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const S
                 if (sc < 0)
                     continue;
                 T v = s[sc];
-                if constexpr (std::is_same_v<F, R565>) {
-                    if (m) {
-                        if (m[sc])
+                if (m) {
+                    if (m[sc]) {
+                        if constexpr (std::is_same_v<F, R565>)
                             row[x] = motion && a < 256 ? over_ground5(row[x], v, m[sc], key, alpha5(a))
-                                            : over_ground(row[x], v, m[sc], g, a);
-                        continue;
+                                                       : over_ground(row[x], v, m[sc], g, a);
+                        else
+                            row[x] = over_ground256(row[x], v, m[sc], key, a);
                     }
+                    continue;
                 }
                 if (v == key)
                     continue;
@@ -1112,7 +1114,7 @@ void coverage_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const Sur
                      int cx, int cy, uint32_t color, int a, bool motion)
 {
     prof::Scope ps(prof::Coverage);
-    coverage_impl(layer, std::is_same_v<F, R565> ? mask : nullptr, dst, p, scale, cx, cy, color, a, motion);
+    coverage_impl(layer, mask, dst, p, scale, cx, cy, color, a, motion);
 }
 
 bool homography_fx(const double* inv, HomographyFx& out)
@@ -1343,7 +1345,7 @@ void blend_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const Surfac
                   int cy, uint32_t ground, int a, bool motion)
 {
     prof::Scope ps(prof::BlendScaled);
-    blend_scaled_impl(layer, std::is_same_v<F, R565> ? mask : nullptr, dst, scale, cx, cy, ground, a, motion);
+    blend_scaled_impl(layer, mask, dst, scale, cx, cy, ground, a, motion);
 }
 
 template <class F, class L>

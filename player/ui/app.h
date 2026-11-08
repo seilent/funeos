@@ -790,6 +790,8 @@ public:
     std::string toast_text() const { return toast_.artist() + " / " + toast_.title(); }
     bool toast_track() const { return toast_.track(); }
     bool toast_pressed() const { return toast_.pressed(); }
+    bool toast_bottom() const { return toast_.bottom(); }
+    Rect toast_rect() const { return toast_.rect(); }
     bool guarded(PageId id) const { return id == PageId::Bt || id == PageId::UsbDac; }
     bool exit_gated(PageId id) const;
     bool bt_glyph() const { return bt_glyph_; }
@@ -1400,6 +1402,7 @@ private:
     bool open_copy() const;
     void copy_page(const Surface& shown, int64_t now);
     void begin_overlay(Over k, int64_t now);
+    Toast::Place toast_place() const;
     void lift_opener(int64_t now);
     bool over_motion() const { return bar_kind() && over_moving_; }
     bool confirm_dialog() const;
@@ -1748,7 +1751,6 @@ private:
     int64_t qp_changed_at_ = 0;
     int qp_renders_ = 0;
     bool qp_kept_ = false;
-    std::vector<SwivelCol> cols_;
     int touch_item_ = -1;
     LitRow home_lit_;
     Press home_press_;

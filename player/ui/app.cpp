@@ -295,7 +295,7 @@ const char* phase_name(Phase p)
 
 App::App(Fonts& fonts, TileCache& tiles)
     : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles, glyphs_), search_hub_(fonts, tiles, glyphs_, HubSet::Search),
-      cols_(kPortraitH), np_(fonts, tiles, glyphs_),
+      np_(fonts, tiles, glyphs_),
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
       saver_(fonts), lock_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), usb_dac_page_(fonts),
@@ -4825,6 +4825,8 @@ void App::begin_overlay(Over k, int64_t now)
     if (k == Over::Jump)
         jump_.set_bottom(bottom, ppu());
     over_closing_ = false;
+    if (toast_place() == Toast::Top)
+        toast_.to_top(now);
     over_moving_ = true;
     over_start_ = now;
     motion_begin(now);
@@ -17166,6 +17168,12 @@ void App::overlay_layer(int64_t now)
     }
 }
 
+Toast::Place App::toast_place() const
+{
+    bool over = (over_ == Over::Sheet || over_ == Over::Keyboard) && !over_closing_;
+    return over || phase_ == Phase::Np || phase_ == Phase::NpEnter ? Toast::Top : Toast::Bottom;
+}
+
 int App::overlay_dur() const
 {
     if (over_closing_ && back_ms_ >= 0)
@@ -17174,7 +17182,7 @@ int App::overlay_dur() const
         return ms(tok::motion_sheet);
     if (over_ == Over::Dialog || over_ == Over::Guard)
         return ms(over_closing_ ? tok::motion_dialogHide : tok::motion_dialog);
-    return ms(over_closing_ ? tok::motion_swivelOut : tok::motion_swivelIn);
+    return ms(over_closing_ ? tok::motion_jumpOut : tok::motion_jumpIn);
 }
 
 void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done, int r0, int r1)
@@ -17220,18 +17228,12 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
         });
     } else {
         int dur = overlay_dur();
-        bool out = over_closing_ && back_ms_ < 0;
-        fx t = over_closing_ && !out ? progress(back_ms_ - e, ms(tok::motion_swivelIn)) : progress(e, dur);
-        fx curved = out ? curve(Curve::ExpIn1, t) : curve(Curve::ExpOut6, t);
-        fx angle = out ? fx_mul(tok::motion_swivelAngle, curved) : -fx_mul(tok::motion_swivelAngle, kOne - curved);
-        fx v = out ? kOne - curved : curved;
+        bool back = over_closing_ && back_ms_ >= 0;
+        fx t = progress(e, dur);
+        fx v = back ? progress(back_ms_ - e, ms(tok::motion_jumpIn)) : over_closing_ ? kOne - t : t;
         done = e >= dur;
-        fx body = kOne - fx_mul(kOne - tok::motion_swivelDim, v);
-        fx base = kOne - fx_mul(body, kOne - v);
-        swivel_cols(angle, std_px(tok::motion_swivelHingeY), std_px(tok::motion_perspective), cols_.data());
-        with_mask(layer_[1], [&](const Surface& l, auto... m) {
-            swivel(page, l, m..., dst, cols_.data(), tok::color_bg, alpha256(base), alpha256(v), !done);
-        });
+        scrim(page, dst, tok::color_bg, 0, !done);
+        blend_shifted(layer, dst, kScreen, 0, alpha256(v), !done);
     }
 }
 
@@ -17670,6 +17672,8 @@ void App::frame_at(int64_t now, Presenter& p)
         }
         return;
     }
+    toast_.set_nav(nav_here());
+    toast_.set_place(toast_place(), now);
     if (qp_stale() && over_ == Over::None && !pan_moving_ && !pan_drag_ && (phase_ != Phase::Home || !qp_.pressed()))
         rebuild_quickplay();
     bool wanted = storage_wanted();

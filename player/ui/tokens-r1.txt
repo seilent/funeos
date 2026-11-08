@@ -714,6 +714,9 @@ motion.swivelDim 0.4 alpha
 motion.swivelHingeY 200 u
 motion.jumpHold 350 ms
 motion.jumpFade 380 ms
+motion.jumpIn 300 ms
+motion.jumpOut 180 ms
+jump.emptyAlpha 0.06 alpha
 motion.saver 380 ms
 motion.focusCursor 100 ms
 motion.focusAlpha 200 ms
@@ -794,6 +797,7 @@ motion.toastIn 350 ms
 motion.toastHold 3500 ms
 motion.toastOut 250 ms
 motion.toastTravel 40 u
+motion.toastRise 100 ms
 motion.lyricSlide 350 ms
 motion.listChange 220 ms
 motion.listChangeStagger 50 ms

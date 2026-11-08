@@ -230,7 +230,13 @@ private:
 
 class Toast {
 public:
+    enum Place { Top, Bottom };
     void show(int64_t now, const std::string& artist, const std::string& title, bool track = false);
+    bool placed() const { return placed_; }
+    bool bottom() const { return placed_ && place_ == Bottom; }
+    void set_place(Place p, int64_t now);
+    void to_top(int64_t now);
+    void set_nav(bool on) { nav_ = on; }
     void hide()
     {
         phase_ = Hidden;
@@ -277,6 +283,10 @@ private:
     Phase phase(int64_t now) const;
     fx eased(int64_t now) const;
     fx text_alpha(int64_t now) const;
+    int in_ms() const;
+    fx surface() const;
+    int surface_px() const;
+    int strip_y(fx e) const;
 
     Phase phase_ = Hidden;
     fx drawn_e_ = -1, drawn_ta_ = -1;
@@ -286,6 +296,8 @@ private:
     int64_t swap_at_ = -1;
     std::string artist_, title_, next_artist_, next_title_;
     bool track_ = false, next_track_ = false, target_ = false;
+    bool placed_ = false, nav_ = false;
+    Place place_ = Top;
     uint32_t shows_ = 0;
     Press press_;
 };

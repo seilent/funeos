@@ -9,6 +9,7 @@
 #include "../core/gesture.h"
 #include "../gfx/compose.h"
 #include "../gfx/xform.h"
+#include "navbar.h"
 #include "rows.h"
 #include "size.h"
 
@@ -1179,7 +1180,8 @@ void Toast::show(int64_t now, const std::string& artist, const std::string& titl
     }
     in_from_ = p == Out ? exp_out6_inverse(eased(now)) : 0;
     in_at_ = now;
-    hold_at_ = now + ms(tok::motion_toastIn) * (int64_t)(kOne - in_from_) / kOne;
+    placed_ = p == Out;
+    hold_at_ = now + in_ms() * (int64_t)(kOne - in_from_) / kOne;
     swap_at_ = -1;
     artist_ = artist;
     title_ = title;
@@ -1188,10 +1190,51 @@ void Toast::show(int64_t now, const std::string& artist, const std::string& titl
     phase_ = In;
 }
 
+void Toast::set_place(Place p, int64_t now)
+{
+    if (placed_ || phase(now) == Hidden)
+        return;
+    place_ = p;
+    placed_ = true;
+    in_at_ = now;
+    hold_at_ = now + in_ms() * (int64_t)(kOne - in_from_) / kOne;
+}
+
+void Toast::to_top(int64_t now)
+{
+    if (!bottom())
+        return;
+    if (phase(now) == In) {
+        in_from_ = std::min<fx>(kOne, in_from_ + progress(now - in_at_, in_ms()));
+        in_at_ = now;
+        place_ = Top;
+        hold_at_ = now + in_ms() * (int64_t)(kOne - in_from_) / kOne;
+        return;
+    }
+    place_ = Top;
+}
+
+int Toast::in_ms() const { return ms(place_ == Bottom ? tok::motion_toastRise : tok::motion_toastIn); }
+
+fx Toast::surface() const { return nav_ ? NavBar::top() : canvas_h(); }
+
+int Toast::surface_px() const { return nav_ ? NavBar::band().y0 : kPortraitH; }
+
+int Toast::strip_y(fx e) const
+{
+    if (bottom())
+        return surface_px() - px(sz().toastHeight) + fx_round(to_px(fx_mul(sz().toastTravel, kOne - e)));
+    return fx_round(to_px(fx_mul(-sz().toastTravel, kOne - e)));
+}
+
 Toast::Phase Toast::phase(int64_t now) const
 {
     if (phase_ == Hidden)
         return Hidden;
+    if (!placed_) {
+        int64_t life = ms(tok::motion_toastIn) + ms(tok::motion_toastHold) + ms(tok::motion_toastOut);
+        return now < in_at_ + life ? In : Hidden;
+    }
     int64_t hold_end = hold_at_ + ms(tok::motion_toastHold);
     if (now < hold_at_)
         return In;
@@ -1206,7 +1249,9 @@ fx Toast::eased(int64_t now) const
 {
     switch (phase(now)) {
     case In:
-        return curve(Curve::ExpOut6, std::min<fx>(kOne, in_from_ + progress(now - in_at_, ms(tok::motion_toastIn))));
+        if (!placed_)
+            return 0;
+        return curve(Curve::ExpOut6, std::min<fx>(kOne, in_from_ + progress(now - in_at_, in_ms())));
     case Hold:
         return kOne;
     case Out:
@@ -1250,6 +1295,10 @@ bool Toast::hit(int64_t now, fx x, fx y) const
     fx e = eased(now);
     if (e <= 0 || !track())
         return false;
+    if (bottom()) {
+        fx s = surface(), top = s - sz().toastHeight + fx_mul(sz().toastTravel, kOne - e);
+        return x >= 0 && x < canvas_w() && y >= top && y < s;
+    }
     fx top = fx_mul(-sz().toastTravel, kOne - e);
     return x >= 0 && x < canvas_w() && y >= top && y < top + sz().toastHeight;
 }
@@ -1257,12 +1306,17 @@ bool Toast::hit(int64_t now, fx x, fx y) const
 Rect Toast::rect() const
 {
     Scope scope(Fit::Page, "toast");
+    if (bottom()) {
+        int b = surface_px();
+        return {0, b - px(sz().toastHeight), kPortraitW, b};
+    }
     return {0, 0, kPortraitW, px(sz().toastHeight)};
 }
 
 void Toast::draw(Canvas& c, Fonts& f, int64_t now)
 {
     Scope scope(Fit::Page, "toast");
+    set_place(place_, now);
     if (swap_at_ >= 0 && now >= swap_at_ + ms(tok::motion_valueChange)) {
         artist_ = next_artist_;
         title_ = next_title_;
@@ -1276,8 +1330,10 @@ void Toast::draw(Canvas& c, Fonts& f, int64_t now)
     drawn_ta_ = ta;
     if (e <= 0)
         return;
-    int y = fx_round(to_px(fx_mul(-sz().toastTravel, kOne - e)));
+    int y = strip_y(e);
     Rect strip{0, y, kPortraitW, y + px(sz().toastHeight)};
+    if (bottom())
+        strip.y1 = std::min(strip.y1, surface_px());
     Rect keep = c.clip();
     c.blend(strip, tok::color_black, mul_a(e, tok::scrim_overlay_alpha));
     Rect clip = Rect{px(tok::edge), y, px(canvas_w() - tok::edge), strip.y1};

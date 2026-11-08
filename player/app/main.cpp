@@ -5765,7 +5765,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 s = 2600;
                 acts.push_back({s, [&](int t) { app.open_jump(t); }});
             }
-            fx rise = c == "sheet" ? tok::motion_sheet : c == "dialog" ? tok::motion_dialog : tok::motion_swivelIn;
+            fx rise = c == "sheet" ? tok::motion_sheet : c == "dialog" ? tok::motion_dialog : tok::motion_jumpIn;
             in = fwd ? -1 : s + ix(rise) * n / 100;
             if (in >= 0 && c == "grid")
                 swipe(in);

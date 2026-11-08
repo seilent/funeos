@@ -685,7 +685,7 @@ void JumpGrid::draw_cell(Canvas& c, Fonts& f, int i, int64_t now)
     Rect keep = c.clip();
     c.set_clip(z.rect(t).intersect(keep));
     f.draw(c, ls, l, (t.x1 - px(tok::letterInsetX)) * 64 - w, t.y1 - px(tok::letterInsetBaseline), kWhite,
-           alpha256(avail_[i] ? letter_role().alpha : tok::alpha_low), z);
+           alpha256(avail_[i] ? letter_role().alpha : tok::jump_emptyAlpha), z);
     c.set_clip(keep);
 }
 

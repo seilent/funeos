@@ -164,7 +164,7 @@ Touch, on every device:
 | Plus or minus on a value | Step it. Exit keeps it, long press on the number to type it |
 | Volume overlay | Slide up or down for volume, plus or minus to step it. Play/pause, previous and next on the middle row, slide sideways on it to seek. An edge swipe doesn't go back while it's up. Tap elsewhere to close |
 | Page title tap | Back. Up one folder in folders |
-| Track toast tap | Now playing |
+| Track toast tap (the strip at the bottom) | Now playing |
 
 HiBy R1:
 

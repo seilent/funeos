@@ -72,6 +72,7 @@ void TrackRows::fill(int row, Row& out) const
 {
     const LibTrack& t = s->track(tracks[row]);
     out.kind = Row::Item;
+    out.lib_sub = true;
     out.number = std::to_string(row + 1);
     out.primary = s->str(t.title);
     if (mode == Mode::Album) {

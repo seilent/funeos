@@ -139,6 +139,9 @@ private:
 };
 
 int row_title_x64(Fonts& f, const Row& r, bool ring);
+int collection_base(int top, const TextStyle& name);
+int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name);
+int row_thumbs_top(const Row& r, int top);
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false,
                    fx press = kOne);
 bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look);

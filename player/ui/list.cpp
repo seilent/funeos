@@ -404,6 +404,8 @@ Row& ListView::slot(int row)
     pick->gen = gen_;
     pick->ncells = 0;
     pick->count_line = pick->accent = pick->bold = pick->ring = false;
+    pick->collection = pick->lib_sub = false;
+    pick->thumbs = nullptr;
     pick->primary.clear();
     pick->secondary.clear();
     pick->number.clear();

@@ -15,7 +15,10 @@ namespace {
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int std64(fx u) { return (std_to_px(u) + 512) >> 10; }
 
-const Role& primary_role(const Row& r) { return r.bold ? sz().listPlaylist : sz().listPrimary; }
+const Role& primary_role(const Row& r)
+{
+    return r.collection ? role::listCollection : r.bold ? sz().listPlaylist : sz().listPrimary;
+}
 
 const Role& secondary_role(const Row& r) { return r.count_line || r.bold ? sz().listCount : sz().listSecondary; }
 
@@ -60,6 +63,8 @@ int number_column64(Fonts& f, size_t digits)
 
 int row_title_x64(Fonts& f, const Row& r, bool ring)
 {
+    if (r.collection && ring)
+        return to64(tok::rowCollectionTextX);
     if (ring)
         return to64(tok::hubEdge + sz().songIndent);
     if (!r.number.empty())
@@ -309,29 +314,47 @@ void PivotMotion::blend_row(const Surface& layer, Canvas& c, Rect clip, pos64 y,
     blend_band(layer, c.surface(), Rect{0, y0, kPortraitW, y1}.intersect(clip), dx, alpha256(p));
 }
 
+int collection_base(int top, const TextStyle& name)
+{
+    return top + px(tok::rowTextInset) + fx_round(fx_mul(tok::capHeight, fx_int(name.px)));
+}
+
+int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name)
+{
+    int h = px(r.collection ? tok::rowCollection : sz().rowHeight);
+    if (r.collection)
+        return collection_base(top, name);
+    if (!r.secondary.empty())
+        return top + px(sz().rowTextInset) + f.ascent(name.px);
+    return top + (h - f.ascent(name.px) - f.descent(name.px)) / 2 + f.ascent(name.px);
+}
+
+int row_thumbs_top(const Row& r, int top) { return collection_base(top, primary_role(r).style()) + px(tok::rowThumbDrop); }
+
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused, fx press)
 {
     bool ok = true;
-    int h = px(sz().rowHeight);
+    int h = px(r.collection ? tok::rowCollection : sz().rowHeight);
     int right = px(canvas_w() - tok::hubEdge);
     Rect band{0, top, kPortraitW, top + h};
     if (r.kind == Row::Divider) {
+        int d = px(r.collection ? tok::dividerTileCollection : tok::dividerTile), x = px(tok::hubEdge);
+        Rect t{x, top + (h - d) / 2, x + d, top + (h - d) / 2 + d};
+        draw_letter_tile(c, t, px(tok::letterTileBorder), alpha256(tok::letterTileBorderAlpha), {});
         TextStyle st = divider_role().style();
-        return draw_clipped(c, f, st, r.primary, to64(tok::hubEdge), top + h - px(tok::letterInsetBaseline),
-                            alpha256(divider_role().alpha), band);
+        int w = f.width64(st, r.primary.c_str());
+        return draw_clipped(c, f, st, r.primary, (t.x1 - px(tok::letterInsetX)) * 64 - w,
+                            t.y1 - px(tok::letterInsetBaseline), alpha256(divider_role().alpha), band);
     }
     Zoom z{press, kPortraitW * 32, top * 64 + h * 32};
     TextStyle ps = primary_role(r).style();
     const Role& sr = secondary_role(r);
     TextStyle ss = sr.style();
-    int base;
-    if (!r.secondary.empty())
-        base = top + px(sz().rowTextInset) + f.ascent(ps.px);
-    else
-        base = top + (h - f.ascent(ps.px) - f.descent(ps.px)) / 2 + f.ascent(ps.px);
+    int base = list_row_base(f, r, top, ps);
     int x64 = row_title_x64(f, r, r.ring && g);
     if (r.ring && g) {
-        int d = px(sz().rowRing), cx = px(tok::hubEdge) + d / 2, cy = top + h / 2;
+        int d = px(r.collection ? tok::rowPlayRing : sz().rowRing);
+        int cx = r.collection ? px(tok::rowPlayRingX) : px(tok::hubEdge) + d / 2, cy = top + h / 2;
         bool lit = r.ring_toggle ? r.ring_on : focused;
         int a = alpha256(lit ? tok::alpha_full : tok::alpha_mid);
         int stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle);
@@ -396,7 +419,8 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     c.set_clip(keep);
     if (!r.secondary.empty()) {
         int sb = top + h - px(sz().rowTextInset) - f.descent(ss.px);
-        ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sr.alpha), Rect{x64 >> 6, top, right, top + h}, z) && ok;
+        fx sa = r.lib_sub ? role::listLibSecondary.alpha : sr.alpha;
+        ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sa), Rect{x64 >> 6, top, right, top + h}, z) && ok;
     }
     return ok;
 }
@@ -411,10 +435,9 @@ bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle&
     const Row& r = v.slot(row);
     if (r.kind != Row::Item || r.accent || r.primary.empty())
         return false;
-    int top = (int)((((y * ppu()) >> kFxBits) + kHalf) >> kFxBits), h = px(sz().rowHeight);
+    int top = (int)((((y * ppu()) >> kFxBits) + kHalf) >> kFxBits);
     st = primary_role(r).style();
-    int base_px = !r.secondary.empty() ? top + px(sz().rowTextInset) + f.ascent(st.px)
-                                       : top + (h - f.ascent(st.px) - f.descent(st.px)) / 2 + f.ascent(st.px);
+    int base_px = list_row_base(f, r, top, st);
     int x64 = row_title_x64(f, r, r.ring), right = px(canvas_w() - tok::hubEdge);
     if (!r.trailing.empty())
         right = ((right * 64 - f.width64(count_role().style(), r.trailing.c_str())) >> 6) - px(tok::gutter);

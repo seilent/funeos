@@ -1,6 +1,8 @@
 #include "hub.h"
 
 #include <algorithm>
+#include <cstdlib>
+#include <unordered_map>
 
 #include "../core/log.h"
 #include "../lib/library.h"
@@ -117,7 +119,7 @@ protected:
 class ArtistModel : public Sectioned {
 public:
     ArtistModel(std::shared_ptr<const Snapshot> s, const Playing* np, std::shared_ptr<const SearchHits> h = nullptr)
-        : Sectioned(std::move(s)), lit_(np)
+        : Sectioned(std::move(s)), lit_(np), collection_(!h)
     {
         int prev = -1;
         uint32_t n = h ? (uint32_t)h->artists.size() : s_->artists();
@@ -130,6 +132,7 @@ public:
     {
         HubRow h = rows_[row];
         uint32_t v = h.v;
+        out.collection = collection_;
         if (h.div) {
             out.kind = Row::Divider;
             out.primary = section_letter((int)v);
@@ -138,9 +141,25 @@ public:
         const LibArtist& a = s_->artist(v);
         out.kind = Row::Item;
         out.primary = s_->str(a.name);
+        out.accent = lit_ && lit_->artist(v);
+        if (collection_) {
+            out.ring = true;
+            out.thumbs = &albums_of(v);
+            return;
+        }
         out.secondary = count_label(a.albums, "album", "albums") + ", " + count_label(a.count, "song", "songs");
         out.count_line = true;
-        out.accent = lit_ && lit_->artist(v);
+    }
+    bool collection() const override { return collection_; }
+    bool tracks(int row, int, std::vector<uint32_t>& out, uint32_t& start) const override
+    {
+        if (row < 0 || row >= count() || rows_[row].div)
+            return false;
+        const LibArtist& a = s_->artist(rows_[row].v);
+        for (uint32_t k = 0; k < a.count; k++)
+            out.push_back(s_->artist_track(a.first + k));
+        start = 0;
+        return !out.empty();
     }
     uint64_t key(int row, int) const override
     {
@@ -164,7 +183,17 @@ public:
     }
 
 private:
+    const std::vector<uint32_t>& albums_of(uint32_t v) const
+    {
+        auto it = albums_.find(v);
+        if (it == albums_.end())
+            it = albums_.emplace(v, artist_albums(*s_, v)).first;
+        return it->second;
+    }
+
     const Playing* lit_;
+    bool collection_;
+    mutable std::unordered_map<uint32_t, std::vector<uint32_t>> albums_;
 };
 
 class SongModel : public Sectioned {
@@ -191,6 +220,7 @@ public:
         out.number = std::to_string(v + 1);
         out.primary = s_->str(t.title);
         out.secondary = s_->str(t.artist);
+        out.lib_sub = !hits_;
         out.accent = player_ && player_->track() == at(v);
     }
     uint64_t key(int row, int) const override
@@ -358,6 +388,7 @@ public:
     {
         HubRow h = rows_[row];
         uint32_t v = h.v;
+        out.collection = true;
         if (h.div) {
             out.kind = Row::Divider;
             out.primary = section_letter((int)v);
@@ -365,10 +396,12 @@ public:
         }
         out.kind = Row::Item;
         out.bold = true;
+        out.ring = true;
         out.primary = s_->str(list_->rows[v].name);
-        out.secondary = count_label(list_->rows[v].count, "song", "songs");
+        out.thumbs = v < list_->albums.size() ? &list_->albums[v] : nullptr;
         out.accent = lit_ && lit_->genre(list_->rows[v].name);
     }
+    bool collection() const override { return true; }
     uint64_t key(int row, int) const override
     {
         HubRow h = rows_[row];
@@ -406,6 +439,7 @@ public:
     int row_of(int) const override { return -1; }
     int section_at(int, int) const override { return 0; }
     bool is_letter(int, int) const override { return false; }
+    bool collection() const override { return true; }
     bool tracks(int row, int, std::vector<uint32_t>& out, uint32_t& start) const override
     {
         const Playlist* p = rows.list(row);
@@ -479,6 +513,7 @@ public:
         out.number = std::to_string(k + 1);
         out.primary = s_->str(t.title);
         out.secondary = s_->str(t.artist);
+        out.lib_sub = true;
         out.accent = player_ && player_->track() == i;
     }
     uint64_t key(int row, int) const override
@@ -657,8 +692,8 @@ void Hub::build(int64_t now, const uint64_t* keys)
     for (int i = 0; i < pivots(); i++) {
         bool grid = grid_pivot(i);
         if (!models_[i]) {
-            panes_[i].attach(next[i].get(), grid ? kept_u(tok::tileRowPitch) : sz().rowHeight, tok::page_contentTop,
-                             content_bottom());
+            fx pitch = grid ? kept_u(tok::tileRowPitch) : next[i]->collection() ? tok::rowCollection : sz().rowHeight;
+            panes_[i].attach(next[i].get(), pitch, tok::page_contentTop, content_bottom());
             panes_[i].press_rows = true;
             if (grid) {
                 panes_[i].cell_h = kept_u(tok::tileCellH);
@@ -938,6 +973,29 @@ int64_t Hub::scan_wake() const
     return scan_shown() && found_ != found_drawn_ ? scan_at_ + (tok::motion_progress >> kFxBits) : -1;
 }
 
+void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& rank, fx press)
+{
+    int side = std_px(tok::rowThumb), gap = std_px(tok::rowThumbGap), h = px(tok::rowCollection);
+    int x = row_title_x64(fonts_, r, true) >> 6, y = row_thumbs_top(r, top), right = px(canvas_w() - tok::edge);
+    int slots = std::max(0, (right - x + gap) / (side + gap)), misses = 0;
+    Zoom z{press, kPortraitW * 32, top * 64 + h * 32};
+    ListView& pane = panes_[pivot_];
+    for (uint32_t album : *r.thumbs) {
+        if (x + side > right)
+            break;
+        CoverTile cover = CoverTile::Wait;
+        const Image* img = tiles_.get_list(album, side, &pane, now, rank++, &cover);
+        if (cover == CoverTile::None) {
+            if (++misses >= slots)
+                break;
+            continue;
+        }
+        if (img)
+            draw_art_tile(c, img, Rect{x, y, x + side, y + side}, 0, z);
+        x += side + gap;
+    }
+}
+
 void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     Rect area{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())};
@@ -976,9 +1034,10 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
             pos64 bar = (pos64)tok::page_contentTop + pane.bar_top(now) - pane.offset();
             int by = px64(bar);
             c.fill({px(tok::hubEdge - tok::focus_barOffset), by, px(tok::hubEdge - tok::focus_barOffset + tok::focus_barWidth),
-                    by + px(sz().rowHeight)},
+                    by + px(pane.pitch())},
                    kWhite);
         }
+        int thumb_rank = 0;
         for (int r = first; r <= last; r++) {
             pos64 top = (pos64)tok::page_contentTop + (pos64)r * pane.pitch() - pane.offset();
             Row& row = pane.slot(r);
@@ -1000,6 +1059,8 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
                                              : pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
                                     !hide_focus && r == pane.focus_row(), pane.press_draw(r, 0, now)))
                 retry_ = true;
+            if (!grid && row.kind == Row::Item && row.thumbs)
+                draw_row_thumbs(c, row, px64(top), now, thumb_rank, pane.press_draw(r, 0, now));
         }
         if (grid && pane.slow()) {
             int tile = std_px(tok::gridTile), rank = (last - first + 1) * cols;
@@ -1011,6 +1072,8 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
                         tiles_.ask(album, tile, rank + (i - 1) * cols + col);
                 }
         }
+        if (!grid && thumb_rank > 0)
+            tiles_.keep(&pane, kPivotNames[pivot_], now, pane.offset(), !pane.moving());
         if (grid) {
             const char* name = set_ == HubSet::Search ? "search albums" : "albums";
             tiles_.keep(&pane, name, now, pane.offset(), !pane.moving());
@@ -1393,7 +1456,10 @@ Hub::Act Hub::event(const Event& e, int64_t now)
                 return Act::None;
             if (set_ == HubSet::Search && r == 0)
                 return Act::Query;
-            return m->is_letter(r, c) ? Act::Jump : Act::Select;
+            if (m->is_letter(r, c))
+                return Act::Jump;
+            bool ring = m->collection() && pane.slot(r).ring;
+            return ring && std::abs(e.x - tok::rowPlayRingX) * 2 <= tok::rowPlayRing ? Act::Ring : Act::Select;
         }
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
         int64_t slop = std_u(tok::touchSlop);

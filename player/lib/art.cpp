@@ -51,13 +51,13 @@ static_assert(kArtArena == 4234924 && kBtArtArena == 1089196, "art arenas");
 static_assert(kArtArena == 4u << 20 && kBtArtArena == 1u << 20, "art arenas");
 #endif
 #ifdef FD_BOARD_R1
-static_assert(kThumbSizes[0] == 232 && kThumbSizes[4] == 130, "thumbnail sizes");
+static_assert(kThumbSizes[0] == 232 && kThumbSizes[4] == 40 && kThumbSizes[5] == 130, "thumbnail sizes");
 #elif defined(FD_BOARD_V1)
-static_assert(kThumbSizes[0] == 116 && kThumbSizes[4] == 65, "thumbnail sizes");
+static_assert(kThumbSizes[0] == 116 && kThumbSizes[4] == 20 && kThumbSizes[5] == 65, "thumbnail sizes");
 #elif defined(FD_BOARD_A105)
-static_assert(kThumbSizes[0] == 348 && kThumbSizes[4] == 195, "thumbnail sizes");
+static_assert(kThumbSizes[0] == 348 && kThumbSizes[4] == 60 && kThumbSizes[5] == 195, "thumbnail sizes");
 #else
-static_assert(kThumbSizes[0] == 174 && kThumbSizes[4] == 98, "thumbnail sizes");
+static_assert(kThumbSizes[0] == 174 && kThumbSizes[4] == 30 && kThumbSizes[5] == 98, "thumbnail sizes");
 #endif
 
 int64_t mono_ns()
@@ -1255,6 +1255,7 @@ template <class F, class L> void thumb_image(const void* rot, int px, ImageT<F, 
 {
     const uint8_t* src = (const uint8_t*)rot;
     out.w = out.h = px;
+    out.mem.reserve(thumb_pixels(px));
     out.mem.resize((size_t)px * px);
     if constexpr (std::is_same_v<F, X888> && std::is_same_v<L, Rot>) {
         memcpy(out.mem.data(), src, out.mem.size() * 4);
@@ -3752,6 +3753,46 @@ void ArtService::recover()
     remove_tmp(root_ + "/tmp");
 }
 
+bool ArtService::derive_row(const ArtSource& s, const Job& j, bool show, bool ahead, ArtPath path)
+{
+    constexpr int from = kThumbSizes[5], to = kThumbSizes[4];
+    if (j.px != to)
+        return false;
+    std::vector<uint8_t> b;
+    ImageT<X888, Rows> big;
+    if (!read_file(thumb_path(root_, from, s.id), b, kThumbHead + (size_t)from * from * 4) ||
+        !thumb_decode(b, s, from, big))
+        return false;
+    std::vector<uint32_t> acc((size_t)to * to * 3), small((size_t)to * to);
+    std::vector<uint16_t> cx(to), cy(to);
+    downscale(big.mem.data(), from, to, acc.data(), cx.data(), cy.data(), small.data());
+    Thumbs th;
+    th.want = 1u << 4;
+    th.px[4] = to;
+    rotate(small.data(), to, th.mem[4]);
+    bool writable;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        writable = writable_;
+    }
+    if (writable)
+        write_thumbs(s, th, false, nullptr);
+    if (!show)
+        return true;
+    ArtResult res;
+    res.id = j.src.id;
+    res.key = j.key;
+    res.px = j.px;
+    res.ahead = ahead;
+    res.gen = j.gen;
+    res.preload = j.pre;
+    res.path = path;
+    res.ok = true;
+    thumb_image(th.mem[4].data(), to, res.img);
+    post(std::move(res));
+    return true;
+}
+
 bool ArtService::try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show, bool ahead, ArtPath path)
 {
     ArtResult res;
@@ -3854,6 +3895,10 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     if (alt && try_hit(src, j, timed ? t0 : 0, !fill, ahead, other)) {
         posted();
         slow_hit(src);
+        return;
+    }
+    if (thumbs && derive_row(src, j, !fill, ahead, alt ? other : own)) {
+        posted();
         return;
     }
     if (thumbs && serve_write(src, j, fill, first, ahead)) {

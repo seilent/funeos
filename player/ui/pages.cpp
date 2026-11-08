@@ -23,6 +23,7 @@ void PlaylistRows::fill(int row, Row& out) const
 {
     out.kind = Row::Item;
     out.bold = true;
+    out.collection = true;
     if (row == 0) {
         out.primary = "now playing";
         out.secondary = songs_label(player ? player->slots() : 0);
@@ -82,7 +83,7 @@ int PlaylistsPage::swap_ms() { return tok::motion_valueChange >> kFxBits; }
 void PlaylistsPage::start()
 {
     chrome_.measure(fonts_, "playlists", {});
-    list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, content_bottom());
+    list_.attach(&rows_, tok::rowCollection, tok::queueRowsTop, content_bottom());
     list_.press_rows = true;
 }
 

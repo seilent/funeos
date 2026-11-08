@@ -26,6 +26,7 @@ public:
     virtual int row_of(int section) const = 0;
     virtual int section_at(int row, int col) const = 0;
     virtual bool is_letter(int row, int col) const = 0;
+    virtual bool collection() const { return false; }
     virtual int col_of(int section) const
     {
         (void)section;
@@ -72,7 +73,7 @@ class Player;
 
 class Hub {
 public:
-    enum class Act { None, Back, Jump, Select, Query };
+    enum class Act { None, Back, Jump, Select, Query, Ring };
 
     Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set = HubSet::Music);
     ~Hub();
@@ -233,6 +234,7 @@ private:
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
     Thumb thumb(int64_t now);
+    void draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& rank, fx press);
     void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now, int rank,
                        uint32_t hidden);
     bool grid_pivot(int p) const { return p == album_pivot(); }

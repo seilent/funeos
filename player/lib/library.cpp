@@ -12,6 +12,7 @@
 #include <sys/eventfd.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <unordered_map>
 
 #include "../core/log.h"
 #include "../ui/tokens.h"
@@ -815,8 +816,25 @@ std::shared_ptr<const GenreList> genre_list(const std::shared_ptr<const Snapshot
 {
     auto l = std::make_shared<GenreList>();
     l->snap = s;
-    if (s)
-        l->rows = genres(*s);
+    if (!s)
+        return l;
+    l->rows = genres(*s);
+    l->albums.resize(l->rows.size());
+    std::unordered_map<uint32_t, size_t> at;
+    for (size_t i = 0; i < l->rows.size(); i++)
+        at[l->rows[i].name] = i;
+    for (uint32_t i = 0; i < s->albums(); i++) {
+        uint32_t a = s->album_order(i);
+        const LibAlbum& al = s->album(a);
+        for (uint32_t k = 0; k < al.count; k++) {
+            auto it = at.find(s->track(s->album_track(al.first + k)).genre);
+            if (it == at.end())
+                continue;
+            std::vector<uint32_t>& v = l->albums[it->second];
+            if (v.empty() || v.back() != a)
+                v.push_back(a);
+        }
+    }
     return l;
 }
 
@@ -838,6 +856,20 @@ std::vector<uint32_t> genre_tracks(const Snapshot& s, uint32_t name)
         uint32_t t = s.song_order(i);
         if (s.track(t).genre == name)
             out.push_back(t);
+    }
+    return out;
+}
+
+std::vector<uint32_t> artist_albums(const Snapshot& s, uint32_t artist)
+{
+    std::vector<uint32_t> out;
+    if (artist >= s.artists())
+        return out;
+    const LibArtist& a = s.artist(artist);
+    for (uint32_t k = 0; k < a.count; k++) {
+        uint32_t al = s.track(s.artist_track(a.first + k)).album;
+        if (al < s.albums() && std::find(out.begin(), out.end(), al) == out.end())
+            out.push_back(al);
     }
     return out;
 }

@@ -929,6 +929,7 @@ private:
     void pop_page(int64_t now, bool morph = true);
     void settle_phase();
     void hub_select(int64_t now);
+    void hub_ring(int64_t now);
     Hub& hub_at(PageId id) { return id == PageId::Search ? search_hub_ : hub_; }
     const Hub& hub_at(PageId id) const { return id == PageId::Search ? search_hub_ : hub_; }
     static bool hub_page(PageId id) { return id == PageId::Hub || id == PageId::Search; }

@@ -12,8 +12,8 @@ namespace {
 
 constexpr size_t kTrackSources = 64;
 constexpr int kThumbMin = *std::min_element(std::begin(kThumbSizes), std::end(kThumbSizes));
-static_assert(!board::kMem.ledger || (size_t)kThumbMin * kThumbMin * sizeof(Pix) >= kOwnMapBytes,
-              "every thumbnail size is page backed on ledger boards");
+static_assert(!board::kMem.ledger || thumb_pixels(kThumbMin) * sizeof(Pix) >= kOwnMapBytes,
+              "every thumbnail image is page backed on ledger boards");
 static_assert(!board::kArtPreload || board::kMem.tiles > kPreloadReserve, "a preload board has a preload share");
 constexpr size_t kPreloadShare = board::kMem.tiles - kPreloadReserve;
 constexpr size_t kGridBytes = (size_t)std_px(tok::gridTile) * std_px(tok::gridTile) * sizeof(Pix);

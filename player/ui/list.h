@@ -26,6 +26,8 @@ struct Row {
     std::string primary, secondary, number, trailing;
     bool count_line = false, accent = false, bold = false, ring = false;
     bool ring_toggle = false, ring_on = false, ring_bare = false, hide = false;
+    bool collection = false, lib_sub = false;
+    const std::vector<uint32_t>* thumbs = nullptr;
     const char* glyph = "play";
     int arc = 0, level = -1;
     fx ring_scale = kOne;

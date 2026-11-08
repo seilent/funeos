@@ -3951,6 +3951,16 @@ void App::turn_reverse(int64_t now)
     full_ = page_full_ = true;
 }
 
+void App::hub_ring(int64_t now)
+{
+    Kind k;
+    uint32_t idx;
+    if (hub_at(top()).target(k, idx) && k == Kind::Artist)
+        hub_play(now);
+    else
+        hub_select(now);
+}
+
 void App::hub_select(int64_t now)
 {
     Kind k;
@@ -12132,6 +12142,9 @@ void App::handle(Event e, int64_t now)
             break;
         case Hub::Act::Select:
             hub_select(now);
+            break;
+        case Hub::Act::Ring:
+            hub_ring(now);
             break;
         case Hub::Act::Query:
             search_keyboard(now);

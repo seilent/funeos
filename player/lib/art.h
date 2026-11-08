@@ -32,10 +32,14 @@ class Persist;
 class Snapshot;
 
 constexpr int kArtMaxWidth = 8192;
-constexpr int kThumbSizes[] = {std_px(tok::tileL), std_px(tok::qpTile), std_px(tok::npArt), std_px(tok::saverArt),
-                               std_px(tok::gridTile)};
+constexpr int kThumbSizes[] = {std_px(tok::tileL),    std_px(tok::qpTile),   std_px(tok::npArt),
+                               std_px(tok::saverArt), std_px(tok::rowThumb), std_px(tok::gridTile)};
 constexpr int kThumbCount = (int)(sizeof kThumbSizes / sizeof kThumbSizes[0]);
 constexpr int kThumbMax = *std::max_element(std::begin(kThumbSizes), std::end(kThumbSizes));
+constexpr size_t thumb_pixels(int px)
+{
+    return board::kMem.ledger ? std::max((size_t)px * px, kOwnMapBytes / sizeof(Pix)) : (size_t)px * px;
+}
 constexpr size_t thumb_work(int top)
 {
     int most = 0;
@@ -452,6 +456,7 @@ private:
     void stop_ahead_locked();
     void drop_ahead_locked();
     bool stale(int fd, const ArtSource& s) const;
+    bool derive_row(const ArtSource& s, const Job& j, bool show, bool ahead, ArtPath path);
     bool try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show = true, bool ahead = false,
                  ArtPath path = ArtPath::Card);
     bool is_bad(const ArtSource& s) const;

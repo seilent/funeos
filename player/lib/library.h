@@ -30,10 +30,12 @@ struct Genre {
 
 std::vector<Genre> genres(const Snapshot& s);
 std::vector<uint32_t> genre_tracks(const Snapshot& s, uint32_t name);
+std::vector<uint32_t> artist_albums(const Snapshot& s, uint32_t artist);
 
 struct GenreList {
     std::weak_ptr<const Snapshot> snap;
     std::vector<Genre> rows;
+    std::vector<std::vector<uint32_t>> albums;
 };
 
 std::shared_ptr<const GenreList> genre_list(const std::shared_ptr<const Snapshot>& s);

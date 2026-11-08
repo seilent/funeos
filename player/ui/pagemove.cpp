@@ -13,6 +13,13 @@ int ms(int32_t t) { return t >> kFxBits; }
 
 bool on(const char* mode, const char* want) { return std::strcmp(mode, want) == 0; }
 
+ContentForm form_of(const char* mode)
+{
+    return on(mode, "step") ? ContentForm::Step : on(mode, "rest") ? ContentForm::Rest : ContentForm::Zoom;
+}
+
+constexpr int kTail = 17;
+
 }
 
 fx Leg::at(int64_t e) const
@@ -31,13 +38,13 @@ MoveForms MoveForms::board()
 {
     MoveForms f;
     f.leave_fade = on(tok::motion_leaveFade, "fade");
-    f.content = on(tok::motion_contentZoom, "step")   ? ContentForm::Step
-                : on(tok::motion_contentZoom, "rest") ? ContentForm::Rest
-                                                      : ContentForm::Zoom;
+    f.content = form_of(tok::motion_contentZoom);
     f.chrome_slide = on(tok::motion_chromeSlide, "slide");
     f.header_zoom = on(tok::motion_headerForm, "zoom");
     f.t3m_fade = on(tok::motion_t3mForm, "fade");
     f.word_morph = on(tok::motion_wordForm, "morph");
+    f.hub_rows = form_of(tok::motion_contentHubRows);
+    f.page_rows = form_of(tok::motion_contentPageRows);
     return f;
 }
 
@@ -49,10 +56,24 @@ const Leg* PageMove::leg(Part p, Prop q) const
     return nullptr;
 }
 
+fx PageMove::eval(const Leg& l, int64_t e) const
+{
+    if (held(l.part)) {
+        if (l.part != Part::Word && l.part != Part::LeaveWord)
+            return base_[(int)l.part][(int)l.prop];
+        return l.at(std::min<int64_t>(e, (int64_t)l.delay - 1));
+    }
+    if (tied_ >> (int)l.part & 1 && (held(Part::Word) || held(Part::LeaveWord)))
+        return l.at(std::min<int64_t>(e, (int64_t)l.delay - 1));
+    if (l.part == Part::Leave && held(Part::Content))
+        return l.at(std::min<int64_t>(e, l.dur > kTail ? l.end() - kTail : (int64_t)l.delay - 1));
+    return l.at(e);
+}
+
 fx PageMove::at(Part p, Prop q, int64_t t) const
 {
     const Leg* l = leg(p, q);
-    return l ? l->at(t - t0_) : base_[(int)p][(int)q];
+    return l ? eval(*l, t - t0_) : base_[(int)p][(int)q];
 }
 
 bool PageMove::moving(Part p, int64_t t) const
@@ -108,6 +129,133 @@ void PageMove::finish()
     for (const Leg& l : legs_)
         end = std::max(end, (int)l.end());
     end_ = end;
+    if (end_at_ > 0)
+        end_ = std::max(swap_, end_at_);
+}
+
+int PageMove::word_legs(WordLeg k, const MoveEnds& e, int delay)
+{
+    auto box = [&](Part p, fx s0, fx s1, fx x0, fx x1, fx y0, fx y1, int sd, int sl, int xd, int xl, int yd, int yl,
+                   Curve sc, Curve xc, Curve yc) {
+        if (!morph_)
+            return;
+        ramp(p, Prop::S, s0, s1, delay + sd, sl, sc);
+        ramp(p, Prop::X, x0, x1, delay + xd, xl, xc);
+        ramp(p, Prop::Y, y0, y1, delay + yd, yl, yc);
+    };
+    auto pair = [&](int sd, int sl, int xd, int xl, int yd, int yl, Curve sc, Curve xc, Curve yc, int ad, int al) {
+        for (Part p : {Part::LeaveWord, Part::Word})
+            box(p, e.morph_s0, e.morph_s1, e.morph_x0, e.morph_x1, e.morph_y0, e.morph_y1, sd, sl, xd, xl, yd, yl, sc,
+                xc, yc);
+        ramp(Part::LeaveWord, Prop::A, kOne, 0, delay + ad, al, Curve::Linear);
+        ramp(Part::Word, Prop::A, 0, kOne, delay + ad, al, Curve::Linear);
+        return delay + std::max({sd + sl, xd + xl, yd + yl, ad + al});
+    };
+    auto word = [&](int sd, int sl, int xd, int xl, int yd, int yl, Curve sc, Curve xc, Curve yc, int out) {
+        box(Part::Word, e.word_s0, e.word_s1, e.word_x0, e.word_x1, e.word_y0, e.word_y1, sd, sl, xd, xl, yd, yl, sc, xc,
+            yc);
+        step(Part::Word, Prop::A, kOne, 0, delay + out);
+    };
+    int t4md = ms(tok::motion_t4mDelay);
+    switch (k) {
+    case WordLeg::HomeOpen: {
+        int wl = ms(tok::motion_t2Word), bd = ms(tok::motion_t2BaseDelay), bl = ms(tok::motion_t2Base);
+        int end = std::max(wl, bd + bl);
+        word(0, wl, bd, bl, bd, bl, Curve::WordOpen, Curve::EaseOut, Curve::EaseOut, end);
+        return delay + end;
+    }
+    case WordLeg::HomeBack: {
+        int sd = e.retarget ? 0 : ms(tok::motion_t4hWordDelay), bl = ms(tok::motion_t4hBox);
+        int sl = ms(tok::motion_t4hWordDelay) + ms(tok::motion_t4hWord) - sd;
+        word(sd, sl, 0, bl, 0, bl, Curve::PowOut15, Curve::PowOut15, Curve::PowOut15,
+             ms(tok::motion_t4hSwap) + ms(tok::motion_t4hItems));
+        return delay + std::max(sd + sl, bl);
+    }
+    case WordLeg::Push:
+        if (e.morph_kind == MorphKind::Row) {
+            int sl = ms(tok::motion_morphScale), pd = ms(tok::motion_morphRowPenDelay), pl = ms(tok::motion_morphRowPen);
+            return pair(0, sl, pd, pl, 0, sl, Curve::EaseOut, Curve::EaseOut, Curve::EaseOut, 0, pd + pl);
+        } else {
+            int l = ms(tok::motion_morphPush);
+            return pair(t4md, l, t4md, l, t4md, l, Curve::CubicOut, Curve::CubicOut, Curve::CubicOut, t4md, l);
+        }
+    case WordLeg::Pop:
+        if (e.morph_kind == MorphKind::Row) {
+            int end = ms(tok::motion_morphRowPop), sd = e.retarget ? 0 : ms(tok::motion_morphRowPopDelay);
+            return pair(sd, end - sd, 0, end, 0, end, Curve::PowOut15, Curve::PowOut15, Curve::PowOut15, 0, end);
+        } else {
+            int l = ms(tok::motion_morphPop);
+            return pair(t4md, l, t4md, l, t4md, l, Curve::CubicOut, Curve::CubicOut, Curve::CubicOut, t4md, l);
+        }
+    case WordLeg::Grow: {
+        int ld = ms(tok::motion_t3mLabelDelay), ll = ms(tok::motion_t3mLabel);
+        int bd = ms(tok::motion_t3mBaseDelay), bl = ms(tok::motion_t3mBase);
+        int end = std::max(ld + ll, bd + bl);
+        word(ld, ll, ld, ll, bd, bl, Curve::EaseOut, Curve::EaseOut, Curve::CubicOut, end);
+        return delay + end;
+    }
+    case WordLeg::Shrink: {
+        int l = ms(tok::motion_t4m);
+        word(t4md, l, t4md, l, t4md, l, Curve::CubicOut, Curve::CubicOut, Curve::CubicOut, t4md + l);
+        return delay + t4md + l;
+    }
+    case WordLeg::Hold: {
+        set(Part::Word, Prop::S, e.word_s0);
+        set(Part::Word, Prop::X, e.word_x0);
+        set(Part::Word, Prop::Y, e.word_y0);
+        set(Part::Word, Prop::A, kOne);
+        int end = std::max(end_, swap_);
+        for (const Leg& l : legs_)
+            end = std::max(end, (int)l.end());
+        return end;
+    }
+    }
+    return delay;
+}
+
+void PageMove::rows_in(const MoveEnds& e, const MoveForms& f)
+{
+    bool t2 = kind_ == MoveKind::T2 || kind_ == MoveKind::T2n;
+    legs_.erase(std::remove_if(legs_.begin(), legs_.end(), [](const Leg& l) { return l.part == Part::Content; }),
+                legs_.end());
+    set(Part::Content, Prop::S, kOne);
+    if (f.content == ContentForm::Rest) {
+        step(Part::Content, Prop::A, 0, kOne, 0);
+        step(Part::Leave, Prop::A, kOne, 0, 0);
+    } else {
+        int rl = ms(tok::motion_rows);
+        ramp(Part::Content, Prop::S, tok::motion_rowsDy, kOne, 0, rl, Curve::PowOut15);
+        ramp(Part::Content, Prop::X, e.rows_dx, 0, 0, rl, Curve::PowOut15);
+        if (f.content == ContentForm::Step)
+            step(Part::Content, Prop::A, 0, kOne, 0);
+        else if (t2)
+            ramp(Part::Content, Prop::A, tok::motion_rowsT2Alpha, kOne, 0, ms(tok::motion_rowsT2Fade), Curve::Linear);
+        else
+            ramp(Part::Content, Prop::A, 0, kOne, 0, ms(tok::motion_rowsFade), Curve::SmoothStep);
+    }
+    if (t2) {
+        Leg g = *leg(Part::Content, Prop::A);
+        g.part = Part::Ground;
+        add(g);
+        hold(Part::Ground);
+    }
+}
+
+void PageMove::pop_in(const MoveEnds& e, const MoveForms& f)
+{
+    int after = ms(tok::motion_contentAfter), from = ms(tok::motion_leave);
+    int word = word_end_ > 0 ? word_end_ : ms(tok::motion_headerDelay) + ms(tok::motion_header);
+    int end = std::max(word + after, from + after);
+    legs_.erase(std::remove_if(legs_.begin(), legs_.end(), [](const Leg& l) { return l.part == Part::Content; }),
+                legs_.end());
+    if (f.content == ContentForm::Zoom)
+        add(Leg{Part::Content, Prop::A, 0, kOne, from, end - from, Curve::Linear, after});
+    else
+        step(Part::Content, Prop::A, 0, kOne, from);
+    if (!e.rows && f.content != ContentForm::Rest)
+        add(Leg{Part::Content, Prop::S, tok::motion_contentScale, kOne, from, end - from, Curve::EaseOut, after});
+    else
+        set(Part::Content, Prop::S, kOne);
 }
 
 void PageMove::page_in(const MoveEnds& e, const MoveForms& f)
@@ -134,6 +282,10 @@ void PageMove::page_in(const MoveEnds& e, const MoveForms& f)
     }
     if (e.grounds)
         ramp(Part::Ground, Prop::A, 0, kOne, ms(tok::motion_groundDelay), ms(tok::motion_ground), Curve::Linear);
+    if (kind_ == MoveKind::T4 || kind_ == MoveKind::T4m) {
+        pop_in(e, f);
+        return;
+    }
     int cd = ms(tok::motion_contentDelay), cl = ms(tok::motion_content);
     if (f.content == ContentForm::Rest) {
         step(Part::Content, Prop::A, 0, kOne, cd + cl);
@@ -145,6 +297,8 @@ void PageMove::page_in(const MoveEnds& e, const MoveForms& f)
         else
             ramp(Part::Content, Prop::A, 0, kOne, cd, cl, Curve::Linear);
     }
+    if (e.rows)
+        rows_in(e, f);
 }
 
 void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms& f)
@@ -153,11 +307,14 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
     t0_ = t0;
     live_ = true;
     reversed_ = false;
+    morph_ = f.word_morph;
     legs_.clear();
     for (auto& row : base_)
         for (int q = 0; q < (int)Prop::Count; q++)
             row[q] = q == (int)Prop::S ? kOne : 0;
-    swap_ = end_ = 0;
+    swap_ = end_ = word_end_ = 0;
+    end_at_ = e.end_at;
+    held_ = tied_ = 0;
     int leave = ms(tok::motion_leave);
     auto leave_page = [&](int dur, bool header) {
         if (f.leave_fade) {
@@ -179,41 +336,54 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
     case MoveKind::T4:
     case MoveKind::T4m: {
         swap_ = ms(tok::motion_swap);
+        bool row = k == MoveKind::T3 && e.morph && e.morph_kind == MorphKind::Row;
         leave_page(leave, true);
         if (f.leave_fade)
             ramp(Part::LeavePivots, Prop::A, kOne, 0, 0, leave, Curve::Linear);
         else
             step(Part::LeavePivots, Prop::A, kOne, 0, 0);
+        if (k != MoveKind::T4m && e.morph)
+            word_end_ = word_legs(k == MoveKind::T3 ? WordLeg::Push : WordLeg::Pop, e);
+        if (k == MoveKind::T4m && e.word)
+            word_end_ = word_legs(WordLeg::Shrink, e);
         page_in(e, f);
         if (k != MoveKind::T4m && e.morph) {
-            int d = ms(tok::motion_t4mDelay), l = ms(k == MoveKind::T3 ? tok::motion_morphPush : tok::motion_morphPop);
-            for (Part p : {Part::LeaveWord, Part::Word}) {
-                ramp(p, Prop::S, e.morph_s0, e.morph_s1, d, l, Curve::CubicOut);
-                ramp(p, Prop::X, e.morph_x0, e.morph_x1, d, l, Curve::CubicOut);
-                ramp(p, Prop::Y, e.morph_y0, e.morph_y1, d, l, Curve::CubicOut);
+            if (e.morph_header_in) {
+                step(Part::Header, Prop::A, 0, kOne, word_end_);
+                tie(Part::Header);
             }
-            ramp(Part::LeaveWord, Prop::A, kOne, 0, d, l, Curve::Linear);
-            ramp(Part::Word, Prop::A, 0, kOne, d, l, Curve::Linear);
-            if (e.morph_header_in)
-                step(Part::Header, Prop::A, 0, kOne, d + l);
             if (e.morph_header_out)
                 step(Part::LeaveHeader, Prop::A, kOne, 0, 0);
         }
-        if (k == MoveKind::T4m && e.word) {
-            int d = ms(tok::motion_t4mDelay), l = ms(tok::motion_t4m);
-            if (f.word_morph) {
-                ramp(Part::Word, Prop::S, e.word_s0, e.word_s1, d, l, Curve::CubicOut);
-                ramp(Part::Word, Prop::X, e.word_x0, e.word_x1, d, l, Curve::CubicOut);
-                ramp(Part::Word, Prop::Y, e.word_y0, e.word_y1, d, l, Curve::CubicOut);
+        if (row) {
+            step(Part::Leave, Prop::A, kOne, 0, 0);
+            const Leg* s = leg(Part::Word, Prop::S);
+            const Leg* y = leg(Part::Word, Prop::Y);
+            int out = word_end_;
+            for (int t = 0; s && y && t < word_end_; t += kTail)
+                if (y->at(t) - fx_mul(e.row_ascent, s->at(t)) <= e.row_band) {
+                    out = t;
+                    break;
+                }
+            if (e.row_live) {
+                ramp(Part::LeaveHeader, Prop::A, kOne, 0, 0, word_end_, Curve::Linear);
+                ramp(Part::LeavePivots, Prop::A, kOne, 0, 0, word_end_, Curve::Linear);
+            } else {
+                step(Part::LeaveHeader, Prop::A, kOne, 0, out);
+                step(Part::LeavePivots, Prop::A, kOne, 0, out);
             }
-            step(Part::Word, Prop::A, kOne, 0, d + l);
+            tie(Part::LeaveHeader);
+            tie(Part::LeavePivots);
         }
         break;
     }
     case MoveKind::T3m: {
         swap_ = ms(tok::motion_swap);
         step(Part::Leave, Prop::A, kOne, 0, 0);
-        step(Part::LeaveHeader, Prop::A, kOne, 0, 0);
+        if (f.leave_fade)
+            ramp(Part::LeaveHeader, Prop::A, kOne, 0, 0, leave, Curve::Linear);
+        else
+            step(Part::LeaveHeader, Prop::A, kOne, 0, 0);
         step(Part::LeavePivots, Prop::A, kOne, 0, 0);
         int g = ms(tok::motion_ground);
         if (e.grounds) {
@@ -227,17 +397,12 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
         ramp(Part::Tile, Prop::X, e.tile_x0, e.tile_x1, td, tl, Curve::CubicOut);
         ramp(Part::Tile, Prop::Y, e.tile_y0, e.tile_y1, td, tl, Curve::CubicOut);
         set(Part::Tile, Prop::A, kOne);
-        int ld = ms(tok::motion_t3mLabelDelay), ll = ms(tok::motion_t3mLabel);
-        int bd = ms(tok::motion_t3mBaseDelay), bl = ms(tok::motion_t3mBase);
-        int word_end = std::max(ld + ll, bd + bl);
-        if (e.word && f.word_morph) {
-            ramp(Part::Word, Prop::S, e.word_s0, e.word_s1, ld, ll, Curve::EaseOut);
-            ramp(Part::Word, Prop::X, e.word_x0, e.word_x1, ld, ll, Curve::EaseOut);
-            ramp(Part::Word, Prop::Y, e.word_y0, e.word_y1, bd, bl, Curve::CubicOut);
-        }
+        int word_end = std::max(ms(tok::motion_t3mLabelDelay) + ms(tok::motion_t3mLabel),
+                                ms(tok::motion_t3mBaseDelay) + ms(tok::motion_t3mBase));
         if (e.word)
-            step(Part::Word, Prop::A, kOne, 0, word_end);
+            word_end = word_end_ = word_legs(WordLeg::Grow, e);
         step(Part::Header, Prop::A, 0, kOne, word_end);
+        tie(Part::Header);
         int fd = ms(tok::motion_t3mFadeDelay), fl = ms(tok::motion_t3mFade);
         if (f.t3m_fade)
             ramp(Part::Content, Prop::A, 0, kOne, fd, fl, Curve::Linear);
@@ -256,15 +421,9 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
             page_in(e, f);
             break;
         }
-        int wl = ms(tok::motion_t2Word);
-        if (f.word_morph) {
-            ramp(Part::Word, Prop::S, e.word_s0, e.word_s1, 0, wl, Curve::CubicOut);
-            ramp(Part::Word, Prop::X, e.word_x0, e.word_x1, 0, wl, Curve::CubicOut);
-            ramp(Part::Word, Prop::Y, e.word_y0, e.word_y1, ms(tok::motion_t2BaseDelay), ms(tok::motion_t2Base),
-                 Curve::SmoothStep);
-        }
-        step(Part::Word, Prop::A, kOne, 0, wl);
-        step(Part::Header, Prop::A, 0, kOne, wl);
+        word_end_ = word_legs(WordLeg::HomeOpen, e);
+        step(Part::Header, Prop::A, 0, kOne, word_end_);
+        tie(Part::Header);
         if (e.pivots) {
             int pd = ms(tok::motion_t2PivotDelay), pl = ms(tok::motion_pivotIn), pf = ms(tok::motion_pivotFade);
             if (f.chrome_slide) {
@@ -274,6 +433,10 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
             } else {
                 step(Part::Pivots, Prop::A, 0, kOne, pd + pl);
             }
+        }
+        if (e.rows) {
+            rows_in(e, f);
+            break;
         }
         ramp(Part::Ground, Prop::A, 0, kOne, ms(tok::motion_t2GroundDelay), ms(tok::motion_t2Ground), Curve::Linear);
         int cd = ms(tok::motion_t2ContentDelay), cl = ms(tok::motion_t2Content);
@@ -308,14 +471,9 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
         ramp(Part::Home, Prop::A, 0, kOne, hd, hl, Curve::Linear);
         ramp(Part::Peek, Prop::A, 0, e.peek1, ms(tok::motion_t4hPeekDelay), ms(tok::motion_t4hPeek), Curve::Linear);
         if (word) {
-            int wl = ms(tok::motion_t4hWord);
-            if (f.word_morph) {
-                ramp(Part::Word, Prop::S, e.word_s0, e.word_s1, 0, wl, Curve::SmoothStep);
-                ramp(Part::Word, Prop::X, e.word_x0, e.word_x1, 0, wl, Curve::SmoothStep);
-                ramp(Part::Word, Prop::Y, e.word_y0, e.word_y1, 0, wl, Curve::SmoothStep);
-            }
-            step(Part::Word, Prop::A, kOne, 0, hd + hl);
+            word_end_ = word_legs(WordLeg::HomeBack, e);
             ramp(Part::Look, Prop::A, 0, kOne, hd, hl, Curve::Linear);
+            tie(Part::Look);
             ramp(Part::Sub, Prop::A, 0, e.sub, ms(tok::motion_t4hSubDelay), ms(tok::motion_t4hSub), Curve::EaseOut);
         } else {
             ramp(Part::Sub, Prop::A, 0, e.sub, hd, hl, Curve::Linear);
@@ -323,6 +481,9 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
         break;
     }
     }
+    if (k != MoveKind::T3m &&
+        std::any_of(legs_.begin(), legs_.end(), [](const Leg& l) { return l.part == Part::Content; }))
+        hold(Part::Content);
     finish();
 }
 
@@ -335,17 +496,15 @@ void PageMove::reverse(int64_t now)
     for (const Leg& l : legs_) {
         Leg r = l;
         r.curve = Curve::Linear;
+        r.pin = 0;
+        r.from = eval(l, e);
+        r.to = l.from;
         if (l.dur <= 0) {
-            r.from = l.at(e);
-            r.to = l.from;
             r.delay = e >= l.delay ? (int)(e - l.delay) : 0;
             r.dur = 0;
         } else {
-            int64_t spent = std::clamp<int64_t>(e - l.delay, 0, l.dur);
-            r.from = l.at(e);
-            r.to = l.from;
             r.delay = 0;
-            r.dur = (int)spent;
+            r.dur = (int)std::clamp<int64_t>(e - l.delay, 0, l.dur);
         }
         end = std::max(end, (int)r.end());
         back.push_back(r);
@@ -354,17 +513,71 @@ void PageMove::reverse(int64_t now)
     t0_ = now;
     swap_ = 0;
     end_ = end;
+    end_at_ = 0;
+    held_ = tied_ = 0;
     reversed_ = true;
 }
 
-void PageMove::shift(Part p, int ms)
+void PageMove::shift(Part p, int ms, int64_t from)
 {
     if (ms <= 0)
         return;
     for (Leg& l : legs_)
-        if (l.part == p)
+        if (l.part == p && (held(p) || t0_ + l.delay >= from))
             l.delay += ms;
     finish();
+}
+
+int PageMove::release(Part p, int64_t at)
+{
+    if (!held(p))
+        return 0;
+    held_ &= ~(1u << (int)p);
+    int64_t shown = at - t0_, r = std::max<int64_t>(shown - kTail, 0), first = INT64_MAX;
+    for (const Leg& l : legs_)
+        if (l.part == p && !l.pin)
+            first = std::min<int64_t>(first, l.delay);
+    int d = first == INT64_MAX ? 0 : (int)std::max<int64_t>(0, r - first);
+    for (Leg& l : legs_) {
+        if (l.part != p)
+            continue;
+        if (l.pin) {
+            int64_t end = l.end(), s = std::max<int64_t>(l.delay, r);
+            l.delay = (int)s;
+            l.dur = (int)std::max<int64_t>(end - s, l.pin);
+        } else {
+            l.delay += d;
+        }
+    }
+    if (p == Part::Content)
+        for (Leg& l : legs_)
+            if (l.part == Part::Leave && l.end() < shown + kTail) {
+                if (l.dur <= 0)
+                    l.delay = (int)(shown + kTail);
+                else
+                    l.dur = (int)(shown + kTail - l.delay);
+            }
+    finish();
+    return d;
+}
+
+int PageMove::release_words(int64_t at)
+{
+    uint32_t words = 1u << (int)Part::Word | 1u << (int)Part::LeaveWord;
+    if (!(held_ & words))
+        return 0;
+    held_ &= ~words;
+    int64_t r = std::max<int64_t>(at - t0_, 0), first = INT64_MAX;
+    for (const Leg& l : legs_)
+        if (words >> (int)l.part & 1)
+            first = std::min<int64_t>(first, l.delay);
+    int d = first == INT64_MAX ? 0 : (int)std::max<int64_t>(0, r - first);
+    for (Leg& l : legs_)
+        if ((words | tied_) >> (int)l.part & 1)
+            l.delay += d;
+    word_end_ += d;
+    finish();
+    return d;
 }
 
 }

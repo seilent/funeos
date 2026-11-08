@@ -1,4 +1,5 @@
 #pragma once
+#include <climits>
 #include <cstdint>
 #include <vector>
 
@@ -33,12 +34,17 @@ enum class Prop : uint8_t { A, S, X, Y, R, Count };
 
 enum class ContentForm : uint8_t { Zoom, Step, Rest };
 
+enum class WordLeg : uint8_t { HomeOpen, HomeBack, Push, Pop, Grow, Shrink, Hold };
+
+enum class MorphKind : uint8_t { None, Pivot, Row };
+
 struct Leg {
     Part part = Part::Leave;
     Prop prop = Prop::A;
     fx from = 0, to = 0;
     int delay = 0, dur = 0;
     Curve curve = Curve::Linear;
+    int pin = 0;
 
     fx at(int64_t e) const;
     int64_t end() const { return (int64_t)delay + dur; }
@@ -51,6 +57,8 @@ struct MoveForms {
     bool header_zoom = true;
     bool t3m_fade = true;
     bool word_morph = true;
+    ContentForm hub_rows = ContentForm::Zoom;
+    ContentForm page_rows = ContentForm::Zoom;
 
     static MoveForms board();
 };
@@ -66,6 +74,12 @@ struct MoveEnds {
     bool zoom = true;
     bool pivots = true;
     bool word = false;
+    MorphKind morph_kind = MorphKind::None;
+    bool rows = false;
+    bool retarget = false;
+    fx row_ascent = 0, row_band = 0, rows_dx = 0;
+    bool row_live = false;
+    int end_at = 0;
 };
 
 class PageMove {
@@ -84,7 +98,13 @@ public:
     bool moving(Part p, int64_t t) const;
     int64_t part_end(Part p) const;
     void reverse(int64_t now);
-    void shift(Part p, int ms);
+    void shift(Part p, int ms, int64_t from = INT64_MIN);
+    void hold(Part p) { held_ |= 1u << (int)p; }
+    bool held(Part p) const { return held_ >> (int)p & 1; }
+    int release(Part p, int64_t at);
+    int release_words(int64_t at);
+    int word_end() const { return word_end_; }
+    int word_legs(WordLeg k, const MoveEnds& e, int delay = 0);
     void set(Part p, Prop q, fx v);
     void from(Part p, Prop q, fx v);
     void add(const Leg& l);
@@ -94,12 +114,18 @@ private:
     void ramp(Part p, Prop q, fx from, fx to, int delay, int dur, Curve c);
     void step(Part p, Prop q, fx from, fx to, int delay);
     void page_in(const MoveEnds& e, const MoveForms& f);
+    void rows_in(const MoveEnds& e, const MoveForms& f);
+    void pop_in(const MoveEnds& e, const MoveForms& f);
+    void tie(Part p) { tied_ |= 1u << (int)p; }
+    fx eval(const Leg& l, int64_t e) const;
     void finish();
 
     MoveKind kind_ = MoveKind::T3;
     int64_t t0_ = 0;
     int swap_ = 0, end_ = 0;
-    bool live_ = false, reversed_ = false;
+    int end_at_ = 0, word_end_ = 0;
+    uint32_t held_ = 0, tied_ = 0;
+    bool live_ = false, reversed_ = false, morph_ = true;
     std::vector<Leg> legs_;
     fx base_[(int)Part::Count][(int)Prop::Count] = {};
 };

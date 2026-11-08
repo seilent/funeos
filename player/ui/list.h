@@ -25,7 +25,7 @@ struct Row {
     Kind kind = Item;
     std::string primary, secondary, number, trailing;
     bool count_line = false, accent = false, bold = false, ring = false;
-    bool ring_toggle = false, ring_on = false, ring_bare = false;
+    bool ring_toggle = false, ring_on = false, ring_bare = false, hide = false;
     const char* glyph = "play";
     int arc = 0, level = -1;
     fx ring_scale = kOne;
@@ -111,8 +111,11 @@ public:
     int fills() const { return fills_; }
 
     int col_at(fx x) const;
+    int row_at(fx y) const;
+    int bands(int* y, int max) const;
     std::vector<int> cell_x;
     fx cell_h = 0;
+    int hide_title = -1;
 
 private:
     pos64 lift_at(pos64 off) const { return std::clamp<pos64>(off, 0, collapse_); }

@@ -89,6 +89,8 @@ struct StackEntry {
     PageId src = PageId::Hub;
     int pivot = -1;
     std::string word;
+    int row = -1;
+    std::string row_word;
 };
 
 struct BandStep {
@@ -391,7 +393,8 @@ public:
     uint32_t snapshots() const { return snapshots_; }
     static constexpr uint16_t kMoveLeaveGround = 2, kMoveGround = 3, kMoveLeave = 4,
                               kMoveLeaveChrome = 5, kMoveHome = 6, kMoveArrive = 7, kMoveTile = 8, kMoveChrome = 9,
-                              kMoveWord = 10, kMoveZoom = 11, kMoveLeaveWord = 12, kMoveFade = 13;
+                              kMoveWord = 10, kMoveZoom = 11, kMoveLeaveWord = 12, kMoveFade = 13, kMoveBand = 16,
+                              kMoveLeaveBand = 28;
     uint32_t move_renders() const { return move_renders_; }
     uint32_t move_slices() const { return move_slices_; }
     int64_t move_shown_at() const { return mv_.shown; }
@@ -402,6 +405,19 @@ public:
     const Frame& move_frame() const { return move_fr_; }
     bool move_frame_ok() const { return move_ok_; }
     bool word_shown() const { return mv_.word_drawn; }
+    bool move_rows() const { return mv_.rows; }
+    bool move_bands_drawn() const { return mv_.bands_drawn; }
+    bool move_arrive_owed() const { return mv_.arrive_owed; }
+    int64_t morph_end_at() const { return mv_.morph_end; }
+    size_t word_count(const std::string& text) const;
+    void shot_rerender_arrive()
+    {
+        mv_.arrive_ok = false;
+        mv_.slice = 0;
+    }
+    int move_band_count() const { return mv_.bands; }
+    int move_hidden_row() const { return mv_.hide_row; }
+    const StackEntry& pending_entry() const { return pending_entry_; }
     bool start_shown() const { return mv_.start_drawn; }
     size_t word_sets() const;
     size_t word_area(const std::string& text) const;
@@ -1189,7 +1205,7 @@ private:
     bool continuation(const Event& e) const;
     bool motion_input(const Event& e, int64_t now);
     void stack_root(PageId id);
-    StackEntry stack_entry_for(PageId id, PageId src) const;
+    StackEntry stack_entry_for(PageId id, PageId src);
     void stack_push(PageId id, PageId src);
     void stack_pop();
     void stack_erase(size_t from, size_t to);
@@ -1308,13 +1324,25 @@ private:
     static WordPath rest_path(fx x) { return WordPath{x, kOne, x, kOne, true}; }
     uint64_t word_seen_ = 0;
     struct MorphSide {
+        enum class Kind : uint8_t { Pivot, Header, Row };
         std::string text;
         TextStyle st;
         fx x = 0, y = 0, s = kOne, look = kOne;
-        int pivot = -1;
+        int pivot = -1, row = -1;
+        Kind kind = Kind::Header;
     };
     bool morph_side(PageId id, bool pivot, MorphSide& s);
-    bool morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide& b, WordPath& path);
+    bool row_side(PageId id, const StackEntry& e, MorphSide& s);
+    bool morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide& b, WordPath& path,
+                    const StackEntry* row = nullptr);
+    bool row_word(PageId id, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look);
+    void hide_row_word(PageId id, int row);
+    ListView* list_view(PageId id);
+    bool grid_page(PageId id);
+    void band_rows();
+    void move_words(int64_t at);
+    bool words_ready() const;
+    void row_word_warm(PageId id, int row);
     int word_find(const std::string& text, const TextStyle& st, const WordPath& path = {}) const;
     int word_want(const std::string& text, const TextStyle& st, uint32_t move, bool resident,
                   const WordPath& path = {});
@@ -1661,6 +1689,9 @@ private:
     std::vector<StackEntry> stack_;
     PageId pending_page_ = PageId::Hub, turn_from_ = PageId::Hub;
     StackEntry pending_entry_;
+    int push_row_ = -1;
+    uint32_t row_warm_seq_ = 0;
+    bool row_warm_up_ = false;
     bool popping_ = false;
     std::vector<Rec> drawn_;
     Rec bar_drawn_;
@@ -1939,7 +1970,7 @@ private:
         uint32_t seq = 0;
         bool leave_owed = false, arrive_ok = false, arrive_owed = false, arrive_on = false;
         bool swapped = false, held = false, whole = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
-        int64_t swapped_at = -1, shown = -1;
+        int64_t swapped_at = -1, shown = -1, t0 = 0;
         std::string word, zoom, leave_word;
         TextStyle word_st, zoom_st, leave_word_st;
         bool morph = false, leave_sprite = false, arrive_sprite = false;
@@ -1964,6 +1995,23 @@ private:
         WarmStamp stamp, leave_stamp;
         int touch_part = -1;
         fx touch_s = kOne, touch_ox = 0, touch_oy = 0, touch_dx = 0, touch_dy = 0;
+        static constexpr int kBands = 12;
+        bool rows = false, bands_drawn = false;
+        int bands = 0, leave_bands = 0, leave_dx = 0;
+        int band_y[kBands + 1] = {}, leave_y[kBands + 1] = {}, leave_dy[kBands] = {};
+        fx ya = 0;
+        int64_t done_at = -1;
+        MorphSide::Kind leave_kind = MorphSide::Kind::Header, arrive_kind = MorphSide::Kind::Header;
+        std::string row_text;
+        TextStyle row_st;
+        fx row_x = 0, row_y = 0, row_look = kOne;
+        int row_bottom = kPortraitH;
+        PageId hide_page = PageId::Hub;
+        int hide_row = -1;
+        fx tile_s = kOne, tile_x = 0, tile_y = 0;
+        bool tile_live = false;
+        Image tile_img;
+        std::vector<uint8_t> tile_keep;
     };
     struct MoveSrc : FrameSources {
         App* app = nullptr;
@@ -1975,6 +2023,10 @@ private:
     MoveForms forms_ = MoveForms::board();
     MoveCtx mv_;
     void move_tile_art(MoveCtx& m);
+    MoveKind push_kind(PageId from, PageId to, MoveCtx& req, int64_t now);
+    MoveKind pop_kind(PageId from, PageId to, const StackEntry& e);
+    bool word_ends(MoveKind k, MoveCtx& m, MoveEnds& e);
+    void tile_retarget(PageMove& n);
     MoveSrc move_src_;
     Frame move_fr_;
     bool move_ok_ = true, retargeting_ = false, prewarmed_ = false;

@@ -141,6 +141,7 @@ private:
 int row_title_x64(Fonts& f, const Row& r, bool ring);
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false,
                    fx press = kOne);
+bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look);
 void warm_list_row(const Row& r, std::vector<WarmText>& out);
 void draw_focus_bar(Canvas& c, int y, fx pitch);
 std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,

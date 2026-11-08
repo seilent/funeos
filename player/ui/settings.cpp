@@ -1797,7 +1797,61 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
                           alpha256(sub_alpha(i, now)), clip) &&
              ok;
     }
-    return draw_settings_title(c, fonts_, role::pageRowTitle, r.lines, y, alpha256(ta), clip_x, h) && ok;
+    return (i == hide_row || draw_settings_title(c, fonts_, role::pageRowTitle, r.lines, y, alpha256(ta), clip_x, h)) &&
+           ok;
+}
+
+bool SettingsPage::row_word(int i, std::string& text, TextStyle& st, fx& x, fx& base, fx& look) const
+{
+    if (i < 0 || i >= (int)rows_.size() || editing_)
+        return false;
+    const SRow& r = rows_[(size_t)i];
+    pos64 y = (pos64)tops_[(size_t)i] - scroll_.pos();
+    if (r.lines.size() != 1 || r.swatch || y < 0 || y + heights_[(size_t)i] > view())
+        return false;
+    st = role::pageRowTitle.style();
+    int top = px64((pos64)tok::page_contentTop + y) + r.pad, h = r.band < 0 ? px(sz().settingsPitch) : r.band;
+    int asc = fonts_.ascent(st.px), desc = fonts_.descent(st.px), x64 = to64(tok::hubEdge);
+    int right64 = to64(canvas_w() - tok::hubEdge), clip_x = right64 >> 6;
+    if (!r.value.empty()) {
+        TextStyle vs = sz().settingsValue.style();
+        const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
+        int left64 = right64;
+        for (const std::string& l : settings_value_lines(fonts_, role::pageRowTitle, wide, r.value))
+            left64 = std::min(left64, right64 - fonts_.width64(vs, l.c_str()));
+        clip_x = (left64 >> 6) - px(tok::gutter);
+    }
+    if (x64 + fonts_.width64(st, r.lines[0].c_str()) > clip_x * 64)
+        return false;
+    text = r.lines[0];
+    x = (fx)((int64_t)x64 * 1024);
+    base = fx_int(top + (h - asc - desc) / 2 + asc);
+    look = tok::type_settingsItem_alpha;
+    return true;
+}
+
+int SettingsPage::bands(int* y, int max) const
+{
+    int n = 0;
+    pos64 off = scroll_.pos();
+    y[n++] = px(tok::page_contentTop);
+    for (size_t i = 0; i < tops_.size() && n < max; i++) {
+        pos64 t = (pos64)tops_[i] - off;
+        if (t <= 0 || t >= view())
+            continue;
+        int p = px64((pos64)tok::page_contentTop + t);
+        if (p > y[n - 1])
+            y[n++] = p;
+    }
+    y[n] = std::max(px(content_bottom()), y[n - 1] + 1);
+    return n;
+}
+
+int SettingsPage::touch_row(fx y) const
+{
+    if (y < tok::page_contentTop || y >= content_bottom())
+        return -1;
+    return row_at((pos64)(y - tok::page_contentTop) + scroll_.pos());
 }
 
 void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)

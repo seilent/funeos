@@ -241,6 +241,8 @@ public:
     void cancel_touch();
     void invalidate() { dirty_ = true; }
     bool editing() const { return editing_; }
+    int focus_row() const { return focus_; }
+    Key key_at(int i) const { return i >= 0 && i < (int)rows_.size() ? rows_[(size_t)i].key : Key::None; }
     Key focus_key() const { return focus_ < (int)rows_.size() ? rows_[(size_t)focus_].key : Key::None; }
     bool focus_on(Key k, int64_t now, const std::string& svc = std::string());
     bool lift_focus(fx y, int64_t now);
@@ -258,6 +260,10 @@ public:
     pos64 offset() const { return scroll_.pos(); }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
+    bool row_word(int i, std::string& text, TextStyle& st, fx& x, fx& base, fx& look) const;
+    int bands(int* y, int max) const;
+    int touch_row(fx y) const;
+    int hide_row = -1;
 
 private:
     struct SRow {

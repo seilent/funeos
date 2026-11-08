@@ -373,7 +373,7 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     TextStyle ts = ps;
     if (r.accent)
         accent_bold(ts);
-    if (!c.clip().empty())
+    if (!c.clip().empty() && !r.hide)
         ok = f.draw(c, ts, r.primary.c_str(), x64, base, r.accent ? accent() : kWhite,
                     r.accent ? 256 : alpha256(alpha), z) && ok;
     c.set_clip(keep);
@@ -382,6 +382,32 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sr.alpha), Rect{x64 >> 6, top, right, top + h}, z) && ok;
     }
     return ok;
+}
+
+bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look)
+{
+    if (!v.model() || row < 0 || row >= v.model()->count() || !v.cell_x.empty())
+        return false;
+    pos64 y = (pos64)v.top() + (pos64)row * v.pitch() - v.offset();
+    if (y < (pos64)v.top() || y + v.pitch() > (pos64)v.bottom())
+        return false;
+    const Row& r = v.slot(row);
+    if (r.kind != Row::Item || r.accent || r.primary.empty())
+        return false;
+    int top = (int)((((y * ppu()) >> kFxBits) + kHalf) >> kFxBits), h = px(sz().rowHeight);
+    st = primary_role(r).style();
+    int base_px = !r.secondary.empty() ? top + px(sz().rowTextInset) + f.ascent(st.px)
+                                       : top + (h - f.ascent(st.px) - f.descent(st.px)) / 2 + f.ascent(st.px);
+    int x64 = row_title_x64(f, r, r.ring), right = px(canvas_w() - tok::hubEdge);
+    if (!r.trailing.empty())
+        right = ((right * 64 - f.width64(count_role().style(), r.trailing.c_str())) >> 6) - px(tok::gutter);
+    if (x64 + f.width64(st, r.primary.c_str()) > right * 64)
+        return false;
+    text = r.primary;
+    x = (fx)((int64_t)x64 * 1024);
+    base = fx_int(base_px);
+    look = primary_role(r).alpha;
+    return true;
 }
 
 void warm_list_row(const Row& r, std::vector<WarmText>& out)

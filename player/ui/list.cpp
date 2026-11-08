@@ -10,6 +10,8 @@ namespace {
 
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 
+int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
+
 }
 
 void ListView::attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collapse)
@@ -378,8 +380,10 @@ void ListView::key_down(int64_t now)
 Row& ListView::slot(int row)
 {
     for (Row& r : slots_)
-        if (r.index == row && r.gen == gen_)
+        if (r.index == row && r.gen == gen_) {
+            r.hide = row == hide_title;
             return r;
+        }
     int lo = first_visible(), hi = last_visible();
     Row* pick = nullptr;
     int far = -1;
@@ -405,8 +409,31 @@ Row& ListView::slot(int row)
     pick->number.clear();
     pick->trailing.clear();
     m_->fill(row, *pick);
+    pick->hide = row == hide_title;
     fills_++;
     return *pick;
+}
+
+int ListView::row_at(fx y) const
+{
+    int n = m_ ? m_->count() : 0;
+    if (y < top_ || y >= bottom_ || n == 0)
+        return -1;
+    int r = (int)(((pos64)(y - top_) + scroll_.pos()) / pitch_);
+    return r < n ? r : -1;
+}
+
+int ListView::bands(int* y, int max) const
+{
+    int n = 0, first = first_visible(), last = last_visible();
+    y[n++] = px(top_);
+    for (int r = first + 1; r <= last && n < max; r++) {
+        int t = px64((pos64)top_ + (pos64)r * pitch_ - scroll_.pos());
+        if (t > y[n - 1])
+            y[n++] = t;
+    }
+    y[n] = std::max(px(bottom_), y[n - 1] + 1);
+    return n;
 }
 
 }

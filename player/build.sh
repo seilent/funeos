@@ -541,6 +541,7 @@ compile() {
         [[ $f == -I* ]] && gi+=("$f")
     done
     "$here/tools/generic.sh" "$here" "$out" "${gi[@]}"
+    "$here/tools/nocursor.sh" "$here" "$repo/installer" "$repo/build"
     mkdir -p "$dir/obj"
     stale "$dir"
     local objs=()
@@ -959,6 +960,7 @@ run_tests() {
     "$here/tests/cardwrite.sh"
     "$here/tests/rulesid.sh"
     "$here/tests/generic.sh"
+    "$here/tests/nocursor.sh"
     local names t sum list rc n=0 f=0 bad=()
     guard
     [[ -x $host/funeos-test ]] || { echo "build.sh: no $host/funeos-test, run build.sh host" >&2; return 1; }

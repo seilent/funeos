@@ -87,6 +87,15 @@ release() {
     done
 }
 
+down_mark() {
+    local a b s x q d=$r/data/funeos
+    q=$(cat "$t/funeos.launcher.lock/child" 2> /dev/null)
+    [ -n "$q" ] && read -r a b s x 2> /dev/null < "$r/proc/$q/stat" && [ "$s" != Z ] && return 0
+    [ -d "$d" ] || return 0
+    read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id" || return 0
+    echo "$b" > "$d/shutdown.id.tmp" && mv -f "$d/shutdown.id.tmp" "$d/shutdown.id"
+}
+
 w=$(petter)
 f=
 if [ -n "$w" ]; then
@@ -101,6 +110,7 @@ helper "$r/usr/libexec/funeos-bt/funeos-bt" stop
 for s in $(ls -r "$r"/etc/init.d/S[0-9]* 2> /dev/null); do
     [ -x "$s" ] && "$s" stop
 done
+down_mark
 sync
 card
 for m in /data /vendor; do

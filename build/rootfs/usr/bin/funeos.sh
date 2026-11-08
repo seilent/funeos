@@ -100,6 +100,13 @@ put() {
     echo "$2" > "$1.$$.tmp" && mv -f "$1.$$.tmp" "$1"
 }
 
+down_mark() {
+    local b
+    [ $fam = a105 ] || return 0
+    read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id" || return 0
+    echo "$b" > "$d/shutdown.id.$$.tmp" && sync && mv -f "$d/shutdown.id.$$.tmp" "$d/shutdown.id" && sync
+}
+
 put_n() {
     [ "$(num "$runs")" = "$1" ] && [ -e "$runs" ] && return 0
     echo "$1${build:+ $build}" > "$runs.$$.tmp" && sync && mv -f "$runs.$$.tmp" "$runs" && sync
@@ -143,11 +150,9 @@ hsay() {
     echo "$*" >> "$d/hang.log"
 }
 
-hang_dump() {
-    local x a b s y w l n=0
-    [ -e "$d/hang.log" ] && mv -f "$d/hang.log" "$d/hang.log.1"
-    tail -n 200 "$log" > "$d/hang.log" 2> /dev/null
-    for x in "$pr/$child/task/"*; do
+task_dump() {
+    local x a b s y w l
+    for x in "$1/task/"*; do
         read -r a b s y 2> /dev/null < "$x/stat" || continue
         w=
         read -r w 2> /dev/null < "$x/wchan"
@@ -157,6 +162,17 @@ hang_dump() {
         while read -r l; do
             hsay "hang stack ${x##*/} $l"
         done 2> /dev/null < "$x/stack"
+    done
+}
+
+hang_dump() {
+    local p a b s pp y n=0
+    [ -e "$d/hang.log" ] && mv -f "$d/hang.log" "$d/hang.log.1"
+    tail -n 200 "$log" > "$d/hang.log" 2> /dev/null
+    task_dump "$pr/$child"
+    for p in "$pr"/[0-9]*; do
+        read -r a b s pp y 2> /dev/null < "$p/stat" || continue
+        [ "$pp" = "$child" ] && [ "$b" = "(funeos-gl)" ] && task_dump "$p"
     done
     hsay "hang d_tasks $n"
 }
@@ -239,7 +255,9 @@ dreboot() {
         say "child $child $why, reboot held off (last $last, now ${now:-?})"
         return 1
     fi
-    put "$d/dreboot" "$now"
+    x=
+    read -r x 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+    put "$d/dreboot" "$now${x:+ $x}"
     if [ "$why" = "kill pending" ]; then
         tefail_add
         : > "$d/tefail.boot"
@@ -1535,8 +1553,9 @@ cmd_shutdown() {
     live_launcher || exit 0
     put_n 0
     [ $fam = a105 ] && : > "$lock/down"
+    q=$(cat "$lock/child" 2>/dev/null)
     ask stop
-    launcher_gone 5 && { put_n 0; exit 0; }
+    launcher_gone 5 && { put_n 0; alive "$q" || down_mark; exit 0; }
     q=$(cat "$lock/child" 2>/dev/null)
     alive "$q" && kill -9 "$q"
     launcher_gone 1
@@ -1546,6 +1565,7 @@ cmd_shutdown() {
         i=$((i + 1))
     done
     put_n 0
+    alive "$q" || down_mark
     exit 0
 }
 

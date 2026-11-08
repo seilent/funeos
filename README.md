@@ -82,7 +82,7 @@ Captured on the AP80.
 - Artist photos from the app as the now playing backdrop. Settings > Screens > Artist photo. Long press the backdrop to block the photo or pick one on the phone
 - TIDAL rows show covers and artist pictures. A photo from the app wins over the TIDAL picture
 - TIDAL lyrics on now playing. Synced lyrics win, then lyrics from the app over TIDAL's
-- The row menu on TIDAL tracks, albums, playlists and mixes: play, play next, add to queue, shuffle on albums, playlists and mixes
+- The row menu on TIDAL tracks, albums, playlists and mixes: play, play next, add to now playing, shuffle on albums, playlists and mixes
 - TIDAL plays show in History and Quickplay
 - TIDAL plays go to TIDAL's Recently played, whatever the Scrobble setting
 - TIDAL downloads to the card for offline play, locked after 30 days offline
@@ -156,7 +156,7 @@ Touch, on every device:
 | Play ring on home | Shuffle the library |
 | Heart on now playing | Add or remove the favorite |
 | Cover on now playing | Volume overlay |
-| Long press on a row or tile | Menu: play next, add to queue, add to playlist, pin to Quickplay; on songs track info, go to album, delete |
+| Long press on a row or tile | Menu: play next, add to now playing, add to playlist, pin to Quickplay; on songs track info, go to album, delete. On a Quickplay tile: pin or unpin, add to now playing |
 | Long press on the title on now playing | Track info: album, genre, year, format, rate, bit depth, channels, bitrate, duration, size, path |
 | Long press on the now playing backdrop | Block image, wrong artist, pick image (phone app linked). Not on the song's cover in lyrics mode |
 | Lyrics mark on now playing | Lyrics mode |

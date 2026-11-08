@@ -2776,7 +2776,8 @@ void App::svc_row_verb(const std::string& verb, int64_t now)
     SvcPage* pg = svc_on(top());
     bool dl = svc_dl_verb(verb);
     if (!pg || pg->id() != svc_target_ ||
-        (!dl && (!player_ || (verb != "play" && verb != "shuffle" && verb != "play next" && verb != "add to queue"))))
+        (!dl && (!player_ || (verb != "play" && verb != "shuffle" && verb != "play next" &&
+                              verb != "add to now playing"))))
         return;
     if (svc_gone(svc_target_)) {
         const SvcView* v = svc_view(svc_target_);
@@ -2812,7 +2813,7 @@ void App::svc_row_verb(const std::string& verb, int64_t now)
 void App::svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, uint32_t start, const std::string& verb,
                        const std::string& title, const std::string& origin, int64_t now)
 {
-    bool add = verb == "play next" || verb == "add to queue", shuffle = verb == "shuffle";
+    bool add = verb == "play next" || verb == "add to now playing", shuffle = verb == "shuffle";
     if (rows.empty() || (!add && !shuffle && verb != "play"))
         return;
     std::vector<uint32_t> q = svc_queue(id, rows);
@@ -4555,7 +4556,7 @@ void App::add_tracks(const std::vector<uint32_t>& tracks, bool next, const std::
     if (n <= 0)
         return;
     poll_player(now);
-    toast_.show(now, "added " + std::to_string(n) + (n == 1 ? " song" : " songs"), source);
+    toast_.show(now, n == 1 ? "song added to now playing" : "songs added to now playing", source);
 }
 
 void App::open_queue(int64_t now)
@@ -8145,7 +8146,7 @@ bool App::sheet_target(SheetTarget& t)
         if (!q || !marks_ || !library_sheet(q->kind, q->index, t))
             return false;
         t.qp = true;
-        sheet_verbs_ = {q->section == 0 ? "unpin" : "pin to quickplay"};
+        sheet_verbs_ = {q->section == 0 ? "unpin" : "pin to quickplay", "add to now playing"};
         return true;
     }
     if (phase_ == Phase::Np) {
@@ -8220,7 +8221,7 @@ bool App::sheet_target(SheetTarget& t)
             sheet_verbs_ = {"remove"};
             return true;
         }
-        sheet_verbs_ = {"play", "play next", "add to queue"};
+        sheet_verbs_ = {"play", "play next", "add to now playing"};
         if (svc_row_.kind != SvcRowKind::Track)
             sheet_verbs_.push_back("shuffle");
         if (v->download)
@@ -8260,9 +8261,9 @@ bool App::sheet_target(SheetTarget& t)
         t.kind = Kind::Album;
         t.title = hub.pane().slot(hub.pane().focus_row()).primary;
         if (hub.pivot() == kGenrePivot)
-            sheet_verbs_ = {"play", "add to queue"};
+            sheet_verbs_ = {"play", "add to now playing"};
         else
-            sheet_verbs_ = {"play", "play next", "add to queue", "shuffle"};
+            sheet_verbs_ = {"play", "play next", "add to now playing", "shuffle"};
         sheet_verbs_.push_back("add to playlist");
         return true;
     }
@@ -8303,7 +8304,7 @@ bool App::sheet_target(SheetTarget& t)
         return false;
     }
     bool pinned = marks_ && marks_->pinned(t.kind, mark_key(*hub_.library(), t.kind, t.index));
-    sheet_verbs_ = {"play", "play next", "add to queue"};
+    sheet_verbs_ = {"play", "play next", "add to now playing"};
     if (t.kind != Kind::Song)
         sheet_verbs_.push_back("shuffle");
     if (!t.tracks.empty())
@@ -8468,7 +8469,7 @@ bool App::list_sheet(const Playlist* pl, SheetTarget& t)
     t.title = pl->name;
     t.source = pl->source;
     if (!pl->tracks.empty())
-        sheet_verbs_ = {"play", "play next", "add to queue", "shuffle"};
+        sheet_verbs_ = {"play", "play next", "add to now playing", "shuffle"};
     sheet_verbs_.push_back("open playlist");
     if (writable_list(pl->source))
         sheet_verbs_.push_back("delete playlist");
@@ -8550,7 +8551,7 @@ void App::run_sheet_verb(const std::string& verb, int64_t now)
                 if (ok)
                     poll_player(at);
             }, now);
-    } else if (verb == "play next" || verb == "add to queue") {
+    } else if (verb == "play next" || verb == "add to now playing") {
         add_tracks(one, verb == "play next", sheet_.title, now, sheet_.source);
     } else if (verb == "shuffle") {
         if (player_)

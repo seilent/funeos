@@ -604,7 +604,7 @@ walk() {
     swipe 150 1000 600 1000 16
     shot t6-open home
     qp_is t6-open front
-    swipe 600 1000 150 1000 16
+    swipe 660 700 210 700 16
     shot t6-close home
     qp_is t6-close rest
     tap 400 120

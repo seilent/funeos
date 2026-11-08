@@ -312,10 +312,13 @@ void App::start(int64_t now)
     fonts_.begin_frame(-1);
     {
         Scope scope(Fit::Std, "home");
-        TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
+        TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style(), bs = ts;
+        bs.weight = Weight::Bold;
         for (Item& it : items_) {
             it.name_w64 = fonts_.width64(ts, it.name);
+            it.bold_w64 = fonts_.width64(bs, it.name);
             it.sub_w64 = fonts_.width64(ss, it.sub);
+            fonts_.warm(bs, it.name, Need::Predicted);
         }
         Canvas warm(layer_[0].surface());
         for (Item& it : items_) {
@@ -436,7 +439,7 @@ void App::knob_focus(int64_t now, bool on)
 
 int App::ring_alpha(int64_t now) const
 {
-    return alpha256(fx_mul(tok::alpha_mid, peek_enter_.at(now)));
+    return alpha256(fx_mul(home_press_.held() ? tok::alpha_full : tok::alpha_mid, peek_enter_.at(now)));
 }
 
 namespace {
@@ -669,6 +672,8 @@ bool App::pan_layers(bool front, int64_t now)
         menu_stale_ = true;
     home_scroll_.set(home_scroll_.target());
     home_drag_ = false;
+    home_press_.drop();
+    qp_.land();
     if (front)
         qp_.ensure_visible(now, 0);
     fonts_.begin_frame(-1);
@@ -699,7 +704,6 @@ bool App::pan_layers(bool front, int64_t now)
 #ifdef FD_BOARD_A105
         gpu_rows_[4] = 0;
 #endif
-        home_press_.drop();
         if (!rr.intersect(kScreen).empty()) {
             if (ring_.buf.w != rr.x1 - rr.x0 || ring_.buf.h != rr.y1 - rr.y0)
                 ring_ = Layer(rr.x1 - rr.x0, rr.y1 - rr.y0);
@@ -862,7 +866,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
         ok = ok && put("menu.mask", m, (size_t)kPortraitW * kPortraitH);
     Rect panel = qp_.panel();
     Tween tw;
-    tw.run(now, front ? 0 : kOne, front ? kOne : 0, ms(tok::motion_quickplay), Curve::Decel);
+    tw.run(now, front ? 0 : kOne, front ? kOne : 0, ms(tok::motion_quickplay), Curve::EaseOut);
     Buffer out;
     const int kFrames = 26;
     struct Named {
@@ -989,7 +993,7 @@ void App::show_quickplay(bool front, int64_t now)
     pan_moving_ = true;
     motion_begin(now);
     pan_window();
-    pan_.run(now, front ? 0 : kOne, front ? kOne : 0, ms(tok::motion_quickplay), Curve::Decel);
+    pan_.run(now, front ? 0 : kOne, front ? kOne : 0, ms(tok::motion_quickplay), Curve::EaseOut);
 }
 
 void App::pan_begin(fx x, int64_t now)
@@ -1069,7 +1073,7 @@ void App::pan_run(bool front, int64_t now)
     if (!was)
         pan_window();
     int64_t d = to > t ? to - t : t - to;
-    pan_.run(now, t, to, (int)((int64_t)ms(tok::motion_quickplay) * d / kOne), Curve::Decel);
+    pan_.run(now, t, to, (int)((int64_t)ms(tok::motion_quickplay) * d / kOne), Curve::EaseOut);
 }
 
 void App::pan_retarget(bool front, int64_t now)
@@ -1936,8 +1940,7 @@ bool App::quickplay_touch(const Event& in, int64_t now)
     case Ev::KnobSelect:
         return true;
     case Ev::TouchDown: {
-        fx menu_bottom = tok::motion_quickplayMenuY + fx_mul(tok::canvasH, tok::motion_quickplayScale);
-        touch_menu_ = e.x >= tok::qpW && e.y >= tok::motion_quickplayMenuY && e.y < menu_bottom;
+        touch_menu_ = menu_peek_hit(in);
         touch_x_ = e.x;
         touch_y_ = e.y;
         if (!touch_menu_)
@@ -2195,7 +2198,8 @@ fx App::watermark_baseline() const
 
 void App::home_limit()
 {
-    home_scroll_.set_limit((pos64)items_.size() * tok::homePitch - home_view());
+    pos64 limit = (pos64)items_.size() * tok::homePitch - home_view();
+    home_scroll_.set_limit(limit < kOne ? 0 : limit);
 }
 
 pos64 App::home_want(int item) const
@@ -3205,8 +3209,12 @@ void App::stream_tick(int64_t now)
     Scope scope(Fit::Std, "home");
     if (on) {
         Item it{"streaming", stream_sub_.c_str()};
+        TextStyle bs = role::homeItem.style();
+        bs.weight = Weight::Bold;
         it.name_w64 = fonts_.width64(role::homeItem.style(), it.name);
+        it.bold_w64 = fonts_.width64(bs, it.name);
         it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
+        fonts_.warm(bs, it.name, Need::Predicted);
         it.enter.set(kOne);
         it.alpha.set(tok::type_homeItem_alphaDim);
         items_.insert(items_.begin() + 1, it);
@@ -4661,6 +4669,15 @@ bool App::peek_hit(const Event& in) const
     Event e = scoped(in);
     fx peek_bottom = tok::qpPeekY + fx_mul(tok::canvasH, tok::qpPeekScale);
     return e.x < tok::qpPeekX + fx_mul(tok::qpW, tok::qpPeekScale) && e.y >= tok::qpPeekY && e.y < peek_bottom;
+}
+
+bool App::menu_peek_hit(const Event& in) const
+{
+    Scope scope(Fit::Std, "qp.menu");
+    Event e = scoped(in);
+    Rect b = xform_bounds(Xform::of(menu_projection(kOne)), kScreen);
+    auto u = [](int v) { return fx_div(fx_int(v), tok::u); };
+    return e.x >= std::max(tok::qpW, u(b.x0)) && e.x < u(b.x1) && e.y >= u(b.y0) && e.y < u(b.y1);
 }
 
 int App::home_hit(const Event& in) const
@@ -14377,7 +14394,7 @@ Rect App::item_rect(const Item& it, int x64, int base) const
     int ip = text_px(role::homeItem.size), sp = text_px(role::homeSubtitle.size);
     int sub_base = base + px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, role::homeSubtitle.size));
     int x = x64 >> 6;
-    int w = std::max(it.name_w64, to64(tok::homeSubtitleX) + it.sub_w64) >> 6;
+    int w = std::max({it.name_w64, it.bold_w64, to64(tok::homeSubtitleX) + it.sub_w64}) >> 6;
     return Rect{x, base - fonts_.ascent(ip), x + w, sub_base + fonts_.descent(sp)}.grow(3);
 }
 
@@ -14394,7 +14411,8 @@ void App::home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar)
         Rec& r = recs[i];
         r.x64 = to64(x);
         r.base = fx_round(to_px(y));
-        r.a = alpha256(fx_mul(v, home_lit_.on((int)i, now) ? tok::alpha_full : it.alpha.at(now)));
+        fx a = home_lit_.on((int)i, now) ? tok::alpha_full : it.alpha.at(now);
+        r.a = alpha256(fx_mul(v, i == 0 && home_press_.held() ? tok::homeRingPressDim : a));
         r.v = alpha256(fx_mul(v, role::homeSubtitle.alpha));
         r.r = item_rect(it, r.x64, r.base);
     }
@@ -14430,14 +14448,16 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
         c.blend(bar.r, kWhite, bar.a);
     if (peek && !home_ring_rect(home_off()).intersect(dmg).empty())
         draw_home_ring(c, ring_a < 0 ? ring_alpha(now) : ring_a, home_press_.draw(now), 0, 0);
-    TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
+    TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style(), bs = ts;
+    bs.weight = Weight::Bold;
     int sub_drop = px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, role::homeSubtitle.size));
     for (size_t i = 0; i < items_.size(); i++) {
         const Rec& r = recs[i];
         if (r.r.intersect(dmg).empty())
             continue;
         Zoom z = tile_zoom(r.r, press_at < 0 ? kOne : home_items_.draw((int)i, press_at));
-        bool ok = fonts_.draw(c, ts, items_[i].name, r.x64, r.base, kWhite, r.a, z);
+        bool lit = home_items_.held() && home_items_.on.item == (int)i;
+        bool ok = fonts_.draw(c, lit ? bs : ts, items_[i].name, r.x64, r.base, kWhite, r.a, z);
         ok = fonts_.draw(c, ss, items_[i].sub, r.x64 + to64(tok::homeSubtitleX), r.base + sub_drop, kWhite, r.v, z) && ok;
         if (!ok)
             retry_ = true;
@@ -14604,9 +14624,12 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, const Re
     }
     if (press_step(home_press_.scale(now)) != home_press_.shown || ra != ring_drawn_)
         ring_ver_++;
+    int lit = home_items_.held() ? home_items_.on.item : -1;
     for (size_t i = 0; i < recs.size(); i++)
-        if (home_retry_ || home_items_.stale((int)i, now))
+        if (home_retry_ || home_items_.stale((int)i, now) ||
+            (lit != bold_drawn_ && ((int)i == lit || (int)i == bold_drawn_)))
             item_ver_[i]++;
+    bold_drawn_ = lit;
     home_retry_ = false;
     if (Op* o = f.add(OpKind::Quad, kOpPeek)) {
         o->layer = kLayerQp;
@@ -17833,7 +17856,7 @@ bool App::swipe_ok()
     if (phase_ == Phase::Np)
         return !np_.seeking();
     if (phase_ == Phase::Home)
-        return !pan_moving_ && (qp_front_ || prefs().quickplay);
+        return !pan_moving_ && (qp_front_ ? swipe_peek_ : prefs().quickplay);
     if (phase_ != Phase::Page || !pivot_page(top()))
         return false;
     EqPane* q = eq_pane();
@@ -17860,6 +17883,7 @@ void App::swipe_watch(const Event& in, int64_t now)
     Event e = scoped(in);
     swipe_watched_ = true;
     if (e.kind == Ev::TouchDown) {
+        swipe_peek_ = qp_front_ && menu_peek_hit(in);
         swipe_.reset();
         swipe_over_ = Over::None;
         if (over_ != Over::None) {

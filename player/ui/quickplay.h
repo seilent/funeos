@@ -86,6 +86,7 @@ public:
     int count() const { return (int)tiles_v_.size(); }
     int section_count(int s) const { return counts_[s]; }
     pos64 offset() const { return scroll_.pos(); }
+    bool land() { return scroll_.land(); }
     pos64 visible_pos() const;
     QpView view() const { return {scroll_.pos(), scroll_.limit(), focus_}; }
     QpView pan_view() const { return {visible_pos(), scroll_.limit(), focus_}; }

@@ -981,6 +981,7 @@ inline constexpr Token kTokens[] = {
     {"homeRingSize", "28.6", "u", 1874330},
     {"homeRingStroke", "3", "u", 196608},
     {"homeRingHitBottom", "64", "u", 4194304},
+    {"homeRingPressDim", "0.27", "alpha", 17695},
     {"npSeekBandX0", "8", "u", 524288},
     {"npSeekBandX1", "100", "u", 6553600},
     {"npSeekBandBottom", "219.8", "u", 14404813},
@@ -1011,7 +1012,7 @@ inline constexpr Token kTokens[] = {
     {"backdrop.coverSigma", "6", "u", 393216},
     {"backdrop.coverGrid", "0.25", "ratio", 16384},
 };
-inline constexpr int kTokenCount = 990;
+inline constexpr int kTokenCount = 991;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -1974,35 +1975,36 @@ inline constexpr int32_t homeRingY = (int32_t)kTokens[957].num;
 inline constexpr int32_t homeRingSize = (int32_t)kTokens[958].num;
 inline constexpr int32_t homeRingStroke = (int32_t)kTokens[959].num;
 inline constexpr int32_t homeRingHitBottom = (int32_t)kTokens[960].num;
-inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[961].num;
-inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[962].num;
-inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[963].num;
-inline constexpr int32_t npMarkHit = (int32_t)kTokens[964].num;
-inline constexpr int32_t npLyricPitch = (int32_t)kTokens[965].num;
-inline constexpr int32_t npLyricBottom = (int32_t)kTokens[966].num;
-inline constexpr int32_t saverLyricBaseline = (int32_t)kTokens[967].num;
-inline constexpr int32_t lockLyricBaseline = (int32_t)kTokens[968].num;
-inline constexpr int32_t size_largeScale = (int32_t)kTokens[969].num;
-inline constexpr int32_t large_type_npTitle_size = (int32_t)kTokens[970].num;
-inline constexpr int32_t large_type_npNext_size = (int32_t)kTokens[971].num;
-inline constexpr int32_t large_type_npAlbum_size = (int32_t)kTokens[972].num;
-inline constexpr int32_t large_npLyricPitch = (int32_t)kTokens[973].num;
-inline constexpr int32_t large_npNextPitch = (int32_t)kTokens[974].num;
-inline constexpr int32_t large_npAlbumPitch = (int32_t)kTokens[975].num;
-inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[976].num;
-inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[977].num;
-inline constexpr int32_t gesture_swipe = (int32_t)kTokens[978].num;
-inline constexpr int32_t gesture_edge = (int32_t)kTokens[979].num;
-inline constexpr int32_t gesture_edgeRight = (int32_t)kTokens[980].num;
-inline constexpr int32_t gesture_bottom = (int32_t)kTokens[981].num;
-inline constexpr int32_t homeWatermarkGap = (int32_t)kTokens[982].num;
-inline constexpr int32_t navH = (int32_t)kTokens[983].num;
-inline constexpr int32_t navGlyph = (int32_t)kTokens[984].num;
-inline constexpr int32_t adjustExit = (int32_t)kTokens[985].num;
-inline constexpr int32_t adjustColumn = (int32_t)kTokens[986].num;
-inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[987].num;
-inline constexpr int32_t backdrop_coverSigma = (int32_t)kTokens[988].num;
-inline constexpr int32_t backdrop_coverGrid = (int32_t)kTokens[989].num;
+inline constexpr int32_t homeRingPressDim = (int32_t)kTokens[961].num;
+inline constexpr int32_t npSeekBandX0 = (int32_t)kTokens[962].num;
+inline constexpr int32_t npSeekBandX1 = (int32_t)kTokens[963].num;
+inline constexpr int32_t npSeekBandBottom = (int32_t)kTokens[964].num;
+inline constexpr int32_t npMarkHit = (int32_t)kTokens[965].num;
+inline constexpr int32_t npLyricPitch = (int32_t)kTokens[966].num;
+inline constexpr int32_t npLyricBottom = (int32_t)kTokens[967].num;
+inline constexpr int32_t saverLyricBaseline = (int32_t)kTokens[968].num;
+inline constexpr int32_t lockLyricBaseline = (int32_t)kTokens[969].num;
+inline constexpr int32_t size_largeScale = (int32_t)kTokens[970].num;
+inline constexpr int32_t large_type_npTitle_size = (int32_t)kTokens[971].num;
+inline constexpr int32_t large_type_npNext_size = (int32_t)kTokens[972].num;
+inline constexpr int32_t large_type_npAlbum_size = (int32_t)kTokens[973].num;
+inline constexpr int32_t large_npLyricPitch = (int32_t)kTokens[974].num;
+inline constexpr int32_t large_npNextPitch = (int32_t)kTokens[975].num;
+inline constexpr int32_t large_npAlbumPitch = (int32_t)kTokens[976].num;
+inline constexpr int32_t wifi_levelHigh = (int32_t)kTokens[977].num;
+inline constexpr int32_t wifi_levelMid = (int32_t)kTokens[978].num;
+inline constexpr int32_t gesture_swipe = (int32_t)kTokens[979].num;
+inline constexpr int32_t gesture_edge = (int32_t)kTokens[980].num;
+inline constexpr int32_t gesture_edgeRight = (int32_t)kTokens[981].num;
+inline constexpr int32_t gesture_bottom = (int32_t)kTokens[982].num;
+inline constexpr int32_t homeWatermarkGap = (int32_t)kTokens[983].num;
+inline constexpr int32_t navH = (int32_t)kTokens[984].num;
+inline constexpr int32_t navGlyph = (int32_t)kTokens[985].num;
+inline constexpr int32_t adjustExit = (int32_t)kTokens[986].num;
+inline constexpr int32_t adjustColumn = (int32_t)kTokens[987].num;
+inline constexpr int32_t adjustNumberDrop = (int32_t)kTokens[988].num;
+inline constexpr int32_t backdrop_coverSigma = (int32_t)kTokens[989].num;
+inline constexpr int32_t backdrop_coverGrid = (int32_t)kTokens[990].num;
 
 }
 #endif

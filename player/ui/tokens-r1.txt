@@ -289,7 +289,7 @@ edge 16 u
 hubEdge 20 u
 homeTextX 52 u
 homePitch 55 u
-homeFirstBaseline 96.4 u
+homeFirstBaseline 100.6 u
 homeSubtitleX 11.1 u
 homeSubtitleDrop 3.5 u
 homeWatermarkBaseline 384 u
@@ -618,7 +618,7 @@ motion.pivotStripShift 22.5 u
 motion.pivotStripAlpha 0.40 alpha
 motion.pivotRowInShift 25 u
 motion.pivotRowFade 200 ms
-motion.quickplay 420 ms
+motion.quickplay 445 ms
 motion.quickplayAngle -12 deg
 motion.quickplayScale 0.44 ratio
 motion.quickplayAlpha 0.6 alpha
@@ -955,10 +955,11 @@ settings.crossfadeDefault 0 s
 settings.brightnessSteps 10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100 pct
 settings.brightnessDefault 35 pct
 homeRingX 25.7 u
-homeRingY 87.4 u
+homeRingY 91.6 u
 homeRingSize 35 u
 homeRingStroke 4 u
-homeRingHitBottom 111.7 u
+homeRingHitBottom 115.9 u
+homeRingPressDim 0.27 alpha
 npSeekBandX0 6.1 u
 npSeekBandX1 171.5 u
 npSeekBandBottom 291.89 u

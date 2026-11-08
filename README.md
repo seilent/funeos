@@ -143,11 +143,11 @@ Touch, on every device:
 | Input | Action |
 |---|---|
 | Tap | Select |
-| Finger on a dim title, pivot label or item | Lit white while held |
+| Finger on a dim title, pivot label or item | Lit white while held, a home item also turns bold |
 | Swipe left or right on now playing | Next or previous track |
 | Swipe left or right on a page with pivots | Next or previous pivot, also right after a scroll without lifting |
 | Tap on the active pivot label | Scroll to the top |
-| Swipe right on home | Quickplay. Swipe left to go back |
+| Swipe right on home | Quickplay. Swipe left on the shrunken home menu to go back |
 | Swipe in from either side edge | Back, also closes a menu |
 | Swipe down on a menu | Close it |
 | Swipe up from the bottom edge on now playing | Queue |

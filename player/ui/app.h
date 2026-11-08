@@ -513,6 +513,7 @@ public:
     const FrameSources& shot_frame_sources() const { return home_src_; }
     size_t shot_frame_scratch() const { return frame_sc_.bytes(); }
     const Frame& shot_home_frame() const { return home_fr_[home_fi_]; }
+    const Frame& shot_front_frame() const { return home_fr_[home_fi_ ^ 1]; }
     void shot_home_paint(Canvas& c) { home_paint(home_fr_[home_fi_], c, now_); }
     void shot_front_paint(Canvas& c) { render_front(c, now_, false); }
 #endif
@@ -834,7 +835,7 @@ private:
         const char* name;
         const char* sub;
         Tween enter, alpha;
-        int sub_w64 = 0, name_w64 = 0;
+        int sub_w64 = 0, name_w64 = 0, bold_w64 = 0;
     };
     struct Rec {
         Rect r;
@@ -1444,6 +1445,7 @@ private:
     void close_keyboard(int64_t now);
     void resume_keyboard();
     bool peek_hit(const Event& e) const;
+    bool menu_peek_hit(const Event& e) const;
     int home_hit(const Event& e) const;
     Rect item_rect(const Item& it, int x64, int base) const;
     bool page_settled() const
@@ -1830,7 +1832,8 @@ private:
     fx pd_x_ = 0, pd_y_ = 0;
     int64_t pd_at_ = 0;
     Gesture swipe_;
-    bool swipe_seen_ = false, swipe_watched_ = false, swipe_variant_ = false, swipe_qp_ = false, swipe_took_ = false;
+    bool swipe_seen_ = false, swipe_watched_ = false, swipe_variant_ = false, swipe_qp_ = false, swipe_took_ = false,
+         swipe_peek_ = false;
     Phase swipe_phase_ = Phase::Home;
     uint32_t turns_ = 0, swipe_turns_ = 0;
     Toast toast_;
@@ -2080,6 +2083,7 @@ private:
     int home_fi_ = 0;
     uint32_t peek_ver_ = 0, ring_ver_ = 0;
     std::vector<uint32_t> item_ver_;
+    int bold_drawn_ = -1;
     bool home_retry_ = false;
 #endif
     Rect menu_bar_, menu_ink_;

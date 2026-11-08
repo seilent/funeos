@@ -274,7 +274,7 @@ std::vector<Step> auto_r1_script(int cycles)
     for (int k = 0; k < cycles; k++) {
         int b = 1500 + k * kR1CycleMs;
         drag(b, 250, 550, 40, 0, 12, 16);
-        drag(b + 2000, 750, 550, -40, 0, 12, 16);
+        drag(b + 2000, 950, 550, -40, 0, 12, 16);
         s.push_back({b + 4000, RQp, 1});
         s.push_back({b + 5500, RQp, 0});
         select(b + 5950);

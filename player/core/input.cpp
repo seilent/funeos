@@ -8,6 +8,8 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/input.h>
+#include <climits>
+#include <sys/inotify.h>
 #include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
@@ -42,7 +44,20 @@ constexpr int kVolumeRepeatMs = (int)(tok::input_volumeRepeatMs >> kFxBits);
 constexpr int kVolumeRepeatMax = 50;
 constexpr bool kPowerDouble = board::kHasNav || board::kKeyMap == board::KeyMap::Icons;
 
-enum { DevOther, DevTouch, DevKeys, DevRing, DevRemote };
+enum { DevOther, DevTouch, DevKeys, DevRing, DevRemote, DevPad };
+
+constexpr int kPadButtons[] = {BTN_SOUTH, BTN_EAST, BTN_C, BTN_NORTH, BTN_WEST, BTN_Z, BTN_TL, BTN_TR,
+                               BTN_TL2, BTN_TR2, BTN_SELECT, BTN_START, BTN_MODE, BTN_THUMBL, BTN_THUMBR};
+
+int pad_bit(int code)
+{
+    for (int i = 0; i < (int)(sizeof kPadButtons / sizeof kPadButtons[0]); i++)
+        if (kPadButtons[i] == code)
+            return i;
+    return -1;
+}
+
+int sys_ioctl(int fd, unsigned long req, void* arg) { return ::ioctl(fd, req, arg); }
 
 bool avrcp_name(const char* name)
 {
@@ -97,25 +112,29 @@ Input::~Input()
 {
     for (const Dev& d : devs_)
         ::close(d.fd);
+    if (pad_ino_ >= 0)
+        ::close(pad_ino_);
 }
 
 void Input::open_all(bool log_touch)
 {
     log_touch_ = log_touch;
-    DIR* dir = opendir("/dev/input");
+    DIR* dir = opendir(input_dir_.c_str());
     if (!dir)
         return;
     while (dirent* e = readdir(dir)) {
         if (strncmp(e->d_name, "event", 5))
             continue;
-        std::string p = std::string("/dev/input/") + e->d_name;
+        std::string p = input_dir_ + "/" + e->d_name;
         int fd = ::open(p.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0)
             continue;
         char name[128] = "";
-        ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
+        (pad_io_ ? pad_io_ : sys_ioctl)(fd, EVIOCGNAME(sizeof name - 1), name);
         int kind = DevOther;
-        if (*board::kInputTouch && strstr(name, board::kInputTouch) && !host_touch_on_)
+        if (*board::kInputPad && pad_fd_ < 0 && pad_match(fd, p, name))
+            kind = DevPad;
+        else if (*board::kInputTouch && strstr(name, board::kInputTouch) && !host_touch_on_)
             kind = DevTouch;
         else if (key_device(name))
             kind = DevKeys;
@@ -156,10 +175,21 @@ void Input::open_all(bool log_touch)
             log_info("funeos: touch seed slot %d x %d y %d\n", slot_, raw_x_, raw_y_);
         }
         bool adc = *board::kInputAdcKeys && !strcmp(name, board::kInputAdcKeys);
+        if (kind == DevPad)
+            pad_fd_ = fd;
         devs_.push_back({fd, kind, mono, adc, false, name, p});
         fds_.push_back(fd);
     }
     closedir(dir);
+    if (*board::kInputPad && pad_ino_ < 0) {
+        pad_ino_ = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+        if (pad_ino_ >= 0 && inotify_add_watch(pad_ino_, input_dir_.c_str(), IN_CREATE | IN_ATTRIB) < 0) {
+            ::close(pad_ino_);
+            pad_ino_ = -1;
+        }
+    }
+    if (pad_fd_ >= 0)
+        pad_sync();
 }
 
 int Input::open_avrcp()
@@ -244,6 +274,15 @@ void Input::drop(int fd)
             devs_.erase(devs_.begin() + long(i));
             break;
         }
+    if (fd == pad_fd_) {
+        pad_fd_ = -1;
+        grabbed_ = false;
+        grab_by_ = pad_next_ = -1;
+        pad_rep_ = 0;
+        pad_held_ = 0;
+        hat_x_ = hat_y_ = 0;
+        gas_ = brake_ = false;
+    }
     fds_.erase(std::remove(fds_.begin(), fds_.end(), fd), fds_.end());
     forget(fd, 0, nullptr);
 }
@@ -572,6 +611,7 @@ void Input::play_hold(int p, int64_t down, int64_t at, std::vector<Event>& out)
 void Input::tick(int64_t now, std::vector<Event>& out)
 {
     wake_done(now);
+    pad_tick(now, out);
     if (rew_end_)
         out.push_back({Ev::RemoteRewEnd, now, 0, 0, Src::Remote, false, -1, false, rew_at_});
     if (ff_end_)
@@ -641,6 +681,10 @@ int64_t Input::deadline() const
         if (d < 0 || t < d)
             d = t;
     };
+    if (pad_next_ >= 0)
+        take(pad_next_);
+    if (grab_by_ >= 0)
+        take(grab_by_);
     for (int p : {0, 1})
         if (play_pending_[p] >= 0)
             take(play_pending_[p] + kDoubleMs + 1);
@@ -738,6 +782,279 @@ bool Input::host_touch(const WlTouch& t, std::vector<Event>& out)
     return held;
 }
 
+bool pad_ids(const char* name, unsigned bus, unsigned vendor, unsigned product, const char* phys)
+{
+    return *board::kInputPad && !strcmp(name, board::kInputPad) && bus == board::kPadBus &&
+           vendor == board::kPadVendor && product == board::kPadProduct && !strcmp(phys, board::kPadPhys);
+}
+
+void Input::set_input_dir(const std::string& dir, const std::string& pad_link)
+{
+    input_dir_ = dir;
+    pad_link_ = pad_link;
+}
+
+int Input::pad_ioctl(unsigned long req, void* arg)
+{
+    return pad_fd_ < 0 ? -1 : (pad_io_ ? pad_io_ : sys_ioctl)(pad_fd_, req, arg);
+}
+
+bool Input::pad_match(int fd, const std::string& path, const char* name)
+{
+    char target[PATH_MAX], self[PATH_MAX];
+    if (!pad_link_.empty() && realpath(pad_link_.c_str(), target))
+        return realpath(path.c_str(), self) && !strcmp(self, target);
+    input_id id{};
+    char phys[64] = "";
+    PadIoctl io = pad_io_ ? pad_io_ : sys_ioctl;
+    if (io(fd, EVIOCGID, &id) < 0)
+        return false;
+    io(fd, EVIOCGPHYS(sizeof phys - 1), phys);
+    return pad_ids(name, id.bustype, id.vendor, id.product, phys);
+}
+
+void Input::add_pad(int fd)
+{
+    pad_fd_ = fd;
+    devs_.push_back({fd, DevPad, true, false, false, board::kInputPad, ""});
+    fds_.push_back(fd);
+    pad_sync();
+}
+
+int Input::pad_rescan(int64_t now)
+{
+    if (pad_ino_ >= 0) {
+        char buf[4096];
+        while (::read(pad_ino_, buf, sizeof buf) > 0) {
+        }
+    }
+    if (pad_fd_ >= 0 || !*board::kInputPad)
+        return -1;
+    DIR* dir = opendir(input_dir_.c_str());
+    if (!dir)
+        return -1;
+    int got = -1;
+    while (dirent* e = readdir(dir)) {
+        if (strncmp(e->d_name, "event", 5))
+            continue;
+        std::string p = input_dir_ + "/" + e->d_name;
+        int fd = ::open(p.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0)
+            continue;
+        char name[128] = "";
+        (pad_io_ ? pad_io_ : sys_ioctl)(fd, EVIOCGNAME(sizeof name - 1), name);
+        if (!pad_match(fd, p, name)) {
+            ::close(fd);
+            continue;
+        }
+        int clk = CLOCK_MONOTONIC;
+        bool mono = ioctl(fd, EVIOCSCLOCKID, &clk) == 0;
+        log_info("funeos: pad %s '%s' back\n", p.c_str(), name);
+        pad_fd_ = fd;
+        devs_.push_back({fd, DevPad, mono, false, false, name, p});
+        fds_.push_back(fd);
+        got = fd;
+        break;
+    }
+    closedir(dir);
+    if (got >= 0) {
+        gate_ = PadGate::Closed;
+        pad_regate(now);
+        pad_sync();
+    }
+    return got;
+}
+
+void Input::pad_sync()
+{
+    uint8_t bits[KEY_MAX / 8 + 1] = {};
+    if (pad_ioctl(EVIOCGKEY(sizeof bits), bits) >= 0) {
+        pad_held_ = 0;
+        for (int i = 0; i < (int)(sizeof kPadButtons / sizeof kPadButtons[0]); i++)
+            if (bits[kPadButtons[i] / 8] & (1 << (kPadButtons[i] % 8)))
+                pad_held_ |= 1u << i;
+    }
+    input_absinfo a{};
+    if (pad_ioctl(EVIOCGABS(ABS_HAT0X), &a) >= 0)
+        hat_x_ = (a.value > 0) - (a.value < 0);
+    a = {};
+    if (pad_ioctl(EVIOCGABS(ABS_HAT0Y), &a) >= 0)
+        hat_y_ = (a.value > 0) - (a.value < 0);
+    a = {};
+    if (pad_ioctl(EVIOCGABS(ABS_GAS), &a) >= 0) {
+        gas_flat_ = a.flat;
+        gas_ = a.value > a.flat;
+    }
+    a = {};
+    if (pad_ioctl(EVIOCGABS(ABS_BRAKE), &a) >= 0) {
+        brake_flat_ = a.flat;
+        brake_ = a.value > a.flat;
+    }
+}
+
+bool Input::pad_idle() const { return !pad_held_ && !hat_x_ && !hat_y_ && !gas_ && !brake_; }
+
+void Input::set_gate(bool full, bool overlay, int64_t now)
+{
+    gate_full_ = full;
+    gate_overlay_ = overlay;
+    pad_regate(now);
+}
+
+void Input::pad_blank(bool on, int64_t now)
+{
+    blanked_ = on;
+    pad_regate(now);
+}
+
+void Input::pad_frame_done(int64_t now)
+{
+    if (!blanked_)
+        return;
+    blanked_ = false;
+    pad_regate(now);
+}
+
+void Input::pad_hide()
+{
+    pad_rep_ = 0;
+    pad_next_ = -1;
+    pad_steps_ = 0;
+    pad_held_ = 0;
+    hat_x_ = hat_y_ = 0;
+}
+
+void Input::pad_regate(int64_t now)
+{
+    PadGate g = blanked_ ? PadGate::Closed : gate_overlay_ ? PadGate::Overlay : gate_full_ ? PadGate::Full
+                                                                                     : PadGate::Closed;
+    if (g == gate_)
+        return;
+    gate_ = g;
+    pad_rep_ = 0;
+    pad_next_ = grab_by_ = -1;
+    if (grabbed_)
+        pad_ioctl(EVIOCGRAB, nullptr);
+    grabbed_ = false;
+    pad_sync();
+    if (g == PadGate::Overlay) {
+        grab_by_ = now + kPadGrabMs;
+        pad_try_grab(now);
+    }
+}
+
+void Input::pad_try_grab(int64_t now)
+{
+    if (gate_ != PadGate::Overlay || grabbed_ || grab_by_ < 0 || pad_fd_ < 0)
+        return;
+    pad_sync();
+    if (!pad_idle() && now < grab_by_)
+        return;
+    grab_by_ = -1;
+    if (pad_ioctl(EVIOCGRAB, reinterpret_cast<void*>(1)) == 0) {
+        grabbed_ = true;
+        pad_sync();
+        return;
+    }
+    fprintf(stderr, "funeos: pad grab: %s\n", strerror(errno));
+}
+
+void Input::pad_input(int type, int code, int value, int64_t ms, std::vector<Event>& out)
+{
+    if (type == EV_SYN && code == SYN_DROPPED) {
+        pad_sync();
+        pad_rep_ = 0;
+        pad_next_ = -1;
+    } else if (type == EV_KEY) {
+        int i = pad_bit(code);
+        if (i < 0 || value == 2)
+            return;
+        bool was = pad_held_ & (1u << i);
+        if (value)
+            pad_held_ |= 1u << i;
+        else
+            pad_held_ &= ~(1u << i);
+        if (value && !was)
+            pad_button(code, ms, out);
+    } else if (type == EV_ABS && (code == ABS_HAT0X || code == ABS_HAT0Y)) {
+        int v = (value > 0) - (value < 0);
+        int& h = code == ABS_HAT0Y ? hat_y_ : hat_x_;
+        if (v == h)
+            return;
+        h = v;
+        if (code == ABS_HAT0Y && pad_rep_ && v != pad_rep_) {
+            pad_rep_ = 0;
+            pad_next_ = -1;
+        }
+        if (v)
+            pad_dir(code == ABS_HAT0Y, v, ms, out);
+    } else if (type == EV_ABS && code == ABS_GAS) {
+        gas_ = value > gas_flat_;
+    } else if (type == EV_ABS && code == ABS_BRAKE) {
+        brake_ = value > brake_flat_;
+    }
+    if (gate_ == PadGate::Overlay && !grabbed_ && grab_by_ >= 0 && pad_idle())
+        pad_try_grab(ms);
+}
+
+void Input::pad_button(int code, int64_t ms, std::vector<Event>& out)
+{
+    bool over = gate_ == PadGate::Overlay && grabbed_;
+    if (gate_ != PadGate::Full && !over)
+        return;
+    if (code == BTN_EAST)
+        out.push_back(over ? Event{Ev::Play, ms, 0, 0, Src::Remote} : Event{Ev::KnobSelect, ms});
+    else if (code == BTN_SOUTH)
+        out.push_back({Ev::KnobDouble, ms});
+    else if (code == BTN_NORTH)
+        out.push_back({Ev::Play, ms, 0, 0, Src::Remote});
+    else if (code == BTN_TL || code == BTN_TR)
+        out.push_back({code == BTN_TL ? Ev::Prev : Ev::Next, ms, 0, 0, Src::Remote});
+}
+
+void Input::pad_dir(bool y, int v, int64_t ms, std::vector<Event>& out)
+{
+    bool over = gate_ == PadGate::Overlay && grabbed_;
+    if (gate_ != PadGate::Full && !over)
+        return;
+    if (!y) {
+        if (over)
+            out.push_back({v < 0 ? Ev::Prev : Ev::Next, ms, 0, 0, Src::Remote});
+        else
+            out.push_back({v < 0 ? Ev::PivotPrev : Ev::PivotNext, ms});
+        return;
+    }
+    out.push_back({over ? (v < 0 ? Ev::VolUp : Ev::VolDown) : (v < 0 ? Ev::KnobCcw : Ev::KnobCw), ms});
+    pad_rep_ = v;
+    pad_next_ = ms + kVolumeHoldMs;
+    pad_steps_ = 0;
+}
+
+void Input::pad_tick(int64_t now, std::vector<Event>& out)
+{
+    if (grab_by_ >= 0 && now >= grab_by_)
+        pad_try_grab(now);
+    if (!pad_rep_ || pad_next_ < 0 || now < pad_next_)
+        return;
+    bool over = gate_ == PadGate::Overlay && grabbed_;
+    int hy = hat_y_;
+    input_absinfo a{};
+    if (pad_ioctl(EVIOCGABS(ABS_HAT0Y), &a) >= 0)
+        hy = (a.value > 0) - (a.value < 0);
+    if ((gate_ != PadGate::Full && !over) || hy != pad_rep_) {
+        pad_rep_ = 0;
+        pad_next_ = -1;
+        return;
+    }
+    Ev k = over ? (pad_rep_ < 0 ? Ev::VolUp : Ev::VolDown) : (pad_rep_ < 0 ? Ev::KnobCcw : Ev::KnobCw);
+    for (; pad_next_ <= now && pad_steps_ < kVolumeRepeatMax; pad_next_ += kVolumeRepeatMs, pad_steps_++)
+        out.push_back({k, pad_next_});
+    if (pad_steps_ >= kVolumeRepeatMax) {
+        pad_rep_ = 0;
+        pad_next_ = -1;
+    }
+}
+
 bool Input::read(int fd, std::vector<Event>& out)
 {
     Dev* dev = nullptr;
@@ -758,6 +1075,10 @@ bool Input::read(int fd, std::vector<Event>& out)
             if (dev->kind == DevRemote) {
                 if (e.type == EV_KEY)
                     remote_key(e.code, e.value, ms, out);
+                continue;
+            }
+            if (dev->kind == DevPad) {
+                pad_input(e.type, e.code, e.value, ms, out);
                 continue;
             }
             if (dev->kind != DevTouch) {

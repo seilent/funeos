@@ -436,7 +436,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/btui_test.cpp tests/bip_test.cpp tests/lrc_test.cpp tests/cue_test.cpp tests/link_test.cpp tests/art_test.cpp
     tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp tests/wifi_test.cpp tests/sleep_test.cpp
     tests/dsp_test.cpp tests/led_test.cpp tests/charge_test.cpp tests/search_test.cpp tests/fat_test.cpp
-    tests/usbdac_test.cpp tests/cards_test.cpp tests/scansum_test.cpp tests/gesture_test.cpp tests/navbar_test.cpp tests/stream_test.cpp tests/svcpage_test.cpp tests/svclink_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
+    tests/usbdac_test.cpp tests/cards_test.cpp tests/scansum_test.cpp tests/gesture_test.cpp tests/pad_test.cpp tests/navbar_test.cpp tests/stream_test.cpp tests/svcpage_test.cpp tests/svclink_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
     tests/cardlog_test.cpp tests/powerdown_test.cpp tests/markers_test.cpp tests/late_test.cpp tests/compose16_test.cpp tests/rotrows_test.cpp tests/warp16_test.cpp tests/thumb16_test.cpp
     tests/present16_test.cpp tests/mip16_test.cpp tests/mip32_test.cpp tests/bootlogo_test.cpp tests/aicopen_test.cpp tests/touchcap_test.cpp
     tests/wdt_test.cpp tests/render_test.cpp tests/artsrc_test.cpp tests/fblogo_test.cpp tests/scene_test.cpp tests/lock_test.cpp tests/frame_test.cpp tests/font_test.cpp tests/glyph_test.cpp tests/lyrsched_test.cpp

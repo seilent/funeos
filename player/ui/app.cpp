@@ -6792,7 +6792,8 @@ bool App::saver_event(const Event& e, int64_t now)
     case Ev::KnobCcw:
     case Ev::VolUp:
     case Ev::VolDown:
-        if (board::kPrevNextVol && phase_ != Phase::Np && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw)) {
+        if ((board::kPrevNextVol && phase_ != Phase::Np && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw)) ||
+            (*board::kInputPad && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw))) {
             hide_saver(now, Hide::Fade);
             return true;
         }
@@ -12888,6 +12889,11 @@ void App::side_key(const Event& e, int64_t now)
 
 bool App::nav_event(Event& e, int64_t now)
 {
+    if (e.kind == Ev::PivotPrev || e.kind == Ev::PivotNext) {
+        int d = e.kind == Ev::PivotNext ? 1 : -1;
+        tab_tap(d, d, e.ms, now);
+        return true;
+    }
     switch (e.kind) {
     case Ev::VolUpHold:
     case Ev::VolDownHold:

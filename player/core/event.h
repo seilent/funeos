@@ -43,6 +43,8 @@ enum class Ev {
     SelectDown,
     SelectUp,
     HoldLocked,
+    PivotPrev,
+    PivotNext,
 };
 
 enum class Src : uint8_t { Board, Remote, Avrcp };

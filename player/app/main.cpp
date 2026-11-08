@@ -7830,6 +7830,8 @@ int main(int argc, char** argv)
     bool wl_out = false;
     if (wl_fd >= 0)
         watch(wl_fd);
+    if (in.pad_watch() >= 0)
+        watch(in.pad_watch());
 #endif
     for (int fd : in.fds())
         watch(fd);
@@ -8904,11 +8906,18 @@ int main(int argc, char** argv)
             } else if (fd == wl_fd) {
                 if (ev[i].events & (EPOLLIN | EPOLLERR | EPOLLHUP))
                     p.pump();
+            } else if (fd == in.pad_watch()) {
+                int pad = in.pad_rescan(nms);
+                if (pad >= 0)
+                    watch(pad);
 #endif
             } else if (fd == p.event_fd()) {
                 uint64_t x;
                 if (read(fd, &x, sizeof x) > 0)
                     want_frame = true;
+#ifdef FD_BOARD_PB
+                in.pad_frame_done(nms);
+#endif
 #if defined(FD_ALSA) && defined(FD_BOARD_PB)
             } else if (host_vol && fd == host_vol->fd()) {
                 if (host_vol->pump())
@@ -9144,6 +9153,7 @@ int main(int argc, char** argv)
             if (p.lost() || p.closed())
                 running = false;
         }
+        in.set_gate(p.activated() && !p.background(), false, nms);
 #endif
         app.set_idle_hold(uac.live() || (sys && sys->external_power()));
         if (host_power && host_power->poll(nms))

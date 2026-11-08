@@ -12,6 +12,12 @@ namespace fd {
 enum class HoldLock : uint8_t { Screen, Keys, Both };
 
 struct WlTouch;
+
+enum class PadGate : uint8_t { Closed, Full, Overlay };
+
+using PadIoctl = int (*)(int fd, unsigned long req, void* arg);
+
+constexpr int64_t kPadGrabMs = 2000;
 enum class KeyUse : uint8_t { Track, Menu };
 
 constexpr int64_t kWakeDropMs = 500;
@@ -46,6 +52,19 @@ public:
     bool waking() const { return waking_; }
     void set_host_touch(bool on) { host_touch_on_ = on; }
     bool host_touch(const WlTouch& t, std::vector<Event>& out);
+    void set_input_dir(const std::string& dir, const std::string& pad_link);
+    void set_pad_ioctl(PadIoctl f) { pad_io_ = f; }
+    void add_pad(int fd);
+    int pad_fd() const { return pad_fd_; }
+    int pad_watch() const { return pad_ino_; }
+    int pad_rescan(int64_t now);
+    void set_gate(bool full, bool overlay, int64_t now);
+    void pad_blank(bool on, int64_t now);
+    void pad_frame_done(int64_t now);
+    void pad_hide();
+    PadGate gate() const { return gate_; }
+    bool pad_grabbed() const { return grabbed_; }
+    bool pad_blanked() const { return blanked_; }
 
 private:
     struct Dev {
@@ -56,6 +75,17 @@ private:
         bool dropping = false;
     };
     void touch_sync(int64_t ms, std::vector<Event>& out);
+    bool pad_match(int fd, const std::string& path, const char* name);
+    int pad_open(const std::string& path, int fd, const char* name);
+    void pad_input(int type, int code, int value, int64_t ms, std::vector<Event>& out);
+    void pad_button(int code, int64_t ms, std::vector<Event>& out);
+    void pad_dir(bool y, int v, int64_t ms, std::vector<Event>& out);
+    void pad_tick(int64_t now, std::vector<Event>& out);
+    void pad_sync();
+    void pad_regate(int64_t now);
+    void pad_try_grab(int64_t now);
+    bool pad_idle() const;
+    int pad_ioctl(unsigned long req, void* arg);
     void play_hold(int p, int64_t down, int64_t at, std::vector<Event>& out);
     void flush_play(int64_t ms, std::vector<Event>& out);
     void power_key(int value, int64_t ms, std::vector<Event>& out);
@@ -96,11 +126,22 @@ private:
     bool lock_touch_ = false, lock_keys_ = false;
     bool host_touch_on_ = false;
     int host_id_ = -1;
+    std::string input_dir_ = "/dev/input", pad_link_ = board::kPadLink;
+    PadIoctl pad_io_ = nullptr;
+    int pad_fd_ = -1, pad_ino_ = -1;
+    PadGate gate_ = PadGate::Closed;
+    bool gate_full_ = false, gate_overlay_ = false, blanked_ = false, grabbed_ = false;
+    int64_t grab_by_ = -1, pad_next_ = -1;
+    uint32_t pad_held_ = 0;
+    int hat_x_ = 0, hat_y_ = 0, pad_rep_ = 0, pad_steps_ = 0;
+    bool gas_ = false, brake_ = false;
+    int gas_flat_ = 0, brake_flat_ = 0;
     int64_t wake_until_ = -1;
     std::vector<int> wake_down_;
 };
 
 bool key_device(const char* name);
+bool pad_ids(const char* name, unsigned bus, unsigned vendor, unsigned product, const char* phys);
 TouchCal touch_cal(int x0, int x1, int y0, int y1);
 void touch_to_px(const TouchCal& cal, int rx, int ry, fx& x, fx& y);
 void touch_to_u(const TouchCal& cal, int rx, int ry, fx& x, fx& y);

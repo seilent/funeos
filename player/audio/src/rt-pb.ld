@@ -9,6 +9,7 @@ SECTIONS
     {
         __rt_start = .;
         */fa/output.o(.text .text.* .rodata .rodata.*)
+        */fa/namedsink.o(.text .text.* .rodata .rodata.*)
         */fa/resample.o(.text .text.* .rodata .rodata.*)
         */fa/ratestage.o(.text .text.* .rodata .rodata.*)
         */fa/eq.o(.text._ZN2fa6eq_run* .text._ZN2fa8gain_run* .text._ZN2fa9gain_ramp* .text._ZN2fa6eq_row* .text._ZN2fa8eq_reset*

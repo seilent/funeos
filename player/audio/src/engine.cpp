@@ -189,6 +189,7 @@ bool Engine::start(int rt_priority)
     take_pre(false);
     lock_image();
     quit_ = false;
+    sink_->bind_quit(&quit_);
     stalled_ = false;
     mix_quit_ = false;
     dop_trim_ = 0;

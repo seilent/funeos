@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <ctime>
 #include "format.h"
@@ -112,6 +113,7 @@ public:
     virtual bool native_rate(const PcmFormat&) const { return true; }
     virtual int poll_fd() const { return -1; }
     virtual bool broken() const { return false; }
+    virtual void bind_quit(const std::atomic<bool>*) {}
     virtual bool retune(const PcmFormat& in, SinkInfo& info)
     {
         (void)in;

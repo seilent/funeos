@@ -158,6 +158,9 @@ public:
     void set_shuffle(bool on);
     void cycle_repeat();
     void set_repeat(fa::Repeat r);
+    void set_host(std::function<bool(int)> write) { host_ = std::move(write); }
+    void host_volume(int n);
+    bool hosted_volume() const { return host_ != nullptr; }
     void step_volume(int detents, int64_t now);
     void set_volume(int v, int64_t now, bool dac = false);
     void set_number(int p, int64_t now);
@@ -303,6 +306,7 @@ public:
     uint32_t decoding_key() const { return session_.decoding_key(); }
 
 private:
+    void host_step(int n, bool up, int64_t now);
     struct Held {
         enum Kind : uint8_t {
             Pause, Resume, Yield, Next, Prev, Add, Shuffle, ShuffleTo, Cycle, RepeatTo, Drop, Unorigin
@@ -418,6 +422,8 @@ private:
     mutable std::vector<std::pair<uint32_t, fa::Span>> respan_;
     fa::Session::Status shown_ = fa::Session::Status::Stopped;
     int vol_ = fa::kSafeVolume;
+    int max_pct_ = 100;
+    std::function<bool(int)> host_;
     int saved_vol_ = fa::kSafeVolume;
     int num_ = 0, saved_num_ = 0;
     bool clamped_ = false;

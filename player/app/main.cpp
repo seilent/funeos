@@ -96,6 +96,9 @@
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
 #include "../audio/src/alsa.h"
 #endif
+#if defined(FD_ALSA) && defined(FD_BOARD_PB)
+#include "../audio/src/alsalib.h"
+#endif
 
 using namespace fd;
 
@@ -7919,6 +7922,10 @@ int main(int argc, char** argv)
 #endif
     fa::PipeSink bt_pipe;
     std::unique_ptr<fa::RouteSink> route;
+#if defined(FD_ALSA) && defined(FD_BOARD_PB)
+    std::unique_ptr<fa::NamedSink> named;
+    std::unique_ptr<fa::HostVolume> host_vol;
+#endif
     std::unique_ptr<fa::Engine> engine;
     std::unique_ptr<fa::NullSink> null_sink;
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
@@ -7931,6 +7938,21 @@ int main(int argc, char** argv)
             engine->defer_start();
         else
             fprintf(stderr, "funeos: no audio output on %s\n", board::kName);
+    }
+#endif
+#if defined(FD_ALSA) && defined(FD_BOARD_PB)
+    if (env("FUNEOS_NO_AUDIO", "0") == "0" && access((paths().dev + "/noaudio").c_str(), F_OK) != 0) {
+        named = std::make_unique<fa::NamedSink>(board::kPcmName, &fa::kAlsaLibPcm);
+        engine = fa::board_engine(named.get(), nullptr);
+        if (engine)
+            engine->defer_start();
+        else
+            fprintf(stderr, "funeos: no audio output on %s\n", board::kName);
+        host_vol = std::make_unique<fa::HostVolume>(board::kPcmName, &fa::kAlsaLibCtl);
+        if (!host_vol->open()) {
+            fprintf(stderr, "funeos: host volume %s: %s\n", board::kPcmName, host_vol->error());
+            host_vol.reset();
+        }
     }
 #endif
     if (!engine && access((dev_dir + "/noaudio").c_str(), F_OK) == 0 &&
@@ -7947,6 +7969,24 @@ int main(int argc, char** argv)
         log_info("funeos: decode start pacing off (dev/nostart)\n");
     }
     Player player(engine.get());
+#if defined(FD_ALSA) && defined(FD_BOARD_PB)
+    if (host_vol) {
+        player.set_host([&](int n) {
+            uint32_t opens = host_vol->opens();
+            fa::HostStep s = host_vol->step(n);
+            if (host_vol->opens() != opens && host_vol->fd() >= 0)
+                watch(host_vol->fd());
+            if (s == fa::HostStep::Moved)
+                player.host_volume(host_vol->percent());
+            if (s == fa::HostStep::Failed)
+                fprintf(stderr, "funeos: host volume %s: %s\n", board::kPcmName, host_vol->error());
+            return s == fa::HostStep::Written;
+        });
+        player.host_volume(host_vol->percent());
+        if (host_vol->fd() >= 0)
+            watch(host_vol->fd());
+    }
+#endif
     PlayingMark playing_mark;
     if constexpr (board::kHosted)
         playing_mark.open(dirs.run + "/playing");
@@ -8015,7 +8055,8 @@ int main(int argc, char** argv)
         player.set_dop(true);
     std::string dev_play = engine ? env("FUNEOS_PLAY", "") : std::string();
     if (!dev_play.empty()) {
-        player.set_volume(std::min(player.volume(), 60), 0);
+        if (!player.hosted_volume())
+            player.set_volume(std::min(player.volume(), 60), 0);
         log_info("funeos: dev play %s, volume %d\n", dev_play.c_str(), player.volume());
     } else if (!safe) {
         player.restore(prefs.get().resume);
@@ -8412,6 +8453,18 @@ int main(int argc, char** argv)
         log_info("funeos: audio output %s, locked %zu KiB, rt %zu KiB, mixer %s, mute %s, nos %s\n",
                  engine->rt() ? "SCHED_FIFO 10" : "SCHED_OTHER", engine->locked_bytes() >> 10, engine->rt_bytes() >> 10,
                  mixer->ok() ? "yes" : "no", mixer->hard_mute() ? "codec" : "volume", mixer->has_nos() ? "yes" : "no");
+#elif defined(FD_ALSA)
+        if (!engine || !engine->waits())
+            return;
+        if (!engine->start(10)) {
+            fprintf(stderr, "funeos: audio engine start failed\n");
+            engine->cancel_start();
+            return;
+        }
+        player.audio_up();
+        log_info("funeos: audio output %s through %s, locked %zu KiB, rt %zu KiB\n",
+                 engine->rt() ? "SCHED_FIFO 10" : "SCHED_OTHER", board::kPcmName, engine->locked_bytes() >> 10,
+                 engine->rt_bytes() >> 10);
 #endif
     };
     auto start_radios = [&] {
@@ -8823,6 +8876,11 @@ int main(int argc, char** argv)
                 uint64_t x;
                 if (read(fd, &x, sizeof x) > 0)
                     want_frame = true;
+#if defined(FD_ALSA) && defined(FD_BOARD_PB)
+            } else if (host_vol && fd == host_vol->fd()) {
+                if (host_vol->pump())
+                    player.host_volume(host_vol->percent());
+#endif
             } else if ((engine && fd == engine->event_fd()) || fd == player.build_fd()) {
                 uint64_t x;
                 ssize_t r = read(fd, &x, sizeof x);

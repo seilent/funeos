@@ -415,6 +415,11 @@ void Player::attach(Persist* persist, const std::string& data_dir, const std::st
 void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
 {
     max_ = percent_volume(max_pct);
+    if (host_) {
+        max_pct_ = max_pct;
+        vol_ = scale_n(num_, max_);
+        return;
+    }
     int v = -1, at = -1, num = -1;
     bool saved = fa::load_volume(dir_, v, at, &num);
     bool fixed = power_on > 0;
@@ -460,6 +465,9 @@ void Player::audio_up()
 
 void Player::set_max_volume(int pct)
 {
+    max_pct_ = pct;
+    if (host_)
+        return;
     int was = max_;
     max_ = percent_volume(pct);
     if (eng_)
@@ -1643,8 +1651,32 @@ void Player::set_repeat(fa::Repeat r)
     save_state();
 }
 
+void Player::host_step(int n, bool up, int64_t now)
+{
+    if (up && num_ >= max_pct_)
+        return;
+    n = std::clamp(n, 0, up ? max_pct_ : 100);
+    if (n == num_ || !host_(n))
+        return;
+    num_ = n;
+    vol_ = scale_n(n, max_);
+    clamped_ = false;
+    vol_changed_ = now;
+}
+
+void Player::host_volume(int n)
+{
+    num_ = std::clamp(n, 0, 100);
+    vol_ = scale_n(num_, max_);
+}
+
 void Player::step_volume(int detents, int64_t now)
 {
+    if (host_) {
+        if (detents)
+            host_step(num_ + detents * step_pct_, detents > 0, now);
+        return;
+    }
     if (!board::kVolumeCurve || headset()) {
         int v = std::min(volume_step(vol_, detents, step_pct_), std::max(vol_, volume_cap()));
         if (v == vol_)
@@ -1685,6 +1717,11 @@ void Player::step_volume(int detents, int64_t now)
 
 void Player::set_volume(int v, int64_t now, bool dac)
 {
+    if (host_) {
+        int p = volume_percent(v);
+        host_step(p, p > num_, now);
+        return;
+    }
     v = snap(std::min(v, std::max(vol_, volume_cap())), dac);
     if (v == vol_) {
         if (dac)
@@ -1702,6 +1739,10 @@ void Player::set_volume(int v, int64_t now, bool dac)
 
 void Player::set_number(int p, int64_t now)
 {
+    if (host_) {
+        host_step(p, p > num_, now);
+        return;
+    }
     p = std::clamp(p, 0, 100);
     bool scaled = board::kVolumeCurve && !headset();
     int v = std::min(scale_n(p, scaled ? max_ : fa::kMaxVolume), volume_cap());

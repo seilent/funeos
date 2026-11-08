@@ -401,7 +401,7 @@ if [[ $board == a105 ]]; then
 fi
 if [[ $board == pb ]]; then
     lib+=(gfx/drm.cpp gfx/glclient.cpp)
-    tests+=(tests/drm_test.cpp)
+    tests+=(tests/drm_test.cpp tests/pbaudio_test.cpp)
 fi
 pixman_c=(pixman pixman-access pixman-access-accessors pixman-arm pixman-bits-image pixman-combine32 pixman-combine-float
     pixman-conical-gradient pixman-edge pixman-edge-accessors pixman-fast-path pixman-filter pixman-glyph pixman-general
@@ -469,6 +469,8 @@ audio() {
         aobjs+=("$a/fa/$s.o")
     done
     [[ $board == a105 ]] && aobjs+=("$a/fa/jackext.o" "$a/fa/prefetch.o")
+    [[ $board == pb ]] && aobjs+=("$a/fa/namedsink.o" "$a/fa/hostvolume.o")
+    [[ $board == pb && $target == "$arch" ]] && aobjs+=("$a/fa/alsalib.o")
     [[ $target == "$arch" && $board != pb ]] && aobjs+=("$a/fa/alsa.o" "$a/fa/alsamixer.o")
     local more
     mapfile -t more < <(find "$a/fdk" "$a/mad" "$a/alac" "$a/ogg" "$a/tremor" "$a/opus" "$a/opusfile" "$a/demac" -name '*.o' |
@@ -667,6 +669,7 @@ compile() {
     pool binary "$dir/funeos-generic" "$cxx" "$@" "${gobj[@]}" "${xobj[@]}" "$ob/spng.o" "$ob"/zlib_*.o "$ob/qrcodegen.o" \
         -lpthread -lm
     local ld=(-Wl,--gc-sections -L"$dbus_lib" -ldbus-1 -lpthread) dtest=()
+    [[ $board == pb && $dir != "$host" ]] && ld+=(-lasound)
     ((net)) && dtest=("$ob"/svc_demo_{streams,manifest}.cpp.o "$ob/svc_canvastest_manifest.cpp.o")
     local twrap=()
     ((tsan)) && twrap=(-Wl,--wrap=longjmp -ldl)
@@ -910,7 +913,7 @@ build_dev() {
         sysroot_unpack
         dbus_for "$sysroot/usr"
         compile "$bin/$tc_host-g++" "$d" \
-            "-Wl,-T,$here/audio/src/rt-pb.ld -Wl,-Map,$d/funeos.map -Wl,-z,now -lasound -lwayland-client" \
+            "-Wl,-T,$here/audio/src/rt-pb.ld -Wl,-Map,$d/funeos.map -Wl,-z,now -lwayland-client" \
             "${tc_cpu[@]}" --sysroot="$sysroot" -Wl,-rpath-link,"$sysroot/usr/lib64" -static-libstdc++ -static-libgcc \
             -DFD_ALSA -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache "${dbus_inc[@]}"
         python3 "$here/audio/tests/rtcheck.py" --pb "$here/audio/src/rt-pb.ld" "$here/audio/src/rt-pb.plt" \

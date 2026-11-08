@@ -99,7 +99,7 @@ constexpr bool kVolumeCurve = true;
 constexpr int kVolumeFloorDb2 = -141;
 constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
                           10.4, 60};
-constexpr bool kPcmCleared = false;
+constexpr bool kPcmCleared = true;
 constexpr bool kUsbCleared = false;
 constexpr bool kUsbDac = false;
 constexpr int kOutputPortPcm = 1;

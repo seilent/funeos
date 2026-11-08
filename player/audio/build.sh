@@ -18,6 +18,7 @@ esac
 fa_srcs=(eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_adts dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state
     jack resample ratestage pipesink xfeed width tube)
 [[ $board == a105 ]] && fa_srcs+=(jackext prefetch)
+[[ $board == pb ]] && fa_srcs+=(namedsink hostvolume)
 
 dr_rev=dfe8377631000664666519fdb83da193fd8037f4
 headers=(
@@ -258,7 +259,8 @@ build() {
     local inc="-I$here/src -I$cache/inc -I$demac -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
     for s in "${fa_srcs[@]}"; do
         local x=""
-        [[ $s == output || $s == pipesink || $s == resample || $s == ratestage || $s == xfeed || $s == width || $s == tube ]] &&
+        [[ $s == output || $s == pipesink || $s == resample || $s == ratestage || $s == xfeed || $s == width || $s == tube ||
+            $s == namedsink ]] &&
             x="-fno-exceptions -fno-rtti"
         [[ $s == tube ]] && x+=" -I$out/gen"
         [[ $s == eq || $s == eqfit ]] && x=-fno-exceptions
@@ -268,6 +270,7 @@ build() {
     [[ $target == asan ]] && supp="-DFD_UBSAN_SUPP=\"$here/tests/ubsan.supp\""
     ((pb && dev)) || list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$out/gen -I$here/tests -I$tinyalsa/include $supp")
     list+=("$cxx|$here/tests/memsink.cpp|$obj/tests/memsink.o|-std=c++17 -Wextra -Wno-unused-parameter $inc")
+    ((pb && dev)) && list+=("$cxx|$here/src/alsalib.cpp|$obj/fa/alsalib.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter -DFD_ALSALIB $inc")
     ((pb)) || list+=("$cxx|$here/src/alsa.cpp|$obj/fa/alsa.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
     ((pb && dev)) || list+=("$cxx|$here/../lib/m3u.cpp|$obj/tests/m3u.o|-std=c++17 -Wextra -Wno-unused-parameter")
 

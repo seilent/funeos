@@ -143,7 +143,7 @@ int collection_base(int top, const TextStyle& name);
 int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name);
 int row_thumbs_top(const Row& r, int top);
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false,
-                   fx press = kOne);
+                   fx press = kOne, PressGlow* glow = nullptr, int64_t now = 0);
 bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look);
 void warm_list_row(const Row& r, std::vector<WarmText>& out);
 void draw_focus_bar(Canvas& c, int y, fx pitch);
@@ -156,9 +156,10 @@ bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::strin
                          int top, uint32_t rgb, int a256, int& clip_x, bool split = true, int h = -1,
                          bool edit = false);
 bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vector<std::string>& lines, int top, int a256,
-                         int clip_x, int h = -1);
+                         int clip_x, int h = -1, PressGlow* glow = nullptr, int64_t now = 0);
 bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
-                       fx focus, const std::vector<std::string>& words = {}, bool lit = false);
+                       fx focus, const std::vector<std::string>& words = {}, bool lit = false, PressGlow* glow = nullptr,
+                       int64_t now = 0);
 Zoom tile_zoom(Rect t, fx press);
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int border, const Zoom& z);
 bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int border,

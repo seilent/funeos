@@ -75,13 +75,28 @@ public:
     int pinned() const { return pin_; }
     fx row_pitch() const;
     void set_held(bool h) { held_ = h; }
-    void press(int i) { press_ = i >= lead_ && !read_only_ ? i : -1; }
+    void press(int i)
+    {
+        press_ = i >= lead_ && !read_only_ ? i : -1;
+        unglow_ = false;
+        if (press_ < 0 || press_ != glow_.key())
+            glow_.clear();
+    }
+    void drop_glow()
+    {
+        unglow_ = true;
+        glow_.clear();
+    }
+    int glow_key() const { return glow_.key(); }
     int pressed() const { return press_; }
     bool scroll_to(int first, int64_t now);
     int hit(fx y) const;
     bool lead_hit(fx y) const;
     bool title_hit(fx x, fx y) const;
-    bool animating(int64_t now) const { return list_.animating(now) || list_.animating(drawn_at_); }
+    bool animating(int64_t now) const
+    {
+        return list_.animating(now) || list_.animating(drawn_at_) || glow_.moving(now);
+    }
     bool thumb_stale(int64_t now) const { return fade_.fading(now) || bar_.faded(fade_.at(now)) != thumb_; }
     Rect thumb_rect() const { return bar_.r.unite(thumb_.r); }
     ThumbFade& thumb_fade() { return fade_; }
@@ -113,6 +128,8 @@ private:
     bool kept_ = false, capped_ = false, title_shown_ = false;
     int max_panel_ = 0;
     int press_ = -1;
+    bool unglow_ = false;
+    PressGlow glow_;
 };
 
 class JumpGrid {

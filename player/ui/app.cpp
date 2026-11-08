@@ -8806,6 +8806,7 @@ void App::take_touch()
     home_press_.drop();
     home_items_.drop();
     home_lit_.up();
+    home_glow_.clear();
     if (home_drag_) {
         home_drag_ = false;
         home_scroll_.release(now_, 0);
@@ -9147,6 +9148,9 @@ void App::close_overlay(int64_t now)
         return;
     if (over_ == Over::Jump)
         jump_.stop_scroll();
+    if (menu_.glow_key() >= 0)
+        over_dirty_ = true;
+    menu_.drop_glow();
     back_ms_ = -1;
     if (over_motion() && now <= over_start_) {
         over_closing_ = true;
@@ -12583,6 +12587,7 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
             home_press_.cancel(now);
             home_items_.cancel(now);
             home_lit_.up();
+            home_glow_.clear();
             if (home && home_scroll_.limit() > 0 && axis_of(e.x - touch_x_, e.y - touch_y_) == Axis::Vertical) {
                 home_drag_ = true;
                 home_scroll_.begin(e.y);
@@ -12602,10 +12607,12 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         if (caught && touch_item_ != -2)
             touch_item_ = -1;
         home_lit_.up();
+        home_glow_.clear();
         if (touch_item_ >= 0) {
             move_focus(touch_item_, now);
             home_items_.down(touch_item_, now);
             home_lit_.down(touch_item_, items_[(size_t)touch_item_].alpha.end());
+            home_glow_.down(touch_item_, now);
         }
         if (touch_item_ == -3) {
             ring_open_ = np_track();
@@ -14996,7 +15003,11 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
             continue;
         Zoom z = tile_zoom(r.r, press_at < 0 ? kOne : home_items_.draw((int)i, press_at));
         bool lit = home_items_.held() && home_items_.on.item == (int)i;
-        bool ok = fonts_.draw(c, lit ? bs : ts, items_[i].name, r.x64, r.base, kWhite, r.a, z);
+        if (home_glow_.key() == (int)i && !home_lit_.on((int)i, now))
+            home_glow_.clear();
+        bool ok = press_at < 0 || home_glow_.key() != (int)i ||
+                  home_glow_.draw(c, fonts_, {{lit ? bs : ts, items_[i].name, r.x64, r.base}}, r.r, z, now);
+        ok = fonts_.draw(c, lit ? bs : ts, items_[i].name, r.x64, r.base, kWhite, r.a, z) && ok;
         ok = fonts_.draw(c, ss, items_[i].sub, r.x64 + to64(tok::homeSubtitleX), r.base + sub_drop, kWhite, r.v, z) && ok;
         if (!ok)
             retry_ = true;

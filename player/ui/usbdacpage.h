@@ -123,6 +123,7 @@ private:
     bool touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
     LitRow lit_;
+    PressGlow glow_;
 };
 
 }

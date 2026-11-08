@@ -572,6 +572,7 @@ void EqPane::cancel_touch()
     drop_touch();
     list_.cancel();
     lit_.up();
+    dirty_ = glow_.off() || dirty_;
 }
 
 fx EqPane::enter_of(int row, int64_t now) const
@@ -642,6 +643,14 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     int tpitch = tl.size() < 2 ? 0 : px(sz().settingsTitlePitch);
     int tbase = top + (h - asc - tpitch - fonts_.descent(ts.px)) / 2 + asc;
     bool ok = true;
+    if (glow_.key() == i && !lit_.on(i, now))
+        glow_.clear();
+    if (glow_.key() == i) {
+        std::vector<GlowText> gt;
+        for (size_t l = 0; l < tl.size(); l++)
+            gt.push_back({ts, tl[l], x64, tbase + (int)l * tpitch});
+        ok = glow_.draw(c, fonts_, gt, {0, top, kPortraitW, top + h}, {}, now);
+    }
     for (size_t l = 0; l < tl.size(); l++)
         ok = fonts_.draw(c, ts, tl[l].c_str(), x64, tbase + (int)l * tpitch, kWhite, alpha256(fx_mul(ta, enter))) && ok;
     if (v.empty())
@@ -696,7 +705,7 @@ bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
 bool EqPane::animating(int64_t now, int64_t drawn_at) const
 {
     if (dirty_ || list_.animating(now) || list_.animating(drawn_at) || list_.dragging() || enter_at_ >= 0 ||
-        (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)))
+        (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)) || glow_.moving(now))
         return true;
     for (const auto& s : swaps_)
         if (s.second.at >= 0)
@@ -731,15 +740,20 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
         touch_y_ = e.y;
         touch_list_ = e.y >= tok::page_contentTop;
         lit_.up();
+        dirty_ = glow_.off() || dirty_;
         if (touch_list_) {
             list_.press(e.x, e.y, e.ms, now);
-            if (list_.pressed_row() >= 0)
+            if (list_.pressed_row() >= 0) {
                 lit_.down(list_.pressed_row(), list_.focus_end());
+                glow_.down(list_.pressed_row(), now);
+            }
         }
         return Act::None;
     case Ev::TouchMove:
-        if (!touch_tap(touch_x_, touch_y_, e.x, e.y))
+        if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             lit_.up();
+            dirty_ = glow_.off() || dirty_;
+        }
         if (touch_list_)
             list_.move_touch(e.x, e.y, e.ms, now);
         return Act::None;

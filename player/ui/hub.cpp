@@ -1049,7 +1049,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
             if (query_row(r)) {
                 if (!draw_list_row(c, fonts_, &glyphs_, row, px64(top),
                                    pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
-                                   !hide_focus && r == pane.focus_row(), pane.press_draw(r, 0, now)))
+                                   !hide_focus && r == pane.focus_row(), pane.press_draw(r, 0, now), pane.glow(r, now), now))
                     retry_ = true;
             } else if (grid) {
                 c.set_clip((px64(top) >= area.y0 ? edge : area).intersect(keep));
@@ -1062,7 +1062,8 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
             else if (!draw_list_row(c, fonts_, &glyphs_, row, px64(top),
                                     row.bold ? pane.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
                                              : pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
-                                    !hide_focus && r == pane.focus_row(), pane.press_draw(r, 0, now)))
+                                    !hide_focus && r == pane.focus_row(), pane.press_draw(r, 0, now), pane.glow(r, now),
+                                    now))
                 retry_ = true;
             if (!grid && row.kind == Row::Item && row.thumbs)
                 draw_row_thumbs(c, row, px64(top), now, thumb_rank, pane.press_draw(r, 0, now));

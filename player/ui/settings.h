@@ -259,6 +259,7 @@ public:
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
     bool row_word(int i, std::string& text, TextStyle& st, fx& x, fx& base, fx& look) const;
+    const PressGlow& glow() const { return glow_; }
     int bands(int* y, int max) const;
     int touch_row(fx y) const;
     int hide_row = -1;
@@ -364,6 +365,7 @@ private:
     fx down_x_ = 0, down_y_ = 0;
     int down_row_ = -1;
     LitRow lit_;
+    PressGlow glow_;
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;

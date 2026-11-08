@@ -64,6 +64,7 @@ public:
     {
         touch_list_ = touch_down_ = false;
         lit_.up();
+        dirty_ = glow_.off() || dirty_;
     }
     void cancel_touch();
     void to_top(int64_t now)
@@ -131,6 +132,7 @@ private:
     bool dirty_ = true;
     bool touch_list_ = false, touch_down_ = false;
     LitRow lit_;
+    PressGlow glow_;
     fx touch_x_ = 0, touch_y_ = 0;
 };
 

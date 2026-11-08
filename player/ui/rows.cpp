@@ -331,7 +331,8 @@ int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name)
 
 int row_thumbs_top(const Row& r, int top) { return collection_base(top, primary_role(r).style()) + px(tok::rowThumbDrop); }
 
-bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused, fx press)
+bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused, fx press,
+                   PressGlow* glow, int64_t now)
 {
     bool ok = true;
     int h = px(r.collection ? tok::rowCollection : sz().rowHeight);
@@ -409,10 +410,12 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     }
     Rect clip{x64 >> 6, top, primary_right, top + h};
     Rect keep = c.clip();
-    c.set_clip(z.rect(clip).intersect(keep));
     TextStyle ts = ps;
     if (r.accent)
         accent_bold(ts);
+    if (glow && !r.hide && (!r.accent || accent_off()))
+        ok = glow->draw(c, f, {{ts, r.primary, x64, base}}, clip, z, now) && ok;
+    c.set_clip(z.rect(clip).intersect(keep));
     if (!c.clip().empty() && !r.hide)
         ok = f.draw(c, ts, r.primary.c_str(), x64, base, r.accent ? accent() : kWhite,
                     r.accent ? 256 : alpha256(alpha), z) && ok;
@@ -590,7 +593,7 @@ bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::strin
 }
 
 bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vector<std::string>& lines, int top, int a256,
-                         int clip_x, int h)
+                         int clip_x, int h, PressGlow* glow, int64_t now)
 {
     if (h < 0)
         h = px(sz().settingsPitch);
@@ -599,6 +602,12 @@ bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vecto
     int pitch = lines.size() < 2 ? 0 : px(sz().settingsTitlePitch);
     int base = top + (h - asc - pitch - desc) / 2 + asc;
     bool ok = true;
+    if (glow) {
+        std::vector<GlowText> gt;
+        for (size_t l = 0; l < lines.size(); l++)
+            gt.push_back({ts, lines[l], to64(tok::hubEdge), base + (int)l * pitch});
+        ok = glow->draw(c, f, gt, {0, top, clip_x, top + h}, {}, now);
+    }
     for (size_t l = 0; l < lines.size(); l++)
         ok = draw_clipped(c, f, ts, lines[l], to64(tok::hubEdge), base + (int)l * pitch, a256, {0, top, clip_x, top + h}) &&
              ok;
@@ -606,7 +615,7 @@ bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vecto
 }
 
 bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
-                       fx focus, const std::vector<std::string>& words, bool lit)
+                       fx focus, const std::vector<std::string>& words, bool lit, PressGlow* glow, int64_t now)
 {
     fx ta = lit ? tok::alpha_full : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, focus);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, focus);
@@ -616,7 +625,7 @@ bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string&
     int clip_x = 0;
     bool ok =
         draw_settings_value(c, f, role, settings_wide_line(f, role, lines), value, top, kWhite, alpha256(va), clip_x);
-    return draw_settings_title(c, f, role, lines, top, alpha256(ta), clip_x) && ok;
+    return draw_settings_title(c, f, role, lines, top, alpha256(ta), clip_x, -1, glow, now) && ok;
 }
 
 Zoom tile_zoom(Rect t, fx press) { return {press, (t.x0 + t.x1) * 32, (t.y0 + t.y1) * 32}; }

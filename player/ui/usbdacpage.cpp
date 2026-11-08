@@ -201,6 +201,7 @@ void UsbDacPage::cancel_touch()
 {
     touch_down_ = false;
     lit_.up();
+    dirty_ = glow_.off() || dirty_;
     eq_.cancel_touch();
 }
 
@@ -278,7 +279,10 @@ void UsbDacPage::draw_settings(Canvas& c, int64_t now, bool hide_focus)
         fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
         int top = px(tok::page_contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
         const SRow& r = rows_[(size_t)i];
-        if (!draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, f, r.words, lit_.on(i, now)))
+        if (glow_.key() == i && !lit_.on(i, now))
+            glow_.clear();
+        if (!draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, f, r.words, lit_.on(i, now),
+                               glow_.key() == i ? &glow_ : nullptr, now))
             retry_ = true;
     }
 }
@@ -351,7 +355,7 @@ void UsbDacPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 
 bool UsbDacPage::animating(int64_t now) const
 {
-    if (dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || state_swap_.at >= 0)
+    if (dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || state_swap_.at >= 0 || glow_.moving(now))
         return true;
     if (unavailable(now) != shown_unavailable_)
         return true;
@@ -450,17 +454,21 @@ UsbDacPage::Act UsbDacPage::event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         lit_.up();
+        dirty_ = glow_.off() || dirty_;
         if (pivot_ == Settings) {
             int r = row_hit(e.x, e.y);
             if (r >= 0) {
                 move_row(r, now);
                 lit_.down(r, mix_.end());
+                glow_.down(r, now);
             }
         }
         return Act::None;
     case Ev::TouchMove:
-        if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
+        if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             lit_.up();
+            dirty_ = glow_.off() || dirty_;
+        }
         return Act::None;
     case Ev::TouchUp: {
         if (!touch_down_)

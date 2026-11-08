@@ -557,6 +557,9 @@ vol.skipX 88.2 u
 vol.pauseGap 9.3 u
 vol.glowSkip 4 u
 vol.glowRing 3.1 u
+pressGlowDilate 1.32 u
+pressGlow 1.76 u
+pressGlowAlpha 0.75 alpha
 vol.discAlpha 0.47 ratio
 vol.number 82.1 u
 vol.label 11.5 u
@@ -801,6 +804,7 @@ motion.page 500 ms
 motion.press 100 ms
 motion.pressScale 0.96 ratio
 motion.touchReturnDelay 200 ms
+motion.pressGlow 50 ms
 motion.flingRetention 0.95 ratio
 motion.flingTick 16 ms
 motion.flingWindow 100 ms

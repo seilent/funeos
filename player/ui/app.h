@@ -311,6 +311,7 @@ public:
     const NowPlaying& now_playing() const { return np_; }
     const Press& home_press() const { return home_press_; }
     const PressSlots& home_items() const { return home_items_; }
+    const PressGlow& home_glow() const { return home_glow_; }
     const JumpGrid& jump() const { return jump_; }
     const Menu& menu() const { return menu_; }
     const Quickplay& quickplay() const { return qp_; }
@@ -1785,6 +1786,7 @@ private:
     int touch_item_ = -1;
     bool ring_open_ = false;
     LitRow home_lit_;
+    PressGlow home_glow_;
     Press home_press_;
     PressSlots home_items_;
     Scroll home_scroll_{ScrollKind::List};

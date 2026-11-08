@@ -471,7 +471,7 @@ void arc_coverage(int px, int stroke_px, int start_deg, int sweep_deg, Coverage&
         }
 }
 
-void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole)
+void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole, int reach)
 {
     int w = src.w + 2 * grow, h = src.h + 2 * grow;
     out.w = w;
@@ -483,9 +483,9 @@ void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole)
     for (int y = 0; y < src.h; y++)
         for (int x = 0; x < src.w; x++)
             a[(size_t)(y + grow) * w + x + grow] = src.rot[src.index(x, y)];
-    int r = std::max(1, grow / 3), n = 2 * r + 1;
-    auto pass = [&](const std::vector<uint8_t>& in, std::vector<uint8_t>& to, int len, int lines, size_t step,
+    auto pass = [&](const std::vector<uint8_t>& in, std::vector<uint8_t>& to, int r, int len, int lines, size_t step,
                     size_t line) {
+        int n = 2 * r + 1;
         for (int l = 0; l < lines; l++) {
             const uint8_t* sp = in.data() + (size_t)l * line;
             uint8_t* dp = to.data() + (size_t)l * line;
@@ -502,14 +502,43 @@ void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole)
         }
     };
     for (int k = 0; k < 3; k++) {
-        pass(a, b, w, h, 1, (size_t)w);
-        pass(b, a, h, w, (size_t)w, 1);
+        int r = reach > 0 ? (reach + 2 - k) / 3 : std::max(1, grow / 3);
+        if (r <= 0)
+            continue;
+        pass(a, b, r, w, h, 1, (size_t)w);
+        pass(b, a, r, h, w, (size_t)w, 1);
     }
     int64_t cut = (int64_t)4 * hole * hole;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
             int64_t dx = 2 * x + 1 - w, dy = 2 * y + 1 - h;
             store(out, x, y, hole > 0 && dx * dx + dy * dy < cut ? 0 : a[(size_t)y * w + x]);
+        }
+}
+
+void dilate_coverage(const Coverage& src, int r, Coverage& out)
+{
+    out = src;
+    if (src.w <= 0 || src.h <= 0 || r <= 0)
+        return;
+    int w = src.w, h = src.h;
+    std::vector<uint8_t> a((size_t)w * h), b((size_t)w * h);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            a[(size_t)y * w + x] = src.rot[src.index(x, y)];
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint8_t m = 0;
+            for (int i = std::max(0, x - r); i <= std::min(w - 1, x + r); i++)
+                m = std::max(m, a[(size_t)y * w + i]);
+            b[(size_t)y * w + x] = m;
+        }
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint8_t m = 0;
+            for (int i = std::max(0, y - r); i <= std::min(h - 1, y + r); i++)
+                m = std::max(m, b[(size_t)i * w + x]);
+            store(out, x, y, m);
         }
 }
 

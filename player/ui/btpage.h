@@ -181,7 +181,7 @@ private:
     void draw_phone(Canvas& c, int64_t now, bool hide_focus);
     void draw_pairing(Canvas& c, int64_t now);
     void draw_headphones(Canvas& c, int64_t now, bool hide_focus);
-    void draw_settings(Canvas& c, bool hide_focus);
+    void draw_settings(Canvas& c, int64_t now, bool hide_focus);
     int settings_hit(fx x, fx y) const;
     int settings_rows() const { return m_.role == BtRole::Headphones ? 2 : 1; }
     Act settings_act(int row) const;
@@ -211,6 +211,7 @@ private:
     ListView list_, phones_list_;
     PairingDraw pairing_;
     Press press_, phone_press_;
+    PressGlow glow_;
     EqPane eq_;
     EqStore* eqs_ = nullptr;
     int drawn_secs_ = -1;

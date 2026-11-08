@@ -116,6 +116,8 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     held_ = false;
     free_ = false;
     press_ = -1;
+    unglow_ = false;
+    glow_.clear();
 }
 
 void Menu::value(int focus, int mark, bool wrap, int64_t now)
@@ -288,7 +290,23 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         uint32_t ink = i == mark_ ? accent() : kWhite;
         if ((i == mark_ && accent_off()) || i == press_)
             a = kOne;
-        if (si >= 0 && (size_t)si < swatches_.size()) {
+        bool swatch = si >= 0 && (size_t)si < swatches_.size();
+        if (i == press_ && !swatch && !unglow_ && (i != mark_ || accent_off())) {
+            if (glow_.key() != i)
+                glow_.down(i, now);
+            std::vector<GlowText> gt;
+            const std::string& t = model_.items[(size_t)i];
+            if (cut[(size_t)i]) {
+                size_t r = t.find_first_not_of(' ', cut[(size_t)i]);
+                gt.push_back({s, t.substr(0, cut[(size_t)i]), to64(tok::edge), base});
+                gt.push_back({s, r == std::string::npos ? "" : t.substr(r), to64(tok::edge),
+                              base + f.ascent(s.px) + f.descent(s.px)});
+            } else {
+                gt.push_back({s, t, to64(tok::edge), base});
+            }
+            glow_.draw(c, f, gt, Rect{0, rt, clip_x, rt + rh}, {}, now);
+        }
+        if (swatch) {
             int side = s.px, sx = px(tok::edge), sy = rt + (pitch - side) / 2;
             c.set_clip(keep);
             c.fill({sx, sy, sx + side, sy + side}, swatches_[(size_t)si]);

@@ -912,6 +912,12 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
     Rect clip{tx, top, kPortraitW, top + px(tok::detailRow)};
     fx pitch = size_large() ? tok::detailTitlePitchLarge : tok::detailTitlePitch;
     fx sub = size_large() ? tok::detailSubPitchLarge : tok::detailSubPitch;
+    PressGlow* glow = pane().glow(row, now);
+    std::vector<GlowText> gt;
+    for (size_t i = 0; glow && i < lines.size(); i++)
+        gt.push_back({ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * pitch)});
+    if (glow && !glow->draw(c, fonts_, gt, clip, {}, now))
+        retry_ = true;
     for (size_t i = 0; i < lines.size(); i++)
         if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * pitch),
                           alpha256(al), clip))
@@ -971,7 +977,7 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
         fx a = mode_ == Mode::Artist && on_rings_
                    ? tok::type_listPrimary_alphaDim
                    : p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, false, p.press_draw(r, 0, now)))
+        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, false, p.press_draw(r, 0, now), p.glow(r, now), now))
             retry_ = true;
     }
 }

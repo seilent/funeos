@@ -145,6 +145,7 @@ Touch, on every device:
 |---|---|
 | Tap | Select |
 | Finger on a dim title, pivot label or item | Lit white while held, a home item also turns bold |
+| Finger on a row, menu item or home item | Its title glows while held |
 | Swipe left or right on now playing | Next or previous track |
 | Swipe left or right on a page with pivots | Next or previous pivot, also right after a scroll without lifting |
 | Tap on the active pivot label | Scroll to the top |

@@ -567,6 +567,7 @@ void SettingsPage::show_pivot(int p, int64_t now)
     spots_[pivot_] = {focus_key(), focus_, scroll_.target(), focus_svc()};
     pivot_ = p;
     lit_.reset();
+    dirty_ = glow_.off() || dirty_;
     Spot s = spots_[p];
     scroll_.stop();
     focus_ = s.row;
@@ -1602,6 +1603,7 @@ void SettingsPage::cancel_touch()
     down_ = drag_ = touch_header_ = false;
     down_row_ = -1;
     lit_.up();
+    dirty_ = glow_.off() || dirty_;
     scroll_.end_drag();
 }
 
@@ -1634,9 +1636,11 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
                         ? row_at((pos64)(e.y - tok::page_contentTop) + scroll_.pos_in())
                         : -1;
         lit_.up();
+        dirty_ = glow_.off() || dirty_;
         if (!editing_ && focusable(down_row_)) {
             set_focus(down_row_, now, true);
             lit_.down(down_row_, alpha_in_.end());
+            glow_.down(down_row_, now);
         }
         return Act::None;
     }
@@ -1649,6 +1653,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             clamp_focus_to_view(now);
         } else if (!touch_tap(down_x_, down_y_, e.x, e.y)) {
             lit_.up();
+            dirty_ = glow_.off() || dirty_;
             int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
             if (editing_ || axis_of(dx, dy) == Axis::Horizontal) {
                 down_ = false;
@@ -1717,7 +1722,7 @@ fx SettingsPage::swap_alpha(const Swap& s, int64_t now) const
 
 bool SettingsPage::animating(int64_t now) const
 {
-    if (dirty_ || retry_ || scroll_.moving() || drag_ || motion_.active(now) || chrome_.moving(now))
+    if (dirty_ || retry_ || scroll_.moving() || drag_ || motion_.active(now) || chrome_.moving(now) || glow_.moving(now))
         return true;
     if (now - bar_start_ < ms_of(tok::motion_focusCursor) || !alpha_in_.done(now) || !alpha_out_.done(now))
         return true;
@@ -1780,7 +1785,11 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
                           alpha256(sub_alpha(i, now)), clip) &&
              ok;
     }
-    return (i == hide_row || draw_settings_title(c, fonts_, role::pageRowTitle, r.lines, y, alpha256(ta), clip_x, h)) &&
+    if (glow_.key() == i && !lit_.on(i, now))
+        glow_.clear();
+    PressGlow* glow = glow_.key() == i ? &glow_ : nullptr;
+    return (i == hide_row ||
+            draw_settings_title(c, fonts_, role::pageRowTitle, r.lines, y, alpha256(ta), clip_x, h, glow, now)) &&
            ok;
 }
 

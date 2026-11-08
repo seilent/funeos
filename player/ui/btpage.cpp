@@ -445,6 +445,7 @@ void BtPage::cancel_touch()
     phone_press_.drop();
     list_.cancel();
     phones_list_.cancel();
+    dirty_ = glow_.off() || dirty_;
     eq_.cancel_touch();
 }
 
@@ -703,7 +704,7 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
         bool focused = !hide_focus && phone_focus_ == 2 && r == l.focus_row();
         fx a = phone_focus_ == 2 ? l.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
                                  : tok::type_listPlaylist_alphaDim;
-        ok = draw_list_row(c, fonts_, &glyphs_, row, top, a, focused, l.press_draw(r, 0, now)) && ok;
+        ok = draw_list_row(c, fonts_, &glyphs_, row, top, a, focused, l.press_draw(r, 0, now), l.glow(r, now), now) && ok;
     }
     c.set_clip(keep);
     if (!ok)
@@ -738,7 +739,7 @@ void BtPage::draw_headphones(Canvas& c, int64_t now, bool hide_focus)
         fx a = l.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim);
         bool focused = !hide_focus && r == l.focus_row();
         fx ps = l.press_draw(r, 0, now);
-        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, focused, ps))
+        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, focused, ps, l.glow(r, now), now))
             retry_ = true;
     }
 }
@@ -753,7 +754,7 @@ int BtPage::settings_hit(fx x, fx y) const
 
 BtPage::Act BtPage::settings_act(int row) const { return row == settings_rows() - 1 ? Act::Codec : Act::Bluetooth; }
 
-void BtPage::draw_settings(Canvas& c, bool hide_focus)
+void BtPage::draw_settings(Canvas& c, int64_t now, bool hide_focus)
 {
     int n = settings_rows(), f = settings_focus();
     for (int i = 0; i < n; i++) {
@@ -762,7 +763,8 @@ void BtPage::draw_settings(Canvas& c, bool hide_focus)
             draw_focus_bar(c, top, sz().settingsPitch);
         bool codec = i == n - 1;
         if (!draw_settings_row(c, fonts_, role::pageRowTitle, codec ? "codec" : "bluetooth",
-                               codec ? codec_ : audio_ ? "on" : "off", top, kOne))
+                               codec ? codec_ : audio_ ? "on" : "off", top, kOne, {}, false,
+                               glow_.key() == i ? &glow_ : nullptr, now))
             retry_ = true;
     }
 }
@@ -779,7 +781,7 @@ void BtPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     else if (pivot_ == Headphones)
         draw_headphones(c, now, hide_focus);
     else if (pivot_ == Settings)
-        draw_settings(c, hide_focus);
+        draw_settings(c, now, hide_focus);
     drawn_secs_ = bt_seconds(m_, now);
 }
 
@@ -843,7 +845,7 @@ void BtPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 
 bool BtPage::animating(int64_t now) const
 {
-    if (dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || state_swap_.at >= 0)
+    if (dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || state_swap_.at >= 0 || glow_.moving(now))
         return true;
     if (!bar_y_.done(now) || !bar_h_.done(now) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4) ||
         (pivot_ == Pairing && press_.stale(now)) || (pivot_ == Phone && phone_.active && phone_press_.stale(now)))
@@ -1014,6 +1016,11 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             press_.down(now);
         touch_phones_ = pivot_ == Phone && !blocked && !phones_.v.empty() && e.y >= phones_top();
         touch_block_ = false;
+        dirty_ = glow_.off() || dirty_;
+        if (pivot_ == Settings && !blocked && settings_hit(e.x, e.y) >= 0) {
+            glow_.down(settings_hit(e.x, e.y), now);
+            dirty_ = true;
+        }
         if (touch_phones_) {
             move_phone(2, now);
             phones_list_.press(e.x, e.y, e.ms, now);
@@ -1036,12 +1043,14 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             press_.cancel(now);
             phone_press_.cancel(now);
             touch_block_ = false;
+            dirty_ = glow_.off() || dirty_;
         }
         return Act::None;
     case Ev::TouchUp: {
         if (!touch_down_)
             return Act::None;
         touch_down_ = false;
+        dirty_ = glow_.off() || dirty_;
         if (touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             press_.tap(now);
             phone_press_.tap(now);

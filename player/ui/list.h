@@ -7,6 +7,8 @@
 #include "../core/press.h"
 #include "../core/scroll.h"
 #include "../core/tween.h"
+#include "../gfx/font.h"
+#include "../gfx/glyph.h"
 
 namespace fd {
 
@@ -46,6 +48,47 @@ public:
     virtual bool find(uint64_t key, int& row, int& col) const = 0;
 };
 
+struct GlowText {
+    TextStyle st;
+    std::string s;
+    int x64 = 0, base = 0;
+};
+
+class PressGlow {
+public:
+    void down(int key, int64_t now)
+    {
+        clear();
+        key_ = key;
+        at_ = now;
+    }
+    void clear()
+    {
+        key_ = -1;
+        sig_ = 0;
+        mask_ = Coverage{};
+    }
+    bool off()
+    {
+        bool was = key_ >= 0;
+        clear();
+        return was;
+    }
+    int key() const { return key_; }
+    int64_t at() const { return at_; }
+    bool moving(int64_t now) const { return key_ >= 0 && now - at_ < (tok::motion_pressGlow >> kFxBits); }
+    size_t bytes() const { return mask_.rot.capacity(); }
+    bool draw(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int64_t now);
+
+private:
+    bool build(Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z);
+
+    Coverage mask_;
+    int key_ = -1, x_ = 0, y_ = 0;
+    int64_t at_ = 0;
+    uint64_t sig_ = 0;
+};
+
 class ListView {
 public:
     void attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collapse = 0);
@@ -76,6 +119,7 @@ public:
         down_ = drag_ = false;
         down_row_ = -1;
         press_.drop();
+        glow_.clear();
         scroll_.end_drag();
     }
 
@@ -90,7 +134,12 @@ public:
     bool press_stale(int64_t now) const;
     int64_t press_due(int64_t now) const { return press_.due(now); }
     void hold_presses(int64_t now) { press_.hold(now); }
-    void reset_presses() { press_.reset(); }
+    void reset_presses()
+    {
+        press_.reset();
+        glow_.clear();
+    }
+    PressGlow* glow(int row, int64_t now);
     void key_down(int64_t now);
     void key_up(int64_t now) { press_.key_up(now); }
     const PressSlots& presses() const { return press_; }
@@ -150,6 +199,7 @@ private:
     uint32_t gen_ = 1;
     int fills_ = 0;
     PressSlots press_;
+    PressGlow glow_;
 };
 
 }

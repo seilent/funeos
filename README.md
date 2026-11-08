@@ -228,6 +228,9 @@ ADB is on at boot: `adb -s 0123456789ABCDEF shell`.
 
 No installer yet.
 
+Home, the Quickplay pan and the toast draw on the GPU. After two GPU faults the CPU draws everything and Settings >
+System > About shows GPU OFF; `echo 0 > /data/funeos/gpufail` over ADB brings the GPU back at the next start.
+
 ## Back to Stock
 
 Download V1.2 from the [TempoTec firmware page](https://www.tempotec.net/pages/firmware-download) (the V1.2 "Click

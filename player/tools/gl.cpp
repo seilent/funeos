@@ -1,6 +1,7 @@
 #include "../gfx/glproto.h"
 #include "glcommon.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <cstdarg>
@@ -30,8 +31,12 @@ constexpr int kWarmFenceMs = 2000;
 
 const char* kVs = "attribute vec2 p;\n"
                   "uniform mat4 m;\n"
-                  "varying highp vec2 v;\n"
-                  "void main() { gl_Position = m * vec4(p, 0.0, 1.0); v = p; }\n";
+                  "uniform vec4 st0;\n"
+                  "uniform vec4 st1;\n"
+                  "varying highp vec2 v0;\n"
+                  "varying highp vec2 v1;\n"
+                  "void main() { gl_Position = m * vec4(p, 0.0, 1.0);\n"
+                  "  v0 = st0.xy + p * st0.zw; v1 = st1.xy + p * st1.zw; }\n";
 
 const char* kFsFill = "precision mediump float;\n"
                       "uniform vec4 col;\n"
@@ -39,11 +44,39 @@ const char* kFsFill = "precision mediump float;\n"
                       "void main() { gl_FragColor = vec4(col.rgb, col.a * k); }\n";
 
 const char* kFsTex = "precision highp float;\n"
-                     "uniform sampler2D s;\n"
+                     "uniform sampler2D s0;\n"
                      "uniform float a;\n"
                      "uniform float k;\n"
-                     "varying highp vec2 v;\n"
-                     "void main() { vec4 c = texture2D(s, v) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n";
+                     "varying highp vec2 v0;\n"
+                     "void main() { vec4 c = texture2D(s0, v0) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n";
+
+const char* kFsCover = "precision highp float;\n"
+                       "uniform sampler2D s0;\n"
+                       "uniform vec4 col;\n"
+                       "uniform float a;\n"
+                       "uniform float k;\n"
+                       "varying highp vec2 v0;\n"
+                       "void main() { float c = texture2D(s0, v0).a * a; gl_FragColor = vec4(col.rgb * c, c * k); }\n";
+
+const char* kFsScrim = "precision highp float;\n"
+                       "uniform sampler2D s0;\n"
+                       "uniform vec4 col;\n"
+                       "uniform float a;\n"
+                       "uniform float k;\n"
+                       "varying highp vec2 v0;\n"
+                       "void main() { vec4 t = texture2D(s0, v0);\n"
+                       "  vec4 c = vec4(t.rgb * (1.0 - col.a) + col.rgb * col.a * t.a, t.a) * a;\n"
+                       "  gl_FragColor = vec4(c.rgb, c.a * k); }\n";
+
+const char* kFsStripMix = "precision highp float;\n"
+                          "uniform sampler2D s0;\n"
+                          "uniform sampler2D s1;\n"
+                          "uniform float a;\n"
+                          "uniform float k;\n"
+                          "varying highp vec2 v0;\n"
+                          "varying highp vec2 v1;\n"
+                          "void main() { vec4 t = texture2D(s0, v0); vec4 u = texture2D(s1, v1);\n"
+                          "  vec4 c = (u + t * (1.0 - u.a)) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n";
 
 const float kQuad[] = {0, 0, 1, 0, 0, 1, 1, 1};
 
@@ -139,7 +172,7 @@ ssize_t recv_msg(void* m, size_t cap, int* fd)
 
 struct Prog {
     GLuint id = 0;
-    GLint p = -1, m = -1, col = -1, k = -1, a = -1, s = -1;
+    GLint p = -1, m = -1, col = -1, k = -1, a = -1, s0 = -1, s1 = -1, st0 = -1, st1 = -1;
 };
 
 struct Buf {
@@ -147,6 +180,7 @@ struct Buf {
     uint32_t w = 0, h = 0, fourcc = 0;
     void* img = nullptr;
     GLuint tex = 0, fbo = 0;
+    GLint filter = GL_NEAREST;
 };
 
 struct Gpu {
@@ -154,9 +188,12 @@ struct Gpu {
     Gl gl{};
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
-    Prog fill, tex;
+    Prog fill, tex, cover, scrim, mix;
     bool fence = false;
     std::map<uint32_t, Buf> bufs;
+    GLuint prog = 0, unit_tex[fd::kGlSrcs] = {};
+    int blend_on = -1, unit = -1;
+    fd::GlRect scissor{-1, -1, -1, -1};
 };
 
 GLuint compile(Gl& gl, GLenum type, const char* src)
@@ -193,14 +230,25 @@ Prog make_prog(Gl& gl, const char* fs)
     p.col = gl.GetUniformLocation(p.id, "col");
     p.k = gl.GetUniformLocation(p.id, "k");
     p.a = gl.GetUniformLocation(p.id, "a");
-    p.s = gl.GetUniformLocation(p.id, "s");
+    p.s0 = gl.GetUniformLocation(p.id, "s0");
+    p.s1 = gl.GetUniformLocation(p.id, "s1");
+    p.st0 = gl.GetUniformLocation(p.id, "st0");
+    p.st1 = gl.GetUniformLocation(p.id, "st1");
     if (p.p < 0 || p.m < 0 || p.k < 0)
         init_fail(gp::kErrGl, "program locations");
+    gl.UseProgram(p.id);
+    if (p.s0 >= 0)
+        gl.Uniform1i(p.s0, 0);
+    if (p.s1 >= 0)
+        gl.Uniform1i(p.s1, 1);
     return p;
 }
 
 void use(Gpu& g, const Prog& p)
 {
+    if (g.prog == p.id)
+        return;
+    g.prog = p.id;
     g.gl.UseProgram(p.id);
     g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, kQuad);
     g.gl.EnableVertexAttribArray((GLuint)p.p);
@@ -208,38 +256,92 @@ void use(Gpu& g, const Prog& p)
 
 void blend(Gpu& g, bool on)
 {
+    if (g.blend_on == (int)on)
+        return;
+    g.blend_on = on;
     if (on)
         g.gl.Enable(GL_BLEND);
     else
         g.gl.Disable(GL_BLEND);
 }
 
-void draw_fill(Gpu& g, const GlDraw& d)
+void scissor(Gpu& g, const fd::GlRect& r)
 {
-    float s = d.alpha / (float)fd::kGlAlphaOne;
-    float a = (d.color >> 24) / 255.0f * s;
-    bool on = a < 1;
-    use(g, g.fill);
-    g.gl.UniformMatrix4fv(g.fill.m, 1, 0, d.m);
-    g.gl.Uniform4f(g.fill.col, (d.color >> 16 & 0xFF) / 255.0f * s, (d.color >> 8 & 0xFF) / 255.0f * s,
-                   (d.color & 0xFF) / 255.0f * s, a);
-    g.gl.Uniform1f(g.fill.k, on ? 1 : 0);
-    blend(g, on);
-    g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (g.scissor.x0 == r.x0 && g.scissor.y0 == r.y0 && g.scissor.x1 == r.x1 && g.scissor.y1 == r.y1)
+        return;
+    g.scissor = r;
+    g.gl.Scissor(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
 }
 
-void draw_quad(Gpu& g, const GlDraw& d)
+void bind_unit(Gpu& g, int unit, Buf& b, GLint filter)
 {
-    const Buf& b = g.bufs[d.src];
-    bool on = d.alpha < fd::kGlAlphaOne || b.fourcc != DRM_FORMAT_XRGB8888;
+    if (g.unit != unit) {
+        g.unit = unit;
+        g.gl.ActiveTexture(GL_TEXTURE0 + unit);
+    }
+    if (g.unit_tex[unit] != b.tex) {
+        g.unit_tex[unit] = b.tex;
+        g.gl.BindTexture(GL_TEXTURE_2D, b.tex);
+    }
+    if (b.filter != filter) {
+        b.filter = filter;
+        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
+        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
+    }
+}
+
+void sub_rect(Gpu& g, GLint loc, const Buf& b, const fd::GlRect& r)
+{
+    if (loc >= 0)
+        g.gl.Uniform4f(loc, r.x0 / (float)b.w, r.y0 / (float)b.h, (r.x1 - r.x0) / (float)b.w,
+                       (r.y1 - r.y0) / (float)b.h);
+}
+
+const Prog& prog_of(Gpu& g, const GlDraw& d)
+{
+    switch (d.op) {
+    case GlOp::Fill:
+        return g.fill;
+    case GlOp::ScrimMix:
+        return g.scrim;
+    case GlOp::StripMix:
+        return g.mix;
+    default:
+        return d.fmt == fd::GlFmt::Cover ? g.cover : g.tex;
+    }
+}
+
+bool blend_of(const GlDraw& d)
+{
+    if (d.blend == fd::GlBlend::Copy)
+        return false;
+    if (d.op == GlOp::Fill)
+        return (d.color >> 24) * d.alpha < 255 * fd::kGlAlphaOne;
+    return d.alpha < fd::kGlAlphaOne || d.fmt != fd::GlFmt::Opaque || d.op == GlOp::StripMix;
+}
+
+void draw(Gpu& g, const GlDraw& d)
+{
+    const Prog& p = prog_of(g, d);
+    bool on = blend_of(d);
+    float a = d.alpha / (float)fd::kGlAlphaOne;
+    use(g, p);
+    g.gl.UniformMatrix4fv(p.m, 1, 0, d.m);
+    g.gl.Uniform1f(p.k, on ? 1 : 0);
+    if (p.a >= 0)
+        g.gl.Uniform1f(p.a, a);
+    float ca = (d.color >> 24) / 255.0f;
+    float r = (d.color >> 16 & 0xFF) / 255.0f, gr = (d.color >> 8 & 0xFF) / 255.0f, bl = (d.color & 0xFF) / 255.0f;
+    if (d.op == GlOp::Fill)
+        g.gl.Uniform4f(p.col, r * ca * a, gr * ca * a, bl * ca * a, ca * a);
+    else if (p.col >= 0)
+        g.gl.Uniform4f(p.col, r, gr, bl, ca);
     GLint f = d.filter == GlFilter::Linear ? GL_LINEAR : GL_NEAREST;
-    use(g, g.tex);
-    g.gl.BindTexture(GL_TEXTURE_2D, b.tex);
-    g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, f);
-    g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, f);
-    g.gl.UniformMatrix4fv(g.tex.m, 1, 0, d.m);
-    g.gl.Uniform1f(g.tex.a, d.alpha / (float)fd::kGlAlphaOne);
-    g.gl.Uniform1f(g.tex.k, on ? 1 : 0);
+    for (int k = 0; k < fd::gl_srcs(d.op); k++) {
+        Buf& b = g.bufs[d.src[k]];
+        bind_unit(g, k, b, f);
+        sub_rect(g, k ? p.st1 : p.st0, b, d.sub[k]);
+    }
     blend(g, on);
     g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
@@ -280,26 +382,36 @@ void warm(Gpu& g)
     for (int i = 0; i < n * n; i++)
         px[i] = 0x80402010u + (uint32_t)i;
     GLuint src = own_texture(g.gl, px, n), dst = own_texture(g.gl, px, n), fbo;
+    g.unit_tex[0] = src;
+    g.unit = 0;
     g.gl.GenFramebuffers(1, &fbo);
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
     g.gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, dst, 0);
     if (g.gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         init_fail(gp::kErrWarm, "warm up fbo incomplete");
     g.gl.Viewport(0, 0, n, n);
+    scissor(g, fd::GlRect{0, 0, n, n});
     g.gl.ClearColor(0, 0, 0, 0);
     g.gl.Clear(GL_COLOR_BUFFER_BIT);
+    Buf b;
+    b.tex = src;
+    b.w = b.h = n;
+    b.fourcc = DRM_FORMAT_ARGB8888;
+    g.bufs[0] = b;
     GlDraw d;
     fd::gl_rect(d.m, 2, 2, 8, 8, n, n);
     d.color = 0x80FF0000;
-    draw_fill(g, d);
-    Buf b;
-    b.tex = src;
-    b.fourcc = DRM_FORMAT_ARGB8888;
-    g.bufs[0] = b;
-    d.op = GlOp::Quad;
+    d.clip = fd::GlRect{0, 0, n, n};
+    draw(g, d);
     d.alpha = 128;
     d.filter = GlFilter::Linear;
-    draw_quad(g, d);
+    d.sub[0] = d.sub[1] = fd::GlRect{0, 0, n, n};
+    for (GlOp op : {GlOp::Quad, GlOp::ScrimMix, GlOp::StripMix})
+        for (fd::GlFmt fmt : {fd::GlFmt::Premul, fd::GlFmt::Cover}) {
+            d.op = op;
+            d.fmt = fmt;
+            draw(g, d);
+        }
     g.bufs.erase(0);
     int f = finish(g);
     if (g.fence && f < 0) {
@@ -321,6 +433,8 @@ void warm(Gpu& g)
         g.gl.DeleteFramebuffers(1, &fbo);
     GLuint ts[] = {src, dst};
     g.gl.DeleteTextures(2, ts);
+    for (int k = 0; k < fd::kGlSrcs; k++)
+        g.unit_tex[k] = 0;
 }
 
 bool has(const char* list, const char* name)
@@ -347,7 +461,7 @@ void up(Gpu& g)
     }
     bgal::thread_init();
     if (!bind_api(g.egl, g.gl) || !g.gl.BlendFuncSeparate || !g.gl.Uniform1f || !g.gl.Uniform4f || !g.gl.Flush ||
-        !g.gl.DeleteTextures)
+        !g.gl.DeleteTextures || !g.gl.Scissor)
         init_fail(gp::kErrLibs, "missing entry points");
     g.dpy = g.egl.GetDisplay(nullptr);
     EGLint major = 0, minor = 0;
@@ -373,12 +487,18 @@ void up(Gpu& g)
         init_fail(gp::kErrEgl, "GL_VERSION %s", ver ? ver : "(null)");
     g.fill = make_prog(g.gl, kFsFill);
     g.tex = make_prog(g.gl, kFsTex);
-    if (g.fill.col < 0 || g.tex.a < 0 || g.tex.s < 0)
+    g.cover = make_prog(g.gl, kFsCover);
+    g.scrim = make_prog(g.gl, kFsScrim);
+    g.mix = make_prog(g.gl, kFsStripMix);
+    for (const Prog* p : {&g.tex, &g.cover, &g.scrim, &g.mix})
+        if (p->a < 0 || p->s0 < 0 || p->st0 < 0)
+            init_fail(gp::kErrGl, "program locations");
+    if (g.fill.col < 0 || g.cover.col < 0 || g.scrim.col < 0 || g.mix.s1 < 0 || g.mix.st1 < 0)
         init_fail(gp::kErrGl, "program locations");
-    g.gl.UseProgram(g.tex.id);
-    g.gl.Uniform1i(g.tex.s, 0);
+    g.gl.UseProgram(0);
     g.gl.ActiveTexture(GL_TEXTURE0);
     g.gl.BlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ZERO);
+    g.gl.Enable(GL_SCISSOR_TEST);
     warm(g);
 }
 
@@ -386,8 +506,12 @@ void drop(Gpu& g, Buf& b)
 {
     if (b.fbo && g.gl.DeleteFramebuffers)
         g.gl.DeleteFramebuffers(1, &b.fbo);
-    if (b.tex)
+    if (b.tex) {
+        for (GLuint& t : g.unit_tex)
+            if (t == b.tex)
+                t = 0;
         g.gl.DeleteTextures(1, &b.tex);
+    }
     if (b.img)
         g.egl.DestroyImageKHR(g.dpy, b.img);
     b = Buf{};
@@ -413,6 +537,8 @@ void on_import(Gpu& g, const gp::Import& m, int fd)
     if (ok) {
         g.gl.GenTextures(1, &b.tex);
         g.gl.BindTexture(GL_TEXTURE_2D, b.tex);
+        if (g.unit >= 0 && g.unit < fd::kGlSrcs)
+            g.unit_tex[g.unit] = b.tex;
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -493,31 +619,35 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         }
         sim_hang();
     }
-    auto role_of = [&](uint32_t id) {
+    auto info_of = [&](uint32_t id) {
         auto it = g.bufs.find(id);
-        return it == g.bufs.end() ? gp::Role{} : it->second.role;
+        return it == g.bufs.end() ? gp::BufInfo{} : gp::BufInfo{it->second.role, it->second.w, it->second.h};
     };
-    if (!gp::frame_ok(f, n, role_of))
+    if (!gp::frame_ok(f, n, info_of))
         bad("frame", f.type, (ssize_t)n);
     const fd::GlFrameCmd& c = f.cmd;
     std::set<uint32_t> fresh;
-    for (uint32_t i = 0; i < c.count; i++)
-        if (c.draws[i].op == GlOp::Quad && fresh.insert(c.draws[i].src).second) {
-            const Buf& b = g.bufs[c.draws[i].src];
-            g.gl.BindTexture(GL_TEXTURE_2D, b.tex);
-            g.gl.EGLImageTargetTexture2DOES(GL_TEXTURE_2D, b.img);
-        }
+    gp::rebinds(c, [&](uint32_t id) { fresh.insert(id); });
+    for (uint32_t id : fresh) {
+        Buf& b = g.bufs[id];
+        bind_unit(g, 0, b, b.filter);
+        g.gl.EGLImageTargetTexture2DOES(GL_TEXTURE_2D, b.img);
+    }
     const Buf& t = g.bufs[c.target];
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, t.fbo);
     g.gl.Viewport(0, 0, (GLsizei)t.w, (GLsizei)t.h);
+    scissor(g, c.damage);
     g.gl.ClearColor((c.ground >> 16 & 0xFF) / 255.0f, (c.ground >> 8 & 0xFF) / 255.0f, (c.ground & 0xFF) / 255.0f, 0);
     g.gl.Clear(GL_COLOR_BUFFER_BIT);
     for (uint32_t i = 0; i < c.count; i++) {
-        if (c.draws[i].op == GlOp::Fill)
-            draw_fill(g, c.draws[i]);
-        else
-            draw_quad(g, c.draws[i]);
+        const GlDraw& d = c.draws[i];
+        fd::GlRect r{std::max(d.clip.x0, c.damage.x0), std::max(d.clip.y0, c.damage.y0),
+                     std::min(d.clip.x1, c.damage.x1), std::min(d.clip.y1, c.damage.y1)};
+        if (r.x0 >= r.x1 || r.y0 >= r.y1)
+            continue;
+        scissor(g, r);
+        draw(g, d);
     }
     int fence = finish(g);
     gp::Done d;
@@ -559,6 +689,15 @@ int main()
         init_fail(gp::kErrSetup, "tls guard offset %ld", off);
     if (access("/dev/galcore", R_OK | W_OK) != 0)
         init_fail(gp::kErrGalcore, "/dev/galcore: %s", strerror(errno));
+    if (const char* m = getenv("FUNEOS_GL_SIM_LATE")) {
+        int f = open(m, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+        if (f >= 0) {
+            close(f);
+            say("gpusim: late start, no HELLO");
+            for (;;)
+                poll(nullptr, 0, -1);
+        }
+    }
     static Gpu g;
     up(g);
     gp::Hello h;

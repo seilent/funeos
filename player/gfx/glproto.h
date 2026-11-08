@@ -8,13 +8,18 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProto = 1;
+constexpr uint32_t kProto = 2;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
 constexpr uint32_t kCapNeed = kCapSurfaceless;
 
 enum class Role : uint32_t { Target = 1, Layer = 2 };
+
+struct BufInfo {
+    Role role = Role{};
+    uint32_t w = 0, h = 0;
+};
 
 enum Type : uint32_t {
     kHello = 1,
@@ -95,19 +100,41 @@ constexpr size_t kMsgMax = sizeof(Frame);
 
 inline size_t frame_bytes(uint32_t count) { return kFrameHead + count * sizeof(GlDraw); }
 
-template <class RoleOf>
-bool frame_ok(const Frame& f, size_t bytes, RoleOf role_of)
+inline bool rect_in(const GlRect& r, uint32_t w, uint32_t h, bool empty_ok)
+{
+    return r.x0 >= 0 && r.y0 >= 0 && r.x0 <= r.x1 && r.y0 <= r.y1 && (uint32_t)r.x1 <= w && (uint32_t)r.y1 <= h &&
+           (empty_ok || (r.x0 < r.x1 && r.y0 < r.y1));
+}
+
+template <class InfoOf>
+bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
 {
     const GlFrameCmd& c = f.cmd;
-    if (c.count > kGlMaxDraws || bytes != frame_bytes(c.count) || role_of(c.target) != Role::Target)
+    if (c.count > kGlMaxDraws || bytes != frame_bytes(c.count))
+        return false;
+    BufInfo t = info_of(c.target);
+    if (t.role != Role::Target || !rect_in(c.damage, t.w, t.h, false))
         return false;
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];
-        if ((d.op != GlOp::Fill && d.op != GlOp::Quad) || d.alpha > kGlAlphaOne ||
-            (d.filter != GlFilter::Nearest && d.filter != GlFilter::Linear))
+        if ((uint32_t)d.op < (uint32_t)GlOp::Fill || (uint32_t)d.op > (uint32_t)GlOp::StripMix ||
+            d.alpha > kGlAlphaOne || (d.filter != GlFilter::Nearest && d.filter != GlFilter::Linear) ||
+            (d.blend != GlBlend::Copy && d.blend != GlBlend::Over) || (uint32_t)d.fmt > (uint32_t)GlFmt::Cover ||
+            !rect_in(d.clip, t.w, t.h, true))
             return false;
-        if (d.op == GlOp::Quad && role_of(d.src) != Role::Layer)
+        int n = gl_srcs(d.op);
+        if (d.dirty >> n)
             return false;
+        for (int k = 0; k < kGlSrcs; k++) {
+            if (k >= n) {
+                if (d.src[k])
+                    return false;
+                continue;
+            }
+            BufInfo s = info_of(d.src[k]);
+            if (s.role != Role::Layer || !rect_in(d.sub[k], s.w, s.h, false))
+                return false;
+        }
         for (float v : d.m)
             if (!std::isfinite(v))
                 return false;
@@ -115,9 +142,26 @@ bool frame_ok(const Frame& f, size_t bytes, RoleOf role_of)
     return true;
 }
 
-static_assert(kProto == 1 && sizeof(GlDraw) == 88 && sizeof(Hello) == 16 + kWhy && sizeof(Import) == 28 &&
+template <class Out> void rebinds(const GlFrameCmd& c, Out out)
+{
+    uint32_t first = 0;
+    bool any = false;
+    for (uint32_t i = 0; i < c.count && i < kGlMaxDraws; i++)
+        for (int k = 0; k < gl_srcs(c.draws[i].op); k++) {
+            if (!first)
+                first = c.draws[i].src[k];
+            if (c.draws[i].dirty >> k & 1) {
+                out(c.draws[i].src[k]);
+                any = true;
+            }
+        }
+    if (!any && first)
+        out(first);
+}
+
+static_assert(kProto == 2 && sizeof(GlDraw) == 148 && sizeof(Hello) == 16 + kWhy && sizeof(Import) == 28 &&
                   sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 && sizeof(Quit) == 4 &&
-                  kFrameHead == 24,
-              "the proto 1 wire layout: a layout change needs a kProto bump");
+                  kFrameHead == 40,
+              "the proto 2 wire layout: a layout change needs a kProto bump");
 
 }

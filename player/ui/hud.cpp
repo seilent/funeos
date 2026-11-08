@@ -49,14 +49,14 @@ const Role& hud_artist() { return role::toastArtist; }
 
 const Role& hud_title() { return role::toastTitle; }
 
-void text(Canvas& c, Fonts& f, const Role& r, const std::string& s, int x64, int base, int a, Rect clip,
+bool text(Canvas& c, Fonts& f, const Role& r, const std::string& s, int x64, int base, int a, Rect clip,
           const Zoom& z = {})
 {
     Rect keep = c.clip();
     c.set_clip(z.rect(clip).intersect(keep));
-    if (!c.clip().empty())
-        f.draw(c, r.style(), s.c_str(), x64, base, kWhite, a, z);
+    bool ok = c.clip().empty() || f.draw(c, r.style(), s.c_str(), x64, base, kWhite, a, z);
     c.set_clip(keep);
+    return ok;
 }
 
 std::string upper(std::string s)
@@ -1342,7 +1342,7 @@ Rect Toast::rect() const
     return {0, 0, kPortraitW, px(sz().toastHeight)};
 }
 
-void Toast::draw(Canvas& c, Fonts& f, int64_t now)
+bool Toast::look(int64_t now, Look& l)
 {
     Scope scope(Fit::Page, "toast");
     set_place(place_, now);
@@ -1358,18 +1358,45 @@ void Toast::draw(Canvas& c, Fonts& f, int64_t now)
     drawn_e_ = e;
     drawn_ta_ = ta;
     if (e <= 0)
-        return;
-    int y = strip_y(e);
-    Rect strip{0, y, kPortraitW, y + px(sz().toastHeight)};
+        return false;
+    l.y = strip_y(e);
+    l.h = px(sz().toastHeight);
+    l.strip = Rect{0, l.y, kPortraitW, l.y + l.h};
     if (bottom())
-        strip.y1 = std::min(strip.y1, surface_px());
+        l.strip.y1 = std::min(l.strip.y1, surface_px());
+    l.scrim = mul_a(e, tok::scrim_overlay_alpha);
+    l.clip = Rect{px(tok::edge), l.y, px(canvas_w() - tok::edge), l.strip.y1};
+    l.a = fx_mul(e, ta);
+    l.zoom = press_.draw(now);
+    return true;
+}
+
+bool Toast::text_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx zoom) const
+{
+    Scope scope(Fit::Page, "toast");
+    Zoom z = tile_zoom(clip, zoom);
+    bool ok = text(c, f, toast_artist(), artist_, to64(tok::edge), y + px(sz().toastArtistBaseline),
+                   mul_a(a, toast_artist().alpha), clip, z);
+    return text(c, f, toast_title(), title_, to64(tok::edge), y + px(sz().toastTitleBaseline),
+                mul_a(a, toast_title().alpha), clip, z) &&
+           ok;
+}
+
+int Toast::height_max()
+{
+    Scope scope(Fit::Std, "toast");
+    return std::max(px(tok::toastHeight), fx_round(fx_mul(tok::toastHeight, large_ppu())));
+}
+
+void Toast::draw(Canvas& c, Fonts& f, int64_t now)
+{
+    Scope scope(Fit::Page, "toast");
+    Look l;
+    if (!look(now, l))
+        return;
     Rect keep = c.clip();
-    c.blend(strip, tok::color_black, mul_a(e, tok::scrim_overlay_alpha));
-    Rect clip = Rect{px(tok::edge), y, px(canvas_w() - tok::edge), strip.y1};
-    fx a = fx_mul(e, ta);
-    Zoom z = tile_zoom(clip, press_.draw(now));
-    text(c, f, toast_artist(), artist_, to64(tok::edge), y + px(sz().toastArtistBaseline), mul_a(a, toast_artist().alpha), clip, z);
-    text(c, f, toast_title(), title_, to64(tok::edge), y + px(sz().toastTitleBaseline), mul_a(a, toast_title().alpha), clip, z);
+    c.blend(l.strip, tok::color_black, l.scrim);
+    text_at(c, f, l.y, l.clip, l.a, l.zoom);
     c.set_clip(keep);
 }
 

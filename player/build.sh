@@ -85,6 +85,9 @@ fi
 suite_secs=${FUNEOS_TEST_SUITE_SECS:-$suite_def}
 [[ $suite_secs =~ ^[0-9]+$ ]] && ((suite_secs > 0)) ||
     { echo "build.sh: FUNEOS_TEST_SUITE_SECS $suite_secs, want seconds above 0" >&2; exit 2; }
+scene_set=
+[[ $board == a105 ]] && senv+=("FUNEOS_SCENE_VERSION=$version")
+[[ $board == a105 && $htarget == host ]] && scene_set=$out/funeos-scene.gls && senv+=("FUNEOS_SCENE_GL=$scene_set")
 stb_url=https://raw.githubusercontent.com/nothings/stb/6e9f34d5429cf16790ec43c9bac3f1ee4ad1f760/stb_truetype.h
 stb_sha=ecd30b05e0dd4fea3a13c26810dd9e1992dc379049482c393d5a19e6b5090aab
 font_url=https://github.com/microsoft/Selawik/releases/download/1.01/Selawik_Release.zip
@@ -381,8 +384,8 @@ tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/b
 mapfile -t generic < "$here/generic.txt"
 [[ $board != v1 ]] || lib+=(sys/cpuboost.cpp)
 if [[ $board == a105 ]]; then
-    lib+=(gfx/drm.cpp gfx/glclient.cpp gfx/glpan.cpp gfx/kernels.cpp sys/cpuboost.cpp sys/abdata.cpp sys/boottarget.cpp sys/gpt.cpp sys/setup.cpp sys/a105upt.cpp
-        sys/a105update.cpp ui/recoverypage.cpp ui/setuppage.cpp)
+    lib+=(gfx/drm.cpp gfx/glclient.cpp gfx/glpan.cpp gfx/glscene.cpp gfx/kernels.cpp sys/cpuboost.cpp sys/abdata.cpp sys/boottarget.cpp sys/gpt.cpp sys/setup.cpp sys/a105upt.cpp
+        sys/a105update.cpp ui/gllower.cpp ui/recoverypage.cpp ui/setuppage.cpp)
     tests+=(tests/drm_test.cpp tests/cpuboost_test.cpp tests/ab_test.cpp tests/kernels_test.cpp tests/gpt_test.cpp tests/recovery_test.cpp
         tests/setup_test.cpp tests/upt_test.cpp tests/a105upd_test.cpp tests/glcomp_test.cpp tests/glpan_test.cpp)
     tools+=(tools/drmprobe.cpp tools/abrefill.cpp tools/kernbench.cpp tools/gcprobe.cpp tools/gc2d.cpp
@@ -626,6 +629,7 @@ compile() {
         [[ $s == svc/floor.cpp ]] && extra=(-I"$out/sig")
         [[ $s == tests/svcsig_* ]] && extra=("${sflags[@]}")
         [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"" -DFUNEOS_SEQ=$seq)
+        [[ $s == tools/gltest.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
         [[ $s == net/clock.cpp && -n $build_utc ]] && extra=("-DFUNEOS_BUILD_UTC=$build_utc")
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
         [[ $s == lib/render.cpp ]] && extra=("-DFUNEOS_RENDER_RULES=\"$render_rules\"")
@@ -704,7 +708,8 @@ compile() {
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gl" "$cxx" "$@" \
         "$ob/tools_gl.cpp.o" "$ob/tools_glcommon.cpp.o" "$ob/gfx_bgal.cpp.o" -lpthread -lm
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gltest" "$cxx" "$@" \
-        "$ob/tools_gltest.cpp.o" "$ob"/{gfx_glclient,svc_spawn,lib_util,core_log}.cpp.o
+        "$ob/tools_gltest.cpp.o" "$ob"/{gfx_glclient,gfx_glscene,svc_spawn,lib_util,core_log}.cpp.o "$ob"/zlib_*.o \
+        "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-glerr" "$cxx" "$@" \
         "$ob/tools_glerr.cpp.o" "$ob/tools_glcommon.cpp.o" "$ob/gfx_bgal.cpp.o" \
         "$ob"/gfx_{glpan,mip,warp,xform,canvas,compose,kernels,png}.cpp.o "$ob/core_curves.cpp.o" -lpthread -lm
@@ -975,10 +980,18 @@ run_tests() {
         names=("${picks[@]}")
     fi
     rm -rf "$tests_dir"
+    [[ -n $scene_set && " ${names[*]} " == *" scene "* ]] && rm -f "$scene_set"
     for t in "${names[@]}"; do
         pool suite "$t"
     done
     drain
+    if [[ -n $scene_set && " ${names[*]} " == *" scene "* ]]; then
+        if [[ $(cat "$tests_dir/scene.rc") != 0 ]]; then
+            rm -f "$scene_set" "$scene_set.tmp"
+        elif [[ -f $scene_set ]]; then
+            echo "build.sh: $scene_set sha256 $(sha256sum "$scene_set" | cut -d' ' -f1)"
+        fi
+    fi
     for t in "${names[@]}"; do
         grep -vE '^(PASS|FAIL): [0-9]+ checks' "$tests_dir/$t.log" || true
         sum=$(grep -E '^(PASS|FAIL): [0-9]+ checks, [0-9]+ failed$' "$tests_dir/$t.log" | tail -n 1) || true

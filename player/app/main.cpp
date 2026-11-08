@@ -197,7 +197,7 @@ std::string stats_label(App& app, int64_t now)
     if (home && app.pan_ending(now))
         return "qp-pan-end";
     if (home && app.pan_shown())
-        return Stats::kPanLabel;
+        return App::kPanLabel;
     if (app.phase() == Phase::Home && app.sprites_stale())
         return "qp-pan-end";
     if (app.toast_visible())
@@ -4325,9 +4325,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             }
         } else if (how == "folders" || how == "about" || how == "clock") {
             std::string m = f.size() > 3 ? f[3] : "";
-            if (how == "about" && (m == "full" || m == "checking" || m == "long")) {
+            if (how == "about" && (m == "full" || m == "checking" || m == "long" || m == "gpuoff")) {
                 if (m == "long")
                     app.set_about("v0.2.0-96-g09282bc-dirty", "/usr/bin/funeos", dirs.root);
+#ifdef FD_BOARD_A105
+                app.shot_gpu_off(m == "gpuoff");
+#endif
                 app.set_sys(&shot_sys);
                 acts.push_back({600, [&player](int) { player.play({0}, 0); }});
                 acts.push_back({700, [&player](int) { player.shot_output(44100, fa::OutFormat::S24); }});
@@ -7705,8 +7708,11 @@ int main(int argc, char** argv)
     int64_t at_fb = clock_ms(CLOCK_BOOTTIME);
     p.set_tefail(tefail);
 #ifdef FD_BOARD_A105
+    bool gpu_depth2 = false;
     {
         std::string dev = env("FUNEOS_DEV_DIR", "/data/funeos/dev");
+        gpu_depth2 = access((dev + "/depth2").c_str(), F_OK) == 0;
+        bool third = gpu_depth2 || gl::depth2_any();
         GlConfig gc;
         gc.exe = access((dev + "/funeos-gl").c_str(), F_OK) == 0 ? dev + "/funeos-gl" : "/usr/bin/funeos-gl";
         gc.data_dir = env("FUNEOS_DATA_DIR", "/data/funeos");
@@ -7722,7 +7728,7 @@ int main(int argc, char** argv)
             if (sim.find("fence") != std::string::npos)
                 gc.env.push_back("FUNEOS_GL_SIM_FENCE=1");
         }
-        p.gpu_open(gc, App::gpu_slots(), access((dev + "/nogpu").c_str(), F_OK) == 0);
+        p.gpu_open(gc, App::gpu_slots(), access((dev + "/nogpu").c_str(), F_OK) == 0, third);
     }
 #endif
     Input in;
@@ -8186,7 +8192,7 @@ int main(int argc, char** argv)
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
     app.set_snap_check(access((dev_dir + "/snapcheck").c_str(), F_OK) == 0);
-    app.set_step_clock(access((dev_dir + "/stepclock").c_str(), F_OK) == 0);
+    app.set_step_flag(access((dev_dir + "/stepclock").c_str(), F_OK) == 0);
     app.saver_walk(access((dev_dir + "/saverorder").c_str(), F_OK) == 0);
 #if FD_NET
     SvcStream svc_stream_send;
@@ -8216,6 +8222,7 @@ int main(int argc, char** argv)
     app.set_rebuild([&library] { return library.rebuild(); });
 #ifdef FD_BOARD_A105
     app.gpu_attach(&p);
+    app.set_up_probe(access((dev_dir + "/upprobe").c_str(), F_OK) == 0);
     bool restore_req = false, gpt_carded = false;
     if (restorable)
         app.set_restore([&restore_req] { return restore_req = setup_battery_ok(); });
@@ -8435,70 +8442,102 @@ int main(int argc, char** argv)
         rd.pause_at(SdStep::Poweroff);
         mk.stop();
         sync();
+#ifdef FD_BOARD_A105
+        gl_write_down(env("FUNEOS_DATA_DIR", "/data/funeos"), "/proc/sys/kernel/random/boot_id");
+#endif
         sys->sd().power_release(3000, sys->power_repair());
         pdown.done();
         powered_off = true;
     };
 #ifdef FD_BOARD_A105
-    constexpr int kPanDumpMax = 40;
-    std::string pandump_flag = dev_dir + "/pandump", pandump_dir;
-    std::vector<uint32_t> pandump_px;
-    int64_t pandump_pan = app.pan_begun_ms();
-    int pandump_n = -1;
-    bool pandump_in = false, pandumped[2] = {};
-    auto pandump_done = [&](const PanDone& d) {
-        if (pandump_n < 0 || pandump_n >= kPanDumpMax)
+    constexpr int kMotionDumpMax = 40, kMotions = (int)App::MotionId::Count;
+    constexpr int64_t kMotionLateMs = 100;
+    std::string md_flag = dev_dir + "/motiondump", md_dir, md_name;
+    std::vector<uint32_t> md_px;
+    std::vector<std::string> md_want;
+    std::set<std::string> md_done;
+    int64_t md_begin[kMotions];
+    for (int i = 0; i < kMotions; i++)
+        md_begin[i] = app.motion((App::MotionId)i).begin;
+    App::MotionId md_id = App::MotionId::Pan;
+    int md_n = -1, md_every = 1, md_seen = 0;
+    auto motiondump_done = [&](const PanDone& d) {
+        if (md_n < 0 || md_n >= kMotionDumpMax)
             return;
         uint32_t seq = 0;
         Presenter::S s = p.shown(&seq);
-        if (!s.px || seq != d.seq)
+        if (!s.px || seq != d.seq || md_seen++ % md_every != 0)
             return;
-        pandump_px.resize((size_t)kPortraitW * kPortraitH);
+        md_px.resize((size_t)kPortraitW * kPortraitH);
         for (int y = 0; y < kPortraitH; y++)
-            copy_px(&pandump_px[(size_t)y * kPortraitW], s.row(y), kPortraitW);
+            copy_px(&md_px[(size_t)y * kPortraitW], s.row(y), kPortraitW);
         char name[16];
-        snprintf(name, sizeof name, "/f%04d.raw", pandump_n);
-        if (!write_atomic(pandump_dir + name, pandump_px.data(), pandump_px.size() * sizeof(uint32_t))) {
-            fprintf(stderr, "funeos: pandump %s%s not written\n", pandump_dir.c_str(), name);
-            pandump_n = kPanDumpMax;
+        snprintf(name, sizeof name, "/f%04d.raw", md_n);
+        if (!write_atomic(md_dir + name, md_px.data(), md_px.size() * sizeof(uint32_t))) {
+            fprintf(stderr, "funeos: motiondump %s%s not written\n", md_dir.c_str(), name);
+            md_n = kMotionDumpMax;
             return;
         }
-        pandump_n++;
+        md_n++;
     };
-    auto pandump_tick = [&] {
-        if (pandump_n < 0) {
-            int64_t b = app.pan_begun_ms();
-            if (b == pandump_pan || !app.pan_shown())
-                return;
-            pandump_pan = b;
-            pandump_in = app.pan_in();
-            if (pandumped[pandump_in] || access(pandump_flag.c_str(), F_OK) != 0)
-                return;
-            pandump_dir = dirs.run + "/pandump/" + (pandump_in ? "in-" : "out-") + (p.gpu_up() ? "gpu" : "cpu");
-            if (!mkdirs(pandump_dir) || !app.step_pan())
-                return;
-            unlink((pandump_dir + "/anim.json").c_str());
-            for (int i = 0; i < kPanDumpMax; i++) {
-                char name[16];
-                snprintf(name, sizeof name, "/f%04d.raw", i);
-                unlink((pandump_dir + name).c_str());
+    auto motiondump_tick = [&] {
+        if (md_n < 0) {
+            for (int k = 0; k < kMotions && md_n < 0; k++) {
+                App::Motion m = app.motion((App::MotionId)k);
+                if (m.begin == md_begin[k] || !m.shown)
+                    continue;
+                md_begin[k] = m.begin;
+                if ((k != (int)App::MotionId::Pan && app.time_now() - m.begin > kMotionLateMs) ||
+                    access(md_flag.c_str(), F_OK) != 0)
+                    continue;
+                md_want.clear();
+                std::string words = read_text(md_flag);
+                for (size_t i = 0; i < words.size();) {
+                    size_t j = std::min(words.find_first_of(" \t\n", i), words.size());
+                    if (j > i)
+                        md_want.push_back(words.substr(i, j - i));
+                    i = j + 1;
+                }
+                if (md_want.empty())
+                    md_want = {std::string(App::kPanLabel) + "-in", std::string(App::kPanLabel) + "-out"};
+                md_name = m.name();
+                if (md_done.count(md_name) || std::find(md_want.begin(), md_want.end(), md_name) == md_want.end())
+                    continue;
+                md_dir = dirs.run + "/motiondump/" + md_name + "-" + (p.gpu_up() ? "gpu" : "cpu");
+                if (!mkdirs(md_dir) || !app.step_motion((App::MotionId)k))
+                    continue;
+                unlink((md_dir + "/anim.json").c_str());
+                for (int i = 0; i < kMotionDumpMax; i++) {
+                    char name[16];
+                    snprintf(name, sizeof name, "/f%04d.raw", i);
+                    unlink((md_dir + name).c_str());
+                }
+                md_id = (App::MotionId)k;
+                md_every = std::max(1, (m.ms * 60 / 1000 + kMotionDumpMax - 1) / kMotionDumpMax);
+                md_seen = 0;
+                md_n = 0;
             }
-            pandump_n = 0;
-        } else if (pandump_n >= kPanDumpMax || (!app.pan_shown() && !app.animating() && p.ready())) {
-            std::string anim = "{\"fps\": 60, \"frames\": [";
-            for (int i = 0; i < pandump_n; i++) {
+            return;
+        }
+        bool pan = md_id == App::MotionId::Pan;
+        if (md_n >= kMotionDumpMax || (!app.motion(md_id).shown && (!pan || !app.animating()) && p.ready())) {
+            app.motion_dumped();
+            char fps[48];
+            snprintf(fps, sizeof fps, "{\"fps\": %.3f, \"frames\": [", 60.0 / md_every);
+            std::string anim = fps;
+            for (int i = 0; i < md_n; i++) {
                 char name[24];
                 snprintf(name, sizeof name, "%s\"f%04d.png\"", i ? ", " : "", i);
                 anim += name;
             }
             anim += "]}\n";
-            write_atomic(pandump_dir + "/anim.json", anim.data(), anim.size());
-            fprintf(stderr, "funeos: pandump %s: %d frames %dx%d XRGB\n", pandump_dir.c_str(), pandump_n, kPortraitW,
+            write_atomic(md_dir + "/anim.json", anim.data(), anim.size());
+            fprintf(stderr, "funeos: motiondump %s: %d frames %dx%d XRGB\n", md_dir.c_str(), md_n, kPortraitW,
                     kPortraitH);
-            pandumped[pandump_in] = true;
-            pandump_n = -1;
-            if (pandumped[0] && pandumped[1])
-                fprintf(stderr, "funeos: pandump done, %s/pandump\n", dirs.run.c_str());
+            md_done.insert(md_name);
+            md_n = -1;
+            if (std::all_of(md_want.begin(), md_want.end(), [&](const std::string& w) { return md_done.count(w) > 0; }))
+                fprintf(stderr, "funeos: motiondump done, %s/motiondump\n", dirs.run.c_str());
         }
     };
 #endif
@@ -8507,7 +8546,7 @@ int main(int argc, char** argv)
             return;
         int64_t t = p.next_tick(now, std::max(frame_target + (app.np_paced() ? 2 * kFrameNs : kFrameNs), now));
 #ifdef FD_BOARD_A105
-        if (app.pan_shown() && app.gpu_pan_on()) {
+        if (app.gpu_frames()) {
             if (!p.claim()) {
                 want_frame = true;
                 return;
@@ -8530,6 +8569,9 @@ int main(int argc, char** argv)
 #endif
 
     uint32_t xruns_seen = 0;
+#ifdef FD_BOARD_A105
+    uint32_t gpu_lost_seen = 0;
+#endif
     uint32_t late_seen[3] = {};
     uint32_t catchups_seen = 0;
     uint32_t starts_seen = 0;
@@ -8687,8 +8729,8 @@ int main(int argc, char** argv)
                         printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
                         prof_on();
                         bool step = access((dev_dir + "/stepclock").c_str(), F_OK) == 0;
-                        if (step != app.step_clock()) {
-                            app.set_step_clock(step);
+                        if (step != app.step_flag()) {
+                            app.set_step_flag(step);
                             printf("funeos: step clock %s\n", step ? "on" : "off");
                         }
                     } else if (si.ssi_signo == SIGCHLD) {
@@ -9138,11 +9180,19 @@ int main(int argc, char** argv)
                 prof::pan_returned(d.end_ns);
                 st.done(d);
 #ifdef FD_BOARD_A105
-                pandump_done(d);
+                motiondump_done(d);
 #endif
             }
         }
         prof::ev_close();
+#ifdef FD_BOARD_A105
+        if (uint32_t g = p.gpu_lost_gen(); g != gpu_lost_seen) {
+            gpu_lost_seen = g;
+            app.gpu_lost();
+        }
+        int depth = gpu_depth2 && app.gpu_frames() ? 2 : app.gpu_depth();
+        p.gpu_depth(depth);
+#endif
         if (!app.animating() || app.frame_held(nms)) {
             if constexpr (board::kCpuBoost)
                 boost.tick(now_ns() / 1000000, false);
@@ -9160,15 +9210,23 @@ int main(int argc, char** argv)
             std::string ph = stats_label(app, nms);
             if (board::kFbTe)
                 st.panel(ph, now_ns(), p.pans());
-            int64_t a = now_ns(), w = p.wait_ns();
+            int64_t a = now_ns(), w = p.wait_ns(), at = -1;
             uint32_t q = p.posted_seq();
             bool pf = prof::frame_begin_at(a);
             p.begin_frame(a, frame ? frame_target : -1);
 #ifdef FD_BOARD_A105
             GpuStats g0 = p.gpu_stats();
+            if (depth > 1 && app.gpu_frames())
+                at = p.gpu_due(a) / 1000000;
 #endif
-            app.frame(a / 1000000, p);
+            app.frame(a / 1000000, p, at);
+#ifdef FD_BOARD_A105
+            int64_t fa = now_ns();
             p.flip();
+            st.flip(ph, now_ns() - fa);
+#else
+            p.flip();
+#endif
             if constexpr (board::kMem.ledger)
                 mem::frame();
             int64_t b = now_ns();
@@ -9179,8 +9237,9 @@ int main(int argc, char** argv)
             GpuStats g1 = p.gpu_stats();
             if (g1.skips != g0.skips)
                 st.skip(ph);
-            st.gpu(ph, g1, p.gpu_fails(), g0.up && g1.frames == g0.frames && p.frame_presents() > 0);
-            st.pan_begun(app.pan_begun_ms());
+            st.gpu(ph, g1, p.gpu_fails(), g0.up && g1.frames == g0.frames && p.frame_presents() > 0, app.gpu_paths());
+            App::Motion pm = app.motion(App::MotionId::Pan);
+            st.motion_begun(pm.label, pm.begin);
 #endif
             st.label(q, p.posted_seq(), ph);
             PaceFrame pace_f;
@@ -9213,6 +9272,9 @@ int main(int argc, char** argv)
             lit = false;
         } else if (app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000)) {
             p.sleep(false);
+#ifdef FD_BOARD_A105
+            p.begin_frame(now_ns(), -1);
+#endif
             app.frame(now_ns() / 1000000, p);
             p.flip();
             if constexpr (board::kMem.ledger)
@@ -9238,7 +9300,7 @@ int main(int argc, char** argv)
             prof::pan_returned(pd.end_ns);
             st.done(pd);
 #ifdef FD_BOARD_A105
-            pandump_done(pd);
+            motiondump_done(pd);
 #endif
         }
         if (late.audio(now_ns() / 1000000))
@@ -9250,7 +9312,7 @@ int main(int argc, char** argv)
         if (late.radios(now_ns() / 1000000))
             start_radios();
 #ifdef FD_BOARD_A105
-        pandump_tick();
+        motiondump_tick();
 #endif
         if (app.animating() && !p.pacing())
             arm(now_ns());

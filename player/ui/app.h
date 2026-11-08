@@ -34,6 +34,8 @@
 #ifdef FD_BOARD_A105
 #include "../gfx/glpan.h"
 #include "../sys/boottarget.h"
+#include "gllower.h"
+#include "glroles.h"
 #endif
 #include "btpage.h"
 #include "btstate.h"
@@ -166,10 +168,20 @@ public:
     void start_icons();
     void event(const Event& e, int64_t now);
     void drain(int64_t now);
-    void frame(int64_t now, Presenter& p);
+    void frame(int64_t now, Presenter& p, int64_t motion = -1);
     void set_presenter(Presenter* p) { pres_ = p; }
     void set_snap_check(bool on) { snap_check_ = on; }
     void set_step_clock(bool on);
+    void set_step_flag(bool on)
+    {
+        step_flag_ = on;
+#ifdef FD_BOARD_A105
+        on = on || motion_step_;
+#endif
+        if (on != step_on_)
+            set_step_clock(on);
+    }
+    bool step_flag() const { return step_flag_; }
     void saver_walk(bool on) { saver_.set_walk(on); }
     bool step_clock() const { return step_on_; }
     int64_t time_now() const { return now_; }
@@ -416,6 +428,7 @@ public:
     }
     void set_move_forms(const MoveForms& f) { forms_ = f; }
     const Frame& move_frame() const { return move_fr_; }
+    const FrameSources& move_sources() const { return move_src_; }
     bool move_frame_ok() const { return move_ok_; }
     void test_np_gate(int ms) { np_gate_ = ms; }
     Event test_move_map(Event e)
@@ -518,7 +531,8 @@ public:
     int64_t saver_line_due() const;
     void shot_saver_after(int64_t ms) { saver_after_ms_ = ms; }
     void shot_saver_pin(int scene) { saver_.pin_next(scene); }
-    static constexpr uint16_t kLayerMenu = 1, kLayerQp = 2;
+    static constexpr uint16_t kLayerMenu = 1, kLayerQp = 2, kLayerMark = 3, kLayerPanRing = 4, kLayerHomeMark = 5,
+                              kLayerHomeRing = 6, kLayerToast = 7, kLayerPeek = 8, kLayerItem = 16;
 #ifndef FD_ALSA
     void shot_full_redraw()
     {
@@ -532,7 +546,7 @@ public:
     bool shot_menu_levels_ok() const { return menu_level_ok_; }
     void shot_pan_frame(int64_t now, fx t, const Surface& dst) { pan_frame(now, t, dst); }
 #ifndef FD_ROT
-    Rect shot_cpu_frame(const Frame& f, Presenter& p) { return cpu_frame(f, p, now_); }
+    Rect shot_cpu_frame(const Frame& f, Presenter& p) { return cpu_frame(f, home_src_, p, now_); }
     const FrameSources& shot_frame_sources() const { return home_src_; }
     size_t shot_frame_scratch() const { return frame_sc_.bytes(); }
     const Frame& shot_home_frame() const { return home_fr_[home_fi_]; }
@@ -640,11 +654,56 @@ public:
     }
     void set_rescan(std::function<uint32_t()> f) { rescan_ = std::move(f); }
     void set_rebuild(std::function<uint32_t()> f) { rebuild_ = std::move(f); }
+#ifndef FD_ROT
+    void gpu_lost();
+#endif
 #ifdef FD_BOARD_A105
     static std::vector<GpuSlotSize> gpu_slots();
-    void gpu_attach(Presenter* p) { gpu_p_ = p; }
-    bool gpu_pan_on() const { return board::kMipPan && !gpu_bad_ && gpu_p_ && gpu_p_->gpu_up(); }
-    int shot_gpu_textures(int& bad) const;
+    void gpu_attach(Presenter* p)
+    {
+        gpu_p_ = p;
+        gpu_sizes_ = gpu_slots();
+    }
+    void set_up_probe(bool on) { up_probe_on_ = on; }
+    bool gpu_frames() const { return gpu_run_.path == GpuPath::Gpu && gpu_run_.seq + 1 >= frame_seq_; }
+    int gpu_depth() const;
+    GpuPaths gpu_paths() const { return gpu_paths_; }
+    int shot_gpu_textures(int& bad, std::string* why = nullptr) const;
+    void shot_gpu_off(bool on) { shot_gpu_off_ = on; }
+    bool shot_gpu_live() const { return gpu_live_ && gpu_p_ && gpu_p_->gpu_up(); }
+    bool shot_gpu_lag() const { return gpu_lag(); }
+    int64_t shot_gpu_ahead_wake() const { return gpu_ahead_wake(); }
+#ifndef FD_ALSA
+    int64_t shot_part_put() const { return part_put_; }
+    void shot_part_put_reset() { part_put_ = 0; }
+    bool shot_pan_lowered(GlFrameCmd& c, std::vector<GlPanTex>& tex);
+    bool shot_pan_frame() const { return shot_pt_ >= 0; }
+    void shot_gpu_force(int frames, int kind)
+    {
+        shot_force_ = frames;
+        shot_force_kind_ = kind;
+    }
+    void shot_gpu_tick(int64_t bytes) { gpu_tick_ = bytes; }
+    void shot_home_sub(size_t i, const std::string& s);
+    void shot_lock_show(int64_t now) { lock_show(now); }
+    uint32_t shot_gpu_ver(uint16_t layer) const
+    {
+        const GpuLayer* l = gpu_layer(layer);
+        return l ? l->ver : 0;
+    }
+    uint32_t shot_gpu_key(uint16_t layer) const
+    {
+        const GpuLayer* l = gpu_layer(layer);
+        return l ? gpu_key(layer, *l) : 0;
+    }
+    void shot_mark_miss()
+    {
+        shot_mark_miss_ = true;
+        watermark_owed_ = true;
+    }
+    bool shot_mark_current() const { return gpu_mark_set_ && gpu_mark_ver_ == mark_ver_; }
+    uint32_t shot_ring_ver() const { return ring_ver_; }
+#endif
     const GlFrameCmd* shot_gpu_cmd(int64_t& at, fx& t) const
     {
         at = gpu_cmd_at_;
@@ -691,8 +750,19 @@ public:
     bool page_idle(PageId id, int64_t now) const;
     fx pan_at(int64_t now) const { return pan_.at(now); }
     bool pan_shown() const { return pan_moving_ || pan_drag_; }
-    int64_t pan_begun_ms() const { return pan_begun_; }
-    bool pan_in() const { return pan_front_; }
+    static constexpr const char* kPanLabel = "qp-pan";
+#ifdef FD_BOARD_A105
+    enum class MotionId { Pan, HomeEnter, Move, NpEnter, NpExit, NpTrack, Backdrop, Saver, Lyric, Count };
+    struct Motion {
+        const char* label = "";
+        const char* part = "";
+        int64_t begin = -1;
+        bool shown = false;
+        int ms = 0;
+        std::string name() const { return *part ? std::string(label) + "-" + part : std::string(label); }
+    };
+    Motion motion(MotionId id) const;
+#endif
     bool menu_sprite_ready() const { return !menu_stale_ && !menu_moved_; }
     bool pan_ending(int64_t now) const
     {
@@ -704,6 +774,22 @@ public:
         pan_step_ = pan_moving_ && !pan_drag_;
         pan_step_n_ = 0;
         return pan_step_;
+    }
+    bool step_motion(MotionId id)
+    {
+        if (id == MotionId::Pan)
+            return step_pan();
+        motion_step_ = true;
+        if (!step_on_)
+            set_step_clock(true);
+        return true;
+    }
+    void motion_dumped()
+    {
+        bool was = motion_step_;
+        motion_step_ = false;
+        if (was && !step_flag_ && step_on_)
+            set_step_clock(false);
     }
 #endif
     bool sprites_stale() const
@@ -1568,28 +1654,111 @@ private:
     struct HomeSrc : FrameSources {
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;
+#ifdef FD_BOARD_A105
+        bool retained(const Op& o, RetainedOps& out) const override;
+#endif
     };
+    struct FramePrep {
+        virtual ~FramePrep() = default;
+        virtual void cpu() {}
+#ifdef FD_BOARD_A105
+        virtual int gpu(Presenter&) { return 1; }
+#endif
+    };
+    enum class FrameShown : uint8_t { Cpu, Gpu, Held };
+    FrameShown show_frame(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FramePrep& prep);
     void home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, const Rec& bar, int pa, int ra);
     void home_paint(const Frame& f, Canvas& c, int64_t now);
+    void home_tails(const Frame& f, Presenter& p, Rect clip, int64_t now);
+    void tail_ops(Frame& f, int64_t now);
     void front_ops(Frame& f);
     void pan_prep(int64_t now, fx t);
     void pan_head(Frame& f);
     void pan_ops(Frame& f, int64_t now, fx t);
     void pan_compose(const Frame& f, const Surface& dst);
     void cpu_begin(const Frame& f, Presenter& p);
-    Rect cpu_draw(const Frame& f, Presenter& p, int64_t now);
-    Rect cpu_frame(const Frame& f, Presenter& p, int64_t now);
+    Rect cpu_draw(const Frame& f, const FrameSources& src, Presenter& p, int64_t now);
+    Rect cpu_frame(const Frame& f, const FrameSources& src, Presenter& p, int64_t now);
 #endif
+    void gpu_cpu_tick();
     Rect pan_watermark(fx t);
+    int mark_alpha(fx t) const;
     Rect watermark_rect() const;
     void pan_press_pick(bool front, int64_t now);
     void pan_press(int64_t now);
     void pan_press_end();
 #ifdef FD_BOARD_A105
-    int gpu_pan(int64_t now, fx t, Presenter& p);
+    struct GpuSrc : GlSources {
+        const App* app = nullptr;
+        const FrameSources* owner = nullptr;
+        bool source(const Op& o, GlSrc& s) const override;
+    };
+    struct GpuLayer {
+        Layer px{0, 0};
+        const Sprite* sprite = nullptr;
+        MipView v;
+        GlPanTex t;
+        Rect at;
+        uint32_t ver = 0, gen = 0;
+        int rows = 0, ox = 0, oy = 0, key = 0, gw = 0, gh = 0;
+        double gx = 0, gy = 0;
+        bool painted = false, owed = false, over = false, said = false;
+        std::string text;
+        fx zoom = 0;
+    };
+    struct GpuRun {
+        const char* label = "";
+        int phase = -1;
+        uint64_t seq = 0;
+        int64_t at = 0;
+        GpuPath path = GpuPath::None;
+        int holds = 0;
+        bool lost = false, moved = false;
+    };
+    enum class GpuTry : uint8_t { Ok, Stale, Hold, Cap, Paint, Slot, Gone, Moved };
+    GpuTry gpu_try(Frame& f, const FrameSources& src, Presenter& p, FramePrep& prep, uint64_t& stale);
+    void gpu_count(GpuTry r);
+    void gpu_uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget);
+    bool gpu_upload(Presenter& p, uint16_t id, GpuLayer& l, int64_t& budget);
+    GpuLayer* gpu_layer(uint16_t id);
+    const GpuLayer* gpu_layer(uint16_t id) const;
+    static uint32_t gpu_key(uint16_t id, const GpuLayer& l) { return id | l.gen << 16; }
+    bool gpu_paint(GpuLayer& l, int role, int w, int h);
+    void gpu_fit(GpuLayer& l, int role);
+    GpuSlotSize gpu_size(int role) const
+    {
+        return role > 0 && role <= (int)gpu_sizes_.size() ? gpu_sizes_[(size_t)role - 1] : GpuSlotSize{};
+    }
+    void gpu_home_layers(const Frame& f, int64_t now, bool live);
+    void gpu_toast_layer(int64_t now);
+    int gpu_pan_prep(int64_t now, fx t, Presenter& p);
     bool gpu_fill(Presenter& p, int s, const MipView& v, int avail, int budget);
+    bool gpu_put(Presenter& p, int s, const MipView& v, const Rect* rs, int n, bool both);
     bool gpu_flat(Presenter& p, int s, const MipView& v);
+    struct MarkTex {
+        std::vector<Pix> px;
+        std::vector<uint8_t> m;
+        MipLevel l1;
+        MipView v0, v1;
+        GlSrc src[2];
+        int x0 = 0, y0 = 0;
+    };
+    Rect gpu_hole(int level) const;
+    bool mark_tex(MarkTex& mt);
+    static int64_t mark_write(const MarkTex& mt, uint32_t* const* dst, int n, int stride);
+    bool gpu_mark(Presenter& p);
+    int mark_shift() const;
     int gpu_avail(int s) const;
+    int gpu_rest_rows(int s) const;
+    bool gpu_rest_ready(int s) const;
+    bool gpu_rest_held(int s) const;
+    bool gpu_pan_lag() const;
+    bool gpu_lag() const;
+    int64_t gpu_ahead_wake() const;
+    void gpu_ahead(Presenter& p);
+    void menu_scratch();
+#else
+    void menu_scratch() {}
 #endif
     void pan_levels();
     int menu_focus_levels(int64_t render_at);
@@ -1602,8 +1771,10 @@ private:
 #ifdef FD_BOARD_A105
         if (pan_step_)
             return pan_begun_ + ((int64_t)pan_step_n_ * 1000 + 30) / 60;
-#endif
+        return now + gpu_lead_;
+#else
         return now;
+#endif
     }
 #ifdef FD_BOARD_A105
     int64_t pan_next(int64_t pt) const
@@ -1618,7 +1789,6 @@ private:
     void prebuild_menu(int64_t now);
     bool icon_due() const;
     void icon_step();
-    bool gpu_menu_short() const;
     const char* qp_miss(bool active) const;
     bool qp_art_moved(int64_t now);
     bool qp_ready(bool active) const { return !qp_miss(active); }
@@ -2027,7 +2197,7 @@ private:
     } pan_press_;
     bool press_return_on_ = true;
 #ifdef FD_BOARD_A105
-    bool pan_step_ = false;
+    bool pan_step_ = false, motion_step_ = false;
     int pan_step_n_ = 0;
 #endif
     void frame_at(int64_t now, Presenter& p);
@@ -2036,7 +2206,7 @@ private:
     int64_t step_time(int64_t now);
     void step_begin(int64_t t);
     int64_t wake_step() const;
-    bool step_on_ = false;
+    bool step_on_ = false, step_flag_ = false;
     int64_t step_base_ = -1, step_last_ = -1, step_skew_ = 0;
     int step_n_ = 0;
     int menu_band_ = 0, qp_band_ = -1;
@@ -2207,11 +2377,43 @@ private:
     Presenter* gpu_p_ = nullptr;
     GlPanTex gpu_tex_[5];
     int gpu_rows_[5] = {};
-    bool gpu_bad_ = false;
+    uint32_t gpu_ver_[6] = {};
+    int64_t gpu_ahead_at_ = -1;
+    bool gpu_ahead_due_ = false;
+    bool gpu_bad_ = false, gpu_due_ = false, gpu_live_ = false, menu_master_ = true,
+         shot_gpu_off_ = false, up_probe_on_ = false;
+    struct UpProbe {
+        int64_t render_ns = 0, upload_ns = 0, bytes = 0;
+    };
+    std::vector<UpProbe> up_probe_;
+    void up_probe(LayerBuf& b, int64_t render_ns);
     GlFrameCmd gpu_cmd_;
     int64_t gpu_cmd_at_ = -1;
     fx gpu_cmd_t_ = 0;
+    GpuSrc gpu_src_;
+    GlSrc gpu_mark_[2];
+    Rect gpu_mark_r_;
+    uint32_t gpu_mark_ver_ = 0;
+    bool gpu_mark_set_ = false;
+    std::vector<GpuSlotSize> gpu_sizes_;
+    GpuLayer gpu_items_[2 * gl::kItems], gpu_ring_, gpu_toast_, gpu_peek_;
+    uint32_t peek_gen_ = 0;
+    Toast::Look toast_look_;
+    bool toast_shown_ = false;
+    GpuRun gpu_run_;
+    GpuPaths gpu_paths_;
+    int64_t gpu_lead_ = 0, gpu_tick_ = kGpuUpTick, gpu_ahead_used_ = 0;
+    bool gpu_rest_ = false;
+#ifndef FD_ALSA
+    int64_t shot_pt_ = -1, part_put_ = 0;
+    fx shot_t_ = 0;
+    Frame gpu_fr_;
+    int shot_force_ = 0, shot_force_kind_ = 0;
+    bool shot_mark_miss_ = false;
+    std::vector<std::unique_ptr<std::string>> shot_subs_;
 #endif
+#endif
+    bool toast_tailed_ = false, cpu_ok_ = true, gpu_force_ = false;
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
     bool swipe_home_ = false;
     Tween pan_, peek_enter_, knob_bar_;
@@ -2224,7 +2426,7 @@ private:
     std::vector<Rec> paint_recs_;
     Frame home_fr_[2];
     int home_fi_ = 0;
-    uint32_t peek_ver_ = 0, ring_ver_ = 0;
+    uint32_t peek_ver_ = 0, ring_ver_ = 0, mark_ver_ = 0;
     std::vector<uint32_t> item_ver_;
     int bold_drawn_ = -1;
     bool home_retry_ = false;

@@ -55,6 +55,7 @@ public:
     void land();
     void release();
     bool shown() const { return shown_; }
+    int64_t shown_at() const { return shown_at_; }
     bool visible(int64_t now) const { return shown_ || !fade_.done(now); }
     bool moving(int64_t now) const { return !fade_.done(now); }
     fx progress(int64_t now) const { return fade_.at(now); }
@@ -250,6 +251,7 @@ private:
     int64_t scene_at_ = 0, gap_ = 0;
     bool after_change_ = false, latch_due_ = false;
     int64_t asked_at_ = -1;
+    int64_t shown_at_ = -1;
     int64_t start_at_ = -1, ask_from_ = -1, ready_at_ = -1, light_at_ = -1, hold_at_ = -1, black_ = 0;
     int64_t cut_due_ = -1, key_until_ = -1;
     std::weak_ptr<const Backdrop> src_, latched_;

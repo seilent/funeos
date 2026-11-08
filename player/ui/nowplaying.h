@@ -86,6 +86,7 @@ public:
     const fd::Backdrop* backdrop_image() const { return bd_.get(); }
     void draw_backdrop(Canvas& c, int64_t now, Rect r);
     bool backdrop_dimmed(int64_t now) const { return backdrop(now).dim > 0; }
+    int64_t backdrop_at() const { return bd_fade_at_; }
     bool backdrop_fading(int64_t now) const
     {
         return (bd_ || bd_old_) && bd_fade_at_ >= 0 && now - bd_fade_at_ < (tok::motion_backdropFade >> kFxBits);
@@ -130,6 +131,7 @@ public:
     bool seeking() const { return seeking_; }
     bool touching() const { return touch_down_; }
     bool track_moving(int64_t now) const;
+    int64_t track_at() const { return anim_at_; }
     bool seek_band_hit(const Event& e) const;
     int64_t seek_target() const;
     void shuffle_key(int64_t now);
@@ -291,6 +293,7 @@ public:
         int side;
     };
     bool sliding() const { return slide_at_ >= 0; }
+    int64_t slide_at() const { return slide_at_; }
     int slide_ms() const { return slide_at_ >= 0 ? slide_d_ : 0; }
     void end_slide() { slide_at_ = -1; }
     const std::vector<ColumnRow>& column_rows() const { return col_rows_; }

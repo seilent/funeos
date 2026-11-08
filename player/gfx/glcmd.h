@@ -4,20 +4,33 @@
 
 namespace fd {
 
-enum class GlOp : uint32_t { Fill = 1, Quad = 2 };
+enum class GlOp : uint32_t { Fill = 1, Quad = 2, Strip = 3, ScrimMix = 4, StripMix = 5 };
 
 enum class GlFilter : uint32_t { Nearest = 0, Linear = 1 };
 
+enum class GlBlend : uint32_t { Copy = 0, Over = 1 };
+
+enum class GlFmt : uint32_t { Opaque = 0, Premul = 1, Cover = 2 };
+
 constexpr uint32_t kGlAlphaOne = 256;
-constexpr uint32_t kGlMaxDraws = 16;
+constexpr uint32_t kGlMaxDraws = 64;
+constexpr int kGlSrcs = 2;
+
+struct GlRect {
+    int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
 
 struct GlDraw {
     GlOp op = GlOp::Fill;
-    uint32_t src = 0;
+    uint32_t src[kGlSrcs] = {};
+    uint32_t dirty = 0;
+    GlRect sub[kGlSrcs];
     uint32_t color = 0;
     uint32_t alpha = kGlAlphaOne;
     GlFilter filter = GlFilter::Nearest;
-    uint32_t pad = 0;
+    GlBlend blend = GlBlend::Over;
+    GlFmt fmt = GlFmt::Premul;
+    GlRect clip;
     float m[16] = {};
 };
 
@@ -26,8 +39,14 @@ struct GlFrameCmd {
     uint32_t ground = 0;
     uint32_t count = 0;
     uint32_t pad = 0;
+    GlRect damage;
     GlDraw draws[kGlMaxDraws];
 };
+
+constexpr int gl_srcs(GlOp op)
+{
+    return op == GlOp::Fill ? 0 : op == GlOp::StripMix ? 2 : 1;
+}
 
 inline void gl_rect(float* m, float x, float y, float w, float h, float tw, float th)
 {

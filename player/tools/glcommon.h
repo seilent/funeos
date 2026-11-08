@@ -57,6 +57,7 @@ enum : GLenum {
     GL_TRIANGLE_STRIP = 0x0005,
     GL_ONE_MINUS_SRC_ALPHA = 0x0303,
     GL_BLEND = 0x0BE2,
+    GL_SCISSOR_TEST = 0x0C11,
     GL_TEXTURE_2D = 0x0DE1,
     GL_VENDOR = 0x1F00,
     GL_RENDERER = 0x1F01,
@@ -145,6 +146,7 @@ struct Gl {
     GLint (*GetUniformLocation)(GLuint, const char*);
     void (*LinkProgram)(GLuint);
     void (*ReadPixels)(GLint, GLint, GLsizei, GLsizei, GLenum, GLenum, void*);
+    void (*Scissor)(GLint, GLint, GLsizei, GLsizei);
     void (*ShaderSource)(GLuint, GLsizei, const char* const*, const GLint*);
     void (*TexImage2D)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum, GLenum, const void*);
     void (*TexParameteri)(GLenum, GLenum, GLint);

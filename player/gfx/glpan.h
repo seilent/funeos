@@ -22,14 +22,8 @@ void gl_pan_texture(const MipViewT<X888>& lv, bool coverage, GlPanTex& out);
 uint32_t gl_pan_texel(const MipViewT<X888>& lv, bool coverage, int i, int j);
 int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* dst, int stride);
 int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* const* dst, int n, int stride);
+int64_t gl_pan_clear_rect(const MipViewT<X888>& lv, Rect texels, uint32_t* const* dst, int n, int stride);
 
-struct GlPanDraw {
-    int slot = 0, alpha = 0;
-    Projection pr;
-    const GlPanTex* tex = nullptr;
-};
-
-GlFrameCmd gl_pan_cmd(uint32_t ground, const GlPanDraw& menu, const GlPanDraw& ring, const GlPanDraw& qp);
 int gl_pan_cover(const MipViewT<X888>& lv, bool coverage, const double* m, int x, int y);
 
 }

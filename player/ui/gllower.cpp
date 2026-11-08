@@ -1,0 +1,313 @@
+#include "gllower.h"
+
+#include <algorithm>
+#include <cmath>
+
+#include "../gfx/xform.h"
+
+namespace fd {
+
+namespace {
+
+constexpr double kId[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+
+Rect shifted(Rect r, fx dx, fx dy)
+{
+    int x = fx_round(dx), y = fx_round(dy);
+    return {r.x0 + x, r.y0 + y, r.x1 + x, r.y1 + y};
+}
+
+bool unbounded(Rect r)
+{
+    return r.x0 <= kNoClip.x0 / 2 && r.y0 <= kNoClip.y0 / 2 && r.x1 >= kNoClip.x1 / 2 && r.y1 >= kNoClip.y1 / 2;
+}
+
+Rect mapped(const double* m, Rect r, bool centres = false)
+{
+    if (std::equal(m, m + 9, kId) || unbounded(r) || r.empty())
+        return r;
+    double x0 = 1e18, y0 = 1e18, x1 = -1e18, y1 = -1e18;
+    for (int px : {r.x0, r.x1})
+        for (int py : {r.y0, r.y1}) {
+            double w = m[6] * px + m[7] * py + m[8];
+            if (!(w > 0))
+                return kNoClip;
+            double u = (m[0] * px + m[1] * py + m[2]) / w, v = (m[3] * px + m[4] * py + m[5]) / w;
+            x0 = std::min(x0, u);
+            y0 = std::min(y0, v);
+            x1 = std::max(x1, u);
+            y1 = std::max(y1, v);
+        }
+    auto c = [](double v) { return std::clamp(v, -1e6, 1e6); };
+    if (centres)
+        return {(int)std::ceil(c(x0) - 0.5), (int)std::ceil(c(y0) - 0.5), (int)std::ceil(c(x1) - 0.5),
+                (int)std::ceil(c(y1) - 0.5)};
+    return {(int)std::floor(c(x0)), (int)std::floor(c(y0)), (int)std::ceil(c(x1)), (int)std::ceil(c(y1))};
+}
+
+GlRect gl_of(Rect r) { return GlRect{r.x0, r.y0, r.x1, r.y1}; }
+
+int times(int a, int b) { return std::clamp((a * b + 128) >> 8, 0, (int)kGlAlphaOne); }
+
+void rect_matrix(const double* gm, Rect r, float* m)
+{
+    double u[9] = {(double)(r.x1 - r.x0), 0, (double)r.x0, 0, (double)(r.y1 - r.y0), (double)r.y0, 0, 0, 1}, h[9];
+    mat3_mul(gm, u, h);
+    gl_homography(m, h, kPortraitW, kPortraitH);
+}
+
+void kernel_picks(double* fw, bool swivel)
+{
+    double to[9] = {1, 0, 0.5, 0, 1, 0.5, 0, 0, 1}, from[9] = {1, 0, -0.5, 0, 1, swivel ? -0.5 : 0, 0, 0, 1}, t[9];
+    mat3_mul(to, fw, t);
+    mat3_mul(t, from, fw);
+}
+
+bool same(Rect a, Rect b) { return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1; }
+
+bool joins(const Op& n, const Op& o)
+{
+    if (n.kind != OpKind::Quad || n.layer != o.layer || n.level != o.level || n.xf != o.xf || n.a != o.a ||
+        n.sample != Sample::Nearest || n.blend != o.blend || n.frozen != o.frozen || !same(n.clip, o.clip))
+        return false;
+    Rect a = o.src, b = n.src;
+    return (a.y0 == b.y0 && a.y1 == b.y1 && (a.x1 == b.x0 || b.x1 == a.x0)) ||
+           (a.x0 == b.x0 && a.x1 == b.x1 && (a.y1 == b.y0 || b.y1 == a.y0));
+}
+
+bool screen_rect(const float* m, Rect& r)
+{
+    const float uv[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+    float x[4], y[4];
+    for (int k = 0; k < 4; k++)
+        if (!gl_corner(m, uv[k][0], uv[k][1], kPortraitW, kPortraitH, &x[k], &y[k]))
+            return false;
+    auto near = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
+    r = {(int)std::lround(x[0]), (int)std::lround(y[0]), (int)std::lround(x[3]), (int)std::lround(y[3])};
+    return near(x[0], x[2]) && near(x[1], x[3]) && near(y[0], y[1]) && near(y[2], y[3]) && near(x[0], r.x0) &&
+           near(y[0], r.y0) && near(x[3], r.x1) && near(y[3], r.y1) && r.x1 > r.x0 && r.y1 > r.y0;
+}
+
+void fuse(GlFrameCmd& c)
+{
+    if (c.count < 2)
+        return;
+    GlDraw& a = c.draws[c.count - 2];
+    const GlDraw& b = c.draws[c.count - 1];
+    if (a.op != GlOp::Quad || a.fmt != GlFmt::Opaque || a.alpha != kGlAlphaOne)
+        return;
+    if (b.op != GlOp::Fill && (b.op != GlOp::Strip || b.alpha != kGlAlphaOne))
+        return;
+    Rect ra, rb;
+    if (!screen_rect(a.m, ra) || !screen_rect(b.m, rb) || !same(ra, rb))
+        return;
+    Rect ca = Rect{a.clip.x0, a.clip.y0, a.clip.x1, a.clip.y1}.intersect(ra);
+    if (!same(ca, Rect{b.clip.x0, b.clip.y0, b.clip.x1, b.clip.y1}.intersect(rb)))
+        return;
+    a.clip = gl_of(ca);
+    if (b.op == GlOp::Fill) {
+        a.op = GlOp::ScrimMix;
+        a.color = (b.alpha * 255 + 128) / 256 << 24 | (b.color & 0xFFFFFF);
+    } else {
+        a.op = GlOp::StripMix;
+        a.src[1] = b.src[0];
+        a.sub[1] = b.sub[0];
+    }
+    c.count--;
+}
+
+struct Lower {
+    const Frame& f;
+    const FrameSources& fs;
+    const GlSources& s;
+    GlFrameCmd& c;
+    uint64_t stale = 0;
+    GlLowered r = GlLowered::Ok;
+
+    GlDraw* add()
+    {
+        if (c.count >= kGlMaxDraws) {
+            r = GlLowered::Cap;
+            return nullptr;
+        }
+        GlDraw& g = c.draws[c.count++];
+        g = GlDraw{};
+        return &g;
+    }
+
+    void range(int i0, int i1, const double* gm, fx dx, fx dy, int ga, Rect clip, Rect sclip)
+    {
+        for (int i = i0; i < i1 && r == GlLowered::Ok; i++) {
+            Op o = f.ops[i];
+            if (o.kind == OpKind::End)
+                continue;
+            Rect oc = shifted(o.clip, dx, dy).intersect(clip);
+            if (o.kind == OpKind::Group) {
+                int end = frame_group_end(f, i, i1);
+                if (o.xf.plain() && o.a >= 256 && !o.frozen) {
+                    range(i + 1, end, gm, dx + o.xf.x, dy + o.xf.y, ga, oc, sclip);
+                } else if (o.xf.angle != 0 || o.frozen) {
+                    r = GlLowered::Flatten;
+                } else {
+                    Xform g = o.xf;
+                    g.x += dx;
+                    g.y += dy;
+                    double fw[9], m[9];
+                    g.forward(fw);
+                    mat3_mul(gm, fw, m);
+                    Rect gs = o.src.empty() ? kNoClip : mapped(m, o.src, true);
+                    range(i + 1, end, m, 0, 0, times(ga, o.a), kNoClip,
+                          mapped(gm, oc).intersect(sclip).intersect(gs));
+                }
+                i = end;
+                continue;
+            }
+            RetainedOps ro;
+            if (fs.retained(o, ro)) {
+                for (int k = 0; k < ro.n && r == GlLowered::Ok; k++) {
+                    const Op& q = ro.ops[k];
+                    if (q.kind == OpKind::Paint || q.kind == OpKind::Group || q.kind == OpKind::End ||
+                        (q.kind == OpKind::Quad && q.layer == 0)) {
+                        r = GlLowered::Missing;
+                        return;
+                    }
+                    leaf(i, q, gm, dx, dy, ga, oc, sclip);
+                }
+                continue;
+            }
+            if (o.kind == OpKind::Paint || (o.kind == OpKind::Quad && o.layer == 0)) {
+                r = GlLowered::Paint;
+                return;
+            }
+            if (o.kind == OpKind::Quad && o.sample == Sample::Nearest)
+                while (i + 1 < i1 && joins(f.ops[i + 1], o))
+                    o.src = o.src.unite(f.ops[++i].src);
+            leaf(i, o, gm, dx, dy, ga, clip, sclip);
+        }
+    }
+
+    void leaf(int at, const Op& o, const double* gm, fx dx, fx dy, int ga, Rect clip, Rect sclip)
+    {
+        if (o.a <= 0)
+            return;
+        Rect oc = shifted(o.clip, dx, dy).intersect(clip);
+        Rect dc = mapped(gm, oc).intersect(sclip).intersect(kScreen);
+        if (dc.empty())
+            return;
+        if (o.kind == OpKind::Fill) {
+            Rect rr = shifted(o.src, dx, dy);
+            dc = dc.intersect(mapped(gm, rr));
+            if (rr.empty() || dc.empty())
+                return;
+            GlDraw* g = add();
+            if (!g)
+                return;
+            g->op = GlOp::Fill;
+            g->color = 0xFF000000u | (o.rgb & 0xFFFFFF);
+            g->alpha = (uint32_t)times(ga, o.a);
+            g->clip = gl_of(dc);
+            rect_matrix(gm, rr, g->m);
+            fuse(c);
+            return;
+        }
+        GlSrc src;
+        if (!s.source(o, src)) {
+            r = GlLowered::Missing;
+            return;
+        }
+        if (src.hold) {
+            r = GlLowered::Hold;
+            return;
+        }
+        if (src.stale && at < 64)
+            stale |= 1ull << at;
+        GlRect sub;
+        double fw[9];
+        if (o.kind == OpKind::Strip) {
+            Rect rr = shifted(o.src, dx, dy);
+            sub = GlRect{src.tx, src.ty, src.tx + 1, src.ty + std::min(rr.y1 - rr.y0, src.h)};
+            if (rr.empty() || sub.y1 <= sub.y0)
+                return;
+            double u[9] = {(double)(rr.x1 - rr.x0), 0, (double)rr.x0, 0, (double)(sub.y1 - sub.y0), (double)rr.y0, 0, 0,
+                           1};
+            mat3_mul(gm, u, fw);
+        } else {
+            sub = gl_sub(o, src);
+            if (sub.x1 <= sub.x0 || sub.y1 <= sub.y0)
+                return;
+            Xform q = o.xf;
+            q.x += dx;
+            q.y += dy;
+            bool kernel = o.sample == Sample::Nearest && q.angle != 0;
+            double qf[9];
+            q.forward(qf, kernel);
+            mat3_mul(gm, qf, fw);
+            if (kernel)
+                kernel_picks(fw, q.swivel);
+        }
+        GlDraw* g = add();
+        if (!g)
+            return;
+        g->op = o.kind == OpKind::Strip ? GlOp::Strip : GlOp::Quad;
+        g->src[0] = src.slot;
+        g->sub[0] = sub;
+        g->alpha = (uint32_t)times(ga, o.a);
+        g->filter = o.kind == OpKind::Quad && o.sample == Sample::Linear ? GlFilter::Linear : GlFilter::Nearest;
+        g->fmt = src.fmt;
+        g->blend = o.blend == Blend::Copy && src.fmt == GlFmt::Opaque && g->alpha == kGlAlphaOne ? GlBlend::Copy
+                                                                                                : GlBlend::Over;
+        g->clip = gl_of(dc);
+        if (o.kind == OpKind::Strip) {
+            gl_homography(g->m, fw, kPortraitW, kPortraitH);
+            fuse(c);
+        } else {
+            gl_quad(fw, src, sub, g->m);
+        }
+    }
+};
+
+}
+
+GlRect gl_sub(const Op& o, const GlSrc& s)
+{
+    auto lo = [&](int v, double o0) { return (int)std::floor((v - o0) / s.step + 1e-9); };
+    auto hi = [&](int v, double o0) { return (int)std::ceil((v - o0) / s.step - 1e-9); };
+    int x0 = lo(o.src.x0, s.x0), y0 = lo(o.src.y0, s.y0), x1 = hi(o.src.x1, s.x0), y1 = hi(o.src.y1, s.y0);
+    if (o.sample == Sample::Linear) {
+        x0--;
+        y0--;
+        x1++;
+        y1++;
+    }
+    x0 = std::clamp(x0, 0, s.w);
+    x1 = std::clamp(x1, 0, s.w);
+    y0 = std::clamp(y0, 0, s.h);
+    y1 = std::clamp(y1, 0, s.h);
+    return GlRect{s.tx + x0, s.ty + y0, s.tx + x1, s.ty + y1};
+}
+
+void gl_quad(const double* fwd, const GlSrc& s, const GlRect& sub, float* m)
+{
+    double u[9] = {(sub.x1 - sub.x0) * s.step, 0, s.x0 + (sub.x0 - s.tx) * s.step, 0, (sub.y1 - sub.y0) * s.step,
+                   s.y0 + (sub.y0 - s.ty) * s.step, 0, 0, 1};
+    double h[9];
+    mat3_mul(fwd, u, h);
+    gl_homography(m, h, kPortraitW, kPortraitH);
+}
+
+GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out, uint64_t* stale)
+{
+    out = GlFrameCmd{};
+    out.ground = f.ground & 0xFFFFFF;
+    Rect d = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage.intersect(kScreen);
+    out.damage = gl_of(d);
+    if (f.over_cap || f.over_depth)
+        return GlLowered::Cap;
+    Lower l{f, fs, s, out};
+    l.range(0, f.n, kId, 0, 0, (int)kGlAlphaOne, kNoClip, kScreen);
+    if (stale)
+        *stale = l.stale;
+    return l.r;
+}
+
+}

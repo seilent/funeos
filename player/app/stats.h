@@ -12,6 +12,9 @@
 #include "../core/log.h"
 #include "../core/prof.h"
 #include "../gfx/present.h"
+#ifdef FD_BOARD_A105
+#include "../ui/glroles.h"
+#endif
 
 namespace fd {
 
@@ -29,8 +32,8 @@ struct PhaseStats {
     std::vector<int> write_us;
     std::vector<int> pan_us;
 #ifdef FD_BOARD_A105
-    std::vector<int> gpu_us, ready_us, begin_us;
-    int skips = 0, gpuf = 0, cpuf = 0, cap = 0;
+    std::vector<int> gpu_us, ready_us, begin_us, flip_us;
+    int skips = 0, gpuf = 0, cpuf = 0, cap = 0, paint = 0, slot = 0, lostf = 0, path = 0, hold = 0, stale = 0, mixed = 0;
     int64_t upload = 0;
     bool lost = false;
 #endif
@@ -45,7 +48,6 @@ struct PhaseStats {
 
 struct Stats {
     static constexpr int64_t kGapNs = 100000000, kLateNs = 20833000;
-    static constexpr const char* kPanLabel = "qp-pan";
 
     bool on = false;
     std::vector<std::pair<std::string, PhaseStats>> ph;
@@ -194,23 +196,36 @@ struct Stats {
 #ifdef FD_BOARD_A105
     int run_n = 0;
     int64_t begin_ms = -1, begin_seen = -1;
+    std::string begin_label;
 
     void skip(const std::string& k)
     {
         if (active())
             at(k).skips++;
     }
-    void pan_begun(int64_t ms) { begin_ms = ms; }
+    void motion_begun(const char* label, int64_t ms)
+    {
+        begin_label = label;
+        begin_ms = ms;
+    }
 
     GpuStats gl_last;
+    GpuPaths paths_last;
     int fails_last = -1;
 
-    void gpu(const std::string& k, const GpuStats& g, int fails, bool cpu)
+    void gpu(const std::string& k, const GpuStats& g, int fails, bool cpu, const GpuPaths& a)
     {
         if (active()) {
             PhaseStats& s = at(k);
             if (fails_last >= 0) {
-                s.cap += (int)(g.caps - gl_last.caps);
+                s.cap += (int)(g.caps - gl_last.caps) + (int)(a.cap - paths_last.cap);
+                s.paint += (int)(a.paint - paths_last.paint);
+                s.slot += (int)(a.slot - paths_last.slot);
+                s.lostf += (int)(a.lost - paths_last.lost);
+                s.path += (int)(a.path - paths_last.path);
+                s.hold += (int)(a.hold - paths_last.hold);
+                s.stale += (int)(a.stale - paths_last.stale);
+                s.mixed += (int)(g.mixed - gl_last.mixed);
                 s.upload += (int64_t)(g.upload - gl_last.upload);
                 s.lost = s.lost || (g.gone && !gl_last.gone) || g.exits != gl_last.exits || g.hung != gl_last.hung ||
                          g.retries != gl_last.retries || fails != fails_last;
@@ -218,13 +233,23 @@ struct Stats {
             s.cpuf += cpu;
         }
         gl_last = g;
+        paths_last = a;
         fails_last = fails;
+    }
+
+    void flip(const std::string& k, int64_t ns)
+    {
+        if (active())
+            at(k).flip_us.push_back((int)(ns / 1000));
     }
 
     static std::string gpu_counts(const PhaseStats& s)
     {
-        return "gpuf " + std::to_string(s.gpuf) + ", cpuf " + std::to_string(s.cpuf) + ", cap " + std::to_string(s.cap) +
-               ", upload " + std::to_string((s.upload + 512) / 1024) + " kB" + (s.lost ? ", lost" : "");
+        return "gpuf " + std::to_string(s.gpuf) + ", cpuf " + std::to_string(s.cpuf) + " (cap " + std::to_string(s.cap) +
+               ", paint " + std::to_string(s.paint) + ", slot " + std::to_string(s.slot) + ", lost " +
+               std::to_string(s.lostf) + ", path " + std::to_string(s.path) + "), hold " + std::to_string(s.hold) +
+               ", stale " + std::to_string(s.stale) + ", mixed " + std::to_string(s.mixed) + ", upload " +
+               std::to_string((s.upload + 512) / 1024) + " kB" + (s.lost ? ", lost" : "");
     }
 #endif
 
@@ -347,7 +372,7 @@ struct Stats {
 #ifdef FD_BOARD_A105
         bool cont = pan_end >= 0 && pan_last == k && d.end_ns - pan_end < kGapNs;
         run_n = cont ? run_n + 1 : 0;
-        if (!cont && k == kPanLabel && begin_ms >= 0 && begin_ms != begin_seen) {
+        if (!cont && k == begin_label && begin_ms >= 0 && begin_ms != begin_seen) {
             s.begin_us.push_back((int)(d.end_ns / 1000 - begin_ms * 1000));
             begin_seen = begin_ms;
         }
@@ -427,6 +452,7 @@ struct Stats {
             part("begin", e.second.begin_us, "");
             part("gpu", e.second.gpu_us, "");
             part("ready", e.second.ready_us, e.second.skips ? "skips " + std::to_string(e.second.skips) : "");
+            part("flip", e.second.flip_us, "");
 #endif
             part("frame", e.second.gap_us, "");
 #ifdef FD_BOARD_A105
@@ -459,6 +485,7 @@ struct Stats {
             line("begin", s.begin_us);
             line("gpu", s.gpu_us);
             line("ready", s.ready_us, s.skips ? "skips " + std::to_string(s.skips) : "");
+            line("flip", s.flip_us);
             printf("  gl     %s\n", gpu_counts(s).c_str());
 #endif
             line("frame", s.gap_us);

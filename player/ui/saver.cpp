@@ -238,6 +238,7 @@ void Saver::show(int64_t now)
     if (shown_)
         return;
     shown_ = true;
+    shown_at_ = now;
     fade_.run(now, fade_.at(now), kOne, ms(tok::motion_saverFade), Curve::Linear);
     rng_.seed(seed_);
     ground_ = shaded(src_.lock(), std::move(ground_));

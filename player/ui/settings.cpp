@@ -1428,6 +1428,10 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
         out.push_back({Key::Binary, info_.binary, "", true, true});
         if (info_.pcm_rate && !info_.pcm_format.empty())
             out.push_back({Key::Pcm, "output", std::to_string(info_.pcm_rate) + " " + info_.pcm_format, true});
+#ifdef FD_BOARD_A105
+        if (info_.gpu_off)
+            out.push_back({Key::Gpu, "gpu", "off", true});
+#endif
         if (info_.sys)
             out.push_back({Key::Update, info_.updating ? "checking" : "update firmware", ""});
         break;

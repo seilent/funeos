@@ -36,7 +36,7 @@ struct SettingsInfo {
     bool sleep = false, card = false, backups = false, charge = false, speed = false, boot_busy = false, streaming = false;
     std::vector<SettingsService> services;
 #ifdef FD_BOARD_A105
-    bool restorable = false;
+    bool restorable = false, gpu_off = false;
 #endif
 
     bool operator==(const SettingsInfo& o) const
@@ -55,7 +55,7 @@ struct SettingsInfo {
                boot_busy == o.boot_busy &&
                streaming == o.streaming && services == o.services
 #ifdef FD_BOARD_A105
-               && restorable == o.restorable
+               && restorable == o.restorable && gpu_off == o.gpu_off
 #endif
             ;
     }
@@ -156,6 +156,7 @@ public:
         AccentOff,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
+        Gpu,
 #endif
         Count
     };

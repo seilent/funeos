@@ -244,6 +244,11 @@ private:
 class Toast {
 public:
     enum Place { Top, Bottom };
+    struct Look {
+        Rect strip, clip;
+        int y = 0, h = 0, scrim = 0;
+        fx a = 0, zoom = kOne;
+    };
     void show(int64_t now, const std::string& artist, const std::string& title, bool track = false);
     bool placed() const { return placed_; }
     bool bottom() const { return placed_ && place_ == Bottom; }
@@ -294,6 +299,10 @@ public:
     int64_t wake_at(int64_t now) const;
     Rect rect() const;
     void draw(Canvas& c, Fonts& f, int64_t now);
+    bool look(int64_t now, Look& l);
+    const std::string& line(int i) const { return i ? title_ : artist_; }
+    bool text_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx zoom) const;
+    static int height_max();
     static void warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out);
 
 private:

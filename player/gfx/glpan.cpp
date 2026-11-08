@@ -148,23 +148,17 @@ int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, 
     return gl_pan_write_rect(lv, coverage, texels, &dst, 1, stride);
 }
 
-GlFrameCmd gl_pan_cmd(uint32_t ground, const GlPanDraw& menu, const GlPanDraw& ring, const GlPanDraw& qp)
+int64_t gl_pan_clear_rect(const MipViewT<X888>& lv, Rect texels, uint32_t* const* dst, int n, int stride)
 {
-    GlFrameCmd c;
-    c.ground = ground & 0xFFFFFF;
-    for (const GlPanDraw* d : {&menu, &ring, &qp}) {
-        if (d->alpha <= 0 || !d->tex || d->slot <= 0)
-            continue;
-        GlDraw& g = c.draws[c.count++];
-        g.op = GlOp::Quad;
-        g.src = (uint32_t)d->slot;
-        g.alpha = (uint32_t)std::min(d->alpha, (int)kGlAlphaOne);
-        g.filter = GlFilter::Linear;
-        double h[9];
-        gl_pan_forward(d->pr, *d->tex, h);
-        gl_homography(g.m, h, kPortraitW, kPortraitH);
-    }
-    return c;
+    Rect r = lv.r;
+    texels = texels.intersect({r.x0 - 1, r.y0 - 1, r.x1 + 1, r.y1 + 1});
+    if (texels.empty())
+        return 0;
+    int w = texels.x1 - texels.x0;
+    for (int j = texels.y0; j < texels.y1; j++)
+        for (int b = 0; b < n; b++)
+            std::fill_n(dst[b] + (size_t)(j - r.y0 + 1) * stride + (size_t)(texels.x0 - r.x0 + 1), w, 0u);
+    return (int64_t)w * (texels.y1 - texels.y0) * n * (int64_t)sizeof(uint32_t);
 }
 
 int gl_pan_cover(const MipViewT<X888>& lv, bool coverage, const double* m, int x, int y)

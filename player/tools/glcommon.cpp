@@ -307,6 +307,7 @@ bool bind_api(Egl& egl, Gl& gl)
     O(gl, "gl", BlendFuncSeparate);
     O(gl, "gl", Uniform1f);
     O(gl, "gl", Uniform4f);
+    O(gl, "gl", Scissor);
     return true;
 }
 

@@ -534,6 +534,9 @@ const char* guard_line() { return board::kKeyPlay < 0 ? "hold 2 s to leave" : "h
 
 const char* guard_hint() { return board::kKeyPlay < 0 ? "hold the title 2 s to leave" : "hold play 2 s to leave"; }
 
+constexpr const char* kHoldLine = "hold";
+constexpr const char* kHoldHint = "slide the switch to unlock";
+
 void copy_surface(const Surface& src, const Surface& dst)
 {
     constexpr bool rot = std::is_same_v<LiveL, Rot>;
@@ -4894,7 +4897,8 @@ void App::begin_overlay(Over k, int64_t now)
     if (k == Over::Jump)
         jump_.set_bottom(bottom, ppu());
     over_closing_ = false;
-    if (toast_place() == Toast::Top)
+    hold_drawn_ = false;
+    if (toast_place(now) == Toast::Top)
         toast_.to_top(now);
     over_moving_ = true;
     over_start_ = now;
@@ -9142,7 +9146,7 @@ bool App::overlay_settle(int64_t now)
     if (over_closing_) {
         bool jump = over_ == Over::Jump;
         over_ = Over::None;
-        over_closing_ = rise_tag_ = lift_owed_ = false;
+        over_closing_ = rise_tag_ = lift_owed_ = hold_drawn_ = false;
         lift_band_ = {};
         if (jump)
             albcol_settle();
@@ -11203,6 +11207,10 @@ void App::event(const Event& in, int64_t now)
 
 void App::event_at(const Event& e, int64_t now)
 {
+    if (e.kind == Ev::HoldLocked) {
+        hold_locked(now);
+        return;
+    }
     fonts_.input();
     int64_t was = ev_ms_;
     ev_ms_ = e.ms;
@@ -11215,6 +11223,23 @@ void App::event_at(const Event& e, int64_t now)
         run_event(e, now);
     input_depth_--;
     ev_ms_ = was;
+}
+
+void App::hold_locked(int64_t now)
+{
+    if (po_ || off_ || over_ == Over::Volume || over_ == Over::Jump || over_ == Over::PullDown)
+        return;
+    bool words = toast_.artist() == kHoldLine && toast_.title() == kHoldHint;
+    if (words && toast_.showing(now))
+        return;
+    if ((over_ == Over::Dialog || over_ == Over::Guard) && !words && toast_.visible(now))
+        hide_toast();
+    toast_.show(now, kHoldLine, kHoldHint);
+}
+
+bool App::hold_toast_up(int64_t now) const
+{
+    return toast_.visible(now) && toast_.artist() == kHoldLine && toast_.title() == kHoldHint;
 }
 
 bool App::player_key(const Event& e) const
@@ -14747,6 +14772,9 @@ bool App::animating(bool pan) const
         return true;
     if (over_ == Over::Sheet && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
         return true;
+    if ((over_ == Over::Dialog || over_ == Over::Guard) &&
+        (hold_drawn_ != hold_toast_up(now_) || (hold_toast_up(now_) && toast_.moving(now_))))
+        return true;
     if ((over_ == Over::Sheet || over_ == Over::Guard) && storage_wanted() != storage_ && page_settled())
         return true;
     if ((storage_ && storage_form() != storage_form_) ||
@@ -17496,9 +17524,10 @@ void App::overlay_layer(int64_t now)
     }
 }
 
-Toast::Place App::toast_place() const
+Toast::Place App::toast_place(int64_t now) const
 {
-    bool over = (over_ == Over::Sheet || over_ == Over::Keyboard) && !over_closing_;
+    bool dlg = (over_ == Over::Dialog || over_ == Over::Guard) && hold_toast_up(now);
+    bool over = (over_ == Over::Sheet || over_ == Over::Keyboard || dlg) && !over_closing_;
     return over || phase_ == Phase::Np || phase_ == Phase::NpEnter ? Toast::Top : Toast::Bottom;
 }
 
@@ -17670,7 +17699,9 @@ void App::draw_overlay(int64_t now, Presenter& p)
             }
         }
         p.begin_full();
-        bool toasted = (over_ == Over::Keyboard || over_ == Over::Sheet) && toast_.visible(now);
+        bool dlg = over_ == Over::Dialog || over_ == Over::Guard, hold = dlg && hold_toast_up(now);
+        bool drawn = ((over_ == Over::Keyboard || over_ == Over::Sheet) && toast_.visible(now)) || hold;
+        bool toasted = drawn || (dlg && hold_drawn_);
         if (!over_closing_ && now - over_start_ >= overlay_dur()) {
             done = true;
         } else if (layered && !toasted && !bar_over() && p.fb_burst()) {
@@ -17679,7 +17710,9 @@ void App::draw_overlay(int64_t now, Presenter& p)
         } else {
             compose_overlay(now, now - over_start_, layered ? p.draw_target() : p.warp_target(), done);
             overlay_band(layered ? p.draw_target() : p.warp_target(), now);
-            if (toasted) {
+            if (dlg)
+                hold_drawn_ = hold;
+            if (drawn) {
                 Canvas c(p.draw_target());
                 toast_.draw(c, fonts_, now);
             }
@@ -17720,9 +17753,11 @@ void App::draw_overlay(int64_t now, Presenter& p)
         p.present(r);
         return;
     }
-    bool toasted = over_ == Over::Keyboard || over_ == Over::Sheet;
-    bool toast = toasted && (toast_.moving(now) || toast_drawn_ != toast_.visible(now));
-    if (toasted && toast_drawn_ != toast_.visible(now))
+    bool dlg = over_ == Over::Dialog || over_ == Over::Guard, hold = dlg && hold_toast_up(now);
+    bool toasted = over_ == Over::Keyboard || over_ == Over::Sheet || hold || (dlg && hold_drawn_);
+    bool drawn = dlg ? hold_drawn_ : toast_drawn_, up = dlg ? hold : toast_.visible(now);
+    bool toast = toasted && (((!dlg || hold) && toast_.moving(now)) || drawn != up);
+    if (toasted && drawn != up)
         over_dirty_ = true;
     if (over_ == Over::Jump && !jump_.animating(now) && (over_dirty_ || jump_.moving())) {
         p.begin_full();
@@ -17762,8 +17797,11 @@ void App::draw_overlay(int64_t now, Presenter& p)
         compose_overlay(now, kSettled, p.draw_target(), done);
         overlay_band(p.draw_target(), now);
         if (toasted) {
-            toast_drawn_ = toast_.visible(now);
-            if (toast_drawn_) {
+            if (dlg)
+                hold_drawn_ = up;
+            else
+                toast_drawn_ = up;
+            if (up) {
                 Canvas c(p.draw_target());
                 toast_.draw(c, fonts_, now);
             }
@@ -18009,7 +18047,7 @@ void App::frame_at(int64_t now, Presenter& p)
         return;
     }
     toast_.set_nav(nav_here());
-    toast_.set_place(toast_place(), now);
+    toast_.set_place(toast_place(now), now);
     if (qp_stale() && over_ == Over::None && !pan_moving_ && !pan_drag_ && (phase_ != Phase::Home || !qp_.pressed()))
         rebuild_quickplay();
     bool wanted = storage_wanted();

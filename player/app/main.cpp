@@ -6959,6 +6959,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         end = at + 200 + num(1, 0);
         if (f.size() > 2 && f[2] == "press")
             acts.push_back({end - 150, [&app](int t) { app.event({Ev::TouchDown, t, fx_int(120), fx_int(30)}, t); }});
+    } else if (kind == "holdlock") {
+        if (f.size() > 2 && f[2] == "menu")
+            acts.push_back({200, [&app](int t) { app.open_power(t); }});
+        acts.push_back({1000, [&app](int t) { app.event({Ev::HoldLocked, t}, t); }});
+        end = 1000 + num(1, 0);
     } else if (kind == "usbdac") {
         std::string how = f.size() > 2 ? f[2] : "host", state = f.size() > 3 ? f[3] : "none";
         app.set_sys(&shot_sys);

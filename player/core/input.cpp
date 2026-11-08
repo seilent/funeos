@@ -49,6 +49,15 @@ bool avrcp_name(const char* name)
     return n > 8 && !strcmp(name + n - 8, " (AVRCP)");
 }
 
+bool board_key(int code)
+{
+    for (int k : {board::kKeyPrev, board::kKeyPlay, board::kKeyNext, board::kKeyPower, board::kKeyVolUp,
+                  board::kKeyVolDown, board::kKeyRingCw, board::kKeyRingCcw})
+        if (k >= 0 && code == k)
+            return true;
+    return false;
+}
+
 static_assert(sizeof(input_event) == 2 * sizeof(long) + 8, "input_event must match the kernel layout");
 
 }
@@ -211,8 +220,10 @@ bool Input::set_hold(bool on, HoldLock lock, int64_t ms, std::vector<Event>& out
             if ((d.kind == DevKeys && !d.avrcp) || d.kind == DevRing)
                 forget(d.fd, ms, &out);
     bool cut = touch && !lock_touch_ && was_touching_;
-    if (cut)
+    if (cut) {
         was_touching_ = false;
+        held_touch_ = true;
+    }
     lock_keys_ = keys;
     lock_touch_ = touch;
     return cut;
@@ -340,7 +351,7 @@ void Input::after_wake(int64_t now)
     power_held_ = power_second_ = false;
     power_tier_ = power_short_ = false;
     rew_down_ = ff_down_ = rew_end_ = ff_end_ = false;
-    touching_ = was_touching_ = moved_ = false;
+    touching_ = was_touching_ = moved_ = held_touch_ = false;
     wake_down_.clear();
     waking_ = true;
     wake_until_ = now + kWakeDropMs;
@@ -654,6 +665,12 @@ int64_t Input::deadline() const
 void Input::touch_sync(int64_t ms, std::vector<Event>& out)
 {
     bool on = touching_ && !lock_touch_;
+    if (touching_ && lock_touch_ && !held_touch_) {
+        out.push_back({Ev::HoldLocked, ms});
+        held_touch_ = true;
+    } else if (!touching_) {
+        held_touch_ = false;
+    }
     if (on || was_touching_) {
         Event e{on ? (was_touching_ ? Ev::TouchMove : Ev::TouchDown) : Ev::TouchUp, ms};
         touch_to_px(cal_, raw_x_, raw_y_, e.px_x, e.px_y);
@@ -700,6 +717,9 @@ bool Input::read(int fd, std::vector<Event>& out)
                     read_fd_ = fd;
                     key(e.code, e.value, ms, out, dev->adc, dev->avrcp);
                     read_fd_ = -1;
+                } else if (e.type == EV_KEY) {
+                    if (e.value == 1 && board_key(e.code) && wake_done(ms))
+                        out.push_back({Ev::HoldLocked, ms});
                 } else if (e.type == EV_SYN && e.code == SYN_DROPPED) {
                     forget(fd, ms, &out);
                     dev->dropping = true;

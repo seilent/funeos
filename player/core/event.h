@@ -42,6 +42,7 @@ enum class Ev {
     VolDownRelease,
     SelectDown,
     SelectUp,
+    HoldLocked,
 };
 
 enum class Src : uint8_t { Board, Remote, Avrcp };

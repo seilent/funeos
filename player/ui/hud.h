@@ -243,6 +243,11 @@ public:
         reset();
     }
     bool visible(int64_t now) const { return phase(now) != Hidden; }
+    bool showing(int64_t now) const
+    {
+        Phase p = phase(now);
+        return p == In || p == Hold;
+    }
     const std::string& artist() const { return swap_at_ >= 0 ? next_artist_ : artist_; }
     const std::string& title() const { return swap_at_ >= 0 ? next_title_ : title_; }
     bool track() const { return swap_at_ >= 0 ? next_track_ : track_; }

@@ -1276,6 +1276,7 @@ private:
     void page_leave(PageId id, int64_t now);
     void replay(int64_t now);
     void run_event(const Event& e, int64_t now);
+    void hold_locked(int64_t now);
     void hold_presses(int64_t now);
     bool presses_rest(int64_t now) const;
     int play_state() const;
@@ -1427,7 +1428,8 @@ private:
     bool open_copy() const;
     void copy_page(const Surface& shown, int64_t now);
     void begin_overlay(Over k, int64_t now);
-    Toast::Place toast_place() const;
+    Toast::Place toast_place(int64_t now) const;
+    bool hold_toast_up(int64_t now) const;
     void lift_opener(int64_t now);
     bool over_motion() const { return bar_kind() && over_moving_; }
     bool confirm_dialog() const;
@@ -1937,7 +1939,7 @@ private:
     PreloadFacts pre_facts_;
     int64_t off_at_ = 0, sleep_from_ = 0;
     bool sleep_logged_ = false, menu_sleep_ = false;
-    bool toast_drawn_ = false;
+    bool toast_drawn_ = false, hold_drawn_ = false;
 
     Quickplay qp_;
     Marks* marks_ = nullptr;

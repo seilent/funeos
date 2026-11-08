@@ -67,6 +67,7 @@ inline constexpr Role dialogTitle = FD_ROLE(dialogTitle, tok::tracking);
 inline constexpr Role dialogItem = FD_ROLE(dialogItem, tok::tracking);
 inline constexpr Role overlayLabel = FD_ROLE(overlayLabel, tok::tracking);
 inline constexpr Role jumpExit = FD_ROLE(jumpExit, tok::tracking);
+inline constexpr Role jumpCell = FD_ROLE(jumpCell, tok::tracking);
 inline constexpr Role npArtist = FD_ROLE(npArtist, tok::tracking);
 inline constexpr Role npAlbum = FD_ROLE(npAlbum, tok::tracking);
 inline constexpr Role npTitle = FD_ROLE(npTitle, tok::tracking);

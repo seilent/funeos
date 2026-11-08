@@ -20,17 +20,36 @@ constexpr int kSlots = tok::jumpCols >> kFxBits;
 constexpr int kExitCells = tok::jumpExitCells >> kFxBits;
 constexpr int kSlotCount = kSectionCount + kExitCells;
 constexpr int kRows = (kSlotCount + kSlots - 1) / kSlots;
-constexpr fx kPitch = tok::tileS + tok::jumpGap;
-constexpr fx kLeft = (tok::canvasW - kSlots * tok::tileS - (kSlots - 1) * tok::jumpGap) / 2;
+constexpr fx kPitch = tok::jumpPitch;
+constexpr fx kTile = tok::jumpPitch - tok::jumpGap;
+constexpr fx kLeft = tok::jumpLeft;
+constexpr int kLatinSections = 27;
+constexpr int kSearchSlot = kLatinSections + 1;
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 
-int slot_of(int i) { return i == JumpGrid::kExit ? 0 : i == JumpGrid::kSearch ? 1 : i + kExitCells; }
+int slot_of(int i)
+{
+    if (i == JumpGrid::kExit)
+        return 0;
+    if (i == JumpGrid::kSearch)
+        return kSearchSlot;
+    return i < kLatinSections ? i + 1 : i + kExitCells;
+}
+
+int item_of(int slot)
+{
+    if (slot == 0)
+        return JumpGrid::kExit;
+    if (slot == kSearchSlot)
+        return JumpGrid::kSearch;
+    return slot < kSearchSlot ? slot - 1 : slot - kExitCells;
+}
 
 pos64 row_top(int slot) { return (pos64)tok::jumpTop + (pos64)(slot / kSlots) * kPitch; }
 
 int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
-const Role& letter_role() { return role::letterGlyph; }
+const Role& letter_role() { return role::jumpCell; }
 
 void border(Canvas& c, Rect t, int bw, uint32_t rgb, int a)
 {
@@ -389,7 +408,7 @@ void JumpGrid::open(const bool avail[kSectionCount], int section)
 
 pos64 JumpGrid::limit_of() const
 {
-    return (pos64)tok::jumpTop + (pos64)(kRows - 1) * kPitch + tok::tileS + tok::edge - bottom_;
+    return (pos64)tok::jumpTop + (pos64)(kRows - 1) * kPitch + kTile + tok::edge - bottom_;
 }
 
 void JumpGrid::set_bottom(fx b, fx at)
@@ -413,22 +432,12 @@ bool JumpGrid::step(int delta, int64_t now)
 
 bool JumpGrid::step_focus(int delta, int64_t now)
 {
-    if (focus_ == kExit && delta > 0) {
-        set_focus(kSearch, now);
-        return true;
-    }
-    if (focus_ == kSearch && delta < 0) {
-        set_focus(kExit, now);
-        return true;
-    }
-    for (int i = (focus_ == kSearch ? kExit : focus_) + delta; i >= 0 && i < kSectionCount; i += delta)
-        if (avail_[i]) {
+    for (int s = slot_of(focus_) + delta; s >= 0 && s < kSlotCount; s += delta) {
+        int i = item_of(s);
+        if (i == kExit || i == kSearch || avail_[i]) {
             set_focus(i, now);
             return true;
         }
-    if (delta < 0 && focus_ >= 0) {
-        set_focus(kSearch, now);
-        return true;
     }
     return false;
 }
@@ -441,9 +450,9 @@ void JumpGrid::set_focus(int i, int64_t now)
 
 pos64 JumpGrid::offset_for(int i, pos64 off) const
 {
-    pos64 top = row_top(slot_of(i)), bottom = top + tok::tileS;
+    pos64 top = row_top(slot_of(i)), bottom = top + kTile;
     if (top - off < tok::edge)
-        off = top - tok::edge;
+        off = slot_of(i) < kSlots ? 0 : top - tok::edge;
     else if (bottom - off > bottom_ - tok::edge)
         off = bottom - (bottom_ - tok::edge);
     return std::clamp<pos64>(off, 0, limit_of());
@@ -452,7 +461,7 @@ pos64 JumpGrid::offset_for(int i, pos64 off) const
 bool JumpGrid::in_band(int slot, pos64 off) const
 {
     pos64 top = row_top(slot) - off;
-    return top >= tok::edge && top + tok::tileS <= bottom_ - tok::edge;
+    return top >= tok::edge && top + kTile <= bottom_ - tok::edge;
 }
 
 void JumpGrid::focus_after_scroll(int64_t now)
@@ -465,7 +474,7 @@ void JumpGrid::focus_after_scroll(int64_t now)
     for (int s = d > 0 ? 0 : kSlotCount - 1; s >= 0 && s < kSlotCount; s += d) {
         if (!in_band(s, off))
             continue;
-        int i = s == 0 ? kExit : s == 1 ? kSearch : s - kExitCells;
+        int i = item_of(s);
         if (i == kExit || i == kSearch || avail_[i]) {
             if (i != focus_)
                 set_focus(i, now);
@@ -478,8 +487,8 @@ void JumpGrid::cell_center(int i, fx& x, fx& y) const
 {
     Scope scope(Fit::Kept, "jump");
     int slot = slot_of(i);
-    x = cell_x(slot) + tok::tileS / 2;
-    y = cell_y(slot) + tok::tileS / 2;
+    x = cell_x(slot) + kTile / 2;
+    y = cell_y(slot) + kTile / 2;
 }
 
 void JumpGrid::press(const Event& in, int64_t now)
@@ -612,10 +621,11 @@ Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now)
     Rect e = cell_rect(kExit);
     if (e.y1 > 0) {
         TextStyle es = role::jumpExit.style();
-        int ebase = e.y0 + (e.y1 - e.y0 - f.ascent(es.px) - f.descent(es.px)) / 2 + f.ascent(es.px);
-        f.draw(c, es, "exit", to64(tok::edge), ebase, kWhite, alpha256(focus_ == kExit ? tok::alpha_full : role::jumpExit.alpha));
+        int ex64 = to64(tok::jumpExitCx) - f.width64(es, "exit") / 2;
+        int ebase = e.y0 + px(tok::jumpExitTop - tok::jumpTop) + fx_round(fx_mul(fx_int(es.px), tok::capHeight));
+        f.draw(c, es, "exit", ex64, ebase, kWhite, alpha256(focus_ == kExit ? tok::alpha_full : role::jumpExit.alpha));
         if (focus_ == kExit) {
-            int bx = px(tok::edge - tok::focus_barOffset);
+            int bx = (ex64 >> 6) - px(tok::focus_barOffset);
             c.fill({bx, e.y0, bx + px(tok::focus_barWidth), e.y1}, kWhite);
         }
     }
@@ -637,7 +647,7 @@ Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now)
 Rect JumpGrid::cell_rect(int i) const
 {
     int slot = slot_of(i);
-    int tile = std_px(tok::tileS), x = px(cell_x(slot)), y = px(cell_y(slot));
+    int tile = std_px(kTile), x = px(cell_x(slot)), y = px(cell_y(slot));
     return {x, y, x + tile, y + tile};
 }
 
@@ -653,7 +663,7 @@ void JumpGrid::draw_search(Canvas& c, int64_t now)
     else
         border(c, t, bw, kWhite, ba);
     int g = px(tok::jumpSearchGlyph);
-    int cx = t.x1 - px(tok::letterInsetX) - g * 27 / 64, cy = t.y1 - px(tok::letterInsetBaseline) - g * 27 / 64;
+    int cx = (t.x0 + t.x1) / 2, cy = (t.y0 + t.y1) / 2;
     if (z.on()) {
         cx = z.px_x(cx);
         cy = z.px_y(cy);
@@ -696,7 +706,7 @@ void JumpGrid::draw_cell(Canvas& c, Fonts& f, int i, int64_t now)
     int w = f.width64(ls, l);
     Rect keep = c.clip();
     c.set_clip(z.rect(t).intersect(keep));
-    f.draw(c, ls, l, (t.x1 - px(tok::letterInsetX)) * 64 - w, t.y1 - px(tok::letterInsetBaseline), kWhite,
+    f.draw(c, ls, l, (t.x1 - px(tok::jumpLetterInsetX)) * 64 - w, t.y1 - px(tok::jumpLetterInsetBaseline), kWhite,
            alpha256(avail_[i] ? letter_role().alpha : tok::jump_emptyAlpha), z);
     c.set_clip(keep);
 }
@@ -733,12 +743,8 @@ int JumpGrid::hit(fx x, fx y) const
     int col = (int)(cx / kPitch), row = (int)(cy / kPitch), slot = row * kSlots + col;
     if (col >= kSlots || slot >= kSlotCount)
         return -2;
-    if (slot == 0)
-        return kExit;
-    if (slot == 1)
-        return kSearch;
-    int i = slot - kExitCells;
-    return avail_[i] ? i : -2;
+    int i = item_of(slot);
+    return i == kExit || i == kSearch || avail_[i] ? i : -2;
 }
 
 }

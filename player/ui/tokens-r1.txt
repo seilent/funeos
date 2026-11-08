@@ -441,7 +441,9 @@ npArt 149.4 u
 npProgressY 266.6 u
 npProgressThick 2 u
 npTimeDrop 14 u
-npBarHeight 2.6 u
+npBarHeight 2.91 u
+npBarGap 0.88 u
+npBarTrack 0.15 alpha
 npTimeBaseline 15.9 u
 npTitleY 306.1 u
 npTextX 14.3 u

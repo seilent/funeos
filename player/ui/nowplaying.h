@@ -338,6 +338,7 @@ private:
     void slide_step(int64_t now);
     void draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown);
     void draw_times(Canvas& c, const Look& l, int64_t now);
+    Rect bar_rect(int dx) const;
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     void draw_status_bar(Canvas& c, int64_t now);
     void toggle_ring(int i, int64_t now);

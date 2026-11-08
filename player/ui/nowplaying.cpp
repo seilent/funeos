@@ -1102,12 +1102,11 @@ void NowPlaying::draw_times(Canvas& c, const Look& l, int64_t now)
         next_tick_ = now + kTickMs;
         return;
     }
-    int dx = fx_round(to_px(l.shift));
-    int x0 = px(tok::npArtX) + dx, w = std_px(tok::npArt);
-    int y0 = px(tok::npProgressY), h = px(tok::npBarHeight);
-    c.blend({x0, y0, x0 + w, y0 + h}, kWhite, alpha256(fx_mul(l.alpha, tok::alpha_low)) * parts_.content >> 8);
+    Rect bar = bar_rect(fx_round(to_px(l.shift)));
+    int w = bar.x1 - bar.x0;
+    c.blend(bar, kWhite, alpha256(fx_mul(l.alpha, tok::npBarTrack)) * parts_.content >> 8);
     int fill = dur > 0 ? (int)(std::clamp<int64_t>(pos, 0, dur) * w / dur) : 0;
-    c.blend({x0, y0, x0 + fill, y0 + h}, accent(), alpha256(l.alpha) * parts_.content >> 8);
+    c.blend({bar.x0, bar.y0, bar.x0 + fill, bar.y1}, accent(), alpha256(l.alpha) * parts_.content >> 8);
     TextStyle ts = NowPlaying::kTimeRole.style();
     int a = alpha256(fx_mul(l.alpha, NowPlaying::kTimeRole.alpha));
     int base = px(tok::npProgressY + tok::npTimeBaseline);
@@ -1121,6 +1120,12 @@ void NowPlaying::draw_times(Canvas& c, const Look& l, int64_t now)
         draw_text(c, ts, rem, to64(right + l.shift) - fonts_.width64(ts, rem.c_str()), base, a, kScreen);
     }
     next_tick_ = now + kTickMs;
+}
+
+Rect NowPlaying::bar_rect(int dx) const
+{
+    int x0 = px(tok::npArtX) + dx, y0 = px(tok::npArtTop) + std_px(tok::npArt) + px(tok::npBarGap);
+    return {x0, y0, x0 + std_px(tok::npArt), y0 + px(tok::npBarHeight)};
 }
 
 bool NowPlaying::swapping(int64_t now) const
@@ -1335,7 +1340,7 @@ void NowPlaying::wake_bands(Rect* out) const
     int e[kWakeBands + 1] = {0,
                              px(tok::npBackRingY + tok::npBackRing),
                              px(tok::npArtTop),
-                             px(tok::npProgressY + tok::npBarHeight),
+                             bar_rect(0).y1,
                              px((tok::npProgressY + tok::npTimeBaseline + kTitleTop) / 2),
                              px(tok::npTitleY + tok::npNextDrop / 3),
                              px(ring_y() - tok::npRing / 2 - tok::npRingStroke),
@@ -1403,7 +1408,7 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         return {};
     seek_dirty_ = false;
     TextStyle ts = NowPlaying::kTimeRole.style();
-    Rect band{0, px(tok::npProgressY), kPortraitW, px(tok::npProgressY + tok::npTimeBaseline) + fonts_.descent(ts.px) + 1};
+    Rect band{0, bar_rect(0).y0, kPortraitW, px(tok::npProgressY + tok::npTimeBaseline) + fonts_.descent(ts.px) + 1};
     c.set_clip(band);
     paint_backdrop(c, bd_drawn_, band);
     draw_times(c, Look{}, now);

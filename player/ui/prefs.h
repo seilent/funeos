@@ -59,6 +59,7 @@ struct Prefs {
     bool battery_percent = false;
     bool status_volume = false;
     bool screen_lock = false;
+    bool saver_lyrics_scene = false;
     bool quickplay = true;
     bool artist_photo = true;
     bool nav_bar = false;
@@ -104,7 +105,7 @@ struct Prefs {
         return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && brightness == o.brightness &&
                saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
                lock_knob == o.lock_knob && off_keys == o.off_keys && hold == o.hold && swap_keys == o.swap_keys && boot_logo == o.boot_logo && remote == o.remote && play_through == o.play_through &&
-               clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && quickplay == o.quickplay &&
+               clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && saver_lyrics_scene == o.saver_lyrics_scene && quickplay == o.quickplay &&
                artist_photo == o.artist_photo && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&
                eq_on[0] == o.eq_on[0] && eq_on[1] == o.eq_on[1] &&

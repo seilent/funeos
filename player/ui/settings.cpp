@@ -43,6 +43,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::AutoNp: return "opens now playing as a list starts";
     case K::Size: return "UI scale, restarts";
     case K::Saver: return "CHARGE shows it on external power";
+    case K::SaverLyricsScene: return "synced lyrics as the saver scene";
     case K::Quickplay: return "the tile panel left of home";
     case K::ArtistPhoto: return "drawn behind now playing";
     case K::NavButton: return "assignable button on the nav bar";
@@ -245,6 +246,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::BatteryPercent:
     case Key::StatusVolume:
     case Key::ScreenLock:
+    case Key::SaverLyricsScene:
     case Key::Quickplay:
     case Key::ArtistPhoto:
     case Key::NavBar:
@@ -367,6 +369,7 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     pv = Pivot::Screens;
     row(Key::Saver, "saver", saver_mode_word(prefs_.saver_mode), false);
     row(Key::ScreenLock, "lockscreen", prefs_.screen_lock ? "on" : "off", false);
+    row(Key::SaverLyricsScene, "lyrics scene", prefs_.saver_lyrics_scene ? "on" : "off", false);
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
     row(Key::ArtistPhoto, "artist photo", prefs_.artist_photo ? "on" : "off", false);
     row(Key::NavBar, "nav bar", prefs_.nav_bar ? "on" : "off", false);
@@ -845,6 +848,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Accent:
     case Key::AutoNp:
     case Key::ScreenLock:
+    case Key::SaverLyricsScene:
     case Key::BatteryPercent:
     case Key::Quickplay:
     case Key::ArtistPhoto:
@@ -939,6 +943,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::BtAudio:
     case Key::AutoNp:
     case Key::ScreenLock:
+    case Key::SaverLyricsScene:
     case Key::BatteryPercent:
     case Key::Quickplay:
     case Key::ArtistPhoto:
@@ -1054,6 +1059,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.auto_np;
     case Key::ScreenLock:
         return p.screen_lock;
+    case Key::SaverLyricsScene:
+        return p.saver_lyrics_scene;
     case Key::BatteryPercent:
         return p.battery_percent;
     case Key::StatusVolume:
@@ -1181,6 +1188,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::ScreenLock:
         p.screen_lock = v != 0;
+        break;
+    case Key::SaverLyricsScene:
+        p.saver_lyrics_scene = v != 0;
         break;
     case Key::BatteryPercent:
         p.battery_percent = v != 0;

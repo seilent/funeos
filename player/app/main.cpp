@@ -2437,7 +2437,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     shot_prefs.load();
     {
         Prefs fit = shot_prefs.get();
-        if (fit_priority(fit, shot_prefs.read(), board::kJackKind != board::JackKind::None))
+        bool lyr = fit.saver_lyrics_scene;
+        fit.saver_lyrics_scene = false;
+        if (fit_priority(fit, shot_prefs.read(), board::kJackKind != board::JackKind::None) || lyr)
             shot_prefs.set(fit, 0);
     }
     set_size(shot_prefs.get().size == UiSize::Large);

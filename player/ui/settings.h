@@ -114,6 +114,7 @@ public:
         Filter,
         Gain,
         ScreenLock,
+        SaverLyricsScene,
         ClockFormat,
         BatteryPercent,
         StatusVolume,

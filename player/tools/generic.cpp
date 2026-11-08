@@ -100,6 +100,8 @@ constexpr bool kMemSet = std::is_same_v<decltype(ref<P>().open(PresentMode::Copy
 static_assert(kCore<Presenter>, "the board presenter keeps the core set");
 #endif
 static_assert(kMemSet<PresenterT<X888, Rows>>, "the memory presenter keeps its set");
+static_assert(std::is_same_v<decltype(ref<const FrameSources>().retained(ref<const Op>(), ref<RetainedOps>())), bool>,
+              "frame sources keep the retained hook");
 
 void mem_use()
 {

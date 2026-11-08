@@ -139,10 +139,23 @@ struct BtSettings {
     std::string last_phone, last_headset, last_phone_name;
     int volume = 0, volume_cap = 255, number = 0;
     bool live = false, companion = false, ldac_sink = false, fast = true, output_bt = true, report_ready = false;
-    bool rx_a2dp = false;
+    bool rx_a2dp = false, hosted = false;
     std::string companion_phone;
     std::vector<std::string> phones_a2dp;
 };
+
+inline BtSettings hosted_settings(BtSettings s)
+{
+    s.hosted = true;
+    s.role = BtRole::Headphones;
+    s.output_bt = false;
+    s.companion = false;
+    s.companion_phone.clear();
+    s.last_headset.clear();
+    s.last_phone.clear();
+    s.last_phone_name.clear();
+    return s;
+}
 
 class BtPort {
 public:
@@ -180,6 +193,8 @@ public:
     void pair_confirm(uint32_t token, bool yes, int64_t now);
     void tick(int64_t now);
     int64_t next_at() const;
+    void host_background();
+    void user_act(bool on) { user_ = on; }
 
     enum class ConClass { None, Reject, Ok };
     void set_con_env(const std::string& root, uid_t uid, std::function<int64_t(clockid_t)> clock = nullptr);
@@ -226,6 +241,8 @@ public:
     bool take_ready(int64_t& since);
     bool enabled() const
     {
+        if (hosted_)
+            return !m_.safe && m_.live;
         bool source = m_.role == BtRole::Headphones && m_.output_bt && paired_headset();
         return !m_.safe && (source || m_.live || m_.companion);
     }
@@ -390,6 +407,8 @@ private:
     bool gated() const { return !enabled() || exiting_; }
     bool none_role() const
     {
+        if (hosted_)
+            return false;
         return (m_.role == BtRole::Receiver && !m_.live) || (m_.role == BtRole::Headphones && !m_.output_bt);
     }
     bool source_busy() const;
@@ -509,6 +528,13 @@ private:
     std::string allowed_headset_, search_resume_, phone_held_;
     std::function<int64_t(int64_t)> jitter_;
     std::map<uint32_t, std::string> connects_, polls_, opens_, selects_, pairs_;
+    bool hosted_ = false, trust_own_ = false, agent_on_ = false, user_ = false;
+    uint32_t agent_call_ = 0;
+    std::vector<std::string> own_pairs_;
+    bool hosted_call(const std::string& dest, const std::string& path, const std::string& iface,
+                     const std::string& method) const;
+    bool own(const std::string& path) const;
+    bool pairing(const std::string& path) const;
     std::string user_connect_;
     std::map<std::string, std::string> transports_, states_;
     BtTrack track_;

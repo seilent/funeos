@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "../board/board.h"
 #include "../bt/bt.h"
 #include "../core/input.h"
 #include "../core/press.h"
@@ -117,6 +118,7 @@ public:
     bool header_closes() const;
     bool switching() const { return m_.switching; }
     bool starting() const { return !m_.up && !m_.switching && !down_; }
+    bool off() const { return board::kHosted && !down_ && m_.up && !m_.adapter.empty() && !m_.powered; }
     void switch_pivot(int p, int64_t now);
     void land_pivot(int p, int64_t now);
     void focus_device(const std::string& path, int64_t now);

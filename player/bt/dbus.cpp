@@ -227,14 +227,17 @@ bool BtDbus::connect()
     for (const char* rule : kMatches)
         dbus_bus_add_match(conn_, rule, nullptr);
     for (const char* name : {"org.bluez", "org.bluealsa"}) {
+        if (!alsa_ && strcmp(name, "org.bluealsa") == 0)
+            continue;
         DBusMessage* m = dbus_message_new_method_call("org.freedesktop.DBus", "/org/freedesktop/DBus",
                                                       "org.freedesktop.DBus", "GetNameOwner");
         dbus_message_append_args(m, DBUS_TYPE_STRING, &name, DBUS_TYPE_INVALID);
         send(m, Owner, name);
     }
     send(dbus_message_new_method_call("org.bluez", "/", kOm, "GetManagedObjects"), Objects, "org.bluez");
-    send(dbus_message_new_method_call("org.bluealsa", "/org/bluealsa", kOm, "GetManagedObjects"), Objects,
-         "org.bluealsa");
+    if (alsa_)
+        send(dbus_message_new_method_call("org.bluealsa", "/org/bluealsa", kOm, "GetManagedObjects"), Objects,
+             "org.bluealsa");
     dbus_connection_flush(conn_);
     return true;
 }

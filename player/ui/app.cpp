@@ -7441,7 +7441,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
 
 void App::pick_to(bool on, int64_t now)
 {
-    if (on == prefs().bt_pick)
+    if (board::kHosted || on == prefs().bt_pick)
         return;
     Prefs p = prefs();
     p.bt_pick = on;
@@ -14010,6 +14010,8 @@ void App::set_background(bool on, int64_t now)
     if (on == background_)
         return;
     background_ = on;
+    if (board::kHosted)
+        bt_scope_edge(now);
     if (on) {
         touch_cut(now);
         return;
@@ -15440,7 +15442,7 @@ PullDown::Info App::pulldown_info(int64_t now) const
     if (player_)
         track_text(i.artist, i.title);
     i.np = np_target();
-    i.has_bt = !board::kHosted;
+    i.has_bt = !board::kHosted || board::kBtCleared;
     i.has_light = !board::kHosted;
     return i;
 }
@@ -20079,7 +20081,7 @@ bool App::phone_track() const
 
 bool App::bt_scope() const
 {
-    return force_scope_ || in_stack(PageId::Bt);
+    return force_scope_ || (in_stack(PageId::Bt) && !(board::kHosted && background_));
 }
 
 void App::bt_scope_edge(int64_t now)
@@ -20135,7 +20137,7 @@ void App::bt_post(BtCommand::Type t, const std::string& path, const std::string&
 void App::post_output()
 {
     bool on = !output_effective();
-    if (on == output_sent_ || !bt_send_)
+    if (board::kHosted || on == output_sent_ || !bt_send_)
         return;
     output_sent_ = on;
     if (!on && !audio_off() && jack_detect_ && bt_.role == BtRole::Headphones)
@@ -20152,6 +20154,8 @@ void App::post_output()
 
 void App::headset_tap(const BtCommand& c)
 {
+    if (board::kHosted)
+        return;
     if (c.type == BtCommand::Disconnect && c.path == bt_.last_headset)
         pick_to(false, now_);
     const BtDevice* d = bt_device(bt_, c.path);

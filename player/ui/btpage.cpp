@@ -70,7 +70,10 @@ bool BtPage::Rows::find(uint64_t k, int& row, int& col) const
 
 void BtPage::start()
 {
-    chrome_.measure(fonts_, "bluetooth", {"phone", "pairing", "headphones", "eq", "settings"});
+    if (board::kHosted)
+        chrome_.measure(fonts_, "bluetooth", {"headphones"});
+    else
+        chrome_.measure(fonts_, "bluetooth", {"phone", "pairing", "headphones", "eq", "settings"});
     list_.attach(&rows_, sz().rowHeight, tok::page_contentTop, content_bottom());
     list_.press_rows = true;
     phones_list_.attach(&phones_, sz().rowHeight, phones_top(), content_bottom());
@@ -212,6 +215,8 @@ void BtPage::build(int64_t now)
     search.name = "search";
     if (down_)
         search.state = "unavailable";
+    else if (off())
+        search.state = "bluetooth off";
     else if (m_.window == BtWindow::Source)
         search.state = "searching";
     v.push_back(search);
@@ -230,7 +235,7 @@ void BtPage::build(int64_t now)
         bool a2dp = false;
         for (const BtPcm& c : m_.pcms)
             a2dp = a2dp || (c.device == d.path && c.transport == "A2DP-source");
-        h.audio = a2dp;
+        h.audio = a2dp || (board::kHosted && h.connected);
         h.connecting = d.path == m_.connect_target;
         if (open)
             h.state = "audio active";
@@ -320,7 +325,10 @@ void BtPage::build(int64_t now)
 
 void BtPage::land_pivot(int p, int64_t now)
 {
-    if (visible_) {
+    if (board::kHosted) {
+        pivot_ = Headphones;
+        chrome_.set_active(0);
+    } else if (visible_) {
         switch_pivot(p, now);
     } else {
         pivot_ = p;
@@ -385,11 +393,11 @@ bool BtPage::pressed_item() const
 
 void BtPage::open(int pivot, int64_t now)
 {
-    pivot_ = std::clamp(pivot, (int)Phone, (int)Settings);
+    pivot_ = board::kHosted ? (int)Headphones : std::clamp(pivot, (int)Phone, (int)Settings);
     focus_path_.clear();
     eq_.open(eqs_, eq_output(), now);
     motion_.end();
-    chrome_.set_active(pivot_);
+    chrome_.set_active(board::kHosted ? 0 : pivot_);
     phone_focus_ = phone_.active ? 1 : block_focusable() || phones_.v.empty() ? 0 : 2;
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
@@ -471,6 +479,8 @@ void BtPage::to_top(int64_t now)
 
 void BtPage::switch_pivot(int p, int64_t now)
 {
+    if (board::kHosted)
+        return;
     p = std::clamp(p, (int)Phone, (int)Settings);
     if (p == pivot_)
         return;
@@ -561,10 +571,12 @@ void BtPage::headset_action(int row)
         return;
     const HRow& h = rows_.v[(size_t)row];
     if (h.search) {
-        if (m_.window != BtWindow::Source)
+        if (m_.window != BtWindow::Source && !off())
             post(BtCommand::Search);
         return;
     }
+    if (off())
+        return;
     if (h.found) {
         if (h.path != m_.pair_target)
             post(BtCommand::Pair, h.path);
@@ -729,7 +741,7 @@ void BtPage::draw_headphones(Canvas& c, int64_t now, bool hide_focus)
         int top = px64((pos64)l.top() + (pos64)r * l.pitch() - l.offset());
         Row row = l.slot(r);
         const HRow& h = rows_.v[(size_t)r];
-        if (h.search && m_.window == BtWindow::Source && !down_)
+        if (h.search && m_.window == BtWindow::Source && !down_ && !off())
             row.secondary = "searching " + std::to_string(bt_seconds(m_, now));
         if (!h.search) {
             auto s = head_swaps_.find(h.path);
@@ -1083,6 +1095,8 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         if (blocked)
             return Act::None;
         int pv = chrome_.pivot_hit(x, y);
+        if (board::kHosted && pv >= 0)
+            pv = pivot_;
         if (pv >= 0) {
             if (pv == pivot_)
                 to_top(now);

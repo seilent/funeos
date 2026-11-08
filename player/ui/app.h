@@ -640,6 +640,7 @@ public:
     bool keep_up() const { return over_ == Over::Dialog && dialog_ == DialogKind::Keep; }
     void set_mini(bool on, int64_t now);
     bool mini() const { return mini_; }
+    bool bt_open() const { return in_stack(PageId::Bt); }
     bool take_mini_hide()
     {
         bool h = mini_hide_;

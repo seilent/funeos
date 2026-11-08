@@ -49,7 +49,10 @@ int64_t bt_now_ms()
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-Bt::Bt(const BtOptions& o) : o_(o), dbus_(o.address), core_(*this, o.settings), con_(make_con_cfg(o)) {}
+Bt::Bt(const BtOptions& o)
+    : o_(o), dbus_(o.address, !o.settings.hosted), core_(*this, o.settings), con_(make_con_cfg(o))
+{
+}
 
 bool Bt::start()
 {
@@ -77,6 +80,10 @@ void Bt::stop()
         kick(wake_);
     if (th_.joinable())
         th_.join();
+    if (o_.settings.hosted) {
+        core_.host_background();
+        dbus_.pump();
+    }
     con_.stop();
     BtEvent e;
     while (take(e))
@@ -123,7 +130,14 @@ bool Bt::take(BtEvent& e)
     return true;
 }
 
-bool Bt::marked() { return access(o_.marker.c_str(), F_OK) == 0; }
+bool Bt::marked() { return o_.settings.hosted || access(o_.marker.c_str(), F_OK) == 0; }
+
+void Bt::close()
+{
+    if (o_.settings.hosted)
+        dbus_.pump();
+    dbus_.close();
+}
 
 bool Bt::queued_scope(int& n)
 {
@@ -155,6 +169,11 @@ void Bt::fast_connectable(bool on)
 
 int Bt::run(const std::vector<std::string>& args, std::string* out)
 {
+    if (o_.settings.hosted) {
+        if (out)
+            out->clear();
+        return 0;
+    }
     std::vector<std::string> argv = {o_.shell, o_.tool};
     argv.insert(argv.end(), args.begin(), args.end());
     return spawn_wait(argv, out);
@@ -234,6 +253,8 @@ void Bt::command(const BtCommand& c, int64_t now)
         c.type != BtCommand::PairConfirm && c.type != BtCommand::Page && c.type != BtCommand::Suspend &&
         c.type != BtCommand::Resume)
         return;
+    core_.user_act(c.type == BtCommand::Connect || c.type == BtCommand::Disconnect || c.type == BtCommand::Forget ||
+                   c.type == BtCommand::Pair);
     switch (c.type) {
     case BtCommand::Role:
         core_.set_role(c.role, c.path, now);
@@ -267,6 +288,9 @@ void Bt::command(const BtCommand& c, int64_t now)
         break;
     case BtCommand::Page:
         core_.page_action(now);
+        break;
+    case BtCommand::Background:
+        core_.host_background();
         break;
     case BtCommand::Player:
         core_.player(c.value);
@@ -330,6 +354,7 @@ void Bt::command(const BtCommand& c, int64_t now)
         break;
     }
     }
+    core_.user_act(false);
 }
 
 void Bt::publish()

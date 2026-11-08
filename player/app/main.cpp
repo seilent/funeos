@@ -1332,6 +1332,8 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
         m.switching = m.role_switch = true;
         m.pcms.clear();
     }
+    if (has("unpowered"))
+        m.powered = false;
     if (has("off")) {
         m.off = true;
         m.up = false;
@@ -8134,7 +8136,8 @@ int main(int argc, char** argv)
     }
     std::unique_ptr<Bt> bt;
     BtOptions bo;
-    if ((board::kBtCleared || board::kCompanionCleared) && sys_on && access(bo.tool.c_str(), F_OK) == 0) {
+    bool bt_hosted = board::kHosted && board::kBtCleared && env("FUNEOS_BT", "1") == "1";
+    if (((board::kBtCleared || board::kCompanionCleared) && sys_on && access(bo.tool.c_str(), F_OK) == 0) || bt_hosted) {
         bo.safe = safe;
         bo.con_seq = sig::running_seq();
         bo.companion_only = !board::kBtCleared;
@@ -8161,6 +8164,10 @@ int main(int argc, char** argv)
         if (bo.companion_only) {
             bo.settings.role = BtRole::Receiver;
             bo.settings.live = false;
+        }
+        if (bt_hosted) {
+            bo.mgmt = false;
+            bo.settings = hosted_settings(bo.settings);
         }
         bt = std::make_unique<Bt>(bo);
     }
@@ -8262,7 +8269,7 @@ int main(int argc, char** argv)
     }
 #endif
     std::unique_ptr<BtArt> bt_art;
-    if (bt && board::kBtCleared)
+    if (bt && board::kBtCleared && !board::kHosted)
         bt_art = std::make_unique<BtArt>();
     bool bt_up = false, bt_off = false;
     BtLink bt_link(bt.get(), engine.get(), &player, route.get(), &bt_pipe, &in);
@@ -8599,6 +8606,11 @@ int main(int argc, char** argv)
     SwitchGuard guard;
     guard.set_file(env("FUNEOS_SWITCH_FILE", ""));
     uint32_t guard_starts = 0;
+    bool bt_was_open = false;
+    auto bt_background = [&] {
+        if (bt && bt->up())
+            bt->post({BtCommand::Background});
+    };
     if (p.wayland())
         p.wl().set_layer_focus(access((dirs.dev + "/layerfocus").c_str(), F_OK) == 0);
     HostHooks hooks;
@@ -9262,6 +9274,8 @@ int main(int argc, char** argv)
                         app.touch_cut(nms);
             if (p.background() != app.background()) {
                 flow.edge(p.background(), nms);
+                if (p.background())
+                    bt_background();
                 app.set_background(p.background(), nms);
                 if (!app.background()) {
                     mount_poll();
@@ -9298,6 +9312,9 @@ int main(int argc, char** argv)
             if (ctl.read(cfd, nms, q) && !ctl.reply(cfd, flow.ctl(q, nms)))
                 flow.reply_lost();
         });
+        if (bt_was_open && !app.bt_open())
+            bt_background();
+        bt_was_open = app.bt_open();
         in.set_gate(p.activated() && !p.background(), flow.overlay_on(), nms);
 #endif
         if (lib_watch.on()) {

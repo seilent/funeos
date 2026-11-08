@@ -17,7 +17,7 @@ struct BtCommand {
     enum Type {
         Role, Connect, Disconnect, Forget, Pairing, Search, Pair, CloseWindow, Volume, Codec, Page, Player, PlayerSet,
         Suspend, Resume, Open, Release, ClientDelay, Track, Scope, Companion, CompanionPair, PairConfirm, Want,
-        Output, PhoneSelect, PhoneWake
+        Output, PhoneSelect, PhoneWake, Background
     } type = Page;
     BtRole role = BtRole::Receiver;
     BtCodec codec = BtCodec::Auto;
@@ -68,7 +68,7 @@ private:
     bool marked() override;
     int run(const std::vector<std::string>& args, std::string* out) override;
     bool connect() override { return dbus_.connect(); }
-    void close() override { dbus_.close(); }
+    void close() override;
     uint32_t call(const BtCall& c) override { return dbus_.call(c); }
     void agent_reply(uint32_t token, bool ok, const std::string& pin) override { dbus_.agent_reply(token, ok, pin); }
     void profile_reply(uint32_t token, bool ok) override { dbus_.profile_reply(token, ok); }

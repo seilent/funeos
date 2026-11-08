@@ -24,7 +24,7 @@ struct BtInput {
 
 class BtDbus {
 public:
-    explicit BtDbus(const std::string& address) : addr_(address) {}
+    explicit BtDbus(const std::string& address, bool alsa = true) : addr_(address), alsa_(alsa) {}
     ~BtDbus() { close(); }
     bool connect();
     void close();
@@ -59,6 +59,7 @@ private:
     bool from_owner(DBusMessage* m) const;
 
     std::string addr_;
+    bool alsa_ = true;
     DBusConnection* conn_ = nullptr;
     std::deque<BtInput> in_;
     std::map<uint32_t, DBusMessage*> agent_, profile_;

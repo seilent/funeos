@@ -33,13 +33,11 @@ Captured on the AP80.
 - Lyrics mode on now playing: hold power 0.5 s or tap the lyrics mark. It stays on across songs and restarts until the power hold or back turns it off. Lyrics without timestamps scroll by touch
 - Lyrics mode background is the song's cover, the artist photo when the song has none
 - Lyrics offset per song, from -60 s to +60 s in 100 ms steps. Tap the lyrics in lyrics mode > Offset
-- Current lyric line on the saver and the lock screen. Settings > Screens > Saver lyrics
+- Current lyric line on the lock screen
 - Hebrew and Arabic lyrics read right to left
-- Saver scenes pan the artist, title, album, elapsed time and cover in upright, upward and 45 degree rows over the artist photo, the song's cover when there is none. Each new song shows now playing for a few seconds. The lock screen drifts too. Settings > Screens > Saver drift
-- Saver drift off holds the artist and title still over the artist photo, the song's cover when there is none
-- Saver off, on, or only while charging. Settings > Screens > Saver
-- Saver delay, 10 s to 5 min. Settings > Screens > Saver delay
-- Lock screen at each wake, swipe up to unlock. Play, previous, next and volume work on it. Off by default. Settings > Screens > Screen lock
+- Saver scenes pan the artist, title, album, elapsed time and cover in upright, upward and 45 degree rows over the artist photo, the song's cover when there is none. Each new song shows now playing for a few seconds.
+- Saver off, on, or only while charging. It starts 5 s after the last input. Settings > Screens > Saver
+- Lock screen at each wake, swipe up to unlock. Play, previous, next and volume work on it. Off by default. Settings > Screens > Lockscreen
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`
 - The playlist being played shows in the accent
 - The playing song's artists, album, genre and folders show in the accent

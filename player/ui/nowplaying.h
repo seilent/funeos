@@ -133,6 +133,7 @@ public:
     void shuffle_key(int64_t now);
     void repeat_key(int64_t now);
     void touched(int64_t now);
+    void unidle(int64_t now);
     void set_battery(const int* battery) { battery_ = battery; }
     void set_bluetooth(const bool* glyph) { bt_glyph_ = glyph; }
     void set_wifi(const int* level) { wifi_glyph_ = level; }
@@ -181,6 +182,7 @@ public:
         dim_back_ = -1;
     }
     fx test_dim(int64_t now) const { return dim_at(now); }
+    fx test_idle_alpha(int64_t now) const { return idle_alpha(now); }
     void lyrics_changed();
     void lyrics_retimed();
     Scroll& plain_scroll() { return plain_scroll_; }

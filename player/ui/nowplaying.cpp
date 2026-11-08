@@ -1539,6 +1539,14 @@ void NowPlaying::touched(int64_t now)
     }
 }
 
+void NowPlaying::unidle(int64_t now)
+{
+    input_at_ = now;
+    idle_ = false;
+    idle_fade_.set(kOne);
+    dirty_ = true;
+}
+
 void NowPlaying::clear_title_focus()
 {
     Scope scope(Fit::Kept, "np");

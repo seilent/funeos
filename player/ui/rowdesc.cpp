@@ -94,8 +94,6 @@ std::vector<int> row_steps(SettingsPage::Key k)
         return token_steps(tok::settings_powerOnSteps);
     case K::Brightness:
         return token_steps(tok::settings_brightnessSteps);
-    case K::SaverDelay:
-        return token_steps(tok::settings_saverDelaySteps);
     case K::ScreenOff:
         return token_steps(tok::settings_screenOffSteps);
     case K::Idle:
@@ -222,8 +220,6 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     }
     case K::Saver:
         return words("saverMode", kind::choice, true, {"off", "on", "charge"}, {"OFF", "ON", "CHARGE"});
-    case K::SaverDelay:
-        return steps("saverDelay", k, [](int s) { return row_upper(row_minutes(s)); });
     case K::ClockFormat:
         return words("clock", kind::choice, true, {"24h", "12h", "off"}, {"24H", "12H", "OFF"});
     case K::BatteryPercent:
@@ -259,10 +255,6 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
     }
     case K::Quickplay:
         return words("quickplay", kind::toggle, true, toggle, toggle_words);
-    case K::SaverLyrics:
-        return words("saverLyrics", kind::toggle, true, toggle, toggle_words);
-    case K::SaverDrift:
-        return words("saverDrift", kind::toggle, true, toggle, toggle_words);
     case K::ScreenLock:
         return words("screenLock", kind::toggle, true, toggle, toggle_words);
     case K::ArtistPhoto:

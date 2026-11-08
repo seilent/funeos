@@ -245,13 +245,10 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
                 ok = false;
             if (k == "playThrough" && v == "playlist" && !import && !(marks_ && !marks_->through().empty()))
                 ok = false;
-        } else if (ok && (k == "saverLyrics" || k == "saverDrift")) {
-            std::string v = trim(std::string_view(line).substr(eq + 1));
-            ok = v == "on" || v == "off";
         } else if (ok && k == "saverMode") {
             std::string v = trim(std::string_view(line).substr(eq + 1));
             ok = v == "off" || v == "on" || v == "charge";
-        } else if (ok && (k == "saverDelay" || k == "saverSeconds")) {
+        } else if (ok && k == "saverSeconds") {
             ok = whole(trim(std::string_view(line).substr(eq + 1)));
         }
         if (ok && k == "saverSeconds")
@@ -276,8 +273,6 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         std::vector<std::pair<const char*, std::string>> mapped;
         if (old.saver_mode == SaverMode::Off || cur.saver_mode == SaverMode::Off)
             mapped.push_back({"saverMode", saver_mode_word(old.saver_mode)});
-        if (old.saver_mode != SaverMode::Off)
-            mapped.push_back({"saverDelay", std::to_string(old.saver_s)});
         for (const auto& [k, v] : mapped) {
             lines += std::string(k) + "=" + v + "\n";
             if (std::find(kept.begin(), kept.end(), k) == kept.end())
@@ -290,7 +285,7 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         a.emplace(kv.first, "");
     auto in_kept = [&kept](const char* k) { return std::find(kept.begin(), kept.end(), k) != kept.end(); };
     bool power_row = in_kept("powerOnScale") || in_kept("maxVolume");
-    bool saver_row = in_kept("saverMode") || in_kept("saverDelay");
+    bool saver_row = in_kept("saverMode");
     std::vector<std::string> smuggled;
     for (const auto& kv : a) {
         auto o = b.find(kv.first);
@@ -318,8 +313,7 @@ uint8_t App::link_set(const std::string& text, std::vector<std::string>& kept, s
                       int64_t now)
 {
     link_cancel(now);
-    uint8_t r = merge_prefs(text, {"saverMode", "saverDelay", "saverSeconds", "saverLyrics", "saverDrift"}, kept, refused,
-                            now);
+    uint8_t r = merge_prefs(text, {"saverMode", "saverSeconds"}, kept, refused, now);
     if (!r)
         log_info("funeos: companion SET %zu kept, %zu refused\n", kept.size(), refused.size());
     return r;

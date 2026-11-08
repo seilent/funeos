@@ -217,7 +217,7 @@ stash() {
 }
 
 walk_keys() {
-    for k in autoNowPlaying saverMode saverDelay saverSeconds screenOffSeconds; do
+    for k in autoNowPlaying saverMode saverSeconds screenOffSeconds; do
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
     done

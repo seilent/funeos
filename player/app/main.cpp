@@ -2584,13 +2584,6 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         app.set_prefs(&shot_prefs);
     }
     std::string kind = f[0];
-    bool still = false;
-    if (kind == "saver" || kind == "lysaver") {
-        auto it = std::find(f.begin(), f.end(), "still");
-        still = it != f.end();
-        if (still)
-            f.erase(it);
-    }
     if (std::find(f.begin(), f.end(), "chargeon") != f.end()) {
         Prefs pr = shot_prefs.get();
         pr.charge_limit = true;
@@ -2603,7 +2596,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
     }
-    if (std::find(f.begin(), f.end(), "saveroff") != f.end()) {
+    auto saver_off_at = std::find(f.begin() + 1, f.end(), "saveroff");
+    if (saver_off_at != f.end()) {
+        f.erase(saver_off_at);
         Prefs pr = shot_prefs.get();
         pr.saver_mode = SaverMode::Off;
         shot_prefs.set(pr, 0);
@@ -3124,7 +3119,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             at = drag(1300, 150, 250, line(150, 250, 150, 205, 3));
         } else if (how == "saver") {
             tap(1000, fx_int(20), fx_int(30));
-            at = knob(1200, 5) + 600 + (int)(tok::settings_saverDefault >> kFxBits) * 1000;
+            at = knob(1200, 5) + 600 + (int)(tok::settings_saverStart >> kFxBits) * 1000;
         }
         end = at + num(1, 1000);
     } else if (kind == "svcpage") {
@@ -3801,9 +3796,6 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             std::string which = f.size() > 3 ? f[3] : "";
             static const std::pair<const char*, K> keys[] = {
                 {"usbmode", K::UsbMode},         {"usbmodemtp", K::UsbMode},  {"saver", K::Saver},
-                {"saverdelay", K::SaverDelay},
-                {"saverlyrics", K::SaverLyrics},
-                {"saverdrift", K::SaverDrift},
                 {"screenoff", K::ScreenOff},     {"idle", K::Idle},           {"sleep", K::Sleep},
                 {"sleep45", K::Sleep},           {"sleep999", K::Sleep},      {"lockknob", K::LockKnob},
                 {"offkeys", K::OffKeys},
@@ -3987,10 +3979,10 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 {"priority", K::OutputPriority}, {"volume", K::VolumeStep},     {"gain", K::Gain},
                 {"dsdoutput", K::DsdOutput},     {"crossfeed", K::Crossfeed},   {"tube", K::Tube},
                 {"replaygain", K::Replaygain},   {"resume", K::Resume},         {"autonp", K::AutoNp},
-                {"size", K::Size},               {"saverdrift", K::SaverDrift}, {"quickplay", K::Quickplay},
+                {"size", K::Size},               {"quickplay", K::Quickplay},
                 {"artistphoto", K::ArtistPhoto}, {"lockknob", K::LockKnob},     {"offkeys", K::OffKeys},
                 {"usbmode", K::UsbMode},         {"phoneapp", K::Companion},    {"scrobble", K::Scrobble},
-                {"saver", K::Saver},             {"saverdelay", K::SaverDelay}, {"format", K::Format},
+                {"saver", K::Saver},             {"format", K::Format},
                 {"navbutton", K::NavButton},
                 {"whenidle", K::WhenIdle},
 #ifdef FD_BOARD_A105
@@ -4279,15 +4271,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         for (const auto& s : scenes)
             if (form == s.first)
                 scene = s.second;
-        bool interlude = form == "interlude", gap = form == "gap", off = form == "off";
-        size_t ms_at = scene >= 0 || interlude || off ? 2 : 1;
-        if (still || off) {
-            Prefs pr = shot_prefs.get();
-            pr.saver_drift = false;
-            shot_prefs.set(pr, 0);
-            app.set_prefs(&shot_prefs);
-        }
-        int at = now_playing(kAlbumPivot, 1) + (int)(tok::settings_saverDefault >> kFxBits) * 1000;
+        bool interlude = form == "interlude", gap = form == "gap";
+        size_t ms_at = scene >= 0 || interlude ? 2 : 1;
+        int at = now_playing(kAlbumPivot, 1) + (int)(tok::settings_saverStart >> kFxBits) * 1000;
         std::string how = f.size() > ms_at + 1 ? f[ms_at + 1] : "";
         end = at + num(ms_at, 500);
 #ifndef FD_ALSA
@@ -4372,7 +4358,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             shot_wall = kShotOldWall;
         int at = has("album") ? detail(kAlbumPivot, "1") : now_playing(kAlbumPivot, 1);
         if (has("saver"))
-            at += (int)(tok::settings_saverDefault >> kFxBits) * 1000;
+            at += (int)(tok::settings_saverStart >> kFxBits) * 1000;
         end = at + num(1, 1000);
     } else if (kind == "eq" || kind == "eqkbd") {
         int at = knob(1000, 4) + 120;
@@ -5376,21 +5362,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         acts.push_back({at + 100, [&app, to, y](int t) { app.event({Ev::TouchMove, t, to, y}, t); }});
         end = at + 100 + num(1, 500);
 #ifndef FD_ALSA
-    } else if (kind == "lymode" || kind == "lysaver") {
-        bool mode = kind == "lymode";
+    } else if (kind == "lymode") {
         std::string how = f.size() > 2 ? f[2] : "short";
-        if (!mode) {
-            Prefs pr = shot_prefs.get();
-            pr.saver_lyrics = true;
-            pr.saver_drift = !still;
-            shot_prefs.set(pr, 0);
-            app.set_prefs(&shot_prefs);
-        }
         int at = now_playing(kAlbumPivot, 3) + 1000;
-        if (!mode)
-            at += (int)(tok::settings_saverDefault >> kFxBits) * 1000;
         acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
-        acts.push_back({at + 100, [&app, how, mode](int) { app.shot_lyrics(shot_lyric(how), mode); }});
+        acts.push_back({at + 100, [&app, how](int) { app.shot_lyrics(shot_lyric(how), true); }});
         at += 100;
         if (how == "plain" || how == "heplain" || how == "arplain" || how == "arplainend") {
             bool end = how == "arplainend";
@@ -5556,13 +5532,6 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         end = tc + num(1, 0);
     } else if (kind == "lycue") {
         std::string how = f.size() > 2 ? f[2] : "start";
-        bool saver = how == "saver";
-        if (saver) {
-            Prefs pr = shot_prefs.get();
-            pr.saver_lyrics = true;
-            shot_prefs.set(pr, 0);
-            app.set_prefs(&shot_prefs);
-        }
         uint32_t start = how == "empty" ? 0 : 2;
         acts.push_back({500, [&player, &snap, start](int) {
                             std::vector<uint32_t> cue;
@@ -5574,11 +5543,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                         }});
         acts.push_back({1200, [&app](int t) { app.open_now_playing(t); }});
         int at = 2400;
-        if (saver)
-            at += (int)(tok::settings_saverDefault >> kFxBits) * 1000;
-        int64_t pos = how == "middle" || saver ? 1100 : how == "end" ? 1900 : 100;
+        int64_t pos = how == "middle" ? 1100 : how == "end" ? 1900 : 100;
         acts.push_back({at, [&player, pos](int) { player.seek_ms(pos); }});
-        acts.push_back({at + 100, [&app, saver](int) { app.shot_lyrics(shot_lyric("cue"), !saver); }});
+        acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("cue"), true); }});
         end = at + 100 + num(1, 1000);
     } else if (kind == "lyind") {
         std::string how = f.size() > 2 ? f[2] : "short";

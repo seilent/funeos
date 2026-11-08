@@ -512,6 +512,7 @@ public:
     int64_t code_end(int64_t now) const;
     bool screen_hold(int64_t now) const;
     int64_t saver_line_due() const;
+    void shot_saver_after(int64_t ms) { saver_after_ms_ = ms; }
     static constexpr uint16_t kLayerMenu = 1, kLayerQp = 2;
 #ifndef FD_ALSA
     void shot_full_redraw()
@@ -1853,6 +1854,7 @@ private:
     BusyBand mount_band_;
     EqProfileI eq_sent_p_[kEqOutputs], eq_sent_c_[kEqOutputs];
     Saver saver_;
+    int64_t saver_after_ms_ = (int64_t)(tok::settings_saverStart >> kFxBits) * 1000;
     LockPage lock_;
     bool lock_armed_ = false, lock_shown_ = false, lock_sheet_ = false, lock_under_ = false;
     uint64_t frame_seq_ = 0, lock_seq_ = 0, full_gen_ = 0, lock_gen_ = 0, lock_sig_ = 0;

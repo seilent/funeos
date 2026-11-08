@@ -5456,10 +5456,11 @@ bool App::saver_armed() const
     bool charge = prefs().saver_mode == SaverMode::Charge;
     bool usb_wait = prefs().usb_mode == UsbMode::Prompt && (usb_pending_ || now_ < usb_settle_at_);
     return player_ && (player_->playing() || phone_.active) && prefs().saver_mode != SaverMode::Off &&
-           (!charge || (sys_ && sys_->powered() && !usb_wait)) && prefs().saver_s > 0 &&
-           (prefs().screen_off_s == 0 || prefs().screen_off_s > prefs().saver_s) && !off_ && !po_ &&
+           (!charge || (sys_ && sys_->powered() && !usb_wait)) &&
+           (prefs().screen_off_s == 0 || (int64_t)prefs().screen_off_s * 1000 > saver_after_ms_) && !off_ && !po_ &&
            over_ == Over::None && page_settled() && !storage_ && !saver_.visible(now_) && !kbd_.active() &&
-           !screen_hold(now_) && !(phase_ == Phase::Page && top() == PageId::Rescan);
+           !screen_hold(now_) && !(phase_ == Phase::Page && top() == PageId::Rescan) && !lock_shown_ && holds_ == 0 &&
+           seek_dir_ == 0 && !finger_ && !(phase_ == Phase::Np && np_.lyrics_shown());
 }
 
 int64_t App::code_end(int64_t now) const
@@ -5506,8 +5507,6 @@ void App::saver_text()
             line = lyrics_.lines[(size_t)i].text;
     }
     saver_.set_lyric(line, lyric_line_dir(line, lyr_dir_), lyr_dir_ == Dir::Rtl, now_);
-    saver_.set_lyric_on(prefs().saver_lyrics);
-    saver_.set_drift_on(prefs().saver_drift, now_);
     saver_.set_clock(clock_text());
 }
 
@@ -5775,6 +5774,7 @@ void App::hide_saver(int64_t now, Hide h)
         wake_land();
     if (!saver_.shown())
         return;
+    np_.unidle(now);
     if (h == Hide::Wake && (phase_ != Phase::Np || lock_shown_ || np_.lyrics_mode()))
         h = Hide::Fade;
     if (h == Hide::Wake) {
@@ -5829,6 +5829,8 @@ void App::saver_cover_drop()
 void App::land_saver()
 {
     bool was = saver_.visible(now_);
+    if (was)
+        np_.unidle(now_);
     saver_.land();
     if (was)
         saver_cover_drop();
@@ -6046,8 +6048,6 @@ void App::lock_text()
             line = lyrics_.lines[(size_t)i].text;
     }
     lock_.set_lyric(line, lyric_line_dir(line, lyr_dir_), lyr_dir_ == Dir::Rtl, now_);
-    lock_.set_lyric_on(prefs().saver_lyrics);
-    lock_.set_drift_on(prefs().saver_drift);
     lock_.set_clock(clock_text());
 }
 
@@ -12777,8 +12777,7 @@ void App::warm_tick(int64_t now)
         warm_pd_.clear();
     }
     bool lyr = !phone_track_ && lyrics_.track == cur && !lyrics_.pending && !lyr_hidden_ && !lyrics_.lines.empty() &&
-               ((phase_ == Phase::Np && np_.lyrics_shown()) ||
-                ((saver_.shown() || lock_shown_) && prefs().saver_lyrics));
+               ((phase_ == Phase::Np && np_.lyrics_shown()) || lock_shown_);
     if (lyr) {
         int line = lrc_at(lyrics_.lines, player_->position_ms());
         if (line != warm_line_ || lyrics_.track != warm_lyr_track_ || lyrics_.lines.size() != warm_lyr_n_) {
@@ -12787,13 +12786,10 @@ void App::warm_tick(int64_t now)
             warm_lyr_n_ = lyrics_.lines.size();
             std::vector<WarmText> l;
             NowPlaying::warm_lyrics(lyrics_, lyr_dir_, line, l);
-            for (size_t k = (size_t)std::max(line, 0); prefs().saver_lyrics && k < lyrics_.lines.size() &&
+            for (size_t k = (size_t)std::max(line, 0); lock_shown_ && k < lyrics_.lines.size() &&
                                                        k < (size_t)std::max(line, 0) + 3;
-                 k++) {
-                Saver::warm_lyric(lyrics_.lines[k].text, lyric_line_dir(lyrics_.lines[k].text, lyr_dir_), l);
-                if (lock_shown_)
-                    LockPage::warm_lyric(lyrics_.lines[k].text, lyric_line_dir(lyrics_.lines[k].text, lyr_dir_), l);
-            }
+                 k++)
+                LockPage::warm_lyric(lyrics_.lines[k].text, lyric_line_dir(lyrics_.lines[k].text, lyr_dir_), l);
             warm_list(std::move(l), Need::Predicted);
         }
     }
@@ -13415,7 +13411,7 @@ void App::tick_at(int64_t now)
         hide_saver(now, Hide::Fade);
     }
     powered_was_ = powered;
-    if (saver_armed() && now - last_input_ >= (int64_t)prefs().saver_s * 1000)
+    if (saver_armed() && now - last_input_ >= saver_after_ms_)
         show_saver(now);
     if ((int)prefs().saver_mode != saver_mode_seen_) {
         saver_mode_seen_ = (int)prefs().saver_mode;
@@ -13567,7 +13563,7 @@ int64_t App::wake_step() const
     if (!off_ && !po_)
         take(code_end(now_));
     if (saver_armed())
-        take(last_input_ + (int64_t)prefs().saver_s * 1000);
+        take(last_input_ + saver_after_ms_);
     if (usb_settle_at_ > now_ && prefs().saver_mode == SaverMode::Charge)
         take(usb_settle_at_);
     if (saver_.shown() && !off_) {
@@ -13582,14 +13578,10 @@ int64_t App::wake_step() const
         if (saver_ask_at_ >= 0)
             take(saver_ask_at_);
         take(now_ + 1000);
-        if (prefs().saver_lyrics)
-            take(saver_line_due());
     }
     if (lock_shown_ && !off_) {
-        take(lock_.wake_at(now_));
         take(now_ + 1000);
-        if (prefs().saver_lyrics)
-            take(saver_line_due());
+        take(saver_line_due());
     }
     if (prefs_)
         take(prefs_->due());
@@ -14687,6 +14679,7 @@ void App::wake(int64_t now)
     off_ = false;
     black_pending_ = false;
     exit_hold_ = false;
+    finger_ = false;
     if (player_)
         player_->set_screen_off(false);
     last_input_ = now;

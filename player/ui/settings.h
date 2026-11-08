@@ -113,8 +113,6 @@ public:
         Balance,
         Filter,
         Gain,
-        SaverLyrics,
-        SaverDrift,
         ScreenLock,
         ClockFormat,
         BatteryPercent,
@@ -155,7 +153,6 @@ public:
         Hold,
         SwapKeys,
         AccentOff,
-        SaverDelay,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
 #endif

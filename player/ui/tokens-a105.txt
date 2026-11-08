@@ -514,8 +514,6 @@ lockTextX 80 u
 lockTitleDrop 22.4 u
 lockArtistPitch 20 u
 lockAlbumPitch 16 u
-lock.bar 15.82 u
-lock.line 1.78 u
 overlayRing 64 u
 overlayGlyph 20 u
 overlayGlyphOffset 80 u
@@ -1063,9 +1061,6 @@ saverS3Across 235.6 u
 saverS4Across 402.7 u
 saverS5Across 45.3 u
 motion.backdropFade 2000 ms
-motion.lockDrift 18000 ms
-motion.lockDriftFrom 8 u
-motion.lockDriftTo -27 u
 motion.lockCommit 510 ms
 motion.decel.x1 0.1 ratio
 motion.decel.y1 0.9 ratio
@@ -1086,7 +1081,6 @@ input.knobHoldLongMs 2000 ms
 input.modeExitHoldMs 2000 ms
 input.searchDebounceMs 150 ms
 power.screenOffDefaultS 300 s
-power.saverDefaultS 30 s
 history.rows 100 count
 history.tableCap 2000 count
 quickplay.tiles 8 count
@@ -1115,11 +1109,10 @@ eq.importMs 2500 ms
 volume.stepDefault 5 pct
 settings.volumeSteps 2,5,10 pct
 settings.saverSteps 0,10,15,30,60,120,300 s
-settings.saverDelaySteps 10,15,30,60,120,300 s
 settings.screenOffSteps 0,10,30,60,120,300,600,1800 s
 settings.sleepSteps 0,15,30,45,60,90,120 min
 settings.idleSteps 0,5,10,30,60 min
-settings.saverDefault 30 s
+settings.saverStart 5 s
 settings.screenOffDefault 300 s
 settings.idleDefault 30 min
 settings.writeDelay 500 ms

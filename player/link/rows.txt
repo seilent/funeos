@@ -31,10 +31,7 @@ display|clock|clock|choice|CLOCK|24h,12h,off|24H,12H,OFF||||
 display|batteryPercent|batteryPercent|toggle|BATTERY PERCENT|off,on|OFF,ON||||
 display|statusVolume|statusVolume|toggle|STATUS VOLUME|off,on|OFF,ON||||
 screens|saverMode|saverMode|choice|SAVER|off,on,charge|OFF,ON,CHARGE||||
-screens|saverDelay|saverDelay|steps|SAVER DELAY|10,15,30,60,120,300|10 S,15 S,30 S,1 MIN,2 MIN,5 MIN||||
-screens|saverLyrics|saverLyrics|toggle|SAVER LYRICS|off,on|OFF,ON||||
-screens|saverDrift|saverDrift|toggle|SAVER DRIFT|off,on|OFF,ON||||
-screens|screenLock|screenLock|toggle|SCREEN LOCK|off,on|OFF,ON||||
+screens|screenLock|screenLock|toggle|LOCKSCREEN|off,on|OFF,ON||||
 screens|quickplay|quickplay|toggle|QUICKPLAY|off,on|OFF,ON||||
 screens|artistPhoto|artistPhoto|toggle|ARTIST PHOTO|off,on|OFF,ON||||
 screens|navBar|navBar|toggle|NAV BAR|off,on|OFF,ON||||

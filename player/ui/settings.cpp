@@ -43,8 +43,6 @@ const char* key_sub(SettingsPage::Key k)
     case K::AutoNp: return "opens now playing as a list starts";
     case K::Size: return "UI scale, restarts";
     case K::Saver: return "CHARGE shows it on external power";
-    case K::SaverLyrics: return "lyric line on the saver and lock screen";
-    case K::SaverDrift: return "pans the saver, drifts the lock screen";
     case K::Quickplay: return "the tile panel left of home";
     case K::ArtistPhoto: return "drawn behind now playing";
     case K::NavButton: return "assignable button on the nav bar";
@@ -231,7 +229,6 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Led:
     case Key::Accent:
     case Key::Saver:
-    case Key::SaverDelay:
     case Key::ScreenOff:
     case Key::Sleep:
     case Key::Idle:
@@ -247,8 +244,6 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::ClockFormat:
     case Key::BatteryPercent:
     case Key::StatusVolume:
-    case Key::SaverLyrics:
-    case Key::SaverDrift:
     case Key::ScreenLock:
     case Key::Quickplay:
     case Key::ArtistPhoto:
@@ -371,14 +366,7 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);
     pv = Pivot::Screens;
     row(Key::Saver, "saver", saver_mode_word(prefs_.saver_mode), false);
-    bool saver = (editing_ && edit_key_ == Key::Saver ? original_.saver_mode : prefs_.saver_mode) != SaverMode::Off;
-    if (saver)
-        row(Key::SaverDelay, "saver delay", row_minutes(prefs_.saver_s), false);
-    if (saver || (editing_ && edit_key_ == Key::ScreenLock ? original_.screen_lock : prefs_.screen_lock)) {
-        row(Key::SaverLyrics, "saver lyrics", prefs_.saver_lyrics ? "on" : "off", false);
-        row(Key::SaverDrift, "saver drift", prefs_.saver_drift ? "on" : "off", false);
-    }
-    row(Key::ScreenLock, "screen lock", prefs_.screen_lock ? "on" : "off", false);
+    row(Key::ScreenLock, "lockscreen", prefs_.screen_lock ? "on" : "off", false);
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
     row(Key::ArtistPhoto, "artist photo", prefs_.artist_photo ? "on" : "off", false);
     row(Key::NavBar, "nav bar", prefs_.nav_bar ? "on" : "off", false);
@@ -846,7 +834,6 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Resume:
     case Key::Brightness:
     case Key::Saver:
-    case Key::SaverDelay:
     case Key::ClockFormat:
     case Key::ScreenOff:
     case Key::Idle:
@@ -855,8 +842,6 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::StatusVolume:
     case Key::Accent:
     case Key::AutoNp:
-    case Key::SaverLyrics:
-    case Key::SaverDrift:
     case Key::ScreenLock:
     case Key::BatteryPercent:
     case Key::Quickplay:
@@ -951,8 +936,6 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::StatusVolume:
     case Key::BtAudio:
     case Key::AutoNp:
-    case Key::SaverLyrics:
-    case Key::SaverDrift:
     case Key::ScreenLock:
     case Key::BatteryPercent:
     case Key::Quickplay:
@@ -1025,8 +1008,6 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.brightness;
     case Key::Saver:
         return (int)p.saver_mode;
-    case Key::SaverDelay:
-        return p.saver_s;
     case Key::ClockFormat:
         return (int)p.clock;
     case Key::ScreenOff:
@@ -1069,10 +1050,6 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.bt_audio;
     case Key::AutoNp:
         return p.auto_np;
-    case Key::SaverLyrics:
-        return p.saver_lyrics;
-    case Key::SaverDrift:
-        return p.saver_drift;
     case Key::ScreenLock:
         return p.screen_lock;
     case Key::BatteryPercent:
@@ -1153,9 +1130,6 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
     case Key::Saver:
         p.saver_mode = (SaverMode)v;
         break;
-    case Key::SaverDelay:
-        p.saver_s = v;
-        break;
     case Key::ClockFormat:
         p.clock = (ClockMode)v;
         break;
@@ -1202,12 +1176,6 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::AutoNp:
         p.auto_np = v != 0;
-        break;
-    case Key::SaverLyrics:
-        p.saver_lyrics = v != 0;
-        break;
-    case Key::SaverDrift:
-        p.saver_drift = v != 0;
         break;
     case Key::ScreenLock:
         p.screen_lock = v != 0;

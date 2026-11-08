@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -8,6 +9,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <poll.h>
@@ -87,6 +89,7 @@
 #include "../ui/tiles.h"
 #include "powerdown.h"
 #include "sleeploop.h"
+#include "hosted.h"
 #include "readers.h"
 #include "slidecases.h"
 #include "stats.h"
@@ -449,16 +452,34 @@ struct ShotSys : SysLink {
 };
 
 struct Paths {
-    std::string root, data, art, run;
+    std::string root, data, art, run, dev, fall, mount;
+    bool inside = false;
 };
 
-Paths paths()
+const Paths& paths()
 {
-    Paths p;
-    p.root = env("FUNEOS_LIBRARY_ROOT", board::kMount);
-    p.data = env("FUNEOS_DATA_DIR", "/data/funeos");
-    p.art = env("FUNEOS_ART_DIR", (p.root + "/" + kCardDir + "/art").c_str());
-    p.run = env("FUNEOS_RUN_DIR", "/tmp/funeos");
+    static const Paths p = [] {
+        Paths q;
+        if constexpr (board::kHosted) {
+            HostPaths h = host_paths([](const char* k, const std::string& d) { return env(k, d.c_str()); }, getuid());
+            if (h.refused)
+                fprintf(stderr, "funeos: FUNEOS_DATA_DIR is inside the library root %s, %s used\n", h.root.c_str(),
+                        h.data.c_str());
+            q = {h.root, h.data, h.art, h.run, h.dev, h.fall, h.mount};
+            q.inside = path_inside(h.data, h.root);
+            if (q.inside)
+                fprintf(stderr, "funeos: the data dir %s is inside the library root %s\n", h.data.c_str(),
+                        h.root.c_str());
+        } else {
+            q.root = env("FUNEOS_LIBRARY_ROOT", board::kMount);
+            q.data = env("FUNEOS_DATA_DIR", "/data/funeos");
+            q.art = env("FUNEOS_ART_DIR", (q.root + "/" + kCardDir + "/art").c_str());
+            q.run = env("FUNEOS_RUN_DIR", "/tmp/funeos");
+            q.dev = env("FUNEOS_DEV_DIR", "/data/funeos/dev");
+            q.fall = env("FUNEOS_FALLBACK_DIR", "/usr/resource/fonts");
+        }
+        return q;
+    }();
     return p;
 }
 
@@ -2098,7 +2119,7 @@ UpdEnd recovery_update(Fonts& fonts, const std::string& run, int& dog)
 
 int run_recovery(Fonts& fonts)
 {
-    std::string run = env("FUNEOS_RUN_DIR", "/tmp/funeos");
+    std::string run = paths().run;
     int dog = -1;
     switch (recovery_update(fonts, run, dog)) {
     case UpdEnd::Reboot:
@@ -2302,13 +2323,13 @@ void setup_dump(Presenter& p, const std::string& run)
 void setup_debug_log()
 {
     log_info_set(env("FUNEOS_LOG_INFO", "0") == "1" ||
-                 access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/log").c_str(), F_OK) == 0);
+                 access((paths().dev + "/log").c_str(), F_OK) == 0);
 }
 
 int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
 {
-    std::string mode = env("FUNEOS_DATA_MODE", "normal"), run = env("FUNEOS_RUN_DIR", "/tmp/funeos");
-    std::string data = env("FUNEOS_DATA_DIR", "/data/funeos"), ask = run + "/funeos.restore";
+    std::string mode = env("FUNEOS_DATA_MODE", "normal"), run = paths().run;
+    std::string data = paths().data, ask = run + "/funeos.restore";
     std::string restore_end = run + "/funeos.restore.end", status = run + "/funeos.setup";
     std::string backup = run + "/funeos.backup";
     bool restore = access(ask.c_str(), F_OK) == 0;
@@ -2351,7 +2372,7 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
     Input in(KeyUse::Menu);
     in.open_all(false);
     Markers mk;
-    mk.start(run, env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/healthy_s", data + "/clean");
+    mk.start(run, paths().dev + "/healthy_s", data + "/clean");
     int ep = epoll_create1(EPOLL_CLOEXEC), hfd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
     if (sfd < 0 || ep < 0 || hfd < 0) {
         perror("funeos: setup event setup");
@@ -7650,17 +7671,19 @@ int main(int argc, char** argv)
     setvbuf(stdout, nullptr, _IOLBF, 0);
     auto debug_log = [] {
         log_info_set(env("FUNEOS_LOG_INFO", "0") == "1" ||
-                     access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/log").c_str(), F_OK) == 0);
+                     access((paths().dev + "/log").c_str(), F_OK) == 0);
         fa::Engine::set_debug(log_info_on());
     };
     debug_log();
+    if (paths().inside)
+        return 1;
     if (argc > 1 && strcmp(argv[1], "--scan") == 0)
         return run_scan(argc, argv);
 
     std::string font_dir = env("FUNEOS_FONTS", "/usr/share/funeos/fonts");
     if (!getenv("FUNEOS_FONTS") && !is_dir(font_dir))
         font_dir = exe_dir() + "/fonts";
-    std::string fall = env("FUNEOS_FALLBACK_DIR", "/usr/resource/fonts");
+    std::string fall = paths().fall;
     Fonts fonts;
     if (!fonts.open(font_dir, {fall + "/default.otf", fall + "/Korean.ttf"}, rtl_faces(font_dir)))
         return 1;
@@ -7692,9 +7715,22 @@ int main(int argc, char** argv)
     sigprocmask(SIG_BLOCK, &mask, nullptr);
     int sfd = signalfd(-1, &mask, SFD_CLOEXEC);
 
+    int run_fd = -1;
+    if constexpr (board::kHosted) {
+        run_fd = run_lock(paths().run);
+        if (run_fd < 0) {
+            if (errno == EWOULDBLOCK)
+                fprintf(stderr, "funeos: %s/funeos.lock is held, another funeos runs\n", paths().run.c_str());
+            else
+                fprintf(stderr, "funeos: run dir %s: %s\n", paths().run.c_str(), strerror(errno));
+            return 1;
+        }
+        if (!mkdirs(paths().data))
+            fprintf(stderr, "funeos: data dir %s: %s\n", paths().data.c_str(), strerror(errno));
+    }
     Presenter p;
-    std::string tefail = env("FUNEOS_DATA_DIR", "/data/funeos") + "/tefail";
-    bool pace = board::kFbTe && access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/nopace").c_str(), F_OK) != 0;
+    std::string tefail = paths().data + "/tefail";
+    bool pace = board::kFbTe && access((paths().dev + "/nopace").c_str(), F_OK) != 0;
     if (pace) {
         int n = 0;
         if (FILE* f = fopen(tefail.c_str(), "r")) {
@@ -7711,13 +7747,13 @@ int main(int argc, char** argv)
 #ifdef FD_BOARD_A105
     bool gpu_depth2 = false;
     {
-        std::string dev = env("FUNEOS_DEV_DIR", "/data/funeos/dev");
+        std::string dev = paths().dev;
         gpu_depth2 = access((dev + "/depth2").c_str(), F_OK) == 0;
         bool third = gpu_depth2 || gl::depth2_any();
         GlConfig gc;
         gc.exe = access((dev + "/funeos-gl").c_str(), F_OK) == 0 ? dev + "/funeos-gl" : "/usr/bin/funeos-gl";
-        gc.data_dir = env("FUNEOS_DATA_DIR", "/data/funeos");
-        gc.run_dir = env("FUNEOS_RUN_DIR", "/tmp/funeos");
+        gc.data_dir = paths().data;
+        gc.run_dir = paths().run;
         gc.debug = access((dev + "/log").c_str(), F_OK) == 0;
         gc.version = FUNEOS_VERSION;
         gc.writer = true;
@@ -7736,20 +7772,18 @@ int main(int argc, char** argv)
     in.open_all(getenv("FUNEOS_TOUCHLOG") != nullptr);
     int64_t at_input = clock_ms(CLOCK_BOOTTIME);
     Markers mk;
-    mk.start(env("FUNEOS_RUN_DIR", "/tmp/funeos"), env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/healthy_s",
-             env("FUNEOS_DATA_DIR", "/data/funeos") + "/clean");
+    mk.start(paths().run, paths().dev + "/healthy_s", paths().data + "/clean");
     mk.stamp("main", at_main);
     mk.stamp("fonts", at_fonts);
     mk.stamp("fb", at_fb);
     mk.stamp("input", at_input);
     MemGate gate;
-    gate.start({"/proc/self", env("FUNEOS_RUN_DIR", "/tmp/funeos"), env("FUNEOS_DEV_DIR", "/data/funeos/dev")},
-               board::kMem.gate_total_kb);
+    gate.start({"/proc/self", paths().run, paths().dev}, board::kMem.gate_total_kb);
     if constexpr (board::kMem.ledger) {
         mem::start_line(mem::meminfo_kb("/proc/meminfo", "MemTotal:"));
         mem::g_fill = env("FUNEOS_FILLCAPS", "0") == "1";
     }
-    bool gate_exit = false;
+    bool gate_exit = false, restarted = false;
 
     int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
     int r1_cycles = atoi(env("FUNEOS_AUTO_R1", "0").c_str());
@@ -7796,7 +7830,7 @@ int main(int argc, char** argv)
     Library library;
     ArtService art;
     TileCache tiles;
-    std::string dev_dir = env("FUNEOS_DEV_DIR", "/data/funeos/dev");
+    std::string dev_dir = paths().dev;
     if (access((dev_dir + "/nofontwork").c_str(), F_OK) != 0 && fonts.start_worker())
         watch(fonts.event_fd());
     fonts.set_copy_need([](const std::string& d) { return card_need(d, kCardFloor, kCardMargin); });
@@ -7804,7 +7838,7 @@ int main(int argc, char** argv)
                    Markers::early_crash(dirs.data + "/runs"));
     library.store().drop_cache = [&fonts] { return fonts.drop_copy(); };
     library.store().dev_bin = dev_dir + "/funeos";
-    bool sys_on = env("FUNEOS_SYS", "0") == "1";
+    bool sys_on = !board::kHosted && env("FUNEOS_SYS", "0") == "1";
     Readers rd;
     rd.library = &library;
     rd.art = &art;
@@ -7825,7 +7859,25 @@ int main(int argc, char** argv)
         }
         rd.hold(HoldKind::Release);
     }
+    std::optional<HostPower> host_power;
+    if constexpr (board::kHosted) {
+        host_power.emplace(BatteryPaths::at("", dev_dir));
+        host_power->read(now_ns() / 1000000);
+        if (host_power->open())
+            watch(host_power->fd());
+    }
     ScanOptions so{dirs.root, dirs.data, dirs.run, env("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
+    int64_t mount_at = 0;
+    MountWatch mount_watch;
+    if constexpr (board::kHosted) {
+        so.require_mount = !dirs.mount.empty();
+        so.mount_root = dirs.mount;
+        mount_watch.start(dirs.mount, is_mount, [&](bool out) {
+            persist.hold(out ? dirs.root + "/" : std::string(), HoldKind::Gone);
+            if (!out)
+                library.rescan();
+        });
+    }
     std::atomic<bool> card_up{false}, mtp_up{false};
     so.card_gen = [&persist, &rd] { return persist.card_writes() + rd.mtp_events.load(); };
     so.card_busy = [&mtp_up] { return mtp_up.load(); };
@@ -7846,9 +7898,13 @@ int main(int argc, char** argv)
     card_up = sys && sys->sd_state() == SdState::Mounted;
     if (library.start(so, &persist, scan_now, sys_on))
         watch(library.event_fd());
+    auto mount_poll = [&] { mount_watch.poll(); };
     art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
                     (uint32_t)proto::imgMaxBytes, kArtistCap);
-    art.set_card(dirs.root);
+    if constexpr (board::kHosted)
+        art.set_card(dirs.root, dirs.data + "/card");
+    else
+        art.set_card(dirs.root);
     if (!getenv("FUNEOS_ART_DIR"))
         dirs.art = art.card_dir() + "/art";
     bool art_up = art.start(dirs.art, dirs.data, &persist);
@@ -7866,7 +7922,7 @@ int main(int argc, char** argv)
     std::unique_ptr<fa::Engine> engine;
     std::unique_ptr<fa::NullSink> null_sink;
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
-    if (env("FUNEOS_NO_AUDIO", "0") == "0" && access((env("FUNEOS_DEV_DIR", "/data/funeos/dev") + "/noaudio").c_str(), F_OK) != 0) {
+    if (env("FUNEOS_NO_AUDIO", "0") == "0" && access((paths().dev + "/noaudio").c_str(), F_OK) != 0) {
         sink = std::make_unique<fa::AlsaSink>(board::kPcmCard, board::kPcmDevice);
         route = std::make_unique<fa::RouteSink>(sink.get(), &bt_pipe);
         mixer = std::make_unique<fa::AlsaMixer>(board::kPcmCard);
@@ -7891,6 +7947,9 @@ int main(int argc, char** argv)
         log_info("funeos: decode start pacing off (dev/nostart)\n");
     }
     Player player(engine.get());
+    PlayingMark playing_mark;
+    if constexpr (board::kHosted)
+        playing_mark.open(dirs.run + "/playing");
     if (engine && engine->event_fd() >= 0)
         watch(engine->event_fd());
     if (player.build_fd() >= 0)
@@ -8103,7 +8162,8 @@ int main(int argc, char** argv)
     int64_t relay_log = 0;
     uint32_t relay_frames = 0, null_frames = 0;
     Backlight light;
-    light.open(env("FUNEOS_BACKLIGHT", (std::string(board::kBacklight) + "/brightness").c_str()));
+    if constexpr (!board::kHosted)
+        light.open(env("FUNEOS_BACKLIGHT", (std::string(board::kBacklight) + "/brightness").c_str()));
     Led led;
     auto led_open = [&] {
         if constexpr (board::kLedKind == board::LedKind::Pwm2)
@@ -8112,10 +8172,11 @@ int main(int argc, char** argv)
         else
             led.open(env("FUNEOS_LED", board::kLed));
     };
-    if (!board::kLateStage)
+    if (!board::kLateStage && !board::kHosted)
         led_open();
     RemoteSw remote_sw;
-    remote_sw.open(env("FUNEOS_REMOTE_SW", board::kRemoteSw), env("FUNEOS_REMOTE_OURS", board::kRemoteOurs));
+    if constexpr (!board::kHosted)
+        remote_sw.open(env("FUNEOS_REMOTE_SW", board::kRemoteSw), env("FUNEOS_REMOTE_OURS", board::kRemoteOurs));
     light.percent(prefs.get().brightness);
     std::string battery = env("FUNEOS_BATTERY", (std::string(board::kBatterySupply) + "/capacity").c_str());
     p.sleep(false);
@@ -8172,6 +8233,8 @@ int main(int argc, char** argv)
         app.set_charge(sys->charge_available());
         app.set_speed_ok(sys->speed_ok());
     }
+    if (host_power)
+        app.set_powered(host_power->powered());
     app.eq_store().attach(&persist, dirs.data, dirs.root);
     rd.eq = &app.eq_store();
     app.playlist_edits().attach(&persist, dirs.root, dirs.data);
@@ -8238,7 +8301,7 @@ int main(int argc, char** argv)
     app.set_play_log(&playlog);
     app.set_card_log(&cardlog);
     app.set_clock([] { return (int64_t)time(nullptr); },
-                  [](int64_t s) { return set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
+                  [](int64_t s) { return !board::kHosted && set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
     app.start(start_ms);
     app.start_icons();
     if (app.search_fd() >= 0)
@@ -8444,7 +8507,7 @@ int main(int argc, char** argv)
         mk.stop();
         sync();
 #ifdef FD_BOARD_A105
-        gl_write_down(env("FUNEOS_DATA_DIR", "/data/funeos"), "/proc/sys/kernel/random/boot_id");
+        gl_write_down(paths().data, "/proc/sys/kernel/random/boot_id");
 #endif
         sys->sd().power_release(3000, sys->power_repair());
         pdown.done();
@@ -8601,6 +8664,8 @@ int main(int argc, char** argv)
     prof::set_main();
     prof_on();
     while (running) {
+        if constexpr (board::kHosted)
+            playing_mark.set(player.playing());
         fonts.set_copy_hold(app.copy_hold());
         in.set_power_immediate(!app.screen_on());
         in.set_power_short(app.lyrics_key());
@@ -8627,6 +8692,8 @@ int main(int argc, char** argv)
             limit(start_ms + secs * 1000);
         if (app.wake_at() >= 0)
             limit(app.wake_at());
+        if (host_power)
+            limit(host_power->due());
 #ifdef FD_BOARD_A105
         int64_t gpu_at = p.gpu_retry_at(!app.animating());
         if (gpu_at >= 0)
@@ -8774,6 +8841,11 @@ int main(int argc, char** argv)
                         gate_exit = true;
                         running = false;
                     }
+                    if constexpr (board::kHosted)
+                        if (nms - mount_at >= 60000) {
+                            mount_at = nms;
+                            mount_poll();
+                        }
                     if constexpr (board::kMem.ledger)
                         if (mem::ten_s_beat()) {
                             mem::line(engine ? engine->read_calls() : 0);
@@ -8891,6 +8963,9 @@ int main(int argc, char** argv)
 #endif
             } else if (sys && fd == sys->fd()) {
                 sys->on_uevent();
+            } else if (host_power && fd == host_power->fd()) {
+                if (host_power->drain(nms))
+                    app.set_powered(host_power->powered());
             } else if (relay_watched && fd == relay.event_fd()) {
                 uac.on_event(nms);
             } else if (wifi && fd == wifi->event_fd()) {
@@ -8963,6 +9038,8 @@ int main(int argc, char** argv)
             prof::src_end(ps);
         }
         app.set_idle_hold(uac.live() || (sys && sys->external_power()));
+        if (host_power && host_power->poll(nms))
+            app.set_powered(host_power->powered());
         if (bt)
             app.set_con_active(bt->con_working(), bt->con_busy());
         in.set_remote(app.prefs().remote);
@@ -9163,6 +9240,7 @@ int main(int argc, char** argv)
         if (running && !powered_off && !app.power_shown() && app.restart_wanted()) {
             mk.restart();
             running = false;
+            restarted = true;
         }
 #ifdef FD_BOARD_A105
         if (running && !powered_off && restore_req) {
@@ -9363,5 +9441,9 @@ int main(int argc, char** argv)
 #endif
     printf("funeos: exit, heartbeat %u, art decoded %u, art peak anon %ld kB\n", mk.seq(), art.decoded(),
            art.peak_anon_kb());
+    if constexpr (board::kHosted) {
+        playing_mark.set(false);
+        return host_exit(gate_exit || restarted, true);
+    }
     return gate_exit ? 3 : 0;
 }

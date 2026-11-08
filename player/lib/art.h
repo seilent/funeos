@@ -400,6 +400,7 @@ public:
     uint32_t backdrops_decoded() const { return bd_decoded_.load(); }
     std::string sizes();
     void set_card(const std::string& root);
+    void set_card(const std::string& root, const std::string& dir);
     void set_card_dir(const std::string& dir);
     std::string card_dir();
     void card_stat();

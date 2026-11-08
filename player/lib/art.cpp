@@ -1731,11 +1731,19 @@ void ArtService::set_screen(bool on)
 
 void ArtService::set_card(const std::string& root)
 {
+    std::string r = root;
+    while (r.size() > 1 && r.back() == '/')
+        r.pop_back();
+    set_card(r, r + "/" + kCardDir);
+}
+
+void ArtService::set_card(const std::string& root, const std::string& dir)
+{
     std::lock_guard<std::mutex> l(mu_);
     card_root_ = root;
     while (card_root_.size() > 1 && card_root_.back() == '/')
         card_root_.pop_back();
-    card_dir_ = want_dir_ = card_root_ + "/" + kCardDir;
+    card_dir_ = want_dir_ = dir;
 }
 
 void ArtService::set_card_dir(const std::string& dir)

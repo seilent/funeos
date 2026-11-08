@@ -165,9 +165,10 @@ void EqPane::build(int64_t now, uint64_t focus)
     else if (store_ && store_->device_preset(p)) {
         out.push_back({ERow::DeletePreset, -1, EqField::Type, "delete preset", ""});
         out.push_back({ERow::RenamePreset, -1, EqField::Type, "rename preset", ""});
-        out.push_back({ERow::ExportPreset, -1, EqField::Type, "export preset", ""});
+        if (!board::kHosted)
+            out.push_back({ERow::ExportPreset, -1, EqField::Type, "export preset", ""});
     }
-    if (store_ && store_->importable(graphic))
+    if (!board::kHosted && store_ && store_->importable(graphic))
         out.push_back({ERow::Import, -1, EqField::Type, "import", ""});
     if (graphic) {
         if (store_->preset(p) != "off" && !store_->preset_missing(p)) {

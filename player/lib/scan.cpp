@@ -398,14 +398,6 @@ int sheet_target(const std::vector<std::pair<std::string, struct stat>>& files, 
     return i;
 }
 
-bool is_mount(const std::string& root)
-{
-    struct stat a, b;
-    if (stat(root.c_str(), &a) != 0 || stat(dir_of(root).c_str(), &b) != 0)
-        return false;
-    return a.st_dev != b.st_dev;
-}
-
 uint64_t new_stamp()
 {
     timespec t;
@@ -1553,7 +1545,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     };
     struct stat rs;
     if (stat(o_.root.c_str(), &rs) != 0 || !S_ISDIR(rs.st_mode) || access(o_.root.c_str(), R_OK | X_OK) != 0 ||
-        (o_.require_mount && !is_mount(o_.root))) {
+        (o_.require_mount && !is_mount(o_.mount_root.empty() ? o_.root : o_.mount_root))) {
         st_.error = o_.root + " not mounted";
         done(ScanStatus::CardOut);
         return nullptr;
@@ -1673,6 +1665,14 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     return snap;
 }
 
+}
+
+bool is_mount(const std::string& root)
+{
+    struct stat a, b;
+    if (stat(root.c_str(), &a) != 0 || stat(dir_of(root).c_str(), &b) != 0)
+        return false;
+    return a.st_dev != b.st_dev;
 }
 
 std::shared_ptr<const Snapshot> scan_library(const ScanOptions& o, const std::shared_ptr<const Snapshot>& old,

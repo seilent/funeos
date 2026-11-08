@@ -164,6 +164,7 @@ constexpr bool kCompanionCleared = false;
 constexpr int kPhoneRingKb = 0;
 constexpr bool kExfatReadOnly = false;
 constexpr const char* kMount = "/var/lib/blockie/data/music";
+constexpr const char* kMountRoot = "/var/lib/blockie/data";
 constexpr const char* kVfatData = "";
 constexpr const char* kCardGroup = "";
 constexpr const char* kCardMask = "";

@@ -24,6 +24,11 @@ int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits);
 
 const char* kPivotNames[] = {"output", "effects", "library", "display", "screens", "power", "connect", "system"};
 static_assert(std::size(kPivotNames) == (size_t)SettingsPage::Pivot::Count);
+constexpr int kDropped = board::kHosted ? (int)SettingsPage::Pivot::Connect : -1;
+
+int shown_of(int p) { return kDropped >= 0 && p > kDropped ? p - 1 : p; }
+
+int pivot_at(int shown) { return kDropped >= 0 && shown >= kDropped ? shown + 1 : shown; }
 const char* kUsbNames[] = {"storage", "dock", "audio", "mtp", "prompt"};
 
 const char* key_sub(SettingsPage::Key k)
@@ -121,7 +126,11 @@ int SettingsPage::pivot_named(const std::string& name)
 
 void SettingsPage::start()
 {
-    chrome_.measure(fonts_, "settings", std::vector<const char*>(kPivotNames, kPivotNames + (int)Pivot::Count));
+    std::vector<const char*> names;
+    for (int i = 0; i < (int)Pivot::Count; i++)
+        if (i != kDropped)
+            names.push_back(kPivotNames[i]);
+    chrome_.measure(fonts_, "settings", names);
     chrome_.set_header_look(tok::page_settingsHeaderX, tok::page_settingsHeaderAlpha);
 }
 
@@ -316,15 +325,20 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     Pivot pv = Pivot::Output;
     auto row = [&](Key k, const char* t, std::string v, bool ro) { out.push_back({pv, k, t, std::move(v), ro}); };
 
-    row(Key::OutputPriority, "priority", priority_shown(prefs_.output_priority), false);
+    constexpr bool host = board::kHosted;
+    if (!host)
+        row(Key::OutputPriority, "priority", priority_shown(prefs_.output_priority), false);
     row(Key::VolumeStep, "volume step", std::to_string(prefs_.volume_step) + "%", false);
     row(Key::MaxVolume, "max volume", std::to_string(prefs_.max_volume), false);
-    row(Key::PowerOnVolume, "power on volume",
-        prefs_.power_on_volume > 0 ? std::to_string(prefs_.power_on_volume) : "last", false);
-    row(Key::Balance, "balance", balance_text(prefs_.balance), false);
+    if (!host) {
+        row(Key::PowerOnVolume, "power on volume",
+            prefs_.power_on_volume > 0 ? std::to_string(prefs_.power_on_volume) : "last", false);
+        row(Key::Balance, "balance", balance_text(prefs_.balance), false);
+    }
     if (board::kHasFullScale && info_.full_scale)
         row(Key::Gain, "gain", gain_word(editing_ && edit_key_ == Key::Gain ? gain_draft_ : prefs_.output_gain), false);
-    row(Key::Filter, "digital filter", board::kFilters[prefs_.filter], false);
+    if (!host)
+        row(Key::Filter, "digital filter", board::kFilters[prefs_.filter], false);
     if (board::kDop)
         row(Key::DsdOutput, "dsd output", prefs_.dsd_output == DsdOutput::Pcm ? "pcm" : "dop", false);
     row(Key::SampleRate, "sample rate",
@@ -342,20 +356,21 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     row(Key::Folders, "library folders", "1 on", true);
     row(Key::Rescan, "rescan library",
         info_.scanning ? "scanning" : std::to_string(info_.songs) + (info_.songs == 1 ? " song" : " songs"), true);
-    if (info_.card_checkable || info_.card_checking)
+    if (!host && (info_.card_checkable || info_.card_checking))
         row(Key::CheckCard, "check card", info_.card_checking ? "checking" : "", true);
-    if (info_.formattable)
+    if (!host && info_.formattable)
         row(Key::Format, "format card", "", true);
     row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
     row(Key::Resume, "resume", resume_word(prefs_.resume), false);
     row(Key::AutoNp, "auto now playing", prefs_.auto_np ? "on" : "off", false);
     pv = Pivot::Display;
-    row(Key::Brightness, "brightness", std::to_string(prefs_.brightness) + "%", false);
-    if (*board::kLed && info_.led)
+    if (!host)
+        row(Key::Brightness, "brightness", std::to_string(prefs_.brightness) + "%", false);
+    if (!host && *board::kLed && info_.led)
         row(Key::Led, "led", led_word(prefs_.led), false);
     row(Key::Accent, "accent", "", false);
     out.back().swatch = true;
-    if (board::kBootLogo)
+    if (!host && board::kBootLogo)
         row(Key::BootLogo, "boot logo", info_.boot_busy ? "converting" : kBootLogoNames[prefs_.boot_logo], false);
     if (board::kHasSize)
         row(Key::Size, "size",
@@ -368,29 +383,34 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);
     pv = Pivot::Screens;
     row(Key::Saver, "saver", saver_mode_word(prefs_.saver_mode), false);
-    row(Key::ScreenLock, "lockscreen", prefs_.screen_lock ? "on" : "off", false);
+    if (!host)
+        row(Key::ScreenLock, "lockscreen", prefs_.screen_lock ? "on" : "off", false);
     row(Key::SaverLyricsScene, "lyrics scene", prefs_.saver_lyrics_scene ? "on" : "off", false);
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
-    row(Key::ArtistPhoto, "artist photo", prefs_.artist_photo ? "on" : "off", false);
+    if (!host)
+        row(Key::ArtistPhoto, "artist photo", prefs_.artist_photo ? "on" : "off", false);
     row(Key::NavBar, "nav bar", prefs_.nav_bar ? "on" : "off", false);
     if (editing_ && edit_key_ == Key::NavBar ? original_.nav_bar : prefs_.nav_bar) {
         row(Key::NavOrder, "nav order", nav_order_shown(prefs_.nav_order), false);
         row(Key::NavButton, "nav button", nav_button_shown(prefs_.nav_button), false);
     }
     pv = Pivot::Power;
-    row(Key::ScreenOff, "screen off after", row_minutes(prefs_.screen_off_s), false);
+    if (!host)
+        row(Key::ScreenOff, "screen off after", row_minutes(prefs_.screen_off_s), false);
     std::string sv = info_.sleep_left > 0 ? std::to_string(info_.sleep_left) + " min left" : "off";
     row(Key::Sleep, "sleep timer", editing_ && edit_key_ == Key::Sleep ? off_or(sleep_draft_, "min") : sv, false);
-    row(Key::Idle, "idle shutdown", off_or(prefs_.idle_min, "min"), false);
-    if (board::kSleep && info_.sleep)
+    if (!host)
+        row(Key::Idle, "idle shutdown", off_or(prefs_.idle_min, "min"), false);
+    if (!host && board::kSleep && info_.sleep)
         row(Key::WhenIdle, "when idle", prefs_.when_idle == WhenIdle::Sleep ? "sleep" : "power off", false);
-    if (*board::kAxpReg && info_.charge)
+    if (!host && *board::kAxpReg && info_.charge)
         row(Key::ChargeLimit, "charge limit", prefs_.charge_limit ? "4.20 v" : "off", false);
-    if (*board::kChargeCurrent && info_.speed)
+    if (!host && *board::kChargeCurrent && info_.speed)
         row(Key::ChargeSpeed, "charge speed",
             prefs_.charge_speed ? std::to_string(prefs_.charge_speed) + " ma" : std::string("normal"), false);
-    row(Key::LockKnob, "lock volume", prefs_.lock_knob ? "on" : "off", false);
-    if (!*board::kHoldSwitch)
+    if (!host)
+        row(Key::LockKnob, "lock volume", prefs_.lock_knob ? "on" : "off", false);
+    if (!host && !*board::kHoldSwitch)
         row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
     if (*board::kHoldSwitch)
         row(Key::Hold, "hold", kHoldNames[(int)prefs_.hold], false);
@@ -401,8 +421,9 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     pv = Pivot::Connect;
     UsbMode um = editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
     bool dock = !board::kUsbCleared || info_.dock_file;
-    row(Key::UsbMode, "usb mode", dock ? "dock" : kUsbNames[(int)um], dock);
-    if (info_.usb_offered)
+    if (!host)
+        row(Key::UsbMode, "usb mode", dock ? "dock" : kUsbNames[(int)um], dock);
+    if (!host && info_.usb_offered)
         row(Key::UsbStorage, "usb storage", "", true);
     if (board::kHasWifi && info_.wifi_saved >= 0)
         row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);
@@ -413,14 +434,15 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         out.back().svc = info_.services[i].id;
     }
     pv = Pivot::System;
-    if (info_.card)
+    if (!host && info_.card)
         row(Key::ExportSettings, "export settings", "", true);
-    if (info_.card && info_.backups)
+    if (!host && info_.card && info_.backups)
         row(Key::ImportSettings, "import settings", "", true);
     std::tm w = local_of(info_.wall);
     char dt[64];
     snprintf(dt, sizeof dt, "%04d-%02d-%02d %02d:%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour, w.tm_min);
-    row(Key::DateTime, "date/time", dt, true);
+    if (!host)
+        row(Key::DateTime, "date/time", dt, true);
     if (board::kCompanionCleared)
         row(Key::Companion, "phone app", prefs_.companion ? "on" : "off", false);
     if (board::kCompanionCleared && prefs_.companion)
@@ -490,9 +512,10 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         focus_ = f < 0 ? nearest((int)rows_.size() - 1, -1) : f;
         prev_focus_ = -1;
     }
-    if (bar_to_ != tops_[(size_t)focus_] || bar_h_to_ != heights_[(size_t)focus_]) {
-        bar_from_ = bar_to_ = tops_[(size_t)focus_];
-        bar_h_from_ = bar_h_to_ = heights_[(size_t)focus_];
+    fx ft = focus_ < 0 ? 0 : tops_[(size_t)focus_], fh = focus_ < 0 ? sz().settingsPitch : heights_[(size_t)focus_];
+    if (bar_to_ != ft || bar_h_to_ != fh) {
+        bar_from_ = bar_to_ = ft;
+        bar_h_from_ = bar_h_to_ = fh;
         bar_start_ = now - 1000000;
     }
     if (editing_ && !keyed_ && (focus_key() != edit_key_ || rows_[(size_t)focus_].read_only)) {
@@ -572,12 +595,11 @@ void SettingsPage::show_pivot(int p, int64_t now)
     scroll_.stop();
     focus_ = s.row;
     build(now, s.key, s.svc);
-    pos64 top = tops_[(size_t)focus_];
-    scroll_.set(std::clamp<pos64>(std::clamp<pos64>(s.off, top + heights_[(size_t)focus_] - view(), top), 0,
-                                  scroll_.limit()));
+    pos64 top = bar_to_;
+    scroll_.set(std::clamp<pos64>(std::clamp<pos64>(s.off, top + bar_h_to_ - view(), top), 0, scroll_.limit()));
     prev_focus_ = -1;
-    bar_from_ = bar_to_ = tops_[(size_t)focus_];
-    bar_h_from_ = bar_h_to_ = heights_[(size_t)focus_];
+    bar_from_ = bar_to_;
+    bar_h_from_ = bar_h_to_;
     bar_start_ = now - 1000000;
     alpha_in_.set(kOne);
     alpha_out_.set(0);
@@ -604,13 +626,15 @@ void SettingsPage::to_top(int64_t now)
 void SettingsPage::switch_pivot(int p, int64_t now)
 {
     p = std::clamp(p, 0, (int)Pivot::Count - 1);
+    if (p == kDropped)
+        p = std::clamp(p + (p > pivot_ ? 1 : -1), 0, (int)Pivot::Count - 1);
     if (p == pivot_)
         return;
     cancel_touch();
     if (!scratch_.px) {
         motion_.end();
         show_pivot(p, now);
-        chrome_.set_active(p);
+        chrome_.set_active(shown_of(p));
         return;
     }
     land();
@@ -625,7 +649,7 @@ void SettingsPage::switch_pivot(int p, int64_t now)
     from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     show_pivot(p, now);
-    chrome_.switch_to(p, now, dir);
+    chrome_.switch_to(shown_of(p), now, dir);
     motion_.begin(now, dir);
 }
 
@@ -637,7 +661,7 @@ bool SettingsPage::focus_on(Key k, int64_t now, const std::string& svc)
             end_edit(true, now);
             motion_.end();
             show_pivot(p, now);
-            chrome_.set_active(pivot_);
+            chrome_.set_active(shown_of(pivot_));
             break;
         }
     int i = row_of(k, svc);
@@ -1681,6 +1705,8 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         if (!touch_tap(down_x_, down_y_, e.x, e.y))
             return Act::None;
         int pv = chrome_.pivot_hit(down_x_, down_y_);
+        if (pv >= 0)
+            pv = pivot_at(pv);
         if (touch_header_ && pv < 0 && !editing_)
             return Act::Back;
         if (touch_header_ || pv >= 0) {

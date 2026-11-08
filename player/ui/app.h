@@ -622,8 +622,12 @@ public:
         scan_good_ = ok;
     }
     void set_sys(SysLink* s) { sys_ = s; }
+    void set_powered(bool p) { host_powered_ = p; }
     void set_prefs(PrefStore* p);
     const Prefs& prefs() const { return prefs_ ? prefs_->get() : local_prefs_; }
+    int off_after_s() const { return board::kHosted ? 0 : prefs().screen_off_s; }
+    int idle_after_min() const { return board::kHosted ? 0 : prefs().idle_min; }
+    bool lock_on() const { return !board::kHosted && prefs().screen_lock; }
     void set_about(std::string version, std::string binary, std::string root)
     {
         version_ = std::move(version);
@@ -2071,7 +2075,7 @@ private:
     uint64_t frame_seq_ = 0, lock_seq_ = 0, full_gen_ = 0, lock_gen_ = 0, lock_sig_ = 0;
     uint32_t lock_sheets_ = 0, lock_unders_ = 0;
     int64_t last_input_ = 0, unplug_at_ = -1, usb_settle_at_ = -1;
-    bool powered_was_ = false;
+    bool powered_was_ = false, host_powered_ = false;
     int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1, slept_ms_ = 0;
     bool idle_hold_ = false, con_active_ = false, con_hold_ = false;
     int holds_ = 0, phone_holds_ = 0, seek_holds_ = 0;

@@ -242,7 +242,7 @@ public:
     bool editing() const { return editing_; }
     int focus_row() const { return focus_; }
     Key key_at(int i) const { return i >= 0 && i < (int)rows_.size() ? rows_[(size_t)i].key : Key::None; }
-    Key focus_key() const { return focus_ < (int)rows_.size() ? rows_[(size_t)focus_].key : Key::None; }
+    Key focus_key() const { return focusable(focus_) ? rows_[(size_t)focus_].key : Key::None; }
     bool focus_on(Key k, int64_t now, const std::string& svc = std::string());
     bool lift_focus(fx y, int64_t now, bool to_top = false);
     Scroll& scroll() { return scroll_; }
@@ -293,7 +293,7 @@ private:
     {
         return r.key == k && (svc.empty() || r.svc == svc);
     }
-    std::string focus_svc() const { return focus_ < (int)rows_.size() ? rows_[(size_t)focus_].svc : std::string(); }
+    std::string focus_svc() const { return focusable(focus_) ? rows_[(size_t)focus_].svc : std::string(); }
     Swap& swap_of(const SRow& r) { return r.key == Key::Service ? svc_swaps_[r.svc] : swaps_[(int)r.key]; }
     void build(int64_t now) { build(now, focus_key(), focus_svc()); }
     void build(int64_t now, Key keep, const std::string& keep_svc = std::string());

@@ -5755,7 +5755,7 @@ void App::open_dialog(DialogKind k, const char* title, std::vector<std::string> 
 
 void App::open_power(int64_t now)
 {
-    if (!page_settled() || over_ != Over::None)
+    if (board::kHosted || !page_settled() || over_ != Over::None)
         return;
     std::vector<std::string> items = {"screen off", "suspend", "power off"};
     if (!board::kSleep || !sleep_facts_.flag)
@@ -6305,10 +6305,10 @@ const Playlist* App::shown_list(const std::string& source) const
 bool App::saver_armed() const
 {
     bool charge = prefs().saver_mode == SaverMode::Charge;
-    bool usb_wait = prefs().usb_mode == UsbMode::Prompt && (usb_pending_ || now_ < usb_settle_at_);
+    bool usb_wait = !board::kHosted && prefs().usb_mode == UsbMode::Prompt && (usb_pending_ || now_ < usb_settle_at_);
     return player_ && (player_->playing() || phone_.active) && prefs().saver_mode != SaverMode::Off &&
-           (!charge || (sys_ && sys_->powered() && !usb_wait)) &&
-           (prefs().screen_off_s == 0 || (int64_t)prefs().screen_off_s * 1000 > saver_after_ms_) && !off_ && !po_ &&
+           (!charge || ((sys_ ? sys_->powered() : host_powered_) && !usb_wait)) &&
+           (off_after_s() == 0 || (int64_t)off_after_s() * 1000 > saver_after_ms_) && !off_ && !po_ &&
            over_ == Over::None && page_settled() && !storage_ && !saver_.visible(now_) && !kbd_.active() &&
            !screen_hold(now_) && !(phase_ == Phase::Page && top() == PageId::Rescan) && !lock_shown_ && holds_ == 0 &&
            seek_dir_ == 0 && !finger_ && !(phase_ == Phase::Np && np_.lyrics_shown());
@@ -11146,12 +11146,13 @@ void App::power_tick(int64_t now)
         sleep_at_ = -1;
         if (player_)
             player_->pause();
-        sleep_off_at_ = now + kSleepFadeMs;
+        if (!board::kHosted)
+            sleep_off_at_ = now + kSleepFadeMs;
     }
     if ((player_ && player_->playing()) || phone_.active || idle_hold_ || con_hold_ || hub_.scanning() ||
         (sys_ && (sys_->formatting() || sys_->card_changing() || sys_->card_run())))
         idle_from_ = now;
-    int64_t idle_ms = (int64_t)prefs().idle_min * 60000;
+    int64_t idle_ms = (int64_t)idle_after_min() * 60000;
     if (idle_ms <= 0 || sleep_off_at_ >= 0)
         return;
     int64_t start = idle_start();
@@ -11198,8 +11199,8 @@ int64_t App::sleep_alarm_ms(int64_t now, bool* timer) const
 {
     int64_t at = -1;
     bool t = false;
-    if (prefs().idle_min > 0)
-        at = idle_start() + (int64_t)prefs().idle_min * 60000;
+    if (idle_after_min() > 0)
+        at = idle_start() + (int64_t)idle_after_min() * 60000;
     if (sleep_at_ >= 0 && (at < 0 || sleep_at_ <= at)) {
         at = sleep_at_;
         t = true;
@@ -13692,7 +13693,7 @@ void App::warm_track(uint32_t t, uint32_t ahead, Need n, bool toast)
     np_.warm(v.artist, v.album, v.title, next, l);
     Hub::warm_track(v.title, v.artist, l);
     VolumeHud::warm(v.artist, v.title, l);
-    if (prefs().screen_lock)
+    if (lock_on())
         LockPage::warm(v.title, v.artist, v.album, l);
     warm_list(std::move(l), n);
 }
@@ -14445,7 +14446,7 @@ void App::tick_at(int64_t now)
     if (screen_held_ && !hold_now)
         last_input_ = now;
     screen_held_ = hold_now;
-    bool powered = sys_ && sys_->powered();
+    bool powered = sys_ ? sys_->powered() : host_powered_;
     if (powered && !powered_was_)
         usb_settle_at_ = now + kUsbHostMs;
     if (saver_.shown() && prefs().saver_mode == SaverMode::Charge && !powered) {
@@ -14497,7 +14498,7 @@ void App::tick_at(int64_t now)
         status_percent_ = prefs().battery_percent;
         status_volume_ = vol;
     }
-    int64_t off_ms = (int64_t)prefs().screen_off_s * 1000;
+    int64_t off_ms = (int64_t)off_after_s() * 1000;
     if (!off_ && !po_ && off_ms > 0 && now - screen_off_from() >= off_ms && !screen_hold(now))
         screen_off(now);
     if (phase_ == Phase::Page && top() == PageId::Settings)
@@ -14604,8 +14605,8 @@ int64_t App::wake_step() const
         take(seek_next_);
     if (nav_rep_ && !off_)
         take(nav_rep_at_);
-    if (!off_ && !po_ && prefs().screen_off_s > 0 && !screen_hold(now_))
-        take(screen_off_from() + (int64_t)prefs().screen_off_s * 1000);
+    if (!off_ && !po_ && off_after_s() > 0 && !screen_hold(now_))
+        take(screen_off_from() + (int64_t)off_after_s() * 1000);
     if (!off_ && !po_)
         take(code_end(now_));
     if (saver_armed())
@@ -14669,8 +14670,8 @@ int64_t App::wake_step() const
         if (sleep_at_ > now_)
             take(now_ + (sleep_at_ - now_) % 1000);
     }
-    if (prefs().idle_min > 0) {
-        int64_t end = idle_start() + (int64_t)prefs().idle_min * 60000;
+    if (idle_after_min() > 0) {
+        int64_t end = idle_start() + (int64_t)idle_after_min() * 60000;
         take(end - kIdleWarnMs);
         take(end);
     }
@@ -15320,6 +15321,8 @@ PullDown::Info App::pulldown_info(int64_t now) const
     if (player_)
         track_text(i.artist, i.title);
     i.np = np_target();
+    i.has_bt = !board::kHosted;
+    i.has_light = !board::kHosted;
     return i;
 }
 
@@ -15696,7 +15699,7 @@ void App::screen_off(int64_t now)
     reset_presses();
     land_saver();
     saver_touch_ = false;
-    lock_armed_ = prefs().screen_lock;
+    lock_armed_ = lock_on();
     bool locked = lock_shown_;
     lock_shown_ = false;
     lock_.rest();
@@ -15739,7 +15742,7 @@ void App::wake(int64_t now)
         if (b->t0 >= 0)
             b->t0 += now - off_at_;
     full_redraw();
-    if (lock_armed_ && prefs().screen_lock && !storage_)
+    if (lock_armed_ && lock_on() && !storage_)
         lock_show(now);
     if (over_ != Over::None) {
         over_dirty_ = true;

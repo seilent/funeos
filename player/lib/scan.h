@@ -31,9 +31,12 @@ struct ScanOptions {
     bool raw_partial = true;
     size_t raw_touched_max = 4096;
     std::string writer_mark;
+    std::string mount_root;
 };
 
 enum class ScanStatus { Done, CardOut, Failed };
+
+bool is_mount(const std::string& root);
 
 using AlbumMoves = std::vector<std::pair<uint64_t, uint64_t>>;
 

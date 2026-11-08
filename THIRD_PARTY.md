@@ -96,7 +96,7 @@ scanner from source and runs it on the build host; the scanner ships nowhere.
 `player/bt/build.sh source DIR` writes the three LDAC tarballs (`git archive`, `gzip -n`), copies the other source
 assets of `bluetoothd` and `bluealsad` and prints their sha256.
 
-## umtprd (`/usr/bin/umtprd`, TempoTec V1, HiBy R1 and Sony NW-A105)
+## umtprd (`/usr/bin/umtprd`, TempoTec V1, HiBy R1 and Sony NW-A105; the `pb` build Blockie ships)
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|

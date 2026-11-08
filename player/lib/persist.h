@@ -46,6 +46,7 @@ public:
     void gate(int jobs);
     void set_card_gate(std::function<bool()> begin, std::function<void()> end);
     void set_card_root(const std::string& root) { card_root_ = root; }
+    void set_wrote(std::function<void(const std::string&)> f) { wrote_ = std::move(f); }
     uint64_t card_writes() const { return card_writes_.load(); }
     size_t queued();
 
@@ -85,6 +86,7 @@ private:
     std::atomic<uint32_t> gen_{0}, ack_{0};
     std::atomic<uint32_t> card_writes_{0};
     std::string card_root_;
+    std::function<void(const std::string&)> wrote_;
     std::atomic<pid_t> tid_{0};
 };
 

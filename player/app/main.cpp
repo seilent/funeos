@@ -41,6 +41,7 @@
 #include "../lib/library.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
+#include "../lib/watch.h"
 #include "../link/server.h"
 #include "../net/net.h"
 #include "../net/wifi.h"
@@ -7842,8 +7843,14 @@ int main(int argc, char** argv)
 
     Paths dirs = paths();
     remove_tmp(dirs.data);
+    LibWatch lib_watch;
     Persist persist;
     persist.set_card_root(dirs.root);
+    if constexpr (board::kHosted)
+        persist.set_wrote([&lib_watch, root = dirs.root + "/"](const std::string& f) {
+            if (f.compare(0, root.size(), root) == 0)
+                lib_watch.wrote(f);
+        });
     persist.start();
     Library library;
     ArtService art;
@@ -7886,14 +7893,27 @@ int main(int argc, char** argv)
     }
     ScanOptions so{dirs.root, dirs.data, dirs.run, env("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
     int64_t mount_at = 0;
+    auto watch_library = [&] {
+        int64_t t = clock_ms(CLOCK_MONOTONIC);
+        if (!lib_watch.start(dirs.root, dirs.data, t))
+            return;
+        if (lib_watch.fd() >= 0)
+            watch(lib_watch.fd());
+        log_info("funeos: library watch on %zu dirs in %lld ms%s\n", lib_watch.watches(),
+                 (long long)(clock_ms(CLOCK_MONOTONIC) - t), lib_watch.out_of_watches() ? ", out of watches" : "");
+    };
     MountWatch mount_watch;
     if constexpr (board::kHosted) {
         so.require_mount = !dirs.mount.empty();
         so.mount_root = dirs.mount;
         mount_watch.start(dirs.mount, is_mount, [&](bool out) {
             persist.hold(out ? dirs.root + "/" : std::string(), HoldKind::Gone);
-            if (!out)
+            if (out) {
+                lib_watch.stop();
+            } else {
+                watch_library();
                 library.rescan();
+            }
         });
     }
     std::atomic<bool> card_up{false}, mtp_up{false};
@@ -7914,6 +7934,9 @@ int main(int argc, char** argv)
     }
     bool scan_now = env("FUNEOS_NO_SCAN", "0") == "0";
     card_up = sys && sys->sd_state() == SdState::Mounted;
+    if constexpr (board::kHosted)
+        if (!mount_watch.out())
+            watch_library();
     if (library.start(so, &persist, scan_now, sys_on))
         watch(library.event_fd());
     auto mount_poll = [&] { mount_watch.poll(); };
@@ -8784,6 +8807,8 @@ int main(int argc, char** argv)
             limit(bt_link.next_at(nms));
         if (late.next_at() >= 0)
             limit(late.next_at());
+        if (lib_watch.next_at() >= 0)
+            limit(lib_watch.next_at());
         if (sleep_loop && sleep_loop->busy())
             limit(nms + 20);
         if constexpr (board::kCpuBoost)
@@ -8911,6 +8936,8 @@ int main(int argc, char** argv)
                 if (pad >= 0)
                     watch(pad);
 #endif
+            } else if (fd == lib_watch.fd()) {
+                lib_watch.read(nms);
             } else if (fd == p.event_fd()) {
                 uint64_t x;
                 if (read(fd, &x, sizeof x) > 0)
@@ -9147,6 +9174,7 @@ int main(int argc, char** argv)
                 app.set_background(p.background(), nms);
                 if (!app.background()) {
                     mount_poll();
+                    lib_watch.activation(nms);
                     want_frame = true;
                 }
             }
@@ -9155,6 +9183,16 @@ int main(int argc, char** argv)
         }
         in.set_gate(p.activated() && !p.background(), false, nms);
 #endif
+        if (lib_watch.on()) {
+            std::vector<std::string> changed;
+            bool all = false;
+            if (lib_watch.take(changed, all, nms)) {
+                rd.mtp_paths(changed, all);
+                if constexpr (board::kHosted)
+                    if (all)
+                        mount_poll();
+            }
+        }
         app.set_idle_hold(uac.live() || (sys && sys->external_power()));
         if (host_power && host_power->poll(nms))
             app.set_powered(host_power->powered());

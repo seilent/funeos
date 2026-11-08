@@ -7,7 +7,7 @@ cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 out=${FUNEOS_MTP_OUT:-$here/out}
 what=${1:-all}
 arch=mips
-[[ ${BOARD:-} == a105 ]] && arch=a64
+[[ ${BOARD:-} == a105 || ${BOARD:-} == pb ]] && arch=a64
 
 umtp=umtprd-1.8.1
 umtp_url=https://github.com/viveris/uMTP-Responder/archive/refs/tags/$umtp.tar.gz
@@ -89,8 +89,19 @@ build() {
     echo "mtp/build.sh: $out/$target/umtprd $(wc -c < "$out/$target/umtprd") bytes"
 }
 
+conf_keys() {
+    local conf=$here/../../build/pb/umtprd.conf k rest bad=0
+    [[ -f $conf ]] || return 0
+    while read -r k rest; do
+        [[ -n $k ]] || continue
+        grep -qF "{\"$k\"," "$src/src/mtp_cfg.c" || { echo "mtp/build.sh: $conf names $k, no umtprd keyword" >&2; bad=1; }
+    done < "$conf"
+    return "$bad"
+}
+
 run_tests() {
     local target=$1 tmp=${TMPDIR:-/tmp}
+    conf_keys
     "$out/$target/name_test"
     "$out/$target/op_test" "$out/$target/umtprd" "$tmp" "$out/$target/fault_io.so"
 }

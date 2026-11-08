@@ -405,6 +405,8 @@ void Persist::run()
             errno = 0;
             ok = mkdirs(dir_of(j.path)) && write_atomic(j.path, j.segs, j.tmp);
             int err = errno;
+            if (ok && wrote_)
+                wrote_(j.path);
             if (ok && !rofs_.empty()) {
                 rofs_.erase(std::remove(rofs_.begin(), rofs_.end(), fs_dev(j.path)), rofs_.end());
             } else if (!ok && err != EROFS) {

@@ -98,6 +98,7 @@ Captured on the AP80.
 - The player shows as fune v1, fune r1 or fune ap80 over USB, MTP and Bluetooth, and as fune-v1 or fune-r1 on Wi-Fi
 - USB storage. A plug asks: USB storage, MTP (TempoTec V1 and HiBy R1), USB audio or cancel. Settings > Connect > USB mode > Prompt, or Storage to go straight in
 - MTP on the TempoTec V1 and the HiBy R1: the card stays on the player and keeps playing. Settings > Connect > USB mode > MTP, or MTP in the plug dialog. A plug in MTP mode reconnects once
+- MTP on the Pocket Block: Blockie runs umtprd from `build/pb/umtprd.conf` on `music/`; files added over MTP show in the library about 2 s after the copy ends
 - USB DAC page (TempoTec V1, HiBy R1): host rate and EQ, gain, USB DAC feedback and output (jack or Bluetooth headset). Settings > Connect > USB mode > Audio
 - Each SD card keeps its own library, queue, history and pins. With no card the lists show NO CARD
 - A card insert shows MOUNTING SD CARD until its library is loaded, a new card until its first scan ends. At power on a known card opens on the home screen

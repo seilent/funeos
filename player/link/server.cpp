@@ -212,7 +212,7 @@ uint8_t LinkServer::rev_code(const LinkBody& b, bool list, bool need)
 
 void LinkServer::tick(Peer& p, int64_t now)
 {
-    bool held = art_ && art_->push_backlog() > kLinkQueueBytes;
+    bool held = (art_ && art_->push_backlog() > kLinkQueueBytes) || app_held(p);
     if (held == p.s->reading())
         log_info("funeos: companion read %s at %lld ms, backlog %zu\n", held ? "held" : "resumed",
                  (long long)clock_ms(CLOCK_MONOTONIC), art_ ? art_->push_backlog() : (size_t)0);
@@ -552,6 +552,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return svc_ask(*p, c, now);
     if (c.type >= m::UPD_BEGIN && c.type <= m::UPD_ABORT)
         return update(*p, c, now);
+    if (c.type >= m::APP_BEGIN && c.type <= m::APP_STATE)
+        return app_cmd(*p, c, now);
     if (library(*p, c, now))
         return;
     if (play_log(*p, c, now))

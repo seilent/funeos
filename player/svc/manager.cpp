@@ -1324,6 +1324,7 @@ bool SvcManager::start(int64_t now)
     writer_ = std::thread([this] { writer_loop(); });
     io_ = std::thread([this] { io_loop(); });
     hash_ = std::thread([this] { hash_loop(); });
+    stage_thread_ = std::thread([this] { stage_loop(); });
     started_ = true;
     for (const auto& [b, n] : {std::pair<int, int>{o_.uid_base, o_.uid_count}, {o_.uid_base2, o_.uid_count2}})
         for (int u = b; u < b + n; u++)
@@ -1382,11 +1383,15 @@ void SvcManager::shutdown(int bound_ms)
     }
     jcv_.notify_all();
     hcv_.notify_all();
+    scv_.notify_all();
     wake_writer();
     if (io_.joinable())
         io_.join();
     if (hash_.joinable())
         hash_.join();
+    if (stage_thread_.joinable())
+        stage_thread_.join();
+    stager_.close();
     if (writer_.joinable())
         writer_.join();
     for (Done& d : done_) {
@@ -1844,7 +1849,28 @@ void SvcManager::card_ready(bool mounted)
         return;
     card_mounted_ = mounted;
     card_io();
+    if (!mounted)
+        stage_lost();
     push_envs();
+}
+
+void SvcManager::stage_lost()
+{
+    if (!stage_.open && !stage_.ending && !stage_jobs_)
+        return;
+    if (stage_.open && stage_.fault == SvcStageErr::Ok)
+        stage_.fault = SvcStageErr::NoCard;
+    if (stage_.checking)
+        stage_lost_ = true;
+    if (stage_.ending || stage_.opening) {
+        stage_.ending = stage_.opening = false;
+        stage_.err = SvcStageErr::NoCard;
+        stage_.word = svc_stage_error_name(SvcStageErr::NoCard);
+    }
+    Job j;
+    j.kind = Job::StageDrop;
+    if (post(std::move(j)))
+        stage_jobs_++;
 }
 
 void SvcManager::card_hold()
@@ -1852,6 +1878,7 @@ void SvcManager::card_hold()
     holding_ = true;
     io_card_ = false;
     holds_++;
+    stage_lost();
     for (auto& e : slots_) {
         logout_drop(e.first, e.second, false);
         e.second.dl_known = false;
@@ -1875,7 +1902,7 @@ bool SvcManager::card_held()
 {
     if (!started_ || !holding_ || down_)
         return true;
-    if (!runs_.empty() || sweeps_out_ > 0 || !live_uids_.empty())
+    if (!runs_.empty() || sweeps_out_ > 0 || !live_uids_.empty() || stage_jobs_)
         return false;
     return retired_.empty() && close_done_ >= close_posted_ && hclose_done_ >= hclose_posted_;
 }
@@ -3611,6 +3638,15 @@ bool SvcManager::post(Job j)
 {
     if (down_)
         return false;
+    if (j.kind == Job::StageBegin || j.kind == Job::StageData || j.kind == Job::StageEnd ||
+        j.kind == Job::StageDrop) {
+        {
+            std::lock_guard<std::mutex> l(jmu_);
+            sjobs_.push_back(std::move(j));
+        }
+        scv_.notify_one();
+        return true;
+    }
     if (j.kind == Job::Verify || j.kind == Job::HashClose || j.kind == Job::Scan || j.kind == Job::Install ||
         j.kind == Job::Remove || j.kind == Job::Check) {
         {
@@ -3657,7 +3693,7 @@ bool SvcManager::post(Job j)
                                                 "events", "prefs",   "art",       "artload",  "artdrop",
                                                 "pending", "forgetstep", "keystxt", "keysdel", "hashclose",
                                                 "scan", "install", "remove", "check", "storecopy", "storedrop",
-                                                "storerestore"};
+                                                "storerestore", "stagebegin", "stagedata", "stageend", "stagedrop"};
             static_assert(sizeof names / sizeof names[0] == Job::Count, "a name for every job kind");
             io_peak_ = n;
             io_peak_kinds_.clear();
@@ -4012,6 +4048,10 @@ void SvcManager::take_done(int64_t now)
         case Job::StoreCopy:
         case Job::StoreDrop:
         case Job::StoreRestore:
+        case Job::StageBegin:
+        case Job::StageData:
+        case Job::StageEnd:
+        case Job::StageDrop:
             apps_done(d, now);
             break;
         case Job::Events:
@@ -4483,6 +4523,58 @@ void SvcManager::hash_loop()
         }
         deliver(std::move(d));
     }
+}
+
+void SvcManager::stage_loop()
+{
+    prctl(PR_SET_NAME, "fd-svcstage", 0, 0, 0);
+    lower_priority(10, false);
+    while (true) {
+        Job j;
+        {
+            std::unique_lock<std::mutex> l(jmu_);
+            scv_.wait(l, [&] { return quit_.load() || !sjobs_.empty(); });
+            if (sjobs_.empty())
+                break;
+            j = std::move(sjobs_.front());
+            sjobs_.pop_front();
+        }
+        Done d;
+        d.kind = j.kind;
+        d.gen = j.gen;
+        d.id = j.id;
+        stage_io(j, d);
+        deliver(std::move(d));
+    }
+}
+
+void SvcManager::stage_io(Job& j, Done& d)
+{
+    if (j.kind == Job::StageBegin) {
+        uint64_t have = 0;
+        d.stage = !io_card_.load() || io_key() != j.key
+                      ? SvcStageErr::NoCard
+                      : stager_.begin(j.card_dir, SvcStage::Link, j.claim, ops_->free_bytes(j.card_dir), kSvcBundleMax,
+                                      have);
+        d.written = have;
+        return;
+    }
+    if (j.kind == Job::StageData) {
+        d.size = j.blob.size();
+        d.stage = !io_card_.load() || io_key() != j.key ? SvcStageErr::NoCard
+                                                        : stager_.write(j.size, j.blob.data(), j.blob.size());
+        d.written = stager_.have();
+        return;
+    }
+    if (j.kind == Job::StageEnd) {
+        d.stage = stager_.end();
+        d.written = stager_.have();
+        stager_.close();
+        return;
+    }
+    stager_.close();
+    if (j.all && !j.card_dir.empty() && io_card_.load() && io_key() == j.key)
+        SvcStager::drop(j.card_dir, SvcStage::Link);
 }
 
 void SvcManager::wake_writer()
@@ -5482,6 +5574,8 @@ SvcKeysResult SvcManager::keys_set(const std::string& id, uint32_t session,
     const SvcManifest* m = svc_id_ok(id) ? manifest(id) : nullptr;
     if (started_ && !down_ && !enabled_)
         return refuse(SvcKeysResult::Off);
+    if (started_ && !down_ && !m && svc_id_ok(id))
+        return refuse(SvcKeysResult::Absent);
     if (!started_ || down_ || !m || !m->can(sp::val::CAP::secrets) || kv.empty())
         return refuse(SvcKeysResult::BadValue);
     std::set<std::string> names;
@@ -6709,8 +6803,11 @@ void SvcManager::apps_done(Done& d, int64_t now)
             res.short_by = d.need > have ? d.need - have : 0;
             res.prune_floor = d.room_floor;
         }
-        if (it != pends_.end() && it->second.staged)
-            SvcStager::drop(dir_of(card_dir_), SvcStage::Link);
+        if (it != pends_.end() && it->second.staged) {
+            stage_unlink();
+            stage_result(d.id, it->second.claim.version, res.ok ? SvcStageEnd::Installed : SvcStageEnd::Refused,
+                         res.word, it->second.stage);
+        }
         pend_erase(d.id);
         slot(d.id).retry_at = now;
         if (!res.ok && d.hold) {
@@ -6782,16 +6879,85 @@ void SvcManager::apps_done(Done& d, int64_t now)
         rev_++;
         break;
     }
+    case Job::StageBegin:
+        stage_jobs_--;
+        if (!stage_.opening)
+            break;
+        stage_.opening = false;
+        if (d.stage != SvcStageErr::Ok) {
+            stage_.err = d.stage;
+            stage_.word = svc_stage_error_name(d.stage);
+            log_info("funeos: svc: %s stage %u not opened, %s\n", stage_claim_.id.c_str(), stage_.seq,
+                     stage_.word.c_str());
+        } else {
+            stage_.open = true;
+            stage_.have = d.written;
+            stage_next_ = d.written;
+            log_info("funeos: svc: %s stage %u open at %llu\n", stage_claim_.id.c_str(), stage_.seq,
+                     (unsigned long long)d.written);
+        }
+        rev_++;
+        break;
+    case Job::StageData:
+        stage_jobs_--;
+        stage_.queued -= (uint32_t)std::min<uint64_t>(d.size, stage_.queued);
+        if (stage_.open)
+            stage_.have = d.written;
+        if (d.stage != SvcStageErr::Ok && stage_.open && stage_.fault == SvcStageErr::Ok)
+            stage_.fault = d.stage;
+        rev_++;
+        break;
+    case Job::StageEnd: {
+        stage_jobs_--;
+        if (!stage_.ending)
+            break;
+        stage_.have = d.written;
+        if (d.stage != SvcStageErr::Ok) {
+            stage_.ending = false;
+            stage_.err = d.stage;
+            stage_.word = svc_stage_error_name(d.stage);
+            log_info("funeos: svc: %s stage %u not ended, %s\n", stage_claim_.id.c_str(), stage_.seq,
+                     stage_.word.c_str());
+            rev_++;
+            break;
+        }
+        stage_.checking = true;
+        Job j;
+        j.kind = Job::Check;
+        j.id = stage_claim_.id;
+        j.key = card_key_;
+        j.claim = stage_claim_;
+        j.text = SvcStager::path(dir_of(card_dir_), SvcStage::Link);
+        post(std::move(j));
+        break;
+    }
+    case Job::StageDrop:
+        stage_jobs_--;
+        break;
     case Job::Check: {
+        stage_.ending = stage_.checking = false;
+        if (holding_ || !card_ok() || stage_lost_ || d.key != card_key_) {
+            stage_.err = SvcStageErr::NoCard;
+            stage_.word = svc_stage_error_name(SvcStageErr::NoCard);
+            log_info("funeos: svc: %s stage %u not checked, %s\n", stage_claim_.id.c_str(), stage_.seq,
+                     stage_.word.c_str());
+            rev_++;
+            break;
+        }
         if (d.sig != SvcSig::Ok) {
-            SvcStager::drop(dir_of(card_dir_), SvcStage::Link);
+            stage_unlink();
             SvcInstallResult res;
             res.id = d.id;
             res.word = install_word(d.sig);
+            stage_.word = res.word;
+            stage_.sig = d.sig;
+            log_info("funeos: svc: %s stage %u refused, %s\n", d.id.c_str(), stage_.seq, res.word.c_str());
+            stage_result(d.id, stage_claim_.version, SvcStageEnd::Refused, res.word, stage_.seq);
             installs_out_.push_back(std::move(res));
             rev_++;
             break;
         }
+        stage_.asked = true;
         SvcAsk a;
         a.id = d.id;
         a.name = d.name;
@@ -6801,7 +6967,9 @@ void SvcManager::apps_done(Done& d, int64_t now)
         memcpy(a.key, d.key_id, sig::kIdLen);
         a.until = now + o_.confirm_ms;
         a.store_format = d.store_format;
+        a.stage = stage_.seq;
         asks_.push_back(a);
+        log_info("funeos: svc: %s stage %u version %u checked, asks\n", a.id.c_str(), a.stage, a.version);
         rev_++;
         break;
     }
@@ -6819,6 +6987,8 @@ void SvcManager::apps_done(Done& d, int64_t now)
             res.id = d.id;
             res.file = it->second.file;
             res.word = "io";
+            if (it->second.staged)
+                stage_result(d.id, it->second.claim.version, SvcStageEnd::Refused, res.word, it->second.stage);
             installs_out_.push_back(std::move(res));
             pend_erase(d.id);
             slot(d.id).retry_at = now;
@@ -6889,7 +7059,9 @@ void SvcManager::apps_poll(int64_t now)
     size_t n = asks_.size();
     for (auto it = asks_.begin(); it != asks_.end();)
         if (now >= it->until) {
-            SvcStager::drop(dir_of(card_dir_), SvcStage::Link);
+            stage_unlink();
+            stage_.asked = false;
+            stage_result(it->id, it->version, SvcStageEnd::Declined, "expired", it->stage);
             it = asks_.erase(it);
         } else {
             ++it;
@@ -6914,6 +7086,8 @@ void SvcManager::apps_poll(int64_t now)
             p.due_at = now;
             if (h != hubs_.end())
                 h->second->hold(true);
+            if (p.staged && r)
+                stage_result(id, p.claim.version, SvcStageEnd::UpdatePending, "update pending", p.stage);
             rev_++;
         }
         bool open = h != hubs_.end() && h->second->wanting() > 0;
@@ -7043,47 +7217,137 @@ bool SvcManager::app_icon(const std::string& id, std::string& png) const
     return o_.installs && installed_ids_.count(id) && o_.installs->icon(id, png);
 }
 
-SvcStageErr SvcManager::stage_begin(const SvcClaim& c, uint64_t& have)
+SvcStageErr SvcManager::stage_begin(const SvcClaim& c)
 {
-    have = 0;
     if (!o_.installs || !card_ok() || card_dir_.empty())
         return SvcStageErr::NoCard;
     bool pend = std::any_of(pends_.begin(), pends_.end(), [](const auto& e) { return e.second.staged; });
-    if (stager_.active() || !asks_.empty() || pend)
+    if (stage_.opening || stage_.open || stage_.ending || stage_.checking || stage_jobs_ || !asks_.empty() || pend)
         return SvcStageErr::Busy;
-    std::string root = dir_of(card_dir_);
-    return stager_.begin(root, SvcStage::Link, c, ops_->free_bytes(root), kSvcBundleMax, have);
+    Job j;
+    j.kind = Job::StageBegin;
+    j.claim = c;
+    j.key = card_key_;
+    j.card_dir = dir_of(card_dir_);
+    if (!post(std::move(j)))
+        return SvcStageErr::Io;
+    stage_jobs_++;
+    stage_ = SvcStageView();
+    stage_lost_ = false;
+    stage_.opening = true;
+    stage_.seq = ++stage_seq_;
+    stage_claim_ = c;
+    return SvcStageErr::Ok;
 }
 
 SvcStageErr SvcManager::stage_data(uint64_t off, const uint8_t* p, size_t n)
 {
-    return stager_.active() ? stager_.write(off, p, n) : SvcStageErr::Claim;
+    if (!stage_.open)
+        return SvcStageErr::Claim;
+    if (stage_.fault != SvcStageErr::Ok)
+        return stage_.fault;
+    if (off != stage_next_ || n > stage_claim_.size - off)
+        return SvcStageErr::Offset;
+    if ((uint64_t)stage_.queued + n > kSvcStageQueueMax)
+        return SvcStageErr::Queue;
+    Job j;
+    j.kind = Job::StageData;
+    j.size = off;
+    j.key = card_key_;
+    j.blob.assign(p, p + n);
+    if (!post(std::move(j)))
+        return SvcStageErr::Io;
+    stage_jobs_++;
+    stage_.queued += (uint32_t)n;
+    stage_next_ = off + n;
+    return SvcStageErr::Ok;
 }
 
 SvcStageErr SvcManager::stage_end(int64_t)
 {
-    if (!stager_.active())
+    if (!stage_.open)
         return SvcStageErr::Claim;
-    SvcClaim c = stager_.claim();
-    SvcStageErr e = stager_.end();
-    stager_.close();
-    if (e != SvcStageErr::Ok)
-        return e;
+    if (stage_.fault != SvcStageErr::Ok)
+        return stage_.fault;
+    if (stage_next_ != stage_claim_.size)
+        return SvcStageErr::Offset;
     Job j;
-    j.kind = Job::Check;
-    j.id = c.id;
-    j.key = card_key_;
-    j.claim = c;
-    j.text = SvcStager::path(dir_of(card_dir_), SvcStage::Link);
-    post(std::move(j));
+    j.kind = Job::StageEnd;
+    if (!post(std::move(j)))
+        return SvcStageErr::Io;
+    stage_jobs_++;
+    stage_.open = false;
+    stage_.ending = true;
     return SvcStageErr::Ok;
 }
 
-void SvcManager::stage_abort()
+void SvcManager::stage_drop(bool all)
 {
-    stager_.close();
-    if (!card_dir_.empty())
-        SvcStager::drop(dir_of(card_dir_), SvcStage::Link);
+    bool live = stage_.opening || stage_.open || stage_.ending || stage_jobs_, checking = stage_.checking;
+    uint32_t seq = stage_.seq;
+    stage_ = SvcStageView();
+    stage_.checking = checking;
+    if (checking)
+        stage_.seq = seq;
+    if (!live) {
+        if (all)
+            stage_unlink();
+        return;
+    }
+    Job j;
+    j.kind = Job::StageDrop;
+    j.all = all && card_ok();
+    j.key = card_key_;
+    j.card_dir = card_dir_.empty() ? std::string() : dir_of(card_dir_);
+    if (post(std::move(j)))
+        stage_jobs_++;
+}
+
+void SvcManager::stage_unlink()
+{
+    if (!card_ok() || card_dir_.empty())
+        return;
+    Job j;
+    j.kind = Job::StageDrop;
+    j.all = true;
+    j.key = card_key_;
+    j.card_dir = dir_of(card_dir_);
+    if (post(std::move(j)))
+        stage_jobs_++;
+}
+
+void SvcManager::stage_close() { stage_drop(false); }
+
+SvcStageView SvcManager::stage_view() const
+{
+    SvcStageView v = stage_;
+    v.jobs = stage_jobs_;
+    return v;
+}
+
+std::vector<SvcStageResult> SvcManager::take_stage_results()
+{
+    std::vector<SvcStageResult> out;
+    out.swap(stage_out_);
+    return out;
+}
+
+void SvcManager::stage_result(const std::string& id, uint32_t version, SvcStageEnd end, const std::string& word,
+                              uint32_t stage)
+{
+    stage_out_.erase(std::remove_if(stage_out_.begin(), stage_out_.end(),
+                                    [&](const SvcStageResult& x) { return x.id == id; }),
+                     stage_out_.end());
+    if (stage_out_.size() >= kSvcStageResultsMax)
+        stage_out_.erase(stage_out_.begin());
+    SvcStageResult r;
+    r.id = id;
+    r.version = version;
+    r.end = end;
+    r.word = word;
+    r.stage = stage;
+    stage_out_.push_back(std::move(r));
+    rev_++;
 }
 
 std::vector<SvcAsk> SvcManager::asks() const { return asks_; }
@@ -7096,16 +7360,19 @@ bool SvcManager::confirm(const std::string& id, const uint8_t* sha, bool yes, in
         return false;
     SvcAsk ask = *a;
     asks_.erase(a);
+    stage_.asked = false;
     rev_++;
     if (!yes) {
-        SvcStager::drop(dir_of(card_dir_), SvcStage::Link);
+        stage_unlink();
+        stage_result(ask.id, ask.version, SvcStageEnd::Declined, "declined", ask.stage);
         return true;
     }
     if (pends_.count(ask.id) || removing_.count(ask.id)) {
-        SvcStager::drop(dir_of(card_dir_), SvcStage::Link);
+        stage_unlink();
         SvcInstallResult res;
         res.id = ask.id;
         res.word = "busy";
+        stage_result(ask.id, ask.version, SvcStageEnd::Refused, res.word, ask.stage);
         installs_out_.push_back(std::move(res));
         return false;
     }
@@ -7117,6 +7384,7 @@ bool SvcManager::confirm(const std::string& id, const uint8_t* sha, bool yes, in
     p.claim.size = ask.size;
     p.claim.has_sha = true;
     memcpy(p.claim.sha, ask.sha, sig::kShaLen);
+    p.stage = ask.stage;
     uint32_t have = 0;
     p.hold = installed_ids_.count(ask.id) && read_format(o_.paths.dir + "/" + ask.id + ".format", have) && have &&
              ask.store_format > have;

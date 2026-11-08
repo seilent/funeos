@@ -145,8 +145,9 @@ inline constexpr Code kFeatures[] = {
     {"svcLogin", 32},
     {"svcAccount", 35},
     {"imgFocusX", 36},
+    {"appPkg", 37},
 };
-inline constexpr int kFeatureCount = 34;
+inline constexpr int kFeatureCount = 35;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -252,8 +253,12 @@ inline constexpr EnumValue kEnums[] = {
     {"SVC_LOGIN_RESULT", 0, "done"},
     {"SVC_LOGIN_RESULT", 1, "expired"},
     {"SVC_LOGIN_RESULT", 2, "cancelled"},
+    {"APP_RESULT", 0, "installed"},
+    {"APP_RESULT", 1, "declined"},
+    {"APP_RESULT", 2, "refused"},
+    {"APP_RESULT", 3, "updatePending"},
 };
-inline constexpr int kEnumCount = 103;
+inline constexpr int kEnumCount = 107;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -307,8 +312,13 @@ inline constexpr Msg kMsgs[] = {
     {"SVC_LOGIN_START", 0x48, "app", "req"},
     {"SVC_LOGOUT", 0x49, "app", "req"},
     {"SVC_STATE", 0x4a, "dev", "push"},
+    {"APP_BEGIN", 0x4b, "app", "req"},
+    {"APP_DATA", 0x4c, "app", "push"},
+    {"APP_END", 0x4d, "app", "req"},
+    {"APP_ABORT", 0x4e, "dev", "push"},
+    {"APP_STATE", 0x4f, "dev", "push"},
 };
-inline constexpr int kMsgCount = 51;
+inline constexpr int kMsgCount = 56;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -646,6 +656,22 @@ inline constexpr Tag kTags[] = {
     {"SVC_LOGOUT", 2, "account", "str", Kind::Str, false},
     {"SVC_LOGOUT", 3, "downloads", "u32", Kind::U32, false},
     {"SVC_STATE", 1, "service", "SvcInfo", Kind::Rec, true},
+    {"APP_BEGIN", 1, "id", "str", Kind::Str, false},
+    {"APP_BEGIN", 2, "version", "u32", Kind::U32, false},
+    {"APP_BEGIN", 3, "size", "u32", Kind::U32, false},
+    {"APP_BEGIN", 4, "sha", "bytes", Kind::Bytes, false},
+    {"APP_BEGIN.reply", 1, "offset", "u32", Kind::U32, false},
+    {"APP_BEGIN.reply", 2, "stage", "u32", Kind::U32, false},
+    {"APP_DATA", 1, "offset", "u32", Kind::U32, false},
+    {"APP_DATA", 2, "data", "bytes", Kind::Bytes, false},
+    {"APP_END", 1, "sha", "bytes", Kind::Bytes, false},
+    {"APP_ABORT", 1, "offset", "u32", Kind::U32, false},
+    {"APP_ABORT", 2, "code", "ABORT_CODE", Kind::Enum, false},
+    {"APP_STATE", 1, "id", "str", Kind::Str, false},
+    {"APP_STATE", 2, "version", "u32", Kind::U32, false},
+    {"APP_STATE", 3, "state", "APP_RESULT", Kind::Enum, false},
+    {"APP_STATE", 4, "text", "str", Kind::Str, false},
+    {"APP_STATE", 5, "stage", "u32", Kind::U32, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -742,7 +768,7 @@ inline constexpr Tag kTags[] = {
     {"SvcInfo", 6, "account", "str", Kind::Str, false},
     {"SvcInfo", 7, "downloads", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 430;
+inline constexpr int kTagCount = 446;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -846,6 +872,7 @@ inline constexpr int liveRows = 30;
 inline constexpr int svcLogin = 32;
 inline constexpr int svcAccount = 35;
 inline constexpr int imgFocusX = 36;
+inline constexpr int appPkg = 37;
 }
 
 namespace msg {
@@ -900,6 +927,11 @@ inline constexpr uint8_t SVC_KEYS = 0x46;
 inline constexpr uint8_t SVC_LOGIN_START = 0x48;
 inline constexpr uint8_t SVC_LOGOUT = 0x49;
 inline constexpr uint8_t SVC_STATE = 0x4a;
+inline constexpr uint8_t APP_BEGIN = 0x4b;
+inline constexpr uint8_t APP_DATA = 0x4c;
+inline constexpr uint8_t APP_END = 0x4d;
+inline constexpr uint8_t APP_ABORT = 0x4e;
+inline constexpr uint8_t APP_STATE = 0x4f;
 }
 
 namespace val {
@@ -1053,6 +1085,12 @@ namespace SVC_LOGIN_RESULT {
 inline constexpr uint8_t done = 0;
 inline constexpr uint8_t expired = 1;
 inline constexpr uint8_t cancelled = 2;
+}
+namespace APP_RESULT {
+inline constexpr uint8_t installed = 0;
+inline constexpr uint8_t declined = 1;
+inline constexpr uint8_t refused = 2;
+inline constexpr uint8_t updatePending = 3;
 }
 }
 
@@ -1529,6 +1567,34 @@ inline constexpr uint8_t downloads = 3;
 }
 namespace SVC_STATE {
 inline constexpr uint8_t service = 1;
+}
+namespace APP_BEGIN {
+inline constexpr uint8_t id = 1;
+inline constexpr uint8_t version = 2;
+inline constexpr uint8_t size = 3;
+inline constexpr uint8_t sha = 4;
+}
+namespace APP_BEGIN_reply {
+inline constexpr uint8_t offset = 1;
+inline constexpr uint8_t stage = 2;
+}
+namespace APP_DATA {
+inline constexpr uint8_t offset = 1;
+inline constexpr uint8_t data = 2;
+}
+namespace APP_END {
+inline constexpr uint8_t sha = 1;
+}
+namespace APP_ABORT {
+inline constexpr uint8_t offset = 1;
+inline constexpr uint8_t code = 2;
+}
+namespace APP_STATE {
+inline constexpr uint8_t id = 1;
+inline constexpr uint8_t version = 2;
+inline constexpr uint8_t state = 3;
+inline constexpr uint8_t text = 4;
+inline constexpr uint8_t stage = 5;
 }
 namespace error {
 inline constexpr uint8_t code = 1;

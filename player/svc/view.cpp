@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <iterator>
 #include <set>
 
@@ -341,6 +342,39 @@ std::vector<SvcView> svc_views(const SvcManager& svc, SvcStream& send)
 
 namespace {
 
+uint8_t stage_code(SvcStageErr e)
+{
+    switch (e) {
+    case SvcStageErr::NoCard:
+        return proto::err::noCard;
+    case SvcStageErr::Busy:
+    case SvcStageErr::Queue:
+        return proto::err::busy;
+    case SvcStageErr::Size:
+        return proto::err::tooBig;
+    case SvcStageErr::CardFull:
+        return proto::err::noSpace;
+    case SvcStageErr::Claim:
+    case SvcStageErr::Offset:
+        return proto::err::badValue;
+    default:
+        return proto::err::refused;
+    }
+}
+
+uint8_t sig_code(SvcSig s)
+{
+    switch (s) {
+    case SvcSig::Key:
+    case SvcSig::Signature:
+        return proto::err::badSignature;
+    case SvcSig::Room:
+        return proto::err::noSpace;
+    default:
+        return proto::err::refused;
+    }
+}
+
 int keys_code(SvcKeysResult r)
 {
     switch (r) {
@@ -354,6 +388,8 @@ int keys_code(SvcKeysResult r)
         return proto::err::busy;
     case SvcKeysResult::Off:
         return proto::err::off;
+    case SvcKeysResult::Absent:
+        return proto::err::notFound;
     default:
         return proto::err::refused;
     }
@@ -440,6 +476,111 @@ void SvcLink::keys_drop(const std::string& id)
 {
     if (m && clock)
         m->keys_drop(id, clock());
+}
+
+int SvcLink::app_begin(const std::string& id, uint32_t version, uint32_t size, const std::string& sha,
+                       uint32_t& offset, std::string& text)
+{
+    offset = 0;
+    if (!m)
+        return proto::err::busy;
+    SvcClaim c;
+    c.id = id;
+    c.version = version;
+    c.size = size;
+    c.has_sha = true;
+    memcpy(c.sha, sha.data(), std::min(sha.size(), sizeof c.sha));
+    SvcStageErr e = m->stage_begin(c);
+    if (e != SvcStageErr::Ok) {
+        text = svc_stage_error_name(e);
+        return stage_code(e);
+    }
+    app_sha = sha;
+    return kLinkWait;
+}
+
+int SvcLink::app_data(uint32_t offset, const std::string& data)
+{
+    namespace a = proto::val::ABORT_CODE;
+    if (!m)
+        return a::busy;
+    SvcStageErr e = m->stage_data(offset, (const uint8_t*)data.data(), data.size());
+    return e == SvcStageErr::Ok         ? -1
+           : e == SvcStageErr::Offset   ? (int)a::offsetMismatch
+           : e == SvcStageErr::Queue    ? (int)a::busy
+           : e == SvcStageErr::NoCard   ? (int)a::noCard
+           : e == SvcStageErr::CardFull ? (int)a::noSpace
+           : e == SvcStageErr::Io       ? (int)a::writeError
+                                        : (int)a::badValue;
+}
+
+uint8_t SvcLink::app_end(const std::string& sha, std::string& text)
+{
+    if (!m || !clock)
+        return proto::err::busy;
+    if (sha != app_sha) {
+        text = "sha";
+        return proto::err::badValue;
+    }
+    SvcStageErr e = m->stage_end(clock());
+    if (e == SvcStageErr::Ok)
+        return 0;
+    text = svc_stage_error_name(e);
+    return stage_code(e);
+}
+
+void SvcLink::app_close()
+{
+    if (m)
+        m->stage_close();
+}
+
+LinkAppStage SvcLink::app_stage() const
+{
+    namespace a = proto::val::ABORT_CODE;
+    LinkAppStage st;
+    if (!m)
+        return st;
+    SvcStageView v = m->stage_view();
+    st.opening = v.opening;
+    st.open = v.open;
+    st.ending = v.ending;
+    st.asked = v.asked;
+    st.have = (uint32_t)std::min<uint64_t>(v.have, UINT32_MAX);
+    st.room = kSvcStageQueueMax - std::min(v.queued, kSvcStageQueueMax);
+    if (v.fault != SvcStageErr::Ok)
+        st.abort = v.fault == SvcStageErr::NoCard     ? (int)a::noCard
+                   : v.fault == SvcStageErr::Offset   ? (int)a::offsetMismatch
+                   : v.fault == SvcStageErr::CardFull ? (int)a::noSpace
+                                                      : (int)a::writeError;
+    st.stage = v.seq;
+    if (v.err != SvcStageErr::Ok)
+        st.code = stage_code(v.err);
+    else if (v.sig != SvcSig::Ok)
+        st.code = sig_code(v.sig);
+    st.text = v.word;
+    return st;
+}
+
+std::vector<LinkAppState> SvcLink::app_states()
+{
+    namespace r = proto::val::APP_RESULT;
+    std::vector<LinkAppState> out;
+    if (!m)
+        return out;
+    for (const SvcStageResult& x : m->take_stage_results()) {
+        LinkAppState s;
+        s.id = x.id;
+        s.version = x.version;
+        s.stage = x.stage;
+        s.text = x.word;
+        s.state = x.end == SvcStageEnd::Installed  ? r::installed
+                  : x.end == SvcStageEnd::Declined ? r::declined
+                  : x.end == SvcStageEnd::Refused  ? r::refused
+                                                   : r::updatePending;
+        out.push_back(std::move(s));
+    }
+    return out;
 }
 
 uint32_t SvcLink::login_rev() const { return m ? m->rev() : 0; }

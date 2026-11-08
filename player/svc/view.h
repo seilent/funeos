@@ -77,6 +77,14 @@ struct SvcLink : LinkSvc {
     LinkSvcFacts facts(const std::string& id) const override;
     void login_phone(const std::string& id, bool start, bool pkce) override;
     uint8_t logout(const std::string& id, std::string& text, uint32_t& gen) override;
+    int app_begin(const std::string& id, uint32_t version, uint32_t size, const std::string& sha, uint32_t& offset,
+                  std::string& text) override;
+    int app_data(uint32_t offset, const std::string& data) override;
+    uint8_t app_end(const std::string& sha, std::string& text) override;
+    void app_close() override;
+    LinkAppStage app_stage() const override;
+    std::vector<LinkAppState> app_states() override;
+    std::string app_sha;
 };
 
 }

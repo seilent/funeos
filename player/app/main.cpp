@@ -645,6 +645,15 @@ struct ShotLinkSvc : LinkSvc {
     LinkSvcFacts facts(const std::string&) const override { return LinkSvcFacts(); }
     void login_phone(const std::string&, bool, bool) override {}
     uint8_t logout(const std::string&, std::string&, uint32_t&) override { return proto::err::refused; }
+    int app_begin(const std::string&, uint32_t, uint32_t, const std::string&, uint32_t&, std::string&) override
+    {
+        return proto::err::refused;
+    }
+    int app_data(uint32_t, const std::string&) override { return proto::val::ABORT_CODE::busy; }
+    uint8_t app_end(const std::string&, std::string&) override { return proto::err::refused; }
+    void app_close() override {}
+    LinkAppStage app_stage() const override { return {}; }
+    std::vector<LinkAppState> app_states() override { return {}; }
 };
 
 std::vector<SvcView> shot_svc_views(const std::string& how, bool live)

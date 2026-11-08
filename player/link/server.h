@@ -23,6 +23,8 @@ constexpr const char* kLinkUsbDac = "usb dac";
 inline constexpr char kCardUnavailable[] = "card not available";
 constexpr uint16_t kLinkNoCardMinor = 15;
 constexpr int64_t kLinkSvcMarginMs = 2000;
+constexpr uint32_t kLinkAppHoldRoom = (uint32_t)(kLinkReadBytes + 2 * proto::updChunk);
+constexpr size_t kLinkAppResultsMax = 16;
 constexpr int64_t kLinkWakeJumpMs = 10;
 constexpr uint32_t kLinkRideIdleMs = 120000;
 constexpr int64_t kLinkArtStallMs = 10000;
@@ -218,6 +220,10 @@ private:
     void svc_relay(int64_t now);
     void svc_answer(const LinkAnswer& a);
     bool svc_open(const Peer& p) const;
+    bool app_open(const Peer& p) const;
+    void app_cmd(Peer& p, LinkCommand& c, int64_t now);
+    void app_poll(int64_t now);
+    bool app_held(const Peer& p) const;
     Peer* svc_peer();
     bool pkce_due() const;
     void art_get(Peer& p, LinkCommand& c, int64_t now);
@@ -346,6 +352,18 @@ private:
     int64_t pull_at_ = -1;
     LinkSvc* svc_ = nullptr;
     std::vector<SvcWait> svc_waits_;
+    uint32_t app_gen_ = 0;
+    bool app_ending_ = false, app_beginning_ = false;
+    LinkCommand app_end_, app_begin_;
+    int64_t app_end_by_ = 0, app_begin_by_ = 0;
+    std::string app_device_;
+    struct AppOut {
+        std::string device;
+        LinkAppState state;
+        uint32_t gen = 0;
+    };
+    std::vector<AppOut> app_out_;
+    std::vector<std::pair<uint32_t, std::string>> app_owner_;
     std::vector<SvcDefer> svc_defers_;
     std::map<std::string, SvcRelay> relay_;
     std::map<std::string, SvcAsked> asked_;

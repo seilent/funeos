@@ -162,7 +162,28 @@ struct SvcAsk {
     uint8_t key[sig::kIdLen] = {};
     uint8_t sha[sig::kShaLen] = {};
     int64_t until = 0;
-    uint32_t store_format = 0;
+    uint32_t store_format = 0, stage = 0;
+};
+
+constexpr uint32_t kSvcStageQueueMax = 256 * 1024;
+constexpr size_t kSvcStageResultsMax = 16;
+
+struct SvcStageView {
+    bool opening = false, open = false, ending = false, checking = false, asked = false;
+    uint64_t have = 0;
+    uint32_t queued = 0;
+    SvcStageErr fault = SvcStageErr::Ok, err = SvcStageErr::Ok;
+    SvcSig sig = SvcSig::Ok;
+    uint32_t seq = 0, jobs = 0;
+    std::string word;
+};
+
+enum class SvcStageEnd : uint8_t { Installed, Declined, Refused, UpdatePending };
+
+struct SvcStageResult {
+    std::string id, word;
+    uint32_t version = 0, stage = 0;
+    SvcStageEnd end = SvcStageEnd::Refused;
 };
 
 constexpr size_t kSvcArtWants = 32;
@@ -250,7 +271,7 @@ struct SvcInfo {
     std::string why, notice_title, notice_text, name, account, logout_why;
 };
 
-enum class SvcKeysResult : uint8_t { Wait, Ok, Refused, BadValue, Busy, Off };
+enum class SvcKeysResult : uint8_t { Wait, Ok, Refused, BadValue, Busy, Off, Absent };
 
 struct SvcKeysAsk {
     std::string id, name;
@@ -289,10 +310,12 @@ public:
     bool remove_app(const std::string& id, bool all, int64_t now);
     std::vector<SvcInstallResult> take_installs();
     bool app_icon(const std::string& id, std::string& png) const;
-    SvcStageErr stage_begin(const SvcClaim& c, uint64_t& have);
+    SvcStageErr stage_begin(const SvcClaim& c);
     SvcStageErr stage_data(uint64_t off, const uint8_t* p, size_t n);
     SvcStageErr stage_end(int64_t now);
-    void stage_abort();
+    void stage_close();
+    SvcStageView stage_view() const;
+    std::vector<SvcStageResult> take_stage_results();
     std::vector<SvcAsk> asks() const;
     bool confirm(const std::string& id, const uint8_t* sha, bool yes, int64_t now);
     void set_enabled(bool on, int64_t now);
@@ -529,7 +552,8 @@ private:
         enum Kind {
             Begin, File, Store, Stat, CardClose, End, Forget, Sweep, Sample, Verify, Clean, List, Lyrics, TracksLoad,
             TracksGet, TracksPut, TracksKeep, Events, Prefs, Art, ArtLoad, ArtDrop, Pending, ForgetStep, KeysTxt, KeysDel,
-            HashClose, Scan, Install, Remove, Check, StoreCopy, StoreDrop, StoreRestore, Count
+            HashClose, Scan, Install, Remove, Check, StoreCopy, StoreDrop, StoreRestore, StageBegin, StageData,
+            StageEnd, StageDrop, Count
         } kind = File;
         uint32_t gen = 0, holds = 0;
         int uid = -1, step = 0;
@@ -575,6 +599,7 @@ private:
         std::vector<std::pair<std::string, std::string>> kv;
         std::vector<SvcOffer> offers;
         SvcSig sig = SvcSig::Io;
+        SvcStageErr stage = SvcStageErr::Ok;
         uint32_t store_format = 0;
         SvcManifestError fit = SvcManifestError::None;
         uint64_t need = 0, room_floor = 0;
@@ -587,7 +612,7 @@ private:
         std::string file;
         SvcClaim claim;
         bool staged = false, due = false, asked = false, quit = false, hold = false, posted = false, copied = false;
-        uint32_t quit_gen = 0;
+        uint32_t quit_gen = 0, stage = 0;
         int64_t due_at = -1;
     };
 
@@ -601,6 +626,11 @@ private:
     void apps_wiped(const std::string& id);
     void post_install(const std::string& id, Pend& p, int64_t now);
     bool update_holds(const std::string& id) const;
+    void stage_drop(bool all);
+    void stage_lost();
+    void stage_unlink();
+    void stage_result(const std::string& id, uint32_t version, SvcStageEnd end, const std::string& word,
+                      uint32_t stage);
     void pend_erase(const std::string& id);
     Run* run_of(const std::string& id) const;
     Run* run_gen(uint32_t gen) const;
@@ -657,6 +687,8 @@ private:
     void take_done(int64_t now);
     void io_loop();
     void hash_loop();
+    void stage_loop();
+    void stage_io(Job& j, Done& d);
     void writer_loop();
     void wake_writer();
     bool card_ok() const;
@@ -749,6 +781,13 @@ private:
     std::vector<SvcInstallResult> installs_out_;
     std::vector<SvcAsk> asks_;
     SvcStager stager_;
+    SvcStageView stage_;
+    uint32_t stage_jobs_ = 0;
+    bool stage_lost_ = false;
+    uint32_t stage_seq_ = 0;
+    uint64_t stage_next_ = 0;
+    SvcClaim stage_claim_;
+    std::vector<SvcStageResult> stage_out_;
     std::string installing_;
     std::atomic<uint32_t> progress_done_{0}, progress_total_{0};
     int64_t progress_at_ = -1;
@@ -783,10 +822,10 @@ private:
 
     mutable std::mutex jmu_;
     std::condition_variable jcv_;
-    std::deque<Job> jobs_, hjobs_;
+    std::deque<Job> jobs_, hjobs_, sjobs_;
     std::deque<Done> done_;
-    std::condition_variable hcv_;
-    std::thread io_, hash_;
+    std::condition_variable hcv_, scv_;
+    std::thread io_, hash_, stage_thread_;
     int io_fd_ = -1;
     std::atomic<bool> io_card_{false};
     std::atomic<uint32_t> holds_{0};

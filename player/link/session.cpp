@@ -86,6 +86,12 @@ int group_of(uint8_t type)
     case m::SVC_LOGOUT:
     case m::SVC_STATE:
         return proto::feature::svcAccount;
+    case m::APP_BEGIN:
+    case m::APP_DATA:
+    case m::APP_END:
+    case m::APP_ABORT:
+    case m::APP_STATE:
+        return proto::feature::appPkg;
     default:
         return -1;
     }
@@ -629,7 +635,8 @@ void LinkSession::dispatch(LinkCommand& c, int64_t now)
             if (!c.deferred)
                 fail(c, proto::err::unknown, "unknown", now);
             else if (c.type == proto::msg::SVC_KEYS || c.type == proto::msg::SVC_LOGIN_START ||
-                     c.type == proto::msg::SVC_LOGOUT)
+                     c.type == proto::msg::SVC_LOGOUT || c.type == proto::msg::APP_BEGIN ||
+                     c.type == proto::msg::APP_END)
                 o.deadline = now + proto::svcReplyMs;
             else
                 o.deadline = now + (c.type == proto::msg::IMG_END ? proto::imgEndReplyMs : proto::requestTimeoutMs);

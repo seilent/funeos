@@ -10,11 +10,20 @@ namespace fd {
 
 namespace {
 
+constexpr size_t kAppShaBytes = 32;
+
 struct SvcSay {
     int code = kLinkWait;
     std::string text;
     uint32_t seq = 0;
 };
+
+void app_refuse(LinkSession& s, const LinkCommand& c, uint8_t code, const std::string& text, int64_t now)
+{
+    log_info("funeos: companion %s seq %u, refused %u %s\n", c.type == proto::msg::APP_BEGIN ? "APP_BEGIN" : "APP_END",
+             c.seq, code, text.c_str());
+    s.fail(c, code, text, now);
+}
 
 SvcSay svc_say(int code, const std::string& text = std::string())
 {
@@ -67,7 +76,8 @@ std::string svc_text(const SvcSay& a)
 void LinkServer::set_svc(LinkSvc* s)
 {
     svc_ = s;
-    uint64_t bit = 1ull << proto::feature::svcLogin | 1ull << proto::feature::svcAccount;
+    uint64_t bit = 1ull << proto::feature::svcLogin | 1ull << proto::feature::svcAccount |
+                   1ull << proto::feature::appPkg;
     hello_.features = s ? hello_.features | bit : hello_.features & ~bit;
 }
 
@@ -144,7 +154,7 @@ void LinkServer::svc_keys(Peer& p, LinkCommand& c, int64_t now)
             link_wipe(&r.s[0], r.s.size());
     log_info("funeos: companion SVC_KEYS seq %u, %zu keys, %s\n", c.seq, n, code ? link_err_text(code) : "queued");
     if (code) {
-        p.s->fail(c, code, link_err_text(code), now);
+        p.s->fail(c, code, code == proto::err::notFound ? "not installed" : link_err_text(code), now);
         return;
     }
     SvcWait w;
@@ -174,7 +184,7 @@ void LinkServer::svc_ask(Peer& p, LinkCommand& c, int64_t now)
     else if (!p.s->app_bit(proto::feature::svcLogin) || !p.s->app_bit(proto::feature::svcAccount))
         a = svc_say(proto::err::unknown);
     else if (!f.view)
-        a = svc_say(proto::err::notFound, "not in firmware");
+        a = svc_say(proto::err::notFound, "not installed");
     else if (!f.on)
         a = svc_say(proto::err::off);
     else if (out && c.body.str("account") != f.account)
@@ -243,17 +253,229 @@ void LinkServer::svc_ask(Peer& p, LinkCommand& c, int64_t now)
     c.deferred = true;
 }
 
+bool LinkServer::app_open(const Peer& p) const
+{
+    return svc_ && feature(proto::feature::appPkg) && p.hello && !p.refused && p.s->open() &&
+           p.s->app_bit(proto::feature::appPkg);
+}
+
+bool LinkServer::app_held(const Peer& p) const
+{
+    if (!svc_ || !app_gen_ || p.gen != app_gen_)
+        return false;
+    LinkAppStage st = svc_->app_stage();
+    return st.open && st.room < kLinkAppHoldRoom;
+}
+
+void LinkServer::app_cmd(Peer& p, LinkCommand& c, int64_t now)
+{
+    namespace m = proto::msg;
+    if (c.type == m::APP_DATA) {
+        const LinkField* d = c.body.get("data");
+        if (!app_open(p) || p.gen != app_gen_ || app_ending_ || app_beginning_)
+            return;
+        int code = !d || d->s.empty() || d->s.size() > (size_t)proto::updChunk
+                       ? (int)proto::val::ABORT_CODE::badValue
+                       : svc_->app_data((uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX), d->s);
+        if (code < 0)
+            return;
+        LinkWriter w;
+        w.u32(proto::tag::APP_ABORT::offset, svc_->app_stage().have).u8(proto::tag::APP_ABORT::code, (uint8_t)code);
+        p.s->push(m::APP_ABORT, w, now);
+        svc_->app_close();
+        app_gen_ = 0;
+        app_beginning_ = false;
+        return;
+    }
+    if (c.type != m::APP_BEGIN && c.type != m::APP_END)
+        return;
+    auto no = [&](uint8_t code, const std::string& t) {
+        app_refuse(*p.s, c, code, t.empty() ? link_err_text(code) : t, now);
+    };
+    if (!app_open(p))
+        return no(proto::err::unknown, "unknown");
+    const LinkField* sha = c.body.get("sha");
+    if (!sha || sha->s.size() != kAppShaBytes)
+        return no(proto::err::badValue, "");
+    std::string text;
+    if (c.type == m::APP_BEGIN) {
+        if (app_gen_ == p.gen && !app_ending_ && !app_beginning_) {
+            svc_->app_close();
+            app_gen_ = 0;
+            app_beginning_ = false;
+        }
+        if (app_ending_ || app_beginning_ || app_gen_)
+            return no(proto::err::busy, "");
+        uint64_t version = c.body.u("version"), size = c.body.u("size");
+        std::string id = c.body.str("id");
+        uint32_t offset = 0;
+        int code = id.empty() || !version || !size || version > UINT32_MAX || size > UINT32_MAX
+                       ? (int)proto::err::badValue
+                       : svc_->app_begin(id, (uint32_t)version, (uint32_t)size, sha->s, offset, text);
+        if (code > 0)
+            return no((uint8_t)code, text);
+        app_gen_ = p.gen;
+        app_device_ = p.device;
+        if (app_owner_.size() >= kLinkAppResultsMax)
+            app_owner_.erase(app_owner_.begin());
+        uint32_t stage = svc_->app_stage().stage;
+        app_owner_.emplace_back(stage, p.device);
+        if (code == kLinkWait) {
+            log_info("funeos: companion APP_BEGIN %s version %u size %u seq %u, opening stage %u\n", id.c_str(),
+                     (uint32_t)version, (uint32_t)size, c.seq, stage);
+            app_begin_ = c;
+            app_beginning_ = true;
+            app_begin_by_ = now + proto::svcReplyMs - kLinkSvcMarginMs;
+            c.deferred = true;
+            return;
+        }
+        log_info("funeos: companion APP_BEGIN %s version %u size %u seq %u, offset %u stage %u\n", id.c_str(),
+                 (uint32_t)version, (uint32_t)size, c.seq, offset, stage);
+        LinkWriter w;
+        w.u32(proto::tag::APP_BEGIN_reply::offset, offset).u32(proto::tag::APP_BEGIN_reply::stage, stage);
+        p.s->reply(c, w, now);
+        return;
+    }
+    if (p.gen != app_gen_ || app_ending_)
+        return no(proto::err::badValue, "no stage");
+    uint8_t code = svc_->app_end(sha->s, text);
+    if (code)
+        return no(code, text);
+    log_info("funeos: companion APP_END seq %u, stage %u checking\n", c.seq, svc_->app_stage().stage);
+    app_end_ = c;
+    app_ending_ = true;
+    app_end_by_ = now + proto::svcReplyMs - kLinkSvcMarginMs;
+    c.deferred = true;
+}
+
+void LinkServer::app_poll(int64_t now)
+{
+    Peer* p = app_gen_ ? peer(app_gen_) : nullptr;
+    if (p && p->s->closed())
+        p = nullptr;
+    LinkAppStage st = svc_->app_stage();
+    if (app_gen_ && !p) {
+        if (st.open || st.opening)
+            svc_->app_close();
+        app_gen_ = 0;
+        app_ending_ = app_beginning_ = false;
+    }
+    if (p && app_beginning_ && st.opening && now >= app_begin_by_) {
+        app_refuse(*p->s, app_begin_, proto::err::busy, "opening", now);
+        svc_->app_close();
+        app_beginning_ = false;
+        app_gen_ = 0;
+        svc_touched_.push_back(p->gen);
+    }
+    if (p && app_beginning_ && !st.opening) {
+        app_beginning_ = false;
+        if (st.open) {
+            log_info("funeos: companion APP_BEGIN seq %u, offset %u stage %u\n", app_begin_.seq, st.have, st.stage);
+            LinkWriter w;
+            w.u32(proto::tag::APP_BEGIN_reply::offset, st.have).u32(proto::tag::APP_BEGIN_reply::stage, st.stage);
+            p->s->reply(app_begin_, w, now);
+        } else {
+            uint8_t code = st.code ? st.code : proto::err::refused;
+            app_refuse(*p->s, app_begin_, code, st.text.empty() ? link_err_text(code) : st.text, now);
+            app_gen_ = 0;
+            app_beginning_ = false;
+        }
+        svc_touched_.push_back(p->gen);
+    }
+    if (p && st.open && st.abort >= 0) {
+        LinkWriter w;
+        w.u32(proto::tag::APP_ABORT::offset, st.have).u8(proto::tag::APP_ABORT::code, (uint8_t)st.abort);
+        p->s->push(proto::msg::APP_ABORT, w, now);
+        svc_->app_close();
+        app_gen_ = 0;
+        app_beginning_ = false;
+        svc_touched_.push_back(p->gen);
+    } else if (p && app_ending_ && (!st.ending || now >= app_end_by_)) {
+        uint8_t code = st.code ? st.code : proto::err::refused;
+        if (st.asked) {
+            log_info("funeos: companion APP_END seq %u, ok, stage %u asks\n", app_end_.seq, st.stage);
+            p->s->reply(app_end_, LinkWriter(), now);
+        } else if (st.ending) {
+            app_refuse(*p->s, app_end_, proto::err::busy, "checking", now);
+        } else {
+            app_refuse(*p->s, app_end_, code, st.text.empty() ? link_err_text(code) : st.text, now);
+        }
+        app_ending_ = false;
+        app_gen_ = 0;
+        app_beginning_ = false;
+        svc_touched_.push_back(p->gen);
+    } else if (p && st.open && p->s->reading() == app_held(*p)) {
+        svc_touched_.push_back(p->gen);
+    }
+    for (LinkAppState& a : svc_->app_states()) {
+        auto own =
+            std::find_if(app_owner_.begin(), app_owner_.end(), [&](const auto& x) { return x.first == a.stage; });
+        std::string device = own != app_owner_.end() ? own->second : app_device_;
+        app_out_.erase(std::remove_if(app_out_.begin(), app_out_.end(),
+                                      [&](const AppOut& x) { return x.device == device && x.state.id == a.id; }),
+                       app_out_.end());
+        if (app_out_.size() >= kLinkAppResultsMax)
+            app_out_.erase(app_out_.begin());
+        app_out_.push_back(AppOut{device, std::move(a), 0});
+    }
+    for (auto it = app_out_.begin(); it != app_out_.end();) {
+        if (it->gen) {
+            Peer* q = peer(it->gen);
+            if (q && !q->s->closed() && q->s->open() && !q->s->queued()) {
+                it = app_out_.erase(it);
+                continue;
+            }
+            if (q && !q->s->closed()) {
+                ++it;
+                continue;
+            }
+            it->gen = 0;
+        }
+        for (const std::unique_ptr<Peer>& q : peers_) {
+            if (!app_open(*q) || q->device != it->device)
+                continue;
+            LinkWriter w;
+            w.str(proto::tag::APP_STATE::id, it->state.id)
+                .u32(proto::tag::APP_STATE::version, it->state.version)
+                .u8(proto::tag::APP_STATE::state, it->state.state)
+                .str(proto::tag::APP_STATE::text, it->state.text)
+                .u32(proto::tag::APP_STATE::stage, it->state.stage);
+            if (q->s->push(proto::msg::APP_STATE, w, now)) {
+                log_info("funeos: companion APP_STATE %s version %u state %u %s, stage %u, session %u\n",
+                         it->state.id.c_str(), it->state.version, it->state.state, it->state.text.c_str(),
+                         it->state.stage, q->gen);
+                it->gen = q->gen;
+                svc_touched_.push_back(q->gen);
+                break;
+            }
+        }
+        ++it;
+    }
+    if (app_ending_ && (next_at_ < 0 || app_end_by_ < next_at_))
+        next_at_ = app_end_by_;
+    if (app_beginning_ && (next_at_ < 0 || app_begin_by_ < next_at_))
+        next_at_ = app_begin_by_;
+    if (app_gen_ && st.open && st.room < kLinkAppHoldRoom && (next_at_ < 0 || now + 10 < next_at_))
+        next_at_ = now + 10;
+}
+
 void LinkServer::svc_poll(int64_t now)
 {
     svc_waits(now);
     svc_defers(now);
     svc_relay(now);
     svc_state(now);
+    app_poll(now);
     std::vector<uint32_t> touched;
     touched.swap(svc_touched_);
     for (uint32_t g : touched)
         if (Peer* p = peer(g))
             tick(*p, now);
+    for (const AppOut& o : app_out_) {
+        Peer* q = o.gen ? peer(o.gen) : nullptr;
+        if (q && !q->s->closed() && (!q->s->queued() || !q->s->open()) && (next_at_ < 0 || now + 50 < next_at_))
+            next_at_ = now + 50;
+    }
     for (const SvcWait& w : svc_waits_)
         if (next_at_ < 0 || w.drop_at < next_at_)
             next_at_ = w.drop_at;

@@ -26,6 +26,21 @@ struct LinkSvcInfo {
     uint32_t downloads = 0;
 };
 
+struct LinkAppStage {
+    bool opening = false, open = false, ending = false, asked = false;
+    uint32_t have = 0, room = 0, stage = 0;
+    int abort = -1;
+    uint8_t code = 0;
+    std::string text;
+};
+
+struct LinkAppState {
+    std::string id, text;
+    uint32_t version = 0;
+    uint8_t state = 0;
+    uint32_t stage = 0;
+};
+
 enum class LinkLogin : uint8_t { None, Starting, Pending, Done, Failed, Cancelled };
 
 enum class LinkLogoutEnd : uint8_t { Wait, Ok, Failed, Dropped, Cleared };
@@ -57,6 +72,13 @@ public:
     virtual LinkSvcFacts facts(const std::string& id) const = 0;
     virtual void login_phone(const std::string& id, bool start, bool pkce) = 0;
     virtual uint8_t logout(const std::string& id, std::string& text, uint32_t& gen) = 0;
+    virtual int app_begin(const std::string& id, uint32_t version, uint32_t size, const std::string& sha,
+                          uint32_t& offset, std::string& text) = 0;
+    virtual int app_data(uint32_t offset, const std::string& data) = 0;
+    virtual uint8_t app_end(const std::string& sha, std::string& text) = 0;
+    virtual void app_close() = 0;
+    virtual LinkAppStage app_stage() const = 0;
+    virtual std::vector<LinkAppState> app_states() = 0;
 };
 
 }

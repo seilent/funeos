@@ -154,6 +154,24 @@ pixman_ver=0.46.4
 pixman_url=https://cairographics.org/releases/pixman-${pixman_ver}.tar.gz
 pixman_sha=d09c44ebc3bd5bee7021c79f922fe8fb2fb57f7320f55e97ff9914d2346a591c
 pixman_dir=$cache/src/pixman-$pixman_ver
+wl_ver=1.23.1
+wl_url=https://gitlab.freedesktop.org/wayland/wayland/-/raw/$wl_ver
+declare -A wl_sha=([COPYING]=6eefcb023622a463168a5c20add95fd24a38c7482622a9254a23b99b7c153061
+    [src/scanner.c]=af2995a7a282cfcc60833d979edfdb6961af303cb86b497e9908be747b56a8a2
+    [src/wayland-util.c]=0dce86b288ccc3a6cdfb996a41c39990cc31c493f2cba8d3ed7ee000d220e765
+    [src/wayland-util.h]=3cfa068356f60f7bff271b920162bca93e30ae9449d09e8e2396054a66eae41b
+    [src/wayland-private.h]=cb86907b40a0c23ea97155599429b47d1464aa185a8096e58b108d118f0a9f2f
+    [src/wayland-version.h.in]=3d66b4a1c0cc3d04cae23b3c4d4914d8107f9e9ef797ebe9554a846d38920b73)
+xdg_url=https://gitlab.freedesktop.org/wayland/wayland-protocols/-/raw/1.41/stable/xdg-shell/xdg-shell.xml
+xdg_sha=f241ab95c262eb45af6507bf0178b8dcd88d5e1cc8fc6ec4a9944d9e5b15ac98
+wlr_rev=1106a4a1c57562ddd438c547da4c0d6dc150d624
+wlr_url=https://gitlab.freedesktop.org/wlroots/wlr-protocols/-/raw/$wlr_rev/unstable/wlr-layer-shell-unstable-v1.xml
+wlr_sha=87e0b9c837aecd6977f76f3c47d73088b7159871f5d979dc1840f6cadb5e2ed8
+expat_ver=2.9.0
+expat_url=https://github.com/libexpat/libexpat/releases/download/R_2_9_0/expat-$expat_ver.tar.xz
+expat_sha=1e6371862cc31999b368c3b89b49994f0677e1bab5f1b2b85ae3741f5d803051
+wl_dir=$cache/wl/wayland-$wl_ver-xdg-1.41-wlr-${wlr_rev:0:8}-expat-$expat_ver
+wl_proto=(xdg-shell wlr-layer-shell-unstable-v1)
 gcm_large=${FUNEOS_GCM_LARGE:-1}
 [[ $gcm_large == 0 || $gcm_large == 1 ]] || { echo "build.sh: FUNEOS_GCM_LARGE $gcm_large, want 0 or 1" >&2; exit 2; }
 build_utc=${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=%ct 2>/dev/null || true)}
@@ -172,10 +190,11 @@ fetch() {
     if [[ -f $dst ]] && echo "$sha  $dst" | sha256sum -c --status; then
         return
     fi
-    curl -sSfL --retry 4 --retry-all-errors -o "$dst.part" "$url" ||
-        curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$dst.part" "$url" || { echo "build.sh: download failed for $url" >&2; exit 1; }
-    echo "$sha  $dst.part" | sha256sum -c --status || { echo "build.sh: sha256 mismatch for $url" >&2; exit 1; }
-    mv "$dst.part" "$dst"
+    local part=$dst.part.$$
+    curl -sSfL --retry 4 --retry-all-errors -o "$part" "$url" ||
+        curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$part" "$url" || { echo "build.sh: download failed for $url" >&2; exit 1; }
+    echo "$sha  $part" | sha256sum -c --status || { rm -f "$part"; echo "build.sh: sha256 mismatch for $url" >&2; exit 1; }
+    mv "$part" "$dst"
 }
 
 noto_get() {
@@ -205,6 +224,9 @@ if [[ $what == source ]]; then
     fetch "$musl_src_url" "$cache/musl-1.2.6.tar.gz" "$musl_src_sha"
     fetch "$cjk_lic_url" "$cache/noto-cjk-a384263c-LICENSE" "$cjk_lic_sha"
     fetch "$hangul_lic_url" "$cache/fonts-nanum-20140930-1-copyright" "$hangul_lic_sha"
+    fetch "$xdg_url" "$cache/xdg-shell-1.41.xml" "$xdg_sha"
+    fetch "$wlr_url" "$cache/wlr-layer-shell-${wlr_rev:0:8}.xml" "$wlr_sha"
+    fetch "$expat_url" "$cache/expat-$expat_ver.tar.xz" "$expat_sha"
     exit 0
 fi
 mkdir -p "$out/tmp"
@@ -232,6 +254,45 @@ pixman_config() {
     mv "$v.part" "$v"
 }
 
+wl_gen() {
+    [[ -f $wl_dir/done ]] && return
+    local s=$cache/src/wayland-$wl_ver x=$cache/src/expat-$expat_ver f t p v
+    mkdir -p "$s/src" "$cache/wl"
+    for f in "${!wl_sha[@]}"; do
+        fetch "$wl_url/$f" "$s/$f" "${wl_sha[$f]}"
+    done
+    fetch "$xdg_url" "$cache/xdg-shell-1.41.xml" "$xdg_sha"
+    fetch "$wlr_url" "$cache/wlr-layer-shell-${wlr_rev:0:8}.xml" "$wlr_sha"
+    fetch "$expat_url" "$cache/expat-$expat_ver.tar.xz" "$expat_sha"
+    if [[ ! -d $x ]]; then
+        p=$(mktemp -d "$x.part.XXXXXX")
+        tar -C "$p" --strip-components=1 -xJf "$cache/expat-$expat_ver.tar.xz" "expat-$expat_ver/COPYING" \
+            "expat-$expat_ver/lib"
+        mv -T "$p" "$x" 2> /dev/null || rm -rf "${p:?}"
+    fi
+    t=$(mktemp -d "$cache/wl/.part.XXXXXX")
+    IFS=. read -r -a v <<< "$wl_ver"
+    sed -e "s/@WAYLAND_VERSION_MAJOR@/${v[0]}/" -e "s/@WAYLAND_VERSION_MINOR@/${v[1]}/" \
+        -e "s/@WAYLAND_VERSION_MICRO@/${v[2]}/" -e "s/@WAYLAND_VERSION@/$wl_ver/" "$s/src/wayland-version.h.in" \
+        > "$t/wayland-version.h"
+    printf '%s\n' '#define BYTEORDER 1234' '#define HAVE_GETRANDOM 1' '#define XML_CONTEXT_BYTES 1024' '#define XML_DTD 1' \
+        '#define XML_GE 1' '#define XML_NS 1' > "$t/expat_config.h"
+    gcc -O2 -w -DHAVE_STRNDUP=1 -I"$t" -I"$s/src" -I"$x/lib" -o "$t/wayland-scanner" "$s/src/scanner.c" \
+        "$s/src/wayland-util.c" "$x/lib/xmlparse.c" "$x/lib/xmltok.c" "$x/lib/xmlrole.c" "$x/lib/xcs.c" \
+        "$x/lib/random_getrandom.c" || { rm -rf "${t:?}"; echo "build.sh: wayland-scanner failed" >&2; exit 1; }
+    cp "$cache/xdg-shell-1.41.xml" "$t/xdg-shell.xml"
+    sed 's/<arg name="namespace"/<arg name="layer_namespace"/' "$cache/wlr-layer-shell-${wlr_rev:0:8}.xml" \
+        > "$t/wlr-layer-shell-unstable-v1.xml"
+    for p in "${wl_proto[@]}"; do
+        "$t/wayland-scanner" client-header "$t/$p.xml" "$t/$p-client-protocol.h" &&
+            "$t/wayland-scanner" server-header "$t/$p.xml" "$t/$p-server-protocol.h" &&
+            "$t/wayland-scanner" private-code "$t/$p.xml" "$t/$p-protocol.c" ||
+            { rm -rf "${t:?}"; echo "build.sh: wayland-scanner $p failed" >&2; exit 1; }
+    done
+    : > "$t/done"
+    mv -T "$t" "$wl_dir" 2> /dev/null || rm -rf "${t:?}"
+}
+
 deps() {
     mkdir -p "$cache/inc" "$cache/src"
     fetch "$stb_url" "$cache/inc/stb_truetype.h" "$stb_sha"
@@ -246,6 +307,7 @@ deps() {
         unpack "$pixman_url" "$pixman_sha" "$pixman_dir"
         pixman_config
     fi
+    [[ $board == pb ]] && wl_gen
     fetch "$font_url" "$cache/Selawik_Release.zip" "$font_sha"
     mkdir -p "$out/fonts"
     unzip -o -q -j "$cache/Selawik_Release.zip" selawkl.ttf selawk.ttf selawkb.ttf selawksl.ttf -d "$out/fonts"
@@ -400,8 +462,8 @@ if [[ $board == a105 ]]; then
     rm -f "$out/gen/a105-stock.inc.tmp"
 fi
 if [[ $board == pb ]]; then
-    lib+=(gfx/drm.cpp gfx/glclient.cpp)
-    tests+=(tests/drm_test.cpp tests/pbaudio_test.cpp)
+    lib+=(gfx/drm.cpp gfx/glclient.cpp gfx/wayland.cpp gfx/hostpresent.cpp)
+    tests+=(tests/drm_test.cpp tests/pbaudio_test.cpp tests/wayland_test.cpp tests/wlfake.cpp)
 fi
 pixman_c=(pixman pixman-access pixman-access-accessors pixman-arm pixman-bits-image pixman-combine32 pixman-combine-float
     pixman-conical-gradient pixman-edge pixman-edge-accessors pixman-fast-path pixman-filter pixman-glyph pixman-general
@@ -420,6 +482,7 @@ img_inc=(-I"$jpeg_dir" -I"$spng_dir/spng" -I"$zlib_dir" -I"$qr_dir" -I"$here/lib
 flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$here/audio/src" -I"$aout/gen" -I"$here/audio/tests" "${img_inc[@]}"
     -DSPNG_STATIC "${board_flags[@]}")
 [[ $board == a105 ]] && flags+=(-I"$out/gen")
+[[ $board == pb ]] && flags+=(-I"$wl_dir")
 cflags=(-O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 net_src=(net/clock.cpp net/sntp.cpp net/url.cpp net/dns.cpp net/http.cpp net/net.cpp core/json.cpp)
 mflags=(-I"$mbt_dir/include" -iquote "$here/net" "-DMBEDTLS_CONFIG_FILE=\"funeos_net_mbedtls.h\"" -DFD_GCM_LARGE=$gcm_large)
@@ -592,6 +655,12 @@ compile() {
             pobj+=("$dir/obj/px_$c.o")
         done
     fi
+    if [[ $board == pb ]]; then
+        for c in "${wl_proto[@]}"; do
+            pool object "$dir/obj/wl_$c.o" "$cc" -O2 -w "$@" -c "$wl_dir/$c-protocol.c"
+            xobj+=("$dir/obj/wl_$c.o")
+        done
+    fi
     if ((net)); then
         for c in "$mbt_dir"/library/*.c "$here/net/mbedtls_alt.c"; do
             m=$(basename "${c%.c}")
@@ -666,16 +735,20 @@ compile() {
     for s in "${generic[@]}"; do
         [[ $s == gfx/stb.cpp || ($s == *.cpp && " ${lib[*]} " == *" $s "*) ]] && gobj+=("$ob/${s//\//_}.o")
     done
+    local wld=() wtest=()
+    [[ $board == pb ]] && wld=(-lwayland-client)
+    [[ $board == pb && $dir == "$host" ]] && wtest=(-lwayland-server)
     pool binary "$dir/funeos-generic" "$cxx" "$@" "${gobj[@]}" "${xobj[@]}" "$ob/spng.o" "$ob"/zlib_*.o "$ob/qrcodegen.o" \
-        -lpthread -lm
-    local ld=(-Wl,--gc-sections -L"$dbus_lib" -ldbus-1 -lpthread) dtest=()
+        "${wld[@]}" -lpthread -lm
+    local ld=(-Wl,--gc-sections -L"$dbus_lib" -ldbus-1 "${wld[@]}" -lpthread) dtest=()
     [[ $board == pb && $dir != "$host" ]] && ld+=(-lasound)
     ((net)) && dtest=("$ob"/svc_demo_{streams,manifest}.cpp.o "$ob/svc_canvastest_manifest.cpp.o")
     local twrap=()
     ((tsan)) && twrap=(-Wl,--wrap=longjmp -ldl)
     pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]:0:n-t}" "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
     pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]:0:n-t-1}" "${objs[@]:n-t}" "${tobj[@]}" "${xobj[@]}" "${dtest[@]}" \
-        "$ob/con_exec.cpp.o" "$ob/con_helper.cpp.o" "$ob/gfx_fblogo.cpp.o" "${aobjs[@]}" "${atest[@]}" "${ld[@]}" "${twrap[@]}"
+        "$ob/con_exec.cpp.o" "$ob/con_helper.cpp.o" "$ob/gfx_fblogo.cpp.o" "${aobjs[@]}" "${atest[@]}" "${ld[@]}" "${wtest[@]}" \
+        "${twrap[@]}"
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o" "$ob/lib_util.cpp.o" "$ob/lib_section.cpp.o"
     pool binary "$dir/funeos-ptbench" "$cxx" "$@" "$ob/tools_ptbench.cpp.o" "$ob/tests_ptbench.cpp.o" "${objs[@]:0:n-t-1}" \
         "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${atest[@]}" "${ld[@]}"
@@ -826,14 +899,19 @@ build_host() {
 
 generic_out() {
     local g=$out/generic ob=$out/generic/obj h=$host/obj ver s o p line deps objs=() extra=() bad=()
-    local gflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" "${img_inc[@]}" -DSPNG_STATIC
-        "-DFD_BOARD_HEADER=\"$here/tests/generic/board.h\"" "-DFD_TOKENS_HEADER=\"tokens-a105.h\"")
+    local gflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$wl_dir" "${img_inc[@]}"
+        -DSPNG_STATIC "-DFD_BOARD_HEADER=\"$here/tests/generic/board.h\"" "-DFD_TOKENS_HEADER=\"tokens-a105.h\"")
     declare -A ok=([board/board.h]=1 [ui/tokens.h]=1 [ui/tokens-a105.h]=1 [gfx/present.h]=1 [tools/generic.cpp]=1
         [tests/generic/board.h]=1)
     ver=$(g++ --version | head -n 1)
+    wl_gen
     out_dir=$g
     mkdir -p "$ob"
     stale "$g"
+    for p in "${wl_proto[@]}"; do
+        pool object "$ob/wl_$p.o" gcc -O2 -w -c "$wl_dir/$p-protocol.c"
+        objs+=("$ob/wl_$p.o")
+    done
     for s in "${generic[@]}" tools/generic.cpp; do
         ok[$s]=1
         [[ $s == *.cpp ]] || continue
@@ -859,7 +937,7 @@ generic_out() {
         exit 1
     fi
     pool binary "$g/funeos-generic" g++ "${objs[@]}" "$h/harfbuzz.o" "$h"/fb_*.o "$h/spng.o" "$h"/zlib_*.o "$h/qrcodegen.o" \
-        -lpthread -lm
+        -lwayland-client -lpthread -lm
     drain
     echo "build.sh: $g/funeos-generic"
 }

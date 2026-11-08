@@ -21,6 +21,7 @@
 #include "../gfx/fontkey.h"
 #include "../gfx/glyph.h"
 #include "../gfx/kernels.h"
+#include "../gfx/mempresent.h"
 #include "../gfx/mip.h"
 #include "../gfx/pagealloc.h"
 #include "../gfx/pairs.h"
@@ -30,6 +31,7 @@
 #include "../gfx/shape.h"
 #include "../gfx/turn.h"
 #include "../gfx/warp.h"
+#include "../gfx/wayland.h"
 #include "../gfx/wrap.h"
 #include "../gfx/xform.h"
 #include "../lib/kana.h"
@@ -102,6 +104,7 @@ static_assert(kCore<Presenter>, "the board presenter keeps the core set");
 static_assert(kMemSet<PresenterT<X888, Rows>>, "the memory presenter keeps its set");
 static_assert(std::is_same_v<decltype(ref<const FrameSources>().retained(ref<const Op>(), ref<RetainedOps>())), bool>,
               "frame sources keep the retained hook");
+static_assert(kCore<WaylandPresenter>, "the wayland presenter keeps the core set");
 
 void mem_use()
 {
@@ -111,6 +114,16 @@ void mem_use()
     p.present_warp();
     p.flip();
     p.screen();
+#if defined(FD_BOARD_PB) || defined(FD_BOARD_HEADER)
+    WaylandPresenter w;
+    w.set_output(kPortraitW, kPortraitH);
+    if (w.open("copy", true)) {
+        w.present(kScreen);
+        w.flip();
+        w.pump();
+        w.flush();
+    }
+#endif
 }
 
 }

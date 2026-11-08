@@ -7683,6 +7683,24 @@ int main(int argc, char** argv)
     if (argc > 1 && strcmp(argv[1], "--scan") == 0)
         return run_scan(argc, argv);
 
+    int run_fd = -1;
+    bool early = board::kHosted && !getenv("FUNEOS_SHOT");
+    if (early) {
+        run_fd = run_lock(paths().run);
+        if (run_fd < 0) {
+            if (errno == EWOULDBLOCK)
+                fprintf(stderr, "funeos: %s/funeos.lock is held, another funeos runs\n", paths().run.c_str());
+            else
+                fprintf(stderr, "funeos: run dir %s: %s\n", paths().run.c_str(), strerror(errno));
+            return 1;
+        }
+        if (!mkdirs(paths().data))
+            fprintf(stderr, "funeos: data dir %s: %s\n", paths().data.c_str(), strerror(errno));
+    }
+    Presenter p;
+    if (early && !p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
+        return 1;
+    int64_t at_open = clock_ms(CLOCK_BOOTTIME);
     std::string font_dir = env("FUNEOS_FONTS", "/usr/share/funeos/fonts");
     if (!getenv("FUNEOS_FONTS") && !is_dir(font_dir))
         font_dir = exe_dir() + "/fonts";
@@ -7718,20 +7736,6 @@ int main(int argc, char** argv)
     sigprocmask(SIG_BLOCK, &mask, nullptr);
     int sfd = signalfd(-1, &mask, SFD_CLOEXEC);
 
-    int run_fd = -1;
-    if constexpr (board::kHosted) {
-        run_fd = run_lock(paths().run);
-        if (run_fd < 0) {
-            if (errno == EWOULDBLOCK)
-                fprintf(stderr, "funeos: %s/funeos.lock is held, another funeos runs\n", paths().run.c_str());
-            else
-                fprintf(stderr, "funeos: run dir %s: %s\n", paths().run.c_str(), strerror(errno));
-            return 1;
-        }
-        if (!mkdirs(paths().data))
-            fprintf(stderr, "funeos: data dir %s: %s\n", paths().data.c_str(), strerror(errno));
-    }
-    Presenter p;
     std::string tefail = paths().data + "/tefail";
     bool pace = board::kFbTe && access((paths().dev + "/nopace").c_str(), F_OK) != 0;
     if (pace) {
@@ -7743,9 +7747,9 @@ int main(int argc, char** argv)
         }
         pace = n < 2;
     }
-    if (!p.open(env("FD_PRESENT", pace ? "warp+te" : "warp+kick"), env("FD_FB", "") != "mem"))
+    if (!early && !p.open(env("FD_PRESENT", pace ? "warp+te" : "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;
-    int64_t at_fb = clock_ms(CLOCK_BOOTTIME);
+    int64_t at_fb = early ? at_open : clock_ms(CLOCK_BOOTTIME);
     p.set_tefail(tefail);
 #ifdef FD_BOARD_A105
     bool gpu_depth2 = false;
@@ -7772,6 +7776,9 @@ int main(int argc, char** argv)
     }
 #endif
     Input in;
+#ifdef FD_BOARD_PB
+    in.set_host_touch(HostPresenter::use_wayland(true));
+#endif
     in.open_all(getenv("FUNEOS_TOUCHLOG") != nullptr);
     int64_t at_input = clock_ms(CLOCK_BOOTTIME);
     Markers mk;
@@ -7818,6 +7825,12 @@ int main(int argc, char** argv)
     watch(hfd);
     if (p.event_fd() >= 0)
         watch(p.event_fd());
+#ifdef FD_BOARD_PB
+    int wl_fd = p.display_fd();
+    bool wl_out = false;
+    if (wl_fd >= 0)
+        watch(wl_fd);
+#endif
     for (int fd : in.fds())
         watch(fd);
     itimerspec hb{};
@@ -8513,6 +8526,9 @@ int main(int argc, char** argv)
 
     int64_t frame_target = 0;
     bool armed = false, first = true, running = true, want_frame = false;
+#ifdef FD_BOARD_PB
+    std::vector<WlTouch> wl_touch;
+#endif
     std::map<std::string, uint32_t> multi;
     std::vector<Event> evs;
     bool powered_off = false;
@@ -8771,6 +8787,18 @@ int main(int argc, char** argv)
         if constexpr (board::kCpuBoost)
             if (boost.next_at() >= 0)
                 limit(boost.next_at());
+#ifdef FD_BOARD_PB
+        if (wl_fd >= 0) {
+            p.flush();
+            if (p.blocked() != wl_out) {
+                wl_out = p.blocked();
+                epoll_event e{};
+                e.events = EPOLLIN | (wl_out ? EPOLLOUT : 0);
+                e.data.fd = wl_fd;
+                epoll_ctl(ep, EPOLL_CTL_MOD, wl_fd, &e);
+            }
+        }
+#endif
         epoll_event ev[8];
         prof::ev_close();
         int n = epoll_wait(ep, ev, 8, timeout);
@@ -8872,6 +8900,11 @@ int main(int argc, char** argv)
                 if (read(tfd, &x, sizeof x) > 0)
                     frame = true;
                 armed = false;
+#ifdef FD_BOARD_PB
+            } else if (fd == wl_fd) {
+                if (ev[i].events & (EPOLLIN | EPOLLERR | EPOLLHUP))
+                    p.pump();
+#endif
             } else if (fd == p.event_fd()) {
                 uint64_t x;
                 if (read(fd, &x, sizeof x) > 0)
@@ -9095,6 +9128,23 @@ int main(int argc, char** argv)
             app.set_phone_paused(bt_link.paused_at());
             prof::src_end(ps);
         }
+#ifdef FD_BOARD_PB
+        if (wl_fd >= 0) {
+            if (p.take_touch(wl_touch))
+                for (const WlTouch& t : wl_touch)
+                    if (in.host_touch(t, evs))
+                        app.touch_cut(nms);
+            if (p.background() != app.background()) {
+                app.set_background(p.background(), nms);
+                if (!app.background()) {
+                    mount_poll();
+                    want_frame = true;
+                }
+            }
+            if (p.lost() || p.closed())
+                running = false;
+        }
+#endif
         app.set_idle_hold(uac.live() || (sys && sys->external_power()));
         if (host_power && host_power->poll(nms))
             app.set_powered(host_power->powered());
@@ -9330,7 +9380,7 @@ int main(int argc, char** argv)
         int depth = gpu_depth2 && app.gpu_frames() ? 2 : app.gpu_depth();
         p.gpu_depth(depth);
 #endif
-        if (!app.animating() || app.frame_held(nms)) {
+        if (!app.animating() || app.frame_held(nms) || app.background()) {
             if constexpr (board::kCpuBoost)
                 boost.tick(now_ns() / 1000000, false);
             want_frame = false;
@@ -9451,7 +9501,11 @@ int main(int argc, char** argv)
 #ifdef FD_BOARD_A105
         motiondump_tick();
 #endif
-        if (app.animating() && !p.pacing())
+        bool frame_wait = false;
+#ifdef FD_BOARD_PB
+        frame_wait = p.wayland() && want_frame;
+#endif
+        if (app.animating() && !p.pacing() && !app.background() && !frame_wait)
             arm(now_ns());
         if (st.log_from >= 0)
             st.log(now_ns());
@@ -9499,9 +9553,9 @@ int main(int argc, char** argv)
 #endif
     printf("funeos: exit, heartbeat %u, art decoded %u, art peak anon %ld kB\n", mk.seq(), art.decoded(),
            art.peak_anon_kb());
-    if constexpr (board::kHosted) {
-        playing_mark.set(false);
-        return host_exit(gate_exit || restarted, true);
-    }
+#ifdef FD_BOARD_PB
+    playing_mark.set(false);
+    return host_exit(gate_exit || restarted, p.activated(), p.lost());
+#endif
     return gate_exit ? 3 : 0;
 }

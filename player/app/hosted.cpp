@@ -122,8 +122,10 @@ int run_lock(const std::string& run)
     return fd;
 }
 
-int host_exit(bool restart, bool activated)
+int host_exit(bool restart, bool activated, bool lost)
 {
+    if (lost)
+        return 4;
     if (!restart)
         return 0;
     return activated ? 3 : 5;

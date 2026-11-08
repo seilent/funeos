@@ -54,6 +54,16 @@ Runtime Library Exception), and links these Fedora 44 libraries dynamically, as 
 
 The image provides these libraries from its own Fedora packages; funeOS ships none of them.
 
+`funeos` on `pb` also links the protocol code `wayland-scanner` writes from two protocol files. The build compiles the
+scanner from source and runs it on the build host; the scanner ships nowhere.
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| xdg-shell protocol | wayland-protocols 1.41 | MIT | https://gitlab.freedesktop.org/wayland/wayland-protocols | `xdg-shell-1.41.xml` (stable/xdg-shell/xdg-shell.xml at 1.41) |
+| wlr-layer-shell protocol | wlr-protocols 1106a4a1 | HPND-sell-variant (the file's own notice) | https://gitlab.freedesktop.org/wlroots/wlr-protocols | `wlr-layer-shell-1106a4a1.xml` (unstable/wlr-layer-shell-unstable-v1.xml at 1106a4a1c57562ddd438c547da4c0d6dc150d624) |
+| wayland-scanner (build time) | wayland 1.23.1 | MIT | https://wayland.freedesktop.org/ | not attached (build time tool, ships nowhere) |
+| Expat (in the scanner, build time) | 2.9.0 | MIT | https://libexpat.github.io/ | `expat-2.9.0.tar.xz` |
+
 ## bluetoothd (`/usr/libexec/funeos-bt/bluetoothd`)
 
 | Component | Version | License | Upstream | Source asset |

@@ -627,6 +627,8 @@ public:
     const Prefs& prefs() const { return prefs_ ? prefs_->get() : local_prefs_; }
     int off_after_s() const { return board::kHosted ? 0 : prefs().screen_off_s; }
     int idle_after_min() const { return board::kHosted ? 0 : prefs().idle_min; }
+    void set_background(bool on, int64_t now);
+    bool background() const { return background_; }
     bool lock_on() const { return !board::kHosted && prefs().screen_lock; }
     void set_about(std::string version, std::string binary, std::string root)
     {
@@ -1957,6 +1959,7 @@ private:
     int64_t now_ = 0;
     bool full_ = true;
     bool page_full_ = true;
+    bool background_ = false;
     std::vector<StackEntry> stack_;
     PageId pending_page_ = PageId::Hub, turn_from_ = PageId::Hub;
     StackEntry pending_entry_;

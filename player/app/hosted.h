@@ -18,7 +18,7 @@ using HostEnv = std::function<std::string(const char* name, const std::string& d
 HostPaths host_paths(const HostEnv& env, unsigned uid);
 bool path_inside(const std::string& path, const std::string& root);
 int run_lock(const std::string& run);
-int host_exit(bool restart, bool activated);
+int host_exit(bool restart, bool activated, bool lost);
 
 class MountWatch {
 public:

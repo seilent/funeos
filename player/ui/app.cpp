@@ -13971,6 +13971,22 @@ void App::fonts_ready()
     full_redraw();
 }
 
+void App::set_background(bool on, int64_t now)
+{
+    if (on == background_)
+        return;
+    background_ = on;
+    if (on) {
+        touch_cut(now);
+        return;
+    }
+    menu_stale_ = peek_stale_ = true;
+    over_dirty_ = over_dirty_ || over_ != Over::None;
+    saver_.invalidate();
+    lock_.invalidate();
+    full_redraw();
+}
+
 void App::full_redraw()
 {
     full_gen_++;

@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "../gfx/canvas.h"
+#include "../gfx/wayland.h"
 #include "log.h"
 
 namespace fd {
@@ -114,7 +115,7 @@ void Input::open_all(bool log_touch)
         char name[128] = "";
         ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
         int kind = DevOther;
-        if (*board::kInputTouch && strstr(name, board::kInputTouch))
+        if (*board::kInputTouch && strstr(name, board::kInputTouch) && !host_touch_on_)
             kind = DevTouch;
         else if (key_device(name))
             kind = DevKeys;
@@ -699,6 +700,42 @@ void Input::touch_sync(int64_t ms, std::vector<Event>& out)
     }
     was_touching_ = on;
     moved_ = false;
+}
+
+bool Input::host_touch(const WlTouch& t, std::vector<Event>& out)
+{
+    switch (t.kind) {
+    case WlTouchKind::Down:
+        if (host_id_ < 0) {
+            host_id_ = t.id;
+            raw_x_ = t.x;
+            raw_y_ = t.y;
+            touching_ = moved_ = true;
+        }
+        return false;
+    case WlTouchKind::Motion:
+        if (t.id == host_id_) {
+            raw_x_ = t.x;
+            raw_y_ = t.y;
+            moved_ = true;
+        }
+        return false;
+    case WlTouchKind::Up:
+        if (t.id == host_id_) {
+            touching_ = false;
+            host_id_ = -1;
+        }
+        return false;
+    case WlTouchKind::Frame:
+        touch_sync(t.ms, out);
+        return false;
+    case WlTouchKind::Cancel:
+        break;
+    }
+    bool held = touching_ || was_touching_;
+    touching_ = was_touching_ = moved_ = outside_ = false;
+    host_id_ = -1;
+    return held;
 }
 
 bool Input::read(int fd, std::vector<Event>& out)

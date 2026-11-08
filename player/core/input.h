@@ -10,6 +10,8 @@
 namespace fd {
 
 enum class HoldLock : uint8_t { Screen, Keys, Both };
+
+struct WlTouch;
 enum class KeyUse : uint8_t { Track, Menu };
 
 constexpr int64_t kWakeDropMs = 500;
@@ -42,6 +44,8 @@ public:
     void after_wake(int64_t now);
     bool all_up() const;
     bool waking() const { return waking_; }
+    void set_host_touch(bool on) { host_touch_on_ = on; }
+    bool host_touch(const WlTouch& t, std::vector<Event>& out);
 
 private:
     struct Dev {
@@ -90,6 +94,8 @@ private:
     int64_t rew_at_ = -1, ff_at_ = -1;
     bool waking_ = false;
     bool lock_touch_ = false, lock_keys_ = false;
+    bool host_touch_on_ = false;
+    int host_id_ = -1;
     int64_t wake_until_ = -1;
     std::vector<int> wake_down_;
 };

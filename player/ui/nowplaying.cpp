@@ -1421,6 +1421,34 @@ bool NowPlaying::ticking() const
 
 bool NowPlaying::animating(int64_t now) const { return (ticking() && now >= next_tick_) || moving(now); }
 
+bool NowPlaying::in_motion(int64_t now) const
+{
+    Scope scope(Fit::Kept, "np");
+    return (anim_at_ >= 0 && now - anim_at_ < ms(tok::motion_trackHide) + ms(tok::motion_trackShow)) ||
+           !idle_fade_.done(now) || swapping(now) || backdrop_fading(now) || pressing(now) ||
+           (slide_at_ >= 0 && now - slide_at_ < slide_d_);
+}
+
+int64_t NowPlaying::motion_end(int64_t now) const
+{
+    Scope scope(Fit::Kept, "np");
+    if (!in_motion(now))
+        return -1;
+    int64_t e = now + 1;
+    if (anim_at_ >= 0)
+        e = std::max(e, anim_at_ + ms(tok::motion_trackHide) + ms(tok::motion_trackShow));
+    if (!idle_fade_.done(now))
+        e = std::max(e, idle_fade_.start + idle_fade_.delay + idle_fade_.dur);
+    for (int64_t at : swap_at_)
+        if (now - at < ms(tok::motion_toggle))
+            e = std::max(e, at + ms(tok::motion_toggle));
+    if (backdrop_fading(now))
+        e = std::max(e, bd_fade_at_ + ms(tok::motion_backdropFade));
+    if (slide_at_ >= 0)
+        e = std::max(e, slide_at_ + slide_d_);
+    return std::max(e, press_due(now));
+}
+
 bool NowPlaying::moving(int64_t now) const
 {
     Scope scope(Fit::Kept, "np");

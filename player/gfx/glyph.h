@@ -27,6 +27,7 @@ bool glyph_coverage(const char* name, int px, Coverage& out, fx scale = kOne);
 bool path_coverage(const char* d, bool fill, int px, Coverage& out, fx scale = kOne);
 void ring_coverage(int px, int stroke_px, Coverage& out, fx scale = kOne);
 void arc_coverage(int px, int stroke_px, int start_deg, int sweep_deg, Coverage& out, fx scale = kOne);
+void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole = 0);
 void scale_coverage(const Coverage& src, int px, Coverage& out);
 
 struct Icon {

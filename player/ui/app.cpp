@@ -222,6 +222,14 @@ template <class B> Canvas layer_canvas(B& l)
         return Canvas(l.surface());
 }
 
+template <class B> void layer_copy(B& to, const B& from)
+{
+    if constexpr (board::kMipPan)
+        to.buf.pix = from.buf.pix;
+    else
+        to.pix = from.pix;
+}
+
 template <class B> uint8_t* mask_of(B& l)
 {
     if constexpr (board::kMipPan)
@@ -5506,6 +5514,47 @@ void App::np_source(int64_t now, bool all, uint32_t ground)
     np_src_at_ = saver_.start_at();
 }
 
+void App::vol_behind(int64_t now)
+{
+    if (!np_behind()) {
+        behind_ = -1;
+        behind_again_ = false;
+        return;
+    }
+    if (move_.live())
+        return;
+    bool due = np_.redraw_due(now);
+    if (np_.in_motion(now)) {
+        if (behind_ > 0)
+            behind_ = 0;
+        behind_again_ = false;
+        return;
+    }
+    if (behind_ < 0 && !due)
+        return;
+    if (behind_ < 0)
+        behind_ = 0;
+    else if (due && behind_ > 0)
+        behind_again_ = true;
+    int n = std::max(1, tok::motion_npSlices >> kFxBits);
+    int k = std::min(n, behind_ + std::max(1, tok::motion_npPace >> kFxBits));
+    np_src_ = 0;
+    fonts_.begin_frame(-1);
+    for (; behind_ < k; behind_++) {
+        Canvas c = layer_canvas(content_);
+        Rect band{0, kPortraitH * behind_ / n, kPortraitW, kPortraitH * (behind_ + 1) / n};
+        np_.render(c, now, false, true, tok::color_bg, {}, band);
+    }
+    fonts_.begin_frame(kGlyphCap);
+    if (behind_ < n)
+        return;
+    layer_copy(layer_[0], content_);
+    behind_passes_++;
+    behind_ = behind_again_ ? 0 : -1;
+    behind_again_ = false;
+    over_dirty_ = true;
+}
+
 fx App::wake_scale(int band, int64_t now) const
 {
     int64_t at = wake_.t0 >= 0 ? wake_.zoom_at : saver_.np_zoom();
@@ -5633,7 +5682,7 @@ void App::np_changed(int64_t now)
         np_src_ = 0;
 }
 
-bool App::np_sync_change() const { return wake_.t0 >= 0; }
+bool App::np_sync_change() const { return wake_.t0 >= 0 || (over_ == Over::Volume && phase_ == Phase::Np); }
 
 void App::show_saver(int64_t now)
 {
@@ -9827,6 +9876,7 @@ void App::vol_touch(const Event& e, int64_t now)
     at.ms = player_->position_ms();
     at.on = !phone_track_ && !in_stack(PageId::UsbDac) && at.track != kNone && at.dur > 0;
     bool saver = e.kind == Ev::TouchDown && (saver_.shown() || lock_shown_);
+    vol_.set_step(player_->volume_step_pct());
     switch (saver ? VolumeHud::Act::Pass : vol_.event(e, now, player_->percent(), at)) {
     case VolumeHud::Act::Pass:
         vol_.dismiss();
@@ -9922,7 +9972,7 @@ void App::transport(const Event& e, int64_t now)
     if (over_ == Over::Volume) {
         std::string artist, title;
         track_text(artist, title);
-        vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title);
+        vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now);
         over_dirty_ = true;
     }
 }
@@ -12924,6 +12974,8 @@ void App::tick_at(int64_t now)
 {
     System sys(*this);
     now_ = now;
+    if (player_ && !vol_due_)
+        vol_seen_ = player_->percent();
     if (knob_at_ >= 0 && now - knob_at_ >= ms(tok::motion_idle))
         knob_focus(now, false);
     words_rest(now);
@@ -13047,6 +13099,8 @@ void App::tick_at(int64_t now)
         np_.invalidate();
         album_.invalidate();
     }
+    if (over_ == Over::Volume && player_ && vol_.playing() != (phone_track_ ? phone_view_.playing() : player_->playing()))
+        over_dirty_ = true;
     seek_tick(now);
     if (over_ == Over::Keyboard && !off_ && kbd_.tick(now))
         over_dirty_ = true;
@@ -13493,8 +13547,11 @@ int64_t App::wake_step() const
         take(sleep_at_ - (sleep_at_ - now_ - 1) / 60000 * 60000);
     if (status_shown())
         take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
-    if (over_ == Over::Volume)
+    if (over_ == Over::Volume) {
         take(vol_.wake_at(now_));
+        if ((behind_ >= 0 || np_.dirty()) && np_behind())
+            take(np_.motion_end(now_));
+    }
     if (over_ == Over::Keyboard) {
         take(kbd_.wake_at());
         take(toast_.wake_at(now_));
@@ -14047,8 +14104,11 @@ void App::open_volume(int64_t now)
         over_closing_ = false;
         over_start_ = now;
         snapshot_page(now, false);
+        behind_ = -1;
+        behind_again_ = false;
     }
-    vol_.show(now, player_->percent(), phone_track_ ? phone_view_.playing() : player_->playing(), artist, title);
+    vol_.show(now, player_->percent(), phone_track_ ? phone_view_.playing() : player_->playing(), artist, title,
+              vol_seen_ >= 0 && player_->percent() != vol_seen_);
     over_dirty_ = true;
 }
 
@@ -14515,7 +14575,8 @@ bool App::animating(bool pan) const
     if (boot_logo_shown() && over_ == Over::None && !storage_ && storage_wanted() == storage_)
         return page_full_;
     if (over_ == Over::Volume)
-        return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_);
+        return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_) ||
+               ((behind_ >= 0 || np_.dirty()) && np_behind() && !np_.in_motion(now_));
     if (over_ == Over::PullDown)
         return over_dirty_ || !pull_.visible(now_) || !pull_.damage(now_).empty();
     if (over_ == Over::Adjust)
@@ -17225,11 +17286,17 @@ void App::draw_overlay(int64_t now, Presenter& p)
     }
     if (over_ == Over::Volume) {
         if (!vol_.visible(now)) {
+            vol_.release();
             over_ = Over::None;
             full_redraw();
             frame_at(now, p);
             return;
         }
+        vol_behind(now);
+        std::string artist, title;
+        track_text(artist, title);
+        if (player_ && vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now))
+            over_dirty_ = true;
         if (over_dirty_ || vol_.moving(now)) {
             fonts_.begin_frame(-1);
             p.begin_full();
@@ -18716,7 +18783,7 @@ void App::take_bt(const BtModel& m, int64_t now)
     if (over_ == Over::Volume && phone_track_) {
         std::string artist, title;
         track_text(artist, title);
-        vol_.set_track(phone_view_.playing(), artist, title);
+        vol_.set_track(phone_view_.playing(), artist, title, now);
         over_dirty_ = true;
     }
     if (phase_ == Phase::Page && top() == PageId::Settings)

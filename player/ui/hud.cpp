@@ -111,6 +111,14 @@ void exit_place(Fonts& f, const TextStyle& es, int& x64, int& base)
     base = px(tok::vol_exitY) + fx_round(fx_mul(fx_int(es.px), tok::capHeight / 2));
 }
 
+void part_blit(const Surface& layer, uint8_t* mask, const Surface& dst, Rect r, fx s, int cx, int cy, int a)
+{
+    if constexpr (kPix16)
+        coverage_scaled(layer, (const uint8_t*)mask, dst, r, s, cx, cy, kWhite, a);
+    else
+        coverage_scaled(layer, dst, r, s, cx, cy, kWhite, a);
+}
+
 void number_blit(const Surface& layer, uint8_t* mask, const Surface& dst, Rect r, fx s, int a)
 {
     int cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
@@ -135,29 +143,177 @@ fx exp_out6_inverse(fx e)
 
 }
 
-int VolumeHud::fade_ms() { return ms(tok::motion_volumeFade); }
-
-void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& artist, const std::string& title)
+void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& artist, const std::string& title,
+                     bool step)
 {
     Scope scope(Fit::Kept, "vol");
-    if (!visible(now)) {
-        in_from_ = 0;
+    bool fresh = !visible(now);
+    if (fresh) {
         in_at_ = now;
+        chg_at_ = close_at_ = back_at_ = cross_at_ = press_up_ = held_at_ = -1;
+        press_ = None;
+        for (Coverage& cv : glow_)
+            cv = Coverage{};
+        num_shift_ = 0;
+        num_from_ = kOne;
+        at_rest_ = false;
         tilt_ = false;
         up_at_ = -1;
-    } else if (fade_at_ >= 0 && now >= fade_at_) {
-        in_from_ = opacity(now);
-        in_at_ = now;
+        artist_ = artist;
+        title_ = title;
+    } else {
+        if (closing(now) || (fade_at_ >= 0 && now >= fade_at_))
+            revive(now);
+        if (percent != percent_) {
+            num_from_ = number_k(now);
+            chg_at_ = now;
+            num_shift_ = 0;
+            if (held_)
+                held_at_ = now;
+        }
+        set_track(playing, artist, title, now);
     }
     exit_lit_ = exit_lit_ && own_;
+    if (fresh ? step : percent != percent_)
+        pop_at_ = now;
     num_dirty_ = num_dirty_ || percent != percent_ || !shown_;
     shown_ = true;
     percent_ = percent;
     playing_ = playing;
-    artist_ = artist;
-    title_ = title;
-    pop_at_ = now;
-    fade_at_ = held_ ? -1 : now + ms(tok::motion_volumeHide);
+    rest_from(now);
+}
+
+bool VolumeHud::set_track(bool playing, const std::string& artist, const std::string& title, int64_t now)
+{
+    bool flip = playing != playing_;
+    playing_ = playing;
+    const std::string& a = cross_at_ >= 0 ? cross_artist_ : artist_;
+    const std::string& t = cross_at_ >= 0 ? cross_title_ : title_;
+    if (artist == a && title == t)
+        return flip;
+    if (now < 0 || !shown_) {
+        artist_ = artist;
+        title_ = title;
+        cross_at_ = -1;
+        return true;
+    }
+    cross_artist_ = artist;
+    cross_title_ = title;
+    int out = ms(tok::motion_volumeCrossOut), in = ms(tok::motion_volumeCrossIn);
+    if (cross_at_ < 0 || now >= cross_at_ + out + in)
+        cross_at_ = now;
+    else if (now >= cross_at_ + out)
+        cross_at_ = now - (((int64_t)(kOne - progress(now - cross_at_ - out, in)) * out) >> kFxBits);
+    return true;
+}
+
+void VolumeHud::hide(int64_t now)
+{
+    if (close_at_ < 0 && shown_) {
+        Look l = look(now);
+        close_from_ = rest(now);
+        close_scrim_ = scrim_k(now);
+        close_k_ = l.k;
+        close_size_ = l.size;
+        close_at_ = now;
+    }
+    if (press_ != None && press_up_ < 0)
+        press_up_ = now;
+    tilt_up(now);
+    hold_end(now);
+    drop_touch();
+}
+
+void VolumeHud::revive(int64_t now)
+{
+    back_from_ = rest(now);
+    scrim_from_ = scrim_k(now);
+    back_at_ = now;
+    close_at_ = -1;
+    at_rest_ = true;
+}
+
+fx VolumeHud::rest(int64_t now) const
+{
+    if (!shown_)
+        return 0;
+    if (close_at_ >= 0)
+        return fx_mul(close_from_, kOne - progress(now - close_at_, ms(tok::motion_volumeTouchClose)));
+    int back_ms = ms(tok::motion_volumeNumberBack);
+    fx back = back_at_ >= 0 ? std::min<fx>(kOne, back_from_ + progress(now - back_at_, back_ms)) : kOne;
+    if (fade_at_ < 0 || now < fade_at_)
+        return back;
+    int slow = ms(tok::motion_volumeRestSlow);
+    if (now < fade_at_ + slow)
+        return fx_lerp(back, tok::motion_volumeRestLevel, progress(now - fade_at_, slow));
+    return fx_lerp(tok::motion_volumeRestLevel, 0, progress(now - fade_at_ - slow, ms(tok::motion_volumeRestFast)));
+}
+
+fx VolumeHud::scrim_k(int64_t now) const
+{
+    if (!shown_)
+        return 0;
+    if (close_at_ >= 0)
+        return fx_mul(close_scrim_, kOne - progress(now - close_at_, ms(tok::motion_volumeTouchClose)));
+    fx in = back_at_ >= 0 ? std::min<fx>(kOne, scrim_from_ + progress(now - back_at_, ms(tok::motion_volumeNumberBack)))
+                          : progress(now - in_at_, ms(tok::motion_volumeOpen));
+    if (fade_at_ < 0)
+        return in;
+    int64_t out = fade_at_ + ms(tok::motion_volumeRestSlow);
+    return now < out ? in : fx_mul(in, kOne - progress(now - out, ms(tok::motion_volumeScrimOut)));
+}
+
+fx VolumeHud::number_k(int64_t now) const
+{
+    if (!shown_)
+        return 0;
+    int64_t t = held_ && held_at_ >= 0 ? std::min(now, held_at_) : now, h = number_at();
+    fx own = t < h ? kOne : kOne - curve(Curve::EaseIn, progress(t - h, ms(tok::motion_volumeNumberFade)));
+    if (chg_at_ >= 0 && num_from_ < kOne)
+        own = std::min<fx>(own, num_from_ + progress(now - chg_at_, ms(tok::motion_volumeNumberBack)));
+    return own;
+}
+
+VolumeHud::Look VolumeHud::look(int64_t now) const
+{
+    Look l;
+    if (!shown_) {
+        l.group = l.number = l.exit = l.text = l.scrim = 0;
+        return l;
+    }
+    fx r = rest(now);
+    int64_t e = now - in_at_, lead = ms(tok::motion_volumeGroupLead);
+    l.k = at_rest_ ? kOne : curve(Curve::PowOut17, progress(e + lead, ms(tok::motion_volumeGroup)));
+    l.size = tok::motion_volumeGroupScale + fx_mul(kOne - tok::motion_volumeGroupScale, l.k);
+    int slow = ms(tok::motion_volumeRestSlow);
+    if (close_at_ >= 0) {
+        fx p = progress(now - close_at_, ms(tok::motion_volumeTouchClose));
+        l.k = fx_lerp(close_k_, tok::motion_volumeCloseK, p);
+        l.size = fx_lerp(close_size_, tok::motion_volumeCloseSize, p);
+    } else if (fade_at_ >= 0 && now >= fade_at_ && now < fade_at_ + slow) {
+        l.k = fx_lerp(kOne, tok::motion_volumeCloseSlowK, progress(now - fade_at_, slow));
+        l.size = kOne;
+    } else if (fade_at_ >= 0 && now >= fade_at_ + slow) {
+        fx p = progress(now - fade_at_ - slow, ms(tok::motion_volumeRestFast));
+        l.k = fx_lerp(tok::motion_volumeCloseSlowK, tok::motion_volumeCloseK, p);
+        l.size = fx_lerp(kOne, tok::motion_volumeCloseSize, p);
+    }
+    l.group = fx_mul(curve(Curve::CubicOut, progress(e + lead, ms(tok::motion_volumeGroupFade))), r);
+    fx num = curve(Curve::CubicOut, progress(e - ms(tok::motion_volumeNumberAt), ms(tok::motion_volumeNumberIn)));
+    l.number = fx_mul(fx_mul(num, number_k(now)), r);
+    fx exit = curve(Curve::CubicOut, progress(e - ms(tok::motion_volumeExitAt), ms(tok::motion_volumeExitIn)));
+    l.exit = fx_mul(exit, r);
+    fx text = curve(Curve::EaseOut, progress(e - ms(tok::motion_volumeTextFadeAt), ms(tok::motion_volumeTextFadeIn)));
+    if (cross_at_ >= 0) {
+        int out = ms(tok::motion_volumeCrossOut);
+        text = fx_mul(text, now < cross_at_ + out ? kOne - progress(now - cross_at_, out)
+                                                  : progress(now - cross_at_ - out, ms(tok::motion_volumeCrossIn)));
+    }
+    l.text = fx_mul(text, r);
+    fx slid = curve(Curve::EaseOut, progress(e - ms(tok::motion_volumeTextAt), ms(tok::motion_volumeTextSlide)));
+    l.text_dx = fx_mul(tok::motion_volumeTextShift, kOne - slid);
+    l.scrim = scrim_k(now);
+    return l;
 }
 
 void VolumeHud::drop_touch()
@@ -176,10 +332,13 @@ void VolumeHud::cancel(int64_t now)
 {
     if (!own_)
         return;
+    if (press_ != None && press_up_ < 0)
+        press_up_ = now;
     tilt_up(now);
+    hold_end(now);
     drop_touch();
     exit_lit_ = false;
-    fade_at_ = now + ms(tok::motion_volumeHide);
+    rest_from(now);
 }
 
 void VolumeHud::anchor(int percent)
@@ -190,23 +349,32 @@ void VolumeHud::anchor(int percent)
     ay_ = ly_;
 }
 
-int VolumeHud::hit(fx x, fx y) const
+int VolumeHud::hit(fx x, fx y, fx k, fx size) const
 {
-    fx r = tok::vol_hit / 2, cx = tok::canvasW / 2;
+    fx r = fx_mul(tok::vol_hit / 2, size), cx = tok::canvasW / 2, ry = tok::vol_ringY;
     auto in = [&](fx gx, fx gy, fx h) { return x >= gx - h && x < gx + h && y >= gy - h && y < gy + h; };
     if (in(tok::vol_exitX, tok::vol_exitY, tok::adjustExit / 2))
         return Exit;
-    if (in(cx, tok::vol_plusY, r))
-        return Plus;
-    if (in(cx, tok::vol_minusY, r))
-        return Minus;
-    if (in(cx - tok::overlayGlyphOffset, tok::vol_ringY, r))
-        return Prev;
-    if (in(cx, tok::vol_ringY, tok::vol_ring / 2))
-        return Ring;
-    if (in(cx + tok::overlayGlyphOffset, tok::vol_ringY, r))
-        return Next;
-    return None;
+    struct Part {
+        int hit;
+        fx x, y, h;
+    };
+    const Part parts[] = {{Plus, cx, ry + fx_mul(tok::vol_plusY - ry, k), r},
+                          {Minus, cx, ry + fx_mul(tok::vol_minusY - ry, k), r},
+                          {Prev, cx - fx_mul(tok::vol_skipX, k), ry, r},
+                          {Ring, cx, ry, fx_mul(tok::vol_ring / 2, size)},
+                          {Next, cx + fx_mul(tok::vol_skipX, k), ry, r}};
+    int best = None;
+    int64_t near = 0;
+    for (const Part& p : parts)
+        if (in(p.x, p.y, p.h)) {
+            int64_t d = ((int64_t)x - p.x) * ((int64_t)x - p.x) + ((int64_t)y - p.y) * ((int64_t)y - p.y);
+            if (best == None || d < near) {
+                best = p.hit;
+                near = d;
+            }
+        }
+    return best;
 }
 
 VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const Pos& at)
@@ -216,11 +384,18 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
     if (e.kind == Ev::TouchDown) {
         if (!visible(now) || closing(now) || e.y >= canvas_h() - std_u(tok::gesture_bottom))
             return Act::Pass;
+        Look lk = look(now);
+        if (fade_at_ >= 0 && now >= fade_at_)
+            revive(now);
         own_ = held_ = true;
+        held_at_ = now;
         drop_ = seeking_ = false;
         fade_at_ = -1;
         drag_ = Drag::Tap;
-        hit_ = hit(e.x, e.y);
+        hit_ = at_rest_ ? hit(e.x, e.y) : hit(e.x, e.y, lk.k, lk.size);
+        at_rest_ = true;
+        press_ = hit_ == Prev || hit_ == Next || hit_ == Ring ? hit_ : None;
+        press_up_ = -1;
         exit_lit_ = hit_ == Exit;
         row_ = e.y >= tok::vol_ringY - tok::vol_hit / 2 && e.y < tok::vol_ringY + tok::vol_hit / 2;
         x0_ = e.x;
@@ -241,15 +416,20 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
             tilt_at(e.x, e.y);
         bool far = std::max(std::abs(e.x - drawn_tx_), std::abs(e.y - drawn_ty_)) >= fx_int(1);
         plate_moved_ = tilt_ && far && corners_moved();
-        bool lit = exit_lit_;
+        bool lit = exit_lit_, pressed = press_ != None && press_up_ < 0;
         exit_lit_ = lit && drag_ == Drag::Tap;
-        return a == Act::None && (plate_moved_ || lit != exit_lit_) ? Act::Draw : a;
+        if (pressed && drag_ != Drag::Tap)
+            press_up_ = now;
+        return a == Act::None && (plate_moved_ || lit != exit_lit_ || (pressed && press_up_ >= 0)) ? Act::Draw : a;
     }
     if (e.kind != Ev::TouchUp)
         return Act::None;
     tilt_up(now);
+    hold_end(now);
+    if (press_ != None && press_up_ < 0)
+        press_up_ = now;
     own_ = held_ = false;
-    fade_at_ = now + ms(tok::motion_volumeHide);
+    rest_from(now);
     Drag d = drag_;
     drag_ = Drag::Tap;
     if (d == Drag::Seek) {
@@ -308,8 +488,8 @@ VolumeHud::Act VolumeHud::slide(const Event& e, int percent, const Pos& at)
             ay_ = was;
             return Act::None;
         }
-        int64_t span = tok::vol_minusY - tok::vol_plusY, d = ((int64_t)ay_ - e.y) * 100;
-        int n = std::clamp(from_ + (int)((d + (d < 0 ? -span : span) / 2) / span), 0, 100);
+        int64_t stride = tok::vol_slideStride, d = ((int64_t)ay_ - e.y) * step_;
+        int n = std::clamp(from_ + (int)((d + (d < 0 ? -stride : stride) / 2) / stride), 0, 100);
         if (n == to_)
             return Act::None;
         to_ = n;
@@ -395,10 +575,12 @@ bool VolumeHud::corners_moved() const
 
 int64_t VolumeHud::wake_at(int64_t now) const
 {
-    int64_t hold = ms(tok::motion_volumeTiltHold), w = fade_at_;
+    int64_t hold = ms(tok::motion_volumeTiltHold), w = -1;
     int64_t r = tilt_ && up_at_ >= 0 ? up_at_ + hold : -1;
     int64_t still = board::kTiltNearMove && tilt_ && near_drawn_ && up_at_ < 0 ? moved_at_ + hold : -1;
-    for (int64_t c : {r, still})
+    int64_t fast = fade_at_ >= 0 ? fade_at_ + ms(tok::motion_volumeRestSlow) : -1;
+    int64_t gone = fade_at_ >= 0 ? fast + ms(tok::motion_volumeScrimOut) : -1;
+    for (int64_t c : {r, still, end_at(), shown_ && !held_ ? number_at() : -1, fade_at_, fast, gone})
         if (c > now && (w <= now || c < w))
             w = c;
     return w;
@@ -426,11 +608,7 @@ void VolumeHud::shot_tilt(double rx, double ry, double depth)
 fx VolumeHud::opacity(int64_t now) const
 {
     Scope scope(Fit::Kept, "vol");
-    if (!shown_)
-        return 0;
-    if (fade_at_ >= 0 && now >= fade_at_)
-        return kOne - curve(Curve::Decel, progress(now - fade_at_, fade_ms()));
-    return fx_lerp(in_from_, kOne, progress(now - in_at_, ms(tok::motion_volumeShow)));
+    return look(now).group;
 }
 
 bool VolumeHud::moving(int64_t now) const
@@ -438,9 +616,13 @@ bool VolumeHud::moving(int64_t now) const
     Scope scope(Fit::Kept, "vol");
     if (!shown_)
         return false;
-    return now < in_at_ + ms(tok::motion_volumeShow) || now < pop_at_ + ms(tok::motion_volumePop) ||
-           (fade_at_ >= 0 && now >= fade_at_ && now < fade_at_ + fade_ms()) ||
-           alpha256(opacity(now)) != drawn_a_ || pop(now) != drawn_pop_ || tilt_k(now) != drawn_k_ ||
+    Look l = look(now);
+    const int drawn[8] = {alpha256(l.group), alpha256(l.number), alpha256(l.exit), alpha256(l.text),
+                          alpha256(l.scrim), (int)(l.k >> 6), (int)(l.size >> 6), fx_round(to_px(l.text_dx))};
+    return now < end_at() || now < pop_at_ + ms(tok::motion_volumePop) || !std::equal(drawn, drawn + 8, drawn_look_) ||
+           press_k(now) != drawn_pk_ ||
+           (cross_at_ >= 0 && now < cross_at_ + ms(tok::motion_volumeCrossOut) + ms(tok::motion_volumeCrossIn)) ||
+           pop(now) != drawn_pop_ || tilt_k(now) != drawn_k_ ||
            (tilt_ && up_at_ >= 0 && now >= up_at_ + ms(tok::motion_volumeTiltHold) && drawn_k_ != 0) ||
            (board::kTiltNearMove && tilt_ && near_drawn_ &&
             (up_at_ >= 0 || now >= moved_at_ + ms(tok::motion_volumeTiltHold)));
@@ -481,21 +663,44 @@ void VolumeHud::draw_box(int i, Fonts& f, GlyphCache& g, Canvas& lc, bool fresh)
         break;
     }
     case BRow: {
-        int spx = px(tok::vol_skip), gx = px(tok::overlayGlyphOffset), rpx = px(tok::vol_ring),
-            stroke = px(tok::vol_ringStroke);
-        const char* mid = playing_ ? "pause" : "play";
+        int spx = px(tok::vol_skip), gx = px(tok::vol_skipX), rpx = px(tok::vol_ring), stroke = px(tok::vol_ringStroke);
+        const char* mid = playing_ ? "pauseWide" : "play";
         if (fresh) {
-            Rect sides = cover_box(g.glyph("skipPrevious", spx), cx - gx, ry)
-                             .unite(cover_box(g.glyph("skipNext", spx), cx + gx, ry))
-                             .unite(cover_box(g.ring(rpx, stroke), cx, ry));
-            row_ink_[0] = sides.unite(cover_box(g.glyph("pause", pause_px()), cx, ry));
+            part_[0] = cover_box(g.glyph("skipPrevious", spx), cx - gx, ry);
+            part_[2] = cover_box(g.glyph("skipNext", spx), cx + gx, ry);
+            part_[1] = cover_box(g.ring(rpx, stroke), cx, ry)
+                           .unite(cover_box(g.glyph("pauseWide", pause_px()), cx, ry))
+                           .unite(cover_box(g.glyph("play", pause_px()), cx, ry));
+            Rect sides = part_[0].unite(part_[2]).unite(cover_box(g.ring(rpx, stroke), cx, ry));
+            row_ink_[0] = sides.unite(cover_box(g.glyph("pauseWide", pause_px()), cx, ry));
             row_ink_[1] = sides.unite(cover_box(g.glyph("play", pause_px()), cx, ry));
         }
         TextStyle rs = role::overlayNumber.style();
         int rb = ry + fx_round(fx_mul(fx_int(rs.px), tok::adjustNumberDrop));
         int rx64 = cx * 64 - f.width64(rs, readout_.c_str()) / 2;
         read_ = seeking_ ? ink_box(f, rs, readout_, rx64, rb).intersect(kScreen) : Rect{};
-        begin(row_ink_[playing_ ? 0 : 1].unite(read_));
+        Rect ink = row_ink_[playing_ ? 0 : 1].unite(read_);
+        int held = press_up_ < 0 ? press_ : None;
+        auto glow_box = [&](const Coverage& cv, int x) {
+            int x0 = x - cv.w / 2, y0 = ry - cv.h / 2;
+            return cv.w ? Rect{x0, y0, x0 + cv.w, y0 + cv.h} : Rect{};
+        };
+        if (held == Prev)
+            ink = ink.unite(glow_box(glow_[0], cx - gx));
+        else if (held == Next)
+            ink = ink.unite(glow_box(glow_[2], cx + gx));
+        else if (held == Ring)
+            ink = ink.unite(glow_box(glow_[1], cx));
+        begin(ink);
+        if (held == Prev)
+            draw_centered(lc, glow_[0], cx - gx, ry, kWhite, 256);
+        else if (held == Next)
+            draw_centered(lc, glow_[2], cx + gx, ry, kWhite, 256);
+        else if (held == Ring) {
+            draw_centered(lc, glow_[1], cx, ry, kWhite, 256);
+            int d = rpx - 2 * stroke;
+            draw_centered(lc, g.ring(d, d / 2), cx, ry, kWhite, alpha256(tok::vol_discAlpha));
+        }
         draw_centered(lc, g.glyph("skipPrevious", spx), cx - gx, ry, kWhite, 256);
         draw_centered(lc, g.glyph("skipNext", spx), cx + gx, ry, kWhite, 256);
         draw_centered(lc, g.ring(rpx, stroke), cx, ry, kWhite, 256);
@@ -509,6 +714,7 @@ void VolumeHud::draw_box(int i, Fonts& f, GlyphCache& g, Canvas& lc, bool fresh)
         row_playing_ = playing_;
         row_seeking_ = seeking_;
         row_readout_ = readout_;
+        row_press_ = held;
         break;
     }
     case BLabel: {
@@ -537,12 +743,33 @@ void VolumeHud::draw_box(int i, Fonts& f, GlyphCache& g, Canvas& lc, bool fresh)
     }
 }
 
-void VolumeHud::draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_t* mask, const Surface& dst, fx o,
-                           fx k, fx s, int64_t now)
+void VolumeHud::build_glows(GlyphCache& g)
+{
+    if (glow_[1].w)
+        return;
+    int spx = px(tok::vol_skip), rpx = px(tok::vol_ring), skip = px(tok::vol_glowSkip);
+    glow_coverage(g.glyph("skipPrevious", spx), skip, glow_[0]);
+    glow_coverage(g.ring(rpx, px(tok::vol_ringStroke)), px(tok::vol_glowRing), glow_[1], rpx / 2);
+    glow_coverage(g.glyph("skipNext", spx), skip, glow_[2]);
+}
+
+fx VolumeHud::press_k(int64_t now) const
+{
+    if (press_ == None)
+        return 0;
+    if (press_up_ < 0)
+        return kOne;
+    return press_ == Ring ? 0 : kOne - progress(now - press_up_, ms(tok::motion_volumePressOff));
+}
+
+void VolumeHud::build_boxes(Fonts& f, GlyphCache& g, const Surface& layer, uint8_t* mask)
 {
     Canvas lc(layer, mask);
     bool fresh = !built_;
-    bool row = row_playing_ != playing_ || row_seeking_ != seeking_ || (seeking_ && row_readout_ != readout_);
+    if (press_ != None)
+        build_glows(g);
+    bool row = row_playing_ != playing_ || row_seeking_ != seeking_ || (seeking_ && row_readout_ != readout_) ||
+               row_press_ != (press_up_ < 0 ? press_ : None);
     for (int i = 0; i < kBoxes; i++) {
         bool dirty = fresh || (i == BRow && row) || (i == BArtist && box_artist_ != artist_) ||
                      (i == BTitle && box_title_ != title_);
@@ -553,6 +780,12 @@ void VolumeHud::draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_
     }
     built_ = true;
     box_[BNumber] = num_rect_;
+}
+
+void VolumeHud::draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_t* mask, const Surface& dst,
+                           const Look& l, fx k, fx s, int64_t now)
+{
+    build_boxes(f, g, layer, mask);
     double h[9];
     plate(k, h);
     int c[kBoxes * 8], was[kBoxes * 8];
@@ -567,9 +800,15 @@ void VolumeHud::draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_
     int64_t hold = ms(tok::motion_volumeTiltHold);
     bool settle = near_drawn_ && (up_at_ >= 0 ? now < up_at_ + hold : now >= moved_at_ + hold);
     bool near = board::kTiltNearMove && moved && !settle, motion = board::kTiltNearMove ? near : moved;
-    fx line = fx_mul(o, tok::overlayDim);
-    int lit = mul_a(o, tok::overlayLit), dim = mul_a(o, tok::overlayDim);
-    const int alpha[kBoxes] = {exit_lit_ ? lit : dim, lit, lit, dim, lit, dim, mul_a(line, hud_artist().alpha),
+    fx line = fx_mul(l.text, tok::overlayLit);
+    int lit = mul_a(l.group, tok::overlayLit), read_a = mul_a(l.group, tok::overlayDim);
+    const int alpha[kBoxes] = {mul_a(l.exit, exit_lit_ ? tok::overlayLit : tok::overlayDim),
+                               mul_a(l.number, tok::overlayLit),
+                               lit,
+                               lit,
+                               lit,
+                               lit,
+                               mul_a(line, hud_artist().alpha),
                                mul_a(line, hud_title().alpha)};
     for (int i = 0; i < kBoxes; i++) {
         if (box_[i].empty())
@@ -584,7 +823,7 @@ void VolumeHud::draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_
         }
         if constexpr (!std::is_same_v<LiveL, Rot>) {
             if (i == BRow && !read_.empty())
-                coverage_homography(layer, nullptr, dst, read_, q, kWhite, alpha[i], near, motion);
+                coverage_homography(layer, nullptr, dst, read_, q, kWhite, read_a, near, motion);
             coverage_homography(layer, mask, dst, box_[i], q, kWhite, alpha[i], near, motion);
         }
     }
@@ -601,13 +840,22 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
                         const Surface& dst, int64_t now)
 {
     Scope scope(Fit::Kept, "vol");
-    fx o = opacity(now), k = tilt_k(now);
+    int out = ms(tok::motion_volumeCrossOut);
+    if (cross_at_ >= 0 && now >= cross_at_ + out) {
+        artist_ = cross_artist_;
+        title_ = cross_title_;
+        if (now >= cross_at_ + out + ms(tok::motion_volumeCrossIn))
+            cross_at_ = -1;
+    }
+    Look l = look(now);
+    fx k = tilt_k(now);
     if (!k) {
         tilt_ = false;
         up_at_ = -1;
     }
-    int cx = kPortraitW / 2;
-    if (num_dirty_ || (k && !built_)) {
+    int cx = kPortraitW / 2, ry = px(tok::vol_ringY);
+    bool scaled = l.size < kOne;
+    if (num_dirty_ || ((k || scaled) && !built_)) {
         std::string num = (percent_ < 10 ? "0" : "") + std::to_string(percent_);
         TextStyle ns = number_style(f, num);
         int nx64, base;
@@ -617,48 +865,87 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
         num_rect_ = number_into(lc, f, ns, num, nx64, base, ink_box(f, ns, num, nx64, base), num_rect_);
         num_dirty_ = false;
     }
-    scrim(page, dst, tok::color_black, mul_a(o, tok::scrim_overlay_alpha));
+    scrim(page, dst, tok::color_black, mul_a(l.scrim, tok::scrim_overlay_alpha));
     fx s = pop(now);
-    drawn_a_ = alpha256(o);
+    const int drawn[8] = {alpha256(l.group), alpha256(l.number), alpha256(l.exit), alpha256(l.text),
+                          alpha256(l.scrim), (int)(l.k >> 6), (int)(l.size >> 6), fx_round(to_px(l.text_dx))};
+    std::copy(drawn, drawn + 8, drawn_look_);
     drawn_pop_ = s;
     drawn_k_ = k;
+    drawn_pk_ = press_k(now);
     if constexpr (!std::is_same_v<LiveL, Rot>) {
         if (k && mask) {
-            draw_plate(f, g, layer, mask, dst, o, k, s, now);
+            draw_plate(f, g, layer, mask, dst, l, k, s, now);
             return;
         }
     }
     plated_ = near_drawn_ = false;
     Canvas c(dst);
     c.set_clip(kScreen);
-    int lit = mul_a(o, tok::overlayLit), dim = mul_a(o, tok::overlayDim);
-    draw_centered(c, g.glyph("plus", px(tok::vol_plus)), cx, px(tok::vol_plusY), kWhite, lit);
-    draw_centered(c, g.glyph("minus", px(tok::vol_minus)), cx, px(tok::vol_minusY), kWhite, lit);
-    int ry = px(tok::vol_ringY);
+    int lit = mul_a(l.group, tok::overlayLit), dim = mul_a(l.group, tok::overlayDim);
+    auto place = [&](int rest, int r0) { return r0 + (int)(((int64_t)(rest - r0) * l.k + kOne / 2) >> kFxBits); };
     if (seeking_) {
         TextStyle rs = role::overlayNumber.style();
         int rb = ry + fx_round(fx_mul(fx_int(rs.px), tok::adjustNumberDrop));
         text(c, f, role::overlayNumber, readout_, cx * 64 - f.width64(rs, readout_.c_str()) / 2, rb, dim, kScreen);
     }
-    int spx = px(tok::vol_skip);
-    draw_centered(c, g.glyph("skipPrevious", spx), cx - px(tok::overlayGlyphOffset), ry, kWhite, dim);
-    draw_centered(c, g.glyph("skipNext", spx), cx + px(tok::overlayGlyphOffset), ry, kWhite, dim);
-    draw_centered(c, g.ring(px(tok::vol_ring), px(tok::vol_ringStroke)), cx, ry, kWhite, dim);
-    draw_centered(c, g.glyph(playing_ ? "pause" : "play", pause_px()), cx, ry, kWhite, dim);
+    if (scaled && lit > 0) {
+        build_boxes(f, g, layer, mask);
+        auto part = [&](Rect r, int rest_x, int rest_y) {
+            if (r.empty())
+                return;
+            int64_t q = kOne - l.size, w = (int64_t)l.k - l.size;
+            int px0 = cx + (int)((int64_t)(rest_x - cx) * w / q), py0 = ry + (int)((int64_t)(rest_y - ry) * w / q);
+            part_blit(layer, mask, dst, r, l.size, px0, py0, lit);
+        };
+        int sx = px(tok::vol_skipX);
+        part(part_[0], cx - sx, ry);
+        part(part_[1], cx, ry);
+        part(part_[2], cx + sx, ry);
+        part(box_[BPlus], cx, px(tok::vol_plusY));
+        part(box_[BMinus], cx, px(tok::vol_minusY));
+        Rect lb = box_[BLabel];
+        part(lb, (lb.x0 + lb.x1) / 2, (lb.y0 + lb.y1) / 2);
+    } else if (!scaled) {
+        draw_centered(c, g.glyph("plus", px(tok::vol_plus)), cx, place(px(tok::vol_plusY), ry), kWhite, lit);
+        draw_centered(c, g.glyph("minus", px(tok::vol_minus)), cx, place(px(tok::vol_minusY), ry), kWhite, lit);
+        int spx = px(tok::vol_skip), sx = px(tok::vol_skipX);
+        fx pk = press_k(now);
+        if (pk > 0) {
+            build_glows(g);
+            int ga = mul_a(fx_mul(l.group, pk), tok::overlayLit);
+            if (press_ == Prev)
+                draw_centered(c, glow_[0], place(cx - sx, cx), ry, kWhite, ga);
+            else if (press_ == Next)
+                draw_centered(c, glow_[2], place(cx + sx, cx), ry, kWhite, ga);
+            else if (press_ == Ring) {
+                int rp = px(tok::vol_ring), d = rp - 2 * px(tok::vol_ringStroke);
+                draw_centered(c, glow_[1], cx, ry, kWhite, ga);
+                draw_centered(c, g.ring(d, d / 2), cx, ry, kWhite, mul_a(fx_mul(l.group, pk), tok::vol_discAlpha));
+            }
+        }
+        draw_centered(c, g.glyph("skipPrevious", spx), place(cx - sx, cx), ry, kWhite, lit);
+        draw_centered(c, g.glyph("skipNext", spx), place(cx + sx, cx), ry, kWhite, lit);
+        draw_centered(c, g.ring(px(tok::vol_ring), px(tok::vol_ringStroke)), cx, ry, kWhite, lit);
+        draw_centered(c, g.glyph(playing_ ? "pauseWide" : "play", pause_px()), cx, ry, kWhite, lit);
+        int vtop;
+        TextStyle ls = label_style(f, vtop);
+        label_px_ = ls.px;
+        int vy = vtop + f.ascent(ls.px), vc = vtop + f.ascent(ls.px) / 2;
+        f.draw(c, ls, "volume", cx * 64 - f.width64(ls, "volume") / 2, vy + place(vc, ry) - vc, kWhite, lit);
+    }
     TextStyle es = role::volExit.style(), ts = hud_title().style();
     int ex64, ebase;
     exit_place(f, es, ex64, ebase);
-    text(c, f, role::volExit, "exit", ex64, ebase, exit_lit_ ? lit : dim, kScreen);
-    int vtop;
-    TextStyle ls = label_style(f, vtop);
-    label_px_ = ls.px;
-    f.draw(c, ls, "volume", cx * 64 - f.width64(ls, "volume") / 2, vtop + f.ascent(ls.px), kWhite, dim);
+    text(c, f, role::volExit, "exit", ex64, ebase, mul_a(l.exit, exit_lit_ ? tok::overlayLit : tok::overlayDim),
+         kScreen);
     int tb = px(tok::overlayTitleBottom) - f.descent(ts.px);
     Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
-    text(c, f, hud_title(), title_, to64(tok::edge), tb, mul_a(fx_mul(o, tok::overlayDim), hud_title().alpha), clip);
-    text(c, f, hud_artist(), artist_, to64(tok::edge), tb - px(tok::overlayTextPitch),
-         mul_a(fx_mul(o, tok::overlayDim), hud_artist().alpha), clip);
-    number_blit(layer, mask, dst, num_rect_, s, lit);
+    fx line = fx_mul(l.text, tok::overlayLit);
+    text(c, f, hud_title(), title_, to64(tok::edge + l.text_dx), tb, mul_a(line, hud_title().alpha), clip);
+    text(c, f, hud_artist(), artist_, to64(tok::edge + l.text_dx), tb - px(tok::overlayTextPitch),
+         mul_a(line, hud_artist().alpha), clip);
+    number_blit(layer, mask, dst, num_rect_, s, mul_a(l.number, tok::overlayLit));
 }
 
 int VolumeHud::pause_px()
@@ -716,7 +1003,7 @@ void VolumeHud::icons(std::vector<Icon>& out)
     out.push_back({"skipNext", px(tok::vol_skip)});
     out.push_back({nullptr, px(tok::vol_ring), px(tok::vol_ringStroke)});
     out.push_back({"play", pause_px()});
-    out.push_back({"pause", pause_px()});
+    out.push_back({"pauseWide", pause_px()});
 }
 
 void VolumeHud::warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out)

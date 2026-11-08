@@ -20,6 +20,7 @@ const GlyphPath kGlyphs[] = {
     {"back", false, "M 28 16 L 5 16 M 14 7 L 5 16 L 14 25"},
     {"play", true, "M 9 5 L 27 16 L 9 27 Z"},
     {"pause", true, "M 7 5 H 13 V 27 H 7 Z M 19 5 H 25 V 27 H 19 Z"},
+    {"pauseWide", true, "M 6.43 5 H 12.43 V 27 H 6.43 Z M 19.57 5 H 25.57 V 27 H 19.57 Z"},
     {"next", true, "M 5 5 L 21 16 L 5 27 Z M 23 5 H 27 V 27 H 23 Z"},
     {"previous", true, "M 27 5 L 11 16 L 27 27 Z M 5 5 H 9 V 27 H 5 Z"},
     {"skipNext", true, "M 1.7 8 L 13.8 16 L 1.7 24 Z M 13.8 8 L 25.9 16 L 13.8 24 Z M 27.35 8 H 30.3 V 24 H 27.35 Z"},
@@ -466,6 +467,48 @@ void arc_coverage(int px, int stroke_px, int start_deg, int sweep_deg, Coverage&
             bool in = sweep_deg <= 180 ? cs >= 0 && pe > 0 : !(pe <= 0 && cs < 0);
             if (!in)
                 store(out, x, y, 0);
+        }
+}
+
+void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole)
+{
+    int w = src.w + 2 * grow, h = src.h + 2 * grow;
+    out.w = w;
+    out.h = h;
+    out.rot.assign((size_t)std::max(0, w) * std::max(0, h), 0);
+    if (src.w <= 0 || grow <= 0)
+        return;
+    std::vector<uint8_t> a((size_t)w * h, 0), b((size_t)w * h, 0);
+    for (int y = 0; y < src.h; y++)
+        for (int x = 0; x < src.w; x++)
+            a[(size_t)(y + grow) * w + x + grow] = src.rot[src.index(x, y)];
+    int r = std::max(1, grow / 3), n = 2 * r + 1;
+    auto pass = [&](const std::vector<uint8_t>& in, std::vector<uint8_t>& to, int len, int lines, size_t step,
+                    size_t line) {
+        for (int l = 0; l < lines; l++) {
+            const uint8_t* sp = in.data() + (size_t)l * line;
+            uint8_t* dp = to.data() + (size_t)l * line;
+            int sum = 0;
+            for (int i = 0; i < std::min(r, len); i++)
+                sum += sp[(size_t)i * step];
+            for (int i = 0; i < len; i++) {
+                if (i + r < len)
+                    sum += sp[(size_t)(i + r) * step];
+                if (i - r - 1 >= 0)
+                    sum -= sp[(size_t)(i - r - 1) * step];
+                dp[(size_t)i * step] = (uint8_t)((sum + n / 2) / n);
+            }
+        }
+    };
+    for (int k = 0; k < 3; k++) {
+        pass(a, b, w, h, 1, (size_t)w);
+        pass(b, a, h, w, (size_t)w, 1);
+    }
+    int64_t cut = (int64_t)4 * hole * hole;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            int64_t dx = 2 * x + 1 - w, dy = 2 * y + 1 - h;
+            store(out, x, y, hole > 0 && dx * dx + dy * dy < cut ? 0 : a[(size_t)y * w + x]);
         }
 }
 

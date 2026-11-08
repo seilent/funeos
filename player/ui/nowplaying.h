@@ -90,6 +90,13 @@ public:
     }
     Rect update(Canvas& c, int64_t now);
     bool stale(int64_t now);
+    bool redraw_due(int64_t now)
+    {
+        stale(now);
+        return dirty_;
+    }
+    bool in_motion(int64_t now) const;
+    int64_t motion_end(int64_t now) const;
     bool animating(int64_t now) const;
     bool moving(int64_t now) const;
     bool ticking() const;

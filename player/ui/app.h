@@ -391,6 +391,7 @@ public:
     int lift_page_dy() const;
     void shot_page_owed() { snap_owed_ = true; }
     uint32_t snapshots() const { return snapshots_; }
+    uint32_t behind_passes() const { return behind_passes_; }
     static constexpr uint16_t kMoveLeaveGround = 2, kMoveGround = 3, kMoveLeave = 4,
                               kMoveLeaveChrome = 5, kMoveHome = 6, kMoveArrive = 7, kMoveTile = 8, kMoveChrome = 9,
                               kMoveWord = 10, kMoveZoom = 11, kMoveLeaveWord = 12, kMoveFade = 13, kMoveBand = 16,
@@ -1150,6 +1151,7 @@ private:
     bool np_zooming(int64_t now) const;
     bool np_whole() const;
     void np_source(int64_t now, bool all, uint32_t ground);
+    void vol_behind(int64_t now);
     void np_zoom_draw(const Surface& dst, int64_t now, uint32_t ground);
     int64_t wake_end() const;
     void wake_land();
@@ -1220,6 +1222,11 @@ private:
                phase_ == Phase::HomeEnter || np_moving();
     }
     bool np_moving() const { return phase_ == Phase::NpEnter || phase_ == Phase::NpExit; }
+    bool np_behind() const
+    {
+        return phase_ == Phase::Np && !po_ && !storage_ && !saver_.shown() && !lock_shown_ && !kbd_.active() &&
+               !boot_logo_shown();
+    }
     bool vol_ready() const
     {
         return vol_due_ && page_settled() && !finger_ && !(phase_ == Phase::Np && var_at_ >= 0);
@@ -1846,7 +1853,10 @@ private:
     };
     Wake wake_;
     int64_t np_src_at_ = -1;
-    int np_src_ = 0;
+    int np_src_ = 0, behind_ = -1;
+    uint32_t np_src_ground_ = tok::color_bg, np_src_slices_ = 0;
+    uint32_t behind_passes_ = 0;
+    bool behind_again_ = false;
     uint32_t starts_seen_ = 0, start_key_ = kNone;
     bool start_cut_ = false;
     int saver_mode_seen_ = -1;
@@ -2143,7 +2153,7 @@ private:
     int64_t status_minute_ = INT64_MIN;
     ClockMode status_mode_ = ClockMode::H24;
     bool status_percent_ = false;
-    int status_volume_ = -1;
+    int status_volume_ = -1, vol_seen_ = -1;
     int64_t battery_at_ = -1;
     int play_state_ = -1;
     uint32_t np_rows_ = 0, np_rows_key_ = 0;

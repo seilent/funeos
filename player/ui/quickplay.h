@@ -18,6 +18,13 @@ struct QpView {
     int focus = 0;
 };
 
+struct QpNow {
+    bool on = false;
+    uint64_t key = 0;
+    uint32_t track = kNone;
+    std::string title, service, art;
+};
+
 struct QpTile {
     Kind kind = Kind::Song;
     uint32_t index = kNone;
@@ -28,18 +35,23 @@ struct QpTile {
     std::string service, art;
 };
 
+constexpr int kPlayingSection = 3;
+
 class Quickplay {
 public:
     enum class Act { None, Play };
 
     Quickplay(Fonts& f, TileCache& t) : fonts_(f), tiles_(t) {}
     void build(std::shared_ptr<const Snapshot> s, const Marks* m, const std::vector<uint32_t>& newest,
-               const SvcRecent& svc = {});
+               const SvcRecent& svc = {}, const QpNow& now = {});
     uint32_t built_rev() const { return rev_; }
     uint64_t built_svc() const { return svc_rev_; }
+    uint64_t built_now() const { return now_key_; }
+    bool playing_shown() const { return playing_; }
     bool shows_art(const std::string& id, const std::string& ref) const;
     void set_status(const std::string& s);
     const std::string& status() const { return status_; }
+    const std::vector<std::string>& hint() const { return hint_; }
     void set_waiting(bool on) { waiting_ = on; }
     bool waiting() const { return waiting_; }
 
@@ -54,9 +66,11 @@ public:
     bool scrolling() const { return scroll_.moving() || drag_; }
     bool pressed() const { return down_; }
     bool pressed_tile() const { return down_ && !drag_ && down_tile_ >= 0; }
+    bool tilting() const { return tilt_; }
+    bool retrying() const { return retry_; }
     void cancel()
     {
-        down_ = drag_ = false;
+        down_ = drag_ = tilt_ = false;
         down_tile_ = -1;
         press_.drop();
         scroll_.end_drag();
@@ -75,8 +89,8 @@ public:
     Rect tile_rect(int i, pos64 off) const;
     void tile_center(int i, fx& x, fx& y) const
     {
-        x = tile_x(i) + tok::qpTile / 2;
-        y = (fx)((pos64)tile_top(i) - scroll_.pos()) + tok::qpTile / 2;
+        x = tile_x(i) + tile_side(i) / 2;
+        y = (fx)((pos64)tile_top(i) - scroll_.pos()) + tile_side(i) / 2;
     }
 
     void move(int delta, int64_t now);
@@ -96,13 +110,18 @@ public:
 
 private:
     fx section_height(int s) const;
+    fx section_gap(int s) const;
     fx section_top(int s) const;
     fx tile_top(int i) const;
     fx tile_x(int i) const;
+    fx tile_side(int i) const;
+    int first_section() const;
     int local(int i) const;
     int hit(fx x, fx y) const;
     pos64 content_limit() const;
     bool focus_span(pos64& top, pos64& bottom) const;
+    bool draw_tilt(Canvas& c, const Image& img, int i, Rect r, bool tilted);
+    void draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest);
     void layout();
     void clamp_focus_to_view();
     void wrap_hint();
@@ -118,6 +137,8 @@ private:
     std::vector<Pin> unresolved_;
     uint32_t rev_ = 0;
     uint64_t svc_rev_ = 0;
+    uint64_t now_key_ = 0;
+    bool playing_ = false;
     bool refocus_ = false;
     int focus_ = 0;
     Scroll scroll_{ScrollKind::Quickplay};
@@ -125,6 +146,9 @@ private:
     bool down_ = false, drag_ = false;
     fx down_x_ = 0, down_y_ = 0;
     int down_tile_ = -1;
+    bool tilt_ = false, tilt_shown_ = false, tilt_near_ = false, art_near_ = false, retry_ = false;
+    fx tilt_x_ = 0, tilt_dx_ = 0;
+    pos64 tilt_y_ = 0, tilt_dy_ = 0;
     PressSlots press_;
 };
 

@@ -41,6 +41,7 @@ inline constexpr Role pivotInactive = FD_ROLE(pivotInactive, tok::tracking);
 inline constexpr Role watermark = FD_ROLE(watermark, tok::tracking);
 inline constexpr Role quickplayHeader = FD_ROLE(quickplayHeader, tok::tracking);
 inline constexpr Role quickplayHint = FD_ROLE(quickplayHint, tok::tracking);
+inline constexpr Role qpHint = FD_ROLE(qpHint, tok::tracking);
 inline constexpr Role sectionLabel = FD_ROLE(sectionLabel, tok::tracking);
 inline constexpr Role settingsItem = FD_ROLE(settingsItem, tok::tracking);
 inline constexpr Role pageRowTitle{tok::page_rowTitle, settingsItem.weight, settingsItem.tcase, settingsItem.alpha,

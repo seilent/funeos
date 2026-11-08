@@ -45,6 +45,9 @@ template <class F = LiveF, class L = LiveL>
 void coverage_homography(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, Rect src,
                          const double* h, uint32_t color, int a256, bool nearest = false, bool motion = false);
 template <class F = LiveF, class L = LiveL>
+void image_homography(const ImageT<F, L>& img, Rect at, const SurfaceT<F, L>& dst, Rect clip, const double* h,
+                      bool nearest);
+template <class F = LiveF, class L = LiveL>
 void blend_scaled(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, fx scale, int cx, int cy, uint32_t bg,
                   int a256, bool motion = false);
 template <class F = LiveF, class L = LiveL>

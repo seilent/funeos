@@ -50,6 +50,7 @@
 #include "../ui/rows.h"
 #include "../ui/scrollbar.h"
 #include "../ui/size.h"
+#include "../ui/tilt.h"
 
 namespace fd {
 

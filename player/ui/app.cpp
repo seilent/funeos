@@ -422,7 +422,7 @@ void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> n
 
 void App::rebuild_quickplay()
 {
-    qp_.build(hub_.library(), marks_, newest_, recent());
+    qp_.build(hub_.library(), marks_, newest_, recent(), qp_now());
     qp_dirty();
 }
 
@@ -656,7 +656,7 @@ void App::ensure_sprites(int64_t now)
             qp_.render(c, now, false, false);
         }
         sprite_peek(layer_[1].surface(), pan_form_, peek_sprite_);
-        peek_stale_ = false;
+        peek_stale_ = qp_.retrying();
     }
     fonts_.begin_frame(kGlyphCap);
 }
@@ -1913,6 +1913,10 @@ int App::gpu_pan(int64_t now, fx t, Presenter& p)
 void App::play_tile(int64_t now)
 {
     const QpTile* t = qp_.focused();
+    if (t && t->section == kPlayingSection) {
+        open_now_playing(now);
+        return;
+    }
     std::vector<uint32_t> tracks;
     if (t && t->svc) {
         std::string origin;
@@ -2598,9 +2602,34 @@ uint64_t App::recent_sig() const
     return h;
 }
 
+uint64_t App::qp_now_key() const { return player_ && !player_->empty() ? (uint64_t)player_->key() << 1 | 1 : 0; }
+
+QpNow App::qp_now() const
+{
+    QpNow n;
+    n.key = qp_now_key();
+    if (!n.key)
+        return n;
+    n.on = true;
+    uint32_t t = player_->track();
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (const TrackView* v = player_->remote().get(t)) {
+        n.title = v->title;
+        if (v->kind == RemoteKind::Service) {
+            n.service = v->service;
+            n.art = v->art;
+        }
+    } else if (lib && t < lib->tracks()) {
+        n.track = t;
+        n.title = lib->str(lib->track(t).title);
+    }
+    return n;
+}
+
 bool App::qp_stale() const
 {
-    return marks_ && (marks_->rev() != qp_.built_rev() || recent_sig() != qp_.built_svc());
+    return marks_ && (marks_->rev() != qp_.built_rev() || recent_sig() != qp_.built_svc() ||
+                      qp_now_key() != qp_.built_now());
 }
 
 uint32_t App::recent_row(uint64_t id, std::string& origin)
@@ -8185,7 +8214,7 @@ bool App::sheet_target(SheetTarget& t)
     sheet_verbs_.clear();
     if (phase_ == Phase::Home && qp_front_) {
         const QpTile* q = qp_.focused();
-        if (!q || !marks_ || !library_sheet(q->kind, q->index, t))
+        if (!q || q->section == kPlayingSection || !marks_ || !library_sheet(q->kind, q->index, t))
             return false;
         t.qp = true;
         sheet_verbs_ = {q->section == 0 ? "unpin" : "pin to quickplay", "add to now playing"};
@@ -14795,7 +14824,7 @@ bool App::animating(bool pan) const
     if (alpha256(peek_alpha(now_)) != peek_drawn_ || ring_alpha(now_) != ring_drawn_ || peek_enter_.end() > drawn_at_ ||
         knob_bar_.end() > drawn_at_)
         return true;
-    if (qp_stale() && !pan_drag_)
+    if ((qp_stale() || (peek_stale_ && qp_.retrying())) && !pan_drag_)
         return true;
     if (bar_y_.end() > drawn_at_)
         return true;

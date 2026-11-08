@@ -144,12 +144,18 @@ bool TileCache::source(uint32_t album, ArtSource& out)
     return s.kind != ArtKind::None;
 }
 
-const Image* TileCache::get(uint32_t album, int px)
+const Image* TileCache::get(uint32_t album, int px, CoverTile* cover)
 {
     ArtSource s;
+    if (cover)
+        *cover = CoverTile::None;
     if (!source(album, s))
         return nullptr;
-    return fetch(s, px);
+    bool failed = false;
+    const Image* img = fetch(s, px, nullptr, &failed);
+    if (cover)
+        *cover = img ? CoverTile::Ready : failed ? CoverTile::None : CoverTile::Wait;
+    return img;
 }
 
 const Image* TileCache::peek(uint32_t album, int px)

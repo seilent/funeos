@@ -62,7 +62,7 @@ public:
     const Snapshot* library() const { return snap_.get(); }
     size_t waiting() const { return pending_.size(); }
     void reload();
-    const Image* get(uint32_t album, int px);
+    const Image* get(uint32_t album, int px, CoverTile* cover = nullptr);
     const Image* peek(uint32_t album, int px);
     const Image* get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover = nullptr);
     CoverTile album_cover(uint32_t album, int px);

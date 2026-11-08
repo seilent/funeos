@@ -12,6 +12,7 @@
 #include "navbar.h"
 #include "rows.h"
 #include "size.h"
+#include "tilt.h"
 
 namespace fd {
 
@@ -509,14 +510,11 @@ VolumeHud::Act VolumeHud::slide(const Event& e, int percent, const Pos& at)
 
 void VolumeHud::tilt_at(fx x, fx y)
 {
-    constexpr double kPi = 3.14159265358979323846;
-    double nx = std::clamp((double)x / canvas_w(), 0.0, 1.0), ny = std::clamp((double)y / canvas_h(), 0.0, 1.0);
-    double xm = std::fabs(nx - 0.5), ym = std::fabs(ny - 0.5), mag = xm + ym, s = mag > 0 ? xm / mag : 0;
-    double angle = mag * tok::motion_volumeTiltAngle / 65536.0 * kPi / 180;
-    auto sign = [](double v) { return v > 0 ? 1.0 : v < 0 ? -1.0 : 0.0; };
-    ry_ = angle * s * -sign(nx - 0.5);
-    rx_ = angle * (1 - s) * sign(ny - 0.5);
-    depth_ = (1 - mag) * to_px(tok::motion_volumeTiltDepth) / 65536.0;
+    TiltPose p = tilt_pose((double)x / canvas_w(), (double)y / canvas_h(), tok::motion_volumeTiltAngle / 65536.0,
+                           to_px(tok::motion_volumeTiltDepth) / 65536.0);
+    rx_ = p.rx;
+    ry_ = p.ry;
+    depth_ = p.depth;
     tx_ = x;
     ty_ = y;
 }
@@ -541,14 +539,8 @@ void VolumeHud::tilt(int64_t now, double& rx, double& ry, double& depth) const
 void VolumeHud::plate(fx k, double* h) const
 {
     Scope scope(Fit::Kept, "vol");
-    double q = k / 65536.0, ax = rx_ * q, ay = ry_ * q, dz = depth_ * q;
-    double d = to_px(tok::motion_perspective) / 65536.0, cx = kPortraitW / 2.0, cy = kPortraitH / 2.0;
-    double ca = std::cos(ax), sa = std::sin(ax), cb = std::cos(ay), sb = std::sin(ay);
-    const double to[9] = {1, 0, -cx, 0, 1, -cy, 0, 0, 1}, back[9] = {1, 0, cx, 0, 1, cy, 0, 0, 1};
-    const double turn[9] = {d * cb, d * sa * sb, 0, 0, d * ca, 0, -sb, sa * cb, d + dz};
-    double m[9];
-    mat3_mul(turn, to, m);
-    mat3_mul(back, m, h);
+    tilt_matrix({rx_, ry_, depth_}, k / 65536.0, kPortraitW / 2.0, kPortraitH / 2.0,
+                to_px(tok::motion_perspective) / 65536.0, h);
 }
 
 void VolumeHud::corners(const double* h, int* out) const

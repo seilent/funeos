@@ -885,6 +885,8 @@ private:
     bool svc_recent(const std::string& id) const;
     SvcRecent recent() const;
     uint64_t recent_sig() const;
+    uint64_t qp_now_key() const;
+    QpNow qp_now() const;
     bool qp_stale() const;
     uint32_t recent_row(uint64_t id, std::string& origin);
     void svc_tick(int64_t now);

@@ -1287,6 +1287,50 @@ void coverage_homography(const SurfaceT<F, L>& layer, const uint8_t* mask, const
 }
 
 template <class F, class L>
+void image_homography(const ImageT<F, L>& img, Rect at, const SurfaceT<F, L>& dst, Rect clip, const double* h,
+                      bool nearest)
+{
+    static_assert(!std::is_same_v<L, Rot>);
+    if (at.empty() || img.w != at.x1 - at.x0 || img.h != at.y1 - at.y0)
+        return;
+    double inv[9];
+    HomographyFx hf;
+    if (!mat3_invert(h, inv) || !homography_fx(inv, hf))
+        return;
+    Rect b = homography_bounds(h, at).intersect(clip).intersect(dst.rect());
+    if (b.empty())
+        return;
+    using T = typename F::T;
+    auto tap = [&](int x, int y) -> uint32_t { return F::unpack(img.at(x - at.x0, y - at.y0)); };
+    int ax = b.x0 & ~15, n = b.x1 - ax;
+    Taps us(n), vs(n);
+    for (int y = b.y0; y < b.y1; y++) {
+        homography_span(hf, y, ax, n, &us[0], &vs[0]);
+        T* row = dst.row(y) + ax;
+        for (int i = b.x0 - ax; i < n; i++) {
+            int pu = us[i] >> 16, pv = vs[i] >> 16;
+            if (pu < at.x0 || pu >= at.x1 || pv < at.y0 || pv >= at.y1)
+                continue;
+            if (nearest || at.x1 - at.x0 < 2 || at.y1 - at.y0 < 2) {
+                row[i] = F::pack(tap(pu, pv));
+                continue;
+            }
+            int uu = us[i] - 32768, vv = vs[i] - 32768;
+            int si = std::clamp(uu >> 16, at.x0, at.x1 - 2), sj = std::clamp(vv >> 16, at.y0, at.y1 - 2);
+            uint32_t fu = uu >> 16 < at.x0 ? 0 : uu >> 16 >= at.x1 - 1 ? 4096 : ((uint32_t)(uu & 0xFFFF) + 8) >> 4;
+            uint32_t fv = vv >> 16 < at.y0 ? 0 : vv >> 16 >= at.y1 - 1 ? 4096 : ((uint32_t)(vv & 0xFFFF) + 8) >> 4;
+            uint32_t c00 = tap(si, sj), c10 = tap(si + 1, sj), c01 = tap(si, sj + 1), c11 = tap(si + 1, sj + 1);
+            auto mix = [&](int sh) -> uint32_t {
+                uint32_t p00 = c00 >> sh & 0xFF, p10 = c10 >> sh & 0xFF, p01 = c01 >> sh & 0xFF, p11 = c11 >> sh & 0xFF;
+                return ((p00 * (4096 - fu) + p10 * fu) * (4096 - fv) + (p01 * (4096 - fu) + p11 * fu) * fv + (1u << 23)) >>
+                       24;
+            };
+            row[i] = F::pack(mix(16) << 16 | mix(8) << 8 | mix(0));
+        }
+    }
+}
+
+template <class F, class L>
 void blend_scaled(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, fx scale, int cx, int cy, uint32_t bg,
                   int a, bool motion)
 {
@@ -1610,7 +1654,8 @@ FD_COMPOSE_KEYED(X888, Rows)
 
 #define FD_COMPOSE_ROWS(F, L)                                                                                         \
     template void coverage_homography<F, L>(const SurfaceT<F, L>&, const uint8_t*, const SurfaceT<F, L>&, Rect,       \
-                                            const double*, uint32_t, int, bool, bool);
+                                            const double*, uint32_t, int, bool, bool);                              \
+    template void image_homography<F, L>(const ImageT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, const double*, bool);
 
 FD_COMPOSE_ROWS(X888, Rows)
 FD_COMPOSE_ROWS(R565, Rows)

@@ -1325,7 +1325,7 @@ bool SettingsPage::begin_key_pick(Key k, int64_t now)
 
 bool SettingsPage::pick_step(int i, int64_t now)
 {
-    if (!editing_ || row_kind(edit_key_) != RowKind::Live)
+    if (!editing_ || row_kind(edit_key_) != RowKind::Live || edit_key_ == Key::Accent)
         return false;
     Prefs was = prefs_;
     set_index(edit_key_, i);

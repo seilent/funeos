@@ -98,6 +98,7 @@ private:
     ThumbFade fade_;
     int drawn_first_ = 0;
     bool held_ = false;
+    bool free_ = false;
     int press_ = -1;
 };
 

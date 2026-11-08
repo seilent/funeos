@@ -94,6 +94,7 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     shown_ = (int)items.size();
     fade_ = ThumbFade{};
     held_ = false;
+    free_ = false;
     press_ = -1;
 }
 
@@ -102,6 +103,7 @@ void Menu::value(int focus, int mark, bool wrap, int64_t now)
     value_ = true;
     mark_ = mark;
     wrap_ = wrap;
+    free_ = false;
     list_.set_focus(std::clamp(focus, lead_, std::max(lead_, model_.count() - 1)), 0, now, false);
 }
 
@@ -187,7 +189,8 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
             vis = std::clamp(pin_ + (room_h - pin_h) / pitch, std::min(n, pin_ + 1), n);
             int room = vis - pin_, fr = std::clamp(list_.focus_row(), pin_, n - 1);
             max_first_ = n - room;
-            first_ = std::clamp(first_, std::max(pin_, fr - room + 1), std::min(fr, n - room));
+            first_ = free_ ? std::clamp(first_, pin_, std::max(pin_, n - room))
+                           : std::clamp(first_, std::max(pin_, fr - room + 1), std::min(fr, n - room));
         }
     } else {
         first_ = pin_;
@@ -309,6 +312,10 @@ bool Menu::scroll_to(int first, int64_t now)
     if (first == first_)
         return false;
     first_ = first;
+    if (!swatches_.empty()) {
+        free_ = true;
+        return true;
+    }
     int fr = std::clamp(list_.focus_row(), first_, first_ + shown_ - pin_ - 1);
     if (fr != list_.focus_row())
         list_.set_focus(fr, 0, now, false);
@@ -320,11 +327,16 @@ bool Menu::step(int delta, int64_t now, bool hold)
     if (read_only_)
         return scroll_to(first_ + delta, now);
     int n = model_.count(), to = list_.focus_row() + delta;
-    if (to >= lead_ && to < n)
-        return list_.move(delta, now);
+    if (to >= lead_ && to < n) {
+        bool moved = list_.move(delta, now);
+        if (moved)
+            free_ = false;
+        return moved;
+    }
     if (!wrap_ || hold || n - lead_ < 2)
         return false;
     list_.set_focus(delta > 0 ? lead_ : n - 1, 0, now, true);
+    free_ = false;
     return true;
 }
 

@@ -59,11 +59,17 @@ public:
     void rest();
     bool dragging() const { return drag_; }
     bool committing() const { return commit_; }
+    int sheet_alpha(int64_t now) const;
     int offset(int64_t now) const;
     bool moving(int64_t now) const;
     int drawn_offset() const { return drawn_off_; }
+    int drawn_alpha() const { return drawn_a_; }
     uint32_t text_gen() const { return text_gen_; }
-    void set_drawn_offset(int off) { drawn_off_ = off; }
+    void set_drawn_offset(int off, int a)
+    {
+        drawn_off_ = off;
+        drawn_a_ = a;
+    }
 
 private:
     struct Line {
@@ -93,10 +99,11 @@ private:
     bool retry_ = false;
     uint32_t text_gen_ = 0;
     bool drag_ = false, commit_ = false;
+    int64_t commit_at_ = 0;
     fx off_ = 0, base_ = 0, py0_ = 0, x0_ = 0, y0_ = 0;
     Tween ease_;
     Velocity vel_;
-    int drawn_off_ = 0;
+    int drawn_off_ = 0, drawn_a_ = 256;
 };
 
 }

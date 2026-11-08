@@ -23,6 +23,7 @@ void LockPage::show(int64_t)
     lyric_at_ = -1000000;
     full_ = true;
     drawn_off_ = 0;
+    drawn_a_ = 256;
     rest();
 }
 
@@ -255,6 +256,7 @@ void LockPage::up(fx py, fx x, fx y, int64_t ms_at, int64_t now)
                 vel_.per_s() <= -(int64_t)std_u(tok::flingMin);
     }
     commit_ = (int64_t)off_ * 2 >= (int64_t)fx_int(kPortraitH) || swipe;
+    commit_at_ = now;
     ease_.run(now, off_, commit_ ? fx_int(kPortraitH) : 0, ms(tok::motion_lockCommit), Curve::ExpOut6);
     drag_ = false;
 }
@@ -268,6 +270,15 @@ void LockPage::rest()
 }
 
 int LockPage::offset(int64_t now) const { return fx_round(drag_ ? off_ : ease_.at(now)); }
+
+int LockPage::sheet_alpha(int64_t now) const
+{
+    int64_t e = now - commit_at_ - ms(tok::motion_lockSliverDelay), d = ms(tok::motion_lockSliver);
+    if (drag_ || !commit_ || e <= 0)
+        return 256;
+    fx a = e >= d ? tok::motion_lockSliverAlpha : fx_lerp(kOne, tok::motion_lockSliverAlpha, (fx)(e * kOne / d));
+    return alpha256(a);
+}
 
 bool LockPage::moving(int64_t now) const { return drag_ || fx_round(ease_.at(now)) != fx_round(ease_.to); }
 

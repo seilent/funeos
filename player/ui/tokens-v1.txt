@@ -1258,6 +1258,9 @@ saverQ6Across 30.0 u
 saverQ7Across 209.1 u
 motion.backdropFade 2000 ms
 motion.lockCommit 510 ms
+motion.lockSliverDelay 232 ms
+motion.lockSliver 270 ms
+motion.lockSliverAlpha 0.08 alpha
 motion.decel.x1 0.1 ratio
 motion.decel.y1 0.9 ratio
 motion.decel.x2 0.2 ratio

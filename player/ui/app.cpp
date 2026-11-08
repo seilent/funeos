@@ -6270,7 +6270,8 @@ bool App::lock_due() const
     if (lock_sheet_ || lock_under_ || lock_seq_ != frame_seq_ || lock_sig() != lock_sig_ || lock_gen() != lock_gen_)
         return true;
     if ((!lock_.dragging() && (lock_.moving(now_) || lock_.committing())) ||
-        lock_.offset(now_) != lock_.drawn_offset() || !lock_.damage(now_).empty())
+        lock_.offset(now_) != lock_.drawn_offset() || lock_.sheet_alpha(now_) != lock_.drawn_alpha() ||
+        !lock_.damage(now_).empty())
         return true;
     return toast_.moving(now_) || toast_drawn_ != toast_.visible(now_);
 }
@@ -6311,8 +6312,11 @@ void App::draw_lock(int64_t now, Presenter& p)
             render_page_under(now);
         p.begin_full();
         Surface dst = p.draw_target();
-        blend_shifted(layer_[1].surface(), dst, kScreen, -off, 256);
-        if (off > 0)
+        int a = lock_.sheet_alpha(at);
+        if (a < 256)
+            blend_band(layer_[0].surface(), dst, kScreen, 0, 256);
+        blend_shifted(layer_[1].surface(), dst, kScreen, -off, a);
+        if (off > 0 && a >= 256)
             blend_band(layer_[0].surface(), dst, {0, kPortraitH - off, kPortraitW, kPortraitH}, 0, 256);
         toast_drawn_ = toast_.visible(now);
         if (toast_drawn_) {
@@ -6320,7 +6324,7 @@ void App::draw_lock(int64_t now, Presenter& p)
             toast_.draw(c, fonts_, now);
         }
         p.present(kScreen);
-        lock_.set_drawn_offset(off);
+        lock_.set_drawn_offset(off, a);
         if (!lock_.moving(at) && lock_.committing() && off >= kPortraitH)
             lock_end();
         else if (!lock_.moving(at) && off == 0)

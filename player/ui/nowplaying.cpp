@@ -1259,9 +1259,10 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     draw_back_ring(c, glyphs_, hide_focus, press_[kBackPress].draw(now), kNpBackRing, parts.back);
     fx mark_press = press_[kMarkPress].draw(now);
     Rect text_clip{px(tok::npTextX), 0, px(tok::npTextRight), kPortraitH};
+    int top_dy = fx_round(to_px(parts.top_dy));
     if (variant_)
-        draw_text(c, from_role().style(), shown_.from, to64(tok::npTextX), px(tok::npFromBaseline),
-                  alpha256(from_role().alpha), text_clip);
+        draw_text(c, from_role().style(), shown_.from, to64(tok::npTextX), px(tok::npFromBaseline) + top_dy,
+                  alpha256(from_role().alpha) * parts.top >> 8, text_clip);
     if (lyrics_shown()) {
         draw_lyrics(c, l, now);
         draw_rings(c, now, hide_focus);
@@ -1270,10 +1271,10 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
             dirty_ = true;
         return;
     }
-    draw_text(c, artist_role().style(), shown_.artist, to64(tok::npTextX), px(tok::npArtistY),
-              alpha256(fx_mul(artist_role().alpha, sa)), text_clip);
-    draw_text(c, album_role().style(), shown_.album_title, to64(tok::npTextX), px(tok::npAlbumY),
-              alpha256(fx_mul(album_role().alpha, sa)), text_clip);
+    draw_text(c, artist_role().style(), shown_.artist, to64(tok::npTextX), px(tok::npArtistY) + top_dy,
+              alpha256(fx_mul(artist_role().alpha, sa)) * parts.top >> 8, text_clip);
+    draw_text(c, album_role().style(), shown_.album_title, to64(tok::npTextX), px(tok::npAlbumY) + top_dy,
+              alpha256(fx_mul(album_role().alpha, sa)) * parts.top >> 8, text_clip);
     int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = px(tok::npArtTop);
     int aa = alpha256(l.art_alpha) * parts.content >> 8;
     const Image* phone_art =
@@ -1315,12 +1316,13 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         draw_mark(c, ml, ax, ay, side, mark_press);
     }
     draw_times(c, tl, now);
-    int a = alpha256(fx_mul(tl.alpha, title_role().alpha));
+    int a = alpha256(fx_mul(tl.alpha, title_role().alpha)) * parts.title >> 8;
     int dx = fx_round(to_px(l.shift));
     Rect group_clip{text_clip.x0 + dx, 0, text_clip.x1 + dx, kPortraitH};
     draw_text(c, title_role().style(), shown_.title, to64(tok::npTextX + l.shift), px(tok::npTitleY), a, group_clip);
     const Role& nr = next_role(variant_);
-    int next_x64 = to64(tok::npTextX + tok::npNextIndent + l.shift), next_a = alpha256(fx_mul(tl.alpha, nr.alpha));
+    int next_x64 = to64(tok::npTextX + tok::npNextIndent + l.shift),
+        next_a = alpha256(fx_mul(tl.alpha, nr.alpha)) * parts.title >> 8;
     for (int i = 0; i < next_lines(); i++)
         draw_text(c, nr.style(), i ? shown_.later[(size_t)i - 1] : shown_.next, next_x64,
                   px(tok::npTitleY + tok::npNextDrop + i * tok::npNextLinePitch), next_a, group_clip);

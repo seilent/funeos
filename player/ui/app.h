@@ -570,6 +570,7 @@ public:
     void shot_toggle_lyrics(int64_t now) { lyrics_toggle_key(now, false); }
     void shot_toast(int64_t now, const std::string& title, const std::string& body) { toast_.show(now, title, body); }
     void shot_show_saver(int64_t now) { show_saver(now); }
+    NowPlaying& shot_now_playing() { return np_; }
     void shot_saver_scene(int scene, int64_t now)
     {
         saver_.shot_scene(scene, now);
@@ -714,6 +715,7 @@ public:
     size_t fade_alpha_bytes() const { return var_alpha_.capacity() + np_alpha_.capacity(); }
     bool np_buffers() const { return fade_alpha_bytes() != 0; }
     const Saver& saver() const { return saver_; }
+    int64_t t16_at() const { return t16_at_; }
     bool lock_shown() const { return lock_shown_; }
     bool lock_armed() const { return lock_armed_; }
     const LockPage& lock() const { return lock_; }
@@ -1156,6 +1158,8 @@ private:
     void home_under(int64_t now);
     bool saver_armed() const;
     void show_saver(int64_t now);
+    bool t16_staged(int64_t now) const;
+    void draw_t16(int64_t now, Presenter& p);
     enum class Hide : uint8_t { Fade, Wake, Land };
     void hide_saver(int64_t now, Hide h);
     void saver_cover_drop();
@@ -1867,6 +1871,7 @@ private:
     BusyBand mount_band_;
     EqProfileI eq_sent_p_[kEqOutputs], eq_sent_c_[kEqOutputs];
     Saver saver_;
+    int64_t t16_at_ = -1;
     int64_t saver_after_ms_ = (int64_t)(tok::settings_saverStart >> kFxBits) * 1000;
     LockPage lock_;
     bool lock_armed_ = false, lock_shown_ = false, lock_sheet_ = false, lock_under_ = false;

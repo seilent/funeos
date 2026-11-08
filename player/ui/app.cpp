@@ -5769,7 +5769,26 @@ void App::show_saver(int64_t now)
     saver_text();
     saver_.set_ground(np_.backdrop_ref());
     saver_.set_seed((uint32_t)now);
+    t16_at_ = t16_staged(now) ? now : -1;
     saver_.show(now);
+}
+
+bool App::t16_staged(int64_t now) const
+{
+    return phase_ == Phase::Np && var_at_ < 0 && !np_.backdrop_fading(now) && !np_.backdrop_dimmed(now) &&
+           std::strcmp(tok::motion_saverFadeForm, "staged") == 0;
+}
+
+void App::draw_t16(int64_t now, Presenter& p)
+{
+    int64_t at = p.show_at(now);
+    p.begin_full();
+    Canvas c(p.draw_target());
+    np_.render(c, at, true, true, tok::color_bg, Saver::t16_parts(at - t16_at_));
+    toast_drawn_ = toast_.visible(now);
+    if (toast_drawn_)
+        toast_.draw(c, fonts_, now);
+    p.present(kScreen);
 }
 
 void App::hide_saver(int64_t now, Hide h)
@@ -5778,6 +5797,7 @@ void App::hide_saver(int64_t now, Hide h)
         wake_land();
     if (!saver_.shown())
         return;
+    t16_at_ = -1;
     np_.unidle(now);
     if (h == Hide::Wake && (phase_ != Phase::Np || lock_shown_ || np_.lyrics_mode()))
         h = Hide::Fade;
@@ -5965,7 +5985,13 @@ void App::saver_frame(Canvas& c, int64_t now, Rect r)
 
 void App::draw_saver(int64_t now, Presenter& p)
 {
+    if (t16_at_ >= 0 && now - t16_at_ >= ms(tok::motion_saverFade))
+        t16_at_ = -1;
     if (saver_.moving(now)) {
+        if (saver_.shown() && t16_at_ >= 0) {
+            draw_t16(now, p);
+            return;
+        }
         {
             prof::Scope pl(prof::Layer1);
             fonts_.begin_frame(-1);

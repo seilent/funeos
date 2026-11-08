@@ -32,7 +32,8 @@ Dir lyric_line_dir(std::string_view line, Dir lyric);
 std::unique_ptr<Image> screen_frame();
 
 struct NpParts {
-    int content = 256, back = 256, rings = 256, status = 256;
+    int content = 256, back = 256, rings = 256, status = 256, title = 256, top = 256;
+    fx top_dy = 0;
 };
 
 class NowPlaying {
@@ -84,6 +85,7 @@ public:
     bool has_backdrop() const { return bd_ || bd_old_; }
     const fd::Backdrop* backdrop_image() const { return bd_.get(); }
     void draw_backdrop(Canvas& c, int64_t now, Rect r);
+    bool backdrop_dimmed(int64_t now) const { return backdrop(now).dim > 0; }
     bool backdrop_fading(int64_t now) const
     {
         return (bd_ || bd_old_) && bd_fade_at_ >= 0 && now - bd_fade_at_ < (tok::motion_backdropFade >> kFxBits);

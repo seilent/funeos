@@ -233,7 +233,7 @@ void Saver::show(int64_t now)
     if (shown_)
         return;
     shown_ = true;
-    fade_.run(now, fade_.at(now), kOne, ms(tok::motion_saver), Curve::Decel);
+    fade_.run(now, fade_.at(now), kOne, ms(tok::motion_saverFade), Curve::Linear);
     rng_.seed(seed_);
     ground_ = shaded(src_.lock(), std::move(ground_));
     latched_ = src_;
@@ -698,6 +698,21 @@ bool Saver::np_shown(int64_t now) const
 {
     Stage s = stage(now);
     return s == Stage::In || s == Stage::Hold || s == Stage::Out;
+}
+
+NpParts Saver::t16_parts(int64_t e)
+{
+    auto ramp = [e](int dur) { return dur > 0 ? 256 - (int)std::clamp<int64_t>(e * 256 / dur, 0, 256) : e > 0 ? 0 : 256; };
+    int rise = ms(tok::motion_saverFadeTop);
+    NpParts p;
+    p.title = 0;
+    p.back = p.status = ramp(ms(tok::motion_saverFadeBack));
+    p.rings = ramp(ms(tok::motion_saverFadeRings));
+    p.top = ramp(rise);
+    p.content = ramp(ms(tok::motion_saverFade));
+    fx k = rise > 0 ? (fx)(std::clamp<int64_t>(e, 0, rise) * kOne / rise) : kOne;
+    p.top_dy = -fx_mul(tok::motion_saverFadeTopShift, curve(Curve::CubicOut, k));
+    return p;
 }
 
 NpParts Saver::np_ramps(int64_t light_at, int64_t out_at, int64_t now)

@@ -1159,6 +1159,12 @@ motion.saverNpHold 5468 ms
 motion.saverNpOut 210 ms
 motion.saverNpRingsOut 150 ms
 motion.saverNpBlack 350 ms
+motion.saverFade 250 ms
+motion.saverFadeBack 21 ms
+motion.saverFadeRings 38 ms
+motion.saverFadeTop 190 ms
+motion.saverFadeTopShift 16.57 u
+motion.saverFadeForm staged mode
 motion.saverKeyWindow 1500 ms
 motion.npWakeZoom zoom mode
 motion.npWake 410 ms

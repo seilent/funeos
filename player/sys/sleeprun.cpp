@@ -178,7 +178,7 @@ const char* SleepRun::mem_why(int err)
     return irq == WakeIrq::Bt ? "uart" : irq == WakeIrq::Rtc ? "rtc" : irq == WakeIrq::Other ? "other" : moved("mem");
 }
 
-SleepEnd SleepRun::woke_end(bool jack)
+SleepEnd SleepRun::woke_end(bool jack, int64_t j0)
 {
     bool play = mode_ == SleepMode::Play;
     int64_t at = s_.epoch();
@@ -187,11 +187,11 @@ SleepEnd SleepRun::woke_end(bool jack)
                      : at >= refill_            ? SleepEnd::Refill
                                                 : SleepEnd::Other;
     WakeIrq irq = s_.wake_irq();
+    bool key = p_.input_pending(), codec = !key && (play || timed != SleepEnd::Rtc) && jack_woke(j0);
     if (irq == WakeIrq::None && !play)
-        return timed;
-    bool key = p_.input_pending();
-    if (key || jack)
-        return !play ? SleepEnd::Other : key ? SleepEnd::Key : SleepEnd::Jack;
+        return codec ? SleepEnd::Jack : timed;
+    if (key || jack || codec)
+        return play ? (key ? SleepEnd::Key : SleepEnd::Jack) : codec ? SleepEnd::Jack : SleepEnd::Other;
     return irq == WakeIrq::Bt ? SleepEnd::Bt : irq == WakeIrq::Other ? SleepEnd::Other : timed;
 }
 
@@ -221,7 +221,7 @@ SleepWake SleepRun::enter(int64_t now, const std::string& count)
     e = s_.write_count(count);
     if (e)
         return abort(moved("count"), e, false);
-    int64_t b0 = io.boot_ms(), m0 = io.mono_ms();
+    int64_t b0 = io.boot_ms(), m0 = io.mono_ms(), j0 = s_.jack_wakes();
     e = s_.enter();
     int64_t b1 = io.boot_ms(), m1 = io.mono_ms();
     p_.heartbeat();
@@ -231,7 +231,7 @@ SleepWake SleepRun::enter(int64_t now, const std::string& count)
         return abort(mem_why(e), e, true);
     }
     int64_t slept = std::max<int64_t>(0, (b1 - b0) - (m1 - m0));
-    SleepEnd end = woke_end(p_.woke());
+    SleepEnd end = woke_end(p_.woke(), j0);
     const char* cls = kEndNames[int(end)];
     s_.disarm();
     s_.log("wake slept " + std::to_string(slept) + " cause " + cls);
@@ -291,7 +291,7 @@ SleepWake SleepRun::enter_play(const std::string& count)
     int64_t armed = s_.armed();
     if (armed < 0 || armed <= s_.epoch())
         return abort("alarm", 0, false);
-    int64_t b0 = io.boot_ms(), m0 = io.mono_ms();
+    int64_t b0 = io.boot_ms(), m0 = io.mono_ms(), j0 = s_.jack_wakes();
     int64_t window = m0 - window_;
     e = s_.enter();
     int64_t b1 = io.boot_ms(), m1 = io.mono_ms();
@@ -303,7 +303,7 @@ SleepWake SleepRun::enter_play(const std::string& count)
     }
     int64_t slept = std::max<int64_t>(0, (b1 - b0) - (m1 - m0));
     int64_t at = s_.epoch();
-    SleepEnd end = woke_end(p_.woke());
+    SleepEnd end = woke_end(p_.woke(), j0);
     const char* cls = kEndNames[int(end)];
     s_.disarm();
     std::string note = p_.lpa_note();

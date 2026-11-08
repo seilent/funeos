@@ -13359,7 +13359,7 @@ bool App::route_holds_sleep() const
 {
     const SleepFacts& f = sleep_facts_;
     bool lpa = board::kLpaSleep && player_ && player_->playing() && f.lpa_on;
-    return !board::kSleepWithRoute && !lpa && (f.route_up || f.jack_in);
+    return !board::kSleepWithRoute && !f.route_kept && !lpa && (f.route_up || f.jack_in);
 }
 
 int64_t App::sleep_alarm_ms(int64_t now, bool* timer) const
@@ -13476,7 +13476,7 @@ void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
     if (w.end == SleepEnd::None || w.end == SleepEnd::Aborted || w.end == SleepEnd::Retry)
         return;
     slept(w.slept_ms);
-    if (w.end == SleepEnd::Bt || (w.play && w.end != SleepEnd::Rtc))
+    if (w.end == SleepEnd::Bt || w.end == SleepEnd::Jack || (w.play && w.end != SleepEnd::Rtc))
         return;
     if (w.end == SleepEnd::Other) {
         finger_ = false;

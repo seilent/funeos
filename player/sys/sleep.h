@@ -6,7 +6,7 @@
 namespace fd {
 
 struct SleepPaths {
-    std::string state, count, epoch, alarm, log, hung, tty_wake, tty_count, wake_irq, irqs;
+    std::string state, count, epoch, alarm, log, hung, tty_wake, tty_count, wake_irq, irqs, jack;
     static SleepPaths at(const std::string& root, const std::string& data_dir, const std::string& dev_dir);
 };
 
@@ -50,6 +50,7 @@ public:
     int arm(int64_t at);
     int64_t armed();
     int64_t epoch();
+    int64_t jack_wakes();
     int write_count(const std::string& count);
     int enter();
     WakeIrq wake_irq();

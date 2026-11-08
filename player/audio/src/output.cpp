@@ -358,6 +358,7 @@ void Engine::output_loop()
 
     bool open = false, user_flush = false;
     bool port_on = false;
+    const bool kept = route_kept();
     int64_t jack_wait_until = 0;
     int64_t t_due = 0, t_kept = 0, t_from = 0;
     bool t_mix = false;
@@ -851,7 +852,7 @@ void Engine::output_loop()
         bool eq_due = !retire_pending && (eq_next_[0].load() || eq_next_[1].load());
         bool jack_out = jack_gone();
         return !ui_out_.empty() || !dec_out_.empty() || eq_due || (retire_pending && !retired_.full()) || quit_.load() ||
-               (port_on && !(open && sink_->dac()) && jack_out && !jack_waiting()) || route_due();
+               (!kept && port_on && !(open && sink_->dac()) && jack_out && !jack_waiting()) || route_due();
     };
 
     auto jack_ready = [&]() { return cmd_ready() || !jack_gone(); };
@@ -1908,9 +1909,11 @@ void Engine::output_loop()
         if (!jack_wait_until) {
             jack_wait_until = now + int64_t(fd::board::kJackDetectMs) * 1000000;
             mix_sync(MixMute, 1);
-            mix_sync(MixPort, kOutputPort);
-            port_on = fd::board::kOutputPortOff >= 0;
-            port_up_.store(port_on, std::memory_order_relaxed);
+            if (!kept) {
+                mix_sync(MixPort, kOutputPort);
+                port_on = fd::board::kOutputPortOff >= 0;
+                port_up_.store(port_on, std::memory_order_relaxed);
+            }
         }
         if (now < jack_wait_until)
             return true;
@@ -2255,6 +2258,13 @@ void Engine::output_loop()
         return false;
     };
 
+    if (kept) {
+        mix_sync(MixMute, 1);
+        mix_sync(MixFade, FadeHold);
+        mix_sync(MixPort, kOutputPort);
+        port_on = fd::board::kOutputPortOff >= 0;
+        port_up_.store(port_on, std::memory_order_relaxed);
+    }
     while (!quit_) {
         sink_open_ = open;
         if constexpr (fd::board::kLpaSleep)
@@ -2386,7 +2396,7 @@ void Engine::output_loop()
         if (jack_gone()) {
             if (open && sink_->dac())
                 sink_lost(jack_why());
-            if (port_on && !(open && sink_->dac()) && !jack_waiting()) {
+            if (!kept && port_on && !(open && sink_->dac()) && !jack_waiting()) {
                 mix_sync(MixPort, fd::board::kOutputPortOff);
                 port_on = false;
                 port_up_.store(port_on, std::memory_order_relaxed);

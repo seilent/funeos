@@ -52,6 +52,7 @@ SleepPaths SleepPaths::at(const std::string& root, const std::string& data_dir, 
         p.tty_wake = tty + "wakeup";
         p.tty_count = tty + "wakeup_count";
     }
+    p.jack = *board::kJackWakeCount ? root + board::kJackWakeCount : "";
     return p;
 }
 
@@ -158,6 +159,12 @@ int64_t Sleeper::epoch()
 {
     int64_t v = 0;
     return number(io_.get(p_.epoch), v) ? v : -1;
+}
+
+int64_t Sleeper::jack_wakes()
+{
+    int64_t v = 0;
+    return !p_.jack.empty() && number(io_.get(p_.jack), v) ? v : -1;
 }
 
 int Sleeper::write_count(const std::string& count) { return io_.put(p_.count, trim(count)); }

@@ -9134,9 +9134,10 @@ int main(int argc, char** argv)
         }
         engine->set_run_ahead_ms(board::kRunAheadMs);
         player.audio_up();
-        log_info("funeos: audio output %s, locked %zu KiB, rt %zu KiB, mixer %s, mute %s, nos %s\n",
+        log_info("funeos: audio output %s, locked %zu KiB, rt %zu KiB, mixer %s, mute %s, nos %s, route kept %s\n",
                  engine->rt() ? "SCHED_FIFO 10" : "SCHED_OTHER", engine->locked_bytes() >> 10, engine->rt_bytes() >> 10,
-                 mixer->ok() ? "yes" : "no", mixer->hard_mute() ? "codec" : "volume", mixer->has_nos() ? "yes" : "no");
+                 mixer->ok() ? "yes" : "no", mixer->hard_mute() ? "codec" : "volume", mixer->has_nos() ? "yes" : "no",
+                 engine->route_kept() ? "yes" : "no");
 #elif defined(FD_ALSA)
         if (!engine || !engine->waits())
             return;
@@ -10168,6 +10169,7 @@ int main(int argc, char** argv)
             sf.lpa_ready = engine && engine->lpa_ready();
             sf.route_up = engine && engine->port_up();
             sf.jack_in = jack.state() == JackState::In;
+            sf.route_kept = engine && engine->route_kept();
             sleep_loop->step(nms, sf, player.playing());
         }
 #ifdef FD_BOARD_A105

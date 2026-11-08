@@ -109,6 +109,7 @@ public:
     bool set_full_scale(int value) override;
     void set_balance(int half_db) override { balance_ = half_db; }
     bool hard_mute() const override { return hard_mute_; }
+    bool route_kept() const override { return mixer_ && route_kept_; }
     bool paths_settled(uint32_t& v) override;
 
 private:
@@ -135,6 +136,7 @@ private:
     int volume_ = 0;
     bool muted_ = false;
     bool hard_mute_ = false;
+    bool route_kept_ = false;
 };
 
 }

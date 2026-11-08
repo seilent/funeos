@@ -424,6 +424,7 @@ public:
     bool sink_open() const { return out_ack_.load() != out_req_ || sink_open_.load(); }
     bool dac_route() const { return dac_route_.load(); }
     bool port_up() const { return port_up_.load(std::memory_order_relaxed); }
+    bool route_kept() const { return mixer_ && mixer_->route_kept(); }
     uint32_t rerenders() const { return rerenders_.load(); }
     uint32_t flushes() const { return flushes_.load(std::memory_order_acquire); }
     uint32_t rerendered() const { return rerendered_.load(); }

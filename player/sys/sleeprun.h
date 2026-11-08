@@ -117,10 +117,11 @@ private:
     SleepWake abort(const char* stage, int err, bool fail);
     const char* moved(const char* stage);
     const char* mem_why(int err);
-    SleepEnd woke_end(bool jack);
+    SleepEnd woke_end(bool jack, int64_t j0);
     SleepWake enter(int64_t now, const std::string& count);
     SleepWake prime(int64_t now);
     SleepWake enter_play(const std::string& count);
+    bool jack_woke(int64_t before) { return before >= 0 && s_.jack_wakes() > before; }
     void count_job(int64_t now);
     void finish();
     void reap();

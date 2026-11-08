@@ -813,7 +813,7 @@ void NowPlaying::draw_plain(Canvas& c, int dx, fx fade, int64_t now)
     bool rtl = lyr_dir_ == Dir::Rtl, end = plain_wrapped() && off >= plain_scroll_.limit();
     int a = alpha256(fx_mul(fade, r.alpha));
     fx half = (pitch + fx_mul(tok::capHeight, r.size)) / 2;
-    for (size_t i = (size_t)(off / pitch); i < plain_lines_.size(); i++) {
+    for (size_t i = (size_t)(plain_scroll_.pos_in() / pitch); i < plain_lines_.size(); i++) {
         pos64 slot = top + (pos64)i * pitch - off;
         if (slot >= bottom)
             break;

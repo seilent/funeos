@@ -664,6 +664,14 @@ motion.flingRetention 0.95 ratio
 motion.flingTick 16 ms
 motion.flingWindow 100 ms
 motion.flingMaxStep 33 ms
+motion.listFlingRetention 0.83 ratio
+motion.qpFlingRetention 0.974 ratio
+motion.qpFlingStop 50 u_per_s
+motion.overscrollLead 16 ms
+motion.overscrollCap 7.1 u
+motion.overscrollBackQp 100 ms
+motion.overscrollBackList 120 ms
+motion.overscrollLand 0.1 u
 motion.toggle 400 ms
 motion.toggleScale 0.7 ratio
 motion.toggleSwap 200 ms

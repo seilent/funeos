@@ -727,6 +727,7 @@ void SvcPage::switch_pivot(int p, int64_t now)
     if (p == pivot_ || mode_ == Mode::Album)
         return;
     pane().reset_presses();
+    pane().scroll().land();
     int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
     chrome_.switch_to(p, now, dir);

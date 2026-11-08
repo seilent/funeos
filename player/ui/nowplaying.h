@@ -100,6 +100,7 @@ public:
         for (Press& p : press_)
             p.drop();
         touch_down_ = plain_down_ = plain_drag_ = plain_caught_ = false;
+        plain_scroll_.end_drag();
         seek_dirty_ = seek_dirty_ || seeking_;
         seeking_ = false;
     }
@@ -162,6 +163,7 @@ public:
     void lyrics_changed();
     void lyrics_retimed();
     Scroll& plain_scroll() { return plain_scroll_; }
+    const Scroll& plain_scroll() const { return plain_scroll_; }
     pos64 plain_offset() const { return plain_scroll_.pos(); }
     ThumbFade& thumb_fade() { return plain_fade_; }
     const ThumbFade& thumb_fade() const { return plain_fade_; }
@@ -404,7 +406,7 @@ private:
     bool lyr_hidden_ = false;
     int line_shown_ = kNoLyrics, slide_from_ = kNoLyrics, slide_d_ = 0;
     bool lyrics_mode_ = false;
-    Scroll plain_scroll_;
+    Scroll plain_scroll_{ScrollKind::List};
     Velocity plain_vel_;
     bool plain_down_ = false, plain_drag_ = false, plain_caught_ = false;
     Thumb plain_bar_, plain_thumb_;

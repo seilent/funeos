@@ -355,7 +355,7 @@ private:
     Key clock_key_ = Key::None, field_ = Key::None;
     Swap swaps_[(int)Key::Count];
     std::map<std::string, Swap> svc_swaps_;
-    Scroll scroll_;
+    Scroll scroll_{ScrollKind::List};
     Velocity vel_;
     int focus_ = 0, prev_focus_ = -1;
     std::string service_;

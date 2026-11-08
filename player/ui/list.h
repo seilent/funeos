@@ -74,6 +74,7 @@ public:
         down_ = drag_ = false;
         down_row_ = -1;
         press_.drop();
+        scroll_.end_drag();
     }
 
     bool press_rows = false;
@@ -128,7 +129,7 @@ private:
 
     const ListModel* m_ = nullptr;
     fx pitch_ = 0, top_ = 0, bottom_ = 0, collapse_ = 0;
-    Scroll scroll_;
+    Scroll scroll_{ScrollKind::List};
     int row_ = 0, col_ = 0;
     int prev_row_ = -1;
     pos64 bar_from_ = 0, bar_to_ = 0;

@@ -59,6 +59,7 @@ public:
         down_ = drag_ = false;
         down_tile_ = -1;
         press_.drop();
+        scroll_.end_drag();
     }
     int64_t press_due(int64_t now) const { return press_.due(now); }
     void hold_presses(int64_t now) { press_.hold(now); }
@@ -118,7 +119,7 @@ private:
     uint64_t svc_rev_ = 0;
     bool refocus_ = false;
     int focus_ = 0;
-    Scroll scroll_;
+    Scroll scroll_{ScrollKind::Quickplay};
     Velocity vel_;
     bool down_ = false, drag_ = false;
     fx down_x_ = 0, down_y_ = 0;

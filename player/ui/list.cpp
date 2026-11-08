@@ -88,7 +88,7 @@ bool ListView::keep_motion(const ListModel* m, int was, uint64_t key)
 
 void ListView::reset_model(const ListModel* m, int64_t now, uint64_t key)
 {
-    pos64 screen = (pos64)row_ * pitch_ - scroll_.pos();
+    pos64 screen = (pos64)row_ * pitch_ - scroll_.pos_in();
     m_ = m;
     sync_limit();
     int r = 0, c = 0;
@@ -230,7 +230,7 @@ void ListView::focus_after_scroll(int64_t now)
     int n = m_ ? m_->count() : 0;
     if (n == 0)
         return;
-    pos64 off = scroll_.pos();
+    pos64 off = scroll_.pos_in();
     pos64 view = bottom_ - top_;
     pos64 top = (pos64)row_ * pitch_;
     pos64 band = off - lift_at(off);
@@ -267,7 +267,7 @@ void ListView::press(fx x, fx y, int64_t at, int64_t now)
     int n = m_ ? m_->count() : 0;
     if (caught || (pos64)y < (pos64)top_ - lift() || y >= bottom_ || n == 0)
         return;
-    pos64 c = (pos64)(y - top_) + scroll_.pos();
+    pos64 c = (pos64)(y - top_) + scroll_.pos_in();
     int r = (int)(c / pitch_);
     int col = col_at(x);
     if (r >= n || col < 0 || col >= m_->cells(r) || (cell_h && c - (pos64)r * pitch_ >= cell_h))

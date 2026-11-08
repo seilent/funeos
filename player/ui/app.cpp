@@ -2227,7 +2227,7 @@ void App::home_show(int item)
 
 void App::home_focus_after_scroll(int64_t now)
 {
-    pos64 off = home_scroll_.pos(), top = (pos64)focus_ * tok::homePitch;
+    pos64 off = home_scroll_.pos_in(), top = (pos64)focus_ * tok::homePitch;
     if (top >= off && top + tok::homePitch <= off + home_view())
         return;
     int first = (int)((off + tok::homePitch - 1) / tok::homePitch);
@@ -15651,6 +15651,35 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     return true;
 }
 
+void App::scroll_land_move(MoveCtx& m)
+{
+    home_scroll_.land();
+    if (m.from_home)
+        return;
+    if (ListView* v = list_view(m.from))
+        v->scroll().land();
+    switch (m.from) {
+    case PageId::Settings:
+        settings_.scroll().land();
+        break;
+    case PageId::Np:
+        np_.plain_scroll().land();
+        break;
+    case PageId::SvcLogin:
+        svc_login_.pane().scroll().land();
+        break;
+    case PageId::Bt:
+        bt_page_.phones_list().scroll().land();
+        bt_page_.eq_pane().list().scroll().land();
+        break;
+    case PageId::UsbDac:
+        usb_dac_page_.eq_pane().list().scroll().land();
+        break;
+    default:
+        break;
+    }
+}
+
 void App::move_start(MoveKind k, int64_t now)
 {
     if (move_.live())
@@ -15668,6 +15697,7 @@ void App::move_start(MoveKind k, int64_t now)
     m.tile_on = req.tile_on;
     m.tile_px = req.tile_px;
     m.seq = ++move_seq_;
+    scroll_land_move(m);
     m.t0 = now;
     if (row_warm_seq_ == m.seq)
         row_warm_seq_ = 0;

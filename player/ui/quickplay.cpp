@@ -326,7 +326,7 @@ void Quickplay::clamp_focus_to_view()
 {
     if (focus_ < 0 || focus_ >= count())
         return;
-    pos64 off = scroll_.pos(), top = tile_top(focus_);
+    pos64 off = scroll_.pos_in(), top = tile_top(focus_);
     if (top >= off && top + tok::qpTile <= off + tok::canvasH)
         return;
     int best = -1;

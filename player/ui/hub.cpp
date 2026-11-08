@@ -841,6 +841,7 @@ void Hub::set_pivot(int p)
         return;
     motion_.end();
     tiles_.leave(&panes_[pivot_]);
+    panes_[pivot_].scroll().land();
     pivot_ = p;
     chrome_.set_active(p);
     dirty_ = true;
@@ -1117,6 +1118,7 @@ void Hub::switch_pivot(int p, int64_t now)
     from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     tiles_.leave(&panes_[pivot_]);
+    panes_[pivot_].scroll().land();
     pivot_ = p;
     fade_.show(now);
     chrome_.switch_to(p, now, dir);

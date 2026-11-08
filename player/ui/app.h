@@ -1712,7 +1712,7 @@ private:
     LitRow home_lit_;
     Press home_press_;
     PressSlots home_items_;
-    Scroll home_scroll_;
+    Scroll home_scroll_{ScrollKind::List};
     Velocity home_vel_;
     bool home_drag_ = false, stream_ = false, started_ = false;
     pos64 home_drawn_off_ = 0;
@@ -2027,6 +2027,7 @@ private:
     MoveKind pop_kind(PageId from, PageId to, const StackEntry& e);
     bool word_ends(MoveKind k, MoveCtx& m, MoveEnds& e);
     void tile_retarget(PageMove& n);
+    void scroll_land_move(MoveCtx& m);
     MoveSrc move_src_;
     Frame move_fr_;
     bool move_ok_ = true, retargeting_ = false, prewarmed_ = false;

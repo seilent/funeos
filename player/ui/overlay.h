@@ -160,7 +160,7 @@ private:
     bool avail_[kSectionCount] = {};
     int focus_ = -1;
     PressSlots press_;
-    Scroll scroll_;
+    Scroll scroll_{ScrollKind::Grid};
     Velocity vel_;
     bool down_ = false, drag_ = false, caught_ = false;
     fx down_x_ = 0, down_y_ = 0;

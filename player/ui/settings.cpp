@@ -745,7 +745,7 @@ void SettingsPage::clamp_focus_to_view(int64_t now)
 {
     if (rows_.empty())
         return;
-    pos64 top = scroll_.pos(), bottom = top + view();
+    pos64 top = scroll_.pos_in(), bottom = top + view();
     pos64 rt = tops_[(size_t)focus_];
     if (rt >= top && rt + heights_[(size_t)focus_] <= bottom)
         return;
@@ -1622,6 +1622,7 @@ void SettingsPage::cancel_touch()
     down_ = drag_ = touch_header_ = false;
     down_row_ = -1;
     lit_.up();
+    scroll_.end_drag();
 }
 
 SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
@@ -1649,7 +1650,9 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         vel_.clear();
         vel_.add(e.ms, e.y);
         touch_header_ = chrome_.header_hit(e.x, e.y);
-        down_row_ = e.y >= tok::page_contentTop && !caught ? row_at((pos64)(e.y - tok::page_contentTop) + scroll_.pos()) : -1;
+        down_row_ = e.y >= tok::page_contentTop && !caught
+                        ? row_at((pos64)(e.y - tok::page_contentTop) + scroll_.pos_in())
+                        : -1;
         lit_.up();
         if (!editing_ && focusable(down_row_)) {
             set_focus(down_row_, now, true);

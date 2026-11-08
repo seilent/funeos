@@ -116,8 +116,8 @@ int Chrome::row64(int64_t now) const
     int64_t e = now - at_;
     if (e >= dur || e < 0)
         return rest_row64();
-    fx p = curve(Curve::Strip, (fx)(e * kOne / dur));
-    return from_row_ + (int)(((int64_t)(rest_row64() - from_row_) * p) >> kFxBits);
+    fx p = kOne - curve(Curve::CubicOut, (fx)(e * kOne / dur));
+    return rest_row64() + dir_ * (int)(((int64_t)to64(tok::motion_pivotStripShift) * p) >> kFxBits);
 }
 
 int Chrome::std_pos64(int i) const
@@ -136,24 +136,23 @@ int Chrome::std_row64(int64_t now) const
     int64_t e = now - at_;
     if (e >= dur || e < 0)
         return rest;
-    fx p = curve(Curve::Strip, (fx)(e * kOne / dur));
-    return from_std_ + (int)(((int64_t)(rest - from_std_) * p) >> kFxBits);
+    fx p = kOne - curve(Curve::CubicOut, (fx)(e * kOne / dur));
+    return rest + dir_ * (int)(((int64_t)std64(tok::motion_pivotStripShift) * p) >> kFxBits);
 }
 
 int Chrome::header_x64(int std_row) const
 {
     int edge = std64(tok::hubEdge);
-    return std64(tok::page_headerX) + (int)(((int64_t)(std_row - edge) * tok::motion_pivotHeaderParallax) >> kFxBits);
+    return std64(header_x_) + (int)(((int64_t)(std_row - edge) * tok::motion_pivotHeaderParallax) >> kFxBits);
 }
 
-void Chrome::switch_to(int i, int64_t now)
+void Chrome::switch_to(int i, int64_t now, int dir)
 {
     if (i == active_)
         return;
-    from_row_ = row64(now);
-    from_std_ = std_row64(now);
     from_active_ = active_;
     active_ = i;
+    dir_ = dir;
     at_ = now;
 }
 
@@ -165,23 +164,25 @@ bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
     if (!header_part_.hidden) {
         int hy = header_part_.dy;
         c.set_clip(Rect{0, hy, kPortraitW, hy + std_px(tok::pivotTop)}.intersect(keep));
-        fx ha = lit(kHeader, now) ? tok::alpha_full : role::pageHeader.alpha;
+        fx ha = lit(kHeader, now) ? tok::alpha_full : header_alpha_;
         ok = f.draw(c, role::pageHeader.std_style(), word_.c_str(), header_x64(std_row64(now)) + header_part_.dx64,
                     std_px(tok::page_headerBaseline) + hy, tok::color_pageHeader,
                     alpha256(fx_mul(ha, header_part_.alpha))) &&
              ok;
         c.set_clip(keep);
     }
-    int label = tok::motion_pivotLabel >> kFxBits;
+    int label = tok::motion_pivotLabel >> kFxBits, strip = tok::motion_pivotStrip >> kFxBits;
     int64_t e = now - at_;
     fx lp = e >= label || e < 0 ? kOne : (fx)(e * kOne / label);
+    fx sa = e >= strip || e < 0 ? kOne : fx_lerp(tok::motion_pivotStripAlpha, kOne, (fx)(e * kOne / strip));
     for (int i = 0; i < pivots(); i++) {
         const ChromePart& part = pivot_parts_[(size_t)i];
         if (part.hidden)
             continue;
         const Role& r = i == active_ ? role::pivotActive : role::pivotInactive;
         fx on = i == active_ ? (i != from_active_ ? lp : kOne) : i == from_active_ ? kOne - lp : 0;
-        fx la = fx_mul(lit(i, now) ? tok::alpha_full : fx_lerp(role::pivotInactive.alpha, role::pivotActive.alpha, on),
+        fx la = fx_mul(lit(i, now) ? tok::alpha_full
+                                   : fx_mul(fx_lerp(role::pivotInactive.alpha, role::pivotActive.alpha, on), sa),
                        part.alpha);
         uint32_t rgb = blend_px(tok::color_pivotInactive, kWhite, alpha256(on));
         ok = f.draw(c, r.style(), names_[i], row + pos64(i) + part.dx64, px(tok::page_pivotBaseline) + part.dy, rgb,
@@ -228,22 +229,27 @@ void PivotMotion::begin(int64_t now, int dir)
 
 bool PivotMotion::active(int64_t now) const
 {
-    int total = ((tok::motion_pivotOut + tok::motion_pivotRows) >> kFxBits) +
+    int total = ((tok::motion_pivotOut + std::max(tok::motion_pivotRows, tok::motion_pivotRowFade)) >> kFxBits) +
                 (tok::motion_pivotRowCap >> kFxBits) * (tok::motion_pivotRowStagger >> kFxBits);
     return at_ >= 0 && now - at_ < total;
 }
 
 bool PivotMotion::entering(int64_t now) const { return active(now) && now - at_ >= (tok::motion_pivotOut >> kFxBits); }
 
+int64_t PivotMotion::in_ms(int64_t now, int row) const
+{
+    int stagger = tok::motion_pivotRowStagger >> kFxBits, cap = tok::motion_pivotRowCap >> kFxBits;
+    return now - at_ - (tok::motion_pivotOut >> kFxBits) - (int64_t)std::min(row, cap) * stagger;
+}
+
 fx PivotMotion::alpha(int64_t now, int row) const
 {
-    int out = tok::motion_pivotOut >> kFxBits, rows = tok::motion_pivotRows >> kFxBits;
-    int stagger = tok::motion_pivotRowStagger >> kFxBits, cap = tok::motion_pivotRowCap >> kFxBits;
+    int out = tok::motion_pivotOut >> kFxBits, fade = tok::motion_pivotRowFade >> kFxBits;
     int64_t e = now - at_;
     if (e < out)
         return kOne - curve(Curve::Strip, (fx)(e * kOne / out));
-    int64_t k = e - out - (int64_t)std::min(row, cap) * stagger;
-    return k <= 0 ? 0 : k >= rows ? kOne : curve(Curve::Strip, (fx)(k * kOne / rows));
+    int64_t k = in_ms(now, row);
+    return k <= 0 ? 0 : k >= fade ? kOne : (fx)(k * kOne / fade);
 }
 
 Thumb PivotMotion::thumb(const Thumb& out, const Thumb& in, int64_t now) const
@@ -271,11 +277,18 @@ void PivotMotion::compose(const Surface& layer, Canvas& c, Rect area, pos64 top,
 
 void PivotMotion::blend_row(const Surface& layer, Canvas& c, Rect clip, pos64 y, fx h, int row, int64_t now) const
 {
-    int dir = now - at_ < (tok::motion_pivotOut >> kFxBits) ? -dir_ : dir_;
     int y0 = (int)((((y * ppu()) >> kFxBits) + kHalf) >> kFxBits);
     int y1 = (int)(((((y + h) * ppu()) >> kFxBits) + kHalf) >> kFxBits);
     fx p = alpha(now, row);
-    int dx = dir * fx_round(to_px(fx_mul(tok::motion_pivotShift, kOne - p)));
+    int dx;
+    if (now - at_ < (tok::motion_pivotOut >> kFxBits)) {
+        dx = -dir_ * fx_round(to_px(fx_mul(tok::motion_pivotShift, kOne - p)));
+    } else {
+        int rows = tok::motion_pivotRows >> kFxBits;
+        int64_t k = std::clamp<int64_t>(in_ms(now, row), 0, rows);
+        fx s = kOne - curve(Curve::CubicOut, (fx)(k * kOne / rows));
+        dx = dir_ * fx_round(to_px(fx_mul(tok::motion_pivotRowInShift, s)));
+    }
     blend_band(layer, c.surface(), Rect{0, y0, kPortraitW, y1}.intersect(clip), dx, alpha256(p));
 }
 

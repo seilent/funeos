@@ -293,7 +293,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     home_src_.app = this;
 #endif
     items_ = {
-        {"music", "artists albums songs genres playlists"},
+        {"music", "albums artists playlists songs genres"},
         {"bluetooth", "not connected"},
         {"playlists", kListsNone},
         {"history", "recent new"},
@@ -368,6 +368,7 @@ void App::start(int64_t now)
     usb_dac_page_.start();
     pair_page_.start();
     rescan_chrome_.measure(fonts_, "library", {});
+    rescan_chrome_.set_header_look(tok::page_headerX, tok::page_settingsHeaderAlpha);
     wifi_page_.start();
     stream_page_.start();
     svc_page_.start();
@@ -3642,7 +3643,7 @@ void App::push_page(PageId id, int64_t now)
     MoveCtx req;
     req.from = from;
     req.to = id;
-    bool t3m = id == PageId::Album && hub_page(from) && hub_at(from).pivot() == kAlbumPivot;
+    bool t3m = id == PageId::Album && hub_page(from) && hub_at(from).pivot() == hub_at(from).album_pivot();
     if (t3m) {
         uint32_t album = kNone;
         fx press = kOne;
@@ -14922,7 +14923,13 @@ TextStyle App::header_style(PageId id) const
     return album_header(id) ? role::albumHeader.std_style() : role::pageHeader.std_style();
 }
 
-fx App::header_alpha(PageId id) const { return album_header(id) ? role::albumHeader.alpha : role::pageHeader.alpha; }
+fx App::header_alpha(PageId id) const
+{
+    if (album_header(id))
+        return role::albumHeader.alpha;
+    const Chrome* ch = header_chrome(id);
+    return ch ? ch->header_alpha() : role::pageHeader.alpha;
+}
 
 void App::header_rest(PageId id, fx& x, fx& y)
 {
@@ -15527,7 +15534,8 @@ void App::move_start(MoveKind k, int64_t now)
     if (!to_home)
         chrome_warm(to);
     m.slices = tok::motion_slices >> kFxBits;
-    if ((to == PageId::Hub && hub_.pivot() == kAlbumPivot) || (to == PageId::Search && search_hub_.pivot() == kAlbumPivot))
+    if ((to == PageId::Hub && hub_.pivot() == hub_.album_pivot()) ||
+        (to == PageId::Search && search_hub_.pivot() == search_hub_.album_pivot()))
         m.slices = tok::motion_slicesAlbums >> kFxBits;
     else if (to == PageId::Settings)
         m.slices = tok::motion_slicesSettings >> kFxBits;

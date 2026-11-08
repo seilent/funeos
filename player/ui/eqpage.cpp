@@ -11,6 +11,8 @@ void EqPage::start()
 {
     chromes_[0].measure(fonts_, "eq", {"headphones", "bluetooth"});
     chromes_[1].measure(fonts_, "correction eq", {"headphones", "bluetooth"});
+    for (Chrome& c : chromes_)
+        c.set_header_look(tok::page_headerX, tok::page_settingsHeaderAlpha);
     for (EqPane& q : panes_)
         q.start();
 }
@@ -83,7 +85,7 @@ void EqPage::switch_pivot(int p, int64_t now)
     int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
     fade_.show(now);
-    chrome().switch_to(p, now);
+    chrome().switch_to(p, now, dir);
     motion_.begin(now, dir);
     dirty_ = true;
 }

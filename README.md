@@ -20,7 +20,7 @@ Captured on the AP80.
 
 ## Features
 
-- Home with Quickplay, music hub (artists, albums, songs, genres, playlists, folders), artist and album pages, now playing, queue, playlists, history
+- Home with Quickplay, music hub (albums, artists, playlists, songs, genres, folders), artist and album pages, now playing, queue, playlists, history
 - Search from the jump grid. Matches titles, artists and albums, kana and romaji
 - Albums with no album artist tag group by folder. Mixed artists show as various artists, CD1 and CD2 folders are one album
 - Play through: at the end of the queue the next folder or album, a picked playlist or the whole library plays. Settings > Library > Play through

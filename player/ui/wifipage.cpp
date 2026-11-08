@@ -71,6 +71,7 @@ bool WifiPage::Rows::find(uint64_t k, int& row, int& col) const
 void WifiPage::start()
 {
     chrome_.measure(fonts_, "wi-fi", {"networks", "saved"});
+    chrome_.set_header_look(tok::page_headerX, tok::page_settingsHeaderAlpha);
     list_.attach(&rows_, sz().rowHeight, tok::page_contentTop, content_bottom());
     list_.press_rows = true;
 }
@@ -266,7 +267,7 @@ void WifiPage::switch_pivot(int p, int64_t now)
     build(now);
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
-    chrome_.switch_to(p, now);
+    chrome_.switch_to(p, now, dir);
     motion_.begin(now, dir);
     dirty_ = true;
 }

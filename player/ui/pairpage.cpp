@@ -134,7 +134,11 @@ std::vector<std::string> pair_hint_lines(Fonts& fonts, const TextStyle& st, cons
     return lines;
 }
 
-void PairPage::start() { chrome_.measure(fonts_, "phone app", {}); }
+void PairPage::start()
+{
+    chrome_.measure(fonts_, "phone app", {});
+    chrome_.set_header_look(tok::page_headerX, tok::page_settingsHeaderAlpha);
+}
 
 void PairPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
 {

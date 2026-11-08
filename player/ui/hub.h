@@ -54,12 +54,16 @@ std::string fit_path(const std::string& path, int max64, const std::string& dots
                      const std::function<int(const std::string&)>& width64);
 
 constexpr int kPivots = 6;
-constexpr int kAlbumPivot = 1;
-constexpr int kSongPivot = 2;
-constexpr int kGenrePivot = 3;
-constexpr int kListPivot = 4;
+constexpr int kAlbumPivot = 0;
+constexpr int kArtistPivot = 1;
+constexpr int kListPivot = 2;
+constexpr int kSongPivot = 3;
+constexpr int kGenrePivot = 4;
 constexpr int kFolderPivot = 5;
 constexpr int kSearchPivots = 3;
+constexpr int kSearchArtistPivot = 0;
+constexpr int kSearchAlbumPivot = 1;
+constexpr int kSearchSongPivot = 2;
 
 enum class HubSet : uint8_t { Music, Search };
 
@@ -81,6 +85,7 @@ public:
     bool on_query() const;
     int hit_pivot() const;
     int pivots() const { return set_ == HubSet::Search ? kSearchPivots : kPivots; }
+    int album_pivot() const { return set_ == HubSet::Search ? kSearchAlbumPivot : kAlbumPivot; }
     std::shared_ptr<const Folders> folders() const { return folders_; }
     uint32_t folder() const { return folder_; }
     bool on_folder() const;
@@ -106,7 +111,10 @@ public:
     }
     void set_genres(GenreCache* c) { genres_ = c; }
     void playing_changed();
-    bool on_now_playing() const { return pivot_ == kListPivot && panes_[pivot_].focus_row() == 0; }
+    bool on_now_playing() const
+    {
+        return set_ == HubSet::Music && pivot_ == kListPivot && panes_[pivot_].focus_row() == 0;
+    }
     const Playlist* focused_list() const;
 
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
@@ -142,12 +150,12 @@ public:
     bool idle(int64_t now) const;
     uint32_t top_album() const
     {
-        const SectionModel* m = models_[1].get();
+        const SectionModel* m = models_[kAlbumPivot].get();
         if (set_ != HubSet::Music || !m)
             return kNone;
         Kind k;
         uint32_t idx = kNone;
-        for (int r = panes_[1].first_visible(); r < m->count(); r++)
+        for (int r = panes_[kAlbumPivot].first_visible(); r < m->count(); r++)
             for (int c = 0; c < m->cells(r); c++)
                 if (m->item(r, c, k, idx) && k == Kind::Album)
                     return idx;
@@ -220,7 +228,7 @@ private:
     void draw_motion(Canvas& c, int64_t now);
     Thumb thumb(int64_t now);
     void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now, int rank);
-    static bool grid_pivot(int p) { return p == kAlbumPivot; }
+    bool grid_pivot(int p) const { return p == album_pivot(); }
     bool query_row(int r) const { return set_ == HubSet::Search && r == 0; }
     std::string label_text(const std::string& path);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,

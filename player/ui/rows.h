@@ -34,11 +34,17 @@ public:
         active_ = from_active_ = i;
         at_ = -1000000;
     }
-    void switch_to(int i, int64_t now);
+    void switch_to(int i, int64_t now, int dir);
     bool moving(int64_t now) const;
     void land() { at_ = -1000000; }
     int header_w64() const { return header_w64_; }
     int header_x64() const;
+    void set_header_look(fx x, fx alpha)
+    {
+        header_x_ = x;
+        header_alpha_ = alpha;
+    }
+    fx header_alpha() const { return header_alpha_; }
     const std::string& word() const { return word_; }
     int pivot_x64(int i) const;
     bool draw(Canvas& c, Fonts& f, int64_t now) const;
@@ -96,7 +102,8 @@ private:
     int header_x64(int std_row) const;
 
     int header_w64_ = 0;
-    int active_ = 0, from_active_ = 0, from_row_ = 0, from_std_ = 0;
+    fx header_x_ = tok::page_headerX, header_alpha_ = role::pageHeader.alpha;
+    int active_ = 0, from_active_ = 0, dir_ = 1;
     int64_t at_ = -1000000, press_at_ = -1000000;
     int press_ = kNoPress;
     bool up_ = false;
@@ -124,6 +131,7 @@ public:
 
 private:
     void blend_row(const Surface& layer, Canvas& c, Rect clip, pos64 y, fx h, int row, int64_t now) const;
+    int64_t in_ms(int64_t now, int row) const;
 
     int64_t at_ = -1;
     int dir_ = 1;

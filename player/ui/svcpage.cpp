@@ -727,8 +727,9 @@ void SvcPage::switch_pivot(int p, int64_t now)
     if (p == pivot_ || mode_ == Mode::Album)
         return;
     pane().reset_presses();
+    int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
-    chrome_.switch_to(p, now);
+    chrome_.switch_to(p, now, dir);
     if (mode_ == Mode::Artist && rows_[p].count() == 0)
         on_rings_ = true;
     dirty_ = true;

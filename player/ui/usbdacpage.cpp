@@ -242,7 +242,7 @@ void UsbDacPage::switch_pivot(int p, int64_t now)
     int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
     fade_.show(now);
-    chrome_.switch_to(p, now);
+    chrome_.switch_to(p, now, dir);
     motion_.begin(now, dir);
     dirty_ = true;
 }

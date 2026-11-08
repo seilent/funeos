@@ -233,7 +233,7 @@ std::vector<Step> auto_script(int cycles, bool albums)
         s.push_back({b + 1200, SCcw, 0});
         s.push_back({b + 1600, SPress, 0});
         s.push_back({b + 1680, SRelease, 0});
-        s.push_back({b + 3200, SPivot, albums && (k & 1) ? 1 : 2});
+        s.push_back({b + 3200, SPivot, albums && (k & 1) ? kAlbumPivot : kSongPivot});
         for (int i = 0; i < 8; i++)
             s.push_back({b + 3400 + i * 120, SCw, 0});
         s.push_back({b + 4800, SDown, 300});
@@ -278,7 +278,7 @@ std::vector<Step> auto_r1_script(int cycles)
         s.push_back({b + 4000, RQp, 1});
         s.push_back({b + 5500, RQp, 0});
         select(b + 5950);
-        s.push_back({b + 7500, SPivot, 0});
+        s.push_back({b + 7500, SPivot, kArtistPivot});
         s.push_back({b + 8000, SJump, 0});
         drag(b + 9000, 500, 650, 0, -20, 10, 30);
         drag(b + 10000, 500, 750, 0, -100, 5, 12);
@@ -287,10 +287,10 @@ std::vector<Step> auto_r1_script(int cycles)
         s.push_back({b + 12500, RClose, 0});
         open_row(b + 13500);
         s.push_back({b + 15500, SBack, 0});
-        s.push_back({b + 16500, SPivot, 1});
+        s.push_back({b + 16500, SPivot, kAlbumPivot});
         open_row(b + 17000);
         s.push_back({b + 19000, SBack, 0});
-        s.push_back({b + 20000, SPivot, 2});
+        s.push_back({b + 20000, SPivot, kSongPivot});
         open_row(b + 20500);
         s.push_back({b + 21500, RNp, 0});
         s.push_back({b + 28000, SBack, 0});
@@ -462,8 +462,8 @@ Paths paths()
 
 int pivot_of(const std::string& name)
 {
-    const char* names[] = {"artists", "albums", "songs", "genres", "playlists", "folders"};
-    for (int i = 0; i < 6; i++)
+    const char* names[] = {"albums", "artists", "playlists", "songs", "genres", "folders"};
+    for (int i = 0; i < kPivots; i++)
         if (name == names[i])
             return i;
     return -1;
@@ -473,12 +473,12 @@ uint32_t lit_track(const std::shared_ptr<const Snapshot>& s, int pivot)
 {
     if (!s || !s->tracks())
         return kNone;
-    for (uint32_t i = 0; pivot == 1 && i < s->tracks(); i++)
+    for (uint32_t i = 0; pivot == kAlbumPivot && i < s->tracks(); i++)
         if (s->track(i).sub)
             return i;
-    if (pivot == 0)
+    if (pivot == kArtistPivot)
         return s->artists() ? s->artist_track(s->artist(s->artist_order(0)).first) : kNone;
-    if (pivot == 1)
+    if (pivot == kAlbumPivot)
         return s->albums() ? s->album_track(s->album(s->album_order(0)).first) : kNone;
     if (pivot == kGenrePivot) {
         std::shared_ptr<const GenreList> g = genre_list(s);
@@ -2653,7 +2653,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
     bool lit = false;
     auto enter_hub = [&](int pivot) {
         acts.push_back({1000, [&](int t) { app.select(t); }});
-        if (pivot > 0)
+        if (pivot != kAlbumPivot)
             acts.push_back({2400, [&app, pivot](int) { app.hub().set_pivot(pivot); }});
     };
     auto knob = [&](int at, int n) {
@@ -3583,7 +3583,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }
     } else if (kind == "artist" || kind == "album" || kind == "artistx" || kind == "albumx") {
         bool art = kind[1] == 'r';
-        int at = detail(art ? 0 : 1, f.size() > 2 ? f[2] : "1");
+        int at = detail(art ? kArtistPivot : kAlbumPivot, f.size() > 2 ? f[2] : "1");
         end = at + num(1, 1000);
         if (kind == "artist" && f.size() == 4 && f[3] == "play")
             acts.push_back({at + 600, [&app, &player, snap](int) {
@@ -4287,7 +4287,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
         }
-        int at = now_playing(1, 1) + (int)(tok::settings_saverDefault >> kFxBits) * 1000;
+        int at = now_playing(kAlbumPivot, 1) + (int)(tok::settings_saverDefault >> kFxBits) * 1000;
         std::string how = f.size() > ms_at + 1 ? f[ms_at + 1] : "";
         end = at + num(ms_at, 500);
 #ifndef FD_ALSA
@@ -4333,7 +4333,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         pr.screen_lock = true;
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
-        int at = now_playing(1, 1);
+        int at = now_playing(kAlbumPivot, 1);
         acts.push_back({at, [&app](int t) { app.screen_off(t); }});
         acts.push_back({at + 500, [&app](int t) { app.wake(t); }});
         std::string how = f.size() > 2 ? f[2] : "";
@@ -4370,7 +4370,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         app.set_prefs(&shot_prefs);
         if (has("old"))
             shot_wall = kShotOldWall;
-        int at = has("album") ? detail(1, "1") : now_playing(1, 1);
+        int at = has("album") ? detail(kAlbumPivot, "1") : now_playing(kAlbumPivot, 1);
         if (has("saver"))
             at += (int)(tok::settings_saverDefault >> kFxBits) * 1000;
         end = at + num(1, 1000);
@@ -4575,7 +4575,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }});
         end = at + 600 + num(1, 500);
     } else if (kind == "added") {
-        int at = detail(0, "1") + 1200;
+        int at = detail(kArtistPivot, "1") + 1200;
         knob(at, 1);
         key(at + 200, Ev::KnobSelect);
         end = at + 200 + num(1, 500);
@@ -4689,11 +4689,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         auto reveal = [&](int at) { return drag(at, x, h - 6, line(x, h - 6, x, h - 86, 4)); };
         int at = 0;
         if (what == "press") {
-            enter_hub(0);
+            enter_hub(kArtistPivot);
             at = 2600;
             slot(at, NavBar::Back, false);
         } else if (what == "power") {
-            enter_hub(0);
+            enter_hub(kArtistPivot);
             at = 2600;
             key(at, Ev::PowerHold);
         } else if (what == "display" || what == "settings" || what == "trip" || what == "liveon") {
@@ -4719,7 +4719,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 at += 1500;
             }
         } else if (what == "home") {
-            at = detail(1, "1") + 1000;
+            at = detail(kAlbumPivot, "1") + 1000;
             slot(at, NavBar::Home, true);
         } else if (what == "pairing" || what == "pairpress") {
             app.set_bt(&shot_bt_send);
@@ -4743,7 +4743,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 key(2600, Ev::PlayDouble);
                 at = 3600;
             } else {
-                at = now_playing(1, what == "lyrics" ? 3 : 1) + 1000;
+                at = now_playing(kAlbumPivot, what == "lyrics" ? 3 : 1) + 1000;
             }
 #ifndef FD_ALSA
             if (what == "lyrics") {
@@ -4761,7 +4761,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }
         end = at + num(1, 500);
     } else if (kind == "hub") {
-        int pivot = f.size() > 1 ? pivot_of(empty_hub ? f[3] : f[1]) : 0;
+        int pivot = f.size() > 1 ? pivot_of(empty_hub ? f[3] : f[1]) : kArtistPivot;
         if (pivot < 0) {
             fprintf(stderr, "funeos: hub pivot %s unknown\n", f[1].c_str());
             return 2;
@@ -4910,7 +4910,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         end = at + num(1, 0);
     } else if (kind == "t3" || kind == "t4" || kind == "t3m" || kind == "t4m") {
         bool grid = kind == "t3m" || kind == "t4m";
-        enter_hub(grid ? 1 : 0);
+        enter_hub(grid ? kAlbumPivot : kArtistPivot);
         if (grid)
             acts.push_back({2500, [&](int) {
                                 for (int i = 0; i < 500 && tiles.pending(); i++) {
@@ -4935,8 +4935,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         drag(2900, 120, 250, pts);
         end = num(1, 0);
     } else if (kind == "fling") {
-        int pivot = f.size() > 1 ? pivot_of(f[1]) : 2;
-        enter_hub(pivot < 0 ? 2 : pivot);
+        int pivot = f.size() > 1 ? pivot_of(f[1]) : kSongPivot;
+        enter_hub(pivot < 0 ? kSongPivot : pivot);
         int t0 = 2800;
         fx x = fx_int(120), y = fx_int(300);
         acts.push_back({t0, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
@@ -4951,19 +4951,19 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         std::string how = f.size() > 2 ? f[2] : "hub";
         int at = 2800;
         if (how == "hub" || how == "cancel") {
-            enter_hub(0);
+            enter_hub(kArtistPivot);
             if (how == "hub")
                 drag(at, 190, 200, line(190, 200, 70, 200, 4));
             else
                 drag(at, 150, 200, line(150, 200, 110, 200, 4));
         } else if (how == "edge") {
-            enter_hub(2);
+            enter_hub(kSongPivot);
             drag(at, 6, 200, line(6, 200, 126, 200, 4));
         } else if (how == "edger") {
-            enter_hub(2);
+            enter_hub(kSongPivot);
             drag(at, 234, 200, line(234, 200, 114, 200, 4));
         } else if (how == "np" || how == "npup") {
-            now_playing(1, 4);
+            now_playing(kAlbumPivot, 4);
             at = 5328;
             if (how == "np")
                 drag(at, 190, 150, line(190, 150, 70, 150, 4));
@@ -4983,7 +4983,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }
         end = at + num(1, 0);
     } else if (kind == "t12") {
-        enter_hub(2);
+        enter_hub(kSongPivot);
         int at = knob(2600, 3);
         acts.push_back({at + 400, [&](int t) { app.open_sheet(t); }});
         end = at + 400 + num(1, 0);
@@ -4996,7 +4996,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }
     } else if (kind == "search") {
         std::string how = f.size() > 2 ? f[2] : "tile";
-        enter_hub(0);
+        enter_hub(kArtistPivot);
         int at = 2600;
         if (how == "tile") {
             acts.push_back({at, [&](int t) { app.open_jump(t); }});
@@ -5019,9 +5019,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             bool kb = how == "kb" || how == "kblong" || how == "kana";
             if (!kb) {
                 key(at, Ev::KnobDouble);
-                int pv = how == "albums" || how == "longalbums" || how == "playalbums" ? 1
-                         : how == "songs" || how == "sheet" || how == "sheetend" ? 2
-                                                                                 : 0;
+                int pv = how == "albums" || how == "longalbums" || how == "playalbums" ? kSearchAlbumPivot
+                         : how == "songs" || how == "sheet" || how == "sheetend" ? kSearchSongPivot
+                                                                                 : kSearchArtistPivot;
                 acts.push_back({at + 400, [&app, pv](int) { app.search_hub().set_pivot(pv); }});
                 if (how == "play" || how == "playalbums")
                     acts.push_back({at + 200, [&app, &player, snap](int) {
@@ -5057,8 +5057,8 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             end = at + num(1, 500);
         }
     } else if (kind == "t14" || kind == "t14x") {
-        int pivot = f.size() > 2 ? pivot_of(f[2]) : 1;
-        enter_hub(pivot < 0 ? 1 : pivot);
+        int pivot = f.size() > 2 ? pivot_of(f[2]) : kAlbumPivot;
+        enter_hub(pivot < 0 ? kAlbumPivot : pivot);
         acts.push_back({2600, [&](int t) { app.open_jump(t); }});
         end = 2600 + num(1, 0);
         if (kind == "t14x") {
@@ -5089,14 +5089,14 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             app.set_prefs(&shot_prefs);
         }
         if (kind == "bdt7") {
-            enter_hub(1);
+            enter_hub(kAlbumPivot);
             int sel = knob(2600, num(2, 1));
             key(sel + 200, Ev::KnobSelect);
             key(sel + 1200, Ev::KnobSelect);
             key(sel + 3400, Ev::PlayDouble);
             end = sel + 3400 + num(1, 0);
         }
-        int at = kind == "bdt7" ? 0 : now_playing(1, num(2, 1));
+        int at = kind == "bdt7" ? 0 : now_playing(kAlbumPivot, num(2, 1));
         if (kind == "bd") {
             end = at + 2000 + num(1, 0);
         } else if (kind == "bdt8") {
@@ -5183,7 +5183,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             app.force_bt_scope(true);
             if (!shot_push(art, "FW7", jpg, true, "Wikimedia Commons", credit))
                 fprintf(stderr, "funeos: shot backdrop push for FW7 failed\n");
-            at = now_playing(1, 1) + 1000;
+            at = now_playing(kAlbumPivot, 1) + 1000;
             acts.push_back({at, [&app](int t) { shot_model(app, {"active"}, t); }});
             at += 600;
         } else {
@@ -5263,7 +5263,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             end = reply + num(1, 500);
         }
     } else if (kind == "np" || kind == "t8" || kind == "t9") {
-        int at = now_playing(1, num(2, 1));
+        int at = now_playing(kAlbumPivot, num(2, 1));
         if (kind == "np") {
             end = at + num(1, 1000);
         } else {
@@ -5271,7 +5271,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             end = at + 1000 + num(1, 0);
         }
     } else if (kind == "fav") {
-        int at = now_playing(1, 1) + 1000;
+        int at = now_playing(kAlbumPivot, 1) + 1000;
         std::string how = f.size() > 2 ? f[2] : "";
         if (how == "card")
             acts.push_back({at - 10, [&favs](int) { favs.reload(); }});
@@ -5285,7 +5285,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         }
         end = at + num(1, 500);
     } else if (kind == "queue" || kind == "queuex" || kind == "queuesheet") {
-        int at = now_playing(1, 2) + 1000;
+        int at = now_playing(kAlbumPivot, 2) + 1000;
         std_tap(at, fx_int(60), tok::npTitleY + fx_int(2));
         end = at + 50 + num(1, 1000);
         if (kind == "queue" && f.size() > 2 && f[2] == "empty") {
@@ -5306,7 +5306,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         app.set_sys(&shot_sys);
         bool* state = kind == "nocard" ? &shot_sys.out : &shot_sys.unread;
         if (target == "queue") {
-            int at = now_playing(1, 2) + 1000;
+            int at = now_playing(kAlbumPivot, 2) + 1000;
             std_tap(at, fx_int(60), tok::npTitleY + fx_int(2));
             acts.push_back({at + 1000, [&app, &player, state](int) {
                                 *state = true;
@@ -5325,24 +5325,24 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 end = at + 1800 + num(1, 500);
             } else {
                 int pivot = pivot_of(target);
-                enter_hub(pivot < 0 ? 0 : pivot);
+                enter_hub(pivot < 0 ? kArtistPivot : pivot);
                 end = 2600 + num(1, 500);
             }
         }
     } else if (kind == "scan") {
-        int pivot = f.size() > 2 ? pivot_of(f[2]) : 0;
-        enter_hub(pivot < 0 ? 0 : pivot);
+        int pivot = f.size() > 2 ? pivot_of(f[2]) : kArtistPivot;
+        enter_hub(pivot < 0 ? kArtistPivot : pivot);
         int n = num(1, 0);
         acts.push_back({0, [&app, n](int) { app.set_scan(true, n); }});
         end = 3000;
     } else if (kind == "t5" || kind == "t5artist") {
-        int to = f.size() > 2 ? pivot_of(f[2]) : 1;
+        int to = f.size() > 2 ? pivot_of(f[2]) : kArtistPivot;
         int at = 2800;
         if (kind == "t5") {
-            enter_hub(0);
-            acts.push_back({at, [&app, to](int t) { app.hub().switch_pivot(to < 0 ? 1 : to, t); }});
+            enter_hub(kAlbumPivot);
+            acts.push_back({at, [&app, to](int t) { app.hub().switch_pivot(to < 0 ? kArtistPivot : to, t); }});
         } else {
-            at = detail(0, "1") + 1200;
+            at = detail(kArtistPivot, "1") + 1200;
             acts.push_back({at, [&app](int t) { app.artist_page().switch_pivot(1, t); }});
         }
         end = at + num(1, 0);
@@ -5358,19 +5358,19 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             enter_hub(pivot_of(where));
             at = knob(2600, where == "albums" ? 2 : where == "songs" ? 3 : 1) + 200;
         } else {
-            at = detail(where == "artist" ? 0 : 1, "1") + 1200;
+            at = detail(where == "artist" ? kArtistPivot : kAlbumPivot, "1") + 1200;
             if (where == "album")
                 knob(at - 400, 2);
         }
         acts.push_back({at, [&](int t) { app.open_sheet(t); }});
         end = at + num(1, 500);
     } else if (kind == "hold") {
-        enter_hub(2);
+        enter_hub(kSongPivot);
         fx hx = fx_int(120), hy = tok::page_contentTop + fx_int(40 * 2 + 20);
         acts.push_back({2800, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
         end = 2800 + num(1, 500);
     } else if (kind == "seek") {
-        int at = now_playing(1, 4) + 1000;
+        int at = now_playing(kAlbumPivot, 4) + 1000;
         fx to = fx_int(num(2, 70)), y = tok::npProgressY + fx_int(5);
         acts.push_back({at, [&app, y](int t) { app.event({Ev::TouchDown, t, fx_int(30), y}, t); }});
         acts.push_back({at + 100, [&app, to, y](int t) { app.event({Ev::TouchMove, t, to, y}, t); }});
@@ -5386,7 +5386,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             shot_prefs.set(pr, 0);
             app.set_prefs(&shot_prefs);
         }
-        int at = now_playing(1, 3) + 1000;
+        int at = now_playing(kAlbumPivot, 3) + 1000;
         if (!mode)
             at += (int)(tok::settings_saverDefault >> kFxBits) * 1000;
         acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
@@ -5400,7 +5400,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         end = at + num(1, 1000);
     } else if (kind == "lyoff") {
         std::string how = f.size() > 2 ? f[2] : "sheet", text = f.size() > 3 ? f[3] : "short";
-        int at = now_playing(1, 3) + 1000;
+        int at = now_playing(kAlbumPivot, 3) + 1000;
         acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
         acts.push_back({at + 100, [&app, text](int) { app.shot_lyrics(shot_lyric(text), true); }});
         at += 1100;
@@ -5543,7 +5543,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             stamps = {500, 1000, 1500};
             a_pos = 100;
         } else {
-            at = now_playing(1, 3) + 1000;
+            at = now_playing(kAlbumPivot, 3) + 1000;
             for (size_t j = (size_t)(from + 1); j < lyr.lines.size(); j++)
                 stamps.push_back(lyr.lines[j].ms);
             a_pos = from >= 0 ? lyr.lines[(size_t)from].ms : lyr.lines[0].ms - 1000;
@@ -5603,7 +5603,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             app.set_bt(&shot_bt_send);
             app.force_bt_scope(true);
         }
-        int at = now_playing(1, 3) + 1000;
+        int at = now_playing(kAlbumPivot, 3) + 1000;
         std::string lrc = how == "pending" || how == "plain" || how == "none" ? how : "short";
         bool mode = how == "mode";
         acts.push_back({at, [&app, lrc, mode](int) { app.shot_lyrics(shot_lyric(lrc), mode); }});
@@ -5702,7 +5702,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         std::string how = f.size() > 2 ? f[2] : "forward";
         if (snap)
             shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
-        int at = now_playing(1, 3) + 1000;
+        int at = now_playing(kAlbumPivot, 3) + 1000;
         acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
         acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("short"), false); }});
         at += 100 + (int)(tok::motion_backdropFade >> kFxBits) + 400;
@@ -5734,7 +5734,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             acts.push_back({up, [&app, b](int t) { app.event({Ev::TouchUp, t, fx_int(b + 120), fx_int(200)}, t); }});
         };
         if (c == "push" || c == "turn") {
-            enter_hub(1);
+            enter_hub(kAlbumPivot);
             s = knob(2600, c == "push" ? 1 : 2) + 200;
             key(s, Ev::KnobSelect);
             in = fwd ? -1 : s + ix(tok::motion_swap) * n / 100;
@@ -5754,14 +5754,14 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 swipe(in);
         } else if (c == "sheet" || c == "dialog" || c == "grid") {
             if (c == "sheet") {
-                enter_hub(2);
+                enter_hub(kSongPivot);
                 s = knob(2600, 3) + 400;
                 acts.push_back({s, [&](int t) { app.open_sheet(t); }});
             } else if (c == "dialog") {
                 s = 1000;
                 acts.push_back({s, [&](int t) { app.open_power(t); }});
             } else {
-                enter_hub(1);
+                enter_hub(kAlbumPivot);
                 s = 2600;
                 acts.push_back({s, [&](int t) { app.open_jump(t); }});
             }
@@ -5789,7 +5789,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         } else if (c == "lyrics") {
             if (snap)
                 shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
-            int at = now_playing(1, 3) + 1000;
+            int at = now_playing(kAlbumPivot, 3) + 1000;
             acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
             acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("short"), false); }});
             at += 100 + ix(tok::motion_backdropFade) + 400;
@@ -5834,7 +5834,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                 acts.push_back({in + 50, [&app, hy](int t) { app.event({Ev::TouchUp, t, fx_int(120), *hy}, t); }});
             }
         } else if (c == "f5") {
-            int at = now_playing(1, 4);
+            int at = now_playing(kAlbumPivot, 4);
             s = at + ix(tok::motion_idle) - 100;
             in = fwd ? -1 : at + ix(tok::motion_idle) + ix(tok::motion_idleFade) + 300;
             if (in >= 0)
@@ -5884,12 +5884,12 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             x = np_x[ring.back() - '0'];
             y = tok::npRingY;
         } else if (ring.rfind("np", 0) == 0 || ring == "backnp") {
-            at = now_playing(1, 1) + 1000;
+            at = now_playing(kAlbumPivot, 1) + 1000;
             x = ring == "backnp" ? back_x : np_x[ring.back() - '0'];
             y = ring == "backnp" ? back_y : tok::npRingY;
 #ifndef FD_ALSA
         } else if (ring.rfind("lymode", 0) == 0) {
-            at = now_playing(1, 3) + 1000;
+            at = now_playing(kAlbumPivot, 3) + 1000;
             acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
             acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("short"), true); }});
             at += 1100;
@@ -5897,11 +5897,11 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             y = tok::npRingY;
 #endif
         } else if (ring == "backalbum") {
-            at = detail(1, "1") + 1000;
+            at = detail(kAlbumPivot, "1") + 1000;
             x = back_x;
             y = back_y;
         } else if (ring.rfind("artist", 0) == 0) {
-            at = detail(0, "1") + 1000;
+            at = detail(kArtistPivot, "1") + 1000;
             x = detail_x[ring.back() - '0'] + tok::detailRing / 2;
             y = tok::detailRingTop + tok::detailRing / 2;
         } else if (ring == "pairbt") {
@@ -6003,26 +6003,26 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
                                 }});
             list_row([&app]() -> ListView& { return app.hub().pane(); }, -1, item == "hubsongsend");
         } else if (item == "hubalbums" || item == "hubletter") {
-            enter_hub(1);
+            enter_hub(kAlbumPivot);
             at = 3000;
             grid_cell(item == "hubletter");
         } else if (item == "artistsongs") {
-            at = detail(0, "1") + 1000;
+            at = detail(kArtistPivot, "1") + 1000;
             acts.push_back({at, [&app](int) { app.artist_page().set_pivot(1); }});
             at += 400;
             list_row([&app]() -> ListView& { return app.artist_page().pane(); }, 1, false);
         } else if (item == "artistart") {
-            at = detail(0, "1") + 1000;
+            at = detail(kArtistPivot, "1") + 1000;
             where = [&app](fx& x, fx& y) {
                 const ListView& l = app.artist_page().pane();
                 x = kept_u(tok::hubEdge) + kept_u(tok::tileL) / 2;
                 y = (fx)((pos64)l.top() - l.offset()) + kept_u(tok::tileL) / 2;
             };
         } else if (item == "album") {
-            at = detail(1, "1") + 1000;
+            at = detail(kAlbumPivot, "1") + 1000;
             list_row([&app]() -> ListView& { return app.album_page().pane(); }, 0, false);
         } else if (item == "queue") {
-            at = now_playing(1, 2) + 1000;
+            at = now_playing(kAlbumPivot, 2) + 1000;
             std_tap(at, fx_int(60), tok::npTitleY + fx_int(2));
             at += 1400;
             list_row([&app]() -> ListView& { return app.queue_page().pane(); }, 1, false);
@@ -6123,7 +6123,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             y = tok::page_contentTop + sz().settingsPitch * 3 / 2;
         };
         if (item == "header" || item == "pivot") {
-            enter_hub(0);
+            enter_hub(kArtistPivot);
             at = 3000;
             if (item == "header")
                 where = [](fx& x, fx& y) {
@@ -6152,7 +6152,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             at += 1800;
             where = row;
         } else if (item == "dialog") {
-            enter_hub(0);
+            enter_hub(kArtistPivot);
             acts.push_back({2600, [&app](int t) { app.open_sheet(t); }});
             at = 3600;
             where = [&app](fx& x, fx& y) {
@@ -6184,14 +6184,14 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         end = at + (phase == "down" ? 50 : phase == "held" ? 150 : 170);
 #ifndef FD_ALSA
     } else if (kind == "npartist" || kind == "nphour") {
-        int at = now_playing(1, 1) + 1000;
+        int at = now_playing(kAlbumPivot, 1) + 1000;
         bool hour = kind == "nphour";
         acts.push_back(
             {at, [&app, hour](int) { app.shot_np_view(hour ? "" : "Wayfare, Ray-K (Tomes)", hour ? 3601000 : 0); }});
         end = at + num(1, 1000);
 #endif
     } else if (kind == "nptitle" || kind == "npswap") {
-        int at = now_playing(1, 1) + 1000;
+        int at = now_playing(kAlbumPivot, 1) + 1000;
         if (kind == "nptitle") {
             std_ev(at, Ev::TouchDown, fx_int(120), tok::npTitleY - fx_int(8));
             end = at + num(1, 1000);
@@ -6416,13 +6416,13 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
             bool in = !(f.size() > 2 && f[2] == "out");
             if (!in)
                 model(0, {"active"});
-            int at = now_playing(1, 1) + 1000;
+            int at = now_playing(kAlbumPivot, 1) + 1000;
             model(at, in ? std::vector<std::string>{"active"} : std::vector<std::string>{});
             end = at + ms;
         } else if (kind == "btwired") {
             model(0, {"headphones", "active"});
             acts.push_back({0, [&app](int t) { app.jack_edge(JackState::Out, t); }});
-            int at = now_playing(1, 1) + 1000;
+            int at = now_playing(kAlbumPivot, 1) + 1000;
             acts.push_back({at - 500, [&app](int) { app.set_bt_sending(true); }});
             acts.push_back({at, [&app](int t) {
                                 app.jack_edge(JackState::In, t);
@@ -6863,7 +6863,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         end = at + num(1, 500);
     } else if (kind == "vol") {
         bool home = f.size() > 2 && f[2] == "home";
-        int at = home ? 1000 : now_playing(1, 1) + 1000;
+        int at = home ? 1000 : now_playing(kAlbumPivot, 1) + 1000;
         if (f.size() > 2 && f[2] == "full")
             player.set_number(100, 0);
         if (home)
@@ -6897,9 +6897,9 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
 #ifndef FD_ALSA
     } else if (kind == "pulldown") {
         std::string how = f.size() > 2 ? f[2] : "rest", item = f.size() > 3 ? f[3] : "";
-        int at = how == "home" ? 1000 : how == "page" ? 3400 : now_playing(1, 1) + 1000;
+        int at = how == "home" ? 1000 : how == "page" ? 3400 : now_playing(kAlbumPivot, 1) + 1000;
         if (how == "page")
-            enter_hub(0);
+            enter_hub(kArtistPivot);
         if (how == "bt")
             acts.push_back({at - 100, [&app](int) { app.shot_bt_glyph(); }});
         if (how == "wifi" && board::kHasWifi) {
@@ -6980,7 +6980,7 @@ int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
         acts.push_back({600, [&player](int) { player.play({0}, 0); }});
         end = 600 + num(1, 1000);
     } else if (kind == "toast") {
-        enter_hub(2);
+        enter_hub(kSongPivot);
         int at = knob(2600, 3);
         key(at + 200, Ev::KnobSelect);
         end = at + 200 + num(1, 0);

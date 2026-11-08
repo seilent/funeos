@@ -312,7 +312,7 @@ void ArtistPage::switch_pivot(int p, int64_t now)
     tiles_.leave(&panes_[pivot_]);
     pivot_ = p;
     fade_.show(now);
-    chrome_.switch_to(p, now);
+    chrome_.switch_to(p, now, dir);
     motion_.begin(now, dir);
     if (pane().model()->count() == 0)
         on_rings_ = true;

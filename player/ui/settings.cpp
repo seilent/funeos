@@ -123,6 +123,7 @@ int SettingsPage::pivot_named(const std::string& name)
 void SettingsPage::start()
 {
     chrome_.measure(fonts_, "settings", std::vector<const char*>(kPivotNames, kPivotNames + (int)Pivot::Count));
+    chrome_.set_header_look(tok::page_settingsHeaderX, tok::page_settingsHeaderAlpha);
 }
 
 pos64 SettingsPage::view() const { return (pos64)content_bottom() - tok::page_contentTop; }
@@ -632,7 +633,7 @@ void SettingsPage::switch_pivot(int p, int64_t now)
     from_thumb_ = thumb(now);
     int dir = p > pivot_ ? 1 : -1;
     show_pivot(p, now);
-    chrome_.switch_to(p, now);
+    chrome_.switch_to(p, now, dir);
     motion_.begin(now, dir);
 }
 

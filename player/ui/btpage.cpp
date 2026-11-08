@@ -503,7 +503,7 @@ void BtPage::switch_pivot(int p, int64_t now)
         list_.set_focus(0, 0, now, false);
         list_.scroll().set(0);
     }
-    chrome_.switch_to(p, now);
+    chrome_.switch_to(p, now, dir);
     motion_.begin(now, dir);
     dirty_ = true;
 }

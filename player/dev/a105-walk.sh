@@ -615,24 +615,24 @@ walk() {
     shot t5-left hub none $((p + 1))
     swipe 160 700 560 700 12 35
     shot t5-right hub none "$p"
-    while [ "$p" -lt 2 ]; do
+    while [ "$p" -lt 3 ]; do
         swipe 560 700 160 700 12 35
         p=$((p + 1))
         shot "t5-to-$p" hub none "$p"
     done
-    while [ "$p" -gt 2 ]; do
+    while [ "$p" -gt 3 ]; do
         swipe 160 700 560 700 12 35
         p=$((p - 1))
         shot "t5-to-$p" hub none "$p"
     done
     swipe 360 1100 360 500 8 10
-    shot fling hub none 2
+    shot fling hub none 3
     cancel 300 700
-    shot f3-cancel hub none 2
+    shot f3-cancel hub none 3
     hold 360 700 900
     shot t12-open hub sheet
     swipe 14 700 434 700 12 35
-    shot t12-close hub none 2
+    shot t12-close hub none 3
     tap 360 330
     shot t7-song nowplaying
     pcm_closed

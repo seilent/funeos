@@ -787,6 +787,7 @@ bool PresenterT<R565, Rows>::attach(int fd, FbIoctl io, void* map, bool threaded
     page_[1] = page_[0] + (size_t)kPortraitH * line_;
     two_ = want_pages_ == Pages::Two ||
            (want_pages_ == Pages::Auto && board::kFbFlip && access(marker_.c_str(), F_OK) == 0);
+    publish_period();
     if (two_) {
         shown_ = var_.yoffset >= var_.yres ? 1 : 0;
         rampage_ = env_on("FD_RAMPAGE");
@@ -1202,11 +1203,13 @@ void PresenterT<R565, Rows>::learn_pan(int64_t write_ns, int64_t t1, int64_t t2)
             }
         }
         vsync_ns_ = t2;
+        publish_period();
         return;
     }
     pan_est_ns_ += (t2 - t1 - pan_est_ns_) / 8;
     if (write_ns >= 0)
         write_est_ns_ += (write_ns - write_est_ns_) / 8;
+    publish_period();
 }
 
 int64_t PresenterT<R565, Rows>::clk() const { return clock_ ? clock_() : mono_ns(); }
@@ -1247,6 +1250,13 @@ int PresenterT<R565, Rows>::period_ms()
         return 16;
     std::lock_guard<std::mutex> lk(mu_);
     return (int)((two_ ? vsync_period_ns_ : pan_est_ns_ + write_est_ns_) / 1000000);
+}
+
+void PresenterT<R565, Rows>::publish_period()
+{
+    uint32_t us = (uint32_t)((two_ ? vsync_period_ns_ : pan_est_ns_ + write_est_ns_) / 1000);
+    if (period_us_.load(std::memory_order_relaxed) != us)
+        period_us_.store(us, std::memory_order_relaxed);
 }
 
 void PresenterT<R565, Rows>::check_post(int h, Rect allowed)

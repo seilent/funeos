@@ -1,9 +1,11 @@
 #pragma once
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <new>
 #include <string>
 #include <unistd.h>
 #include <utility>
@@ -17,6 +19,403 @@
 #endif
 
 namespace fd {
+
+#if defined(FD_BOARD_V1)
+constexpr uint32_t kFrameBudgetUs = 15680;
+#elif defined(FD_BOARD_R1)
+constexpr uint32_t kFrameBudgetUs = 14800;
+#elif defined(FD_BOARD_A105)
+constexpr uint32_t kFrameBudgetUs = 15150;
+#else
+constexpr uint32_t kFrameBudgetUs = 0;
+#endif
+
+enum : uint8_t {
+    kRecShown = 1,
+    kRecHeld = 2,
+    kRecGpu = 4,
+    kRecCpu = 8,
+    kRecStale = 16,
+    kRecMixed = 32,
+    kRecShift = 64,
+    kRecFault = 128,
+};
+
+enum : uint8_t { kWhyNone, kWhyCap, kWhyPaint, kWhySlot, kWhyLost, kWhyPath, kWhys, kWhyBegin50 = 128 };
+
+struct FrameRec {
+    uint32_t work_us, iv_us, post_us;
+    uint8_t label, run, flags, why;
+};
+
+static_assert(sizeof(FrameRec) == 16, "a frame record is 16 bytes");
+
+struct FrameRun {
+    static constexpr int kBins = 501;
+    uint8_t label, state, path;
+    uint32_t gen, num, n, ivn, wn, pending, period_us, first_tick, last_tick;
+    int64_t last_add, last_end, begin_us;
+    uint32_t work_max, iv_max, w_max, late, late20, late_run, late_now;
+    uint32_t held, hold_run, hold_now, gpuf, cpuf, to_cpu, to_gpu, stale, mixed, shift, fault, begin50;
+    uint32_t why[kWhys];
+    uint32_t bins[3][kBins];
+};
+
+struct FrameRing {
+    static constexpr uint32_t kRecs = 8192, kBinUs = 100, kLate20Us = 20833, kDefaultPeriodUs = 16667;
+    static constexpr int kRuns = 16, kLabels = 64, kName = 32, kMap = 8;
+    static constexpr int64_t kGapNs = 100000000;
+    enum : uint8_t { kFree, kOpen, kEnded };
+    struct Seq {
+        uint32_t seq, tick, gen;
+        uint8_t run;
+    };
+
+    static void* heap(size_t n) { return ::operator new(n); }
+    void* (*mem)(size_t) = heap;
+    void (*sink)(const char*) = nullptr;
+    FrameRec* recs = nullptr;
+    FrameRun* runs = nullptr;
+    char names[kLabels][kName] = {};
+    uint32_t label_runs[kLabels] = {};
+    int labels = 0, last_id = -1, cur = -1, wait_run = -1;
+    uint32_t tick = 0, map_at = 0, dropped = 0, wait_gen = 0;
+    bool was_held = false;
+    uint32_t budget_us = kFrameBudgetUs;
+    Seq map[kMap] = {};
+    char begin_label[kName] = {};
+    int64_t begin_ms = -1, begin_seen = -1;
+
+    FrameRing() = default;
+    FrameRing(const FrameRing&) = delete;
+    FrameRing& operator=(const FrameRing&) = delete;
+    ~FrameRing() { stop(); }
+
+    bool live() const { return recs != nullptr; }
+
+    void start()
+    {
+        if (recs)
+            return;
+        recs = static_cast<FrameRec*>(mem(sizeof(FrameRec) * kRecs));
+        runs = static_cast<FrameRun*>(mem(sizeof(FrameRun) * kRuns));
+        memset(recs, 0, sizeof(FrameRec) * kRecs);
+        memset(runs, 0, sizeof(FrameRun) * kRuns);
+        for (Seq& m : map)
+            m = Seq{};
+        cur = wait_run = -1;
+        was_held = false;
+    }
+
+    void stop()
+    {
+        ::operator delete(recs);
+        ::operator delete(runs);
+        recs = nullptr;
+        runs = nullptr;
+        cur = -1;
+    }
+
+    static uint32_t us_of(int64_t ns)
+    {
+        return ns <= 0 ? 0 : ns / 1000 >= (int64_t)UINT32_MAX ? UINT32_MAX : (uint32_t)(ns / 1000);
+    }
+
+    static uint32_t bin(uint32_t us) { return std::min(us / kBinUs, (uint32_t)(FrameRun::kBins - 1)); }
+
+    static uint32_t p99(const uint32_t* bins, uint32_t count, uint32_t max)
+    {
+        if (!count)
+            return 0;
+        uint32_t want = count - count / 100, sum = 0;
+        for (uint32_t b = 0; b < (uint32_t)FrameRun::kBins; b++) {
+            sum += bins[b];
+            if (sum >= want)
+                return b + 1 < (uint32_t)FrameRun::kBins ? std::min((b + 1) * kBinUs, max) : max;
+        }
+        return max;
+    }
+
+    int intern(const char* k)
+    {
+        if (last_id >= 0 && !strcmp(names[last_id], k))
+            return last_id;
+        for (int i = 0; i < labels; i++)
+            if (!strcmp(names[i], k))
+                return last_id = i;
+        if (labels == kLabels || strlen(k) >= (size_t)kName)
+            return -1;
+        memcpy(names[labels], k, strlen(k) + 1);
+        return last_id = labels++;
+    }
+
+    int open(int id, int64_t at)
+    {
+        for (int s = 0; s < kRuns; s++) {
+            FrameRun& r = runs[s];
+            if (r.state != kFree)
+                continue;
+            uint32_t gen = r.gen + 1;
+            memset(&r, 0, sizeof r);
+            r.gen = gen;
+            r.label = (uint8_t)id;
+            r.state = kOpen;
+            r.num = ++label_runs[id];
+            r.first_tick = r.last_tick = tick;
+            r.last_add = at;
+            r.last_end = -1;
+            r.begin_us = -1;
+            return cur = s;
+        }
+        return -1;
+    }
+
+    void interval(FrameRun& r, FrameRec& f, uint32_t iv)
+    {
+        f.iv_us = iv;
+        r.ivn++;
+        r.bins[1][bin(iv)]++;
+        r.iv_max = std::max(r.iv_max, iv);
+        uint32_t p = r.period_us ? r.period_us : kDefaultPeriodUs;
+        bool late = (uint64_t)iv * 2 > (uint64_t)p * 3;
+        r.late += late;
+        r.late_now = late ? r.late_now + 1 : 0;
+        r.late_run = std::max(r.late_run, r.late_now);
+        r.late20 += iv > kLate20Us;
+    }
+
+    void w(FrameRun& r, uint64_t us)
+    {
+        uint32_t v = us >= UINT32_MAX ? UINT32_MAX : (uint32_t)us;
+        r.wn++;
+        r.bins[2][bin(v)]++;
+        r.w_max = std::max(r.w_max, v);
+    }
+
+    void frame(const char* k, int64_t t0, int64_t t1, uint32_t from, uint32_t to, bool later, uint32_t period_us,
+               uint8_t flags, uint8_t why)
+    {
+        start();
+        int id = intern(k);
+        if (id < 0) {
+            dropped++;
+            return;
+        }
+        if (cur >= 0 && (runs[cur].label != id || t1 - runs[cur].last_add >= kGapNs)) {
+            runs[cur].state = kEnded;
+            cur = -1;
+        }
+        if (cur < 0 && open(id, t1) < 0) {
+            dropped++;
+            return;
+        }
+        FrameRun& r = runs[cur];
+        uint32_t t = tick++;
+        FrameRec& f = recs[t & (kRecs - 1)];
+        bool held = later && to == from;
+        f.work_us = us_of(t1 - t0);
+        f.iv_us = f.post_us = 0;
+        f.label = (uint8_t)id;
+        f.run = (uint8_t)cur;
+        f.flags = (uint8_t)(flags | (held ? (int)kRecHeld : 0));
+        f.why = (uint8_t)((why & ~kWhyBegin50) < kWhys ? why : why & kWhyBegin50);
+        r.n++;
+        r.last_tick = t;
+        r.period_us = period_us;
+        r.bins[0][bin(f.work_us)]++;
+        r.work_max = std::max(r.work_max, f.work_us);
+        r.hold_now = held ? r.hold_now + 1 : 0;
+        r.held += held;
+        r.hold_run = std::max(r.hold_run, r.hold_now);
+        uint8_t path = held ? 0 : (flags & kRecGpu) ? 1 : (flags & kRecCpu) ? 2 : 0;
+        if (path && r.path && path != r.path)
+            (path == 2 ? r.to_cpu : r.to_gpu)++;
+        if (path)
+            r.path = path;
+        if (held && !was_held) {
+            wait_run = cur;
+            wait_gen = r.gen;
+        }
+        was_held = held;
+        if (f.why & kWhyBegin50) {
+            bool kept = wait_run >= 0 && runs[wait_run].state != kFree && runs[wait_run].gen == wait_gen;
+            (kept ? runs[wait_run] : r).begin50++;
+        }
+        if (flags & kRecCpu) {
+            r.cpuf++;
+            r.why[f.why & ~kWhyBegin50]++;
+        }
+        r.stale += (flags & kRecStale) != 0;
+        r.mixed += (flags & kRecMixed) != 0;
+        r.shift += (flags & kRecShift) != 0;
+        r.fault += (flags & kRecFault) != 0;
+        if (!later) {
+            f.flags |= kRecShown;
+            w(r, f.work_us);
+            if (r.last_end >= 0 && t1 - r.last_end < kGapNs)
+                interval(r, f, us_of(t1 - r.last_end));
+            r.last_end = t1;
+        } else if (!held) {
+            Seq& m = map[map_at++ % kMap];
+            if (m.seq && runs[m.run].state != kFree && runs[m.run].gen == m.gen && runs[m.run].pending)
+                runs[m.run].pending--;
+            m = Seq{to, t, r.gen, (uint8_t)cur};
+            r.pending++;
+        }
+        r.last_add = t1;
+    }
+
+    void done(const PanDone& d)
+    {
+        if (!recs || d.seq == 0)
+            return;
+        for (Seq& m : map) {
+            if (m.seq != d.seq)
+                continue;
+            Seq e = m;
+            m = Seq{};
+            FrameRun& r = runs[e.run];
+            if (r.state == kFree || r.gen != e.gen)
+                return;
+            if (r.pending)
+                r.pending--;
+            if (tick - e.tick >= kRecs)
+                return;
+            FrameRec& f = recs[e.tick & (kRecs - 1)];
+            int64_t post = d.write_ns >= 0 ? d.write_ns : 0;
+#if defined(FD_BOARD_A105) || defined(FD_BOARD_PB)
+            if (d.gpu_ns >= 0) {
+                post = d.gpu_ns + (d.ready_ns >= 0 ? d.ready_ns : 0);
+                r.gpuf++;
+            }
+#endif
+            f.post_us = us_of(post);
+            f.flags |= kRecShown;
+            w(r, (uint64_t)f.work_us + f.post_us);
+            if (r.last_end < 0) {
+                if (begin_ms >= 0 && begin_ms != begin_seen && !strcmp(names[r.label], begin_label)) {
+                    r.begin_us = d.end_ns / 1000 - begin_ms * 1000;
+                    begin_seen = begin_ms;
+                }
+            } else if (d.end_ns - r.last_end < kGapNs) {
+                interval(r, f, us_of(d.end_ns - r.last_end));
+            }
+            r.last_end = d.end_ns;
+            return;
+        }
+    }
+
+    static void ms(char* b, size_t n, uint32_t us) { snprintf(b, n, "%u.%02u", us / 1000, us % 1000 / 10); }
+
+    static uint32_t value(const FrameRec& f, int m)
+    {
+        uint64_t w = (uint64_t)f.work_us + f.post_us;
+        return m == 0 ? f.work_us : m == 1 ? f.iv_us : w >= UINT32_MAX ? UINT32_MAX : (uint32_t)w;
+    }
+
+    uint32_t p99_of(const FrameRun& r, int m, bool& exact) const
+    {
+        uint32_t count = m == 0 ? r.n : m == 1 ? r.ivn : r.wn, max = m == 0 ? r.work_max : m == 1 ? r.iv_max : r.w_max;
+        exact = count == 0;
+        if (!count)
+            return 0;
+        uint32_t want = count - count / 100, sum = 0, b = 0;
+        while (b + 1 < (uint32_t)FrameRun::kBins && sum + r.bins[m][b] < want)
+            sum += r.bins[m][b++];
+        if (b + 1 >= (uint32_t)FrameRun::kBins || tick - r.first_tick > kRecs)
+            return p99(r.bins[m], count, max);
+        uint32_t c[kBinUs] = {};
+        int slot = (int)(&r - runs);
+        for (uint32_t t = r.first_tick; t - r.first_tick <= r.last_tick - r.first_tick; t++) {
+            const FrameRec& f = recs[t & (kRecs - 1)];
+            bool in = m == 0 || (m == 1 ? f.iv_us > 0 : (f.flags & kRecShown) != 0);
+            uint32_t v = value(f, m);
+            if (f.run == slot && in && v / kBinUs == b)
+                c[v % kBinUs]++;
+        }
+        for (uint32_t i = 0; i < kBinUs; i++) {
+            sum += c[i];
+            if (sum >= want) {
+                exact = true;
+                return b * kBinUs + i;
+            }
+        }
+        return p99(r.bins[m], count, max);
+    }
+
+    bool pass(const FrameRun& r) const
+    {
+        bool exact;
+        return r.late * 100 <= r.n && r.late_run <= 1 && p99_of(r, 0, exact) <= budget_us;
+    }
+
+    int line(const FrameRun& r, char* b, size_t n) const
+    {
+        char pw[16], pi[16], pt[16], mw[16], mi[16], bg[16];
+        bool ew, ei, et;
+        ms(pw, sizeof pw, p99_of(r, 0, ew));
+        ms(pi, sizeof pi, p99_of(r, 1, ei));
+        ms(pt, sizeof pt, p99_of(r, 2, et));
+        ms(mw, sizeof mw, r.work_max);
+        ms(mi, sizeof mi, r.iv_max);
+        const char* edge = " (bin upper edge)";
+        int k = snprintf(b, n,
+                         "funeos: frames %s run %u: %u frames, p99 work %s ms%s, p99 interval %s ms%s, p99 w %s ms%s, "
+                         "max work %s ms, max interval %s ms, late %u, late run %u, late20 %u, npshift %u, dropped %u",
+                         names[r.label], r.num, r.n, pw, ew ? "" : edge, pi, ei ? "" : edge, pt, et ? "" : edge, mw,
+                         mi, r.late, r.late_run, r.late20, r.shift, dropped);
+        k = k < 0 ? 0 : (size_t)k >= n ? (int)n - 1 : k;
+#ifdef FD_BOARD_A105
+        if (r.begin_us >= 0)
+            ms(bg, sizeof bg, us_of(r.begin_us * 1000));
+        else
+            snprintf(bg, sizeof bg, "-");
+        int a = snprintf(b + k, n - (size_t)k,
+                         ", gpuf %u, cpuf %u (cap %u, paint %u, slot %u, lost %u, path %u), held %u, hold run %u, to "
+                         "cpu %u, to gpu %u, stale %u, mixed %u, fault %u, begin %s ms, begin50 %u",
+                         r.gpuf, r.cpuf, r.why[kWhyCap], r.why[kWhyPaint], r.why[kWhySlot], r.why[kWhyLost],
+                         r.why[kWhyPath], r.held, r.hold_run, r.to_cpu, r.to_gpu, r.stale, r.mixed, r.fault, bg,
+                         r.begin50);
+        k += a < 0 ? 0 : (size_t)a >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : a;
+#else
+        (void)bg;
+#endif
+        if (budget_us) {
+            int v = snprintf(b + k, n - (size_t)k, ", %s", pass(r) ? "pass" : "fail");
+            k += v < 0 ? 0 : (size_t)v >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : v;
+        }
+        return k;
+    }
+
+    void loop_end(int64_t now, bool on)
+    {
+        if (!recs)
+            return;
+        if (!on) {
+            stop();
+            return;
+        }
+        if (cur >= 0 && now - runs[cur].last_add >= kGapNs) {
+            runs[cur].state = kEnded;
+            cur = -1;
+        }
+        for (int i = 0; i < kRuns; i++) {
+            FrameRun& r = runs[i];
+            if (r.state != kEnded || (r.pending && now - r.last_add < kGapNs))
+                continue;
+            char b[768];
+            line(r, b, sizeof b);
+            if (sink)
+                sink(b);
+            else
+                log_info("%s\n", b);
+            for (Seq& m : map)
+                if (m.seq && m.run == i && m.gen == r.gen)
+                    m = Seq{};
+            r.state = kFree;
+        }
+    }
+};
 
 struct ProfStats {
     std::vector<int> sec_us[2][prof::kSecs];
@@ -61,6 +460,9 @@ struct Stats {
     int seg_frames = 0;
     long seg_lcdc = 0;
     uint32_t seg_pans = 0;
+    FrameRing ring;
+    uint32_t shifts_seen = 0;
+    uint8_t tick_flags = 0, tick_why = 0;
 
     ~Stats()
     {
@@ -193,6 +595,18 @@ struct Stats {
             gap(s, k, t1, last_end, last);
     }
 
+    void frame(const std::string& k, int64_t t0, int64_t t1, uint32_t from, uint32_t to, bool later,
+               uint32_t period_us, uint32_t shifts)
+    {
+        uint8_t flags = (uint8_t)((shifts != shifts_seen ? (int)kRecShift : 0) | tick_flags), why = tick_why;
+        shifts_seen = shifts;
+        tick_flags = tick_why = 0;
+        if (log_info_on())
+            ring.frame(k.c_str(), t0, t1, from, to, later, period_us, flags, why);
+    }
+
+    void loop_end(int64_t now) { ring.loop_end(now, log_info_on()); }
+
 #ifdef FD_BOARD_A105
     int run_n = 0;
     int64_t begin_ms = -1, begin_seen = -1;
@@ -207,6 +621,10 @@ struct Stats {
     {
         begin_label = label;
         begin_ms = ms;
+        if (strlen(label) < sizeof ring.begin_label) {
+            memcpy(ring.begin_label, label, strlen(label) + 1);
+            ring.begin_ms = ms;
+        }
     }
 
     GpuStats gl_last;
@@ -215,6 +633,8 @@ struct Stats {
 
     void gpu(const std::string& k, const GpuStats& g, int fails, bool cpu, const GpuPaths& a)
     {
+        bool fault = fails_last >= 0 && ((g.gone && !gl_last.gone) || g.exits != gl_last.exits ||
+                                         g.hung != gl_last.hung || g.retries != gl_last.retries || fails != fails_last);
         if (active()) {
             PhaseStats& s = at(k);
             if (fails_last >= 0) {
@@ -227,10 +647,26 @@ struct Stats {
                 s.stale += (int)(a.stale - paths_last.stale);
                 s.mixed += (int)(g.mixed - gl_last.mixed);
                 s.upload += (int64_t)(g.upload - gl_last.upload);
-                s.lost = s.lost || (g.gone && !gl_last.gone) || g.exits != gl_last.exits || g.hung != gl_last.hung ||
-                         g.retries != gl_last.retries || fails != fails_last;
+                s.lost = s.lost || fault;
             }
             s.cpuf += cpu;
+        }
+        if (fails_last >= 0) {
+            uint32_t caps = (g.caps - gl_last.caps) + (a.cap - paths_last.cap);
+            tick_why = caps                         ? kWhyCap
+                       : a.paint != paths_last.paint ? kWhyPaint
+                       : a.slot != paths_last.slot   ? kWhySlot
+                       : a.lost != paths_last.lost   ? kWhyLost
+                       : a.path != paths_last.path   ? kWhyPath
+                                                     : kWhyNone;
+            if (a.begin50 != paths_last.begin50)
+                tick_why = (uint8_t)(tick_why | kWhyBegin50);
+            tick_flags = (uint8_t)((g.frames != gl_last.frames ? (int)kRecGpu : 0) | (cpu ? (int)kRecCpu : 0) |
+                                   (a.stale != paths_last.stale ? (int)kRecStale : 0) |
+                                   (g.mixed != gl_last.mixed ? (int)kRecMixed : 0) | (fault ? (int)kRecFault : 0));
+        } else {
+            tick_flags = (uint8_t)(cpu ? (int)kRecCpu : 0);
+            tick_why = kWhyNone;
         }
         gl_last = g;
         paths_last = a;
@@ -353,6 +789,7 @@ struct Stats {
     {
         if (!active() || d.seq == 0)
             return;
+        ring.done(d);
         std::string k;
         bool found = false;
         for (auto& l : labels)

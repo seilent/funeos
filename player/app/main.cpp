@@ -98,7 +98,9 @@
 #include "../ui/tiles.h"
 #include "powerdown.h"
 #include "sleeploop.h"
+#include "dragfeed.h"
 #include "hosted.h"
+#include "labels.h"
 #include "readers.h"
 #include "slidecases.h"
 #include "stats.h"
@@ -194,37 +196,6 @@ int read_battery(const std::string& path)
         v = -1;
     fclose(f);
     return v < 0 ? -1 : std::min(v, 100);
-}
-
-std::string stats_label(App& app, int64_t now)
-{
-    if (app.overlay() == Over::Volume)
-        return "vol";
-    if (app.overlay() == Over::PullDown)
-        return "pd";
-    if (app.overlay() != Over::None) {
-        std::string k = app.overlay() == Over::Sheet      ? "t12"
-                        : app.overlay() == Over::Dialog   ? "t13"
-                        : app.overlay() == Over::Keyboard ? "kb"
-                                                          : "t14";
-        return app.overlay_moving() ? k : k + "-settled";
-    }
-    bool home = app.phase() == Phase::Home || app.phase() == Phase::HomeEnter || app.phase() == Phase::HomeExit;
-    if (home && app.pan_ending(now))
-        return "qp-pan-end";
-    if (home && app.pan_shown())
-        return App::kPanLabel;
-    if (app.phase() == Phase::Home && app.sprites_stale())
-        return "qp-pan-end";
-    if (app.toast_visible())
-        return "toast";
-    if (app.phase() == Phase::Np)
-        return app.now_playing().moving(now) ? "nowplaying" : "nowplaying-tick";
-    if (app.phase() == Phase::Page && app.top() == PageId::Hub)
-        return app.hub().pane().moving() ? "list" : "hub";
-    if (app.phase() == Phase::Page)
-        return app.page_name();
-    return phase_name(app.phase());
 }
 
 struct Step {
@@ -3858,11 +3829,6 @@ constexpr int kShotWaitMs = 2000;
                 end = 1500 + num(3, 1000);
             }
         }
-    } else if (kind == "qpbar") {
-        seed("full");
-        int at = knob(400, 2) + (int)((tok::motion_idle + tok::motion_focusAlpha) >> kFxBits);
-        std_tap(at, peek_x, peek_y);
-        end = at + 50 + num(1, 16);
     } else if (kind == "qp" || kind == "qpx") {
         seed(f.size() > 2 ? f[2] : "full");
         std_tap(1000, peek_x, peek_y);
@@ -3874,6 +3840,52 @@ constexpr int kShotWaitMs = 2000;
             std_tap(1800, fx_int(228), fx_int(160));
             end = 1850 + num(1, 1000);
         }
+    } else if (kind == "qpnp" || kind == "t8qp") {
+        seed("full");
+        if (snap && snap->albums())
+            acts.push_back({500, [&player, snap](int) {
+                                uint32_t a = snap->album_order(snap->albums() > 1 ? 1 : 0);
+                                player.play({snap->album_track(snap->album(a).first)}, 0);
+                            }});
+        std_tap(1000, peek_x, peek_y);
+        auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
+        acts.push_back({2600, [&app, &broken, pt](int t) {
+                            if (!app.quickplay().playing_shown()) {
+                                fprintf(stderr, "funeos: qpnp: no Playing tile\n");
+                                broken = true;
+                            }
+                            app.quickplay().tile_center(0, pt->first, pt->second);
+                            app.event(std_event({Ev::TouchDown, t, pt->first, pt->second}), t);
+                        }});
+        acts.push_back({2650, [&app, pt](int t) { app.event(std_event({Ev::TouchUp, t, pt->first, pt->second}), t); }});
+        end = 2650 + num(1, 0);
+        if (kind == "t8qp") {
+            std_tap(4650, tok::backRingX + tok::backRing / 2, (tok::backRingY + tok::backRing) / 2);
+            end = 4700 + num(1, 0);
+        }
+    } else if (kind == "qprelease") {
+        seed("full");
+        std_tap(1000, peek_x, peek_y);
+        end = drag(2600, 120, 120, line(120, 120, 120, 220, 6)) + num(1, 0);
+    } else if (kind == "qptilt") {
+        seed("full");
+        if (snap && snap->albums())
+            acts.push_back({500, [&player, snap](int) { player.play({snap->album_track(snap->album(0).first)}, 0); }});
+        std_tap(1000, peek_x, peek_y);
+        acts.push_back({2600, [&app, &broken](int t) {
+                            Quickplay& qp = app.quickplay();
+                            if (!qp.playing_shown()) {
+                                fprintf(stderr, "funeos: qptilt: no Playing tile\n");
+                                broken = true;
+                            }
+                            Rect r = qp.tile_rect(0, qp.offset());
+                            fx x = fx_div(fx_int(r.x0 + 1), tok::u), y = fx_div(fx_int(r.y0 + 1), tok::u);
+                            app.event(std_event({Ev::TouchDown, t, x, y}), t);
+                        }});
+        end = 2600 + num(1, 0);
+    } else if (kind == "homedrag") {
+        drag(1000, 120, 220, line(120, 220, 120, 120, 6));
+        end = 1000 + num(1, 0);
     } else if (kind == "artist" || kind == "album" || kind == "artistx" || kind == "albumx") {
         bool art = kind[1] == 'r';
         int at = detail(art ? kArtistPivot : kAlbumPivot, f.size() > 2 ? f[2] : "1");
@@ -4637,6 +4649,25 @@ constexpr int kShotWaitMs = 2000;
                 acts.push_back({ev, [&app](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
             end = ev + num(1, 500);
         }
+    } else if (kind == "saverwake") {
+        int up = now_playing(kAlbumPivot, 1) + (int)(tok::settings_saverStart >> kFxBits) * 1000 +
+                 (int)(tok::motion_saverFade >> kFxBits);
+        int at = up + 5000;
+        acts.push_back({at, [&app, &broken](int t) {
+                            if (!app.saver_shown()) {
+                                fprintf(stderr, "funeos: saverwake: no saver at %d\n", t);
+                                broken = true;
+                            }
+                        }});
+        tap(at, canvas_w() / 2, canvas_h() / 2);
+        end = at + num(1, 0);
+#ifndef FD_ALSA
+    } else if (kind == "t16page") {
+        int pivot = f.size() > 2 ? pivot_of(f[2]) : kAlbumPivot;
+        enter_hub(pivot < 0 ? kAlbumPivot : pivot);
+        acts.push_back({2600, [&app](int t) { app.shot_show_saver(t); }});
+        end = 2600 + num(1, 0);
+#endif
     } else if (kind == "lyscene") {
         Prefs pr = shot_prefs.get();
         pr.saver_lyrics_scene = true;
@@ -4706,6 +4737,31 @@ constexpr int kShotWaitMs = 2000;
             shot_wall = kShotOldWall;
         int at = has("album") ? detail(kAlbumPivot, "1") : now_playing(kAlbumPivot, 1);
         end = at + num(1, 1000);
+    } else if (kind == "eqrows") {
+        int at = knob(1000, 5) + 120;
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Eq, t); }});
+        key(at + 200, Ev::KnobSelect);
+        at += 2000;
+        acts.push_back({at, [&app](int t) {
+                            for (int i = 0; i < 5000 && app.eq_store().listing(); i++) {
+                                usleep(2000);
+                                app.tick(t);
+                            }
+                        }});
+        knob(at + 100, 2);
+        key(at + 500, Ev::KnobSelect);
+        key(at + 1100, Ev::KnobCw);
+        key(at + 1300, Ev::KnobSelect);
+        end = at + 1300 + num(1, 0);
+    } else if (kind == "ao1") {
+        int at = knob(1000, 5) + 120;
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::Balance, t); }});
+        key(at + 400, Ev::KnobSelect);
+        end = at + 400 + num(1, 0);
     } else if (kind == "eq" || kind == "eqkbd") {
         int at = knob(1000, 5) + 120;
         key(at, Ev::KnobSelect);
@@ -5211,6 +5267,10 @@ constexpr int kShotWaitMs = 2000;
     } else if (kind == "t2") {
         acts.push_back({1000, [&](int t) { app.select(t); }});
         end = 1000 + num(1, 0);
+    } else if (kind == "t2settings") {
+        int at = knob(1000, 5) + 120;
+        key(at, Ev::KnobSelect);
+        end = at + num(1, 0);
     } else if (kind == "t2n") {
         acts.push_back({800, [&](int t) { app.open_pulldown(t); }});
         acts.push_back({1600, [&app](int t) {
@@ -5222,12 +5282,18 @@ constexpr int kShotWaitMs = 2000;
                         }});
         end = 1600 + num(1, 0);
     } else if (kind == "t4h" || kind == "t4n") {
-        acts.push_back({1000, [&](int t) { app.select(t); }});
+        int at = 1000;
+        if (kind == "t4h" && f.size() > 2 && f[2] == "settings") {
+            at = knob(1000, 5) + 120;
+            key(at, Ev::KnobSelect);
+        } else {
+            acts.push_back({1000, [&](int t) { app.select(t); }});
+        }
         if (kind == "t4n")
-            acts.push_back({3000, [&](int t) { app.go_home(t); }});
+            acts.push_back({at + 2000, [&](int t) { app.go_home(t); }});
         else
-            acts.push_back({3000, [&](int t) { app.back(t); }});
-        end = 3000 + num(1, 0);
+            acts.push_back({at + 2000, [&](int t) { app.back(t); }});
+        end = at + 2000 + num(1, 0);
     } else if ((kind == "t3" || kind == "t4") && f.size() > 2 && f[2] == "settings") {
         int at = knob(1000, 5) + 120;
         key(at, Ev::KnobSelect);
@@ -5240,8 +5306,8 @@ constexpr int kShotWaitMs = 2000;
             at += 2000;
         }
         end = at + num(1, 0);
-    } else if (kind == "t3" || kind == "t4" || kind == "t3m" || kind == "t4m") {
-        bool grid = kind == "t3m" || kind == "t4m";
+    } else if (kind == "t3" || kind == "t4" || kind == "t3m" || kind == "t4m" || kind == "t4mtile") {
+        bool grid = kind == "t3m" || kind == "t4m" || kind == "t4mtile";
         enter_hub(grid ? kAlbumPivot : kArtistPivot);
         if (grid)
             acts.push_back({2500, [&](int) {
@@ -5257,6 +5323,36 @@ constexpr int kShotWaitMs = 2000;
         if (kind == "t4" || kind == "t4m") {
             acts.push_back({at + 2000, [&](int t) { app.back(t); }});
             at += 2000;
+        } else if (kind == "t4mtile") {
+            key(at + 2000, Ev::KnobDouble);
+            at += 2000;
+        }
+        end = at + num(1, 0);
+    } else if (kind == "t3c" || kind == "t3a") {
+        enter_hub(kAlbumPivot);
+        acts.push_back({2600, [&](int t) { app.open_jump(t); }});
+        key(3200, Ev::KnobSelect);
+        int at = 3200;
+        if (kind == "t3a") {
+            knob(4800, 1);
+            key(5000, Ev::KnobSelect);
+            at = 5000;
+        }
+        if (f.size() > 2 && f[2] == "back") {
+            at += kind == "t3a" ? 2000 : 1600;
+            key(at, Ev::KnobDouble);
+        }
+        end = at + num(1, 0);
+    } else if (kind == "t3aartist") {
+        enter_hub(kArtistPivot);
+        knob(2600, 1);
+        key(2800, Ev::KnobSelect);
+        knob(4800, 3);
+        key(5200, Ev::KnobSelect);
+        int at = 5200;
+        if (f.size() > 2 && f[2] == "back") {
+            at = 7200;
+            key(at, Ev::KnobDouble);
         }
         end = at + num(1, 0);
     } else if (kind == "thumbfade") {
@@ -5397,6 +5493,28 @@ constexpr int kShotWaitMs = 2000;
             acts.push_back({3200, [&](int t) { app.close_overlay(t); }});
             end = 3200 + num(1, 0);
         }
+    } else if (kind == "t14p" || kind == "t14back") {
+        bool by_exit = kind == "t14back";
+        int pivot = f.size() > 2 ? pivot_of(f[2]) : by_exit ? kAlbumPivot : -1;
+        if (!by_exit && pivot != kSongPivot) {
+            fprintf(stderr, "funeos: t14p:MS:songs only\n");
+            return 2;
+        }
+        int cell = by_exit ? JumpGrid::kExit : 'l' - 'a' + 1;
+        enter_hub(pivot < 0 ? kAlbumPivot : pivot);
+        acts.push_back({2600, [&](int t) { app.open_jump(t); }});
+        auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
+        acts.push_back({3600, [&app, &broken, pt, cell, by_exit](int t) {
+                            if (app.overlay() != Over::Jump || (!by_exit && !app.jump().has(cell))) {
+                                fprintf(stderr, "funeos: %s: no %s cell in the jump grid\n",
+                                        by_exit ? "t14back" : "t14p", by_exit ? "EXIT" : "l");
+                                broken = true;
+                            }
+                            app.jump().cell_center(cell, pt->first, pt->second);
+                            app.event(std_event({Ev::TouchDown, t, pt->first, pt->second}), t);
+                        }});
+        acts.push_back({3650, [&app, pt](int t) { app.event(std_event({Ev::TouchUp, t, pt->first, pt->second}), t); }});
+        end = 3650 + num(1, 0);
     } else if (kind == "jump") {
         std::string how = f.size() > 2 ? f[2] : "top";
         enter_hub(pivot_of("songs"));
@@ -5602,6 +5720,15 @@ constexpr int kShotWaitMs = 2000;
             key(at + 1000, kind == "t8" ? Ev::PlayDouble : Ev::Next);
             end = at + 1000 + num(1, 0);
         }
+    } else if (kind == "t8home") {
+        if (snap && snap->albums())
+            acts.push_back({900, [&player, snap](int) {
+                                player.play({snap->album_track(snap->album(0).first)}, 0);
+                                player.pause();
+                            }});
+        acts.push_back({1000, [&app](int t) { app.open_now_playing(t); }});
+        acts.push_back({3000, [&app](int t) { app.close_now_playing(t); }});
+        end = 3000 + num(1, 0);
     } else if (kind == "fav") {
         int at = now_playing(kAlbumPivot, 1) + 1000;
         std::string how = f.size() > 2 ? f[2] : "";
@@ -6503,6 +6630,21 @@ constexpr int kShotWaitMs = 2000;
             {at, [&app, hour](int) { app.shot_np_view(hour ? "" : "Wayfare, Ray-K (Tomes)", hour ? 3601000 : 0); }});
         end = at + num(1, 1000);
 #endif
+    } else if (kind == "npone") {
+        int at = now_playing(kAlbumPivot, 1) + 1000;
+        std_tap(at, tok::npRingCx1, tok::npRingY);
+        std_tap(at + 700, tok::npRingCx1, tok::npRingY);
+        end = at + 750 + num(1, 0);
+#ifndef FD_ALSA
+    } else if (kind == "npstrip") {
+        Prefs pr = shot_prefs.get();
+        pr.nav_bar = true;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+        int at = now_playing(kAlbumPivot, 1) + 1000;
+        acts.push_back({at, [&app](int t) { app.shot_nav_strip(t); }});
+        end = at + num(1, 0);
+#endif
     } else if (kind == "nptitle" || kind == "npswap") {
         int at = now_playing(kAlbumPivot, 1) + 1000;
         if (kind == "nptitle") {
@@ -7392,8 +7534,10 @@ constexpr int kShotWaitMs = 2000;
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
-                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings], t4h:MS, t4n:MS, t3:MS[:settings], t3m:MS, t4m:MS, fling:PIVOT:MS, t12:MS, "
-                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
+                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings], t4h:MS[:settings], t4n:MS, t3:MS[:settings], t3m:MS, t4m:MS, t4mtile:MS, "
+                        "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS, fling:PIVOT:MS, t12:MS, "
+                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
+                        "t8home:MS, qpnp:MS, t8qp:MS, qprelease:MS, qptilt:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS, t16page:MS[:PIVOT], "
                         "vol:MS[:home|seek|full|tilt:X:Y|tiltup:X:Y:UP], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF; "
@@ -8384,6 +8528,11 @@ int main(int argc, char** argv)
     app.set_snap_check(access((dev_dir + "/snapcheck").c_str(), F_OK) == 0);
     app.set_step_flag(access((dev_dir + "/stepclock").c_str(), F_OK) == 0);
     app.saver_walk(access((dev_dir + "/saverorder").c_str(), F_OK) == 0);
+    DragFeed drag;
+    std::string drag_path = dev_dir + "/drag";
+    uint32_t frames_drawn = 0;
+    if (drag.open_fifo(drag_path))
+        watch(drag.fd);
 #if FD_NET
     SvcStream svc_stream_send;
     svc_stream_send.m = svc.get();
@@ -8865,6 +9014,8 @@ int main(int argc, char** argv)
         };
         if (!evs.empty())
             limit(nms);
+        if (drag.live)
+            limit(nms + std::max(1, p.period_ms()));
         if (in.deadline() >= 0)
             limit(in.deadline());
         if (next_step < script.size())
@@ -8949,45 +9100,7 @@ int main(int argc, char** argv)
                             Canvas(out).fill(secret, tok::color_black);
                         write_atomic(dirs.run + "/funeos.fb", copy.pix.data(), copy.pix.size() * sizeof(Pix), "",
                                      0600);
-                        const char* over = "none";
-                        switch (app.overlay()) {
-                        case Over::None:
-                            break;
-                        case Over::Sheet:
-                            over = "sheet";
-                            break;
-                        case Over::Dialog:
-                            over = "dialog";
-                            break;
-                        case Over::Jump:
-                            over = "jump";
-                            break;
-                        case Over::Volume:
-                            over = "volume";
-                            break;
-                        case Over::Keyboard:
-                            over = "keyboard";
-                            break;
-                        case Over::PullDown:
-                            over = "pulldown";
-                            break;
-                        case Over::Guard:
-                            over = "guard";
-                            break;
-                        case Over::Adjust:
-                            over = "adjust";
-                            break;
-                        }
-                        std::string state = std::string("page ") + app.page_name() + " phase " + phase_name(app.phase()) +
-                                            " overlay " + over + " pivot " +
-                                            std::to_string(app.hub().pivot()) + " screen " +
-                                            (app.screen_on() ? "on" : "off") + " saver " +
-                                            (app.saver_shown() ? "on" : "off") + " qp " +
-                                            (app.quickplay_front() ? "front" : "rest");
-                        Rect mr = app.menu_rect();
-                        state += mr.empty() ? std::string(" rect -\n")
-                                            : " rect " + std::to_string(mr.x0) + " " + std::to_string(mr.y0) + " " +
-                                                  std::to_string(mr.x1) + " " + std::to_string(mr.y1) + "\n";
+                        std::string state = state_line(app);
                         write_atomic(dirs.run + "/funeos.state", state.data(), state.size(), "", 0644);
                     } else if (si.ssi_signo == SIGHUP) {
 #if FD_NET
@@ -9005,6 +9118,14 @@ int main(int argc, char** argv)
                         if (step != app.step_flag()) {
                             app.set_step_flag(step);
                             printf("funeos: step clock %s\n", step ? "on" : "off");
+                        }
+                        bool want_drag = access(drag_path.c_str(), F_OK) == 0;
+                        if (want_drag && drag.fd < 0 && drag.open_fifo(drag_path)) {
+                            watch(drag.fd);
+                        } else if (!want_drag && drag.fd >= 0) {
+                            epoll_ctl(ep, EPOLL_CTL_DEL, drag.fd, nullptr);
+                            drag.close_fifo();
+                            drag.release();
                         }
                     } else if (si.ssi_signo == SIGCHLD) {
                         if (sys)
@@ -9244,6 +9365,8 @@ int main(int argc, char** argv)
                 BtArtEvent ae;
                 while (bt_art->take(ae))
                     app.phone_art(std::move(ae));
+            } else if (drag.fd >= 0 && fd == drag.fd) {
+                drag.read_fifo();
             } else if (late.fd() >= 0 && fd == late.fd()) {
                 late.read();
             } else if (!in.read(fd, evs)) {
@@ -9350,6 +9473,9 @@ int main(int argc, char** argv)
                          script[next_step].at, stats_label(app, nms).c_str());
             next_step++;
         }
+        Event drag_ev{Ev::TouchMove};
+        if (drag.live && drag.take(frames_drawn, nms, p.period_ms(), drag_ev))
+            evs.push_back(drag_ev);
         app.set_scan(library.scanning(), library.found(), library.requested(), library.scan_done(), library.scan_status(),
                      library.scan_ok());
         if (sys) {
@@ -9596,6 +9722,7 @@ int main(int argc, char** argv)
                 at = p.gpu_due(a) / 1000000;
 #endif
             app.frame(a / 1000000, p, at);
+            frames_drawn++;
 #ifdef FD_BOARD_A105
             int64_t fa = now_ns();
             p.flip();
@@ -9618,6 +9745,8 @@ int main(int argc, char** argv)
             st.motion_begun(pm.label, pm.begin);
 #endif
             st.label(q, p.posted_seq(), ph);
+            st.frame(ph, a, b, q, p.posted_seq(), p.pan_records(), log_info_on() ? (uint32_t)p.period_us() : 0,
+                     app.np_shifts());
             PaceFrame pace_f;
             if (board::kFbTe && st.on && p.take_pace(pace_f))
                 st.pace(ph, pace_f);
@@ -9698,6 +9827,8 @@ int main(int argc, char** argv)
             arm(now_ns());
         if (st.log_from >= 0)
             st.log(now_ns());
+        if (st.ring.live())
+            st.loop_end(now_ns());
     }
     if (sleep_run)
         sleep_run->stop();
@@ -9711,6 +9842,8 @@ int main(int argc, char** argv)
     pdown.exit(powered_off, lit, light_at);
     led.close(0);
     st.panel_end(p.pans());
+    if (st.ring.live())
+        st.loop_end(now_ns() + Stats::kGapNs);
     st.print(p, rss_kb(), anon_kb());
     tiles.log_panes();
     for (const auto& m : multi)

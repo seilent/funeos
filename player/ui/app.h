@@ -830,6 +830,7 @@ public:
     bool saver_shown() const { return saver_.shown(); }
     bool wake_live() const { return wake_.t0 >= 0; }
     uint32_t np_src_slices() const { return np_src_slices_; }
+    uint32_t np_shifts() const { return np_shifts_; }
     fx wake_scale(int band, int64_t now) const;
     int wake_alpha(int band, int64_t now) const;
     size_t fade_alpha_bytes() const { return var_alpha_.capacity() + np_alpha_.capacity(); }
@@ -2121,7 +2122,7 @@ private:
     Wake wake_;
     int64_t np_src_at_ = -1;
     int np_src_ = 0, behind_ = -1;
-    uint32_t np_src_ground_ = tok::color_bg, np_src_slices_ = 0;
+    uint32_t np_src_ground_ = tok::color_bg, np_src_slices_ = 0, np_shifts_ = 0;
     uint32_t behind_passes_ = 0;
     bool behind_again_ = false;
     uint32_t starts_seen_ = 0, start_key_ = kNone;

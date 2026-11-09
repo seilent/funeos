@@ -45,6 +45,7 @@ public:
         return wl_on_ ? wl_.show_at(now_ms) : drm_.show_at(now_ms, learn);
     }
     int period_ms() const { return wl_on_ ? wl_.period_ms() : drm_.period_ms(); }
+    int64_t period_us() const { return wl_on_ ? (int64_t)wl_.period_ms() * 1000 : drm_.period_us(); }
     void set_show_lead(int ms)
     {
         wl_.set_show_lead(ms);

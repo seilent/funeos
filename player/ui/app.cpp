@@ -16605,6 +16605,7 @@ App::FrameShown App::show_frame(Frame& f, const FrameSources& src, Presenter& p,
                 gpu_due_ = true;
                 return FrameShown::Held;
             }
+            gpu_paths_.begin50 += !post && (t == GpuTry::Hold || t == GpuTry::Stale);
         } else if (run.path == GpuPath::Gpu) {
             post = lowered;
             if (!post && (t == GpuTry::Hold || t == GpuTry::Cap) && ++run.holds < kGpuHolds) {
@@ -18891,6 +18892,7 @@ bool App::np_slice(int64_t at, bool all)
     bool gated = e < np_gate_;
     if (!t8 && !m.np_late && e >= due && (gated || m.np_slice + m.np_per < m.np_slices)) {
         m.np_late = true;
+        np_shifts_++;
         move_.np_shift(ms(tok::motion_npDark));
         phase_end_ = move_.end_at();
         due += ms(tok::motion_npDark);

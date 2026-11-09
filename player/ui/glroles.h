@@ -7,7 +7,7 @@ namespace fd {
 enum class GpuPath : uint8_t { None, Gpu, Cpu };
 
 struct GpuPaths {
-    uint32_t cap = 0, paint = 0, slot = 0, lost = 0, path = 0, hold = 0, stale = 0;
+    uint32_t cap = 0, paint = 0, slot = 0, lost = 0, path = 0, hold = 0, stale = 0, begin50 = 0;
 };
 
 constexpr int64_t kGpuUpTick = 462080;

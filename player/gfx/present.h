@@ -80,6 +80,7 @@ public:
     std::string describe() const;
     int64_t show_at(int64_t now_ms, bool = true) const { return now_ms + show_lead_ms_; }
     int period_ms() const { return 16; }
+    int64_t period_us() const { return te_t_ / 1000; }
     void set_show_lead(int ms) { show_lead_ms_ = ms; }
 
     S draw_target() const { return mode_ == PresentMode::Direct ? fb_ : back_; }
@@ -213,6 +214,7 @@ public:
     bool take_pace(PaceFrame&) { return false; }
     int64_t show_at(int64_t now_ms, bool learn = true);
     int period_ms();
+    int64_t period_us() const { return fd_ < 0 ? 16667 : (int64_t)period_us_.load(std::memory_order_relaxed); }
     void set_show_lead(int ms) { show_lead_ms_ = ms; }
     void set_clock(int64_t (*f)()) { clock_ = f; }
 
@@ -277,6 +279,7 @@ private:
     void write_rows(Rect r, bool first);
     bool pan_to(int page, uint32_t seq, int64_t write_ns);
     void learn_pan(int64_t write_ns, int64_t t1, int64_t t2);
+    void publish_period();
     int64_t clk() const;
     void check_post(int page, Rect allowed);
     void end_frame();
@@ -344,6 +347,7 @@ private:
     int64_t vsync_ns_ = -1, vsync_period_ns_ = 16666667;
     int64_t write_t0_ns_ = 0, pan_t1_ns_ = 0, pan_est_ns_ = 16700000, write_est_ns_ = 300000;
     int64_t rest_est_ns_ = 4000000, show_call_ns_ = 0;
+    std::atomic<uint32_t> period_us_{16667};
 };
 
 #ifdef FD_DRM
@@ -400,6 +404,7 @@ public:
     std::string describe() const;
     int64_t show_at(int64_t now_ms, bool learn = true) const { return mem_.show_at(now_ms, learn); }
     int period_ms() const { return mem_.period_ms(); }
+    int64_t period_us() const { return period_ns_ > 0 ? period_ns_ / 1000 : 16667; }
     void set_show_lead(int ms) { mem_.set_show_lead(ms); }
 
     S draw_target() const { return mem_.draw_target(); }

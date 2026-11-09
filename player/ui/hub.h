@@ -138,6 +138,7 @@ public:
 
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
     void set_scratch(Surface s) { scratch_ = s; }
+    bool row_thumb(int row, Rect& r, uint32_t& album);
     void switch_pivot(int p, int64_t now);
     void to_top(int64_t now);
     void land();

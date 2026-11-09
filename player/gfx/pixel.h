@@ -131,6 +131,102 @@ inline uint32_t over_ground256(uint32_t d, uint32_t v, int m, uint32_t k, int a2
     return blend_px(d, q, a256);
 }
 
+struct OverCoef {
+    uint16_t v[256];
+    constexpr uint16_t operator[](int m) const { return v[m]; }
+};
+
+constexpr OverCoef make_over_coef(int one)
+{
+    OverCoef t{};
+    for (int m = 0; m < 256; m++)
+        t.v[m] = (uint16_t)((2 * one * (255 - m) + 255) / 510);
+    return t;
+}
+
+inline constexpr OverCoef kC5 = make_over_coef(32), kC8 = make_over_coef(256);
+
+inline uint16_t over_ground5q(uint16_t d, uint16_t v, int m, uint16_t k, int a5)
+{
+    if (m >= 255 || d == k)
+        return lerp565(d, v, a5);
+    uint32_t xd = spread565(d), xk = spread565(k);
+    uint32_t xw = ((xk << 5) + (xd - xk) * kC5[m] + 0x02008010u) >> 5 & 0x07E0F81Fu;
+    uint32_t xq = xw + spread565(v) - xk;
+    if (xq & 0xF81F07E0u)
+        return over_ground5(d, v, m, k, a5);
+    return fold565(((xd << 5) + (xq - xd) * (uint32_t)a5 + 0x02008010u) >> 5);
+}
+
+constexpr uint64_t wide888(uint32_t p)
+{
+    return (uint64_t)(p & 0xFF) | (uint64_t)(p & 0xFF00) << 8 | (uint64_t)(p & 0xFF0000) << 16;
+}
+
+constexpr uint32_t narrow888(uint64_t x)
+{
+    return (uint32_t)(x & 0xFF) | (uint32_t)(x >> 8 & 0xFF00) | (uint32_t)(x >> 16 & 0xFF0000);
+}
+
+inline uint32_t over_ground256q(uint32_t d, uint32_t v, int m, uint32_t k, int a)
+{
+    if (m >= 255 || d == k)
+        return blend_px(d, v, a);
+    uint64_t xd = wide888(d), xk = wide888(k);
+    uint64_t xw = ((xk << 8) + (xd - xk) * kC8[m] + 0x008000800080ull) >> 8 & 0x00FF00FF00FFull;
+    uint64_t xq = xw + wide888(v) - xk;
+    if (xq & 0xFFFFFF00FF00FF00ull)
+        return over_ground256(d, v, m, k, a);
+    return blend_px(d, narrow888(xq), a);
+}
+
+struct Flat5 {
+    uint32_t xc = 0, ib = 32;
+    bool taken = false;
+};
+
+inline Flat5 flat5(uint16_t v, int m, uint16_t k, int a5)
+{
+    Flat5 f;
+    int b5 = (2 * a5 * m + 255) / 510;
+    uint32_t xc = 0x02008010u;
+    const int sh[3] = {11, 5, 0}, top[3] = {31, 63, 31}, at[3] = {11, 21, 0};
+    for (int l = 0; l < 3; l++) {
+        int t = (v >> sh[l] & top[l]) * 255 - (k >> sh[l] & top[l]) * (255 - m);
+        int c = t < 0 ? -1 : (2 * a5 * t + 255) / 510;
+        if (c < 0 || c > top[l] * b5 + 15)
+            return f;
+        xc += (uint32_t)c << at[l];
+    }
+    f.xc = xc;
+    f.ib = (uint32_t)(32 - b5);
+    f.taken = true;
+    return f;
+}
+
+inline uint16_t over_flat5(uint16_t d, const Flat5& f) { return fold565((spread565(d) * f.ib + f.xc) >> 5); }
+
+struct Over5 {
+    uint16_t k = 0;
+    int a5 = 0;
+    uint16_t cv = 0;
+    int cm = -1;
+    Flat5 cf;
+
+    Over5(uint16_t key, int alpha) : k(key), a5(alpha) {}
+    uint16_t operator()(uint16_t d, uint16_t v, int m)
+    {
+        if (m >= 255 || d == k)
+            return lerp565(d, v, a5);
+        if (v != cv || m != cm) {
+            cv = v;
+            cm = m;
+            cf = flat5(v, m, k, a5);
+        }
+        return cf.taken ? over_flat5(d, cf) : over_ground5q(d, v, m, k, a5);
+    }
+};
+
 constexpr uint8_t cover8(uint8_t m, int a256)
 {
     int a = a256 >= 256 ? 255 : (a256 * 255 + 128) >> 8;

@@ -151,6 +151,7 @@ public:
     bool moving() const { return scroll_.moving() || drag_; }
     bool animating(int64_t now) const;
     pos64 offset() const { return scroll_.pos(); }
+    uint32_t gen() const { return gen_; }
     pos64 lift() const { return lift_at(scroll_.pos()); }
     Scroll& scroll() { return scroll_; }
     const Scroll& scroll() const { return scroll_; }

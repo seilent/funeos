@@ -169,6 +169,11 @@ const Image* TileCache::peek(uint32_t album, int px)
 
 const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover)
 {
+    if (mute_) {
+        if (cover)
+            *cover = album_cover(album, px);
+        return peek(album, px);
+    }
     ArtSource s;
     if (cover)
         *cover = CoverTile::None;
@@ -206,7 +211,7 @@ CoverTile TileCache::album_cover(uint32_t album, int px)
 void TileCache::ask(uint32_t album, int px, int rank)
 {
     ArtSource s;
-    if (!source(album, s))
+    if (mute_ || !source(album, s))
         return;
     uint64_t k = key(s, px);
     if (!map_.count(k))
@@ -241,6 +246,8 @@ void TileCache::note(const void* pane, uint64_t k, int64_t now)
 
 void TileCache::keep(const void* pane, const char* name, int64_t now, int64_t offset, bool still)
 {
+    if (mute_)
+        return;
     uint32_t d = draw_++;
     Pane* sp = log_info_on() ? &panes_[pane] : nullptr;
     size_t queued = 0;

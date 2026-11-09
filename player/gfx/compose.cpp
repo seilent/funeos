@@ -2,8 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <type_traits>
 #include <vector>
+
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
 
 #include "../core/prof.h"
 #include "pairs.h"
@@ -57,6 +62,44 @@ uint16_t over_ground(uint16_t d, uint16_t v, int m, uint32_t g, int a)
     }
     return pack565(out);
 }
+
+template <class F> struct MaskedPx;
+
+template <> struct MaskedPx<R565> {
+    uint32_t g;
+    int a;
+    bool q;
+    Over5 o5;
+
+    MaskedPx(uint32_t ground, int a256, bool motion)
+        : g(unpack565(pack565(ground))), a(a256), q(motion && a256 < 256), o5(pack565(ground), alpha5(a256))
+    {
+    }
+    [[gnu::always_inline]] uint16_t operator()(uint16_t d, uint16_t v, int m)
+    {
+        if (m < 255 && d != o5.k)
+            return edge(d, v, m);
+        if (a >= 256)
+            return v;
+        return q ? lerp565(d, v, o5.a5) : edge(d, v, m);
+    }
+    [[gnu::noinline]] uint16_t edge(uint16_t d, uint16_t v, int m)
+    {
+        return q ? o5(d, v, m) : over_ground(d, v, m, g, a);
+    }
+};
+
+template <> struct MaskedPx<X888> {
+    uint32_t key;
+    int a;
+    bool q;
+
+    MaskedPx(uint32_t ground, int a256, bool motion) : key(ground), a(a256), q(motion && a256 < 256) {}
+    uint32_t operator()(uint32_t d, uint32_t v, int m) const
+    {
+        return m >= 255 && a >= 256 ? v : q ? over_ground256q(d, v, m, key, a) : over_ground256(d, v, m, key, a);
+    }
+};
 
 template <class F, class L>
 void coverage_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, Rect p, fx scale,
@@ -155,8 +198,8 @@ void blend_scaled_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const S
         }
     } else {
         using T = typename F::T;
-        uint32_t g = F::unpack(F::pack(bg));
         T key = F::pack(bg);
+        MaskedPx<F> mp(bg, a, motion);
         Taps src_x(dst.w);
         for (int x = 0; x < dst.w; x++) {
             int sx = unscale(x, cx, inv);
@@ -177,10 +220,10 @@ void blend_scaled_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const S
                 if (m) {
                     if (m[sc]) {
                         if constexpr (std::is_same_v<F, R565>)
-                            row[x] = motion && a < 256 ? over_ground5(row[x], v, m[sc], key, alpha5(a))
-                                                       : over_ground(row[x], v, m[sc], g, a);
+                            row[x] = mp(row[x], v, m[sc]);
                         else
-                            row[x] = over_ground256(row[x], v, m[sc], key, a);
+                            row[x] = mp.q ? over_ground256q(row[x], v, m[sc], key, a)
+                                          : over_ground256(row[x], v, m[sc], key, a);
                     }
                     continue;
                 }
@@ -239,12 +282,385 @@ int map_range(const int* map, int c0, int c1, int s0, int s1, int& lo)
     return hi;
 }
 
+bool group_mask(const uint8_t* m, int x, int lw, bool aligned)
+{
+    if (aligned && x >= 0 && x + 4 <= lw)
+        return *(const PixPair*)(m + x) != 0;
+    for (int i = std::max(x, 0), e = std::min(x + 4, lw); i < e; i++)
+        if (m[i])
+            return true;
+    return false;
+}
+
+template <class T> bool group_px(const T* p, T key, int x, int lw)
+{
+    for (int i = std::max(x, 0), e = std::min(x + 4, lw); i < e; i++)
+        if (p[i] != key)
+            return true;
+    return false;
+}
+
+template <class T> int ink_groups(const T* p, const uint8_t* m, T key, int x0, int x1, int lw, int* out)
+{
+    int n = 0;
+    bool aligned = m && ((uintptr_t)m & 3) == 0;
+    for (int g = x0 >> 2, g1 = (x1 + 3) >> 2; g < g1; g++) {
+        if (!(m ? group_mask(m, 4 * g, lw, aligned) : group_px(p, key, 4 * g, lw)))
+            continue;
+        int a = std::max(4 * g, x0), b = std::min(4 * g + 4, x1);
+        if (n && out[2 * n - 1] >= a) {
+            out[2 * n - 1] = b;
+        } else {
+            out[2 * n] = a;
+            out[2 * n + 1] = b;
+            n++;
+        }
+    }
+    return n;
+}
+
+struct PairMemo {
+    uint32_t d = 0, v = 0, m = 0, r = 0;
+};
+
+struct Fade565 {
+    uint16_t k = 0;
+    int a5 = 0, miss = 0;
+};
+
+template <class Px>
+[[gnu::always_inline]] inline void pair565(uint16_t* d, int x, uint32_t vw, uint32_t mw, bool whole, Px& px,
+                                           PairMemo& c)
+{
+    if (whole && mw == 0xFFFF) {
+        *(PixPair*)(d + x) = vw;
+        return;
+    }
+    uint32_t dw = *(const PixPair*)(d + x);
+    if (dw != c.d || vw != c.v || mw != c.m) {
+        uint32_t lo = (mw & 0xFF) ? px((uint16_t)dw, (uint16_t)vw, (int)(mw & 0xFF)) : dw & 0xFFFF;
+        uint32_t hi = (mw >> 8) ? px((uint16_t)(dw >> 16), (uint16_t)(vw >> 16), (int)(mw >> 8)) : dw >> 16;
+        c = PairMemo{dw, vw, mw, lo | hi << 16};
+    }
+    *(PixPair*)(d + x) = c.r;
+}
+
+template <class Px>
+[[gnu::always_inline]] inline uint32_t fade_px(uint16_t d, uint16_t v, int m, const Fade565& f, Px& px)
+{
+    return m == 255 || d == f.k ? lerp565(d, v, f.a5) : px.edge(d, v, m);
+}
+
+template <class Px>
+[[gnu::always_inline]] inline void fade565(uint16_t* d, int x, uint32_t vw, uint32_t mw, Px& px, PairMemo& c,
+                                           Fade565& f)
+{
+    uint32_t dw = *(const PixPair*)(d + x);
+    bool on = f.miss < 4;
+    if (on && dw == c.d && vw == c.v && mw == c.m) {
+        *(PixPair*)(d + x) = c.r;
+        f.miss = 0;
+        return;
+    }
+    uint32_t lo = (mw & 0xFF) ? fade_px((uint16_t)dw, (uint16_t)vw, (int)(mw & 0xFF), f, px) : dw & 0xFFFF;
+    uint32_t hi = (mw >> 8) ? fade_px((uint16_t)(dw >> 16), (uint16_t)(vw >> 16), (int)(mw >> 8), f, px) : dw >> 16;
+    uint32_t r = lo | hi << 16;
+    if (on) {
+        c = PairMemo{dw, vw, mw, r};
+        f.miss++;
+    }
+    *(PixPair*)(d + x) = r;
+}
+
+template <bool Fade, class Px>
+[[gnu::always_inline]] inline void put565(uint16_t* d, int x, uint32_t vw, uint32_t mw, bool whole, Px& px,
+                                          PairMemo& c, Fade565& f)
+{
+    if constexpr (Fade)
+        fade565(d, x, vw, mw, px, c, f);
+    else
+        pair565(d, x, vw, mw, whole, px, c);
+}
+
+template <class Px>
+[[gnu::always_inline]] inline void one565(uint16_t* d, const uint16_t* l, const uint8_t* m, const int* sx, int ox,
+                                          int i, Px& px)
+{
+    int s = sx ? sx[i] : i + ox;
+    if (m[s])
+        d[i] = px(d[i], l[s], m[s]);
+}
+
+template <bool Fade, class Px>
+[[gnu::always_inline]] inline void two565(uint16_t* d, const uint16_t* l, const uint8_t* m, const int* sx, int ox,
+                                          int i, bool whole, Px& px, PairMemo& c, Fade565& f)
+{
+    int s0 = sx ? sx[i] : i + ox, s1 = sx ? sx[i + 1] : i + 1 + ox;
+    uint32_t mw = (uint32_t)m[s0] | (uint32_t)m[s1] << 8;
+    if (mw)
+        put565<Fade>(d, i, (uint32_t)l[s0] | (uint32_t)l[s1] << 16, mw, whole, px, c, f);
+}
+
+template <bool Fade, class Px>
+void span565(uint16_t* d, const uint16_t* l, const uint8_t* m, const int* sx, int ox, int lw, int x, int x1, Px& px,
+             PairMemo& c)
+{
+    bool whole = px.a >= 256;
+    Fade565 f{px.o5.k, px.o5.a5, 0};
+    if (x < x1 && ((uintptr_t)(d + x) & 2))
+        one565(d, l, m, sx, ox, x++, px);
+    if (sx) {
+        for (; x + 1 < x1; x += 2)
+            two565<Fade>(d, l, m, sx, ox, x, whole, px, c, f);
+    } else if (x + 1 < x1 && !((uintptr_t)(l + x + ox) & 2)) {
+        for (; x + 1 < x1; x += 2) {
+            uint32_t mw = (uint32_t)m[x + ox] | (uint32_t)m[x + ox + 1] << 8;
+            if (mw)
+                put565<Fade>(d, x, *(const PixPair*)(l + x + ox), mw, whole, px, c, f);
+        }
+    } else if (x + 1 < x1) {
+        if (x + ox < 1) {
+            two565<Fade>(d, l, m, sx, ox, x, whole, px, c, f);
+            x += 2;
+        }
+        if (x + 1 < x1) {
+            uint32_t w0 = *(const PixPair*)(l + x + ox - 1);
+            for (; x + 1 < x1 && x + ox + 2 < lw; x += 2) {
+                uint32_t w1 = *(const PixPair*)(l + x + ox + 1);
+                uint32_t mw = (uint32_t)m[x + ox] | (uint32_t)m[x + ox + 1] << 8;
+                if (mw)
+                    put565<Fade>(d, x, w0 >> 16 | w1 << 16, mw, whole, px, c, f);
+                w0 = w1;
+            }
+        }
+        for (; x + 1 < x1; x += 2)
+            two565<Fade>(d, l, m, sx, ox, x, whole, px, c, f);
+    }
+    if (x < x1)
+        one565(d, l, m, sx, ox, x, px);
+}
+
+template <int Mode, bool Flat>
+void solid565(uint16_t* d, const uint16_t* l, const int* sx, int ox, int x, int x1, int a, int a5)
+{
+    auto tex = [&](int i) -> uint32_t {
+        if constexpr (Flat)
+            return l[i + ox];
+        else
+            return l[sx[i]];
+    };
+    auto one = [&](uint16_t p, uint32_t v) -> uint32_t {
+        if constexpr (Mode == 1)
+            return lerp565(p, (uint16_t)v, a5);
+        else
+            return blend565(p, (uint16_t)v, a);
+    };
+    if constexpr (Mode == 0 && Flat) {
+        if (x < x1)
+            std::memcpy(d + x, l + x + ox, (size_t)(x1 - x) * sizeof(uint16_t));
+    } else if constexpr (Mode == 0) {
+        if (x < x1 && ((uintptr_t)(d + x) & 2)) {
+            d[x] = (uint16_t)tex(x);
+            x++;
+        }
+        for (; x + 1 < x1; x += 2)
+            *(PixPair*)(d + x) = tex(x) | tex(x + 1) << 16;
+        if (x < x1)
+            d[x] = (uint16_t)tex(x);
+    } else {
+        if (x < x1 && ((uintptr_t)(d + x) & 2)) {
+            d[x] = (uint16_t)one(d[x], tex(x));
+            x++;
+        }
+        for (; x + 1 < x1; x += 2) {
+            uint32_t dw = *(const PixPair*)(d + x);
+            *(PixPair*)(d + x) = one((uint16_t)dw, tex(x)) | one((uint16_t)(dw >> 16), tex(x + 1)) << 16;
+        }
+        if (x < x1)
+            d[x] = (uint16_t)one(d[x], tex(x));
+    }
+}
+
+int bit_next(const uint32_t* w, int g, int g1, bool set)
+{
+    while (g < g1) {
+        uint32_t v = (set ? w[g >> 5] : ~w[g >> 5]) >> (g & 31);
+        if (v)
+            return std::min(g1, g + __builtin_ctz(v));
+        g = (g | 31) + 1;
+    }
+    return g1;
+}
+
+template <class F, class Px>
+void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const SurfaceT<F, Rows>& dst, const int* sx,
+                 const int* sy, int xa, int xb, int ya, int yb, Px px, const MapsForms* fm)
+{
+    using T = typename F::T;
+    int e0 = sx[xa], e1 = sx[xb - 1] + 1;
+    bool flat = true, scan = e1 - e0 <= kMaxDim;
+    for (int x = xa + 1; x < xb; x++) {
+        flat = flat && sx[x] == sx[x - 1] + 1;
+        scan = scan && sx[x] >= sx[x - 1];
+    }
+    int ox = sx[xa] - xa, lo[kMaxDim + 1], runs[kMaxDim / 2 + 8], seg[3 * (kMaxDim / 4 + 8)];
+    if (scan)
+        for (int e = e0, x = xa; e <= e1; e++) {
+            while (x < xb && sx[x] < e)
+                x++;
+            lo[e - e0] = x;
+        }
+    InkGroups* ig = fm && scan ? fm->groups : nullptr;
+    bool rep = fm && fm->repeat;
+    int nr = 0, ns = 0, last = INT32_MIN, seen = 0, g0 = e0 >> 2, g1 = (e1 + 3) >> 2;
+    long inked = 0;
+    uint32_t r_in = 0, r_solid = 0, r_skip = 0;
+    MapsTally t;
+    PairMemo c;
+    auto put = [&](int a, int b, int kind) {
+        int x0 = lo[a - e0], x1 = lo[b - e0];
+        if (x0 >= x1)
+            return;
+        seg[3 * ns] = x0;
+        seg[3 * ns + 1] = x1;
+        seg[3 * ns + 2] = kind;
+        ns++;
+        r_in += (uint32_t)(x1 - x0);
+        r_solid += kind ? (uint32_t)(x1 - x0) : 0;
+    };
+    auto solid = [&](auto* d, const auto* l, int x0, int x1) {
+        if constexpr (std::is_same_v<F, R565>) {
+            int a = px.a, a5 = px.o5.a5;
+            if (a >= 256)
+                flat ? solid565<0, true>(d, l, sx, ox, x0, x1, a, a5) : solid565<0, false>(d, l, sx, ox, x0, x1, a, a5);
+            else if (px.q)
+                flat ? solid565<1, true>(d, l, sx, ox, x0, x1, a, a5) : solid565<1, false>(d, l, sx, ox, x0, x1, a, a5);
+            else
+                flat ? solid565<2, true>(d, l, sx, ox, x0, x1, a, a5) : solid565<2, false>(d, l, sx, ox, x0, x1, a, a5);
+        }
+    };
+    auto same = [&](const T* p, const T* q) {
+        for (int k = 0; k < ns; k++)
+            if (!std::equal(p + seg[3 * k], p + seg[3 * k + 1], q + seg[3 * k]))
+                return false;
+        return true;
+    };
+    auto span = [&](T* d, const T* l, const uint8_t* m, int x0, int x1) {
+        if constexpr (std::is_same_v<F, R565>) {
+            if (px.q)
+                span565<true>(d, l, m, flat ? nullptr : sx, ox, layer.w, x0, x1, px, c);
+            else
+                span565<false>(d, l, m, flat ? nullptr : sx, ox, layer.w, x0, x1, px, c);
+        } else {
+            for (int x = x0; x < x1; x++) {
+                int s = sx[x], mm = m[s];
+                if (mm)
+                    d[x] = px(d[x], l[s], mm);
+            }
+        }
+    };
+    for (int y = ya; y < yb; y++) {
+        int j = sy[y];
+        const T* l = layer.row(j);
+        const uint8_t* m = mask + layer.index(0, j);
+        T* d = dst.row(y);
+        if (j != last) {
+            last = j;
+            ns = 0;
+            r_in = r_solid = r_skip = 0;
+            if (ig) {
+                if (!ig->built[(size_t)j]) {
+                    ink_groups_row(*ig, j);
+                    t.builds++;
+                }
+                const uint32_t *ink = ig->ink(j), *sol = ig->solid(j);
+                int got = 0;
+                for (int g = bit_next(ink, g0, g1, true); g < g1;) {
+                    int e = bit_next(ink, g, g1, false);
+                    got += e - g;
+                    for (int k = g; k < e;) {
+                        bool s = sol[k >> 5] >> (k & 31) & 1;
+                        int n = bit_next(sol, k, e, !s);
+                        put(std::max(4 * k, e0), std::min(4 * n, e1), std::is_same_v<F, R565> && s ? 1 : 0);
+                        k = n;
+                    }
+                    g = bit_next(ink, e, g1, true);
+                }
+                r_skip = (uint32_t)(g1 - g0 - got);
+            } else if (scan) {
+                nr = ink_groups<T>(nullptr, m, T{}, e0, e1, layer.w, runs);
+                if (seen < 8) {
+                    for (int k = 0; k < nr; k++)
+                        inked += runs[2 * k + 1] - runs[2 * k];
+                    if (++seen == 8 && inked * 4 > 3L * 8 * (e1 - e0))
+                        scan = false;
+                }
+                int got = 0;
+                for (int k = 0; scan && k < nr; k++) {
+                    put(runs[2 * k], runs[2 * k + 1], 0);
+                    got += ((runs[2 * k + 1] - 1) >> 2) - (runs[2 * k] >> 2) + 1;
+                }
+                r_skip = scan ? (uint32_t)(g1 - g0 - got) : 0;
+            }
+            if (!scan) {
+                seg[0] = xa;
+                seg[1] = xb;
+                seg[2] = 0;
+                ns = 1;
+                r_in = (uint32_t)(xb - xa);
+            }
+        }
+        bool twin = rep && ns && y + 1 < yb && sy[y + 1] == j && same(d, dst.row(y + 1));
+        for (int k = 0; k < ns; k++) {
+            if constexpr (std::is_same_v<F, R565>) {
+                if (seg[3 * k + 2]) {
+                    solid(d, l, seg[3 * k], seg[3 * k + 1]);
+                    continue;
+                }
+            }
+            span(d, l, m, seg[3 * k], seg[3 * k + 1]);
+        }
+        t.rows += ig != nullptr;
+        t.inked += r_in;
+        t.solid += r_solid;
+        t.mixed += ig ? r_in - r_solid : 0;
+        t.skipped += r_skip;
+        if (twin) {
+            T* e = dst.row(y + 1);
+            for (int k = 0; k < ns; k++)
+                std::copy(d + seg[3 * k], d + seg[3 * k + 1], e + seg[3 * k]);
+            t.repeat++;
+            y++;
+        }
+    }
+    if (fm && fm->tally) {
+        MapsTally& o = *fm->tally;
+        o.rows += t.rows;
+        o.inked += t.inked;
+        o.solid += t.solid;
+        o.mixed += t.mixed;
+        o.skipped += t.skipped;
+        o.repeat += t.repeat;
+        o.builds += t.builds;
+    }
+}
+
 template <class F, class L>
 void rect_run(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, const int* sx, const int* sy,
-              int xa, int xb, int ya, int yb, uint32_t ground, int a, bool motion)
+              int xa, int xb, int ya, int yb, uint32_t ground, int a, bool motion, bool keyed = true,
+              const MapsForms* fm = nullptr)
 {
     using T = typename F::T;
     T key = F::pack(ground);
+    if constexpr (std::is_same_v<F, R565>)
+        if (mask && fm && fm->faint && motion && alpha5(a) == 0)
+            return;
+    if constexpr (std::is_same_v<L, Rows>) {
+        if (mask) {
+            masked_rows(layer, mask, dst, sx, sy, xa, xb, ya, yb, MaskedPx<F>(ground, a, motion), fm);
+            return;
+        }
+    }
     auto run = [&](auto px) {
         if constexpr (std::is_same_v<L, Rot>) {
             for (int x = xa; x < xb; x++) {
@@ -269,35 +685,28 @@ void rect_run(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F
             }
         }
     };
-    if (!mask) {
+    if (!mask && !keyed) {
+        run([&](T d, const T* l, const uint8_t*, int i) {
+            T v = l[i];
+            return a >= 256 ? v : F::blend(d, v, a);
+        });
+    } else if (!mask) {
         run([&](T d, const T* l, const uint8_t*, int i) {
             T v = l[i];
             return v == key ? d : a >= 256 ? v : F::blend(d, v, a);
         });
-    } else if constexpr (std::is_same_v<F, R565>) {
-        uint32_t g = unpack565(key);
-        int a5 = alpha5(a);
-        if (motion && a < 256)
-            run([&](T d, const T* l, const uint8_t* m, int i) {
-                int mm = m[i];
-                return mm ? over_ground5(d, l[i], mm, key, a5) : d;
-            });
-        else
-            run([&](T d, const T* l, const uint8_t* m, int i) {
-                int mm = m[i];
-                return mm ? over_ground(d, l[i], mm, g, a) : d;
-            });
     } else {
+        MaskedPx<F> mp(ground, a, motion);
         run([&](T d, const T* l, const uint8_t* m, int i) {
             int mm = m[i];
-            return !mm ? d : mm >= 255 && a >= 256 ? l[i] : over_ground256(d, l[i], mm, key, a);
+            return mm ? mp(d, l[i], mm) : d;
         });
     }
 }
 
 template <class F, class L>
 void rect_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect c, fx scale,
-               fx tx, fx ty, uint32_t ground, int a, bool motion)
+               fx tx, fx ty, uint32_t ground, int a, bool motion, bool keyed, const MapsForms* fm)
 {
     s = s.intersect(layer.rect());
     c = c.intersect(dst.rect());
@@ -309,12 +718,12 @@ void rect_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const S
     int yb = rect_taps(sy, c.y0, c.y1, s.y0, s.y1, ty, scale, ya);
     if (xa >= xb || ya >= yb)
         return;
-    rect_run(layer, mask, dst, sx.p, sy.p, xa, xb, ya, yb, ground, std::min(a, 256), motion);
+    rect_run(layer, mask, dst, sx.p, sy.p, xa, xb, ya, yb, ground, std::min(a, 256), motion, keyed, fm);
 }
 
 template <class F, class L>
 void maps_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect c,
-               const int* mx, const int* my, uint32_t ground, int a, bool motion)
+               const int* mx, const int* my, uint32_t ground, int a, bool motion, const MapsForms* fm)
 {
     s = s.intersect(layer.rect());
     c = c.intersect(dst.rect());
@@ -325,7 +734,418 @@ void maps_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const S
     int yb = map_range(my, c.y0, c.y1, s.y0, s.y1, ya);
     if (xa >= xb || ya >= yb)
         return;
-    rect_run(layer, mask, dst, mx, my, xa, xb, ya, yb, ground, std::min(a, 256), motion);
+    rect_run(layer, mask, dst, mx, my, xa, xb, ya, yb, ground, std::min(a, 256), motion, true, fm);
+}
+
+constexpr int kLinFrac = 5, kLinOne = 1 << kLinFrac;
+
+struct LinStep {
+    int64_t q = 0, r = 0, dq = 0, dr = 0, s = 1;
+
+    LinStep(int v, fx t, fx scale) : s(scale)
+    {
+        int64_t n = (((int64_t)v << kFxBits) + kHalf - t) * kLinOne, step = (int64_t)kOne * kLinOne;
+        q = floor_div(n, s);
+        r = n - q * s;
+        dq = step / s;
+        dr = step - dq * s;
+    }
+    void next()
+    {
+        q += dq;
+        r += dr;
+        if (r >= s) {
+            r -= s;
+            q++;
+        }
+    }
+};
+
+int lin_taps(int* tap, int c0, int c1, int s0, int s1, fx t, fx scale, int& lo)
+{
+    lo = c1;
+    int hi = c1;
+    int64_t q0 = (int64_t)s0 << kLinFrac, q1 = (int64_t)s1 << kLinFrac;
+    LinStep k(c0, t, scale);
+    for (int v = c0; v < c1 && k.q < q1; v++, k.next()) {
+        if (k.q < q0)
+            continue;
+        if (lo == c1)
+            lo = v;
+        hi = v + 1;
+        if (!tap)
+            continue;
+        int64_t p = k.q - kLinOne / 2;
+        int i = (int)(p >> kLinFrac);
+        int* e = tap + 3 * (v - c0);
+        e[0] = std::max(i, s0);
+        e[1] = std::min(i + 1, s1 - 1);
+        e[2] = (int)(p & (kLinOne - 1));
+    }
+    return hi;
+}
+
+bool lin_any(const uint8_t* m, int n)
+{
+    if (a >= b)
+        return;
+    if (!r.empty() && r.back() >= a) {
+        r.back() = std::max(r.back(), b);
+        return;
+    }
+    r.push_back(a);
+    r.push_back(b);
+}
+
+void join_runs(const std::vector<int>& a, const std::vector<int>& b, std::vector<int>& out)
+{
+    out.clear();
+    size_t i = 0, j = 0;
+    while (i < a.size() || j < b.size()) {
+        if (j >= b.size() || (i < a.size() && a[i] <= b[j])) {
+            add_run(out, a[i], a[i + 1]);
+            i += 2;
+        } else {
+            add_run(out, b[j], b[j + 1]);
+            j += 2;
+        }
+    }
+}
+
+template <class F> typename F::T key_over(typename F::T k, typename F::T c, int a, int a5)
+{
+    if constexpr (std::is_same_v<F, R565>)
+        return a >= 256 ? c : lerp565(k, c, a5);
+    else
+        return a >= 256 ? c : blend_px(k, c, a);
+}
+
+template <class F> typename F::T band_over(typename F::T d, typename F::T c, int m, typename F::T key, int a, int a5)
+{
+    if constexpr (std::is_same_v<F, R565>)
+        return m >= 255 ? lerp565(d, c, a5) : over_ground5q(d, c, m, key, a5);
+    else
+        return m >= 255 && a >= 256 ? c : over_ground256q(d, c, m, key, a);
+}
+
+template <class F>
+typename F::T lin_over(typename F::T d, typename F::T v, int m, typename F::T key, uint32_t g, int a, int a5)
+{
+    if constexpr (std::is_same_v<F, R565>) {
+        if (d == key)
+            return a >= 256 ? v : lerp565(d, v, a5);
+        return a < 256 ? over_ground5(d, v, m, key, a5) : over_ground(d, v, m, g, a);
+    } else {
+        return blend_px(g, Ln::fold(q), a);
+    }
+}
+
+#if defined(__aarch64__)
+int lin_pass_a(const uint64_t* S0, const uint64_t* S1, const uint8_t* m0, const uint8_t* m1, uint64_t* V, uint16_t* Mv,
+               int i, int i1, int fy)
+{
+    int16x8_t f = vdupq_n_s16((int16_t)fy), r = vdupq_n_s16(16);
+    uint16x8_t w0 = vdupq_n_u16((uint16_t)(kLinOne - fy)), w1 = vdupq_n_u16((uint16_t)fy);
+    for (; i + 8 <= i1; i += 8) {
+        for (int k = 0; k < 8; k += 2) {
+            int16x8_t a = vreinterpretq_s16_u16(vld1q_u16((const uint16_t*)(S0 + i + k)));
+            int16x8_t b = vreinterpretq_s16_u16(vld1q_u16((const uint16_t*)(S1 + i + k)));
+            int16x8_t v = vaddq_s16(vaddq_s16(vshlq_n_s16(a, 5), vmulq_s16(vsubq_s16(b, a), f)), r);
+            vst1q_u16((uint16_t*)(V + i + k), vreinterpretq_u16_s16(vshrq_n_s16(v, 5)));
+        }
+        uint16x8_t k0 = vmovl_u8(vld1_u8(m0 + i)), k1 = vmovl_u8(vld1_u8(m1 + i));
+        vst1q_u16(Mv + i, vmlaq_u16(vmulq_u16(k0, w0), k1, w1));
+    }
+    return i;
+}
+#endif
+
+template <class F, class L>
+void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect c, fx scale,
+                 fx tx, fx ty, uint32_t ground, int a, LinearScratch& sc, const InkRowsT<F, L>* ink,
+                 const typename F::T* under, const uint8_t* fill)
+{
+    using T = typename F::T;
+    s = s.intersect(layer.rect());
+    c = c.intersect(dst.rect());
+    if (s.empty() || c.empty() || a <= 0 || scale <= 0)
+        return;
+    a = std::min(a, 256);
+    sc.cols.resize((size_t)(c.x1 - c.x0) * 3);
+    sc.rows.resize((size_t)(c.y1 - c.y0) * 3);
+    int xa = 0, ya = 0;
+    int xb = lin_taps(sc.cols.data(), c.x0, c.x1, s.x0, s.x1, tx, scale, xa);
+    int yb = lin_taps(sc.rows.data(), c.y0, c.y1, s.y0, s.y1, ty, scale, ya);
+    if (xa >= xb || ya >= yb)
+        return;
+    int w = xb - xa, s0 = s.x0, s1 = s.x1, span = s1 - s0;
+    const int* col = sc.cols.data() + 3 * (xa - c.x0);
+    sc.taps.resize((size_t)w);
+    uint32_t* tp = sc.taps.data();
+    for (int x = 0; x < w; x++) {
+        const int* e = col + 3 * x;
+        tp[x] = (uint32_t)(e[0] - s0) | (uint32_t)(e[1] - e[0]) << 16 | (uint32_t)e[2] << 24;
+    }
+    sc.at.resize((size_t)(2 * (span + 1)));
+    int *lo = sc.at.data(), *hi = lo + span + 1;
+    for (int i = 0, x = 0; i <= span; i++) {
+        while (x < w && (int)(tp[x] & 0xFFFF) < i)
+            x++;
+        lo[i] = x;
+    }
+    for (int i = 0, x = 0; i <= span; i++) {
+        while (x < w && (int)(tp[x] & 0xFFFF) + (int)(tp[x] >> 16 & 1) < i)
+            x++;
+        hi[i] = x;
+    }
+    T key = F::pack(ground);
+    W kw = Ln::spread(key);
+    for (int b = 0; b < 2; b++) {
+        sc.h[b].assign((size_t)w, kh);
+        sc.m[b].assign((size_t)w, 0);
+    }
+    int held[2] = {INT32_MIN, INT32_MIN};
+    uint64_t ink[2] = {0, 0};
+    auto fill = [&](int b, int j) {
+        size_t at = layer.index(0, j);
+        const T* p = layer.px + at;
+        const uint8_t* m = mask ? mask + at : nullptr;
+        uint64_t got = 0;
+        for (int k = 0; k < nk; k++) {
+            int x0 = s.x0 + k * size, x1 = std::min(x0 + size, s.x1);
+            bool any = m ? lin_any(m + x0, x1 - x0) : false;
+            for (int x = x0; !m && x < x1 && !any; x++)
+                any = p[x] != key;
+            got |= (uint64_t)any << k;
+        }
+        uint64_t* h = sc.h[b].data();
+        uint16_t* hm = sc.m[b].data();
+        for (uint64_t o = ink[b] & ~got; o; o &= o - 1) {
+            int k = __builtin_ctzll(o);
+            for (int x = kx0[k]; x < kx1[k]; x++) {
+                h[x] = kh;
+                hm[x] = 0;
+            }
+            return;
+        }
+        if (!scan) {
+            put(s0, s1);
+            return;
+        }
+        int* g = sc.segs.data();
+        int n = ink_groups<T>(p, m, key, s0, s1, layer.w, g);
+        for (int k = 0; k < n; k++)
+            put(g[2 * k], g[2 * k + 1]);
+        if (seen < 8) {
+            for (int k = 0; k < n; k++)
+                inked += g[2 * k + 1] - g[2 * k];
+            if (++seen == 8 && inked * 4 > 3L * 8 * span)
+                scan = false;
+        }
+    };
+    int a5 = alpha5(a);
+    T dg = key;
+    bool dbuilt = false;
+    W dt[256];
+    for (int y = ya; y < yb; y++) {
+        const int* e = sc.rows.data() + 3 * (y - c.y0);
+        int j0 = e[0], j1 = e[1], fy = j0 == j1 ? 0 : e[2];
+        int b0 = held[0] == j0 ? 0 : held[1] == j0 ? 1 : -1;
+        if (b0 < 0) {
+            b0 = held[0] == j1 ? 1 : 0;
+            load(b0, j0);
+        }
+        int b1 = b0;
+        if (fy) {
+            b1 = held[0] == j1 ? 0 : held[1] == j1 ? 1 : -1;
+            if (b1 < 0) {
+                b1 = 1 - b0;
+                load(b1, j1);
+            }
+        }
+        const std::vector<int>* U = &sc.runs[b0];
+        if (fy) {
+            join_runs(sc.runs[b0], sc.runs[b1], sc.join);
+            U = &sc.join;
+        }
+        T G = under ? under[y] : key;
+        bool gr = G != key, fr = fill && under && fill[y];
+        if (U->empty()) {
+            if (fr)
+                fill_px(dst.row(y) + xa, G, w);
+            continue;
+        const uint64_t *h0 = sc.h[b0].data(), *h1 = sc.h[b1].data();
+        const uint16_t *m0 = sc.m[b0].data(), *m1 = sc.m[b1].data();
+        T* d = dst.row(y) + xa;
+        int done = 0;
+        for (; any; any &= any - 1) {
+            int k = __builtin_ctzll(any);
+            for (int x = std::max(kx0[k], done); x < kx1[k]; x++) {
+                int m = (m0[x] * (kLinOne - fy) + m1[x] * fy + 512) >> 10;
+                if (m)
+                    d[x] = lin_over<F>(d[x], lin_fold<T>(h0[x], h1[x], fy), m, key, g, a, a5);
+            }
+            for (; x < x1; x++)
+                px(x);
+        }
+    }
+}
+
+template <class F, class L>
+bool fuse_impl(const RowSet<F, L>& under, const RowSet<F, L>& over, const SurfaceT<F, L>& dst, Rect clip,
+               const typename F::T* ground, LinearScratch& sc)
+{
+    using T = typename F::T;
+    using Run = typename InkRowsT<F, L>::Run;
+    clip = clip.intersect(dst.rect());
+    if (clip.empty() || !ground)
+        return false;
+    const RowSet<F, L>* set[2] = {&under, &over};
+    bool live[2] = {false, false}, tab[2] = {false, false};
+    int emin[2] = {0, 0}, emax[2] = {0, 0}, qbase[2] = {0, 0}, nq[2] = {0, 0}, ibase[2] = {0, 0}, wide = 8;
+    sc.quads.clear();
+    sc.at.clear();
+    for (int k = 0; k < 2; k++) {
+        const RowSet<F, L>& r = *set[k];
+        if (r.n <= 0 || r.a <= 0)
+            continue;
+        if (!r.map_x || !r.map_y || !r.src || !r.mask)
+            return false;
+        for (int i = 0; i < r.n; i++)
+            for (int q = i + 1; q < r.n; q++)
+                if (!r.src[i].intersect(r.src[q]).empty())
+                    return false;
+        for (int x = clip.x0 + 1; x < clip.x1; x++)
+            if (r.map_x[x] < r.map_x[x - 1])
+                return false;
+        live[k] = true;
+        tab[k] = r.ink && r.ink->matches(r.s, r.mask, r.key, r.gen);
+        emin[k] = r.map_x[clip.x0];
+        emax[k] = r.map_x[clip.x1 - 1] + 1;
+        wide = std::max(wide, r.s.w / 2 + 8);
+        qbase[k] = (int)sc.quads.size() / 6;
+        for (int i = 0; i < r.n; i++) {
+            Rect s = r.src[i].intersect(r.s.rect());
+            if (s.empty())
+                continue;
+            int x0 = 0, x1 = map_range(r.map_x, clip.x0, clip.x1, s.x0, s.x1, x0);
+            if (x0 >= x1)
+                continue;
+            const int rec[6] = {x0, x1, s.x0, s.x1, s.y0, s.y1};
+            size_t at = (size_t)qbase[k] * 6;
+            while (at < sc.quads.size() && sc.quads[at] <= x0)
+                at += 6;
+            sc.quads.insert(sc.quads.begin() + (std::ptrdiff_t)at, rec, rec + 6);
+            nq[k]++;
+        }
+        ibase[k] = (int)sc.at.size();
+        for (int e = emin[k], x = clip.x0; e <= emax[k]; e++) {
+            while (x < clip.x1 && r.map_x[x] < e)
+                x++;
+            sc.at.push_back(x);
+        }
+    }
+    sc.cols.resize((size_t)wide);
+    auto collect = [&](int k, int y, std::vector<int>& out, bool typed) {
+        out.clear();
+        if (!live[k])
+            return -1;
+        const RowSet<F, L>& r = *set[k];
+        int j = r.map_y[y], got = -1;
+        const int* inv = sc.at.data() + ibase[k];
+        for (int q = 0; q < nq[k]; q++) {
+            const int* qd = sc.quads.data() + 6 * (qbase[k] + q);
+            if (j < qd[4] || j >= qd[5])
+                continue;
+            got = j;
+            int a0 = std::max(qd[2], emin[k]), a1 = std::min(qd[3], emax[k]);
+            auto emit = [&](int e0, int e1, int m, T v) {
+                e0 = std::max(e0, a0);
+                e1 = std::min(e1, a1);
+                if (e0 >= e1)
+                    return;
+                int x0 = std::max(inv[e0 - emin[k]], qd[0]), x1 = std::min(inv[e1 - emin[k]], qd[1]);
+                if (x0 >= x1)
+                    return;
+                out.push_back(x0);
+                out.push_back(x1);
+                if (typed) {
+                    out.push_back(m);
+                    out.push_back((int)(uint32_t)v);
+                }
+            };
+            const Run* tr = nullptr;
+            int tn = 0;
+            if (tab[k] && r.ink->row(j, tr, tn)) {
+                for (int i = 0; i < tn; i++)
+                    emit(tr[i].x0, tr[i].x1, tr[i].m, tr[i].v);
+            } else if (a0 < a1) {
+                int* g = sc.cols.data();
+                int n = ink_groups<T>(nullptr, r.mask + r.s.index(0, j), T{}, a0, a1, r.s.w, g);
+                for (int i = 0; i < n; i++)
+                    emit(g[2 * i], g[2 * i + 1], 0, T{});
+            }
+        }
+        return got;
+    };
+    MaskedPx<F> pu(under.key, std::min(under.a, 256), true), po(over.key, std::min(over.a, 256), true);
+    T fg = 0, fv = 0, fr = 0;
+    int fm = -1;
+    for (int y = clip.y0; y < clip.y1; y++) {
+        T g = ground[y];
+        T* d = dst.row(y);
+        int ju = collect(0, y, sc.join, false), jo = collect(1, y, sc.segs, true);
+        const int *U = sc.join.data(), *O = sc.segs.data();
+        int nu = (int)sc.join.size() / 2, no = (int)sc.segs.size() / 4, iu = 0, io = 0;
+        const T* lu = ju >= 0 ? under.s.row(ju) : nullptr;
+        const T* lo = jo >= 0 ? over.s.row(jo) : nullptr;
+        const uint8_t* mu = ju >= 0 ? under.mask + under.s.index(0, ju) : nullptr;
+        const uint8_t* mo = jo >= 0 ? over.mask + over.s.index(0, jo) : nullptr;
+        for (int x = clip.x0; x < clip.x1;) {
+            while (iu < nu && U[2 * iu + 1] <= x)
+                iu++;
+            while (io < no && O[4 * io + 1] <= x)
+                io++;
+            bool inu = iu < nu && U[2 * iu] <= x, ino = io < no && O[4 * io] <= x;
+            int nb = clip.x1;
+            if (iu < nu)
+                nb = std::min(nb, inu ? U[2 * iu + 1] : U[2 * iu]);
+            if (io < no)
+                nb = std::min(nb, ino ? O[4 * io + 1] : O[4 * io]);
+            int om = ino ? O[4 * io + 2] : 0;
+            T ov = ino ? (T)(uint32_t)O[4 * io + 3] : T{};
+            if (!inu && !ino) {
+                fill_px(d + x, g, nb - x);
+            } else if (!inu && om) {
+                if (g != fg || ov != fv || om != fm) {
+                    fg = g;
+                    fv = ov;
+                    fm = om;
+                    fr = po(g, ov, om);
+                }
+                fill_px(d + x, fr, nb - x);
+            } else {
+                for (int i = x; i < nb; i++) {
+                    T v = g;
+                    if (inu) {
+                        int e = under.map_x[i], mm = mu[e];
+                        if (mm)
+                            v = pu(v, lu[e], mm);
+                    }
+                    if (ino && om) {
+                        v = po(v, ov, om);
+                    } else if (ino) {
+                        int e = over.map_x[i], mm = mo[e];
+                        if (mm)
+                            v = po(v, lo[e], mm);
+                    }
+                    d[i] = v;
+                }
+            }
+            x = nb;
+        }
+    }
+    return true;
 }
 
 template <class F, class L>
@@ -1543,12 +2363,303 @@ void scale_taps(int* out, int n, fx t, fx scale)
         out[v] = k.i;
 }
 
+Rect linear_span(Rect src, Rect clip, fx scale, fx tx, fx ty)
+{
+    if (src.empty() || clip.empty() || scale <= 0)
+        return {};
+    int xa = 0, ya = 0;
+    int xb = lin_taps(nullptr, clip.x0, clip.x1, src.x0, src.x1, tx, scale, xa);
+    int yb = lin_taps(nullptr, clip.y0, clip.y1, src.y0, src.y1, ty, scale, ya);
+    if (xa >= xb || ya >= yb)
+        return {};
+    return {xa, ya, xb, yb};
+}
+
+void ink_groups_row(InkGroups& g, int j)
+{
+    const uint8_t* m = g.mask + (size_t)j * g.stride;
+    uint32_t* ink = g.bits.data() + (size_t)j * 2 * (size_t)g.words;
+    uint32_t* solid = ink + g.words;
+    std::fill_n(ink, 2 * g.words, 0u);
+    bool aligned = ((uintptr_t)m & 3) == 0;
+    for (int k = 0, n = (g.w + 3) >> 2; k < n; k++) {
+        int x = 4 * k;
+        bool any = false, full = true;
+        if (aligned && x + 4 <= g.w) {
+            uint32_t v = *(const PixPair*)(m + x);
+            any = v != 0;
+            full = v == 0xFFFFFFFFu;
+        } else {
+            for (int i = x, e = std::min(x + 4, g.w); i < e; i++) {
+                any = any || m[i];
+                full = full && m[i] == 255;
+            }
+        }
+        ink[k >> 5] |= (uint32_t)any << (k & 31);
+        solid[k >> 5] |= (uint32_t)full << (k & 31);
+    }
+    g.built[(size_t)j] = 1;
+}
+
 template <class F, class L>
 void blend_scaled_maps(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,
-                       const int* map_x, const int* map_y, uint32_t ground, int a, bool motion)
+                       const int* map_x, const int* map_y, uint32_t ground, int a, bool motion, const MapsForms* forms)
 {
     prof::Scope ps(prof::BlendScaled);
-    maps_impl(layer, mask, src, dst, clip, map_x, map_y, ground, a, motion);
+    maps_impl(layer, mask, src, dst, clip, map_x, map_y, ground, a, motion, forms);
+}
+
+template <class F, class L>
+void blend_scaled_linear(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst,
+                         Rect clip, fx scale, fx tx, fx ty, uint32_t ground, int a, LinearScratch& sc,
+                         const typename InkRowsT<F, L>::Self* ink, const typename F::T* under, const uint8_t* fill)
+{
+    static_assert(std::is_same_v<L, Rows>, "the linear kernel reads rows");
+    prof::Scope ps(prof::BlendScaledLinear);
+    linear_impl(layer, mask, src, dst, clip, scale, tx, ty, ground, a, sc);
+}
+
+namespace {
+
+struct Mix565 {
+    uint32_t w0, w1, w2, kb, kg, kr;
+
+    Mix565(uint16_t k, int k0, int a0, int a1, int a2)
+        : w0((uint32_t)a0), w1((uint32_t)a1), w2((uint32_t)a2),
+          kb(((uint32_t)(k & 31) * (uint32_t)k0 + 128) * 0x10001u),
+          kg(((uint32_t)(k >> 5 & 63) * (uint32_t)k0 + 128) * 0x10001u),
+          kr(((uint32_t)(k >> 11) * (uint32_t)k0 + 128) * 0x10001u)
+    {
+    }
+    uint32_t two(uint32_t p, uint32_t q) const
+    {
+        auto lane = [&](int sh, uint32_t f, uint32_t k) {
+            return ((p >> sh & f) * w0 + (q >> sh & f) * w1 + k) >> 8 & f;
+        };
+        return lane(0, 0x001F001Fu, kb) | lane(5, 0x003F003Fu, kg) << 5 | lane(11, 0x001F001Fu, kr) << 11;
+    }
+    uint32_t three(uint32_t p, uint32_t q, uint32_t v) const
+    {
+        auto lane = [&](int sh, uint32_t f, uint32_t k) {
+            return ((p >> sh & f) * w0 + (q >> sh & f) * w1 + (v >> sh & f) * w2 + k) >> 8 & f;
+        };
+        return lane(0, 0x001F001Fu, kb) | lane(5, 0x003F003Fu, kg) << 5 | lane(11, 0x001F001Fu, kr) << 11;
+    }
+};
+
+int run_w1(int a1, int a2) { return (a1 * (256 - a2) + 128) >> 8; }
+
+struct Run565 {
+    uint16_t key;
+    bool pre, mixed;
+    Blend565 f1;
+    Mix565 m;
+    uint32_t keys = 0;
+
+    Run565(uint16_t k, int a1, int a2, bool mix)
+        : key(k), pre(a1 < 256 && !mix), mixed(mix), f1(k, 256 - a1),
+          m(mix ? Mix565(k, 256 - run_w1(a1, a2) - a2, run_w1(a1, a2), a2, 0) : Mix565(k, 0, 256 - a2, a2, 0))
+    {
+    }
+    uint32_t pair(uint32_t g1, uint32_t g2)
+    {
+        uint32_t c = pre ? f1.pair(g1) : g1, w = m.two(c, g2);
+        bool lo = (g2 & 0xFFFFu) == key, hi = (g2 >> 16) == key;
+        if (lo || hi) {
+            uint32_t u = mixed ? f1.pair(g1) : c;
+            if (lo)
+                w = (w & 0xFFFF0000u) | (u & 0xFFFFu);
+            if (hi)
+                w = (w & 0xFFFFu) | (u & 0xFFFF0000u);
+            keys += (uint32_t)lo + (uint32_t)hi;
+        }
+        return w;
+    }
+    uint16_t one(uint16_t g1, uint16_t g2)
+    {
+        uint32_t c = pre || (mixed && g2 == key) ? f1.pair(g1) : g1;
+        if (g2 == key) {
+            keys++;
+            return (uint16_t)c;
+        }
+        return (uint16_t)m.two(c, g2);
+    }
+};
+
+struct Join565 {
+    Mix565 j, jf;
+    MaskedPx<R565> mp;
+    const int* mx = nullptr;
+    const uint16_t* v = nullptr;
+    const uint8_t* m = nullptr;
+
+    Join565(const Mix565& all, const Mix565& under, uint32_t key, int a) : j(all), jf(under), mp(key, a, true) {}
+    uint16_t one(Run565& k, uint16_t g1, uint16_t g2, int x)
+    {
+        int s = mx[x], mm = m[s];
+        if (mm == 255) {
+            if (g2 == k.key) {
+                k.keys++;
+                return (uint16_t)jf.two(g1, v[s]);
+            }
+            return (uint16_t)j.three(g1, g2, v[s]);
+        }
+        uint16_t c = k.one(g1, g2);
+        return mm ? mp(c, v[s], mm) : c;
+    }
+};
+
+bool odd_pair(const uint16_t* d, const uint16_t* p, const uint16_t* q)
+{
+    return (((uintptr_t)d ^ (uintptr_t)p) | ((uintptr_t)d ^ (uintptr_t)q)) & 2;
+}
+
+void run_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, Run565& k)
+{
+    if (odd_pair(d + x, p + x, q + x)) {
+        for (; x < x1; x++)
+            d[x] = k.one(p[x], q[x]);
+        return;
+    }
+    if (x < x1 && ((uintptr_t)(d + x) & 2)) {
+        d[x] = k.one(p[x], q[x]);
+        x++;
+    }
+    for (; x + 1 < x1; x += 2)
+        *(PixPair*)(d + x) = k.pair(*(const PixPair*)(p + x), *(const PixPair*)(q + x));
+    if (x < x1)
+        d[x] = k.one(p[x], q[x]);
+}
+
+void join_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, Run565& k, Join565& b)
+{
+    bool odd = odd_pair(d + x, p + x, q + x);
+    if (!odd && x < x1 && ((uintptr_t)(d + x) & 2)) {
+        d[x] = b.one(k, p[x], q[x], x);
+        x++;
+    }
+    for (; !odd && x + 1 < x1; x += 2) {
+        int s0 = b.mx[x], s1 = b.mx[x + 1];
+        if (!b.m[s0] && !b.m[s1]) {
+            *(PixPair*)(d + x) = k.pair(*(const PixPair*)(p + x), *(const PixPair*)(q + x));
+            continue;
+        }
+        if (b.m[s0] != 255 || b.m[s1] != 255) {
+            d[x] = b.one(k, p[x], q[x], x);
+            d[x + 1] = b.one(k, p[x + 1], q[x + 1], x + 1);
+            continue;
+        }
+        uint32_t g1 = *(const PixPair*)(p + x), g2 = *(const PixPair*)(q + x);
+        uint32_t v = (uint32_t)b.v[s0] | (uint32_t)b.v[s1] << 16, w = b.j.three(g1, g2, v);
+        bool lo = (g2 & 0xFFFFu) == k.key, hi = (g2 >> 16) == k.key;
+        if (lo || hi) {
+            uint32_t u = b.jf.two(g1, v);
+            if (lo)
+                w = (w & 0xFFFF0000u) | (u & 0xFFFFu);
+            if (hi)
+                w = (w & 0xFFFFu) | (u & 0xFFFF0000u);
+            k.keys += (uint32_t)lo + (uint32_t)hi;
+        }
+        *(PixPair*)(d + x) = w;
+    }
+    for (; x < x1; x++)
+        d[x] = b.one(k, p[x], q[x], x);
+}
+
+GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<R565, Rows>& g,
+                      const GroundBandT<R565, Rows>* band)
+{
+    GroundRunCount out;
+    uint16_t key = pack565(g.key);
+    int a1 = std::clamp(g.a[0], 0, 256), a2 = std::clamp(g.a[1], 0, 256), n = c.x1 - c.x0;
+    if (g.n == 1) {
+        Blend565 f1(key, 256 - a1);
+        for (int y = c.y0; y < c.y1; y++) {
+            if (a1 >= 256)
+                copy_px(dst.row(y) + c.x0, g.s[0].row(y) + c.x0, n);
+            else
+                f1.span(dst.row(y) + c.x0, g.s[0].row(y) + c.x0, n);
+        }
+        return out;
+    }
+    bool mixed = g.bound && a1 < 256;
+    Run565 k(key, a1, a2, mixed);
+    int ba = band ? std::clamp(band->a, 0, 256) : 0, wb = 8 * alpha5(ba), s = 256 - wb;
+    int w1 = mixed ? run_w1(a1, a2) : 256 - a2;
+    int u2 = (a2 * s + 128) >> 8, u12 = ((w1 + a2) * s + 128) >> 8, v1 = (a1 * s + 128) >> 8;
+    Join565 b(Mix565(key, s - u12, u12 - u2, u2, wb), Mix565(key, s - v1, v1, wb, 0), band ? band->key : 0, ba);
+    int xa = c.x1, xb = c.x1, ya = c.y1, yb = c.y1;
+    if (band && g.bound && ba > 0 && band->mask && band->map_x && band->map_y) {
+        Rect bc = band->clip.intersect(c), bs = band->src.intersect(band->s.rect());
+        if (!bc.empty() && !bs.empty()) {
+            xb = map_range(band->map_x, bc.x0, bc.x1, bs.x0, bs.x1, xa);
+            yb = map_range(band->map_y, bc.y0, bc.y1, bs.y0, bs.y1, ya);
+        }
+        b.mx = band->map_x;
+    }
+    bool join = xa < xb && ya < yb;
+    for (int y = c.y0; y < c.y1; y++) {
+        uint16_t* d = dst.row(y);
+        const uint16_t *p = g.s[0].row(y), *q = g.s[1].row(y);
+        if (!join || y < ya || y >= yb) {
+            run_seg(d, p, q, c.x0, c.x1, k);
+            continue;
+        }
+        int sy = band->map_y[y];
+        b.v = band->s.row(sy);
+        b.m = band->mask + band->s.index(0, sy);
+        run_seg(d, p, q, c.x0, xa, k);
+        join_seg(d, p, q, xa, xb, k, b);
+        run_seg(d, p, q, xb, c.x1, k);
+        out.joined++;
+    }
+    out.mixed = mixed ? (uint32_t)(c.y1 - c.y0) : 0;
+    out.key = k.keys;
+    return out;
+}
+
+GroundRunCount run888(const SurfaceT<X888, Rows>& dst, Rect c, const GroundRunT<X888, Rows>& g)
+{
+    GroundRunCount out;
+    int a1 = std::clamp(g.a[0], 0, 256), a2 = std::clamp(g.a[1], 0, 256), n = c.x1 - c.x0;
+    for (int y = c.y0; y < c.y1; y++) {
+        uint32_t* d = dst.row(y) + c.x0;
+        const uint32_t* p = g.s[0].row(y) + c.x0;
+        if (g.n == 1 && a1 >= 256) {
+            copy_px(d, p, n);
+        } else if (g.n == 1) {
+            for (int i = 0; i < n; i++)
+                d[i] = blend_px(g.key, p[i], a1);
+        } else {
+            const uint32_t* q = g.s[1].row(y) + c.x0;
+            for (int i = 0; i < n; i++) {
+                uint32_t u = a1 >= 256 ? p[i] : blend_px(g.key, p[i], a1);
+                if (q[i] == g.key)
+                    out.key++;
+                d[i] = q[i] == g.key ? u : a2 >= 256 ? q[i] : blend_px(u, q[i], a2);
+            }
+        }
+    }
+    return out;
+}
+
+}
+
+template <class F, class L>
+GroundRunCount ground_run(const SurfaceT<F, L>& dst, Rect clip, const GroundRunT<F, L>& g,
+                          [[maybe_unused]] const GroundBandT<F, L>* band)
+{
+    static_assert(std::is_same_v<L, Rows>, "the ground run reads rows");
+    prof::Scope ps(prof::Ground);
+    Rect c = clip.intersect(dst.rect());
+    for (int k = 0; k < g.n && k < 2; k++)
+        c = c.intersect(g.s[k].rect());
+    if (c.empty() || g.n < 1 || g.n > 2)
+        return {};
+    if constexpr (std::is_same_v<F, R565>)
+        return run565(dst, c, g, band);
+    else
+        return run888(dst, c, g);
 }
 
 template <class F, class L>
@@ -1585,10 +2696,10 @@ void blend_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const Surfac
 
 template <class F, class L>
 void blend_scaled_rect(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,
-                       fx scale, fx tx, fx ty, uint32_t ground, int a, bool motion)
+                       fx scale, fx tx, fx ty, uint32_t ground, int a, bool motion, bool keyed, const MapsForms* forms)
 {
     prof::Scope ps(prof::BlendScaled);
-    rect_impl(layer, mask, src, dst, clip, scale, tx, ty, ground, a, motion);
+    rect_impl(layer, mask, src, dst, clip, scale, tx, ty, ground, a, motion, keyed, forms);
 }
 
 template <class F, class L>
@@ -1808,6 +2919,43 @@ void mix(const SurfaceT<F, L>& under, const SurfaceT<F, L>& over, const SurfaceT
     }
 }
 
+namespace {
+
+void band565(Blend565& k, uint16_t* d, const uint16_t* s, int n, int sx, int lw)
+{
+    if (!(((uintptr_t)d ^ (uintptr_t)s) & 2)) {
+        k.span(d, s, n);
+        return;
+    }
+    Blend565 c = k;
+    int i = 0;
+    if ((uintptr_t)d & 2)
+        d[i++] = c.one(s[0]);
+    if (i + 1 < n && sx + i < 1) {
+        *(PixPair*)(d + i) = (uint32_t)c.one(s[i]) | (uint32_t)c.one(s[i + 1]) << 16;
+        i += 2;
+    }
+    if (i + 1 < n && sx + i + 2 < lw) {
+        uint32_t w0 = *(const PixPair*)(s + i - 1);
+        for (; i + 1 < n && sx + i + 2 < lw; i += 2) {
+            uint32_t w1 = *(const PixPair*)(s + i + 1);
+            uint32_t w = w0 >> 16 | w1 << 16;
+            if (w != c.lw) {
+                c.lw = w;
+                c.lr = c.pair(w);
+            }
+            *(PixPair*)(d + i) = c.lr;
+            w0 = w1;
+        }
+    }
+    for (; i < n; i++)
+        d[i] = c.one(s[i]);
+    k.lw = c.lw;
+    k.lr = c.lr;
+}
+
+}
+
 template <class F, class L>
 void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, int dx, int a)
 {
@@ -1816,6 +2964,8 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
     if (b.empty() || a <= 0)
         return;
     if constexpr (std::is_same_v<L, Rot>) {
+        (void)g;
+        (void)ext;
         for (int x = b.x0; x < b.x1; x++) {
             int sx = x - dx;
             if (sx < 0 || sx >= layer.w)
@@ -1834,14 +2984,56 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
         int x0 = std::max(b.x0, dx), x1 = std::min(b.x1, layer.w + dx);
         if (x1 <= x0)
             return;
-        for (int y = b.y0; y < b.y1; y++) {
-            const T* s = layer.row(y) + x0 - dx;
-            T* d = dst.row(y) + x0;
-            if (a >= 256)
-                copy_px(d, s, x1 - x0);
-            else
-                for (int i = 0; i < x1 - x0; i++)
-                    d[i] = F::blend(d[i], s[i], a);
+        if (!g) {
+            for (int y = b.y0; y < b.y1; y++) {
+                const T* s = layer.row(y) + x0 - dx;
+                T* d = dst.row(y) + x0;
+                if (a >= 256)
+                    copy_px(d, s, x1 - x0);
+                else
+                    for (int i = 0; i < x1 - x0; i++)
+                        d[i] = F::blend(d[i], s[i], a);
+            }
+            return;
+        }
+        auto rows = [&](auto blend) {
+            for (int y = b.y0; y < b.y1; y++) {
+                int lo = x0, hi = x1;
+                if (ext) {
+                    lo = std::max(lo, ext[y].x0 + dx);
+                    hi = std::min(hi, ext[y].x1 + dx);
+                    if (hi <= lo)
+                        continue;
+                }
+                const T* s = layer.row(y) + lo - dx;
+                T* d = dst.row(y) + lo;
+                if (a >= 256)
+                    copy_px(d, s, hi - lo);
+                else
+                    blend(y, d, s, lo - dx, hi - lo);
+            }
+        };
+        if constexpr (std::is_same_v<F, R565>) {
+            uint16_t gk = g[b.y0];
+            Blend565 k(gk, 256 - a);
+            rows([&](int y, uint16_t* d, const uint16_t* s, int sx, int n) {
+                if (g[y] != gk) {
+                    gk = g[y];
+                    k = Blend565(gk, 256 - a);
+                }
+                band565(k, d, s, n, sx, layer.w);
+            });
+        } else {
+            rows([&](int y, T* d, const T* s, int, int n) {
+                T gy = g[y], ls = s[0], lr = F::blend(gy, ls, a);
+                for (int i = 0; i < n; i++) {
+                    if (s[i] != ls) {
+                        ls = s[i];
+                        lr = F::blend(gy, ls, a);
+                    }
+                    d[i] = lr;
+                }
+            });
         }
     }
 }
@@ -1857,7 +3049,7 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
     template void blend_scaled<F, L>(const SurfaceT<F, L>&, const uint8_t*, const SurfaceT<F, L>&, fx, int, int,      \
                                      uint32_t, int, bool);                                                            \
     template void blend_scaled_rect<F, L>(const SurfaceT<F, L>&, const uint8_t*, Rect, const SurfaceT<F, L>&, Rect,   \
-                                          fx, fx, fx, uint32_t, int, bool);                                           \
+                                          fx, fx, fx, uint32_t, int, bool, bool, const MapsForms*);                   \
     template void scrim_scaled<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const uint8_t*,                    \
                                      const SurfaceT<F, L>&, uint32_t, int, fx, int, int, uint32_t, int, bool);        \
     template void blend_scaled_premul<F, L>(const SurfaceT<F, L>&, const uint8_t*, const SurfaceT<F, L>&, fx, int,    \
@@ -1875,7 +3067,7 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
     template void scrim_coverage_rows<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const SurfaceT<F, L>&,      \
                                             uint32_t, int, Rect, fx, int, int, uint32_t, int, int, int);              \
     template void blend_scaled_maps<F, L>(const SurfaceT<F, L>&, const uint8_t*, Rect, const SurfaceT<F, L>&, Rect,   \
-                                          const int*, const int*, uint32_t, int, bool);                               \
+                                          const int*, const int*, uint32_t, int, bool, const MapsForms*);             \
     template void copy_scaled_toward<F, L>(const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, fx, fx, fx,      \
                                            uint32_t, int);                                                            \
     template void coverage_rect<F, L>(const SurfaceT<F, L>&, const uint8_t*, Rect, const SurfaceT<F, L>&, Rect, fx,   \
@@ -1902,9 +3094,21 @@ FD_COMPOSE_KEYED(X888, Rows)
                                             const double*, uint32_t, int, bool, bool);                              \
     template void image_homography<F, L>(const ImageT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, const double*, bool); \
     template void image_homography<F, L>(const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, const double*,     \
-                                         bool);
+                                         bool);                                                                       \
+    template void blend_scaled_linear<F, L>(const SurfaceT<F, L>&, const uint8_t*, Rect, const SurfaceT<F, L>&, Rect, \
+                                            fx, fx, fx, uint32_t, int, LinearScratch&, const InkRowsT<F, L>*,         \
+                                            const F::T*, const uint8_t*);                                             \
+    template void ink_rows_build<F, L>(InkRowsT<F, L>&, const SurfaceT<F, L>&, const uint8_t*, uint32_t, uint32_t,    \
+                                       int, int);                                                                     \
+    template bool fuse_rows<F, L>(const RowSet<F, L>&, const RowSet<F, L>&, const SurfaceT<F, L>&, Rect,              \
+                                  const F::T*, LinearScratch&);
 
 FD_COMPOSE_ROWS(X888, Rows)
 FD_COMPOSE_ROWS(R565, Rows)
+
+template GroundRunCount ground_run<X888, Rows>(const SurfaceT<X888, Rows>&, Rect, const GroundRunT<X888, Rows>&,
+                                               const GroundBandT<X888, Rows>*);
+template GroundRunCount ground_run<R565, Rows>(const SurfaceT<R565, Rows>&, Rect, const GroundRunT<R565, Rows>&,
+                                               const GroundBandT<R565, Rows>*);
 
 }

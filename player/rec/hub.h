@@ -198,7 +198,6 @@ private:
     bool push_ = false;
     Side leave_side_, arrive_side_;
     int row_bottom_ = 0;
-    std::vector<int> band_y_;
     Tween mix_, sub_mix_;
     Chrome chrome_;
     PivotMotion motion_;

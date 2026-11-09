@@ -515,7 +515,7 @@ void SvcPage::open_hub(const SvcView& v, int64_t now, bool radio)
 {
     close();
     id_ = v.id;
-    header_ = ascii_lower(v.name.empty() ? v.id : v.name);
+    header_ = v.name.empty() ? v.id : v.name;
     title_ = v.name;
     labels_.clear();
     nodes_.clear();
@@ -804,6 +804,23 @@ void SvcPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
     snap_ = std::move(s);
 }
 
+const SvcRow* SvcPage::open_row(int row, int col, Want& w)
+{
+    w = Want::None;
+    SvcRows& m = rows_[pivot_];
+    if ((m.query_row && row == 0) || m.label(row))
+        return nullptr;
+    int i = m.item(row, col);
+    const SvcRow* r = i >= 0 ? cur().row((uint32_t)i) : nullptr;
+    if (!r || r->node.empty())
+        return nullptr;
+    if (r->kind == SvcRowKind::Album && mode_ != Mode::Album)
+        w = Want::Album;
+    else if (r->kind == SvcRowKind::Artist && mode_ == Mode::Hub)
+        w = Want::Artist;
+    return w == Want::None ? nullptr : r;
+}
+
 DetailPage::Act SvcPage::pick(int row, int col, int64_t now)
 {
     want_ = Want::None;
@@ -827,15 +844,13 @@ DetailPage::Act SvcPage::pick(int row, int col, int64_t now)
         want_ = Want::Play;
         return Act::Play;
     case SvcRowKind::Album:
-        if (r->node.empty() || mode_ == Mode::Album)
+    case SvcRowKind::Artist: {
+        Want w = Want::None;
+        if (!open_row(row, col, w))
             return Act::None;
-        want_ = Want::Album;
+        want_ = w;
         return Act::Open;
-    case SvcRowKind::Artist:
-        if (r->node.empty() || mode_ != Mode::Hub)
-            return Act::None;
-        want_ = Want::Artist;
-        return Act::Open;
+    }
     case SvcRowKind::Node:
     case SvcRowKind::Playlist:
     case SvcRowKind::Mix: {
@@ -1053,8 +1068,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         retry_ = true;
     c.set_clip(kScreen);
     if (mode_ == Mode::Artist) {
-        if (!draw_clipped(c, fonts_, role::detailName.style(), title_, to64(tok::hubEdge), px(tok::detailNameBaseline),
-                          alpha256(role::detailName.alpha), {px(tok::hubEdge), 0, kPortraitW, kPortraitH}))
+        if (!draw_name(c, 0))
             retry_ = true;
         draw_rings(c, hide_focus);
     }

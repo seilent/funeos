@@ -23,6 +23,16 @@ public:
     int stage() const { return stage_; }
     void sync(int64_t now);
     void set_scratch(Surface s) { scratch_ = s; }
+    void set_row_case(Case tc)
+    {
+        for (Chrome& c : chromes_)
+            c.set_row_case(tc);
+    }
+    void set_row_weight(Weight w)
+    {
+        for (Chrome& c : chromes_)
+            c.set_row_weight(w);
+    }
     void confirm();
     bool cancel(int64_t now);
     Act event(const Event& e, int64_t now);

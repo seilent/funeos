@@ -46,7 +46,8 @@ public:
     void start();
     void set_send(BtSend* s) { send_ = s; }
     void set_model(const BtModel& m, bool present, bool lost, int64_t now);
-    void open(int64_t now);
+    void open(int64_t now, bool ask = true);
+    void ask_pair() { post(BtCommand::CompanionPair, 1); }
     void close();
     void bound(int64_t now, const std::string& path);
     void hello(int64_t now);

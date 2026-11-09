@@ -205,6 +205,7 @@ void SettingsPage::set_info(const SettingsInfo& info, int64_t now)
     bool pick = r == RowKind::Live || r == RowKind::Draft;
     std::vector<std::string> was = pick ? values(edit_key_).words : std::vector<std::string>();
     info_ = info;
+    info_rev_++;
     if (pick && values(edit_key_).words != was)
         end_pick(true, now);
     build(now);

@@ -113,19 +113,25 @@ void SvcLoginPage::open(const SvcView& v, int64_t now, bool phone, bool start)
     id_ = v.id;
     phone_ = phone;
     name_ = v.name.empty() ? v.id : v.name;
-    header_ = ascii_lower(name_);
+    header_ = name_;
     chrome_.measure(fonts_, header_.c_str(), {});
     login_ = SvcLogin();
     login_.status = SvcLoginStatus::Starting;
     qr_ = QrGrid();
     qr_for_.clear();
     touch_down_ = false;
-    if (send_ && start && phone_)
-        send_->login_phone(id_);
-    else if (send_ && start)
-        send_->login_start(id_);
+    if (start)
+        ask_login();
     set_login(login_, now);
     dirty_ = true;
+}
+
+void SvcLoginPage::ask_login()
+{
+    if (send_ && phone_)
+        send_->login_phone(id_);
+    else if (send_)
+        send_->login_start(id_);
 }
 
 void SvcLoginPage::set_login(const SvcLogin& l, int64_t now)

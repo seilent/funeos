@@ -241,6 +241,8 @@ public:
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     const Chrome& chrome() const { return chrome_; }
     bool pressed_item() const { return down_ && !drag_ && down_row_ >= 0; }
+    int pressed_row() const { return pressed_item() ? down_row_ : -1; }
+    uint32_t info_rev() const { return info_rev_; }
     void cancel_touch();
     void invalidate() { dirty_ = true; }
     bool editing() const { return editing_; }
@@ -342,6 +344,7 @@ private:
     std::vector<fx> from_tops_, from_heights_, in_tops_, in_heights_;
     Prefs prefs_, original_;
     SettingsInfo info_;
+    uint32_t info_rev_ = 0;
     std::vector<SRow> all_, rows_;
     std::vector<fx> tops_, heights_;
     fx content_h_ = 0;

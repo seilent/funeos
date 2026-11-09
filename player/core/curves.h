@@ -21,7 +21,6 @@ enum class Curve {
     CubicOut,
     SmoothStep,
     PowOut15,
-    WordOpen,
     QuartOut,
     PowIn15,
 };

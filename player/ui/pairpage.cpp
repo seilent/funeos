@@ -184,7 +184,7 @@ void PairPage::refresh_count(int64_t now)
         shown_count_ = v;
 }
 
-void PairPage::open(int64_t now)
+void PairPage::open(int64_t now, bool ask)
 {
     paired_ = connected_ = false;
     bound_.clear();
@@ -195,7 +195,8 @@ void PairPage::open(int64_t now)
     touch_down_ = false;
     press_.reset();
     dirty_ = true;
-    post(BtCommand::CompanionPair, 1);
+    if (ask)
+        ask_pair();
 }
 
 void PairPage::close() { post(BtCommand::CompanionPair, 0); }

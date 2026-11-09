@@ -982,6 +982,21 @@ int64_t Hub::scan_wake() const
     return scan_shown() && found_ != found_drawn_ ? scan_at_ + (tok::motion_progress >> kFxBits) : -1;
 }
 
+bool Hub::row_thumb(int row, Rect& r, uint32_t& album)
+{
+    ListView& pane = panes_[pivot_];
+    if (grid_pivot(pivot_) || !pane.model() || row < pane.first_visible() || row > pane.last_visible())
+        return false;
+    Row& rw = pane.slot(row);
+    if (rw.kind != Row::Item || !rw.thumbs || rw.thumbs->empty())
+        return false;
+    pos64 top = (pos64)tok::page_contentTop + (pos64)row * pane.pitch() - pane.offset();
+    int side = std_px(tok::rowThumb), x = row_title_x64(fonts_, rw, true) >> 6, y = row_thumbs_top(rw, px64(top));
+    r = Rect{x, y, x + side, y + side};
+    album = rw.thumbs->front();
+    return y >= px(tok::page_contentTop) && r.y1 <= px(content_bottom());
+}
+
 void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& rank, fx press)
 {
     int side = std_px(tok::rowThumb), gap = std_px(tok::rowThumbGap), h = px(tok::rowCollection);
@@ -999,7 +1014,7 @@ void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& ra
                 break;
             continue;
         }
-        if (img)
+        if (img && album != hidden_)
             draw_art_tile(c, img, Rect{x, y, x + side, y + side}, 0, z);
         x += side + gap;
     }

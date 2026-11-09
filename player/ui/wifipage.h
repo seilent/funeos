@@ -37,7 +37,8 @@ public:
     void set_send(WifiSend* s) { send_ = s; }
     void set_model(const WifiModel& m, int64_t now);
     const WifiModel& model() const { return m_; }
-    void open(int64_t now);
+    void open(int64_t now, bool ask = true);
+    void scan();
     void set_scratch(Surface s) { scratch_ = s; }
     Act event(const Event& e, int64_t now);
     Act back_key() { return Act::Back; }

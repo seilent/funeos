@@ -99,6 +99,7 @@ public:
     void search(const std::string& query, int64_t now);
     const std::string& query() const { return query_; }
     Want want() const { return want_; }
+    const SvcRow* open_row(int row, int col, Want& w);
     const SvcRow& picked() const { return picked_; }
     bool tracks(std::vector<SvcRow>& out, uint32_t& start) const;
     bool tracks_from(int item, std::vector<SvcRow>& out, uint32_t& start) const;
@@ -116,6 +117,7 @@ public:
     int ring() const { return ring_; }
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
+    bool draw_name(Canvas& c, int dy);
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     void set_bottom(fx b) override;

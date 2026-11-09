@@ -206,10 +206,9 @@ DetailPage::Act DetailPage::list_touch(const Event& e, int64_t now, int& row)
 
 void ArtistPage::start()
 {
-    chrome_.measure(fonts_, "artist", {"albums", "songs"});
-    panes_[0].attach(&albums_, kept_u(tok::detailRow), kept_u(kArtist.rows_top), content_bottom());
-    panes_[1].attach(&songs_, sz().rowHeight, kept_u(kArtist.rows_top), content_bottom());
-    panes_[0].left = panes_[1].left = kept_u(kArtist.list_x);
+    chrome_.measure(fonts_, "artists", {"albums", "songs"});
+    panes_[0].attach(&albums_, kept_u(tok::detailRow), kept_u(tok::detailRowsTop), content_bottom());
+    panes_[1].attach(&songs_, sz().rowHeight, kept_u(tok::detailRowsTop), content_bottom());
     panes_[0].press_rows = panes_[1].press_rows = true;
     albums_.lit = &lit_;
     songs_.mode = TrackRows::Mode::Artist;
@@ -390,7 +389,7 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     if (album != hidden && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, snap_->str(a.title), art, 0, frame))
         retry_ = true;
     int ring = px(tok::detailRing);
-    if (album != hidden)
+    if (album != hidden || hidden_ring_)
         draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2,
                   ring, focused);
     TextStyle ts = kept_text(role::detailTitle).style();
@@ -428,9 +427,10 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     if (n == 0)
         return;
     bool focus_shown = !on_rings_ && !hide_focus;
-    if (pivot_ == 0 && p.offset() != rows_off_)
+    bool track = pivot_ == 0 && !tiles_.muted();
+    if (track && p.offset() != rows_off_)
         rows_up_ = p.offset() < rows_off_;
-    if (pivot_ == 0)
+    if (track)
         rows_off_ = p.offset();
     bool down = pivot_ == 0 && !rows_up_ && p.moving();
     int first = p.first_visible(), last = p.last_visible();
@@ -467,10 +467,7 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         retry_ = true;
     c.set_clip(kScreen);
     bool moving = motion_.active(now) || chrome_.moving(now);
-    std::string name = snap_ && artist_ < snap_->artists() ? snap_->str(snap_->artist(artist_).name) : "";
-    if (!draw_clipped(c, fonts_, role::detailName.style(), name, to64(tok::hubEdge), px(tok::detailNameBaseline),
-                      alpha256(role::detailName.alpha),
-                      {px(tok::hubEdge), 0, std::min(kPortraitW, px(kArtist.name_right)), kPortraitH}))
+    if (!draw_name(c, 0))
         retry_ = true;
     {
         Scope scope(Fit::Std, "artist.block");
@@ -493,6 +490,13 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     drawn_off_ = pane().offset();
     drawn_at_ = now;
     dirty_ = retry_ || moving;
+}
+
+bool ArtistPage::draw_name(Canvas& c, int dy)
+{
+    std::string name = snap_ && artist_ < snap_->artists() ? snap_->str(snap_->artist(artist_).name) : "";
+    return draw_clipped(c, fonts_, role::detailName.style(), name, to64(tok::hubEdge), px(tok::detailNameBaseline) + dy,
+                        alpha256(role::detailName.alpha), {px(tok::hubEdge), 0, kPortraitW, kPortraitH});
 }
 
 void ArtistPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)

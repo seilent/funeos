@@ -746,9 +746,11 @@ void HubPage::start_move(MoveKind k, const Side& a, const Side& b, int64_t now)
     e.pivot_y = to_px(tok::motion_pivotInY);
     e.rows = true;
     e.rows_dx = to_px(tok::motion_rowsDx);
-    e.row_ascent = fx_int(fonts_.ascent(hpx));
-    e.row_band = fx_int(px(lay().head_band));
-    e.row_live = board::kRowWordSets < 2;
+    e.px_u = ppu();
+    e.sw = fx_int(kPortraitW);
+    e.lhead = push_;
+    e.leave_rows = !push_;
+    e.lhead_base = e.zoom_base = fx_int(std_px(tok::page_headerBaseline));
     MoveForms f = MoveForms::board();
     f.content = push_ ? f.page_rows : f.hub_rows;
     pmove_.start(k, now, e, f);
@@ -780,10 +782,6 @@ void HubPage::open_page(const std::string& word, const std::vector<Item>& rows, 
     page_ground(ac, lay().screen);
     ac.set_clip(lay().sub);
     draw_sub(ac, now);
-    band_y_.clear();
-    for (size_t k = 0; k <= sub_.rows.size(); k++)
-        band_y_.push_back(px(lay().row(lay().sub_top, (int)k)));
-    band_y_.back() = std::max(band_y_.back(), lay().screen.y1);
     push_ = true;
     start_move(MoveKind::T3, a, head_side(), now);
     warm_dialog(0);
@@ -1301,9 +1299,24 @@ void HubPage::draw_move(Canvas& c, const Surface& dst, int64_t now)
     c.set_clip(lay().screen);
     page_ground(c, lay().screen);
     Rect leave = push_ ? lay().content : lay().sub, arrive = push_ ? lay().sub : lay().content;
+    fx xa = to_px(lay().edge), base = fx_int(std_px(tok::page_headerBaseline)), pen = of64(chrome_.header_x64());
+    fx hext = fx_int(std_px(tok::pivotTop) - std_px(tok::page_headerBaseline));
+    auto header_word = [&](Part p) {
+        fx s = v.at(p, Prop::S, now), ox = v.at(p, Prop::PX, now), oy = v.at(p, Prop::PY, now);
+        fx y = oy + fx_mul(base - oy, s) + v.at(p, Prop::Y, now);
+        Side w;
+        w.text = chrome_.word();
+        w.st = chrome_.header_style();
+        draw_word(c, w, s, ox + fx_mul(pen - ox, s) + v.at(p, Prop::X, now), y,
+                  alpha256(fx_mul(chrome_.header_alpha(), v.at(p, Prop::A, now))), fx_round(y + fx_mul(hext, s)));
+    };
     fx la = v.at(Part::Leave, Prop::A, now);
-    if (la > 0)
-        blend_shifted(page_.surface(), dst, leave, 0, alpha256(la));
+    if (la > 0) {
+        fx ls = v.at(Part::Leave, Prop::S, now);
+        fx lx = fx_int(fx_round(v.at(Part::Leave, Prop::X, now))) + fx_mul(kOne - ls, xa);
+        fx ly = v.at(Part::Leave, Prop::Y, now) + fx_mul(kOne - ls, fx_int(leave.y0));
+        blend_scaled_rect(page_.surface(), nullptr, leave, dst, lay().screen, ls, lx, ly, 0, alpha256(la));
+    }
     if (push_) {
         chrome_.set_header_part({0, 0, v.at(Part::LeaveHeader, Prop::A, now), false});
         for (int i = 0; i < chrome_.pivots(); i++)
@@ -1311,6 +1324,7 @@ void HubPage::draw_move(Canvas& c, const Surface& dst, int64_t now)
         if (!chrome_.draw(c, fonts_, now))
             dirty_ = true;
         chrome_.clear_parts();
+        header_word(Part::LeaveWord);
     } else {
         fx lh = v.at(Part::LeaveHeader, Prop::A, now);
         if (lh > 0)
@@ -1319,19 +1333,10 @@ void HubPage::draw_move(Canvas& c, const Surface& dst, int64_t now)
     int64_t word_end = v.t0() + v.word_end();
     fx ca = v.at(Part::Content, Prop::A, now);
     if (ca > 0 && push_) {
-        Surface sc = scratch_.surface();
-        Canvas scc(sc);
-        fx sy = v.at(Part::Content, Prop::S, now), ya = fx_int(lay().screen.y1) - to_px(tok::motion_rowsYa);
-        int dx = fx_round(v.at(Part::Content, Prop::X, now)), n = (int)band_y_.size() - 1;
-        auto dy = [&](int i) { return fx_round(fx_mul(kOne - sy, ya - fx_int(band_y_[(size_t)i]))); };
-        for (int i = 0; i < n; i++) {
-            Rect band{0, band_y_[(size_t)i], lay().screen.x1, band_y_[(size_t)i + 1]};
-            scc.set_clip(band);
-            page_ground(scc, lay().screen);
-            blend_band(layer_.surface(), sc, band, dx, 256);
-            int d = dy(i), end = i + 1 < n ? band.y1 + dy(i + 1) - d : band.y1;
-            blend_shifted(sc, dst, Rect{0, band.y0, lay().screen.x1, std::min(band.y1, end)}, d, alpha256(ca));
-        }
+        fx cs = v.at(Part::Content, Prop::S, now);
+        fx rx = fx_int(fx_round(v.at(Part::Content, Prop::X, now))) + fx_mul(kOne - cs, xa);
+        fx ry = fx_mul(kOne - cs, fx_int(lay().screen.y1) - to_px(tok::motion_rowsYa));
+        blend_scaled_rect(layer_.surface(), nullptr, arrive, dst, arrive, cs, rx, ry, 0, alpha256(ca));
     } else if (ca > 0) {
         blend_shifted(now >= word_end ? scratch_.surface() : layer_.surface(), dst, arrive, 0, alpha256(ca));
     }
@@ -1340,7 +1345,7 @@ void HubPage::draw_move(Canvas& c, const Surface& dst, int64_t now)
         if (ha > 0)
             draw_head(c, sub_.word, sub_head_style(), alpha256(fx_mul(arrive_side_.look, ha)));
     } else {
-        fx ha = v.at(Part::Header, Prop::A, now), za = v.at(Part::Zoom, Prop::A, now);
+        fx ha = v.at(Part::Header, Prop::A, now);
         fx pa = v.at(Part::Pivots, Prop::A, now), pxv = v.at(Part::Pivots, Prop::X, now);
         chrome_.set_header_part({0, 0, ha, ha <= 0});
         for (int i = 0; i < chrome_.pivots(); i++)
@@ -1348,28 +1353,18 @@ void HubPage::draw_move(Canvas& c, const Surface& dst, int64_t now)
         if (!chrome_.draw(c, fonts_, now))
             dirty_ = true;
         chrome_.clear_parts();
-        if (za > 0 && ha <= 0) {
-            fx s = v.at(Part::Zoom, Prop::S, now), zx = to_px(tok::motion_headerZoomX);
-            fx zy = to_px(tok::motion_headerZoomY), pen = of64(chrome_.header_x64());
-            fx base = fx_int(std_px(tok::page_headerBaseline));
-            fx hext = fx_int(std_px(tok::pivotTop) - std_px(tok::page_headerBaseline));
-            Side z;
-            z.text = chrome_.word();
-            z.st = role::pageHeader.std_style();
-            fx y = zy + fx_mul(base - zy, s);
-            draw_word(c, z, s, zx + fx_mul(pen - zx, s), y, alpha256(chrome_.header_alpha()),
-                      fx_round(y + fx_mul(hext, s)));
-        }
+        if (ha <= 0)
+            header_word(Part::Zoom);
     }
     if (now < word_end) {
         fx s = v.at(Part::Word, Prop::S, now), x = v.at(Part::Word, Prop::X, now), y = v.at(Part::Word, Prop::Y, now);
-        const Leg* lg = v.leg(Part::Word, Prop::S);
-        fx p = lg && lg->to != lg->from ? std::clamp(fx_div(s - lg->from, lg->to - lg->from), (fx)0, kOne) : kOne;
-        fx hext = fx_int(px(lay().head_band) - px(lay().head_y));
-        int bottom = push_ ? fx_round(fx_lerp(fx_int(lay().screen.y1), y + fx_mul(hext, s), p)) : row_bottom_;
+        fx s0 = 0, s1 = 0;
+        bool spans = v.span(Part::Word, Prop::S, s0, s1) && s1 != s0;
+        fx p = spans ? std::clamp(fx_div(s - s0, s1 - s0), (fx)0, kOne) : kOne;
+        fx wext = fx_int(px(lay().head_band) - px(lay().head_y));
+        int bottom = push_ ? fx_round(fx_lerp(fx_int(lay().screen.y1), y + fx_mul(wext, s), p)) : row_bottom_;
         const Side& w = push_ ? arrive_side_ : leave_side_;
-        draw_word(c, w, s, x, y, alpha256(fx_lerp(leave_side_.look, arrive_side_.look, v.at(Part::Word, Prop::A, now))),
-                  bottom);
+        draw_word(c, w, s, x, y, alpha256(fx_mul(w.look, v.at(Part::Word, Prop::A, now))), bottom);
     }
     c.set_clip(lay().screen);
 }

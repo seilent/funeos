@@ -68,7 +68,7 @@ bool same(Rect a, Rect b) { return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 
 bool joins(const Op& n, const Op& o)
 {
     if (n.kind != OpKind::Quad || n.layer != o.layer || n.level != o.level || n.xf != o.xf || n.a != o.a ||
-        n.sample != Sample::Nearest || n.blend != o.blend || n.frozen != o.frozen || !same(n.clip, o.clip))
+        n.sample != o.sample || n.blend != o.blend || n.frozen != o.frozen || !same(n.clip, o.clip))
         return false;
     Rect a = o.src, b = n.src;
     return (a.y0 == b.y0 && a.y1 == b.y1 && (a.x1 == b.x0 || b.x1 == a.x0)) ||
@@ -180,7 +180,7 @@ struct Lower {
                 return;
             }
             int from = i;
-            if (o.kind == OpKind::Quad && o.sample == Sample::Nearest)
+            if (o.kind == OpKind::Quad)
                 while (i + 1 < i1 && joins(f.ops[i + 1], o))
                     o.src = o.src.unite(f.ops[++i].src);
             leaf(from, i, o, gm, dx, dy, ga, clip, sclip);

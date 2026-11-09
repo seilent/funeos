@@ -81,6 +81,8 @@ public:
     bool visible_pending() const;
     bool ahead_pending() const;
     void next_frame() { frame_++; }
+    void mute(bool on) { mute_ = on; }
+    bool muted() const { return mute_; }
     void shown(bool full)
     {
         if (!full)
@@ -209,7 +211,7 @@ private:
     uint64_t frame_ = 1, mark_ = 0, rev_ = 0, gen_ = 0, stops_ = 0, dry_mark_ = ~0ull, dry_rev_ = ~0ull;
     uint64_t first_key_ = 0;
     int first_px_ = 0;
-    bool asking_ = false, first_done_ = false;
+    bool asking_ = false, first_done_ = false, mute_ = false;
     uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone;
     int pre_gap_ = -1;
     bool pre_on_ = false, pre_said_ = false;

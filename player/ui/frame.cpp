@@ -5,6 +5,8 @@
 #include <type_traits>
 
 #include "../core/curves.h"
+#include "../core/prof.h"
+#include "../gfx/backdrop.h"
 #include "../gfx/compose.h"
 
 namespace fd {
@@ -242,6 +244,8 @@ namespace {
 
 bool in_place(const Op& o, int level) { return (o.xf.plain() && o.a >= 256 && !o.frozen) || level >= kFrameDepth; }
 
+bool opaque_fmt(LayerFmt f) { return f == LayerFmt::Opaque || f == LayerFmt::Solid; }
+
 Rect range_bounds(const Frame& f, int i0, int i1, int level)
 {
     Rect b;
@@ -342,7 +346,7 @@ bool hom_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c)
     if constexpr (!kRowsLayout) {
         return false;
     } else {
-        bool tinted = l.fmt == LayerFmt::Cover, opaque = l.fmt == LayerFmt::Opaque;
+        bool tinted = l.fmt == LayerFmt::Cover, opaque = opaque_fmt(l.fmt);
         if (!tinted && !(opaque && q.a >= 256))
             return false;
         double fw[9], h[9];
@@ -362,22 +366,48 @@ bool hom_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c)
     }
 }
 
-bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc)
+struct Band {
+    const Pix* under = nullptr;
+    const uint8_t* fill = nullptr;
+};
+
+bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc, const Band* band)
 {
     const Xform& xf = q.xf;
-    if (xf.swivel || q.sample != Sample::Nearest)
+    if (xf.swivel)
         return false;
-    bool masked = l.fmt == LayerFmt::Masked && l.mask;
-    if (!masked && l.fmt != LayerFmt::Opaque)
+    bool copy = q.copy && l.fmt == LayerFmt::Masked, masked = l.fmt == LayerFmt::Masked && l.mask && !copy,
+         solid = l.fmt == LayerFmt::Solid;
+    if (!masked && !copy && !opaque_fmt(l.fmt))
         return false;
     Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+    if (q.sample != Sample::Nearest) {
+        if constexpr (!kRowsLayout) {
+            return false;
+        } else {
+            if (xf.angle != 0 || xf.scale <= 0 || q.blend == Blend::Copy || solid)
+                return false;
+            if (!sc.lin)
+                sc.lin = std::make_unique<LinearScratch>();
+            Rect in{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
+            const uint8_t* mask = masked ? l.mask : nullptr;
+            const FrameInk* ink = table_of(sc, l);
+            if (ink && !ink->matches(l.s, mask, l.key, l.gen))
+                ink = nullptr;
+            for (int j = std::max(in.y0, 0); ink && j < std::min(in.y1, ink->h); j++)
+                sc.table_rows += ink->first[(size_t)j] >= 0;
+            blend_scaled_linear(l.s, mask, in, t.s, c, xf.scale, xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, l.key,
+                                q.a, *sc.lin, ink, band ? band->under : nullptr, band ? band->fill : nullptr);
+            return true;
+        }
+    }
     if (xf.angle != 0) {
         if constexpr (!kRowsLayout) {
             return false;
         } else {
             bool px_whole = (xf.x & (kOne - 1)) == 0 && (xf.y & (kOne - 1)) == 0;
             if (xf.d <= 0 || !xf.front() || xf.scale != kOne || !px_whole || t.s.w != kPortraitW ||
-                t.s.h != kPortraitH)
+                t.s.h != kPortraitH || solid)
                 return false;
             const TurnCol* cols = turn_of(sc, xf, t.s.w, t.s.h);
             warp_part(l.s, l.ox, l.oy, masked ? l.mask : nullptr, l.key, s, t.s, c, cols, q.a, sc.work.data());
@@ -395,11 +425,13 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc)
     if (!masked)
         return false;
     maps_of(sc, xf.scale, tx, ty, t.s.w, t.s.h);
-    blend_scaled_maps(l.s, l.mask, p, t.s, c, sc.map_x.data(), sc.map_y.data(), l.key, q.a, true);
+    MapsForms fm = maps_forms(sc, l);
+    blend_scaled_maps(l.s, l.mask, p, t.s, c, sc.map_x.data(), sc.map_y.data(), l.key, q.a, true, &fm);
     return true;
 }
 
-bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t, Rect clip, FrameScratch& sc)
+bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t, Rect clip, FrameScratch& sc,
+              const Band* band = nullptr)
 {
     if (t.m)
         return false;
@@ -407,7 +439,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     Rect c = clip.intersect(t.clip).intersect(t.s.rect());
     if (xf.hom)
         return hom_quad(q, l, t, c);
-    if (q.part && part_quad(q, l, t, c, sc))
+    if (q.part && part_quad(q, l, t, c, sc, band))
         return true;
     if (l.fmt == LayerFmt::Cover && xf.angle == 0 && !xf.swivel && xf.scale > 0 && q.sample == Sample::Nearest) {
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
@@ -433,16 +465,17 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     }
     if (l.fmt == LayerFmt::Masked && l.mask && xf.angle == 0 && xf.scale > 0 && q.sample == Sample::Nearest) {
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+        MapsForms fm = maps_forms(sc, l);
         blend_scaled_rect(l.s, l.mask, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, xf.scale,
-                          xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, l.key, q.a, true);
+                          xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, l.key, q.a, true, true, &fm);
         return true;
     }
     bool px_whole = (xf.x & (kOne - 1)) == 0 && (xf.y & (kOne - 1)) == 0;
-    if (l.fmt == LayerFmt::Opaque && xf.angle == 0 && !xf.swivel && xf.scale == kOne && px_whole &&
+    if (opaque_fmt(l.fmt) && xf.angle == 0 && !xf.swivel && xf.scale == kOne && px_whole &&
         q.sample == Sample::Nearest) {
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
         blend_scaled_rect(l.s, nullptr, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, kOne,
-                          xf.x + fx_int(l.ox), xf.y + fx_int(l.oy), l.key, q.a, true);
+                          xf.x + fx_int(l.ox), xf.y + fx_int(l.oy), l.key, q.a, true, l.fmt == LayerFmt::Opaque);
         return true;
     }
     Rect full = t.s.rect(), have{0, 0, l.s.w, l.s.h};
@@ -466,21 +499,39 @@ Surface surface_of(Pix* px, int w, int h)
     return s;
 }
 
-bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt& t, Rect oc, Rect nc, fx dx, fx dy,
-                FrameScratch& sc)
+struct Plan {
+    bool on = false, ground = true, cover = false, cols = false, fuse = false, under = false, own = false,
+         strips = false, fold = false, bound = false;
+    int lead = 0, l0 = -1, l1 = -1, b0 = -1, b1 = -1, k0 = -1, k1 = -1, ox0 = 0, ox1 = 0, m0 = -1, m1 = -1;
+    int q0 = -1, q1 = -1, w = -1, wy0 = 0, wy1 = 0;
+    LayerRef ll, bl, ql[2], wl;
+    const FrameInk *lt = nullptr, *bt = nullptr;
+    BackdropProgram mix;
+};
+
+bool scrim_fits(const Frame& f, const Op& q, const LayerRef& l, const Op& n, const Tgt& t, Rect oc, Rect nc, fx dx,
+                fx dy, Rect& r)
 {
     Rect have{0, 0, l.s.w, l.s.h};
-    if (t.m || n.kind != OpKind::Fill || n.layer || l.fmt != LayerFmt::Opaque || !q.xf.plain() || q.xf.swivel ||
+    if (t.m || n.kind != OpKind::Fill || n.layer || !opaque_fmt(l.fmt) || !q.xf.plain() || q.xf.swivel ||
         q.xf.x || q.xf.y || q.a < 256 || q.sample != Sample::Nearest || l.ox || l.oy || l.s.w != t.s.w ||
-        l.s.h != t.s.h || LiveF::pack(l.key) != LiveF::pack(f.ground) || !same_rect(q.src.intersect(have), have) ||
-        !same_rect(oc, nc))
+        l.s.h != t.s.h || (l.fmt == LayerFmt::Opaque && LiveF::pack(l.key) != LiveF::pack(f.ground)) ||
+        !same_rect(q.src.intersect(have), have) || !same_rect(oc, nc))
         return false;
-    Rect r = oc.intersect(t.clip).intersect(t.s.rect());
-    if (!same_rect(shift(n.src, dx, dy).intersect(r), r))
+    r = oc.intersect(t.clip).intersect(t.s.rect());
+    return same_rect(shift(n.src, dx, dy).intersect(r), r);
+}
+
+bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt& t, Rect oc, Rect nc, fx dx, fx dy,
+                FrameScratch& sc, const Plan* pl)
+{
+    Rect r;
+    if (!scrim_fits(f, q, l, n, t, oc, nc, dx, dy, r))
         return false;
     sc.scrim_used = true;
     if (r.empty())
         return true;
+    const uint8_t* skip = pl && pl->cover ? sc.row_cover.data() : nullptr;
     FrameScratch::ScrimKey k{l.s.px, q.version, l.gen, n.rgb, n.a};
     size_t area = (size_t)t.s.w * t.s.h;
     if constexpr (kRowsLayout) {
@@ -499,11 +550,22 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
         if (held) {
             Surface cs = surface_of(sc.scrim.data(), t.s.w, t.s.h);
             for (int y = r.y0; y < r.y1; y++)
-                copy_px(t.s.px + t.s.index(r.x0, y), cs.px + cs.index(r.x0, y), r.x1 - r.x0);
+                if (!skip || !skip[y])
+                    copy_px(t.s.px + t.s.index(r.x0, y), cs.px + cs.index(r.x0, y), r.x1 - r.x0);
             return true;
         }
     }
-    scrim(l.s, t.s, r, n.rgb, n.a, false);
+    for (int y = r.y0; y < r.y1;) {
+        if (skip && skip[y]) {
+            y++;
+            continue;
+        }
+        int e = y + 1;
+        while (e < r.y1 && !(skip && skip[e]))
+            e++;
+        scrim(l.s, t.s, Rect{r.x0, y, r.x1, e}, n.rgb, n.a, false);
+        y = e;
+    }
     return true;
 }
 
@@ -550,14 +612,598 @@ bool over_scratch(const Frame& f, int i0, int i1, fx dx, fx dy, Rect clip, size_
     return false;
 }
 
+int64_t near_tap(int v, fx t, fx s)
+{
+    int64_t n = ((int64_t)v << kFxBits) + kHalf - t;
+    return n >= 0 ? n / s : -((-n + s - 1) / s);
+}
+
+int run_from(uint32_t to, uint32_t acc, uint32_t step, int n)
+{
+    if (to <= acc)
+        return 0;
+    return (int)std::min<uint32_t>((to - acc + step - 1) / step, (uint32_t)n);
+}
+
+bool covers(Rect r, Rect c) { return same_rect(r.intersect(c), c); }
+
+void mark(std::vector<uint8_t>& v, int y0, int y1, uint8_t m)
+{
+    if (y0 < y1)
+        std::fill(v.begin() + y0, v.begin() + y1, m);
+}
+
+bool any_row(const std::vector<uint8_t>& v, Rect c, uint8_t m = 1)
+{
+    return std::find(v.begin() + c.y0, v.begin() + c.y1, m) != v.begin() + c.y1;
+}
+
+bool copy_covers(const Op& q, const LayerRef& l, Rect c)
+{
+    const Xform& xf = q.xf;
+    if (q.kind != OpKind::Quad || q.blend != Blend::Copy || !q.part || !opaque_fmt(l.fmt) || xf.hom ||
+        xf.swivel || xf.angle != 0 || xf.scale <= 0 || q.sample != Sample::Nearest ||
+        !covers(q.clip.intersect(kScreen), c))
+        return false;
+    Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+    Rect p{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
+    fx tx = xf.x + xf.scale * l.ox, ty = xf.y + xf.scale * l.oy;
+    return !s.empty() && near_tap(c.x0, tx, xf.scale) >= p.x0 && near_tap(c.x1 - 1, tx, xf.scale) < p.x1 &&
+           near_tap(c.y0, ty, xf.scale) >= p.y0 && near_tap(c.y1 - 1, ty, xf.scale) < p.y1;
+}
+
+bool strip_wide(const Op& o, Rect clip, Rect& p)
+{
+    if (o.kind != OpKind::Strip)
+        return false;
+    p = o.src.intersect(o.clip.intersect(kScreen)).intersect(clip);
+    return !p.empty() && p.x0 <= clip.x0 && p.x1 >= clip.x1;
+}
+
+bool zoom_op(const Op& o, const LayerRef& l)
+{
+    return o.part && o.sample == Sample::Nearest && o.blend == Blend::Over && !o.xf.hom && !o.xf.swivel &&
+           o.xf.angle == 0 && o.xf.scale > 0 && l.fmt == LayerFmt::Masked && l.mask;
+}
+
+bool slide_op(const Op& o, const LayerRef& l)
+{
+    return o.sample == Sample::Nearest && o.blend == Blend::Over && !o.xf.hom && !o.xf.swivel && o.xf.angle == 0 &&
+           o.xf.scale == kOne && (o.xf.x & (kOne - 1)) == 0 && (o.xf.y & (kOne - 1)) == 0 &&
+           l.fmt == LayerFmt::Masked && l.mask;
+}
+
+bool band_op(const Op& o, const LayerRef& l)
+{
+    return o.part && o.sample == Sample::Linear && o.blend != Blend::Copy && !o.xf.hom && !o.xf.swivel &&
+           o.xf.angle == 0 && o.xf.scale > 0 && ((l.fmt == LayerFmt::Masked && l.mask) || l.fmt == LayerFmt::Opaque);
+}
+
+int set_end(const Frame& f, int i0, const bool* top, Rect& u)
+{
+    const Op& a = f.ops[i0];
+    u = a.src;
+    int i1 = i0 + 1;
+    while (i1 < f.n && top[i1]) {
+        const Op& o = f.ops[i1];
+        if (o.kind != OpKind::Quad || o.layer != a.layer || o.xf != a.xf || o.a != a.a || o.part != a.part ||
+            o.sample != a.sample || o.blend != a.blend || !same_rect(o.clip, a.clip) || o.src.x0 != u.x0 ||
+            o.src.x1 != u.x1 || o.src.y0 != u.y1)
+            break;
+        u.y1 = o.src.y1;
+        i1++;
+    }
+    return i1;
+}
+
+void plan_turn(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, int first, Rect clip, Plan& pl)
+{
+    constexpr int kSet = 8;
+    Rect parts[kSet], clips[kSet];
+    int n = 0;
+    const Xform& xf = f.ops[first].xf;
+    while (first + n < f.n && n < kSet) {
+        const Op& o = f.ops[first + n];
+        LayerRef l;
+        bool whole = (o.xf.x & (kOne - 1)) == 0 && (o.xf.y & (kOne - 1)) == 0;
+        if (o.kind != OpKind::Quad || !o.part || o.a < 256 || o.sample != Sample::Nearest || o.xf != xf ||
+            xf.angle == 0 || xf.swivel || xf.hom || xf.d <= 0 || !xf.front() || xf.scale != kOne || !whole ||
+            t.s.w != kPortraitW || t.s.h != kPortraitH || !src.layer(o.layer, l) || l.fmt != LayerFmt::Opaque)
+            break;
+        parts[n] = o.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+        clips[n] = o.clip.intersect(kScreen).intersect(clip);
+        n++;
+    }
+    if (n == 0)
+        return;
+    const TurnCol* cols = turn_of(sc, xf, t.s.w, t.s.h);
+    size_t w = (size_t)t.s.w;
+    sc.col_q.assign(w, -1);
+    sc.col_y0.assign(w, 0);
+    sc.col_y1.assign(w, 0);
+    for (int x = clip.x0; x < clip.x1; x++) {
+        const TurnCol& k = cols[x];
+        if (k.n <= 0)
+            continue;
+        int owner = -1, hits = 0;
+        for (int j = 0; j < n; j++)
+            if (k.src >= parts[j].x0 && k.src < parts[j].x1) {
+                hits++;
+                owner = j;
+            }
+        if (hits != 1 || x < clips[owner].x0 || x >= clips[owner].x1)
+            continue;
+        const Rect& part = parts[owner];
+        const Rect& qc = clips[owner];
+        uint32_t p0 = (uint32_t)part.y0 << kFxBits, p1 = (uint32_t)part.y1 << kFxBits;
+        int lo = 0, hi = k.n, y0 = clip.y0, y1 = clip.y0;
+        bool in = true;
+        if (k.step) {
+            lo = run_from(p0, k.acc, k.step, k.n);
+            hi = run_from(p1, k.acc, k.step, k.n);
+        } else if (k.acc < p0 || k.acc >= p1) {
+            in = false;
+        }
+        int ya = std::max(k.y0 + lo, qc.y0), yb = std::min(k.y0 + hi, qc.y1);
+        if (in && ya < yb) {
+            y0 = ya;
+            y1 = yb;
+        }
+        sc.col_q[(size_t)x] = (int16_t)owner;
+        sc.col_y0[(size_t)x] = (int16_t)y0;
+        sc.col_y1[(size_t)x] = (int16_t)y1;
+        pl.cols = true;
+    }
+}
+
+void plan_fuse(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, const bool* top, Rect clip,
+               Plan& pl)
+{
+    int l0 = pl.lead;
+    if (!sc.fuse || l0 >= f.n || !top[l0] || f.ops[l0].kind != OpKind::Quad)
+        return;
+    const Op& lo = f.ops[l0];
+    LayerRef ll, bl;
+    if (!src.layer(lo.layer, ll) || !zoom_op(lo, ll) || !covers(lo.clip.intersect(kScreen), clip))
+        return;
+    Rect lu, bu;
+    int l1 = set_end(f, l0, top, lu), b0 = l1;
+    for (; b0 < f.n; b0++) {
+        const Op& o = f.ops[b0];
+        if (!top[b0] || o.kind == OpKind::Group)
+            return;
+        if (o.kind == OpKind::Quad && o.layer != lo.layer && src.layer(o.layer, bl) && slide_op(o, bl))
+            break;
+    }
+    if (b0 >= f.n || !covers(f.ops[b0].clip.intersect(kScreen), clip))
+        return;
+    int b1 = set_end(f, b0, top, bu);
+    Pix key = LiveF::pack(f.ground);
+    lu = lu.intersect(Rect{ll.ox, ll.oy, ll.ox + ll.s.w, ll.oy + ll.s.h});
+    bu = bu.intersect(Rect{bl.ox, bl.oy, bl.ox + bl.s.w, bl.oy + bl.s.h});
+    if (LiveF::pack(ll.key) != key || LiveF::pack(bl.key) != key || lu.empty() || bu.empty() || ll.s.px == bl.s.px)
+        return;
+    sc.row_fuse.assign((size_t)t.s.h, 0);
+    mark(sc.row_fuse, clip.y0, clip.y1, 1);
+    for (int i = l1; i < b0; i++) {
+        Rect b = f.ops[i].kind == OpKind::End ? Rect{} : op_bounds(f.ops[i]).intersect(clip);
+        if (!b.empty())
+            mark(sc.row_fuse, b.y0, b.y1, 0);
+    }
+    if (!any_row(sc.row_fuse, clip))
+        return;
+    pl.fuse = true;
+    pl.l0 = l0;
+    pl.l1 = l1;
+    pl.b0 = b0;
+    pl.b1 = b1;
+    pl.ll = ll;
+    pl.bl = bl;
+    pl.lt = table_of(sc, ll);
+    pl.bt = table_of(sc, bl);
+}
+
+void plan_under(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, const bool* top, Rect clip,
+                Plan& pl)
+{
+    int k0 = pl.lead;
+    LayerRef kl;
+    for (; k0 < f.n; k0++) {
+        const Op& o = f.ops[k0];
+        if (!top[k0] || o.kind == OpKind::Group)
+            return;
+        if (o.kind == OpKind::Quad && src.layer(o.layer, kl) && band_op(o, kl))
+            break;
+    }
+    if (k0 >= f.n || LiveF::pack(kl.key) != LiveF::pack(f.ground))
+        return;
+    Rect u, span;
+    int k1 = set_end(f, k0, top, u);
+    for (int j = k0; j < k1; j++)
+        span = span.unite(geom(f.ops[j]));
+    span = span.intersect(clip);
+    if (span.empty())
+        return;
+    sc.row_under.assign((size_t)t.s.h, 0);
+    mark(sc.row_under, span.y0, span.y1, 1);
+    for (int i = pl.lead; i < k0; i++) {
+        Rect b = f.ops[i].kind == OpKind::End ? Rect{} : op_bounds(f.ops[i]).intersect(span);
+        if (!b.empty())
+            mark(sc.row_under, b.y0, b.y1, 0);
+    }
+    if (!any_row(sc.row_under, span))
+        return;
+    for (int y = span.y0; y < span.y1; y++)
+        sc.under_rows += sc.row_under[(size_t)y];
+    pl.under = true;
+    pl.k0 = k0;
+    pl.k1 = k1;
+    if (!sc.own || f.ops[k0].a <= 0)
+        return;
+    Rect have{kl.ox, kl.oy, kl.ox + kl.s.w, kl.oy + kl.s.h};
+    const Xform& xf = f.ops[k0].xf;
+    fx tx = xf.x + xf.scale * kl.ox, ty = xf.y + xf.scale * kl.oy;
+    sc.row_fill.assign((size_t)t.s.h, 0);
+    bool any = false;
+    for (int j = k0; j < k1; j++) {
+        const Op& q = f.ops[j];
+        Rect s = q.src.intersect(have);
+        Rect sp = linear_span(Rect{s.x0 - kl.ox, s.y0 - kl.oy, s.x1 - kl.ox, s.y1 - kl.oy},
+                              q.clip.intersect(kScreen).intersect(clip), xf.scale, tx, ty);
+        if (sp.empty())
+            continue;
+        if (!any) {
+            pl.ox0 = sp.x0;
+            pl.ox1 = sp.x1;
+            any = true;
+        }
+        if (sp.x0 != pl.ox0 || sp.x1 != pl.ox1)
+            continue;
+        for (int y = sp.y0; y < sp.y1; y++)
+            if (sc.row_under[(size_t)y]) {
+                sc.row_under[(size_t)y] = 2;
+                sc.row_fill[(size_t)y] = 1;
+                sc.owned_rows++;
+                pl.own = true;
+            }
+    }
+}
+
+Pix strip_row(const Frame& f, const FrameSources& src, int first, int lead, Rect clip, int y)
+{
+    Pix g = LiveF::pack(f.ground);
+    for (int i = first; i < lead; i++) {
+        const Op& o = f.ops[i];
+        Rect p;
+        uint32_t rgb = 0;
+        int ra = 0;
+        if (!strip_wide(o, clip, p) || y < p.y0 || y >= p.y1 || !src.strip(o.layer, y - o.src.y0, rgb, ra))
+            continue;
+        int a = ra * o.a / 256;
+        if (a >= 256)
+            g = LiveF::pack(rgb);
+        else if (a > 0)
+            g = LiveF::blend(g, LiveF::pack(rgb), a);
+    }
+    return g;
+}
+
+void strip_rows(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, int first, Rect clip,
+                const Plan& pl, const std::vector<uint8_t>& rows)
+{
+    sc.row_g.assign((size_t)t.s.h, LiveF::pack(f.ground));
+    for (int y = clip.y0; pl.strips && y < clip.y1; y++)
+        if (rows[(size_t)y])
+            sc.row_g[(size_t)y] = strip_row(f, src, first, pl.lead, clip, y);
+}
+
+bool solid_cover(const Op& o, const LayerRef& l, Rect clip)
+{
+    Rect have{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h};
+    return l.fmt == LayerFmt::Solid && !l.ox && !l.oy && o.xf.plain() && !o.xf.swivel && !o.xf.x && !o.xf.y &&
+           o.sample == Sample::Nearest && covers(o.src.intersect(have), clip) &&
+           covers(o.clip.intersect(kScreen), clip);
+}
+
+bool fill_cover(const Op& o, Rect clip)
+{
+    return o.kind == OpKind::Fill && !o.layer && covers(o.src.intersect(o.clip.intersect(kScreen)), clip);
+}
+
+void plan_mix(const Frame& f, const FrameSources& src, const bool* top, int first, Rect clip, Plan& pl)
+{
+    const Op& o = f.ops[first];
+    BackdropProgram p;
+    LayerRef l;
+    if (!top[first] || o.a < 256)
+        return;
+    if (o.kind == OpKind::Quad && src.layer(o.layer, l) && solid_cover(o, l, clip))
+        p.copy = l.s;
+    else if (fill_cover(o, clip))
+        p.fill = o.rgb;
+    else
+        return;
+    int i = first + 1, n = 0;
+    for (; n < 2 && i < f.n && top[i]; i++, n++) {
+        const Op& q = f.ops[i];
+        if (q.kind != OpKind::Quad || q.blend != Blend::Over || !src.layer(q.layer, l) || !solid_cover(q, l, clip))
+            break;
+        p.src[n] = l.s;
+        p.a[n] = q.a;
+    }
+    if (!n)
+        return;
+    if (i < f.n && top[i] && fill_cover(f.ops[i], clip)) {
+        p.dim = f.ops[i].rgb;
+        p.k = f.ops[i].a;
+        i++;
+    }
+    pl.m0 = first;
+    pl.m1 = i;
+    pl.mix = p;
+    pl.ground = false;
+}
+
+bool keyed_cover(const Op& o, const LayerRef& l, Rect clip, uint32_t ground)
+{
+    Rect have{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h};
+    return o.blend == Blend::Over && o.a > 0 && l.fmt == LayerFmt::Opaque && !l.ox && !l.oy && o.xf.plain() &&
+           !o.xf.swivel && !o.xf.x && !o.xf.y && o.sample == Sample::Nearest &&
+           LiveF::pack(l.key) == LiveF::pack(ground) && covers(o.src.intersect(have), clip) &&
+           covers(o.clip.intersect(kScreen), clip);
+}
+
+void plan_run(const Frame& f, const FrameSources& src, const FrameScratch& sc, const bool* top, int first, Rect clip,
+              Rect full, Plan& pl)
+{
+    int n = 0;
+    while (n < 2 && first + n < f.n && top[first + n] && f.ops[first + n].kind == OpKind::Quad &&
+           src.layer(f.ops[first + n].layer, pl.ql[n]) && keyed_cover(f.ops[first + n], pl.ql[n], clip, f.ground))
+        n++;
+    if (!n)
+        return;
+    pl.q0 = first;
+    pl.q1 = first + n;
+    pl.ground = false;
+    pl.bound = n == 2 && sc.bound && std::is_same_v<LiveF, R565> &&
+               keyed_cover(f.ops[first], pl.ql[0], full, f.ground) &&
+               keyed_cover(f.ops[first + 1], pl.ql[1], full, f.ground);
+    int w = pl.q1;
+    while (w < f.n && top[w] && f.ops[w].kind != OpKind::Group && !f.ops[w].join)
+        w++;
+    if (!pl.bound || w >= f.n || !top[w] || !f.ops[w].join || f.ops[w].kind != OpKind::Quad ||
+        !src.layer(f.ops[w].layer, pl.wl) || !zoom_op(f.ops[w], pl.wl))
+        return;
+    Rect b = geom(f.ops[w]).intersect(full);
+    int y0 = b.y0, y1 = b.y1;
+    for (int i = pl.q1; i < w && y0 < y1; i++) {
+        Rect r = op_bounds(f.ops[i]).intersect(full);
+        if (r.empty() || r.y1 <= y0 || r.y0 >= y1)
+            continue;
+        if (r.y0 <= y0)
+            y0 = r.y1;
+        else if (r.y1 >= y1)
+            y1 = r.y0;
+        else if (r.y0 - y0 >= y1 - r.y1)
+            y1 = r.y0;
+        else
+            y0 = r.y1;
+    }
+    if (y0 >= y1)
+        return;
+    pl.w = w;
+    pl.wy0 = y0;
+    pl.wy1 = y1;
+}
+
+void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, int first, Plan& pl)
+{
+    Rect clip = t.clip.intersect(t.s.rect());
+    if (!kRowsLayout || !sc.occlude || t.m || clip.empty() || first >= f.n)
+        return;
+    pl.on = true;
+    bool top[Frame::kOps];
+    for (int i = 0, d = 0; i < f.n; i++) {
+        OpKind k = f.ops[i].kind;
+        top[i] = d == 0 && k != OpKind::End;
+        d += k == OpKind::Group ? 1 : k == OpKind::End && d > 0 ? -1 : 0;
+    }
+    const Op& o0 = f.ops[first];
+    LayerRef l0;
+    bool fused = false;
+    plan_mix(f, src, top, first, clip, pl);
+    if (pl.m0 < 0 && o0.kind == OpKind::Quad && src.layer(o0.layer, l0)) {
+        Rect r;
+        fused = first + 1 < f.n && scrim_fits(f, o0, l0, f.ops[first + 1], t, o0.clip.intersect(kScreen),
+                                              f.ops[first + 1].clip.intersect(kScreen), 0, 0, r);
+        if ((fused && same_rect(r, clip)) || copy_covers(o0, l0, clip))
+            pl.ground = false;
+    }
+    if (pl.m0 < 0 && pl.ground && !fused && sc.quads)
+        plan_run(f, src, sc, top, first, clip, t.s.rect(), pl);
+    for (int i = first + (fused ? 2 : 1); i < f.n; i++) {
+        const Op& o = f.ops[i];
+        if (!top[i] || o.kind != OpKind::Fill || o.layer || o.a < 256)
+            continue;
+        Rect r = o.src.intersect(o.clip.intersect(kScreen)).intersect(clip);
+        if (r.empty() || r.x0 > clip.x0 || r.x1 < clip.x1)
+            continue;
+        if (!pl.cover)
+            sc.row_cover.assign((size_t)t.s.h, 0);
+        pl.cover = true;
+        mark(sc.row_cover, r.y0, r.y1, 1);
+    }
+    Rect p;
+    int lead = first;
+    while (lead < f.n && top[lead] && strip_wide(f.ops[lead], clip, p))
+        lead++;
+    pl.lead = lead;
+    pl.strips = lead > first;
+    pl.fold = pl.strips && sc.fold;
+    if (!pl.strips)
+        plan_turn(f, t, src, sc, first, clip, pl);
+    plan_fuse(f, t, src, sc, top, clip, pl);
+    if (!pl.fuse && pl.strips)
+        plan_under(f, t, src, sc, top, clip, pl);
+    if (pl.fuse || pl.under)
+        strip_rows(f, t, src, sc, first, clip, pl, pl.fuse ? sc.row_fuse : sc.row_under);
+}
+
+void quad_rows(const Frame& f, const Op& o, Tgt& t, Rect oc, const FrameSources& src, FrameScratch& sc, bool& ok,
+               const Band* band)
+{
+    LayerRef lr;
+    if (!src.layer(o.layer, lr)) {
+        ok = false;
+        return;
+    }
+    if (run_quad(f, false, o, lr, t, oc, sc, band))
+        return;
+    ok = false;
+    if (lr.fmt != LayerFmt::Mip)
+        quad_px(o, lr, t, oc);
+}
+
+void set_rows(const Frame& f, int j0, int j1, Tgt& t, Rect clip, Rect rows, const FrameSources& src,
+              FrameScratch& sc, bool& ok)
+{
+    for (int j = j0; j < j1; j++)
+        quad_rows(f, f.ops[j], t, f.ops[j].clip.intersect(clip).intersect(rows), src, sc, ok, nullptr);
+}
+
+void rows_draw(const Frame& f, int j0, int j1, Tgt& t, Rect clip, const FrameSources& src, FrameScratch& sc,
+               bool& ok, const std::vector<uint8_t>& skip)
+{
+    Rect c = t.clip.intersect(t.s.rect());
+    for (int y = c.y0; y < c.y1;) {
+        if (skip[(size_t)y]) {
+            y++;
+            continue;
+        }
+        int e = y + 1;
+        while (e < c.y1 && !skip[(size_t)e])
+            e++;
+        set_rows(f, j0, j1, t, clip, Rect{kNoClip.x0, y, kNoClip.x1, e}, src, sc, ok);
+        y = e;
+    }
+}
+
+void fuse_draw(const Plan& pl, const Frame& f, Tgt& t, Rect clip, const FrameSources& src, FrameScratch& sc, bool& ok)
+{
+    if constexpr (kRowsLayout) {
+        const Op& lo = f.ops[pl.l0];
+        const Op& bo = f.ops[pl.b0];
+        const LayerRef &ll = pl.ll, &bl = pl.bl;
+        Rect c = t.clip.intersect(t.s.rect());
+        fx lx = lo.xf.x + lo.xf.scale * ll.ox, ly = lo.xf.y + lo.xf.scale * ll.oy;
+        maps_of(sc, lo.xf.scale, lx, ly, t.s.w, t.s.h);
+        sc.over_x.resize((size_t)t.s.w);
+        sc.over_y.resize((size_t)t.s.h);
+        scale_taps(sc.over_x.data(), t.s.w, bo.xf.x + kOne * bl.ox, kOne);
+        scale_taps(sc.over_y.data(), t.s.h, bo.xf.y + kOne * bl.oy, kOne);
+        Rect ls[Frame::kOps], bs[Frame::kOps];
+        int nl = 0, nb = 0;
+        for (int j = pl.l0; j < pl.l1; j++) {
+            Rect s = f.ops[j].src.intersect(Rect{ll.ox, ll.oy, ll.ox + ll.s.w, ll.oy + ll.s.h});
+            ls[nl++] = Rect{s.x0 - ll.ox, s.y0 - ll.oy, s.x1 - ll.ox, s.y1 - ll.oy};
+        }
+        for (int j = pl.b0; j < pl.b1; j++) {
+            Rect s = f.ops[j].src.intersect(Rect{bl.ox, bl.oy, bl.ox + bl.s.w, bl.oy + bl.s.h});
+            bs[nb++] = Rect{s.x0 - bl.ox, s.y0 - bl.oy, s.x1 - bl.ox, s.y1 - bl.oy};
+        }
+        RowSet<LiveF, LiveL> under{ll.s, ll.mask, pl.lt, ll.key, lo.a, sc.map_x.data(), sc.map_y.data(), ls, nl,
+                                   ll.gen};
+        RowSet<LiveF, LiveL> over{bl.s, bl.mask, pl.bt, bl.key, bo.a, sc.over_x.data(), sc.over_y.data(), bs, nb,
+                                  bl.gen};
+        if (!sc.lin)
+            sc.lin = std::make_unique<LinearScratch>();
+        for (int y = c.y0; y < c.y1;) {
+            if (!sc.row_fuse[(size_t)y]) {
+                y++;
+                continue;
+            }
+            int e = y + 1;
+            while (e < c.y1 && sc.row_fuse[(size_t)e])
+                e++;
+            Rect rows{c.x0, y, c.x1, e};
+            maps_of(sc, lo.xf.scale, lx, ly, t.s.w, t.s.h);
+            if (fuse_rows(under, over, t.s, rows, sc.row_g.data(), *sc.lin)) {
+                sc.fused_rows += (uint32_t)(e - y);
+            } else {
+                for (int r = y; r < e; r++)
+                    fill_px(t.s.px + t.s.index(c.x0, r), sc.row_g[(size_t)r], c.x1 - c.x0);
+                Rect band{kNoClip.x0, y, kNoClip.x1, e};
+                set_rows(f, pl.l0, pl.l1, t, clip, band, src, sc, ok);
+                set_rows(f, pl.b0, pl.b1, t, clip, band, src, sc, ok);
+            }
+            y = e;
+        }
+    }
+}
+
+void run_draw(const Plan& pl, const Frame& f, Tgt& t, FrameScratch& sc)
+{
+    if constexpr (kRowsLayout) {
+        Rect c = t.clip.intersect(t.s.rect());
+        GroundRunT<LiveF, LiveL> g;
+        g.n = pl.q1 - pl.q0;
+        for (int k = 0; k < g.n; k++) {
+            g.s[k] = pl.ql[k].s;
+            g.a[k] = f.ops[pl.q0 + k].a;
+        }
+        g.key = f.ground;
+        g.bound = pl.bound;
+        GroundBandT<LiveF, LiveL> b;
+        if (pl.w >= 0) {
+            const Op& o = f.ops[pl.w];
+            const LayerRef& l = pl.wl;
+            Rect s = o.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+            maps_of(sc, o.xf.scale, o.xf.x + o.xf.scale * l.ox, o.xf.y + o.xf.scale * l.oy, t.s.w, t.s.h);
+            b.s = l.s;
+            b.mask = l.mask;
+            b.src = Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
+            b.clip = o.clip.intersect(kScreen).intersect(c).intersect(Rect{kNoClip.x0, pl.wy0, kNoClip.x1, pl.wy1});
+            b.map_x = sc.map_x.data();
+            b.map_y = sc.map_y.data();
+            b.key = l.key;
+            b.a = o.a;
+        }
+        GroundRunCount n = ground_run(t.s, c, g, pl.w >= 0 ? &b : nullptr);
+        sc.run_rows += (uint32_t)(c.y1 - c.y0);
+        sc.mixed_rows += n.mixed;
+        sc.joined_rows += n.joined;
+        sc.key_px += n.key;
+    }
+}
+
 void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip, const FrameSources& src,
-                FrameScratch& sc, size_t used, int level, int first, bool& ok)
+                FrameScratch& sc, size_t used, int level, int first, bool& ok, const Plan* pl)
 {
     for (int i = i0; i < i1; i++) {
         const Op& o = f.ops[i];
         if (o.kind == OpKind::End)
             continue;
+        if (pl && i == pl->m0) {
+            Canvas c(t.s, t.m);
+            c.set_clip(t.clip);
+            backdrop_mix(c, {clip}, pl->mix);
+            sc.mix_runs++;
+            i = pl->m1 - 1;
+            continue;
+        }
+        if (pl && i == pl->q0) {
+            run_draw(*pl, f, t, sc);
+            i = pl->q1 - 1;
+            continue;
+        }
         Rect oc = shift(o.clip, dx, dy).intersect(clip);
+        if (pl && i == pl->w) {
+            for (Rect r : {Rect{kNoClip.x0, kNoClip.y0, kNoClip.x1, pl->wy0},
+                           Rect{kNoClip.x0, pl->wy1, kNoClip.x1, kNoClip.y1}})
+                if (!oc.intersect(r).empty())
+                    quad_rows(f, o, t, oc.intersect(r), src, sc, ok, nullptr);
+            continue;
+        }
         if (o.kind == OpKind::Group) {
             int end = frame_group_end(f, i, i1);
             bool flat = in_place(o, level);
@@ -566,7 +1212,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             size_t need = area_bytes(whole);
             if (flat || used + need > kScratchCap) {
                 ok = ok && flat;
-                draw_range(f, i + 1, end, t, dx + o.xf.x, dy + o.xf.y, oc, src, sc, used, level, -1, ok);
+                draw_range(f, i + 1, end, t, dx + o.xf.x, dy + o.xf.y, oc, src, sc, used, level, -1, ok, nullptr);
             } else if (!need) {
                 ok = false;
             } else {
@@ -581,12 +1227,30 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                 Tgt st{s, lv.m.data(), local};
                 if (!seen.empty())
                     draw_range(f, i + 1, end, st, fx_int(-whole.x0), fx_int(-whole.y0), s.rect(), src, sc,
-                               used + need, level + 1, -1, ok);
+                               used + need, level + 1, -1, ok, nullptr);
                 LayerRef lr{s, lv.m.data(), 0, LayerFmt::Masked, whole.x0, whole.y0};
                 q.src = whole;
                 quad_px(q, lr, t, oc);
             }
             i = end;
+            continue;
+        }
+        if (pl && pl->fuse && i == pl->l0) {
+            rows_draw(f, pl->l0, pl->l1, t, clip, src, sc, ok, sc.row_fuse);
+            fuse_draw(*pl, f, t, clip, src, sc, ok);
+            i = pl->l1 - 1;
+            continue;
+        }
+        if (pl && pl->fuse && i == pl->b0) {
+            rows_draw(f, pl->b0, pl->b1, t, clip, src, sc, ok, sc.row_fuse);
+            i = pl->b1 - 1;
+            continue;
+        }
+        if (pl && pl->under && i == pl->k0) {
+            Band b{sc.row_g.data(), pl->own ? sc.row_fill.data() : nullptr};
+            for (int j = pl->k0; j < pl->k1; j++)
+                quad_rows(f, f.ops[j], t, f.ops[j].clip.intersect(clip), src, sc, ok, &b);
+            i = pl->k1 - 1;
             continue;
         }
         if (o.kind == OpKind::Quad) {
@@ -600,7 +1264,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             q.xf.y += dy;
             if (i == first && i + 1 < i1 &&
                 page_scrim(f, q, lr, f.ops[i + 1], t, oc, shift(f.ops[i + 1].clip, dx, dy).intersect(clip), dx, dy,
-                           sc)) {
+                           sc, pl)) {
                 i++;
                 continue;
             }
@@ -640,17 +1304,26 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             continue;
         }
         Rect p = r.intersect(c.clip());
+        bool lead = pl && i < pl->lead, fused = lead && pl->fuse, owned = lead && pl->own;
         for (int y = p.y0; y < p.y1; y++) {
             uint32_t rgb = 0;
             int ra = 0;
-            if (src.strip(o.layer, y - r.y0, rgb, ra))
-                c.blend(Rect{r.x0, y, r.x1, y + 1}, rgb, ra * o.a / 256);
+            if ((fused && sc.row_fuse[(size_t)y]) || !src.strip(o.layer, y - r.y0, rgb, ra))
+                continue;
+            if (owned && sc.row_under[(size_t)y] == 2) {
+                c.blend(Rect{r.x0, y, std::min(r.x1, pl->ox0), y + 1}, rgb, ra * o.a / 256);
+                c.blend(Rect{std::max(r.x0, pl->ox1), y, r.x1, y + 1}, rgb, ra * o.a / 256);
+                continue;
+            }
+            c.blend(Rect{r.x0, y, r.x1, y + 1}, rgb, ra * o.a / 256);
         }
     }
 }
 
-void ground_rows(const Frame& f, Canvas& c, const FrameSources& src)
+void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, const Plan& pl, const FrameScratch& sc)
 {
+    if (!pl.ground)
+        return;
     Rect clip = c.clip();
     int strips[Frame::kOps], n = 0, depth = 0;
     for (int i = 0; i < f.n; i++) {
@@ -676,16 +1349,48 @@ void ground_rows(const Frame& f, Canvas& c, const FrameSources& src)
         }
         return false;
     };
+    auto state = [&](int y) {
+        if ((n && covered(y)) || (pl.cover && sc.row_cover[(size_t)y]) || (pl.fuse && sc.row_fuse[(size_t)y]))
+            return 0;
+        return pl.own && sc.row_under[(size_t)y] == 2 ? 2 : 1;
+    };
+    auto cut = [&](int x, bool span) {
+        return (pl.cols && sc.col_q[(size_t)x] >= 0) || (span && x >= pl.ox0 && x < pl.ox1);
+    };
     for (int y = clip.y0; y < clip.y1;) {
-        if (n && covered(y)) {
-            y++;
-            continue;
-        }
-        int e = y + 1;
-        while (e < clip.y1 && !(n && covered(e)))
+        int s = state(y), e = y + 1;
+        while (e < clip.y1 && state(e) == s)
             e++;
-        c.ground(Rect{clip.x0, y, clip.x1, e}, f.ground);
+        for (int x = clip.x0; s && x < clip.x1;) {
+            if (cut(x, s == 2)) {
+                x++;
+                continue;
+            }
+            int k = x + 1;
+            while (k < clip.x1 && !cut(k, s == 2))
+                k++;
+            c.ground(Rect{x, y, k, e}, f.ground);
+            x = k;
+        }
         y = e;
+    }
+}
+
+void owned_ground(const Frame& f, Tgt& t, const Plan& pl, const FrameScratch& sc)
+{
+    if (!pl.cols || !pl.ground)
+        return;
+    prof::Scope ps(prof::Ground);
+    Rect c = t.clip.intersect(t.s.rect());
+    Pix g = LiveF::pack(f.ground);
+    for (int x = c.x0; x < c.x1; x++) {
+        if (sc.col_q[(size_t)x] < 0)
+            continue;
+        int y0 = sc.col_y0[(size_t)x], y1 = sc.col_y1[(size_t)x];
+        for (int y = c.y0; y < y0; y++)
+            t.s.at(x, y) = g;
+        for (int y = std::max(y1, c.y0); y < c.y1; y++)
+            t.s.at(x, y) = g;
     }
 }
 
@@ -705,12 +1410,21 @@ bool frame_over_scratch(const Frame& f) { return over_scratch(f, 0, f.n, 0, 0, k
 size_t FrameScratch::bytes() const
 {
     size_t n = rows.capacity() * sizeof(WarpRow) + (turn.capacity() + work.capacity()) * sizeof(TurnCol) +
-               (map_x.capacity() + map_y.capacity()) * sizeof(int) + scrim.capacity() * sizeof(Pix);
+               (map_x.capacity() + map_y.capacity() + over_x.capacity() + over_y.capacity()) * sizeof(int) +
+               scrim.capacity() * sizeof(Pix);
     for (const Level& l : lv)
         n += l.px.capacity() * sizeof(Pix) + l.m.capacity();
     if (mip)
         n += mip->cols.capacity() * sizeof(MipCol) + mip->runs.capacity() * sizeof(MipRun) +
              mip->idx.capacity() * sizeof(int);
+    if (lin)
+        n += lin->bytes();
+    if (fresh)
+        n += fresh->bytes();
+    n += table_bytes(*this) + stale.capacity() * sizeof(stale[0]) +
+         (row_cover.capacity() + row_fuse.capacity() + row_under.capacity() + row_fill.capacity()) +
+         row_g.capacity() * sizeof(Pix) +
+         (col_q.capacity() + col_y0.capacity() + col_y1.capacity()) * sizeof(int16_t);
     return n;
 }
 
@@ -725,10 +1439,245 @@ void FrameScratch::release()
     std::vector<TurnCol>().swap(work);
     std::vector<int>().swap(map_x);
     std::vector<int>().swap(map_y);
+    std::vector<int>().swap(over_x);
+    std::vector<int>().swap(over_y);
     drop_scrim();
     rows_d = turn_w = turn_h = 0;
     map_scale = 0;
     mip.reset();
+    lin.reset();
+    fresh.reset();
+    table_drop(*this);
+    std::vector<std::pair<const void*, int>>().swap(stale);
+    std::vector<uint8_t>().swap(row_cover);
+    std::vector<uint8_t>().swap(row_fuse);
+    std::vector<uint8_t>().swap(row_under);
+    std::vector<uint8_t>().swap(row_fill);
+    std::vector<Pix>().swap(row_g);
+    std::vector<int16_t>().swap(col_q);
+    std::vector<int16_t>().swap(col_y0);
+    std::vector<int16_t>().swap(col_y1);
+}
+
+namespace {
+
+size_t ink_size(const FrameInk& t)
+{
+    return t.first.size() * sizeof(int) + t.count.size() * sizeof(uint16_t) + t.runs.size() * sizeof(FrameInk::Run) +
+           t.sp.size() * sizeof(FrameInk::W);
+}
+
+bool ink_same(const FrameInk& a, const FrameInk& b, int j)
+{
+    const FrameInk::Run *ra = nullptr, *rb = nullptr;
+    int na = 0, nb = 0;
+    if (!a.row(j, ra, na) || !b.row(j, rb, nb) || na != nb)
+        return false;
+    for (int i = 0; i < na; i++) {
+        const FrameInk::Run &p = ra[i], &q = rb[i];
+        if (p.x0 != q.x0 || p.x1 != q.x1 || p.m != q.m || (p.m && p.v != q.v))
+            return false;
+        if (!p.m && !std::equal(a.sp.begin() + p.at, a.sp.begin() + p.at + (p.x1 - p.x0), b.sp.begin() + q.at))
+            return false;
+    }
+    return true;
+}
+
+}
+
+const FrameInk* table_of(FrameScratch& sc, const LayerRef& l)
+{
+    if (!kRowsLayout || !sc.use_tables || !l.gen || !l.s.px)
+        return nullptr;
+    for (FrameScratch::Table& e : sc.tables) {
+        if (e.px != l.s.px || !e.t)
+            continue;
+        FrameInk& t = *e.t;
+        if (!t.matches(l.s, l.mask, l.key, l.gen) || t.first.size() != (size_t)l.s.h)
+            return nullptr;
+        if constexpr (kRowsLayout) {
+            if (sc.check && e.seen != sc.frames) {
+                e.seen = sc.frames;
+                if (!sc.fresh)
+                    sc.fresh = std::make_unique<FrameInk>();
+                sc.fresh->clear();
+                ink_rows_build(*sc.fresh, l.s, l.mask, l.key, l.gen, 0, l.s.h);
+                uint32_t bad = 0;
+                for (int y = 0; y < l.s.h; y++) {
+                    if (t.first[(size_t)y] < 0)
+                        continue;
+                    sc.checked_rows++;
+                    if (ink_same(t, *sc.fresh, y))
+                        continue;
+                    bad++;
+                    if (sc.stale.size() < FrameScratch::kStale)
+                        sc.stale.push_back({l.s.px, y});
+                }
+                if (bad) {
+                    sc.stale_rows += bad;
+                    t.clear();
+                    return nullptr;
+                }
+            }
+        }
+        return &t;
+    }
+    return nullptr;
+}
+
+int table_land(FrameScratch& sc, const LayerRef& l, uint32_t was, int y0, int y1)
+{
+    if constexpr (!kRowsLayout) {
+        return 0;
+    } else {
+        if (!sc.use_tables || !l.gen || !l.s.px)
+            return 0;
+        FrameScratch::Table* e = nullptr;
+        for (FrameScratch::Table& k : sc.tables)
+            if (k.px == l.s.px)
+                e = &k;
+        if (!e) {
+            if (sc.tables.size() >= FrameScratch::kTables)
+                sc.tables.erase(sc.tables.begin());
+            sc.tables.emplace_back();
+            e = &sc.tables.back();
+            e->px = l.s.px;
+        }
+        if (!e->t)
+            e->t = std::make_unique<FrameInk>();
+        FrameInk& t = *e->t;
+        y0 = std::max(y0, 0);
+        y1 = std::min(y1, l.s.h);
+        bool keep = t.matches(l.s, l.mask, l.key, was) && t.first.size() == (size_t)l.s.h &&
+                    t.sp.size() <= 2 * (size_t)l.s.w * (size_t)l.s.h;
+        if (keep) {
+            t.gen = l.gen;
+            for (int j = y0; j < y1; j++)
+                t.first[(size_t)j] = -1;
+        } else {
+            t.clear();
+        }
+        size_t others = 0;
+        for (const FrameScratch::Table& k : sc.tables) {
+            if (&k != e && k.t)
+                others += ink_size(*k.t);
+            others += k.g ? k.g->bytes() : 0;
+        }
+        size_t cap = sc.table_cap > others ? sc.table_cap - others : 0;
+        size_t w = (size_t)l.s.w, row = w * sizeof(FrameInk::W) + (w / 2 + 1) * sizeof(FrameInk::Run);
+        size_t base = (size_t)l.s.h * (sizeof(int) + sizeof(uint16_t));
+        int built = 0;
+        for (int j = y0; j < y1 && std::max(ink_size(t), base) + row <= cap; j++, built++)
+            ink_rows_build(t, l.s, l.mask, l.key, l.gen, j, j + 1);
+        return built;
+    }
+}
+
+size_t table_bytes(const FrameScratch& sc)
+{
+    size_t n = sc.tables.capacity() * sizeof(FrameScratch::Table);
+    for (const FrameScratch::Table& e : sc.tables)
+        n += (e.t ? e.t->bytes() : 0) + (e.g ? e.g->bytes() : 0);
+    return n;
+}
+
+void table_drop(FrameScratch& sc) { std::vector<FrameScratch::Table>().swap(sc.tables); }
+
+int ink_cols_leave(FrameScratch& sc, const LayerRef& l, int y0, int y1)
+{
+    if constexpr (!kRowsLayout) {
+        return 0;
+    } else {
+        y0 = std::max(y0, 0);
+        y1 = std::min(y1, l.s.h);
+        if (!sc.extents || !l.gen || !l.s.px || !l.mask || y0 >= y1)
+            return 0;
+        const InkCols* k = sc.leave_cols.get();
+        if (k && k->matches(l, l.gen) && k->spans == sc.spans && k->runs == sc.runs && k->bands.size() == 1 &&
+            k->band(y0, y1))
+            return 1;
+        sc.leave_cols.reset();
+        size_t w = (size_t)l.s.w, need = sizeof(InkCols) + sizeof(InkCols::Band) + 2 * w * sizeof(ColSpan) +
+                                         (sc.spans ? w * (kInkSpans * sizeof(ColSpan) + 1) : 0) +
+                                         (sc.runs ? w * (kLeaveRuns * sizeof(ColSpan) + 1 + sizeof(uint32_t)) : 0);
+        size_t others = table_bytes(sc);
+        if (need > (sc.table_cap > others ? sc.table_cap - others : 0))
+            return 0;
+        auto t = std::make_unique<InkCols>();
+        t->px = l.s.px;
+        t->mask = l.mask;
+        t->w = l.s.w;
+        t->h = l.s.h;
+        t->stride = l.s.stride;
+        t->key = (uint32_t)LiveF::pack(l.key);
+        t->gen = l.gen;
+        t->spans = sc.spans;
+        t->runs = sc.runs;
+        t->solid_rows = kSolidRows;
+        t->bands.emplace_back();
+        InkCols::Band& b = t->bands.back();
+        b.y0 = y0;
+        b.y1 = y1;
+        std::vector<int16_t> open;
+        ink_band(b, l.mask, l.s.stride, l.s.w, t->spans, t->runs, t->solid_rows, open);
+        b.owed = false;
+        sc.ink_builds++;
+        sc.leave_cols = std::move(t);
+        return 1;
+    }
+}
+
+bool ink_cols_leave_land(FrameScratch& sc, const LayerRef& l, uint32_t was, Rect r, const uint8_t* before, int* cols)
+{
+    if constexpr (!kRowsLayout) {
+        return false;
+    } else {
+        InkCols* t = sc.leave_cols.get();
+        if (!t || !l.mask || !t->matches(l, was) || t->bands.size() != 1)
+            return false;
+        InkCols::Band& b = t->bands.front();
+        int x0 = std::clamp(r.x0, 0, l.s.w), x1 = std::clamp(r.x1, 0, l.s.w);
+        bool kept = before && x0 == r.x0 && x1 == r.x1 && r.y0 >= 0 && r.y1 <= l.s.h;
+        for (int y = r.y0; kept && y < r.y1; y++) {
+            const uint8_t* was_row = before + (size_t)(y - r.y0) * (size_t)(x1 - x0);
+            kept = std::equal(was_row, was_row + (x1 - x0), l.mask + (size_t)y * l.s.stride + x0);
+        }
+        if (cols)
+            *cols = 0;
+        if (!kept && x0 < x1 && r.y0 < b.y1 && r.y1 > b.y0) {
+            if (cols)
+                *cols = x1 - x0;
+            InkCols::Band fresh;
+            fresh.y0 = b.y0;
+            fresh.y1 = b.y1;
+            std::vector<int16_t> open;
+            ink_band(fresh, l.mask + x0, l.s.stride, x1 - x0, t->spans, t->runs, t->solid_rows, open);
+            auto land = [x0](auto& to, const auto& from, size_t per) {
+                if (!from.empty())
+                    std::copy(from.begin(), from.end(), to.begin() + (std::ptrdiff_t)((size_t)x0 * per));
+            };
+            land(b.ink, fresh.ink, 1);
+            land(b.spans, fresh.spans, kInkSpans);
+            land(b.nspan, fresh.nspan, 1);
+            land(b.runs, fresh.runs, kLeaveRuns);
+            land(b.nrun, fresh.nrun, 1);
+            land(b.full, fresh.full, 1);
+            if (b.solid.empty() && !fresh.solid.empty())
+                b.solid.assign((size_t)l.s.w, ColSpan{});
+            if (!b.solid.empty()) {
+                bool any = false;
+                for (int x = 0; x < l.s.w; x++) {
+                    if (x >= x0 && x < x1)
+                        b.solid[(size_t)x] = fresh.solid.empty() ? ColSpan{} : fresh.solid[(size_t)(x - x0)];
+                    any = any || b.solid[(size_t)x].y0 < b.solid[(size_t)x].y1;
+                }
+                if (!any)
+                    std::vector<ColSpan>().swap(b.solid);
+            }
+        }
+        t->gen = l.gen;
+        return true;
+    }
 }
 
 void FrameScratch::drop_scrim()
@@ -739,28 +1688,44 @@ void FrameScratch::drop_scrim()
 
 namespace {
 
-Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Walk& pws, Walk& nws)
+Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Walk& pws, Walk& nws, DamageList* out)
 {
+    Rect d;
+    auto put = [&](Rect b) {
+        d = d.unite(b);
+        if (out)
+            out->add(b);
+    };
+    auto whole = [&] {
+        if (out)
+            out->whole = true;
+        return kScreen;
+    };
+    if (out) {
+        out->n = 0;
+        out->whole = false;
+    }
     if (prev.n == 0 || prev.ground != next.ground || (next.flags & kFrameFull) || prev.over_cap || next.over_cap ||
         prev.over_depth || next.over_depth || prev.phase != next.phase || prev.over != next.over ||
         (prev.flags & ~kFrameFull) != (next.flags & ~kFrameFull) || frame_over_scratch(prev) ||
         frame_over_scratch(next))
-        return kScreen;
+        return whole();
     pws.nl = pws.ng = nws.nl = nws.ng = 0;
     Walk* pw = &pws;
     Walk* nw = &nws;
     if (!walk(prev, pws) || !walk(next, nws))
-        return kScreen;
-    Rect d;
+        return whole();
     for (int i = 0; i < nw->ng; i++) {
         const Entry& e = nw->groups[i];
         const Entry* p = find(pw->groups, pw->ng, e.key);
-        if (p && (!prev.ops[p->op].same(next.ops[e.op]) || !chain_same(prev, *p, next, e)))
-            d = d.unite(p->b).unite(e.b);
+        if (p && (!prev.ops[p->op].same(next.ops[e.op]) || !chain_same(prev, *p, next, e))) {
+            put(p->b);
+            put(e.b);
+        }
     }
     for (int i = 0; i < pw->ng; i++)
         if (!find(nw->groups, nw->ng, pw->groups[i].key))
-            d = d.unite(pw->groups[i].b);
+            put(pw->groups[i].b);
     int rank_p[Frame::kOps], rank_n[Frame::kOps], match[Frame::kOps];
     int common = 0;
     for (int i = 0; i < nw->nl; i++) {
@@ -768,7 +1733,7 @@ Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Wa
         const Entry* p = find(pw->leaves, pw->nl, e.key);
         match[i] = p ? (int)(p - pw->leaves) : -1;
         if (!p) {
-            d = d.unite(e.b);
+            put(e.b);
             continue;
         }
         rank_n[common] = i;
@@ -776,14 +1741,16 @@ Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Wa
         const Op& po = prev.ops[p->op];
         const Op& no = next.ops[e.op];
         if (!po.same(no) || !chain_same(prev, *p, next, e)) {
-            d = d.unite(p->b).unite(e.b);
+            put(p->b);
+            put(e.b);
         } else if (po.version != no.version) {
             Rect r;
             if (no.kind == OpKind::Quad && no.bounds.empty() && src.damage(no.layer, po.version, no.version, r)) {
                 Rect b = sampled(no, r.intersect(no.src));
-                d = d.unite(chain(next, b.intersect(no.clip), e.groups, e.depth));
+                put(chain(next, b.intersect(no.clip), e.groups, e.depth));
             } else if (no.kind != OpKind::Fill || no.layer) {
-                d = d.unite(p->b).unite(e.b);
+                put(p->b);
+                put(e.b);
             }
         }
     }
@@ -792,7 +1759,7 @@ Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Wa
         for (int j = 0; j < nw->nl && !kept; j++)
             kept = match[j] == i;
         if (!kept)
-            d = d.unite(pw->leaves[i].b);
+            put(pw->leaves[i].b);
     }
     for (int a = 0; a < common; a++)
         for (int b = a + 1; b < common; b++) {
@@ -803,8 +1770,10 @@ Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Wa
             const Entry& pa = pw->leaves[rank_p[a]];
             const Entry& pb = pw->leaves[rank_p[b]];
             Rect ua = na.b.unite(pa.b), ub = nb.b.unite(pb.b);
-            if (!ua.intersect(ub).empty())
-                d = d.unite(ua).unite(ub);
+            if (!ua.intersect(ub).empty()) {
+                put(ua);
+                put(ub);
+            }
         }
     return d.intersect(kScreen);
 }
@@ -814,26 +1783,30 @@ Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Wa
 Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src)
 {
     Walk pws, nws;
-    return damage_of(prev, next, src, pws, nws);
+    return damage_of(prev, next, src, pws, nws, nullptr);
 }
 
-Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, FrameScratch& sc)
+Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, FrameScratch& sc, DamageList* out)
 {
     if (!sc.walks)
         sc.walks = std::make_unique<FrameWalks>();
-    return damage_of(prev, next, src, sc.walks->prev, sc.walks->next);
+    return damage_of(prev, next, src, sc.walks->prev, sc.walks->next, out);
 }
 
 bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc)
 {
-    ground_rows(f, c, src);
+    sc.frames++;
     Tgt t{c.surface(), c.mask(), c.clip()};
     int first = 0;
     while (first < f.n && f.ops[first].kind == OpKind::End)
         first++;
+    Plan pl;
+    plan_frame(f, t, src, sc, first, pl);
+    ground_rows(f, c, src, pl, sc);
+    owned_ground(f, t, pl, sc);
     bool ok = true;
     sc.scrim_used = false;
-    draw_range(f, 0, f.n, t, 0, 0, kScreen, src, sc, 0, 0, first, ok);
+    draw_range(f, 0, f.n, t, 0, 0, kScreen, src, sc, 0, 0, first, ok, pl.on ? &pl : nullptr);
     if (!sc.scrim_used)
         sc.drop_scrim();
     return ok;

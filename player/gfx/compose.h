@@ -56,9 +56,144 @@ template <class F = LiveF, class L = LiveL>
 void image_homography(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip, const double* h,
                       bool nearest);
 void scale_taps(int* out, int n, fx t, fx scale);
+Rect linear_span(Rect src, Rect clip, fx scale, fx tx, fx ty);
+constexpr int kFlatRun = 8;
+template <class F = LiveF, class L = LiveL> struct InkRowsT {
+    using T = typename F::T;
+    using W = std::conditional_t<std::is_same_v<T, uint16_t>, uint32_t, uint64_t>;
+    using Self = InkRowsT;
+    struct Run {
+        uint16_t x0 = 0, x1 = 0;
+        uint8_t m = 0;
+        T v = 0;
+        uint32_t at = 0;
+    };
+    const T* px = nullptr;
+    const uint8_t* mask = nullptr;
+    int w = 0, h = 0, stride = 0;
+    T key = 0;
+    uint32_t gen = 0;
+    std::vector<int> first;
+    std::vector<uint16_t> count;
+    std::vector<Run> runs;
+    std::vector<W> sp;
+
+    bool same(const SurfaceT<F, L>& s, const uint8_t* m, uint32_t k) const
+    {
+        return px == s.px && mask == m && w == s.w && h == s.h && stride == s.stride && key == F::pack(k);
+    }
+    bool matches(const SurfaceT<F, L>& s, const uint8_t* m, uint32_t k, uint32_t g) const
+    {
+        return same(s, m, k) && gen == g;
+    }
+    bool row(int j, const Run*& r, int& n) const
+    {
+        if (j < 0 || j >= h || first[(size_t)j] < 0)
+            return false;
+        r = runs.data() + first[(size_t)j];
+        n = count[(size_t)j];
+        return true;
+    }
+    size_t bytes() const
+    {
+        return first.capacity() * sizeof(int) + count.capacity() * sizeof(uint16_t) + runs.capacity() * sizeof(Run) +
+               sp.capacity() * sizeof(W);
+    }
+    void clear()
+    {
+        px = nullptr;
+        std::vector<int>().swap(first);
+        std::vector<uint16_t>().swap(count);
+        std::vector<Run>().swap(runs);
+        std::vector<W>().swap(sp);
+    }
+};
+using InkRows = InkRowsT<>;
+template <class F = LiveF, class L = LiveL>
+void ink_rows_build(InkRowsT<F, L>& t, const SurfaceT<F, L>& layer, const uint8_t* mask, uint32_t key, uint32_t gen,
+                    int y0, int y1);
+struct LinearScratch {
+    std::vector<int> cols, rows;
+    std::vector<uint64_t> h[2];
+    std::vector<uint16_t> m[2];
+    std::vector<uint32_t> s[2], v, q, taps;
+    std::vector<uint64_t> v64, q64;
+    std::vector<int> at, runs[2], join, quads, segs;
+    bool inline_band = true;
+
+    size_t bytes() const;
+};
+template <class F = LiveF, class L = LiveL>
+void blend_scaled_linear(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst,
+                         Rect clip, fx scale, fx tx, fx ty, uint32_t ground, int a256, LinearScratch& sc,
+                         const typename InkRowsT<F, L>::Self* ink = nullptr, const typename F::T* under = nullptr,
+                         const uint8_t* fill = nullptr);
+template <class F = LiveF, class L = LiveL> struct RowSet {
+    SurfaceT<F, L> s;
+    const uint8_t* mask = nullptr;
+    const InkRowsT<F, L>* ink = nullptr;
+    uint32_t key = 0;
+    int a = 256;
+    const int* map_x = nullptr;
+    const int* map_y = nullptr;
+    const Rect* src = nullptr;
+    int n = 0;
+    uint32_t gen = 0;
+};
+template <class F = LiveF, class L = LiveL>
+bool fuse_rows(const RowSet<F, L>& under, const RowSet<F, L>& over, const SurfaceT<F, L>& dst, Rect clip,
+               const typename F::T* ground, LinearScratch& sc);
+template <class F = LiveF, class L = LiveL> struct GroundRunT {
+    SurfaceT<F, L> s[2]{};
+    int a[2] = {0, 0};
+    int n = 0;
+    uint32_t key = 0;
+    bool bound = false;
+};
+template <class F = LiveF, class L = LiveL> struct GroundBandT {
+    SurfaceT<F, L> s{};
+    const uint8_t* mask = nullptr;
+    Rect src, clip;
+    const int* map_x = nullptr;
+    const int* map_y = nullptr;
+    uint32_t key = 0;
+    int a = 0;
+};
+struct GroundRunCount {
+    uint32_t mixed = 0, joined = 0, key = 0;
+};
+template <class F = LiveF, class L = LiveL>
+GroundRunCount ground_run(const SurfaceT<F, L>& dst, Rect clip, const GroundRunT<F, L>& g,
+                          const GroundBandT<F, L>* band = nullptr);
+struct InkGroups {
+    const void* px = nullptr;
+    const uint8_t* mask = nullptr;
+    int w = 0, h = 0, stride = 0, words = 0;
+    uint32_t gen = 0, seen = 0;
+    std::vector<uint32_t> bits;
+    std::vector<uint8_t> built;
+
+    bool same(const void* p, const uint8_t* m, int lw, int lh, int ls) const
+    {
+        return px == p && mask == m && w == lw && h == lh && stride == ls;
+    }
+    const uint32_t* ink(int j) const { return bits.data() + (size_t)j * 2 * (size_t)words; }
+    const uint32_t* solid(int j) const { return ink(j) + words; }
+    size_t bytes() const { return bits.capacity() * sizeof(uint32_t) + built.capacity(); }
+};
+void ink_groups_row(InkGroups& g, int j);
+struct MapsTally {
+    uint32_t rows = 0, inked = 0, solid = 0, mixed = 0, skipped = 0, repeat = 0, builds = 0;
+};
+struct MapsForms {
+    InkGroups* groups = nullptr;
+    MapsTally* tally = nullptr;
+    bool repeat = false, faint = false;
+};
 template <class F = LiveF, class L = LiveL>
 void blend_scaled_maps(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,
-                       const int* map_x, const int* map_y, uint32_t ground, int a256, bool motion = false);
+                       const int* map_x, const int* map_y, uint32_t ground, int a256, bool motion = false,
+                       const MapsForms* forms = nullptr);
 template <class F = LiveF, class L = LiveL>
 void coverage_rect(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,
                    fx scale, fx tx, fx ty, uint32_t color, int a256, bool motion = false);
@@ -73,7 +208,8 @@ void blend_scaled(const SurfaceT<F, L>& layer, const uint8_t* mask, const Surfac
                   int cy, uint32_t ground, int a256, bool motion = false);
 template <class F = LiveF, class L = LiveL>
 void blend_scaled_rect(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,
-                       fx scale, fx tx, fx ty, uint32_t ground, int a256, bool motion = false);
+                       fx scale, fx tx, fx ty, uint32_t ground, int a256, bool motion = false, bool keyed = true,
+                       const MapsForms* forms = nullptr);
 template <class F = LiveF, class L = LiveL>
 void scrim_scaled(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, uint32_t color,
                   int scrim_a256, fx scale, int cx, int cy, uint32_t bg, int a256, bool motion = false);

@@ -1,5 +1,7 @@
 #pragma once
 #include <cstdint>
+#include <initializer_list>
+#include <type_traits>
 
 #include "canvas.h"
 #if !defined(FD_ROT) && !defined(FD_PIX16)
@@ -12,6 +14,28 @@ void shade_backdrop(const ImageT<X888, Rot>& img, const SurfaceT<X888, Rot>& dst
                     const int* shade, uint32_t bg);
 void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<R565, Rows>& dst, uint8_t* mask, Rect clip,
                     const int* shade, uint32_t bg);
+
+template <class F, class L> struct BackdropProgramT {
+    SurfaceT<F, L> copy{};
+    uint32_t fill = 0;
+    SurfaceT<F, L> src[2]{};
+    int a[2] = {0, 0};
+    uint32_t dim = 0;
+    int k = 0;
+};
+
+using BackdropProgram = BackdropProgramT<LiveF, LiveL>;
+
+template <class F, class L> SurfaceT<F, L> frame_view(const ImageT<F, L>* img)
+{
+    SurfaceT<F, L> s{};
+    if (img)
+        s = {const_cast<typename F::T*>(img->mem.data()), std::is_same_v<L, Rot> ? img->h : img->w, img->w, img->h};
+    return s;
+}
+
+template <class F, class L>
+void backdrop_mix(const CanvasT<F, L>& dst, std::initializer_list<Rect> rects, const BackdropProgramT<F, L>& p);
 
 #if !defined(FD_ROT) && !defined(FD_PIX16)
 inline void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<X888, Rows>& dst, uint8_t* mask, Rect clip,

@@ -37,7 +37,7 @@ public:
     void switch_to(int i, int64_t now, int dir);
     bool moving(int64_t now) const;
     void land() { at_ = -1000000; }
-    int header_w64() const { return header_w64_; }
+    int header_w64() const { return header_w64_[(int)case_]; }
     int header_x64() const;
     void set_header_look(fx x, fx alpha)
     {
@@ -45,6 +45,9 @@ public:
         header_alpha_ = alpha;
     }
     fx header_alpha() const { return header_alpha_; }
+    void set_row_case(Case c) { case_ = c; }
+    void set_row_weight(Weight w) { weight_ = w; }
+    TextStyle header_style() const;
     const std::string& word() const { return word_; }
     int pivot_x64(int i) const;
     bool draw(Canvas& c, Fonts& f, int64_t now) const;
@@ -101,7 +104,10 @@ private:
     int std_row64(int64_t now) const;
     int header_x64(int std_row) const;
 
-    int header_w64_ = 0;
+    static_assert((int)Case::Mixed == 2, "one header width per case");
+    int header_w64_[3] = {};
+    Case case_ = role::pageHeader.tcase;
+    Weight weight_ = role::pageHeader.weight;
     fx header_x_ = tok::page_headerX, header_alpha_ = role::pageHeader.alpha;
     int active_ = 0, from_active_ = 0, dir_ = 1;
     int64_t at_ = -1000000, press_at_ = -1000000;

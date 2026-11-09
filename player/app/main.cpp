@@ -5397,6 +5397,12 @@ constexpr int kShotWaitMs = 2000;
         else
             acts.push_back({at + 2000, [&](int t) { app.back(t); }});
         end = at + 2000 + num(1, 0);
+    } else if (kind == "t4nturn") {
+        int at = now_playing(kAlbumPivot, 2) + 1500;
+        acts.push_back({at, [&](int t) { app.go_home(t); }});
+        acts.push_back({at + 2000, [&](int t) { app.test_pd_page(PageId::Queue, t); }});
+        acts.push_back({at + 4000, [&](int t) { app.back(t); }});
+        end = at + 4000 + num(1, 0);
     } else if ((kind == "t3" || kind == "t4") && f.size() > 2 && f[2] == "settings") {
         int at = knob(1000, 5) + 120;
         key(at, Ev::KnobSelect);
@@ -8739,6 +8745,8 @@ int main(int argc, char** argv)
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
     app.set_snap_check(access((dev_dir + "/snapcheck").c_str(), F_OK) == 0);
     app.set_step_flag(access((dev_dir + "/stepclock").c_str(), F_OK) == 0);
+    app.set_movecheck(access((dev_dir + "/movecheck").c_str(), F_OK) == 0);
+    app.set_mem_probe([] { return anon_swap_kb(); });
     app.saver_walk(access((dev_dir + "/saverorder").c_str(), F_OK) == 0);
     DragFeed drag;
     std::string drag_path = dev_dir + "/drag";
@@ -9377,6 +9385,11 @@ int main(int argc, char** argv)
                         if (step != app.step_flag()) {
                             app.set_step_flag(step);
                             printf("funeos: step clock %s\n", step ? "on" : "off");
+                        }
+                        bool check = access((dev_dir + "/movecheck").c_str(), F_OK) == 0;
+                        if (check != app.movecheck()) {
+                            app.set_movecheck(check);
+                            printf("funeos: move table check %s\n", check ? "on" : "off");
                         }
                         bool want_drag = access(drag_path.c_str(), F_OK) == 0;
                         if (want_drag && drag.fd < 0 && drag.open_fifo(drag_path)) {
@@ -10040,7 +10053,7 @@ int main(int argc, char** argv)
 #endif
             st.label(q, p.posted_seq(), ph);
             st.frame(ph, a, b, q, p.posted_seq(), p.pan_records(), log_info_on() ? (uint32_t)p.period_us() : 0,
-                     app.np_shifts());
+                     app.np_shifts(), app.arrive_misses());
             PaceFrame pace_f;
             if (board::kFbTe && st.on && p.take_pace(pace_f))
                 st.pace(ph, pace_f);

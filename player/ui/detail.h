@@ -276,14 +276,20 @@ public:
     void key_up(int64_t now) override;
     const Press& press(int i) const { return press_[i]; }
     bool row_target(Kind& k, uint32_t& index) const;
-    void hide_tile(uint32_t album)
+    void hide_tile(uint32_t album, bool ring = false)
     {
-        if (album != hidden_)
+        if (album != hidden_ || ring != hidden_ring_)
             dirty_ = true;
         hidden_ = album;
+        hidden_ring_ = ring;
     }
     int album_row(uint32_t album) const;
+    uint32_t album_at(int row) const
+    {
+        return pivot_ == 0 && row >= 0 && row < (int)albums_.albums.size() ? albums_.albums[(size_t)row] : kNone;
+    }
     bool album_art_rect(int row, Rect& r) const;
+    bool draw_name(Canvas& c, int dy);
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
@@ -304,6 +310,7 @@ private:
     Surface scratch_;
     int from_pivot_ = 0;
     uint32_t artist_ = kNone, hidden_ = kNone;
+    bool hidden_ring_ = false;
     uint64_t key_ = 0;
     Playing lit_;
     AlbumRows albums_;

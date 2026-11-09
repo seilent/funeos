@@ -56,7 +56,7 @@ struct FrameRun {
     uint32_t gen, num, n, ivn, wn, pending, period_us, first_tick, last_tick;
     int64_t last_add, last_end, begin_us;
     uint32_t work_max, iv_max, w_max, late, late20, late_run, late_now;
-    uint32_t held, hold_run, hold_now, gpuf, cpuf, to_cpu, to_gpu, stale, mixed, shift, fault, begin50;
+    uint32_t held, hold_run, hold_now, gpuf, cpuf, to_cpu, to_gpu, stale, mixed, shift, fault, begin50, arrivemiss;
     uint32_t why[kWhys];
     uint32_t bins[3][kBins];
 };
@@ -197,7 +197,7 @@ struct FrameRing {
     }
 
     void frame(const char* k, int64_t t0, int64_t t1, uint32_t from, uint32_t to, bool later, uint32_t period_us,
-               uint8_t flags, uint8_t why)
+               uint8_t flags, uint8_t why, uint32_t misses = 0)
     {
         start();
         int id = intern(k);
@@ -378,10 +378,10 @@ struct FrameRing {
             snprintf(bg, sizeof bg, "-");
         int a = snprintf(b + k, n - (size_t)k,
                          ", gpuf %u, cpuf %u (cap %u, paint %u, slot %u, lost %u, path %u), held %u, hold run %u, to "
-                         "cpu %u, to gpu %u, stale %u, mixed %u, fault %u, begin %s ms, begin50 %u",
+                         "cpu %u, to gpu %u, stale %u, mixed %u, fault %u, begin %s ms, begin50 %u, arrivemiss %u",
                          r.gpuf, r.cpuf, r.why[kWhyCap], r.why[kWhyPaint], r.why[kWhySlot], r.why[kWhyLost],
                          r.why[kWhyPath], r.held, r.hold_run, r.to_cpu, r.to_gpu, r.stale, r.mixed, r.fault, bg,
-                         r.begin50);
+                         r.begin50, r.arrivemiss);
         k += a < 0 ? 0 : (size_t)a >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : a;
 #else
         (void)bg;
@@ -471,7 +471,7 @@ struct Stats {
     long seg_lcdc = 0;
     uint32_t seg_pans = 0;
     FrameRing ring;
-    uint32_t shifts_seen = 0;
+    uint32_t shifts_seen = 0, misses_seen = 0;
     uint8_t tick_flags = 0, tick_why = 0;
 
     ~Stats()
@@ -606,13 +606,15 @@ struct Stats {
     }
 
     void frame(const std::string& k, int64_t t0, int64_t t1, uint32_t from, uint32_t to, bool later,
-               uint32_t period_us, uint32_t shifts)
+               uint32_t period_us, uint32_t shifts, uint32_t misses = 0)
     {
         uint8_t flags = (uint8_t)((shifts != shifts_seen ? (int)kRecShift : 0) | tick_flags), why = tick_why;
+        uint32_t missed = misses - misses_seen;
         shifts_seen = shifts;
+        misses_seen = misses;
         tick_flags = tick_why = 0;
         if (log_info_on())
-            ring.frame(k.c_str(), t0, t1, from, to, later, period_us, flags, why);
+            ring.frame(k.c_str(), t0, t1, from, to, later, period_us, flags, why, missed);
     }
 
     void loop_end(int64_t now) { ring.loop_end(now, log_info_on()); }

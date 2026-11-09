@@ -5,6 +5,7 @@
 
 #include "../core/fx.h"
 #include "../gfx/canvas.h"
+#include "../gfx/compose.h"
 #include "../gfx/mip.h"
 #include "../gfx/xform.h"
 
@@ -33,6 +34,8 @@ struct Op {
     uint32_t rgb = 0;
     bool frozen = false;
     bool part = false;
+    bool join = false;
+    bool copy = false;
     int level = 0;
 
     bool same(const Op& o) const;
@@ -132,6 +135,44 @@ struct LayerRef {
     uint32_t gen = 0;
 };
 
+struct InkCols {
+    struct Band {
+        int y0 = 0, y1 = 0;
+        bool owed = true;
+        std::vector<ColSpan> ink, solid, spans, runs;
+        std::vector<uint8_t> nspan, nrun;
+        std::vector<uint32_t> full;
+    };
+    const Pix* px = nullptr;
+    const uint8_t* mask = nullptr;
+    int w = 0, h = 0, stride = 0;
+    uint32_t key = 0, gen = 0, seen = 0;
+    bool spans = false, runs = false;
+    int solid_rows = 0;
+    std::vector<Band> bands;
+
+    bool matches(const LayerRef& l, uint32_t g) const
+    {
+        return px == l.s.px && mask == l.mask && w == l.s.w && h == l.s.h && stride == l.s.stride &&
+               key == (uint32_t)LiveF::pack(l.key) && gen == g;
+    }
+    const Band* band(int y0, int y1) const
+    {
+        for (const Band& b : bands)
+            if (b.y0 == y0 && b.y1 == y1)
+                return &b;
+        return nullptr;
+    }
+    size_t bytes() const
+    {
+        size_t n = bands.capacity() * sizeof(Band);
+        for (const Band& b : bands)
+            n += (b.ink.capacity() + b.solid.capacity() + b.spans.capacity() + b.runs.capacity()) * sizeof(ColSpan) +
+                 b.nspan.capacity() + b.nrun.capacity() + b.full.capacity() * sizeof(uint32_t);
+        return n;
+    }
+};
+
 struct RetainedOps {
     static constexpr int kMax = 8;
     Op ops[kMax];
@@ -159,6 +200,9 @@ struct FrameSources {
 };
 
 struct FrameWalks;
+struct LinearScratch;
+template <class F, class L> struct InkRowsT;
+using FrameInk = InkRowsT<LiveF, LiveL>;
 
 struct FrameScratch {
     struct Level {
@@ -175,6 +219,13 @@ struct FrameScratch {
             return page == o.page && version == o.version && gen == o.gen && rgb == o.rgb && a == o.a;
         }
     };
+    struct Table {
+        std::unique_ptr<FrameInk> t;
+        std::unique_ptr<InkGroups> g;
+        const void* px = nullptr;
+        uint32_t seen = 0;
+    };
+    static constexpr size_t kTables = 4, kStale = 64;
     Level lv[kFrameDepth];
     std::vector<WarpRow> rows;
     fx rows_angle = 0;
@@ -188,7 +239,20 @@ struct FrameScratch {
     ScrimKey scrim_held, scrim_seen;
     bool scrim_used = false;
     uint32_t row_builds = 0, turn_builds = 0, map_builds = 0, scrim_builds = 0, scrim_hits = 0;
+    std::vector<Table> tables;
+    std::unique_ptr<FrameInk> fresh;
+    size_t table_cap = SIZE_MAX;
+    bool occlude = true, fuse = true, own = true, fold = true, use_tables = true, check = false;
+    bool quads = true, bound = true, groups = true, repeat = true, faint = true;
+    uint32_t frames = 0, fused_rows = 0, under_rows = 0, owned_rows = 0, table_rows = 0, checked_rows = 0, stale_rows = 0;
+    uint32_t mix_runs = 0, fold_rows = 0, run_rows = 0, mixed_rows = 0, joined_rows = 0, key_px = 0;
+    std::vector<std::pair<const void*, int>> stale;
+    std::vector<uint8_t> row_cover, row_fuse, row_under, row_fill;
+    std::vector<Pix> row_g;
+    std::vector<int16_t> col_q, col_y0, col_y1;
+    std::vector<int> over_x, over_y;
     std::unique_ptr<MipScratch> mip;
+    std::unique_ptr<LinearScratch> lin;
     std::unique_ptr<FrameWalks> walks;
 
     FrameScratch();
@@ -198,11 +262,38 @@ struct FrameScratch {
     void drop_scrim();
 };
 
+const FrameInk* table_of(FrameScratch& sc, const LayerRef& l);
+int table_land(FrameScratch& sc, const LayerRef& l, uint32_t was, int y0, int y1);
+size_t table_bytes(const FrameScratch& sc);
+void table_drop(FrameScratch& sc);
+int ink_cols_leave(FrameScratch& sc, const LayerRef& l, int y0, int y1);
+bool ink_cols_leave_land(FrameScratch& sc, const LayerRef& l, uint32_t was, Rect r, const uint8_t* before = nullptr,
+                         int* cols = nullptr);
+
+struct DamageList {
+    static constexpr int kMax = 16;
+    Rect r[kMax];
+    int n = 0;
+    bool whole = false;
+
+    void add(Rect b)
+    {
+        b = b.intersect(kScreen);
+        if (whole || b.empty())
+            return;
+        if (n == kMax)
+            whole = true;
+        else
+            r[n++] = b;
+    }
+};
+
 Rect op_bounds(const Op& o);
 int frame_group_end(const Frame& f, int i, int i1);
 bool frame_over_scratch(const Frame& f);
 Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src);
-Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, FrameScratch& sc);
+Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, FrameScratch& sc,
+                  DamageList* out = nullptr);
 bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc);
 
 }

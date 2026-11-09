@@ -3077,9 +3077,14 @@ void zk_forms()
     });
 }
 
+constexpr uint16_t kZmHead = 40, kZmStrip = 1;
+
 struct ZmSrc : FrameSources {
     std::vector<LayerRef> refs;
     std::vector<std::vector<Rect>> lists;
+    std::vector<uint32_t> grad;
+    std::vector<uint8_t> head_cov;
+    Rect head, head_ink;
 
     bool layer(uint16_t id, LayerRef& r) const override
     {
@@ -3096,6 +3101,22 @@ struct ZmSrc : FrameSources {
         n = (int)lists[id - 1].size();
         return true;
     }
+    bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override
+    {
+        if (id != kZmStrip || row < 0 || row >= (int)grad.size())
+            return false;
+        rgb = grad[(size_t)row];
+        a = 256;
+        return true;
+    }
+    bool paint(const Op& o, Canvas& c) const override
+    {
+        if (o.id != kZmHead)
+            return false;
+        c.coverage(head_cov.data(), head_ink.x1 - head_ink.x0, head_ink.y1 - head_ink.y0, head_ink.x0, head_ink.y0,
+                   0xFFFFFF, 256);
+        return true;
+    }
 };
 
 struct ZmTarget {
@@ -3105,7 +3126,7 @@ struct ZmTarget {
 void zm_report(const char* name, int64_t ns, ZmTarget t)
 {
     std::string b = board::kName;
-    double want = b == "r1" ? t.r1 : b == "v1" ? t.v1 : b == "a105" ? t.a105 : 0, ms = ns / 1e6;
+    double want = b == "r1" ? t.r1 : b == "v1" ? t.v1 : b == "a105" || b == "pb" ? t.a105 : 0, ms = ns / 1e6;
     if (want > 0)
         printf("zm %-34s %s %7.2f ms, target %5.2f ms, %s\n", name, board::kName, ms, want,
                ms <= want ? "pass" : "over");
@@ -3282,40 +3303,155 @@ void zm_forms()
         }
     zm_np_ops(f, np, zm_turn(39.4, tok::motion_t7Hinge, tok::motion_t7Eye), 256, 1, 0, 1);
     int64_t both = zm_draw("zm ry-pane frame with subrect-ry", f, out, src, sc);
-    zm_report("ry-pane pane and home sliver", both - np_frame, {5.0, 2.0, 0});
+    zm_report("ry-pane pane and home sliver", both - np_frame, {5.0, 2.0, 5.0});
 
     for (double s : {1.0, 1.11, 1.22})
         for (int a : {256, 128}) {
             f.reset(0x000000, "zm", 0, 0, kFrameFull);
             zm_np_ops(f, np, zm_zoom(s), a, 1, 1, 1, Blend::Copy);
             snprintf(name, sizeof name, "zm scaled-black %.2f a%d", s, a);
-            zm_report(name + 3, zm_draw(name, f, out, src, sc), {8.0, 3.0, 0});
+            zm_report(name + 3, zm_draw(name, f, out, src, sc), {8.0, 3.0, 8.0});
         }
 
+    for (const auto& c : {std::make_pair("list", &list), std::make_pair("arrive", &arrive),
+                          std::make_pair("menu", &menu), std::make_pair("home", &home)}) {
+        long zero = 0, full = 0, part = 0;
+        for (uint8_t m : c.second->mask) {
+            zero += m == 0;
+            full += m == 255;
+            part += m != 0 && m != 255;
+        }
+        double n = (double)std::max<size_t>(1, c.second->mask.size());
+        printf("zm census %s: mask 0 %.1f %%, 255 %.1f %%, partial %.1f %%\n", c.first, 100.0 * zero / n,
+               100.0 * full / n, 100.0 * part / n);
+    }
     int pitch = h / 9;
+    src.grad.resize((size_t)h);
+    int gtop = alpha256(tok::pageSurface_alphaTop);
+    for (int y = 0; y < h; y++)
+        src.grad[(size_t)y] = blend_px(tok::color_bg, tok::accent_default, gtop - gtop * y / std::max(1, h));
+    src.head = Rect{0, 0, w, std::min(h, std_px(tok::pivotTop))};
+    src.head_ink = Rect{w / 12, src.head.y1 / 4, w / 12 + w * 2 / 3, src.head.y1 / 4 + std::max(6, src.head.y1 / 2)};
+    src.head_cov = zk_glyphs(src.head_ink.x1 - src.head_ink.x0, src.head_ink.y1 - src.head_ink.y0);
+    src.refs[4].gen = src.refs[5].gen = 1;
+    int64_t build = bench("zm rowmap-linear leave build", kPx, [&] { table_land(sc, src.refs[4], 0, 0, h); });
+    table_land(sc, src.refs[5], 0, 0, h);
+    printf("zm rowmap tables: list layer build %.2f ms, %zu bytes held over both layers\n", build / 1e6,
+           table_bytes(sc));
+    enum class Zoom { App, List, Arrive, Odd, Gradient };
+    auto zoom_ops = [&](double s, int a, Zoom k) {
+        f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+        if (k == Zoom::Gradient)
+            if (Op* o = f.add(OpKind::Strip, 15)) {
+                o->layer = kZmStrip;
+                o->src = kScreen;
+            }
+        for (int i = 0; i < 9 && k != Zoom::Arrive; i++)
+            if (Op* o = f.add(OpKind::Quad, (uint16_t)(16 + i))) {
+                o->layer = 4;
+                o->src = Rect{0, i * pitch, w, std::min(h, (i + 1) * pitch)};
+                o->xf = zm_zoom(s);
+                o->a = a;
+                o->part = true;
+            }
+        if (k != Zoom::Arrive)
+            if (Op* o = f.add(OpKind::Paint, kZmHead))
+                o->src = o->bounds = src.head;
+        for (int i = 0; i < 9 && k != Zoom::List; i++)
+            if (Op* o = f.add(OpKind::Quad, (uint16_t)(28 + i))) {
+                o->layer = 5;
+                o->src = Rect{0, i * pitch, w, std::min(h, (i + 1) * pitch)};
+                o->xf = Xform::at(fx_int(w / 12 + (k == Zoom::Odd ? 1 : 0)), 0);
+                o->a = 256 - a / 2;
+            }
+    };
     for (double s : {1.0, 1.05, 1.1})
         for (int a : {256, 160}) {
-            f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
-            for (int i = 0; i < 9; i++) {
-                Rect band{0, i * pitch, w, std::min(h, (i + 1) * pitch)};
-                if (Op* o = f.add(OpKind::Quad, (uint16_t)(16 + i))) {
-                    o->layer = 4;
-                    o->src = band;
+            const struct {
+                Zoom k;
+                const char* tail;
+                bool fuse, target;
+            } lines[] = {{Zoom::App, "", true, true},
+                         {Zoom::App, " separate", false, true},
+                         {Zoom::List, " list only", true, false},
+                         {Zoom::Arrive, " arriving only", true, false},
+                         {Zoom::Odd, " odd", true, true},
+                         {Zoom::Gradient, " over gradient", true, true}};
+            for (const auto& l : lines) {
+                zoom_ops(s, a, l.k);
+                sc.fuse = l.fuse;
+                uint32_t fused = sc.fused_rows;
+                snprintf(name, sizeof name, "zm rowmap-zoom %.2f a%d%s", s, a, l.tail);
+                int64_t t = zm_draw(name, f, out, src, sc);
+                sc.fuse = true;
+                if (l.target)
+                    zm_report(name + 3, t, {7.0, 3.0, 9.0});
+                else
+                    zm_report(name + 3, t, {0, 0, 0});
+                printf("zm rowmap-zoom %.2f a%d%s: %u fused rows over the runs\n", s, a, l.tail,
+                       sc.fused_rows - fused);
+            }
+        }
+    printf("zm rowmap-zoom: %u map builds over the runs\n", sc.map_builds);
+    auto linear_ops = [&](double s, int a, bool gradient) {
+        f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+        if (gradient)
+            if (Op* o = f.add(OpKind::Strip, 15)) {
+                o->layer = kZmStrip;
+                o->src = kScreen;
+            }
+        for (int i = 0; i < 9; i++)
+            if (Op* o = f.add(OpKind::Quad, (uint16_t)(16 + i))) {
+                o->layer = 4;
+                o->src = Rect{0, i * pitch, w, std::min(h, (i + 1) * pitch)};
+                o->xf = zm_zoom(s);
+                o->a = a;
+                o->part = true;
+                o->sample = Sample::Linear;
+            }
+    };
+    for (double s : {0.79, 0.9, 0.99})
+        for (int a : {256, 160}) {
+            linear_ops(s, a, false);
+            uint32_t served = sc.table_rows;
+            snprintf(name, sizeof name, "zm rowmap-linear %.2f a%d", s, a);
+            zm_report(name + 3, zm_draw(name, f, out, src, sc), {7.0, 3.0, 9.0});
+            printf("zm rowmap-linear %.2f a%d: %u rows served from the table over the runs\n", s, a,
+                   sc.table_rows - served);
+            sc.use_tables = false;
+            snprintf(name, sizeof name, "zm rowmap-linear %.2f a%d no tables", s, a);
+            zm_report(name + 3, zm_draw(name, f, out, src, sc), {0, 0, 0});
+            sc.use_tables = true;
+            linear_ops(s, a, true);
+            snprintf(name, sizeof name, "zm rowmap-linear %.2f a%d over gradient", s, a);
+            zm_report(name + 3, zm_draw(name, f, out, src, sc), {7.0, 3.0, 9.0});
+        }
+    for (double s : {0.88, 0.96})
+        for (int a : {256, 160}) {
+            linear_ops(s, a, false);
+            snprintf(name, sizeof name, "zm rowmap-linear %.2f a%d leave", s, a);
+            zm_report(name + 3, zm_draw(name, f, out, src, sc), {7.0, 3.0, 9.0});
+        }
+    {
+        Layer albums;
+        zk_page(albums, 0);
+        src.refs.push_back(zm_ref(albums, LayerFmt::Masked));
+        uint16_t id = (uint16_t)(src.refs.size() - 1);
+        for (double s : {0.85, 0.95, 0.99})
+            for (int a : {256, 128}) {
+                f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+                if (Op* o = f.add(OpKind::Quad, 50)) {
+                    o->layer = id;
+                    o->src = kScreen;
                     o->xf = zm_zoom(s);
                     o->a = a;
                     o->part = true;
                 }
-                if (Op* o = f.add(OpKind::Quad, (uint16_t)(28 + i))) {
-                    o->layer = 5;
-                    o->src = band;
-                    o->xf = Xform::at(fx_int(w / 12), 0);
-                    o->a = 256 - a / 2;
-                }
+                snprintf(name, sizeof name, "zm grid-zoom %.2f a%d", s, a);
+                zm_report(name + 3, zm_draw(name, f, out, src, sc) - ground, {8.0, 3.0, 0});
             }
-            snprintf(name, sizeof name, "zm rowmap-zoom %.2f a%d", s, a);
-            zm_report(name + 3, zm_draw(name, f, out, src, sc), {7.0, 3.0, 0});
-        }
-    printf("zm rowmap-zoom: %u map builds over the runs\n", sc.map_builds);
+        src.refs.pop_back();
+    }
 
     int slices = std::max(1, tok::motion_npSlices >> kFxBits);
     Layer band_np, band_page;
@@ -3345,11 +3481,11 @@ void zm_forms()
                     c.coverage(line.data(), w * 2 / 3, line_h, w / 12, y + pitch / 8, 0xFFFFFF, 256);
         });
         snprintf(name, sizeof name, "band-render np band %d with the leave", i + 1);
-        zm_report(name, nb + leave, {14.80, 0, 0});
+        zm_report(name, nb + leave, {14.80, 0, 14.80});
         snprintf(name, sizeof name, "band-render np band %d", i + 1);
         zm_report(name, nb, {0, 8.0, 0});
         snprintf(name, sizeof name, "band-render page band %d with the leave", i + 1);
-        zm_report(name, pb + leave, {14.80, 0, 0});
+        zm_report(name, pb + leave, {14.80, 0, 14.80});
         snprintf(name, sizeof name, "band-render page band %d", i + 1);
         zm_report(name, pb, {0, 8.0, 0});
     }
@@ -3383,8 +3519,8 @@ void zm_forms()
                 copy_px(os.px + os.index(ink.x0, y), cs.px + cs.index(ink.x0, y), ink.x1 - ink.x0);
             boxes();
         });
-        zm_report("plate-forms form 3 frame", f0, {14.80, 15.68, 0});
-        zm_report("plate-forms forms 1 and 3 frame", f1, {14.80, 15.68, 0});
+        zm_report("plate-forms form 3 frame", f0, {14.80, 15.68, 14.80});
+        zm_report("plate-forms forms 1 and 3 frame", f1, {14.80, 15.68, 14.80});
         double inv[9];
         HomographyFx hf;
         long segs = 0, splits = 0, lit = 0, area = 0;
@@ -3449,20 +3585,31 @@ void zm_forms()
             std::function<void()> ops;
         };
         int top = h / 2;
+        auto t12_rows = [&](int x) {
+            for (int i = 0; i < 6; i++)
+                if (Op* o = f.add(OpKind::Quad, (uint16_t)(83 + i))) {
+                    o->layer = 7;
+                    o->src = Rect{0, i * pitch, w, (i + 1) * pitch};
+                    o->xf = Xform::at(fx_int(x), fx_int(top + i * pitch / 2 - i * pitch));
+                    o->a = 192;
+                }
+        };
+        auto t12_panel = [&] {
+            if (Op* o = f.add(OpKind::Fill, 82)) {
+                o->src = Rect{0, top + (h - top) / 4, w, h};
+                o->rgb = 0x1F1F1F;
+            }
+        };
         const Form forms[] = {
             {"overlay-ops t12 grow", sheet / 2,
              [&] {
-                 if (Op* o = f.add(OpKind::Fill, 82)) {
-                     o->src = Rect{0, top + (h - top) / 4, w, h};
-                     o->rgb = 0x1F1F1F;
-                 }
-                 for (int i = 0; i < 6; i++)
-                     if (Op* o = f.add(OpKind::Quad, (uint16_t)(83 + i))) {
-                         o->layer = 7;
-                         o->src = Rect{0, i * pitch, w, (i + 1) * pitch};
-                         o->xf = Xform::at(0, fx_int(top + i * pitch / 2 - i * pitch));
-                         o->a = 192;
-                     }
+                 t12_panel();
+                 t12_rows(0);
+             }},
+            {"overlay-ops t12 grow odd", sheet / 2,
+             [&] {
+                 t12_panel();
+                 t12_rows(1);
              }},
             {"overlay-ops t13 slide", dim / 2,
              [&] {
@@ -3508,14 +3655,17 @@ void zm_forms()
             int64_t rest = zm_draw(name, f, out, src, sc);
             bool fused = sc.scrim_seen.page == page.surface().px;
             snprintf(name, sizeof name, "%s frame", fm.name);
-            zm_report(name, moving, {14.80, 15.68, 0});
+            zm_report(name, moving, {14.80, 15.68, 14.80});
             snprintf(name, sizeof name, "%s at rest", fm.name);
-            zm_report(name, rest, {14.80, 15.68, 0});
+            zm_report(name, rest, {14.80, 15.68, 14.80});
             printf("zm %s: page and scrim fused %s, cache builds %u hits %u\n", fm.name, fused ? "yes" : "no",
                    sc.scrim_builds, sc.scrim_hits);
             if (k == 0)
-                zm_report("overlay-ops t12 scrim panel and rows", moving, {10.0, 0, 0});
+                zm_report("overlay-ops t12 scrim panel and rows", moving, {10.0, 0, 10.0});
         }
+        f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+        t12_rows(0);
+        zm_report("overlay-ops t12 rows only", zm_draw("zm overlay-ops t12 rows only", f, out, src, sc), {0, 0, 0});
     }
 
     {

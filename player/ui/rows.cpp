@@ -88,7 +88,12 @@ void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots
     names_ = std::move(pivots);
     clear_parts();
     clear();
-    header_w64_ = f.width64(role::pageHeader.std_style(), word);
+    for (Case c : {Case::Lower, Case::Upper, Case::Mixed}) {
+        TextStyle s = role::pageHeader.std_style();
+        s.tcase = c;
+        s.weight = weight_;
+        header_w64_[(int)c] = f.width64(s, word);
+    }
     for (int k = 0; k < 2; k++) {
         w64_[k].clear();
         std64_[k].clear();
@@ -187,7 +192,7 @@ bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
         int hy = header_part_.dy;
         c.set_clip(Rect{0, hy, kPortraitW, hy + std_px(tok::pivotTop)}.intersect(keep));
         fx ha = lit(kHeader, now) ? tok::alpha_full : header_alpha_;
-        ok = f.draw(c, role::pageHeader.std_style(), word_.c_str(), header_x64(std_row64(now)) + header_part_.dx64,
+        ok = f.draw(c, header_style(), word_.c_str(), header_x64(std_row64(now)) + header_part_.dx64,
                     std_px(tok::page_headerBaseline) + hy, tok::color_pageHeader,
                     alpha256(fx_mul(ha, header_part_.alpha))) &&
              ok;
@@ -212,6 +217,14 @@ bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
              ok;
     }
     return ok;
+}
+
+TextStyle Chrome::header_style() const
+{
+    TextStyle s = role::pageHeader.std_style();
+    s.tcase = case_;
+    s.weight = weight_;
+    return s;
 }
 
 void Chrome::clear_parts()
@@ -239,7 +252,7 @@ bool Chrome::header_hit(fx x, fx y) const
 {
     int64_t x64 = (int64_t)to_px(x) >> 10;
     int hx = header_x64();
-    return y < kept_u(tok::headerBand) && x64 >= hx && x64 < hx + header_w64_;
+    return y < kept_u(tok::headerBand) && x64 >= hx && x64 < hx + header_w64();
 }
 
 void PivotMotion::begin(int64_t now, int dir)

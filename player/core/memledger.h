@@ -114,18 +114,31 @@ inline void decode_peak(size_t bytes, size_t cap)
 
 inline long net_kb(long anon_kb, long swap_kb) { return anon_kb + swap_kb - (long)(charge() / 1024); }
 
-inline long meminfo_kb(const char* path, const char* key)
+inline int meminfo_kbs(const char* path, const char* const* keys, long* kb, int n)
 {
+    for (int i = 0; i < n; i++)
+        kb[i] = -1;
     FILE* f = fopen(path, "r");
     if (!f)
-        return -1;
+        return 0;
     char line[256];
-    long v = -1;
-    size_t n = strlen(key);
-    while (fgets(line, sizeof line, f))
-        if (strncmp(line, key, n) == 0 && sscanf(line + n, "%ld", &v) == 1)
-            break;
+    int found = 0;
+    while (found < n && fgets(line, sizeof line, f))
+        for (int i = 0; i < n; i++) {
+            size_t k = strlen(keys[i]);
+            if (kb[i] < 0 && strncmp(line, keys[i], k) == 0 && sscanf(line + k, "%ld", &kb[i]) == 1) {
+                found++;
+                break;
+            }
+        }
     fclose(f);
+    return found;
+}
+
+inline long meminfo_kb(const char* path, const char* key)
+{
+    long v = -1;
+    meminfo_kbs(path, &key, &v, 1);
     return v;
 }
 

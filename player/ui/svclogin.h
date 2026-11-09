@@ -27,6 +27,7 @@ public:
     void set_send(SvcSend* s) { send_ = s; }
     void set_phone_ok(bool on) { phone_ok_ = on; }
     void open(const SvcView& v, int64_t now, bool phone = false, bool start = true);
+    void ask_login();
     void set_login(const SvcLogin& l, int64_t now);
     void leave();
     const std::string& id() const { return id_; }

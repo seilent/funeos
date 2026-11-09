@@ -76,22 +76,8 @@ enum Tab {
     TPop,
     TPowOut17,
     TPowOut15,
-    TWordOpen,
     TCount
 };
-
-constexpr double word_open(double u)
-{
-    constexpr double ku[] = {0, 0.0391, 0.0759, 0.2299, 0.3057}, kp[] = {0, 0.324, 0.360, 0.648, 0.720};
-    if (u >= ku[4]) {
-        double v = (u - ku[4]) / (1 - ku[4]), m = 1 - v;
-        return kp[4] + (1 - kp[4]) * (1 - m * m * m);
-    }
-    int i = 0;
-    while (i < 3 && u >= ku[i + 1])
-        i++;
-    return kp[i] + (kp[i + 1] - kp[i]) * (u - ku[i]) / (ku[i + 1] - ku[i]);
-}
 
 constexpr double eval(int k, double t)
 {
@@ -118,8 +104,6 @@ constexpr double eval(int k, double t)
         return t >= 1 ? 1 : 1 - cexp(1.7 * cln(1 - t));
     case TPowOut15:
         return t >= 1 ? 1 : 1 - cexp(1.5 * cln(1 - t));
-    case TWordOpen:
-        return word_open(t);
     }
     return t;
 }
@@ -217,8 +201,6 @@ fx curve(Curve c, fx t)
         return fx_mul(fx_mul(t, t), 3 * kOne - 2 * t);
     case Curve::PowOut15:
         return lookup(TPowOut15, t);
-    case Curve::WordOpen:
-        return lookup(TWordOpen, t);
     case Curve::QuartOut: {
         fx m = kOne - t, m2 = fx_mul(m, m);
         return kOne - fx_mul(m2, m2);

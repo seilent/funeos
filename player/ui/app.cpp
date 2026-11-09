@@ -20,6 +20,7 @@
 #include "../svc/proto.h"
 #include "accent.h"
 #include "busydots.h"
+#include "glroles.h"
 #include "qppan.h"
 #include "rowdesc.h"
 #include "size.h"
@@ -42,6 +43,21 @@ constexpr int64_t kSvcGuardMs = 1000;
 constexpr int64_t kSvcAskMs = 60000;
 constexpr int kVolUpPivot = -1;
 constexpr const char* kOsName = "fune";
+
+struct RowCase {
+    PageId id;
+    Case c;
+    Weight w;
+};
+
+constexpr RowCase kRowCases[] = {{PageId::Artist, role::pivotActive.tcase, role::pivotActive.weight},
+                                 {PageId::Eq, role::settingsItem.tcase, role::settingsItem.weight},
+                                 {PageId::Wifi, role::settingsItem.tcase, role::settingsItem.weight},
+                                 {PageId::Rescan, role::settingsItem.tcase, role::settingsItem.weight},
+                                 {PageId::CompanionPair, role::settingsItem.tcase, role::settingsItem.weight},
+                                 {PageId::List, role::listCollection.tcase, role::listCollection.weight},
+                                 {PageId::Service, role::listPrimary.tcase, role::listPrimary.weight},
+                                 {PageId::SvcLogin, role::listPrimary.tcase, role::listPrimary.weight}};
 
 std::string printable(const std::string& s)
 {
@@ -375,6 +391,7 @@ void App::start(int64_t now)
             it.sub_w64 = fonts_.width64(ss, it.sub);
             fonts_.warm(bs, it.name, Need::Predicted);
         }
+        layer0_gen_++;
         Canvas warm(layer_[0].surface());
         for (Item& it : items_) {
             fonts_.draw(warm, ts, it.name, 0, 100, kWhite, 256);
@@ -401,6 +418,15 @@ void App::start(int64_t now)
     bt_page_.set_eq(&eqs_);
     usb_dac_page_.set_eq(&eqs_);
     settings_.set_scratch(layer_[0].surface());
+    for (const RowCase& r : kRowCases) {
+        if (r.id == PageId::Eq) {
+            eq_.set_row_case(r.c);
+            eq_.set_row_weight(r.w);
+        } else if (Chrome* ch = chrome_of(r.id)) {
+            ch->set_row_case(r.c);
+            ch->set_row_weight(r.w);
+        }
+    }
     np_.set_battery(&battery_);
     np_.set_service_heart(&np_fav_.state, &np_fav_.path);
     np_.set_bluetooth(&bt_glyph_);
@@ -2128,8 +2154,8 @@ void App::up_probe(LayerBuf& b, int64_t render_ns, bool arrive)
     up_ver_++;
     int64_t up = gl_pan_write_rect(v, true, v.r.grow(1), w.px, w.n, w.stride);
     gpu_p_->gpu_wrote(kUpProbeSlot, {0, 0, t.w, t.h}, false, up);
-    static const char* const kKinds[] = {"t2", "t2n", "t4h", "t4n", "t3", "t4", "t3m",
-                                         "t4m", "t7", "t8", "t3c", "t3a", "t4a", "none"};
+    static const char* const kKinds[] = {"t2", "t2n", "t4h", "t4n", "t3", "t4", "t3m", "t4m",
+                                         "t7", "t8", "t3c", "t3a", "t4a", "t3z", "t4z", "none"};
     static_assert(sizeof kKinds / sizeof kKinds[0] == (size_t)MoveKind::None + 1, "a name per move kind");
     int kind = (int)move_.kind();
     std::vector<UpProbe>& ps = up_probe_[arrive][kind];
@@ -3514,13 +3540,18 @@ void App::svc_open(const std::string& id, int64_t now)
     const SvcView* v = svc_view(id);
     if (!v || svc_gone(id) || phase_ != Phase::Page || over_ != Over::None)
         return;
+    int key = svc_key(id);
     if (v->signed_in == 0) {
         push_row_ = -1;
-        svc_login_.open(*v, now);
+        if (press_take(PageId::SvcLogin, key))
+            svc_login_.ask_login();
+        else
+            svc_login_.open(*v, now);
         push_page(PageId::SvcLogin, now);
         return;
     }
-    svc_page_.open_hub(*v, now, radio_possible());
+    if (!press_take(PageId::Service, key))
+        svc_page_.open_hub(*v, now, radio_possible());
     push_page(PageId::Service, now);
 }
 
@@ -3795,10 +3826,12 @@ void App::svc_act(SvcPage& pg, DetailPage::Act a, int64_t now)
             r.max = 64;
             open_keyboard(std::move(r), now);
         } else if (v && pg.want() == SvcPage::Want::Artist) {
-            svc_artist_.open_detail(*v, pg.picked(), now);
+            if (!press_take(PageId::SvcArtist, svc_key(pg.picked().node)))
+                svc_artist_.open_detail(*v, pg.picked(), now);
             push_page(PageId::SvcArtist, now);
         } else if (v && pg.want() == SvcPage::Want::Album) {
-            svc_album_.open_detail(*v, pg.picked(), now);
+            if (!press_take(PageId::SvcAlbum, svc_key(pg.picked().node)))
+                svc_album_.open_detail(*v, pg.picked(), now);
             push_page(PageId::SvcAlbum, now);
         }
         return;
@@ -4073,36 +4106,36 @@ void App::select(int64_t now)
     if (phase_ != Phase::Home && phase_ != Phase::HomeEnter)
         return;
     PageId id = PageId::Hub;
-    const char* name = items_[focus_].name;
-    if (strcmp(name, "settings") == 0) {
-        id = PageId::Settings;
+    if (!item_page(focus_, id)) {
+        log_info("funeos: %s has no page yet\n", items_[focus_].name);
+        return;
+    }
+    if (!press_take(id, focus_))
+        item_open(id, now);
+    leave_home(id, now, true);
+}
+
+void App::item_open(PageId id, int64_t now)
+{
+    if (id == PageId::Settings) {
         settings_.open(prefs(), settings_info(), now);
-    } else if (strcmp(name, "playlists") == 0) {
-        id = PageId::Playlists;
+    } else if (id == PageId::Playlists) {
         playlists_.open(hub_.library(), shown_lists_, player_, now);
-    } else if (strcmp(name, "history") == 0) {
-        id = PageId::History;
+    } else if (id == PageId::History) {
         history_.open(hub_.library(), marks_, newest_, now, recent());
-    } else if (strcmp(name, "bluetooth") == 0) {
-        id = PageId::Bt;
+    } else if (id == PageId::Bt) {
         bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
         bt_page_.set_codec(codec_value());
         bt_page_.set_audio(prefs().bt_audio);
-    } else if (strcmp(name, "streaming") == 0) {
-        id = PageId::Stream;
+    } else if (id == PageId::Stream) {
         stream_page_.open(now);
-    } else if (strcmp(name, "apps") == 0) {
-        id = PageId::Apps;
+    } else if (id == PageId::Apps) {
         apps_page_.open(now);
-    } else if (focus_ != 0) {
-        log_info("funeos: %s has no page yet\n", items_[focus_].name);
-        return;
     }
     if (id == PageId::Hub && hub_.lists_stale(player_))
         hub_.sync_lists(player_);
     if (id == PageId::Hub)
         hub_.open_first(now);
-    leave_home(id, now, true);
 }
 
 void App::leave_home(PageId id, int64_t now, bool word)
@@ -4186,6 +4219,8 @@ const char* App::page_name() const
 void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     Scope scope(page_fit(id), "render_page");
+    if (const Chrome* ch = id == PageId::Np ? nullptr : chrome_of(id); ch && ch->moving(now))
+        layer0_gen_++;
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
@@ -4597,6 +4632,7 @@ void App::pop_page(int64_t now, bool morph)
         if (item >= 0)
             home_show(item);
         mv_.item = item;
+        mv_.turn = morph && item < 0 && !retargeting_;
         k = item >= 0 ? MoveKind::T4h : MoveKind::T4n;
     } else {
         PageId under = stack_[stack_.size() - 2].id;
@@ -4829,10 +4865,14 @@ void App::hub_select(int64_t now)
     if (k == Kind::Song) {
         hub_play(now);
     } else if (k == Kind::Artist) {
-        artist_.open(lib, idx, now);
+        if (!press_take(PageId::Artist, (int)idx))
+            artist_.open(lib, idx, now);
+        push_row_ = hub.pane().focus_row();
         push_page(PageId::Artist, now);
     } else {
-        album_.open(lib, idx, player_, now);
+        if (!press_take(PageId::Album, (int)idx))
+            album_.open(lib, idx, player_, now);
+        push_row_ = hub.pane().focus_row();
         push_page(PageId::Album, now);
     }
 }
@@ -5060,6 +5100,7 @@ void App::np_under_sheet(int64_t now)
     if ((over_ != Over::Sheet && over_ != Over::Adjust) || !sheet_.lyrics || over_moving_ || phase_ != Phase::Np || !np_.stale(now))
         return;
     fonts_.begin_frame(-1);
+    layer0_gen_++;
     Canvas c(layer_[0].surface());
     render_page(PageId::Np, c, now, false, true);
     fonts_.begin_frame(kGlyphCap);
@@ -5157,6 +5198,7 @@ void App::lyrics_fade(int64_t now, bool key)
         np_.clear_title_focus();
     }
     fonts_.begin_frame(-1);
+    layer0_gen_++;
     np_content(layer_[0], var_alpha_, now);
     np_.set_lyrics_mode(!np_.lyrics_mode());
     np_.set_dim(np_.lyrics_shown(), now, ms(tok::motion_variantFade), Curve::Decel);
@@ -5488,7 +5530,9 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
             return;
         }
         if (lib && pg.target() < lib->albums()) {
-            album_.open(lib, pg.target(), player_, now);
+            if (!press_take(PageId::Album, (int)pg.target()))
+                album_.open(lib, pg.target(), player_, now);
+            push_row_ = pg.pane().focus_row();
             push_page(PageId::Album, now);
         }
         return;
@@ -5605,6 +5649,7 @@ void App::snapshot_page(int64_t now, bool hide_focus, bool chrome)
     Owed o(fonts_, snap_owed_);
     snapshot_state(now);
     prof::Scope pl(prof::Layer0);
+    layer0_gen_++;
     render_snapshot(layer_[0].surface(), now, hide_focus, chrome);
 }
 
@@ -6504,6 +6549,7 @@ void App::np_source(int64_t now, bool all, uint32_t ground, bool line)
     }
     np_src_ground_ = ground;
     fonts_.begin_frame(-1);
+    }
     for (; np_src_ < k; np_src_++, np_src_slices_++) {
         Canvas c = layer_canvas(content_);
         Rect band{0, kPortraitH * np_src_ / n, kPortraitW, kPortraitH * (np_src_ + 1) / n};
@@ -6538,6 +6584,7 @@ void App::vol_behind(int64_t now)
     int n = std::max(1, tok::motion_npSlices >> kFxBits);
     int k = std::min(n, behind_ + std::max(1, tok::motion_npPace >> kFxBits));
     np_src_ = 0;
+    }
     fonts_.begin_frame(-1);
     for (; behind_ < k; behind_++) {
         Canvas c = layer_canvas(content_);
@@ -6547,6 +6594,7 @@ void App::vol_behind(int64_t now)
     fonts_.begin_frame(kGlyphCap);
     if (behind_ < n)
         return;
+    layer0_gen_++;
     layer_copy(layer_[0], content_);
     behind_passes_++;
     behind_ = behind_again_ ? 0 : -1;
@@ -7217,6 +7265,7 @@ void App::render_page_under(int64_t now)
     snapshot_state(now);
     {
         prof::Scope pl(prof::Layer0);
+        layer0_gen_++;
         render_snapshot(layer_[0].surface(), now, false, true, true);
     }
     fonts_.begin_frame(kGlyphCap);
@@ -8084,7 +8133,9 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     case SettingsPage::Act::Eq:
     case SettingsPage::Act::EarEq:
         eqs_.relist(card_mounted());
-        eq_.open(&eqs_, eq_output(), now, a == SettingsPage::Act::EarEq);
+        if (!press_take(PageId::Eq, (int)(a == SettingsPage::Act::EarEq ? SettingsPage::Key::EarEq
+                                                                          : SettingsPage::Key::Eq)))
+            eq_.open(&eqs_, eq_output(), now, a == SettingsPage::Act::EarEq);
         push_row_ = settings_.focus_row();
         push_page(PageId::Eq, now);
         return;
@@ -8146,7 +8197,10 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     case SettingsPage::Act::Wifi:
         if (phase_ != Phase::Page || over_ != Over::None || !wifi_send_)
             return;
-        wifi_page_.open(now);
+        if (press_take(PageId::Wifi, (int)SettingsPage::Key::Wifi))
+            wifi_page_.scan();
+        else
+            wifi_page_.open(now);
         push_row_ = settings_.focus_row();
         push_page(PageId::Wifi, now);
         return;
@@ -9092,7 +9146,8 @@ void App::open_rescan(int64_t now)
     if (!n)
         return;
     rescan_n_ = n;
-    rescan_band_ = BusyBand{};
+    if (!press_take(PageId::Rescan, (int)SettingsPage::Key::Rescan))
+        rescan_band_ = BusyBand{};
     rescan_drawn_ = false;
     push_page(PageId::Rescan, now);
 }
@@ -10788,18 +10843,25 @@ void App::accept_menu(int64_t now)
         return;
     }
     int i = menu_.focus();
+    PageId to = PageId::Hub;
+    uint32_t idx = kNone;
+    if (sheet_push(i, to, idx)) {
+        over_ = Over::None;
+        over_moving_ = over_closing_ = false;
+        full_redraw();
+        if (!press_take(to, (int)idx))
+            sheet_open(to, idx, now);
+        if (ListView* v = to == PageId::List && (top() == PageId::Playlists || hub_page(top())) ? list_view(top())
+                                                                                              : nullptr)
+            push_row_ = v->focus_row();
+        push_page(to, now);
+        return;
+    }
     if (over_ == Over::Sheet && sheet_.pick) {
         run_pick(i, now);
     } else if (over_ == Over::Sheet && sheet_.go_artist) {
-        std::shared_ptr<const Snapshot> lib = hub_.library();
-        if (lib && i >= 0 && i < (int)go_artists_.size() && go_artists_[(size_t)i] < lib->artists()) {
-            over_ = Over::None;
-            over_moving_ = over_closing_ = false;
-            full_redraw();
-            artist_.open(lib, go_artists_[(size_t)i], now);
-            push_page(PageId::Artist, now);
-            return;
-        }
+        close_overlay(now);
+        return;
     } else if (over_ == Over::Sheet && sheet_.artists) {
         if (i >= 0 && i < (int)art_names_.size())
             art_ask(proto::msg::ART_PICK, 0, art_names_[(size_t)i], art_mbids_[(size_t)i], now);
@@ -10848,9 +10910,7 @@ void App::accept_menu(int64_t now)
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
             full_redraw();
-            if (verb == "go to album") {
-                go_to_album(sheet_.index, now);
-            } else {
+            if (verb == "delete") {
                 delete_track_ = sheet_.index;
                 open_dialog(DialogKind::DeleteSong, "delete song?", {sheet_.title, "delete song", "keep song"}, 2, now, 1);
             }
@@ -10894,9 +10954,7 @@ void App::accept_menu(int64_t now)
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
             full_redraw();
-            if (verb == "open playlist")
-                open_list_page(now);
-            else
+            if (verb == "delete playlist")
                 open_dialog(DialogKind::Delete, "delete playlist?", {"delete playlist", "keep playlist"}, 1, now);
             return;
         }
@@ -10904,15 +10962,6 @@ void App::accept_menu(int64_t now)
         snapshot_page(now, false);
     }
     close_overlay(now);
-}
-
-void App::go_to_album(uint32_t track, int64_t now)
-{
-    std::shared_ptr<const Snapshot> lib = hub_.library();
-    if (!lib || track >= lib->tracks() || lib->track(track).album >= lib->albums())
-        return;
-    album_.open(lib, lib->track(track).album, player_, now, track);
-    push_page(PageId::Album, now);
 }
 
 void App::open_track_artists(int64_t now)
@@ -10927,15 +10976,7 @@ void App::open_track_artists(int64_t now)
         go_artists_.push_back(lib->track_artist(k));
         names.push_back(lib->str(lib->artist(lib->track_artist(k)).name));
     }
-    if (go_artists_.size() == 1) {
-        over_ = Over::None;
-        over_moving_ = over_closing_ = false;
-        full_redraw();
-        artist_.open(lib, go_artists_[0], now);
-        push_page(PageId::Artist, now);
-        return;
-    }
-    if (go_artists_.empty())
+    if (go_artists_.size() < 2)
         return;
     sheet_.go_artist = true;
     sheet_verbs_ = names;
@@ -11248,18 +11289,6 @@ void App::run_entry_verb(const std::string& verb, int64_t now)
     l.ensure_visible(now);
 }
 
-void App::open_list_page(int64_t now)
-{
-    const Playlist* pl = shown_list(sheet_.source);
-    if (!pl)
-        return;
-    list_favs_rev_ = favs_ ? favs_->rev() : 0;
-    list_page_.open(hub_.library(), *pl, now);
-    if (ListView* v = top() == PageId::Playlists || hub_page(top()) ? list_view(top()) : nullptr)
-        push_row_ = v->focus_row();
-    push_page(PageId::List, now);
-}
-
 void App::overlay_event(const Event& e, int64_t now)
 {
     if (over_ == Over::Adjust) {
@@ -11336,6 +11365,8 @@ void App::overlay_event(const Event& e, int64_t now)
             int was = menu_.pressed();
             menu_.press(menu_.hit(e.y));
             over_dirty_ = over_dirty_ || menu_.pressed() != was;
+            if (over_ == Over::Sheet)
+                sheet_prepare(menu_.pressed(), now);
         }
         break;
     case Ev::TouchMove:
@@ -13560,6 +13591,7 @@ void App::handle(Event e, int64_t now)
     if (boot_event(e, now))
         return;
     wake_input(e);
+    bool landed = e.kind == Ev::TouchDown && turning();
     if (motion_input(e, now))
         return;
     move_touch(e);
@@ -13739,6 +13771,8 @@ void App::handle(Event e, int64_t now)
         }
         return;
     }
+    bool prep =
+        phase_ == Phase::Page && e.kind == Ev::TouchDown && !stack_.empty() && (landed || page_idle(top(), now));
     if (phase_ == Phase::Page && e.kind == Ev::TouchDown &&
         (top() == PageId::Settings || top() == PageId::Playlists || top() == PageId::Stream))
         row_word_warm(top(), top() == PageId::Settings ? settings_.touch_row(e.y) : list_view(top())->row_at(e.y));
@@ -13764,10 +13798,14 @@ void App::handle(Event e, int64_t now)
         case Hub::Act::None:
             break;
         }
+        if (prep)
+            press_start(now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Artist) {
         detail_act(artist_, artist_.event(e, now), now);
+        if (prep)
+            press_start(now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Album) {
@@ -13776,6 +13814,8 @@ void App::handle(Event e, int64_t now)
     }
     if (phase_ == Phase::Page && top() == PageId::AlbumCol) {
         detail_act(albcol_, albcol_.event(e, now), now);
+        if (prep)
+            press_start(now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Queue) {
@@ -13784,6 +13824,8 @@ void App::handle(Event e, int64_t now)
     }
     if (phase_ == Phase::Page && top() == PageId::Settings) {
         settings_act(settings_.event(e, now), now);
+        if (prep)
+            press_start(now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::List) {
@@ -13804,10 +13846,14 @@ void App::handle(Event e, int64_t now)
     }
     if (phase_ == Phase::Page && top() == PageId::Stream) {
         detail_act(stream_page_, stream_page_.event(e, now), now);
+        if (prep)
+            press_start(now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Apps) {
         detail_act(apps_page_, apps_page_.event(e, now), now);
+        if (prep)
+            press_start(now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Rescan) {
@@ -13816,10 +13862,14 @@ void App::handle(Event e, int64_t now)
     }
     if (phase_ == Phase::Page && top() == PageId::Service) {
         svc_act(svc_page_, svc_page_.event(e, now), now);
+        if (prep)
+            press_start(now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::SvcArtist) {
         svc_act(svc_artist_, svc_artist_.event(e, now), now);
+        if (prep)
+            press_start(now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::SvcAlbum) {
@@ -14006,6 +14056,7 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         if (touch_item_ >= 0) {
             move_focus(touch_item_, now);
             home_items_.down(touch_item_, now);
+            move_prepare(touch_item_, -1, now);
             home_lit_.down(touch_item_, items_[(size_t)touch_item_].alpha.end());
             home_glow_.down(touch_item_, now);
         }
@@ -14019,6 +14070,8 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         if (!touch_down_)
             break;
         touch_down_ = false;
+        if (row_warm_seq_)
+            row_warm_up_ = true;
         home_lit_.up();
         if (home_drag_) {
             home_drag_ = false;
@@ -14739,6 +14792,7 @@ void App::tick_at(int64_t now)
     if (knob_at_ >= 0 && now - knob_at_ >= ms(tok::motion_idle))
         knob_focus(now, false);
     words_rest(now);
+    prep_tick();
     if constexpr (board::kTilePrewarm)
         if (!prewarmed_ && hub_.library() && page_settled() && !animating(false) && now - last_input_ >= kQuietMs) {
             prewarmed_ = true;
@@ -15800,6 +15854,7 @@ void App::np_home_layer(int64_t now)
 {
     Scope scope(Fit::Std, "home");
     fonts_.begin_frame(-1);
+    layer0_gen_++;
     Canvas c = layer_canvas(layer_[0]);
     c.set_clip(kScreen);
     if (np_req_ == NpForm::Front) {
@@ -15950,6 +16005,7 @@ void App::copy_page(const Surface& shown, int64_t now)
     }
     {
         prof::Scope pl(prof::Layer0);
+        layer0_gen_++;
         copy_surface(shown, layer_[0].surface());
     }
     snap_copies_++;
@@ -16148,9 +16204,8 @@ void App::go_np(int64_t now)
 
 void App::pulldown_act(int item, int64_t now)
 {
-    bool jump =
-        item == PullDown::Bluetooth || item == PullDown::Wifi || item == PullDown::Gain || item == PullDown::Sleep;
-    PageId to = item == PullDown::Bluetooth ? PageId::Bt : item == PullDown::Wifi ? PageId::Wifi : PageId::Settings;
+    PageId to = PageId::Hub;
+    bool jump = pull_jump(item, to);
     PageId mode = jump_mode();
     bool dac = phase_ == Phase::Page && top() == PageId::UsbDac;
     if (jump && ((dac && item == PullDown::Gain) || jump_blocked(to)) && (item != PullDown::Wifi || wifi_send_)) {
@@ -16229,8 +16284,10 @@ void App::pulldown_event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_item_ = pull_.hit(e.x, e.y);
-        if (touch_item_ >= 0)
+        if (touch_item_ >= 0) {
             pull_.touch_down(touch_item_, now);
+            pull_prepare(touch_item_, now);
+        }
         return;
     }
     case Ev::TouchMove:
@@ -17431,7 +17488,7 @@ Rect App::cpu_frame(const Frame& f, const FrameSources& src, Presenter& p, int64
 
 namespace {
 
-constexpr uint16_t kMvLeave = 1, kMvArrive = 2, kMvTile = 4, kMvStrip = 5, kMvWord = 8, kMvZoom = 10,
+constexpr uint16_t kMvLeave = 1, kMvArrive = 2, kMvTile = 4, kMvStrip = 5, kMvPivRow = 6, kMvWord = 8, kMvZoom = 10,
                    kMvLeaveWord = 12, kMvFade = 14;
 
 bool mode_on(const char* mode, const char* want) { return std::strcmp(mode, want) == 0; }
@@ -17464,6 +17521,32 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.mask = (id == kMvLeave ? m.leave_opaque : m.arrive_opaque) ? nullptr : mask_of(b);
         r.key = tok::color_bg;
         r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
+#ifndef FD_BOARD_A105
+        r.gen = &b == &app->layer_[0] ? app->layer0_gen_ : 0;
+#endif
+        return true;
+    }
+    if (id == kMvTail) {
+        if (!m.tail_on)
+            return false;
+        Layer& t = app->mv_.tail;
+        r.s = t.surface();
+        r.mask = t.mask.data();
+        r.key = tok::color_bg;
+        r.fmt = LayerFmt::Masked;
+        r.oy = m.tail_y;
+        r.gen = app->tail_gen_;
+        return true;
+    }
+    if (id == kMvPivRow) {
+        if (!m.pivrow_on)
+            return false;
+        Layer& p = app->mv_.pivrow;
+        r.s = p.surface();
+        r.mask = p.mask.data();
+        r.key = tok::color_bg;
+        r.fmt = LayerFmt::Masked;
+        r.oy = m.pivrow_y;
         return true;
     }
     if (id == kMvTile) {
@@ -17479,7 +17562,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
     if (id >= kMvWord && id < kMvLeaveWord + 2) {
         bool zoom = id >= kMvZoom && id < kMvLeaveWord, lw = id >= kMvLeaveWord;
         int k = id - (lw ? kMvLeaveWord : zoom ? kMvZoom : kMvWord);
-        int set = lw     ? app->word_find(m.leave_word, m.leave_word_st, m.morph ? m.morph_path : m.leave_path)
+        int set = lw     ? app->word_find(m.leave_word, m.leave_word_st, m.leave_path)
                   : zoom ? app->word_find(m.zoom, m.zoom_st, m.zoom_path)
                          : app->word_find(m.word, m.word_st, m.morph ? m.morph_path : WordPath{});
         if (set < 0 || !app->words_[(size_t)set].ready)
@@ -17562,7 +17645,16 @@ const char* App::header_word(PageId id)
 
 TextStyle App::header_style(PageId id) const
 {
-    return album_header(id) ? role::albumHeader.std_style() : role::pageHeader.std_style();
+    if (album_header(id))
+        return role::albumHeader.std_style();
+    TextStyle s = role::pageHeader.std_style();
+    Case c = Case::Mixed;
+    Weight w = s.weight;
+    if (row_case(id, c, w)) {
+        s.tcase = c;
+        s.weight = w;
+    }
+    return s;
 }
 
 fx App::header_alpha(PageId id) const
@@ -17857,14 +17949,10 @@ void App::row_word_warm(PageId id, int row)
     fx x = 0, y = 0, look = kOne;
     if (!row_word(id, row, text, st, x, y, look))
         return;
-    TextStyle hs = role::pageHeader.std_style();
-    if (st.px != hs.px && st.px > 0) {
-        st.track64 = st.track64 * hs.px / st.px;
-        st.px = hs.px;
-    }
+    PageId to = id == PageId::Playlists ? PageId::List : id == PageId::Stream ? PageId::Service : PageId::Eq;
+    TextStyle hs = header_style(to);
     row_warm_seq_ = move_seq_ + 1;
-    word_want(text, st, row_warm_seq_, false);
-    word_want(id == PageId::Stream ? fold_word(text) : text, hs, row_warm_seq_, false);
+    word_want(text, hs, row_warm_seq_, false);
     words_tick();
 }
 
@@ -17876,8 +17964,10 @@ void App::words_rest(int64_t now)
         row_warm_up_ = false;
     }
     if (board::kWordResident && forms_.word_morph && !move_.live()) {
-        if (phase_ == Phase::Home && !pan_moving_ && !qp_front_ && now - focus_at_ >= kQuietMs) {
-            word_want(items_[focus_].name, role::pageHeader.std_style(), 0, true);
+        PageId hp = PageId::Hub;
+        if (phase_ == Phase::Home && !pan_moving_ && !qp_front_ && now - focus_at_ >= kQuietMs &&
+            item_page(focus_, hp)) {
+            word_want(items_[focus_].name, header_style(hp), 0, true);
         } else if (phase_ == Phase::Page && !stack_.empty()) {
             const char* w = header_word(top());
             fx x = 0, y = 0;
@@ -17893,15 +17983,12 @@ void App::words_rest(int64_t now)
                 if (bounded || named)
                     word_want(w, header_style(top()), 0, true, bounded ? WordPath{} : pop ? path : rest_path(x));
             }
-            bool under_bounded = b.pivot >= 0 || home_word(b.text.c_str()) >= 0 || album_header(under);
-            if (pop && (under_bounded || named))
-                word_want(b.text, b.st, 0, true, under_bounded ? WordPath{} : path);
-            if (quiet && morph_side(top(), true, a) && a.pivot >= 0) {
-                TextStyle st = a.st;
-                int hpx = role::pageHeader.std_style().px;
-                st.track64 = st.px > 0 ? st.track64 * hpx / st.px : st.track64;
-                st.px = hpx;
-                word_want(a.text, st, 0, true);
+            Kind k;
+            uint32_t idx;
+            if (quiet && hub_page(top()) && hub_at(top()).target(k, idx) && (k == Kind::Artist || k == Kind::Album)) {
+                PageId to = k == Kind::Artist ? PageId::Artist : PageId::Album;
+                if (const char* hw = header_word(to))
+                    word_want(hw, header_style(to), 0, true);
             }
         }
     }
@@ -17914,7 +18001,10 @@ void App::words_tick()
     for (WordSet& w : words_)
         if (!w.ready && (w.move || !resident)) {
             resident = resident || !w.move;
+            int64_t at = prof::mono_ns();
             word_build(w);
+            if (w.move)
+                word_ns_ = prof::mono_ns() - at;
         }
 }
 
@@ -17962,9 +18052,13 @@ const MipLayer* App::word_view(WordSet::Raster& r)
     return &r.layer;
 }
 
-void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole)
+void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare)
 {
+    if (&b == &content_)
+        content_gen_++;
     prof::Scope pp(prof::Page);
+    if (&b == &layer_[0])
+        layer0_gen_++;
     fonts_.begin_frame(whole ? -1 : kWarmGlyphs);
     if (!whole)
         fonts_.set_need(Need::Predicted);
@@ -17980,22 +18074,61 @@ void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole)
         bool art = id == PageId::Album && move_.kind() == MoveKind::T3m && mv_.tile_on;
         album_.hide_art(art);
         albcol_hide(id);
+        bool prep = !move_.live();
+        if (prep && hub_page(id))
+            hub_at(id).hide_tile(prep_thumb_);
+        if (prep && id == PageId::Artist)
+            artist_.hide_tile(prep_thumb_, true);
+        if (prep && id == PageId::Album && press_.to == id && press_.hide_art)
+            album_.hide_art(true);
         hide_row_word(id, id == mv_.hide_page ? mv_.hide_row : -1);
-        render_page(id, c, now_, true, false);
+        render_page(id, c, now_, bare, false);
         hide_row_word(id, -1);
+        if (prep && hub_page(id))
+            hub_at(id).hide_tile(kNone);
+        if (prep && id == PageId::Artist)
+            artist_.hide_tile(kNone);
         album_.hide_art(false);
     }
     fonts_.set_need(Need::Visible);
     fonts_.begin_frame(kGlyphCap);
     owed = owed || o || (!whole && (fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred));
+    move_table(b, was, band);
 }
 
 void App::move_leave()
 {
     mv_.leave_owed = false;
     mv_.leave_stamp = warm_stamp();
+    mv_.leave_drawn = false;
+    bool ok = prep_ok_;
+    uint32_t thumb = prep_thumb_;
+    int hide = prep_hide_;
+    prep_ok_ = false;
+    prep_band_ = -1;
+    prep_thumb_ = kNone;
+    prep_hide_ = -1;
     if (mv_.from_home || mv_.np)
         return;
+    bool seen = move_.reversed() || move_.at(Part::Leave, Prop::A, move_.t0()) > 0;
+    for (const Leg& l : move_.legs())
+        seen = seen || (l.part == Part::Leave && l.prop == Prop::A &&
+                         (l.to > 0 || (l.from > 0 && (l.delay > 0 || l.dur > 0))));
+    if (!seen) {
+        leave_tiles(mv_.from);
+        return;
+    }
+    mv_.leave_drawn = true;
+    bool kept = ok && !move_.reversed() && (!mv_.tile_on || mv_.thumb) &&
+                thumb == (mv_.thumb ? mv_.tile_album : kNone) &&
+                (mv_.hide_page == mv_.from ? mv_.hide_row : -1) == hide && mv_.leave == 0 &&
+                prep_ == prep_stamp(mv_.from);
+    if (kept) {
+        mv_.prepared = true;
+        mv_.leave_owed = prep_owed_;
+        leave_tiles(mv_.from);
+        return;
+    }
 #ifdef FD_BOARD_A105
     int64_t r0 = prof::mono_ns();
 #endif
@@ -18006,6 +18139,672 @@ void App::move_leave()
     move_renders_++;
     if (!move_.reversed())
         leave_tiles(mv_.from);
+}
+
+pos64 App::page_scroll(PageId id)
+{
+    if (id == PageId::Settings)
+        return settings_.scroll().pos();
+    ListView* v = list_view(id);
+    return v ? v->offset() : 0;
+}
+
+App::PrepStamp App::prep_stamp(PageId id)
+{
+    PrepStamp s;
+    s.warm = warm_stamp();
+    s.page = id;
+    s.scroll = page_scroll(id);
+    ListView* v = id == PageId::Settings ? nullptr : list_view(id);
+    s.rev = prefs_rev_ + (v ? v->gen() : 0) + (id == PageId::Settings ? settings_.info_rev() : 0) +
+            (id == PageId::Playlists || id == PageId::List ? pled_.rev() : 0);
+    s.gen = layer0_gen_;
+    s.lib = lib_seq_;
+    s.role = (int)bt_.role;
+    s.eq = eq_output();
+    return s;
+}
+
+void App::move_prepare(int item, int row, int64_t now)
+{
+    press_drop(false);
+    prep_ok_ = false;
+    prep_band_ = -1;
+    prep_thumb_ = kNone;
+    prep_hide_ = -1;
+    press_from_ = PressFrom::None;
+    press_zoom_ = -1;
+    if (move_.live() || over_ != Over::None)
+        return;
+    table_room();
+    PageId to = PageId::Hub;
+    if (phase_ == Phase::Home) {
+        if (!item_page(item, to))
+            return;
+        press_from_ = PressFrom::Home;
+        if constexpr (!board::kWordResident) {
+            if (forms_.word_morph) {
+                if (row_warm_seq_)
+                    words_free(row_warm_seq_);
+                row_warm_seq_ = move_seq_ + 1;
+                row_warm_up_ = false;
+                word_want(items_[(size_t)item].name, header_style(to), row_warm_seq_, false);
+                words_tick();
+                press_zoom_ = item;
+                press_zoom_at_ = now;
+            }
+        }
+        if constexpr (board::kPressArrive) {
+            item_open(to, now);
+            press_arm(to, item, true);
+        }
+        gpu_move_prep(to, item, now);
+        return;
+    }
+    if (phase_ != Phase::Page || stack_.empty() || row < 0)
+        return;
+    PageId id = top();
+    prep_page_ = id;
+    mv_.hide_row = -1;
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    std::string text;
+    TextStyle hs;
+    bool lift = true, leave = true;
+    int key = row;
+    if (id == PageId::Artist || id == PageId::AlbumCol) {
+        uint32_t a = id == PageId::Artist ? artist_.album_at(row) : albcol_.album_at(row);
+        if (a == kNone || !lib || a >= lib->albums())
+            return;
+        to = PageId::Album;
+        key = (int)a;
+        bool cover = has_cover(a);
+        leave = id == PageId::Artist && !cover;
+        lift = false;
+        text = "albums";
+        hs = role::albumHeader.std_style();
+        if constexpr (board::kPressArrive)
+            if (!in_stack(to)) {
+                album_.open(lib, a, player_, now);
+                press_arm(to, key, id != PageId::Artist || cover);
+                press_.hide_art = id == PageId::AlbumCol || cover;
+            }
+    } else if (id == PageId::Settings) {
+        SettingsPage::Key k = settings_.key_at(row);
+        bool rescan = k == SettingsPage::Key::Rescan && card_mounted();
+        bool pair = k == SettingsPage::Key::CompanionPair && !headset_streams();
+        bool eq = k == SettingsPage::Key::Eq || k == SettingsPage::Key::EarEq;
+        if (!eq && k != SettingsPage::Key::Wifi && !rescan && !pair)
+            return;
+        to = rescan ? PageId::Rescan : pair ? PageId::CompanionPair : eq ? PageId::Eq : PageId::Wifi;
+        key = (int)k;
+        hs = header_style(to);
+        TextStyle st;
+        fx x = 0, y = 0, look = kOne;
+        const char* hw = header_word(to);
+        if ((rescan || pair) && hw)
+            text = hw;
+        else if (!row_word(id, row, text, st, x, y, look))
+            text.clear();
+        if constexpr (board::kPressArrive)
+            if (!in_stack(to)) {
+                if (to == PageId::Wifi) {
+                    wifi_page_.open(now, false);
+                } else if (to == PageId::Eq) {
+                    eq_.open(&eqs_, eq_output(), now, k == SettingsPage::Key::EarEq);
+                } else if (to == PageId::Rescan) {
+                    rescan_band_ = BusyBand{};
+                    rescan_drawn_ = false;
+                } else {
+                    pair_page_.open(now, false);
+                }
+                press_arm(to, key, true);
+            }
+    } else if (id == PageId::Stream || id == PageId::Apps) {
+        std::string sid;
+        if (id == PageId::Stream && row < (int)stream_page_.rows().size()) {
+            sid = stream_page_.rows()[(size_t)row].id;
+        } else if (id == PageId::Apps && row < (int)apps_page_.rows().size()) {
+            const AppsRow& r = apps_page_.rows()[(size_t)row];
+            if (r.installed && !r.installing && r.fits && r.word != "stopped" && r.pages && prefs().streaming)
+                sid = r.id;
+        }
+        const SvcView* v = sid.empty() ? nullptr : svc_view(sid);
+        if (!v || svc_gone(sid))
+            return;
+        to = v->signed_in == 0 ? PageId::SvcLogin : PageId::Service;
+        key = svc_key(sid);
+        text = v->name.empty() ? v->id : v->name;
+        hs = header_style(to);
+        if constexpr (board::kPressArrive)
+            if (!in_stack(to)) {
+                if (to == PageId::SvcLogin)
+                    svc_login_.open(*v, now, false, false);
+                else
+                    svc_page_.open_hub(*v, now, radio_possible());
+                press_arm(to, key, true);
+            }
+    } else if (SvcPage* sp = svc_on(id)) {
+        SvcPage::Want w = SvcPage::Want::None;
+        const SvcRow* r = sp->open_row(row, sp->pane().focus_col(), w);
+        const SvcView* v = svc_view(sp->id());
+        if (!r || !v)
+            return;
+        SvcRow pick = *r;
+        to = w == SvcPage::Want::Artist ? PageId::SvcArtist : PageId::SvcAlbum;
+        key = svc_key(pick.node);
+        if (const char* hw = header_word(to))
+            text = hw;
+        hs = header_style(to);
+        if constexpr (board::kPressArrive)
+            if (!in_stack(to)) {
+                (to == PageId::SvcArtist ? svc_artist_ : svc_album_).open_detail(*v, pick, now);
+                press_arm(to, key, true);
+            }
+    } else {
+        Kind k;
+        uint32_t idx;
+        if (!hub_page(id) || !hub_at(id).target(k, idx) || (k != Kind::Artist && k != Kind::Album))
+            return;
+        to = k == Kind::Artist ? PageId::Artist : PageId::Album;
+        if (const char* w = header_word(to))
+            text = w;
+        hs = header_style(to);
+        bool grid = hub_at(id).pivot() == hub_at(id).album_pivot();
+        lift = leave = to == PageId::Artist || !grid;
+        key = (int)idx;
+        if constexpr (board::kPressArrive)
+            if (!in_stack(to)) {
+                if (to == PageId::Artist)
+                    artist_.open(hub_at(id).library(), idx, now);
+                else
+                    album_.open(hub_at(id).library(), idx, player_, now);
+                press_arm(to, key, true);
+                press_.hide_art = to == PageId::Album && grid;
+            }
+        Rect th;
+        uint32_t album = kNone;
+        if (to == PageId::Artist && hub_at(id).row_thumb(row, th, album)) {
+            Scope scope(page_fit(to), "move");
+            if (tiles_.peek(album, std_px(tok::tileL)) || tiles_.peek(album, std_px(tok::rowThumb)))
+                prep_thumb_ = album;
+        }
+    }
+    if (forms_.word_morph) {
+        std::string rw;
+        TextStyle rst;
+        fx rx = 0, ry = 0, rl = kOne;
+        MorphSide side;
+        if (row_word(id, row, rw, rst, rx, ry, rl) && morph_side(to, false, side) &&
+            side.kind == MorphSide::Kind::Header && fold_word(rw) == fold_word(side.text))
+            prep_hide_ = row;
+    }
+    mv_.hide_page = id;
+    mv_.hide_row = prep_hide_;
+    press_from_ = PressFrom::Page;
+    if (leave)
+        prep_band_ = 0;
+    press_words(id, text, hs, lift);
+    gpu_move_prep(to, key, now);
+}
+
+void App::press_words(PageId from, const std::string& text, const TextStyle& st, bool lift)
+{
+    if (!forms_.word_morph)
+        return;
+    if (!row_warm_seq_) {
+        row_warm_seq_ = move_seq_ + 1;
+        row_warm_up_ = false;
+    }
+    if (const char* hw = header_word(from); lift && hw && *hw) {
+        fx pen = 0, base = 0;
+        header_rest(from, pen, base);
+        word_want(hw, header_style(from), row_warm_seq_, false, WordPath{pen, kOne, pen, kOne, true});
+    }
+    word_want(text, st, row_warm_seq_, false);
+    words_tick();
+}
+
+void App::sheet_prepare(int item, int64_t now)
+{
+    press_drop(false);
+    prep_ok_ = false;
+    prep_band_ = -1;
+    prep_thumb_ = kNone;
+    prep_hide_ = -1;
+    press_from_ = PressFrom::None;
+    PageId to = PageId::Hub;
+    uint32_t idx = kNone;
+    if (move_.live() || phase_ != Phase::Page || stack_.empty() || !sheet_push(item, to, idx))
+        return;
+    press_from_ = PressFrom::Sheet;
+    press_item_ = item;
+    std::string text;
+    if (to == PageId::List) {
+        if (const Playlist* pl = shown_list(sheet_.source))
+            text = pl->name;
+    } else if (const char* hw = header_word(to)) {
+        text = hw;
+    }
+    if constexpr (board::kPressArrive)
+        if (!in_stack(to)) {
+            sheet_open(to, idx, now);
+            press_arm(to, (int)idx, true);
+        }
+    press_words(top(), text, header_style(to), false);
+    gpu_move_prep(to, (int)idx, now);
+}
+
+void App::pull_prepare(int item, int64_t now)
+{
+    press_drop(false);
+    prep_ok_ = false;
+    prep_band_ = -1;
+    prep_thumb_ = kNone;
+    prep_hide_ = -1;
+    press_from_ = PressFrom::None;
+    PageId to = PageId::Hub;
+    bool dac = phase_ == Phase::Page && top() == PageId::UsbDac;
+    if (move_.live() || !pull_jump(item, to) || jump_blocked(to) || (dac && item == PullDown::Gain) ||
+        (item == PullDown::Wifi && !wifi_send_))
+        return;
+    press_from_ = PressFrom::Pull;
+    press_item_ = item;
+    if constexpr (board::kPressArrive)
+        if (!in_stack(to)) {
+            if (to == PageId::Bt)
+                bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
+            else if (to == PageId::Wifi)
+                wifi_page_.open(now, false);
+            else
+                settings_.open(prefs(), settings_info(), now);
+            press_arm(to, (int)to, true);
+        }
+    gpu_move_prep(to, (int)to, now);
+}
+
+void App::press_start(int64_t now)
+{
+    if (phase_ != Phase::Page || stack_.empty())
+        return;
+    PageId id = top();
+    int row = -1;
+    if (id == PageId::Settings)
+        row = settings_.pressed_row();
+    else if (hub_page(id))
+        row = hub_at(id).pressed_item() ? hub_at(id).pane().focus_row() : -1;
+    else if (DetailPage* pg = press_page(id))
+        row = pg->pressed_item() ? pg->pane().pressed_row() : -1;
+    if (row >= 0)
+        move_prepare(-1, row, now);
+}
+
+DetailPage* App::press_page(PageId id)
+{
+    switch (id) {
+    case PageId::Artist:
+        return &artist_;
+    case PageId::AlbumCol:
+        return &albcol_;
+    case PageId::Stream:
+        return &stream_page_;
+    case PageId::Apps:
+        return &apps_page_;
+    default:
+        return svc_on(id);
+    }
+}
+
+void App::prep_tick()
+{
+    if (press_from_ == PressFrom::None || move_.live())
+        return;
+    if (!press_held()) {
+        prep_drop();
+        return;
+    }
+    bool clock = press_rows_ <= 0, forced = false;
+    int64_t t0 = clock ? prof::mono_ns() : 0, budget = period_ns_ - frame_ns_;
+    struct PrepLine {
+        int64_t at, budget;
+        int rows;
+        ~PrepLine()
+        {
+            if (rows <= 0)
+                return;
+            int64_t ns = prof::mono_ns() - at;
+            log_info("funeos: prep-tick %.2f rows %d spare %.2f\n", ns / 1e6, rows, (budget - ns) / 1e6);
+        }
+    } line{prof::mono_ns(), budget, 0};
+    auto rows = [&](int64_t row_ns, int left) {
+        if (!clock)
+            return std::min(left, press_rows_);
+        int64_t spare = budget - (prof::mono_ns() - t0);
+        int n = spare <= 0 ? 0 : row_ns <= 0 ? kPortraitH / 4 : (int)std::min<int64_t>(spare / row_ns, kPortraitH);
+        if (n <= 0) {
+            if (forced)
+                return 0;
+            n = kPortraitH / 16;
+        }
+        forced = true;
+        return std::clamp(n, 1, left);
+    };
+    if (press_.on) {
+        PrepStamp s = prep_stamp(press_.to);
+        s.gen = 0;
+        if (!(s == press_.stamp) && (press_.painted || press_.band > 0)) {
+            press_.band = 0;
+            press_.painted = false;
+        }
+        int n = press_.band >= 0 ? rows(press_row_ns_, kPortraitH - press_.band) : 0;
+        if (n > 0) {
+            if (press_.band == 0)
+                press_.owed = false;
+            int y0 = press_.band, y1 = y0 + n;
+            int64_t r0 = clock ? prof::mono_ns() : 0;
+            move_render(press_.to, content_, Rect{0, y0, kPortraitW, y1}, press_.owed, false, press_.bare);
+            move_tables();
+            line.rows += n;
+            if (clock)
+                press_row_ns_ = (prof::mono_ns() - r0) / n;
+            press_.stamp = prep_stamp(press_.to);
+            press_.stamp.gen = 0;
+            press_.painted = y1 >= kPortraitH;
+            press_.band = press_.painted ? -1 : y1;
+        }
+    }
+    if (press_from_ != PressFrom::Page)
+        return;
+    PageId id = prep_page_;
+    if (prep_ok_ && !(prep_ == prep_stamp(id))) {
+        prep_ok_ = false;
+        prep_band_ = 0;
+    }
+    int n = prep_band_ >= 0 ? rows(prep_row_ns_, kPortraitH - prep_band_) : 0;
+    if (n <= 0)
+        return;
+    if (prep_band_ == 0)
+        prep_owed_ = false;
+    int y0 = prep_band_, y1 = y0 + n;
+    int64_t r0 = clock ? prof::mono_ns() : 0;
+    move_render(id, layer_[0], Rect{0, y0, kPortraitW, y1}, prep_owed_, false);
+    line.rows += n;
+    if (clock)
+        prep_row_ns_ = (prof::mono_ns() - r0) / n;
+    prep_ = prep_stamp(id);
+    prep_band_ = y1;
+    if (y1 < kPortraitH)
+        return;
+    prep_band_ = -1;
+    prep_ok_ = true;
+    move_renders_++;
+}
+
+void App::press_zoom_tick(int64_t spare)
+{
+    if ((spare >= 0 && (word_ns_ <= 0 || spare < word_ns_)) || row_warm_seq_ != move_seq_ + 1)
+        return;
+    int item = press_zoom_;
+    press_zoom_ = -1;
+    PageId to = PageId::Hub;
+    if (!item_page(item, to))
+        return;
+    const char* hw = header_word(to);
+    if (!hw || !*hw)
+        return;
+    if (strcmp(hw, items_[(size_t)item].name) == 0) {
+        TextStyle st;
+        {
+            Scope scope(Fit::Std, "home");
+            st = role::homeItem.style();
+        }
+        word_want(items_[(size_t)item].name, st, row_warm_seq_, false);
+    } else {
+        fx pen = 0, base = 0;
+        header_rest(to, pen, base);
+        word_want(hw, header_style(to), row_warm_seq_, false, rest_path(pen));
+    }
+    words_tick();
+}
+
+void App::band_leave(MoveCtx& m)
+{
+    m.leave_bands = 0;
+    m.leave_s = kOne;
+    m.leave_ox = m.leave_oy = 0;
+    m.leave_bar_x = kPortraitW;
+    if (m.from_home)
+        return;
+    Scope scope(page_fit(m.from), "move");
+    if (m.from == PageId::Settings)
+        m.leave_bands = settings_.bands(m.leave_y, MoveCtx::kBands);
+    else if (ListView* v = list_view(m.from))
+        m.leave_bands = v->cell_x.empty() ? v->bands(m.leave_y, MoveCtx::kBands) : 0;
+    if (m.leave_bands > 0)
+        m.leave_bar_x = std::clamp(px(canvas_w() - tok::scrollbar_width), 0, kPortraitW);
+}
+
+void App::pivrow_render(PageId id, int w)
+{
+    MoveCtx& m = mv_;
+    m.pivrow_on = false;
+    Chrome* ch = chrome_of(id);
+    if (!ch || ch->pivots() == 0)
+        return;
+    Scope scope(page_fit(id), "move");
+    int y0 = px(tok::pivotTop), y1 = px(tok::page_contentTop);
+    if (y1 <= y0)
+        return;
+    m.pivrow = Layer(w, y1 - y0);
+    m.pivrow_y = y0;
+    Canvas c(m.pivrow);
+    c.set_keyed(true);
+    c.ground(Rect{0, 0, w, y1 - y0}, tok::color_bg);
+    ChromePart hidden;
+    hidden.hidden = true;
+    ch->set_header_part(hidden);
+    for (int i = 0; i < ch->pivots(); i++) {
+        ChromePart p;
+        p.dy = -y0;
+        ch->set_pivot_part(i, p);
+    }
+    fonts_.begin_frame(-1);
+    m.pivrow_on = ch->draw(c, fonts_, now_);
+    if (id == PageId::Artist)
+        m.pivrow_on = artist_.draw_name(c, -y0) && m.pivrow_on;
+    else if (id == PageId::SvcArtist)
+        m.pivrow_on = svc_artist_.draw_name(c, -y0) && m.pivrow_on;
+    fonts_.begin_frame(kGlyphCap);
+    ch->clear_parts();
+    if (m.pivrow_on)
+        m.arrive_line = line_band(id);
+}
+
+Rect App::line_band(PageId id)
+{
+    if (id != PageId::Artist && id != PageId::SvcArtist)
+        return {};
+    Scope scope(page_fit(id), "move");
+    int bottom = px(tok::detailNameBaseline) + std::max(1, fonts_.descent(role::detailName.style().px));
+    return Rect{0, px(tok::pivotTop), kPortraitW, bottom};
+}
+
+bool App::row_case(PageId id, Case& c, Weight& w) const
+{
+    for (const RowCase& r : kRowCases)
+        if (r.id == id) {
+            c = r.c;
+            w = r.w;
+            return true;
+        }
+    return false;
+}
+
+void App::press_arm(PageId to, int key, bool bare)
+{
+    press_ = PressOpen{};
+    press_.to = to;
+    press_.key = key;
+    press_.on = true;
+    press_.band = 0;
+    press_.bare = bare;
+    press_.opened = prep_stamp(to);
+    press_.opened.gen = 0;
+    press_.opened.warm.gen = 0;
+}
+
+bool App::press_take(PageId to, int key)
+{
+    if (!press_.on)
+        return false;
+    PrepStamp s = prep_stamp(to);
+    s.gen = 0;
+    s.warm.gen = 0;
+    if (press_.to == to && press_.key == key && !in_stack(to) && s == press_.opened) {
+        press_.taken = true;
+        return true;
+    }
+    if (press_.to == to)
+        arrive_misses_++;
+    press_drop(press_.to == to);
+    return false;
+}
+
+void App::press_drop(bool live)
+{
+    if (press_.on && !live && !press_.taken)
+        leave_tiles(press_.to);
+    press_ = PressOpen{};
+}
+
+void App::prep_drop()
+{
+    press_drop(false);
+    prep_ok_ = false;
+    prep_band_ = -1;
+    prep_thumb_ = kNone;
+    prep_hide_ = -1;
+    press_from_ = PressFrom::None;
+    press_item_ = -1;
+    press_zoom_ = -1;
+        for (TableOwed& o : table_owed_)
+            o = TableOwed{};
+    }
+    if (row_warm_seq_ && !(move_.live() && mv_.seq == row_warm_seq_)) {
+        words_free(row_warm_seq_);
+        row_warm_seq_ = 0;
+        row_warm_up_ = false;
+    }
+}
+
+bool App::press_held()
+{
+    switch (press_from_) {
+    case PressFrom::None:
+        return false;
+    case PressFrom::Home:
+        return phase_ == Phase::Home && over_ == Over::None && touch_down_ && lp_armed_ && !home_drag_ &&
+               touch_item_ >= 0;
+    case PressFrom::Sheet:
+        return over_ == Over::Sheet && touch_down_ && menu_.pressed() >= 0 && menu_.pressed() == press_item_;
+    case PressFrom::Pull:
+        return over_ == Over::PullDown && touch_down_ && touch_item_ == press_item_;
+    case PressFrom::Page:
+        break;
+    }
+    if (over_ != Over::None || phase_ != Phase::Page || stack_.empty() || top() != prep_page_ || !lp_armed_)
+        return false;
+    if (prep_page_ == PageId::Settings)
+        return settings_.pressed_item();
+    if (hub_page(prep_page_))
+        return hub_at(prep_page_).pressed_item();
+    DetailPage* pg = press_page(prep_page_);
+    return pg && pg->pressed_item();
+}
+
+int App::svc_key(const std::string& id) { return (int)(std::hash<std::string>{}(id) & 0x7fffffff); }
+
+bool App::pull_jump(int item, PageId& to)
+{
+    to = item == PullDown::Bluetooth ? PageId::Bt : item == PullDown::Wifi ? PageId::Wifi : PageId::Settings;
+    return item == PullDown::Bluetooth || item == PullDown::Wifi || item == PullDown::Gain || item == PullDown::Sleep;
+}
+
+bool App::sheet_push(int item, PageId& to, uint32_t& idx) const
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (over_ != Over::Sheet || item < 0 || !lib || rows_open() || sheet_.info || sheet_.value || sheet_.pick ||
+        sheet_.artists || sheet_.svc || sheet_.svc_value)
+        return false;
+    if (sheet_.go_artist) {
+        if (item >= (int)go_artists_.size() || go_artists_[(size_t)item] >= lib->artists())
+            return false;
+        to = PageId::Artist;
+        idx = go_artists_[(size_t)item];
+        return true;
+    }
+    if (item >= (int)sheet_verbs_.size())
+        return false;
+    const std::string& verb = sheet_verbs_[(size_t)item];
+    uint32_t track = sheet_.index;
+    bool song = track < lib->tracks();
+    if (verb == "go to album" && song && lib->track(track).album < lib->albums()) {
+        to = PageId::Album;
+        idx = lib->track(track).album;
+        return true;
+    }
+    if (verb == "go to artist" && song && lib->track_artists_end(track) == lib->track(track).artist_first + 1) {
+        to = PageId::Artist;
+        idx = lib->track_artist(lib->track(track).artist_first);
+        return true;
+    }
+    if (verb == "open playlist" && shown_list(sheet_.source)) {
+        to = PageId::List;
+        idx = 0;
+        return true;
+    }
+    return false;
+}
+
+void App::sheet_open(PageId to, uint32_t idx, int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (to == PageId::Artist) {
+        artist_.open(lib, idx, now);
+    } else if (to == PageId::Album) {
+        album_.open(lib, idx, player_, now, sheet_.index);
+    } else if (const Playlist* pl = shown_list(sheet_.source)) {
+        list_favs_rev_ = favs_ ? favs_->rev() : 0;
+        list_page_.open(lib, *pl, now);
+    }
+}
+
+int App::slices_of(PageId to) const
+{
+    int n = tok::motion_slices >> kFxBits;
+    if ((to == PageId::Hub && hub_.pivot() == hub_.album_pivot()) ||
+        (to == PageId::Search && search_hub_.pivot() == search_hub_.album_pivot()))
+        n = tok::motion_slicesAlbums >> kFxBits;
+    else if (to == PageId::Settings)
+        n = tok::motion_slicesSettings >> kFxBits;
+    return std::max(1, n);
+}
+
+bool App::item_page(int item, PageId& id) const
+{
+    static const struct {
+        const char* name;
+        PageId id;
+    } kPages[] = {{"settings", PageId::Settings}, {"playlists", PageId::Playlists}, {"history", PageId::History},
+                  {"bluetooth", PageId::Bt},      {"streaming", PageId::Stream},    {"apps", PageId::Apps}};
+    id = PageId::Hub;
+    if (item < 0 || item >= (int)items_.size())
+        return false;
+    for (const auto& p : kPages)
+        if (strcmp(items_[(size_t)item].name, p.name) == 0) {
+            id = p.id;
+            return true;
+        }
+    return item == 0;
 }
 
 bool App::morph_side(PageId id, bool pivot, MorphSide& s)
@@ -18062,7 +18861,7 @@ bool App::morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide&
                 hs.kind == MorphSide::Kind::Header && fold_word(rs.text) == fold_word(hs.text);
     if (!rows) {
         a = b = MorphSide{};
-        if (!morph_side(from, push, a) || !morph_side(to, !push, b) || a.text == b.text)
+        if (!morph_side(from, push, a) || !morph_side(to, !push, b) || (a.text == b.text && a.kind == b.kind))
             return false;
     }
     int hpx = std::max(a.kind == MorphSide::Kind::Header ? a.st.px : 0, b.kind == MorphSide::Kind::Header ? b.st.px : 0);
@@ -18172,6 +18971,7 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         header_rest(to, m.zoom_pen, m.zoom_base);
     }
     uint32_t id = m.seq;
+    e.np_home = m.to_home;
     if (np_move(k))
         return np_ends(k, m, e);
     if (k == MoveKind::T2 || k == MoveKind::T4h) {
@@ -18206,12 +19006,29 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
             m.word_st = hs;
             word_want(m.word, m.word_st, id, false);
         }
+        if (e.word) {
+            {
+                Scope scope(Fit::Std, "home");
+                m.zoom = m.word;
+                m.zoom_st = role::homeItem.style();
+            }
+            word_want(m.zoom, m.zoom_st, id, false);
+            int ws = word_find(m.word, m.word_st, WordPath{}), zs = word_find(m.zoom, m.zoom_st, WordPath{});
+            fx& at_item = k == MoveKind::T2 ? e.word_s0 : e.word_s1;
+            if (ws >= 0 && zs >= 0)
+                at_item = fx_div(fx_int(std::max(1, words_[(size_t)zs].r[0].w - 2)),
+                                 fx_int(std::max(1, words_[(size_t)ws].r[0].w - 2)));
+            else
+                m.zoom.clear();
+        }
         {
             Scope scope(Fit::Std, "home");
             e.sub = role::homeSubtitle.alpha;
         }
         if (k == MoveKind::T2)
             e.zoom = false;
+        else
+            e.look = m.leave_lit ? tok::alpha_full : header_alpha(from);
     }
     if (k == MoveKind::T2 || k == MoveKind::T2n) {
         e.peek0 = prefs().quickplay ? peek_alpha(now) : 0;
@@ -18247,8 +19064,7 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         m.word = "albums";
         m.word_st = as;
         word_want(m.word, m.word_st, id, false);
-        if (pop && !board::kWordResident)
-            e.zoom = false;
+        e.col_back = pop && from == PageId::AlbumCol;
         if (!pop) {
             e.zoom = false;
             e.tile_s0 = m.tile_rect.x1 > m.tile_rect.x0 ? fx_int(m.tile_rect.x1 - m.tile_rect.x0) : kOne;
@@ -18307,10 +19123,12 @@ void App::move_start(MoveKind k, int64_t now)
     m.from_home = req.from_home;
     m.to_home = req.to_home;
     m.item = req.item;
+    m.turn = req.turn && k == MoveKind::T4n;
     m.tile_rect = req.tile_rect;
     m.tile = std::move(req.tile);
     m.tile_on = req.tile_on;
     m.tile_px = req.tile_px;
+    m.tile_album = req.tile_album;
     m.seq = ++move_seq_;
     scroll_land_move(m);
     m.t0 = now;
@@ -18323,16 +19141,41 @@ void App::move_start(MoveKind k, int64_t now)
     m.leave_gradient = !from_home && page_gradient(from);
     m.arrive_gradient = !to_home && page_gradient(to);
     if constexpr (!board::kMoveMaskResident)
-        if (!retargeting_ && !np_move(k))
+        if (!retargeting_ && !np_move(k)) {
             mask_alloc(content_);
+            content_gen_++;
+        }
+    table_room();
     MoveEnds e;
     e.retarget = retargeting_;
+    e.turn = m.turn;
+    {
+        Scope scope(np_move(k) ? Fit::Std : page_fit(to_home ? from : to), "move");
+        e.px_u = ppu();
+        m.xa = to_px(std_u(tok::hubEdge));
+    }
+    if (m.turn) {
+        Scope scope(Fit::Std, "move");
+        e.home_u = ppu();
+        m.turn_d = std::max(1, fx_round(to_px(tok::motion_perspective)));
+        m.turn_hinge = fx_round(to_px(tok::motion_t8OutHinge));
+        m.turn_eye = fx_round(fx_mul(tok::motion_t8OutEye, fx_int(kPortraitH)));
+        m.turn_in_d = std::max(1, fx_round(to_px(tok::motion_t7Persp)));
+        m.turn_in_eye = fx_round(fx_mul(kT4nInEye, fx_int(kPortraitH)));
+        m.turn_cx = fx_round(fx_mul(tok::motion_t7EyeX, fx_int(kPortraitW)));
+    }
+    e.sw = fx_int(kPortraitW);
+    e.sh = fx_int(kPortraitH);
     word_ends(k, m, e);
+    e.zoom_x = m.zx;
+    e.zoom_y = m.zy;
+    e.zoom_base = m.zoom_base;
     uint32_t id = m.seq;
     MoveForms f = forms_;
     if (!to_home) {
         bool grid = grid_page(to);
         e.rows = !grid;
+        e.plug = k == MoveKind::T2n && to == PageId::UsbDac;
         f.content = grid ? forms_.content : hub_page(to) ? forms_.hub_rows : forms_.page_rows;
         m.rows = e.rows && f.content != ContentForm::Rest &&
                  (k == MoveKind::T2 || k == MoveKind::T2n || k == MoveKind::T3);
@@ -18347,17 +19190,18 @@ void App::move_start(MoveKind k, int64_t now)
         const StackEntry* row = push ? &pending_entry_ : !stack_.empty() ? &stack_.back() : nullptr;
         if (morph_pair(from, to, push, a, b, path, row)) {
             bool rows = a.kind == MorphSide::Kind::Row || b.kind == MorphSide::Kind::Row;
+            const MorphSide& w = push ? b : a;
+            const MorphSide& o = push ? a : b;
             m.morph = true;
-            m.leave_word = a.text;
-            m.leave_word_st = a.st;
-            m.word = b.text;
-            m.word_st = b.st;
+            m.word = w.text;
+            m.word_st = w.st;
+            m.other_word = o.text;
             m.morph_leave = a.pivot;
             m.morph_arrive = b.pivot;
             m.leave_kind = a.kind;
             m.arrive_kind = b.kind;
-            m.leave_look = m.leave_lit && a.kind == MorphSide::Kind::Header ? tok::alpha_full : a.look;
-            m.arrive_look = b.look;
+            m.word_look =
+                !push && !rows && m.leave_lit && a.kind == MorphSide::Kind::Header ? tok::alpha_full : w.look;
             e.morph = true;
             e.morph_kind = rows ? MorphKind::Row : MorphKind::Pivot;
             e.morph_s0 = a.s;
@@ -18368,13 +19212,12 @@ void App::move_start(MoveKind k, int64_t now)
             e.morph_y1 = b.y;
             e.morph_header_out = a.kind == MorphSide::Kind::Header;
             e.morph_header_in = b.kind == MorphSide::Kind::Header;
-            if (b.kind == MorphSide::Kind::Header || !board::kWordResident) {
+            if (push && b.kind == MorphSide::Kind::Header) {
                 e.zoom = false;
                 m.zoom.clear();
             }
             if (rows) {
                 const MorphSide& r = push ? a : b;
-                const MorphSide& h = push ? b : a;
                 PageId rp = push ? from : to;
                 std::string text;
                 row_word(rp, r.row, text, m.row_st, m.row_x, m.row_y, m.row_look);
@@ -18383,24 +19226,82 @@ void App::move_start(MoveKind k, int64_t now)
                 m.hide_row = r.row;
                 Scope scope(page_fit(push ? to : from), "move");
                 m.row_bottom = fx_round(m.row_y) + std::max(1, fonts_.descent(m.row_st.px));
-                e.row_ascent = fx_int(fonts_.ascent(h.st.px));
-                e.row_band = fx_int(px(tok::headerBand));
             }
-            bool leave_big = a.s >= b.s;
-            bool both = rows ? board::kRowWordSets >= 2 : board::kWordResident;
-            e.row_live = rows && !both;
             m.morph_path = path;
-            if (both || leave_big)
-                word_want(m.leave_word, m.leave_word_st, id, false, m.morph_path);
-            if (both || !leave_big)
-                word_want(m.word, m.word_st, id, false, m.morph_path);
+            word_want(m.word, m.word_st, id, false, m.morph_path);
+            if (push && (rows || a.kind == MorphSide::Kind::Pivot)) {
+                const char* hw = header_word(from);
+                if (hw && *hw && (rows || std::string(hw) != m.word)) {
+                    e.lhead = true;
+                    m.leave_word = hw;
+                    m.leave_word_st = header_style(from);
+                    header_rest(from, m.leave_pen, m.leave_base);
+                    m.leave_path = WordPath{m.leave_pen, kOne, m.leave_pen, kOne, true};
+                    e.lhead_base = m.leave_base;
+                    word_want(m.leave_word, m.leave_word_st, id, false, m.leave_path);
+                }
+            }
+            if (push && !rows) {
+                Scope scope(page_fit(from), "move");
+                e.tap_x = fx_int(kPortraitW / 2);
+                e.tap_y = fx_int(kPortraitH / 2);
+                ListView* v = list_view(from);
+                if (v && pending_entry_.from && pending_entry_.src == from && pending_entry_.row >= 0)
+                    e.tap_y = to_px((fx)((pos64)v->top() + (pos64)pending_entry_.row * v->pitch() - v->offset()) +
+                                    v->pitch() / 2);
+                Rect th, t;
+                uint32_t album = kNone;
+                const Image* img = nullptr;
+                if (hub_page(from) && to == PageId::Artist && pending_entry_.from && pending_entry_.row >= 0 &&
+                    hub_at(from).row_thumb(pending_entry_.row, th, album)) {
+                    Scope ascope(page_fit(to), "move");
+                    img = tiles_.peek(album, std_px(tok::tileL));
+                    if (!img)
+                        img = tiles_.peek(album, std_px(tok::rowThumb));
+                    if (img && !artist_.album_art_rect(artist_.album_row(album), t))
+                        img = nullptr;
+                }
+                if (img) {
+                    e.thumb = m.thumb = m.tile_on = true;
+                    m.tile = *img;
+                    m.tile_px = img->w;
+                    m.tile_mask.assign(m.tile.mem.size(), 255);
+                    m.tile_album = album;
+                    m.tile_rect = th;
+                    e.tile_s0 = fx_int(th.x1 - th.x0);
+                    e.tile_x0 = fx_int(th.x0 + th.x1) / 2;
+                    e.tile_y0 = fx_int(th.y0 + th.y1) / 2;
+                    e.tile_s1 = fx_int(t.x1 - t.x0);
+                    e.tile_x1 = fx_int(t.x0 + t.x1) / 2;
+                    e.tile_y1 = fx_int(t.y0 + t.y1) / 2;
+                }
+                m.rows = false;
+            }
         }
     }
+    if (!from_home && !m.turn && (k == MoveKind::T4 || k == MoveKind::T4h || k == MoveKind::T4n) &&
+        (k != MoveKind::T4 || e.morph_kind == MorphKind::Row))
+        band_leave(m);
+    if (!from_home && !m.turn)
+        m.leave_line = line_band(from);
+    e.leave_rows = m.leave_bands > 0;
+    m.leave_anchor = m.leave_bands > 0 ? PageMove::pop_anchor(k, m.leave_y[0], kPortraitH) : 0;
     if (e.zoom) {
         m.zoom_path = rest_path(m.zoom_pen);
         word_want(m.zoom, m.zoom_st, id, false, m.zoom_path);
     }
+    m.page_image = k == MoveKind::T3z;
+    if (m.page_image)
+        m.arrive_opaque = true;
     move_.start(k, now, e, f);
+    if ((k == MoveKind::T2 || k == MoveKind::T3) && e.pivots && move_.has(Part::Pivots, Prop::S)) {
+        fx w = fx_int(kPortraitW), reach = w;
+        for (int64_t t = now + move_.leg(Part::Pivots, Prop::S)->delay; t <= move_.part_end(Part::Pivots); t += 16) {
+            fx s = move_.at(Part::Pivots, Prop::S, t), ox = move_.at(Part::Pivots, Prop::PX, t);
+            reach = std::max(reach, ox + fx_div(w - move_.at(Part::Pivots, Prop::X, t) - ox, s));
+        }
+        pivrow_render(to, fx_floor(reach) + 2);
+    }
     m.morph_end = now + move_.word_end();
     words_tick();
     if (!words_ready()) {
@@ -18409,17 +19310,35 @@ void App::move_start(MoveKind k, int64_t now)
     }
     if (!to_home)
         chrome_warm(to);
-    m.slices = tok::motion_slices >> kFxBits;
-    if ((to == PageId::Hub && hub_.pivot() == hub_.album_pivot()) ||
-        (to == PageId::Search && search_hub_.pivot() == search_hub_.album_pivot()))
-        m.slices = tok::motion_slicesAlbums >> kFxBits;
-    else if (to == PageId::Settings)
-        m.slices = tok::motion_slicesSettings >> kFxBits;
-    m.slices = std::max(1, m.slices);
+    m.slices = slices_of(to);
+    if constexpr (board::kPressArrive) {
+        PrepStamp ps = prep_stamp(to);
+        ps.gen = 0;
+        bool art = to == PageId::Album && m.tile_on && (k == MoveKind::T3m || k == MoveKind::T3a);
+        bool thumb = (m.thumb ? m.tile_album : kNone) == prep_thumb_;
+        if (press_.taken && press_.painted && press_.to == to && !to_home && !retargeting_ && !np_move(k) &&
+            press_.bare == !m.page_image && press_.hide_art == art && thumb && ps == press_.stamp) {
+            m.arrive_ok = m.arrive_on = true;
+            m.slice = m.slices;
+            m.stamp = warm_stamp();
+            m.arrive_owed = press_.owed;
+            m.done_at = now;
+            band_rows();
+        } else if (press_.taken) {
+            arrive_misses_++;
+        }
+    }
+    press_drop(true);
+    press_from_ = PressFrom::None;
+    press_zoom_ = -1;
     phase_start_ = now;
     phase_end_ = move_.swap_at();
-    if (!retargeting_)
+    if (!retargeting_) {
         move_leave();
+        leave_tail();
+        if (m.turn)
+            turn_chrome();
+    }
     motion_begin(now);
 }
 
@@ -18430,9 +19349,9 @@ bool App::words_ready() const
         int i = t.empty() ? -1 : word_find(t, st, p);
         return i < 0 || words_[(size_t)i].ready;
     };
-    if (m.morph)
-        return ready(m.leave_word, m.leave_word_st, m.morph_path) && ready(m.word, m.word_st, m.morph_path);
-    return ready(m.word, m.word_st, WordPath{});
+    return ready(m.word, m.word_st, m.morph ? m.morph_path : WordPath{}) &&
+           ready(m.leave_word, m.leave_word_st, m.leave_path) &&
+           (move_.kind() != MoveKind::T2 || ready(m.zoom, m.zoom_st, WordPath{}));
 }
 
 void App::move_words(int64_t at)
@@ -18496,15 +19415,15 @@ void App::move_slice(int64_t at, bool all)
     if (np_slice(at, all))
         return;
     MoveCtx& m = mv_;
+    if (m.turn) {
+        turn_slice(at, all);
+        return;
+    }
     if (m.to_home || move_.reversed())
         return;
     if (m.arrive_ok && at > m.done_at) {
-        move_.release(Part::Content, at);
-        move_.release(Part::Ground, at);
+        move_.release(kArriveGroup | part_bit(Part::Ground), at);
     }
-    bool early = !m.swapped && warm_class(m.to);
-    if (!m.swapped && !early)
-        return;
     if (m.swapped && m.swapped_at == at && !all)
         return;
     bool started = move_.at(Part::Content, Prop::A, at) > 0 || at >= move_.end_at();
@@ -18538,7 +19457,7 @@ void App::move_slice(int64_t at, bool all)
 #endif
     do {
         int y0 = kPortraitH * m.slice / n, y1 = kPortraitH * (m.slice + 1) / n;
-        move_render(m.to, b, Rect{0, y0, kPortraitW, y1}, m.arrive_owed, all);
+        move_render(m.to, b, Rect{0, y0, kPortraitW, y1}, m.arrive_owed, all, !m.page_image);
         move_slices_++;
         m.slice++;
     } while (all && m.slice < n);
@@ -18552,6 +19471,8 @@ void App::move_slice(int64_t at, bool all)
         m.done_at = at;
         move_renders_++;
         band_rows();
+        if (move_.cut())
+            move_.release(kArriveGroup | part_bit(Part::Ground), at);
 #ifdef FD_BOARD_A105
         up_probe(b, up_arrive_ns_, true);
 #endif
@@ -18569,29 +19490,114 @@ void App::band_rows()
         m.bands = settings_.bands(m.band_y, MoveCtx::kBands);
     else if (ListView* v = list_view(m.to))
         m.bands = v->cell_x.empty() ? v->bands(m.band_y, MoveCtx::kBands) : 0;
+    band_tail();
 }
 
-bool App::warm_class(PageId id) const
+void App::band_tail()
 {
-    switch (id) {
-    case PageId::Hub:
-    case PageId::Search:
-    case PageId::Artist:
-    case PageId::Album:
-    case PageId::AlbumCol:
-    case PageId::Queue:
-    case PageId::Playlists:
-    case PageId::History:
-    case PageId::List:
-        return true;
-    case PageId::Settings:
-    case PageId::Eq:
-    case PageId::Wifi:
-    case PageId::Stream:
-        return board::kWarmRows;
-    default:
-        return false;
+    MoveCtx& m = mv_;
+    m.tail_on = m.tail_leave = false;
+    m.tail = Layer(0, 0);
+    m.bar_x = kPortraitW;
+    if (m.bands <= 0)
+        return;
+    m.bar_x = std::clamp(px(canvas_w() - tok::scrollbar_width), 0, kPortraitW);
+    int hb = m.band_y[m.bands];
+    fx lift = fx_int(hb) - m.ya;
+    if (lift <= 0 || hb > kPortraitH)
+        return;
+    fx extra = fx_mul(lift, fx_div(kOne - tok::motion_rowsDy, tok::motion_rowsDy));
+    int need = (extra + kOne - 1) >> kFxBits;
+    MoveKind back = move_.kind() != MoveKind::T3          ? MoveKind::T4h
+                    : move_.cut() && m.from != PageId::Np ? MoveKind::T4
+                                                          : MoveKind::None;
+    if (back != MoveKind::None) {
+        MoveEnds e;
+        e.leave_rows = true;
+        e.morph = back == MoveKind::T4;
+        e.morph_kind = MorphKind::Row;
+        e.px_u = ppu();
+        PageMove p;
+        p.start(back, 0, e, forms_);
+        int anchor = PageMove::pop_anchor(back, m.band_y[0], kPortraitH);
+        need = std::max(need, tail_need(p, hb, anchor, tok::motion_rowsDy, fx_mul(kOne - tok::motion_rowsDy, m.ya)));
     }
+    row_tail(m.to, move_buf(m.arrive), m.band_y[0], hb, need);
+}
+
+int App::tail_need(const PageMove& v, int hb, int anchor, fx s0, fx oy) const
+{
+    fx need = 0;
+    for (int64_t t = v.t0(); t <= v.end_at(); t += 4) {
+        fx ls = v.at(Part::Leave, Prop::S, t);
+        if (ls <= 0 || fx_mul(s0, ls) >= kOne || v.at(Part::Leave, Prop::A, t) <= 0)
+            continue;
+        fx y = fx_div(fx_div(fx_int(hb) - oy, s0) - v.at(Part::Leave, Prop::Y, t) - fx_mul(kOne - ls, fx_int(anchor)),
+                      ls);
+        need = std::max(need, y - fx_int(hb));
+    }
+    return (need + kOne - 1) >> kFxBits;
+}
+
+void App::leave_tail()
+{
+    MoveCtx& m = mv_;
+    if (m.leave_bands <= 0 || m.tail_on)
+        return;
+    int hb = m.leave_y[m.leave_bands];
+    if (hb > kPortraitH)
+        return;
+    Scope scope(page_fit(m.from), "move");
+    int need = tail_need(move_, hb, m.leave_anchor, m.leave_s, m.leave_oy);
+    if (need > 0)
+        m.tail_leave = row_tail(m.from, move_buf(m.arrive), m.leave_y[0], hb, need);
+}
+
+bool App::row_tail(PageId id, LayerBuf& b, int top, int hb, int need)
+{
+    MoveCtx& m = mv_;
+    ListView* v = id == PageId::Settings ? nullptr : list_view(id);
+    Scroll* s = id == PageId::Settings ? &settings_.scroll() : v ? &v->scroll() : nullptr;
+    uint8_t* bm = mask_of(b);
+    int n = std::min({need + 2, gl::kTailRows, hb - top});
+    if (!s || !bm || n <= 0)
+        return false;
+    top = hb - n;
+    pos64 d = ((pos64)n << 32) / ppu();
+    Surface bs = b.surface();
+    std::vector<Pix> keep((size_t)kPortraitW * n);
+    std::vector<uint8_t> keep_m((size_t)kPortraitW * n);
+    for (int r = 0; r < n; r++) {
+        copy_px(keep.data() + (size_t)r * kPortraitW, bs.row(top + r), kPortraitW);
+        std::copy_n(bm + bs.index(0, top + r), kPortraitW, keep_m.data() + (size_t)r * kPortraitW);
+    }
+    Scroll was = *s;
+    s->set_limit(was.limit() + d);
+    s->set(was.pos() + d);
+    bool shifted = s->pos() == was.pos() + d;
+    if (shifted) {
+        bool owed = false;
+        tiles_.mute(true);
+        move_render(id, b, Rect{0, top, kPortraitW, hb}, owed, true, !m.page_image);
+        tiles_.mute(false);
+        shifted = s->pos() == was.pos() + d;
+    }
+    *s = was;
+    if (shifted) {
+        m.tail = Layer(kPortraitW, n);
+        Surface ts = m.tail.surface();
+        for (int r = 0; r < n; r++) {
+            copy_px(ts.row(r), bs.row(top + r), kPortraitW);
+            std::copy_n(bm + bs.index(0, top + r), kPortraitW, m.tail.mask.data() + ts.index(0, r));
+        }
+        m.tail_y = hb;
+        m.tail_on = true;
+    }
+    for (int r = 0; r < n; r++) {
+        copy_px(bs.row(top + r), keep.data() + (size_t)r * kPortraitW, kPortraitW);
+        std::copy_n(keep_m.data() + (size_t)r * kPortraitW, kPortraitW, bm + bs.index(0, top + r));
+    }
+    return shifted;
 }
 
 void App::move_stop()
@@ -18603,8 +19609,13 @@ void App::move_stop()
     hide_row_word(mv_.hide_page, -1);
     if (retargeting_)
         return;
+    for (TableOwed& o : table_owed_)
+        o = TableOwed{};
+    mv_.hide_row = -1;
     albcol_hide_clear();
-    mv_.tile_on = false;
+    mv_.tile_on = mv_.thumb = mv_.pivrow_on = mv_.tail_on = false;
+    mv_.pivrow = Layer(0, 0);
+    mv_.tail = Layer(0, 0);
     Image().mem.swap(mv_.tile.mem);
     std::vector<uint8_t>().swap(mv_.tile_mask);
     if constexpr (!board::kMoveMaskResident)
@@ -18637,28 +19648,56 @@ void App::move_ops(Frame& f, int64_t at)
             o->src = kScreen;
             o->a = ag;
         }
-    auto bands = [&](uint16_t op, uint16_t layer, int n, const int* y, const int* dy, int dx, int a) {
+    auto place = [](Op* o, fx s, fx tx, fx ty) {
+        o->xf.scale = s;
+        o->xf.x = tx;
+        o->xf.y = ty;
+        if (s == kOne) {
+            o->xf.x = fx_int(fx_round(o->xf.x));
+            o->xf.y = fx_int(fx_round(o->xf.y));
+        } else {
+            o->part = true;
+        }
+    };
+    auto zoom = [&](Op* o, fx s, fx px, fx py, fx dy) { place(o, s, px - fx_mul(px, s), py - fx_mul(py, s) + dy); };
+    auto bands = [&](uint16_t op, uint16_t layer, int n, const int* y, int x1, fx s, fx tx, fx ty, int a) {
         for (int i = 0; i < n; i++)
             if (Op* o = f.add(OpKind::Quad, (uint16_t)(op + i))) {
                 o->layer = layer;
-                o->src = Rect{0, y[i], kPortraitW, y[i + 1]};
+                o->src = Rect{0, y[i], x1, y[i + 1]};
                 o->a = a;
-                o->xf.x = fx_int(dx);
-                o->xf.y = fx_int(dy[i]);
-                o->clip = Rect{0, y[i] + dy[i], kPortraitW, i + 1 < n ? y[i + 1] + dy[i + 1] : kPortraitH};
+                o->sample = s == kOne ? Sample::Nearest : Sample::Linear;
+                place(o, s, tx, ty);
             }
     };
-    if (!m.from_home && la > 0 && m.leave_bands > 0 && f.n + m.leave_bands + 16 <= Frame::kOps) {
-        bands(kMoveLeaveBand, kMvLeave, m.leave_bands, m.leave_y, m.leave_dy, m.leave_dx, alpha256(la));
+    bool line = !m.from_home && m.leave_bands == 0 && !m.leave_line.empty() &&
+                fx_mul(m.leave_s, v.at(Part::Leave, Prop::S, at)) == kOne;
+    if (!m.from_home && la > 0 && m.leave_bands > 0) {
+        fx ls = v.at(Part::Leave, Prop::S, at), ly = v.at(Part::Leave, Prop::Y, at);
+        fx lx = fx_int(fx_round(v.at(Part::Leave, Prop::X, at))) + fx_mul(kOne - ls, m.xa);
+        fx ty = ly + fx_mul(kOne - ls, fx_int(m.leave_anchor));
+        bands(kMoveLeaveBand, kMvLeave, m.leave_bands, m.leave_y, kPortraitW, fx_mul(m.leave_s, ls),
+              fx_mul(m.leave_s, lx) + m.leave_ox, fx_mul(m.leave_s, ty) + m.leave_oy, alpha256(la));
     } else if (!m.from_home && la > 0) {
         if (Op* o = f.add(OpKind::Quad, kMoveLeave)) {
             o->layer = kMvLeave;
-            o->src = kScreen;
+            o->src = line ? Rect{0, m.leave_line.y1, kPortraitW, kPortraitH} : kScreen;
             o->a = alpha256(la);
-            fx s = m.leave_bands > 0 ? kOne : v.at(Part::Leave, Prop::S, at);
-            o->xf.scale = s;
-            o->xf.x = m.ox - fx_mul(m.ox, s);
-            o->xf.y = m.oy - fx_mul(m.oy, s);
+            fx px = v.at(Part::Leave, Prop::PX, at), py = v.at(Part::Leave, Prop::PY, at);
+            if (px == 0 && py == 0) {
+                px = m.ox;
+                py = m.oy;
+            }
+            fx ls = v.at(Part::Leave, Prop::S, at);
+            place(o, fx_mul(m.leave_s, ls), fx_mul(m.leave_s, px - fx_mul(px, ls)) + m.leave_ox,
+                  fx_mul(m.leave_s, py - fx_mul(py, ls) + v.at(Part::Leave, Prop::Y, at)) + m.leave_oy);
+            if (m.turn) {
+                o->xf.angle = v.at(Part::Leave, Prop::R, at);
+                o->xf.hinge = m.turn_hinge;
+                o->xf.d = m.turn_d;
+                o->xf.eye = m.turn_eye;
+                o->part = true;
+            }
         }
     }
     if (!m.from_home)
@@ -18667,40 +19706,80 @@ void App::move_ops(Frame& f, int64_t at)
     if (m.from_home || m.to_home)
         if (Op* o = f.add(OpKind::Paint, kMoveHome))
             o->src = kScreen;
-    fx ca = v.at(Part::Content, Prop::A, at);
-    mv_.bands_drawn = !m.to_home && m.arrive_on && ca > 0 && m.rows && m.bands > 0 && f.n + m.bands + 16 <= Frame::kOps;
+    fx ca = v.at(Part::Content, Prop::A, at), cs = v.at(Part::Content, Prop::S, at);
+    fx rx = fx_int(fx_round(v.at(Part::Content, Prop::X, at))) + fx_mul(kOne - cs, m.xa), ry = fx_mul(kOne - cs, m.ya);
+    bool pivrow = m.pivrow_on && v.has(Part::Pivots, Prop::S);
+    fx pva = pivrow ? v.at(Part::Pivots, Prop::A, at) : 0;
+    mv_.bands_drawn = !m.to_home && m.arrive_on && ca > 0 && m.rows && m.bands > 0;
+    auto tile = [&] {
+        if (m.tile_on && v.at(Part::Tile, Prop::A, at) > 0)
+            if (Op* o = f.add(OpKind::Quad, kMoveTile)) {
+                fx side = v.at(Part::Tile, Prop::S, at), cx = v.at(Part::Tile, Prop::X, at),
+                   cy = v.at(Part::Tile, Prop::Y, at);
+                o->layer = kMvTile;
+                o->src = Rect{0, 0, m.tile.w, m.tile.h};
+                o->a = alpha256(v.at(Part::Tile, Prop::A, at));
+                o->xf.scale = fx_div(side, fx_int(std::max(1, m.tile.w)));
+                o->xf.x = cx - side / 2;
+                o->xf.y = cy - side / 2;
+            }
+    };
+    if (m.thumb)
+        tile();
     if (m.bands_drawn) {
-        int dy[MoveCtx::kBands];
-        fx sy = v.at(Part::Content, Prop::S, at);
-        for (int i = 0; i < m.bands; i++)
-            dy[i] = fx_round(fx_mul(kOne - sy, m.ya - fx_int(m.band_y[i])));
-        bands(kMoveBand, kMvArrive, m.bands, m.band_y, dy, fx_round(v.at(Part::Content, Prop::X, at)), alpha256(ca));
+        int a = alpha256(ca);
+        bands(kMoveBand, kMvArrive, m.bands, m.band_y, m.bar_x, cs, rx, ry, a);
+        if (m.tail_on && cs != kOne)
+            if (Op* o = f.add(OpKind::Quad, kMoveTail)) {
+                o->layer = kMvTail;
+                o->src = Rect{0, m.tail_y, m.bar_x, m.tail_y + mv_.tail.surface().h};
+                o->a = a;
+                o->clip = Rect{0, 0, kPortraitW, m.tail_y};
+                o->sample = Sample::Linear;
+                place(o, cs, rx, ry);
+            }
+        if (m.bar_x < kPortraitW)
+            if (Op* o = f.add(OpKind::Quad, kMoveBar)) {
+                o->layer = kMvArrive;
+                o->src = Rect{m.bar_x, m.band_y[0], kPortraitW, m.band_y[m.bands]};
+                o->a = a;
+                place(o, kOne, 0, 0);
+            }
     } else if (!m.to_home && m.arrive_on && ca > 0) {
         if (Op* o = f.add(OpKind::Quad, kMoveArrive)) {
-            fx s = m.rows ? kOne : v.at(Part::Content, Prop::S, at);
+            fx px = m.page_image ? v.at(Part::Content, Prop::PX, at) : m.ox;
+            fx py = m.page_image ? v.at(Part::Content, Prop::PY, at) : m.oy;
             o->layer = kMvArrive;
-            o->src = kScreen;
+            o->src = cut ? Rect{0, m.arrive_line.y1, kPortraitW, kPortraitH} : kScreen;
             o->a = alpha256(ca);
-            o->xf.scale = s;
-            o->xf.x = m.ox - fx_mul(m.ox, s);
-            o->xf.y = m.oy - fx_mul(m.oy, s);
+            if (m.rows)
+                place(o, cs, rx, ry);
+            else
+                zoom(o, cs, px, py, v.at(Part::Content, Prop::Y, at));
+            if (m.page_image) {
+                o->part = true;
+                o->blend = Blend::Copy;
+                o->rgb = tok::color_bg;
+            }
         }
     }
-    if (m.tile_on && v.at(Part::Tile, Prop::A, at) > 0)
-        if (Op* o = f.add(OpKind::Quad, kMoveTile)) {
-            fx side = v.at(Part::Tile, Prop::S, at), cx = v.at(Part::Tile, Prop::X, at), cy = v.at(Part::Tile, Prop::Y, at);
-            o->layer = kMvTile;
-            o->src = Rect{0, 0, m.tile.w, m.tile.h};
-            o->a = alpha256(v.at(Part::Tile, Prop::A, at));
-            o->xf.scale = fx_div(side, fx_int(std::max(1, m.tile.w)));
-            o->xf.x = cx - side / 2;
-            o->xf.y = cy - side / 2;
+    if (!m.thumb)
+        tile();
+    if (pva > 0)
+        if (Op* o = f.add(OpKind::Quad, kMovePivRow)) {
+            fx s = v.at(Part::Pivots, Prop::S, at), ox = v.at(Part::Pivots, Prop::PX, at);
+            fx oy = v.at(Part::Pivots, Prop::PY, at);
+            o->layer = kMvPivRow;
+            o->src = Rect{0, m.pivrow_y, mv_.pivrow.surface().w, m.pivrow_y + mv_.pivrow.surface().h};
+            o->a = alpha256(pva);
+            place(o, s, ox - fx_mul(ox, s) + v.at(Part::Pivots, Prop::X, at), oy - fx_mul(oy, s));
         }
     if (!m.to_home)
         if (Op* o = f.add(OpKind::Paint, kMoveChrome))
             o->src = kScreen;
     mv_.word_drawn = mv_.start_drawn = mv_.leave_sprite = mv_.arrive_sprite = false;
     fx hext = fx_int(std_px(tok::pivotTop) - std_px(tok::page_headerBaseline));
+    Sample word_sample = mode_on(tok::motion_wordSample, "linear") ? Sample::Linear : Sample::Nearest;
     auto sprite = [&](uint16_t op, uint16_t base, const std::string& text, const TextStyle& st, fx s, fx x, fx y,
                       int a, const WordPath& path, int bottom) {
         int set = word_find(text, st, path), k = 0;
@@ -18721,22 +19800,22 @@ void App::move_ops(Frame& f, int64_t at)
         o->xf = Xform::of(pr);
         o->a = a;
         o->clip = Rect{0, 0, kPortraitW, std::clamp(bottom, 0, kPortraitH)};
-        o->sample = board::kPanNearMove ? Sample::Nearest : Sample::Linear;
+        o->sample = word_sample;
         o->level = mip_pick(o->src, pr, kMipSwitch);
         return true;
     };
+    auto progress = [&](Prop q, fx now_v) {
+        fx a0 = 0, a1 = 0;
+        return v.span(Part::Word, q, a0, a1) && a1 != a0 ? std::clamp(fx_div(now_v - a0, a1 - a0), (fx)0, kOne) : kOne;
+    };
     if (m.morph && at < m.morph_end) {
         fx s = v.at(Part::Word, Prop::S, at), x = v.at(Part::Word, Prop::X, at), y = v.at(Part::Word, Prop::Y, at);
-        const Leg* lg = v.leg(Part::Word, Prop::S);
-        fx p = lg && lg->to != lg->from ? std::clamp(fx_div(s - lg->from, lg->to - lg->from), (fx)0, kOne) : kOne;
+        fx p = progress(Prop::S, s);
         bool header_end = m.arrive_kind == MorphSide::Kind::Header;
         int bottom = m.arrive_kind == MorphSide::Kind::Row
                          ? m.row_bottom
                          : fx_round(fx_lerp(fx_int(kPortraitH), y + fx_mul(hext, s), header_end ? p : kOne - p));
-        int la = alpha256(fx_mul(m.leave_look, v.at(Part::LeaveWord, Prop::A, at)));
-        int wa = alpha256(fx_mul(m.arrive_look, v.at(Part::Word, Prop::A, at)));
-        mv_.leave_sprite = la > 0 && sprite(kMoveLeaveWord, kMvLeaveWord, m.leave_word, m.leave_word_st, s, x, y, la,
-                                            m.morph_path, bottom);
+        int wa = alpha256(fx_mul(m.word_look, v.at(Part::Word, Prop::A, at)));
         mv_.arrive_sprite = wa > 0 && sprite(kMoveWord, kMvWord, m.word, m.word_st, s, x, y, wa, m.morph_path, bottom);
     }
     for (int i = 0; i < 2; i++) {
@@ -18758,35 +19837,49 @@ void App::move_ops(Frame& f, int64_t at)
         fx look = m.leave_lit && hp == m.from ? tok::alpha_full : header_alpha(hp);
         int a = alpha256(fx_mul(look, kOne - v.at(Part::Look, Prop::A, at)));
         fx s = v.at(Part::Word, Prop::S, at), y = v.at(Part::Word, Prop::Y, at);
-        auto done = [&](Prop q, fx at_v) {
-            const Leg* l = v.leg(Part::Word, q);
-            return l && l->to != l->from ? std::clamp(fx_div(at_v - l->from, l->to - l->from), (fx)0, kOne) : kOne;
-        };
-        fx p = std::min(done(Prop::S, s), done(Prop::Y, y));
+        fx p = std::min(progress(Prop::S, s), progress(Prop::Y, y));
         bool to_header = move_.kind() == MoveKind::T2 || move_.kind() == MoveKind::T3m;
         int bottom = fx_round(fx_lerp(fx_int(kPortraitH), y + fx_mul(hext, s), to_header ? p : kOne - p));
-        if (morph && sprite(kMoveWord, kMvWord, m.word, m.word_st, s, v.at(Part::Word, Prop::X, at), y, a, WordPath{},
-                            bottom))
+        fx face = morph && !m.zoom.empty() ? v.at(Part::Face, Prop::A, at) : 0, fa = fx_mul(wa, face), s0 = 0, s1 = 0;
+        bool spans = face > 0 && v.span(Part::Word, Prop::S, s0, s1);
+        fx item_s = mk == MoveKind::T2 ? s0 : s1;
+        bool faced = spans && item_s > 0 &&
+                     sprite(kMoveZoom, kMvZoom, m.zoom, m.zoom_st, fx_div(s, item_s), wx, y, alpha256(fa), WordPath{},
+                            bottom);
+        fx wl = !faced ? wa : face >= kOne ? 0 : fx_div(fx_mul(wa, kOne - face), kOne - fa);
+        bool drew = morph && (!faced || wl > 0) &&
+                    sprite(kMoveWord, kMvWord, m.word, m.word_st, s, wx, y, alpha256(wl), WordPath{}, bottom);
+        if (faced || drew)
             mv_.word_drawn = true;
         else
             mv_.start_drawn = true;
     }
-    if (!m.morph && !m.leave_word.empty() && v.at(Part::LeaveWord, Prop::A, at) > 0) {
-        fx s = v.at(Part::LeaveWord, Prop::S, at), y = m.zy + fx_mul(m.leave_base - m.zy, s);
-        sprite(kMoveLeaveWord, kMvLeaveWord, m.leave_word, m.leave_word_st, s, m.zx + fx_mul(m.leave_pen - m.zx, s), y,
-               alpha256(fx_mul(m.leave_lit ? tok::alpha_full : header_alpha(m.from), v.at(Part::LeaveWord, Prop::A, at))),
-               m.leave_path,
-               fx_round(y + fx_mul(hext, s)));
+    if (!m.leave_word.empty() && v.at(Part::LeaveWord, Prop::A, at) > 0) {
+        fx s = v.at(Part::LeaveWord, Prop::S, at), px = v.at(Part::LeaveWord, Prop::PX, at),
+           py = v.at(Part::LeaveWord, Prop::PY, at);
+        if (px == 0 && py == 0) {
+            px = m.zx;
+            py = m.zy;
+        }
+        fx x = px + fx_mul(m.leave_pen - px, s) + v.at(Part::LeaveWord, Prop::X, at);
+        fx y = py + fx_mul(m.leave_base - py, s) + v.at(Part::LeaveWord, Prop::Y, at);
+        int a = alpha256(fx_mul(m.leave_lit ? tok::alpha_full : header_alpha(m.from), v.at(Part::LeaveWord, Prop::A, at)));
+        mv_.leave_sprite =
+            sprite(kMoveLeaveWord, kMvLeaveWord, m.leave_word, m.leave_word_st, s, x, y, a, m.leave_path,
+                   fx_round(y + fx_mul(hext, s)));
     }
     if (!m.zoom.empty() && v.at(Part::Zoom, Prop::A, at) > 0 && v.at(Part::Header, Prop::A, at) <= 0) {
-        fx s = v.at(Part::Zoom, Prop::S, at), y = m.zy + fx_mul(m.zoom_base - m.zy, s);
-        sprite(kMoveZoom, kMvZoom, m.zoom, m.zoom_st, s, m.zx + fx_mul(m.zoom_pen - m.zx, s), y,
-               alpha256(header_alpha(m.to)), m.zoom_path, fx_round(y + fx_mul(hext, s)));
+        fx s = v.at(Part::Zoom, Prop::S, at), px = v.at(Part::Zoom, Prop::PX, at), py = v.at(Part::Zoom, Prop::PY, at);
+        fx y = py + fx_mul(m.zoom_base - py, s);
+        sprite(kMoveZoom, kMvZoom, m.zoom, m.zoom_st, s, px + fx_mul(m.zoom_pen - px, s), y,
+               alpha256(fx_mul(header_alpha(m.to), v.at(Part::Zoom, Prop::A, at))), m.zoom_path,
+               fx_round(y + fx_mul(hext, s)));
     }
 }
 
 bool App::move_paint(const Op& o, Canvas& c)
 {
+    prof::Scope pm(prof::MovePaint);
     const MoveCtx& m = mv_;
     const PageMove& v = move_;
     int64_t at = m.shown;
@@ -18805,9 +19898,12 @@ bool App::move_paint(const Op& o, Canvas& c)
             r.a = alpha256(fx_mul(a, items_[i].alpha.at(at)));
             r.v = alpha256(sel && m.to_home ? sa : fx_mul(ha, role::homeSubtitle.alpha));
         }
-        int peek = alpha256(v.at(Part::Peek, Prop::A, at));
+        int peek = alpha256(v.at(Part::Peek, Prop::A, at)), dx = fx_round(v.at(Part::Peek, Prop::X, at));
+        Rect pk = peek_sprite_.r;
+        peek_sprite_.r = Rect{pk.x0 + dx, pk.y0, pk.x1 + dx, pk.y1};
         render_home(c, at, recs, true, alpha256(fx_mul(role::watermark.alpha, ha)), -1, peek, false,
                     alpha256(fx_mul(tok::alpha_mid, ha)));
+        peek_sprite_.r = pk;
         return true;
     }
     bool leave = o.id == kMoveLeaveChrome;
@@ -18841,9 +19937,10 @@ bool App::move_paint(const Op& o, Canvas& c)
     bool morphing = m.morph && at < m.morph_end;
     int mp = leave ? m.morph_leave : m.morph_arrive;
     MorphSide::Kind side = leave ? m.leave_kind : m.arrive_kind;
-    fx ma = leave ? v.at(Part::LeaveWord, Prop::A, at) : v.at(Part::Word, Prop::A, at);
-    bool drawn = leave ? m.leave_sprite : m.arrive_sprite;
-    if (morphing && side == MorphSide::Kind::Header) {
+    fx ma = v.at(Part::Word, Prop::A, at);
+    bool drawn = m.arrive_sprite;
+    bool pivrow = !leave && m.pivrow_on && v.has(Part::Pivots, Prop::S);
+    if (morphing && side == MorphSide::Kind::Header && (leave || k != MoveKind::T4)) {
         h.alpha = drawn ? 0 : ma;
         h.hidden = h.alpha <= 0;
     }
@@ -18855,11 +19952,13 @@ bool App::move_paint(const Op& o, Canvas& c)
             p = ChromePart{0, 0, kOne, !(start && m.start_drawn && i == act)};
         if (k == MoveKind::T4m && !leave && i == act && v.at(Part::Word, Prop::A, at) > 0)
             p.hidden = true;
-        if (m.morph && i == mp && (morphing || leave)) {
+        if (m.morph && i == mp && (morphing || leave) && (leave || drawn || k != MoveKind::T4)) {
             p = ChromePart{};
             p.alpha = morphing && !drawn ? ma : 0;
             p.hidden = p.alpha <= 0;
         }
+        if (pivrow)
+            p.hidden = true;
         ch->set_pivot_part(i, p);
     }
     bool ok = ch->draw(c, fonts_, at);
@@ -18888,39 +19987,47 @@ bool App::move_retargetable()
 
 void App::move_retarget(int64_t now)
 {
+    prof::Scope pr(prof::MoveRetarget);
     int64_t at = mv_.shown >= 0 ? std::max(mv_.shown, now) : now;
     const PageMove& v = move_;
     auto cur = [&](Part p, Prop q) { return v.at(p, q, at); };
-    fx ca = cur(Part::Content, Prop::A), cs = mv_.rows ? kOne : cur(Part::Content, Prop::S), ha = cur(Part::Header, Prop::A);
-    int band_n = mv_.rows && mv_.bands_drawn && ca > 0 ? mv_.bands : 0, band_dx = fx_round(cur(Part::Content, Prop::X));
-    int band_y[MoveCtx::kBands + 1] = {}, band_dy[MoveCtx::kBands] = {};
-    for (int i = 0; i < band_n; i++)
-        band_dy[i] = fx_round(fx_mul(kOne - cur(Part::Content, Prop::S), mv_.ya - fx_int(mv_.band_y[i])));
+    fx got[(int)Part::Count][(int)Prop::Count] = {};
+    for (int i = 0; i < (int)Part::Count; i++)
+        if ((kArriveGroup | part_bit(Part::Ground)) >> i & 1)
+            for (int q = 0; q < (int)Prop::Count; q++)
+                got[i][q] = cur((Part)i, (Prop)q);
+    auto was = [&](Part p, Prop q) { return got[(int)p][(int)q]; };
+    fx ca = was(Part::Content, Prop::A), cs = mv_.rows ? kOne : was(Part::Content, Prop::S);
+    fx ha = was(Part::Header, Prop::A);
+    int band_n = mv_.rows && mv_.bands_drawn && ca > 0 ? mv_.bands : 0, band_dx = fx_round(was(Part::Content, Prop::X));
+    int band_y[MoveCtx::kBands + 1] = {};
+    bool rows_on = mv_.rows && mv_.arrive_on && ca > 0;
+    fx band_s = rows_on ? was(Part::Content, Prop::S) : kOne;
+    fx band_ox = rows_on ? fx_int(band_dx) + fx_mul(kOne - band_s, mv_.xa) : 0,
+       band_oy = fx_mul(kOne - band_s, mv_.ya);
     std::copy(mv_.band_y, mv_.band_y + band_n + 1, band_y);
+    bool tail_on = band_n > 0 && mv_.tail_on && !mv_.tail_leave;
+    int tail_y = mv_.tail_y, bar_x = band_n > 0 ? mv_.bar_x : kPortraitW;
+    Layer tail = std::move(mv_.tail);
     int zset = word_find(mv_.zoom, mv_.zoom_st, mv_.zoom_path);
     WordPath zoom_path = mv_.zoom_path;
     bool zoomed = !mv_.zoom.empty() && cur(Part::Zoom, Prop::A) > 0 && ha <= 0 && zset >= 0 &&
                   words_[(size_t)zset].ready;
     fx zs = cur(Part::Zoom, Prop::S);
-    fx pa = cur(Part::Pivots, Prop::A), pvx = cur(Part::Pivots, Prop::X), pvy = cur(Part::Pivots, Prop::Y);
-    fx ga = cur(Part::Ground, Prop::A);
+    fx pa = was(Part::Pivots, Prop::A), pvx = was(Part::Pivots, Prop::X), pvy = was(Part::Pivots, Prop::Y);
+    fx ga = was(Part::Ground, Prop::A);
     bool word = v.has(Part::Word, Prop::S) && cur(Part::Word, Prop::A) > 0;
     fx ws = cur(Part::Word, Prop::S), wx = cur(Part::Word, Prop::X), wy = cur(Part::Word, Prop::Y);
     fx tile_s = cur(Part::Tile, Prop::S), tile_x = cur(Part::Tile, Prop::X), tile_y = cur(Part::Tile, Prop::Y);
     bool was_morph = mv_.morph && at < mv_.morph_end;
-    std::string morph_leave = mv_.leave_word, morph_word = mv_.word;
-    MorphSide::Kind kind_leave = mv_.leave_kind, kind_word = mv_.arrive_kind;
-    fx mla = cur(Part::LeaveWord, Prop::A), mwa = cur(Part::Word, Prop::A);
+    std::string morph_word = mv_.word, morph_other = mv_.other_word;
+    fx mwa = cur(Part::Word, Prop::A);
     MoveCtx::Fade fades[2];
-    if (was_morph) {
-        fades[0] = {mv_.leave_word, mv_.leave_word_st, mv_.morph_path, ws, wx, wy,
-                    mv_.leave_sprite ? fx_mul(mv_.leave_look, mla) : 0};
-        fades[1] = {mv_.word, mv_.word_st, mv_.morph_path, ws, wx, wy,
-                    mv_.arrive_sprite ? fx_mul(mv_.arrive_look, mwa) : 0};
-    }
+    if (was_morph)
+        fades[0] = {mv_.word, mv_.word_st, mv_.morph_path, ws, wx, wy, mv_.arrive_sprite ? fx_mul(mv_.word_look, mwa) : 0};
     bool tile = mv_.tile_on && cur(Part::Tile, Prop::A) > 0;
     int old_leave = mv_.leave, old_arrive = mv_.arrive;
-    bool under_ok = mv_.leave_stamp == warm_stamp() && !mv_.from_home && mv_.leave_owed == false;
+    bool under_ok = mv_.leave_drawn && mv_.leave_stamp == warm_stamp() && !mv_.from_home && mv_.leave_owed == false;
     bool arrive_on = mv_.arrive_on;
     std::string zoom = mv_.zoom;
     TextStyle zoom_st = mv_.zoom_st;
@@ -18944,9 +20051,15 @@ void App::move_retarget(int64_t now)
     m.leave = old_arrive;
     m.arrive = old_leave;
     m.leave_bands = band_n;
-    m.leave_dx = band_dx;
+    m.leave_s = band_s;
+    m.leave_ox = band_ox;
+    m.leave_oy = band_oy;
     std::copy(band_y, band_y + band_n + 1, m.leave_y);
-    std::copy(band_dy, band_dy + band_n, m.leave_dy);
+    m.leave_anchor = m.leave_bands > 0 ? PageMove::pop_anchor(n.kind(), m.leave_y[0], kPortraitH) : 0;
+    m.leave_bar_x = bar_x;
+    m.tail = std::move(tail);
+    m.tail_y = tail_y;
+    m.tail_on = m.tail_leave = tail_on;
     m.arrive_ok = under_ok && !m.to_home;
     m.arrive_on = m.arrive_ok;
     if (m.arrive_ok)
@@ -18954,10 +20067,29 @@ void App::move_retarget(int64_t now)
     int leave = (int)(tok::motion_leave >> kFxBits);
     if (n.kind() == MoveKind::T4h || n.kind() == MoveKind::T4n)
         leave = (int)(tok::motion_t4hContent >> kFxBits);
-    n.from(Part::Leave, Prop::A, arrive_on ? ca : 0);
+    auto fade_from = [&](Part p, fx a) {
+        const Leg* f = n.leg(p, Prop::A);
+        if (!f || f->from != kOne || n.legs_of(p, Prop::A) < 2) {
+            n.from(p, Prop::A, a);
+            return;
+        }
+        std::vector<Leg> chain;
+        for (const Leg& l : n.legs())
+            if (l.part == p && l.prop == Prop::A)
+                chain.push_back(l);
+        for (size_t i = 0; i < chain.size(); i++) {
+            chain[i].from = fx_mul(chain[i].from, a);
+            chain[i].to = fx_mul(chain[i].to, a);
+            if (i == 0)
+                n.add(chain[i]);
+            else
+                n.append(chain[i]);
+        }
+    };
+    fade_from(Part::Leave, arrive_on ? ca : 0);
     n.set(Part::Leave, Prop::S, cs);
-    n.from(Part::LeaveHeader, Prop::A, ha);
-    n.from(Part::LeavePivots, Prop::A, pa);
+    fade_from(Part::LeaveHeader, ha);
+    fade_from(Part::LeavePivots, pa);
     if (n.has(Part::LeavePivots, Prop::X)) {
         n.from(Part::LeavePivots, Prop::X, pvx);
         n.from(Part::LeavePivots, Prop::Y, pvy);
@@ -18967,19 +20099,13 @@ void App::move_retarget(int64_t now)
     }
     if (n.has(Part::LeaveGround, Prop::A))
         n.from(Part::LeaveGround, Prop::A, ga);
-    if (was_morph && m.morph && m.leave_word == morph_word && m.word == morph_leave && m.leave_kind == kind_word &&
-        m.arrive_kind == kind_leave) {
-        for (Part p : {Part::LeaveWord, Part::Word}) {
-            n.from(p, Prop::S, ws);
-            n.from(p, Prop::X, wx);
-            n.from(p, Prop::Y, wy);
-        }
-        n.from(Part::LeaveWord, Prop::A, mwa);
-        n.from(Part::Word, Prop::A, mla);
-        if (m.leave_kind != MorphSide::Kind::Row && m.arrive_kind != MorphSide::Kind::Row) {
-            n.shift(Part::LeaveWord, -ms(tok::motion_t4mDelay));
+    if (was_morph && m.morph && m.word == morph_word && m.other_word == morph_other) {
+        n.from(Part::Word, Prop::S, ws);
+        n.from(Part::Word, Prop::X, wx);
+        n.from(Part::Word, Prop::Y, wy);
+        n.from(Part::Word, Prop::A, mwa);
+        if (m.leave_kind != MorphSide::Kind::Row && m.arrive_kind != MorphSide::Kind::Row)
             n.shift(Part::Word, -ms(tok::motion_t4mDelay));
-        }
     } else {
         if (was_morph && board::kWordResident) {
             m.fade[0] = fades[0];
@@ -19056,6 +20182,8 @@ MoveKind App::albcol_push_kind(PageId from, PageId to, MoveCtx& req, int64_t now
         return from == PageId::Hub ? MoveKind::T3c : MoveKind::None;
     Rect r;
     uint32_t album = album_.album();
+    if (to == PageId::Album && from == PageId::Artist && !has_cover(album))
+        return MoveKind::T3z;
     if (to != PageId::Album || (from != PageId::AlbumCol && from != PageId::Artist) || !albcol_cell(from, album, r))
         return MoveKind::None;
     req.tile_rect = r;
@@ -19064,9 +20192,17 @@ MoveKind App::albcol_push_kind(PageId from, PageId to, MoveCtx& req, int64_t now
     return MoveKind::T3a;
 }
 
+bool App::has_cover(uint32_t album) const
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    return lib && album < lib->albums() && lib->album(album).art_kind != 0;
+}
+
 MoveKind App::albcol_pop_kind(PageId from, PageId to, const StackEntry& e)
 {
     Rect r;
+    if (from == PageId::Album && to == PageId::Artist && e.album != kNone && !has_cover(e.album))
+        return MoveKind::T4z;
     if (from != PageId::Album || !e.tile || (to != PageId::AlbumCol && to != PageId::Artist))
         return MoveKind::None;
     if (!albcol_cell(to, e.album, r))
@@ -19101,11 +20237,13 @@ bool App::albcol_cell(PageId id, uint32_t album, Rect& r)
 
 void App::albcol_word(MoveCtx& m, MoveEnds& e, PageId page, bool grow, bool hold)
 {
-    fx ax = 0, ay = 0, px0 = 0, py0 = 0;
+    e.col_hold = hold;
+    if (hold)
+        return;
+    fx ax = 0, ay = 0, px0 = 0, py0 = 0, sp = kOne;
     header_rest(PageId::Album, ax, ay);
     TextStyle as = role::albumHeader.std_style();
-    fx sp = kOne;
-    if (!hold) {
+    {
         const Chrome* ch = page_chrome(page);
         Scope scope(page_fit(page), "move");
         px0 = ch ? fx_of64(ch->pivot_x64(0)) : 0;
@@ -19113,13 +20251,12 @@ void App::albcol_word(MoveCtx& m, MoveEnds& e, PageId page, bool grow, bool hold
         sp = fx_div(fx_int(role::pivotActive.style().px), fx_int(std::max(1, as.px)));
     }
     e.word = true;
-    e.col_hold = hold;
-    e.word_s0 = hold || !grow ? kOne : sp;
-    e.word_s1 = hold || grow ? kOne : sp;
-    e.word_x0 = hold || !grow ? ax : px0;
-    e.word_x1 = hold || grow ? ax : px0;
-    e.word_y0 = hold || !grow ? ay : py0;
-    e.word_y1 = hold || grow ? ay : py0;
+    e.word_s0 = grow ? sp : kOne;
+    e.word_s1 = grow ? kOne : sp;
+    e.word_x0 = grow ? px0 : ax;
+    e.word_x1 = grow ? ax : px0;
+    e.word_y0 = grow ? py0 : ay;
+    e.word_y1 = grow ? ay : py0;
     m.word = "albums";
     m.word_st = as;
     word_want(m.word, m.word_st, m.seq, false);
@@ -19141,7 +20278,7 @@ void App::albcol_tile_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         albcol_word(m, e, m.from, true, m.from == PageId::AlbumCol);
         return;
     }
-    if ((k != MoveKind::T4a && k != MoveKind::T4m) || stack_.empty())
+    if (k != MoveKind::T4a || stack_.empty())
         return;
     const StackEntry& se = stack_.back();
     Rect cell;
@@ -19151,25 +20288,28 @@ void App::albcol_tile_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     m.tile_album = se.album;
     move_tile_art(m);
     ends(album_.art_rect(), cell);
-    e.tile_back = true;
-    if (k == MoveKind::T4a)
-        albcol_word(m, e, m.to, false, m.to == PageId::AlbumCol);
+    e.tile_back = k == MoveKind::T4a;
+    e.col_hold = k == MoveKind::T4a && m.to == PageId::AlbumCol;
+    if (e.col_hold)
+        e.zoom = false;
+    else
+        albcol_word(m, e, m.to, false, false);
 }
 
 void App::albcol_hide(PageId id)
 {
     MoveKind k = move_.kind();
     bool tile = move_.live() && mv_.tile_on && move_.has(Part::Tile, Prop::S);
-    bool ours = tile && (k == MoveKind::T3a || k == MoveKind::T4a || k == MoveKind::T4m);
+    bool ours = tile && (k == MoveKind::T3a || k == MoveKind::T4a || mv_.thumb);
     if (id == PageId::Album && ours)
         album_.hide_art(true);
     if (id == PageId::AlbumCol)
         albcol_.hide_album(ours ? mv_.tile_album : kNone);
     if (id == PageId::Artist)
-        artist_.hide_tile(ours ? mv_.tile_album : kNone);
-    if (id == PageId::Hub) {
-        uint32_t a = !tile ? kNone : k == MoveKind::T3m ? album_.album() : k == MoveKind::T4m ? mv_.tile_album : kNone;
-        hub_.hide_tile(a);
+        artist_.hide_tile(ours ? mv_.tile_album : kNone, ours && mv_.thumb);
+    if (hub_page(id)) {
+        uint32_t a = !tile ? kNone : k == MoveKind::T3m ? album_.album() : mv_.thumb ? mv_.tile_album : kNone;
+        hub_at(id).hide_tile(a);
     }
 }
 
@@ -19179,6 +20319,7 @@ void App::albcol_hide_clear()
     albcol_.hide_album(kNone);
     artist_.hide_tile(kNone);
     hub_.hide_tile(kNone);
+    search_hub_.hide_tile(kNone);
 }
 
 void App::albcol_remap()
@@ -19226,6 +20367,7 @@ void App::move_tile_art(MoveCtx& m)
 
 void App::move_touch_down(const Event& e)
 {
+    prof::Scope pt(prof::MoveTouch);
     mv_.touch_part = -1;
     if (!move_.live() || e.kind != Ev::TouchDown)
         return;
@@ -19239,23 +20381,22 @@ void App::move_touch_down(const Event& e)
     bool pivots = !bar && !m.to_home && move_.at(Part::Pivots, Prop::A, at) > 0 && y >= fx_int(px(tok::pivotTop)) &&
                   y < fx_int(px(tok::pivotBottom));
     if (content && m.rows) {
-        fx sy = move_.at(Part::Content, Prop::S, at);
-        int dx = fx_round(move_.at(Part::Content, Prop::X, at));
-        for (int i = 0; m.bands_drawn && i < m.bands; i++) {
-            int dy = fx_round(fx_mul(kOne - sy, m.ya - fx_int(m.band_y[i])));
-            int next = i + 1 < m.bands ? m.band_y[i + 1] + fx_round(fx_mul(kOne - sy, m.ya - fx_int(m.band_y[i + 1])))
-                                       : kPortraitH;
-            if (y >= fx_int(m.band_y[i] + dy) && y < fx_int(next)) {
-                mv_.touch_part = 2;
-                mv_.touch_dx = fx_int(dx);
-                mv_.touch_dy = fx_int(dy);
-            }
+        fx s = move_.at(Part::Content, Prop::S, at);
+        int top = m.bands_drawn ? m.band_y[0] : px(tok::page_contentTop);
+        if (y >= m.ya + fx_mul(s, fx_int(top) - m.ya)) {
+            mv_.touch_part = 1;
+            mv_.touch_s = std::max(s, (fx)1);
+            mv_.touch_ox = m.xa;
+            mv_.touch_oy = m.ya;
+            mv_.touch_dx = fx_int(fx_round(move_.at(Part::Content, Prop::X, at)));
+            mv_.touch_dy = 0;
         }
     } else if (content) {
         mv_.touch_part = 1;
         mv_.touch_s = std::max(move_.at(Part::Content, Prop::S, at), (fx)1);
         mv_.touch_ox = m.ox;
         mv_.touch_oy = m.oy;
+        mv_.touch_dx = mv_.touch_dy = 0;
     } else if (pivots) {
         mv_.touch_part = 2;
         mv_.touch_dx = fx_int(fx_round(move_.at(Part::Pivots, Prop::X, at)));
@@ -19269,11 +20410,12 @@ void App::move_touch(Event& e)
     bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
     if (!touch || mv_.touch_part < 0)
         return;
+    prof::Scope pt(prof::MoveTouch);
     Scope scope(stack_.empty() ? Fit::Std : page_fit(top()), "move");
     fx x = to_px(e.x), y = to_px(e.y);
     if (mv_.touch_part == 1) {
-        x = mv_.touch_ox + fx_div(x - mv_.touch_ox, mv_.touch_s);
-        y = mv_.touch_oy + fx_div(y - mv_.touch_oy, mv_.touch_s);
+        x = mv_.touch_ox + fx_div(x - mv_.touch_dx - mv_.touch_ox, mv_.touch_s);
+        y = mv_.touch_oy + fx_div(y - mv_.touch_dy - mv_.touch_oy, mv_.touch_s);
     } else {
         x -= mv_.touch_dx;
         y -= mv_.touch_dy;
@@ -19320,7 +20462,6 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     e.np_right = fx_int(whole(tok::motion_t7PaneRight));
     e.np_back = fx_int(whole(tok::motion_t7PaneBack));
     e.np_x = fx_int(whole(tok::motion_t7RingX));
-    e.end_at = PageMove::np_ink(m.np_form, forms_) + (e.np_cut ? 0 : ms(tok::motion_t7Rest));
     if (m.np_form == NpForm::Front) {
         m.np_pane = qp_.panel();
         m.np_peek = tok::motion_quickplayAlpha;
@@ -19376,6 +20517,7 @@ bool App::np_slice(int64_t at, bool all)
     int64_t r0 = prof::mono_ns();
 #endif
     if (t8 && m.to_home) {
+        layer0_gen_++;
         render_snapshot(layer_[0].surface(), now_, false, false);
         m.np_slice = m.np_slices;
     } else {
@@ -19403,6 +20545,7 @@ void App::np_band(int y0, int y1)
 {
     MoveCtx& m = mv_;
     Rect band{0, y0, kPortraitW, y1};
+    }
     Canvas c = layer_canvas(move_buf(m.arrive));
     c.set_bound(band);
     c.set_clip(band);
@@ -19569,6 +20712,8 @@ size_t App::content_mask_bytes() const { return mask_size(content_); }
 
 void App::draw_move(int64_t at, Presenter& p)
 {
+    int64_t wall = at;
+    at = move_.frame_time(at);
     mv_.shown = at;
     if (mv_.fade_live && at >= mv_.fade_at + ms(tok::motion_leave)) {
         const MoveCtx& m = mv_;
@@ -19592,24 +20737,50 @@ void App::draw_move(int64_t at, Presenter& p)
         };
         words_.erase(std::remove_if(words_.begin(), words_.end(), gone), words_.end());
     }
-    words_tick();
-    move_words(at);
-    move_slice(at, false);
+    uint32_t g0 = fonts_.rasters(), w0 = word_builds_;
+    {
+        prof::Scope pw(prof::MoveWords);
+        words_tick();
+        move_words(at);
+    }
+    uint32_t g1 = fonts_.rasters();
+    {
+        prof::Scope ps(prof::MoveSlice);
+        move_slice(at, false);
+    }
+    uint32_t g2 = fonts_.rasters();
+    move_tables();
     move_ops(move_fr_, at);
 #ifdef FD_ROT
     p.begin_full();
     {
+        prof::Scope pc(prof::MoveCompose);
         Canvas c(p.draw_target());
         move_ok_ = frame_draw(move_fr_, c, move_src_, frame_sc_);
     }
-    bool cpu = true;
+    bool cpu = true, held = false;
 #else
     FramePrep none;
-    bool cpu = show_frame(move_fr_, move_src_, p, at, none) == FrameShown::Cpu;
+    FrameShown shown = show_frame(move_fr_, move_src_, p, wall, none);
+    bool cpu = shown == FrameShown::Cpu, held = shown == FrameShown::Held;
     if (cpu)
         move_ok_ = cpu_ok_;
 #endif
+    uint32_t g3 = fonts_.rasters();
+    if (g3 != g0)
+        log_info("funeos: move glyphs, move %u at +%lld ms: words %u (%u sets), slice %u, ops and draw %u\n", mv_.seq,
+                 (long long)(at - move_.t0()), g1 - g0, word_builds_ - w0, g2 - g1, g3 - g2);
+    if (movecheck_)
+        movecheck_lines();
+    if (!held)
+        if (int64_t d = move_.shown(wall)) {
+            mv_.shown += d;
+            mv_.morph_end += d;
+            phase_start_ += d;
+            phase_end_ += d;
+        }
     if (cpu) {
+        prof::Scope pp(prof::MovePresent);
         if (nav_on()) {
             Canvas c(p.draw_target());
             nav_drawn_ = nav_glyphs(at, 0);
@@ -19803,8 +20974,10 @@ void App::draw_overlay(int64_t now, Presenter& p)
             fonts_.begin_frame(-1);
             p.begin_full();
             menu_scratch();
-            if (mini_)
+            if (mini_) {
+                layer0_gen_++;
                 Canvas(layer_[0].surface()).fill(kScreen, tok::color_black);
+            }
             vol_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), mask_of(layer_[1]),
                          p.draw_target(), now);
             if (mini_) {
@@ -20041,6 +21214,7 @@ void App::apply_library(int64_t now)
     if (player_)
         player_->set_library(pending_);
     hub_.set_library(pending_, now, std::move(pending_folders_));
+    lib_seq_++;
     search_index_ = pending_search_ && pending_search_->of(pending_) ? std::move(pending_search_) : nullptr;
     pending_search_.reset();
     search_cache_.clear();
@@ -20186,11 +21360,14 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
 #else
     (void)motion;
 #endif
+    period_ns_ = std::max<int64_t>(1, (int64_t)p.period_us()) * 1000;
+    int64_t f0 = prof::mono_ns();
     if (!step_on_) {
         int64_t t = step_last_ < 0 ? now : step_time(now);
         step_skew_ = t - now;
         layer_k_ = !mini_ ? kOne : over_ == Over::Volume ? vol_.look(t).scrim : 0;
         frame_at(t, p);
+        frame_ns_ = prof::mono_ns() - f0;
         gpu_force_ = false;
 #ifdef FD_BOARD_A105
         gpu_rest_ = !animating();
@@ -20205,6 +21382,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     step_skew_ = t - now;
     layer_k_ = !mini_ ? kOne : over_ == Over::Volume ? vol_.look(t).scrim : 0;
     frame_at(t, p);
+    frame_ns_ = prof::mono_ns() - f0;
     gpu_force_ = false;
     step_n_++;
 #ifdef FD_BOARD_A105
@@ -20428,10 +21606,16 @@ void App::frame_at(int64_t now, Presenter& p)
     if (move_.live() && !storage_) {
         at = p.show_at(now);
         if ((phase_ == Phase::HomeExit || phase_ == Phase::PageExit) && at >= phase_end_) {
-            if (move_held(at))
+            if (move_held(at)) {
                 mv_.held = true;
-            else
+            } else {
+                int64_t t0 = move_.t0(), end = phase_end_, shift = move_.shift();
+                unsigned seq = mv_.seq;
                 move_swap(at);
+                log_info("funeos: move swap %u now %lld ms, show %lld ms, end %lld ms, shift %lld ms, frame %u\n",
+                         seq, (long long)(now - t0), (long long)(at - t0), (long long)(end - t0), (long long)shift,
+                         (unsigned)p.posted_seq());
+            }
         }
         if (mv_.swapped && (stack_.empty() != mv_.to_home || (!mv_.to_home && top() != mv_.to)))
             turn_land(now);
@@ -20994,6 +22178,7 @@ bool App::edge_ok()
 
 void App::swipe_watch(const Event& in, int64_t now)
 {
+    prof::Scope pw(prof::Swipe);
     if (in.kind == Ev::TouchDown)
         swipe_home_ = phase_ == Phase::Home;
     Scope scope(swipe_home_ ? Fit::Std : Fit::Page, "swipe");
@@ -21355,6 +22540,7 @@ void App::take_bt(const BtModel& m, int64_t now)
     if (np_.want_variant() != np_.variant()) {
         if (phase_ == Phase::Np && over_ == Over::None && !off_ && !lock_shown_) {
             fonts_.begin_frame(-1);
+            layer0_gen_++;
             np_content(layer_[0], var_alpha_, now);
             np_.set_variant(np_.want_variant(), now);
             np_.set_dim(np_.lyrics_shown(), now, ms(tok::motion_nowPlayingFade), Curve::Pop);
@@ -21752,7 +22938,10 @@ void App::pair_start(bool ring, int64_t now)
             bt_send_->post(c);
         return;
     }
-    pair_page_.open(now);
+    if (press_take(PageId::CompanionPair, (int)SettingsPage::Key::CompanionPair))
+        pair_page_.ask_pair();
+    else
+        pair_page_.open(now);
     push_page(PageId::CompanionPair, now);
 }
 
@@ -22242,7 +23431,8 @@ void App::open_bt_page(int64_t now)
         guard_leave(mode, GuardGo::Bluetooth, now);
         return;
     }
-    bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
+    if (!press_take(PageId::Bt, (int)PageId::Bt))
+        bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
     pd_page(PageId::Bt, now);
     if (mode == PageId::UsbDac && phase_ == Phase::PageExit && !popping_)
         leave_mode_page(PageId::UsbDac);
@@ -22255,7 +23445,7 @@ void App::open_settings_page(int64_t now)
         guard_leave(mode, GuardGo::Settings, now);
         return;
     }
-    if (!in_stack(PageId::Settings))
+    if (!in_stack(PageId::Settings) && !press_take(PageId::Settings, (int)PageId::Settings))
         settings_.open(prefs(), settings_info(), now);
     pd_page(PageId::Settings, now);
     if (mode == PageId::UsbDac && phase_ == Phase::PageExit && !popping_)
@@ -22284,7 +23474,10 @@ void App::open_wifi_page(int64_t now)
     if (!wifi_send_)
         return;
     PageId mode = jump_mode();
-    wifi_page_.open(now);
+    if (press_take(PageId::Wifi, (int)PageId::Wifi))
+        wifi_page_.scan();
+    else
+        wifi_page_.open(now);
     pd_page(PageId::Wifi, now);
     if (mode == PageId::UsbDac && phase_ == Phase::PageExit && !popping_)
         leave_mode_page(PageId::UsbDac);

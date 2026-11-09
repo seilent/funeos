@@ -84,7 +84,7 @@ void WifiPage::post(WifiCommand c)
         send_->post(c);
 }
 
-void WifiPage::open(int64_t now)
+void WifiPage::open(int64_t now, bool ask)
 {
     pivot_ = Networks;
     motion_.end();
@@ -98,10 +98,16 @@ void WifiPage::open(int64_t now)
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
     cancel_touch();
+    if (ask)
+        scan();
+    dirty_ = true;
+}
+
+void WifiPage::scan()
+{
     WifiCommand c;
     c.type = WifiCommand::Scan;
     post(c);
-    dirty_ = true;
 }
 
 void WifiPage::set_model(const WifiModel& m, int64_t now)

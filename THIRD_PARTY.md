@@ -64,6 +64,21 @@ scanner from source and runs it on the build host; the scanner ships nowhere.
 | wayland-scanner (build time) | wayland 1.23.1 | MIT | https://wayland.freedesktop.org/ | not attached (build time tool, ships nowhere) |
 | Expat (in the scanner, build time) | 2.9.0 | MIT | https://libexpat.github.io/ | `expat-2.9.0.tar.xz` |
 
+## pbrec, the Blockie recovery UI (`BOARD=pbrec`, `/blockie/recovery/bin/pbrec` in the Blockie recovery payload)
+
+One static binary built with `aarch64--musl--stable-2026.08-1`. It links:
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| musl, static | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
+| libstdc++, libgcc, libgcc_eh | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached (the exception covers the linked runtime) |
+| GNU FriBidi, static | 1.0.16 | LGPL-2.1-or-later | https://github.com/fribidi/fribidi | `fribidi-1.0.16.tar.xz` (sha256 `1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c`) |
+| HarfBuzz, built with `HB_TINY` | 14.3.0 | Old MIT; the USE table data from `src/ms-use/` MIT | https://github.com/harfbuzz/harfbuzz | `harfbuzz-14.3.0.tar.xz` (sha256 `16070d77cfc4ba1f1e7327e83bf9b3f55898081cabdb94e56a33e04fc8874eae`) |
+| stb_truetype | `6e9f34d5` | MIT or Unlicense | https://github.com/nothings/stb | `stb_truetype.h` |
+
+The Blockie image that ships `pbrec` ships the funeOS source of the commit it is built from, as it does for `pb`. The
+Selawik faces (Fonts) come beside the binary in `fonts/` with `OFL.txt`.
+
 ## bluetoothd (`/usr/libexec/funeos-bt/bluetoothd`)
 
 | Component | Version | License | Upstream | Source asset |

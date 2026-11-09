@@ -33,10 +33,23 @@ struct SwivelCol {
     fx w = kOne;
 };
 
-void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows);
+struct TurnCol {
+    int16_t src = -1, y0 = 0, n = 0;
+    uint32_t acc = 0, step = 0;
+};
+
+void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam_px);
+inline void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows)
+{
+    turnstile_rows(angle_deg, hinge_px, d_px, rows, hinge_px);
+}
 template <class F = LiveF, class L = LiveL>
 void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* rows, uint32_t bg, int a256,
           bool motion = false, int eye = 0, int tx = 0, int ty = 0);
+void turn_cols(const WarpRow* rows, int w, int h, int eye, int tx, int ty, TurnCol* cols);
+template <class F = LiveF, class L = LiveL>
+void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, uint32_t key, Rect part,
+               const SurfaceT<F, L>& dst, Rect clip, const TurnCol* cols, int a256, TurnCol* work);
 Rect projected_bounds(Rect src, const Projection& pr);
 template <class F = LiveF, class L = LiveL>
 void project(const SurfaceT<F, L>& src, Rect src_rect, const SurfaceT<F, L>& dst, Rect clip, const Projection& pr,

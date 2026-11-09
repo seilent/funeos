@@ -16128,7 +16128,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
     home_recs(now, recs);
     home_ops(f, now, recs, pa, ra);
     tail_ops(f, now);
-    Rect dmg = frame_damage(home_fr_[home_fi_], f, home_src_);
+    Rect dmg = frame_damage(home_fr_[home_fi_], f, home_src_, frame_sc_);
     if (watermark_owed_)
         dmg = dmg.unite(watermark_rect());
     if (toast_.visible(now) && !dmg.intersect(toast_.rect()).empty())
@@ -16447,9 +16447,9 @@ void App::gpu_home_layers(const Frame& f, int64_t now, bool live)
     }
 }
 
-App::GpuTry App::gpu_try(Frame& f, const FrameSources& src, Presenter& p, FramePrep& prep, uint64_t& stale)
+App::GpuTry App::gpu_try(Frame& f, const FrameSources& src, Presenter& p, FramePrep& prep, GlStale& stale)
 {
-    stale = 0;
+    stale.reset();
     int g = prep.gpu(p);
     if (g == 0 || gpu_bad_)
         return GpuTry::Slot;
@@ -16464,7 +16464,7 @@ App::GpuTry App::gpu_try(Frame& f, const FrameSources& src, Presenter& p, FrameP
 #endif
     switch (gl_lower(f, src, gpu_src_, gpu_cmd_, &stale)) {
     case GlLowered::Ok:
-        return stale ? GpuTry::Stale : GpuTry::Ok;
+        return stale.any() ? GpuTry::Stale : GpuTry::Ok;
     case GlLowered::Hold:
         return GpuTry::Hold;
     case GlLowered::Cap:
@@ -16534,7 +16534,7 @@ App::FrameShown App::show_frame(Frame& f, const FrameSources& src, Presenter& p,
         run.seq = frame_seq_;
         bool up = !gpu_bad_ && p.gpu_up(), nav = nav_on() && !stack_.empty();
         gpu_src_.owner = &src;
-        uint64_t stale = 0;
+        GlStale stale;
         GpuTry t = !up ? GpuTry::Gone : nav ? GpuTry::Paint : gpu_try(f, src, p, prep, stale);
         gpu_ahead_used_ = 0;
         bool lowered = t == GpuTry::Ok || t == GpuTry::Stale, post = false;
@@ -16571,11 +16571,9 @@ App::FrameShown App::show_frame(Frame& f, const FrameSources& src, Presenter& p,
                 }
                 run.path = GpuPath::Gpu;
                 run.holds = 0;
-                for (int i = 0; i < f.n && i < 64; i++)
-                    if (stale >> i & 1)
-                        f.ops[i].version ^= 0x80000000u;
-                gpu_paths_.stale += stale != 0;
-                gpu_due_ = stale != 0;
+                gl_mark_stale(f, stale);
+                gpu_paths_.stale += stale.any();
+                gpu_due_ = stale.any();
                 gpu_cmd_at_ = now;
                 return FrameShown::Gpu;
             }
@@ -19657,6 +19655,10 @@ void App::frame_at(int64_t now, Presenter& p)
     now_ = now;
     frame_seq_++;
     toast_tailed_ = false;
+#ifndef FD_ROT
+    if (over_ == Over::None)
+        frame_sc_.drop_scrim();
+#endif
 #if defined(FD_BOARD_A105) && !defined(FD_ALSA)
     shot_pt_ = -1;
 #endif

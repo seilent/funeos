@@ -226,22 +226,24 @@ int rect_taps(Taps& taps, int c0, int c1, int s0, int s1, fx t, fx scale, int& l
     return hi;
 }
 
+int map_range(const int* map, int c0, int c1, int s0, int s1, int& lo)
+{
+    lo = c1;
+    int hi = c1;
+    for (int v = c0; v < c1 && map[v] < s1; v++)
+        if (map[v] >= s0) {
+            if (lo == c1)
+                lo = v;
+            hi = v + 1;
+        }
+    return hi;
+}
+
 template <class F, class L>
-void rect_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect c, fx scale,
-               fx tx, fx ty, uint32_t ground, int a, bool motion)
+void rect_run(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, const int* sx, const int* sy,
+              int xa, int xb, int ya, int yb, uint32_t ground, int a, bool motion)
 {
     using T = typename F::T;
-    s = s.intersect(layer.rect());
-    c = c.intersect(dst.rect());
-    if (s.empty() || c.empty() || a <= 0 || scale <= 0)
-        return;
-    a = std::min(a, 256);
-    Taps sx(dst.w), sy(dst.h);
-    int xa = 0, ya = 0;
-    int xb = rect_taps(sx, c.x0, c.x1, s.x0, s.x1, tx, scale, xa);
-    int yb = rect_taps(sy, c.y0, c.y1, s.y0, s.y1, ty, scale, ya);
-    if (xa >= xb || ya >= yb)
-        return;
     T key = F::pack(ground);
     auto run = [&](auto px) {
         if constexpr (std::is_same_v<L, Rot>) {
@@ -290,6 +292,138 @@ void rect_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const S
             int mm = m[i];
             return !mm ? d : mm >= 255 && a >= 256 ? l[i] : over_ground256(d, l[i], mm, key, a);
         });
+    }
+}
+
+template <class F, class L>
+void rect_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect c, fx scale,
+               fx tx, fx ty, uint32_t ground, int a, bool motion)
+{
+    s = s.intersect(layer.rect());
+    c = c.intersect(dst.rect());
+    if (s.empty() || c.empty() || a <= 0 || scale <= 0)
+        return;
+    Taps sx(dst.w), sy(dst.h);
+    int xa = 0, ya = 0;
+    int xb = rect_taps(sx, c.x0, c.x1, s.x0, s.x1, tx, scale, xa);
+    int yb = rect_taps(sy, c.y0, c.y1, s.y0, s.y1, ty, scale, ya);
+    if (xa >= xb || ya >= yb)
+        return;
+    rect_run(layer, mask, dst, sx.p, sy.p, xa, xb, ya, yb, ground, std::min(a, 256), motion);
+}
+
+template <class F, class L>
+void maps_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect c,
+               const int* mx, const int* my, uint32_t ground, int a, bool motion)
+{
+    s = s.intersect(layer.rect());
+    c = c.intersect(dst.rect());
+    if (s.empty() || c.empty() || a <= 0)
+        return;
+    int xa = 0, ya = 0;
+    int xb = map_range(mx, c.x0, c.x1, s.x0, s.x1, xa);
+    int yb = map_range(my, c.y0, c.y1, s.y0, s.y1, ya);
+    if (xa >= xb || ya >= yb)
+        return;
+    rect_run(layer, mask, dst, mx, my, xa, xb, ya, yb, ground, std::min(a, 256), motion);
+}
+
+template <class F, class L>
+void toward_impl(const SurfaceT<F, L>& layer, Rect s, const SurfaceT<F, L>& dst, Rect c, fx scale, fx tx, fx ty,
+                 uint32_t toward, int a)
+{
+    using T = typename F::T;
+    s = s.intersect(layer.rect());
+    c = c.intersect(dst.rect());
+    if (s.empty() || c.empty() || scale <= 0)
+        return;
+    a = std::clamp(a, 0, 256);
+    Taps sx(dst.w), sy(dst.h);
+    int xa = 0, ya = 0;
+    int xb = rect_taps(sx, c.x0, c.x1, s.x0, s.x1, tx, scale, xa);
+    int yb = rect_taps(sy, c.y0, c.y1, s.y0, s.y1, ty, scale, ya);
+    if (xa >= xb || ya >= yb)
+        return;
+    T g = F::pack(toward);
+    auto run = [&](auto px) {
+        if constexpr (std::is_same_v<L, Rot>) {
+            for (int x = xa; x < xb; x++) {
+                const T* l = layer.px + (size_t)(layer.w - 1 - sx[x]) * layer.stride;
+                T* row = dst.mem_row(dst.w - 1 - x);
+                for (int y = ya; y < yb; y++)
+                    row[y] = px(l[sy[y]]);
+            }
+        } else {
+            for (int y = ya; y < yb; y++) {
+                const T* l = layer.row(sy[y]);
+                T* d = dst.row(y);
+                if constexpr (std::is_same_v<F, R565>)
+                    pair_span(d, xa, xb, [&](int x) { return px(l[sx[x]]); });
+                else
+                    for (int x = xa; x < xb; x++)
+                        d[x] = px(l[sx[x]]);
+            }
+        }
+    };
+    if (a >= 256) {
+        run([](T v) { return v; });
+    } else if (a <= 0) {
+        run([&](T) { return g; });
+    } else if constexpr (std::is_same_v<F, R565>) {
+        int k5 = alpha5(a);
+        run([&](T v) { return lerp565(g, v, k5); });
+    } else {
+        run([&](T v) { return F::blend(g, v, a); });
+    }
+}
+
+template <class F, class L>
+void cover_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect c, fx scale,
+                fx tx, fx ty, uint32_t color, int a, bool motion)
+{
+    using T = typename F::T;
+    s = s.intersect(layer.rect());
+    c = c.intersect(dst.rect());
+    if (s.empty() || c.empty() || a <= 0 || scale <= 0)
+        return;
+    a = std::min(a, 256);
+    Taps sx(dst.w), sy(dst.h);
+    int xa = 0, ya = 0;
+    int xb = rect_taps(sx, c.x0, c.x1, s.x0, s.x1, tx, scale, xa);
+    int yb = rect_taps(sy, c.y0, c.y1, s.y0, s.y1, ty, scale, ya);
+    if (xa >= xb || ya >= yb)
+        return;
+    T v = F::pack(color);
+    auto px = [&](T d, int cov) -> T {
+        if (!cov)
+            return d;
+        int aa = (cov + 1) * a >> 8;
+        if constexpr (std::is_same_v<F, R565>)
+            return motion ? lerp565(d, v, alpha5(aa)) : blend565(d, v, aa);
+        else
+            return F::blend(d, v, aa);
+    };
+    auto cover = [&](const T* l, const uint8_t* m, int i) {
+        return m ? (int)m[i] : (int)(F::unpack(l[i]) >> 8 & 0xFF);
+    };
+    if constexpr (std::is_same_v<L, Rot>) {
+        for (int x = xa; x < xb; x++) {
+            size_t col = (size_t)(layer.w - 1 - sx[x]) * layer.stride;
+            const T* l = layer.px + col;
+            const uint8_t* m = mask ? mask + col : nullptr;
+            T* row = dst.mem_row(dst.w - 1 - x);
+            for (int y = ya; y < yb; y++)
+                row[y] = px(row[y], cover(l, m, sy[y]));
+        }
+    } else {
+        for (int y = ya; y < yb; y++) {
+            size_t at = layer.index(0, sy[y]);
+            const T* l = layer.px + at;
+            const uint8_t* m = mask ? mask + at : nullptr;
+            T* d = dst.row(y);
+            for (int x = xa; x < xb; x++)
+                d[x] = px(d[x], cover(l, m, sx[x]));
+        }
     }
 }
 
@@ -1169,28 +1303,68 @@ Rect homography_bounds(const double* h, Rect r)
 
 }
 
-void homography_span(const HomographyFx& h, int y, int x0, int n, int* u, int* v)
+namespace {
+
+constexpr int64_t kSpanFit = (int64_t)1 << 26;
+
+void span_lerp(int* out, int a, int b, int k, int shift)
+{
+    int64_t d = (int64_t)b - a;
+    if (d > -kSpanFit && d < kSpanFit) {
+        int step = (int)d, acc = 0;
+        for (int j = 0; j < k; j++, acc += step)
+            out[j] = a + (acc >> shift);
+        return;
+    }
+    for (int j = 0; j < k; j++)
+        out[j] = a + (int)((d * j) >> shift);
+}
+
+bool span_bends(int64_t dw, int64_t w0, int64_t w1, int ua, int va, int ub, int vb)
+{
+    int64_t w = std::min(w0, w1), s = dw < 0 ? -dw : dw;
+    int64_t du = (int64_t)ub - ua, dv = (int64_t)vb - va;
+    int64_t d = std::max(du < 0 ? -du : du, dv < 0 ? -dv : dv);
+    if (s == 0 || w <= 0 || d >= ((int64_t)1 << 24) || s >= ((int64_t)1 << 34))
+        return true;
+    return 16 * s * d > kHomBend * w;
+}
+
+}
+
+int homography_span(const HomographyFx& h, int y, int x0, int n, int* u, int* v)
 {
     const int64_t* m = h.m;
     int64_t yy = 2 * (int64_t)y + 1, xx = 2 * (int64_t)x0 + 1;
     int64_t U = m[0] * xx + m[1] * yy + 2 * m[2], V = m[3] * xx + m[4] * yy + 2 * m[5],
             W = m[6] * xx + m[7] * yy + 2 * m[8];
-    int ua, va;
+    int ua, va, splits = 0;
     homography_at(U, V, W, ua, va);
-    for (int i = 0; i < n; i += 16) {
-        U += m[0] * 32;
-        V += m[3] * 32;
-        W += m[6] * 32;
+    constexpr int kHalfSpan = kHomSpan / 2;
+    for (int i = 0; i < n; i += kHomSpan) {
+        int64_t U2 = U + m[0] * 2 * kHomSpan, V2 = V + m[3] * 2 * kHomSpan, W2 = W + m[6] * 2 * kHomSpan;
         int ub, vb;
-        homography_at(U, V, W, ub, vb);
-        int k = std::min(16, n - i);
-        for (int j = 0; j < k; j++) {
-            u[i + j] = ua + (int)(((int64_t)(ub - ua) * j) >> 4);
-            v[i + j] = va + (int)(((int64_t)(vb - va) * j) >> 4);
+        homography_at(U2, V2, W2, ub, vb);
+        int k = std::min(kHomSpan, n - i);
+        if (span_bends(m[6], W, W2, ua, va, ub, vb)) {
+            int um, vm, k0 = std::min(kHalfSpan, k);
+            homography_at(U + m[0] * kHomSpan, V + m[3] * kHomSpan, W + m[6] * kHomSpan, um, vm);
+            span_lerp(u + i, ua, um, k0, kHomShift - 1);
+            span_lerp(v + i, va, vm, k0, kHomShift - 1);
+            span_lerp(u + i + k0, um, ub, k - k0, kHomShift - 1);
+            span_lerp(v + i + k0, vm, vb, k - k0, kHomShift - 1);
+            splits++;
+        } else {
+            span_lerp(u + i, ua, ub, k, kHomShift);
+            span_lerp(v + i, va, vb, k, kHomShift);
         }
+        U = U2;
+        V = V2;
+        W = W2;
         ua = ub;
         va = vb;
     }
+    return splits;
 }
 
 namespace {
@@ -1210,7 +1384,7 @@ void homography_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const Sur
             return mask[layer.index(x, y)];
     };
     T c = F::pack(color);
-    int ax = b.x0 & ~15, n = b.x1 - ax;
+    int ax = b.x0 & ~(kHomSpan - 1), n = b.x1 - ax;
     size_t rs = layer.index(0, 1) - layer.index(0, 0);
     Taps us(n), vs(n);
     for (int y = b.y0; y < b.y1; y++) {
@@ -1270,6 +1444,13 @@ template <class F, class L>
 void coverage_homography(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, Rect p,
                          const double* h, uint32_t color, int a, bool nearest, bool motion)
 {
+    coverage_homography(layer, mask, dst, p, dst.rect(), h, color, a, nearest, motion);
+}
+
+template <class F, class L>
+void coverage_homography(const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst, Rect p,
+                         Rect clip, const double* h, uint32_t color, int a, bool nearest, bool motion)
+{
     static_assert(!std::is_same_v<L, Rot>);
     prof::Scope ps(prof::Coverage);
     p = p.intersect(layer.rect());
@@ -1279,7 +1460,7 @@ void coverage_homography(const SurfaceT<F, L>& layer, const uint8_t* mask, const
     HomographyFx hf;
     if (!mat3_invert(h, inv) || !homography_fx(inv, hf))
         return;
-    Rect b = homography_bounds(h, nearest ? p : p.grow(1)).intersect(dst.rect());
+    Rect b = homography_bounds(h, nearest ? p : p.grow(1)).intersect(clip).intersect(dst.rect());
     if (b.empty())
         return;
     if (mask)
@@ -1288,13 +1469,11 @@ void coverage_homography(const SurfaceT<F, L>& layer, const uint8_t* mask, const
         homography_impl<true>(layer, mask, dst, p, hf, b, color, a, nearest, motion);
 }
 
-template <class F, class L>
-void image_homography(const ImageT<F, L>& img, Rect at, const SurfaceT<F, L>& dst, Rect clip, const double* h,
-                      bool nearest)
+namespace {
+
+template <class F, class L, class Tap>
+void image_hom_run(Rect at, const SurfaceT<F, L>& dst, Rect clip, const double* h, bool nearest, Tap tap)
 {
-    static_assert(!std::is_same_v<L, Rot>);
-    if (at.empty() || img.w != at.x1 - at.x0 || img.h != at.y1 - at.y0)
-        return;
     double inv[9];
     HomographyFx hf;
     if (!mat3_invert(h, inv) || !homography_fx(inv, hf))
@@ -1303,8 +1482,7 @@ void image_homography(const ImageT<F, L>& img, Rect at, const SurfaceT<F, L>& ds
     if (b.empty())
         return;
     using T = typename F::T;
-    auto tap = [&](int x, int y) -> uint32_t { return F::unpack(img.at(x - at.x0, y - at.y0)); };
-    int ax = b.x0 & ~15, n = b.x1 - ax;
+    int ax = b.x0 & ~(kHomSpan - 1), n = b.x1 - ax;
     Taps us(n), vs(n);
     for (int y = b.y0; y < b.y1; y++) {
         homography_span(hf, y, ax, n, &us[0], &vs[0]);
@@ -1330,6 +1508,63 @@ void image_homography(const ImageT<F, L>& img, Rect at, const SurfaceT<F, L>& ds
             row[i] = F::pack(mix(16) << 16 | mix(8) << 8 | mix(0));
         }
     }
+}
+
+}
+
+template <class F, class L>
+void image_homography(const ImageT<F, L>& img, Rect at, const SurfaceT<F, L>& dst, Rect clip, const double* h,
+                      bool nearest)
+{
+    static_assert(!std::is_same_v<L, Rot>);
+    if (at.empty() || img.w != at.x1 - at.x0 || img.h != at.y1 - at.y0)
+        return;
+    image_hom_run(at, dst, clip, h, nearest,
+                  [&](int x, int y) -> uint32_t { return F::unpack(img.at(x - at.x0, y - at.y0)); });
+}
+
+template <class F, class L>
+void image_homography(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip, const double* h,
+                      bool nearest)
+{
+    static_assert(!std::is_same_v<L, Rot>);
+    src = src.intersect(layer.rect());
+    if (src.empty())
+        return;
+    image_hom_run(src, dst, clip, h, nearest, [&](int x, int y) -> uint32_t { return F::unpack(layer.at(x, y)); });
+}
+
+void scale_taps(int* out, int n, fx t, fx scale)
+{
+    if (n <= 0 || scale <= 0)
+        return;
+    NearTap k(0, t, scale);
+    for (int v = 0; v < n; v++, k.next())
+        out[v] = k.i;
+}
+
+template <class F, class L>
+void blend_scaled_maps(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,
+                       const int* map_x, const int* map_y, uint32_t ground, int a, bool motion)
+{
+    prof::Scope ps(prof::BlendScaled);
+    maps_impl(layer, mask, src, dst, clip, map_x, map_y, ground, a, motion);
+}
+
+template <class F, class L>
+void coverage_rect(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,
+                   fx scale, fx tx, fx ty, uint32_t color, int a, bool motion)
+{
+    prof::Scope ps(prof::Coverage);
+    cover_impl(layer, mask, src, dst, clip, scale, tx, ty, color, a, motion);
+}
+
+template <class F, class L>
+void copy_scaled_toward(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip, fx scale, fx tx,
+                        fx ty, uint32_t toward, int a)
+{
+    prof::Scope ps(prof::BlendScaled);
+    toward_impl(layer, src, dst, clip, scale, tx, ty, toward, a);
 }
 
 template <class F, class L>
@@ -1638,7 +1873,13 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
     template void scrim_shifted_rows<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const SurfaceT<F, L>&,       \
                                            uint32_t, int, Rect, int, int, int, int, const PageShift<F, L>&);          \
     template void scrim_coverage_rows<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const SurfaceT<F, L>&,      \
-                                            uint32_t, int, Rect, fx, int, int, uint32_t, int, int, int);
+                                            uint32_t, int, Rect, fx, int, int, uint32_t, int, int, int);              \
+    template void blend_scaled_maps<F, L>(const SurfaceT<F, L>&, const uint8_t*, Rect, const SurfaceT<F, L>&, Rect,   \
+                                          const int*, const int*, uint32_t, int, bool);                               \
+    template void copy_scaled_toward<F, L>(const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, fx, fx, fx,      \
+                                           uint32_t, int);                                                            \
+    template void coverage_rect<F, L>(const SurfaceT<F, L>&, const uint8_t*, Rect, const SurfaceT<F, L>&, Rect, fx,   \
+                                      fx, fx, uint32_t, int, bool);
 
 #define FD_COMPOSE_KEYED(F, L)                                                                                        \
     template void coverage_scaled<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, Rect, fx, int, int, uint32_t,   \
@@ -1657,7 +1898,11 @@ FD_COMPOSE_KEYED(X888, Rows)
 #define FD_COMPOSE_ROWS(F, L)                                                                                         \
     template void coverage_homography<F, L>(const SurfaceT<F, L>&, const uint8_t*, const SurfaceT<F, L>&, Rect,       \
                                             const double*, uint32_t, int, bool, bool);                              \
-    template void image_homography<F, L>(const ImageT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, const double*, bool);
+    template void coverage_homography<F, L>(const SurfaceT<F, L>&, const uint8_t*, const SurfaceT<F, L>&, Rect, Rect, \
+                                            const double*, uint32_t, int, bool, bool);                              \
+    template void image_homography<F, L>(const ImageT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, const double*, bool); \
+    template void image_homography<F, L>(const SurfaceT<F, L>&, Rect, const SurfaceT<F, L>&, Rect, const double*,     \
+                                         bool);
 
 FD_COMPOSE_ROWS(X888, Rows)
 FD_COMPOSE_ROWS(R565, Rows)

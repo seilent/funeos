@@ -29,7 +29,9 @@
 #include "../gfx/turn.h"
 #include "../gfx/warp.h"
 #include "../gfx/xform.h"
+#include "../ui/frame.h"
 #include "../ui/qppan.h"
+#include "../ui/tilt.h"
 #include "stb_truetype.h"
 
 using namespace fd;
@@ -820,6 +822,98 @@ void coherence(Fb& f)
     close(dm);
 }
 
+struct PlatePart {
+    std::vector<uint8_t> cov;
+    int w = 0, h = 0, x = 0, y = 0, a = 0, box = 0;
+};
+
+struct PlateSet {
+    double deg = 17.19;
+    double h[9];
+    std::vector<PlatePart> parts;
+    std::vector<uint8_t> mask;
+    Rect boxes[8];
+    int alpha[8] = {};
+    int area = 0;
+
+    PlateSet() : mask((size_t)kPx)
+    {
+        int cx = kPortraitW / 2, cy = kPortraitH / 2, persp = px(tok::motion_perspective);
+        double ay = deg * 3.14159265358979323846 / 180, d = persp;
+        const double turn[9] = {d * std::cos(ay), 0, 0, 0, d, 0, -std::sin(ay), 0, d};
+        const double to[9] = {1, 0, -(double)cx, 0, 1, -(double)cy, 0, 0, 1};
+        const double back[9] = {1, 0, (double)cx, 0, 1, (double)cy, 0, 0, 1};
+        double m[9];
+        mat3_mul(turn, to, m);
+        mat3_mul(back, m, h);
+        auto text = [](int w, int ht) {
+            PlatePart q;
+            q.w = std::max(1, w);
+            q.h = std::max(1, ht);
+            q.cov.resize((size_t)q.w * q.h);
+            int period = std::max(4, q.h / 3);
+            for (int y = 0; y < q.h; y++)
+                for (int x = 0; x < q.w; x++) {
+                    int ph = x % period;
+                    q.cov[(size_t)y * q.w + x] = ph < period * 2 / 5 ? 255 : ph == period * 2 / 5 ? 128 : 0;
+                }
+            return q;
+        };
+        auto glyph = [](const Coverage& g) {
+            PlatePart q;
+            q.w = g.w;
+            q.h = g.h;
+            q.cov = g.rot;
+            return q;
+        };
+        int lit = 256, dim = alpha256(tok::overlayDim), line = alpha256(fx_mul(tok::overlayDim, kOne * 6 / 10));
+        int ry = px(tok::vol_ringY), gx = px(tok::overlayGlyphOffset), e = px(tok::vol_exit), nu = px(tok::vol_number);
+        int lb = px(tok::vol_label), pitch = px(tok::overlayTextPitch);
+        Coverage cv;
+        auto add = [&](PlatePart q, int x, int y, int a, int box) {
+            q.x = x;
+            q.y = y;
+            q.a = a;
+            q.box = box;
+            parts.push_back(std::move(q));
+        };
+        add(text(e * 62 * 4 / 100, e * 7 / 10), px(tok::vol_exitX) - e * 124 / 100, px(tok::vol_exitY) - e * 7 / 20,
+            dim, 0);
+        int right = px(tok::canvasW / 2 - tok::vol_plus * 3 / 8 - tok::vol_numberGap);
+        add(text(nu * 110 / 100, nu * 7 / 10), right - nu * 110 / 100, px(tok::vol_numberY) - nu * 7 / 20, lit, 1);
+        glyph_coverage("plus", px(tok::vol_plus), cv);
+        add(glyph(cv), cx - cv.w / 2, px(tok::vol_plusY) - cv.h / 2, lit, 2);
+        for (int side : {-1, 1}) {
+            glyph_coverage(side < 0 ? "skipPrevious" : "skipNext", px(tok::vol_skip), cv);
+            add(glyph(cv), cx + side * gx - cv.w / 2, ry - cv.h / 2, dim, 3);
+        }
+        ring_coverage(px(tok::vol_ring), px(tok::vol_ringStroke), cv);
+        add(glyph(cv), cx - cv.w / 2, ry - cv.h / 2, dim, 3);
+        glyph_coverage("pause", px(tok::vol_pause), cv);
+        add(glyph(cv), cx - cv.w / 2, ry - cv.h / 2, dim, 3);
+        glyph_coverage("minus", px(tok::vol_minus), cv);
+        add(glyph(cv), cx - cv.w / 2, px(tok::vol_minusY) - cv.h / 2, lit, 4);
+        add(text(lb * 65 * 6 / 100, lb * 7 / 10), cx - lb * 195 / 100, px(tok::vol_minusY + tok::overlayGlyph / 2), dim,
+            5);
+        int vc = px(tok::vol_minusY + tok::overlayGlyph / 2) + lb * 7 / 20;
+        int ac = std::max(px(tok::vol_textY), vc + px(tok::vol_textGap)), ab = ac + pitch * 2 / 10, tb = ab + pitch;
+        int ex = px(tok::vol_textX), ew = px(tok::canvasW - tok::edge) - ex;
+        add(text(ew, pitch * 4 / 10), ex, ab - pitch * 4 / 10, line, 6);
+        add(text(ew, pitch * 7 / 10), ex, tb - pitch * 7 / 10, line, 7);
+        B16 plate16;
+        CanvasT<R565, Rows> lc(plate16.surface(), mask.data());
+        lc.ground(kScreen, 0x000000);
+        for (const PlatePart& q : parts) {
+            lc.coverage(q.cov.data(), q.w, q.h, q.x, q.y, 0xFFFFFF, 256);
+            boxes[q.box] = boxes[q.box].unite(Rect{q.x, q.y, q.x + q.w, q.y + q.h}.intersect(kScreen));
+        }
+        for (const PlatePart& q : parts)
+            alpha[q.box] = q.a;
+        for (const Rect& r : boxes)
+            area += (r.x1 - r.x0) * (r.y1 - r.y0);
+    }
+};
+
 void r565_tests(bool fb, bool coh)
 {
     printf("r565: <R565, Rows> kernels, %d px; err against pack(<X888, Rows>(unpack(inputs)))\n", kPx);
@@ -860,92 +954,18 @@ void r565_tests(bool fb, bool coh)
         coverage_scaled(kl, cov, o, dlg, dscale, cx, cy, 0xFFFFFF, 200);
     });
     {
-        double ay = 17.19 * 3.14159265358979323846 / 180, d = persp;
-        double hx = cx, hy = cy;
-        const double turn[9] = {d * std::cos(ay), 0, 0, 0, d, 0, -std::sin(ay), 0, d};
-        const double to[9] = {1, 0, -hx, 0, 1, -hy, 0, 0, 1}, back[9] = {1, 0, hx, 0, 1, hy, 0, 0, 1};
-        double m[9], h[9];
-        mat3_mul(turn, to, m);
-        mat3_mul(back, m, h);
-        struct Part {
-            std::vector<uint8_t> cov;
-            int w = 0, h = 0, x = 0, y = 0, a = 0, box = 0;
-        };
-        auto text = [](int w, int ht) {
-            Part q;
-            q.w = std::max(1, w);
-            q.h = std::max(1, ht);
-            q.cov.resize((size_t)q.w * q.h);
-            int period = std::max(4, q.h / 3);
-            for (int y = 0; y < q.h; y++)
-                for (int x = 0; x < q.w; x++) {
-                    int ph = x % period;
-                    q.cov[(size_t)y * q.w + x] = ph < period * 2 / 5 ? 255 : ph == period * 2 / 5 ? 128 : 0;
-                }
-            return q;
-        };
-        auto glyph = [](const Coverage& g) {
-            Part q;
-            q.w = g.w;
-            q.h = g.h;
-            q.cov = g.rot;
-            return q;
-        };
-        int lit = 256, dim = alpha256(tok::overlayDim), line = alpha256(fx_mul(tok::overlayDim, kOne * 6 / 10));
-        int ry = px(tok::vol_ringY), gx = px(tok::overlayGlyphOffset), e = px(tok::vol_exit), nu = px(tok::vol_number);
-        int lb = px(tok::vol_label), pitch = px(tok::overlayTextPitch);
-        Coverage cv;
-        std::vector<Part> parts;
-        auto add = [&](Part q, int x, int y, int a, int box) {
-            q.x = x;
-            q.y = y;
-            q.a = a;
-            q.box = box;
-            parts.push_back(std::move(q));
-        };
-        add(text(e * 62 * 4 / 100, e * 7 / 10), px(tok::vol_exitX) - e * 124 / 100, px(tok::vol_exitY) - e * 7 / 20,
-            dim, 0);
-        int right = px(tok::canvasW / 2 - tok::vol_plus * 3 / 8 - tok::vol_numberGap);
-        add(text(nu * 110 / 100, nu * 7 / 10), right - nu * 110 / 100, px(tok::vol_numberY) - nu * 7 / 20, lit, 1);
-        glyph_coverage("plus", px(tok::vol_plus), cv);
-        add(glyph(cv), cx - cv.w / 2, px(tok::vol_plusY) - cv.h / 2, lit, 2);
-        for (int side : {-1, 1}) {
-            glyph_coverage(side < 0 ? "skipPrevious" : "skipNext", px(tok::vol_skip), cv);
-            add(glyph(cv), cx + side * gx - cv.w / 2, ry - cv.h / 2, dim, 3);
-        }
-        ring_coverage(px(tok::vol_ring), px(tok::vol_ringStroke), cv);
-        add(glyph(cv), cx - cv.w / 2, ry - cv.h / 2, dim, 3);
-        glyph_coverage("pause", px(tok::vol_pause), cv);
-        add(glyph(cv), cx - cv.w / 2, ry - cv.h / 2, dim, 3);
-        glyph_coverage("minus", px(tok::vol_minus), cv);
-        add(glyph(cv), cx - cv.w / 2, px(tok::vol_minusY) - cv.h / 2, lit, 4);
-        add(text(lb * 65 * 6 / 100, lb * 7 / 10), cx - lb * 195 / 100, px(tok::vol_minusY + tok::overlayGlyph / 2), dim,
-            5);
-        int vc = px(tok::vol_minusY + tok::overlayGlyph / 2) + lb * 7 / 20;
-        int ac = std::max(px(tok::vol_textY), vc + px(tok::vol_textGap)), ab = ac + pitch * 2 / 10, tb = ab + pitch;
-        int ex = px(tok::vol_textX), ew = px(tok::canvasW - tok::edge) - ex;
-        add(text(ew, pitch * 4 / 10), ex, ab - pitch * 4 / 10, line, 6);
-        add(text(ew, pitch * 7 / 10), ex, tb - pitch * 7 / 10, line, 7);
+        PlateSet ps;
+        const double* h = ps.h;
+        const std::vector<PlatePart>& parts = ps.parts;
+        const Rect* boxes = ps.boxes;
+        const int* alpha = ps.alpha;
+        std::vector<uint8_t>& pmask = ps.mask;
         B16 plate16;
         B8 plate8, out8;
-        std::vector<uint8_t> pmask((size_t)kPx);
         S16 l16 = plate16.surface();
         S8 l8 = plate8.surface(), o8 = out8.surface();
-        CanvasT<R565, Rows> lc(l16, pmask.data());
-        lc.ground(kScreen, 0x000000);
-        Rect boxes[8];
-        int area = 0;
-        for (const Part& q : parts) {
-            lc.coverage(q.cov.data(), q.w, q.h, q.x, q.y, 0xFFFFFF, 256);
-            boxes[q.box] = boxes[q.box].unite(Rect{q.x, q.y, q.x + q.w, q.y + q.h}.intersect(kScreen));
-        }
-        int alpha[8] = {};
-        for (const Part& q : parts)
-            alpha[q.box] = q.a;
-        for (const Rect& r : boxes)
-            area += (r.x1 - r.x0) * (r.y1 - r.y0);
         printf("r565: plate at %.2f deg about y, d %d px, 8 boxes from the vol tokens, %d px (%d %% of the screen)\n",
-               ay * 180 / 3.14159265358979323846, persp, area, area * 100 / kPx);
+               ps.deg, persp, ps.area, ps.area * 100 / kPx);
         auto plate = [&](bool near) {
             for (int i = 0; i < 8; i++)
                 coverage_homography(l16, pmask.data(), o, boxes[i], h, 0xFFFFFF, alpha[i], near, true);
@@ -956,12 +976,12 @@ void r565_tests(bool fb, bool coh)
         };
         auto direct = [&] {
             CanvasT<R565, Rows> c(o);
-            for (const Part& q : parts)
+            for (const PlatePart& q : parts)
                 c.coverage(q.cov.data(), q.w, q.h, q.x, q.y, 0xFFFFFF, q.a);
         };
         auto direct8 = [&] {
             CanvasT<X888, Rows> c(o8);
-            for (const Part& q : parts)
+            for (const PlatePart& q : parts)
                 c.coverage(q.cov.data(), q.w, q.h, q.x, q.y, 0xFFFFFF, q.a);
         };
         bench("565 plate scrim", kPx, [&] { scrim(a, o, 0x000000, 205); });
@@ -3054,6 +3074,475 @@ void zk_forms()
             dc.blend(Rect{0, y, kPortraitW, y + 1}, 0x101828 + (uint32_t)(y & 15), 256);
     });
 }
+
+struct ZmSrc : FrameSources {
+    std::vector<LayerRef> refs;
+    std::vector<std::vector<Rect>> lists;
+
+    bool layer(uint16_t id, LayerRef& r) const override
+    {
+        if (id >= refs.size())
+            return false;
+        r = refs[id];
+        return true;
+    }
+    bool rects(uint16_t id, const Rect*& out, int& n) const override
+    {
+        if (id == 0 || id > lists.size())
+            return false;
+        out = lists[id - 1].data();
+        n = (int)lists[id - 1].size();
+        return true;
+    }
+};
+
+struct ZmTarget {
+    double r1, v1, a105;
+};
+
+void zm_report(const char* name, int64_t ns, ZmTarget t)
+{
+    std::string b = board::kName;
+    double want = b == "r1" ? t.r1 : b == "v1" ? t.v1 : b == "a105" ? t.a105 : 0, ms = ns / 1e6;
+    if (want > 0)
+        printf("zm %-34s %s %7.2f ms, target %5.2f ms, %s\n", name, board::kName, ms, want,
+               ms <= want ? "pass" : "over");
+    else
+        printf("zm %-34s %s %7.2f ms, no target on this board\n", name, board::kName, ms);
+    fflush(stdout);
+}
+
+LayerRef zm_ref(Layer& l, LayerFmt fmt)
+{
+    LayerRef r;
+    r.s = l.surface();
+    r.mask = fmt == LayerFmt::Opaque ? nullptr : l.mask.data();
+    r.key = tok::color_bg;
+    r.fmt = fmt;
+    return r;
+}
+
+Xform zm_turn(double deg, fx hinge, fx eye)
+{
+    Xform xf;
+    xf.angle = (fx)(deg * kOne);
+    xf.hinge = px(hinge);
+    xf.d = px(tok::motion_perspective);
+    xf.eye = fx_round(fx_mul(eye, fx_int(kPortraitH)));
+    return xf;
+}
+
+Xform zm_zoom(double s)
+{
+    fx f = (fx)(s * kOne + 0.5);
+    Xform xf = Xform::at(fx_int(kPortraitW / 2) - fx_mul(f, fx_int(kPortraitW / 2)),
+                         fx_int(kPortraitH / 2) - fx_mul(f, fx_int(kPortraitH / 2)));
+    xf.scale = f;
+    return xf;
+}
+
+struct ZmNp {
+    Layer layer;
+    Image art_img;
+    Rect art;
+    std::vector<Rect> rows, rings, parts;
+    std::vector<std::vector<uint8_t>> ink;
+    Coverage ring;
+
+    ZmNp()
+    {
+        art = Rect{px(tok::npArtX), px(tok::npArtTop), px(tok::npArtX + tok::npArt), px(tok::npArtTop + tok::npArt)}
+                  .intersect(kScreen);
+        std::vector<uint32_t> rgb((size_t)(art.x1 - art.x0) * (art.y1 - art.y0));
+        noise(rgb.data(), rgb.size());
+        art_img = Image::from_portrait(rgb.data(), art.x1 - art.x0, art.y1 - art.y0);
+        auto row = [&](fx base, fx size) {
+            rows.push_back(Rect{px(tok::npTextX), px(base - size), px(tok::npTextRight), px(base + size / 4)});
+        };
+        row(tok::npArtistY, tok::type_npArtist_size);
+        row(tok::npAlbumY, tok::type_npAlbum_size);
+        row(tok::npProgressY + tok::npTimeBaseline, tok::type_npCount_size);
+        row(tok::npTitleY, tok::type_npTitle_size);
+        std::sort(rows.begin(), rows.end(), [](Rect a, Rect b) { return a.y0 < b.y0; });
+        Rect prev = art;
+        for (Rect& r : rows) {
+            if (r.x0 < prev.x1 && prev.x0 < r.x1 && r.y0 < prev.y1 && prev.y0 < r.y1)
+                r.y0 = std::max(r.y0, prev.y1);
+            r = r.intersect(kScreen);
+            if (!r.empty())
+                prev = r;
+        }
+        rows.erase(std::remove_if(rows.begin(), rows.end(), [](Rect r) { return r.empty(); }), rows.end());
+        for (const Rect& r : rows)
+            ink.push_back(zk_glyphs(r.x1 - r.x0, r.y1 - r.y0));
+        ring_coverage(px(tok::npRing), px(tok::npRingStroke), ring);
+        for (fx cx : {tok::npRingCx0, tok::npRingCx1, tok::npRingCx2}) {
+            int x = px(cx) - ring.w / 2, y = px(tok::npRingY) - ring.h / 2;
+            rings.push_back(Rect{x, y, x + ring.w, y + ring.h}.intersect(kScreen));
+        }
+        parts.push_back(art);
+        parts.insert(parts.end(), rows.begin(), rows.end());
+        parts.insert(parts.end(), rings.begin(), rings.end());
+        Canvas c(layer);
+        paint(c);
+    }
+    void paint(Canvas& c) const
+    {
+        c.ground(c.clip(), tok::color_bg);
+        if (!art.intersect(c.clip()).empty())
+            c.blit(art_img, art.x0, art.y0);
+        for (size_t i = 0; i < rows.size(); i++)
+            if (!rows[i].intersect(c.clip()).empty())
+                c.coverage(ink[i].data(), rows[i].x1 - rows[i].x0, rows[i].y1 - rows[i].y0, rows[i].x0, rows[i].y0,
+                           0xFFFFFF, 256);
+        for (const Rect& r : rings)
+            if (!r.intersect(c.clip()).empty())
+                c.coverage(ring.rot.data(), ring.w, ring.h, r.x0, r.y0, 0xFFFFFF, 256);
+    }
+};
+
+void zm_np_ops(Frame& f, const ZmNp& np, const Xform& xf, int a, uint16_t id0, uint16_t masked, uint16_t opaque,
+               Blend blend = Blend::Over)
+{
+    for (size_t i = 0; i < np.parts.size(); i++)
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(id0 + i))) {
+            o->layer = i == 0 ? opaque : masked;
+            o->src = np.parts[i];
+            o->xf = xf;
+            o->a = a;
+            o->blend = blend;
+            o->part = true;
+        }
+}
+
+int64_t zm_draw(const char* name, Frame& f, Buffer& out, const FrameSources& src, FrameScratch& sc,
+                Rect clip = kScreen, const std::function<void()>& before = {})
+{
+    return bench(name, kPx, [&] {
+        if (before)
+            before();
+        Canvas c(out.surface());
+        c.set_clip(clip);
+        frame_draw(f, c, src, sc);
+    });
+}
+
+void zm_forms()
+{
+    char name[96];
+    ZmNp np;
+    ZmSrc src;
+    Layer qp, home, list, arrive, page, menu, dialog, grid, tile;
+    zk_page(qp, 1);
+    zk_page(home, 2);
+    zk_page(list, 1);
+    zk_page(arrive, 2);
+    zk_page(page, 1);
+    zk_page(menu, 2);
+    src.refs = {zm_ref(np.layer, LayerFmt::Masked), zm_ref(np.layer, LayerFmt::Opaque),
+                zm_ref(qp, LayerFmt::Opaque),       zm_ref(home, LayerFmt::Opaque),
+                zm_ref(list, LayerFmt::Masked),     zm_ref(arrive, LayerFmt::Masked),
+                zm_ref(page, LayerFmt::Opaque),     zm_ref(menu, LayerFmt::Masked)};
+    Buffer out;
+    FrameScratch sc;
+    auto fr = std::make_unique<Frame>();
+    Frame& f = *fr;
+    const int w = kPortraitW, h = kPortraitH;
+    printf("zm: board %s, %d now playing parts (art, %zu rows, %zu rings), %d px\n", board::kName, (int)np.parts.size(),
+           np.rows.size(), np.rings.size(), kPx);
+
+    int64_t ground = bench("zm ground", kPx, [&] {
+        Canvas c(out.surface());
+        c.ground(kScreen, tok::color_bg);
+    });
+    int64_t np_frame = 0;
+    for (double deg : {20.0, 39.4, 60.0}) {
+        f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+        zm_np_ops(f, np, zm_turn(deg, tok::motion_t7Hinge, tok::motion_t7Eye), 256, 1, 0, 1);
+        snprintf(name, sizeof name, "zm subrect-ry frame %.1f deg", deg);
+        int64_t t = zm_draw(name, f, out, src, sc);
+        if (deg == 39.4)
+            np_frame = t;
+        snprintf(name, sizeof name, "subrect-ry %.1f deg parts", deg);
+        zm_report(name, t - ground, {9.0, 4.0, 9.0});
+    }
+    printf("zm subrect-ry: %u row table builds, %u column table builds over the runs\n", sc.row_builds, sc.turn_builds);
+
+    Rect pane{0, 0, std_px(tok::qpW), h}, sliver{std_px(tok::qpW), 0, w, h};
+    f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+    Xform px20 = zm_turn(20, tok::motion_t7PaneHinge, tok::motion_t7Eye);
+    for (int k = 0; k < 2; k++)
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(60 + k))) {
+            o->layer = (uint16_t)(2 + k);
+            o->src = k ? sliver : pane;
+            o->xf = px20;
+            o->part = true;
+        }
+    zm_np_ops(f, np, zm_turn(39.4, tok::motion_t7Hinge, tok::motion_t7Eye), 256, 1, 0, 1);
+    int64_t both = zm_draw("zm ry-pane frame with subrect-ry", f, out, src, sc);
+    zm_report("ry-pane pane and home sliver", both - np_frame, {5.0, 2.0, 0});
+
+    for (double s : {1.0, 1.11, 1.22})
+        for (int a : {256, 128}) {
+            f.reset(0x000000, "zm", 0, 0, kFrameFull);
+            zm_np_ops(f, np, zm_zoom(s), a, 1, 1, 1, Blend::Copy);
+            snprintf(name, sizeof name, "zm scaled-black %.2f a%d", s, a);
+            zm_report(name + 3, zm_draw(name, f, out, src, sc), {8.0, 3.0, 0});
+        }
+
+    int pitch = h / 9;
+    for (double s : {1.0, 1.05, 1.1})
+        for (int a : {256, 160}) {
+            f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+            for (int i = 0; i < 9; i++) {
+                Rect band{0, i * pitch, w, std::min(h, (i + 1) * pitch)};
+                if (Op* o = f.add(OpKind::Quad, (uint16_t)(16 + i))) {
+                    o->layer = 4;
+                    o->src = band;
+                    o->xf = zm_zoom(s);
+                    o->a = a;
+                    o->part = true;
+                }
+                if (Op* o = f.add(OpKind::Quad, (uint16_t)(28 + i))) {
+                    o->layer = 5;
+                    o->src = band;
+                    o->xf = Xform::at(fx_int(w / 12), 0);
+                    o->a = 256 - a / 2;
+                }
+            }
+            snprintf(name, sizeof name, "zm rowmap-zoom %.2f a%d", s, a);
+            zm_report(name + 3, zm_draw(name, f, out, src, sc), {7.0, 3.0, 0});
+        }
+    printf("zm rowmap-zoom: %u map builds over the runs\n", sc.map_builds);
+
+    int slices = std::max(1, tok::motion_npSlices >> kFxBits);
+    Layer band_np, band_page;
+    std::vector<uint8_t> line = zk_glyphs(w * 2 / 3, std::max(6, pitch * 2 / 5));
+    int line_h = std::max(6, pitch * 2 / 5);
+    f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+    if (Op* o = f.add(OpKind::Quad, 4)) {
+        o->layer = 6;
+        o->src = kScreen;
+    }
+    int64_t leave = zm_draw("zm band-render leave compose", f, out, src, sc);
+    for (int i = 0; i < slices; i++) {
+        Rect band{0, h * i / slices, w, h * (i + 1) / slices};
+        snprintf(name, sizeof name, "zm band-render np band %d of %d", i + 1, slices);
+        int64_t nb = bench(name, kPx, [&] {
+            Canvas c(band_np);
+            c.set_clip(band);
+            np.paint(c);
+        });
+        snprintf(name, sizeof name, "zm band-render page band %d of %d", i + 1, slices);
+        int64_t pb = bench(name, kPx, [&] {
+            Canvas c(band_page);
+            c.set_clip(band);
+            c.ground(band, tok::color_bg);
+            for (int y = 0; y < h; y += pitch)
+                if (y < band.y1 && y + pitch > band.y0)
+                    c.coverage(line.data(), w * 2 / 3, line_h, w / 12, y + pitch / 8, 0xFFFFFF, 256);
+        });
+        snprintf(name, sizeof name, "band-render np band %d with the leave", i + 1);
+        zm_report(name, nb + leave, {14.80, 0, 0});
+        snprintf(name, sizeof name, "band-render np band %d", i + 1);
+        zm_report(name, nb, {0, 8.0, 0});
+        snprintf(name, sizeof name, "band-render page band %d with the leave", i + 1);
+        zm_report(name, pb + leave, {14.80, 0, 0});
+        snprintf(name, sizeof name, "band-render page band %d", i + 1);
+        zm_report(name, pb, {0, 8.0, 0});
+    }
+    printf("zm band-render: synthetic bands (ground, art rows, token text rows), not np_band or move_slice\n");
+
+    {
+        PlateSet ps;
+        Layer pl;
+        std::copy(ps.mask.begin(), ps.mask.end(), pl.mask.begin());
+        Buffer under, cache;
+        for (auto& p : under.pix)
+            p = LiveF::pack(rnd() & 0xFFFFFF);
+        int sa = 205;
+        Surface us = under.surface(), os = out.surface(), cs = cache.surface();
+        scrim(us, cs, 0x000000, sa);
+        Hom ph = Hom::of(ps.h);
+        Rect ink;
+        for (const Rect& b : ps.boxes)
+            ink = ink.unite(xform_bounds(Xform::homography(&ph), b).intersect(kScreen));
+        auto boxes = [&] {
+            for (size_t i = 0; i < std::size(ps.boxes); i++)
+                coverage_homography(pl.surface(), pl.mask.data(), os, ps.boxes[i], ps.h, 0xFFFFFF, ps.alpha[i], false,
+                                    true);
+        };
+        int64_t f0 = bench("zm plate-forms scrim + boxes bilinear", kPx, [&] {
+            scrim(us, os, 0x000000, sa);
+            boxes();
+        });
+        int64_t f1 = bench("zm plate-forms cached scrim + boxes", kPx, [&] {
+            for (int y = ink.y0; y < ink.y1; y++)
+                copy_px(os.px + os.index(ink.x0, y), cs.px + cs.index(ink.x0, y), ink.x1 - ink.x0);
+            boxes();
+        });
+        zm_report("plate-forms form 3 frame", f0, {14.80, 15.68, 0});
+        zm_report("plate-forms forms 1 and 3 frame", f1, {14.80, 15.68, 0});
+        double inv[9];
+        HomographyFx hf;
+        long segs = 0, splits = 0, lit = 0, area = 0;
+        std::vector<int> us16((size_t)w + kHomSpan), vs16((size_t)w + kHomSpan);
+        if (mat3_invert(ps.h, inv) && homography_fx(inv, hf))
+            for (const Rect& b : ps.boxes) {
+                Rect pb = xform_bounds(Xform::homography(&ph), b).intersect(kScreen);
+                if (pb.empty())
+                    continue;
+                int ax = pb.x0 & ~(kHomSpan - 1), n = pb.x1 - ax;
+                for (int y = pb.y0; y < pb.y1; y++) {
+                    splits += homography_span(hf, y, ax, n, us16.data(), vs16.data());
+                    segs += (n + kHomSpan - 1) / kHomSpan;
+                }
+                for (int y = b.y0; y < b.y1; y++)
+                    for (int x = b.x0; x < b.x1; x++) {
+                        area++;
+                        lit += ps.mask[(size_t)y * w + x] != 0;
+                    }
+            }
+        printf("zm plate-forms: %s at %.2f deg, %ld of %ld spans split (%.1f %%), ink %ld of %ld box px (%.1f %%), "
+               "forms 2 and 4 land with the plate's own branch\n",
+               board::kName, ps.deg, splits, segs, segs ? 100.0 * splits / segs : 0.0, lit, area,
+               area ? 100.0 * lit / area : 0.0);
+    }
+
+    {
+        Canvas dc(dialog);
+        dc.ground(kScreen, tok::color_bg);
+        Rect panel{w / 10, h / 3, w * 9 / 10, h * 2 / 3};
+        dc.fill(panel, 0x1F1F1F);
+        zk_text(dc, panel.x0 + w / 20, panel.y0 + h / 30, (panel.x1 - panel.x0) * 3 / 4, std::max(6, h / 30), 0xFFFFFF);
+        Canvas gc(grid);
+        gc.ground(kScreen, tok::color_bg);
+        int cell = w / 4;
+        std::vector<Rect> borders;
+        for (int r = 0; r < h / cell; r++)
+            for (int k = 0; k < 4; k++) {
+                Rect cr{k * cell + 2, r * cell + 2, (k + 1) * cell - 2, (r + 1) * cell - 2};
+                zk_text(gc, cr.x0 + cell / 4, cr.y0 + cell / 4, cell / 2, cell / 2, 0xFFFFFF);
+                borders.push_back(Rect{cr.x0, cr.y0, cr.x1, cr.y0 + 2});
+            }
+        src.refs.push_back(zm_ref(dialog, LayerFmt::Masked));
+        src.refs.push_back(zm_ref(grid, LayerFmt::Masked));
+        src.lists = {borders};
+        uint16_t dlg = (uint16_t)(src.refs.size() - 2), grd = (uint16_t)(src.refs.size() - 1);
+        int sheet = alpha256(tok::motion_sheetScrim), dim = alpha256(tok::motion_dialogScrim);
+        auto under_ops = [&](int a) {
+            f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+            if (Op* o = f.add(OpKind::Quad, 80)) {
+                o->layer = 6;
+                o->src = kScreen;
+            }
+            if (Op* o = f.add(OpKind::Fill, 81)) {
+                o->src = kScreen;
+                o->a = a;
+            }
+        };
+        struct Form {
+            const char* name;
+            int scrim;
+            std::function<void()> ops;
+        };
+        int top = h / 2;
+        const Form forms[] = {
+            {"overlay-ops t12 grow", sheet / 2,
+             [&] {
+                 if (Op* o = f.add(OpKind::Fill, 82)) {
+                     o->src = Rect{0, top + (h - top) / 4, w, h};
+                     o->rgb = 0x1F1F1F;
+                 }
+                 for (int i = 0; i < 6; i++)
+                     if (Op* o = f.add(OpKind::Quad, (uint16_t)(83 + i))) {
+                         o->layer = 7;
+                         o->src = Rect{0, i * pitch, w, (i + 1) * pitch};
+                         o->xf = Xform::at(0, fx_int(top + i * pitch / 2 - i * pitch));
+                         o->a = 192;
+                     }
+             }},
+            {"overlay-ops t13 slide", dim / 2,
+             [&] {
+                 if (Op* o = f.add(OpKind::Quad, 90)) {
+                     o->layer = dlg;
+                     o->src = kScreen;
+                     o->xf = Xform::at(0, fx_int(h / 12));
+                     o->a = 200;
+                 }
+             }},
+            {"overlay-ops jump open", sheet * 3 / 4,
+             [&] {
+                 if (Op* o = f.add(OpKind::Quad, 91)) {
+                     o->layer = grd;
+                     o->src = kScreen;
+                     o->xf = Xform::at(0, fx_int(h / 10));
+                     o->a = 220;
+                 }
+                 if (Op* o = f.add(OpKind::Fill, 92)) {
+                     o->layer = 1;
+                     o->src = kScreen;
+                     o->rgb = 0x808080;
+                     o->a = 200;
+                 }
+             }},
+            {"overlay-ops jump close", sheet / 4, [&] {
+                 if (Op* o = f.add(OpKind::Quad, 91)) {
+                     o->layer = grd;
+                     o->src = kScreen;
+                     o->xf = Xform::at(0, -fx_int(h / 14));
+                     o->a = 96;
+                 }
+             }}};
+        for (size_t k = 0; k < std::size(forms); k++) {
+            const Form& fm = forms[k];
+            int step = 0;
+            under_ops(fm.scrim);
+            fm.ops();
+            snprintf(name, sizeof name, "zm %s motion", fm.name);
+            int64_t moving = zm_draw(name, f, out, src, sc, kScreen, [&] { f.ops[1].a = fm.scrim + (step++ & 1); });
+            f.ops[1].a = fm.scrim;
+            snprintf(name, sizeof name, "zm %s rest", fm.name);
+            int64_t rest = zm_draw(name, f, out, src, sc);
+            bool fused = sc.scrim_seen.page == page.surface().px;
+            snprintf(name, sizeof name, "%s frame", fm.name);
+            zm_report(name, moving, {14.80, 15.68, 0});
+            snprintf(name, sizeof name, "%s at rest", fm.name);
+            zm_report(name, rest, {14.80, 15.68, 0});
+            printf("zm %s: page and scrim fused %s, cache builds %u hits %u\n", fm.name, fused ? "yes" : "no",
+                   sc.scrim_builds, sc.scrim_hits);
+            if (k == 0)
+                zm_report("overlay-ops t12 scrim panel and rows", moving, {10.0, 0, 0});
+        }
+    }
+
+    {
+        int side = std_px(tok::qpTile), x0 = w / 8, y0 = h / 3;
+        Rect r{x0, y0, x0 + side, y0 + side};
+        Canvas tc(tile);
+        tc.ground(kScreen, tok::color_bg);
+        std::vector<uint32_t> rgb((size_t)side * side);
+        noise(rgb.data(), rgb.size());
+        tc.blit(Image::from_portrait(rgb.data(), side, side), x0, y0);
+        src.refs.push_back(zm_ref(tile, LayerFmt::Opaque));
+        uint16_t tl = (uint16_t)(src.refs.size() - 1);
+        TiltPose pose = tilt_pose(0.95, 0.95, 17.19, to_px(tok::qpTiltDepth) / 65536.0);
+        double t[9];
+        tilt_matrix(pose, 1.0, x0 + side / 2.0, y0 + side / 2.0, to_px(tok::motion_perspective) / 65536.0, t);
+        for (Sample smp : {Sample::Linear, Sample::Nearest}) {
+            f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+            const Hom* th = f.homography(t);
+            if (Op* o = f.add(OpKind::Quad, 1)) {
+                o->layer = tl;
+                o->src = r;
+                o->xf = Xform::homography(th);
+                o->sample = smp;
+            }
+            snprintf(name, sizeof name, "zm tile-tilt %s", smp == Sample::Linear ? "bilinear" : "nearest");
+            zm_report(name + 3, zm_draw(name, f, out, src, sc, r), {5.0, 3.0, 0});
+        }
+    }
+}
 #endif
 
 bool saver_font(const std::string& file, std::vector<uint8_t>& ttf, stbtt_fontinfo& font)
@@ -3297,6 +3786,12 @@ int main(int argc, char** argv)
             printf("gfxbench zk %dx%d, %d px, median of %d runs\n", kPortraitW, kPortraitH, kPx, kRuns);
             cpu_clock();
             zk_forms();
+            return 0;
+        }
+        if (!strcmp(argv[i], "zm")) {
+            printf("gfxbench zm %dx%d, %d px, median of %d runs\n", kPortraitW, kPortraitH, kPx, kRuns);
+            cpu_clock();
+            zm_forms();
             return 0;
         }
 #endif

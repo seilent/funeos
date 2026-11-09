@@ -1,4 +1,6 @@
 #pragma once
+#include <bitset>
+
 #include "../gfx/glcmd.h"
 #include "frame.h"
 
@@ -19,9 +21,12 @@ struct GlSources {
 
 enum class GlLowered { Ok, Cap, Missing, Flatten, Paint, Hold };
 
+using GlStale = std::bitset<Frame::kOps>;
+
 GlRect gl_sub(const Op& o, const GlSrc& s);
 void gl_quad(const double* fwd, const GlSrc& s, const GlRect& sub, float* m);
 GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out,
-                   uint64_t* stale = nullptr);
+                   GlStale* stale = nullptr);
+void gl_mark_stale(Frame& f, const GlStale& stale);
 
 }

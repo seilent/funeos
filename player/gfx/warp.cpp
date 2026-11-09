@@ -8,14 +8,15 @@
 
 namespace fd {
 
-void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows)
+void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam_px)
 {
     fx c = cos_deg(angle_deg), sn = sin_deg(angle_deg);
+    int64_t lift = c + (int64_t)(cam_px - hinge_px) * sn / d_px;
     for (int x = 0; x < kPortraitW; x++) {
         WarpRow& r = rows[kPortraitW - 1 - x];
         int X = x - hinge_px;
-        int64_t den = c - (int64_t)X * sn / d_px;
-        if (den <= 0) {
+        int64_t den = c - (int64_t)(x - cam_px) * sn / d_px;
+        if (lift <= 0 || den <= 0) {
             r.src = -1;
             continue;
         }
@@ -26,7 +27,7 @@ void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows)
             continue;
         }
         r.src = kPortraitW - 1 - sx;
-        r.step = (fx)(((int64_t)c << kFxBits) / den);
+        r.step = (fx)((lift << kFxBits) / den);
     }
 }
 
@@ -93,6 +94,13 @@ int row_span(int w, int lw, fx step)
         return w;
     int64_t lim = ((int64_t)lw << kFxBits) - kHalf;
     return (int)std::clamp<int64_t>((lim + step - 1) / step, 0, w);
+}
+
+int run_from(uint32_t to, uint32_t acc, uint32_t step, int n)
+{
+    if (to <= acc)
+        return 0;
+    return (int)std::min<uint32_t>((to - acc + step - 1) / step, (uint32_t)n);
 }
 
 }
@@ -206,6 +214,113 @@ void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* r
                 go([&](T v) { return blend565(g, v, a); });
         } else
             go([&](T v) { return F::blend(g, v, a); });
+    }
+}
+
+void turn_cols(const WarpRow* rows, int w, int h, int eye, int tx, int ty, TurnCol* cols)
+{
+    for (int x = 0; x < w; x++) {
+        TurnCol& k = cols[x];
+        k = TurnCol{};
+        int ri = w - 1 - x + tx;
+        if (ri < 0 || ri >= w || rows[ri].src < 0)
+            continue;
+        const WarpRow& r = rows[ri];
+        EyeRun e = shift_run(eye_run(h, r.step, eye), h, r.step, ty);
+        if (e.n <= 0)
+            continue;
+        k.src = (int16_t)(w - 1 - r.src);
+        k.y0 = (int16_t)e.y0;
+        k.n = (int16_t)e.n;
+        k.acc = e.acc;
+        k.step = (uint32_t)r.step;
+    }
+}
+
+template <class F, class L>
+void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, uint32_t key, Rect part,
+               const SurfaceT<F, L>& dst, Rect clip, const TurnCol* cols, int a, TurnCol* work)
+{
+    static_assert(!std::is_same_v<L, Rot>);
+    prof::Scope ps(prof::Warp);
+    using T = typename F::T;
+    part = part.intersect(Rect{ox, oy, ox + src.w, oy + src.h});
+    clip = clip.intersect(dst.rect());
+    if (part.empty() || clip.empty() || a <= 0)
+        return;
+    a = std::min(a, 256);
+    uint32_t p0 = (uint32_t)part.y0 << kFxBits, p1 = (uint32_t)part.y1 << kFxBits;
+    int x0 = clip.x1, x1 = clip.x0, y0 = clip.y1, y1 = clip.y0;
+    for (int x = clip.x0; x < clip.x1; x++) {
+        const TurnCol& k = cols[x];
+        TurnCol& o = work[x];
+        o.n = 0;
+        if (k.n <= 0 || k.src < part.x0 || k.src >= part.x1)
+            continue;
+        int lo = 0, hi = k.n;
+        if (k.step) {
+            lo = run_from(p0, k.acc, k.step, k.n);
+            hi = run_from(p1, k.acc, k.step, k.n);
+        } else if (k.acc < p0 || k.acc >= p1) {
+            continue;
+        }
+        int ya = k.y0 + lo, yb = std::min(k.y0 + hi, clip.y1);
+        if (ya < clip.y0) {
+            lo += clip.y0 - ya;
+            ya = clip.y0;
+        }
+        if (ya >= yb)
+            continue;
+        o.src = (int16_t)(k.src - ox);
+        o.y0 = (int16_t)ya;
+        o.n = (int16_t)(yb - ya);
+        o.acc = k.acc + (uint32_t)lo * k.step - ((uint32_t)oy << kFxBits);
+        o.step = k.step;
+        x0 = std::min(x0, x);
+        x1 = std::max(x1, x + 1);
+        y0 = std::min(y0, ya);
+        y1 = std::max(y1, yb);
+    }
+    if (x0 >= x1)
+        return;
+    size_t stride = src.stride;
+    const T* sp = src.px;
+    auto run = [&](auto px) {
+        for (int y = y0; y < y1; y++) {
+            T* d = dst.row(y);
+            for (int x = x0; x < x1; x++) {
+                TurnCol& k = work[x];
+                if ((uint32_t)(y - k.y0) >= (uint32_t)k.n)
+                    continue;
+                size_t at = (size_t)(k.acc >> kFxBits) * stride + (size_t)k.src;
+                k.acc += k.step;
+                px(d[x], at);
+            }
+        }
+    };
+    T kp = F::pack(key);
+    if (!mask) {
+        if (a >= 256) {
+            run([&](T& d, size_t at) { d = sp[at]; });
+        } else if constexpr (std::is_same_v<F, R565>) {
+            int k5 = alpha5(a);
+            run([&](T& d, size_t at) { d = lerp565(d, sp[at], k5); });
+        } else {
+            run([&](T& d, size_t at) { d = F::blend(d, sp[at], a); });
+        }
+    } else if constexpr (std::is_same_v<F, R565>) {
+        int k5 = alpha5(a);
+        run([&](T& d, size_t at) {
+            int m = mask[at];
+            if (m)
+                d = m >= 255 && a >= 256 ? sp[at] : over_ground5(d, sp[at], m, kp, k5);
+        });
+    } else {
+        run([&](T& d, size_t at) {
+            int m = mask[at];
+            if (m)
+                d = m >= 255 && a >= 256 ? sp[at] : over_ground256(d, sp[at], m, kp, a);
+        });
     }
 }
 
@@ -707,6 +822,10 @@ template void swivel<X888, Rows>(const SR&, const SR&, const uint8_t*, const SR&
                                  bool);
 
 template void warp<R565, Rows>(const S16&, const S16&, const WarpRow*, uint32_t, int, bool, int, int, int);
+template void warp_part<R565, Rows>(const S16&, int, int, const uint8_t*, uint32_t, Rect, const S16&, Rect,
+                                    const TurnCol*, int, TurnCol*);
+template void warp_part<X888, Rows>(const SR&, int, int, const uint8_t*, uint32_t, Rect, const SR&, Rect,
+                                    const TurnCol*, int, TurnCol*);
 template void project<R565, Rows>(const S16&, const uint8_t*, Rect, const S16&, Rect, const Projection&, uint32_t, int);
 template void project_sprite<R565, Rows>(const S16&, const uint8_t*, Rect, const Projection&, uint32_t,
                                          SpriteT<R565, Rows>&);

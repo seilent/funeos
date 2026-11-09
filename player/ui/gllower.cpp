@@ -121,7 +121,7 @@ struct Lower {
     const FrameSources& fs;
     const GlSources& s;
     GlFrameCmd& c;
-    uint64_t stale = 0;
+    GlStale stale;
     GlLowered r = GlLowered::Ok;
 
     GlDraw* add()
@@ -171,7 +171,7 @@ struct Lower {
                         r = GlLowered::Missing;
                         return;
                     }
-                    leaf(i, q, gm, dx, dy, ga, oc, sclip);
+                    leaf(i, i, q, gm, dx, dy, ga, oc, sclip);
                 }
                 continue;
             }
@@ -179,14 +179,15 @@ struct Lower {
                 r = GlLowered::Paint;
                 return;
             }
+            int from = i;
             if (o.kind == OpKind::Quad && o.sample == Sample::Nearest)
                 while (i + 1 < i1 && joins(f.ops[i + 1], o))
                     o.src = o.src.unite(f.ops[++i].src);
-            leaf(i, o, gm, dx, dy, ga, clip, sclip);
+            leaf(from, i, o, gm, dx, dy, ga, clip, sclip);
         }
     }
 
-    void leaf(int at, const Op& o, const double* gm, fx dx, fx dy, int ga, Rect clip, Rect sclip)
+    void leaf(int from, int at, const Op& o, const double* gm, fx dx, fx dy, int ga, Rect clip, Rect sclip)
     {
         if (o.a <= 0)
             return;
@@ -194,6 +195,30 @@ struct Lower {
         Rect dc = mapped(gm, oc).intersect(sclip).intersect(kScreen);
         if (dc.empty())
             return;
+        if (o.kind == OpKind::Fill && o.layer) {
+            const Rect* rs = nullptr;
+            int nr = 0;
+            if (!fs.rects(o.layer, rs, nr)) {
+                r = GlLowered::Missing;
+                return;
+            }
+            Rect rr = shifted(o.src, dx, dy);
+            for (int k = 0; k < nr && r == GlLowered::Ok; k++) {
+                Rect rk = shifted(rs[k], dx, dy).intersect(rr);
+                Rect dk = dc.intersect(mapped(gm, rk));
+                if (rk.empty() || dk.empty())
+                    continue;
+                GlDraw* g = add();
+                if (!g)
+                    return;
+                g->op = GlOp::Fill;
+                g->color = 0xFF000000u | (o.rgb & 0xFFFFFF);
+                g->alpha = (uint32_t)times(ga, o.a);
+                g->clip = gl_of(dk);
+                rect_matrix(gm, rk, g->m);
+            }
+            return;
+        }
         if (o.kind == OpKind::Fill) {
             Rect rr = shifted(o.src, dx, dy);
             dc = dc.intersect(mapped(gm, rr));
@@ -219,8 +244,13 @@ struct Lower {
             r = GlLowered::Hold;
             return;
         }
-        if (src.stale && at < 64)
-            stale |= 1ull << at;
+        if (src.stale)
+            stale.set((size_t)from);
+        for (int k = from + 1; k <= at; k++) {
+            GlSrc joined;
+            if (s.source(f.ops[k], joined) && joined.stale)
+                stale.set((size_t)k);
+        }
         GlRect sub;
         double fw[9];
         if (o.kind == OpKind::Strip) {
@@ -295,7 +325,7 @@ void gl_quad(const double* fwd, const GlSrc& s, const GlRect& sub, float* m)
     gl_homography(m, h, kPortraitW, kPortraitH);
 }
 
-GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out, uint64_t* stale)
+GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out, GlStale* stale)
 {
     out = GlFrameCmd{};
     out.ground = f.ground & 0xFFFFFF;
@@ -308,6 +338,13 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
     if (stale)
         *stale = l.stale;
     return l.r;
+}
+
+void gl_mark_stale(Frame& f, const GlStale& stale)
+{
+    for (int i = 0; i < f.n; i++)
+        if (stale[(size_t)i])
+            f.ops[i].version ^= 0x80000000u;
 }
 
 }

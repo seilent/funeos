@@ -160,6 +160,39 @@ constexpr const char* kListsNone = "now playing saved";
 
 extern std::atomic<uint32_t> g_snapshot_check_fails;
 
+enum class OpFamily : uint8_t { Home, HomeItems, Move, MoveBands, MoveLeaveBands, Np, Overlay, Hud, Count };
+
+struct OpIds {
+    uint16_t first = 0, count = 0;
+
+    constexpr uint16_t end() const { return (uint16_t)(first + count); }
+    constexpr bool has(uint16_t id) const { return id >= first && id < end(); }
+    constexpr bool apart(OpIds o) const { return end() <= o.first || o.end() <= first; }
+};
+
+inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},  {16, 64}, {2, 14},  {16, 12},
+                                                       {28, 12}, {40, 40}, {80, 48}, {128, 32}};
+inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud};
+inline constexpr OpFamily kMoveOps[] = {OpFamily::Move, OpFamily::MoveBands, OpFamily::MoveLeaveBands,
+                                        OpFamily::Np,   OpFamily::Overlay,   OpFamily::Hud};
+
+constexpr OpIds op_ids(OpFamily f) { return kOpIds[(int)f]; }
+
+template <size_t N> constexpr bool op_ids_apart(const OpFamily (&fs)[N])
+{
+    for (size_t i = 0; i < N; i++) {
+        if (op_ids(fs[i]).count > Frame::kOps)
+            return false;
+        for (size_t j = i + 1; j < N; j++)
+            if (!op_ids(fs[i]).apart(op_ids(fs[j])))
+                return false;
+    }
+    return true;
+}
+
+static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps),
+              "the op id blocks of one frame do not overlap and each fits the op cap");
+
 class App {
 public:
     App(Fonts& fonts, TileCache& tiles);
@@ -414,9 +447,10 @@ public:
     uint32_t behind_passes() const { return behind_passes_; }
     static constexpr uint16_t kMoveLeaveGround = 2, kMoveGround = 3, kMoveLeave = 4,
                               kMoveLeaveChrome = 5, kMoveHome = 6, kMoveArrive = 7, kMoveTile = 8, kMoveChrome = 9,
-                              kMoveWord = 10, kMoveZoom = 11, kMoveLeaveWord = 12, kMoveFade = 13, kMoveBand = 16,
-                              kMoveLeaveBand = 28,
-                              kMoveNpPane = 15, kMoveNpPeek = 40, kMoveNpBand = 41;
+                              kMoveWord = 10, kMoveZoom = 11, kMoveLeaveWord = 12, kMoveFade = 13,
+                              kMoveBand = op_ids(OpFamily::MoveBands).first,
+                              kMoveLeaveBand = op_ids(OpFamily::MoveLeaveBands).first, kMoveNpPane = 15,
+                              kMoveNpPeek = op_ids(OpFamily::Np).first, kMoveNpBand = kMoveNpPeek + 1;
     uint32_t move_renders() const { return move_renders_; }
     uint32_t move_slices() const { return move_slices_; }
     int64_t move_shown_at() const { return mv_.shown; }
@@ -1750,7 +1784,7 @@ private:
         bool lost = false, moved = false;
     };
     enum class GpuTry : uint8_t { Ok, Stale, Hold, Cap, Paint, Slot, Gone, Moved };
-    GpuTry gpu_try(Frame& f, const FrameSources& src, Presenter& p, FramePrep& prep, uint64_t& stale);
+    GpuTry gpu_try(Frame& f, const FrameSources& src, Presenter& p, FramePrep& prep, GlStale& stale);
     void gpu_count(GpuTry r);
     void gpu_uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget);
     bool gpu_upload(Presenter& p, uint16_t id, GpuLayer& l, int64_t& budget);

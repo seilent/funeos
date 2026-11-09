@@ -134,6 +134,14 @@ Pix key_blend(Pix d, Pix v, int m, Pix k, int a)
         return over_ground256(d, v, m, k, a);
 }
 
+Pix tint_blend(Pix d, Pix c, int a)
+{
+    if constexpr (std::is_same_v<LiveF, R565>)
+        return lerp565(d, c, alpha5(a));
+    else
+        return LiveF::blend(d, c, a);
+}
+
 constexpr double kEdge = 1e-9;
 
 void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip)
@@ -147,10 +155,15 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip)
         return;
     double m[9];
     o.xf.inverse(m);
-    Pix key = LiveF::pack(l.key);
+    Pix key = LiveF::pack(l.key), tint = LiveF::pack(o.rgb);
     uint32_t kc = LiveF::unpack(key);
-    bool masked = l.fmt == LayerFmt::Masked && l.mask;
-    auto cover = [&](int i, int j) { return masked ? (int)l.mask[l.s.index(i - l.ox, j - l.oy)] : 255; };
+    bool masked = l.fmt == LayerFmt::Masked && l.mask, tinted = l.fmt == LayerFmt::Cover;
+    auto cover = [&](int i, int j) {
+        if (tinted)
+            return l.mask ? (int)l.mask[l.s.index(i - l.ox, j - l.oy)]
+                          : (int)(LiveF::unpack(l.s.at(i - l.ox, j - l.oy)) >> 8 & 255);
+        return masked ? (int)l.mask[l.s.index(i - l.ox, j - l.oy)] : 255;
+    };
     auto texel = [&](int i, int j, uint32_t& c) -> int {
         if (i < src.x0 || i >= src.x1 || j < src.y0 || j >= src.y1) {
             c = kc;
@@ -197,7 +210,10 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip)
             if (cov <= 0)
                 continue;
             Pix& d = t.s.at(x, y);
-            d = key_blend(d, px, cov, key, o.a);
+            if (tinted)
+                d = tint_blend(d, tint, (cov + 1) * o.a >> 8);
+            else
+                d = key_blend(d, px, cov, key, o.a);
             if (t.m) {
                 size_t mi = t.s.index(x, y);
                 t.m[mi] = cover8(t.m[mi], (o.a * cov + 127) / 255);
@@ -206,6 +222,13 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip)
 }
 
 }
+
+struct FrameWalks {
+    Walk prev, next;
+};
+
+FrameScratch::FrameScratch() = default;
+FrameScratch::~FrameScratch() = default;
 
 int frame_group_end(const Frame& f, int i, int i1)
 {
@@ -266,6 +289,115 @@ Rect preimage(const Op& q, Rect r)
 }
 
 constexpr bool kMipRows = std::is_same_v<LiveL, Rows> && std::is_same_v<MipT<LiveF>, LiveF>;
+constexpr bool kRowsLayout = std::is_same_v<LiveL, Rows>;
+
+const WarpRow* rows_of(FrameScratch& sc, const Xform& xf)
+{
+    if (sc.rows.size() != (size_t)kPortraitW || sc.rows_angle != xf.angle || sc.rows_hinge != xf.hinge ||
+        sc.rows_d != xf.d || sc.rows_cam != xf.camera()) {
+        sc.rows.resize(kPortraitW);
+        turnstile_rows(xf.angle, xf.hinge, xf.d, sc.rows.data(), xf.camera());
+        sc.rows_angle = xf.angle;
+        sc.rows_hinge = xf.hinge;
+        sc.rows_d = xf.d;
+        sc.rows_cam = xf.camera();
+        sc.row_builds++;
+    }
+    return sc.rows.data();
+}
+
+const TurnCol* turn_of(FrameScratch& sc, const Xform& xf, int w, int h)
+{
+    if (sc.turn.size() != (size_t)w || sc.turn_w != w || sc.turn_h != h || sc.turn_xf != xf) {
+        const WarpRow* rows = rows_of(sc, xf);
+        sc.turn.resize((size_t)w);
+        turn_cols(rows, w, h, xf.eye, xf.x >> kFxBits, xf.y >> kFxBits, sc.turn.data());
+        sc.turn_xf = xf;
+        sc.turn_w = w;
+        sc.turn_h = h;
+        sc.turn_builds++;
+    }
+    if (sc.work.size() < (size_t)w)
+        sc.work.resize((size_t)w);
+    return sc.turn.data();
+}
+
+void maps_of(FrameScratch& sc, fx scale, fx tx, fx ty, int w, int h)
+{
+    if (sc.map_x.size() != (size_t)w || sc.map_y.size() != (size_t)h || sc.map_scale != scale || sc.map_x0 != tx ||
+        sc.map_y0 != ty) {
+        sc.map_x.resize((size_t)w);
+        sc.map_y.resize((size_t)h);
+        scale_taps(sc.map_x.data(), w, tx, scale);
+        scale_taps(sc.map_y.data(), h, ty, scale);
+        sc.map_scale = scale;
+        sc.map_x0 = tx;
+        sc.map_y0 = ty;
+        sc.map_builds++;
+    }
+}
+
+bool hom_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c)
+{
+    if constexpr (!kRowsLayout) {
+        return false;
+    } else {
+        bool tinted = l.fmt == LayerFmt::Cover, opaque = l.fmt == LayerFmt::Opaque;
+        if (!tinted && !(opaque && q.a >= 256))
+            return false;
+        double fw[9], h[9];
+        q.xf.forward(fw);
+        const double at[9] = {1, 0, (double)l.ox, 0, 1, (double)l.oy, 0, 0, 1};
+        mat3_mul(fw, at, h);
+        Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+        Rect p{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
+        bool near = q.sample == Sample::Nearest;
+        if (s.empty() || c.empty())
+            return true;
+        if (tinted)
+            coverage_homography(l.s, l.mask, t.s, p, c, h, q.rgb, q.a, near, true);
+        else
+            image_homography(l.s, p, t.s, c, h, near);
+        return true;
+    }
+}
+
+bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc)
+{
+    const Xform& xf = q.xf;
+    if (xf.swivel || q.sample != Sample::Nearest)
+        return false;
+    bool masked = l.fmt == LayerFmt::Masked && l.mask;
+    if (!masked && l.fmt != LayerFmt::Opaque)
+        return false;
+    Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+    if (xf.angle != 0) {
+        if constexpr (!kRowsLayout) {
+            return false;
+        } else {
+            bool px_whole = (xf.x & (kOne - 1)) == 0 && (xf.y & (kOne - 1)) == 0;
+            if (xf.d <= 0 || !xf.front() || xf.scale != kOne || !px_whole || t.s.w != kPortraitW ||
+                t.s.h != kPortraitH)
+                return false;
+            const TurnCol* cols = turn_of(sc, xf, t.s.w, t.s.h);
+            warp_part(l.s, l.ox, l.oy, masked ? l.mask : nullptr, l.key, s, t.s, c, cols, q.a, sc.work.data());
+            return true;
+        }
+    }
+    if (xf.scale <= 0)
+        return false;
+    Rect p{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
+    fx tx = xf.x + xf.scale * l.ox, ty = xf.y + xf.scale * l.oy;
+    if (!masked && q.blend == Blend::Copy) {
+        copy_scaled_toward(l.s, p, t.s, c, xf.scale, tx, ty, q.rgb, q.a);
+        return true;
+    }
+    if (!masked)
+        return false;
+    maps_of(sc, xf.scale, tx, ty, t.s.w, t.s.h);
+    blend_scaled_maps(l.s, l.mask, p, t.s, c, sc.map_x.data(), sc.map_y.data(), l.key, q.a, true);
+    return true;
+}
 
 bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t, Rect clip, FrameScratch& sc)
 {
@@ -273,9 +405,19 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
         return false;
     const Xform& xf = q.xf;
     Rect c = clip.intersect(t.clip).intersect(t.s.rect());
+    if (xf.hom)
+        return hom_quad(q, l, t, c);
+    if (q.part && part_quad(q, l, t, c, sc))
+        return true;
+    if (l.fmt == LayerFmt::Cover && xf.angle == 0 && !xf.swivel && xf.scale > 0 && q.sample == Sample::Nearest) {
+        Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+        coverage_rect(l.s, l.mask, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, xf.scale,
+                      xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.rgb, q.a, true);
+        return true;
+    }
     if (l.fmt == LayerFmt::Mip) {
         if constexpr (kMipRows) {
-            if (!l.mip || xf.swivel || xf.eye || xf.d <= 0)
+            if (!l.mip || xf.swivel || xf.eye || xf.d <= 0 || (xf.angle != 0 && xf.camera() != xf.hinge))
                 return false;
             MipLayer ink = *l.mip;
             ink.l0.src = ink.l0.src.intersect(q.src);
@@ -307,10 +449,8 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     bool whole = l.ox == 0 && l.oy == 0 && l.s.w == t.s.w && l.s.h == t.s.h && t.s.w == kPortraitW &&
                  same_rect(q.src.intersect(have), have) && same_rect(c, full);
     if (first && whole && l.fmt == LayerFmt::Opaque && q.sample == Sample::Nearest && xf.angle != 0 && !xf.swivel &&
-        xf.d > 0 && cos_deg(xf.angle) > 0 && xf.scale == kOne && px_whole) {
-        sc.rows.resize(kPortraitW);
-        turnstile_rows(xf.angle, xf.hinge, xf.d, sc.rows.data());
-        warp(l.s, t.s, sc.rows.data(), f.ground, q.a, true, xf.eye, xf.x >> kFxBits, xf.y >> kFxBits);
+        xf.d > 0 && xf.front() && xf.scale == kOne && px_whole) {
+        warp(l.s, t.s, rows_of(sc, xf), f.ground, q.a, true, xf.eye, xf.x >> kFxBits, xf.y >> kFxBits);
         return true;
     }
     return false;
@@ -324,6 +464,47 @@ Surface surface_of(Pix* px, int w, int h)
     s.h = h;
     s.stride = std::is_same_v<LiveL, Rot> ? h : w;
     return s;
+}
+
+bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt& t, Rect oc, Rect nc, fx dx, fx dy,
+                FrameScratch& sc)
+{
+    Rect have{0, 0, l.s.w, l.s.h};
+    if (t.m || n.kind != OpKind::Fill || n.layer || l.fmt != LayerFmt::Opaque || !q.xf.plain() || q.xf.swivel ||
+        q.xf.x || q.xf.y || q.a < 256 || q.sample != Sample::Nearest || l.ox || l.oy || l.s.w != t.s.w ||
+        l.s.h != t.s.h || LiveF::pack(l.key) != LiveF::pack(f.ground) || !same_rect(q.src.intersect(have), have) ||
+        !same_rect(oc, nc))
+        return false;
+    Rect r = oc.intersect(t.clip).intersect(t.s.rect());
+    if (!same_rect(shift(n.src, dx, dy).intersect(r), r))
+        return false;
+    sc.scrim_used = true;
+    if (r.empty())
+        return true;
+    FrameScratch::ScrimKey k{l.s.px, q.version, l.gen, n.rgb, n.a};
+    size_t area = (size_t)t.s.w * t.s.h;
+    if constexpr (kRowsLayout) {
+        bool held = sc.scrim_held == k && sc.scrim.size() == area;
+        if (!held && sc.scrim_seen == k) {
+            sc.scrim.resize(area);
+            Surface cs = surface_of(sc.scrim.data(), t.s.w, t.s.h);
+            scrim(l.s, cs, cs.rect(), n.rgb, n.a, false);
+            sc.scrim_held = k;
+            sc.scrim_builds++;
+            held = true;
+        } else if (held) {
+            sc.scrim_hits++;
+        }
+        sc.scrim_seen = k;
+        if (held) {
+            Surface cs = surface_of(sc.scrim.data(), t.s.w, t.s.h);
+            for (int y = r.y0; y < r.y1; y++)
+                copy_px(t.s.px + t.s.index(r.x0, y), cs.px + cs.index(r.x0, y), r.x1 - r.x0);
+            return true;
+        }
+    }
+    scrim(l.s, t.s, r, n.rgb, n.a, false);
+    return true;
 }
 
 Op group_quad(const Op& o, fx dx, fx dy)
@@ -417,6 +598,12 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             Op q = o;
             q.xf.x += dx;
             q.xf.y += dy;
+            if (i == first && i + 1 < i1 &&
+                page_scrim(f, q, lr, f.ops[i + 1], t, oc, shift(f.ops[i + 1].clip, dx, dy).intersect(clip), dx, dy,
+                           sc)) {
+                i++;
+                continue;
+            }
             if (run_quad(f, i == first, q, lr, t, oc, sc))
                 continue;
             ok = false;
@@ -437,6 +624,17 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             continue;
         }
         c.set_clip(oc.intersect(t.clip));
+        if (o.kind == OpKind::Fill && o.layer) {
+            const Rect* rs = nullptr;
+            int nr = 0;
+            if (!src.rects(o.layer, rs, nr)) {
+                ok = false;
+                continue;
+            }
+            for (int k = 0; k < nr; k++)
+                c.blend(shift(rs[k], dx, dy).intersect(r), o.rgb, o.a);
+            continue;
+        }
         if (o.kind == OpKind::Fill) {
             c.blend(r, o.rgb, o.a);
             continue;
@@ -497,7 +695,7 @@ bool Op::same(const Op& o) const
 {
     return kind == o.kind && id == o.id && layer == o.layer && same_rect(src, o.src) && same_rect(bounds, o.bounds) &&
            xf == o.xf && a == o.a && same_rect(clip, o.clip) && sample == o.sample && blend == o.blend &&
-           rgb == o.rgb && frozen == o.frozen && level == o.level;
+           rgb == o.rgb && frozen == o.frozen && part == o.part && level == o.level;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }
@@ -506,7 +704,8 @@ bool frame_over_scratch(const Frame& f) { return over_scratch(f, 0, f.n, 0, 0, k
 
 size_t FrameScratch::bytes() const
 {
-    size_t n = rows.capacity() * sizeof(WarpRow);
+    size_t n = rows.capacity() * sizeof(WarpRow) + (turn.capacity() + work.capacity()) * sizeof(TurnCol) +
+               (map_x.capacity() + map_y.capacity()) * sizeof(int) + scrim.capacity() * sizeof(Pix);
     for (const Level& l : lv)
         n += l.px.capacity() * sizeof(Pix) + l.m.capacity();
     if (mip)
@@ -522,17 +721,32 @@ void FrameScratch::release()
         std::vector<uint8_t>().swap(l.m);
     }
     std::vector<WarpRow>().swap(rows);
+    std::vector<TurnCol>().swap(turn);
+    std::vector<TurnCol>().swap(work);
+    std::vector<int>().swap(map_x);
+    std::vector<int>().swap(map_y);
+    drop_scrim();
+    rows_d = turn_w = turn_h = 0;
+    map_scale = 0;
     mip.reset();
 }
 
-Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src)
+void FrameScratch::drop_scrim()
+{
+    std::vector<Pix>().swap(scrim);
+    scrim_held = scrim_seen = ScrimKey{};
+}
+
+namespace {
+
+Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Walk& pws, Walk& nws)
 {
     if (prev.n == 0 || prev.ground != next.ground || (next.flags & kFrameFull) || prev.over_cap || next.over_cap ||
         prev.over_depth || next.over_depth || prev.phase != next.phase || prev.over != next.over ||
         (prev.flags & ~kFrameFull) != (next.flags & ~kFrameFull) || frame_over_scratch(prev) ||
         frame_over_scratch(next))
         return kScreen;
-    Walk pws, nws;
+    pws.nl = pws.ng = nws.nl = nws.ng = 0;
     Walk* pw = &pws;
     Walk* nw = &nws;
     if (!walk(prev, pws) || !walk(next, nws))
@@ -568,7 +782,7 @@ Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src)
             if (no.kind == OpKind::Quad && no.bounds.empty() && src.damage(no.layer, po.version, no.version, r)) {
                 Rect b = sampled(no, r.intersect(no.src));
                 d = d.unite(chain(next, b.intersect(no.clip), e.groups, e.depth));
-            } else if (no.kind != OpKind::Fill) {
+            } else if (no.kind != OpKind::Fill || no.layer) {
                 d = d.unite(p->b).unite(e.b);
             }
         }
@@ -595,6 +809,21 @@ Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src)
     return d.intersect(kScreen);
 }
 
+}
+
+Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src)
+{
+    Walk pws, nws;
+    return damage_of(prev, next, src, pws, nws);
+}
+
+Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, FrameScratch& sc)
+{
+    if (!sc.walks)
+        sc.walks = std::make_unique<FrameWalks>();
+    return damage_of(prev, next, src, sc.walks->prev, sc.walks->next);
+}
+
 bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc)
 {
     ground_rows(f, c, src);
@@ -603,7 +832,10 @@ bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch
     while (first < f.n && f.ops[first].kind == OpKind::End)
         first++;
     bool ok = true;
+    sc.scrim_used = false;
     draw_range(f, 0, f.n, t, 0, 0, kScreen, src, sc, 0, 0, first, ok);
+    if (!sc.scrim_used)
+        sc.drop_scrim();
     return ok;
 }
 

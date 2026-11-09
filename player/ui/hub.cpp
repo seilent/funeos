@@ -1281,10 +1281,12 @@ void Hub::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 Rect Hub::update(Canvas& c, int64_t now)
 {
     ListView& pane = panes_[pivot_];
-    bool content = pane.animating(now) || pane.animating(drawn_at_) || retry_ || pane.offset() != drawn_off_ ||
-                   scan_stale(now);
+    bool stale = scan_stale(now);
+    bool content = pane.animating(now) || pane.animating(drawn_at_) || retry_ || pane.offset() != drawn_off_ || stale;
+    rows_drew_ = false;
     if (dirty_) {
         render(c, now, 0, false);
+        rows_rest(now);
         return kScreen;
     }
     Thumb t = thumb(now);

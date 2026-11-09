@@ -57,6 +57,7 @@ struct FrameRun {
     int64_t last_add, last_end, begin_us;
     uint32_t work_max, iv_max, w_max, late, late20, late_run, late_now;
     uint32_t held, hold_run, hold_now, gpuf, cpuf, to_cpu, to_gpu, stale, mixed, shift, fault, begin50, arrivemiss;
+    uint32_t leave_max;
     uint32_t why[kWhys];
     uint32_t bins[3][kBins];
 };
@@ -197,7 +198,7 @@ struct FrameRing {
     }
 
     void frame(const char* k, int64_t t0, int64_t t1, uint32_t from, uint32_t to, bool later, uint32_t period_us,
-               uint8_t flags, uint8_t why, uint32_t misses = 0)
+               uint8_t flags, uint8_t why, uint32_t misses = 0, uint32_t leave_us = 0, uint8_t motion = kMoveNone)
     {
         start();
         int id = intern(k);
@@ -357,19 +358,21 @@ struct FrameRing {
 
     int line(const FrameRun& r, char* b, size_t n) const
     {
-        char pw[16], pi[16], pt[16], mw[16], mi[16], bg[16];
+        char pw[16], pi[16], pt[16], mw[16], mi[16], bg[16], lm[16];
         bool ew, ei, et;
         ms(pw, sizeof pw, p99_of(r, 0, ew));
         ms(pi, sizeof pi, p99_of(r, 1, ei));
         ms(pt, sizeof pt, p99_of(r, 2, et));
         ms(mw, sizeof mw, r.work_max);
         ms(mi, sizeof mi, r.iv_max);
+        ms(lm, sizeof lm, r.leave_max);
         const char* edge = " (bin upper edge)";
         int k = snprintf(b, n,
                          "funeos: frames %s run %u: %u frames, p99 work %s ms%s, p99 interval %s ms%s, p99 w %s ms%s, "
-                         "max work %s ms, max interval %s ms, late %u, late run %u, late20 %u, npshift %u, dropped %u",
+                         "max work %s ms, max interval %s ms, late %u, late run %u, late20 %u, npshift %u, dropped %u, "
+                         "leave max %s ms",
                          names[r.label], r.num, r.n, pw, ew ? "" : edge, pi, ei ? "" : edge, pt, et ? "" : edge, mw,
-                         mi, r.late, r.late_run, r.late20, r.shift, dropped);
+                         mi, r.late, r.late_run, r.late20, r.shift, dropped, lm);
         k = k < 0 ? 0 : (size_t)k >= n ? (int)n - 1 : k;
 #ifdef FD_BOARD_A105
         if (r.begin_us >= 0)
@@ -606,7 +609,8 @@ struct Stats {
     }
 
     void frame(const std::string& k, int64_t t0, int64_t t1, uint32_t from, uint32_t to, bool later,
-               uint32_t period_us, uint32_t shifts, uint32_t misses = 0)
+               uint32_t period_us, uint32_t shifts, uint32_t misses = 0, uint32_t leave_us = 0,
+               uint8_t motion = kMoveNone)
     {
         uint8_t flags = (uint8_t)((shifts != shifts_seen ? (int)kRecShift : 0) | tick_flags), why = tick_why;
         uint32_t missed = misses - misses_seen;
@@ -614,7 +618,7 @@ struct Stats {
         misses_seen = misses;
         tick_flags = tick_why = 0;
         if (log_info_on())
-            ring.frame(k.c_str(), t0, t1, from, to, later, period_us, flags, why, missed);
+            ring.frame(k.c_str(), t0, t1, from, to, later, period_us, flags, why, missed, leave_us, motion);
     }
 
     void loop_end(int64_t now) { ring.loop_end(now, log_info_on()); }

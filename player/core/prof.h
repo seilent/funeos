@@ -54,6 +54,15 @@ enum Sec : uint8_t {
     FrameStrip,
     FrameMip,
     FrameQuad,
+    Leave,
+    GlyphUnion,
+    GlyphBlend,
+    MoveMask,
+    MoveRoom,
+    MoveKeys,
+    WarpWhole,
+    WarpCopy,
+    WarpMask,
     kSecs
 };
 
@@ -68,7 +77,9 @@ inline constexpr const char* kSecName[kSecs] = {"rest", "events", "page", "layer
                                                 "pan_press", "move_words", "move_slice", "move_paint",
                                                 "move_compose", "move_present", "move_touch", "move_retarget",
                                                 "swipe", "move_table", "blend_scaled_maps", "blend_scaled_linear",
-                                                "blend_scaled_rect", "frame_strip", "frame_mip", "frame_quad"};
+                                                "blend_scaled_rect", "frame_strip", "frame_mip", "frame_quad", "leave",
+                                                "glyph_union", "glyph_blend", "move_mask", "move_room", "move_keys",
+                                                "warp_whole", "warp_copy", "warp_mask"};
 inline constexpr const char* kSrcName[kSrcs] = {"input", "timer", "art", "library", "link", "bt"};
 
 struct Acc {

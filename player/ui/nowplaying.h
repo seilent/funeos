@@ -92,6 +92,20 @@ class NowPlaying {
 public:
     enum class Act { None, Back, Queue, Favorite, LyricsSheet, Lyrics, Controls };
     enum WakeBand { kWakeTop, kWakeText, kWakeArt, kWakeTimes, kWakeTitle, kWakeNext, kWakeRings, kWakeBands };
+    enum NpPart {
+        kPartStatus,
+        kPartArtist,
+        kPartAlbum,
+        kPartArt,
+        kPartBar,
+        kPartTimeL,
+        kPartTimeR,
+        kPartTitle,
+        kPartNext,
+        kPartShuffle,
+        kPartRings,
+        kParts
+    };
 
     NowPlaying(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
     void set_player(Player* p) { player_ = p; }
@@ -106,6 +120,11 @@ public:
     void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg,
                 NpParts parts = {}, Rect band = kScreen);
     void wake_bands(Rect* out) const;
+    void part_rects(Rect* out) const;
+    bool tick_due(int64_t now) const { return ticking() && now >= next_tick_; }
+    void hold_lines(bool on, int64_t now);
+    void render_ticks(Canvas& c, int64_t now, int oy);
+    void render_status(Canvas& c, int64_t now);
     static void icons(std::vector<Icon>& out);
     void warm(const std::string& artist, const std::string& album, const std::string& title,
               const std::vector<std::string>& next, std::vector<WarmText>& out) const;
@@ -408,7 +427,7 @@ private:
     void slide_lock(fx x);
     void slide_step(int64_t now);
     void draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown);
-    void draw_times(Canvas& c, const Look& l, int64_t now);
+    void draw_times(Canvas& c, const Look& l, int64_t now, int oy = 0);
     Rect bar_rect(int dx) const;
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     void draw_status_bar(Canvas& c, int64_t now);
@@ -544,6 +563,7 @@ private:
     bool variant_ = false;
     bool dirty_ = true;
     int64_t next_tick_ = -1;
+    bool lines_held_ = false;
     bool touch_down_ = false, mark_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
     Press press_[5];

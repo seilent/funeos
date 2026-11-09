@@ -13,6 +13,7 @@
 namespace fd {
 
 struct Coverage;
+void held_add(HeldRows& v, Rect r);
 
 struct Cell {
     bool letter = false, accent = false;
@@ -150,6 +151,8 @@ public:
     bool step(int64_t now);
     bool moving() const { return scroll_.moving() || drag_; }
     bool animating(int64_t now) const;
+    void touch_rows(HeldRows& out, int64_t now) const;
+    void owe_rows(HeldRows& drawn, Rect body, HeldRows& out, int64_t now) const;
     pos64 offset() const { return scroll_.pos(); }
     uint32_t gen() const { return gen_; }
     pos64 lift() const { return lift_at(scroll_.pos()); }

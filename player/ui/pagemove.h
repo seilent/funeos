@@ -32,7 +32,6 @@ enum class Part : uint8_t {
     NpLeave,
     NpEdge,
     NpPeek,
-    NpMusic,
     NpUnder,
     NpPhoto,
     NpRing,
@@ -46,7 +45,6 @@ enum class Part : uint8_t {
     NpShuffle,
     NpNext,
     NpStatus,
-    NpLeaveHeader,
     NpUHeader,
     NpURow0,
     NpURow1,
@@ -148,7 +146,6 @@ struct MoveEnds {
     fx rows_dx = 0;
     NpForm np_form = NpForm::Page;
     bool np_cut = false, np_home = false, plug = false, np_queue = false, turn = false;
-    fx np_x = 0, np_y = 0, np_left = 0, np_right = 0, np_back = 0;
     bool col_hold = false, tile_back = false, col_back = false, thumb = false;
     fx px_u = kOne, home_u = kOne, sw = 0, sh = 0;
     fx zoom_x = 0, zoom_y = 0, zoom_base = 0, lhead_base = 0, tap_x = 0, tap_y = 0;
@@ -169,6 +166,7 @@ public:
     uint32_t serial() const { return serial_; }
     int64_t frame_time(int64_t at);
     int64_t shown(int64_t at);
+    bool clocked() const { return clock_; }
     fx at(Part p, Prop q, int64_t t) const;
     bool has(Part p, Prop q) const { return leg(p, q) != nullptr; }
     const Leg* leg(Part p, Prop q) const;
@@ -210,7 +208,7 @@ private:
     void tie(Part p) { tied_ |= part_bit(p); }
     fx value(Part p, Prop q, int64_t e) const;
     const Leg* active(Part p, Prop q, int64_t e) const;
-    void np_legs(MoveKind k, const MoveEnds& e, const MoveForms& f);
+    void np_legs(MoveKind k, const MoveEnds& e);
     void np_group(int ink, const MoveEnds& e);
     void t8_legs(const MoveEnds& e);
     void turn_legs(const MoveEnds& e);

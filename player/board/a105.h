@@ -77,6 +77,7 @@ constexpr int kGainDefault = 3;
 constexpr bool kPanNearMove = true;
 constexpr bool kTiltNearMove = false;
 constexpr bool kMipPan = true;
+constexpr bool kWarpPrefetch = true;
 constexpr bool kCpuBoost = true;
 constexpr bool kBoostMovesOnly = false;
 constexpr bool kUiRt = false;

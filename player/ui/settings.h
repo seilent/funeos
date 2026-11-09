@@ -269,6 +269,16 @@ public:
     int bands(int* y, int max) const;
     int touch_row(fx y) const;
     int hide_row = -1;
+    DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, -1, dirty_, retry_}; }
+    void set_draw_mark(const DrawMark& m)
+    {
+        thumb_ = m.thumb;
+        fade_ = m.fade;
+        drawn_at_ = m.at;
+        drawn_off_ = m.off;
+        dirty_ = m.dirty;
+        retry_ = m.retry;
+    }
 
 private:
     struct SRow {

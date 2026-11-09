@@ -2685,6 +2685,7 @@ constexpr int kShotWaitMs = 2000;
     app.set_about("shot", "/usr/bin/funeos", dirs.root);
     int64_t shot_wall = kShotWall;
     app.set_clock([&shot_wall] { return shot_wall; }, [](int64_t) { return true; });
+    app.set_battery_source([&battery] { return read_battery(battery); });
     std::vector<std::string> sf = split(screen);
     bool fx_kind = !shot_fx.id.empty() && !sf.empty() && sf[0] == shot_fx.id;
     bool writes = sf.size() > 2 && (sf[0] == "eq" || sf[0] == "settings") && sf[2] == "export";
@@ -7751,9 +7752,7 @@ constexpr int kShotWaitMs = 2000;
         if (tiles.pump())
             app.art_ready();
         app.tick(t);
-        if (app.battery_due(t))
-            app.set_battery(read_battery(battery), t);
-        if (!gone && app.animating() && !app.frame_held(t)) {
+        if (app.animating() && !app.frame_held(t)) {
             app.frame(t, p);
             p.flip();
             gone = kind == "mini" && app.take_mini_hide();
@@ -8746,6 +8745,19 @@ int main(int argc, char** argv)
     app.set_snap_check(access((dev_dir + "/snapcheck").c_str(), F_OK) == 0);
     app.set_step_flag(access((dev_dir + "/stepclock").c_str(), F_OK) == 0);
     app.set_movecheck(access((dev_dir + "/movecheck").c_str(), F_OK) == 0);
+    app.set_warptally(access((dev_dir + "/warptally").c_str(), F_OK) == 0);
+    app.set_leave_warm(access((dev_dir + "/noleavewarm").c_str(), F_OK) != 0);
+    app.set_input_waiting([&in] {
+        std::vector<pollfd> fds;
+        for (int fd : in.fds())
+            fds.push_back({fd, POLLIN, 0});
+        if (fds.empty() || poll(fds.data(), fds.size(), 0) <= 0)
+            return false;
+        for (const pollfd& f : fds)
+            if (f.revents & POLLIN)
+                return true;
+        return false;
+    });
     app.set_mem_probe([] { return anon_swap_kb(); });
     app.saver_walk(access((dev_dir + "/saverorder").c_str(), F_OK) == 0);
     DragFeed drag;
@@ -8797,6 +8809,7 @@ int main(int argc, char** argv)
     app.set_card_log(&cardlog);
     app.set_clock([] { return (int64_t)time(nullptr); },
                   [](int64_t s) { return !board::kHosted && set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
+    app.set_battery_source([&] { return sys ? sys->battery_capacity() : read_battery(battery); });
     app.start(start_ms);
     app.start_icons();
     if (app.search_fd() >= 0)
@@ -9174,7 +9187,7 @@ int main(int argc, char** argv)
     auto arm = [&](int64_t now) {
         if (armed)
             return;
-        int64_t t = p.next_tick(now, std::max(frame_target + (app.np_paced() ? 2 * kFrameNs : kFrameNs), now));
+        int64_t t = p.next_tick(now, std::max(frame_target + kFrameNs, now));
 #ifdef FD_BOARD_A105
         if (app.gpu_frames()) {
             if (!p.claim()) {
@@ -9390,6 +9403,16 @@ int main(int argc, char** argv)
                         if (check != app.movecheck()) {
                             app.set_movecheck(check);
                             printf("funeos: move table check %s\n", check ? "on" : "off");
+                        }
+                        bool tally = access((dev_dir + "/warptally").c_str(), F_OK) == 0;
+                        if (tally != app.warptally()) {
+                            app.set_warptally(tally);
+                            log_info("funeos: warp tally %s\n", tally ? "on" : "off");
+                        }
+                        bool warm = access((dev_dir + "/noleavewarm").c_str(), F_OK) != 0;
+                        if (warm != app.leave_warm()) {
+                            app.set_leave_warm(warm);
+                            log_info("funeos: leave warm %s\n", warm ? "on" : "off");
                         }
                         bool want_drag = access(drag_path.c_str(), F_OK) == 0;
                         if (want_drag && drag.fd < 0 && drag.open_fifo(drag_path)) {
@@ -9890,8 +9913,6 @@ int main(int argc, char** argv)
                 break;
             }
         }
-        if (app.battery_due(nms))
-            app.set_battery(sys ? sys->battery_capacity() : read_battery(battery), nms);
 #if FD_NET
         StreamModel sm;
         if (svc && svc_stream_send.sync(app.prefs().streaming, sm, nms))
@@ -10053,7 +10074,7 @@ int main(int argc, char** argv)
 #endif
             st.label(q, p.posted_seq(), ph);
             st.frame(ph, a, b, q, p.posted_seq(), p.pan_records(), log_info_on() ? (uint32_t)p.period_us() : 0,
-                     app.np_shifts(), app.arrive_misses());
+                     app.np_shifts(), app.arrive_misses(), FrameRing::us_of(app.take_leave_band()));
             PaceFrame pace_f;
             if (board::kFbTe && st.on && p.take_pace(pace_f))
                 st.pace(ph, pace_f);

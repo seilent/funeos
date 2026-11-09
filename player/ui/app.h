@@ -365,6 +365,7 @@ public:
     const Quickplay& quickplay() const { return qp_; }
     const char* home_sub(const char* name) const;
     Surface page_layer() { return layer_[0].surface(); }
+    const uint8_t* page_mask();
     Surface move_layer(bool arrive) { return move_buf(arrive ? mv_.arrive : mv_.leave).surface(); }
     const uint8_t* move_mask(bool arrive);
     bool move_arrived() const { return mv_.arrive_ok; }
@@ -451,8 +452,13 @@ public:
                               kMoveLeaveChrome = 5, kMoveHome = 6, kMoveArrive = 7, kMoveTile = 8, kMoveChrome = 9,
                               kMoveWord = 10, kMoveZoom = 11, kMoveLeaveWord = 12, kMoveFade = 13, kMoveLeaveLine = 15,
                               kMoveBand = op_ids(OpFamily::MoveBands).first,
-                              kMoveLeaveBand = op_ids(OpFamily::MoveLeaveBands).first, kMoveNpPane = 15,
-                              kMoveNpPeek = op_ids(OpFamily::Np).first, kMoveNpBand = kMoveNpPeek + 1;
+                              kMoveLeaveBand = op_ids(OpFamily::MoveLeaveBands).first,
+                              kMoveTail = op_ids(OpFamily::MoveRows).first, kMoveBar = kMoveTail + 1,
+                              kMoveLeaveTail = kMoveTail + 2, kMoveLeaveBar = kMoveTail + 3,
+                              kMoveNpPeek = op_ids(OpFamily::Np).first, kMoveNpPane = kMoveNpPeek + 1,
+                              kMoveNpRing = kMoveNpPeek + 3,
+                              kMoveNpPart = kMoveNpPeek + 4, kMoveNpUnder = kMoveNpPart + NowPlaying::kParts,
+                              kMoveNpEnd = kMoveNpUnder + 16;
     uint32_t move_renders() const { return move_renders_; }
     uint32_t move_serial() const { return move_.serial(); }
     uint32_t move_slices() const { return move_slices_; }
@@ -474,12 +480,69 @@ public:
         return e;
     }
     size_t content_mask_bytes() const;
-    bool np_paced() const;
     bool word_shown() const { return mv_.word_drawn; }
     bool move_rows() const { return mv_.rows; }
     bool move_bands_drawn() const { return mv_.bands_drawn; }
+    bool move_np_whole() const { return mv_.np_whole; }
+    uint32_t np_strip_renders() const { return np_strip_renders_; }
+    bool move_np_masked() const { return mv_.np && !mv_.arrive_opaque; }
+    Rect move_np_part(int i) const { return mv_.np_part[i]; }
+    Rect move_np_col(int i) const { return i ? mv_.np_col2 : mv_.np_col1; }
+    Rect move_np_ring() const { return mv_.np_ring; }
+    Part move_np_leg(size_t i) const { return i < mv_.np_legs.size() ? mv_.np_legs[i] : Part::Count; }
     bool move_arrive_owed() const { return mv_.arrive_owed; }
     int64_t morph_end_at() const { return mv_.morph_end; }
+    bool move_clocked() const { return move_.clocked(); }
+    uint32_t np_ring_renders() const { return np_ring_renders_; }
+    void set_leave_clock(std::function<int64_t()> c) { leave_clock_ = std::move(c); }
+    void set_input_waiting(std::function<bool()> f) { input_waiting_ = std::move(f); }
+    void set_leave_warm(bool on)
+    {
+        leave_.on = on;
+        if (!on)
+            leave_drop();
+    }
+    bool leave_warm() const { return leave_.on; }
+    bool leave_ready() const { return leave_kept() && leave_.whole && leave_.owed.empty() && leave_.glyph_r.empty(); }
+    uint32_t leave_hits() const { return leave_.hits; }
+    uint32_t leave_misses() const { return leave_.misses; }
+    size_t leave_owed() const { return leave_.owed.size(); }
+    int leave_took_rects() const { return leave_.took_rects; }
+    int64_t leave_took_area() const { return leave_.took_area; }
+    int64_t leave_step_ns() const { return leave_.step_ns; }
+    int64_t leave_item_ns() const { return leave_.item_ns; }
+    int64_t leave_band_max() const { return leave_.band_max; }
+    void set_leave_rows(int rows) { leave_.fixed = rows; }
+    void leave_stats_reset() { leave_.step_ns = leave_.item_ns = leave_.band_max = leave_.band_take = 0; }
+    int leave_rows(bool home) const { return leave_.rows[home ? 1 : 0]; }
+    std::vector<Rect> leave_owed_rects() const
+    {
+        std::vector<Rect> v;
+        for (const LeaveOwe& o : leave_.owed)
+            v.push_back(o.r);
+        return v;
+    }
+    Rect shot_watermark_rect() const { return watermark_rect(); }
+    void shot_pd_np(int64_t now) { pd_np(now); }
+    void shot_sprites(int64_t now) { ensure_sprites(now); }
+    void shot_phone_active(bool on) { phone_.active = on; }
+    void shot_open_page(PageId id, int64_t now)
+    {
+        if (id == PageId::Settings)
+            open_settings_page(now);
+        else if (id == PageId::Bt)
+            open_bt_page(now);
+        else if (id == PageId::CompanionPair)
+            pair_start(false, now);
+        else
+            push_page(id, now);
+    }
+    int64_t take_leave_band()
+    {
+        int64_t b = leave_.band_take;
+        leave_.band_take = 0;
+        return b;
+    }
     size_t word_count(const std::string& text) const;
     void shot_rerender_arrive()
     {
@@ -725,11 +788,14 @@ public:
     void touch_cut(int64_t now);
     Chrome* header_chrome(PageId id) { return chrome_of(id); }
     const Chrome* header_chrome(PageId id) const { return const_cast<App*>(this)->chrome_of(id); }
+    void shot_page_paint(Canvas& c);
+    void shot_page_full() { page_full_ = true; }
     void shot_page(PageId id)
     {
         stack_push(id, top());
         settle_phase();
     }
+    void test_pd_page(PageId id, int64_t now) { pd_page(id, now); }
     void volume_sync();
     LedState led_state() const;
     void set_clock(std::function<int64_t()> wall, std::function<bool(int64_t)> set)
@@ -889,6 +955,8 @@ public:
     bool saver_shown() const { return saver_.shown(); }
     bool wake_live() const { return wake_.t0 >= 0; }
     uint32_t np_src_slices() const { return np_src_slices_; }
+    Surface np_source_layer() { return content_.surface(); }
+    void shot_saver_frame(Canvas& c, int64_t now) { saver_frame(c, now, kScreen); }
     uint32_t np_shifts() const { return np_shifts_; }
     fx wake_scale(int band, int64_t now) const;
     int wake_alpha(int band, int64_t now) const;
@@ -1007,7 +1075,7 @@ public:
     bool guarded(PageId id) const { return id == PageId::Bt || id == PageId::UsbDac; }
     bool exit_gated(PageId id) const;
     bool bt_glyph() const { return bt_glyph_; }
-    bool battery_due(int64_t now) const { return status_shown() && (battery_at_ < 0 || now - battery_at_ >= kBatteryMs); }
+    void set_battery_source(std::function<int()> f) { battery_src_ = std::move(f); }
     void set_battery(int percent, int64_t now)
     {
         battery_at_ = now;
@@ -1399,6 +1467,7 @@ private:
     bool draw_wake(int64_t now, Presenter& p);
     void np_changed(int64_t now);
     bool np_sync_change() const;
+    bool np_frozen() const { return phase_ == Phase::NpEnter && move_.live(); }
     void lock_show(int64_t now);
     void lock_hide();
     void lock_end();
@@ -1611,10 +1680,18 @@ private:
     static bool np_move(MoveKind k) { return k == MoveKind::T7 || k == MoveKind::T8; }
     bool np_slice(int64_t at, bool all);
     void np_band(int y0, int y1);
-    void np_front_copy();
-    void np_pane_draw(Canvas& c, int64_t at);
+    LayerRef np_arrive_ref();
+    void np_ahead();
+    void turn_chrome();
+    void turn_slice(int64_t at, bool all);
+    void turn_home(int64_t at, Rect band);
+    void turn_sub_bands(int64_t at);
+    void np_tick();
+    void np_strips_render(bool status);
+    void np_ring_render();
+    Xform np_cam(Part p, int d, int64_t at) const;
+    Xform np_under_xf(int64_t at) const;
     bool np_ops(Frame& f, int64_t at);
-    bool np_paint(const Op& o, Canvas& c);
     void np_touch_down(const Event& e);
     void move_touch(Event& e);
     LayerBuf& move_buf(int i) { return i ? content_ : layer_[0]; }
@@ -1671,6 +1748,32 @@ private:
     void render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool chrome, bool under = false);
     bool open_copy() const;
     void copy_page(const Surface& shown, int64_t now);
+    struct DrawMarks;
+    struct LeaveOwe {
+        Rect r;
+        int64_t at = 0;
+    };
+    bool leave_here() const;
+    bool leave_screen() const;
+    bool leave_rest() const;
+    bool leave_on_screen() const;
+    bool leave_kept() const;
+    bool leave_pivoting();
+    void press_lat(int64_t now);
+    void leave_drop();
+    void leave_restart();
+    void leave_owe(Rect d, int64_t at, bool apart = false);
+    bool leave_paint(Rect r, int64_t at);
+    void leave_items(bool whole, bool capped);
+    void leave_tick(int64_t now);
+    LayerRef leave_layer();
+    void leave_cols_tick(bool still);
+    bool leave_take(bool capped);
+    void leave_whole(int64_t at);
+    void leave_freeze(int64_t now);
+    void leave_play(int64_t now);
+    void leave_played();
+    void page_mark(PageId id, DrawMark& m, bool set);
     void begin_overlay(Over k, int64_t now);
     Toast::Place toast_place(int64_t now) const;
     bool hold_toast_up(int64_t now) const;
@@ -1779,6 +1882,7 @@ private:
         return std::any_of(stack_.begin(), stack_.end(), [id](const StackEntry& s) { return s.id == id; });
     }
     bool status_shown() const { return phase_ == Phase::Np; }
+    void status_refresh(int64_t now);
     void ensure_sprites(int64_t now);
     void render_menu_layer(int64_t now, int watermark_a, int64_t press_at);
     void draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy);
@@ -2134,6 +2238,24 @@ private:
     uint32_t snapshots_ = 0, warm_renders_ = 0;
     bool watermark_owed_ = false;
     int64_t drawn_at_ = -1;
+    struct LeaveWarm {
+        std::vector<LeaveOwe> owed;
+        Rect glyph_r;
+        PageId page = PageId::Hub;
+        size_t depth = 0;
+        uint32_t ver = 0, turns = 0, hits = 0, misses = 0;
+        int form = -1, y = 0, fixed = 0, retries = 0, take_rects = 0, took_rects = 0;
+        int rows[2] = {16, 16};
+        int64_t shown_at = -1, retry_at = -1, at = -1, step_ns = 0, item_ns = 0, band_max = 0, band_take = 0;
+        int64_t take_ns = 0, take_area = 0, took_area = 0;
+        bool on = true, whole = false, pd = false, cold = false;
+    } leave_;
+    std::function<int64_t()> leave_clock_;
+    std::function<bool()> input_waiting_;
+    bool np_play_ = false, shown_gpu_ = false;
+    int64_t lat_at_ = -1;
+    uint64_t lat_seq_ = 0;
+    uint32_t np_ring_renders_ = 0;
 
     Over over_ = Over::None, swipe_over_ = Over::None;
     Adj adj_ = Adj::None;
@@ -2495,18 +2617,23 @@ private:
         bool tile_live = false;
         Image tile_img;
         std::vector<uint8_t> tile_keep;
-        bool np = false, leave_opaque = false, arrive_opaque = false, np_whole = false, np_late = false,
-             np_copied = false;
+        bool np = false, leave_opaque = false, arrive_opaque = false, np_whole = false, np_late = false;
         NpForm np_form = NpForm::Page;
-        int np_slice = 0, np_slices = 2, np_per = 1, np_hinge = 0, np_eye = 0, np_in_hinge = 0, np_in_eye = 0,
-            np_pane_hinge = 0, np_d = 1, np_music = -1;
-        fx np_peek = 0;
-        Rect np_pane;
+        int np_slice = 0, np_slices = 2, np_per = 1, np_hinge = 0, np_eye = 0, np_in_eye = 0, np_in_d = 1,
+            np_paned = 1, np_d = 1, np_pd = 1, np_peye = 0, np_cx = 0;
+        Rect np_pane, np_col1, np_col2, np_peek_r, np_ring, np_ticks, np_status;
+        Rect np_part[NowPlaying::kParts];
+        bool np_mask_owed = false, np_ring_owed = false, np_strips_owed = false, np_pct = false;
+        int np_vol = -1, np_bat = -1;
+        std::string np_clock;
         std::vector<Rect> np_bands;
+        std::vector<Part> np_legs;
         bool turn = false, home_whole = false, subs_drawn = false;
         int home_slice = 0, turn_hinge = 0, turn_d = 1, turn_eye = 0, turn_in_d = 1, turn_in_eye = 0, turn_cx = 0;
         std::vector<Rect> sub_bands;
     };
+    static_assert(kMoveNpEnd - kMoveNpUnder == 4 + MoveCtx::kBands,
+                  "the T8 page parts are the header, the album artist and title lines, the head and the bands");
     struct MoveSrc : FrameSources {
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;
@@ -2563,6 +2690,11 @@ private:
     MipScratch mip_sc_;
     MipLayer lq_, lm_, lr_;
     Layer ring_{0, 0};
+    Layer np_ring_{0, 0}, np_ticks_{0, 0}, np_status_{0, 0};
+#ifdef FD_BOARD_A105
+    Layer np_under_{0, 0};
+    PrepStamp np_under_stamp_;
+#endif
 #ifdef FD_BOARD_A105
     Presenter* gpu_p_ = nullptr;
     GlPanTex gpu_tex_[5];
@@ -2633,6 +2765,7 @@ private:
     bool status_percent_ = false;
     int status_volume_ = -1, vol_seen_ = -1;
     int64_t battery_at_ = -1;
+    std::function<int()> battery_src_;
     int play_state_ = -1;
     uint32_t np_rows_ = 0, np_rows_key_ = 0;
     bool np_rows_hold_ = false;
@@ -2775,7 +2908,7 @@ private:
     std::string pair_name_, pair_watch_;
     bool pair_wait_ = false, pair_yes_ = false, pair_cancel_ = false;
     bool pair_due_ = false, pair_held_ = false, pair_shut_ = false;
-    int pair_np_ = -1;
+    int pair_np_ = -1, np_keep_ = -1;
     int64_t pair_lit_ = -1;
     std::string pair_title_;
     struct BtTap : BtSend {
@@ -2847,6 +2980,8 @@ private:
     const Snapshot* bd_lib_ = nullptr;
     NpForm np_req_ = NpForm::Page;
     int np_gate_ = 0;
+    bool np_owed_ = false;
+    uint32_t np_strip_renders_ = 0;
     std::vector<uint8_t> np_alpha_, var_alpha_;
     std::string bind_;
     BtTap tap_;

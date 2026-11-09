@@ -80,6 +80,16 @@ public:
     Act typed(KbTarget t, const std::string& text);
     Act security(bool open);
     const std::string& typed_ssid() const { return ssid_; }
+    DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, -1, dirty_, retry_}; }
+    void set_draw_mark(const DrawMark& m)
+    {
+        thumb_ = m.thumb;
+        fade_ = m.fade;
+        drawn_at_ = m.at;
+        drawn_off_ = m.off;
+        dirty_ = m.dirty;
+        retry_ = m.retry;
+    }
 
 private:
     struct Rows : ListModel {

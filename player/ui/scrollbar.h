@@ -39,6 +39,16 @@ private:
     bool on_ = false, held_ = false;
 };
 
+struct DrawMark {
+    Thumb thumb;
+    ThumbFade fade;
+    int64_t at = -1, scan = 0;
+    pos64 off = 0;
+    int found = -1;
+    bool dirty = true, retry = false;
+    int art = -1, art_top = -1, text = -1, left = -1, shown = 0;
+};
+
 Thumb thumb_of(int top, int bottom, int64_t view, int64_t content, int64_t scrolled);
 Thumb thumb_of(const Scroll& s, fx top, fx bottom);
 Thumb thumb_of(const ListView& l);

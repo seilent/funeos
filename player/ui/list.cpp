@@ -377,6 +377,43 @@ bool ListView::animating(int64_t now) const
     return scroll_.moving() || now <= focus_at_ || !alpha_in_.done(now) || !alpha_out_.done(now) || press_stale(now);
 }
 
+void held_add(HeldRows& v, Rect r)
+{
+    if (r.empty())
+        return;
+    for (const Rect& o : v)
+        if (o.x0 <= r.x0 && o.y0 <= r.y0 && o.x1 >= r.x1 && o.y1 >= r.y1)
+            return;
+    v.push_back(r);
+}
+
+void ListView::touch_rows(HeldRows& out, int64_t now) const
+{
+    int pad = std::max(glow_.reach(), back_glow_.reach());
+    int on = press_.on.item < 0 ? -1 : press_.on.item / 4, back = press_.back.item < 0 ? -1 : press_.back.item / 4;
+    int prev = focus_moving(now) ? prev_row_ : -1, down = down_ ? down_row_ : -1;
+    for (int r : {row_, prev, down, glow_.key(), back_glow_.key(), on, back})
+        held_add(out, row_rect(r, pad));
+}
+
+void ListView::owe_rows(HeldRows& drawn, Rect body, HeldRows& out, int64_t now) const
+{
+    HeldRows all = std::move(drawn);
+    drawn.clear();
+    touch_rows(drawn, now);
+    all.insert(all.end(), drawn.begin(), drawn.end());
+    std::sort(all.begin(), all.end(), [](const Rect& a, const Rect& b) { return a.y0 < b.y0; });
+    for (const Rect& r : all) {
+        Rect c = r.intersect(body);
+        if (c.empty())
+            continue;
+        if (!out.empty() && c.y0 <= out.back().y1)
+            out.back() = out.back().unite(c);
+        else
+            out.push_back(c);
+    }
+}
+
 bool ListView::pressable(int row, int col)
 {
     if (!m_ || row < 0 || row >= m_->count() || col < 0 || col >= m_->cells(row))

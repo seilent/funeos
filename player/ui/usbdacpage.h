@@ -76,6 +76,16 @@ public:
     const EqPane& eq_pane() const { return eq_; }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
+    DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, -1, dirty_, retry_}; }
+    void set_draw_mark(const DrawMark& m)
+    {
+        thumb_ = m.thumb;
+        fade_ = m.fade;
+        drawn_at_ = m.at;
+        drawn_off_ = m.off;
+        dirty_ = m.dirty;
+        retry_ = m.retry;
+    }
 
 private:
     struct Swap {

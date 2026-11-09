@@ -495,10 +495,21 @@ int64_t NowPlaying::line_due(int64_t pos, int64_t seen_at, int64_t now) const
     return lrc_due(lyrics_->lines, pos, seen_at, now);
 }
 
+void NowPlaying::hold_lines(bool on, int64_t now)
+{
+    Scope scope(Fit::Kept, "np");
+    lines_held_ = false;
+    if (on)
+        step_lyrics(now);
+    lines_held_ = on;
+}
+
 void NowPlaying::step_lyrics(int64_t now)
 {
     if (slide_at_ >= 0 && now - slide_at_ >= slide_d_)
         slide_at_ = -1;
+    if (lines_held_)
+        return;
     bool fresh = shown_.track != line_track_;
     if (!fresh && anim_at_ >= 0)
         return;
@@ -1069,6 +1080,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t n
         bd_old_.reset();
         bd_new_.reset();
         bd_fade_at_ = -1;
+        bd_seen_ = true;
         dirty_ = true;
         return;
     }
@@ -1086,6 +1098,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t n
     bd_ = std::move(img);
     bd_new_.reset();
     bd_fade_at_ = bd_ || bd_old_ ? now : -1;
+    bd_seen_ = !bd_;
     dirty_ = true;
 }
 
@@ -1106,7 +1119,7 @@ void NowPlaying::set_variant(bool v, int64_t now)
     sync(now);
 }
 
-void NowPlaying::draw_times(Canvas& c, const Look& l, int64_t now)
+void NowPlaying::draw_times(Canvas& c, const Look& l, int64_t now, int oy)
 {
     int64_t pos = variant_ && phone_ ? phone_->position_ms(now)
                   : seeking_         ? seek_target()
@@ -1118,14 +1131,16 @@ void NowPlaying::draw_times(Canvas& c, const Look& l, int64_t now)
         return;
     }
     Rect bar = bar_rect(fx_round(to_px(l.shift)));
+    bar.y0 -= oy;
+    bar.y1 -= oy;
     int w = bar.x1 - bar.x0;
     c.blend(bar, kWhite, alpha256(fx_mul(l.alpha, tok::npBarTrack)) * parts_.content >> 8);
     int fill = dur > 0 ? (int)(std::clamp<int64_t>(pos, 0, dur) * w / dur) : 0;
     c.blend({bar.x0, bar.y0, bar.x0 + fill, bar.y1}, accent(), alpha256(l.alpha) * parts_.content >> 8);
     TextStyle ts = time_role().style();
     int a = alpha256(fx_mul(l.alpha, NowPlaying::kTimeRole.alpha));
-    int base = px(kLay.progress_y + time_base());
-    int sx = to64(kLay.art_x + l.shift);
+    int base = px(tok::npProgressY + time_base()) - oy;
+    int sx = to64(tok::npArtX + l.shift);
     bool buffering = !variant_ && !seeking_ && !(key_seek_ && *key_seek_) && player_ && player_->buffering() &&
                      player_->playing();
     std::string left = buffering ? "BUFFERING" : format_time(pos);
@@ -1383,6 +1398,69 @@ void NowPlaying::wake_bands(Rect* out) const
         e[i] = std::min(std::max(e[i], e[i - 1]), kPortraitH);
     for (int i = 0; i < kWakeBands; i++)
         out[i] = {0, e[i], kPortraitW, e[i + 1]};
+}
+
+void NowPlaying::part_rects(Rect* out) const
+{
+    Scope scope(Fit::Kept, "np");
+    int ap = artist_role().style().px, lp = album_role().style().px;
+    int top = px(tok::npArtistY) - fonts_.ascent(ap);
+    if (variant_)
+        top = std::min(top, px(tok::npFromBaseline) - fonts_.ascent(from_role().style().px));
+    int mid = (px(tok::npArtistY) + fonts_.descent(ap) + px(tok::npAlbumY) - fonts_.ascent(lp) + 1) / 2;
+    Rect bar = bar_rect(0);
+    int e[] = {0,
+               top,
+               mid,
+               px(tok::npArtTop),
+               bar.y0,
+               bar.y1,
+               px((tok::npProgressY + time_base() + kTitleTop) / 2),
+               px(tok::npTitleY + tok::npNextDrop / 3),
+               px(ring_y() - tok::npRing / 2 - tok::npRingStroke),
+               kPortraitH};
+    constexpr int n = (int)(sizeof e / sizeof e[0]);
+    for (int i = 1; i < n; i++)
+        e[i] = std::min(std::max(e[i], e[i - 1]), kPortraitH);
+    auto row = [&](int i) { return Rect{0, e[i], kPortraitW, e[i + 1]}; };
+    int tx = px(tok::npArtX) + std_px(tok::npArt) / 2, rx = px((kRingX[0] + kRingX[1]) / 2);
+    for (int i = 0; i < kParts; i++)
+        out[i] = {};
+    int st = px(tok::npStatusTop), sh = px(tok::npStatusHeight), tp = text_px(tok::npStatusText);
+    int sb = st + (sh - fonts_.ascent(tp) - fonts_.descent(tp)) / 2 + fonts_.ascent(tp);
+    out[kPartStatus] = {0, 0, kPortraitW, std::min(std::max(st + sh, sb + fonts_.descent(tp)), e[1])};
+    out[kPartShuffle] = {0, e[8], rx, e[9]};
+    out[kPartRings] = {rx, e[8], kPortraitW, e[9]};
+    if (lyrics_shown()) {
+        out[kPartTitle] = {0, e[1], kPortraitW, e[8]};
+        return;
+    }
+    out[kPartArtist] = row(1);
+    out[kPartAlbum] = row(2);
+    out[kPartArt] = row(3);
+    out[kPartBar] = row(4);
+    out[kPartTimeL] = {0, e[5], tx, e[6]};
+    out[kPartTimeR] = {tx, e[5], kPortraitW, e[6]};
+    out[kPartTitle] = row(6);
+    out[kPartNext] = row(7);
+}
+
+void NowPlaying::render_ticks(Canvas& c, int64_t now, int oy)
+{
+    Scope scope(Fit::Kept, "np");
+    parts_ = {};
+    Look l = look(now);
+    l.alpha = fx_mul(l.alpha, slide_text(now));
+    c.ground(c.bound(), tok::color_bg);
+    draw_times(c, l, now, oy);
+}
+
+void NowPlaying::render_status(Canvas& c, int64_t now)
+{
+    Scope scope(Fit::Kept, "np");
+    parts_ = {};
+    c.ground(c.bound(), tok::color_bg);
+    draw_status_bar(c, now);
 }
 
 void NowPlaying::draw_status_bar(Canvas& c, int64_t now)

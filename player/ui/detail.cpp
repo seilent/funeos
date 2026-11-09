@@ -129,15 +129,24 @@ Rect DetailPage::update(Canvas& c, int64_t now)
 {
     ListView& p = pane();
     bool content = p.animating(now) || p.animating(drawn_at_) || retry_ || p.offset() != drawn_off_;
+    rows_drew_ = false;
     if (dirty_) {
         render(c, now, 0, false);
+        rows_rest(now);
         return kScreen;
     }
     Thumb t = thumb(now);
-    Rect area{};
+    Rect drawn{};
     if (content || t != thumb_) {
+        Rect body = content_rect();
+        rows_owed_.clear();
+        rows_drew_ = content && rows_local() && !retry_ && !p.moving() && !p.ring_down() && p.offset() == drawn_off_;
+        p.owe_rows(rows_drawn_, body, rows_owed_, now);
+        if (!rows_drew_)
+            rows_owed_.assign(1, content ? body : thumb_column(t, thumb_).intersect(body));
+        else if (t != thumb_)
+            held_add(rows_owed_, thumb_column(t, thumb_).intersect(body));
         retry_ = false;
-        area = content ? content_rect() : thumb_column(t, thumb_).intersect(content_rect());
         Rect keep = c.clip();
         c.set_clip(area);
         c.fill(area, tok::color_bg);
@@ -148,9 +157,13 @@ Rect DetailPage::update(Canvas& c, int64_t now)
         drawn_at_ = now;
         drawn_off_ = p.offset();
     }
-    if (pressing(now))
-        area = area.unite(draw_press(c, now));
-    return area;
+    if (pressing(now)) {
+        Rect r = draw_press(c, now);
+        drawn = drawn.unite(r);
+        if (rows_drew_)
+            held_add(rows_owed_, r);
+    }
+    return drawn;
 }
 
 bool DetailPage::animating(int64_t now) const

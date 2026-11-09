@@ -33,6 +33,7 @@ class PlaylistsPage : public DetailPage {
 public:
     const Chrome& chrome() const { return chrome_; }
     PlaylistsPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    bool rows_local() const override { return true; }
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void start();
     void open(std::shared_ptr<const Snapshot> s, std::shared_ptr<const PlaylistSet> p, const Player* pl, int64_t now);
@@ -76,6 +77,7 @@ class ListPage : public DetailPage {
 public:
     const Chrome& chrome() const { return chrome_; }
     ListPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    bool rows_local() const override { return true; }
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void start();
     void open(std::shared_ptr<const Snapshot> s, const Playlist& p, int64_t now);
@@ -133,6 +135,7 @@ public:
 class HistoryPage : public DetailPage {
 public:
     HistoryPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    bool rows_local() const override { return true; }
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     const Chrome& chrome() const { return chrome_; }
     void start();

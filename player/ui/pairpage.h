@@ -62,6 +62,14 @@ public:
     bool idle(int64_t now) const { return !touch_down_ && !chrome_.moving(now); }
     void hold_presses(int64_t now) { press_.hold(now); }
     bool presses_rest(int64_t now) const { return press_.rest(now); }
+    DrawMark draw_mark() const { return {Thumb{}, ThumbFade{}, now_, 0, 0, drawn_secs_, dirty_, retry_}; }
+    void set_draw_mark(const DrawMark& m)
+    {
+        now_ = m.at;
+        drawn_secs_ = m.found;
+        dirty_ = m.dirty;
+        retry_ = m.retry;
+    }
     int64_t press_due(int64_t now) const { return press_.due(now); }
     const Press& press() const { return press_; }
     void key_down(int64_t now)

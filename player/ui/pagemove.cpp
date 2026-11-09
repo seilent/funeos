@@ -724,7 +724,24 @@ void PageMove::t8_legs(const MoveEnds& e)
     }
 }
 
-void PageMove::np_legs(MoveKind k, const MoveEnds& e, const MoveForms& f)
+void PageMove::turn_legs(const MoveEnds& e)
+{
+    int in = kT4nOut + ms(tok::motion_npDark);
+    swap_ = kT4nOut;
+    ramp(Part::Leave, Prop::R, 0, tok::motion_t8OutAngle, ms(tok::motion_t8OutDelay), ms(tok::motion_t8Out),
+         Curve::PowIn15);
+    step(Part::Leave, Prop::A, kOne, 0, kT4nOut);
+    step(Part::LeaveGround, Prop::A, kOne, 0, 0);
+    ramp(Part::HomeTurn, Prop::R, kT4nInR, 0, in, kT4nIn, Curve::CubicOut);
+    ramp(Part::HomeTurn, Prop::X, fx_mul(kT4nInX, e.home_u), 0, in, kT4nInSlide, Curve::Linear);
+    set(Part::HomeTurn, Prop::PX, fx_mul(kT4nInHinge, e.home_u));
+    step(Part::HomeTurn, Prop::A, 0, kOne, in);
+    ramp(Part::Sub, Prop::A, 0, kOne, in + kT4nSubDelay, kT4nSub, Curve::Linear);
+    step(Part::Peek, Prop::A, 0, e.peek1, in);
+    ramp(Part::Peek, Prop::X, fx_mul(kT4nPeekX, e.home_u), 0, in, kT4nPeek, Curve::EaseOut);
+}
+
+void PageMove::np_legs(MoveKind k, const MoveEnds& e)
 {
     if (k == MoveKind::T8) {
         t8_legs(e);
@@ -1358,7 +1375,7 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
     }
     case MoveKind::T7:
     case MoveKind::T8:
-        np_legs(k, e, f);
+        np_legs(k, e);
         break;
     case MoveKind::None:
         break;

@@ -6,6 +6,10 @@
 #include "../core/prof.h"
 #include "pairs.h"
 
+#if defined(__aarch64__)
+#include <arm_neon.h>
+#endif
+
 namespace fd {
 
 void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam_px)
@@ -102,6 +106,8 @@ int run_from(uint32_t to, uint32_t acc, uint32_t step, int n)
         return 0;
     return (int)std::min<uint32_t>((to - acc + step - 1) / step, (uint32_t)n);
 }
+
+constexpr int kStripRows = 32, kPrefCols = 16, kLine = 32;
 
 }
 
@@ -237,12 +243,221 @@ void turn_cols(const WarpRow* rows, int w, int h, int eye, int tx, int ty, TurnC
     }
 }
 
+bool part_run(const TurnCol& k, Rect part, int ox, Rect clip, TurnCol& run)
+{
+    run.n = 0;
+    if (k.n <= 0 || k.src < part.x0 || k.src >= part.x1)
+        return false;
+    uint32_t p0 = (uint32_t)part.y0 << kFxBits, p1 = (uint32_t)part.y1 << kFxBits;
+    int lo = 0, hi = k.n;
+    if (k.step) {
+        lo = run_from(p0, k.acc, k.step, k.n);
+        hi = run_from(p1, k.acc, k.step, k.n);
+    } else if (k.acc < p0 || k.acc >= p1) {
+        return false;
+    }
+    int ya = k.y0 + lo, yb = std::min(k.y0 + hi, clip.y1);
+    if (ya < clip.y0) {
+        lo += clip.y0 - ya;
+        ya = clip.y0;
+    }
+    if (ya >= yb)
+        return false;
+    run.src = (int16_t)(k.src - ox);
+    run.y0 = (int16_t)ya;
+    run.n = (int16_t)(yb - ya);
+    run.acc = k.acc + (uint32_t)lo * k.step - p0;
+    run.step = k.step;
+    return true;
+}
+
+bool run_rows(TurnCol& run, int r0, int r1)
+{
+    uint32_t a = (uint32_t)std::max(r0, 0) << kFxBits, b = (uint32_t)std::max(r1, 0) << kFxBits;
+    int lo = 0, hi = run.n;
+    if (run.step) {
+        lo = run_from(a, run.acc, run.step, run.n);
+        hi = run_from(b, run.acc, run.step, run.n);
+    } else if (run.acc < a || run.acc >= b) {
+        hi = 0;
+    }
+    if (lo >= hi) {
+        run.n = 0;
+        return false;
+    }
+    run.y0 = (int16_t)(run.y0 + lo);
+    run.n = (int16_t)(hi - lo);
+    run.acc += (uint32_t)lo * run.step;
+    return true;
+}
+
+namespace {
+
+bool strip_run(const TurnCol& k, int sy, int ey, int& ya, int& yb)
+{
+    ya = std::max<int>(k.y0, sy);
+    yb = std::min<int>(k.y0 + k.n, ey);
+    return ya < yb;
+}
+
+uint32_t run_acc(const TurnCol& k, int y) { return k.acc + (uint32_t)(y - k.y0) * k.step; }
+
+template <class T, class Px>
+uint32_t part_down(T* d, size_t ds, int n, uint32_t acc, uint32_t step, const PartRow<T>* rows, int c, Px px)
+{
+    for (; n > 0; n--, d += ds, acc += step)
+        px(*d, rows[acc >> kFxBits], c);
+    return acc;
+}
+
+template <class T, class Px>
+void part_one(T* col, size_t ds, const TurnCol& k, int sy, int ey, const PartRow<T>* rows, Px px)
+{
+    int ya, yb;
+    if (strip_run(k, sy, ey, ya, yb))
+        part_down(col + (size_t)ya * ds, ds, yb - ya, run_acc(k, ya), k.step, rows, k.src, px);
+}
+
+template <class T, class W, class Z, class Px>
+void part_two(T* col, size_t ds, const TurnCol* k, int sy, int ey, const PartRow<T>* rows, W, Z, uint32_t& skipped,
+              Px px)
+{
+    int a0, b0, a1, b1;
+    bool l = strip_run(k[0], sy, ey, a0, b0), r = strip_run(k[1], sy, ey, a1, b1);
+    int lo = std::max(a0, a1), hi = std::min(b0, b1);
+    if (!l || !r || lo >= hi) {
+        if (l)
+            part_down(col + (size_t)a0 * ds, ds, b0 - a0, run_acc(k[0], a0), k[0].step, rows, k[0].src, px);
+        if (r)
+            part_down(col + 1 + (size_t)a1 * ds, ds, b1 - a1, run_acc(k[1], a1), k[1].step, rows, k[1].src, px);
+        return;
+    }
+    uint32_t s0 = k[0].step, s1 = k[1].step;
+    int c0 = k[0].src, c1 = k[1].src;
+    uint32_t e0 = part_down(col + (size_t)a0 * ds, ds, lo - a0, run_acc(k[0], a0), s0, rows, c0, px);
+    uint32_t e1 = part_down(col + 1 + (size_t)a1 * ds, ds, lo - a1, run_acc(k[1], a1), s1, rows, c1, px);
+    T* d = col + (size_t)lo * ds;
+    auto pair = [&](T* p) {
+        const PartRow<T>& u = rows[e0 >> kFxBits];
+        const PartRow<T>& v = rows[e1 >> kFxBits];
+        e0 += s0;
+        e1 += s1;
+        if constexpr (W::value) {
+            if constexpr (Z::value)
+                if (!u.m[c0] && !v.m[c1]) {
+                    skipped++;
+                    return;
+                }
+            uint32_t w = *(const PixPair*)p;
+            T lw = (T)w, hw = (T)(w >> 16);
+            px(lw, u, c0);
+            px(hw, v, c1);
+            *(PixPair*)p = (uint32_t)lw | (uint32_t)hw << 16;
+        } else {
+            px(p[0], u, c0);
+            px(p[1], v, c1);
+        }
+    };
+    int n = hi - lo;
+    for (; n >= 2; n -= 2, d += 2 * ds) {
+        pair(d);
+        pair(d + ds);
+    }
+    if (n) {
+        pair(d);
+        d += ds;
+    }
+    part_down(d, ds, b0 - hi, e0, s0, rows, c0, px);
+    part_down(d + 1, ds, b1 - hi, e1, s1, rows, c1, px);
+}
+
+#if defined(__aarch64__)
+inline uint32x4_t blend4(uint32x4_t d, uint32x4_t s, uint32_t a)
+{
+    const uint32x4_t mrb = vdupq_n_u32(0xFF00FF), mg = vdupq_n_u32(0xFF00);
+    uint32x4_t rb = vandq_u32(d, mrb), g = vandq_u32(d, mg);
+    uint32x4_t drb = vmulq_n_u32(vsubq_u32(vandq_u32(s, mrb), rb), a);
+    uint32x4_t dg = vmulq_n_u32(vsubq_u32(vandq_u32(s, mg), g), a);
+    rb = vandq_u32(vaddq_u32(rb, vshrq_n_u32(drb, 8)), mrb);
+    g = vandq_u32(vaddq_u32(g, vshrq_n_u32(dg, 8)), mg);
+    return vorrq_u32(rb, g);
+}
+
+inline uint32x4_t gather4(const uint32_t* s, uint32x4_t at)
+{
+    uint32x4_t v = vdupq_n_u32(0);
+    v = vld1q_lane_u32(s + vgetq_lane_u32(at, 0), v, 0);
+    v = vld1q_lane_u32(s + vgetq_lane_u32(at, 1), v, 1);
+    v = vld1q_lane_u32(s + vgetq_lane_u32(at, 2), v, 2);
+    return vld1q_lane_u32(s + vgetq_lane_u32(at, 3), v, 3);
+}
+
+void part_four(uint32_t* col, size_t ds, const uint32_t* s, uint32_t stride, uint32_t base, const TurnCol* k, int sy,
+               int ey, int a)
+{
+    uint32_t lo[4], len[4], b[4], st[4], at[4];
+    int u0 = ey, u1 = sy, c0 = sy, c1 = ey;
+    for (int l = 0; l < 4; l++) {
+        int ya, yb;
+        if (!strip_run(k[l], sy, ey, ya, yb)) {
+            lo[l] = len[l] = b[l] = st[l] = at[l] = 0;
+            c1 = sy;
+            continue;
+        }
+        lo[l] = (uint32_t)ya;
+        len[l] = (uint32_t)(yb - ya);
+        st[l] = k[l].step;
+        b[l] = k[l].acc - (uint32_t)k[l].y0 * k[l].step;
+        at[l] = base + (uint32_t)k[l].src;
+        u0 = std::min(u0, ya);
+        u1 = std::max(u1, yb);
+        c0 = std::max(c0, ya);
+        c1 = std::min(c1, yb);
+    }
+    if (u0 >= u1)
+        return;
+    if (c0 >= c1)
+        c0 = c1 = u1;
+    uint32x4_t vlo = vld1q_u32(lo), vlen = vld1q_u32(len), vst = vld1q_u32(st), vat = vld1q_u32(at);
+    uint32x4_t acc = vmlaq_n_u32(vld1q_u32(b), vst, (uint32_t)u0);
+    uint32_t* d = col + (size_t)u0 * ds;
+    auto rows = [&](int from, int to, auto full, auto mix) {
+        for (int y = from; y < to; y++, d += ds, acc = vaddq_u32(acc, vst)) {
+            uint32x4_t off = vmlaq_n_u32(vat, vshrq_n_u32(acc, kFxBits), stride);
+            if constexpr (decltype(full)::value) {
+                uint32x4_t v = gather4(s, off);
+                if constexpr (decltype(mix)::value)
+                    v = blend4(vld1q_u32(d), v, (uint32_t)a);
+                vst1q_u32(d, v);
+            } else {
+                uint32x4_t in = vcltq_u32(vsubq_u32(vdupq_n_u32((uint32_t)y), vlo), vlen);
+                uint32x4_t v = gather4(s, vandq_u32(off, in)), o = vld1q_u32(d);
+                if constexpr (decltype(mix)::value)
+                    v = blend4(o, v, (uint32_t)a);
+                vst1q_u32(d, vbslq_u32(in, v, o));
+            }
+        }
+    };
+    auto all = [&](auto mix) {
+        rows(u0, c0, std::false_type{}, mix);
+        rows(c0, c1, std::true_type{}, mix);
+        rows(c1, u1, std::false_type{}, mix);
+    };
+    if (a >= 256)
+        all(std::false_type{});
+    else
+        all(std::true_type{});
+}
+#endif
+
+}
+
 template <class F, class L>
 void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, uint32_t key, Rect part,
                const SurfaceT<F, L>& dst, Rect clip, const TurnCol* cols, int a, TurnCol* work)
 {
     static_assert(!std::is_same_v<L, Rot>);
-    prof::Scope ps(prof::Warp);
+    prof::Scope ps(mask ? prof::WarpMask : prof::WarpCopy);
     using T = typename F::T;
     part = part.intersect(Rect{ox, oy, ox + src.w, oy + src.h});
     clip = clip.intersect(dst.rect());
@@ -252,75 +467,318 @@ void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, u
     uint32_t p0 = (uint32_t)part.y0 << kFxBits, p1 = (uint32_t)part.y1 << kFxBits;
     int x0 = clip.x1, x1 = clip.x0, y0 = clip.y1, y1 = clip.y0;
     for (int x = clip.x0; x < clip.x1; x++) {
-        const TurnCol& k = cols[x];
         TurnCol& o = work[x];
-        o.n = 0;
-        if (k.n <= 0 || k.src < part.x0 || k.src >= part.x1)
+        if (rest)
+            rest[x].n = 0;
+        if (!part_run(cols[x], part, ox, clip, o))
             continue;
-        int lo = 0, hi = k.n;
-        if (k.step) {
-            lo = run_from(p0, k.acc, k.step, k.n);
-            hi = run_from(p1, k.acc, k.step, k.n);
-        } else if (k.acc < p0 || k.acc >= p1) {
+        if (zeros)
+            zero += zero_px(o);
+        if (ink && !run_rows(o, ink[o.src].y0 - ir, ink[o.src].y1 - ir))
             continue;
+        if (rest) {
+            int ya = o.y0, yb = o.y0 + o.n, c0 = std::max(ya, (int)skip[x].y0), c1 = std::min(yb, (int)skip[x].y1);
+            if (c0 < c1) {
+                if (c1 < yb) {
+                    TurnCol& b = rest[x];
+                    b = o;
+                    b.y0 = (int16_t)c1;
+                    b.n = (int16_t)(yb - c1);
+                    b.acc = o.acc + (uint32_t)(c1 - ya) * o.step;
+                    grow(rb, x, b);
+                    drawn += (uint32_t)b.n;
+                    if (zeros)
+                        inside += zero_px(b);
+                }
+                o.n = (int16_t)(c0 - ya);
+            }
         }
-        int ya = k.y0 + lo, yb = std::min(k.y0 + hi, clip.y1);
-        if (ya < clip.y0) {
-            lo += clip.y0 - ya;
-            ya = clip.y0;
-        }
-        if (ya >= yb)
+        if (o.n <= 0)
             continue;
-        o.src = (int16_t)(k.src - ox);
-        o.y0 = (int16_t)ya;
-        o.n = (int16_t)(yb - ya);
-        o.acc = k.acc + (uint32_t)lo * k.step - ((uint32_t)oy << kFxBits);
-        o.step = k.step;
-        x0 = std::min(x0, x);
-        x1 = std::max(x1, x + 1);
-        y0 = std::min(y0, ya);
-        y1 = std::max(y1, yb);
+        grow(wb, x, o);
+        drawn += (uint32_t)o.n;
+        if (zeros)
+            inside += zero_px(o);
     }
     if (x0 >= x1)
         return;
-    size_t stride = src.stride;
-    const T* sp = src.px;
-    auto run = [&](auto px) {
-        for (int y = y0; y < y1; y++) {
-            T* d = dst.row(y);
-            for (int x = x0; x < x1; x++) {
-                TurnCol& k = work[x];
-                if ((uint32_t)(y - k.y0) >= (uint32_t)k.n)
+    using Row = PartRow<T>;
+    std::vector<Row> rows((size_t)(part.y1 - part.y0));
+    for (size_t i = 0; i < rows.size(); i++) {
+        size_t at = (r0 + i) * stride;
+        rows[i] = {src.px + at, mask ? mask + at : nullptr};
+    }
+    const Row* rt = rows.data();
+    uint32_t zskip = 0;
+    auto strips = [&](const TurnCol* wk, Rect b, auto px, auto lead, auto word, auto zero) {
+        for (int sy = b.y0; sy < b.y1; sy += kStripRows) {
+            int ey = std::min(sy + kStripRows, b.y1), x = lead(wk, b, sy, ey);
+            if constexpr (decltype(word)::value)
+                if (x < b.x1 && (uintptr_t)(dst.px + x) & 2) {
+                    part_one(dst.px + x, ds, wk[x], sy, ey, rt, px);
+                    x++;
+                }
+            for (int next = x; x + 1 < b.x1; x += 2) {
+                if (pre && x >= next) {
+                    ahead(wk, b, x, sy, ey);
+                    next = x + kPrefCols;
+                }
+                part_two(dst.px + x, ds, wk + x, sy, ey, rt, word, zero, zskip, px);
+            }
+            if (x < b.x1)
+                part_one(dst.px + x, ds, wk[x], sy, ey, rt, px);
+        }
+    };
+    auto each = [&](const Lane* ls, int n, auto px, auto lead, auto word, auto zero) {
+        for (int i = 0; i < n; i++)
+            if (!ls[i].b.empty())
+                strips(ls[i].k, ls[i].b, px, lead, word, zero);
+    };
+    auto from = [](const TurnCol*, Rect b, int, int) { return b.x0; };
+    auto go = [&](const Lane* ls, int n, auto px, auto zero) {
+        if constexpr (std::is_same_v<F, R565>)
+            if (ds % 2 == 0) {
+                each(ls, n, px, from, std::true_type{}, zero);
+                return;
+            }
+        each(ls, n, px, from, std::false_type{}, zero);
+    };
+    auto copy = [](T& d, const Row& r, int c) { d = r.p[c]; };
+    T kp = F::pack(key);
+    auto with_opaque = [&](auto use) {
+        if (a >= 256) {
+            use(copy);
+        } else if constexpr (std::is_same_v<F, R565>) {
+            int k5 = alpha5(a);
+            use([k5](T& d, const Row& r, int c) { d = lerp565(d, r.p[c], k5); });
+        } else {
+            use([a](T& d, const Row& r, int c) { d = F::blend(d, r.p[c], a); });
+        }
+    };
+    auto with_masked = [&](auto use) {
+        if constexpr (std::is_same_v<F, R565>) {
+            int k5 = alpha5(a);
+            use([kp, k5, a](T& d, const Row& r, int c) {
+                int m = r.m[c];
+                if (m)
+                    d = m >= 255 && a >= 256 ? r.p[c] : over_ground5q(d, r.p[c], m, kp, k5);
+            });
+        } else {
+            use([kp, a](T& d, const Row& r, int c) {
+                int m = r.m[c];
+                if (m)
+                    d = m >= 255 && a >= 256 ? r.p[c] : over_ground256q(d, r.p[c], m, kp, a);
+            });
+        }
+    };
+    auto opaque = [&](const Lane* ls, int n) {
+#if defined(__aarch64__)
+        if constexpr (std::is_same_v<F, X888>) {
+            auto lead = [&](const TurnCol* wk, Rect b, int sy, int ey) {
+                int x = b.x0;
+                for (; x + 4 <= b.x1; x += 4) {
+                    if (pre && !((x - b.x0) % kPrefCols))
+                        ahead(wk, b, x, sy, ey);
+                    part_four(dst.px + x, ds, src.px, (uint32_t)stride, (uint32_t)(r0 * stride), wk + x, sy, ey, a);
+                }
+                return x;
+            };
+            if (a >= 256)
+                each(ls, n, copy, lead, std::false_type{}, std::false_type{});
+            else
+                each(ls, n, [a](T& d, const Row& r, int c) { d = F::blend(d, r.p[c], a); }, lead, std::false_type{},
+                     std::false_type{});
+            return;
+        }
+#endif
+        with_opaque([&](auto px) { go(ls, n, px, std::false_type{}); });
+    };
+    auto masked = [&](const Lane* ls, int n) {
+        with_masked([&](auto px) {
+            if (!runs || runs->zero_pairs)
+                go(ls, n, px, std::true_type{});
+            else
+                go(ls, n, px, std::false_type{});
+        });
+    };
+    auto table = [&] {
+        if (rt)
+            return;
+        rows.resize((size_t)(part.y1 - part.y0));
+        for (size_t i = 0; i < rows.size(); i++) {
+            size_t at = (r0 + i) * stride;
+            rows[i] = {src.px + at, mask ? mask + at : nullptr};
+        }
+        rt = rows.data();
+    };
+    uint32_t drawn = 0, zero = 0, inside = 0, solids = 0, bounds = 0;
+    int ir = part.y0 - oy, cuts = solid ? 2 : 1, passes = cuts;
+    Rect kb{clip.x1, clip.y1, clip.x0, clip.y0};
+    TurnCol* base = runs ? runs->base : nullptr;
+    int qx0 = clip.x1, qx1 = clip.x0;
+    auto seek = [&](int x) {
+        const TurnCol& o = walk[x];
+        const ColSpan* rl = runs->runs + (size_t)o.src * kLeaveRuns;
+        int last = (int)((o.acc + (uint32_t)(o.n - 1) * o.step) >> kFxBits);
+        for (uint8_t& i = idx[x]; i < nrun[o.src]; i++) {
+            if (rl[i].y0 - ir > last) {
+                i = nrun[o.src];
+                return;
+            }
+            cur[x] = o;
+            bounds++;
+            if (run_rows(cur[x], rl[i].y0 - ir, rl[i].y1 - ir))
+                return;
+        }
+    };
+    for (int p = 0; p < passes; p++) {
+        int span = p / cuts;
+        bool low = p % cuts;
+        Rect wb{clip.x1, clip.y1, clip.x0, clip.y0}, rb = wb, sb = wb;
+        bool again = base && p;
+        for (int x = again ? qx0 : clip.x0; x < (again ? qx1 : clip.x1); x++) {
+            TurnCol& o = work[x];
+            if (rest)
+                rest[x].n = 0;
+            if (sol)
+                sol[x].n = 0;
+            if (walk && !p) {
+                walk[x].n = 0;
+                idx[x] = 0xFF;
+            }
+            if (again) {
+                o = base[x];
+                if (o.n <= 0)
                     continue;
-                size_t at = (size_t)(k.acc >> kFxBits) * stride + (size_t)k.src;
-                k.acc += k.step;
-                px(d[x], at);
+            } else {
+                bool in = part_run(cols[x], part, ox, clip, o);
+                if (base) {
+                    base[x] = o;
+                    qx0 = in ? std::min(qx0, x) : qx0;
+                    qx1 = in ? x + 1 : qx1;
+                }
+                if (!in)
+                    continue;
+            }
+            if (zeros && !p)
+                zero += zero_px(o);
+            if (walk && nrun[o.src] <= kLeaveRuns) {
+                if (!p && nrun[o.src]) {
+                    walk[x] = o;
+                    idx[x] = 0;
+                    seek(x);
+                    if (idx[x] < nrun[o.src])
+                        grow(kb, x, o);
+                }
+                o.n = 0;
+                continue;
+            }
+            if (spans) {
+                int c = std::min<int>(runs->nspan[o.src], kInkSpans);
+                passes = std::max(passes, c * cuts);
+                if (span >= c) {
+                    o.n = 0;
+                    continue;
+                }
+                const ColSpan& k = spans[(size_t)o.src * kInkSpans + (size_t)span];
+                if (!run_rows(o, k.y0 - ir, k.y1 - ir))
+                    continue;
+            } else if (ink && !run_rows(o, ink[o.src].y0 - ir, ink[o.src].y1 - ir)) {
+                continue;
+            }
+            int ya = o.y0, yb = o.y0 + o.n;
+            if (solid) {
+                const ColSpan& k = solid[o.src];
+                TurnCol s = o;
+                bool in = k.y0 < k.y1 && run_rows(s, k.y0 - ir, k.y1 - ir);
+                if (low) {
+                    int e = in ? s.y0 + s.n : yb;
+                    o.y0 = (int16_t)e;
+                    o.n = (int16_t)(yb - e);
+                    o.acc += (uint32_t)(e - ya) * o.step;
+                } else if (in) {
+                    sol[x] = s;
+                    grow(sb, x, s);
+                    solids += (uint32_t)s.n;
+                    o.n = (int16_t)(s.y0 - ya);
+                }
+            }
+            int c0 = skip ? std::max(ya, (int)skip[x].y0) : yb, c1 = skip ? std::min(yb, (int)skip[x].y1) : yb;
+            if (c0 < c1) {
+                if (c1 < yb) {
+                    TurnCol& b = rest[x];
+                    b = o;
+                    b.y0 = (int16_t)c1;
+                    b.n = (int16_t)(yb - c1);
+                    b.acc = o.acc + (uint32_t)(c1 - ya) * o.step;
+                    grow(rb, x, b);
+                    drawn += (uint32_t)b.n;
+                    if (zeros)
+                        inside += zero_px(b);
+                }
+                o.n = (int16_t)(c0 - ya);
+            }
+            if (o.n <= 0)
+                continue;
+            grow(wb, x, o);
+            drawn += (uint32_t)o.n;
+            if (zeros)
+                inside += zero_px(o);
+        }
+        if (wb.empty() && rb.empty() && sb.empty())
+            continue;
+        table();
+        const Lane runs_of[2] = {{work, wb}, {rest, rb}}, solid_of[1] = {{sol, sb}};
+        if (!mask) {
+            opaque(runs_of, 2);
+        } else {
+            masked(runs_of, 2);
+            opaque(solid_of, 1);
+        }
+    }
+    auto by_runs = [&](auto opx, auto mpx) {
+        for (int sy = kb.y0; sy < kb.y1; sy += kStripRows) {
+            int ey = std::min(sy + kStripRows, kb.y1);
+            for (int x = kb.x0; x < kb.x1; x++) {
+                if (pre && !((x - kb.x0) % kPrefCols))
+                    ahead(walk, kb, x, sy, ey);
+                uint8_t& i = idx[x];
+                if (i > kLeaveRuns)
+                    continue;
+                int c = walk[x].src, n = nrun[c];
+                uint32_t fb = runs->full[c];
+                while (i < n) {
+                    const TurnCol& r = cur[x];
+                    if (r.y0 >= ey)
+                        break;
+                    int ya = std::max<int>(r.y0, sy), yb = std::min(r.y0 + r.n, ey);
+                    T* d = dst.px + (size_t)ya * ds + x;
+                    if (fb >> i & 1) {
+                        part_down(d, ds, yb - ya, run_acc(r, ya), r.step, rt, c, opx);
+                        solids += (uint32_t)(yb - ya);
+                    } else {
+                        part_down(d, ds, yb - ya, run_acc(r, ya), r.step, rt, c, mpx);
+                        drawn += (uint32_t)(yb - ya);
+                    }
+                    if (r.y0 + r.n > ey)
+                        break;
+                    i++;
+                    seek(x);
+                }
             }
         }
     };
-    T kp = F::pack(key);
-    if (!mask) {
-        if (a >= 256) {
-            run([&](T& d, size_t at) { d = sp[at]; });
-        } else if constexpr (std::is_same_v<F, R565>) {
-            int k5 = alpha5(a);
-            run([&](T& d, size_t at) { d = lerp565(d, sp[at], k5); });
-        } else {
-            run([&](T& d, size_t at) { d = F::blend(d, sp[at], a); });
-        }
-    } else if constexpr (std::is_same_v<F, R565>) {
-        int k5 = alpha5(a);
-        run([&](T& d, size_t at) {
-            int m = mask[at];
-            if (m)
-                d = m >= 255 && a >= 256 ? sp[at] : over_ground5(d, sp[at], m, kp, k5);
-        });
-    } else {
-        run([&](T& d, size_t at) {
-            int m = mask[at];
-            if (m)
-                d = m >= 255 && a >= 256 ? sp[at] : over_ground256(d, sp[at], m, kp, a);
-        });
+    if (walk && !kb.empty()) {
+        table();
+        with_opaque([&](auto opx) { with_masked([&](auto mpx) { by_runs(opx, mpx); }); });
+    }
+    if (tally) {
+        (mask ? tally->mask : tally->copy) += drawn;
+        tally->zero += zero;
+        tally->inside += inside;
+        tally->solid += solids;
+        tally->bounds += bounds;
+        tally->zpairs += zskip;
     }
 }
 

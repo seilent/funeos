@@ -310,6 +310,19 @@ const WarpRow* rows_of(FrameScratch& sc, const Xform& xf)
     return sc.rows.data();
 }
 
+bool turn_held(const std::vector<TurnCol>& v, const Xform& at, int vw, int vh, const Xform& xf, int w, int h)
+{
+    return v.size() == (size_t)w && vw == w && vh == h && at == xf;
+}
+
+void turn_build(FrameScratch& sc, std::vector<TurnCol>& v, const Xform& xf, int w, int h)
+{
+    const WarpRow* rows = rows_of(sc, xf);
+    v.resize((size_t)w);
+    turn_cols(rows, w, h, xf.eye, xf.y >> kFxBits, v.data());
+    sc.turn_builds++;
+}
+
 const TurnCol* turn_of(FrameScratch& sc, const Xform& xf, int w, int h)
 {
     if (sc.turn.size() != (size_t)w || sc.turn_w != w || sc.turn_h != h || sc.turn_xf != xf) {
@@ -439,7 +452,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     Rect c = clip.intersect(t.clip).intersect(t.s.rect());
     if (xf.hom)
         return hom_quad(q, l, t, c);
-    if (q.part && part_quad(q, l, t, c, sc, band))
+    if (q.part && part_quad(q, l, t, c, sc, band, skip))
         return true;
     if (l.fmt == LayerFmt::Cover && xf.angle == 0 && !xf.swivel && xf.scale > 0 && q.sample == Sample::Nearest) {
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
@@ -484,6 +497,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     if (first && whole && l.fmt == LayerFmt::Opaque && q.sample == Sample::Nearest && xf.angle != 0 && !xf.swivel &&
         xf.d > 0 && xf.front() && xf.scale == kOne && px_whole) {
         warp(l.s, t.s, rows_of(sc, xf), f.ground, q.a, true, xf.eye, xf.x >> kFxBits, xf.y >> kFxBits);
+        sc.warps.whole += (uint32_t)(t.s.w * t.s.h);
         return true;
     }
     return false;
@@ -1409,7 +1423,12 @@ bool frame_over_scratch(const Frame& f) { return over_scratch(f, 0, f.n, 0, 0, k
 
 size_t FrameScratch::bytes() const
 {
-    size_t n = rows.capacity() * sizeof(WarpRow) + (turn.capacity() + work.capacity()) * sizeof(TurnCol) +
+    size_t n = rows.capacity() * sizeof(WarpRow) +
+               (turn.capacity() + work.capacity() + ahead.capacity() + rest.capacity() + solid.capacity() +
+                leave_walk.capacity() + leave_cur.capacity() + part_base.capacity()) *
+                   sizeof(TurnCol) +
+               leave_idx.capacity() + part_rows.r16.capacity() * sizeof(PartRow<uint16_t>) +
+               part_rows.r32.capacity() * sizeof(PartRow<uint32_t>) +
                (map_x.capacity() + map_y.capacity() + over_x.capacity() + over_y.capacity()) * sizeof(int) +
                scrim.capacity() * sizeof(Pix);
     for (const Level& l : lv)
@@ -1442,12 +1461,13 @@ void FrameScratch::release()
     std::vector<int>().swap(over_x);
     std::vector<int>().swap(over_y);
     drop_scrim();
-    rows_d = turn_w = turn_h = 0;
+    rows_d = turn_w = turn_h = ahead_w = ahead_h = 0;
     map_scale = 0;
     mip.reset();
     lin.reset();
     fresh.reset();
-    table_drop(*this);
+    std::vector<Table>().swap(tables);
+    ink_cols.reset();
     std::vector<std::pair<const void*, int>>().swap(stale);
     std::vector<uint8_t>().swap(row_cover);
     std::vector<uint8_t>().swap(row_fuse);
@@ -1597,12 +1617,20 @@ int ink_cols_leave(FrameScratch& sc, const LayerRef& l, int y0, int y1)
             k->band(y0, y1))
             return 1;
         sc.leave_cols.reset();
-        size_t w = (size_t)l.s.w, need = sizeof(InkCols) + sizeof(InkCols::Band) + 2 * w * sizeof(ColSpan) +
-                                         (sc.spans ? w * (kInkSpans * sizeof(ColSpan) + 1) : 0) +
-                                         (sc.runs ? w * (kLeaveRuns * sizeof(ColSpan) + 1 + sizeof(uint32_t)) : 0);
-        size_t others = table_bytes(sc);
-        if (need > (sc.table_cap > others ? sc.table_cap - others : 0))
+        size_t w = (size_t)l.s.w, tw = (size_t)kPortraitW,
+               need = sizeof(InkCols) + sizeof(InkCols::Band) + 2 * w * sizeof(ColSpan) +
+                      (sc.spans ? w * (kInkSpans * sizeof(ColSpan) + 1) : 0),
+               more = w * (kLeaveRuns * sizeof(ColSpan) + 1 + sizeof(uint32_t)) +
+                      (sc.leave_idx.size() < tw ? tw * (2 * sizeof(TurnCol) + 1) : 0);
+        size_t others = table_bytes(sc), room = sc.table_cap > others ? sc.table_cap - others : 0;
+        if (need > room)
             return 0;
+        bool runs = sc.runs && need + more <= room;
+        if (runs && sc.leave_idx.size() < tw) {
+            sc.leave_walk.resize(tw);
+            sc.leave_cur.resize(tw);
+            sc.leave_idx.resize(tw);
+        }
         auto t = std::make_unique<InkCols>();
         t->px = l.s.px;
         t->mask = l.mask;
@@ -1612,7 +1640,7 @@ int ink_cols_leave(FrameScratch& sc, const LayerRef& l, int y0, int y1)
         t->key = (uint32_t)LiveF::pack(l.key);
         t->gen = l.gen;
         t->spans = sc.spans;
-        t->runs = sc.runs;
+        t->runs = runs;
         t->solid_rows = kSolidRows;
         t->bands.emplace_back();
         InkCols::Band& b = t->bands.back();
@@ -1678,6 +1706,28 @@ bool ink_cols_leave_land(FrameScratch& sc, const LayerRef& l, uint32_t was, Rect
         t->gen = l.gen;
         return true;
     }
+}
+
+void ink_census(const LayerRef& l, Rect r, uint32_t* n)
+{
+    std::fill(n, n + kInkSpans + 1, 0u);
+    r = r.intersect(Rect{0, 0, l.s.w, l.s.h});
+    if (!l.mask || r.empty())
+        return;
+    int w = r.x1 - r.x0;
+    std::vector<int> last((size_t)w, -1), count((size_t)w, 0);
+    for (int y = r.y0; y < r.y1; y++) {
+        const uint8_t* m = l.mask + (size_t)y * l.s.stride + r.x0;
+        for (int x = 0; x < w; x++) {
+            if (!m[x])
+                continue;
+            count[(size_t)x] += last[(size_t)x] < 0 || y - last[(size_t)x] > kSpanGap;
+            last[(size_t)x] = y;
+        }
+    }
+    for (int c : count)
+        if (c)
+            n[std::min(c, kInkSpans + 1) - 1]++;
 }
 
 void FrameScratch::drop_scrim()

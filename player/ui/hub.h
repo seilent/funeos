@@ -164,6 +164,12 @@ public:
     bool scan_stale(int64_t now) const;
     int64_t scan_wake() const;
     Rect update(Canvas& c, int64_t now);
+    const HeldRows* rows_owed() const { return rows_drew_ ? &rows_owed_ : nullptr; }
+    void rows_rest(int64_t now)
+    {
+        rows_drawn_.clear();
+        panes_[pivot_].touch_rows(rows_drawn_, now);
+    }
     void invalidate() { dirty_ = true; }
     bool step(int64_t now);
     bool animating(int64_t now) const;
@@ -200,6 +206,21 @@ public:
             if (!p.presses().rest(now))
                 return false;
         return true;
+    }
+    DrawMark draw_mark() const
+    {
+        return {thumb_, fade_, drawn_at_, scan_at_, drawn_off_, found_drawn_, dirty_, retry_};
+    }
+    void set_draw_mark(const DrawMark& m)
+    {
+        thumb_ = m.thumb;
+        fade_ = m.fade;
+        drawn_at_ = m.at;
+        scan_at_ = m.scan;
+        drawn_off_ = m.off;
+        found_drawn_ = m.found;
+        dirty_ = m.dirty;
+        retry_ = m.retry;
     }
     int64_t press_due(int64_t now) const { return panes_[pivot_].press_due(now); }
     void reset_presses()
@@ -305,6 +326,8 @@ private:
     Surface scratch_;
     int from_pivot_ = 0;
     Thumb thumb_, from_thumb_;
+    HeldRows rows_drawn_, rows_owed_;
+    bool rows_drew_ = false;
     ThumbFade fade_;
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;

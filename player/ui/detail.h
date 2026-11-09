@@ -104,6 +104,13 @@ public:
     bool step(int64_t now) { return pane().step(now); }
     bool animating(int64_t now) const;
     virtual bool idle(int64_t now) const;
+    virtual bool rows_local() const { return false; }
+    const HeldRows* rows_owed() const { return rows_drew_ ? &rows_owed_ : nullptr; }
+    void rows_rest(int64_t now)
+    {
+        rows_drawn_.clear();
+        pane().touch_rows(rows_drawn_, now);
+    }
     void invalidate() { dirty_ = true; }
     void to_top(int64_t now)
     {
@@ -154,6 +161,16 @@ public:
     virtual void reset_presses() { pane().reset_presses(); }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
+    DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, -1, dirty_, retry_}; }
+    void set_draw_mark(const DrawMark& m)
+    {
+        thumb_ = m.thumb;
+        fade_ = m.fade;
+        drawn_at_ = m.at;
+        drawn_off_ = m.off;
+        dirty_ = m.dirty;
+        retry_ = m.retry;
+    }
 
 protected:
     virtual void draw_content(Canvas& c, int64_t now, bool hide_focus) = 0;
@@ -191,6 +208,8 @@ protected:
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;
     ThumbFade fade_;
+    HeldRows rows_drawn_, rows_owed_;
+    bool rows_drew_ = false;
     bool touch_list_ = false, touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
     uint32_t target_ = kNone;
@@ -218,6 +237,7 @@ public:
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
     int pivot() const { return pivot_; }
+    bool rows_local() const override { return pivot_ == 1; }
     void set_pivot(int p);
     void switch_pivot(int p, int64_t now);
     void land();
@@ -331,6 +351,7 @@ private:
 class AlbumPage : public DetailPage {
 public:
     AlbumPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    bool rows_local() const override { return true; }
     static constexpr fx kShrink = tok::tileL - tok::tileS;
     static constexpr fx kDock = tok::albumArtTop - tok::npTextTop + fx_mul(tok::capHeight, tok::type_npArtist_size);
     void start()

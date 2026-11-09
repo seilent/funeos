@@ -17,6 +17,13 @@ constexpr fx press_factor(int k) { return kOne - (fx)((int64_t)(kOne - tok::moti
 struct Press {
     static constexpr int kMs = tok::motion_press >> kFxBits;
     static constexpr int kReturnMs = tok::motion_touchReturnDelay >> kFxBits;
+    struct Mark {
+        Press* p;
+        int shown;
+        fx lit, ring;
+        bool framed;
+    };
+    static inline std::vector<Mark>* marks = nullptr;
 
     Tween t;
     int64_t release_at = -1;

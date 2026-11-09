@@ -141,6 +141,17 @@ public:
     int focus_row() const { return list_.focus_row(); }
     EqPane& eq_pane() { return eq_; }
     const EqPane& eq_pane() const { return eq_; }
+    DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, drawn_secs_, dirty_, retry_}; }
+    void set_draw_mark(const DrawMark& m)
+    {
+        thumb_ = m.thumb;
+        fade_ = m.fade;
+        drawn_at_ = m.at;
+        drawn_off_ = m.off;
+        drawn_secs_ = m.found;
+        dirty_ = m.dirty;
+        retry_ = m.retry;
+    }
 
 private:
     struct Rows : ListModel {

@@ -269,6 +269,7 @@ void table_drop(FrameScratch& sc);
 int ink_cols_leave(FrameScratch& sc, const LayerRef& l, int y0, int y1);
 bool ink_cols_leave_land(FrameScratch& sc, const LayerRef& l, uint32_t was, Rect r, const uint8_t* before = nullptr,
                          int* cols = nullptr);
+void ink_census(const LayerRef& l, Rect r, uint32_t* n);
 
 struct DamageList {
     static constexpr int kMax = 16;

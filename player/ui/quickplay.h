@@ -68,6 +68,12 @@ public:
     bool pressed_tile() const { return down_ && !drag_ && down_tile_ >= 0; }
     bool tilting() const { return tilt_; }
     bool retrying() const { return retry_; }
+    bool art_near() const { return art_near_; }
+    void set_marks(bool near, bool retry)
+    {
+        art_near_ = near;
+        retry_ = retry;
+    }
     void cancel()
     {
         down_ = drag_ = tilt_ = false;

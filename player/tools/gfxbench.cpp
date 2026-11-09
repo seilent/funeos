@@ -3293,7 +3293,7 @@ void zm_forms()
 
     Rect pane{0, 0, std_px(home_lay().qp_w), h}, sliver{std_px(home_lay().qp_w), 0, w, h};
     f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
-    Xform px20 = zm_turn(20, tok::motion_t7PaneHinge, tok::motion_t7Eye);
+    Xform px20 = zm_turn(20, tok::qpEdge, tok::motion_t7Eye);
     for (int k = 0; k < 2; k++)
         if (Op* o = f.add(OpKind::Quad, (uint16_t)(60 + k))) {
             o->layer = (uint16_t)(2 + k);

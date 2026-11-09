@@ -47,6 +47,8 @@ template <class F = LiveF, class L = LiveL>
 void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* rows, uint32_t bg, int a256,
           bool motion = false, int eye = 0, int tx = 0, int ty = 0);
 void turn_cols(const WarpRow* rows, int w, int h, int eye, int tx, int ty, TurnCol* cols);
+bool part_run(const TurnCol& k, Rect part, int ox, Rect clip, TurnCol& run);
+bool run_rows(TurnCol& run, int r0, int r1);
 template <class F = LiveF, class L = LiveL>
 void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, uint32_t key, Rect part,
                const SurfaceT<F, L>& dst, Rect clip, const TurnCol* cols, int a256, TurnCol* work);

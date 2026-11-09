@@ -50,6 +50,19 @@ public:
     const ListView& pane() const override { return list_; }
     void tick(int64_t now);
     bool idle(int64_t now) const override { return DetailPage::idle(now) && !chrome_.moving(now); }
+    DrawMark draw_mark() const
+    {
+        DrawMark m = DetailPage::draw_mark();
+        m.left = drawn_left_;
+        m.shown = (int)drawn_shown_;
+        return m;
+    }
+    void set_draw_mark(const DrawMark& m)
+    {
+        DetailPage::set_draw_mark(m);
+        drawn_left_ = m.left;
+        drawn_shown_ = (SvcLoginShown)m.shown;
+    }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;

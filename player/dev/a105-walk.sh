@@ -11,18 +11,23 @@ R=$W/run
 C=/mnt/sd_0/.funeos
 B=${WALK_BIN:-}
 GL=${WALK_GL:-}
-SIM=${WALK_SIM:-5}
+SIM=${WALK_SIM:-100}
 K=${WALK_KEYS:-1}
 RT=${WALK_ROUTE:-walk}
 DP=${WALK_DEPTH2:-0}
 PL=${WALK_PLAY:-null}
+RP=${WALK_REPS:-1}
+UP=${WALK_UPPROBE:-0}
 ME=$0
-FL="noaudio nullsink log stepclock motiondump gpusim nogpu depth2 upprobe"
+FL="noaudio nullsink log stepclock motiondump gpusim nogpu depth2 upprobe saverorder"
 BI=/proc/sys/kernel/random/boot_id
 CH=/sys/class/power_supply/bq25898-charger/online
 LK=/tmp/funeos-devlock
 GID=1030
 GR=/etc/group
+PLD=/mnt/sd_0/Playlists
+SL=/mnt/sd_0/.scrobbler.log
+HS=/sys/devices/platform/hold_switch/state
 mode=${1:-walk}
 n=0
 tid=100
@@ -69,6 +74,15 @@ quiet() {
         [ "$(irq)" = "$q0" ] || return 1
     done
     return 0
+}
+
+hold_on() { [ "$(cat "$HS" 2> /dev/null)" = 1 ] && echo ", HOLD is on ($HS reads 1)"; }
+
+hold_ok() {
+    hv=$(cat "$HS" 2> /dev/null)
+    [ "$hv" = 0 ] && return 0
+    say "WALK_STOP $1: HOLD on or unreadable, $HS reads [$hv], injected touch is dropped under HOLD"
+    exit 5
 }
 
 gpu_state() {
@@ -136,6 +150,65 @@ snapshot() {
     say "WALK_SNAPSHOT the save set as it was at the trip; settings, pins, history and queue changed after it stay"
 }
 
+pls() {
+    for f in "$1"/*; do
+        [ -f "$f" ] || continue
+        case $f in *.[mM]3[uU] | *.[mM]3[uU]8) echo "${f##*/}" ;; esac
+    done
+}
+
+pl_save() {
+    mkdir -p "$S/pl" || return 1
+    pls "$PLD" > "$S/pl.names"
+    while IFS= read -r f; do
+        cp -p "$PLD/$f" "$S/pl/$f" || return 1
+    done < "$S/pl.names"
+    return 0
+}
+
+pl_check() {
+    [ -e "$S/pl.names" ] || return 0
+    if [ -e "$S/pl.done" ]; then
+        say "WALK_PLAYLISTS checked before this pass, the set from before the walk in $(cat "$S/pl.done")"
+        return 0
+    fi
+    pe="" pn="" pr=""
+    pls "$PLD" > "$S/pl.now"
+    : > "$S/pl.odd"
+    while IFS= read -r f; do
+        if ! grep -Fqx -e "$f" "$S/pl.names"; then
+            pn="$pn $f"
+        elif ! cmp -s "$PLD/$f" "$S/pl/$f"; then
+            pe="$pe $f"
+            echo "$f" >> "$S/pl.odd"
+        fi
+    done < "$S/pl.now"
+    while IFS= read -r f; do
+        grep -Fqx -e "$f" "$S/pl.now" && continue
+        pr="$pr $f"
+        echo "$f" >> "$S/pl.odd"
+    done < "$S/pl.names"
+    if [ -z "$pe$pn$pr" ]; then
+        say "WALK_PLAYLISTS unchanged: $(($(wc -l < "$S/pl.names"))) files in $PLD"
+        return 0
+    fi
+    pkd=$W/kept/$(date +%Y%m%d-%H%M%S)/pl
+    mkdir -p "${pkd%/pl}" && mv "$S/pl" "$pkd" && echo "$pkd" > "$S/pl.done" || return 1
+    say "WALK_PLAYLISTS CHANGED edited [${pe# }] new [${pn# }] removed [${pr# }], the set from before the walk in $pkd"
+    while IFS= read -r f; do
+        case $f in *.m3u8) ;; *) say "WALK_NOTE $f not taken by rb playlists" ;; esac
+    done < "$S/pl.odd"
+    return 0
+}
+
+sl_sum() {
+    if [ -e "$SL" ]; then
+        echo "size $(($(wc -c < "$SL"))) md5 $(md5sum "$SL" | cut -d' ' -f1)"
+    else
+        echo absent
+    fi
+}
+
 save() {
     [ -e "$S/done" ] && { keep=1; say "WALK_STOP a save from an earlier walk is in $S, run: sh $0 restore"; return 1; }
     rm -rf "${S:?}"
@@ -171,6 +244,8 @@ save() {
         [ -e "$D/$g" ] && { cp -p "$D/$g" "$S/g/$g" || return 1; }
     done
     [ -e "$T/gpuhung" ] || : > "$S/hung.absent"
+    pl_save || return 1
+    sl_sum > "$S/scrobble"
     gpu_state > "$S/gpu.before"
     : > "$S/cardmark"
     echo ok > "$S/done"
@@ -212,7 +287,7 @@ state_default() {
 
 walk_flags() {
     for x in $FL; do
-        grep -Fqx "$x" "$S/dev" || rm -f "${V:?}/$x"
+        grep -Fqx -e "$x" "$S/dev" || rm -f "${V:?}/$x"
     done
     if [ -s "$S/madebin" ] && [ -f "$V/funeos" ] && [ "$(md5sum "$V/funeos" | cut -d' ' -f1)" = "$(cat "$S/madebin")" ]; then
         rm -f "${V:?}/funeos"
@@ -236,12 +311,17 @@ volume0() {
     grep -q '"volume":0[,}]' "$D/state.json"
 }
 
+setkey() {
+    sed -i "/^${1%%=*}=/d" "$D/settings.ini" 2> /dev/null
+    echo "$1" >> "$D/settings.ini"
+}
+
 walk_settings() {
-    wk="autoNowPlaying=on saverMode=off screenOffSeconds=0"
+    wk="autoNowPlaying=on saverMode=off screenOffSeconds=0 scrobble=off"
     [ "$PL" = real ] && wk="autoNowPlaying=off saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off"
+    [ "$RT" = motion ] && wk="$wk saverLyricsScene=off"
     for kv in $wk; do
-        sed -i "/^${kv%%=*}=/d" "$D/settings.ini" 2> /dev/null
-        echo "$kv" >> "$D/settings.ini"
+        setkey "$kv"
     done
 }
 
@@ -252,7 +332,7 @@ changed() {
         cmp -s "$D/$f" "$S/trip/$f" && return 1
         return 0
     fi
-    grep -Fqx "$f" "$S/trip.absent" && return 1
+    grep -Fqx -e "$f" "$S/trip.absent" && return 1
     return 0
 }
 
@@ -274,7 +354,7 @@ stash() {
 }
 
 walk_keys() {
-    for k in autoNowPlaying saverMode saverSeconds screenOffSeconds powerOnVolume powerOnScale scrobble; do
+    for k in autoNowPlaying saverMode saverSeconds screenOffSeconds saverLyricsScene powerOnVolume powerOnScale scrobble; do
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
     done
@@ -325,7 +405,7 @@ restore() {
             if [ -e "$S/f/$f" ]; then
                 [ -d "$D/${f%/*}" ] || [ "${f%/*}" = "$f" ] || continue
                 cp -p "$S/f/$f" "$D/$f" || ok=0
-            elif grep -Fqx "$f" "$S/absent"; then
+            elif grep -Fqx -e "$f" "$S/absent"; then
                 if [ "$f" = state.json ]; then
                     state_default || ok=0
                 else
@@ -375,6 +455,15 @@ changes() {
     else
         say "WALK_CARD no $C"
     fi
+    if [ -e "$S/scrobble" ]; then
+        sa=$(sl_sum)
+        if [ "$sa" = "$(cat "$S/scrobble")" ]; then
+            say "WALK_SCROBBLE unchanged: $SL $sa"
+        else
+            say "WALK_SCROBBLE CHANGED: $SL before [$(cat "$S/scrobble")] after [$sa]"
+        fi
+    fi
+    pl_check || say "WALK_PLAYLISTS the move of the saved set to $W/kept failed, it stays in $S/pl"
 }
 
 release() {
@@ -593,6 +682,22 @@ swipe() {
     send "$ms" "$ms" "swipe $x0 $y0 $x1 $y1"
 }
 
+slide() {
+    x0=$1 y0=$2 y1=$3 k=$4 ms=${5:-14}
+    start_at "$x0" "$y0"
+    i=1
+    while [ $i -le "$k" ]; do
+        move_to "$x0" $((y0 + (y1 - y0) * i / k))
+        i=$((i + 1))
+    done
+    i=1
+    while [ $i -le "$k" ]; do
+        move_to "$x0" $((y1 + (y0 - y1) * i / k))
+        i=$((i + 1))
+    done
+    send "$ms" "$ms" "slide $x0 $y0 $y1 and back"
+}
+
 key() {
     E=""
     rec 1 "$2" 1
@@ -624,11 +729,7 @@ frames() {
     L=$sz
 }
 
-shot() {
-    name=$1 page=$2 over=${3:-none} pivot=${4:--} screen=${5:-on} settle=${6:-${WALK_SETTLE_MS:-2000}}
-    n=$((n + 1))
-    k=$(printf '%02d' $n)
-    usleep $((settle * 1000))
+stnow() {
     rm -f "${T:?}/funeos.state"
     kill -USR1 "$(pidof funeos)"
     i=0
@@ -637,16 +738,24 @@ shot() {
         i=$((i + 1))
     done
     st=$(cat "$T/funeos.state" 2> /dev/null)
+}
+
+shot() {
+    name=$1 page=$2 over=${3:-none} pivot=${4:--} screen=${5:-on} settle=${6:-${WALK_SETTLE_MS:-2000}} saver=${7:-off}
+    n=$((n + 1))
+    k=$(printf '%02d' $n)
+    usleep $((settle * 1000))
+    stnow
     [ "$keepfb" = 1 ] && cp "$T/funeos.fb" "$R/$k-$name.fb" 2> /dev/null
     echo "$st" > "$R/$k-$name.state"
     frames > "$R/$k-$name.frames"
     say "STEP $k $name: $st"
     sed 's/^/  /' "$R/$k-$name.frames"
-    for want in "page $page" "overlay $over" "screen $screen" "saver off"; do
-        case " $st " in *" $want "*) ;; *) say "WALK_STOP $name: want $want"; exit 4 ;; esac
+    for want in "page $page" "overlay $over" "screen $screen" "saver $saver"; do
+        case " $st " in *" $want "*) ;; *) say "WALK_STOP $name: want $want$(hold_on)"; exit 4 ;; esac
     done
     [ "$pivot" = - ] && return 0
-    case " $st " in *" pivot $pivot "*) ;; *) say "WALK_STOP $name: want pivot $pivot"; exit 4 ;; esac
+    case " $st " in *" pivot $pivot "*) ;; *) say "WALK_STOP $name: want pivot $pivot$(hold_on)"; exit 4 ;; esac
 }
 
 pcm_closed() {
@@ -658,6 +767,17 @@ pcm_closed() {
     done
     [ $np -gt 0 ] || { say "WALK_STOP no /proc/asound/card1/pcm*p/sub0/status to check"; exit 4; }
     return 0
+}
+
+noplay() {
+    since "$lg" | grep -aq "funeos: playing$" || return 0
+    say "WALK_STOP $1: a 'funeos: playing' line since the step's mark, playback started"
+    exit 4
+}
+
+upnote() {
+    [ -e "$V/upprobe" ] || return 0
+    since "$lg" | grep -aq "funeos: upprobe " || say "WALK_NOTE no upprobe line after $1"
 }
 
 pcm_state() {
@@ -847,15 +967,7 @@ walk() {
         p=$((p - 1))
         shot "t5-to-$p" hub none "$p"
     done
-    swipe 360 1100 360 500 8 10
-    shot fling hub none 3
-    cancel 300 700
-    shot f3-cancel hub none 3
-    hold 360 700 900
-    shot t12-open hub sheet
-    swipe 14 700 434 700 12 35
-    shot t12-close hub none 3
-    tap 360 330
+    tap 360 540
     shot t7-song nowplaying
     pcm_closed
     swipe 570 450 210 450 4 16
@@ -884,8 +996,18 @@ walk() {
     fi
     tap 78 73
     shot t8 hub
+    swipe 360 1100 360 500 8 10
+    shot fling hub none 3
+    cancel 300 700
+    shot f3-cancel hub none 3
+    hold 360 700 900
+    shot t12-open hub sheet
+    swipe 14 700 434 700 12 35
+    shot t12-close hub none 3
+    lg=$(logsize)
     swipe 14 700 434 700 12 35
     shot t4-home home
+    upnote t4-home
     tap 300 "$(row settings)"
     shot t3-settings settings
     swipe 560 700 160 700 12 35
@@ -994,6 +1116,7 @@ gpu_wait() {
 restart() {
     stop_player || { say "WALK_STOP funeos did not stop for the restart"; exit 5; }
     [ -n "$1" ] && : > "$V/$1"
+    [ -n "$2" ] && setkey "$2"
     volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 after the restart write"; exit 5; }
     gl0=$(logsize)
     start_player || { say "WALK_STOP funeos not up after the restart"; exit 5; }
@@ -1003,6 +1126,7 @@ restart() {
         case $X in */dev/funeos) ;; *) say "WALK_STOP WALK_BIN installed but funeos runs $X after the restart"; exit 5 ;; esac
     fi
     quiet 15 || { tripped=1; say "WALK_STOP the touch IRQ moved in the 15 s after the restart, someone is on the unit"; exit 3; }
+    hold_ok restart
     I0=$(irq)
     say "WALK_RESTART player $P exe $X helper $(pidof funeos-gl)"
 }
@@ -1138,6 +1262,7 @@ kill_route() {
 
 sim_route() {
     wake
+    keepfb=0
     shot start home
     gpu_wait
     snap start
@@ -1146,11 +1271,38 @@ sim_route() {
     lg=$(logsize)
     : > "$S/simmark"
     say "WALK_SIM dev/gpusim [$(cat "$V/gpusim")], gpufail $f0"
-    kit swrfd14
+    hp=""
+    j=1
+    while [ $j -le 6 ] && [ -z "$hp" ]; do
+        for d in in out; do
+            [ -z "$hp" ] || break
+            [ "$(pidof funeos-gl)" = "$hg" ] || { say "WALK_STOP sim: helper gone before pan $j $d"; exit 4; }
+            if [ $d = in ]; then
+                kit swrfd14
+            else
+                kit swlfd14
+            fi
+            i=0
+            while [ "$(pidof funeos-gl)" = "$hg" ] && [ $i -lt 8 ]; do
+                usleep 500000
+                i=$((i + 1))
+            done
+            hn=$(pidof funeos-gl)
+            if [ -z "$hn" ]; then
+                hp="$j $d"
+            elif [ "$hn" != "$hg" ]; then
+                say "WALK_STOP sim: helper $hn replaced $hg after pan $j $d"
+                exit 4
+            fi
+        done
+        j=$((j + 1))
+    done
+    [ -n "$hp" ] || { say "WALK_STOP sim: no hang in 6 pan pairs at WALK_SIM $SIM"; exit 4; }
+    say "WALK_SIM hang in pan $hp: $(since "$lg" | grep -a "gl hung: frame" | tail -n 1)"
     lost_check sim-hang hang "gl hung" "$f0"
     [ -e "$T/gpuhung" ] || { say "WALK_STOP sim-hang: no gpuhung after the hang"; exit 4; }
     hang_now sim-hang
-    kit swlfd14
+    [ "${hp#* }" = in ] && kit swlfd14
     say "WALK_SIM 70 s for the launcher"
     i=0
     while [ $i -lt 70 ]; do
@@ -1163,6 +1315,113 @@ sim_route() {
     kit swrfd14
     kit swlfd14
     snap end
+}
+
+motion_route() {
+    wake
+    keepfb=0
+    shot start home
+    gpu_wait
+    wait_log "$gl0" "funeos: restored [1-9][0-9]* tracks" 15 ||
+        { say "WALK_STOP motion: no 'funeos: restored' line with tracks, Now Playing and the saver want a queue"; exit 4; }
+    lg=$gl0
+    noplay start
+    j=0
+    while [ $j -lt "$RP" ]; do
+        tap 400 "$(row music)"
+        shot t2-hub hub none 0
+        tap 118 458
+        shot t14-open hub jump 0
+        tap 444 136
+        usleep $((${WALK_SETTLE_MS:-2000} * 1000))
+        stnow
+        case " $st " in
+        *" overlay jump "*)
+            say "WALK_NOTE t14-pick: the grid is still open after the pick, EXIT at 70 75"
+            tap 70 75
+            ;;
+        esac
+        shot t14-pick hub none 0
+        lg=$(logsize)
+        tap 360 458
+        shot t3m album
+        swipe 14 700 434 700 12 35
+        shot t4m hub none 0
+        upnote t4m
+        lg=$(logsize)
+        key 4 164 60
+        r1=$t2
+        key 4 164 60
+        say "WALK_TIME double gap $((($(cs "$t0") - $(cs "$r1")) * 10)) ms, want under 350"
+        shot t7-page nowplaying
+        noplay t7-page
+        pcm_closed
+        tap 78 73
+        shot t8-page hub none 0
+        lg=$(logsize)
+        swipe 14 700 434 700 12 35
+        shot t4h home
+        qp_is t4h rest
+        upnote t4h
+        lg=$(logsize)
+        tap 77 275
+        shot t7-home nowplaying
+        noplay t7-home
+        pcm_closed
+        tap 271 651
+        shot f10-open nowplaying volume - on 700
+        slide 120 450 30 8
+        shot f10-slide nowplaying volume - on 700
+        pcm_closed
+        sleep 3
+        shot f10-gone nowplaying
+        tap 78 73
+        shot t8-home home
+        qp_is t8-home rest
+        noplay t8-home
+        kit swrfd14
+        lg=$(logsize)
+        tap 326 529
+        shot t7-qp nowplaying
+        noplay t7-qp
+        pcm_closed
+        tap 78 73
+        shot t8-qp home
+        qp_is t8-qp front
+        kit swlfd14
+        noplay t8-qp
+        j=$((j + 1))
+    done
+    say "WALK_MOTION saver: restart with dev/saverorder and saverMode=on"
+    restart saverorder saverMode=on
+    gpu_wait
+    wake
+    shot saver-start home
+    lg=$(logsize)
+    key 4 164 60
+    wait_log "$lg" "funeos: playing$" 10 || { say "WALK_STOP saver-play: no 'funeos: playing' line after the play key"; exit 4; }
+    pcm_closed
+    j=0
+    while [ $j -lt "$RP" ]; do
+        wait_log "$lg" "funeos: saver scene " 20 || { say "WALK_STOP saver-in: no 'funeos: saver scene' line in 20 s"; exit 4; }
+        since "$lg" | grep -a "funeos: saver scene " | tail -n 1 | sed 's/^/  /'
+        shot saver-in home none - on "" on
+        lg=$(logsize)
+        if ! wait_log "$lg" "funeos: saver scene " 100; then
+            if since "$lg" | grep -aq "funeos: stopped$"; then
+                say "WALK_STOP saver-scene: no scene change in 100 s, playback stopped (funeos: stopped since the mark)"
+            else
+                say "WALK_STOP saver-scene: no scene change in 100 s"
+            fi
+            exit 4
+        fi
+        since "$lg" | grep -a "funeos: saver scene " | tail -n 1 | sed 's/^/  /'
+        shot saver-scene home none - on "" on
+        lg=$(logsize)
+        tap 90 420
+        shot saver-wake home
+        j=$((j + 1))
+    done
 }
 
 logged() {
@@ -1249,14 +1508,7 @@ kit() {
 look() {
     n=$((n + 1))
     usleep 700000
-    rm -f "${T:?}/funeos.state"
-    kill -USR1 "$(pidof funeos)"
-    i=0
-    while [ ! -s "$T/funeos.state" ] && [ $i -lt 30 ]; do
-        usleep 100000
-        i=$((i + 1))
-    done
-    st=$(cat "$T/funeos.state" 2> /dev/null)
+    stnow
     echo "$st" > "$R/$(printf '%02d' $n)-$1.state"
     for want in "page home" "overlay none" "screen on" "saver off"; do
         case " $st " in *" $want "*) ;; *) say "WALK_STOP $1: want $want, have [$st]"; exit 4 ;; esac
@@ -1290,6 +1542,28 @@ g16() {
         i=$((i + 1))
     done
     snap quiet63
+}
+
+sim_ok() {
+    case $1 in
+    [0-9] | [0-9][0-9] | [0-9][0-9][0-9] | [0-9]\ fence | [0-9][0-9]\ fence | [0-9][0-9][0-9]\ fence) return 0 ;;
+    esac
+    say "WALK_STOP WALK_SIM $1, want a frame count of 1 to 3 digits, then fence or nothing"
+    return 1
+}
+
+ups() {
+    E=""
+    rec 3 47 0
+    rec 3 57 -1
+    rec 1 330 0
+    rec 0 0 0
+    GU=$E
+    E=""
+    rec 3 57 -1
+    rec 1 330 0
+    rec 0 0 0
+    GK=$E
 }
 
 [ -n "${WALK_LIB:-}" ] && return 0
@@ -1340,21 +1614,26 @@ if [ "$mode" = restore ]; then
 fi
 [ "$mode" = walk ] || { say "WALK_STOP mode $mode, want walk or restore"; exit 2; }
 case $RT in
-walk | g16 | soak | pans | kill | sim | match) ;;
-*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim or match"; exit 2 ;;
+walk | g16 | soak | pans | kill | sim | match | motion) ;;
+*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match or motion"; exit 2 ;;
 esac
 case $PL:$RT in
 null:* | real:soak | real:pans) ;;
 *) say "WALK_STOP WALK_PLAY $PL with route $RT, want null, or real with the soak or pans route"; exit 2 ;;
 esac
 case $RT in
-soak | pans | kill | sim | match)
+soak | pans | kill | sim | match | motion)
     [ ! -e "$T/gpuhung" ] || { say "WALK_STOP $T/gpuhung is set, the GPU is off for this boot"; exit 5; }
     ;;
 esac
-case $SIM in
-[0-9] | [0-9][0-9] | [0-9]\ fence | [0-9][0-9]\ fence) ;;
-*) say "WALK_STOP WALK_SIM $SIM, want a frame count, then fence or nothing"; exit 2 ;;
+sim_ok "$SIM" || exit 2
+case $RP in
+1 | 2) ;;
+*) say "WALK_STOP WALK_REPS $RP, want 1 or 2"; exit 2 ;;
+esac
+case $UP:$RT in
+0:* | 1:walk | 1:motion) ;;
+*) say "WALK_STOP WALK_UPPROBE $UP with route $RT, want 0, or 1 with the walk or motion route"; exit 2 ;;
 esac
 case $DP:$RT in
 0:* | 1:g16) ;;
@@ -1378,6 +1657,7 @@ if [ "$K" = 1 ] && [ -z "$B" ]; then
     K=0
 fi
 [ "$K" = 1 ] && [ -z "$ks" ] && { say "WALK_STOP WALK_KEYS=1 and no keys device"; exit 5; }
+[ "$RT" = motion ] && [ "$K" != 1 ] && { say "WALK_STOP the motion route needs the keys: WALK_BIN and WALK_KEYS 1"; exit 5; }
 if [ "$PL" = real ]; then
     [ -n "$ks" ] || { say "WALK_STOP WALK_PLAY=real needs the keys device for the play key"; exit 5; }
     if [ -e "$V/noaudio" ] || [ -e "$V/nullsink" ]; then
@@ -1395,6 +1675,7 @@ if [ -n "$GL" ] && [ "$(sed -n 's/^gl:x:\([0-9][0-9]*\):.*/\1/p' "$GR")" != "$GI
 fi
 I0=$(irq)
 [ -n "$I0" ] || { say "WALK_STOP no himax_tp line in /proc/interrupts"; exit 5; }
+hold_ok watch
 say "WALK_WATCH 60 s of the touch IRQ before any change"
 quiet 60 || { say "WALK_STOP the touch IRQ moved in the 60 s watch, someone is on the unit"; exit 5; }
 save || { say "WALK_STOP save failed"; exit 5; }
@@ -1409,6 +1690,7 @@ fi
 : > "$V/noaudio"
 : > "$V/nullsink"
 : > "$V/log"
+[ "$UP" = 1 ] && : > "$V/upprobe"
 [ "${WALK_STEP:-0}" = 1 ] && : > "$V/stepclock"
 if [ -n "$B" ] && [ $(($(up_s) - stop_at)) -gt 30 ]; then
     say "WALK_NOTE $(($(up_s) - stop_at)) s since the stop, no time for the install under the 35 s cap: image binary, keys off"
@@ -1450,12 +1732,13 @@ elif [ -n "$GL" ]; then
 fi
 if [ -n "${WALK_GL:-}" ] && [ -z "$GL" ]; then
     case $RT in
-    g16 | soak | pans | kill | sim | match)
+    g16 | soak | pans | kill | sim | match | motion)
         say "WALK_STOP WALK_GL dropped, the $RT route needs the proto 2 helper"
         exit 5
         ;;
     esac
 fi
+[ "$RT" = motion ] && [ "$K" != 1 ] && { say "WALK_STOP keys dropped by the install cap, the motion route needs them"; exit 5; }
 case $RT in
 kill | sim)
     : > "$S/gpureset"
@@ -1480,22 +1763,13 @@ if [ -n "$B" ]; then
 fi
 L=$(wc -c < "$G" 2> /dev/null || echo 0)
 quiet 15 || { tripped=1; say "WALK_STOP the touch IRQ moved in the 15 s after the start, someone is on the unit"; exit 3; }
+hold_ok start
 I0=$(irq)
-say "WALK_BEGIN player $P exe $X helper $(pidof funeos-gl) gl ${GL:-image} touch $ts keys ${ks:-none} power $ps irq $I0 keys $K step ${WALK_STEP:-0} route $RT play $PL settings [$wk]"
+say "WALK_BEGIN player $P exe $X helper $(pidof funeos-gl) gl ${GL:-image} touch $ts keys ${ks:-none} power $ps irq $I0 keys $K step ${WALK_STEP:-0} route $RT play $PL reps $RP upprobe $([ -e "$V/upprobe" ] && echo on || echo off) settings [$wk]"
 [ "$RT" = g16 ] && say "WALK_GPU dev/depth2 $([ -e "$V/depth2" ] && echo on || echo off) at the start"
 [ "$RT" = sim ] && say "WALK_SIM dev/gpusim [$(cat "$V/gpusim")] at the start"
 [ "$RT" = match ] && say "WALK_MATCH dev/motiondump [$(cat "$V/motiondump")] at the start"
-E=""
-rec 3 47 0
-rec 3 57 -1
-rec 1 330 0
-rec 0 0 0
-GU=$E
-E=""
-rec 3 57 -1
-rec 1 330 0
-rec 0 0 0
-GK=$E
+ups
 exec 3> "/dev/input/$ts" 5> "/dev/input/$ps"
 { [ "$K" = 1 ] || [ "$PL" = real ]; } && exec 4> "/dev/input/$ks"
 fds=1
@@ -1506,6 +1780,7 @@ pans) pans ;;
 kill) kill_route ;;
 sim) sim_route ;;
 match) match_route ;;
+motion) motion_route ;;
 *) walk ;;
 esac
 say "WALK_END $n steps"

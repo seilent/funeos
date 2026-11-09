@@ -1397,6 +1397,73 @@ int item_m(Ctx& c)
     return bad;
 }
 
+const char* kFsRamp = "precision highp float;\n"
+                      "uniform sampler2D s;\n"
+                      "uniform vec4 at;\n"
+                      "void main() { gl_FragColor = texture2D(s, vec2(at.x + (gl_FragCoord.x - 0.5) * at.y, at.z)); }\n";
+
+int item_ramp(Ctx& c)
+{
+    Gl& gl = c.gl;
+    auto uniform4f = (void (*)(GLint, float, float, float, float))bgal::sym("glUniform4f");
+    GLuint prog = 0;
+    GLint um = -1;
+    if (!uniform4f || !program(gl, &um, kFsRamp, &prog)) {
+        printf("RESULT ramp setup fail\n");
+        program(gl, &c.um, kFs, &c.prog);
+        return 1;
+    }
+    float m[16];
+    identity(m);
+    gl.UniformMatrix4fv(um, 1, 0, m);
+    GLint uat = gl.GetUniformLocation(prog, "at");
+    constexpr int kSteps = 256;
+    int bad = 0;
+    for (int w : {2, 1440}) {
+        std::vector<uint32_t> tx((size_t)w, 0);
+        tx[(size_t)w - 1] = 0xFFFFFFFF;
+        GLuint t;
+        gl.GenTextures(1, &t);
+        gl.BindTexture(GL_TEXTURE_2D, t);
+        tex_params(gl, GL_LINEAR, GL_LINEAR);
+        gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, tx.data());
+        uniform4f(uat, (w - 1.5f) / w, 1.0f / ((float)kSteps * w), 0.5f, 0);
+        gl.Clear(GL_COLOR_BUFFER_BIT);
+        gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        gl.Finish();
+        std::vector<uint32_t> got(kSteps + 1);
+        gl.ReadPixels(0, 0, kSteps + 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, got.data());
+        GLenum e = gl.GetError();
+        bool seen_a[256] = {}, seen_r[256] = {};
+        int la = 0, lr = 0, back = 0;
+        char list[2 * (kSteps + 1) + 1] = {};
+        for (int i = 0; i <= kSteps; i++) {
+            int a = (int)(got[(size_t)i] >> 24), r = (int)(got[(size_t)i] & 0xFF);
+            la += !seen_a[a];
+            lr += !seen_r[r];
+            seen_a[a] = seen_r[r] = true;
+            back += i > 0 && a < (int)(got[(size_t)i - 1] >> 24);
+            snprintf(list + 2 * i, 3, "%02x", a);
+        }
+        int bits = la >= 256 ? 8 : -1;
+        for (int k = 0; k < 8; k++)
+            if (la == (1 << k) + 1)
+                bits = k;
+        printf("RESULT ramp width %d: %d offsets, alpha levels %d, red levels %d, steps back %d, weight bits %d%s, "
+               "ends %u %u, gl_err 0x%x, alpha %s\n",
+               w, kSteps + 1, la, lr, back, bits, bits == 8 ? " or more" : "", got[0] >> 24,
+               got[(size_t)kSteps] >> 24, e, list);
+        bad |= e != 0 || back != 0 || bits < 0;
+        if (gl.DeleteTextures)
+            gl.DeleteTextures(1, &t);
+    }
+    if (gl.DeleteProgram)
+        gl.DeleteProgram(prog);
+    if (!program(gl, &c.um, kFs, &c.prog))
+        bad = 1;
+    return bad;
+}
+
 int item_r6(Ctx& c)
 {
     if (!c.gl.ColorMask) {
@@ -2124,7 +2191,7 @@ int main(int argc, char** argv)
     } items[] = {{"a", item_a},   {"b", item_b},   {"c", item_c},   {"d", item_d},   {"f", item_f},
                  {"g", item_g},   {"i", item_i},   {"j", item_j},   {"n", item_n},   {"r", item_r},
                  {"r2", item_r2}, {"r3", item_r3}, {"r4", item_r4}, {"r5", item_r5}, {"r6", item_r6},
-                 {"m", item_m}};
+                 {"m", item_m},   {"ramp", item_ramp}};
     for (const auto& it : items) {
         if (!picked(it.name, strcmp(it.name, "i") != 0))
             continue;

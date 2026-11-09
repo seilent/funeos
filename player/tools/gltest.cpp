@@ -45,12 +45,12 @@ struct Dumb {
     uint32_t* px = nullptr;
 };
 
-bool dumb(int dfd, Dumb& d, uint32_t w, uint32_t h)
+bool dumb(int dfd, Dumb& d, uint32_t w, uint32_t h, uint32_t bpp = 32)
 {
     drm_mode_create_dumb c{};
     c.width = w;
     c.height = h;
-    c.bpp = 32;
+    c.bpp = bpp;
     if (ioctl(dfd, DRM_IOCTL_MODE_CREATE_DUMB, &c))
         return false;
     d.handle = c.handle;
@@ -68,7 +68,7 @@ bool dumb(int dfd, Dumb& d, uint32_t w, uint32_t h)
         return false;
     d.fd = p.fd;
     void* v = mmap(nullptr, c.size, PROT_READ | PROT_WRITE, MAP_SHARED, dfd, (off_t)m.offset);
-    if (v == MAP_FAILED || d.pitch != w * 4)
+    if (v == MAP_FAILED || d.pitch != w * (bpp / 8))
         return false;
     d.px = (uint32_t*)v;
     return true;
@@ -226,6 +226,231 @@ int proto1_case(const GlConfig& c)
     return refused ? 0 : 2;
 }
 
+int rgb565_case(const GlConfig& c, int dfd)
+{
+    constexpr uint32_t kSw = 722, kSh = 1282, kDw = 736;
+    constexpr int kFrames = 60;
+    auto ref = [](uint32_t x, uint32_t y) {
+        return (uint32_t)((x * 7 & 0xFF) << 16 | (y * 3 & 0xFF) << 8 | ((x + y) & 0xFF));
+    };
+    int bad = 0;
+    for (bool half : {false, true}) {
+        const char* name = half ? "RG16" : "XR24";
+        Dumb t, l;
+        if (dfd < 0 || !dumb(dfd, t, kW, kH) || !dumb(dfd, l, kDw, kSh, half ? 16 : 32)) {
+            printf("RESULT gltest rgb565 %s dumb %ux%u fail %s\n", name, kDw, kSh, strerror(errno));
+            dumb_free(dfd, t);
+            dumb_free(dfd, l);
+            return 2;
+        }
+        std::vector<uint32_t> want((size_t)kW * kH);
+        for (uint32_t y = 0; y < kSh; y++)
+            for (uint32_t x = 0; x < kSw; x++) {
+                uint32_t v = ref(x, y);
+                if (half) {
+                    uint16_t q = (uint16_t)((v >> 19 & 31) << 11 | (v >> 10 & 63) << 5 | (v >> 3 & 31));
+                    ((uint16_t*)l.px)[(size_t)y * (l.pitch / 2) + x] = q;
+                    uint32_t r = q >> 11, g = q >> 5 & 63, b = q & 31;
+                    v = (r << 3 | r >> 2) << 16 | (g << 2 | g >> 4) << 8 | (b << 3 | b >> 2);
+                } else {
+                    l.px[(size_t)y * (l.pitch / 4) + x] = v;
+                }
+                if (x >= 1 && y >= 1 && x - 1 < (uint32_t)kW && y - 1 < (uint32_t)kH)
+                    want[(size_t)(y - 1) * kW + (x - 1)] = v;
+            }
+        unlink((c.data_dir + "/funeos-gl.log").c_str());
+        std::vector<int64_t> post;
+        int64_t imp = -1;
+        int off = 0, worst = 0;
+        bool up = false, ok = false;
+        std::string why;
+        {
+            GlClient g(c);
+            up = g.start() && g.wait_up() &&
+                 g.import(1, t.fd, kW, kH, t.pitch, DRM_FORMAT_XRGB8888, gp::Role::Target) && g.wait_acks() &&
+                 g.imported(1);
+            int64_t i0 = now_ns();
+            ok = up &&
+                 g.import(2, l.fd, kSw, kSh, l.pitch, half ? DRM_FORMAT_RGB565 : DRM_FORMAT_XRGB8888,
+                          gp::Role::Layer) &&
+                 g.wait_acks() && g.imported(2);
+            imp = now_ns() - i0;
+            for (int i = 0; ok && i < kFrames; i++) {
+                GlFrameCmd f;
+                f.target = 1;
+                f.damage = GlRect{0, 0, kW, kH};
+                f.count = 1;
+                GlDraw& d = f.draws[0];
+                d.op = GlOp::Quad;
+                d.src[0] = 2;
+                d.sub[0] = GlRect{1, 1, (int32_t)kSw - 1, (int32_t)kSh - 1};
+                d.dirty = 1;
+                d.fmt = GlFmt::Opaque;
+                d.blend = GlBlend::Copy;
+                d.clip = f.damage;
+                gl_rect(d.m, 0, 0, kW, kH, kW, kH);
+                uint32_t seq = (uint32_t)i + 1;
+                int64_t a = now_ns();
+                if (!g.frame(seq, f)) {
+                    ok = false;
+                    break;
+                }
+                while (g.state() == GlState::Up && !g.complete(seq))
+                    g.pump(1000);
+                if (!g.complete(seq)) {
+                    ok = false;
+                    break;
+                }
+                post.push_back(now_ns() - a);
+                g.release(seq);
+            }
+            why = g.why();
+        }
+        std::string log = read_text(c.data_dir + "/funeos-gl.log");
+        size_t e = log.rfind("import 2");
+        std::string tail = e == std::string::npos ? "" : log.substr(e, log.find('\n', e) - e);
+        for (size_t i = 0; ok && i < want.size(); i++) {
+            uint32_t got = t.px[i];
+            int w = 0;
+            for (int k = 0; k < 24; k += 8)
+                w = std::max(w, std::abs((int)(got >> k & 0xFF) - (int)(want[i] >> k & 0xFF)));
+            off += w > 1;
+            worst = std::max(worst, w);
+        }
+        if (!up)
+            printf("RESULT gltest rgb565 %s helper not up: %s\n", name, why.c_str());
+        else if (!ok && post.empty())
+            printf("RESULT gltest rgb565 %s import %ux%u pitch %u refused after %.3f ms: %s %s\n", name, kSw, kSh,
+                   l.pitch, imp / 1e6, why.c_str(), tail.c_str());
+        else
+            printf("RESULT gltest rgb565 %s import %ux%u pitch %u in %.3f ms, %zu of %d frames drawn, %d px off by "
+                   "more than 1, max %d\n",
+                   name, kSw, kSh, l.pitch, imp / 1e6, post.size(), kFrames, off, worst);
+        dist((std::string("rgb565 ") + name + " sample post to done").c_str(), post);
+        bad |= !up || (!half && (!ok || off));
+        dumb_free(dfd, t);
+        dumb_free(dfd, l);
+        for (const char* f : {"/gpu.pend", "/gpufail", "/gpuhung"})
+            unlink((c.data_dir + f).c_str());
+    }
+    printf("RESULT gltest rgb565 %s\n", bad ? "fail" : "done");
+    return bad ? 2 : 0;
+}
+
+int rebind_case(const GlConfig& c, int dfd)
+{
+    constexpr int kRounds = 30, kBand = kH / 2;
+    auto pat = [](int v, int x, int y) {
+        return (uint32_t)(((x * 7 + v * 31) & 0xFF) << 16 | ((y * 3 + v * 17) & 0xFF) << 8 | ((x + y + v * 53) & 0xFF));
+    };
+    Dumb t[3], l;
+    bool made = dfd >= 0 && dumb(dfd, l, kW, kH);
+    for (Dumb& d : t)
+        made = made && dumb(dfd, d, kW, kH);
+    if (!made) {
+        printf("RESULT gltest rebind dumb buffers fail %s\n", strerror(errno));
+        for (Dumb& d : t)
+            dumb_free(dfd, d);
+        dumb_free(dfd, l);
+        return 2;
+    }
+    int ver[2] = {0, 0};
+    auto fill = [&](int band, int v) {
+        for (int y = band * kBand; y < (band + 1) * kBand; y++)
+            for (int x = 0; x < kW; x++)
+                l.px[(size_t)y * kW + x] = pat(v, x, y);
+        ver[band] = v;
+    };
+    fill(0, 0);
+    fill(1, 0);
+    auto draw = [&](uint32_t target, int y0, int y1, bool dirty) {
+        GlFrameCmd f;
+        f.target = target;
+        f.damage = GlRect{0, 0, kW, kH};
+        f.count = 1;
+        GlDraw& d = f.draws[0];
+        d.op = GlOp::Quad;
+        d.src[0] = 4;
+        d.sub[0] = GlRect{0, y0, kW, y1};
+        d.dirty = dirty;
+        d.fmt = GlFmt::Opaque;
+        d.blend = GlBlend::Copy;
+        d.clip = GlRect{0, y0, kW, y1};
+        gl_rect(d.m, 0, (float)y0, kW, (float)(y1 - y0), kW, kH);
+        return f;
+    };
+    auto check = [&](const Dumb& d, int y0, int y1, const int* v) {
+        int off = 0;
+        for (int y = y0; y < y1; y++)
+            for (int x = 0; x < kW; x++)
+                off += (d.px[(size_t)y * kW + x] & 0xFFFFFF) != pat(v[y / kBand], x, y);
+        return off;
+    };
+    std::vector<int64_t> d2d;
+    int raced = 0, old_off = 0, new_off = 0, lost = 0;
+    uint32_t seq = 0;
+    std::string why;
+    {
+        GlClient g(c);
+        bool up = g.start() && g.wait_up();
+        for (int k = 0; up && k < 3; k++)
+            up = g.import((uint32_t)k + 1, t[k].fd, kW, kH, t[k].pitch, DRM_FORMAT_XRGB8888, gp::Role::Target);
+        up = up && g.import(4, l.fd, kW, kH, l.pitch, DRM_FORMAT_XRGB8888, gp::Role::Layer) && g.wait_acks() &&
+             g.imported(1) && g.imported(2) && g.imported(3) && g.imported(4);
+        if (!up) {
+            printf("RESULT gltest rebind helper not up: %s\n", g.why().c_str());
+            printf("RESULT gltest helper log: %s\n", read_text(c.data_dir + "/funeos-gl.log").c_str());
+        }
+        int64_t last = -1;
+        for (int r = 0; up && r < kRounds && !lost; r++) {
+            int sb = r & 1, wb = sb ^ 1;
+            int seen[2] = {ver[0], ver[1]};
+            uint32_t s[3] = {seq + 1, seq + 2, seq + 3};
+            bool sent = g.frame(s[0], draw(1, sb * kBand, (sb + 1) * kBand, r == 0)) &&
+                        g.frame(s[1], draw(2, sb * kBand, (sb + 1) * kBand, false));
+            g.pump(0);
+            raced += sent && !g.complete(s[0]) && !g.complete(s[1]);
+            fill(wb, r + 1);
+            sent = sent && g.frame(s[2], draw(3, 0, kH, true));
+            seq += 3;
+            if (!sent) {
+                lost = 1;
+                break;
+            }
+            for (uint32_t q : s) {
+                while (g.state() == GlState::Up && !g.complete(q))
+                    g.pump(1000);
+                if (!g.complete(q)) {
+                    lost = 1;
+                    break;
+                }
+                int64_t e = now_ns();
+                if (last >= 0)
+                    d2d.push_back(e - last);
+                last = e;
+                g.release(q);
+            }
+            if (lost)
+                break;
+            int y0 = sb * kBand, y1 = y0 + kBand;
+            old_off += check(t[0], y0, y1, seen) + check(t[1], y0, y1, seen);
+            new_off += check(t[2], 0, kH, ver);
+        }
+        why = g.why();
+        g.stop();
+    }
+    printf("RESULT gltest rebind %d rounds, %d with both sampling frames in flight at the band write, in flight frames "
+           "%d px off, the frame after the rebind %d px off%s%s\n",
+           kRounds, raced, old_off, new_off, lost ? ", a frame lost: " : "", lost ? why.c_str() : "");
+    dist("rebind done to done", d2d);
+    for (Dumb& d : t)
+        dumb_free(dfd, d);
+    dumb_free(dfd, l);
+    bool ok = !lost && raced > 0 && old_off == 0 && new_off == 0 && !d2d.empty();
+    printf("RESULT gltest rebind %s\n", ok ? "pass" : "fail");
+    return ok ? 0 : 2;
+}
+
 int retry_case(GlConfig c)
 {
     std::string mark = "/tmp/funeos-gltest-late-" + std::to_string(getpid());
@@ -348,6 +573,39 @@ std::string copy_set(const std::string& from, const std::string& to, const std::
     return err;
 }
 
+std::string set_need(const std::string& set, int targets, GlConfig& c)
+{
+    GlsReader rd;
+    if (!rd.open(set))
+        return set + ": " + rd.why();
+    std::map<uint32_t, uint64_t> live;
+    uint64_t sum = 0, peak = 0;
+    for (GlsRec k = rd.next(); k != GlsRec::End; k = rd.next()) {
+        if (k == GlsRec::Bad)
+            return set + ": " + rd.why();
+        if (k != GlsRec::Tex)
+            continue;
+        uint64_t b = (uint64_t)(((uint32_t)rd.tex.w + 15) & ~15u) * (uint64_t)rd.tex.h * 4;
+        sum = sum - live[rd.tex.id] + b;
+        live[rd.tex.id] = b;
+        peak = std::max(peak, sum);
+    }
+    uint64_t kb = (peak + (uint64_t)targets * kGlsW * kGlsH * 4 + 1023) >> 10;
+    std::string mi = read_text("/proc/meminfo");
+    size_t a = mi.find("CmaFree:");
+    long long cma = a == std::string::npos ? -1 : strtoll(mi.c_str() + a + 8, nullptr, 10);
+    c.as_bytes = gl_as_bytes(kb);
+    printf("RESULT gltest scene set buffers %llu kB (%zu textures, at most %llu kB live, %d targets), CmaFree %lld kB, "
+           "RLIMIT_AS %llu kB\n",
+           (unsigned long long)kb, live.size(), (unsigned long long)(peak >> 10), targets, cma,
+           (unsigned long long)(c.as_bytes >> 10));
+    if (cma < 0)
+        return "CmaFree unreadable";
+    if (kb > (uint64_t)cma)
+        return "the set's buffers need " + std::to_string(kb) + " kB, CmaFree " + std::to_string(cma) + " kB";
+    return "";
+}
+
 int scene_case(const GlConfig& c, int dfd, const std::string& from, const std::string& scratch)
 {
     struct Lay {
@@ -371,13 +629,16 @@ int scene_case(const GlConfig& c, int dfd, const std::string& from, const std::s
         else
             run.err = gls_mismatch(rd.head, gls_head(rd.head.tex_w, rd.head.tex_h, FUNEOS_VERSION));
     }
+    GlConfig cc = c;
+    if (run.err.empty())
+        run.err = set_need(set, 1, cc);
     Dumb t;
     if (run.err.empty() && (dfd < 0 || !dumb(dfd, t, kGlsW, kGlsH)))
         run.err = std::string("target dumb buffer: ") + strerror(errno);
     std::map<uint32_t, Lay> lay;
     if (run.err.empty()) {
         gl_tasks("at the start");
-        GlClient g(c);
+        GlClient g(cc);
         if (!g.start() || !g.wait_up() ||
             !g.import(kGlsTarget, t.fd, kGlsW, kGlsH, t.pitch, DRM_FORMAT_XRGB8888, gp::Role::Target) ||
             !g.wait_acks() || !g.imported(kGlsTarget)) {
@@ -435,7 +696,7 @@ int scene_case(const GlConfig& c, int dfd, const std::string& from, const std::s
     return run.pass() ? 0 : 2;
 }
 
-int scene_time(const GlConfig& c, int dfd, const std::string& from, const std::string& scratch, int depth)
+int scene_time(const GlConfig& c, int dfd, const std::string& from, const std::string& scratch, int depth, bool kept)
 {
     struct Lay {
         Dumb d;
@@ -451,15 +712,20 @@ int scene_time(const GlConfig& c, int dfd, const std::string& from, const std::s
         err = set + ": " + rd.why();
     if (err.empty())
         err = gls_mismatch(rd.head, gls_head(rd.head.tex_w, rd.head.tex_h, rd.head.version));
+    if (err.empty() && kept && !(rd.head.flags & kGlsDirtyKept))
+        err = "the set has no recorded dirty bits, time it with --dirty all";
+    GlConfig cc = c;
+    if (err.empty())
+        err = set_need(set, 2, cc);
     Dumb t[2];
     if (err.empty() && (dfd < 0 || !dumb(dfd, t[0], kGlsW, kGlsH) || !dumb(dfd, t[1], kGlsW, kGlsH)))
         err = std::string("target dumb buffers: ") + strerror(errno);
     std::map<uint32_t, Lay> lay;
     std::vector<Fam> fams;
     if (err.empty()) {
-        printf("RESULT gltest scene time set %s, sha256 %s, %s, depth %d\n", from.c_str(), sha.c_str(),
-               gls_head_line(rd.head).c_str(), depth);
-        GlClient g(c);
+        printf("RESULT gltest scene time set %s, sha256 %s, %s, depth %d, dirty %s\n", from.c_str(), sha.c_str(),
+               gls_head_line(rd.head).c_str(), depth, kept ? "kept" : "all");
+        GlClient g(cc);
         if (!g.start() || !g.wait_up() ||
             !g.import(kGlsTarget, t[0].fd, kGlsW, kGlsH, t[0].pitch, DRM_FORMAT_XRGB8888, gp::Role::Target) ||
             !g.import(kGlsTarget + 1, t[1].fd, kGlsW, kGlsH, t[1].pitch, DRM_FORMAT_XRGB8888, gp::Role::Target) ||
@@ -527,7 +793,7 @@ int scene_time(const GlConfig& c, int dfd, const std::string& from, const std::s
                     }
                     GlFrameCmd cmd = rd.frame.cmd;
                     cmd.target = kGlsTarget + (seq & 1);
-                    for (uint32_t d = 0; d < cmd.count; d++)
+                    for (uint32_t d = 0; !kept && d < cmd.count; d++)
                         cmd.draws[d].dirty = (1u << gl_srcs(cmd.draws[d].op)) - 1;
                     uint32_t q = ++seq;
                     int64_t a = now_ns();
@@ -560,8 +826,9 @@ int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IOLBF, 0);
     std::string exe = "/usr/bin/funeos-gl";
-    int frames = 500, depth = 0;
-    bool root = false, imports = false, proto1 = false, retry = false, scene = false, usage = false;
+    int frames = 500, depth = 0, dirty = 0;
+    bool root = false, imports = false, proto1 = false, retry = false, scene = false, rgb565 = false, rebind = false,
+         usage = false;
     std::string from;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--exe") && i + 1 < argc)
@@ -576,6 +843,10 @@ int main(int argc, char** argv)
             proto1 = true;
         else if (!strcmp(argv[i], "--retry"))
             retry = true;
+        else if (!strcmp(argv[i], "--rgb565"))
+            rgb565 = true;
+        else if (!strcmp(argv[i], "--rebind"))
+            rebind = true;
         else if (!strcmp(argv[i], "--scene"))
             scene = true;
         else if (!strcmp(argv[i], "--set") && i + 1 < argc)
@@ -583,13 +854,16 @@ int main(int argc, char** argv)
         else if (!strcmp(argv[i], "--depth") && i + 1 < argc &&
                  (!strcmp(argv[i + 1], "1") || !strcmp(argv[i + 1], "2")))
             depth = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--dirty") && i + 1 < argc &&
+                 (!strcmp(argv[i + 1], "kept") || !strcmp(argv[i + 1], "all")))
+            dirty = !strcmp(argv[++i], "kept") ? 1 : 2;
         else
             usage = true;
     }
-    if (usage || scene != !from.empty() || (depth && !scene)) {
+    if (usage || scene != !from.empty() || (depth && !scene) || (dirty && !depth)) {
         fprintf(stderr,
-                "usage: %s [--exe PATH] [--frames N] [--root] [--imports | --proto1 | --retry | --scene --set PATH "
-                "[--depth 1|2]]\n",
+                "usage: %s [--exe PATH] [--frames N] [--root] [--imports | --proto1 | --retry | --rgb565 | --rebind "
+                "| --scene --set PATH [--depth 1|2 [--dirty kept|all]]]\n",
                 argv[0]);
         return 2;
     }
@@ -612,11 +886,13 @@ int main(int argc, char** argv)
         c.uid = c.gid = 0;
     if (imports)
         return dfd < 0 ? 2 : import_probe(c, dfd);
-    if (proto1 || retry || scene) {
-        int rc = proto1 ? proto1_case(c)
-                 : retry ? retry_case(c)
-                 : depth ? scene_time(c, dfd, from, scratch, depth)
-                         : scene_case(c, dfd, from, scratch);
+    if (proto1 || retry || rgb565 || rebind || scene) {
+        int rc = proto1   ? proto1_case(c)
+                 : retry  ? retry_case(c)
+                 : rgb565 ? rgb565_case(c, dfd)
+                 : rebind ? rebind_case(c, dfd)
+                 : depth  ? scene_time(c, dfd, from, scratch, depth, dirty != 2)
+                          : scene_case(c, dfd, from, scratch);
         if (dfd >= 0)
             close(dfd);
         for (const char* f : {"/gpu.pend", "/gpufail", "/gpuhung", "/gpu.hang", "/funeos-gl.log", "/funeos-gl.log.1",

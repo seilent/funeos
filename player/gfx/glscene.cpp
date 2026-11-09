@@ -16,7 +16,7 @@ constexpr char kMagic[4] = {'F', 'G', 'S', '2'};
 constexpr uint32_t kHead = 1, kFamily = 2, kTex = 3, kFrame = 4, kEnd = 5;
 constexpr uint32_t kFamilyFrames = 100000;
 constexpr size_t kFrameRaw = sizeof(GlFrameCmd) + (size_t)kGlsW * kGlsH * 5;
-constexpr size_t kHeadRaw = 24 + 2 * (4 + kGlsText);
+constexpr size_t kHeadRaw = 28 + 2 * (4 + kGlsText);
 
 void put32(std::vector<uint8_t>& v, uint32_t x)
 {
@@ -101,10 +101,26 @@ std::string gls_mismatch(const GlsHead& set, const GlsHead& build)
 
 std::string gls_head_line(const GlsHead& h)
 {
-    char b[256];
-    snprintf(b, sizeof b, "proto %u, draw %u B, %ux%u, textures up to %ux%u, board %s, version %s", h.proto, h.draw,
-             h.w, h.h, h.tex_w, h.tex_h, h.board.c_str(), h.version.c_str());
+    char b[320];
+    snprintf(b, sizeof b, "proto %u, draw %u B, %ux%u, textures up to %ux%u, board %s, version %s, dirty bits %s",
+             h.proto, h.draw, h.w, h.h, h.tex_w, h.tex_h, h.board.c_str(), h.version.c_str(),
+             h.flags & kGlsDirtyKept ? "recorded" : "not recorded");
     return b;
+}
+
+void gls_dirty(GlFrameCmd& cmd, std::vector<uint32_t>& pend)
+{
+    uint32_t n = std::min(cmd.count, kGlMaxDraws);
+    for (uint32_t d = 0; d < n; d++) {
+        GlDraw& g = cmd.draws[d];
+        g.dirty = 0;
+        for (int k = 0; k < gl_srcs(g.op); k++)
+            if (std::find(pend.begin(), pend.end(), g.src[k]) != pend.end())
+                g.dirty |= 1u << k;
+    }
+    for (uint32_t d = 0; d < n; d++)
+        for (int k = 0; k < gl_srcs(cmd.draws[d].op); k++)
+            pend.erase(std::remove(pend.begin(), pend.end(), cmd.draws[d].src[k]), pend.end());
 }
 
 GlsWriter::~GlsWriter()
@@ -126,6 +142,7 @@ bool GlsWriter::open(const std::string& path, const GlsHead& head, int level)
         put32(raw, v);
     put_text(raw, head.board);
     put_text(raw, head.version);
+    put32(raw, head.flags);
     if (!put(kHead, raw, out))
         return false;
     ok_ = fwrite(out.data(), 1, out.size(), f_) == out.size();
@@ -208,6 +225,13 @@ bool GlsWriter::frame(const GlsFrame& f)
     return put(kFrame, raw, pend_);
 }
 
+void GlsWriter::drop()
+{
+    fam_on_ = false;
+    frames_ = 0;
+    pend_.clear();
+}
+
 bool GlsWriter::close()
 {
     std::vector<uint8_t> out;
@@ -250,10 +274,11 @@ bool GlsReader::open(const std::string& path)
     head.tex_w = get32(p + 16);
     head.tex_h = get32(p + 20);
     p += 24;
-    if (!get_text(p, end, head.board) || !get_text(p, end, head.version) || p != end) {
+    if (!get_text(p, end, head.board) || !get_text(p, end, head.version) || (p != end && end - p != 4)) {
         why_ = "head record layout";
         return false;
     }
+    head.flags = p != end ? get32(p) : 0;
     if (head.w != (uint32_t)kGlsW || head.h != (uint32_t)kGlsH || head.tex_w < 1 || head.tex_h < 1 ||
         head.tex_w > kGlsTexCapW || head.tex_h > kGlsTexCapH) {
         why_ = "head sizes " + gls_head_line(head);

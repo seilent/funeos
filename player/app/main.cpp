@@ -7975,10 +7975,11 @@ int main(int argc, char** argv)
     int64_t at_fb = early ? at_open : clock_ms(CLOCK_BOOTTIME);
     p.set_tefail(tefail);
 #ifdef FD_BOARD_A105
-    bool gpu_depth2 = false;
+    bool gpu_depth2 = false, up_probe = false;
     {
         std::string dev = paths().dev;
         gpu_depth2 = access((dev + "/depth2").c_str(), F_OK) == 0;
+        up_probe = access((dev + "/upprobe").c_str(), F_OK) == 0;
         bool third = gpu_depth2 || gl::depth2_any();
         GlConfig gc;
         gc.exe = access((dev + "/funeos-gl").c_str(), F_OK) == 0 ? dev + "/funeos-gl" : "/usr/bin/funeos-gl";
@@ -7995,7 +7996,7 @@ int main(int argc, char** argv)
             if (sim.find("fence") != std::string::npos)
                 gc.env.push_back("FUNEOS_GL_SIM_FENCE=1");
         }
-        p.gpu_open(gc, App::gpu_slots(), access((dev + "/nogpu").c_str(), F_OK) == 0, third);
+        p.gpu_open(gc, App::gpu_slots(up_probe), access((dev + "/nogpu").c_str(), F_OK) == 0, third);
     }
 #endif
     Input in;
@@ -8597,7 +8598,7 @@ int main(int argc, char** argv)
     app.set_rebuild([&library] { return library.rebuild(); });
 #ifdef FD_BOARD_A105
     app.gpu_attach(&p);
-    app.set_up_probe(access((dev_dir + "/upprobe").c_str(), F_OK) == 0);
+    app.set_up_probe(up_probe);
     bool restore_req = false, gpt_carded = false;
     if (restorable)
         app.set_restore([&restore_req] { return restore_req = setup_battery_ok(); });

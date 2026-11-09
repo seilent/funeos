@@ -1775,7 +1775,7 @@ constexpr int kItemPenX = 4;
 
 }
 
-std::vector<GpuSlotSize> App::gpu_slots()
+std::vector<GpuSlotSize> App::gpu_slots(bool probe)
 {
     Scope scope(Fit::Std, "home");
     auto size = [](Rect r, int sh) {
@@ -1799,6 +1799,8 @@ std::vector<GpuSlotSize> App::gpu_slots()
             s[(size_t)(gl::Item0 + 2 * i + part - 1)] = {kPortraitW + 2,
                                                          item_layer_h(part ? role::homeSubtitle : role::homeItem) + 2};
     s[gl::Toast - 1] = {kPortraitW + 2, Toast::height_max() + 2};
+    if (probe)
+        s.push_back(size(kScreen, 0));
     return s;
 }
 
@@ -2066,43 +2068,51 @@ bool App::gpu_flat(Presenter& p, int s, const MipView& v)
     return true;
 }
 
-void App::up_probe(LayerBuf& b, int64_t render_ns)
+void App::up_probe(LayerBuf& b, int64_t render_ns, bool arrive)
 {
+    if (!up_probe_on_ || !gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_)
+        return;
     MipView v = mip_view(b.surface(), mask_of(b), kScreen, tok::color_bg);
     GlPanTex t = gl_pan_geom(v);
-    GpuSlotSize want = gpu_size(gl::MenuL0);
+    GpuSlotSize want = gpu_size(kUpProbeSlot);
     if (!v.v || t.w != want.w || t.h != want.h)
         return;
     int64_t u0 = prof::mono_ns();
     GpuWrite w;
-    if (!gpu_p_->gpu_write(gl::MenuL0, gl::MenuL0, gpu_ver_[2] + 1, false, w))
+    if (!gpu_p_->gpu_write(kUpProbeSlot, kUpProbeSlot, up_ver_ + 1, false, w))
         return;
-    gpu_ver_[2]++;
+    up_ver_++;
     int64_t up = gl_pan_write_rect(v, true, v.r.grow(1), w.px, w.n, w.stride);
-    gpu_p_->gpu_wrote(gl::MenuL0, {0, 0, t.w, t.h}, false, up);
-    gpu_rows_[2] = 0;
-    up_probe_.push_back({render_ns, prof::mono_ns() - u0, up});
-    if (up_probe_.size() > 256)
-        up_probe_.erase(up_probe_.begin());
+    gpu_p_->gpu_wrote(kUpProbeSlot, {0, 0, t.w, t.h}, false, up);
+    static const char* const kKinds[] = {"t2", "t2n", "t4h", "t4n", "t3", "t4", "t3m",
+                                         "t4m", "t7", "t8", "t3c", "t3a", "t4a", "none"};
+    static_assert(sizeof kKinds / sizeof kKinds[0] == (size_t)MoveKind::None + 1, "a name per move kind");
+    int kind = (int)move_.kind();
+    std::vector<UpProbe>& ps = up_probe_[arrive][kind];
+    ps.push_back({render_ns, prof::mono_ns() - u0, up});
+    if (ps.size() > 256)
+        ps.erase(ps.begin());
     auto p95 = [&](int64_t UpProbe::*f) {
         std::vector<int64_t> v95;
-        for (const UpProbe& u : up_probe_)
+        for (const UpProbe& u : ps)
             v95.push_back(u.*f);
         std::sort(v95.begin(), v95.end());
         return v95[(v95.size() * 95 + 99) / 100 - 1] / 1e6;
     };
     std::vector<int64_t> sum;
     int64_t bytes = 0, ns = 0;
-    for (const UpProbe& u : up_probe_) {
+    for (const UpProbe& u : ps) {
         sum.push_back(u.render_ns + u.upload_ns);
         bytes += u.bytes;
         ns += u.upload_ns;
     }
     std::sort(sum.begin(), sum.end());
-    const UpProbe& l = up_probe_.back();
-    log_info("funeos: upprobe %zu: render %.2f ms, upload %.2f ms, %lld bytes; p95 render %.2f, upload %.2f, sum %.2f "
-             "ms; %lld bytes per ms\n",
-             up_probe_.size(), l.render_ns / 1e6, l.upload_ns / 1e6, (long long)l.bytes, p95(&UpProbe::render_ns),
+    const UpProbe& l = ps.back();
+    log_info("funeos: upprobe %s %s %s %zu: render %.2f ms, upload %.2f ms, %lld bytes; p95 render %.2f, upload "
+             "%.2f, sum %.2f ms; %lld bytes per ms\n",
+             arrive ? "arrive" : "leave", kKinds[kind],
+             move_.kind() == MoveKind::T8 ? "np" : mv_.from_home ? "home" : "page", ps.size(),
+             l.render_ns / 1e6, l.upload_ns / 1e6, (long long)l.bytes, p95(&UpProbe::render_ns),
              p95(&UpProbe::upload_ns), sum[(sum.size() * 95 + 99) / 100 - 1] / 1e6,
              (long long)(ns > 0 ? bytes * 1000000 / ns : 0));
 }
@@ -15431,11 +15441,20 @@ void App::open_now_playing(int64_t now)
     cancel_touch();
     bool home = phase_ == Phase::Home;
     np_req_ = !home ? NpForm::Page : qp_front_ ? NpForm::Front : NpForm::Ring;
+#ifdef FD_BOARD_A105
+    int64_t leave_ns = 0;
+#endif
     if (home) {
         snapshot_state(now);
         np_home_layer(now);
     } else {
+#ifdef FD_BOARD_A105
+        int64_t r0 = prof::mono_ns();
+#endif
         snapshot_page(now, false, false);
+#ifdef FD_BOARD_A105
+        leave_ns = prof::mono_ns() - r0;
+#endif
         leave_tiles(top());
     }
     np_.set_variant(phone_track_, now);
@@ -15457,6 +15476,10 @@ void App::open_now_playing(int64_t now)
     phase_ = Phase::NpEnter;
     move_start(MoveKind::T7, now);
     phase_end_ = move_.end_at();
+#ifdef FD_BOARD_A105
+    if (!home)
+        up_probe(layer_[0], leave_ns, false);
+#endif
 }
 
 void App::np_home_layer(int64_t now)
@@ -17640,8 +17663,7 @@ void App::move_leave()
 #endif
     move_render(mv_.from, move_buf(mv_.leave), kScreen, mv_.leave_owed, true);
 #ifdef FD_BOARD_A105
-    if (up_probe_on_ && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_)
-        up_probe(move_buf(mv_.leave), prof::mono_ns() - r0);
+    up_probe(move_buf(mv_.leave), prof::mono_ns() - r0, false);
 #endif
     move_renders_++;
     if (!move_.reversed())
@@ -18171,12 +18193,20 @@ void App::move_slice(int64_t at, bool all)
     }
     LayerBuf& b = move_buf(m.arrive);
     int n = m.slices;
+#ifdef FD_BOARD_A105
+    if (m.slice == 0)
+        up_arrive_ns_ = 0;
+    int64_t r0 = prof::mono_ns();
+#endif
     do {
         int y0 = kPortraitH * m.slice / n, y1 = kPortraitH * (m.slice + 1) / n;
         move_render(m.to, b, Rect{0, y0, kPortraitW, y1}, m.arrive_owed, all);
         move_slices_++;
         m.slice++;
     } while (all && m.slice < n);
+#ifdef FD_BOARD_A105
+    up_arrive_ns_ += prof::mono_ns() - r0;
+#endif
     if (m.slice >= n) {
         m.arrive_ok = true;
         m.arrive_on = true;
@@ -18184,6 +18214,9 @@ void App::move_slice(int64_t at, bool all)
         m.done_at = at;
         move_renders_++;
         band_rows();
+#ifdef FD_BOARD_A105
+        up_probe(b, up_arrive_ns_, true);
+#endif
     }
 }
 
@@ -18999,6 +19032,11 @@ bool App::np_slice(int64_t at, bool all)
     if ((gated && e < due) || (e < start && !all))
         return true;
     fonts_.begin_frame(-1);
+#ifdef FD_BOARD_A105
+    if (m.np_slice == 0)
+        up_arrive_ns_ = 0;
+    int64_t r0 = prof::mono_ns();
+#endif
     if (t8 && m.to_home) {
         render_snapshot(layer_[0].surface(), now_, false, false);
         m.np_slice = m.np_slices;
@@ -19010,9 +19048,15 @@ bool App::np_slice(int64_t at, bool all)
         }
     }
     fonts_.begin_frame(kGlyphCap);
+#ifdef FD_BOARD_A105
+    up_arrive_ns_ += prof::mono_ns() - r0;
+#endif
     if (m.np_slice >= m.np_slices) {
         m.np_whole = true;
         move_renders_++;
+#ifdef FD_BOARD_A105
+        up_probe(t8 && m.to_home ? layer_[0] : move_buf(m.arrive), up_arrive_ns_, true);
+#endif
     }
     return true;
 }

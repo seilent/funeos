@@ -725,13 +725,18 @@ public:
     void gpu_lost();
 #endif
 #ifdef FD_BOARD_A105
-    static std::vector<GpuSlotSize> gpu_slots();
+    static std::vector<GpuSlotSize> gpu_slots(bool probe = false);
+    static constexpr int kUpProbeSlot = gl::Roles + 1;
     void gpu_attach(Presenter* p)
     {
         gpu_p_ = p;
-        gpu_sizes_ = gpu_slots();
+        gpu_sizes_ = gpu_slots(up_probe_on_);
     }
-    void set_up_probe(bool on) { up_probe_on_ = on; }
+    void set_up_probe(bool on)
+    {
+        up_probe_on_ = on;
+        gpu_sizes_ = gpu_slots(on);
+    }
     bool gpu_frames() const { return gpu_run_.path == GpuPath::Gpu && gpu_run_.seq + 1 >= frame_seq_; }
     int gpu_depth() const;
     GpuPaths gpu_paths() const { return gpu_paths_; }
@@ -2468,8 +2473,10 @@ private:
     struct UpProbe {
         int64_t render_ns = 0, upload_ns = 0, bytes = 0;
     };
-    std::vector<UpProbe> up_probe_;
-    void up_probe(LayerBuf& b, int64_t render_ns);
+    std::vector<UpProbe> up_probe_[2][(int)MoveKind::None + 1];
+    uint32_t up_ver_ = 0;
+    int64_t up_arrive_ns_ = 0;
+    void up_probe(LayerBuf& b, int64_t render_ns, bool arrive);
     GlFrameCmd gpu_cmd_;
     int64_t gpu_cmd_at_ = -1;
     fx gpu_cmd_t_ = 0;

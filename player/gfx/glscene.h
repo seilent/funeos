@@ -13,8 +13,9 @@ namespace fd {
 constexpr int kGlsW = board::kScreenW, kGlsH = board::kScreenH;
 constexpr int kGlsFillMax = 1, kGlsBlendMax = 2, kGlsLinearMax = 12, kGlsEdgeMax = 12;
 constexpr double kGlsLinearShare = 99.4;
-constexpr uint32_t kGlsTexIds = 16, kGlsTarget = 100, kGlsTexCapW = 2 * kGlsW, kGlsTexCapH = kGlsH + 2;
+constexpr uint32_t kGlsTexIds = 48, kGlsTarget = 100, kGlsTexCapW = 2 * kGlsW, kGlsTexCapH = kGlsH + 2;
 constexpr size_t kGlsText = 64;
+constexpr uint32_t kGlsDirtyKept = 1;
 
 enum GlsClass : uint8_t { kGlsExact = 0, kGlsFill = 1, kGlsBlend = 2, kGlsLinear = 3, kGlsEdge = 4 };
 constexpr int kGlsClasses = 5;
@@ -22,7 +23,7 @@ constexpr int kGlsClasses = 5;
 enum class GlsRec { Family, Tex, Frame, End, Bad };
 
 struct GlsHead {
-    uint32_t proto = 0, draw = 0, w = 0, h = 0, tex_w = 0, tex_h = 0;
+    uint32_t proto = 0, draw = 0, w = 0, h = 0, tex_w = 0, tex_h = 0, flags = 0;
     std::string board, version;
 };
 
@@ -41,6 +42,7 @@ struct GlsFrame {
 GlsHead gls_head(uint32_t tex_w, uint32_t tex_h, const std::string& version);
 std::string gls_mismatch(const GlsHead& set, const GlsHead& build);
 std::string gls_head_line(const GlsHead& h);
+void gls_dirty(GlFrameCmd& cmd, std::vector<uint32_t>& pend);
 
 class GlsWriter {
 public:
@@ -52,6 +54,7 @@ public:
     bool family(const std::string& name);
     bool tex(const GlsTex& t);
     bool frame(const GlsFrame& f);
+    void drop();
     bool close();
     uint64_t bytes() const { return bytes_; }
 

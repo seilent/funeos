@@ -1328,8 +1328,10 @@ motion_route() {
     noplay start
     j=0
     while [ $j -lt "$RP" ]; do
+        lg=$(logsize)
         tap 400 "$(row music)"
         shot t2-hub hub none 0
+        upnote t2-hub
         tap 118 458
         shot t14-open hub jump 0
         tap 444 136
@@ -1390,6 +1392,26 @@ motion_route() {
         qp_is t8-qp front
         kit swlfd14
         noplay t8-qp
+        tap 400 "$(row music)"
+        shot t2-songrow hub none 0
+        for p in 1 2 3; do
+            swipe 560 700 160 700 12 35
+            shot "t5-songrow-$p" hub none "$p"
+        done
+        lg=$(logsize)
+        tap 360 540
+        shot t7-songrow nowplaying
+        upnote t7-songrow
+        pcm_closed
+        wait_log "$lg" "funeos: playing$" 10 || { say "WALK_STOP t7-songrow: no 'funeos: playing' line after the song tap"; exit 4; }
+        lg=$(logsize)
+        key 4 164 60
+        wait_log "$lg" "funeos: paused$" 10 || { say "WALK_STOP t7-songrow: no 'funeos: paused' line after the play key"; exit 4; }
+        tap 78 73
+        shot t8-songrow hub none 3
+        swipe 14 700 434 700 12 35
+        shot t4h-songrow home
+        qp_is t4h-songrow rest
         j=$((j + 1))
     done
     say "WALK_MOTION saver: restart with dev/saverorder and saverMode=on"

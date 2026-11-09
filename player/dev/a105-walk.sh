@@ -551,6 +551,19 @@ send() {
     fi
 }
 
+row() {
+    case $1 in
+    music) echo 301 ;;
+    bluetooth) echo 466 ;;
+    playlists) echo 631 ;;
+    history) echo 796 ;;
+    apps) echo 961 ;;
+    settings) echo 1126 ;;
+    esac
+}
+
+peek() { echo 685 692; }
+
 tap() {
     start_at "$1" "$2"
     move_to $(($1 + 1)) "$2"
@@ -816,7 +829,7 @@ walk() {
     swipe 660 700 210 700 16
     shot t6-close home
     qp_is t6-close rest
-    tap 400 120
+    tap 400 "$(row music)"
     shot t2-hub hub
     p=$(pivot_now t2-hub)
     [ "$p" -lt 5 ] || { say "WALK_STOP hub on pivot $p, the walk wants one to its right"; exit 4; }
@@ -873,7 +886,7 @@ walk() {
     shot t8 hub
     swipe 14 700 434 700 12 35
     shot t4-home home
-    tap 300 775
+    tap 300 "$(row settings)"
     shot t3-settings settings
     swipe 560 700 160 700 12 35
     shot t5-settings settings
@@ -1078,7 +1091,7 @@ kill_route() {
     lost_check kill-rest kill "gl helper exit" "$f0"
     hang_now kill-rest
     [ ! -e "$T/gpuhung" ] || { say "WALK_STOP kill-rest: gpuhung is set after a helper exit"; exit 4; }
-    tap 400 120
+    tap 400 "$(row music)"
     shot kill-hub hub
     p=$(pivot_now kill-hub)
     [ "$p" -lt 5 ] || { say "WALK_STOP hub on pivot $p, the kill route wants one to its right"; exit 4; }
@@ -1219,11 +1232,11 @@ kit() {
     case $1 in
     swrfd14) pan 150 1000 600 15 7 xy "$1" ;;
     swlfd14)
-        pan 600 1000 150 15 7 xy "$1"
+        pan $(peek) 150 15 7 xy "$1"
         q=rest
         ;;
-    swrh) pan 300 290 690 13 11 x "$1" ;;
-    swrs) pan 300 775 690 13 12 x "$1" ;;
+    swrh) pan 300 "$(row bluetooth)" 690 13 11 x "$1" ;;
+    swrs) pan 300 "$(row settings)" 690 13 12 x "$1" ;;
     esac
     if [ "${2:-}" = quick ]; then
         look "$1"

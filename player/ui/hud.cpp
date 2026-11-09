@@ -282,7 +282,7 @@ VolumeHud::Look VolumeHud::look(int64_t now) const
 {
     Look l;
     if (!shown_) {
-        l.group = l.number = l.exit = l.text = l.scrim = l.queue = 0;
+        l.group = l.number = l.exit = l.text = l.scrim = 0;
         return l;
     }
     fx r = rest(now);
@@ -308,7 +308,6 @@ VolumeHud::Look VolumeHud::look(int64_t now) const
     fx exit = curve(Curve::CubicOut, progress(e - ms(tok::motion_volumeExitAt), ms(tok::motion_volumeExitIn)));
     l.exit = fx_mul(exit, r);
     fx text = curve(Curve::EaseOut, progress(e - ms(tok::motion_volumeTextFadeAt), ms(tok::motion_volumeTextFadeIn)));
-    l.queue = fx_mul(text, r);
     if (cross_at_ >= 0) {
         int out = ms(tok::motion_volumeCrossOut);
         text = fx_mul(text, now < cross_at_ + out ? kOne - progress(now - cross_at_, out)
@@ -360,8 +359,6 @@ int VolumeHud::hit(fx x, fx y, fx k, fx size) const
     auto in = [&](fx gx, fx gy, fx h) { return x >= gx - h && x < gx + h && y >= gy - h && y < gy + h; };
     if (in(tok::vol_exitX, tok::vol_exitY, tok::adjustExit / 2))
         return Exit;
-    if (queue_ && queue_y_ >= 0 && in(tok::vol_queueX, queue_y_, tok::vol_hit / 2))
-        return Queue;
     struct Part {
         int hit;
         fx x, y, h;
@@ -459,8 +456,6 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         return Act::Ring;
     case Next:
         return Act::Next;
-    case Queue:
-        return Act::Queue;
     default:
         hide(now);
         return Act::None;
@@ -726,17 +721,6 @@ void VolumeHud::draw_box(int i, Fonts& f, GlyphCache& g, Canvas& lc, bool fresh)
         f.draw(lc, ls, "volume", x64, base, kWhite, 256);
         break;
     }
-    case BQueue: {
-        int qx = px(tok::vol_queueX), qy = text_top(f) + px(tok::vol_queueDrop), rpx = px(tok::vol_queueRing);
-        queue_y_ = fx_div(fx_int(qy), ppu());
-        const Coverage& ring = g.ring(rpx, px(tok::vol_queueStroke));
-        begin(queue_ ? cover_box(ring, qx, qy).unite(cover_box(g.glyph("queue", rpx), qx, qy)) : Rect{});
-        if (!box_[i].empty()) {
-            draw_centered(lc, ring, qx, qy, kWhite, 256);
-            draw_centered(lc, g.glyph("queue", rpx), qx, qy, kWhite, 256);
-        }
-        break;
-    }
     default: {
         bool artist = i == BArtist;
         TextStyle st = (artist ? hud_artist() : hud_title()).style();
@@ -820,8 +804,7 @@ void VolumeHud::draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_
                                lit,
                                lit,
                                mul_a(line, hud_artist().alpha),
-                               mul_a(line, hud_title().alpha),
-                               mul_a(l.queue, tok::overlayLit)};
+                               mul_a(line, hud_title().alpha)};
     for (int i = 0; i < kBoxes; i++) {
         if (box_[i].empty())
             continue;
@@ -957,13 +940,6 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
     text(c, f, hud_title(), title_, to64(tok::vol_textX + l.text_dx), ab + px(tok::overlayTextPitch),
          mul_a(line, hud_title().alpha), clip);
     text(c, f, hud_artist(), artist_, to64(tok::vol_textX + l.text_dx), ab, mul_a(line, hud_artist().alpha), clip);
-    int qy = top + px(tok::vol_queueDrop);
-    queue_y_ = fx_div(fx_int(qy), ppu());
-    if (queue_) {
-        int qx = px(tok::vol_queueX + l.text_dx), rpx = px(tok::vol_queueRing), qa = mul_a(l.queue, tok::overlayLit);
-        draw_centered(c, g.ring(rpx, px(tok::vol_queueStroke)), qx, qy, kWhite, qa);
-        draw_centered(c, g.glyph("queue", rpx), qx, qy, kWhite, qa);
-    }
     number_blit(layer, mask, dst, num_rect_, s, mul_a(l.number, tok::overlayLit));
 }
 
@@ -1017,9 +993,9 @@ int VolumeHud::text_top(Fonts& f)
     return std::max(px(tok::vol_textY), label + px(tok::vol_textGap));
 }
 
-int VolumeHud::text_right() const
+int VolumeHud::text_right()
 {
-    return px(queue_ ? tok::vol_queueX - tok::vol_queueRing / 2 - tok::vol_numberGap : tok::canvasW - tok::edge);
+    return px(tok::canvasW - tok::edge);
 }
 
 void VolumeHud::icons(std::vector<Icon>& out)
@@ -1032,8 +1008,6 @@ void VolumeHud::icons(std::vector<Icon>& out)
     out.push_back({nullptr, px(tok::vol_ring), px(tok::vol_ringStroke)});
     out.push_back({"play", pause_px()});
     out.push_back({"pauseWide", pause_px()});
-    out.push_back({nullptr, px(tok::vol_queueRing), px(tok::vol_queueStroke)});
-    out.push_back({"queue", px(tok::vol_queueRing)});
 }
 
 void VolumeHud::warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out)

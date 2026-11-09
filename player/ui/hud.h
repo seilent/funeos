@@ -15,16 +15,15 @@ namespace fd {
 
 class VolumeHud {
 public:
-    enum Hit { None = -1, Exit, Plus, Minus, Prev, Ring, Next, Queue };
-    enum class Act : uint8_t { None, Pass, Plus, Minus, Prev, Ring, Next, Queue, Volume, Seek, Draw };
+    enum Hit { None = -1, Exit, Plus, Minus, Prev, Ring, Next };
+    enum class Act : uint8_t { None, Pass, Plus, Minus, Prev, Ring, Next, Volume, Seek, Draw };
     struct Pos {
         bool on = false;
         int64_t ms = 0, dur = 0;
         uint32_t track = 0;
     };
     struct Look {
-        fx group = kOne, k = kOne, size = kOne, number = kOne, exit = kOne, text = kOne, text_dx = 0, scrim = kOne,
-           queue = kOne;
+        fx group = kOne, k = kOne, size = kOne, number = kOne, exit = kOne, text = kOne, text_dx = 0, scrim = kOne;
     };
 
     void show(int64_t now, int percent, bool playing, const std::string& artist, const std::string& title,
@@ -46,16 +45,6 @@ public:
         built_ = false;
     }
     bool set_track(bool playing, const std::string& artist, const std::string& title, int64_t now = -1);
-    bool set_queue(bool np)
-    {
-        if (np == queue_)
-            return false;
-        queue_ = np;
-        built_ = false;
-        return true;
-    }
-    bool queue() const { return queue_; }
-    fx queue_y() const { return queue_y_; }
     static int text_top(Fonts& f);
     void hide(int64_t now);
     bool visible(int64_t now) const
@@ -103,7 +92,7 @@ public:
     void drop_touch();
     void cancel(int64_t now);
     int keep() const { return own_ && drag_ == Drag::Volume ? keep_ : -1; }
-    enum Box { BExit, BNumber, BPlus, BRow, BMinus, BLabel, BArtist, BTitle, BQueue, kBoxes };
+    enum Box { BExit, BNumber, BPlus, BRow, BMinus, BLabel, BArtist, BTitle, kBoxes };
     fx tilt_k(int64_t now) const;
     void tilt(int64_t now, double& rx, double& ry, double& depth) const;
     void plate(fx k, double* h) const;
@@ -142,7 +131,7 @@ private:
     static TextStyle number_style(Fonts& f, const std::string& num);
     static void number_place(Fonts& f, const TextStyle& ns, const std::string& num, int& x64, int& base);
     static TextStyle label_style(int& top);
-    int text_right() const;
+    static int text_right();
     static int pause_px();
     fx pop(int64_t now) const;
     Act slide(const Event& e, int percent, const Pos& at);
@@ -174,10 +163,10 @@ private:
     bool num_dirty_ = true;
     Rect num_rect_;
     fx drawn_pop_ = -1;
-    bool held_ = false, own_ = false, drop_ = false, row_ = false, seeking_ = false, exit_lit_ = false, queue_ = false;
+    bool held_ = false, own_ = false, drop_ = false, row_ = false, seeking_ = false, exit_lit_ = false;
     Drag drag_ = Drag::Tap;
     int hit_ = None, from_ = 0, to_ = 0, keep_ = -1, label_px_ = 0, step_ = (int)(tok::volume_stepDefault >> kFxBits);
-    fx x0_ = 0, y0_ = 0, ax_ = 0, ay_ = 0, ly_ = 0, queue_y_ = -1;
+    fx x0_ = 0, y0_ = 0, ax_ = 0, ay_ = 0, ly_ = 0;
     int64_t seek_to_ = 0;
     Pos at_;
     std::string readout_;

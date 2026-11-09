@@ -576,10 +576,6 @@ vol.exitY 30 u
 vol.textX 22.06 u
 vol.textY 253.33 u
 vol.textGap 18 u
-vol.queueX 187.06 u
-vol.queueDrop 13 u
-vol.queueRing 31.3 u
-vol.queueStroke 3.53 u
 batteryLowPercent 10 pct
 qpEdge 60 u
 qpTile 77 u

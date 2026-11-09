@@ -371,6 +371,7 @@ public:
     const Sprite& menu_sprite() const { return menu_sprite_; }
     void shot_prebuild(bool on) { prebuild_on_ = on; }
     void shot_menu_changed() { menu_stale_ = pan_stale_ = full_ = true; }
+    void shot_home_full() { full_ = true; }
     Surface shot_qp_layer() { return qp_layer().surface(); }
     Surface shot_menu_layer() { return layer_[1].surface(); }
     const uint8_t* shot_qp_mask();

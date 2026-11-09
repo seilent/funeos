@@ -137,6 +137,8 @@ constexpr uint8_t cover8(uint8_t m, int a256)
     return (uint8_t)(m + div255((255 - m) * a));
 }
 
+constexpr uint8_t union8(uint8_t m, uint8_t v) { return !v ? m : m ? cover8(m, v + 1) : v; }
+
 struct X888 {
     using T = uint32_t;
     static constexpr T pack(uint32_t rgb) { return rgb; }

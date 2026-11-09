@@ -159,6 +159,16 @@ private:
         if (mask_)
             mask_[i] = cover8(mask_[i], a256);
     }
+    template <class Fn> void glyph_mask(int a256, Fn&& fn)
+    {
+        if (a256 >= 256)
+            fn([this](size_t i, int aa) {
+                if (mask_)
+                    mask_[i] = union8(mask_[i], (uint8_t)(std::min(aa, 256) - 1));
+            });
+        else
+            fn([this](size_t i, int aa) { cover(i, aa); });
+    }
 
     S s_;
     uint8_t* mask_ = nullptr;

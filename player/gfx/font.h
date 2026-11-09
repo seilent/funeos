@@ -282,6 +282,7 @@ private:
     std::shared_ptr<const TextLayout> lay(const TextStyle& st, std::string_view s, Dir d, bool ready);
     std::shared_ptr<const TextLayout> find_layout(const TextStyle& st, std::string_view s, Dir d, bool ready, int keep);
     bool draw_run(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a, const Zoom* z);
+    bool blend_puts(Canvas& c, uint32_t rgb, int a);
     void drop_hb();
     int place(const TextStyle& st, const TextLayout& l, const std::vector<int>& order,
               std::vector<std::pair<int, int>>& at, std::vector<std::pair<int, int>>* starts = nullptr);
@@ -351,6 +352,7 @@ private:
     std::unordered_map<uint64_t, std::vector<std::list<Layout>::iterator>> lru_map_;
     size_t lru_bytes_ = 0, lru_high_ = 0;
     std::vector<Put> run_puts_;
+    std::vector<const Glyph*> run_glyphs_;
     bool runs_ = false;
     std::vector<uint8_t> mask_;
 };

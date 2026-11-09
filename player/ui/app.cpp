@@ -17451,7 +17451,7 @@ void App::word_compose(WordSet::Raster* rs)
                         continue;
                     int v = g.r.cov[LiveL::index(g.r.w, g.r.h, x, y)];
                     uint8_t& d = r.cov[(size_t)dy * r.w + dx];
-                    d = (uint8_t)(d + v - d * v / 255);
+                    d = union8(d, (uint8_t)v);
                 }
         }
         r.g.clear();

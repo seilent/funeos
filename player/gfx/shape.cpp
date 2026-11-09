@@ -359,6 +359,40 @@ bool Fonts::draw(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t r
     return draw_run(c, r, x64, baseline, rgb, a, z.on() ? &z : nullptr);
 }
 
+bool Fonts::blend_puts(Canvas& c, uint32_t rgb, int a)
+{
+    bool all = true;
+    Rect u{INT_MAX, INT_MAX, INT_MIN, INT_MIN};
+    run_glyphs_.clear();
+    for (const Put& p : run_puts_) {
+        Cache& cache = key_bucket(p.key) ? scaled_ : plain_;
+        auto it = cache.map.find(p.key);
+        const Glyph* g = it == cache.map.end() || it->second.w <= 0 ? nullptr : &it->second;
+        run_glyphs_.push_back(g);
+        all = all && g;
+        if (g)
+            u = {std::min(u.x0, p.x), std::min(u.y0, p.y), std::max(u.x1, p.x + g->w), std::max(u.y1, p.y + g->h)};
+    }
+    u = u.intersect(c.clip());
+    if (u.empty())
+        return all;
+    int mw = u.x1 - u.x0, mh = u.y1 - u.y0;
+    mask_.assign((size_t)mw * mh, 0);
+    for (size_t k = 0; k < run_puts_.size(); k++) {
+        const Glyph* g = run_glyphs_[k];
+        if (!g)
+            continue;
+        const Put& p = run_puts_[k];
+        for (int y = std::max(p.y, u.y0); y < std::min(p.y + g->h, u.y1); y++)
+            for (int x = std::max(p.x, u.x0); x < std::min(p.x + g->w, u.x1); x++) {
+                uint8_t& m = mask_[LiveL::index(mw, mh, x - u.x0, y - u.y0)];
+                m = union8(m, g->rot[LiveL::index(g->w, g->h, x - p.x, y - p.y)]);
+            }
+    }
+    c.coverage(mask_.data(), mw, mh, u.x0, u.y0, rgb, a);
+    return all;
+}
+
 bool Fonts::draw_run(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a, const Zoom* z)
 {
     if (r.is_plain)
@@ -372,7 +406,7 @@ bool Fonts::draw_run(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32
     if (r.g.empty() || ((!z || z->s <= kOne) && (base + r.down <= clip.y0 || base - r.up >= clip.y1)))
         return true;
     bool hold = th_.joinable() && budget_ >= 0 && a > 0;
-    bool merge = a < 256 && r.ranged;
+    bool merge = a > 0;
     bool complete = true, miss = false, subst = false, gap = false;
     int ay = inside(base - px / 2, clip.y0, clip.y1), x0 = INT_MAX, x1 = INT_MIN;
     run_puts_.clear();
@@ -403,46 +437,11 @@ bool Fonts::draw_run(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32
         if (!gl || gl->w <= 0)
             continue;
         int gy = (z ? (z->y(baseline * 64 + g.dy64) + 32) >> 6 : baseline + (g.dy64 >> 6)) + gl->yoff;
-        if (hold || merge)
-            run_puts_.push_back({got, sx + gl->xoff, gy});
-        else
-            c.coverage(gl->rot.data(), gl->w, gl->h, sx + gl->xoff, gy, rgb, a);
+        run_puts_.push_back({got, sx + gl->xoff, gy});
     }
     bool show = !hold || (!miss && (z ? !gap : complete));
-    if (show && !run_puts_.empty()) {
-        auto find_put = [&](const Put& p) -> const Glyph* {
-            Cache& cache = key_bucket(p.key) ? scaled_ : plain_;
-            auto it = cache.map.find(p.key);
-            return it == cache.map.end() || it->second.w <= 0 ? nullptr : &it->second;
-        };
-        if (merge) {
-            Rect u{INT_MAX, INT_MAX, INT_MIN, INT_MIN};
-            for (const Put& p : run_puts_)
-                if (const Glyph* g = find_put(p))
-                    u = {std::min(u.x0, p.x), std::min(u.y0, p.y), std::max(u.x1, p.x + g->w), std::max(u.y1, p.y + g->h)};
-            u = u.intersect(clip);
-            if (!u.empty()) {
-                int mw = u.x1 - u.x0, mh = u.y1 - u.y0;
-                mask_.assign((size_t)mw * mh, 0);
-                for (const Put& p : run_puts_) {
-                    const Glyph* g = find_put(p);
-                    if (!g)
-                        continue;
-                    for (int y = std::max(p.y, u.y0); y < std::min(p.y + g->h, u.y1); y++)
-                        for (int x = std::max(p.x, u.x0); x < std::min(p.x + g->w, u.x1); x++) {
-                            uint8_t v = g->rot[LiveL::index(g->w, g->h, x - p.x, y - p.y)];
-                            uint8_t& m = mask_[LiveL::index(mw, mh, x - u.x0, y - u.y0)];
-                            m = std::max(m, v);
-                        }
-                }
-                c.coverage(mask_.data(), mw, mh, u.x0, u.y0, rgb, a);
-            }
-        } else {
-            for (const Put& p : run_puts_)
-                if (const Glyph* g = find_put(p))
-                    c.coverage(g->rot.data(), g->w, g->h, p.x, p.y, rgb, a);
-        }
-    }
+    if (show && merge)
+        complete = blend_puts(c, rgb, a) && complete;
     if ((miss && need_ == Need::Visible) || (subst && (budget_ < 0 || need_ == Need::Visible)))
         owed_epoch_++;
     if (a > 0 && x0 <= x1)

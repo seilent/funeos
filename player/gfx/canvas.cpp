@@ -192,32 +192,36 @@ void CanvasT<F, L>::coverage(const uint8_t* cov, int w, int h, int x, int y, uin
     if (pr.empty() || a <= 0)
         return;
     T v = F::pack(rgb);
-    auto put = [&](T& d, size_t i, int c) {
+    auto put = [&](auto& store, T& d, size_t i, int c) {
         int aa = (c + 1) * a >> 8;
         d = aa >= 256 ? v : F::blend(d, v, aa);
-        cover(i, aa);
+        store(i, aa);
     };
     if constexpr (std::is_same_v<L, Rot>) {
         Rect m = s_.mem_rect(pr);
-        for (int row = m.y0; row < m.y1; row++) {
-            int pxc = s_.w - 1 - row;
-            int k = w - 1 - (pxc - x);
-            const uint8_t* s = cov + (size_t)k * h + (m.x0 - y);
-            T* d = s_.mem_row(row) + m.x0;
-            int n = m.x1 - m.x0;
-            for (int i = 0; i < n; i++)
-                if (s[i])
-                    put(d[i], (size_t)row * s_.stride + m.x0 + i, s[i]);
-        }
+        glyph_mask(a, [&](auto store) {
+            for (int row = m.y0; row < m.y1; row++) {
+                int pxc = s_.w - 1 - row;
+                int k = w - 1 - (pxc - x);
+                const uint8_t* s = cov + (size_t)k * h + (m.x0 - y);
+                T* d = s_.mem_row(row) + m.x0;
+                int n = m.x1 - m.x0;
+                for (int i = 0; i < n; i++)
+                    if (s[i])
+                        put(store, d[i], (size_t)row * s_.stride + m.x0 + i, s[i]);
+            }
+        });
     } else {
         int n = pr.x1 - pr.x0;
-        for (int py = pr.y0; py < pr.y1; py++) {
-            const uint8_t* s = cov + (size_t)(py - y) * w + (pr.x0 - x);
-            T* d = s_.row(py) + pr.x0;
-            for (int i = 0; i < n; i++)
-                if (s[i])
-                    put(d[i], s_.index(pr.x0 + i, py), s[i]);
-        }
+        glyph_mask(a, [&](auto store) {
+            for (int py = pr.y0; py < pr.y1; py++) {
+                const uint8_t* s = cov + (size_t)(py - y) * w + (pr.x0 - x);
+                T* d = s_.row(py) + pr.x0;
+                for (int i = 0; i < n; i++)
+                    if (s[i])
+                        put(store, d[i], s_.index(pr.x0 + i, py), s[i]);
+            }
+        });
     }
 }
 
@@ -228,24 +232,26 @@ void CanvasT<F, L>::spans(const uint8_t* rows, int h, int x, int y, uint32_t rgb
         return;
     T v = F::pack(rgb);
     const ptrdiff_t step = (ptrdiff_t)s_.index(1, 0) - (ptrdiff_t)s_.index(0, 0);
-    const uint8_t* run = rows + (size_t)h * 4;
-    for (int r = 0; r < h; r++) {
-        const uint8_t* hd = rows + (size_t)r * 4;
-        int py = y + r, c0 = x + (hd[0] | hd[1] << 8), n = hd[2] | hd[3] << 8;
-        int x0 = std::max(c0, clip_.x0), x1 = std::min(c0 + n, clip_.x1);
-        if (py >= clip_.y0 && py < clip_.y1 && x0 < x1) {
-            ptrdiff_t i = (ptrdiff_t)s_.index(x0, py);
-            for (int px = x0; px < x1; px++, i += step) {
-                int c = run[px - c0];
-                if (!c)
-                    continue;
-                int aa = (c + 1) * a >> 8;
-                s_.px[(size_t)i] = aa >= 256 ? v : F::blend(s_.px[(size_t)i], v, aa);
-                cover((size_t)i, aa);
+    glyph_mask(a, [&](auto store) {
+        const uint8_t* run = rows + (size_t)h * 4;
+        for (int r = 0; r < h; r++) {
+            const uint8_t* hd = rows + (size_t)r * 4;
+            int py = y + r, c0 = x + (hd[0] | hd[1] << 8), n = hd[2] | hd[3] << 8;
+            int x0 = std::max(c0, clip_.x0), x1 = std::min(c0 + n, clip_.x1);
+            if (py >= clip_.y0 && py < clip_.y1 && x0 < x1) {
+                ptrdiff_t i = (ptrdiff_t)s_.index(x0, py);
+                for (int px = x0; px < x1; px++, i += step) {
+                    int c = run[px - c0];
+                    if (!c)
+                        continue;
+                    int aa = (c + 1) * a >> 8;
+                    s_.px[(size_t)i] = aa >= 256 ? v : F::blend(s_.px[(size_t)i], v, aa);
+                    store((size_t)i, aa);
+                }
             }
+            run += n;
         }
-        run += n;
-    }
+    });
 }
 
 template <class F, class L>
@@ -254,17 +260,19 @@ void CanvasT<F, L>::blit_cov(const ImageT<F, L>& img, const uint8_t* cov, int x,
     Rect pr = Rect{x, y, x + img.w, y + img.h}.intersect(clip_);
     if (pr.empty() || a <= 0)
         return;
-    for (int py = pr.y0; py < pr.y1; py++)
-        for (int px = pr.x0; px < pr.x1; px++) {
-            size_t k = img.index(px - x, py - y);
-            int c = cov[k];
-            if (!c)
-                continue;
-            size_t i = s_.index(px, py);
-            int aa = (c + 1) * a >> 8;
-            s_.px[i] = aa >= 256 ? img.mem[k] : F::blend(s_.px[i], img.mem[k], aa);
-            cover(i, aa);
-        }
+    glyph_mask(a, [&](auto store) {
+        for (int py = pr.y0; py < pr.y1; py++)
+            for (int px = pr.x0; px < pr.x1; px++) {
+                size_t k = img.index(px - x, py - y);
+                int c = cov[k];
+                if (!c)
+                    continue;
+                size_t i = s_.index(px, py);
+                int aa = (c + 1) * a >> 8;
+                s_.px[i] = aa >= 256 ? img.mem[k] : F::blend(s_.px[i], img.mem[k], aa);
+                store(i, aa);
+            }
+    });
 }
 
 template <class F, class L>
@@ -332,16 +340,18 @@ void CanvasT<F, L>::coverage_turn(const uint8_t* cov, int w, int h, int x, int y
     if (pr.empty() || a <= 0)
         return;
     T v = F::pack(rgb);
-    for (int py = pr.y0; py < pr.y1; py++)
-        for (int px = pr.x0; px < pr.x1; px++) {
-            int c = cov[L::index(w, h, w - 1 - (py - y), px - x)];
-            if (!c)
-                continue;
-            size_t i = s_.index(px, py);
-            int aa = (c + 1) * a >> 8;
-            s_.px[i] = aa >= 256 ? v : F::blend(s_.px[i], v, aa);
-            cover(i, aa);
-        }
+    glyph_mask(a, [&](auto store) {
+        for (int py = pr.y0; py < pr.y1; py++)
+            for (int px = pr.x0; px < pr.x1; px++) {
+                int c = cov[L::index(w, h, w - 1 - (py - y), px - x)];
+                if (!c)
+                    continue;
+                size_t i = s_.index(px, py);
+                int aa = (c + 1) * a >> 8;
+                s_.px[i] = aa >= 256 ? v : F::blend(s_.px[i], v, aa);
+                store(i, aa);
+            }
+    });
 }
 
 namespace {

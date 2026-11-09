@@ -18,7 +18,9 @@ case $board in
         stock_root= arch=a64 ;;
     pb) net=0 board_flags=(-DFD_BOARD_PB -DFD_NET=0) bdw=540 tokens=$here/ui/tokens-pb.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/pb
         stock_root= arch=a64g ;;
-    *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105 or pb" >&2; exit 2 ;;
+    pbrec) net=0 board_flags=(-DFD_BOARD_PBREC -DFD_NET=0) bdw=540 tokens=$here/ui/tokens-pb.txt
+        out=${FUNEOS_PLAYER_OUT:-$here/out}/pbrec stock_root= arch=a64 ;;
+    *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105, pb or pbrec" >&2; exit 2 ;;
 esac
 export BOARD=$board
 aout=$out/audio
@@ -325,29 +327,7 @@ deps() {
         cp "$cache/NotoSans$s-$noto_w.ttf" "$cache/NotoSans$s-OFL.txt" "$out/fonts/"
     done
     fetch "$uni_url" "$cache/icu-$uni_rev-LICENSE" "$uni_sha"
-    fetch "$fb_url" "$cache/fribidi-$fb_ver.tar.xz" "$fb_sha"
-    if [[ ! -d $fb_dir ]]; then
-        local v
-        IFS=. read -r -a v <<< "$fb_ver"
-        rm -rf "$fb_dir.part"
-        mkdir -p "$fb_dir.part"
-        tar -C "$fb_dir.part" --strip-components=1 -xJf "$cache/fribidi-$fb_ver.tar.xz"
-        sed -e "s/@configure_input@/made by funeos player\/build.sh/" -e "s/@PACKAGE@/fribidi/" \
-            -e "s/@PACKAGE_NAME@/GNU FriBidi/" -e "s|@PACKAGE_BUGREPORT@|https://github.com/fribidi/fribidi/issues/new|" \
-            -e "s/@FRIBIDI_VERSION@/$fb_ver/" -e "s/@FRIBIDI_MAJOR_VERSION@/${v[0]}/" -e "s/@FRIBIDI_MINOR_VERSION@/${v[1]}/" \
-            -e "s/@FRIBIDI_MICRO_VERSION@/${v[2]}/" -e "s/@FRIBIDI_INTERFACE_VERSION@/4/g" -e "s/@SIZEOF_INT@/4/" \
-            -e "s/@FRIBIDI_MSVC_BUILD_PLACEHOLDER@/#undef FRIBIDI_BUILT_WITH_MSVC/" \
-            "$fb_dir.part/lib/fribidi-config.h.in" > "$fb_dir.part/lib/fribidi-config.h"
-        mv "$fb_dir.part" "$fb_dir"
-    fi
-    fetch "$hb_url" "$cache/harfbuzz-$hb_ver.tar.xz" "$hb_sha"
-    if [[ ! -d $hb_dir ]]; then
-        rm -rf "$hb_dir.part"
-        mkdir -p "$hb_dir.part"
-        tar -C "$hb_dir.part" --strip-components=1 -xJf "$cache/harfbuzz-$hb_ver.tar.xz" "harfbuzz-$hb_ver/COPYING" \
-            "harfbuzz-$hb_ver/src"
-        mv "$hb_dir.part" "$hb_dir"
-    fi
+    shaper_src
     fetch "$musl_url" "$cache/musl-1.2.6-COPYRIGHT" "$musl_sha"
     fetch "$bs2b_url" "$cache/libbs2b-3.1.0.tar.gz" "$bs2b_sha"
     if [[ $fall == "$cache/fallback" ]]; then
@@ -406,6 +386,32 @@ deps() {
     if [[ -z $stock_root ]]; then
         cp "$cache/noto-cjk-a384263c-LICENSE" "$out/licenses/noto-cjk.txt"
         cp "$cache/fonts-nanum-20140930-1-copyright" "$out/licenses/nanum.txt"
+    fi
+}
+
+shaper_src() {
+    fetch "$fb_url" "$cache/fribidi-$fb_ver.tar.xz" "$fb_sha"
+    if [[ ! -d $fb_dir ]]; then
+        local v
+        IFS=. read -r -a v <<< "$fb_ver"
+        rm -rf "$fb_dir.part"
+        mkdir -p "$fb_dir.part"
+        tar -C "$fb_dir.part" --strip-components=1 -xJf "$cache/fribidi-$fb_ver.tar.xz"
+        sed -e "s/@configure_input@/made by funeos player\/build.sh/" -e "s/@PACKAGE@/fribidi/" \
+            -e "s/@PACKAGE_NAME@/GNU FriBidi/" -e "s|@PACKAGE_BUGREPORT@|https://github.com/fribidi/fribidi/issues/new|" \
+            -e "s/@FRIBIDI_VERSION@/$fb_ver/" -e "s/@FRIBIDI_MAJOR_VERSION@/${v[0]}/" -e "s/@FRIBIDI_MINOR_VERSION@/${v[1]}/" \
+            -e "s/@FRIBIDI_MICRO_VERSION@/${v[2]}/" -e "s/@FRIBIDI_INTERFACE_VERSION@/4/g" -e "s/@SIZEOF_INT@/4/" \
+            -e "s/@FRIBIDI_MSVC_BUILD_PLACEHOLDER@/#undef FRIBIDI_BUILT_WITH_MSVC/" \
+            "$fb_dir.part/lib/fribidi-config.h.in" > "$fb_dir.part/lib/fribidi-config.h"
+        mv "$fb_dir.part" "$fb_dir"
+    fi
+    fetch "$hb_url" "$cache/harfbuzz-$hb_ver.tar.xz" "$hb_sha"
+    if [[ ! -d $hb_dir ]]; then
+        rm -rf "$hb_dir.part"
+        mkdir -p "$hb_dir.part"
+        tar -C "$hb_dir.part" --strip-components=1 -xJf "$cache/harfbuzz-$hb_ver.tar.xz" "harfbuzz-$hb_ver/COPYING" \
+            "harfbuzz-$hb_ver/src"
+        mv "$hb_dir.part" "$hb_dir"
     fi
 }
 
@@ -1085,6 +1091,154 @@ svc_out() {
     done
 }
 
+rec_lib=(core/clock.cpp core/curves.cpp core/gesture.cpp core/input.cpp core/log.cpp core/scroll.cpp gfx/bidi.cpp
+    gfx/canvas.cpp gfx/compose.cpp gfx/drm.cpp gfx/font.cpp gfx/glclient.cpp gfx/glyph.cpp gfx/present.cpp gfx/shape.cpp
+    gfx/stb.cpp gfx/warp.cpp gfx/wrap.cpp gfx/xform.cpp lib/section.cpp lib/util.cpp svc/spawn.cpp ui/accent.cpp
+    ui/hud.cpp ui/list.cpp ui/navbar.cpp ui/overlay.cpp ui/recoverypage.cpp ui/rows.cpp ui/scrollbar.cpp ui/size.cpp
+    rec/state.cpp rec/run.cpp rec/exec.cpp rec/scan.cpp rec/files.cpp rec/flow.cpp)
+rec_tests=(tests/pbrec_main.cpp tests/pbrec_test.cpp tests/pbrecdrm_test.cpp tests/fakedrm.cpp)
+rec_deny=(sys/abdata.cpp sys/boottarget.cpp)
+rec_names=("fd::ab_write(" "fd::bcb_write(" "fd::boot_target(")
+rec_gz_max=5725401
+
+rec_deps() {
+    mkdir -p "$cache/inc" "$cache/src"
+    fetch "$stb_url" "$cache/inc/stb_truetype.h" "$stb_sha"
+    mkdir -p "$qr_dir"
+    fetch "$qr_url/qrcodegen.h" "$qr_dir/qrcodegen.h" "$qr_h_sha"
+    fetch "$font_url" "$cache/Selawik_Release.zip" "$font_sha"
+    mkdir -p "$out/fonts"
+    unzip -o -q -j "$cache/Selawik_Release.zip" selawkl.ttf selawk.ttf selawkb.ttf selawksl.ttf -d "$out/fonts"
+    fetch "$ofl_url" "$cache/Selawik-LICENSE.txt" "$ofl_sha"
+    cp "$cache/Selawik-LICENSE.txt" "$out/fonts/OFL.txt"
+    shaper_src
+}
+
+rec_compile() {
+    local cxx=$1 dir=$2 map=$3 kind=$4
+    shift 4
+    local cc=${cxx%g++}gcc ver ob=$dir/obj s o c m srcs=() objs=() xobj=() tobj=() extra=()
+    local rflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections
+        -I"$cache/inc" "${board_flags[@]}")
+    ver=$("$cxx" --version | head -n 1)
+    out_dir=$dir
+    guard
+    "$here/tools/generic.sh" "$here" "$out" -I"$cache/inc" -I"$qr_dir"
+    "$here/tools/nocursor.sh" "$here" "$repo/installer" "$repo/build"
+    mkdir -p "$ob"
+    stale "$dir"
+    for c in "$fb_dir"/lib/*.c; do
+        m=$(basename "${c%.c}")
+        pool object "$ob/fb_$m.o" "$cc" -O2 -w -ffunction-sections -fdata-sections "${fbflags[@]}" "$@" -c "$c"
+        xobj+=("$ob/fb_$m.o")
+    done
+    pool object "$ob/harfbuzz.o" "$cxx" -DHB_TINY -Os -fno-exceptions -fno-rtti -ffunction-sections -fdata-sections \
+        "$@" -c "$hb_dir/src/harfbuzz.cc"
+    xobj+=("$ob/harfbuzz.o")
+    srcs=("${rec_lib[@]}" rec/main.cpp)
+    if [[ $kind == host ]]; then
+        srcs+=(gfx/png.cpp "${rec_tests[@]}")
+    else
+        srcs+=("${rec_deny[@]}")
+    fi
+    for s in "${srcs[@]}"; do
+        o=$ob/${s//\//_}.o
+        extra=()
+        [[ $s == gfx/stb.cpp ]] && extra=(-w)
+        [[ $s == gfx/bidi.cpp ]] && extra=(-I"$fb_dir/lib")
+        [[ $s == gfx/shape.cpp ]] && extra=(-I"$hb_dir/src")
+        [[ $s == rec/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
+        pool object "$o" "$cxx" "${rflags[@]}" "$@" "${extra[@]}" -c "$here/$s"
+    done
+    drain
+    for s in "${rec_lib[@]}"; do
+        objs+=("$ob/${s//\//_}.o")
+    done
+    for s in "${rec_tests[@]}"; do
+        tobj+=("$ob/${s//\//_}.o")
+    done
+    if [[ $kind == host ]]; then
+        pool binary "$dir/funeos-pbrec" "$cxx" "$@" "${objs[@]}" "$ob/rec_main.cpp.o" "$ob/gfx_png.cpp.o" "${xobj[@]}" \
+            -Wl,--gc-sections -lpthread
+        pool binary "$dir/funeos-test" "$cxx" "$@" "${objs[@]}" "${tobj[@]}" "${xobj[@]}" -Wl,--gc-sections -lpthread
+    else
+        pool binary "$dir/funeos-pbrec" "$cxx" "$@" "${objs[@]}" "$ob/rec_main.cpp.o" "${xobj[@]}" -Wl,--gc-sections \
+            -lpthread $map
+    fi
+    drain
+}
+
+rec_host() {
+    rec_compile g++ "$host" "" host "${san[@]}"
+    echo "build.sh: $host/funeos-pbrec"
+}
+
+rec_guards() {
+    local bin=$1 d=$2 f=$2/funeos-pbrec ob=$2/obj o s n p line syms live text bad=() deps=()
+    declare -A allow=()
+    for s in "${rec_lib[@]}" rec/main.cpp; do
+        allow[$ob/${s//\//_}.o]=1
+    done
+    while read -r o; do
+        [[ $o == "$ob"/* ]] || continue
+        n=${o##*/}
+        [[ -n ${allow[$o]:-} || $n == fb_*.o || $n == harfbuzz.o ]] || bad+=("the map loads ${o#"$ob"/}")
+    done < <(sed -nE 's/^LOAD (.*)$/\1/p' "$d/funeos-pbrec.map")
+    grep -qE 'sys_abdata|sys_boottarget' "$d/funeos-pbrec.map" && bad+=("the map names a sys_abdata or sys_boottarget object")
+    syms=$("$bin/$tc_host-nm" -C "$f")
+    live=$("$bin/$tc_host-nm" -C --defined-only "$ob/sys_abdata.cpp.o" "$ob/sys_boottarget.cpp.o")
+    for n in "${rec_names[@]}"; do
+        grep -qF -- "$n" <<< "$syms" && bad+=("$f has $n")
+        grep -qF -- "$n" <<< "$live" || bad+=("sys/abdata.cpp and sys/boottarget.cpp no longer define $n")
+    done
+    for s in "${rec_lib[@]}" rec/main.cpp; do
+        o=$ob/${s//\//_}.o
+        line=$(sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' -e q "$o.d")
+        read -r -a deps <<< "${line#*:}"
+        mapfile -t deps < <(realpath -ms -- "${deps[@]}")
+        for p in "${deps[@]}"; do
+            [[ $p == "$here"/sys/* || $p == "$here"/app/* ]] && bad+=("$s includes ${p#"$here"/}")
+        done
+    done
+    text=$(strings -a "$f")
+    grep -qF /dev/watchdog <<< "$text" && bad+=("$f names /dev/watchdog")
+    grep -qE 'ld-linux|/vendor/|/usr/lib' <<< "$text" && bad+=("$f names ld-linux, /vendor/ or /usr/lib")
+    "$bin/$tc_host-readelf" -d "$f" | grep -q 'There is no dynamic section' || bad+=("$f has a dynamic section")
+    "$bin/$tc_host-readelf" -l "$f" | grep -q INTERP && bad+=("$f has an INTERP header")
+    if ((${#bad[@]})); then
+        printf 'build.sh: pbrec guard: %s\n' "${bad[@]}" >&2
+        exit 1
+    fi
+    no_hw "$bin/$tc_host-nm" "$f"
+    echo "build.sh: pbrec guards pass: link set, writers, headers, watchdog, static, audio"
+}
+
+rec_dev() {
+    toolchain
+    local bin=$cache/$tc_name/bin d=$out/$arch f=$out/$arch/funeos-pbrec size gz
+    rec_compile "$bin/$tc_host-g++" "$d" "-Wl,-Map,$d/funeos-pbrec.map" dev "${tc_cpu[@]}" -static -DFD_ALSA \
+        -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache
+    rec_guards "$bin" "$d"
+    "$bin/$tc_host-strip" "$f"
+    repro_check "$repo" "$cache" "$out" -- "$f"
+    size=$(stat -c %s "$f")
+    gz=$(gzip -9c "$f" | wc -c)
+    echo "build.sh: $f $size bytes, gzip -9 $gz bytes"
+    ((gz <= rec_gz_max)) || { echo "build.sh: $f gzip -9 $gz bytes, over $rec_gz_max" >&2; exit 1; }
+    echo "pbrec: ok $size bytes, gzip -9 $gz bytes, sha256 $(sha256sum "$f" | cut -d' ' -f1)"
+}
+
+rec_shots() {
+    local s
+    [[ -x $host/funeos-pbrec ]] || { echo "build.sh: no $host/funeos-pbrec, run build.sh host" >&2; return 1; }
+    rm -rf "${out:?}/shots"
+    mkdir -p "$out/shots"
+    for s in menu confirmwipe slotb fallback foreignwipe invalid writing failed park; do
+        env BLOCKIE_REC_FONTS="$out/fonts" "$host/funeos-pbrec" --shot "$s" "$out/shots/pbrec-$s.png" ||
+            { echo "build.sh: pbrec shot $s failed" >&2; return 1; }
+    done
+}
+
 fixtures() {
     local stamp tv
     tv=$("$here/tests/toolver.sh")
@@ -1123,9 +1277,11 @@ suite() {
 run_tests() {
     "${ipcns[@]}" true 2> /dev/null ||
         { echo "build.sh: tests need unprivileged user and IPC namespaces (${ipcns[*]})" >&2; return 1; }
-    fixtures
-    "$here/tests/cardwrite.sh"
-    "$here/tests/rulesid.sh"
+    if [[ $board != pbrec ]]; then
+        fixtures
+        "$here/tests/cardwrite.sh"
+        "$here/tests/rulesid.sh"
+    fi
     "$here/tests/generic.sh"
     "$here/tests/nocursor.sh"
     "$here/tests/hwname.sh"
@@ -1413,6 +1569,32 @@ shots() {
     done
 }
 
+if [[ $board == pbrec ]]; then
+    guard
+    case $what in
+        host) rec_deps; rec_host ;;
+        test) run_tests ;;
+        all)
+            rec_deps
+            if [[ $asan == 1 || $tsan == 1 ]]; then
+                (rec_host)
+            else
+                toolchain
+                (rec_dev) &
+                dev_pid=$!
+                (rec_host)
+            fi
+            run_tests
+            [[ -z ${dev_pid:-} ]] || wait "$dev_pid" ;;
+        dev | "$arch")
+            [[ $asan == 0 && $tsan == 0 ]] || { echo "build.sh: BOARD=pbrec dev takes no FUNEOS_ASAN or FUNEOS_TSAN" >&2; exit 2; }
+            rec_deps
+            rec_dev ;;
+        shots) rec_shots ;;
+        *) echo "usage: BOARD=pbrec build.sh [all|host|dev|$arch|test|shots]" >&2; exit 2 ;;
+    esac
+    exit 0
+fi
 if ((${#shot_only[@]})); then
     todo=()
     shot_todo || exit 2

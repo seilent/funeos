@@ -259,6 +259,8 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
         return words("screenLock", kind::toggle, true, toggle, toggle_words);
     case K::SaverLyricsScene:
         return words("saverLyricsScene", kind::toggle, true, toggle, toggle_words);
+    case K::SaverBlur:
+        return words("saverBlur", kind::toggle, true, toggle, toggle_words);
     case K::ArtistPhoto:
         return words("artistPhoto", kind::toggle, true, toggle, toggle_words);
     case K::NavBar:

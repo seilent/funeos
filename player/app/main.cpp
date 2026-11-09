@@ -2607,9 +2607,9 @@ constexpr int kShotWaitMs = 2000;
     shot_prefs.load();
     {
         Prefs fit = shot_prefs.get();
-        bool lyr = fit.saver_lyrics_scene;
-        fit.saver_lyrics_scene = false;
-        if (fit_priority(fit, shot_prefs.read(), board::kJackKind != board::JackKind::None) || lyr)
+        bool lyr = fit.saver_lyrics_scene, blur = fit.saver_blur;
+        fit.saver_lyrics_scene = fit.saver_blur = false;
+        if (fit_priority(fit, shot_prefs.read(), board::kJackKind != board::JackKind::None) || lyr || blur)
             shot_prefs.set(fit, 0);
     }
     set_size(shot_prefs.get().size == UiSize::Large);
@@ -4649,6 +4649,11 @@ constexpr int kShotWaitMs = 2000;
         if (std::find(f.begin() + (long)std::min(f.size(), ms_at + 1), f.end(), "cjkalbum") != f.end())
             app.shot_saver_album("叙情書簡論");
 #endif
+        if (std::find(f.begin() + (long)std::min(f.size(), ms_at + 1), f.end(), "blur") != f.end()) {
+            Prefs pr = shot_prefs.get();
+            pr.saver_blur = true;
+            shot_prefs.set(pr, 0);
+        }
         if (how == "photo" && snap)
             shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
         if (how == "phone") {

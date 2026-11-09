@@ -1038,6 +1038,8 @@ void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
 
 void NowPlaying::shade(Canvas& c, const fd::Backdrop& b, Rect clip) { backdrop_layer(c, b, clip); }
 
+const int* NowPlaying::backdrop_shade() { return kShade.a; }
+
 void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r)
 {
     Scope scope(Fit::Kept, "np");
@@ -1265,6 +1267,11 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         draw_backdrop(c, now, band);
     else
         c.ground(band, under);
+    if (parts.ground_a > 0 && parts.ground)
+        c.blit(*parts.ground, 0, 0, parts.ground_a);
+    else if (parts.ground_a > 0)
+        c.blend(band, tok::color_bg, parts.ground_a);
+    parts_.ground = nullptr;
     draw_back_ring(c, glyphs_, hide_focus, press_[kBackPress].draw(now), kNpBackRing, parts.back);
     fx mark_press = press_[kMarkPress].draw(now);
     Rect text_clip{px(tok::npTextX), 0, px(tok::npTextRight), kPortraitH};

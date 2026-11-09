@@ -150,6 +150,7 @@ constexpr int64_t kBootAnswerMs = 150;
 constexpr int64_t kHoldCapMs = 500;
 constexpr int64_t kArtHoldMs = 587;
 constexpr int64_t kAheadReadMs = 1000;
+constexpr int64_t kSaverGroundLeadMs = 500;
 constexpr int64_t kAheadBackoffMs = 32000;
 constexpr long kAheadLogStepKb = 1024;
 constexpr size_t kWarmBacklog = 128;
@@ -879,6 +880,8 @@ public:
     uint32_t lock_sheets() const { return lock_sheets_; }
     uint32_t lock_unders() const { return lock_unders_; }
     bool cover_kept() const { return cover_img_ != nullptr; }
+    const std::shared_ptr<const Image>& ground_kept() const { return ground_keep_; }
+    uint64_t ground_asked() const { return ground_asked_; }
     void show_quickplay(bool front, int64_t now);
 
     void open_power(int64_t now);
@@ -1339,6 +1342,13 @@ private:
     void saver_start(int64_t now);
     void saver_drop();
     void saver_restore();
+    uint64_t ground_photo() const;
+    bool saver_blur_ground() const;
+    bool ground_soon(int64_t now) const;
+    void ground_tick(int64_t now, bool show = false);
+    void saver_ground_feed(bool show = false);
+    bool saver_ground_latched() const;
+    void saver_blur_t16(NpParts& parts) const;
     void land_saver();
     void saver_text();
     int64_t saver_position() const;
@@ -1525,7 +1535,7 @@ private:
     void np_back(int64_t now);
     void backdrop_tick(int64_t now);
     bool cover_view() const;
-    bool cover_room(int64_t now);
+    bool cover_room(int64_t now, const char* what, uint64_t id, long need, const Image* tile);
     void cover_drop();
     void show_cover(std::shared_ptr<const Backdrop> img, uint64_t id, int64_t now);
     void cover_tick(int64_t now);
@@ -2682,6 +2692,11 @@ private:
     std::shared_ptr<const Backdrop> cover_img_;
     int64_t cover_read_at_ = -1000000, cover_wait_ms_ = kAheadReadMs;
     long cover_anon_ = -1, cover_avail_ = -1;
+    std::shared_ptr<const Image> ground_keep_;
+    std::weak_ptr<const Image> ground_ref_;
+    uint64_t ground_for_ = 0, ground_id_ = 0, ground_asked_ = 0, ground_held_ = 0, ground_fail_ = 0;
+    bool ground_held_lead_ = false;
+    int64_t ground_held_at_ = -1000000, ground_wait_ms_ = kAheadReadMs;
 #ifndef FD_ALSA
     bool cover_land_ = false;
 #endif

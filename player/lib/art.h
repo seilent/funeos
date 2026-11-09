@@ -257,7 +257,22 @@ struct CoverDone {
     Backdrop img;
 };
 
+struct GroundAsk {
+    uint64_t id = 0;
+    std::shared_ptr<const Backdrop> src;
+    const int* shade = nullptr;
+    uint32_t bg = 0;
+    long need = 0;
+};
+
+struct GroundDone {
+    uint64_t id = 0;
+    bool ok = false, held = false;
+    std::shared_ptr<const Image> frame;
+};
+
 long cover_need_kb(int w, int h);
+long ground_need_kb(int w, int h, bool frame);
 int cover_radius();
 
 class ArtService {
@@ -377,6 +392,9 @@ public:
     void cover(CoverAsk a);
     bool take_cover(CoverDone& out);
     uint32_t covers_built() const { return covers_built_.load(); }
+    void ground(GroundAsk a);
+    bool take_ground(GroundDone& out);
+    uint32_t grounds_built() const { return grounds_built_.load(); }
     void set_cover_mem(std::function<bool(long&, long&)> f, long gate_kb = board::kMem.gate_total_kb)
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -493,9 +511,11 @@ private:
     };
     static bool render_cut(void* p);
     Draw draw_backdrop(uint64_t key, bool first, Backdrop* img);
-    bool cover_room(uint64_t id, long need);
+    bool cover_room(const char* what, uint64_t id, long need);
     bool tile_cover(const CoverAsk& a, Backdrop& out, size_t& peak);
     void cover_job(CoverAsk& a);
+    bool tile_ground(GroundAsk& a, std::shared_ptr<const Image>& out, size_t& peak);
+    void ground_job(GroundAsk& a);
     void queue_render(uint64_t key);
     PushCode floor_gate(uint64_t key, uint64_t need);
     int64_t art_free();
@@ -577,6 +597,11 @@ private:
     std::function<bool(long&, long&)> cover_mem_;
     long cover_gate_kb_ = board::kMem.gate_total_kb;
     std::atomic<uint32_t> covers_built_{0};
+    GroundAsk ground_ask_;
+    uint64_t ground_want_ = 0;
+    bool ground_pending_ = false;
+    std::deque<GroundDone> ground_done_;
+    std::atomic<uint32_t> grounds_built_{0};
     std::deque<LrcJob> lrcs_;
     std::deque<LrcDone> lrc_done_;
     std::atomic<uint32_t> lyric_jobs_{0}, lyric_done_{0};

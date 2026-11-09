@@ -34,6 +34,8 @@ std::unique_ptr<Image> screen_frame();
 struct NpParts {
     int content = 256, back = 256, rings = 256, status = 256, title = 256, top = 256, next = 0;
     fx top_dy = 0;
+    const Image* ground = nullptr;
+    int ground_a = 0;
 };
 
 class NowPlaying {
@@ -61,6 +63,7 @@ public:
     static void warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmText>& out);
     void set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now, bool cut = false);
     static void shade(Canvas& c, const fd::Backdrop& b, Rect clip = kScreen);
+    static const int* backdrop_shade();
     const std::shared_ptr<const fd::Backdrop>& backdrop_ref() const { return bd_; }
     void drop_backdrop()
     {
@@ -84,6 +87,7 @@ public:
 #endif
     bool has_backdrop() const { return bd_ || bd_old_; }
     const fd::Backdrop* backdrop_image() const { return bd_.get(); }
+    const NpParts& drawn_parts() const { return parts_; }
     void draw_backdrop(Canvas& c, int64_t now, Rect r);
     bool backdrop_dimmed(int64_t now) const { return backdrop(now).dim > 0; }
     int64_t backdrop_at() const { return bd_fade_at_; }

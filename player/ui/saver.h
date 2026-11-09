@@ -90,6 +90,7 @@ public:
     static NpParts t16_parts(int64_t e);
     int64_t np_zoom() const;
     void set_ground(const std::shared_ptr<const Backdrop>& b);
+    void set_ground_frame(const std::shared_ptr<const Image>& f);
     void pin_next(int scene) { pin_ = scene; }
     void set_walk(bool on)
     {
@@ -141,12 +142,18 @@ public:
     uint32_t sync_rasters() const { return sync_rasters_; }
     uint32_t ground_builds() const { return builds_; }
     uint32_t time_lays() const { return time_lays_; }
-    int grounds() const { return !!ground_; }
+    int grounds() const { return !!ground_ + !!frame_; }
     bool latched(const std::shared_ptr<const Backdrop>& b) const
     {
         return ground_ && b && !latched_.owner_before(b) && !b.owner_before(latched_);
     }
-    bool holds() const { return ground_ || !window_.empty() || tile_bytes(); }
+    bool latched_frame(const std::shared_ptr<const Image>& f) const
+    {
+        return frame_ && f && !frame_.owner_before(f) && !f.owner_before(frame_);
+    }
+    const Image* laid_frame() const { return frame_.get(); }
+    const Image* laid_ground() const { return ground_ ? ground_.get() : frame_.get(); }
+    bool holds() const { return ground_ || frame_ || !window_.empty() || tile_bytes(); }
 
 private:
     struct G {
@@ -219,6 +226,7 @@ private:
     void prune(int64_t now);
     bool make_tile(Lane& l);
     std::unique_ptr<Image> shaded(const std::shared_ptr<const Backdrop>& b, std::unique_ptr<Image> reuse);
+    void lay();
     void draw_ground(Canvas& c, Rect r, int64_t now);
     bool draw_lane(Canvas& c, Lane& l, Pt pen, Rect r, int64_t now);
     bool changed(int64_t now) const;
@@ -255,8 +263,10 @@ private:
     int64_t start_at_ = -1, ask_from_ = -1, ready_at_ = -1, light_at_ = -1, hold_at_ = -1, black_ = 0;
     int64_t cut_due_ = -1, key_until_ = -1;
     std::weak_ptr<const Backdrop> src_, latched_;
-    bool src_set_ = false;
+    std::weak_ptr<const Image> fsrc_;
+    bool src_set_ = false, by_frame_ = false;
     std::unique_ptr<Image> ground_;
+    std::shared_ptr<const Image> frame_;
     uint32_t builds_ = 0;
     Stage drawn_stage_ = Stage::Scene;
     int drawn_scene_ = -1;

@@ -33,6 +33,7 @@ display|statusVolume|statusVolume|toggle|STATUS VOLUME|off,on|OFF,ON||||
 screens|saverMode|saverMode|choice|SAVER|off,on,charge|OFF,ON,CHARGE||||
 screens|screenLock|screenLock|toggle|LOCKSCREEN|off,on|OFF,ON||||
 screens|saverLyricsScene|saverLyricsScene|toggle|LYRICS SCENE|off,on|OFF,ON||||
+screens|saverBlur|saverBlur|toggle|SAVER BLUR|off,on|OFF,ON||||
 screens|quickplay|quickplay|toggle|QUICKPLAY|off,on|OFF,ON||||
 screens|artistPhoto|artistPhoto|toggle|ARTIST PHOTO|off,on|OFF,ON||||
 screens|navBar|navBar|toggle|NAV BAR|off,on|OFF,ON||||

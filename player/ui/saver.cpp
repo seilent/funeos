@@ -241,8 +241,7 @@ void Saver::show(int64_t now)
     shown_at_ = now;
     fade_.run(now, fade_.at(now), kOne, ms(tok::motion_saverFade), Curve::Linear);
     rng_.seed(seed_);
-    ground_ = shaded(src_.lock(), std::move(ground_));
-    latched_ = src_;
+    lay();
     full_ = true;
     start_at_ = cut_due_ = key_until_ = -1;
     after_change_ = false;
@@ -275,9 +274,10 @@ void Saver::land()
 
 void Saver::release()
 {
-    if (!ground_ && window_.empty() && lanes_.empty())
+    if (!ground_ && !frame_ && window_.empty() && lanes_.empty())
         return;
     ground_.reset();
+    frame_.reset();
     latched_.reset();
     lanes_.clear();
     drop_window();
@@ -596,11 +596,11 @@ void Saver::step(int64_t now)
                 lyr_start();
         }
     Stage st = stage(now);
-    bool same = !src_.owner_before(latched_) && !latched_.owner_before(src_);
-    bool fill = !ground_ && (st == Stage::Gap || st == Stage::Scene || st == Stage::Whoosh);
+    bool same = by_frame_ ? !ground_ && !fsrc_.owner_before(frame_) && !frame_.owner_before(fsrc_)
+                          : !frame_ && !src_.owner_before(latched_) && !latched_.owner_before(src_);
+    bool fill = !ground_ && !frame_ && (st == Stage::Gap || st == Stage::Scene || st == Stage::Whoosh);
     if (!same && (fill || st == Stage::Black || (st == Stage::Scene && latch_due_))) {
-        ground_ = shaded(src_.lock(), std::move(ground_));
-        latched_ = src_;
+        lay();
         full_ = true;
     }
     if (st == Stage::Scene)
@@ -665,6 +665,7 @@ void Saver::track_start(int64_t now)
         ilude_ = false;
         drop_window();
         ground_.reset();
+        frame_.reset();
         latched_.reset();
         break;
     }
@@ -717,6 +718,7 @@ void Saver::cut(int64_t now)
     take_strings();
     drop_window();
     ground_.reset();
+    frame_.reset();
     latched_.reset();
 }
 
@@ -801,10 +803,37 @@ void Saver::shot_scene(int scene, int64_t first_ink)
 void Saver::set_ground(const std::shared_ptr<const Backdrop>& b)
 {
     Scope scope(Fit::Kept, "saver");
-    if (src_set_ && !src_.owner_before(b) && !b.owner_before(src_))
+    if (src_set_ && !by_frame_ && !src_.owner_before(b) && !b.owner_before(src_))
         return;
     src_ = b;
+    fsrc_.reset();
     src_set_ = true;
+    by_frame_ = false;
+}
+
+void Saver::set_ground_frame(const std::shared_ptr<const Image>& f)
+{
+    Scope scope(Fit::Kept, "saver");
+    if (src_set_ && by_frame_ && !fsrc_.owner_before(f) && !f.owner_before(fsrc_))
+        return;
+    fsrc_ = f;
+    src_.reset();
+    src_set_ = by_frame_ = true;
+}
+
+void Saver::lay()
+{
+    if (by_frame_) {
+        ground_.reset();
+        latched_.reset();
+        frame_ = fsrc_.lock();
+        if (!frame_)
+            fsrc_.reset();
+        return;
+    }
+    frame_.reset();
+    ground_ = shaded(src_.lock(), std::move(ground_));
+    latched_ = src_;
 }
 
 std::unique_ptr<Image> Saver::shaded(const std::shared_ptr<const Backdrop>& b, std::unique_ptr<Image> reuse)
@@ -1291,8 +1320,9 @@ void Saver::draw_ground(Canvas& c, Rect r, int64_t now)
 {
     Stage st = stage(now);
     bool scene = st == Stage::Scene || st == Stage::Whoosh || st == Stage::Gap;
-    if (ground_ && scene)
-        c.blit(*ground_, 0, 0);
+    const Image* g = laid_ground();
+    if (g && scene)
+        c.blit(*g, 0, 0);
     else
         c.fill(r, scene ? tok::color_bg : tok::color_black);
 }

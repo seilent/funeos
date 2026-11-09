@@ -39,6 +39,7 @@ Captured on the AP80.
 - Saver scenes pan the artist, title, album, elapsed time and cover in upright, upward and 45 degree rows over the artist photo, the song's cover when there is none. Each new song shows now playing for a few seconds.
 - Saver off, on, or only while charging. It starts 5 s after the last input. Settings > Screens > Saver
 - Synced lyrics as the saver scene. Settings > Screens > Lyrics scene
+- Blurred artist photo behind the saver. Settings > Screens > Saver blur
 - Previous and next over the saver change the song and keep the saver
 - Lock screen at each wake, swipe up to unlock. Play, previous, next and volume work on it. Off by default. Settings > Screens > Lockscreen
 - Playlist editing for `.m3u8`, `.m3u` read only. New playlists go to `Playlists/`

@@ -65,6 +65,8 @@ struct ArtOptions {
     std::function<void()> on_stat;
     std::function<void()> on_render;
     std::function<void()> on_cover;
+    std::function<void()> on_ground;
+    std::function<bool()> fail_ground;
     std::function<void()> on_write;
     std::function<void()> on_size;
     std::function<uint64_t(const std::string&)> file_size;

@@ -1070,9 +1070,9 @@ private:
     bool keys_held(int64_t now) const;
     void replace_page(PageId id, int64_t now);
     void begin_home_enter(int64_t now, int stagger);
-    void home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar);
-    void render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, const Rec& bar, bool show_bar, bool peek,
-                     int watermark_a, int64_t press_at, int peek_a = -1, bool ground = true, int ring_a = -1);
+    void home_recs(int64_t now, std::vector<Rec>& recs);
+    void render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool peek, int watermark_a, int64_t press_at,
+                     int peek_a = -1, bool ground = true, int ring_a = -1);
     Rect draw_home(int64_t now, Presenter& p);
     Rect draw_page(int64_t now, Presenter& p);
     void render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus);
@@ -1118,7 +1118,7 @@ private:
     bool open_leave(UsbLeave why, int64_t now);
     void show_note(SdNote n, int64_t now);
     void render_form(Canvas& c, const char* header, const char* line);
-    void render_storage(Canvas& c, bool hide_focus);
+    void render_storage(Canvas& c);
     std::string mount_line() const;
     BandStep mount_step() const;
     int mount_fill() const;
@@ -1678,7 +1678,6 @@ private:
     void render_menu_layer(int64_t now, int watermark_a, int64_t press_at);
     void draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy);
     fx peek_alpha(int64_t now) const;
-    fx knob_bar(int64_t now) const;
     void knob_focus(int64_t now, bool on);
     int ring_alpha(int64_t now) const;
     void render_front(Canvas& c, int64_t now, bool hide_focus, int menu_a = -1);
@@ -1702,7 +1701,7 @@ private:
     };
     enum class FrameShown : uint8_t { Cpu, Gpu, Held };
     FrameShown show_frame(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FramePrep& prep);
-    void home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, const Rec& bar, int pa, int ra);
+    void home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, int ra);
     void home_paint(const Frame& f, Canvas& c, int64_t now);
     void home_tails(const Frame& f, Presenter& p, Rect clip, int64_t now);
     void tail_ops(Frame& f, int64_t now);
@@ -1982,7 +1981,6 @@ private:
     std::vector<Item> items_;
     Phase phase_ = Phase::HomeEnter;
     int focus_ = 0;
-    Tween bar_y_;
     int64_t phase_start_ = 0;
     int64_t phase_end_ = 0;
     int64_t now_ = 0;
@@ -1999,7 +1997,6 @@ private:
     bool row_warm_up_ = false;
     bool popping_ = false;
     std::vector<Rec> drawn_;
-    Rec bar_drawn_;
     LayerBuf layer_[2];
     LayerBuf qpl_{board::kMipPan ? kPortraitW : 1, board::kMipPan ? kPortraitH : 1};
     struct QpBuilt {
@@ -2454,7 +2451,7 @@ private:
     bool toast_tailed_ = false, cpu_ok_ = true, gpu_force_ = false;
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
     bool swipe_home_ = false;
-    Tween pan_, peek_enter_, knob_bar_;
+    Tween pan_, peek_enter_;
     int64_t knob_at_ = -1;
     int peek_drawn_ = -1, ring_drawn_ = -1;
     Sprite peek_sprite_, menu_sprite_;
@@ -2469,7 +2466,7 @@ private:
     int bold_drawn_ = -1;
     bool home_retry_ = false;
 #endif
-    Rect menu_bar_, menu_ink_;
+    Rect menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;
     bool touch_menu_ = false;
     int battery_ = -1;

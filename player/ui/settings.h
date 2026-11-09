@@ -252,7 +252,6 @@ public:
     fx row_height(int i) const { return heights_[(size_t)i]; }
     static const char* sub_of(Key k);
     fx sub_alpha(int row, int64_t now) const;
-    pos64 bar_height(int64_t now) const;
     const std::string& title_of(Key k, const std::string& svc = std::string()) const;
     const std::string& value_of(Key k, const std::string& svc = std::string()) const;
     const std::string& service() const { return service_; }
@@ -315,10 +314,9 @@ private:
     void ensure_visible(int64_t now);
     void clamp_focus_to_view(int64_t now);
     int row_at(pos64 y) const;
-    pos64 bar_top(int64_t now) const;
     fx focus_mix(int row, int64_t now) const;
     fx swap_alpha(const Swap& s, int64_t now) const;
-    void draw_content(Canvas& c, int64_t now, bool hide_focus);
+    void draw_content(Canvas& c, int64_t now);
     Thumb thumb(int64_t now);
     bool draw_row(Canvas& c, int i, int top, int64_t now);
     std::string clock_value(Key k) const;
@@ -359,8 +357,6 @@ private:
     Velocity vel_;
     int focus_ = 0, prev_focus_ = -1;
     std::string service_;
-    pos64 bar_from_ = 0, bar_to_ = 0, bar_h_from_ = 0, bar_h_to_ = 0;
-    int64_t bar_start_ = -1000000;
     Tween alpha_in_, alpha_out_;
     bool down_ = false, drag_ = false, touch_header_ = false;
     fx down_x_ = 0, down_y_ = 0;

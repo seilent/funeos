@@ -332,7 +332,7 @@ int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name)
 int row_thumbs_top(const Row& r, int top) { return collection_base(top, primary_role(r).style()) + px(tok::rowThumbDrop); }
 
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused, fx press,
-                   PressGlow* glow, int64_t now)
+                   PressGlow* glow, int64_t now, bool focus_shown)
 {
     bool ok = true;
     int h = px(r.collection ? tok::rowCollection : sz().rowHeight);
@@ -340,10 +340,11 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     Rect band{0, top, kPortraitW, top + h};
     if (r.kind == Row::Divider) {
         int d = px(r.collection ? tok::dividerTileCollection : tok::dividerTile), x = px(tok::hubEdge);
-        Rect t{x, top + (h - d) / 2, x + d, top + (h - d) / 2 + d};
-        draw_letter_tile(c, t, px(tok::letterTileBorder), alpha256(tok::letterTileBorderAlpha), {});
         TextStyle st = divider_role().style();
         int w = f.width64(st, r.primary.c_str());
+        Rect t{x, top + (h - d) / 2, x + std::max(d, (w + 63) / 64 + 2 * px(tok::letterInsetX)), top + (h - d) / 2 + d};
+        draw_letter_tile(c, t, px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder),
+                         alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha), {});
         return draw_clipped(c, f, st, r.primary, (t.x1 - px(tok::letterInsetX)) * 64 - w,
                             t.y1 - px(tok::letterInsetBaseline), alpha256(divider_role().alpha), band);
     }
@@ -418,7 +419,7 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     c.set_clip(z.rect(clip).intersect(keep));
     if (!c.clip().empty() && !r.hide)
         ok = f.draw(c, ts, r.primary.c_str(), x64, base, r.accent ? accent() : kWhite,
-                    r.accent ? 256 : alpha256(alpha), z) && ok;
+                    r.accent && (!focus_shown || (r.ring && g)) ? 256 : alpha256(alpha), z) && ok;
     c.set_clip(keep);
     if (!r.secondary.empty()) {
         int sb = top + h - px(sz().rowTextInset) - f.descent(ss.px);
@@ -494,12 +495,6 @@ void mic_icons(std::vector<Icon>& out, int size)
 {
     for (const char* n : kMicParts)
         out.push_back({n, size});
-}
-
-void draw_focus_bar(Canvas& c, int y, fx pitch)
-{
-    int x = px(tok::hubEdge - tok::focus_barOffset);
-    c.fill({x, y, x + px(tok::focus_barWidth), y + px(pitch)}, kWhite);
 }
 
 std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,

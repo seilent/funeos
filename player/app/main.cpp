@@ -3614,11 +3614,29 @@ constexpr int kShotWaitMs = 2000;
                     acts.push_back({at, [&app](int t) { app.svc_artist().switch_pivot(1, t); }});
                     at += 800;
                 }
-            } else if (how == "playlists" || how == "node") {
+            } else if (how == "playlists" || how == "node" || how == "playlistsdiv") {
                 pivot(3);
                 if (how == "node") {
                     key(at, Ev::KnobSelect);
                     at += 800;
+                }
+                if (how == "playlistsdiv") {
+                    acts.push_back({at, [&app](int t) {
+                                        ListView& l = app.svc_page().pane();
+                                        const ListModel* m = l.model();
+                                        for (int r = 0; m && r < m->count(); r++) {
+                                            Row row;
+                                            m->fill(r, row);
+                                            if (row.kind == Row::Divider) {
+                                                l.set_focus(r, 0, t, false);
+                                                l.ensure_visible(t);
+                                                app.svc_page().invalidate();
+                                                return;
+                                            }
+                                        }
+                                        fprintf(stderr, "funeos: shot: no divider row on the service playlists\n");
+                                    }});
+                    at += 1000;
                 }
             } else if (how == "search" || how == "searchkb" || how == "searchhits" || how == "searchnone") {
                 pivot(4);
@@ -4987,7 +5005,7 @@ constexpr int kShotWaitMs = 2000;
             std_tap(at, peek_x, peek_y);
             at = keys(at + 800, Ev::Next, 2);
         } else if (what == "settings" || what == "settingsedit" || what == "eqedit") {
-            at = keys(at, Ev::Next, 4);
+            at = keys(at, Ev::Next, 5);
             key(at, Ev::Play);
             at += 1800;
             if (what == "settings") {

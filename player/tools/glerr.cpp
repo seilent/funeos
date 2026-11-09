@@ -57,23 +57,6 @@ bool load_mask(const std::string& path, std::vector<uint8_t>& m)
     return ok;
 }
 
-Rect info_bar(const std::string& path)
-{
-    Rect r;
-    FILE* f = fopen(path.c_str(), "r");
-    if (!f)
-        return r;
-    char line[128];
-    int x0, y0, x1, y1;
-    while (fgets(line, sizeof line, f))
-        if (sscanf(line, "bar=%d %d %d %d", &x0, &y0, &x1, &y1) == 4) {
-            r = Rect{x0, y0, x1, y1}.intersect(kScreen);
-            break;
-        }
-    fclose(f);
-    return r;
-}
-
 GLuint upload(Gl& gl, const GlPanTex& t)
 {
     std::vector<uint8_t> b(t.px.size() * 4);
@@ -173,7 +156,6 @@ int main(int argc, char** argv)
             mm[i] = rm[i] == bg ? 0 : 255;
             qm[i] = rq[i] == bg ? 0 : 255;
         }
-    Rect bar = info_bar(dir + "/info.txt");
     MipLevelT<X888> mq1, mm1;
     MipBlocks mm0, mq0;
     MipScratch msc;
@@ -185,9 +167,8 @@ int main(int argc, char** argv)
     mip_blocks(sq, qm.data(), qpr, bg, qpr, mq0);
     MipLayerT<X888> lq{mip_view(sq, qm.data(), qpr, bg, &mq0), mip_view(mq1)};
     MipLayerT<X888> lm{mip_view(sm, mm.data(), kScreen, bg, &mm0), mip_view(mm1)};
-    MipLayerT<X888> lb{bar.empty() ? MipViewT<X888>{} : mip_view(sm, mm.data(), bar, bg), MipViewT<X888>{}};
-    printf("RESULT glerr layers %s %s bg %06x qp %dx%d, masks %s, bar %d %d %d %d\n", argv[1], argv[2], bg, qpr.x1,
-           qpr.y1, masks ? "menu.mask qp.mask" : "binary (not bg)", bar.x0, bar.y0, bar.x1, bar.y1);
+    printf("RESULT glerr layers %s %s bg %06x qp %dx%d, masks %s\n", argv[1], argv[2], bg, qpr.x1, qpr.y1,
+           masks ? "menu.mask qp.mask" : "binary (not bg)");
 
     if (!load_libs(libdir))
         return 2;
@@ -237,12 +218,6 @@ int main(int argc, char** argv)
     for (PanLayer* l : {&q, &m, &qo})
         for (int i = 0; i < 2; i++)
             l->id[i] = upload(gl, l->tex[i]);
-    GlPanTex bt;
-    GLuint bid = 0;
-    if (lb.l0.v) {
-        gl_pan_texture(lb.l0, true, bt);
-        bid = upload(gl, bt);
-    }
     {
         const MipViewT<X888>* views[4] = {&lq.l0, &lq.l1, &lm.l0, &lm.l1};
         bool cov[4] = {true, true, true, true};
@@ -304,12 +279,10 @@ int main(int argc, char** argv)
         Projection pq = qp_projection(t), pm = menu_projection(t);
         int aq = alpha256(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t));
         fx fa = kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne);
-        int am = alpha256(fa), ab = lb.l0.v ? alpha256(fx_mul(fa, kOne - t)) : 0;
+        int am = alpha256(fa);
         int vq = mip_pick(qpr, pq, kMipSwitch), vm = mip_pick(kScreen, pm, kMipSwitch);
         auto cpu = [&] {
             mip_pan(lq, lm, sb, pq, aq, MipForm::Bilinear, vq, pm, am, MipForm::Bilinear, vm, bg, msc);
-            if (ab > 0)
-                mip_menu(lb, sb, pm, ab, MipForm::Bilinear, 0, msc, kScreen);
         };
         std::vector<int64_t> tc, tg;
         for (int i = 0; i < kTimes; i++) {
@@ -317,16 +290,12 @@ int main(int argc, char** argv)
             cpu();
             tc.push_back(now_ns() - a);
         }
-        float mq[16], mmx[16], mb[16];
-        double hq[9], hm[9], hb[9];
+        float mq[16], mmx[16];
+        double hq[9], hm[9];
         gl_pan_forward(pq, q.tex[vq], hq);
         gl_pan_forward(pm, m.tex[vm], hm);
         gl_homography(mq, hq, kPortraitW, kPortraitH);
         gl_homography(mmx, hm, kPortraitW, kPortraitH);
-        if (bid) {
-            gl_pan_forward(pm, bt, hb);
-            gl_homography(mb, hb, kPortraitW, kPortraitH);
-        }
         auto draw = [&](GLuint id, const float* mx, int a) {
             if (a <= 0)
                 return;
@@ -346,8 +315,6 @@ int main(int argc, char** argv)
             clear();
             draw(m.id[vm], mmx, am);
             draw(q.id[vq], mq, aq);
-            if (bid)
-                draw(bid, mb, ab);
             gl.Finish();
         };
         for (int i = 0; i < kTimes; i++) {
@@ -376,8 +343,7 @@ int main(int argc, char** argv)
                     if (keep)
                         g[i] = (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
                     bool is_edge = (aq > 0 && gl_pan_cover(cq, true, iq, x, y) == 1) ||
-                                   (am > 0 && gl_pan_cover(cm, true, im, x, y) == 1) ||
-                                   (ab > 0 && gl_pan_cover(lb.l0, true, im, x, y) == 1);
+                                   (am > 0 && gl_pan_cover(cm, true, im, x, y) == 1);
                     int worst_c = 0;
                     for (int c = 0; c < 3; c++) {
                         int err = std::abs((int)p[c] - (int)(rb[i] >> (16 - 8 * c) & 255));
@@ -396,9 +362,9 @@ int main(int argc, char** argv)
         };
         Err r;
         measure(r, true);
-        printf("RESULT glerr t %d/8 levels qp %d menu %d alpha qp %d menu %d bar %d full %llu max %d %d %d within1 "
+        printf("RESULT glerr t %d/8 levels qp %d menu %d alpha qp %d menu %d full %llu max %d %d %d within1 "
                "%.3f%% within2 %.3f%% within4 %.3f%% edge %llu max %d %d %d gpu %.3f ms cpu %.3f ms gl_err 0x%x\n",
-               k, vq, vm, aq, am, ab, (unsigned long long)r.full, r.fmax[0], r.fmax[1], r.fmax[2], r.pct(0), r.pct(1),
+               k, vq, vm, aq, am, (unsigned long long)r.full, r.fmax[0], r.fmax[1], r.fmax[2], r.pct(0), r.pct(1),
                r.pct(2), (unsigned long long)r.edge, r.emax[0], r.emax[1], r.emax[2], median(tg), median(tc), e);
         clear();
         draw(qo.id[vq], mq, aq);
@@ -407,7 +373,7 @@ int main(int argc, char** argv)
         gl.ReadPixels(0, 0, kPortraitW, kPortraitH, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
         Err o;
         measure(o, false);
-        printf("RESULT glerr t %d/8 old order (qp opaque, then the menu, no bar) against the same CPU frame: full max "
+        printf("RESULT glerr t %d/8 old order (qp opaque, then the menu) against the same CPU frame: full max "
                "%d %d %d within2 %.3f%%\n",
                k, o.fmax[0], o.fmax[1], o.fmax[2], o.pct(1));
         bad |= e != 0 || gl.GetError() != 0;

@@ -69,7 +69,7 @@ private:
     std::vector<Row> rows_;
     int focus_ = 0, prev_focus_ = -1, confirm_row_ = 1, ask_row_ = 0, ask_at_ = 0;
     bool ask_next_ = false;
-    Tween bar_y_, mix_;
+    Tween mix_;
     Menu menu_;
     Toast toast_;
     Buffer page_, layer_;

@@ -207,17 +207,11 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
 
 void AppsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
+    (void)hide_focus;
     page_ground(c, content_rect());
     if (!rows_.count()) {
         draw_line(c, (pos64)list_.top() - list_.offset(), "no apps");
         return;
-    }
-    bool bar = !hide_focus;
-    if (bar) {
-        int y = px64((pos64)list_.top() + list_.bar_top(now) - list_.offset());
-        fx pitch = to_std(list_.pitch());
-        Scope scope(Fit::Std, "apps.rows");
-        draw_focus_bar(c, y, pitch);
     }
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());

@@ -209,13 +209,6 @@ int main(int argc, char** argv)
             printf("frame %s %2d t %.3f angle %.2f menu near L%d %6d px %7.3f ms %6.1f ns/px\n", dir ? "out" : "in ", i,
                    t / 65536.0, pm.angle / 65536.0, lm1, px, m, m * 1e6 / std::max(1, px));
         }
-    {
-        C16 mc(menu);
-        mc.fill({px(tok::homeBarX), px(fx_int(134)), px(tok::homeBarX + tok::focus_barWidth), px(fx_int(172))}, 0xFFFFFF);
-    }
-    mip_build(ms, menu.mask.data(), kScreen, tok::color_bg, menu1);
-    mip_blocks(ms, menu.mask.data(), kScreen, tok::color_bg, kScreen, menu0);
-    Rect bar{px(tok::homeBarX), px(fx_int(134)), px(tok::homeBarX + tok::focus_barWidth), px(fx_int(172))};
     Level16 qp1c;
     MipBlocks qp0;
     mip_alloc(qp1c, kQp, true);
@@ -224,16 +217,14 @@ int main(int argc, char** argv)
     printf("build qp level1 coverage %.3f ms\n",
            median_ms(reps, [&] { mip_build(qs, qp.mask.data(), kQp, tok::color_bg, qp1c); }));
     Layer16 lqm{mip_view(qs, qp.mask.data(), kQp, tok::color_bg, &qp0), mip_view(qp1c)};
-    Layer16 lb{mip_view(ms, menu.mask.data(), bar, tok::color_bg), View16{}};
     Layer16 ink = lm;
-    ink.l0.src = Rect{bar.x0 - 2, 0, kPortraitW, kPortraitH};
+    ink.l0.src = Rect{px(tok::homeBarX) - 2, 0, kPortraitW, kPortraitH};
     double zsum[2][2] = {};
     for (int dir = 0; dir < 2; dir++)
         for (int i = 1; i < 26; i++) {
             fx t = dir ? kOne - frame_t(i) : frame_t(i);
             Projection pq = qp_projection(t), pm = menu_projection(t);
             int lq1 = mip_pick(kQp, pq, kMipSwitch), lm1 = mip_pick(kScreen, pm, kMipSwitch);
-            int ab = alpha5(alpha256(fx_mul(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne), kOne - t)));
             double before = median_ms(reps, [&] {
                 MipDraw d = mip_qp(lq, dst.surface(), pq, qp_a5(t), MipForm::Nearest, lq1, sc);
                 mip_ground(dst.surface(), d.r, tok::color_bg);
@@ -242,8 +233,6 @@ int main(int argc, char** argv)
             double after = median_ms(reps, [&] {
                 mip_pan(lqm, ink, dst.surface(), pq, qp_a5(t), MipForm::Nearest, lq1, pm, menu_a5(t), MipForm::Nearest,
                         lm1, tok::color_bg, sc);
-                if (ab > 0)
-                    mip_menu(lb, dst.surface(), pm, ab, MipForm::Nearest, 0, sc, kScreen);
             });
             zsum[dir][0] += before;
             zsum[dir][1] += after;

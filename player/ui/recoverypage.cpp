@@ -48,7 +48,6 @@ void RecoveryPage::menu(const std::string& line, const std::vector<Row>& rows, i
     confirm_row_ = -1;
     focus_ = std::clamp(focus, 0, std::max(0, (int)rows_.size() - 1));
     prev_focus_ = -1;
-    bar_y_.set(fx_mul(sz().settingsPitch, fx_int(focus_)));
     mix_.set(kOne);
     over_ = false;
     ask_next_ = false;
@@ -153,13 +152,12 @@ void RecoveryPage::move_row(int to, int64_t now)
     prev_focus_ = focus_;
     focus_ = to;
     mix_.run(now, 0, kOne, ms(tok::motion_focusAlpha), Curve::Linear);
-    bar_y_.retarget(now, fx_mul(sz().settingsPitch, fx_int(focus_)), ms(tok::motion_focusCursor), Curve::Sine);
     dirty_ = true;
 }
 
 int RecoveryPage::row_hit(fx x, fx y) const
 {
-    if (x < tok::hubEdge - tok::focus_barOffset || x >= canvas_w() - tok::hubEdge || y < tok::contentTop)
+    if (x >= canvas_w() - tok::hubEdge || y < tok::contentTop)
         return -1;
     int r = (int)((y - tok::contentTop) / sz().settingsPitch);
     return r < (int)rows_.size() ? r : -1;
@@ -266,11 +264,9 @@ void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
                               px(tok::contentTop + fx_mul(sz().settingsPitch, fx_int((int)i))), 0, {});
         return;
     }
-    if (!hide_focus)
-        draw_focus_bar(c, px(tok::contentTop + bar_y_.at(now)), sz().settingsPitch);
     fx m = mix_.at(now);
     for (int i = 0; i < (int)rows_.size(); i++) {
-        fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
+        fx f = hide_focus ? kOne : i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
         int top = px(tok::contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
         draw_settings_row(c, fonts_, sz().settingsItem, rows_[i].title, "", top, f, {});
     }
@@ -307,7 +303,7 @@ void RecoveryPage::frame(int64_t now, Presenter& p)
 bool RecoveryPage::animating(int64_t now) const
 {
     return dirty_ || moving(now) || (over_ && (closing_ || menu_.animating(now))) || toast_.moving(now) ||
-           !bar_y_.done(now) || !mix_.done(now);
+           !mix_.done(now);
 }
 
 int64_t RecoveryPage::wake_at(int64_t now) const { return toast_.wake_at(now); }

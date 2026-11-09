@@ -178,12 +178,12 @@ private:
     bool retry();
     void move_phone(int to, int64_t now);
     void apply_focus(int64_t now);
-    void bar_target(int64_t now, bool animate);
+    void move_setting(int to, int64_t now);
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_phone(Canvas& c, int64_t now, bool hide_focus);
     void draw_pairing(Canvas& c, int64_t now);
     void draw_headphones(Canvas& c, int64_t now, bool hide_focus);
-    void draw_settings(Canvas& c, int64_t now, bool hide_focus);
+    void draw_settings(Canvas& c, int64_t now);
     int settings_hit(fx x, fx y) const;
     int settings_rows() const { return m_.role == BtRole::Headphones ? 2 : 1; }
     Act settings_act(int row) const;
@@ -206,9 +206,9 @@ private:
     Swap state_swap_;
     std::map<std::string, Swap> head_swaps_;
     int64_t ring_pulse_ = -1000000;
-    int phone_focus_ = 0, settings_focus_ = 0;
+    int phone_focus_ = 0, settings_focus_ = 0, settings_prev_ = -1;
     bool audio_ = true;
-    Tween bar_y_, bar_h_;
+    Tween settings_mix_;
     Rows rows_, phones_;
     ListView list_, phones_list_;
     PairingDraw pairing_;

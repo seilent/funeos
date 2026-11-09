@@ -183,9 +183,6 @@ void SettingsPage::open(const Prefs& p, const SettingsInfo& info, int64_t now)
     scroll_.set(0);
     focus_ = nearest(0, 1);
     prev_focus_ = -1;
-    bar_from_ = bar_to_ = tops_.empty() ? 0 : tops_[(size_t)focus_];
-    bar_h_from_ = bar_h_to_ = heights_.empty() ? sz().settingsPitch : heights_[(size_t)focus_];
-    bar_start_ = now - 1000000;
     alpha_in_.set(kOne);
     alpha_out_.set(0);
     cancel_touch();
@@ -512,12 +509,6 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         focus_ = f < 0 ? nearest((int)rows_.size() - 1, -1) : f;
         prev_focus_ = -1;
     }
-    fx ft = focus_ < 0 ? 0 : tops_[(size_t)focus_], fh = focus_ < 0 ? sz().settingsPitch : heights_[(size_t)focus_];
-    if (bar_to_ != ft || bar_h_to_ != fh) {
-        bar_from_ = bar_to_ = ft;
-        bar_h_from_ = bar_h_to_ = fh;
-        bar_start_ = now - 1000000;
-    }
     if (editing_ && !keyed_ && (focus_key() != edit_key_ || rows_[(size_t)focus_].read_only)) {
         if (row_kind(edit_key_) == RowKind::Live)
             end_pick(true, now);
@@ -577,11 +568,6 @@ void SettingsPage::set_focus(int i, int64_t now, bool animate)
     prev_focus_ = focus_;
     alpha_out_.run(now, was, 0, animate ? a : 0, Curve::Linear);
     alpha_in_.run(now, 0, kOne, animate ? a : 0, Curve::Linear);
-    bar_from_ = animate ? bar_top(now) : (pos64)tops_[(size_t)i];
-    bar_to_ = tops_[(size_t)i];
-    bar_h_from_ = animate ? bar_height(now) : (pos64)heights_[(size_t)i];
-    bar_h_to_ = heights_[(size_t)i];
-    bar_start_ = animate ? now : now - 1000000;
     focus_ = i;
 }
 
@@ -595,12 +581,10 @@ void SettingsPage::show_pivot(int p, int64_t now)
     scroll_.stop();
     focus_ = s.row;
     build(now, s.key, s.svc);
-    pos64 top = bar_to_;
-    scroll_.set(std::clamp<pos64>(std::clamp<pos64>(s.off, top + bar_h_to_ - view(), top), 0, scroll_.limit()));
+    pos64 top = focus_ < 0 ? 0 : tops_[(size_t)focus_];
+    pos64 h = focus_ < 0 ? sz().settingsPitch : heights_[(size_t)focus_];
+    scroll_.set(std::clamp<pos64>(std::clamp<pos64>(s.off, top + h - view(), top), 0, scroll_.limit()));
     prev_focus_ = -1;
-    bar_from_ = bar_to_;
-    bar_h_from_ = bar_h_to_;
-    bar_start_ = now - 1000000;
     alpha_in_.set(kOne);
     alpha_out_.set(0);
     fade_.show(now);
@@ -641,7 +625,7 @@ void SettingsPage::switch_pivot(int p, int64_t now)
     Canvas sc(scratch_);
     sc.set_clip(content_rect());
     fonts_.begin_frame(-1);
-    draw_content(sc, now, false);
+    draw_content(sc, now);
     fonts_.begin_frame(kGlyphCap);
     from_off_ = scroll_.pos();
     from_tops_ = tops_;
@@ -671,30 +655,6 @@ bool SettingsPage::focus_on(Key k, int64_t now, const std::string& svc)
     ensure_visible(now);
     dirty_ = true;
     return true;
-}
-
-pos64 SettingsPage::bar_top(int64_t now) const
-{
-    int d = ms_of(tok::motion_focusCursor);
-    int64_t e = now - bar_start_;
-    if (e >= d)
-        return bar_to_;
-    if (e <= 0)
-        return bar_from_;
-    fx t = curve(Curve::Sine, (fx)(e * kOne / d));
-    return bar_from_ + (((bar_to_ - bar_from_) * t) >> kFxBits);
-}
-
-pos64 SettingsPage::bar_height(int64_t now) const
-{
-    int d = ms_of(tok::motion_focusCursor);
-    int64_t e = now - bar_start_;
-    if (e >= d)
-        return bar_h_to_;
-    if (e <= 0)
-        return bar_h_from_;
-    fx t = curve(Curve::Sine, (fx)(e * kOne / d));
-    return bar_h_from_ + (((bar_h_to_ - bar_h_from_) * t) >> kFxBits);
 }
 
 fx SettingsPage::sub_alpha(int row, int64_t now) const
@@ -1754,7 +1714,7 @@ bool SettingsPage::animating(int64_t now) const
 {
     if (dirty_ || retry_ || scroll_.moving() || drag_ || motion_.active(now) || chrome_.moving(now) || glow_.moving(now))
         return true;
-    if (now - bar_start_ < ms_of(tok::motion_focusCursor) || !alpha_in_.done(now) || !alpha_out_.done(now))
+    if (!alpha_in_.done(now) || !alpha_out_.done(now))
         return true;
     for (const Swap& s : swaps_)
         if (s.at >= 0)
@@ -1876,7 +1836,7 @@ int SettingsPage::touch_row(fx y) const
     return row_at((pos64)(y - tok::page_contentTop) + scroll_.pos());
 }
 
-void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+void SettingsPage::draw_content(Canvas& c, int64_t now)
 {
     page_ground(c, content_rect());
     auto settle = [&](Swap& s) {
@@ -1893,8 +1853,6 @@ void SettingsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     if (rows_.empty())
         return;
     pos64 off = scroll_.pos();
-    if (!hide_focus)
-        draw_focus_bar(c, px64((pos64)tok::page_contentTop + bar_top(now) - off), (fx)bar_height(now));
     for (int i = 0; i < (int)rows_.size(); i++) {
         pos64 y = (pos64)tops_[(size_t)i] - off;
         if (y + heights_[(size_t)i] <= 0 || y >= view())
@@ -1921,7 +1879,7 @@ void SettingsPage::draw_motion(Canvas& c, int64_t now)
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
         fonts_.begin_frame(-1);
-        draw_content(sc, now, false);
+        draw_content(sc, now);
         fonts_.begin_frame(kGlyphCap);
         in_tops_ = tops_;
         in_heights_ = heights_;
@@ -1948,6 +1906,7 @@ void SettingsPage::draw_motion(Canvas& c, int64_t now)
 
 void SettingsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
+    (void)hide_focus;
     retry_ = false;
     c.set_clip(kScreen);
     page_ground(c, kScreen);
@@ -1958,7 +1917,7 @@ void SettingsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     if (motion_.active(now))
         draw_motion(c, now);
     else
-        draw_content(c, now, hide_focus);
+        draw_content(c, now);
     thumb_ = thumb(now);
     draw_thumb(c, thumb_);
     drawn_off_ = scroll_.pos();
@@ -1981,7 +1940,7 @@ Rect SettingsPage::update(Canvas& c, int64_t now)
     Rect area = content ? content_rect() : thumb_column(t, thumb_).intersect(content_rect());
     Rect keep = c.clip();
     c.set_clip(area);
-    draw_content(c, now, false);
+    draw_content(c, now);
     draw_thumb(c, t);
     c.set_clip(keep);
     thumb_ = t;

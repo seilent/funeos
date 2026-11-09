@@ -620,7 +620,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     }
     fx ta = lit_.on(i, now) ? tok::alpha_full
                             : fx_lerp(fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix),
-                                      tok::alpha_low, dim);
+                                      fx_lerp(tok::alpha_low, tok::alpha_high, mix), dim);
     int asc = fonts_.ascent(ts.px);
     int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
     int x64 = to64(tok::hubEdge) + shift;
@@ -681,6 +681,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
 
 bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
+    (void)hide_focus;
     for (auto& s : swaps_)
         if (s.second.at >= 0 && now - s.second.at >= ms_of(tok::motion_valueChange)) {
             s.second.shown = s.second.next;
@@ -692,8 +693,6 @@ bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
     int n = list_.model()->count();
     if (n == 0)
         return true;
-    if (!hide_focus)
-        draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
     bool ok = true;
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());

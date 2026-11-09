@@ -441,8 +441,6 @@ void WifiPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     ListView& l = list_;
     int n = rows_.count();
-    if (!hide_focus && n > 0)
-        draw_focus_bar(c, px64((pos64)l.top() + l.bar_top(now) - l.offset()), l.pitch());
     for (int r = l.first_visible(); r <= l.last_visible() && r < n; r++) {
         int top = px64((pos64)l.top() + (pos64)r * l.pitch() - l.offset());
         Row row = l.slot(r);

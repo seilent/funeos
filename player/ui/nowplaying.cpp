@@ -1343,11 +1343,6 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
             draw_text(c, nr.style(), i ? shown_.later[(size_t)i - 1] : shown_.next, next_x64, px(next_base(i)),
                       next_a, group_clip);
     }
-    if (title_focus_ && !hide_focus) {
-        int bx = px(tok::npTextX - tok::focus_barOffset) + dx, by = px(kTitleTop);
-        c.blend({bx, by, bx + px(tok::focus_barWidth), by + px(tok::npTitleY - kTitleTop)}, kWhite,
-                alpha256(tl.alpha) * parts.content >> 8);
-    }
     draw_rings(c, now, hide_focus);
     draw_status_bar(c, now);
     if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || backdrop_fading(now) || pressing(now) || slide_busy())

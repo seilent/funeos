@@ -50,7 +50,7 @@ private:
     void move_row(int to, int64_t now);
     bool rows() const { return form_ == Form::Choose || form_ == Form::Hold; }
     int row_hit(fx x, fx y) const;
-    void draw_page(Canvas& c, int64_t now, bool hide_focus);
+    void draw_page(Canvas& c, int64_t now);
     void compose(int64_t now, const Surface& dst);
 
     Fonts& fonts_;
@@ -62,7 +62,7 @@ private:
     std::string line_, held_, title_;
     std::vector<std::string> values_, items_, menu_items_;
     int pick_ = 0, focus_ = 0, prev_focus_ = -1, lead_ = 0;
-    Tween bar_y_, mix_;
+    Tween mix_;
     Menu menu_;
     Toast toast_;
     Buffer page_, layer_;

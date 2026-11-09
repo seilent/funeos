@@ -155,13 +155,11 @@ void PlaylistsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         draw_card_status(c, (pos64)list_.top());
         return;
     }
-    if (!hide_focus)
-        draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim);
         if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, !hide_focus && r == list_.focus_row(),
-                           list_.press_draw(r, 0, now), list_.glow(r, now), now))
+                           list_.press_draw(r, 0, now), list_.glow(r, now), now, !hide_focus))
             retry_ = true;
     }
 }
@@ -333,13 +331,11 @@ void ListPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
             draw_line(c, (pos64)list_.top(), "nothing here");
         return;
     }
-    if (!hide_focus)
-        draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
         if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.press_draw(r, 0, now),
-                           list_.glow(r, now), now))
+                           list_.glow(r, now), now, !hide_focus))
             retry_ = true;
     }
 }
@@ -667,12 +663,11 @@ void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
             draw_line(c, (pos64)p.top(), pivot_ == 0 ? "nothing played yet" : "nothing here");
         return;
     }
-    if (!hide_focus)
-        draw_focus_bar(c, px64((pos64)p.top() + p.bar_top(now) - p.offset()), p.pitch());
     for (int r = p.first_visible(); r <= p.last_visible(); r++) {
         int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
         fx a = p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, p.slot(r), top, a, false, p.press_draw(r, 0, now), p.glow(r, now), now))
+        if (!draw_list_row(c, fonts_, &glyphs_, p.slot(r), top, a, false, p.press_draw(r, 0, now), p.glow(r, now), now,
+                           !hide_focus))
             retry_ = true;
     }
 }

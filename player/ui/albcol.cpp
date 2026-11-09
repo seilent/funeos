@@ -276,12 +276,6 @@ void AlbumColPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     int first = p.first_visible(), last = p.last_visible();
     top_key_ = rows_.key(first, 0);
     top_section_ = rows_.section(first);
-    if (!hide_focus && album_at(p.focus_row()) != kNone && album_at(p.focus_row()) != hidden_) {
-        int y = px64((pos64)p.top() + p.bar_top(now) - p.offset());
-        fx pitch = to_std(p.pitch());
-        Scope scope(Fit::Std, "albcol");
-        draw_focus_bar(c, y, pitch);
-    }
     for (int r = first; r <= last; r++) {
         const Row& row = p.slot(r);
         const Cell& cell = row.cells[0];

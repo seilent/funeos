@@ -92,8 +92,8 @@ private:
     void move_row(int to, int64_t now);
     int row_hit(fx x, fx y) const;
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
-    void draw_host(Canvas& c, int64_t now, bool hide_focus);
-    void draw_settings(Canvas& c, int64_t now, bool hide_focus);
+    void draw_host(Canvas& c, int64_t now);
+    void draw_settings(Canvas& c, int64_t now);
     void draw_motion(Canvas& c, int64_t now);
     Thumb thumb(int64_t now);
     pos64 list_offset() const { return pivot_ == Eq ? eq_.list().offset() : 0; }
@@ -111,7 +111,7 @@ private:
     Swap state_swap_;
     std::vector<SRow> rows_;
     int focus_ = 0, prev_focus_ = -1;
-    Tween bar_y_, mix_;
+    Tween mix_;
     EqPane eq_;
     EqStore* eqs_ = nullptr;
     int eq_out_ = 0;

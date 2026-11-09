@@ -159,7 +159,6 @@ public:
     int first_visible() const;
     int last_visible() const;
     bool slow() const;
-    pos64 bar_top(int64_t now) const;
     fx row_alpha(int row, int64_t now, fx focused, fx other) const;
 
     Row& slot(int row);
@@ -188,8 +187,7 @@ private:
     Scroll scroll_{ScrollKind::List};
     int row_ = 0, col_ = 0;
     int prev_row_ = -1;
-    pos64 bar_from_ = 0, bar_to_ = 0;
-    int64_t bar_start_ = -1000000;
+    int64_t focus_at_ = -1000000;
     Tween alpha_in_, alpha_out_;
     bool down_ = false, drag_ = false;
     fx down_x_ = 0, down_y_ = 0;

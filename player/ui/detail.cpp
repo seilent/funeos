@@ -420,15 +420,7 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     int n = p.model() ? p.model()->count() : 0;
     if (n == 0)
         return;
-    bool bar = !on_rings_ && !hide_focus;
-    if (bar && pivot_ == 0) {
-        int y = px64((pos64)p.top() + p.bar_top(now) - p.offset());
-        fx pitch = to_std(p.pitch());
-        Scope scope(Fit::Std, "artist.albums");
-        draw_focus_bar(c, y, pitch);
-    } else if (bar) {
-        draw_focus_bar(c, px64((pos64)p.top() + p.bar_top(now) - p.offset()), p.pitch());
-    }
+    bool focus_shown = !on_rings_ && !hide_focus;
     if (pivot_ == 0 && p.offset() != rows_off_)
         rows_up_ = p.offset() < rows_off_;
     if (pivot_ == 0)
@@ -438,13 +430,14 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     for (int r = first; r <= last; r++) {
         int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
         if (pivot_ == 0) {
-            draw_album_row(c, albums_.albums[r], top, r, now, bar && r == p.focus_row(), down ? last - r : r - first,
-                           p.press_frame(r, 0, now), hidden_);
+            draw_album_row(c, albums_.albums[r], top, r, now, focus_shown && r == p.focus_row(),
+                           down ? last - r : r - first, p.press_frame(r, 0, now), hidden_);
         } else {
             Row& row = p.slot(r);
             fx a = on_rings_ ? tok::type_listPrimary_alphaDim
                              : p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-            if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, false, p.press_draw(r, 0, now), p.glow(r, now), now))
+            if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, false, p.press_draw(r, 0, now), p.glow(r, now), now,
+                               focus_shown))
                 retry_ = true;
         }
     }
@@ -892,13 +885,11 @@ void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         return;
     Rect keep = c.clip();
     c.set_clip(Rect{0, px64(rows_top()), kPortraitW, px(content_bottom())}.intersect(keep));
-    if (!hide_focus)
-        draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
         if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.press_draw(r, 0, now),
-                           list_.glow(r, now), now))
+                           list_.glow(r, now), now, !hide_focus))
             retry_ = true;
     }
     c.set_clip(keep);
@@ -1069,13 +1060,11 @@ void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus)
             draw_line(c, (pos64)list_.top(), "nothing here");
         return;
     }
-    if (!hide_focus)
-        draw_focus_bar(c, px64((pos64)list_.top() + list_.bar_top(now) - list_.offset()), list_.pitch());
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
         if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.press_draw(r, 0, now),
-                           list_.glow(r, now), now))
+                           list_.glow(r, now), now, !hide_focus))
             retry_ = true;
     }
 }

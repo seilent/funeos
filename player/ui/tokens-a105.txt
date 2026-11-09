@@ -297,8 +297,6 @@ accent.h330 #FA2A92 rgb
 accent.h340 #FA2A70 rgb
 accent.h350 #FA2A4D rgb
 focus.border 2 u
-focus.barWidth 2 u
-focus.barOffset 8 u
 scrollbar.width 4 u
 scrollbar.x 236 u
 scrollbar.min 25 u
@@ -794,7 +792,6 @@ motion.jumpIn 300 ms
 motion.jumpOut 180 ms
 jump.emptyAlpha 0.06 alpha
 motion.saver 380 ms
-motion.focusCursor 100 ms
 motion.focusAlpha 200 ms
 motion.scroll 100 ms
 motion.page 500 ms

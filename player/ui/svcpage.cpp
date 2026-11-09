@@ -941,15 +941,7 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
     if (n == 0)
         return;
     const SvcRows& m = rows_[pivot_];
-    bool bar = !hide_focus && !(mode_ == Mode::Artist && on_rings_) && !m.grid && !m.label(p.focus_row());
-    if (bar && mode_ == Mode::Artist && pivot_ == 0) {
-        int y = px64((pos64)p.top() + p.bar_top(now) - p.offset());
-        fx pitch = to_std(p.pitch());
-        Scope scope(Fit::Std, "svc.albums");
-        draw_focus_bar(c, y, pitch);
-    } else if (bar) {
-        draw_focus_bar(c, px64((pos64)p.top() + p.bar_top(now) - p.offset()), p.pitch());
-    }
+    bool focus_shown = !hide_focus && !(mode_ == Mode::Artist && on_rings_) && !m.grid && !m.label(p.focus_row());
     for (int r = p.first_visible(); r <= p.last_visible(); r++) {
         int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
         Row& row = p.slot(r);
@@ -971,13 +963,14 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
         if (mode_ == Mode::Artist && pivot_ == 0) {
             int i = m.item(r, 0);
             draw_album_row(c, i >= 0 ? feed().row((uint32_t)i) : nullptr, top, r, now,
-                           bar && r == p.focus_row(), p.press_frame(r, 0, now));
+                           focus_shown && r == p.focus_row(), p.press_frame(r, 0, now));
             continue;
         }
         fx a = mode_ == Mode::Artist && on_rings_
                    ? tok::type_listPrimary_alphaDim
                    : p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, false, p.press_draw(r, 0, now), p.glow(r, now), now))
+        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, focus_shown && r == p.focus_row(), p.press_draw(r, 0, now),
+                           p.glow(r, now), now))
             retry_ = true;
     }
 }

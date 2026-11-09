@@ -16,7 +16,6 @@ constexpr int ms_of(fx t) { return t >> kFxBits; }
 
 constexpr fx kNameBase = tok::page_contentTop + tok::btNameDrop;
 fx state_base() { return tok::page_contentTop + sz().btStateDrop; }
-fx name_cap_top() { return kNameBase - fx_mul(tok::capHeight, tok::type_npArtist_size); }
 
 }
 
@@ -28,7 +27,6 @@ void UsbDacPage::start()
     chrome_.measure(fonts_, "usb dac", pv);
     eq_.set_stages(true);
     eq_.start();
-    bar_y_.set(0);
     mix_.set(kOne);
 }
 
@@ -42,7 +40,6 @@ void UsbDacPage::open(int64_t now)
     chrome_.set_active(Host);
     focus_ = 0;
     prev_focus_ = -1;
-    bar_y_.set(0);
     mix_.set(kOne);
     state_swap_ = Swap{};
     build(now);
@@ -145,7 +142,6 @@ void UsbDacPage::set_rows(const std::vector<SRow>& rows)
             focus_ = (int)i;
     prev_focus_ = -1;
     mix_.set(kOne);
-    bar_y_.set(fx_mul(sz().settingsPitch, fx_int(focus_)));
     dirty_ = true;
 }
 
@@ -162,7 +158,6 @@ bool UsbDacPage::focus_on(Act a)
                 focus_ = (int)i;
                 prev_focus_ = -1;
                 mix_.set(kOne);
-                bar_y_.set(fx_mul(sz().settingsPitch, fx_int(focus_)));
                 dirty_ = true;
             }
             return true;
@@ -177,13 +172,12 @@ void UsbDacPage::move_row(int to, int64_t now)
     prev_focus_ = focus_;
     focus_ = to;
     mix_.run(now, 0, kOne, ms_of(tok::motion_focusAlpha), Curve::Linear);
-    bar_y_.retarget(now, fx_mul(sz().settingsPitch, fx_int(focus_)), ms_of(tok::motion_focusCursor), Curve::Sine);
     dirty_ = true;
 }
 
 int UsbDacPage::row_hit(fx x, fx y) const
 {
-    if (x < tok::hubEdge - tok::focus_barOffset || x >= canvas_w() - tok::hubEdge || y < tok::page_contentTop)
+    if (x >= canvas_w() - tok::hubEdge || y < tok::page_contentTop)
         return -1;
     int r = (int)((y - tok::page_contentTop) / sz().settingsPitch);
     return r < (int)rows_.size() ? r : -1;
@@ -248,7 +242,7 @@ void UsbDacPage::switch_pivot(int p, int64_t now)
     dirty_ = true;
 }
 
-void UsbDacPage::draw_host(Canvas& c, int64_t now, bool hide_focus)
+void UsbDacPage::draw_host(Canvas& c, int64_t now)
 {
     Rect keep = c.clip();
     Rect clip{px(tok::hubEdge), px(tok::page_contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
@@ -260,20 +254,14 @@ void UsbDacPage::draw_host(Canvas& c, int64_t now, bool hide_focus)
     ok = fonts_.draw(c, sz().listCount.style(), st.c_str(), to64(tok::hubEdge), px(state_base()), kWhite,
                      alpha256(fx_mul(sz().listCount.alpha, swap_alpha(now)))) &&
          ok;
-    if (!hide_focus) {
-        int x = px(tok::hubEdge - tok::focus_barOffset), y = px(name_cap_top());
-        c.fill({x, y, x + px(tok::focus_barWidth), y + px(state_base() - name_cap_top())}, kWhite);
-    }
     if (!ok)
         retry_ = true;
 }
 
-void UsbDacPage::draw_settings(Canvas& c, int64_t now, bool hide_focus)
+void UsbDacPage::draw_settings(Canvas& c, int64_t now)
 {
     if (rows_.empty())
         return;
-    if (!hide_focus)
-        draw_focus_bar(c, px(tok::page_contentTop + bar_y_.at(now)), sz().settingsPitch);
     fx m = mix_.at(now);
     for (int i = 0; i < (int)rows_.size(); i++) {
         fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
@@ -291,11 +279,11 @@ void UsbDacPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     settle_swap(now);
     if (pivot_ == Host)
-        draw_host(c, now, hide_focus);
+        draw_host(c, now);
     else if (pivot_ == Eq && !eq_.draw_content(c, now, hide_focus))
         retry_ = true;
     else if (pivot_ == Settings)
-        draw_settings(c, now, hide_focus);
+        draw_settings(c, now);
 }
 
 void UsbDacPage::draw_motion(Canvas& c, int64_t now)
@@ -359,7 +347,7 @@ bool UsbDacPage::animating(int64_t now) const
         return true;
     if (unavailable(now) != shown_unavailable_)
         return true;
-    if (pivot_ == Settings && (!bar_y_.done(now) || !mix_.done(now)))
+    if (pivot_ == Settings && !mix_.done(now))
         return true;
     if (pivot_ == Eq)
         return eq_.animating(now, drawn_at_) || eq_.list().offset() != drawn_off_;

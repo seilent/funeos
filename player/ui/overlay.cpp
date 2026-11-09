@@ -48,8 +48,6 @@ int item_of(int slot)
 
 pos64 row_top(int slot) { return (pos64)tok::jumpTop + (pos64)(slot / kSlots) * kPitch; }
 
-int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
-
 const Role& letter_role() { return role::jumpCell; }
 
 void border(Canvas& c, Rect t, int bw, uint32_t rgb, int a)
@@ -294,7 +292,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
             c.set_clip(Rect{0, rt, clip_x, rt + rh}.intersect(keep));
         int si = i - lead_;
         uint32_t ink = i == mark_ ? accent() : kWhite;
-        if ((i == mark_ && accent_off()) || i == press_)
+        if (i == press_)
             a = kOne;
         bool swatch = si >= 0 && (size_t)si < swatches_.size();
         if (i == press_ && !swatch && !unglow_ && (i != mark_ || accent_off())) {
@@ -313,9 +311,12 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
             glow_.draw(c, f, gt, Rect{0, rt, clip_x, rt + rh}, {}, now);
         }
         if (swatch) {
-            int side = s.px, sx = px(tok::edge), sy = rt + (pitch - side) / 2;
+            int side = s.px, sx = px(tok::edge), sy = rt + (pitch - side) / 2, b = px(tok::focus_border);
+            Rect sq{sx, sy, sx + side, sy + side};
             c.set_clip(keep);
-            c.fill({sx, sy, sx + side, sy + side}, swatches_[(size_t)si]);
+            c.fill(sq, swatches_[(size_t)si]);
+            if (!read_only_ && i == list_.focus_row())
+                border(c, sq.grow(2 * b), b, kWhite, alpha256(tok::alpha_full));
         } else if (cut[(size_t)i]) {
             const std::string& t = model_.items[(size_t)i];
             f.draw(c, s, t.substr(0, cut[(size_t)i]).c_str(), to64(tok::edge), base, ink, alpha256(a));
@@ -337,13 +338,6 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now)
         }
         c.set_clip(keep);
         rt += rh;
-    }
-    if (n > 0 && !read_only_) {
-        int by = top + (pin_h - pin_ * pitch) + px64(list_.bar_top(now)) - (first_ - pin_) * pitch;
-        int bx = px(tok::edge - tok::focus_barOffset);
-        c.set_clip(Rect{0, top + pin_h, kPortraitW, top + rows_h}.intersect(keep));
-        c.fill({bx, by, bx + px(tok::focus_barWidth), by + pitch}, kWhite);
-        c.set_clip(keep);
     }
     bar_ = {};
     if (form_ == Sheet && max_first_ > pin_) {
@@ -683,10 +677,6 @@ Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now)
         int ex64 = to64(tok::jumpExitCx) - f.width64(es, "exit") / 2;
         int ebase = e.y0 + px(tok::jumpExitTop - tok::jumpTop) + fx_round(fx_mul(fx_int(es.px), tok::capHeight));
         f.draw(c, es, "exit", ex64, ebase, kWhite, alpha256(focus_ == kExit ? tok::alpha_full : role::jumpExit.alpha));
-        if (focus_ == kExit) {
-            int bx = (ex64 >> 6) - px(tok::focus_barOffset);
-            c.fill({bx, e.y0, bx + px(tok::focus_barWidth), e.y1}, kWhite);
-        }
     }
     if (cell_rect(kSearch).y1 > 0)
         draw_search(c, now);

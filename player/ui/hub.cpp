@@ -1035,13 +1035,6 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
             grid_off_ = pane.offset();
         bool down = grid && !grid_up_ && pane.moving();
         int cols = (int)pane.cell_x.size();
-        if ((!grid || on_query()) && !hide_focus) {
-            pos64 bar = (pos64)tok::page_contentTop + pane.bar_top(now) - pane.offset();
-            int by = px64(bar);
-            c.fill({px(tok::hubEdge - tok::focus_barOffset), by, px(tok::hubEdge - tok::focus_barOffset + tok::focus_barWidth),
-                    by + px(pane.pitch())},
-                   kWhite);
-        }
         int thumb_rank = 0;
         for (int r = first; r <= last; r++) {
             pos64 top = (pos64)tok::page_contentTop + (pos64)r * pane.pitch() - pane.offset();
@@ -1063,7 +1056,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
                                     row.bold ? pane.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
                                              : pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
                                     !hide_focus && r == pane.focus_row(), pane.press_draw(r, 0, now), pane.glow(r, now),
-                                    now))
+                                    now, !hide_focus))
                 retry_ = true;
             if (!grid && row.kind == Row::Item && row.thumbs)
                 draw_row_thumbs(c, row, px64(top), now, thumb_rank, pane.press_draw(r, 0, now));

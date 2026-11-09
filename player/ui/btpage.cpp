@@ -80,8 +80,7 @@ void BtPage::start()
     phones_list_.press_rows = true;
     eq_.set_stages(true);
     eq_.start();
-    bar_y_.set(name_cap_top());
-    bar_h_.set(state_base() - name_cap_top());
+    settings_mix_.set(kOne);
 }
 
 Rect BtPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
@@ -319,7 +318,6 @@ void BtPage::build(int64_t now)
         phone_focus_ = phone_.active ? 1 : 0;
     if (phone_focus_ == 0 && !block_focusable())
         phone_focus_ = phone_.active ? 1 : phones_.v.empty() ? 0 : 2;
-    bar_target(now, false);
     apply_focus(now);
 }
 
@@ -403,26 +401,21 @@ void BtPage::open(int pivot, int64_t now)
     list_.scroll().set(0);
     phones_list_.set_focus(0, 0, now, false);
     phones_list_.scroll().set(0);
-    bar_target(now, false);
+    settings_prev_ = -1;
+    settings_mix_.set(kOne);
     cancel_touch();
     press_.reset();
     reset_presses();
     dirty_ = true;
 }
 
-void BtPage::bar_target(int64_t now, bool animate)
+void BtPage::move_setting(int to, int64_t now)
 {
-    fx y = phone_focus_ == 1 ? row_top() : name_cap_top();
-    fx h = phone_focus_ == 1 ? sz().rowHeight : state_base() - name_cap_top();
-    if (bar_y_.to == y && bar_h_.to == h)
-        return;
-    if (animate) {
-        bar_y_.retarget(now, y, ms_of(tok::motion_focusCursor), Curve::Sine);
-        bar_h_.retarget(now, h, ms_of(tok::motion_focusCursor), Curve::Sine);
-    } else {
-        bar_y_.set(y);
-        bar_h_.set(h);
+    if (to != settings_focus()) {
+        settings_prev_ = settings_focus();
+        settings_mix_.run(now, 0, kOne, ms_of(tok::motion_focusAlpha), Curve::Linear);
     }
+    settings_focus_ = to;
 }
 
 void BtPage::move_phone(int to, int64_t now)
@@ -434,7 +427,6 @@ void BtPage::move_phone(int to, int64_t now)
         phones_list_.set_focus(0, 0, now, false);
     phone_press_.cancel(now);
     phone_focus_ = to;
-    bar_target(now, true);
     dirty_ = true;
 }
 
@@ -683,7 +675,8 @@ void BtPage::warm_phone(const BtPhone& p, std::vector<WarmText>& out) { warm_lis
 void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
 {
     Rect clip{px(tok::hubEdge), px(tok::page_contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
-    bool ok = text(c, role::npArtist.style(), name_, to64(tok::hubEdge), px(kNameBase), alpha256(role::npArtist.alpha), clip);
+    fx na = phone_focus_ == 0 ? role::npArtist.alpha : tok::type_listPrimary_alphaDim;
+    bool ok = text(c, role::npArtist.style(), name_, to64(tok::hubEdge), px(kNameBase), alpha256(na), clip);
     if (name_.empty() && phones_.v.empty() && !phone_.active && !down_ && !starting() && !m_.switching)
         ok = text(c, role::quickplayHint.style(), "no phones", to64(tok::hubEdge),
                   px(tok::page_contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), clip) && ok;
@@ -696,17 +689,10 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
         fx a = f ? tok::type_listPrimary_alpha : tok::type_listPrimary_alphaDim;
         ok = draw_list_row(c, fonts_, &glyphs_, r, px(row_top()), a, f && !hide_focus, phone_press_.draw(now)) && ok;
     }
-    if (!hide_focus && phone_focus_ != 2 && (block_focusable() || phone_.active)) {
-        int x = px(tok::hubEdge - tok::focus_barOffset);
-        int y = px(bar_y_.at(now)), h = px(bar_h_.at(now));
-        c.fill({x, y, x + px(tok::focus_barWidth), y + h}, kWhite);
-    }
     ListView& l = phones_list_;
     int n = phones_.count();
     Rect keep = c.clip();
     c.set_clip(Rect{0, px(l.top()), kPortraitW, px(content_bottom())}.intersect(keep));
-    if (!hide_focus && n > 0 && phone_focus_ == 2)
-        draw_focus_bar(c, px64((pos64)l.top() + l.bar_top(now) - l.offset()), l.pitch());
     for (int r = l.first_visible(); r <= l.last_visible() && r < n; r++) {
         int top = px64((pos64)l.top() + (pos64)r * l.pitch() - l.offset());
         Row row = l.slot(r);
@@ -735,8 +721,6 @@ void BtPage::draw_headphones(Canvas& c, int64_t now, bool hide_focus)
 {
     ListView& l = list_;
     int n = rows_.count();
-    if (!hide_focus && n > 0)
-        draw_focus_bar(c, px64((pos64)l.top() + l.bar_top(now) - l.offset()), l.pitch());
     for (int r = l.first_visible(); r <= l.last_visible() && r < n; r++) {
         int top = px64((pos64)l.top() + (pos64)r * l.pitch() - l.offset());
         Row row = l.slot(r);
@@ -758,7 +742,7 @@ void BtPage::draw_headphones(Canvas& c, int64_t now, bool hide_focus)
 
 int BtPage::settings_hit(fx x, fx y) const
 {
-    if (x < tok::hubEdge - tok::focus_barOffset || x >= canvas_w() - tok::hubEdge || y < tok::page_contentTop)
+    if (x >= canvas_w() - tok::hubEdge || y < tok::page_contentTop)
         return -1;
     int i = (int)((y - tok::page_contentTop) / sz().settingsPitch);
     return i < settings_rows() ? i : -1;
@@ -766,16 +750,16 @@ int BtPage::settings_hit(fx x, fx y) const
 
 BtPage::Act BtPage::settings_act(int row) const { return row == settings_rows() - 1 ? Act::Codec : Act::Bluetooth; }
 
-void BtPage::draw_settings(Canvas& c, int64_t now, bool hide_focus)
+void BtPage::draw_settings(Canvas& c, int64_t now)
 {
     int n = settings_rows(), f = settings_focus();
+    fx m = settings_mix_.at(now);
     for (int i = 0; i < n; i++) {
         int top = px(tok::page_contentTop + i * sz().settingsPitch);
-        if (!hide_focus && i == f)
-            draw_focus_bar(c, top, sz().settingsPitch);
         bool codec = i == n - 1;
+        fx mix = i == f ? m : i == settings_prev_ ? kOne - m : 0;
         if (!draw_settings_row(c, fonts_, role::pageRowTitle, codec ? "codec" : "bluetooth",
-                               codec ? codec_ : audio_ ? "on" : "off", top, kOne, {}, false,
+                               codec ? codec_ : audio_ ? "on" : "off", top, mix, {}, false,
                                glow_.key() == i ? &glow_ : nullptr, now))
             retry_ = true;
     }
@@ -793,7 +777,7 @@ void BtPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     else if (pivot_ == Headphones)
         draw_headphones(c, now, hide_focus);
     else if (pivot_ == Settings)
-        draw_settings(c, now, hide_focus);
+        draw_settings(c, now);
     drawn_secs_ = bt_seconds(m_, now);
 }
 
@@ -859,7 +843,7 @@ bool BtPage::animating(int64_t now) const
 {
     if (dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || state_swap_.at >= 0 || glow_.moving(now))
         return true;
-    if (!bar_y_.done(now) || !bar_h_.done(now) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4) ||
+    if ((pivot_ == Settings && !settings_mix_.done(now)) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4) ||
         (pivot_ == Pairing && press_.stale(now)) || (pivot_ == Phone && phone_.active && phone_press_.stale(now)))
         return true;
     if (pivot_ == Phone && (phones_list_.animating(now) || phones_list_.animating(drawn_at_) || phones_list_.dragging() ||
@@ -994,7 +978,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         else if (pivot_ == Headphones)
             list_.move(d, now);
         else if (pivot_ == Settings)
-            settings_focus_ = std::clamp(settings_focus() + d, 0, settings_rows() - 1);
+            move_setting(std::clamp(settings_focus() + d, 0, settings_rows() - 1), now);
         dirty_ = true;
         return Act::None;
     }
@@ -1040,8 +1024,8 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             move_phone(1, now);
             phone_press_.down(now);
         }
-        else if (pivot_ == Phone && !blocked && e.x >= tok::hubEdge - tok::focus_barOffset &&
-                 e.x < canvas_w() - tok::hubEdge && e.y >= name_cap_top() && e.y < state_base()) {
+        else if (pivot_ == Phone && !blocked && e.x < canvas_w() - tok::hubEdge && e.y >= name_cap_top() &&
+                 e.y < state_base()) {
             move_phone(0, now);
             touch_block_ = true;
         }
@@ -1107,13 +1091,12 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         if (pivot_ == Phone) {
             if (phone_.active && y >= row_top() && y < row_top() + sz().rowHeight)
                 return Act::NowPlaying;
-            if (x >= tok::hubEdge - tok::focus_barOffset && x < canvas_w() - tok::hubEdge && y >= name_cap_top() &&
-                y < state_base())
+            if (x < canvas_w() - tok::hubEdge && y >= name_cap_top() && y < state_base())
                 return block_action();
         } else if (pivot_ == Pairing && pairing_.ring_hit(x, y)) {
             ring_action();
         } else if (pivot_ == Settings && settings_hit(x, y) >= 0) {
-            settings_focus_ = settings_hit(x, y);
+            move_setting(settings_hit(x, y), now);
             dirty_ = true;
             return settings_act(settings_focus_);
         }

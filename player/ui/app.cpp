@@ -407,7 +407,6 @@ void App::start(int64_t now)
     rebuild_quickplay();
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].alpha.set(i == (size_t)focus_ ? tok::type_homeItem_alpha : tok::type_homeItem_alphaDim);
-    bar_y_.set(item_baseline(focus_) - tok::homeBarTop);
     home_limit();
     begin_home_enter(now, ms(tok::motion_homeEnterStagger));
     motion_begin(now);
@@ -441,25 +440,9 @@ void App::qp_dirty()
     peek_drawn_ = -1;
 }
 
-fx App::knob_bar(int64_t now) const
-{
-    fx off_music = fx_clamp(fx_div(bar_y_.at(now) - (item_baseline(0) - tok::homeBarTop), tok::homePitch), 0, kOne);
-    return fx_mul(off_music, knob_bar_.at(now));
-}
+fx App::peek_alpha(int64_t now) const { return fx_mul(tok::qpPeekAlpha, peek_enter_.at(now)); }
 
-fx App::peek_alpha(int64_t now) const
-{
-    return fx_mul(tok::qpPeekAlpha, fx_mul(peek_enter_.at(now), kOne - knob_bar(now)));
-}
-
-void App::knob_focus(int64_t now, bool on)
-{
-    knob_at_ = on ? now : -1;
-    if (knob_bar_.to == (on ? kOne : 0) && (on || knob_bar_.at(now) == 0))
-        return;
-    knob_bar_.retarget(now, on ? kOne : 0, ms(tok::motion_focusAlpha), Curve::Linear);
-    menu_stale_ = pan_stale_ = true;
-}
+void App::knob_focus(int64_t now, bool on) { knob_at_ = on ? now : -1; }
 
 int App::ring_alpha(int64_t now) const
 {
@@ -584,7 +567,7 @@ bool App::home_moving(int64_t now) const
     for (const Item& it : items_)
         if (now < it.alpha.end())
             return true;
-    return now < bar_y_.end();
+    return false;
 }
 
 void App::sprite_menu(const PanForm& f, Sprite& out)
@@ -638,14 +621,12 @@ void App::render_menu_layer(int64_t now, int watermark_a, int64_t press_at)
     Canvas c = layer_canvas(layer_[1]);
     c.set_clip(kScreen);
     std::vector<Rec> recs;
-    Rec bar;
-    home_recs(now, recs, bar);
-    render_home(c, now, recs, bar, true, false, watermark_a, press_at);
+    home_recs(now, recs);
+    render_home(c, now, recs, false, watermark_a, press_at);
 #ifdef FD_BOARD_A105
     menu_master_ = true;
 #endif
-    menu_bar_ = bar.a > 0 ? bar.r.intersect(kScreen) : Rect{};
-    menu_ink_ = watermark_rect().unite(menu_bar_);
+    menu_ink_ = watermark_rect();
     for (const Rec& r : recs)
         menu_ink_ = menu_ink_.unite(r.r);
     menu_ink_ = menu_ink_.grow(2).intersect(kScreen);
@@ -698,11 +679,7 @@ bool App::pan_layers(bool front, int64_t now)
     pan_step_ = false;
     gpu_live_ = gpu_p_ && gpu_p_->gpu_up() && !gpu_pan_lag();
 #endif
-    if (knob_at_ >= 0 || knob_bar_.at(now) > 0) {
-        knob_at_ = -1;
-        knob_bar_.set(0);
-        menu_stale_ = pan_stale_ = true;
-    }
+    knob_at_ = -1;
     hide_toast();
     if (home_scroll_.pos() != home_scroll_.target())
         menu_stale_ = true;
@@ -766,8 +743,7 @@ void App::pan_press_pick(bool front, int64_t now)
         return;
     Rect r;
     if (front) {
-        Rec bar;
-        home_recs(now, recs_, bar);
+        home_recs(now, recs_);
         r = recs_[(size_t)item].r;
     } else {
         r = qp_.tile_rect(item, qp_.offset());
@@ -792,9 +768,8 @@ void App::pan_press(int64_t now)
         Canvas c = layer_canvas(l);
         c.set_clip(pp.r);
         if (pp.layer == 2) {
-            Rec bar;
-            home_recs(pp.at, recs_, bar);
-            render_home(c, pp.at, recs_, bar, true, false, alpha256(pan_front_ ? role::watermark.alpha : 0), now);
+            home_recs(pp.at, recs_);
+            render_home(c, pp.at, recs_, false, alpha256(pan_front_ ? role::watermark.alpha : 0), now);
         } else {
             c.ground(pp.r, tok::color_bg);
             qp_.render_at(c, now, pan_front_, false, pp.off, true);
@@ -886,7 +861,6 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
     Scope scope(Fit::Std, "home");
     if (!pan_layers(front, now))
         return false;
-    Rect dbar = menu_bar_;
     std::string d = dir + (front ? "/in" : "/out");
     if (!mkdirs(d + "/frames"))
         return false;
@@ -980,11 +954,10 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
             std::swap(sp, menu_sprite_);
         } else {
             std::vector<Rec> recs;
-            Rec bar;
-            home_recs(end, recs, bar);
+            home_recs(end, recs);
             c.set_clip(kScreen);
             std::swap(sp, peek_sprite_);
-            render_home(c, end, recs, bar, true, true, alpha256(role::watermark.alpha), end);
+            render_home(c, end, recs, true, alpha256(role::watermark.alpha), end);
             std::swap(sp, peek_sprite_);
         }
     };
@@ -1007,10 +980,10 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
     char info[512];
     int n = snprintf(info, sizeof info,
                      "format=%s\nlayout=%s\nw=%d\nh=%d\ndirection=%s\nmasks=%d\npanel=%d %d %d %d\n"
-                     "frames=%d\nframe_ms=16.3\nsprite=%d %d %d %d\nbar=%d %d %d %d\n",
+                     "frames=%d\nframe_ms=16.3\nsprite=%d %d %d %d\n",
                      kPix16 ? "rgb565" : "x888", std::is_same_v<LiveL, Rot> ? "rot" : "rows", kPortraitW, kPortraitH,
                      front ? "in" : "out", board::kMipPan ? 1 : 0, panel.x0, panel.y0, panel.x1, panel.y1, kFrames,
-                     sp.r.x0, sp.r.y0, sp.r.x1, sp.r.y1, dbar.x0, dbar.y0, dbar.x1, dbar.y1);
+                     sp.r.x0, sp.r.y0, sp.r.x1, sp.r.y1);
     ok = ok && put("info.txt", info, (size_t)n);
     return pan_layers(front, now) && ok;
 }
@@ -1252,18 +1225,12 @@ int App::menu_focus_levels(int64_t render_at)
         Surface ms = layer_[1].surface();
         uint8_t* mm = mask_of(layer_[1]);
         std::vector<Rec>& recs = recs_;
-        Rec bar;
-        home_recs(render_at < 0 ? now_ : render_at, recs, bar);
-        Rect rs[33], bars;
+        home_recs(render_at < 0 ? now_ : render_at, recs);
+        Rect rs[32];
         int n = 0;
-        for (size_t i = 0; i < items_.size(); i++) {
-            if (!(menu_moved_ >> i & 1))
-                continue;
-            rs[n++] = recs[i].r.grow(1).intersect(kScreen);
-            int y = fx_round(to_px(item_baseline((int)i) - tok::homeBarTop - home_off()));
-            bars = bars.unite({px(tok::homeBarX), y, px(tok::homeBarX + tok::focus_barWidth), y + px(tok::homeBarH)});
-        }
-        rs[n++] = bars.grow(1).intersect(kScreen);
+        for (size_t i = 0; i < items_.size(); i++)
+            if (menu_moved_ >> i & 1)
+                rs[n++] = recs[i].r.grow(1).intersect(kScreen);
         if (render_at >= 0) {
             fonts_.begin_frame(-1);
             bool owed = false;
@@ -1272,7 +1239,7 @@ int App::menu_focus_levels(int64_t render_at)
                 for (int k = 0; k < n; k++) {
                     Canvas c = layer_canvas(layer_[1]);
                     c.set_clip(rs[k]);
-                    render_home(c, render_at, recs, bar, true, false, 0, render_at);
+                    render_home(c, render_at, recs, false, 0, render_at);
                 }
             }
             menu_owed_ = menu_owed_ || owed;
@@ -1292,7 +1259,7 @@ int App::menu_focus_levels(int64_t render_at)
                 gpu_rows_[s] = 0;
                 continue;
             }
-            Rect tr[33];
+            Rect tr[32];
             for (int k = 0; k < n; k++)
                 tr[k] = s == 2 ? rs[k].grow(1) : half(rs[k]).grow(1);
             if (!gpu_put(*gpu_p_, s, views[s - 2], tr, n, true))
@@ -1540,7 +1507,7 @@ void App::pan_frame_project(int64_t now, fx t, const Surface& dst)
     Canvas c(dst);
     c.set_clip(kScreen);
     c.ground(kScreen, tok::color_bg);
-    fx peek = fx_mul(peek_enter_.at(now), kOne - knob_bar(now));
+    fx peek = peek_enter_.at(now);
     fx am = kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne);
     with_mask(layer_[1], [&](const Surface& s, auto... m) {
         project(s, m..., kScreen, c.surface(), kScreen, menu_projection(t), tok::color_bg, alpha256(am));
@@ -1560,7 +1527,7 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
             pan_levels();
         pan_press(now);
         pan_watermark(t);
-        fx peek = fx_mul(peek_enter_.at(now), kOne - knob_bar(now));
+        fx peek = peek_enter_.at(now);
         int aq = alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek));
         int am = alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne));
         Rect panel = qp_.panel();
@@ -2358,7 +2325,7 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
         return 0;
     if (gpu_run_.path != GpuPath::Gpu && !gpu_live_)
         return 0;
-    fx peek = fx_mul(peek_enter_.at(now), kOne - knob_bar(now));
+    fx peek = peek_enter_.at(now);
     int aq = alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek));
     fx fm = kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne);
     int am = alpha256(fm);
@@ -2677,10 +2644,6 @@ void App::move_focus(int to, int64_t now, bool animate)
     to = std::clamp(to, 0, (int)items_.size() - 1);
     if (to == focus_)
         return;
-    if (knob_at_ < 0 && knob_bar_.at(now) > 0) {
-        knob_bar_.set(0);
-        menu_stale_ = true;
-    }
     if (board::kMipPan && !qp_front_ && menu_level_ok_ && !menu_stale_ && items_.size() <= 32)
         menu_moved_ |= 1u << focus_ | 1u << to;
     else
@@ -2689,7 +2652,6 @@ void App::move_focus(int to, int64_t now, bool animate)
     int a = animate ? ms(tok::motion_focusAlpha) : 0;
     items_[focus_].alpha.retarget(now, tok::type_homeItem_alphaDim, a, Curve::Linear);
     items_[to].alpha.retarget(now, tok::type_homeItem_alpha, a, Curve::Linear);
-    bar_y_.retarget(now, item_baseline(to) - tok::homeBarTop, animate ? ms(tok::motion_focusCursor) : 0, Curve::Sine);
     focus_ = to;
     focus_at_ = now;
     home_items_.focus(to, true, now);
@@ -4012,7 +3974,6 @@ void App::stream_tick(int64_t now)
         items_.erase(items_.begin() + 1);
         items_[focus_].alpha.set(tok::type_homeItem_alpha);
     }
-    bar_y_.set(item_baseline(focus_) - tok::homeBarTop);
     home_items_.reset();
     home_press_.drop();
     touch_item_ = -1;
@@ -5534,7 +5495,7 @@ bool App::menu_peek_hit(const Event& in) const
 
 int App::home_hit(const Event& in) const
 {
-    if (knob_bar(now_) == 0 && peek_hit(in))
+    if (peek_hit(in))
         return -2;
     Scope scope(Fit::Std, "home.hit");
     Event e = scoped(in);
@@ -5597,7 +5558,7 @@ void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool
         return;
     }
     if (storage_) {
-        render_storage(c, hide_focus);
+        render_storage(c);
         return;
     }
     if (!stack_.empty()) {
@@ -5606,10 +5567,9 @@ void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool
         render_front(c, now, hide_focus);
     } else {
         std::vector<Rec> recs;
-        Rec bar;
-        home_recs(now, recs, bar);
+        home_recs(now, recs);
         c.set_clip(kScreen);
-        render_home(c, now, recs, bar, !hide_focus, true, alpha256(role::watermark.alpha), now);
+        render_home(c, now, recs, true, alpha256(role::watermark.alpha), now);
     }
     if (chrome && bar_here())
         draw_nav(c, now);
@@ -8748,7 +8708,7 @@ void App::render_power(Canvas& c)
     render_form(c, po_update_ ? "update" : "power", po_update_ ? "starting update" : "powering off");
 }
 
-void App::render_storage(Canvas& c, bool hide_focus)
+void App::render_storage(Canvas& c)
 {
     bool card = storage_form_ == StoreForm::Formatting || storage_form_ == StoreForm::WorkingCard ||
                 storage_form_ == StoreForm::Mounting;
@@ -8767,8 +8727,6 @@ void App::render_storage(Canvas& c, bool hide_focus)
     int top = px(tok::contentTop), pitch = px(sz().settingsPitch);
     int base = top + (pitch - fonts_.ascent(is.px) - fonts_.descent(is.px)) / 2 + fonts_.ascent(is.px);
     fonts_.draw(c, is, "leave storage", to64(tok::hubEdge), base, kWhite, alpha256(sz().settingsItem.alpha));
-    if (!hide_focus)
-        draw_focus_bar(c, top, sz().settingsPitch);
 }
 
 std::string App::mount_line() const
@@ -15336,9 +15294,8 @@ void App::np_home_layer(int64_t now)
         qp_.render(c, now, true, true);
     } else {
         std::vector<Rec> recs;
-        Rec bar;
-        home_recs(now, recs, bar);
-        render_home(c, now, recs, bar, false, true, 0, -1, 0, true, -1);
+        home_recs(now, recs);
+        render_home(c, now, recs, true, 0, -1, 0, true, -1);
     }
     fonts_.begin_frame(kGlyphCap);
 }
@@ -15995,12 +15952,9 @@ bool App::animating(bool pan) const
                (qp_stale() && !pan_drag_ && !qp_.pressed());
     if (home_press_.stale(now_) || home_items_.stale(now_))
         return true;
-    if (alpha256(peek_alpha(now_)) != peek_drawn_ || ring_alpha(now_) != ring_drawn_ || peek_enter_.end() > drawn_at_ ||
-        knob_bar_.end() > drawn_at_)
+    if (alpha256(peek_alpha(now_)) != peek_drawn_ || ring_alpha(now_) != ring_drawn_ || peek_enter_.end() > drawn_at_)
         return true;
     if ((qp_stale() || (peek_stale_ && qp_.retrying())) && !pan_drag_)
-        return true;
-    if (bar_y_.end() > drawn_at_)
         return true;
     for (const Item& it : items_)
         if (it.alpha.end() > drawn_at_)
@@ -16018,7 +15972,7 @@ Rect App::item_rect(const Item& it, int x64, int base) const
     return Rect{x, base - fonts_.ascent(ip), x + w, sub_base + fonts_.descent(sp)}.grow(3);
 }
 
-void App::home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar)
+void App::home_recs(int64_t now, std::vector<Rec>& recs)
 {
     Scope scope(Fit::Std, "home");
     recs.assign(items_.size(), Rec{});
@@ -16035,11 +15989,6 @@ void App::home_recs(int64_t now, std::vector<Rec>& recs, Rec& bar)
         r.v = alpha256(fx_mul(v, role::homeSubtitle.alpha));
         r.r = item_rect(it, r.x64, r.base);
     }
-    fx enter = items_[0].enter.at(now);
-    fx bar_y = bar_y_.at(now);
-    bar.base = fx_round(to_px(bar_y - home_off()));
-    bar.a = alpha256(fx_mul(knob_bar(now), enter));
-    bar.r = Rect{px(tok::homeBarX), bar.base, px(tok::homeBarX + tok::focus_barWidth), bar.base + px(tok::homeBarH)};
 }
 
 void App::draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy)
@@ -16051,8 +16000,8 @@ void App::draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy)
     draw_centered(c, glyphs_.glyph("play", size / 2, ps), cx, cy, kWhite, a);
 }
 
-void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, const Rec& bar, bool show_bar, bool peek,
-                      int watermark_a, int64_t press_at, int peek_a, bool ground, int ring_a)
+void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool peek, int watermark_a, int64_t press_at,
+                      int peek_a, bool ground, int ring_a)
 {
     Scope scope(Fit::Std, "home");
     Rect dmg = c.clip();
@@ -16063,8 +16012,6 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, cons
     if (!fonts_.draw(c, role::watermark.style(), kOsName, to64(tok::homeTextX), px(watermark_baseline() - home_off()),
                      kWhite, watermark_a))
         watermark_owed_ = true;
-    if (show_bar && bar.a > 0)
-        c.blend(bar.r, kWhite, bar.a);
     if (peek && !home_ring_rect(home_off()).intersect(dmg).empty())
         draw_home_ring(c, ring_a < 0 ? ring_alpha(now) : ring_a, home_press_.draw(now), 0, 0);
     TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style(), bs = ts;
@@ -16113,8 +16060,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
     ensure_sprites(now);
     int pa = alpha256(peek_alpha(now)), ra = ring_alpha(now);
     std::vector<Rec> recs;
-    Rec bar;
-    home_recs(now, recs, bar);
+    home_recs(now, recs);
     Rect dmg;
     if (full_ || drawn_.size() != recs.size() || home_scroll_.pos() != home_drawn_off_) {
         dmg = kScreen;
@@ -16122,8 +16068,6 @@ Rect App::draw_home(int64_t now, Presenter& p)
         for (size_t i = 0; i < recs.size(); i++)
             if (!(recs[i] == drawn_[i]))
                 dmg = dmg.unite(recs[i].r).unite(drawn_[i].r);
-        if (!(bar == bar_drawn_))
-            dmg = dmg.unite(bar.r).unite(bar_drawn_.r);
         if (pa != peek_drawn_)
             dmg = dmg.unite(projected_bounds(qp_.panel(), qp_projection(0))).unite(home_ring_rect(home_off()));
         if (press_step(home_press_.scale(now)) != home_press_.shown || ra != ring_drawn_)
@@ -16144,13 +16088,12 @@ Rect App::draw_home(int64_t now, Presenter& p)
     p.begin_cover(dmg);
     Canvas c(p.draw_target());
     c.set_clip(dmg);
-    render_home(c, now, recs, bar, true, true, alpha256(role::watermark.alpha), now);
+    render_home(c, now, recs, true, alpha256(role::watermark.alpha), now);
     peek_drawn_ = pa;
     if (retry_)
         for (Rec& r : recs)
             r.a = -1;
     drawn_ = recs;
-    bar_drawn_ = bar;
     home_drawn_off_ = home_scroll_.pos();
     full_ = false;
     return dmg;
@@ -16182,9 +16125,8 @@ Rect App::draw_home(int64_t now, Presenter& p)
     ensure_sprites(now);
     int pa = alpha256(peek_alpha(now)), ra = ring_alpha(now);
     std::vector<Rec> recs;
-    Rec bar;
-    home_recs(now, recs, bar);
-    home_ops(f, now, recs, bar, pa, ra);
+    home_recs(now, recs);
+    home_ops(f, now, recs, pa, ra);
     tail_ops(f, now);
     Rect dmg = frame_damage(home_fr_[home_fi_], f, home_src_);
     if (watermark_owed_)
@@ -16219,7 +16161,6 @@ Rect App::draw_home(int64_t now, Presenter& p)
     peek_drawn_ = pa;
     home_retry_ = retry_;
     drawn_ = recs;
-    bar_drawn_ = bar;
     home_drawn_off_ = home_scroll_.pos();
     full_ = false;
     return sh == FrameShown::Cpu ? f.damage : Rect{};
@@ -16229,8 +16170,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
 #ifndef FD_ROT
 namespace {
 
-constexpr uint16_t kOpPeek = 1, kOpMark = 2, kOpBar = 3, kOpRing = 4, kOpMenu = 5, kOpQp = 6, kOpHome = 8, kOpToast = 10,
-                   kOpItem = 16;
+constexpr uint16_t kOpPeek = 1, kOpMark = 2, kOpRing = 4, kOpMenu = 5, kOpQp = 6, kOpHome = 8, kOpToast = 10, kOpItem = 16;
 
 const Op* op_of(const Frame& f, uint16_t id)
 {
@@ -16675,7 +16615,7 @@ App::FrameShown App::show_frame(Frame& f, const FrameSources& src, Presenter& p,
     return FrameShown::Cpu;
 }
 
-void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, const Rec& bar, int pa, int ra)
+void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, int ra)
 {
     Scope scope(Fit::Std, "home");
     bool full = full_ || drawn_.size() != recs.size();
@@ -16719,14 +16659,6 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, const Re
         o->a = alpha256(role::watermark.alpha);
         o->version = mark_ver_;
     }
-    if (Op* o = f.add(OpKind::Fill, kOpBar)) {
-        int dy = -fx_round(-scroll);
-        o->src = {bar.r.x0, bar.r.y0 + dy, bar.r.x1, bar.r.y1 + dy};
-        o->bounds = bar.r;
-        o->clip = kNoClip;
-        o->rgb = kWhite;
-        o->a = bar.a;
-    }
     if (Op* o = f.add(OpKind::Quad, kOpRing)) {
         o->bounds = home_ring_rect(home_off());
         o->xf = Xform::at(fx_int(o->bounds.x0), fx_int(o->bounds.y0) + scroll);
@@ -16753,7 +16685,6 @@ void App::home_paint(const Frame& f, Canvas& c, int64_t now)
     Scope scope(Fit::Std, "home");
     std::vector<Rec>& recs = paint_recs_;
     recs.assign(items_.size(), Rec{});
-    Rec bar;
     int mark = 0, peek = -1;
     fx gy = 0;
     for (int i = 0; i < f.n; i++) {
@@ -16766,10 +16697,7 @@ void App::home_paint(const Frame& f, Canvas& c, int64_t now)
             peek = o.a;
         else if (o.id == kOpMark)
             mark = o.a;
-        else if (o.id == kOpBar) {
-            bar.r = o.bounds;
-            bar.a = o.a;
-        } else if (o.id >= kOpItem) {
+        else if (o.id >= kOpItem) {
             size_t k = (size_t)(o.id - kOpItem) / 2;
             if (k >= recs.size())
                 continue;
@@ -16784,7 +16712,7 @@ void App::home_paint(const Frame& f, Canvas& c, int64_t now)
             }
         }
     }
-    render_home(c, now, recs, bar, true, true, mark, now, peek < 0 ? 0 : peek);
+    render_home(c, now, recs, true, mark, now, peek < 0 ? 0 : peek);
 }
 
 void App::front_ops(Frame& f)
@@ -16827,7 +16755,7 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
 {
     Scope scope(Fit::Std, "home");
     pan_head(f);
-    fx peek = fx_mul(peek_enter_.at(now), kOne - knob_bar(now));
+    fx peek = peek_enter_.at(now);
     int aq = alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek));
     int am = alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne));
     Rect panel = qp_.panel();
@@ -17715,8 +17643,7 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     if (k == MoveKind::T2 || k == MoveKind::T4h) {
         PageId p = k == MoveKind::T2 ? to : from;
         std::vector<Rec> recs;
-        Rec bar;
-        home_recs(now, recs, bar);
+        home_recs(now, recs);
         int ip = 0;
         {
             Scope scope(Fit::Std, "home");
@@ -17757,7 +17684,7 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         m.peek = e.peek0;
     }
     if (k == MoveKind::T4h || k == MoveKind::T4n) {
-        e.peek1 = prefs().quickplay ? fx_mul(tok::qpPeekAlpha, kOne - knob_bar(now)) : 0;
+        e.peek1 = prefs().quickplay ? tok::qpPeekAlpha : 0;
         e.sub = role::homeSubtitle.alpha;
     }
     if (k == MoveKind::T4m || k == MoveKind::T3m || k == MoveKind::T3c) {
@@ -18321,8 +18248,7 @@ bool App::move_paint(const Op& o, Canvas& c)
     if (o.id == kMoveHome) {
         Scope scope(Fit::Std, "home");
         std::vector<Rec>& recs = paint_recs_;
-        Rec bar;
-        home_recs(at, recs, bar);
+        home_recs(at, recs);
         fx ha = v.at(Part::Home, Prop::A, at), sa = v.at(Part::Sub, Prop::A, at);
         bool word = !m.word.empty() && m.item >= 0;
         for (size_t i = 0; i < recs.size(); i++) {
@@ -18334,9 +18260,8 @@ bool App::move_paint(const Op& o, Canvas& c)
             r.a = alpha256(fx_mul(a, items_[i].alpha.at(at)));
             r.v = alpha256(sel && m.to_home ? sa : fx_mul(ha, role::homeSubtitle.alpha));
         }
-        bar.a = bar.a * alpha256(ha) >> 8;
         int peek = alpha256(v.at(Part::Peek, Prop::A, at));
-        render_home(c, at, recs, bar, true, true, alpha256(fx_mul(role::watermark.alpha, ha)), -1, peek, false,
+        render_home(c, at, recs, true, alpha256(fx_mul(role::watermark.alpha, ha)), -1, peek, false,
                     alpha256(fx_mul(tok::alpha_mid, ha)));
         return true;
     }
@@ -18857,8 +18782,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     } else if (m.np_form == NpForm::Ring) {
         m.np_peek = prefs().quickplay ? peek_alpha(m.t0) : 0;
         std::vector<Rec> recs;
-        Rec bar;
-        home_recs(m.t0, recs, bar);
+        home_recs(m.t0, recs);
         Rect ring = home_ring_rect(home_off());
         for (size_t i = 0; i < recs.size() && i < items_.size(); i++) {
             Rect r{0, recs[i].r.y0, kPortraitW, recs[i].r.y1};
@@ -19966,7 +19890,7 @@ void App::frame_at(int64_t now, Presenter& p)
         if (page_full_) {
             p.begin_full();
             Canvas c(p.draw_target());
-            render_storage(c, false);
+            render_storage(c);
             page_full_ = false;
             d = kScreen;
         } else if (mount_due(now)) {

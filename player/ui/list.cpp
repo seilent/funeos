@@ -31,7 +31,6 @@ void ListView::attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collap
     scroll_.set(0);
     sync_limit();
     clamp_focus();
-    bar_from_ = bar_to_ = (pos64)row_ * pitch_;
     alpha_in_.set(kOne);
     alpha_out_.set(0);
     press_.reset();
@@ -89,7 +88,7 @@ bool ListView::keep_motion(const ListModel* m, int was, uint64_t key)
     return true;
 }
 
-void ListView::reset_model(const ListModel* m, int64_t now, uint64_t key)
+void ListView::reset_model(const ListModel* m, int64_t, uint64_t key)
 {
     pos64 screen = (pos64)row_ * pitch_ - scroll_.pos_in();
     m_ = m;
@@ -105,8 +104,6 @@ void ListView::reset_model(const ListModel* m, int64_t now, uint64_t key)
     }
     prev_row_ = -1;
     down_row_ = -1;
-    bar_from_ = bar_to_ = (pos64)row_ * pitch_;
-    bar_start_ = now - 1000000;
     press_.reset();
     glow_.clear();
     invalidate();
@@ -128,18 +125,6 @@ bool ListView::slow() const
 {
     int64_t v = scroll_.velocity();
     return (v < 0 ? -v : v) < (int64_t)(bottom_ - top_);
-}
-
-pos64 ListView::bar_top(int64_t now) const
-{
-    int d = ms_of(tok::motion_focusCursor);
-    int64_t e = now - bar_start_;
-    if (e >= d)
-        return bar_to_;
-    if (e <= 0)
-        return bar_from_;
-    fx t = curve(Curve::Sine, (fx)(e * kOne / d));
-    return bar_from_ + (((bar_to_ - bar_from_) * t) >> kFxBits);
 }
 
 fx ListView::row_alpha(int row, int64_t now, fx focused, fx other) const
@@ -166,10 +151,9 @@ void ListView::set_focus(int row, int col, int64_t now, bool animate)
         prev_row_ = row_;
         alpha_out_.run(now, was, 0, animate ? a : 0, Curve::Linear);
         alpha_in_.run(now, 0, kOne, animate ? a : 0, Curve::Linear);
+    } else {
+        focus_at_ = now;
     }
-    bar_from_ = animate ? bar_top(now) : (pos64)row * pitch_;
-    bar_to_ = (pos64)row * pitch_;
-    bar_start_ = animate ? now : now - 1000000;
     row_ = row;
     col_ = col;
     if (press_rows && (press_.held() || press_.key))
@@ -361,8 +345,7 @@ bool ListView::step(int64_t now)
 
 bool ListView::animating(int64_t now) const
 {
-    return scroll_.moving() || now - bar_start_ < ms_of(tok::motion_focusCursor) || !alpha_in_.done(now) ||
-           !alpha_out_.done(now) || press_stale(now);
+    return scroll_.moving() || now <= focus_at_ || !alpha_in_.done(now) || !alpha_out_.done(now) || press_stale(now);
 }
 
 bool ListView::pressable(int row, int col)

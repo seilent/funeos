@@ -35,7 +35,6 @@ void SetupPage::choose(std::vector<std::string> values, std::vector<std::string>
     down_ = false;
     next_ = Over::None;
     prev_focus_ = -1;
-    bar_y_.set(0);
     mix_.set(kOne);
     over_ = Over::None;
     dirty_ = true;
@@ -48,7 +47,6 @@ void SetupPage::hold(const std::string& value)
         line_ = "waiting for the computer";
         focus_ = 0;
         prev_focus_ = -1;
-        bar_y_.set(0);
         down_ = false;
         mix_.set(kOne);
         over_ = next_ = Over::None;
@@ -205,13 +203,12 @@ void SetupPage::move_row(int to, int64_t now)
     prev_focus_ = focus_;
     focus_ = to;
     mix_.run(now, 0, kOne, ms(tok::motion_focusAlpha), Curve::Linear);
-    bar_y_.retarget(now, fx_mul(sz().settingsPitch, fx_int(focus_)), ms(tok::motion_focusCursor), Curve::Sine);
     dirty_ = true;
 }
 
 int SetupPage::row_hit(fx x, fx y) const
 {
-    if (x < tok::hubEdge - tok::focus_barOffset || x >= canvas_w() - tok::hubEdge || y < tok::contentTop)
+    if (x >= canvas_w() - tok::hubEdge || y < tok::contentTop)
         return -1;
     int r = (int)((y - tok::contentTop) / sz().settingsPitch);
     return r < kRowCount ? r : -1;
@@ -286,7 +283,7 @@ SetupPage::Act SetupPage::event(const Event& e, int64_t now)
     return Act::None;
 }
 
-void SetupPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
+void SetupPage::draw_page(Canvas& c, int64_t now)
 {
     c.set_clip(kScreen);
     page_ground(c, kScreen);
@@ -300,8 +297,6 @@ void SetupPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
                     alpha256(role::listCount.alpha));
     if (!rows())
         return;
-    if (!hide_focus)
-        draw_focus_bar(c, px(tok::contentTop + bar_y_.at(now)), sz().settingsPitch);
     fx m = mix_.at(now);
     for (int i = 0; i < kRowCount; i++) {
         fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
@@ -346,10 +341,10 @@ void SetupPage::frame(int64_t now, Presenter& p)
     Surface dst = p.draw_target();
     Canvas c(dst);
     if (over_ == Over::None) {
-        draw_page(c, now, false);
+        draw_page(c, now);
     } else {
         Canvas pc(page_.surface());
-        draw_page(pc, now, true);
+        draw_page(pc, now);
         Canvas lc(layer_.surface());
         lc.set_clip(kScreen);
         lc.fill(kScreen, tok::color_black);
@@ -365,8 +360,7 @@ void SetupPage::frame(int64_t now, Presenter& p)
 bool SetupPage::animating(int64_t now) const
 {
     return dirty_ || moving(now) || next_ != Over::None ||
-           (over_ != Over::None && (closing_ || menu_.animating(now))) || toast_.moving(now) || !bar_y_.done(now) ||
-           !mix_.done(now);
+           (over_ != Over::None && (closing_ || menu_.animating(now))) || toast_.moving(now) || !mix_.done(now);
 }
 
 int64_t SetupPage::wake_at(int64_t now) const { return toast_.wake_at(now); }

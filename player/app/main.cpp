@@ -2609,7 +2609,7 @@ struct ShotAct {
 
 constexpr int kShotWaitMs = 2000;
 
-int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
+[[maybe_unused]] int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
 {
     std::string screen = asked;
     SvcView shot_fx = shot_svc_fixture(env("FUNEOS_SHOT_SVCROWS", ""));
@@ -7720,7 +7720,11 @@ int main(int argc, char** argv)
         return run_scan(argc, argv);
 
     int run_fd = -1;
+#ifdef FD_ALSA
+    bool early = board::kHosted;
+#else
     bool early = board::kHosted && !getenv("FUNEOS_SHOT");
+#endif
     if (early) {
         run_fd = run_lock(paths().run);
         if (run_fd < 0) {
@@ -7751,9 +7755,11 @@ int main(int argc, char** argv)
     if (argc > 1 && strcmp(argv[1], "--recovery") == 0)
         return run_recovery(fonts);
 #endif
+#ifndef FD_ALSA
     std::string shot = env("FUNEOS_SHOT", "");
     if (!shot.empty())
         return run_shot(fonts, shot, env("FUNEOS_SHOT_SCREEN", "home"));
+#endif
 #ifdef FD_BOARD_A105
     bool restorable = false;
     std::string disk_id;

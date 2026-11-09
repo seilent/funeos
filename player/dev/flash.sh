@@ -9,7 +9,7 @@ sadb=${FUNEOS_FLASH_HOST_ADB:-adb}
 conf=${FUNEOS_FLASH_CONF:-$HOME/.config/funeos/flash.conf}
 flash_cmd= flash_host= flash_data= flash_tmp= flash_tree= flash_stock=
 [[ ! -f $conf || -L $conf || ! -O $conf ]] || . "$conf"
-read -r -a bhost <<< "${FUNEOS_FLASH_CMD:-$flash_cmd}"
+read -r -a bh <<< "${FUNEOS_FLASH_CMD:-$flash_cmd}"
 shost=${FUNEOS_FLASH_HOST-$flash_host}
 tree=${FUNEOS_FLASH_TREE:-$flash_tree}
 stock=${FUNEOS_FLASH_STOCK:-$flash_stock}
@@ -63,7 +63,7 @@ need() {
     local v
     for v in "$@"; do
         case $v in
-            host) ((${#bhost[@]})) || die "$what needs the build host: set flash_cmd and flash_host in $(lp "$conf") (or FUNEOS_FLASH_CMD)" ;;
+            host) ((${#bh[@]})) || die "$what needs the build host: set flash_cmd and flash_host in $(lp "$conf") (or FUNEOS_FLASH_CMD)" ;;
             tmp) [[ -n $stmp ]] || die "$what needs a tmp dir on the build host: set flash_tmp in $(lp "$conf") (or FUNEOS_FLASH_TMP)" ;;
             data) [[ -n $store ]] || die "$what needs the data store: set flash_data in $(lp "$conf") (or FUNEOS_FLASH_DATA)" ;;
             tree) [[ -n $tree ]] || die "$what needs a tree of this branch on the build host: set flash_tree in $(lp "$conf") (or FUNEOS_FLASH_TREE)" ;;
@@ -75,7 +75,7 @@ A() {
     if [[ $where == laptop ]]; then
         timeout "$adb_s" "$adb_bin" -s "$ser" "$@" < /dev/null
     else
-        "${bhost[@]}" "timeout $adb_s $sadb -s $ser $(printf '%q ' "$@")" < /dev/null
+        "${bh[@]}" "timeout $adb_s $sadb -s $ser $(printf '%q ' "$@")" < /dev/null
     fi
 }
 D() {
@@ -87,20 +87,20 @@ D() {
     [[ -z $out ]] || printf '%s\n' "$out" | tr -d '\r'
 }
 up() { [[ $(A get-state 2> /dev/null | tr -d '\r') == device ]]; }
-S() { "${bhost[@]}" "$1" < /dev/null; }
+S() { "${bh[@]}" "$1" < /dev/null; }
 
 devices() {
     if [[ $1 == laptop ]]; then
         "$adb_bin" devices -l < /dev/null 2> /dev/null
     else
-        "${bhost[@]}" "$sadb devices -l" < /dev/null 2> /dev/null
+        "${bh[@]}" "$sadb devices -l" < /dev/null 2> /dev/null
     fi | tr -d '\r' | awk '$2 == "device" {u = ""; for (i = 3; i <= NF; i++) if ($i ~ /^usb:/) u = $i; print $1, u}'
 }
 
 find_unit() {
     local w l n
-    for w in laptop bhost; do
-        [[ $w == laptop ]] || ((${#bhost[@]})) || continue
+    for w in laptop "build host"; do
+        [[ $w == laptop ]] || ((${#bh[@]})) || continue
         l=$(devices "$w" || true)
         if [[ -n ${ANDROID_SERIAL:-} ]]; then
             n=$(awk -v s="$ANDROID_SERIAL" '$1 == s || $2 == s {print; exit}' <<< "$l")
@@ -113,7 +113,7 @@ find_unit() {
         [[ $board != r1 || -z ${n#* } || $n != *" usb:"* ]] || ser=${n##* }
         return 0
     done
-    die "no $board unit on this host's adb${bhost[*]:+ or the build host adb}"
+    die "no $board unit on this host's adb${bh[*]:+ or the build host adb}"
 }
 
 ident() {
@@ -576,7 +576,7 @@ tar_pull() {
     p=$dir/$name
     S "umask 077 && mkdir -p $dir && chmod 700 $dir"
     if [[ $where == laptop ]]; then
-        A shell "sh $H tar" | tr -d '\r' | "${bhost[@]}" "umask 077 && cat > $p.b64" ||
+        A shell "sh $H tar" | tr -d '\r' | "${bh[@]}" "umask 077 && cat > $p.b64" ||
             { S "rm -f $p.b64"; die "the /data tar did not come over adb"; }
     else
         S "umask 077 && $sadb -s $ser shell 'sh $H tar' | tr -d '\\r' > $p.b64" ||

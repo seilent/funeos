@@ -7,7 +7,7 @@
 #include "tokens-v1.h"
 #elif defined(FD_BOARD_A105)
 #include "tokens-a105.h"
-#elif defined(FD_BOARD_PB)
+#elif defined(FD_BOARD_PB) || defined(FD_BOARD_PBREC)
 #include "tokens-pb.h"
 #else
 #include <cstdint>

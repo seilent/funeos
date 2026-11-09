@@ -1,12 +1,10 @@
 #include "recoverypage.h"
 
 #include <algorithm>
-#include <cstdio>
 
 #include "../core/curves.h"
 #include "../core/gesture.h"
 #include "../gfx/compose.h"
-#include "../lib/util.h"
 #include "accent.h"
 #include "roles.h"
 #include "rows.h"
@@ -20,22 +18,40 @@ int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms(fx t) { return t >> kFxBits; }
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
-const char* const kRowTitles[RecoveryPage::kRows] = {"boot funeos", "boot android", "reboot to fastboot", "power off"};
+std::vector<std::string> ask_if(bool on, const char* title)
+{
+    if (!on)
+        return {};
+    return {title};
+}
 
 }
 
 void RecoveryPage::menu(const std::string& line, int confirm_row)
 {
+    menu(line,
+         {{"", "boot funeos", Act::Funeos, ask_if(confirm_row == 0, "funeos becomes default")},
+          {"", "boot android", Act::Android, ask_if(confirm_row == 1, "android becomes default")},
+          {"", "reboot to fastboot", Act::Fastboot, {}},
+          {"", "power off", Act::PowerOff, {}}},
+         0);
+    confirm_row_ = confirm_row;
+}
+
+void RecoveryPage::menu(const std::string& line, const std::vector<Row>& rows, int focus)
+{
     form_ = Form::Menu;
     line_ = line;
     title_ = "recovery";
     info_.clear();
-    confirm_row_ = confirm_row;
-    focus_ = 0;
+    rows_ = rows;
+    confirm_row_ = -1;
+    focus_ = std::clamp(focus, 0, std::max(0, (int)rows_.size() - 1));
     prev_focus_ = -1;
-    bar_y_.set(0);
+    bar_y_.set(fx_mul(sz().settingsPitch, fx_int(focus_)));
     mix_.set(kOne);
     over_ = false;
+    ask_next_ = false;
     dirty_ = true;
 }
 
@@ -60,16 +76,42 @@ void RecoveryPage::status_page(const std::string& title, const std::string& line
 
 void RecoveryPage::open_confirm(int64_t now)
 {
+    if (confirm_row_ >= 0 && confirm_row_ < (int)rows_.size() && !rows_[confirm_row_].asks.empty())
+        open_ask(confirm_row_, 0, now);
+}
+
+void RecoveryPage::open_ask(int row, int at, int64_t now)
+{
     over_ = true;
     closing_ = false;
     over_at_ = now;
-    bool funeos = confirm_row_ == 0;
-    items_ = {funeos ? "boot funeos" : "boot android", "cancel"};
-    menu_.open(Menu::Dialog, funeos ? "funeos becomes default" : "android becomes default", items_, now, false, -1,
-               false, 0);
+    ask_row_ = row;
+    ask_at_ = at;
+    ask_next_ = false;
+    items_ = {rows_[row].title, "cancel"};
+    menu_.open(Menu::Dialog, rows_[row].asks[at], items_, now, false, -1, false, 0);
     menu_.list().set_focus(1, 0, now, false);
     down_ = false;
     dirty_ = true;
+}
+
+RecoveryPage::Act RecoveryPage::confirm_yes(int64_t now)
+{
+    if (ask_at_ + 1 < (int)rows_[ask_row_].asks.size()) {
+        close(now);
+        ask_next_ = true;
+        return Act::None;
+    }
+    return rows_[ask_row_].act;
+}
+
+void RecoveryPage::settle(int64_t now)
+{
+    if (!over_ || !closing_ || moving(now))
+        return;
+    over_ = false;
+    if (ask_next_)
+        open_ask(ask_row_, ask_at_ + 1, now);
 }
 
 void RecoveryPage::toast(const std::string& line, const std::string& sub, int64_t now)
@@ -81,6 +123,7 @@ void RecoveryPage::toast(const std::string& line, const std::string& sub, int64_
 
 void RecoveryPage::close(int64_t now)
 {
+    ask_next_ = false;
     if (!over_ || closing_)
         return;
     closing_ = true;
@@ -94,22 +137,18 @@ bool RecoveryPage::moving(int64_t now) const { return over_ && now - over_at_ < 
 
 RecoveryPage::Act RecoveryPage::activate(int row, int64_t now)
 {
-    if ((row == 0 || row == 1) && row == confirm_row_)
-        open_confirm(now);
-    else if (row == 0)
-        return Act::Funeos;
-    else if (row == 1)
-        return Act::Android;
-    else if (row == 2)
-        return Act::Fastboot;
-    else if (row == 3)
-        return Act::PowerOff;
-    return Act::None;
+    if (row < 0 || row >= (int)rows_.size())
+        return Act::None;
+    if (!rows_[row].asks.empty()) {
+        open_ask(row, 0, now);
+        return Act::None;
+    }
+    return rows_[row].act;
 }
 
 void RecoveryPage::move_row(int to, int64_t now)
 {
-    if (to < 0 || to >= kRows || to == focus_)
+    if (to < 0 || to >= (int)rows_.size() || to == focus_)
         return;
     prev_focus_ = focus_;
     focus_ = to;
@@ -123,7 +162,7 @@ int RecoveryPage::row_hit(fx x, fx y) const
     if (x < tok::hubEdge - tok::focus_barOffset || x >= canvas_w() - tok::hubEdge || y < tok::contentTop)
         return -1;
     int r = (int)((y - tok::contentTop) / sz().settingsPitch);
-    return r < kRows ? r : -1;
+    return r < (int)rows_.size() ? r : -1;
 }
 
 RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
@@ -132,8 +171,11 @@ RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
         down_ = false;
         return Act::None;
     }
-    if (over_ && closing_)
-        over_ = false;
+    if (over_ && closing_) {
+        settle(now);
+        if (over_)
+            return Act::None;
+    }
     bool up = e.kind == Ev::Prev || e.kind == Ev::VolUp || e.kind == Ev::KnobCcw;
     bool down = e.kind == Ev::Next || e.kind == Ev::VolDown || e.kind == Ev::KnobCw;
     bool select = e.kind == Ev::PowerTap || e.kind == Ev::KnobSelect;
@@ -163,7 +205,7 @@ RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
                 close(now);
         }
         if (item == 0)
-            return confirm_row_ == 0 ? Act::Funeos : Act::Android;
+            return confirm_yes(now);
         if (item == 1)
             close(now);
         return Act::None;
@@ -179,6 +221,30 @@ RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
         if (r >= 0)
             return activate(r, now);
     }
+    return Act::None;
+}
+
+bool RecoveryPage::hits(fx x, fx y) const
+{
+    if (form_ != Form::Menu)
+        return false;
+    return over_ ? menu_.hit(y) >= 0 : row_hit(x, y) >= 0;
+}
+
+RecoveryPage::Act RecoveryPage::tap_row(int row, int64_t now)
+{
+    fx x = canvas_w() / 2, y = tok::contentTop + fx_mul(sz().settingsPitch, fx_int(row)) + sz().settingsPitch / 2;
+    event({Ev::TouchDown, now, x, y}, now);
+    return event({Ev::TouchUp, now, x, y}, now);
+}
+
+RecoveryPage::Act RecoveryPage::answer(bool yes, int64_t now)
+{
+    if (form_ == Form::Working || moving(now) || !confirm_open())
+        return Act::None;
+    if (yes)
+        return confirm_yes(now);
+    close(now);
     return Act::None;
 }
 
@@ -203,18 +269,17 @@ void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
     if (!hide_focus)
         draw_focus_bar(c, px(tok::contentTop + bar_y_.at(now)), sz().settingsPitch);
     fx m = mix_.at(now);
-    for (int i = 0; i < kRows; i++) {
+    for (int i = 0; i < (int)rows_.size(); i++) {
         fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
         int top = px(tok::contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
-        draw_settings_row(c, fonts_, sz().settingsItem, kRowTitles[i], "", top, f, {});
+        draw_settings_row(c, fonts_, sz().settingsItem, rows_[i].title, "", top, f, {});
     }
 }
 
 void RecoveryPage::frame(int64_t now, Presenter& p)
 {
     fonts_.begin_frame(-1);
-    if (over_ && closing_ && !moving(now))
-        over_ = false;
+    settle(now);
     Surface dst = p.draw_target();
     Canvas c(dst);
     if (!over_) {
@@ -246,34 +311,5 @@ bool RecoveryPage::animating(int64_t now) const
 }
 
 int64_t RecoveryPage::wake_at(int64_t now) const { return toast_.wake_at(now); }
-
-void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
-{
-    if (done_ || a == RecoveryPage::Act::None)
-        return;
-    if (a == RecoveryPage::Act::PowerOff) {
-        done_ = "funeos.poweroff";
-        return;
-    }
-    BootTarget t = a == RecoveryPage::Act::Funeos    ? BootTarget::Funeos
-                   : a == RecoveryPage::Act::Android ? BootTarget::Android
-                                                     : BootTarget::Fastboot;
-    std::string why = write_(t);
-    if (why.empty()) {
-        page_.working("restarting");
-        done_ = "funeos.reboot";
-    } else {
-        page_.toast(std::string(boot_target_name(t)) + " failed", why, now);
-    }
-}
-
-bool RecoveryRun::finish(int64_t now)
-{
-    if (!done_ || page_.animating(now))
-        return false;
-    if (!write_atomic(run_ + "/" + done_, "", 0))
-        fprintf(stderr, "funeos: recovery %s/%s not written\n", run_.c_str(), done_);
-    return true;
-}
 
 }

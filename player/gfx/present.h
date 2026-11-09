@@ -10,8 +10,9 @@
 
 #include "canvas.h"
 #include "mempresent.h"
-#if defined(FD_BOARD_A105) || defined(FD_BOARD_PB)
+#ifdef FD_DRM
 #include <deque>
+#include <drm/drm_mode.h>
 #include <memory>
 
 #include "drm.h"
@@ -345,7 +346,7 @@ private:
     int64_t rest_est_ns_ = 4000000, show_call_ns_ = 0;
 };
 
-#if defined(FD_BOARD_A105) || defined(FD_BOARD_PB)
+#ifdef FD_DRM
 struct GpuSlotSize {
     int w = 0, h = 0;
     bool opaque = false;
@@ -366,6 +367,16 @@ struct GpuStats {
 };
 
 enum class GpuPost { Posted, Skip, Gone, Mixed, Unready };
+
+enum class FirstPath : uint8_t { None, Flip, Crtc };
+
+struct ShowState {
+    uint32_t shown = 0, crtcs = 0, events = 0, late = 0, err_after = 0;
+    uint32_t conn = 0, crtc_id = 0;
+    bool crtc = false;
+    FirstPath first = FirstPath::None;
+    std::string err;
+};
 
 class DrmPresenter {
 public:
@@ -410,6 +421,7 @@ public:
     uint32_t failed() const { return failed_; }
     uint32_t blind() const { return blind_; }
     bool deaf() const { return deaf_; }
+    ShowState show_state() const;
     int event_fd() const { return efd_; }
     bool ready();
     bool claim();
@@ -489,6 +501,9 @@ private:
     void gpu_bump();
     void gpu_mixed(const char* what);
     int drm_page(int b, uint32_t seq);
+    int drm_crtc(int b, uint32_t seq);
+    int drm_switch(int s, int b, uint32_t seq, const char* why);
+    void present_fail(const char* why);
     void gpu_tick();
     bool gpu_kept(const GlClient& g) const;
     int ntgt() const { return ngb_; }
@@ -572,6 +587,10 @@ private:
     bool scope_ = false, held_ = false, gscope_ = false, gafter_ = false, mixed_said_ = false;
     int scope_buf_ = 0;
     int last_err_ = 0;
+    ShowState show_;
+    bool stuck_ = false;
+    int stuck_buf_ = 0;
+    drm_mode_modeinfo mode_{};
     bool dthread_ = false;
     pthread_t dtid_{};
     mutable std::mutex mu_;
@@ -582,8 +601,8 @@ private:
     std::atomic<uint32_t> pans_{0}, missed_{0}, busy_{0}, stale_{0}, failed_{0}, blind_{0};
 };
 
-#ifdef FD_BOARD_A105
-static_assert(board::kDisplay == board::Display::Drm, "the a105 presents through drm");
+#if defined(FD_BOARD_A105) || defined(FD_BOARD_PBREC)
+static_assert(board::kDisplay == board::Display::Drm, "this board presents through drm");
 using Presenter = DrmPresenter;
 #else
 class HostPresenter;

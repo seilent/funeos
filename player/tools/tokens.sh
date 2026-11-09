@@ -46,7 +46,7 @@ END {
         printf "#include \"%s\"\n", alt
         print "#elif defined(FD_BOARD_A105)"
         printf "#include \"%s\"\n", a105
-        print "#elif defined(FD_BOARD_PB)"
+        print "#elif defined(FD_BOARD_PB) || defined(FD_BOARD_PBREC)"
         printf "#include \"%s\"\n", pb
         print "#else"
     }

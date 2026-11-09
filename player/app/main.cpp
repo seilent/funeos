@@ -87,6 +87,7 @@
 #include "../sys/setup.h"
 #include "../sys/update.h"
 #include "../ui/recoverypage.h"
+#include "../ui/recoveryrun.h"
 #include "../ui/setuppage.h"
 #endif
 #include "../ui/app.h"

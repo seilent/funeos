@@ -66,6 +66,12 @@ uint64_t ptr(T* p)
 }
 
 constexpr size_t kDoneCap = 256;
+constexpr int64_t kCrtcSlowNs = 1000000000;
+#ifdef FD_BOARD_PBREC
+constexpr bool kFlipFallback = true, kDsiOnly = true;
+#else
+constexpr bool kFlipFallback = false, kDsiOnly = false;
+#endif
 constexpr int kOutX = (board::kOutputW - kPortraitW) / 2;
 static_assert(board::kOutputW >= kPortraitW && board::kOutputH == kPortraitH, "the canvas column fits the output");
 
@@ -189,6 +195,9 @@ bool DrmPresenter::drm_setup()
         c.connector_id = id;
         if (drm_io(DRM_IOCTL_MODE_GETCONNECTOR, &c) || c.connection != 1 || !c.count_modes)
             continue;
+        if constexpr (kDsiOnly)
+            if (c.connector_type != DRM_MODE_CONNECTOR_DSI)
+                continue;
         std::vector<drm_mode_modeinfo> modes(c.count_modes);
         encs.assign(c.count_encoders, 0);
         props.assign(c.count_props, 0);
@@ -227,6 +236,8 @@ bool DrmPresenter::drm_setup()
         return false;
     }
     period_ns_ = mode.clock ? (int64_t)mode.htotal * mode.vtotal * 1000000 / mode.clock : 16666667;
+    if constexpr (kFlipFallback)
+        mode_ = mode;
     if (enc)
         encs.insert(encs.begin(), enc);
     for (uint32_t e : encs) {
@@ -504,7 +515,16 @@ void DrmPresenter::drm_done(const drm_event_vblank& v)
     {
         std::lock_guard<std::mutex> lk(mu_);
         vbl_ns_ = t;
+        if constexpr (kFlipFallback) {
+            stuck_ = false;
+            show_.events++;
+        }
         if (pending_ && v.user_data == pend_seq_) {
+            if constexpr (kFlipFallback) {
+                if (show_.first == FirstPath::None)
+                    show_.first = FirstPath::Flip;
+                show_.shown++;
+            }
             pending_ = false;
             for (int i = 0; i < ntgt(); i++)
                 if (gst_[i] == GState::Shown)
@@ -523,8 +543,12 @@ void DrmPresenter::drm_done(const drm_event_vblank& v)
             d.post_ns = pend_buf_ >= 2 ? flip_post_ns_ : -1;
             done_.push_back(d);
             cv_.notify_all();
-        } else
+        } else {
             stale_++;
+            if constexpr (kFlipFallback)
+                if (show_.crtc)
+                    show_.late++;
+        }
         if (!pending_ && retry_ && !dark_)
             drm_flip(retry_buf_);
         if (waiting_ && claimable()) {
@@ -541,6 +565,12 @@ void DrmPresenter::drm_done(const drm_event_vblank& v)
 
 int DrmPresenter::drm_page(int b, uint32_t seq)
 {
+    if constexpr (kFlipFallback) {
+        if (show_.crtc)
+            return drm_crtc(b, seq);
+        if (stuck_ && !show_.shown)
+            return drm_switch(stuck_buf_, b, seq, "no event");
+    }
     drm_mode_crtc_page_flip f{};
     f.crtc_id = crtc_;
     f.fb_id = drm_buf(b).fb;
@@ -554,9 +584,24 @@ int DrmPresenter::drm_page(int b, uint32_t seq)
         flip_ns_ = t;
         last_err_ = 0;
         pans_++;
+        if constexpr (kFlipFallback)
+            stuck_ = false;
         return 0;
     }
     int e = errno;
+    if constexpr (kFlipFallback) {
+        if (e != EBUSY) {
+            failed_++;
+            last_err_ = e;
+            return drm_switch(b, b, seq, strerror(e));
+        }
+        if (stuck_) {
+            busy_++;
+            last_err_ = e;
+            present_fail("flip stuck");
+            return e;
+        }
+    }
     if (e == EBUSY)
         busy_++;
     else {
@@ -566,6 +611,72 @@ int DrmPresenter::drm_page(int b, uint32_t seq)
     }
     last_err_ = e;
     return e;
+}
+
+int DrmPresenter::drm_crtc(int b, uint32_t seq)
+{
+    drm_mode_crtc c{};
+    c.set_connectors_ptr = ptr(&conn_);
+    c.count_connectors = 1;
+    c.crtc_id = crtc_;
+    c.fb_id = drm_buf(b).fb;
+    c.mode_valid = 1;
+    c.mode = mode_;
+    int64_t t0 = mono_ns();
+    int r = drm_io(DRM_IOCTL_MODE_SETCRTC, &c);
+    int e = errno;
+    int64_t t1 = mono_ns();
+    if (r) {
+        failed_++;
+        fprintf(stderr, "funeos: drm setcrtc: %s\n", strerror(e));
+        present_fail("setcrtc failed");
+        return e ? e : EIO;
+    }
+    if (t1 - t0 > kCrtcSlowNs) {
+        fprintf(stderr, "funeos: drm setcrtc took %lld ms\n", (long long)((t1 - t0) / 1000000));
+        present_fail("setcrtc slow");
+    }
+    front_ = b;
+    front_seq_ = seq;
+    cpu_last_ = b;
+    show_.crtcs++;
+    show_.shown++;
+    if (show_.first == FirstPath::None)
+        show_.first = FirstPath::Crtc;
+    if (done_.size() >= kDoneCap)
+        done_.erase(done_.begin());
+    done_.push_back(PanDone{seq, conv_ns_, t1 - t0, t1});
+    cv_.notify_all();
+    return 0;
+}
+
+int DrmPresenter::drm_switch(int s, int b, uint32_t seq, const char* why)
+{
+    show_.crtc = true;
+    stuck_ = false;
+    pending_ = false;
+    fprintf(stderr, "funeos: drm flip %s, frames by setcrtc\n", why);
+    int r = drm_crtc(s, s == b ? seq : pend_seq_);
+    if (r || s == b)
+        return r;
+    return drm_crtc(b, seq);
+}
+
+void DrmPresenter::present_fail(const char* why)
+{
+    if (!show_.err.empty())
+        return;
+    show_.err = why;
+    show_.err_after = show_.shown;
+}
+
+ShowState DrmPresenter::show_state() const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    ShowState s = show_;
+    s.conn = conn_;
+    s.crtc_id = crtc_;
+    return s;
 }
 
 void DrmPresenter::drm_flip(int b)
@@ -583,6 +694,10 @@ bool DrmPresenter::drm_expire()
     else
         missed_++;
     pending_ = false;
+    if constexpr (kFlipFallback) {
+        stuck_ = true;
+        stuck_buf_ = pend_buf_;
+    }
     for (int i = 0; i < ntgt(); i++)
         if (gst_[i] == GState::Shown)
             gst_[i] = GState::Free;
@@ -1375,6 +1490,9 @@ bool DrmPresenter::claim()
         return true;
     std::lock_guard<std::mutex> lk(mu_);
     drm_expire();
+    if constexpr (kFlipFallback)
+        if (stuck_ && !show_.shown && !show_.crtc && !pending_ && !dark_)
+            drm_flip(front_);
     if (deaf_ && retry_ && !pending_ && !dark_)
         drm_flip(retry_buf_);
     if (claimable())

@@ -449,8 +449,8 @@ mapfile -t generic < "$here/generic.txt"
 [[ $board != v1 ]] || lib+=(sys/cpuboost.cpp)
 if [[ $board == a105 ]]; then
     lib+=(gfx/drm.cpp gfx/glclient.cpp gfx/glpan.cpp gfx/glscene.cpp gfx/kernels.cpp sys/cpuboost.cpp sys/abdata.cpp sys/boottarget.cpp sys/gpt.cpp sys/setup.cpp sys/a105upt.cpp
-        sys/a105update.cpp ui/gllower.cpp ui/recoverypage.cpp ui/setuppage.cpp)
-    tests+=(tests/drm_test.cpp tests/cpuboost_test.cpp tests/ab_test.cpp tests/kernels_test.cpp tests/gpt_test.cpp tests/recovery_test.cpp
+        sys/a105update.cpp ui/gllower.cpp ui/recoverypage.cpp ui/recoveryrun.cpp ui/setuppage.cpp)
+    tests+=(tests/drm_test.cpp tests/fakedrm.cpp tests/cpuboost_test.cpp tests/ab_test.cpp tests/kernels_test.cpp tests/gpt_test.cpp tests/recovery_test.cpp
         tests/setup_test.cpp tests/upt_test.cpp tests/a105upd_test.cpp tests/glcomp_test.cpp tests/glpan_test.cpp)
     tools+=(tools/drmprobe.cpp tools/abrefill.cpp tools/kernbench.cpp tools/gcprobe.cpp tools/gc2d.cpp
         tools/blitbench.cpp tools/galprobe.cpp tools/glesprobe.cpp tools/glcommon.cpp tools/glhelper.cpp gfx/bgal.cpp tools/gl.cpp
@@ -464,7 +464,7 @@ fi
 if [[ $board == pb ]]; then
     lib+=(gfx/drm.cpp gfx/glclient.cpp gfx/wayland.cpp gfx/hostpresent.cpp app/ctl.cpp app/keep.cpp app/hostflow.cpp)
     tools+=(tools/ctl.cpp)
-    tests+=(tests/drm_test.cpp tests/pbaudio_test.cpp tests/wayland_test.cpp tests/wlfake.cpp tests/hosted_test.cpp)
+    tests+=(tests/drm_test.cpp tests/fakedrm.cpp tests/pbaudio_test.cpp tests/wayland_test.cpp tests/wlfake.cpp tests/hosted_test.cpp)
 fi
 pixman_c=(pixman pixman-access pixman-access-accessors pixman-arm pixman-bits-image pixman-combine32 pixman-combine-float
     pixman-conical-gradient pixman-edge pixman-edge-accessors pixman-fast-path pixman-filter pixman-glyph pixman-general

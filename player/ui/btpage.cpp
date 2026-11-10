@@ -160,8 +160,10 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
     shown_window_ = m_.window;
     shown_switching_ = m_.switching;
     shown_down_ = down_;
-    if (!shown || rows_changed_ || name_ != shown_name_ || bond_changed)
+    if (!shown || rows_changed_ || name_ != shown_name_ || bond_changed) {
+        rev_++;
         dirty_ = true;
+    }
     shown_name_ = name_;
 }
 
@@ -476,6 +478,8 @@ void BtPage::switch_pivot(int p, int64_t now)
     p = std::clamp(p, (int)Phone, (int)Settings);
     if (p == pivot_)
         return;
+    fx from = motion_.dragging() ? motion_.offset() : 0;
+    bool ready = scratch_.px && motion_.prepared(pane_stamp());
     cancel_touch();
     if (pivot_ == Eq)
         eq_.close(now);
@@ -490,7 +494,23 @@ void BtPage::switch_pivot(int p, int64_t now)
         return;
     }
     land();
-    Canvas sc(scratch_);
+    if (!ready)
+        leave(now);
+    int dir = p > pivot_ ? 1 : -1;
+    pivot_ = p;
+    fade_.show(now);
+    if (p == Headphones) {
+        list_.set_focus(0, 0, now, false);
+        list_.scroll().set(0);
+    }
+    chrome_.switch_to(p, now);
+    motion_.begin(now, dir, from);
+    dirty_ = true;
+}
+
+void BtPage::leave(int64_t now)
+{
+    Canvas sc(motion_.out());
     Rect area = content_rect();
     sc.set_clip(area);
     page_ground(sc, area);
@@ -499,16 +519,40 @@ void BtPage::switch_pivot(int p, int64_t now)
     fonts_.begin_frame(kGlyphCap);
     from_pivot_ = pivot_;
     from_thumb_ = thumb(now);
-    int dir = p > pivot_ ? 1 : -1;
-    pivot_ = p;
-    fade_.show(now);
-    if (p == Headphones) {
-        list_.set_focus(0, 0, now, false);
-        list_.scroll().set(0);
+    motion_.prepare(pane_stamp());
+}
+
+void BtPage::pivot_prepare(int64_t now)
+{
+    if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
+        leave(now);
+}
+
+void BtPage::pivot_drag(fx dx, int64_t now)
+{
+    if (!scratch_.px)
+        return;
+    if (!motion_.dragging()) {
+        if (motion_.active(now))
+            land();
+        pivot_prepare(now);
     }
-    chrome_.switch_to(p, now, dir);
-    motion_.begin(now, dir);
+    motion_.drag(dx);
     dirty_ = true;
+}
+
+void BtPage::pivot_release(int64_t now)
+{
+    if (!motion_.dragging())
+        return;
+    motion_.release(now);
+    dirty_ = true;
+}
+
+uint64_t BtPage::pane_stamp() const
+{
+    return stamp_mix({rev_, (uint64_t)pivot_, list_.gen(), (uint64_t)list_.offset(), phones_list_.gen(),
+                      (uint64_t)phones_list_.offset(), eq_.list().gen(), (uint64_t)eq_.list().offset()});
 }
 
 void BtPage::post(BtCommand::Type t, const std::string& path, const std::string& value)
@@ -784,24 +828,24 @@ void BtPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 void BtPage::draw_motion(Canvas& c, int64_t now)
 {
     Rect area = content_rect();
-    if (motion_.needs_in(now)) {
+    Rect band = motion_.in_band(area, now, pane_stamp());
+    if (!band.empty()) {
         Canvas sc(scratch_);
-        sc.set_clip(area);
-        page_ground(sc, area);
+        sc.set_clip(band);
+        page_ground(sc, band);
         bool keep = retry_;
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
         fonts_.begin_frame(-1);
         draw_content(sc, now, false);
         fonts_.begin_frame(kGlyphCap);
-        if (!retry_ && fonts_.owed_epoch() == owed)
-            motion_.set_in_ready();
+        motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
     }
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     page_ground(c, area);
-    motion_.compose(scratch_, c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now);
+    motion_.compose(c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now);
     c.set_clip(keep);
 }
 

@@ -137,9 +137,19 @@ public:
     const Playlist* focused_list() const;
 
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
-    void set_scratch(Surface s) { scratch_ = s; }
+    void set_scratch(Surface s, Surface leave = {})
+    {
+        scratch_ = s;
+        motion_.set_panes(s, leave);
+    }
     bool row_thumb(int row, Rect& r, uint32_t& album);
     void switch_pivot(int p, int64_t now);
+    void pivot_prepare(int64_t now);
+    void pivot_drag(fx dx, int64_t now);
+    void pivot_release(int64_t now);
+    void pivot_drop() { land(); }
+    uint64_t pane_stamp() const;
+    PivotMotion& pivot_motion() { return motion_; }
     void to_top(int64_t now);
     void land();
     bool switching(int64_t now) const { return motion_.active(now); }
@@ -274,6 +284,7 @@ public:
 private:
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
+    void leave(int64_t now);
     Thumb thumb(int64_t now);
     void draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& rank, fx press);
     void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now, int rank,

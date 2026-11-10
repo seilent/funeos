@@ -191,7 +191,17 @@ public:
     void open(const Prefs& p, const SettingsInfo& info, int64_t now);
     void set_info(const SettingsInfo& info, int64_t now);
     void set_prefs(const Prefs& p, int64_t now);
-    void set_scratch(Surface s) { scratch_ = s; }
+    void set_scratch(Surface s, Surface leave = {})
+    {
+        scratch_ = s;
+        motion_.set_panes(s, leave);
+    }
+    void pivot_prepare(int64_t now);
+    void pivot_drag(fx dx, int64_t now);
+    void pivot_release(int64_t now);
+    void pivot_drop() { land(); }
+    uint64_t pane_stamp() const;
+    PivotMotion& pivot_motion() { return motion_; }
     int pivot() const { return pivot_; }
     static int pivot_named(const std::string& name);
     static const char* pivot_name(int p);
@@ -316,6 +326,7 @@ private:
     pos64 overflow() const;
     void show_pivot(int p, int64_t now);
     void draw_motion(Canvas& c, int64_t now);
+    void leave(int64_t now);
     void begin_edit(int64_t now, Key k = Key::None);
     void end_edit(bool revert, int64_t now);
     Act activate(int64_t now);

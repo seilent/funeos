@@ -5518,6 +5518,9 @@ constexpr int kShotWaitMs = 2000;
                 pts.insert(pts.end(), back.begin(), back.end());
             }
             drag(at, 40, 200, pts);
+        } else if (how == "artist") {
+            at = detail(kArtistPivot, "1") + 1200;
+            drag(at, 190, 300, line(190, 300, 70, 300, 4));
         }
         end = at + num(1, 0);
     } else if (kind == "t12") {
@@ -7668,8 +7671,8 @@ constexpr int kShotWaitMs = 2000;
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum], saver:gap, lyscene:CASE[:MS|:FROM:TO:FPS] (lyslow, lydense, lycjk, lylatin, lybreak, lychorus, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
-                        "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback], scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:X[:Y]], "
+                        "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback|artist], scan:N[:PIVOT], "
+                        "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings], t4h:MS[:settings], t4n:MS, t3:MS[:settings], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "

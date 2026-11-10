@@ -404,20 +404,22 @@ void App::start(int64_t now)
         mip_alloc(menu1_, kScreen, true);
     }
     hub_.start();
-    hub_.set_scratch(layer_[0].surface());
+    hub_.set_scratch(layer_[0].surface(), content_.surface());
     search_hub_.start();
-    search_hub_.set_scratch(layer_[0].surface());
+    search_hub_.set_scratch(layer_[0].surface(), content_.surface());
     search_worker_.start();
     jump_.set_glyphs(&glyphs_);
-    artist_.set_scratch(layer_[0].surface());
-    history_.set_scratch(layer_[0].surface());
-    eq_.set_scratch(layer_[0].surface());
-    bt_page_.set_scratch(layer_[0].surface());
-    usb_dac_page_.set_scratch(layer_[0].surface());
-    wifi_page_.set_scratch(layer_[0].surface());
+    artist_.set_scratch(layer_[0].surface(), content_.surface());
+    history_.set_scratch(layer_[0].surface(), content_.surface());
+    eq_.set_scratch(layer_[0].surface(), content_.surface());
+    bt_page_.set_scratch(layer_[0].surface(), content_.surface());
+    usb_dac_page_.set_scratch(layer_[0].surface(), content_.surface());
+    wifi_page_.set_scratch(layer_[0].surface(), content_.surface());
     bt_page_.set_eq(&eqs_);
     usb_dac_page_.set_eq(&eqs_);
-    settings_.set_scratch(layer_[0].surface());
+    settings_.set_scratch(layer_[0].surface(), content_.surface());
+    svc_page_.set_scratch(layer_[0].surface(), content_.surface());
+    svc_artist_.set_scratch(layer_[0].surface(), content_.surface());
     for (const RowCase& r : kRowCases) {
         if (r.id == PageId::Eq) {
             eq_.set_row_case(r.c);
@@ -4226,8 +4228,7 @@ const char* App::page_name() const
 void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     Scope scope(page_fit(id), "render_page");
-    if (const Chrome* ch = id == PageId::Np ? nullptr : chrome_of(id); ch && ch->moving(now))
-        layer0_gen_++;
+    pivot_book(id, now);
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
@@ -4302,6 +4303,7 @@ void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_fo
 Rect App::update_page(PageId id, Canvas& c, int64_t now)
 {
     Scope scope(page_fit(id), "update_page");
+    pivot_book(id, now);
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
@@ -4703,6 +4705,7 @@ void App::home_under(int64_t now)
 
 void App::land_pages()
 {
+    pdrag_ = false;
     hub_.land();
     search_hub_.land();
     artist_.land();
@@ -9976,6 +9979,10 @@ void App::touch_cut(int64_t now)
 
 void App::take_touch()
 {
+    if (pdrag_) {
+        pdrag_ = false;
+        with_pivot_page(pdrag_id_, [](auto& pg) { pg.pivot_drop(); });
+    }
     qp_.cancel();
     jump_.cancel_touch();
     hub_.cancel_touch();
@@ -20680,11 +20687,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     bool t8 = k == MoveKind::T8;
     m.leave_opaque = t8 || m.np_form == NpForm::Page;
     m.arrive_opaque = t8;
-    if constexpr (!board::kMoveMaskResident)
-        if (!t8) {
-            mask_alloc(content_);
-            content_gen_++;
-        }
+    m.np_mask_owed = !board::kMoveMaskResident && !t8;
     m.leave = t8 ? 1 : 0;
     m.arrive = t8 ? 0 : 1;
     m.zoom.clear();
@@ -20801,6 +20804,35 @@ bool App::np_slice(int64_t at, bool all)
         return false;
     bool t8 = move_.kind() == MoveKind::T8;
     int64_t e = at - move_.t0();
+    if (!t8 && !all && !move_.clocked())
+        return true;
+    if (m.np_mask_owed) {
+        mask_alloc(content_);
+        content_gen_++;
+        m.np_mask_owed = false;
+        if (!all)
+            return true;
+    }
+    auto setup = [&](bool every) {
+        bool did = false;
+        if (m.np_ring_owed) {
+            np_ring_render();
+            m.np_ring_owed = false;
+            np_setup_ |= 1;
+            did = true;
+        }
+        if (m.np_strips_owed && (every || !did)) {
+            np_.set_clock(&m.np_clock, &m.np_pct, &m.np_vol);
+            np_.set_battery(&m.np_bat);
+            np_strips_render(true);
+            np_.set_battery(&battery_);
+            np_.set_clock(&status_clock_, &status_percent_, &status_volume_);
+            m.np_strips_owed = false;
+            np_setup_ |= 2;
+            did = true;
+        }
+        return did;
+    };
     if (m.np_whole) {
         if (!t8)
             int64_t ink = PageMove::np_ink() + (m.np_late ? ms(tok::motion_npDark) : 0);
@@ -22546,6 +22578,8 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
 {
     if (id == PageId::Bt && (bt_page_.switching() || bt_page_.starting()))
         return true;
+    bool drag = pdrag_ && pdrag_id_ == id;
+    pdrag_ = false;
     cancel_touch();
     switch (id) {
     case PageId::Hub:
@@ -22591,7 +22625,71 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
     default:
         return false;
     }
+    if (drag)
+        with_pivot_page(id, [&](auto& pg) { pg.pivot_release(now); });
     return true;
+}
+
+void App::pivot_tap_down(const Event& e, int64_t now)
+{
+    const Chrome* ch = page_chrome(top());
+    int pv = ch ? ch->pivot_hit(e.x, e.y) : -1;
+    if (pv >= 0 && pv != ch->active())
+        with_pivot_page(top(), [&](auto& pg) { pg.pivot_prepare(now); });
+}
+
+void App::pivot_follow(const Event& e, int64_t now)
+{
+    if (!pivot_page(top()) || swipe_.state() != Gesture::State::Horizontal || swipe_bar_ || !swipe_same() ||
+        !swipe_ok())
+        return;
+    fx dx = e.x - swipe_.origin_x();
+    bool back = (swipe_.edge() == Gesture::Edge::Left && dx > 0) || (swipe_.edge() == Gesture::Edge::Right && dx < 0);
+    if ((back && !pdrag_) || (!swipe_took_ && swipe_.turned()))
+        return;
+    if (!swipe_took_)
+        swipe_take(e.x, now);
+    pdrag_ = true;
+    pdrag_id_ = top();
+    with_pivot_page(pdrag_id_, [&](auto& pg) { pg.pivot_drag(back ? 0 : dx, now); });
+}
+
+void App::pivot_lift(int64_t now)
+{
+    if (!pdrag_ && (phase_ != Phase::Page || stack_.empty()))
+        return;
+    bool drag = pdrag_;
+    PageId id = drag ? pdrag_id_ : top();
+    pdrag_ = false;
+    with_pivot_page(id, [&](auto& pg) {
+        if (drag)
+            pg.pivot_release(now);
+        else if (!pg.pivot_motion().active(now))
+            pg.pivot_motion().end();
+    });
+}
+
+void App::pivot_book(PageId id, int64_t now)
+{
+    bool t5 = false, moving = false;
+    with_pivot_page(id, [&](auto& pg) {
+        PivotMotion& m = pg.pivot_motion();
+        moving = m.active(now);
+        if (!m.switching(now))
+            return;
+        t5 = true;
+        if (pivot_gen_ != layer0_gen_)
+            m.restage();
+    });
+    const Chrome* ch = id == PageId::Np ? nullptr : chrome_of(id);
+    if (t5 || (ch && ch->moving(now)))
+        layer0_gen_++;
+    if (t5) {
+        pivot_gen_ = layer0_gen_;
+        pivot_out_ = true;
+    } else if (std::exchange(pivot_out_, false)) {
+        content_gen_++;
+    }
 }
 
 bool App::pivot_key(const Event& e, int64_t now)
@@ -22663,6 +22761,8 @@ void App::swipe_watch(const Event& in, int64_t now)
         }
         Gesture::Edge edge = edge_ok() ? edge_band(e.x) : Gesture::Edge::None;
         swipe_bar_ = nav_here() && e.y >= NavBar::top();
+        if (phase_ == Phase::Page && page_settled() && pivot_page(top()))
+            pivot_tap_down(e, now);
         if (!swipe_seen_ || pd_arm_ || !page_settled() || !(swipe_ok() || edge != Gesture::Edge::None) ||
             (phase_ == Phase::Np && np_.seek_band_hit(e)) || (swipe_bar_ && edge == Gesture::Edge::None))
             return;
@@ -22710,6 +22810,8 @@ void App::swipe_watch(const Event& in, int64_t now)
         }
         if (swipe_.turned() && !swipe_took_ && swipe_can_act(swipe_.commit_at(e.x, e.y)))
             swipe_take(e.x, now);
+        if (phase_ == Phase::Page)
+            pivot_follow(e, now);
         if (pan_drag_)
             pan_drag(e.x);
         return;
@@ -22728,6 +22830,7 @@ void App::swipe_watch(const Event& in, int64_t now)
         page_back(now);
     else if (ok && !swipe_bar_)
         swipe_act(s, now);
+    pivot_lift(now);
 }
 
 bool App::swipe_same() const

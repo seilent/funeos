@@ -45,7 +45,17 @@ public:
     void start();
     void set_eq(EqStore* s) { eqs_ = s; }
     void set_eq_output(int out, int64_t now);
-    void set_scratch(Surface s) { scratch_ = s; }
+    void set_scratch(Surface s, Surface leave = {})
+    {
+        scratch_ = s;
+        motion_.set_panes(s, leave);
+    }
+    void pivot_prepare(int64_t now);
+    void pivot_drag(fx dx, int64_t now);
+    void pivot_release(int64_t now);
+    void pivot_drop() { land(); }
+    uint64_t pane_stamp() const;
+    PivotMotion& pivot_motion() { return motion_; }
     void open(int64_t now);
     void set_state(const UsbDacState& s, int64_t rise, int64_t now);
     void set_rows(const std::vector<SRow>& rows);
@@ -105,6 +115,7 @@ private:
     void draw_host(Canvas& c, int64_t now);
     void draw_settings(Canvas& c, int64_t now);
     void draw_motion(Canvas& c, int64_t now);
+    void leave(int64_t now);
     Thumb thumb(int64_t now);
     pos64 list_offset() const { return pivot_ == Eq ? eq_.list().offset() : 0; }
     Rect content_rect() const;
@@ -114,6 +125,7 @@ private:
     PivotMotion motion_;
     Surface scratch_;
     int pivot_ = Host;
+    uint32_t rev_ = 0;
     UsbDacState s_;
     int64_t rise_ = -1;
     bool shown_unavailable_ = false;

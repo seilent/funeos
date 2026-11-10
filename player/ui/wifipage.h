@@ -39,7 +39,17 @@ public:
     const WifiModel& model() const { return m_; }
     void open(int64_t now, bool ask = true);
     void scan();
-    void set_scratch(Surface s) { scratch_ = s; }
+    void set_scratch(Surface s, Surface leave = {})
+    {
+        scratch_ = s;
+        motion_.set_panes(s, leave);
+    }
+    void pivot_prepare(int64_t now);
+    void pivot_drag(fx dx, int64_t now);
+    void pivot_release(int64_t now);
+    void pivot_drop() { land(); }
+    uint64_t pane_stamp() const;
+    PivotMotion& pivot_motion() { return motion_; }
     Act event(const Event& e, int64_t now);
     Act back_key() { return Act::Back; }
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
@@ -105,6 +115,7 @@ private:
     Act row_action(int row);
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
+    void leave(int64_t now);
     Thumb thumb(int64_t now);
     Rect content_rect() const;
     std::string state_of(const WifiNet& n) const;
@@ -117,6 +128,7 @@ private:
     PivotMotion motion_;
     Surface scratch_;
     int pivot_ = Networks;
+    uint32_t rev_ = 0;
     Rows rows_;
     ListView list_;
     WRow target_;

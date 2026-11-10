@@ -102,6 +102,7 @@ public:
     }
     bool decodes_held() const { return svc_ && svc_->decodes_held(); }
     uint64_t gen() const { return gen_; }
+    uint64_t rev() const { return rev_; }
     void pin(uint32_t track);
     void ahead_set(const std::vector<uint32_t>& tracks, int px);
     bool ahead_want(const std::vector<uint32_t>& tracks, int px);

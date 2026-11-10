@@ -1194,9 +1194,25 @@ void Hub::switch_pivot(int p, int64_t now)
         fade_.show(now);
         return;
     }
+    fx from = motion_.dragging() ? motion_.offset() : 0;
+    bool ready = motion_.prepared(pane_stamp());
     land();
     panes_[pivot_].reset_presses();
-    Canvas sc(scratch_);
+    if (!ready)
+        leave(now);
+    int dir = p > pivot_ ? 1 : -1;
+    tiles_.leave(&panes_[pivot_]);
+    panes_[pivot_].scroll().land();
+    pivot_ = p;
+    fade_.show(now);
+    chrome_.switch_to(p, now);
+    motion_.begin(now, dir, from);
+    dirty_ = true;
+}
+
+void Hub::leave(int64_t now)
+{
+    Canvas sc(motion_.out());
     Rect area{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())};
     sc.set_clip(area);
     fonts_.begin_frame(-1);
@@ -1204,14 +1220,40 @@ void Hub::switch_pivot(int p, int64_t now)
     fonts_.begin_frame(kGlyphCap);
     from_pivot_ = pivot_;
     from_thumb_ = thumb(now);
-    int dir = p > pivot_ ? 1 : -1;
-    tiles_.leave(&panes_[pivot_]);
-    panes_[pivot_].scroll().land();
-    pivot_ = p;
-    fade_.show(now);
-    chrome_.switch_to(p, now, dir);
-    motion_.begin(now, dir);
+    motion_.prepare(pane_stamp());
+}
+
+void Hub::pivot_prepare(int64_t now)
+{
+    if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
+        leave(now);
+}
+
+void Hub::pivot_drag(fx dx, int64_t now)
+{
+    if (!scratch_.px)
+        return;
+    if (!motion_.dragging()) {
+        if (motion_.active(now))
+            land();
+        pivot_prepare(now);
+    }
+    motion_.drag(dx);
     dirty_ = true;
+}
+
+void Hub::pivot_release(int64_t now)
+{
+    if (!motion_.dragging())
+        return;
+    motion_.release(now);
+    dirty_ = true;
+}
+
+uint64_t Hub::pane_stamp() const
+{
+    const ListView& pane = panes_[pivot_];
+    return stamp_mix({pane.gen(), (uint64_t)pivot_, (uint64_t)pane.offset(), tiles_.rev()});
 }
 
 void Hub::land()
@@ -1224,17 +1266,17 @@ void Hub::land()
 void Hub::draw_motion(Canvas& c, int64_t now)
 {
     Rect area{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())};
-    if (motion_.needs_in(now)) {
+    Rect band = motion_.in_band(area, now, pane_stamp());
+    if (!band.empty()) {
         Canvas sc(scratch_);
-        sc.set_clip(area);
+        sc.set_clip(band);
         bool keep = retry_;
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
         fonts_.begin_frame(-1);
         draw_content(sc, now, false);
         fonts_.begin_frame(kGlyphCap);
-        if (!retry_ && fonts_.owed_epoch() == owed)
-            motion_.set_in_ready();
+        motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
     }
     Rect keep = c.clip();
@@ -1243,10 +1285,10 @@ void Hub::draw_motion(Canvas& c, int64_t now)
     int shown = motion_.entering(now) ? pivot_ : from_pivot_;
     const ListView& pane = panes_[shown];
     if (pane.model() && pane.model()->count())
-        motion_.compose(scratch_, c, area, tok::page_contentTop, pane.pitch(), pane.offset(), pane.first_visible(),
+        motion_.compose(c, area, tok::page_contentTop, pane.pitch(), pane.offset(), pane.first_visible(),
                         pane.last_visible(), now);
     else if (!line(shown).empty())
-        motion_.compose(scratch_, c, area, tok::page_contentTop, pane.pitch(), 0, 0, 0, now);
+        motion_.compose(c, area, tok::page_contentTop, pane.pitch(), 0, 0, 0, now);
     c.set_clip(keep);
 }
 

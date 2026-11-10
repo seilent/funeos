@@ -512,8 +512,8 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         y += rows_[i].height;
     }
     content_h_ = y;
-    if (motion_.entering(now) && (tops_ != in_tops_ || heights_ != in_heights_))
-        motion_.clear_in_ready();
+    if (motion_.switching(now) && (tops_ != in_tops_ || heights_ != in_heights_))
+        motion_.restage();
     scroll_.set_limit(overflow());
     int k = keep == Key::None ? -1 : row_of(keep, keep_svc);
     if (k >= 0 && k != focus_) {
@@ -629,6 +629,8 @@ void SettingsPage::switch_pivot(int p, int64_t now)
         p = std::clamp(p + (p > pivot_ ? 1 : -1), 0, (int)Pivot::Count - 1);
     if (p == pivot_)
         return;
+    fx from = motion_.dragging() ? motion_.offset() : 0;
+    bool ready = scratch_.px && motion_.prepared(pane_stamp());
     cancel_touch();
     if (!scratch_.px) {
         motion_.end();
@@ -637,7 +639,17 @@ void SettingsPage::switch_pivot(int p, int64_t now)
         return;
     }
     land();
-    Canvas sc(scratch_);
+    if (!ready)
+        leave(now);
+    int dir = p > pivot_ ? 1 : -1;
+    show_pivot(p, now);
+    chrome_.switch_to(shown_of(p), now);
+    motion_.begin(now, dir, from);
+}
+
+void SettingsPage::leave(int64_t now)
+{
+    Canvas sc(motion_.out());
     sc.set_clip(content_rect());
     fonts_.begin_frame(-1);
     draw_content(sc, now);
@@ -646,10 +658,39 @@ void SettingsPage::switch_pivot(int p, int64_t now)
     from_tops_ = tops_;
     from_heights_ = heights_;
     from_thumb_ = thumb(now);
-    int dir = p > pivot_ ? 1 : -1;
-    show_pivot(p, now);
-    chrome_.switch_to(shown_of(p), now, dir);
-    motion_.begin(now, dir);
+    motion_.prepare(pane_stamp());
+}
+
+void SettingsPage::pivot_prepare(int64_t now)
+{
+    if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
+        leave(now);
+}
+
+void SettingsPage::pivot_drag(fx dx, int64_t now)
+{
+    if (!scratch_.px)
+        return;
+    if (!motion_.dragging()) {
+        if (motion_.active(now))
+            land();
+        pivot_prepare(now);
+    }
+    motion_.drag(dx);
+    dirty_ = true;
+}
+
+void SettingsPage::pivot_release(int64_t now)
+{
+    if (!motion_.dragging())
+        return;
+    motion_.release(now);
+    dirty_ = true;
+}
+
+uint64_t SettingsPage::pane_stamp() const
+{
+    return stamp_mix({info_rev_, (uint64_t)pivot_, (uint64_t)focus_, (uint64_t)scroll_.pos()});
 }
 
 bool SettingsPage::focus_on(Key k, int64_t now, const std::string& svc)
@@ -1911,9 +1952,10 @@ Thumb SettingsPage::thumb(int64_t now)
 void SettingsPage::draw_motion(Canvas& c, int64_t now)
 {
     Rect area = content_rect();
-    if (motion_.needs_in(now)) {
+    Rect band = motion_.in_band(area, now, pane_stamp());
+    if (!band.empty()) {
         Canvas sc(scratch_);
-        sc.set_clip(area);
+        sc.set_clip(band);
         bool keep = retry_;
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
@@ -1922,8 +1964,7 @@ void SettingsPage::draw_motion(Canvas& c, int64_t now)
         fonts_.begin_frame(kGlyphCap);
         in_tops_ = tops_;
         in_heights_ = heights_;
-        if (!retry_ && fonts_.owed_epoch() == owed)
-            motion_.set_in_ready();
+        motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
     }
     Rect keep = c.clip();
@@ -1939,7 +1980,7 @@ void SettingsPage::draw_motion(Canvas& c, int64_t now)
     while (last > first && (pos64)tops[(size_t)last] >= off + view())
         last--;
     if (first < n)
-        motion_.compose(scratch_, c, area, tok::page_contentTop, tops, heights, off, first, last, now);
+        motion_.compose(c, area, tok::page_contentTop, tops, heights, off, first, last, now);
     c.set_clip(keep);
 }
 

@@ -22,7 +22,17 @@ public:
     void open(EqStore* store, int pivot, int64_t now, int stage = 0);
     int stage() const { return stage_; }
     void sync(int64_t now);
-    void set_scratch(Surface s) { scratch_ = s; }
+    void set_scratch(Surface s, Surface leave = {})
+    {
+        scratch_ = s;
+        motion_.set_panes(s, leave);
+    }
+    void pivot_prepare(int64_t now);
+    void pivot_drag(fx dx, int64_t now);
+    void pivot_release(int64_t now);
+    void pivot_drop() { land(); }
+    uint64_t pane_stamp() const;
+    PivotMotion& pivot_motion() { return motion_; }
     void set_row_case(Case tc)
     {
         for (Chrome& c : chromes_)
@@ -77,6 +87,7 @@ public:
 
 private:
     void draw_motion(Canvas& c, int64_t now);
+    void leave(int64_t now);
     Rect content_rect() const;
     Thumb thumb(int64_t now);
 

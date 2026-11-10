@@ -112,6 +112,7 @@ void WifiPage::scan()
 
 void WifiPage::set_model(const WifiModel& m, int64_t now)
 {
+    rev_++;
     if (m.scan == WifiScan::Scanning)
         scanning_ = true;
     else if (scanning_ && m.scan == WifiScan::Idle)
@@ -246,6 +247,8 @@ void WifiPage::switch_pivot(int p, int64_t now)
     p = std::clamp(p, (int)Networks, (int)Saved);
     if (p == pivot_)
         return;
+    fx from = motion_.dragging() ? motion_.offset() : 0;
+    bool ready = scratch_.px && motion_.prepared(pane_stamp());
     cancel_touch();
     list_.reset_presses();
     if (!scratch_.px) {
@@ -259,7 +262,22 @@ void WifiPage::switch_pivot(int p, int64_t now)
         return;
     }
     land();
-    Canvas sc(scratch_);
+    if (!ready)
+        leave(now);
+    int dir = p > pivot_ ? 1 : -1;
+    pivot_ = p;
+    fade_.show(now);
+    build(now);
+    list_.set_focus(0, 0, now, false);
+    list_.scroll().set(0);
+    chrome_.switch_to(p, now);
+    motion_.begin(now, dir, from);
+    dirty_ = true;
+}
+
+void WifiPage::leave(int64_t now)
+{
+    Canvas sc(motion_.out());
     Rect area = content_rect();
     sc.set_clip(area);
     page_ground(sc, area);
@@ -267,15 +285,39 @@ void WifiPage::switch_pivot(int p, int64_t now)
     draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
     from_thumb_ = thumb(now);
-    int dir = p > pivot_ ? 1 : -1;
-    pivot_ = p;
-    fade_.show(now);
-    build(now);
-    list_.set_focus(0, 0, now, false);
-    list_.scroll().set(0);
-    chrome_.switch_to(p, now, dir);
-    motion_.begin(now, dir);
+    motion_.prepare(pane_stamp());
+}
+
+void WifiPage::pivot_prepare(int64_t now)
+{
+    if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
+        leave(now);
+}
+
+void WifiPage::pivot_drag(fx dx, int64_t now)
+{
+    if (!scratch_.px)
+        return;
+    if (!motion_.dragging()) {
+        if (motion_.active(now))
+            land();
+        pivot_prepare(now);
+    }
+    motion_.drag(dx);
     dirty_ = true;
+}
+
+void WifiPage::pivot_release(int64_t now)
+{
+    if (!motion_.dragging())
+        return;
+    motion_.release(now);
+    dirty_ = true;
+}
+
+uint64_t WifiPage::pane_stamp() const
+{
+    return stamp_mix({rev_, (uint64_t)pivot_, list_.gen(), (uint64_t)list_.offset()});
 }
 
 WifiPage::Act WifiPage::row_action(int row)
@@ -460,24 +502,24 @@ void WifiPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 void WifiPage::draw_motion(Canvas& c, int64_t now)
 {
     Rect area = content_rect();
-    if (motion_.needs_in(now)) {
+    Rect band = motion_.in_band(area, now, pane_stamp());
+    if (!band.empty()) {
         Canvas sc(scratch_);
-        sc.set_clip(area);
-        page_ground(sc, area);
+        sc.set_clip(band);
+        page_ground(sc, band);
         bool keep = retry_;
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
         fonts_.begin_frame(-1);
         draw_content(sc, now, false);
         fonts_.begin_frame(kGlyphCap);
-        if (!retry_ && fonts_.owed_epoch() == owed)
-            motion_.set_in_ready();
+        motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
     }
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     page_ground(c, area);
-    motion_.compose(scratch_, c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now);
+    motion_.compose(c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now);
     c.set_clip(keep);
 }
 

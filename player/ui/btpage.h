@@ -43,7 +43,17 @@ public:
     void set_model(const BtModel& m, bool present, bool lost, int64_t now);
     static void warm_phone(const BtPhone& p, std::vector<WarmText>& out);
     void open(int pivot, int64_t now);
-    void set_scratch(Surface s) { scratch_ = s; }
+    void set_scratch(Surface s, Surface leave = {})
+    {
+        scratch_ = s;
+        motion_.set_panes(s, leave);
+    }
+    void pivot_prepare(int64_t now);
+    void pivot_drag(fx dx, int64_t now);
+    void pivot_release(int64_t now);
+    void pivot_drop() { land(); }
+    uint64_t pane_stamp() const;
+    PivotMotion& pivot_motion() { return motion_; }
     void set_visible(bool v) { visible_ = v; }
     void set_jack_first(bool on, int64_t now);
     Act event(const Event& e, int64_t now);
@@ -199,6 +209,7 @@ private:
     int settings_rows() const { return m_.role == BtRole::Headphones ? 2 : 1; }
     Act settings_act(int row) const;
     void draw_motion(Canvas& c, int64_t now);
+    void leave(int64_t now);
     Thumb thumb(int64_t now);
     bool text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
     Rect content_rect() const;
@@ -212,6 +223,7 @@ private:
     PivotMotion motion_;
     Surface scratch_;
     int pivot_ = Phone, from_pivot_ = Phone;
+    uint32_t rev_ = 0;
     std::string name_, state_, path_, codec_, focus_path_;
     BtPhone phone_;
     Swap state_swap_;

@@ -366,6 +366,7 @@ public:
     const char* home_sub(const char* name) const;
     Surface page_layer() { return layer_[0].surface(); }
     const uint8_t* page_mask();
+    Surface content_layer() { return content_.surface(); }
     Surface move_layer(bool arrive) { return move_buf(arrive ? mv_.arrive : mv_.leave).surface(); }
     const uint8_t* move_mask(bool arrive);
     bool move_arrived() const { return mv_.arrive_ok; }
@@ -563,6 +564,7 @@ public:
     std::string morph_other() const { return mv_.morph ? mv_.other_word : std::string(); }
     const std::string& leave_header_word() const { return mv_.leave_word; }
     uint32_t layer0_gen() const { return layer0_gen_; }
+    uint32_t content_gen() const { return content_gen_; }
     bool move_prepared() const { return mv_.prepared; }
     bool move_prep_on() const { return prep_ok_ || prep_band_ >= 0; }
     bool move_press_painted() const { return press_.painted; }
@@ -2112,6 +2114,48 @@ private:
     bool pivot_page(PageId id) const;
     const Chrome* page_chrome(PageId id) const;
     bool switch_pivot_of(PageId id, int d, int64_t now);
+    template <class F> bool with_pivot_page(PageId id, F&& f)
+    {
+        switch (id) {
+        case PageId::Hub:
+        case PageId::Search:
+            f(hub_at(id));
+            return true;
+        case PageId::Artist:
+            f(artist_);
+            return true;
+        case PageId::History:
+            f(history_);
+            return true;
+        case PageId::Eq:
+            f(eq_);
+            return true;
+        case PageId::Bt:
+            f(bt_page_);
+            return true;
+        case PageId::UsbDac:
+            f(usb_dac_page_);
+            return true;
+        case PageId::Settings:
+            f(settings_);
+            return true;
+        case PageId::Wifi:
+            f(wifi_page_);
+            return true;
+        case PageId::Service:
+            f(svc_page_);
+            return true;
+        case PageId::SvcArtist:
+            f(svc_artist_);
+            return true;
+        default:
+            return false;
+        }
+    }
+    void pivot_tap_down(const Event& e, int64_t now);
+    void pivot_follow(const Event& e, int64_t now);
+    void pivot_lift(int64_t now);
+    void pivot_book(PageId id, int64_t now);
     void home_pan(int d, int64_t now);
     void key_pan(bool front, int64_t now);
     void np_skip(const Event& e, int64_t now);
@@ -2523,7 +2567,20 @@ private:
         PrepStamp opened, stamp;
     };
     PressOpen press_;
-    uint32_t layer0_gen_ = 0;
+    uint32_t layer0_gen_ = 0, pivot_gen_ = 0, content_gen_ = 0, tail_gen_ = 0;
+    bool movecheck_ = false, pivot_out_ = false, warptally_ = false;
+    uint32_t np_art_rows_ = 0, leave_cols_miss_ = 0;
+    int np_setup_ = 0;
+    Rect np_marked_;
+    std::function<long()> mem_probe_;
+    struct TableOwed {
+        LayerBuf* b = nullptr;
+        uint32_t was = 0, gen = 0;
+        int y0 = kPortraitH, y1 = 0;
+    };
+    TableOwed table_owed_[3];
+    PageId pdrag_id_ = PageId::Hub;
+    bool pdrag_ = false;
     uint32_t turn_gen_ = 0;
     struct WordSet {
         struct Glyph {

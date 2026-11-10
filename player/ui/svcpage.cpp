@@ -731,14 +731,95 @@ void SvcPage::switch_pivot(int p, int64_t now)
     p = std::clamp(p, 0, std::max(0, chrome_.pivots() - 1));
     if (p == pivot_ || mode_ == Mode::Album)
         return;
+    fx from = motion_.dragging() ? motion_.offset() : 0;
+    bool ready = scratch_.px && motion_.prepared(pane_stamp());
+    land();
     pane().reset_presses();
+    if (scratch_.px && !ready)
+        leave(now);
     pane().scroll().land();
     int dir = p > pivot_ ? 1 : -1;
     pivot_ = p;
-    chrome_.switch_to(p, now, dir);
+    chrome_.switch_to(p, now);
+    if (scratch_.px)
+        motion_.begin(now, dir, from);
     if (mode_ == Mode::Artist && rows_[p].count() == 0)
         on_rings_ = true;
     dirty_ = true;
+}
+
+void SvcPage::leave(int64_t now)
+{
+    Canvas sc(motion_.out());
+    Rect area = content_rect();
+    sc.set_clip(area);
+    if (mode_ != Mode::Hub)
+        sc.ground(area, tok::color_bg);
+    fonts_.begin_frame(-1);
+    draw_content(sc, now, false);
+    fonts_.begin_frame(kGlyphCap);
+    motion_.prepare(pane_stamp());
+}
+
+void SvcPage::pivot_prepare(int64_t now)
+{
+    if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
+        leave(now);
+}
+
+void SvcPage::pivot_drag(fx dx, int64_t now)
+{
+    if (!scratch_.px)
+        return;
+    if (!motion_.dragging()) {
+        if (motion_.active(now))
+            land();
+        pivot_prepare(now);
+    }
+    motion_.drag(dx);
+    dirty_ = true;
+}
+
+void SvcPage::pivot_release(int64_t now)
+{
+    if (!motion_.dragging())
+        return;
+    motion_.release(now);
+    dirty_ = true;
+}
+
+uint64_t SvcPage::pane_stamp() const
+{
+    const ListView& p = panes_[pivot_];
+    return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)rows_[pivot_].count(), (uint64_t)p.offset(), tiles_.rev()});
+}
+
+void SvcPage::draw_motion(Canvas& c, int64_t now)
+{
+    Rect area = content_rect();
+    Rect band = motion_.in_band(area, now, pane_stamp());
+    if (!band.empty()) {
+        Canvas sc(scratch_);
+        sc.set_clip(band);
+        if (mode_ != Mode::Hub)
+            sc.ground(band, tok::color_bg);
+        bool keep = retry_;
+        retry_ = false;
+        uint32_t owed = fonts_.owed_epoch();
+        fonts_.begin_frame(-1);
+        draw_content(sc, now, false);
+        fonts_.begin_frame(kGlyphCap);
+        motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
+        retry_ = keep || retry_;
+    }
+    Rect keep = c.clip();
+    c.set_clip(area.intersect(keep));
+    if (mode_ == Mode::Hub)
+        page_ground(c, area);
+    else
+        c.ground(area, tok::color_bg);
+    motion_.compose(c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now);
+    c.set_clip(keep);
 }
 
 bool SvcPage::tracks(std::vector<SvcRow>& out, uint32_t& start) const
@@ -1073,16 +1154,23 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         draw_rings(c, hide_focus);
     }
     c.set_clip(content_rect());
-    draw_content(c, now, hide_focus);
+    if (motion_.active(now))
+        draw_motion(c, now);
+    else
+        draw_content(c, now, hide_focus);
     drawn_off_ = pane().offset();
     c.set_clip(kScreen);
     drawn_at_ = now;
-    dirty_ = retry_ || chrome_.moving(now);
+    dirty_ = retry_ || motion_.active(now) || chrome_.moving(now);
 }
 
 DetailPage::Act SvcPage::event(const Event& e, int64_t now)
 {
     if (!shown())
+        return Act::None;
+    if (motion_.lands(e, now))
+        land();
+    if (motion_.active(now))
         return Act::None;
     ListView& p = pane();
     int n = p.model() ? p.model()->count() : 0;

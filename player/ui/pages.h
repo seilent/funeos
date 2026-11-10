@@ -172,7 +172,17 @@ public:
     void set_pivot(int p);
     void switch_pivot(int p, int64_t now);
     void land();
-    void set_scratch(Surface s) { scratch_ = s; }
+    void set_scratch(Surface s, Surface leave = {})
+    {
+        scratch_ = s;
+        motion_.set_panes(s, leave);
+    }
+    void pivot_prepare(int64_t now);
+    void pivot_drag(fx dx, int64_t now);
+    void pivot_release(int64_t now);
+    void pivot_drop() { land(); }
+    uint64_t pane_stamp() const;
+    PivotMotion& pivot_motion() { return motion_; }
     bool row_target(Kind& k, uint32_t& index) const;
     bool svc_target(uint64_t& id) const;
     void reset_presses() override
@@ -193,6 +203,7 @@ protected:
 private:
     void load(const Marks* m, const std::vector<uint32_t>& newest, const SvcRecent& svc);
     void draw_motion(Canvas& c, int64_t now);
+    void leave(int64_t now);
 
     Chrome chrome_;
     PivotMotion motion_;

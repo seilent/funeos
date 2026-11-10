@@ -63,6 +63,8 @@ void EqPage::switch_pivot(int p, int64_t now)
     p = std::clamp(p, 0, kEqOutputs - 1);
     if (p == pivot_)
         return;
+    fx from = motion_.dragging() ? motion_.offset() : 0;
+    bool ready = scratch_.px && motion_.prepared(pane_stamp());
     panes_[pivot_].close(now);
     panes_[p].reset(now);
     if (!scratch_.px) {
@@ -73,7 +75,19 @@ void EqPage::switch_pivot(int p, int64_t now)
         return;
     }
     land();
-    Canvas sc(scratch_);
+    if (!ready)
+        leave(now);
+    int dir = p > pivot_ ? 1 : -1;
+    pivot_ = p;
+    fade_.show(now);
+    chrome().switch_to(p, now);
+    motion_.begin(now, dir, from);
+    dirty_ = true;
+}
+
+void EqPage::leave(int64_t now)
+{
+    Canvas sc(motion_.out());
     Rect area = content_rect();
     sc.set_clip(area);
     page_ground(sc, area);
@@ -82,12 +96,40 @@ void EqPage::switch_pivot(int p, int64_t now)
     fonts_.begin_frame(kGlyphCap);
     from_pivot_ = pivot_;
     from_thumb_ = thumb(now);
-    int dir = p > pivot_ ? 1 : -1;
-    pivot_ = p;
-    fade_.show(now);
-    chrome().switch_to(p, now, dir);
-    motion_.begin(now, dir);
+    motion_.prepare(pane_stamp());
+}
+
+void EqPage::pivot_prepare(int64_t now)
+{
+    if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
+        leave(now);
+}
+
+void EqPage::pivot_drag(fx dx, int64_t now)
+{
+    if (!scratch_.px)
+        return;
+    if (!motion_.dragging()) {
+        if (motion_.active(now))
+            land();
+        pivot_prepare(now);
+    }
+    motion_.drag(dx);
     dirty_ = true;
+}
+
+void EqPage::pivot_release(int64_t now)
+{
+    if (!motion_.dragging())
+        return;
+    motion_.release(now);
+    dirty_ = true;
+}
+
+uint64_t EqPage::pane_stamp() const
+{
+    const ListView& l = pane();
+    return stamp_mix({l.gen(), (uint64_t)pivot_, (uint64_t)l.offset()});
 }
 
 void EqPage::cancel_touch()
@@ -99,16 +141,16 @@ void EqPage::cancel_touch()
 void EqPage::draw_motion(Canvas& c, int64_t now)
 {
     Rect area = content_rect();
-    if (motion_.needs_in(now)) {
+    Rect band = motion_.in_band(area, now, pane_stamp());
+    if (!band.empty()) {
         Canvas sc(scratch_);
-        sc.set_clip(area);
-        page_ground(sc, area);
+        sc.set_clip(band);
+        page_ground(sc, band);
         uint32_t owed = fonts_.owed_epoch();
         fonts_.begin_frame(-1);
         bool ok = eq_pane().draw_content(sc, now, false);
         fonts_.begin_frame(kGlyphCap);
-        if (ok && fonts_.owed_epoch() == owed)
-            motion_.set_in_ready();
+        motion_.band_done(band, area, ok && fonts_.owed_epoch() == owed);
         retry_ = retry_ || !ok;
     }
     Rect keep = c.clip();
@@ -116,7 +158,7 @@ void EqPage::draw_motion(Canvas& c, int64_t now)
     page_ground(c, area);
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_].list();
     if (p.model() && p.model()->count())
-        motion_.compose(scratch_, c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now);
+        motion_.compose(c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now);
     c.set_clip(keep);
 }
 

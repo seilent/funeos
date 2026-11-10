@@ -27,7 +27,9 @@ class HubPage {
 public:
     enum class Form : uint8_t { Hub, Park, Working, Progress, Page };
 
-    explicit HubPage(Fonts& f) : fonts_(f) {}
+    explicit HubPage(Fonts& f) : fonts_(f) { motion_.set_panes(scratch_.surface(), page_.surface()); }
+    HubPage(const HubPage&) = delete;
+    HubPage& operator=(const HubPage&) = delete;
     void park(const std::string& line);
     void working(const std::string& line);
     void hub(const std::string& line, const std::vector<Item>& items, int focus);
@@ -129,6 +131,9 @@ private:
     int sub_hit(fx x, fx y) const;
     bool head_hit(fx x, fx y) const;
     void land();
+    void leave(int64_t now);
+    uint64_t pane_stamp() const;
+    int pivot_drag(const Event& e, int64_t now);
     void cancel_touch();
     void flash(int item, int64_t now);
     void keep_in_view(Scroll& sc, int k, fx view, int64_t now);
@@ -172,6 +177,7 @@ private:
     std::vector<int> ink_x0_, ink_x1_;
     int under_draws_ = 0, row_draws_ = 0;
     int64_t flash_until_ = -1, frame_at_ = -1;
+    uint64_t gen_ = 0;
     Scroll scroll_{ScrollKind::List}, sub_scroll_{ScrollKind::List};
     Pivot scroll_pivot_ = Pivot::Boot;
     Velocity vel_;

@@ -107,7 +107,23 @@ public:
     int pivot() const { return pivot_; }
     int pivots() const { return chrome_.pivots(); }
     void switch_pivot(int p, int64_t now);
-    void land() { chrome_.land(); }
+    void land()
+    {
+        motion_.end();
+        chrome_.land();
+        dirty_ = true;
+    }
+    void set_scratch(Surface s, Surface leave = {})
+    {
+        scratch_ = s;
+        motion_.set_panes(s, leave);
+    }
+    void pivot_prepare(int64_t now);
+    void pivot_drag(fx dx, int64_t now);
+    void pivot_release(int64_t now);
+    void pivot_drop() { land(); }
+    uint64_t pane_stamp() const;
+    PivotMotion& pivot_motion() { return motion_; }
     const SvcFeed& feed() const;
     const SvcRows& rows() const { return rows_[pivot_]; }
     const std::string& header() const { return header_; }
@@ -123,7 +139,10 @@ public:
     void set_bottom(fx b) override;
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
-    bool idle(int64_t now) const override { return DetailPage::idle(now) && !chrome_.moving(now); }
+    bool idle(int64_t now) const override
+    {
+        return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now);
+    }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
@@ -155,6 +174,8 @@ private:
     void draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, bool frame);
     void draw_rings(Canvas& c, bool hide_focus);
     void draw_rows(Canvas& c, int64_t now, bool hide_focus);
+    void draw_motion(Canvas& c, int64_t now);
+    void leave(int64_t now);
 
     Mode mode_;
     SvcSend* send_ = nullptr;
@@ -162,6 +183,8 @@ private:
     std::vector<std::string> labels_;
     std::vector<std::string> nodes_;
     Chrome chrome_;
+    PivotMotion motion_;
+    Surface scratch_;
     std::vector<std::vector<Level>> levels_;
     SvcRows rows_[kPivotsMax];
     ListView panes_[kPivotsMax];

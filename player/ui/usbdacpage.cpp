@@ -54,6 +54,7 @@ void UsbDacPage::set_eq_output(int out, int64_t now)
     eq_out_ = out;
     if (eqs_ && eq_.output() % kEqOutputs != out) {
         eq_.open(eqs_, out, now);
+        rev_++;
         dirty_ = true;
     }
 }
@@ -114,8 +115,10 @@ void UsbDacPage::build(int64_t now)
     } else {
         state = s_.configured ? "connected" : "disconnected";
     }
-    if (name != name_ || state != state_)
+    if (name != name_ || state != state_) {
+        rev_++;
         dirty_ = true;
+    }
     name_ = name;
     state_ = state;
     swap(state_, now);
@@ -142,6 +145,7 @@ void UsbDacPage::set_rows(const std::vector<SRow>& rows)
             focus_ = (int)i;
     prev_focus_ = -1;
     mix_.set(kOne);
+    rev_++;
     dirty_ = true;
 }
 
@@ -158,6 +162,7 @@ bool UsbDacPage::focus_on(Act a)
                 focus_ = (int)i;
                 prev_focus_ = -1;
                 mix_.set(kOne);
+                rev_++;
                 dirty_ = true;
             }
             return true;
@@ -172,6 +177,7 @@ void UsbDacPage::move_row(int to, int64_t now)
     prev_focus_ = focus_;
     focus_ = to;
     mix_.run(now, 0, kOne, ms_of(tok::motion_focusAlpha), Curve::Linear);
+    rev_++;
     dirty_ = true;
 }
 
@@ -213,6 +219,8 @@ void UsbDacPage::switch_pivot(int p, int64_t now)
     p = std::clamp(p, 0, chrome_.pivots() - 1);
     if (p == pivot_)
         return;
+    fx from = motion_.dragging() ? motion_.offset() : 0;
+    bool ready = scratch_.px && motion_.prepared(pane_stamp());
     cancel_touch();
     if (pivot_ == Eq)
         eq_.close(now);
@@ -226,7 +234,19 @@ void UsbDacPage::switch_pivot(int p, int64_t now)
         return;
     }
     land();
-    Canvas sc(scratch_);
+    if (!ready)
+        leave(now);
+    int dir = p > pivot_ ? 1 : -1;
+    pivot_ = p;
+    fade_.show(now);
+    chrome_.switch_to(p, now);
+    motion_.begin(now, dir, from);
+    dirty_ = true;
+}
+
+void UsbDacPage::leave(int64_t now)
+{
+    Canvas sc(motion_.out());
     Rect area = content_rect();
     sc.set_clip(area);
     page_ground(sc, area);
@@ -234,12 +254,40 @@ void UsbDacPage::switch_pivot(int p, int64_t now)
     draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
     from_thumb_ = thumb(now);
-    int dir = p > pivot_ ? 1 : -1;
-    pivot_ = p;
-    fade_.show(now);
-    chrome_.switch_to(p, now, dir);
-    motion_.begin(now, dir);
+    motion_.prepare(pane_stamp());
+}
+
+void UsbDacPage::pivot_prepare(int64_t now)
+{
+    if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
+        leave(now);
+}
+
+void UsbDacPage::pivot_drag(fx dx, int64_t now)
+{
+    if (!scratch_.px)
+        return;
+    if (!motion_.dragging()) {
+        if (motion_.active(now))
+            land();
+        pivot_prepare(now);
+    }
+    motion_.drag(dx);
     dirty_ = true;
+}
+
+void UsbDacPage::pivot_release(int64_t now)
+{
+    if (!motion_.dragging())
+        return;
+    motion_.release(now);
+    dirty_ = true;
+}
+
+uint64_t UsbDacPage::pane_stamp() const
+{
+    const ListView& l = eq_.list();
+    return stamp_mix({rev_, (uint64_t)pivot_, l.gen(), (uint64_t)l.offset()});
 }
 
 void UsbDacPage::draw_host(Canvas& c, int64_t now)
@@ -289,24 +337,24 @@ void UsbDacPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 void UsbDacPage::draw_motion(Canvas& c, int64_t now)
 {
     Rect area = content_rect();
-    if (motion_.needs_in(now)) {
+    Rect band = motion_.in_band(area, now, pane_stamp());
+    if (!band.empty()) {
         Canvas sc(scratch_);
-        sc.set_clip(area);
-        page_ground(sc, area);
+        sc.set_clip(band);
+        page_ground(sc, band);
         bool keep = retry_;
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
         fonts_.begin_frame(-1);
         draw_content(sc, now, false);
         fonts_.begin_frame(kGlyphCap);
-        if (!retry_ && fonts_.owed_epoch() == owed)
-            motion_.set_in_ready();
+        motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
     }
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     page_ground(c, area);
-    motion_.compose(scratch_, c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now);
+    motion_.compose(c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now);
     c.set_clip(keep);
 }
 

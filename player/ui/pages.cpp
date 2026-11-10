@@ -583,22 +583,64 @@ void HistoryPage::switch_pivot(int p, int64_t now)
         fade_.show(now);
         return;
     }
+    fx from = motion_.dragging() ? motion_.offset() : 0;
+    bool ready = motion_.prepared(pane_stamp());
     land();
     pane().reset_presses();
-    Canvas sc(scratch_);
+    if (!ready)
+        leave(now);
+    int dir = p > pivot_ ? 1 : -1;
+    panes_[pivot_].scroll().land();
+    pivot_ = p;
+    fade_.show(now);
+    chrome_.switch_to(p, now);
+    motion_.begin(now, dir, from);
+    dirty_ = true;
+}
+
+void HistoryPage::leave(int64_t now)
+{
+    Canvas sc(motion_.out());
     sc.set_clip(content_rect());
     fonts_.begin_frame(-1);
     draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
     from_pivot_ = pivot_;
     from_thumb_ = thumb(now);
-    int dir = p > pivot_ ? 1 : -1;
-    panes_[pivot_].scroll().land();
-    pivot_ = p;
-    fade_.show(now);
-    chrome_.switch_to(p, now, dir);
-    motion_.begin(now, dir);
+    motion_.prepare(pane_stamp());
+}
+
+void HistoryPage::pivot_prepare(int64_t now)
+{
+    if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
+        leave(now);
+}
+
+void HistoryPage::pivot_drag(fx dx, int64_t now)
+{
+    if (!scratch_.px)
+        return;
+    if (!motion_.dragging()) {
+        if (motion_.active(now))
+            land();
+        pivot_prepare(now);
+    }
+    motion_.drag(dx);
     dirty_ = true;
+}
+
+void HistoryPage::pivot_release(int64_t now)
+{
+    if (!motion_.dragging())
+        return;
+    motion_.release(now);
+    dirty_ = true;
+}
+
+uint64_t HistoryPage::pane_stamp() const
+{
+    const ListView& p = panes_[pivot_];
+    return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)p.offset(), tiles_.rev()});
 }
 
 void HistoryPage::land()
@@ -623,17 +665,17 @@ void HistoryPage::set_pivot(int p)
 void HistoryPage::draw_motion(Canvas& c, int64_t now)
 {
     Rect area = content_rect();
-    if (motion_.needs_in(now)) {
+    Rect band = motion_.in_band(area, now, pane_stamp());
+    if (!band.empty()) {
         Canvas sc(scratch_);
-        sc.set_clip(area);
+        sc.set_clip(band);
         bool keep = retry_;
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
         fonts_.begin_frame(-1);
         draw_content(sc, now, false);
         fonts_.begin_frame(kGlyphCap);
-        if (!retry_ && fonts_.owed_epoch() == owed)
-            motion_.set_in_ready();
+        motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
     }
     Rect keep = c.clip();
@@ -641,9 +683,9 @@ void HistoryPage::draw_motion(Canvas& c, int64_t now)
     page_ground(c, area);
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
     if (p.model() && p.model()->count())
-        motion_.compose(scratch_, c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now);
+        motion_.compose(c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now);
     else if (status_.empty() && ready_)
-        motion_.compose(scratch_, c, area, p.top(), p.pitch(), 0, 0, 0, now);
+        motion_.compose(c, area, p.top(), p.pitch(), 0, 0, 0, now);
     c.set_clip(keep);
 }
 

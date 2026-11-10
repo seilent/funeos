@@ -78,6 +78,7 @@ void HubPage::working(const std::string& line)
 
 void HubPage::hub(const std::string& line, const std::vector<Item>& items, int focus)
 {
+    gen_++;
     bool same = form_ == Form::Hub && items.size() == items_.size() &&
                 std::equal(items.begin(), items.end(), items_.begin(),
                            [](const Item& a, const Item& b) { return a.row == b.row; });
@@ -542,7 +543,10 @@ bool HubPage::band_rows(int64_t now, int64_t was, std::vector<int>& rows) const
 bool HubPage::ends(int64_t now) const
 {
     const Tween& m = form_ == Form::Page ? sub_mix_ : mix_;
-    return frame_at_ >= 0 && ((!m.done(frame_at_) && m.done(now)) || (glow_.moving(frame_at_) && !glow_.moving(now)));
+    return frame_at_ >= 0 && ((!m.done(frame_at_) && m.done(now)) || (glow_.moving(frame_at_) && !glow_.moving(now)) ||
+                              (motion_.active(frame_at_) && !motion_.active(now)) ||
+                              (chrome_.moving(frame_at_) && !chrome_.moving(now)) ||
+                              (moving(frame_at_) && !moving(now)));
 }
 
 Rect HubPage::layer_ink()
@@ -630,6 +634,10 @@ void HubPage::cancel_touch()
         scroll_.end_drag();
         sub_scroll_.end_drag();
     }
+    if (motion_.dragging()) {
+        motion_.end();
+        dirty_ = true;
+    }
     drag_ = false;
     flash_until_ = -1;
     down_ = head_down_ = false;
@@ -645,16 +653,14 @@ bool HubPage::switch_pivot(Pivot p, int64_t now)
         return false;
     if (p == active_)
         return true;
+    fx carried = motion_.dragging() ? motion_.offset() : 0;
+    bool ready = motion_.prepared(pane_stamp());
     land();
+    if (!ready)
+        leave(now);
     int from = (int)(std::find(shown_.begin(), shown_.end(), active_) - shown_.begin());
     int to = (int)(std::find(shown_.begin(), shown_.end(), p) - shown_.begin());
     int dir = to > from ? 1 : -1;
-    Canvas sc(scratch_.surface());
-    sc.set_clip(lay().content);
-    fonts_.begin_frame(-1);
-    page_ground(sc, lay().content);
-    draw_content(sc, active_, now);
-    bands(active_, out_tops_, out_heights_);
     active_ = p;
     std::vector<int> l = shown_items(p);
     if (!l.empty()) {
@@ -665,10 +671,44 @@ bool HubPage::switch_pivot(Pivot p, int64_t now)
     }
     scroll_to_focus();
     cancel_touch();
-    chrome_.switch_to(to, now, dir);
-    motion_.begin(now, dir);
+    chrome_.switch_to(to, now);
+    motion_.begin(now, dir, carried);
     dirty_ = true;
     return true;
+}
+
+void HubPage::leave(int64_t now)
+{
+    Canvas pc(page_.surface());
+    pc.set_clip(lay().content);
+    fonts_.begin_frame(-1);
+    page_ground(pc, lay().content);
+    draw_content(pc, active_, now);
+    bands(active_, out_tops_, out_heights_);
+    motion_.prepare(pane_stamp());
+}
+
+uint64_t HubPage::pane_stamp() const
+{
+    return stamp_mix({gen_, (uint64_t)active_, (uint64_t)off(active_), (uint64_t)focus_});
+}
+
+int HubPage::pivot_drag(const Event& e, int64_t now)
+{
+    if (e.kind == Ev::TouchMove) {
+        swipe_.move(e.x, e.y, e.ms);
+        motion_.drag(e.x - swipe_.origin_x());
+        return -1;
+    }
+    Swipe s = swipe_.up(e.x, e.y, e.ms, e.bare_lift);
+    auto it = std::find(shown_.begin(), shown_.end(), active_);
+    int at = (int)(it - shown_.begin()) + (s == Swipe::Left ? 1 : -1);
+    bool turn = (s == Swipe::Left || s == Swipe::Right) && it != shown_.end() && at >= 0 && at < (int)shown_.size();
+    if (!turn || !switch_pivot(shown_[(size_t)at], now)) {
+        motion_.release(now);
+        cancel_touch();
+    }
+    return -1;
 }
 
 void HubPage::step_focus(int dir, int64_t now)
@@ -766,6 +806,7 @@ void HubPage::open_page(const std::string& word, const std::vector<Item>& rows, 
     cancel_touch();
     Side a = row_side(from);
     fonts_.begin_frame(-1);
+    gen_++;
     Canvas lc(page_.surface());
     lc.set_clip(lay().screen);
     page_ground(lc, lay().screen);
@@ -806,6 +847,7 @@ bool HubPage::back(int64_t now)
             from = (int)i;
     Side a = head_side();
     fonts_.begin_frame(-1);
+    gen_++;
     Canvas lc(page_.surface());
     lc.set_clip(lay().screen);
     page_ground(lc, lay().screen);
@@ -882,8 +924,13 @@ int HubPage::event(const Event& e, int64_t now)
         return -1;
     }
     limits();
-    if (form_ == Form::Hub && motion_.lands(e, now))
+    if (motion_.dragging() && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp))
+        return pivot_drag(e, now);
+    if (form_ == Form::Hub && motion_.lands(e, now)) {
+        if (motion_.dragging())
+            cancel_touch();
         land();
+    }
     if (motion_.active(now)) {
         cancel_touch();
         return -1;
@@ -920,6 +967,9 @@ int HubPage::event(const Event& e, int64_t now)
                 warm_dialog(down_item_);
                 dirty_ = true;
             }
+            int pv = page ? -1 : chrome_.pivot_hit(e.x, e.y);
+            if (pv >= 0 && shown_[(size_t)pv] != active_ && !motion_.prepared(pane_stamp()))
+                leave(now);
         }
         return -1;
     }
@@ -935,6 +985,16 @@ int HubPage::event(const Event& e, int64_t now)
         }
         if (!over_)
             swipe_.move(e.x, e.y, e.ms);
+        if (!page && !over_ && swipe_.state() == Gesture::State::Horizontal) {
+            swipe_.keep();
+            if (glow_.off())
+                dirty_ = true;
+            down_item_ = -1;
+            if (!motion_.prepared(pane_stamp()))
+                leave(now);
+            motion_.drag(e.x - swipe_.origin_x());
+            return -1;
+        }
         if (!touch_tap(down_x_, down_y_, e.x, e.y)) {
             if (glow_.off())
                 dirty_ = true;
@@ -1276,20 +1336,24 @@ void HubPage::draw_page(Canvas& c, int64_t now)
         c.set_clip(keep);
         return;
     }
-    if (motion_.needs_in(now)) {
+    Rect band = motion_.in_band(area, now, pane_stamp());
+    if (!band.empty()) {
         Canvas sc(scratch_.surface());
-        sc.set_clip(area);
-        page_ground(sc, area);
+        sc.set_clip(band);
+        page_ground(sc, band);
+        bool was = dirty_;
+        dirty_ = false;
         draw_content(sc, active_, now);
-        bands(active_, in_tops_, in_heights_);
-        motion_.set_in_ready();
+        motion_.band_done(band, area, !dirty_);
+        dirty_ = was || dirty_;
+        if (band.y0 == area.y0)
+            bands(active_, in_tops_, in_heights_);
     }
     bool in = motion_.entering(now);
     const std::vector<fx>& tops = in ? in_tops_ : out_tops_;
     const std::vector<fx>& heights = in ? in_heights_ : out_heights_;
     if (!tops.empty())
-        motion_.compose(scratch_.surface(), c, area, lay().hub_top, tops, heights, 0, 0, (int)tops.size() - 1,
-                        now);
+        motion_.compose(c, area, lay().hub_top, tops, heights, 0, 0, (int)tops.size() - 1, now);
     c.set_clip(keep);
 }
 
@@ -1463,6 +1527,7 @@ void HubPage::frame(int64_t now, Presenter& p)
         bool live = !mix_.done(now) || !sub_mix_.done(now) || glow_.moving(now) || scroll_.moving() ||
                     sub_scroll_.moving();
         if (banded && page_base_) {
+            gen_++;
             Canvas pc(page_.surface());
             draw_bands(pc);
             for (int i : band) {
@@ -1471,6 +1536,7 @@ void HubPage::frame(int64_t now, Presenter& p)
             }
             page_ok_ = !live && !dirty_;
         } else if (redo || live || scrolled || !page_ok_) {
+            gen_++;
             Canvas pc(page_.surface());
             draw_page(pc, now);
             ground_row_.clear();

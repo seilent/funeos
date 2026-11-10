@@ -246,7 +246,17 @@ public:
         for (ListView& p : panes_)
             tiles_.leave(&p);
     }
-    void set_scratch(Surface s) { scratch_ = s; }
+    void set_scratch(Surface s, Surface leave = {})
+    {
+        scratch_ = s;
+        motion_.set_panes(s, leave);
+    }
+    void pivot_prepare(int64_t now);
+    void pivot_drag(fx dx, int64_t now);
+    void pivot_release(int64_t now);
+    void pivot_drop() { land(); }
+    uint64_t pane_stamp() const;
+    PivotMotion& pivot_motion() { return motion_; }
     bool idle(int64_t now) const override { return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now); }
     bool on_rings() const { return on_rings_; }
     int ring() const { return ring_; }
@@ -324,6 +334,7 @@ private:
                         uint32_t hidden);
     Act activate();
     void draw_motion(Canvas& c, int64_t now);
+    void leave(int64_t now);
 
     Chrome chrome_;
     PivotMotion motion_;

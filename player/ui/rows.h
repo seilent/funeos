@@ -1,4 +1,5 @@
 #pragma once
+#include <initializer_list>
 #include <string>
 #include <vector>
 
@@ -9,6 +10,7 @@
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
 #include "list.h"
+#include "palette.h"
 #include "roles.h"
 #include "scrollbar.h"
 
@@ -34,7 +36,7 @@ public:
         active_ = from_active_ = i;
         at_ = -1000000;
     }
-    void switch_to(int i, int64_t now, int dir);
+    void switch_to(int i, int64_t now);
     bool moving(int64_t now) const;
     void land() { at_ = -1000000; }
     int header_w64() const { return header_w64_[(int)case_]; }
@@ -109,39 +111,79 @@ private:
     Case case_ = role::pageHeader.tcase;
     Weight weight_ = role::pageHeader.weight;
     fx header_x_ = tok::page_headerX, header_alpha_ = role::pageHeader.alpha;
-    int active_ = 0, from_active_ = 0, dir_ = 1;
+    int active_ = 0, from_active_ = 0;
     int64_t at_ = -1000000, press_at_ = -1000000;
     int press_ = kNoPress;
     bool up_ = false;
 };
 
+uint64_t stamp_mix(std::initializer_list<uint64_t> parts);
+
 class PivotMotion {
 public:
-    void begin(int64_t now, int dir);
-    void end() { at_ = -1; }
+    static constexpr int kBands = 4;
+
+    void set_panes(Surface in, Surface out)
+    {
+        in_ = in;
+        out_ = out.px ? out : in;
+        in_ser_ = out_ser_ = 0;
+    }
+    const Surface& in() const { return in_; }
+    const Surface& out() const { return out_; }
+    bool split() const { return out_.px != in_.px; }
+    void prepare(uint64_t stamp)
+    {
+        out_ready_ = true;
+        out_stamp_ = stamp;
+        wrote(false);
+    }
+    bool prepared(uint64_t stamp) const { return out_ready_ && out_stamp_ == stamp; }
+    void drag(fx dx)
+    {
+        drag_ = true;
+        at_ = back_ = -1;
+        off_ = dx;
+    }
+    bool dragging() const { return drag_; }
+    fx offset() const { return off_; }
+    void begin(int64_t now, int dir, fx from = 0);
+    void release(int64_t now);
+    void end();
     bool active(int64_t now) const;
+    bool switching(int64_t now) const { return at_ >= 0 && active(now); }
     bool entering(int64_t now) const;
     bool lands(const Event& e, int64_t now) const
     {
         return active(now) && e.kind != Ev::TouchMove && e.kind != Ev::TouchUp;
     }
-    bool needs_in(int64_t now) const { return entering(now) && !in_ready_; }
-    void set_in_ready() { in_ready_ = true; }
-    void clear_in_ready() { in_ready_ = false; }
-    fx alpha(int64_t now, int row) const;
+    Rect in_band(Rect area, int64_t now, uint64_t stamp);
+    void band_done(Rect band, Rect area, bool ok);
+    bool in_ready() const { return in_ready_; }
+    void restage()
+    {
+        in_done_ = 0;
+        in_ready_ = in_final_ = false;
+        wrote(true);
+    }
+    fx alpha(int64_t now) const;
+    int dx(int64_t now) const;
     Thumb thumb(const Thumb& out, const Thumb& in, int64_t now) const;
-    void compose(const Surface& layer, Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last,
-                 int64_t now) const;
-    void compose(const Surface& layer, Canvas& c, Rect area, pos64 top, const std::vector<fx>& tops,
-                 const std::vector<fx>& heights, pos64 off, int first, int last, int64_t now) const;
+    void compose(Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last, int64_t now) const;
+    void compose(Canvas& c, Rect area, pos64 top, const std::vector<fx>& tops, const std::vector<fx>& heights,
+                 pos64 off, int first, int last, int64_t now) const;
 
 private:
-    void blend_row(const Surface& layer, Canvas& c, Rect clip, pos64 y, fx h, int row, int64_t now) const;
-    int64_t in_ms(int64_t now, int row) const;
+    void blend_row(Canvas& c, Rect clip, pos64 y, fx h, int64_t now) const;
 
-    int64_t at_ = -1;
-    int dir_ = 1;
-    bool in_ready_ = false;
+    Surface in_, out_;
+    int64_t at_ = -1, back_ = -1;
+    int dir_ = 1, in_done_ = 0;
+    fx off_ = 0, from_ = 0;
+    uint64_t out_stamp_ = 0, in_stamp_ = 0;
+    uint32_t in_ser_ = 0, out_ser_ = 0;
+    mutable uint32_t band_rows_ = 0, ground_rows_ = 0, extent_scans_ = 0;
+    bool drag_ = false, in_ready_ = false, in_final_ = false, out_ready_ = false, plain_ = false;
 };
 
 int row_title_x64(Fonts& f, const Row& r, bool ring);

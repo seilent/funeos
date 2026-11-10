@@ -531,6 +531,7 @@ kb.cursorW 2 u
 kb.keyW 50.5 u
 kb.keyH 79.25 u
 kb.top 61 u
+kb.toggleLandW 51 u
 glyphBox 32 u
 glyphStroke 4 u
 ringStrokeFocused 4 u

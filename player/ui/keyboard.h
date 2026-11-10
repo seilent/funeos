@@ -43,6 +43,7 @@ public:
 
     void open(KbRequest r);
     void close();
+    void set_canvas(fx w, fx h);
     bool active() const { return open_; }
     const KbRequest& request() const { return req_; }
     const std::string& text() const { return text_; }
@@ -79,10 +80,18 @@ public:
 
 private:
     fx bottom_ = tok::canvasH, lift_ = 0;
+    fx canvas_w_ = tok::canvasW, canvas_h_ = tok::canvasH;
+    bool canvas_set_ = false;
+    struct Grid {
+        fx x, y, kw, kh;
+    };
     enum Petal { PetalOff, PetalTouch, PetalKnob };
     std::string label(int code) const;
     bool password() const { return req_.kind == KbKind::Password; }
     bool number() const { return req_.kind == KbKind::Number; }
+    bool land() const { return canvas_w_ > canvas_h_; }
+    Grid grid() const;
+    Key field_key() const;
     Key toggle_key() const;
     int hit(fx x, fx y) const;
     void type(uint32_t c);

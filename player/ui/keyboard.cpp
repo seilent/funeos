@@ -133,6 +133,10 @@ uint32_t kb_mark(uint32_t c)
 void Keyboard::open(KbRequest r)
 {
     Scope scope(Fit::Kept, "kbd");
+    if (!canvas_set_) {
+        canvas_w_ = canvas_w();
+        canvas_h_ = canvas_h();
+    }
     req_ = std::move(r);
     text_ = req_.initial;
     while (text_.size() > req_.max)
@@ -158,6 +162,13 @@ void Keyboard::close()
     Scope scope(Fit::Kept, "kbd");
     open_ = false;
     cancel_touch();
+}
+
+void Keyboard::set_canvas(fx w, fx h)
+{
+    canvas_w_ = w;
+    canvas_h_ = h;
+    canvas_set_ = true;
 }
 
 void Keyboard::cancel_touch()
@@ -186,19 +197,39 @@ std::vector<Keyboard::Key> Keyboard::keys() const
             slots.push_back({Point, 2, 3, 1});
     }
     std::vector<Key> out;
-    fx kh = std::min<fx>(tok::kb_keyH, (bottom_ + lift_ - tok::edge - tok::kb_top - 3 * tok::qpGutter) / 4);
+    Grid g = grid();
     for (const Slot& sl : slots) {
-        fx x = tok::edge + sl.col * (tok::kb_keyW + tok::qpGutter);
-        fx y = tok::kb_top - lift_ + sl.row * (kh + tok::qpGutter);
-        out.push_back({sl.code, x, y, sl.cols * tok::kb_keyW + (sl.cols - 1) * tok::qpGutter,
-                       sl.rows * kh + (sl.rows - 1) * tok::qpGutter});
+        fx x = g.x + sl.col * (g.kw + tok::qpGutter);
+        fx y = g.y + sl.row * (g.kh + tok::qpGutter);
+        out.push_back({sl.code, x, y, sl.cols * g.kw + (sl.cols - 1) * tok::qpGutter,
+                       sl.rows * g.kh + (sl.rows - 1) * tok::qpGutter});
     }
     return out;
 }
 
+Keyboard::Grid Keyboard::grid() const
+{
+    if (land()) {
+        fx k = (canvas_h_ - 2 * tok::edge - 3 * tok::qpGutter) / 4;
+        return {canvas_w_ - tok::edge - 4 * k - 3 * tok::qpGutter, tok::edge, k, k};
+    }
+    return {tok::edge, tok::kb_top - lift_, tok::kb_keyW,
+            std::min<fx>(tok::kb_keyH, (bottom_ + lift_ - tok::edge - tok::kb_top - 3 * tok::qpGutter) / 4)};
+}
+
+Keyboard::Key Keyboard::field_key() const
+{
+    if (land())
+        return {kNoKey, tok::edge, tok::kb_fieldTop,
+                grid().x - (tok::kb_top - tok::kb_fieldTop - tok::kb_fieldH) - tok::edge, tok::kb_fieldH};
+    return {kNoKey, tok::edge, tok::kb_fieldTop - lift_, canvas_w_ - 2 * tok::edge, tok::kb_fieldH};
+}
+
 Keyboard::Key Keyboard::toggle_key() const
 {
-    return {Toggle, tok::canvasW - tok::edge - tok::kb_keyW, tok::kb_fieldTop - lift_, tok::kb_keyW, tok::kb_fieldH};
+    Key f = field_key();
+    fx w = land() ? tok::kb_toggleLandW : tok::kb_keyW;
+    return {Toggle, f.x + f.w - w, f.y, w, f.h};
 }
 
 bool Keyboard::center(int code, fx& x, fx& y) const
@@ -490,8 +521,8 @@ std::vector<Keyboard::Cell> Keyboard::petal_cells() const
     auto snap = [](fx over, fx pitch) {
         return over > tok::edge ? (fx)(((int64_t)over + pitch - 1) / pitch * pitch) : 0;
     };
-    fx dx = snap(-x0, sx) - snap(x1 - tok::canvasW, sx);
-    fx dy = snap(-y0, sy) - snap(y1 - bottom_, sy);
+    fx dx = snap(-x0, sx) - snap(x1 - canvas_w_, sx);
+    fx dy = snap(-y0, sy) - snap(y1 - (land() ? canvas_h_ : bottom_), sy);
     for (Cell& c : out) {
         c.k.x += dx;
         c.k.y += dy;
@@ -558,16 +589,16 @@ void Keyboard::draw_key(Canvas& c, Fonts& f, const Key& k, bool bare)
 
 void Keyboard::draw_field(Canvas& c, Fonts& f, bool bare)
 {
-    fx top = tok::kb_fieldTop - lift_;
-    int x0 = px(tok::edge), x1 = kPortraitW - px(tok::edge), y0 = px(top), y1 = px(top + tok::kb_fieldH);
-    Rect field{x0, y0, x1, y1};
+    Key fk = field_key();
+    Rect field = px_rect(fk);
+    int x0 = field.x0, x1 = field.x1, y0 = field.y0, y1 = field.y1;
     border(c, field, px(tok::kb_fieldBorder), tok::color_border, alpha256(tok::alpha_full));
     if (bare)
         return;
     TextStyle ts = kept_text(role::listPrimary).style();
     ts.tcase = Case::Mixed;
     int pad = px(tok::kb_fieldPad);
-    int box_top = px(top + tok::kb_fieldPad), base = box_top + f.ascent(ts.px);
+    int box_top = px(fk.y + tok::kb_fieldPad), base = box_top + f.ascent(ts.px);
     int right = x1 - pad;
     const char* word = password()                       ? (hidden_ ? "show" : "hide")
                        : number() && !req_.unit.empty() ? req_.unit.c_str()
@@ -652,8 +683,7 @@ bool Keyboard::secret(Rect& r) const
     Scope scope(Fit::Kept, "kbd");
     if (!password() || hidden_)
         return false;
-    fx top = tok::kb_fieldTop - lift_;
-    r = {px(tok::edge), px(top), kPortraitW - px(tok::edge), px(top + tok::kb_fieldH)};
+    r = px_rect(field_key());
     return true;
 }
 

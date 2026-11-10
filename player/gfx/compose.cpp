@@ -786,7 +786,41 @@ int lin_taps(int* tap, int c0, int c1, int s0, int s1, fx t, fx scale, int& lo)
     return hi;
 }
 
-bool lin_any(const uint8_t* m, int n)
+template <class T> struct Lanes;
+
+template <> struct Lanes<uint16_t> {
+    using W = uint32_t;
+    static constexpr W kMask = 0x07E0F81Fu, kRound = 0x02008010u, kGuard = 0xF81F07E0u;
+    static constexpr int kSh[3] = {11, 5, 0}, kTop[3] = {31, 63, 31}, kAt[3] = {11, 21, 0};
+    static W spread(uint16_t p) { return spread565(p); }
+    static uint16_t fold(W x) { return fold565(x); }
+};
+
+template <> struct Lanes<uint32_t> {
+    using W = uint64_t;
+    static constexpr W kMask = 0x00FF00FF00FFull, kRound = 0x001000100010ull, kGuard = ~0x00FF00FF00FFull;
+    static constexpr int kSh[3] = {16, 8, 0}, kTop[3] = {255, 255, 255}, kAt[3] = {32, 16, 0};
+    static W spread(uint32_t p) { return wide888(p); }
+    static uint32_t fold(W x) { return narrow888(x); }
+};
+
+template <class W> W lerp_w(W a, W b, int f, W mask, W half) { return ((a << 5) + (b - a) * (W)f + half) >> 5 & mask; }
+
+template <class W> struct LinBufs;
+
+template <> struct LinBufs<uint32_t> {
+    static std::vector<uint32_t>& held(LinearScratch& sc, int b) { return sc.s[b]; }
+    static std::vector<uint32_t>& v(LinearScratch& sc) { return sc.v; }
+    static std::vector<uint32_t>& q(LinearScratch& sc) { return sc.q; }
+};
+
+template <> struct LinBufs<uint64_t> {
+    static std::vector<uint64_t>& held(LinearScratch& sc, int b) { return sc.h[b]; }
+    static std::vector<uint64_t>& v(LinearScratch& sc) { return sc.v64; }
+    static std::vector<uint64_t>& q(LinearScratch& sc) { return sc.q64; }
+};
+
+void add_run(std::vector<int>& r, int a, int b)
 {
     if (a >= b)
         return;
@@ -830,12 +864,47 @@ template <class F> typename F::T band_over(typename F::T d, typename F::T c, int
 }
 
 template <class F>
-typename F::T lin_over(typename F::T d, typename F::T v, int m, typename F::T key, uint32_t g, int a, int a5)
+[[gnu::noinline]] typename F::T band_edge(typename F::T d, typename F::T c, int m, typename F::T key, int a, int a5)
+{
+    if constexpr (std::is_same_v<F, R565>)
+        return over_ground5(d, c, m, key, a5);
+    else
+        return over_ground256(d, c, m, key, a);
+}
+
+template <class F, bool Full>
+[[gnu::always_inline]] inline typename F::T band_inline(typename F::T d, typename F::T c, int m, typename F::T key,
+                                                        typename Lanes<typename F::T>::W xk, int a, int a5)
 {
     if constexpr (std::is_same_v<F, R565>) {
-        if (d == key)
-            return a >= 256 ? v : lerp565(d, v, a5);
-        return a < 256 ? over_ground5(d, v, m, key, a5) : over_ground(d, v, m, g, a);
+        if (m >= 255)
+            return Full ? c : lerp565(d, c, a5);
+        uint32_t xd = spread565(d);
+        uint32_t xw = ((xk << 5) + (xd - xk) * kC5[m] + 0x02008010u) >> 5 & 0x07E0F81Fu;
+        uint32_t xq = xw + spread565(c) - xk;
+        if (xq & 0xF81F07E0u)
+            return band_edge<F>(d, c, m, key, a, a5);
+        return fold565(((xd << 5) + (xq - xd) * (uint32_t)a5 + 0x02008010u) >> 5);
+    } else {
+        if (m >= 255)
+            return Full ? c : blend_px(d, c, a);
+        uint64_t xd = wide888(d);
+        uint64_t xw = ((xk << 8) + (xd - xk) * kC8[m] + 0x008000800080ull) >> 8 & 0x00FF00FF00FFull;
+        uint64_t xq = xw + wide888(c) - xk;
+        if (xq & 0xFFFFFF00FF00FF00ull)
+            return band_edge<F>(d, c, m, key, a, a5);
+        return blend_px(d, narrow888(xq), a);
+    }
+}
+
+template <class F> typename F::T ground_over(typename F::T g, typename Lanes<typename F::T>::W q, int a, int a5)
+{
+    using Ln = Lanes<typename F::T>;
+    if (a >= 256)
+        return Ln::fold(q);
+    if constexpr (std::is_same_v<F, R565>) {
+        uint32_t xg = spread565(g);
+        return fold565(((xg << 5) + (q - xg) * (uint32_t)a5 + Ln::kRound) >> 5);
     } else {
         return blend_px(g, Ln::fold(q), a);
     }
@@ -861,12 +930,110 @@ int lin_pass_a(const uint64_t* S0, const uint64_t* S1, const uint8_t* m0, const 
 }
 #endif
 
+template <class F>
+[[gnu::noinline]] void lin_a_row(const typename Lanes<typename F::T>::W* S0, const typename Lanes<typename F::T>::W* S1,
+                                 const uint8_t* m0, const uint8_t* m1, typename Lanes<typename F::T>::W* V,
+                                 uint16_t* Mv, const int* u, size_t nu, int s0, int fy,
+                                 typename Lanes<typename F::T>::W kw)
+{
+    using Ln = Lanes<typename F::T>;
+    using W = typename Ln::W;
+    for (size_t k = 0; k < nu; k += 2) {
+        int i0 = u[k] - s0, i1 = u[k + 1] - s0;
+        if (!fy) {
+            for (int i = i0; i < i1; i++) {
+                V[i] = S0[i];
+                Mv[i] = (uint16_t)((m0 ? m0[i] : S0[i] != kw ? 255 : 0) << 5);
+            }
+            continue;
+        }
+        int i = i0;
+#if defined(__aarch64__)
+        if constexpr (std::is_same_v<F, X888>)
+            if (m0)
+                i = lin_pass_a(S0, S1, m0, m1, V, Mv, i0, i1, fy);
+#endif
+        if (m0) {
+            for (; i < i1; i++) {
+                V[i] = lerp_w(S0[i], S1[i], fy, Ln::kMask, Ln::kRound);
+                Mv[i] = (uint16_t)((m0[i] << kLinFrac) + (m1[i] - m0[i]) * fy);
+            }
+            continue;
+        }
+        for (; i < i1; i++) {
+            W a0 = S0[i], a1 = S1[i];
+            V[i] = lerp_w(a0, a1, fy, Ln::kMask, Ln::kRound);
+            int k0 = a0 != kw ? 255 : 0, k1 = a1 != kw ? 255 : 0;
+            Mv[i] = (uint16_t)((k0 << kLinFrac) + (k1 - k0) * fy);
+        }
+    }
+}
+
+template <class F> struct LinRow {
+    const uint32_t* tp;
+    const uint16_t* Mv;
+    const typename Lanes<typename F::T>::W *V, *Q;
+    const int *lo, *hi;
+    int s0, w, a, a5;
+    typename F::T key;
+    typename Lanes<typename F::T>::W xk;
+};
+
+template <class F, bool Gr, bool Fr, bool Full, bool Inline>
+void lin_b_row(const LinRow<F>& r, typename F::T* d, const int* u, size_t nu, typename F::T G)
+{
+    using T = typename F::T;
+    using Ln = Lanes<T>;
+    using W = typename Ln::W;
+    const uint32_t* tp = r.tp;
+    const uint16_t* Mv = r.Mv;
+    const W *V = r.V, *Q = r.Q;
+    const int *lo = r.lo, *hi = r.hi;
+    const int s0 = r.s0, w = r.w, a = Full ? 256 : r.a, a5 = r.a5;
+    const T key = r.key;
+    const W xk = r.xk;
+    int from = 0;
+    for (size_t k = 0; k < nu; k += 2) {
+        int x = lo[u[k] - s0], x1 = hi[u[k + 1] - s0];
+        if (Fr && x > from)
+            fill_px(d + from, G, x - from);
+        from = std::max(from, std::max(x, x1));
+        for (; x < x1; x++) {
+            uint32_t t = tp[x];
+            int i0 = (int)(t & 0xFFFF), i1 = i0 + (int)(t >> 16 & 1), f = (int)(t >> 24);
+            int cov = ((Mv[i0] << kLinFrac) + (Mv[i1] - Mv[i0]) * f + 512) >> 10;
+            if (!cov) {
+                if (Fr)
+                    d[x] = G;
+                continue;
+            }
+            if (Gr) {
+                W q0 = Q[i0], q1 = Q[i1];
+                if (!((q0 | q1) & Ln::kGuard)) {
+                    d[x] = ground_over<F>(G, lerp_w(q0, q1, f, Ln::kMask, Ln::kRound), a, a5);
+                    continue;
+                }
+            }
+            T cv = Ln::fold(lerp_w(V[i0], V[i1], f, Ln::kMask, Ln::kRound)), dv = Fr ? G : d[x];
+            if constexpr (Inline)
+                d[x] = dv == key ? key_over<F>(key, cv, a, a5) : band_inline<F, Full>(dv, cv, cov, key, xk, a, a5);
+            else
+                d[x] = dv == key ? key_over<F>(key, cv, a, a5) : band_over<F>(dv, cv, cov, key, a, a5);
+        }
+    }
+    if (Fr && from < w)
+        fill_px(d + from, G, w - from);
+}
+
 template <class F, class L>
 void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const SurfaceT<F, L>& dst, Rect c, fx scale,
                  fx tx, fx ty, uint32_t ground, int a, LinearScratch& sc, const InkRowsT<F, L>* ink,
                  const typename F::T* under, const uint8_t* fill)
 {
     using T = typename F::T;
+    using Ln = Lanes<T>;
+    using W = typename Ln::W;
+    using Run = typename InkRowsT<F, L>::Run;
     s = s.intersect(layer.rect());
     c = c.intersect(dst.rect());
     if (s.empty() || c.empty() || a <= 0 || scale <= 0)
@@ -902,30 +1069,54 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
     T key = F::pack(ground);
     W kw = Ln::spread(key);
     for (int b = 0; b < 2; b++) {
-        sc.h[b].assign((size_t)w, kh);
-        sc.m[b].assign((size_t)w, 0);
+        LinBufs<W>::held(sc, b).assign((size_t)span, kw);
+        sc.runs[b].clear();
     }
-    int held[2] = {INT32_MIN, INT32_MIN};
-    uint64_t ink[2] = {0, 0};
-    auto fill = [&](int b, int j) {
-        size_t at = layer.index(0, j);
-        const T* p = layer.px + at;
-        const uint8_t* m = mask ? mask + at : nullptr;
-        uint64_t got = 0;
-        for (int k = 0; k < nk; k++) {
-            int x0 = s.x0 + k * size, x1 = std::min(x0 + size, s.x1);
-            bool any = m ? lin_any(m + x0, x1 - x0) : false;
-            for (int x = x0; !m && x < x1 && !any; x++)
-                any = p[x] != key;
-            got |= (uint64_t)any << k;
-        }
-        uint64_t* h = sc.h[b].data();
-        uint16_t* hm = sc.m[b].data();
-        for (uint64_t o = ink[b] & ~got; o; o &= o - 1) {
-            int k = __builtin_ctzll(o);
-            for (int x = kx0[k]; x < kx1[k]; x++) {
-                h[x] = kh;
-                hm[x] = 0;
+    LinBufs<W>::v(sc).resize((size_t)span);
+    sc.m[0].resize((size_t)span);
+    sc.segs.resize((size_t)(span / 2 + 8));
+    W* hs[2] = {LinBufs<W>::held(sc, 0).data(), LinBufs<W>::held(sc, 1).data()};
+    W* V = LinBufs<W>::v(sc).data();
+    uint16_t* Mv = sc.m[0].data();
+    W* Q = nullptr;
+    if (under) {
+        LinBufs<W>::q(sc).resize((size_t)span);
+        Q = LinBufs<W>::q(sc).data();
+    }
+    bool table = ink && ink->same(layer, mask, ground), scan = true;
+    int held[2] = {INT32_MIN, INT32_MIN}, seen = 0;
+    long inked = 0;
+    auto load = [&](int b, int j) {
+        W* S = hs[b];
+        std::vector<int>& R = sc.runs[b];
+        for (size_t k = 0; k < R.size(); k += 2)
+            for (int e = R[k]; e < R[k + 1]; e++)
+                S[e - s0] = kw;
+        R.clear();
+        held[b] = j;
+        const T* p = layer.row(j);
+        const uint8_t* m = mask ? mask + layer.index(0, j) : nullptr;
+        auto put = [&](int e0, int e1) {
+            for (int e = e0; e < e1; e++)
+                S[e - s0] = (m ? m[e] != 0 : p[e] != key) ? Ln::spread(p[e]) : kw;
+            add_run(R, std::max(e0 - 1, s0), std::min(e1 + 1, s1));
+        };
+        const Run* tr = nullptr;
+        int tn = 0;
+        if (table && ink->row(j, tr, tn)) {
+            for (int k = 0; k < tn; k++) {
+                int e0 = std::max((int)tr[k].x0, s0), e1 = std::min((int)tr[k].x1, s1);
+                if (e0 >= e1)
+                    continue;
+                if (tr[k].m) {
+                    W f = Ln::spread(tr[k].v);
+                    for (int e = e0; e < e1; e++)
+                        S[e - s0] = f;
+                } else {
+                    const W* sp = ink->sp.data() + tr[k].at + (e0 - tr[k].x0);
+                    std::copy(sp, sp + (e1 - e0), S + (e0 - s0));
+                }
+                add_run(R, std::max(e0 - 1, s0), std::min(e1 + 1, s1));
             }
             return;
         }
@@ -948,6 +1139,18 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
     T dg = key;
     bool dbuilt = false;
     W dt[256];
+    const LinRow<F> lr{tp, Mv, V, Q, lo, hi, s0, w, a, a5, key, kw};
+    using RowB = void (*)(const LinRow<F>&, T*, const int*, size_t, T);
+    static constexpr RowB pass_b[16] = {
+        lin_b_row<F, false, false, false, true>,  lin_b_row<F, true, false, false, true>,
+        lin_b_row<F, false, true, false, true>,   lin_b_row<F, true, true, false, true>,
+        lin_b_row<F, false, false, true, true>,   lin_b_row<F, true, false, true, true>,
+        lin_b_row<F, false, true, true, true>,    lin_b_row<F, true, true, true, true>,
+        lin_b_row<F, false, false, false, false>, lin_b_row<F, true, false, false, false>,
+        lin_b_row<F, false, true, false, false>,  lin_b_row<F, true, true, false, false>,
+        lin_b_row<F, false, false, true, false>,  lin_b_row<F, true, false, true, false>,
+        lin_b_row<F, false, true, true, false>,   lin_b_row<F, true, true, true, false>};
+    const int pick = sc.inline_band ? 0 : 8;
     for (int y = ya; y < yb; y++) {
         const int* e = sc.rows.data() + 3 * (y - c.y0);
         int j0 = e[0], j1 = e[1], fy = j0 == j1 ? 0 : e[2];
@@ -975,20 +1178,32 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
             if (fr)
                 fill_px(dst.row(y) + xa, G, w);
             continue;
-        const uint64_t *h0 = sc.h[b0].data(), *h1 = sc.h[b1].data();
-        const uint16_t *m0 = sc.m[b0].data(), *m1 = sc.m[b1].data();
-        T* d = dst.row(y) + xa;
-        int done = 0;
-        for (; any; any &= any - 1) {
-            int k = __builtin_ctzll(any);
-            for (int x = std::max(kx0[k], done); x < kx1[k]; x++) {
-                int m = (m0[x] * (kLinOne - fy) + m1[x] * fy + 512) >> 10;
-                if (m)
-                    d[x] = lin_over<F>(d[x], lin_fold<T>(h0[x], h1[x], fy), m, key, g, a, a5);
-            }
-            for (; x < x1; x++)
-                px(x);
         }
+        const W *S0 = hs[b0], *S1 = hs[b1];
+        const uint8_t* m0 = mask ? mask + layer.index(0, j0) + s0 : nullptr;
+        const uint8_t* m1 = mask ? mask + layer.index(0, j1) + s0 : nullptr;
+        size_t nu = U->size();
+        const int* u = U->data();
+        lin_a_row<F>(S0, S1, m0, m1, V, Mv, u, nu, s0, fy, kw);
+        if (gr) {
+            if (!dbuilt || G != dg) {
+                for (int mm = 0; mm < 256; mm++) {
+                    W x = 0;
+                    for (int l = 0; l < 3; l++) {
+                        int dl = (int)(G >> Ln::kSh[l] & Ln::kTop[l]) - (int)(key >> Ln::kSh[l] & Ln::kTop[l]);
+                        int t = dl * (255 - mm), r = t >= 0 ? (t + 127) / 255 : -((127 - t) / 255);
+                        x += (W)(int64_t)r << Ln::kAt[l];
+                    }
+                    dt[mm] = x;
+                }
+                dg = G;
+                dbuilt = true;
+            }
+            for (size_t k = 0; k < nu; k += 2)
+                for (int i = u[k] - s0; i < u[k + 1] - s0; i++)
+                    Q[i] = V[i] + dt[(Mv[i] + 16) >> 5];
+        }
+        pass_b[pick | (gr ? 1 : 0) | (fr ? 2 : 0) | (a >= 256 ? 4 : 0)](lr, dst.row(y) + xa, u, nu, G);
     }
 }
 
@@ -2480,7 +2695,87 @@ void blend_scaled_linear(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect 
 {
     static_assert(std::is_same_v<L, Rows>, "the linear kernel reads rows");
     prof::Scope ps(prof::BlendScaledLinear);
-    linear_impl(layer, mask, src, dst, clip, scale, tx, ty, ground, a, sc);
+    linear_impl(layer, mask, src, dst, clip, scale, tx, ty, ground, a, sc, ink, under, fill);
+}
+
+size_t LinearScratch::bytes() const
+{
+    size_t n = (cols.capacity() + rows.capacity() + at.capacity() + join.capacity() + quads.capacity() +
+                segs.capacity() + runs[0].capacity() + runs[1].capacity()) *
+                   sizeof(int) +
+               (taps.capacity() + s[0].capacity() + s[1].capacity() + v.capacity() + q.capacity()) * sizeof(uint32_t) +
+               (h[0].capacity() + h[1].capacity() + v64.capacity() + q64.capacity()) * sizeof(uint64_t);
+    return n + (m[0].capacity() + m[1].capacity()) * sizeof(uint16_t);
+}
+
+template <class F, class L>
+void ink_rows_build(InkRowsT<F, L>& t, const SurfaceT<F, L>& layer, const uint8_t* mask, uint32_t key, uint32_t gen,
+                    int y0, int y1)
+{
+    static_assert(std::is_same_v<L, Rows>, "ink rows read rows");
+    using T = typename F::T;
+    using Run = typename InkRowsT<F, L>::Run;
+    if (!t.matches(layer, mask, key, gen) || t.first.size() != (size_t)layer.h) {
+        t.px = layer.px;
+        t.mask = mask;
+        t.w = layer.w;
+        t.h = layer.h;
+        t.stride = layer.stride;
+        t.key = F::pack(key);
+        t.gen = gen;
+        t.first.assign((size_t)layer.h, -1);
+        t.count.assign((size_t)layer.h, 0);
+        t.runs.clear();
+        t.sp.clear();
+    }
+    T k = t.key;
+    for (int j = std::max(y0, 0); j < std::min(y1, layer.h); j++) {
+        if (t.first[(size_t)j] >= 0)
+            continue;
+        const T* p = layer.row(j);
+        const uint8_t* m = mask ? mask + layer.index(0, j) : nullptr;
+        auto mk = [&](int x) { return m ? (int)m[x] : p[x] != k ? 255 : 0; };
+        auto ink = [&](int x0, int x1) {
+            if (x0 >= x1)
+                return;
+            t.runs.push_back(Run{(uint16_t)x0, (uint16_t)x1, 0, T{}, (uint32_t)t.sp.size()});
+            for (int x = x0; x < x1; x++)
+                t.sp.push_back(Lanes<T>::spread(p[x]));
+        };
+        size_t first = t.runs.size();
+        for (int x = 0; x < layer.w;) {
+            while (x < layer.w && !mk(x))
+                x++;
+            int b = x;
+            while (b < layer.w && mk(b))
+                b++;
+            int from = x;
+            for (int i = x; i < b;) {
+                int e = i + 1;
+                while (e < b && p[e] == p[i] && mk(e) == mk(i))
+                    e++;
+                if (e - i >= kFlatRun) {
+                    ink(from, i);
+                    t.runs.push_back(Run{(uint16_t)i, (uint16_t)e, (uint8_t)mk(i), p[i], 0});
+                    from = e;
+                }
+                i = e;
+            }
+            ink(from, b);
+            x = b;
+        }
+        t.first[(size_t)j] = (int)first;
+        t.count[(size_t)j] = (uint16_t)(t.runs.size() - first);
+    }
+}
+
+template <class F, class L>
+bool fuse_rows(const RowSet<F, L>& under, const RowSet<F, L>& over, const SurfaceT<F, L>& dst, Rect clip,
+               const typename F::T* ground, LinearScratch& sc)
+{
+    static_assert(std::is_same_v<L, Rows>, "the row compositor reads rows");
+    prof::Scope ps(prof::BlendScaled);
+    return fuse_impl(under, over, dst, clip, ground, sc);
 }
 
 namespace {

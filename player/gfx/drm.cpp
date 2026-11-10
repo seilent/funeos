@@ -863,8 +863,10 @@ void DrmPresenter::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& s
     for (int i = 0; i < ng; i++)
         ok = ok && drm_buffer(gbuf_[i], kPortraitW, kPortraitH, true, true);
     slots_.resize(slots.size());
-    for (size_t i = 0; ok && i < slots.size(); i++)
-        for (Buf& b : slots_[i].b) {
+    for (size_t i = 0; ok && i < slots.size(); i++) {
+        slots_[i].n = std::clamp(slots[i].bufs, 1, 2);
+        for (int j = 0; ok && j < slots_[i].n; j++) {
+            Buf& b = slots_[i].b[j];
             int w = (slots[i].w + 15) & ~15;
             ok = ok && slots[i].w > 0 && slots[i].h > 0 && drm_buffer(b, w, slots[i].h, false, true);
             if (ok && b.pitch % 64) {
@@ -874,6 +876,7 @@ void DrmPresenter::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& s
             b.w = slots[i].w;
             b.opaque = slots[i].opaque;
         }
+    }
     uint32_t id = 1;
     for (int i = 0; i < ng; i++) {
         Buf& b = gbuf_[i];
@@ -885,9 +888,9 @@ void DrmPresenter::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& s
     for (int i = 0; i < ng; i++)
         pool += gbuf_[i].size;
     for (Slot& sl : slots_)
-        for (Buf& b : sl.b) {
-            b.id = id++;
-            pool += b.size;
+        for (int j = 0; j < sl.n; j++) {
+            sl.b[j].id = id++;
+            pool += sl.b[j].size;
         }
     GlConfig cfg = c;
     if (cfg.as_bytes == kGlAsBytes)
@@ -986,9 +989,11 @@ void DrmPresenter::gpu_tick()
             sent = sent && g.import(gbuf_[i].id, gbuf_[i].fd, (uint32_t)gbuf_[i].w, (uint32_t)gbuf_[i].h,
                                     gbuf_[i].pitch, DRM_FORMAT_XRGB8888, glproto::Role::Target);
         for (Slot& sl : slots_)
-            for (Buf& b : sl.b)
+            for (int j = 0; j < sl.n; j++) {
+                const Buf& b = sl.b[j];
                 sent = sent && g.import(b.id, b.fd, (uint32_t)b.w, (uint32_t)b.h, b.pitch,
                                         b.opaque ? DRM_FORMAT_XRGB8888 : DRM_FORMAT_ARGB8888, glproto::Role::Layer);
+            }
     }
     std::vector<size_t> lost;
     for (size_t i = 0; i < mail.size(); i++)
@@ -1007,8 +1012,8 @@ void DrmPresenter::gpu_tick()
             for (int i = 0; i < ntgt(); i++)
                 all = all && g.imported(gbuf_[i].id);
             for (Slot& sl : slots_)
-                for (Buf& b : sl.b)
-                    all = all && g.imported(b.id);
+                for (int j = 0; j < sl.n; j++)
+                    all = all && g.imported(sl.b[j].id);
             gpu_up_ = all;
         }
         bool screen = false;
@@ -1128,7 +1133,9 @@ void DrmPresenter::gpu_lost(const GlClient& g)
     gpu_bump();
     if (g.fault() != GlFault::Init)
         return;
-    if (gstats_.retries < g.config().retry_ns.size())
+    if (g.terminal())
+        fprintf(stderr, "funeos: gl helper proto mismatch, CPU for the session\n");
+    else if (gstats_.retries < g.config().retry_ns.size())
         gpu_retry_wait_ = true;
     else
         fprintf(stderr, "funeos: gl gave up after %u retries, CPU for the session\n", gstats_.retries);
@@ -1222,13 +1229,13 @@ bool DrmPresenter::gpu_write(int slot, uint32_t layer, uint32_t version, bool bo
     };
     int k = -1;
     if (both) {
-        if (sampled(sl.b[0]) || sampled(sl.b[1])) {
+        if (sampled(sl.b[0]) || (sl.n > 1 && sampled(sl.b[1]))) {
             gstats_.skips++;
             return false;
         }
     } else {
-        for (int j = 0; j < 2 && k < 0; j++)
-            if (j != sl.cur && !sampled(sl.b[j]))
+        for (int j = 0; j < sl.n && k < 0; j++)
+            if ((j != sl.cur || sl.n == 1) && !sampled(sl.b[j]))
                 k = j;
         if (k < 0) {
             gstats_.skips++;
@@ -1236,7 +1243,7 @@ bool DrmPresenter::gpu_write(int slot, uint32_t layer, uint32_t version, bool bo
         }
     }
     w = GpuWrite{};
-    w.n = both ? 2 : 1;
+    w.n = both ? sl.n : 1;
     for (int j = 0; j < w.n; j++) {
         const Buf& b = sl.b[both ? j : k];
         w.px[j] = b.px;
@@ -1244,6 +1251,7 @@ bool DrmPresenter::gpu_write(int slot, uint32_t layer, uint32_t version, bool bo
     }
     w.stride = (int)(sl.b[0].pitch / 4);
     sl.writing = both ? 0 : k;
+    sl.cur = sl.n == 1 ? -1 : sl.cur;
     sl.both = both;
     sl.wlayer = layer;
     sl.wversion = version;
@@ -1268,7 +1276,7 @@ void DrmPresenter::gpu_wrote(int slot, Rect dirty, bool whole, int64_t bytes, co
             return Rect{o.x0, o.y0, o.x1, d.y0};
         return o;
     };
-    for (int j = 0; j < 2; j++) {
+    for (int j = 0; j < sl.n; j++) {
         Buf& b = sl.b[j];
         if (sl.both || j == sl.writing) {
             bool same = b.layer == sl.wlayer && b.version == sl.wversion;
@@ -1292,7 +1300,7 @@ void DrmPresenter::gpu_wrote(int slot, Rect dirty, bool whole, int64_t bytes, co
 const uint32_t* DrmPresenter::gpu_layer_now(int slot, int* stride, bool other, Rect* owed, uint32_t* version) const
 {
     std::lock_guard<std::mutex> lk(mu_);
-    if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].cur < 0)
+    if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].cur < 0 || (other && slots_[slot - 1].n < 2))
         return nullptr;
     const Buf& b = slots_[slot - 1].b[slots_[slot - 1].cur ^ (other ? 1 : 0)];
     *stride = (int)(b.pitch / 4);
@@ -1351,6 +1359,7 @@ GpuPost DrmPresenter::gpu_present(const GlFrameCmd& cmd)
     thist_[idx % 8] = own;
     gidx_[i] = idx;
     uint32_t seq = ++seq_;
+    gpu_seq_ = seq;
     for (uint32_t d = 0; d < c.count; d++) {
         c.draws[d].dirty = 0;
         for (int k = 0; k < gl_srcs(c.draws[d].op); k++) {
@@ -1402,15 +1411,40 @@ bool DrmPresenter::gpu_whole(int slot, uint32_t layer) const
     return b.whole && b.layer == layer;
 }
 
+uint32_t DrmPresenter::gpu_posted_seq() const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    return gpu_seq_;
+}
+
+GpuLand DrmPresenter::gpu_land(uint32_t seq) const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!seq || dark_)
+        return GpuLand::Gone;
+    if (front_seq_ == seq && front_ >= 2)
+        return GpuLand::Shown;
+    for (int i = 0; i < ntgt(); i++)
+        if (gseq_[i] == seq && (gst_[i] == GState::Gpu || gst_[i] == GState::Ready || gst_[i] == GState::Flipping))
+            return GpuLand::Wait;
+    return GpuLand::Gone;
+}
+
+DrmPresenter::Buf* DrmPresenter::gpu_slot_buf(uint32_t id)
+{
+    for (Slot& sl : slots_)
+        for (int j = 0; j < sl.n; j++)
+            if (sl.b[j].id == id)
+                return &sl.b[j];
+    return nullptr;
+}
+
 void DrmPresenter::gpu_redirty(const GlFrameCmd& c)
 {
-    uint32_t base = (uint32_t)ntgt();
     for (uint32_t d = 0; d < c.count; d++)
-        for (int k = 0; k < gl_srcs(c.draws[d].op); k++) {
-            uint32_t at = c.draws[d].src[k] - base - 1;
-            if (c.draws[d].src[k] > base && at < slots_.size() * 2)
-                slots_[at / 2].b[at % 2].dirty = true;
-        }
+        for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
+            if (Buf* b = gpu_slot_buf(c.draws[d].src[k]))
+                b->dirty = true;
 }
 
 #ifndef FD_ALSA

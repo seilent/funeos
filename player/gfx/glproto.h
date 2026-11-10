@@ -8,7 +8,7 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProto = 2;
+constexpr uint32_t kProto = 3;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -159,9 +159,9 @@ template <class Out> void rebinds(const GlFrameCmd& c, Out out)
         out(first);
 }
 
-static_assert(kProto == 2 && sizeof(GlDraw) == 148 && sizeof(Hello) == 16 + kWhy && sizeof(Import) == 28 &&
-                  sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 && sizeof(Quit) == 4 &&
-                  kFrameHead == 40,
-              "the proto 2 wire layout: a layout change needs a kProto bump");
+static_assert(kProto == 3 && kGlMaxDraws == 96 && sizeof(GlDraw) == 148 && sizeof(Hello) == 16 + kWhy &&
+                  sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
+                  sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 14248,
+              "the proto 3 wire layout: a layout change needs a kProto bump");
 
 }

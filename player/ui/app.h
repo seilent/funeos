@@ -618,6 +618,11 @@ public:
     const std::string& leave_header_word() const { return mv_.leave_word; }
     uint32_t layer0_gen() const { return layer0_gen_; }
     uint32_t content_gen() const { return content_gen_; }
+#ifdef FD_BOARD_A105
+    uint32_t leave_gen() const { return leave_gen_; }
+#else
+    uint32_t leave_gen() const { return layer0_gen_; }
+#endif
     bool move_prepared() const { return mv_.prepared; }
     bool move_prep_on() const { return prep_ok_ || prep_band_ >= 0; }
     bool move_press_painted() const { return press_.painted; }
@@ -1848,7 +1853,11 @@ private:
     bool np_ops(Frame& f, int64_t at);
     void np_touch_down(const Event& e);
     void move_touch(Event& e);
+#ifdef FD_BOARD_A105
+    LayerBuf& move_buf(int i) { return i ? content_ : mv_.np ? layer_[0] : leave_twin_; }
+#else
     LayerBuf& move_buf(int i) { return i ? content_ : layer_[0]; }
+#endif
     bool page_gradient(PageId id) const;
     Chrome* chrome_of(PageId id);
     static bool album_header(PageId id)
@@ -1859,7 +1868,7 @@ private:
     TextStyle header_style(PageId id) const;
     fx header_alpha(PageId id) const;
     void header_rest(PageId id, fx& x, fx& y);
-    void move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare = true);
+    void move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare = true, bool glyphs = false);
     void chrome_warm(PageId id);
     int home_word(const char* word) const;
     static WordPath rest_path(fx x) { return WordPath{x, kOne, x, kOne, true}; }
@@ -2126,7 +2135,7 @@ private:
         MipView v;
         GlPanTex t;
         Rect at;
-        uint32_t ver = 0, gen = 0;
+        uint32_t ver = 0, gen = 0, stamp = 0;
         int rows = 0, ox = 0, oy = 0, key = 0, gw = 0, gh = 0;
         double gx = 0, gy = 0;
         bool painted = false, owed = false, over = false, said = false;
@@ -2141,14 +2150,22 @@ private:
         GpuPath path = GpuPath::None;
         int holds = 0;
         bool lost = false, moved = false;
+        uint32_t run = 0, post = 0;
+        bool post_stale = false, land = false;
     };
     enum class GpuTry : uint8_t { Ok, Stale, Hold, Cap, Paint, Slot, Gone, Moved };
     GpuTry gpu_try(Frame& f, const FrameSources& src, Presenter& p, FramePrep& prep, GlStale& stale);
     void gpu_count(GpuTry r);
     void gpu_uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget);
-    bool gpu_upload(Presenter& p, uint16_t id, GpuLayer& l, int64_t& budget);
+    bool gpu_upload(Presenter& p, int role, uint16_t id, GpuLayer& l, int64_t& budget);
     GpuLayer* gpu_layer(uint16_t id);
     const GpuLayer* gpu_layer(uint16_t id) const;
+    GpuLayer* gpu_layer(const FrameSources* owner, uint16_t id);
+    const GpuLayer* gpu_layer(const FrameSources* owner, uint16_t id) const;
+    int layer_role(const FrameSources* owner, uint16_t id, MoveKind k) const;
+    int move_role(uint16_t id, MoveKind k) const;
+    void gpu_move_bind(const Frame& f, Presenter& p);
+    bool gpu_land_skip(Presenter& p);
     static uint32_t gpu_key(uint16_t id, const GpuLayer& l) { return id | l.gen << 16; }
     bool gpu_paint(GpuLayer& l, int role, int w, int h);
     void gpu_fit(GpuLayer& l, int role);
@@ -3041,6 +3058,9 @@ private:
     bool gpu_mark_set_ = false;
     std::vector<GpuSlotSize> gpu_sizes_;
     GpuLayer gpu_items_[2 * gl::kItems], gpu_glow_[2], gpu_ring_, gpu_toast_, gpu_peek_;
+    GpuLayer gpu_mv_[(int)gl::Roles - (int)gl::Glow1];
+    LayerBuf leave_twin_;
+    uint32_t leave_gen_ = 0, content_gen_ = 0, tile_gen_ = 0, pivrow_gen_ = 0, chrome_gen_ = 0;
     uint32_t peek_gen_ = 0;
     Toast::Look toast_look_;
     bool toast_shown_ = false;

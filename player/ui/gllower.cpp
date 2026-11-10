@@ -137,6 +137,7 @@ struct Lower {
 
     void range(int i0, int i1, const double* gm, fx dx, fx dy, int ga, Rect clip, Rect sclip)
     {
+        RetainedOps ro;
         for (int i = i0; i < i1 && r == GlLowered::Ok; i++) {
             Op o = f.ops[i];
             if (o.kind == OpKind::End)
@@ -162,7 +163,7 @@ struct Lower {
                 i = end;
                 continue;
             }
-            RetainedOps ro;
+            ro.n = 0;
             if (fs.retained(o, ro)) {
                 for (int k = 0; k < ro.n && r == GlLowered::Ok; k++) {
                     const Op& q = ro.ops[k];
@@ -303,7 +304,9 @@ GlRect gl_sub(const Op& o, const GlSrc& s)
     auto lo = [&](int v, double o0) { return (int)std::floor((v - o0) / s.step + 1e-9); };
     auto hi = [&](int v, double o0) { return (int)std::ceil((v - o0) / s.step - 1e-9); };
     int x0 = lo(o.src.x0, s.x0), y0 = lo(o.src.y0, s.y0), x1 = hi(o.src.x1, s.x0), y1 = hi(o.src.y1, s.y0);
-    if (o.sample == Sample::Linear) {
+    bool part = o.part && !o.xf.hom && !o.xf.swivel && o.xf.angle == 0 && o.xf.scale > 0 && o.blend != Blend::Copy &&
+                s.fmt != GlFmt::Cover;
+    if (o.sample == Sample::Linear && !part) {
         x0--;
         y0--;
         x1++;

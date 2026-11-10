@@ -2056,6 +2056,10 @@ std::vector<GpuSlotSize> App::gpu_slots(bool probe)
     };
     Rect panel{0, 0, px(kHome.qp_w), kPortraitH};
     std::vector<GpuSlotSize> s((size_t)gl::Roles);
+    static_assert(3 + 2 * (int)gl::Glow1 + gl::move_bufs() + (int)kGlInFlight <= (int)kGlSockBurst,
+                  "the import burst and the frames in flight fit the socket buffers");
+    for (const gl::MoveSlot& m : gl::kMoveSlots)
+        s[(size_t)m.role - 1] = {m.w, m.h, false, m.bufs};
     s[gl::QpL0 - 1] = size(panel, 0);
     s[gl::QpL1 - 1] = size(panel, 1);
     s[gl::MenuL0 - 1] = size(kScreen, 0);
@@ -2189,8 +2193,9 @@ bool App::gpu_lag() const
     const Frame& f = home_fr_[home_fi_];
     if (qp_front_ || f.n == 0 || std::strcmp(f.label, "home") != 0 || (f.flags & kFrameFront))
         return false;
+    RetainedOps ro;
     for (int i = 0; i < f.n; i++) {
-        RetainedOps ro;
+        ro.n = 0;
         if (!home_src_.retained(f.ops[i], ro))
             continue;
         for (int k = 0; k < ro.n; k++)
@@ -2573,9 +2578,22 @@ App::GpuLayer* App::gpu_layer(uint16_t id)
 
 const App::GpuLayer* App::gpu_layer(uint16_t id) const { return const_cast<App*>(this)->gpu_layer(id); }
 
+App::GpuLayer* App::gpu_layer(const FrameSources* owner, uint16_t id)
+{
+    if (owner != &move_src_)
+        return owner == &home_src_ ? gpu_layer(id) : nullptr;
+    int role = move_role(id, move_.kind());
+    return role ? &gpu_mv_[role - gl::MvB0] : nullptr;
+}
+
+const App::GpuLayer* App::gpu_layer(const FrameSources* owner, uint16_t id) const
+{
+    return const_cast<App*>(this)->gpu_layer(owner, id);
+}
+
 namespace {
 
-int layer_role(uint16_t id)
+int home_role(uint16_t id)
 {
     if (id >= App::kLayerItem && id < App::kLayerItem + 2 * gl::kItems)
         return gl::Item0 + (id - App::kLayerItem);
@@ -2646,9 +2664,13 @@ bool App::gpu_paint(GpuLayer& l, int role, int w, int h)
     return true;
 }
 
-bool App::gpu_upload(Presenter& p, uint16_t id, GpuLayer& l, int64_t& budget)
+int App::layer_role(const FrameSources* owner, uint16_t id, MoveKind k) const
 {
-    int role = layer_role(id);
+    return owner == &move_src_ ? move_role(id, k) : owner == &home_src_ ? home_role(id) : 0;
+}
+
+bool App::gpu_upload(Presenter& p, int role, uint16_t id, GpuLayer& l, int64_t& budget)
+{
     if (!l.painted || l.over || role <= 0)
         return false;
     int h = l.t.h;
@@ -2681,20 +2703,32 @@ void App::gpu_uploads(const Frame& f, const FrameSources& src, Presenter& p, int
 {
     uint16_t ids[RetainedOps::kMax * Frame::kOps];
     int n = 0;
+    auto want = [&](uint16_t id) {
+        const GpuLayer* l = gpu_layer(&src, id);
+        if (l && l->painted && !l->over && l->rows < l->t.h && std::find(ids, ids + n, id) == ids + n)
+            ids[n++] = id;
+    };
+    if (&src == &move_src_)
+        gpu_move_bind(f, p);
+    RetainedOps ro;
     for (int i = 0; i < f.n; i++) {
-        RetainedOps ro;
-        if (!src.retained(f.ops[i], ro))
-            continue;
-        for (int k = 0; k < ro.n; k++)
-            if (const GpuLayer* l = gpu_layer(ro.ops[k].layer); l && l->painted && !l->over && l->rows < l->t.h)
-                ids[n++] = ro.ops[k].layer;
+        ro.n = 0;
+        if (src.retained(f.ops[i], ro)) {
+            for (int k = 0; k < ro.n; k++)
+                want(ro.ops[k].layer);
+        } else if (&src == &move_src_ && f.ops[i].kind == OpKind::Quad) {
+            want(f.ops[i].layer);
+        }
     }
+    MoveKind kind = move_.kind();
     for (int pass = 0; pass < 2 && budget > 0; pass++)
         for (int k = 0; k < n && budget > 0; k++) {
-            GpuLayer* l = gpu_layer(ids[k]);
-            bool fresh = !p.gpu_whole(layer_role(ids[k]), gpu_key(ids[k], *l));
+            GpuLayer* l = gpu_layer(&src, ids[k]);
+            int role = layer_role(&src, ids[k], kind);
+            uint16_t key = &src == &move_src_ ? (uint16_t)role : ids[k];
+            bool fresh = !p.gpu_whole(role, gpu_key(key, *l));
             if (fresh == (pass == 0))
-                gpu_upload(p, ids[k], *l, budget);
+                gpu_upload(p, role, key, *l, budget);
         }
 }
 
@@ -18894,6 +18928,21 @@ bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
     };
     if (o.id == kOpPeek)
         return quad(kLayerPeek, a.gpu_peek_, Xform::at(0, 0), o.a, o.clip);
+    if (o.id == kOpQp && o.layer == 0) {
+        if (!a.gpu_p_ || a.qp_.animating(a.now_) || a.qp_.pressed() || !a.qp_ready(true) || !a.gpu_rest_held(0))
+            return false;
+        Op* q = out.add(OpKind::Quad);
+        if (!q)
+            return false;
+        q->layer = kLayerQp;
+        q->src = a.qp_.panel();
+        q->xf = Xform::of(qp_projection(kOne));
+        q->a = 256;
+        q->sample = Sample::Nearest;
+        q->clip = o.clip;
+        q->version = a.gpu_ver_[0];
+        return true;
+    }
     if (o.id == kOpRing && o.layer == 0)
         return a.gpu_ring_.painted && quad(kLayerHomeRing, a.gpu_ring_, o.xf, o.a, o.clip);
     if (o.id == kOpMark && o.layer == 0) {
@@ -18945,6 +18994,21 @@ bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
 bool App::GpuSrc::source(const Op& o, GlSrc& s) const
 {
     const App& a = *app;
+    if (owner == &a.move_src_) {
+        int role = a.move_role(o.layer, a.move_.kind());
+        const GpuLayer* l = role ? &a.gpu_mv_[role - gl::MvB0] : nullptr;
+        if (!l || !l->painted || l->over || !a.gpu_p_)
+            return false;
+        if (o.kind == OpKind::Strip)
+            s = GlSrc{(uint32_t)role, 1, 1, 1, kPortraitH, 0, 0, 1, GlFmt::Opaque};
+        else
+            s = GlSrc{(uint32_t)role, 0, 0, l->t.w, l->t.h, l->t.x0, l->t.y0, 1, GlFmt::Premul};
+        bool held = a.gpu_p_->gpu_held(role, gpu_key((uint16_t)role, *l), l->ver);
+        if (!held && a.gpu_run_.path == GpuPath::None)
+            return false;
+        s.hold = !held;
+        return true;
+    }
     if (owner != &a.home_src_)
         return false;
     if (o.layer == kLayerMark || o.layer == kLayerHomeMark) {
@@ -18960,7 +19024,7 @@ bool App::GpuSrc::source(const Op& o, GlSrc& s) const
         return true;
     }
     if (const GpuLayer* l = a.gpu_layer(o.layer)) {
-        int role = layer_role(o.layer);
+        int role = home_role(o.layer);
         if (!l->painted || l->over || !a.gpu_p_)
             return false;
         s = GlSrc{(uint32_t)role, 0, 0, l->t.w, l->t.h, l->t.x0, l->t.y0, 1, GlFmt::Premul};
@@ -19172,7 +19236,8 @@ App::GpuTry App::gpu_try(Frame& f, const FrameSources& src, Presenter& p, FrameP
     int g = prep.gpu(p);
     if (g == 0 || gpu_bad_)
         return GpuTry::Slot;
-    gpu_uploads(f, src, p, gpu_tick_ - gpu_ahead_used_);
+    if (&src != &move_src_ || gpu_run_.path != GpuPath::Cpu)
+        gpu_uploads(f, src, p, gpu_tick_ - gpu_ahead_used_);
     if (g < 0)
         return GpuTry::Hold;
 #ifndef FD_ALSA
@@ -19219,6 +19284,24 @@ void App::gpu_count(GpuTry r)
 }
 
 int App::gpu_depth() const { return gpu_run_.path == GpuPath::Gpu ? gl::depth_of(gpu_run_.label) : 1; }
+
+bool App::gpu_land_skip(Presenter& p)
+{
+    GpuRun& run = gpu_run_;
+    if (gpu_p_ != &p || !run.run || !run.post || run.path != GpuPath::Gpu)
+        return false;
+    GpuLand l = run.land && !run.post_stale ? p.gpu_land(run.post) : GpuLand::Gone;
+    gpu_due_ = l == GpuLand::Wait;
+    if (gpu_due_)
+        return true;
+    run.post = 0;
+    if (l == GpuLand::Gone) {
+        gpu_paths_.paint++;
+        return false;
+    }
+    page_full_ = false;
+    return true;
+}
 #endif
 
 void App::gpu_lost()
@@ -19240,14 +19323,13 @@ App::FrameShown App::show_frame(Frame& f, const FrameSources& src, Presenter& p,
     bool full = false;
     if (gpu_p_ == &p) {
         GpuRun& run = gpu_run_;
-        bool quiet = false;
-        if (std::exchange(gpu_rest_, false) || run.seq + 1 != frame_seq_ || run.phase != f.phase ||
+        bool quiet = false, next = f.run ? run.run != f.run : run.phase != f.phase;
+        if (std::exchange(gpu_rest_, false) || run.seq + 1 != frame_seq_ || next ||
             std::strcmp(run.label, f.label) != 0) {
-            quiet = (f.flags & kFrameFront) && run.path == GpuPath::Gpu && std::strcmp(run.label, "pan") == 0 &&
-                    frame_seq_ <= run.seq + 2;
             run = GpuRun{};
             run.label = f.label;
             run.phase = f.phase;
+            run.run = f.run;
             run.at = now;
         }
         run.seq = frame_seq_;
@@ -19290,6 +19372,8 @@ App::FrameShown App::show_frame(Frame& f, const FrameSources& src, Presenter& p,
                 }
                 run.path = GpuPath::Gpu;
                 run.holds = 0;
+                run.post = p.gpu_posted_seq();
+                run.post_stale = stale.any();
                 gl_mark_stale(f, stale);
                 gpu_paths_.stale += stale.any();
                 gpu_due_ = stale.any();
@@ -19724,7 +19808,9 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.mask = (id == kMvLeave ? m.leave_opaque : m.arrive_opaque) ? nullptr : mask_of(b);
         r.key = tok::color_bg;
         r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
-#ifndef FD_BOARD_A105
+#ifdef FD_BOARD_A105
+        r.gen = &b == &app->leave_twin_ ? app->leave_gen_ : &b == &app->layer_[0] ? app->layer0_gen_ : 0;
+#else
         r.gen = &b == &app->layer_[0] ? app->layer0_gen_ : 0;
 #endif
         return true;
@@ -19820,6 +19906,75 @@ bool App::MoveSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 }
 
 bool App::MoveSrc::paint(const Op& o, Canvas& c) const { return app->move_paint(o, c); }
+
+#ifdef FD_BOARD_A105
+int App::move_role(uint16_t id, MoveKind k) const
+{
+    if (np_move(k))
+        return 0;
+    if (id == kMvLeave || id == kMvArrive)
+        return (id == kMvLeave ? mv_.leave : mv_.arrive) ? gl::MvB1 : gl::MvB0;
+    return id == kMvTile ? gl::Tile : id == kMvStrip ? gl::Strip0 : id == kMvPivRow ? gl::PivRow : 0;
+}
+
+void App::gpu_move_bind(const Frame& f, Presenter& p)
+{
+    MoveKind kind = move_.kind();
+    for (int i = 0; i < f.n; i++) {
+        const Op& o = f.ops[i];
+        int role = move_role(o.layer, kind);
+        if (!role || (o.kind != OpKind::Quad && o.kind != OpKind::Strip))
+            continue;
+        GpuLayer& l = gpu_mv_[role - gl::MvB0];
+        if (role == gl::Strip0) {
+            uint32_t stamp = (accent() & 0xFFFFFF) | (accent_off() ? 1u << 24 : 0u);
+            if (!l.painted || l.stamp != stamp) {
+                l.stamp = stamp;
+                l.ver++;
+                l.rows = 0;
+                l.painted = true;
+                l.t.w = 3;
+                l.t.h = kPortraitH + 2;
+            }
+            GpuWrite w;
+            if (l.rows >= l.t.h || !p.gpu_write(role, gpu_key((uint16_t)role, l), l.ver, true, w))
+                continue;
+            for (int j = 0; j < w.n; j++)
+                for (int y = 0; y < l.t.h; y++) {
+                    uint32_t rgb = blend_px(tok::color_bg, accent(), gradient_a(std::clamp(y - 1, 0, kPortraitH - 1)));
+                    std::fill_n(w.px[j] + (size_t)y * w.stride, l.t.w, 0xFF000000u | (rgb & 0xFFFFFF));
+                }
+            l.rows = l.t.h;
+            p.gpu_wrote(role, {0, 0, l.t.w, l.t.h}, true, (int64_t)w.n * l.t.w * l.t.h * 4);
+            continue;
+        }
+        uint32_t stamp = tile_gen_;
+        if (role == gl::Tile) {
+            Image& t = mv_.tile;
+            l.v = mip_view(Surface{t.mem.data(), t.w, t.w, t.h}, mv_.tile_mask.data(), 0, 0, tok::color_bg);
+        } else if (role == gl::PivRow) {
+            if (!mv_.pivrow_on || mv_.pivrow.buf.pix.empty()) {
+                l.painted = false;
+                continue;
+            }
+            l.v = mip_view(mv_.pivrow.surface(), mv_.pivrow.mask.data(), 0, mv_.pivrow_y, tok::color_bg);
+            stamp = pivrow_gen_;
+        } else {
+            bool arrive = role == gl::MvB1, opaque = o.layer == kMvLeave ? mv_.leave_opaque : mv_.arrive_opaque;
+            LayerBuf& b = arrive ? content_ : leave_twin_;
+            l.v = mip_view(b.surface(), opaque ? nullptr : mask_of(b), kScreen, tok::color_bg);
+            stamp = (arrive ? content_gen_ : leave_gen_) << 1 | (opaque ? 1u : 0u);
+        }
+        if (l.painted && l.stamp == stamp)
+            continue;
+        l.sprite = nullptr;
+        l.t = gl_pan_geom(l.v);
+        l.at = l.v.r;
+        l.stamp = stamp;
+        gpu_fit(l, role);
+    }
+}
+#endif
 
 const uint8_t* App::move_mask(bool arrive) { return mask_of(move_buf(arrive ? mv_.arrive : mv_.leave)); }
 
@@ -20279,15 +20434,20 @@ const MipLayer* App::word_view(WordSet::Raster& r)
     return &r.layer;
 }
 
-void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare)
+void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare, bool glyphs)
 {
+#ifdef FD_BOARD_A105
+    if (&b == &leave_twin_)
+        leave_gen_++;
+    else if (&b == &content_)
+#endif
     if (&b == &content_)
         content_gen_++;
     prof::Scope pp(prof::Page);
     if (&b == &layer_[0])
         layer0_gen_++;
-    fonts_.begin_frame(whole ? -1 : kWarmGlyphs);
-    if (!whole)
+    fonts_.begin_frame(whole || glyphs ? -1 : kWarmGlyphs);
+    if (!whole && !glyphs)
         fonts_.set_need(Need::Predicted);
     bool o = false;
     uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
@@ -20389,7 +20549,11 @@ App::PrepStamp App::prep_stamp(PageId id)
     ListView* v = id == PageId::Settings ? nullptr : list_view(id);
     s.rev = prefs_rev_ + (v ? v->gen() : 0) + (id == PageId::Settings ? settings_.info_rev() : 0) +
             (id == PageId::Playlists || id == PageId::List ? pled_.rev() : 0);
+#ifdef FD_BOARD_A105
+    s.gen = leave_gen_ + chrome_gen_;
+#else
     s.gen = layer0_gen_;
+#endif
     s.lib = lib_seq_;
     s.role = (int)bt_.role;
     s.eq = eq_output();
@@ -20757,7 +20921,11 @@ void App::prep_tick()
         prep_owed_ = false;
     int y0 = prep_band_, y1 = y0 + n;
     int64_t r0 = clock ? prof::mono_ns() : 0;
+#ifdef FD_BOARD_A105
+    move_render(id, leave_twin_, Rect{0, y0, kPortraitW, y1}, prep_owed_, false);
+#else
     move_render(id, layer_[0], Rect{0, y0, kPortraitW, y1}, prep_owed_, false);
+#endif
     line.rows += n;
     if (clock)
         prep_row_ns_ = (prof::mono_ns() - r0) / n;
@@ -20827,6 +20995,9 @@ void App::pivrow_render(PageId id, int w)
         return;
     m.pivrow = Layer(w, y1 - y0);
     m.pivrow_y = y0;
+#ifdef FD_BOARD_A105
+    pivrow_gen_++;
+#endif
     Canvas c(m.pivrow);
     c.set_keyed(true);
     c.ground(Rect{0, 0, w, y1 - y0}, tok::color_bg);
@@ -22645,6 +22816,9 @@ void App::move_tile_art(MoveCtx& m)
     }
     m.tile_mask.assign(m.tile.mem.size(), 255);
     m.tile_on = true;
+#ifdef FD_BOARD_A105
+    tile_gen_++;
+#endif
 }
 
 void App::move_touch_down(const Event& e)
@@ -23249,6 +23423,8 @@ void App::draw_move(int64_t at, Presenter& p)
     uint32_t g2 = fonts_.rasters();
     move_tables();
     move_ops(move_fr_, at);
+    fs.zeros = fs.tally && warptally_;
+    move_fr_.run = move_serial();
 #ifdef FD_ROT
     p.begin_full();
     {
@@ -23294,6 +23470,10 @@ void App::draw_move(int64_t at, Presenter& p)
 
 Rect App::draw_page(int64_t now, Presenter& p)
 {
+#ifdef FD_BOARD_A105
+    if (gpu_land_skip(p))
+        return {};
+#endif
     gpu_cpu_tick();
     page_owe_.clear();
     if (press_stale()) {
@@ -25176,8 +25356,12 @@ void App::pivot_book(PageId id, int64_t now)
             m.restage();
     });
     const Chrome* ch = id == PageId::Np ? nullptr : chrome_of(id);
-    if (t5 || (ch && ch->moving(now)))
+    if (t5 || (ch && ch->moving(now))) {
         layer0_gen_++;
+#ifdef FD_BOARD_A105
+        chrome_gen_++;
+#endif
+    }
     if (t5) {
         pivot_gen_ = layer0_gen_;
         pivot_out_ = true;
@@ -26426,6 +26610,10 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
 
 void App::draw_np_variant(int64_t now, Presenter& p)
 {
+#ifdef FD_BOARD_A105
+    if (gpu_land_skip(p))
+        return;
+#endif
     int64_t e = lyr_back_at_ < 0 ? now - var_at_ : 2 * lyr_back_at_ - var_at_ - now;
     p.begin_full();
     Surface dst = p.warp_target();

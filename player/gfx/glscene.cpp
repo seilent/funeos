@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <zlib.h>
@@ -23,6 +24,12 @@ void put32(std::vector<uint8_t>& v, uint32_t x)
     for (int k = 0; k < 4; k++)
         v.push_back((uint8_t)(x >> (8 * k)));
 }
+
+uint32_t set_draws(uint32_t proto) { return proto == 2 ? 64 : kGlMaxDraws; }
+
+size_t set_cmd(uint32_t proto) { return offsetof(GlFrameCmd, draws) + set_draws(proto) * sizeof(GlDraw); }
+
+size_t set_frame(uint32_t proto) { return kFrameRaw - sizeof(GlFrameCmd) + set_cmd(proto); }
 
 void put_text(std::vector<uint8_t>& v, const std::string& s)
 {
@@ -86,7 +93,8 @@ std::string gls_mismatch(const GlsHead& set, const GlsHead& build)
     auto num = [](const char* what, uint32_t a, uint32_t b) {
         return std::string(what) + " " + std::to_string(a) + ", this build " + std::to_string(b);
     };
-    if (set.proto != build.proto)
+    bool pair = set.proto == build.proto || (set.proto == 2 && build.proto == 3 && set.draw == sizeof(GlDraw));
+    if (!pair)
         return num("proto", set.proto, build.proto);
     if (set.draw != build.draw)
         return num("draw size", set.draw, build.draw);
@@ -212,9 +220,11 @@ bool GlsWriter::frame(const GlsFrame& f)
     size_t n = (size_t)kGlsW * kGlsH;
     if (!fam_on_ || f.cpu.size() != n || f.cls.size() != n || frames_ >= kFamilyFrames)
         return ok_ = false;
-    std::vector<uint8_t> raw(kFrameRaw);
-    memcpy(raw.data(), &f.cmd, sizeof f.cmd);
-    uint8_t* p = raw.data() + sizeof f.cmd;
+    if (f.cmd.count > set_draws(head_.proto))
+        return ok_ = false;
+    std::vector<uint8_t> raw(set_frame(head_.proto));
+    memcpy(raw.data(), &f.cmd, set_cmd(head_.proto));
+    uint8_t* p = raw.data() + set_cmd(head_.proto);
     for (uint32_t c : f.cpu) {
         for (int k = 0; k < 4; k++)
             p[k] = (uint8_t)(c >> (8 * k));
@@ -315,7 +325,7 @@ bool GlsReader::read(uint32_t& type, uint32_t& raw)
         limit = 12 + (size_t)head.tex_w * head.tex_h * 4;
         break;
     case kFrame:
-        limit = kFrameRaw;
+        limit = set_frame(head.proto);
         break;
     case kEnd:
         limit = 0;
@@ -324,7 +334,7 @@ bool GlsReader::read(uint32_t& type, uint32_t& raw)
         why_ = "unknown record type " + std::to_string(type);
         return false;
     }
-    if (raw > limit || (type == kFrame && raw != kFrameRaw) || packed > compressBound(raw)) {
+    if (raw > limit || (type == kFrame && raw != limit) || packed > compressBound(raw)) {
         why_ = "record " + std::to_string(type) + " sizes out of range";
         return false;
     }
@@ -370,11 +380,12 @@ GlsRec GlsReader::next()
             tex.px[i] = get32(p + 12 + i * 4);
         return GlsRec::Tex;
     case kFrame: {
-        memcpy(&frame.cmd, p, sizeof frame.cmd);
-        if (frame.cmd.count > kGlMaxDraws)
+        frame.cmd = GlFrameCmd{};
+        memcpy(&frame.cmd, p, set_cmd(head.proto));
+        if (frame.cmd.count > set_draws(head.proto))
             return bad("frame draw count");
         size_t n = (size_t)kGlsW * kGlsH;
-        p += sizeof frame.cmd;
+        p += set_cmd(head.proto);
         frame.cpu.resize(n);
         for (size_t i = 0; i < n; i++)
             frame.cpu[i] = get32(p + i * 4);

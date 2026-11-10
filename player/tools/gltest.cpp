@@ -220,9 +220,11 @@ int proto1_case(const GlConfig& c)
     bool up = g.start() && g.wait_up();
     double ms = (now_ns() - t0) / 1e6;
     reap(g, 5000000000);
-    bool refused = !up && g.fault() == GlFault::Init && g.why().find("proto 1") != std::string::npos && g.reaped();
-    printf("RESULT gltest proto1 %s: up %d fault %d '%s' after %.3f ms, reaped %d\n", refused ? "refused" : "fail", up,
-           (int)g.fault(), g.why().c_str(), ms, g.reaped());
+    unsigned old = 0;
+    bool refused = !up && g.fault() == GlFault::Init && g.terminal() && g.reaped() &&
+                   sscanf(g.why().c_str(), "proto %u", &old) == 1 && old < gp::kProto;
+    printf("RESULT gltest proto%u %s: up %d fault %d '%s' after %.3f ms, reaped %d\n", old,
+           refused ? "refused" : "fail", up, (int)g.fault(), g.why().c_str(), ms, g.reaped());
     return refused ? 0 : 2;
 }
 

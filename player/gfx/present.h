@@ -358,6 +358,7 @@ private:
 struct GpuSlotSize {
     int w = 0, h = 0;
     bool opaque = false;
+    int bufs = 2;
 };
 
 struct GpuWrite {
@@ -375,6 +376,8 @@ struct GpuStats {
 };
 
 enum class GpuPost { Posted, Skip, Gone, Mixed, Unready };
+
+enum class GpuLand { Wait, Shown, Gone };
 
 enum class FirstPath : uint8_t { None, Flip, Crtc };
 
@@ -469,6 +472,8 @@ public:
     GpuPost gpu_present(const GlFrameCmd& cmd);
     bool gpu_held(int slot, uint32_t layer, uint32_t version) const;
     bool gpu_whole(int slot, uint32_t layer) const;
+    uint32_t gpu_posted_seq() const;
+    GpuLand gpu_land(uint32_t seq) const;
     uint32_t gpu_lost_gen() const { return lost_gen_.load(std::memory_order_acquire); }
 #ifndef FD_ALSA
     void gpu_keep_posted(bool on) { keep_posted_ = on; }
@@ -497,7 +502,7 @@ private:
     enum class GState { Free, Gpu, Ready, Flipping, Shown };
     struct Slot {
         Buf b[2];
-        int cur = -1, writing = -1;
+        int n = 2, cur = -1, writing = -1;
         bool both = false;
         uint32_t wlayer = 0, wversion = 0;
     };
@@ -508,6 +513,7 @@ private:
     void drm_free(Buf& b);
     Buf& drm_buf(int i) { return i < 2 ? buf_[i] : gbuf_[i - 2]; }
     void gpu_redirty(const GlFrameCmd& c);
+    Buf* gpu_slot_buf(uint32_t id);
     void gpu_bump();
     void gpu_mixed(const char* what);
     int drm_page(int b, uint32_t seq);
@@ -585,7 +591,7 @@ private:
     int front_ = 0;
     bool pending_ = false;
     int pend_buf_ = 0;
-    uint32_t pend_seq_ = 0, front_seq_ = 0;
+    uint32_t pend_seq_ = 0, front_seq_ = 0, gpu_seq_ = 0;
     uint32_t seq_ = 0;
     int64_t flip_ns_ = 0;
     int64_t conv_ns_ = 0;

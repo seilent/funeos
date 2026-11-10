@@ -48,24 +48,29 @@ const char* kFsTex = "precision highp float;\n"
                      "uniform sampler2D s0;\n"
                      "uniform float a;\n"
                      "uniform float k;\n"
+                     "uniform vec4 c0;\n"
                      "varying highp vec2 v0;\n"
-                     "void main() { vec4 c = texture2D(s0, v0) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n";
+                     "void main() { vec4 c = texture2D(s0, clamp(v0, c0.xy, c0.zw)) * a;\n"
+                     "  gl_FragColor = vec4(c.rgb, c.a * k); }\n";
 
 const char* kFsCover = "precision highp float;\n"
                        "uniform sampler2D s0;\n"
                        "uniform vec4 col;\n"
                        "uniform float a;\n"
                        "uniform float k;\n"
+                       "uniform vec4 c0;\n"
                        "varying highp vec2 v0;\n"
-                       "void main() { float c = texture2D(s0, v0).a * a; gl_FragColor = vec4(col.rgb * c, c * k); }\n";
+                       "void main() { float c = texture2D(s0, clamp(v0, c0.xy, c0.zw)).a * a;\n"
+                       "  gl_FragColor = vec4(col.rgb * c, c * k); }\n";
 
 const char* kFsScrim = "precision highp float;\n"
                        "uniform sampler2D s0;\n"
                        "uniform vec4 col;\n"
                        "uniform float a;\n"
                        "uniform float k;\n"
+                       "uniform vec4 c0;\n"
                        "varying highp vec2 v0;\n"
-                       "void main() { vec4 t = texture2D(s0, v0);\n"
+                       "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw));\n"
                        "  vec4 c = vec4(t.rgb * (1.0 - col.a) + col.rgb * col.a * t.a, t.a) * a;\n"
                        "  gl_FragColor = vec4(c.rgb, c.a * k); }\n";
 
@@ -74,9 +79,12 @@ const char* kFsStripMix = "precision highp float;\n"
                           "uniform sampler2D s1;\n"
                           "uniform float a;\n"
                           "uniform float k;\n"
+                          "uniform vec4 c0;\n"
+                          "uniform vec4 c1;\n"
                           "varying highp vec2 v0;\n"
                           "varying highp vec2 v1;\n"
-                          "void main() { vec4 t = texture2D(s0, v0); vec4 u = texture2D(s1, v1);\n"
+                          "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw));\n"
+                          "  vec4 u = texture2D(s1, clamp(v1, c1.xy, c1.zw));\n"
                           "  vec4 c = (u + t * (1.0 - u.a)) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n";
 
 const float kQuad[] = {0, 0, 1, 0, 0, 1, 1, 1};
@@ -173,7 +181,7 @@ ssize_t recv_msg(void* m, size_t cap, int* fd)
 
 struct Prog {
     GLuint id = 0;
-    GLint p = -1, m = -1, col = -1, k = -1, a = -1, s0 = -1, s1 = -1, st0 = -1, st1 = -1;
+    GLint p = -1, m = -1, col = -1, k = -1, a = -1, s0 = -1, s1 = -1, st0 = -1, st1 = -1, c0 = -1, c1 = -1;
 };
 
 struct Buf {
@@ -235,6 +243,8 @@ Prog make_prog(Gl& gl, const char* fs)
     p.s1 = gl.GetUniformLocation(p.id, "s1");
     p.st0 = gl.GetUniformLocation(p.id, "st0");
     p.st1 = gl.GetUniformLocation(p.id, "st1");
+    p.c0 = gl.GetUniformLocation(p.id, "c0");
+    p.c1 = gl.GetUniformLocation(p.id, "c1");
     if (p.p < 0 || p.m < 0 || p.k < 0)
         init_fail(gp::kErrGl, "program locations");
     gl.UseProgram(p.id);
@@ -298,6 +308,14 @@ void sub_rect(Gpu& g, GLint loc, const Buf& b, const fd::GlRect& r)
                        (r.y1 - r.y0) / (float)b.h);
 }
 
+void tap_rect(Gpu& g, GLint loc, const Buf& b, const fd::GlRect& r, bool linear)
+{
+    float e = linear ? 0.5f : 0.0f;
+    if (loc >= 0)
+        g.gl.Uniform4f(loc, (r.x0 + e) / (float)b.w, (r.y0 + e) / (float)b.h, (r.x1 - e) / (float)b.w,
+                       (r.y1 - e) / (float)b.h);
+}
+
 const Prog& prog_of(Gpu& g, const GlDraw& d)
 {
     switch (d.op) {
@@ -342,6 +360,7 @@ void draw(Gpu& g, const GlDraw& d)
         Buf& b = g.bufs[d.src[k]];
         bind_unit(g, k, b, f);
         sub_rect(g, k ? p.st1 : p.st0, b, d.sub[k]);
+        tap_rect(g, k ? p.c1 : p.c0, b, d.sub[k], d.filter == GlFilter::Linear);
     }
     blend(g, on);
     g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);

@@ -62,6 +62,22 @@ bool galcore_open()
     return found;
 }
 
+std::string sock_sizes(const int* sv, int want)
+{
+    for (int k = 0; k < 2; k++)
+        for (int opt : {SO_SNDBUF, SO_RCVBUF}) {
+            int got = 0;
+            socklen_t n = sizeof got;
+            if (setsockopt(sv[k], SOL_SOCKET, opt, &want, sizeof want) != 0 ||
+                getsockopt(sv[k], SOL_SOCKET, opt, &got, &n) != 0)
+                return std::string("socket buffers: ") + strerror(errno);
+            if (got < 0 || (size_t)got < kGlSockNeed)
+                return std::string(opt == SO_SNDBUF ? "SO_SNDBUF " : "SO_RCVBUF ") + std::to_string(got) + " under " +
+                       std::to_string(kGlSockNeed) + ", raise net.core." + (opt == SO_SNDBUF ? "wmem_max" : "rmem_max");
+        }
+    return "";
+}
+
 const char* fault_name(GlFault f)
 {
     switch (f) {
@@ -454,6 +470,14 @@ bool GlClient::start(bool pend_written)
             ::close(log);
         return refuse("spawn setup: " + e);
     }
+    std::string sz = sock_sizes(sv, cfg_.sock_buf);
+    if (!sz.empty()) {
+        ::close(exe);
+        ::close(log);
+        ::close(sv[0]);
+        ::close(sv[1]);
+        return refuse(sz);
+    }
     if (pend_written) {
         pend_on_ = true;
     } else if (!write_pend()) {
@@ -511,6 +535,7 @@ bool GlClient::start(bool pend_written)
     done_base_ = stats_.done;
     caps_ = 0;
     fault_ = GlFault::None;
+    terminal_ = false;
     why_.clear();
     started_at_ = t;
     init_at_ = t + cfg_.init_ns;
@@ -520,7 +545,7 @@ bool GlClient::start(bool pend_written)
 
 bool GlClient::retry_prep()
 {
-    if (state_ != GlState::Gone || fault_ != GlFault::Init || sock_ >= 0 || (pid_ > 0 && !reaped_))
+    if (state_ != GlState::Gone || fault_ != GlFault::Init || terminal_ || sock_ >= 0 || (pid_ > 0 && !reaped_))
         return false;
     files();
     {
@@ -644,8 +669,10 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
         gp::Hello h;
         memcpy(&h, m, sizeof h);
         h.why[sizeof h.why - 1] = 0;
-        if (h.proto != gp::kProto)
+        if (h.proto != gp::kProto) {
+            terminal_ = true;
             return fail(GlFault::Init, "proto " + std::to_string(h.proto) + ", want " + std::to_string(gp::kProto));
+        }
         if (h.err)
             return fail(GlFault::Init, "helper " + std::to_string(h.err) + ": " + h.why);
         if ((h.caps & gp::kCapNeed) != gp::kCapNeed)

@@ -21,6 +21,8 @@ constexpr uint64_t kGlNofile = 64;
 constexpr uint64_t kGlLogCap = 65536;
 constexpr uint64_t kGlNproc = 8;
 constexpr size_t kGlInFlight = 4;
+constexpr size_t kGlSockBurst = 128;
+constexpr size_t kGlSockNeed = kGlInFlight * 2 * glproto::kMsgMax + kGlSockBurst * 1024;
 
 enum class GlState { Off, Starting, Up, Gone };
 
@@ -33,6 +35,7 @@ struct GlConfig {
     gid_t gid = board::kGlId;
     bool drop = true, root_owned = true, debug = false, writer = false;
     uint64_t as_bytes = kGlAsBytes;
+    int sock_buf = (int)kGlSockNeed;
     int64_t init_ns = 2000000000, ack_ns = 500000000, late_ns = 12000000, hung_ns = 1500000000;
     int64_t reap_ns = 1000000000, quiet_ns = 35000000000, decay_ns = 3600000000000, init_reap_ns = 30000000000;
     uint64_t decay_frames = 3600;
@@ -87,6 +90,7 @@ public:
     pid_t pid() const { return pid_; }
     bool reaped() const { return reaped_; }
     bool hung() const { return hung_written_; }
+    bool terminal() const { return terminal_; }
     const GlConfig& config() const { return cfg_; }
     uint32_t caps() const { return caps_; }
     const GlStats& stats() const { return stats_; }
@@ -136,7 +140,7 @@ private:
     int sock_ = -1;
     pid_t pid_ = -1;
     bool reaped_ = true, hung_written_ = false, pend_on_ = false, pend_flush_ = false, decayed_ = false,
-         fence_named_ = false;
+         fence_named_ = false, terminal_ = false;
     uint32_t caps_ = 0;
     int64_t init_at_ = 0, started_at_ = 0, reap_until_ = 0, reap_win_ = 0;
     bool prepped_ = false;

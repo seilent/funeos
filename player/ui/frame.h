@@ -57,6 +57,7 @@ struct Frame {
     const char* label = "";
     int phase = 0, over = 0;
     uint32_t flags = 0;
+    uint32_t run = 0;
 
     Frame() = default;
     Frame(const Frame& o) { *this = o; }
@@ -77,6 +78,7 @@ struct Frame {
         phase = o.phase;
         over = o.over;
         flags = o.flags;
+        run = o.run;
         for (Op& op : ops)
             for (int k = 0; op.xf.hom && k < kHoms; k++)
                 if (op.xf.hom == o.homs + k)
@@ -96,6 +98,7 @@ struct Frame {
         phase = ph;
         over = ov;
         flags = fl;
+        run = 0;
     }
     Op* add(OpKind k, uint16_t id)
     {
@@ -175,7 +178,7 @@ struct InkCols {
 };
 
 struct RetainedOps {
-    static constexpr int kMax = 8;
+    static constexpr int kMax = 24;
     Op ops[kMax];
     int n = 0;
 

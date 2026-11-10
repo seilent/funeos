@@ -13,7 +13,7 @@ enum class GlBlend : uint32_t { Copy = 0, Over = 1 };
 enum class GlFmt : uint32_t { Opaque = 0, Premul = 1, Cover = 2 };
 
 constexpr uint32_t kGlAlphaOne = 256;
-constexpr uint32_t kGlMaxDraws = 64;
+constexpr uint32_t kGlMaxDraws = 96;
 constexpr int kGlSrcs = 2;
 
 struct GlRect {

@@ -32,6 +32,7 @@ struct Layout {
     Rect content{0, px(tok::page_contentTop), kPortraitW, kPortraitH};
     Rect sub{0, px(tok::contentTop), kPortraitW, kPortraitH};
     Rect head{0, 0, kPortraitW, px(tok::headerBand)};
+    Rect strip{0, px(tok::pivotTop), kPortraitW, px(tok::pivotBottom)};
     Rect text{0, 0, px(canvas_w() - tok::hubEdge), kPortraitH};
     Rect bar{px(tok::hubEdge), px(tok::contentTop), px(canvas_w() - tok::hubEdge),
              px(tok::contentTop + tok::npProgressThick)};
@@ -250,6 +251,7 @@ bool HubPage::hits(fx x, fx y) const
 
 void HubPage::open_ask(int item, int at, int64_t now)
 {
+    ink_ = Rect{};
     over_ = true;
     closing_ = false;
     over_at_ = now;
@@ -272,6 +274,7 @@ void HubPage::open_choices(int row, int64_t now)
 {
     if (row < 0 || row >= (int)sub_.rows.size() || sub_.rows[(size_t)row].choices.empty())
         return;
+    ink_ = Rect{};
     over_ = true;
     closing_ = false;
     over_at_ = now;
@@ -347,6 +350,7 @@ void HubPage::settle(int64_t now)
         open_ask(ask_item_, ask_at_ + 1, now);
         return;
     }
+    ink_ = Rect{};
     over_ = true;
     closing_ = false;
     over_at_ = now;
@@ -539,6 +543,25 @@ bool HubPage::ends(int64_t now) const
 {
     const Tween& m = form_ == Form::Page ? sub_mix_ : mix_;
     return frame_at_ >= 0 && ((!m.done(frame_at_) && m.done(now)) || (glow_.moving(frame_at_) && !glow_.moving(now)));
+}
+
+Rect HubPage::layer_ink()
+{
+    Surface l = layer_.surface();
+    Rect k{};
+    for (int y = 0; y < l.h; y++) {
+        const Pix* r = l.row(y);
+        for (int x = 0; x < l.w; x++)
+            if (r[x]) {
+                k = k.empty() ? Rect{x, y, x + 1, y + 1} : k.unite(Rect{x, y, x + 1, y + 1});
+                int e = l.w - 1;
+                while (e > x && !r[e])
+                    e--;
+                k = k.unite(Rect{e, y, e + 1, y + 1});
+                break;
+            }
+    }
+    return k.empty() ? k : k.grow(px(tok::pressGlowDilate + tok::pressGlow)).intersect(lay().screen);
 }
 
 Rect HubPage::row_rect(int item) const
@@ -865,7 +888,7 @@ int HubPage::event(const Event& e, int64_t now)
         if (drag_) {
             sc.drag(e.y);
             focus_in_view(now);
-            dirty_ = true;
+            content_dirty_ = true;
             return -1;
         }
         if (!over_)
@@ -894,7 +917,7 @@ int HubPage::event(const Event& e, int64_t now)
             vel_.add(e.ms, e.y);
             sc.release(now, vel_.per_s());
             swipe_.reset();
-            dirty_ = true;
+            content_dirty_ = true;
             return -1;
         }
         if (glow_.off())
@@ -1185,14 +1208,15 @@ void HubPage::draw_band(Canvas& c, int64_t now, bool ground)
 
 void HubPage::draw_page(Canvas& c, int64_t now)
 {
-    c.set_clip(lay().screen);
+    Rect keep = c.clip();
+    c.set_clip(lay().screen.intersect(keep));
     page_ground(c, lay().screen);
     if (form_ == Form::Page) {
         fx m = sub_mix_.at(now), hm = sub_.head ? m : sub_.prev < 0 ? kOne - m : 0;
         draw_head(c, title_, sub_head_style(), alpha256(fx_lerp(role::hubHeader.alpha, tok::alpha_full, hm)));
-        c.set_clip(lay().sub);
+        c.set_clip(lay().sub.intersect(keep));
         draw_sub(c, now);
-        c.set_clip(lay().screen);
+        c.set_clip(keep);
         return;
     }
     if (form_ != Form::Hub) {
@@ -1204,10 +1228,10 @@ void HubPage::draw_page(Canvas& c, int64_t now)
     if (!chrome_.draw(c, fonts_, now))
         dirty_ = true;
     Rect area = lay().content;
-    c.set_clip(area);
+    c.set_clip(area.intersect(keep));
     if (!motion_.active(now)) {
         draw_content(c, active_, now);
-        c.set_clip(lay().screen);
+        c.set_clip(keep);
         return;
     }
     if (motion_.needs_in(now)) {
@@ -1218,14 +1242,13 @@ void HubPage::draw_page(Canvas& c, int64_t now)
         bands(active_, in_tops_, in_heights_);
         motion_.set_in_ready();
     }
-    page_ground(c, area);
     bool in = motion_.entering(now);
     const std::vector<fx>& tops = in ? in_tops_ : out_tops_;
     const std::vector<fx>& heights = in ? in_heights_ : out_heights_;
     if (!tops.empty())
         motion_.compose(scratch_.surface(), c, area, lay().hub_top, tops, heights, 0, 0, (int)tops.size() - 1,
                         now);
-    c.set_clip(lay().screen);
+    c.set_clip(keep);
 }
 
 void HubPage::draw_move(Canvas& c, const Surface& dst, int64_t now)
@@ -1325,10 +1348,8 @@ void HubPage::frame(int64_t now, Presenter& p)
     limits();
     if (scroll_pivot_ != active_)
         scroll_to_focus();
-    if (scroll_.step(now))
-        dirty_ = true;
-    if (sub_scroll_.step(now))
-        dirty_ = true;
+    bool scrolled = scroll_.step(now);
+    scrolled = sub_scroll_.step(now) || scrolled;
     if (pmove_.live() && now >= pmove_.end_at()) {
         pmove_.stop();
         dirty_ = true;
@@ -1352,8 +1373,11 @@ void HubPage::frame(int64_t now, Presenter& p)
     dirty_ = false;
     if (!over_)
         page_ok_ = page_base_ = layer_ok_ = false;
+    bool content = scrolled || content_dirty_ ||
+                   (form_ == Form::Hub && (motion_.active(now) || (was >= 0 && motion_.active(was))));
+    content_dirty_ = false;
     std::vector<int> band;
-    bool banded = !redo && band_rows(now, was, band);
+    bool banded = !redo && !content && band_rows(now, was, band);
     auto draw_bands = [&](Canvas& bc) {
         Rect all{};
         for (int i : band) {
@@ -1373,6 +1397,25 @@ void HubPage::frame(int64_t now, Presenter& p)
         show(draw_bands(c));
         return;
     }
+    bool strip = form_ == Form::Hub && (chrome_.moving(now) || (was >= 0 && chrome_.moving(was)));
+    bool toast = toast_.moving(now);
+    bool still = mix_.done(now) && sub_mix_.done(now) && !glow_.moving(now) && !ends(now);
+    if (!redo && !over_ && !pmove_.live() && (form_ == Form::Hub || form_ == Form::Page) && still &&
+        (content || strip || toast)) {
+        Rect d{};
+        for (Rect r : {content ? (form_ == Form::Page ? lay().sub : lay().content) : Rect{},
+                       strip ? lay().strip : Rect{}, toast ? toast_.rect() : Rect{}})
+            if (!r.empty())
+                d = d.empty() ? r : d.unite(r);
+        c.set_clip(d);
+        draw_page(c, now);
+        c.set_clip(d);
+        toast_.draw(c, fonts_, now);
+        c.set_clip(lay().screen);
+        show(d);
+        glow_ok_ = !toast_.visible(now);
+        return;
+    }
     if (pmove_.live()) {
         draw_move(c, dst, now);
     } else if (!over_) {
@@ -1384,7 +1427,7 @@ void HubPage::frame(int64_t now, Presenter& p)
             Canvas pc(page_.surface());
             draw_bands(pc);
             page_ok_ = !live && !dirty_;
-        } else if (redo || live || !page_ok_) {
+        } else if (redo || live || scrolled || !page_ok_) {
             Canvas pc(page_.surface());
             draw_page(pc, now);
             page_ok_ = !live && !dirty_;
@@ -1393,9 +1436,13 @@ void HubPage::frame(int64_t now, Presenter& p)
         }
         if (redo || !layer_ok_ || menu_.animating(now)) {
             Canvas lc(layer_.surface());
+            Rect clear = ink_.empty() ? lay().screen : ink_;
+            lc.set_clip(clear);
+            lc.fill(clear, tok::color_black);
             lc.set_clip(lay().screen);
-            lc.fill(lay().screen, tok::color_black);
             bounds_ = menu_.render(lc, fonts_, now);
+            if (ink_.empty())
+                ink_ = layer_ink();
             layer_ok_ = !menu_.animating(now) && !dirty_;
             under_draws_++;
         }
@@ -1404,7 +1451,7 @@ void HubPage::frame(int64_t now, Presenter& p)
         fx o = closing_ ? kOne - pop : pop;
         fx s = closing_ ? kOne : fx_lerp(tok::motion_dialogScale, kOne, curve(Curve::BezierPop, t));
         scrim_coverage_rows(page_.surface(), layer_.surface(), dst, tok::color_bg,
-                            alpha256(fx_mul(o, tok::motion_dialogScrim)), bounds_, s, lay().dialog_x,
+                            alpha256(fx_mul(o, tok::motion_dialogScrim)), ink_, s, lay().dialog_x,
                             lay().screen.y1 / 2, kWhite, alpha256(o), 0, lay().screen.y1);
     }
     c.set_clip(lay().screen);

@@ -55,6 +55,8 @@ public:
     bool toast_bottom() const { return toast_.bottom(); }
     int under_draws() const { return under_draws_; }
     int row_draws() const { return row_draws_; }
+    Surface dialog_layer() { return layer_.surface(); }
+    Rect dialog_ink() const { return ink_; }
     bool band_only(int64_t now) const
     {
         std::vector<int> rows;
@@ -140,6 +142,7 @@ private:
     bool ends(int64_t now) const;
     void warm_dialog(int item);
     Rect row_rect(int item) const;
+    Rect layer_ink();
     int bar_fill() const;
     Rect count_box() const;
     int64_t band_at(int64_t now) const;
@@ -153,6 +156,8 @@ private:
     bool over_ = false, closing_ = false, down_ = false, dirty_ = true, moved_ = false, dark_ = false, black_ = false;
     int64_t over_at_ = 0, dots_at_ = -1, dots_next_ = 0, off_at_ = -1, band_next_ = 0, text_at_ = 0;
     bool band_ok_ = false, page_ok_ = false, page_base_ = false, layer_ok_ = false, glow_ok_ = false;
+    bool content_dirty_ = false;
+    Rect ink_{};
     int under_draws_ = 0, row_draws_ = 0;
     int64_t flash_until_ = -1, frame_at_ = -1;
     Scroll scroll_{ScrollKind::List}, sub_scroll_{ScrollKind::List};

@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "../core/curves.h"
+#include "../core/prof.h"
 #include "../gfx/compose.h"
 #include "../ui/accent.h"
 #include "../ui/busydots.h"
@@ -1309,6 +1310,10 @@ void HubPage::frame(int64_t now, Presenter& p)
 {
     int64_t was = frame_at_;
     frame_at_ = now;
+    auto show = [&p](Rect r) {
+        prof::Scope ps(prof::Copy);
+        p.present(r);
+    };
     fonts_.begin_frame(-1);
     settle(now);
     if (flash_until_ >= 0 && now >= flash_until_) {
@@ -1332,14 +1337,14 @@ void HubPage::frame(int64_t now, Presenter& p)
     if (dark_) {
         c.set_clip(lay().screen);
         c.fill(lay().screen, tok::color_black);
-        p.present(lay().screen);
+        show(lay().screen);
         black_ = dirty_ = false;
         return;
     }
     if (form_ == Form::Progress && band_ok_ && !dirty_ && !over_ && !pmove_.live() && !toast_.visible(now)) {
         Rect bar = lay().bar, box = count_box();
         draw_band(c, now, true);
-        p.present(Rect{0, std::min(bar.y0, box.y0), lay().screen.x1, std::max(bar.y1, box.y1)});
+        show(Rect{0, std::min(bar.y0, box.y0), lay().screen.x1, std::max(bar.y1, box.y1)});
         return;
     }
     bool redo = dirty_;
@@ -1364,7 +1369,7 @@ void HubPage::frame(int64_t now, Presenter& p)
         return all;
     };
     if (banded && !over_) {
-        p.present(draw_bands(c));
+        show(draw_bands(c));
         return;
     }
     if (pmove_.live()) {
@@ -1403,7 +1408,7 @@ void HubPage::frame(int64_t now, Presenter& p)
     }
     c.set_clip(lay().screen);
     toast_.draw(c, fonts_, now);
-    p.present(lay().screen);
+    show(lay().screen);
     band_ok_ = form_ == Form::Progress && !toast_.visible(now);
     glow_ok_ = !toast_.visible(now);
 }

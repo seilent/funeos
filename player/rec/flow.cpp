@@ -9,6 +9,7 @@
 #include <fcntl.h>
 #include <linux/input.h>
 #include <poll.h>
+#include <sched.h>
 #include <sys/file.h>
 #include <sys/inotify.h>
 #include <sys/signalfd.h>
@@ -80,6 +81,22 @@ std::string tool_result(const std::string& out)
 
 enum Tag { kSig, kPresent, kInput, kFifo, kChild, kSpy, kMisc, kHome, kNotify, kUevent };
 
+std::string cpu_list(uint64_t m)
+{
+    std::string l;
+    for (int c = 0; c < 64; c++)
+        if (m >> c & 1)
+            l += (l.empty() ? "" : ",") + std::to_string(c);
+    return l.empty() ? "-" : l;
+}
+
+std::string sys_word(const std::string& path)
+{
+    std::string s = slurp(path, 64);
+    s = s.substr(0, s.find('\n'));
+    return s.empty() ? "-" : printable(s, 32);
+}
+
 void touch_out(const Event& e)
 {
     printf("pbrec: touch %s px %d %d u %d %d hit 0 out 1\n", e.kind == Ev::TouchDown ? "down" : "up", fx_round(e.px_x),
@@ -119,6 +136,8 @@ Flow::~Flow()
 
 void Flow::start()
 {
+    prof::set_main();
+    prof::set(log_info_on());
     t0_ = now_();
     for (const std::string& l : env_.log)
         printf("pbrec: %s\n", l.c_str());
@@ -336,6 +355,7 @@ void Flow::signal(int sig)
         quit(kExitFail);
     } else if (sig == SIGHUP) {
         log_info_set(!log_info_on());
+        prof::set(log_info_on());
         printf("pbrec: info log %s\n", log_info_on() ? "on" : "off");
     } else if (sig == SIGUSR1) {
         printf("pbrec: frame dump %s\n", dump_frame(p_, env_.dir) ? "written" : "not written");
@@ -1397,10 +1417,42 @@ void Flow::motion_tick(int64_t now)
     if (!mot_.empty() && (log_info_on() || !env_.pick.empty()))
         printf("pbrec: motion %s frames %d late %d worst %lld by %s\n", mot_.c_str(), mot_frames_, mot_late_,
                (long long)mot_worst_, p_.show_state().crtc ? "setcrtc" : "flip");
+    if (!mot_.empty() && prof::g_on && prof_frames_ > 0)
+        prof_line();
+    prof_ = prof::Acc{};
+    prof_work_ = prof_worst_ = 0;
+    prof_frames_ = 0;
+    prof_scopes_ = prof_cpus_ = 0;
     mot_ = name;
     mot_frames_ = mot_late_ = 0;
     mot_worst_ = 0;
     mot_at_ = -1;
+}
+
+void Flow::prof_line()
+{
+    auto us = [&](int64_t ns) { return (long long)(ns / prof_frames_ / 1000); };
+    std::string secs, khz, cpu = probe_.sys + "/devices/system/cpu/";
+    for (int s = 0; s < prof::kSecs; s++)
+        if (prof_.n[s] && s != prof::Copy)
+            secs += std::string(" ") + prof::kSecName[s] + " " + std::to_string(us(prof_.ns[s]));
+    for (int c = 0; c < 64; c++)
+        if (prof_cpus_ >> c & 1)
+            khz += (khz.empty() ? "" : ",") + std::to_string(c) + ":" +
+                   sys_word(cpu + "cpu" + std::to_string(c) + "/cpufreq/scaling_cur_freq");
+    cpu_set_t set;
+    CPU_ZERO(&set);
+    uint64_t pin = 0;
+    if (sched_getaffinity(0, sizeof set, &set) == 0)
+        for (int c = 0; c < 64; c++)
+            if (CPU_ISSET(c, &set))
+                pin |= 1ull << c;
+    printf("pbrec: prof %s frames %d work %lld us max %lld us scopes %llu present %lld us%s cpus %s online %s pin %s "
+           "khz %s\n",
+           mot_.c_str(), prof_frames_, us(prof_work_), (long long)(prof_worst_ / 1000),
+           (unsigned long long)(prof_scopes_ / (uint64_t)prof_frames_), us(prof_.ns[prof::Copy]), secs.c_str(),
+           cpu_list(prof_cpus_).c_str(), sys_word(cpu + "online").c_str(), cpu_list(pin).c_str(),
+           khz.empty() ? "-" : khz.c_str());
 }
 
 void Flow::present(int64_t now)
@@ -1408,7 +1460,25 @@ void Flow::present(int64_t now)
     bool anim = page_.animating(now);
     motion_tick(now);
     if ((anim || !shown_) && p_.claim() && anim) {
+        bool pf = prof::frame_begin_at(prof::mono_ns());
         page_.frame(now, p_);
+        if (pf) {
+            prof::Frame f;
+            prof::frame_end_at(prof::mono_ns(), f);
+            if (!mot_.empty()) {
+                for (int s = 0; s < prof::kSecs; s++) {
+                    prof_.ns[s] += f.work.ns[s];
+                    prof_.n[s] += f.work.n[s];
+                    prof_scopes_ += f.work.n[s];
+                }
+                prof_work_ += f.work_ns;
+                prof_worst_ = std::max(prof_worst_, f.work_ns);
+                prof_frames_++;
+                int c = sched_getcpu();
+                if (c >= 0 && c < 64)
+                    prof_cpus_ |= 1ull << c;
+            }
+        }
         if (!mot_.empty()) {
             if (mot_at_ >= 0) {
                 int64_t gap = now - mot_at_;

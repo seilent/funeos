@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../core/input.h"
+#include "../core/prof.h"
 #include "../gfx/font.h"
 #include "../gfx/present.h"
 #include "engine.h"
@@ -176,6 +177,12 @@ private:
     int64_t mot_at_ = -1, mot_worst_ = 0;
     int mot_frames_ = 0, mot_late_ = 0;
     uint32_t mot_pans_ = 0;
+
+    void prof_line();
+    prof::Acc prof_{};
+    int64_t prof_work_ = 0, prof_worst_ = 0;
+    int prof_frames_ = 0;
+    uint64_t prof_scopes_ = 0, prof_cpus_ = 0;
 };
 
 }

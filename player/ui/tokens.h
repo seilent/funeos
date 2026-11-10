@@ -205,7 +205,7 @@ inline constexpr Token kTokens[] = {
     {"type.overlayLabel.style", "Bold", "style", 0},
     {"type.overlayLabel.case", "upper", "case", 0},
     {"type.overlayLabel.alpha", "0.6", "alpha", 39322},
-    {"type.jumpExit.size", "11.73", "u", 768737},
+    {"type.jumpExit.size", "11", "u", 720896},
     {"type.jumpExit.style", "Bold", "style", 0},
     {"type.jumpExit.case", "upper", "case", 0},
     {"type.jumpExit.alpha", "0.6", "alpha", 39322},

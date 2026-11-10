@@ -179,7 +179,7 @@ type.overlayLabel.size 7 u
 type.overlayLabel.style Bold style
 type.overlayLabel.case upper case
 type.overlayLabel.alpha 0.6 alpha
-type.jumpExit.size 11.73 u
+type.jumpExit.size 11 u
 type.jumpExit.style Bold style
 type.jumpExit.case upper case
 type.jumpExit.alpha 0.6 alpha

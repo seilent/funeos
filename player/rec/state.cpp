@@ -227,6 +227,7 @@ Env read_env(const Getenv& get, const Probe& p)
     e.run = s("BLOCKIE_REC_RUN");
     e.fonts = s("BLOCKIE_REC_FONTS");
     e.fastboot = s("BLOCKIE_REC_FASTBOOT");
+    e.ret = s("BLOCKIE_REC_RETURN");
     e.pick = s("BLOCKIE_REC_PICK");
     e.dir = s("FUNEOS_RUN_DIR");
     if (e.dir.empty())
@@ -725,6 +726,8 @@ bool wipe_shown(const View& v)
            v.table.merge != 3;
 }
 
+bool android_shown(const View& v) { return v.slot == 'b' || v.keys_return; }
+
 bool blockie_shown(const View& v)
 {
     if (v.rs.known && !v.rs.root.empty())
@@ -751,8 +754,9 @@ Rows make_rows(const View& v)
             blockie.push_back("blockie becomes default");
         if (blockie_shown(v))
             add(Row::Blockie, blockie);
-        add(Row::Android, android);
-        if (wipe_shown(v)) {
+        if (android_shown(v))
+            add(Row::Android, android);
+        if (android_shown(v) && wipe_shown(v)) {
             std::vector<std::string> wipe{"erases android data"};
             wipe.insert(wipe.end(), android.begin(), android.end());
             if (v.bcb.kind == BcbKind::Foreign && v.bcb.ask == Ask::Wipe)

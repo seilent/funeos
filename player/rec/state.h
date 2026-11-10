@@ -37,7 +37,7 @@ struct Probe {
 
 struct Env {
     bool park = false;
-    std::string line, abctl, misc, userdata, card, super, entry, run, fonts, fastboot, pick, dir;
+    std::string line, abctl, misc, userdata, card, super, entry, run, fonts, fastboot, pick, dir, ret;
     bool abctl_ok = false, misc_ok = false, userdata_ok = false, bb_ok = false;
     std::vector<std::string> log;
 };
@@ -106,7 +106,7 @@ struct View {
     bool table_known = false;
     Table table;
     Bcb bcb;
-    bool abctl = false, misc = false, wipe = false;
+    bool abctl = false, misc = false, wipe = false, keys_return = false;
     RecState rs;
     Tools tools;
 };
@@ -161,6 +161,7 @@ struct Rows {
 Rows make_rows(const View& v);
 std::vector<Item> mount_items(const RecState& s);
 bool wipe_shown(const View& v);
+bool android_shown(const View& v);
 bool blockie_shown(const View& v);
 
 }

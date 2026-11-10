@@ -47,7 +47,8 @@ const char* const kShots[] = {"menu", "confirmwipe", "slotb", "fallback", "forei
                               "park", "noslot", "tools", "install", "installcard", "rootold", "statefail",
                               "statefailinstall", "erase", "progress40", "progressdots", "progresspaused",
                               "progresswake", "progressend", "done", "failedlong", "stopped", "norow", "mount",
-                              "mountdialog", "mountsure", "mounthead", "mountlong", "bcblong", "reasonlong"};
+                              "mountdialog", "mountsure", "mounthead", "mountlong", "bcblong", "reasonlong",
+                              "slotahost"};
 const char* const kMotions[] = {"motion-pivot", "motion-pivotdrag", "motion-dialog", "motion-toast", "motion-glow",
                                 "motion-dots", "motion-push", "motion-pop", "motion-flash",
                                 "motion-scroll", "motion-fling", "motion-flashmount"};
@@ -77,7 +78,7 @@ int shot(const std::string& how, const std::string& path)
         return 1;
     View v;
     v.slot = 'a';
-    v.abctl = v.misc = v.wipe = true;
+    v.abctl = v.misc = v.wipe = v.keys_return = true;
     v.table_known = true;
     v.table.valid = true;
     v.table.cls = "ours";
@@ -93,6 +94,8 @@ int shot(const std::string& how, const std::string& path)
         v.table.b = {15, 1, 1, 0, true};
     } else if (how == "fallback") {
         v.bcb.reason = "fallback";
+    } else if (how == "slotahost") {
+        v.keys_return = false;
     } else if (how == "foreignwipe") {
         v.bcb = Bcb{BcbKind::Foreign, "user", Ask::Wipe};
     } else if (how == "bcblong") {

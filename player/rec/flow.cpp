@@ -129,6 +129,7 @@ void Flow::start()
     view_.slot = boot_slot(slurp(probe_.bootconfig));
     view_.abctl = env_.abctl_ok;
     view_.misc = env_.misc_ok;
+    view_.keys_return = env_.ret == "keys";
     if (!env_.park && env_.userdata_ok && env_.bb_ok) {
         std::string why;
         view_.wipe = wipe_disk_ok(env_.userdata, probe_, why);
@@ -386,11 +387,16 @@ void Flow::fifo_pump(int64_t now)
 {
     while (!fifo_q_.empty()) {
         const std::string l = fifo_q_.front();
-        if (writing_ || exit_ >= 0 || progress_) {
-            if (progress_)
+        Row r;
+        bool hidden = row_named(l, r) && std::find(rows_.ids.begin(), rows_.ids.end(), r) == rows_.ids.end();
+        if (writing_ || exit_ >= 0 || progress_ || hidden) {
+            if (hidden && !writing_ && exit_ < 0)
+                printf("pbrec: pick line '%s' names no shown row, ignored\n", row_id(r));
+            else if (progress_ && !hidden)
                 valid_input(now);
-            printf("pbrec: pick line '%s' dropped%s\n", printable(l, kLineMax).c_str(),
-                   progress_ ? ", the progress page shows" : "");
+            if (!hidden || writing_ || exit_ >= 0)
+                printf("pbrec: pick line '%s' dropped%s\n", printable(l, kLineMax).c_str(),
+                       progress_ ? ", the progress page shows" : "");
             fifo_q_.pop_front();
             fifo_held_ = fifo_held_ ? fifo_held_ - 1 : 0;
             continue;
@@ -401,7 +407,6 @@ void Flow::fifo_pump(int64_t now)
                        printable(fifo_q_[fifo_held_], kLineMax).c_str());
             return;
         }
-        Row r;
         if (row_named(l, r) && page_.confirm_open()) {
             valid_input(now);
             printf("pbrec: pick line '%s' closes the open confirm first\n", row_id(r));
@@ -435,8 +440,6 @@ void Flow::fifo_line(const std::string& l, int64_t now)
         auto it = std::find(rows_.ids.begin(), rows_.ids.end(), r);
         if (it != rows_.ids.end())
             item = page_.tap_row((int)(it - rows_.ids.begin()), now);
-        else
-            printf("pbrec: pick line '%s' names no shown row\n", row_id(r));
     } else if (l == "confirm" || l == "cancel") {
         item = page_.answer(l == "confirm", now);
     } else if (l == "up" || l == "down" || l == "select") {

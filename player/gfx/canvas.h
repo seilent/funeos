@@ -145,6 +145,7 @@ public:
     void vgradient(Rect r, uint32_t base, uint32_t over, int a_top, int a_bottom, int y_top, int y_bottom);
     void blit(const ImageT<F, L>& img, int x, int y, int a256 = 256);
     void blit_cov(const ImageT<F, L>& img, const uint8_t* cov, int x, int y, int a256);
+    void blit_edges(const ImageT<F, L>& img, const uint8_t* edge, bool rows, int x, int y, int a256);
     void coverage(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a256);
     void spans(const uint8_t* rows, int h, int x, int y, uint32_t rgb, int a256);
     void coverage_turn(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a256);
@@ -178,7 +179,8 @@ private:
 };
 
 template <class F, class L>
-void tile_into(const ImageT<F, L>& src, int w, int h, int angle, ImageT<F, L>& out, std::vector<uint8_t>& cov);
+void tile_into(const ImageT<F, L>& src, int w, int h, int angle, ImageT<F, L>& out, std::vector<uint8_t>& cov,
+               fx sx = 0, fx sy = 0, bool edges = false);
 
 #ifdef FD_ROT
 Rect mem_rect(Rect portrait);

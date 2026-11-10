@@ -276,17 +276,45 @@ void CanvasT<F, L>::blit_cov(const ImageT<F, L>& img, const uint8_t* cov, int x,
 }
 
 template <class F, class L>
-void tile_into(const ImageT<F, L>& src, int w, int h, int angle, ImageT<F, L>& out, std::vector<uint8_t>& cov)
+void CanvasT<F, L>::blit_edges(const ImageT<F, L>& img, const uint8_t* edge, bool rows, int x, int y, int a)
+{
+    Rect pr = Rect{x, y, x + img.w, y + img.h}.intersect(clip_);
+    if (pr.empty() || a <= 0)
+        return;
+    for (int py = pr.y0; py < pr.y1; py++)
+        for (int px = pr.x0; px < pr.x1; px++) {
+            int lx = px - x, ly = py - y, c = 255;
+            if (rows && (ly == 0 || ly == img.h - 1))
+                c = edge[(size_t)(ly ? img.w : 0) + (size_t)lx];
+            else if (!rows && (lx == 0 || lx == img.w - 1))
+                c = edge[(size_t)(lx ? img.h : 0) + (size_t)ly];
+            if (!c)
+                continue;
+            size_t k = img.index(lx, ly), i = s_.index(px, py);
+            int aa = (c + 1) * a >> 8;
+            s_.px[i] = aa >= 256 ? img.mem[k] : F::blend(s_.px[i], img.mem[k], aa);
+            cover(i, aa);
+        }
+}
+
+template <class F, class L>
+void tile_into(const ImageT<F, L>& src, int w, int h, int angle, ImageT<F, L>& out, std::vector<uint8_t>& cov, fx sx,
+               fx sy, bool edges)
 {
     constexpr int64_t kR = 46341;
     const int64_t half = (int64_t)w << 15, full = (int64_t)w << 16;
     if (angle)
         h = w;
     int bw = angle ? (int)(((int64_t)w * 92682 + 65535) >> 16) : w, bh = angle ? bw : h;
-    out.w = bw;
-    out.h = bh;
-    out.mem.assign((size_t)bw * bh, F::pack(0));
-    cov.assign(angle ? (size_t)bw * bh : 0, 0);
+    bool shifted = sx || sy;
+    out.w = bw + (sx ? 1 : 0);
+    out.h = bh + (sy ? 1 : 0);
+    out.mem.assign((size_t)out.w * out.h, F::pack(0));
+    bool strip = edges && !angle && shifted && !(sx && sy);
+    cov.assign(strip ? (size_t)2 * (sx ? out.h : out.w) : angle || shifted ? (size_t)out.w * out.h : 0, 0);
+    auto part = [](int64_t at, int64_t lo, int64_t hi) {
+        return std::clamp<int64_t>(std::min(at + 65536, hi) - std::max(at, lo), 0, 65536);
+    };
     int64_t dx = kR, dy = angle > 0 ? kR : -kR, center = (int64_t)bw << 15;
     auto edge = [&](int64_t e) -> int64_t {
         if (e >= kR)
@@ -302,10 +330,24 @@ void tile_into(const ImageT<F, L>& src, int w, int h, int angle, ImageT<F, L>& o
         i1 = std::min(i0 + 1, n - 1);
         f = (int)(s >> 8 & 255);
     };
-    for (int y = 0; y < bh; y++)
-        for (int x = 0; x < bw; x++) {
-            int64_t tx = ((int64_t)x << 16) + 32768, ty = ((int64_t)y << 16) + 32768;
+    for (int y = 0; y < out.h; y++)
+        for (int x = 0; x < out.w; x++) {
+            int64_t tx = ((int64_t)x << 16) + 32768 - sx, ty = ((int64_t)y << 16) + 32768 - sy;
             size_t k = out.index(x, y);
+            if (!angle && shifted) {
+                int64_t c = part((int64_t)x << 16, sx, sx + ((int64_t)w << 16)) *
+                                part((int64_t)y << 16, sy, sy + ((int64_t)h << 16)) >>
+                            16;
+                uint8_t v = (uint8_t)std::min<int64_t>(255, (c * 255 + 32768) >> 16);
+                if (!strip)
+                    cov[k] = v;
+                else if (sx && (x == 0 || x == out.w - 1))
+                    cov[(size_t)(x ? out.h : 0) + (size_t)y] = v;
+                else if (sy && (y == 0 || y == out.h - 1))
+                    cov[(size_t)(y ? out.w : 0) + (size_t)x] = v;
+                if (!v)
+                    continue;
+            }
             if (angle) {
                 int64_t px = tx - center, py = ty - center;
                 tx = ((px * dx + py * dy) >> 16) + half;
@@ -329,9 +371,12 @@ void tile_into(const ImageT<F, L>& src, int w, int h, int angle, ImageT<F, L>& o
         }
 }
 
-template void tile_into(const ImageT<X888, Rot>&, int, int, int, ImageT<X888, Rot>&, std::vector<uint8_t>&);
-template void tile_into(const ImageT<X888, Rows>&, int, int, int, ImageT<X888, Rows>&, std::vector<uint8_t>&);
-template void tile_into(const ImageT<R565, Rows>&, int, int, int, ImageT<R565, Rows>&, std::vector<uint8_t>&);
+template void tile_into(const ImageT<X888, Rot>&, int, int, int, ImageT<X888, Rot>&, std::vector<uint8_t>&, fx,
+                        fx, bool);
+template void tile_into(const ImageT<X888, Rows>&, int, int, int, ImageT<X888, Rows>&, std::vector<uint8_t>&, fx,
+                        fx, bool);
+template void tile_into(const ImageT<R565, Rows>&, int, int, int, ImageT<R565, Rows>&, std::vector<uint8_t>&, fx,
+                        fx, bool);
 
 template <class F, class L>
 void CanvasT<F, L>::coverage_turn(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a)

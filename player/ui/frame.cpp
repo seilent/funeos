@@ -159,11 +159,16 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip)
     o.xf.inverse(m);
     Pix key = LiveF::pack(l.key), tint = LiveF::pack(o.rgb);
     uint32_t kc = LiveF::unpack(key);
-    bool masked = l.fmt == LayerFmt::Masked && l.mask, tinted = l.fmt == LayerFmt::Cover;
+    bool masked = l.fmt == LayerFmt::Masked && l.mask, tinted = l.fmt == LayerFmt::Cover,
+         edges = l.fmt == LayerFmt::Edges && l.mask;
     auto cover = [&](int i, int j) {
         if (tinted)
             return l.mask ? (int)l.mask[l.s.index(i - l.ox, j - l.oy)]
                           : (int)(LiveF::unpack(l.s.at(i - l.ox, j - l.oy)) >> 8 & 255);
+        if (edges) {
+            int x = i - l.ox, y = j - l.oy;
+            return x == 0 ? (int)l.mask[y] : x == l.s.w - 1 ? (int)l.mask[(size_t)l.s.h + (size_t)y] : 255;
+        }
         return masked ? (int)l.mask[l.s.index(i - l.ox, j - l.oy)] : 255;
     };
     auto texel = [&](int i, int j, uint32_t& c) -> int {

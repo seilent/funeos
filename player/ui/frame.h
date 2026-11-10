@@ -123,7 +123,7 @@ struct Frame {
     }
 };
 
-enum class LayerFmt : uint8_t { Opaque, Masked, Mip, Cover };
+enum class LayerFmt : uint8_t { Opaque, Masked, Mip, Cover, Edges, Solid };
 
 struct LayerRef {
     Surface s;

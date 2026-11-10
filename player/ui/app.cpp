@@ -356,6 +356,7 @@ App::App(Fonts& fonts, TileCache& tiles)
 {
     hub_.set_genres(&genre_cache_);
     move_src_.app = this;
+    saver_src_.app = this;
 #ifndef FD_ROT
     home_src_.app = this;
 #endif
@@ -683,6 +684,7 @@ void App::render_menu_layer(int64_t now, int watermark_a, int64_t press_at)
     Scope scope(Fit::Std, "home");
     prof::Scope pl(prof::Layer1);
     Owed o(fonts_, menu_owed_);
+    layer1_gen_++;
     Canvas c = layer_canvas(layer_[1]);
     c.set_clip(kScreen);
     std::vector<Rec> recs;
@@ -2156,7 +2158,11 @@ void App::gpu_ahead(Presenter& p)
 #endif
 }
 
-void App::menu_scratch() { menu_master_ = false; }
+void App::menu_scratch()
+{
+    menu_master_ = false;
+    layer1_gen_++;
+}
 
 int App::gpu_avail(int s) const
 {
@@ -6617,6 +6623,8 @@ void App::saver_text()
         album = v.album;
     }
 #ifndef FD_ALSA
+    if (!shot_saver_title_.empty())
+        title = shot_saver_title_;
     if (!shot_saver_artist_.empty())
         artist = shot_saver_artist_;
     if (!shot_saver_album_.empty())
@@ -6642,6 +6650,7 @@ void App::saver_text()
     if (saver_.shown() && saver_.scene_at() != saver_logged_at_) {
         saver_logged_at_ = saver_.scene_at();
         log_info("funeos: saver scene %s at %lld\n", Saver::name(saver_.scene()), (long long)saver_logged_at_);
+        saver_run_line(now_);
     }
 }
 
@@ -6672,7 +6681,9 @@ const Image* App::saver_art()
 
 void App::saver_np(int64_t now)
 {
-    if (saver_.start_at() < 0 || saver_.light_at() >= 0)
+    if (saver_.light_at() < 0)
+        np_restart_ = false;
+    if (saver_.start_at() < 0 || (saver_.light_at() >= 0 && !np_restart_))
         return;
     bool art = phone_track_ ? phone_view_.img.empty() || art_.matches(phone_view_) : saver_art() != nullptr;
     if (!art && !phone_track_ && player_ && !remote_track(player_->track())) {
@@ -6680,9 +6691,17 @@ void App::saver_np(int64_t now)
         uint64_t key = 0;
         art = tiles_.cover(player_->track(), std_px(kNpArt), false, tile, key) == CoverTile::None;
     }
+    bool zoom = std::strcmp(tok::motion_npWakeZoom, "zoom") == 0;
+    if (np_restart_) {
+        if (zoom && (art || now >= saver_.np_zoom() + Saver::legs_first())) {
+            np_mask(true);
+            np_source(now, true, tok::color_black, true);
+        }
+        np_restart_ = zoom && !np_whole();
+        return;
+    }
     if (np_src_at_ != saver_.start_at())
         np_src_ = 0;
-    bool zoom = std::strcmp(tok::motion_npWakeZoom, "zoom") == 0;
     if (art && zoom && !np_whole() && !move_.live() && saver_.key_until() <= now)
         np_source(now, false, tok::color_black, true);
     if ((art && !np_hold_.on && (np_whole() || !zoom)) || now >= saver_.ask_from() + kHoldCapMs)
@@ -6696,7 +6715,7 @@ bool App::saver_np_stale(int64_t now) const
 
 bool App::np_zooming(int64_t now) const
 {
-    int64_t at = saver_.np_zoom();
+    int64_t at = std::max(saver_.np_zoom(), saver_.from_scale() > 0 ? saver_.from_at() : (int64_t)-1);
     return at >= 0 && now < at + ms(tok::motion_npWake) && np_whole() && np_src_at_ == saver_.start_at() &&
            !move_.live() && over_ != Over::Volume && std::strcmp(tok::motion_npWakeZoom, "zoom") == 0;
 }
@@ -6728,6 +6747,13 @@ void App::np_source(int64_t now, bool all, uint32_t ground, bool line)
         Canvas c = layer_canvas(content_);
         Rect band{0, kPortraitH * np_src_ / n, kPortraitW, kPortraitH * (np_src_ + 1) / n};
         np_.render(c, now, false, false, ground, q, band);
+    }
+    if (content_gen_ != was) {
+        LayerRef g;
+        g.s = content_.surface();
+        g.mask = mask_of(content_);
+        g.gen = content_gen_;
+        groups_land(backend_.scratch(), g, was, y0, kPortraitH * k / n);
     }
     fonts_.begin_frame(kGlyphCap);
     np_src_at_ = saver_.start_at();
@@ -6778,55 +6804,64 @@ void App::vol_behind(int64_t now)
 
 fx App::wake_scale(int band, int64_t now) const
 {
-    int64_t at = wake_.t0 >= 0 ? wake_.zoom_at : saver_.np_zoom();
-    if (at < 0 || std::strcmp(tok::motion_npWakeZoom, "zoom") != 0)
+    if (std::strcmp(tok::motion_npWakeZoom, "zoom") != 0)
+        return kOne;
+    bool title = band == NowPlaying::kWakeTitle || band == NowPlaying::kWakeNext;
+    bool page = !title && band != NowPlaying::kWakeArt;
+    if (wake_.t0 >= 0 && wake_.stage == Saver::Stage::Out) {
+        int64_t d = ms(tok::motion_saverFade), e = now - wake_.t0;
+        fx k = e <= 0 ? 0 : d <= 0 || e >= d ? kOne : (fx)(e * kOne / d);
+        fx s0 = page ? wake_.from_page : wake_.from_scale;
+        return s0 - fx_mul(s0 - kOne, k);
+    }
+    bool waking = wake_.t0 >= 0;
+    bool from = !title && (waking ? wake_.from_at >= 0 : saver_.from_scale() > 0);
+    int64_t at = from ? (waking ? wake_.from_at : saver_.from_at()) : waking ? wake_.zoom_at : saver_.np_zoom();
+    if (at < 0)
         return kOne;
     int64_t d = ms(tok::motion_npWake);
     fx p = now <= at ? 0 : now - at >= d ? kOne : (fx)((now - at) * kOne / d);
-    bool title = band == NowPlaying::kWakeTitle || band == NowPlaying::kWakeNext;
-    fx s0 = title ? tok::motion_npWakeTitleScale : tok::motion_npWakeScale;
+    fx s0 = from && page ? (waking ? wake_.from_page : saver_.from_page())
+            : from       ? (waking ? wake_.from_scale : saver_.from_scale())
+            : title      ? tok::motion_npWakeTitleScale
+                         : tok::motion_npWakeScale;
     return s0 - fx_mul(s0 - kOne, curve(Curve::EaseOut, p));
 }
 
 int App::wake_alpha(int band, int64_t now) const
 {
-    NpParts q;
+    Saver::Leg g = band == NowPlaying::kWakeTop     ? Saver::Leg::Back
+                   : band == NowPlaying::kWakeRings ? Saver::Leg::Rings
+                   : band == NowPlaying::kWakeNext  ? Saver::Leg::Next
+                   : band == NowPlaying::kWakeText  ? Saver::Leg::Lines
+                                                    : Saver::Leg::Content;
     if (wake_.t0 < 0) {
-        q = saver_.np_parts(now);
-    } else if (wake_.stage == Saver::Stage::In || wake_.stage == Saver::Stage::Hold) {
-        q = Saver::np_ramps(wake_.light_at, INT64_MAX / 4, now);
-    } else if (wake_.stage == Saver::Stage::Out) {
-        int64_t d = ms(tok::motion_saverNpOut), up = d > 0 ? (now - wake_.t0) * 256 / d : 256;
-        auto rise = [&](int a) { return (int)std::min<int64_t>(256, a + std::max<int64_t>(up, 0)); };
-        q = {rise(wake_.from.content), rise(wake_.from.back), rise(wake_.from.rings)};
-    } else {
-        auto leg = [&](fx delay, fx dur, Curve c) {
-            int64_t e = now - wake_.t0 - ms(delay), d = ms(dur);
-            fx p = e <= 0 ? 0 : d <= 0 || e >= d ? kOne : (fx)(e * kOne / d);
-            return alpha256(curve(c, p));
-        };
-        if (band == NowPlaying::kWakeTop)
-            return leg(tok::motion_npWakeBackDelay, tok::motion_npWakeBack, Curve::SmoothStep);
-        if (band == NowPlaying::kWakeRings)
-            return leg(tok::motion_npWakeRingsDelay, tok::motion_npWakeRings, Curve::SmoothStep);
-        if (band == NowPlaying::kWakeNext)
-            return leg(tok::motion_npWakeNextDelay, tok::motion_npWakeContent, Curve::CubicOut);
-        return leg(tok::motion_npWakeContentDelay, tok::motion_npWakeContent, Curve::CubicOut);
+        Saver::Stage s = saver_.stage(now);
+        return s == Saver::Stage::In || s == Saver::Stage::Hold ? Saver::leg(g, now - saver_.np_zoom()) : 0;
     }
-    return band == NowPlaying::kWakeTop ? q.back : band == NowPlaying::kWakeRings ? q.rings : q.content;
+    if (wake_.stage == Saver::Stage::In || wake_.stage == Saver::Stage::Hold)
+        return Saver::leg(g, now - wake_.zoom_at);
+    if (wake_.stage == Saver::Stage::Out) {
+        int64_t d = ms(tok::motion_saverFade), up = d > 0 ? (now - wake_.t0) * 256 / d : 256;
+        bool title = band == NowPlaying::kWakeTitle || band == NowPlaying::kWakeNext;
+        int from = g == Saver::Leg::Back ? wake_.from.back
+                   : g == Saver::Leg::Rings ? wake_.from.rings
+                   : title                  ? wake_.from.title
+                                            : wake_.from.content;
+        return (int)std::min<int64_t>(256, from + std::max<int64_t>(up, 0));
+    }
+    return Saver::leg(g, now - wake_.t0);
 }
 
 int64_t App::wake_end() const
 {
     if (wake_.t0 < 0)
         return -1;
-    int64_t zoom = ms(tok::motion_npWake);
+    int64_t zoom = std::max<int64_t>(ms(tok::motion_npWake), Saver::legs_ms());
     if (wake_.stage == Saver::Stage::In || wake_.stage == Saver::Stage::Hold)
-        return std::max(wake_.zoom_at + zoom, wake_.light_at + ms(tok::motion_saverNpIn));
-    if (wake_.stage == Saver::Stage::Out) {
-        int lo = std::min({wake_.from.content, wake_.from.back, wake_.from.rings});
-        return wake_.t0 + ((256 - lo) * ms(tok::motion_saverNpOut) + 255) / 256;
-    }
+        return std::max(wake_.zoom_at + zoom, wake_.from_at >= 0 ? wake_.from_at + ms(tok::motion_npWake) : -1);
+    if (wake_.stage == Saver::Stage::Out)
+        return wake_.t0 + ms(tok::motion_saverFade);
     return wake_.t0 + zoom;
 }
 
@@ -6849,23 +6884,358 @@ bool App::wake_input(const Event& e)
     return true;
 }
 
-void App::np_zoom_draw(const Surface& dst, int64_t now, uint32_t ground)
+void App::np_mask(bool on)
 {
-    Canvas c(dst);
-    c.ground(kScreen, ground);
+    if constexpr (!board::kMoveMaskResident) {
+        if (on && mask_size(content_) == 0)
+            mask_alloc(content_);
+            content_gen_++;
+        } else if (!on && !move_.live() && mask_size(content_) != 0) {
+            mask_drop(content_);
+        }
+    }
+}
+
+void App::saver_run_line(int64_t now)
+{
+    if (saver_run_at_ < 0)
+        return;
+    uint32_t us = fonts_.ahead_us() - saver_us0_, sync = saver_.sync_rasters() - saver_sync0_,
+             tsync = saver_.tile_syncs() - saver_tsync0_, late = saver_.tile_lates() - saver_late0_,
+             held = fonts_.ahead_held() - saver_held0_;
+    int64_t span = std::max<int64_t>(1, now - saver_run_at_);
+    log_info("funeos: saver run %lld ms: worker %u ms, %lld ms/s, sync rasters %u, ui thread tile builds %u, late "
+             "tile draws %u, worker asks held %u\n",
+             (long long)span, us / 1000, (long long)((int64_t)us / span), sync, tsync, late, held);
+    saver_run_mark(now);
+}
+
+void App::saver_run_mark(int64_t now)
+{
+    saver_run_at_ = now;
+    saver_us0_ = fonts_.ahead_us();
+    saver_sync0_ = saver_.sync_rasters();
+    saver_tsync0_ = saver_.tile_syncs();
+    saver_late0_ = saver_.tile_lates();
+    saver_held0_ = fonts_.ahead_held();
+}
+
+bool App::np_mask_due(int64_t now) const
+{
+    Saver::Stage s = saver_.stage(now);
+    bool ilude = saver_.start_at() >= 0 && (s == Saver::Stage::Cut || s == Saver::Stage::In ||
+                                            s == Saver::Stage::Hold || s == Saver::Stage::Out);
+    return t16_at_ >= 0 || t16_prep_at_ >= 0 || wake_.t0 >= 0 || ilude;
+}
+
+uint64_t App::t16_key() const
+{
+    return (uint64_t)(player_ ? player_->track() : kNone) << 1 | (phone_track_ ? 1 : 0);
+}
+
+void App::t16_times(int64_t now)
+{
+    Rect parts[NowPlaying::kParts];
+    np_.part_rects(parts);
+    Rect band = parts[NowPlaying::kPartBar].unite(parts[NowPlaying::kPartTimeL]).unite(parts[NowPlaying::kPartTimeR]);
+    NpParts q;
+    q.back = 0;
+    fonts_.begin_frame(-1);
+    content_gen_++;
+    Canvas c = layer_canvas(content_);
+    np_.render(c, now, false, false, tok::color_bg, q, band);
+    fonts_.begin_frame(kGlyphCap);
+}
+
+void App::t16_layer(int64_t now)
+{
+    np_mask(true);
+    t16_layers_++;
+    NpParts q;
+    q.back = 0;
+    fonts_.begin_frame(-1);
+    content_gen_++;
+    Canvas c = layer_canvas(content_);
+    np_.render(c, now, false, false, tok::color_bg, q);
+    fonts_.begin_frame(kGlyphCap);
+    np_src_ = 0;
+    np_src_ground_ = tok::color_bg;
+    np_ring_render();
+    t16_backdrop(now);
+}
+
+void App::t16_backdrop(int64_t now)
+{
+    t16_bd_ = false;
+    if (!saver_blur_ground() || ground_fail_ == ground_photo())
+        return;
+    menu_scratch();
+    Canvas b = layer_canvas(layer_[1]);
+    np_.draw_backdrop(b, now, kScreen);
+    t16_bd_ = true;
+    t16_bd_img_ = np_.backdrop_image();
+    t16_bd_gen_ = layer1_gen_;
+}
+
+bool App::t16_bd_live() const
+{
+    return t16_bd_ && t16_bd_gen_ == layer1_gen_ && t16_bd_img_ == np_.backdrop_image();
+}
+
+void App::np_out_prep(int64_t now)
+{
+    if (np_out_at_ != saver_.out_at()) {
+        np_out_kept_ = np_whole() && np_src_at_ == saver_.start_at();
+        np_mask(true);
+        np_src_ = 0;
+        np_out_at_ = saver_.out_at();
+        np_ring_render();
+    }
+    if (!np_whole())
+        np_source(now, false, tok::color_black, true);
+}
+
+void App::np_out_layer(int64_t now)
+{
+    if (np_out_at_ == saver_.out_at() && np_whole())
+        return;
+    np_mask(true);
+    if (np_out_at_ != saver_.out_at()) {
+        np_src_ = 0;
+        np_ring_render();
+    }
+    np_source(now, true, tok::color_black, true);
+    np_out_at_ = saver_.out_at();
+}
+
+namespace {
+
+Xform zoom_xf(fx scale, fx cx, fx cy)
+{
+    Xform xf = Xform::at(cx - fx_mul(scale, cx), cy - fx_mul(scale, cy));
+    xf.scale = scale;
+    return xf;
+}
+
+}
+
+void App::np_zoom_ops(Frame& f, const NpParts& q, int64_t e)
+{
+    fx scale = Saver::t16_scale(e), lead = Saver::t16_page(e);
+    Rect ar = np_.art_rect();
+    fx ax = fx_int(ar.x0 + ar.x1) / 2, ay = fx_int(ar.y0 + ar.y1) / 2;
+    Xform art = zoom_xf(scale, fx_int(kPortraitW / 2), ay), page = zoom_xf(lead, ax, ay + to_px(tok::npT16PageDrop));
+    if (q.back > 0 && !mv_.np_ring.empty())
+        if (Op* o = f.add(OpKind::Quad, kSaverOpRing)) {
+            o->layer = kSvRing;
+            o->src = mv_.np_ring;
+            o->xf = zoom_xf(lead, to_px(tok::npT16BackX), to_px(tok::npT16BackY));
+            o->rgb = kWhite;
+            o->a = q.back;
+            o->rest = lead == kOne && q.back >= 256;
+        }
+    Rect parts[NowPlaying::kParts];
+    np_.part_rects(parts);
+    for (int i = 0; i < NowPlaying::kParts; i++) {
+        int by = i == NowPlaying::kPartStatus                                ? q.status
+                 : i == NowPlaying::kPartTitle || i == NowPlaying::kPartNext   ? q.title
+                 : i == NowPlaying::kPartArtist || i == NowPlaying::kPartAlbum ? q.top
+                                                                               : 256;
+        bool rings = i == NowPlaying::kPartShuffle || i == NowPlaying::kPartRings;
+        int a = rings ? q.rings : q.content * by >> 8;
+        if (a <= 0 || parts[i].empty())
+            continue;
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(kSaverOpPart + i))) {
+            o->layer = kSvNp;
+            o->src = parts[i];
+            o->xf = i == NowPlaying::kPartArt || i == NowPlaying::kPartBar ? art : page;
+            o->a = a;
+            o->part = true;
+            o->join = i == NowPlaying::kPartArt;
+        }
+    }
+}
+
+Xform App::wake_xf(int band, int64_t now) const
+{
+    if (band == NowPlaying::kWakeTitle || band == NowPlaying::kWakeNext)
+        return zoom_xf(wake_scale(band, now), fx_int(px(tok::npWakeTitleX)),
+                       fx_int(px(tok::npTitleY + tok::npWakeTitleDrop)));
+    Rect ar = np_.art_rect();
+    fx ax = fx_int(ar.x0 + ar.x1) / 2, ay = fx_int(ar.y0 + ar.y1) / 2;
+    if (band == NowPlaying::kWakeArt)
+        return zoom_xf(wake_scale(band, now), fx_int(kPortraitW / 2), ay);
+    bool back = wake_.t0 >= 0 ? wake_.stage == Saver::Stage::Out || wake_.from_at >= 0 : saver_.from_scale() > 0;
+    fx s = wake_scale(band, back ? now : now + ms(tok::motion_npZoomLead));
+    if (band == NowPlaying::kWakeTop)
+        return back ? zoom_xf(s, to_px(tok::npT16BackX), to_px(tok::npT16BackY))
+                    : zoom_xf(s, to_px(tok::npWakeBackX), to_px(tok::npWakeBackY));
+    return back ? zoom_xf(s, ax, ay + to_px(tok::npT16PageDrop))
+                : zoom_xf(s, fx_int(kPortraitW / 2), ay + to_px(tok::npWakePageDrop));
+}
+
+void App::wake_ops(Frame& f, int64_t now)
+{
     Rect bands[NowPlaying::kWakeBands];
     np_.wake_bands(bands);
-    const int cx[2] = {kPortraitW / 2, px(tok::npWakeTitleX)};
-    const int cy[2] = {kPortraitH / 2, px(tok::npTitleY + tok::npWakeTitleDrop)};
     for (int b = 0; b < NowPlaying::kWakeBands; b++) {
         int a = wake_alpha(b, now);
         if (a <= 0 || bands[b].empty())
             continue;
-        fx s = wake_scale(b, now);
-        int g = b == NowPlaying::kWakeTitle || b == NowPlaying::kWakeNext;
-        blend_scaled_rect(content_.surface(), nullptr, bands[b], dst, kScreen, s, (fx)cx[g] * (kOne - s),
-                          (fx)cy[g] * (kOne - s), np_src_ground_, a, true);
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(kSaverOpBand + b))) {
+            o->layer = kSvNp;
+            o->src = bands[b];
+            o->xf = wake_xf(b, now);
+            o->a = a;
+            o->part = true;
+            o->join = b == NowPlaying::kWakeArt;
+        }
     }
+}
+
+void App::saver_tail(Frame& f, int64_t now)
+{
+    if (!toast_.visible(now))
+        return;
+    if (Op* o = f.add(OpKind::Paint, kSaverOpToast)) {
+        o->src = toast_.rect();
+        o->bounds = toast_.rect();
+        o->clip = kNoClip;
+    }
+}
+
+void App::saver_show(Frame& f, Presenter& p, int64_t now, int64_t at)
+{
+    saver_src_.at = at;
+    toast_drawn_ = toast_.visible(now);
+#ifdef FD_ROT
+    p.begin_full();
+    {
+        Canvas c(p.draw_target());
+        FrameScratch sc;
+        frame_draw(f, c, saver_src_, sc);
+    }
+    p.present(kScreen);
+#else
+#ifdef FD_BOARD_A105
+    if (gpu_p_ == &p && saver_gpu_ == 0) {
+        gpu_src_.owner = &saver_src_;
+        GlSrc s;
+        bool any = false;
+        for (int i = 0; i < f.n && !any; i++)
+            any = f.ops[i].kind == OpKind::Quad && gpu_src_.source(f.ops[i], s);
+        saver_gpu_ = any ? 1 : 2;
+    }
+    if (saver_gpu_ == 2) {
+        if (gpu_p_ == &p && !gpu_bad_ && p.gpu_up())
+            gpu_count(GpuTry::Slot);
+        cpu_begin(f, p);
+        cpu_draw(f, saver_src_, p, now);
+        p.present(kScreen);
+        return;
+    }
+#endif
+    FramePrep none;
+    if (show_frame(f, saver_src_, p, now, none) == FrameShown::Cpu)
+        p.present(kScreen);
+#endif
+}
+
+bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
+{
+    auto image = [&r](const Image* g) {
+        if (!g || g->w != kPortraitW || g->h != kPortraitH)
+            return false;
+        Pix* px = const_cast<Pix*>(g->mem.data());
+        if constexpr (std::is_same_v<LiveL, Rot>)
+            r.s = Surface{px, g->h, g->w, g->h};
+        else
+            r.s = Surface{px, g->w, g->w, g->h};
+        r.key = tok::color_bg;
+        r.fmt = LayerFmt::Opaque;
+        return true;
+    };
+    switch (id) {
+    case kSvNp:
+        r.s = app->content_.surface();
+        r.mask = mask_of(app->content_);
+        r.key = app->np_src_ground_;
+        r.fmt = LayerFmt::Masked;
+        r.gen = app->content_gen_;
+        return r.mask && mask_size(app->content_) != 0;
+    case kSvRing:
+        if (app->mv_.np_ring.empty() || app->np_ring_.buf.pix.empty())
+            return false;
+        r.s = app->np_ring_.surface();
+        r.mask = app->np_ring_.mask.data();
+        r.key = tok::color_bg;
+        r.fmt = LayerFmt::Cover;
+        r.ox = app->mv_.np_ring.x0;
+        r.oy = app->mv_.np_ring.y0;
+        return true;
+    case kSvGround:
+        return image(app->saver_.laid_ground());
+    case kSvFrame:
+        return image(app->saver_.laid_frame());
+    case kSvSaver:
+        r.s = app->layer_[1].surface();
+        r.mask = mask_of(app->layer_[1]);
+        r.key = tok::color_bg;
+        r.fmt = LayerFmt::Masked;
+        return r.mask != nullptr;
+    case kSvBackdrop:
+        if (!app->t16_bd_live())
+            return false;
+        r.s = app->layer_[1].surface();
+        r.key = tok::color_bg;
+        r.fmt = LayerFmt::Opaque;
+        r.gen = app->t16_bd_gen_;
+        return true;
+    case kSvPage:
+        r.s = app->layer_[0].surface();
+        r.key = tok::color_bg;
+        r.fmt = LayerFmt::Opaque;
+#ifndef FD_BOARD_A105
+        r.gen = app->layer0_gen_;
+#endif
+        return true;
+    default:
+        break;
+    }
+    if (id >= kSvTile && id < kSvTile + kSvTiles) {
+        const uint8_t* cov = nullptr;
+        int n = id - kSvTile;
+        const Image* t = app->saver_.tile_image(n / Saver::kPhases, n % Saver::kPhases, &cov);
+        if (!t)
+            return false;
+        r.s = Surface{const_cast<Pix*>(t->mem.data()), std::is_same_v<LiveL, Rot> ? t->h : t->w, t->w, t->h};
+        bool upright = app->saver_.lane_spec(n / Saver::kPhases).angle == 0;
+        r.mask = cov;
+        r.key = tok::color_bg;
+        r.fmt = !cov ? LayerFmt::Opaque : upright ? LayerFmt::Edges : LayerFmt::Masked;
+        return true;
+    }
+    return false;
+}
+
+bool App::SaverSrc::paint(const Op& o, Canvas& c) const
+{
+    if (o.id == kSaverOpToast) {
+        app->toast_.draw(c, app->fonts_, at);
+        return true;
+    }
+    return false;
+}
+
+void App::saver_np_draw(Canvas& c, const Frame& f, int64_t now)
+{
+    saver_src_.at = now;
+#ifdef FD_ROT
+    FrameScratch sc;
+    frame_draw(f, c, saver_src_, sc);
+#else
+    frame_draw(f, c, saver_src_, frame_sc_);
+#endif
 }
 
 bool App::draw_wake(int64_t now, Presenter& p)
@@ -6874,21 +7244,48 @@ bool App::draw_wake(int64_t now, Presenter& p)
         return false;
     if (phase_ != Phase::Np || move_.live() || lock_shown_ || now >= wake_end()) {
         wake_land();
+        np_mask(false);
         return false;
     }
     Saver::Stage s = wake_.stage;
     bool held = s == Saver::Stage::In || s == Saver::Stage::Hold || s == Saver::Stage::Out;
+    np_mask(true);
     if (!np_whole())
-        np_source(now, held || now >= wake_.t0 + ms(tok::motion_npWakeContentDelay), tok::color_bg);
-    p.begin_full();
-    Surface dst = p.draw_target();
-    np_zoom_draw(dst, now, tok::color_bg);
-    toast_drawn_ = toast_.visible(now);
-    if (toast_drawn_) {
-        Canvas c(dst);
-        toast_.draw(c, fonts_, now);
+        np_source(now, held || now >= wake_.t0 + Saver::legs_first(), tok::color_bg);
+    Frame& f = saver_fr_;
+    f.reset(tok::color_bg, "wake", (int)phase_, (int)over_, kFrameFull);
+    f.damage = kScreen;
+    wake_ops(f, now);
+    saver_tail(f, now);
+    saver_show(f, p, now, now);
+    return true;
+}
+
+bool App::saver_np_ops(Frame& f, int64_t now)
+{
+    bool out = saver_.stage(now) == Saver::Stage::Out;
+    if (!saver_.np_shown(now) || (!out && !np_zooming(now)))
+        return false;
+    f.reset(tok::color_black, "saver-np", (int)phase_, (int)over_, kFrameFull);
+    f.damage = kScreen;
+    if (out) {
+        np_out_layer(now);
+        np_zoom_ops(f, saver_.np_parts(now), now - saver_.out_at());
+    } else {
+        wake_ops(f, now);
     }
-    p.present(kScreen);
+    return true;
+}
+
+bool App::saver_np_frame(int64_t now, Presenter& p)
+{
+    saver_.step(now);
+    Frame& f = saver_fr_;
+    if (!saver_np_ops(f, now))
+        return false;
+    saver_tail(f, now);
+    saver_show(f, p, now, now);
+    saver_.drew(now);
     return true;
 }
 
@@ -6909,7 +7306,7 @@ void App::np_changed(int64_t now)
 
 bool App::np_sync_change() const { return wake_.t0 >= 0 || (over_ == Over::Volume && phase_ == Phase::Np); }
 
-void App::show_saver(int64_t now)
+void App::show_saver(int64_t now, uint32_t seed)
 {
     ground_tick(now, true);
     cancel_touch();
@@ -6919,9 +7316,20 @@ void App::show_saver(int64_t now)
     fonts_.begin_frame(kGlyphCap);
     saver_text();
     saver_ground_feed(true);
-    saver_.set_seed((uint32_t)now);
+    saver_.set_seed(seed);
     t16_at_ = t16_staged(now) ? now : -1;
+    t16_photo_ = ground_photo() != 0;
     saver_.show(now);
+    if (t16_at_ >= 0 && t16_prep_at_ >= 0 && t16_prep_key_ == t16_key())
+        t16_times(now);
+    else if (t16_at_ >= 0)
+        t16_layer(now);
+    t16_prep_at_ = -1;
+    np_restart_ = false;
+    saver_run_mark(now);
+#ifdef FD_BOARD_A105
+    saver_gpu_ = 0;
+#endif
 }
 
 bool App::t16_staged(int64_t now) const
@@ -6932,16 +7340,39 @@ bool App::t16_staged(int64_t now) const
 
 void App::draw_t16(int64_t now, Presenter& p)
 {
-    int64_t at = p.show_at(now);
-    p.begin_full();
-    Canvas c(p.draw_target());
-    NpParts parts = Saver::t16_parts(at - t16_at_);
-    saver_blur_t16(parts);
-    np_.render(c, at, true, true, tok::color_bg, parts);
-    toast_drawn_ = toast_.visible(now);
-    if (toast_drawn_)
-        toast_.draw(c, fonts_, now);
-    p.present(kScreen);
+    int64_t at = p.show_at(now), e = at - t16_at_;
+    NpParts parts = Saver::t16_parts(e);
+    bool blur = saver_blur_t16(parts);
+    if (t16_bd_ && !t16_bd_live())
+        t16_backdrop(now);
+    Frame& f = saver_fr_;
+    f.reset(tok::color_bg, "t16", (int)phase_, (int)over_, kFrameFull);
+    f.damage = kScreen;
+    if (blur) {
+        if (Op* o = f.add(t16_bd_ ? OpKind::Quad : OpKind::Fill, kSaverOpBackdrop)) {
+            o->layer = t16_bd_ ? kSvBackdrop : 0;
+            o->src = o->bounds = kScreen;
+            o->rgb = tok::color_bg;
+        }
+        if (parts.ground_a > 0)
+            if (Op* o = f.add(parts.ground ? OpKind::Quad : OpKind::Fill, kSaverOpFrame)) {
+                o->layer = parts.ground ? kSvFrame : 0;
+                o->src = o->bounds = kScreen;
+                o->rgb = tok::color_bg;
+                o->a = parts.ground_a;
+            }
+    } else if (saver_.laid_ground()) {
+        int a = t16_photo_ ? 256 : 256 - parts.content;
+        if (a > 0)
+            if (Op* o = f.add(OpKind::Quad, kSaverOpGround)) {
+                o->layer = kSvGround;
+                o->src = kScreen;
+                o->a = a;
+            }
+    }
+    np_zoom_ops(f, parts, e);
+    saver_tail(f, now);
+    saver_show(f, p, now, at);
 }
 
 void App::hide_saver(int64_t now, Hide h)
@@ -6950,7 +7381,11 @@ void App::hide_saver(int64_t now, Hide h)
         wake_land();
     if (!saver_.shown())
         return;
+    int64_t t16 = t16_at_;
     t16_at_ = -1;
+    t16_bd_ = np_restart_ = false;
+    saver_run_line(now);
+    saver_run_at_ = -1;
     np_.unidle(now);
     if (h == Hide::Wake && (phase_ != Phase::Np || lock_shown_ || np_.lyrics_mode()))
         h = Hide::Fade;
@@ -6960,15 +7395,33 @@ void App::hide_saver(int64_t now, Hide h)
         w.stage = saver_.stage(now);
         w.light_at = saver_.light_at();
         w.out_at = saver_.out_at();
-        if (w.stage == Saver::Stage::In || w.stage == Saver::Stage::Hold) {
+        if (t16 >= 0) {
+            np_src_ = 0;
+            w.stage = Saver::Stage::Out;
+            w.from = Saver::t16_parts(now - t16);
+            w.from_scale = Saver::t16_scale(now - t16);
+            w.from_page = Saver::t16_page(now - t16);
+            w.zoom_at = -1;
+        } else if (w.stage == Saver::Stage::In || w.stage == Saver::Stage::Hold) {
             w.zoom_at = saver_.np_zoom();
+            if (saver_.from_scale() > 0) {
+                w.from_scale = saver_.from_scale();
+                w.from_page = saver_.from_page();
+                w.from_at = saver_.from_at();
+            }
+            if (np_out_kept_ && np_out_at_ == saver_.out_at() && np_src_at_ == saver_.start_at())
+                np_src_ = std::max(1, tok::motion_npSlices >> kFxBits);
             bool kept = np_whole() && np_src_at_ == saver_.start_at();
-            if (!kept || (w.stage == Saver::Stage::Hold && now >= w.zoom_at + ms(tok::motion_npWake)))
+            int64_t end = std::max(w.zoom_at + std::max<int64_t>(ms(tok::motion_npWake), Saver::legs_ms()),
+                                   w.from_at >= 0 ? w.from_at + ms(tok::motion_npWake) : (int64_t)-1);
+            if (!kept || (w.stage == Saver::Stage::Hold && now >= end))
                 h = Hide::Land;
         } else {
             np_src_ = 0;
             if (w.stage == Saver::Stage::Out) {
                 w.from = saver_.np_parts(now);
+                w.from_scale = Saver::t16_scale(now - saver_.out_at());
+                w.from_page = Saver::t16_page(now - saver_.out_at());
                 w.zoom_at = -1;
             }
         }
@@ -7019,6 +7472,10 @@ void App::saver_start(int64_t now)
     saver_.track_start(now);
     if (saver_.start_at() >= 0 && saver_.light_at() < 0)
         np_src_ = 0;
+    if (saver_.start_at() >= 0 && saver_.light_at() >= 0 && saver_.from_at() == now) {
+        np_src_ = 0;
+        np_restart_ = true;
+    }
     if constexpr (board::kSaverGroundCut) {
         if (saver_.start_at() >= 0 || saver_.cut_pending()) {
             saver_drop();
@@ -7154,12 +7611,13 @@ bool App::saver_ground_latched() const
     return saver_.latched(np_.backdrop_ref()) || (f && saver_.latched_frame(f));
 }
 
-void App::saver_blur_t16(NpParts& parts) const
+bool App::saver_blur_t16(NpParts& parts) const
 {
     if (!saver_blur_ground() || ground_fail_ == ground_photo())
-        return;
+        return false;
     parts.ground_a = 256 - parts.content;
     parts.ground = saver_.laid_frame();
+    return true;
 }
 
 bool App::saver_event(const Event& e, int64_t now)
@@ -7243,8 +7701,8 @@ void App::saver_frame(Canvas& c, int64_t now, Rect r)
         return;
     }
     saver_.step(now);
-    if (np_zooming(now)) {
-        np_zoom_draw(c.surface(), now, tok::color_black);
+    if (saver_np_ops(saver_fr_, now)) {
+        saver_np_draw(c, saver_fr_, now);
     } else {
         saver_line(now);
         np_.render(c, now, false, false, tok::color_black, saver_.np_parts(now));
@@ -7255,8 +7713,11 @@ void App::saver_frame(Canvas& c, int64_t now, Rect r)
 void App::draw_saver(int64_t now, Presenter& p)
 {
     gpu_cpu_tick();
-    if (t16_at_ >= 0 && now - t16_at_ >= ms(tok::motion_saverFade))
+    if (t16_at_ >= 0 && now - t16_at_ >= ms(tok::motion_saverFade)) {
         t16_at_ = -1;
+        t16_bd_ = false;
+        np_mask(false);
+    }
     if (saver_.moving(now)) {
         if (saver_.shown() && t16_at_ >= 0) {
             draw_t16(now, p);
@@ -7271,6 +7732,29 @@ void App::draw_saver(int64_t now, Presenter& p)
             saver_.invalidate();
             fonts_.begin_frame(kGlyphCap);
         }
+        if constexpr (board::kMipPan)
+            if (saver_.shown()) {
+                Frame& f = saver_fr_;
+                f.reset(tok::color_bg, "t16page", (int)phase_, (int)over_, kFrameFull);
+                f.damage = kScreen;
+                if (Op* o = f.add(OpKind::Quad, kSaverOpPage)) {
+                    o->layer = kSvPage;
+                    o->src = kScreen;
+                    o->xf = zoom_xf(Saver::t16_scale(p.show_at(now) - saver_.shown_at()), fx_int(kPortraitW / 2),
+                                    fx_int(kPortraitH / 2));
+                    o->blend = Blend::Copy;
+                    o->rgb = tok::color_bg;
+                    o->part = true;
+                }
+                if (Op* o = f.add(OpKind::Quad, kSaverOpLayer)) {
+                    o->layer = kSvSaver;
+                    o->src = kScreen;
+                    o->a = alpha256(saver_.progress(now));
+                }
+                saver_tail(f, now);
+                saver_show(f, p, now, now);
+                return;
+            }
         p.begin_full();
         Surface dst = p.draw_target();
         scrim(layer_[0].surface(), dst, tok::color_bg, 0);
@@ -7287,6 +7771,10 @@ void App::draw_saver(int64_t now, Presenter& p)
         }
         return;
     }
+    if (saver_np_frame(now, p))
+        return;
+    if (!np_mask_due(now))
+        np_mask(false);
     bool toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
     Rect r = toast || saver_np_stale(now) ? kScreen : saver_.damage(now);
     if (r.empty())
@@ -10563,6 +11051,7 @@ bool App::overlay_settle(int64_t now)
         lift_band_ = {};
         if (kbd && !kbd_.active() && kbd_.request().kind == KbKind::Password) {
             kbd_.wipe();
+            layer1_gen_++;
             Canvas lc = layer_canvas(layer_[1]);
             lc.set_clip(kScreen);
             lc.fill(kScreen, tok::color_bgElevated);
@@ -15309,8 +15798,19 @@ void App::tick_at(int64_t now)
     }
     powered_was_ = powered;
     ground_tick(now);
+    if (saver_armed() && now - last_input_ >= saver_after_ms_ - kT16PrepMs && now - last_input_ < saver_after_ms_ &&
+        t16_prep_at_ < 0 && t16_staged(now)) {
+        t16_layer(now);
+        t16_prep_at_ = now;
+        t16_prep_key_ = t16_key();
+    } else if (t16_prep_at_ >= 0 && !saver_.shown() &&
+               (!saver_armed() || now - last_input_ < saver_after_ms_ - kT16PrepMs)) {
+        t16_prep_at_ = -1;
+        t16_bd_ = false;
+        np_mask(false);
+    }
     if (saver_armed() && now - last_input_ >= saver_after_ms_)
-        show_saver(now);
+        show_saver(now, (uint32_t)(board::kGlyphsAhead ? saver_from() + saver_after_ms_ : now));
     if ((int)prefs().saver_mode != saver_mode_seen_) {
         saver_mode_seen_ = (int)prefs().saver_mode;
         if (prefs().saver_mode == SaverMode::Off && saver_.shown())
@@ -15321,7 +15821,10 @@ void App::tick_at(int64_t now)
     if (saver_.visible(now)) {
         if (!saver_dropped_ || np_.backdrop_ref())
             saver_ground_feed();
+        np_mask(np_mask_due(now));
         saver_np(now);
+        if (saver_.stage(now) == Saver::Stage::Hold && now >= saver_.out_at() - kOutPrepMs)
+            np_out_prep(now);
         saver_.step(now);
         saver_.ask(now);
         if constexpr (board::kSaverGroundCut)
@@ -15477,8 +15980,11 @@ int64_t App::wake_step() const
         take(screen_off_from() + (int64_t)off_after_s() * 1000);
     if (!off_ && !po_)
         take(code_end(now_));
-    if (saver_armed())
+    if (saver_armed()) {
+        if (t16_prep_at_ < 0 && t16_staged(now_))
+            take(last_input_ + saver_after_ms_ - kT16PrepMs);
         take(last_input_ + saver_after_ms_);
+    }
     if (saver_blur_ground() && prefs().saver_mode != SaverMode::Off && !ground_asked_ &&
         ground_fail_ != ground_photo() && (ground_id_ != ground_photo() || ground_ref_.expired()))
         take(last_input_ + saver_after_ms_ - kSaverGroundLeadMs);
@@ -15491,6 +15997,12 @@ int64_t App::wake_step() const
             take(saver_.event_at(now_));
         if (saver_.np_shown(now_))
             take(np_.wake_at(pos_seen_, pos_seen_at_, now_));
+        if (saver_.stage(now_) == Saver::Stage::Hold) {
+            int64_t prep = saver_.out_at() - kOutPrepMs;
+            take(prep);
+            if (now_ >= prep && (np_out_at_ != saver_.out_at() || !np_whole()))
+                take(now_ + 16);
+        }
         if (saver_.start_at() >= 0 && saver_.light_at() < 0)
             take(saver_.ask_from() + kHoldCapMs);
         if (saver_ask_at_ >= 0)
@@ -21083,7 +21595,8 @@ void App::np_ring_render()
     int s = 0, ox = 0, oy = 0;
     {
         Scope scope(Fit::Std, "backring");
-        s = px(r.size);
+        int d = px(r.size);
+        s = d + px(r.size / 2) - d / 2;
         ox = px(r.x + r.size / 2) - px(r.size / 2);
         oy = px(r.y + r.size / 2) - px(r.size / 2);
     }

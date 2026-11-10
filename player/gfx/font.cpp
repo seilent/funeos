@@ -41,6 +41,7 @@ constexpr size_t kJobGrow = 256;
 constexpr int kDirect = 0xFE;
 constexpr int kTurnCw = 0xFD;
 constexpr int kTurnCcw = 0xFC;
+constexpr int kPhase = 0xC0;
 constexpr int kWarmNice = 10;
 constexpr unsigned long kSquashfsMagic = 0x73717368;
 constexpr uint64_t kCopyBlock = 131072;
@@ -83,7 +84,24 @@ int key_face(uint64_t k) { return (int)((k >> 40) & 0xFFFF); }
 int key_px(uint64_t k) { return (int)((k >> 24) & 0xFFFF); }
 int key_gid(uint64_t k) { return (int)(k & 0xFFFFFF); }
 
-int direct_bucket(int angle) { return angle > 0 ? kTurnCw : angle < 0 ? kTurnCcw : kDirect; }
+int direct_bucket(int angle, int phase = 0)
+{
+    if (phase > 0 && phase < Fonts::kPhaseSteps * Fonts::kPhaseSteps)
+        return kPhase + (angle > 0 ? 16 : angle < 0 ? 32 : 0) + phase;
+    return angle > 0 ? kTurnCw : angle < 0 ? kTurnCcw : kDirect;
+}
+
+void bucket_shift(int b, int& angle, float& sx, float& sy)
+{
+    angle = b == kTurnCw ? 45 : b == kTurnCcw ? -45 : 0;
+    sx = sy = 0;
+    if (b < kPhase || b >= kPhase + 48)
+        return;
+    int kind = (b - kPhase) / 16, q = (b - kPhase) % 16;
+    angle = kind == 1 ? 45 : kind == 2 ? -45 : 0;
+    sx = (float)(q / Fonts::kPhaseSteps) / Fonts::kPhaseSteps;
+    sy = (float)(q % Fonts::kPhaseSteps) / Fonts::kPhaseSteps;
+}
 
 bool printable(const char* s)
 {
@@ -594,12 +612,12 @@ float Fonts::factor(int px, int b)
     return 1.0f - (float)(kOne - tok::motion_pressScale) / kOne * (float)b / (float)n;
 }
 
-Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor)
+Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor, float sx, float sy)
 {
     Face& f = face(fi);
     float sc = stbtt_ScaleForMappingEmToPixels(f.info, (float)px) * factor;
     int x0, y0, x1, y1;
-    stbtt_GetGlyphBitmapBox(f.info, gid, sc, sc, &x0, &y0, &x1, &y1);
+    stbtt_GetGlyphBitmapBoxSubpixel(f.info, gid, sc, sc, sx, sy, &x0, &y0, &x1, &y1);
     Glyph g;
     g.w = x1 - x0;
     g.h = y1 - y0;
@@ -607,7 +625,7 @@ Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor)
     g.yoff = y0;
     if (g.w > 0 && g.h > 0) {
         std::vector<uint8_t> tmp((size_t)g.w * g.h);
-        stbtt_MakeGlyphBitmap(f.info, tmp.data(), g.w, g.h, g.w, sc, sc, gid);
+        stbtt_MakeGlyphBitmapSubpixel(f.info, tmp.data(), g.w, g.h, g.w, sc, sc, sx, sy, gid);
         g.rot.resize(tmp.size());
         for (int y = 0; y < g.h; y++)
             for (int x = 0; x < g.w; x++)
@@ -618,19 +636,22 @@ Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor)
     return g;
 }
 
-Fonts::Glyph Fonts::turned(int fi, int px, int gid, int angle)
+Fonts::Glyph Fonts::turned(int fi, int px, int gid, int angle, float sx, float sy)
 {
     Glyph g;
-    if (!turn_glyph(face(fi).info, px, gid, angle, g.w, g.h, g.xoff, g.yoff, g.rot))
+    if (!turn_glyph(face(fi).info, px, gid, angle, g.w, g.h, g.xoff, g.yoff, g.rot, sx, sy))
         g.w = g.h = 0;
     return g;
 }
 
-GlyphRaster Fonts::direct(int fi, int px, int gid, int angle)
+GlyphRaster Fonts::direct(int fi, int px, int gid, int angle, int phase)
 {
     direct_rasters_++;
-    Glyph g = angle ? turned(fi, px, gid, angle) : make(fi, px, gid, 1.0f);
-    return {g.w, g.h, g.xoff, g.yoff, std::move(g.rot), angle != 0};
+    int a = 0;
+    float sx = 0, sy = 0;
+    bucket_shift(direct_bucket(angle, phase), a, sx, sy);
+    Glyph g = a ? turned(fi, px, gid, a, sx, sy) : make(fi, px, gid, 1.0f, sx, sy);
+    return {g.w, g.h, g.xoff, g.yoff, std::move(g.rot), a != 0};
 }
 
 bool Fonts::glyph_box(int fi, int px, int gid, Rect& box)
@@ -648,21 +669,77 @@ bool Fonts::glyph_box(int fi, int px, int gid, Rect& box)
 bool Fonts::direct_key(uint64_t key)
 {
     int b = key_bucket(key);
-    return b >= kTurnCcw && b <= kDirect;
+    return (b >= kTurnCcw && b <= kDirect) || (b >= kPhase && b < kPhase + 48);
 }
 
-void Fonts::ask_direct(int fi, int px, int gid, int angle, Need n)
+void Fonts::ahead_round()
+{
+    uint32_t now = ahead_us_.load();
+    round_used_ = now - round_mark_;
+    round_mark_ = now;
+    round_held0_ = ahead_held_;
+}
+
+uint32_t Fonts::ahead_cost(int kind, uint32_t px) const
+{
+    if (kind != kAheadTile)
+        return cost_us_[kind].load();
+    uint32_t r = tile_rate_.load();
+    return r ? (uint32_t)std::clamp<int64_t>((int64_t)r * px / 1000000, 1, UINT32_MAX) : kAheadBudgetUs;
+}
+
+bool Fonts::ahead_take(int kind, uint32_t px)
+{
+    if (!th_.joinable() || !ahead_budget_)
+        return true;
+    uint32_t c = ahead_cost(kind, px);
+    if (round_used_ > 0 && round_used_ + c > ahead_budget_) {
+        ahead_held_++;
+        return false;
+    }
+    round_used_ += c;
+    return true;
+}
+
+void Fonts::ask_direct(int fi, int px, int gid, int angle, Need n, int phase)
 {
     if (th_.joinable())
-        ask(key_of(direct_bucket(angle), fi, px, gid), n, false, false, -1, -1);
+        ask(key_of(direct_bucket(angle, phase), fi, px, gid), n, false, false, -1, -1);
 }
 
-bool Fonts::take_direct(int fi, int px, int gid, GlyphRaster& out, int angle)
+Fonts::Fetch Fonts::ahead_fetch(int fi, int px, int gid, int angle, int phase, GlyphRaster& out)
 {
     if (!th_.joinable())
-        return false;
-    uint64_t key = key_of(direct_bucket(angle), fi, px, gid);
+        return Fetch::Held;
+    uint64_t key = key_of(direct_bucket(angle, phase), fi, px, gid);
     std::lock_guard<std::mutex> lk(mu_);
+    if (take_in(key, angle, out))
+        return Fetch::Taken;
+    bool known = busy_on_ && busy_.key == key;
+    if (known)
+        busy_.dropped = false;
+    bool raised = false;
+    for (size_t i = 0; i < jobs_.size() && !known; i++)
+        if (jobs_[i].key == key) {
+            jobs_[i].dropped = false;
+            raised = board::kGlyphsAhead && jobs_[i].need == Need::Warm;
+            if (raised)
+                jobs_[i].need = Need::Predicted;
+            known = true;
+        }
+    if (raised)
+        cv_.notify_one();
+    if (known)
+        return Fetch::Asked;
+    if (!ahead_take(angle ? kAheadTurned : kAheadUpright))
+        return Fetch::Held;
+    push_job(key, Need::Predicted, false, false, -1, -1);
+    cv_.notify_one();
+    return Fetch::Asked;
+}
+
+bool Fonts::take_in(uint64_t key, int angle, GlyphRaster& out)
+{
     for (size_t i = 0; i < direct_done_.size(); i++)
         if (direct_done_[i].job.key == key) {
             Glyph& g = direct_done_[i].g;
@@ -673,11 +750,20 @@ bool Fonts::take_direct(int fi, int px, int gid, GlyphRaster& out, int angle)
     return false;
 }
 
-void Fonts::drop_direct(int fi, int px, int gid, int angle)
+bool Fonts::take_direct(int fi, int px, int gid, GlyphRaster& out, int angle, int phase)
+{
+    if (!th_.joinable())
+        return false;
+    uint64_t key = key_of(direct_bucket(angle, phase), fi, px, gid);
+    std::lock_guard<std::mutex> lk(mu_);
+    return take_in(key, angle, out);
+}
+
+void Fonts::drop_direct(int fi, int px, int gid, int angle, int phase)
 {
     if (!th_.joinable())
         return;
-    uint64_t key = key_of(direct_bucket(angle), fi, px, gid);
+    uint64_t key = key_of(direct_bucket(angle, phase), fi, px, gid);
     std::lock_guard<std::mutex> lk(mu_);
     auto is = [key](const auto& v) { return v.key == key; };
     jobs_.erase(std::remove_if(jobs_.begin(), jobs_.end(), is), jobs_.end());
@@ -1161,42 +1247,47 @@ void Fonts::ask(uint64_t key, Need n, bool owed, bool kept, int x, int y)
             renew(jobs_[i]);
             found = true;
         }
-    if (!found) {
-        if (jobs_.size() >= kJobCap) {
-            auto oldest = [&](Need c, bool stale) {
-                int at = -1;
-                for (size_t i = 0; i < jobs_.size(); i++)
-                    if (jobs_[i].need == c && (!stale || jobs_[i].asked < frame_) &&
-                        (at < 0 || jobs_[i].seq < jobs_[(size_t)at].seq))
-                        at = (int)i;
-                return at;
-            };
-            int at = oldest(Need::Warm, false);
-            if (at < 0 && n <= Need::Predicted)
-                at = oldest(Need::Predicted, false);
-            if (at < 0 && n <= Need::Visible)
-                at = oldest(Need::Visible, true);
-            if (at >= 0)
-                jobs_.erase(jobs_.begin() + at);
-            else if (n > Need::Visible || jobs_.size() >= kJobCap + kJobGrow)
-                return;
-        }
-        Job j;
-        j.key = key;
-        j.need = n;
-        j.seq = seq_++;
-        j.asked = frame_;
-        j.x = x;
-        j.y = y;
-        j.owed = owed;
-        j.kept = kept;
-        jobs_.push_back(j);
-    }
-    if (busy_on_ && busy_nice_ && (busy_.need < Need::Warm || n <= Need::Visible)) {
+    if (!found && !push_job(key, n, owed, kept, x, y))
+        return;
+    if (busy_on_ && busy_nice_ && ((busy_.need < Need::Warm && !direct_key(busy_.key)) || n <= Need::Visible)) {
         busy_nice_ = false;
         boost();
     }
     cv_.notify_one();
+}
+
+bool Fonts::push_job(uint64_t key, Need n, bool owed, bool kept, int x, int y)
+{
+    if (jobs_.size() >= kJobCap) {
+        auto oldest = [&](Need c, bool stale) {
+            int at = -1;
+            for (size_t i = 0; i < jobs_.size(); i++)
+                if (jobs_[i].need == c && (!stale || jobs_[i].asked < frame_) && !direct_key(jobs_[i].key) &&
+                    (at < 0 || jobs_[i].seq < jobs_[(size_t)at].seq))
+                    at = (int)i;
+            return at;
+        };
+        int at = oldest(Need::Warm, false);
+        if (at < 0 && n <= Need::Predicted)
+            at = oldest(Need::Predicted, false);
+        if (at < 0 && n <= Need::Visible)
+            at = oldest(Need::Visible, true);
+        if (at >= 0)
+            jobs_.erase(jobs_.begin() + at);
+        else if (n > Need::Visible || jobs_.size() >= kJobCap + kJobGrow)
+            return false;
+    }
+    Job j;
+    j.key = key;
+    j.need = n;
+    j.seq = seq_++;
+    j.asked = frame_;
+    j.x = x;
+    j.y = y;
+    j.owed = owed;
+    j.kept = kept;
+    jobs_.push_back(j);
+    return true;
 }
 
 void Fonts::boost()
@@ -1215,6 +1306,26 @@ void Fonts::post(std::function<void()> task)
     std::lock_guard<std::mutex> lk(mu_);
     tasks_.push_back(std::move(task));
     cv_.notify_all();
+}
+
+void Fonts::post_ahead(std::function<bool()> task, uint32_t px)
+{
+    if (!th_.joinable()) {
+        task();
+        return;
+    }
+    std::lock_guard<std::mutex> lk(mu_);
+    ahead_tasks_.push_back({seq_++, px, std::move(task)});
+    cv_.notify_all();
+}
+
+void Fonts::cost_note(int kind, uint32_t us, uint32_t px)
+{
+    constexpr int64_t kRoll = 8;
+    std::atomic<uint32_t>& c = kind == kAheadTile ? tile_rate_ : cost_us_[kind];
+    int64_t v = std::max<int64_t>(1, kind == kAheadTile ? (int64_t)us * 1000000 / std::max<uint32_t>(px, 1) : us);
+    int64_t m = c.load();
+    c = (uint32_t)std::min<int64_t>(UINT32_MAX, cost_n_[kind]++ ? std::max<int64_t>(1, m + (v - m) / kRoll) : v);
 }
 
 void Fonts::signal()
@@ -1437,7 +1548,8 @@ void Fonts::drop_warm()
 size_t Fonts::queued()
 {
     std::lock_guard<std::mutex> lk(mu_);
-    return jobs_.size() + loads_.size() + done_.size() + (busy_on_ ? 1 : 0) + (loading_ ? 1 : 0);
+    return jobs_.size() + loads_.size() + done_.size() + tasks_.size() + ahead_tasks_.size() + (busy_on_ ? 1 : 0) +
+           (loading_ ? 1 : 0) + (task_on_ ? 1 : 0);
 }
 
 bool Fonts::pump()
@@ -1510,16 +1622,43 @@ void Fonts::run()
         if (!tasks_.empty()) {
             std::function<void()> task = std::move(tasks_.front());
             tasks_.pop_front();
+            task_on_ = true;
             lk.unlock();
             setpriority(PRIO_PROCESS, (id_t)tid_.load(), 0);
             task();
             tasks_run_++;
             lk.lock();
+            task_on_ = false;
             signal();
             continue;
         }
         int64_t until, now = mono_ms();
         int i = pick(now, until);
+        if (!ahead_tasks_.empty() &&
+            (i < 0 || jobs_[(size_t)i].need == Need::Warm ||
+             (jobs_[(size_t)i].need == Need::Predicted && ahead_tasks_.front().seq < jobs_[(size_t)i].seq))) {
+            std::function<bool()> task = std::move(ahead_tasks_.front().task);
+            uint32_t tpx = ahead_tasks_.front().px;
+            ahead_tasks_.pop_front();
+            task_on_ = true;
+            lk.unlock();
+            setpriority(PRIO_PROCESS, (id_t)tid_.load(), kWarmNice);
+            auto t0 = std::chrono::steady_clock::now();
+            bool built = task();
+            uint32_t us = job_us_ ? job_us_(kAheadTile)
+                                  : (uint32_t)std::chrono::duration_cast<std::chrono::microseconds>(
+                                        std::chrono::steady_clock::now() - t0)
+                                        .count();
+            ahead_us_ += us;
+            busy_us_.fetch_add(us, std::memory_order_relaxed);
+            if (built)
+                cost_note(kAheadTile, us, tpx);
+            tasks_run_++;
+            lk.lock();
+            task_on_ = false;
+            signal();
+            continue;
+        }
         if (i < 0) {
             int64_t at = copy_at(now);
             if (at == 0) {
@@ -1540,7 +1679,7 @@ void Fonts::run()
         busy_ = jobs_[(size_t)i];
         jobs_.erase(jobs_.begin() + i);
         busy_on_ = true;
-        busy_nice_ = busy_.need == Need::Warm;
+        busy_nice_ = busy_.need == Need::Warm || direct_key(busy_.key);
         uint64_t k = busy_.key;
         bool warm = busy_nice_;
         lk.unlock();
@@ -1555,10 +1694,25 @@ void Fonts::run()
         if (gate_)
             gate_(k);
         int b = key_bucket(k);
-        bool direct = b >= kTurnCcw && b <= kDirect;
-        Glyph g = b == kTurnCw || b == kTurnCcw
-                      ? turned(key_face(k), key_px(k), key_gid(k), b == kTurnCw ? 45 : -45)
-                      : make(key_face(k), key_px(k), key_gid(k), direct ? 1.0f : factor(key_px(k), b));
+        bool direct = direct_key(k);
+        int angle = 0;
+        float sx = 0, sy = 0;
+        if (direct)
+            bucket_shift(b, angle, sx, sy);
+        auto t0 = std::chrono::steady_clock::now();
+        Glyph g = angle ? turned(key_face(k), key_px(k), key_gid(k), angle, sx, sy)
+                        : make(key_face(k), key_px(k), key_gid(k), direct ? 1.0f : factor(key_px(k), b), sx, sy);
+        uint32_t spent =
+            (uint32_t)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0)
+                .count();
+        if (direct) {
+            int kind = angle ? kAheadTurned : kAheadUpright;
+            if (job_us_)
+                spent = job_us_(kind);
+            ahead_us_ += spent;
+            cost_note(kind, spent, 0);
+        }
+        busy_us_.fetch_add(spent, std::memory_order_relaxed);
         (direct ? ahead_rasters_ : worker_rasters_)++;
         lk.lock();
         if (!direct)

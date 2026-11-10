@@ -4732,18 +4732,30 @@ constexpr int kShotWaitMs = 2000;
             end = at + 1000 + num(ms_at, 500);
         }
         if (gap)
-            end = at + (int)((tok::motion_saverWordDelay >> kFxBits) + Saver::secs_ms(tok::motion_saverELength) +
-                             (tok::motion_saverWhoosh >> kFxBits) + 100);
+            end = at + (int)((tok::motion_saverWordDelayMax >> kFxBits) + Saver::secs_ms(tok::motion_saverELength) +
+                             ((tok::motion_saverWhoosh + tok::motion_saverGapMax) >> kFxBits) + 100);
 #ifndef FD_ALSA
         if (gap)
             app.shot_saver_pin(Saver::E);
-        const std::pair<const char*, const char*> artists[] = {{"cjk", "吹野多ミハル"},
-                                                               {"accent", "ÉLODIE ÅBERG"},
-                                                               {"qj", "Quinn Jaqueline"},
-                                                               {"long", "Garrets Key Pueblo Pomaded Croquet"}};
+        const std::pair<const char*, const char*> artists[] = {
+            {"cjk", "吹野多ミハル"}, {"accent", "ÉLODIE ÅBERG"}, {"qj", "Quinn Jaqueline"}};
         for (const auto& a : artists)
             if (how == a.first)
                 app.shot_saver_artist(a.second);
+        struct Strings {
+            const char *how, *title, *artist, *album;
+        };
+        const Strings sets[] = {{"qm4", "黄 knish to,", "DOE*72 FACET. ねぴ", "叙情書簡論"},
+                                {"3em", "期間全体の回想", "KOVEX MUX", "POSTCARD CONVEX OXIDE [LAMP 2]"},
+                                {"long", "The Long Road Home Through Winter Rains.",
+                                 "The Midnight Orchestra Of Northern Skies",
+                                 "Collected Recordings From A Lost Decade."}};
+        for (const Strings& v : sets)
+            if (how == v.how) {
+                app.shot_saver_title(v.title);
+                app.shot_saver_artist(v.artist);
+                app.shot_saver_album(v.album);
+            }
         if (std::find(f.begin() + (long)std::min(f.size(), ms_at + 1), f.end(), "cjkalbum") != f.end())
             app.shot_saver_album("叙情書簡論");
 #endif
@@ -8249,6 +8261,7 @@ int main(int argc, char** argv)
     std::string dev_dir = paths().dev;
     if (access((dev_dir + "/nofontwork").c_str(), F_OK) != 0 && fonts.start_worker())
         watch(fonts.event_fd());
+    fonts.set_ahead_budget(Fonts::kAheadBudgetUs);
     fonts.set_copy_need([](const std::string& d) { return card_need(d, kCardFloor, kCardMargin); });
     fonts.use_copy(fall + "/default.otf", dirs.data + "/fonts", Markers::early_crash(dirs.data + "/runs"));
     library.store().drop_cache = [&fonts] { return fonts.drop_copy(); };

@@ -10,7 +10,7 @@
 namespace fd {
 
 bool turn_glyph(const stbtt_fontinfo* info, int px, int gid, int angle, int& w, int& h, int& xoff, int& yoff,
-                std::vector<uint8_t>& rows)
+                std::vector<uint8_t>& rows, float sx, float sy)
 {
     stbtt_vertex* v = nullptr;
     int n = stbtt_GetGlyphShape(info, gid, &v);
@@ -44,7 +44,8 @@ bool turn_glyph(const stbtt_fontinfo* info, int px, int gid, int angle, int& w, 
             turn(v[i].cx1, v[i].cy1);
     }
     float sc = stbtt_ScaleForMappingEmToPixels(info, (float)px) / k;
-    int ix0 = (int)floorf(x0 * sc), ix1 = (int)ceilf(x1 * sc), iy0 = (int)floorf(-y1 * sc), iy1 = (int)ceilf(-y0 * sc);
+    int ix0 = (int)floorf(x0 * sc + sx), ix1 = (int)ceilf(x1 * sc + sx), iy0 = (int)floorf(-y1 * sc + sy),
+        iy1 = (int)ceilf(-y0 * sc + sy);
     bool ok = ix1 > ix0 && iy1 > iy0;
     if (ok) {
         w = ix1 - ix0;
@@ -64,7 +65,7 @@ bool turn_glyph(const stbtt_fontinfo* info, int px, int gid, int angle, int& w, 
                 sh++;
             std::fill(strip.begin(), strip.end(), 0);
             stbtt__bitmap bm{w, sh, w, strip.data()};
-            stbtt_Rasterize(&bm, 0.35f, v, n, sc, sc, 0, 0, ix0, iy0 + y0, 1, info->userdata);
+            stbtt_Rasterize(&bm, 0.35f, v, n, sc, sc, sx, sy, ix0, iy0 + y0, 1, info->userdata);
             size_t total = 0;
             for (int y = 0; y < sh; y++) {
                 const uint8_t* row = strip.data() + (size_t)y * w;

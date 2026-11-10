@@ -15,6 +15,7 @@
 #include <random>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "../core/fx.h"
@@ -3313,6 +3314,15 @@ void zm_forms()
             zm_report(name + 3, zm_draw(name, f, out, src, sc), {8.0, 3.0, 8.0});
         }
 
+    for (int e : {100, 200}) {
+        int d = tok::motion_saverFade >> kFxBits, a = 256 - e * 256 / d;
+        double s = 1.0 + (tok::motion_saverZoom - kOne) / 65536.0 * e / d;
+        f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+        zm_np_ops(f, np, zm_zoom(s), a, 1, 0, 0);
+        snprintf(name, sizeof name, "zm t16 masked-scaled %.3f a%d", s, a);
+        zm_report(name + 3, zm_draw(name, f, out, src, sc), {14.80, 14.80, 14.80});
+    }
+
     for (const auto& c : {std::make_pair("list", &list), std::make_pair("arrive", &arrive),
                           std::make_pair("menu", &menu), std::make_pair("home", &home)}) {
         long zero = 0, full = 0, part = 0;
@@ -3823,6 +3833,19 @@ void saver_forms()
     Image ground = Image::from_portrait(ground_px.data(), kPortraitW, kPortraitH);
     Buffer out;
     Canvas c(out.surface());
+    for (auto [label, size] : {std::pair<const char*, fx>{"h1", tok::saverTileH1}, {"k3", tok::saverTileK3}}) {
+        int s = std_px(size);
+        Image up, turn;
+        std::vector<uint8_t> edge, plane;
+        tile_into(art, s, s, 0, up, edge, kOne / board::kSaverPhases, 0, true);
+        tile_into(art, s, s, 45, turn, plane, kOne / board::kSaverPhases, kOne / board::kSaverPhases);
+        char name[96];
+        snprintf(name, sizeof name, "saver tile copy %s %d px edges", label, s);
+        bench(name, up.w * up.h, [&] { c.blit_edges(up, edge.data(), false, kPortraitW / 2 - up.w / 2, 0, 256); });
+        snprintf(name, sizeof name, "saver tile copy %s %d px 45 deg plane", label, s);
+        bench(name, turn.w * turn.h,
+              [&] { c.blit_cov(turn, plane.data(), kPortraitW / 2 - turn.w / 2, 0, 256); });
+    }
     size_t span_bytes = 0, box_bytes = 0;
     for (const SaverGlyph& g : d) {
         span_bytes += g.rows.size();

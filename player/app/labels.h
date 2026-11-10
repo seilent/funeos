@@ -22,7 +22,7 @@ inline std::string stats_label(App& app, int64_t now)
     if (app.wake_live() || (sv.visible(now) && !sv.shown()))
         return "saver-wake";
     if (sv.visible(now)) {
-        if (now - sv.shown_at() < (tok::motion_saverWordDelay >> kFxBits))
+        if (now < sv.first_at())
             return "saver-start";
         Saver::Stage g = sv.stage(now);
         if (g == Saver::Stage::Scene)

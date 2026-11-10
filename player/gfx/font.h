@@ -177,16 +177,34 @@ public:
     bool draw(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a256, const Zoom& z);
     bool warm(const TextStyle& st, std::string_view s, Dir d, Need n, int bucket = 0);
     bool cached(const TextStyle& st, std::string_view s, Dir d, int bucket = 0);
-    GlyphRaster direct(int face, int px, int gid, int angle = 0);
+    static constexpr int kPhaseSteps = 4;
+    static constexpr uint32_t kAheadBudgetUs = 6000;
+    static constexpr int kAheadUpright = 0, kAheadTurned = 1, kAheadTile = 2, kAheadKinds = 3;
+    enum class Fetch : uint8_t { Taken, Asked, Held };
+    GlyphRaster direct(int face, int px, int gid, int angle = 0, int phase = 0);
     bool glyph_box(int face, int px, int gid, Rect& box);
-    void ask_direct(int face, int px, int gid, int angle = 0, Need n = Need::Predicted);
-    bool take_direct(int face, int px, int gid, GlyphRaster& out, int angle = 0);
-    void drop_direct(int face, int px, int gid, int angle = 0);
+    void ask_direct(int face, int px, int gid, int angle = 0, Need n = Need::Predicted, int phase = 0);
+    Fetch ahead_fetch(int face, int px, int gid, int angle, int phase, GlyphRaster& out);
+    bool take_direct(int face, int px, int gid, GlyphRaster& out, int angle = 0, int phase = 0);
+    void drop_direct(int face, int px, int gid, int angle = 0, int phase = 0);
     void post(std::function<void()> task);
+    bool ahead_take(int kind, uint32_t px = 0);
+    void post_ahead(std::function<bool()> task, uint32_t px);
     uint32_t tasks_run() const { return tasks_run_.load(); }
     uint32_t direct_rasters() const { return direct_rasters_; }
     static bool direct_key(uint64_t key);
     uint32_t ahead_rasters() const { return ahead_rasters_.load(); }
+    uint32_t ahead_us() const { return ahead_us_.load(); }
+    uint32_t busy_us() const { return busy_us_.load(std::memory_order_relaxed); }
+    uint32_t ahead_held() const { return ahead_held_; }
+    uint32_t round_used() const { return round_used_; }
+    uint32_t round_held() const { return ahead_held_ - round_held0_; }
+    uint32_t ahead_cost(int kind, uint32_t px = 0) const;
+    void shot_ahead_cost(int kind, uint32_t us) { cost_us_[kind] = us ? us : 1; }
+    void set_job_us(std::function<uint32_t(int kind)> f) { job_us_ = std::move(f); }
+    void set_ahead_budget(uint32_t us) { ahead_budget_ = us; }
+    uint32_t ahead_budget() const { return ahead_budget_; }
+    void ahead_round();
     size_t direct_held() const;
     size_t layout_entries() const { return lru_.size(); }
     size_t layout_bytes() const { return lru_bytes_; }
@@ -290,8 +308,8 @@ private:
     Face& face(int i);
     Glyph* glyph(int face, int px, int gid, int x, int y, bool& pending, bool& miss);
     Glyph* find(Cache& c, uint64_t key);
-    Glyph make(int face, int px, int gid, float factor);
-    Glyph turned(int face, int px, int gid, int angle);
+    Glyph make(int face, int px, int gid, float factor, float sx = 0, float sy = 0);
+    Glyph turned(int face, int px, int gid, int angle, float sx = 0, float sy = 0);
     Glyph* insert(Cache& c, uint64_t key, Glyph&& g, bool any);
     Glyph* raster(Cache& c, uint64_t key, int face, int px, int gid, float factor);
     Glyph* claim(Cache& c, uint64_t key, int face, int px, int gid, float factor, bool* busy = nullptr);
@@ -302,6 +320,9 @@ private:
     bool outside(const Rect& clip, int baseline, const TextStyle& st, const char* s) const;
     void boost();
     void signal();
+    void cost_note(int kind, uint32_t us, uint32_t px);
+    bool take_in(uint64_t key, int angle, GlyphRaster& out);
+    bool push_job(uint64_t key, Need n, bool owed, bool kept, int x, int y);
     void run();
     int pick(int64_t now, int64_t& until) const;
     static float factor(int px, int bucket);
@@ -326,15 +347,25 @@ private:
     std::condition_variable cv_, done_cv_;
     std::vector<Job> jobs_;
     std::vector<int> loads_;
+    struct Ahead {
+        uint32_t seq = 0, px = 0;
+        std::function<bool()> task;
+    };
     std::deque<std::function<void()>> tasks_;
+    std::deque<Ahead> ahead_tasks_;
     std::atomic<uint32_t> tasks_run_{0};
     std::vector<Done> done_, direct_done_;
     Job busy_;
-    bool busy_on_ = false, busy_nice_ = false, loading_ = false, quit_ = false, ui_busy_ = false, idle_ahead_ = false;
+    bool busy_on_ = false, busy_nice_ = false, loading_ = false, quit_ = false, ui_busy_ = false, idle_ahead_ = false,
+         task_on_ = false;
     uint32_t seq_ = 0, rests_ = 0;
     int64_t last_input_ = 0;
     std::atomic<int> tid_{0};
-    std::atomic<uint32_t> worker_rasters_{0}, boosts_{0}, waits_{0}, ahead_rasters_{0};
+    std::atomic<uint32_t> worker_rasters_{0}, boosts_{0}, waits_{0}, ahead_rasters_{0}, ahead_us_{0}, busy_us_{0};
+    std::atomic<uint32_t> cost_us_[kAheadTile]{kAheadBudgetUs, kAheadBudgetUs}, tile_rate_{0};
+    uint32_t cost_n_[kAheadKinds] = {};
+    std::function<uint32_t(int kind)> job_us_;
+    uint32_t ahead_held_ = 0, round_mark_ = 0, round_used_ = 0, round_held0_ = 0, ahead_budget_ = 0;
     uint32_t direct_rasters_ = 0;
     std::function<void(uint64_t key)> gate_;
     int efd_ = -1;

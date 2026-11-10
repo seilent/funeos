@@ -722,6 +722,7 @@ public:
         saver_.shot_scene(scene, now);
         saver_logged_at_ = saver_.scene_at();
     }
+    void shot_saver_title(std::string a) { shot_saver_title_ = std::move(a); }
     void shot_saver_artist(std::string a) { shot_saver_artist_ = std::move(a); }
     void shot_saver_album(std::string a) { shot_saver_album_ = std::move(a); }
     bool shot_np_whole() const { return np_whole(); }
@@ -974,11 +975,26 @@ public:
     void shot_saver_frame(Canvas& c, int64_t now) { saver_frame(c, now, kScreen); }
     uint32_t np_shifts() const { return np_shifts_; }
     fx wake_scale(int band, int64_t now) const;
+    Xform wake_xf(int band, int64_t now) const;
     int wake_alpha(int band, int64_t now) const;
     size_t fade_alpha_bytes() const { return var_alpha_.capacity() + np_alpha_.capacity(); }
     bool np_buffers() const { return fade_alpha_bytes() != 0; }
     const Saver& saver() const { return saver_; }
     int64_t t16_at() const { return t16_at_; }
+    const Frame& saver_ops() const { return saver_fr_; }
+    const FrameSources& shot_saver_src() const { return saver_src_; }
+    bool shot_saver_tile(int lane, int phase, LayerRef& r) const
+    {
+        return saver_src_.layer((uint16_t)(kSvTile + lane * Saver::kPhases + phase), r);
+    }
+    uint32_t t16_layers() const { return t16_layers_; }
+    static constexpr int64_t kT16PrepMs = 100, kOutPrepMs = 100;
+    static constexpr uint16_t kSaverOpGround = op_ids(OpFamily::Np).first, kSaverOpBackdrop = kSaverOpGround + 1,
+                              kSaverOpFrame = kSaverOpGround + 2, kSaverOpRing = kSaverOpGround + 3,
+                              kSaverOpPart = kSaverOpGround + 4, kSaverOpBand = kSaverOpPart + NowPlaying::kParts,
+                              kSaverOpPage = kSaverOpBand + NowPlaying::kWakeBands, kSaverOpLayer = kSaverOpPage + 1,
+                              kSaverOpToast = kSaverOpLayer + 1;
+    static_assert(kSaverOpToast < op_ids(OpFamily::Np).end(), "the saver ops fit the np op block");
     bool lock_shown() const { return lock_shown_; }
     bool lock_armed() const { return lock_armed_; }
     const LockPage& lock() const { return lock_; }
@@ -1444,7 +1460,7 @@ private:
     void leave_pages(size_t from, size_t to, int64_t now);
     void home_under(int64_t now);
     bool saver_armed() const;
-    void show_saver(int64_t now);
+    void show_saver(int64_t now, uint32_t seed);
     bool t16_staged(int64_t now) const;
     void draw_t16(int64_t now, Presenter& p);
     enum class Hide : uint8_t { Fade, Wake, Land };
@@ -1459,7 +1475,7 @@ private:
     void ground_tick(int64_t now, bool show = false);
     void saver_ground_feed(bool show = false);
     bool saver_ground_latched() const;
-    void saver_blur_t16(NpParts& parts) const;
+    bool saver_blur_t16(NpParts& parts) const;
     void land_saver();
     void saver_text();
     int64_t saver_position() const;
@@ -1475,7 +1491,32 @@ private:
     void np_source(int64_t now, bool all, uint32_t ground, bool line = false);
     bool saver_line(int64_t now);
     void vol_behind(int64_t now);
-    void np_zoom_draw(const Surface& dst, int64_t now, uint32_t ground);
+    struct SaverSrc : FrameSources {
+        App* app = nullptr;
+        int64_t at = 0;
+        bool layer(uint16_t id, LayerRef& r) const override;
+        bool paint(const Op& o, Canvas& c) const override;
+    };
+    static constexpr uint16_t kSvNp = 1, kSvRing = 2, kSvGround = 3, kSvFrame = 4, kSvSaver = 5, kSvPage = 6,
+                              kSvBackdrop = 7, kSvTile = 16, kSvTiles = 64;
+    void np_mask(bool on);
+    bool np_mask_due(int64_t now) const;
+    uint64_t t16_key() const;
+    void t16_times(int64_t now);
+    void t16_layer(int64_t now);
+    void t16_backdrop(int64_t now);
+    bool t16_bd_live() const;
+    void np_out_prep(int64_t now);
+    void np_out_layer(int64_t now);
+    void saver_run_line(int64_t now);
+    void saver_run_mark(int64_t now);
+    void np_zoom_ops(Frame& f, const NpParts& q, int64_t e);
+    void wake_ops(Frame& f, int64_t now);
+    void saver_tail(Frame& f, int64_t now);
+    void saver_show(Frame& f, Presenter& p, int64_t now, int64_t at);
+    bool saver_np_ops(Frame& f, int64_t now);
+    bool saver_np_frame(int64_t now, Presenter& p);
+    void saver_np_draw(Canvas& c, const Frame& f, int64_t now);
     int64_t wake_end() const;
     void wake_land();
     bool wake_input(const Event& e);
@@ -2023,7 +2064,7 @@ private:
     void gpu_ahead(Presenter& p);
     void menu_scratch();
 #else
-    void menu_scratch() {}
+    void menu_scratch() { layer1_gen_++; }
 #endif
     void pan_levels();
     int menu_focus_levels(int64_t render_at);
@@ -2394,6 +2435,7 @@ private:
     Saver saver_;
     int64_t t16_at_ = -1;
     int64_t saver_after_ms_ = (int64_t)(tok::settings_saverStart >> kFxBits) * 1000;
+    int64_t saver_warm_ = -1;
     LockPage lock_;
     bool lock_armed_ = false, lock_shown_ = false, lock_sheet_ = false, lock_under_ = false;
     uint64_t frame_seq_ = 0, lock_seq_ = 0, full_gen_ = 0, lock_gen_ = 0, lock_sig_ = 0;
@@ -2408,8 +2450,21 @@ private:
         int64_t t0 = -1, zoom_at = -1, light_at = -1, out_at = -1;
         Saver::Stage stage = Saver::Stage::Scene;
         NpParts from;
+        fx from_scale = kOne, from_page = kOne;
+        int64_t from_at = -1;
     };
     Wake wake_;
+    SaverSrc saver_src_;
+    Frame saver_fr_;
+    int64_t np_out_at_ = -1, t16_prep_at_ = -1, saver_run_at_ = -1;
+    uint64_t t16_prep_key_ = 0;
+    uint32_t t16_layers_ = 0, saver_us0_ = 0, saver_sync0_ = 0, saver_tsync0_ = 0, saver_late0_ = 0;
+    uint32_t saver_held0_ = 0, t16_bd_gen_ = 0, layer1_gen_ = 0;
+    const Backdrop* t16_bd_img_ = nullptr;
+    bool t16_bd_ = false, t16_photo_ = false, np_restart_ = false, np_out_kept_ = false;
+#ifdef FD_BOARD_A105
+    int saver_gpu_ = 0;
+#endif
     int64_t np_src_at_ = -1;
     int np_src_ = 0, behind_ = -1;
     uint32_t np_src_ground_ = tok::color_bg, np_src_slices_ = 0, np_shifts_ = 0;
@@ -2434,7 +2489,7 @@ private:
     SaverLyrKey saver_lyr_key_{0, UINT32_MAX - 1, 0, 0, false, false};
     int64_t phone_start_at_ = -1000000;
 #ifndef FD_ALSA
-    std::string shot_saver_artist_, shot_saver_album_;
+    std::string shot_saver_title_, shot_saver_artist_, shot_saver_album_;
 #endif
     std::shared_ptr<const PlaylistSet> lists_, pending_lists_;
     std::string lists_sub_ = kListsNone;

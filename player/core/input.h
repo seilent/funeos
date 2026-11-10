@@ -13,7 +13,7 @@ enum class HoldLock : uint8_t { Screen, Keys, Both };
 
 struct WlTouch;
 
-enum class PadGate : uint8_t { Closed, Full, Overlay };
+enum class PadGate : uint8_t { Closed, Full, Overlay, Keyboard };
 
 using PadIoctl = int (*)(int fd, unsigned long req, void* arg);
 using TouchOut = void (*)(const Event& e);
@@ -64,6 +64,7 @@ public:
     int pad_watch() const { return pad_ino_; }
     int pad_rescan(int64_t now);
     void set_gate(bool full, bool overlay, int64_t now);
+    void set_pad_keys(bool on, int64_t now);
     void pad_blank(bool on, int64_t now);
     void pad_frame_done(int64_t now);
     void pad_hide();
@@ -90,6 +91,7 @@ private:
     void pad_button(int code, int64_t ms, std::vector<Event>& out);
     void pad_dir(bool y, int v, int64_t ms, std::vector<Event>& out);
     void pad_tick(int64_t now, std::vector<Event>& out);
+    void pad_keys_tick(int64_t now, std::vector<Event>& out);
     void pad_sync();
     void pad_regate(int64_t now);
     void pad_try_grab(int64_t now);
@@ -141,10 +143,11 @@ private:
     TouchOut touch_out_ = nullptr;
     int pad_fd_ = -1, pad_ino_ = -1;
     PadGate gate_ = PadGate::Closed;
-    bool gate_full_ = false, gate_overlay_ = false, blanked_ = false, grabbed_ = false;
+    bool gate_full_ = false, gate_overlay_ = false, gate_keys_ = false, blanked_ = false, grabbed_ = false;
     int64_t grab_by_ = -1, pad_next_ = -1;
     uint32_t pad_held_ = 0;
     int hat_x_ = 0, hat_y_ = 0, pad_rep_ = 0, pad_steps_ = 0;
+    PadKey pad_rep_key_ = PadKey::None;
     bool gas_ = false, brake_ = false;
     int gas_flat_ = 0, brake_flat_ = 0;
     int64_t wake_until_ = -1;

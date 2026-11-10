@@ -49,6 +49,8 @@ enum class Ev {
 
 enum class Src : uint8_t { Board, Remote, Avrcp };
 
+enum class PadKey : uint8_t { None, Up, Down, Left, Right, Accept, Back, Context, Start };
+
 constexpr fx kNoPx = INT32_MIN;
 
 struct Event {
@@ -61,6 +63,8 @@ struct Event {
     bool bare_lift = false;
     int64_t press_at = -1;
     fx px_x = kNoPx, px_y = kNoPx, ppu = 0;
+    PadKey pad = PadKey::None;
+    bool pad_rep = false;
     int64_t pressed() const { return press_at < 0 ? ms : press_at; }
 };
 

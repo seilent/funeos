@@ -17,6 +17,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "files.h"
 #include "state.h"
 
 namespace fd::rec {
@@ -222,6 +223,7 @@ pid_t spawn(const Spawn& s, std::string& why)
 #endif
             for (int fd = from; fd < top; fd++)
                 ::close(fd);
+        child_cpus();
         execve(av[0], av.data(), ev.data());
         _exit(127);
     }

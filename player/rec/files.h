@@ -1,6 +1,8 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <sched.h>
 #include <string>
 #include <sys/types.h>
 #include <vector>
@@ -48,6 +50,8 @@ private:
 
 int read_int(const std::string& path, int fallback);
 int64_t dir_avail(const std::string& dir);
+std::string pin_cpus(const std::string& sys, const std::function<int(const cpu_set_t&)>& set);
+void child_cpus();
 bool dump_frame(Presenter& p, const std::string& dir, int64_t avail);
 
 }

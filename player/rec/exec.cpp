@@ -11,6 +11,8 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "files.h"
+
 namespace fd::rec {
 
 namespace {
@@ -78,6 +80,7 @@ bool ForkRunner::start(const std::vector<std::string>& argv, std::string& why)
 #endif
             for (int fd = 3; fd < top; fd++)
                 ::close(fd);
+        child_cpus();
         execve(av[0], av.data(), envp);
         _exit(127);
     }

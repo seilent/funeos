@@ -375,6 +375,7 @@ int main(int argc, char** argv)
     Flow flow(fonts, p, env, probe, runner, mono);
     flow.set_signal_fd(sfd);
     flow.start();
+    printf("%s\n", pin_cpus(probe.sys, [](const cpu_set_t& s) { return sched_setaffinity(0, sizeof s, &s); }).c_str());
     if (!p.open(kPresentMode, true))
         return flow.no_presenter("open failed");
     flow.begin();

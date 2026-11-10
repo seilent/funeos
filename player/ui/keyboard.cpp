@@ -36,6 +36,9 @@ const char* const kMarks[] = {"あぁ", "いぃ", "うぅゔ", "えぇ", "おぉ
                               "しじ", "すず", "せぜ", "そぞ", "ただ", "ちぢ", "つっづ", "てで", "とど", "はばぱ", "ひびぴ",
                               "ふぶぷ", "へべぺ", "ほぼぽ", "やゃ", "ゆゅ", "よょ", "わゎ"};
 
+const KbDir kPadDirs[4] = {KbDir::Up, KbDir::Down, KbDir::Left, KbDir::Right};
+const KbDir kBack[5] = {KbDir::Tap, KbDir::Right, KbDir::Down, KbDir::Left, KbDir::Up};
+
 bool letter(uint32_t c) { return c >= 'a' && c <= 'z'; }
 
 uint32_t first(const char* s)
@@ -57,6 +60,22 @@ void border(Canvas& c, Rect t, int bw, uint32_t rgb, int a)
     c.blend({t.x0, t.y1 - bw, t.x1, t.y1}, rgb, a);
     c.blend({t.x0, t.y0 + bw, t.x0 + bw, t.y1 - bw}, rgb, a);
     c.blend({t.x1 - bw, t.y0 + bw, t.x1, t.y1 - bw}, rgb, a);
+}
+
+std::vector<Slot> slots_of(bool number, const std::string& extras)
+{
+    if (!number)
+        return std::vector<Slot>(std::begin(kSlots), std::end(kSlots));
+    int minus = extras.find('-') != std::string::npos, point = extras.find('.') != std::string::npos;
+    std::vector<Slot> slots = {{1, 0, 0, 1}, {2, 1, 0, 1}, {3, 2, 0, 1}, {Keyboard::Delete, 3, 0, 1},
+                               {4, 0, 1, 1}, {5, 1, 1, 1}, {6, 2, 1, 1}, {Keyboard::Cancel, 3, 1, 1},
+                               {7, 0, 2, 1}, {8, 1, 2, 1}, {9, 2, 2, 1}, {Keyboard::Done, 3, 2, 2}};
+    if (minus)
+        slots.push_back({Keyboard::Minus, 0, 3, 1});
+    slots.push_back({0, minus, 3, 1, 3 - minus - point});
+    if (point)
+        slots.push_back({Keyboard::Point, 2, 3, 1});
+    return slots;
 }
 
 Rect px_rect(const Keyboard::Key& k) { return {px(k.x), px(k.y), px(k.x + k.w), px(k.y + k.h)}; }
@@ -184,21 +203,9 @@ void Keyboard::cancel_touch()
 std::vector<Keyboard::Key> Keyboard::keys() const
 {
     Scope scope(Fit::Kept, "kbd");
-    std::vector<Slot> slots(std::begin(kSlots), std::end(kSlots));
-    if (number()) {
-        int minus = req_.extras.find('-') != std::string::npos, point = req_.extras.find('.') != std::string::npos;
-        slots = {{1, 0, 0, 1}, {2, 1, 0, 1}, {3, 2, 0, 1}, {Delete, 3, 0, 1},
-                 {4, 0, 1, 1}, {5, 1, 1, 1}, {6, 2, 1, 1}, {Cancel, 3, 1, 1},
-                 {7, 0, 2, 1}, {8, 1, 2, 1}, {9, 2, 2, 1}, {Done, 3, 2, 2}};
-        if (minus)
-            slots.push_back({Minus, 0, 3, 1});
-        slots.push_back({0, minus, 3, 1, 3 - minus - point});
-        if (point)
-            slots.push_back({Point, 2, 3, 1});
-    }
     std::vector<Key> out;
     Grid g = grid();
-    for (const Slot& sl : slots) {
+    for (const Slot& sl : slots_of(number(), req_.extras)) {
         fx x = g.x + sl.col * (g.kw + tok::qpGutter);
         fx y = g.y + sl.row * (g.kh + tok::qpGutter);
         out.push_back({sl.code, x, y, sl.cols * g.kw + (sl.cols - 1) * tok::qpGutter,
@@ -406,26 +413,8 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
         focus_ = to;
         return Act::Redraw;
     }
-    case Ev::KnobSelect: {
-        if (petal_ == PetalKnob)
-            return commit();
-        int code = focus_code();
-        if (code >= 0 && code <= 9 && !number()) {
-            petal_ = PetalKnob;
-            petal_code_ = code;
-            pick_ = KbDir::Tap;
-            return Act::Redraw;
-        }
-        if (code == Shift && kana()) {
-            mark();
-            return Act::Redraw;
-        }
-        if (code == Shift) {
-            shift_ = (shift_ + 1) % 3;
-            return Act::Redraw;
-        }
-        return press(code, now);
-    }
+    case Ev::KnobSelect:
+        return accept(now);
     case Ev::KnobDouble:
         if (petal_ == PetalKnob)
             return commit();
@@ -476,6 +465,92 @@ Keyboard::Act Keyboard::event(const Event& in, int64_t now)
     default:
         return Act::None;
     }
+}
+
+Keyboard::Act Keyboard::accept(int64_t now)
+{
+    if (petal_ == PetalKnob)
+        return commit();
+    int code = focus_code();
+    if (code >= 0 && code <= 9 && !number()) {
+        petal_ = PetalKnob;
+        petal_code_ = code;
+        pick_ = KbDir::Tap;
+        return Act::Redraw;
+    }
+    if (code == Shift && kana()) {
+        mark();
+        return Act::Redraw;
+    }
+    if (code == Shift) {
+        shift_ = (shift_ + 1) % 3;
+        return Act::Redraw;
+    }
+    return press(code, now);
+}
+
+Keyboard::Act Keyboard::pad(KbPad k, bool repeat, int64_t now)
+{
+    Scope scope(Fit::Kept, "kbd");
+    if (!open_)
+        return Act::None;
+    bool dir = (size_t)k < std::size(kPadDirs);
+    if (petal_ != PetalOff) {
+        if (repeat)
+            return Act::None;
+        if (dir)
+            return pick_side(kPadDirs[(size_t)k]);
+        if (k == KbPad::Accept)
+            return commit();
+        if (k != KbPad::Back)
+            return Act::None;
+        petal_ = PetalOff;
+        petal_code_ = -1;
+        return Act::Redraw;
+    }
+    if (dir)
+        return step_focus(k);
+    if (repeat && k != KbPad::Context)
+        return Act::None;
+    if (k == KbPad::Accept)
+        return accept(now);
+    if (k == KbPad::Context)
+        return press(Delete, now);
+    if (k == KbPad::Start)
+        return press(Done, now);
+    return Act::Back;
+}
+
+Keyboard::Act Keyboard::step_focus(KbPad k)
+{
+    int code = focus_code();
+    if (code == Toggle) {
+        int to = land() ? (k == KbPad::Right || k == KbPad::Down ? 1 : kNoKey) : (k == KbPad::Down ? Delete : kNoKey);
+        return to != kNoKey && focus_on(to) ? Act::Redraw : Act::None;
+    }
+    std::vector<Slot> slots = slots_of(number(), req_.extras);
+    const Slot* at = nullptr;
+    for (const Slot& sl : slots)
+        if (sl.code == code)
+            at = &sl;
+    if (!at)
+        return Act::None;
+    int col = k == KbPad::Left ? at->col - 1 : k == KbPad::Right ? at->col + at->cols : at->col;
+    int row = k == KbPad::Up ? at->row - 1 : k == KbPad::Down ? at->row + at->rows : at->row;
+    for (const Slot& sl : slots)
+        if (col >= sl.col && col < sl.col + sl.cols && row >= sl.row && row < sl.row + sl.rows)
+            return focus_on(sl.code) ? Act::Redraw : Act::None;
+    bool stop = password() && (land() ? k == KbPad::Left && code == 1 : k == KbPad::Up && code == Delete);
+    return stop && focus_on(Toggle) ? Act::Redraw : Act::None;
+}
+
+Keyboard::Act Keyboard::pick_side(KbDir d)
+{
+    KbDir to = pick_ == kBack[(size_t)d] ? KbDir::Tap : d;
+    if (to == pick_ || !kb_char(page_, petal_code_, to))
+        return Act::None;
+    pick_ = to;
+    return Act::Redraw;
 }
 
 bool Keyboard::tick(int64_t now)

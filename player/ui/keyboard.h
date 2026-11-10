@@ -12,6 +12,7 @@
 namespace fd {
 
 enum class KbDir : uint8_t { Tap, Left, Up, Right, Down };
+enum class KbPad : uint8_t { Up, Down, Left, Right, Accept, Back, Context, Start };
 enum class KbKind : uint8_t { Text, Password, Number };
 enum class KbTarget : uint8_t { DevEcho, WifiPassword, WifiSsid, EqRename, EqValue, ClockField, Search, LyricsOffset, Balance, SvcSearch };
 
@@ -53,6 +54,7 @@ public:
     bool edited() const { return !text_.empty() && text_ != req_.initial; }
     bool ready() const { return text_.size() >= req_.min && text_.size() <= req_.max; }
     Act event(const Event& e, int64_t now);
+    Act pad(KbPad k, bool repeat, int64_t now);
     bool tick(int64_t now);
     int64_t wake_at() const { return rep_at_; }
     void cancel_touch();
@@ -99,7 +101,10 @@ private:
     bool kana() const { return page_ == KbKana; }
     void erase();
     Act press(int code, int64_t now);
+    Act accept(int64_t now);
     Act commit();
+    Act step_focus(KbPad k);
+    Act pick_side(KbDir d);
     void step_pick(int d);
     void draw_key(Canvas& c, Fonts& f, const Key& k, bool bare);
     void draw_field(Canvas& c, Fonts& f, bool bare);

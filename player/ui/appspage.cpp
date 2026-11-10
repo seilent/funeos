@@ -170,7 +170,8 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
     const Image* img = icon(r);
     auto ic = icons_.find(r.id);
     bool missing = !r.icon || (ic != icons_.end() && ic->second.png == r.icon && !ic->second.ok);
-    if (!draw_art_tile(c, fonts_, img, missing, r.name, art, 0, list_.press_frame(row, 0, now)))
+    if (!draw_art_tile(c, fonts_, img, missing, r.name, art, 0, list_.press_frame(row, 0, now), role::boxCaptionLib,
+                       tok::boxLines >> kFxBits, list_.press_ring(row, 0, now)))
         retry_ = true;
     TextStyle ts = kept_text(role::detailTitle).style();
     int tx = px(tok::detailTextX);

@@ -32,8 +32,8 @@ struct Press {
     Tween t, g;
     int64_t release_at = -1, cut_at = -1;
     int shown = 0;
-    fx lit_shown = 0;
-    bool framed_shown = false, scaled = false;
+    fx lit_shown = 0, ring_shown = 0;
+    bool framed_shown = false, scaled = false, ring_cut = false;
 
     Press()
     {
@@ -45,6 +45,7 @@ struct Press {
     {
         fx v = scale(now), l = lit(now);
         release_at = cut_at = -1;
+        ring_cut = false;
         t.run(now, v, tok::motion_pressScale, kMs, Curve::Linear);
         g.run(now, l, kOne, kLitMs, Curve::CubicOut);
     }
@@ -107,6 +108,12 @@ struct Press {
         }
     }
 
+    void cut_ring(int64_t now)
+    {
+        if (!framed(now))
+            ring_cut = true;
+    }
+
     fx scale(int64_t now) const
     {
         if (release_at < 0 || now < release_at)
@@ -119,10 +126,22 @@ struct Press {
 
     fx lit(int64_t now) const { return cut_at >= 0 && now >= cut_at ? 0 : g.at(now); }
 
+    fx ring(int64_t now) const
+    {
+        if (framed(now))
+            return cut_at >= 0 && now >= cut_at ? 0 : kOne;
+        if (t.to != kOne || cut_at >= 0 || ring_cut || g.to != 0 || g.from <= 0)
+            return 0;
+        return (fx)((int64_t)g.at(now) * kOne / g.from);
+    }
+
     fx draw(int64_t now)
     {
+        if (marks)
+            marks->push_back({this, shown, lit_shown, ring_shown, framed_shown});
         framed_shown = framed(now);
         lit_shown = lit(now);
+        ring_shown = ring(now);
         shown = press_step(scale(now));
         return press_factor(shown);
     }
@@ -139,7 +158,7 @@ struct Press {
     bool stale(int64_t now) const
     {
         return moving(now) || (scaled && press_step(scale(now)) != shown) || lit(now) != lit_shown ||
-               framed(now) != framed_shown;
+               framed(now) != framed_shown || ring(now) != ring_shown;
     }
     int64_t end() const { return release_at >= 0 ? release_at + kMs : std::max(t.end(), g.end()); }
     bool moving(int64_t now) const
@@ -256,6 +275,11 @@ struct PressSlots {
         on.p.hold(now);
         back.p.hold(now);
     }
+    void cut_ring(int64_t now)
+    {
+        on.p.cut_ring(now);
+        back.p.cut_ring(now);
+    }
 
     fx draw(int item, int64_t now)
     {
@@ -283,6 +307,15 @@ struct PressSlots {
             return on.p.lit(now);
         if (item >= 0 && item == back.item)
             return back.p.lit(now);
+        return 0;
+    }
+
+    fx ring(int item, int64_t now) const
+    {
+        if (item >= 0 && item == on.item)
+            return on.p.ring(now);
+        if (item >= 0 && item == back.item)
+            return back.p.ring(now);
         return 0;
     }
 

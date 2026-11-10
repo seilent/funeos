@@ -932,11 +932,11 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         TextStyle cs = caption_role().style();
         bool focused = !hide_focus && row == pane.focus_row() && i == pane.focus_col();
         Rect t{x, top, x + tile, top + tile};
-        fx framed = pane.press_frame(row, i, now);
+        fx framed = pane.press_frame(row, i, now), ring_a = pane.press_ring(row, i, now);
         if (cell.letter) {
             int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
             int ba = alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha);
-            draw_letter_tile(c, t, bw, ba, {}, framed);
+            draw_letter_tile(c, t, bw, ba, {}, framed, ring_a);
             TextStyle ls = letter_role().style();
             int w = fonts_.width64(ls, cell.title.c_str());
             draw_text(c, ls, cell.title, (x + tile - px(tok::letterInsetX)) * 64 - w, top + tile - px(tok::letterInsetBaseline),
@@ -947,7 +947,7 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         const Image* img = cell.album != kNone ? tiles_.get_list(cell.album, tile, &pane, now, rank + i, &cover) : nullptr;
         if (cell.album != hidden && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t,
                                                    focused ? px(tok::focus_border) : 0, framed,
-                                                   kept_text(role::boxCaptionLib)))
+                                                   kept_text(role::boxCaptionLib), tok::boxLines >> kFxBits, ring_a))
             retry_ = true;
         bool large = size_large();
         fx drop = large ? tok::tileCaptionDropLarge : tok::tileCaptionDrop;
@@ -1238,8 +1238,10 @@ void Hub::leave(int64_t now)
 
 void Hub::pivot_prepare(int64_t now)
 {
-    if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
+    if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp())) {
+        panes_[pivot_].cut_rings(now);
         leave(now);
+    }
 }
 
 void Hub::pivot_drag(fx dx, int64_t now)

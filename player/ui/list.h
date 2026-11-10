@@ -121,6 +121,7 @@ public:
         return rising;
     }
     bool live(int64_t now) const { return moving(now) || (key_ >= 0 && until_ > now); }
+    int alpha_at(fx lv, int64_t now) const { return key_ < 0 || ended(now) ? -1 : alpha256(fx_mul(alpha_, lv)); }
     int64_t due(int64_t now) const { return key_ >= 0 && until_ > now ? until_ : -1; }
     size_t bytes() const { return mask_.rot.capacity(); }
     int reach() const { return px(dilate_) + px(blur_); }
@@ -131,6 +132,11 @@ public:
 private:
     bool build(Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z);
     bool paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int a);
+    bool ended(int64_t now) const
+    {
+        int back = tok::motion_press >> kFxBits;
+        return (fade_at_ >= 0 && now >= fade_at_ + back) || (until_ >= 0 && now >= until_);
+    }
 
     Coverage mask_;
     int key_ = -1, x_ = 0, y_ = 0;
@@ -192,11 +198,17 @@ public:
     fx press_frame(int row, int col, int64_t now)
     {
         fx l = press_.look(item(row, col), now);
-        return press_.framed(item(row, col), now) ? std::max<fx>(1, l) : 0;
+        return press_.ring(item(row, col), now) > 0 ? std::max<fx>(1, l) : 0;
     }
+    fx press_ring(int row, int col, int64_t now) const { return press_.ring(item(row, col), now); }
     bool press_stale(int64_t now) const;
     int64_t press_due(int64_t now) const { return press_.due(now); }
-    void hold_presses(int64_t now) { press_.hold(now); }
+    void hold_presses(int64_t now)
+    {
+        press_.hold(now);
+        press_.cut_ring(now);
+    }
+    void cut_rings(int64_t now) { press_.cut_ring(now); }
     void reset_presses()
     {
         press_.reset();

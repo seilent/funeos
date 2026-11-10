@@ -195,8 +195,6 @@ template <size_t N> constexpr bool op_ids_apart(const OpFamily (&fs)[N])
 static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps),
               "the op id blocks of one frame do not overlap and each fits the op cap");
 
-inline int64_t pan_press_key(fx lit, int tilt) { return (int64_t)lit * ((kOne >> 8) + 1) + tilt; }
-
 class App {
 public:
     App(Fonts& fonts, TileCache& tiles);
@@ -380,6 +378,7 @@ public:
     const PressSlots& home_items() const { return home_items_; }
     const PressGlow& home_glow() const { return home_glow_; }
     int64_t pan_press_drawn() const { return pan_press_.drawn; }
+    int64_t pan_press_painted() const { return pan_press_.painted; }
     const JumpGrid& jump() const { return jump_; }
     const Menu& menu() const { return menu_; }
     const Quickplay& quickplay() const { return qp_; }
@@ -404,6 +403,7 @@ public:
     const uint8_t* shot_qp_mask();
     const MipLevel& shot_qp_level() const { return qp1_; }
     int shot_qp_renders() const { return qp_renders_; }
+    void shot_pan_clip(bool on) { pan_clip_on_ = on; }
     void shot_pan_cut(bool on) { pan_cut_on_ = on; }
     void shot_pan_ring(bool on) { pan_ring_on_ = on; }
     const std::vector<Rect>& shot_pan_tiles() const { return pan_tiles_; }
@@ -1270,7 +1270,7 @@ private:
     void begin_home_enter(int64_t now, int stagger);
     void home_recs(int64_t now, std::vector<Rec>& recs);
     void render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool peek, int watermark_a, int64_t press_at,
-                     int peek_a = -1, bool ground = true, int ring_a = -1);
+                     int peek_a = -1, bool ground = true, int ring_a = -1, Rect walk = {});
     Rect draw_home(int64_t now, Presenter& p);
     Rect draw_page(int64_t now, Presenter& p);
     void render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus);
@@ -2677,8 +2677,14 @@ private:
         Rect r;
         int64_t at = 0;
         pos64 off = 0;
+        Rect box;
+        uint64_t seen = 0;
+        uint32_t gen = 0;
+        int glow[2] = {-1, -1};
+        Rect boxes[2];
+        int64_t painted = 0;
     } pan_press_;
-    bool press_return_on_ = true;
+    bool press_return_on_ = true, pan_clip_on_ = true;
     bool pan_cut_on_ = true, pan_ring_on_ = true;
 #ifdef FD_BOARD_A105
     bool pan_step_ = false, motion_step_ = false;

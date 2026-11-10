@@ -733,7 +733,7 @@ void draw_art_tile(Canvas& c, const Image* img, Rect t, int b, const Zoom& z)
 }
 
 bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int b, fx frame,
-                   const Role& role, int lines)
+                   const Role& role, int lines, fx ring_a)
 {
     bool ok = true;
     if (img && img->w == t.x1 - t.x0)
@@ -745,7 +745,7 @@ bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::s
     if (b)
         ring(c, t, b, 256);
     if (frame)
-        draw_press_frame(c, t, frame);
+        draw_press_frame(c, t, frame, ring_a);
     return ok;
 }
 
@@ -828,7 +828,7 @@ static const Coverage& frame_glow(int w, int h)
     return cache.back().second;
 }
 
-void draw_press_frame(Canvas& c, Rect t, fx lit)
+void draw_press_frame(Canvas& c, Rect t, fx lit, fx ring_a)
 {
     int w = t.x1 - t.x0, h = t.y1 - t.y0, g = px(tok::pressGlow);
     if (w > 0 && h > 0 && lit > 0) {
@@ -839,7 +839,7 @@ void draw_press_frame(Canvas& c, Rect t, fx lit)
         c.coverage(out.rot.data(), out.w, out.h, t.x0 - g, t.y0 - g, kWhite, a);
         c.set_clip(keep);
     }
-    inset_ring(c, t, tok::boxInset, tok::pressFrame, 256);
+    inset_ring(c, t, tok::boxInset, tok::pressFrame, alpha256(ring_a));
 }
 
 int ring_halo(int d)
@@ -871,7 +871,7 @@ void draw_glyph_press(Canvas& c, GlyphCache& g, const char* name, int size, int 
                   alpha256(fx_mul(lit, tok::pressGlowAlpha)) * a256 >> 8);
 }
 
-void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z, fx frame)
+void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z, fx frame, fx ring_a)
 {
     if (!z.on()) {
         c.fill(t, tok::color_bg);
@@ -880,7 +880,7 @@ void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z, fx frame
         c.blend({t.x0, t.y0 + bw, t.x0 + bw, t.y1 - bw}, kWhite, ba);
         c.blend({t.x1 - bw, t.y0 + bw, t.x1, t.y1 - bw}, kWhite, ba);
         if (frame)
-            draw_press_frame(c, t, frame);
+            draw_press_frame(c, t, frame, ring_a);
         return;
     }
     Rect64 r = Rect64::of(t, z);

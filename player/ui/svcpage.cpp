@@ -763,8 +763,10 @@ void SvcPage::leave(int64_t now)
 
 void SvcPage::pivot_prepare(int64_t now)
 {
-    if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
+    if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp())) {
+        pane().cut_rings(now);
         leave(now);
+    }
 }
 
 void SvcPage::pivot_drag(fx dx, int64_t now)
@@ -983,7 +985,8 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
         Rect cap{x, top + tile, x + tile, top + tile + px(large ? tok::tileCaptionBandLarge : tok::tileCaptionBand)};
         int ta = alpha256(focused ? tok::alpha_full : cr.alpha);
         if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t, focused ? px(tok::focus_border) : 0,
-                           p.press_frame(row, i, now), kept_text(role::boxCaptionLib)))
+                           p.press_frame(row, i, now), kept_text(role::boxCaptionLib), tok::boxLines >> kFxBits,
+                           p.press_ring(row, i, now)))
             retry_ = true;
         if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, top + tile + px(drop), ta, cap) ||
             !draw_clipped(c, fonts_, cs, cell.sub, x * 64, top + tile + px(drop + pitch), alpha256(cr.alpha), cap))
@@ -991,14 +994,16 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
     }
 }
 
-void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, fx frame)
+void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, fx frame,
+                             fx ring_a)
 {
     Scope scope(Fit::Std, "svc.albums");
     int side = std_px(tok::tileL), x = px(tok::hubEdge);
     Rect art{x, top, x + side, top + side};
     CoverTile cover = CoverTile::Wait;
     const Image* img = r ? tiles_.service(id_, r->art, side, SvcArtPrio::Tile, &cover) : nullptr;
-    if (!draw_art_tile(c, fonts_, img, r && cover == CoverTile::None, r ? r->title : std::string(), art, 0, frame))
+    if (!draw_art_tile(c, fonts_, img, r && cover == CoverTile::None, r ? r->title : std::string(), art, 0, frame,
+                       role::boxCaptionLib, tok::boxLines >> kFxBits, ring_a))
         retry_ = true;
     int ring = px(tok::detailRing);
     draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2, ring,
@@ -1064,7 +1069,7 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
         if (mode_ == Mode::Artist && pivot_ == 0) {
             int i = m.item(r, 0);
             draw_album_row(c, i >= 0 ? feed().row((uint32_t)i) : nullptr, top, r, now,
-                           focus_shown && r == p.focus_row(), p.press_frame(r, 0, now));
+                           focus_shown && r == p.focus_row(), p.press_frame(r, 0, now), p.press_ring(r, 0, now));
             continue;
         }
         fx a = mode_ == Mode::Artist && on_rings_

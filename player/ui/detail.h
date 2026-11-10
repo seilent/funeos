@@ -330,7 +330,7 @@ private:
     void load(uint32_t artist);
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank, fx frame,
-                        uint32_t hidden);
+                        fx ring_a, uint32_t hidden);
     Act activate();
     void draw_motion(Canvas& c, int64_t now);
     void leave(int64_t now);

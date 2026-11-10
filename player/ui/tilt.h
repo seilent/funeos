@@ -10,21 +10,6 @@ struct TiltPose {
     double rx = 0, ry = 0, depth = 0;
 };
 
-inline TiltPose tilt_pose(double nx, double ny, double angle_deg, double depth)
-{
-    constexpr double kPi = 3.14159265358979323846;
-    nx = std::clamp(nx, 0.0, 1.0);
-    ny = std::clamp(ny, 0.0, 1.0);
-    double xm = std::fabs(nx - 0.5), ym = std::fabs(ny - 0.5), mag = xm + ym, s = mag > 0 ? xm / mag : 0;
-    double angle = mag * angle_deg * kPi / 180;
-    auto sign = [](double v) { return v > 0 ? 1.0 : v < 0 ? -1.0 : 0.0; };
-    TiltPose p;
-    p.ry = angle * s * -sign(nx - 0.5);
-    p.rx = angle * (1 - s) * sign(ny - 0.5);
-    p.depth = (1 - mag) * depth;
-    return p;
-}
-
 inline TiltPose plate_pose(double dx, double dy, double reach, double max_deg)
 {
     constexpr double kPi = 3.14159265358979323846;

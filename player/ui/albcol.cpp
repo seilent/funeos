@@ -212,14 +212,14 @@ bool AlbumColPage::art_rect(uint32_t album, Rect& r) const
 
 Rect AlbumColPage::content_rect() const { return {0, std_px(tok::albcolTop), kPortraitW, px(content_bottom())}; }
 
-void AlbumColPage::draw_letter(Canvas& c, const Cell& cell, int top, bool focused, fx frame)
+void AlbumColPage::draw_letter(Canvas& c, const Cell& cell, int top, bool focused, fx frame, fx ring_a)
 {
     Scope scope(Fit::Std, "albcol");
     int side = px(tok::tileL), tile = px(tok::albcolLetter);
     Rect t{side - tile, top + side - tile, side, top + side};
     int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
     int ba = alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha);
-    draw_letter_tile(c, t, bw, ba, {}, frame);
+    draw_letter_tile(c, t, bw, ba, {}, frame, ring_a);
     TextStyle ls = role::letterGlyph.style();
     int w = fonts_.width64(ls, cell.title.c_str());
     int x64 = (t.x1 - px(tok::letterInsetX)) * 64 - w, base = t.y1 - px(tok::letterInsetBaseline);
@@ -234,8 +234,9 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
     Rect art{0, top, side, top + side};
     CoverTile cover = CoverTile::Wait;
     const Image* img = tiles_.get_list(cell.album, side, &list_, now, rank, &cover);
-    fx frame = list_.press_frame(row, 0, now);
-    if (cell.album != hidden_ && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, art, 0, frame))
+    fx frame = list_.press_frame(row, 0, now), ring_a = list_.press_ring(row, 0, now);
+    if (cell.album != hidden_ && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, art, 0, frame,
+                                                role::boxCaptionLib, tok::boxLines >> kFxBits, ring_a))
         retry_ = true;
     int ring = px(tok::albcolRing);
     if (cell.album != hidden_)
@@ -281,7 +282,7 @@ void AlbumColPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         const Cell& cell = row.cells[0];
         bool focused = !hide_focus && r == p.focus_row();
         if (cell.letter)
-            draw_letter(c, cell, row_top(r), focused, p.press_frame(r, 0, now));
+            draw_letter(c, cell, row_top(r), focused, p.press_frame(r, 0, now), p.press_ring(r, 0, now));
         else
             draw_entry(c, cell, row_top(r), r, now, focused, r - first);
     }

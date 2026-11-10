@@ -3950,34 +3950,57 @@ constexpr int kShotWaitMs = 2000;
         seed("full");
         std_tap(1000, peek_x, peek_y);
         end = drag(2600, 120, 120, line(120, 120, 120, 220, 6)) + num(1, 0);
-    } else if (kind == "qptilt") {
+    } else if (kind == "qppress") {
+        std::string phase = f.size() > 3 ? f[3] : f.size() > 2 ? f[2] : "down";
+        int tile = f.size() > 3 ? num(2, 0) : 0;
         seed("full");
         if (snap && snap->albums())
             acts.push_back({500, [&player, snap](int) { player.play({snap->album_track(snap->album(0).first)}, 0); }});
         std_tap(1000, peek_x, peek_y);
         auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
-        acts.push_back({2600, [&app, &broken, pt](int t) {
+        acts.push_back({2600, [&app, &broken, pt, tile](int t) {
                             Quickplay& qp = app.quickplay();
-                            if (!qp.playing_shown()) {
-                                fprintf(stderr, "funeos: qptilt: no Playing tile\n");
+                            if (tile >= qp.count() || (tile == 0 && !qp.playing_shown())) {
+                                fprintf(stderr, "funeos: qppress: no tile %d\n", tile);
                                 broken = true;
+                                return;
                             }
-                            Rect r = qp.tile_rect(0, qp.offset());
-                            int q = (r.x1 - r.x0) / 4;
-                            pt->first = fx_div(fx_int(r.x0 + q), tok::u);
-                            pt->second = fx_div(fx_int(r.y0 + q), tok::u);
+                            qp.tile_center(tile, pt->first, pt->second);
                             app.event(std_event({Ev::TouchDown, t, pt->first, pt->second}), t);
                         }});
-        acts.push_back({2617, [&app, pt](int t) {
-                            app.event(std_event({Ev::TouchMove, t, pt->first + fx_int(4), pt->second}), t);
-                        }});
-        acts.push_back({2633, [&app, pt](int t) {
-                            app.event(std_event({Ev::TouchMove, t, pt->first + fx_int(4), pt->second - fx_int(30)}), t);
-                        }});
-        acts.push_back({2734, [&app, pt](int t) {
-                            app.event(std_event({Ev::TouchUp, t, pt->first + fx_int(4), pt->second - fx_int(30)}), t);
-                        }});
-        end = 2734 + num(1, 0);
+        auto touch_at = [&](int at, int dx, int dy, Ev k) {
+            acts.push_back({at, [&app, &broken, pt, dx, dy, k](int t) {
+                                if (broken)
+                                    return;
+                                app.event(std_event({k, t, pt->first + fx_int(dx), pt->second + fx_int(dy)}), t);
+                            }});
+        };
+        end = 2600;
+        if (phase == "hold") {
+            touch_at(2617, 4, 0, Ev::TouchMove);
+            end = 2617;
+        } else if (phase == "act") {
+            touch_at(2650, 0, 0, Ev::TouchUp);
+            end = 2650;
+        } else if (phase == "slop") {
+            touch_at(2617, 4, 0, Ev::TouchMove);
+            touch_at(2633, 4, -30, Ev::TouchMove);
+            touch_at(2733, 4, -30, Ev::TouchUp);
+            end = 2633;
+        } else if (phase == "pan") {
+            touch_at(2617, -30, 0, Ev::TouchMove);
+            int at = 2633;
+            for (int dx : {78, 110, 140, 150, 160, 170}) {
+                touch_at(at, -dx, 0, Ev::TouchMove);
+                at += 16;
+            }
+            touch_at(at, -170, 0, Ev::TouchUp);
+            end = 2617;
+        } else if (phase != "down") {
+            fprintf(stderr, "funeos: qppress phase %s unknown\n", phase.c_str());
+            return 2;
+        }
+        end += num(1, 0);
     } else if (kind == "homedrag") {
         Prefs pr = shot_prefs.get();
         pr.streaming = true;
@@ -6782,8 +6805,10 @@ constexpr int kShotWaitMs = 2000;
             fprintf(stderr, "funeos: rowpress item %s unknown\n", item.c_str());
             return 2;
         }
-        at += num(1, 0);
-        int up = phase == "tap" ? 50 : phase == "up" ? 150 : -1;
+        bool series = f.size() > 4 && f[4] == "series";
+        if (!series)
+            at += num(1, 0);
+        int up = phase == "tap" ? 50 : phase == "up" || phase == "cancel" ? 150 : -1;
         auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
         bool kept = item == "quickplay" || item == "jump";
         auto touch = [&app, pt, kept](Ev k, int t) {
@@ -6795,9 +6820,16 @@ constexpr int kShotWaitMs = 2000;
                                 where(pt->first, pt->second);
                                 touch(Ev::TouchDown, t);
                             }});
+        if (phase == "cancel")
+            acts.push_back({at + 50, [pt, touch](int t) {
+                                pt->second += fx_int(40);
+                                touch(Ev::TouchMove, t);
+                            }});
         if (up >= 0)
             acts.push_back({at + up, [touch](int t) { touch(Ev::TouchUp, t); }});
         end = at + (phase == "rest" ? 0 : phase == "down" ? 50 : phase == "held" ? 150 : phase == "up" ? 650 : 200);
+        if (phase == "cancel" || series)
+            end = at + (series ? num(1, 0) : 100);
     } else if (kind == "press") {
         std::string item = f.size() > 2 ? f[2] : "header", phase = f.size() > 3 ? f[3] : "held";
         int at = 0;
@@ -7852,11 +7884,12 @@ constexpr int kShotWaitMs = 2000;
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|npcancel|follow|followback|artist], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
-                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings], t4h:MS[:settings], t4n:MS, t3:MS[:settings], t3m:MS, t4m:MS, t4mtile:MS, "
+                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up|cancel[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings], t4h:MS[:settings], t4n:MS, t3:MS[:settings], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS, t12:MS[:close|edge], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "t8home:MS, qpnp:MS, t8qp:MS, qprelease:MS, qptilt:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS, t16page:MS[:PIVOT], "
-                        "selkey:MS[:HOLD], "
+                        "t8home:MS, npopen:MS[:home|hub], qpnp:MS, t8qp:MS, qprelease:MS, homedrag:MS, "
+                        "npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2], t16page:MS[:PIVOT], "
+                        "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
                         "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF; "

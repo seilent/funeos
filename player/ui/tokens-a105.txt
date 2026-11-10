@@ -611,10 +611,6 @@ qpHintGap 71.4 u
 qpEndPad 68.8 u
 qpPlayTop 2.4 u
 qpPlayGap 52.4 u
-qpTiltAngle 17.19 deg
-qpTiltDepth 12.5 u
-qpTiltHold 200 ms
-qpTiltReturn 100 ms
 homeBarX 44 u
 homeBarTop 27.79 u
 homeBarH 37.59 u

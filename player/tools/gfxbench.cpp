@@ -3257,7 +3257,7 @@ void zm_forms()
     char name[96];
     ZmNp np;
     ZmSrc src;
-    Layer qp, home, list, arrive, page, menu, dialog, grid, tile;
+    Layer qp, home, list, arrive, page, menu, dialog, grid;
     zk_page(qp, 1);
     zk_page(home, 2);
     zk_page(list, 1);
@@ -3680,33 +3680,6 @@ void zm_forms()
         f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
         t12_rows(0);
         zm_report("overlay-ops t12 rows only", zm_draw("zm overlay-ops t12 rows only", f, out, src, sc), {0, 0, 0});
-    }
-
-    {
-        int side = std_px(tok::qpTile), x0 = w / 8, y0 = h / 3;
-        Rect r{x0, y0, x0 + side, y0 + side};
-        Canvas tc(tile);
-        tc.ground(kScreen, tok::color_bg);
-        std::vector<uint32_t> rgb((size_t)side * side);
-        noise(rgb.data(), rgb.size());
-        tc.blit(Image::from_portrait(rgb.data(), side, side), x0, y0);
-        src.refs.push_back(zm_ref(tile, LayerFmt::Opaque));
-        uint16_t tl = (uint16_t)(src.refs.size() - 1);
-        TiltPose pose = tilt_pose(0.95, 0.95, 17.19, to_px(tok::qpTiltDepth) / 65536.0);
-        double t[9];
-        tilt_matrix(pose, 1.0, x0 + side / 2.0, y0 + side / 2.0, to_px(tok::motion_perspective) / 65536.0, t);
-        for (Sample smp : {Sample::Linear, Sample::Nearest}) {
-            f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
-            const Hom* th = f.homography(t);
-            if (Op* o = f.add(OpKind::Quad, 1)) {
-                o->layer = tl;
-                o->src = r;
-                o->xf = Xform::homography(th);
-                o->sample = smp;
-            }
-            snprintf(name, sizeof name, "zm tile-tilt %s", smp == Sample::Linear ? "bilinear" : "nearest");
-            zm_report(name + 3, zm_draw(name, f, out, src, sc, r), {5.0, 3.0, 0});
-        }
     }
 }
 #endif

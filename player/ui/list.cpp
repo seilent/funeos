@@ -580,7 +580,7 @@ bool PressGlow::draw(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect c
     if (key_ < 0)
         return true;
     int back = tok::motion_press >> kFxBits;
-    ended_ = (fade_at_ >= 0 && now >= fade_at_ + back) || (until_ >= 0 && now >= until_);
+    ended_ = ended(now);
     if (t.empty() || ended_)
         return true;
     int ms = tok::motion_pressGlow >> kFxBits;

@@ -66,9 +66,8 @@ public:
     bool scrolling() const { return scroll_.moving() || drag_; }
     bool pressed() const { return down_; }
     bool pressed_tile() const { return down_ && !drag_ && down_tile_ >= 0; }
-    bool tilting() const { return tilt_; }
-    fx tilt_k(int64_t now) const;
-    Rect tilt_damage(int64_t now) const;
+    Rect press_damage() const;
+    int frame_reach() const;
     bool retrying() const { return retry_; }
     bool art_near() const { return art_near_; }
     void set_marks(bool near, bool retry)
@@ -78,20 +77,17 @@ public:
     }
     void cancel()
     {
-        down_ = drag_ = tilt_touch_ = false;
-        tilt_ = tilt_ && tilt_back_ >= 0;
+        down_ = drag_ = false;
         down_tile_ = -1;
         press_.drop();
         scroll_.end_drag();
     }
-    int64_t press_due(int64_t now) const
+    int64_t press_due(int64_t now) const { return press_.due(now); }
+    void hold_presses(int64_t now)
     {
-        int64_t end = tilt_back_ + (tok::qpTiltReturn >> kFxBits), a = press_.due(now), b = -1;
-        if (tilt_ && tilt_back_ >= 0)
-            b = tilt_back_ > now ? tilt_back_ : end > now ? end : -1;
-        return a < 0 ? b : b < 0 || a < b ? a : b;
+        press_.hold(now);
+        press_.cut_ring(now);
     }
-    void hold_presses(int64_t now) { press_.hold(now); }
     void reset_presses() { press_.reset(); }
     void key_down(int64_t now) { press_.key_down(focus_, focused() != nullptr, now); }
     void key_up(int64_t now) { press_.key_up(now); }
@@ -143,9 +139,7 @@ private:
     int hit(fx x, fx y) const;
     pos64 content_limit() const;
     bool focus_span(pos64& top, pos64& bottom) const;
-    bool draw_tilt(Canvas& c, const Image& img, int i, Rect r, fx q);
-    void tilt_follow(fx x, fx y, int64_t now);
-    bool others_moving(int64_t now) const;
+    bool others_moving() const;
     bool tile_moving(int64_t now) const;
     void draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest);
     void layout();
@@ -172,11 +166,7 @@ private:
     bool down_ = false, drag_ = false;
     fx down_x_ = 0, down_y_ = 0;
     int down_tile_ = -1;
-    bool tilt_ = false, tilt_shown_ = false, art_near_ = false, retry_ = false;
-    bool tilt_touch_ = false, tilt_art_ = false;
-    int64_t tilt_back_ = -1;
-    fx tilt_x_ = 0, tilt_dx_ = 0, tilt_dk_ = 0;
-    pos64 tilt_y_ = 0, tilt_dy_ = 0;
+    bool art_near_ = false, retry_ = false;
     PressSlots press_;
 };
 

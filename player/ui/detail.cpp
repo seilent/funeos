@@ -348,8 +348,10 @@ void ArtistPage::leave(int64_t now)
 
 void ArtistPage::pivot_prepare(int64_t now)
 {
-    if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp()))
+    if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp())) {
+        pane().cut_rings(now);
         leave(now);
+    }
 }
 
 void ArtistPage::pivot_drag(fx dx, int64_t now)
@@ -433,7 +435,7 @@ Rect ArtistPage::content_rect() const
 }
 
 void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank,
-                                fx frame, uint32_t hidden)
+                                fx frame, fx ring_a, uint32_t hidden)
 {
     Scope scope(Fit::Std, "artist.albums");
     int side = std_px(tok::tileL), x = px(tok::hubEdge + kArtist.list_x);
@@ -441,7 +443,8 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     const LibAlbum& a = snap_->album(album);
     CoverTile cover = CoverTile::Wait;
     const Image* img = tiles_.get_list(album, side, &panes_[0], now, rank, &cover);
-    if (album != hidden && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, snap_->str(a.title), art, 0, frame))
+    if (album != hidden && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, snap_->str(a.title), art, 0, frame,
+                                          role::boxCaptionLib, tok::boxLines >> kFxBits, ring_a))
         retry_ = true;
     int ring = px(tok::detailRing);
     if (album != hidden || hidden_ring_)
@@ -493,7 +496,7 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
         if (pivot_ == 0) {
             draw_album_row(c, albums_.albums[r], top, r, now, focus_shown && r == p.focus_row(),
-                           down ? last - r : r - first, p.press_frame(r, 0, now), hidden_);
+                           down ? last - r : r - first, p.press_frame(r, 0, now), p.press_ring(r, 0, now), hidden_);
         } else {
             Row& row = p.slot(r);
             fx a = on_rings_ ? tok::type_listPrimary_alphaDim

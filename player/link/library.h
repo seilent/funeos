@@ -27,7 +27,7 @@ struct LinkLib {
 };
 
 struct LinkRow {
-    std::string name, key, mbid, artist;
+    std::string name, key, mbid, artist, track_artist;
     uint32_t count = 0;
     uint64_t first = 0;
     bool has_first = false;

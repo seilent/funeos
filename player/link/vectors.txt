@@ -10,7 +10,7 @@ dec hello 0.body.minor 0
 dec hello 0.body.appVersion 0.1.0
 act hello accept
 vec hello_reply dev
-hex hello_reply bc000101010001040046444350020200010003020011000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
+hex hello_reply bc000101010001040046444350020200010003020012000404006170383005100032303236313031362e396431323564320602006801070200e0010802008001
 hex hello_reply 090200e0010a0400004000000b0400307500000c0400881300000d0800ffff0000000000000e0400070000000f04000300000010040004000000111a00010a00
 hex hello_reply 6865616470686f6e6573020a004845414450484f4e4553111800010900626c7565746f6f7468020900424c5545544f4f54481201000012010001120100021201
 hex hello_reply 0003
@@ -21,7 +21,7 @@ dec hello_reply 0.flags 0x01
 dec hello_reply 0.seq 1
 dec hello_reply 0.body.magic 1346585670
 dec hello_reply 0.body.major 1
-dec hello_reply 0.body.minor 17
+dec hello_reply 0.body.minor 18
 dec hello_reply 0.body.board ap80
 dec hello_reply 0.body.version 20261016.9d125d2
 dec hello_reply 0.body.screenW 360
@@ -6266,3 +6266,51 @@ dec app_state 0.body.state installed
 dec app_state 0.body.text installed
 dec app_state 0.body.stage 7
 act app_state accept
+vec lib_get_reply_next dev
+hex lib_get_reply_next 070027010d0001040002000000
+re lib_get_reply_next lib_get
+dec lib_get_reply_next 0.len 7
+dec lib_get_reply_next 0.type LIB_GET
+dec lib_get_reply_next 0.flags 0x01
+dec lib_get_reply_next 0.seq 13
+dec lib_get_reply_next 0.body.next 2
+act lib_get_reply_next accept
+vec lib_page_songs dev
+hex lib_page_songs 5d0015000b000104000700000002010002030000080400040000000404000000000005040001000000060100000733000109004c616d706c6967687402040001
+hex lib_page_songs 000000030800c900000000000000040300323031060c004b697269652048616e616e6f
+dec lib_page_songs 0.len 93
+dec lib_page_songs 0.type LIB
+dec lib_page_songs 0.flags 0x00
+dec lib_page_songs 0.seq 11
+dec lib_page_songs 0.body.libRev 7
+dec lib_page_songs 0.body.view songs
+dec lib_page_songs 0.body.parent
+dec lib_page_songs 0.body.snapRev 4
+dec lib_page_songs 0.body.offset 0
+dec lib_page_songs 0.body.total 1
+dec lib_page_songs 0.body.more false
+dec lib_page_songs 0.body.row[0].name Lamplight
+dec lib_page_songs 0.body.row[0].count 1
+dec lib_page_songs 0.body.row[0].first 201
+dec lib_page_songs 0.body.row[0].key 201
+dec lib_page_songs 0.body.row[0].artist Kirie Hanano
+act lib_page_songs accept
+vec hello_reply_bit40 dev
+hex hello_reply_bit40 3e00010101000104004644435002020001000302001200040200723105060076302e332e32060200e0010702002003080200000209020020030d0800ffffff7f
+hex hello_reply_bit40 b9010000
+re hello_reply_bit40 hello
+dec hello_reply_bit40 0.len 62
+dec hello_reply_bit40 0.type HELLO
+dec hello_reply_bit40 0.flags 0x01
+dec hello_reply_bit40 0.seq 1
+dec hello_reply_bit40 0.body.magic 1346585670
+dec hello_reply_bit40 0.body.major 1
+dec hello_reply_bit40 0.body.minor 18
+dec hello_reply_bit40 0.body.board r1
+dec hello_reply_bit40 0.body.version v0.3.2
+dec hello_reply_bit40 0.body.screenW 480
+dec hello_reply_bit40 0.body.screenH 800
+dec hello_reply_bit40 0.body.backdropW 512
+dec hello_reply_bit40 0.body.backdropH 800
+dec hello_reply_bit40 0.body.features 1896228061183
+act hello_reply_bit40 accept

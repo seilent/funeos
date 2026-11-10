@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "17"},
+    {"minor", "18"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -146,8 +146,10 @@ inline constexpr Code kFeatures[] = {
     {"svcAccount", 35},
     {"imgFocusX", 36},
     {"appPkg", 37},
+    {"trackArtist", 39},
+    {"libNext", 40},
 };
-inline constexpr int kFeatureCount = 35;
+inline constexpr int kFeatureCount = 37;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -501,6 +503,7 @@ inline constexpr Tag kTags[] = {
     {"LIB_GET", 4, "count", "u32", Kind::U32, false},
     {"LIB_GET", 5, "libRev", "u32", Kind::U32, false},
     {"LIB_GET", 6, "snapRev", "u32", Kind::U32, false},
+    {"LIB_GET.reply", 1, "next", "u32", Kind::U32, false},
     {"ACTION", 1, "cmd", "ACTION_CMD", Kind::Enum, false},
     {"ACTION", 2, "track", "u64", Kind::U64, false},
     {"ART_GET", 1, "track", "u64", Kind::U64, false},
@@ -768,12 +771,12 @@ inline constexpr Tag kTags[] = {
     {"SvcInfo", 6, "account", "str", Kind::Str, false},
     {"SvcInfo", 7, "downloads", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 446;
+inline constexpr int kTagCount = 447;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 17;
+inline constexpr int64_t minor = 18;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -873,6 +876,8 @@ inline constexpr int svcLogin = 32;
 inline constexpr int svcAccount = 35;
 inline constexpr int imgFocusX = 36;
 inline constexpr int appPkg = 37;
+inline constexpr int trackArtist = 39;
+inline constexpr int libNext = 40;
 }
 
 namespace msg {
@@ -1316,6 +1321,9 @@ inline constexpr uint8_t offset = 3;
 inline constexpr uint8_t count = 4;
 inline constexpr uint8_t libRev = 5;
 inline constexpr uint8_t snapRev = 6;
+}
+namespace LIB_GET_reply {
+inline constexpr uint8_t next = 1;
 }
 namespace ACTION {
 inline constexpr uint8_t cmd = 1;

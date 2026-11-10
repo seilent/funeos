@@ -1251,6 +1251,7 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     const uint8_t tags[4] = {t::offset, t::total, t::more, t::row};
     LinkRow row;
     uint32_t at = (uint32_t)offset;
+    bool artists = track_artist(p);
     bool ok = pages(p, proto::msg::LIB, head, tags, at, end, v.total(), [&](uint32_t i, LinkWriter& w) {
         v.row(i, row);
         w.str(r::name, row.name).u32(r::count, row.count);
@@ -1261,10 +1262,19 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
             w.str(r::mbid, row.mbid);
         if (!row.artist.empty())
             w.str(r::artist, row.artist);
+        else if (artists && !row.track_artist.empty())
+            w.str(r::artist, row.track_artist);
     }, now);
     log_info("funeos: companion LIB view %u parent '%s' rows %u to %u of %u\n", view, parent.c_str(),
              (unsigned)offset, at, v.total());
-    return ok ? 0 : proto::err::busy;
+    if (!ok)
+        return proto::err::busy;
+    if (!lib_next(p))
+        return 0;
+    LinkWriter w;
+    w.u32(proto::tag::LIB_GET_reply::next, at);
+    p.s->reply(c, w, now);
+    return kReplied;
 }
 
 LinkResult LinkServer::play(const LinkCommand& c, int64_t now)
@@ -1433,7 +1443,8 @@ uint64_t link_features(bool art)
     uint64_t m = 1ull << f::settings | 1ull << f::eq | 1ull << f::library | 1ull << f::queue | 1ull << f::clockAuto |
                  1ull << f::eqPresets | 1ull << f::stateClock | 1ull << f::eqSlots | 1ull << f::eqGraphic |
                  1ull << f::search | 1ull << f::receiver | 1ull << f::playLog | 1ull << f::genres |
-                 1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows;
+                 1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows | 1ull << f::trackArtist |
+                 1ull << f::libNext;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig |

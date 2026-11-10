@@ -245,6 +245,14 @@ private:
     {
         return feature(proto::feature::liveRows) && p.s->app_bit(proto::feature::liveRows);
     }
+    bool track_artist(const Peer& p) const
+    {
+        return feature(proto::feature::trackArtist) && p.s->app_bit(proto::feature::trackArtist);
+    }
+    bool lib_next(const Peer& p) const
+    {
+        return feature(proto::feature::libNext) && p.s->app_bit(proto::feature::libNext);
+    }
     bool old_peer() const;
     int eq_out(const Peer& p, const LinkBody& b) const;
     int eq_slots(const Peer& p) const;

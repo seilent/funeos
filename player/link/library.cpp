@@ -271,6 +271,7 @@ void LinkView::track_row(uint32_t t, LinkRow& out) const
     out.count = 1;
     out.first = tr.id;
     out.has_first = true;
+    out.track_artist = play_text(s_->str(tr.artist));
 }
 
 void LinkView::album_row(uint32_t a, LinkRow& out) const

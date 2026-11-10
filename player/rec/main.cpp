@@ -74,7 +74,7 @@ int shot(const std::string& how, const std::string& path)
     }
     set_accent_off(motion);
     Presenter p;
-    if (!p.open("copy", false))
+    if (!p.open(kPresentMode, false))
         return 1;
     View v;
     v.slot = 'a';
@@ -375,7 +375,7 @@ int main(int argc, char** argv)
     Flow flow(fonts, p, env, probe, runner, mono);
     flow.set_signal_fd(sfd);
     flow.start();
-    if (!p.open("copy", true))
+    if (!p.open(kPresentMode, true))
         return flow.no_presenter("open failed");
     flow.begin();
     int rc;

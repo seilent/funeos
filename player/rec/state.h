@@ -14,6 +14,7 @@ namespace fd::rec {
 struct Spawn;
 
 constexpr size_t kMiscRead = 4096, kShowLogMax = 64;
+constexpr const char* kPresentMode = "direct";
 constexpr int kExitReboot = 10, kExitOff = 11, kExitNoPresenter = 13, kExitUsage = 2, kExitFail = 1;
 
 struct Probe {

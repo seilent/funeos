@@ -83,9 +83,27 @@ END {
         print "#endif"
 }
 ' "$src" > "$out.tmp"
-    mv "$out.tmp" "$out"
+    cmp -s "$out.tmp" "$out" || mv "$out.tmp" "$out"
+    rm -f "$out.tmp"
     echo "tokens.sh: $out"
 }
+
+if [[ ${1:-} == land ]]; then
+    (($# == 2)) || { echo "usage: tokens.sh [land OUT_DIR]" >&2; exit 2; }
+    for n in u canvasW canvasH; do
+        c=$(LC_ALL=C awk -v n="$n" '$1 == n { c++ } END { print c + 0 }' "$ui/tokens.txt")
+        ((c == 1)) || { echo "tokens.sh: tokens.txt has $c $n lines, want one" >&2; exit 1; }
+    done
+    mkdir -p "$2"
+    LC_ALL=C awk '$1 == "u" { $2 = "2.0" } $1 == "canvasW" { $2 = "480" } $1 == "canvasH" { $2 = "360" } { print }' \
+        "$ui/tokens.txt" > "$2/tokens-land.txt"
+    if ! cmp -s <(names "$ui/tokens.txt") <(names "$2/tokens-land.txt"); then
+        echo "tokens.sh: tokens.txt and tokens-land.txt name different tokens or order them differently" >&2
+        exit 1
+    fi
+    gen "$2/tokens-land.txt" "$2/tokens-land.h" "" "" "" ""
+    exit 0
+fi
 
 gen "$ui/tokens.txt" "$ui/tokens.h" tokens-v1.h tokens-r1.h tokens-a105.h tokens-pb.h
 gen "$ui/tokens-v1.txt" "$ui/tokens-v1.h" "" "" "" ""

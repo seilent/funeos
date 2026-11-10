@@ -906,48 +906,66 @@ build_host() {
 }
 
 generic_out() {
-    local g=$out/generic ob=$out/generic/obj h=$host/obj ver s o p line deps objs=() extra=() bad=()
-    local gflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$wl_dir" "${img_inc[@]}"
-        -DSPNG_STATIC "-DFD_BOARD_HEADER=\"$here/tests/generic/board.h\"" "-DFD_TOKENS_HEADER=\"tokens-a105.h\"")
+    local g=$out/generic h=$host/obj ver s o p line deps prof dir entry bin t0
+    local wl=() objs=() extra=() bad=() flags=() libs=()
+    local cflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$cache/inc" -I"$wl_dir" "${img_inc[@]}"
+        -DSPNG_STATIC)
     declare -A ok=([board/board.h]=1 [ui/tokens.h]=1 [ui/tokens-a105.h]=1 [gfx/present.h]=1 [tools/generic.cpp]=1
-        [tests/generic/board.h]=1)
+        [tests/generic/board.h]=1 [tests/generic/land.h]=1 [tools/kbland.cpp]=1 [${g#"$here"/}/land/ui/tokens-land.h]=1)
     ver=$(g++ --version | head -n 1)
     wl_gen
     out_dir=$g
-    mkdir -p "$ob"
+    mkdir -p "$g/obj" "$g/land/obj"
     stale "$g"
+    stale "$g/land"
     for p in "${wl_proto[@]}"; do
-        pool object "$ob/wl_$p.o" gcc -O2 -w -c "$wl_dir/$p-protocol.c"
-        objs+=("$ob/wl_$p.o")
+        pool object "$g/obj/wl_$p.o" gcc -O2 -w -c "$wl_dir/$p-protocol.c"
+        wl+=("$g/obj/wl_$p.o")
     done
-    for s in "${generic[@]}" tools/generic.cpp; do
-        ok[$s]=1
-        [[ $s == *.cpp ]] || continue
-        extra=()
-        [[ $s == gfx/stb.cpp ]] && extra=(-w)
-        [[ $s == gfx/bidi.cpp ]] && extra=(-I"$fb_dir/lib")
-        [[ $s == gfx/shape.cpp ]] && extra=(-I"$hb_dir/src")
-        o=$ob/${s//\//_}.o
-        pool object "$o" g++ "${gflags[@]}" "${extra[@]}" -c "$here/$s"
-        objs+=("$o")
-    done
-    drain
-    for o in "${objs[@]}"; do
-        line=$(sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' -e q "$o.d")
-        read -r -a deps <<< "${line#*:}"
-        mapfile -t deps < <(realpath -ms -- "${deps[@]}")
-        for p in "${deps[@]}"; do
-            [[ $p == "$here"/* && -z ${ok[${p#"$here"/}]:-} ]] && bad+=("${o##*/} includes ${p#"$here"/}")
+    libs=("${wl[@]}" "$h/harfbuzz.o" "$h"/fb_*.o "$h/spng.o" "$h"/zlib_*.o "$h/qrcodegen.o" -lwayland-client -lpthread
+        -lm)
+    for prof in generic land; do
+        t0=$SECONDS
+        if [[ $prof == generic ]]; then
+            dir=$g/obj entry=tools/generic.cpp bin=$g/funeos-generic objs=("${wl[@]}")
+            flags=("${cflags[@]}" "-DFD_BOARD_HEADER=\"$here/tests/generic/board.h\""
+                "-DFD_TOKENS_HEADER=\"tokens-a105.h\"")
+        else
+            dir=$g/land/obj entry=tools/kbland.cpp bin=$g/funeos-kbland objs=()
+            flags=("${cflags[@]}" "-DFD_BOARD_HEADER=\"$here/tests/generic/land.h\""
+                "-DFD_TOKENS_HEADER=\"$g/land/ui/tokens-land.h\"")
+            "$here/tools/tokens.sh" land "$g/land/ui" > /dev/null
+        fi
+        for s in "${generic[@]}" "$entry"; do
+            ok[$s]=1
+            [[ $s == *.cpp ]] || continue
+            extra=()
+            [[ $s == gfx/stb.cpp ]] && extra=(-w)
+            [[ $s == gfx/bidi.cpp ]] && extra=(-I"$fb_dir/lib")
+            [[ $s == gfx/shape.cpp ]] && extra=(-I"$hb_dir/src")
+            o=$dir/${s//\//_}.o
+            pool object "$o" g++ "${flags[@]}" "${extra[@]}" -c "$here/$s"
+            objs+=("$o")
         done
+        drain
+        for o in "${objs[@]}"; do
+            line=$(sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' -e q "$o.d")
+            read -r -a deps <<< "${line#*:}"
+            mapfile -t deps < <(realpath -ms -- "${deps[@]}")
+            for p in "${deps[@]}"; do
+                [[ $p == "$here"/* && -z ${ok[${p#"$here"/}]:-} ]] && bad+=("${o##*/} includes ${p#"$here"/}")
+            done
+        done
+        if ((${#bad[@]})); then
+            printf "build.sh: $prof profile: %s\n" "${bad[@]}" >&2
+            exit 1
+        fi
+        [[ $prof == generic ]] && objs=("${objs[@]:${#wl[@]}}")
+        pool binary "$bin" g++ "${objs[@]}" "${libs[@]}"
+        drain
+        echo "build.sh: $bin ($prof profile $((SECONDS - t0)) s)"
     done
-    if ((${#bad[@]})); then
-        printf 'build.sh: generic profile: %s\n' "${bad[@]}" >&2
-        exit 1
-    fi
-    pool binary "$g/funeos-generic" g++ "${objs[@]}" "$h/harfbuzz.o" "$h"/fb_*.o "$h/spng.o" "$h"/zlib_*.o "$h/qrcodegen.o" \
-        -lwayland-client -lpthread -lm
-    drain
-    echo "build.sh: $g/funeos-generic"
+    FUNEOS_FALLBACK_DIR="$fall" "$g/funeos-kbland" --check
 }
 
 elf_check() {

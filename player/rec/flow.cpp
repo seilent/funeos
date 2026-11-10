@@ -52,7 +52,8 @@ Flow::Flow(Fonts& fonts, Presenter& p, const Env& env, const Probe& probe, Runne
       in_(KeyUse::Menu), scan_(in_, probe), beat_(env.dir), light_(probe.backlight)
 {
     run_.set_build([this](Row r) {
-        return row_steps(r, env_.abctl, env_.misc, probe_.bb, env_.userdata, hold_b(view_.table));
+        const Table& t = view_.table;
+        return row_steps(r, env_.abctl, env_.misc, probe_.bb, env_.userdata, hold_b(t), t.bproof && !t.b.successful);
     });
 }
 
@@ -161,10 +162,14 @@ void Flow::show()
 void Flow::rebuild()
 {
     rebuild_wanted_ = false;
+    int f = page_.focus();
+    bool keep = input_seen_ && !want_focus_ && f >= 0 && f < (int)rows_.ids.size();
+    if (keep)
+        focus_row_ = rows_.ids[(size_t)f];
     rows_ = make_rows(view_);
     line_ = slot_line(view_);
     int focus = rows_.focus;
-    for (size_t i = 0; want_focus_ && i < rows_.ids.size(); i++)
+    for (size_t i = 0; (want_focus_ || keep) && i < rows_.ids.size(); i++)
         if (rows_.ids[i] == focus_row_)
             focus = (int)i;
     confirm_ = false;
@@ -346,9 +351,12 @@ void Flow::valid_input()
         return;
     input_seen_ = true;
     printf("pbrec: first input\n");
-    if (env_.abctl_ok && env_.misc_ok)
-        run_.push(
-            Job{JobKind::Input, Row::PowerOff, {{Tool::Abctl, abctl_argv(env_.abctl, env_.misc, "bcb-input")}}, 0});
+    if (!env_.abctl_ok || !env_.misc_ok)
+        return;
+    bool refresh = tries_refresh(view_);
+    run_.push(Job{JobKind::Input, Row::PowerOff, input_steps(env_.abctl, env_.misc, refresh), 0});
+    if (refresh)
+        show();
 }
 
 void Flow::events(const std::vector<Event>& evs, int64_t now)
@@ -387,7 +395,7 @@ void Flow::pick(Row r, int64_t now)
 {
     if (writing_ || exit_ >= 0)
         return;
-    if (stuck()) {
+    if (stuck() || ((r == Row::Android || r == Row::Wipe) && run_.queued(JobKind::Show))) {
         fail_row(r, "busy", "busy", now);
         return;
     }
@@ -462,15 +470,20 @@ void Flow::ended(const Ended& e, int64_t now)
         view_.table.log.clear();
         view_.table_known = true;
         table_done_ = true;
-        printf("pbrec: table %s, a %d/%d/%d %s, b %d/%d/%d %s, merge %d\n", t.valid ? t.cls.c_str() : "invalid",
-               t.a.priority, t.a.tries, t.a.successful, t.a.bootable ? "bootable" : "unbootable", t.b.priority,
-               t.b.tries, t.b.successful, t.b.bootable ? "bootable" : "unbootable", t.merge);
+        printf("pbrec: table %s, a %d/%d/%d %s, b %d/%d/%d %s, merge %d, bproof %s, refresh %s\n",
+               t.valid ? t.cls.c_str() : "invalid", t.a.priority, t.a.tries, t.a.successful,
+               t.a.bootable ? "bootable" : "unbootable", t.b.priority, t.b.tries, t.b.successful,
+               t.b.bootable ? "bootable" : "unbootable", t.merge, t.bproof ? "1" : "none",
+               t.refresh < 0 ? "none" : std::to_string(t.refresh).c_str());
         rebuild_wanted_ = true;
         break;
     }
     case JobKind::Input:
         if (!e.ok)
-            printf("pbrec: bcb-input failed rc=%d %s\n", e.rc, fail_reason(Tool::Abctl, e.err).c_str());
+            printf("pbrec: first input %s failed rc=%d %s\n", e.job.steps[e.job.at].argv[3].c_str(), e.rc,
+                   fail_reason(Tool::Abctl, e.err).c_str());
+        if (e.job.steps.size() > 1)
+            read_misc(now);
         break;
     case JobKind::Row:
         row_ended(e, now);

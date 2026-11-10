@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -20,8 +21,9 @@ struct Step {
 };
 
 std::vector<std::string> abctl_argv(const std::string& abctl, const std::string& misc, const char* verb);
+std::vector<Step> input_steps(const std::string& abctl, const std::string& misc, bool refresh);
 std::vector<Step> row_steps(Row r, const std::string& abctl, const std::string& misc, const std::string& bb,
-                            const std::string& userdata, bool hold);
+                            const std::string& userdata, bool hold, bool unproven);
 std::string fail_reason(Tool t, const std::string& err);
 
 enum class JobKind : uint8_t { Show, Input, Row };
@@ -47,6 +49,10 @@ public:
     void push(Job j) { q_.push_back(std::move(j)); }
     bool idle() const { return q_.empty() && !runner_.live(); }
     bool live() const { return runner_.live(); }
+    bool queued(JobKind k) const
+    {
+        return std::any_of(q_.begin(), q_.end(), [k](const Job& j) { return j.kind == k; });
+    }
     bool stuck() const { return zombie_ && runner_.live(); }
     void stop();
     int64_t deadline() const { return runner_.live() && !zombie_ ? deadline_ : -1; }

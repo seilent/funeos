@@ -136,6 +136,8 @@ Env read_env(const Getenv& get, const Probe& p)
     e.abctl = s("BLOCKIE_REC_ABCTL");
     e.misc = s("BLOCKIE_REC_MISC");
     e.userdata = s("BLOCKIE_REC_USERDATA");
+    e.card = s("BLOCKIE_REC_CARD");
+    e.super = s("BLOCKIE_REC_SUPER");
     e.entry = s("BLOCKIE_REC_ENTRY");
     e.run = s("BLOCKIE_REC_RUN");
     e.fonts = s("BLOCKIE_REC_FONTS");
@@ -205,7 +207,8 @@ Table parse_show(const std::string& out, int rc, bool timed_out)
                                         "merge_status", "crc32", "slot a", "slot b", "class", "message"};
     std::map<std::string, std::string> first;
     size_t unknown = 0;
-    for (const std::string& l : lines_of(out)) {
+    std::vector<std::string> ls = lines_of(out);
+    for (const std::string& l : ls) {
         std::string key = l.substr(0, l.find(' '));
         if (key == "slot")
             key = l.substr(0, l.find(' ', 5));
@@ -236,6 +239,16 @@ Table parse_show(const std::string& out, int rc, bool timed_out)
     t.b = b;
     t.merge = merge;
     t.cls = c;
+    t.bproof = !ls.empty() && ls.back() == "bproof 1";
+    static const char msg[] = "message refresh ";
+    if (!t.bproof || ls.size() < 2 || ls[ls.size() - 2].compare(0, sizeof msg - 1, msg))
+        return t;
+    const char* d = ls[ls.size() - 2].c_str() + sizeof msg - 1;
+    char* end = nullptr;
+    errno = 0;
+    long n = strtol(d, &end, 10);
+    if (!errno && end != d && !*end && n >= 0 && n <= INT_MAX && std::to_string(n) == d)
+        t.refresh = (int)n;
     return t;
 }
 
@@ -360,6 +373,13 @@ bool holders_empty(const std::string& userdata, const Probe& p)
 }
 
 bool hold_b(const Table& t) { return t.valid && t.a.bootable && t.a.tries > 0; }
+
+bool tries_refresh(const View& v)
+{
+    const Table& t = v.table;
+    return v.slot == 'a' && v.bcb.kind == BcbKind::Ours && t.valid && t.bproof && t.cls == "ours" &&
+           (t.b.priority == 12 || t.b.priority == 13) && t.a.tries < 3;
+}
 
 const char* row_id(Row r)
 {

@@ -30,7 +30,7 @@ struct Probe {
 
 struct Env {
     bool park = false;
-    std::string line, abctl, misc, userdata, entry, run, fonts, fastboot, pick, dir;
+    std::string line, abctl, misc, userdata, card, super, entry, run, fonts, fastboot, pick, dir;
     bool abctl_ok = false, misc_ok = false, userdata_ok = false, bb_ok = false;
     std::vector<std::string> log;
 };
@@ -41,9 +41,9 @@ struct Slot {
 };
 
 struct Table {
-    bool valid = false;
+    bool valid = false, bproof = false;
     Slot a, b;
-    int merge = 0;
+    int merge = 0, refresh = -1;
     std::string cls = "invalid";
     std::vector<std::string> log;
 };
@@ -83,6 +83,7 @@ std::string slot_line(const View& v);
 bool wipe_disk_ok(const std::string& userdata, const Probe& p, std::string& why);
 bool holders_empty(const std::string& userdata, const Probe& p);
 bool hold_b(const Table& t);
+bool tries_refresh(const View& v);
 
 const char* row_id(Row r);
 const char* row_title(Row r);

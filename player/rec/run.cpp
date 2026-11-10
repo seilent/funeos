@@ -22,28 +22,43 @@ std::vector<std::string> abctl_argv(const std::string& abctl, const std::string&
     return {abctl, "-d", misc, verb};
 }
 
+std::vector<Step> input_steps(const std::string& abctl, const std::string& misc, bool refresh)
+{
+    std::vector<Step> s;
+    if (refresh) {
+        s.push_back({Tool::Abctl, {abctl, "-d", misc, "bcb-refresh", "8"}});
+        s.push_back({Tool::Abctl, abctl_argv(abctl, misc, "default-a")});
+    }
+    s.push_back({Tool::Abctl, abctl_argv(abctl, misc, "bcb-input")});
+    return s;
+}
+
 std::vector<Step> row_steps(Row r, const std::string& abctl, const std::string& misc, const std::string& bb,
-                            const std::string& userdata, bool hold)
+                            const std::string& userdata, bool hold, bool unproven)
 {
     std::vector<Step> s;
     auto ab = [&](const char* verb) { s.push_back({Tool::Abctl, abctl_argv(abctl, misc, verb)}); };
+    auto android = [&] {
+        ab("bcb-clear");
+        if (!hold)
+            return;
+        if (unproven)
+            ab("default-a");
+        ab("hold-b");
+    };
     switch (r) {
     case Row::Blockie:
         ab("bcb-clear");
         ab("default-a");
         break;
     case Row::Android:
-        ab("bcb-clear");
-        if (hold)
-            ab("hold-b");
+        android();
         break;
     case Row::Wipe:
         s.push_back({Tool::Dd, {bb, "dd", "if=/dev/zero", "of=" + userdata, "bs=1048576", "count=4", "conv=fsync"}});
         s.push_back({Tool::Flush, {bb, "blockdev", "--flushbufs", userdata}});
         s.push_back({Tool::Cmp, {bb, "cmp", "-n", "4194304", "/dev/zero", userdata}});
-        ab("bcb-clear");
-        if (hold)
-            ab("hold-b");
+        android();
         break;
     case Row::PowerOff:
         break;
@@ -113,8 +128,9 @@ bool Run::step(Ended& e)
             printf("pbrec: child %s rc=%d ms=%lld\n", summary(j.steps[j.at].argv).c_str(), d.rc,
                    (long long)(now_() - t0_));
             started_ = false;
-            bool ok = d.rc == 0 || (j.kind == JobKind::Input && d.rc == 3);
-            if (ok && j.kind == JobKind::Row && j.at + 1 < j.steps.size()) {
+            bool last = j.at + 1 >= j.steps.size();
+            bool ok = d.rc == 0 || (j.kind == JobKind::Input && last && d.rc == 3);
+            if (d.rc == 0 && !last) {
                 j.at++;
                 return start(e);
             }

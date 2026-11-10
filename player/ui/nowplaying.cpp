@@ -1249,6 +1249,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     const Shown& t = held ? held_ : shown_;
     dirty_ = false;
     seek_dirty_ = false;
+    art_drawn_ = nullptr;
     if (!plain_shown())
         plain_fade_.track(false, false, now);
     c.set_bound(band.intersect(c.bound()));
@@ -1302,10 +1303,12 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         }
     } else if (aa > 0) {
         const Image* img = variant_ ? phone_art : tiles_.track(shown_.track, side);
-        if (img && img->w == side)
+        if (img && img->w == side) {
+            art_drawn_ = img;
             c.blit(*img, ax, ay, aa);
-        else
+        } else {
             c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);
+        }
     }
     if (held ? held_mark_ : mark_shown())
         draw_mark(c, ax, ay, side, mark_press);
@@ -1476,6 +1479,203 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
     draw_times(c, now);
     c.set_clip(kScreen);
     return band;
+}
+
+uint64_t NowPlaying::content_key(bool lines) const
+{
+    Scope scope(Fit::Kept, "np");
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    auto text = [&](const std::string& s) {
+        for (unsigned char ch : s)
+            mix(ch);
+        mix(0x100);
+    };
+    const Shown& s = shown_;
+    for (uint32_t v : {s.track, s.album, s.dur, s.key})
+        mix(v);
+    for (const std::string* t : {&s.artist, &s.album_title, &s.title, &s.next, &s.from, &s.img, &s.path, &s.service,
+                                 &s.art, &s.later[0], &s.later[1]})
+        text(*t);
+    mix(variant_);
+    mix((uint64_t)(uintptr_t)art_drawn_);
+    mix(mark_shown());
+    for (bool on : {player_ && player_->shuffle(), player_ && player_->repeat() != fa::Repeat::Off,
+                    player_ && player_->repeat() == fa::Repeat::One,
+                    remote_track(shown_.track) ? svc_heart() == 1 : favs_ && favs_->has(shown_.track), heart_shown()})
+        mix(on);
+    if (variant_ && phone_) {
+        text(phone_->shuffle);
+        text(phone_->repeat);
+        mix(phone_->playing());
+    }
+    mix((uint64_t)(int64_t)ring_);
+    mix(title_focus_);
+    mix(nav_);
+    mix(lyrics_shown());
+    if (lyrics_shown()) {
+        mix(lyrics_ ? lyrics_->crc : 0);
+        if (lines) {
+            mix((uint64_t)(int64_t)lyric_index());
+            mix((uint64_t)plain_offset());
+        }
+    }
+    return h;
+}
+
+bool NowPlaying::render_awake(Canvas& c, int64_t now, Rect band)
+{
+    twin_begin();
+    bool whole = twin_band(c, now, band);
+    twin_end();
+    return whole;
+}
+
+void NowPlaying::twin_begin()
+{
+    twin_ = std::make_unique<TwinKeep>();
+    TwinKeep& k = *twin_;
+    auto keep = [](auto& saved, auto& live) {
+        saved = std::move(live);
+        live = saved;
+    };
+    k.fade = idle_fade_;
+    k.parts = parts_;
+    k.dirty = dirty_;
+    k.seek = seek_dirty_;
+    k.bt = bt_drawn_;
+    k.percent = percent_drawn_;
+    k.tick = next_tick_;
+    k.battery = battery_drawn_;
+    k.wifi = wifi_drawn_;
+    k.volume = volume_drawn_;
+    k.heart = heart_drawn_;
+    k.clock = clock_drawn_;
+    k.art = art_drawn_;
+    k.plain_fade = plain_fade_;
+    k.drag = drag_;
+    k.lyr = lyrics_shown();
+    idle_fade_.set(kOne);
+    if (!k.lyr)
+        return;
+    k.line_shown = line_shown_;
+    k.line_track = line_track_;
+    k.slide_at = slide_at_;
+    k.slide_from = slide_from_;
+    k.slide_d = slide_d_;
+    k.slide_track = slide_track_;
+    k.slide_crc = slide_crc_;
+    keep(k.rows, row_draws_);
+    keep(k.col_a, col_a_);
+    keep(k.col_b, col_b_);
+    keep(k.col_draws, col_draws_);
+    keep(k.col_rows, col_rows_);
+    k.col_bottom = col_bottom_;
+    for (int b = 0; b < 2; b++) {
+        keep(k.wrap[b], wrap_[b]);
+        keep(k.wrap_done[b], wrap_done_[b]);
+    }
+    k.wrap_track = wrap_track_;
+    k.wrap_shown = wrap_shown_;
+    k.wrap_size = wrap_size_;
+    k.wraps = wraps_;
+    k.wrap_next = wrap_next_;
+    keep(k.plain_lines, plain_lines_);
+    k.plain_next = plain_next_;
+    k.plain_ns = plain_ns_;
+    k.plain_track = plain_track_;
+    k.plain_size = plain_size_;
+    k.plain_scroll = plain_scroll_;
+    k.plain_bar = plain_bar_;
+    k.plain_thumb = plain_thumb_;
+}
+
+bool NowPlaying::twin_band(Canvas& c, int64_t now, Rect band)
+{
+    render(c, now, false, false, tok::color_bg, NpParts{}, band);
+    return !dirty_;
+}
+
+void NowPlaying::twin_end()
+{
+    if (!twin_)
+        return;
+    TwinKeep& k = *twin_;
+    idle_fade_ = k.fade;
+    parts_ = k.parts;
+    dirty_ = k.dirty;
+    seek_dirty_ = k.seek;
+    bt_drawn_ = k.bt;
+    percent_drawn_ = k.percent;
+    next_tick_ = k.tick;
+    battery_drawn_ = k.battery;
+    wifi_drawn_ = k.wifi;
+    volume_drawn_ = k.volume;
+    heart_drawn_ = k.heart;
+    clock_drawn_ = k.clock;
+    art_drawn_ = k.art;
+    plain_fade_ = k.plain_fade;
+    drag_ = k.drag;
+    if (!k.lyr) {
+        twin_.reset();
+        return;
+    }
+    line_shown_ = k.line_shown;
+    line_track_ = k.line_track;
+    slide_at_ = k.slide_at;
+    slide_from_ = k.slide_from;
+    slide_d_ = k.slide_d;
+    slide_track_ = k.slide_track;
+    slide_crc_ = k.slide_crc;
+    row_draws_ = std::move(k.rows);
+    col_a_ = std::move(k.col_a);
+    col_b_ = std::move(k.col_b);
+    col_draws_ = std::move(k.col_draws);
+    col_rows_ = std::move(k.col_rows);
+    col_bottom_ = k.col_bottom;
+    for (int b = 0; b < 2; b++) {
+        wrap_[b] = std::move(k.wrap[b]);
+        wrap_done_[b] = std::move(k.wrap_done[b]);
+    }
+    wrap_track_ = k.wrap_track;
+    wrap_shown_ = k.wrap_shown;
+    wrap_size_ = k.wrap_size;
+    wraps_ = k.wraps;
+    wrap_next_ = k.wrap_next;
+    plain_lines_ = std::move(k.plain_lines);
+    plain_next_ = k.plain_next;
+    plain_ns_ = k.plain_ns;
+    plain_track_ = k.plain_track;
+    plain_size_ = k.plain_size;
+    plain_scroll_ = k.plain_scroll;
+    plain_bar_ = k.plain_bar;
+    plain_thumb_ = k.plain_thumb;
+    twin_.reset();
+}
+
+Rect NowPlaying::lyric_band() const
+{
+    Scope scope(Fit::Kept, "np");
+    int pitch = px(sz().npLyricPitch);
+    return Rect{0, px(tok::npTextTop) - pitch, kPortraitW, px(tok::npLyricBottom) + pitch}.intersect(kScreen);
+}
+
+void NowPlaying::land(int64_t now)
+{
+    Scope scope(Fit::Kept, "np");
+    if (!idle_fade_.done(now)) {
+        idle_fade_.set(idle_fade_.to);
+        dirty_ = true;
+    }
+    if (slide_at_ >= 0) {
+        slide_at_ = -1;
+        dirty_ = true;
+    }
+    if (slide_busy() && !touch_down_ && !drag_.live &&
+        (drag_.target == kNone || (shown_.track == drag_.target && drag_.shown_at >= 0))) {
+        drag_ = Slide{};
+        dirty_ = true;
+    }
 }
 
 bool NowPlaying::ticking() const

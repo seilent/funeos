@@ -446,7 +446,8 @@ struct PhaseStats {
 #ifdef FD_BOARD_A105
     std::vector<int> gpu_us, ready_us, begin_us, flip_us;
     int skips = 0, gpuf = 0, cpuf = 0, cap = 0, paint = 0, slot = 0, lostf = 0, path = 0, hold = 0, stale = 0, mixed = 0;
-    int64_t upload = 0;
+    int npstale = 0, npwarm = 0;
+    int64_t upload = 0, npdelta = 0;
     bool lost = false;
 #endif
     int64_t span_ns = 0;
@@ -663,6 +664,9 @@ struct Stats {
                 s.stale += (int)(a.stale - paths_last.stale);
                 s.mixed += (int)(g.mixed - gl_last.mixed);
                 s.upload += (int64_t)(g.upload - gl_last.upload);
+                s.npdelta += (int64_t)(uint32_t)(a.npdelta - paths_last.npdelta);
+                s.npstale += (int)(a.npstale - paths_last.npstale);
+                s.npwarm += (int)(a.npwarm - paths_last.npwarm);
                 s.lost = s.lost || fault;
             }
             s.cpuf += cpu;
@@ -701,7 +705,9 @@ struct Stats {
                ", paint " + std::to_string(s.paint) + ", slot " + std::to_string(s.slot) + ", lost " +
                std::to_string(s.lostf) + ", path " + std::to_string(s.path) + "), hold " + std::to_string(s.hold) +
                ", stale " + std::to_string(s.stale) + ", mixed " + std::to_string(s.mixed) + ", upload " +
-               std::to_string((s.upload + 512) / 1024) + " kB" + (s.lost ? ", lost" : "");
+               std::to_string((s.upload + 512) / 1024) + " kB, npdelta " + std::to_string((s.npdelta + 512) / 1024) +
+               " kB, npstale " + std::to_string(s.npstale) + ", npwarm " + std::to_string(s.npwarm) +
+               (s.lost ? ", lost" : "");
     }
 #endif
 

@@ -393,11 +393,21 @@ public:
     pos64 art_top() const { return (pos64)kept_u(album_lay().art_top) - dock(); }
     pos64 text_rise() const;
     pos64 text_x() const;
-    pos64 rows_top() const
+    pos64 rows_top() const { return art_top() + art_side() + kept_u(tok::albumRowsGap); }
+    DrawMark draw_mark() const
     {
-        if (!album_lay().docks)
-            return kept_u(album_lay().rows_top);
-        return art_top() + art_side() + kept_u(tok::albumRowsGap);
+        DrawMark m = DetailPage::draw_mark();
+        m.art = art_drawn_;
+        m.art_top = art_top_drawn_;
+        m.text = text_drawn_;
+        return m;
+    }
+    void set_draw_mark(const DrawMark& m)
+    {
+        DetailPage::set_draw_mark(m);
+        art_drawn_ = m.art;
+        art_top_drawn_ = m.art_top;
+        text_drawn_ = m.text;
     }
 
 protected:

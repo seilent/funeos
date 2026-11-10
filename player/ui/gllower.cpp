@@ -236,6 +236,16 @@ struct Lower {
             fuse(c);
             return;
         }
+        Xform q = o.xf;
+        q.x += dx;
+        q.y += dy;
+        bool kernel = o.kind == OpKind::Quad && o.sample == Sample::Nearest && q.angle != 0;
+        double qf[9] = {};
+        if (o.kind == OpKind::Quad) {
+            q.forward(qf, kernel);
+            if (std::all_of(qf, qf + 9, [](double v) { return v == 0; }))
+                return;
+        }
         GlSrc src;
         if (!s.source(o, src)) {
             r = GlLowered::Missing;
@@ -266,12 +276,6 @@ struct Lower {
             sub = gl_sub(o, src);
             if (sub.x1 <= sub.x0 || sub.y1 <= sub.y0)
                 return;
-            Xform q = o.xf;
-            q.x += dx;
-            q.y += dy;
-            bool kernel = o.sample == Sample::Nearest && q.angle != 0;
-            double qf[9];
-            q.forward(qf, kernel);
             mat3_mul(gm, qf, fw);
             if (kernel)
                 kernel_picks(fw, q.swivel);
@@ -285,6 +289,8 @@ struct Lower {
         g->alpha = (uint32_t)times(ga, o.a);
         g->filter = o.kind == OpKind::Quad && o.sample == Sample::Linear ? GlFilter::Linear : GlFilter::Nearest;
         g->fmt = src.fmt;
+        if (src.fmt == GlFmt::Cover)
+            g->color = 0xFF000000u | (o.rgb & 0xFFFFFF);
         g->blend = o.blend == Blend::Copy && src.fmt == GlFmt::Opaque && g->alpha == kGlAlphaOne ? GlBlend::Copy
                                                                                                 : GlBlend::Over;
         g->clip = gl_of(dc);

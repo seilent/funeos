@@ -538,6 +538,7 @@ public:
     bool move_rows() const { return mv_.rows; }
     bool move_bands_drawn() const { return mv_.bands_drawn; }
     bool move_np_whole() const { return mv_.np_whole; }
+    int move_np_slice() const { return mv_.np_slice; }
     uint32_t np_strip_renders() const { return np_strip_renders_; }
     bool move_np_masked() const { return mv_.np && !mv_.arrive_opaque; }
     Rect move_np_part(int i) const { return mv_.np_part[i]; }
@@ -620,6 +621,7 @@ public:
     uint32_t content_gen() const { return content_gen_; }
 #ifdef FD_BOARD_A105
     uint32_t leave_gen() const { return leave_gen_; }
+    bool shot_np_under_kept() const { return np_under_kept_; }
 #else
     uint32_t leave_gen() const { return layer0_gen_; }
 #endif
@@ -905,6 +907,16 @@ public:
         shot_force_kind_ = kind;
     }
     void shot_gpu_tick(int64_t bytes) { gpu_tick_ = bytes; }
+    void shot_land_capture(Buffer* b) { shot_land_ = b; }
+    void shot_gpu_first_tick(int64_t bytes) { gpu_first_tick_ = bytes; }
+    bool shot_np_twin_on() const { return np_twin_on_; }
+    bool shot_home_warm() const { return warmed_on_ && warmed_gen_ == leave_gen_; }
+    void shot_np_twin_flip(int x, int y) { np_twin_.surface().row(y)[x] ^= 0x010101u; }
+    void shot_np_twin_moved() { np_twin_moved_ = true; }
+    void shot_open_queue(int64_t now) { open_queue(now); }
+    int shot_tail_rows() const { return mv_.tail_on ? mv_.tail.buf.h : 0; }
+    void shot_font_budget(int cap) { fonts_.begin_frame(cap); }
+    void shot_warm_mask_flip(int x, int y) { leave_twin_.mask[(size_t)y * kPortraitW + x] ^= 1; }
     void shot_home_sub(size_t i, const std::string& s);
     void shot_lock_show(int64_t now) { lock_show(now); }
     uint32_t shot_gpu_ver(uint16_t layer) const
@@ -1647,8 +1659,8 @@ private:
     void seek_tick(int64_t now);
     void seek_hold(const Event& e, int64_t now);
     bool pressed_item() const;
-    void take_touch();
-    void motion_begin(int64_t now);
+    void take_touch(bool np = true);
+    void motion_begin(int64_t now, bool np = true);
     void motion_end(int64_t now);
     struct Shown {
         int64_t at = -1;
@@ -1798,7 +1810,7 @@ private:
     void ahead_tick(int64_t now);
     bool ahead_admit(size_t bytes);
     void np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now);
-    void np_home_layer(int64_t now);
+    void np_home_layer(int64_t now, LayerBuf& dst, Rect band = kScreen);
     void move_start(MoveKind k, int64_t now);
     void move_leave();
     void move_prepare(int item, int row, int64_t now);
@@ -1909,7 +1921,7 @@ private:
     void snapshot_lift_end(int64_t now);
     void snapshot_state(int64_t now);
     void render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool covered, bool chrome,
-                         bool under = false);
+                         bool under = false, Rect band = kScreen);
     bool open_copy() const;
     void copy_page(const Surface& shown, int64_t now);
     struct DrawMarks;
@@ -2141,6 +2153,7 @@ private:
         bool painted = false, owed = false, over = false, said = false;
         std::string text;
         fx zoom = 0;
+        int avail = 1 << 30;
     };
     struct GpuRun {
         const char* label = "";
@@ -2157,7 +2170,7 @@ private:
     GpuTry gpu_try(Frame& f, const FrameSources& src, Presenter& p, FramePrep& prep, GlStale& stale);
     void gpu_count(GpuTry r);
     void gpu_uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget);
-    bool gpu_upload(Presenter& p, int role, uint16_t id, GpuLayer& l, int64_t& budget);
+    bool gpu_upload(Presenter& p, int role, uint16_t id, GpuLayer& l, int64_t& budget, bool both = false);
     GpuLayer* gpu_layer(uint16_t id);
     const GpuLayer* gpu_layer(uint16_t id) const;
     GpuLayer* gpu_layer(const FrameSources* owner, uint16_t id);
@@ -2165,7 +2178,26 @@ private:
     int layer_role(const FrameSources* owner, uint16_t id, MoveKind k) const;
     int move_role(uint16_t id, MoveKind k) const;
     void gpu_move_bind(const Frame& f, Presenter& p);
+    static uint16_t move_arrive_id();
     bool gpu_land_skip(Presenter& p);
+    bool gpu_rects(Presenter& p, int role, GpuLayer& l, const MipView& v, const std::vector<Rect>& rs, int64_t& up);
+    bool np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* cm, Surface twin, uint8_t* tm,
+                  std::vector<Rect>& owed);
+    uint32_t np_twin_stamp() const { return np_twin_gen_ << 4 | 4u << 1 | 1u; }
+    uint32_t warm_stamp_np() const { return warmed_gen_ << 4 | 5u << 1; }
+    void np_twin_bind();
+    void np_twin_step(int64_t now, Rect drawn);
+    bool np_twin_upload(Presenter& p);
+    bool np_rest_lag() const;
+    bool np_home_stale() const;
+    bool np_home_ready() const;
+    bool np_down() const;
+    bool np_warm_stale() const;
+    uint64_t np_home_key(int64_t at) const;
+    void np_home_step(Presenter& p);
+    bool np_page_ready() const;
+    bool np_page_lag() const;
+    void np_page_step(Presenter& p);
     static uint32_t gpu_key(uint16_t id, const GpuLayer& l) { return id | l.gen << 16; }
     bool gpu_paint(GpuLayer& l, int role, int w, int h);
     void gpu_fit(GpuLayer& l, int role);
@@ -2202,6 +2234,7 @@ private:
     bool gpu_focus_due() const;
     void gpu_focus_put(Presenter& p, int64_t budget);
     int64_t gpu_ahead_wake() const;
+    void gpu_ahead_owe();
     void gpu_ahead(Presenter& p);
     void menu_scratch();
 #else
@@ -3038,7 +3071,7 @@ private:
     std::vector<std::pair<int, Rect>> gpu_focus_;
     uint32_t gpu_ver_[6] = {};
     int64_t gpu_ahead_at_ = -1;
-    bool gpu_ahead_due_ = false;
+    bool gpu_ahead_due_ = false, gpu_framed_ = false;
     bool gpu_bad_ = false, gpu_due_ = false, gpu_live_ = false, menu_master_ = true,
          shot_gpu_off_ = false, up_probe_on_ = false;
     struct UpProbe {
@@ -3059,8 +3092,26 @@ private:
     std::vector<GpuSlotSize> gpu_sizes_;
     GpuLayer gpu_items_[2 * gl::kItems], gpu_glow_[2], gpu_ring_, gpu_toast_, gpu_peek_;
     GpuLayer gpu_mv_[(int)gl::Roles - (int)gl::Glow1];
-    LayerBuf leave_twin_;
+    LayerBuf leave_twin_, np_page_;
+    PrepStamp np_page_stamp_, np_rest_key_;
+    bool np_page_on_ = false, np_page_warm_ = false, np_rest_on_ = false;
+    int np_page_focus_ = -1, np_page_thumb_ = -1, np_rest_skip_ = -2;
+    uint32_t np_page_renders_ = 0;
+    int64_t np_key_at_ = -1;
     uint32_t leave_gen_ = 0, content_gen_ = 0, tile_gen_ = 0, pivrow_gen_ = 0, chrome_gen_ = 0;
+    Buffer* shot_land_ = nullptr;
+    uint32_t under_gen_ = 0, ring_gen_ = 0, ticks_gen_ = 0, status_gen_ = 0;
+    bool np_under_kept_ = false;
+    Buffer np_twin_{0, 0};
+    uint64_t np_twin_key_ = 0, np_twin_base_ = 0, warmed_key_ = 0, np_t8_key_ = 0;
+    uint32_t np_leave_serial_ = 0;
+    bool np_leave_twin_ = false;
+    uint32_t np_twin_gen_ = 0, warmed_gen_ = 0, np_t8_gen_ = 0;
+    bool np_twin_on_ = false, np_twin_moved_ = false, np_twin_owed_ = false, np_twin_lyr_ = false, np_delta_ok_ = false;
+    bool warmed_on_ = false, home_delta_ok_ = false;
+    std::vector<Rect> np_rows_owed_, home_owed_;
+    int64_t np_lyr_at_ = -1;
+    int64_t gpu_first_tick_ = kGpuUpTick, gpu_rest_tick_ = kGpuUpTick;
     uint32_t peek_gen_ = 0;
     Toast::Look toast_look_;
     bool toast_shown_ = false;

@@ -125,6 +125,13 @@ public:
                 NpParts parts = {}, Rect band = kScreen);
     void wake_bands(Rect* out) const;
     void part_rects(Rect* out) const;
+    uint64_t content_key(bool lines = true) const;
+    bool render_awake(Canvas& c, int64_t now, Rect band);
+    void twin_begin();
+    bool twin_band(Canvas& c, int64_t now, Rect band);
+    void twin_end();
+    Rect lyric_band() const;
+    void land(int64_t now);
     bool tick_due(int64_t now) const { return ticking() && now >= next_tick_; }
     void hold_lines(bool on, int64_t now);
     void render_ticks(Canvas& c, int64_t now, int oy);
@@ -378,6 +385,8 @@ public:
     }
     fx test_dim(int64_t now) const { return dim_at(now); }
     fx test_idle_alpha(int64_t now) const { return idle_alpha(now); }
+    int64_t test_next_tick() const { return next_tick_; }
+    bool test_pressed(int i) const { return press_[i].held(); }
     void lyrics_changed();
     void lyrics_retimed();
     Scroll& plain_scroll() { return plain_scroll_; }
@@ -677,6 +686,7 @@ private:
     fx touch_x_ = 0, touch_y_ = 0;
     Press press_[5];
     PressGlow title_glow_;
+    const Image* art_drawn_ = nullptr;
     bool seeking_ = false, seek_dirty_ = false;
     std::shared_ptr<const fd::Backdrop> bd_;
     std::unique_ptr<Image> bd_old_, bd_new_;
@@ -695,6 +705,34 @@ private:
     fx seek_x_ = 0;
     Slide drag_;
     bool slide_ok_ = true;
+    struct TwinKeep {
+        Tween fade;
+        NpParts parts;
+        bool dirty = false, seek = false, bt = false, percent = false, lyr = false;
+        int64_t tick = -1, plain_ns = 0, slide_at = -1;
+        int battery = -2, wifi = -1, volume = -1, heart = -1, line_shown = kNoLyrics, slide_from = kNoLyrics;
+        int slide_d = 0, wraps = 0;
+        std::string clock, wrap_next;
+        const Image* art = nullptr;
+        ThumbFade plain_fade;
+        Slide drag;
+        uint32_t line_track = kNone, slide_track = kNone, slide_crc = 0, wrap_track = kNone, wrap_shown = kNone;
+        uint32_t plain_track = kNone;
+        std::vector<RowDraw> rows;
+        std::vector<LyricBlock> col_a, col_b;
+        std::vector<ColumnDraw> col_draws;
+        std::vector<ColumnRow> col_rows;
+        fx col_bottom = 0;
+        std::vector<std::vector<GlyphRun>> wrap[2];
+        std::vector<uint8_t> wrap_done[2];
+        const SizeTable* wrap_size = nullptr;
+        const SizeTable* plain_size = nullptr;
+        std::vector<GlyphRun> plain_lines;
+        size_t plain_next = 0;
+        Scroll plain_scroll{ScrollKind::List};
+        Thumb plain_bar, plain_thumb;
+    };
+    std::unique_ptr<TwinKeep> twin_;
 };
 
 }

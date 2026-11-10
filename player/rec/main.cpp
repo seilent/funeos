@@ -48,7 +48,7 @@ const char* const kShots[] = {"menu", "confirmwipe", "slotb", "fallback", "forei
                               "statefailinstall", "erase", "progress40", "progressdots", "progresspaused",
                               "progresswake", "progressend", "done", "failedlong", "stopped", "norow", "mount",
                               "mountdialog", "mountsure", "mounthead", "mountlong", "bcblong", "reasonlong",
-                              "slotahost"};
+                              "slotahost", "fourpivots"};
 const char* const kMotions[] = {"motion-pivot", "motion-pivotdrag", "motion-dialog", "motion-toast", "motion-glow",
                                 "motion-dots", "motion-push", "motion-pop", "motion-flash",
                                 "motion-scroll", "motion-fling", "motion-flashmount"};
@@ -119,6 +119,12 @@ int shot(const std::string& how, const std::string& path)
     }
     HubPage page(fonts);
     Rows rows = make_rows(v);
+    if (how == "fourpivots")
+        for (Pivot pv : {Pivot::Install, Pivot::Android}) {
+            Item it = rows.page[0];
+            it.pivot = pv;
+            rows.page.push_back(it);
+        }
     std::string line = slot_line(v);
     if (v.park)
         page.park(line);
@@ -187,7 +193,8 @@ int shot(const std::string& how, const std::string& path)
     } else if (how == "failedlong") {
         ended("failed", "no deployment", 0);
     } else if (how == "reasonlong") {
-        ended("failed", "card write failed at block 1048576 of 62333952 after 3 tries", 0);
+        ended("failed",
+              "card write failed at block 1048576 of 62333952 after 3 tries, each retry answered with an io error", 0);
     } else if (how == "stopped") {
         ended("failed", "stopped", 0);
     } else if (!how.compare(0, 5, "mount")) {
@@ -219,7 +226,7 @@ int shot(const std::string& how, const std::string& path)
             };
         } else if (how == "motion-pivotdrag") {
             at_frame = [&](int n, int64_t t) {
-                fx x = canvas_w() * 3 / 4 - (fx)((int64_t)std::clamp(n - 6, 0, 6) * canvas_w() / 12);
+                fx x = fx_int(180) - fx_int(20 * std::clamp(n - 6, 0, 6));
                 if (n == 6)
                     page.event({Ev::TouchDown, t, x, y2}, t);
                 else if (n > 6 && n <= 12)

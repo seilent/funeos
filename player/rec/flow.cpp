@@ -97,12 +97,6 @@ std::string sys_word(const std::string& path)
     return s.empty() ? "-" : printable(s, 32);
 }
 
-void touch_out(const Event& e)
-{
-    printf("pbrec: touch %s px %d %d u %d %d hit 0 out 1\n", e.kind == Ev::TouchDown ? "down" : "up", fx_round(e.px_x),
-           fx_round(e.px_y), fx_round(e.x), fx_round(e.y));
-}
-
 }
 
 Flow::Flow(Fonts& fonts, Presenter& p, const Env& env, const Probe& probe, Runner& runner,
@@ -122,8 +116,6 @@ Flow::Flow(Fonts& fonts, Presenter& p, const Env& env, const Probe& probe, Runne
         return row_steps(r, env_.abctl, env_.misc, probe_.bb, env_.userdata, hold_b(t), t.bproof && !t.b.successful);
     });
     run_.set_hold([this](const Job& j) { return j.kind == JobKind::State && (held_ || pending_); });
-    if (!env_.pick.empty())
-        in_.set_touch_out(touch_out);
 }
 
 Flow::~Flow()
@@ -358,7 +350,7 @@ void Flow::signal(int sig)
         prof::set(log_info_on());
         printf("pbrec: info log %s\n", log_info_on() ? "on" : "off");
     } else if (sig == SIGUSR1) {
-        printf("pbrec: frame dump %s\n", dump_frame(p_, env_.dir) ? "written" : "not written");
+        dump_frame(p_, env_.dir, probe_.avail ? probe_.avail(env_.dir) : dir_avail(env_.dir));
     } else if (sig == SIGCHLD) {
         runner_.reap();
     }

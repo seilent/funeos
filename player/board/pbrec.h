@@ -11,8 +11,9 @@ namespace fd::board {
 constexpr const char* kName = "pbrec";
 constexpr uint8_t kSvcBoard = 0;
 
-constexpr int kScreenW = 540;
+constexpr int kScreenW = 960;
 constexpr int kScreenH = 720;
+constexpr int kColumnW = 540;
 constexpr int kBackdropW = kScreenW, kBackdropH = kScreenH;
 constexpr int kFbBpp = 32;
 constexpr int kFbRed = 16, kFbGreen = 8, kFbBlue = 0;

@@ -47,6 +47,7 @@ private:
 };
 
 int read_int(const std::string& path, int fallback);
-bool dump_frame(Presenter& p, const std::string& dir);
+int64_t dir_avail(const std::string& dir);
+bool dump_frame(Presenter& p, const std::string& dir, int64_t avail);
 
 }

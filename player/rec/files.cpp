@@ -8,6 +8,7 @@
 #include <mutex>
 #include <system_error>
 #include <sys/eventfd.h>
+#include <sys/statvfs.h>
 #include <thread>
 #include <unistd.h>
 #include <vector>
@@ -165,13 +166,30 @@ bool Light::lit(int& now, int& actual) const
     return now > 0 && actual != 0;
 }
 
-bool dump_frame(Presenter& p, const std::string& dir)
+int64_t dir_avail(const std::string& dir)
 {
+    struct statvfs st{};
+    return statvfs(dir.c_str(), &st) == 0 ? (int64_t)st.f_bavail * (int64_t)st.f_frsize : -1;
+}
+
+bool dump_frame(Presenter& p, const std::string& dir, int64_t avail)
+{
+    size_t bytes = (size_t)kPortraitW * kPortraitH * sizeof(Pix);
+    if (avail < 0) {
+        printf("pbrec: frame dump not written: no free space read for %s\n", dir.c_str());
+        return false;
+    }
+    if (avail < (int64_t)bytes + (1 << 20)) {
+        printf("pbrec: frame dump not written: %lld bytes free\n", (long long)avail);
+        return false;
+    }
     Surface s = p.screen();
     std::vector<Pix> rows((size_t)kPortraitW * kPortraitH);
     for (int y = 0; y < kPortraitH; y++)
         std::copy_n(s.row(y), kPortraitW, rows.data() + (size_t)y * kPortraitW);
-    return write_atomic(dir + "/funeos.fb", rows.data(), rows.size() * sizeof(Pix), "", 0600);
+    bool ok = write_atomic(dir + "/funeos.fb", rows.data(), bytes, "", 0600);
+    printf("pbrec: frame dump %s\n", ok ? "written" : "not written");
+    return ok;
 }
 
 }

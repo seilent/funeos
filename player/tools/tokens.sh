@@ -14,8 +14,8 @@ for f in tokens-v1.txt tokens-r1.txt tokens-a105.txt tokens-pb.txt; do
 done
 
 gen() {
-    local src=$1 out=$2 alt=$3 r1=$4 a105=$5 pb=$6
-    LC_ALL=C awk -v alt="$alt" -v r1="$r1" -v a105="$a105" -v pb="$pb" '
+    local src=$1 out=$2 alt=$3 r1=$4 a105=$5 pb=$6 pbrec=$7
+    LC_ALL=C awk -v alt="$alt" -v r1="$r1" -v a105="$a105" -v pb="$pb" -v pbrec="$pbrec" '
 BEGIN { n = 0 }
 NF == 0 { next }
 NF != 3 { printf "tokens.sh: bad line %s\n", $0 > "/dev/stderr"; bad = 1; exit 1 }
@@ -46,8 +46,10 @@ END {
         printf "#include \"%s\"\n", alt
         print "#elif defined(FD_BOARD_A105)"
         printf "#include \"%s\"\n", a105
-        print "#elif defined(FD_BOARD_PB) || defined(FD_BOARD_PBREC)"
+        print "#elif defined(FD_BOARD_PB)"
         printf "#include \"%s\"\n", pb
+        print "#elif defined(FD_BOARD_PBREC)"
+        printf "#include \"%s\"\n", pbrec
         print "#else"
     }
     print "#include <cstdint>"
@@ -101,12 +103,17 @@ if [[ ${1:-} == land ]]; then
         echo "tokens.sh: tokens.txt and tokens-land.txt name different tokens or order them differently" >&2
         exit 1
     fi
-    gen "$2/tokens-land.txt" "$2/tokens-land.h" "" "" "" ""
+    gen "$2/tokens-land.txt" "$2/tokens-land.h" "" "" "" "" ""
     exit 0
 fi
 
-gen "$ui/tokens.txt" "$ui/tokens.h" tokens-v1.h tokens-r1.h tokens-a105.h tokens-pb.h
-gen "$ui/tokens-v1.txt" "$ui/tokens-v1.h" "" "" "" ""
-gen "$ui/tokens-r1.txt" "$ui/tokens-r1.h" "" "" "" ""
-gen "$ui/tokens-a105.txt" "$ui/tokens-a105.h" "" "" "" ""
-gen "$ui/tokens-pb.txt" "$ui/tokens-pb.h" "" "" "" ""
+c=$(LC_ALL=C awk '$1 == "canvasW" { c++ } END { print c + 0 }' "$ui/tokens-pb.txt")
+((c == 1)) || { echo "tokens.sh: tokens-pb.txt has $c canvasW lines, want one" >&2; exit 1; }
+
+gen "$ui/tokens.txt" "$ui/tokens.h" tokens-v1.h tokens-r1.h tokens-a105.h tokens-pb.h tokens-pbrec.h
+gen "$ui/tokens-v1.txt" "$ui/tokens-v1.h" "" "" "" "" ""
+gen "$ui/tokens-r1.txt" "$ui/tokens-r1.h" "" "" "" "" ""
+gen "$ui/tokens-a105.txt" "$ui/tokens-a105.h" "" "" "" "" ""
+gen "$ui/tokens-pb.txt" "$ui/tokens-pb.h" "" "" "" "" ""
+pbrec_txt=$(LC_ALL=C awk '$1 == "canvasW" { $2 = "426.66667" } { print }' "$ui/tokens-pb.txt")
+gen <(printf '%s\n' "$pbrec_txt") "$ui/tokens-pbrec.h" "" "" "" "" ""

@@ -33,6 +33,7 @@ struct Probe {
     int (*uevent_open)() = nullptr;
     ssize_t (*uevent_recv)(int fd, void* b, size_t n) = nullptr;
     pid_t (*fork_engine)(const Spawn& s, std::string& why) = nullptr;
+    int64_t (*avail)(const std::string& dir) = nullptr;
 };
 
 struct Env {

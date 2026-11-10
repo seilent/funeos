@@ -28,6 +28,7 @@ struct Layout {
     fx head_band = tok::headerBand, head_y = tok::headerXHeightBottom, line_y = tok::queueCountBaseline;
     fx slot_y = tok::page_contentTop + tok::btNameDrop, count_y = tok::contentTop + tok::npTimeDrop;
     fx bottom = content_bottom();
+    int dialog_x = board::kColumnW / 2;
     Rect content{0, px(tok::page_contentTop), kPortraitW, kPortraitH};
     Rect sub{0, px(tok::contentTop), kPortraitW, kPortraitH};
     Rect head{0, 0, kPortraitW, px(tok::headerBand)};
@@ -1403,7 +1404,7 @@ void HubPage::frame(int64_t now, Presenter& p)
         fx o = closing_ ? kOne - pop : pop;
         fx s = closing_ ? kOne : fx_lerp(tok::motion_dialogScale, kOne, curve(Curve::BezierPop, t));
         scrim_coverage_rows(page_.surface(), layer_.surface(), dst, tok::color_bg,
-                            alpha256(fx_mul(o, tok::motion_dialogScrim)), bounds_, s, lay().screen.x1 / 2,
+                            alpha256(fx_mul(o, tok::motion_dialogScrim)), bounds_, s, lay().dialog_x,
                             lay().screen.y1 / 2, kWhite, alpha256(o), 0, lay().screen.y1);
     }
     c.set_clip(lay().screen);

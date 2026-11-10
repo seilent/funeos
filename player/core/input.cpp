@@ -812,6 +812,11 @@ void Input::touch_sync(int64_t ms, std::vector<Event>& out)
             if (e.kind == Ev::TouchDown)
                 outside_ = e.px_x < 0 || e.px_x > fx_int(kPortraitW - 1);
             if (outside_) {
+                if (touch_out_ && e.kind != Ev::TouchMove) {
+                    e.x = fx_div(e.px_x, tok::u);
+                    e.y = fx_div(e.px_y, tok::u);
+                    touch_out_(e);
+                }
                 if (e.kind == Ev::TouchUp)
                     outside_ = false;
                 was_touching_ = on;

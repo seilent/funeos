@@ -44,17 +44,25 @@ void drain(int fd)
 
 enum Tag { kSig, kPresent, kInput, kFifo, kChild, kSpy, kMisc };
 
+void touch_out(const Event& e)
+{
+    printf("pbrec: touch %s px %d %d u %d %d hit 0 out 1\n", e.kind == Ev::TouchDown ? "down" : "up", fx_round(e.px_x),
+           fx_round(e.px_y), fx_round(e.x), fx_round(e.y));
+}
+
 }
 
 Flow::Flow(Fonts& fonts, Presenter& p, const Env& env, const Probe& probe, Runner& runner,
            std::function<int64_t()> now)
     : p_(p), env_(env), probe_(probe), runner_(runner), now_(std::move(now)), run_(runner, now_), page_(fonts),
-      in_(KeyUse::Menu), scan_(in_, probe), beat_(env.dir), light_(probe.backlight)
+      in_(KeyUse::Menu), scan_(in_, probe, !env.pick.empty()), beat_(env.dir), light_(probe.backlight)
 {
     run_.set_build([this](Row r) {
         const Table& t = view_.table;
         return row_steps(r, env_.abctl, env_.misc, probe_.bb, env_.userdata, hold_b(t), t.bproof && !t.b.successful);
     });
+    if (!env_.pick.empty())
+        in_.set_touch_out(touch_out);
 }
 
 Flow::~Flow()
@@ -377,6 +385,10 @@ void Flow::events(const std::vector<Event>& evs, int64_t now)
             valid = touch_down_ && touch_tap(down_x_, down_y_, e.x, e.y) && page_.hits(down_x_, down_y_);
             touch_down_ = false;
         }
+        if ((e.kind == Ev::TouchDown || e.kind == Ev::TouchUp) && !env_.pick.empty())
+            printf("pbrec: touch %s px %d %d u %d %d hit %d out 0\n", e.kind == Ev::TouchDown ? "down" : "up",
+                   fx_round(e.px_x), fx_round(e.px_y), fx_round(e.x), fx_round(e.y),
+                   e.kind == Ev::TouchDown ? page_.hits(e.x, e.y) : valid);
         if (valid)
             valid_input();
         act(page_.event(e, now), now);

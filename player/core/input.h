@@ -16,6 +16,7 @@ struct WlTouch;
 enum class PadGate : uint8_t { Closed, Full, Overlay };
 
 using PadIoctl = int (*)(int fd, unsigned long req, void* arg);
+using TouchOut = void (*)(const Event& e);
 
 constexpr int64_t kPadGrabMs = 2000;
 enum class KeyUse : uint8_t { Track, Menu };
@@ -56,6 +57,7 @@ public:
     void set_input_dir(const std::string& dir, const std::string& pad_link);
     void set_pad_ioctl(PadIoctl f) { pad_io_ = f; }
     void set_touch_ioctl(PadIoctl f) { touch_io_ = f; }
+    void set_touch_out(TouchOut f) { touch_out_ = f; }
     void add_pad(int fd);
     int pad_fd() const { return pad_fd_; }
     int pad_watch() const { return pad_ino_; }
@@ -135,6 +137,7 @@ private:
     int host_id_ = -1;
     std::string input_dir_ = "/dev/input", pad_link_ = board::kPadLink;
     PadIoctl pad_io_ = nullptr, touch_io_ = nullptr;
+    TouchOut touch_out_ = nullptr;
     int pad_fd_ = -1, pad_ino_ = -1;
     PadGate gate_ = PadGate::Closed;
     bool gate_full_ = false, gate_overlay_ = false, blanked_ = false, grabbed_ = false;

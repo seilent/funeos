@@ -57,6 +57,7 @@ int Scanner::scan()
         if (io(fd, EVIOCSCLOCKID, &clk) != 0)
             printf("pbrec: input %s '%s' keeps its own clock: %s\n", node.c_str(), printable(name, 64).c_str(),
                    strerror(errno));
+        Dev d{node, name, fd, -1, touch};
         if (touch) {
             input_absinfo ax{}, ay{};
             bool mt = io(fd, EVIOCGABS(ABS_MT_POSITION_X), &ax) == 0 && ax.maximum > 0;
@@ -82,13 +83,21 @@ int Scanner::scan()
             in_.set_touch_ioctl(p_.input_io);
             in_.add_touch(fd, touch_cal(ax.minimum, ax.maximum, ay.minimum, ay.maximum), raw[0], raw[1], slot,
                           ms ? as.maximum + 1 : 1);
+            if (log_touch_) {
+                printf("pbrec: touch absinfo x %d..%d y %d..%d slot %d slots %d\n", ax.minimum, ax.maximum,
+                       ay.minimum, ay.maximum, slot, ms ? as.maximum + 1 : 1);
+                d.frames = 32;
+                d.slot = slot;
+                d.x = raw[0];
+                d.y = raw[1];
+            }
             touch_++;
         } else {
             in_.add_keys(fd, name);
             keys_++;
         }
-        int spy = ::open(node.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-        devs_.push_back({node, name, fd, spy, touch});
+        d.spy = ::open(node.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        devs_.push_back(d);
         printf("pbrec: input %s '%s' %s\n", node.c_str(), printable(name, 64).c_str(), touch ? "touch" : "keys");
         n++;
     }
@@ -111,13 +120,30 @@ void Scanner::on_spy(int fd)
         ssize_t n;
         while ((n = ::read(fd, ev, sizeof ev)) > 0)
             for (int i = 0; i < (int)(n / (ssize_t)sizeof *ev); i++) {
-                if (ev[i].type == EV_SYN)
-                    continue;
-                printf("pbrec: first event %s type %d code %d\n", printable(d.name, 64).c_str(), ev[i].type,
-                       ev[i].code);
-                ::close(d.spy);
-                d.spy = -1;
-                return;
+                const input_event& e = ev[i];
+                if (e.type == EV_ABS && e.code == ABS_MT_SLOT)
+                    d.slot = e.value;
+                else if (e.type == EV_ABS && e.code == ABS_MT_TRACKING_ID)
+                    d.id = e.value;
+                else if (e.type == EV_ABS && e.code == ABS_MT_POSITION_X)
+                    d.x = e.value;
+                else if (e.type == EV_ABS && e.code == ABS_MT_POSITION_Y)
+                    d.y = e.value;
+                else if (e.type == EV_KEY && e.code == BTN_TOUCH)
+                    d.btn = e.value;
+                else if (e.type == EV_SYN && e.code == SYN_REPORT && d.frames > 0) {
+                    printf("pbrec: touch raw slot %d id %d x %d y %d btn %d\n", d.slot, d.id, d.x, d.y, d.btn);
+                    d.frames--;
+                }
+                if (e.type != EV_SYN && !d.seen) {
+                    printf("pbrec: first event %s type %d code %d\n", printable(d.name, 64).c_str(), e.type, e.code);
+                    d.seen = true;
+                }
+                if (d.seen && d.frames == 0) {
+                    ::close(d.spy);
+                    d.spy = -1;
+                    return;
+                }
             }
         return;
     }

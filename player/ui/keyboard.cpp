@@ -152,11 +152,14 @@ uint32_t kb_mark(uint32_t c)
 void Keyboard::open(KbRequest r)
 {
     Scope scope(Fit::Kept, "kbd");
+    wipe();
     if (!canvas_set_) {
         canvas_w_ = canvas_w();
         canvas_h_ = canvas_h();
     }
     req_ = std::move(r);
+    if (password())
+        text_.reserve(req_.max + 4);
     text_ = req_.initial;
     while (text_.size() > req_.max)
         erase();
@@ -176,11 +179,36 @@ void Keyboard::open(KbRequest r)
     cancel_touch();
 }
 
-void Keyboard::close()
+void Keyboard::close(bool held)
 {
     Scope scope(Fit::Kept, "kbd");
     open_ = false;
     cancel_touch();
+    if (!held && password())
+        wipe();
+}
+
+void Keyboard::wipe()
+{
+    for (std::string* s : {&text_, &req_.initial}) {
+        s->resize(s->capacity());
+        std::fill(s->begin(), s->end(), '\0');
+        s->clear();
+    }
+}
+
+void Keyboard::set_palette(const KbPalette* p)
+{
+    pal_on_ = p;
+    if (p)
+        pal_ = *p;
+}
+
+KbPalette Keyboard::colors() const
+{
+    return pal_on_ ? pal_
+                   : KbPalette{tok::color_bgElevated, tok::color_tile, tok::color_tilePressed, kWhite, kWhite,
+                               tok::color_border, accent(), kWhite};
 }
 
 void Keyboard::set_canvas(fx w, fx h)
@@ -358,7 +386,7 @@ Keyboard::Act Keyboard::press(int code, int64_t now)
         }
         return Act::Redraw;
     case Symbols:
-        page_ = password() ? (page_ == KbLetters ? KbSymbols : KbLetters) : (page_ + 1) % 3;
+        page_ = page_pair() ? (page_ == KbLetters ? KbSymbols : KbLetters) : (page_ + 1) % 3;
         return Act::Redraw;
     case Delete:
         erase();
@@ -378,12 +406,16 @@ Keyboard::Act Keyboard::press(int code, int64_t now)
     case Cancel:
         return Act::Back;
     case Done:
-        if (!ready())
+        if (!ready() && !live_done_)
             return Act::None;
         if (req_.validate) {
             refusal_ = req_.validate(text_);
             if (!refusal_.empty())
                 return Act::Refused;
+        }
+        if (!ready()) {
+            refusal_ = std::to_string(req_.min) + " to " + std::to_string(req_.max) + " characters";
+            return Act::Refused;
         }
         return Act::Done;
     default:
@@ -624,7 +656,7 @@ std::string Keyboard::label(int code) const
     }
     return code == Shift && kana() ? "゛゜小"
            : code == Shift         ? (shift_ ? "SHIFT" : "shift")
-           : code == Symbols       ? (page_ == KbLetters ? (password() ? "#+=" : "かな") : page_ == KbKana ? "#+=" : "abc")
+           : code == Symbols       ? (page_ == KbLetters ? (page_pair() ? "#+=" : "かな") : page_ == KbKana ? "#+=" : "abc")
            : code == Delete  ? "delete"
            : code == Space   ? "space"
            : code == Done    ? "done"
@@ -636,8 +668,9 @@ std::string Keyboard::label(int code) const
 void Keyboard::draw_key(Canvas& c, Fonts& f, const Key& k, bool bare)
 {
     Rect r = px_rect(k);
+    KbPalette p = colors();
     bool locked = k.code == Shift && shift_ == 2 && !kana();
-    c.fill(r, down_ == k.code || locked ? tok::color_tilePressed : tok::color_tile);
+    c.fill(r, down_ == k.code || locked ? p.key_pressed : p.key);
     if (bare)
         return;
     TextStyle ls = role::listPrimary.style();
@@ -645,29 +678,31 @@ void Keyboard::draw_key(Canvas& c, Fonts& f, const Key& k, bool bare)
     if (locked)
         accent_bold(ls);
     int a = alpha256(tok::alpha_full);
+    bool inert = k.code == Done && !ready() && !live_done_;
     std::string s = label(k.code);
     if (!s.empty())
-        centered(c, f, ls, s, r, locked ? accent() : kWhite, k.code == Done && !ready() ? alpha256(tok::alpha_low) : a);
+        centered(c, f, ls, s, r, locked ? p.accent : inert ? p.dim : p.key_text, inert ? alpha256(tok::alpha_low) : a);
     if (k.code >= 0 && k.code <= 9 && !number() && !kana()) {
         TextStyle ds = kept_text(role::sectionLabel).style();
         char d[2] = {(char)('0' + k.code), 0};
         int w = f.width64(ds, d);
         Rect keep = c.clip();
         c.set_clip(r.intersect(keep));
-        f.draw(c, ds, d, (r.x1 - px(tok::letterInsetX)) * 64 - w, r.y1 - px(tok::letterInsetBaseline), kWhite,
+        f.draw(c, ds, d, (r.x1 - px(tok::letterInsetX)) * 64 - w, r.y1 - px(tok::letterInsetBaseline), p.key_text,
                alpha256(role::sectionLabel.alpha));
         c.set_clip(keep);
     }
     if (focus_code() == k.code)
-        border(c, r, px(tok::focus_border), kWhite, a);
+        border(c, r, px(tok::focus_border), p.key_text, a);
 }
 
 void Keyboard::draw_field(Canvas& c, Fonts& f, bool bare)
 {
     Key fk = field_key();
+    KbPalette p = colors();
     Rect field = px_rect(fk);
     int x0 = field.x0, x1 = field.x1, y0 = field.y0, y1 = field.y1;
-    border(c, field, px(tok::kb_fieldBorder), tok::color_border, alpha256(tok::alpha_full));
+    border(c, field, px(tok::kb_fieldBorder), p.field, alpha256(tok::alpha_full));
     if (bare)
         return;
     TextStyle ts = kept_text(role::listPrimary).style();
@@ -683,18 +718,17 @@ void Keyboard::draw_field(Canvas& c, Fonts& f, bool bare)
         Key tk = toggle_key();
         TextStyle hs = kept_text(role::listCount).style();
         int w = f.width64(hs, word);
-        f.draw(c, hs, word, right * 64 - w, base, kWhite, alpha256(role::listCount.alpha));
+        f.draw(c, hs, word, right * 64 - w, base, p.key_text, alpha256(role::listCount.alpha));
         right = std::min(px(tk.x), right - (w + 63) / 64) - pad;
         if (focus_code() == Toggle)
-            border(c, px_rect(tk), px(tok::focus_border), kWhite, alpha256(tok::alpha_full));
+            border(c, px_rect(tk), px(tok::focus_border), p.key_text, alpha256(tok::alpha_full));
     }
-    std::string shown = text_;
-    if (password() && hidden_) {
-        shown.clear();
+    std::string dots;
+    if (password() && hidden_)
         for (char ch : text_)
             if (((unsigned char)ch & 0xC0) != 0x80)
-                shown += "\xE2\x80\xA2";
-    }
+                dots += "\xE2\x80\xA2";
+    const std::string& shown = password() && hidden_ ? dots : text_;
     int cw = px(tok::kb_cursorW);
     int w = shown.empty() ? 0 : f.width64(ts, shown.c_str());
     int left = x0 + pad;
@@ -702,29 +736,32 @@ void Keyboard::draw_field(Canvas& c, Fonts& f, bool bare)
     Rect clip{left, y0, right, y1};
     const std::string& hint = req_.hint.empty() ? req_.title : req_.hint;
     if (shown.empty())
-        draw_clipped(c, f, ts, hint, (left + cw + px(tok::qpGutter)) * 64, base, alpha256(tok::alpha_low), clip);
+        draw_clipped(c, f, ts, hint, (left + cw + px(tok::qpGutter)) * 64, base, alpha256(tok::alpha_low), clip, {},
+                     p.dim);
     else
-        draw_clipped(c, f, ts, shown, x64, base, alpha256(tok::alpha_full), clip);
+        draw_clipped(c, f, ts, shown, x64, base, alpha256(tok::alpha_full), clip, {}, p.key_text);
     int cx = (x64 + w) / 64;
-    c.fill({cx, box_top, cx + cw, box_top + f.ascent(ts.px) + f.descent(ts.px)}, accent());
+    c.fill({cx, box_top, cx + cw, box_top + f.ascent(ts.px) + f.descent(ts.px)}, p.accent);
 }
 
 void Keyboard::draw_petal(Canvas& c, Fonts& f, const std::vector<Cell>& cells)
 {
     TextStyle gs = role::letterGlyph.style();
     gs.tcase = Case::Mixed;
+    KbPalette p = colors();
+    bool ring = !pal_on_ && accent_off();
     int g = px(tok::qpGutter);
     for (const Cell& cell : cells) {
         Rect r = px_rect(cell.k);
-        c.fill({r.x0 - g, r.y0 - g, r.x1 + g, r.y1 + g}, tok::color_bgElevated);
+        c.fill({r.x0 - g, r.y0 - g, r.x1 + g, r.y1 + g}, p.ground);
     }
     for (const Cell& cell : cells) {
         Rect r = px_rect(cell.k);
         bool pick = cell.d == pick_;
-        c.fill(r, pick ? (accent_off() ? tok::color_bg : accent()) : tok::color_tilePressed);
-        if (pick && accent_off())
+        c.fill(r, pick ? (ring ? tok::color_bg : p.accent) : p.key_pressed);
+        if (pick && ring)
             border(c, r, px(tok::letterTileBorderFocused), kWhite, alpha256(tok::alpha_full));
-        centered(c, f, gs, utf8(cell.ch), r, kWhite, alpha256(role::letterGlyph.alpha));
+        centered(c, f, gs, utf8(cell.ch), r, pick ? p.pick_text : p.key_text, alpha256(role::letterGlyph.alpha));
     }
 }
 
@@ -732,7 +769,7 @@ void Keyboard::render(Canvas& c, Fonts& f, bool under, bool toast)
 {
     Scope scope(Fit::Kept, "kbd");
     c.set_clip(kScreen);
-    c.fill(kScreen, tok::color_bgElevated);
+    c.fill(kScreen, colors().ground);
     draw_field(c, f, under || toast);
     std::vector<Cell> cells = under ? std::vector<Cell>() : petal_cells();
     for (const Key& k : keys()) {

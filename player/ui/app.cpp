@@ -10088,10 +10088,16 @@ bool App::overlay_settle(int64_t now)
 {
     over_moving_ = false;
     if (over_closing_) {
-        bool jump = over_ == Over::Jump;
+        bool jump = over_ == Over::Jump, kbd = over_ == Over::Keyboard;
         over_ = Over::None;
         over_closing_ = rise_tag_ = lift_owed_ = hold_drawn_ = false;
         lift_band_ = {};
+        if (kbd && !kbd_.active() && kbd_.request().kind == KbKind::Password) {
+            kbd_.wipe();
+            Canvas lc = layer_canvas(layer_[1]);
+            lc.set_clip(kScreen);
+            lc.fill(kScreen, tok::color_bgElevated);
+        }
         if (jump)
             albcol_settle();
         else
@@ -10182,7 +10188,7 @@ void App::resume_keyboard()
 
 void App::close_keyboard(int64_t now)
 {
-    kbd_.close();
+    kbd_.close(true);
     close_overlay(now);
 }
 
@@ -11346,7 +11352,7 @@ void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
 
 void App::auto_power_off(const char* why)
 {
-    kbd_.close();
+    kbd_.close(over_ == Over::Keyboard);
     if (over_ == Over::Keyboard)
         close_overlay(now_);
     log_info("funeos: %s, power off\n", why);

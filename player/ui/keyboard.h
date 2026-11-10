@@ -26,6 +26,10 @@ struct KbRequest {
     std::function<std::string(const std::string&)> validate;
 };
 
+struct KbPalette {
+    uint32_t ground, key, key_pressed, key_text, dim, field, accent, pick_text;
+};
+
 KbDir kb_dir(fx dx, fx dy);
 enum KbPage : int { KbLetters, KbKana, KbSymbols };
 
@@ -43,8 +47,12 @@ public:
     };
 
     void open(KbRequest r);
-    void close();
+    void close(bool held = false);
+    void wipe();
     void set_canvas(fx w, fx h);
+    void set_live_done(bool on) { live_done_ = on; }
+    void set_kana(bool on) { kana_on_ = on; }
+    void set_palette(const KbPalette* p);
     bool active() const { return open_; }
     const KbRequest& request() const { return req_; }
     const std::string& text() const { return text_; }
@@ -83,7 +91,8 @@ public:
 private:
     fx bottom_ = tok::canvasH, lift_ = 0;
     fx canvas_w_ = tok::canvasW, canvas_h_ = tok::canvasH;
-    bool canvas_set_ = false;
+    bool canvas_set_ = false, live_done_ = false, kana_on_ = true, pal_on_ = false;
+    KbPalette pal_{};
     struct Grid {
         fx x, y, kw, kh;
     };
@@ -99,6 +108,8 @@ private:
     void type(uint32_t c);
     void mark();
     bool kana() const { return page_ == KbKana; }
+    bool page_pair() const { return password() || !kana_on_; }
+    KbPalette colors() const;
     void erase();
     Act press(int code, int64_t now);
     Act accept(int64_t now);

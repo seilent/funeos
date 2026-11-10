@@ -164,6 +164,7 @@ public:
     void host_volume(int n);
     bool hosted_volume() const { return host_ != nullptr; }
     void step_volume(int detents, int64_t now);
+    int percent_after(int detents) const;
     void set_volume(int v, int64_t now, bool dac = false);
     void set_number(int p, int64_t now);
     void set_volume_step(int pct) { step_pct_ = pct; }
@@ -309,6 +310,7 @@ public:
 
 private:
     void host_step(int n, bool up, int64_t now);
+    int curve_target(int num, int vol, int detents) const;
     struct Held {
         enum Kind : uint8_t {
             Pause, Resume, Yield, Next, Prev, Add, Shuffle, ShuffleTo, Cycle, RepeatTo, Drop, Unorigin

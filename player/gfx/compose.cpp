@@ -1230,7 +1230,7 @@ void cover_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const 
     if constexpr (std::is_same_v<L, Rot>) {
         for (int x = xa; x < xb; x++) {
             size_t col = (size_t)(layer.w - 1 - sx[x]) * layer.stride;
-            const T* l = layer.px + col;
+            const T* l = mask ? nullptr : layer.px + col;
             const uint8_t* m = mask ? mask + col : nullptr;
             T* row = dst.mem_row(dst.w - 1 - x);
             for (int y = ya; y < yb; y++)
@@ -1239,7 +1239,7 @@ void cover_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const 
     } else {
         for (int y = ya; y < yb; y++) {
             size_t at = layer.index(0, sy[y]);
-            const T* l = layer.px + at;
+            const T* l = mask ? nullptr : layer.px + at;
             const uint8_t* m = mask ? mask + at : nullptr;
             T* d = dst.row(y);
             for (int x = xa; x < xb; x++)
@@ -2153,9 +2153,7 @@ bool span_bends(int64_t dw, int64_t w0, int64_t w1, int ua, int va, int ub, int 
     return 16 * s * d > kHomBend * w;
 }
 
-}
-
-int homography_span(const HomographyFx& h, int y, int x0, int n, int* u, int* v)
+template <class Piece> int hom_pieces(const HomographyFx& h, int y, int x0, int n, Piece&& piece)
 {
     const int64_t* m = h.m;
     int64_t yy = 2 * (int64_t)y + 1, xx = 2 * (int64_t)x0 + 1;
@@ -2172,14 +2170,11 @@ int homography_span(const HomographyFx& h, int y, int x0, int n, int* u, int* v)
         if (span_bends(m[6], W, W2, ua, va, ub, vb)) {
             int um, vm, k0 = std::min(kHalfSpan, k);
             homography_at(U + m[0] * kHomSpan, V + m[3] * kHomSpan, W + m[6] * kHomSpan, um, vm);
-            span_lerp(u + i, ua, um, k0, kHomShift - 1);
-            span_lerp(v + i, va, vm, k0, kHomShift - 1);
-            span_lerp(u + i + k0, um, ub, k - k0, kHomShift - 1);
-            span_lerp(v + i + k0, vm, vb, k - k0, kHomShift - 1);
+            piece(i, k0, ua, va, um, vm, kHomShift - 1);
+            piece(i + k0, k - k0, um, vm, ub, vb, kHomShift - 1);
             splits++;
         } else {
-            span_lerp(u + i, ua, ub, k, kHomShift);
-            span_lerp(v + i, va, vb, k, kHomShift);
+            piece(i, k, ua, va, ub, vb, kHomShift);
         }
         U = U2;
         V = V2;
@@ -2190,6 +2185,16 @@ int homography_span(const HomographyFx& h, int y, int x0, int n, int* u, int* v)
     return splits;
 }
 
+}
+
+int homography_span(const HomographyFx& h, int y, int x0, int n, int* u, int* v)
+{
+    return hom_pieces(h, y, x0, n, [&](int i, int k, int ua, int va, int ub, int vb, int shift) {
+        span_lerp(u + i, ua, ub, k, shift);
+        span_lerp(v + i, va, vb, k, shift);
+    });
+}
+
 namespace {
 
 template <bool Green, class F, class L>
@@ -2198,66 +2203,122 @@ void homography_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const Sur
 {
     using T = typename F::T;
     auto green = [](T v) -> uint32_t { return F::unpack(v) >> 8 & 0xFF; };
-    auto tap = [&](int x, int y) -> uint32_t {
-        if (x < p.x0 || x >= p.x1 || y < p.y0 || y >= p.y1)
-            return 0;
+    auto at = [&](int x, int y) -> uint32_t {
         if constexpr (Green)
             return green(layer.row(y)[x]);
         else
             return mask[layer.index(x, y)];
     };
-    T c = F::pack(color);
-    int ax = b.x0 & ~(kHomSpan - 1), n = b.x1 - ax;
+    auto tap = [&](int x, int y) -> uint32_t {
+        if (x < p.x0 || x >= p.x1 || y < p.y0 || y >= p.y1)
+            return 0;
+        return at(x, y);
+    };
     size_t rs = layer.index(0, 1) - layer.index(0, 0);
-    Taps us(n), vs(n);
-    for (int y = b.y0; y < b.y1; y++) {
-        homography_span(hf, y, ax, n, &us[0], &vs[0]);
-        T* row = dst.row(y) + ax;
-        for (int i = b.x0 - ax; i < n; i++) {
-            int cov;
-            if (nearest) {
-                cov = (int)tap(us[i] >> 16, vs[i] >> 16);
-            } else {
-                int uu = us[i] - 32768, vv = vs[i] - 32768, si = uu >> 16, sj = vv >> 16;
-                if (si < p.x0 - 1 || si >= p.x1 || sj < p.y0 - 1 || sj >= p.y1)
-                    continue;
-                uint32_t c00, c10, c01, c11;
-                if (si >= p.x0 && si + 1 < p.x1 && sj >= p.y0 && sj + 1 < p.y1) {
-                    if constexpr (Green) {
-                        const T* r0 = layer.row(sj) + si;
-                        const T* r1 = layer.row(sj + 1) + si;
-                        c00 = green(r0[0]);
-                        c10 = green(r0[1]);
-                        c01 = green(r1[0]);
-                        c11 = green(r1[1]);
-                    } else {
-                        const uint8_t* m0 = mask + layer.index(si, sj);
-                        c00 = m0[0];
-                        c10 = m0[1];
-                        c01 = m0[rs];
-                        c11 = m0[rs + 1];
-                    }
-                } else {
-                    c00 = tap(si, sj);
-                    c10 = tap(si + 1, sj);
-                    c01 = tap(si, sj + 1);
-                    c11 = tap(si + 1, sj + 1);
-                }
-                if (!(c00 | c10 | c01 | c11))
-                    continue;
-                uint32_t fu = ((uint32_t)(uu & 0xFFFF) + 8) >> 4, fv = ((uint32_t)(vv & 0xFFFF) + 8) >> 4;
-                cov = (int)(((c00 * (4096 - fu) + c10 * fu) * (4096 - fv) + (c01 * (4096 - fu) + c11 * fu) * fv +
-                             (1u << 23)) >>
-                            24);
-            }
-            if (!cov)
-                continue;
-            int aa = (cov + 1) * a >> 8;
-            if constexpr (std::is_same_v<F, R565>)
-                row[i] = motion ? lerp565(row[i], c, alpha5(aa)) : blend565(row[i], c, aa);
-            else
-                row[i] = F::blend(row[i], c, aa);
+    auto quad = [&](int si, int sj, uint32_t* q) {
+        if constexpr (Green) {
+            const T* r0 = layer.row(sj) + si;
+            const T* r1 = layer.row(sj + 1) + si;
+            q[0] = green(r0[0]);
+            q[1] = green(r0[1]);
+            q[2] = green(r1[0]);
+            q[3] = green(r1[1]);
+        } else {
+            const uint8_t* m0 = mask + layer.index(si, sj);
+            q[0] = m0[0];
+            q[1] = m0[1];
+            q[2] = m0[rs];
+            q[3] = m0[rs + 1];
         }
+    };
+    auto mix = [](const uint32_t* q, int uu, int vv) -> int {
+        uint32_t fu = ((uint32_t)(uu & 0xFFFF) + 8) >> 4, fv = ((uint32_t)(vv & 0xFFFF) + 8) >> 4;
+        uint32_t top = (q[0] << 12) + (q[1] - q[0]) * fu, bot = (q[2] << 12) + (q[3] - q[2]) * fu;
+        return (int)(((top << 12) + (bot - top) * fv + (1u << 23)) >> 24);
+    };
+    T c = F::pack(color);
+    int ka[256];
+    for (int m = 0; m < 256; m++) {
+        int aa = (m + 1) * a >> 8;
+        ka[m] = std::is_same_v<F, R565> && motion ? alpha5(aa) : aa;
+    }
+    auto put = [&](T& d, int cov) {
+        if constexpr (std::is_same_v<F, R565>)
+            d = motion ? lerp565(d, c, ka[cov]) : blend565(d, c, ka[cov]);
+        else
+            d = F::blend(d, c, ka[cov]);
+    };
+    auto near_in = [&](T& d, int u, int v) {
+        if (int cov = (int)at(u >> 16, v >> 16))
+            put(d, cov);
+    };
+    auto near_edge = [&](T& d, int u, int v) {
+        if (int cov = (int)tap(u >> 16, v >> 16))
+            put(d, cov);
+    };
+    auto near_fits = [&](int u0, int u1, int v0, int v1) {
+        return u0 >> 16 >= p.x0 && u1 >> 16 < p.x1 && v0 >> 16 >= p.y0 && v1 >> 16 < p.y1;
+    };
+    auto lin_in = [&](T& d, int u, int v) {
+        int uu = u - 32768, vv = v - 32768;
+        uint32_t q[4];
+        quad(uu >> 16, vv >> 16, q);
+        if (!(q[0] | q[1] | q[2] | q[3]))
+            return;
+        if (int cov = mix(q, uu, vv))
+            put(d, cov);
+    };
+    auto lin_edge = [&](T& d, int u, int v) {
+        int uu = u - 32768, vv = v - 32768, si = uu >> 16, sj = vv >> 16;
+        if (si < p.x0 - 1 || si >= p.x1 || sj < p.y0 - 1 || sj >= p.y1)
+            return;
+        uint32_t q[4];
+        if (si >= p.x0 && si + 1 < p.x1 && sj >= p.y0 && sj + 1 < p.y1) {
+            quad(si, sj, q);
+        } else {
+            q[0] = tap(si, sj);
+            q[1] = tap(si + 1, sj);
+            q[2] = tap(si, sj + 1);
+            q[3] = tap(si + 1, sj + 1);
+        }
+        if (!(q[0] | q[1] | q[2] | q[3]))
+            return;
+        if (int cov = mix(q, uu, vv))
+            put(d, cov);
+    };
+    auto lin_fits = [&](int u0, int u1, int v0, int v1) {
+        return (u0 - 32768) >> 16 >= p.x0 && ((u1 - 32768) >> 16) + 1 < p.x1 && (v0 - 32768) >> 16 >= p.y0 &&
+               ((v1 - 32768) >> 16) + 1 < p.y1;
+    };
+    int ax = b.x0 & ~(kHomSpan - 1), n = b.x1 - ax, lo = b.x0 - ax;
+    auto hom_row = [&](int y, auto&& in, auto&& edge, auto&& fits) {
+        T* row = dst.row(y) + ax;
+        hom_pieces(hf, y, ax, n, [&](int i, int k, int ua, int va, int ub, int vb, int s) {
+            int j = std::max(0, lo - i);
+            if (j >= k)
+                return;
+            T* d = row + i;
+            int64_t du = (int64_t)ub - ua, dv = (int64_t)vb - va;
+            if (du <= -kSpanFit || du >= kSpanFit || dv <= -kSpanFit || dv >= kSpanFit) {
+                for (; j < k; j++)
+                    edge(d[j], ua + (int)((du * j) >> s), va + (int)((dv * j) >> s));
+                return;
+            }
+            int su = (int)du, sv = (int)dv, au = su * j, av = sv * j;
+            if (fits(std::min(ua, ub), std::max(ua, ub), std::min(va, vb), std::max(va, vb))) {
+                for (; j < k; j++, au += su, av += sv)
+                    in(d[j], ua + (au >> s), va + (av >> s));
+            } else {
+                for (; j < k; j++, au += su, av += sv)
+                    edge(d[j], ua + (au >> s), va + (av >> s));
+            }
+        });
+    };
+    for (int y = b.y0; y < b.y1; y++) {
+        if (nearest)
+            hom_row(y, near_in, near_edge, near_fits);
+        else
+            hom_row(y, lin_in, lin_edge, lin_fits);
     }
 }
 

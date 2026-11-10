@@ -9,6 +9,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
+#include "frame.h"
 #include "list.h"
 #include "tokens.h"
 
@@ -37,34 +38,64 @@ public:
         int64_t ms = 0, dur = 0;
         uint32_t track = 0;
     };
+    struct Line {
+        fx a = 0, dx = 0;
+    };
     struct Look {
         fx group = kOne, k = kOne, size = kOne, number = kOne, exit = kOne, text = kOne, text_dx = 0, scrim = kOne;
+        fx exit_glow = 0, press = 0;
+        Line line[2], old[2];
+        bool cross = false;
     };
+    enum Part {
+        PNumber,
+        PPlus,
+        PPrev,
+        PNext,
+        PRing,
+        PPlay,
+        PPause,
+        PDisc,
+        PGlowPrev,
+        PGlowRing,
+        PGlowNext,
+        PGlowPlus,
+        PGlowMinus,
+        PReadout,
+        PMinus,
+        PLabel,
+        PExit,
+        PArtist,
+        PTitle,
+        POldArtist,
+        POldTitle,
+        PExitGlow,
+        PNumLo,
+        PNumHi,
+        PNumLo2,
+        PNumHi2,
+        kParts
+    };
+    static constexpr int kPlateParts = PExit;
 
-    void show(int64_t now, int percent, bool playing, const std::string& artist, const std::string& title,
-              bool step = false);
+    void show(int64_t now, int percent, bool playing, const std::string& artist, const std::string& title);
     void dismiss()
     {
         fade_at_ = close_at_ = press_up_ = -1;
         press_ = None;
-        for (Coverage& cv : glow_)
-            cv = Coverage{};
+        exit_press_.reset();
+        release();
         shown_ = false;
         tilt_ = false;
         up_at_ = -1;
         drop_touch();
-    }
-    void invalidate()
-    {
-        num_dirty_ = true;
-        built_ = false;
     }
     bool set_track(bool playing, const std::string& artist, const std::string& title, int64_t now = -1);
     static int text_top(Fonts& f);
     void hide(int64_t now);
     bool visible(int64_t now) const
     {
-        return shown_ && !(close_at_ >= 0 && now >= close_at_ + ms_of(tok::motion_volumeTouchClose)) &&
+        return shown_ && !(close_at_ >= 0 && now >= close_at_ + close_ms()) &&
                !(fade_at_ >= 0 &&
                  now >= fade_at_ + ms_of(tok::motion_volumeRestSlow) + ms_of(tok::motion_volumeScrimOut));
     }
@@ -76,13 +107,33 @@ public:
     bool moving(int64_t now) const;
     int64_t wake_at(int64_t now) const;
     fx opacity(int64_t now) const;
-    void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, uint8_t* mask, const Surface& dst,
-                 int64_t now);
+    void prepare(Fonts& f, GlyphCache& g, int percent, bool playing, const std::string& artist,
+                 const std::string& title, int64_t now);
+    bool prepared(int percent, const std::string& artist, const std::string& title, bool faces) const;
+    void step(Fonts& f, GlyphCache& g, int64_t now);
+    void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now);
+    void ops(Frame& fr, int64_t now, uint16_t first) const;
+    void drawn(int64_t now);
+    bool part(int i, Surface& s, const uint8_t*& mask, Rect& r) const;
+    uint32_t builds() const { return builds_; }
+    int artist_base() const { return artist_base_; }
+    int title_base() const { return title_base_; }
+    uint32_t part_version(int i) const { return i >= 0 && i < kParts ? part_[i].ver : 0; }
+    size_t part_bytes() const;
+    long plate_ink() const;
     static void warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out);
     static void icons(std::vector<Icon>& out);
     int hit(fx x, fx y, fx k = kOne, fx size = kOne) const;
     Act event(const Event& in, int64_t now, int percent, const Pos& at);
     void set_step(int pct) { step_ = pct; }
+    void set_near(int below, int above, int below2, int above2)
+    {
+        near_[0] = below;
+        near_[1] = above;
+        near_[2] = below2;
+        near_[3] = above2;
+    }
+    int part_value(int i) const { return i >= 0 && i < kParts ? part_[i].value : -1; }
     int number() const { return to_; }
     void took(int percent) { keep_ = percent; }
     void anchor(int percent);
@@ -95,10 +146,16 @@ public:
     bool held() const { return held_; }
     void release()
     {
-        for (Coverage& cv : glow_)
-            cv = Coverage{};
+        part_[POldArtist] = PartBuf{};
+        part_[POldTitle] = PartBuf{};
     }
-    size_t glow_bytes() const { return glow_[0].rot.size() + glow_[1].rot.size() + glow_[2].rot.size(); }
+    size_t glow_bytes() const
+    {
+        size_t n = 0;
+        for (int i : {PGlowPrev, PGlowRing, PGlowNext, PGlowPlus, PGlowMinus})
+            n += part_[i].cov.size();
+        return n;
+    }
     bool playing() const { return playing_; }
     bool exit_lit() const { return exit_lit_; }
     bool owns() const { return own_; }
@@ -109,20 +166,43 @@ public:
     int keep() const { return own_ && drag_ == Drag::Volume ? keep_ : -1; }
     enum Box { BExit, BNumber, BPlus, BRow, BMinus, BLabel, BArtist, BTitle, kBoxes };
     fx tilt_k(int64_t now) const;
+    void tilt_frame(int64_t now);
     void tilt(int64_t now, double& rx, double& ry, double& depth) const;
     void plate(fx k, double* h) const;
-    Rect box(int i) const { return i >= 0 && i < kBoxes ? box_[i] : Rect{}; }
-    Rect readout_box() const { return read_; }
+    static double eye_px();
+    Rect box(int i) const;
+    Rect readout_box() const { return seeking_ ? part_[PReadout].r : Rect{}; }
     bool plate_moved() const { return plate_moved_; }
-    bool plate_nearest() const { return near_drawn_; }
 #ifndef FD_ALSA
     void shot_seek(int64_t to, int64_t dur);
-    void shot_tilt(double rx, double ry, double depth);
+    void shot_tilt(double rx, double ry);
 #endif
 
 private:
     enum class Drag : uint8_t { Tap, Volume, Seek, Off };
+    enum class Up : uint8_t { Held, Acted, Idle, Cancelled };
+    struct PartBuf {
+        std::vector<uint8_t> cov;
+        int w = 0, h = 0, value = -1;
+        Rect r;
+        uint32_t ver = 0;
+        bool owed = false;
+    };
     static constexpr int64_t ms_of(fx t) { return t >> kFxBits; }
+public:
+    static int64_t close_ms()
+    {
+        return std::max(ms_of(tok::motion_volumeTouchClose),
+                        ms_of(tok::motion_volumeTouchScrim) - ms_of(tok::motion_volumeTouchScrimLead));
+    }
+    static int64_t cross_ms()
+    {
+        return std::max({ms_of(tok::motion_volumeTextOutFade), ms_of(tok::motion_volumeTextOut),
+                         ms_of(tok::motion_volumeTextInAt) +
+                             std::max(ms_of(tok::motion_volumeTextIn), ms_of(tok::motion_volumeTextInFade))});
+    }
+
+private:
     int64_t end_at() const { return in_at_ + ms_of(tok::motion_volumeOpenEnd); }
     int64_t number_at() const
     {
@@ -142,42 +222,61 @@ private:
     fx scrim_k(int64_t now) const;
     fx number_k(int64_t now) const;
     void revive(int64_t now);
-    static int number_right64();
+    static int number_room64();
     static TextStyle number_style(Fonts& f, const std::string& num);
     static void number_place(Fonts& f, const TextStyle& ns, const std::string& num, int& x64, int& base);
-    static TextStyle label_style(int& top);
+    static TextStyle label_style(int& base);
     static int text_right();
     static int pause_px();
-    fx pop(int64_t now) const;
+    static int play_px();
+    static std::string number_text(int percent) { return (percent < 10 ? "0" : "") + std::to_string(percent); }
     Act slide(const Event& e, int percent, const Pos& at);
     void tilt_at(fx x, fx y);
-    void tilt_up(int64_t now)
+    void tilt_up(int64_t now, bool tap)
     {
-        if (tilt_ && up_at_ < 0)
+        if (tilt_ && up_at_ < 0) {
             up_at_ = now;
+            up_from_ = -1;
+            tilt_tap_ = tap;
+        }
     }
+    int64_t tilt_hold() const { return ms_of(tilt_tap_ ? tok::motion_volumeTiltTapHold : tok::motion_volumeTiltHold); }
     void corners(const double* h, int* out) const;
     bool corners_moved() const;
-    void draw_box(int i, Fonts& f, GlyphCache& g, Canvas& lc, bool fresh);
-    void build_boxes(Fonts& f, GlyphCache& g, const Surface& layer, uint8_t* mask);
-    void build_glows(GlyphCache& g);
+    template <class D> void build_part(int i, Rect r, D draw);
+    void build_glyph(int i, const Coverage& cv, int cx, int cy);
+    void build_exit_glow(Fonts& f);
+    void build_value(int i, Fonts& f, int value);
+    void near_values(int percent, int* out) const;
+    void numbers(Fonts& f, bool spare);
+    void cross_lines(int64_t c, Line* line, Line* old) const;
+    void look_key(const Look& l, int* out) const;
+    void build_text(int i, Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, Rect keep);
+    static void line_bases(Fonts& f, int& artist, int& title);
+    void place_lines(Fonts& f, int& artist, int& title, bool& owed) const;
+    void build_line(int i, Fonts& f, const std::string& s);
+    void build_readout(Fonts& f);
+    void build(Fonts& f, GlyphCache& g, bool spare);
     fx press_k(int64_t now) const;
-    void draw_plate(Fonts& f, GlyphCache& g, const Surface& layer, uint8_t* mask, const Surface& dst, const Look& l,
-                    fx k, fx s, int64_t now);
+    int part_alpha(int i, const Look& l, fx pk) const;
+    void anchor_of(int i, int& ax, int& ay) const;
+    Xform flat_xform(int i, const Look& l) const;
+    void draw_flat(const Surface& dst, int i, const Xform& xf, int a, Rect clip) const;
+    Rect line_clip(const Look& l) const;
+    template <class F> void each_line(const Look& l, F fn) const;
+    int64_t press_end() const;
     bool shown_ = false;
     int percent_ = 0;
     bool playing_ = false;
     std::string artist_, title_;
-    int64_t in_at_ = 0, pop_at_ = 0, fade_at_ = -1, chg_at_ = -1, close_at_ = -1, back_at_ = -1, held_at_ = -1,
-            num_shift_ = 0, cross_at_ = -1;
+    int64_t in_at_ = 0, fade_at_ = -1, chg_at_ = -1, close_at_ = -1, back_at_ = -1, held_at_ = -1, num_shift_ = 0,
+            cross_at_ = -1;
     fx back_from_ = kOne, scrim_from_ = kOne, close_from_ = kOne, close_scrim_ = kOne, num_from_ = kOne, close_k_ = kOne,
        close_size_ = kOne;
-    bool at_rest_ = false;
-    std::string cross_artist_, cross_title_;
-    int drawn_look_[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
-    bool num_dirty_ = true;
-    Rect num_rect_;
-    fx drawn_pop_ = -1;
+    bool at_rest_ = false, cross_swap_ = false;
+    static constexpr int kLookKey = 18;
+    int drawn_look_[kLookKey] = {};
+    Line out_from_[2] = {{kOne, 0}, {kOne, 0}};
     bool held_ = false, own_ = false, drop_ = false, row_ = false, seeking_ = false, exit_lit_ = false;
     Drag drag_ = Drag::Tap;
     int hit_ = None, from_ = 0, to_ = 0, keep_ = -1, label_px_ = 0, step_ = (int)(tok::volume_stepDefault >> kFxBits);
@@ -185,18 +284,22 @@ private:
     int64_t seek_to_ = 0;
     Pos at_;
     std::string readout_;
-    bool tilt_ = false, built_ = false, row_playing_ = false, row_seeking_ = false, plate_moved_ = false,
-         plated_ = false, near_drawn_ = false;
-    double rx_ = 0, ry_ = 0, depth_ = 0;
-    int64_t up_at_ = -1, moved_at_ = 0;
+    bool tilt_ = false, tilt_tap_ = false, built_ = false, plate_moved_ = false;
+    double rx_ = 0, ry_ = 0;
+    int64_t up_at_ = -1, up_from_ = -1, tilt_down_ = -1;
     fx tx_ = 0, ty_ = 0, drawn_tx_ = 0, drawn_ty_ = 0, drawn_k_ = 0;
-    Rect box_[kBoxes], row_ink_[2], read_, part_[3];
-    Coverage glow_[3];
-    int press_ = None, row_press_ = None;
+    PartBuf part_[kParts];
+    Press exit_press_;
+    int press_ = None;
     int64_t press_up_ = -1;
-    fx drawn_pk_ = 0;
+    Up press_end_ = Up::Held;
     int corner_[kBoxes * 8] = {};
-    std::string row_readout_, box_artist_, box_title_;
+    uint32_t ver_seq_ = 0, builds_ = 0;
+    int near_[4] = {-1, -1, -1, -1};
+    int artist_base_ = 0, title_base_ = 0;
+    bool lift_set_ = false, lift_ready_ = false;
+    std::string lift_for_, lift_artist_;
+    std::string part_readout_, part_artist_, part_title_;
 };
 
 class AdjustHud {
@@ -207,9 +310,10 @@ public:
         bool operator==(const Col& o) const { return num == o.num && label == o.label && up == o.up && down == o.down; }
     };
     enum Hit { None = -1, Exit, Up0, Down0, Up1, Down1 };
+    enum Part { AExit, APlus0, AMinus0, ALabel0, ANum0, APlus1, AMinus1, ALabel1, ANum1, ALine1, ALine2, kAdjParts };
 
     void open(int64_t now, std::vector<Col> cols, const std::string& line1, const std::string& line2);
-    void set(int64_t now, std::vector<Col> cols, const std::string& line2);
+    void set(std::vector<Col> cols, const std::string& line2);
     void hide(int64_t now)
     {
         if (hide_at_ < 0)
@@ -219,6 +323,9 @@ public:
     {
         shown_ = false;
         hide_at_ = -1;
+        dirty_ = true;
+        for (AdjPart& p : parts_)
+            p = AdjPart{};
     }
     bool shown() const { return shown_; }
     bool closing() const { return hide_at_ >= 0; }
@@ -231,18 +338,35 @@ public:
     const std::vector<Col>& cols() const { return cols_; }
     const std::string& line2() const { return line2_; }
     void invalidate() { dirty_ = true; }
-    void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& layer, uint8_t* mask, const Surface& dst,
-                 int64_t now);
+    void step(Fonts& f, GlyphCache& g);
+    void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now);
+    void ops(Frame& fr, int64_t now, uint16_t first) const;
+    bool part(int i, Surface& s, const uint8_t*& mask, Rect& r) const;
+    uint32_t part_version(int i) const { return i >= 0 && i < kAdjParts ? parts_[i].ver : 0; }
 
 private:
+    struct Legs {
+        fx scrim = 0, number = 0, exit = 0, group = 0, text = 0, text_dx = 0;
+    };
+    struct AdjPart {
+        std::vector<uint8_t> cov;
+        int w = 0, h = 0;
+        Rect r;
+        uint32_t ver = 0;
+        std::string key;
+        bool owed = false;
+    };
     static int fade_ms();
-    fx opacity(int64_t now) const;
+    Legs legs(int64_t now) const;
+    int alpha_of(int i, const Legs& o) const;
     int col_x(int i) const;
     bool shown_ = false, dirty_ = true;
     std::vector<Col> cols_;
     std::string line1_, line2_;
-    int64_t in_at_ = 0, hide_at_ = -1, pop_at_[2] = {-1, -1};
+    int64_t in_at_ = 0, hide_at_ = -1;
     Rect num_rect_[2];
+    AdjPart parts_[kAdjParts];
+    uint32_t ver_seq_ = 0;
 };
 
 class Toast {
@@ -314,20 +438,22 @@ public:
     bool text_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit);
     static int height_max();
     static void warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out);
+    static int out_ms();
 
 private:
     enum Phase { Hidden, In, Hold, Out };
     Phase phase(int64_t now) const;
-    fx eased(int64_t now) const;
+    fx pos(int64_t now) const;
+    fx fade(int64_t now) const;
     int in_ms() const;
     fx surface() const;
     int surface_px() const;
     int strip_y(fx e) const;
 
     Phase phase_ = Hidden;
-    fx drawn_e_ = -1;
+    fx drawn_e_ = -1, drawn_f_ = -1;
     int64_t in_at_ = 0;
-    fx in_from_ = 0;
+    fx in_from_ = 0, fade_from_ = 0;
     int64_t hold_at_ = 0;
     std::string artist_, title_;
     bool track_ = false, target_ = false, changed_ = false;
@@ -347,7 +473,12 @@ public:
     bool moving(int64_t now) const;
     int64_t wake_at(int64_t now) const;
     fx eased(int64_t now) const;
-    void drawn(int64_t now) { drawn_ = eased(now); }
+    fx fade(int64_t now) const;
+    void drawn(int64_t now)
+    {
+        drawn_ = eased(now);
+        drawn_f_ = fade(now);
+    }
 
 private:
     enum Phase { Hidden, In, Hold, Out };
@@ -355,7 +486,7 @@ private:
 
     Phase phase_ = Hidden;
     int64_t in_at_ = 0, hold_at_ = 0, out_at_ = -1;
-    fx in_from_ = 0, out_from_ = kOne, drawn_ = -1;
+    fx in_from_ = 0, fade_from_ = 0, out_from_ = kOne, fade_out_ = kOne, drawn_ = -1, drawn_f_ = -1;
 };
 
 }

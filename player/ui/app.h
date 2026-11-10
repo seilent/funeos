@@ -261,6 +261,22 @@ public:
     bool row_sheet() const { return over_ == Over::Sheet && rows_open(); }
     const AdjustHud& adjust() const { return adj_hud_; }
     const VolumeHud& volume_hud() const { return vol_; }
+    const AdjustHud& adjust_hud() const { return adj_hud_; }
+    const FrameScratch& frame_scratch() const { return frame_sc_; }
+    struct HudSrc : FrameSources {
+        const App* app = nullptr;
+        bool adjust = false;
+        bool layer(uint16_t id, LayerRef& r) const override;
+    };
+    void vol_frame(Frame& f, int64_t now, bool track = true);
+    void adjust_frame(Frame& f, int64_t now);
+    HudSrc hud_src(bool adjust) const
+    {
+        HudSrc s;
+        s.app = this;
+        s.adjust = adjust;
+        return s;
+    }
     HistoryPage& history_page() { return history_; }
     EqPage& eq_page() { return eq_; }
     EqPane* eq_pane();
@@ -460,6 +476,7 @@ public:
     void shot_page_owed() { snap_owed_ = true; }
     uint32_t snapshots() const { return snapshots_; }
     uint32_t behind_passes() const { return behind_passes_; }
+    uint32_t behind_rows() const { return behind_rows_; }
     static constexpr uint16_t kMovePivRow = 1, kMoveLeaveGround = 2, kMoveGround = 3, kMoveLeave = 4,
                               kMoveLeaveChrome = 5, kMoveHome = 6, kMoveArrive = 7, kMoveTile = 8, kMoveChrome = 9,
                               kMoveWord = 10, kMoveZoom = 11, kMoveLeaveWord = 12, kMoveFade = 13, kMoveLeaveLine = 15,
@@ -1530,6 +1547,9 @@ private:
     bool saver_np_ops(Frame& f, int64_t now);
     bool saver_np_frame(int64_t now, Presenter& p);
     void saver_np_draw(Canvas& c, const Frame& f, int64_t now);
+    void vol_prep(int64_t now);
+    bool vol_track(int64_t now);
+    void hud_page(Frame& f, const char* label);
     int64_t wake_end() const;
     void wake_land();
     bool wake_input(const Event& e);
@@ -1604,6 +1624,11 @@ private:
     {
         return phase_ == Phase::Np && !po_ && !storage_ && !saver_.shown() && !lock_shown_ && !kbd_.active() &&
                !boot_logo_shown();
+    }
+    int64_t np_sec() const
+    {
+        int64_t p = saver_position();
+        return p < 0 ? -1 : p / 1000;
     }
     bool vol_ready() const
     {
@@ -2339,7 +2364,8 @@ private:
     bool full_ = true;
     bool page_full_ = true;
     bool background_ = false, mini_ = false, mini_hide_ = false, mini_close_ = false, mini_down_ = false;
-    fx layer_k_ = kOne;
+    Press mini_press_;
+    PressGlow mini_glow_;
     int keep_pick_ = 0;
     std::string keep_title_;
     std::vector<StackEntry> stack_;
@@ -2523,10 +2549,10 @@ private:
 #ifdef FD_BOARD_A105
     int saver_gpu_ = 0;
 #endif
-    int64_t np_src_at_ = -1;
+    int64_t np_src_at_ = -1, behind_sec_ = -1;
     int np_src_ = 0, behind_ = -1;
     uint32_t np_src_ground_ = tok::color_bg, np_src_slices_ = 0, np_shifts_ = 0;
-    uint32_t behind_passes_ = 0;
+    uint32_t behind_passes_ = 0, behind_rows_ = 0;
     bool behind_again_ = false;
     uint32_t starts_seen_ = 0, start_key_ = kNone;
     bool start_cut_ = false;
@@ -2972,7 +2998,7 @@ private:
     int64_t status_minute_ = INT64_MIN;
     ClockMode status_mode_ = ClockMode::H24;
     bool status_percent_ = false;
-    int status_volume_ = -1, vol_seen_ = -1;
+    int status_volume_ = -1;
     int64_t battery_at_ = -1;
     std::function<int()> battery_src_;
     int play_state_ = -1;
@@ -3231,7 +3257,9 @@ private:
     int64_t nav_rep_at_ = -1, nav_rep_press_ = -1;
     int64_t motion_at_ = -1, ev_ms_ = -1;
     int motion_seq_ = 0, held_seq_ = 0, touch_seq_ = 0;
-    bool turn_motion_ = false, land_glyphs_ = false, vol_due_ = false, finger_ = false;
+    bool turn_motion_ = false, land_glyphs_ = false, vol_due_ = false, vol_owed_ = false, vol_retry_ = false,
+         finger_ = false;
+    int64_t vol_key_[7] = {-1, -1, -1, -1, -1, -1, -1};
     Shown shown_[kShown];
     int shown_n_ = 0;
     std::vector<Held> held_;

@@ -72,7 +72,6 @@ constexpr const char* kCtlFullScale = "";
 constexpr bool kHasFullScale = false;
 constexpr int kGainDefault = 3;
 constexpr bool kPanNearMove = false;
-constexpr bool kTiltNearMove = false;
 constexpr bool kMipPan = false;
 constexpr bool kWarpPrefetch = true;
 constexpr bool kCpuBoost = false;

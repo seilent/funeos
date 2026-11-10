@@ -303,10 +303,10 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
                         alpha256(role::qpHint.alpha));
     }
     int b = px(tok::focus_border);
-    bool tilted = tilt_shown_, ok = true;
+    bool ok = true;
     art_near_ = false;
     if (presses)
-        tilt_shown_ = tilt_near_ = false;
+        tilt_shown_ = false;
     for (int i = 0; !waiting_ && i < count(); i++) {
         int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i) - off);
         if (y >= kPortraitH || y + side + b <= 0)
@@ -331,7 +331,7 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
             fx k = presses ? tilt_k(now) : 0;
             if (presses)
                 tilt_art_ = k > 0 && art;
-            if (k > 0 && art && draw_tilt(c, *img, i, r, tilted, k))
+            if (k > 0 && art && draw_tilt(c, *img, i, r, k))
                 continue;
             if (presses && tilt_) {
                 tilt_shown_ = true;
@@ -384,7 +384,7 @@ void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest)
     c.blit_bilinear(img, Rect64{r.x0 * 64, r.y0 * 64, r.x1 * 64, r.y1 * 64}, 256);
 }
 
-bool Quickplay::draw_tilt(Canvas& c, const Image& img, int i, Rect r, bool tilted, fx q)
+bool Quickplay::draw_tilt(Canvas& c, const Image& img, int i, Rect r, fx q)
 {
     if constexpr (std::is_same_v<LiveL, Rot>) {
         return false;
@@ -400,12 +400,9 @@ bool Quickplay::draw_tilt(Canvas& c, const Image& img, int i, Rect r, bool tilte
                     t);
         const double fit[9] = {k, 0, (double)r.x0, 0, k, (double)r.y0, 0, 0, 1};
         mat3_mul(t, fit, h);
-        bool moved = !tilted || tilt_x_ != tilt_dx_ || tilt_y_ != tilt_dy_;
-        bool near = board::kTiltNearMove && moved;
         c.fill(r, tok::color_bg);
-        image_homography(img, Rect{0, 0, img.w, img.h}, c.surface(), c.clip().intersect(r), h, near);
+        image_homography(img, Rect{0, 0, img.w, img.h}, c.surface(), c.clip().intersect(r), h, false);
         tilt_shown_ = true;
-        tilt_near_ = near;
         tilt_dx_ = tilt_x_;
         tilt_dy_ = tilt_y_;
         tilt_dk_ = q;
@@ -598,7 +595,7 @@ bool Quickplay::others_moving(int64_t now) const
 
 bool Quickplay::tile_moving(int64_t now) const
 {
-    return press_.stale(now) || tilt_near_ ||
+    return press_.stale(now) ||
            (tilt_ && (tilt_x_ != tilt_dx_ || tilt_y_ != tilt_dy_ || (tilt_art_ && tilt_k(now) != tilt_dk_))) ||
            (tilt_ && tilt_back_ >= 0 && now >= tilt_back_ + (tilt_art_ ? 0 : ms(tok::qpTiltReturn)));
 }

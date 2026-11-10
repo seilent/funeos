@@ -831,24 +831,24 @@ struct PlatePart {
 };
 
 struct PlateSet {
-    double deg = 17.19;
+    double deg = 0;
+    int eye = 0;
     double h[9];
     std::vector<PlatePart> parts;
     std::vector<uint8_t> mask;
-    Rect boxes[8];
-    int alpha[8] = {};
+    static constexpr int kPlate = 8, kFlat = 3;
+    Rect boxes[kPlate + kFlat];
+    int alpha[kPlate + kFlat] = {};
     int area = 0;
 
     PlateSet() : mask((size_t)kPx)
     {
-        int cx = kPortraitW / 2, cy = kPortraitH / 2, persp = px(tok::motion_perspective);
-        double ay = deg * 3.14159265358979323846 / 180, d = persp;
-        const double turn[9] = {d * std::cos(ay), 0, 0, 0, d, 0, -std::sin(ay), 0, d};
-        const double to[9] = {1, 0, -(double)cx, 0, 1, -(double)cy, 0, 0, 1};
-        const double back[9] = {1, 0, (double)cx, 0, 1, (double)cy, 0, 0, 1};
-        double m[9];
-        mat3_mul(turn, to, m);
-        mat3_mul(back, m, h);
+        int cx = kPortraitW / 2, cy = kPortraitH / 2;
+        eye = px(fx_mul(tok::motion_volumeTiltEye, tok::canvasW));
+        TiltPose pose = plate_pose(tok::vol_skipX, tok::vol_ringY - tok::canvasH / 2, tok::vol_tiltReach,
+                                   tok::vol_tilt / 65536.0);
+        deg = std::fabs(pose.ry) * 180 / 3.14159265358979323846;
+        tilt_matrix(pose, 1, cx, cy, eye, h);
         auto text = [](int w, int ht) {
             PlatePart q;
             q.w = std::max(1, w);
@@ -869,9 +869,9 @@ struct PlateSet {
             q.cov = g.rot;
             return q;
         };
-        int lit = 256, dim = alpha256(tok::overlayDim), line = alpha256(fx_mul(tok::overlayDim, kOne * 6 / 10));
-        int ry = px(vol_lay().ring_y), gx = px(tok::overlayGlyphOffset), e = px(tok::vol_exit), nu = px(tok::vol_number);
-        int lb = px(tok::vol_label), pitch = px(tok::overlayTextPitch);
+        int lit = 256, dim = alpha256(tok::overlayDim);
+        int ry = px(tok::vol_ringY), gx = px(tok::overlayGlyphOffset), nu = px(tok::vol_number);
+        int lb = px(tok::vol_label);
         Coverage cv;
         auto add = [&](PlatePart q, int x, int y, int a, int box) {
             q.x = x;
@@ -880,10 +880,7 @@ struct PlateSet {
             q.box = box;
             parts.push_back(std::move(q));
         };
-        add(text(e * 62 * 4 / 100, e * 7 / 10), px(tok::vol_exitX) - e * 124 / 100, px(tok::vol_exitY) - e * 7 / 20,
-            dim, 0);
-        int right = px(tok::canvasW / 2 - tok::vol_plus * 3 / 8 - tok::vol_numberGap);
-        add(text(nu * 110 / 100, nu * 7 / 10), right - nu * 110 / 100, px(tok::vol_numberY) - nu * 7 / 20, lit, 1);
+        add(text(nu * 110 / 100, nu * 7 / 10), px(tok::vol_numberX), px(tok::vol_numberY) - nu * 7 / 20, lit, 1);
         glyph_coverage("plus", px(tok::vol_plus), cv);
         add(glyph(cv), cx - cv.w / 2, px(tok::vol_plusY) - cv.h / 2, lit, 2);
         for (int side : {-1, 1}) {
@@ -895,14 +892,17 @@ struct PlateSet {
         glyph_coverage("pause", px(tok::vol_pause), cv);
         add(glyph(cv), cx - cv.w / 2, ry - cv.h / 2, dim, 3);
         glyph_coverage("minus", px(tok::vol_minus), cv);
-        add(glyph(cv), cx - cv.w / 2, px(vol_lay().minus_y) - cv.h / 2, lit, 4);
-        add(text(lb * 65 * 6 / 100, lb * 7 / 10), cx - lb * 195 / 100, px(vol_lay().minus_y + tok::overlayGlyph / 2), dim,
-            5);
-        int vc = px(vol_lay().minus_y + tok::overlayGlyph / 2) + lb * 7 / 20;
-        int ac = std::max(px(tok::vol_textY), vc + px(tok::vol_textGap)), ab = ac + pitch * 2 / 10, tb = ab + pitch;
+        add(glyph(cv), cx - cv.w / 2, px(tok::vol_minusY) - cv.h / 2, lit, 4);
+        add(text(lb * 65 * 6 / 100, lb * 7 / 10), cx - lb * 195 / 100, px(tok::vol_labelY), dim, 5);
+        int e = px(tok::vol_exit), pitch = px(tok::vol_textPitch);
+        int line = alpha256(fx_mul(tok::overlayDim, kOne * 6 / 10));
+        add(text(e * 62 * 4 / 100, e * 7 / 10), px(tok::vol_exitX) - e * 124 / 100, px(tok::vol_exitY) - e * 7 / 20,
+            lit, kPlate);
+        int vc = px(tok::vol_labelY) + lb * 7 / 20;
+        int ac = std::max(px(tok::vol_textY), vc + px(tok::vol_textGap)), ab = ac + lb * 7 / 20, tb = ab + pitch;
         int ex = px(tok::vol_textX), ew = px(tok::canvasW - tok::edge) - ex;
-        add(text(ew, pitch * 4 / 10), ex, ab - pitch * 4 / 10, line, 6);
-        add(text(ew, pitch * 7 / 10), ex, tb - pitch * 7 / 10, line, 7);
+        add(text(ew, pitch * 6 / 10), ex, ab - pitch * 6 / 10, line, kPlate + 1);
+        add(text(ew, pitch * 8 / 10), ex, tb - pitch * 8 / 10, line, kPlate + 2);
         B16 plate16;
         CanvasT<R565, Rows> lc(plate16.surface(), mask.data());
         lc.ground(kScreen, 0x000000);
@@ -967,8 +967,9 @@ void r565_tests(bool fb, bool coh)
         B8 plate8, out8;
         S16 l16 = plate16.surface();
         S8 l8 = plate8.surface(), o8 = out8.surface();
-        printf("r565: plate at %.2f deg about y, d %d px, 8 boxes from the vol tokens, %d px (%d %% of the screen)\n",
-               ps.deg, persp, ps.area, ps.area * 100 / kPx);
+        printf("r565: plate at %.2f deg about y, eye %d px, the plate group's boxes from the vol tokens (EXIT and the "
+               "lines draw flat), %d px (%d %% of the screen)\n",
+               ps.deg, ps.eye, ps.area, ps.area * 100 / kPx);
         auto plate = [&](bool near) {
             for (int i = 0; i < 8; i++)
                 coverage_homography(l16, pmask.data(), o, boxes[i], h, 0xFFFFFF, alpha[i], near, true);
@@ -3516,9 +3517,12 @@ void zm_forms()
         for (const Rect& b : ps.boxes)
             ink = ink.unite(xform_bounds(Xform::homography(&ph), b).intersect(kScreen));
         auto boxes = [&] {
-            for (size_t i = 0; i < std::size(ps.boxes); i++)
+            for (int i = 0; i < PlateSet::kPlate; i++)
                 coverage_homography(pl.surface(), pl.mask.data(), os, ps.boxes[i], ps.h, 0xFFFFFF, ps.alpha[i], false,
                                     true);
+            for (int i = PlateSet::kPlate; i < PlateSet::kPlate + PlateSet::kFlat; i++)
+                coverage_rect(pl.surface(), pl.mask.data(), ps.boxes[i], os, os.rect(), kOne, 0, 0, 0xFFFFFF,
+                              ps.alpha[i]);
         };
         int64_t f0 = bench("zm plate-forms scrim + boxes bilinear", kPx, [&] {
             scrim(us, os, 0x000000, sa);

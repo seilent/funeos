@@ -25,6 +25,16 @@ inline TiltPose tilt_pose(double nx, double ny, double angle_deg, double depth)
     return p;
 }
 
+inline TiltPose plate_pose(double dx, double dy, double reach, double max_deg)
+{
+    constexpr double kPi = 3.14159265358979323846;
+    double r = max_deg * kPi / 180;
+    TiltPose p;
+    p.ry = -r * std::clamp(dx / reach, -1.0, 1.0);
+    p.rx = r * std::clamp(dy / reach, -1.0, 1.0);
+    return p;
+}
+
 inline void tilt_matrix(const TiltPose& p, double q, double cx, double cy, double d, double* h)
 {
     double ax = p.rx * q, ay = p.ry * q, dz = p.depth * q;

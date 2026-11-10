@@ -6774,7 +6774,8 @@ void App::vol_behind(int64_t now)
     }
     if (move_.live())
         return;
-    bool due = np_.redraw_due(now);
+    int64_t sec = np_sec();
+    bool due = np_.redraw_due(now) || sec != behind_sec_;
     if (np_.in_motion(now)) {
         if (behind_ > 0)
             behind_ = 0;
@@ -6783,6 +6784,20 @@ void App::vol_behind(int64_t now)
     }
     if (behind_ < 0 && !due)
         return;
+    behind_sec_ = sec;
+    if (behind_ < 0 && !np_.stale(now)) {
+        fonts_.begin_frame(-1);
+        Canvas c(layer_[0].surface());
+        Rect r = np_.update(c, now);
+        fonts_.begin_frame(kGlyphCap);
+        if (!r.empty()) {
+            layer0_gen_++;
+            behind_rows_ += (uint32_t)(r.y1 - r.y0);
+            behind_passes_++;
+            over_dirty_ = true;
+            return;
+        }
+    }
     if (behind_ < 0)
         behind_ = 0;
     else if (due && behind_ > 0)
@@ -6796,6 +6811,7 @@ void App::vol_behind(int64_t now)
         Canvas c = layer_canvas(content_);
         Rect band{0, kPortraitH * behind_ / n, kPortraitW, kPortraitH * (behind_ + 1) / n};
         np_.render(c, now, false, true, tok::color_bg, {}, band);
+        behind_rows_ += (uint32_t)(band.y1 - band.y0);
     }
     fonts_.begin_frame(kGlyphCap);
     if (behind_ < n)
@@ -6806,6 +6822,114 @@ void App::vol_behind(int64_t now)
     behind_ = behind_again_ ? 0 : -1;
     behind_again_ = false;
     over_dirty_ = true;
+}
+
+void App::vol_prep(int64_t now)
+{
+    if (adj_hud_.shown())
+        adj_hud_.step(fonts_, glyphs_);
+    if (!player_)
+        return;
+    const int64_t key[] = {player_->percent(),
+                           player_->volume(),
+                           player_->volume_step_pct(),
+                           (int64_t)player_->track() | (int64_t)player_->remote_rev() << 32,
+                           phone_track_,
+                           fonts_.faces_ready(),
+                           (int64_t)(uintptr_t)player_->library().get()};
+    bool moved = !std::equal(std::begin(key), std::end(key), vol_key_);
+    auto near = [&] {
+        std::copy(std::begin(key), std::end(key), vol_key_);
+        vol_.set_near(player_->percent_after(-1), player_->percent_after(1), player_->percent_after(-2),
+                      player_->percent_after(2));
+    };
+    if (vol_.visible(now)) {
+        vol_owed_ = true;
+        if (moved)
+            near();
+        vol_.step(fonts_, glyphs_, now);
+        return;
+    }
+    vol_owed_ = vol_owed_ || moved;
+    if (!(vol_owed_ || vol_retry_) || off_ || over_ == Over::Volume || !page_settled() || animating(false))
+        return;
+    vol_owed_ = false;
+    near();
+    std::string artist, title;
+    track_text(artist, title);
+    int pct = player_->percent();
+    bool faces = fonts_.faces_ready();
+    vol_.set_step(player_->volume_step_pct());
+    vol_retry_ = !vol_.prepared(pct, artist, title, faces);
+    if (!vol_retry_)
+        return;
+    vol_.prepare(fonts_, glyphs_, pct, phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now);
+    vol_retry_ = !vol_.prepared(pct, artist, title, faces);
+}
+
+void App::hud_page(Frame& f, const char* label)
+{
+    uint16_t first = op_ids(OpFamily::Hud).first;
+    f.reset(tok::color_black, label, phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);
+    if (Op* o = f.add(OpKind::Quad, first)) {
+        o->layer = first;
+        o->version = layer0_gen_;
+        o->src = kScreen;
+    }
+}
+
+bool App::vol_track(int64_t now)
+{
+    if (!player_)
+        return false;
+    std::string artist, title;
+    track_text(artist, title);
+    return vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now);
+}
+
+static_assert(2 + std::max<int>(VolumeHud::kParts, AdjustHud::kAdjParts) <= op_ids(OpFamily::Hud).count,
+              "the overlay parts fit the hud op ids");
+
+void App::vol_frame(Frame& f, int64_t now, bool track)
+{
+    if (track)
+        vol_track(now);
+    vol_.tilt_frame(now);
+    vol_.step(fonts_, glyphs_, now);
+    hud_page(f, "vol");
+    vol_.ops(f, now, op_ids(OpFamily::Hud).first);
+    vol_.drawn(now);
+}
+
+void App::adjust_frame(Frame& f, int64_t now)
+{
+    adj_hud_.step(fonts_, glyphs_);
+    hud_page(f, "adjust");
+    adj_hud_.ops(f, now, op_ids(OpFamily::Hud).first);
+}
+
+bool App::HudSrc::layer(uint16_t id, LayerRef& r) const
+{
+    uint16_t first = op_ids(OpFamily::Hud).first;
+    if (id == first) {
+        r.s = const_cast<App*>(app)->layer_[0].surface();
+        r.fmt = LayerFmt::Opaque;
+        r.key = tok::color_black;
+        r.gen = app->layer0_gen_;
+        return true;
+    }
+    Rect at;
+    const uint8_t* mask = nullptr;
+    int i = id - first - 2;
+    bool got = id >= first + 2 && (adjust ? app->adj_hud_.part(i, r.s, mask, at) : app->vol_.part(i, r.s, mask, at));
+    if (!got)
+        return false;
+    r.mask = mask;
+    r.fmt = LayerFmt::Cover;
+    r.ox = at.x0;
+    r.oy = at.y0;
+    r.gen = adjust ? app->adj_hud_.part_version(i) : app->vol_.part_version(i);
+    return true;
 }
 
 fx App::wake_scale(int band, int64_t now) const
@@ -12177,6 +12301,7 @@ void App::vol_touch(const Event& e, int64_t now)
     bool saver = e.kind == Ev::TouchDown && (saver_.shown() || lock_shown_);
     if (mini_ && e.kind == Ev::TouchDown && mini_close_hit(e)) {
         mini_down_ = true;
+        mini_press_.down(now);
         over_dirty_ = true;
         return;
     }
@@ -12184,6 +12309,10 @@ void App::vol_touch(const Event& e, int64_t now)
         bool in = mini_close_hit(e);
         if (!in || e.kind == Ev::TouchUp) {
             mini_down_ = false;
+            if (in)
+                mini_press_.reset();
+            else
+                mini_press_.cancel(now);
             over_dirty_ = true;
         }
         mini_close_ = mini_close_ || (in && e.kind == Ev::TouchUp);
@@ -12211,12 +12340,15 @@ void App::vol_touch(const Event& e, int64_t now)
         break;
     case VolumeHud::Act::Prev:
         bar_transport(Ev::Prev, now);
+        over_dirty_ = true;
         break;
     case VolumeHud::Act::Ring:
         bar_transport(Ev::Play, now);
+        over_dirty_ = true;
         break;
     case VolumeHud::Act::Next:
         bar_transport(Ev::Next, now);
+        over_dirty_ = true;
         break;
     case VolumeHud::Act::Volume: {
         int was = player_->percent();
@@ -12782,7 +12914,7 @@ void App::adjust_refresh(int64_t now)
         q->sync(now);
     std::string l1, l2;
     std::vector<AdjustHud::Col> c = adjust_cols(l1, l2);
-    adj_hud_.set(now, std::move(c), l2);
+    adj_hud_.set(std::move(c), l2);
     adj_rev_ = eqs_.rev();
     adj_levels_rev_ = eqs_.levels_rev();
     over_dirty_ = true;
@@ -15238,6 +15370,7 @@ void App::fonts_ready()
     }
     if (over_ != Over::None)
         over_dirty_ = true;
+    vol_owed_ = vol_owed_ || over_ != Over::Volume;
     full_redraw();
 }
 
@@ -15299,6 +15432,8 @@ void App::set_mini(bool on, int64_t now)
         return;
     mini_ = on;
     mini_hide_ = mini_close_ = mini_down_ = false;
+    mini_press_.reset();
+    mini_glow_.clear();
     if (over_ == Over::Volume || on)
         host_drop(now);
     full_redraw();
@@ -15332,9 +15467,11 @@ void App::mini_caption(const Surface& dst, int64_t now)
     fonts_.ink64(es, "close", l, r);
     int x64 = ((to_px(canvas_w() - tok::vol_exitX) + 512) >> 10) - (l + r) / 2;
     int base = px(tok::vol_exitY) + fx_round(fx_mul(fx_int(es.px), tok::capHeight / 2));
-    fx lit = mini_down_ ? tok::overlayLit : tok::overlayDim;
-    int a = (int)(((int64_t)fx_mul(vol_.look(now).exit, lit) * 256) >> kFxBits);
+    fx e = vol_.look(now).exit, lit = fx_mul(e, mini_press_.look(now));
+    int a = (int)(((int64_t)fx_mul(e, tok::overlayLit) * 256) >> kFxBits);
     Canvas c(dst);
+    if (PressGlow* g = mini_glow_.follow(0, lit, lit > 0))
+        g->draw(c, fonts_, {{es, "close", x64, base}}, kScreen, {}, 0);
     fonts_.draw(c, es, "close", x64, base, kWhite, a);
 }
 
@@ -15533,8 +15670,6 @@ void App::tick_at(int64_t now)
         gpu_live_ = up && !gpu_pan_lag();
     }
 #endif
-    if (player_ && !vol_due_)
-        vol_seen_ = player_->percent();
     if (knob_at_ >= 0 && now - knob_at_ >= ms(tok::motion_idle))
         knob_focus(now, false);
     words_rest(now);
@@ -15547,6 +15682,7 @@ void App::tick_at(int64_t now)
         }
     power_sync(now);
     adjust_tick(now);
+    vol_prep(now);
     albcol_fire(now);
     if (!po_ && !po_queue_.empty() && !toast_.visible(now)) {
         SysEvent e = po_queue_.front();
@@ -16162,6 +16298,11 @@ int64_t App::wake_step() const
         take(vol_.wake_at(now_));
         if ((behind_ >= 0 || np_.dirty()) && np_behind())
             take(np_.motion_end(now_));
+        int64_t pos = np_behind() && np_.ticking() ? saver_position() : -1;
+        if (pos >= 0)
+            take(now_ + 1000 - pos % 1000);
+    } else if (vol_owed_ && player_ && !off_ && !vol_.visible(now_) && page_settled() && !animating(false)) {
+        take(now_ + 1);
     }
     if (over_ == Over::Keyboard) {
         take(kbd_.wake_at());
@@ -16801,7 +16942,6 @@ void App::open_volume(int64_t now)
         cancel_touch();
         ensure_sprites(now);
         vol_.drop_touch();
-        vol_.invalidate();
         toast_drawn_ = false;
         over_ = Over::Volume;
         status_volume_ = -1;
@@ -16810,9 +16950,9 @@ void App::open_volume(int64_t now)
         snapshot_page(now, false);
         behind_ = -1;
         behind_again_ = false;
+        behind_sec_ = np_sec();
     }
-    vol_.show(now, player_->percent(), phone_track_ ? phone_view_.playing() : player_->playing(), artist, title,
-              vol_seen_ >= 0 && player_->percent() != vol_seen_);
+    vol_.show(now, player_->percent(), phone_track_ ? phone_view_.playing() : player_->playing(), artist, title);
     over_dirty_ = true;
 }
 
@@ -17330,8 +17470,8 @@ bool App::animating(bool pan) const
         return page_full_;
     if (over_ == Over::Volume)
         return over_dirty_ || vol_.moving(now_) || !vol_.visible(now_) ||
-               ((behind_ >= 0 || np_.dirty()) && np_behind() && !np_.in_motion(now_)) ||
-               (mini_ && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)));
+               ((behind_ >= 0 || np_.dirty() || np_sec() != behind_sec_) && np_behind() && !np_.in_motion(now_)) ||
+               (mini_ && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_) || mini_press_.stale(now_)));
     if (over_ == Over::PullDown)
         return over_dirty_ || !pull_.visible(now_) || !pull_.damage(now_).empty() ||
                pull_.look(now_).dy != pull_drawn_.dy || pull_.look(now_).alpha != pull_drawn_.alpha;
@@ -22190,7 +22330,7 @@ void App::overlay_layer(int64_t now)
 Toast::Place App::toast_place(int64_t now) const
 {
     if (mini_)
-        return Toast::Bottom;
+        return Toast::Top;
     bool dlg = (over_ == Over::Dialog || over_ == Over::Guard) && hold_toast_up(now);
     bool over = (over_ == Over::Sheet || over_ == Over::Keyboard || dlg) && !over_closing_;
     return over || phase_ == Phase::Np || phase_ == Phase::NpEnter ? Toast::Top : Toast::Bottom;
@@ -22768,9 +22908,12 @@ void App::adjust_ops(int64_t now, Presenter& p)
     if (over_dirty_ || toast || adj_hud_.moving(now)) {
         fonts_.begin_frame(-1);
         p.begin_full();
-        menu_scratch();
-        adj_hud_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), mask_of(layer_[1]), p.draw_target(),
-                         now);
+        adjust_frame(over_fr_, now);
+        {
+            Canvas c(p.draw_target());
+            HudSrc src = hud_src(true);
+            cpu_ok_ = frame_draw(over_fr_, c, src, frame_sc_);
+        }
         toast_drawn_ = toast_.visible(now);
         if (toast_drawn_) {
             Canvas c(p.draw_target());
@@ -22794,21 +22937,22 @@ void App::vol_ops(int64_t now, Presenter& p)
         return;
     }
     vol_behind(now);
-    std::string artist, title;
-    track_text(artist, title);
-    if (player_ && vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now))
+    if (vol_track(now))
         over_dirty_ = true;
-    bool toast = mini_ && (toast_.moving(now) || toast_drawn_ != toast_.visible(now));
+    bool toast = mini_ && (toast_.moving(now) || toast_drawn_ != toast_.visible(now) || mini_press_.stale(now));
     if (over_dirty_ || vol_.moving(now) || toast) {
         fonts_.begin_frame(-1);
         p.begin_full();
-        menu_scratch();
         if (mini_) {
             layer0_gen_++;
             Canvas(layer_[0].surface()).fill(kScreen, tok::color_black);
         }
-        vol_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), mask_of(layer_[1]),
-                     p.draw_target(), now);
+        vol_frame(over_fr_, now, false);
+        {
+            Canvas c(p.draw_target());
+            HudSrc src = hud_src(false);
+            cpu_ok_ = frame_draw(over_fr_, c, src, frame_sc_);
+        }
         if (mini_) {
             mini_caption(p.draw_target(), now);
             toast_drawn_ = toast_.visible(now);
@@ -24413,6 +24557,7 @@ void App::take_bt(const BtModel& m, int64_t now)
     bool was_track = phone_track_;
     phone_view_ = nudge_ != Nudge::Idle ? nudge_phone_ : phone_;
     phone_track_ = phone_track();
+    vol_owed_ = vol_owed_ || phone_view_.title != was_view.title || phone_view_.name != was_view.name;
     if (was_track && phone_track_ && now - phone_start_at_ >= kHoldCapMs &&
         (phone_view_.title != was_view.title || phone_view_.artist != was_view.artist ||
          phone_view_.album != was_view.album)) {
@@ -25661,16 +25806,16 @@ NavBar::Look App::strip_look(int64_t now)
 void App::draw_strip(Canvas& c, int64_t now)
 {
     Scope scope(Fit::Std, "np.strip");
-    fx e = strip_.eased(now);
+    fx e = strip_.eased(now), a = strip_.fade(now);
     strip_.drawn(now);
     NavBar::Look l = strip_look(now);
     nav_drawn_ = l;
-    if (e <= 0)
+    if (e <= 0 || a <= 0)
         return;
     c.blend(Rect{0, px(NavBar::top()) + l.y, kPortraitW, kPortraitH + l.y}, tok::color_black,
-            alpha256(fx_mul(e, tok::scrim_overlay_alpha)));
+            alpha256(fx_mul(a, tok::scrim_overlay_alpha)));
     nav_.set_rings(true);
-    nav_.draw(c, glyphs_, l, alpha256(e));
+    nav_.draw(c, glyphs_, l, alpha256(a));
     nav_.set_rings(false);
 }
 

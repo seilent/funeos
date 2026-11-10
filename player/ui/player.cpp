@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <cstdio>
 #include <ctime>
@@ -1694,18 +1695,7 @@ void Player::step_volume(int detents, int64_t now)
     }
     if (!detents)
         return;
-    int p = num_;
-    if (scale_n(p, max_) != vol_) {
-        p = detents > 0 ? 0 : 100;
-        while (detents > 0 ? p < 100 && scale_n(p, max_) <= vol_ : p > 0 && scale_n(p, max_) >= vol_)
-            p += detents > 0 ? 1 : -1;
-        while (p > 0 && scale_n(p - 1, max_) == scale_n(p, max_))
-            p--;
-    } else {
-        do
-            p = std::clamp(p + detents * step_pct_, 0, 100);
-        while (p > 0 && p < 100 && scale_n(p, max_) == vol_);
-    }
+    int p = curve_target(num_, vol_, detents);
     int v = scale_n(p, max_);
     if ((detents > 0 && v < vol_) || (detents < 0 && v > vol_) || (v == vol_ && p == num_))
         return;
@@ -1717,6 +1707,48 @@ void Player::step_volume(int detents, int64_t now)
     vol_ = v;
     if (eng_)
         eng_->set_volume(vol_, true);
+}
+
+int Player::curve_target(int num, int vol, int detents) const
+{
+    int p = num;
+    if (scale_n(p, max_) != vol) {
+        p = detents > 0 ? 0 : 100;
+        while (detents > 0 ? p < 100 && scale_n(p, max_) <= vol : p > 0 && scale_n(p, max_) >= vol)
+            p += detents > 0 ? 1 : -1;
+        while (p > 0 && scale_n(p - 1, max_) == scale_n(p, max_))
+            p--;
+    } else {
+        do
+            p = std::clamp(p + detents * step_pct_, 0, 100);
+        while (p > 0 && p < 100 && scale_n(p, max_) == vol);
+    }
+    return p;
+}
+
+int Player::percent_after(int detents) const
+{
+    if (!detents)
+        return percent();
+    int dir = detents > 0 ? 1 : -1, num = num_, vol = vol_;
+    bool curve = board::kVolumeCurve && !headset();
+    for (int i = 0; i < std::abs(detents); i++) {
+        if (host_) {
+            if (dir > 0 && num >= max_pct_)
+                break;
+            num = std::clamp(num + dir * step_pct_, 0, dir > 0 ? max_pct_ : 100);
+            vol = scale_n(num, max_);
+        } else if (!curve) {
+            vol = std::min(volume_step(vol, dir, step_pct_), std::max(vol, volume_cap()));
+        } else {
+            int p = curve_target(num, vol, dir), v = scale_n(p, max_);
+            if ((dir > 0 && v < vol) || (dir < 0 && v > vol) || (v == vol && p == num))
+                break;
+            num = p;
+            vol = v;
+        }
+    }
+    return curve ? num : volume_percent(vol);
 }
 
 void Player::set_volume(int v, int64_t now, bool dac)

@@ -76,6 +76,8 @@ inline constexpr Role npCount = FD_ROLE(npCount, tok::tracking);
 inline constexpr Role time = FD_ROLE(time, tok::tracking);
 inline constexpr Role toastArtist = FD_ROLE(toastArtist, tok::tracking);
 inline constexpr Role toastTitle = FD_ROLE(toastTitle, tok::tracking);
+inline constexpr Role volArtist = FD_ROLE(volArtist, tok::tracking);
+inline constexpr Role volTitle = FD_ROLE(volTitle, tok::tracking);
 #define FD_ROLE_MIXED(n) \
     Role { tok::type_##n##_size, weight_of(tok::type_##n##_style), Case::Mixed, tok::type_##n##_alpha, tok::tracking }
 inline constexpr Role saverClock = FD_ROLE_MIXED(saverClock);

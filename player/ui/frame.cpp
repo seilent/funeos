@@ -159,7 +159,7 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip)
     o.xf.inverse(m);
     Pix key = LiveF::pack(l.key), tint = LiveF::pack(o.rgb);
     uint32_t kc = LiveF::unpack(key);
-    bool masked = l.fmt == LayerFmt::Masked && l.mask, tinted = l.fmt == LayerFmt::Cover,
+    bool masked = l.fmt == LayerFmt::Masked && l.mask, tinted = l.fmt == LayerFmt::Cover, bare = tinted && l.mask,
          edges = l.fmt == LayerFmt::Edges && l.mask;
     auto cover = [&](int i, int j) {
         if (tinted)
@@ -176,7 +176,7 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip)
             c = kc;
             return 0;
         }
-        c = LiveF::unpack(l.s.at(i - l.ox, j - l.oy));
+        c = bare ? 0 : LiveF::unpack(l.s.at(i - l.ox, j - l.oy));
         return cover(i, j);
     };
     for (int y = b.y0; y < b.y1; y++)
@@ -193,7 +193,7 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip)
                 int i = (int)std::floor(u + kEdge), j = (int)std::floor(v + kEdge);
                 if (i < src.x0 || i >= src.x1 || j < src.y0 || j >= src.y1)
                     continue;
-                px = l.s.at(i - l.ox, j - l.oy);
+                px = bare ? Pix{} : l.s.at(i - l.ox, j - l.oy);
                 cov = cover(i, j);
             } else {
                 u -= 0.5;

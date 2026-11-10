@@ -143,7 +143,7 @@ private:
     int hit(fx x, fx y) const;
     pos64 content_limit() const;
     bool focus_span(pos64& top, pos64& bottom) const;
-    bool draw_tilt(Canvas& c, const Image& img, int i, Rect r, bool tilted, fx q);
+    bool draw_tilt(Canvas& c, const Image& img, int i, Rect r, fx q);
     void tilt_follow(fx x, fx y, int64_t now);
     bool others_moving(int64_t now) const;
     bool tile_moving(int64_t now) const;
@@ -172,7 +172,7 @@ private:
     bool down_ = false, drag_ = false;
     fx down_x_ = 0, down_y_ = 0;
     int down_tile_ = -1;
-    bool tilt_ = false, tilt_shown_ = false, tilt_near_ = false, art_near_ = false, retry_ = false;
+    bool tilt_ = false, tilt_shown_ = false, art_near_ = false, retry_ = false;
     bool tilt_touch_ = false, tilt_art_ = false;
     int64_t tilt_back_ = -1;
     fx tilt_x_ = 0, tilt_dx_ = 0, tilt_dk_ = 0;

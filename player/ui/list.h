@@ -33,7 +33,7 @@ struct Row {
     const std::vector<uint32_t>* thumbs = nullptr;
     const char* glyph = "play";
     int arc = 0, level = -1;
-    fx ring_scale = kOne;
+    fx ring_scale = kOne, ring_lit = 0;
     const Coverage* arc_cv = nullptr;
     int ncells = 0;
     Cell cells[std::max(tok::gridCols, tok::gridColsLand) >> kFxBits];
@@ -57,6 +57,10 @@ struct GlowText {
 
 class PressGlow {
 public:
+    explicit PressGlow(fx dilate = tok::pressGlowDilate, fx blur = tok::pressGlow, fx a = tok::pressGlowAlpha)
+        : dilate_(dilate), blur_(blur), alpha_(a)
+    {
+    }
     void down(int key, int64_t now)
     {
         clear();
@@ -68,6 +72,33 @@ public:
         key_ = -1;
         sig_ = 0;
         mask_ = Coverage{};
+        level_ = -1;
+        fade_at_ = until_ = -1;
+        ended_ = false;
+    }
+    void level(fx l) { level_ = l; }
+    void fade(int64_t now)
+    {
+        if (key_ >= 0 && fade_at_ < 0 && until_ < 0)
+            fade_at_ = now;
+    }
+    void idle_up(int64_t now)
+    {
+        if (key_ >= 0 && fade_at_ < 0 && until_ < 0)
+            until_ = now + (tok::motion_touchReturnDelay >> kFxBits);
+    }
+    bool fading() const { return fade_at_ >= 0; }
+    PressGlow* follow(int key, fx lit, bool held)
+    {
+        if (!held && lit == 0) {
+            if (key_ == key)
+                clear();
+            return nullptr;
+        }
+        if (key_ != key)
+            down(key, 0);
+        level_ = lit;
+        return this;
     }
     bool off()
     {
@@ -77,17 +108,37 @@ public:
     }
     int key() const { return key_; }
     int64_t at() const { return at_; }
-    bool moving(int64_t now) const { return key_ >= 0 && now - at_ < (tok::motion_pressGlow >> kFxBits); }
+    bool moving(int64_t now) const
+    {
+        if (key_ < 0)
+            return false;
+        int back = tok::motion_press >> kFxBits;
+        bool rising = now - at_ < (tok::motion_pressGlow >> kFxBits);
+        if (fade_at_ >= 0)
+            return now < fade_at_ + back || (!ended_ && now < fade_at_ + 2 * back);
+        if (until_ >= 0)
+            return rising || (now >= until_ && !ended_ && now < until_ + back);
+        return rising;
+    }
+    bool live(int64_t now) const { return moving(now) || (key_ >= 0 && until_ > now); }
+    int64_t due(int64_t now) const { return key_ >= 0 && until_ > now ? until_ : -1; }
     size_t bytes() const { return mask_.rot.capacity(); }
+    int reach() const { return px(dilate_) + px(blur_); }
     bool draw(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int64_t now);
+    bool raster(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip);
+    Rect rect(Rect clip) const;
 
 private:
     bool build(Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z);
+    bool paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int a);
 
     Coverage mask_;
     int key_ = -1, x_ = 0, y_ = 0;
-    int64_t at_ = 0;
+    int64_t at_ = 0, fade_at_ = -1, until_ = -1;
+    bool ended_ = false;
+    fx level_ = -1;
     uint64_t sig_ = 0;
+    fx dilate_, blur_, alpha_;
 };
 
 class ListView {
@@ -118,22 +169,29 @@ public:
     bool dragging() const { return drag_; }
     bool pressed() const { return down_; }
     int pressed_row() const { return down_ && !drag_ ? down_row_ : -1; }
+    bool ring_down() const { return ring_down_; }
     void cancel()
     {
         down_ = drag_ = false;
         down_row_ = -1;
         press_.drop();
         glow_.clear();
+        back_glow_.clear();
         scroll_.end_drag();
     }
 
     bool press_rows = false;
-    fx press_draw(int row, int col, int64_t now) { return press_.draw(item(row, col), now); }
-    fx press_scale(int row, int col, int64_t now) const { return press_.scale(item(row, col), now); }
-    bool press_frame(int row, int col, int64_t now)
+    fx press_draw(int row, int col, int64_t now)
     {
-        press_.draw(item(row, col), now);
-        return press_.framed(item(row, col), now);
+        fx l = press_.look(item(row, col), now);
+        slot(row).ring_lit = ring_down_ && row == down_row_ ? l : 0;
+        return kOne;
+    }
+    fx press_scale(int row, int col, int64_t now) const { return press_.scale(item(row, col), now); }
+    fx press_frame(int row, int col, int64_t now)
+    {
+        fx l = press_.look(item(row, col), now);
+        return press_.framed(item(row, col), now) ? std::max<fx>(1, l) : 0;
     }
     bool press_stale(int64_t now) const;
     int64_t press_due(int64_t now) const { return press_.due(now); }
@@ -142,8 +200,10 @@ public:
     {
         press_.reset();
         glow_.clear();
+        back_glow_.clear();
     }
     PressGlow* glow(int row, int64_t now);
+    void set_glow_off(bool on) { glow_off_ = on; }
     void key_down(int64_t now);
     void key_up(int64_t now) { press_.key_up(now); }
     const PressSlots& presses() const { return press_; }
@@ -190,6 +250,7 @@ private:
     void scroll_into(pos64 top, pos64 extent, int64_t now);
     static int item(int row, int col) { return row * 4 + col; }
     bool pressable(int row, int col);
+    void arm_glow(int row, int64_t now);
 
     const ListModel* m_ = nullptr;
     fx pitch_ = 0, top_ = 0, bottom_ = 0, collapse_ = 0;
@@ -201,12 +262,14 @@ private:
     bool down_ = false, drag_ = false;
     fx down_x_ = 0, down_y_ = 0;
     int down_row_ = -1, down_col_ = 0;
+    bool ring_down_ = false;
     Velocity vel_;
     std::vector<Row> slots_;
     uint32_t gen_ = 1;
     int fills_ = 0;
     PressSlots press_;
-    PressGlow glow_;
+    PressGlow glow_, back_glow_;
+    bool glow_off_ = false;
 };
 
 }

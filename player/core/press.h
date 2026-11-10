@@ -1,4 +1,7 @@
 #pragma once
+#include <algorithm>
+#include <vector>
+
 #include "tween.h"
 
 namespace fd {
@@ -17,6 +20,7 @@ constexpr fx press_factor(int k) { return kOne - (fx)((int64_t)(kOne - tok::moti
 struct Press {
     static constexpr int kMs = tok::motion_press >> kFxBits;
     static constexpr int kReturnMs = tok::motion_touchReturnDelay >> kFxBits;
+    static constexpr int kLitMs = tok::motion_pressGlow >> kFxBits;
     struct Mark {
         Press* p;
         int shown;
@@ -25,41 +29,68 @@ struct Press {
     };
     static inline std::vector<Mark>* marks = nullptr;
 
-    Tween t;
-    int64_t release_at = -1;
+    Tween t, g;
+    int64_t release_at = -1, cut_at = -1;
     int shown = 0;
+    fx lit_shown = 0;
+    bool framed_shown = false, scaled = false;
 
-    Press() { t.set(kOne); }
+    Press()
+    {
+        t.set(kOne);
+        g.set(0);
+    }
 
     void down(int64_t now)
     {
-        fx v = scale(now);
-        release_at = -1;
+        fx v = scale(now), l = lit(now);
+        release_at = cut_at = -1;
         t.run(now, v, tok::motion_pressScale, kMs, Curve::Linear);
+        g.run(now, l, kOne, kLitMs, Curve::CubicOut);
     }
 
-    void tap(int64_t now)
+    void tap(int64_t now, bool acts = true)
     {
-        if (t.to != kOne && release_at < 0)
+        if (t.to != kOne && release_at < 0) {
             release_at = now + kReturnMs;
+            cut_at = acts ? now : release_at;
+        }
     }
 
-    void cancel(int64_t now)
+    void key_up(int64_t now)
     {
         if (!held())
             return;
         fx v = scale(now);
         release_at = -1;
+        cut_at = now;
         if (v == kOne)
             t.set(kOne);
         else
             t.run(now, v, kOne, kMs, Curve::Linear);
     }
 
+    void cancel(int64_t now)
+    {
+        if (!held())
+            return;
+        fx v = scale(now), l = lit(now);
+        release_at = cut_at = -1;
+        if (v == kOne)
+            t.set(kOne);
+        else
+            t.run(now, v, kOne, kMs, Curve::Linear);
+        if (l == 0)
+            g.set(0);
+        else
+            g.run(now, l, 0, kMs, Curve::Linear);
+    }
+
     void reset()
     {
         t.set(kOne);
-        release_at = -1;
+        g.set(0);
+        release_at = cut_at = -1;
     }
 
     void drop()
@@ -70,8 +101,10 @@ struct Press {
 
     void hold(int64_t now)
     {
-        if (t.to != kOne && (release_at < 0 || now < release_at))
+        if (t.to != kOne && (release_at < 0 || now < release_at)) {
             t.set(tok::motion_pressScale);
+            g.set(kOne);
+        }
     }
 
     fx scale(int64_t now) const
@@ -84,33 +117,38 @@ struct Press {
         return fx_lerp(t.at(release_at), kOne, (fx)(e * kOne / kMs));
     }
 
+    fx lit(int64_t now) const { return cut_at >= 0 && now >= cut_at ? 0 : g.at(now); }
+
     fx draw(int64_t now)
     {
+        framed_shown = framed(now);
+        lit_shown = lit(now);
         shown = press_step(scale(now));
         return press_factor(shown);
+    }
+
+    fx look(int64_t now)
+    {
+        draw(now);
+        return lit_shown;
     }
 
     bool held() const { return t.to != kOne && release_at < 0; }
     bool framed(int64_t now) const { return t.to != kOne && (release_at < 0 || now < release_at); }
     bool rest(int64_t now) const { return !moving(now) && scale(now) == kOne; }
-    bool stale(int64_t now) const { return moving(now) || press_step(scale(now)) != shown; }
-    int64_t end() const { return release_at >= 0 ? release_at + kMs : t.end(); }
+    bool stale(int64_t now) const
+    {
+        return moving(now) || (scaled && press_step(scale(now)) != shown) || lit(now) != lit_shown ||
+               framed(now) != framed_shown;
+    }
+    int64_t end() const { return release_at >= 0 ? release_at + kMs : std::max(t.end(), g.end()); }
     bool moving(int64_t now) const
     {
-        return !t.done(now) || (release_at >= 0 && now >= release_at && now < release_at + kMs);
+        if (!scaled)
+            return !g.done(now);
+        return !t.done(now) || !g.done(now) || (release_at >= 0 && now >= release_at && now < release_at + kMs);
     }
     int64_t due(int64_t now) const { return release_at > now ? release_at : -1; }
-    int64_t next_step(int64_t now) const
-    {
-        int k = press_step(scale(now));
-        for (int64_t w = now + 1, stop = end(); w <= stop; w++) {
-            if (release_at > w && t.done(w))
-                w = release_at;
-            if (press_step(scale(w)) != k)
-                return w;
-        }
-        return -1;
-    }
 };
 
 struct LitRow {
@@ -192,8 +230,12 @@ struct PressSlots {
         if (pressable)
             down(item, now);
     }
-    void key_up(int64_t now) { cancel(now); }
-    void tap(int64_t now) { on.p.tap(now); }
+    void key_up(int64_t now)
+    {
+        key = false;
+        on.p.key_up(now);
+    }
+    void tap(int64_t now, bool acts = true) { on.p.tap(now, acts); }
     void cancel(int64_t now)
     {
         key = false;
@@ -224,6 +266,24 @@ struct PressSlots {
         if (item == back.item)
             return back.p.draw(now);
         return kOne;
+    }
+
+    fx look(int item, int64_t now)
+    {
+        if (item >= 0 && item == on.item)
+            return on.p.look(now);
+        if (item >= 0 && item == back.item)
+            return back.p.look(now);
+        return 0;
+    }
+
+    fx lit(int item, int64_t now) const
+    {
+        if (item >= 0 && item == on.item)
+            return on.p.lit(now);
+        if (item >= 0 && item == back.item)
+            return back.p.lit(now);
+        return 0;
     }
 
     fx scale(int item, int64_t now) const

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include "../core/log.h"
+#include "../core/prof.h"
 #include "../gfx/compose.h"
 #include "../gfx/wrap.h"
 #include "accent.h"
@@ -419,8 +421,8 @@ int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name)
 
 int row_thumbs_top(const Row& r, int top) { return collection_base(top, primary_role(r).style()) + px(tok::rowThumbDrop); }
 
-bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused, fx press,
-                   PressGlow* glow, int64_t now, bool focus_shown, int left)
+bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused,
+                   PressGlow* glow, int64_t now, bool focus_shown)
 {
     bool ok = true;
     int h = px(r.collection ? tok::rowCollection : sz().rowHeight);
@@ -436,7 +438,6 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         return draw_clipped(c, f, st, r.primary, (t.x1 - px(tok::letterInsetX)) * 64 - w,
                             t.y1 - px(tok::letterInsetBaseline), alpha256(divider_role().alpha), band);
     }
-    Zoom z{press, (kPortraitW + left) * 32, top * 64 + h * 32};
     TextStyle ps = primary_role(r).style();
     const Role& sr = secondary_role(r);
     TextStyle ss = sr.style();
@@ -449,31 +450,28 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         int a = alpha256(lit ? tok::alpha_full : tok::alpha_mid);
         int stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle);
         Rect keep = c.clip();
-        c.set_clip(z.rect(band).intersect(keep));
-        if (z.on()) {
-            cx = z.px_x(cx);
-            cy = z.px_y(cy);
-        }
+        c.set_clip((r.ring_lit > 0 ? band.grow(ring_halo(d)) : band).intersect(keep));
+        draw_ring_press(c, *g, d, stroke, cx, cy, r.ring_lit);
         if (r.ring_scale != kOne) {
             Coverage rc, gc;
             int sd = fx_round(d * r.ring_scale);
             if (!r.ring_bare) {
-                scale_coverage(g->ring(d, stroke, press), sd, rc);
+                scale_coverage(g->ring(d, stroke), sd, rc);
                 draw_centered(c, rc, cx, cy, kWhite, a);
             }
             if (!strcmp(r.glyph, "wifi")) {
-                draw_wifi(c, *g, sd / 2, cx, cy, r.level, a, press);
+                draw_wifi(c, *g, sd / 2, cx, cy, r.level, a);
             } else {
-                scale_coverage(g->glyph(r.glyph, d / 2, press), sd / 2, gc);
+                scale_coverage(g->glyph(r.glyph, d / 2), sd / 2, gc);
                 draw_centered(c, gc, cx, cy, kWhite, a);
             }
         } else {
             if (!r.ring_bare)
-                draw_centered(c, g->ring(d, stroke, press), cx, cy, kWhite, a);
+                draw_centered(c, g->ring(d, stroke), cx, cy, kWhite, a);
             if (!strcmp(r.glyph, "wifi"))
-                draw_wifi(c, *g, d / 2, cx, cy, r.level, a, press);
+                draw_wifi(c, *g, d / 2, cx, cy, r.level, a);
             else
-                draw_centered(c, g->glyph(r.glyph, d / 2, press), cx, cy, kWhite, a);
+                draw_centered(c, g->glyph(r.glyph, d / 2), cx, cy, kWhite, a);
         }
         if (r.arc > 0) {
             const Coverage& arc = r.arc_cv ? *r.arc_cv : g->arc(d, stroke, tok::ringArcStart >> kFxBits, r.arc);
@@ -488,13 +486,13 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         c.set_clip(keep);
     }
     if (!r.number.empty())
-        ok = draw_clipped(c, f, count_role().style(), r.number, to64(tok::hubEdge) + left * 64, base,
-                          alpha256(count_role().alpha), band, z) && ok;
+        ok = draw_clipped(c, f, count_role().style(), r.number, to64(tok::hubEdge), base, alpha256(count_role().alpha),
+                          band) && ok;
     int primary_right = right;
     if (!r.trailing.empty()) {
         TextStyle ts = count_role().style();
         int tx64 = right * 64 - f.width64(ts, r.trailing.c_str());
-        ok = draw_clipped(c, f, ts, r.trailing, tx64, base, alpha256(count_role().alpha), band, z) && ok;
+        ok = draw_clipped(c, f, ts, r.trailing, tx64, base, alpha256(count_role().alpha), band) && ok;
         primary_right = (tx64 >> 6) - px(tok::gutter);
     }
     Rect clip{x64 >> 6, top, primary_right, top + h};
@@ -503,16 +501,16 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     if (r.accent)
         accent_bold(ts);
     if (glow && !r.hide && (!r.accent || accent_off()))
-        ok = glow->draw(c, f, {{ts, r.primary, x64, base}}, clip, z, now) && ok;
-    c.set_clip(z.rect(clip).intersect(keep));
+        ok = glow->draw(c, f, {{ts, r.primary, x64, base}}, clip, {}, now) && ok;
+    c.set_clip(clip.intersect(keep));
     if (!c.clip().empty() && !r.hide)
         ok = f.draw(c, ts, r.primary.c_str(), x64, base, r.accent ? accent() : kWhite,
-                    r.accent && (!focus_shown || (r.ring && g)) ? 256 : alpha256(alpha), z) && ok;
+                    r.accent && (!focus_shown || (r.ring && g)) ? 256 : alpha256(alpha)) && ok;
     c.set_clip(keep);
     if (!r.secondary.empty()) {
         int sb = top + h - px(sz().rowTextInset) - f.descent(ss.px);
         fx sa = r.lib_sub ? role::listLibSecondary.alpha : sr.alpha;
-        ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sa), Rect{x64 >> 6, top, right, top + h}, z) && ok;
+        ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sa), Rect{x64 >> 6, top, right, top + h}) && ok;
     }
     return ok;
 }
@@ -560,10 +558,10 @@ void warm_list_row(const Row& r, std::vector<WarmText>& out)
 const char* const kWifiParts[] = {"wifiDot", "wifiArc1", "wifiArc2"};
 const char* const kMicParts[] = {"micHead", "micBase"};
 
-void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a, fx press)
+void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a)
 {
     for (int i = 0; i < 3; i++)
-        draw_centered(c, g.glyph(kWifiParts[i], size, press), cx, cy, kWhite,
+        draw_centered(c, g.glyph(kWifiParts[i], size), cx, cy, kWhite,
                       level < 0 || i < level ? a : a * alpha256(tok::alpha_low) >> 8);
 }
 
@@ -729,12 +727,12 @@ void draw_art_tile(Canvas& c, const Image* img, Rect t, int b, const Zoom& z)
     if (b)
         c.fill_aa(Rect64::of(t.grow(b), z), kWhite, 256);
     if (art)
-        c.blit_bilinear(*img, r, 256, z.s == tok::motion_pressScale);
+        c.blit_bilinear(*img, r, 256);
     else
         c.fill_aa(r, tok::color_tile, 256);
 }
 
-bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int b, bool frame,
+bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int b, fx frame,
                    const Role& role, int lines)
 {
     bool ok = true;
@@ -747,7 +745,7 @@ bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::s
     if (b)
         ring(c, t, b, 256);
     if (frame)
-        draw_press_frame(c, t);
+        draw_press_frame(c, t, frame);
     return ok;
 }
 
@@ -784,9 +782,96 @@ bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& nam
     return ok;
 }
 
-void draw_press_frame(Canvas& c, Rect t) { inset_ring(c, t, tok::boxInset, tok::pressFrame, 256); }
+static void frame_glow_whole(int w, int h, Coverage& out)
+{
+    Buffer b(w, h);
+    Canvas bc(b.surface());
+    bc.fill({0, 0, w, h}, 0);
+    inset_ring(bc, {0, 0, w, h}, tok::boxInset, tok::pressFrame, 256);
+    Coverage src;
+    src.w = w;
+    src.h = h;
+    src.rot.resize((size_t)w * h);
+    Surface sf = b.surface();
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            src.rot[src.index(x, y)] = (uint8_t)(LiveF::unpack(sf.at(x, y)) & 255);
+    glow_coverage(src, px(tok::pressGlow), out);
+}
 
-void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z, bool frame)
+bool frame_glow_build(int w, int h, Coverage& out)
+{
+    int g = px(tok::pressGlow), n = 2 * (px(tok::boxInset + tok::pressFrame / 2) + 3 * std::max(1, g / 3)) + 1;
+    if (w < n || h < n) {
+        frame_glow_whole(w, h, out);
+        return false;
+    }
+    Coverage core;
+    frame_glow_whole(n, n, core);
+    expand_coverage(core, w + 2 * g, h + 2 * g, out);
+    return true;
+}
+
+static const Coverage& frame_glow(int w, int h)
+{
+    static std::vector<std::pair<uint64_t, Coverage>> cache;
+    uint64_t k = (uint64_t)(uint32_t)w << 32 | (uint32_t)h;
+    for (const auto& e : cache)
+        if (e.first == k)
+            return e.second;
+    if (cache.size() >= 8)
+        cache.erase(cache.begin());
+    cache.emplace_back(k, Coverage{});
+    int64_t t0 = prof::mono_ns();
+    bool core = frame_glow_build(w, h, cache.back().second);
+    log_info("funeos: frame glow %dx%d %.2f ms %s\n", w, h, (prof::mono_ns() - t0) / 1e6, core ? "core" : "whole");
+    return cache.back().second;
+}
+
+void draw_press_frame(Canvas& c, Rect t, fx lit)
+{
+    int w = t.x1 - t.x0, h = t.y1 - t.y0, g = px(tok::pressGlow);
+    if (w > 0 && h > 0 && lit > 0) {
+        const Coverage& out = frame_glow(w, h);
+        Rect keep = c.clip();
+        c.set_clip(t.intersect(keep));
+        int a = alpha256(fx_mul(tok::pressGlowAlpha, lit));
+        c.coverage(out.rot.data(), out.w, out.h, t.x0 - g, t.y0 - g, kWhite, a);
+        c.set_clip(keep);
+    }
+    inset_ring(c, t, tok::boxInset, tok::pressFrame, 256);
+}
+
+int ring_halo(int d)
+{
+    return std::max(1, (int)(((int64_t)tok::vol_glowRing * d + tok::vol_ring / 2) / tok::vol_ring));
+}
+
+void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, fx lit, int a256)
+{
+    draw_ring_press(c, g, d, stroke, cx, cy, lit, a256, ring_halo(d), 0, kOne);
+}
+
+void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, fx lit, int a256, int halo,
+                     int spread, fx halo_a)
+{
+    if (lit <= 0 || d <= 0)
+        return;
+    draw_centered(c, g.halo(d, stroke, halo, spread), cx, cy, kWhite, alpha256(fx_mul(lit, halo_a)) * a256 >> 8);
+    int in = d - 2 * stroke;
+    if (in > 0)
+        draw_centered(c, g.ring(in, in / 2), cx, cy, kWhite, alpha256(fx_mul(lit, tok::vol_discAlpha)) * a256 >> 8);
+}
+
+void draw_glyph_press(Canvas& c, GlyphCache& g, const char* name, int size, int cx, int cy, fx lit, int a256)
+{
+    if (lit <= 0 || size <= 0)
+        return;
+    draw_centered(c, g.glow(name, size, px(tok::pressGlowDilate), px(tok::pressGlow)), cx, cy, kWhite,
+                  alpha256(fx_mul(lit, tok::pressGlowAlpha)) * a256 >> 8);
+}
+
+void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z, fx frame)
 {
     if (!z.on()) {
         c.fill(t, tok::color_bg);
@@ -795,7 +880,7 @@ void draw_letter_tile(Canvas& c, Rect t, int bw, int ba, const Zoom& z, bool fra
         c.blend({t.x0, t.y0 + bw, t.x0 + bw, t.y1 - bw}, kWhite, ba);
         c.blend({t.x1 - bw, t.y0 + bw, t.x1, t.y1 - bw}, kWhite, ba);
         if (frame)
-            draw_press_frame(c, t);
+            draw_press_frame(c, t, frame);
         return;
     }
     Rect64 r = Rect64::of(t, z);

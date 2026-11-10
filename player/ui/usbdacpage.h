@@ -72,6 +72,13 @@ public:
     const Chrome& chrome() const { return chrome_; }
     bool header_pressed() const;
     void cancel_touch();
+    void key_down(int64_t now);
+    void key_up();
+    int64_t press_due(int64_t now) const
+    {
+        int64_t a = glow_.due(now), b = eq_.press_due(now);
+        return a < 0 ? b : b < 0 || a < b ? a : b;
+    }
     void land();
     void invalidate() { dirty_ = true; }
     int pivot() const { return pivot_; }
@@ -98,15 +105,7 @@ public:
     }
 
 private:
-    struct Swap {
-        std::string shown, next;
-        int64_t at = -1;
-    };
-
     void build(int64_t now);
-    void swap(const std::string& v, int64_t now);
-    fx swap_alpha(int64_t now) const;
-    void settle_swap(int64_t now);
     bool unavailable(int64_t now) const;
     Act eq_event(const Event& e, int64_t now);
     void move_row(int to, int64_t now);
@@ -130,7 +129,6 @@ private:
     int64_t rise_ = -1;
     bool shown_unavailable_ = false;
     std::string name_, state_;
-    Swap state_swap_;
     std::vector<SRow> rows_;
     int focus_ = 0, prev_focus_ = -1;
     Tween mix_;
@@ -145,7 +143,8 @@ private:
     bool touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
     LitRow lit_;
-    PressGlow glow_;
+    PressGlow glow_, back_glow_;
+    bool key_glow_ = false;
 };
 
 }

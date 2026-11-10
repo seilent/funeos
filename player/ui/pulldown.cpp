@@ -28,21 +28,24 @@ fx col_x(int col) { return tok::edge + col * (tok::kb_keyW + tok::qpGutter); }
 
 Rect box(fx x0, fx y0, fx x1, fx y1) { return {px(x0), px(y0), px(x1), px(y1)}; }
 
-void centered(Canvas& c, Fonts& f, const char* t, Rect r, int a, const Zoom& z)
+void centered(Canvas& c, Fonts& f, const char* t, Rect r, int a, PressGlow* glow)
 {
     TextStyle s = role::listPrimary.style();
     s.tcase = Case::Upper;
     int base = r.y0 + (r.y1 - r.y0 - f.ascent(s.px) - f.descent(s.px)) / 2 + f.ascent(s.px);
-    f.draw(c, s, t, (r.x0 + r.x1) * 32 - f.width64(s, t) / 2, base, kWhite, a, z);
+    int x64 = (r.x0 + r.x1) * 32 - f.width64(s, t) / 2;
+    if (glow)
+        glow->draw(c, f, {{s, t, x64, base}}, r, {}, 0);
+    f.draw(c, s, t, x64, base, kWhite, a);
 }
 
-void corner(Canvas& c, Fonts& f, const char* t, Rect r, int a, const Zoom& z)
+void corner(Canvas& c, Fonts& f, const char* t, Rect r, int a)
 {
     TextStyle s = role::sectionLabel.style();
     Rect keep = c.clip();
-    c.set_clip(z.rect(r).intersect(keep));
+    c.set_clip(r.intersect(keep));
     f.draw(c, s, t, (r.x1 - px(tok::letterInsetX)) * 64 - f.width64(s, t), r.y1 - px(tok::letterInsetBaseline), kWhite,
-           mul_a(a, role::sectionLabel.alpha), z);
+           mul_a(a, role::sectionLabel.alpha));
     c.set_clip(keep);
 }
 
@@ -95,7 +98,7 @@ Rect PullDown::damage(int64_t now) const
         return kScreen;
     Rect d;
     for (int i = 0; i < kItems; i++)
-        if (has(i) && (press_step(press_.scale(i, now)) != drawn_step_[i] || value_changed(i)))
+        if (has(i) && (press_.lit(i, now) != drawn_lit_[i] || value_changed(i)))
             d = d.unite(box_of(i));
     if (drawn_.brightness != info_.brightness)
         d = d.unite(value_box());
@@ -106,7 +109,7 @@ int64_t PullDown::next_change(int64_t now) const
 {
     int64_t w = -1;
     for (const PressSlots::Slot* s : {&press_.on, &press_.back}) {
-        int64_t t = s->item >= 0 ? s->p.next_step(now) : -1;
+        int64_t t = s->item < 0 ? -1 : s->p.moving(now) ? now + 1 : s->p.due(now);
         if (t > now && (w < 0 || t < w))
             w = t;
     }
@@ -197,12 +200,15 @@ Rect PullDown::box_of(int item) const
 {
     switch (item) {
     case Prev:
-    case Play:
     case Next:
         return cell(item).grow(1);
-    case Track:
-        return box(tok::edge, grid_top() + 2 * tok::kb_keyW + tok::qpGutter, canvas_w() - tok::edge,
-                   ring_y() - tok::overlayRing / 2);
+    case Play:
+        return cell(item).grow(ring_halo(px(tok::overlayRing)) + 1);
+    case Track: {
+        Rect b = box(tok::edge, grid_top() + 2 * tok::kb_keyW + tok::qpGutter, canvas_w() - tok::edge,
+                     ring_y() - tok::overlayRing / 2);
+        return b.grow(px(tok::pressGlowDilate) + px(tok::pressGlow) + 1);
+    }
     default:
         return cell(item);
     }
@@ -251,31 +257,37 @@ bool PullDown::center(int item, fx& x, fx& y) const
 void PullDown::draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int a, int64_t now)
 {
     Rect t = cell(item);
-    fx press = press_.draw(item, now);
-    Zoom z = tile_zoom(t, press);
-    c.fill_aa(Rect64::of(t, z), tok::color_tile, a);
+    fx lit = press_.look(item, now);
+    c.fill_aa(Rect64::of(t, Zoom{}), tok::color_tile, a);
     int gpx = px(tok::overlayGlyph), cx = (t.x0 + t.x1) / 2, cy = (t.y0 + t.y1) / 2;
+    PressGlow* glow = item == press_.on.item     ? glow_.follow(item, lit, press_.framed(item, now))
+                      : item == press_.back.item ? back_glow_.follow(item, lit, press_.framed(item, now))
+                                                 : nullptr;
     switch (item) {
     case Bluetooth:
-        draw_centered(c, g.glyph("bluetooth", gpx, press), cx, cy, kWhite,
+        draw_glyph_press(c, g, "bluetooth", gpx, cx, cy, lit, a);
+        draw_centered(c, g.glyph("bluetooth", gpx), cx, cy, kWhite,
                       mul_a(a, info_.bt ? tok::alpha_full : tok::alpha_mid));
         break;
     case Wifi:
-        draw_wifi(c, g, gpx, cx, cy, info_.wifi, mul_a(a, info_.wifi >= 0 ? tok::alpha_full : tok::alpha_mid), press);
+        for (const char* n : {"wifiDot", "wifiArc1", "wifiArc2"})
+            draw_glyph_press(c, g, n, gpx, cx, cy, lit, a);
+        draw_wifi(c, g, gpx, cx, cy, info_.wifi, mul_a(a, info_.wifi >= 0 ? tok::alpha_full : tok::alpha_mid));
         break;
     case Gain:
-        centered(c, f, info_.gain.c_str(), t, mul_a(a, role::listPrimary.alpha), z);
-        corner(c, f, "gain", t, a, z);
+        centered(c, f, info_.gain.c_str(), t, mul_a(a, role::listPrimary.alpha), glow);
+        corner(c, f, "gain", t, a);
         break;
     case Sleep:
-        centered(c, f, info_.sleep.c_str(), t, mul_a(a, role::listPrimary.alpha), z);
-        corner(c, f, "sleep", t, a, z);
+        centered(c, f, info_.sleep.c_str(), t, mul_a(a, role::listPrimary.alpha), glow);
+        corner(c, f, "sleep", t, a);
         break;
     case Dimmer:
     case Brighter: {
         bool on = item == Dimmer ? info_.dimmer : info_.brighter;
-        draw_centered(c, g.glyph(item == Dimmer ? "minus" : "plus", gpx, press), cx, cy, kWhite,
-                      mul_a(a, on ? tok::alpha_full : tok::alpha_low));
+        const char* n = item == Dimmer ? "minus" : "plus";
+        draw_glyph_press(c, g, n, gpx, cx, cy, lit, a);
+        draw_centered(c, g.glyph(n, gpx), cx, cy, kWhite, mul_a(a, on ? tok::alpha_full : tok::alpha_low));
         break;
     }
     default:
@@ -289,25 +301,36 @@ void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int a, int64_t no
     for (int i : {Prev, Next}) {
         if (!clip(c, box_of(i), d))
             continue;
-        fx press = press_.draw(i, now);
-        draw_centered(c, g.glyph(i == Prev ? "previous" : "next", gpx, press),
-                      cx + (i - Play) * px(tok::overlayGlyphOffset), ry, kWhite, a);
+        const char* n = i == Prev ? "previous" : "next";
+        int gx = cx + (i - Play) * px(tok::overlayGlyphOffset);
+        draw_glyph_press(c, g, n, gpx, gx, ry, press_.look(i, now), a);
+        draw_centered(c, g.glyph(n, gpx), gx, ry, kWhite, a);
     }
     if (clip(c, box_of(Play), d)) {
-        fx press = press_.draw(Play, now);
-        draw_centered(c, g.ring(px(tok::overlayRing), px(tok::ringStrokeFocused), press), cx, ry, kWhite, a);
-        draw_centered(c, g.glyph(info_.playing ? "pause" : "play", px(tok::overlayRing) / 2, press), cx, ry, kWhite, a);
+        int ring = px(tok::overlayRing), stroke = px(tok::ringStrokeFocused);
+        draw_ring_press(c, g, ring, stroke, cx, ry, press_.look(Play, now), a);
+        draw_centered(c, g.ring(ring, stroke), cx, ry, kWhite, a);
+        draw_centered(c, g.glyph(info_.playing ? "pause" : "play", ring / 2), cx, ry, kWhite, a);
     }
     if (!clip(c, box_of(Track), d))
         return;
     TextStyle ts = track_title().style(), as = track_artist().style();
     int tb = px(ring_y() - tok::overlayRing / 2 - tok::gutter) - f.descent(ts.px);
-    Zoom z = tile_zoom(cell(Track), press_.draw(Track, now));
+    Rect text{px(tok::edge), 0, px(canvas_w() - tok::edge), kPortraitH};
+    fx tl = press_.look(Track, now);
+    PressGlow* tg = Track == press_.on.item     ? glow_.follow(Track, tl, press_.framed(Track, now))
+                    : Track == press_.back.item ? back_glow_.follow(Track, tl, press_.framed(Track, now))
+                                                : nullptr;
+    if (tg)
+        tg->draw(c, f,
+                 {{ts, info_.title, to64(tok::edge), tb},
+                  {as, info_.artist, to64(tok::edge), tb - px(tok::overlayTextPitch)}},
+                 text, {}, 0);
     Rect keep = c.clip();
-    c.set_clip(z.rect(Rect{px(tok::edge), 0, px(canvas_w() - tok::edge), kPortraitH}).intersect(keep));
-    f.draw(c, ts, info_.title.c_str(), to64(tok::edge), tb, kWhite, mul_a(a, track_title().alpha), z);
+    c.set_clip(text.intersect(keep));
+    f.draw(c, ts, info_.title.c_str(), to64(tok::edge), tb, kWhite, mul_a(a, track_title().alpha));
     f.draw(c, as, info_.artist.c_str(), to64(tok::edge), tb - px(tok::overlayTextPitch), kWhite,
-           mul_a(a, track_artist().alpha), z);
+           mul_a(a, track_artist().alpha));
     c.set_clip(keep);
 }
 
@@ -335,6 +358,18 @@ void PullDown::icons(std::vector<Icon>& out)
         out.push_back({n, ring / 2});
 }
 
+void PullDown::press_icons(std::vector<Icon>& out)
+{
+    Scope scope(Fit::Kept, "pull");
+    int gpx = px(tok::overlayGlyph), ring = px(tok::overlayRing), stroke = px(tok::ringStrokeFocused);
+    int in = ring - 2 * stroke;
+    for (const char* n : {"bluetooth", "minus", "plus", "previous", "next", "wifiDot", "wifiArc1", "wifiArc2"})
+        out.push_back({n, gpx, px(tok::pressGlowDilate), kOne, px(tok::pressGlow)});
+    out.push_back({nullptr, ring, stroke, kOne, ring_halo(ring)});
+    if (in > 0)
+        out.push_back({nullptr, in, in / 2});
+}
+
 void PullDown::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now, Rect d)
 {
     Scope scope(Fit::Kept, "pull");
@@ -346,7 +381,7 @@ void PullDown::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surfa
     drawn_a_ = a;
     drawn_ = info_;
     for (int i = 0; i < kItems; i++)
-        drawn_step_[i] = press_step(press_.scale(i, now));
+        drawn_lit_[i] = press_.lit(i, now);
     TextStyle ls = role::overlayLabel.style();
     int ex = to64(tok::edge), eb = px(tok::edge) + f.ascent(ls.px);
     Rect label{ex >> 6, eb - f.ascent(ls.px), (ex + f.width64(ls, "exit") + 63) >> 6, eb + f.descent(ls.px)};
@@ -359,8 +394,8 @@ void PullDown::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surfa
     if (info_.has_light && clip(c, v, d)) {
         c.fill_aa(Rect64::of(v, Zoom{}), tok::color_tile, a);
         std::string pct = std::to_string(info_.brightness) + "%";
-        centered(c, f, pct.c_str(), v, mul_a(a, role::listPrimary.alpha), Zoom{});
-        corner(c, f, "brightness", v, a, Zoom{});
+        centered(c, f, pct.c_str(), v, mul_a(a, role::listPrimary.alpha), nullptr);
+        corner(c, f, "brightness", v, a);
     }
     draw_player(c, f, g, a, now, d);
 }

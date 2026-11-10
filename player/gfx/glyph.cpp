@@ -576,6 +576,22 @@ void scale_coverage(const Coverage& src, int px, Coverage& out)
     }
 }
 
+void expand_coverage(const Coverage& src, int w, int h, Coverage& out)
+{
+    out.w = w;
+    out.h = h;
+    out.rot.resize((size_t)w * h);
+    const uint8_t* s = src.rot.data();
+    uint8_t* d = out.rot.data();
+    int sw = src.w, sh = src.h, dx = w - sw, dy = h - sh;
+    auto from = [](int v, int n, int grow) { return v < n / 2 ? v : v < n / 2 + grow ? n / 2 : v - grow; };
+    for (int y = 0; y < h; y++) {
+        int sy = from(y, sh, dy);
+        for (int x = 0; x < w; x++)
+            d[LiveL::index(w, h, x, y)] = s[LiveL::index(sw, sh, from(x, sw, dx), sy)];
+    }
+}
+
 const Coverage& GlyphCache::arc(int px, int stroke_px, int start_deg, int sweep_deg, fx scale)
 {
     std::string k = "arc:" + std::to_string(px) + ":" + std::to_string(stroke_px) + ":" + std::to_string(start_deg) + ":" +
@@ -622,11 +638,54 @@ const Coverage& GlyphCache::ring(int px, int stroke_px, fx scale)
     return cv;
 }
 
+const Coverage& GlyphCache::halo(int px, int stroke_px, int grow, int spread)
+{
+    std::string k = "halo:" + std::to_string(px) + ":" + std::to_string(stroke_px) + ":" + std::to_string(grow);
+    if (spread > 0)
+        k += ":p" + std::to_string(spread);
+    auto it = map_.find(k);
+    if (it != map_.end())
+        return it->second;
+    const Coverage& src = ring(px + 2 * spread, stroke_px + 2 * spread);
+    Coverage& cv = map_[k];
+    glow_coverage(src, grow, cv, px / 2);
+    misses_++;
+    bytes_ += cv.rot.size();
+    return cv;
+}
+
+const Coverage& GlyphCache::glow(const char* name, int px, int dilate, int grow)
+{
+    std::string k = "glow:" + std::string(name) + ":" + std::to_string(px) + ":" + std::to_string(dilate) + ":" +
+                    std::to_string(grow);
+    auto it = map_.find(k);
+    if (it != map_.end())
+        return it->second;
+    const Coverage& src = glyph(name, px);
+    Coverage pad, d;
+    pad.w = src.w + 2 * dilate;
+    pad.h = src.h + 2 * dilate;
+    pad.rot.assign((size_t)std::max(0, pad.w) * std::max(0, pad.h), 0);
+    for (int y = 0; y < src.h; y++)
+        for (int x = 0; x < src.w; x++)
+            pad.rot[pad.index(x + dilate, y + dilate)] = src.rot[src.index(x, y)];
+    dilate_coverage(pad, dilate, d);
+    Coverage& cv = map_[k];
+    glow_coverage(d, grow, cv);
+    misses_++;
+    bytes_ += cv.rot.size();
+    return cv;
+}
+
 bool GlyphCache::warm(const Icon& i)
 {
     size_t m = misses_;
-    if (i.glyph)
+    if (i.glyph && i.halo)
+        glow(i.glyph, i.px, i.stroke, i.halo);
+    else if (i.glyph)
         glyph(i.glyph, i.px, i.scale);
+    else if (i.halo)
+        halo(i.px, i.stroke, i.halo, i.spread);
     else
         ring(i.px, i.stroke, i.scale);
     return misses_ != m;

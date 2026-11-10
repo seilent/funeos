@@ -212,7 +212,7 @@ bool AlbumColPage::art_rect(uint32_t album, Rect& r) const
 
 Rect AlbumColPage::content_rect() const { return {0, std_px(tok::albcolTop), kPortraitW, px(content_bottom())}; }
 
-void AlbumColPage::draw_letter(Canvas& c, const Cell& cell, int top, bool focused, bool frame)
+void AlbumColPage::draw_letter(Canvas& c, const Cell& cell, int top, bool focused, fx frame)
 {
     Scope scope(Fit::Std, "albcol");
     int side = px(tok::tileL), tile = px(tok::albcolLetter);
@@ -234,7 +234,7 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
     Rect art{0, top, side, top + side};
     CoverTile cover = CoverTile::Wait;
     const Image* img = tiles_.get_list(cell.album, side, &list_, now, rank, &cover);
-    bool frame = list_.press_frame(row, 0, now);
+    fx frame = list_.press_frame(row, 0, now);
     if (cell.album != hidden_ && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, art, 0, frame))
         retry_ = true;
     int ring = px(tok::albcolRing);

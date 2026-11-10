@@ -59,7 +59,7 @@ protected:
 private:
     Act activate(int row);
     int row_top(int row) const;
-    void draw_letter(Canvas& c, const Cell& cell, int top, bool focused, bool frame);
+    void draw_letter(Canvas& c, const Cell& cell, int top, bool focused, fx frame);
     void draw_entry(Canvas& c, const Cell& cell, int top, int row, int64_t now, bool focused, int rank);
     void place(int row, int64_t now);
 

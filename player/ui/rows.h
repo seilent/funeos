@@ -191,7 +191,7 @@ int collection_base(int top, const TextStyle& name);
 int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name);
 int row_thumbs_top(const Row& r, int top);
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false,
-                   fx press = kOne, PressGlow* glow = nullptr, int64_t now = 0, bool focus_shown = false, int left = 0);
+                   PressGlow* glow = nullptr, int64_t now = 0, bool focus_shown = false);
 bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look);
 void warm_list_row(const Row& r, std::vector<WarmText>& out);
 std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,
@@ -210,10 +210,16 @@ bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string&
 Zoom tile_zoom(Rect t, fx press);
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int border, const Zoom& z);
 bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int border,
-                   bool frame, const Role& role = role::boxCaptionLib, int lines = tok::boxLines >> kFxBits);
+                   fx frame, const Role& role = role::boxCaptionLib, int lines = tok::boxLines >> kFxBits);
 bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& name, Rect t, int lines);
-void draw_press_frame(Canvas& c, Rect t);
-void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, const Zoom& z, bool frame = false);
+void draw_press_frame(Canvas& c, Rect t, fx lit = kOne);
+int ring_halo(int d);
+void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, fx lit, int a256 = 256);
+void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, fx lit, int a256, int halo,
+                     int spread, fx halo_a);
+bool frame_glow_build(int w, int h, Coverage& out);
+void draw_glyph_press(Canvas& c, GlyphCache& g, const char* name, int size, int cx, int cy, fx lit, int a256 = 256);
+void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, const Zoom& z, fx frame = 0);
 
 enum class PlayState { None, Playing, Paused };
 struct StatusBox {
@@ -229,7 +235,7 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
                  const std::string& clock = "", bool percent = false, int wifi = -1, int volume = -1,
                  const StatusBox& box = kStatus);
 void status_icons(std::vector<Icon>& out, const StatusBox& box = kStatus);
-void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a256, fx press = kOne);
+void draw_wifi(Canvas& c, GlyphCache& g, int size, int cx, int cy, int level, int a256);
 void wifi_icons(std::vector<Icon>& out, int size);
 void draw_mic(Canvas& c, GlyphCache& g, int size, int cx, int cy, int a256, fx scale = kOne);
 void mic_icons(std::vector<Icon>& out, int size);

@@ -991,7 +991,7 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
     }
 }
 
-void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, bool frame)
+void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, fx frame)
 {
     Scope scope(Fit::Std, "svc.albums");
     int side = std_px(tok::tileL), x = px(tok::hubEdge);
@@ -1070,8 +1070,7 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
         fx a = mode_ == Mode::Artist && on_rings_
                    ? tok::type_listPrimary_alphaDim
                    : p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, focus_shown && r == p.focus_row(), p.press_draw(r, 0, now),
-                           p.glow(r, now), now))
+        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, focus_shown && r == p.focus_row(), p.glow(r, now), now))
             retry_ = true;
     }
 }

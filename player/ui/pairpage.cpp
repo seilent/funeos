@@ -44,7 +44,7 @@ bool PairingDraw::ring_hit(fx x, fx y) const
 }
 
 bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& name, const std::string& state,
-                       const std::string& h, int sweep, fx scale, fx press)
+                       const std::string& h, int sweep, fx scale, fx lit)
 {
     Rect clip{px(tok::hubEdge), px(tok::page_contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
     auto text = [&](const TextStyle& st, const std::string& s, int x64, int base, int a) {
@@ -89,30 +89,43 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
     cy -= lift_;
     int ring_a = sweep > 0 && accent_off() ? alpha256(tok::overlayDim) : 256;
     if (scale == kOne) {
-        draw_centered(c, glyphs.ring(d, stroke, press), cx, cy, kWhite, ring_a);
-        draw_centered(c, glyphs.glyph("bluetooth", d / 2, press), cx, cy, kWhite, 256);
+        draw_ring_press(c, glyphs, d, stroke, cx, cy, lit);
+    } else if (lit > 0) {
+        const Coverage& h = glyphs.halo(base, stroke, ring_halo(base));
+        Coverage hc;
+        scale_coverage(h, (int)((int64_t)h.w * d / base), hc);
+        draw_centered(c, hc, cx, cy, kWhite, alpha256(lit));
+        int in = base - 2 * stroke;
+        if (in > 0) {
+            Coverage dc;
+            scale_coverage(glyphs.ring(in, in / 2), (int)((int64_t)in * d / base), dc);
+            draw_centered(c, dc, cx, cy, kWhite, alpha256(fx_mul(lit, tok::vol_discAlpha)));
+        }
+    }
+    if (scale == kOne) {
+        draw_centered(c, glyphs.ring(d, stroke), cx, cy, kWhite, ring_a);
+        draw_centered(c, glyphs.glyph("bluetooth", d / 2), cx, cy, kWhite, 256);
     } else {
         Coverage rc, gc;
-        scale_coverage(glyphs.ring(base, stroke, press), d, rc);
-        scale_coverage(glyphs.glyph("bluetooth", base / 2, press), d / 2, gc);
+        scale_coverage(glyphs.ring(base, stroke), d, rc);
+        scale_coverage(glyphs.glyph("bluetooth", base / 2), d / 2, gc);
         draw_centered(c, rc, cx, cy, kWhite, ring_a);
         draw_centered(c, gc, cx, cy, kWhite, 256);
     }
     if (sweep > 0) {
         if (sweep != arc_sweep_) {
-            arc_have_ = 0;
+            arc_have_ = false;
             arc_sweep_ = sweep;
         }
-        int step = press_step(press);
-        if (!(arc_have_ >> step & 1)) {
-            arc_coverage(base, stroke, tok::ringArcStart >> kFxBits, sweep, arc_[step], press);
-            arc_have_ |= 1u << step;
+        if (!arc_have_) {
+            arc_coverage(base, stroke, tok::ringArcStart >> kFxBits, sweep, arc_);
+            arc_have_ = true;
         }
         if (d == base) {
-            draw_centered(c, arc_[step], cx, cy, accent(), 256);
+            draw_centered(c, arc_, cx, cy, accent(), 256);
         } else {
             Coverage a;
-            scale_coverage(arc_[step], d, a);
+            scale_coverage(arc_, d, a);
             draw_centered(c, a, cx, cy, accent(), 256);
         }
     }
@@ -175,13 +188,12 @@ void PairPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
 void PairPage::refresh_count(int64_t now)
 {
     std::string v = count();
-    if (word_of(v) != word_of(next_count_) && count_at_ < 0 && !next_count_.empty()) {
-        shown_count_ = next_count_;
+    if (v == shown_count_)
+        return;
+    if (word_of(v) != word_of(shown_count_) && !shown_count_.empty())
         count_at_ = now;
-    }
-    next_count_ = v;
-    if (count_at_ < 0)
-        shown_count_ = v;
+    shown_count_ = v;
+    dirty_ = true;
 }
 
 void PairPage::open(int64_t now, bool ask)
@@ -191,7 +203,7 @@ void PairPage::open(int64_t now, bool ask)
     ring_pulse_ = -1000000;
     count_at_ = -1;
     now_ = now;
-    shown_count_ = next_count_ = count();
+    shown_count_ = count();
     touch_down_ = false;
     press_.reset();
     dirty_ = true;
@@ -274,27 +286,12 @@ PairPage::Act PairPage::header_action()
 
 Rect PairPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
 
-void PairPage::draw_count(Canvas& c, int64_t now)
+void PairPage::draw_count(Canvas& c)
 {
-    fx a = kOne;
-    if (count_at_ >= 0) {
-        int64_t e = now - count_at_;
-        int d = ms_of(tok::motion_valueChange);
-        if (e >= d)
-            shown_count_ = next_count_;
-        if (e < d)
-            a = fx_lerp(kOne, tok::motion_valueDip, (fx)(e * kOne / d));
-        else if (e < 2 * d)
-            a = fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
-        else
-            count_at_ = -1;
-    } else {
-        shown_count_ = next_count_;
-    }
     if (shown_count_.empty())
         return;
     if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline),
-                     kWhite, alpha256(fx_mul(a, role::listCount.alpha))))
+                     kWhite, alpha256(role::listCount.alpha)))
         retry_ = true;
 }
 
@@ -304,7 +301,7 @@ void PairPage::draw_content(Canvas& c, int64_t now)
                     ? 360 * bt_seconds(m_, now) / (tok::bt_pairingS >> kFxBits)
                     : 0;
     if (!pairing_.draw(c, fonts_, glyphs_, bt_own_name(m_), "", hint(), sweep, pulse_scale(ring_pulse_, now),
-                       press_.draw(now)))
+                       press_.look(now)))
         retry_ = true;
 }
 
@@ -318,7 +315,7 @@ void PairPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     page_ground(c, kScreen);
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
-    draw_count(c, now);
+    draw_count(c);
     c.set_clip(kScreen);
     c.set_clip(content_rect());
     draw_content(c, now);
@@ -338,8 +335,6 @@ Rect PairPage::update(Canvas& c, int64_t now)
 bool PairPage::animating(int64_t now) const
 {
     if (dirty_ || retry_ || chrome_.moving(now) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4) || press_.stale(now))
-        return true;
-    if (count_at_ >= 0)
         return true;
     return m_.window != BtWindow::None && bt_seconds(m_, now) != drawn_secs_;
 }
@@ -378,12 +373,11 @@ PairPage::Act PairPage::event(const Event& e, int64_t now)
             press_.cancel(now);
             return Act::None;
         }
-        press_.tap(now);
-        if (chrome_.header_hit(touch_x_, touch_y_))
-            return header_action();
-        if (pairing_.ring_hit(touch_x_, touch_y_))
-            return ring_action();
-        return Act::None;
+        Act a = chrome_.header_hit(touch_x_, touch_y_)  ? header_action()
+                : pairing_.ring_hit(touch_x_, touch_y_) ? ring_action()
+                                                        : Act::None;
+        press_.tap(now, a != Act::None);
+        return a;
     }
     default:
         return Act::None;

@@ -24,7 +24,7 @@ std::string bt_own_name(const BtModel& m);
 class PairingDraw {
 public:
     bool draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::string& name, const std::string& state,
-              const std::string& hint, int sweep, fx scale, fx press = kOne);
+              const std::string& hint, int sweep, fx scale, fx lit = 0);
     bool ring_hit(fx x, fx y) const;
     int ring_lift() const { return lift_; }
 
@@ -32,8 +32,8 @@ private:
     int lift_ = 0;
     std::vector<std::string> hint_lines_[2];
     std::string hint_for_[2];
-    Coverage arc_[kPressSteps + 1];
-    uint32_t arc_have_ = 0;
+    Coverage arc_;
+    bool arc_have_ = false;
     int arc_sweep_ = -1;
 };
 
@@ -100,7 +100,7 @@ private:
     Act ring_action();
     Act header_action();
     void refresh_count(int64_t now);
-    void draw_count(Canvas& c, int64_t now);
+    void draw_count(Canvas& c);
     void draw_content(Canvas& c, int64_t now);
     Rect content_rect() const;
 
@@ -114,7 +114,7 @@ private:
     PairingDraw pairing_;
     Press press_;
     int64_t ring_pulse_ = -1000000, count_at_ = -1;
-    std::string shown_count_, next_count_, bound_;
+    std::string shown_count_, bound_;
     int drawn_secs_ = -1;
     bool dirty_ = true, retry_ = false, touch_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;

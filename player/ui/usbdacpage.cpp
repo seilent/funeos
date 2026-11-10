@@ -41,7 +41,6 @@ void UsbDacPage::open(int64_t now)
     focus_ = 0;
     prev_focus_ = -1;
     mix_.set(kOne);
-    state_swap_ = Swap{};
     build(now);
     cancel_touch();
     dirty_ = true;
@@ -64,45 +63,6 @@ bool UsbDacPage::unavailable(int64_t now) const
     return s_.failed || (!s_.up && rise_ >= 0 && now - rise_ >= kUsbDacSwitchMs);
 }
 
-void UsbDacPage::swap(const std::string& v, int64_t now)
-{
-    Swap& s = state_swap_;
-    if (s.at < 0 && s.shown.empty() && s.next.empty()) {
-        s.next = s.shown = v;
-    } else if (s.at >= 0) {
-        s.next = v;
-    } else if (s.next != v) {
-        s.shown = s.next;
-        s.next = v;
-        s.at = now;
-    }
-}
-
-fx UsbDacPage::swap_alpha(int64_t now) const
-{
-    const Swap& s = state_swap_;
-    if (s.at < 0)
-        return kOne;
-    int d = ms_of(tok::motion_valueChange);
-    int64_t e = now - s.at;
-    if (e < d)
-        return fx_lerp(kOne, tok::motion_valueDip, (fx)(e * kOne / d));
-    if (e < 2 * d)
-        return fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
-    return kOne;
-}
-
-void UsbDacPage::settle_swap(int64_t now)
-{
-    Swap& s = state_swap_;
-    if (s.at < 0)
-        return;
-    if (now - s.at >= ms_of(tok::motion_valueChange))
-        s.shown = s.next;
-    if (now - s.at >= 2 * ms_of(tok::motion_valueChange))
-        s.at = -1;
-}
-
 void UsbDacPage::build(int64_t now)
 {
     std::string name = "usb audio", state;
@@ -121,7 +81,6 @@ void UsbDacPage::build(int64_t now)
     }
     name_ = name;
     state_ = state;
-    swap(state_, now);
 }
 
 void UsbDacPage::set_state(const UsbDacState& s, int64_t rise, int64_t now)
@@ -179,6 +138,12 @@ void UsbDacPage::move_row(int to, int64_t now)
     mix_.run(now, 0, kOne, ms_of(tok::motion_focusAlpha), Curve::Linear);
     rev_++;
     dirty_ = true;
+    if (key_glow_ && glow_.key() >= 0 && glow_.key() != to) {
+        std::swap(glow_, back_glow_);
+        back_glow_.fade(now);
+        glow_.down(to, now);
+        lit_.down(to, now);
+    }
 }
 
 int UsbDacPage::row_hit(fx x, fx y) const
@@ -197,11 +162,35 @@ void UsbDacPage::land()
     dirty_ = true;
 }
 
+void UsbDacPage::key_down(int64_t now)
+{
+    if (pivot_ == Eq) {
+        eq_.key_down(now);
+        return;
+    }
+    if (pivot_ != Settings)
+        return;
+    lit_.down(focus_, now);
+    glow_.down(focus_, now);
+    key_glow_ = true;
+    dirty_ = true;
+}
+
+void UsbDacPage::key_up()
+{
+    key_glow_ = false;
+    lit_.up();
+    dirty_ = glow_.off() || dirty_;
+    eq_.key_up();
+}
+
 void UsbDacPage::cancel_touch()
 {
     touch_down_ = false;
     lit_.up();
     dirty_ = glow_.off() || dirty_;
+    dirty_ = back_glow_.off() || dirty_;
+    key_glow_ = false;
     eq_.cancel_touch();
 }
 
@@ -298,9 +287,8 @@ void UsbDacPage::draw_host(Canvas& c, int64_t now)
     bool ok = c.clip().empty() || fonts_.draw(c, role::npArtist.style(), name_.c_str(), to64(tok::hubEdge), px(kNameBase),
                                               kWhite, alpha256(role::npArtist.alpha));
     c.set_clip(keep);
-    const std::string& st = state_swap_.at >= 0 ? state_swap_.shown : state_swap_.next;
-    ok = fonts_.draw(c, sz().listCount.style(), st.c_str(), to64(tok::hubEdge), px(state_base()), kWhite,
-                     alpha256(fx_mul(sz().listCount.alpha, swap_alpha(now)))) &&
+    ok = fonts_.draw(c, sz().listCount.style(), state_.c_str(), to64(tok::hubEdge), px(state_base()), kWhite,
+                     alpha256(sz().listCount.alpha)) &&
          ok;
     if (!ok)
         retry_ = true;
@@ -315,17 +303,19 @@ void UsbDacPage::draw_settings(Canvas& c, int64_t now)
         fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
         int top = px(tok::page_contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
         const SRow& r = rows_[(size_t)i];
-        if (glow_.key() == i && !lit_.on(i, now))
+        if (glow_.key() == i && !lit_.on(i, now) && !glow_.live(now))
             glow_.clear();
-        if (!draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, f, r.words, lit_.on(i, now),
-                               glow_.key() == i ? &glow_ : nullptr, now))
+        if (back_glow_.key() == i && !back_glow_.live(now))
+            back_glow_.clear();
+        PressGlow* g = glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
+        if (!draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, f, r.words, lit_.on(i, now), g,
+                               now))
             retry_ = true;
     }
 }
 
 void UsbDacPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
-    settle_swap(now);
     if (pivot_ == Host)
         draw_host(c, now);
     else if (pivot_ == Eq && !eq_.draw_content(c, now, hide_focus))
@@ -391,7 +381,7 @@ void UsbDacPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 
 bool UsbDacPage::animating(int64_t now) const
 {
-    if (dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || state_swap_.at >= 0 || glow_.moving(now))
+    if (dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || glow_.moving(now) || back_glow_.moving(now))
         return true;
     if (unavailable(now) != shown_unavailable_)
         return true;
@@ -503,7 +493,10 @@ UsbDacPage::Act UsbDacPage::event(const Event& e, int64_t now)
     case Ev::TouchMove:
         if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             lit_.up();
-            dirty_ = glow_.off() || dirty_;
+            if (glow_.key() >= 0 && !glow_.fading()) {
+                glow_.fade(now);
+                dirty_ = true;
+            }
         }
         return Act::None;
     case Ev::TouchUp: {
@@ -511,6 +504,7 @@ UsbDacPage::Act UsbDacPage::event(const Event& e, int64_t now)
             return Act::None;
         touch_down_ = false;
         lit_.up();
+        glow_.idle_up(now);
         if (!touch_tap(touch_x_, touch_y_, e.x, e.y))
             return Act::None;
         fx x = touch_x_, y = touch_y_;
@@ -524,7 +518,10 @@ UsbDacPage::Act UsbDacPage::event(const Event& e, int64_t now)
         if (pv >= 0)
             return Act::None;
         int r = pivot_ == Settings ? row_hit(x, y) : -1;
-        return r >= 0 ? rows_[(size_t)r].act : Act::None;
+        Act a = r >= 0 ? rows_[(size_t)r].act : Act::None;
+        if (a != Act::None)
+            dirty_ = glow_.off() || dirty_;
+        return a;
     }
     default:
         return Act::None;

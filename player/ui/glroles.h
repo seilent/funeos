@@ -17,7 +17,7 @@ constexpr int kGpuHolds = 3;
 
 namespace gl {
 
-enum Role : int { QpL0 = 1, QpL1, MenuL0, MenuL1, PanRing, Mark, HomeRing, Peek, Item0, Toast = Item0 + 16, Roles = Toast };
+enum Role : int { QpL0 = 1, QpL1, MenuL0, MenuL1, PanRing, Mark, HomeRing, Peek, Item0, Toast = Item0 + 16, Glow0, Glow1, Roles = Glow1 };
 
 constexpr int kItems = 8;
 

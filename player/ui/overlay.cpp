@@ -716,22 +716,17 @@ void JumpGrid::draw_search(Canvas& c, int64_t now)
     bool focused = focus_ == kSearch;
     int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
     int ba = alpha256(focused ? tok::alpha_full : tok::alpha_low);
-    Zoom z = tile_zoom(t, press_.draw(kSearch, now));
-    if (z.on())
-        c.frame_aa(Rect64::of(t, z), Rect64::of(t.grow(-bw), z), kWhite, ba);
-    else
-        border(c, t, bw, kWhite, ba);
+    fx lit = press_.look(kSearch, now);
+    border(c, t, bw, kWhite, ba);
     int g = px(tok::jumpSearchGlyph);
     int cx = (t.x0 + t.x1) / 2, cy = (t.y0 + t.y1) / 2;
-    if (z.on()) {
-        cx = z.px_x(cx);
-        cy = z.px_y(cy);
-    }
     int a = alpha256(role::letterGlyph.alpha);
     if (!glyphs_)
         return;
-    draw_centered(c, glyphs_->glyph("searchRing", g, z.s), cx, cy, kWhite, a);
-    draw_centered(c, glyphs_->glyph("searchHandle", g, z.s), cx, cy, kWhite, a);
+    for (const char* n : {"searchRing", "searchHandle"})
+        draw_glyph_press(c, *glyphs_, n, g, cx, cy, lit);
+    draw_centered(c, glyphs_->glyph("searchRing", g), cx, cy, kWhite, a);
+    draw_centered(c, glyphs_->glyph("searchHandle", g), cx, cy, kWhite, a);
 }
 
 void JumpGrid::icons(std::vector<Icon>& out)
@@ -740,6 +735,8 @@ void JumpGrid::icons(std::vector<Icon>& out)
     int g = px(tok::jumpSearchGlyph);
     out.push_back({"searchRing", g});
     out.push_back({"searchHandle", g});
+    out.push_back({"searchRing", g, px(tok::pressGlowDilate), kOne, px(tok::pressGlow)});
+    out.push_back({"searchHandle", g, px(tok::pressGlowDilate), kOne, px(tok::pressGlow)});
 }
 
 void JumpGrid::warm(std::vector<WarmText>& out)
@@ -755,18 +752,21 @@ void JumpGrid::draw_cell(Canvas& c, Fonts& f, int i, int64_t now)
     bool focused = focus_ == i;
     int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
     int ba = alpha256(focused ? tok::alpha_full : tok::alpha_low);
-    Zoom z = tile_zoom(t, press_.draw(i, now));
-    if (z.on())
-        c.frame_aa(Rect64::of(t, z), Rect64::of(t.grow(-bw), z), kWhite, ba);
-    else if (avail_[i])
+    fx lit = press_.look(i, now);
+    if (avail_[i])
         border(c, t, bw, kWhite, ba);
     TextStyle ls = letter_role().style();
     const char* l = section_letter(i);
-    int w = f.width64(ls, l);
+    int x64 = (t.x1 - px(tok::jumpLetterInsetX)) * 64 - f.width64(ls, l);
+    int base = t.y1 - px(tok::jumpLetterInsetBaseline);
     Rect keep = c.clip();
-    c.set_clip(z.rect(t).intersect(keep));
-    f.draw(c, ls, l, (t.x1 - px(tok::jumpLetterInsetX)) * 64 - w, t.y1 - px(tok::jumpLetterInsetBaseline), kWhite,
-           alpha256(avail_[i] ? letter_role().alpha : tok::jump_emptyAlpha), z);
+    c.set_clip(t.intersect(keep));
+    PressGlow* g = i == press_.on.item     ? glow_.follow(i, lit, press_.framed(i, now))
+                   : i == press_.back.item ? back_glow_.follow(i, lit, press_.framed(i, now))
+                                           : nullptr;
+    if (g)
+        g->draw(c, f, {{ls, l, x64, base}}, t, {}, 0);
+    f.draw(c, ls, l, x64, base, kWhite, alpha256(avail_[i] ? letter_role().alpha : tok::jump_emptyAlpha));
     c.set_clip(keep);
 }
 

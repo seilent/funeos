@@ -193,7 +193,7 @@ protected:
         return {};
     }
     void draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, int64_t swap_e = 1 << 30,
-                   fx press = kOne);
+                   fx lit = 0);
     Act list_touch(const Event& e, int64_t now, int& row);
     void draw_card_status(Canvas& c, pos64 top) { draw_line(c, top, status_); }
     void draw_line(Canvas& c, pos64 top, const std::string& text);
@@ -330,7 +330,7 @@ protected:
 private:
     void load(uint32_t artist);
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
-    void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank, bool frame,
+    void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank, fx frame,
                         uint32_t hidden);
     Act activate();
     void draw_motion(Canvas& c, int64_t now);
@@ -451,23 +451,20 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
-    bool animating_count(int64_t now) const { return count_at_ >= 0 && now - count_at_ < 2 * swap_ms(); }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
     Rect content_rect() const override;
 
 private:
-    static int swap_ms();
     std::string count_text() const;
-    void draw_count(Canvas& c, int64_t now);
+    void draw_count(Canvas& c);
 
     Chrome chrome_;
     QueueRows rows_;
     ListView list_;
     uint32_t rev_ = 0, slot_ = 0, slots_ = 0, remote_rev_ = 0;
-    std::string shown_count_, next_count_;
-    int64_t count_at_ = -1;
+    std::string shown_count_;
 };
 
 struct BackRing {
@@ -476,7 +473,7 @@ struct BackRing {
 inline constexpr BackRing kBackRing{tok::backRing, tok::backRingX, tok::backRingY, tok::backRingStroke, tok::backRing / 2};
 inline constexpr BackRing kNpBackRing{tok::npBackRing, tok::npBackRingX, tok::npBackRingY, tok::npBackRingStroke,
                                       tok::npBackGlyph};
-void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press = kOne, const BackRing& r = kBackRing,
+void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx lit = 0, const BackRing& r = kBackRing,
                     int a256 = 256);
 void back_ring_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);

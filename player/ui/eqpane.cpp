@@ -87,9 +87,8 @@ void EqPane::open(EqStore* store, int output, int64_t now)
         end_field(now);
     store_ = store;
     output_ = output;
-    swaps_.clear();
     enter_at_ = -1;
-    editing_ = field_on_ = pick_on_ = false;
+    enter_held_ = editing_ = field_on_ = pick_on_ = false;
     stage_at_ = -1;
     rows_.v.clear();
     build(now);
@@ -202,23 +201,6 @@ void EqPane::build(int64_t now, uint64_t focus)
             if (l.size() == 2)
                 r.value = l[0] + "\n" + l[1];
         }
-    swaps_.erase(std::remove_if(swaps_.begin(), swaps_.end(),
-                                [&](const auto& s) {
-                                    return std::none_of(out.begin(), out.end(), [&](const ERow& r) { return row_key(r) == s.first; });
-                                }),
-                 swaps_.end());
-    for (const ERow& r : out) {
-        uint64_t k = row_key(r);
-        auto it = std::find_if(swaps_.begin(), swaps_.end(), [&](const auto& s) { return s.first == k; });
-        if (it == swaps_.end()) {
-            swaps_.push_back({k, {r.value, "", -1}});
-        } else if (it->second.at >= 0) {
-            it->second.next = r.value;
-        } else if (it->second.shown != r.value) {
-            it->second.next = r.value;
-            it->second.at = now;
-        }
-    }
     uint64_t key = focus ? focus : list_.focus_key();
     int was = rows_.count();
     rows_.v = std::move(out);
@@ -468,7 +450,7 @@ bool EqPane::pick_set(int i, int64_t now)
     for (const ERow& w : rows())
         was.push_back(row_key(w));
     build(now);
-    enter_new(was, now);
+    enter_held_ = enter_new(was, now) || enter_held_;
     return true;
 }
 
@@ -481,6 +463,7 @@ bool EqPane::end_pick(int64_t now)
         return false;
     store_->restore(output_, field_snap_, now);
     build(now);
+    enter_held_ = false;
     return true;
 }
 
@@ -507,7 +490,7 @@ bool EqPane::resize(bool add, int64_t now)
     return true;
 }
 
-void EqPane::enter_new(const std::vector<uint64_t>& was, int64_t now)
+bool EqPane::enter_new(const std::vector<uint64_t>& was, int64_t now)
 {
     int from = -1, last = -1;
     std::vector<uint64_t> kept;
@@ -521,11 +504,12 @@ void EqPane::enter_new(const std::vector<uint64_t>& was, int64_t now)
         last = i;
     }
     if (from < 0)
-        return;
+        return false;
     enter_skip_ = std::move(kept);
     enter_at_ = now;
     enter_from_ = from;
     enter_to_ = last;
+    return true;
 }
 
 EqPane::Act EqPane::activate(int64_t now)
@@ -568,12 +552,32 @@ EqPane::Act EqPane::activate(int64_t now)
     return Act::None;
 }
 
+void EqPane::key_down(int64_t now)
+{
+    int r = list_.focus_row();
+    if (r < 0)
+        return;
+    lit_.down(r, now);
+    glow_.down(r, now);
+    key_glow_ = true;
+    dirty_ = true;
+}
+
+void EqPane::key_up()
+{
+    key_glow_ = false;
+    lit_.up();
+    dirty_ = glow_.off() || dirty_;
+}
+
 void EqPane::cancel_touch()
 {
     drop_touch();
     list_.cancel();
     lit_.up();
     dirty_ = glow_.off() || dirty_;
+    dirty_ = back_glow_.off() || dirty_;
+    key_glow_ = false;
 }
 
 fx EqPane::enter_of(int row, int64_t now) const
@@ -581,28 +585,15 @@ fx EqPane::enter_of(int row, int64_t now) const
     if (enter_at_ < 0 || row < enter_from_ || row > enter_to_ || row >= (int)rows_.v.size() ||
         std::find(enter_skip_.begin(), enter_skip_.end(), row_key(rows_.v[(size_t)row])) != enter_skip_.end())
         return kOne;
-    int64_t e = now - enter_at_ -
-                (int64_t)std::min(row - enter_from_, ms_of(tok::motion_listChangeCap)) * ms_of(tok::motion_listChangeStagger);
+    if (enter_held_)
+        return 0;
+    int64_t e = now - enter_at_;
     int d = ms_of(tok::motion_listChange);
     if (e <= 0)
         return 0;
     if (e >= d)
         return kOne;
-    return curve(Curve::Decel, (fx)(e * kOne / d));
-}
-
-fx EqPane::swap_alpha(uint64_t key, int64_t now) const
-{
-    auto it = std::find_if(swaps_.begin(), swaps_.end(), [&](const auto& s) { return s.first == key; });
-    if (it == swaps_.end() || it->second.at < 0)
-        return kOne;
-    int d = ms_of(tok::motion_valueChange);
-    int64_t e = now - it->second.at;
-    if (e < d)
-        return fx_lerp(kOne, tok::motion_valueDip, (fx)(e * kOne / d));
-    if (e < 2 * d)
-        return fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
-    return kOne;
+    return curve(Curve::EaseOut, (fx)(e * kOne / d));
 }
 
 bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
@@ -624,9 +615,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     int asc = fonts_.ascent(ts.px);
     int base = top + (h - asc - fonts_.descent(ts.px)) / 2 + asc;
     int x64 = to64(tok::hubEdge) + shift;
-    uint64_t k = row_key(r);
-    auto it = std::find_if(swaps_.begin(), swaps_.end(), [&](const auto& s) { return s.first == k; });
-    const std::string& v = it != swaps_.end() && it->second.at >= 0 ? it->second.shown : r.value;
+    const std::string& v = r.value;
     TextStyle vs = sz().settingsValue.style();
     bool edit = editing_ && focused;
     if (edit)
@@ -644,13 +633,15 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     int tpitch = tl.size() < 2 ? 0 : px(sz().settingsTitlePitch);
     int tbase = top + (h - asc - tpitch - fonts_.descent(ts.px)) / 2 + asc;
     bool ok = true;
-    if (glow_.key() == i && !lit_.on(i, now))
+    if (glow_.key() == i && !lit_.on(i, now) && !glow_.live(now))
         glow_.clear();
-    if (glow_.key() == i) {
+    if (back_glow_.key() == i && !back_glow_.live(now))
+        back_glow_.clear();
+    if (PressGlow* g = glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr) {
         std::vector<GlowText> gt;
         for (size_t l = 0; l < tl.size(); l++)
             gt.push_back({ts, tl[l], x64, tbase + (int)l * tpitch});
-        ok = glow_.draw(c, fonts_, gt, {0, top, kPortraitW, top + h}, {}, now);
+        ok = g->draw(c, fonts_, gt, {0, top, kPortraitW, top + h}, {}, now);
     }
     for (size_t l = 0; l < tl.size(); l++)
         ok = fonts_.draw(c, ts, tl[l].c_str(), x64, tbase + (int)l * tpitch, kWhite, alpha256(fx_mul(ta, enter))) && ok;
@@ -659,7 +650,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, tl);
     int slot_x = ((x64 + fonts_.width64(ts, wide.c_str())) >> 6) + px(tok::eqValueGap);
     fx va = fx_lerp(fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix), tok::settingsValueDim, dim);
-    fx a = fx_mul(fx_mul(edit ? kOne : va, swap_alpha(k, now)), enter);
+    fx a = fx_mul(edit ? kOne : va, enter);
     Rect keep = c.clip();
     c.set_clip(Rect{slot_x, top, kPortraitW, top + h}.intersect(keep));
     size_t nl = v.find('\n');
@@ -682,12 +673,6 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
 bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     (void)hide_focus;
-    for (auto& s : swaps_)
-        if (s.second.at >= 0 && now - s.second.at >= ms_of(tok::motion_valueChange)) {
-            s.second.shown = s.second.next;
-            if (now - s.second.at >= 2 * ms_of(tok::motion_valueChange))
-                s.second.at = -1;
-        }
     if (enter_at_ >= 0 && enter_of(enter_to_, now) >= kOne)
         enter_at_ = -1;
     int n = list_.model()->count();
@@ -705,22 +690,25 @@ bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
 bool EqPane::animating(int64_t now, int64_t drawn_at) const
 {
     if (dirty_ || list_.animating(now) || list_.animating(drawn_at) || list_.dragging() || enter_at_ >= 0 ||
-        (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)) || glow_.moving(now))
+        (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)) || glow_.moving(now) ||
+        back_glow_.moving(now))
         return true;
-    for (const auto& s : swaps_)
-        if (s.second.at >= 0)
-            return true;
     return false;
 }
 
 void EqPane::land_rows()
 {
-    for (auto& s : swaps_)
-        if (s.second.at >= 0) {
-            s.second.shown = s.second.next;
-            s.second.at = -1;
-        }
-    enter_at_ = -1;
+    if (!enter_held_)
+        enter_at_ = -1;
+}
+
+void EqPane::run_rows(int64_t now)
+{
+    if (!enter_held_)
+        return;
+    enter_held_ = false;
+    enter_at_ = now;
+    dirty_ = true;
 }
 
 EqPane::Act EqPane::event(const Event& e, int64_t now)
@@ -730,6 +718,13 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
     case Ev::KnobCw:
     case Ev::KnobCcw: {
         list_.move(e.kind == Ev::KnobCw ? 1 : -1, now);
+        if (key_glow_ && glow_.key() >= 0 && glow_.key() != list_.focus_row()) {
+            std::swap(glow_, back_glow_);
+            back_glow_.fade(now);
+            glow_.down(list_.focus_row(), now);
+            lit_.down(list_.focus_row(), now);
+            dirty_ = true;
+        }
         return Act::None;
     }
     case Ev::KnobSelect:
@@ -752,7 +747,10 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
     case Ev::TouchMove:
         if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             lit_.up();
-            dirty_ = glow_.off() || dirty_;
+            if (glow_.key() >= 0 && !glow_.fading()) {
+                glow_.fade(now);
+                dirty_ = true;
+            }
         }
         if (touch_list_)
             list_.move_touch(e.x, e.y, e.ms, now);
@@ -762,12 +760,16 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
             return Act::None;
         touch_down_ = false;
         lit_.up();
+        glow_.idle_up(now);
         if (touch_list_) {
             touch_list_ = false;
             int row = -1, col = 0;
-            if (list_.release(e.x, e.y, e.ms, now, row, col) && row >= 0)
-                return activate(now);
-            return Act::None;
+            if (!list_.release(e.x, e.y, e.ms, now, row, col) || row < 0)
+                return Act::None;
+            Act a = activate(now);
+            if (a != Act::None)
+                dirty_ = glow_.off() || dirty_;
+            return a;
         }
         return touch_tap(touch_x_, touch_y_, e.x, e.y) ? Act::Tap : Act::None;
     }

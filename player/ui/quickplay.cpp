@@ -338,14 +338,13 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
                 tilt_dx_ = tilt_x_;
                 tilt_dy_ = tilt_y_;
             }
-            if (presses)
-                press_.draw(i, now);
-            bool frame = presses && press_.framed(i, now);
+            fx look = presses ? press_.look(i, now) : 0;
+            fx frame = presses && press_.framed(i, now) ? std::max<fx>(1, look) : 0;
             if (art) {
                 draw_art_tile(c, nullptr, r, border, tile_zoom(r, kOne));
                 draw_scaled(c, *img, r, board::kPanNearMove && scrolling());
                 if (frame)
-                    draw_press_frame(c, r);
+                    draw_press_frame(c, r, frame);
             } else {
                 if (!draw_art_tile(c, fonts_, nullptr, cover == CoverTile::None, t.title, r, border, frame,
                                    kept_text(role::boxCaption), tok::boxLinesPlaying >> kFxBits))
@@ -361,9 +360,8 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
             img = tiles_.get(t.album, side, &cover);
         else
             cover = CoverTile::None;
-        if (presses)
-            press_.draw(i, now);
-        bool framed = presses && press_.framed(i, now);
+        fx look = presses ? press_.look(i, now) : 0;
+        fx framed = presses && press_.framed(i, now) ? std::max<fx>(1, look) : 0;
         if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, t.title, r, border, framed,
                            kept_text(role::boxCaption)))
             ok = false;

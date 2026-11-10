@@ -95,10 +95,13 @@ public:
     void key_down(int64_t now);
     void key_up(int64_t now)
     {
-        press_.cancel(now);
-        phone_press_.cancel(now);
+        press_.key_up(now);
+        phone_press_.key_up(now);
         list_.key_up(now);
         phones_list_.key_up(now);
+        eq_.key_up();
+        key_glow_ = false;
+        dirty_ = glow_.off() || dirty_;
     }
     void reset_presses()
     {
@@ -134,11 +137,6 @@ public:
     void focus_device(const std::string& path, int64_t now);
     void to_top(int64_t now);
     const std::vector<HRow>& headsets() const { return rows_.v; }
-    bool row_swapping(const std::string& path) const
-    {
-        auto s = head_swaps_.find(path);
-        return s != head_swaps_.end() && s->second.at >= 0;
-    }
     const std::vector<HRow>& phones() const { return phones_.v; }
     ListView& phones_list() { return phones_list_; }
     int phone_focus() const { return phone_focus_; }
@@ -171,17 +169,8 @@ private:
         uint64_t key(int row, int) const override;
         bool find(uint64_t key, int& row, int& col) const override;
     };
-    struct Swap {
-        std::string shown, next;
-        int64_t at = -1;
-        bool set = false;
-    };
 
     void build(int64_t now);
-    void swap(Swap& s, const std::string& v, int64_t now);
-    fx swap_alpha(const Swap& s, int64_t now) const;
-    const std::string& swap_text(const Swap& s) const { return s.at >= 0 ? s.shown : s.next; }
-    void settle_swaps(int64_t now);
     void post(BtCommand::Type t, const std::string& path = "", const std::string& value = "");
     Act block_action();
     void ring_action();
@@ -226,8 +215,6 @@ private:
     uint32_t rev_ = 0;
     std::string name_, state_, path_, codec_, focus_path_;
     BtPhone phone_;
-    Swap state_swap_;
-    std::map<std::string, Swap> head_swaps_;
     int64_t ring_pulse_ = -1000000;
     int phone_focus_ = 0, settings_focus_ = 0, settings_prev_ = -1;
     bool audio_ = true;
@@ -236,7 +223,8 @@ private:
     ListView list_, phones_list_;
     PairingDraw pairing_;
     Press press_, phone_press_;
-    PressGlow glow_;
+    PressGlow glow_, back_glow_, phone_glow_;
+    bool key_glow_ = false;
     EqPane eq_;
     EqStore* eqs_ = nullptr;
     int drawn_secs_ = -1;

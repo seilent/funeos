@@ -1174,14 +1174,14 @@ void Toast::show(int64_t now, const std::string& artist, const std::string& titl
     shows_++;
     Phase p = phase(now);
     if (p == In || p == Hold) {
-        next_artist_ = artist;
-        next_title_ = title;
-        next_track_ = track;
+        artist_ = artist;
+        title_ = title;
+        track_ = track;
         if (!track) {
             press_.drop();
             target_ = false;
         }
-        swap_at_ = now;
+        changed_ = true;
         if (p == Hold)
             hold_at_ = now;
         return;
@@ -1190,7 +1190,6 @@ void Toast::show(int64_t now, const std::string& artist, const std::string& titl
     in_at_ = now;
     placed_ = p == Out;
     hold_at_ = now + in_ms() * (int64_t)(kOne - in_from_) / kOne;
-    swap_at_ = -1;
     artist_ = artist;
     title_ = title;
     track_ = track;
@@ -1277,23 +1276,11 @@ fx Toast::eased(int64_t now) const
     }
 }
 
-fx Toast::text_alpha(int64_t now) const
-{
-    if (swap_at_ < 0)
-        return kOne;
-    int64_t e = now - swap_at_;
-    int d = ms(tok::motion_valueChange);
-    if (e < d)
-        return fx_lerp(kOne, tok::motion_valueDip, progress(e, d));
-    return fx_lerp(tok::motion_valueDip, kOne, progress(e - d, d));
-}
-
 bool Toast::moving(int64_t now) const
 {
     Scope scope(Fit::Page, "toast");
     Phase p = phase(now);
-    return p == In || p == Out || (swap_at_ >= 0 && now < swap_at_ + 2 * ms(tok::motion_valueChange)) ||
-           (p != Hidden && (press_.stale(now) || eased(now) != drawn_e_ || text_alpha(now) != drawn_ta_));
+    return p == In || p == Out || (p != Hidden && (changed_ || press_.stale(now) || eased(now) != drawn_e_));
 }
 
 int64_t Toast::wake_at(int64_t now) const
@@ -1332,17 +1319,9 @@ bool Toast::look(int64_t now, Look& l)
 {
     Scope scope(Fit::Page, "toast");
     set_place(place_, now);
-    if (swap_at_ >= 0 && now >= swap_at_ + ms(tok::motion_valueChange)) {
-        artist_ = next_artist_;
-        title_ = next_title_;
-        track_ = next_track_;
-    }
-    fx ta = text_alpha(now);
-    if (swap_at_ >= 0 && now >= swap_at_ + 2 * ms(tok::motion_valueChange))
-        swap_at_ = -1;
+    changed_ = false;
     fx e = eased(now);
     drawn_e_ = e;
-    drawn_ta_ = ta;
     if (e <= 0)
         return false;
     l.y = strip_y(e);
@@ -1352,21 +1331,23 @@ bool Toast::look(int64_t now, Look& l)
         l.strip.y1 = std::min(l.strip.y1, surface_px());
     l.scrim = mul_a(e, tok::scrim_overlay_alpha);
     l.clip = Rect{px(tok::edge), l.y, px(canvas_w() - tok::edge), l.strip.y1};
-    l.a = fx_mul(fx_mul(e, ta), follow_text_);
-    l.scrim = (int)(((int64_t)l.scrim * follow_strip_) >> kFxBits);
-    l.zoom = press_.draw(now);
+    l.a = e;
+    l.lit = press_.look(now);
     return true;
 }
 
-bool Toast::text_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx zoom) const
+bool Toast::text_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit)
 {
     Scope scope(Fit::Page, "toast");
-    Zoom z = tile_zoom(clip, zoom);
-    bool ok = text(c, f, toast_artist(), artist_, to64(tok::edge), y + px(sz().toastArtistBaseline),
-                   mul_a(a, toast_artist().alpha), clip, z);
-    return text(c, f, toast_title(), title_, to64(tok::edge), y + px(sz().toastTitleBaseline),
-                mul_a(a, toast_title().alpha), clip, z) &&
-           ok;
+    int ab = y + px(sz().toastArtistBaseline), tb = y + px(sz().toastTitleBaseline);
+    bool ok = true;
+    if (PressGlow* g = glow_.follow(0, fx_mul(lit, a), lit > 0))
+        ok = g->draw(c, f,
+                     {{toast_artist().style(), artist_, to64(tok::edge), ab},
+                      {toast_title().style(), title_, to64(tok::edge), tb}},
+                     clip, {}, 0);
+    ok = text(c, f, toast_artist(), artist_, to64(tok::edge), ab, mul_a(a, toast_artist().alpha), clip) && ok;
+    return text(c, f, toast_title(), title_, to64(tok::edge), tb, mul_a(a, toast_title().alpha), clip) && ok;
 }
 
 int Toast::height_max()
@@ -1383,7 +1364,7 @@ void Toast::draw(Canvas& c, Fonts& f, int64_t now)
         return;
     Rect keep = c.clip();
     c.blend(l.strip, tok::color_black, l.scrim);
-    text_at(c, f, l.y, l.clip, l.a, l.zoom);
+    text_at(c, f, l.y, l.clip, l.a, l.lit);
     c.set_clip(keep);
 }
 

@@ -16,7 +16,7 @@ public:
     struct Look {
         fx alpha[kSlots] = {};
         const char* custom = "play";
-        int press[kSlots] = {};
+        fx lit[kSlots] = {};
         int y = 0;
         fx pop = kOne;
         fx ppu = 0;

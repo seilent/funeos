@@ -9,6 +9,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
+#include "list.h"
 #include "tokens.h"
 
 namespace fd {
@@ -250,7 +251,7 @@ public:
     struct Look {
         Rect strip, clip;
         int y = 0, h = 0, scrim = 0;
-        fx a = 0, zoom = kOne;
+        fx a = 0, lit = 0;
     };
     void show(int64_t now, const std::string& artist, const std::string& title, bool track = false);
     bool placed() const { return placed_; }
@@ -275,9 +276,9 @@ public:
         Phase p = phase(now);
         return p == In || p == Hold;
     }
-    const std::string& artist() const { return swap_at_ >= 0 ? next_artist_ : artist_; }
-    const std::string& title() const { return swap_at_ >= 0 ? next_title_ : title_; }
-    bool track() const { return swap_at_ >= 0 ? next_track_ : track_; }
+    const std::string& artist() const { return artist_; }
+    const std::string& title() const { return title_; }
+    bool track() const { return track_; }
     uint32_t shows() const { return shows_; }
     bool hit(int64_t now, fx x, fx y) const;
     bool target() const { return target_; }
@@ -289,7 +290,7 @@ public:
     }
     bool tap(int64_t now)
     {
-        press_.tap(now);
+        press_.tap(now, target_);
         bool t = target_;
         target_ = false;
         return t;
@@ -310,7 +311,7 @@ public:
     void draw(Canvas& c, Fonts& f, int64_t now);
     bool look(int64_t now, Look& l);
     const std::string& line(int i) const { return i ? title_ : artist_; }
-    bool text_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx zoom) const;
+    bool text_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit);
     static int height_max();
     static void warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out);
 
@@ -318,24 +319,23 @@ private:
     enum Phase { Hidden, In, Hold, Out };
     Phase phase(int64_t now) const;
     fx eased(int64_t now) const;
-    fx text_alpha(int64_t now) const;
     int in_ms() const;
     fx surface() const;
     int surface_px() const;
     int strip_y(fx e) const;
 
     Phase phase_ = Hidden;
-    fx drawn_e_ = -1, drawn_ta_ = -1, follow_text_ = kOne, follow_strip_ = kOne;
+    fx drawn_e_ = -1;
     int64_t in_at_ = 0;
     fx in_from_ = 0;
     int64_t hold_at_ = 0;
-    int64_t swap_at_ = -1;
-    std::string artist_, title_, next_artist_, next_title_;
-    bool track_ = false, next_track_ = false, target_ = false;
+    std::string artist_, title_;
+    bool track_ = false, target_ = false, changed_ = false;
     bool placed_ = false, nav_ = false;
     Place place_ = Top;
     uint32_t shows_ = 0;
     Press press_;
+    PressGlow glow_;
 };
 
 class NavStrip {

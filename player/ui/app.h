@@ -194,6 +194,8 @@ template <size_t N> constexpr bool op_ids_apart(const OpFamily (&fs)[N])
 static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps),
               "the op id blocks of one frame do not overlap and each fits the op cap");
 
+inline int64_t pan_press_key(fx lit, int tilt) { return (int64_t)lit * ((kOne >> 8) + 1) + tilt; }
+
 class App {
 public:
     App(Fonts& fonts, TileCache& tiles);
@@ -360,6 +362,7 @@ public:
     const Press& home_press() const { return home_press_; }
     const PressSlots& home_items() const { return home_items_; }
     const PressGlow& home_glow() const { return home_glow_; }
+    int64_t pan_press_drawn() const { return pan_press_.drawn; }
     const JumpGrid& jump() const { return jump_; }
     const Menu& menu() const { return menu_; }
     const Quickplay& quickplay() const { return qp_; }
@@ -656,7 +659,7 @@ public:
     void shot_saver_after(int64_t ms) { saver_after_ms_ = ms; }
     void shot_saver_pin(int scene) { saver_.pin_next(scene); }
     static constexpr uint16_t kLayerMenu = 1, kLayerQp = 2, kLayerMark = 3, kLayerPanRing = 4, kLayerHomeMark = 5,
-                              kLayerHomeRing = 6, kLayerToast = 7, kLayerPeek = 8, kLayerItem = 16;
+                              kLayerHomeRing = 6, kLayerToast = 7, kLayerPeek = 8, kLayerGlow = 9, kLayerItem = 16;
 #ifndef FD_ALSA
     void shot_full_redraw()
     {
@@ -1147,7 +1150,7 @@ private:
         const char* name;
         const char* sub;
         Tween enter, alpha;
-        int sub_w64 = 0, name_w64 = 0, bold_w64 = 0;
+        int sub_w64 = 0, name_w64 = 0;
     };
     struct Rec {
         Rect r;
@@ -1897,7 +1900,7 @@ private:
     void status_refresh(int64_t now);
     void ensure_sprites(int64_t now);
     void render_menu_layer(int64_t now, int watermark_a, int64_t press_at);
-    void draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy);
+    void draw_home_ring(Canvas& c, int a, fx lit, int ox, int oy);
     fx peek_alpha(int64_t now) const;
     void knob_focus(int64_t now, bool on);
     int ring_alpha(int64_t now) const;
@@ -1989,6 +1992,7 @@ private:
         return role > 0 && role <= (int)gpu_sizes_.size() ? gpu_sizes_[(size_t)role - 1] : GpuSlotSize{};
     }
     void gpu_home_layers(const Frame& f, int64_t now, bool live);
+    void gpu_glow_layer(int item, const TextStyle& st, int frac, bool live, int64_t now);
     void gpu_toast_layer(int64_t now);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);
     bool gpu_fill(Presenter& p, int s, const MipView& v, int avail, int budget);
@@ -2282,7 +2286,8 @@ private:
     int touch_item_ = -1;
     bool ring_open_ = false;
     LitRow home_lit_;
-    PressGlow home_glow_;
+    PressGlow home_glow_{tok::homeGlowDilate, tok::homeGlow, tok::homeGlowAlpha},
+        home_back_glow_{tok::homeGlowDilate, tok::homeGlow, tok::homeGlowAlpha};
     Press home_press_;
     PressSlots home_items_;
     Scroll home_scroll_{ScrollKind::List, ScrollEdge::Lead};
@@ -2515,7 +2520,9 @@ private:
     std::vector<Rect> pan_tiles_, cut_rects_;
     bool prebuild_on_ = true;
     struct PanPress {
-        int layer = 0, item = -1, drawn = 0, gpu = 0;
+        int layer = 0, item = -1;
+        int64_t drawn = 0;
+        int gpu = 0;
         Rect r;
         int64_t at = 0;
         pos64 off = 0;
@@ -2799,7 +2806,7 @@ private:
     uint32_t gpu_mark_ver_ = 0;
     bool gpu_mark_set_ = false;
     std::vector<GpuSlotSize> gpu_sizes_;
-    GpuLayer gpu_items_[2 * gl::kItems], gpu_ring_, gpu_toast_, gpu_peek_;
+    GpuLayer gpu_items_[2 * gl::kItems], gpu_glow_[2], gpu_ring_, gpu_toast_, gpu_peek_;
     uint32_t peek_gen_ = 0;
     Toast::Look toast_look_;
     bool toast_shown_ = false;

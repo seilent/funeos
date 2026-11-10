@@ -51,7 +51,6 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
-    bool animating(int64_t now) const { return DetailPage::animating(now) || (count_at_ >= 0 && now - count_at_ < 2 * swap_ms()); }
     bool on_now_playing() const { return list_.focus_row() == 0; }
     const Playlist* focused() const;
 
@@ -60,17 +59,15 @@ protected:
     Rect content_rect() const override;
 
 private:
-    static int swap_ms();
     std::string count_text() const;
-    void draw_count(Canvas& c, int64_t now);
+    void draw_count(Canvas& c);
 
     Chrome chrome_;
     PlaylistRows rows_;
     ListView list_;
     uint32_t slots_ = 0, fav_rev_ = 0;
     std::string origin_;
-    std::string shown_count_, next_count_;
-    int64_t count_at_ = -1;
+    std::string shown_count_;
 };
 
 class ListPage : public DetailPage {
@@ -93,7 +90,6 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
-    bool animating(int64_t now) const { return DetailPage::animating(now) || (count_at_ >= 0 && now - count_at_ < 2 * swap_ms()); }
     bool row_target(uint32_t& row, uint32_t& track) const;
 
 protected:
@@ -101,16 +97,14 @@ protected:
     Rect content_rect() const override;
 
 private:
-    static int swap_ms();
-    void draw_count(Canvas& c, int64_t now);
+    void draw_count(Canvas& c);
 
     Chrome chrome_;
     std::string name_, source_;
     bool writable_ = false;
     TrackRows rows_;
     ListView list_;
-    std::string shown_count_, next_count_;
-    int64_t count_at_ = -1;
+    std::string shown_count_;
 };
 
 struct HistorySvc {

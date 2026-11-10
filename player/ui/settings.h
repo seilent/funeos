@@ -245,7 +245,6 @@ public:
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now);
     bool animating(int64_t now) const;
-    void land_rows();
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
     bool idle(int64_t now) const;
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
@@ -254,6 +253,9 @@ public:
     int pressed_row() const { return pressed_item() ? down_row_ : -1; }
     uint32_t info_rev() const { return info_rev_; }
     void cancel_touch();
+    void key_down(int64_t now);
+    void key_up();
+    int64_t press_due(int64_t now) const { return glow_.due(now); }
     void invalidate() { dirty_ = true; }
     bool editing() const { return editing_; }
     int focus_row() const { return focus_; }
@@ -303,10 +305,6 @@ private:
         int pad = 0, band = 0, sub_y = 0;
         fx height = 0;
     };
-    struct Swap {
-        std::string shown, next;
-        int64_t at = -1;
-    };
     struct Spot {
         Key key = Key::None;
         int row = 0;
@@ -319,7 +317,6 @@ private:
         return r.key == k && (svc.empty() || r.svc == svc);
     }
     std::string focus_svc() const { return focusable(focus_) ? rows_[(size_t)focus_].svc : std::string(); }
-    Swap& swap_of(const SRow& r) { return r.key == Key::Service ? svc_swaps_[r.svc] : swaps_[(int)r.key]; }
     void build(int64_t now) { build(now, focus_key(), focus_svc()); }
     void build(int64_t now, Key keep, const std::string& keep_svc = std::string());
     void measure(SRow& r, const std::vector<std::string>& cands) const;
@@ -342,7 +339,6 @@ private:
     void clamp_focus_to_view(int64_t now);
     int row_at(pos64 y) const;
     fx focus_mix(int row, int64_t now) const;
-    fx swap_alpha(const Swap& s, int64_t now) const;
     void draw_content(Canvas& c, int64_t now);
     Thumb thumb(int64_t now);
     bool draw_row(Canvas& c, int i, int top, int64_t now);
@@ -380,8 +376,6 @@ private:
     int boot_draft_ = 0, through_draft_ = 0;
     std::tm clock_{};
     Key clock_key_ = Key::None, field_ = Key::None;
-    Swap swaps_[(int)Key::Count];
-    std::map<std::string, Swap> svc_swaps_;
     Scroll scroll_{ScrollKind::List};
     Velocity vel_;
     int focus_ = 0, prev_focus_ = -1;
@@ -391,7 +385,8 @@ private:
     fx down_x_ = 0, down_y_ = 0;
     int down_row_ = -1;
     LitRow lit_;
-    PressGlow glow_;
+    PressGlow glow_, back_glow_;
+    bool key_glow_ = false;
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;

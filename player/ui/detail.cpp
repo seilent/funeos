@@ -24,31 +24,36 @@ int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits);
 
 }
 
-void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press, const BackRing& r, int a256)
+void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx lit, const BackRing& r, int a256)
 {
     Scope scope(Fit::Std, "backring");
     Rect keep = c.clip();
-    Rect back{0, 0, px(r.x + r.size), px(r.y + r.size)};
+    int d = px(r.size), stroke = px(hide_focus ? tok::ringStrokeIdle : r.stroke), h = ring_halo(d);
+    Rect back{0, 0, px(r.x + r.size) + h, px(r.y + r.size) + h};
     c.set_clip(back.intersect(keep));
     int bcx = px(r.x + r.size / 2), bcy = px(r.y + r.size / 2);
     int ba = alpha256(hide_focus ? tok::alpha_mid : tok::alpha_full) * a256 >> 8;
-    draw_centered(c, g.ring(px(r.size), px(hide_focus ? tok::ringStrokeIdle : r.stroke), press), bcx, bcy, kWhite, ba);
-    draw_centered(c, g.glyph("back", px(r.glyph), press), bcx, bcy, kWhite, ba);
+    draw_ring_press(c, g, d, stroke, bcx, bcy, lit, a256);
+    draw_centered(c, g.ring(d, stroke), bcx, bcy, kWhite, ba);
+    draw_centered(c, g.glyph("back", px(r.glyph)), bcx, bcy, kWhite, ba);
     c.set_clip(keep);
 }
 
 void back_ring_icons(std::vector<Icon>& out, const BackRing& r)
 {
     Scope scope(Fit::Std, "backring");
-    back_ring_press_icons(out, r);
+    out.push_back({nullptr, px(r.size), px(r.stroke)});
+    out.push_back({"back", px(r.glyph)});
     out.push_back({nullptr, px(r.size), px(tok::ringStrokeIdle)});
 }
 
 void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r)
 {
     Scope scope(Fit::Std, "backring");
-    out.push_back({nullptr, px(r.size), px(r.stroke)});
-    out.push_back({"back", px(r.glyph)});
+    int d = px(r.size), in = d - 2 * px(r.stroke);
+    out.push_back({nullptr, d, px(r.stroke), kOne, ring_halo(d)});
+    if (in > 0)
+        out.push_back({nullptr, in, in / 2});
 }
 
 bool back_ring_hit(fx x, fx y, const BackRing& r) { return to_std(x) < r.x + r.size && to_std(y) < r.y + r.size; }
@@ -185,18 +190,19 @@ void DetailPage::draw_line(Canvas& c, pos64 top, const std::string& text)
         retry_ = true;
 }
 
-void DetailPage::draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, int64_t e, fx press)
+void DetailPage::draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, int64_t e, fx lit)
 {
     fx a = focused ? tok::alpha_full : tok::alpha_mid;
-    draw_centered(c, glyphs_.ring(size, px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle), press), cx, cy, kWhite,
-                  alpha256(a));
+    int stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle);
+    draw_ring_press(c, glyphs_, size, stroke, cx, cy, lit);
+    draw_centered(c, glyphs_.ring(size, stroke), cx, cy, kWhite, alpha256(a));
     int dur = tok::motion_toggle >> kFxBits, fade = tok::motion_toggleSwap >> kFxBits;
     fx scale = kOne, ga = kOne;
     if (e >= 0 && e < dur) {
         scale = fx_lerp(tok::motion_toggleScale, kOne, curve(Curve::BezierPop, (fx)(e * kOne / dur)));
         ga = e < fade ? (fx)(e * kOne / fade) : kOne;
     }
-    draw_centered(c, glyphs_.glyph(glyph, fx_round((size / 2) * scale), press), cx, cy, kWhite, alpha256(fx_mul(a, ga)));
+    draw_centered(c, glyphs_.glyph(glyph, fx_round((size / 2) * scale)), cx, cy, kWhite, alpha256(fx_mul(a, ga)));
 }
 
 DetailPage::Act DetailPage::list_touch(const Event& e, int64_t now, int& row)
@@ -433,7 +439,7 @@ Rect ArtistPage::content_rect() const
 }
 
 void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank,
-                                bool frame, uint32_t hidden)
+                                fx frame, uint32_t hidden)
 {
     Scope scope(Fit::Std, "artist.albums");
     int side = std_px(tok::tileL), x = px(tok::hubEdge + kArtist.list_x);
@@ -498,8 +504,8 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
             Row& row = p.slot(r);
             fx a = on_rings_ ? tok::type_listPrimary_alphaDim
                              : p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-            if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, false, p.press_draw(r, 0, now), p.glow(r, now), now,
-                               focus_shown, px(p.left)))
+            if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, false, p.glow(r, now), now,
+                               focus_shown))
                 retry_ = true;
         }
     }
@@ -559,15 +565,15 @@ void ArtistPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
     Scope scope(Fit::Std, "artist.block");
     int ring = px(tok::detailRing);
     for (int i = 0; i < 3; i++)
-        draw_ring(c, kRingGlyphs[i], px(kRingX[i]) + ring / 2, px(kArtist.ring_top) + ring / 2, ring,
-                  on_rings_ && ring_ == i && !hide_focus, now - swap_at_[i], press_[i].draw(now));
+        draw_ring(c, kRingGlyphs[i], px(kRingX[i]) + ring / 2, px(tok::detailRingTop) + ring / 2, ring,
+                  on_rings_ && ring_ == i && !hide_focus, now - swap_at_[i], press_[i].look(now));
 }
 
 Rect ArtistPage::draw_press(Canvas& c, int64_t now)
 {
     Scope scope(Fit::Std, "artist.block");
-    int top = px(kArtist.ring_top);
-    Rect area{0, top - 1, std::min(kPortraitW, px(kArtist.block_right)), top + px(tok::detailRing) + 1};
+    int top = px(tok::detailRingTop), h = ring_halo(px(tok::detailRing)) + 1;
+    Rect area{0, top - h, kPortraitW, top + px(tok::detailRing) + h};
     Rect keep = c.clip();
     c.set_clip(area);
     c.fill(area, tok::color_bg);
@@ -610,7 +616,7 @@ void ArtistPage::key_up(int64_t now)
 {
     key_held_ = false;
     for (Press& p : press_)
-        p.cancel(now);
+        p.key_up(now);
     DetailPage::key_up(now);
 }
 
@@ -981,8 +987,7 @@ void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.press_draw(r, 0, now),
-                           list_.glow(r, now), now, !hide_focus, px(list_.left)))
+        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.glow(r, now), now, !hide_focus))
             retry_ = true;
     }
     c.set_clip(keep);
@@ -1077,8 +1082,6 @@ bool QueueRows::find(uint64_t k, int& row, int& col) const
     return true;
 }
 
-int QueuePage::swap_ms() { return tok::motion_valueChange >> kFxBits; }
-
 void QueuePage::start()
 {
     chrome_.measure(fonts_, "queue", {});
@@ -1108,7 +1111,6 @@ void QueuePage::open(std::shared_ptr<const Snapshot> s, const Player* p, int64_t
     slots_ = p ? p->slots() : 0;
     remote_rev_ = p ? p->remote_rev() : 0;
     shown_count_ = count_text();
-    count_at_ = -1;
     dirty_ = true;
 }
 
@@ -1130,11 +1132,7 @@ void QueuePage::sync(int64_t now)
     slots_ = p->slots();
     remote_rev_ = p->remote_rev();
     list_.reset_model(&rows_, now);
-    std::string c = count_text();
-    if (c != shown_count_ && c != next_count_) {
-        next_count_ = c;
-        count_at_ = now;
-    }
+    shown_count_ = count_text();
     dirty_ = true;
 }
 
@@ -1156,33 +1154,17 @@ void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.press_draw(r, 0, now),
-                           list_.glow(r, now), now, !hide_focus))
+        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.glow(r, now), now, !hide_focus))
             retry_ = true;
     }
 }
 
-void QueuePage::draw_count(Canvas& c, int64_t now)
+void QueuePage::draw_count(Canvas& c)
 {
-    fx a = kOne;
-    if (count_at_ >= 0) {
-        int64_t e = now - count_at_;
-        int d = swap_ms();
-        if (e >= d && !next_count_.empty()) {
-            shown_count_ = next_count_;
-            next_count_.clear();
-        }
-        if (e < d)
-            a = fx_lerp(kOne, tok::motion_valueDip, (fx)(e * kOne / d));
-        else if (e < 2 * d)
-            a = fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
-        else
-            count_at_ = -1;
-    }
     if (!status_.empty() || (ready_ && rows_.count() == 0))
         return;
     if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline),
-                     kWhite, alpha256(fx_mul(a, role::listCount.alpha))))
+                     kWhite, alpha256(role::listCount.alpha)))
         retry_ = true;
 }
 
@@ -1193,7 +1175,7 @@ void QueuePage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     page_ground(c, kScreen);
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
-    draw_count(c, now);
+    draw_count(c);
     c.set_clip(content_rect());
     draw_content(c, now, hide_focus);
     paint_thumb(c, now);
@@ -1201,7 +1183,7 @@ void QueuePage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     drawn_off_ = list_.offset();
     c.set_clip(kScreen);
     drawn_at_ = now;
-    dirty_ = retry_ || count_at_ >= 0;
+    dirty_ = retry_;
 }
 
 bool QueuePage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const

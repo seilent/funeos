@@ -30,11 +30,13 @@ void arc_coverage(int px, int stroke_px, int start_deg, int sweep_deg, Coverage&
 void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole = 0, int reach = 0);
 void dilate_coverage(const Coverage& src, int r, Coverage& out);
 void scale_coverage(const Coverage& src, int px, Coverage& out);
+void expand_coverage(const Coverage& src, int w, int h, Coverage& out);
 
 struct Icon {
     const char* glyph = nullptr;
     int px = 0, stroke = 0;
     fx scale = kOne;
+    int halo = 0, spread = 0;
 };
 
 class GlyphCache {
@@ -42,6 +44,8 @@ public:
     const Coverage& glyph(const char* name, int px, fx scale = kOne);
     const Coverage& ring(int px, int stroke_px, fx scale = kOne);
     const Coverage& arc(int px, int stroke_px, int start_deg, int sweep_deg, fx scale = kOne);
+    const Coverage& halo(int px, int stroke_px, int grow, int spread = 0);
+    const Coverage& glow(const char* name, int px, int dilate, int grow);
     bool warm(const Icon& i);
     size_t size() const { return map_.size(); }
     size_t misses() const { return misses_; }

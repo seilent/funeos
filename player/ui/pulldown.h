@@ -5,6 +5,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
+#include "list.h"
 
 namespace fd {
 
@@ -50,6 +51,7 @@ public:
     int64_t next_change(int64_t now) const;
     void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now, Rect d = kScreen);
     static void icons(std::vector<Icon>& out);
+    static void press_icons(std::vector<Icon>& out);
     static void warm_track(const std::string& artist, const std::string& title, bool buckets, std::vector<WarmText>& out);
 #ifndef FD_ALSA
     void set_box_inset(int px) { inset_ = px; }
@@ -74,9 +76,10 @@ private:
     int64_t in_at_ = 0, fade_at_ = -1;
     fx in_from_ = 0;
     int drawn_a_ = -1;
-    int drawn_step_[kItems] = {};
+    fx drawn_lit_[kItems] = {};
     int inset_ = 0;
     PressSlots press_;
+    PressGlow glow_, back_glow_;
 };
 
 }

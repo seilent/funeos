@@ -107,7 +107,10 @@ public:
         kParts
     };
 
-    NowPlaying(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
+    NowPlaying(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g)
+    {
+        press_[kMarkPress].scaled = true;
+    }
     void set_player(Player* p) { player_ = p; }
     void sync(int64_t now);
     void track_changed(int64_t now);

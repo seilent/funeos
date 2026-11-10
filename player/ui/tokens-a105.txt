@@ -560,6 +560,9 @@ vol.glowRing 3.1 u
 pressGlowDilate 1.32 u
 pressGlow 1.76 u
 pressGlowAlpha 0.75 alpha
+homeGlowDilate 1.67 u
+homeGlow 2.67 u
+homeGlowAlpha 0.65 alpha
 vol.discAlpha 0.47 ratio
 vol.number 82.1 u
 vol.label 11.5 u
@@ -823,6 +826,7 @@ motion.progress 250 ms
 motion.elapsedTick 1000 ms
 motion.valueChange 200 ms
 motion.valueDip 0.2 alpha
+motion.pairConnectedHold 400 ms
 motion.pulse.t1 200 ms
 motion.pulse.s1 1 ratio
 motion.pulse.t2 400 ms
@@ -875,10 +879,8 @@ motion.toastOut 250 ms
 motion.toastTravel 40 u
 motion.toastRise 100 ms
 motion.lyricSlide 350 ms
-motion.listChange 220 ms
-motion.listChangeStagger 50 ms
-motion.listChangeCap 10 count
-motion.listChangeShift -5 u
+motion.listChange 175 ms
+motion.listChangeShift -41 u
 motion.saverWordDelay 645 ms
 motion.saverWordEntry 450 ms
 motion.saverWordEntryShift 88.9 u
@@ -1379,7 +1381,9 @@ homeRingY 91.6 u
 homeRingSize 35 u
 homeRingStroke 4 u
 homeRingHitBottom 115.9 u
-homeRingPressDim 0.27 alpha
+homeRingHalo 5.5 u
+homeRingHaloSpread 5 u
+homeRingHaloAlpha 0.85 alpha
 npSeekBandX0 6.1 u
 npSeekBandX1 174.8 u
 npSeekBandBottom 318.49 u

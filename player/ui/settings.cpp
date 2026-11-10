@@ -178,9 +178,6 @@ void SettingsPage::open(const Prefs& p, const SettingsInfo& info, int64_t now)
     info_ = info;
     editing_ = false;
     edit_key_ = field_ = Key::None;
-    for (Swap& s : swaps_)
-        s = Swap{};
-    svc_swaps_.clear();
     motion_.end();
     pivot_ = 0;
     chrome_.set_active(0);
@@ -480,21 +477,8 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
             r.words.push_back("checking");
         else if (r.key == Key::Rescan)
             r.words.push_back("scanning");
-        Swap& s = swap_of(r);
-        if (s.at < 0 && s.shown.empty() && s.next.empty()) {
-            s.shown = r.value;
-        } else if (s.at >= 0) {
-            s.next = r.value;
-        } else if (s.shown != r.value) {
-            s.next = r.value;
-            s.at = now;
-        }
         std::vector<std::string> cands = r.words;
         cands.push_back(r.value);
-        if (s.at >= 0) {
-            cands.push_back(s.shown);
-            cands.push_back(s.next);
-        }
         r.lines = settings_title_lines(fonts_, role::pageRowTitle, r.title, cands);
         measure(r, cands);
     }
@@ -584,6 +568,12 @@ void SettingsPage::set_focus(int i, int64_t now, bool animate)
     alpha_out_.run(now, was, 0, animate ? a : 0, Curve::Linear);
     alpha_in_.run(now, 0, kOne, animate ? a : 0, Curve::Linear);
     focus_ = i;
+    if (key_glow_ && glow_.key() >= 0 && glow_.key() != i) {
+        std::swap(glow_, back_glow_);
+        back_glow_.fade(now);
+        glow_.down(i, now);
+        lit_.down(i, now);
+    }
 }
 
 void SettingsPage::show_pivot(int p, int64_t now)
@@ -1666,12 +1656,31 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
     return Act::None;
 }
 
+void SettingsPage::key_down(int64_t now)
+{
+    if (editing_ || !focusable(focus_))
+        return;
+    lit_.down(focus_, now);
+    glow_.down(focus_, now);
+    key_glow_ = true;
+    dirty_ = true;
+}
+
+void SettingsPage::key_up()
+{
+    key_glow_ = false;
+    lit_.up();
+    dirty_ = glow_.off() || dirty_;
+}
+
 void SettingsPage::cancel_touch()
 {
     down_ = drag_ = touch_header_ = false;
     down_row_ = -1;
     lit_.up();
     dirty_ = glow_.off() || dirty_;
+    dirty_ = back_glow_.off() || dirty_;
+    key_glow_ = false;
     scroll_.end_drag();
 }
 
@@ -1721,7 +1730,10 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             clamp_focus_to_view(now);
         } else if (!touch_tap(down_x_, down_y_, e.x, e.y)) {
             lit_.up();
-            dirty_ = glow_.off() || dirty_;
+            if (glow_.key() >= 0 && !glow_.fading()) {
+                glow_.fade(now);
+                dirty_ = true;
+            }
             int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
             if (editing_ || axis_of(dx, dy) == Axis::Horizontal) {
                 down_ = false;
@@ -1736,6 +1748,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
             return Act::None;
         down_ = false;
         lit_.up();
+        glow_.idle_up(now);
         vel_.add(e.ms, e.y);
         if (drag_) {
             drag_ = false;
@@ -1761,7 +1774,11 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         if (!focusable(down_row_))
             return Act::None;
         ensure_visible(now);
-        return activate(now);
+        bool was = editing_;
+        Act a = activate(now);
+        if (a != Act::None || editing_ != was)
+            dirty_ = glow_.off() || dirty_;
+        return a;
     }
     default:
         return Act::None;
@@ -1777,46 +1794,14 @@ bool SettingsPage::step(int64_t now)
     return moved;
 }
 
-fx SettingsPage::swap_alpha(const Swap& s, int64_t now) const
-{
-    if (s.at < 0)
-        return kOne;
-    int d = ms_of(tok::motion_valueChange);
-    int64_t e = now - s.at;
-    if (e < d)
-        return fx_lerp(kOne, tok::motion_valueDip, (fx)(e * kOne / d));
-    if (e < 2 * d)
-        return fx_lerp(tok::motion_valueDip, kOne, (fx)((e - d) * kOne / d));
-    return kOne;
-}
-
 bool SettingsPage::animating(int64_t now) const
 {
-    if (dirty_ || retry_ || scroll_.moving() || drag_ || motion_.active(now) || chrome_.moving(now) || glow_.moving(now))
+    if (dirty_ || retry_ || scroll_.moving() || drag_ || motion_.active(now) || chrome_.moving(now) ||
+        glow_.moving(now) || back_glow_.moving(now))
         return true;
     if (!alpha_in_.done(now) || !alpha_out_.done(now))
         return true;
-    for (const Swap& s : swaps_)
-        if (s.at >= 0)
-            return true;
-    for (const auto& e : svc_swaps_)
-        if (e.second.at >= 0)
-            return true;
     return false;
-}
-
-void SettingsPage::land_rows()
-{
-    auto land = [](Swap& s) {
-        if (s.at >= 0) {
-            s.shown = s.next;
-            s.at = -1;
-        }
-    };
-    for (Swap& s : swaps_)
-        land(s);
-    for (auto& e : svc_swaps_)
-        land(e.second);
 }
 
 bool SettingsPage::idle(int64_t now) const { return !scroll_.moving() && !down_ && !animating(now); }
@@ -1837,11 +1822,10 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
         c.blend({sx, sy, sx + s, sy + s}, accent(), alpha256(fx_div(va, tok::settingsValueFocused)));
         clip_x = sx - px(tok::gutter);
     } else {
-        const Swap& sw = swap_of(r);
-        const std::string& v = sw.at >= 0 ? sw.shown : r.value;
+        const std::string& v = r.value;
         if (!v.empty()) {
             bool edit = editing_ && r.key == edit_key_;
-            fx a = fx_mul(edit ? kOne : va, swap_alpha(sw, now));
+            fx a = edit ? kOne : va;
             const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
             ok = draw_settings_value(c, fonts_, role::pageRowTitle, wide, v, y, edit ? accent() : kWhite, alpha256(a),
                                      clip_x, true, h, edit) &&
@@ -1855,9 +1839,11 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
                           alpha256(sub_alpha(i, now)), clip) &&
              ok;
     }
-    if (glow_.key() == i && !lit_.on(i, now))
+    if (glow_.key() == i && !lit_.on(i, now) && !glow_.live(now))
         glow_.clear();
-    PressGlow* glow = glow_.key() == i ? &glow_ : nullptr;
+    if (back_glow_.key() == i && !back_glow_.live(now))
+        back_glow_.clear();
+    PressGlow* glow = glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
     return (i == hide_row ||
             draw_settings_title(c, fonts_, role::pageRowTitle, r.lines, y, alpha256(ta), clip_x, h, glow, now)) &&
            ok;
@@ -1919,17 +1905,6 @@ int SettingsPage::touch_row(fx y) const
 void SettingsPage::draw_content(Canvas& c, int64_t now)
 {
     page_ground(c, content_rect());
-    auto settle = [&](Swap& s) {
-        if (s.at >= 0 && now - s.at >= ms_of(tok::motion_valueChange)) {
-            s.shown = s.next;
-            if (now - s.at >= 2 * ms_of(tok::motion_valueChange))
-                s.at = -1;
-        }
-    };
-    for (Swap& s : swaps_)
-        settle(s);
-    for (auto& e : svc_swaps_)
-        settle(e.second);
     if (rows_.empty())
         return;
     pos64 off = scroll_.pos();

@@ -106,6 +106,7 @@ void ListView::reset_model(const ListModel* m, int64_t, uint64_t key)
     down_row_ = -1;
     press_.reset();
     glow_.clear();
+    back_glow_.clear();
     invalidate();
 }
 
@@ -156,8 +157,11 @@ void ListView::set_focus(int row, int col, int64_t now, bool animate)
     }
     row_ = row;
     col_ = col;
-    if (press_rows && (press_.held() || press_.key))
+    if (press_rows && (press_.held() || press_.key)) {
         press_.focus(item(row, col), pressable(row, col), now);
+        if (press_.key && pressable(row, col) && slot(row).kind == Row::Item)
+            arm_glow(row, now);
+    }
 }
 
 bool ListView::move(int delta, int64_t now)
@@ -293,11 +297,13 @@ void ListView::press(fx x, fx y, int64_t at, int64_t now)
         return;
     down_row_ = r;
     down_col_ = col;
+    const Row& hit = slot(r);
+    ring_down_ = hit.collection && hit.ring && std::abs((int64_t)x - tok::rowPlayRingX) * 2 <= tok::rowPlayRing;
     set_focus(r, col, now, true);
     if (press_rows && pressable(r, col)) {
         press_.down(item(r, col), now);
-        if (slot(r).kind == Row::Item)
-            glow_.down(r, now);
+        if (slot(r).kind == Row::Item && !ring_down_)
+            arm_glow(r, now);
     }
 }
 
@@ -316,7 +322,6 @@ void ListView::move_touch(fx x, fx y, int64_t at, int64_t now)
     if (dx * dx + dy * dy <= slop * slop)
         return;
     press_.cancel(now);
-    glow_.clear();
     if (axis_of(dx, dy) == Axis::Horizontal) {
         down_ = false;
         return;
@@ -340,7 +345,6 @@ bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& t
     int64_t slop = std_u(tok::touchSlop);
     if (dx * dx + dy * dy > slop * slop || down_row_ < 0) {
         press_.cancel(now);
-        glow_.clear();
         return false;
     }
     press_.tap(now);
@@ -433,8 +437,21 @@ bool ListView::press_stale(int64_t now) const
 
 void ListView::key_down(int64_t now)
 {
-    if (press_rows)
-        press_.key_down(item(row_, col_), pressable(row_, col_), now);
+    if (!press_rows)
+        return;
+    ring_down_ = false;
+    press_.key_down(item(row_, col_), pressable(row_, col_), now);
+    if (pressable(row_, col_) && slot(row_).kind == Row::Item)
+        arm_glow(row_, now);
+}
+
+void ListView::arm_glow(int row, int64_t now)
+{
+    if (back_glow_.key() == row)
+        back_glow_.clear();
+    if (glow_.key() >= 0 && glow_.key() != row)
+        std::swap(glow_, back_glow_);
+    glow_.down(row, now);
 }
 
 Row& ListView::slot(int row)
@@ -465,6 +482,7 @@ Row& ListView::slot(int row)
     pick->ncells = 0;
     pick->count_line = pick->accent = pick->bold = pick->ring = false;
     pick->collection = pick->lib_sub = false;
+    pick->ring_lit = 0;
     pick->thumbs = nullptr;
     pick->primary.clear();
     pick->secondary.clear();
@@ -500,14 +518,26 @@ int ListView::bands(int* y, int max) const
 
 PressGlow* ListView::glow(int row, int64_t now)
 {
-    if (glow_.key() >= 0 && !press_.framed(item(glow_.key(), 0), now))
-        glow_.clear();
-    return row >= 0 && row == glow_.key() ? &glow_ : nullptr;
+    if (row >= 0)
+        press_draw(row, 0, now);
+    if (glow_off_)
+        return nullptr;
+    for (PressGlow* g : {&glow_, &back_glow_}) {
+        int k = g->key();
+        if (k >= 0 && !press_.framed(item(k, 0), now) && press_.lit(item(k, 0), now) == 0)
+            g->clear();
+    }
+    for (PressGlow* g : {&glow_, &back_glow_})
+        if (row >= 0 && row == g->key()) {
+            g->level(press_.lit(item(row, 0), now));
+            return g;
+        }
+    return nullptr;
 }
 
 bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z)
 {
-    int d = px(tok::pressGlowDilate), g = px(tok::pressGlow);
+    int d = px(dilate_), g = px(blur_);
     Rect box{};
     for (const GlowText& l : t) {
         int w64 = f.width64(l.st, l.s.c_str());
@@ -547,8 +577,37 @@ bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, Rect clip, const
 
 bool PressGlow::draw(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int64_t now)
 {
-    if (key_ < 0 || t.empty())
+    if (key_ < 0)
         return true;
+    int back = tok::motion_press >> kFxBits;
+    ended_ = (fade_at_ >= 0 && now >= fade_at_ + back) || (until_ >= 0 && now >= until_);
+    if (t.empty() || ended_)
+        return true;
+    int ms = tok::motion_pressGlow >> kFxBits;
+    auto rise = [&](int64_t when) {
+        return curve(Curve::CubicOut, (fx)std::clamp<int64_t>((when - at_) * kOne / std::max(1, ms), 0, kOne));
+    };
+    fx lv = level_ >= 0 ? level_ : rise(now);
+    if (level_ < 0 && fade_at_ >= 0)
+        lv = fx_lerp(rise(fade_at_), 0, (fx)std::clamp<int64_t>((now - fade_at_) * kOne / back, 0, kOne));
+    return paint(c, f, t, clip, z, alpha256(fx_mul(alpha_, lv)));
+}
+
+bool PressGlow::raster(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip)
+{
+    return key_ < 0 || t.empty() || paint(c, f, t, clip, {}, 256);
+}
+
+Rect PressGlow::rect(Rect clip) const
+{
+    int pad = reach();
+    if (mask_.w <= 0)
+        return {};
+    return Rect{x_, y_, x_ + mask_.w, y_ + mask_.h}.intersect(Rect{clip.x0 - pad, clip.y0, clip.x1, clip.y1});
+}
+
+bool PressGlow::paint(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect clip, const Zoom& z, int a)
+{
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
     for (const GlowText& l : t)
@@ -566,13 +625,10 @@ bool PressGlow::draw(Canvas& c, Fonts& f, const std::vector<GlowText>& t, Rect c
     }
     if (mask_.w <= 0)
         return ok;
-    int ms = tok::motion_pressGlow >> kFxBits;
-    fx p = (fx)std::clamp<int64_t>((now - at_) * kOne / std::max(1, ms), 0, kOne);
-    int pad = px(tok::pressGlowDilate) + px(tok::pressGlow);
+    int pad = reach();
     Rect zc = z.rect(clip), keep = c.clip();
     c.set_clip(Rect{zc.x0 - pad, zc.y0, zc.x1, zc.y1}.intersect(keep));
-    c.coverage(mask_.rot.data(), mask_.w, mask_.h, x_, y_, kWhite,
-               alpha256(fx_mul(tok::pressGlowAlpha, curve(Curve::CubicOut, p))));
+    c.coverage(mask_.rot.data(), mask_.w, mask_.h, x_, y_, kWhite, a);
     c.set_clip(keep);
     return ok;
 }

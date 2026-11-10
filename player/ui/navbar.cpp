@@ -2,6 +2,8 @@
 
 #include <cstring>
 
+#include "rows.h"
+
 namespace fd {
 
 namespace {
@@ -22,7 +24,7 @@ void add_icon(std::vector<Icon>& out, const char* name)
 bool NavBar::Look::operator==(const Look& o) const
 {
     for (int i = 0; i < kSlots; i++)
-        if (alpha256(alpha[i]) != alpha256(o.alpha[i]) || press[i] != o.press[i])
+        if (alpha256(alpha[i]) != alpha256(o.alpha[i]) || lit[i] != o.lit[i])
             return false;
     return strcmp(custom, o.custom) == 0 && y == o.y && pop == o.pop && ppu == o.ppu;
 }
@@ -60,9 +62,16 @@ void NavBar::icons(std::vector<Icon>& out)
 
 void NavBar::press_icons(std::vector<Icon>& out, NavButton custom)
 {
-    add_icon(out, "home");
-    add_icon(out, glyph_of(custom, false));
-    add_icon(out, glyph_of(custom, true));
+    std::vector<Icon> g;
+    add_icon(g, "back");
+    add_icon(g, "home");
+    add_icon(g, glyph_of(custom, false));
+    add_icon(g, glyph_of(custom, true));
+    for (Icon i : g) {
+        i.stroke = px(tok::pressGlowDilate);
+        i.halo = px(tok::pressGlow);
+        out.push_back(i);
+    }
 }
 
 fx NavBar::center(int slot) const
@@ -97,7 +106,7 @@ NavBar::Look NavBar::look(const fx alpha[kSlots], const char* custom, fx pop, in
     Look l;
     for (int i = 0; i < kSlots; i++) {
         l.alpha[i] = alpha[i];
-        l.press[i] = press_step(press.draw(i, now));
+        l.lit[i] = press.look(i, now);
     }
     l.custom = custom;
     l.pop = pop;
@@ -113,14 +122,17 @@ void NavBar::draw(Canvas& c, GlyphCache& g, const Look& l, int a256)
         int a = alpha256(fx_mul(tok::alpha_mid, l.alpha[i])) * a256 / 256;
         if (a <= 0)
             continue;
-        fx s = press_factor(l.press[i]);
         int cx = px(center(i)), gs = i == Custom ? fx_round(size * l.pop) : size;
         const char* name = i == Back ? "back" : i == Home ? "home" : l.custom;
+        int ga = alpha256(l.alpha[i]) * a256 / 256;
         if (strcmp(name, "search") == 0) {
-            draw_centered(c, g.glyph("searchRing", gs, s), cx, cy, kWhite, a);
-            draw_centered(c, g.glyph("searchHandle", gs, s), cx, cy, kWhite, a);
+            draw_glyph_press(c, g, "searchRing", gs, cx, cy, l.lit[i], ga);
+            draw_glyph_press(c, g, "searchHandle", gs, cx, cy, l.lit[i], ga);
+            draw_centered(c, g.glyph("searchRing", gs), cx, cy, kWhite, a);
+            draw_centered(c, g.glyph("searchHandle", gs), cx, cy, kWhite, a);
         } else {
-            draw_centered(c, g.glyph(name, gs, s), cx, cy, kWhite, a);
+            draw_glyph_press(c, g, name, gs, cx, cy, l.lit[i], ga);
+            draw_centered(c, g.glyph(name, gs), cx, cy, kWhite, a);
         }
     }
 }

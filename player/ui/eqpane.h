@@ -50,13 +50,24 @@ public:
     bool begin_pick();
     std::vector<std::string> pick_words(int& current, std::vector<bool>& mixed) const;
     bool pick_set(int i, int64_t now);
-    void keep_pick() { pick_on_ = false; }
+    bool keep_pick()
+    {
+        pick_on_ = false;
+        if (enter_held_) {
+            enter_held_ = false;
+            enter_at_ = -1;
+            dirty_ = true;
+        }
+        return pick_moved_;
+    }
     bool end_pick(int64_t now);
     std::string pick_title() const;
     Act event(const Event& e, int64_t now);
     bool draw_content(Canvas& c, int64_t now, bool hide_focus);
     bool animating(int64_t now, int64_t drawn_at) const;
+    fx enter_of(int row, int64_t now) const;
     void land_rows();
+    void run_rows(int64_t now);
     bool touch_held() const { return touch_down_ && !touch_list_; }
     bool settled() const { return !list_.moving() && !list_.pressed() && !touch_down_; }
     bool pressed_item() const { return touch_list_ && list_.pressed_row() >= 0; }
@@ -67,6 +78,9 @@ public:
         dirty_ = glow_.off() || dirty_;
     }
     void cancel_touch();
+    void key_down(int64_t now);
+    void key_up();
+    int64_t press_due(int64_t now) const { return glow_.due(now); }
     void to_top(int64_t now)
     {
         if (list_.to_top(now))
@@ -92,10 +106,6 @@ private:
         uint64_t key(int row, int) const override;
         bool find(uint64_t key, int& row, int& col) const override;
     };
-    struct Swap {
-        std::string shown, next;
-        int64_t at = -1;
-    };
 
     void build(int64_t now, uint64_t focus = 0);
     bool other_stage(const ERow& r) const
@@ -106,10 +116,8 @@ private:
     void begin_edit();
     Act activate(int64_t now);
     bool resize(bool add, int64_t now);
-    void enter_new(const std::vector<uint64_t>& was, int64_t now);
+    bool enter_new(const std::vector<uint64_t>& was, int64_t now);
     bool draw_row(Canvas& c, int i, int top, int64_t now, bool focused);
-    fx enter_of(int row, int64_t now) const;
-    fx swap_alpha(uint64_t key, int64_t now) const;
 
     Fonts& fonts_;
     EqStore* store_ = nullptr;
@@ -119,8 +127,8 @@ private:
     ListView list_;
     uint32_t rev_ = 0, levels_rev_ = 0;
     std::string peak_line_;
-    std::vector<std::pair<uint64_t, Swap>> swaps_;
     int64_t enter_at_ = -1, stage_at_ = -1;
+    bool enter_held_ = false;
     int enter_from_ = -1, enter_to_ = -1;
     std::vector<uint64_t> enter_skip_;
     bool editing_ = false;
@@ -132,7 +140,8 @@ private:
     bool dirty_ = true;
     bool touch_list_ = false, touch_down_ = false;
     LitRow lit_;
-    PressGlow glow_;
+    PressGlow glow_, back_glow_;
+    bool key_glow_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
 };
 

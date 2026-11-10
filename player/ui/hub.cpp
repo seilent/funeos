@@ -919,7 +919,7 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         TextStyle cs = caption_role().style();
         bool focused = !hide_focus && row == pane.focus_row() && i == pane.focus_col();
         Rect t{x, top, x + tile, top + tile};
-        bool framed = pane.press_frame(row, i, now);
+        fx framed = pane.press_frame(row, i, now);
         if (cell.letter) {
             int bw = px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder);
             int ba = alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha);
@@ -1061,7 +1061,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
             if (query_row(r)) {
                 if (!draw_list_row(c, fonts_, &glyphs_, row, px64(top),
                                    pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
-                                   !hide_focus && r == pane.focus_row(), pane.press_draw(r, 0, now), pane.glow(r, now), now))
+                                   !hide_focus && r == pane.focus_row(), pane.glow(r, now), now))
                     retry_ = true;
             } else if (grid) {
                 c.set_clip((px64(top) >= area.y0 ? edge : area).intersect(keep));
@@ -1074,7 +1074,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
             else if (!draw_list_row(c, fonts_, &glyphs_, row, px64(top),
                                     row.bold ? pane.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
                                              : pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
-                                    !hide_focus && r == pane.focus_row(), pane.press_draw(r, 0, now), pane.glow(r, now),
+                                    !hide_focus && r == pane.focus_row(), pane.glow(r, now),
                                     now, !hide_focus))
                 retry_ = true;
             if (!grid && row.kind == Row::Item && row.thumbs)
@@ -1552,7 +1552,7 @@ Hub::Act Hub::event(const Event& e, int64_t now)
             if (m->is_letter(r, c))
                 return Act::Jump;
             bool ring = m->collection() && pane.slot(r).ring;
-            return ring && std::abs(e.x - tok::rowPlayRingX) * 2 <= tok::rowPlayRing ? Act::Ring : Act::Select;
+            return ring && pane.ring_down() ? Act::Ring : Act::Select;
         }
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
         int64_t slop = std_u(tok::touchSlop);

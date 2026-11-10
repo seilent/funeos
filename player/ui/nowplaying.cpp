@@ -1192,16 +1192,16 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
         bool lit = variant_ && i == 0 ? focused : on[i];
         fx ra = fx_mul(fx_mul(lit ? tok::alpha_full : tok::alpha_mid, focused ? kOne : idle), parts_.rings << 8);
         int cx = px(kRingX[i]), stroke = px(focused ? tok::ringStrokeFocused : tok::npRingStroke);
-        fx ps = press_[i].draw(now);
+        draw_ring_press(c, glyphs_, size, stroke, cx, cy, press_[i].look(now), parts_.rings);
         bool one = !strcmp(names[i], "repeatOne");
         draw_centered(c,
-                      one ? glyphs_.arc(size, stroke, tok::ringArcStart >> kFxBits, tok::npRepeatOneSweep >> kFxBits, ps)
-                          : glyphs_.ring(size, stroke, ps),
+                      one ? glyphs_.arc(size, stroke, tok::ringArcStart >> kFxBits, tok::npRepeatOneSweep >> kFxBits)
+                          : glyphs_.ring(size, stroke),
                       cx, cy, kWhite, alpha256(ra));
         if (one) {
             double a = tok::npRepeatOneAt / 65536.0 * 3.14159265358979323846 / 180,
-                   r = to_px(fx_mul(tok::npRepeatOneR, ps)) / 65536.0;
-            draw_centered(c, glyphs_.glyph("one", px(tok::npRepeatOne), ps), cx + (int)std::lround(r * std::sin(a)),
+                   r = to_px(tok::npRepeatOneR) / 65536.0;
+            draw_centered(c, glyphs_.glyph("one", px(tok::npRepeatOne)), cx + (int)std::lround(r * std::sin(a)),
                           cy - (int)std::lround(r * std::cos(a)), kWhite, alpha256(ra));
         }
         int64_t e = now - swap_at_[i];
@@ -1210,7 +1210,7 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
             scale = fx_lerp(tok::motion_toggleScale, kOne, curve(Curve::BezierPop, progress(e, ms(tok::motion_toggle))));
             ga = progress(e, ms(tok::motion_toggleSwap));
         }
-        draw_centered(c, glyphs_.glyph(one ? "repeat" : names[i], fx_round((size / 2) * scale), ps), cx, cy, kWhite,
+        draw_centered(c, glyphs_.glyph(one ? "repeat" : names[i], fx_round((size / 2) * scale)), cx, cy, kWhite,
                       alpha256(fx_mul(ra, ga)));
     }
 }
@@ -1293,7 +1293,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     else if (parts.ground_a > 0)
         c.blend(band, tok::color_bg, parts.ground_a);
     parts_.ground = nullptr;
-    draw_back_ring(c, glyphs_, hide_focus, press_[kBackPress].draw(now), kNpBackRing, parts.back);
+    draw_back_ring(c, glyphs_, hide_focus, press_[kBackPress].look(now), kNpBackRing, parts.back);
     fx mark_press = press_[kMarkPress].draw(now);
     Rect text_clip{px(kLay.text_x), 0, px(kLay.text_right), kPortraitH};
     int top_dy = fx_round(to_px(parts.top_dy));

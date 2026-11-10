@@ -7,6 +7,9 @@
 
 namespace fd::rec {
 
+constexpr const char* kHomeDev = "odm:gpio_keys";
+constexpr int kHomeCode = 0x2f1;
+
 class Scanner {
 public:
     Scanner(Input& in, const Probe& p, bool log_touch = false) : in_(in), p_(p), log_touch_(log_touch) {}
@@ -19,14 +22,17 @@ public:
     int touch() const { return touch_; }
     void spies(std::vector<int>& out) const;
     void on_spy(int fd);
+    void homes(std::vector<int>& out) const;
+    bool on_home(int fd, std::vector<int64_t>& taps);
     void forget(int fd);
 
 private:
     struct Dev {
         std::string node, name;
         int fd = -1, spy = -1;
-        bool touch = false, seen = false;
+        bool touch = false, seen = false, home = false, down = false;
         int frames = 0, slot = 0, id = -1, x = 0, y = 0, btn = 0;
+        int64_t at = -1;
     };
     int io(int fd, unsigned long req, void* arg) const;
 

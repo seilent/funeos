@@ -22,12 +22,6 @@
 
 namespace fd {
 
-std::string size_mb_word(uint64_t bytes)
-{
-    uint64_t tenths = (bytes + 50000) / 100000;
-    return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " mb";
-}
-
 namespace {
 
 constexpr size_t kNewest = (size_t)(tok::history_rows >> 16);

@@ -1,5 +1,6 @@
 #include "run.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <sstream>
 
@@ -61,6 +62,9 @@ std::vector<Step> row_steps(Row r, const std::string& abctl, const std::string& 
         android();
         break;
     case Row::PowerOff:
+    case Row::Mount:
+    case Row::UsbStorage:
+    case Row::EraseCard:
         break;
     }
     return s;
@@ -78,6 +82,12 @@ std::string fail_reason(Tool t, const std::string& err)
         if (!l.compare(0, 7, "abctl: "))
             last = l.substr(7);
     return printable(last, 96);
+}
+
+void Run::drop(JobKind k)
+{
+    auto from = q_.begin() + (started_ && !q_.empty() ? 1 : 0);
+    q_.erase(std::remove_if(from, q_.end(), [k](const Job& j) { return j.kind == k; }), q_.end());
 }
 
 void Run::stop()
@@ -155,6 +165,12 @@ bool Run::step(Ended& e)
     }
     if (q_.empty())
         return false;
+    if (hold_) {
+        auto it = std::find_if(q_.begin(), q_.end(), [this](const Job& j) { return !hold_(j); });
+        if (it == q_.end())
+            return false;
+        std::rotate(q_.begin(), it, it + 1);
+    }
     return start(e);
 }
 

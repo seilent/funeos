@@ -26,6 +26,7 @@ class Light {
 public:
     explicit Light(std::string path) : path_(std::move(path)) {}
     int write();
+    bool set(int v);
     bool lit(int& now, int& actual) const;
 
 private:

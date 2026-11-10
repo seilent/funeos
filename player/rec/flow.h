@@ -3,14 +3,16 @@
 #include <deque>
 #include <functional>
 #include <string>
+#include <sys/types.h>
 #include <vector>
 
 #include "../core/input.h"
 #include "../gfx/font.h"
 #include "../gfx/present.h"
-#include "../ui/recoverypage.h"
+#include "engine.h"
 #include "exec.h"
 #include "files.h"
+#include "hub.h"
 #include "run.h"
 #include "scan.h"
 #include "state.h"
@@ -18,7 +20,7 @@
 namespace fd::rec {
 
 constexpr int64_t kBeatMs = 2000, kInputWaitMs = 10000, kShownMs = 2000, kLightMs = 200, kPollMs = 20;
-constexpr int64_t kCountsFirstMs = 10000, kCountsMs = 300000;
+constexpr int64_t kCountsFirstMs = 10000, kCountsMs = 300000, kStateMs = 30000, kLateFrameMs = 20;
 constexpr size_t kLineMax = 64, kLinesMax = 64;
 
 class Flow {
@@ -41,9 +43,14 @@ public:
     bool shown() const { return shown_; }
     bool writing() const { return writing_; }
     bool misc_stuck() const { return misc_stuck_; }
+    bool held() const { return held_; }
+    bool progress() const { return progress_; }
+    bool dark() const { return off_; }
     uint64_t beats() const { return beat_.count(); }
     const Rows& rows() const { return rows_; }
-    RecoveryPage& page() { return page_; }
+    const View& view() const { return view_; }
+    const EngineState& engine() const { return es_; }
+    HubPage& page() { return page_; }
     Scanner& scanner() { return scan_; }
 
 private:
@@ -56,9 +63,14 @@ private:
     void light(int64_t now);
     void open_gate(int64_t now);
     void events(const std::vector<Event>& evs, int64_t now);
-    void act(RecoveryPage::Act a, int64_t now);
+    void home(int64_t pressed, int64_t now);
+    void act(int item, int64_t now);
     void pick(Row r, int64_t now);
-    void valid_input();
+    void leave(Row r, int64_t now);
+    void leave_writes(int64_t now);
+    void mount_pick(const std::string& node, const std::string& word, int64_t now);
+    void held_picks(int64_t now);
+    void valid_input(int64_t now);
     void fifo_open();
     void fifo_read();
     void fifo_pump(int64_t now);
@@ -69,12 +81,41 @@ private:
     void counts(int64_t now);
     void ended(const Ended& e, int64_t now);
     void row_ended(const Ended& e, int64_t now);
+    void state_ended(const Ended& e, int64_t now);
+    void tool_ended(const Ended& e, int64_t now);
     void fail_row(Row r, const std::string& rc, const std::string& why, int64_t now);
-    void rebuild();
+    void fail_engine(const std::string& row, const std::string& why, int64_t now, const char* sub = nullptr);
+    void rebuild(const Row* want = nullptr);
     bool stuck() const;
     void set_state(const std::string& s);
     void confirm_state();
     void shut_excl();
+    void lock_test(int64_t now);
+    void read_es(int64_t now);
+    bool es_fresh(const EngineState& e) const;
+    void attach(int64_t now);
+    void freed(int64_t now);
+    void engine_end(EngineState e, std::string row, bool own, int rc, int64_t now);
+    bool shown_before(const EngineState& e) const;
+    void show_end_at_start(int64_t now);
+    void show_progress(int64_t now);
+    void to_hub(const std::string& row);
+    void engine_pick(const std::string& row, std::vector<std::string> argv, int64_t now);
+    void engine_try(int64_t now);
+    void engine_reap(int64_t now);
+    void usb_start(const char* mode, int64_t now);
+    void usb_tick(int64_t now);
+    bool usb_out() const { return usb_at_ >= 0 || more_at_ >= 0; }
+    void want_state() { rs_want_ = true; }
+    bool state_free() const;
+    void state_tick(int64_t now);
+    void uevents();
+    void inotify_read(int64_t now);
+    void screen_tick(int64_t now);
+    void wake(int64_t now);
+    void motion_tick(int64_t now);
+    std::string tool(const char* name) const { return bin_ + "/" + name; }
+    std::vector<std::string> engine_env() const;
 
     Presenter& p_;
     Env env_;
@@ -82,7 +123,7 @@ private:
     Runner& runner_;
     std::function<int64_t()> now_;
     Run run_;
-    RecoveryPage page_;
+    HubPage page_;
     Input in_;
     Scanner scan_;
     Beat beat_;
@@ -90,18 +131,51 @@ private:
     MiscRead misc_;
     View view_;
     Rows rows_;
-    std::string state_, line_, fifo_buf_;
+    std::string state_, line_, fifo_buf_, bin_, lock_path_, cut_;
     std::deque<std::string> fifo_q_;
     size_t fifo_held_ = 0;
-    int sfd_ = -1, fifo_ = -1, excl_ = -1, exit_ = -1;
+    int sfd_ = -1, fifo_ = -1, excl_ = -1, exit_ = -1, ino_ = -1, uev_ = -1;
     int64_t t0_ = 0, next_beat_ = 0, next_scan_ = 0, first_ms_ = -1, light_at_ = -1, misc_at_ = -1, quiet_ = -1;
     int64_t next_counts_ = 0;
     bool shown_ = false, light_done_ = false, light_ok_ = false, gate_ = false, table_done_ = false;
     bool misc_done_ = false, misc_stuck_ = false, rebuild_wanted_ = false;
     bool input_seen_ = false, writing_ = false, confirm_ = false, fifo_long_ = false, presented_ = false;
-    bool want_focus_ = false, touch_down_ = false;
-    Row focus_row_ = Row::PowerOff;
+    bool sticky_ = false, touch_down_ = false, on_page_ = false;
     fx down_x_ = 0, down_y_ = 0;
+
+    int64_t own_cs_ = -1, fork_cs_ = -1, attached_ = -1, lock_until_ = -1, progress_at_ = -1;
+    bool held_ = false, own_mark_ = false, progress_ = false, started_ = false, own_ = false, eng_reaped_ = false;
+    bool pending_ = false, pick_held_ = false, mark_tried_ = false;
+    int lock_fd_ = -1, eng_rc_ = 0;
+    pid_t eng_pid_ = -1;
+    std::string eng_row_;
+    std::vector<std::string> eng_argv_;
+    Row held_row_ = Row::PowerOff;
+    EngineState es_;
+
+    bool rs_want_ = false;
+    int rs_tries_ = 0;
+    int64_t rs_at_ = -1;
+
+    pid_t usb_pid_ = -1, usb_more_ = -1;
+    std::vector<pid_t> usb_strays_;
+    std::string pick_cid_, held_cid_, mount_held_, mount_word_;
+    bool row_refused_ = false;
+    int64_t usb_at_ = -1, more_at_ = -1;
+    ino_t usb_ino_ = 0;
+    bool usb_row_ = false, leaving_ = false;
+    int leave_usb_ = 0;
+    Row leave_row_ = Row::PowerOff;
+    std::vector<std::string> own_mounts_;
+
+    int64_t last_input_ = -1;
+    bool off_ = false, off_drawn_ = false;
+    int lit_ = 0;
+
+    std::string mot_;
+    int64_t mot_at_ = -1, mot_worst_ = 0;
+    int mot_frames_ = 0, mot_late_ = 0;
+    uint32_t mot_pans_ = 0;
 };
 
 }

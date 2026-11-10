@@ -15,9 +15,12 @@ namespace fd::rec {
 
 Scanner::~Scanner()
 {
-    for (const Dev& d : devs_)
+    for (const Dev& d : devs_) {
         if (d.spy >= 0)
             ::close(d.spy);
+        if (d.home && d.fd >= 0)
+            ::close(d.fd);
+    }
 }
 
 int Scanner::io(int fd, unsigned long req, void* arg) const
@@ -48,8 +51,8 @@ int Scanner::scan()
             continue;
         char name[128] = "";
         io(fd, EVIOCGNAME(sizeof name - 1), name);
-        bool touch = *board::kInputTouch && strstr(name, board::kInputTouch);
-        if (!touch && !key_device(name)) {
+        bool touch = *board::kInputTouch && strstr(name, board::kInputTouch), home = !strcmp(name, kHomeDev);
+        if (!touch && !home && !key_device(name)) {
             ::close(fd);
             continue;
         }
@@ -92,6 +95,13 @@ int Scanner::scan()
                 d.y = raw[1];
             }
             touch_++;
+        } else if (home) {
+            Dev h{node, name, fd};
+            h.home = true;
+            devs_.push_back(h);
+            printf("pbrec: input %s '%s' home\n", node.c_str(), printable(name, 64).c_str());
+            n++;
+            continue;
         } else {
             in_.add_keys(fd, name);
             keys_++;
@@ -147,6 +157,45 @@ void Scanner::on_spy(int fd)
             }
         return;
     }
+}
+
+void Scanner::homes(std::vector<int>& out) const
+{
+    for (const Dev& d : devs_)
+        if (d.home && d.fd >= 0)
+            out.push_back(d.fd);
+}
+
+bool Scanner::on_home(int fd, std::vector<int64_t>& taps)
+{
+    for (size_t k = 0; k < devs_.size(); k++) {
+        Dev& d = devs_[k];
+        if (!d.home || d.fd != fd)
+            continue;
+        input_event ev[16];
+        ssize_t n;
+        while ((n = ::read(fd, ev, sizeof ev)) > 0)
+            for (int i = 0; i < (int)(n / (ssize_t)sizeof *ev); i++) {
+                if (ev[i].type != EV_KEY || ev[i].code != kHomeCode)
+                    continue;
+                int64_t ms = (int64_t)ev[i].input_event_sec * 1000 + ev[i].input_event_usec / 1000;
+                if (ev[i].value == 1) {
+                    d.down = true;
+                    d.at = ms;
+                } else if (ev[i].value == 0 && d.down) {
+                    d.down = false;
+                    taps.push_back(d.at);
+                }
+            }
+        if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+            printf("pbrec: input %s '%s' lost\n", d.node.c_str(), printable(d.name, 64).c_str());
+            ::close(d.fd);
+            devs_.erase(devs_.begin() + (long)k);
+            return false;
+        }
+        return true;
+    }
+    return false;
 }
 
 void Scanner::forget(int fd)

@@ -11,7 +11,8 @@ in=(
 out=(
     arena.cpp arena.h art.cpp art.h artstore.cpp artstore.h bootlogo.cpp bootlogo.h cardlog.cpp cardlog.h cards.cpp cards.h
     folders.cpp folders.h hold.h jmemarena.c jpegio.h lrc.cpp lrcstore.cpp lrcstore.h md5.h persist.cpp persist.h playlog.cpp
-    playlog.h remote.cpp remote.h render.cpp render.h rules.cpp search.cpp search.h svcplay.cpp svcplay.h watch.cpp watch.h
+    playlog.h remote.cpp remote.h render.cpp render.h rules.cpp search.cpp search.h sizeword.h svcplay.cpp svcplay.h
+    watch.cpp watch.h
 )
 declare -A on
 for f in "${in[@]}"; do on[$f]=in; done

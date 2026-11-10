@@ -147,6 +147,17 @@ int Light::write()
     return ok ? v : -1;
 }
 
+bool Light::set(int v)
+{
+    std::string s = std::to_string(v) + "\n";
+    int fd = ::open(path_.c_str(), O_WRONLY | O_TRUNC | O_CLOEXEC);
+    bool ok = fd >= 0 && ::write(fd, s.data(), s.size()) == (ssize_t)s.size();
+    if (fd >= 0)
+        ::close(fd);
+    printf("pbrec: backlight %s %s %d\n", path_.c_str(), ok ? "set" : "could not set", v);
+    return ok;
+}
+
 bool Light::lit(int& now, int& actual) const
 {
     now = read_int(path_, 0);

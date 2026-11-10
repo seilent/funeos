@@ -1112,12 +1112,13 @@ svc_out() {
 rec_lib=(core/clock.cpp core/curves.cpp core/gesture.cpp core/input.cpp core/log.cpp core/scroll.cpp gfx/bidi.cpp
     gfx/canvas.cpp gfx/compose.cpp gfx/drm.cpp gfx/font.cpp gfx/glclient.cpp gfx/glyph.cpp gfx/present.cpp gfx/shape.cpp
     gfx/stb.cpp gfx/warp.cpp gfx/wrap.cpp gfx/xform.cpp lib/section.cpp lib/util.cpp svc/spawn.cpp ui/accent.cpp
-    ui/hud.cpp ui/list.cpp ui/navbar.cpp ui/overlay.cpp ui/recoverypage.cpp ui/rows.cpp ui/scrollbar.cpp ui/size.cpp
-    rec/state.cpp rec/run.cpp rec/exec.cpp rec/scan.cpp rec/files.cpp rec/flow.cpp)
-rec_tests=(tests/pbrec_main.cpp tests/pbrec_test.cpp tests/pbrecdrm_test.cpp tests/fakedrm.cpp)
+    ui/busydots.cpp ui/hud.cpp ui/list.cpp ui/navbar.cpp ui/overlay.cpp ui/pagemove.cpp ui/rows.cpp ui/scrollbar.cpp
+    ui/size.cpp rec/state.cpp rec/run.cpp rec/exec.cpp rec/engine.cpp rec/scan.cpp rec/files.cpp rec/hub.cpp rec/flow.cpp)
+rec_tests=(tests/pbrec_main.cpp tests/pbrec_test.cpp tests/pbrecdrm_test.cpp tests/pbrecpage_test.cpp
+    tests/pbreceng_test.cpp tests/fakedrm.cpp)
 rec_deny=(sys/abdata.cpp sys/boottarget.cpp)
 rec_names=("fd::ab_write(" "fd::bcb_write(" "fd::boot_target(")
-rec_gz_max=5725401
+rec_gz_max=1523754
 
 rec_deps() {
     mkdir -p "$cache/inc" "$cache/src"
@@ -1251,8 +1252,16 @@ rec_shots() {
     [[ -x $host/funeos-pbrec ]] || { echo "build.sh: no $host/funeos-pbrec, run build.sh host" >&2; return 1; }
     rm -rf "${out:?}/shots"
     mkdir -p "$out/shots"
-    for s in menu confirmwipe slotb fallback foreignwipe invalid writing failed park; do
+    for s in menu confirmwipe slotb fallback foreignwipe invalid writing failed park noslot tools install installcard \
+        rootold statefail statefailinstall erase progress40 progressdots progresspaused progresswake progressend done \
+        failedlong stopped norow mount mountdialog mountsure mounthead mountlong bcblong reasonlong; do
         env BLOCKIE_REC_FONTS="$out/fonts" "$host/funeos-pbrec" --shot "$s" "$out/shots/pbrec-$s.png" ||
+            { echo "build.sh: pbrec shot $s failed" >&2; return 1; }
+    done
+    for s in motion-pivot motion-pivotdrag motion-dialog motion-toast motion-glow motion-dots motion-push motion-pop \
+        motion-flash motion-scroll motion-fling motion-flashmount; do
+        mkdir -p "$out/shots/pbrec-$s"
+        env BLOCKIE_REC_FONTS="$out/fonts" "$host/funeos-pbrec" --shot "$s" "$out/shots/pbrec-$s" ||
             { echo "build.sh: pbrec shot $s failed" >&2; return 1; }
     done
 }

@@ -16,10 +16,9 @@
 #include "playlists.h"
 #include "scan.h"
 #include "search.h"
+#include "sizeword.h"
 
 namespace fd {
-
-std::string size_mb_word(uint64_t bytes);
 
 uint64_t album_key(const Snapshot& s, uint32_t album);
 std::vector<uint32_t> newest_albums(const Snapshot& s, const std::string& dir, size_t n);

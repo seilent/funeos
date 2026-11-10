@@ -190,19 +190,13 @@ void DetailPage::draw_line(Canvas& c, pos64 top, const std::string& text)
         retry_ = true;
 }
 
-void DetailPage::draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, int64_t e, fx lit)
+void DetailPage::draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, fx lit)
 {
-    fx a = focused ? tok::alpha_full : tok::alpha_mid;
+    int a = alpha256(focused ? tok::alpha_full : tok::alpha_mid);
     int stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle);
     draw_ring_press(c, glyphs_, size, stroke, cx, cy, lit);
-    draw_centered(c, glyphs_.ring(size, stroke), cx, cy, kWhite, alpha256(a));
-    int dur = tok::motion_toggle >> kFxBits, fade = tok::motion_toggleSwap >> kFxBits;
-    fx scale = kOne, ga = kOne;
-    if (e >= 0 && e < dur) {
-        scale = fx_lerp(tok::motion_toggleScale, kOne, curve(Curve::BezierPop, (fx)(e * kOne / dur)));
-        ga = e < fade ? (fx)(e * kOne / fade) : kOne;
-    }
-    draw_centered(c, glyphs_.glyph(glyph, fx_round((size / 2) * scale)), cx, cy, kWhite, alpha256(fx_mul(a, ga)));
+    draw_centered(c, glyphs_.ring(size, stroke), cx, cy, kWhite, a);
+    draw_centered(c, glyphs_.glyph(glyph, size / 2), cx, cy, kWhite, a);
 }
 
 DetailPage::Act DetailPage::list_touch(const Event& e, int64_t now, int& row)
@@ -533,11 +527,8 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     {
         Scope scope(Fit::Std, "artist.block");
         draw_rings(c, now, hide_focus);
-        for (int64_t at : swap_at_)
-            if (now - at < (tok::motion_toggle >> kFxBits))
-                retry_ = true;
-        if (!fonts_.draw(c, kept_text(role::sectionLabel).style(), "in collection", to64(kArtist.label_x),
-                         px(kArtist.label_y), kWhite, alpha256(role::sectionLabel.alpha)))
+        if (!fonts_.draw(c, kept_text(role::sectionLabel).style(), "in collection", to64(tok::hubEdge),
+                         px(tok::detailLabelBaseline), kWhite, alpha256(role::sectionLabel.alpha)))
             retry_ = true;
     }
     Rect area = content_rect();
@@ -566,7 +557,7 @@ void ArtistPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
     int ring = px(tok::detailRing);
     for (int i = 0; i < 3; i++)
         draw_ring(c, kRingGlyphs[i], px(kRingX[i]) + ring / 2, px(tok::detailRingTop) + ring / 2, ring,
-                  on_rings_ && ring_ == i && !hide_focus, now - swap_at_[i], press_[i].look(now));
+                  on_rings_ && ring_ == i && !hide_focus, press_[i].look(now));
 }
 
 Rect ArtistPage::draw_press(Canvas& c, int64_t now)
@@ -623,7 +614,6 @@ void ArtistPage::key_up(int64_t now)
 DetailPage::Act ArtistPage::activate()
 {
     if (on_rings_) {
-        swap_at_[ring_] = now_;
         dirty_ = true;
         return ring_ == 0 ? Act::Play : ring_ == 1 ? Act::Add : Act::Shuffle;
     }
@@ -704,7 +694,6 @@ bool ArtistPage::pad(PadKey k, int64_t now)
 
 DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
 {
-    now_ = now;
     if (motion_.lands(e, now))
         land();
     if (motion_.active(now)) {

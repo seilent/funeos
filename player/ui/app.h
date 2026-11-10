@@ -923,7 +923,7 @@ public:
     bool pan_shown() const { return pan_moving_ || pan_drag_; }
     static constexpr const char* kPanLabel = "qp-pan";
 #ifdef FD_BOARD_A105
-    enum class MotionId { Pan, HomeEnter, Move, NpEnter, NpExit, NpTrack, Backdrop, Saver, Lyric, Count };
+    enum class MotionId { Pan, HomeEnter, Move, NpEnter, NpExit, Backdrop, Saver, Lyric, Count };
     struct Motion {
         const char* label = "";
         const char* part = "";

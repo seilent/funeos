@@ -223,13 +223,13 @@ void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, const Zoom& z
 
 enum class PlayState { None, Playing, Paused };
 struct StatusBox {
-    fx top, height, right, gap, left, battery_w, battery_h, text;
+    fx top, height, right, gap, left, battery_w, battery_h, text, battery_nub = 0, battery_nub_h = 0;
 };
 inline constexpr StatusBox kStatus{tok::statusTop, tok::statusHeight, tok::edge, tok::statusGap,
                                    tok::backRingX + tok::backRing, 0, 0, tok::type_time_size};
 inline constexpr StatusBox kNpStatus{tok::npStatusTop, tok::npStatusHeight, tok::npStatusRight, tok::npStatusGap,
                                      tok::npBackRingX + tok::npBackRing, tok::npStatusBatteryW, tok::npStatusBatteryH,
-                                     tok::npStatusText};
+                                     tok::npStatusText, tok::npStatusBatteryNub, tok::npStatusBatteryNubH};
 Rect status_rect(const StatusBox& box = kStatus);
 bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, int a256, bool bluetooth = false,
                  const std::string& clock = "", bool percent = false, int wifi = -1, int volume = -1,

@@ -18,6 +18,7 @@
 #include "../lib/lrc.h"
 #include "btstate.h"
 #include "favorites.h"
+#include "list.h"
 #include "player.h"
 #include "roles.h"
 #include "scrollbar.h"
@@ -160,7 +161,7 @@ public:
     bool has_backdrop() const { return bd_ || bd_old_; }
     const fd::Backdrop* backdrop_image() const { return bd_.get(); }
     const NpParts& drawn_parts() const { return parts_; }
-    void draw_backdrop(Canvas& c, int64_t now, Rect r);
+    void draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip = {});
     bool backdrop_dimmed(int64_t now) const { return backdrop(now).dim > 0; }
     int64_t backdrop_at() const { return bd_fade_at_; }
     bool backdrop_fading(int64_t now) const
@@ -188,13 +189,18 @@ public:
     {
         for (Press& p : press_)
             p.drop();
+        if (title_glow_.off())
+            dirty_ = true;
         touch_down_ = plain_down_ = plain_drag_ = plain_caught_ = false;
         plain_scroll_.end_drag();
         seek_dirty_ = seek_dirty_ || seeking_;
         seeking_ = false;
         if (drag_.live || slide_busy())
             dirty_ = true;
-        drag_ = Slide{};
+        if (drag_.target != kNone)
+            drag_.touch = drag_.armed = drag_.live = drag_.locked = false;
+        else
+            drag_ = Slide{};
     }
     void set_slide_ok(bool on) { slide_ok_ = on; }
     bool slide_live() const { return drag_.live; }
@@ -204,11 +210,9 @@ public:
     bool slide_commit(int dir, int64_t cap);
     uint32_t slide_target() const { return drag_.target; }
     bool slide_busy() const { return drag_.up || drag_.land_at >= 0 || drag_.target != kNone; }
-    fx slide_text(int64_t now) const;
+    bool slide_held(int64_t now) const;
     bool seeking() const { return seeking_; }
     bool touching() const { return touch_down_; }
-    bool track_moving(int64_t now) const;
-    int64_t track_at() const { return anim_at_; }
     bool seek_band_hit(const Event& e) const;
     int64_t seek_target() const;
     void shuffle_key(int64_t now);
@@ -312,11 +316,7 @@ public:
     std::string shown_service() const { return variant_ ? std::string() : shown_.service; }
     std::string shown_art() const { return variant_ ? std::string() : shown_.art; }
     const std::string& shown_title() const { return shown_.title; }
-    void favorite_changed(int64_t now)
-    {
-        swap_at_[2] = now;
-        dirty_ = true;
-    }
+    void favorite_changed() { dirty_ = true; }
     void set_phone(const BtPhone* p, BtSend* send)
     {
         phone_ = p;
@@ -396,15 +396,12 @@ private:
                    from == o.from && img == o.img && path == o.path && service == o.service && art == o.art;
         }
     };
-    struct Look {
-        fx shift = 0, alpha = kOne, art_alpha = kOne, art_scale = kOne;
-    };
     struct Slide {
-        bool touch = false, armed = false, locked = false, live = false, up = false;
+        bool touch = false, armed = false, locked = false, live = false, up = false, cut = false;
         fx lock = 0, d = 0, from = 0;
         uint32_t start = kNone, next = kNone, prev = kNone, target = kNone;
         int dir = 0;
-        int64_t up_at = -1, land_at = -1, landed_at = -1, shown_at = -1, back_at = -1, cap = 0;
+        int64_t up_at = -1, land_at = -1, landed_at = -1, shown_at = -1, cap = 0;
     };
     struct Backdrop {
         int a = 0, old_a = 0, dim = 0;
@@ -426,22 +423,26 @@ private:
     }
     fx title_bottom() const { return next_base(std::max(next_lines() - 1, 0)); }
     void note_next();
-    Look look(int64_t now);
     void slide_lock(fx x);
     void slide_step(int64_t now);
     void draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown);
-    void draw_times(Canvas& c, const Look& l, int64_t now, int oy = 0);
-    Rect bar_rect(int dx) const;
+    void draw_times(Canvas& c, int64_t now, int oy = 0);
+    bool held_times(int64_t now, int64_t& pos, int64_t& dur) const;
+    bool buffering_shown() const
+    {
+        return !variant_ && !seeking_ && !(key_seek_ && *key_seek_) && player_ && player_->buffering() &&
+               player_->playing();
+    }
+    Rect bar_rect() const;
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     void draw_status_bar(Canvas& c, int64_t now);
-    void toggle_ring(int i, int64_t now);
+    void toggle_ring(int i);
     int ring_hit(fx x, fx y) const;
     void press_down(fx x, fx y, int64_t now);
     void release_presses(bool tap, int64_t now);
     bool pressing(int64_t now) const;
     Act lyrics_event(const Event& e, int64_t now);
     fx idle_alpha(int64_t now) const { return idle_fade_.at(now); }
-    bool swapping(int64_t now) const;
     int svc_heart() const
     {
         return svc_heart_ && svc_path_ && !svc_path_->empty() && shown_.path == *svc_path_ ? *svc_heart_ : -1;
@@ -455,12 +456,12 @@ private:
     int lyric_index() const;
     int64_t line_due(int64_t pos, int64_t seen_at, int64_t now) const;
     void step_lyrics(int64_t now);
-    void draw_mark(Canvas& c, const Look& l, int ax, int ay, int side, fx press);
+    void draw_mark(Canvas& c, int ax, int ay, int side, fx press);
     bool mark_hit(fx x, fx y, int64_t now) const;
     bool has_lyrics() const;
     bool plain_shown() const { return lyrics_shown() && line_shown_ == kNoLyrics && has_lyrics(); }
     fx lyrics_bottom(fx pitch) const;
-    void draw_lyrics(Canvas& c, const Look& l, int64_t now);
+    void draw_lyrics(Canvas& c, int64_t now);
     const std::vector<GlyphRun>& wrapped(int i, bool big);
     struct LyricBlock {
         int line;
@@ -477,9 +478,9 @@ private:
         fx top, h;
         int side = 0;
     };
-    void draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade);
+    void draw_column(Canvas& c, int from, int to, fx p);
     void wrap_plain();
-    void draw_plain(Canvas& c, int dx, fx fade, int64_t now);
+    void draw_plain(Canvas& c, int64_t now);
     Backdrop backdrop(int64_t now) const;
     bool backdrop_stale(int64_t now) const;
     void paint_backdrop(Canvas& c, const Backdrop& b, Rect r);
@@ -491,20 +492,17 @@ private:
     NpParts parts_;
     std::string saver_line_;
     bool saver_rtl_ = false;
-    Shown shown_, pending_;
+    Shown shown_, held_;
+    int64_t held_pos_ = 0;
+    bool held_buf_ = false, held_mark_ = false;
     bool nav_ = false;
-    bool has_pending_ = false;
     uint32_t next_rev_ = 0, next_remote_ = 0;
     int next_repeat_ = -1;
-    int64_t anim_at_ = -1;
-    Look from_;
     int ring_ = 0;
     bool title_focus_ = false;
     bool idle_ = false;
     int64_t input_at_ = 0;
     Tween idle_fade_;
-    int64_t swap_at_[3] = {-1000000, -1000000, -1000000};
-    std::string glyph_shown_[3];
     const int* battery_ = nullptr;
     int battery_drawn_ = -2;
     const bool* bt_glyph_ = nullptr;
@@ -570,6 +568,7 @@ private:
     bool touch_down_ = false, mark_down_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
     Press press_[5];
+    PressGlow title_glow_;
     bool seeking_ = false, seek_dirty_ = false;
     std::shared_ptr<const fd::Backdrop> bd_;
     std::unique_ptr<Image> bd_old_, bd_new_;

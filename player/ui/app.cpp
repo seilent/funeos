@@ -3393,7 +3393,7 @@ void App::svc_fav_reply(const SvcFavReply& r, int64_t now)
     if (r.err == SvcFavErr::None) {
         if (drawn && np_fav_.state != (w.on ? 1 : 0)) {
             np_fav_.state = w.on ? 1 : 0;
-            np_.favorite_changed(now);
+            np_.favorite_changed();
         }
         toast_.show(now, w.on ? "added to favorites" : "removed from favorites", w.title);
         for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
@@ -5400,7 +5400,7 @@ void App::lyrics_follow(int64_t now)
         np_.set_dim(np_.lyrics_shown(), 0);
         return;
     }
-    if (np_.track_moving(now) || np_.touching())
+    if (np_.touching())
         return;
     lyr_art_wait_ = !art;
     if (art)
@@ -5619,7 +5619,7 @@ void App::toggle_favorite(int64_t now)
         toast_.show(now, kCardUnavailable, "");
         return;
     }
-    np_.favorite_changed(now);
+    np_.favorite_changed();
     toast_.show(now, on ? "added to favorites" : "removed from favorites", lib->str(lib->track(t).title));
 }
 
@@ -6683,7 +6683,7 @@ void App::saver_np(int64_t now)
     if (np_src_at_ != saver_.start_at())
         np_src_ = 0;
     bool zoom = std::strcmp(tok::motion_npWakeZoom, "zoom") == 0;
-    if (art && zoom && !np_whole() && !np_.track_moving(now) && !move_.live() && saver_.key_until() <= now)
+    if (art && zoom && !np_whole() && !move_.live() && saver_.key_until() <= now)
         np_source(now, false, tok::color_black, true);
     if ((art && !np_hold_.on && (np_whole() || !zoom)) || now >= saver_.ask_from() + kHoldCapMs)
         saver_.np_ready(now);
@@ -22083,9 +22083,6 @@ App::Motion App::motion(MotionId id) const
         return {"t7", "", move_.t0(), move_.live() && phase_ == Phase::NpEnter, mv};
     case MotionId::NpExit:
         return {"t8", "", move_.t0(), move_.live() && phase_ == Phase::NpExit, mv};
-    case MotionId::NpTrack:
-        return {"t9", "", np_.track_at(), np && np_.track_at() >= 0 && np_.track_moving(now_),
-                ms(tok::motion_trackHide) + ms(tok::motion_trackShow)};
     case MotionId::Backdrop:
         return {"t10", "", np_.backdrop_at(), np && np_.backdrop_fading(now_), ms(tok::motion_backdropFade)};
     case MotionId::Saver:

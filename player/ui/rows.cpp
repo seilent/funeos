@@ -914,19 +914,24 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
             right -= (w64 + 63) / 64 + gap;
         } else if (box.battery_w > 0) {
             int bw = px(box.battery_w), bh = px(box.battery_h);
-            int sk = std::max(1, px(box.battery_h * 2 / 9)), nub = std::max(1, px(box.battery_h / 9));
-            int nh = std::max(1, px(box.battery_h / 3));
-            int x0 = right - bw, x1 = right - nub, y0 = top + size / 2 - bh / 2, y1 = y0 + bh;
+            int sk = std::max(1, px(box.battery_h * 2 / 9)), nub = std::max(1, px(box.battery_nub));
+            int nh = std::max(1, px(box.battery_nub_h));
+            int n0 = right - bw, x0 = n0 + nub, x1 = right, y0 = top + size / 2 - bh / 2, y1 = y0 + bh;
             c.blend({x0, y0, x1, y0 + sk}, rgb, a);
             c.blend({x0, y1 - sk, x1, y1}, rgb, a);
             c.blend({x0, y0 + sk, x0 + sk, y1 - sk}, rgb, a);
             c.blend({x1 - sk, y0 + sk, x1, y1 - sk}, rgb, a);
-            c.blend({x1, y0 + (bh - nh) / 2, right, y0 + (bh - nh) / 2 + nh}, rgb, a);
+            int ny = y0 + (bh - nh) / 2;
+            c.blend({n0, ny, x0, ny + nh}, rgb, a);
+            for (int k = 1; k <= nub / 2; k++) {
+                c.blend({n0 + k, ny - k, x0, ny - k + 1}, rgb, a);
+                c.blend({n0 + k, ny + nh + k - 1, x0, ny + nh + k}, rgb, a);
+            }
             int iw = x1 - x0 - 2 * sk, ih = bh - 2 * sk;
             int ix = std::max(1, (iw + 9) / 18), iy = std::max(1, (ih + 5) / 10);
-            int lx = x0 + sk + ix, ly = y0 + sk + iy, fw = iw - 2 * ix;
-            c.blend({lx, ly, lx + fw * std::min(battery, 100) / 100, y1 - sk - iy}, rgb, a);
-            right = x0 - gap;
+            int rx = x1 - sk - ix, ly = y0 + sk + iy, fw = iw - 2 * ix;
+            c.blend({rx - fw * std::min(battery, 100) / 100, ly, rx, y1 - sk - iy}, rgb, a);
+            right = n0 - gap;
         } else {
             int x0 = right - size;
             draw_centered(c, g.glyph("battery", size), x0 + size / 2, top + size / 2, rgb, a);

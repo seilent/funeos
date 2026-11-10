@@ -198,7 +198,7 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now)
         if (!favs_->toggle(t, on))
             return LinkResult{proto::err::busy, kCardUnavailable};
         if (t == np_.shown_track())
-            np_.favorite_changed(now);
+            np_.favorite_changed();
         return LinkResult{};
     }
     }

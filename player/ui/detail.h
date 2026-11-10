@@ -192,8 +192,7 @@ protected:
         (void)now;
         return {};
     }
-    void draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, int64_t swap_e = 1 << 30,
-                   fx lit = 0);
+    void draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, fx lit = 0);
     Act list_touch(const Event& e, int64_t now, int& row);
     void draw_card_status(Canvas& c, pos64 top) { draw_line(c, top, status_); }
     void draw_line(Canvas& c, pos64 top, const std::string& text);
@@ -353,8 +352,6 @@ private:
     int touch_ring_ = -1;
     bool key_held_ = false;
     Press press_[3];
-    int64_t swap_at_[3] = {-1000000, -1000000, -1000000};
-    int64_t now_ = 0;
     pos64 rows_off_ = 0;
     bool rows_up_ = false;
 };

@@ -488,6 +488,8 @@ npStatusGap 8 u
 npStatusText 13 u
 npStatusBatteryW 0 u
 npStatusBatteryH 0 u
+npStatusBatteryNub 0 u
+npStatusBatteryNubH 0 u
 statusBatteryX 6 box
 statusBatteryY 12 box
 statusBatteryW 16 box
@@ -768,16 +770,8 @@ motion.npIn turn mode
 motion.npPace 1 count
 motion.npSlices 2 count
 motion.npContentDelay 200 ms
-motion.trackHide 500 ms
-motion.trackShow 400 ms
-motion.trackArtScale 0.8 ratio
-motion.trackArtOriginX 0.2 ratio
-motion.trackArtOriginY 0.5 ratio
-motion.trackShiftOut 50 u
-motion.trackShiftIn -20 u
-motion.npSlideLand 600 ms
-motion.npSlideTextDelay 300 ms
-motion.npSlideText 200 ms
+motion.npSlideLand 550 ms
+motion.npSlideTextDelay 217 ms
 motion.variantFade 380 ms
 motion.sheet 380 ms
 motion.sheetScrim 0.55 alpha

@@ -195,17 +195,15 @@ bool NowPlaying::next_moved()
         return false;
     note_next();
     Shown n = current();
-    const Shown& s = has_pending_ ? pending_ : shown_;
-    return n.next != s.next || n.later != s.later;
+    return n.next != shown_.next || n.later != shown_.later;
 }
 
 void NowPlaying::next_changed()
 {
     Scope scope(Fit::Kept, "np");
     Shown n = current();
-    Shown& s = has_pending_ ? pending_ : shown_;
-    s.next = n.next;
-    s.later = n.later;
+    shown_.next = n.next;
+    shown_.later = n.later;
     dirty_ = true;
 }
 
@@ -215,8 +213,10 @@ void NowPlaying::sync(int64_t now)
     note_next();
     shown_ = current();
     mark_ = has_lyrics();
-    has_pending_ = false;
-    anim_at_ = -1;
+    if (drag_.target != kNone && shown_.track == drag_.target && drag_.shown_at < 0)
+        drag_.shown_at = now;
+    else if (drag_.target != kNone && shown_.track != drag_.target && shown_.track != drag_.start)
+        drag_ = Slide{};
     line_track_ = kNone;
     dirty_ = true;
     next_tick_ = now;
@@ -230,8 +230,6 @@ void NowPlaying::track_changed(int64_t now)
     if (drag_.target != kNone && n.track == drag_.target) {
         shown_ = n;
         mark_ = has_lyrics();
-        has_pending_ = false;
-        anim_at_ = -1;
         if (drag_.shown_at < 0)
             drag_.shown_at = now;
         dirty_ = true;
@@ -247,23 +245,10 @@ void NowPlaying::track_changed(int64_t now)
         }
         drag_.armed = drag_.live = false;
         drag_.start = drag_.next = drag_.prev = kNone;
-        dirty_ = true;
     }
-    if (n.track == shown_.track && !has_pending_) {
-        shown_ = n;
-        mark_ = has_lyrics();
-        dirty_ = true;
-        return;
-    }
-    if (anim_at_ >= 0 && now - anim_at_ < ms(tok::motion_trackHide)) {
-        pending_ = n;
-        has_pending_ = true;
-        return;
-    }
-    from_ = look(now);
-    anim_at_ = now;
-    pending_ = n;
-    has_pending_ = true;
+    shown_ = n;
+    mark_ = has_lyrics();
+    dirty_ = true;
 }
 
 void NowPlaying::rows_changed()
@@ -272,52 +257,11 @@ void NowPlaying::rows_changed()
     if (variant_)
         return;
     Shown n = current();
-    if (has_pending_ && n.key == pending_.key) {
-        pending_ = n;
-    } else if (!has_pending_ && n.key == shown_.key && !(n == shown_)) {
+    if (n.key == shown_.key && !(n == shown_)) {
         shown_ = n;
         mark_ = has_lyrics();
         dirty_ = true;
     }
-}
-
-bool NowPlaying::track_moving(int64_t now) const
-{
-    Scope scope(Fit::Kept, "np");
-    return has_pending_ || (anim_at_ >= 0 && now - anim_at_ < ms(tok::motion_trackHide) + ms(tok::motion_trackShow));
-}
-
-NowPlaying::Look NowPlaying::look(int64_t now)
-{
-    Look l;
-    if (anim_at_ < 0)
-        return l;
-    int64_t e = now - anim_at_;
-    int hide = ms(tok::motion_trackHide), show = ms(tok::motion_trackShow);
-    if (e < hide) {
-        fx p = curve(Curve::EaseOut, progress(e, hide));
-        l.shift = fx_lerp(from_.shift, tok::motion_trackShiftOut, p);
-        l.alpha = fx_lerp(from_.alpha, 0, p);
-        l.art_alpha = fx_lerp(from_.art_alpha, 0, p);
-        l.art_scale = from_.art_scale;
-        return l;
-    }
-    if (has_pending_) {
-        shown_ = pending_;
-        mark_ = has_lyrics();
-        has_pending_ = false;
-    }
-    if (e >= hide + show) {
-        anim_at_ = -1;
-        dirty_ = true;
-        return l;
-    }
-    fx p = curve(Curve::EaseIn, progress(e - hide, show));
-    l.art_scale = fx_lerp(tok::motion_trackArtScale, kOne, p);
-    l.art_alpha = p;
-    l.shift = fx_lerp(tok::motion_trackShiftIn, 0, p);
-    l.alpha = p;
-    return l;
 }
 
 void NowPlaying::slide_lock(fx x)
@@ -354,6 +298,10 @@ bool NowPlaying::slide_commit(int dir, int64_t cap)
     drag_.landed_at = -1;
     drag_.cap = cap;
     drag_.shown_at = shown_.track == to ? drag_.up_at : -1;
+    held_ = shown_;
+    held_mark_ = mark_shown();
+    held_pos_ = player_->position_ms();
+    held_buf_ = buffering_shown();
     dirty_ = true;
     return true;
 }
@@ -368,18 +316,11 @@ fx NowPlaying::slide_offset(int64_t now) const
     return drag_.live || drag_.up ? drag_.d : 0;
 }
 
-fx NowPlaying::slide_text(int64_t now) const
+bool NowPlaying::slide_held(int64_t now) const
 {
-    int ramp = ms(tok::motion_npSlideText);
-    if (drag_.target != kNone) {
-        if (drag_.shown_at < 0 || shown_.track != drag_.target)
-            return 0;
-        return progress(now - std::max(drag_.up_at + ms(tok::motion_npSlideTextDelay), drag_.shown_at), ramp);
-    }
-    if (drag_.back_at >= 0)
-        return progress(now - drag_.back_at, ramp);
-    fx q = kOne - std::min<fx>(kOne, fx_div(std::abs(slide_offset(now)), tok::canvasW));
-    return fx_mul(q, q);
+    return drag_.target != kNone && !drag_.cut &&
+           (drag_.shown_at < 0 || shown_.track != drag_.target ||
+            now < std::max(drag_.up_at + ms(tok::motion_npSlideTextDelay), drag_.shown_at));
 }
 
 void NowPlaying::slide_step(int64_t now)
@@ -392,10 +333,9 @@ void NowPlaying::slide_step(int64_t now)
         drag_.landed_at = now;
     if (drag_.landed_at < 0)
         return;
-    int ramp = ms(tok::motion_npSlideText);
     if (drag_.target != kNone) {
         if (shown_.track == drag_.target && drag_.shown_at >= 0) {
-            if (now >= std::max(drag_.up_at + ms(tok::motion_npSlideTextDelay), drag_.shown_at) + ramp)
+            if (!slide_held(now))
                 drag_ = Slide{};
             return;
         }
@@ -404,14 +344,19 @@ void NowPlaying::slide_step(int64_t now)
             uint32_t out = drag_.target;
             drag_ = Slide{};
             drag_.up = true;
-            drag_.back_at = drag_.up_at = drag_.land_at = now;
+            drag_.up_at = drag_.land_at = now;
             drag_.from = dir > 0 ? -tok::canvasW : tok::canvasW;
             (dir > 0 ? drag_.next : drag_.prev) = out;
         }
         return;
     }
-    if (drag_.back_at < 0 || now >= drag_.back_at + ramp)
-        drag_ = Slide{};
+    bool touch = touch_down_ && drag_.touch;
+    uint32_t start = drag_.start;
+    drag_ = Slide{};
+    if (touch) {
+        drag_.touch = true;
+        drag_.start = start;
+    }
 }
 
 void NowPlaying::draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown)
@@ -511,8 +456,6 @@ void NowPlaying::step_lyrics(int64_t now)
     if (lines_held_)
         return;
     bool fresh = shown_.track != line_track_;
-    if (!fresh && anim_at_ >= 0)
-        return;
     int line = lyric_index();
     if (!fresh && line == line_shown_)
         return;
@@ -542,27 +485,21 @@ const std::string& NowPlaying::lyric_text() const
     return lyrics_->lines[(size_t)line_shown_].text;
 }
 
-void NowPlaying::draw_mark(Canvas& c, const Look& l, int ax, int ay, int side, fx press)
+void NowPlaying::draw_mark(Canvas& c, int ax, int ay, int side, fx press)
 {
-    int a = alpha256(fx_mul(l.art_alpha, tok::alpha_mid)) * parts_.content >> 8;
+    int a = alpha256(tok::alpha_mid) * parts_.content >> 8;
     if (a <= 0)
         return;
     int ring = px(tok::npRing);
-    int mx = kLay.mark_art * (ax + side) + px(kLay.mark_dx) + ring / 2;
-    int my = kLay.mark_art * (ay + side) + px(kLay.mark_dy) - (ring + 1) / 2;
-    int ox = kLay.mark_art ? ax + ((side * tok::motion_trackArtOriginX) >> kFxBits) : mx;
-    int oy = kLay.mark_art ? ay + ((side * tok::motion_trackArtOriginY) >> kFxBits) : my;
-    auto sc = [&](int v, int o) { return o + (int)(((int64_t)(v - o) * l.art_scale) >> kFxBits); };
-    int cx = sc(mx, ox), cy = sc(my, oy);
-    int s = std::max(2, (int)(((int64_t)ring * l.art_scale + kOne / 2) >> kFxBits));
-    int stroke = std::max(1, (int)(((int64_t)px(tok::npRingStroke) * l.art_scale + kOne / 2) >> kFxBits));
-    draw_centered(c, glyphs_.ring(s, stroke, press), cx, cy, kWhite, a);
+    int cx = ax + side + px(tok::tileLGutter) + ring / 2, cy = ay + side - (ring + 1) / 2;
+    int s = std::max(2, ring);
+    draw_centered(c, glyphs_.ring(s, std::max(1, px(tok::npRingStroke)), press), cx, cy, kWhite, a);
     draw_mic(c, glyphs_, s / 2, cx, cy, a, press);
 }
 
 bool NowPlaying::mark_hit(fx x, fx y, int64_t now) const
 {
-    if (!mark_live_ || !mark_shown() || track_moving(now))
+    if (!mark_live_ || !(slide_held(now) ? held_mark_ : mark_shown()))
         return false;
     fx half = tok::npMarkHit / 2;
     return x >= std::max(kMarkX - half, kLay.art_x + kLay.art) && x < std::min(kMarkX + half, tok::canvasW) &&
@@ -595,16 +532,15 @@ fx NowPlaying::lyrics_bottom(fx pitch) const
     return kLay.lyric_top + room / pitch * pitch;
 }
 
-void NowPlaying::draw_lyrics(Canvas& c, const Look& l, int64_t now)
+void NowPlaying::draw_lyrics(Canvas& c, int64_t now)
 {
     step_lyrics(now);
     slide_track_ = kNone;
     row_draws_.clear();
     if (lyrics_ && lyrics_->track == shown_.track && lyrics_->pending)
         return;
-    int dx = fx_round(to_px(l.shift));
     if (line_shown_ == kNoLyrics && has_lyrics()) {
-        draw_plain(c, dx, l.alpha, now);
+        draw_plain(c, now);
         return;
     }
     int line = line_shown_;
@@ -616,7 +552,7 @@ void NowPlaying::draw_lyrics(Canvas& c, const Look& l, int64_t now)
     }
     bool slide = slide_at_ >= 0 && line >= 0;
     fx p = slide ? curve(Curve::ExpOut6, progress(now - slide_at_, slide_d_)) : kOne;
-    draw_column(c, slide ? slide_from_ : line, line, p, dx, l.alpha);
+    draw_column(c, slide ? slide_from_ : line, line, p);
 }
 
 const std::vector<GlyphRun>& NowPlaying::wrapped(int i, bool big)
@@ -726,7 +662,7 @@ void NowPlaying::pair_blocks(std::vector<LyricBlock>& a, const std::vector<Lyric
         }
 }
 
-void NowPlaying::draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade)
+void NowPlaying::draw_column(Canvas& c, int from, int to, fx p)
 {
     std::vector<LyricBlock>& a = col_a_;
     std::vector<LyricBlock>& b = col_b_;
@@ -805,9 +741,9 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade)
     }
     auto edge = [](fx u) { return (int)((to_px(u) + kOne - 1) >> kFxBits); };
     col_bottom_ = std::max(vis_a, vis_b);
-    int col_y0 = edge(kLay.lyric_top), col_y1 = edge(col_bottom_), room_y1 = edge(kLay.lyric_bottom);
-    int x64 = to64(kLay.lyric_x) + dx * 64, right64 = to64(tok::canvasW - tok::edge) + dx * 64;
-    int cap = px(kLay.lyric_cap) + dx;
+    int col_y0 = edge(tok::npTextTop), col_y1 = edge(col_bottom_), room_y1 = edge(tok::npLyricBottom);
+    int x64 = to64(tok::edge), right64 = to64(tok::canvasW - tok::edge);
+    int cap = px(tok::scrollbar_x);
     bool rtl = lyr_dir_ == Dir::Rtl;
     auto baseline = [](const LyricBlock& k, fx slot) {
         return px(slot + (k.pitch + fx_mul(tok::capHeight, lyric_role(k.big).size)) / 2);
@@ -817,7 +753,7 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade)
         return k.big ? std::min(w.size(), (size_t)k.rows) : w.size();
     };
     auto form = [&](const LyricBlock& k, fx top, fx alpha, Rect clip) {
-        int a8 = alpha256(fx_mul(fade, alpha));
+        int a8 = alpha256(alpha);
         if (a8 <= 0)
             return;
         const std::vector<GlyphRun>& w = wrapped(k.line, k.big);
@@ -840,7 +776,7 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade)
             y1 = std::max(y1, std::min(room_y1, tail));
         }
     };
-    auto shown = [&](fx alpha) { return alpha256(fx_mul(fade, alpha)) > 0; };
+    auto shown = [&](fx alpha) { return alpha256(alpha) > 0; };
     for (const ColumnDraw& d : ds) {
         bool change = d.fa && d.fb && d.fa->big != d.fb->big, swap = change || d.side;
         int line = (d.fb ? d.fb : d.fa)->line;
@@ -869,7 +805,7 @@ void NowPlaying::draw_column(Canvas& c, int from, int to, fx p, int dx, fx fade)
             grow(*fo, d, y0, y1);
         if (fn && shown(an))
             grow(*fn, d, y0, y1);
-        Rect clip{px(kLay.lyric_x) + dx, y0, px(tok::canvasW - tok::edge) + dx, y1};
+        Rect clip{px(tok::edge), y0, px(tok::canvasW - tok::edge), y1};
         if (fo) {
             form(*fo, d.top, ao, clip);
             if (shown(ao))
@@ -955,7 +891,7 @@ void NowPlaying::lyrics_retimed()
     dirty_ = true;
 }
 
-void NowPlaying::draw_plain(Canvas& c, int dx, fx fade, int64_t now)
+void NowPlaying::draw_plain(Canvas& c, int64_t now)
 {
     wrap_plain();
     if (plain_scroll_.step(now))
@@ -963,11 +899,11 @@ void NowPlaying::draw_plain(Canvas& c, int dx, fx fade, int64_t now)
     const Role& r = sz().npPlainAlbum;
     fx pitch = sz().npAlbumPitch, top = kLay.lyric_top, bottom = lyrics_bottom(pitch);
     pos64 off = plain_scroll_.pos();
-    Rect clip{px(kLay.lyric_x) + dx, px(top), px(tok::canvasW - tok::edge) + dx, px(bottom)};
-    int x64 = to64(kLay.lyric_x) + dx * 64, right64 = to64(tok::canvasW - tok::edge) + dx * 64;
-    int cap = px(kLay.lyric_cap) + dx, room_y1 = px(kLay.lyric_bottom);
+    Rect clip{px(tok::edge), px(top), px(tok::canvasW - tok::edge), px(bottom)};
+    int x64 = to64(tok::edge), right64 = to64(tok::canvasW - tok::edge);
+    int cap = px(tok::scrollbar_x), room_y1 = px(tok::npLyricBottom);
     bool rtl = lyr_dir_ == Dir::Rtl, end = plain_wrapped() && off >= plain_scroll_.limit();
-    int a = alpha256(fx_mul(fade, r.alpha));
+    int a = alpha256(r.alpha);
     fx half = (pitch + fx_mul(tok::capHeight, r.size)) / 2;
     for (size_t i = (size_t)(plain_scroll_.pos_in() / pitch); i < plain_lines_.size(); i++) {
         pos64 slot = top + (pos64)i * pitch - off;
@@ -984,7 +920,7 @@ void NowPlaying::draw_plain(Canvas& c, int dx, fx fade, int64_t now)
     }
     plain_bar_ = thumb_of(plain_scroll_, top, bottom);
     plain_fade_.track(plain_bar_.on(), plain_scroll_.moving() || plain_drag_, now);
-    plain_thumb_ = plain_bar_.faded(fx_mul(fade, plain_fade_.at(now)));
+    plain_thumb_ = plain_bar_.faded(plain_fade_.at(now));
     draw_thumb(c, plain_thumb_);
 }
 
@@ -1057,7 +993,7 @@ void NowPlaying::shade(Canvas& c, const fd::Backdrop& b, Rect clip) { backdrop_l
 
 const int* NowPlaying::backdrop_shade() { return kShade.a; }
 
-void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r)
+void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip)
 {
     Scope scope(Fit::Kept, "np");
     Backdrop b = backdrop(now);
@@ -1066,7 +1002,15 @@ void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r)
         if (!bd_ || b.a >= 256)
             bd_fade_at_ = -1;
     }
-    paint_backdrop(c, b, r);
+    Rect k = skip.intersect(r);
+    if (k.empty()) {
+        paint_backdrop(c, b, r);
+    } else {
+        paint_backdrop(c, b, {r.x0, r.y0, r.x1, k.y0});
+        paint_backdrop(c, b, {r.x0, k.y0, k.x0, k.y1});
+        paint_backdrop(c, b, {k.x1, k.y0, r.x1, k.y1});
+        paint_backdrop(c, b, {r.x0, k.y1, r.x1, r.y1});
+    }
     bd_drawn_ = b;
 }
 
@@ -1112,60 +1056,57 @@ void NowPlaying::set_variant(bool v, int64_t now)
         lyrics_mode_ = false;
     for (Press& p : press_)
         p.reset();
-    for (int i = 0; i < 3; i++) {
-        glyph_shown_[i].clear();
-        swap_at_[i] = -1000000;
-    }
     sync(now);
 }
 
-void NowPlaying::draw_times(Canvas& c, const Look& l, int64_t now, int oy)
+void NowPlaying::draw_times(Canvas& c, int64_t now, int oy)
 {
     int64_t pos = variant_ && phone_ ? phone_->position_ms(now)
                   : seeking_         ? seek_target()
                   : player_          ? player_->position_ms()
                                      : 0;
     int64_t dur = shown_.dur;
+    bool held = held_times(now, pos, dur);
     if (variant_ && dur <= 0) {
         next_tick_ = now + kTickMs;
         return;
     }
-    Rect bar = bar_rect(fx_round(to_px(l.shift)));
+    Rect bar = bar_rect();
     bar.y0 -= oy;
     bar.y1 -= oy;
     int w = bar.x1 - bar.x0;
-    c.blend(bar, kWhite, alpha256(fx_mul(l.alpha, tok::npBarTrack)) * parts_.content >> 8);
+    c.blend(bar, kWhite, alpha256(tok::npBarTrack) * parts_.content >> 8);
     int fill = dur > 0 ? (int)(std::clamp<int64_t>(pos, 0, dur) * w / dur) : 0;
-    c.blend({bar.x0, bar.y0, bar.x0 + fill, bar.y1}, accent(), alpha256(l.alpha) * parts_.content >> 8);
+    c.blend({bar.x0, bar.y0, bar.x0 + fill, bar.y1}, accent(), parts_.content);
     TextStyle ts = time_role().style();
-    int a = alpha256(fx_mul(l.alpha, NowPlaying::kTimeRole.alpha));
+    int a = alpha256(NowPlaying::kTimeRole.alpha);
     int base = px(tok::npProgressY + time_base()) - oy;
-    int sx = to64(tok::npArtX + l.shift);
-    bool buffering = !variant_ && !seeking_ && !(key_seek_ && *key_seek_) && player_ && player_->buffering() &&
-                     player_->playing();
+    int sx = to64(tok::npArtX);
+    bool buffering = held ? held_buf_ : buffering_shown();
     std::string left = buffering ? "BUFFERING" : format_time(pos);
     draw_text(c, ts, left, sx, base, a, kScreen);
     if (dur > 0 && !buffering) {
         std::string rem = "-" + format_time(dur - std::min(pos, dur));
         int pair = fonts_.width64(ts, left.c_str()) + to64(tok::npTimePairGap) + fonts_.width64(ts, rem.c_str());
-        fx right = dur >= kHourMs || pair > to64(kLay.art) ? tok::canvasW - tok::edge : kLay.art_x + kLay.art;
-        draw_text(c, ts, rem, to64(right + l.shift) - fonts_.width64(ts, rem.c_str()), base, a, kScreen);
+        fx right = dur >= kHourMs || pair > to64(tok::npArt) ? tok::canvasW - tok::edge : tok::npArtX + tok::npArt;
+        draw_text(c, ts, rem, to64(right) - fonts_.width64(ts, rem.c_str()), base, a, kScreen);
     }
     next_tick_ = now + kTickMs;
 }
 
-Rect NowPlaying::bar_rect(int dx) const
+bool NowPlaying::held_times(int64_t now, int64_t& pos, int64_t& dur) const
 {
-    int x0 = px(kLay.art_x) + dx, y0 = px(kLay.art_top) + std_px(kLay.art) + px(kLay.bar_gap);
-    return {x0, y0, x0 + std_px(kLay.art), y0 + px(tok::npBarHeight)};
+    if (!slide_held(now))
+        return false;
+    pos = held_pos_;
+    dur = held_.dur;
+    return true;
 }
 
-bool NowPlaying::swapping(int64_t now) const
+Rect NowPlaying::bar_rect() const
 {
-    for (int64_t at : swap_at_)
-        if (now - at < ms(tok::motion_toggle))
-            return true;
-    return false;
+    int x0 = px(tok::npArtX), y0 = px(tok::npArtTop) + std_px(tok::npArt) + px(tok::npBarGap);
+    return {x0, y0, x0 + std_px(tok::npArt), y0 + px(tok::npBarHeight)};
 }
 
 void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
@@ -1185,12 +1126,10 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
     }
     fx idle = idle_alpha(now);
     for (int i = 0; i < (heart_shown() ? 3 : 2); i++) {
-        if (!glyph_shown_[i].empty() && glyph_shown_[i] != names[i])
-            swap_at_[i] = now;
-        glyph_shown_[i] = names[i];
         bool focused = !hide_focus && !title_focus_ && ring_ == i;
         bool lit = variant_ && i == 0 ? focused : on[i];
-        fx ra = fx_mul(fx_mul(lit ? tok::alpha_full : tok::alpha_mid, focused ? kOne : idle), parts_.rings << 8);
+        fx ra = fx_mul(focused ? kOne : idle, parts_.rings << 8);
+        fx ga = fx_mul(lit ? tok::alpha_full : tok::alpha_mid, ra);
         int cx = px(kRingX[i]), stroke = px(focused ? tok::ringStrokeFocused : tok::npRingStroke);
         draw_ring_press(c, glyphs_, size, stroke, cx, cy, press_[i].look(now), parts_.rings);
         bool one = !strcmp(names[i], "repeatOne");
@@ -1202,16 +1141,9 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
             double a = tok::npRepeatOneAt / 65536.0 * 3.14159265358979323846 / 180,
                    r = to_px(tok::npRepeatOneR) / 65536.0;
             draw_centered(c, glyphs_.glyph("one", px(tok::npRepeatOne)), cx + (int)std::lround(r * std::sin(a)),
-                          cy - (int)std::lround(r * std::cos(a)), kWhite, alpha256(ra));
+                          cy - (int)std::lround(r * std::cos(a)), kWhite, alpha256(ga));
         }
-        int64_t e = now - swap_at_[i];
-        fx scale = kOne, ga = kOne;
-        if (e < ms(tok::motion_toggle)) {
-            scale = fx_lerp(tok::motion_toggleScale, kOne, curve(Curve::BezierPop, progress(e, ms(tok::motion_toggle))));
-            ga = progress(e, ms(tok::motion_toggleSwap));
-        }
-        draw_centered(c, glyphs_.glyph(one ? "repeat" : names[i], fx_round((size / 2) * scale)), cx, cy, kWhite,
-                      alpha256(fx_mul(ra, ga)));
+        draw_centered(c, glyphs_.glyph(one ? "repeat" : names[i], size / 2), cx, cy, kWhite, alpha256(ga));
     }
 }
 
@@ -1272,20 +1204,22 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
 {
     Scope scope(Fit::Kept, "np");
     parts_ = parts;
-    Look l = look(now);
     slide_step(now);
-    fx sa = slide_text(now);
-    bool sliding = drag_.live || slide_busy();
-    Look tl = l;
-    tl.alpha = fx_mul(l.alpha, sa);
+    bool sliding = drag_.live || drag_.d != 0 || slide_busy(), held = slide_held(now);
+    const Shown& t = held ? held_ : shown_;
     dirty_ = false;
     seek_dirty_ = false;
     if (!plain_shown())
         plain_fade_.track(false, false, now);
     c.set_bound(band.intersect(c.bound()));
     c.set_clip(band);
+    int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = px(tok::npArtTop);
+    const Image* phone_art =
+        variant_ && art_ && phone_ && art_->matches(phone_->address, shown_.img) && art_->np.w == side ? &art_->np
+                                                                                                        : nullptr;
+    bool art_cover = !lyrics_shown() && !sliding && parts.content >= 256 && (!variant_ || phone_art);
     if (backdrop)
-        draw_backdrop(c, now, band);
+        draw_backdrop(c, now, band, art_cover ? Rect{ax, ay, ax + side, ay + side} : Rect{});
     else
         c.ground(band, under);
     if (parts.ground_a > 0 && parts.ground)
@@ -1301,30 +1235,24 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         draw_text(c, from_role().style(), shown_.from, to64(kLay.text_x), px(kLay.from_y) + top_dy,
                   alpha256(from_role().alpha) * parts.top >> 8, text_clip);
     if (lyrics_shown()) {
-        draw_lyrics(c, l, now);
+        draw_lyrics(c, now);
         draw_rings(c, now, hide_focus);
         draw_status_bar(c, now);
-        if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || slide_at_ >= 0 || backdrop_fading(now) || pressing(now))
+        if (!idle_fade_.done(now) || slide_at_ >= 0 || backdrop_fading(now) || pressing(now))
             dirty_ = true;
         return;
     }
-    draw_text(c, artist_role().style(), shown_.artist, to64(kLay.text_x), px(kLay.artist_y) + top_dy,
-              alpha256(fx_mul(artist_role().alpha, sa)) * parts.top >> 8, text_clip);
-    draw_text(c, album_role().style(), shown_.album_title, to64(kLay.text_x), px(kLay.album_y) + top_dy,
-              alpha256(fx_mul(album_role().alpha, sa)) * parts.top >> 8, text_clip);
-    int side = std_px(kLay.art), ax = px(kLay.art_x), ay = px(kLay.art_top);
-    int aa = alpha256(l.art_alpha) * parts.content >> 8;
-    const Image* phone_art =
-        variant_ && art_ && phone_ && art_->matches(phone_->address, shown_.img) && art_->np.w == side ? &art_->np
-                                                                                                        : nullptr;
+    draw_text(c, artist_role().style(), t.artist, to64(tok::npTextX), px(tok::npArtistY) + top_dy,
+              alpha256(artist_role().alpha) * parts.top >> 8, text_clip);
+    draw_text(c, album_role().style(), t.album_title, to64(tok::npTextX), px(tok::npAlbumY) + top_dy,
+              alpha256(album_role().alpha) * parts.top >> 8, text_clip);
+    int aa = parts.content;
     if (variant_ && !phone_art && aa > 0) {
-        int gs = fx_round(px(tok::npBtGlyph) * l.art_scale);
-        draw_centered(c, glyphs_.glyph("bluetooth", gs), ax + side / 2, ay + side / 2, kWhite, aa);
+        draw_centered(c, glyphs_.glyph("bluetooth", px(tok::npBtGlyph)), ax + side / 2, ay + side / 2, kWhite, aa);
     } else if (aa > 0 && sliding) {
         int o = fx_round(to_px(slide_offset(now))), w = px(tok::canvasW);
         if (drag_.target != kNone) {
             draw_cover(c, drag_.target, ax + o, ay, side, aa, shown_.track == drag_.target);
-            draw_cover(c, drag_.start, ax + o - drag_.dir * w, ay, side, aa, shown_.track == drag_.start);
         } else {
             draw_cover(c, shown_.track, ax + o, ay, side, aa, true);
             if (drag_.next != kNone)
@@ -1333,54 +1261,38 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
                 draw_cover(c, drag_.prev, ax + o - w, ay, side, aa, false);
         }
     } else if (aa > 0) {
-        int ox = (side * tok::motion_trackArtOriginX) >> kFxBits, oy = (side * tok::motion_trackArtOriginY) >> kFxBits;
         const Image* img = variant_ ? phone_art : tiles_.track(shown_.track, side);
-        if (img && img->w == side) {
-            if (l.art_scale == kOne)
-                c.blit(*img, ax, ay, aa);
-            else
-                c.blit_bilinear(
-                    *img, Rect64::of({ax, ay, ax + side, ay + side}, {l.art_scale, (ax + ox) * 64, (ay + oy) * 64}), aa);
-        } else {
-            auto sc = [&](int v, int o) { return o + (int)(((int64_t)(v - o) * l.art_scale) >> kFxBits); };
-            int cx = ax + ox, cy = ay + oy;
-            c.blend({sc(ax, cx), sc(ay, cy), sc(ax + side, cx), sc(ay + side, cy)}, tok::color_tile, aa);
-        }
+        if (img && img->w == side)
+            c.blit(*img, ax, ay, aa);
+        else
+            c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);
     }
-    if (mark_shown()) {
-        Look ml = l;
-        ml.art_alpha = fx_mul(l.art_alpha, sa);
-        draw_mark(c, ml, ax, ay, side, mark_press);
+    if (held ? held_mark_ : mark_shown())
+        draw_mark(c, ax, ay, side, mark_press);
+    draw_times(c, now);
+    TextStyle ts = title_role().style();
+    if (title_glow_.key() >= 0) {
+        std::vector<GlowText> gt{{ts, t.title, to64(tok::npTextX), px(tok::npTitleY)}};
+        if (!title_glow_.draw(c, fonts_, gt, text_clip, {}, now))
+            dirty_ = true;
     }
-    draw_times(c, tl, now);
-    int a = alpha256(fx_mul(tl.alpha, title_role().alpha)) * parts.title >> 8;
-    int dx = fx_round(to_px(l.shift));
-    fx mark_top = kMarkY - tok::npRing / 2, mark_bottom = kMarkY + tok::npRing / 2;
-    auto row_clip = [&](fx base, fx size) {
-        bool meets = mark_shown() && base > mark_top && base - fx_mul(tok::capHeight, size) < mark_bottom;
-        int right = meets ? std::min(text_clip.x1, px(kLay.mark_clip)) : text_clip.x1;
-        return Rect{text_clip.x0 + dx, 0, right + dx, kPortraitH};
-    };
-    draw_text(c, title_role().style(), shown_.title, to64(kLay.text_x + l.shift), px(kLay.title_y), a,
-              row_clip(kLay.title_y, title_role().size));
+    draw_text(c, ts, t.title, to64(tok::npTextX), px(tok::npTitleY), alpha256(title_role().alpha) * parts.title >> 8,
+              text_clip);
     const Role& nr = next_role(variant_);
-    int next_x64 = to64(kLay.next_x + l.shift),
-        next_a = alpha256(fx_mul(tl.alpha, nr.alpha)) * parts.title >> 8;
+    int next_x64 = to64(tok::npTextX + tok::npNextIndent), next_a = alpha256(nr.alpha) * parts.title >> 8;
     if (parts.next > 0) {
         TextStyle ns = nr.style();
-        int x64 = saver_rtl_ ? to64(tok::canvasW - tok::edge + l.shift) - fonts_.width64(ns, saver_line_.c_str())
-                             : next_x64;
+        int x64 = saver_rtl_ ? to64(tok::canvasW - tok::edge) - fonts_.width64(ns, saver_line_.c_str()) : next_x64;
         if (!saver_line_.empty())
-            draw_text(c, ns, saver_line_, x64, px(next_base(0)), next_a * parts.next >> 8,
-                      row_clip(next_base(0), nr.size));
+            draw_text(c, ns, saver_line_, x64, px(next_base(0)), next_a * parts.next >> 8, text_clip);
     } else {
         for (int i = 0; i < next_lines(); i++)
-            draw_text(c, nr.style(), i ? shown_.later[(size_t)i - 1] : shown_.next, next_x64, px(next_base(i)),
-                      next_a, row_clip(next_base(i), nr.size));
+            draw_text(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, next_x64, px(next_base(i)), next_a,
+                      text_clip);
     }
     draw_rings(c, now, hide_focus);
     draw_status_bar(c, now);
-    if (anim_at_ >= 0 || !idle_fade_.done(now) || swapping(now) || backdrop_fading(now) || pressing(now) || slide_busy())
+    if (!idle_fade_.done(now) || backdrop_fading(now) || pressing(now) || title_glow_.moving(now) || slide_busy())
         dirty_ = true;
 }
 
@@ -1388,10 +1300,10 @@ void NowPlaying::wake_bands(Rect* out) const
 {
     int e[kWakeBands + 1] = {0,
                              px(tok::npBackRingY + tok::npBackRing),
-                             px(kLay.art_top),
-                             bar_rect(0).y1,
-                             px((kLay.progress_y + kLay.time_y + kTitleTop) / 2),
-                             px(kLay.title_y + (kLay.next_y - kLay.title_y) / 3),
+                             px(tok::npArtTop),
+                             bar_rect().y1,
+                             px((tok::npProgressY + tok::npTimeBaseline + kTitleTop) / 2),
+                             px(tok::npTitleY + tok::npNextDrop / 3),
                              px(ring_y() - tok::npRing / 2 - tok::npRingStroke),
                              kPortraitH};
     for (int i = 1; i <= kWakeBands; i++)
@@ -1408,7 +1320,7 @@ void NowPlaying::part_rects(Rect* out) const
     if (variant_)
         top = std::min(top, px(tok::npFromBaseline) - fonts_.ascent(from_role().style().px));
     int mid = (px(tok::npArtistY) + fonts_.descent(ap) + px(tok::npAlbumY) - fonts_.ascent(lp) + 1) / 2;
-    Rect bar = bar_rect(0);
+    Rect bar = bar_rect();
     int e[] = {0,
                top,
                mid,
@@ -1449,10 +1361,8 @@ void NowPlaying::render_ticks(Canvas& c, int64_t now, int oy)
 {
     Scope scope(Fit::Kept, "np");
     parts_ = {};
-    Look l = look(now);
-    l.alpha = fx_mul(l.alpha, slide_text(now));
     c.ground(c.bound(), tok::color_bg);
-    draw_times(c, l, now, oy);
+    draw_times(c, now, oy);
 }
 
 void NowPlaying::render_status(Canvas& c, int64_t now)
@@ -1492,9 +1402,9 @@ bool NowPlaying::stale(int64_t now)
     }
     if (status_stale() || backdrop_stale(now))
         dirty_ = true;
-    if (!dirty_ && lyrics_shown() && anim_at_ < 0 && shown_.track == line_track_ && lyric_index() != line_shown_)
+    if (!dirty_ && lyrics_shown() && shown_.track == line_track_ && lyric_index() != line_shown_)
         dirty_ = true;
-    return dirty_ || anim_at_ >= 0 || pressing(now) || slide_busy();
+    return dirty_ || pressing(now) || slide_busy();
 }
 
 Rect NowPlaying::update(Canvas& c, int64_t now)
@@ -1520,10 +1430,10 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
         return {};
     seek_dirty_ = false;
     TextStyle ts = time_role().style();
-    Rect band{0, bar_rect(0).y0, kPortraitW, px(kLay.progress_y + time_base()) + fonts_.descent(ts.px) + 1};
+    Rect band{0, bar_rect().y0, kPortraitW, px(tok::npProgressY + time_base()) + fonts_.descent(ts.px) + 1};
     c.set_clip(band);
     paint_backdrop(c, bd_drawn_, band);
-    draw_times(c, Look{}, now);
+    draw_times(c, now);
     c.set_clip(kScreen);
     return band;
 }
@@ -1541,8 +1451,7 @@ bool NowPlaying::animating(int64_t now) const { return (ticking() && now >= next
 bool NowPlaying::in_motion(int64_t now) const
 {
     Scope scope(Fit::Kept, "np");
-    return (anim_at_ >= 0 && now - anim_at_ < ms(tok::motion_trackHide) + ms(tok::motion_trackShow)) ||
-           !idle_fade_.done(now) || swapping(now) || backdrop_fading(now) || pressing(now) ||
+    return !idle_fade_.done(now) || backdrop_fading(now) || pressing(now) || title_glow_.moving(now) ||
            (slide_at_ >= 0 && now - slide_at_ < slide_d_);
 }
 
@@ -1552,13 +1461,10 @@ int64_t NowPlaying::motion_end(int64_t now) const
     if (!in_motion(now))
         return -1;
     int64_t e = now + 1;
-    if (anim_at_ >= 0)
-        e = std::max(e, anim_at_ + ms(tok::motion_trackHide) + ms(tok::motion_trackShow));
     if (!idle_fade_.done(now))
         e = std::max(e, idle_fade_.start + idle_fade_.delay + idle_fade_.dur);
-    for (int64_t at : swap_at_)
-        if (now - at < ms(tok::motion_toggle))
-            e = std::max(e, at + ms(tok::motion_toggle));
+    if (title_glow_.moving(now))
+        e = std::max(e, title_glow_.at() + ms(tok::motion_pressGlow));
     if (backdrop_fading(now))
         e = std::max(e, bd_fade_at_ + ms(tok::motion_backdropFade));
     if (slide_at_ >= 0)
@@ -1569,8 +1475,8 @@ int64_t NowPlaying::motion_end(int64_t now) const
 bool NowPlaying::moving(int64_t now) const
 {
     Scope scope(Fit::Kept, "np");
-    return dirty_ || seek_dirty_ || anim_at_ >= 0 ||
-           (lyrics_shown() && anim_at_ < 0 && shown_.track == line_track_ && lyric_index() != line_shown_) ||
+    return dirty_ || seek_dirty_ ||
+           (lyrics_shown() && shown_.track == line_track_ && lyric_index() != line_shown_) ||
            (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || status_stale() || backdrop_stale(now) ||
            backdrop_fading(now) || (plain_shown() && plain_scroll_.moving()) || pressing(now) || slide_busy();
 }
@@ -1632,6 +1538,8 @@ void NowPlaying::release_presses(bool tap, int64_t now)
             p.tap(now);
         else
             p.cancel(now);
+    if (title_glow_.off())
+        dirty_ = true;
 }
 
 int64_t NowPlaying::wake_at(int64_t pos, int64_t seen_at, int64_t now) const
@@ -1684,7 +1592,7 @@ void NowPlaying::reset_focus(int64_t now)
     dirty_ = true;
 }
 
-void NowPlaying::toggle_ring(int i, int64_t now)
+void NowPlaying::toggle_ring(int i)
 {
     if (variant_ && phone_) {
         if (!send_)
@@ -1699,18 +1607,15 @@ void NowPlaying::toggle_ring(int i, int64_t now)
             bt_phone_set(*send_, i == 1 ? "Shuffle" : "Repeat",
                          v == "off" ? "alltracks" : i == 2 && v == "alltracks" ? "singletrack" : "off");
         }
-        swap_at_[i] = now;
         dirty_ = true;
         return;
     }
     if (!player_)
         return;
-    swap_at_[i] = now;
     if (i == 0)
         player_->toggle_shuffle();
     else
         player_->cycle_repeat();
-    glyph_shown_[i].clear();
     Shown n = current();
     shown_.next = n.next;
     shown_.later = n.later;
@@ -1784,7 +1689,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
             dirty_ = true;
             return Act::Favorite;
         }
-        toggle_ring(i, now);
+        toggle_ring(i);
         return Act::None;
     }
     default:
@@ -1838,14 +1743,14 @@ void NowPlaying::shuffle_key(int64_t now)
 {
     Scope scope(Fit::Kept, "np");
     touched(now);
-    toggle_ring(variant_ ? 1 : 0, now);
+    toggle_ring(variant_ ? 1 : 0);
 }
 
 void NowPlaying::repeat_key(int64_t now)
 {
     Scope scope(Fit::Kept, "np");
     touched(now);
-    toggle_ring(variant_ ? 2 : 1, now);
+    toggle_ring(variant_ ? 2 : 1);
 }
 
 NowPlaying::Act NowPlaying::pad(PadKey k, int64_t now)
@@ -1934,12 +1839,16 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         drag_.touch = drag_.armed = !pending && slide_ok_ && !variant_ && player_ && shown_.track != kNone &&
-                                    anim_at_ < 0 && !has_pending_ && e.y < canvas_h() - std_u(tok::gesture_bottom);
+                                    e.y < canvas_h() - std_u(tok::gesture_bottom);
         if (!pending)
             drag_.start = drag_.armed ? shown_.track : kNone;
         press_down(e.x, e.y, now);
-        if (e.x >= kLay.text_x && e.x < tok::canvasW - tok::edge && e.y >= kTitleTop && e.y < title_bottom() &&
-            !title_focus_ && !mark_down_) {
+        if (title_pressed()) {
+            title_glow_.down(0, now);
+            dirty_ = true;
+        }
+        if (e.x >= tok::npTextX && e.x < tok::canvasW - tok::edge && e.y >= kTitleTop && e.y < title_bottom() &&
+            !title_focus_) {
             title_focus_ = true;
             dirty_ = true;
         }
@@ -1980,8 +1889,13 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
         fx x = touch_x_, y = touch_y_;
         if (back_ring_hit(x, y, kNpBackRing))
             return Act::Back;
-        if (mark_down_)
-            return mark_hit(x, y, now) ? Act::Lyrics : Act::None;
+        if (mark_down_ && mark_hit(x, y, now)) {
+            if (slide_held(now)) {
+                drag_.cut = true;
+                dirty_ = true;
+            }
+            return Act::Lyrics;
+        }
         int i = ring_hit(x, y);
         if (i >= 0) {
             ring_ = i;
@@ -1990,7 +1904,7 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
                 dirty_ = true;
                 return Act::Favorite;
             }
-            toggle_ring(i, now);
+            toggle_ring(i);
             return Act::None;
         }
         if (x >= kLay.text_x && x < tok::canvasW - tok::edge && y >= kTitleTop && y < title_bottom())

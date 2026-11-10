@@ -9,6 +9,16 @@
 
 namespace fd {
 
+struct PanelLook {
+    fx dy = 0, alpha = kOne;
+};
+
+PanelLook panel_open(int64_t e, PanelLook from);
+PanelLook panel_close(int64_t e, PanelLook from);
+PanelLook panel_hidden();
+int panel_open_ms();
+int panel_close_ms();
+
 class PullDown {
 public:
     enum Item { Bluetooth, Wifi, Gain, Sleep, Dimmer, Brighter, Prev, Play, Next, Track, kItems };
@@ -35,10 +45,11 @@ public:
     void dismiss() { shown_ = false; }
     void set(const Info& i) { info_ = i; }
     const Info& info() const { return info_; }
-    bool visible(int64_t now) const { return shown_ && (fade_at_ < 0 || now < fade_at_ + fade_ms()); }
+    bool visible(int64_t now) const { return shown_ && (fade_at_ < 0 || now < fade_at_ + panel_close_ms()); }
     bool closing() const { return fade_at_ >= 0; }
     bool moving(int64_t now) const;
-    fx opacity(int64_t now) const;
+    fx opacity(int64_t now) const { return look(now).alpha; }
+    PanelLook look(int64_t now) const;
     int hit(fx x, fx y) const;
     bool center(int item, fx& x, fx& y) const;
     void touch_down(int item, int64_t now) { press_.down(item, now); }
@@ -48,8 +59,10 @@ public:
     bool pressing(int64_t now) const { return press_.stale(now); }
     int64_t press_due(int64_t now) const { return press_.due(now); }
     Rect damage(int64_t now) const;
+    Rect dirty(int64_t now) const;
     int64_t next_change(int64_t now) const;
-    void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now, Rect d = kScreen);
+    void render(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d = kScreen);
+    void mark_drawn(int64_t now);
     static void icons(std::vector<Icon>& out);
     static void press_icons(std::vector<Icon>& out);
     static void warm_track(const std::string& artist, const std::string& title, bool buckets, std::vector<WarmText>& out);
@@ -58,7 +71,6 @@ public:
 #endif
 
 private:
-    static int fade_ms();
     bool has(int item) const;
     Rect cell(int item) const;
     Rect box_of(int item) const;
@@ -68,14 +80,14 @@ private:
     int slot(int item) const;
     fx grid_top() const;
     fx ring_y() const;
-    void draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int a, int64_t now);
-    void draw_player(Canvas& c, Fonts& f, GlyphCache& g, int a, int64_t now, Rect d);
+    void draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t now);
+    void draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d);
 
     Info info_, drawn_;
     bool shown_ = false;
     int64_t in_at_ = 0, fade_at_ = -1;
-    fx in_from_ = 0;
-    int drawn_a_ = -1;
+    PanelLook in_from_ = panel_hidden(), out_from_;
+    bool drawn_ok_ = false;
     fx drawn_lit_[kItems] = {};
     int inset_ = 0;
     PressSlots press_;

@@ -6,6 +6,7 @@
 #include "canvas.h"
 #if !defined(FD_ROT) && !defined(FD_PIX16)
 #include "../core/prof.h"
+#include "kernels.h"
 #endif
 
 namespace fd {
@@ -48,10 +49,7 @@ inline void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<X888, R
     int n = p.x1 - p.x0;
     for (int y = p.y0; y < p.y1; y++) {
         const uint32_t* s = img.mem.data() + img.index(p.x0, y);
-        uint32_t* d = dst.row(y) + p.x0;
-        int a = shade[y];
-        for (int i = 0; i < n; i++)
-            d[i] = blend_px(s[i], bg, a);
+        kern::scrim_span(dst.row(y) + p.x0, s, bg, shade[y], n);
         if (mask)
             std::fill_n(mask + dst.index(p.x0, y), n, (uint8_t)255);
     }

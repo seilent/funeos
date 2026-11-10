@@ -170,6 +170,7 @@ public:
     bool pressed() const { return down_; }
     int pressed_row() const { return down_ && !drag_ ? down_row_ : -1; }
     bool ring_down() const { return ring_down_; }
+    int pressed_col() const { return down_col_; }
     void cancel()
     {
         down_ = drag_ = false;

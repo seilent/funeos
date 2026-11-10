@@ -51,49 +51,78 @@ void corner(Canvas& c, Fonts& f, const char* t, Rect r, int a)
 
 }
 
-int PullDown::fade_ms() { return ms(tok::motion_volumeFade); }
+PanelLook panel_hidden() { return {tok::motion_panelRise, 0}; }
+
+int panel_open_ms()
+{
+    return std::max(ms(tok::motion_panelInDelay + tok::motion_panelIn),
+                    ms(tok::motion_panelFadeDelay + tok::motion_panelFade));
+}
+
+int panel_close_ms() { return ms(tok::motion_panelOutFade - tok::motion_panelOutFadeLead); }
+
+PanelLook panel_open(int64_t e, PanelLook from)
+{
+    fx rise = curve(Curve::Linear, progress(e - ms(tok::motion_panelInDelay), ms(tok::motion_panelIn)));
+    fx fade = curve(Curve::EaseOut, progress(e - ms(tok::motion_panelFadeDelay), ms(tok::motion_panelFade)));
+    return {fx_lerp(from.dy, 0, rise), fx_lerp(from.alpha, kOne, fade)};
+}
+
+PanelLook panel_close(int64_t e, PanelLook from)
+{
+    int64_t run = std::max<int64_t>(0, e + ms(tok::motion_panelOutLead));
+    fx fade = progress(e + ms(tok::motion_panelOutFadeLead), ms(tok::motion_panelOutFade));
+    return {from.dy + (fx)((int64_t)tok::motion_panelOutSpeed * run / 1000), fx_mul(from.alpha, kOne - fade)};
+}
 
 void PullDown::open(int64_t now)
 {
-    in_from_ = visible(now) ? opacity(now) : 0;
+    in_from_ = visible(now) ? look(now) : panel_hidden();
     in_at_ = now;
     fade_at_ = -1;
     shown_ = true;
-    drawn_a_ = -1;
+    drawn_ok_ = false;
     press_.reset();
 }
 
 void PullDown::close(int64_t now)
 {
-    if (shown_ && fade_at_ < 0)
-        fade_at_ = now;
+    if (!shown_ || fade_at_ >= 0)
+        return;
+    out_from_ = look(now);
+    fade_at_ = now;
 }
 
-fx PullDown::opacity(int64_t now) const
+PanelLook PullDown::look(int64_t now) const
 {
     if (!shown_)
-        return 0;
+        return panel_hidden();
     if (fade_at_ >= 0)
-        return fx_mul(fx_lerp(in_from_, kOne, progress(fade_at_ - in_at_, ms(tok::motion_volumeShow))),
-                      kOne - curve(Curve::Decel, progress(now - fade_at_, fade_ms())));
-    return fx_lerp(in_from_, kOne, progress(now - in_at_, ms(tok::motion_volumeShow)));
+        return panel_close(now - fade_at_, out_from_);
+    return panel_open(now - in_at_, in_from_);
 }
 
 bool PullDown::moving(int64_t now) const
 {
     if (!shown_)
         return false;
-    return now < in_at_ + ms(tok::motion_volumeShow) || (fade_at_ >= 0 && now < fade_at_ + fade_ms()) ||
-           press_.stale(now) || alpha256(opacity(now)) != drawn_a_;
+    return now < in_at_ + panel_open_ms() || (fade_at_ >= 0 && now < fade_at_ + panel_close_ms()) ||
+           press_.stale(now);
 }
 
 Rect PullDown::damage(int64_t now) const
 {
+    if (shown_ && (now < in_at_ + panel_open_ms() || fade_at_ >= 0))
+        return kScreen;
+    return dirty(now);
+}
+
+Rect PullDown::dirty(int64_t now) const
+{
     Scope scope(Fit::Kept, "pull");
     if (!shown_)
         return {};
-    if (drawn_a_ < 0 || now < in_at_ + ms(tok::motion_volumeShow) || fade_at_ >= 0 ||
-        alpha256(opacity(now)) != drawn_a_ || drawn_.gain.empty() != info_.gain.empty() || drawn_.np != info_.np ||
+    if (!drawn_ok_ || drawn_.gain.empty() != info_.gain.empty() || drawn_.np != info_.np ||
         drawn_.artist != info_.artist || drawn_.title != info_.title)
         return kScreen;
     Rect d;
@@ -254,40 +283,40 @@ bool PullDown::center(int item, fx& x, fx& y) const
     return true;
 }
 
-void PullDown::draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int a, int64_t now)
+void PullDown::draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t now)
 {
     Rect t = cell(item);
     fx lit = press_.look(item, now);
-    c.fill_aa(Rect64::of(t, Zoom{}), tok::color_tile, a);
+    c.fill_aa(Rect64::of(t, Zoom{}), tok::color_tile, 256);
     int gpx = px(tok::overlayGlyph), cx = (t.x0 + t.x1) / 2, cy = (t.y0 + t.y1) / 2;
     PressGlow* glow = item == press_.on.item     ? glow_.follow(item, lit, press_.framed(item, now))
                       : item == press_.back.item ? back_glow_.follow(item, lit, press_.framed(item, now))
                                                  : nullptr;
     switch (item) {
     case Bluetooth:
-        draw_glyph_press(c, g, "bluetooth", gpx, cx, cy, lit, a);
+        draw_glyph_press(c, g, "bluetooth", gpx, cx, cy, lit, 256);
         draw_centered(c, g.glyph("bluetooth", gpx), cx, cy, kWhite,
-                      mul_a(a, info_.bt ? tok::alpha_full : tok::alpha_mid));
+                      alpha256(info_.bt ? tok::alpha_full : tok::alpha_mid));
         break;
     case Wifi:
         for (const char* n : {"wifiDot", "wifiArc1", "wifiArc2"})
-            draw_glyph_press(c, g, n, gpx, cx, cy, lit, a);
-        draw_wifi(c, g, gpx, cx, cy, info_.wifi, mul_a(a, info_.wifi >= 0 ? tok::alpha_full : tok::alpha_mid));
+            draw_glyph_press(c, g, n, gpx, cx, cy, lit, 256);
+        draw_wifi(c, g, gpx, cx, cy, info_.wifi, alpha256(info_.wifi >= 0 ? tok::alpha_full : tok::alpha_mid));
         break;
     case Gain:
-        centered(c, f, info_.gain.c_str(), t, mul_a(a, role::listPrimary.alpha), glow);
-        corner(c, f, "gain", t, a);
+        centered(c, f, info_.gain.c_str(), t, alpha256(role::listPrimary.alpha), glow);
+        corner(c, f, "gain", t, 256);
         break;
     case Sleep:
-        centered(c, f, info_.sleep.c_str(), t, mul_a(a, role::listPrimary.alpha), glow);
-        corner(c, f, "sleep", t, a);
+        centered(c, f, info_.sleep.c_str(), t, alpha256(role::listPrimary.alpha), glow);
+        corner(c, f, "sleep", t, 256);
         break;
     case Dimmer:
     case Brighter: {
         bool on = item == Dimmer ? info_.dimmer : info_.brighter;
         const char* n = item == Dimmer ? "minus" : "plus";
-        draw_glyph_press(c, g, n, gpx, cx, cy, lit, a);
-        draw_centered(c, g.glyph(n, gpx), cx, cy, kWhite, mul_a(a, on ? tok::alpha_full : tok::alpha_low));
+        draw_glyph_press(c, g, n, gpx, cx, cy, lit, 256);
+        draw_centered(c, g.glyph(n, gpx), cx, cy, kWhite, alpha256(on ? tok::alpha_full : tok::alpha_low));
         break;
     }
     default:
@@ -295,7 +324,7 @@ void PullDown::draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int a, in
     }
 }
 
-void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int a, int64_t now, Rect d)
+void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d)
 {
     int cx = kPortraitW / 2, ry = px(ring_y()), gpx = px(tok::overlayGlyph);
     for (int i : {Prev, Next}) {
@@ -303,14 +332,14 @@ void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int a, int64_t no
             continue;
         const char* n = i == Prev ? "previous" : "next";
         int gx = cx + (i - Play) * px(tok::overlayGlyphOffset);
-        draw_glyph_press(c, g, n, gpx, gx, ry, press_.look(i, now), a);
-        draw_centered(c, g.glyph(n, gpx), gx, ry, kWhite, a);
+        draw_glyph_press(c, g, n, gpx, gx, ry, press_.look(i, now), 256);
+        draw_centered(c, g.glyph(n, gpx), gx, ry, kWhite, 256);
     }
     if (clip(c, box_of(Play), d)) {
         int ring = px(tok::overlayRing), stroke = px(tok::ringStrokeFocused);
-        draw_ring_press(c, g, ring, stroke, cx, ry, press_.look(Play, now), a);
-        draw_centered(c, g.ring(ring, stroke), cx, ry, kWhite, a);
-        draw_centered(c, g.glyph(info_.playing ? "pause" : "play", ring / 2), cx, ry, kWhite, a);
+        draw_ring_press(c, g, ring, stroke, cx, ry, press_.look(Play, now), 256);
+        draw_centered(c, g.ring(ring, stroke), cx, ry, kWhite, 256);
+        draw_centered(c, g.glyph(info_.playing ? "pause" : "play", ring / 2), cx, ry, kWhite, 256);
     }
     if (!clip(c, box_of(Track), d))
         return;
@@ -328,9 +357,9 @@ void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int a, int64_t no
                  text, {}, 0);
     Rect keep = c.clip();
     c.set_clip(text.intersect(keep));
-    f.draw(c, ts, info_.title.c_str(), to64(tok::edge), tb, kWhite, mul_a(a, track_title().alpha));
+    f.draw(c, ts, info_.title.c_str(), to64(tok::edge), tb, kWhite, alpha256(track_title().alpha));
     f.draw(c, as, info_.artist.c_str(), to64(tok::edge), tb - px(tok::overlayTextPitch), kWhite,
-           mul_a(a, track_artist().alpha));
+           alpha256(track_artist().alpha));
     c.set_clip(keep);
 }
 
@@ -370,34 +399,37 @@ void PullDown::press_icons(std::vector<Icon>& out)
         out.push_back({nullptr, in, in / 2});
 }
 
-void PullDown::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now, Rect d)
+void PullDown::mark_drawn(int64_t now)
 {
-    Scope scope(Fit::Kept, "pull");
-    d = d.intersect(kScreen);
-    fx o = opacity(now);
-    scrim(page, dst, d, tok::color_black, alpha256(fx_mul(o, tok::scrim_overlay_alpha)));
-    Canvas c(dst);
-    int a = alpha256(o);
-    drawn_a_ = a;
+    drawn_ok_ = true;
     drawn_ = info_;
     for (int i = 0; i < kItems; i++)
         drawn_lit_[i] = press_.lit(i, now);
+}
+
+void PullDown::render(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d)
+{
+    Scope scope(Fit::Kept, "pull");
+    d = d.intersect(kScreen);
+    c.set_clip(d);
+    c.ground(d, tok::color_bg);
+    mark_drawn(now);
     TextStyle ls = role::overlayLabel.style();
     int ex = to64(tok::edge), eb = px(tok::edge) + f.ascent(ls.px);
     Rect label{ex >> 6, eb - f.ascent(ls.px), (ex + f.width64(ls, "exit") + 63) >> 6, eb + f.descent(ls.px)};
     if (clip(c, label.grow(2), d))
-        f.draw(c, ls, "exit", ex, eb, kWhite, mul_a(a, tok::overlayDim));
+        f.draw(c, ls, "exit", ex, eb, kWhite, alpha256(tok::overlayDim));
     for (int i = Bluetooth; i <= Brighter; i++)
         if (has(i) && clip(c, box_of(i), d))
-            draw_tile(c, f, g, i, a, now);
+            draw_tile(c, f, g, i, now);
     Rect v = value_box();
-    if (info_.has_light && clip(c, v, d)) {
-        c.fill_aa(Rect64::of(v, Zoom{}), tok::color_tile, a);
+    if (clip(c, v, d)) {
+        c.fill_aa(Rect64::of(v, Zoom{}), tok::color_tile, 256);
         std::string pct = std::to_string(info_.brightness) + "%";
-        centered(c, f, pct.c_str(), v, mul_a(a, role::listPrimary.alpha), nullptr);
-        corner(c, f, "brightness", v, a);
+        centered(c, f, pct.c_str(), v, alpha256(role::listPrimary.alpha), nullptr);
+        corner(c, f, "brightness", v, 256);
     }
-    draw_player(c, f, g, a, now, d);
+    draw_player(c, f, g, now, d);
 }
 
 }

@@ -357,6 +357,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     hub_.set_genres(&genre_cache_);
     move_src_.app = this;
     saver_src_.app = this;
+    over_src_.app = this;
 #ifndef FD_ROT
     home_src_.app = this;
 #endif
@@ -889,6 +890,7 @@ void App::pan_press(int64_t now)
     prof::Scope sc(prof::PanPress);
     fonts_.begin_frame(-1);
     LayerBuf& l = pp.layer == 2 ? layer_[1] : qp_layer();
+    layer1_gen_ += pp.layer == 2;
     {
         Canvas c = layer_canvas(l);
         c.set_clip(pp.r);
@@ -1054,6 +1056,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
         if (front)
             render_menu_layer(end, 0, end);
         else {
+            layer1_gen_++;
             Canvas c = layer_canvas(layer_[1]);
             c.set_clip(kScreen);
             c.ground(kScreen, tok::color_bg);
@@ -1276,6 +1279,7 @@ Rect App::pan_watermark(fx t)
 {
     Scope scope(Fit::Std, "home");
     prof::Scope pl(prof::Layer1);
+    layer1_gen_++;
     Canvas lc = layer_canvas(layer_[1]);
     TextStyle ws = role::watermark.style();
     int wb = px(watermark_baseline() - home_off());
@@ -1401,6 +1405,7 @@ int App::menu_focus_levels(int64_t render_at)
             bool owed = false;
             {
                 Owed o(fonts_, owed);
+                layer1_gen_++;
                 for (int k = 0; k < n; k++) {
                     Canvas c = layer_canvas(layer_[1]);
                     c.set_clip(rs[k]);
@@ -5938,6 +5943,7 @@ void App::begin_overlay(Over k, int64_t now)
     rise_end_ = -1;
     rise_tag_ = system_depth_ > 0 && input_depth_ == 0 && !own_open_;
     back_ms_ = -1;
+    jump_pick_ = -1;
     over_dirty_ = true;
     lift_open_ = k == Over::Sheet && (sheet_.value || sheet_.choice || sheet_.eq);
     bool large = board::kKeptSheet && size_large();
@@ -5972,7 +5978,7 @@ void App::lift_opener(int64_t now)
         fonts_.begin_frame(-1);
         menu_scratch();
         Canvas lc = layer_canvas(layer_[1]);
-        layer_bounds_ = menu_.render(lc, fonts_, now);
+        layer_bounds_ = menu_.render(lc, fonts_, now, false);
         fonts_.begin_frame(kGlyphCap);
     }
     over_dirty_ = false;
@@ -10948,8 +10954,13 @@ void App::open_jump(int64_t now)
         albcol_.sections(avail);
     else
         hub_at(top()).sections(avail);
-    jump_.open(avail, col ? albcol_.focus_section() : hub_at(top()).focus_section());
+    int section = col ? albcol_.focus_section() : hub_at(top()).focus_section();
+    jump_.open(avail, section);
     begin_overlay(Over::Jump, now);
+    if (prep_take(Over::Jump, col ? std::string() : jump_key(avail, section, surface_bottom()))) {
+        jump_.track_thumb(now);
+        jump_decos(now);
+    }
 }
 
 void App::albcol_pick_letter(int section, int64_t now)
@@ -10960,7 +10971,8 @@ void App::albcol_pick_letter(int section, int64_t now)
         albcol_pending_ = section;
         return;
     } else {
-        hub_at(top()).jump(section, now);
+        jump_pick_ = section;
+        return;
     }
     snapshot_page(now, false);
 }
@@ -11014,7 +11026,7 @@ void App::close_overlay(int64_t now)
     if (over_motion() && now - over_start_ < overlay_dur()) {
         int64_t e = now - over_start_;
         fx t = progress(e, overlay_dur());
-        if (over_ == Over::Sheet || over_ == Over::Keyboard) {
+        if (over_ == Over::Sheet) {
             back_from_ = curve(Curve::Decel, t);
             back_ms_ = (int)((int64_t)ms(tok::motion_sheet) * back_from_ / kOne);
         } else if (over_ == Over::Dialog) {
@@ -11025,9 +11037,17 @@ void App::close_overlay(int64_t now)
                        : back_o_ <= 0  ? 0
                                        : hide - (int)std::min<int64_t>(
                                                     hide, std::lround(-hide / 10.0 * std::log2((double)back_o_ / kOne)));
-        } else {
-            back_ms_ = (int)std::min<int64_t>(e, overlay_dur());
         }
+    }
+    if (over_ == Over::Jump) {
+        jump_.lift();
+        jump_decos(now);
+        JumpLook l = over_moving_ ? jump_look(now - over_start_) : JumpLook{0, kOne, 0};
+        jump_dy0_ = l.dy;
+        jump_a0_ = l.alpha;
+        jump_p0_ = l.page;
+    } else if (over_ == Over::Keyboard) {
+        kb_from_ = over_moving_ ? kb_look(now - over_start_) : PanelLook{0, kOne};
     }
     over_closing_ = true;
     over_moving_ = true;
@@ -11060,6 +11080,9 @@ bool App::overlay_settle(int64_t now)
             albcol_settle();
         else
             albcol_drop();
+        int pick = std::exchange(jump_pick_, -1);
+        if (jump && pick >= 0 && phase_ == Phase::Page && hub_page(top()))
+            hub_at(top()).jump(pick, now);
         full_ = page_full_ = front_dirty_ = true;
         motion_end(now);
         return false;
@@ -11698,16 +11721,16 @@ void App::open_search(int64_t now)
 void App::search_keyboard(int64_t now)
 {
     search_kbd_ = false;
-    KbRequest r;
-    r.target = KbTarget::Search;
-    r.title = "search";
-    r.initial = search_query_;
-    r.min = 1;
-    r.max = kSearchMaxBytes;
+    KbRequest r = search_request();
+    std::string word = search_open_word();
+    std::string key = kb_key(r, toast_.visible(now), surface_bottom()) + '\x1f' + word;
     open_keyboard(std::move(r), now);
-    if (!kbd_.active())
+    if (!kbd_.active()) {
+        prep1_ = {};
         return;
-    kbd_.set_word("");
+    }
+    kbd_.set_word(word);
+    prep_take(Over::Keyboard, key);
     search_typed_ = search_query_;
     search_due_ = now;
 }
@@ -12016,8 +12039,12 @@ void App::overlay_event(const Event& e, int64_t now)
             value_step(d, nav_rep_ != 0, now);
         else if (over_ == Over::Sheet && rows_open())
             row_step(d, now);
-        else if (jump ? jump_.step(d, now) : menu_.step(d, now))
-            over_dirty_ = true;
+        else if (jump ? jump_.step(d, now) : menu_.step(d, now)) {
+            if (jump && !jump_.moving())
+                deco_dirty_ = true;
+            else
+                over_dirty_ = true;
+        }
         break;
     }
     case Ev::KnobSelect:
@@ -12050,7 +12077,7 @@ void App::overlay_event(const Event& e, int64_t now)
         if (jump) {
             int was = jump_.focus();
             jump_.press(e, now);
-            over_dirty_ = over_dirty_ || jump_.focus() != was;
+            deco_dirty_ = deco_dirty_ || jump_.focus() != was;
         } else {
             int was = menu_.pressed();
             menu_.press(menu_.hit(e.y));
@@ -12633,6 +12660,9 @@ void App::overlay_drop(int64_t now)
         kbd_.close();
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
+    int pick = std::exchange(jump_pick_, -1);
+    if (over_ == Over::Jump && pick >= 0 && phase_ == Phase::Page && hub_page(top()))
+        hub_at(top()).jump(pick, now);
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
     full_redraw();
@@ -14496,6 +14526,14 @@ void App::handle(Event e, int64_t now)
         case Hub::Act::None:
             break;
         }
+        if (e.kind == Ev::TouchDown && phase_ == Phase::Page && hub_page(top())) {
+            if (hub_at(top()).letter_pressed())
+                jump_prepare(now);
+            else if (hub_at(top()).query_pressed())
+                search_prepare(now);
+        }
+        if (e.kind == Ev::TouchUp)
+            prep1_ = {};
         if (prep)
             press_start(now);
         return;
@@ -16809,9 +16847,21 @@ void App::pd_reference(const Surface& dst, int64_t now, int inset)
 {
     PullDown ref = pull_;
     ref.set_box_inset(inset);
+    auto panel = std::make_unique<LayerBuf>();
     fonts_.begin_frame(-1);
-    ref.compose(fonts_, glyphs_, layer_[0].surface(), dst, now);
+    {
+        Canvas lc = layer_canvas(*panel);
+        ref.render(lc, fonts_, glyphs_, now);
+    }
     fonts_.begin_frame(kGlyphCap);
+    OverSrc src;
+    src.app = this;
+    src.panel = panel.get();
+    Frame f;
+    pull_ops(f, ref, now);
+    FrameScratch sc;
+    Canvas c(dst);
+    frame_draw(f, c, src, sc);
 }
 #endif
 
@@ -16881,7 +16931,12 @@ void App::open_pulldown(int64_t now)
     }
     pull_.set(pulldown_info(now));
     pull_.open(now);
-    over_dirty_ = true;
+    pull_drawn_ = {-kOne, -kOne};
+    bool kept = prep1_.kind == Over::PullDown && pull_prep_ == pull_.info();
+    if (prep_take(Over::PullDown, "") && kept)
+        pull_.mark_drawn(now);
+    else
+        over_dirty_ = true;
 }
 
 bool App::pull_event(const Event& e, int64_t now)
@@ -16899,6 +16954,8 @@ bool App::pull_event(const Event& e, int64_t now)
             toast_.down(now);
         if (pd_arm_ && over_ == Over::None)
             press_event(e);
+        if (pd_arm_ && over_ == Over::None)
+            pull_layer_prep(now);
         return pd_arm_;
     }
     if (!pd_arm_)
@@ -16914,6 +16971,7 @@ bool App::pull_event(const Event& e, int64_t now)
         return true;
     }
     if (e.kind == Ev::TouchUp) {
+        prep1_ = {};
         pd_arm_ = false;
         if (touch_tap(pd_x_, pd_y_, e.x, e.y) && e.ms - pd_at_ < ms(tok::input_keyHoldMs)) {
             if (over_ == Over::PullDown)
@@ -17275,7 +17333,8 @@ bool App::animating(bool pan) const
                ((behind_ >= 0 || np_.dirty()) && np_behind() && !np_.in_motion(now_)) ||
                (mini_ && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)));
     if (over_ == Over::PullDown)
-        return over_dirty_ || !pull_.visible(now_) || !pull_.damage(now_).empty();
+        return over_dirty_ || !pull_.visible(now_) || !pull_.damage(now_).empty() ||
+               pull_.look(now_).dy != pull_drawn_.dy || pull_.look(now_).alpha != pull_drawn_.alpha;
     if (over_ == Over::Adjust)
         return over_dirty_ || adj_hud_.moving(now_) || !adj_hud_.visible(now_) || toast_.moving(now_) ||
                toast_drawn_ != toast_.visible(now_) || (sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_));
@@ -17293,7 +17352,8 @@ bool App::animating(bool pan) const
         (check_play_ && sys_ && !sys_->card_changing() && !sys_->card_run()))
         return true;
     if (over_ != Over::None)
-        return over_moving_ || over_dirty_ || menu_moving(now_) || over_thumb_fading(now_) ||
+        return over_moving_ || over_dirty_ || (over_ == Over::Jump && deco_dirty_) || menu_moving(now_) ||
+               over_thumb_fading(now_) ||
                (over_ == Over::Sheet && sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_)) ||
                (bar_over() && look_due(now_));
     if (lift_)
@@ -18397,6 +18457,8 @@ void App::cpu_begin(const Frame& f, Presenter& p)
 {
     if (f.phase == (int)Phase::Home && !(f.flags & kFramePan) && (!(f.flags & kFrameFront) || !(f.flags & kFrameFull)))
         p.begin_cover(f.damage);
+    else if (!(f.flags & kFrameFull) && !f.damage.empty() && !whole(f.damage))
+        p.begin_cover(f.damage);
     else
         p.begin_full();
 }
@@ -18460,8 +18522,11 @@ Rect App::cpu_draw(const Frame& f, const FrameSources& src, Presenter& p, int64_
         return f.damage;
     }
     Canvas c(p.draw_target());
+    bool part = !(f.flags & kFrameFull) && !f.damage.empty() && !whole(f.damage);
+    if (part)
+        c.set_clip(f.damage);
     cpu_ok_ = frame_draw(f, c, src, frame_sc_);
-    return kScreen;
+    return part ? f.damage : kScreen;
 }
 
 Rect App::cpu_frame(const Frame& f, const FrameSources& src, Presenter& p, int64_t now)
@@ -22087,6 +22152,8 @@ Rect App::draw_page(int64_t now, Presenter& p)
         p.begin_full();
     Canvas c(p.draw_target());
     if (page_full_) {
+        if (hub_page(top()))
+            hub_at(top()).step(now);
         render_page(top(), c, now, false, false);
         page_rows_rest(top(), now);
         page_full_ = false;
@@ -22097,8 +22164,15 @@ Rect App::draw_page(int64_t now, Presenter& p)
 
 void App::overlay_layer(int64_t now)
 {
-    if (over_dirty_ || layer_stale_ || menu_moving(now)) {
+    if (over_ == Over::Jump) {
+        if (over_dirty_)
+            jump_layer(now);
+        over_dirty_ = false;
+        return;
+    }
+    if (over_dirty_ || menu_moving(now)) {
         prof::Scope pl(prof::Layer1);
+        over_renders_++;
         fonts_.begin_frame(-1);
         menu_scratch();
         Canvas lc = layer_canvas(layer_[1]);
@@ -22106,10 +22180,10 @@ void App::overlay_layer(int64_t now)
             kbd_.render(lc, fonts_, false, toast_.visible(now));
             layer_bounds_ = kScreen;
         } else {
-            layer_bounds_ = over_ == Over::Jump ? jump_.render(lc, fonts_, now) : menu_.render(lc, fonts_, now);
+            layer_bounds_ = menu_.render(lc, fonts_, now, false);
         }
         fonts_.begin_frame(kGlyphCap);
-        over_dirty_ = layer_stale_ = false;
+        over_dirty_ = false;
     }
 }
 
@@ -22122,41 +22196,227 @@ Toast::Place App::toast_place(int64_t now) const
     return over || phase_ == Phase::Np || phase_ == Phase::NpEnter ? Toast::Top : Toast::Bottom;
 }
 
-int App::overlay_dur() const
-{
-    if (over_closing_ && back_ms_ >= 0)
-        return back_ms_;
-    if (over_ == Over::Sheet || over_ == Over::Keyboard)
-        return ms(tok::motion_sheet);
-    if (over_ == Over::Dialog || over_ == Over::Guard)
-        return ms(over_closing_ ? tok::motion_dialogHide : tok::motion_dialog);
-    return ms(over_closing_ ? tok::motion_jumpOut : tok::motion_jumpIn);
+namespace {
+
+constexpr uint16_t kOvPage = 1, kOvLayer = 2, kOvCover = 3, kOvGround = 4, kOvDeco = 8, kOvThumb = 12;
+
 }
 
-void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done, int r0, int r1)
+bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
 {
-    Surface page = layer_[0].surface(), layer = layer_[1].surface();
-    bool rows = r1 >= 0;
-    if (!rows)
-        overlay_layer(now);
-    done = false;
-    if (over_ == Over::Sheet || over_ == Over::Keyboard) {
-        int dur = overlay_dur();
+    if (id == kOvPage) {
+        r.s = app->layer_[0].surface();
+        r.key = tok::color_bg;
+        r.fmt = LayerFmt::Opaque;
+        r.gen = app->layer0_gen_;
+        return true;
+    }
+    if (id == kOvThumb) {
+        if (!app->sthumb_on_ || !app->sthumb_)
+            return false;
+        LayerBuf& d = *app->sthumb_;
+        r.s = d.surface();
+        r.mask = mask_of(d);
+        r.key = tok::color_bg;
+        r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
+        r.ox = app->sthumb_at_.x0;
+        r.oy = app->sthumb_at_.y0;
+        return true;
+    }
+    if (id >= kOvDeco && id < kOvDeco + JumpGrid::kDecos) {
+        int k = id - kOvDeco;
+        if (k >= app->jdeco_n_ || !app->jdeco_[k] || app->jdeco_at_[k].empty())
+            return false;
+        LayerBuf& d = *app->jdeco_[k];
+        r.s = d.surface();
+        r.mask = mask_of(d);
+        r.key = tok::color_bg;
+        r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
+        r.ox = app->jdeco_at_[k].x0;
+        r.oy = app->jdeco_at_[k].y0;
+        return true;
+    }
+    if (id != kOvLayer && id != kOvCover)
+        return false;
+    LayerBuf& b = panel ? *panel : app->layer_[1];
+    r.s = b.surface();
+    r.mask = mask_of(b);
+    r.key = tok::color_bg;
+    r.fmt = id == kOvCover ? LayerFmt::Cover : r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
+    return true;
+}
+
+bool App::OverSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
+{
+    if (id != kOvGround || row < 0 || row >= kPortraitH)
+        return false;
+    rgb = LiveF::unpack(app->lift_ground_.surface().at(0, row));
+    a = 256;
+    return true;
+}
+
+bool App::OverSrc::paint(const Op& o, Canvas& c) const
+{
+    App& a = *app;
+    if (o.id == kOverNav) {
+        if (c.clip().empty())
+            return true;
+        a.paint_band(c);
+        a.nav_drawn_ = a.nav_glyphs(a.over_at_, 0);
+        a.nav_.draw(c, a.glyphs_, a.nav_drawn_, 256);
+        return true;
+    }
+    if (o.id == kOverToast) {
+        a.toast_.draw(c, a.fonts_, a.over_at_);
+        return true;
+    }
+    return false;
+}
+
+int App::over_ms(Over k, bool closing) const
+{
+    if (k == Over::Keyboard)
+        return closing ? panel_close_ms() : panel_open_ms();
+    if (k == Over::Sheet)
+        return ms(tok::motion_sheet);
+    if (k == Over::Dialog || k == Over::Guard)
+        return ms(closing ? tok::motion_dialogHide : tok::motion_dialog);
+    if (closing)
+        return jump_lead() + std::max({ms(tok::motion_jumpCloseIn), ms(tok::motion_jumpOut),
+                                       ms(tok::motion_jumpPageInDelay + tok::motion_jumpPageIn)});
+    return jump_lead() + std::max(ms(tok::motion_jumpPageOut),
+                                  ms(tok::motion_jumpInDelay) +
+                                      std::max(ms(tok::motion_jumpRiseIn), ms(tok::motion_jumpIn)));
+}
+
+int App::overlay_dur() const
+{
+    if (over_ != Over::Keyboard && over_closing_ && back_ms_ >= 0)
+        return back_ms_;
+    return over_ms(over_, over_closing_);
+}
+
+App::JumpLook App::jump_look(int64_t e) const
+{
+    Scope scope(Fit::Kept, "jump");
+    JumpLook l;
+    int64_t t = e - jump_lead();
+    if (!over_closing_) {
+        int64_t r = t - ms(tok::motion_jumpInDelay);
+        l.page = kOne - curve(Curve::ExpOut6, progress(t, ms(tok::motion_jumpPageOut)));
+        l.dy = fx_round(fx_mul(kOne - curve(Curve::EaseOut, progress(r, ms(tok::motion_jumpRiseIn))),
+                               to_px(tok::jumpPitch)));
+        l.alpha = curve(Curve::EaseOut, progress(r, ms(tok::motion_jumpIn)));
+        return l;
+    }
+    fx rise = curve(Curve::EaseOut, progress(t, ms(tok::motion_jumpCloseIn)));
+    l.dy = fx_round(fx_lerp(fx_int(jump_dy0_), -to_px(tok::motion_jumpCloseRise), rise));
+    l.alpha = fx_mul(jump_a0_, kOne - curve(Curve::CubicOut, progress(t, ms(tok::motion_jumpOut))));
+    l.page = fx_lerp(jump_p0_, kOne, progress(t - ms(tok::motion_jumpPageInDelay), ms(tok::motion_jumpPageIn)));
+    return l;
+}
+
+PanelLook App::kb_look(int64_t e) const
+{
+    return over_closing_ ? panel_close(e, kb_from_) : panel_open(e, panel_hidden());
+}
+
+void App::over_tail_ops(Frame& f, bool toast)
+{
+    if (bar_over())
+        if (Op* o = f.add(OpKind::Paint, kOverNav)) {
+            o->src = o->bounds = NavBar::band();
+            o->clip = kNoClip;
+        }
+    if (toast)
+        if (Op* o = f.add(OpKind::Paint, kOverToast)) {
+            o->src = o->bounds = toast_.rect();
+            o->clip = kNoClip;
+        }
+}
+
+void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
+{
+    overlay_layer(now);
+    int dur = overlay_dur();
+    done = e >= dur;
+    bool rest = !over_closing_ && done;
+    f.reset(tok::color_bg, "overlay", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);
+    auto quad = [&](uint16_t id, uint16_t layer, Rect src, Xform xf, int a) {
+        Op* o = f.add(OpKind::Quad, id);
+        if (o) {
+            o->layer = layer;
+            o->src = src;
+            o->xf = xf;
+            o->a = a;
+            o->rest = rest;
+        }
+        return o;
+    };
+    auto fill = [&](uint16_t id, Rect r, uint32_t rgb, int a) {
+        Op* o = f.add(OpKind::Fill, id);
+        if (o) {
+            o->src = r;
+            o->rgb = rgb;
+            o->a = a;
+            o->rest = rest;
+        }
+        return o;
+    };
+    auto around = [&](uint16_t id, uint16_t more, uint16_t layer, Rect src, Xform xf, int a, Rect hole) {
+        const Rect bands[4] = {{0, 0, kPortraitW, hole.y0},
+                               {0, hole.y1, kPortraitW, kPortraitH},
+                               {0, hole.y0, hole.x0, hole.y1},
+                               {hole.x1, hole.y0, kPortraitW, hole.y1}};
+        for (int k = 0; k < 4; k++)
+            if (Op* o = quad(k ? (uint16_t)(more + k - 1) : id, layer, src, xf, a))
+                o->clip = bands[k];
+    };
+    auto lifted = [&] {
+        int ldy = lift_page_dy(), y1 = std::min(lift_band_.y1, kPortraitH);
+        if (ldy <= 0 || y1 <= lift_band_.y0)
+            return;
+        Rect band{0, lift_band_.y0, kPortraitW, y1};
+        fill(kOverBand, band, tok::color_bg, 256);
+        if (Op* o = quad(kOverBandPage, kOvPage, Rect{0, band.y0 + ldy, kPortraitW, lift_band_.y1},
+                         Xform::at(0, -fx_int(ldy)), 256))
+            o->clip = band;
+        if (Op* o = f.add(OpKind::Strip, kOverGround)) {
+            o->layer = kOvGround;
+            o->src = kScreen;
+            o->clip = Rect{0, std::max(band.y0, lift_band_.y1 - ldy), kPortraitW, y1};
+            o->rest = rest;
+        }
+    };
+    int b = menu_.bottom_px();
+    if (over_ == Over::Sheet) {
         fx t = curve(Curve::Decel, progress(e, dur));
         fx p = !over_closing_ ? t : back_ms_ >= 0 ? fx_mul(back_from_, kOne - t) : kOne - t;
-        done = e >= dur;
-        int b = menu_.bottom_px(), h = over_ == Over::Keyboard ? b : menu_.panel_h();
-        int dy = fx_round(fx_mul(kOne - p, fx_int(h)));
-        Surface ground = lift_ground_.surface();
-        PageShift<> shift{&ground, lift_band_.y0, lift_band_.y1, lift_page_dy()};
-        if (rows)
-            scrim_shifted_rows(page, layer, dst, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)),
-                               {0, b - h, kPortraitW, b}, dy, alpha256(p), r0, r1, shift);
-        else
-            scrim_shifted(page, layer, dst, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)),
-                          {0, b - h, kPortraitW, b}, dy, alpha256(p), !done, shift);
+        int h = menu_.panel_h(), dy = fx_round(fx_mul(kOne - p, fx_int(h)));
+        quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
+        lifted();
+        fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)));
+        Rect pr{0, b - h, kPortraitW, b};
+        Xform sx = Xform::at(0, fx_int(dy));
+        if (sheet_thumb(now, pr)) {
+            Rect hole{sthumb_at_.x0, sthumb_at_.y0 + dy, sthumb_at_.x1, sthumb_at_.y1 + dy};
+            around(kOverPanel, kOverPanelBand, kOvLayer, pr, sx, alpha256(p), hole);
+            quad(kOverThumb, kOvThumb, sthumb_at_, sx, alpha256(p));
+        } else {
+            quad(kOverPanel, kOvLayer, pr, sx, alpha256(p));
+        }
+    } else if (over_ == Over::Keyboard) {
+        PanelLook l = kb_look(e);
+        int kdy = 0;
+        {
+            Scope scope(Fit::Kept, "kbd");
+            kdy = px(l.dy);
+        }
+        quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
+        lifted();
+        fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(l.alpha, tok::motion_sheetScrim)));
+        quad(kOverPanel, kOvLayer, Rect{0, 0, kPortraitW, b}, Xform::at(0, fx_int(kdy)), alpha256(l.alpha));
     } else if (over_ == Over::Dialog || over_ == Over::Guard) {
-        int dur = overlay_dur();
         bool back = over_closing_ && back_ms_ >= 0;
         fx t = progress(e, back ? ms(tok::motion_dialogHide) : dur);
         fx pop = curve(Curve::Pop, t);
@@ -22164,25 +22424,402 @@ void App::compose_overlay(int64_t now, int64_t e, const Surface& dst, bool& done
         fx s = !over_closing_ ? fx_lerp(tok::motion_dialogScale, kOne, curve(Curve::BezierPop, t))
                : back         ? back_from_
                               : kOne;
-        done = e >= dur;
-        if (rows) {
-            scrim_coverage_rows(page, layer, dst, tok::color_bg, alpha256(fx_mul(o, tok::motion_dialogScrim)),
-                                layer_bounds_, s, kPortraitW / 2, kPortraitH / 2, kWhite, alpha256(o), r0, r1);
-            return;
-        }
-        scrim(page, dst, tok::color_bg, alpha256(fx_mul(o, tok::motion_dialogScrim)), !done);
-        menu_scratch();
-        with_mask(layer_[1], [&](const Surface& l, auto... m) {
-            coverage_scaled(l, m..., dst, layer_bounds_, s, kPortraitW / 2, kPortraitH / 2, kWhite, alpha256(o), !done);
-        });
+        fx cx = fx_int(kPortraitW / 2) + kHalf, cy = fx_int(kPortraitH / 2) + kHalf;
+        Xform xf = Xform::at(cx - fx_mul(s, cx), cy - fx_mul(s, cy));
+        xf.scale = s;
+        quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
+        fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(o, tok::motion_dialogScrim)));
+        if (Op* q = quad(kOverPanel, kOvCover, layer_bounds_, xf, alpha256(o)))
+            q->rgb = kWhite;
     } else {
-        int dur = overlay_dur();
-        bool back = over_closing_ && back_ms_ >= 0;
-        fx t = progress(e, dur);
-        fx v = back ? progress(back_ms_ - e, ms(tok::motion_jumpIn)) : over_closing_ ? kOne - t : t;
-        done = e >= dur;
-        scrim(page, dst, tok::color_bg, 0, !done);
-        blend_shifted(layer, dst, kScreen, 0, alpha256(v), !done);
+        JumpLook l = jump_look(e);
+        int ga = alpha256(l.alpha), pa = alpha256(l.page);
+        Xform gx = Xform::at(0, fx_int(l.dy));
+        if (pa > 0)
+            quad(kOverPage, kOvPage, kScreen, Xform{}, pa);
+        if (!over_moving_) {
+            quad(kOverPanel, kOvLayer, kScreen, gx, ga);
+            for (int k = 0; k < jdeco_n_; k++)
+                if (!jdeco_at_[k].empty())
+                    quad((uint16_t)(kOverDeco + k), (uint16_t)(kOvDeco + k), jdeco_at_[k], gx, ga);
+        } else if (!over_closing_ && jfocus_ && jdeco_n_ > 0 && !jdeco_at_[0].empty()) {
+            const Rect& r = jdeco_at_[0];
+            around(kOverPanel, kOverGridBand, kOvLayer, kScreen, gx, ga, Rect{r.x0, r.y0 + l.dy, r.x1, r.y1 + l.dy});
+            quad(kOverDeco, kOvDeco, r, gx, ga);
+        } else {
+            quad(kOverPanel, kOvLayer, kScreen, gx, ga);
+        }
+        Thumb th = jump_.track_thumb(now);
+        if (th.on())
+            fill(kOverThumb, Rect{th.r.x0, th.r.y0 + l.dy, th.r.x1, th.r.y1 + l.dy}, kWhite,
+                 alpha256(fx_mul(th.a, l.alpha)));
+    }
+    over_tail_ops(f, toast);
+}
+
+void App::pull_ops(Frame& f, const PullDown& pd, int64_t now)
+{
+    Scope scope(Fit::Kept, "pull");
+    PanelLook l = pd.look(now);
+    f.reset(tok::color_bg, "pull", phase_ == Phase::Home ? -1 : (int)phase_, (int)Over::PullDown, 0);
+    if (Op* o = f.add(OpKind::Quad, kOverPage)) {
+        o->layer = kOvPage;
+        o->src = kScreen;
+    }
+    if (Op* o = f.add(OpKind::Fill, kOverScrim)) {
+        o->src = kScreen;
+        o->rgb = tok::color_black;
+        o->a = alpha256(fx_mul(l.alpha, tok::scrim_overlay_alpha));
+    }
+    if (Op* o = f.add(OpKind::Quad, kOverPanel)) {
+        o->layer = kOvLayer;
+        o->src = kScreen;
+        o->xf = Xform::at(0, -fx_int(px(l.dy)));
+        o->a = alpha256(l.alpha);
+    }
+}
+
+void App::over_show(Presenter& p, int64_t now, Rect clip)
+{
+    over_at_ = now;
+    over_fr_.damage = clip;
+#ifdef FD_ROT
+    if (whole(clip))
+        p.begin_full();
+    else
+        p.begin_cover(clip);
+    {
+        Canvas c(p.draw_target());
+        c.set_clip(clip);
+        frame_draw(over_fr_, c, over_src_, frame_sc_);
+    }
+    p.present(clip);
+#else
+    FramePrep none;
+    FrameShown shown = show_frame(over_fr_, over_src_, p, now, none);
+    if (shown == FrameShown::Cpu)
+        p.present(over_fr_.damage.empty() ? kScreen : over_fr_.damage);
+    else if (shown == FrameShown::Held)
+        over_dirty_ = true;
+#endif
+}
+
+std::string App::jump_key(const bool* avail, int section, fx bottom) const
+{
+    std::string k(avail, avail + kSectionCount);
+    k += std::to_string(section) + ":" + std::to_string(bottom) + ":" + std::to_string(jump_.offset()) + ":" +
+         std::to_string(ppu());
+    return k;
+}
+
+std::string App::kb_key(const KbRequest& r, bool toast, fx bottom)
+{
+    return r.title + '\x1f' + r.initial + '\x1f' + r.hint + '\x1f' + r.extras + '\x1f' + r.unit + '\x1f' +
+           std::to_string((int)r.target) + ":" + std::to_string((int)r.kind) + ":" + std::to_string(r.min) + ":" +
+           std::to_string(r.max) + ":" + std::to_string(r.decimals) + ":" + std::to_string(toast) + ":" +
+           std::to_string(bottom) + ":" + std::to_string(ppu()) + ":" + std::to_string(accent()) + ":" +
+           std::to_string(accent_off());
+}
+
+std::string App::search_open_word() const
+{
+    if (search_query_.empty())
+        return {};
+    std::shared_ptr<const SearchHits> h = search_hits(search_query_);
+    return h ? search_word(*h) : std::string();
+}
+
+KbRequest App::search_request() const
+{
+    KbRequest r;
+    r.target = KbTarget::Search;
+    r.title = "search";
+    r.initial = search_query_;
+    r.min = 1;
+    r.max = kSearchMaxBytes;
+    return r;
+}
+
+void App::jump_prepare(int64_t now)
+{
+    prep1_ = {};
+    if constexpr (board::kPressArrive)
+        return;
+    if (over_ != Over::None || phase_ != Phase::Page || !hub_page(top()) || storage_)
+        return;
+    ensure_sprites(now);
+    bool avail[kSectionCount];
+    hub_at(top()).sections(avail);
+    int section = hub_at(top()).focus_section();
+    fx bottom = surface_bottom();
+    jump_.set_bottom(bottom, ppu());
+    jump_.open(avail, section);
+    uint32_t epoch = fonts_.owed_epoch();
+    {
+        prof::Scope pl(prof::Layer1);
+        fonts_.begin_frame(-1);
+        menu_scratch();
+        Canvas lc = layer_canvas(layer_[1]);
+        jump_.render(lc, fonts_, now);
+        fonts_.begin_frame(kGlyphCap);
+    }
+    over_preps_++;
+    if (fonts_.owed_epoch() != epoch) {
+        jgrid_key_.clear();
+        return;
+    }
+    jgrid_gen_ = layer1_gen_;
+    jgrid_key_ = jgrid_key();
+    {
+        Scope scope(Fit::Kept, "jump");
+        jgrid_px_ = jump_.pos_px();
+    }
+    prep1_ = {Over::Jump, layer1_gen_, jump_key(avail, section, bottom)};
+}
+
+void App::search_prepare(int64_t now)
+{
+    prep1_ = {};
+    if constexpr (board::kPressArrive)
+        return;
+    if (over_ != Over::None || phase_ != Phase::Page || storage_ || kbd_.active())
+        return;
+    ensure_sprites(now);
+    fx bottom = surface_bottom();
+    bool toast = toast_.visible(now);
+    KbRequest r = search_request();
+    std::string word = search_open_word();
+    std::string key = kb_key(r, toast, bottom) + '\x1f' + word;
+    Keyboard k = kbd_;
+    k.set_bottom(bottom, ppu());
+    k.open(std::move(r));
+    k.set_word(word);
+    uint32_t epoch = fonts_.owed_epoch();
+    {
+        prof::Scope pl(prof::Layer1);
+        fonts_.begin_frame(-1);
+        menu_scratch();
+        Canvas lc = layer_canvas(layer_[1]);
+        k.render(lc, fonts_, false, toast);
+        fonts_.begin_frame(kGlyphCap);
+    }
+    over_preps_++;
+    if (fonts_.owed_epoch() == epoch)
+        prep1_ = {Over::Keyboard, layer1_gen_, std::move(key)};
+}
+
+void App::pull_layer_prep(int64_t now)
+{
+    prep1_ = {};
+    if constexpr (board::kPressArrive)
+        return;
+    if (over_ != Over::None || storage_ || phase_ != Phase::Page || stack_.empty())
+        return;
+    PullDown pd = pull_;
+    pd.set(pulldown_info(now));
+    pd.open(now);
+    uint32_t epoch = fonts_.owed_epoch();
+    {
+        prof::Scope pl(prof::Layer1);
+        fonts_.begin_frame(-1);
+        menu_scratch();
+        Canvas lc = layer_canvas(layer_[1]);
+        pd.render(lc, fonts_, glyphs_, now);
+        fonts_.begin_frame(kGlyphCap);
+    }
+    over_preps_++;
+    pull_prep_ = pd.info();
+    if (fonts_.owed_epoch() == epoch)
+        prep1_ = {Over::PullDown, layer1_gen_, ""};
+}
+
+std::string App::jgrid_key() const
+{
+    std::string k;
+    for (int i = 0; i < kSectionCount; i++)
+        k += jump_.has(i) ? '1' : '0';
+    k += ":" + std::to_string(surface_bottom()) + ":" + std::to_string(ppu());
+    return k;
+}
+
+void App::jump_layer(int64_t now)
+{
+    prof::Scope pl(prof::Layer1);
+    std::string key = jgrid_key();
+    int to = 0;
+    {
+        Scope scope(Fit::Kept, "jump");
+        to = jump_.pos_px();
+    }
+    int d = to - jgrid_px_;
+    bool valid = jgrid_gen_ == layer1_gen_ && key == jgrid_key_;
+    if (valid && d == 0) {
+        jump_decos(now);
+        return;
+    }
+    bool band = std::is_same_v<LiveL, Rows> && valid && std::abs(d) < kPortraitH;
+    uint32_t epoch = fonts_.owed_epoch();
+    fonts_.begin_frame(-1);
+    menu_scratch();
+    {
+        Canvas lc = layer_canvas(layer_[1]);
+        if (band) {
+            Surface s = layer_[1].surface();
+            uint8_t* m = mask_of(layer_[1]);
+            int keep = kPortraitH - std::abs(d), from = d > 0 ? d : 0, at = d > 0 ? 0 : -d;
+            std::memmove(s.px + s.index(0, at), s.px + s.index(0, from), (size_t)keep * s.stride * sizeof(Pix));
+            if (m)
+                std::memmove(m + s.index(0, at), m + s.index(0, from), (size_t)keep * s.stride);
+            lc.set_clip(d > 0 ? Rect{0, keep, kPortraitW, kPortraitH} : Rect{0, 0, kPortraitW, -d});
+            over_bands_++;
+        } else {
+            over_renders_++;
+        }
+        jump_.render(lc, fonts_, now);
+    }
+    fonts_.begin_frame(kGlyphCap);
+    layer_bounds_ = kScreen;
+    jgrid_gen_ = layer1_gen_;
+    jgrid_px_ = to;
+    jgrid_key_ = fonts_.owed_epoch() == epoch ? std::move(key) : std::string();
+    jump_decos(now);
+}
+
+Rect App::jump_damage() const
+{
+    Rect d = jump_.thumb_rect();
+    for (int k = 0; k < jdeco_n_; k++)
+        d = d.unite(jdeco_at_[k]);
+    return d;
+}
+
+bool App::sheet_thumb(int64_t now, Rect panel)
+{
+    Thumb th = menu_.track_thumb(now);
+    Rect r = th.r.intersect(panel).intersect(kScreen);
+    sthumb_on_ = th.on() && !r.empty();
+    if (!sthumb_on_)
+        return false;
+    int w = r.x1 - r.x0, h = r.y1 - r.y0;
+    if (!sthumb_ || sthumb_->surface().w < w || sthumb_->surface().h < h)
+        sthumb_ = std::make_unique<LayerBuf>(w, h);
+    Surface from = layer_[1].surface(), to = sthumb_->surface();
+    const uint8_t* fm = mask_of(layer_[1]);
+    uint8_t* tm = mask_of(*sthumb_);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            to.at(x, y) = from.at(r.x0 + x, r.y0 + y);
+            if (fm && tm)
+                tm[to.index(x, y)] = fm[from.index(r.x0 + x, r.y0 + y)];
+        }
+    Canvas c = layer_canvas(*sthumb_);
+    c.set_clip(Rect{0, 0, w, h});
+    c.blend(Rect{0, 0, w, h}, kWhite, alpha256(th.a));
+    sthumb_at_ = r;
+    return true;
+}
+
+void App::jump_decos(int64_t now)
+{
+    int items[JumpGrid::kDecos];
+    deco_dirty_ = false;
+    jdeco_n_ = jump_.decos(items);
+    jfocus_ = jdeco_n_ > 0 && !jump_.lifted() && items[0] == jump_.focus();
+    bool open = over_ == Over::Jump && over_moving_ && !over_closing_;
+    fonts_.begin_frame(-1);
+    for (int k = 0; k < jdeco_n_; k++) {
+        Rect r = jump_.deco_rect(items[k]);
+        jdeco_at_[k] = r;
+        if (r.empty())
+            continue;
+        int w = r.x1 - r.x0, h = r.y1 - r.y0;
+        std::unique_ptr<LayerBuf>& l = jdeco_[k];
+        if (!l || l->surface().w < w || l->surface().h < h)
+            l = std::make_unique<LayerBuf>(w, h);
+        Canvas c = layer_canvas(*l);
+        c.set_clip(Rect{0, 0, w, h});
+        jump_.render_deco(c, fonts_, items[k], now, r.x0, r.y0, !(open && jfocus_ && k == 0));
+    }
+    fonts_.begin_frame(kGlyphCap);
+}
+
+bool App::prep_take(Over kind, const std::string& key)
+{
+    bool ok = prep1_.kind == kind && prep1_.gen == layer1_gen_ && prep1_.key == key;
+    prep1_ = {};
+    if (!ok)
+        return false;
+    over_dirty_ = false;
+    layer_bounds_ = kScreen;
+    return true;
+}
+
+void App::adjust_ops(int64_t now, Presenter& p)
+{
+    if (!adj_hud_.visible(now)) {
+        adj_ = Adj::None;
+        adj_hud_.drop();
+        over_ = Over::None;
+        full_redraw();
+        frame_at(now, p);
+        return;
+    }
+    bool toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
+    if (over_dirty_ || toast || adj_hud_.moving(now)) {
+        fonts_.begin_frame(-1);
+        p.begin_full();
+        menu_scratch();
+        adj_hud_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), mask_of(layer_[1]), p.draw_target(),
+                         now);
+        toast_drawn_ = toast_.visible(now);
+        if (toast_drawn_) {
+            Canvas c(p.draw_target());
+            toast_.draw(c, fonts_, now);
+        }
+        fonts_.begin_frame(kGlyphCap);
+        p.present(kScreen);
+        over_dirty_ = false;
+    }
+}
+
+void App::vol_ops(int64_t now, Presenter& p)
+{
+    if (!vol_.visible(now)) {
+        mini_hide_ = mini_hide_ || mini_;
+        vol_.release();
+        over_ = Over::None;
+        full_redraw();
+        if (!mini_)
+            frame_at(now, p);
+        return;
+    }
+    vol_behind(now);
+    std::string artist, title;
+    track_text(artist, title);
+    if (player_ && vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now))
+        over_dirty_ = true;
+    bool toast = mini_ && (toast_.moving(now) || toast_drawn_ != toast_.visible(now));
+    if (over_dirty_ || vol_.moving(now) || toast) {
+        fonts_.begin_frame(-1);
+        p.begin_full();
+        menu_scratch();
+        if (mini_) {
+            layer0_gen_++;
+            Canvas(layer_[0].surface()).fill(kScreen, tok::color_black);
+        }
+        vol_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), mask_of(layer_[1]),
+                     p.draw_target(), now);
+        if (mini_) {
+            mini_caption(p.draw_target(), now);
+            toast_drawn_ = toast_.visible(now);
+            if (toast_drawn_) {
+                Canvas c(p.draw_target());
+                toast_.draw(c, fonts_, now);
+            }
+        }
+        fonts_.begin_frame(kGlyphCap);
+        p.present(kScreen);
+        over_dirty_ = false;
     }
 }
 
@@ -22197,96 +22834,35 @@ void App::draw_overlay(int64_t now, Presenter& p)
             frame_at(now, p);
             return;
         }
-        Rect d = over_dirty_ ? kScreen : pull_.damage(now);
+        Rect d = over_dirty_ ? kScreen : pull_.dirty(now);
+        PanelLook l = pull_.look(now);
+        bool slid = over_dirty_ || l.dy != pull_drawn_.dy || l.alpha != pull_drawn_.alpha;
+        if (d.empty() && !slid)
+            return;
         if (!d.empty()) {
+            over_renders_++;
             fonts_.begin_frame(-1);
-            if (whole(d))
-                p.begin_full();
-            else
-                p.begin_cover(d);
-            pull_.compose(fonts_, glyphs_, layer_[0].surface(), p.draw_target(), now, d);
+            menu_scratch();
+            Canvas lc = layer_canvas(layer_[1]);
+            pull_.render(lc, fonts_, glyphs_, now, d);
             fonts_.begin_frame(kGlyphCap);
-            p.present(d);
-            over_dirty_ = false;
         }
+        pull_drawn_ = l;
+        pull_ops(over_fr_, pull_, now);
+        over_show(p, now, slid ? kScreen : d);
+        over_dirty_ = false;
         return;
     }
     if (over_ == Over::Adjust) {
-        if (!adj_hud_.visible(now)) {
-            adj_ = Adj::None;
-            adj_hud_.drop();
-            over_ = Over::None;
-            full_redraw();
-            frame_at(now, p);
-            return;
-        }
-        bool toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
-        if (over_dirty_ || toast || adj_hud_.moving(now)) {
-            fonts_.begin_frame(-1);
-            p.begin_full();
-            menu_scratch();
-            adj_hud_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), mask_of(layer_[1]), p.draw_target(),
-                             now);
-            toast_drawn_ = toast_.visible(now);
-            if (toast_drawn_) {
-                Canvas c(p.draw_target());
-                toast_.draw(c, fonts_, now);
-            }
-            fonts_.begin_frame(kGlyphCap);
-            p.present(kScreen);
-            over_dirty_ = false;
-        }
+        adjust_ops(now, p);
         return;
     }
     if (over_ == Over::Volume) {
-        if (!vol_.visible(now)) {
-            mini_hide_ = mini_hide_ || mini_;
-            vol_.release();
-            over_ = Over::None;
-            full_redraw();
-            if (!mini_)
-                frame_at(now, p);
-            return;
-        }
-        vol_behind(now);
-        std::string artist, title;
-        track_text(artist, title);
-        if (player_ && vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now))
-            over_dirty_ = true;
-        bool toast = mini_ && (toast_.moving(now) || toast_drawn_ != toast_.visible(now));
-        if (over_dirty_ || vol_.moving(now) || toast) {
-            fonts_.begin_frame(-1);
-            p.begin_full();
-            menu_scratch();
-            if (mini_) {
-                layer0_gen_++;
-                Canvas(layer_[0].surface()).fill(kScreen, tok::color_black);
-            }
-            vol_.compose(fonts_, glyphs_, layer_[0].surface(), layer_[1].surface(), mask_of(layer_[1]),
-                         p.draw_target(), now);
-            if (mini_) {
-                mini_caption(p.draw_target(), now);
-                toast_drawn_ = toast_.visible(now);
-                if (toast_drawn_) {
-                    Canvas c(p.draw_target());
-                    int top = toast_.bottom() ? toast_.strip_top(now) : -1;
-                    if (top >= 0)
-                        c.fill(Rect{0, top, kPortraitW, kPortraitH}, tok::color_black);
-                    VolumeHud::Look v = vol_.look(now);
-                    toast_.follow(v.group, v.scrim);
-                    toast_.draw(c, fonts_, now);
-                    toast_.follow(kOne, kOne);
-                }
-            }
-            fonts_.begin_frame(kGlyphCap);
-            p.present(kScreen);
-            over_dirty_ = false;
-        }
+        vol_ops(now, p);
         return;
     }
     bool done = false;
     if (over_moving_) {
-        bool layered = over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard || over_ == Over::Keyboard;
         if (lift_open_ && !over_closing_)
             lift_opener(now);
         if (lifting_ && lift_ && over_closing_) {
@@ -22314,28 +22890,15 @@ void App::draw_overlay(int64_t now, Presenter& p)
                 fonts_.begin_frame(kGlyphCap);
             }
         }
-        p.begin_full();
         bool dlg = over_ == Over::Dialog || over_ == Over::Guard, hold = dlg && hold_toast_up(now);
         bool drawn = ((over_ == Over::Keyboard || over_ == Over::Sheet) && toast_.visible(now)) || hold;
-        bool toasted = drawn || (dlg && hold_drawn_);
         if (!over_closing_ && now - over_start_ >= overlay_dur()) {
             done = true;
-        } else if (layered && !toasted && !bar_over() && p.fb_burst()) {
-            overlay_layer(now);
-            p.burst_rows([&](int r0, int r1) { compose_overlay(now, now - over_start_, p.screen(), done, r0, r1); });
         } else {
-            compose_overlay(now, now - over_start_, layered ? p.draw_target() : p.warp_target(), done);
-            overlay_band(layered ? p.draw_target() : p.warp_target(), now);
+            overlay_ops(over_fr_, now, now - over_start_, drawn, done);
+            over_show(p, now);
             if (dlg)
                 hold_drawn_ = hold;
-            if (drawn) {
-                Canvas c(p.draw_target());
-                toast_.draw(c, fonts_, now);
-            }
-            if (layered)
-                p.present(kScreen);
-            else
-                p.present_warp();
         }
         if (!done)
             return;
@@ -22347,32 +22910,16 @@ void App::draw_overlay(int64_t now, Presenter& p)
     }
     if (rise_end_ < 0 && bar_kind())
         rise_end_ = std::max(now, over_start_ + overlay_dur());
-    if (over_ == Over::Jump && !over_dirty_ && !jump_.moving() && (jump_.animating(now) || jump_.thumb_stale(now))) {
-        Rect r;
-        {
-            prof::Scope pl(prof::Layer1);
-            fonts_.begin_frame(-1);
-            menu_scratch();
-            Canvas lc = layer_canvas(layer_[1]);
-            if (layer_stale_ && jump_.presses().on.item >= 0 && jump_.presses().back.item >= 0) {
-                layer_bounds_ = jump_.render(lc, fonts_, now);
-                layer_stale_ = false;
-            }
-            r = jump_.render_press(lc, fonts_, now);
-            if (jump_.thumb_stale(now)) {
-                Rect t = jump_.thumb_rect();
-                lc.set_clip(t);
-                jump_.render(lc, fonts_, now);
-                r = r.unite(t);
-            }
-            fonts_.begin_frame(kGlyphCap);
-        }
-        if (bar_over() && !r.intersect(NavBar::band()).empty())
-            r = r.unite(NavBar::band());
-        p.begin_cover(r);
-        blend_band(layer_[1].surface(), p.draw_target(), r, 0, 256);
-        overlay_band(p.draw_target(), now);
-        p.present(r);
+    if (over_ == Over::Jump && !over_dirty_ && !jump_.moving() &&
+        (deco_dirty_ || jump_.animating(now) || jump_.thumb_stale(now))) {
+        Rect d = jump_damage();
+        if (deco_dirty_ || jump_.animating(now))
+            jump_decos(now);
+        overlay_ops(over_fr_, now, kSettled, false, done);
+        d = d.unite(jump_damage());
+        if (bar_over() && !d.intersect(NavBar::band()).empty())
+            d = d.unite(NavBar::band());
+        over_show(p, now, d);
         return;
     }
     bool dlg = over_ == Over::Dialog || over_ == Over::Guard, hold = dlg && hold_toast_up(now);
@@ -22382,54 +22929,29 @@ void App::draw_overlay(int64_t now, Presenter& p)
     if (toasted && drawn != up)
         over_dirty_ = true;
     if (over_ == Over::Jump && !jump_.animating(now) && (over_dirty_ || jump_.moving())) {
-        p.begin_full();
-        {
-            prof::Scope pl(prof::Layer1);
-            fonts_.begin_frame(-1);
-            Canvas c(p.draw_target());
-            jump_.render(c, fonts_, now);
-            fonts_.begin_frame(kGlyphCap);
-        }
-        overlay_band(p.draw_target(), now);
-        over_dirty_ = false;
-        layer_stale_ = true;
-        p.present(kScreen);
+        over_dirty_ = true;
+        overlay_ops(over_fr_, now, kSettled, false, done);
+        over_show(p, now);
         return;
     }
     if (over_ == Over::Sheet && !over_dirty_ && !toast && !menu_moving(now) && menu_.thumb_stale(now)) {
-        Rect r = menu_.thumb_rect();
-        {
-            prof::Scope pl(prof::Layer1);
-            fonts_.begin_frame(-1);
-            menu_scratch();
-            Canvas lc = layer_canvas(layer_[1]);
-            lc.set_clip(r);
-            menu_.render(lc, fonts_, now);
-            fonts_.begin_frame(kGlyphCap);
-        }
-        if (bar_over() && !r.intersect(NavBar::band()).empty())
-            r = r.unite(NavBar::band());
-        p.begin_cover(r);
-        blend_band(layer_[1].surface(), p.draw_target(), r, 0, 256);
-        overlay_band(p.draw_target(), now);
-        p.present(r);
+        Rect d = menu_.thumb_rect();
+        overlay_ops(over_fr_, now, kSettled, toast_.visible(now), done);
+        d = d.unite(menu_.thumb_rect());
+        if (bar_over() && !d.intersect(NavBar::band()).empty())
+            d = d.unite(NavBar::band());
+        over_show(p, now, d);
         return;
     }
     if (over_dirty_ || toast || menu_moving(now)) {
-        p.begin_full();
-        compose_overlay(now, kSettled, p.draw_target(), done);
-        overlay_band(p.draw_target(), now);
         if (toasted) {
             if (dlg)
                 hold_drawn_ = up;
             else
                 toast_drawn_ = up;
-            if (up) {
-                Canvas c(p.draw_target());
-                toast_.draw(c, fonts_, now);
-            }
         }
-        p.present(kScreen);
+        overlay_ops(over_fr_, now, kSettled, toasted && up, done);
+        over_show(p, now);
     } else if (bar_over() && look_due(now)) {
         Rect band = NavBar::band();
         p.begin_cover(band);

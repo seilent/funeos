@@ -34,6 +34,7 @@ struct Op {
     uint32_t rgb = 0;
     bool frozen = false;
     bool part = false;
+    bool rest = false;
     bool join = false;
     bool copy = false;
     int level = 0;

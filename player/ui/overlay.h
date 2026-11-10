@@ -52,7 +52,8 @@ public:
     int focus() const { return list_.focus_row(); }
     const std::string& title() const { return title_; }
     const std::vector<std::string>& items() const { return model_.items; }
-    Rect render(Canvas& c, Fonts& f, int64_t now);
+    Rect render(Canvas& c, Fonts& f, int64_t now, bool thumb = true);
+    Thumb track_thumb(int64_t now);
     static int dialog_end(Fonts& f, int rows, const std::vector<std::string>& wraps,
                           const std::vector<std::string>& subs);
     void set_frame(int top, int bottom)
@@ -162,11 +163,22 @@ public:
     static constexpr int kSearch = kSectionCount;
 
     void open(const bool avail[kSectionCount], int section);
+    void lift()
+    {
+        lifted_ = true;
+        press_.reset();
+    }
+    bool lifted() const { return lifted_; }
     int focus() const { return focus_; }
     bool step(int delta, int64_t now);
-    bool pad(PadKey k, int64_t now);
-    Rect render(Canvas& c, Fonts& f, int64_t now);
-    Rect render_press(Canvas& c, Fonts& f, int64_t now);
+    static constexpr int kDecos = 3;
+    Rect render(Canvas& c, Fonts& f, int64_t now, bool boxed = false);
+    Thumb track_thumb(int64_t now);
+    Rect thumb_rect() const { return bar_.r.unite(thumb_.r); }
+    int decos(int out[kDecos]) const;
+    Rect deco_rect(int i) const;
+    void render_deco(Canvas& c, Fonts& f, int i, int64_t now, int ox, int oy, bool opaque = true);
+    int pos_px() const { return px((fx)scroll_.pos()); }
     int hit(fx x, fx y) const;
     bool has(int i) const { return i >= 0 && i < kSectionCount && avail_[i]; }
     void press(const Event& e, int64_t now);
@@ -194,12 +206,12 @@ public:
     const PressSlots& presses() const { return press_; }
     void cell_center(int i, fx& x, fx& y) const;
     bool thumb_stale(int64_t now) const { return fade_.fading(now) || bar_.faded(fade_.at(now)) != thumb_; }
-    Rect thumb_rect() const { return bar_.r.unite(thumb_.r); }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
 
 private:
     fx cell_x(int slot) const;
+    void draw_exit(Canvas& c, Fonts& f);
     fx cell_y(int slot) const;
     Rect cell_rect(int i) const;
     void draw_cell(Canvas& c, Fonts& f, int i, int64_t now);
@@ -219,7 +231,8 @@ private:
     PressGlow glow_, back_glow_;
     Scroll scroll_{ScrollKind::Grid};
     Velocity vel_;
-    bool down_ = false, drag_ = false, caught_ = false;
+    bool down_ = false, drag_ = false, caught_ = false, lifted_ = false, deco_ = false, boxed_ = false;
+    int dx_ = 0, dy_ = 0;
     fx down_x_ = 0, down_y_ = 0;
     Thumb bar_, thumb_;
     ThumbFade fade_;

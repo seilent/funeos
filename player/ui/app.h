@@ -471,6 +471,11 @@ public:
                               kMoveNpRing = kMoveNpPeek + 3,
                               kMoveNpPart = kMoveNpPeek + 4, kMoveNpUnder = kMoveNpPart + NowPlaying::kParts,
                               kMoveNpEnd = kMoveNpUnder + 16;
+    static constexpr uint16_t kOverPage = op_ids(OpFamily::Overlay).first, kOverBand = kOverPage + 1,
+                              kOverBandPage = kOverPage + 2, kOverGround = kOverPage + 3, kOverScrim = kOverPage + 4,
+                              kOverPanel = kOverPage + 5, kOverNav = kOverPage + 6, kOverToast = kOverPage + 7,
+                              kOverDeco = kOverPage + 8, kOverThumb = kOverPage + 8 + JumpGrid::kDecos,
+                              kOverGridBand = kOverThumb + 1, kOverPanelBand = kOverGridBand + 3;
     uint32_t move_renders() const { return move_renders_; }
     uint32_t move_serial() const { return move_.serial(); }
     uint32_t move_slices() const { return move_slices_; }
@@ -484,6 +489,14 @@ public:
     void set_move_forms(const MoveForms& f) { forms_ = f; }
     const Frame& move_frame() const { return move_fr_; }
     const FrameSources& move_sources() const { return move_src_; }
+    const Frame& over_frame() const { return over_fr_; }
+    int over_ms(Over k, bool closing) const;
+    uint32_t overlay_renders() const { return over_renders_; }
+    uint32_t overlay_preps() const { return over_preps_; }
+    uint32_t overlay_bands() const { return over_bands_; }
+    uint32_t layer1_gen() const { return layer1_gen_; }
+    void test_layer1_write() { menu_scratch(); }
+    const FrameSources& over_sources() const { return over_src_; }
     bool move_frame_ok() const { return move_ok_; }
     void test_np_gate(int ms) { np_gate_ = ms; }
     Event test_move_map(Event e)
@@ -1843,7 +1856,32 @@ private:
     void draw_overlay(int64_t now, Presenter& p);
     void overlay_layer(int64_t now);
     int overlay_dur() const;
-    void compose_overlay(int64_t now, int64_t elapsed, const Surface& dst, bool& done, int r0 = 0, int r1 = -1);
+    struct JumpLook {
+        fx page = kOne, alpha = kOne;
+        int dy = 0;
+    };
+    int jump_lead() const { return (int)((period_ns_ + 500000) / 1000000); }
+    JumpLook jump_look(int64_t e) const;
+    PanelLook kb_look(int64_t e) const;
+    void overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done);
+    void pull_ops(Frame& f, const PullDown& pd, int64_t now);
+    void over_tail_ops(Frame& f, bool toast);
+    void over_show(Presenter& p, int64_t now, Rect clip = kScreen);
+    std::string jump_key(const bool* avail, int section, fx bottom) const;
+    static std::string kb_key(const KbRequest& r, bool toast, fx bottom);
+    KbRequest search_request() const;
+    std::string search_open_word() const;
+    void jump_prepare(int64_t now);
+    void jump_decos(int64_t now);
+    void jump_layer(int64_t now);
+    std::string jgrid_key() const;
+    bool sheet_thumb(int64_t now, Rect panel);
+    Rect jump_damage() const;
+    void search_prepare(int64_t now);
+    void pull_layer_prep(int64_t now);
+    bool prep_take(Over kind, const std::string& key);
+    void vol_ops(int64_t now, Presenter& p);
+    void adjust_ops(int64_t now, Presenter& p);
     void overlay_event(const Event& e, int64_t now);
     void vol_touch(const Event& e, int64_t now);
     bool mini_close_hit(const Event& e) const;
@@ -2370,7 +2408,7 @@ private:
     fx adj_x_ = 0, adj_y_ = 0;
     int64_t adj_lp_at_ = -1;
     bool adj_down_ = false;
-    bool over_closing_ = false, over_moving_ = false, over_dirty_ = false, layer_stale_ = false, over_nav_ = false;
+    bool over_closing_ = false, over_moving_ = false, over_dirty_ = false, deco_dirty_ = false, over_nav_ = false;
     Over over_drawn_ = Over::None;
     bool drag_top_ = false, drag_scrolled_ = false;
     fx drag_y_min_ = 0;
@@ -2378,6 +2416,26 @@ private:
     bool rise_tag_ = false, own_open_ = false;
     int rise_seq_ = -1, back_ms_ = -1;
     fx back_from_ = 0, back_o_ = 0;
+    int jump_dy0_ = 0, jump_pick_ = -1;
+    fx jump_a0_ = kOne, jump_p0_ = 0;
+    struct LayerPrep {
+        Over kind = Over::None;
+        uint32_t gen = 0;
+        std::string key;
+    };
+    LayerPrep prep1_;
+    std::unique_ptr<LayerBuf> jdeco_[JumpGrid::kDecos];
+    Rect jdeco_at_[JumpGrid::kDecos];
+    int jdeco_n_ = 0;
+    bool jfocus_ = false, sthumb_on_ = false;
+    std::unique_ptr<LayerBuf> sthumb_;
+    Rect sthumb_at_;
+    uint32_t jgrid_gen_ = 0, over_bands_ = 0;
+    int jgrid_px_ = 0;
+    std::string jgrid_key_;
+    PullDown::Info pull_prep_;
+    uint32_t over_renders_ = 0, over_preps_ = 0;
+    PanelLook kb_from_, pull_drawn_;
     bool lift_open_ = false, lifting_ = false, lift_owed_ = false;
     Rect lift_band_{};
     Buffer lift_ground_{1, kPortraitH};
@@ -2772,6 +2830,16 @@ private:
     };
     static_assert(kMoveNpEnd - kMoveNpUnder == 4 + MoveCtx::kBands,
                   "the T8 page parts are the header, the album artist and title lines, the head and the bands");
+    struct OverSrc : FrameSources {
+        App* app = nullptr;
+        LayerBuf* panel = nullptr;
+        bool layer(uint16_t id, LayerRef& r) const override;
+        bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
+        bool paint(const Op& o, Canvas& c) const override;
+    };
+    OverSrc over_src_;
+    Frame over_fr_;
+    int64_t over_at_ = 0;
     struct MoveSrc : FrameSources {
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;

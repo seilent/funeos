@@ -462,7 +462,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     if (l.fmt == LayerFmt::Cover && xf.angle == 0 && !xf.swivel && xf.scale > 0 && q.sample == Sample::Nearest) {
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
         coverage_rect(l.s, l.mask, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, xf.scale,
-                      xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.rgb, q.a, true);
+                      xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.rgb, q.a, !q.rest);
         return true;
     }
     if (l.fmt == LayerFmt::Mip) {
@@ -1419,7 +1419,8 @@ bool Op::same(const Op& o) const
 {
     return kind == o.kind && id == o.id && layer == o.layer && same_rect(src, o.src) && same_rect(bounds, o.bounds) &&
            xf == o.xf && a == o.a && same_rect(clip, o.clip) && sample == o.sample && blend == o.blend &&
-           rgb == o.rgb && frozen == o.frozen && part == o.part && level == o.level;
+           rgb == o.rgb && frozen == o.frozen && part == o.part && rest == o.rest && join == o.join &&
+           copy == o.copy && level == o.level;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }

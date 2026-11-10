@@ -11,6 +11,7 @@
 #endif
 
 #include "../core/prof.h"
+#include "kernels.h"
 #include "pairs.h"
 #include "xform.h"
 
@@ -1849,6 +1850,8 @@ void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, uint32
                     copy_px(d + q.x0, s + q.x0, n);
             } else if (a >= 256) {
                 fill_px(d + q.x0, v, n);
+            } else if constexpr (std::is_same_v<F, X888>) {
+                kern::scrim_span(d + q.x0, s + q.x0, v, a, n);
             } else {
                 for (int x = q.x0; x < q.x1; x++)
                     d[x] = F::blend(s[x], v, a);

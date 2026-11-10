@@ -5661,7 +5661,7 @@ constexpr int kShotWaitMs = 2000;
         std::string how = f.size() > 2 ? f[2] : "top";
         enter_hub(pivot_of("songs"));
         acts.push_back({2500, [&app, how](int t) { app.hub().jump(how == "mid" ? 19 : 1, t); }});
-        acts.push_back({2600, [&](int t) { app.open_jump(t); }});
+        acts.push_back({2500 + (tok::motion_jumpScroll >> kFxBits), [&](int t) { app.open_jump(t); }});
         int at = 3600;
         if (how == "end") {
             at = drag(at, 120, 300, line(120, 300, 120, 0, 10));
@@ -6369,8 +6369,8 @@ constexpr int kShotWaitMs = 2000;
                 s = 2600;
                 acts.push_back({s, [&](int t) { app.open_jump(t); }});
             }
-            fx rise = c == "sheet" ? tok::motion_sheet : c == "dialog" ? tok::motion_dialog : tok::motion_jumpIn;
-            in = fwd ? -1 : s + ix(rise) * n / 100;
+            int rise = app.over_ms(c == "sheet" ? Over::Sheet : c == "dialog" ? Over::Dialog : Over::Jump, false);
+            in = fwd ? -1 : s + rise * n / 100;
             if (in >= 0 && c == "grid")
                 swipe(in);
             else if (in >= 0)
@@ -6432,7 +6432,7 @@ constexpr int kShotWaitMs = 2000;
                 at = flick(at, ch - '0', KbDir::Tap, true);
             s = at;
             flick(s, Keyboard::Done, KbDir::Tap, true);
-            in = fwd ? -1 : s + ix(tok::motion_sheet) * n / 100;
+            in = fwd ? -1 : s + app.over_ms(Over::Keyboard, true) + app.over_ms(Over::Sheet, false) * n / 100;
             if (in >= 0) {
                 acts.push_back({in, [&app, hy](int t) { app.event({Ev::TouchDown, t, fx_int(120), *hy}, t); }});
                 acts.push_back({in + 50, [&app, hy](int t) { app.event({Ev::TouchUp, t, fx_int(120), *hy}, t); }});
@@ -7373,6 +7373,10 @@ constexpr int kShotWaitMs = 2000;
                 acts.push_back({at, [&app](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
             } else if (how == "refused") {
                 at = flick(at, Keyboard::Done, KbDir::Tap, true);
+            } else if (how == "rise") {
+                at = 1000;
+            } else if (how == "close") {
+                key(at, Ev::KnobDouble);
             }
             end = at + ms;
         }

@@ -737,6 +737,19 @@ void Hub::set_search(std::shared_ptr<const Snapshot> s, std::shared_ptr<const Se
 
 bool Hub::on_query() const { return set_ == HubSet::Search && models_[pivot_] && panes_[pivot_].focus_row() == 0; }
 
+bool Hub::letter_pressed() const
+{
+    const ListView& pane = panes_[pivot_];
+    const SectionModel* m = scan_shown() ? nullptr : models_[pivot_].get();
+    int r = pane.pressed_row();
+    return m && r >= 0 && !(set_ == HubSet::Search && r == 0) && m->is_letter(r, pane.pressed_col());
+}
+
+bool Hub::query_pressed() const
+{
+    return set_ == HubSet::Search && !scan_shown() && models_[pivot_] && panes_[pivot_].pressed_row() == 0;
+}
+
 int Hub::hit_pivot() const
 {
     for (int i = 0; set_ == HubSet::Search && i < pivots(); i++)
@@ -1463,7 +1476,14 @@ void Hub::jump(int section, int64_t now)
         return;
     int col = m->col_of(section);
     pane.set_focus(row, col, now, false);
-    pane.scroll().set((pos64)row * pane.pitch());
+    Scroll& s = pane.scroll();
+    pos64 to = std::clamp<pos64>((pos64)row * pane.pitch() - tok::motion_jumpScrollRest, 0, s.limit());
+    pos64 cut = tok::motion_jumpScrollCut, from = s.pos();
+    if (to - from > cut)
+        s.set(to - cut);
+    else if (from - to > cut)
+        s.set(to + cut);
+    s.animate(now, to, tok::motion_jumpScroll >> kFxBits, Curve::Decel);
     dirty_ = true;
 }
 

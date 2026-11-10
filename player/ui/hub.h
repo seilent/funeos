@@ -270,6 +270,8 @@ public:
     void sections(bool avail[kSectionCount]) const;
     int focus_section() const;
     void jump(int section, int64_t now);
+    bool letter_pressed() const;
+    bool query_pressed() const;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const;
     bool target(Kind& k, uint32_t& index) const;
     bool grid_tile(Rect& r, uint32_t& album, fx& press, int64_t now);

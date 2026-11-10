@@ -22,19 +22,6 @@ inline uint32_t blend1(uint32_t d, uint32_t s, uint32_t a)
     return rb | g;
 }
 
-#if defined(__aarch64__)
-inline uint32x4_t blend4(uint32x4_t d, uint32x4_t s, uint32_t a)
-{
-    const uint32x4_t mrb = vdupq_n_u32(0xFF00FF), mg = vdupq_n_u32(0xFF00);
-    uint32x4_t rb = vandq_u32(d, mrb), g = vandq_u32(d, mg);
-    uint32x4_t drb = vmulq_n_u32(vsubq_u32(vandq_u32(s, mrb), rb), a);
-    uint32x4_t dg = vmulq_n_u32(vsubq_u32(vandq_u32(s, mg), g), a);
-    rb = vandq_u32(vaddq_u32(rb, vshrq_n_u32(drb, 8)), mrb);
-    g = vandq_u32(vaddq_u32(g, vshrq_n_u32(dg, 8)), mg);
-    return vorrq_u32(rb, g);
-}
-#endif
-
 struct Recip {
     uint32_t m[17];
 };

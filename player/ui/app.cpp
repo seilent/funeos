@@ -7109,9 +7109,9 @@ int App::wake_alpha(int band, int64_t now) const
 
 int64_t App::wake_end() const
 {
+    int64_t zoom = std::max<int64_t>(ms(tok::motion_npWake), Saver::legs_ms());
     if (wake_.t0 < 0)
         return -1;
-    int64_t zoom = std::max<int64_t>(ms(tok::motion_npWake), Saver::legs_ms());
     if (wake_.stage == Saver::Stage::In || wake_.stage == Saver::Stage::Hold)
         return std::max(wake_.zoom_at + zoom, wake_.from_at >= 0 ? wake_.from_at + ms(tok::motion_npWake) : -1);
     if (wake_.stage == Saver::Stage::Out)
@@ -7176,6 +7176,22 @@ bool App::wake_input(const Event& e)
         return false;
     wake_land();
     return true;
+}
+
+bool App::exit_input(const Event& e)
+{
+    if (!saver_.shown() && saver_.moving(now_) && e.src == Src::Board && e.kind != Ev::TouchMove &&
+        e.kind != Ev::TouchUp && !press_end(e.kind) && e.pressed() > saver_.hide_at()) {
+        land_saver();
+        full_redraw();
+    }
+    Saver::Stage s = wake_.stage;
+    bool held = s == Saver::Stage::In || s == Saver::Stage::Hold || s == Saver::Stage::Out;
+    bool eat = !held && e.kind == Ev::TouchDown && e.pressed() < wake_.t0 + ms(tok::input_saverWakeEatMs);
+    if (!wake_input(e))
+        return false;
+    saver_touch_ = saver_touch_ || eat;
+    return eat;
 }
 
 void App::np_mask(bool on)
@@ -7779,8 +7795,8 @@ void App::hide_saver(int64_t now, Hide h)
     np_.unidle(now);
     if (h == Hide::Wake && (phase_ != Phase::Np || lock_shown_ || np_.lyrics_mode()))
         h = Hide::Fade;
+    Wake w;
     if (h == Hide::Wake) {
-        Wake w;
         w.t0 = w.zoom_at = now;
         w.stage = saver_.stage(now);
         w.light_at = saver_.light_at();
@@ -7827,16 +7843,19 @@ void App::hide_saver(int64_t now, Hide h)
             bool blur = saver_blur_ground() && ground_fail_ != ground_photo();
             wake_ground_ = board::kSaverGroundCut ? ground_laid_ != 0 && saver_.laid_ground()
                                                   : ground_photo() && saver_ground_latched();
-            w.blur = !board::kSaverGroundCut && blur && wake_ground_ && saver_.laid_frame();
+            bool sharp = board::kSaverGroundCut && prefs().saver_blur && wake_ground_ && qp_loan_ && lay_key_ &&
+                         lay_key_ == ground_laid_ && saver_.laid_frame() && saver_.laid_frame() != qp_loan_.get();
+            w.blur = (!board::kSaverGroundCut && blur && wake_ground_ && saver_.laid_frame()) || sharp;
+            wake_sharp_ = sharp ? qp_loan_ : nullptr;
+            sharp_gen_ += sharp;
             if (t16 >= 0)
                 w.ground_f = 256 - Saver::t16_parts(now - t16).content;
-            else if (saver_.paired())
+            else if (saver_.paired() || saver_.ramped())
                 w.ground_f = saver_.pair_f(now);
-            if (w.blur && !saver_.paired() && bd_live)
+            if (w.blur && !saver_.paired() && !wake_sharp_ && bd_live)
                 t16_bd_ = true;
-            else if (w.blur && !saver_.paired())
+            else if (w.blur && !saver_.paired() && !wake_sharp_)
                 t16_backdrop(now);
-            wake_ = w;
         }
     }
     if (h == Hide::Fade) {
@@ -7845,6 +7864,8 @@ void App::hide_saver(int64_t now, Hide h)
         np_src_ = 0;
     } else {
         land_saver(h == Hide::Wake && wake_ground_ ? now : -1);
+        if (h == Hide::Wake)
+            wake_ = w;
     }
     log_info("funeos: saver hide icons %zu of %zu, warm idle %zu, warm queued %d, font copy %d\n", icon_at_,
              icons_.size(), warm_idle_.size(), fonts_.warm_queued(), fonts_.copying());
@@ -7876,6 +7897,8 @@ void App::saver_cover_show(int64_t now)
 
 void App::land_saver(int64_t keep)
 {
+    if (keep < 0 && wake_.t0 >= 0)
+        wake_land();
     saver_cover_show(now_);
     bool was = saver_.visible(now_);
     if (was)
@@ -7920,13 +7943,17 @@ void App::saver_start(int64_t now, bool local)
             saver_drop();
             cover_drop();
             saver_ask_at_ = now + Saver::kAskHoldMs;
-            ground_laid_ = 0;
+            if (!local || !saver_.laid_ground())
+                ground_laid_ = 0;
         } else if (!saver_.shown() && (wake_.t0 >= 0 || np_.handed())) {
-            saver_.release_ground();
-            wake_ground_ = false;
-            saver_drop();
+            np_.promote_next();
+            a1_ = true;
+            wait_wake_ = local && start_waits_wake(now);
+            if (!lent_mask_ && mask_size(content_) != 0 && qp_cold() && mask_take(content_, qpl_, true)) {
+                lent_mask_ = mask_of(content_);
+                qpb_.ok = false;
+            }
             saver_ask_at_ = now + Saver::kAskHoldMs;
-            ground_laid_ = 0;
         } else if (saver_.shown()) {
             saver_restore();
         }
@@ -15256,7 +15283,8 @@ void App::handle(Event e, int64_t now)
     }
     if (boot_event(e, now))
         return;
-    wake_input(e);
+    if (exit_input(e))
+        return;
     bool landed = e.kind == Ev::TouchDown && turning();
     if (motion_input(e, now))
         return;
@@ -16799,7 +16827,7 @@ void App::tick_at(int64_t now)
     if (saver_.shown())
         saver_text();
     if (saver_.visible(now)) {
-        if (!saver_dropped_ || np_.backdrop_ref())
+        if (board::kSaverGroundCut ? !exit_live() : !saver_dropped_ || np_.backdrop_ref())
             saver_ground_feed();
         np_mask(np_mask_due(now));
         saver_np(now);
@@ -16819,16 +16847,28 @@ void App::tick_at(int64_t now)
         }
         saver_.step(now);
         saver_.ask(now);
-        if constexpr (board::kSaverGroundCut)
+        if constexpr (board::kSaverGroundCut) {
+            copy_tick(now);
             if (saver_ground_latched()) {
                 ground_laid_ = ground_photo();
-                if (saver_.shown() && !saver_.moving(now))
+                bool latch = prefs().saver_blur && saver_.laid_frame() && ground_current() &&
+                             lay_key_ != shown_photo() && (copy_dst_ || !qp_loan_ || qp_loan_.use_count() == 1);
+                if (latch && !copy_dst_ && copy_band_ < 0 && (!bd_src_ || !bd_src_->lay_busy(qp_loan_.get()))) {
+                    copy_bd_ = np_.backdrop_ref();
+                    copy_key_ = shown_photo();
+                    copy_dst_ = loan_new();
+                    copy_band_ = 0;
+                }
+                if (saver_.shown() && !saver_.moving(now) && !copy_dst_)
                     saver_drop();
             }
+        }
         if (saver_ask_at_ >= 0 && now >= saver_ask_at_)
             saver_restore();
     } else {
         saver_.release_lanes(now);
+        if (board::kSaverGroundCut && (copy_dst_ || copy_own_))
+            copy_cancel();
         if (wake_.t0 < 0) {
             saver_.release_ground();
             saver_restore();
@@ -17152,7 +17192,7 @@ void App::backdrop_tick(int64_t now)
     }
     if (!bd_src_)
         return;
-    bool phone = phone_track();
+    bool phone = phone_track(), waking = wake_.t0 >= 0;
     bd_src_->set_bt_playing((phone || bt_sending_) && (phone ? phone_view_.playing() : player_ && player_->playing()));
     bd_dirty_ = bd_src_->take_keys(bd_keys_) || bd_dirty_ || prefs().artist_photo != bd_on_;
     bd_on_ = prefs().artist_photo;
@@ -17207,21 +17247,28 @@ void App::backdrop_tick(int64_t now)
             bd_want_ = want;
             bd_crc_ = crc;
             bd_ask_ = true;
-            np_.drop_handed();
-            if (board::kSaverGroundCut && wake_.t0 >= 0) {
-                saver_.release_ground();
-                wake_ground_ = false;
-            } else if (saver_.shown() && saver_.start_at() >= 0) {
-                saver_.drop_ground();
+            if (board::kSaverGroundCut) {
+                copy_cancel();
+                a1_ = a1_ || waking;
+                wait_wake_ = wait_wake_ || start_waits_wake(now);
+                gone_at_ = want ? -1 : now;
             }
+            if (board::kSaverGroundCut && !want)
+                np_.fade_handed(now);
+            else if (!board::kSaverGroundCut || !a1_)
+                np_.drop_handed();
+            if (saver_.shown() && saver_.start_at() >= 0)
+                saver_.drop_ground();
         }
     }
+    if constexpr (board::kSaverGroundCut)
+        lay_tick(now);
     cover_tick(now);
     bool cover = !(saver_.shown() && bd_want_) &&
                  (cover_want_ ? cover_want_ != cover_fail_ && cover_want_ != cover_held_ : cover_wait_);
-    bool held = board::kSaverGroundCut && saver_ask_at_ > now, wait = false;
+    bool held = board::kSaverGroundCut && (saver_ask_at_ > now || (lay_wanted() && saver_.shown())), wait = false;
     if (board::kSaverGroundCut && !held && !cover && bd_ask_ && bd_want_ &&
-        (np_.handed() || (wake_.t0 >= 0 && saver_.laid_ground())) &&
+        (np_.handed() || (waking && saver_.laid_ground())) &&
         (bd_want_ != bd_shown_ || bd_crc_ != bd_shown_crc_ || !np_.backdrop_image())) {
         wait = now < bd_room_at_ ||
                !cover_room(now, "backdrop", bd_want_, backdrop_need_kb(kPortraitW, kPortraitH), nullptr);
@@ -17239,7 +17286,7 @@ void App::backdrop_tick(int64_t now)
             if (bd_want_)
                 bd_src_->backdrop(0, 0, bd_shown_);
         } else if (!bd_want_) {
-            np_.set_backdrop(nullptr, now, saver_.visible(now) || (board::kSaverGroundCut && lock_shown_));
+            np_.set_backdrop(nullptr, now, saver_.shown() || (board::kSaverGroundCut && lock_shown_));
             bd_shown_ = 0;
             cover_shown_ = 0;
             bd_src_->backdrop(0, 0);
@@ -17252,7 +17299,9 @@ void App::backdrop_tick(int64_t now)
     if (bd_seen_at_ < 0 && np_.shown_track() == bd_track_)
         bd_seen_at_ = now;
     BackdropDone d;
-    if (!held && bd_src_->take_backdrop(d) && !bd_cover_ && bd_want_ && d.key == bd_want_ && d.crc == bd_crc_) {
+    bool kept = board::kSaverGroundCut && waking && wake_ground_ && saver_.laid_ground();
+    if (!held && !kept && bd_src_->take_backdrop(d) && !bd_cover_ && bd_want_ && d.key == bd_want_ &&
+        d.crc == bd_crc_) {
         if (bd_change_at_ >= 0 && d.ok)
             log_info("funeos: backdrop %016llx handed off %lld ms after the track change, %lld ms after its track "
                      "showed\n",
@@ -17262,13 +17311,21 @@ void App::backdrop_tick(int64_t now)
         bd_shown_ = d.ok ? d.key : 0;
         bd_shown_crc_ = d.crc;
         cover_shown_ = 0;
-        bool cut = saver_.visible(now) || (board::kSaverGroundCut && lock_shown_);
-        if (board::kSaverGroundCut && np_.handed() && (!d.ok || np_.handed_key() != (d.key ^ (uint64_t)d.crc << 32)))
+        bool cut = saver_.shown() || (board::kSaverGroundCut && lock_shown_);
+        uint64_t id = d.key ^ (uint64_t)d.crc << 32;
+        int64_t at = !cut && waking ? wake_end() : -1;
+        if (board::kSaverGroundCut && np_.handed() && d.ok && np_.next_key() == id) {
+            at = np_.next_at();
+            np_.drop_next();
+        } else if (board::kSaverGroundCut && np_.handed() && !d.ok) {
             np_.drop_handed();
-        else if (board::kSaverGroundCut && np_.handed() && !np_.handed_blur())
+        } else if (board::kSaverGroundCut && np_.handed() && np_.handed_key() == id && !np_.handed_blur()) {
             cut = true;
-        np_.set_backdrop(d.ok ? std::make_shared<const Backdrop>(std::move(d.img)) : nullptr, now, cut,
-                         !cut && wake_.t0 >= 0 ? wake_end() : -1);
+        }
+        bool next = at >= 0 && !waking;
+        np_.set_backdrop(d.ok ? std::make_shared<const Backdrop>(std::move(d.img)) : nullptr, now, cut, cut ? -1 : at);
+        if (next && !cut)
+            np_.backdrop_from(at);
     }
 }
 
@@ -17347,7 +17404,8 @@ void App::show_cover(std::shared_ptr<const Backdrop> img, uint64_t id, int64_t n
         np_.shot_land_next();
     }
 #endif
-    np_.set_backdrop(std::move(img), now, saver_.visible(now) || (board::kSaverGroundCut && lock_shown_));
+    bool cut = saver_.shown() || (board::kSaverGroundCut && lock_shown_);
+    np_.set_backdrop(std::move(img), now, cut, !cut && wake_.t0 >= 0 ? wake_end() : -1);
 }
 
 void App::cover_tick(int64_t now)

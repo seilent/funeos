@@ -332,6 +332,7 @@ void Saver::show(int64_t now)
     shown_ = true;
     warmed_ = false;
     shown_at_ = now;
+    hide_at_ = -1;
     fade_.run(now, fade_.at(now), kOne, ms(tok::motion_saverFade), Curve::Linear);
     rng_.seed(seed_);
     stepped_ = false;
@@ -393,15 +394,34 @@ void Saver::hide(int64_t now)
     Scope scope(Fit::Kept, "saver");
     if (!shown_)
         return;
+    for (Lane& l : lanes_)
+        if (!lane_in(l, now))
+            l.skip = true;
+            continue;
+        }
+        int64_t a = lt(l, now), b = lt(l, now + span);
+        if (l.out >= a && l.out <= b)
+            l.out = b + 1;
+    }
     shown_ = false;
+    hide_at_ = now;
     cut_due_ = key_until_ = -1;
     fade_.run(now, fade_.at(now), 0, ms(tok::motion_saver), Curve::Decel);
+}
+
+bool Saver::lit(int64_t now) const
+{
+    for (const Lane& l : lanes_)
+        if (lane_in(l, now) && alpha(l, now) > 0 && (l.spec->src != Src::Art || tile_of(l)))
+            return true;
+    return false;
 }
 
 void Saver::land()
 {
     Scope scope(Fit::Kept, "saver");
     shown_ = false;
+    hide_at_ = -1;
     fade_.set(0);
     release();
 }
@@ -424,13 +444,17 @@ void Saver::release()
 
 void Saver::release_lanes(int64_t now)
 {
-    if (now >= 0 && leg_ == GLeg::Content && leg_at_ < 0)
-        leg_at_ = start_at_ >= 0 && light_at_ >= 0 && stage(now) != Stage::Cut ? np_zoom() : now;
+    if (now >= 0 && leg_ == GLeg::Content && leg_at_ < 0) {
+        if (start_at_ < 0)
+            leg_ = GLeg::None;
+        else
+            leg_at_ = light_at_ >= 0 && stage(now) != Stage::Cut ? np_zoom() : now;
+    }
     bool held = !lanes_.empty() || (!warmed_ && !window_.empty());
     lanes_.clear();
     if (!warmed_)
         drop_window();
-    start_at_ = cut_due_ = key_until_ = -1;
+    start_at_ = cut_due_ = key_until_ = hide_at_ = -1;
     full_ = full_ || held;
 }
 
@@ -1967,7 +1991,8 @@ Saver::Stage Saver::stage(int64_t now) const
 void Saver::step(int64_t now)
 {
     Scope scope(Fit::Kept, "saver");
-    if (!visible(now))
+    step_at_ = now;
+    if (!visible(now) || hiding())
         return;
     if (key_until_ >= 0 && now >= key_until_)
         key_until_ = -1;
@@ -2433,6 +2458,12 @@ int Saver::steps(const Lane& l, int64_t e) const
     return (int)(travel(l, e) * kPhases / step_len(l.spec->angle));
 }
 
+int Saver::steps_now(const Lane& l, int64_t now) const
+{
+    int sub = !l.lyric || l.latch_w >= 0 ? (int)(lane_w(now) & (kOne - 1)) : 0;
+    return steps(l, lt(l, now) - l.t0, sub);
+}
+
 int64_t Saver::along(const Lane& l, int64_t at) const
 {
     return l.u0 + (l.spec->speed >= 0 ? 1 : -1) * (int64_t)steps(l, at - l.t0) * step_len(l.spec->angle) / kPhases;
@@ -2449,7 +2480,7 @@ bool Saver::lane_in(const Lane& l, int64_t now) const
         return false;
     if (l.lyric)
         return true;
-    if (l.spec->off && now >= scene_at_ + secs_ms(l.spec->off))
+    if (l.spec->off && (hiding() ? std::min(now, hide_at_) : now) >= scene_at_ + secs_ms(l.spec->off))
         return false;
     if (l.period && !l.count)
         return true;
@@ -2463,7 +2494,7 @@ Saver::Pt Saver::fine_of(const Lane& l, int64_t now) const
 {
     if (!lane_in(l, now))
         return {kNoPen, kNoPen};
-    int k = steps(l, lt(l, now) - l.t0);
+    int k = steps_now(l, now);
     return {l.rest.x * kPhases + k * l.dir.x, l.rest.y * kPhases + k * l.dir.y};
 }
 
@@ -2489,8 +2520,7 @@ int Saver::phase(int i, int64_t now) const
 {
     if (!has(i) || !lane_in(lanes_[(size_t)i], now))
         return -1;
-    const Lane& l = lanes_[(size_t)i];
-    return steps(l, lt(l, now) - l.t0) % kPhases;
+    return steps_now(lanes_[(size_t)i], now) % kPhases;
 }
 
 int Saver::phase_code(int i, int j) const
@@ -2508,7 +2538,7 @@ bool Saver::phases_ready(int i, int64_t at)
     if (p.x == kNoPen || l.spec->src == Src::Art)
         return true;
     int c0, c1;
-    copies(l, at, c0, c1);
+    copies(l, lt(l, at), c0, c1);
     for (int c = c0; c <= c1; c++) {
         size_t g0, g1;
         glyphs_of(l, c, l.t.g, g0, g1);
@@ -2544,7 +2574,7 @@ int64_t Saver::step_at(const Lane& l, int64_t wall) const
     if (v <= 0)
         return -1;
     int64_t e = now - l.t0, eo = std::max<int64_t>(l.out - l.t0, 0), end = eo + ms(tok::motion_saverWhoosh);
-    int k = steps(l, e);
+    int k = steps_now(l, now);
     auto first_after = [&](int64_t lo, int64_t hi) -> int64_t {
         if (lo >= hi || steps(l, hi) <= k)
             return -1;
@@ -2627,12 +2657,12 @@ Rect Saver::glyph_rect(const Lane& l, Pt p, const G& g, int copy) const
     return {o.x + r.x0 - 1, o.y + r.y0 - 1, o.x + r.x1 + 1, o.y + r.y1 + 1};
 }
 
-void Saver::copies(const Lane& l, int64_t at, int& c0, int& c1) const
+void Saver::copies(const Lane& l, int64_t t, int& c0, int& c1) const
 {
     c0 = c1 = 0;
     if (!l.period)
         return;
-    int64_t pu = along(l, lt(l, at)), per = (int64_t)l.period * kOne;
+    int64_t pu = along(l, t), per = (int64_t)l.period * kOne;
     bool fwd = l.spec->speed >= 0;
     int64_t lo = fwd ? pu + ((int64_t)l.t.ink0 * kOne) - l.umax : l.umin - pu - ((int64_t)l.t.ink1 * kOne);
     int64_t hi = fwd ? pu + ((int64_t)l.t.ink1 * kOne) - l.umin : l.umax - pu - ((int64_t)l.t.ink0 * kOne);
@@ -2875,7 +2905,7 @@ void Saver::ask_at(Lane& l, int64_t at)
     if (p.x == kNoPen)
         return;
     int c0, c1;
-    copies(l, at, c0, c1);
+    copies(l, lt(l, at), c0, c1);
     asks_.clear();
     for (const std::vector<G>* v : {&l.t.g, &l.ahead})
         for (size_t k = 0; k < v->size(); k++) {
@@ -2911,7 +2941,7 @@ void Saver::want(Lane& l, int64_t now)
     if (l.skip)
         return;
     bool tile = l.spec->src == Src::Art;
-    if (tile && l.job && now >= lane_on(l) && !lane_in(l, now)) {
+    if (tile && l.job && lt(l, now) >= lane_on(l) && !lane_in(l, now)) {
         l.job.reset();
         l.skip = true;
         return;
@@ -2958,7 +2988,7 @@ void Saver::want(Lane& l, int64_t now)
         }
         ask_at(l, at);
     }
-    if (tile || t < l.out - kLeadMs)
+    if (tile || now < l.out - kLeadMs)
         return;
     int64_t a = l.out, b = l.out + ms(tok::motion_saverWhoosh);
     auto raw = [&](int64_t at) {
@@ -2988,7 +3018,7 @@ void Saver::want(Lane& l, int64_t now)
 void Saver::ask(int64_t now)
 {
     Scope scope(Fit::Kept, "saver");
-    if (!visible(now))
+    if (!visible(now) || hiding())
         return;
     asked_at_ = now;
     mark_++;
@@ -3267,7 +3297,7 @@ void Saver::draw_ground(Canvas& c, Rect r, int64_t now)
 
 bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
 {
-    int a = alpha(l, now), j = steps(l, lt(l, now) - l.t0) % kPhases;
+    int a = alpha(l, now), j = steps_now(l, now) % kPhases;
     if (l.spec->src == Src::Art) {
         const TileJob* tj = tile_of(l);
         if (!tj) {
@@ -3287,7 +3317,7 @@ bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
         return true;
     }
     int c0, c1;
-    copies(l, now, c0, c1);
+    copies(l, lt(l, now), c0, c1);
     auto in_r = [&](const G& g, int k) { return !g.box.empty() && !glyph_rect(l, p, g, k).intersect(r).empty(); };
     auto put = [&](const G& g, int k, const GlyphRaster* gr, bool down) {
         Pt o = origin(l, p, g, k);
@@ -3390,9 +3420,10 @@ int64_t Saver::raw_at(int64_t now) const { return raw_seen_ < 0 ? -1 : raw_pos_ 
 
 int64_t Saver::lt(const Lane& l, int64_t now) const
 {
+    int64_t w = lane_now(now);
     if (!l.lyric)
-        return now;
-    return l.latch_w >= 0 ? l.latch_s + (now - l.latch_w) : clock(now);
+        return w;
+    return l.latch_w >= 0 ? l.latch_s + (w - l.latch_w) : clock(w);
 }
 
 void Saver::latch(Lane& l, int64_t now)
@@ -3410,21 +3441,21 @@ void Saver::latch(Lane& l, int64_t now)
 int64_t Saver::wall_of(const Lane& l, int64_t t, int64_t now) const
 {
     if (!l.lyric)
-        return t;
+        return wall_now(t);
     if (l.latch_w >= 0)
-        return l.latch_w + (t - l.latch_s);
-    int64_t s = clock(now);
+        return wall_now(l.latch_w + (t - l.latch_s));
+    int64_t w = lane_now(now), s = clock(w);
     if (t <= s)
         return now;
     if (!running_ || stalled_)
         return -1;
-    if (slew_end_ >= 0 && now < slew_end_) {
+    if (slew_end_ >= 0 && w < slew_end_) {
         int64_t at_end = clock(slew_end_);
         if (t > at_end)
-            return slew_end_ + (t - at_end);
+            return wall_now(slew_end_ + (t - at_end));
     }
-    int r = slew_end_ >= 0 && now < slew_end_ ? rate_ : 1000;
-    return now + ((t - s) * 1000 + r - 1) / r;
+    int r = slew_end_ >= 0 && w < slew_end_ ? rate_ : 1000;
+    return wall_now(w + ((t - s) * 1000 + r - 1) / r);
 }
 
 int64_t Saver::clock(int64_t now) const
@@ -3440,6 +3471,8 @@ int64_t Saver::clock(int64_t now) const
 
 void Saver::set_play(int64_t pos, int64_t seen_at, bool running, int64_t now)
 {
+    if (hiding() && visible(now))
+        return;
     if (slew_end_ >= 0 && now >= slew_end_) {
         s0_ = clock(slew_end_);
         w0_ = slew_end_;

@@ -3601,6 +3601,46 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
     bd_done_.push_back(std::move(d));
 }
 
+void ArtService::done_parts(std::vector<std::pair<const void*, size_t>>& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    for (const LayDone& d : lay_done_)
+        if (d.dst)
+            out.push_back({d.dst->mem.data(), d.dst->mem.size() * sizeof(Pix)});
+    auto frame = [&out](const std::shared_ptr<Image>& f) {
+        if (f)
+            out.push_back({f->mem.data(), f->mem.size() * sizeof(Pix)});
+    };
+    for (const BackdropDone& d : bd_done_) {
+        out.push_back({d.img.mem.data(), d.img.mem.size() * sizeof(X888::T)});
+        frame(d.plain);
+    }
+    for (const CoverDone& d : cover_done_) {
+        out.push_back({d.img.mem.data(), d.img.mem.size() * sizeof(X888::T)});
+        frame(d.plain);
+        frame(d.folded);
+    }
+    for (const GroundDone& d : ground_done_)
+        if (d.frame)
+            out.push_back({d.frame->mem.data(), d.frame->mem.size() * sizeof(Pix)});
+}
+
+size_t ArtService::done_bytes(const void* skip)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    size_t n = 0;
+    for (const LayDone& d : lay_done_)
+        n += d.dst && d.dst->mem.data() != skip ? d.dst->mem.size() * sizeof(Pix) : 0;
+    auto frame = [](const std::shared_ptr<Image>& f) { return f ? f->mem.size() * sizeof(Pix) : 0; };
+    for (const BackdropDone& d : bd_done_)
+        n += d.img.mem.size() * sizeof(X888::T) + frame(d.plain);
+    for (const CoverDone& d : cover_done_)
+        n += d.img.mem.size() * sizeof(X888::T) + frame(d.plain) + frame(d.folded);
+    for (const GroundDone& d : ground_done_)
+        n += d.frame ? d.frame->mem.size() * sizeof(Pix) : 0;
+    return n;
+}
+
 bool ArtService::take_backdrop(BackdropDone& out)
 {
     std::lock_guard<std::mutex> l(mu_);

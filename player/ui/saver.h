@@ -82,6 +82,8 @@ public:
     size_t warm(int64_t at);
     void drop_warm(int64_t now);
     void hide(int64_t now);
+    bool lit(int64_t now) const;
+    int64_t hide_at() const { return hide_at_; }
     void land();
     void land_lanes(int64_t now);
     void release();
@@ -387,6 +389,8 @@ private:
     bool entry(const Lane& l, fx& shift, int64_t& dur) const;
     int64_t travel(const Lane& l, int64_t e) const;
     int steps(const Lane& l, int64_t e) const;
+    int steps_now(const Lane& l, int64_t now) const;
+    bool hiding() const { return !shown_ && hide_at_ >= 0; }
     int64_t along(const Lane& l, int64_t at) const;
     int64_t step_at(const Lane& l, int64_t now) const;
     int64_t lane_on(const Lane& l) const;
@@ -398,7 +402,7 @@ private:
     int alpha(const Lane& l, int64_t now) const;
     Pt origin(const Lane& l, Pt pen, const G& g, int copy) const;
     Rect glyph_rect(const Lane& l, Pt pen, const G& g, int copy) const;
-    void copies(const Lane& l, int64_t at, int& c0, int& c1) const;
+    void copies(const Lane& l, int64_t t, int& c0, int& c1) const;
     bool moved(const Lane& l, int64_t now) const;
     static uint64_t held_key(uint16_t face, uint32_t gid, int px, int angle, int code);
     void reindex();
@@ -435,6 +439,7 @@ private:
 
     Fonts& fonts_;
     bool shown_ = false, bluetooth_ = false;
+    int64_t hide_at_ = -1;
     Tween fade_;
     std::string title_, artist_, album_, want_title_, want_artist_, want_album_;
     bool want_bluetooth_ = false;

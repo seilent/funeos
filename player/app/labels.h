@@ -19,8 +19,10 @@ inline std::string stats_label(App& app, int64_t now)
         return app.overlay_moving() ? k : k + "-settled";
     }
     const Saver& sv = app.saver();
-    if (app.wake_live() || (sv.visible(now) && !sv.shown()))
+    if (app.wake_live())
         return "saver-wake";
+    if (sv.visible(now) && !sv.shown())
+        return "saver-fade";
     if (sv.visible(now)) {
         if (now < sv.first_at())
             return "saver-start";

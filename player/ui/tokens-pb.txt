@@ -1472,6 +1472,7 @@ input.knobHoldMs 500 ms
 input.knobHoldLongMs 2000 ms
 input.modeExitHoldMs 2000 ms
 input.searchDebounceMs 150 ms
+input.saverWakeEatMs 66 ms
 power.screenOffDefaultS 300 s
 history.rows 100 count
 history.tableCap 2000 count

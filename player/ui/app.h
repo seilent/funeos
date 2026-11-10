@@ -509,7 +509,7 @@ public:
     bool page_moving() const { return move_.live(); }
     bool move_boost() const
     {
-        return move_.live() || phase_ == Phase::NpEnter || phase_ == Phase::NpExit || wake_.t0 >= 0;
+        return move_.live() || phase_ == Phase::NpEnter || phase_ == Phase::NpExit || wake_.t0 >= 0 || finger_;
     }
     void set_move_forms(const MoveForms& f) { forms_ = f; }
     const Frame& move_frame() const { return move_fr_; }
@@ -1039,6 +1039,7 @@ public:
     {
         return saver_src_.layer((uint16_t)(kSvTile + lane * Saver::kPhases + phase), r);
     }
+    bool shot_saver_backdrop(LayerRef& r) const { return saver_src_.layer(kSvBackdrop, r); }
     uint32_t t16_layers() const { return t16_layers_; }
     static constexpr int64_t kT16PrepMs = 100, kOutPrepMs = 100;
     static constexpr uint16_t kSaverOpGround = op_ids(OpFamily::Np).first, kSaverOpBackdrop = kSaverOpGround + 1,
@@ -1602,6 +1603,7 @@ private:
     int64_t wake_end() const;
     void wake_land();
     bool wake_input(const Event& e);
+    bool exit_input(const Event& e);
     bool draw_wake(int64_t now, Presenter& p);
     void np_changed(int64_t now);
     bool np_sync_change() const;

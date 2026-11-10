@@ -454,6 +454,7 @@ public:
     }
 #endif
     uint32_t backdrops_decoded() const { return bd_decoded_.load(); }
+    size_t done_bytes(const void* skip = nullptr);
     std::string sizes();
     void set_card(const std::string& root);
     void set_card(const std::string& root, const std::string& dir);

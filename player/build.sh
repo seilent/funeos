@@ -169,11 +169,13 @@ xdg_sha=f241ab95c262eb45af6507bf0178b8dcd88d5e1cc8fc6ec4a9944d9e5b15ac98
 wlr_rev=1106a4a1c57562ddd438c547da4c0d6dc150d624
 wlr_url=https://gitlab.freedesktop.org/wlroots/wlr-protocols/-/raw/$wlr_rev/unstable/wlr-layer-shell-unstable-v1.xml
 wlr_sha=87e0b9c837aecd6977f76f3c47d73088b7159871f5d979dc1840f6cadb5e2ed8
+pt_url=https://gitlab.freedesktop.org/wayland/wayland-protocols/-/raw/1.41/stable/presentation-time/presentation-time.xml
+pt_sha=dffac93bcb2bb1d8c385e72b8a8c2c0d4d79a336866322f3ba886dce2b27b1e2
 expat_ver=2.9.0
 expat_url=https://github.com/libexpat/libexpat/releases/download/R_2_9_0/expat-$expat_ver.tar.xz
 expat_sha=1e6371862cc31999b368c3b89b49994f0677e1bab5f1b2b85ae3741f5d803051
-wl_dir=$cache/wl/wayland-$wl_ver-xdg-1.41-wlr-${wlr_rev:0:8}-expat-$expat_ver
-wl_proto=(xdg-shell wlr-layer-shell-unstable-v1)
+wl_dir=$cache/wl/wayland-$wl_ver-xdg-1.41-wlr-${wlr_rev:0:8}-pt-1.41-expat-$expat_ver
+wl_proto=(xdg-shell wlr-layer-shell-unstable-v1 presentation-time)
 gcm_large=${FUNEOS_GCM_LARGE:-1}
 [[ $gcm_large == 0 || $gcm_large == 1 ]] || { echo "build.sh: FUNEOS_GCM_LARGE $gcm_large, want 0 or 1" >&2; exit 2; }
 build_utc=${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=%ct 2>/dev/null || true)}
@@ -228,6 +230,7 @@ if [[ $what == source ]]; then
     fetch "$hangul_lic_url" "$cache/fonts-nanum-20140930-1-copyright" "$hangul_lic_sha"
     fetch "$xdg_url" "$cache/xdg-shell-1.41.xml" "$xdg_sha"
     fetch "$wlr_url" "$cache/wlr-layer-shell-${wlr_rev:0:8}.xml" "$wlr_sha"
+    fetch "$pt_url" "$cache/presentation-time-1.41.xml" "$pt_sha"
     fetch "$expat_url" "$cache/expat-$expat_ver.tar.xz" "$expat_sha"
     exit 0
 fi
@@ -265,6 +268,7 @@ wl_gen() {
     done
     fetch "$xdg_url" "$cache/xdg-shell-1.41.xml" "$xdg_sha"
     fetch "$wlr_url" "$cache/wlr-layer-shell-${wlr_rev:0:8}.xml" "$wlr_sha"
+    fetch "$pt_url" "$cache/presentation-time-1.41.xml" "$pt_sha"
     fetch "$expat_url" "$cache/expat-$expat_ver.tar.xz" "$expat_sha"
     if [[ ! -d $x ]]; then
         p=$(mktemp -d "$x.part.XXXXXX")
@@ -283,6 +287,7 @@ wl_gen() {
         "$s/src/wayland-util.c" "$x/lib/xmlparse.c" "$x/lib/xmltok.c" "$x/lib/xmlrole.c" "$x/lib/xcs.c" \
         "$x/lib/random_getrandom.c" || { rm -rf "${t:?}"; echo "build.sh: wayland-scanner failed" >&2; exit 1; }
     cp "$cache/xdg-shell-1.41.xml" "$t/xdg-shell.xml"
+    cp "$cache/presentation-time-1.41.xml" "$t/presentation-time.xml"
     sed 's/<arg name="namespace"/<arg name="layer_namespace"/' "$cache/wlr-layer-shell-${wlr_rev:0:8}.xml" \
         > "$t/wlr-layer-shell-unstable-v1.xml"
     for p in "${wl_proto[@]}"; do

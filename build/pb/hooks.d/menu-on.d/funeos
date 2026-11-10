@@ -1,0 +1,3 @@
+#!/bin/sh
+/usr/libexec/blockie/blockie-funeos funeos-ctl menu
+[ $? -ne 1 ] || exec /usr/libexec/blockie/blockie-funeos funeos-ctl hide

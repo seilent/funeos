@@ -1,2 +1,3 @@
 #!/bin/sh
-exec /usr/libexec/blockie/blockie-funeos funeos-ctl wake
+/usr/libexec/blockie/blockie-funeos funeos-ctl wake lit
+[ $? -ne 1 ] || exec /usr/libexec/blockie/blockie-funeos funeos-ctl wake

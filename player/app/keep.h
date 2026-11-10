@@ -10,6 +10,7 @@ constexpr int64_t kGuardFileMs = 60000;
 constexpr int64_t kGuardStartMs = 660000;
 constexpr int64_t kCloseExitMs = 3000;
 constexpr int64_t kBlankStaleMs = 2000;
+constexpr int64_t kPauseOwedMs = 2000;
 
 class KeepMarker {
 public:

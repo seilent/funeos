@@ -19,6 +19,7 @@ using PadIoctl = int (*)(int fd, unsigned long req, void* arg);
 using TouchOut = void (*)(const Event& e);
 
 constexpr int64_t kPadGrabMs = 2000;
+constexpr int64_t kPadGrabRetryMs = 250;
 enum class KeyUse : uint8_t { Track, Menu };
 
 constexpr int64_t kWakeDropMs = 500;
@@ -144,7 +145,7 @@ private:
     int pad_fd_ = -1, pad_ino_ = -1;
     PadGate gate_ = PadGate::Closed;
     bool gate_full_ = false, gate_overlay_ = false, gate_keys_ = false, blanked_ = false, grabbed_ = false;
-    int64_t grab_by_ = -1, pad_next_ = -1;
+    int64_t grab_by_ = -1, grab_end_ = -1, pad_next_ = -1;
     uint32_t pad_held_ = 0;
     int hat_x_ = 0, hat_y_ = 0, pad_rep_ = 0, pad_steps_ = 0;
     PadKey pad_rep_key_ = PadKey::None;

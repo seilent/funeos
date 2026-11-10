@@ -101,6 +101,7 @@ Captured on the AP80.
 - MTP on the TempoTec V1 and the HiBy R1: the card stays on the player and keeps playing. Settings > Connect > USB mode > MTP, or MTP in the plug dialog. A plug in MTP mode reconnects once
 - MTP on the Pocket Block: Blockie runs umtprd from `build/pb/umtprd.conf` on `music/`; files added over MTP show in the library about 2 s after the copy ends
 - On the Pocket Block leaving funeOS asks CLOSE PLAYER or KEEP IN BACKGROUND; kept, the music goes on and a Home tap shows the mini player over the app in front
+- On the Pocket Block the mini player hides while the power menu is open
 - Bluetooth headphones pair from the Bluetooth page on the Pocket Block too; a headset that only pairs when it starts the pairing itself cannot pair there
 - On the Pocket Block the keyboard takes the D-pad in four directions: A types, X deletes, Start is done, B goes back
 - USB DAC page (TempoTec V1, HiBy R1): host rate and EQ, gain, USB DAC feedback and output (jack or Bluetooth headset). Settings > Connect > USB mode > Audio

@@ -40,10 +40,30 @@ void HostFlow::ask(Asked a, int64_t now)
     guard_.start(prompt_target_, now);
 }
 
+void HostFlow::lift(int64_t now)
+{
+    menu_ = false;
+    if (pause_owed_)
+        pause_at_ = now + kPauseOwedMs;
+}
+
+void HostFlow::park()
+{
+    pause_owed_ = false;
+    pause_at_ = -1;
+    if (!keep_.valid() && h_.playing())
+        h_.pause();
+    h_.bt_background();
+}
+
 std::string HostFlow::ctl(const CtlReq& q, int64_t now)
 {
     switch (q.cmd) {
     case CtlCmd::Overlay:
+        if (menu_ && (lit_ || now - menu_at_ <= kBlankStaleMs))
+            return "refused menu";
+        if (menu_)
+            lift(now);
         if (h_.blanked() && now - blank_at_ <= kBlankStaleMs)
             return "refused blanked";
         if (h_.blanked())
@@ -62,16 +82,35 @@ std::string HostFlow::ctl(const CtlReq& q, int64_t now)
         return "ok";
     case CtlCmd::Hide:
         show(false);
-        if (h_.pad_hide)
-            h_.pad_hide();
+        h_.pad_hide();
         return "ok";
     case CtlCmd::Blank:
         show(false);
         h_.pad_blank(true);
         blank_at_ = now;
+        if (pause_owed_)
+            park();
         return "ok";
     case CtlCmd::Wake:
         h_.pad_blank(false);
+        if (q.lit && menu_seen_) {
+            menu_ = lit_ = true;
+            pause_at_ = -1;
+            show(false);
+            h_.regate(overlay_);
+        } else if (!q.lit) {
+            menu_seen_ = lit_ = false;
+            lift(now);
+        }
+        return "ok";
+    case CtlCmd::Menu:
+        menu_ = menu_seen_ = true;
+        menu_at_ = now;
+        pause_at_ = -1;
+        show(false);
+        h_.pad_hide();
+        h_.cancel_touch();
+        h_.regate(overlay_);
         return "ok";
     case CtlCmd::Leave:
         if (q.late)
@@ -148,10 +187,16 @@ void HostFlow::edge(bool behind, int64_t)
     if (behind) {
         if (h_.prompt_up())
             h_.cancel_prompt();
-        if (!keep_.valid() && h_.playing())
-            h_.pause();
+        if (menu_)
+            pause_owed_ = true;
+        else
+            park();
         return;
     }
+    pause_owed_ = false;
+    pause_at_ = -1;
+    if (!lit_)
+        menu_ = false;
     show(false);
     keep_.remove();
 }
@@ -178,6 +223,8 @@ void HostFlow::reap()
 
 void HostFlow::tick(int64_t now)
 {
+    if (pause_at_ >= 0 && now >= pause_at_)
+        park();
     if (guard_.expired(now))
         not_switched();
     if (close_ok_at_ >= 0 && now - close_ok_at_ > kCloseExitMs)

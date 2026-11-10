@@ -7,7 +7,8 @@
 int main(int argc, char** argv)
 {
     if (argc < 2) {
-        fprintf(stderr, "usage: funeos-ctl overlay|hide|blank|wake|leave TARGET REASON|switched TARGET RESULT\n");
+        fprintf(stderr,
+                "usage: funeos-ctl overlay|hide|blank|wake [lit]|menu|leave TARGET REASON|switched TARGET RESULT\n");
         return 2;
     }
     std::string line;

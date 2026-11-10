@@ -1056,7 +1056,7 @@ void Input::pad_regate(int64_t now)
     gate_ = g;
     pad_rep_ = 0;
     pad_rep_key_ = PadKey::None;
-    pad_next_ = grab_by_ = -1;
+    pad_next_ = grab_by_ = grab_end_ = -1;
     if (grabbed_)
         pad_ioctl(EVIOCGRAB, nullptr);
     grabbed_ = false;
@@ -1075,12 +1075,20 @@ void Input::pad_try_grab(int64_t now)
     if (!pad_idle() && now < grab_by_)
         return;
     grab_by_ = -1;
+    if (grab_end_ < 0)
+        grab_end_ = now + kPadGrabMs;
     if (pad_ioctl(EVIOCGRAB, reinterpret_cast<void*>(1)) == 0) {
         grabbed_ = true;
         pad_sync();
         return;
     }
-    fprintf(stderr, "funeos: pad grab: %s\n", strerror(errno));
+    int e = errno;
+    if (e == EBUSY && now + kPadGrabRetryMs <= grab_end_)
+        grab_by_ = now + kPadGrabRetryMs;
+    else if (e == EBUSY)
+        fprintf(stderr, "funeos: pad grab: busy, gave up\n");
+    else
+        fprintf(stderr, "funeos: pad grab: %s\n", strerror(e));
 }
 
 void Input::pad_input(int type, int code, int value, int64_t ms, std::vector<Event>& out)

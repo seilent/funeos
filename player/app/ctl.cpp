@@ -44,6 +44,11 @@ CtlReq ctl_parse(const std::string& line)
         r.cmd = CtlCmd::Blank;
     else if (w.size() == 1 && c == "wake")
         r.cmd = CtlCmd::Wake;
+    else if (w.size() == 2 && c == "wake" && w[1] == "lit") {
+        r.cmd = CtlCmd::Wake;
+        r.lit = true;
+    } else if (w.size() == 1 && c == "menu")
+        r.cmd = CtlCmd::Menu;
     else if (w.size() == 3 && c == "leave" && ctl_target(w[1]) && w[2] == "requested")
         r.cmd = CtlCmd::Leave;
     else if (w.size() == 3 && c == "switched" && ctl_target(w[1])) {
@@ -187,14 +192,17 @@ bool CtlServer::reply(int fd, const std::string& text)
 
 void CtlServer::expire(int64_t now, const std::function<void(int fd)>& late)
 {
-    for (size_t i = conns_.size(); i-- > 0;)
-        if (now - conns_[i].at > kCtlDeadlineMs) {
-            int fd = conns_[i].fd;
-            if (late)
-                late(fd);
-            if (owns(fd))
-                drop(fd);
-        }
+    int due[kCtlConnsMax];
+    size_t n = 0;
+    for (const Conn& c : conns_)
+        if (now - c.at > kCtlDeadlineMs)
+            due[n++] = c.fd;
+    for (size_t i = 0; i < n; i++) {
+        if (late)
+            late(due[i]);
+        if (owns(due[i]))
+            drop(due[i]);
+    }
 }
 
 int64_t CtlServer::next_at() const

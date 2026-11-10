@@ -8822,6 +8822,15 @@ int main(int argc, char** argv)
     };
     hooks.pad_blank = [&](bool on) { in.pad_blank(on, nms_now()); };
     hooks.pad_hide = [&] { in.pad_hide(); };
+    hooks.regate = [&](bool on) {
+        in.set_gate(p.activated() && !p.background(), on, nms_now());
+        p.flush();
+    };
+    hooks.cancel_touch = [&] {
+        if (p.wayland())
+            p.wl().cancel_touch();
+    };
+    hooks.bt_background = bt_background;
     hooks.pause = [&] { player.pause(); };
     hooks.cancel_prompt = [&] { app.keep_cancel(nms_now()); };
     hooks.prompt = [&](const std::string& t, bool playing) { app.keep_prompt(t, playing, nms_now()); };
@@ -9445,8 +9454,6 @@ int main(int argc, char** argv)
                         app.touch_cut(nms);
             if (p.background() != app.background()) {
                 flow.edge(p.background(), nms);
-                if (p.background())
-                    bt_background();
                 app.set_background(p.background(), nms);
                 if (!app.background()) {
                     mount_poll();

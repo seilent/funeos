@@ -12,7 +12,7 @@ constexpr int64_t kCtlLateMs = 800;
 constexpr int64_t kCtlDeadlineMs = 1000;
 constexpr int kCtlReplyMs = 1000;
 
-enum class CtlCmd : uint8_t { Overlay, Hide, Blank, Wake, Leave, Switched, Unknown };
+enum class CtlCmd : uint8_t { Overlay, Hide, Blank, Wake, Menu, Leave, Switched, Unknown };
 enum class SwitchResult : uint8_t { Ok, Failed, Cancelled, Dropped };
 
 struct CtlReq {
@@ -20,6 +20,7 @@ struct CtlReq {
     std::string target;
     SwitchResult result = SwitchResult::Ok;
     bool late = false;
+    bool lit = false;
 };
 
 bool ctl_target(const std::string& t);

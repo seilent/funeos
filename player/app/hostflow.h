@@ -12,8 +12,8 @@ namespace fd {
 
 struct HostHooks {
     std::function<bool()> in_front, blanked, layer_shell, playing, prompt_up;
-    std::function<void(bool)> layer, pad_blank;
-    std::function<void()> pause, cancel_prompt, pad_hide;
+    std::function<void(bool)> layer, pad_blank, regate;
+    std::function<void()> pause, cancel_prompt, pad_hide, cancel_touch, bt_background;
     std::function<void(const std::string&, bool)> prompt;
     std::function<void(const char*)> toast;
     std::function<pid_t(const std::vector<std::string>&)> spawn;
@@ -39,7 +39,11 @@ public:
     void reap();
     void tick(int64_t now);
     void reply_lost() { prompt_due_ = false; }
-    int64_t next_at() const { return close_ok_at_ >= 0 ? close_ok_at_ + kCloseExitMs + 1 : -1; }
+    int64_t next_at() const
+    {
+        int64_t t = close_ok_at_ >= 0 ? close_ok_at_ + kCloseExitMs + 1 : -1;
+        return pause_at_ >= 0 && (t < 0 || pause_at_ < t) ? pause_at_ : t;
+    }
 
     bool exit_wanted() const { return exit_; }
     bool overlay_on() const { return overlay_; }
@@ -51,6 +55,8 @@ private:
     void show(bool on);
     void not_switched();
     void ask(Asked a, int64_t now);
+    void lift(int64_t now);
+    void park();
 
     KeepMarker& keep_;
     SwitchGuard& guard_;
@@ -59,8 +65,9 @@ private:
     Asked asked_ = Asked::None;
     pid_t pid_ = -1;
     std::vector<pid_t> strays_;
-    int64_t close_ok_at_ = -1, blank_at_ = -1;
+    int64_t close_ok_at_ = -1, blank_at_ = -1, menu_at_ = -1, pause_at_ = -1;
     bool overlay_ = false, prompt_due_ = false, exit_ = false;
+    bool menu_ = false, menu_seen_ = false, lit_ = false, pause_owed_ = false;
 };
 
 }

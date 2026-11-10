@@ -22007,7 +22007,7 @@ bool App::np_slice(int64_t at, bool all)
     int64_t r0 = prof::mono_ns();
 #endif
     if (home) {
-        render_snapshot(layer_[0].surface(), now_, false, false);
+        render_snapshot(layer_[0].surface(), move_.t0(), false, false);
         m.np_slice = m.np_slices;
     } else {
         int n = rest ? m.np_slices - m.np_slice : std::min(m.np_per, m.np_slices - m.np_slice);
@@ -22088,7 +22088,7 @@ void App::np_band(int y0, int y1)
     c.set_bound(band);
     c.set_clip(band);
     if (move_.kind() == MoveKind::T8) {
-        render_page(m.to, c, now_, false, false);
+        render_page(m.to, c, move_.t0(), false, false);
         return;
     }
     NpParts q;

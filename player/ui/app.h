@@ -896,6 +896,7 @@ public:
     Keyboard& keyboard() { return kbd_; }
     bool secret(Rect& r) const;
     bool password_up() const;
+    bool pad_keyboard() const;
     void set_dev_keyboard(bool on) { dev_kbd_ = on; }
     void set_stream_send(StreamSend* s) { stream_send_ = s; }
     void stream_model(const StreamModel& m, int64_t now);
@@ -1705,6 +1706,7 @@ private:
     void open_wifi_security(int64_t now);
     void close_keyboard(int64_t now);
     void resume_keyboard();
+    bool keyboard_pad(const Event& e, int64_t now);
     bool peek_hit(const Event& e) const;
     bool menu_peek_hit(const Event& e) const;
     int home_hit(const Event& e) const;

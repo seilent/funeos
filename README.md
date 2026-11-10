@@ -102,6 +102,7 @@ Captured on the AP80.
 - MTP on the Pocket Block: Blockie runs umtprd from `build/pb/umtprd.conf` on `music/`; files added over MTP show in the library about 2 s after the copy ends
 - On the Pocket Block leaving funeOS asks CLOSE PLAYER or KEEP IN BACKGROUND; kept, the music goes on and a Home tap shows the mini player over the app in front
 - Bluetooth headphones pair from the Bluetooth page on the Pocket Block too; a headset that only pairs when it starts the pairing itself cannot pair there
+- On the Pocket Block the keyboard takes the D-pad in four directions: A types, X deletes, Start is done, B goes back
 - USB DAC page (TempoTec V1, HiBy R1): host rate and EQ, gain, USB DAC feedback and output (jack or Bluetooth headset). Settings > Connect > USB mode > Audio
 - Each SD card keeps its own library, queue, history and pins. With no card the lists show NO CARD
 - A card insert shows MOUNTING SD CARD until its library is loaded, a new card until its first scan ends. At power on a known card opens on the home screen

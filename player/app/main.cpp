@@ -9042,6 +9042,9 @@ int main(int argc, char** argv)
         int64_t now = now_ns();
         int64_t nms = now / 1000000;
         app.fonts_ui(nms);
+#ifdef FD_BOARD_PB
+        in.set_pad_keys(app.pad_keyboard(), nms);
+#endif
         if (in.set_hold(sys && sys->hold(), app.prefs().hold, nms, evs))
             app.touch_cut(nms);
         int timeout = -1;

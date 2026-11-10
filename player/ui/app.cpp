@@ -98,6 +98,34 @@ bool pick_or_move(Ev k)
            k == Ev::Next || k == Ev::PrevHold || k == Ev::NextHold;
 }
 
+KbPad kb_pad(PadKey k)
+{
+    switch (k) {
+    case PadKey::Up:
+        return KbPad::Up;
+    case PadKey::Down:
+        return KbPad::Down;
+    case PadKey::Left:
+        return KbPad::Left;
+    case PadKey::Right:
+        return KbPad::Right;
+    case PadKey::Accept:
+        return KbPad::Accept;
+    case PadKey::Back:
+        return KbPad::Back;
+    case PadKey::Context:
+        return KbPad::Context;
+    default:
+        return KbPad::Start;
+    }
+}
+
+bool pad_only(const Event& e)
+{
+    return e.pad == PadKey::Context || e.pad == PadKey::Start ||
+           (e.pad_rep && (e.pad == PadKey::Left || e.pad == PadKey::Right));
+}
+
 bool press_end(Ev k)
 {
     return k == Ev::PrevHoldEnd || k == Ev::NextHoldEnd || k == Ev::RemoteRewEnd || k == Ev::RemoteFfEnd ||
@@ -10258,6 +10286,11 @@ bool App::password_up() const
     return kbd_.request().kind == KbKind::Password && (kbd_.active() || over_ == Over::Keyboard);
 }
 
+bool App::pad_keyboard() const
+{
+    return over_ == Over::Keyboard && kbd_.active() && !over_closing_;
+}
+
 void App::resume_keyboard()
 {
     if (over_ != Over::None || !kbd_.active() || pair_wait_ || !page_settled() || lock_shown_)
@@ -10371,6 +10404,17 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
         return;
     }
     }
+}
+
+bool App::keyboard_pad(const Event& e, int64_t now)
+{
+    if (e.pad == PadKey::None)
+        return false;
+    if (!pad_keyboard())
+        return pad_only(e);
+    if (!over_moving_)
+        keyboard_act(kbd_.pad(kb_pad(e.pad), e.pad_rep, now), now);
+    return true;
 }
 
 void App::wifi_act(WifiPage::Act a, int64_t now)
@@ -12265,6 +12309,8 @@ void App::mode_leave(int64_t now)
 
 void App::event(const Event& in, int64_t now)
 {
+    if (pad_only(in) && !pad_keyboard())
+        return;
     Event e = scoped(in);
     if (!step_on_ && step_last_ < 0) {
         event_at(e, now);
@@ -13209,6 +13255,8 @@ void App::handle(Event e, int64_t now)
     if (motion_input(e, now))
         return;
     move_touch(e);
+    if (keyboard_pad(e, now))
+        return;
     if (nav_event(e, now))
         return;
     if ((e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw || e.kind == Ev::KnobSelect || e.kind == Ev::KnobDouble) &&

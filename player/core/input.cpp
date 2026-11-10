@@ -26,10 +26,10 @@ int slot_value(int fd, unsigned code, int slot, int fallback)
 {
     struct {
         uint32_t code;
-        int32_t v[16];
+        int32_t v[kTouchSlots];
     } r{};
     r.code = code;
-    if (slot < 0 || slot >= 16 || ioctl(fd, EVIOCGMTSLOTS(sizeof r), &r) < 0)
+    if (slot < 0 || slot >= kTouchSlots || ioctl(fd, EVIOCGMTSLOTS(sizeof r), &r) < 0)
         return fallback;
     return r.v[slot];
 }
@@ -168,10 +168,11 @@ void Input::open_all(bool log_touch)
             }
             log_info("funeos: touch cal x %d..%d y %d..%d swap %d\n", cal_.rx0, cal_.rx1, cal_.ry0, cal_.ry1,
                     cal_.swap);
-            input_absinfo as{};
             raw_x_ = mt ? slot_value(fd, ABS_MT_POSITION_X, 0, ax.value) : ax.value;
             raw_y_ = mt ? slot_value(fd, ABS_MT_POSITION_Y, 0, ay.value) : ay.value;
-            slot_ = mt && ioctl(fd, EVIOCGABS(ABS_MT_SLOT), &as) == 0 ? as.value : 0;
+            touch_open(0, 1);
+            if (mt)
+                touch_state(fd, nullptr);
             log_info("funeos: touch seed slot %d x %d y %d\n", slot_, raw_x_, raw_y_);
         }
         bool adc = *board::kInputAdcKeys && !strcmp(name, board::kInputAdcKeys);
@@ -235,13 +236,82 @@ void Input::add_keys(int fd, const std::string& name)
     fds_.push_back(fd);
 }
 
-void Input::add_touch(int fd, const TouchCal& cal, int rx, int ry)
+void Input::add_touch(int fd, const TouchCal& cal, int rx, int ry, int slot, int slots)
 {
     devs_.push_back({fd, DevTouch, true, false, false, "touch", ""});
     fds_.push_back(fd);
     cal_ = cal;
     raw_x_ = rx;
     raw_y_ = ry;
+    touch_open(slot, slots);
+    touch_state(fd, nullptr);
+}
+
+void Input::touch_open(int slot, int slots)
+{
+    slot_ = slot;
+    track_ = -1;
+    slots_ = std::clamp(slots, 1, kTouchSlots);
+    std::fill(slot_x_, slot_x_ + kTouchSlots, raw_x_);
+    std::fill(slot_y_, slot_y_ + kTouchSlots, raw_y_);
+}
+
+bool Input::touch_state(int fd, int* ids)
+{
+    PadIoctl io = touch_io_ ? touch_io_ : sys_ioctl;
+    input_absinfo as{};
+    if (io(fd, EVIOCGABS(ABS_MT_SLOT), &as) != 0)
+        return false;
+    slot_ = as.value;
+    slots_ = std::clamp(as.maximum + 1, 1, kTouchSlots);
+    struct {
+        uint32_t code;
+        int32_t v[kTouchSlots];
+    } r{};
+    r.code = ABS_MT_POSITION_X;
+    if (io(fd, EVIOCGMTSLOTS(sizeof r), &r) == 0)
+        std::copy(r.v, r.v + slots_, slot_x_);
+    r.code = ABS_MT_POSITION_Y;
+    if (io(fd, EVIOCGMTSLOTS(sizeof r), &r) == 0)
+        std::copy(r.v, r.v + slots_, slot_y_);
+    if (!ids)
+        return true;
+    r.code = ABS_MT_TRACKING_ID;
+    if (io(fd, EVIOCGMTSLOTS(sizeof r), &r) != 0)
+        return false;
+    std::copy(r.v, r.v + slots_, ids);
+    return true;
+}
+
+void Input::touch_resync(int fd)
+{
+    int k = track_, ids[kTouchSlots];
+    if (!touch_state(fd, ids)) {
+        uint8_t bits[KEY_MAX / 8 + 1] = {};
+        if ((touch_io_ ? touch_io_ : sys_ioctl)(fd, EVIOCGKEY(sizeof bits), bits) >= 0 &&
+            !(bits[BTN_TOUCH / 8] & (1 << (BTN_TOUCH % 8)))) {
+            touching_ = false;
+            track_ = -1;
+        }
+        return;
+    }
+    if (k < 0) {
+        touching_ = false;
+        return;
+    }
+    bool in = k < slots_;
+    if (in && ids[k] == track_id_) {
+        moved_ = moved_ || raw_x_ != slot_x_[k] || raw_y_ != slot_y_[k];
+        raw_x_ = slot_x_[k];
+        raw_y_ = slot_y_[k];
+        return;
+    }
+    if (in && ids[k] < 0) {
+        raw_x_ = slot_x_[k];
+        raw_y_ = slot_y_[k];
+    }
+    touching_ = false;
+    track_ = -1;
 }
 
 bool Input::set_hold(bool on, HoldLock lock, int64_t ms, std::vector<Event>& out)
@@ -269,6 +339,10 @@ void Input::drop(int fd)
                 rew_end_ = rew_down_;
                 ff_end_ = ff_down_;
                 rew_down_ = ff_down_ = false;
+            }
+            if (devs_[i].kind == DevTouch) {
+                touching_ = was_touching_ = false;
+                track_ = -1;
             }
             ::close(fd);
             devs_.erase(devs_.begin() + long(i));
@@ -393,6 +467,7 @@ void Input::after_wake(int64_t now)
     power_tier_ = power_short_ = false;
     rew_down_ = ff_down_ = rew_end_ = ff_end_ = false;
     touching_ = was_touching_ = moved_ = held_touch_ = false;
+    track_ = -1;
     wake_down_.clear();
     waking_ = true;
     wake_until_ = now + kWakeDropMs;
@@ -706,6 +781,19 @@ int64_t Input::deadline() const
     if (power_drop_ >= 0)
         take(power_drop_);
     return d;
+}
+
+void Input::touch_frame(int64_t ms, std::vector<Event>& out)
+{
+    if (waking_) {
+        wake_done(ms);
+        was_touching_ = touching_ && !lock_touch_;
+        moved_ = false;
+    } else {
+        touch_sync(ms, out);
+    }
+    if (track_ == -2)
+        track_ = -1;
 }
 
 void Input::touch_sync(int64_t ms, std::vector<Event>& out)
@@ -1099,10 +1187,30 @@ bool Input::read(int fd, std::vector<Event>& out)
             }
             if (log_touch_ && e.type != EV_SYN)
                 log_info("funeos: touch ev type %d code %d value %d\n", e.type, e.code, e.value);
+            if (dev->dropping) {
+                if (e.type == EV_SYN && e.code == SYN_REPORT) {
+                    dev->dropping = false;
+                    touch_resync(fd);
+                    touch_frame(ms, out);
+                }
+                continue;
+            }
             if (e.type == EV_ABS) {
+                bool cached = slot_ >= 0 && slot_ < slots_;
+                if (e.code == ABS_MT_TRACKING_ID && e.value >= 0 && track_ == -1) {
+                    track_ = slot_;
+                    if (cached) {
+                        raw_x_ = slot_x_[slot_];
+                        raw_y_ = slot_y_[slot_];
+                    }
+                } else if (e.code == ABS_MT_POSITION_X && cached) {
+                    slot_x_[slot_] = e.value;
+                } else if (e.code == ABS_MT_POSITION_Y && cached) {
+                    slot_y_[slot_] = e.value;
+                }
                 if (e.code == ABS_MT_SLOT)
                     slot_ = e.value;
-                else if (slot_ != 0)
+                else if (slot_ != (track_ >= 0 ? track_ : track_ == -2 ? lift_ : 0))
                     continue;
                 else if (e.code == ABS_MT_POSITION_X || e.code == ABS_X) {
                     raw_x_ = e.value;
@@ -1110,16 +1218,25 @@ bool Input::read(int fd, std::vector<Event>& out)
                 } else if (e.code == ABS_MT_POSITION_Y || e.code == ABS_Y) {
                     raw_y_ = e.value;
                     moved_ = true;
-                } else if (e.code == ABS_MT_TRACKING_ID)
+                } else if (e.code == ABS_MT_TRACKING_ID) {
                     touching_ = e.value >= 0;
+                    if (touching_) {
+                        track_id_ = e.value;
+                        if (track_ == -2)
+                            track_ = lift_;
+                    } else {
+                        track_ = -2;
+                        lift_ = slot_;
+                    }
+                }
             } else if (e.type == EV_KEY && e.code == BTN_TOUCH) {
                 touching_ = e.value != 0;
-            } else if (e.type == EV_SYN && e.code == SYN_REPORT && waking_) {
-                wake_done(ms);
-                was_touching_ = touching_ && !lock_touch_;
-                moved_ = false;
+                if (!touching_ && track_ >= 0)
+                    track_ = -1;
+            } else if (e.type == EV_SYN && e.code == SYN_DROPPED) {
+                dev->dropping = true;
             } else if (e.type == EV_SYN && e.code == SYN_REPORT) {
-                touch_sync(ms, out);
+                touch_frame(ms, out);
             }
         }
     }

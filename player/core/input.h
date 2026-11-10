@@ -21,6 +21,7 @@ constexpr int64_t kPadGrabMs = 2000;
 enum class KeyUse : uint8_t { Track, Menu };
 
 constexpr int64_t kWakeDropMs = 500;
+constexpr int kTouchSlots = 16;
 
 struct TouchCal {
     int rx0 = 0, rx1 = board::kTouchRawW - 1, ry0 = 0, ry1 = board::kTouchRawH - 1;
@@ -40,7 +41,7 @@ public:
     int64_t deadline() const;
     void key(int code, int value, int64_t ms, std::vector<Event>& out, bool adc = false, bool avrcp = false);
     void add_keys(int fd, const std::string& name);
-    void add_touch(int fd, const TouchCal& cal, int rx = 0, int ry = 0);
+    void add_touch(int fd, const TouchCal& cal, int rx = 0, int ry = 0, int slot = 0, int slots = kTouchSlots);
     bool set_hold(bool on, HoldLock lock, int64_t ms, std::vector<Event>& out);
     void remote_key(int code, int value, int64_t ms, std::vector<Event>& out);
     void set_remote(bool on) { remote_on_ = on; }
@@ -54,6 +55,7 @@ public:
     bool host_touch(const WlTouch& t, std::vector<Event>& out);
     void set_input_dir(const std::string& dir, const std::string& pad_link);
     void set_pad_ioctl(PadIoctl f) { pad_io_ = f; }
+    void set_touch_ioctl(PadIoctl f) { touch_io_ = f; }
     void add_pad(int fd);
     int pad_fd() const { return pad_fd_; }
     int pad_watch() const { return pad_ino_; }
@@ -74,6 +76,10 @@ private:
         std::string name, path;
         bool dropping = false;
     };
+    void touch_open(int slot, int slots);
+    bool touch_state(int fd, int* ids);
+    void touch_resync(int fd);
+    void touch_frame(int64_t ms, std::vector<Event>& out);
     void touch_sync(int64_t ms, std::vector<Event>& out);
     bool pad_match(int fd, const std::string& path, const char* name);
     int pad_open(const std::string& path, int fd, const char* name);
@@ -97,7 +103,8 @@ private:
     std::vector<int> fds_;
     TouchCal cal_;
     bool log_touch_ = false;
-    int raw_x_ = 0, raw_y_ = 0, slot_ = 0;
+    int raw_x_ = 0, raw_y_ = 0, slot_ = 0, track_ = -1, track_id_ = -1, lift_ = 0;
+    int slots_ = 1, slot_x_[kTouchSlots] = {}, slot_y_[kTouchSlots] = {};
     bool touching_ = false, was_touching_ = false, moved_ = false, held_touch_ = false, outside_ = false;
     int64_t key_down_[6] = {-1, -1, -1, -1, -1, -1};
     int key_fd_[6] = {-1, -1, -1, -1, -1, -1};
@@ -127,7 +134,7 @@ private:
     bool host_touch_on_ = false;
     int host_id_ = -1;
     std::string input_dir_ = "/dev/input", pad_link_ = board::kPadLink;
-    PadIoctl pad_io_ = nullptr;
+    PadIoctl pad_io_ = nullptr, touch_io_ = nullptr;
     int pad_fd_ = -1, pad_ino_ = -1;
     PadGate gate_ = PadGate::Closed;
     bool gate_full_ = false, gate_overlay_ = false, blanked_ = false, grabbed_ = false;

@@ -70,13 +70,18 @@ int Scanner::scan()
             for (int i = 0; mt && i < 2; i++) {
                 struct {
                     uint32_t code;
-                    int32_t v[16];
+                    int32_t v[kTouchSlots];
                 } r{};
                 r.code = i ? ABS_MT_POSITION_Y : ABS_MT_POSITION_X;
                 if (io(fd, EVIOCGMTSLOTS(sizeof r), &r) == 0)
                     raw[i] = r.v[0];
             }
-            in_.add_touch(fd, touch_cal(ax.minimum, ax.maximum, ay.minimum, ay.maximum), raw[0], raw[1]);
+            input_absinfo as{};
+            bool ms = mt && io(fd, EVIOCGABS(ABS_MT_SLOT), &as) == 0;
+            int slot = ms ? as.value : 0;
+            in_.set_touch_ioctl(p_.input_io);
+            in_.add_touch(fd, touch_cal(ax.minimum, ax.maximum, ay.minimum, ay.maximum), raw[0], raw[1], slot,
+                          ms ? as.maximum + 1 : 1);
             touch_++;
         } else {
             in_.add_keys(fd, name);

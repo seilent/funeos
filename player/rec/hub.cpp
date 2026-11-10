@@ -564,6 +564,50 @@ Rect HubPage::layer_ink()
     return k.empty() ? k : k.grow(px(tok::pressGlowDilate + tok::pressGlow)).intersect(lay().screen);
 }
 
+void HubPage::scan_page(int y0, int y1)
+{
+    Surface pg = page_.surface();
+    if ((int)ground_row_.size() != pg.h) {
+        Buffer col(1, pg.h);
+        Canvas cc(col.surface());
+        Rect r{0, 0, 1, pg.h};
+        cc.set_clip(r);
+        page_ground(cc, r);
+        ground_row_.assign(col.pix.begin(), col.pix.end());
+        ink_x0_.assign((size_t)pg.h, 0);
+        ink_x1_.assign((size_t)pg.h, pg.w);
+    }
+    for (int y = std::max(0, y0); y < std::min(pg.h, y1); y++) {
+        const Pix* r = pg.row(y);
+        Pix g = ground_row_[(size_t)y];
+        int a = 0, b = pg.w;
+        while (a < b && r[a] == g)
+            a++;
+        while (b > a && r[b - 1] == g)
+            b--;
+        ink_x0_[(size_t)y] = a;
+        ink_x1_[(size_t)y] = b;
+    }
+}
+
+void HubPage::scrim_page(const Surface& dst, int a)
+{
+    Surface pg = page_.surface();
+    if (a <= 0 || a >= 256 || (int)ground_row_.size() != pg.h) {
+        scrim(pg, dst, tok::color_bg, a);
+        return;
+    }
+    for (int y = 0; y < pg.h; y++) {
+        Pix* d = dst.row(y);
+        Pix g = blend_px(ground_row_[(size_t)y], tok::color_bg, a);
+        int x0 = ink_x0_[(size_t)y], x1 = ink_x1_[(size_t)y];
+        std::fill(d, d + x0, g);
+        std::fill(d + x1, d + pg.w, g);
+        if (x1 > x0)
+            scrim(pg, dst, Rect{x0, y, x1, y + 1}, tok::color_bg, a);
+    }
+}
+
 Rect HubPage::row_rect(int item) const
 {
     bool page = form_ == Form::Page;
@@ -1426,10 +1470,16 @@ void HubPage::frame(int64_t now, Presenter& p)
         if (banded && page_base_) {
             Canvas pc(page_.surface());
             draw_bands(pc);
+            for (int i : band) {
+                Rect r = row_rect(i);
+                scan_page(r.y0, r.y1);
+            }
             page_ok_ = !live && !dirty_;
         } else if (redo || live || scrolled || !page_ok_) {
             Canvas pc(page_.surface());
             draw_page(pc, now);
+            ground_row_.clear();
+            scan_page(0, kPortraitH);
             page_ok_ = !live && !dirty_;
             page_base_ = !dirty_;
             under_draws_++;
@@ -1450,9 +1500,9 @@ void HubPage::frame(int64_t now, Presenter& p)
         fx pop = curve(Curve::Pop, t);
         fx o = closing_ ? kOne - pop : pop;
         fx s = closing_ ? kOne : fx_lerp(tok::motion_dialogScale, kOne, curve(Curve::BezierPop, t));
-        scrim_coverage_rows(page_.surface(), layer_.surface(), dst, tok::color_bg,
-                            alpha256(fx_mul(o, tok::motion_dialogScrim)), ink_, s, lay().dialog_x,
-                            lay().screen.y1 / 2, kWhite, alpha256(o), 0, lay().screen.y1);
+        scrim_page(dst, alpha256(fx_mul(o, tok::motion_dialogScrim)));
+        coverage_scaled(layer_.surface(), nullptr, dst, ink_, s, lay().dialog_x, lay().screen.y1 / 2, kWhite,
+                        alpha256(o));
     }
     c.set_clip(lay().screen);
     toast_.draw(c, fonts_, now);

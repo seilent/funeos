@@ -56,6 +56,14 @@ public:
     int under_draws() const { return under_draws_; }
     int row_draws() const { return row_draws_; }
     Surface dialog_layer() { return layer_.surface(); }
+    Surface dialog_page() { return page_.surface(); }
+    int64_t ink_span_px() const
+    {
+        int64_t n = 0;
+        for (size_t y = 0; y < ink_x0_.size(); y++)
+            n += ink_x1_[y] - ink_x0_[y];
+        return n;
+    }
     Rect dialog_ink() const { return ink_; }
     bool band_only(int64_t now) const
     {
@@ -143,6 +151,8 @@ private:
     void warm_dialog(int item);
     Rect row_rect(int item) const;
     Rect layer_ink();
+    void scan_page(int y0, int y1);
+    void scrim_page(const Surface& dst, int a);
     int bar_fill() const;
     Rect count_box() const;
     int64_t band_at(int64_t now) const;
@@ -158,6 +168,8 @@ private:
     bool band_ok_ = false, page_ok_ = false, page_base_ = false, layer_ok_ = false, glow_ok_ = false;
     bool content_dirty_ = false;
     Rect ink_{};
+    std::vector<Pix> ground_row_;
+    std::vector<int> ink_x0_, ink_x1_;
     int under_draws_ = 0, row_draws_ = 0;
     int64_t flash_until_ = -1, frame_at_ = -1;
     Scroll scroll_{ScrollKind::List}, sub_scroll_{ScrollKind::List};

@@ -3951,20 +3951,37 @@ constexpr int kShotWaitMs = 2000;
         if (snap && snap->albums())
             acts.push_back({500, [&player, snap](int) { player.play({snap->album_track(snap->album(0).first)}, 0); }});
         std_tap(1000, peek_x, peek_y);
-        acts.push_back({2600, [&app, &broken](int t) {
+        auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
+        acts.push_back({2600, [&app, &broken, pt](int t) {
                             Quickplay& qp = app.quickplay();
                             if (!qp.playing_shown()) {
                                 fprintf(stderr, "funeos: qptilt: no Playing tile\n");
                                 broken = true;
                             }
                             Rect r = qp.tile_rect(0, qp.offset());
-                            fx x = fx_div(fx_int(r.x0 + 1), tok::u), y = fx_div(fx_int(r.y0 + 1), tok::u);
-                            app.event(std_event({Ev::TouchDown, t, x, y}), t);
+                            int q = (r.x1 - r.x0) / 4;
+                            pt->first = fx_div(fx_int(r.x0 + q), tok::u);
+                            pt->second = fx_div(fx_int(r.y0 + q), tok::u);
+                            app.event(std_event({Ev::TouchDown, t, pt->first, pt->second}), t);
                         }});
-        end = 2600 + num(1, 0);
+        acts.push_back({2617, [&app, pt](int t) {
+                            app.event(std_event({Ev::TouchMove, t, pt->first + fx_int(4), pt->second}), t);
+                        }});
+        acts.push_back({2633, [&app, pt](int t) {
+                            app.event(std_event({Ev::TouchMove, t, pt->first + fx_int(4), pt->second - fx_int(30)}), t);
+                        }});
+        acts.push_back({2734, [&app, pt](int t) {
+                            app.event(std_event({Ev::TouchUp, t, pt->first + fx_int(4), pt->second - fx_int(30)}), t);
+                        }});
+        end = 2734 + num(1, 0);
     } else if (kind == "homedrag") {
-        drag(1000, 120, 220, line(120, 220, 120, 120, 6));
-        end = 1000 + num(1, 0);
+        Prefs pr = shot_prefs.get();
+        pr.streaming = true;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+        acts.push_back({500, [&app](int t) { app.stream_model(shot_stream("", "tidal", "TIDAL"), t); }});
+        int at = knob(1000, 7) + 600;
+        end = drag(at, 120, 60, line(120, 60, 120, 260, 20)) + num(1, 0);
     } else if (kind == "artist" || kind == "album" || kind == "artistx" || kind == "albumx") {
         bool art = kind[1] == 'r';
         int at = detail(art ? kArtistPivot : kAlbumPivot, f.size() > 2 ? f[2] : "1");

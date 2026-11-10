@@ -27,10 +27,11 @@ private:
 };
 
 enum class ScrollKind : uint8_t { List, Quickplay, Grid };
+enum class ScrollEdge : uint8_t { Follow, Lead };
 
 class Scroll {
 public:
-    explicit Scroll(ScrollKind k) : kind_(k) {}
+    explicit Scroll(ScrollKind k, ScrollEdge e = ScrollEdge::Follow) : kind_(k), edge_(e) {}
 
     ScrollKind kind() const { return kind_; }
     void set_limit(pos64 limit);
@@ -42,7 +43,7 @@ public:
     void fit(pos64 limit, pos64 lo, pos64 hi);
 
     void begin(fx finger);
-    void drag(fx finger);
+    void drag(fx finger, int64_t v_finger = 0);
     void end_drag();
     void release(int64_t now, int64_t v_finger);
     void animate(int64_t now, pos64 to, int ms, Curve c);
@@ -67,7 +68,8 @@ private:
     pos64 end() const { return pos_ < 0 ? 0 : limit_; }
 
     ScrollKind kind_;
-    bool back_ = false, held_ = false;
+    ScrollEdge edge_;
+    bool back_ = false, held_ = false, past_ = false;
     pos64 pos_ = 0, limit_ = 0, base_ = 0, reach_ = 0, rest_ = 0, fit_at_ = -1;
     bool dropping_ = false;
     pos64 start_pos_ = 0;

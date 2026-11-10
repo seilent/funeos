@@ -51,6 +51,8 @@ inline bool pan_tap_small(Rect bounds, Rect busy)
     return (area(b) - area(b.intersect(busy))) * kPanSmallDiv <= area(kScreen);
 }
 
+inline bool pan_identity(const Projection& p) { return p.x == 0 && p.y == 0 && p.scale == kOne && p.angle == 0; }
+
 inline Projection qp_projection(fx p)
 {
     constexpr HomeLay l = home_lay();

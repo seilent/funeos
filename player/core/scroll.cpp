@@ -34,6 +34,7 @@ constexpr double cexp(double x)
 }
 
 constexpr int kLead = (int)(tok::motion_overscrollLead >> kFxBits);
+constexpr int kReleaseQp = (int)(tok::motion_overscrollReleaseQp >> kFxBits);
 constexpr pos64 kLand = tok::motion_overscrollLand;
 constexpr int64_t kNoTime = INT64_MIN;
 
@@ -206,7 +207,7 @@ void Scroll::stop()
 {
     if (back_)
         pos_ = end();
-    back_ = held_ = false;
+    back_ = held_ = past_ = false;
     fling_ = false;
     anim_ = false;
     v_ = 0;
@@ -249,19 +250,35 @@ void Scroll::begin(fx finger)
     held_ = true;
 }
 
-void Scroll::drag(fx finger)
+void Scroll::drag(fx finger, int64_t v_finger)
 {
     pos64 room = ends() ? std_u(tok::motion_overscrollCap) : 0;
-    pos_ = std::clamp<pos64>(start_pos_ - ((pos64)finger - start_finger_), -room, limit_ + room);
+    pos64 p = start_pos_ - ((pos64)finger - start_finger_);
     held_ = true;
+    if (edge_ == ScrollEdge::Follow || !room) {
+        pos_ = std::clamp<pos64>(p, -room, limit_ + room);
+        return;
+    }
+    if (p >= 0 && p <= limit_) {
+        pos_ = p;
+        back_ = past_ = false;
+        return;
+    }
+    if (past_)
+        return;
+    past_ = true;
+    pos64 lead = std::min<pos64>(abs64(v_finger) * kLead / 1000, room);
+    pos_ = p < 0 ? -lead : limit_ + lead;
+    back_ = lead > 0;
+    last_ = kNoTime;
 }
 
 void Scroll::end_drag()
 {
     if (!held_)
         return;
-    held_ = false;
-    if (pos_ < 0 || pos_ > limit_) {
+    held_ = past_ = false;
+    if (!back_ && (pos_ < 0 || pos_ > limit_)) {
         back_ = true;
         last_ = kNoTime;
     }
@@ -269,9 +286,18 @@ void Scroll::end_drag()
 
 void Scroll::release(int64_t now, int64_t v_finger)
 {
+    if (past_) {
+        held_ = past_ = false;
+        fit_at_ = -1;
+        return;
+    }
     stop();
     fit_at_ = -1;
     if (pos_ < 0 || pos_ > limit_) {
+        if (kind_ == ScrollKind::Quickplay) {
+            animate(now, end(), kReleaseQp, Curve::Sine);
+            return;
+        }
         back_ = true;
         last_ = now;
         return;

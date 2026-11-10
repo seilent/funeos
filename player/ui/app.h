@@ -373,12 +373,20 @@ public:
     const Sprite& menu_sprite() const { return menu_sprite_; }
     void shot_prebuild(bool on) { prebuild_on_ = on; }
     void shot_menu_changed() { menu_stale_ = pan_stale_ = full_ = true; }
+    void shot_home_scroll(pos64 p)
+    {
+        home_scroll_.set(p);
+        shot_menu_changed();
+    }
     void shot_home_full() { full_ = true; }
     Surface shot_qp_layer() { return qp_layer().surface(); }
     Surface shot_menu_layer() { return layer_[1].surface(); }
     const uint8_t* shot_qp_mask();
     const MipLevel& shot_qp_level() const { return qp1_; }
     int shot_qp_renders() const { return qp_renders_; }
+    void shot_pan_cut(bool on) { pan_cut_on_ = on; }
+    void shot_pan_ring(bool on) { pan_ring_on_ = on; }
+    const std::vector<Rect>& shot_pan_tiles() const { return pan_tiles_; }
     bool shot_qp_ready(bool active) const { return qp_ready(active); }
     void shot_apply_prefs(const Prefs& p, int64_t now)
     {
@@ -669,6 +677,8 @@ public:
     const Frame& shot_front_frame() const { return home_fr_[home_fi_ ^ 1]; }
     void shot_home_paint(Canvas& c) { home_paint(home_fr_[home_fi_], c, now_); }
     void shot_front_paint(Canvas& c) { render_front(c, now_, false); }
+    void shot_front_ring(Canvas& c) { front_ring(c, now_); }
+    void shot_qp_front(Canvas& c) { qp_.render_at(c, now_, true, false, qp_.offset(), true); }
 #endif
     void shot_pan_qp_at(int64_t at, bool presses);
     void shot_pan_menu_at(int64_t at, int64_t press_at);
@@ -1891,7 +1901,9 @@ private:
     fx peek_alpha(int64_t now) const;
     void knob_focus(int64_t now, bool on);
     int ring_alpha(int64_t now) const;
-    void render_front(Canvas& c, int64_t now, bool hide_focus, int menu_a = -1);
+    void render_front(Canvas& c, int64_t now, bool hide_focus, int menu_a = -1, bool presses = true);
+    void front_ring(Canvas& c, int64_t now);
+    void front_cut(Canvas& c, int64_t now);
     void draw_pan(int64_t now, Presenter& p);
     void pan_frame(int64_t now, fx t, const Surface& dst);
     void pan_frame_project(int64_t now, fx t, const Surface& dst);
@@ -1899,6 +1911,7 @@ private:
     struct HomeSrc : FrameSources {
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;
+        bool rects(uint16_t id, const Rect*& out, int& n) const override;
 #ifdef FD_BOARD_A105
         bool retained(const Op& o, RetainedOps& out) const override;
 #endif
@@ -1916,7 +1929,7 @@ private:
     void home_paint(const Frame& f, Canvas& c, int64_t now);
     void home_tails(const Frame& f, Presenter& p, Rect clip, int64_t now);
     void tail_ops(Frame& f, int64_t now);
-    void front_ops(Frame& f);
+    void front_ops(Frame& f, Rect damage);
     void pan_prep(int64_t now, fx t);
     void pan_head(Frame& f);
     void pan_ops(Frame& f, int64_t now, fx t);
@@ -1929,6 +1942,7 @@ private:
     Rect pan_watermark(fx t);
     int mark_alpha(fx t) const;
     Rect watermark_rect() const;
+    void pan_ring();
     void pan_press_pick(bool front, int64_t now);
     void pan_press(int64_t now);
     void pan_press_end();
@@ -1999,6 +2013,8 @@ private:
     bool gpu_rest_held(int s) const;
     bool gpu_pan_lag() const;
     bool gpu_lag() const;
+    bool gpu_focus_due() const;
+    void gpu_focus_put(Presenter& p, int64_t budget);
     int64_t gpu_ahead_wake() const;
     void gpu_ahead(Presenter& p);
     void menu_scratch();
@@ -2269,7 +2285,7 @@ private:
     PressGlow home_glow_;
     Press home_press_;
     PressSlots home_items_;
-    Scroll home_scroll_{ScrollKind::List};
+    Scroll home_scroll_{ScrollKind::List, ScrollEdge::Lead};
     Velocity home_vel_;
     bool home_drag_ = false, stream_ = false, started_ = false;
     pos64 home_drawn_off_ = 0;
@@ -2495,6 +2511,8 @@ private:
     int64_t pan_from_ = -1, pan_until_ = -1;
     int64_t pan_begun_ = -1;
     bool pan_front_ = false, pan_stale_ = false, pan_focus_ = false, pan_built_ = false, pan_end_built_ = false;
+    bool pan_moved_ = false;
+    std::vector<Rect> pan_tiles_, cut_rects_;
     bool prebuild_on_ = true;
     struct PanPress {
         int layer = 0, item = -1, drawn = 0, gpu = 0;
@@ -2503,6 +2521,7 @@ private:
         pos64 off = 0;
     } pan_press_;
     bool press_return_on_ = true;
+    bool pan_cut_on_ = true, pan_ring_on_ = true;
 #ifdef FD_BOARD_A105
     bool pan_step_ = false, motion_step_ = false;
     int pan_step_n_ = 0;
@@ -2517,7 +2536,7 @@ private:
     int64_t step_base_ = -1, step_last_ = -1, step_skew_ = 0;
     int step_n_ = 0;
     int menu_band_ = 0, qp_band_ = -1;
-    bool menu_level_ok_ = false;
+    bool menu_level_ok_ = false, focus_ahead_ = false;
     uint32_t menu_moved_ = 0;
     std::vector<Rec> recs_;
     pos64 peek_off_ = -1;
@@ -2747,6 +2766,8 @@ private:
     MipScratch mip_sc_;
     MipLayer lq_, lm_, lr_;
     Layer ring_{0, 0};
+    Rect ring_at_{};
+    bool ring_built_ = false, ring_lit_ = false;
     Layer np_ring_{0, 0}, np_ticks_{0, 0}, np_status_{0, 0};
 #ifdef FD_BOARD_A105
     Layer np_under_{0, 0};
@@ -2756,6 +2777,7 @@ private:
     Presenter* gpu_p_ = nullptr;
     GlPanTex gpu_tex_[5];
     int gpu_rows_[5] = {};
+    std::vector<std::pair<int, Rect>> gpu_focus_;
     uint32_t gpu_ver_[6] = {};
     int64_t gpu_ahead_at_ = -1;
     bool gpu_ahead_due_ = false;

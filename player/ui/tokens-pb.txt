@@ -597,7 +597,9 @@ qpEndPad 68.8 u
 qpPlayTop 2.4 u
 qpPlayGap 52.4 u
 qpTiltAngle 17.19 deg
-qpTiltDepth 15.6 u
+qpTiltDepth 12.5 u
+qpTiltHold 200 ms
+qpTiltReturn 100 ms
 homeBarX 44 u
 homeBarTop 27.79 u
 homeBarH 37.59 u
@@ -805,10 +807,11 @@ motion.flingMaxStep 33 ms
 motion.listFlingRetention 0.83 ratio
 motion.qpFlingRetention 0.974 ratio
 motion.qpFlingStop 50 u_per_s
-motion.overscrollLead 16 ms
+motion.overscrollLead 7 ms
 motion.overscrollCap 7.1 u
 motion.overscrollBackQp 100 ms
-motion.overscrollBackList 120 ms
+motion.overscrollReleaseQp 380 ms
+motion.overscrollBackList 95 ms
 motion.overscrollLand 0.1 u
 motion.toggle 400 ms
 motion.toggleScale 0.7 ratio

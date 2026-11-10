@@ -793,7 +793,7 @@ Rect projected_bounds(Rect s, const Projection& pr)
             if (w <= 0)
                 return kScreen;
             int64_t lx = ((int64_t)pr.hinge << kFxBits) + X0 * c * kOne / w;
-            int64_t ly = ((int64_t)y << (2 * kFxBits)) / w;
+            int64_t ly = (int64_t)y * kOne * kOne / w;
             int dx = (int)((pr.x + (lx * pr.scale >> kFxBits)) >> kFxBits);
             int dy = (int)((pr.y + (ly * pr.scale >> kFxBits)) >> kFxBits);
             out = {std::min(out.x0, dx), std::min(out.y0, dy), std::max(out.x1, dx), std::max(out.y1, dy)};

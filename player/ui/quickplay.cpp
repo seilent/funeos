@@ -166,7 +166,8 @@ void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const s
         }
     focus_ = std::clamp(focus_, 0, std::max(0, count() - 1));
     refocus_ = refocus_ || (keep_key && focus_ != from);
-    down_ = drag_ = tilt_ = false;
+    down_ = drag_ = tilt_ = tilt_touch_ = false;
+    tilt_back_ = -1;
     down_tile_ = -1;
     press_.reset();
     wrap_hint();
@@ -281,6 +282,10 @@ Rect Quickplay::panel() const { return {0, 0, std_px(kHome.qp_w), kPortraitH}; }
 void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses)
 {
     Scope scope(Fit::Kept, "qp");
+    if (tilt_ && tilt_back_ >= 0 && now >= tilt_back_ + ms(tok::qpTiltReturn)) {
+        tilt_ = false;
+        tilt_back_ = -1;
+    }
     Rect keep = c.clip();
     c.set_clip(Rect{0, 0, kPortraitW, kPortraitH}.intersect(keep));
     TextStyle hs = role::quickplayHeader.style();
@@ -323,7 +328,10 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
             else
                 cover = CoverTile::None;
             bool art = img && img->w == th;
-            if (presses && tilt_ && art && draw_tilt(c, *img, i, r, tilted))
+            fx k = presses ? tilt_k(now) : 0;
+            if (presses)
+                tilt_art_ = k > 0 && art;
+            if (k > 0 && art && draw_tilt(c, *img, i, r, tilted, k))
                 continue;
             if (presses && tilt_) {
                 tilt_shown_ = true;
@@ -378,7 +386,7 @@ void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest)
     c.blit_bilinear(img, Rect64{r.x0 * 64, r.y0 * 64, r.x1 * 64, r.y1 * 64}, 256);
 }
 
-bool Quickplay::draw_tilt(Canvas& c, const Image& img, int i, Rect r, bool tilted)
+bool Quickplay::draw_tilt(Canvas& c, const Image& img, int i, Rect r, bool tilted, fx q)
 {
     if constexpr (std::is_same_v<LiveL, Rot>) {
         return false;
@@ -390,7 +398,8 @@ bool Quickplay::draw_tilt(Canvas& c, const Image& img, int i, Rect r, bool tilte
         double ny = (double)(tilt_y_ - (pos64)tile_top(i)) / tile_side(i);
         TiltPose pose = tilt_pose(nx, ny, tok::qpTiltAngle / 65536.0, to_px(tok::qpTiltDepth) / 65536.0);
         double t[9], h[9], k = (double)side / img.w;
-        tilt_matrix(pose, 1.0, r.x0 + side / 2.0, r.y0 + side / 2.0, to_px(tok::motion_perspective) / 65536.0, t);
+        tilt_matrix(pose, q / 65536.0, r.x0 + side / 2.0, r.y0 + side / 2.0, to_px(tok::motion_perspective) / 65536.0,
+                    t);
         const double fit[9] = {k, 0, (double)r.x0, 0, k, (double)r.y0, 0, 0, 1};
         mat3_mul(t, fit, h);
         bool moved = !tilted || tilt_x_ != tilt_dx_ || tilt_y_ != tilt_dy_;
@@ -401,7 +410,34 @@ bool Quickplay::draw_tilt(Canvas& c, const Image& img, int i, Rect r, bool tilte
         tilt_near_ = near;
         tilt_dx_ = tilt_x_;
         tilt_dy_ = tilt_y_;
+        tilt_dk_ = q;
         return true;
+    }
+}
+
+fx Quickplay::tilt_k(int64_t now) const
+{
+    if (!tilt_)
+        return 0;
+    if (tilt_back_ < 0 || now <= tilt_back_)
+        return kOne;
+    int ret = ms(tok::qpTiltReturn);
+    return ret > 0 && now < tilt_back_ + ret ? kOne - (fx)((now - tilt_back_) * kOne / ret) : 0;
+}
+
+void Quickplay::tilt_follow(fx x, fx y, int64_t now)
+{
+    if (!tilt_touch_ || down_tile_ < 0 || down_tile_ >= count())
+        return;
+    pos64 cy = (pos64)y + scroll_.pos(), ty = tile_top(down_tile_);
+    fx tx = tile_x(down_tile_), side = tile_side(down_tile_);
+    if (x >= tx && x < tx + side && cy >= ty && cy < ty + side) {
+        tilt_ = true;
+        tilt_back_ = -1;
+        tilt_x_ = x;
+        tilt_y_ = cy;
+    } else if (tilt_ && tilt_back_ < 0) {
+        tilt_back_ = now + ms(tok::qpTiltHold);
     }
 }
 
@@ -548,13 +584,34 @@ bool Quickplay::step(int64_t now)
     bool moved = scroll_.step(now);
     if (fl)
         clamp_focus_to_view();
+    if (tilt_ && tilt_back_ >= 0 && now >= tilt_back_ + ms(tok::qpTiltReturn)) {
+        tilt_ = false;
+        tilt_back_ = -1;
+        moved = true;
+    }
     return moved;
 }
 
-bool Quickplay::animating(int64_t now) const
+bool Quickplay::others_moving(int64_t now) const
 {
-    return scroll_.moving() || drag_ || retry_ || press_.stale(now) || tilt_ != tilt_shown_ || tilt_near_ ||
-           art_near_ || (tilt_ && (tilt_x_ != tilt_dx_ || tilt_y_ != tilt_dy_));
+    return scroll_.moving() || drag_ || retry_ || art_near_ || tilt_ != tilt_shown_ ||
+           ((press_.on.item > 0 || press_.back.item > 0) && press_.stale(now));
+}
+
+bool Quickplay::tile_moving(int64_t now) const
+{
+    return press_.stale(now) || tilt_near_ ||
+           (tilt_ && (tilt_x_ != tilt_dx_ || tilt_y_ != tilt_dy_ || (tilt_art_ && tilt_k(now) != tilt_dk_))) ||
+           (tilt_ && tilt_back_ >= 0 && now >= tilt_back_ + (tilt_art_ ? 0 : ms(tok::qpTiltReturn)));
+}
+
+bool Quickplay::animating(int64_t now) const { return others_moving(now) || tile_moving(now); }
+
+Rect Quickplay::tilt_damage(int64_t now) const
+{
+    if (!tilt_ || !tilt_art_ || !playing_ || others_moving(now))
+        return {};
+    return tile_rect(0, scroll_.pos()).grow(1);
 }
 
 Quickplay::Act Quickplay::event(const Event& in, int64_t now)
@@ -581,9 +638,11 @@ Quickplay::Act Quickplay::event(const Event& in, int64_t now)
             focus_ = down_tile_;
             press_.down(down_tile_, now);
         }
-        tilt_ = down_tile_ >= 0 && tiles_v_[down_tile_].section == kPlayingSection && tok::qpTiltAngle;
-        tilt_x_ = e.x;
-        tilt_y_ = (pos64)e.y + scroll_.pos();
+        tilt_touch_ = down_tile_ >= 0 && tiles_v_[down_tile_].section == kPlayingSection && tok::qpTiltAngle;
+        if (tilt_touch_)
+            tilt_follow(e.x, e.y, now);
+        else if (tilt_ && tilt_back_ < 0)
+            tilt_ = false;
         return Act::None;
     }
     case Ev::TouchMove: {
@@ -593,31 +652,33 @@ Quickplay::Act Quickplay::event(const Event& in, int64_t now)
         if (drag_) {
             scroll_.drag(e.y);
             clamp_focus_to_view();
+            tilt_follow(e.x, e.y, now);
             return Act::None;
         }
         int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
         int64_t slop = std_u(tok::touchSlop);
         if (dx * dx + dy * dy <= slop * slop) {
-            if (tilt_) {
-                tilt_x_ = e.x;
-                tilt_y_ = (pos64)e.y + scroll_.pos();
-            }
+            tilt_follow(e.x, e.y, now);
             return Act::None;
         }
-        tilt_ = false;
         press_.cancel(now);
         if (axis_of(dx, dy) == Axis::Horizontal) {
-            down_ = false;
+            down_ = tilt_touch_ = false;
+            if (tilt_ && (tilt_back_ < 0 || tilt_back_ > now))
+                tilt_back_ = now;
             return Act::None;
         }
         drag_ = true;
         scroll_.begin(e.y);
+        tilt_follow(e.x, e.y, now);
         return Act::None;
     }
     case Ev::TouchUp: {
         if (!down_)
             return Act::None;
-        down_ = tilt_ = false;
+        down_ = tilt_touch_ = false;
+        if (tilt_ && tilt_back_ < 0)
+            tilt_back_ = now + ms(tok::qpTiltHold);
         vel_.add(e.ms, e.y);
         if (drag_) {
             drag_ = false;

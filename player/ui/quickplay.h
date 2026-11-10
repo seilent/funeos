@@ -67,6 +67,8 @@ public:
     bool pressed() const { return down_; }
     bool pressed_tile() const { return down_ && !drag_ && down_tile_ >= 0; }
     bool tilting() const { return tilt_; }
+    fx tilt_k(int64_t now) const;
+    Rect tilt_damage(int64_t now) const;
     bool retrying() const { return retry_; }
     bool art_near() const { return art_near_; }
     void set_marks(bool near, bool retry)
@@ -76,12 +78,19 @@ public:
     }
     void cancel()
     {
-        down_ = drag_ = tilt_ = false;
+        down_ = drag_ = tilt_touch_ = false;
+        tilt_ = tilt_ && tilt_back_ >= 0;
         down_tile_ = -1;
         press_.drop();
         scroll_.end_drag();
     }
-    int64_t press_due(int64_t now) const { return press_.due(now); }
+    int64_t press_due(int64_t now) const
+    {
+        int64_t end = tilt_back_ + (tok::qpTiltReturn >> kFxBits), a = press_.due(now), b = -1;
+        if (tilt_ && tilt_back_ >= 0)
+            b = tilt_back_ > now ? tilt_back_ : end > now ? end : -1;
+        return a < 0 ? b : b < 0 || a < b ? a : b;
+    }
     void hold_presses(int64_t now) { press_.hold(now); }
     void reset_presses() { press_.reset(); }
     void key_down(int64_t now) { press_.key_down(focus_, focused() != nullptr, now); }
@@ -109,6 +118,12 @@ public:
     int section_count(int s) const { return counts_[s]; }
     pos64 offset() const { return scroll_.pos(); }
     bool land() { return scroll_.land(); }
+    void halt()
+    {
+        if (scroll_.pos() < 0 || scroll_.pos() > scroll_.limit())
+            scroll_.land();
+        scroll_.stop();
+    }
     pos64 visible_pos() const;
     QpView view() const { return {scroll_.pos(), scroll_.limit(), focus_}; }
     QpView pan_view() const { return {visible_pos(), scroll_.limit(), focus_}; }
@@ -128,7 +143,10 @@ private:
     int hit(fx x, fx y) const;
     pos64 content_limit() const;
     bool focus_span(pos64& top, pos64& bottom) const;
-    bool draw_tilt(Canvas& c, const Image& img, int i, Rect r, bool tilted);
+    bool draw_tilt(Canvas& c, const Image& img, int i, Rect r, bool tilted, fx q);
+    void tilt_follow(fx x, fx y, int64_t now);
+    bool others_moving(int64_t now) const;
+    bool tile_moving(int64_t now) const;
     void draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest);
     void layout();
     void clamp_focus_to_view();
@@ -155,7 +173,9 @@ private:
     fx down_x_ = 0, down_y_ = 0;
     int down_tile_ = -1;
     bool tilt_ = false, tilt_shown_ = false, tilt_near_ = false, art_near_ = false, retry_ = false;
-    fx tilt_x_ = 0, tilt_dx_ = 0;
+    bool tilt_touch_ = false, tilt_art_ = false;
+    int64_t tilt_back_ = -1;
+    fx tilt_x_ = 0, tilt_dx_ = 0, tilt_dk_ = 0;
     pos64 tilt_y_ = 0, tilt_dy_ = 0;
     PressSlots press_;
 };

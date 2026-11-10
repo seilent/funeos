@@ -3849,11 +3849,24 @@ constexpr int kShotWaitMs = 2000;
         }
     } else if (kind == "qp" || kind == "qpx") {
         seed(f.size() > 2 ? f[2] : "full");
+        bool qp_play = kind == "qp" && f.size() > 4 && f[4] == "play";
+        if (qp_play && snap && snap->albums())
+            acts.push_back({500, [&player, snap](int) {
+                                uint32_t a = snap->album_order(snap->albums() > 1 ? 1 : 0);
+                                player.play({snap->album_track(snap->album(a).first)}, 0);
+                            }});
         std_tap(1000, peek_x, peek_y);
         end = 1050 + num(1, 1000);
         if (kind == "qp") {
             if (num(3, 0) > 0)
                 end = knob(1600, num(3, 0)) + num(1, 1000);
+            if (qp_play)
+                acts.push_back({end, [&app, &broken](int) {
+                                    if (!app.quickplay().playing_shown()) {
+                                        fprintf(stderr, "funeos: qp: no Playing tile\n");
+                                        broken = true;
+                                    }
+                                }});
         } else {
             std_tap(1800, fx_int(228), fx_int(160));
             end = 1850 + num(1, 1000);
@@ -7549,7 +7562,7 @@ constexpr int kShotWaitMs = 2000;
         }
         end = at + num(1, 500);
     } else {
-        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N]], qpx:MS[:SEED], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N[:play]]], qpx:MS[:SEED], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum], saver:gap, lyscene:CASE[:MS|:FROM:TO:FPS] (lyslow, lydense, lycjk, lylatin, lybreak, lychorus, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "

@@ -3911,14 +3911,18 @@ constexpr int kShotWaitMs = 2000;
             std_tap(1800, fx_int(228), fx_int(160));
             end = 1850 + num(1, 1000);
         }
-    } else if (kind == "qpfocus" || kind == "qpctx") {
-        seed(f.size() > 2 ? f[2] : "full");
-        pad(1000, PadKey::L1);
-        end = 1050 + num(1, 1000);
-        if (kind == "qpctx") {
-            pad(1400, PadKey::Context);
-            end = 1450 + num(1, 1000);
-        }
+    } else if (kind == "npopen") {
+        bool hub = f.size() > 2 && f[2] == "hub";
+        int at = hub ? 3400 : 1000;
+        if (hub)
+            enter_hub(kAlbumPivot);
+        if (snap && snap->albums())
+            acts.push_back({at - 100, [&player, snap](int) {
+                                player.play({snap->album_track(snap->album(0).first)}, 0);
+                                player.pause();
+                            }});
+        acts.push_back({at, [&app](int t) { app.open_now_playing(t); }});
+        end = at + num(1, 0);
     } else if (kind == "qpnp" || kind == "t8qp") {
         seed("full");
         if (snap && snap->albums())
@@ -4883,11 +4887,33 @@ constexpr int kShotWaitMs = 2000;
                                 app.tick(t);
                             }
                         }});
-        knob(at + 100, 2);
-        key(at + 500, Ev::KnobSelect);
-        key(at + 1100, Ev::KnobCw);
-        key(at + 1300, Ev::KnobSelect);
-        end = at + 1300 + num(1, 0);
+        if (f.size() > 2 && f[2] == "remove") {
+            acts.push_back({at + 50, [&app](int t) {
+                                EqStore& st = app.eq_store();
+                                EqSnap u = st.snapshot(0);
+                                u.key = "custom";
+                                u.custom = eq_flat();
+                                st.restore(0, u, t);
+                                app.shot_eq_changed(t);
+                            }});
+            acts.push_back({at + 300, [&app](int t) {
+                                EqPane& q = app.eq_page().eq_pane();
+                                int to = -1;
+                                for (int i = 0; i < (int)q.rows().size(); i++)
+                                    if (q.rows()[(size_t)i].kind == EqPane::ERow::RemoveBand)
+                                        to = i;
+                                for (int i = 0; i < 40 && to >= 0 && q.list().focus_row() != to; i++)
+                                    app.event({q.list().focus_row() < to ? Ev::KnobCw : Ev::KnobCcw, t}, t);
+                            }});
+            key(at + 1500, Ev::KnobSelect);
+            end = at + 1500 + num(1, 0);
+        } else {
+            knob(at + 100, 2);
+            key(at + 500, Ev::KnobSelect);
+            key(at + 1100, Ev::KnobCw);
+            key(at + 1300, Ev::KnobSelect);
+            end = at + 1300 + num(1, 0);
+        }
     } else if (kind == "ao1") {
         int at = knob(1000, 5) + 120;
         key(at, Ev::KnobSelect);
@@ -5529,13 +5555,56 @@ constexpr int kShotWaitMs = 2000;
         } else if (how == "edger") {
             enter_hub(kSongPivot);
             drag(at, 234, 200, line(234, 200, 114, 200, 4));
-        } else if (how == "np" || how == "npup") {
+        } else if (how == "np" || how == "npup" || how == "npcancel" || how == "npjitter" || how == "npjitterart" ||
+                   how == "npvert") {
             now_playing(kAlbumPivot, 4);
             at = 5328;
-            if (how == "np")
+            if (how == "np") {
                 drag(at, 190, 150, line(190, 150, 70, 150, 4));
-            else
+            } else if (how == "npcancel") {
+                std::vector<std::pair<int, int>> pts = line(160, 150, 116, 150, 11);
+                pts.pop_back();
+                drag(at, 160, 150, pts);
+            } else if (how == "npjitter" || how == "npjitterart" || how == "npvert") {
+                bool vert = how == "npvert";
+                int ax = (int)((tok::npArtX + tok::npArt / 2) >> kFxBits);
+                int ay = (int)((tok::npArtTop + tok::npArt / 2) >> kFxBits);
+                int x = how == "npjitter" ? (int)((tok::npArtX / 2) >> kFxBits) : ax, dx = how == "npjitter" ? 3 : -3;
+                std::vector<std::pair<int, int>> pts = {{x + dx, ay}, {x + dx, ay}};
+                if (vert) {
+                    pts = {{ax - 2, ay + 20}, {ax - 4, ay + 30}, {ax - 12, ay + 40}};
+                    pts.insert(pts.end(), 2, {ax - 12, ay + 60});
+                }
+                int up = drag(at, x, ay, pts), first = at + kStep, turn = at + 2 * kStep;
+                fx moved = fx_int(vert ? -2 : dx);
+                auto check = [&](int t, const char* what, std::function<bool(const NowPlaying&)> ok) {
+                    acts.push_back({t + kStep / 2, [&app, &broken, how, what, ok](int) {
+                                        if (!ok(app.now_playing())) {
+                                            fprintf(stderr, "funeos: %s: %s\n", how.c_str(), what);
+                                            broken = true;
+                                        }
+                                    }});
+                };
+                check(first, "the cover did not follow the first move", [&app, first, moved](const NowPlaying& np) {
+                    return app.phase() == Phase::Np && !np.slide_live() && np.slide_offset(first) == moved;
+                });
+                if (vert)
+                    check(turn, "the vertical lock ran no spring back", [turn](const NowPlaying& np) {
+                        return !np.slide_live() && np.slide_busy() && np.slide_offset(turn) == fx_int(-4);
+                    });
+                if (how == "npjitterart")
+                    check(up, "no volume overlay at the up with the cover at rest", [&app, up](const NowPlaying& np) {
+                        return app.overlay() == Over::Volume && !np.slide_busy() && np.slide_offset(up) == 0;
+                    });
+                else
+                    check(up, "the up left now playing or ran no spring back",
+                          [&app, up, moved, vert](const NowPlaying& np) {
+                              return app.overlay() == Over::None && app.phase() == Phase::Np &&
+                                     (vert || (np.slide_busy() && np.slide_offset(up) == moved));
+                          });
+            } else {
                 drag(at, 120, 310, line(120, 310, 120, 200, 4));
+            }
         } else if (how == "follow" || how == "followback") {
             seed("full");
             at = 1008;
@@ -5553,10 +5622,17 @@ constexpr int kShotWaitMs = 2000;
         }
         end = at + num(1, 0);
     } else if (kind == "t12") {
+        std::string how = f.size() > 2 ? f[2] : "";
         enter_hub(kSongPivot);
-        int at = knob(2600, 3);
-        acts.push_back({at + 400, [&](int t) { app.open_sheet(t); }});
-        end = at + 400 + num(1, 0);
+        int at = knob(2600, 3) + 400;
+        acts.push_back({at, [&](int t) { app.open_sheet(t); }});
+        if (how == "close") {
+            at += 1000;
+            acts.push_back({at, [&](int t) { app.close_overlay(t); }});
+        } else if (how == "edge") {
+            at = drag(at + 1000, 6, 200, line(6, 200, 126, 200, 4));
+        }
+        end = at + num(1, 0);
     } else if (kind == "t13" || kind == "t13x") {
         acts.push_back({1000, [&](int t) { app.open_power(t); }});
         end = 1000 + num(1, 0);
@@ -6473,8 +6549,13 @@ constexpr int kShotWaitMs = 2000;
         const fx np_x[3] = {np_lay().ring_x[0], np_lay().ring_x[1], np_lay().ring_x[2]};
         const fx detail_x[3] = {tok::detailRingX0, tok::detailRingX1, tok::detailRingX2};
         fx back_x = tok::backRingX + tok::backRing / 2, back_y = (tok::backRingY + tok::backRing) / 2;
-        if (ring == "home") {
+        if (ring == "home" || ring == "hometrack") {
             seed("");
+            if (ring == "hometrack" && snap && snap->albums())
+                acts.push_back({500, [&player, snap](int) {
+                                    player.play({snap->album_track(snap->album(0).first)}, 0);
+                                    player.pause();
+                                }});
             at = 1000;
             x = home_lay().ring_x;
             y = home_lay().ring_y;
@@ -6541,11 +6622,9 @@ constexpr int kShotWaitMs = 2000;
             fprintf(stderr, "funeos: ringpress ring %s unknown\n", ring.c_str());
             return 2;
         }
-        if (f.size() > 4 && !f[4].empty())
-            x = fx_int(num(4, 0));
-        if (f.size() > 5 && !f[5].empty())
-            y = fx_int(num(5, 0));
-        at += num(1, 0);
+        bool series = f.size() > 4 && f[4] == "series";
+        if (!series)
+            at += num(1, 0);
         int up = phase == "tap" ? 50 : phase == "up" ? 150 : -1;
         bool kept = ring != "pairbt" && ring != "pairapp", app_ring = ring == "pairapp";
         auto touch = [&app, x, y, kept, app_ring](Ev k, int t) {
@@ -6558,6 +6637,8 @@ constexpr int kShotWaitMs = 2000;
         if (up >= 0)
             acts.push_back({at + up, [touch](int t) { touch(Ev::TouchUp, t); }});
         end = at + (phase == "rest" ? 0 : phase == "down" ? 50 : phase == "held" ? 150 : phase == "tap" ? 200 : 400);
+        if (series)
+            end = at + num(1, 0);
     } else if (kind == "rowpress") {
         std::string item = f.size() > 2 ? f[2] : "hubsongs", phase = f.size() > 3 ? f[3] : "held";
         int at = 0;
@@ -6781,7 +6862,9 @@ constexpr int kShotWaitMs = 2000;
             fprintf(stderr, "funeos: press item %s unknown\n", item.c_str());
             return 2;
         }
-        at += num(1, 0);
+        bool series = f.size() > 4 && f[4] == "series";
+        if (!series)
+            at += num(1, 0);
         auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
         acts.push_back({at, [&app, where, pt](int t) {
                             where(pt->first, pt->second);
@@ -6789,7 +6872,28 @@ constexpr int kShotWaitMs = 2000;
                         }});
         if (phase == "up")
             acts.push_back({at + 150, [&app, pt](int t) { app.event({Ev::TouchUp, t, pt->first, pt->second}, t); }});
-        end = at + (phase == "down" ? 50 : phase == "held" ? 150 : 170);
+        end = series ? at + num(1, 0) : at + (phase == "down" ? 50 : phase == "held" ? 150 : 170);
+    } else if (kind == "selkey") {
+        if (!board::kHasNav) {
+            fprintf(stderr, "funeos: selkey needs the select key\n");
+            return 2;
+        }
+        std::string hs = f.size() > 2 ? f[2] : "";
+        int hold = num(2, 300), hold_max = (int)(tok::input_keyHoldMs >> kFxBits) - 1;
+        if (hs.find_first_not_of("0123456789") != std::string::npos || hold < 1 || hold > hold_max) {
+            fprintf(stderr, "funeos: selkey hold %s, want 1 to %d\n", hs.c_str(), hold_max);
+            return 2;
+        }
+        enter_hub(kSongPivot);
+        int at = knob(2600, 3) + 400, up = at + hold, act = up + (int)(tok::input_knobDoubleMs >> kFxBits);
+        acts.push_back({at, [&app](int t) { app.event({Ev::SelectDown, t}, t); }});
+        acts.push_back({up, [&app, at](int t) {
+                            app.event({Ev::SelectUp, t, 0, 0, Src::Board, false, -1, false, at}, t);
+                        }});
+        acts.push_back({act, [&app, at, up](int t) {
+                            app.event({Ev::Play, t, 0, 0, Src::Board, false, up, false, at}, t);
+                        }});
+        end = at + num(1, 0);
 #ifndef FD_ALSA
     } else if (kind == "npartist" || kind == "nphour") {
         int at = now_playing(kAlbumPivot, 1) + 1000;
@@ -7530,6 +7634,10 @@ constexpr int kShotWaitMs = 2000;
                                 }});
             }
         }
+        if (f.size() > 2 && (f[2] == "plus" || f[2] == "minus")) {
+            std_tap(at + 900, tok::canvasW / 2, f[2] == "plus" ? tok::vol_plusY : tok::vol_minusY);
+            end = at + 900 + num(1, 0);
+        }
         if (f.size() > 4 && (f[2] == "tilt" || f[2] == "tiltup")) {
             fx x = fx_int(num(3, 120)), y = fx_int(num(4, 160));
             acts.push_back({end - 50, [&app, x, y](int t) { app.event(std_event({Ev::TouchDown, t, x, y}), t); }});
@@ -7742,13 +7850,14 @@ constexpr int kShotWaitMs = 2000;
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum], saver:gap, lyscene:CASE[:MS|:FROM:TO:FPS] (lyslow, lydense, lycjk, lylatin, lybreak, lychorus, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
-                        "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback|artist], scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
+                        "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|npcancel|follow|followback|artist], scan:N[:PIVOT], "
+                        "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings], t4h:MS[:settings], t4n:MS, t3:MS[:settings], t3m:MS, t4m:MS, t4mtile:MS, "
-                        "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS, fling:PIVOT:MS, t12:MS, "
+                        "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS, t12:MS[:close|edge], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "t8home:MS, qpnp:MS, t8qp:MS, qprelease:MS, qptilt:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS, t16page:MS[:PIVOT], "
-                        "vol:MS[:home|seek|full|next|close|tilt:X:Y|tiltup:X:Y:UP], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "selkey:MS[:HOLD], "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER or @TITLE (_ for a space)\n");

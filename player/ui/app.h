@@ -398,7 +398,11 @@ public:
         shot_menu_changed();
     }
     void shot_home_full() { full_ = true; }
-    Surface shot_qp_layer() { return qp_layer().surface(); }
+    Surface shot_qp_layer()
+    {
+        qp_back();
+        return qp_layer().surface();
+    }
     Surface shot_menu_layer() { return layer_[1].surface(); }
     const uint8_t* shot_qp_mask();
     const MipLevel& shot_qp_level() const { return qp1_; }
@@ -760,6 +764,7 @@ public:
     void shot_saver_artist(std::string a) { shot_saver_artist_ = std::move(a); }
     void shot_saver_album(std::string a) { shot_saver_album_ = std::move(a); }
     bool shot_np_whole() const { return np_whole(); }
+    int64_t shot_np_out_at() const { return np_out_at_; }
     void shot_backup_ask(std::string path) { backup_ask_ = std::move(path); }
     void shot_nav_strip(int64_t now) { strip_.show(now); }
     void shot_idle_hook(std::function<void()> f) { idle_hook_ = std::move(f); }
@@ -1014,6 +1019,19 @@ public:
     size_t fade_alpha_bytes() const { return var_alpha_.capacity() + np_alpha_.capacity(); }
     bool np_buffers() const { return fade_alpha_bytes() != 0; }
     const Saver& saver() const { return saver_; }
+    const void* qp_pix_data();
+    const void* content_mask_data();
+    uint64_t shot_lay_key() const { return lay_key_; }
+    uint64_t shot_a1_key() const { return a1_key_; }
+    const Image* shot_loan() const { return qp_loan_.get(); }
+    const Image* shot_a1_frame() const { return a1_frame_.get(); }
+    const Image* shot_copy_own() const { return copy_own_.get(); }
+    const Image* shot_cut_own() const { return cut_own_.get(); }
+    const Image* shot_wake_sharp() const { return wake_sharp_.get(); }
+    const Image* shot_copy_dst() const { return copy_dst_.get(); }
+    const Image* shot_copy_bd() const { return copy_bd_.get(); }
+    bool shot_qp_back() { return qp_back(); }
+    bool shot_prebuild_due(int64_t now) const { return prebuild_due(now); }
     int64_t t16_at() const { return t16_at_; }
     const Frame& saver_ops() const { return saver_fr_; }
     const FrameSources& shot_saver_src() const { return saver_src_; }
@@ -1500,17 +1518,40 @@ private:
     enum class Hide : uint8_t { Fade, Wake, Land };
     void hide_saver(int64_t now, Hide h);
     void saver_cover_drop();
-    void saver_start(int64_t now);
+    void saver_cover_show(int64_t now);
+    void saver_start(int64_t now, bool local = true);
     void saver_drop();
     void saver_restore();
     uint64_t ground_photo() const;
+    uint64_t shown_photo() const;
+    uint64_t want_photo() const { return bd_want_ ? bd_want_ ^ (uint64_t)bd_crc_ << 32 : 0; }
+    bool loan_consumer() const;
+    bool exit_live() const { return wake_.t0 >= 0; }
+    bool start_waits_wake(int64_t now) const;
+    bool photo_held(uint64_t id) const;
+    bool lay_wanted() const;
+    std::shared_ptr<Image> loan_new();
+    std::shared_ptr<const Image> new_photo() const;
+    bool qp_back();
+    bool qp_cold() const;
+    void lay_tick(int64_t now);
+    void lay_take(LayDone& d, int64_t now);
+    void lay_ask(int64_t now);
+    uint64_t cover_lay_want();
+    void cover_lay(int64_t now, uint64_t id);
+    void copy_tick(int64_t now);
+    void copy_cancel();
+    bool mask_lend();
+    void mask_home();
+    void content_mask_drop();
     bool saver_blur_ground() const;
     bool ground_soon(int64_t now) const;
     void ground_tick(int64_t now, bool show = false);
     void saver_ground_feed(bool show = false);
     bool saver_ground_latched() const;
+    bool ground_current() const;
     bool saver_blur_t16(NpParts& parts) const;
-    void land_saver();
+    void land_saver(int64_t keep = -1);
     void saver_text();
     int64_t saver_position() const;
     const Image* saver_art();
@@ -1522,7 +1563,8 @@ private:
     void draw_saver(int64_t now, Presenter& p);
     bool np_zooming(int64_t now) const;
     bool np_whole() const;
-    void np_source(int64_t now, bool all, uint32_t ground, bool line = false);
+    void np_source(int64_t now, bool all, uint32_t ground, bool line = false, bool status = false);
+    bool np_rest(int64_t now);
     bool saver_line(int64_t now);
     void vol_behind(int64_t now);
     struct SaverSrc : FrameSources {
@@ -1546,6 +1588,9 @@ private:
     void saver_run_mark(int64_t now);
     void np_zoom_ops(Frame& f, const NpParts& q, int64_t e);
     void wake_ops(Frame& f, int64_t now);
+    void saver_ground_ops(Frame& f, int64_t now, int fv = -1);
+    void wake_ground_ops(Frame& f, int64_t now);
+    void wake_ground_end(int64_t now);
     void saver_tail(Frame& f, int64_t now);
     void saver_show(Frame& f, Presenter& p, int64_t now, int64_t at);
     bool saver_np_ops(Frame& f, int64_t now);
@@ -2548,8 +2593,12 @@ private:
         NpParts from;
         fx from_scale = kOne, from_page = kOne;
         int64_t from_at = -1;
+        bool blur = false;
+        int ground_f = 256;
     };
     Wake wake_;
+    bool wake_ground_ = false;
+    uint64_t ground_laid_ = 0;
     SaverSrc saver_src_;
     Frame saver_fr_;
     int64_t np_out_at_ = -1, t16_prep_at_ = -1, saver_run_at_ = -1;
@@ -2563,6 +2612,7 @@ private:
 #endif
     int64_t np_src_at_ = -1, behind_sec_ = -1;
     int np_src_ = 0, behind_ = -1;
+    bool np_src_status_ = false;
     uint32_t np_src_ground_ = tok::color_bg, np_src_slices_ = 0, np_shifts_ = 0;
     uint32_t behind_passes_ = 0, behind_rows_ = 0;
     bool behind_again_ = false;
@@ -3181,10 +3231,23 @@ private:
     };
     mutable LinkMemo link_memo_;
     ArtService* bd_src_ = nullptr;
+    std::shared_ptr<Image> qp_loan_, a1_frame_, copy_dst_;
+    std::shared_ptr<const Image> cut_own_;
+    std::unique_ptr<Image> copy_own_;
+    std::shared_ptr<const Image> copy_src_, wake_sharp_, copy_bd_;
+    int copy_band_ = -1;
+    uint64_t lay_key_ = 0, a1_key_ = 0, lay_none_ = 0, lay_for_ = 0, start_had_ = 0, copy_key_ = 0;
+    uint64_t loan_cover_ = 0, cover_lay_none_ = 0;
+    const Image* lay_dst_ = nullptr;
+    uint8_t* lent_mask_ = nullptr;
+    uint32_t start_seq_ = 0, start_done_ = 0, sharp_gen_ = 0;
+    bool a1_ = false, wait_wake_ = false, loan_shown_ = false, a1_shown_ = false, cut_was_ = false;
+    int64_t photo_at_ = 0, photo_ms_ = kAheadReadMs, gone_at_ = -1;
     std::vector<std::pair<uint64_t, uint32_t>> bd_keys_;
     uint64_t bd_want_ = 0, bd_shown_ = 0;
     uint32_t bd_crc_ = 0, bd_shown_crc_ = 0, bd_track_ = kNone;
-    bool bd_phone_ = false, bd_dirty_ = false, bd_on_ = true, bd_ask_ = false, bd_cover_ = false;
+    bool bd_phone_ = false, bd_dirty_ = false, bd_on_ = true, bd_ask_ = false, bd_cover_ = false, bd_hold_ = false;
+    int64_t bd_room_at_ = -1, bd_room_ms_ = kAheadReadMs, lay_room_at_ = -1, lay_room_ms_ = kAheadReadMs;
     bool bd_view_ = false, bd_exit_view_ = false, cover_wait_ = false;
     uint64_t cover_want_ = 0, cover_asked_ = 0, cover_shown_ = 0, cover_fail_ = 0, cover_held_ = 0;
     uint64_t cover_key_ = 0, cover_pic_ = 0, cover_img_id_ = 0, cover_img_key_ = 0, cover_ask_key_ = 0;

@@ -134,7 +134,81 @@ public:
               const std::vector<std::string>& next, std::vector<WarmText>& out) const;
     void warm_shown(std::vector<WarmText>& out) const;
     static void warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmText>& out);
-    void set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now, bool cut = false);
+    void set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now, bool cut = false, int64_t at = -1);
+    void backdrop_from(int64_t at)
+    {
+        if (bd_ || bd_old_)
+            bd_fade_at_ = at;
+        bd_deferred_ = false;
+        dirty_ = true;
+    }
+    void land_backdrop(int64_t now)
+    {
+        if (bd_seen_ || !bd_ || handed_ || next_ || mix_ || bd_prev_)
+            return;
+        bd_seen_ = true;
+        bd_fade_at_ = now;
+        bd_deferred_ = false;
+        dirty_ = true;
+    }
+    void hand(std::shared_ptr<const Image> g, uint64_t key, bool blur, int64_t from)
+    {
+        handed_ = std::move(g);
+        handed_key_ = key;
+        handed_blur_ = blur;
+        handed_from_ = from;
+        handed_out_ = -1;
+        dirty_ = true;
+    }
+    void hand_next(std::shared_ptr<const Image> g, uint64_t key, int64_t at)
+    {
+        next_ = std::move(g);
+        next_key_ = key;
+        next_at_ = at;
+        next_out_ = false;
+        dirty_ = true;
+    }
+    void promote_next()
+    {
+        if (!next_ || next_out_) {
+            drop_next();
+            return;
+        }
+        handed_ = std::move(next_);
+        handed_key_ = next_key_;
+        handed_blur_ = false;
+        handed_from_ = -1;
+        handed_out_ = -1;
+        dirty_ = true;
+    }
+    void fade_handed(int64_t at)
+    {
+        if (!handed_ || handed_out_ >= 0)
+            return;
+        handed_out_ = at;
+        next_out_ = next_ != nullptr;
+        dirty_ = true;
+    }
+    void drop_next()
+    {
+        if (next_)
+            dirty_ = true;
+        next_.reset();
+    }
+    void drop_handed()
+    {
+        if (handed_ || next_)
+            dirty_ = true;
+        handed_.reset();
+        next_.reset();
+    }
+    bool handed() const { return handed_ != nullptr; }
+    uint64_t handed_key() const { return handed_ ? handed_key_ : 0; }
+    uint64_t next_key() const { return next_ ? next_key_ : 0; }
+    int64_t next_at() const { return next_ ? next_at_ : -1; }
+    const Image* next_image() const { return next_.get(); }
+    bool handed_blur() const { return handed_blur_; }
+    const Image* handed_image() const { return handed_.get(); }
     static void shade(Canvas& c, const fd::Backdrop& b, Rect clip = kScreen);
     static const int* backdrop_shade();
     const std::shared_ptr<const fd::Backdrop>& backdrop_ref() const { return bd_; }
@@ -143,12 +217,38 @@ public:
         bd_.reset();
         bd_old_.reset();
         bd_new_.reset();
+        handed_.reset();
+        next_.reset();
         bd_fade_at_ = -1;
+        bd_deferred_ = false;
         dirty_ = true;
     }
     void trim_backdrop(int64_t now)
     {
-        if (backdrop_fading(now) || (!bd_old_ && !bd_new_))
+        if (next_ && handed_ && !bd_ && !next_out_ && now - next_at_ >= (tok::motion_backdropFade >> kFxBits)) {
+            handed_ = std::move(next_);
+            handed_key_ = next_key_;
+            handed_blur_ = false;
+            handed_from_ = -1;
+            handed_out_ = -1;
+            dirty_ = true;
+        }
+        if (handed_ && handed_out_ >= 0 && now - handed_out_ >= (tok::motion_backdropFade >> kFxBits)) {
+            if (next_out_)
+                next_.reset();
+            handed_ = std::move(next_);
+            handed_key_ = next_key_;
+            handed_blur_ = false;
+            handed_from_ = handed_ ? next_at_ : -1;
+            handed_out_ = -1;
+            next_out_ = false;
+            dirty_ = true;
+        }
+        if (backdrop_fading(now))
+            return;
+        if (bd_)
+            handed_.reset();
+        if (!bd_old_ && !bd_new_)
             return;
         bd_old_.reset();
         bd_new_.reset();
@@ -164,9 +264,14 @@ public:
     void draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip = {});
     bool backdrop_dimmed(int64_t now) const { return backdrop(now).dim > 0; }
     int64_t backdrop_at() const { return bd_fade_at_; }
+    bool backdrop_deferred() const { return bd_deferred_; }
     bool backdrop_fading(int64_t now) const
     {
-        return (bd_ || bd_old_) && bd_fade_at_ >= 0 && now - bd_fade_at_ < (tok::motion_backdropFade >> kFxBits);
+        int64_t fade = tok::motion_backdropFade >> kFxBits;
+        return ((bd_ || bd_old_) && bd_fade_at_ >= 0 && now - bd_fade_at_ < fade) ||
+               (handed_ && !bd_ && handed_from_ >= 0 && now - handed_from_ < fade) ||
+               (handed_ && handed_out_ >= 0 && now - handed_out_ < fade) ||
+               (next_ && handed_ && !bd_ && now - next_at_ < fade);
     }
     Rect update(Canvas& c, int64_t now);
     bool stale(int64_t now);
@@ -404,8 +509,11 @@ private:
         int64_t up_at = -1, land_at = -1, landed_at = -1, shown_at = -1, cap = 0;
     };
     struct Backdrop {
-        int a = 0, old_a = 0, dim = 0;
-        bool operator==(const Backdrop& o) const { return a == o.a && old_a == o.old_a && dim == o.dim; }
+        int a = 0, old_a = 0, dim = 0, hand = 0;
+        bool operator==(const Backdrop& o) const
+        {
+            return a == o.a && old_a == o.old_a && dim == o.dim && hand == o.hand;
+        }
     };
     Shown current() const;
     void fill_later(Shown& s) const;
@@ -572,9 +680,14 @@ private:
     bool seeking_ = false, seek_dirty_ = false;
     std::shared_ptr<const fd::Backdrop> bd_;
     std::unique_ptr<Image> bd_old_, bd_new_;
+    std::shared_ptr<const Image> handed_, next_;
+    uint64_t handed_key_ = 0, next_key_ = 0;
+    int64_t next_at_ = -1;
+    bool handed_blur_ = false, next_out_ = false;
+    int64_t handed_from_ = -1, handed_out_ = -1;
     Backdrop bd_drawn_;
     int64_t bd_fade_at_ = -1;
-    bool land_next_ = false;
+    bool bd_deferred_ = false, land_next_ = false, bd_seen_ = true;
     Tween dim_;
     int64_t dim_back_ = -1;
     fx dim_at(int64_t now) const { return dim_.at(dim_back_ < 0 ? now : 2 * dim_back_ - now); }

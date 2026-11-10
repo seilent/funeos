@@ -15,6 +15,10 @@ void shade_backdrop(const ImageT<X888, Rot>& img, const SurfaceT<X888, Rot>& dst
                     const int* shade, uint32_t bg);
 void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<R565, Rows>& dst, uint8_t* mask, Rect clip,
                     const int* shade, uint32_t bg);
+void shade_backdrop(const ImageT<X888, Rot>& img, const SurfaceT<X888, Rot>& dst, Rect clip, const int* shade,
+                    uint32_t bg, int a);
+void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<R565, Rows>& dst, Rect clip, const int* shade,
+                    uint32_t bg, int a);
 
 template <class F, class L> struct BackdropProgramT {
     SurfaceT<F, L> copy{};
@@ -52,6 +56,23 @@ inline void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<X888, R
         kern::scrim_span(dst.row(y) + p.x0, s, bg, shade[y], n);
         if (mask)
             std::fill_n(mask + dst.index(p.x0, y), n, (uint8_t)255);
+    }
+}
+
+inline void shade_backdrop(const ImageT<X888, Rows>& img, const SurfaceT<X888, Rows>& dst, Rect clip, const int* shade,
+                           uint32_t bg, int a)
+{
+    prof::Scope ps(prof::Shade);
+    Rect p = clip.intersect(dst.rect());
+    if (p.empty() || img.w != dst.w || img.h != dst.h)
+        return;
+    int n = p.x1 - p.x0;
+    for (int y = p.y0; y < p.y1; y++) {
+        const uint32_t* s = img.mem.data() + img.index(p.x0, y);
+        uint32_t* d = dst.row(y) + p.x0;
+        int k = shade[y];
+        for (int i = 0; i < n; i++)
+            d[i] = blend_px(d[i], blend_px(s[i], bg, k), a);
     }
 }
 #endif

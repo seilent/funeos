@@ -267,6 +267,8 @@ struct GroundAsk {
     const int* shade = nullptr;
     uint32_t bg = 0;
     long need = 0;
+    uint64_t key = 0;
+    uint32_t crc = 0;
 };
 
 struct GroundDone {
@@ -275,8 +277,29 @@ struct GroundDone {
     std::shared_ptr<const Image> frame;
 };
 
+struct LayAsk {
+    uint64_t key = 0;
+    uint32_t crc = 0;
+    std::shared_ptr<Image> dst;
+    const int* shade = nullptr;
+    uint32_t bg = 0;
+    long need = 0;
+    int tw = 0, th = 0;
+};
+
+struct LayDone {
+    uint64_t key = 0;
+    uint32_t crc = 0;
+    bool ok = false, held = false, none = false, cancelled = false;
+    std::shared_ptr<Image> dst;
+};
+
 long cover_need_kb(int w, int h);
 long ground_need_kb(int w, int h, bool frame);
+long backdrop_need_kb(int w, int h);
+long fold_need_kb(int w, int h);
+long lay_need_kb();
+long lay_cover_kb();
 int cover_radius();
 
 class ArtService {
@@ -293,6 +316,7 @@ public:
     void ahead(const std::vector<AheadJob>& set);
     void ahead_suspend(bool on);
     void hold_decodes(bool on);
+    void hold_sync(bool on);
     bool decodes_held() const { return decode_hold_.load(); }
     bool visible_idle() const { return visible_idle_.load(); }
     bool ahead_running() const { return ahead_run_.load(); }
@@ -399,6 +423,16 @@ public:
     void ground(GroundAsk a);
     bool take_ground(GroundDone& out);
     uint32_t grounds_built() const { return grounds_built_.load(); }
+    void lay(LayAsk a);
+    bool take_lay(LayDone& out);
+    bool lay_busy(const Image* dst);
+    size_t lay_peak() const { return lay_peak_.load(); }
+    size_t lay_render_peak() const { return lay_render_peak_.load(); }
+    size_t lay_render_bytes() const { return lay_render_bytes_.load(); }
+    size_t fly_bytes() const { return fly_bytes_.load(); }
+    void done_parts(std::vector<std::pair<const void*, size_t>>& out);
+    uint32_t lays_done() const { return lays_.load(); }
+    long lay_render_kb() const;
     void set_cover_mem(std::function<bool(long&, long&)> f, long gate_kb = board::kMem.gate_total_kb)
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -471,6 +505,7 @@ private:
     };
     void run();
     bool queue(const ArtSource& s, int px, const ArtSource* alt, bool first, bool pane);
+    void sync_park(const Job& j);
     void work(const Job& j, bool fill = false, bool first = false, bool ahead = false);
     bool serve_write(const ArtSource& src, const Job& j, bool fill, bool first, bool ahead);
     void run_write(ThumbWrite& w);
@@ -526,6 +561,12 @@ private:
     void cover_job(CoverAsk& a);
     bool tile_ground(GroundAsk& a, std::shared_ptr<const Image>& out, size_t& peak);
     void ground_job(GroundAsk& a);
+    enum class RowCode { Ok, None, Failed, Held, Cut };
+    RowCode photo_rows(uint64_t key, uint32_t crc, const std::function<bool(int, const uint32_t*)>& row, bool render,
+                       size_t& heap);
+    static bool lay_render_cut(void* p);
+    void lay_job(LayAsk& a);
+    void lay_post(LayDone d);
     void queue_render(uint64_t key);
     PushCode floor_gate(uint64_t key, uint64_t need);
     int64_t art_free();
@@ -583,6 +624,10 @@ private:
     std::atomic<uint32_t> renders_done_{0};
     std::atomic<bool> bt_play_{false};
     std::atomic<bool> decode_hold_{false};
+    std::deque<Job> sync_held_;
+    uint64_t sync_bd_ = 0;
+    uint32_t sync_bd_crc_ = 0;
+    bool sync_hold_ = false;
     int64_t art_free_ = -1;
     bool floor_due_ = false, sweep_due_ = false, failed_clear_ = false, bd_yield_ = false, evicted_ = false;
     CutWhy cut_why_ = CutWhy::None;
@@ -614,6 +659,15 @@ private:
     bool ground_pending_ = false;
     std::deque<GroundDone> ground_done_;
     std::atomic<uint32_t> grounds_built_{0};
+    LayAsk lay_ask_, sync_lay_;
+    bool lay_pending_ = false;
+    const Image* lay_fly_ = nullptr;
+    std::atomic<bool> lay_cut_{false};
+    std::deque<LayDone> lay_done_;
+    std::atomic<size_t> lay_peak_{0}, lay_render_peak_{0}, lay_render_bytes_{0}, fly_bytes_{0};
+    int lay_polls_ = 0;
+    bool lay_yield_ = false;
+    std::atomic<uint32_t> lays_{0};
     std::deque<LrcJob> lrcs_;
     std::deque<LrcDone> lrc_done_;
     std::atomic<uint32_t> lyric_jobs_{0}, lyric_done_{0};

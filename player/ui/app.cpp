@@ -307,6 +307,50 @@ template <class B> void mask_drop(B& l)
         std::vector<uint8_t>().swap(l.mask);
 }
 
+static_assert(!board::kSaverGroundCut || !board::kMem.ledger, "the loan moves layer pixels into an image");
+
+template <class B> auto& pix_of(B& l)
+{
+    if constexpr (board::kMipPan)
+        return l.buf.pix;
+    else
+        return l.pix;
+}
+
+template <class A, class B> void pix_move(A& from, B& to)
+{
+    if constexpr (std::is_same_v<A, B>) {
+        to.swap(from);
+        A().swap(from);
+    }
+}
+
+template <class B> bool mask_take(B& to, B& from, bool copy)
+{
+    if constexpr (board::kMipPan) {
+        size_t n = (size_t)kPortraitW * kPortraitH;
+        if (from.mask.size() != n || (copy && to.mask.size() != n))
+            return false;
+        if (copy)
+            std::copy(to.mask.begin(), to.mask.end(), from.mask.begin());
+        else
+            std::fill(from.mask.begin(), from.mask.end(), (uint8_t)0);
+        to.mask.swap(from.mask);
+        std::vector<uint8_t>().swap(from.mask);
+        return true;
+    } else {
+        return false;
+    }
+}
+
+template <class B> void mask_back(B& from, B& to)
+{
+    if constexpr (board::kMipPan) {
+        to.mask.swap(from.mask);
+        std::vector<uint8_t>().swap(from.mask);
+    }
+}
+
 template <class B, class Fn> void with_mask(B& l, Fn f)
 {
     if constexpr (board::kMipPan)
@@ -778,6 +822,12 @@ bool App::pan_layers(bool front, int64_t now)
     if (landscape() || phase_ != Phase::Home || over_ != Over::None || pan_moving_ || pan_drag_ ||
         front == qp_front_ || (front && !prefs().quickplay))
         return false;
+    if (board::kSaverGroundCut && saver_.visible(now) && !saver_.shown()) {
+        land_saver(-1);
+        full_redraw();
+    }
+    if (!qp_back())
+        return false;
     pan_begun_ = now;
 #ifdef FD_BOARD_A105
     pan_step_ = false;
@@ -1013,6 +1063,8 @@ void App::shot_pan_qp_at(int64_t at, bool presses)
 {
     Scope scope(Fit::Std, "home");
     if constexpr (board::kMipPan) {
+        if (!qp_back())
+            return;
         fonts_.begin_frame(-1);
         {
             Canvas c = layer_canvas(qp_layer());
@@ -1062,7 +1114,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
         Surface s = l.surface();
         return put(name, s.px, (size_t)kPortraitW * kPortraitH * sizeof(*s.px));
     };
-    bool ok = pixels("qp.raw", qp_layer()) && pixels("menu.raw", layer_[1]);
+    bool ok = qp_back() && pixels("qp.raw", qp_layer()) && pixels("menu.raw", layer_[1]);
     if (uint8_t* m = mask_of(qp_layer()))
         ok = ok && put("qp.mask", m, (size_t)kPortraitW * kPortraitH);
     if (uint8_t* m = mask_of(layer_[1]))
@@ -1327,9 +1379,9 @@ void App::pan_retarget(bool front, int64_t now)
 
 const uint8_t* App::menu_mask() { return mask_of(layer_[1]); }
 
-const uint8_t* App::qp_mask() { return mask_of(qp_layer()); }
+const uint8_t* App::qp_mask() { return qp_back() ? mask_of(qp_layer()) : nullptr; }
 
-const uint8_t* App::shot_qp_mask() { return mask_of(qp_layer()); }
+const uint8_t* App::shot_qp_mask() { return qp_back() ? mask_of(qp_layer()) : nullptr; }
 
 Rect App::watermark_rect() const
 {
@@ -1551,6 +1603,8 @@ bool App::prebuild_due(int64_t now) const
         pan_moving_ || pan_drag_ || finger_ || off_ || saver_.shown() || lock_shown_ || !prefs().quickplay ||
         home_moving(now))
         return false;
+    if (board::kSaverGroundCut && (saver_.visible(now) || exit_live() || (bd_src_ && bd_src_->lay_busy(nullptr))))
+        return false;
     bool qp = (!qp_ready(!qp_front_) || (qpb_.ok && qpb_.rev != tiles_.rev())) && !qp_.scrolling();
     if (qp_front_)
         return (!menu_stale_ && !menu_level_ok_) || qp;
@@ -1598,6 +1652,8 @@ const char* App::qp_miss(bool active) const
 void App::prebuild_qp(int64_t now, bool active)
 {
     if constexpr (board::kMipPan) {
+        if (!qp_back())
+            return;
         int64_t a = prof::mono_ns();
         fonts_.begin_frame(-1);
         {
@@ -6802,12 +6858,13 @@ bool App::saver_line(int64_t now)
 
 bool App::np_whole() const { return np_src_ >= std::max(1, tok::motion_npSlices >> kFxBits); }
 
-void App::np_source(int64_t now, bool all, uint32_t ground, bool line)
+void App::np_source(int64_t now, bool all, uint32_t ground, bool line, bool status)
 {
     int n = std::max(1, tok::motion_npSlices >> kFxBits);
     int k = all ? n : std::min(n, np_src_ + std::max(1, tok::motion_npPace >> kFxBits));
     NpParts q;
-    q.status = 0;
+    q.status = status ? 256 : 0;
+    np_src_status_ = status;
     if (line && saver_.lyric_scene()) {
         if (np_src_ == 0)
             saver_line(now);
@@ -7066,7 +7123,47 @@ void App::wake_land()
 {
     wake_.t0 = -1;
     np_src_ = 0;
+    wake_ground_end(now_);
     full_redraw();
+}
+
+void App::wake_ground_end(int64_t now)
+{
+    bool kept = wake_ground_ && saver_.laid_ground();
+    bool blur = saver_.laid_frame() && saver_.laid_frame() != qp_loan_.get();
+    int64_t from = kept ? saver_.leg_from(now) : -1;
+    bool deferred = np_.backdrop_deferred();
+    if (deferred)
+        np_.backdrop_from(now);
+    if (board::kSaverGroundCut && kept && !np_.backdrop_ref()) {
+        std::shared_ptr<const Image> g = wake_sharp_ ? wake_sharp_ : saver_.take_ground();
+        uint64_t key = wake_sharp_ ? lay_key_ : ground_laid_;
+        bool loan = g && g.get() == qp_loan_.get();
+        if (!loan || a1_ || lay_key_ == want_photo()) {
+            np_.hand(g, key, blur && !wake_sharp_, from);
+            if (gone_at_ >= 0)
+                np_.fade_handed(gone_at_);
+            loan_shown_ = loan_shown_ || loan;
+        }
+    } else if (from >= 0 && !deferred) {
+        np_.backdrop_from(from);
+    }
+    if constexpr (board::kSaverGroundCut) {
+        std::shared_ptr<const Image> n = new_photo();
+        if (a1_ && n && np_.handed() && n.get() != np_.handed_image()) {
+            np_.hand_next(n, want_photo(), now);
+            a1_ = false;
+        } else if (n && !np_.backdrop_ref() && !np_.handed()) {
+            np_.hand(n, want_photo(), false, now);
+            a1_ = false;
+        }
+        loan_shown_ = loan_shown_ || (n && n == qp_loan_);
+        a1_shown_ = a1_shown_ || (n && n == a1_frame_);
+        wake_sharp_.reset();
+        wait_wake_ = false;
+    }
+    saver_.release_ground();
+    wake_ground_ = t16_bd_ = false;
 }
 
 bool App::wake_input(const Event& e)
@@ -7084,13 +7181,46 @@ bool App::wake_input(const Event& e)
 void App::np_mask(bool on)
 {
     if constexpr (!board::kMoveMaskResident) {
-        if (on && mask_size(content_) == 0)
+        if (on && mask_size(content_) == 0 && !mask_lend()) {
             mask_alloc(content_);
             content_gen_++;
         } else if (!on && !move_.live() && mask_size(content_) != 0) {
-            mask_drop(content_);
+            content_mask_drop();
         }
     }
+}
+
+bool App::mask_lend()
+{
+    bool live = saver_.start_at() >= 0 || a1_ || exit_live();
+    if (!board::kSaverGroundCut || lent_mask_ || !live || !qp_cold() || !mask_take(content_, qpl_, false))
+        return false;
+    content_gen_++;
+    lent_mask_ = mask_of(content_);
+    np_src_ = 0;
+    qpb_.ok = false;
+    return true;
+}
+
+void App::mask_home()
+{
+    if (!lent_mask_)
+        return;
+    if (mask_of(content_) == lent_mask_) {
+        mask_back(content_, qpl_);
+        content_gen_++;
+    }
+    lent_mask_ = nullptr;
+    np_src_ = 0;
+}
+
+void App::content_mask_drop()
+{
+    if (lent_mask_)
+        mask_home();
+    else
+        mask_drop(content_);
+    content_gen_++;
 }
 
 void App::saver_run_line(int64_t now)
@@ -7176,7 +7306,7 @@ void App::t16_backdrop(int64_t now)
 
 bool App::t16_bd_live() const
 {
-    return t16_bd_ && t16_bd_gen_ == layer1_gen_ && t16_bd_img_ == np_.backdrop_image();
+    return t16_bd_ && t16_bd_gen_ == layer1_gen_ && (t16_at_ < 0 || t16_bd_img_ == np_.backdrop_image());
 }
 
 void App::np_out_prep(int64_t now)
@@ -7290,6 +7420,39 @@ void App::wake_ops(Frame& f, int64_t now)
     }
 }
 
+void App::saver_ground_ops(Frame& f, int64_t now, int fv)
+{
+    if (!saver_.laid_ground())
+        return;
+    bool pair = saver_.paired(), sharp = (fv >= 0 && !pair) || saver_.ramped();
+    int a1 = 0, a2 = 0;
+    saver_.pair_a(now, a1, a2, fv);
+    if (a1 > 0)
+        if (Op* o = f.add(OpKind::Quad, sharp ? kSaverOpBackdrop : kSaverOpGround)) {
+            o->layer = sharp ? kSvBackdrop : kSvGround;
+            o->src = kScreen;
+            o->a = a1;
+        }
+    if ((pair || sharp) && a2 > 0)
+        if (Op* o = f.add(OpKind::Quad, kSaverOpFrame)) {
+            o->layer = kSvFrame;
+            o->src = kScreen;
+            o->a = a2;
+        }
+}
+
+void App::wake_ground_ops(Frame& f, int64_t now)
+{
+    if (!wake_ground_ || saver_.ground_a(now) <= 0)
+        return;
+    if (!wake_.blur || (!saver_.paired() && !t16_bd_ && !wake_sharp_)) {
+        saver_ground_ops(f, now);
+        return;
+    }
+    int fv = std::clamp(std::min(wake_.ground_f, 256 - wake_alpha(NowPlaying::kWakeArt, now)), 0, 256);
+    saver_ground_ops(f, now, fv);
+}
+
 void App::saver_tail(Frame& f, int64_t now)
 {
     if (!toast_.visible(now))
@@ -7371,8 +7534,10 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
         r.oy = app->mv_.np_ring.y0;
         return true;
     case kSvGround:
+        r.gen = app->saver_.ground_gen();
         return image(app->saver_.laid_ground());
     case kSvFrame:
+        r.gen = app->saver_.ground_gen();
         return image(app->saver_.laid_frame());
     case kSvSaver:
         r.s = app->layer_[1].surface();
@@ -7381,6 +7546,13 @@ bool App::SaverSrc::layer(uint16_t id, LayerRef& r) const
         r.fmt = LayerFmt::Masked;
         return r.mask != nullptr;
     case kSvBackdrop:
+        if constexpr (board::kSaverGroundCut) {
+            const Image* g = app->wake_sharp_ ? app->wake_sharp_.get() : app->saver_.ramp_image();
+            if (g && image(g)) {
+                r.gen = g == app->wake_sharp_.get() ? app->sharp_gen_ : app->saver_.ramp_gen() | 0x80000000u;
+                return true;
+            }
+        }
         if (!app->t16_bd_live())
             return false;
         r.s = app->layer_[1].surface();
@@ -7452,6 +7624,7 @@ bool App::draw_wake(int64_t now, Presenter& p)
     Frame& f = saver_fr_;
     f.reset(tok::color_bg, "wake", (int)phase_, (int)over_, kFrameFull);
     f.damage = kScreen;
+    wake_ground_ops(f, now);
     wake_ops(f, now);
     saver_tail(f, now);
     saver_show(f, p, now, now);
@@ -7460,16 +7633,34 @@ bool App::draw_wake(int64_t now, Presenter& p)
 
 bool App::saver_np_ops(Frame& f, int64_t now)
 {
-    bool out = saver_.stage(now) == Saver::Stage::Out;
-    if (!saver_.np_shown(now) || (!out && !np_zooming(now)))
+    Saver::Stage st = saver_.stage(now);
+    bool out = st == Saver::Stage::Out, black = st == Saver::Stage::Black;
+    if (!black && (!saver_.np_shown(now) || (!out && !np_zooming(now) && !np_rest(now))))
         return false;
-    f.reset(tok::color_black, "saver-np", (int)phase_, (int)over_, kFrameFull);
+    f.reset(saver_.laid_ground() ? tok::color_bg : tok::color_black, black ? "saver-black" : "saver-np", (int)phase_,
+            (int)over_, kFrameFull);
     f.damage = kScreen;
-    if (out) {
+    if (out)
         np_out_layer(now);
+    saver_ground_ops(f, now);
+    if (out)
         np_zoom_ops(f, saver_.np_parts(now), now - saver_.out_at());
-    } else {
+    else if (!black)
         wake_ops(f, now);
+    return true;
+}
+
+bool App::np_rest(int64_t now)
+{
+    int64_t z = saver_.np_zoom();
+    if (move_.live() || over_ == Over::Volume || std::strcmp(tok::motion_npWakeZoom, "zoom") != 0 || z < 0 ||
+        now < std::max(z, saver_.from_scale() > 0 ? saver_.from_at() : (int64_t)-1) + ms(tok::motion_npWake))
+        return false;
+    np_mask(true);
+    if (!np_whole() || np_src_at_ != saver_.start_at() || !np_src_status_ || mask_size(content_) == 0 ||
+        np_.dirty() || np_.animating(now)) {
+        np_src_ = 0;
+        np_source(now, true, tok::color_black, true, true);
     }
     return true;
 }
@@ -7478,7 +7669,7 @@ bool App::saver_np_frame(int64_t now, Presenter& p)
 {
     saver_.step(now);
     Frame& f = saver_fr_;
-    if (!saver_np_ops(f, now))
+    if ((saver_.stage(now) == Saver::Stage::Black && !saver_.stale(now, false)) || !saver_np_ops(f, now))
         return false;
     saver_tail(f, now);
     saver_show(f, p, now, now);
@@ -7578,7 +7769,9 @@ void App::hide_saver(int64_t now, Hide h)
         wake_land();
     if (!saver_.shown())
         return;
+    saver_cover_show(now);
     int64_t t16 = t16_at_;
+    bool bd_live = t16_bd_ && t16_bd_gen_ == layer1_gen_;
     t16_at_ = -1;
     t16_bd_ = np_restart_ = false;
     saver_run_line(now);
@@ -7613,6 +7806,14 @@ void App::hide_saver(int64_t now, Hide h)
                                    w.from_at >= 0 ? w.from_at + ms(tok::motion_npWake) : (int64_t)-1);
             if (!kept || (w.stage == Saver::Stage::Hold && now >= end))
                 h = Hide::Land;
+            if (board::kSaverGroundCut && h == Hide::Land && ground_laid_ && saver_.laid_ground() &&
+                !np_.backdrop_ref() && !np_.handed()) {
+                const Image* l = saver_.laid_ground();
+                bool loan = l == qp_loan_.get();
+                int64_t from = saver_.leg_from(now);
+                np_.hand(saver_.take_ground(), ground_laid_, false, from);
+                loan_shown_ = loan_shown_ || loan;
+            }
         } else {
             np_src_ = 0;
             if (w.stage == Saver::Stage::Out) {
@@ -7622,15 +7823,28 @@ void App::hide_saver(int64_t now, Hide h)
                 w.zoom_at = -1;
             }
         }
-        if (h == Hide::Wake)
+        if (h == Hide::Wake) {
+            bool blur = saver_blur_ground() && ground_fail_ != ground_photo();
+            wake_ground_ = board::kSaverGroundCut ? ground_laid_ != 0 && saver_.laid_ground()
+                                                  : ground_photo() && saver_ground_latched();
+            w.blur = !board::kSaverGroundCut && blur && wake_ground_ && saver_.laid_frame();
+            if (t16 >= 0)
+                w.ground_f = 256 - Saver::t16_parts(now - t16).content;
+            else if (saver_.paired())
+                w.ground_f = saver_.pair_f(now);
+            if (w.blur && !saver_.paired() && bd_live)
+                t16_bd_ = true;
+            else if (w.blur && !saver_.paired())
+                t16_backdrop(now);
             wake_ = w;
+        }
     }
     if (h == Hide::Fade) {
         saver_.hide(now);
         saver_cover_drop();
         np_src_ = 0;
     } else {
-        land_saver();
+        land_saver(h == Hide::Wake && wake_ground_ ? now : -1);
     }
     log_info("funeos: saver hide icons %zu of %zu, warm idle %zu, warm queued %d, font copy %d\n", icon_at_,
              icons_.size(), warm_idle_.size(), fonts_.warm_queued(), fonts_.copying());
@@ -7653,20 +7867,48 @@ void App::saver_cover_drop()
     }
 }
 
-void App::land_saver()
+void App::saver_cover_show(int64_t now)
 {
+    if (saver_.shown() && cover_want_ && cover_view() && cover_img_ && cover_img_id_ == cover_want_ &&
+        cover_shown_ != cover_want_)
+        show_cover(cover_img_, cover_want_, now);
+}
+
+void App::land_saver(int64_t keep)
+{
+    saver_cover_show(now_);
     bool was = saver_.visible(now_);
     if (was)
         np_.unidle(now_);
-    saver_.land();
+    if (keep >= 0) {
+        saver_.land_lanes(keep);
+    } else {
+        int64_t from = saver_.leg_from(now_);
+        if (from >= 0 && ground_photo() && saver_ground_latched())
+            np_.backdrop_from(from);
+        saver_.land();
+        wake_ground_ = false;
+    }
     if (was)
         saver_cover_drop();
-    saver_restore();
+    if (keep < 0)
+        saver_restore();
 }
 
-void App::saver_start(int64_t now)
+void App::saver_start(int64_t now, bool local)
 {
-    saver_.track_start(now);
+    if constexpr (board::kSaverGroundCut) {
+        copy_cancel();
+        if (local) {
+            start_seq_++;
+            start_had_ = ground_laid_ ? ground_laid_ : lay_key_;
+            Saver::Stage st = saver_.stage(now);
+            bool scene = st == Saver::Stage::Scene || st == Saver::Stage::Whoosh || st == Saver::Stage::Gap;
+            if (saver_.shown() && scene && !saver_.cut_pending() && saver_.laid_ground() != saver_.laid_frame())
+                cut_own_ = saver_.take_own();
+        }
+    }
+    saver_.track_start(now, board::kSaverGroundCut && local);
     if (saver_.start_at() >= 0 && saver_.light_at() < 0)
         np_src_ = 0;
     if (saver_.start_at() >= 0 && saver_.light_at() >= 0 && saver_.from_at() == now) {
@@ -7676,7 +7918,15 @@ void App::saver_start(int64_t now)
     if constexpr (board::kSaverGroundCut) {
         if (saver_.start_at() >= 0 || saver_.cut_pending()) {
             saver_drop();
+            cover_drop();
             saver_ask_at_ = now + Saver::kAskHoldMs;
+            ground_laid_ = 0;
+        } else if (!saver_.shown() && (wake_.t0 >= 0 || np_.handed())) {
+            saver_.release_ground();
+            wake_ground_ = false;
+            saver_drop();
+            saver_ask_at_ = now + Saver::kAskHoldMs;
+            ground_laid_ = 0;
         } else if (saver_.shown()) {
             saver_restore();
         }
@@ -7696,7 +7946,8 @@ void App::saver_drop()
 
 void App::saver_restore()
 {
-    saver_ask_at_ = -1;
+    if (saver_ask_at_ <= now_)
+        saver_ask_at_ = -1;
     if (!std::exchange(saver_dropped_, false))
         return;
     bd_ask_ = true;
@@ -7711,6 +7962,383 @@ uint64_t App::ground_photo() const
 
 bool App::saver_blur_ground() const { return prefs().saver_blur && ground_photo(); }
 
+uint64_t App::shown_photo() const
+{
+    uint64_t g = ground_photo();
+    return g ? g : lay_key_;
+}
+
+bool App::loan_consumer() const
+{
+    if (saver_.shown() || exit_live())
+        return true;
+    if (phase_ != Phase::Np && phase_ != Phase::NpEnter)
+        return false;
+    const Image* h = np_.handed_image();
+    return a1_ || np_.next_image() || (h && (h == qp_loan_.get() || h == a1_frame_.get()));
+}
+
+bool App::start_waits_wake(int64_t now) const
+{
+    bool scene = wake_.stage == Saver::Stage::Scene || wake_.stage == Saver::Stage::Whoosh ||
+                 wake_.stage == Saver::Stage::Gap;
+    return wake_.t0 >= 0 && wake_.blur && scene;
+}
+
+bool App::photo_held(uint64_t id) const
+{
+    return id && (lay_key_ == id || a1_key_ == id || np_.handed_key() == id ||
+                  (ground_laid_ == id && saver_.laid_ground() && saver_.laid_ground() != qp_loan_.get()));
+}
+
+bool App::lay_wanted() const { return want_photo() && !phone_track() && lay_none_ != want_photo(); }
+
+std::shared_ptr<Image> App::loan_new()
+{
+    auto img = std::make_shared<Image>();
+    img->w = kPortraitW;
+    img->h = kPortraitH;
+    if (qp_loan_)
+        pix_move(qp_loan_->mem, img->mem);
+    else
+        pix_move(pix_of(qpl_), img->mem);
+    qp_loan_ = img;
+    qpb_.ok = false;
+    lay_key_ = loan_cover_ = 0;
+    loan_shown_ = false;
+    return img;
+}
+
+std::shared_ptr<const Image> App::new_photo() const
+{
+    uint64_t want = want_photo();
+    if (want && a1_key_ == want && a1_frame_)
+        return a1_frame_;
+    if (want && lay_key_ == want && qp_loan_)
+        return qp_loan_;
+    return nullptr;
+}
+
+bool App::qp_cold() const { return qp_stale() || qp_miss(!qp_front_) != nullptr; }
+
+const void* App::qp_pix_data()
+{
+    return qp_loan_ ? (const void*)qp_loan_->mem.data() : (const void*)pix_of(qpl_).data();
+}
+
+const void* App::content_mask_data() { return mask_of(content_); }
+
+bool App::qp_back()
+{
+    if constexpr (!board::kSaverGroundCut) {
+        return true;
+    } else {
+        bool live = exit_live();
+        bool np = phase_ == Phase::Np || phase_ == Phase::NpEnter || phase_ == Phase::NpExit;
+        const Image* l = qp_loan_.get();
+        if (l && !np && (np_.handed_image() == l || np_.next_image() == l))
+            np_.drop_handed();
+        if (l && !live && !saver_.visible(now_) && (saver_.laid_frame() == l || saver_.ramp_image() == l))
+            saver_.release_ground();
+        if (!live)
+            wake_sharp_.reset();
+        if (qp_loan_) {
+            if (copy_src_ == qp_loan_ || copy_dst_ == qp_loan_ || qp_loan_.use_count() > 1 ||
+                (bd_src_ && bd_src_->lay_busy(l)))
+                return false;
+            pix_move(qp_loan_->mem, pix_of(qpl_));
+            qp_loan_.reset();
+            lay_key_ = loan_cover_ = 0;
+            loan_shown_ = false;
+            qpb_.ok = false;
+        }
+        if (lent_mask_ && phase_ == Phase::Home && !move_.live() && !saver_.visible(now_) && !np_mask_due(now_))
+            mask_home();
+        return !lent_mask_;
+    }
+}
+
+void App::copy_cancel()
+{
+    if (copy_dst_ && copy_dst_ == qp_loan_)
+        lay_key_ = 0;
+    copy_own_.reset();
+    copy_src_.reset();
+    copy_bd_.reset();
+    copy_dst_.reset();
+    copy_band_ = -1;
+    copy_key_ = 0;
+}
+
+void App::copy_tick(int64_t now)
+{
+    int n = std::max(1, tok::motion_npSlices >> kFxBits);
+    size_t px = (size_t)kPortraitW * kPortraitH;
+    if (copy_dst_ && copy_bd_ && copy_band_ >= 0) {
+        size_t a = px * copy_band_ / n, b = px * (copy_band_ + 1) / n;
+        if (copy_bd_->mem.size() == px)
+            std::copy(copy_bd_->mem.data() + a, copy_bd_->mem.data() + b, copy_dst_->mem.data() + a);
+        else
+            std::fill(copy_dst_->mem.data() + a, copy_dst_->mem.data() + b, LiveF::pack(tok::color_bg));
+        if (++copy_band_ < n)
+            return;
+        uint64_t key = copy_key_;
+        copy_cancel();
+        lay_key_ = key;
+        return;
+    }
+    if (copy_own_ && copy_src_ && copy_band_ >= 0) {
+        size_t a = px * copy_band_ / n, b = px * (copy_band_ + 1) / n;
+        std::copy(copy_src_->mem.data() + a, copy_src_->mem.data() + b, copy_own_->mem.data() + a);
+        if (++copy_band_ < n)
+            return;
+        std::unique_ptr<Image> own = std::move(copy_own_);
+        uint64_t key = copy_key_;
+        copy_cancel();
+        if (saver_.laid_frame() != qp_loan_.get())
+            return;
+        saver_.own_ground(std::move(own));
+        ground_laid_ = key;
+        lay_key_ = 0;
+        qp_back();
+        return;
+    }
+    bool due = !prefs().saver_blur && qp_loan_ && lay_key_ && saver_.shown() &&
+               saver_.laid_frame() == qp_loan_.get() && saver_ask_at_ <= now && now >= photo_at_;
+    if (!due || copy_own_)
+        return;
+    if (!cover_room(now, "ground copy", lay_key_, (long)((px * sizeof(Pix)) >> 10), nullptr)) {
+        photo_ms_ = std::min(photo_ms_ * 2, kAheadBackoffMs);
+        photo_at_ = now + photo_ms_;
+        return;
+    }
+    photo_ms_ = kAheadReadMs;
+    copy_own_ = screen_frame();
+    copy_src_ = qp_loan_;
+    copy_key_ = lay_key_;
+    copy_band_ = 0;
+}
+
+void App::lay_take(LayDone& d, int64_t now)
+{
+    uint64_t id = d.key ^ (uint64_t)d.crc << 32;
+    bool loan = d.dst && d.dst == qp_loan_;
+    if (d.dst.get() == lay_dst_)
+        lay_dst_ = nullptr;
+    if (!want_photo() && id && id == cover_lay_want()) {
+        if (d.ok && loan) {
+            loan_cover_ = id;
+            ground_laid_ = 0;
+            photo_ms_ = kAheadReadMs;
+        } else if (d.held) {
+            photo_ms_ = std::min(photo_ms_ * 2, kAheadBackoffMs);
+            photo_at_ = now + photo_ms_;
+        } else if (!d.ok && !d.cancelled) {
+            cover_lay_none_ = id;
+        }
+        return;
+    }
+    if (!d.ok) {
+        if (!d.held && !d.cancelled && id == want_photo())
+            lay_none_ = id;
+        if (d.held) {
+            photo_ms_ = std::min(photo_ms_ * 2, kAheadBackoffMs);
+            photo_at_ = now + photo_ms_;
+        }
+        return;
+    }
+    if (id != want_photo()) {
+        if (!loan && d.dst == a1_frame_ && a1_key_ != want_photo())
+            a1_key_ = 0;
+        return;
+    }
+    photo_ms_ = kAheadReadMs;
+    if (loan) {
+        lay_key_ = id;
+    } else {
+        a1_frame_ = d.dst;
+        a1_key_ = id;
+    }
+    std::shared_ptr<const Image> img = d.dst;
+    if (exit_live())
+        return;
+    if (saver_.shown()) {
+        ground_laid_ = id;
+        return;
+    }
+    if (phase_ == Phase::Np && a1_ && np_.handed()) {
+        np_.hand_next(img, id, now);
+        a1_ = false;
+    } else if (phase_ == Phase::Np && !np_.backdrop_ref() && !np_.handed()) {
+        np_.hand(img, id, false, now);
+        a1_ = false;
+    } else if (!loan) {
+        a1_frame_.reset();
+        a1_key_ = 0;
+        return;
+    } else {
+        return;
+    }
+    loan_shown_ = loan_shown_ || loan;
+    a1_shown_ = a1_shown_ || !loan;
+}
+
+void App::lay_ask(int64_t now)
+{
+    uint64_t want = want_photo(), cover = want ? 0 : cover_lay_want();
+    bool consumer = loan_consumer();
+    if (lay_dst_ && (!consumer || lay_for_ != (want ? want : cover))) {
+        bd_src_->lay(LayAsk{});
+        return;
+    }
+    if (cover) {
+        cover_lay(now, cover);
+        return;
+    }
+    if (lay_dst_ || !want || !consumer || bd_hold_ || phone_track() || lay_none_ == want || wait_wake_ ||
+        photo_held(want) || copy_dst_ || copy_own_ || now < photo_at_ || (np_.backdrop_ref() && ground_current()))
+        return;
+    bool free = qp_loan_ ? qp_loan_.use_count() == 1 && !bd_src_->lay_busy(qp_loan_.get())
+                         : pix_of(qpl_).size() == (size_t)kPortraitW * kPortraitH;
+    std::shared_ptr<Image> dst;
+    if (free) {
+        if (!cover_room(now, "lay", want, lay_need_kb(), nullptr)) {
+            photo_ms_ = std::min(photo_ms_ * 2, kAheadBackoffMs);
+            photo_at_ = now + photo_ms_;
+            return;
+        }
+        dst = loan_new();
+    } else if (a1_) {
+        bool reuse = a1_frame_ && a1_frame_.use_count() == 1 && a1_key_ != want;
+        long frame = (long)(((size_t)kPortraitW * kPortraitH * sizeof(Pix)) >> 10);
+        long need = reuse ? lay_need_kb() : lay_need_kb() + frame;
+        if (!cover_room(now, "lay", want, need, nullptr)) {
+            photo_ms_ = std::min(photo_ms_ * 2, kAheadBackoffMs);
+            photo_at_ = now + photo_ms_;
+            return;
+        }
+        if (!reuse)
+            a1_frame_ = std::shared_ptr<Image>(screen_frame());
+        a1_key_ = 0;
+        a1_shown_ = false;
+        dst = a1_frame_;
+    } else {
+        return;
+    }
+    LayAsk a;
+    a.key = bd_want_;
+    a.crc = bd_crc_;
+    a.dst = dst;
+    a.shade = NowPlaying::backdrop_shade();
+    a.bg = tok::color_bg;
+    a.need = lay_need_kb();
+    lay_dst_ = dst.get();
+    lay_for_ = want;
+    bd_src_->lay(std::move(a));
+}
+
+uint64_t App::cover_lay_want()
+{
+    if (!board::kSaverGroundCut || !saver_.shown() || saver_ask_at_ <= now_ || bd_want_ || !player_ ||
+        phone_track() || np_.backdrop_ref() || (saver_.start_at() < 0 && !saver_.cut_pending()))
+        return 0;
+    const Image* tile = nullptr;
+    uint64_t key = 0;
+    if (tiles_.cover(player_->track(), std_px(tok::npArt), true, tile, key) != CoverTile::Ready)
+        return 0;
+    if (tile != cover_tile_ || key != cover_key_) {
+        cover_tile_ = tile;
+        cover_key_ = key;
+        uint64_t c = crc32(tile->mem.data(), tile->mem.size() * sizeof(Pix));
+        cover_pic_ = c << 32 | (uint32_t)tile->w << 16 | (uint32_t)tile->h;
+    }
+    return cover_pic_;
+}
+
+void App::cover_lay(int64_t now, uint64_t id)
+{
+    if (lay_dst_ || loan_cover_ == id || cover_lay_none_ == id || bd_hold_ || copy_dst_ || copy_own_ ||
+        now < photo_at_)
+        return;
+    const Image* t = cover_tile_;
+    size_t n = (size_t)t->w * t->h, px = (size_t)kPortraitW * kPortraitH;
+    bool free = qp_loan_ ? qp_loan_.use_count() == 1 && !bd_src_->lay_busy(qp_loan_.get()) : pix_of(qpl_).size() == px;
+    if (!free || t->w <= 0 || t->h <= 0 || t->mem.size() != n || n > px)
+        return;
+    if (!cover_room(now, "lay", id, lay_cover_kb(), nullptr)) {
+        photo_ms_ = std::min(photo_ms_ * 2, kAheadBackoffMs);
+        photo_at_ = now + photo_ms_;
+        return;
+    }
+    if (cover_lay_want() != id || cover_tile_ != t)
+        return;
+    std::shared_ptr<Image> dst = loan_new();
+    std::copy(t->mem.begin(), t->mem.end(), dst->mem.end() - (std::ptrdiff_t)n);
+    LayAsk a;
+    a.key = id;
+    a.dst = dst;
+    a.shade = NowPlaying::backdrop_shade();
+    a.bg = tok::color_bg;
+    a.need = lay_cover_kb();
+    a.tw = t->w;
+    a.th = t->h;
+    lay_dst_ = dst.get();
+    lay_for_ = id;
+    bd_src_->lay(std::move(a));
+    LayDone d;
+    while (bd_src_->take_lay(d)) {
+        lay_take(d, now);
+        d = LayDone{};
+    }
+}
+
+void App::lay_tick(int64_t now)
+{
+    bool cut = saver_.cut_pending();
+    if (cut_was_ && !cut)
+        photo_at_ = 0;
+    cut_was_ = cut;
+    if (lay_none_ && lay_none_ != want_photo())
+        lay_none_ = 0;
+    if (cover_lay_none_ && cover_lay_none_ != cover_lay_want())
+        cover_lay_none_ = 0;
+    if (start_seq_ != start_done_ && !bd_hold_) {
+        start_done_ = start_seq_;
+        uint64_t want = want_photo();
+        const Image* own = cut_own_ ? cut_own_.get() : saver_.cut_pending() ? saver_.laid_ground() : nullptr;
+        bool loan = !qp_loan_ || (qp_loan_.use_count() == 1 && !bd_src_->lay_busy(qp_loan_.get()));
+        if (saver_.shown() && !a1_ && want && want == start_had_ && lay_key_ != want && own &&
+            own != saver_.laid_frame() && loan) {
+            std::shared_ptr<Image> dst = loan_new();
+            std::copy(own->mem.begin(), own->mem.end(), dst->mem.begin());
+            lay_key_ = want;
+            ground_laid_ = want;
+        }
+        cut_own_.reset();
+    }
+    LayDone d;
+    while (bd_src_->take_lay(d)) {
+        lay_take(d, now);
+        d = LayDone{};
+    }
+    lay_ask(now);
+    if (qp_loan_ && loan_shown_ && qp_loan_.use_count() == 1 && !loan_consumer()) {
+        lay_key_ = 0;
+        loan_shown_ = false;
+    }
+    if (a1_ && !exit_live()) {
+        uint64_t want = want_photo();
+        bool np = phase_ == Phase::Np || phase_ == Phase::NpEnter;
+        if (!np || !np_.handed() || !want || np_.handed_key() == want || (np_.backdrop_ref() && ground_current()))
+            a1_ = false;
+    }
+    if (a1_frame_ && (a1_shown_ || !a1_) && a1_frame_.use_count() == 1 && lay_dst_ != a1_frame_.get()) {
+        a1_frame_.reset();
+        a1_key_ = 0;
+        a1_shown_ = false;
+    }
+}
+
 bool App::ground_soon(int64_t now) const
 {
     bool charge = prefs().saver_mode == SaverMode::Charge;
@@ -7723,9 +8351,12 @@ void App::ground_tick(int64_t now, bool show)
 {
     if (!bd_src_)
         return;
-    bool at_show = saver_.shown() || show, on = at_show || prefs().saver_mode != SaverMode::Off;
-    uint64_t id = saver_blur_ground() && on ? ground_photo() : 0;
-    bool cut = !id && saver_dropped_ && !np_.backdrop_ref() && prefs().saver_blur && prefs().artist_photo && on;
+    bool at_show = saver_.shown() || show, live = at_show || prefs().saver_mode != SaverMode::Off;
+    bool on = board::kSaverGroundCut ? prefs().saver_blur && shown_photo() : saver_blur_ground();
+    uint64_t id = !on || !live ? 0 : board::kSaverGroundCut ? shown_photo() : ground_photo();
+    bool kept = board::kSaverGroundCut && (np_.handed() || (exit_live() && wake_ground_ && saver_.laid_ground()));
+    bool cut = !id && (saver_dropped_ || kept) && !np_.backdrop_ref() && prefs().saver_blur && prefs().artist_photo &&
+               live;
     if (id != ground_for_) {
         if (!cut) {
             ground_for_ = id;
@@ -7751,8 +8382,9 @@ void App::ground_tick(int64_t now, bool show)
                          (board::kSaverGroundCut && ground_held_lead_ && at_show)))
         ground_held_ = 0;
     bool have = ground_id_ && !ground_ref_.expired();
-    if (!have && id != ground_asked_ && id != ground_fail_ && !ground_held_ && (at_show || soon)) {
-        long need = ground_need_kb(kPortraitW, kPortraitH, !board::kSaverGroundCut || !at_show);
+    if (!have && id != ground_asked_ && id != ground_fail_ && !ground_held_ && (at_show || soon) &&
+        (!board::kSaverGroundCut || saver_ask_at_ <= now)) {
+        long need = ground_need_kb(kPortraitW, kPortraitH, true);
         if (!cover_room(now, "ground", id, need, nullptr)) {
             ground_held_ = id;
             ground_held_at_ = now;
@@ -7761,10 +8393,15 @@ void App::ground_tick(int64_t now, bool show)
         } else {
             GroundAsk a;
             a.id = id;
-            a.src = np_.backdrop_ref();
+            a.src = board::kSaverGroundCut ? nullptr : np_.backdrop_ref();
             a.shade = NowPlaying::backdrop_shade();
             a.bg = tok::color_bg;
             a.need = need;
+            if constexpr (board::kBackdropRows) {
+                bool want = id == want_photo();
+                a.key = want ? bd_want_ : bd_shown_;
+                a.crc = want ? bd_crc_ : bd_shown_crc_;
+            }
             ground_asked_ = id;
             bd_src_->ground(std::move(a));
         }
@@ -7791,15 +8428,56 @@ void App::ground_tick(int64_t now, bool show)
 
 void App::saver_ground_feed(bool show)
 {
+    if constexpr (board::kSaverGroundCut) {
+        Saver::Stage st = saver_.stage(now_);
+        bool ilude = saver_.start_at() >= 0 && st != Saver::Stage::Black && st != Saver::Stage::Scene &&
+                     st != Saver::Stage::Whoosh && st != Saver::Stage::Gap;
+        uint64_t sh = shown_photo(), want = want_photo();
+        std::shared_ptr<const Image> f =
+            prefs().saver_blur && sh && ground_id_ == sh && ground_fail_ != sh ? ground_ref_.lock() : nullptr;
+        if (f && !ilude) {
+            if (!(t16_at_ >= 0 && saver_.moving(now_) && !saver_.latched_frame(f)))
+                saver_.set_ground_frame(f);
+            return;
+        }
+        if (qp_loan_ && want && lay_key_ == want && !copy_own_ && !bd_hold_ && !phone_track()) {
+            saver_.set_ground_frame(qp_loan_);
+            loan_shown_ = true;
+            return;
+        }
+        if (qp_loan_ && loan_cover_ && loan_cover_ == cover_lay_want()) {
+            saver_.set_ground_frame(qp_loan_);
+            return;
+        }
+        if (want && !phone_track() && ground_laid_ == want && saver_.laid_ground() && cover_img_ &&
+            np_.backdrop_ref() == cover_img_)
+            return;
+        if (saver_dropped_ && !np_.backdrop_ref())
+            return;
+    }
+    bool stale = saver_.start_at() >= 0 && !ground_current();
     if (!saver_blur_ground() || ground_fail_ == ground_photo()) {
-        saver_.set_ground(np_.backdrop_ref());
+        saver_photo(stale);
         return;
     }
-    std::shared_ptr<const Image> f = ground_id_ == ground_photo() ? ground_ref_.lock() : nullptr;
-    if (f && !(t16_at_ >= 0 && saver_.moving(now_) && !saver_.latched_frame(f)))
+    std::shared_ptr<const Image> f = !stale && ground_id_ == ground_photo() ? ground_ref_.lock() : nullptr;
+    if (!board::kSaverGroundCut && saver_.start_at() >= 0 && !saver_.laid_frame() &&
+        (!f || saver_.stage(now_) != Saver::Stage::Black))
+        saver_photo(stale);
+    else if (f && !(t16_at_ >= 0 && saver_.moving(now_) && !saver_.latched_frame(f)))
         saver_.set_ground_frame(f);
-    else if (!f && show)
+    else if (!f && (show || stale))
         saver_.set_ground_frame(nullptr);
+}
+
+bool App::ground_current() const
+{
+    const std::shared_ptr<const Backdrop>& b = np_.backdrop_ref();
+    if (!b || bd_hold_ || !player_ || bd_track_ != player_->track())
+        return false;
+    if (b == cover_img_)
+        return cover_shown_ && cover_shown_ == cover_want_;
+    return bd_shown_ == bd_want_ && bd_shown_crc_ == bd_crc_;
 }
 
 bool App::saver_ground_latched() const
@@ -7902,7 +8580,10 @@ void App::saver_frame(Canvas& c, int64_t now, Rect r)
         saver_np_draw(c, saver_fr_, now);
     } else {
         saver_line(now);
-        np_.render(c, now, false, false, tok::color_black, saver_.np_parts(now));
+        NpParts q = saver_.np_parts(now);
+        q.ground = saver_.laid_ground();
+        q.ground_a = q.ground ? saver_.ground_a(now) : 0;
+        np_.render(c, now, false, false, q.ground ? tok::color_bg : tok::color_black, q);
     }
     saver_.drew(now);
 }
@@ -16124,16 +16805,34 @@ void App::tick_at(int64_t now)
         saver_np(now);
         if (saver_.stage(now) == Saver::Stage::Hold && now >= saver_.out_at() - kOutPrepMs)
             np_out_prep(now);
+        if constexpr (board::kSaverGroundCut) {
+            bool want = saver_.lay_wanted(now) && now >= lay_room_at_;
+            bool room =
+                want && cover_room(now, "ground", bd_want_, ground_need_kb(kPortraitW, kPortraitH, true), nullptr);
+            if (want && !room) {
+                lay_room_ms_ = std::min(lay_room_ms_ * 2, kAheadBackoffMs);
+                lay_room_at_ = now + lay_room_ms_;
+            } else if (room) {
+                lay_room_ms_ = kAheadReadMs;
+            }
+            saver_.set_lay_room(room);
+        }
         saver_.step(now);
         saver_.ask(now);
         if constexpr (board::kSaverGroundCut)
-            if (saver_.shown() && !saver_.moving(now) && saver_ground_latched())
-                saver_drop();
+            if (saver_ground_latched()) {
+                ground_laid_ = ground_photo();
+                if (saver_.shown() && !saver_.moving(now))
+                    saver_drop();
+            }
         if (saver_ask_at_ >= 0 && now >= saver_ask_at_)
             saver_restore();
     } else {
-        saver_.release();
-        saver_restore();
+        saver_.release_lanes(now);
+        if (wake_.t0 < 0) {
+            saver_.release_ground();
+            saver_restore();
+        }
     }
     if (lock_shown_) {
         lock_text();
@@ -16465,6 +17164,7 @@ void App::backdrop_tick(int64_t now)
         sv = player_->info(t);
     bool svc = sv.valid && sv.kind == RemoteKind::Service && !sv.service.empty();
     bool hold = bd_on_ && phone_track_ && bd_phone_ && ph.artist.empty() && (ph.title.empty() || ph.title == bd_title_);
+    bd_hold_ = hold;
     if (!hold && (bd_dirty_ || t != bd_track_ || lib.get() != bd_lib_ || phone_track_ != bd_phone_ ||
                   (phone_track_ && ph.artist != bd_artist_) || (svc ? sv.artist : "") != bd_svc_artist_)) {
         if (t != bd_track_) {
@@ -16507,12 +17207,32 @@ void App::backdrop_tick(int64_t now)
             bd_want_ = want;
             bd_crc_ = crc;
             bd_ask_ = true;
+            np_.drop_handed();
+            if (board::kSaverGroundCut && wake_.t0 >= 0) {
+                saver_.release_ground();
+                wake_ground_ = false;
+            } else if (saver_.shown() && saver_.start_at() >= 0) {
+                saver_.drop_ground();
+            }
         }
     }
     cover_tick(now);
-    bool cover = cover_want_ ? cover_want_ != cover_fail_ && cover_want_ != cover_held_ : cover_wait_;
-    bool held = board::kSaverGroundCut && saver_ask_at_ > now;
-    if (!held && (cover != bd_cover_ || (!cover && bd_ask_))) {
+    bool cover = !(saver_.shown() && bd_want_) &&
+                 (cover_want_ ? cover_want_ != cover_fail_ && cover_want_ != cover_held_ : cover_wait_);
+    bool held = board::kSaverGroundCut && saver_ask_at_ > now, wait = false;
+    if (board::kSaverGroundCut && !held && !cover && bd_ask_ && bd_want_ &&
+        (np_.handed() || (wake_.t0 >= 0 && saver_.laid_ground())) &&
+        (bd_want_ != bd_shown_ || bd_crc_ != bd_shown_crc_ || !np_.backdrop_image())) {
+        wait = now < bd_room_at_ ||
+               !cover_room(now, "backdrop", bd_want_, backdrop_need_kb(kPortraitW, kPortraitH), nullptr);
+        if (wait && now >= bd_room_at_) {
+            bd_room_ms_ = std::min(bd_room_ms_ * 2, kAheadBackoffMs);
+            bd_room_at_ = now + bd_room_ms_;
+        } else if (!wait) {
+            bd_room_ms_ = kAheadReadMs;
+        }
+    }
+    if (!held && !wait && (cover != bd_cover_ || (!cover && bd_ask_))) {
         bd_cover_ = cover;
         bd_ask_ = false;
         if (cover) {
@@ -16542,8 +17262,13 @@ void App::backdrop_tick(int64_t now)
         bd_shown_ = d.ok ? d.key : 0;
         bd_shown_crc_ = d.crc;
         cover_shown_ = 0;
-        np_.set_backdrop(d.ok ? std::make_shared<const Backdrop>(std::move(d.img)) : nullptr, now,
-                         saver_.visible(now) || (board::kSaverGroundCut && lock_shown_));
+        bool cut = saver_.visible(now) || (board::kSaverGroundCut && lock_shown_);
+        if (board::kSaverGroundCut && np_.handed() && (!d.ok || np_.handed_key() != (d.key ^ (uint64_t)d.crc << 32)))
+            np_.drop_handed();
+        else if (board::kSaverGroundCut && np_.handed() && !np_.handed_blur())
+            cut = true;
+        np_.set_backdrop(d.ok ? std::make_shared<const Backdrop>(std::move(d.img)) : nullptr, now, cut,
+                         !cut && wake_.t0 >= 0 ? wake_end() : -1);
     }
 }
 
@@ -16644,6 +17369,7 @@ void App::cover_tick(int64_t now)
     if (bd_view_ && st == CoverTile::Ready)
         want = cover_pic_;
     bool wait = bd_view_ && st == CoverTile::Wait, held = board::kSaverGroundCut && saver_ask_at_ > now;
+    bool keep = saver_.shown() && bd_want_;
     if (want != cover_want_) {
         cover_want_ = want;
         cover_held_ = cover_fail_ = 0;
@@ -16658,7 +17384,8 @@ void App::cover_tick(int64_t now)
         cover_held_ = 0;
     if (!held && want && want != cover_shown_ && want != cover_asked_ && want != cover_fail_ && !cover_held_) {
         if (cover_img_ && cover_img_id_ == want) {
-            show_cover(cover_img_, want, now);
+            if (!keep)
+                show_cover(cover_img_, want, now);
         } else if (!cover_room(now, "cover", want, cover_need_kb(kPortraitW, kPortraitH), cover_tile_)) {
             cover_held_ = want;
             cover_wait_ms_ = std::min(cover_wait_ms_ * 2, kAheadBackoffMs);
@@ -16682,7 +17409,8 @@ void App::cover_tick(int64_t now)
         cover_img_ = std::make_shared<const Backdrop>(std::move(d.img));
         cover_img_id_ = d.id;
         cover_img_key_ = cover_ask_key_;
-        show_cover(cover_img_, d.id, now);
+        if (!keep)
+            show_cover(cover_img_, d.id, now);
     } else if (d.held) {
         cover_held_ = d.id;
         cover_read_at_ = now;
@@ -17972,6 +18700,8 @@ Sample op_sample(MipForm f) { return f == MipForm::Nearest ? Sample::Nearest : S
 bool App::HomeSrc::layer(uint16_t id, LayerRef& r) const
 {
     if (id != kLayerMenu && id != kLayerQp)
+        return false;
+    if (id == kLayerQp && !app->qp_back())
         return false;
     LayerBuf& l = id == kLayerMenu ? app->layer_[1] : app->qp_layer();
     r.s = l.surface();
@@ -21015,7 +21745,7 @@ void App::move_stop()
     Image().mem.swap(mv_.tile.mem);
     std::vector<uint8_t>().swap(mv_.tile_mask);
     if constexpr (!board::kMoveMaskResident)
-        mask_drop(content_);
+        content_mask_drop();
 }
 
 void App::move_ops(Frame& f, int64_t at)
@@ -24688,7 +25418,7 @@ void App::take_bt(const BtModel& m, int64_t now)
         (phone_view_.title != was_view.title || phone_view_.artist != was_view.artist ||
          phone_view_.album != was_view.album)) {
         phone_start_at_ = now;
-        saver_start(now);
+        saver_start(now, false);
     }
     np_.set_phone_track(phone_track_);
     bt_stall(now);

@@ -506,6 +506,64 @@ template <class L> ArtStatus jpeg_full(Stream& s, int w, int h, ImageT<X888, L>&
     return ArtStatus::Ok;
 }
 
+enum class JRows { Ok, Misfit, Failed, Cut };
+
+template <class F> JRows jpeg_rows(Stream& s, int w, int h, F&& row, std::string* why)
+{
+    jpeg_decompress_struct c;
+    JErr err;
+    memset(&c, 0, sizeof c);
+    c.err = jpeg_std_error(&err.pub);
+    err.pub.error_exit = j_exit;
+    err.pub.emit_message = j_emit;
+    err.pub.output_message = j_output;
+    volatile bool created = false;
+    if (setjmp(err.jump)) {
+        if (why)
+            *why = err.msg;
+        if (created)
+            jpeg_destroy_decompress(&c);
+        return JRows::Failed;
+    }
+    jpeg_create_decompress(&c);
+    created = true;
+    j_source(c, s);
+    jpeg_read_header(&c, TRUE);
+    if (jpeg_has_multiple_scans(&c) || (int)c.image_width != w || (int)c.image_height != h ||
+        (c.jpeg_color_space != JCS_GRAYSCALE && c.jpeg_color_space != JCS_YCbCr && c.jpeg_color_space != JCS_RGB)) {
+        jpeg_destroy_decompress(&c);
+        return JRows::Misfit;
+    }
+    c.out_color_space = JCS_EXT_BGRX;
+    jpeg_start_decompress(&c);
+    JSAMPARRAY buf = (*c.mem->alloc_sarray)((j_common_ptr)&c, JPOOL_IMAGE, (JDIMENSION)w * 4, 1);
+    bool cut = false;
+    while (c.output_scanline < c.output_height) {
+        int y = (int)c.output_scanline;
+        jpeg_read_scanlines(&c, buf, 1);
+        uint32_t* r = (uint32_t*)buf[0];
+        for (int x = 0; x < w; x++)
+            r[x] &= 0xFFFFFF;
+        if (!row(y, r)) {
+            cut = true;
+            break;
+        }
+    }
+    if (cut) {
+        jpeg_destroy_decompress(&c);
+        return JRows::Cut;
+    }
+    jpeg_finish_decompress(&c);
+    jpeg_destroy_decompress(&c);
+    created = false;
+    if (err.truncated) {
+        if (why)
+            *why = "truncated";
+        return JRows::Failed;
+    }
+    return JRows::Ok;
+}
+
 thread_local Arena* t_png_arena = nullptr;
 constexpr int kAdam7X[7] = {0, 4, 0, 2, 0, 1, 0};
 constexpr int kAdam7Dx[7] = {8, 8, 4, 4, 2, 2, 1};
@@ -867,6 +925,23 @@ bool build_blur(Arena& ar, const R& at, int sw, int sh, int W, int H, D reduced,
         ok = bilinear(ar, crop, cw, ch, g.w, g.h, g.sink);
     }
     reduced();
+    return ok && blur(g, cover_radius(), ar) && bilinear(ar, g, g.w, g.h, W, H, out);
+}
+
+template <class F> bool build_blur_rows(Arena& ar, F&& feed, int sw, int sh, int W, int H, PixSink& out)
+{
+    Grid g;
+    bool ok = g.init(ar, (int)(((int64_t)W * tok::backdrop_coverGrid) >> kFxBits),
+                     (int)(((int64_t)H * tok::backdrop_coverGrid) >> kFxBits));
+    if (!ok || !crop_fits(sw, sh, g.w, g.h))
+        return false;
+    RowOut ro;
+    ok = ro.init(ar, sw, sh, g.w, g.h, nullptr, &g.sink) && feed([&ro](int y, const uint32_t* row) {
+        ro.row(y, row);
+        return true;
+    });
+    if (ok)
+        ro.finish();
     return ok && blur(g, cover_radius(), ar) && bilinear(ar, g, g.w, g.h, W, H, out);
 }
 
@@ -1482,10 +1557,20 @@ void ArtService::request(const ArtSource& s, int px, const ArtSource* alt, bool 
         std::lock_guard<std::mutex> l(mu_);
         go = queue(s, px, alt, first, false);
     }
-    if (go && sync_)
+    if (go && sync_ && sync_hold_)
+        sync_park({s, px, alt ? *alt : ArtSource()});
+    else if (go && sync_)
         work({s, px, alt ? *alt : ArtSource()});
     else if (go)
         cv_.notify_one();
+}
+
+void ArtService::sync_park(const Job& j)
+{
+    for (const Job& h : sync_held_)
+        if (h.src.id == j.src.id && h.px == j.px)
+            return;
+    sync_held_.push_back(j);
 }
 
 void ArtService::request(const std::vector<std::pair<ArtSource, int>>& asks)
@@ -1499,7 +1584,9 @@ void ArtService::request(const std::vector<std::pair<ArtSource, int>>& asks)
             }
             Job j{a.first, a.second, ArtSource()};
             j.pane = j.list = true;
-            if (go)
+            if (go && sync_hold_)
+                sync_park(j);
+            else if (go)
                 work(j);
         }
         return;
@@ -1532,7 +1619,8 @@ bool ArtService::cancel(uint64_t id, int px)
 bool ArtService::visible_queued_locked() const
 {
     return !jobs_.empty() || first_on_ || !thumb_writes_.empty() || !reads_.empty() || bd_pending_ || cover_pending_ ||
-           ground_pending_ || !lrcs_.empty() || !gets_.empty() || !upds_.empty() || !pushes_.empty() || !boots_.empty();
+           ground_pending_ || lay_pending_ || fold_pending_ || !lrcs_.empty() || !gets_.empty() || !upds_.empty() ||
+           !pushes_.empty() || !boots_.empty();
 }
 
 void ArtService::settled_wake(bool edge)
@@ -1622,6 +1710,26 @@ void ArtService::hold_decodes(bool on)
         decode_hold_ = on;
     }
     cv_.notify_all();
+}
+
+void ArtService::hold_sync(bool on)
+{
+    sync_hold_ = sync_ && on;
+    if (on || !sync_)
+        return;
+    std::deque<Job> held;
+    held.swap(sync_held_);
+    for (const Job& j : held)
+        work(j);
+    uint64_t key = sync_bd_;
+    sync_bd_ = 0;
+    if (key)
+        decode_backdrop_job(key, sync_bd_crc_);
+    if (sync_lay_.dst) {
+        LayAsk a = std::move(sync_lay_);
+        sync_lay_ = LayAsk{};
+        lay_job(a);
+    }
 }
 
 void ArtService::ahead_suspend(bool on)
@@ -3291,7 +3399,7 @@ bool ArtService::render_cut(void* p)
         return true;
     }
     if (!s.jobs_.empty() || s.first_on_ || !s.reads_.empty() || !s.gets_.empty() ||
-        (!c.first && (s.bd_pending_ || s.cover_pending_ || s.ground_pending_))) {
+        (!c.first && (s.bd_pending_ || s.cover_pending_ || s.ground_pending_ || s.lay_pending_ || s.fold_pending_))) {
         c.why = CutWhy::Arena;
         return true;
     }
@@ -3435,7 +3543,13 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
 
 void ArtService::backdrop(uint64_t key, uint32_t crc, uint64_t keep)
 {
+    if (sync_ && sync_hold_ && key) {
+        sync_bd_ = key;
+        sync_bd_crc_ = crc;
+        return;
+    }
     if (sync_) {
+        sync_bd_ = 0;
         decode_backdrop_job(key, crc);
         if (!key && keep)
             publish_entry(keep);
@@ -3460,7 +3574,10 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
     d.crc = crc;
     int64_t t0 = timing_ns();
     if (artists_ && key) {
+        size_t px = (size_t)bd_w_ * bd_h_;
+        fly_bytes_ = (rows ? 0 : px * sizeof(X888::T)) + (plain ? px * sizeof(Pix) : 0);
         Draw r = draw_backdrop(key, true, &d.img);
+        fly_bytes_ = 0;
         if (r == Draw::Cut) {
             std::lock_guard<std::mutex> l(mu_);
             if (cut_why_ != CutWhy::Want && bd_want_ == key && !bd_pending_) {
@@ -3503,6 +3620,19 @@ long cover_need_kb(int w, int h)
 long ground_need_kb(int w, int h, bool frame)
 {
     return 256 + (frame ? (long)(((uint64_t)w * h * sizeof(Pix)) >> 10) : 0);
+}
+
+long backdrop_need_kb(int w, int h)
+{
+    if constexpr (board::kBackdropRows)
+        return 256 + (long)(((uint64_t)w * h * sizeof(Pix)) >> 10);
+    return 256 + (long)(((uint64_t)w * h * (sizeof(X888::T) + sizeof(Pix))) >> 10);
+}
+
+long fold_need_kb(int w, int h)
+{
+    uint64_t px = (uint64_t)w * h;
+    return (long)(256 + ((px * sizeof(Pix) + px) >> 10));
 }
 
 int cover_radius()
@@ -3640,6 +3770,24 @@ bool ArtService::take_ground(GroundDone& out)
 bool ArtService::tile_ground(GroundAsk& a, std::shared_ptr<const Image>& out, size_t& peak)
 {
     const Backdrop* s = a.src.get();
+    if (!s && a.key && a.shade && arena_ready()) {
+        auto img = std::make_shared<Image>();
+        img->w = kPortraitW;
+        img->h = kPortraitH;
+        GroundSink g{img.get(), a.shade, a.bg};
+        PixSink sink{GroundSink::put, &g};
+        size_t heap = 0;
+        fly_bytes_ = (size_t)kPortraitW * kPortraitH * sizeof(Pix);
+        bool ok = build_blur_rows(
+            arena_, [&](const auto& put) { return photo_rows(a.key, a.crc, put, false, heap) == RowCode::Ok; },
+            bd_w_, bd_h_, kPortraitW, kPortraitH, sink);
+        peak = arena_.peak();
+        arena_.reset();
+        fly_bytes_ = 0;
+        if (ok)
+            out = std::move(img);
+        return ok;
+    }
     if (!s || s->w != kPortraitW || s->h != kPortraitH || s->mem.size() != (size_t)s->w * s->h || !a.shade ||
         !arena_ready())
         return false;
@@ -3679,6 +3827,262 @@ void ArtService::ground_job(GroundAsk& a)
         grounds_built_++;
     if (ground_want_ == a.id)
         ground_done_.push_back(std::move(d));
+}
+
+long lay_need_kb() { return 96; }
+
+long lay_cover_kb()
+{
+    uint64_t gw = ((int64_t)kPortraitW * tok::backdrop_coverGrid) >> kFxBits;
+    uint64_t gh = ((int64_t)kPortraitH * tok::backdrop_coverGrid) >> kFxBits;
+    return (long)((gw * gh * 4) >> 10) + 16;
+}
+
+long ArtService::lay_render_kb() const { return 256 + 520; }
+
+bool ArtService::lay_render_cut(void* p)
+{
+    ArtService& s = *(ArtService*)p;
+    if (s.opts_.on_render)
+        s.opts_.on_render();
+    if (s.holding_.load() || s.lay_cut_.load())
+        return true;
+    if (s.sync_ || ++s.lay_polls_ % 8)
+        return false;
+    std::unique_lock<std::mutex> l(s.mu_, std::try_to_lock);
+    if (!l.owns_lock())
+        return false;
+    s.lay_yield_ = !s.jobs_.empty() || s.first_on_ || !s.reads_.empty() || !s.gets_.empty();
+    return s.lay_yield_;
+}
+
+ArtService::RowCode ArtService::photo_rows(uint64_t key, uint32_t crc,
+                                           const std::function<bool(int, const uint32_t*)>& row, bool render,
+                                           size_t& heap)
+{
+    if (!arena_ready())
+        return RowCode::Failed;
+    std::string path, why;
+    ArtistEntry dr = store_.drawn(key, &path);
+    if (!dr.key || dr.crc != crc)
+        return RowCode::None;
+    auto run = [&](int fd, const uint8_t* p, size_t n) {
+        Stream in{fd, 0, n, 0, p};
+        arena_.bind();
+        JRows r = jpeg_rows(in, bd_w_, bd_h_, row, &why);
+        Arena::unbind();
+        return r;
+    };
+    auto code = [](JRows r) {
+        return r == JRows::Ok ? RowCode::Ok : r == JRows::Cut ? RowCode::Cut : RowCode::Failed;
+    };
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return RowCode::None;
+    struct stat st {};
+    fstat(fd, &st);
+    JRows r = run(fd, nullptr, (size_t)st.st_size);
+    std::string rp = store_.render_path(dr);
+    heap = path.capacity() + rp.capacity();
+    if (r != JRows::Misfit) {
+        ::close(fd);
+        return code(r);
+    }
+    int rfd = ::open(rp.c_str(), O_RDONLY | O_CLOEXEC);
+    if (rfd >= 0) {
+        struct stat rs {};
+        fstat(rfd, &rs);
+        r = run(rfd, nullptr, (size_t)rs.st_size);
+        ::close(rfd);
+        if (r == JRows::Ok || r == JRows::Cut) {
+            ::close(fd);
+            return code(r);
+        }
+        unlink(rp.c_str());
+    }
+    bool mem = bd_mem_e_.key == dr.key && bd_mem_e_.crc == dr.crc && bd_mem_e_.fx == dr.fx && bd_mem_e_.fy == dr.fy &&
+               !bd_mem_.empty();
+    if (mem) {
+        r = run(-1, bd_mem_.data(), bd_mem_.size());
+        if (r != JRows::Misfit) {
+            ::close(fd);
+            return code(r);
+        }
+    }
+    if (!render) {
+        ::close(fd);
+        return RowCode::None;
+    }
+    if (!cover_room("lay render", key, lay_render_kb())) {
+        ::close(fd);
+        return RowCode::Failed;
+    }
+    arena_.reset();
+    lay_yield_ = false;
+    RenderPoll poll{lay_render_cut, this};
+    std::vector<uint8_t> out;
+    RenderStats stats;
+    Render rr = render_backdrop(fd, bd_w_, bd_h_, dr.fx, dr.fy, arena_, poll, out, &stats, &why);
+    ::close(fd);
+    if (rr == Render::Cut)
+        return lay_cut_.load() ? RowCode::Cut : lay_yield_ ? RowCode::Held : RowCode::Failed;
+    if (rr != Render::Ok) {
+        fprintf(stderr, "funeos: lay %016llx not rendered: %s\n", (unsigned long long)key, why.c_str());
+        return RowCode::Failed;
+    }
+    lay_render_peak_ = stats.peak;
+    lay_render_bytes_ = out.size();
+    fly_bytes_ = out.size();
+    log_info("funeos: lay %016llx render arena peak %zu KiB, %zu B\n", (unsigned long long)key, stats.peak >> 10,
+             out.size());
+    arena_.reset();
+    if (writable_ && !store_.write_render(dr, out))
+        fprintf(stderr, "funeos: lay %016llx render not written: %s\n", (unsigned long long)key,
+                strerror(errno ? errno : EIO));
+    RowCode rc;
+    if (!writable_) {
+        bd_mem_e_ = dr;
+        bd_mem_ = std::move(out);
+        rc = code(run(-1, bd_mem_.data(), bd_mem_.size()));
+    } else {
+        rc = code(run(-1, out.data(), out.size()));
+    }
+    fly_bytes_ = 0;
+    return rc;
+}
+
+void ArtService::lay_post(LayDone d)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (d.ok)
+        lays_++;
+    lay_fly_ = nullptr;
+    lay_done_.push_back(std::move(d));
+}
+
+void ArtService::lay_job(LayAsk& a)
+{
+    if (opts_.on_lay)
+        opts_.on_lay();
+    int64_t t0 = timing_ns();
+    LayDone d;
+    d.key = a.key;
+    d.crc = a.crc;
+    Image* img = a.dst.get();
+    if (!img || !a.shade || img->w != kPortraitW || img->h != kPortraitH ||
+        img->mem.size() != (size_t)kPortraitW * kPortraitH) {
+        d.dst = std::move(a.dst);
+        lay_post(std::move(d));
+        return;
+    }
+    d.held = !cover_room("lay", a.key, a.need);
+    if (!d.held && a.tw > 0) {
+        size_t n = (size_t)a.tw * a.th;
+        bool ok = a.th > 0 && n <= img->mem.size() && arena_ready();
+        if (ok) {
+            const Pix* t = img->mem.data() + (img->mem.size() - n);
+            GroundSink g{img, a.shade, a.bg};
+            PixSink sink{GroundSink::put, &g};
+            auto tile = [t, &a](int x, int y) { return LiveF::unpack(t[LiveL::index(a.tw, a.th, x, y)]) & 0xFFFFFF; };
+            ok = build_blur(arena_, tile, a.tw, a.th, kPortraitW, kPortraitH, [] {}, sink);
+        }
+        size_t peak = arena_.peak();
+        arena_.reset();
+        lay_peak_ = peak;
+        d.cancelled = lay_cut_.load();
+        d.ok = ok && !d.cancelled;
+        if (t0)
+            log_info("funeos: lay %016llx cover rows in %.1f ms, arena peak %zu KiB\n", (unsigned long long)a.key,
+                     ms(mono_ns() - t0), peak >> 10);
+    } else if (!d.held) {
+        size_t heap = 0;
+        RowCode r = photo_rows(
+            a.key, a.crc,
+            [&](int y, const uint32_t* px) {
+                if (lay_cut_.load(std::memory_order_relaxed))
+                    return false;
+                int sh = a.shade[y];
+                for (int x = 0; x < kPortraitW; x++)
+                    img->mem[img->index(x, y)] = LiveF::pack(blend_px(px[x], a.bg, sh));
+                return true;
+            },
+            true, heap);
+        size_t peak = arena_.peak();
+        arena_.reset();
+        lay_peak_ = peak + heap;
+        d.ok = r == RowCode::Ok;
+        d.none = r == RowCode::None;
+        d.held = r == RowCode::Held;
+        d.cancelled = r == RowCode::Cut;
+        if (t0)
+            log_info("funeos: lay %016llx rows in %.1f ms, arena peak %zu KiB, heap %zu B\n",
+                     (unsigned long long)a.key, ms(mono_ns() - t0), peak >> 10, heap);
+    }
+    d.dst = std::move(a.dst);
+    lay_post(std::move(d));
+}
+
+void ArtService::lay(LayAsk a)
+{
+    bool go = a.key && a.dst;
+    if (sync_) {
+        if (sync_lay_.dst) {
+            LayDone c;
+            c.key = sync_lay_.key;
+            c.crc = sync_lay_.crc;
+            c.cancelled = true;
+            c.dst = std::move(sync_lay_.dst);
+            sync_lay_ = LayAsk{};
+            lay_post(std::move(c));
+        }
+        if (!go)
+            return;
+        if (sync_hold_) {
+            sync_lay_ = std::move(a);
+            return;
+        }
+        lay_job(a);
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (lay_pending_) {
+            LayDone c;
+            c.key = lay_ask_.key;
+            c.crc = lay_ask_.crc;
+            c.cancelled = true;
+            c.dst = std::move(lay_ask_.dst);
+            lay_done_.push_back(std::move(c));
+            lay_ask_ = LayAsk{};
+            lay_pending_ = false;
+        }
+        if (lay_fly_)
+            lay_cut_ = true;
+        if (go) {
+            visible_locked();
+            lay_ask_ = std::move(a);
+            lay_pending_ = true;
+        }
+    }
+    cv_.notify_one();
+}
+
+bool ArtService::take_lay(LayDone& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (lay_done_.empty())
+        return false;
+    out = std::move(lay_done_.front());
+    lay_done_.pop_front();
+    return true;
+}
+
+bool ArtService::lay_busy(const Image* dst)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (!dst)
+        return lay_pending_ || lay_fly_ || sync_lay_.dst;
+    return (lay_pending_ && lay_ask_.dst.get() == dst) || lay_fly_ == dst || sync_lay_.dst.get() == dst;
 }
 
 void ArtService::card_stat()
@@ -4437,6 +4841,7 @@ void ArtService::run()
         ThumbWrite tw;
         CoverAsk ca;
         GroundAsk ga;
+        LayAsk la;
         bool sweep = false;
         uint64_t bk = 0, rk = 0;
         uint32_t bc = 0;
@@ -4461,7 +4866,9 @@ void ArtService::run()
             auto decodes = [this] {
                 return !decode_hold_.load() &&
                        (!jobs_.empty() || first_on_ || (!ahead_.empty() && !ahead_off_) || fills_due() ||
-                        bd_pending_ || cover_pending_ || ground_pending_ || !boots_.empty() || !gets_.empty() ||
+                        bd_pending_ || cover_pending_ || ground_pending_ || lay_pending_ || fold_pending_ ||
+                        !boots_.empty() ||
+                        !gets_.empty() ||
                         (writable_ && !renders_.empty()) ||
                         (preload_ok_ && !preloads_.empty() && mono_ns() >= pre_next_));
             };
@@ -4541,7 +4948,7 @@ void ArtService::run()
                 walk_rush_ = true;
             bool dec = !decode_hold_.load();
             bool others = (dec && (!jobs_.empty() || first_on_ || !gets_.empty() || bd_pending_ || cover_pending_ ||
-                                   ground_pending_)) ||
+                                   ground_pending_ || lay_pending_ || fold_pending_)) ||
                           !thumb_writes_.empty() || !reads_.empty() || !lrcs_.empty() || !upds_.empty() || bd_keep_ ||
                           (pushes() && !blocked());
             bool tiles = dec && std::any_of(jobs_.begin(), jobs_.end(), [](const Job& x) { return x.pane; });
@@ -4597,6 +5004,13 @@ void ArtService::run()
                 bc = bd_want_crc_;
                 bd_pending_ = bd_yield_ = false;
                 task = 3;
+            } else if (dec && lay_pending_ && !tiles) {
+                la = std::move(lay_ask_);
+                lay_ask_ = LayAsk{};
+                lay_pending_ = false;
+                lay_fly_ = la.dst.get();
+                lay_cut_ = false;
+                task = 15;
             } else if (dec && cover_pending_ && !tiles && reads_.empty()) {
                 ca = std::move(cover_ask_);
                 cover_ask_ = CoverAsk{};
@@ -4611,7 +5025,8 @@ void ArtService::run()
                 bk = bd_keep_;
                 bd_keep_ = 0;
                 task = 8;
-            } else if (!thumb_writes_.empty() && (!(bd_pending_ || cover_pending_ || ground_pending_) || !dec)) {
+            } else if (!thumb_writes_.empty() &&
+                       (!(bd_pending_ || cover_pending_ || ground_pending_ || lay_pending_ || fold_pending_) || !dec)) {
                 tw = std::move(thumb_writes_.front());
                 thumb_writes_.pop_front();
                 task = 12;
@@ -4759,6 +5174,8 @@ void ArtService::run()
             cover_job(ca);
         } else if (task == 14) {
             ground_job(ga);
+        } else if (task == 15) {
+            lay_job(la);
         } else if (task == 8) {
             publish_entry(bk);
         } else if (task == 9) {

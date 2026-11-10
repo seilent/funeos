@@ -83,7 +83,26 @@ public:
     void drop_warm(int64_t now);
     void hide(int64_t now);
     void land();
+    void land_lanes(int64_t now);
     void release();
+    void release_lanes(int64_t now);
+    void release_ground();
+    void drop_ground();
+    std::shared_ptr<const Image> take_ground();
+    std::shared_ptr<const Image> take_own();
+    void own_ground(std::unique_ptr<Image> g);
+    int ground_a(int64_t now) const;
+    int pair_f(int64_t now) const;
+    void pair_a(int64_t now, int& a1, int& a2, int f = -1) const;
+    bool paired() const { return (ground_ || whole_) && frame_; }
+    bool ramped() const { return ramp_from_ && frame_; }
+    const Image* ramp_image() const { return ramped() ? ramp_from_.get() : nullptr; }
+    uint32_t ramp_gen() const { return ramp_gen_; }
+    uint32_t ground_gen() const { return gen_; }
+    int64_t leg_from(int64_t now) const;
+    bool ground_moving(int64_t now) const;
+    bool lay_wanted(int64_t now) const;
+    void set_lay_room(bool ok) { lay_room_ = ok; }
     bool shown() const { return shown_; }
     int64_t shown_at() const { return shown_at_; }
     int64_t first_at() const { return first_at_; }
@@ -113,7 +132,7 @@ public:
     bool lane_giant(int i) const { return has(i) && lanes_[(size_t)i].giant; }
     int lane_section(int i) const { return has(i) ? lanes_[(size_t)i].section : -1; }
     bool clock_ready() const { return clock_set_; }
-    void track_start(int64_t now);
+    void track_start(int64_t now, bool local = false);
     void skip(int64_t now, int64_t window);
     bool cut_pending() const { return cut_due_ >= 0; }
     int64_t key_until() const { return key_until_; }
@@ -227,6 +246,7 @@ public:
     uint32_t ground_builds() const { return builds_; }
     uint32_t time_lays() const { return time_lays_; }
     int grounds() const { return !!ground_ + !!frame_; }
+    size_t spare_bytes() const { return spare_ ? spare_->mem.size() * sizeof(Pix) : 0; }
     bool latched(const std::shared_ptr<const Backdrop>& b) const
     {
         return ground_ && b && !latched_.owner_before(b) && !b.owner_before(latched_);
@@ -396,6 +416,8 @@ private:
     static const TileJob* tile_of(const Lane& l);
     std::unique_ptr<Image> shaded(const std::shared_ptr<const Backdrop>& b, std::unique_ptr<Image> reuse);
     void lay();
+    void lay_band(int64_t now);
+    void grounded(int64_t now);
     void draw_ground(Canvas& c, Rect r, int64_t now);
     bool draw_lane(Canvas& c, Lane& l, Pt pen, Rect r, int64_t now);
     bool changed(int64_t now) const;
@@ -442,9 +464,16 @@ private:
     std::weak_ptr<const Backdrop> src_, latched_;
     std::weak_ptr<const Image> fsrc_;
     bool src_set_ = false, by_frame_ = false;
-    std::unique_ptr<Image> ground_;
-    std::shared_ptr<const Image> frame_;
+    std::unique_ptr<Image> ground_, spare_;
+    std::shared_ptr<const Image> whole_, frame_, ramp_from_;
+    uint32_t ramp_gen_ = 0, gen_ = 0;
     uint32_t builds_ = 0;
+    enum class GLeg : uint8_t { None, Content, Landing };
+    GLeg leg_ = GLeg::None;
+    bool stepped_ = false, lay_room_ = false, sharp_ = false;
+    int lay_n_ = -1;
+    int64_t lay_at_ = -1, leg_at_ = -1, laid_at_ = -1;
+    std::weak_ptr<const Backdrop> lay_of_;
     Stage drawn_stage_ = Stage::Scene;
     int drawn_scene_ = -1;
     int64_t drawn_scene_at_ = -1;

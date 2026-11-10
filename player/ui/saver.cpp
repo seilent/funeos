@@ -334,7 +334,10 @@ void Saver::show(int64_t now)
     shown_at_ = now;
     fade_.run(now, fade_.at(now), kOne, ms(tok::motion_saverFade), Curve::Linear);
     rng_.seed(seed_);
+    stepped_ = false;
+    leg_ = GLeg::None;
     lay();
+    laid_at_ = now;
     full_ = true;
     start_at_ = cut_due_ = key_until_ = -1;
     after_change_ = false;
@@ -403,18 +406,188 @@ void Saver::land()
     release();
 }
 
+void Saver::land_lanes(int64_t now)
+{
+    Scope scope(Fit::Kept, "saver");
+    shown_ = false;
+    fade_.set(0);
+    release_lanes(now);
+}
+
 void Saver::release()
 {
-    if (!ground_ && !frame_ && window_.empty() && lanes_.empty())
+    if (!ground_ && !whole_ && !frame_ && !spare_ && window_.empty() && lanes_.empty())
         return;
-    ground_.reset();
-    frame_.reset();
-    latched_.reset();
+    release_lanes(-1);
+    release_ground();
+}
+
+void Saver::release_lanes(int64_t now)
+{
+    if (now >= 0 && leg_ == GLeg::Content && leg_at_ < 0)
+        leg_at_ = start_at_ >= 0 && light_at_ >= 0 && stage(now) != Stage::Cut ? np_zoom() : now;
+    bool held = !lanes_.empty() || (!warmed_ && !window_.empty());
     lanes_.clear();
     if (!warmed_)
         drop_window();
     start_at_ = cut_due_ = key_until_ = -1;
+    full_ = full_ || held;
+}
+
+void Saver::release_ground()
+{
+    bool held = ground_ || whole_ || frame_ || spare_;
+    gen_++;
+    ground_.reset();
+    whole_.reset();
+    frame_.reset();
+    ramp_from_.reset();
+    spare_.reset();
+    latched_.reset();
+    src_.reset();
+    fsrc_.reset();
+    lay_of_.reset();
+    src_set_ = stepped_ = sharp_ = false;
+    lay_n_ = -1;
+    leg_ = GLeg::None;
+    leg_at_ = laid_at_ = -1;
+    full_ = full_ || held;
+}
+
+void Saver::drop_ground()
+{
+    gen_++;
+    if constexpr (board::kSaverGroundCut)
+        spare_.reset();
+    else if (ground_)
+        spare_ = std::move(ground_);
+    ground_.reset();
+    whole_.reset();
+    frame_.reset();
+    ramp_from_.reset();
+    latched_.reset();
+    src_.reset();
+    fsrc_.reset();
+    lay_of_.reset();
+    src_set_ = sharp_ = false;
+    lay_n_ = -1;
+    leg_ = GLeg::None;
+    leg_at_ = -1;
+    stepped_ = full_ = true;
+}
+
+std::shared_ptr<const Image> Saver::take_ground()
+{
+    std::shared_ptr<const Image> g = whole_ ? whole_ : frame_;
+    if (ground_)
+        g = std::shared_ptr<const Image>(std::move(ground_));
+    release_ground();
+    return g;
+}
+
+std::shared_ptr<const Image> Saver::take_own()
+{
+    if (ground_ || whole_)
+        full_ = true;
+    gen_++;
+    if (ground_)
+        return std::shared_ptr<const Image>(std::move(ground_));
+    return std::move(whole_);
+}
+
+void Saver::own_ground(std::unique_ptr<Image> g)
+{
+    if (!g)
+        return;
+    gen_++;
+    builds_++;
+    ground_ = std::move(g);
+    whole_.reset();
+    frame_.reset();
+    ramp_from_.reset();
+    fsrc_.reset();
+    src_.reset();
+    latched_.reset();
+    lay_of_.reset();
+    by_frame_ = by_whole_ = sharp_ = false;
+    src_set_ = true;
+    lay_n_ = -1;
     full_ = true;
+}
+
+int Saver::ground_a(int64_t now) const
+{
+    if (leg_ == GLeg::Landing) {
+        int64_t d = ms(tok::motion_backdropFade);
+        return alpha256((fx)std::clamp<int64_t>(d > 0 ? (now - leg_at_) * kOne / d : kOne, 0, kOne));
+    }
+    if (leg_ != GLeg::Content)
+        return 256;
+    int64_t z = leg_at_;
+    if (z < 0) {
+        if (start_at_ < 0)
+            return 256;
+        if (stage(now) == Stage::Cut)
+            return 0;
+        z = np_zoom();
+    }
+    return leg(Leg::Content, now - z);
+}
+
+int Saver::pair_f(int64_t now) const
+{
+    int64_t fade = ms(tok::motion_saverFade);
+    if ((!paired() && !ramped()) || laid_at_ < 0)
+        return 0;
+    return fade > 0 ? (int)std::clamp<int64_t>((now - laid_at_) * 256 / fade, 0, 256) : 256;
+}
+
+void Saver::pair_a(int64_t now, int& a1, int& a2, int f) const
+{
+    int g = ground_a(now);
+    if (f < 0)
+        f = pair_f(now);
+    int fg = f * g;
+    a1 = fg >= 65536 ? 0 : (int)((int64_t)g * (256 - f) * 256 / (65536 - fg));
+    a2 = fg >> 8;
+}
+
+int64_t Saver::leg_from(int64_t now) const
+{
+    return leg_ == GLeg::Landing && now - leg_at_ < ms(tok::motion_backdropFade) ? leg_at_ : -1;
+}
+
+bool Saver::ground_moving(int64_t now) const
+{
+    if ((paired() || ramped()) && pair_f(now) < 256)
+        return true;
+    if (leg_ == GLeg::Landing)
+        return now - leg_at_ < ms(tok::motion_backdropFade);
+    if (leg_ != GLeg::Content)
+        return false;
+    int64_t z = leg_at_ >= 0 ? leg_at_ : start_at_ >= 0 && light_at_ >= 0 ? np_zoom() : -1;
+    return z >= 0 && now < z + ms(tok::motion_npWakeContentDelay) + ms(tok::motion_npWakeContent);
+}
+
+void Saver::grounded(int64_t now)
+{
+    if (!std::exchange(stepped_, false))
+        return;
+    Stage st = stage(now);
+    bool content = start_at_ >= 0 &&
+                   (st == Stage::Cut || (st == Stage::In && now < np_zoom() + ms(tok::motion_npWakeContentDelay)));
+    leg_ = content ? GLeg::Content : GLeg::Landing;
+    leg_at_ = content ? -1 : now;
+}
+
+bool Saver::lay_wanted(int64_t now) const
+{
+    if (by_frame_ || by_whole_ || spare_ || lay_n_ > 0 || !visible(now) || src_.expired())
+        return false;
+    Stage st = stage(now);
+    if (st != Stage::Cut && st != Stage::In && st != Stage::Hold && st != Stage::Out)
+        return false;
+    return latched_.owner_before(src_) || src_.owner_before(latched_);
 }
 
 void Saver::drop_window()
@@ -1825,11 +1998,43 @@ void Saver::step(int64_t now)
                 lyr_start();
         }
     Stage st = stage(now);
-    bool same = by_frame_ ? !ground_ && !fsrc_.owner_before(frame_) && !frame_.owner_before(fsrc_)
+    bool same = by_frame_ ? (!ground_ || frame_) && !fsrc_.owner_before(frame_) && !frame_.owner_before(fsrc_)
                           : !frame_ && !src_.owner_before(latched_) && !latched_.owner_before(src_);
-    bool fill = !ground_ && !frame_ && (st == Stage::Gap || st == Stage::Scene || st == Stage::Whoosh);
-    if (!same && (fill || st == Stage::Black || (st == Stage::Scene && latch_due_))) {
-        lay();
+    bool fill = (!(ground_ || whole_) || (by_frame_ && sharp_)) && !frame_ &&
+                (st == Stage::Gap || st == Stage::Scene || st == Stage::Whoosh);
+    bool ilude = st == Stage::Cut || st == Stage::In || st == Stage::Hold || st == Stage::Out;
+    if (!same && (fill || st == Stage::Black || (st == Stage::Scene && latch_due_) ||
+                  (ilude && (!by_frame_ || board::kSaverGroundCut)))) {
+        if (!by_frame_ && (ilude || st == Stage::Black)) {
+            lay_band(now);
+        } else {
+            bool ramp = board::kSaverGroundCut && by_frame_ && sharp_ && !ilude;
+            std::shared_ptr<const Image> was = ramp ? frame_ : nullptr;
+            lay();
+            if (laid_ground()) {
+                laid_at_ = now;
+                grounded(now);
+            }
+            if constexpr (board::kSaverGroundCut) {
+                ramp_from_ = was && frame_ && frame_ != was ? std::move(was) : nullptr;
+                ramp_gen_ += !!ramp_from_;
+                sharp_ = by_frame_ && frame_ && ilude;
+            }
+            full_ = true;
+        }
+    }
+    if (ramp_from_ && (!frame_ || pair_f(now) >= 256)) {
+        ramp_from_.reset();
+        full_ = true;
+    }
+    if (paired() && pair_f(now) >= 256) {
+        gen_++;
+        if (!board::kSaverGroundCut && !spare_)
+            spare_ = std::move(ground_);
+        ground_.reset();
+        whole_.reset();
+        latched_.reset();
+        sharp_ = false;
         full_ = true;
     }
     if (st == Stage::Scene)
@@ -1855,7 +2060,7 @@ void Saver::step(int64_t now)
     }
 }
 
-void Saver::track_start(int64_t now)
+void Saver::track_start(int64_t now, bool local)
 {
     Scope scope(Fit::Kept, "saver");
     if (!shown_)
@@ -1866,7 +2071,8 @@ void Saver::track_start(int64_t now)
         full_ = true;
         return;
     }
-    switch (stage(now)) {
+    Stage st = stage(now);
+    switch (st) {
     case Stage::Scene:
     case Stage::Whoosh:
     case Stage::Gap:
@@ -1888,6 +2094,8 @@ void Saver::track_start(int64_t now)
         break;
     case Stage::Out:
     case Stage::Black:
+        if (leg_ == GLeg::Content && leg_at_ < 0)
+            leg_at_ = np_zoom();
         from_scale_ = stage(now) == Stage::Out ? t16_scale(now - out_at()) : 0;
         from_page_ = stage(now) == Stage::Out ? t16_page(now - out_at()) : 0;
         from_at_ = now;
@@ -1896,10 +2104,12 @@ void Saver::track_start(int64_t now)
         lanes_.clear();
         ilude_ = false;
         drop_window();
-        ground_.reset();
-        frame_.reset();
-        latched_.reset();
         break;
+    }
+    if constexpr (board::kSaverGroundCut) {
+        ramp_from_.reset();
+        if (st != Stage::Scene && st != Stage::Whoosh && st != Stage::Gap && !local)
+            drop_ground();
     }
     full_ = true;
 }
@@ -1950,9 +2160,7 @@ void Saver::cut(int64_t now)
     lanes_.clear();
     take_strings();
     drop_window();
-    ground_.reset();
-    frame_.reset();
-    latched_.reset();
+    drop_ground();
 }
 
 void Saver::np_ready(int64_t now)
@@ -2108,17 +2316,74 @@ void Saver::set_ground_frame(const std::shared_ptr<const Image>& f)
 
 void Saver::lay()
 {
+    lay_n_ = -1;
+    gen_++;
     if (by_frame_) {
-        ground_.reset();
-        latched_.reset();
-        frame_ = fsrc_.lock();
-        if (!frame_)
+        std::shared_ptr<const Image> f = fsrc_.lock();
+        if (board::kSaverGroundCut || !(ground_ || whole_) || !sharp_ || !f) {
+            ground_.reset();
+            whole_.reset();
+            spare_.reset();
+            latched_.reset();
+            sharp_ = false;
+        }
+        frame_ = std::move(f);
+        if (!frame_) {
             fsrc_.reset();
+            ramp_from_.reset();
+        }
         return;
     }
     frame_.reset();
-    ground_ = shaded(src_.lock(), std::move(ground_));
+    ground_ = shaded(src_.lock(), ground_ ? std::move(ground_) : std::move(spare_));
     latched_ = src_;
+    sharp_ = false;
+}
+
+void Saver::lay_band(int64_t now)
+{
+    std::shared_ptr<const Backdrop> b = src_.lock();
+    if (!b) {
+        if (board::kSaverGroundCut && lay_n_ >= 0)
+            spare_.reset();
+        lay_n_ = -1;
+        latched_ = src_;
+        return;
+    }
+    if (now == lay_at_)
+        return;
+    if (lay_n_ < 0 || lay_of_.owner_before(src_) || src_.owner_before(lay_of_)) {
+        if (!spare_) {
+            if (board::kSaverGroundCut && !lay_room_ && stage(now) != Stage::Black)
+                return;
+            spare_ = screen_frame();
+            lay_room_ = false;
+        }
+        lay_n_ = 0;
+        lay_of_ = src_;
+    }
+    lay_at_ = now;
+    int n = std::max(1, tok::motion_npSlices >> kFxBits);
+    int k = std::min(n, lay_n_ + std::max(1, tok::motion_npPace >> kFxBits));
+    Canvas gc(Surface{spare_->mem.data()});
+    for (; lay_n_ < k; lay_n_++) {
+        Rect band{0, kPortraitH * lay_n_ / n, kPortraitW, kPortraitH * (lay_n_ + 1) / n};
+        gc.fill(band, tok::color_bg);
+        NowPlaying::shade(gc, *b, band);
+    }
+    if (lay_n_ < n)
+        return;
+    lay_n_ = -1;
+    frame_.reset();
+    ramp_from_.reset();
+    gen_++;
+    ground_ = std::move(spare_);
+    latched_ = src_;
+    sharp_ = true;
+    builds_++;
+    laid_at_ = now;
+    full_ = true;
+    grounded(now);
 }
 
 std::unique_ptr<Image> Saver::shaded(const std::shared_ptr<const Backdrop>& b, std::unique_ptr<Image> reuse)
@@ -2866,7 +3131,7 @@ bool Saver::changed(int64_t now) const
 {
     Stage st = stage(now);
     return full_ || st != drawn_stage_ || scene_ != drawn_scene_ || scene_at_ != drawn_scene_at_ || st == Stage::In ||
-           st == Stage::Out || st == Stage::Whoosh;
+           st == Stage::Out || st == Stage::Whoosh || ground_moving(now);
 }
 
 bool Saver::stale(int64_t now, bool pan) const
@@ -2953,6 +3218,8 @@ int64_t Saver::event_at(int64_t now) const
     };
     take(cut_due_);
     take(key_until_);
+    if (lay_n_ >= 0)
+        take(now + kHeldTickMs);
     if (start_at_ >= 0) {
         take(light_at_);
         if (light_at_ >= 0)
@@ -2984,11 +3251,18 @@ void Saver::draw_ground(Canvas& c, Rect r, int64_t now)
 {
     Stage st = stage(now);
     bool scene = st == Stage::Scene || st == Stage::Whoosh || st == Stage::Gap;
-    const Image* g = laid_ground();
-    if (g && scene)
+    const Image* g = ramped() ? ramp_from_.get() : laid_ground();
+    int a1 = 0, a2 = 0;
+    pair_a(now, a1, a2);
+    if (g && a1 >= 256 && a2 <= 0) {
         c.blit(*g, 0, 0);
-    else
-        c.fill(r, scene ? tok::color_bg : tok::color_black);
+        return;
+    }
+    c.fill(r, scene || g ? tok::color_bg : tok::color_black);
+    if (g && a1 > 0)
+        c.blit(*g, 0, 0, a1);
+    if ((paired() || ramped()) && a2 > 0)
+        c.blit(*frame_, 0, 0, a2);
 }
 
 bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)

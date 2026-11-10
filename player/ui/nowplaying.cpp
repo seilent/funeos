@@ -98,6 +98,13 @@ template <class I> void backdrop_layer(Canvas& c, const I& img, Rect clip, const
     shade_backdrop(img, c.surface(), c.mask(), clip, shade, tok::color_bg);
 }
 
+template <class I> void backdrop_layer(Canvas& c, const I& img, Rect clip, int a)
+{
+    if (img.w != kPortraitW || img.h != kPortraitH)
+        return;
+    shade_backdrop(img, c.surface(), clip, kShade.a, tok::color_bg, a);
+}
+
 }
 
 std::unique_ptr<Image> screen_frame()
@@ -932,9 +939,14 @@ NowPlaying::Backdrop NowPlaying::backdrop(int64_t now) const
     fx f = progress(e, fade);
     if (bd_)
         b.a = alpha256(f);
-    if (bd_old_ && e < fade)
+    if ((bd_old_ || (handed_ && bd_)) && e < fade)
         b.old_a = alpha256(kOne - f);
-    if (b.a > 0 || b.old_a > 0)
+    int out = handed_out_ >= 0 ? alpha256(kOne - progress(now - handed_out_, fade)) : 256;
+    if (handed_ && (!bd_ || handed_from_ >= 0 || handed_out_ >= 0))
+        b.hand = ((handed_from_ >= 0 ? alpha256(progress(now - handed_from_, fade)) : 256) * out + 128) >> 8;
+    if (next_ && handed_ && !bd_)
+        b.a = (alpha256(progress(now - next_at_, fade)) * (next_out_ ? out : 256) + 128) >> 8;
+    if (b.a > 0 || b.old_a > 0 || b.hand > 0)
         b.dim = alpha256(fx_mul(dim_at(now), tok::scrim_sheet_alpha));
     return b;
 }
@@ -950,7 +962,19 @@ void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
     bool old = b.old_a > 0 && bd_old_;
     uint32_t bg = tok::color_bg;
     int k = b.dim;
-    if (b.a >= 256 && bd_) {
+    if (b.a < 256 && bd_ && b.old_a > 0 && !bd_old_ && handed_) {
+        Rect keep = c.clip();
+        c.set_clip(clip);
+        int h = handed_from_ >= 0 || handed_out_ >= 0 ? b.hand : 256;
+        if (h < 256)
+            c.fill(clip, bg);
+        c.blit(*handed_, 0, 0, h);
+        if (b.a > 0)
+            backdrop_layer(c, *bd_, clip, b.a);
+        if (k > 0)
+            c.blend(clip, bg, k);
+        c.set_clip(keep);
+    } else if (b.a >= 256 && bd_) {
         bd_new_.reset();
         if (k > 0) {
             int shade[kPortraitH];
@@ -984,6 +1008,13 @@ void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
         c.fill(clip, bg);
         c.blit(*bd_old_, 0, 0, (b.old_a * (256 - k) + 128) >> 8);
         c.set_clip(keep);
+    } else if (b.hand > 0 && handed_) {
+        Rect keep = c.clip();
+        c.set_clip(clip);
+        if (b.hand < 256 || k > 0)
+            c.fill(clip, bg);
+        c.blit(*handed_, 0, 0, (b.hand * (256 - k) + 128) >> 8);
+        c.set_clip(keep);
     } else {
         c.fill(clip, bg);
     }
@@ -1002,6 +1033,8 @@ void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip)
         if (!bd_ || b.a >= 256)
             bd_fade_at_ = -1;
     }
+    if (handed_ && bd_ && b.old_a == 0)
+        handed_.reset();
     Rect k = skip.intersect(r);
     if (k.empty()) {
         paint_backdrop(c, b, r);
@@ -1014,16 +1047,21 @@ void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip)
     bd_drawn_ = b;
 }
 
-void NowPlaying::set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now, bool cut)
+void NowPlaying::set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now, bool cut, int64_t at)
 {
     Scope scope(Fit::Kept, "np");
     if (img == bd_)
         return;
     if (std::exchange(land_next_, false) || cut) {
+        bool leg = !bd_ && handed_ && handed_from_ >= 0 && now - handed_from_ < ms(tok::motion_backdropFade);
+        int64_t from = leg ? handed_from_ : -1;
         bd_ = std::move(img);
         bd_old_.reset();
         bd_new_.reset();
-        bd_fade_at_ = -1;
+        handed_.reset();
+        next_.reset();
+        bd_fade_at_ = bd_ ? from : -1;
+        bd_deferred_ = false;
         bd_seen_ = true;
         dirty_ = true;
         return;
@@ -1036,12 +1074,14 @@ void NowPlaying::set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t n
         paint_backdrop(fc, cur, kScreen);
         if (f)
             bd_old_ = std::move(f);
+        handed_.reset();
     } else {
         bd_old_.reset();
     }
     bd_ = std::move(img);
     bd_new_.reset();
-    bd_fade_at_ = bd_ || bd_old_ ? now : -1;
+    bd_fade_at_ = bd_ || bd_old_ ? (at >= 0 ? at : now) : -1;
+    bd_deferred_ = at >= 0 && bd_fade_at_ >= 0;
     bd_seen_ = !bd_;
     dirty_ = true;
 }

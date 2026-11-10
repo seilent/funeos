@@ -42,6 +42,7 @@
 #include "hub.h"
 #include "albcol.h"
 #include "appspage.h"
+#include "busydots.h"
 #include "detail.h"
 #include "eqpage.h"
 #include "frame.h"
@@ -445,6 +446,9 @@ public:
     void set_mount_seq(std::function<MountSeq()> f) { mount_seq_ = std::move(f); }
     bool mount_shown() const { return storage_ && storage_form_ == StoreForm::Mounting; }
     const std::string& mount_text() const { return mount_band_.step.text; }
+    const BusyBand& mount_band() const { return mount_band_; }
+    const Frame& band_frame() const { return band_fr_; }
+    const FrameSources& band_source() const { return band_src_; }
     uint32_t rescan_number() const { return rescan_n_; }
     bool frame_held(int64_t now);
     const std::string& card_dir() const { return card_dir_; }
@@ -1271,7 +1275,7 @@ private:
     Rect draw_page(int64_t now, Presenter& p);
     void render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus);
     Rect update_page(PageId id, Canvas& c, int64_t now);
-    bool page_animating(PageId id, int64_t now) const;
+    bool page_animating(PageId id, int64_t now, bool pan = true) const;
     const ThumbFade* page_fade(PageId id) const;
     void release_thumbs(int64_t now);
     void show_page_thumb(int64_t now);
@@ -1317,11 +1321,11 @@ private:
     int mount_fill() const;
     Rect mount_bar(fx top) const;
     Rect mount_text_box(fx top) const;
-    void draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandStep& s, fx top);
-    bool band_due(const BusyBand& b, int64_t now, int fill, const BandStep& s) const;
+    Rect draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandStep& s, fx top, bool whole);
+    bool band_due(const BusyBand& b, int64_t now, int fill, const BandStep& s, bool pan = true) const;
     static bool band_text_due(const BusyBand& b, int64_t now, const BandStep& s);
-    void draw_mount_band(Canvas& c, int64_t now);
-    bool mount_due(int64_t now) const;
+    Rect draw_mount_band(Canvas& c, int64_t now, bool whole);
+    bool mount_due(int64_t now, bool pan = true) const;
     uint32_t ask_rescan();
     void open_rescan(int64_t now);
     void rescan_tick(int64_t now);
@@ -1332,7 +1336,7 @@ private:
     BandStep rescan_step() const { return {count_label((uint32_t)hub_.found(), "song", "songs"), true}; }
     void render_rescan(Canvas& c, int64_t now, bool bare);
     Rect update_rescan(Canvas& c, int64_t now);
-    bool rescan_due(int64_t now) const { return band_due(rescan_band_, now, -1, rescan_step()); }
+    bool rescan_due(int64_t now, bool pan = true) const { return band_due(rescan_band_, now, -1, rescan_step(), pan); }
     void rescan_event(const Event& e, int64_t now);
     void card_run_tick();
     bool run_waits() const { return sys_ && sys_->card_run(); }
@@ -2515,6 +2519,14 @@ private:
     int run_sent_ = -1;
     bool run_count_ = false;
     BusyBand mount_band_;
+    struct BandSrc : FrameSources {
+        Rect dots[kBusyDots];
+        int n = 0, y0 = 0;
+        bool rects(uint16_t id, const Rect*& out, int& count) const override;
+        bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
+    };
+    Frame band_fr_;
+    BandSrc band_src_;
     EqProfileI eq_sent_p_[kEqOutputs], eq_sent_c_[kEqOutputs];
     Saver saver_;
     int64_t t16_at_ = -1;

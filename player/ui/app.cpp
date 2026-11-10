@@ -4591,7 +4591,7 @@ const ThumbFade* App::page_fade(PageId id) const
     return nullptr;
 }
 
-bool App::page_animating(PageId id, int64_t now) const
+bool App::page_animating(PageId id, int64_t now, bool pan) const
 {
     if (const ThumbFade* f = page_fade(id); f && f->fading(now))
         return true;
@@ -4632,7 +4632,7 @@ bool App::page_animating(PageId id, int64_t now) const
     case PageId::Apps:
         return apps_page_.animating(now);
     case PageId::Rescan:
-        return rescan_due(now);
+        return rescan_due(now, pan);
     case PageId::Service:
         return svc_page_.animating(now);
     case PageId::SvcArtist:
@@ -9828,7 +9828,7 @@ void App::render_storage(Canvas& c)
                                                                 : "working";
     render_form(c, card ? "card" : "usb", line.c_str());
     if (storage_form_ == StoreForm::Mounting) {
-        draw_mount_band(c, now_);
+        draw_mount_band(c, now_, true);
         return;
     }
     if (storage_form_ != StoreForm::Usb)
@@ -9876,40 +9876,95 @@ Rect App::mount_text_box(fx top) const
     return {0, base - fonts_.ascent(ts.px), kPortraitW, base + fonts_.descent(ts.px) + 1};
 }
 
-void App::draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandStep& s, fx top)
+namespace {
+
+constexpr uint16_t kOpBandGround = 1, kOpBandTrack = 2, kOpBandFill = 3, kOpBandDots = 4, kBandStrip = 1, kBandDots = 2;
+
+int gradient_a(int y);
+
+}
+
+Rect App::draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandStep& s, fx top, bool whole)
 {
     Rect bar = mount_bar(top), box = mount_text_box(top);
-    for (const Rect& r : {bar, box})
-        busy_surface(c, r);
-    c.set_clip(bar);
+    bool text = band_text_due(b, now, s);
+    if (text) {
+        b.step = s;
+        b.text_at = now + ms(tok::motion_progress);
+    }
+    if (whole || text)
+        busy_surface(c, box);
+    Frame& f = band_fr_;
+    f.reset(tok::color_bg, "band", (int)phase_, (int)over_, 0);
+    if (!c.keyed())
+        if (Op* o = f.add(OpKind::Strip, kOpBandGround)) {
+            o->layer = kBandStrip;
+            o->src = bar;
+        }
     if (fill >= 0) {
-        c.blend(bar, kWhite, alpha256(tok::alpha_low));
-        c.blend({bar.x0, bar.y0, bar.x0 + fill, bar.y1}, accent(), 256);
+        if (Op* o = f.add(OpKind::Fill, kOpBandTrack)) {
+            o->src = bar;
+            o->rgb = kWhite;
+            o->a = alpha256(tok::alpha_low);
+        }
+        if (Op* o = f.add(OpKind::Fill, kOpBandFill)) {
+            o->src = {bar.x0, bar.y0, bar.x0 + fill, bar.y1};
+            o->rgb = accent();
+        }
         b.next = now + ms(tok::motion_progress);
     } else {
         if (b.t0 < 0)
             b.t0 = now;
-        busy_dots(c, bar, accent(), now - b.t0);
-        b.next = now + kBusyFrameMs;
+        band_src_.n = busy_dot_rects(bar, now - b.t0, band_src_.dots);
+        if (Op* o = f.add(OpKind::Fill, kOpBandDots)) {
+            o->layer = kBandDots;
+            o->src = bar;
+            o->rgb = accent();
+        }
     }
     b.fill = fill;
-    if (band_text_due(b, now, s)) {
-        b.step = s;
-        b.text_at = now + ms(tok::motion_progress);
+    band_src_.y0 = bar.y0;
+    c.set_clip(bar);
+    FrameScratch sc;
+    frame_draw(f, c, band_src_, sc);
+    Rect d = bar;
+    if (whole || text) {
+        c.set_clip(box);
+        fonts_.draw(c, role::listCount.style(), b.step.text.c_str(), to64(tok::hubEdge), px(top + tok::npTimeDrop),
+                    kWhite, alpha256(role::listCount.alpha));
+        d = d.unite(box);
     }
-    c.set_clip(box);
-    fonts_.draw(c, role::listCount.style(), b.step.text.c_str(), to64(tok::hubEdge), px(top + tok::npTimeDrop), kWhite,
-                alpha256(role::listCount.alpha));
     c.set_clip(kScreen);
+    return d;
 }
 
-bool App::band_due(const BusyBand& b, int64_t now, int fill, const BandStep& s) const
+bool App::BandSrc::rects(uint16_t id, const Rect*& out, int& count) const
+{
+    if (id != kBandDots)
+        return false;
+    out = dots;
+    count = n;
+    return true;
+}
+
+bool App::BandSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
+{
+    if (id != kBandStrip)
+        return false;
+    rgb = blend_px(tok::color_bg, accent(), gradient_a(y0 + row));
+    a = 256;
+    return true;
+}
+
+bool App::band_due(const BusyBand& b, int64_t now, int fill, const BandStep& s, bool pan) const
 {
     if (band_text_due(b, now, s))
         return true;
-    if (fill >= 0 && fill == b.fill)
+    if (fill < 0)
+        return pan || b.fill >= 0 || b.t0 < 0;
+    if (fill == b.fill)
         return false;
-    return now >= b.next || (fill >= 0) != (b.fill >= 0);
+    return now >= b.next || b.fill < 0;
 }
 
 bool App::band_text_due(const BusyBand& b, int64_t now, const BandStep& s)
@@ -9919,12 +9974,15 @@ bool App::band_text_due(const BusyBand& b, int64_t now, const BandStep& s)
     return !(s.count && b.step.count) || now >= b.text_at;
 }
 
-void App::draw_mount_band(Canvas& c, int64_t now)
+Rect App::draw_mount_band(Canvas& c, int64_t now, bool whole)
 {
-    draw_band(mount_band_, c, now, mount_fill(), mount_step(), tok::contentTop);
+    return draw_band(mount_band_, c, now, mount_fill(), mount_step(), tok::contentTop, whole);
 }
 
-bool App::mount_due(int64_t now) const { return mount_shown() && band_due(mount_band_, now, mount_fill(), mount_step()); }
+bool App::mount_due(int64_t now, bool pan) const
+{
+    return mount_shown() && band_due(mount_band_, now, mount_fill(), mount_step(), pan);
+}
 
 uint32_t App::ask_rescan()
 {
@@ -10051,7 +10109,7 @@ void App::render_rescan(Canvas& c, int64_t now, bool bare)
         rescan_chrome_.draw(c, fonts_, now);
     fonts_.draw(c, role::listCount.style(), "scanning", to64(tok::hubEdge), px(tok::page_countBaseline), kWhite,
                 alpha256(role::listCount.alpha));
-    draw_band(rescan_band_, c, now, -1, rescan_step(), tok::page_contentTop);
+    draw_band(rescan_band_, c, now, -1, rescan_step(), tok::page_contentTop, true);
     if (phase_ == Phase::Page)
         rescan_drawn_ = true;
 }
@@ -10060,8 +10118,7 @@ Rect App::update_rescan(Canvas& c, int64_t now)
 {
     if (!rescan_due(now))
         return {};
-    draw_band(rescan_band_, c, now, -1, rescan_step(), tok::page_contentTop);
-    return mount_bar(tok::page_contentTop).unite(mount_text_box(tok::page_contentTop));
+    return draw_band(rescan_band_, c, now, -1, rescan_step(), tok::page_contentTop, false);
 }
 
 void App::rescan_event(const Event& e, int64_t now)
@@ -16236,10 +16293,10 @@ int64_t App::wake_step() const
         take(std::max(off_at_, sleep_from_) + kSleepAfterMs);
     if (off_)
         return w;
-    if (mount_shown() && over_ == Over::None)
-        take(std::max(mount_band_.next, now_ + 1));
-    if (phase_ == Phase::Page && top() == PageId::Rescan && over_ == Over::None && !storage_)
-        take(std::max(rescan_band_.next, now_ + 1));
+    if (mount_shown() && over_ == Over::None && mount_band_.fill >= 0) {
+        int64_t step = std::max(1, ms(tok::motion_progress)), at = mount_band_.next;
+        take(at > now_ ? at : now_ + step - (now_ - at) % step);
+    }
     take(home_press_.due(now_));
     take(home_items_.due(now_));
     int64_t pair_at = pair_due_ ? pair_leave_at(now_) : -1;
@@ -17529,7 +17586,7 @@ bool App::animating(bool pan) const
     if (lock_shown_)
         return lock_due();
     if (storage_ && page_settled())
-        return page_full_ || mount_due(now_);
+        return page_full_ || mount_due(now_, pan);
     if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit || (phase_ == Phase::Np && var_at_ >= 0))
         return true;
     if (lyrics_follow_due() && !np_.touching() && !lyr_art_wait_)
@@ -17562,7 +17619,7 @@ bool App::animating(bool pan) const
     if (phase_ == Phase::Page && top() == PageId::Hub && hub_.scan_stale(now_))
         return true;
     if (phase_ == Phase::Page || phase_ == Phase::Np)
-        return page_full_ || (phase_ == Phase::Page && press_stale()) || page_animating(top(), now_);
+        return page_full_ || (phase_ == Phase::Page && press_stale()) || page_animating(top(), now_, pan);
     if (phase_ != Phase::Home || full_ || retry_ || watermark_owed_ || pan_moving_ ||
         (pan_drag_ && pan_.at(now_) != pan_drawn_))
         return true;
@@ -23610,8 +23667,7 @@ void App::frame_at(int64_t now, Presenter& p)
             d = kScreen;
         } else if (mount_due(now)) {
             Canvas c(p.draw_target());
-            draw_mount_band(c, now);
-            d = mount_bar(tok::contentTop).unite(mount_text_box(tok::contentTop));
+            d = draw_mount_band(c, now, false);
         }
         page = true;
     } else {

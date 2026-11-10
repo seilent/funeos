@@ -328,7 +328,7 @@ int Flow::finish(int64_t now)
     if (!run_.idle())
         return -1;
     if (exit_ == kExitReboot || exit_ == kExitOff) {
-        if (page_.animating(now))
+        if (page_.animating(now, false))
             return -1;
         if (!held_)
             held_ = lock_held(probe_.locks, lock_path_) || (own_ && !eng_reaped_);
@@ -1479,8 +1479,7 @@ void Flow::present(int64_t now)
         if (!mot_.empty()) {
             if (mot_at_ >= 0) {
                 int64_t gap = now - mot_at_;
-                int64_t bound =
-                    mot_ == "dots" ? kBusyFrameMs + kBusyFrameMs / 2 : (p_.period_us() * 6 / 5 + 500) / 1000;
+                int64_t bound = (p_.period_us() * 6 / 5 + 500) / 1000;
                 bool counted = mot_frames_ >= 2;
                 mot_late_ += (counted && gap > bound) || p_.pans() == mot_pans_;
                 if (counted)

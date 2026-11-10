@@ -138,6 +138,7 @@ public:
     }
     Rect bound() const { return bound_; }
     void set_keyed(bool on) { keyed_ = on; }
+    bool keyed() const { return keyed_; }
 
     void fill(Rect r, uint32_t rgb);
     void ground(Rect r, uint32_t rgb);

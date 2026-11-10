@@ -1269,9 +1269,9 @@ int64_t HubPage::band_at(int64_t now) const
     };
     if (prog_.count != band_text_)
         take(std::max(now, text_at_));
-    if (fill < 0)
-        take(band_fill_ >= 0 ? now : dots_next_);
-    else if (fill != band_fill_)
+    if (fill < 0 && band_fill_ >= 0)
+        take(now);
+    else if (fill >= 0 && fill != band_fill_)
         take(band_fill_ < 0 ? now : std::max(now, band_next_));
     return t;
 }
@@ -1293,8 +1293,10 @@ void HubPage::draw_band(Canvas& c, int64_t now, bool ground)
     } else {
         if (dots_at_ < 0)
             dots_at_ = now;
-        busy_dots(c, bar, accent(), now - dots_at_);
-        dots_next_ = now + kBusyFrameMs;
+        Rect dots[kBusyDots];
+        int n = busy_dot_rects(bar, now - dots_at_, dots);
+        for (int i = 0; i < n; i++)
+            c.fill(dots[i], accent());
     }
     band_fill_ = fill;
     if (prog_.count != band_text_ && (!ground || now >= text_at_)) {
@@ -1572,7 +1574,7 @@ void HubPage::frame(int64_t now, Presenter& p)
     glow_ok_ = !toast_.visible(now);
 }
 
-bool HubPage::animating(int64_t now) const
+bool HubPage::animating(int64_t now, bool dots) const
 {
     if (dark_)
         return black_;
@@ -1580,7 +1582,8 @@ bool HubPage::animating(int64_t now) const
            !mix_.done(now) || !sub_mix_.done(now) || ends(now) || motion_.active(now) || chrome_.moving(now) ||
            (frame_at_ >= 0 && (motion_.active(frame_at_) || chrome_.moving(frame_at_))) || glow_.moving(now) ||
            (flash_until_ >= 0 && now >= flash_until_) || scroll_.moving() || sub_scroll_.moving() || drag_ ||
-           pmove_.live() || (band_at(now) >= 0 && band_at(now) <= now);
+           pmove_.live() || (band_at(now) >= 0 && band_at(now) <= now) ||
+           (dots && form_ == Form::Progress && prog_.total == 0);
 }
 
 int64_t HubPage::wake_at(int64_t now) const

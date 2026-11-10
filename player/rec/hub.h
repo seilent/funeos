@@ -89,7 +89,7 @@ public:
     fx sub_y(int row) const;
     const std::vector<Item>& items() const { return items_; }
     void frame(int64_t now, Presenter& p);
-    bool animating(int64_t now) const;
+    bool animating(int64_t now, bool dots = true) const;
     int64_t wake_at(int64_t now) const;
     const char* motion(int64_t now) const;
 
@@ -169,7 +169,7 @@ private:
     Fonts& fonts_;
     Form form_ = Form::Hub;
     bool over_ = false, closing_ = false, down_ = false, dirty_ = true, moved_ = false, dark_ = false, black_ = false;
-    int64_t over_at_ = 0, dots_at_ = -1, dots_next_ = 0, off_at_ = -1, band_next_ = 0, text_at_ = 0;
+    int64_t over_at_ = 0, dots_at_ = -1, off_at_ = -1, band_next_ = 0, text_at_ = 0;
     bool band_ok_ = false, page_ok_ = false, page_base_ = false, layer_ok_ = false, glow_ok_ = false;
     bool content_dirty_ = false;
     Rect ink_{};

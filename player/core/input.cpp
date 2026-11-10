@@ -831,7 +831,7 @@ void Input::touch_sync(int64_t ms, std::vector<Event>& out)
         e.bare_lift = e.kind == Ev::TouchUp && !moved_;
         if (e.kind != Ev::TouchMove || moved_)
             out.push_back(e);
-        if (log_touch_ && e.kind != Ev::TouchMove)
+        if (log_touch_ && !touch_quiet_ && e.kind != Ev::TouchMove)
             log_info("funeos: touch %s raw %d %d u %d %d\n", e.kind == Ev::TouchDown ? "down" : "up", raw_x_,
                     raw_y_, fx_round(e.x), fx_round(e.y));
     }
@@ -1190,7 +1190,7 @@ bool Input::read(int fd, std::vector<Event>& out)
                 }
                 continue;
             }
-            if (log_touch_ && e.type != EV_SYN)
+            if (log_touch_ && !touch_quiet_ && e.type != EV_SYN)
                 log_info("funeos: touch ev type %d code %d value %d\n", e.type, e.code, e.value);
             if (dev->dropping) {
                 if (e.type == EV_SYN && e.code == SYN_REPORT) {

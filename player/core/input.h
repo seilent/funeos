@@ -49,6 +49,7 @@ public:
     void set_swap(bool on) { swap_ = on && use_ == KeyUse::Track && board::kSwapKeys; }
     void set_power_immediate(bool on) { power_immediate_ = on; }
     void set_power_short(bool on) { power_short_on_ = on; }
+    void set_touch_quiet(bool on) { touch_quiet_ = on; }
     void after_wake(int64_t now);
     bool all_up() const;
     bool waking() const { return waking_; }
@@ -104,7 +105,7 @@ private:
     std::vector<Dev> devs_;
     std::vector<int> fds_;
     TouchCal cal_;
-    bool log_touch_ = false;
+    bool log_touch_ = false, touch_quiet_ = false;
     int raw_x_ = 0, raw_y_ = 0, slot_ = 0, track_ = -1, track_id_ = -1, lift_ = 0;
     int slots_ = 1, slot_x_[kTouchSlots] = {}, slot_y_[kTouchSlots] = {};
     bool touching_ = false, was_touching_ = false, moved_ = false, held_touch_ = false, outside_ = false;

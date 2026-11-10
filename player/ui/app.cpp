@@ -10253,6 +10253,11 @@ bool App::secret(Rect& r) const
     return over_moving_ || over_ == Over::Keyboard || (lock_shown_ && lock_.drawn_offset() > 0);
 }
 
+bool App::password_up() const
+{
+    return kbd_.request().kind == KbKind::Password && (kbd_.active() || over_ == Over::Keyboard);
+}
+
 void App::resume_keyboard()
 {
     if (over_ != Over::None || !kbd_.active() || pair_wait_ || !page_settled() || lock_shown_)

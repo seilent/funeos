@@ -895,6 +895,7 @@ public:
     void open_keyboard(KbRequest r, int64_t now);
     Keyboard& keyboard() { return kbd_; }
     bool secret(Rect& r) const;
+    bool password_up() const;
     void set_dev_keyboard(bool on) { dev_kbd_ = on; }
     void set_stream_send(StreamSend* s) { stream_send_ = s; }
     void stream_model(const StreamModel& m, int64_t now);

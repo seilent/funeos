@@ -9038,6 +9038,7 @@ int main(int argc, char** argv)
         in.set_power_immediate(!app.screen_on());
         in.set_power_short(app.lyrics_key());
         in.set_swap(app.prefs().swap_keys);
+        in.set_touch_quiet(app.password_up());
         int64_t now = now_ns();
         int64_t nms = now / 1000000;
         app.fonts_ui(nms);

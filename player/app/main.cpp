@@ -9710,6 +9710,8 @@ int main(int argc, char** argv)
     int volume_seen = -1;
     auto prof_on = [&] {
         prof::set(log_info_on());
+        if (!prof::g_on)
+            st.vm.close_freq();
         if (prof::g_on)
             log_info("funeos: prof on, thread cpu resolution %lld ns\n", (long long)prof::g.res_ns);
     };
@@ -10546,10 +10548,11 @@ int main(int argc, char** argv)
             if (pf) {
                 prof::Frame f;
                 prof::frame_end_at(b, f);
+                st.vm.read(f, fonts.busy_us());
                 st.prof(ph, f);
                 if (f.work_ns + f.ev_ns > kPanelNs)
                     log_info("funeos: prof-frame %s %u: %s\n", ph.c_str(), p.posted_seq(),
-                             Stats::prof_frame(f, prof::coarse()).c_str());
+                             Stats::prof_frame(f).c_str());
                 prof::ev_open();
             }
             if (first) {

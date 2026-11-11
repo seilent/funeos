@@ -88,10 +88,19 @@ struct Acc {
     int64_t src[kSrcs];
 };
 
+struct Use {
+    int64_t cpu = 0;
+    long minflt = 0, majflt = 0, nvcsw = 0, nivcsw = 0;
+    bool ok = true;
+};
+
 struct Frame {
     Acc work{}, ev{};
-    int64_t work_ns = 0, ev_ns = 0, cpu_ns = -1;
-    long nivcsw = -1;
+    int64_t work_ns = 0, ev_ns = 0, cpu_ns = -1, ev_cpu_ns = -1;
+    long nivcsw = -1, nvcsw = -1, minflt = -1, majflt = -1;
+    long ev_nivcsw = -1, ev_nvcsw = -1, ev_minflt = -1, ev_majflt = -1;
+    long fontbusy = -1, pgmajfault = -1, pswpin = -1, mhz = -1;
+    int64_t vmread_ns = -1;
 };
 
 constexpr int kSlices = 32;
@@ -107,11 +116,12 @@ struct State {
     struct Slice {
         int64_t start, end;
         Acc a;
+        Use use;
     } slices[kSlices];
     int nslices = 0;
     bool ev_open = false;
-    int64_t pan_end = -1, cpu0 = -1, res_ns = 0;
-    long csw0 = -1;
+    int64_t pan_end = -1, res_ns = 0;
+    Use u0, ev0;
 };
 
 inline bool g_on = false;
@@ -127,10 +137,29 @@ inline int64_t clock_ns(clockid_t id)
 
 inline int64_t mono_ns() { return clock_ns(CLOCK_MONOTONIC); }
 
-inline long nivcsw()
+inline Use use_now()
 {
-    rusage u;
-    return getrusage(RUSAGE_THREAD, &u) == 0 ? u.ru_nivcsw : -1;
+    Use u;
+    u.cpu = clock_ns(CLOCK_THREAD_CPUTIME_ID);
+    rusage r;
+    u.ok = getrusage(RUSAGE_THREAD, &r) == 0;
+    if (u.ok) {
+        u.minflt = r.ru_minflt;
+        u.majflt = r.ru_majflt;
+        u.nvcsw = r.ru_nvcsw;
+        u.nivcsw = r.ru_nivcsw;
+    }
+    return u;
+}
+
+inline void use_add(Use& to, const Use& from, const Use& upto)
+{
+    to.cpu += upto.cpu - from.cpu;
+    to.minflt += upto.minflt - from.minflt;
+    to.majflt += upto.majflt - from.majflt;
+    to.nvcsw += upto.nvcsw - from.nvcsw;
+    to.nivcsw += upto.nivcsw - from.nivcsw;
+    to.ok = to.ok && from.ok && upto.ok;
 }
 
 constexpr int64_t kCoarseNs = 1000000;
@@ -155,8 +184,7 @@ inline void set(bool on)
     if (on && !g_on && !g.ev_open && !g.acc) {
         g.depth = g.skip = g.src_depth = 0;
         g.nslices = 0;
-        g.pan_end = g.cpu0 = -1;
-        g.csw0 = -1;
+        g.pan_end = -1;
         if (!g.res_ns)
             g.res_ns = cpu_resolution();
     }
@@ -252,12 +280,14 @@ inline void ev_open_at(int64_t t)
         g.nslices--;
     } else {
         memset(&g.slices[g.nslices].a, 0, sizeof(Acc));
+        g.slices[g.nslices].use = Use{};
         g.slices[g.nslices].start = t;
     }
     g.nslices++;
     g.acc = &g.slices[g.nslices - 1].a;
     g.ev_open = true;
     g.depth = g.skip = g.src_depth = 0;
+    g.ev0 = use_now();
     enter_at(Events, t);
 }
 
@@ -270,6 +300,7 @@ inline void ev_close_at(int64_t t)
     while (g.depth)
         leave_at(t);
     g.slices[g.nslices - 1].end = t;
+    use_add(g.slices[g.nslices - 1].use, g.ev0, use_now());
     g.acc = nullptr;
     g.ev_open = false;
     g.skip = 0;
@@ -308,8 +339,7 @@ inline bool frame_begin_at(int64_t t)
     g.acc = &g.work;
     g.depth = g.skip = 0;
     enter_at(Rest, t);
-    g.cpu0 = clock_ns(CLOCK_THREAD_CPUTIME_ID);
-    g.csw0 = nivcsw();
+    g.u0 = use_now();
     return true;
 }
 
@@ -322,12 +352,20 @@ inline void frame_end_at(int64_t t, Frame& out)
         leave_at(t);
     g.acc = nullptr;
     g.skip = 0;
-    out.cpu_ns = clock_ns(CLOCK_THREAD_CPUTIME_ID) - g.cpu0;
-    long c = nivcsw();
-    out.nivcsw = c >= 0 && g.csw0 >= 0 ? c - g.csw0 : -1;
+    Use w;
+    use_add(w, g.u0, use_now());
+    out.cpu_ns = w.cpu;
+    if (w.ok) {
+        out.nivcsw = w.nivcsw;
+        out.nvcsw = w.nvcsw;
+        out.minflt = w.minflt;
+        out.majflt = w.majflt;
+    }
     out.work = g.work;
     for (int s = 0; s < kSecs; s++)
         out.work_ns += g.work.ns[s];
+    Use e;
+    bool any = false;
     for (int i = 0; i < g.nslices; i++) {
         const State::Slice& sl = g.slices[i];
         if (sl.end <= g.pan_end)
@@ -339,6 +377,17 @@ inline void frame_end_at(int64_t t, Frame& out)
         }
         for (int s = 0; s < kSrcs; s++)
             out.ev.src[s] += sl.a.src[s];
+        use_add(e, Use{}, sl.use);
+        any = true;
+    }
+    if (any) {
+        out.ev_cpu_ns = e.cpu;
+        if (e.ok) {
+            out.ev_nivcsw = e.nivcsw;
+            out.ev_nvcsw = e.nvcsw;
+            out.ev_minflt = e.minflt;
+            out.ev_majflt = e.majflt;
+        }
     }
     g.nslices = 0;
 }

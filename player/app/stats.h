@@ -776,13 +776,26 @@ struct Stats {
         return l;
     }
 
-    static std::string prof_frame(const prof::Frame& f, bool csw)
+    static std::string prof_frame(const prof::Frame& f)
     {
         std::string l = "work " + ms2(f.work_ns / 1000) + " events " + ms2(f.ev_ns / 1000);
         if (f.cpu_ns >= 0)
             l += " cpu " + ms2(f.cpu_ns / 1000);
-        if (csw && f.nivcsw >= 0)
-            l += " nivcsw " + std::to_string(f.nivcsw);
+        if (f.nivcsw >= 0)
+            l += " majflt " + std::to_string(f.majflt) + " minflt " + std::to_string(f.minflt) + " nvcsw " +
+                 std::to_string(f.nvcsw) + " nivcsw " + std::to_string(f.nivcsw);
+        if (f.ev_cpu_ns >= 0)
+            l += " ev.cpu " + ms2(f.ev_cpu_ns / 1000);
+        if (f.ev_nivcsw >= 0)
+            l += " ev.majflt " + std::to_string(f.ev_majflt) + " ev.minflt " + std::to_string(f.ev_minflt) +
+                 " ev.nvcsw " + std::to_string(f.ev_nvcsw) + " ev.nivcsw " + std::to_string(f.ev_nivcsw);
+        if (f.fontbusy >= 0)
+            l += " fontbusy " + ms2(f.fontbusy) + " pgmajfault " + std::to_string(f.pgmajfault) + " pswpin " +
+                 std::to_string(f.pswpin);
+        if (f.mhz >= 0)
+            l += " mhz " + std::to_string(f.mhz);
+        if (f.vmread_ns >= 0)
+            l += " vmread " + ms2(f.vmread_ns / 1000);
         int64_t other = f.ev_ns;
         for (int s = 0; s < prof::kSrcs; s++) {
             other -= f.ev.src[s];
@@ -798,6 +811,71 @@ struct Stats {
                     l += std::string(" ") + (ph ? "ev." : "") + prof::kSecName[s] + " " + ms2(a[ph]->ns[s] / 1000);
         return l;
     }
+
+    struct Waits {
+        int fd = -1;
+        bool seen = false;
+        uint32_t busy = 0;
+        long majflt = -1, swpin = -1;
+        const char* freq_path = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq";
+        int freq_fd = -1;
+        bool freq_absent = false;
+
+        ~Waits()
+        {
+            if (fd >= 0)
+                close(fd);
+            close_freq();
+        }
+        void close_freq()
+        {
+            if (freq_fd >= 0)
+                close(freq_fd);
+            freq_fd = -1;
+            freq_absent = false;
+        }
+        long khz()
+        {
+            if (freq_fd < 0 && !freq_absent) {
+                freq_fd = open(freq_path, O_RDONLY | O_CLOEXEC);
+                freq_absent = freq_fd < 0;
+            }
+            char b[24];
+            ssize_t n = freq_fd < 0 ? -1 : pread(freq_fd, b, sizeof b - 1, 0);
+            if (n <= 0)
+                return -1;
+            b[n] = 0;
+            return strtol(b, nullptr, 10);
+        }
+        static long count(const char* buf, const char* key)
+        {
+            const char* p = strstr(buf, key);
+            return p ? strtol(p + strlen(key), nullptr, 10) : -1;
+        }
+        void read(prof::Frame& f, uint32_t busy_us)
+        {
+            int64_t t0 = prof::mono_ns();
+            if (fd < 0)
+                fd = open("/proc/vmstat", O_RDONLY | O_CLOEXEC);
+            char buf[8192];
+            ssize_t r = fd < 0 ? -1 : pread(fd, buf, sizeof buf - 1, 0);
+            buf[r > 0 ? r : 0] = 0;
+            long maj = count(buf, "\npgmajfault "), sw = count(buf, "\npswpin ");
+            if (seen) {
+                f.fontbusy = (long)(uint32_t)(busy_us - busy);
+                f.pgmajfault = maj >= 0 && majflt >= 0 ? maj - majflt : -1;
+                f.pswpin = sw >= 0 && swpin >= 0 ? sw - swpin : -1;
+            }
+            long khz_now = khz();
+            f.mhz = khz_now >= 0 ? khz_now / 1000 : -1;
+            seen = true;
+            busy = busy_us;
+            majflt = maj;
+            swpin = sw;
+            f.vmread_ns = prof::mono_ns() - t0;
+        }
+    };
+    Waits vm;
 
     void label(uint32_t from, uint32_t to, const std::string& k)
     {

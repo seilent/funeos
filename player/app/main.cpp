@@ -8988,7 +8988,7 @@ int main(int argc, char** argv)
         bool audio = fit_audio(fit, prefs.read()), priority = fit_priority(fit, prefs.read(), jack.detects());
         bool size = fit_size(fit);
         if (audio || priority || size)
-            prefs.set(fit, 0);
+            prefs.fit(fit);
     }
     set_size(prefs.get().size == UiSize::Large);
     int jack_fd = -1;

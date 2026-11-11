@@ -742,6 +742,59 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
     return p;
 }
 
+namespace {
+
+std::string fit_text(const std::string& text, const Prefs& was, const Prefs& now)
+{
+    const std::pair<const char*, const char*> steps[] = {
+        {"volumeStep", tok::settings_volumeSteps},        {"brightness", tok::settings_brightnessSteps},
+        {"saverSeconds", tok::settings_saverSteps},       {"screenOffSeconds", tok::settings_screenOffSteps},
+        {"idleShutdownMinutes", tok::settings_idleSteps}, {"crossfade", tok::settings_crossfadeSteps}};
+    std::map<std::string, std::string> before = ini_map(prefs_text(was)), changed;
+    std::string written = prefs_text(now), out;
+    for (const auto& [k, v] : ini_map(written)) {
+        auto it = before.find(k);
+        if (it == before.end() || it->second != v)
+            changed[k] = v;
+    }
+    std::map<std::string, std::string> left = changed;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t nl = text.find('\n', at);
+        std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+        at = nl == std::string::npos ? text.size() : nl + 1;
+        size_t eq = line.find('=');
+        std::string k = eq == std::string::npos ? std::string() : trim(std::string_view(line).substr(0, eq));
+        auto c = changed.find(k);
+        int n = 0;
+        if (c != changed.end()) {
+            line = k + "=" + c->second;
+            left.erase(k);
+        } else if (eq != std::string::npos && parse_int(trim(std::string_view(line).substr(eq + 1)), n)) {
+            for (const auto& [key, list] : steps)
+                if (k == key && nearest(token_steps(list), n) != n)
+                    line = k + "=" + std::to_string(nearest(token_steps(list), n));
+        }
+        out += line;
+        if (nl != std::string::npos)
+            out += '\n';
+    }
+    at = 0;
+    while (at < written.size()) {
+        size_t nl = written.find('\n', at);
+        std::string line = written.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+        at = nl == std::string::npos ? written.size() : nl + 1;
+        if (!left.count(line.substr(0, line.find('='))))
+            continue;
+        if (!out.empty() && out.back() != '\n')
+            out += '\n';
+        out += line + "\n";
+    }
+    return out;
+}
+
+}
+
 void PrefStore::attach(Persist* p, const std::string& dir)
 {
     persist_ = p;
@@ -752,7 +805,9 @@ void PrefStore::load()
 {
     std::vector<uint8_t> in;
     read_ = PrefsRead{};
-    p_ = read_file(path(), in, 1u << 16) ? parse_prefs(std::string(in.begin(), in.end()), &read_) : Prefs{};
+    bool got = read_file(path(), in, 1u << 16);
+    text_ = got ? std::string(in.begin(), in.end()) : std::string();
+    p_ = got ? parse_prefs(text_, &read_) : Prefs{};
     if (!read_.lyrics_form)
         p_.saver_lyrics_scene = false;
     if (board::kAdbToggle && !settings_trusted(dir_))
@@ -773,6 +828,19 @@ void PrefStore::set(const Prefs& p, int64_t now)
     p_ = p;
     dirty_ = true;
     changed_ = now;
+}
+
+void PrefStore::fit(const Prefs& p)
+{
+    if (p == p_)
+        return;
+    std::string s = fit_text(text_, p_, p);
+    p_ = p;
+    if (s == text_)
+        return;
+    text_ = s;
+    if (persist_)
+        persist_->write(path(), std::vector<uint8_t>(s.begin(), s.end()));
 }
 
 bool PrefStore::tick(int64_t now)

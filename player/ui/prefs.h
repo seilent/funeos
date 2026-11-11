@@ -175,6 +175,7 @@ public:
     const Prefs& get() const { return p_; }
     const PrefsRead& read() const { return read_; }
     void set(const Prefs& p, int64_t now);
+    void fit(const Prefs& p);
     bool tick(int64_t now);
     uint64_t flush();
     int64_t due() const { return dirty_ ? changed_ + delay() : -1; }
@@ -187,6 +188,7 @@ private:
     std::string dir_;
     Prefs p_;
     PrefsRead read_;
+    std::string text_;
     bool dirty_ = false;
     int64_t changed_ = 0;
 };

@@ -142,63 +142,48 @@ ROOTS = {
         "bin/iw", "usr/bin/recovery_all.sh", "usr/sbin/ubimkvol", "usr/bin/amixer", "usr/bin/aplay",
         "etc/asound.conf", "bin/mkfs.fat", "bin/mkfs.vfat", "bin/kill", "sbin/reboot", "sbin/poweroff", "usr/bin/tail",
     ],
-    "v1": [
-        "bin/busybox", "linuxrc", "etc/inittab", "etc/profile", "etc/init.d/adb/S440adb", "sbin/adbserver.sh",
-        "usr/bin/adbd", "usr/bin/adbon", "usr/bin/adboff", "usr/bin/usb_dev_mass_storage.sh", "usr/bin/bootmode.sh",
-        "usr/bin/recovery_all.sh", "usr/sbin/flash_erase", "usr/sbin/nandwrite", "usr/bin/mount_ubifs.sh",
-        "usr/sbin/ubiattach", "usr/sbin/ubimkvol", "usr/bin/brcm_patchram_plus", "usr/sbin/wpa_supplicant",
-        "usr/sbin/wpa_cli", "etc/wpa_supplicant.conf", "usr/bin/dbus-daemon", "usr/bin/cmd_jpeg_display",
-        "usr/bin/amixer", "usr/sbin/alsactl", "sbin/mkdosfs", "usr/bin/md5sum", "lib/libgcc_s.so.1",
-        "usr/bin/uac_device_config.sh", "usr/resource/fonts/default.otf", "usr/resource/fonts/Korean.ttf",
-        "usr/resource/fonts/Thai.ttf",
-    ],
-    "r1": [
-        "bin/busybox", "linuxrc", "etc/inittab", "etc/profile", "etc/init.d/adb/S440adb", "sbin/adbserver.sh",
-        "usr/bin/adbd", "usr/bin/adbon", "usr/bin/adboff", "usr/bin/usb_dev_mass_storage.sh", "usr/bin/bootmode.sh",
-        "usr/bin/recovery_all.sh", "usr/sbin/flash_erase", "usr/sbin/nandwrite", "usr/bin/mount_ubifs.sh",
-        "usr/sbin/ubiattach", "usr/sbin/ubimkvol", "usr/bin/brcm_patchram_plus", "usr/sbin/wpa_supplicant",
-        "usr/sbin/wpa_cli", "etc/wpa_supplicant.conf", "usr/bin/dbus-daemon", "usr/bin/cmd_jpeg_display",
-        "usr/bin/amixer", "usr/sbin/alsactl", "sbin/mkdosfs", "usr/bin/md5sum", "lib/libgcc_s.so.1",
-        "usr/bin/uac_device_config.sh", "usr/resource/fonts/default.otf", "usr/resource/fonts/Korean.ttf",
-        "usr/resource/fonts/Thai.ttf",
-    ],
 }
 DIRS = {
     "adb": ["usr/resource/fonts", "usr/resource/litegui", "usr/resource/str", "usr/resource/layout",
             "usr/lib/alsa-lib", "etc/dbus-1", "etc/bluetooth"],
     "player": ["firmware"],
-    "v1": ["module_driver", "etc/ota_bin", "lib/firmware/bt_bcm", "lib/firmware/wifi_bcm", "etc/dbus-1"],
-    "r1": ["module_driver", "etc/ota_bin", "lib/firmware/bt_bcm", "lib/firmware/wifi_bcm", "etc/dbus-1"],
 }
-BOOT = {
-    "player": ["etc/init.d/S35_funeos_data", "etc/init.d/S36_funeos_logo"], "v1": ["etc/init.d/S35_funeos_data"],
-    "r1": ["etc/init.d/S35_funeos_data"],
-}
-OVERLAYS = {"v1": ["build/v1/rootfs"], "r1": ["build/r1/rootfs"], "x1600": ["build/x1600/rootfs"],
-            "kernel": ["kernel/rootfs"], "player": ["build/rootfs", "build/ap80/rootfs"], "adb": ["build/ap80/adb"]}
-REPLACED_OK = {
-    "v1": {"lib/firmware/wifi_bcm/nvram_ap6212a.txt", "module_driver/leds_sgm31324_add.sh", "etc/init.d/adb/S440adb",
-           "usr/bin/bootmode.sh", "usr/sbin/flash_erase", "usr/sbin/nandwrite", "usr/sbin/ubiattach",
-           "usr/sbin/ubimkvol", "bin/busybox", "module_driver/driver_default_init_script.sh"},
-    "r1": {"etc/logo.jpeg", "module_driver/lcd_lg35583.sh", "etc/init.d/adb/S440adb",
-           "lib/firmware/wifi_bcm/nvram_ap6212a.txt", "usr/bin/bootmode.sh", "usr/sbin/flash_erase", "usr/sbin/nandwrite",
-           "usr/sbin/ubiattach", "usr/sbin/ubimkvol", "bin/busybox",
-           "module_driver/driver_default_init_script.sh"},
-}
+BOOT = {"player": ["etc/init.d/S35_funeos_data", "etc/init.d/S36_funeos_logo"]}
+OVERLAYS = {"player": ["build/rootfs", "build/ap80/rootfs"], "adb": ["build/ap80/adb"]}
+REPLACED_OK = {}
 NAMED_OK = {
     "player": {
         "usr/bin/sys_server": {"usr/bin/bt-adapter", "usr/bin/bt-connect", "usr/bin/bt-control", "usr/bin/bt-device",
                                "usr/bin/bt_deamon", "usr/bin/bt_disable", "usr/bin/bt_enable"},
     },
-    "v1": {
-        "overlay usr/libexec/funeos-bt/funeos-bt": {"usr/bin/hciattach"},
-    },
-    "r1": {
-        "overlay usr/libexec/funeos-bt/funeos-bt": {"usr/bin/hciattach"},
-    },
 }
 SVC_DIR = "usr/libexec/funeos-svc"
-SVC_VARIANTS = {"v1", "r1"}
+SVC_VARIANTS = set()
+NESTED = set()
+repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+recipe = os.path.join(repo, "build", variant, "image.conf")
+if os.path.isfile(recipe):
+    conf = {}
+    with open(recipe) as f:
+        for line in f:
+            c = line.split()
+            if c:
+                conf.setdefault(c[0], []).append(c[1:])
+
+    def words(k):
+        return [w for row in conf.get(k, []) for w in row]
+
+    ROOTS[variant] = words("rootset_roots")
+    DIRS[variant] = words("rootset_dirs")
+    BOOT[variant] = words("rootset_boot")
+    REPLACED_OK[variant] = set(words("rootset_replaced"))
+    NAMED_OK[variant] = {"overlay " + row[0]: set(row[1:]) for row in conf.get("rootset_named_overlay", [])}
+    OVERLAYS = {row[0]: [row[1]] for row in conf.get("overlay", [])}
+    OVERLAYS.update({row[0]: row[1:] for row in conf.get("rootset_overlay", [])})
+    if words("rootset_svc") == ["yes"]:
+        SVC_VARIANTS.add(variant)
+    if words("rootset_nested") == ["yes"]:
+        NESTED.add(variant)
 if variant not in ROOTS:
     print(f"rootset: no runtime set for variant {variant}")
     sys.exit(1)
@@ -326,7 +311,6 @@ for p in BOOT.get(variant, ()):
     if p not in overlay or p not in image or image[p][1] != "f" or not int(image[p][2], 8) & 0o111:
         bad.append(f"{p}: boot script not an executable overlay file in the image")
 
-repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 with open(os.path.join(repo, "build", "lib", "svc.txt")) as f:
     listed = {line.split()[0] for line in f if line.strip()}
 helpers = {}
@@ -380,7 +364,7 @@ def named(runs):
 
 words = {q: named(runs) for q, runs in texts.items()}
 for p, t in sorted(deleted.items()):
-    if t == "d" or variant in ("v1", "r1") and os.path.dirname(p) in deleted:
+    if t == "d" or variant in NESTED and os.path.dirname(p) in deleted:
         continue
     b = os.path.basename(p).encode()
     for q, runs in texts.items():

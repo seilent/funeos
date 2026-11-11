@@ -1,0 +1,357 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+here=$(cd "$(dirname "$0")/../.." && pwd)
+built=0
+[[ ${1:-} == --built ]] && { built=1; shift; }
+boards=("$@")
+((${#boards[@]})) || boards=(v1 r1)
+for b in "${boards[@]}"; do
+    [[ $b == v1 || $b == r1 ]] || { echo "usage: build/x1600/fw-neg.sh [--built] [v1] [r1]" >&2; exit 2; }
+done
+if ((built)); then
+    trees=("$(cd "${FUNEOS_NEG_REPO:-$here}" && pwd)")
+else
+    trees=("$here")
+    [[ -z ${FUNEOS_GATE_BASE:-} ]] || trees+=("$(cd "$FUNEOS_GATE_BASE" && pwd)")
+fi
+tree=${trees[0]}
+work=${FUNEOS_WORK:-$tree/work}
+cap=4980736
+mtd2=47185920
+chunk=524288
+bt=${FUNEOS_BT_OUT:-$here/player/bt/out}
+pass=0 fail=0 side=head
+
+missing() {
+    echo "fwneg: $1" >&2
+    echo "fwneg: 0 passed, 1 failed"
+    exit 2
+}
+
+if ((built)); then
+    [[ -n ${FUNEOS_WORK:-} ]] || missing "--built needs FUNEOS_WORK, the work dir of the fw.sh all it checks"
+    mkdir -p "$work" || missing "no $work"
+    k=$(mktemp -d "$work/fwneg.XXXXXX") || missing "no scratch dir in $work"
+else
+    k=$(mktemp -d "${TMPDIR:-/tmp}/fwneg.XXXXXX") || missing "no scratch dir"
+fi
+
+clean() {
+    local m
+    for m in $(awk -v d="$k/" 'index($2, d) == 1 {print $2}' /proc/mounts | LC_ALL=C sort -r); do
+        sudo -n umount "$m"
+    done
+    if ((built)); then
+        sudo -n rm -rf "${k:?}"
+    else
+        rm -rf "${k:?}"
+    fi
+}
+trap clean EXIT
+
+run() {
+    local what=$1 want=$2 out rc=0
+    shift 2
+    out=$(env "$@" < /dev/null 2>&1) || rc=$?
+    if ((rc != 0)) && [[ $out == *"$want"* ]]; then
+        echo "PASS $side $what: $(grep -F -m 1 -- "$want" <<< "$out")"
+        pass=$((pass + 1))
+    else
+        echo "FAIL $side $what (rc $rc), want: $want"
+        tail -3 <<< "$out"
+        fail=$((fail + 1))
+    fi
+}
+
+chain() {
+    local o=$1 name=$2 file=$3 type=$4 md5 first next part
+    md5=$(md5sum < "$file" | cut -c1-32)
+    first=$md5
+    (cd "$o" && split -d -a 4 -b "$chunk" "$file" "$name.")
+    : > "$o/ota_md5_$name.$first"
+    for part in $(cd "$o" && ls "$name".[0-9][0-9][0-9][0-9] | LC_ALL=C sort); do
+        next=$(md5sum < "$o/$part" | cut -c1-32)
+        echo "$next" >> "$o/ota_md5_$name.$first"
+        mv "$o/$part" "$o/$part.$md5"
+        md5=$next
+    done
+    printf 'img_type=%s\nimg_name=%s\nimg_size=%s\nimg_md5=%s\n\n' "$type" "$name" "$(stat -c %s "$file")" "$first"
+}
+
+ota() {
+    local o=$1/ota_v0
+    mkdir -p "$o"
+    {
+        printf 'ota_version=0\n\n'
+        chain "$o" xImage "$2" kernel
+        chain "$o" rootfs.squashfs "$3" rootfs
+    } > "$o/ota_update.in"
+}
+
+uimage() {
+    python3 - "$1" "$2" <<'EOF'
+import struct, sys
+data = bytes(int(sys.argv[2]) - 64)
+open(sys.argv[1], "wb").write(struct.pack(">IIIIII", 0x27051956, 0, 0, len(data), 0x80f00000, 0x80f00000) + bytes(40) + data)
+EOF
+}
+
+player() {
+    local o=$1/$2 seq=$3 f
+    mkdir -p "$o/mips" "$o/fonts" "$o/ca"
+    for f in funeos funeos-fbmsg funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt; do
+        echo "$f" > "$o/mips/$f"
+    done
+    for f in selawkl.ttf selawk.ttf selawkb.ttf selawksl.ttf OFL.txt NotoSansArabic-Regular.ttf NotoSansHebrew-Regular.ttf \
+        NotoSansArabic-OFL.txt NotoSansHebrew-OFL.txt; do
+        echo "$f" > "$o/fonts/$f"
+    done
+    echo der > "$o/ca/ca.der"
+    echo idx > "$o/ca/ca.idx"
+    echo "$seq" > "$o/seq"
+    printf 'kName=%s\nkMtpId=%s\n' "$2" "$(sed -n 's/^constexpr int kMtpId = \([0-9]*\);$/\1/p' "$tree/player/board/$2.h")" > \
+        "$o/board.facts"
+    mkdir -p "$1/mtp/mips"
+    echo umtprd > "$1/mtp/mips/umtprd"
+}
+
+stockroot() {
+    mkdir -p "$1/etc" "$1/module_driver"
+    echo 'root:x:0:0:root:/root:/bin/sh' > "$1/etc/passwd"
+    echo 'root:x:0:' > "$1/etc/group"
+    grep -m 1 '^insmod lcd_lg35583.ko ' "$tree/build/r1/rootfs/module_driver/lcd_lg35583.sh" > \
+        "$1/module_driver/lcd_lg35583.sh"
+}
+
+fake() {
+    local c=$k/$1 b=$2 seq=$3 size=$4 r=${5:-$tree}
+    rm -rf "${c:?}"
+    mkdir -p "$c"
+    player "$c" "$b" "$seq"
+    if [[ $b == v1 ]]; then
+        stockroot "$c/w/v1/rootfs"
+        head -c "$size" /dev/zero > "$c/w/v1/xImage"
+        echo d3301d3930309b5433331a2aed741652 > "$c/w/v1/stock.md5"
+        args=(-u FUNEOS_V1_SETS FUNEOS_WORK="$c/w" FUNEOS_V1_STOCK="$c/none" FUNEOS_V1_KERNEL=stock
+            FUNEOS_PLAYER_OUT="$c" FUNEOS_MTP_OUT="$c/mtp" FUNEOS_BT_OUT="$bt" "$r/build/v1/fw.sh" pack)
+    else
+        stockroot "$c/u/rootfs"
+        uimage "$c/u/xImage" "$size"
+        echo squashfs > "$c/u/rootfs.squashfs"
+        ota "$c/u/iso" "$c/u/xImage" "$c/u/rootfs.squashfs"
+        args=(FUNEOS_WORK="$c/w" FUNEOS_R1_UNPACK="$c/u" FUNEOS_R1_SCRATCH="$c/s" FUNEOS_R1_XIMAGE=stock FUNEOS_R1_SETS=
+            FUNEOS_PLAYER_OUT="$c" FUNEOS_MTP_OUT="$c/mtp" FUNEOS_BT_OUT="$bt" "$r/build/r1/fw.sh" pack)
+    fi
+}
+
+light() {
+    local b=$1 c lim point
+    lim="the V1 limit is $cap"
+    [[ $b == r1 ]] && lim="the R1 limit is $cap"
+    if [[ $b == v1 ]]; then
+        c=$k/stockmd5
+        mkdir -p "$c/w/tempotec-v1"
+        echo stock > "$c/w/tempotec-v1/v1.upt"
+        run "v1 stock image md5" "fw-v1: stock image $c/w/tempotec-v1/v1.upt md5 " \
+            -u FUNEOS_V1_STOCK FUNEOS_WORK="$c/w" FUNEOS_V1_KERNEL=stock "$tree/build/v1/fw.sh" unpack
+        fake unpacked v1 0 4096
+        echo 0 > "$k/unpacked/w/v1/stock.md5"
+        run "v1 unpacked stock md5" "fw-v1: $k/unpacked/w/v1 was not unpacked from the stock image d3301d3930309b5433331a2aed741652" \
+            -u FUNEOS_V1_STOCK FUNEOS_WORK="$k/unpacked/w" FUNEOS_V1_KERNEL=stock "$tree/build/v1/fw.sh" pack
+        fake ximage v1 0 $((cap + 1))
+        run "v1 pack xImage cap" "fw-v1: xImage $((cap + 1)) bytes, $lim" "${args[@]}"
+    else
+        fake ximage r1 0 $((cap + 1))
+        run "r1 pack uImage cap" "fw-r1: $k/ximage/u/xImage $((cap + 1)) bytes, $lim" "${args[@]}"
+    fi
+    fake con "$b" 3 4096
+    echo 1 > "$k/con/$b/con"
+    run "$b release with FUNEOS_CON=1" "fw-$b: release version (seq 3) built with FUNEOS_CON=1" "${args[@]}"
+    fake conbin "$b" 3 4096
+    echo con > "$k/conbin/$b/mips/funeos-con"
+    run "$b release with funeos-con" "fw-$b: release version (seq 3) with funeos-con in the player out" "${args[@]}"
+    rm -rf "${k:?}/tree"
+    mkdir -p "$k/tree/player"
+    cp -a "$tree/build" "$k/tree/build" && cp -a "$tree/player/sig" "$k/tree/player/sig" &&
+        rm -f "${k:?}"/tree/build/sign/fw-keys/*.pub
+    fake nokey "$b" 3 4096 "$k/tree"
+    run "$b release with no release key" "fw-$b: release version (seq 3) with no build/sign/fw-keys key" "${args[@]}"
+    fake testkey "$b" 3 4096
+    for point in "$tree"/build/sign/fw-keys/test/*.pub; do
+        python3 -c 'import sys; open(sys.argv[2], "ab").write(bytes.fromhex(open(sys.argv[1]).read().strip()))' \
+            "$point" "$k/testkey/$b/mips/funeos"
+    done
+    run "$b release with a test key" "fw-$b: release version (seq 3) with a test key in funeos or funeos-fwsig" "${args[@]}"
+    if [[ ! -f $bt/stamp/out ]]; then
+        echo "FAIL $side $b funeCON cases: no Bluetooth build in $bt, run player/bt/build.sh"
+        fail=$((fail + 1))
+        return
+    fi
+    fake con0 "$b" 0 4096
+    echo 1 > "$k/con0/$b/con"
+    run "$b funeCON with no funeos-con" "fw-$b: FUNEOS_CON=1 build with no $k/con0/$b/mips/funeos-con" "${args[@]}"
+    fake contag "$b" 0 4096
+    echo 1 > "$k/contag/$b/con"
+    echo con > "$k/contag/$b/mips/funeos-con"
+    run "$b funeCON helper tag" "fw-$b: funeos-con carries no FD_CON tag" "${args[@]}"
+    fake conseam "$b" 0 4096
+    echo 1 > "$k/conseam/$b/con"
+    printf 'FUNECON_FD_CON_HELPER --test-serve\n' > "$k/conseam/$b/mips/funeos-con"
+    run "$b funeCON test seam" "fw-$b: funeos-con carries the --test-serve seam" "${args[@]}"
+    fake conplay "$b" 0 4096
+    echo 1 > "$k/conplay/$b/con"
+    echo FUNECON_FD_CON_HELPER > "$k/conplay/$b/mips/funeos-con"
+    run "$b funeCON player tag" "fw-$b: FUNEOS_CON=1 player carries no FD_CON tag" "${args[@]}"
+}
+
+image=funeos-fw:$(cat "$tree/build/lib/container/Containerfile" "$tree/build/lib/container/ubi-requirements.txt" \
+    "$tree/build/lib/container/sortdir.c" | sha256sum | cut -c1-12)
+pm=(podman)
+read -r -a sglob <<< "${FUNEOS_PODMAN_SUDO:-}"
+spm=(sudo -n podman "${sglob[@]}")
+read -r -a ctr <<< "${FUNEOS_PODMAN_RUN:-}"
+if [[ -n ${FUNEOS_PODMAN_ROOT:-} ]]; then
+    pm+=(--root "$FUNEOS_PODMAN_ROOT/user" --runroot "$FUNEOS_PODMAN_ROOT/user-run")
+    spm+=(--root "$FUNEOS_PODMAN_ROOT/root" --runroot "$FUNEOS_PODMAN_ROOT/root-run")
+fi
+epoch=$(git -C "$tree" log -1 --format=%ct 2> /dev/null || date +%s)
+
+squash() {
+    sudo -n rm -f "$1/$3"
+    "${spm[@]}" run --rm "${ctr[@]}" --network none -v "$1:/w" "$image" mksquashfs "/w/$2" "/w/$3" -comp lzo -b 131072 \
+        -noappend -no-xattrs -quiet -no-progress -all-time "$epoch" -mkfs-time "$epoch" > /dev/null &&
+        sudo -n chown "$(id -u):$(id -g)" "$1/$3"
+}
+
+mkiso() {
+    local c=$1 x=$2 r=$3 s=$4 o=$5
+    rm -rf "${c:?}/isotree"
+    ota "$c/isotree" "$x" "$r"
+    cp "$s/ota_v0/ota_v0.ok" "$c/isotree/ota_v0/ota_v0.ok" && cp "$s/ota_config.in" "$c/isotree/ota_config.in" &&
+        "${pm[@]}" run --rm --network none -v "$c:/w" "$image" xorriso -as mkisofs -quiet -J -r -V CDROM -sysid LINUX \
+            -o /w/neg.iso /w/isotree && mkdir -p "$(dirname "$o")" && mv "$c/neg.iso" "$o"
+}
+
+place() {
+    local b=$1 c=$2 f
+    mkdir -p "$c/w"
+    if [[ $b == v1 ]]; then
+        nd=$c/w/v1 nu=$c/w/v1
+        mkdir -p "$nd"
+        for f in iso xImage rootfs.squashfs stock.md5 gen kgen v1.overlay v1.deleted v1.modes; do
+            [[ ! -e $d/$f ]] || cp -a "$d/$f" "$nd/" || return 1
+        done
+        sudo -n cp -a "$d/rootfs" "$nd/rootfs" || return 1
+        nargs=(FUNEOS_WORK="$c/w" "$tree/build/v1/fw.sh")
+    else
+        nd=$c/s nu=$u
+        mkdir -p "$nd"
+        for f in gen kgen r1.overlay r1.deleted r1.modes; do
+            [[ ! -e $d/$f ]] || cp -a "$d/$f" "$nd/" || return 1
+        done
+        nargs=(FUNEOS_WORK="$c/w" FUNEOS_R1_UNPACK="$u" FUNEOS_R1_SCRATCH="$nd" "$tree/build/r1/fw.sh")
+    fi
+}
+
+stockcopy() {
+    local c=$1
+    nu=$c/u
+    sudo -n cp -a "$u" "$nu" || return 1
+    nargs=(FUNEOS_WORK="$c/w" FUNEOS_R1_UNPACK="$nu" FUNEOS_R1_SCRATCH="$nd" "$tree/build/r1/fw.sh")
+}
+
+builtcases() {
+    local b=$1 c x
+    if [[ $b == v1 ]]; then
+        d=$work/v1 u=$d
+        kernel=${FUNEOS_V1_KERNEL:-${FUNEOS_KERNEL_OUT:-$tree-kernel-out}}
+        x=$kernel/xImage
+        [[ $kernel != stock ]] || x=$u/xImage
+    else
+        d=${FUNEOS_R1_SCRATCH:-$work/r1-fw} u=${FUNEOS_R1_UNPACK:-$tree/work/hiby-r1}
+        kernel=${FUNEOS_R1_KERNEL:-${FUNEOS_KERNEL_OUT:-$tree-kernel-out}}
+        x=$kernel/xImage
+        [[ ${FUNEOS_R1_XIMAGE-kernel} != stock ]] || x=$u/xImage
+    fi
+    for f in "$work/out/$b.upt" "$d/stage" "$d/rootfs.new" "$d/gen" "$d/$b.overlay" "$u/rootfs" "$u/iso" "$x"; do
+        [[ -e $f ]] || missing "no $f, run build/$b/fw.sh all with this environment first"
+    done
+    "${spm[@]}" image exists "$image" && "${pm[@]}" image exists "$image" ||
+        missing "no podman image $image, run build/$b/fw.sh all first"
+
+    c=$k/$b-packcap
+    if [[ $b == v1 ]]; then
+        place v1 "$c" || missing "$c not placed"
+        sudo -n dd if=/dev/urandom of="$c/w/v1/rootfs/fwneg.bin" bs=1M count=46 status=none
+        run "v1 pack rootfs cap" "bytes, mtd2 holds $mtd2" FUNEOS_WORK="$c/w" "$tree/build/v1/fw.sh" pack
+    else
+        mkdir -p "$c/s"
+        nd=$c/s
+        stockcopy "$c" || missing "$c not placed"
+        sudo -n dd if=/dev/urandom of="$c/u/rootfs/fwneg.bin" bs=1M count=46 status=none
+        run "r1 pack rootfs cap" "bytes, mtd2 holds $mtd2" "${nargs[@]}" pack
+    fi
+    sudo -n rm -rf "${c:?}"
+
+    c=$k/$b-verifycap
+    place "$b" "$c" || missing "$c not placed"
+    cp "$d/rootfs.new" "$c/big.sq" && truncate -s $((mtd2 + 1)) "$c/big.sq" &&
+        mkiso "$c" "$x" "$c/big.sq" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
+    run "$b verify rootfs cap" "fw-$b: rootfs above $mtd2 bytes" "${nargs[@]}" verify
+    sudo -n rm -rf "${c:?}"
+
+    if [[ $b == v1 && $kernel != stock ]]; then
+        c=$k/v1-ximagecap
+        place v1 "$c" || missing "$c not placed"
+        mkdir -p "$c/k"
+        cp "$kernel/sets-need.txt" "$c/k/" && cp "$kernel/xImage" "$c/k/xImage" &&
+            truncate -s $((cap + 1)) "$c/k/xImage" || missing "$c kernel not made"
+        awk -v m="$(md5sum < "$c/k/xImage" | cut -c1-32)" '$1 == "xImage" {$3 = m} {print}' "$kernel/report.txt" > "$c/k/report.txt"
+        mkiso "$c" "$c/k/xImage" "$d/rootfs.new" "$u/iso" "$c/w/out/v1.upt" || missing "$c image not made"
+        run "v1 verify xImage cap" "fw-v1: xImage above $cap bytes" FUNEOS_V1_KERNEL="$c/k" "${nargs[@]}" verify
+        sudo -n rm -rf "${c:?}"
+    fi
+
+    c=$k/$b-con
+    place "$b" "$c" || missing "$c not placed"
+    sudo -n cp -a "$d/stage" "$c/stage" && sudo -n install -m 775 -o 0 -g 0 "$d/gen/usr/bin/funeos-fbmsg" "$c/stage/usr/bin/funeos-con" &&
+        echo 7 | sudo -n tee "$c/stage/etc/funeos/seq" > /dev/null && cp "$d/gen/usr/bin/funeos-fbmsg" "$nd/gen/usr/bin/funeos-con" &&
+        echo 7 > "$nd/gen/etc/funeos/seq" && echo "./usr/bin/funeos-con f 775 build" >> "$nd/$b.overlay" &&
+        squash "$c" stage rootfs.new && mkiso "$c" "$x" "$c/rootfs.new" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
+    run "$b release image with funeos-con" "fw-$b: release image (seq 7) packs usr/bin/funeos-con" "${nargs[@]}" verify
+    sudo -n rm -rf "${c:?}"
+
+    c=$k/$b-setgid
+    place "$b" "$c" || missing "$c not placed"
+    if [[ $b == r1 ]]; then
+        stockcopy "$c" || missing "$c not placed"
+    fi
+    sudo -n cp -a "$u/rootfs" "$c/stock" && sudo -n chmod g+s "$c/stock/etc" && squash "$c" stock stock.sq &&
+        sudo -n cp -a "$d/stage" "$c/stage" && sudo -n chmod g+s "$c/stage/etc" && squash "$c" stage rootfs.new ||
+        missing "$c squashfs not made"
+    if [[ $b == v1 ]]; then
+        cp "$c/stock.sq" "$nd/rootfs.squashfs"
+    else
+        sudo -n rm -rf "${nu:?}/iso/ota_v0" && sudo -n chown -R "$(id -u):$(id -g)" "$nu/iso" &&
+            mkdir -p "$c/siso" && ota "$c/siso" "$nu/xImage" "$c/stock.sq" && cp -a "$c/siso/ota_v0" "$nu/iso/" &&
+            cp "$u/iso/ota_v0/ota_v0.ok" "$nu/iso/ota_v0/" && sudo -n cp "$c/stock.sq" "$nu/rootfs.squashfs" ||
+            missing "$c stock unpack not made"
+    fi
+    mkiso "$c" "$x" "$c/rootfs.new" "$nu/iso" "$c/w/out/$b.upt" || missing "$c image not made"
+    run "$b setuid or setgid" "fw-$b: setuid or setgid in the image: /etc" "${nargs[@]}" verify
+    sudo -n rm -rf "${c:?}"
+}
+
+for tree in "${trees[@]}"; do
+    [[ $tree == "$here" ]] && side=head || side=base
+    for b in "${boards[@]}"; do
+        if ((built)); then
+            builtcases "$b"
+        else
+            light "$b"
+        fi
+    done
+done
+echo "fwneg: $pass passed, $fail failed"
+((fail == 0))

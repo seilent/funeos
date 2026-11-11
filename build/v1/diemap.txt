@@ -1,0 +1,1 @@
+no kMtpId in player/board/v1.h	no kMtpId in the $b board facts

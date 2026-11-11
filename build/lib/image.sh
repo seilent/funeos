@@ -1,0 +1,607 @@
+recipe=$repo/build/$b/image.conf
+[[ -f $recipe ]] || { echo "fw-$b: no $recipe" >&2; exit 2; }
+work=${FUNEOS_WORK:-$repo/work}
+image=funeos-fw:$(cat "$repo/build/lib/container/Containerfile" "$repo/build/lib/container/ubi-requirements.txt" "$repo/build/lib/container/sortdir.c" | sha256sum | cut -c1-12)
+pm=(podman)
+read -r -a sglob <<< "${FUNEOS_PODMAN_SUDO:-}"
+spm=(sudo -n podman "${sglob[@]}")
+read -r -a ctr <<< "${FUNEOS_PODMAN_RUN:-}"
+if [[ -n ${FUNEOS_PODMAN_ROOT:-} ]]; then
+    pm+=(--root "$FUNEOS_PODMAN_ROOT/user" --runroot "$FUNEOS_PODMAN_ROOT/user-run")
+    spm+=(--root "$FUNEOS_PODMAN_ROOT/root" --runroot "$FUNEOS_PODMAN_ROOT/root-run")
+fi
+epoch=${SOURCE_DATE_EPOCH:-${FUNEOS_BUILD_UTC:-$(git -C "$repo" log -1 --format=%ct 2> /dev/null || date +%s)}}
+[[ $epoch =~ ^[0-9]+$ ]] || { echo "fw-$b: SOURCE_DATE_EPOCH $epoch, want seconds" >&2; exit 2; }
+
+die() {
+    echo "fw-$b: $*" >&2
+    exit 1
+}
+
+conf() {
+    awk -v k="$1" '$1 == k {$1 = ""; print substr($0, 2)}' "$recipe"
+}
+
+for k in arch base fs ximax chunk overlay delete tools mtdtools nvram exec pack; do
+    [[ -n $(conf "$k") ]] || die "no $k line in $recipe"
+done
+arch=$(conf arch)
+read -r stock_md5 unpack <<< "$(conf base | awk '$1 == "stock" {print $2, $3}')"
+[[ -n $stock_md5 && ($unpack == scratch || $unpack == kept) ]] || die "$recipe base is not stock MD5 scratch|kept"
+read -r fs comp block mtd2 <<< "$(conf fs)"
+[[ $fs == squashfs && $(conf pack) == ota ]] || die "$recipe is not a squashfs ota recipe"
+ximax=$(conf ximax)
+chunk=$(conf chunk)
+read -r -a tools <<< "$(conf tools)"
+read -r -a mtdtools <<< "$(conf mtdtools)"
+read -r -a coex <<< "$(conf nvram)"
+nvram=${coex[0]}
+coex=("${coex[@]:1}")
+read -r -a execs <<< "$(conf exec)"
+
+release_keys() {
+    [[ $(cat "$1/seq") == 0 ]] && return 0
+    [[ -f $1/con && $(cat "$1/con") == 1 ]] && die "release version (seq $(cat "$1/seq")) built with FUNEOS_CON=1"
+    [[ -e $1/$arch/funeos-con ]] && die "release version (seq $(cat "$1/seq")) with funeos-con in the player out"
+    compgen -G "$repo/build/sign/fw-keys/*.pub" > /dev/null || die "release version (seq $(cat "$1/seq")) with no build/sign/fw-keys key"
+    python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "$1/$arch/funeos" "$1/$arch/funeos-fwsig" ||
+        die "release version (seq $(cat "$1/seq")) with a test key in funeos or funeos-fwsig"
+}
+
+mtp_id() {
+    "$repo/build/lib/trait.sh" "$b" kMtpId || true
+}
+
+field() {
+    awk -v n="$2" -v k="$3" '$0 == "img_name=" n {f = 1; next} f && index($0, "img_name=") == 1 {exit} f && index($0, k "=") == 1 {print substr($0, length(k) + 2); exit}' "$1"
+}
+
+walk() {
+    local o=$1 name=$2 dst=$3 sum size list pre num part want have
+    sum=$(field "$o/ota_update.in" "$name" img_md5)
+    size=$(field "$o/ota_update.in" "$name" img_size)
+    list=$o/ota_md5_$name.$sum
+    [[ -n $sum && -f $list ]] || die "$name: no md5 list"
+    pre=$sum
+    num=1
+    : > "$dst"
+    while :; do
+        part=$o/$name.$(printf %04d $((num - 1))).$pre
+        [[ -f $part ]] || break
+        want=$(sed -n "${num}p" "$list")
+        have=$(md5sum < "$part" | cut -c1-32)
+        [[ $want == "$have" ]] || die "$name chunk $num md5 $have, list $want"
+        cat "$part" >> "$dst"
+        pre=$have
+        num=$((num + 1))
+    done
+    (( num - 1 == $(wc -l < "$list") )) || die "$name used $((num - 1)) of $(wc -l < "$list") chunks"
+    [[ $(md5sum < "$dst" | cut -c1-32) == "$sum" && $(stat -c %s "$dst") == "$size" ]] || die "$name whole md5 or size"
+    echo "fw-$b: $name chain $((num - 1)) chunks md5 $sum size $size"
+}
+
+within() {
+    [[ $1 == "$2" || $1 == "$2"/* || $2 == "$1"/* ]]
+}
+
+scratch_check() {
+    local s p
+    s=$(realpath -m "$dir")
+    for p in "${kept[@]}"; do
+        ! within "$s" "$(realpath -m "$p")" || die "scratch $s is, holds or is inside $p"
+    done
+    [[ ! -d $s || -z $(find "$s" -name '*.upt' -print -quit) ]] || die "scratch $s holds an .upt file"
+}
+
+unpack_check() {
+    local o=$u/iso/ota_v0 f name sum size
+    [[ -d $u/rootfs && -f $u/xImage && -f $u/rootfs.squashfs && -f $o/ota_update.in ]] ||
+        die "no stock unpack in $u, run build/$b/fw.sh unpack"
+    mkdir -p "$dir"
+    f=$dir/unpack.check
+    for name in xImage rootfs.squashfs; do
+        walk "$o" "$name" "$f"
+        sum=$(field "$o/ota_update.in" "$name" img_md5)
+        size=$(field "$o/ota_update.in" "$name" img_size)
+        [[ $(md5sum < "$u/$name" | cut -c1-32) == "$sum" && $(stat -c %s "$u/$name") == "$size" ]] ||
+            die "$u/$name differs from $o/ota_update.in, the stock unpack is not stock"
+    done
+    rm -f "$f"
+    echo "fw-$b: stock unpack $u as $o/ota_update.in"
+}
+
+release() {
+    local m
+    for m in $(awk -v d="$1/" 'index($2, d) == 1 {print $2}' /proc/mounts | LC_ALL=C sort -r); do
+        sudo -n umount "$m"
+    done
+}
+
+iso_mount() {
+    mkdir -p "$2"
+    sudo -n mount -o loop,ro "$1" "$2"
+}
+
+stock_check() {
+    local have
+    have=$(md5sum < "$1" | cut -c1-32)
+    [[ $have == "$stock_md5" || -n $stock_given ]] || die "stock image $1 md5 $have, want $stock_md5"
+    echo "$have"
+}
+
+cmd_unpack() {
+    local m=$dir/mnt n=$u.new sum
+    if [[ $unpack == kept ]]; then
+        [[ ! -e $u ]] || die "$u exists, it is never rebuilt or removed by this script"
+        [[ ! -e $n ]] || die "$n exists from an earlier unpack, remove it by hand"
+        [[ -f $stock ]] || die "no stock image $stock"
+        release "$dir"
+        mkdir -p "$n"
+    else
+        [[ -f $stock ]] || die "no stock image $stock"
+        sum=$(stock_check "$stock")
+        release "$dir"
+        sudo -n rm -rf "$dir"
+        mkdir -p "$dir"
+        n=$dir
+    fi
+    iso_mount "$stock" "$m"
+    cp -r "$m" "$n/iso"
+    sudo -n umount "$m"
+    chmod -R u+w "$n/iso"
+    walk "$n/iso/ota_v0" xImage "$n/xImage"
+    walk "$n/iso/ota_v0" rootfs.squashfs "$n/rootfs.squashfs"
+    sudo -n unsquashfs -q -d "$n/rootfs" "$n/rootfs.squashfs"
+    if [[ $unpack == kept ]]; then
+        mv "$n" "$u"
+        echo "fw-$b: unpacked $stock ($(md5sum < "$stock" | cut -c1-32)) to $u"
+    else
+        echo "$sum" > "$dir/stock.md5"
+        echo "fw-$b: unpacked $stock ($sum) to $dir"
+    fi
+}
+
+player_files() {
+    local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
+    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} id mtd bb
+    local fonts=("$o/fonts/selawkl.ttf" "$o/fonts/selawk.ttf" "$o/fonts/selawkb.ttf" "$o/fonts/selawksl.ttf"
+        "$o/fonts/OFL.txt"
+        "$o"/fonts/NotoSansArabic-*.ttf "$o"/fonts/NotoSansHebrew-*.ttf "$o/fonts/NotoSansArabic-OFL.txt"
+        "$o/fonts/NotoSansHebrew-OFL.txt")
+    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "${fonts[@]}" "$o/ca/ca.der" "$o/ca/ca.idx"; do
+        [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
+    done
+    release_keys "$o"
+    [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad ]] || die "no Bluetooth build in $bt/bin, run player/bt/build.sh"
+    FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
+    [[ -f $mtp/$arch/umtprd ]] || die "no $mtp/$arch/umtprd, run player/mtp/build.sh $arch"
+    id=$(mtp_id)
+    [[ $id =~ ^[0-9]+$ ]] || die "no kMtpId in the $b board facts"
+    awk -F: -v id="$id" '$1 == "mtp" || $3 == id {f = 1} END {exit f}' "$u/rootfs/etc/passwd" ||
+        die "uid $id or the name mtp is taken in the stock /etc/passwd"
+    awk -F: -v id="$id" '$1 == "mtp" || $3 == id {f = 1} END {exit f}' "$u/rootfs/etc/group" ||
+        die "gid $id or the name mtp is taken in the stock /etc/group"
+    rm -rf "$g"
+    install -D -m 775 -t "$g/usr/bin" "${tools[@]/#/$o/$arch/}"
+    if [[ -f $o/con && $(cat "$o/con") == 1 ]]; then
+        [[ -f $o/$arch/funeos-con ]] || die "FUNEOS_CON=1 build with no $o/$arch/funeos-con"
+        grep -qaF FUNECON_FD_CON_HELPER "$o/$arch/funeos-con" || die "funeos-con carries no FD_CON tag"
+        ! grep -qaF -- --test-serve "$o/$arch/funeos-con" || die "funeos-con carries the --test-serve seam"
+        grep -qaF FUNECON_FD_CON_PLAYER "$o/$arch/funeos" || die "FUNEOS_CON=1 player carries no FD_CON tag"
+        install -D -m 775 "$o/$arch/funeos-con" "$g/usr/bin/funeos-con"
+    fi
+    install -D -m 664 -t "$g/usr/share/funeos/fonts" "${fonts[@]}"
+    install -D -m 664 -t "$g/usr/share/funeos" "$o/ca/ca.der" "$o/ca/ca.idx"
+    install -D -m 664 -t "$g/usr/share/doc/funeos" "$repo/LICENSE" "$repo/THIRD_PARTY.md"
+    mkdir -p "$g/etc/funeos"
+    "$repo/build/lib/vfatopts.sh" "$b" > "$g/etc/funeos/vfat.opts"
+    install -m 664 "$o/seq" "$g/etc/funeos/seq"
+    md5sum < "$o/$arch/funeos" | cut -c1-32 > "$g/etc/funeos/build"
+    chmod 664 "$g/etc/funeos/build"
+    "$repo/build/lib/vfatopts.sh" "$b" group > "$g/etc/funeos/card.opts"
+    install -m 664 "$u/rootfs/etc/logo.jpeg" "$g/etc/funeos/logo-stock.jpeg"
+    install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/bluetoothd" "$bt/bin/bluealsad"
+    "$repo/build/lib/svcpack.sh" pack "$b" "$o" "$g"
+    install -D -m 775 -t "$g/usr/bin" "$mtp/$arch/umtprd"
+    mtd=$("$repo/build/pkg/mtd-utils.sh" | tail -n 1) || die "build/pkg/mtd-utils.sh failed"
+    for f in "${mtdtools[@]}"; do
+        [[ -f $u/rootfs/usr/sbin/$f ]] || die "no stock usr/sbin/$f"
+        install -D -m 775 "$mtd/$f" "$g/usr/sbin/$f"
+    done
+    bb=$(BOARD=$b FUNEOS_BUSYBOX_STOCK=$u/rootfs/bin/busybox "$repo/build/pkg/busybox.sh" "$arch") ||
+        die "build/pkg/busybox.sh $arch failed"
+    bb=${bb%/bin}
+    install -D -m 755 "$bb/bin/busybox" "$g/bin/busybox"
+    { cat "$u/rootfs/etc/passwd"; echo "mtp:x:$id:$id:mtp:/:/bin/false"; } > "$g/etc/passwd"
+    { cat "$u/rootfs/etc/group"; echo "mtp:x:$id:"; } > "$g/etc/group"
+    chmod 664 "$g/etc/passwd" "$g/etc/group"
+    sudo -n awk -F: -v OFS=: '$2 == "" {$2 = "*"} {print}' "$u/rootfs/etc/shadow" > "$g/etc/shadow"
+    chmod 600 "$g/etc/shadow"
+    for d in "$o/licenses" "$o/audio/$b/licenses" "$bt/licenses" "$mtp/licenses" "$mtd/licenses"; do
+        compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
+        install -D -m 664 -t "$g/usr/share/doc/funeos/licenses" "$d"/*.txt
+    done
+    install -m 664 "$bb/LICENSE" "$g/usr/share/doc/funeos/licenses/busybox.txt"
+    [[ -f $u/rootfs/$nvram ]] || die "no stock $nvram"
+    install -D -m 664 "$u/rootfs/$nvram" "$g/$nvram"
+    for f in "${coex[@]}"; do
+        grep -q "^${f%%=*}=" "$g/$nvram" || printf '%s\r\n' "$f" >> "$g/$nvram"
+    done
+}
+
+sources() {
+    local tag path files p
+    while read -r tag path files; do
+        if [[ -n $files ]]; then
+            for p in $files; do
+                echo "$repo/$path $p $tag"
+            done
+        elif [[ $tag == "$b" ]]; then
+            (cd "$repo/$path" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | grep -vxF -f <(hook_kernel dropped; echo /) |
+                sed "s|^|$repo/$path |; s|$| $tag|"
+        else
+            (cd "$repo/$path" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | sed "s|^|$repo/$path |; s|$| $tag|"
+        fi
+    done < <(conf overlay)
+    (cd "$dir/gen" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | sed "s|^|$dir/gen |; s|$| build|"
+    if [[ -d $dir/kgen ]]; then
+        (cd "$dir/kgen" && find . -type f | sed 's|^\./||' | LC_ALL=C sort) | sed "s|^|$dir/kgen |; s|$| kernel|"
+    fi
+}
+
+cmd_pack() {
+    local stage=$dir/stage iso=$dir/isotree p t from base src d part parts mode
+    if [[ $unpack == scratch ]]; then
+        [[ -d $u/rootfs && -f $u/xImage ]] || die "no unpacked stock in $dir, run build/$b/fw.sh unpack"
+        [[ $(cat "$u/stock.md5" 2> /dev/null) == "$stock_md5" || -n $stock_given ]] ||
+            die "$dir was not unpacked from the stock image $stock_md5, run build/$b/fw.sh unpack"
+    fi
+    hook_kernel check
+    hook_kernel prep
+    player_files
+    hook_kernel files
+    release "$dir"
+    sudo -n rm -rf "$stage" "$iso"
+    sudo -n cp -a "$u/rootfs" "$stage"
+    : > "$dir/$b.deleted"
+    while IFS= read -r p; do
+        [[ -n $p ]] || continue
+        [[ $p != /* && /$p/ != */../* && /$p/ != */./* ]] || die "delete path $p is not a plain relative path"
+        [[ -e $stage/$p || -L $stage/$p ]] || die "delete path $p is not in the stock rootfs"
+        [[ ! -L $(dirname "$stage/$p") ]] || die "delete path $p crosses a symlink"
+        (cd "$stage" && sudo -n find "./$p" -printf '%p %y\n') >> "$dir/$b.deleted"
+        sudo -n rm -rf "${stage:?}/$p"
+    done < "$repo/$(conf delete)"
+    : > "$dir/$b.overlay"
+    while read -r base p from; do
+        src=$base/$p
+        awk -v p="./$p" '$1 == p || index($1, p "/") == 1 {exit 1}' "$dir/$b.deleted" || die "overlay path $p is deleted"
+        awk -v p="./$p" '$1 == p {exit 1}' "$dir/$b.overlay" || die "overlay path $p is in more than one source"
+        d=$stage
+        IFS=/ read -ra parts <<< "$(dirname "$p")"
+        for part in "${parts[@]}"; do
+            [[ $part == . ]] && continue
+            d=$d/$part
+            [[ ! -L $d ]] || die "overlay path $p crosses symlink ${d#"$stage"}"
+            if [[ ! -d $d ]]; then
+                mode=775
+                [[ ${d#"$stage/"} == usr/libexec/funeos-svc* ]] && mode=755
+                sudo -n install -d -m "$mode" -o 0 -g 0 "$d"
+                echo ".${d#"$stage"} d $mode $from" >> "$dir/$b.overlay"
+            fi
+        done
+        [[ ! -L $stage/$p && ! -d $stage/$p ]] || die "overlay path $p replaces a symlink or directory"
+        mode=664
+        [[ -x $src ]] && mode=775
+        [[ $p == usr/libexec/funeos-svc/* ]] && mode=$((mode == 775 ? 755 : 644))
+        [[ $p == etc/shadow ]] && mode=600
+        [[ $p == bin/busybox ]] && mode=755
+        sudo -n install -m "$mode" -o 0 -g 0 "$src" "$stage/$p"
+        echo "./$p f $mode $from" >> "$dir/$b.overlay"
+    done < <(sources)
+    : > "$dir/$b.modes"
+    while IFS= read -r p; do
+        sudo -n chmod u-s,g-s "$stage/$p"
+        echo "$p $(sudo -n stat -c %a "$stage/$p")" >> "$dir/$b.modes"
+    done < <(cd "$stage" && sudo -n find . -perm /6000 | LC_ALL=C sort)
+    t=$dir/rootfs.new
+    sudo -n rm -f "$t"
+    "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
+    "${spm[@]}" image exists "$image" || "${pm[@]}" save "$image" | "${spm[@]}" load -q > /dev/null
+    sudo -n find "$stage" -exec touch -h -d "@$epoch" {} +
+    "${spm[@]}" run --rm "${ctr[@]}" --network none -v "$dir:/w" "$image" mksquashfs /w/stage /w/rootfs.new -comp "$comp" \
+        -b "$block" -noappend -no-xattrs -quiet -no-progress -all-time "$epoch" -mkfs-time "$epoch" > /dev/null
+    sudo -n chown "$(id -u):$(id -g)" "$t"
+    (( $(stat -c %s "$t") <= mtd2 )) || die "rootfs $(stat -c %s "$t") bytes, mtd2 holds $mtd2"
+    mkdir -p "$iso/ota_v0"
+    chain() {
+        local name=$1 file=$2 md5 first next part
+        md5=$(md5sum < "$file" | cut -c1-32)
+        first=$md5
+        (cd "$iso/ota_v0" && split -d -a 4 -b "$chunk" "$file" "$name.")
+        : > "$iso/ota_v0/ota_md5_$name.$first"
+        for part in $(cd "$iso/ota_v0" && ls "$name".[0-9][0-9][0-9][0-9] | LC_ALL=C sort); do
+            next=$(md5sum < "$iso/ota_v0/$part" | cut -c1-32)
+            echo "$next" >> "$iso/ota_v0/ota_md5_$name.$first"
+            mv "$iso/ota_v0/$part" "$iso/ota_v0/$part.$md5"
+            md5=$next
+        done
+        printf 'img_type=%s\nimg_name=%s\nimg_size=%s\nimg_md5=%s\n\n' "$3" "$name" "$(stat -c %s "$file")" "$first"
+    }
+    {
+        printf 'ota_version=0\n\n'
+        chain xImage "$(hook_kernel ximage)" kernel
+        chain rootfs.squashfs "$t" rootfs
+    } > "$iso/ota_v0/ota_update.in"
+    cp "$u/iso/ota_v0/ota_v0.ok" "$iso/ota_v0/ota_v0.ok"
+    cp "$u/iso/ota_config.in" "$iso/ota_config.in"
+    mkdir -p "$(dirname "$out")"
+    rm -f "$dir/$b.iso"
+    find "$iso" -exec touch -h -d "@$epoch" {} +
+    "${pm[@]}" run --rm --network none -v "$dir:/w" "$image" xorriso -as mkisofs -quiet -J -r -V CDROM -sysid LINUX \
+        --modification-date="$(date -u -d "@$epoch" +%Y%m%d%H%M%S00)" --set_all_file_dates set_to_mtime \
+        -o "/w/$b.iso" /w/isotree
+    mv "$dir/$b.iso" "$out"
+    echo "fw-$b: $out $(hook_kernel name)${ksets:+ sets $ksets}, rootfs $(stat -c %s "$t") of $mtd2 bytes, md5 $(md5sum < "$out" | cut -c1-32)"
+}
+
+listing() {
+    (cd "$1" && sudo -n find . -printf '%p\t%y\t%m\t%U\t%G\t%s\t%n\t%l\n' | LC_ALL=C sort) > "$2.list"
+    (cd "$1" && sudo -n find . -type f -print0 | LC_ALL=C sort -z | sudo -n xargs -0 sha256sum) > "$2.sha"
+}
+
+cmd_verify() {
+    local bad s92 p type mode from base want have got id faces f mo
+    t=$dir/verify
+    [[ -f $out ]] || die "no $out, run build/$b/fw.sh pack"
+    hook_kernel check
+    hook_kernel sets
+    release "$dir"
+    sudo -n rm -rf "$t"
+    mkdir -p "$t/iso" "$t/rs" "$t/rn"
+    trap 'release "$dir"' EXIT
+    iso_mount "$out" "$t/iso"
+    files() { (cd "$1" && find . -type f | sed -E 's/\.[0-9a-f]{32}$//; s/\.[0-9]{4}$/.N/' | LC_ALL=C sort -u); }
+    diff <(files "$u/iso") <(files "$t/iso") || die "iso file set differs from stock"
+    cmp -s "$u/iso/ota_config.in" "$t/iso/ota_config.in" && cmp -s "$u/iso/ota_v0/ota_v0.ok" "$t/iso/ota_v0/ota_v0.ok" ||
+        die "ota_config.in or ota_v0.ok differs from stock"
+    mask() {
+        if hook_kernel stock; then
+            sed -E '/^img_name=rootfs/,/^$/ s/^img_(size|md5)=.*/img_\1=X/' "$1"
+        else
+            sed -E '/^img_name=(rootfs|xImage)/,/^$/ s/^img_(size|md5)=.*/img_\1=X/' "$1"
+        fi
+    }
+    diff <(mask "$u/iso/ota_v0/ota_update.in") <(mask "$t/iso/ota_v0/ota_update.in") ||
+        die "ota_update.in differs from stock beyond the rootfs and kernel size and md5"
+    echo "fw-$b: iso file set, ota_config.in, ota_v0.ok and ota_update.in as stock"
+    walk "$t/iso/ota_v0" xImage "$t/xImage"
+    walk "$t/iso/ota_v0" rootfs.squashfs "$t/rootfs.squashfs"
+    cmp -s "$t/xImage" "$(hook_kernel ximage)" || die "xImage differs from $(hook_kernel ximage)"
+    hook_kernel image "$t/xImage"
+    (( $(stat -c %s "$t/rootfs.squashfs") <= mtd2 )) || die "rootfs above $mtd2 bytes"
+    sb() { od -An -tu2 -j20 -N2 "$1" | tr -d ' '; od -An -tu4 -j12 -N4 "$1" | tr -d ' '; }
+    [[ $(sb "$t/rootfs.squashfs") == "$(sb "$u/rootfs.squashfs")" ]] || die "squashfs compression or block size differs from stock"
+    echo "fw-$b: xImage as $(hook_kernel as "$t/xImage"), rootfs $(stat -c %s "$t/rootfs.squashfs") of $mtd2 bytes, $((mtd2 - $(stat -c %s "$t/rootfs.squashfs"))) left, $comp $((block / 1024)) KiB as stock"
+    sudo -n mount -t squashfs -o loop,ro "$u/rootfs.squashfs" "$t/rs"
+    sudo -n mount -t squashfs -o loop,ro "$t/rootfs.squashfs" "$t/rn"
+    listing "$t/rs" "$t/orig"
+    listing "$t/rn" "$t/$b"
+    { awk '{print $1}' "$dir/$b.overlay"; sed 's/ [^ ]*$//' "$dir/$b.deleted" "$dir/$b.modes"; } > "$t/files"
+    while IFS= read -r p; do
+        while [[ $p != . ]]; do
+            p=$(dirname "$p")
+            echo "$p"
+        done
+    done < "$t/files" | LC_ALL=C sort -u > "$t/parents"
+    lines() { { diff "$1" "$2" || true; } | { grep -E '^[<>]' || true; }; }
+    mask_list() {
+        awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] {p[$0] = 1; next} $2 == "d" {$6 = "*"} ($1 in p) {$7 = "*"} {print}' \
+            "$t/parents" "$1"
+    }
+    unexpected() {
+        lines "$1" "$2" | awk -v col="$3" '
+            FILENAME == ARGV[1] {f[$0] = 1; next}
+            {line = substr($0, 3); split(line, a, "\t"); path = col == "sha" ? substr(line, 67) : a[1]}
+            !(path in f) {print}' "$t/files" -
+    }
+    bad=$(
+        unexpected <(mask_list "$t/orig.list") <(mask_list "$t/$b.list") list
+        unexpected "$t/orig.sha" "$t/$b.sha" sha
+        while read -r p type mode from; do
+            got=$(awk -F'\t' -v p="$p" '$1 == p {print $2, $3, $4, $5}' "$t/$b.list")
+            [[ $got == "$type $mode 0 0" ]] || echo "overlay $p: image has '$got', expected '$type $mode 0 0'"
+        done < "$dir/$b.overlay"
+        while read -r base p from; do
+            want=$(sha256sum < "$base/$p" | cut -c1-64)
+            have=$(awk -v p="./$p" '$2 == p {print $1}' "$t/$b.sha")
+            [[ $have == "$want" ]] || echo "overlay $p: image sha256 '$have', source '$want'"
+        done < <(sources)
+        while IFS= read -r p; do
+            type=${p##* }
+            p=${p% *}
+            awk -F'\t' -v p="$p" -v t="$type" '$1 == p && $2 == t {f = 1} END {exit !f}' "$t/orig.list" ||
+                echo "deleted $p: not a $type in stock"
+            ! awk -F'\t' -v p="$p" '$1 == p {f = 1} END {exit !f}' "$t/$b.list" || echo "deleted $p: still in the image"
+        done < "$dir/$b.deleted"
+        while IFS= read -r p; do
+            mode=${p##* }
+            p=${p% *}
+            from=$(awk -F'\t' -v p="$p" '$1 == p {print $3}' "$t/orig.list")
+            want=$(awk -F'\t' -v p="$p" -v m="$mode" '$1 == p {print $2, m, $4, $5, $6}' "$t/orig.list")
+            got=$(awk -F'\t' -v p="$p" '$1 == p {print $2, $3, $4, $5, $6}' "$t/$b.list")
+            [[ -n $from && $mode == "$(printf %o $((8#$from & 8#1777)))" && $got == "$want" ]] ||
+                echo "mode $p: image has '$got', stock mode '$from' without setuid and setgid is not '$mode'"
+            sum() { awk -v p="$p" 'substr($0, 67) == p {print substr($0, 1, 64)}' "$1"; }
+            [[ $(sum "$t/orig.sha") == "$(sum "$t/$b.sha")" ]] || echo "mode $p: content differs from stock"
+        done < "$dir/$b.modes"
+    )
+    [[ -z $bad ]] || { echo "$bad" | head -20 >&2; die "image differs from stock beyond its overlay and deletes"; }
+    echo "fw-$b: rootfs vs stock: $(wc -l < "$t/$b.list") entries, $(wc -l < "$dir/$b.overlay") overlay entries," \
+        "$(wc -l < "$dir/$b.deleted") deleted, $(wc -l < "$dir/$b.modes") modes, nothing else changed"
+    python3 "$repo/build/lib/rootset.py" "$u/rootfs" "$t" "$b" "$dir/$b.deleted" "$dir/$b.overlay"
+    "$repo/build/lib/svcpack.sh" verify "$b" "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b" "$t/rn"
+    [[ $(sudo -n cat "$t/rn/etc/funeos/seq") == 0 ]] || ! sudo -n test -e "$t/rn/usr/bin/funeos-con" ||
+        die "release image (seq $(sudo -n cat "$t/rn/etc/funeos/seq")) packs usr/bin/funeos-con"
+    bad=$(sudo -n find "$t/rn" -perm /6000 -printf '/%P\n')
+    [[ -z $bad ]] || die "setuid or setgid in the image: $(echo $bad)"
+    grep -qxE 'Xattrs are not stored|Number of xattr ids 0' <<< "$(sudo -n unsquashfs -s "$t/rootfs.squashfs")" || die "xattrs in the image"
+    sudo -n awk -F: '$1 == "root" {r = $2 ~ /^[*!]/} $2 == "" {e = 1} END {exit e || !r}' "$t/rn/etc/shadow" ||
+        die "/etc/shadow leaves root unlocked or a password empty"
+    sudo -n awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
+    echo "fw-$b: no setuid or setgid files ($(wc -l < "$dir/$b.modes") stripped from stock), no xattrs, root password locked"
+    s92=$(sudo -n cat "$t/rn/etc/init.d/S92_03_start_music_player" "$t/rn/etc/funeos/board")
+    grep -qF '( setsid /usr/bin/funeos.sh' <<< "$s92" && grep -qx "$b" <<< "$s92" ||
+        die "S92 does not start the launcher with the $b board"
+    sudo -n grep -qF '"$r/usr/bin/adbon"' "$t/rn/usr/bin/funeos.sh" || die "the launcher does not start adb"
+    [[ -z $(sudo -n find "$t/rn/etc/init.d" -maxdepth 1 -name 'S92*' ! -name S92_03_start_music_player) ]] ||
+        die "another S92 script"
+    for p in "${execs[@]}"; do
+        sudo -n test -x "$t/rn/$p" || die "$p not executable in the image"
+    done
+    id=$(mtp_id)
+    sudo -n grep -qx "mtp:x:$id:$id:mtp:/:/bin/false" "$t/rn/etc/passwd" && sudo -n grep -qx "mtp:x:$id:" "$t/rn/etc/group" ||
+        die "no mtp user and group $id in the image"
+    [[ $(sudo -n awk -F: -v id="$id" '$3 == id' "$t/rn/etc/passwd" "$t/rn/etc/group" | wc -l) == 2 ]] ||
+        die "id $id is used more than once in /etc/passwd or /etc/group"
+    [[ $(sudo -n cat "$t/rn/etc/funeos/vfat.opts") == "$("$repo/build/lib/vfatopts.sh" "$b")" ]] ||
+        die "vfat.opts differs from kVfatData"
+    [[ $(sudo -n cat "$t/rn/etc/funeos/seq") == "$(cat "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/seq")" ]] ||
+        die "/etc/funeos/seq differs from the player build"
+    [[ $(sudo -n cat "$t/rn/etc/funeos/build") == "$(sudo -n md5sum < "$t/rn/usr/bin/funeos" | cut -c1-32)" ]] ||
+        die "/etc/funeos/build is not the md5 of usr/bin/funeos"
+    [[ $(sudo -n cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" "$b" group)" ]] ||
+        die "card.opts differs from kCardGroup"
+    sudo -n "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"
+    for mo in "$("$repo/build/lib/vfatopts.sh" "$b")" "$("$repo/build/lib/vfatopts.sh" "$b" group)"; do
+        [[ ,$mo, == *,gid=$id,* && ,$mo, == *,fmask=0007,* && ,$mo, == *,dmask=0007,* && ,$mo, == *,noatime,* ]] ||
+            die "the card mount options $mo do not carry gid=$id, fmask=0007, dmask=0007 and noatime"
+    done
+    [[ ,$("$repo/build/lib/vfatopts.sh" "$b" group), == *,nodelayed_meta,* ]] ||
+        die "card.opts does not turn exFAT delayed metadata off"
+    [[ ,$("$repo/build/lib/vfatopts.sh" "$b"), != *,nodelayed_meta,* ]] || die "vfat.opts carries nodelayed_meta, vfat refuses it"
+    echo "fw-$b: S92 starts funeos.sh, the launcher runs adbon first, adb and recovery tools in place"
+    faces=$(sed -n 's/^const char\* kFaceFiles\[Fonts::kPrimFaces\] = {\(.*\)};$/\1/p' "$repo/player/gfx/font.cpp" | tr -d '",')
+    [[ -n $faces ]] || die "no kFaceFiles list in player/gfx/font.cpp"
+    for f in $faces; do
+        sudo -n test -s "$t/rn/usr/share/funeos/fonts/$f" || die "usr/share/funeos/fonts/$f, a face Fonts::open needs, is not in the image"
+    done
+    echo "fw-$b: usr/share/funeos/fonts holds the player's faces $faces"
+    for f in "${mtdtools[@]}"; do
+        sudo -n cmp -s "$t/rn/usr/sbin/$f" "$dir/gen/usr/sbin/$f" || die "usr/sbin/$f is not the build/pkg/mtd-utils.sh one"
+        ! sudo -n cmp -s "$t/rn/usr/sbin/$f" "$u/rootfs/usr/sbin/$f" || die "usr/sbin/$f is the stock one"
+        echo "fw-$b: usr/sbin/$f mtd-utils $(sudo -n md5sum < "$t/rn/usr/sbin/$f" | cut -c1-32)"
+    done
+    sudo -n cmp -s "$t/rn/bin/busybox" "$dir/gen/bin/busybox" || die "bin/busybox is not the build/pkg/busybox.sh one"
+    ! sudo -n cmp -s "$t/rn/bin/busybox" "$u/rootfs/bin/busybox" || die "bin/busybox is the stock one"
+    sudo -n python3 "$repo/build/lib/bblinks.py" "$t/rs" "$t/rn" || die "a stock busybox link does not reach an applet"
+    echo "fw-$b: bin/busybox busybox.sh $arch $(sudo -n md5sum < "$t/rn/bin/busybox" | cut -c1-32)"
+    sudo -n cmp -s "$t/rn/usr/bin/bootmode.sh" "$repo/build/x1600/rootfs/usr/bin/bootmode.sh" ||
+        die "usr/bin/bootmode.sh is not the build/x1600/rootfs one"
+    sudo -n cmp -s "$t/rn/etc/init.d/S11jpeg_display_shell" "$repo/build/x1600/rootfs/etc/init.d/S11jpeg_display_shell" ||
+        die "etc/init.d/S11jpeg_display_shell is not the build/x1600/rootfs one"
+    for p in etc/logo1.jpeg etc/logo2.jpeg; do
+        ! sudo -n test -e "$t/rn/$p" || die "$p in the image"
+    done
+    sudo -n cmp -s "$t/rn/etc/funeos/logo-stock.jpeg" "$u/rootfs/etc/logo.jpeg" ||
+        die "etc/funeos/logo-stock.jpeg is not the stock etc/logo.jpeg"
+    echo "fw-$b: S11 from build/x1600/rootfs, no logo1.jpeg or logo2.jpeg, logo-stock.jpeg is the stock logo ($(sudo -n wc -c < "$t/rn/etc/funeos/logo-stock.jpeg") bytes)"
+    for f in "${coex[@]}"; do
+        [[ $(sudo -n grep -c "^${f%%=*}=" "$t/rn/$nvram") == 1 ]] && sudo -n grep -qx "$f"$'\r' "$t/rn/$nvram" ||
+            die "$nvram does not hold exactly one $f"
+    done
+    echo "fw-$b: $nvram holds ${coex[*]}"
+    hook_kernel verify
+    hook_verify_extra
+    echo "fw-$b: verify ok $out md5 $(md5sum < "$out" | cut -c1-32)"
+}
+
+cmd_info() {
+    local img=${1:-} want=${2:-} m ib bld bin seq ver sums n tag
+    [[ -f $img ]] || die "info: no image ${img:-given}"
+    [[ -f $u/iso/ota_config.in && -f $u/iso/ota_v0/ota_update.in ]] || die "info: no stock iso in $u/iso, run build/$b/fw.sh unpack"
+    it=$(mktemp -d "${TMPDIR:-$work}/fwinfo.XXXXXX")
+    trap 'sudo -n umount "$it/iso" 2> /dev/null; grep -qF " $it/iso " /proc/mounts || rm -rf "${it:?}"' EXIT
+    mkdir "$it/iso"
+    sudo -n mount -o loop,ro "$img" "$it/iso" || die "info: $img does not mount"
+    files() { (cd "$1" && find . -type f | sed -E 's/\.[0-9a-f]{32}$//; s/\.[0-9]{4}$/.N/' | LC_ALL=C sort -u); }
+    diff <(files "$u/iso") <(files "$it/iso") > /dev/null || die "info: $img iso file set differs from stock"
+    cmp -s "$u/iso/ota_config.in" "$it/iso/ota_config.in" && cmp -s "$u/iso/ota_v0/ota_v0.ok" "$it/iso/ota_v0/ota_v0.ok" ||
+        die "info: $img ota_config.in or ota_v0.ok differs from stock"
+    mask() { sed -E '/^img_name=(rootfs|xImage)/,/^$/ s/^img_(size|md5)=.*/img_\1=X/' "$1"; }
+    diff <(mask "$u/iso/ota_v0/ota_update.in") <(mask "$it/iso/ota_v0/ota_update.in") > /dev/null ||
+        die "info: $img ota_update.in differs from stock beyond the rootfs and kernel size and md5"
+    walk "$it/iso/ota_v0" xImage "$it/xImage" >&2
+    walk "$it/iso/ota_v0" rootfs.squashfs "$it/rootfs.squashfs" >&2
+    m=$(md5sum < "$img" | cut -c1-32)
+    sums=$(dirname "$img")/MD5SUMS
+    if [[ -f $sums ]]; then
+        n=$(basename "$img")
+        [[ $(awk -v n="$n" '{f = $2; sub(/^\*/, "", f); sub(/^\.\//, "", f)} f == n {print $1}' "$sums") == "$m" ]] || die "info: $img md5 $m is not its MD5SUMS line"
+    fi
+    unsquashfs -q -d "$it/rn" "$it/rootfs.squashfs" etc/funeos/board etc/funeos/build etc/funeos/seq usr/bin/funeos > /dev/null ||
+        die "info: $img rootfs does not unpack"
+    ib=$(cat "$it/rn/etc/funeos/board")
+    bld=$(cat "$it/rn/etc/funeos/build")
+    seq=$(cat "$it/rn/etc/funeos/seq")
+    bin=$(md5sum < "$it/rn/usr/bin/funeos" | cut -c1-32)
+    [[ $ib == "$b" ]] || die "info: $img is for board '$ib', not $b"
+    [[ $bld == "$bin" ]] || die "info: $img etc/funeos/build $bld is not the md5 $bin of usr/bin/funeos"
+    ver=$(sed -n 's/^FUNEOS_VERSION //p' < <(strings -n 8 "$it/rn/usr/bin/funeos") | LC_ALL=C sort -u)
+    [[ $ver != *$'\n'* ]] || die "info: $img usr/bin/funeos carries more than one version tag: ${ver//$'\n'/ }"
+    if [[ -n $ver ]]; then
+        tag=yes
+        [[ -z $want || $ver == "$want" ]] || die "info: $img is version $ver, not $want"
+    else
+        tag=no
+        if [[ -n $want ]]; then
+            grep -qxF -- "$want" < <(strings -n 3 "$it/rn/usr/bin/funeos") || die "info: $img usr/bin/funeos does not carry the version $want"
+            ver=$want
+        fi
+    fi
+    echo "board $ib"
+    echo "build $bld"
+    echo "seq $seq"
+    echo "version ${ver:-unknown}"
+    echo "tag $tag"
+    echo "md5 $m"
+    echo "size $(stat -c %s "$img")"
+}
+
+cmd_imglist() {
+    local p
+    for p in "$out" "$dir/verify/$b.list" "$dir/verify/$b.sha" "$dir/verify/xImage" "$dir/kgen/etc/funeos-kernel"; do
+        [[ $p == "$work"/* ]] || die "imglist: $p is not under $work"
+        echo "${p#"$work"/}"
+    done
+}
+
+image_main() {
+    declare -F hook_kernel > /dev/null || hook_kernel() { :; }
+    declare -F hook_verify_extra > /dev/null || hook_verify_extra() { :; }
+    case ${1:-} in
+        unpack)
+            [[ $unpack == scratch ]] || scratch_check
+            cmd_unpack
+            ;;
+        pack | verify)
+            [[ $unpack == scratch ]] || { scratch_check; unpack_check; }
+            "cmd_$1"
+            ;;
+        info) shift; cmd_info "$@" ;;
+        imglist) cmd_imglist ;;
+        all)
+            if [[ $unpack == scratch ]]; then
+                [[ -d $u/rootfs && -f $u/stock.md5 ]] || { hook_kernel check; cmd_unpack; }
+            else
+                scratch_check
+                [[ -e $u ]] || cmd_unpack
+                unpack_check
+            fi
+            cmd_pack
+            cmd_verify
+            "$repo/player/dev/mapkeep.sh" --class rest "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/$arch" || true
+            ;;
+        *) usage ;;
+    esac
+}

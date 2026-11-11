@@ -987,13 +987,49 @@ NowPlaying::Backdrop NowPlaying::backdrop(int64_t now) const
 
 bool NowPlaying::backdrop_stale(int64_t now) const { return !(backdrop(now) == bd_drawn_); }
 
+BackdropProgram NowPlaying::backdrop_program(const Backdrop& b) const
+{
+    BackdropProgram p;
+    p.fill = p.dim = tok::color_bg;
+    int k = b.dim;
+    if (next_ && handed_ && !bd_) {
+        p.src[0] = frame_view(handed_.get());
+        p.a[0] = b.hand;
+        p.src[1] = frame_view(next_.get());
+        p.a[1] = b.a;
+        p.k = k;
+    } else if (b.a < 256 && cur && b.old_a > 0 && !was && handed_) {
+        p.src[0] = frame_view(handed_.get());
+        p.a[0] = handed_from_ >= 0 || handed_out_ >= 0 ? b.hand : 256;
+        p.src[1] = frame_view(cur);
+        p.a[1] = b.a;
+        p.k = k;
+    } else if (b.a > 0 && cur) {
+        if (b.old_a > 0 && was) {
+            p.copy = frame_view(was);
+            p.src[0] = frame_view(cur);
+            p.a[0] = b.a;
+            p.k = k;
+        } else {
+            p.src[0] = frame_view(cur);
+            p.a[0] = (b.a * (256 - k) + 128) >> 8;
+        }
+    } else if (b.old_a > 0 && was) {
+        p.src[0] = frame_view(was);
+        p.a[0] = (b.old_a * (256 - k) + 128) >> 8;
+    } else if (b.hand > 0 && handed_) {
+        p.src[0] = frame_view(handed_.get());
+        p.a[0] = (b.hand * (256 - k) + 128) >> 8;
+    }
+    return p;
+}
+
 void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
 {
     prof::Scope ps(prof::Backdrop);
     Rect clip = r.intersect(c.clip());
     if (clip.empty())
         return;
-    bool old = b.old_a > 0 && bd_old_;
     uint32_t bg = tok::color_bg;
     int k = b.dim;
     if (b.a < 256 && bd_ && b.old_a > 0 && !bd_old_ && handed_) {
@@ -1024,34 +1060,11 @@ void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
             Canvas nc(Surface{bd_new_->mem.data()});
             backdrop_layer(nc, *bd_, kScreen);
         }
-        Rect keep = c.clip();
-        c.set_clip(clip);
-        if (old) {
-            c.blit(*bd_old_, 0, 0);
-            c.blit(*bd_new_, 0, 0, b.a);
-            if (k > 0)
-                c.blend(clip, bg, k);
-        } else {
-            c.fill(clip, bg);
-            c.blit(*bd_new_, 0, 0, (b.a * (256 - k) + 128) >> 8);
-        }
-        c.set_clip(keep);
-    } else if (old) {
-        Rect keep = c.clip();
-        c.set_clip(clip);
-        c.fill(clip, bg);
-        c.blit(*bd_old_, 0, 0, (b.old_a * (256 - k) + 128) >> 8);
-        c.set_clip(keep);
-    } else if (b.hand > 0 && handed_) {
-        Rect keep = c.clip();
-        c.set_clip(clip);
-        if (b.hand < 256 || k > 0)
-            c.fill(clip, bg);
-        c.blit(*handed_, 0, 0, (b.hand * (256 - k) + 128) >> 8);
-        c.set_clip(keep);
+        backdrop_mix(c, {clip}, backdrop_program(b));
     } else {
-        c.fill(clip, bg);
+        backdrop_mix(c, {clip}, backdrop_program(b));
     }
+    backdrop_mix(c, {clip}, backdrop_program(b));
 }
 
 void NowPlaying::shade(Canvas& c, const fd::Backdrop& b, Rect clip) { backdrop_layer(c, b, clip); }

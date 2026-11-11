@@ -10,6 +10,7 @@
 #include "../core/press.h"
 #include "../core/scroll.h"
 #include "../core/tween.h"
+#include "../gfx/backdrop.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
@@ -604,6 +605,7 @@ private:
     Backdrop backdrop(int64_t now) const;
     bool backdrop_stale(int64_t now) const;
     void paint_backdrop(Canvas& c, const Backdrop& b, Rect r);
+    BackdropProgram backdrop_program(const Backdrop& b) const;
 
     Fonts& fonts_;
     TileCache& tiles_;

@@ -2986,8 +2986,6 @@ constexpr int kShotWaitMs = 2000;
     std::unique_ptr<LinkServer> link;
     std::string err;
     std::vector<std::string> f = split(screen);
-    int lys_from = -1, lys_fps = 0;
-    std::vector<int> lys_ticks;
     static const char* const nav_flags[] = {"navon", "navright", "navnp", "navbt", "navnext", "navshuffle", "navsearch",
                                             "navsettings"};
     f.erase(std::remove_if(f.begin() + 1, f.end(),
@@ -5054,17 +5052,8 @@ constexpr int kShotWaitMs = 2000;
                             player.seek_ms(0);
                             app.shot_lyrics(scene_lyric(how), false);
                         }});
-        for (auto& [st, text] : scene_case(how))
-            if (!text.empty())
-                lys_ticks.push_back(st);
 #endif
-        if (f.size() > 4) {
-            lys_from = num(2, 0);
-            lys_fps = std::max(1, num(4, 30));
-            end = play + num(3, 30000) + 2000;
-        } else {
-            end = at + num(2, 500);
-        }
+        end = at + num(2, 500);
         if (how == "lytrack")
             acts.push_back({play + 5000, [&player](int) { player.next(); }});
     } else if (kind == "lock") {
@@ -8103,7 +8092,7 @@ constexpr int kShotWaitMs = 2000;
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N[:play]]], qpx:MS[:SEED], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
-                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum], saver:gap, lyscene:CASE[:MS|:FROM:TO:FPS] (lyslow, lydense, lycjk, lylatin, lybreak, lychorus, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum], saver:gap, lyscene:CASE[:MS] (lyslow, lydense, lycjk, lylatin, lybreak, lychorus, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|npcancel|follow|followback|artist], scan:N[:PIVOT], "
@@ -8127,31 +8116,7 @@ constexpr int kShotWaitMs = 2000;
     std::stable_sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.at < b.at; });
     size_t next = 0;
     std::string frames = env("FUNEOS_SHOT_FRAMES", "");
-    bool gone = false;
-#ifdef FD_BOARD_PB
-    auto host_flat = [](Surface src, Surface dst, fx k) {
-        for (int y = 0; y < src.h; y++)
-            for (int x = 0; x < src.w; x++) {
-                uint32_t v = layer_px(src.at(x, y) & 0xFFFFFF, k), a = v >> 24;
-                auto mix = [&](int sh) { return (((v >> sh) & 0xFF) + (255 - a) * 0x80 / 255) << sh; };
-                dst.at(x, y) = mix(16) | mix(8) | mix(0);
-            }
-    };
-#endif
-    auto frame_png = [&](const std::string& file) {
-#ifdef FD_BOARD_PB
-        if (kind == "mini") {
-            Buffer copy;
-            if (gone)
-                Canvas(copy.surface()).fill(kScreen, 0x808080);
-            else
-                host_flat(p.screen(), copy.surface(), app.layer_k());
-            return write_png(file, copy.surface());
-        }
-#endif
-        return write_png(file, p.screen());
-    };
-    int fps = lys_fps > 0 ? lys_fps : std::max(1, atoi(env("FUNEOS_SHOT_FPS", "30").c_str()));
+    int fps = std::max(1, atoi(env("FUNEOS_SHOT_FPS", "30").c_str()));
     int from = end - atoi(env("FUNEOS_SHOT_FROM", "0").c_str()), idx = 0;
     if (!frames.empty() && !mkdirs(frames)) {
         fprintf(stderr, "funeos: frames dir %s not made\n", frames.c_str());
@@ -8197,19 +8162,7 @@ constexpr int kShotWaitMs = 2000;
             p.flip();
             gone = kind == "mini" && app.take_mini_hide();
         }
-        bool lys_ready = app.saver_shown() && app.saver().clock_ready();
-        for (; !frames.empty() && lys_from >= 0 && lys_ready &&
-               lys_from + (int64_t)idx * 1000 / fps <= app.saver().clock(t);
-             idx++) {
-            char name[32];
-            snprintf(name, sizeof name, "/f%04d.png", idx);
-            p.flush();
-            if (!frame_png(frames + name)) {
-                fprintf(stderr, "funeos: cannot write %s%s\n", frames.c_str(), name);
-                return 1;
-            }
-        }
-        for (; !frames.empty() && lys_from < 0 && from + (int64_t)idx * 1000 / fps <= t; idx++) {
+        for (; !frames.empty() && from + (int64_t)idx * 1000 / fps <= t; idx++) {
             char name[32];
             snprintf(name, sizeof name, "/f%04d.png", idx);
             p.flush();
@@ -8220,14 +8173,6 @@ constexpr int kShotWaitMs = 2000;
         }
         if (t >= end)
             break;
-    }
-    if (!frames.empty() && lys_from >= 0) {
-        FILE* tf = fopen((frames + "/ticks.txt").c_str(), "w");
-        for (int st : lys_ticks)
-            if (tf && st >= lys_from)
-                fprintf(tf, "%d\n", st - lys_from);
-        if (tf)
-            fclose(tf);
     }
     if (!frames.empty())
         printf("funeos: %s %d frames at %d fps -> %s\n", screen.c_str(), idx, fps, frames.c_str());

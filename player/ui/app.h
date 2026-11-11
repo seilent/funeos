@@ -1680,9 +1680,8 @@ private:
     void draw_saver(int64_t now, Presenter& p);
     bool np_zooming(int64_t now) const;
     bool np_whole() const;
-    void np_source(int64_t now, bool all, uint32_t ground, bool line = false, bool status = false);
+    void np_source(int64_t now, bool all, uint32_t ground, bool status = false);
     bool np_rest(int64_t now);
-    bool saver_line(int64_t now);
     void vol_behind(int64_t now);
     struct SaverSrc : FrameSources {
         App* app = nullptr;

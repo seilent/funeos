@@ -1364,16 +1364,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
               text_clip);
     const Role& nr = next_role(variant_);
     int next_x64 = to64(tok::npTextX + tok::npNextIndent), next_a = alpha256(nr.alpha) * parts.title >> 8;
-    if (parts.next > 0) {
-        TextStyle ns = nr.style();
-        int x64 = saver_rtl_ ? to64(tok::canvasW - tok::edge) - fonts_.width64(ns, saver_line_.c_str()) : next_x64;
-        if (!saver_line_.empty())
-            draw_text(c, ns, saver_line_, x64, px(next_base(0)), next_a * parts.next >> 8, text_clip);
-    } else {
-        for (int i = 0; i < next_lines(); i++)
-            draw_text(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, next_x64, px(next_base(i)), next_a,
-                      text_clip);
-    }
+    for (int i = 0; i < next_lines(); i++)
+        draw_text(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, next_x64, px(next_base(i)), next_a, text_clip);
     draw_rings(c, now, hide_focus);
     draw_status_bar(c, now);
     if (!idle_fade_.done(now) || backdrop_fading(now) || pressing(now) || title_glow_.moving(now) || slide_busy())

@@ -6858,19 +6858,8 @@ void App::saver_text()
     saver_.set_track(title, artist, album, phone_track_);
     bool on = false;
     SaverLyrKey key{lyrics_.crc, t, lyrics_.offset_ms, lyr_texts_, on, lyr_hidden_};
-    if (!(key == saver_lyr_key_)) {
+    if (!(key == saver_lyr_key_))
         saver_lyr_key_ = key;
-        std::vector<LrcLine> base;
-        if (on) {
-            base = lyrics_shift(lyrics_.src, 0);
-            if (lyrics_.span && lib && t < lib->tracks())
-                base = lyrics_span(base, lib->track(t).begin_ms, lib->track(t).end_ms);
-        }
-        saver_.set_lyrics(base, lyrics_crc(base, lyrics_.plain), lyr_dir_, lyr_hidden_, on, lyrics_.offset_ms, now_);
-    }
-    if (player_)
-        saver_.set_play(pos_seen_, pos_seen_at_,
-                        player_->playing() && !player_->position_held() && !player_->buffering(), now_);
     if (saver_.shown() && saver_.scene_at() != saver_logged_at_) {
         saver_logged_at_ = saver_.scene_at();
         log_info("funeos: saver scene %s at %lld\n", Saver::name(saver_.scene()), (long long)saver_logged_at_);
@@ -6919,7 +6908,7 @@ void App::saver_np(int64_t now)
     if (np_restart_) {
         if (zoom && (art || now >= saver_.np_zoom() + Saver::legs_first())) {
             np_mask(true);
-            np_source(now, true, tok::color_black, true);
+            np_source(now, true, tok::color_black);
         }
         np_restart_ = zoom && !np_whole();
         return;
@@ -6927,7 +6916,7 @@ void App::saver_np(int64_t now)
     if (np_src_at_ != saver_.start_at())
         np_src_ = 0;
     if (art && zoom && !np_whole() && !move_.live() && saver_.key_until() <= now)
-        np_source(now, false, tok::color_black, true);
+        np_source(now, false, tok::color_black);
     if ((art && !np_hold_.on && (np_whole() || !zoom)) || now >= saver_.ask_from() + kHoldCapMs)
         saver_.np_ready(now);
 }
@@ -6944,27 +6933,15 @@ bool App::np_zooming(int64_t now) const
            !move_.live() && over_ != Over::Volume && std::strcmp(tok::motion_npWakeZoom, "zoom") == 0;
 }
 
-bool App::saver_line(int64_t now)
-{
-    std::string line = saver_.lyric_line(now);
-    np_.set_saver_line(line, !line.empty() && lyric_line_dir(line, saver_.lyric_dir()) == Dir::Rtl);
-    return !line.empty();
-}
-
 bool App::np_whole() const { return np_src_ >= std::max(1, tok::motion_npSlices >> kFxBits); }
 
-void App::np_source(int64_t now, bool all, uint32_t ground, bool line, bool status)
+void App::np_source(int64_t now, bool all, uint32_t ground, bool status)
 {
     int n = std::max(1, tok::motion_npSlices >> kFxBits);
     int k = all ? n : std::min(n, np_src_ + std::max(1, tok::motion_npPace >> kFxBits));
     NpParts q;
     q.status = status ? 256 : 0;
     np_src_status_ = status;
-    if (line && saver_.lyric_scene()) {
-        if (np_src_ == 0)
-            saver_line(now);
-        q.next = 256;
-    }
     np_src_ground_ = ground;
     fonts_.begin_frame(-1);
     uint32_t was = content_gen_;
@@ -7448,7 +7425,7 @@ void App::np_out_prep(int64_t now)
         np_ring_render();
     }
     if (!np_whole())
-        np_source(now, false, tok::color_black, true);
+        np_source(now, false, tok::color_black);
 }
 
 void App::np_out_layer(int64_t now)
@@ -7460,7 +7437,7 @@ void App::np_out_layer(int64_t now)
         np_src_ = 0;
         np_ring_render();
     }
-    np_source(now, true, tok::color_black, true);
+    np_source(now, true, tok::color_black);
     np_out_at_ = saver_.out_at();
 }
 
@@ -7773,7 +7750,7 @@ bool App::np_rest(int64_t now)
     if (!np_whole() || np_src_at_ != saver_.start_at() || !np_src_status_ || mask_size(content_) == 0 ||
         np_.dirty() || np_.animating(now)) {
         np_src_ = 0;
-        np_source(now, true, tok::color_black, true, true);
+        np_source(now, true, tok::color_black, true);
     }
     return true;
 }
@@ -8701,7 +8678,6 @@ void App::saver_frame(Canvas& c, int64_t now, Rect r)
     if (saver_np_ops(saver_fr_, now)) {
         saver_np_draw(c, saver_fr_, now);
     } else {
-        saver_line(now);
         NpParts q = saver_.np_parts(now);
         q.ground = saver_.laid_ground();
         q.ground_a = q.ground ? saver_.ground_a(now) : 0;

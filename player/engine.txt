@@ -90,6 +90,7 @@ lib/playlists.h
 lib/playlog.cpp
 lib/playlog.h
 lib/rules.cpp
+lib/rules.txt
 lib/scan.cpp
 lib/scan.h
 lib/search.cpp

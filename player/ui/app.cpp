@@ -12220,10 +12220,7 @@ void App::close_overlay(int64_t now)
     if (over_motion() && now - over_start_ < overlay_dur()) {
         int64_t e = now - over_start_;
         fx t = progress(e, overlay_dur());
-        if (over_ == Over::Sheet) {
-            back_from_ = curve(Curve::Decel, t);
-            back_ms_ = (int)((int64_t)ms(tok::motion_sheet) * back_from_ / kOne);
-        } else if (over_ == Over::Dialog) {
+        if (over_ == Over::Dialog) {
             int hide = ms(tok::motion_dialogHide);
             back_o_ = curve(Curve::Pop, t);
             back_from_ = fx_lerp(tok::motion_dialogScale, kOne, curve(Curve::BezierPop, t));
@@ -12242,6 +12239,8 @@ void App::close_overlay(int64_t now)
         jump_p0_ = l.page;
     } else if (over_ == Over::Keyboard) {
         kb_from_ = over_moving_ ? kb_look(now - over_start_) : PanelLook{0, kOne};
+    } else if (over_ == Over::Sheet) {
+        sheet_from_ = over_moving_ ? sheet_in(now - over_start_) : SheetLook{};
     }
     over_closing_ = true;
     over_moving_ = true;
@@ -14745,7 +14744,7 @@ bool App::back_target(fx x, fx y, int64_t now) const
     bool band = bar_over() && y >= NavBar::top();
     if (over_ == Over::Sheet && over_motion() && !over_closing_ && !band) {
         int h = menu_.panel_h();
-        fx p = curve(Curve::Decel, progress(now - over_start_, overlay_dur()));
+        fx p = sheet_in(now - over_start_).rise;
         if (y < fx_div(fx_int(menu_.bottom_px() - h + fx_round(fx_mul(kOne - p, fx_int(h)))), ppu()))
             return true;
     }
@@ -25682,7 +25681,7 @@ int App::over_ms(Over k, bool closing) const
     if (k == Over::Keyboard)
         return closing ? panel_close_ms() : panel_open_ms();
     if (k == Over::Sheet)
-        return ms(tok::motion_sheet);
+        return closing ? sheet_out_ms() : sheet_in_ms();
     if (k == Over::Dialog || k == Over::Guard)
         return ms(closing ? tok::motion_dialogHide : tok::motion_dialog);
     if (closing)
@@ -25695,6 +25694,8 @@ int App::over_ms(Over k, bool closing) const
 
 int App::overlay_dur() const
 {
+    if (over_ == Over::Sheet && over_closing_)
+        return sheet_out_ms(sheet_from_);
     if (over_ != Over::Keyboard && over_closing_ && back_ms_ >= 0)
         return back_ms_;
     return over_ms(over_, over_closing_);
@@ -25794,20 +25795,19 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     };
     int b = menu_.bottom_px();
     if (over_ == Over::Sheet) {
-        fx t = curve(Curve::Decel, progress(e, dur));
-        fx p = !over_closing_ ? t : back_ms_ >= 0 ? fx_mul(back_from_, kOne - t) : kOne - t;
-        int h = menu_.panel_h(), dy = fx_round(fx_mul(kOne - p, fx_int(h)));
+        SheetLook l = over_closing_ ? sheet_out(e, sheet_from_) : sheet_in(e);
+        int h = menu_.panel_h(), dy = fx_round(fx_mul(kOne - l.rise, fx_int(h))), a = alpha256(l.alpha);
         quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
         lifted();
-        fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)));
+        fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(l.scrim, tok::motion_sheetScrim)));
         Rect pr{0, b - h, kPortraitW, b};
         Xform sx = Xform::at(0, fx_int(dy));
         if (sheet_thumb(now, pr)) {
             Rect hole{sthumb_at_.x0, sthumb_at_.y0 + dy, sthumb_at_.x1, sthumb_at_.y1 + dy};
-            around(kOverPanel, kOverPanelBand, kOvLayer, pr, sx, alpha256(p), hole);
-            quad(kOverThumb, kOvThumb, sthumb_at_, sx, alpha256(p));
+            around(kOverPanel, kOverPanelBand, kOvLayer, pr, sx, a, hole);
+            quad(kOverThumb, kOvThumb, sthumb_at_, sx, a);
         } else {
-            quad(kOverPanel, kOvLayer, pr, sx, alpha256(p));
+            quad(kOverPanel, kOvLayer, pr, sx, a);
         }
     } else if (over_ == Over::Keyboard) {
         PanelLook l = kb_look(e);

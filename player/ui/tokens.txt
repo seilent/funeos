@@ -779,8 +779,13 @@ motion.npContentDelay 200 ms
 motion.npSlideLand 550 ms
 motion.npSlideTextDelay 217 ms
 motion.variantFade 380 ms
-motion.sheet 380 ms
+motion.sheet 264 ms
+motion.sheetFade 196 ms
+motion.sheetScrimIn 288 ms
 motion.sheetScrim 0.55 alpha
+motion.sheetClose 176 ms
+motion.sheetCloseFade 188 ms
+motion.sheetScrimOut 220 ms
 motion.dialog 300 ms
 motion.dialogHide 150 ms
 motion.dialogScale 0.9 ratio

@@ -148,7 +148,7 @@ void SetupPage::close(int64_t now)
 int SetupPage::duration() const
 {
     if (over_ == Over::Sheet)
-        return ms(tok::motion_sheet);
+        return closing_ ? sheet_out_ms() : sheet_in_ms();
     return ms(closing_ ? tok::motion_dialogHide : tok::motion_dialog);
 }
 
@@ -317,12 +317,11 @@ void SetupPage::compose(int64_t now, const Surface& dst)
     int dur = duration();
     fx t = progress(e, dur);
     if (over_ == Over::Sheet) {
-        fx k = curve(Curve::Decel, t);
-        fx p = closing_ ? kOne - k : k;
-        scrim(page_.surface(), dst, tok::color_bg, alpha256(fx_mul(p, tok::motion_sheetScrim)));
+        SheetLook l = closing_ ? sheet_out(e) : sheet_in(e);
+        scrim(page_.surface(), dst, tok::color_bg, alpha256(fx_mul(l.scrim, tok::motion_sheetScrim)));
         int h = menu_.panel_h();
-        int dy = fx_round(fx_mul(kOne - p, fx_int(h)));
-        blend_shifted(layer_.surface(), dst, {0, kPortraitH - h, kPortraitW, kPortraitH}, dy, alpha256(p));
+        int dy = fx_round(fx_mul(kOne - l.rise, fx_int(h)));
+        blend_shifted(layer_.surface(), dst, {0, kPortraitH - h, kPortraitW, kPortraitH}, dy, alpha256(l.alpha));
         return;
     }
     fx pop = curve(Curve::Pop, t);

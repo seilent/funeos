@@ -2664,6 +2664,7 @@ private:
     PullDown::Info pull_prep_;
     uint32_t over_renders_ = 0, over_preps_ = 0;
     PanelLook kb_from_, pull_drawn_;
+    SheetLook sheet_from_;
     bool lift_open_ = false, lifting_ = false, lift_owed_ = false;
     Rect lift_band_{};
     Buffer lift_ground_{1, kPortraitH};

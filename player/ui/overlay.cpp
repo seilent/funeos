@@ -4,6 +4,7 @@
 #include <climits>
 #include <optional>
 
+#include "../core/curves.h"
 #include "../core/gesture.h"
 #include "../gfx/wrap.h"
 #include "../lib/util.h"
@@ -87,6 +88,36 @@ size_t wrap_at(Fonts& f, const TextStyle& s, const std::string& t, int width64)
     return fit_bytes(f, s, t, width64);
 }
 
+fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
+
+int share_ms(fx t, fx share) { return (int)((int64_t)ms_of(t) * share / kOne); }
+
+}
+
+SheetLook sheet_in(int64_t e)
+{
+    return {curve(Curve::EaseOut, progress(e, ms_of(tok::motion_sheet))),
+            curve(Curve::EaseOut, progress(e, ms_of(tok::motion_sheetFade))),
+            curve(Curve::EaseOut, progress(e, ms_of(tok::motion_sheetScrimIn)))};
+}
+
+SheetLook sheet_out(int64_t e, SheetLook from)
+{
+    fx rise = progress(e, share_ms(tok::motion_sheetClose, from.rise));
+    fx fade = curve(Curve::SmoothStep, progress(e, share_ms(tok::motion_sheetCloseFade, from.alpha)));
+    fx scrim = curve(Curve::EaseOut, progress(e, share_ms(tok::motion_sheetScrimOut, from.scrim)));
+    return {fx_mul(from.rise, kOne - rise), fx_mul(from.alpha, kOne - fade), fx_mul(from.scrim, kOne - scrim)};
+}
+
+int sheet_in_ms()
+{
+    return std::max({ms_of(tok::motion_sheet), ms_of(tok::motion_sheetFade), ms_of(tok::motion_sheetScrimIn)});
+}
+
+int sheet_out_ms(SheetLook from)
+{
+    return std::max({share_ms(tok::motion_sheetClose, from.rise), share_ms(tok::motion_sheetCloseFade, from.alpha),
+                     share_ms(tok::motion_sheetScrimOut, from.scrim)});
 }
 
 void Menu::open(Form f, const std::string& title, const std::vector<std::string>& items, int64_t now, bool read_only,

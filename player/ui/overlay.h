@@ -26,6 +26,15 @@ public:
     }
 };
 
+struct SheetLook {
+    fx rise = kOne, alpha = kOne, scrim = kOne;
+};
+
+SheetLook sheet_in(int64_t e);
+SheetLook sheet_out(int64_t e, SheetLook from = {});
+int sheet_in_ms();
+int sheet_out_ms(SheetLook from = {});
+
 class Menu {
 public:
     enum Form { Sheet, Dialog };

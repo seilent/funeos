@@ -65,12 +65,13 @@ const Entry* find(const Entry* v, int n, const Key& k)
     return nullptr;
 }
 
-bool walk(const Frame& f, Walk& w)
+bool walk(const Frame& f, int i0, int i1, Walk& w)
 {
     int g[kFrameDepth];
     int open[kFrameDepth];
     int depth = 0;
-    for (int i = 0; i < f.n; i++) {
+    w.nl = w.ng = 0;
+    for (int i = i0; i < i1; i++) {
         const Op& o = f.ops[i];
         if (o.kind == OpKind::End) {
             if (depth == 0)
@@ -233,6 +234,21 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip)
 
 struct FrameWalks {
     Walk prev, next;
+};
+
+struct HeldGroup {
+    GroupCopy copy;
+    FramePlane level;
+    uint32_t serial = 0;
+    Rect owed;
+    bool ok = true;
+    FrameScratch::ScrimKey comp_key, comp_seen;
+    const void* comp_store = nullptr;
+    FramePlane comp;
+    uint32_t comp_serial = 0;
+    Rect comp_owed;
+    bool comp_valid = false;
+    uint32_t frames = 0;
 };
 
 FrameScratch::FrameScratch() = default;
@@ -672,9 +688,29 @@ Surface surface_of(Pix* px, int w, int h)
     return s;
 }
 
+enum class PageCase : uint8_t { No, Unheld, Unlent, Lent };
+
+size_t plane_need() { return (size_t)kPortraitW * kPortraitH * sizeof(Pix); }
+
+PageCase held_case(const Frame& f, int i, int end, const Tgt& t, const FrameSources& src, const FrameScratch& sc)
+{
+    const Op& g = f.ops[i];
+    if (g.kind != OpKind::Group || !frame_group_keyed(g) || end >= f.n || !g.xf.plain() || g.xf.x || g.xf.y ||
+        g.xf.swivel || g.a < 256 || g.rgb != f.ground || t.m || t.s.w != kPortraitW || t.s.h != kPortraitH ||
+        !same_rect(frame_group_area(f, i, end), kScreen))
+        return PageCase::No;
+    RetainedOps ro;
+    for (int k = i + 1; k < end; k++) {
+        ro.n = 0;
+        if (f.ops[k].kind == OpKind::Paint || src.retained(f.ops[k], ro))
+            return PageCase::Unheld;
+    }
+    return kRowsLayout && sc.lent_ok[0] && sc.lent[0].bytes >= plane_need() ? PageCase::Lent : PageCase::Unlent;
+}
+
 struct Plan {
     bool on = false, ground = true, cover = false, cols = false, fuse = false, under = false, own = false,
-         strips = false, fold = false, bound = false;
+         strips = false, fold = false, bound = false, page = false;
     int lead = 0, l0 = -1, l1 = -1, b0 = -1, b1 = -1, k0 = -1, k1 = -1, ox0 = 0, ox1 = 0, m0 = -1, m1 = -1;
     int q0 = -1, q1 = -1, w = -1, wy0 = 0, wy1 = 0;
     LayerRef ll, bl, ql[2], wl;
@@ -708,20 +744,28 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
     FrameScratch::ScrimKey k{l.s.px, q.version, l.gen, n.rgb, n.a};
     size_t area = (size_t)t.s.w * t.s.h;
     if constexpr (kRowsLayout) {
-        bool held = sc.scrim_held == k && sc.scrim.size() == area;
+        bool lent = sc.lent_ok[1] && sc.lent[1].bytes >= area * sizeof(Pix);
+        const void* store = lent ? sc.lent[1].px : static_cast<const void*>(sc.scrim.data());
+        bool held = sc.scrim_held == k && sc.scrim_store == store && (lent || sc.scrim.size() == area);
         if (!held && sc.scrim_seen == k) {
-            sc.scrim.resize(area);
-            Surface cs = surface_of(sc.scrim.data(), t.s.w, t.s.h);
+            if (!lent)
+                sc.scrim.resize(area);
+            store = lent ? sc.lent[1].px : static_cast<const void*>(sc.scrim.data());
+            Surface cs = surface_of(static_cast<Pix*>(const_cast<void*>(store)), t.s.w, t.s.h);
             scrim(l.s, cs, cs.rect(), n.rgb, n.a, false);
+            if (sc.held)
+                sc.held->comp_valid = false;
             sc.scrim_held = k;
+            sc.scrim_store = store;
             sc.scrim_builds++;
+            sc.lent_written[1] = sc.lent_written[1] || lent;
             held = true;
         } else if (held) {
             sc.scrim_hits++;
         }
         sc.scrim_seen = k;
         if (held) {
-            Surface cs = surface_of(sc.scrim.data(), t.s.w, t.s.h);
+            Surface cs = surface_of(static_cast<Pix*>(const_cast<void*>(store)), t.s.w, t.s.h);
             for (int y = r.y0; y < r.y1; y++)
                 if (!skip || !skip[y])
                     copy_px(t.s.px + t.s.index(r.x0, y), cs.px + cs.index(r.x0, y), r.x1 - r.x0);
@@ -1185,6 +1229,10 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
     LayerRef l0;
     bool fused = false;
     plan_mix(f, src, top, first, clip, pl);
+    if (o0.kind == OpKind::Group && held_case(f, first, frame_group_end(f, first, f.n), t, src, sc) == PageCase::Lent) {
+        pl.ground = false;
+        pl.page = true;
+    }
     if (pl.m0 < 0 && o0.kind == OpKind::Quad && src.layer(o0.layer, l0)) {
         Rect r;
         fused = first + 1 < f.n && scrim_fits(f, o0, l0, f.ops[first + 1], t, o0.clip.intersect(kScreen),
@@ -1381,6 +1429,209 @@ Painted painted_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, const Fr
 }
 
 void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip, const FrameSources& src,
+                FrameScratch& sc, size_t used, int level, int first, bool& ok, const Plan* pl);
+
+bool member_owed(const Frame& f, int k, const FrameSources& src, const FrameScratch& sc)
+{
+    const Op& o = f.ops[k];
+    if (o.kind != OpKind::Quad)
+        return false;
+    LayerRef l;
+    if (src.layer(o.layer, l))
+        return false;
+    PaintedExt e;
+    return !src.extent(o.layer, e) || e.version != o.version || sc.owed[(size_t)k];
+}
+
+void draw_members(const Frame& f, int i, int end, Surface ls, Rect clip, const FrameSources& src, FrameScratch& sc,
+                  Rect& owed, bool& ok)
+{
+    for (int k = i + 1; k < end; k++) {
+        const Op& o = f.ops[k];
+        if (o.kind == OpKind::End)
+            continue;
+        int ke = o.kind == OpKind::Group ? frame_group_end(f, k, end) + 1 : k + 1;
+        Tgt tt{ls, nullptr, clip};
+        bool mok = true;
+        draw_range(f, k, ke, tt, 0, 0, kScreen, src, sc, 0, 1, -1, mok, nullptr);
+        ok = ok && mok;
+        bool late = false;
+        for (int j = k; j < ke && !late; j++)
+            late = member_owed(f, j, src, sc);
+        if (late)
+            owed = owed.unite(o.kind == OpKind::Group ? range_bounds(f, k, ke, 1) : op_bounds(o));
+        k = ke - 1;
+    }
+}
+
+void fill_level(Surface ls, Rect r, uint32_t rgb)
+{
+    r = r.intersect(ls.rect());
+    Pix v = LiveF::pack(rgb);
+    for (int y = r.y0; y < r.y1; y++)
+        for (int x = r.x0; x < r.x1; x++)
+            ls.at(x, y) = v;
+}
+
+void held_check(const Frame& f, int i, int end, Surface ls, const FrameSources& src, FrameScratch& sc)
+{
+    constexpr uint32_t kEvery = 8;
+    HeldGroup& h = *sc.held;
+    if (!sc.check || h.frames++ % kEvery != 0)
+        return;
+    sc.held_check++;
+    sc.twin.px.assign((size_t)kPortraitW * kPortraitH, Pix{});
+    Surface ws = surface_of(sc.twin.px.data(), kPortraitW, kPortraitH);
+    fill_level(ws, kScreen, f.ops[i].rgb);
+    Rect owed;
+    bool ok = true;
+    draw_members(f, i, end, ws, kScreen, src, sc, owed, ok);
+    for (int y = 0; y < kPortraitH; y++) {
+        bool bad = false;
+        for (int x = 0; x < kPortraitW && !bad; x++)
+            bad = !(ws.at(x, y) == ls.at(x, y));
+        if (!bad)
+            continue;
+        if (!sc.held_stale)
+            sc.held_stale_rect = Rect{0, y, kPortraitW, y + 1};
+        sc.held_stale++;
+    }
+}
+
+int held_page(const Frame& f, int i, int end, Tgt& t, Rect oc, const FrameSources& src, FrameScratch& sc, bool& ok,
+              const Plan* pl, size_t used)
+{
+    const Op& g = f.ops[i];
+    PageCase pc = held_case(f, i, end, t, src, sc);
+    if (pc == PageCase::No || pc == PageCase::Unheld) {
+        sc.held_unheld += pc == PageCase::Unheld;
+        return -1;
+    }
+    Rect r = oc.intersect(t.clip).intersect(t.s.rect());
+    if (!pl || pl->ground)
+        sc.held_ground_rows += (uint32_t)std::max(0, r.y1 - r.y0);
+    if (pc != PageCase::Lent) {
+        sc.held_unlent++;
+        draw_range(f, i + 1, end, t, 0, 0, oc, src, sc, used, 0, -1, ok, nullptr);
+        return end;
+    }
+    if (!sc.held)
+        sc.held = std::make_unique<HeldGroup>();
+    HeldGroup& h = *sc.held;
+    Surface ls = surface_of(static_cast<Pix*>(sc.lent[0].px), kPortraitW, kPortraitH);
+    Rect area = frame_group_area(f, i, end);
+    bool moved = h.level.px != sc.lent[0].px || h.level.gen != sc.lent[0].gen;
+    bool ground = h.copy.valid && h.copy.f.ops[0].rgb != g.rgb;
+    bool shape = h.copy.valid && !same_rect(h.copy.area, area);
+    if (!h.copy.valid || moved || ground || shape) {
+        if (h.copy.valid)
+            sc.held_rebuilds[moved ? 0 : shape ? 2 : 3]++;
+        fill_level(ls, area, g.rgb);
+        Rect owed;
+        bool mok = true;
+        draw_members(f, i, end, ls, area, src, sc, owed, mok);
+        frame_group_copy(f, i, end, src, h.copy);
+        h.level = sc.lent[0];
+        h.owed = owed;
+        h.ok = mok;
+        h.serial = ++sc.held_serial;
+        h.comp_valid = false;
+        sc.held_builds++;
+        sc.held_px += (uint64_t)(area.x1 - area.x0) * (area.y1 - area.y0);
+        sc.lent_written[0] = true;
+    } else {
+        bool same = frame_group_hash(h.copy) == frame_group_hash(f, i, end, src) &&
+                    frame_group_same(h.copy, f, i, end, src);
+        if (!same || !h.owed.empty()) {
+            Rect d = same ? Rect{} : frame_group_damage(h.copy, f, i, end, src);
+            if (same_rect(d.intersect(area), area))
+                sc.held_rebuilds[1]++;
+            d = d.unite(h.owed).intersect(area);
+            fill_level(ls, d, g.rgb);
+            Rect owed;
+            bool mok = true;
+            draw_members(f, i, end, ls, d, src, sc, owed, mok);
+            frame_group_copy(f, i, end, src, h.copy);
+            h.owed = owed;
+            h.ok = mok;
+            h.serial = ++sc.held_serial;
+            h.comp_owed = h.comp_owed.unite(d);
+            sc.held_updates++;
+            sc.held_px += d.empty() ? 0 : (uint64_t)(d.x1 - d.x0) * (d.y1 - d.y0);
+            sc.lent_written[0] = sc.lent_written[0] || !d.empty();
+        }
+    }
+    held_check(f, i, end, ls, src, sc);
+    ok = ok && h.ok;
+    const uint8_t* skip = pl && pl->cover ? sc.row_cover.data() : nullptr;
+    auto copy_rows = [&](Surface from) {
+        for (int y = r.y0; y < r.y1; y++)
+            if (!skip || !skip[y])
+                copy_px(t.s.px + t.s.index(r.x0, y), from.px + from.index(r.x0, y), r.x1 - r.x0);
+    };
+    const Op* n = end + 1 < f.n ? &f.ops[end + 1] : nullptr;
+    Rect nc = n ? n->clip.intersect(kScreen) : Rect{};
+    bool scrim_op = n && n->kind == OpKind::Fill && !n->layer && same_rect(nc, g.clip.intersect(kScreen)) &&
+                    same_rect(n->src.intersect(r), r);
+    if constexpr (kRowsLayout) {
+        if (scrim_op) {
+            sc.scrim_used = true;
+            if (r.empty())
+                return end + 1;
+            size_t px_n = (size_t)kPortraitW * kPortraitH;
+            bool lent = sc.lent_ok[1] && sc.lent[1].bytes >= plane_need();
+            if (!lent && sc.scrim.size() != px_n)
+                sc.scrim.resize(px_n);
+            Pix* store = lent ? static_cast<Pix*>(sc.lent[1].px) : sc.scrim.data();
+            Surface cs = surface_of(store, kPortraitW, kPortraitH);
+            FrameScratch::ScrimKey k{ls.px, g.layer, 0, n->rgb, n->a};
+            bool comp_same = !lent || (h.comp.px == sc.lent[1].px && h.comp.gen == sc.lent[1].gen);
+            bool valid = h.comp_valid && h.comp_key == k && h.comp_store == store && comp_same;
+            if (!valid && h.comp_seen == k) {
+                scrim(ls, cs, cs.rect(), n->rgb, n->a, false);
+                sc.scrim_held = sc.scrim_seen = FrameScratch::ScrimKey{};
+                h.comp_valid = true;
+                h.comp_key = k;
+                h.comp_store = store;
+                h.comp = lent ? sc.lent[1] : FramePlane{};
+                h.comp_serial = h.serial;
+                h.comp_owed = {};
+                sc.scrim_builds++;
+                sc.lent_written[1] = sc.lent_written[1] || lent;
+                valid = true;
+            } else if (valid && h.comp_serial != h.serial) {
+                if (!h.comp_owed.empty())
+                    scrim(ls, cs, h.comp_owed, n->rgb, n->a, false);
+                h.comp_serial = h.serial;
+                h.comp_owed = {};
+                sc.lent_written[1] = sc.lent_written[1] || lent;
+            } else if (valid) {
+                sc.scrim_hits++;
+            }
+            h.comp_seen = k;
+            if (valid) {
+                copy_rows(cs);
+            } else {
+                for (int y = r.y0; y < r.y1;) {
+                    if (skip && skip[y]) {
+                        y++;
+                        continue;
+                    }
+                    int e = y + 1;
+                    while (e < r.y1 && !(skip && skip[e]))
+                        e++;
+                    scrim(ls, t.s, Rect{r.x0, y, r.x1, e}, n->rgb, n->a, false);
+                    y = e;
+                }
+            }
+            return end + 1;
+        }
+    }
+    copy_rows(ls);
+    return end;
+}
+
+void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip, const FrameSources& src,
                 FrameScratch& sc, size_t used, int level, int first, bool& ok, const Plan* pl)
 {
     for (int i = i0; i < i1; i++) {
@@ -1410,6 +1661,13 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
         }
         if (o.kind == OpKind::Group) {
             int end = frame_group_end(f, i, i1);
+            if (level == 0 && i == first && dx == 0 && dy == 0 && frame_group_keyed(o)) {
+                int next = held_page(f, i, end, t, oc, src, sc, ok, pl, used);
+                if (next >= 0) {
+                    i = next;
+                    continue;
+                }
+            }
             bool flat = in_place(o, level);
             Op q = group_quad(o, dx, dy);
             Rect whole = flat ? Rect{} : group_area(f, q, i, end, oc, level);
@@ -1642,6 +1900,7 @@ size_t FrameScratch::bytes() const
     for (const Level& l : lv)
         n += l.px.capacity() * sizeof(Pix) + l.m.capacity();
     n += twin.px.capacity() * sizeof(Pix) + twin.m.capacity();
+    n += held ? sizeof(HeldGroup) : 0;
     if (mip)
         n += mip->cols.capacity() * sizeof(MipCol) + mip->runs.capacity() * sizeof(MipRun) +
              mip->idx.capacity() * sizeof(int);
@@ -1664,6 +1923,7 @@ void FrameScratch::release()
     }
     std::vector<Pix>().swap(twin.px);
     std::vector<uint8_t>().swap(twin.m);
+    held.reset();
     std::vector<WarpRow>().swap(rows);
     std::vector<TurnCol>().swap(turn);
     std::vector<TurnCol>().swap(work);
@@ -2288,11 +2548,48 @@ void FrameScratch::drop_scrim()
 {
     std::vector<Pix>().swap(scrim);
     scrim_held = scrim_seen = ScrimKey{};
+    scrim_store = nullptr;
+    if (held)
+        held->comp_valid = false;
+}
+
+void FrameScratch::lend(FramePlane level, FramePlane composite)
+{
+    bool on = level.px || composite.px, start = on && !lent[0].px && !lent[1].px;
+    bool comp_moved = lent[1].px != composite.px || lent[1].gen != composite.gen;
+    if (held && held->copy.valid && (held->level.px != level.px || held->level.gen != level.gen)) {
+        held_rebuilds[0]++;
+        held->copy.valid = false;
+        held->comp_valid = false;
+    }
+    if (held && comp_moved)
+        held->comp_valid = false;
+    if (comp_moved && scrim_store && scrim_store == lent[1].px)
+        scrim_held = scrim_seen = ScrimKey{};
+    lent[0] = level;
+    lent[1] = composite;
+    if (!on)
+        held.reset();
+    if (start)
+        for (Level& l : lv) {
+            std::vector<Pix>().swap(l.px);
+            std::vector<uint8_t>().swap(l.m);
+        }
+}
+
+Rect FrameScratch::held_owed() const { return held && held->copy.valid ? held->owed : Rect{}; }
+
+void FrameScratch::take_written(bool& level, bool& composite)
+{
+    level = lent_written[0];
+    composite = lent_written[1];
+    lent_written[0] = lent_written[1] = false;
 }
 
 namespace {
 
-Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Walk& pws, Walk& nws, DamageList* out)
+Rect damage_walks(const Frame& prev, const Frame& next, const FrameSources& src, const Walk* pw, const Walk* nw,
+                  DamageList* out)
 {
     Rect d;
     auto put = [&](Rect b) {
@@ -2300,25 +2597,6 @@ Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Wa
         if (out)
             out->add(b);
     };
-    auto whole = [&] {
-        if (out)
-            out->whole = true;
-        return kScreen;
-    };
-    if (out) {
-        out->n = 0;
-        out->whole = false;
-    }
-    if (prev.n == 0 || prev.ground != next.ground || (next.flags & kFrameFull) || prev.over_cap || next.over_cap ||
-        prev.over_depth || next.over_depth || prev.phase != next.phase || prev.over != next.over ||
-        (prev.flags & ~kFrameFull) != (next.flags & ~kFrameFull) || frame_over_scratch(prev) ||
-        frame_over_scratch(next))
-        return whole();
-    pws.nl = pws.ng = nws.nl = nws.ng = 0;
-    Walk* pw = &pws;
-    Walk* nw = &nws;
-    if (!walk(prev, pws) || !walk(next, nws))
-        return whole();
     for (int i = 0; i < nw->ng; i++) {
         const Entry& e = nw->groups[i];
         const Entry* p = find(pw->groups, pw->ng, e.key);
@@ -2379,7 +2657,28 @@ Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Wa
                 put(ub);
             }
         }
-    return d.intersect(kScreen);
+    return d;
+}
+
+Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Walk& pws, Walk& nws, DamageList* out)
+{
+    auto whole = [&] {
+        if (out)
+            out->whole = true;
+        return kScreen;
+    };
+    if (out) {
+        out->n = 0;
+        out->whole = false;
+    }
+    if (prev.n == 0 || prev.ground != next.ground || (next.flags & kFrameFull) || prev.over_cap || next.over_cap ||
+        prev.over_depth || next.over_depth || prev.phase != next.phase || prev.over != next.over ||
+        (prev.flags & ~kFrameFull) != (next.flags & ~kFrameFull) || frame_over_scratch(prev) ||
+        frame_over_scratch(next))
+        return whole();
+    if (!walk(prev, 0, prev.n, pws) || !walk(next, 0, next.n, nws))
+        return whole();
+    return damage_walks(prev, next, src, &pws, &nws, out).intersect(kScreen);
 }
 
 }
@@ -2418,6 +2717,36 @@ bool DamageLog::span(uint32_t v0, uint32_t v1, Rect& out) const
     return want == v0;
 }
 
+namespace {
+
+bool overlaps(const void* a, size_t an, const void* b, size_t bn)
+{
+    auto x = reinterpret_cast<uintptr_t>(a), y = reinterpret_cast<uintptr_t>(b);
+    return a && b && an && bn && x < y + bn && y < x + an;
+}
+
+void lend_check(const Frame& f, const FrameSources& src, FrameScratch& sc)
+{
+    for (int p = 0; p < 2; p++)
+        sc.lent_ok[p] = sc.lent[p].px && sc.lent[p].bytes > 0;
+    if (!sc.lent_ok[0] && !sc.lent_ok[1])
+        return;
+    for (int i = 0; i < f.n; i++) {
+        LayerRef l;
+        if (f.ops[i].kind != OpKind::Quad || !src.layer(f.ops[i].layer, l) || !l.s.px || l.s.w <= 0 || l.s.h <= 0)
+            continue;
+        size_t px_bytes = (l.s.index(l.s.w - 1, l.s.h - 1) + 1) * sizeof(Pix), m_bytes = (size_t)l.s.w * l.s.h;
+        for (int p = 0; p < 2; p++)
+            if (sc.lent_ok[p] && (overlaps(l.s.px, px_bytes, sc.lent[p].px, sc.lent[p].bytes) ||
+                                  overlaps(l.mask, m_bytes, sc.lent[p].px, sc.lent[p].bytes))) {
+                sc.lent_ok[p] = false;
+                sc.held_refused++;
+            }
+    }
+}
+
+}
+
 bool frame_draw_ops(const Frame& f, int i0, int i1, Canvas& c, const FrameSources& src, FrameScratch& sc)
 {
     Tgt t{c.surface(), c.mask(), c.clip()};
@@ -2437,6 +2766,7 @@ bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch
 {
     sc.frames++;
     sc.owed.reset();
+    lend_check(f, src, sc);
     Tgt t{c.surface(), c.mask(), c.clip()};
     int first = 0;
     while (first < f.n && f.ops[first].kind == OpKind::End)
@@ -2451,6 +2781,198 @@ bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch
     if (!sc.scrim_used)
         sc.drop_scrim();
     return ok;
+}
+
+namespace {
+
+struct Fnv {
+    uint64_t h = 1469598103934665603ull;
+    template <class T> void put(T v)
+    {
+        const auto* b = reinterpret_cast<const unsigned char*>(&v);
+        for (size_t i = 0; i < sizeof v; i++)
+            h = (h ^ b[i]) * 1099511628211ull;
+    }
+    void rect(Rect r)
+    {
+        put(r.x0);
+        put(r.y0);
+        put(r.x1);
+        put(r.y1);
+    }
+};
+
+void hash_op(Fnv& h, const Op& o, bool member, int depth)
+{
+    h.put((int)o.kind);
+    h.put(o.id);
+    h.put(o.layer);
+    h.rect(o.src);
+    h.rect(o.bounds);
+    h.put(o.xf.x);
+    h.put(o.xf.y);
+    h.put(o.xf.scale);
+    h.put(o.xf.angle);
+    h.put(o.xf.hinge);
+    h.put(o.xf.d);
+    h.put(o.xf.swivel);
+    h.put(o.xf.eye);
+    h.put(o.xf.camera());
+    h.put(o.xf.hom != nullptr);
+    for (int k = 0; o.xf.hom && k < 9; k++)
+        h.put(o.xf.hom->h[k]);
+    h.put(o.a);
+    h.rect(o.clip);
+    h.put((int)o.sample);
+    h.put((int)o.blend);
+    h.put(o.rgb);
+    h.put(o.frozen);
+    h.put(o.part);
+    h.put(o.rest);
+    h.put(o.level);
+    h.put(member ? o.version : 0u);
+    h.put(depth);
+}
+
+void hash_tuple(Fnv& h, const GroupTuple& t)
+{
+    h.put(t.px);
+    h.put(t.w);
+    h.put(t.h);
+    h.put(t.stride);
+    h.put(t.mask);
+    h.put(t.key);
+    h.put((int)t.fmt);
+    h.put(t.ox);
+    h.put(t.oy);
+    h.put(t.mip);
+    h.put(t.gen);
+    h.put(t.ok);
+}
+
+GroupTuple tuple_of(const Op& o, const FrameSources& src)
+{
+    GroupTuple t;
+    LayerRef l;
+    if (o.kind != OpKind::Quad || !src.layer(o.layer, l))
+        return t;
+    t.px = l.s.px;
+    t.w = l.s.w;
+    t.h = l.s.h;
+    t.stride = l.s.stride;
+    t.mask = l.mask;
+    t.key = l.key;
+    t.fmt = l.fmt;
+    t.ox = l.ox;
+    t.oy = l.oy;
+    t.mip = l.mip;
+    t.gen = l.gen;
+    t.ok = true;
+    return t;
+}
+
+template <class Tuple> uint64_t hash_range(const Frame& f, int i, int end, Rect area, Tuple tuple)
+{
+#ifndef FD_ALSA
+    if (frame_group_hash_force)
+        return 1;
+#endif
+    Fnv h;
+    hash_op(h, f.ops[i], false, 0);
+    h.rect(area);
+    int depth = 1;
+    for (int k = i + 1; k < end; k++) {
+        const Op& o = f.ops[k];
+        depth -= o.kind == OpKind::End;
+        hash_op(h, o, true, depth);
+        depth += o.kind == OpKind::Group;
+        if (o.kind == OpKind::Quad)
+            hash_tuple(h, tuple(k));
+    }
+    return h.h;
+}
+
+}
+
+#ifndef FD_ALSA
+bool frame_group_hash_force = false;
+#endif
+
+bool frame_group_keyed(const Op& o) { return o.kind == OpKind::Group && o.frozen && o.layer; }
+
+Rect frame_group_area(const Frame& f, int i, int end)
+{
+    const Op& g = f.ops[i];
+    return g.src.empty() ? range_bounds(f, i + 1, end, 1) : g.src;
+}
+
+void frame_group_copy(const Frame& f, int i, int end, const FrameSources& src, GroupCopy& out)
+{
+    out.valid = false;
+    if (end >= f.n || end - i + 1 > Frame::kOps)
+        return;
+    out.f.reset(f.ground, f.label, f.phase, f.over, 0);
+    for (int k = i; k <= end; k++) {
+        Op& o = out.f.ops[out.f.n++];
+        o = f.ops[k];
+        if (o.xf.hom) {
+            if (out.f.nh >= Frame::kHoms)
+                return;
+            out.f.homs[out.f.nh] = *o.xf.hom;
+            o.xf.hom = &out.f.homs[out.f.nh++];
+        }
+        out.tuples[k - i] = tuple_of(f.ops[k], src);
+    }
+    out.area = frame_group_area(f, i, end);
+    out.valid = true;
+}
+
+uint64_t frame_group_hash(const Frame& f, int i, int end, const FrameSources& src)
+{
+    if (end >= f.n)
+        return 0;
+    return hash_range(f, i, end, frame_group_area(f, i, end), [&](int k) { return tuple_of(f.ops[k], src); });
+}
+
+uint64_t frame_group_hash(const GroupCopy& held)
+{
+    if (!held.valid)
+        return 0;
+    return hash_range(held.f, 0, held.f.n - 1, held.area, [&](int k) { return held.tuples[k]; });
+}
+
+bool frame_group_same(const GroupCopy& held, const Frame& next, int ni, int nend, const FrameSources& src)
+{
+    if (!held.valid || nend >= next.n || held.f.n != nend - ni + 1 || !held.f.ops[0].same(next.ops[ni]) ||
+        !same_rect(held.area, frame_group_area(next, ni, nend)))
+        return false;
+    for (int k = 1; k < held.f.n; k++) {
+        const Op& a = held.f.ops[k];
+        const Op& b = next.ops[ni + k];
+        if (!a.same(b) || a.version != b.version || (a.kind == OpKind::Quad && !(held.tuples[k] == tuple_of(b, src))))
+            return false;
+    }
+    return true;
+}
+
+Rect frame_group_damage(const GroupCopy& held, const Frame& next, int ni, int nend, const FrameSources& src)
+{
+    Rect area = nend < next.n ? frame_group_area(next, ni, nend) : Rect{};
+    if (!held.valid || nend >= next.n)
+        return area.unite(held.area);
+    auto w = std::make_unique<FrameWalks>();
+    if (!walk(held.f, 1, held.f.n - 1, w->prev) || !walk(next, ni + 1, nend, w->next))
+        return area.unite(held.area);
+    Rect d = damage_walks(held.f, next, src, &w->prev, &w->next, nullptr);
+    for (int i = 0; i < w->next.nl; i++) {
+        const Entry& e = w->next.leaves[i];
+        const Entry* p = find(w->prev.leaves, w->prev.nl, e.key);
+        const Op& no = next.ops[e.op];
+        if (p && no.kind == OpKind::Quad && held.f.ops[p->op].same(no) && held.f.ops[p->op].version == no.version &&
+            !(held.tuples[p->op] == tuple_of(no, src)))
+            d = d.unite(p->b).unite(e.b);
+    }
+    return d;
 }
 
 }

@@ -49,11 +49,11 @@ GlRect gl_of(Rect r) { return GlRect{r.x0, r.y0, r.x1, r.y1}; }
 
 int times(int a, int b) { return std::clamp((a * b + 128) >> 8, 0, (int)kGlAlphaOne); }
 
-void rect_matrix(const double* gm, Rect r, float* m)
+void rect_matrix(const double* gm, Rect r, float* m, float tw, float th)
 {
     double u[9] = {(double)(r.x1 - r.x0), 0, (double)r.x0, 0, (double)(r.y1 - r.y0), (double)r.y0, 0, 0, 1}, h[9];
     mat3_mul(gm, u, h);
-    gl_homography(m, h, kPortraitW, kPortraitH);
+    gl_homography(m, h, tw, th);
 }
 
 void kernel_picks(double* fw, bool swivel)
@@ -76,12 +76,12 @@ bool joins(const Op& n, const Op& o)
            (a.x0 == b.x0 && a.x1 == b.x1 && (a.y1 == b.y0 || b.y1 == a.y0));
 }
 
-bool screen_rect(const float* m, Rect& r)
+bool screen_rect(const float* m, float tw, float th, Rect& r)
 {
     const float uv[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
     float x[4], y[4];
     for (int k = 0; k < 4; k++)
-        if (!gl_corner(m, uv[k][0], uv[k][1], kPortraitW, kPortraitH, &x[k], &y[k]))
+        if (!gl_corner(m, uv[k][0], uv[k][1], tw, th, &x[k], &y[k]))
             return false;
     auto near = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
     r = {(int)std::lround(x[0]), (int)std::lround(y[0]), (int)std::lround(x[3]), (int)std::lround(y[3])};
@@ -89,7 +89,31 @@ bool screen_rect(const float* m, Rect& r)
            near(y[0], r.y0) && near(x[3], r.x1) && near(y[3], r.y1) && r.x1 > r.x0 && r.y1 > r.y0;
 }
 
-void fuse(GlFrameCmd& c)
+struct Box {
+    double x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+
+bool axis_box(const float* m, float tw, float th, Box& b)
+{
+    const float uv[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+    float x[4], y[4];
+    for (int k = 0; k < 4; k++)
+        if (!gl_corner(m, uv[k][0], uv[k][1], tw, th, &x[k], &y[k]))
+            return false;
+    auto near = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
+    b = Box{std::min(x[0], x[3]), std::min(y[0], y[3]), std::max(x[0], x[3]), std::max(y[0], y[3])};
+    return near(x[0], x[2]) && near(x[1], x[3]) && near(y[0], y[1]) && near(y[2], y[3]) && b.x1 > b.x0 && b.y1 > b.y0;
+}
+
+Rect centres(const Box& b)
+{
+    auto c = [](double v) { return (int)std::ceil(std::clamp(v, -1e6, 1e6) - 0.5); };
+    return {c(b.x0), c(b.y0), c(b.x1), c(b.y1)};
+}
+
+Rect rect_of(const GlRect& r) { return {r.x0, r.y0, r.x1, r.y1}; }
+
+void fuse(GlFrameCmd& c, float tw, float th)
 {
     if (c.count < 2)
         return;
@@ -100,7 +124,7 @@ void fuse(GlFrameCmd& c)
     if (b.op != GlOp::Fill && (b.op != GlOp::Strip || b.alpha != kGlAlphaOne))
         return;
     Rect ra, rb;
-    if (!screen_rect(a.m, ra) || !screen_rect(b.m, rb) || !same(ra, rb))
+    if (!screen_rect(a.m, tw, th, ra) || !screen_rect(b.m, tw, th, rb) || !same(ra, rb))
         return;
     Rect ca = Rect{a.clip.x0, a.clip.y0, a.clip.x1, a.clip.y1}.intersect(ra);
     if (!same(ca, Rect{b.clip.x0, b.clip.y0, b.clip.x1, b.clip.y1}.intersect(rb)))
@@ -125,6 +149,13 @@ struct Lower {
     GlStale stale;
     GlLowered r = GlLowered::Ok;
     GlMiss miss;
+    GlFlat* flat = nullptr;
+    float tw = kPortraitW, th = kPortraitH;
+    int cuts = 0;
+    bool cut_used = false;
+    int strip_at = -1;
+
+    Rect target() const { return {0, 0, (int)tw, (int)th}; }
 
     void fail(GlLowered v, int at, const Op& o, uint8_t why)
     {
@@ -141,6 +172,93 @@ struct Lower {
         GlDraw& g = c.draws[c.count++];
         g = GlDraw{};
         return &g;
+    }
+
+    void flatten(int i, int end, const Op& o, const double* gm, fx dx, fx dy, int ga, Rect oc, Rect sclip)
+    {
+        Rect area = frame_group_area(f, i, end);
+        GlGroup gg;
+        if (!flat || area.empty() || !s.group(f, i, end, fs, area, gg)) {
+            r = GlLowered::Flatten;
+            return;
+        }
+        if (gg.inline_draw) {
+            if (!o.xf.plain() || o.a < 256) {
+                r = GlLowered::Flatten;
+                return;
+            }
+            range(i + 1, end, gm, dx + o.xf.x, dy + o.xf.y, ga, oc, sclip);
+            return;
+        }
+        int w = area.x1 - area.x0 + 2, h = area.y1 - area.y0 + 2;
+        if (w > gg.s.w || h > gg.s.h) {
+            r = GlLowered::Flatten;
+            return;
+        }
+        if (!gg.held) {
+            if (flat->used) {
+                fail(GlLowered::Hold, i, o, 4);
+                return;
+            }
+            flat->used = true;
+            flat->key = gg.key;
+            flat->buf = gg.buf;
+            flat->cmd = GlFrameCmd{};
+            flat->cmd.ground = gg.clear & 0xFFFFFF;
+            Rect dm = gg.damage.intersect({0, 0, w, h});
+            flat->cmd.damage = gl_of(dm.empty() ? Rect{0, 0, w, h} : dm);
+            Lower in{f, fs, s, flat->cmd};
+            in.tw = (float)gg.s.w;
+            in.th = (float)gg.s.h;
+            in.cuts = cuts;
+            Rect local{1, 1, w - 1, h - 1};
+            in.range(i + 1, end, kId, fx_int(1 - area.x0), fx_int(1 - area.y0), (int)kGlAlphaOne, local, local);
+            cut_used = cut_used || in.cut_used;
+            if (in.r != GlLowered::Ok) {
+                r = in.r;
+                miss = in.miss;
+                return;
+            }
+            flat->stale = in.stale.any();
+            if (flat->stale)
+                stale.set((size_t)i);
+        }
+        Rect dc = mapped(gm, oc).intersect(sclip).intersect(target());
+        if (dc.empty() || o.a <= 0)
+            return;
+        Xform q = o.xf;
+        q.x += dx;
+        q.y += dy;
+        bool kernel = o.sample == Sample::Nearest && q.angle != 0;
+        double qf[9], fw[9];
+        q.forward(qf, kernel);
+        mat3_mul(gm, qf, fw);
+        if (kernel)
+            kernel_picks(fw, q.swivel);
+        GlSrc qs = gg.s;
+        qs.tx = qs.ty = 0;
+        qs.w = w;
+        qs.h = h;
+        qs.x0 = area.x0 - 1;
+        qs.y0 = area.y0 - 1;
+        qs.step = 1;
+        Op go = o;
+        go.kind = OpKind::Quad;
+        go.src = area;
+        go.part = false;
+        GlRect sub = gl_sub(go, qs);
+        GlDraw* g = add();
+        if (!g)
+            return;
+        g->op = GlOp::Quad;
+        g->src[0] = qs.slot;
+        g->sub[0] = sub;
+        g->alpha = (uint32_t)times(ga, o.a);
+        g->filter = o.sample == Sample::Linear ? GlFilter::Linear : GlFilter::Nearest;
+        g->fmt = qs.fmt;
+        g->blend = GlBlend::Over;
+        g->clip = gl_of(dc);
+        gl_quad(fw, qs, sub, g->m, tw, th);
     }
 
     bool over_strip(int gi, const GlSrc& src, const Box& q)
@@ -281,7 +399,7 @@ struct Lower {
                 if (o.xf.plain() && o.a >= 256 && !o.frozen) {
                     range(i + 1, end, gm, dx + o.xf.x, dy + o.xf.y, ga, oc, sclip);
                 } else if (o.xf.angle != 0 || o.frozen) {
-                    r = GlLowered::Flatten;
+                    flatten(i, end, o, gm, dx, dy, ga, oc, sclip);
                 } else {
                     Xform g = o.xf;
                     g.x += dx;
@@ -326,7 +444,7 @@ struct Lower {
         if (o.a <= 0)
             return;
         Rect oc = shifted(o.clip, dx, dy).intersect(clip);
-        Rect dc = mapped(gm, oc).intersect(sclip).intersect(kScreen);
+        Rect dc = mapped(gm, oc).intersect(sclip).intersect(target());
         if (dc.empty())
             return;
         if (o.kind == OpKind::Fill && o.layer) {
@@ -349,7 +467,7 @@ struct Lower {
                 g->color = 0xFF000000u | (o.rgb & 0xFFFFFF);
                 g->alpha = (uint32_t)times(ga, o.a);
                 g->clip = gl_of(dk);
-                rect_matrix(gm, rk, g->m);
+                rect_matrix(gm, rk, g->m, tw, th);
             }
             return;
         }
@@ -365,8 +483,8 @@ struct Lower {
             g->color = 0xFF000000u | (o.rgb & 0xFFFFFF);
             g->alpha = (uint32_t)times(ga, o.a);
             g->clip = gl_of(dc);
-            rect_matrix(gm, rr, g->m);
-            fuse(c);
+            rect_matrix(gm, rr, g->m, tw, th);
+            fuse(c, tw, th);
             return;
         }
         Xform q = o.xf;
@@ -437,10 +555,10 @@ struct Lower {
                                                                                                 : GlBlend::Over;
         g->clip = gl_of(dc);
         if (o.kind == OpKind::Strip) {
-            gl_homography(g->m, fw, kPortraitW, kPortraitH);
-            fuse(c);
+            gl_homography(g->m, fw, tw, th);
+            fuse(c, tw, th);
         } else {
-            gl_quad(fw, src, sub, g->m);
+            gl_quad(fw, src, sub, g->m, tw, th);
         }
     }
 };
@@ -474,31 +592,46 @@ GlRect gl_sub(const Op& o, const GlSrc& s)
     return GlRect{s.tx + x0, s.ty + y0, s.tx + x1, s.ty + y1};
 }
 
-void gl_quad(const double* fwd, const GlSrc& s, const GlRect& sub, float* m)
+void gl_quad(const double* fwd, const GlSrc& s, const GlRect& sub, float* m, float tw, float th)
 {
     double u[9] = {(sub.x1 - sub.x0) * s.step, 0, s.x0 + (sub.x0 - s.tx) * s.step, 0, (sub.y1 - sub.y0) * s.step,
                    s.y0 + (sub.y0 - s.ty) * s.step, 0, 0, 1};
     double h[9];
     mat3_mul(fwd, u, h);
-    gl_homography(m, h, kPortraitW, kPortraitH);
+    gl_homography(m, h, tw, th);
 }
 
 GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out, GlStale* stale,
-                   GlMiss* miss)
+                   GlMiss* miss, GlFlat* flat)
 {
-    out = GlFrameCmd{};
-    out.ground = f.ground & 0xFFFFFF;
-    Rect d = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage.intersect(kScreen);
-    out.damage = gl_of(d);
-    if (f.over_cap || f.over_depth)
-        return GlLowered::Cap;
-    Lower l{f, fs, s, out};
-    l.range(0, f.n, kId, 0, 0, (int)kGlAlphaOne, kNoClip, kScreen);
-    if (stale)
-        *stale = l.stale;
-    if (miss)
-        *miss = l.miss;
-    return l.r;
+    bool used = false;
+    auto once = [&](int cut) {
+        if (flat) {
+            flat->used = flat->stale = false;
+            flat->key = 0;
+            flat->buf = -1;
+        }
+        out = GlFrameCmd{};
+        out.ground = f.ground & 0xFFFFFF;
+        Rect d = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage.intersect(kScreen);
+        out.damage = gl_of(d);
+        if (f.over_cap || f.over_depth)
+            return GlLowered::Cap;
+        Lower l{f, fs, s, out};
+        l.flat = flat;
+        l.cuts = cut;
+        l.range(0, f.n, kId, 0, 0, (int)kGlAlphaOne, kNoClip, kScreen);
+        used = l.cut_used;
+        if (stale)
+            *stale = l.stale;
+        if (miss)
+            *miss = l.miss;
+        return l.r;
+    };
+    GlLowered r = once(s.cut());
+    if (r == GlLowered::Cap && used)
+        r = once(0);
+    return r;
 }
 
 void gl_mark_stale(Frame& f, const GlStale& stale)

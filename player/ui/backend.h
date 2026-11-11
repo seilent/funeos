@@ -12,7 +12,7 @@ static_assert(board::kBackend == board::BackendKind::Gl, "an FD_GL board draws t
 static_assert(board::kBackend == board::BackendKind::Cpu, "a board without FD_GL draws through the cpu backend");
 #endif
 
-constexpr uint16_t kTailToast = 80, kTailToastGlow = 81, kTailProbe = 95;
+constexpr uint16_t kTailToast = 80, kTailToastGlow = 81, kTailGroupProbe = 94, kTailProbe = 95;
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
@@ -75,6 +75,7 @@ public:
         return nparts_;
     }
     bool due() const { return due_; }
+    void lend(FramePlane level, FramePlane composite) { sc_.lend(level, composite); }
 
 private:
     static constexpr int kParts = 4;

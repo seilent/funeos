@@ -227,7 +227,39 @@ struct FrameSources {
     virtual Painted content(uint16_t, uint32_t, Canvas&, int, int, int) const { return Painted::Gone; }
 };
 
+struct FramePlane {
+    void* px = nullptr;
+    size_t bytes = 0;
+    uint32_t gen = 0;
+};
+
+struct GroupTuple {
+    const void* px = nullptr;
+    int w = 0, h = 0, stride = 0;
+    const uint8_t* mask = nullptr;
+    uint32_t key = 0;
+    LayerFmt fmt = LayerFmt::Opaque;
+    int ox = 0, oy = 0;
+    const MipLayer* mip = nullptr;
+    uint32_t gen = 0;
+    bool ok = false;
+
+    bool operator==(const GroupTuple& o) const
+    {
+        return px == o.px && w == o.w && h == o.h && stride == o.stride && mask == o.mask && key == o.key &&
+               fmt == o.fmt && ox == o.ox && oy == o.oy && mip == o.mip && gen == o.gen && ok == o.ok;
+    }
+};
+
+struct GroupCopy {
+    Frame f;
+    Rect area;
+    GroupTuple tuples[Frame::kOps];
+    bool valid = false;
+};
+
 struct FrameWalks;
+struct HeldGroup;
 struct LinearScratch;
 template <class F, class L> struct InkRowsT;
 using FrameInk = InkRowsT<LiveF, LiveL>;
@@ -265,6 +297,7 @@ struct FrameScratch {
     fx map_scale = 0, map_x0 = 0, map_y0 = 0;
     std::vector<Pix> scrim;
     ScrimKey scrim_held, scrim_seen;
+    const void* scrim_store = nullptr;
     bool scrim_used = false;
     uint32_t row_builds = 0, turn_builds = 0, map_builds = 0, scrim_builds = 0, scrim_hits = 0;
     std::vector<Table> tables;
@@ -298,12 +331,23 @@ struct FrameScratch {
     Level twin;
     bool twin_ref = false;
     std::bitset<Frame::kOps> owed;
+    std::unique_ptr<HeldGroup> held;
+    FramePlane lent[2];
+    bool lent_ok[2] = {}, lent_written[2] = {};
+    uint32_t held_serial = 0, held_builds = 0, held_updates = 0, held_unlent = 0, held_refused = 0, held_unheld = 0,
+             held_ground_rows = 0, held_stale = 0, held_check = 0;
+    uint32_t held_rebuilds[4] = {};
+    uint64_t held_px = 0;
+    Rect held_stale_rect;
 
     FrameScratch();
     ~FrameScratch();
     size_t bytes() const;
     void release();
     void drop_scrim();
+    void lend(FramePlane level, FramePlane composite);
+    Rect held_owed() const;
+    void take_written(bool& level, bool& composite);
 };
 
 const FrameInk* table_of(FrameScratch& sc, const LayerRef& l);
@@ -345,6 +389,16 @@ Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src,
                   DamageList* out = nullptr);
 bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc);
 bool frame_draw_ops(const Frame& f, int i0, int i1, Canvas& c, const FrameSources& src, FrameScratch& sc);
+bool frame_group_keyed(const Op& o);
+Rect frame_group_area(const Frame& f, int i, int end);
+void frame_group_copy(const Frame& f, int i, int end, const FrameSources& src, GroupCopy& out);
+uint64_t frame_group_hash(const Frame& f, int i, int end, const FrameSources& src);
+uint64_t frame_group_hash(const GroupCopy& held);
+bool frame_group_same(const GroupCopy& held, const Frame& next, int ni, int nend, const FrameSources& src);
+Rect frame_group_damage(const GroupCopy& held, const Frame& next, int ni, int nend, const FrameSources& src);
+#ifndef FD_ALSA
+extern bool frame_group_hash_force;
+#endif
 void frame_mark_owed(Frame& f, const std::bitset<Frame::kOps>& owed);
 
 }

@@ -209,7 +209,7 @@ struct Gpu {
     bool fence = false, strip_on = true;
     std::map<uint32_t, Buf> bufs;
     GLuint prog = 0, unit_tex[fd::kGlSrcs] = {};
-    int blend_on = -1, unit = -1;
+    int blend_on = -1, unit = -1, group = -1;
     fd::GlRect scissor{-1, -1, -1, -1};
 };
 
@@ -282,6 +282,17 @@ void blend(Gpu& g, bool on)
         g.gl.Enable(GL_BLEND);
     else
         g.gl.Disable(GL_BLEND);
+}
+
+void target_kind(Gpu& g, bool group)
+{
+    if (g.group == (int)group)
+        return;
+    g.group = group;
+    if (group)
+        g.gl.BlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    else
+        g.gl.BlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ZERO);
 }
 
 void scissor(Gpu& g, const fd::GlRect& r)
@@ -358,7 +369,7 @@ void draw(Gpu& g, const GlDraw& d)
     float a = d.alpha / (float)fd::kGlAlphaOne;
     use(g, p);
     g.gl.UniformMatrix4fv(p.m, 1, 0, d.m);
-    g.gl.Uniform1f(p.k, on ? 1 : 0);
+    g.gl.Uniform1f(p.k, on || g.group == 1 ? 1 : 0);
     if (p.a >= 0)
         g.gl.Uniform1f(p.a, a);
     float ca = (d.color >> 24) / 255.0f;
@@ -537,7 +548,7 @@ void up(Gpu& g)
         init_fail(gp::kErrGl, "program locations");
     g.gl.UseProgram(0);
     g.gl.ActiveTexture(GL_TEXTURE0);
-    g.gl.BlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ZERO);
+    target_kind(g, false);
     g.gl.Enable(GL_SCISSOR_TEST);
     warm(g);
 }
@@ -559,8 +570,9 @@ void drop(Gpu& g, Buf& b)
 
 void on_import(Gpu& g, const gp::Import& m, int fd)
 {
-    if (fd < 0 || m.id == 0 || g.bufs.count(m.id) || (m.role != gp::Role::Target && m.role != gp::Role::Layer) ||
-        !m.w || !m.h || !m.pitch)
+    if (fd < 0 || m.id == 0 || g.bufs.count(m.id) ||
+        (m.role != gp::Role::Target && m.role != gp::Role::Layer && m.role != gp::Role::Group) || !m.w || !m.h ||
+        !m.pitch)
         bad("import", m.type, sizeof m);
     Buf b;
     b.role = m.role;
@@ -587,7 +599,7 @@ void on_import(Gpu& g, const gp::Import& m, int fd)
         g.gl.EGLImageTargetTexture2DOES(GL_TEXTURE_2D, b.img);
         ok = g.gl.GetError() == 0;
     }
-    if (ok && b.role == gp::Role::Target) {
+    if (ok && b.role != gp::Role::Layer) {
         g.gl.GenFramebuffers(1, &b.fbo);
         g.gl.BindFramebuffer(GL_FRAMEBUFFER, b.fbo);
         g.gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, b.tex, 0);
@@ -674,6 +686,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         g.gl.EGLImageTargetTexture2DOES(GL_TEXTURE_2D, b.img);
     }
     const Buf& t = g.bufs[c.target];
+    target_kind(g, t.role == gp::Role::Group);
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, t.fbo);
     g.gl.Viewport(0, 0, (GLsizei)t.w, (GLsizei)t.h);

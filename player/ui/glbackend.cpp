@@ -82,6 +82,8 @@ void GlBackend::attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>&
     evict_ = evict;
     recs_.assign((size_t)kGpuLastKey + 1, KeyRec{});
     paint_.assign((size_t)kGpuLastKey + 1, PaintRec{});
+    groups_.clear();
+    groups_.resize((size_t)kGpuLastKey + 1);
     scratch_.assign((size_t)kGpuClasses, Layer(0, 0));
     cur_.clear();
     posted_.clear();
@@ -228,6 +230,11 @@ void GlBackend::evict(int key)
         pan_stale(key - gl::QpL0);
     if (key < (int)ink_.size())
         std::fill(ink_[(size_t)key].begin(), ink_[(size_t)key].end(), (uint8_t)2);
+    if (key < (int)groups_.size()) {
+        GroupRec& g = groups_[(size_t)key];
+        g.cur = -1;
+        g.whole[0] = g.whole[1] = false;
+    }
     if (twins_)
         twins_->evicted((uint16_t)key);
 }
@@ -395,6 +402,94 @@ bool GlBackend::warm_has(int key) const
     return false;
 }
 #endif
+
+bool GlBackend::Src::group(const Frame& f, int i, int end, const FrameSources& fs, Rect area, GlGroup& g) const
+{
+    return gl->group_source(f, i, end, fs, area, g);
+}
+
+bool GlBackend::group_source(const Frame& f, int i, int end, const FrameSources& fs, Rect area, GlGroup& g)
+{
+    const Op& o = f.ops[i];
+    int key = gpu_group_key(o.layer);
+    if (!key || !open_ || !frame_group_keyed(o) || end >= f.n || key >= (int)groups_.size())
+        return false;
+    RetainedOps ro;
+    for (int k = i + 1; k < end; k++) {
+        ro.n = 0;
+        if (f.ops[k].kind == OpKind::Paint || fs.retained(f.ops[k], ro))
+            return false;
+    }
+    if (!table_.bound(key) && !bind(key, 3)) {
+        pool_fail_ = true;
+        return false;
+    }
+    GroupRec& gr = groups_[(size_t)key];
+    uint32_t lost = p_->gpu_lost_gen();
+    if (gr.lost != lost) {
+        gr.lost = lost;
+        gr.cur = -1;
+        gr.whole[0] = gr.whole[1] = false;
+    }
+    uint32_t slots[Frame::kOps] = {};
+    for (int k = i; k <= end; k++) {
+        GlSrc ss;
+        slots[k - i] = f.ops[k].kind == OpKind::Quad && src_.source(f.ops[k], ss) ? ss.slot : 0;
+    }
+    bool had = gr.copy && gr.copy->valid;
+    bool same = had && frame_group_hash(*gr.copy) == frame_group_hash(f, i, end, fs) &&
+                frame_group_same(*gr.copy, f, i, end, fs) &&
+                std::equal(slots, slots + (end - i + 1), gr.slots);
+    if (!same) {
+        Rect d = had ? frame_group_damage(*gr.copy, f, i, end, fs) : area;
+        gr.log.add(gr.ver, gr.ver + 1, d);
+        gr.ver++;
+        if (!gr.copy)
+            gr.copy = std::make_unique<GroupCopy>();
+        frame_group_copy(f, i, end, fs, *gr.copy);
+        std::copy(slots, slots + Frame::kOps, gr.slots);
+    }
+    bool churn = !same && had && gr.changed;
+    gr.changed = !same && had;
+    GpuSlotSize slot = shape(key);
+    g.s = GlSrc{(uint32_t)key, 0, 0, slot.w, slot.h, 0, 0, 1, slot.opaque ? GlFmt::Opaque : GlFmt::Premul};
+    g.key = key;
+    g.clear = slot.opaque ? o.rgb : 0;
+    if (gr.cur >= 0 && gr.whole[gr.cur] && gr.bver[gr.cur] == gr.ver) {
+        g.held = true;
+        return true;
+    }
+    uint32_t done = p_->gpu_done_seq();
+    int j = -1;
+    for (int k = 0; k < table_.bufs(key) && j < 0; k++)
+        if (k != gr.cur && !table_.buf_sampled(key, k, done))
+            j = k;
+    if (churn || j < 0) {
+        g.inline_draw = true;
+        return true;
+    }
+    Rect span;
+    int w = area.x1 - area.x0 + 2, h = area.y1 - area.y0 + 2;
+    if (gr.whole[j] && gr.log.span(gr.bver[j], gr.ver, span)) {
+        Rect b{span.x0 - area.x0, span.y0 - area.y0, span.x1 - area.x0 + 2, span.y1 - area.y0 + 2};
+        g.damage = span.empty() ? Rect{} : b.intersect({0, 0, w, h});
+    } else {
+        g.damage = {0, 0, w, h};
+    }
+    g.buf = j;
+    return true;
+}
+
+void GlBackend::group_posted(uint32_t seq)
+{
+    if (!flat_.used || flat_.key <= 0 || flat_.key >= (int)groups_.size())
+        return;
+    GroupRec& gr = groups_[(size_t)flat_.key];
+    gr.bver[flat_.buf] = gr.ver;
+    gr.whole[flat_.buf] = !flat_.stale;
+    gr.cur = flat_.buf;
+    table_.flat(flat_.key, flat_.buf, seq);
+}
 
 bool GlBackend::Src::source(const Op& o, GlSrc& s) const
 {
@@ -798,8 +893,9 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
         return;
     frame_++;
     auto add = [&](const Op& o) {
-        int k = painted_key(o.layer);
-        k = k ? k : twins_->op_key(o);
+        int k = o.kind == OpKind::Group ? gpu_group_key(o.layer) : painted_key(o.layer);
+        if (!k && o.kind != OpKind::Group)
+            k = twins_->op_key(o);
         if (k > 0 && std::find(cur_.begin(), cur_.end(), k) == cur_.end())
             cur_.push_back((uint16_t)k);
     };
@@ -809,7 +905,8 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
         if (src.retained(f.ops[i], ro)) {
             for (int k = 0; k < ro.n; k++)
                 add(ro.ops[k]);
-        } else if (f.ops[i].kind == OpKind::Quad || f.ops[i].kind == OpKind::Strip) {
+        } else if (f.ops[i].kind == OpKind::Quad || f.ops[i].kind == OpKind::Strip ||
+                   frame_group_keyed(f.ops[i])) {
             add(f.ops[i]);
         }
     }
@@ -917,7 +1014,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
 #endif
     why_ = 4;
     pool_fail_ = false;
-    GlLowered lw = gl_lower(f, src, src_, cmd_, &stale, &miss_);
+    GlLowered lw = gl_lower(f, src, src_, cmd_, &stale, &miss_, &flat_);
     if (pool_fail_)
         return Try::Pool;
     switch (lw) {
@@ -1097,6 +1194,15 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         }
     } else {
         post = t == Try::Ok && !run.lost && !run.moved;
+    }
+    if (post && flat_.used) {
+        uint32_t fseq = 0;
+        if (p.gpu_flatten(flat_.cmd, flat_.key, flat_.buf, fseq) != GpuPost::Posted) {
+            paths_.hold++;
+            due_ = true;
+            return Shown::Held;
+        }
+        group_posted(fseq);
     }
     if (post) {
         uint32_t seq = 0;

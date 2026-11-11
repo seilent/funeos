@@ -93,7 +93,8 @@ std::string gls_mismatch(const GlsHead& set, const GlsHead& build)
     auto num = [](const char* what, uint32_t a, uint32_t b) {
         return std::string(what) + " " + std::to_string(a) + ", this build " + std::to_string(b);
     };
-    bool pair = set.proto == build.proto || (set.proto == 2 && build.proto == 3 && set.draw == sizeof(GlDraw));
+    bool pair = set.proto == build.proto ||
+                ((set.proto == 2 || set.proto == 3) && build.proto == 4 && set.draw == sizeof(GlDraw));
     if (!pair)
         return num("proto", set.proto, build.proto);
     if (set.draw != build.draw)

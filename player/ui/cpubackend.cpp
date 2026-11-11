@@ -73,9 +73,10 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
 void CpuBackend::shown(Frame& f, bool commit, Rect drawn)
 {
     nparts_ = 0;
-    due_ = sc_.owed.any();
+    Rect held = sc_.held_owed();
+    due_ = sc_.owed.any() || !held.empty();
     if (!commit) {
-        pend_ = pend_.unite(drawn);
+        pend_ = pend_.unite(drawn).unite(held);
         sc_.owed.reset();
         return;
     }
@@ -84,7 +85,7 @@ void CpuBackend::shown(Frame& f, bool commit, Rect drawn)
     frame_mark_owed(next(), sc_.owed);
     sc_.owed.reset();
     fi_ ^= 1;
-    pend_ = {};
+    pend_ = held;
 }
 
 Shown CpuBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o)

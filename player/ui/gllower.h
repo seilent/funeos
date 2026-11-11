@@ -17,9 +17,25 @@ struct GlSrc {
     bool stale = false, hold = false;
 };
 
+struct GlGroup {
+    GlSrc s;
+    int key = 0, buf = -1;
+    bool held = false, inline_draw = false;
+    Rect damage;
+    uint32_t clear = 0;
+};
+
 struct GlSources {
     virtual ~GlSources() = default;
     virtual bool source(const Op& o, GlSrc& s) const = 0;
+    virtual bool group(const Frame&, int, int, const FrameSources&, Rect, GlGroup&) const { return false; }
+    virtual int cut() const { return 0; }
+};
+
+struct GlFlat {
+    int key = 0, buf = -1;
+    bool used = false, stale = false;
+    GlFrameCmd cmd;
 };
 
 enum class GlLowered { Ok, Cap, Missing, Flatten, Paint, Hold };
@@ -33,9 +49,11 @@ struct GlMiss {
 };
 
 GlRect gl_sub(const Op& o, const GlSrc& s);
-void gl_quad(const double* fwd, const GlSrc& s, const GlRect& sub, float* m);
+bool gl_padded(const Op& o, const GlSrc& s);
+void gl_quad(const double* fwd, const GlSrc& s, const GlRect& sub, float* m, float tw = kPortraitW,
+             float th = kPortraitH);
 GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out,
-                   GlStale* stale = nullptr, GlMiss* miss = nullptr);
+                   GlStale* stale = nullptr, GlMiss* miss = nullptr, GlFlat* flat = nullptr);
 void gl_mark_stale(Frame& f, const GlStale& stale);
 
 }

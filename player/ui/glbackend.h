@@ -60,12 +60,14 @@ enum GpuClass : int {
     kClsStrip1,
     kClsRowTail,
     kClsToastGlow,
+    kClsGroup,
     kGpuClasses
 };
 
 constexpr int kGpuProbeKey = gl::Keys + 1;
 constexpr int kGpuTwinKey = gl::Keys + 2;
-constexpr int kGpuLastKey = kGpuTwinKey;
+constexpr int kGpuGroupKey = gl::Keys + 3;
+constexpr int kGpuLastKey = kGpuGroupKey;
 constexpr int kGpuProbeBufs = 2;
 
 enum class GpuKind : uint8_t { Twin, Painted, Scratch, Group };
@@ -110,6 +112,8 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsToastGlow, 2, true, GpuKind::Scratch, kTailToastGlow};
     case kGpuTwinKey:
         return {kClsScreen, 2, false, GpuKind::Painted, kTailProbe};
+    case kGpuGroupKey:
+        return {kClsGroup, 2, false, GpuKind::Group, kTailGroupProbe};
     case gl::Glow0:
     case gl::Glow1:
         return {kClsGlow, 2};
@@ -153,6 +157,14 @@ constexpr int gpu_painted_key(uint16_t layer)
 }
 
 constexpr uint32_t gpu_painted_id(int key, uint32_t gen) { return (uint32_t)key | gen << 16; }
+
+constexpr int gpu_group_key(uint16_t layer)
+{
+    for (int k = 1; layer && k <= kGpuLastKey; k++)
+        if (gpu_key_def(k).kind == GpuKind::Group && gpu_key_def(k).layer == layer)
+            return k;
+    return 0;
+}
 
 constexpr int gpu_class_need(int cls)
 {
@@ -253,6 +265,13 @@ public:
         return cpu_.cpu(f, src, p, now, h);
     }
     void direct(Rect r) { cpu_.direct(r); }
+    void lend(FramePlane level, FramePlane composite)
+    {
+        if (run_.path == GpuPath::Cpu)
+            cpu_.lend(level, composite);
+        else
+            cpu_.lend({}, {});
+    }
     void full_redraw() { cpu_.full_redraw(); }
     bool after() const { return p_ && p_->gpu_after(); }
     void lost();
@@ -316,6 +335,15 @@ public:
     bool land_skip(Presenter& p, bool& ended);
     void cmd_t(fx t) { cmd_t_ = t; }
 #ifndef FD_ALSA
+    bool group_held(int key, uint32_t& ver, int& cur) const
+    {
+        if (key <= 0 || key >= (int)groups_.size())
+            return false;
+        const GroupRec& g = groups_[(size_t)key];
+        ver = g.ver;
+        cur = g.cur;
+        return g.cur >= 0 && g.whole[g.cur] && g.bver[g.cur] == g.ver;
+    }
     void force(int frames, int kind)
     {
         force_ = frames;
@@ -377,6 +405,16 @@ private:
         const GlTwins* twins = nullptr;
         GlBackend* gl = nullptr;
         bool source(const Op& o, GlSrc& s) const override;
+        bool group(const Frame& f, int i, int end, const FrameSources& fs, Rect area, GlGroup& g) const override;
+        int cut() const override { return gl->cut_; }
+    };
+    struct GroupRec {
+        std::unique_ptr<GroupCopy> copy;
+        uint32_t slots[Frame::kOps] = {};
+        DamageLog log;
+        uint32_t ver = 0, lost = 0, bver[2] = {};
+        bool whole[2] = {}, changed = false;
+        int cur = -1;
     };
     struct KeyRec {
         uint32_t serial = 0, used = 0;
@@ -407,6 +445,8 @@ private:
     void paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     void paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     bool painted_source(int key, const Op& o, GlSrc& s) const;
+    bool group_source(const Frame& f, int i, int end, const FrameSources& fs, Rect area, GlGroup& g);
+    void group_posted(uint32_t seq);
 
     CpuBackend cpu_;
     Presenter* p_ = nullptr;
@@ -419,6 +459,10 @@ private:
     std::vector<int> pool_cls_, owner_;
     std::vector<KeyRec> recs_;
     std::vector<PaintRec> paint_;
+    std::vector<GroupRec> groups_;
+    std::vector<std::vector<uint8_t>> ink_;
+    int cut_ = kGlCutAll;
+    GlFlat flat_;
     std::vector<Layer> scratch_;
     int64_t paint_tick_ = kGpuPaintTick, painted_ = 0;
     std::vector<uint16_t> cur_, posted_, warm_[3];

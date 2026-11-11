@@ -363,6 +363,7 @@ struct GpuSlotSize {
     int w = 0, h = 0;
     bool opaque = false;
     int bufs = 2;
+    bool group = false;
 };
 
 constexpr uint32_t kGpuBandSrc = 1u << 15;
@@ -375,7 +376,8 @@ struct GpuWrite {
 
 struct GpuStats {
     bool up = false, gone = false;
-    uint32_t frames = 0, flips = 0, drops = 0, skips = 0, late = 0, hung = 0, exits = 0, retries = 0, caps = 0;
+    uint32_t frames = 0, flips = 0, drops = 0, skips = 0, late = 0, hung = 0, exits = 0, retries = 0, caps = 0,
+             flats = 0;
     uint64_t upload = 0;
     uint32_t mixed = 0, guard = 0;
     int fences = 0, ready = 0;
@@ -410,6 +412,9 @@ public:
     const uint32_t* now(int slot, int* stride, bool other, Rect* owed, uint32_t* version) const;
     bool held(int slot, uint32_t layer, uint32_t version) const;
     int64_t owed_px(int slot, uint32_t layer, uint32_t version, int rows) const;
+    uint32_t buf_id(int slot, int j) const;
+    bool buf_sampled(int slot, int j, uint32_t done) const;
+    void flat(int slot, int j, uint32_t seq);
     bool whole(int slot, uint32_t layer) const;
     int rows(int slot, uint32_t layer, uint32_t version) const;
     bool resolve(GlFrameCmd& c);
@@ -539,6 +544,7 @@ public:
     void gpu_retry(int64_t now, bool idle);
     int64_t gpu_retry_at(bool idle) const;
     GpuPost gpu_present(const GlFrameCmd& cmd, uint32_t& seq);
+    GpuPost gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_t& seq);
     uint32_t gpu_posted_seq() const;
     GpuLand gpu_land(uint32_t seq) const;
     uint32_t gpu_lost_gen() const { return lost_gen_.load(std::memory_order_acquire); }
@@ -562,7 +568,7 @@ private:
         uint32_t* px = nullptr;
         int fd = -1, w = 0, h = 0;
         uint32_t id = 0;
-        bool opaque = false;
+        bool opaque = false, group = false;
     };
     enum class GState { Free, Gpu, Ready, Flipping, Shown };
 
@@ -635,6 +641,7 @@ private:
     int retry_buf_ = 1;
     int gfd_ = -1;
     std::vector<std::pair<uint32_t, GlFrameCmd>> mail_, mail_out_;
+    std::vector<uint32_t> flat_, flat_out_, flat_bad_;
 #ifndef FD_ALSA
     bool keep_posted_ = false, have_posted_ = false;
     std::unique_ptr<GlFrameCmd> posted_;
@@ -696,6 +703,9 @@ constexpr bool kGpuSet =
     std::is_same_v<decltype(std::declval<P&>().gpu_retry(int64_t{}, true)), void> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_retry_at(true)), int64_t> &&
     std::is_same_v<decltype(std::declval<P&>().gpu_present(std::declval<const GlFrameCmd&>(),
+                                                           std::declval<uint32_t&>())),
+                   GpuPost> &&
+    std::is_same_v<decltype(std::declval<P&>().gpu_flatten(std::declval<const GlFrameCmd&>(), 0, 0,
                                                            std::declval<uint32_t&>())),
                    GpuPost> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_posted_seq()), uint32_t> &&

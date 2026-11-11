@@ -2738,6 +2738,8 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts)
     s[kClsPeek] = {pk.x1 - pk.x0 + 4, pk.y1 - pk.y0 + 4};
     s[kClsToast] = {kPortraitW + 2, Toast::height_max() + 2};
     s[kClsToastGlow] = {kPortraitW + 2, Toast::height_max() + 2};
+    s[kClsGroup] = {gl::kScreenSlotW, gl::kScreenSlotH, true};
+    s[kClsGroup].group = true;
     s[kClsNpRing] = {208, 208};
     s[kClsNpTicks] = {gl::kScreenSlotW, 60};
     s[kClsNpStatus] = {gl::kScreenSlotW, 59};

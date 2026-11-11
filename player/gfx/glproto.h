@@ -8,13 +8,13 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProto = 3;
+constexpr uint32_t kProto = 4;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
 constexpr uint32_t kCapNeed = kCapSurfaceless;
 
-enum class Role : uint32_t { Target = 1, Layer = 2 };
+enum class Role : uint32_t { Target = 1, Layer = 2, Group = 3 };
 
 struct BufInfo {
     Role role = Role{};
@@ -92,7 +92,7 @@ struct Quit {
 
 inline uint32_t egl_fourcc(Role role, uint32_t fourcc)
 {
-    return role == Role::Target && fourcc == DRM_FORMAT_XRGB8888 ? DRM_FORMAT_ARGB8888 : fourcc;
+    return role != Role::Layer && fourcc == DRM_FORMAT_XRGB8888 ? DRM_FORMAT_ARGB8888 : fourcc;
 }
 
 constexpr size_t kFrameHead = offsetof(Frame, cmd) + offsetof(GlFrameCmd, draws);
@@ -113,7 +113,7 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
     if (c.count > kGlMaxDraws || bytes != frame_bytes(c.count))
         return false;
     BufInfo t = info_of(c.target);
-    if (t.role != Role::Target || !rect_in(c.damage, t.w, t.h, false))
+    if ((t.role != Role::Target && t.role != Role::Group) || !rect_in(c.damage, t.w, t.h, false))
         return false;
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];
@@ -132,7 +132,8 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
                 continue;
             }
             BufInfo s = info_of(d.src[k]);
-            if (s.role != Role::Layer || !rect_in(d.sub[k], s.w, s.h, false))
+            if ((s.role != Role::Layer && s.role != Role::Group) || d.src[k] == c.target ||
+                !rect_in(d.sub[k], s.w, s.h, false))
                 return false;
         }
         for (float v : d.m)
@@ -159,9 +160,9 @@ template <class Out> void rebinds(const GlFrameCmd& c, Out out)
         out(first);
 }
 
-static_assert(kProto == 3 && kGlMaxDraws == 96 && sizeof(GlDraw) == 148 && sizeof(Hello) == 16 + kWhy &&
+static_assert(kProto == 4 && kGlMaxDraws == 96 && sizeof(GlDraw) == 148 && sizeof(Hello) == 16 + kWhy &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
                   sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 14248,
-              "the proto 3 wire layout: a layout change needs a kProto bump");
+              "the proto 4 wire layout: a layout change needs a kProto bump");
 
 }

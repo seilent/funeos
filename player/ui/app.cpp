@@ -26149,6 +26149,7 @@ void App::np_touch_down(const Event& e)
 }
 
 size_t App::content_mask_bytes() const { return mask_size(content_); }
+size_t App::move_arrive_mask() { return mask_size(move_buf(mv_.arrive)); }
 const uint8_t* App::page_mask() { return mask_of(layer_[0]); }
 
 void App::draw_move(int64_t at, Presenter& p)

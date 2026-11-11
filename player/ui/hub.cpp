@@ -1010,6 +1010,19 @@ bool Hub::row_thumb(int row, Rect& r, uint32_t& album)
     return y >= px(tok::page_contentTop) && r.y1 <= px(content_bottom());
 }
 
+bool Hub::letter_tile(int row, Rect& r)
+{
+    ListView& pane = panes_[pivot_];
+    if (grid_pivot(pivot_) || !pane.model() || row < pane.first_visible() || row > pane.last_visible())
+        return false;
+    Row& rw = pane.slot(row);
+    if (rw.kind != Row::Divider)
+        return false;
+    pos64 top = (pos64)tok::page_contentTop + (pos64)row * pane.pitch() - pane.offset();
+    r = divider_tile(fonts_, rw, px64(top));
+    return true;
+}
+
 void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& rank, fx press)
 {
     int side = std_px(tok::rowThumb), gap = std_px(tok::rowThumbGap), h = px(tok::rowCollection);

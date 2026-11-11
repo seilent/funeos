@@ -517,6 +517,17 @@ int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name)
 
 int row_thumbs_top(const Row& r, int top) { return collection_base(top, primary_role(r).style()) + px(tok::rowThumbDrop); }
 
+Rect divider_tile(Fonts& f, const Row& r, int top, int* w64)
+{
+    int h = px(r.collection ? tok::rowCollection : r.song ? tok::rowSong : sz().rowHeight);
+    int d = px(r.collection || r.song ? tok::dividerTileCollection : tok::dividerTile), x = px(tok::hubEdge);
+    int w = f.width64(divider_role().style(), r.primary.c_str());
+    int y = r.collection || r.song ? top : top + (h - d) / 2;
+    if (w64)
+        *w64 = w;
+    return {x, y, x + std::max(d, (w + 63) / 64 + 2 * px(tok::letterInsetX)), y + d};
+}
+
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused,
                    PressGlow* glow, int64_t now, bool focus_shown)
 {
@@ -525,7 +536,6 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     int right = px(canvas_w() - tok::hubEdge);
     Rect band{left, top, kPortraitW, top + h};
     if (r.kind == Row::Divider) {
-        int d = px(r.collection || r.song ? tok::dividerTileCollection : tok::dividerTile), x = px(tok::hubEdge);
         TextStyle st = divider_role().style();
         int w = f.width64(st, r.primary.c_str());
         Rect t{x, top + (h - d) / 2, x + std::max(d, (w + 63) / 64 + 2 * px(tok::letterInsetX)), top + (h - d) / 2 + d};

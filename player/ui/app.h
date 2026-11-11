@@ -554,6 +554,8 @@ public:
     }
     void set_move_forms(const MoveForms& f) { forms_ = f; }
     const Frame& move_frame() const { return move_fr_; }
+    size_t move_arrive_mask();
+    bool move_arrive_opaque() const { return mv_.arrive_opaque; }
     const FrameSources& move_sources() const { return move_src_; }
     const Frame& over_frame() const { return over_fr_; }
     int over_ms(Over k, bool closing) const;

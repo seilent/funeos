@@ -296,6 +296,7 @@ public:
         return {b.a, b.old_a, b.dim, b.hand};
     }
     bool test_hand_timed() const { return handed_from_ >= 0 || handed_out_ >= 0; }
+    BackdropProgram test_program(int64_t now) const { return backdrop_program(backdrop(now)); }
     const Image* backdrop_old() const { return bd_prev_.get(); }
     const Image* shot_mix() const { return mix_.get(); }
 #ifndef FD_ALSA

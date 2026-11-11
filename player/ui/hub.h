@@ -145,6 +145,7 @@ public:
     }
     bool scratch_on(const Surface& s) const { return scratch_.px == s.px; }
     bool row_thumb(int row, Rect& r, uint32_t& album);
+    bool letter_tile(int row, Rect& r);
     void switch_pivot(int p, int64_t now);
     void pivot_prepare(int64_t now);
     void pivot_drag(fx dx, int64_t now);

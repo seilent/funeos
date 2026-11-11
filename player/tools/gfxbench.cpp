@@ -36,6 +36,7 @@
 #include "../ui/qppan.h"
 #include "../ui/tilt.h"
 #include "stb_truetype.h"
+#include "zmscene.h"
 
 using namespace fd;
 
@@ -107,11 +108,14 @@ void noise(uint32_t* p, size_t n)
         p[i] = rnd() & 0xFFFFFF;
 }
 
-int64_t bench(const char* name, int px, const std::function<void()>& f, int runs = kRuns)
+int64_t bench(const char* name, int px, const std::function<void()>& f, int runs = kRuns,
+              const std::function<void()>& before = {})
 {
     std::vector<int64_t> t;
     f();
     for (int i = 0; i < runs; i++) {
+        if (before)
+            before();
         int64_t a = now_ns();
         f();
         t.push_back(now_ns() - a);
@@ -1017,7 +1021,7 @@ void r565_tests(bool fb, bool coh)
             turnstile_rows(fx_int(ang), 0, persp, rows.data());
             char nm[64];
             snprintf(nm, sizeof nm, "565 warp %d deg a %d", ang, al);
-            bench(nm, kPx, [&] { warp(a, o, rows.data(), bg, al); });
+            bench(nm, kPx, [&] { warp(a, o, rows.data(), bg, al, false, 0, 0, 0, nullptr, board::kWarpPrefetch); });
         }
     std::vector<SwivelCol> cols(kPortraitH);
     swivel_cols(fx_int(30), px(tok::motion_swivelHingeY), persp, cols.data());
@@ -1218,7 +1222,8 @@ void r565_tests(bool fb, bool coh)
     bench("fb 565 t12 fused into page", kPx, [&] { scrim_shifted(a, b, pg, bg, sheet, panel, dy, 200); });
     bench("fb 565 np fused into page", kPx, [&] { mix_scaled_premul(a, b, 128, pl, alpha, pg, np, cx, cy, 200); });
     turnstile_rows(fx_int(30), 0, persp, rows.data());
-    bench("fb 565 warp 30 deg a 256 into page", kPx, [&] { warp(a, pg, rows.data(), bg, 256); });
+    bench("fb 565 warp 30 deg a 256 into page", kPx,
+          [&] { warp(a, pg, rows.data(), bg, 256, false, 0, 0, 0, nullptr, board::kWarpPrefetch); });
     bench("fb 565 swivel into page", kPx, [&] { swivel(a, kl, mask, pg, cols.data(), 0x000000, 128, 200); });
     bench("fb lerp5 t12 fused into page", kPx, [&] { v_scrim_shifted<Lerp5>(a, b, pg, bg, sheet, top, dy, 200); });
     {
@@ -3035,9 +3040,13 @@ void zk_forms()
                 char name[64];
                 turnstile_rows((fx)(leg.ang[k] * kOne), leg.hinge, dp, rows.data());
                 snprintf(name, sizeof name, "zk warp %s %.1f a%d", leg.name, leg.ang[k], a);
-                bench(name, kPx, [&] { warp(ss, ds, rows.data(), tok::color_bg, a, true, leg.eye); });
+                bench(name, kPx, [&] {
+                    warp(ss, ds, rows.data(), tok::color_bg, a, true, leg.eye, 0, 0, nullptr, board::kWarpPrefetch);
+                });
                 snprintf(name, sizeof name, "zk warp %s top %.1f a%d", leg.name, leg.ang[k], a);
-                bench(name, kPx, [&] { warp(ss, ds, rows.data(), tok::color_bg, a, true); });
+                bench(name, kPx, [&] {
+                    warp(ss, ds, rows.data(), tok::color_bg, a, true, 0, 0, 0, nullptr, board::kWarpPrefetch);
+                });
             }
     int ww = kPortraitW * 4, wh = kPortraitH / 2;
     Rect wr{0, 0, ww, wh};
@@ -3682,6 +3691,1573 @@ void zm_forms()
         zm_report("overlay-ops t12 rows only", zm_draw("zm overlay-ops t12 rows only", f, out, src, sc), {0, 0, 0});
     }
 }
+
+constexpr ZmTarget kZmFrame{14.80, 15.68, 14.80};
+
+void zm_print_ops(const char* name, const Frame& f)
+{
+    std::string s;
+    char b[64];
+    for (int i = 0; i < f.n; i++) {
+        const Op& o = f.ops[i];
+        snprintf(b, sizeof b, " %c%d a%d s%.3f", "QFSGEP"[(int)o.kind], o.layer, o.a, o.xf.scale / 65536.0);
+        s += b;
+    }
+    printf("%s ops:%s\n", name, s.c_str());
+}
+
+void zm_print_share(const char* name, const Layer& l)
+{
+    ZmShare s = zm_share(l.mask.data(), l.mask.size());
+    printf("zm census %s: mask 0 %d %%, partial %d %%, 255 %d %%\n", name, s.zero, s.part, s.full);
+}
+
+void zm_dilate_ref(const Coverage& src, int r, Coverage& out)
+{
+    out = src;
+    if (src.w <= 0 || src.h <= 0 || r <= 0)
+        return;
+    int w = src.w, h = src.h;
+    std::vector<uint8_t> a((size_t)w * h), b((size_t)w * h);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            a[(size_t)y * w + x] = src.rot[src.index(x, y)];
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint8_t m = 0;
+            for (int i = std::max(0, x - r); i <= std::min(w - 1, x + r); i++)
+                m = std::max(m, a[(size_t)y * w + i]);
+            b[(size_t)y * w + x] = m;
+        }
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            uint8_t m = 0;
+            for (int i = std::max(0, y - r); i <= std::min(h - 1, y + r); i++)
+                m = std::max(m, b[(size_t)i * w + x]);
+            out.rot[out.index(x, y)] = m;
+        }
+}
+
+void zm_glow_ref(const Coverage& src, int grow, Coverage& out, int reach)
+{
+    int w = src.w + 2 * grow, h = src.h + 2 * grow;
+    out.w = w;
+    out.h = h;
+    out.rot.assign((size_t)std::max(0, w) * std::max(0, h), 0);
+    if (src.w <= 0 || grow <= 0)
+        return;
+    std::vector<uint8_t> a((size_t)w * h, 0), b((size_t)w * h, 0);
+    for (int y = 0; y < src.h; y++)
+        for (int x = 0; x < src.w; x++)
+            a[(size_t)(y + grow) * w + x + grow] = src.rot[src.index(x, y)];
+    auto pass = [&](const std::vector<uint8_t>& in, std::vector<uint8_t>& to, int r, int len, int lines, size_t step,
+                    size_t line) {
+        int n = 2 * r + 1;
+        for (int l = 0; l < lines; l++) {
+            const uint8_t* sp = in.data() + (size_t)l * line;
+            uint8_t* dp = to.data() + (size_t)l * line;
+            int sum = 0;
+            for (int i = 0; i < std::min(r, len); i++)
+                sum += sp[(size_t)i * step];
+            for (int i = 0; i < len; i++) {
+                if (i + r < len)
+                    sum += sp[(size_t)(i + r) * step];
+                if (i - r - 1 >= 0)
+                    sum -= sp[(size_t)(i - r - 1) * step];
+                dp[(size_t)i * step] = (uint8_t)((sum + n / 2) / n);
+            }
+        }
+    };
+    for (int k = 0; k < 3; k++) {
+        int r = reach > 0 ? (reach + 2 - k) / 3 : std::max(1, grow / 3);
+        if (r <= 0)
+            continue;
+        pass(a, b, r, w, h, 1, (size_t)w);
+        pass(b, a, r, h, w, (size_t)w, 1);
+    }
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            out.rot[out.index(x, y)] = a[(size_t)y * w + x];
+}
+
+void zm_glow_lines()
+{
+    ZmGlow g = zm_glow_box();
+    Coverage src, dil, out, rdil, rout;
+    src.w = g.w;
+    src.h = g.h;
+    src.rot.assign((size_t)g.w * g.h, 0);
+    int iw = std::max(1, g.text_w - 2), ih = std::max(1, g.text_h - 2);
+    std::vector<uint8_t> ink = zk_glyphs(iw, ih);
+    for (int y = 0; y < ih; y++)
+        for (int x = 0; x < iw; x++)
+            src.rot[src.index(x + g.dilate + 1, y + g.dilate + 1)] = ink[(size_t)y * iw + x];
+    int pass = (g.w + 2 * g.grow) * (g.h + 2 * g.grow);
+    printf("zm glow build: board %s, home item box %dx%d, dilate %d, grow %d, %d px a pass\n", board::kName, g.w, g.h,
+           g.dilate, g.grow, pass);
+    int64_t t = bench("zm glow build", pass, [&] {
+        dilate_coverage(src, g.dilate, dil);
+        glow_coverage(dil, g.grow, out, 0, g.grow);
+    });
+    zm_report("glow build", t, kZmFrame);
+    int64_t r = bench("zm glow build ref", pass, [&] {
+        zm_dilate_ref(src, g.dilate, rdil);
+        zm_glow_ref(rdil, g.grow, rout, g.grow);
+    });
+    zm_report("glow build ref", r, kZmFrame);
+    printf("zm glow build: the kernel mask and the ref mask %s (%dx%d)\n", out.rot == rout.rot ? "equal" : "DIFFER",
+           out.w, out.h);
+}
+
+void zm_frame_glow_lines()
+{
+    char name[96];
+    int g = px(tok::pressGlow), in = px(tok::boxInset + tok::pressFrame / 2),
+        s = std::max(1, in - px(tok::boxInset - tok::pressFrame / 2)), n = 2 * (in + 3 * std::max(1, g / 3)) + 1;
+    auto ring_src = [&](int w, int h, Coverage& src) {
+        Buffer b(w, h);
+        Canvas c(b.surface());
+        c.fill({0, 0, w, h}, 0);
+        Rect r{in, in, w - in, h - in};
+        for (Rect q : {Rect{r.x0 - s, r.y0 - s, r.x1 + s, r.y0}, Rect{r.x0 - s, r.y1, r.x1 + s, r.y1 + s},
+                       Rect{r.x0 - s, r.y0, r.x0, r.y1}, Rect{r.x1, r.y0, r.x1 + s, r.y1}})
+            c.fill(q, 0xFFFFFF);
+        src.w = w;
+        src.h = h;
+        src.rot.resize((size_t)w * h);
+        Surface sf = b.surface();
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                src.rot[src.index(x, y)] = (uint8_t)(LiveF::unpack(sf.at(x, y)) & 255);
+    };
+    for (int side : {std_px(2 * tok::qpTile + tok::qpGutter), std_px(tok::qpTile)}) {
+        Coverage src, core, out, ref;
+        int span = side + 2 * g;
+        printf("zm frame glow: board %s, tile %d px, core %d px, glow %d px, %d px a pass\n", board::kName, side, n, g,
+               span * span);
+        snprintf(name, sizeof name, "zm frame glow %dx%d", side, side);
+        int64_t t = bench(name, span * span, [&] {
+            ring_src(n, n, src);
+            glow_coverage(src, g, core);
+            expand_coverage(core, span, span, out);
+        });
+        snprintf(name, sizeof name, "frame glow %dx%d", side, side);
+        zm_report(name, t, kZmFrame);
+        snprintf(name, sizeof name, "zm frame glow %dx%d ref", side, side);
+        int64_t r = bench(name, span * span, [&] {
+            ring_src(side, side, src);
+            glow_coverage(src, g, ref);
+        });
+        snprintf(name, sizeof name, "frame glow %dx%d ref", side, side);
+        zm_report(name, r, kZmFrame);
+        printf("zm frame glow %dx%d: the core build and the whole build %s (%dx%d)\n", side, side,
+               out.w == ref.w && out.h == ref.h && out.rot == ref.rot ? "equal" : "DIFFER", out.w, out.h);
+    }
+}
+
+void zm_wake_lines()
+{
+    char name[96];
+    ZmSceneSrc src;
+    Layer np;
+    std::vector<Rect> rings;
+    zm_np_layer(np, &rings);
+    src.put(kZsNp, np, LayerFmt::Masked);
+    ImageT<X888, LiveL> xa, xb;
+    zm_np_photo(xa, 3);
+    zm_np_photo(xb, 4);
+    int shade[kPortraitH];
+    zm_np_shade(shade, 0);
+    Image ga, gb;
+    zm_np_frame(xa, ga, shade);
+    zm_np_frame(xb, gb, shade);
+    src.put(kZsGround, ga);
+    src.put(kZsFrame, gb);
+    Coverage back;
+    ring_coverage(px(tok::npBackRing), std::max(1, px(tok::npBackRingStroke)), back);
+    Rect ring = rings.empty() ? Rect{} : rings[0];
+    Layer ringl(std::max(1, ring.x1 - ring.x0), std::max(1, ring.y1 - ring.y0));
+    {
+        Canvas rc(ringl);
+        rc.ground(rc.bound(), tok::color_bg);
+        rc.coverage(back.rot.data(), back.w, back.h, px(tok::npBackRingX) - ring.x0, px(tok::npBackRingY) - ring.y0,
+                    0xFFFFFF, 256);
+    }
+    src.put(kZsRing, ringl, LayerFmt::Cover, ring.x0, ring.y0);
+    zm_print_share("wake np", np);
+    printf("zm census wake grounds: key share %d %% and %d %%\n", zm_key_share(src.slots[kZsGround].s, tok::color_bg),
+           zm_key_share(src.slots[kZsFrame].s, tok::color_bg));
+    Buffer out;
+    FrameScratch sc;
+    auto fr = std::make_unique<Frame>();
+    Frame& f = *fr;
+    const struct {
+        ZmWakeForm form;
+        const char* tail;
+    } forms[] = {{ZmWakeForm::Device, ""},
+                 {ZmWakeForm::GroundOnly, " ground only"},
+                 {ZmWakeForm::BothPartial, " both partial"},
+                 {ZmWakeForm::BandsOnly, " bands only"},
+                 {ZmWakeForm::BlurOff, " blur off"}};
+    for (int ms : {80, 160, 240, 330})
+        for (const auto& fm : forms) {
+            zm_wake_ops(f, ms, fm.form);
+            snprintf(name, sizeof name, "zm wake %d%s", ms, fm.tail);
+            zm_report(name + 3, zm_draw(name, f, out, src, sc), kZmFrame);
+            if (fm.form == ZmWakeForm::Device)
+                zm_print_ops(name, f);
+        }
+    for (int ms : {60, 150, 240})
+        for (int k = 0; k < 4; k++) {
+            zm_t16_ops(f, ms, k != 2, k != 1, ring, k != 3);
+            snprintf(name, sizeof name, "zm t16 %d%s", ms,
+                     k == 1 ? " ground only" : k == 2 ? " parts only" : k == 3 ? " blur off" : "");
+            zm_report(name + 3, zm_draw(name, f, out, src, sc), kZmFrame);
+            if (k == 0)
+                zm_print_ops(name, f);
+        }
+}
+
+uint32_t zm_scan_walk(const Frame& f, const FrameSources& src, FrameScratch& sc, Buffer& out)
+{
+    uint32_t sum = 0;
+    Surface d = out.surface();
+    std::vector<int> mx((size_t)d.w), my((size_t)d.h), lo;
+    for (int i = 0; i < f.n; i++) {
+        const Op& q = f.ops[i];
+        LayerRef l;
+        if (q.kind != OpKind::Quad || !q.part || !src.layer(q.layer, l) || l.fmt != LayerFmt::Masked)
+            continue;
+        InkGroups* g = groups_of(sc, l);
+        Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+        Rect p{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
+        if (!g || p.empty())
+            continue;
+        scale_taps(mx.data(), d.w, q.xf.x + q.xf.scale * l.ox, q.xf.scale);
+        scale_taps(my.data(), d.h, q.xf.y + q.xf.scale * l.oy, q.xf.scale);
+        lo.assign((size_t)(p.x1 - p.x0 + 1), d.w);
+        for (int e = p.x0, x = 0; e <= p.x1; e++) {
+            while (x < d.w && mx[(size_t)x] < e)
+                x++;
+            lo[(size_t)(e - p.x0)] = x;
+        }
+        for (int y = 0; y < d.h; y++) {
+            int j = my[(size_t)y];
+            if (j < p.y0 || j >= p.y1)
+                continue;
+            if (!g->built[(size_t)j])
+                ink_groups_row(*g, j);
+            const uint32_t* ink = g->ink(j);
+            const Pix* t = l.s.px + l.s.index(0, j);
+            const Pix* r = d.px + d.index(0, y);
+            for (int k = p.x0 >> 2; k < (p.x1 + 3) >> 2; k++) {
+                if (!(ink[k >> 5] >> (k & 31) & 1))
+                    continue;
+                int x0 = lo[(size_t)(std::max(4 * k, p.x0) - p.x0)];
+                int x1 = lo[(size_t)(std::min(4 * k + 4, p.x1) - p.x0)];
+                for (int x = x0; x < x1; x++)
+                    sum += (uint32_t)(r[x] ^ t[mx[(size_t)x]]);
+            }
+        }
+    }
+    return sum;
+}
+
+void zm_saver_lines()
+{
+    char name[96];
+    ZmSceneSrc src;
+    Layer np;
+    std::vector<Rect> rings;
+    zm_np_layer(np, &rings);
+    src.put(kZsNp, np, LayerFmt::Masked);
+    src.slots[kZsNp].gen = 1;
+    Coverage back;
+    ring_coverage(px(tok::npBackRing), std::max(1, px(tok::npBackRingStroke)), back);
+    Rect ring = rings.empty() ? Rect{} : rings[0];
+    Layer ringl(std::max(1, ring.x1 - ring.x0), std::max(1, ring.y1 - ring.y0));
+    {
+        Canvas rc(ringl);
+        rc.ground(rc.bound(), tok::color_bg);
+        rc.coverage(back.rot.data(), back.w, back.h, px(tok::npBackRingX) - ring.x0, px(tok::npBackRingY) - ring.y0,
+                    0xFFFFFF, 256);
+    }
+    src.put(kZsRing, ringl, LayerFmt::Cover, ring.x0, ring.y0);
+    Buffer out;
+    FrameScratch sc;
+    auto fr = std::make_unique<Frame>();
+    Frame& f = *fr;
+    struct Form {
+        const char* tail;
+        bool groups, repeat, faint;
+    };
+    const Form forms[] = {{"", true, true, true},
+                          {" ref", false, false, false},
+                          {" M1 only", true, false, false},
+                          {" M2 only", false, true, false}};
+    auto lines = [&](const std::string& head) {
+        std::vector<Pix> want;
+        for (const Form& fm : forms) {
+            sc.groups = fm.groups;
+            sc.repeat = fm.repeat;
+            sc.faint = fm.faint;
+            snprintf(name, sizeof name, "%s%s", head.c_str(), fm.tail);
+            zm_report(name + 3, zm_draw(name, f, out, src, sc), fm.tail[0] ? ZmTarget{0, 0, 0} : ZmTarget{6.0, 0, 0});
+            if (!fm.tail[0]) {
+                want = out.pix;
+                MapsTally m0 = sc.maps;
+                {
+                    Canvas c(out.surface());
+                    frame_draw(f, c, src, sc);
+                }
+                const MapsTally& m = sc.maps;
+                printf("%s maps: px %u solid %u mixed %u skipped %u repeat %u builds %u\n", name, m.inked - m0.inked,
+                       m.solid - m0.solid, m.mixed - m0.mixed, m.skipped - m0.skipped, m.repeat - m0.repeat,
+                       m.builds - m0.builds);
+            } else {
+                printf("%s: the frame and the default frame %s\n", name, out.pix == want ? "equal" : "DIFFER");
+            }
+        }
+        sc.groups = sc.repeat = sc.faint = true;
+        snprintf(name, sizeof name, "%s scan only", head.c_str());
+        uint32_t sum = 0;
+        zm_report(name + 3, bench(name, kPx, [&] { sum += zm_scan_walk(f, src, sc, out); }), {0, 0, 0});
+        printf("%s: walk sum %u\n", name, sum);
+    };
+    for (int ms : {33, 100, 200}) {
+        zm_t16_ops(f, ms, false, true, ring);
+        snprintf(name, sizeof name, "zm saver t16 %d", ms);
+        lines(std::string(name));
+    }
+    for (int ms : {80, 160, 240, 330}) {
+        zm_wake_ops(f, ms, ZmWakeForm::BandsOnly);
+        snprintf(name, sizeof name, "zm saver wake %d", ms);
+        lines(std::string(name));
+    }
+}
+
+void zm_pan_box(const MipLayer& qp, const MipLayer& menu, const Surface& dst, const Projection& pq, int qa, MipForm qf,
+                int ql, const Projection& pm, int ma, MipForm mf, int ml, uint32_t ground, MipScratch& sc,
+                const MipLayer& ring, int ra, bool ring_over, const MipLayer& cut, const Rect* fills, int nfill,
+                bool busy = true)
+{
+    Rect qb = pq.scale >= kMipMinScale ? projected_bounds(qp.l0.src, pq).intersect(dst.rect()) : Rect{};
+    Rect mb = pm.scale >= kMipMinScale && ma > 0 ? projected_bounds(menu.l0.src, pm) : Rect{};
+    Rect rb = pm.scale >= kMipMinScale && ra > 0 && ring.l0.v ? projected_bounds(ring.l0.src, pm).intersect(dst.rect())
+                                                              : Rect{};
+    Rect over = mb.unite(rb).intersect(qb);
+    if (over.empty())
+        mip_qp(qp, dst, pq, qa, qf, ql, sc);
+    else
+        for (Rect r : {Rect{qb.x0, qb.y0, over.x0, qb.y1}, Rect{over.x1, qb.y0, qb.x1, qb.y1},
+                       Rect{over.x0, qb.y0, over.x1, over.y0}, Rect{over.x0, over.y1, over.x1, qb.y1}})
+            if (!r.empty())
+                mip_qp(qp, dst, pq, qa, qf, ql, sc, r);
+    Pix k = LiveF::pack(std::is_same_v<LiveF, X888> ? ground & 0xFFFFFF : ground);
+    auto fill = [&](Rect r) {
+        for (int y = r.y0; y < r.y1; y++)
+            fill_px(&dst.at(r.x0, y), k, r.x1 - r.x0);
+    };
+    mip_ground(dst, qb, ground);
+    fill(over);
+    mip_menu(menu, dst, pm, ma, mf, ml, sc, Rect{});
+    if (!ring_over && !rb.empty()) {
+        mip_menu(ring, dst, pm, ra, mf, 0, sc, rb);
+        Rect rq = rb.intersect(qb);
+        if (cut.l0.m && !rq.empty())
+            mip_menu(cut, dst, pq, mip_alpha<LiveF>(256), qf, 0, sc, rq, rq);
+        for (int i = 0; i < nfill; i++)
+            fill(fills[i].intersect(rb));
+    }
+    if (!busy)
+        return;
+    if (!over.empty())
+        mip_menu(qp, dst, pq, qa, qf, ql, sc, over, over);
+    if (ring_over && !rb.empty())
+        mip_menu(ring, dst, pm, ra, mf, 0, sc, rb);
+}
+
+void zm_pan_lines()
+{
+    if constexpr (!board::kMipPan)
+        return;
+    char name[96];
+    Layer menu, qp;
+    Rect panel{0, 0, std::min(kPortraitW, px(tok::qpW)), kPortraitH}, ink;
+    {
+        Canvas c(menu);
+        c.ground(kScreen, tok::color_bg);
+        int p = text_px(tok::type_homeItem_size), x = px(tok::homeTextX);
+        const int chars[] = {5, 6, 8, 5, 7, 8};
+        for (int i = 0; i < 6; i++) {
+            int base = px(tok::homeFirstBaseline + i * tok::homePitch);
+            int w = std::max(1, std::min(kPortraitW - x, p * chars[i] * 11 / 20));
+            zm_text(c, x, base, w, p, 0xFFFFFF, 256);
+            Rect r{x, base - p * 3 / 4, x + w, base + p / 4};
+            ink = ink.empty() ? r : ink.unite(r);
+        }
+    }
+    {
+        Canvas c(qp);
+        c.ground(kScreen, tok::color_bg);
+        int tile = std::max(4, px(tok::qpTile)), gap = px(tok::qpGutter), x0 = px(tok::qpEdge);
+        std::vector<uint32_t> art((size_t)tile * tile);
+        for (int y = px(tok::qpFirstBaseline); y < kPortraitH; y += tile + gap)
+            for (int k = 0; k < 2; k++) {
+                int x = x0 + k * (tile + gap);
+                if (x + tile > panel.x1)
+                    continue;
+                noise(art.data(), art.size());
+                c.blit(Image::from_portrait(art.data(), tile, tile), x, y);
+            }
+    }
+    int rr = px(tok::homeRingSize) / 2 + 1, rcx = px(tok::homeRingX), rcy = px(tok::homeRingY);
+    Layer ring(2 * rr, 2 * rr);
+    {
+        Canvas rc(ring);
+        rc.ground(rc.surface().rect(), tok::color_bg);
+        Rect64 outer{64, 64, (2 * rr - 1) * 64, (2 * rr - 1) * 64};
+        Rect64 inner{4 * 64, 4 * 64, (2 * rr - 4) * 64, (2 * rr - 4) * 64};
+        rc.frame_aa(outer, inner, 0xFFFFFF, alpha256(tok::alpha_mid));
+    }
+    zm_print_share("pan menu", menu);
+    zm_print_share("pan qp", qp);
+    Surface qs = qp.surface(), ms = menu.surface();
+    MipLevel q1, m1;
+    MipBlocks q0, m0;
+    mip_build(qs, qp.mask.data(), panel, tok::color_bg, q1);
+    mip_blocks(qs, qp.mask.data(), panel, tok::color_bg, panel, q0);
+    mip_build(ms, menu.mask.data(), kScreen, tok::color_bg, m1);
+    mip_blocks(ms, menu.mask.data(), kScreen, tok::color_bg, kScreen, m0);
+    {
+        int flat = 0, quads = 0;
+        for (int j = q1.r.y0; j + 1 < q1.r.y1; j++)
+            for (int i = q1.r.x0; i + 1 < q1.r.x1; i++, quads++) {
+                const auto* p = q1.v.data() + (size_t)(j - q1.oy) * q1.w + (i - q1.ox);
+                flat += p[0] == p[1] && p[0] == p[q1.w] && p[0] == p[q1.w + 1];
+            }
+        printf("zm census pan qp level 1: flat quads %.1f %%\n", quads ? 100.0 * flat / quads : 0.0);
+    }
+    MipLayer lq{mip_view(qs, qp.mask.data(), panel, tok::color_bg, &q0), mip_view(q1)};
+    MipLayer lm{mip_view(ms, menu.mask.data(), kScreen, tok::color_bg, &m0), mip_view(m1)};
+    MipLayer lr{mip_view(ring.surface(), ring.mask.data(), rcx - rr, rcy - rr, tok::color_bg), MipView{}};
+    MipLayer mink = lm;
+    mink.l0.src = mink.l0.src.intersect(ink);
+    Buffer out;
+    MipScratch sc;
+    Surface ds = out.surface();
+    for (double tv : {0.25, 0.5, 0.75}) {
+        fx t = (fx)(tv * kOne);
+        Projection pq = qp_projection(t), pm = menu_projection(t);
+        int ql = mip_pick(panel, pq, kMipSwitch), ml = mip_pick(kScreen, pm, kMipSwitch);
+        Rect qb = pq.scale > 0 ? projected_bounds(panel, pq).intersect(kScreen) : Rect{};
+        auto form = [&](Rect s, const Projection& pr, Rect busy) {
+            return board::kPanNearMove && !pan_tap_small(projected_bounds(s, pr), busy) ? MipForm::Nearest
+                                                                                         : MipForm::Bilinear;
+        };
+        MipForm fq = form(panel, pq, Rect{}), fm = form(kScreen, pm, qb);
+        int qa = mip_alpha<LiveF>(zm_pan_qa(t)), ma = mip_alpha<LiveF>(zm_pan_ma(t)), ra = mip_alpha<LiveF>(256);
+        Rect mb = pm.scale >= kMipMinScale && ma > 0 ? projected_bounds(mink.l0.src, pm) : Rect{};
+        Rect rb = pm.scale >= kMipMinScale ? projected_bounds(lr.l0.src, pm).intersect(kScreen) : Rect{};
+        Rect over = mb.unite(rb).intersect(qb);
+        const char* tails[] = {"", " menu only", " qp only", " ground only", " over only"};
+        for (int k = 0; k < 5; k++) {
+            snprintf(name, sizeof name, "zm qp-pan %.2f%s", tv, tails[k]);
+            int64_t ns = bench(name, kPx, [&] {
+                if (k == 0)
+                    mip_pan(lq, mink, ds, pq, qa, fq, ql, pm, ma, fm, ml, tok::color_bg, sc, lr, ra);
+                else if (k == 1)
+                    mip_menu(mink, ds, pm, ma, fm, ml, sc, Rect{});
+                else if (k == 2)
+                    mip_qp(lq, ds, pq, qa, fq, ql, sc);
+                else if (k == 3)
+                    mip_ground(ds, qb, tok::color_bg);
+                else if (!over.empty())
+                    mip_menu(lq, ds, pq, qa, fq, ql, sc, over, over);
+            });
+            zm_report(name + 3, ns, kZmFrame);
+        }
+        printf("zm qp-pan %.2f: qp level %d %s a %d, menu level %d %s a %d, overlap %dx%d\n", tv, ql,
+               fq == MipForm::Nearest ? "nearest" : "bilinear", qa, ml, fm == MipForm::Nearest ? "nearest" : "bilinear",
+               ma, over.empty() ? 0 : over.x1 - over.x0, over.empty() ? 0 : over.y1 - over.y0);
+    }
+    Layer home;
+    Rect hink;
+    {
+        Canvas c(home);
+        c.ground(kScreen, tok::color_bg);
+        const int item[] = {5, 9, 9, 7, 4, 8}, sub[] = {37, 13, 17, 10, 7, 27};
+        int ip = text_px(tok::type_homeItem_size), sp = text_px(tok::type_homeSubtitle_size), x = px(tok::homeTextX);
+        int drop = px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, tok::type_homeSubtitle_size));
+        auto word = [&](int wx, int base, int chars, int p, int a) {
+            int w = std::max(1, std::min(kPortraitW - wx, p * chars * 11 / 20)), h = std::max(4, p);
+            zm_text(c, wx, base, w, p, 0xFFFFFF, a);
+            hink = hink.unite(Rect{wx, base - h * 3 / 4, wx + w, base - h * 3 / 4 + h});
+        };
+        for (int i = 0; i < 6; i++) {
+            int base = px(tok::homeFirstBaseline + i * tok::homePitch);
+            word(x, base, item[i], ip, 256);
+            word(x + px(tok::homeSubtitleX), base + drop, sub[i], sp, alpha256(tok::type_homeSubtitle_alpha));
+        }
+        fx last = tok::homeFirstBaseline + 5 * tok::homePitch;
+        word(x, px(std::max(tok::homeWatermarkBaseline, last + tok::homeWatermarkGap)), 4,
+             text_px(tok::type_watermark_size), alpha256(tok::type_watermark_alpha));
+        hink = hink.grow(2).intersect(kScreen);
+    }
+    zm_print_share("pan home menu", home);
+    Surface hs = home.surface();
+    MipLevel h1;
+    MipBlocks h0;
+    mip_build(hs, home.mask.data(), kScreen, tok::color_bg, h1);
+    mip_blocks(hs, home.mask.data(), kScreen, tok::color_bg, kScreen, h0);
+    MipLayer hl{mip_view(hs, home.mask.data(), kScreen, tok::color_bg, &h0), mip_view(h1)};
+    hl.l0.src = hl.l0.src.intersect(hink);
+    MipLayer cut, none;
+    cut.l0 = mip_cover(lq.l0.m, lq.l0.stride, lq.l0.src, tok::color_bg, lq.l0.blocks);
+    cut.l0.r = lq.l0.r;
+    cut.l0.ox = lq.l0.ox;
+    cut.l0.oy = lq.l0.oy;
+    std::vector<Rect> tiles, fills, pieces;
+    {
+        int tile = std::max(4, px(tok::qpTile)), gap = px(tok::qpGutter), x0 = px(tok::qpEdge);
+        for (int y = px(tok::qpFirstBaseline); y < kPortraitH; y += tile + gap)
+            for (int k = 0; k < 2; k++) {
+                int x = x0 + k * (tile + gap);
+                if (x + tile <= panel.x1)
+                    tiles.push_back({x, y, x + tile, y + tile});
+            }
+    }
+    auto area = [](Rect r) { return r.empty() ? 0 : (r.x1 - r.x0) * (r.y1 - r.y0); };
+    auto hash = [&] {
+        uint32_t h = 2166136261u;
+        for (Pix v : out.pix)
+            h = (h ^ v) * 16777619u;
+        return h;
+    };
+    for (double tv : {0.02, 0.04, 0.05, 0.10, 0.15, 0.25, 0.50, 0.75, 0.85, 0.90, 0.95, 0.97, 0.98, 0.99})
+        for (bool ro : {true, false}) {
+            fx t = (fx)(tv * kOne);
+            Projection pq = qp_projection(t), pm = menu_projection(t);
+            int ql = mip_pick(panel, pq, kMipSwitch), ml = mip_pick(kScreen, pm, kMipSwitch);
+            Rect qb = pq.scale > 0 ? projected_bounds(panel, pq).intersect(kScreen) : Rect{};
+            auto form = [&](Rect s, const Projection& pr, Rect busy) {
+                return board::kPanNearMove && !pan_tap_small(projected_bounds(s, pr), busy) ? MipForm::Nearest
+                                                                                             : MipForm::Bilinear;
+            };
+            MipForm fq = form(panel, pq, Rect{}), fm = form(kScreen, pm, qb);
+            int qa = mip_alpha<LiveF>(zm_pan_qa(t)), ma = mip_alpha<LiveF>(zm_pan_ma(t)), ra = mip_alpha<LiveF>(256);
+            Rect mb = pm.scale >= kMipMinScale && ma > 0 ? projected_bounds(hl.l0.src, pm) : Rect{};
+            Rect rb = pm.scale >= kMipMinScale ? projected_bounds(lr.l0.src, pm).intersect(kScreen) : Rect{};
+            Rect box = mb.unite(rb).intersect(qb), pa = mb.intersect(qb), pb = ro ? Rect{} : rb.intersect(qb);
+            pieces.clear();
+            if (!pa.intersect(pb).empty())
+                pieces.push_back(pa.unite(pb));
+            else
+                for (Rect r : {pa, pb})
+                    if (!r.empty())
+                        pieces.push_back(r);
+            fills.clear();
+            if (!ro)
+                for (Rect r : tiles)
+                    if (Rect d = projected_bounds(r, pq).grow(-2).intersect(rb); !d.empty())
+                        fills.push_back(d);
+            const MipLayer& cl = ro ? none : cut;
+            const Rect* fp = fills.empty() ? nullptr : fills.data();
+            int nf = (int)fills.size(), np = 0;
+            for (Rect p : pieces)
+                np += area(p);
+            auto whole = [&] {
+                mip_pan(lq, hl, ds, pq, qa, fq, ql, pm, ma, fm, ml, tok::color_bg, sc, lr, ra, ro, cl, fp, nf);
+            };
+            auto old = [&](bool busy) {
+                zm_pan_box(lq, hl, ds, pq, qa, fq, ql, pm, ma, fm, ml, tok::color_bg, sc, lr, ra, ro, cl, fp, nf, busy);
+            };
+            const char* order = ro ? "over" : "under";
+            const char* tails[] = {"whole", "box", "over only", "box over only", "menu only", "qp only", "ground only"};
+            for (int k = 0; k < 7; k++) {
+                snprintf(name, sizeof name, "zm qp-pan home %.2f %s %s", tv, order, tails[k]);
+                std::function<void()> before;
+                if (k == 2 || k == 3)
+                    before = [&] { old(false); };
+                int64_t ns = bench(
+                    name, kPx,
+                    [&] {
+                        if (k == 0)
+                            whole();
+                        else if (k == 1)
+                            old(true);
+                        else if (k == 2)
+                            for (Rect p : pieces)
+                                mip_menu(lq, ds, pq, qa, fq, ql, sc, p, p);
+                        else if (k == 3 && !box.empty())
+                            mip_menu(lq, ds, pq, qa, fq, ql, sc, box, box);
+                        else if (k == 4)
+                            mip_menu(hl, ds, pm, ma, fm, ml, sc, Rect{});
+                        else if (k == 5)
+                            mip_qp(lq, ds, pq, qa, fq, ql, sc);
+                        else if (k == 6)
+                            mip_ground(ds, qb, tok::color_bg);
+                    },
+                    kRuns, before);
+                zm_report(name + 3, ns, kZmFrame);
+            }
+            std::fill(out.pix.begin(), out.pix.end(), 0);
+            whole();
+            uint32_t hw = hash();
+            std::fill(out.pix.begin(), out.pix.end(), 0);
+            old(true);
+            uint32_t hb = hash();
+            printf("zm qp-pan home %.2f %s: qp level %d %s a %d, menu level %d %s a %d, qb %d px, box %d px, "
+                   "pieces %zu %d px, fills %d, hash whole %08x box %08x %s\n",
+                   tv, order, ql, fq == MipForm::Nearest ? "nearest" : "bilinear", qa, ml,
+                   fm == MipForm::Nearest ? "nearest" : "bilinear", ma, area(qb), area(box), pieces.size(), np, nf, hw,
+                   hb, hw == hb ? "equal" : "differ");
+        }
+}
+
+void zm_band_lines()
+{
+    char name[96];
+    std::vector<uint32_t> grad, flat;
+    zm_grad(grad, true);
+    zm_grad(flat, false);
+    const struct {
+        const char* name;
+        int pitch, title, sub;
+    } pages[] = {
+        {"hub", std::max(4, px(tok::rowHeight)), text_px(tok::type_listPrimary_size),
+         text_px(tok::type_listSecondary_size)},
+        {"settings", std::max(4, px(tok::settingsPitch)), text_px(tok::page_rowTitle),
+         text_px(tok::type_listSecondary_size)}};
+    int top = px(tok::page_contentTop);
+    Rect area{0, top, kPortraitW, kPortraitH};
+    Buffer pin, pout, gnd, out;
+    printf("zm pane band: board %s, list area %d to %d, out %d ms, in from it over %d ms\n", board::kName, top,
+           kPortraitH, zm_ms(tok::motion_pivotOut), zm_ms(tok::motion_pivotRows));
+    for (const auto& pg : pages)
+        for (bool plain : {false, true}) {
+            const std::vector<uint32_t>& g = plain ? flat : grad;
+            for (Buffer* b : {&pin, &pout, &gnd}) {
+                Canvas c(b->surface());
+                zm_page_ground(c, g);
+            }
+            {
+                Canvas ci(pin.surface()), co(pout.surface());
+                zm_list_rows(ci, top, pg.pitch, pg.title, pg.sub, 0);
+                zm_list_rows(co, top + pg.pitch / 3, pg.pitch, pg.title, pg.sub, 0);
+            }
+            snprintf(name, sizeof name, "zm pane band %s ground%s", pg.name, plain ? " flat" : "");
+            size_t bytes = out.pix.size() * sizeof(Pix);
+            int64_t g0 = bench(name, kPx, [&] { memcpy(out.pix.data(), gnd.pix.data(), bytes); });
+            for (int ms : {33, 100, 166, 233, 300})
+                for (bool odd : {false, true}) {
+                    if (plain && odd)
+                        continue;
+                    bool in = ms >= zm_ms(tok::motion_pivotOut);
+                    int a = alpha256(zm_pivot_alpha(ms)), dx = zm_pivot_dx(ms, 1);
+                    if (odd)
+                        dx |= 1;
+                    Surface ls = (in ? pin : pout).surface(), ds = out.surface();
+                    snprintf(name, sizeof name, "zm pane band %s %s %d%s", pg.name, in ? "in" : "out", ms,
+                             plain ? " flat" : odd ? " odd" : "");
+                    int64_t t = bench(name, kPx, [&] {
+                        memcpy(out.pix.data(), gnd.pix.data(), bytes);
+                        for (int y = top; y < kPortraitH; y += pg.pitch) {
+                            Rect b{0, y, kPortraitW, std::min(kPortraitH, y + pg.pitch)};
+                            blend_band(ls, ds, b.intersect(area), dx, a);
+                        }
+                    });
+                    printf("%s: a %d dx %d\n", name, a, dx);
+                    zm_report(name + 3, t - g0, kZmFrame);
+                }
+        }
+}
+
+void zm_overlay_lines()
+{
+    char name[96];
+    ZmSceneSrc src;
+    auto set = std::make_unique<ZmOverSet>();
+    zm_over_set(*set);
+    src.put(kZsPage, set->page, LayerFmt::Opaque);
+    printf("zm census overlay page: key share %d %%\n", zm_key_share(set->page.surface(), tok::color_bg));
+    zm_print_share("pulldown panel", set->panel);
+    zm_print_share("jump grid", set->grid);
+    Buffer out;
+    FrameScratch sc;
+    auto fr = std::make_unique<Frame>();
+    Frame& f = *fr;
+    src.put(kZsPanel, set->panel, LayerFmt::Masked);
+    for (int ms : {60, 120, 200})
+        for (bool only : {false, true}) {
+            zm_pull_ops(f, ms, only);
+            snprintf(name, sizeof name, "zm pulldown %d%s", ms, only ? " panel only" : "");
+            zm_report(name + 3, zm_draw(name, f, out, src, sc), kZmFrame);
+            if (!only)
+                zm_print_ops(name, f);
+        }
+    src.put(kZsPanel, set->grid, LayerFmt::Masked);
+    src.put(kZsDeco, set->deco, LayerFmt::Masked, set->deco_at.x0, set->deco_at.y0);
+    const int lead = 16;
+    for (int ms : {40, 100, 160})
+        for (int k = 0; k < 3; k++) {
+            zm_jump_ops(f, zm_jump_open(ms, lead), k != 2, k != 1, set->deco_at);
+            snprintf(name, sizeof name, "zm overlay-ops jump open device %d%s", ms,
+                     k == 1 ? " page only" : k == 2 ? " grid only" : "");
+            zm_report(name + 3, zm_draw(name, f, out, src, sc), kZmFrame);
+            if (k == 0)
+                zm_print_ops(name, f);
+        }
+    ZmJump rest = zm_jump_open(1000, lead);
+    for (int ms : {40, 100, 160}) {
+        zm_jump_ops(f, zm_jump_close(ms, lead, rest), true, true);
+        snprintf(name, sizeof name, "zm overlay-ops jump close device %d", ms);
+        zm_report(name + 3, zm_draw(name, f, out, src, sc), kZmFrame);
+        zm_print_ops(name, f);
+    }
+}
+
+void zm_word_set(ZmWordSet& w, uint16_t slot, const char* text, const char* file, int size_px)
+{
+    const char* env = getenv("FUNEOS_FONTS");
+    std::string dir = env ? env : "/usr/share/funeos/fonts";
+    w.slot = slot;
+    bool font = true;
+    for (int k = 0; k < 2; k++) {
+        int p = k ? std::max(1, size_px / 4) : size_px;
+        ZkWord wd;
+        if (zk_raster(dir + "/" + file, text, p, wd)) {
+            zm_raster_cov(w.r[k], p, wd.cov.data(), wd.w, wd.h, wd.x0, wd.y0);
+        } else {
+            font = false;
+            zm_raster_box(w.r[k], p, (int)strlen(text));
+        }
+    }
+    printf("zm word %s %d px: raster %dx%d and %dx%d%s\n", text, size_px, w.r[0].w, w.r[0].h, w.r[1].w, w.r[1].h,
+           font ? "" : ", no font, coverage boxes");
+}
+
+void zm_move_lines()
+{
+    char name[96];
+    ZmSceneSrc src;
+    src.set_ink(std::max(4, px(tok::rowHeight)), text_px(tok::type_listPrimary_size));
+    auto set = std::make_unique<ZmMoveSet>();
+    zm_move_set(*set);
+    ZmT2& t2 = set->t2;
+    ZmPivot &push = set->push, &pop = set->pop;
+    zm_print_share("t3 hub", set->hub);
+    zm_print_share("t3 detail", set->detail);
+    zm_print_share("t2 settings", set->settings);
+    ZmWordSet sword, szoom, aword, mleave, mzoom;
+    zm_word_set(sword, kZsWord, "settings", "selawkl.ttf", zm_header_px());
+    zm_word_set(szoom, kZsZoom, "settings", "selawksl.ttf", text_px(tok::type_homeItem_size));
+    zm_word_set(aword, kZsWord, "artists", "selawkl.ttf", zm_header_px());
+    zm_word_set(mleave, kZsLeaveWord, "music", "selawkl.ttf", zm_header_px());
+    zm_word_set(mzoom, kZsZoom, "music", "selawkl.ttf", zm_header_px());
+    t2.word = &sword;
+    t2.zoom = &szoom;
+    if (sword.r[0].w > 2 && szoom.r[0].w > 2)
+        t2.s0 = fx_div(fx_int(szoom.r[0].w - 2), fx_int(sword.r[0].w - 2));
+    push.word = pop.word = &aword;
+    push.leave_word = &mleave;
+    pop.zoom = &mzoom;
+    Buffer out;
+    FrameScratch sc;
+    auto fr = std::make_unique<Frame>(), wf = std::make_unique<Frame>();
+    Frame& f = *fr;
+    Frame& w = *wf;
+    zm_grad(src.grad, true);
+    zm_move_slots(src, *set, 0);
+    zm_word_slots(src, sword);
+    zm_word_slots(src, szoom);
+    printf("zm t2 settings: %d bands from %d, tail %d rows at %d, word scale from %.3f\n", t2.bands, t2.band_y[0],
+           t2.tail_h, t2.tail_y, t2.s0 / 65536.0);
+    for (int ms : {33, 100, 167, 233, 300, 367, 433}) {
+        for (bool bands : {false, true}) {
+            zm_t2_ops(f, t2, ms, bands);
+            snprintf(name, sizeof name, "zm t2 settings %d%s", ms, bands ? " bands only" : "");
+            zm_report(name + 3, zm_draw(name, f, out, src, sc), kZmFrame);
+            if (!bands)
+                zm_print_ops(name, f);
+        }
+        zm_t2_ops(f, t2, ms, false);
+        w.reset(tok::color_bg, "zm t2 word", 0, 0, kFrameFull);
+        for (int i = 0; i < f.n; i++)
+            if (f.ops[i].kind == OpKind::Quad && f.ops[i].layer >= kZsWord && f.ops[i].layer < kZsSlots)
+                if (Op* o = w.add(OpKind::Quad, f.ops[i].id))
+                    *o = f.ops[i];
+        snprintf(name, sizeof name, "zm t2 settings %d word only", ms);
+        zm_report(name + 3, zm_draw(name, w, out, src, sc), kZmFrame);
+    }
+    if (!sc.lin)
+        sc.lin = std::make_unique<LinearScratch>();
+    const Pix key = LiveF::pack(tok::color_bg);
+    for (int ms : {33, 167, 300}) {
+        zm_t2_ops(f, t2, ms, false);
+        auto keep = [&](int lo, int hi) {
+            w.reset(tok::color_bg, "zm t2 home", 0, 0, kFrameFull);
+            for (int i = 0; i < f.n; i++)
+                if (f.ops[i].id >= lo && f.ops[i].id < hi)
+                    if (Op* o = w.add(f.ops[i].kind, f.ops[i].id))
+                        *o = f.ops[i];
+            Canvas c(out.surface());
+            frame_draw(w, c, src, sc);
+        };
+        keep(0, 10);
+        std::vector<Pix> under = out.pix;
+        keep(10, 31);
+        long paged = 0;
+        for (size_t i = 0; i < out.pix.size(); i++)
+            paged += out.pix[i] != key && under[i] != key;
+        keep(0, 32);
+        snprintf(name, sizeof name, "zm t2 settings %d bands over home", ms);
+        zm_report(name + 3, zm_draw(name, w, out, src, sc), kZmFrame);
+        std::vector<Pix> fast = out.pix;
+        sc.lin->inline_band = false;
+        snprintf(name, sizeof name, "zm t2 settings %d bands over home ref", ms);
+        zm_report(name + 3, zm_draw(name, w, out, src, sc), kZmFrame);
+        sc.lin->inline_band = true;
+        printf("zm t2 settings %d bands over home: %ld covered band px over a page, the frame and the ref frame %s\n",
+               ms, paged, out.pix == fast ? "equal" : "DIFFER");
+    }
+    zm_word_slots(src, aword);
+    zm_word_slots(src, mleave);
+    zm_word_slots(src, mzoom);
+    for (bool accent : {true, false}) {
+        zm_grad(src.grad, accent);
+        zm_move_slots(src, *set, 1);
+        for (int ms : {50, 150, 300, 420})
+            for (bool leave : {false, true}) {
+                if (!accent && leave)
+                    continue;
+                zm_t3_push_ops(f, push, ms, leave);
+                snprintf(name, sizeof name, "zm t3 pivot %d%s", ms,
+                         !accent ? " accent off" : leave ? " leave only" : "");
+                zm_report(name + 3, zm_draw(name, f, out, src, sc), kZmFrame);
+                if (accent && !leave)
+                    zm_print_ops(name, f);
+            }
+        zm_move_slots(src, *set, 2);
+        for (int ms : {100, 250, 400})
+            for (bool leave : {false, true}) {
+                if (!accent && leave)
+                    continue;
+                zm_t4_pop_ops(f, pop, ms, leave);
+                snprintf(name, sizeof name, "zm t3 pop %d%s", ms, !accent ? " accent off" : leave ? " leave only" : "");
+                zm_report(name + 3, zm_draw(name, f, out, src, sc), kZmFrame);
+                if (accent && !leave)
+                    zm_print_ops(name, f);
+            }
+    }
+}
+
+Xform zm_np_cam(double deg, int hinge, int slide, int d)
+{
+    Xform xf;
+    xf.angle = (fx)(deg * kOne);
+    xf.hinge = hinge;
+    xf.x = fx_int(slide);
+    xf.d = std::max(1, d);
+    xf.eye = fx_round(fx_mul(tok::motion_t7EyeY, fx_int(kPortraitH)));
+    xf.cam = true;
+    xf.cx = fx_round(fx_mul(tok::motion_t7EyeX, fx_int(kPortraitW))) - slide;
+    return xf;
+}
+
+template <class F>
+void zm_rows_warp(const SurfaceT<F, Rows>& src, const SurfaceT<F, Rows>& dst, const WarpRow* rows, uint32_t bg, int a,
+                  int eye, int ty, std::vector<TurnCol>& tc)
+{
+    using T = typename F::T;
+    int w = dst.w, h = dst.h;
+    tc.resize((size_t)w);
+    std::vector<WarpRow> on(rows, rows + w);
+    for (WarpRow& r : on)
+        r.src = a > 0 ? r.src : -1;
+    turn_cols(on.data(), w, h, eye, ty, tc.data());
+    T g = F::pack(bg);
+    for (int y = 0; y < h; y++) {
+        T* d = dst.row(y);
+        for (int x = 0; x < w; x++) {
+            TurnCol& k = tc[(size_t)x];
+            if ((uint32_t)(y - k.y0) >= (uint32_t)k.n) {
+                d[x] = g;
+                continue;
+            }
+            T v = src.px[(size_t)(k.acc >> kFxBits) * src.stride + k.src];
+            k.acc += k.step;
+            if (a >= 256)
+                d[x] = v;
+            else if constexpr (std::is_same_v<F, R565>)
+                d[x] = lerp565(g, v, alpha5(a));
+            else
+                d[x] = F::blend(g, v, a);
+        }
+    }
+}
+
+void zm_np_warp_lines()
+{
+    char name[96];
+    ZmSceneSrc src;
+    Layer page, np, under;
+    int pitch = std::max(4, px(tok::rowHeight)), top = px(tok::page_contentTop);
+    zm_list_layer(page, top, pitch, text_px(tok::type_listPrimary_size), text_px(tok::type_listSecondary_size), 0);
+    zm_list_layer(under, top + pitch / 3, pitch, text_px(tok::type_listPrimary_size),
+                  text_px(tok::type_listSecondary_size), std::max(4, pitch * 3 / 4));
+    zm_np_layer(np, nullptr);
+    Layer qp, qt;
+    zk_page(qp, 0);
+    {
+        Canvas c(qt);
+        c.ground(kScreen, tok::color_bg);
+        int side = std_px(tok::npArt), ax = (kPortraitW - side) / 2, ay = px(tok::homeRingY) + px(tok::homeRingSize);
+        std::vector<uint32_t> art((size_t)side * side);
+        noise(art.data(), art.size());
+        c.blit(Image::from_portrait(art.data(), side, side), ax, ay);
+        Coverage ring;
+        ring_coverage(px(tok::homeRingSize), std::max(1, px(tok::homeRingStroke)), ring);
+        c.coverage(ring.rot.data(), ring.w, ring.h, px(tok::homeRingX) - ring.w / 2, px(tok::homeRingY) - ring.h / 2,
+                   0xFFFFFF, 256);
+        int tx = px(tok::hubEdge), tw = kPortraitW - 2 * tx, pitch = std::max(4, px(tok::rowHeight));
+        zm_text(c, tx, px(tok::page_headerBaseline), tw, text_px(tok::type_pageHeader_size), 0xFFFFFF, 256);
+        zm_text(c, ax, ay + side + pitch, side, text_px(tok::type_listPrimary_size), 0xFFFFFF, 256);
+        zm_text(c, ax, ay + side + 2 * pitch, side * 2 / 3, text_px(tok::type_listSecondary_size), 0x9A9A9A, 256);
+        for (int y = ay + side + 3 * pitch; y + pitch <= kPortraitH; y += pitch)
+            zm_text(c, tx, y, tw * 2 / 3, text_px(tok::type_listPrimary_size), 0xFFFFFF, 256);
+    }
+    src.put(kZsLeave, page, LayerFmt::Opaque);
+    src.put(kZsPage, page, LayerFmt::Masked);
+    src.put(kZsArrive, np, LayerFmt::Masked);
+    src.slots[kZsArrive].gen = 1;
+    src.put(kZsTile, qp, LayerFmt::Masked);
+    src.slots[kZsTile].gen = 2;
+    src.put(kZsQpText, qt, LayerFmt::Masked);
+    src.slots[kZsQpText].gen = 3;
+    src.put(kZsTail, np, LayerFmt::Masked);
+    src.put(kZsNp, np, LayerFmt::Opaque);
+    src.put(kZsPanel, under, LayerFmt::Opaque);
+    int ay = px(tok::npArtTop), side = std_px(tok::npArt), tick = px(tok::npProgressY + tok::npTimeBaseline);
+    const int cuts[] = {0,
+                        px(tok::npArtistY) - text_px(tok::type_npArtist_size),
+                        (px(tok::npArtistY) + px(tok::npAlbumY)) / 2,
+                        ay,
+                        ay + side + px(tok::npBarGap),
+                        tick + text_px(tok::type_npCount_size) / 2,
+                        px(tok::npTitleY) + text_px(tok::type_npTitle_size) / 4,
+                        px(tok::npTitleY + tok::npNextDrop) + text_px(tok::type_npArtist_size) / 4,
+                        px(tok::npRingY),
+                        kPortraitH};
+    constexpr int kCuts = (int)(sizeof cuts / sizeof cuts[0]);
+    std::vector<Rect> bands;
+    std::vector<uint16_t> layers;
+    for (int i = 0; i + 1 < kCuts; i++) {
+        int y0 = std::clamp(cuts[i], 0, kPortraitH), y1 = std::clamp(cuts[i + 1], y0, kPortraitH);
+        if (y1 <= y0)
+            continue;
+        bands.push_back(Rect{0, y0, kPortraitW, y1});
+        layers.push_back(i == 0 || i == 4 ? kZsTail : kZsArrive);
+    }
+    std::vector<Rect> arrive;
+    for (size_t i = 0; i < bands.size(); i++)
+        if (layers[i] == kZsArrive)
+            arrive.push_back(bands[i]);
+    FrameScratch sc, ref;
+    ref.extents = false;
+    LayerRef ar;
+    src.layer(kZsArrive, ar);
+    auto build_all = [&] {
+        ink_cols_land(sc, ar, 0, arrive.data(), (int)arrive.size(), 0, kPortraitH);
+        for (const Rect& b : arrive) {
+            sc.frames++;
+            ink_cols_of(sc, ar, std::max(b.y0, 0), std::min(b.y1, kPortraitH));
+        }
+    };
+    int64_t build = bench("zm np open table build", kPx, build_all);
+    for (const Rect& b : arrive) {
+        int y0 = std::max(b.y0, 0), y1 = std::min(b.y1, kPortraitH);
+        snprintf(name, sizeof name, "zm np open table band %d %d", y0, y1);
+        int64_t t = bench(name, kPx, [&] {
+            ink_cols_land(sc, ar, 0, arrive.data(), (int)arrive.size(), 0, kPortraitH);
+            sc.frames++;
+            ink_cols_of(sc, ar, y0, y1);
+        });
+        printf("zm np open table band rows %d to %d (%d rows): %.2f ms\n", y0, y1, y1 - y0, t / 1e6);
+    }
+    build_all();
+    printf("zm np open: board %s, synthetic poses (leave 10 + ms / 10 deg, parts 60 - ms / 8 deg about the T7 hinge "
+           "with the T7 camera), %zu bands, %zu on the masked layer, table build %.2f ms, %zu bytes\n",
+           board::kName, bands.size(), arrive.size(), build / 1e6, sc.ink_cols ? sc.ink_cols->bytes() : (size_t)0);
+    LayerRef lq;
+    src.layer(kZsTile, lq);
+    sc.runs = true;
+    int64_t runs_build = bench("zm np open front table build runs", kPx, [&] {
+        sc.leave_cols.reset();
+        ink_cols_leave(sc, lq, 0, kPortraitH);
+    });
+    size_t runs_bytes = sc.leave_cols ? sc.leave_cols->bytes() : 0;
+    sc.runs = false;
+    int64_t front_build = bench("zm np open front table build", kPx, [&] {
+        sc.leave_cols.reset();
+        ink_cols_leave(sc, lq, 0, kPortraitH);
+    });
+    uint32_t census[kInkSpans + 1];
+    ink_census(lq, kScreen, census);
+    printf("zm np open front: the leave a Quickplay shaped front (tiles with captions) with a gen, table build %.2f ms, "
+           "%zu bytes, columns with 1, 2, 3, 4 and more ink spans %u %u %u %u %u\n",
+           front_build / 1e6, sc.leave_cols ? sc.leave_cols->bytes() : (size_t)0, census[0], census[1], census[2],
+           census[3], census[4]);
+    printf("zm np open front runs: the same table with its run lists, build %.2f ms, %zu bytes; the rows below run "
+           "with the runs off except the runs rows\n",
+           runs_build / 1e6, runs_bytes);
+    Buffer out;
+    std::vector<uint8_t> evict((size_t)1 << 20);
+    uint8_t salt = 0;
+    auto cold = [&] { memset(evict.data(), ++salt, evict.size()); };
+    int band = 65536 / (2 * (int)sizeof(Pix) * kPortraitW + kPortraitW), mid = ay + side / 2 - band / 2;
+    const Rect resident{0, std::max(0, mid), kPortraitW, std::min(kPortraitH, std::max(0, mid) + band)};
+    auto fr = std::make_unique<Frame>();
+    Frame& f = *fr;
+    int hinge = px(tok::motion_t7Hinge), pd = px(tok::motion_t7Persp), paned = px(tok::motion_t7PaneD);
+    auto quad = [&](uint16_t id, uint16_t layer, Rect r, const Xform& xf, int a, bool part) {
+        if (Op* o = f.add(OpKind::Quad, id)) {
+            o->layer = layer;
+            o->src = r;
+            o->xf = xf;
+            o->a = a;
+            o->part = part;
+        }
+    };
+    auto t7 = [&](int ms, bool front, int kind, bool full, uint16_t fl = kZsTile) {
+        f.reset(tok::color_bg, "zm np open", 0, 0, kFrameFull);
+        Xform leave = zm_np_cam(10 + ms / 10.0, hinge, 0, paned), parts = zm_np_cam(60 - ms / 8.0, hinge, 0, pd);
+        int a = full || ms >= 200 ? 256 : 128;
+        if (!front && kind != 1)
+            quad(1, kZsLeave, kScreen, leave, 256, true);
+        for (size_t i = 0; kind != 2 && i < bands.size(); i++)
+            if (kind != 1 || layers[i] == kZsArrive)
+                quad((uint16_t)(2 + i), layers[i], bands[i], parts, a, true);
+        if (front && kind != 1)
+            quad(20, fl, kScreen, leave, 256, true);
+    };
+    auto draw = [&](FrameScratch& s, Rect clip) {
+        Canvas c(out.surface());
+        c.set_clip(clip);
+        frame_draw(f, c, src, s);
+    };
+    auto line = [&](FrameScratch& s, Rect clip, const std::function<void()>& before) {
+        int64_t ns = bench(name, kPx, [&] { draw(s, clip); }, kRuns, before);
+        zm_report(name + 3, ns, kZmFrame);
+        WarpTally t0 = s.warps;
+        draw(s, clip);
+        uint32_t whole = s.warps.whole - t0.whole, copy = s.warps.copy - t0.copy, mask = s.warps.mask - t0.mask,
+                 solid = s.warps.solid - t0.solid, strip = s.warps.strip - t0.strip,
+                 all = whole + copy + mask + solid + strip;
+        printf("%s: whole %u copy %u mask %u solid %u strip %u px visited, %.1f ns a px\n", name, whole, copy, mask,
+               solid, strip, all ? (double)ns / all : 0.0);
+    };
+    LayerRef lt;
+    src.layer(kZsQpText, lt);
+    auto runs_line = [&] {
+        sc.runs = true;
+        line(sc, kScreen, {});
+        sc.runs = false;
+        draw(sc, kScreen);
+        std::vector<Pix> off = out.pix;
+        sc.runs = true;
+        WarpTally t0 = sc.warps;
+        draw(sc, kScreen);
+        printf("%s: %u run bounds, equal to the runs off %s\n", name, sc.warps.bounds - t0.bounds,
+               out.pix == off ? "yes" : "NO");
+    };
+    for (bool front : {false, true})
+        for (int ms : {100, 200, 300, 400}) {
+            const char* form = front ? "front" : "page";
+            auto named = [&](const char* what) {
+                snprintf(name, sizeof name, "zm np open %d %s%s%s", ms, form, *what ? " " : "", what);
+            };
+            t7(ms, front, 0, false);
+            named("");
+            line(sc, kScreen, {});
+            named("ref");
+            line(ref, kScreen, {});
+            named("cold");
+            line(sc, kScreen, cold);
+            named("resident");
+            line(sc, resident, {});
+            sc.zeros = true;
+            named("tally");
+            line(sc, kScreen, {});
+            sc.zeros = false;
+            sc.split = false;
+            named("no solid");
+            line(sc, kScreen, {});
+            sc.split = true;
+            sc.prefetch = false;
+            named("no prefetch");
+            line(sc, kScreen, {});
+            if constexpr (!board::kWarpPrefetch) {
+                sc.prefetch = true;
+                named("prefetch");
+                line(sc, kScreen, {});
+            }
+            sc.prefetch = board::kWarpPrefetch;
+            sc.zero_pairs = false;
+            named("no zero skip");
+            line(sc, kScreen, {});
+            sc.zero_pairs = true;
+            if (front) {
+                sc.leave_cols.reset();
+                named("no spans");
+                line(sc, kScreen, {});
+                sc.spans = false;
+                ink_cols_leave(sc, lq, 0, kPortraitH);
+                named("one span");
+                line(sc, kScreen, {});
+                sc.spans = true;
+                ink_cols_leave(sc, lq, 0, kPortraitH);
+            }
+            t7(ms, front, 0, true);
+            named("a256");
+            line(sc, kScreen, {});
+            t7(ms, front, 1, false);
+            named("mask only");
+            line(sc, kScreen, {});
+            t7(ms, front, 2, false);
+            named("copy only");
+            line(sc, kScreen, {});
+            if (front) {
+                sc.runs = true;
+                ink_cols_leave(sc, lq, 0, kPortraitH);
+                named("runs");
+                runs_line();
+                ink_cols_leave(sc, lt, 0, kPortraitH);
+                t7(ms, front, 2, false, kZsQpText);
+                sc.runs = false;
+                named("copy only text");
+                line(sc, kScreen, {});
+                named("runs text");
+                runs_line();
+                sc.runs = false;
+                ink_cols_leave(sc, lq, 0, kPortraitH);
+                for (int la : {256, 128}) {
+                    t7(ms, front, 2, false);
+                    f.ops[f.n - 1].a = la;
+                    snprintf(name, sizeof name, "zm np open %d front leave a%d", ms, la);
+                    line(sc, kScreen, {});
+                    draw(sc, kScreen);
+                    std::vector<Pix> masked = out.pix;
+                    f.ops[f.n - 1].copy = true;
+                    snprintf(name, sizeof name, "zm np open %d front leave copy a%d", ms, la);
+                    line(sc, kScreen, {});
+                    draw(sc, kScreen);
+                    printf("%s: equal to the masked leave %s\n", name, out.pix == masked ? "yes" : "NO");
+                }
+            }
+        }
+    {
+        constexpr int kTakeLeaveFrames = 14;
+        int64_t saved = 0;
+        int poses = 0;
+        ink_cols_leave(sc, lq, 0, kPortraitH);
+        for (int ms : {100, 200, 300, 400}) {
+            t7(ms, true, 2, false);
+            f.ops[f.n - 1].a = 128;
+            snprintf(name, sizeof name, "zm np take %d masked leave", ms);
+            int64_t mn = bench(name, kPx, [&] { draw(sc, kScreen); });
+            f.ops[f.n - 1].copy = true;
+            snprintf(name, sizeof name, "zm np take %d copy leave", ms);
+            int64_t cn = bench(name, kPx, [&] { draw(sc, kScreen); });
+            saved += mn - cn;
+            poses++;
+        }
+        std::vector<Pix> keyed(lq.s.px, lq.s.px + (size_t)lq.s.stride * lq.s.h);
+        Pix k = LiveF::pack(lq.key);
+        int64_t clear = bench("zm np open front mask0 key clear", kPx, [&] {
+            for (int y = 0; y < lq.s.h; y++) {
+                const uint8_t* m = lq.mask + (size_t)y * lq.s.stride;
+                Pix* row = keyed.data() + (size_t)y * lq.s.stride;
+                for (int x = 0; x < lq.s.w; x++)
+                    if (!m[x])
+                        row[x] = k;
+            }
+        });
+        bool all_keyed = true;
+        int64_t scan = bench("zm np open front keyed scan", kPx, [&] {
+            uint32_t bad = 0;
+            for (int y = 0; y < lq.s.h; y++) {
+                const uint8_t* m = lq.mask + (size_t)y * lq.s.stride;
+                const Pix* row = lq.s.px + (size_t)y * lq.s.stride;
+                for (int x = 0; x < lq.s.w; x++)
+                    bad += !m[x] && row[x] != k;
+            }
+            all_keyed = !bad;
+        });
+        double frame = poses ? saved / 1e6 / poses : 0.0;
+        printf("zm np take: the copy lane saves %.2f ms a frame at a128 over %d poses, %.2f ms over a take's %d leave "
+               "frames; the front layer's mask 0 key clear costs %.2f ms and the rest scan's keyed read %.2f ms for "
+               "the whole %dx%d layer (keyed %s)\n",
+               frame, poses, frame * kTakeLeaveFrames, kTakeLeaveFrames, clear / 1e6, scan / 1e6, lq.s.w, lq.s.h,
+               all_keyed ? "yes" : "no");
+    }
+    sc.runs = true;
+    {
+        int tx = px(tok::npArtX) + std_px(tok::npArt) / 2, rx = px(tok::npRingCx1);
+        int ty = std::clamp(cuts[5], 0, kPortraitH), ry = std::clamp(cuts[8], 0, kPortraitH);
+        std::vector<std::pair<Rect, uint16_t>> parts;
+        for (size_t i = 0; i < bands.size(); i++) {
+            Rect b = bands[i];
+            int cx = b.y0 == ty ? tx : b.y0 == ry ? rx : 0;
+            if (cx > 0 && cx < kPortraitW) {
+                parts.push_back({Rect{0, b.y0, cx, b.y1}, layers[i]});
+                parts.push_back({Rect{cx, b.y0, kPortraitW, b.y1}, layers[i]});
+            } else {
+                parts.push_back({b, layers[i]});
+            }
+        }
+        f.reset(tok::color_bg, "zm np open", 0, 0, kFrameFull);
+        Xform at = zm_np_cam(60 - 500 / 8.0, hinge, 0, pd);
+        for (size_t i = 0; i < parts.size(); i++)
+            quad((uint16_t)(2 + i), parts[i].second, parts[i].first, at, 256, true);
+        printf("zm np open 500 parts: the arrive parts in %zu rects at the 500 ms pose (60 - ms / 8 deg)\n",
+               parts.size());
+        snprintf(name, sizeof name, "zm np open 500 parts");
+        line(sc, kScreen, {});
+        std::vector<Pix> on = out.pix;
+        sc.hoist = false;
+        snprintf(name, sizeof name, "zm np open 500 parts no hoist");
+        line(sc, kScreen, {});
+        printf("%s: equal to the hoisted runs %s\n", name, out.pix == on ? "yes" : "NO");
+        sc.hoist = true;
+    }
+    printf("zm np close: board %s, synthetic poses (plane -ms / 10 deg about the T8 out hinge, under page 30 - ms / "
+           "10 deg), the under page in %zu bands\n",
+           board::kName, bands.size());
+    int out_hinge = px(tok::motion_t8OutHinge), in_d = px(tok::motion_t8InD);
+    auto turn = [](double deg, int hinge, int d, fx eye) {
+        Xform xf;
+        xf.angle = (fx)(deg * kOne);
+        xf.hinge = hinge;
+        xf.d = std::max(1, d);
+        xf.eye = fx_round(fx_mul(eye, fx_int(kPortraitH)));
+        return xf;
+    };
+    std::vector<TurnCol> tc;
+    std::vector<WarpRow> rows(kPortraitW);
+    for (int ms : {100, 200, 300}) {
+        Xform plane = turn(-ms / 10.0, out_hinge, px(tok::motion_perspective), tok::motion_t8OutEye);
+        Xform in = turn(30 - ms / 10.0, 0, in_d, tok::motion_t8InEye);
+        int a = ms >= 200 ? 256 : 128;
+        auto t8 = [&](bool whole_only) {
+            f.reset(tok::color_bg, "zm np close", 0, 0, kFrameFull);
+            quad(1, kZsNp, kScreen, plane, 256, false);
+            for (size_t i = 0; !whole_only && i < bands.size(); i++)
+                quad((uint16_t)(2 + i), kZsPanel, bands[i], in, a, true);
+        };
+        t8(false);
+        snprintf(name, sizeof name, "zm np close %d", ms);
+        line(sc, kScreen, {});
+        snprintf(name, sizeof name, "zm np close %d no skip", ms);
+        line(ref, kScreen, {});
+        snprintf(name, sizeof name, "zm np close %d cold", ms);
+        line(sc, kScreen, cold);
+        sc.prefetch = false;
+        snprintf(name, sizeof name, "zm np close %d no prefetch", ms);
+        line(sc, kScreen, {});
+        if constexpr (!board::kWarpPrefetch) {
+            sc.prefetch = true;
+            snprintf(name, sizeof name, "zm np close %d prefetch", ms);
+            line(sc, kScreen, {});
+        }
+        sc.prefetch = board::kWarpPrefetch;
+        t8(true);
+        snprintf(name, sizeof name, "zm np close %d whole only", ms);
+        line(sc, kScreen, {});
+        turnstile_rows(plane.angle, plane.hinge, plane.d, rows.data(), plane.camera(), 0);
+        snprintf(name, sizeof name, "zm np close %d whole only ref", ms);
+        Surface ns = np.surface(), os = out.surface();
+        int64_t t = bench(name, kPx, [&] {
+            zm_rows_warp<LiveF>(ns, os, rows.data(), tok::color_bg, 256, plane.eye, 0, tc);
+        });
+        zm_report(name + 3, t, kZmFrame);
+        snprintf(name, sizeof name, "zm np close %d whole only kernel", ms);
+        t = bench(name, kPx, [&] {
+            warp(ns, os, rows.data(), tok::color_bg, 256, true, plane.eye, 0, 0, nullptr, board::kWarpPrefetch);
+        });
+        zm_report(name + 3, t, kZmFrame);
+        snprintf(name, sizeof name, "zm np close %d whole only kernel %s", ms,
+                 board::kWarpPrefetch ? "no prefetch" : "prefetch");
+        t = bench(name, kPx, [&] {
+            warp(ns, os, rows.data(), tok::color_bg, 256, true, plane.eye, 0, 0, nullptr, !board::kWarpPrefetch);
+        });
+        zm_report(name + 3, t, kZmFrame);
+    }
+}
+
+void zm_t8_home_lines()
+{
+    if constexpr (!board::kMipPan)
+        return;
+    Rect panel{0, 0, std::min(kPortraitW, px(tok::qpW)), kPortraitH};
+    Rect peek = projected_bounds(panel, qp_projection(0)).intersect(kScreen);
+    int pw = std::max(1, peek.x1 - peek.x0), ph = std::max(1, peek.y1 - peek.y0);
+    std::vector<uint32_t> art((size_t)pw * ph);
+    noise(art.data(), art.size());
+    Image peek_img = Image::from_portrait(art.data(), pw, ph);
+    Coverage ring;
+    ring_coverage(px(tok::homeRingSize), std::max(1, px(tok::homeRingStroke)), ring);
+    int rcx = px(tok::homeRingX), rcy = px(tok::homeRingY);
+    int rr = px(tok::homeRingSize) / 2 + 1 + px(tok::homeRingHalo) + px(tok::homeRingHaloSpread);
+    Rect ring_box = Rect{rcx - rr, rcy - rr, rcx + rr, rcy + rr}.intersect(kScreen);
+    struct Text {
+        Rect r;
+        int a;
+        std::vector<uint8_t> cov;
+    };
+    std::vector<Text> items;
+    auto text = [](int x, int base, int w, int size, int a) {
+        int h = std::max(4, size);
+        w = std::max(1, std::min(kPortraitW - x, w));
+        return Text{Rect{x, base - h * 3 / 4, x + w, base + h / 4}, a, zm_ink(w, h)};
+    };
+    int ip = text_px(tok::type_homeItem_size), sp = text_px(tok::type_homeSubtitle_size), x = px(tok::homeTextX);
+    int sx = px(tok::homeTextX + tok::homeSubtitleX), drop = px(tok::homeSubtitleDrop) + sp, last = 0;
+    const int names[] = {5, 9, 9, 7, 4, 8}, subs[] = {38, 13, 14, 10, 12, 29};
+    for (int i = 0; i < 6; i++) {
+        last = px(tok::homeFirstBaseline + i * tok::homePitch);
+        items.push_back(text(x, last, ip * names[i] * 11 / 20, ip, 256));
+        items.push_back(text(sx, last + drop, sp * subs[i] * 11 / 20, sp, alpha256(tok::type_homeSubtitle_alpha)));
+    }
+    int wp = text_px(tok::type_watermark_size);
+    Text mark = text(x, std::max(px(tok::homeWatermarkBaseline), last + px(tok::homeWatermarkGap)), wp * 6 * 11 / 20,
+                     wp, alpha256(tok::type_watermark_alpha));
+    auto draw = [](Canvas& c, const Text& t) {
+        if (!t.r.intersect(c.clip()).empty())
+            c.coverage(t.cov.data(), t.r.x1 - t.r.x0, t.r.y1 - t.r.y0, t.r.x0, t.r.y0, 0xFFFFFF, t.a);
+    };
+    auto paint = [&](Canvas& c, bool peeked) {
+        c.ground(c.clip(), tok::color_bg);
+        if (peeked && !peek.intersect(c.clip()).empty())
+            c.blit(peek_img, peek.x0, peek.y0, alpha256(tok::qpPeekAlpha));
+        draw(c, mark);
+        if (peeked && !ring_box.intersect(c.clip()).empty())
+            c.coverage(ring.rot.data(), ring.w, ring.h, rcx - ring.w / 2, rcy - ring.h / 2, 0xFFFFFF, 256);
+        for (const Text& t : items)
+            draw(c, t);
+    };
+    Layer menu;
+    {
+        Canvas c(menu);
+        paint(c, false);
+    }
+    const Rect rs[] = {peek, ring_box};
+    long redrawn = 0;
+    for (const Rect& r : rs)
+        redrawn += (long)(r.x1 - r.x0) * (r.y1 - r.y0);
+    Buffer whole, held;
+    Surface ms = menu.surface(), hs = held.surface();
+    int64_t tw = bench("zm t8 home snapshot whole", kPx, [&] {
+        Canvas c(whole.surface());
+        paint(c, true);
+    });
+    int64_t th = bench("zm t8 home snapshot", kPx, [&] {
+        for (int y = 0; y < kPortraitH; y++)
+            copy_px(hs.row(y), ms.row(y), kPortraitW);
+        Canvas c(hs);
+        for (const Rect& r : rs) {
+            c.set_clip(r);
+            paint(c, true);
+        }
+    });
+    printf("zm t8 home snapshot: board %s, synthetic held menu layer (6 items, subtitles, watermark), the peek and "
+           "the ring redrawn, %ld of %d px, held equals whole %s\n",
+           board::kName, redrawn, kPx, held.pix == whole.pix ? "yes" : "NO");
+    zm_report("t8 home snapshot whole", tw, kZmFrame);
+    zm_report("t8 home snapshot", th, kZmFrame);
+}
+
+void zm_scenes()
+{
+    char name[96];
+    ZmNp np;
+    Buffer out, fb;
+    ImageT<X888, LiveL> xa, xb;
+    zm_np_photo(xa, 1);
+    zm_np_photo(xb, 2);
+    int plain[kPortraitH], fold[kPortraitH];
+    zm_np_shade(plain, 0);
+    zm_np_shade(fold, zm_np_rest());
+    Image pa, pb, fa;
+    zm_np_frame(xa, pa, plain);
+    zm_np_frame(xb, pb, plain);
+    zm_np_frame(xa, fa, fold);
+    Image mix = pa;
+    const uint32_t bg = tok::color_bg;
+    printf("zm scenes: board %s, %zu now playing scenes, %d px\n", board::kName, zm_np_scenes().size(), kPx);
+    auto content = [&](Canvas& c, bool art) {
+        if (art)
+            c.blit(np.art_img, np.art.x0, np.art.y0);
+        for (size_t i = 0; i < np.rows.size(); i++)
+            c.coverage(np.ink[i].data(), np.rows[i].x1 - np.rows[i].x0, np.rows[i].y1 - np.rows[i].y0, np.rows[i].x0,
+                       np.rows[i].y0, 0xFFFFFF, 256);
+        for (const Rect& r : np.rings)
+            c.coverage(np.ring.rot.data(), np.ring.w, np.ring.h, r.x0, r.y0, 0xFFFFFF, 256);
+    };
+    auto draw = [&](const ZmNpScene& z, bool ref) {
+        Canvas c(out.surface());
+        Rect rs[4];
+        int n = zm_np_rects(z.art, rs);
+        if (z.mix) {
+            Canvas mc(Surface{mix.mem.data()});
+            ZmNpScene f = z;
+            f.mix = false;
+            if (ref) {
+                mc.blit(pa, 0, 0);
+                mc.blit(pb, 0, 0, z.a);
+            } else {
+                backdrop_mix(mc, {kScreen}, zm_np_program(f, pa, pb, fa));
+            }
+        }
+        BackdropProgram prog = zm_np_program(z, z.mix ? mix : pa, z.old ? pb : pa, fa);
+        for (int i = 0; i < n && !ref; i++)
+            backdrop_mix(c, {rs[i]}, prog);
+        for (int i = 0; i < n && ref; i++) {
+            c.set_clip(rs[i]);
+            Rect clip = c.clip();
+            if (clip.empty())
+                continue;
+            if (z.mix) {
+                c.fill(clip, bg);
+                c.blit(mix, 0, 0);
+            } else if (z.old) {
+                c.blit(pa, 0, 0);
+                c.blit(pb, 0, 0, z.a);
+                if (z.dim > 0)
+                    c.blend(clip, bg, z.dim);
+            } else {
+                shade_backdrop(xa, c.surface(), c.mask(), clip, z.folded ? fold : plain, bg);
+            }
+        }
+        c.set_clip(kScreen);
+        content(c, z.art);
+        memcpy(fb.pix.data(), out.pix.data(), out.pix.size() * sizeof(Pix));
+    };
+    for (const ZmNpScene& z : zm_np_scenes()) {
+        snprintf(name, sizeof name, "zm %s", z.name);
+        zm_report(z.name, bench(name, kPx, [&] { draw(z, false); }), {14.80, 15.68, 14.80});
+        snprintf(name, sizeof name, "zm %s ref", z.name);
+        int64_t ref = bench(name, kPx, [&] { draw(z, true); });
+        snprintf(name, sizeof name, "%s ref", z.name);
+        zm_report(name, ref, {14.80, 15.68, 14.80});
+    }
+    zm_glow_lines();
+    zm_frame_glow_lines();
+    zm_wake_lines();
+    zm_saver_lines();
+    zm_pan_lines();
+    zm_band_lines();
+    zm_overlay_lines();
+    zm_move_lines();
+    zm_np_warp_lines();
+    zm_t8_home_lines();
+}
+
+void zm_moves()
+{
+    char name[96];
+    struct MoveSrc : ZmSrc {
+        bool key = false;
+        bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override
+        {
+            if (!ZmSrc::strip(id, row, rgb, a))
+                return false;
+            if (key)
+                rgb = tok::color_bg;
+            return true;
+        }
+    } src;
+    Layer list, grid;
+    zk_page(list, 1);
+    zk_page(grid, 0);
+    src.refs = {zm_ref(list, LayerFmt::Masked), zm_ref(grid, LayerFmt::Masked)};
+    const int w = kPortraitW, h = kPortraitH;
+    int gtop = alpha256(tok::pageSurface_alphaTop);
+    src.grad.resize((size_t)h);
+    for (int y = 0; y < h; y++)
+        src.grad[(size_t)y] = blend_px(tok::color_bg, tok::accent_default, gtop - gtop * y / std::max(1, h));
+    Buffer out;
+    FrameScratch sc;
+    auto fr = std::make_unique<Frame>();
+    Frame& f = *fr;
+    int64_t ground = bench("zm moves ground", kPx, [&] {
+        Canvas c(out.surface());
+        c.ground(kScreen, tok::color_bg);
+    });
+    double gms = ground / 1e6 + 0.5;
+    auto strip = [&](uint16_t id, int a) {
+        if (Op* o = f.add(OpKind::Strip, id)) {
+            o->layer = kZmStrip;
+            o->src = kScreen;
+            o->a = a;
+        }
+    };
+    const int pairs[][2] = {{256, 0}, {192, 0}, {128, 128}, {64, 192}};
+    for (bool key : {false, true})
+        for (const auto& pa : pairs) {
+            src.key = key;
+            f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+            strip(1, pa[0]);
+            strip(2, pa[1]);
+            uint32_t rows = sc.fold_rows, frames = sc.frames;
+            snprintf(name, sizeof name, "zm pop ground a%d a%d%s", pa[0], pa[1], key ? " key" : "");
+            int64_t t = zm_draw(name, f, out, src, sc);
+            printf("%s: %u fold rows a frame\n", name, (sc.fold_rows - rows) / std::max(1u, sc.frames - frames));
+            zm_report(name + 3, t, {gms, gms, gms});
+        }
+    src.key = false;
+    for (int kind : {1, 0}) {
+        const Layer& l = kind ? list : grid;
+        long inked = std::count_if(l.mask.begin(), l.mask.end(), [](uint8_t m) { return m != 0; });
+        printf("zm page fade %s: %ld of %d px inked\n", kind ? "list" : "grid", inked, kPx);
+        for (bool over : {false, true})
+            for (int a : {64, 128, 200}) {
+                f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
+                if (over)
+                    strip(1, 256);
+                if (Op* o = f.add(OpKind::Quad, 3)) {
+                    o->layer = kind ? 0 : 1;
+                    o->src = kScreen;
+                    o->a = a;
+                }
+                snprintf(name, sizeof name, "zm page fade %s a%d%s", kind ? "list" : "grid", a,
+                         over ? " over gradient" : "");
+                int64_t t = zm_draw(name, f, out, src, sc);
+                zm_report(name + 3, t - ground, kind ? ZmTarget{4.00, 0.90, 0} : ZmTarget{8.00, 1.80, 0});
+            }
+    }
+    int hh = std::min(h, std_px(tok::type_pageHeader_size)), ih = std::min(h / 7, std_px(tok::type_homeItem_size));
+    int iw = w * 2 / 3, step = ih + ih / 3;
+    std::vector<uint8_t> head = zk_glyphs(w, hh), item = zk_glyphs(iw, ih);
+    printf("zm text cover: header %dx%d, %ld covered px; items 6 of %dx%d, %ld covered px each\n", w, hh,
+           (long)std::count_if(head.begin(), head.end(), [](uint8_t c) { return c != 0; }), iw, ih,
+           (long)std::count_if(item.begin(), item.end(), [](uint8_t c) { return c != 0; }));
+    for (int a : {69, 160, 256}) {
+        snprintf(name, sizeof name, "zm text cover header a%d", a);
+        int64_t t = bench(name, kPx, [&] {
+            Canvas c(out.surface());
+            c.coverage(head.data(), w, hh, 0, 0, 0xFFFFFF, a);
+        });
+        zm_report(name + 3, t, {1.90, 0.50, 0});
+        snprintf(name, sizeof name, "zm text cover items a%d", a);
+        t = bench(name, kPx, [&] {
+            Canvas c(out.surface());
+            for (int i = 0; i < 6; i++)
+                c.coverage(item.data(), iw, ih, w / 12, i * step, 0xFFFFFF, a);
+        });
+        zm_report(name + 3, t, {2.50, 0.60, 0});
+    }
+}
 #endif
 
 bool saver_font(const std::string& file, std::vector<uint8_t>& ttf, stbtt_fontinfo& font)
@@ -3944,6 +5520,8 @@ int main(int argc, char** argv)
             printf("gfxbench zm %dx%d, %d px, median of %d runs\n", kPortraitW, kPortraitH, kPx, kRuns);
             cpu_clock();
             zm_forms();
+            zm_scenes();
+            zm_moves();
             return 0;
         }
 #endif

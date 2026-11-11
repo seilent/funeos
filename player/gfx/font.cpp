@@ -2,6 +2,7 @@
 
 #include <cerrno>
 #include <chrono>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -43,6 +44,7 @@ constexpr int kTurnCcw = 0xFC;
 constexpr int kWarmNice = 10;
 constexpr unsigned long kSquashfsMagic = 0x73717368;
 constexpr uint64_t kCopyBlock = 131072;
+constexpr size_t kTableCap = 64;
 
 const char* kFaceFiles[Fonts::kPrimFaces] = {"selawkl.ttf", "selawk.ttf", "selawkb.ttf", "selawksl.ttf"};
 static_assert((int)Weight::SemiLight + 1 == Fonts::kPrimFaces);
@@ -112,6 +114,25 @@ bool squashfs(const std::string& path)
 }
 
 uint32_t be32(const uint8_t* p) { return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) | ((uint32_t)p[2] << 8) | p[3]; }
+
+bool table_hash(const uint8_t* d, size_t n, uint64_t& h)
+{
+    size_t k = n >= 12 ? ((size_t)d[4] << 8) | d[5] : 0;
+    if (k == 0 || k > kTableCap || 12 + 16 * k > n)
+        return false;
+    h = hash64(std::string_view((const char*)d, 12 + 16 * k));
+    return true;
+}
+
+bool table_hash(int fd, uint64_t& h)
+{
+    uint8_t d[12 + 16 * kTableCap];
+    ssize_t n;
+    do
+        n = pread(fd, d, sizeof d, 0);
+    while (n < 0 && errno == EINTR);
+    return n > 0 && table_hash(d, (size_t)n, h);
+}
 
 }
 
@@ -353,7 +374,7 @@ bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallbac
     return ok;
 }
 
-void Fonts::use_copy(const std::string& image, const std::string& dir, const std::string& build, bool crashed)
+void Fonts::use_copy(const std::string& image, const std::string& dir, bool crashed)
 {
     std::lock_guard<std::mutex> lk(copy_mu_);
     Copy& c = copy_;
@@ -362,13 +383,33 @@ void Fonts::use_copy(const std::string& image, const std::string& dir, const std
     c.file = dir + "/" + base_of(image);
     c.stamp = c.file + ".src";
     c.tmp = c.file + ".tmp";
-    c.build = build;
+    int64_t t0 = mono_us();
     struct stat st;
-    c.size = stat(image.c_str(), &st) == 0 && st.st_size > 0 ? (uint64_t)st.st_size : 0;
+    c.size = 0;
+    c.hash = 0;
+    c.mtime = 0;
+    int fd = ::open(image.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        if (fstat(fd, &st) == 0 && st.st_size > 0 && table_hash(fd, c.hash)) {
+            c.size = (uint64_t)st.st_size;
+            c.mtime = (int64_t)st.st_mtime;
+        }
+        posix_fadvise(fd, 0, (off_t)kCopyBlock, POSIX_FADV_DONTNEED);
+        ::close(fd);
+    }
+    char hex[17];
+    snprintf(hex, sizeof hex, "%016llx", (unsigned long long)c.hash);
+    c.source = "img " + image + " " + std::to_string(c.mtime) + " " + std::to_string(c.size) + " " + hex + "\n";
     std::vector<uint8_t> have;
-    std::string want = build + " " + std::to_string(c.size) + "\n";
-    bool valid = c.size > 0 && read_file(c.stamp, have, 256) && std::string(have.begin(), have.end()) == want &&
-                 stat(c.file.c_str(), &st) == 0 && (uint64_t)st.st_size == c.size;
+    uint64_t h = 0;
+    int cf = -1;
+    bool valid = c.size > 0 && read_file(c.stamp, have, PATH_MAX + 64) &&
+                 std::string(have.begin(), have.end()) == c.source && stat(c.file.c_str(), &st) == 0 &&
+                 (uint64_t)st.st_size == c.size && (cf = ::open(c.file.c_str(), O_RDONLY | O_CLOEXEC)) >= 0 &&
+                 table_hash(cf, h) && h == c.hash;
+    if (cf >= 0)
+        ::close(cf);
+    log_info("funeos: font copy check %.1f ms\n", (double)(mono_us() - t0) / 1000.0);
     bool gone = unlink(c.tmp.c_str()) == 0;
     gone = unlink((c.stamp + ".tmp").c_str()) == 0 || gone;
     if (crashed || !valid) {
@@ -1582,12 +1623,17 @@ void Fonts::copy_item()
     const char* why = nullptr;
     int fd = -1, err = 0;
     struct stat st{};
-    if (c.src < 0 && (c.src = ::open(c.image.c_str(), O_RDONLY | O_CLOEXEC)) < 0)
+    bool fresh = c.src < 0;
+    if (fresh && (c.src = ::open(c.image.c_str(), O_RDONLY | O_CLOEXEC)) < 0) {
         why = "source missing";
-    else if ((fd = ::open(c.tmp.c_str(), O_WRONLY | O_CLOEXEC | (c.off ? 0 : O_CREAT), 0644)) < 0)
+    } else if (fresh && (fstat(c.src, &st) != 0 || (uint64_t)st.st_size != c.size || (int64_t)st.st_mtime != c.mtime)) {
+        why = "source changed";
+        unlink(c.tmp.c_str());
+    } else if ((fd = ::open(c.tmp.c_str(), O_WRONLY | O_CLOEXEC | (c.off ? 0 : O_CREAT), 0644)) < 0) {
         why = "tmp missing";
-    else if (fstat(fd, &st) != 0 || (uint64_t)st.st_size < c.off)
+    } else if (fstat(fd, &st) != 0 || (uint64_t)st.st_size < c.off) {
         why = "tmp short";
+    }
     if (!why && c.pass) {
         uint64_t at = (uint64_t)st.st_size / kCopyBlock * kCopyBlock;
         if (at != (uint64_t)st.st_size && ftruncate(fd, (off_t)at) != 0)
@@ -1608,7 +1654,9 @@ void Fonts::copy_item()
             got += (size_t)r;
         }
         int64_t t1 = mono_us();
-        while (got == n && put < n) {
+        uint64_t h = 0;
+        bool same = got != n || c.off > 0 || (table_hash(buf.data(), n, h) && h == c.hash);
+        while (same && got == n && put < n) {
             ssize_t w = copy_write_ ? copy_write_(fd, buf.data() + put, n - put, (off_t)(c.off + put))
                                     : pwrite(fd, buf.data() + put, n - put, (off_t)(c.off + put));
             if (w < 0 && errno == EINTR)
@@ -1622,8 +1670,8 @@ void Fonts::copy_item()
         int64_t t2 = mono_us();
         if (got != n) {
             why = "source short";
-        } else if (put != n) {
-            why = strerror(err);
+        } else if (!same || put != n) {
+            why = same ? strerror(err) : "source changed";
             ::close(fd);
             fd = -1;
             unlink(c.tmp.c_str());
@@ -1632,6 +1680,12 @@ void Fonts::copy_item()
                      (unsigned long long)(c.off / kCopyBlock), (long long)(t1 - t0), (long long)(t2 - t1));
             c.off += n;
         }
+    }
+    if (!why && c.off >= c.size && (copy_sync_ ? copy_sync_(fd) : fdatasync(fd)) != 0) {
+        why = strerror(errno);
+        ::close(fd);
+        fd = -1;
+        unlink(c.tmp.c_str());
     }
     if (fd >= 0)
         ::close(fd);
@@ -1645,9 +1699,8 @@ void Fonts::copy_item()
     }
     if (c.off < c.size)
         return;
-    std::string stamp = c.build + " " + std::to_string(c.size) + "\n";
     if (rename(c.tmp.c_str(), c.file.c_str()) != 0 || !fsync_dir(c.dir) ||
-        !write_atomic(c.stamp, stamp.data(), stamp.size()))
+        !write_atomic(c.stamp, c.source.data(), c.source.size()))
         fprintf(stderr, "funeos: font copy %s not kept: %s\n", c.file.c_str(), strerror(errno));
     else
         log_info("funeos: font copy %s done, %llu kB in %lld ms\n", c.file.c_str(), (unsigned long long)(c.size >> 10),

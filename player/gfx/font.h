@@ -94,7 +94,7 @@ public:
 
     bool open(const std::string& dir, const std::vector<std::string>& fallback);
     bool open(const std::string& dir, const std::vector<std::string>& fallback, const std::vector<RangedFace>& ranged);
-    void use_copy(const std::string& image, const std::string& dir, const std::string& build, bool crashed);
+    void use_copy(const std::string& image, const std::string& dir, bool crashed);
     uint64_t drop_copy();
     void set_copy_card(const std::string& dir);
     void set_copy_hold(bool hold);
@@ -104,6 +104,7 @@ public:
         copy_gap_ = ms;
     }
     void set_copy_write(std::function<ssize_t(int, const void*, size_t, off_t)> w) { copy_write_ = std::move(w); }
+    void set_copy_sync(std::function<int(int)> s) { copy_sync_ = std::move(s); }
     void set_copy_need(std::function<uint64_t(const std::string& card)> f);
     void set_rootfs(std::function<bool(const std::string&)> f) { rootfs_ = std::move(f); }
     bool copying() const;
@@ -234,10 +235,10 @@ private:
         std::shared_ptr<const TextLayout> l;
     };
     struct Copy {
-        std::string image, dir, file, stamp, tmp, build, card;
-        uint64_t size = 0, off = 0;
+        std::string image, dir, file, stamp, tmp, source, card;
+        uint64_t size = 0, off = 0, hash = 0;
         int src = -1;
-        int64_t next = 0, began = 0;
+        int64_t next = 0, began = 0, mtime = 0;
         bool want = false, hold = false, known = false, stop = false, mapped = false, checked = false, pass = true;
     };
     struct Glyph {
@@ -342,6 +343,7 @@ private:
     Copy copy_;
     int copy_gap_ = 250;
     std::function<ssize_t(int, const void*, size_t, off_t)> copy_write_;
+    std::function<int(int)> copy_sync_;
     std::function<uint64_t(const std::string&)> copy_need_;
     std::function<bool(const std::string&)> rootfs_;
     std::atomic<uint32_t> lock_tries_{0};

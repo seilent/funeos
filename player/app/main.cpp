@@ -6920,8 +6920,8 @@ constexpr int kShotWaitMs = 2000;
             y = back_y;
         } else if (ring.rfind("artist", 0) == 0) {
             at = detail(kArtistPivot, "1") + 1000;
-            x = detail_x[ring.back() - '0'] + tok::detailRing / 2;
-            y = artist_lay().ring_top + tok::detailRing / 2;
+            x = detail_x[ring.back() - '0'] + tok::detailBlockRing / 2;
+            y = tok::detailRingTop + tok::detailBlockRing / 2;
         } else if (ring == "pairbt") {
             app.set_bt(&shot_bt_send);
             acts.push_back({0, [&app](int t) { shot_model(app, {"none"}, t); }});

@@ -1105,7 +1105,7 @@ void SvcPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 void SvcPage::draw_rings(Canvas& c, bool hide_focus)
 {
     Scope scope(Fit::Std, "svc.block");
-    int ring = px(tok::detailRing);
+    int ring = px(tok::detailBlockRing);
     for (int i = 0; i < 3; i++)
         draw_ring(c, kRingGlyphs[i], px(kRingX[i]) + ring / 2, px(tok::detailRingTop) + ring / 2, ring,
                   on_rings_ && ring_ == i && !hide_focus);
@@ -1262,10 +1262,10 @@ DetailPage::Act SvcPage::event(const Event& e, int64_t now)
         if (mode_ == Mode::Album)
             return album_header_hit(fonts_, touch_x_, touch_y_) ? Act::Back : Act::None;
         if (mode_ == Mode::Artist) {
-            fx half = (tok::detailRing + tok::detailRingGap) / 2;
-            fx cy = tok::detailRingTop + tok::detailRing / 2, sx = to_std(touch_x_), sy = to_std(touch_y_);
+            fx half = (tok::detailBlockRing + tok::detailRingGap) / 2;
+            fx cy = tok::detailRingTop + tok::detailBlockRing / 2, sx = to_std(touch_x_), sy = to_std(touch_y_);
             for (int i = 0; i < 3; i++) {
-                fx cx = kRingX[i] + tok::detailRing / 2;
+                fx cx = kRingX[i] + tok::detailBlockRing / 2;
                 if (sx >= cx - half && sx < cx + half && sy >= cy - half && sy < cy + half) {
                     on_rings_ = true;
                     ring_ = i;

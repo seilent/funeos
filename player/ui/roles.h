@@ -49,6 +49,7 @@ inline constexpr Role pageRowTitle{tok::page_rowTitle, settingsItem.weight, sett
 inline constexpr Role settingsValue = FD_ROLE(settingsValue, tok::tracking);
 inline constexpr Role settingsSub = FD_ROLE(settingsSub, tok::tracking);
 inline constexpr Role detailName = FD_ROLE(detailName, tok::tracking);
+inline constexpr Role detailLabel = FD_ROLE(detailLabel, tok::tracking);
 inline constexpr Role detailTitle = FD_ROLE(detailTitle, tok::tracking);
 inline constexpr Role detailSub = FD_ROLE(detailSub, tok::tracking);
 inline constexpr Role albcolTitle = FD_ROLE(albcolTitle, tok::tracking);

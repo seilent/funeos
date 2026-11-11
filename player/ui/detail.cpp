@@ -550,8 +550,8 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool
     {
         Scope scope(Fit::Std, "artist.block");
         draw_rings(c, now, hide_focus);
-        if (!fonts_.draw(c, kept_text(role::sectionLabel).style(), "in collection", to64(tok::hubEdge),
-                         px(tok::detailLabelBaseline), kWhite, alpha256(role::sectionLabel.alpha)))
+        if (!fonts_.draw(c, kept_text(role::detailLabel).style(), "in collection", to64(tok::hubEdge),
+                         px(tok::detailLabelBaseline), kWhite, alpha256(role::detailLabel.alpha)))
             retry_ = true;
     }
     Rect area = content_rect();
@@ -577,7 +577,7 @@ bool ArtistPage::draw_name(Canvas& c, int dy)
 void ArtistPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
 {
     Scope scope(Fit::Std, "artist.block");
-    int ring = px(tok::detailRing);
+    int ring = px(tok::detailBlockRing);
     for (int i = 0; i < 3; i++)
         draw_ring(c, kRingGlyphs[i], px(kRingX[i]) + ring / 2, px(tok::detailRingTop) + ring / 2, ring,
                   on_rings_ && ring_ == i && !hide_focus, press_[i].look(now));
@@ -586,8 +586,8 @@ void ArtistPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
 Rect ArtistPage::draw_press(Canvas& c, int64_t now)
 {
     Scope scope(Fit::Std, "artist.block");
-    int top = px(tok::detailRingTop), h = ring_halo(px(tok::detailRing)) + 1;
-    Rect area{0, top - h, kPortraitW, top + px(tok::detailRing) + h};
+    int top = px(tok::detailRingTop), h = ring_halo(px(tok::detailBlockRing)) + 1;
+    Rect area{0, top - h, kPortraitW, top + px(tok::detailBlockRing) + h};
     Rect keep = c.clip();
     c.set_clip(area);
     c.fill(area, tok::color_bg);
@@ -774,10 +774,10 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
         touch_y_ = e.y;
         touch_list_ = e.y >= kept_u(kArtist.rows_top) && e.x >= kept_u(kArtist.list_x);
         touch_ring_ = -1;
-        fx half = (tok::detailRing + tok::detailRingGap) / 2;
-        fx cy = kArtist.ring_top + tok::detailRing / 2, sx = to_std(e.x), sy = to_std(e.y);
+        fx half = (tok::detailBlockRing + tok::detailRingGap) / 2;
+        fx cy = tok::detailRingTop + tok::detailBlockRing / 2, sx = to_std(e.x), sy = to_std(e.y);
         for (int i = 0; i < 3; i++) {
-            fx cx = kRingX[i] + tok::detailRing / 2;
+            fx cx = kRingX[i] + tok::detailBlockRing / 2;
             if (sx >= cx - half && sx < cx + half && sy >= cy - half && sy < cy + half)
                 touch_ring_ = i;
         }

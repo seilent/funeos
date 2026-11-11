@@ -16,7 +16,6 @@ struct WlTouch;
 enum class PadGate : uint8_t { Closed, Full, Overlay, Keyboard };
 
 using PadIoctl = int (*)(int fd, unsigned long req, void* arg);
-using TouchOut = void (*)(const Event& e);
 
 constexpr int64_t kPadGrabMs = 2000;
 constexpr int64_t kPadGrabRetryMs = 250;
@@ -59,7 +58,6 @@ public:
     void set_input_dir(const std::string& dir, const std::string& pad_link);
     void set_pad_ioctl(PadIoctl f) { pad_io_ = f; }
     void set_touch_ioctl(PadIoctl f) { touch_io_ = f; }
-    void set_touch_out(TouchOut f) { touch_out_ = f; }
     void add_pad(int fd);
     int pad_fd() const { return pad_fd_; }
     int pad_watch() const { return pad_ino_; }
@@ -111,7 +109,7 @@ private:
     bool log_touch_ = false, touch_quiet_ = false;
     int raw_x_ = 0, raw_y_ = 0, slot_ = 0, track_ = -1, track_id_ = -1, lift_ = 0;
     int slots_ = 1, slot_x_[kTouchSlots] = {}, slot_y_[kTouchSlots] = {};
-    bool touching_ = false, was_touching_ = false, moved_ = false, held_touch_ = false, outside_ = false;
+    bool touching_ = false, was_touching_ = false, moved_ = false, held_touch_ = false;
     int64_t key_down_[6] = {-1, -1, -1, -1, -1, -1};
     int key_fd_[6] = {-1, -1, -1, -1, -1, -1};
     int key_code_[6] = {};
@@ -141,7 +139,6 @@ private:
     int host_id_ = -1;
     std::string input_dir_ = "/dev/input", pad_link_ = board::kPadLink;
     PadIoctl pad_io_ = nullptr, touch_io_ = nullptr;
-    TouchOut touch_out_ = nullptr;
     int pad_fd_ = -1, pad_ino_ = -1;
     PadGate gate_ = PadGate::Closed;
     bool gate_full_ = false, gate_overlay_ = false, gate_keys_ = false, blanked_ = false, grabbed_ = false;

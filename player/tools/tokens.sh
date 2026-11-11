@@ -6,12 +6,26 @@ ui=$here/../ui
 
 names() { LC_ALL=C awk 'NF { print $1 }' "$1"; }
 
-for f in tokens-v1.txt tokens-r1.txt tokens-a105.txt tokens-pb.txt; do
+for f in tokens-v1.txt tokens-r1.txt tokens-a105.txt tokens-pb.txt tokens-pbrec.txt; do
     if ! cmp -s <(names "$ui/tokens.txt") <(names "$ui/$f"); then
         echo "tokens.sh: tokens.txt and $f name different tokens or order them differently" >&2
         exit 1
     fi
 done
+
+pbrec_own=(u canvasW canvasH minTextPx formLand motion.perspective motion.volumeTiltDepth qpTiltDepth)
+shared() { LC_ALL=C awk -v own="${pbrec_own[*]}" 'BEGIN { split(own, o, " "); for (i in o) skip[o[i]] = 1 } NF && !($1 in skip)' "$1"; }
+if ! cmp -s <(shared "$ui/tokens-pb.txt") <(shared "$ui/tokens-pbrec.txt"); then
+    echo "tokens.sh: tokens-pbrec.txt and tokens-pb.txt differ outside ${pbrec_own[*]}: pbrec keeps its own canvas, scale, form, perspective and tilt depths, every other value follows tokens-pb.txt" >&2
+    exit 1
+fi
+
+landscape_sites=0
+n=$(cat "$ui"/*.cpp "$ui"/*.h | { grep -v 'constexpr bool landscape()' || true; } | { grep -o '\blandscape()' || true; } | wc -l)
+if ((n > landscape_sites)); then
+    echo "tokens.sh: ui/ calls landscape() $n times, the recorded count is $landscape_sites" >&2
+    exit 1
+fi
 
 gen() {
     local src=$1 out=$2 alt=$3 r1=$4 a105=$5 pb=$6 pbrec=$7
@@ -107,13 +121,9 @@ if [[ ${1:-} == land ]]; then
     exit 0
 fi
 
-c=$(LC_ALL=C awk '$1 == "canvasW" { c++ } END { print c + 0 }' "$ui/tokens-pb.txt")
-((c == 1)) || { echo "tokens.sh: tokens-pb.txt has $c canvasW lines, want one" >&2; exit 1; }
-
 gen "$ui/tokens.txt" "$ui/tokens.h" tokens-v1.h tokens-r1.h tokens-a105.h tokens-pb.h tokens-pbrec.h
 gen "$ui/tokens-v1.txt" "$ui/tokens-v1.h" "" "" "" "" ""
 gen "$ui/tokens-r1.txt" "$ui/tokens-r1.h" "" "" "" "" ""
 gen "$ui/tokens-a105.txt" "$ui/tokens-a105.h" "" "" "" "" ""
 gen "$ui/tokens-pb.txt" "$ui/tokens-pb.h" "" "" "" "" ""
-pbrec_txt=$(LC_ALL=C awk '$1 == "canvasW" { $2 = "426.66667" } { print }' "$ui/tokens-pb.txt")
-gen <(printf '%s\n' "$pbrec_txt") "$ui/tokens-pbrec.h" "" "" "" "" ""
+gen "$ui/tokens-pbrec.txt" "$ui/tokens-pbrec.h" "" "" "" "" ""

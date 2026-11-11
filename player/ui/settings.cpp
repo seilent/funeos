@@ -87,6 +87,12 @@ std::string balance_text(int b)
 
 std::string off_or(int v, const char* unit) { return v <= 0 ? "off" : std::to_string(v) + " " + unit; }
 
+std::string scale_text()
+{
+    int c = (int)(((int64_t)tok::u * 100 + kHalf) >> kFxBits);
+    return std::to_string(c / 100) + "." + std::to_string(c % 100 / 10) + (c % 10 ? std::to_string(c % 10) : "");
+}
+
 std::string two(int v)
 {
     char b[16];
@@ -376,7 +382,7 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
             (editing_ && edit_key_ == Key::Size ? size_draft_ : prefs_.size) == UiSize::Large ? "large" : "standard",
             false);
     else
-        row(Key::Scale, "scale", "1.5", true);
+        row(Key::Scale, "scale", scale_text(), true);
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
     row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);

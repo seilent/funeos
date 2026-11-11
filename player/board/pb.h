@@ -11,7 +11,7 @@ namespace fd::board {
 constexpr const char* kName = "pb";
 constexpr uint8_t kSvcBoard = 0;
 
-constexpr int kScreenW = 540;
+constexpr int kScreenW = 960;
 constexpr int kScreenH = 720;
 constexpr int kBackdropW = kScreenW, kBackdropH = kScreenH;
 constexpr int kFbBpp = 32;
@@ -83,7 +83,7 @@ constexpr bool kWarmRows = true;
 constexpr int kRowWordSets = 2;
 constexpr bool kTilePrewarm = false;
 constexpr bool kHasNav = true;
-constexpr bool kHasSize = true;
+constexpr bool kHasSize = false;
 constexpr bool kKeptSheet = true;
 constexpr bool kBootLogo = false;
 constexpr bool kHasWifi = false;
@@ -147,7 +147,7 @@ constexpr const char* kGadgetLun = "";
 constexpr const char* kGadgetInquiry = "";
 constexpr bool kUacFeedback = false;
 constexpr bool kSdManaged = false;
-constexpr MemBudget kMem{GateMode::Total, 268288, 96256, true, 67108864, 9437184, 2359296, 32, 4194304, 1048576, 262144,
+constexpr MemBudget kMem{GateMode::Total, 268288, 96256, true, 79691776, 9437184, 2359296, 32, 4194304, 1048576, 262144,
                          0, 3937428, 791700, 3008636};
 constexpr bool kArtAhead = false;
 constexpr long kAheadFloorKb = 9728;

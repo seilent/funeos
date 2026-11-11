@@ -16,9 +16,9 @@ case $board in
         stock_root=$repo/work/hiby-r1/rootfs arch=mips ;;
     a105) net=1 board_flags=(-DFD_BOARD_A105 -DFD_NET=1) bdw=720 tokens=$here/ui/tokens-a105.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/a105
         stock_root= arch=a64 ;;
-    pb) net=0 board_flags=(-DFD_BOARD_PB -DFD_NET=0) bdw=540 tokens=$here/ui/tokens-pb.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/pb
+    pb) net=0 board_flags=(-DFD_BOARD_PB -DFD_NET=0) bdw=960 tokens=$here/ui/tokens-pb.txt out=${FUNEOS_PLAYER_OUT:-$here/out}/pb
         stock_root= arch=a64g ;;
-    pbrec) net=0 board_flags=(-DFD_BOARD_PBREC -DFD_NET=0) bdw=540 tokens=$here/ui/tokens-pb.txt
+    pbrec) net=0 board_flags=(-DFD_BOARD_PBREC -DFD_NET=0) bdw=540 tokens=$here/ui/tokens-pbrec.txt
         out=${FUNEOS_PLAYER_OUT:-$here/out}/pbrec stock_root= arch=a64 ;;
     *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105, pb or pbrec" >&2; exit 2 ;;
 esac

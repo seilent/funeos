@@ -102,6 +102,7 @@ private:
     bool number() const { return req_.kind == KbKind::Number; }
     bool land() const { return canvas_w_ > canvas_h_; }
     Grid grid() const;
+    Grid land_grid(fx bottom) const;
     Key field_key() const;
     Key toggle_key() const;
     int hit(fx x, fx y) const;

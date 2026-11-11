@@ -78,12 +78,16 @@ int NavBar::hit(fx x, fx y, const fx alpha[kSlots]) const
     if (y < top() || y >= canvas_h() || x < 0 || x >= canvas_w())
         return -1;
     fx half = (canvas_w() / 2 - tok::npRingX0) / 2;
+    int best = -1;
+    fx near = 0;
     for (int i = 0; i < kSlots; i++) {
-        fx cx = center(i);
-        if (alpha256(alpha[i]) > 0 && x >= cx - half && x < cx + half)
-            return i;
+        fx cx = center(i), d = x >= cx ? x - cx : cx - x;
+        if (alpha256(alpha[i]) > 0 && x >= cx - half && x < cx + half && (best < 0 || d < near)) {
+            best = i;
+            near = d;
+        }
     }
-    return -1;
+    return best;
 }
 
 NavBar::Look NavBar::look(const fx alpha[kSlots], const char* custom, fx pop, int y, int64_t now)

@@ -215,6 +215,7 @@ void Keyboard::set_canvas(fx w, fx h)
 {
     canvas_w_ = w;
     canvas_h_ = h;
+    bottom_ = h;
     canvas_set_ = true;
 }
 
@@ -242,12 +243,16 @@ std::vector<Keyboard::Key> Keyboard::keys() const
     return out;
 }
 
+Keyboard::Grid Keyboard::land_grid(fx bottom) const
+{
+    fx k = (bottom - 2 * tok::edge - 3 * tok::qpGutter) / 4;
+    return {canvas_w_ - tok::edge - 4 * k - 3 * tok::qpGutter, tok::edge, k, k};
+}
+
 Keyboard::Grid Keyboard::grid() const
 {
-    if (land()) {
-        fx k = (canvas_h_ - 2 * tok::edge - 3 * tok::qpGutter) / 4;
-        return {canvas_w_ - tok::edge - 4 * k - 3 * tok::qpGutter, tok::edge, k, k};
-    }
+    if (land())
+        return land_grid(bottom_);
     return {tok::edge, tok::kb_top - lift_, tok::kb_keyW,
             std::min<fx>(tok::kb_keyH, (bottom_ + lift_ - tok::edge - tok::kb_top - 3 * tok::qpGutter) / 4)};
 }
@@ -256,7 +261,7 @@ Keyboard::Key Keyboard::field_key() const
 {
     if (land())
         return {kNoKey, tok::edge, tok::kb_fieldTop,
-                grid().x - (tok::kb_top - tok::kb_fieldTop - tok::kb_fieldH) - tok::edge, tok::kb_fieldH};
+                land_grid(canvas_h_).x - (tok::kb_top - tok::kb_fieldTop - tok::kb_fieldH) - tok::edge, tok::kb_fieldH};
     return {kNoKey, tok::edge, tok::kb_fieldTop - lift_, canvas_w_ - 2 * tok::edge, tok::kb_fieldH};
 }
 
@@ -629,7 +634,7 @@ std::vector<Keyboard::Cell> Keyboard::petal_cells() const
         return over > tok::edge ? (fx)(((int64_t)over + pitch - 1) / pitch * pitch) : 0;
     };
     fx dx = snap(-x0, sx) - snap(x1 - canvas_w_, sx);
-    fx dy = snap(-y0, sy) - snap(y1 - (land() ? canvas_h_ : bottom_), sy);
+    fx dy = snap(-y0, sy) - snap(y1 - bottom_, sy);
     for (Cell& c : out) {
         c.k.x += dx;
         c.k.y += dy;

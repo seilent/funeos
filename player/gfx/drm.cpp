@@ -73,8 +73,7 @@ constexpr bool kFlipFallback = true, kDsiOnly = true;
 #else
 constexpr bool kFlipFallback = false, kDsiOnly = false;
 #endif
-constexpr int kOutX = (board::kOutputW - kPortraitW) / 2;
-static_assert(board::kOutputW >= kPortraitW && board::kOutputH == kPortraitH, "the canvas column fits the output");
+static_assert(board::kOutputW == kPortraitW && board::kOutputH == kPortraitH, "the canvas fills the output");
 
 bool present_mode(const std::string& spec, PresentMode& mode, bool& kick)
 {
@@ -274,12 +273,6 @@ bool DrmPresenter::drm_setup()
             return false;
     for (int y = 0; y < kPortraitH; y++)
         fill_px(buf_[0].px + (size_t)y * (buf_[0].pitch / 4), 0, board::kOutputW);
-    if (kOutX)
-        for (int y = 0; y < kPortraitH; y++) {
-            uint32_t* row = buf_[1].px + (size_t)y * (buf_[1].pitch / 4);
-            fill_px(row, 0, kOutX);
-            fill_px(row + kOutX + kPortraitW, 0, board::kOutputW - kOutX - kPortraitW);
-        }
     drm_mode_crtc c{};
     c.set_connectors_ptr = ptr(&conn_);
     c.count_connectors = 1;
@@ -756,7 +749,7 @@ void DrmPresenter::drm_frame(Rect p)
     size_t line = buf_[b].pitch / 4;
     S src = mem_.screen();
     for (int y = r.y0; y < r.y1; y++)
-        copy_x888(buf_[b].px + (size_t)y * line + kOutX + r.x0, src.row(y) + r.x0, r.x1 - r.x0);
+        copy_x888(buf_[b].px + (size_t)y * line + r.x0, src.row(y) + r.x0, r.x1 - r.x0);
     int64_t t1 = mono_ns();
     lk.lock();
     convert_ns_ += t1 - t0;
@@ -853,12 +846,12 @@ DrmPresenter::S DrmPresenter::shown(uint32_t* seq) const
     std::lock_guard<std::mutex> lk(mu_);
     const Buf& b = front_ < 2 ? buf_[front_] : gbuf_[front_ - 2];
     *seq = front_seq_;
-    return b.px ? S{b.px + (front_ < 2 ? kOutX : 0), (int)(b.pitch / 4)} : S{};
+    return b.px ? S{b.px, (int)(b.pitch / 4)} : S{};
 }
 
 void DrmPresenter::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& slots, bool nogpu, bool depth2)
 {
-    if (!on_ || gl_ || kOutX)
+    if (!on_ || gl_)
         return;
     if (nogpu) {
         gpu_off_ = "dev/nogpu";

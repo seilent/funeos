@@ -60,7 +60,7 @@ static_assert(kThumbSizes[0] == 116 && kThumbSizes[1] == 74 && kThumbSizes[4] ==
 static_assert(kThumbSizes[0] == 348 && kThumbSizes[1] == 222 && kThumbSizes[4] == 60 && kThumbSizes[5] == 195,
               "thumbnail sizes");
 #elif defined(FD_BOARD_PB)
-static_assert(kThumbSizes[0] == 261 && kThumbSizes[1] == 167 && kThumbSizes[4] == 45 && kThumbSizes[5] == 146,
+static_assert(kThumbSizes[0] == 232 && kThumbSizes[1] == 148 && kThumbSizes[4] == 40 && kThumbSizes[5] == 130,
               "thumbnail sizes");
 #else
 static_assert(kThumbSizes[0] == 174 && kThumbSizes[1] == 116 && kThumbSizes[4] == 30 && kThumbSizes[5] == 98,

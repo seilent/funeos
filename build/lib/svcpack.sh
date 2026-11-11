@@ -157,8 +157,17 @@ verify() {
     echo "svcpack: ${#packed[@]} helpers verified ($kind key image)"
 }
 
-board=${2:-} arch=mips machine=mips32el
-[[ $board == a105 ]] && arch=a64 machine=aarch64
+board=${2:-} arch=mips
+if [[ -n $board ]]; then
+    . "$repo/player/dev/boards.sh"
+    board_facts "$board" || usage
+    arch=$board_arch
+fi
+case $arch in
+    mips) machine=mips32el ;;
+    a64 | a64g) machine=aarch64 ;;
+    *) die "board $board arch $arch, want mips, a64 or a64g" ;;
+esac
 case ${1:-} in
     list) (($# == 1)) || usage; entries ;;
     files) (($# == 3)) || usage; files "$2" "$3" ;;

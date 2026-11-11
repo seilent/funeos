@@ -3,7 +3,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-. "$here/boardid.sh"
+. "$here/boards.sh"
 adb_bin=${FUNEOS_ADB:-adb}
 sadb=${FUNEOS_FLASH_HOST_ADB:-adb}
 conf=${FUNEOS_FLASH_CONF:-$HOME/.config/funeos/flash.conf}
@@ -38,7 +38,7 @@ usage: player/dev/flash.sh plan BOARD
        player/dev/flash.sh place-k BOARD
        player/dev/flash.sh first BOARD TWIN IMG DESCRIBE
        player/dev/flash.sh tar BOARD DESCRIBE
-BOARD is v1 or r1. IMG is a path on the build host, DESCRIBE the version it carries.
+BOARD is a row of player/board/boards.txt with a flash_rest. IMG is a path on the build host, DESCRIBE the version it carries.
 The build host, its tmp dir, the data store, the build host tree this tree is synced to before fw.sh info and the stock
 unpack linked as its work/ come from ~/.config/funeos/flash.conf (flash_cmd, flash_host, flash_tmp, flash_data,
 flash_tree, flash_stock; FUNEOS_FLASH_CONF names another file) or the FUNEOS_FLASH_* variables.
@@ -296,8 +296,7 @@ promo() {
         say "promote: last start '$st', healthy $(fact healthy), up $(ago) s: no"
         bad=1
     fi
-    rest=off
-    [[ $board == r1 ]] && rest=nocpufreq
+    rest=$board_flash_rest
     f=$(fact devflags)
     f=${f%% }
     if [[ $(fact devbin) == no && ( -z $f || $f == "$rest" ) ]]; then
@@ -715,7 +714,7 @@ cmd_tar() {
 v=${1:-}
 board=${2:-}
 what="flash.sh $v"
-[[ $board == v1 || $board == r1 ]] || usage
+[[ -n $board ]] && board_facts "$board" 2> /dev/null && [[ $board_flash_rest != - ]] || usage
 [[ $owner =~ ^[A-Za-z0-9._-]+$ ]] || { echo "flash.sh: bad FUNEOS_DEVLOCK_OWNER '$owner'" >&2; exit 2; }
 case $v in
     plan) (($# == 2)) || usage; cmd_plan ;;

@@ -33,14 +33,28 @@ step kernel/fetch.sh
 step player/bt/build.sh all
 step player/mtp/build.sh all
 step kernel/build.sh all
-step env BOARD=v1 player/build.sh mips
-step env BOARD=v1 player/build.sh host
-step build/v1/fw.sh all
-step env BOARD=r1 player/build.sh mips
-step env BOARD=r1 player/build.sh host
-step build/r1/fw.sh all
-step player/dev/mapkeep.sh --class image player/out/v1/mips
-step player/dev/mapkeep.sh --class image player/out/r1/mips
-sha256sum "$repo/work/out/v1.upt" | tee "$repo/v1.upt.sha256"
-sha256sum "$repo/work/out/r1.upt" | tee "$repo/r1.upt.sha256"
-echo "release-build: $version rev $rev, $repo/work/out/v1.upt and r1.upt"
+. "$repo/player/dev/boards.sh"
+boards=() upts=()
+for b in $(board_names); do
+    board_facts "$b" || die "player/board/boards.txt row $b"
+    [[ $board_image != - && $board_legs != halted ]] || continue
+    "$repo/build/lib/facts.sh" "$b" || die "build/lib/facts.sh $b failed"
+    [[ $("$repo/build/lib/trait.sh" "$b" kUpdateKind) == V1Ota ]] || continue
+    boards+=("$b")
+    upts+=("$("$repo/build/lib/trait.sh" "$b" kUpdateFile)")
+done
+((${#boards[@]})) || die "no release board in player/board/boards.txt"
+for b in "${boards[@]}"; do
+    board_facts "$b"
+    step env BOARD="$b" player/build.sh "$board_arch"
+    step env BOARD="$b" player/build.sh host
+    step "$board_image/fw.sh" all
+done
+for b in "${boards[@]}"; do
+    board_facts "$b"
+    step player/dev/mapkeep.sh --class image "$board_outdir/$board_arch"
+done
+for u in "${upts[@]}"; do
+    sha256sum "$repo/work/out/$u" | tee "$repo/$u.sha256"
+done
+echo "release-build: $version rev $rev, ${upts[*]/#/$repo/work/out/}"

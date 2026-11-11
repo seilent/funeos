@@ -3,7 +3,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-. "$here/boardid.sh"
+. "$here/boards.sh"
 serial=${ANDROID_SERIAL:-}
 owner=${FUNEOS_DEVLOCK_OWNER:-drainlog}
 dev=/data/funeos/dev
@@ -27,12 +27,14 @@ case $cmd in
 esac
 [[ $owner =~ ^[A-Za-z0-9._-]+$ ]] || { echo "drainlog.sh: bad FUNEOS_DEVLOCK_OWNER '$owner'" >&2; exit 2; }
 
+board_facts v1 && pre=${board_serials[*]} && board_facts ap80 && pre+=" ${board_serials[*]}" || exit 1
+
 list() {
     if [[ $1 == local ]]; then
         adb devices -l < /dev/null 2>/dev/null
     else
         ssh -o ConnectTimeout=5 "$remote" adb devices -l < /dev/null 2>/dev/null
-    fi | awk -v want="$serial" -v at="$1" '$2 == "device" && (want == "" ? $1 ~ /^(fune_v1|funeos_v1|ingenic)_/ || $1 == "0123456789ABCDEF" : $1 == want || (want ~ /^usb:/ && index(" " $0 " ", " " want " "))) {print at, want == "" ? $1 : want}'
+    fi | awk -v want="$serial" -v at="$1" -v pre="$pre" 'function ours(s, i, n, p) { n = split(pre, p, " "); for (i = 1; i <= n; i++) if (index(s, p[i]) == 1) return 1; return 0 } $2 == "device" && (want == "" ? ours($1) : $1 == want || (want ~ /^usb:/ && index(" " $0 " ", " " want " "))) {print at, want == "" ? $1 : want}'
 }
 mapfile -t found < <(list local || true; [[ -z $remote ]] || list remote || true)
 ((${#found[@]} == 1)) || { echo "drainlog.sh: want one device on this host${remote:+ or $remote}, found ${#found[@]}: ${found[*]}" >&2; exit 1; }
@@ -48,7 +50,9 @@ a() {
 }
 D() { a shell "$@" | tr -d '\r'; }
 id=$(D "$boardid" | head -n 1)
-[[ $serial == 0123456789ABCDEF || $id == v1 ]] || { echo "drainlog.sh: $serial on $at is board '$id', not a v1 or the AP80" >&2; exit 1; }
+board_facts ap80 && board_ours "$serial" && want=ap80 || want=v1
+board_facts "$want" || exit 1
+[[ $id == "$board_idname" ]] || { echo "drainlog.sh: $serial on $at is board '$id', not the $want" >&2; exit 1; }
 
 locked=0
 cleanup() {

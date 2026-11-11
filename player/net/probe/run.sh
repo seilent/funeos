@@ -12,11 +12,7 @@ play=${FUNEOS_PLAYER_OUT:-$repo/player/out}/v1/audio/v1/mips/funeos-play
 flac=${FUNEOS_WIFI_FLAC:-$repo/bench/out/a96.flac}
 lock=/tmp/funeos-devlock
 me=${FUNEOS_DEVLOCK_OWNER:-wifiprobe}
-. "$repo/player/dev/boardid.sh"
-
-serial() {
-    adb devices -l | awk '$1 ~ /^(fune_v1|funeos_v1|ingenic)_/ && $2 == "device" {print $1; exit}'
-}
+. "$repo/player/dev/boards.sh"
 
 take() {
     if mkdir "$lock" 2> /dev/null; then
@@ -75,10 +71,8 @@ probe() {
 }
 
 take
-S=${ANDROID_SERIAL:-$(serial)}
-[[ -n $S ]] || { echo "no V1 on adb" >&2; exit 1; }
-id=$(a shell "$boardid" | tr -d '\r' | head -n 1)
-[[ $id == v1 ]] || { echo "$S is board '$id', not a V1" >&2; exit 1; }
+board_find v1 || exit 1
+S=$board_unit
 mkdir -p "$bench"
 case ${1:-} in
     push) push ;;

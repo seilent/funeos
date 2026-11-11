@@ -13,11 +13,10 @@ die() {
 [[ $# == 4 ]] || { echo "usage: fw-sign.sh TAG BOARD MIRROR_A MIRROR_B" >&2; exit 2; }
 tag=$1 board=$2 a=$(cd "$3" && pwd) b=$(cd "$4" && pwd)
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "$tag is not an exact vX.Y.Z tag"
-case $board in
-    v1 | r1 | a105) name=$board.upt ;;
-    ap80) name=update.upt ;;
-    *) die "board $board, want v1, r1, a105 or ap80" ;;
-esac
+. "$repo/player/dev/boards.sh"
+board_facts "$board" 2> /dev/null && "$repo/build/lib/facts.sh" "$board" >&2 &&
+    name=$("$repo/build/lib/trait.sh" "$board" kUpdateFile) && [[ -n $name ]] ||
+    die "board $board, want a board of player/board/boards.txt with an update file"
 [[ $a != "$b" ]] || die "the two mirrors are one dir"
 seq=$("$repo/build/sign/fwseq.sh" "$tag")
 [[ $seq != 0 ]] || die "$tag gives no seq"
@@ -89,8 +88,7 @@ read -r kid point < <(python3 "$repo/build/sign/fwstate.py" pub --key "$key")
 sig=$img.sig
 python3 "$repo/build/sign/fwstate.py" sign --key "$key" --board "$board" --version "$tag" --seq "$seq" --image "$img" \
     --out "$sig"
-fwsig=${FUNEOS_FWSIG:-$a/player/out/$board/host/funeos-fwsig}
-[[ $board != ap80 ]] || fwsig=${FUNEOS_FWSIG:-$a/player/out/host/funeos-fwsig}
+fwsig=${FUNEOS_FWSIG:-$a/$board_outdir/host/funeos-fwsig}
 "$fwsig" "$img" "$sig" "$seq" || die "$fwsig refuses $sig"
 cp "$sig" "$b/work/out/$name.sig"
 ss=$(sha256sum < "$sig" | cut -c1-64)

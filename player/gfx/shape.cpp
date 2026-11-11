@@ -373,25 +373,97 @@ bool Fonts::blend_puts(Canvas& c, uint32_t rgb, int a)
         if (g)
             u = {std::min(u.x0, p.x), std::min(u.y0, p.y), std::max(u.x1, p.x + g->w), std::max(u.y1, p.y + g->h)};
     }
-    u = u.intersect(c.clip());
+    Rect clip = c.clip();
+    u = u.intersect(clip);
     if (u.empty())
         return all;
-    int mw = u.x1 - u.x0, mh = u.y1 - u.y0;
-    prof::Scope pu(prof::GlyphUnion);
-    mask_.assign((size_t)mw * mh, 0);
-    for (size_t k = 0; k < run_puts_.size(); k++) {
-        const Glyph* g = run_glyphs_[k];
-        if (!g)
-            continue;
-        const Put& p = run_puts_[k];
-        for (int y = std::max(p.y, u.y0); y < std::min(p.y + g->h, u.y1); y++)
-            for (int x = std::max(p.x, u.x0); x < std::min(p.x + g->w, u.x1); x++) {
-                uint8_t& m = mask_[LiveL::index(mw, mh, x - u.x0, y - u.y0)];
-                m = union8(m, g->rot[LiveL::index(g->w, g->h, x - p.x, y - p.y)]);
+#ifndef FD_ALSA
+    if (puts_)
+        for (size_t k = 0; k < run_puts_.size(); k++)
+            if (const Glyph* g = run_glyphs_[k])
+                puts_->push_back({run_puts_[k].x, run_puts_[k].y, g->w, g->h, g->rot.data()});
+#endif
+    auto add = [&](const Put& p, const Glyph& g, Rect s) {
+        int mw = s.x1 - s.x0, mh = s.y1 - s.y0;
+        for (int y = std::max(p.y, s.y0); y < std::min(p.y + g.h, s.y1); y++)
+            for (int x = std::max(p.x, s.x0); x < std::min(p.x + g.w, s.x1); x++) {
+                uint8_t& m = mask_[LiveL::index(mw, mh, x - s.x0, y - s.y0)];
+                m = union8(m, g.rot[LiveL::index(g.w, g.h, x - p.x, y - p.y)]);
             }
+    };
+    size_t n = run_puts_.size();
+    if (!sets_) {
+        prof::Scope pu(prof::GlyphUnion);
+        mask_.assign((size_t)(u.x1 - u.x0) * (u.y1 - u.y0), 0);
+        for (size_t k = 0; k < n; k++)
+            if (run_glyphs_[k])
+                add(run_puts_[k], *run_glyphs_[k], u);
+        prof::Scope pb(prof::GlyphBlend);
+        c.coverage(mask_.data(), u.x1 - u.x0, u.y1 - u.y0, u.x0, u.y0, rgb, a);
+        return all;
     }
-    prof::Scope pb(prof::GlyphBlend);
-    c.coverage(mask_.data(), mw, mh, u.x0, u.y0, rgb, a);
+    auto box = [&](size_t k) {
+        const Put& p = run_puts_[k];
+        const Glyph* g = run_glyphs_[k];
+        return g ? Rect{p.x, p.y, p.x + g->w, p.y + g->h}.intersect(clip) : Rect{};
+    };
+    run_sets_.resize(2 * n);
+    int* up = run_sets_.data();
+    int* ord = up + n;
+    size_t shown = 0;
+    for (size_t k = 0; k < n; k++) {
+        up[k] = (int)k;
+        if (!box(k).empty())
+            ord[shown++] = (int)k;
+    }
+    std::sort(ord, ord + shown, [&](int i, int j) { return box((size_t)i).x0 < box((size_t)j).x0; });
+    auto find = [&](int k) {
+        while (up[k] != k)
+            k = up[k] = up[up[k]];
+        return k;
+    };
+    for (size_t i = 0; i < shown; i++) {
+        Rect bi = box((size_t)ord[i]);
+        for (size_t j = i + 1; j < shown; j++) {
+            Rect bj = box((size_t)ord[j]);
+            if (bj.x0 >= bi.x1)
+                break;
+            if (bj.y0 < bi.y1 && bi.y0 < bj.y1) {
+                int ri = find(ord[i]), rj = find(ord[j]);
+                if (ri != rj)
+                    up[std::max(ri, rj)] = std::min(ri, rj);
+            }
+        }
+    }
+    int* joined = ord;
+    std::fill_n(joined, n, 0);
+    for (size_t k = 0; k < n; k++)
+        if (up[k] != (int)k)
+            joined[find((int)k)] = 1;
+    for (size_t k = 0; k < n; k++) {
+        const Glyph* g = run_glyphs_[k];
+        Rect s = box(k);
+        if (up[k] != (int)k || s.empty())
+            continue;
+        if (!joined[k]) {
+            straight_++;
+            prof::Scope pb(prof::GlyphBlend);
+            c.coverage(g->rot.data(), g->w, g->h, run_puts_[k].x, run_puts_[k].y, rgb, a);
+            continue;
+        }
+        prof::Scope pu(prof::GlyphUnion);
+        for (size_t j = k + 1; j < n; j++)
+            if (find((int)j) == (int)k)
+                s = s.unite(box(j));
+        mask_.assign((size_t)(s.x1 - s.x0) * (s.y1 - s.y0), 0);
+        for (size_t j = k; j < n; j++)
+            if (find((int)j) == (int)k) {
+                set_glyphs_++;
+                add(run_puts_[j], *run_glyphs_[j], s);
+            }
+        prof::Scope pb(prof::GlyphBlend);
+        c.coverage(mask_.data(), s.x1 - s.x0, s.y1 - s.y0, s.x0, s.y0, rgb, a);
+    }
     return all;
 }
 

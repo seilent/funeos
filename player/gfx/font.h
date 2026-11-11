@@ -220,12 +220,21 @@ public:
         Rect clip;
     };
     void record_draws(std::vector<DrawRec>* out) { draws_ = out; }
+    struct PutRec {
+        int x, y, w, h;
+        const uint8_t* cov;
+    };
+    void record_puts(std::vector<PutRec>* out) { puts_ = out; }
 #endif
     void set_text_runs(bool on) { runs_ = on; }
+    void set_glyph_sets(bool on) { sets_ = on; }
+    uint32_t straight_glyphs() const { return straight_; }
+    uint32_t set_glyphs() const { return set_glyphs_; }
 
 private:
 #ifndef FD_ALSA
     std::vector<DrawRec>* draws_ = nullptr;
+    std::vector<PutRec>* puts_ = nullptr;
 #endif
     struct Face {
         std::string path;
@@ -387,7 +396,9 @@ private:
     size_t lru_bytes_ = 0, lru_high_ = 0;
     std::vector<Put> run_puts_;
     std::vector<const Glyph*> run_glyphs_;
-    bool runs_ = false;
+    std::vector<int> run_sets_;
+    bool runs_ = false, sets_ = true;
+    uint32_t straight_ = 0, set_glyphs_ = 0;
     std::vector<uint8_t> mask_;
 };
 

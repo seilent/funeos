@@ -3316,7 +3316,43 @@ void band565(Blend565& k, uint16_t* d, const uint16_t* s, int n, int sx, int lw)
 }
 
 template <class F, class L>
-void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, int dx, int a)
+PaneExtent pane_extent(const SurfaceT<F, L>& layer, int y, typename F::T g)
+{
+    using T = typename F::T;
+    if constexpr (std::is_same_v<L, Rot>) {
+        (void)y;
+        (void)g;
+        return {0, (uint16_t)layer.w};
+    } else {
+        const T* p = layer.row(y);
+        int x0 = 0, x1 = layer.w;
+        if constexpr (std::is_same_v<T, uint16_t>) {
+            uint32_t gw = (uint32_t)g * 0x10001u;
+            if (x0 < x1 && ((uintptr_t)p & 2) && p[0] == g)
+                x0 = 1;
+            if (!((uintptr_t)(p + x0) & 2))
+                while (x0 + 1 < x1 && *(const PixPair*)(p + x0) == gw)
+                    x0 += 2;
+        }
+        while (x0 < x1 && p[x0] == g)
+            x0++;
+        if constexpr (std::is_same_v<T, uint16_t>) {
+            uint32_t gw = (uint32_t)g * 0x10001u;
+            if (x1 > x0 && ((uintptr_t)(p + x1) & 2) && p[x1 - 1] == g)
+                x1--;
+            if (!((uintptr_t)(p + x1) & 2))
+                while (x1 - 2 >= x0 && *(const PixPair*)(p + x1 - 2) == gw)
+                    x1 -= 2;
+        }
+        while (x1 > x0 && p[x1 - 1] == g)
+            x1--;
+        return {(uint16_t)x0, (uint16_t)x1};
+    }
+}
+
+template <class F, class L>
+void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, int dx, int a,
+                const typename F::T* g, const PaneExtent* ext)
 {
     prof::Scope ps(prof::BlendBand);
     b = b.intersect(dst.rect());
@@ -3420,7 +3456,9 @@ void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect b, 
                                           const SurfaceT<F, L>&, Rect);                                               \
     template void mix_scaled<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const SurfaceT<F, L>&, int, fx, int, \
                                    int, bool);                                                                        \
-    template void blend_band<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, Rect, int, int);                   \
+    template void blend_band<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, Rect, int, int, const F::T*,         \
+                                   const PaneExtent*);                                                                \
+    template PaneExtent pane_extent<F, L>(const SurfaceT<F, L>&, int, F::T);                                          \
     template void scrim_shifted_rows<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const SurfaceT<F, L>&,       \
                                            uint32_t, int, Rect, int, int, int, int, const PageShift<F, L>&);          \
     template void scrim_coverage_rows<F, L>(const SurfaceT<F, L>&, const SurfaceT<F, L>&, const SurfaceT<F, L>&,      \

@@ -1805,6 +1805,11 @@ bool SettingsPage::animating(int64_t now) const
 
 bool SettingsPage::idle(int64_t now) const { return !scroll_.moving() && !down_ && !animating(now); }
 
+bool SettingsPage::still(int64_t now) const
+{
+    return !scroll_.moving() && !animating(now) && !glow_.live(now) && !back_glow_.live(now);
+}
+
 bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
 {
     const SRow& r = rows_[(size_t)i];

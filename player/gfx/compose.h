@@ -233,7 +233,13 @@ void mix_scaled(const SurfaceT<F, L>& page, const SurfaceT<F, L>& q, const Surfa
 template <class F = LiveF, class L = LiveL>
 void mix(const SurfaceT<F, L>& under, const SurfaceT<F, L>& over, const SurfaceT<F, L>& dst, int a256,
          bool motion = false);
+struct PaneExtent {
+    uint16_t x0 = 0, x1 = 0;
+};
 template <class F = LiveF, class L = LiveL>
-void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect band, int dx, int a256);
+void blend_band(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect band, int dx, int a256,
+                const typename F::T* ground = nullptr, const PaneExtent* ext = nullptr);
+template <class F = LiveF, class L = LiveL>
+PaneExtent pane_extent(const SurfaceT<F, L>& layer, int y, typename F::T ground);
 
 }

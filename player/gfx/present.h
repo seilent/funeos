@@ -401,6 +401,7 @@ public:
     void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid);
     const uint32_t* now(int slot, int* stride, bool other, Rect* owed, uint32_t* version) const;
     bool held(int slot, uint32_t layer, uint32_t version) const;
+    int64_t owed_px(int slot, uint32_t layer, uint32_t version, int rows) const;
     bool whole(int slot, uint32_t layer) const;
     int rows(int slot, uint32_t layer, uint32_t version) const;
     bool resolve(GlFrameCmd& c);

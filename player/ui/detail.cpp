@@ -186,6 +186,12 @@ bool DetailPage::idle(int64_t now) const
     return !p.moving() && !p.animating(now) && !p.pressed() && !touch_down_;
 }
 
+bool DetailPage::still(int64_t now) const
+{
+    const ListView& p = pane();
+    return !p.moving() && !p.animating(now) && !p.glow_live(now);
+}
+
 bool DetailPage::held(int64_t now, HeldRows* out) const
 {
     const ListView& p = pane();

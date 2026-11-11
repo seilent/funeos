@@ -123,6 +123,13 @@ struct Lower {
     GlFrameCmd& c;
     GlStale stale;
     GlLowered r = GlLowered::Ok;
+    GlMiss miss;
+
+    void fail(GlLowered v, int at, const Op& o, uint8_t why)
+    {
+        r = v;
+        miss = GlMiss{at, o.id, o.layer, why};
+    }
 
     GlDraw* add()
     {
@@ -294,7 +301,7 @@ struct Lower {
                     const Op& q = ro.ops[k];
                     if (q.kind == OpKind::Paint || q.kind == OpKind::Group || q.kind == OpKind::End ||
                         (q.kind == OpKind::Quad && q.layer == 0)) {
-                        r = GlLowered::Missing;
+                        fail(GlLowered::Missing, i, q, 1);
                         return;
                     }
                     leaf(i, i, q, gm, dx, dy, ga, oc, sclip);
@@ -325,7 +332,7 @@ struct Lower {
             const Rect* rs = nullptr;
             int nr = 0;
             if (!fs.rects(o.layer, rs, nr)) {
-                r = GlLowered::Missing;
+                fail(GlLowered::Missing, from, o, 2);
                 return;
             }
             Rect rr = shifted(o.src, dx, dy);
@@ -373,11 +380,11 @@ struct Lower {
         }
         GlSrc src;
         if (!s.source(o, src)) {
-            r = GlLowered::Missing;
+            fail(GlLowered::Missing, from, o, 3);
             return;
         }
         if (src.hold) {
-            r = GlLowered::Hold;
+            fail(GlLowered::Hold, from, o, 4);
             return;
         }
         if (src.stale)
@@ -407,7 +414,7 @@ struct Lower {
             if (sub.x1 <= sub.x0 || sub.y1 <= sub.y0)
                 return;
             if (src.rows >= 0 && sub.y1 > src.ty + src.rows) {
-                r = GlLowered::Hold;
+                fail(GlLowered::Hold, from, o, 5);
                 return;
             }
             mat3_mul(gm, qf, fw);
@@ -475,7 +482,8 @@ void gl_quad(const double* fwd, const GlSrc& s, const GlRect& sub, float* m)
     gl_homography(m, h, kPortraitW, kPortraitH);
 }
 
-GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out, GlStale* stale)
+GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out, GlStale* stale,
+                   GlMiss* miss)
 {
     out = GlFrameCmd{};
     out.ground = f.ground & 0xFFFFFF;
@@ -487,6 +495,8 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
     l.range(0, f.n, kId, 0, 0, (int)kGlAlphaOne, kNoClip, kScreen);
     if (stale)
         *stale = l.stale;
+    if (miss)
+        *miss = l.miss;
     return l.r;
 }
 

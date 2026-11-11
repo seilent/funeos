@@ -1,0 +1,83 @@
+#pragma once
+#include <cstdint>
+
+#include "../gfx/present.h"
+#include "frame.h"
+
+namespace fd {
+
+#ifdef FD_GL
+static_assert(board::kBackend == board::BackendKind::Gl, "an FD_GL board draws through the gl backend");
+#else
+static_assert(board::kBackend == board::BackendKind::Cpu, "a board without FD_GL draws through the cpu backend");
+#endif
+
+enum class Shown : uint8_t { None, Cpu, Gpu, Held };
+
+struct FrameHooks {
+    virtual ~FrameHooks() = default;
+    virtual void cpu() {}
+    virtual int gpu(Presenter&) { return 1; }
+    virtual bool begin(const Frame&, Presenter&) { return false; }
+    virtual bool draw(const Frame&, Presenter&, int64_t, Rect&) { return false; }
+    virtual void bind(const Frame&, Presenter&) {}
+    virtual int warm(uint16_t*, int) { return 0; }
+    virtual void after(Presenter&, int64_t&) {}
+};
+
+struct ShowOpts {
+    bool commit = false;
+    Rect extra, overlap;
+    bool cpu_run_uploads = true;
+    bool cpu = false, land = false;
+    uint32_t probe = 0;
+    uint64_t seq = 0;
+};
+
+class CpuBackend {
+public:
+    Frame& next() { return fr_[fi_ ^ 1]; }
+    const Frame& next() const { return fr_[fi_ ^ 1]; }
+    const Frame& base() const { return fr_[fi_]; }
+    Rect diff(const Frame& f, const FrameSources& src, Rect extra, Rect overlap);
+    Rect cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h);
+    void shown(Frame& f, bool commit, Rect drawn);
+    void direct(Rect r) { pend_ = pend_.unite(r); }
+    void full_redraw() { pend_ = kScreen; }
+    Shown show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
+    static constexpr bool after() { return false; }
+    void lost() {}
+    FrameScratch& scratch() { return sc_; }
+    const FrameScratch& scratch() const { return sc_; }
+    bool ok() const { return ok_; }
+    int parts(const Rect*& r) const
+    {
+        r = parts_;
+        return nparts_;
+    }
+
+private:
+    static constexpr int kParts = 4;
+    void split(DamageList& l, Rect overlap);
+
+    Frame fr_[2];
+    int fi_ = 0;
+    Rect pend_;
+    FrameScratch sc_;
+    bool ok_ = true;
+    Rect parts_[kParts];
+    int nparts_ = 0;
+};
+
+#ifdef FD_GL
+class GlBackend;
+using Backend = GlBackend;
+#else
+using Backend = CpuBackend;
+#endif
+
+}
+
+#ifdef FD_GL
+#include "glbackend.h"
+#endif

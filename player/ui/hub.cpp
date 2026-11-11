@@ -1387,6 +1387,13 @@ bool Hub::idle(int64_t now) const
            !chrome_.moving(now);
 }
 
+bool Hub::still(int64_t now) const
+{
+    const ListView& pane = panes_[pivot_];
+    return !pane.moving() && !pane.animating(now) && !pane.glow_live(now) && !motion_.active(now) &&
+           !chrome_.moving(now);
+}
+
 void Hub::sections(bool avail[kSectionCount]) const
 {
     for (int i = 0; i < kSectionCount; i++)

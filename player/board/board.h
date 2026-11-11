@@ -12,6 +12,7 @@
 #include "a105.h"
 #define FD_PREFETCH 1
 #define FD_DRM 1
+#define FD_GL 1
 #elif defined(FD_BOARD_PB)
 #include "pb.h"
 #define FD_DRM 1

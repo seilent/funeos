@@ -26,10 +26,16 @@ enum class GlLowered { Ok, Cap, Missing, Flatten, Paint, Hold };
 
 using GlStale = std::bitset<Frame::kOps>;
 
+struct GlMiss {
+    int op = -1;
+    uint16_t id = 0, layer = 0;
+    uint8_t why = 0;
+};
+
 GlRect gl_sub(const Op& o, const GlSrc& s);
 void gl_quad(const double* fwd, const GlSrc& s, const GlRect& sub, float* m);
 GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out,
-                   GlStale* stale = nullptr);
+                   GlStale* stale = nullptr, GlMiss* miss = nullptr);
 void gl_mark_stale(Frame& f, const GlStale& stale);
 
 }

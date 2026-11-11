@@ -1,0 +1,103 @@
+#include "backend.h"
+
+namespace fd {
+
+namespace {
+
+bool whole(Rect r)
+{
+    r = r.intersect(kScreen);
+    return r.x0 == 0 && r.y0 == 0 && r.x1 == kPortraitW && r.y1 == kPortraitH;
+}
+
+}
+
+Rect CpuBackend::diff(const Frame& f, const FrameSources& src, Rect extra, Rect overlap)
+{
+    DamageList l;
+    Rect d = frame_damage(base(), f, src, sc_, &l).unite(pend_).unite(extra);
+    if (!d.intersect(overlap).empty())
+        d = d.unite(overlap);
+    l.add(pend_);
+    l.add(extra);
+    split(l, overlap);
+    return d.intersect(kScreen);
+}
+
+void CpuBackend::split(DamageList& l, Rect overlap)
+{
+    nparts_ = 0;
+    for (int i = 0; i < l.n && !overlap.empty(); i++)
+        if (!l.r[i].intersect(overlap).empty()) {
+            l.add(overlap);
+            break;
+        }
+    if (l.whole)
+        return;
+    Rect m[DamageList::kMax];
+    int n = 0;
+    for (int i = 0; i < l.n; i++) {
+        Rect u = l.r[i];
+        for (int j = 0; j < n;) {
+            if (u.y0 < m[j].y1 && m[j].y0 < u.y1) {
+                u = u.unite(m[j]);
+                m[j] = m[--n];
+                j = 0;
+            } else {
+                j++;
+            }
+        }
+        m[n++] = u;
+    }
+    if (n < 2 || n > kParts)
+        return;
+    for (int i = 0; i < n; i++)
+        parts_[i] = m[i];
+    nparts_ = n;
+}
+
+Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h)
+{
+    bool part = !(f.flags & kFrameFull) && !f.damage.empty() && !whole(f.damage);
+    if (!h.begin(f, p)) {
+        if (part)
+            p.begin_cover(f.damage);
+        else
+            p.begin_full();
+    }
+    h.cpu();
+    Rect drawn;
+    if (h.draw(f, p, now, drawn))
+        return drawn;
+    Canvas c(p.draw_target());
+    if (part)
+        c.set_clip(f.damage);
+    ok_ = frame_draw(f, c, src, sc_);
+    return part ? f.damage : kScreen;
+}
+
+void CpuBackend::shown(Frame& f, bool commit, Rect drawn)
+{
+    nparts_ = 0;
+    if (!commit) {
+        pend_ = pend_.unite(drawn);
+        return;
+    }
+    if (&f != &next())
+        next() = f;
+    fi_ ^= 1;
+    pend_ = {};
+}
+
+Shown CpuBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o)
+{
+    if (o.commit) {
+        f.damage = diff(f, src, o.extra, o.overlap);
+        if (f.damage.empty())
+            return Shown::None;
+    }
+    shown(f, o.commit, cpu(f, src, p, now, h));
+    return Shown::Cpu;
+}
+
+}

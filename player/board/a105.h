@@ -79,6 +79,7 @@ constexpr int kGainDefault = 3;
 constexpr bool kPanNearMove = true;
 constexpr bool kMipPan = true;
 constexpr bool kWarpPrefetch = true;
+constexpr BackendKind kBackend = BackendKind::Gl;
 constexpr bool kCpuBoost = true;
 constexpr bool kBoostMovesOnly = false;
 constexpr bool kUiRt = false;

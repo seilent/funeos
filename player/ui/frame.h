@@ -261,7 +261,7 @@ struct FrameScratch {
     std::vector<TurnCol> ahead, rest, solid, leave_walk, leave_cur, part_base;
     std::vector<uint8_t> leave_idx;
     PartRows part_rows;
-    bool hoist = true, zero_pairs = true, leave_copy = true;
+    bool hoist = true, zero_pairs = true, leave_copy = false, leave_land = true;
     Xform ahead_xf;
     int ahead_w = 0, ahead_h = 0;
     std::vector<ColSpan> skip;

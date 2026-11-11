@@ -14,6 +14,8 @@
 #include <deque>
 #include <drm/drm_mode.h>
 #include <memory>
+#include <type_traits>
+#include <utility>
 
 #include "drm.h"
 #include "glclient.h"
@@ -379,6 +381,59 @@ struct GpuStats {
 
 enum class GpuPost { Posted, Skip, Gone, Mixed, Unready };
 
+struct SlotBuf {
+    uint32_t id = 0;
+    uint32_t* px = nullptr;
+    int stride = 0, w = 0, h = 0;
+};
+
+struct SlotDamage {
+    const void* ctx = nullptr;
+    bool (*span)(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect& out) = nullptr;
+};
+
+class SlotTable {
+public:
+    void open(const std::vector<GpuSlotSize>& sizes, const std::vector<SlotBuf>& bufs);
+    void clear() { slots_.clear(); }
+    bool write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
+               const SlotDamage* d = nullptr);
+    void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid);
+    const uint32_t* now(int slot, int* stride, bool other, Rect* owed, uint32_t* version) const;
+    bool held(int slot, uint32_t layer, uint32_t version) const;
+    bool whole(int slot, uint32_t layer) const;
+    int rows(int slot, uint32_t layer, uint32_t version) const;
+    bool resolve(GlFrameCmd& c);
+    void commit(uint32_t seq, GlFrameCmd& c);
+    void redirty(const uint32_t* ids, size_t n);
+#ifndef FD_ALSA
+    bool buf(uint32_t id, uint32_t& layer, uint32_t& version) const;
+#endif
+    uint32_t skips() const { return skips_; }
+    uint64_t upload() const { return upload_; }
+
+private:
+    struct Rec : SlotBuf {
+        uint32_t last = 0;
+        bool dirty = false, whole = false;
+        uint32_t layer = 0, version = 0;
+        int rows = 0;
+        Rect owed;
+    };
+    struct Slot {
+        Rec b[2];
+        int n = 2, cur = -1, writing = -1, band = -1;
+        bool both = false;
+        uint32_t wlayer = 0, wversion = 0;
+        Rect wbase[2];
+    };
+
+    std::vector<Slot> slots_;
+    Rec* used_[kGlMaxDraws][kGlSrcs] = {};
+    uint32_t skips_ = 0;
+    uint64_t upload_ = 0;
+};
+
 enum class GpuLand { Wait, Shown, Gone };
 
 enum class FirstPath : uint8_t { None, Flip, Crtc };
@@ -478,6 +533,8 @@ public:
     uint32_t gpu_posted_seq() const;
     GpuLand gpu_land(uint32_t seq) const;
     uint32_t gpu_lost_gen() const { return lost_gen_.load(std::memory_order_acquire); }
+    uint32_t gpu_done_seq() const { return gdone_.load(std::memory_order_acquire); }
+    SlotTable& gpu_table() { return slots_; }
 #ifndef FD_ALSA
     void gpu_keep_posted(bool on) { keep_posted_ = on; }
     bool gpu_posted(GlFrameCmd& out) const;
@@ -497,18 +554,13 @@ private:
         uint64_t size = 0;
         uint32_t* px = nullptr;
         int fd = -1, w = 0, h = 0;
-        uint32_t id = 0, last = 0;
-        bool dirty = false, whole = false, opaque = false;
-        uint32_t layer = 0, version = 0;
-        int rows = 0;
-        Rect owed;
+        uint32_t id = 0;
+        bool opaque = false;
     };
     enum class GState { Free, Gpu, Ready, Flipping, Shown };
-    struct Slot {
+    struct PoolSlot {
         Buf b[2];
-        int n = 2, cur = -1, writing = -1, band = -1;
-        bool both = false;
-        uint32_t wlayer = 0, wversion = 0;
+        int n = 2;
     };
 
     bool drm_attach(const std::string& spec, int fd, DrmIoctl io, DrmMap map, bool own);
@@ -516,9 +568,8 @@ private:
     bool drm_buffer(Buf& b, int w, int h, bool scanout, bool prime);
     void drm_free(Buf& b);
     Buf& drm_buf(int i) { return i < 2 ? buf_[i] : gbuf_[i - 2]; }
-    void gpu_redirty(const GlFrameCmd& c);
-    Buf* gpu_slot_buf(uint32_t id);
     void gpu_bump();
+    void gpu_done_store();
     void gpu_mixed(const char* what);
     int drm_page(int b, uint32_t seq);
     int drm_crtc(int b, uint32_t seq);
@@ -571,7 +622,10 @@ private:
     int64_t vbl_ns_ = 0;
     Rect thist_[8];
     int64_t gpost_[3] = {}, gready_[3] = {}, flip_gpu_ns_ = -1, flip_ready_ns_ = -1, flip_post_ns_ = -1;
-    std::vector<Slot> slots_;
+    std::vector<PoolSlot> pool_;
+    SlotTable slots_;
+    std::vector<uint32_t> dropped_;
+    std::atomic<uint32_t> gdone_{0};
     std::unique_ptr<GlClient> gl_;
     std::atomic<GlClient*> glp_{nullptr};
     int retry_buf_ = 1;
@@ -620,6 +674,29 @@ private:
     std::atomic<bool> deaf_{false};
     std::atomic<uint32_t> pans_{0}, missed_{0}, busy_{0}, stale_{0}, failed_{0}, blind_{0};
 };
+
+template <class P>
+constexpr bool kGpuSet =
+    std::is_same_v<decltype(std::declval<P&>().gpu_open(std::declval<const GlConfig&>(),
+                                                        std::declval<const std::vector<GpuSlotSize>&>(), true, true)),
+                   void> &&
+    std::is_same_v<decltype(std::declval<P&>().gpu_depth(0)), void> &&
+    std::is_same_v<decltype(std::declval<const P&>().gpu_due(int64_t{})), int64_t> &&
+    std::is_same_v<decltype(std::declval<const P&>().gpu_up()), bool> &&
+    std::is_same_v<decltype(std::declval<const P&>().gpu_off()), bool> &&
+    std::is_same_v<decltype(std::declval<const P&>().gpu_after()), bool> &&
+    std::is_same_v<decltype(std::declval<P&>().gpu_files()), void> &&
+    std::is_same_v<decltype(std::declval<P&>().gpu_retry(int64_t{}, true)), void> &&
+    std::is_same_v<decltype(std::declval<const P&>().gpu_retry_at(true)), int64_t> &&
+    std::is_same_v<decltype(std::declval<P&>().gpu_present(std::declval<const GlFrameCmd&>())), GpuPost> &&
+    std::is_same_v<decltype(std::declval<const P&>().gpu_posted_seq()), uint32_t> &&
+    std::is_same_v<decltype(std::declval<const P&>().gpu_land(uint32_t{})), GpuLand> &&
+    std::is_same_v<decltype(std::declval<const P&>().gpu_lost_gen()), uint32_t> &&
+    std::is_same_v<decltype(std::declval<const P&>().gpu_stats()), GpuStats> &&
+    std::is_same_v<decltype(std::declval<const P&>().gpu_fails()), int> &&
+    std::is_same_v<decltype(std::declval<const P&>().gpu_done_seq()), uint32_t>;
+
+static_assert(kGpuSet<DrmPresenter>, "the drm presenter keeps the gpu device set");
 
 #if defined(FD_BOARD_A105) || defined(FD_BOARD_PBREC)
 static_assert(board::kDisplay == board::Display::Drm, "this board presents through drm");

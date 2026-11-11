@@ -2944,7 +2944,7 @@ bool Saver::lane_in(const Lane& l, int64_t now) const
 {
     if (l.skip || now < scene_at_)
         return false;
-    if (t < l.t0 || t < lane_on(l) || t >= l.out + ms(tok::motion_saverWhoosh))
+    if (now < l.t0 || now < lane_on(l) || now >= l.out + ms(tok::motion_saverWhoosh))
         return false;
     if (l.spec->off && (hiding() ? std::min(now, hide_at_) : now) >= scene_at_ + secs_ms(l.spec->off))
         return false;
@@ -3027,13 +3027,13 @@ Saver::Pt Saver::pen(int i, int64_t now) const
     return has(i) ? pen_of(lanes_[(size_t)i], now) : Pt{kNoPen, kNoPen};
 }
 
-int64_t Saver::step_at(const Lane& l, int64_t wall) const
+int64_t Saver::step_at(const Lane& l, int64_t now) const
 {
     if (l.skip)
         return -1;
     if (now < l.t0)
         return l.t0;
-    if (!lane_in(l, wall))
+    if (!lane_in(l, now))
         return -1;
     int64_t v = std::abs(to_px(l.spec->speed)), len = step_len(l.spec->angle);
     if (v <= 0)
@@ -3066,7 +3066,7 @@ int64_t Saver::step_at(const Lane& l, int64_t wall) const
     return at <= eo ? l.t0 + at : first_after(eo, end);
 }
 
-int Saver::alpha(const Lane& l, int64_t wall) const
+int Saver::alpha(const Lane& l, int64_t now) const
 {
     fx a = kOne;
     int64_t e = std::max<int64_t>(now - l.t0, 0);
@@ -3454,7 +3454,7 @@ void Saver::want(Lane& l, int64_t now)
         next = now;
     fx shift = 0;
     int64_t dur = 0;
-    bool late = entry(l, shift, dur) && t >= lane_on(l) - ahead && t < l.t0 + dur;
+    bool late = entry(l, shift, dur) && now >= lane_on(l) - ahead && now < l.t0 + dur;
     bool soon = now < lane_on(l) && now >= lane_on(l) - kLeadMs;
     int64_t on = lane_on(l);
     const int64_t times[] = {now, now + ahead, next, next + ahead, l.t0 + dur, on, on + ahead};

@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 #include "../lib/treepass.h"
 
@@ -18,6 +19,8 @@ struct FatTreeOpts {
     bool utf8 = false;
     std::string fs;
     std::string* why_at = nullptr;
+    std::vector<std::string> subs;
+    std::function<bool(const std::string& name, bool dir, int depth, bool& enter, bool& untimed)> rule;
     std::function<void()> on_dir;
     std::function<void(const std::string& path, bool dir, uint64_t size, uint32_t stamp)> on_entry;
     std::function<void(uint64_t bytes, int64_t ms, uint64_t used)> on_bitmap;

@@ -1,6 +1,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <linux/fs.h>
 #include <string>
@@ -9,6 +10,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../lib/artstore.h"
 #include "../sys/fat.h"
 #include "../sys/fatdir.h"
 
@@ -16,7 +18,8 @@ int main(int argc, char** argv)
 {
     const char* list_path = nullptr;
     const char* sync_dir = nullptr;
-    bool utf8 = false, args = argc >= 2;
+    std::vector<std::string> subs;
+    bool utf8 = false, art = false, args = argc >= 2;
     for (int i = 2; args && i < argc; i++)
         if (strcmp(argv[i], "--list") == 0 && i + 1 < argc)
             list_path = argv[++i];
@@ -24,18 +27,34 @@ int main(int argc, char** argv)
             sync_dir = argv[++i];
         else if (strcmp(argv[i], "--utf8") == 0)
             utf8 = true;
+        else if (strcmp(argv[i], "--sub") == 0 && i + 1 < argc)
+            for (std::string all = argv[++i];;) {
+                size_t c = all.find(',');
+                subs.push_back(all.substr(0, c));
+                args = args && !subs.back().empty();
+                if (c == std::string::npos)
+                    break;
+                all = all.substr(c + 1);
+            }
+        else if (strcmp(argv[i], "--rule") == 0 && i + 1 < argc && strcmp(argv[++i], "art") == 0)
+            art = true;
         else
             args = false;
     if (!args) {
-        fprintf(stderr, "usage: funeos-fatls DEVICE [--sync DIR] [--utf8] [--list FILE]\n");
+        fprintf(stderr, "usage: funeos-fatls DEVICE [--sync DIR] [--utf8] [--sub P[,P]] [--rule art] [--list FILE]\n");
         return 64;
     }
+    long long sync_ms = -1;
     if (sync_dir) {
+        timespec t0, t1;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
         int dfd = open(sync_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
         bool synced = dfd >= 0 && syncfs(dfd) == 0;
         int err = errno;
         if (dfd >= 0)
             close(dfd);
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        sync_ms = (t1.tv_sec - t0.tv_sec) * 1000LL + (t1.tv_nsec - t0.tv_nsec) / 1000000;
         if (!synced) {
             fprintf(stderr, "funeos-fatls: syncfs %s: %s\n", sync_dir, strerror(err));
             return 1;
@@ -57,6 +76,9 @@ int main(int argc, char** argv)
     fd::FatTreeOpts o;
     o.utf8 = utf8;
     o.why_at = &at;
+    o.subs = subs;
+    if (art)
+        o.rule = fd::art_tree_rule;
     o.on_bitmap = [&bitmap](uint64_t bytes, int64_t ms, uint64_t used) {
         bitmap = ", bitmap " + std::to_string(bytes) + " bytes in " + std::to_string(ms) + " ms, " +
                  std::to_string(used) + " set";
@@ -90,19 +112,19 @@ int main(int argc, char** argv)
         std::vector<std::string> rel(p.dirs.size());
         for (size_t i = 0; i < p.dirs.size(); i++) {
             const fd::TreeDir& d = p.dirs[i];
-            if (d.parent != ~0u)
-                rel[i] = rel[d.parent].empty() ? d.name : rel[d.parent] + "/" + d.name;
-            fprintf(list, "d\t%s\t%016llx\t%016llx\n", d.parent == ~0u ? "." : rel[i].c_str(),
+            rel[i] = d.parent == ~0u || rel[d.parent].empty() ? d.name : rel[d.parent] + "/" + d.name;
+            fprintf(list, "d\t%s\t%016llx\t%016llx\n", rel[i].empty() ? "." : rel[i].c_str(),
                     (unsigned long long)d.digest, (unsigned long long)d.names);
         }
         fclose(list);
     }
     close(fd);
+    std::string sync = sync_ms < 0 ? "" : ", sync " + std::to_string(sync_ms) + " ms";
     printf("FATLS %s dirs %zu files %llu entries %llu after a free slot %llu read %llu kB in %lld ms, root at %llu, "
-           "cluster %llu%s%s%s%s%s\n",
+           "cluster %llu%s%s%s%s%s%s\n",
            ok ? "done" : "failed", p.dirs.size(), (unsigned long long)p.files, (unsigned long long)p.entries,
            (unsigned long long)p.after_zero, (unsigned long long)(p.read_bytes >> 10), (long long)p.ms,
-           (unsigned long long)root, (unsigned long long)cluster, bitmap.c_str(), ok ? "" : ", ",
+           (unsigned long long)root, (unsigned long long)cluster, sync.c_str(), bitmap.c_str(), ok ? "" : ", ",
            ok ? "" : p.why.c_str(), ok || !walked ? "" : " in /", ok || !walked ? "" : at.c_str());
     return ok ? 0 : 1;
 }

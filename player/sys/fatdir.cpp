@@ -1,6 +1,8 @@
 #include "fatdir.h"
 
+#include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <ctime>
 #include <fcntl.h>
@@ -53,6 +55,65 @@ void put_utf8(std::string& out, uint32_t c)
         out += (char)(0x80 | (c >> 6 & 0x3F));
         out += (char)(0x80 | (c & 0x3F));
     }
+}
+
+bool fold_eq(const std::string& a, const std::string& b)
+{
+    if (a.size() != b.size())
+        return false;
+    for (size_t i = 0; i < a.size(); i++) {
+        char x = a[i], y = b[i];
+        if ((x >= 'A' && x <= 'Z' ? x + 32 : x) != (y >= 'A' && y <= 'Z' ? y + 32 : y))
+            return false;
+    }
+    return true;
+}
+
+bool sub_part(const std::string& c)
+{
+    if (c.empty() || c == "." || c == ".." || c.back() == '.')
+        return false;
+    for (char x : c)
+        if (!(x >= 'a' && x <= 'z') && !(x >= 'A' && x <= 'Z') && !(x >= '0' && x <= '9') && x != '.' && x != '_' &&
+            x != '-')
+            return false;
+    return true;
+}
+
+bool sub_list(const std::vector<std::string>& subs)
+{
+    for (const std::string& s : subs) {
+        for (size_t a = 0; a <= s.size();) {
+            size_t b = std::min(s.find('/', a), s.size());
+            if (!sub_part(s.substr(a, b - a)))
+                return false;
+            a = b + 1;
+        }
+        for (const std::string& t : subs)
+            if (&t != &s && (t == s || t.compare(0, s.size() + 1, s + "/") == 0))
+                return false;
+    }
+    return true;
+}
+
+struct Way {
+    std::string part;
+    std::vector<std::string> rest;
+};
+
+std::vector<Way> ways_of(const std::vector<std::string>& want)
+{
+    std::vector<Way> out;
+    for (const std::string& w : want) {
+        size_t s = w.find('/');
+        std::string part = w.substr(0, s);
+        auto it = std::find_if(out.begin(), out.end(), [&](const Way& x) { return x.part == part; });
+        if (it == out.end())
+            it = out.insert(out.end(), Way{part, {}});
+        if (s != std::string::npos)
+            it->rest.push_back(w.substr(s + 1));
+    }
+    return out;
 }
 
 struct PassReader : FatReader {
@@ -113,6 +174,8 @@ struct Pending {
     uint32_t cluster, parent;
     int depth;
     std::string rel, name;
+    bool root = false;
+    std::vector<std::string> want;
 };
 
 class Walker {
@@ -124,8 +187,10 @@ public:
 
     bool run()
     {
+        if (!sub_list(o_.subs))
+            return fail("sub");
         std::vector<Pending> stack;
-        stack.push_back({g_.bits == 32 ? g_.root_cluster : 0, ~0u, 0, "", ""});
+        stack.push_back({g_.bits == 32 ? g_.root_cluster : 0, ~0u, 0, "", "", true, o_.subs});
         while (!stack.empty()) {
             if (cancel_ && cancel_->load())
                 return fail("cancelled");
@@ -135,11 +200,12 @@ public:
             stack.pop_back();
             if (p.depth > kTreeDepth)
                 return fail("depth");
+            bool way = !p.want.empty();
             TreeDir d;
             d.key = tree_path_key(p.rel);
-            if (!keys_.insert(d.key).second)
+            if (!way && !keys_.insert(d.key).second)
                 return fail("duplicate");
-            if (!read_dir(p.cluster, p.parent == ~0u && g_.bits != 32))
+            if (!read_dir(p.cluster, p.root && g_.bits != 32))
                 return false;
             std::vector<Pending> subs;
             d.parent = p.parent;
@@ -147,7 +213,8 @@ public:
             uint32_t self = (uint32_t)out_.dirs.size();
             if (!parse(p, self, d, subs))
                 return false;
-            out_.dirs.push_back(std::move(d));
+            if (!way)
+                out_.dirs.push_back(std::move(d));
             for (auto it = subs.rbegin(); it != subs.rend(); ++it)
                 stack.push_back(std::move(*it));
         }
@@ -227,10 +294,63 @@ private:
         return true;
     }
 
+    std::string short_name(const uint8_t* e) const
+    {
+        std::string name;
+        size_t keep = 0;
+        for (int i = 0; i < 8 && e[i]; i++) {
+            uint8_t c = i == 0 && e[0] == 0x05 ? 0xE5 : e[i];
+            name += (char)((e[12] & 0x08) && c >= 'A' && c <= 'Z' ? c + 32 : c);
+            if (c != ' ')
+                keep = name.size();
+        }
+        name.resize(keep);
+        name += '.';
+        for (int i = 8; i < 11 && e[i]; i++) {
+            name += (char)((e[12] & 0x10) && e[i] >= 'A' && e[i] <= 'Z' ? e[i] + 32 : e[i]);
+            if (e[i] != ' ')
+                keep = name.size();
+        }
+        name.resize(keep);
+        return name;
+    }
+
+    uint32_t first(const uint8_t* e) const
+    {
+        return (uint32_t)le16(e + 26) | (g_.bits == 32 ? (uint32_t)le16(e + 20) << 16 : 0);
+    }
+
+    struct Cand {
+        std::string name, alias;
+        bool dir;
+        uint32_t cluster;
+    };
+
+    bool find(const Pending& p, const std::vector<Cand>& cands, std::vector<Pending>& subs)
+    {
+        for (Way& w : ways_of(p.want)) {
+            const Cand* hit = nullptr;
+            int n = 0;
+            for (const Cand& c : cands)
+                if (fold_eq(c.name, w.part) || fold_eq(c.alias, w.part)) {
+                    hit = &c;
+                    n++;
+                }
+            if (!n)
+                continue;
+            if (n > 1 || (hit->name != w.part && hit->alias != w.part) || !hit->dir)
+                return fail("sub");
+            subs.push_back({hit->cluster, ~0u, 0, w.part, w.part, false, std::move(w.rest)});
+        }
+        return true;
+    }
+
     bool parse(const Pending& p, uint32_t self, TreeDir& d, std::vector<Pending>& subs)
     {
         std::string sum;
         std::vector<std::string> names;
+        std::vector<Cand> cands;
+        bool way = !p.want.empty();
         std::vector<const uint8_t*> slots;
         uint16_t name16[260];
         int expect = 0, total = 0;
@@ -290,26 +410,26 @@ private:
                     put_utf8(name, c);
                 }
             } else {
-                size_t keep = 0;
-                for (int i = 0; i < 8 && e[i]; i++) {
-                    uint8_t c = i == 0 && e[0] == 0x05 ? 0xE5 : e[i];
-                    name += (char)((e[12] & 0x08) && c >= 'A' && c <= 'Z' ? c + 32 : c);
-                    if (c != ' ')
-                        keep = name.size();
-                }
-                name.resize(keep);
-                name += '.';
-                for (int i = 8; i < 11 && e[i]; i++) {
-                    name += (char)((e[12] & 0x10) && e[i] >= 'A' && e[i] <= 'Z' ? e[i] + 32 : e[i]);
-                    if (e[i] != ' ')
-                        keep = name.size();
-                }
-                name.resize(keep);
+                name = short_name(e);
             }
             bool dir = attr & 0x10;
+            if (way) {
+                cands.push_back({lfn ? name : std::string(), short_name(e), dir, first(e)});
+                reset();
+                continue;
+            }
             if (name.empty() || name[0] == '.') {
                 reset();
                 continue;
+            }
+            bool enter = dir, untimed = false;
+            if (o_.rule) {
+                enter = false;
+                if (!o_.rule(name, dir, p.depth, enter, untimed)) {
+                    reset();
+                    continue;
+                }
+                enter = enter && dir;
             }
             uint8_t ent[32];
             memcpy(ent, e, 32);
@@ -317,6 +437,10 @@ private:
             if (dir) {
                 memset(ent + 22, 0, 4);
                 memset(ent + 28, 0, 4);
+            }
+            if (untimed) {
+                memset(ent + 13, 0, 5);
+                memset(ent + 22, 0, 4);
             }
             sum += dir ? 'd' : 'f';
             if (lfn)
@@ -330,12 +454,12 @@ private:
             if (o_.on_entry)
                 o_.on_entry(rel, dir, le32(e + 28), (uint32_t)le16(e + 24) << 16 | le16(e + 22));
             names.push_back(name);
-            if (dir) {
-                uint32_t cl = (uint32_t)le16(e + 26) | (g_.bits == 32 ? (uint32_t)le16(e + 20) << 16 : 0);
-                subs.push_back({cl, self, p.depth + 1, rel, name});
-            }
+            if (enter)
+                subs.push_back({first(e), self, p.depth + 1, rel, name});
             reset();
         }
+        if (way)
+            return find(p, cands, subs);
         d.digest = hash64(sum);
         d.names = tree_names_hash(std::move(names));
         return true;
@@ -380,6 +504,9 @@ struct ExPending {
     uint8_t flags;
     uint64_t size, alloc;
     std::string rel, name;
+    bool root = false;
+    std::vector<std::string> want;
+    std::string base;
 };
 
 class ExfatWalker {
@@ -392,23 +519,26 @@ public:
 
     bool run()
     {
+        if (!sub_list(o_.subs))
+            return fail("sub");
         std::vector<ExPending> stack;
-        stack.push_back({g_.root_cluster, ~0u, 0, 0, 0, 0, "", ""});
+        stack.push_back({g_.root_cluster, ~0u, 0, 0, 0, 0, "", "", true, o_.subs});
         while (!stack.empty()) {
             ExPending p = std::move(stack.back());
             stack.pop_back();
-            at_ = p.rel;
+            at_ = p.base.empty() ? p.rel : p.base + "/" + p.rel;
             if (cancel_ && cancel_->load())
                 return fail("cancelled");
             if (o_.on_dir)
                 o_.on_dir();
             if (p.depth > kTreeDepth)
                 return fail("depth");
+            bool way = !p.want.empty();
             TreeDir d;
             d.key = tree_path_key(p.rel);
-            if (!keys_.insert(d.key).second)
+            if (!way && !keys_.insert(d.key).second)
                 return fail("duplicate");
-            if (!extent(p) || (p.parent == ~0u && !tables()) || !marked())
+            if (!extent(p) || (p.root && !tables()) || !marked())
                 return false;
             std::vector<ExPending> subs;
             d.parent = p.parent;
@@ -416,7 +546,8 @@ public:
             uint32_t self = (uint32_t)out_.dirs.size();
             if (!parse(p, self, d, subs))
                 return false;
-            out_.dirs.push_back(std::move(d));
+            if (!way)
+                out_.dirs.push_back(std::move(d));
             for (auto it = subs.rbegin(); it != subs.rend(); ++it)
                 stack.push_back(std::move(*it));
         }
@@ -474,7 +605,7 @@ private:
         run_.clear();
         contig_ = false;
         uint64_t cs = g_.csize();
-        if (p.parent == ~0u) {
+        if (p.root) {
             for (uint32_t c = p.cluster;;) {
                 if (!g_.in_heap(c))
                     return fail("cluster");
@@ -618,7 +749,40 @@ private:
         table_ = "U";
         table_.append((const char*)e, 32);
         table_.append((const char*)t.data(), t.size());
+        if (o_.subs.empty())
+            return true;
+        if (!upcase(t, le32(e + 4)))
+            return fail("upcase");
+        char hex[17];
+        snprintf(hex, sizeof hex, "%016llx",
+                 (unsigned long long)hash64(std::string_view((const char*)t.data(), t.size())));
+        out_.env += std::string("\nupcase ") + hex;
         return true;
+    }
+
+    bool upcase(const std::vector<uint8_t>& t, uint32_t want)
+    {
+        up_.resize(0x10000);
+        for (uint32_t i = 0; i < 0x10000; i++)
+            up_[i] = (uint16_t)i;
+        uint32_t index = 0, sum = 0;
+        bool skip = false;
+        for (size_t i = 0; i + 1 < t.size() && index <= 0xFFFF; i += 2) {
+            sum = (sum & 1 ? 0x80000000u : 0) + (sum >> 1) + t[i];
+            sum = (sum & 1 ? 0x80000000u : 0) + (sum >> 1) + t[i + 1];
+            uint16_t uni = le16(&t[i]);
+            if (skip) {
+                index += uni;
+                skip = false;
+            } else if (uni == index) {
+                index++;
+            } else if (uni == 0xFFFF) {
+                skip = true;
+            } else {
+                up_[index++] = uni;
+            }
+        }
+        return index >= 0xFFFF && sum == want;
     }
 
     bool marked()
@@ -643,13 +807,59 @@ private:
         return true;
     }
 
+    struct Cand {
+        std::vector<uint16_t> units;
+        std::string name;
+        bool dir;
+        uint32_t cluster;
+        uint8_t flags;
+        uint64_t size, alloc;
+        uint16_t hash;
+    };
+
+    bool find(const ExPending& p, const std::vector<Cand>& cands, std::vector<ExPending>& subs)
+    {
+        for (Way& w : ways_of(p.want)) {
+            std::vector<uint16_t> up;
+            uint16_t hash = 0;
+            for (char c : w.part) {
+                uint16_t x = up_[(uint8_t)c];
+                up.push_back(x);
+                for (uint8_t b : {(uint8_t)x, (uint8_t)(x >> 8)})
+                    hash = (uint16_t)((hash & 1 ? 0x8000 : 0) + (hash >> 1) + b);
+            }
+            const Cand* hit = nullptr;
+            int n = 0;
+            for (const Cand& c : cands) {
+                bool same = c.units.size() == up.size();
+                for (size_t i = 0; same && i < up.size(); i++)
+                    same = up_[c.units[i]] == up[i];
+                if (same) {
+                    hit = &c;
+                    n++;
+                }
+            }
+            if (!n)
+                continue;
+            if (n > 1 || hit->name != w.part || !hit->dir || hit->hash != hash)
+                return fail("sub");
+            bool leaf = w.rest.empty();
+            std::string rel = leaf || p.rel.empty() ? w.part : p.rel + "/" + w.part;
+            subs.push_back({hit->cluster, ~0u, 0, hit->flags, hit->size, hit->alloc, rel, w.part, false,
+                            std::move(w.rest), leaf ? p.rel : ""});
+        }
+        return true;
+    }
+
     bool parse(const ExPending& p, uint32_t self, TreeDir& d, std::vector<ExPending>& subs)
     {
         std::string sum, name;
         std::vector<std::string> names;
+        std::vector<Cand> cands;
+        bool way = !p.want.empty();
         uint16_t u[255];
         uint64_t cs = g_.csize();
-        if (p.parent == ~0u)
+        if (p.root && !way)
             sum = table_;
         for (uint64_t at = 0;; at += 32) {
             int h = have(at + 32);
@@ -703,14 +913,30 @@ private:
                 return fail("cluster");
             if (valid >> 63 || (valid + cs - 1) / cs > used_)
                 return fail("size");
+            if (way) {
+                cands.push_back({std::vector<uint16_t>(u, u + len), name, dir, le32(s + 20), s[1], valid, le64(s + 24),
+                                 le16(s + 4)});
+                continue;
+            }
             if (name[0] == '.')
                 continue;
+            bool enter = dir, untimed = false;
+            if (o_.rule) {
+                enter = false;
+                if (!o_.rule(name, dir, p.depth, enter, untimed))
+                    continue;
+                enter = enter && dir;
+            }
             std::string set((const char*)e, 32 * (size_t)(k + 1));
             set[2] = set[3] = set[24] = 0;
             memset(&set[16], 0, 4);
             if (dir) {
                 memset(&set[12], 0, 4);
                 set[21] = set[23] = 0;
+            }
+            if (untimed) {
+                memset(&set[8], 0, 8);
+                memset(&set[20], 0, 4);
             }
             sum += dir ? 'D' : 'F';
             sum += set;
@@ -720,9 +946,12 @@ private:
             if (o_.on_entry)
                 o_.on_entry(rel, dir, valid, le32(e + 12));
             names.push_back(name);
-            if (dir)
-                subs.push_back({le32(s + 20), self, p.depth + 1, s[1], valid, le64(s + 24), rel, name});
+            if (enter)
+                subs.push_back(
+                    {le32(s + 20), self, p.depth + 1, s[1], valid, le64(s + 24), rel, name, false, {}, p.base});
         }
+        if (way)
+            return find(p, cands, subs);
         d.digest = hash64(sum);
         d.names = tree_names_hash(std::move(names));
         return true;
@@ -736,6 +965,7 @@ private:
     std::vector<uint8_t> buf_, fat_, bmpb_;
     std::vector<uint32_t> run_;
     std::string table_;
+    std::vector<uint16_t> up_;
     uint64_t fat_at_ = ~0ull, count_ = 0, bmp_off_ = 0, bmp_len_ = 0, bmp_at_ = ~0ull, used_ = 0;
     uint32_t first_ = 0;
     bool contig_ = false;

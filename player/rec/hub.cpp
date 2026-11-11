@@ -1517,8 +1517,9 @@ bool HubPage::animating(int64_t now) const
         return black_;
     return dirty_ || moving(now) || (over_ && (closing_ || menu_.animating(now))) || toast_.moving(now) ||
            !mix_.done(now) || !sub_mix_.done(now) || ends(now) || motion_.active(now) || chrome_.moving(now) ||
-           glow_.moving(now) || (flash_until_ >= 0 && now >= flash_until_) || scroll_.moving() ||
-           sub_scroll_.moving() || drag_ || pmove_.live() || (band_at(now) >= 0 && band_at(now) <= now);
+           (frame_at_ >= 0 && (motion_.active(frame_at_) || chrome_.moving(frame_at_))) || glow_.moving(now) ||
+           (flash_until_ >= 0 && now >= flash_until_) || scroll_.moving() || sub_scroll_.moving() || drag_ ||
+           pmove_.live() || (band_at(now) >= 0 && band_at(now) <= now);
 }
 
 int64_t HubPage::wake_at(int64_t now) const

@@ -501,11 +501,17 @@ int collection_base(int top, const TextStyle& name)
     return top + px(tok::rowTextInset) + fx_round(fx_mul(tok::capHeight, fx_int(name.px)));
 }
 
+int collection_ring_base(int top, const TextStyle& name)
+{
+    int d = px(tok::rowPlayRing), cap = fx_round(fx_mul(tok::capHeight, fx_int(name.px)));
+    return top + (d + cap + 1) / 2;
+}
+
 int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name)
 {
     int h = px(sz().rowHeight);
     if (r.collection)
-        return collection_base(top, name);
+        return collection_ring_base(top, name);
     if (r.song) {
         int cap = fx_round(fx_mul(tok::capHeight, fx_int(name.px)));
         return top + (px(tok::dividerTileCollection) - cap - px(tok::songSubDrop)) / 2 + cap;
@@ -515,7 +521,10 @@ int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name)
     return top + (h - f.ascent(name.px) - f.descent(name.px)) / 2 + f.ascent(name.px);
 }
 
-int row_thumbs_top(const Row& r, int top) { return collection_base(top, primary_role(r).style()) + px(tok::rowThumbDrop); }
+int row_thumbs_top(const Row& r, int top)
+{
+    return collection_ring_base(top, primary_role(r).style()) + px(tok::rowThumbDrop);
+}
 
 Rect divider_tile(Fonts& f, const Row& r, int top, int* w64)
 {

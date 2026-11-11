@@ -164,7 +164,7 @@ constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/etc/init.d/S05adb";
 constexpr bool kUacFeedback = false;
 constexpr bool kSdManaged = true;
-constexpr MemBudget kMem{GateMode::Total, 268288, 96256, true, 117440512, 9437184, 2359296, 32, 4194304, 1048576, 262144,
+constexpr MemBudget kMem{GateMode::Total, 268288, 96256, true, 134217728, 9437184, 2359296, 32, 4194304, 1048576, 262144,
                          268435456, 3937428, 791700, 3979560};
 constexpr bool kArtAhead = false;
 constexpr long kAheadFloorKb = 9728;

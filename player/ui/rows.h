@@ -209,6 +209,7 @@ private:
 
 int row_title_x64(Fonts& f, const Row& r, bool ring);
 int collection_base(int top, const TextStyle& name);
+int collection_ring_base(int top, const TextStyle& name);
 int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name);
 int row_thumbs_top(const Row& r, int top);
 Rect divider_tile(Fonts& f, const Row& r, int top, int* w64 = nullptr);

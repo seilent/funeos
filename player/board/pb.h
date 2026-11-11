@@ -154,7 +154,7 @@ constexpr bool kAdbToggle = false;
 constexpr const char* kAdbScript = "";
 constexpr bool kUacFeedback = false;
 constexpr bool kSdManaged = false;
-constexpr MemBudget kMem{GateMode::Total, 268288, 96256, true, 77594624, 9437184, 2359296, 32, 4194304, 1048576, 262144,
+constexpr MemBudget kMem{GateMode::Total, 268288, 96256, true, 87031808, 9437184, 2359296, 32, 4194304, 1048576, 262144,
                          0, 3937428, 791700, 3008636};
 constexpr bool kArtAhead = false;
 constexpr long kAheadFloorKb = 9728;

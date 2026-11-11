@@ -431,9 +431,9 @@ rowCollection 55 u
 rowPlayRing 33 u
 rowPlayRingX 26 u
 rowCollectionTextX 44.5 u
-rowThumb 20 u
+rowThumb 12.6 u
 rowThumbGap 2 u
-rowThumbDrop 16 u
+rowThumbDrop 5.9 u
 rowCountDrop 2.6 u
 dividerTileCollection 51 u
 dividerTile 36 u

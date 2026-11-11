@@ -51,19 +51,19 @@ static_assert(kArtArena == 4234924 && kBtArtArena == 1089196, "art arenas");
 static_assert(kArtArena == 4u << 20 && kBtArtArena == 1u << 20, "art arenas");
 #endif
 #ifdef FD_BOARD_R1
-static_assert(kThumbSizes[0] == 232 && kThumbSizes[1] == 148 && kThumbSizes[4] == 40 && kThumbSizes[5] == 130,
+static_assert(kThumbSizes[0] == 232 && kThumbSizes[1] == 148 && kThumbSizes[4] == 25 && kThumbSizes[5] == 130,
               "thumbnail sizes");
 #elif defined(FD_BOARD_V1)
-static_assert(kThumbSizes[0] == 116 && kThumbSizes[1] == 74 && kThumbSizes[4] == 20 && kThumbSizes[5] == 65,
+static_assert(kThumbSizes[0] == 116 && kThumbSizes[1] == 74 && kThumbSizes[4] == 13 && kThumbSizes[5] == 65,
               "thumbnail sizes");
 #elif defined(FD_BOARD_A105)
-static_assert(kThumbSizes[0] == 348 && kThumbSizes[1] == 222 && kThumbSizes[4] == 60 && kThumbSizes[5] == 195,
+static_assert(kThumbSizes[0] == 348 && kThumbSizes[1] == 222 && kThumbSizes[4] == 38 && kThumbSizes[5] == 195,
               "thumbnail sizes");
 #elif defined(FD_BOARD_PB)
-static_assert(kThumbSizes[0] == 232 && kThumbSizes[1] == 154 && kThumbSizes[4] == 40 && kThumbSizes[5] == 120,
+static_assert(kThumbSizes[0] == 261 && kThumbSizes[1] == 167 && kThumbSizes[4] == 28 && kThumbSizes[5] == 146,
               "thumbnail sizes");
 #else
-static_assert(kThumbSizes[0] == 174 && kThumbSizes[1] == 116 && kThumbSizes[4] == 30 && kThumbSizes[5] == 98,
+static_assert(kThumbSizes[0] == 174 && kThumbSizes[1] == 116 && kThumbSizes[4] == 19 && kThumbSizes[5] == 98,
               "thumbnail sizes");
 #endif
 

@@ -86,7 +86,7 @@ type.listSongSub.size 12 u
 type.listSongSub.style Regular style
 type.listSongSub.case upper case
 type.listSongSub.alpha 0.6 alpha
-type.detailName.size 11 u
+type.detailName.size 12.9 u
 type.detailName.style Bold style
 type.detailName.case upper case
 type.detailName.alpha 1.0 alpha
@@ -443,7 +443,7 @@ songSubDrop 14.5 u
 rowSong 53.2 u
 detailRow 124 u
 detailNameDrop 15 u
-detailNameBaseline 100.5 u
+detailNameBaseline 96.5 u
 detailRingTop 118.5 u
 detailRing 32 u
 detailRingGap 25 u

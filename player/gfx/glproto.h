@@ -8,7 +8,7 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProto = 4;
+constexpr uint32_t kProto = 5;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -119,8 +119,10 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
         const GlDraw& d = c.draws[i];
         if ((uint32_t)d.op < (uint32_t)GlOp::Fill || (uint32_t)d.op > (uint32_t)GlOp::StripMix ||
             d.alpha > kGlAlphaOne || (d.filter != GlFilter::Nearest && d.filter != GlFilter::Linear) ||
-            (d.blend != GlBlend::Copy && d.blend != GlBlend::Over) || (uint32_t)d.fmt > (uint32_t)GlFmt::Cover ||
+            (d.blend != GlBlend::Copy && d.blend != GlBlend::Over) || (uint32_t)d.fmt > (uint32_t)GlFmt::CoverB ||
             !rect_in(d.clip, t.w, t.h, true))
+            return false;
+        if (gl_lane(d.fmt) >= 0 && d.fmt != GlFmt::Cover && d.op != GlOp::Quad)
             return false;
         int n = gl_srcs(d.op);
         if (d.dirty >> n)
@@ -128,6 +130,11 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
         for (int k = 0; k < kGlSrcs; k++) {
             if (k >= n) {
                 if (d.src[k])
+                    return false;
+                const GlRect& t = gl_tap(d, 0);
+                if (n == 1 && &t != &d.sub[0] &&
+                    (!rect_in(t, info_of(d.src[0]).w, info_of(d.src[0]).h, false) || t.x0 > d.sub[0].x0 ||
+                     t.y0 > d.sub[0].y0 || t.x1 < d.sub[0].x1 || t.y1 < d.sub[0].y1))
                     return false;
                 continue;
             }
@@ -160,9 +167,9 @@ template <class Out> void rebinds(const GlFrameCmd& c, Out out)
         out(first);
 }
 
-static_assert(kProto == 4 && kGlMaxDraws == 96 && sizeof(GlDraw) == 148 && sizeof(Hello) == 16 + kWhy &&
+static_assert(kProto == 5 && kGlMaxDraws == 96 && sizeof(GlDraw) == 148 && sizeof(Hello) == 16 + kWhy &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
                   sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 14248,
-              "the proto 4 wire layout: a layout change needs a kProto bump");
+              "the proto 5 wire layout: a layout change needs a kProto bump");
 
 }

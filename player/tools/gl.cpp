@@ -68,7 +68,8 @@ const char* kFsCover = "precision highp float;\n"
                        "uniform float k;\n"
                        "uniform vec4 c0;\n"
                        "varying highp vec2 v0;\n"
-                       "void main() { float c = texture2D(s0, clamp(v0, c0.xy, c0.zw)).a * a;\n"
+                       "uniform vec4 sel;\n"
+                       "void main() { float c = dot(texture2D(s0, clamp(v0, c0.xy, c0.zw)), sel) * a;\n"
                        "  gl_FragColor = vec4(col.rgb * c, c * k); }\n";
 
 const char* kFsScrim = "precision highp float;\n"
@@ -189,7 +190,7 @@ ssize_t recv_msg(void* m, size_t cap, int* fd)
 
 struct Prog {
     GLuint id = 0;
-    GLint p = -1, m = -1, col = -1, k = -1, a = -1, s0 = -1, s1 = -1, st0 = -1, st1 = -1, c0 = -1, c1 = -1;
+    GLint p = -1, m = -1, col = -1, k = -1, a = -1, s0 = -1, s1 = -1, st0 = -1, st1 = -1, c0 = -1, c1 = -1, sel = -1;
 };
 
 struct Buf {
@@ -253,6 +254,7 @@ Prog make_prog(Gl& gl, const char* fs)
     p.st1 = gl.GetUniformLocation(p.id, "st1");
     p.c0 = gl.GetUniformLocation(p.id, "c0");
     p.c1 = gl.GetUniformLocation(p.id, "c1");
+    p.sel = gl.GetUniformLocation(p.id, "sel");
     if (p.p < 0 || p.m < 0 || p.k < 0)
         init_fail(gp::kErrGl, "program locations");
     gl.UseProgram(p.id);
@@ -349,7 +351,7 @@ const Prog& prog_of(Gpu& g, const GlDraw& d)
             return g.strip;
         return g.tex;
     default:
-        return d.fmt == fd::GlFmt::Cover ? g.cover : g.tex;
+        return fd::gl_lane(d.fmt) >= 0 ? g.cover : g.tex;
     }
 }
 
@@ -378,12 +380,16 @@ void draw(Gpu& g, const GlDraw& d)
         g.gl.Uniform4f(p.col, r * ca * a, gr * ca * a, bl * ca * a, ca * a);
     else if (p.col >= 0)
         g.gl.Uniform4f(p.col, r, gr, bl, ca);
+    if (p.sel >= 0) {
+        int lane = fd::gl_lane(d.fmt);
+        g.gl.Uniform4f(p.sel, lane == 0, lane == 1, lane == 2, lane == 3);
+    }
     GLint f = d.filter == GlFilter::Linear ? GL_LINEAR : GL_NEAREST;
     for (int k = 0; k < fd::gl_srcs(d.op); k++) {
         Buf& b = g.bufs[d.src[k]];
         bind_unit(g, k, b, f);
         sub_rect(g, k ? p.st1 : p.st0, b, d.sub[k]);
-        tap_rect(g, k ? p.c1 : p.c0, b, d.sub[k], d.filter == GlFilter::Linear);
+        tap_rect(g, k ? p.c1 : p.c0, b, fd::gl_tap(d, k), d.filter == GlFilter::Linear);
     }
     blend(g, on);
     g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -459,6 +465,11 @@ void warm(Gpu& g)
             d.fmt = fmt;
             draw(g, d);
         }
+    d.op = GlOp::Quad;
+    for (fd::GlFmt fmt : {fd::GlFmt::CoverR, fd::GlFmt::CoverG, fd::GlFmt::CoverB}) {
+        d.fmt = fmt;
+        draw(g, d);
+    }
     g.bufs.erase(0);
     int f = finish(g);
     if (g.fence && f < 0) {
@@ -544,7 +555,7 @@ void up(Gpu& g)
     for (const Prog* p : {&g.tex, &g.strip, &g.cover, &g.scrim, &g.mix})
         if (p->a < 0 || p->s0 < 0 || p->st0 < 0)
             init_fail(gp::kErrGl, "program locations");
-    if (g.fill.col < 0 || g.cover.col < 0 || g.scrim.col < 0 || g.mix.s1 < 0 || g.mix.st1 < 0)
+    if (g.fill.col < 0 || g.cover.col < 0 || g.cover.sel < 0 || g.scrim.col < 0 || g.mix.s1 < 0 || g.mix.st1 < 0)
         init_fail(gp::kErrGl, "program locations");
     g.gl.UseProgram(0);
     g.gl.ActiveTexture(GL_TEXTURE0);

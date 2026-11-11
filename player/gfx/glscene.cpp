@@ -94,7 +94,7 @@ std::string gls_mismatch(const GlsHead& set, const GlsHead& build)
         return std::string(what) + " " + std::to_string(a) + ", this build " + std::to_string(b);
     };
     bool pair = set.proto == build.proto ||
-                ((set.proto == 2 || set.proto == 3) && build.proto == 4 && set.draw == sizeof(GlDraw));
+                (set.proto >= 2 && set.proto < build.proto && set.draw == sizeof(GlDraw));
     if (!pair)
         return num("proto", set.proto, build.proto);
     if (set.draw != build.draw)

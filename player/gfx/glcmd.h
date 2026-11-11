@@ -10,7 +10,16 @@ enum class GlFilter : uint32_t { Nearest = 0, Linear = 1 };
 
 enum class GlBlend : uint32_t { Copy = 0, Over = 1 };
 
-enum class GlFmt : uint32_t { Opaque = 0, Premul = 1, Cover = 2 };
+enum class GlFmt : uint32_t { Opaque = 0, Premul = 1, Cover = 2, CoverR = 3, CoverG = 4, CoverB = 5 };
+
+constexpr int gl_lane(GlFmt f)
+{
+    return f == GlFmt::Cover ? 3 : f >= GlFmt::CoverR && f <= GlFmt::CoverB ? (int)f - (int)GlFmt::CoverR : -1;
+}
+
+constexpr GlFmt gl_lane_fmt(int lane) { return lane == 3 ? GlFmt::Cover : (GlFmt)((int)GlFmt::CoverR + lane); }
+
+constexpr int gl_lane_byte(int lane) { return lane == 3 ? 3 : 2 - lane; }
 
 constexpr uint32_t kGlAlphaOne = 256;
 constexpr uint32_t kGlMaxDraws = 96;
@@ -46,6 +55,12 @@ struct GlFrameCmd {
 constexpr int gl_srcs(GlOp op)
 {
     return op == GlOp::Fill ? 0 : op == GlOp::StripMix ? 2 : 1;
+}
+
+inline const GlRect& gl_tap(const GlDraw& d, int k)
+{
+    const GlRect& t = d.sub[1];
+    return k == 0 && gl_srcs(d.op) == 1 && t.x0 < t.x1 && t.y0 < t.y1 ? t : d.sub[k];
 }
 
 inline void gl_rect(float* m, float x, float y, float w, float h, float tw, float th)

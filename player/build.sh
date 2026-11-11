@@ -641,6 +641,7 @@ compile() {
     done
     "$here/tools/generic.sh" --set engine --gen "$aout/gen/tube_tables.h" "$here" "$out" "${gi[@]}" "${ei[@]}"
     "$here/tools/nocursor.sh" "$here" "$repo/installer" "$repo/build"
+    "$here/tools/palcheck.sh" "$here"
     mkdir -p "$dir/obj"
     stale "$dir"
     local objs=()
@@ -1214,6 +1215,7 @@ rec_compile() {
     guard
     "$here/tools/generic.sh" "$here" "$out" -I"$cache/inc" -I"$qr_dir"
     "$here/tools/nocursor.sh" "$here" "$repo/installer" "$repo/build"
+    "$here/tools/palcheck.sh" "$here"
     mkdir -p "$ob"
     stale "$dir"
     for c in "$fb_dir"/lib/*.c; do
@@ -1382,6 +1384,7 @@ run_tests() {
     "$here/tests/generic.sh"
     "$here/tests/engine.sh"
     "$here/tests/nocursor.sh"
+    "$here/tests/palcheck.sh"
     "$here/tests/hwname.sh"
     local names t sum list rc n=0 f=0 bad=()
     guard

@@ -508,7 +508,8 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
                     r.accent && (!focus_shown || (r.ring && g)) ? 256 : alpha256(alpha)) && ok;
     c.set_clip(keep);
     if (!r.secondary.empty()) {
-        int sb = top + h - px(sz().rowTextInset) - f.descent(ss.px);
+        int sb = r.collection ? base + px(tok::rowCountDrop) + fx_round(fx_mul(tok::capHeight, fx_int(ss.px)))
+                              : top + h - px(sz().rowTextInset) - f.descent(ss.px);
         fx sa = r.lib_sub ? role::listLibSecondary.alpha : sr.alpha;
         ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sa), Rect{x64 >> 6, top, right, top + h}) && ok;
     }

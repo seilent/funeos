@@ -374,6 +374,7 @@ rowCollectionTextX 44.5 u
 rowThumb 20 u
 rowThumbGap 2 u
 rowThumbDrop 16 u
+rowCountDrop 2.6 u
 dividerTileCollection 51 u
 dividerTile 36 u
 rowRing 20 u

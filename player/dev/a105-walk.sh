@@ -319,7 +319,7 @@ setkey() {
 walk_settings() {
     wk="autoNowPlaying=on saverMode=off screenOffSeconds=0 scrobble=off"
     [ "$PL" = real ] && wk="autoNowPlaying=off saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off"
-    [ "$RT" = motion ] && wk="$wk saverLyricsScene=off saverBlur=off"
+    case $RT in motion | npopen) wk="$wk saverLyricsScene=off saverBlur=off" ;; esac
     for kv in $wk; do
         setkey "$kv"
     done
@@ -1492,6 +1492,74 @@ motion_route() {
     done
 }
 
+npopen_route() {
+    wake
+    keepfb=0
+    home_from_np start
+    shot start home
+    qp_is start rest
+    gpu_wait
+    wait_log "$gl0" "funeos: restored [1-9][0-9]* tracks" 15 ||
+        { say "WALK_STOP npopen: no 'funeos: restored' line with tracks, Now Playing wants a queue"; exit 4; }
+    lg=$gl0
+    noplay start
+    lg=$(logsize)
+    tap 77 275
+    shot t7-home nowplaying
+    noplay t7-home
+    pcm_closed
+    tap 78 73
+    shot t8-home home
+    qp_is t8-home rest
+    noplay t8-home
+    lg=$(logsize)
+    tap 400 "$(row music)"
+    shot t2-hub hub none 0
+    key 4 164 60
+    r1=$t2
+    key 4 164 60
+    say "WALK_TIME double gap $((($(cs "$t0") - $(cs "$r1")) * 10)) ms, want under 350"
+    shot t7-page nowplaying
+    noplay t7-page
+    pcm_closed
+    tap 78 73
+    shot t8-page hub none 0
+    lg=$(logsize)
+    swipe 14 700 434 700 12 35
+    shot t4h home
+    qp_is t4h rest
+    noplay t4h
+    kit swrfd14
+    lg=$(logsize)
+    tap 326 529
+    shot t7-qp nowplaying
+    noplay t7-qp
+    pcm_closed
+    tap 360 998
+    ta=$(up_s)
+    shot t7-back queue
+    noplay t7-back
+    pcm_closed
+    while [ $(($(up_s) - ta)) -lt 10 ]; do
+        sleep 1
+        guard
+    done
+    shot t7-back-idle queue
+    noplay t7-back-idle
+    while [ $(($(up_s) - ta)) -lt 21 ]; do
+        sleep 1
+        guard
+    done
+    shot t7-back-np nowplaying
+    noplay t7-back-np
+    pcm_closed
+    tap 78 73
+    shot t8-qp home
+    qp_is t8-qp front
+    kit swlfd14
+    noplay t8-qp
+}
+
 logged() {
     i=0
     while ! since "$lg" | grep -aq "$1" && [ $i -lt 20 ]; do
@@ -1685,15 +1753,15 @@ if [ "$mode" = restore ]; then
 fi
 [ "$mode" = walk ] || { say "WALK_STOP mode $mode, want walk or restore"; exit 2; }
 case $RT in
-walk | g16 | soak | pans | kill | sim | match | motion) ;;
-*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match or motion"; exit 2 ;;
+walk | g16 | soak | pans | kill | sim | match | motion | npopen) ;;
+*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, motion or npopen"; exit 2 ;;
 esac
 case $PL:$RT in
 null:* | real:soak | real:pans) ;;
 *) say "WALK_STOP WALK_PLAY $PL with route $RT, want null, or real with the soak or pans route"; exit 2 ;;
 esac
 case $RT in
-soak | pans | kill | sim | match | motion)
+soak | pans | kill | sim | match | motion | npopen)
     [ ! -e "$T/gpuhung" ] || { say "WALK_STOP $T/gpuhung is set, the GPU is off for this boot"; exit 5; }
     ;;
 esac
@@ -1702,6 +1770,7 @@ case $RP in
 1 | 2) ;;
 *) say "WALK_STOP WALK_REPS $RP, want 1 or 2"; exit 2 ;;
 esac
+[ "$RT" = npopen ] && [ "$RP" != 1 ] && { say "WALK_STOP WALK_REPS $RP with route npopen, want 1"; exit 2; }
 case $UP:$RT in
 0:* | 1:walk | 1:motion) ;;
 *) say "WALK_STOP WALK_UPPROBE $UP with route $RT, want 0, or 1 with the walk or motion route"; exit 2 ;;
@@ -1728,7 +1797,7 @@ if [ "$K" = 1 ] && [ -z "$B" ]; then
     K=0
 fi
 [ "$K" = 1 ] && [ -z "$ks" ] && { say "WALK_STOP WALK_KEYS=1 and no keys device"; exit 5; }
-[ "$RT" = motion ] && [ "$K" != 1 ] && { say "WALK_STOP the motion route needs the keys: WALK_BIN and WALK_KEYS 1"; exit 5; }
+{ [ "$RT" = motion ] || [ "$RT" = npopen ]; } && [ "$K" != 1 ] && { say "WALK_STOP the $RT route needs the keys: WALK_BIN and WALK_KEYS 1"; exit 5; }
 if [ "$PL" = real ]; then
     [ -n "$ks" ] || { say "WALK_STOP WALK_PLAY=real needs the keys device for the play key"; exit 5; }
     if [ -e "$V/noaudio" ] || [ -e "$V/nullsink" ]; then
@@ -1803,13 +1872,13 @@ elif [ -n "$GL" ]; then
 fi
 if [ -n "${WALK_GL:-}" ] && [ -z "$GL" ]; then
     case $RT in
-    g16 | soak | pans | kill | sim | match | motion)
+    g16 | soak | pans | kill | sim | match | motion | npopen)
         say "WALK_STOP WALK_GL dropped, the $RT route needs the proto 2 helper"
         exit 5
         ;;
     esac
 fi
-[ "$RT" = motion ] && [ "$K" != 1 ] && { say "WALK_STOP keys dropped by the install cap, the motion route needs them"; exit 5; }
+{ [ "$RT" = motion ] || [ "$RT" = npopen ]; } && [ "$K" != 1 ] && { say "WALK_STOP keys dropped by the install cap, the $RT route needs them"; exit 5; }
 case $RT in
 kill | sim)
     : > "$S/gpureset"
@@ -1852,6 +1921,7 @@ kill) kill_route ;;
 sim) sim_route ;;
 match) match_route ;;
 motion) motion_route ;;
+npopen) npopen_route ;;
 *) walk ;;
 esac
 say "WALK_END $n steps"

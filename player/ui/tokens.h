@@ -96,7 +96,7 @@ inline constexpr Token kTokens[] = {
     {"type.listCount.style", "Light", "style", 0},
     {"type.listCount.case", "upper", "case", 0},
     {"type.listCount.alpha", "0.6", "alpha", 39322},
-    {"type.listCollection.size", "18", "u", 1179648},
+    {"type.listCollection.size", "15.7", "u", 1028915},
     {"type.listCollection.style", "Bold", "style", 0},
     {"type.listCollection.case", "upper", "case", 0},
     {"type.listCollection.alpha", "1.0", "alpha", 65536},

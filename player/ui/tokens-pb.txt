@@ -70,7 +70,7 @@ type.listCount.size 11 u
 type.listCount.style Light style
 type.listCount.case upper case
 type.listCount.alpha 0.6 alpha
-type.listCollection.size 18 u
+type.listCollection.size 15.7 u
 type.listCollection.style Bold style
 type.listCollection.case upper case
 type.listCollection.alpha 1.0 alpha

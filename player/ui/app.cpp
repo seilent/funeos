@@ -19602,6 +19602,29 @@ bool App::shot_twin_rest() const
            leave_owed_.empty();
 }
 
+int App::shot_word_views()
+{
+    int n = 0;
+    for (int role : {gl::WordA, gl::WordB}) {
+        const GpuLayer& l = gpu_mv_[role - gl::MvB0];
+        if (!l.painted)
+            continue;
+        if (l.v.blocks)
+            return -1;
+        for (WordSet& w : words_)
+            for (int k = 0; k < 2; k++)
+                for (int level = 0; level < 2; level++)
+                    if (w.ready && word_img(w, k, level) == l.stamp) {
+                        const MipLayer* ml = word_view(w.r[k]);
+                        const MipView& v = level ? ml->l1 : ml->l0;
+                        if (v.v != l.v.v || v.m != l.v.m)
+                            return -1;
+                    }
+        n++;
+    }
+    return n;
+}
+
 void App::shot_home_sub(size_t i, const std::string& s)
 {
     if (i >= items_.size())
@@ -21349,6 +21372,7 @@ void App::gpu_words(const Frame& f)
         GpuLayer& l = gpu_mv_[role - gl::MvB0];
         const MipLayer* ml = word_view(words_[(size_t)u.set].r[u.k]);
         l.v = u.level ? ml->l1 : ml->l0;
+        l.v.blocks = nullptr;
         if (!u.cut.empty())
             l.v.r = l.v.r.intersect(u.level ? Rect{u.cut.x0 >> 1, l.v.r.y0, (u.cut.x1 + 1) >> 1, l.v.r.y1}
                                             : Rect{u.cut.x0, l.v.r.y0, u.cut.x1, l.v.r.y1});
@@ -21426,6 +21450,7 @@ bool App::gpu_word_put(Presenter& p, int set, int k, uint32_t keep, int64_t& bud
         if (gl_pan_geom(word_view(r)->l0).w > gpu_size(role).w)
             return false;
         l.v = word_view(r)->l0;
+        l.v.blocks = nullptr;
         l.opaque = false;
         l.sprite = nullptr;
         l.avail = 1 << 30;

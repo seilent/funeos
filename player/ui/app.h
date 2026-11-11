@@ -992,6 +992,7 @@ public:
     int shot_edge_kept() const { return edge_kept_; }
     bool shot_twin_current() { return !stack_.empty() && twin_current(top(), false); }
     int shot_thumb_key() const { return stack_.empty() ? -1 : thumb_key(top()); }
+    int shot_word_views();
     uint32_t shot_twin_ver() const { return leave_ver_; }
     bool shot_home_warm() const { return warmed_on_ && warmed_gen_ == leave_gen_; }
     void shot_np_twin_flip(int x, int y) { np_twin_.surface().row(y)[x] ^= 0x010101u; }

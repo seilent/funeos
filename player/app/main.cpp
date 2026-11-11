@@ -5082,7 +5082,7 @@ constexpr int kShotWaitMs = 2000;
             pr.saver_blur = true;
             shot_prefs.set(pr, 0);
         }
-        if (how == "photo" && snap)
+        if (snap && std::find(f.begin() + (long)std::min(f.size(), ms_at + 1), f.end(), "photo") != f.end())
             shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
         if (how == "phone") {
             app.force_bt_scope(true);

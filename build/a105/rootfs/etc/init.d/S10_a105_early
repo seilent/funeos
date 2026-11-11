@@ -201,6 +201,11 @@ early() {
     echo "$out" | while IFS= read -r l; do
         [ -n "$l" ] && say "$l"
     done
+    if [ $rc = 11 ]; then
+        : > "$t/funeos.chargewait"
+        say "charger mode with an install record, charge wait"
+        return 1
+    fi
     [ $rc = 10 ] || return 0
     say "update pending, reboot to recovery"
     sync
@@ -249,7 +254,7 @@ wl_boot() {
 
 start() {
     mkdir -m 755 "$t"
-    early
+    early || return 0
     vendor
     answer
     if [ -c "$r/dev/galcore" ] && chown root:gl "$r/dev/galcore" && chmod 660 "$r/dev/galcore"; then

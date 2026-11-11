@@ -20,7 +20,6 @@ constexpr int ms(fx t) { return t >> kFxBits; }
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
 const char* const kRows[] = {"internal storage", "set up storage", "power off"};
-const char* const kHoldRows[] = {"computer backup", "skip backup", "power off"};
 constexpr int kRowCount = 3;
 
 }
@@ -39,24 +38,6 @@ void SetupPage::choose(std::vector<std::string> values, std::vector<std::string>
     mix_.set(kOne);
     over_ = Over::None;
     dirty_ = true;
-}
-
-void SetupPage::hold(const std::string& value)
-{
-    if (form_ != Form::Hold) {
-        form_ = Form::Hold;
-        line_ = "waiting for the computer";
-        focus_ = 0;
-        prev_focus_ = -1;
-        down_ = false;
-        mix_.set(kOne);
-        over_ = next_ = Over::None;
-        dirty_ = true;
-    }
-    if (held_ != value) {
-        held_ = value;
-        dirty_ = true;
-    }
 }
 
 void SetupPage::working(const std::string& line)
@@ -93,8 +74,6 @@ void SetupPage::open_confirm(int64_t now)
 {
     open(Over::Confirm, "erases android data", {"erase and set up", "cancel"}, 1, 0, now);
 }
-
-void SetupPage::open_skip(int64_t now) { open(Over::Skip, "no computer backup", {"skip backup", "cancel"}, 1, 0, now); }
 
 void SetupPage::toast(const std::string& line, const std::string& sub, int64_t now)
 {
@@ -163,9 +142,9 @@ SetupPage::Act SetupPage::accept(int item, int64_t now)
         close(now);
         return Act::None;
     }
-    if (o == Over::Confirm || o == Over::Skip) {
+    if (o == Over::Confirm) {
         close(now);
-        return item != 0 ? Act::None : o == Over::Confirm ? Act::Start : Act::Skip;
+        return item != 0 ? Act::None : Act::Start;
     }
     if (o == Over::Error)
         return item == 0 ? Act::PowerOff : item == 1 ? Act::Fastboot : Act::None;
@@ -183,11 +162,6 @@ SetupPage::Act SetupPage::accept(int item, int64_t now)
 
 SetupPage::Act SetupPage::activate(int row, int64_t now)
 {
-    if (form_ == Form::Hold) {
-        if (row == 1)
-            open_skip(now);
-        return row == 2 ? Act::PowerOff : Act::None;
-    }
     if (row == 0 && !values_.empty())
         open_sheet(now);
     else if (row == 1)
@@ -302,12 +276,9 @@ void SetupPage::draw_page(Canvas& c, int64_t now)
     for (int i = 0; i < kRowCount; i++) {
         fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
         int top = px(tok::contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
-        bool held = form_ == Form::Hold;
-        std::string v = i != 0 ? "" : held ? held_ : pick_ < (int)values_.size() ? values_[(size_t)pick_] : "";
-        std::vector<std::string> words = i != 0 ? std::vector<std::string>{}
-                                         : held  ? std::vector<std::string>{"waiting", "100%"}
-                                                 : values_;
-        draw_settings_row(c, fonts_, sz().settingsItem, held ? kHoldRows[i] : kRows[i], v, top, f, words);
+        std::string v = i != 0 ? "" : pick_ < (int)values_.size() ? values_[(size_t)pick_] : "";
+        std::vector<std::string> words = i != 0 ? std::vector<std::string>{} : values_;
+        draw_settings_row(c, fonts_, sz().settingsItem, kRows[i], v, top, f, words);
     }
 }
 

@@ -9,6 +9,10 @@ say() {
 }
 
 start() {
+    if [ -e "$t/funeos.chargewait" ]; then
+        say "charge wait, no copy"
+        return
+    fi
     if [ -e "$r/data/funeos/dev/nostockcopy" ]; then
         say "dev/nostockcopy, no copy"
         return

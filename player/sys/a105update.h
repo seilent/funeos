@@ -8,10 +8,12 @@
 
 namespace fd {
 
-constexpr uint8_t kArmTriesMin = 5, kUpdBoots = 3;
+constexpr uint8_t kArmTriesMin = 5, kUpdBoots = 3, kInstallTries = 2, kInstallCount = 4;
+constexpr int kInstallLowBattery = 10;
 constexpr const char* kUpdDataDir = "/data/funeos/update";
 constexpr const char* kUpdDataRel = "/funeos/update";
 constexpr const char* kUpdModel = "/data/funeos/model";
+constexpr const char* kInstallState = "funeos.install";
 
 struct UpdEnv {
     std::string misc, sys_block = "/sys/class/block", dev_dir = "/dev";
@@ -26,15 +28,19 @@ struct UpdEnv {
     int (*mount)(const char* src, const char* at, const char* type, unsigned long flags, const void* data) = ::mount;
 };
 
-enum class Early { Nothing, Cleared, Rearm };
-enum class UpdEnd { Menu, Reboot, PowerOff, Stop };
-enum class UpdKey : uint8_t { Nothing, Cancels, PowersOff };
+enum class Early { Nothing, Cleared, Rearm, Exited, Charge };
+enum class UpdEnd { Menu, Reboot, PowerOff, Stop, Install };
+enum class UpdKey : uint8_t { Nothing, Cancels, PowersOff, Back };
+enum class UpdExit : uint8_t { Done, NoRecord, NoAndroid, Failed };
+enum class UpdOff : uint8_t { PowerOff, Fastboot };
+enum class UpdCard : uint8_t { Ready, NoCard, NoFile, Other, NotSigned, Unreadable };
 
 struct UpdShow {
     std::string status;
     UpdKey key = UpdKey::Nothing;
     bool writes = false;
     int capacity = -1, floor = 0;
+    bool unread = false;
 };
 
 class UpdScreen {
@@ -82,12 +88,26 @@ uint64_t part_bytes(const UpdEnv& env, const std::string& dev);
 bool part_sha(const std::string& dev, uint64_t n, uint8_t* sha, const std::function<void()>& tick = {},
               const MiscIo& io = {});
 bool rec_stale(const UpdRecord& r, const uint8_t* boot_sha);
+bool charger_boot(const std::string& cmdline);
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file);
 Early upd_early(const UpdEnv& env, std::string& word, std::string& why);
 const char* rec_entry(const uint8_t* sector);
-UpdEnd upd_run(const UpdEnv& env, const UpdHooks& h);
-bool upd_mount_data(const UpdEnv& env, const std::string& at, const std::function<void()>& feed);
+UpdEnd upd_run(const UpdEnv& env, const UpdHooks& h, std::string* why = nullptr);
+UpdEnd upd_pick(const UpdEnv& env, const UpdHooks& h, std::string& why);
+bool upd_install_read(const UpdEnv& env, UpdRecord& r);
+UpdExit upd_install_exit(const UpdEnv& env, std::string& why);
+std::string upd_install_off(const UpdEnv& env, UpdOff how, const std::function<void()>& feed = {});
+int upd_early_rc(Early e);
+int upd_exit_rc(UpdExit x);
+std::string upd_hold_end(const UpdEnv& env);
+void upd_install_say(const UpdEnv& env, const std::string& line);
+const char* upd_card_word(UpdCard c);
+std::string upd_card_seen(const UpdEnv& env, const UpdRecord& r, const std::string& at);
+UpdCard upd_card_check(const UpdEnv& env, const UpdRecord& r, const std::string& at, const std::function<bool()>& go);
+bool upd_mount_data(const UpdEnv& env, const std::string& at, const std::function<void()>& feed, bool noload = false);
 bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::function<void()>& feed,
                     const std::function<void(int)>& sleep_ms);
+AbError upd_setup_gpt(const UpdEnv& env, const std::string& name, const std::string& at, int out,
+                      const std::string& sums);
 
 }

@@ -86,6 +86,14 @@ if grep -qx own=stock "$r/etc/funeos/ab.conf" 2> /dev/null; then
     else
         say "3 exits, bcb command not cleared"
     fi
+else
+    "$r/usr/bin/funeos-abrefill" install-exit < /dev/null >> "$t/funeos.log" 2>&1
+    case $? in
+        0) say "3 exits, install record cleared, funeos slot unbootable" ;;
+        2) ;;
+        3) say "3 exits, install record kept, the android slot is not bootable" ;;
+        *) say "3 exits, install exit failed" ;;
+    esac
 fi
 say "3 exits, reboot"
 down reboot

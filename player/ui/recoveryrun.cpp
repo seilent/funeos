@@ -1,14 +1,18 @@
 #include "recoveryrun.h"
 
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 
 #include "../lib/util.h"
+#include "switchwords.h"
 
 namespace fd {
 
 void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
 {
-    if (done_ || a == RecoveryPage::Act::None || a == RecoveryPage::Act::Blockie || a == RecoveryPage::Act::Wipe)
+    if (done_ || a == RecoveryPage::Act::None || a == RecoveryPage::Act::Blockie || a == RecoveryPage::Act::Wipe ||
+        a == RecoveryPage::Act::Install || a == RecoveryPage::Act::Skip)
         return;
     if (a == RecoveryPage::Act::PowerOff) {
         done_ = "funeos.poweroff";
@@ -33,6 +37,412 @@ bool RecoveryRun::finish(int64_t now)
     if (!write_atomic(run_ + "/" + done_, "", 0))
         fprintf(stderr, "funeos: recovery %s/%s not written\n", run_.c_str(), done_);
     return true;
+}
+
+HoldRead hold_read(const std::string& text)
+{
+    HoldRead h;
+    size_t nl = text.find('\n');
+    std::string first = trim(text.substr(0, nl));
+    std::string second = nl == std::string::npos ? "" : trim(text.substr(nl + 1, text.find('\n', nl + 1) - nl - 1));
+    size_t digits = second.find_first_not_of("0123456789");
+    bool percent = digits > 0 && digits <= 3 && digits + 1 == second.size() && second[digits] == '%';
+    if (first == "done") {
+        h.end = true;
+        h.value = "done";
+    } else if (first == "skip") {
+        h.end = h.skip = true;
+    } else if (first == "copying" && percent && atoi(second.c_str()) <= 100) {
+        h.value = std::to_string(atoi(second.c_str())) + "%";
+    }
+    return h;
+}
+
+InstallRun::InstallRun(RecoveryPage& page, Io io, std::string run_dir, int64_t idle_ms)
+    : page_(page), io_(std::move(io)), run_(std::move(run_dir)), idle_ms_(idle_ms)
+{
+}
+
+InstallRun::~InstallRun()
+{
+    cancel_ = true;
+    if (worker_.joinable())
+        worker_.join();
+}
+
+void InstallRun::start(const UpdRecord& r, const std::string& why, int64_t now)
+{
+    key_at_ = seen_at_ = now;
+    held_at_ = now - kHoldPollMs;
+    battery_at_ = now - kBatteryPollMs;
+    if (r.state == RecState::Writing) {
+        install_form();
+        pick();
+    } else if (r.reserved[0] & kRecHoldDone) {
+        install_form();
+    } else {
+        hold_form();
+    }
+    if (!why.empty())
+        page_.toast("install failed", why, now);
+}
+
+std::vector<std::string> InstallRun::asks() const
+{
+    if (card_ != upd_card_word(UpdCard::Ready))
+        return {};
+    return {"install from the card"};
+}
+
+void InstallRun::hold_form()
+{
+    using A = RecoveryPage::Act;
+    form_ = Form::Hold;
+    page_.menu("waiting for the computer",
+               {{"", "computer backup", A::None, {}, "waiting", {"waiting", "100%"}},
+                {"", "skip backup", A::Skip, {"no computer backup"}},
+                {"", "power off", A::PowerOff, {}}},
+               0);
+}
+
+void InstallRun::install_form()
+{
+    using A = RecoveryPage::Act;
+    form_ = Form::Install;
+    std::vector<std::string> words;
+    for (UpdCard c : {UpdCard::Ready, UpdCard::NoCard, UpdCard::NoFile, UpdCard::Other, UpdCard::NotSigned,
+                      UpdCard::Unreadable})
+        words.push_back(upd_card_word(c));
+    page_.menu(io_.slot ? io_.slot() : "",
+               {{"", "install funeos", A::Install, asks(), card_, words},
+                {"", "boot android", A::Android, {kSwitchAndroid}},
+                {"", "reboot to fastboot", A::Fastboot, {}},
+                {"", "power off", A::PowerOff, {}}},
+               0);
+    seen_once_ = false;
+}
+
+void InstallRun::end_hold()
+{
+    std::string w = io_.hold_end ? io_.hold_end() : "";
+    if (!w.empty())
+        fprintf(stderr, "funeos: recovery hold end not written, %s\n", w.c_str());
+    if (io_.say)
+        io_.say("card checking");
+    install_form();
+}
+
+void InstallRun::run_job(Job j, std::function<void()> fn)
+{
+    job_ = j;
+    finished_ = false;
+    worker_ = std::thread([this, fn = std::move(fn)] {
+        fn();
+        finished_ = true;
+        if (io_.wake)
+            io_.wake();
+    });
+}
+
+void InstallRun::pick()
+{
+    {
+        std::lock_guard<std::mutex> g(m_);
+        screen_ = UpdScreen{};
+        fresh_ = on_ = off_ = false;
+    }
+    power_ = false;
+    want_pick_ = false;
+    sleep(false);
+    form_ = Form::Status;
+    if (io_.status)
+        io_.status({"checking the card"});
+    run_job(Job::Pick, [this] { end_ = io_.pick ? io_.pick(why_) : UpdEnd::Stop; });
+}
+
+void InstallRun::done_job(int64_t now)
+{
+    worker_.join();
+    Job j = job_;
+    job_ = Job::None;
+    finished_ = false;
+    if (done_)
+        return;
+    if (j == Job::Seen) {
+        seen_at_ = now;
+        if (seen_once_ && result_ == seen_) {
+            if (want_pick_)
+                pick();
+            return;
+        }
+        seen_once_ = true;
+        seen_ = result_;
+        run_job(Job::Check, [this] { result_ = io_.check ? io_.check() : upd_card_word(UpdCard::Unreadable); });
+        return;
+    }
+    if (j == Job::Check) {
+        card_ = result_;
+        seen_at_ = now;
+        if (io_.say)
+            io_.say(card_ == upd_card_word(UpdCard::Ready) ? "card ok" : "card " + card_);
+        if (want_pick_ && card_ == upd_card_word(UpdCard::Ready)) {
+            pick();
+            return;
+        }
+        if (want_pick_) {
+            want_pick_ = false;
+            install_form();
+            page_.toast("install failed", card_, now);
+            return;
+        }
+        if (form_ == Form::Install)
+            page_.set_row(0, card_, asks());
+        return;
+    }
+    if (end_ == UpdEnd::Reboot || end_ == UpdEnd::PowerOff) {
+        done_ = end_ == UpdEnd::Reboot ? "funeos.reboot" : "funeos.poweroff";
+        return;
+    }
+    if (end_ == UpdEnd::Stop) {
+        stop_ = true;
+        return;
+    }
+    sleep(false);
+    install_form();
+    battery_at_ = now - kBatteryPollMs;
+    page_.toast("install failed", why_.empty() ? "misc not written" : why_, now);
+}
+
+void InstallRun::target(RecoveryPage::Act a, int64_t now)
+{
+    using A = RecoveryPage::Act;
+    std::string why = io_.write ? io_.write(a) : "no misc writer";
+    if (!why.empty()) {
+        const char* what = a == A::Android ? "boot android" : a == A::Fastboot ? "reboot to fastboot" : "power off";
+        page_.toast(std::string(what) + " failed", why, now);
+        return;
+    }
+    if (a == A::PowerOff) {
+        done_ = "funeos.poweroff";
+        return;
+    }
+    page_.working("restarting");
+    done_ = "funeos.reboot";
+}
+
+void InstallRun::sleep(bool on)
+{
+    if (dark_ == on)
+        return;
+    dark_ = on;
+    if (io_.sleep)
+        io_.sleep(on);
+    if (!on)
+        page_.redraw();
+}
+
+bool InstallRun::key(const Event& e, int64_t now)
+{
+    key_at_ = now;
+    if (job_ == Job::Pick) {
+        if (e.kind == Ev::PowerTap)
+            power_ = true;
+        return true;
+    }
+    if (!dark_)
+        return false;
+    sleep(false);
+    return true;
+}
+
+void InstallRun::act(RecoveryPage::Act a, int64_t now)
+{
+    using A = RecoveryPage::Act;
+    if (busy() || want_pick_ || a == A::None)
+        return;
+    if (form_ == Form::Hold) {
+        if (a == A::Skip) {
+            if (io_.skipped)
+                io_.skipped();
+            end_hold();
+        } else if (a == A::PowerOff) {
+            target(a, now);
+        }
+        return;
+    }
+    if (form_ != Form::Install)
+        return;
+    if (a == A::Install && card_ != upd_card_word(UpdCard::Ready)) {
+        page_.toast("install failed", card_.empty() ? "checking the card" : card_, now);
+    } else if (a == A::Install && job_ != Job::None) {
+        want_pick_ = true;
+        form_ = Form::Status;
+        if (io_.status)
+            io_.status({"checking the card"});
+    } else if (a == A::Install) {
+        pick();
+    } else if (a == A::Android || a == A::Fastboot || a == A::PowerOff) {
+        target(a, now);
+    }
+}
+
+void InstallRun::tick(int64_t now)
+{
+    bool ended = job_ != Job::None && finished_.load();
+    UpdShow s;
+    bool got, on, off;
+    {
+        std::lock_guard<std::mutex> g(m_);
+        s = shown_;
+        got = fresh_;
+        on = on_;
+        off = off_;
+        fresh_ = on_ = off_ = false;
+    }
+    if (job_ == Job::Pick) {
+        if (got && io_.status)
+            io_.status(s);
+        if (off)
+            sleep(true);
+        if (on)
+            sleep(false);
+    }
+    if (ended)
+        done_job(now);
+    if (busy())
+        return;
+    bool form = form_ == Form::Hold || form_ == Form::Install;
+    if (form_ == Form::Hold && now - held_at_ >= kHoldPollMs) {
+        held_at_ = now;
+        HoldRead h = hold_read(io_.backup ? io_.backup() : "");
+        if (h.end)
+            end_hold();
+        else
+            page_.set_row(0, h.value, {});
+    }
+    if (form_ == Form::Install && job_ == Job::None && now - seen_at_ >= (seen_once_ ? kCardPollMs : 0)) {
+        seen_at_ = now;
+        run_job(Job::Seen, [this] { result_ = io_.seen ? io_.seen() : ""; });
+    }
+    if (form && now - battery_at_ >= kBatteryPollMs) {
+        battery_at_ = now;
+        int cap = io_.capacity ? io_.capacity() : -1;
+        if (cap >= 0 && cap < kInstallLowBattery && !(io_.charger && io_.charger())) {
+            sleep(false);
+            form_ = Form::Status;
+            page_.status_page("recovery", "battery low, powering off", {});
+            std::string w = io_.write ? io_.write(RecoveryPage::Act::PowerOff) : "";
+            if (!w.empty())
+                fprintf(stderr, "funeos: recovery low battery power off, %s\n", w.c_str());
+            done_ = "funeos.poweroff";
+            return;
+        }
+    }
+    if (form && !dark_ && now - key_at_ >= idle_ms_)
+        sleep(true);
+}
+
+bool InstallRun::finish(int64_t now)
+{
+    if (stop_)
+        return true;
+    if (!done_ || (!dark_ && page_.animating(now)))
+        return false;
+    if (!write_atomic(run_ + "/" + done_, "", 0))
+        fprintf(stderr, "funeos: recovery %s/%s not written\n", run_.c_str(), done_);
+    return true;
+}
+
+int64_t InstallRun::wake_at(int64_t now) const
+{
+    int64_t at = -1;
+    auto take = [&at](int64_t t) { at = at < 0 ? t : std::min(at, t); };
+    if (busy())
+        return at;
+    bool form = form_ == Form::Hold || form_ == Form::Install;
+    if (form_ == Form::Hold)
+        take(held_at_ + kHoldPollMs);
+    if (form_ == Form::Install && job_ == Job::None)
+        take(seen_once_ ? seen_at_ + kCardPollMs : now);
+    if (form)
+        take(battery_at_ + kBatteryPollMs);
+    if (form && !dark_)
+        take(key_at_ + idle_ms_);
+    return at;
+}
+
+void InstallRun::show(const UpdShow& s)
+{
+    std::lock_guard<std::mutex> g(m_);
+    shown_ = s;
+    fresh_ = true;
+    on_ = screen_.show(s) || on_;
+    if (io_.wake)
+        io_.wake();
+}
+
+void InstallRun::screen_off()
+{
+    std::lock_guard<std::mutex> g(m_);
+    off_ = screen_.dark() || off_;
+    if (io_.wake)
+        io_.wake();
+}
+
+bool InstallRun::power() { return power_.exchange(false) || cancel_.load(); }
+
+ChargeWait::End ChargeWait::read(int64_t now, int capacity, int64_t microvolts, bool usb)
+{
+    if (t0_ < 0)
+        t0_ = now;
+    if (same_at_ < 0 || capacity != cap_)
+        same_at_ = now;
+    cap_ = capacity;
+    if (capacity >= 0)
+        unread_at_ = -1;
+    else if (unread_at_ < 0)
+        unread_at_ = now;
+    unplugged_ = usb ? 0 : unplugged_ + 1;
+    if (unplugged_ >= 2)
+        return End::PowerOff;
+    if (!usb)
+        return End::None;
+    bool volt = microvolts >= kVoltMin, ran = now - t0_ >= kMinMs;
+    if (ran && volt && capacity >= floor_)
+        return End::Reboot;
+    if (ran && volt && capacity >= 0 && now - same_at_ >= kStuckMs)
+        return End::Reboot;
+    if (capacity < 0 && now - unread_at_ >= kStuckMs)
+        return End::Reboot;
+    return End::None;
+}
+
+ChargeWait::End ChargeWait::key(int64_t now, bool power)
+{
+    shown_at_ = now;
+    return power && cap_ >= kKeyFloor ? End::Reboot : End::None;
+}
+
+void show_update(RecoveryPage& page, const UpdShow& s, const char* title)
+{
+    std::vector<std::pair<std::string, std::string>> rows;
+    if (s.capacity >= 0 || s.unread) {
+        std::string cap = std::to_string(s.capacity) + "%, needs " + std::to_string(s.floor) + "%";
+        rows.push_back({"battery", s.unread ? "not read" : cap});
+        rows.push_back({"charger", "plug in to go on"});
+    } else if (s.writes) {
+        rows.push_back({"do not power off", ""});
+    }
+    rows.push_back({"power key", s.key == UpdKey::Cancels     ? "cancels"
+                                 : s.key == UpdKey::PowersOff ? "powers off"
+                                 : s.key == UpdKey::Back      ? "back to the menu"
+                                                              : "does nothing"});
+    page.status_page(title, s.status, rows);
+}
+
+void show_charge_wait(RecoveryPage& page, int capacity, int floor)
+{
+    show_update(page, {"waiting for charge", UpdKey::Cancels, false, capacity, floor, capacity < 0}, "installing");
 }
 
 }

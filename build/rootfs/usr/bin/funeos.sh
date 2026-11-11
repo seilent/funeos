@@ -430,6 +430,63 @@ hold_reboot() {
     exit 0
 }
 
+chargewait() {
+    local last= seq polls=0 m=0
+    say "charger mode with an install record, charge wait"
+    rm -f "$t/funeos.reboot" "$t/funeos.poweroff" "$t/funeos.hb"
+    (
+        echo 0 2> /dev/null > "$r/proc/self/oom_score_adj" || exit 125
+        FUNEOS_SYS=1
+        export FUNEOS_SYS
+        exec "$r/usr/bin/funeos" --chargewait
+    ) 3>&- < /dev/null >> "$log" 2>&1 &
+    child=$!
+    put "$lock/child" "$child"
+    while alive_child "$child"; do
+        poll
+        seq=
+        [ -r "$t/funeos.hb" ] && read -r seq < "$t/funeos.hb"
+        if [ -n "$seq" ] && [ "$seq" != "$last" ]; then
+            last=$seq
+            polls=0
+            wd_feed
+        else
+            polls=$((polls + 1))
+        fi
+        if [ $polls -ge 10 ]; then
+            say "charge wait: no heartbeat for $polls polls, killing $child"
+            "$r/bin/kill" -9 "$child"
+            break
+        fi
+    done
+    wait "$child"
+    rm -f "$lock/child"
+    child=
+    [ -e "$lock/stop" ] && quit "charge wait, stopped"
+    if [ -e "$t/funeos.poweroff" ]; then
+        say "charge wait: power off"
+        rm -rf "$lock"
+        "$r/sbin/poweroff"
+        exit 0
+    fi
+    if [ -e "$t/funeos.reboot" ]; then
+        say "charge wait: reboot"
+        rm -rf "$lock"
+        "$r/sbin/reboot"
+        exit 0
+    fi
+    bounded "$r/usr/bin/funeos-abrefill" install-exit || m=$?
+    rm -rf "$lock"
+    if [ $m = 3 ]; then
+        say "charge wait: no mark, the android slot is not bootable, power off"
+        "$r/sbin/poweroff"
+    else
+        say "charge wait: no mark, install exit $m, reboot"
+        "$r/sbin/reboot"
+    fi
+    exit 0
+}
+
 norefill() {
     [ -e "$r/etc/funeos/norefill" ] && echo /etc/funeos/norefill && return 0
     [ -e "$d/dev/norefill" ] && echo dev/norefill
@@ -1539,6 +1596,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             "$r/sbin/reboot"
             exit 0
         fi
+        [ $rc = 11 ] && chargewait
     fi
     crash_take left
     while :; do

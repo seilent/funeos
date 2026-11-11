@@ -15,6 +15,7 @@
 #include "../lib/util.h"
 #include "../sig/sig.h"
 #include "a105upt.h"
+#include "setup.h"
 
 namespace fd {
 
@@ -29,6 +30,56 @@ bool size_of(const std::string& path, uint64_t& out)
         return false;
     out = (uint64_t)st.st_size;
     return true;
+}
+
+bool range_sha(const std::string& dev, uint64_t from, uint64_t n, uint8_t* sha, const std::function<void()>& tick,
+               const MiscIo& io)
+{
+    int fd = io.open(dev.c_str(), O_RDONLY | O_CLOEXEC | io.direct);
+    if (fd < 0)
+        return false;
+    uint8_t* buf = (uint8_t*)aligned_alloc(4096, kChunk);
+    sig::Sha256 h;
+    bool ok = buf != nullptr;
+    for (uint64_t at = 0; ok && at < n;) {
+        if (tick)
+            tick();
+        size_t left = (size_t)std::min<uint64_t>(kChunk, n - at), want = (left + 511) / 512 * 512;
+        ssize_t r = io.read(fd, buf, want, (off_t)(from + at));
+        if (r < 0 && errno == EINTR)
+            continue;
+        ok = r > 0;
+        if (ok) {
+            size_t got = std::min((size_t)r, left);
+            h.add(buf, got);
+            at += got;
+        }
+    }
+    close(fd);
+    free(buf);
+    if (ok)
+        h.end(sha);
+    return ok;
+}
+
+enum class Have { Yes, No, Io };
+
+Have install_record(const UpdEnv& env, uint8_t* s, UpdRecord& r, int& fs, std::string& why)
+{
+    AbError e = env.misc.empty() ? AbError::Io : sector_read(env.misc, s, env.io);
+    if (e != AbError::Ok) {
+        why = env.misc.empty() ? "no misc partition" : std::string("misc: ") + ab_error_name(e);
+        return Have::Io;
+    }
+    AbConfig cfg;
+    fs = ab_config(env.ab_conf, env.cmdline, cfg) ? funeos_slot(cfg) : -1;
+    if (rec_decode(s, r) != RecRead::Mine || r.kind != RecKind::Install || fs < 0 || cfg.self != SlotRole::Funeos ||
+        r.target != fs) {
+        why = "no install record";
+        return Have::No;
+    }
+    why.clear();
+    return Have::Yes;
 }
 
 }
@@ -60,31 +111,7 @@ uint64_t part_bytes(const UpdEnv& env, const std::string& dev)
 
 bool part_sha(const std::string& dev, uint64_t n, uint8_t* sha, const std::function<void()>& tick, const MiscIo& io)
 {
-    int fd = io.open(dev.c_str(), O_RDONLY | O_CLOEXEC | io.direct);
-    if (fd < 0)
-        return false;
-    uint8_t* buf = (uint8_t*)aligned_alloc(4096, kChunk);
-    sig::Sha256 h;
-    bool ok = buf != nullptr;
-    for (uint64_t at = 0; ok && at < n;) {
-        if (tick)
-            tick();
-        size_t left = (size_t)std::min<uint64_t>(kChunk, n - at), want = (left + 511) / 512 * 512;
-        ssize_t r = io.read(fd, buf, want, (off_t)at);
-        if (r < 0 && errno == EINTR)
-            continue;
-        ok = r > 0;
-        if (ok) {
-            size_t got = std::min((size_t)r, left);
-            h.add(buf, got);
-            at += got;
-        }
-    }
-    close(fd);
-    free(buf);
-    if (ok)
-        h.end(sha);
-    return ok;
+    return range_sha(dev, 0, n, sha, tick, io);
 }
 
 bool rec_stale(const UpdRecord& r, const uint8_t* boot_sha)
@@ -92,6 +119,13 @@ bool rec_stale(const UpdRecord& r, const uint8_t* boot_sha)
     if (memcmp(boot_sha, r.boot_before, 32) == 0 || memcmp(boot_sha, r.e[kRecEntries - 1].sha, 32) == 0)
         return false;
     return r.state == RecState::Armed || r.stage < RecStage::Boot;
+}
+
+bool charger_boot(const std::string& cmdline)
+{
+    std::string c = " " + cmdline + " ";
+    std::replace(c.begin(), c.end(), '\n', ' ');
+    return c.find(" androidboot.mode=charger ") != std::string::npos;
 }
 
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file)
@@ -216,6 +250,44 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why)
     if (rd == RecRead::Unknown || r.target != fs)
         return cleared("", rd == RecRead::Unknown ? "record version " + std::to_string(r.version) + " not known"
                                                   : "record for slot " + std::string(1, (char)('a' + r.target)));
+    auto rearm = [&](Early done) {
+        memset(s, 0, kBcbCommandSize);
+        memcpy(s, bcb_text(BcbCommand::Recovery), strlen(bcb_text(BcbCommand::Recovery)));
+        AbError w = sector_write(env.misc, s, env.io);
+        if (w != AbError::Ok) {
+            why += std::string(", misc: ") + ab_error_name(w);
+            return Early::Nothing;
+        }
+        return done;
+    };
+    if (r.kind == RecKind::Install) {
+        if (cfg.self != SlotRole::Funeos) {
+            why = "install record of the funeos slot, kept";
+            return Early::Nothing;
+        }
+        uint8_t ab[kAbSize];
+        bool have = ab_read(env.misc, ab, env.io) == AbError::Ok;
+        AbSlot a = have ? ab_slot(ab, fs) : AbSlot{};
+        why = "install record";
+        if (have && !a.successful && a.tries <= kInstallTries) {
+            std::string w;
+            why += ", " + std::to_string(a.tries) + " boot tries left";
+            if (upd_install_exit(env, w) == UpdExit::Done) {
+                why += ", record cleared, funeos slot unbootable";
+                return Early::Exited;
+            }
+            why += ", " + w;
+            UpdRecord left;
+            if (sector_read(env.misc, s, env.io) != AbError::Ok || rec_decode(s, left) != RecRead::Mine ||
+                left.kind != RecKind::Install) {
+                why += ", no record left, not re-armed";
+                return Early::Nothing;
+            }
+        }
+        bool chg = charger_boot(env.cmdline);
+        why += chg ? ", charger mode, re-armed" : ", re-armed";
+        return rearm(chg ? Early::Charge : Early::Rearm);
+    }
     if (r.state == RecState::Armed)
         return cleared("interrupted", "armed record, interrupted");
     uint8_t boot[32];
@@ -224,14 +296,7 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why)
     if (read && rec_stale(r, boot))
         return cleared("stale", "writing record, boot is neither image");
     why = read ? "writing record, re-armed" : "writing record, boot not read, re-armed";
-    memset(s, 0, kBcbCommandSize);
-    memcpy(s, bcb_text(BcbCommand::Recovery), strlen(bcb_text(BcbCommand::Recovery)));
-    e = sector_write(env.misc, s, env.io);
-    if (e != AbError::Ok) {
-        why += std::string(", misc: ") + ab_error_name(e);
-        return Early::Nothing;
-    }
-    return Early::Rearm;
+    return rearm(Early::Rearm);
 }
 
 const char* rec_entry(const uint8_t* sector)
@@ -246,6 +311,11 @@ const char* rec_entry(const uint8_t* sector)
 namespace {
 
 const char* kStageNames[] = {"none", "system", "dtbo", "vbmeta", "boot", "reset"};
+
+const char* kind_name(RecKind k)
+{
+    return k == RecKind::Update ? "update" : k == RecKind::Reflash ? "reflash" : "install";
+}
 
 const char* sign_word(UptSign s)
 {
@@ -265,8 +335,9 @@ bool touch(const std::string& p)
 
 class Engine {
 public:
-    Engine(const UpdEnv& env, const UpdHooks& h) : env_(env), h_(h) {}
+    Engine(const UpdEnv& env, const UpdHooks& h, std::string* why) : env_(env), h_(h), why_(why) {}
     UpdEnd run();
+    UpdEnd pick();
 
 private:
     void log(const std::string& s) const
@@ -291,7 +362,16 @@ private:
         log(std::string("debug stop at ") + stage);
         return true;
     }
+    void say(const std::string& line) const { upd_install_say(env_, line); }
+    UpdEnd refuse(const std::string& why) const
+    {
+        if (why_)
+            *why_ = why;
+        return UpdEnd::Install;
+    }
     bool put(BcbCommand c, const std::string& word = "", bool rec = true);
+    UpdEnd install_boot();
+    UpdEnd install_exit(const std::string& why);
     UpdEnd clear(const std::string& word);
     UpdEnd keep(const std::string& word);
     UpdEnd exit(const std::string& why);
@@ -302,9 +382,11 @@ private:
     bool source(std::string& why);
     bool fetch(uint8_t src);
     bool write_image(size_t i);
+    bool write_system();
 
     const UpdEnv& env_;
     const UpdHooks& h_;
+    std::string* why_;
     UpdRecord r_;
     AbConfig cfg_;
     uint8_t ab_[kAbSize] = {};
@@ -324,6 +406,37 @@ bool Engine::put(BcbCommand c, const std::string& word, bool rec)
     if (e != AbError::Ok)
         log(std::string("misc not written: ") + ab_error_name(e));
     return e == AbError::Ok;
+}
+
+UpdEnd Engine::install_boot()
+{
+    AbSlot a = ab_slot(ab_, fs_);
+    if (r_.state == RecState::Writing && r_.count > kUpdBoots)
+        return install_exit("tries");
+    if (r_.state == RecState::Writing) {
+        say("writing 1 of " + std::to_string(kRecEntries));
+        return UpdEnd::Install;
+    }
+    if (have_ab_ ? !a.successful && a.tries <= kInstallTries : r_.count > kInstallCount)
+        return install_exit(have_ab_ ? std::to_string(a.tries) + " boot tries left"
+                                     : "count " + std::to_string(r_.count));
+    say(r_.reserved[0] & kRecHoldDone ? "card checking" : "hold");
+    return UpdEnd::Install;
+}
+
+UpdEnd Engine::install_exit(const std::string& why)
+{
+    std::string w;
+    UpdExit x = upd_install_exit(env_, w);
+    if (x != UpdExit::Done) {
+        log("exit, " + why + ", " + w + ", record kept");
+        return x == UpdExit::Failed ? UpdEnd::Stop : refuse(why + ", " + w);
+    }
+    log("exit, " + why + ", record cleared, funeos slot unbootable");
+    say("exit " + why);
+    show("restarting");
+    stop("exit");
+    return UpdEnd::Reboot;
 }
 
 UpdEnd Engine::clear(const std::string& word)
@@ -406,15 +519,21 @@ bool Engine::hash_slot(bool* equal, uint8_t* boot)
 bool Engine::battery(UpdEnd& end)
 {
     int64_t t0 = h_.now_ms ? h_.now_ms() : 0;
-    bool dark = false;
+    bool dark = false, inst = r_.kind == RecKind::Install;
     int shown = -2;
     for (;;) {
         feed();
         int cap = h_.capacity ? h_.capacity() : 100;
         bool chg = h_.charger && h_.charger();
+        if (inst && !chg && cap >= 0 && cap < kInstallLowBattery) {
+            log("battery " + std::to_string(cap) + "%, under " + std::to_string(kInstallLowBattery) +
+                "% with no charger, back to the menu");
+            end = refuse("battery under " + std::to_string(kInstallLowBattery) + "%");
+            return false;
+        }
         if (cap >= env_.battery_min || chg) {
             if (shown != -2)
-                show("checking the update");
+                show(inst ? "checking the card" : "checking the update", r_.state == RecState::Writing && inst);
             return true;
         }
         if (shown == -2)
@@ -422,13 +541,22 @@ bool Engine::battery(UpdEnd& end)
                 "% or a charger");
         if (cap != shown) {
             show("waiting for charge", r_.state == RecState::Writing,
-                 r_.state == RecState::Armed ? UpdKey::Cancels : UpdKey::PowersOff, cap);
+                 inst                             ? UpdKey::Back
+                 : r_.state == RecState::Armed ? UpdKey::Cancels
+                                               : UpdKey::PowersOff,
+                 cap);
+            if (inst)
+                say("battery " + std::to_string(cap));
             shown = cap;
         }
         int64_t waited = (h_.now_ms ? h_.now_ms() : 0) - t0;
         bool key = h_.power && h_.power();
         if (key || waited >= env_.battery_wait_ms) {
             log(key ? "battery wait cancelled" : "battery wait timed out");
+            if (inst) {
+                end = refuse("battery under " + std::to_string(env_.battery_min) + "%");
+                return false;
+            }
             if (r_.state == RecState::Armed) {
                 end = keep("battery");
                 return false;
@@ -613,6 +741,112 @@ bool Engine::write_image(size_t i)
     return false;
 }
 
+bool Engine::write_system()
+{
+    std::string dev = slot_part(env_, kRecNames[0], fs_), mark = env_.run_dir + "/funeos.writing";
+    const UptEntry& e = head_.e[upt_entry(0, dtbo_)];
+    size_t head = (size_t)std::min<uint64_t>(kChunk, e.size), lead = std::min(kMiscSector, head);
+    std::vector<uint8_t> buf(kChunk), zero(kChunk, 0);
+    if (!touch(mark))
+        log("funeos.writing not written");
+    for (int attempt = 0; attempt < 2; attempt++) {
+        int in = ::open(copy_.c_str(), O_RDONLY | O_CLOEXEC);
+        int out = in >= 0 ? env_.io.open(dev.c_str(), O_WRONLY | O_CLOEXEC) : -1;
+        auto put_at = [&](const uint8_t* p, size_t n, uint64_t at) {
+            feed();
+            return n == 0 || (env_.io.write(out, p, n, (off_t)at) == (ssize_t)n && env_.io.sync(out) == 0);
+        };
+        auto get = [&](uint64_t at, size_t n) { return pread(in, buf.data(), n, (off_t)(e.off + at)) == (ssize_t)n; };
+        sig::Sha256 body;
+        bool ok = in >= 0 && out >= 0 && put_at(zero.data(), lead, 0) && put_at(zero.data(), head - lead, lead);
+        for (uint64_t at = head; ok && at < e.size;) {
+            size_t n = (size_t)std::min<uint64_t>(kChunk, e.size - at);
+            ok = get(at, n) && put_at(buf.data(), n, at);
+            body.add(buf.data(), n);
+            at += n;
+        }
+        uint8_t want[32], got[32];
+        body.end(want);
+        ok = ok && (e.size == head ||
+                    (range_sha(dev, head, e.size - head, got, h_.feed, env_.io) && memcmp(want, got, 32) == 0));
+        bool headed = ok;
+        ok = ok && get(0, head) && put_at(buf.data() + lead, head - lead, lead) && put_at(buf.data(), lead, 0) &&
+             part_sha(dev, e.size, got, h_.feed, env_.io) && memcmp(got, e.sha, 32) == 0;
+        if (!ok && headed && !put_at(zero.data(), lead, 0))
+            log("system head not zeroed again");
+        if (in >= 0)
+            close(in);
+        if (out >= 0)
+            close(out);
+        if (ok) {
+            log("system written and read back, its head last");
+            unlink(mark.c_str());
+            return true;
+        }
+        log(attempt ? "system differs again" : "system differs after the write, rewriting");
+    }
+    unlink(mark.c_str());
+    return false;
+}
+
+UpdEnd Engine::pick()
+{
+    uint8_t s[kMiscSector];
+    std::string w;
+    if (install_record(env_, s, r_, fs_, w) != Have::Yes)
+        return refuse(w);
+    ab_config(env_.ab_conf, env_.cmdline, cfg_);
+    if (r_.state == RecState::Armed) {
+        AbError e = ab_write(env_.misc, fs_, AbEdit::Refill, env_.io);
+        if (e != AbError::Ok)
+            return refuse(std::string("a/b data: ") + ab_error_name(e));
+        r_.count = 0;
+        if (!put(BcbCommand::Recovery))
+            return refuse("misc not written");
+        log("install picked, funeos slot refilled, count 0");
+    } else {
+        log("install writing, resumed");
+    }
+    have_ab_ = ab_read(env_.misc, ab_, env_.io) == AbError::Ok;
+    show("checking the card", r_.state == RecState::Writing);
+    UpdEnd end = UpdEnd::Stop;
+    if (!battery(end))
+        return end;
+    if (!source(w)) {
+        log("card copy refused: " + w);
+        return refuse(w == "nofile" ? "no a105.upt" : w == "seq" ? "another release" : w == "badsig" ? "not signed"
+                                                                                                      : "not readable");
+    }
+    say("card ok");
+    if (stop("copied"))
+        return UpdEnd::Reboot;
+    bool equal[kRecEntries] = {};
+    if (!hash_slot(equal, boot_))
+        return install_exit("write");
+    have_boot_ = true;
+    if (!equal[1] || !equal[2])
+        return install_exit("computer writes differ");
+    if (!equal[3])
+        return install_exit("stale");
+    if (equal[0]) {
+        log("system already the new image");
+    } else {
+        r_.state = RecState::Writing;
+        r_.stage = RecStage::System;
+        if (!put(BcbCommand::Recovery))
+            return UpdEnd::Stop;
+        show("writing 1 of " + std::to_string(kRecEntries), true);
+        say("writing 1 of " + std::to_string(kRecEntries));
+        if (!write_system())
+            return install_exit("write");
+        if (stop(kRecNames[0]))
+            return UpdEnd::Reboot;
+    }
+    r_.state = RecState::Writing;
+    say("finishing");
+    return finish();
+}
+
 UpdEnd Engine::run()
 {
     if (env_.misc.empty())
@@ -637,6 +871,11 @@ UpdEnd Engine::run()
         memset(s, 0, kBcbCommandSize);
         return sector_write(env_.misc, s, env_.io) == AbError::Ok ? UpdEnd::Reboot : UpdEnd::Stop;
     }
+    if (r_.kind == RecKind::Install && cfg_.self != SlotRole::Funeos) {
+        log("install record of the funeos slot, command cleared");
+        memset(s, 0, kBcbCommandSize);
+        return sector_write(env_.misc, s, env_.io) == AbError::Ok ? UpdEnd::Reboot : UpdEnd::Stop;
+    }
     if (h_.watchdog && h_.watchdog() && !touch(env_.run_dir + "/funeos.wdt"))
         log("watchdog marker not written");
     std::string counted = env_.run_dir + "/funeos.counted";
@@ -645,13 +884,14 @@ UpdEnd Engine::run()
         r_.count++;
         if (!put(BcbCommand::Recovery))
             return UpdEnd::Stop;
-        log(std::string(r_.kind == RecKind::Update ? "update" : "reflash") + " " +
-            (r_.state == RecState::Armed ? "armed" : "writing") + " stage " + kStageNames[(size_t)r_.stage] +
-            ", boot " + std::to_string(r_.count) + " of " + std::to_string(kUpdBoots));
+        log(std::string(kind_name(r_.kind)) + " " + (r_.state == RecState::Armed ? "armed" : "writing") + " stage " +
+            kStageNames[(size_t)r_.stage] + ", boot " + std::to_string(r_.count) + " of " + std::to_string(kUpdBoots));
     }
     if (stop("count"))
         return UpdEnd::Reboot;
     have_ab_ = ab_read(env_.misc, ab_, env_.io) == AbError::Ok;
+    if (r_.kind == RecKind::Install)
+        return install_boot();
     bool equal[kRecEntries] = {};
     uint8_t boot[32];
     if (!hash_slot(equal, boot))
@@ -708,10 +948,72 @@ UpdEnd Engine::run()
     return finish();
 }
 
-bool mount_ro(const UpdEnv& env, const std::string& dev, const std::string& at, const char* type)
+bool mount_ro(const UpdEnv& env, const std::string& dev, const std::string& at, const char* type,
+              const char* data = "")
 {
     mkdirs(at);
-    return env.mount(dev.c_str(), at.c_str(), type, MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, "") == 0;
+    return env.mount(dev.c_str(), at.c_str(), type, MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, data) == 0;
+}
+
+bool card_in(const UpdEnv& env)
+{
+    return read_text(env.sys_block + "/mmcblk1/device/type") == "SD\n" && exists(env.dev_dir + "/mmcblk1p1");
+}
+
+bool card_mount(const UpdEnv& env, const std::string& at)
+{
+    std::string dev = env.dev_dir + "/mmcblk1p1";
+    return mount_ro(env, dev, at, "vfat") || mount_ro(env, dev, at, "exfat");
+}
+
+std::string file_stamp(const std::string& path)
+{
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0)
+        return "-";
+    return std::to_string((long long)st.st_size) + "." + std::to_string((long long)st.st_mtime);
+}
+
+UpdCard card_file(const UpdEnv& env, const UpdRecord& r, const std::string& f, const std::function<bool()>& go)
+{
+    uint64_t n = 0;
+    if (!size_of(f, n))
+        return access(f.c_str(), F_OK) == 0 ? UpdCard::Unreadable : UpdCard::NoFile;
+    if (n != r.file_size || r.floor > UINT32_MAX)
+        return UpdCard::Other;
+    int fd = ::open(f.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return UpdCard::Unreadable;
+    std::vector<uint8_t> buf(kChunk);
+    sig::Sha256 h;
+    bool ok = true;
+    for (;;) {
+        if (go && !go()) {
+            ok = false;
+            break;
+        }
+        ssize_t k = read(fd, buf.data(), buf.size());
+        if (k < 0 && errno == EINTR)
+            continue;
+        if (k <= 0) {
+            ok = k == 0;
+            break;
+        }
+        h.add(buf.data(), (size_t)k);
+    }
+    close(fd);
+    uint8_t sha[32];
+    h.end(sha);
+    if (!ok)
+        return UpdCard::Unreadable;
+    if (memcmp(sha, r.file_sha, 32) != 0)
+        return UpdCard::Other;
+    UptSig sg;
+    if (upt_sig(f + ".sig", sha, n, r.seq, std::max((uint32_t)r.floor, env.own_seq), sg) != UptError::Ok ||
+        sg.sign == UptSign::Older)
+        return UpdCard::Other;
+    return sg.sign == UptSign::Unsigned || (sg.sign == UptSign::TestSigned && !env.test_ok) ? UpdCard::NotSigned
+                                                                                           : UpdCard::Ready;
 }
 
 std::string guid_text(const uint8_t* g)
@@ -756,18 +1058,167 @@ bool part_guid(const UpdEnv& env, const std::string& dev, std::string& out)
 
 }
 
-UpdEnd upd_run(const UpdEnv& env, const UpdHooks& h)
+UpdEnd upd_run(const UpdEnv& env, const UpdHooks& h, std::string* why)
 {
-    Engine e(env, h);
+    Engine e(env, h, why);
     return e.run();
 }
 
-bool upd_mount_data(const UpdEnv& env, const std::string& at, const std::function<void()>& feed)
+UpdEnd upd_pick(const UpdEnv& env, const UpdHooks& h, std::string& why)
+{
+    why.clear();
+    Engine e(env, h, &why);
+    return e.pick();
+}
+
+bool upd_install_read(const UpdEnv& env, UpdRecord& r)
+{
+    uint8_t s[kMiscSector];
+    int fs = -1;
+    std::string why;
+    return install_record(env, s, r, fs, why) == Have::Yes;
+}
+
+UpdExit upd_install_exit(const UpdEnv& env, std::string& why)
+{
+    uint8_t s[kMiscSector], ab[kAbSize];
+    UpdRecord r;
+    int fs = -1;
+    Have h = install_record(env, s, r, fs, why);
+    if (h != Have::Yes)
+        return h == Have::Io ? UpdExit::Failed : UpdExit::NoRecord;
+    AbError e = ab_read(env.misc, ab, env.io);
+    if (e != AbError::Ok) {
+        why = std::string("a/b data: ") + ab_error_name(e);
+        return UpdExit::Failed;
+    }
+    if (!stock_bootable(ab, 1 - fs)) {
+        why = "the android slot is not bootable";
+        return UpdExit::NoAndroid;
+    }
+    uint8_t zero[kMiscSector] = {};
+    e = sector_write(env.misc, zero, env.io);
+    if (e == AbError::Ok)
+        e = ab_write(env.misc, fs, AbEdit::Unbootable, env.io);
+    if (e != AbError::Ok) {
+        why = std::string("misc: ") + ab_error_name(e);
+        return UpdExit::Failed;
+    }
+    return UpdExit::Done;
+}
+
+int upd_early_rc(Early e) { return e == Early::Rearm || e == Early::Exited ? 10 : e == Early::Charge ? 11 : 0; }
+
+int upd_exit_rc(UpdExit x)
+{
+    return x == UpdExit::Done ? 0 : x == UpdExit::NoRecord ? 2 : x == UpdExit::NoAndroid ? 3 : 1;
+}
+
+std::string upd_install_off(const UpdEnv& env, UpdOff how, const std::function<void()>& feed)
+{
+    uint8_t s[kMiscSector], sha[32];
+    UpdRecord r;
+    int fs = -1;
+    std::string why;
+    if (install_record(env, s, r, fs, why) != Have::Yes)
+        return why;
+    std::string dev = slot_part(env, kRecNames[0], fs);
+    bool whole = r.state != RecState::Writing ||
+                 (!dev.empty() && part_sha(dev, r.e[0].size, sha, feed, env.io) && memcmp(sha, r.e[0].sha, 32) == 0);
+    if (how == UpdOff::Fastboot && !whole)
+        return "the system write is not finished";
+    AbError e = ab_write(env.misc, fs, AbEdit::Refill, env.io);
+    if (e != AbError::Ok)
+        return std::string("a/b data: ") + ab_error_name(e);
+    if (r.count > 0)
+        r.count--;
+    BcbCommand c = how == UpdOff::Fastboot ? BcbCommand::Bootloader : whole ? BcbCommand::Clear : BcbCommand::Recovery;
+    bcb_compose(s, c, "", &r);
+    e = sector_write(env.misc, s, env.io);
+    return e == AbError::Ok ? "" : std::string("misc: ") + ab_error_name(e);
+}
+
+std::string upd_hold_end(const UpdEnv& env)
+{
+    uint8_t s[kMiscSector];
+    UpdRecord r;
+    int fs = -1;
+    std::string why;
+    if (install_record(env, s, r, fs, why) != Have::Yes)
+        return why;
+    if (r.reserved[0] & kRecHoldDone)
+        return "";
+    r.reserved[0] |= kRecHoldDone;
+    rec_encode(r, s);
+    AbError e = sector_write(env.misc, s, env.io);
+    return e == AbError::Ok ? "" : std::string("misc: ") + ab_error_name(e);
+}
+
+void upd_install_say(const UpdEnv& env, const std::string& line)
+{
+    std::string l = line + "\n";
+    write_atomic(env.run_dir + "/" + kInstallState, l.data(), l.size());
+}
+
+const char* upd_card_word(UpdCard c)
+{
+    switch (c) {
+    case UpdCard::Ready:
+        return "ready";
+    case UpdCard::NoCard:
+        return "no card";
+    case UpdCard::NoFile:
+        return "no a105.upt";
+    case UpdCard::Other:
+        return "another release";
+    case UpdCard::NotSigned:
+        return "not signed";
+    case UpdCard::Unreadable:
+        break;
+    }
+    return "not readable";
+}
+
+std::string upd_card_seen(const UpdEnv& env, const UpdRecord& r, const std::string& at)
+{
+    if (!card_in(env))
+        return "";
+    if (!card_mount(env, at))
+        return "unmounted";
+    std::string f = at + "/" + r.file, seen = file_stamp(f) + " " + file_stamp(f + ".sig");
+    umount(at.c_str());
+    return seen;
+}
+
+UpdCard upd_card_check(const UpdEnv& env, const UpdRecord& r, const std::string& at, const std::function<bool()>& go)
+{
+    if (!card_in(env) || !card_mount(env, at))
+        return UpdCard::NoCard;
+    UpdCard c = card_file(env, r, at + "/" + r.file, go);
+    umount(at.c_str());
+    return c;
+}
+
+AbError upd_setup_gpt(const UpdEnv& env, const std::string& name, const std::string& at, int out,
+                      const std::string& sums)
+{
+    if ((name != kSetupFiles[0] && name != kSetupFiles[1]) || !upd_mount_data(env, at, {}, true))
+        return AbError::Io;
+    std::string f = at + "/funeos/setup/" + name;
+    uint64_t n = 0;
+    MiscIo io;
+    io.direct = 0;
+    AbError r = size_of(f, n) ? block_dump(f, 0, n, out, sums, io) : AbError::Io;
+    umount(at.c_str());
+    return r;
+}
+
+bool upd_mount_data(const UpdEnv& env, const std::string& at, const std::function<void()>& feed, bool noload)
 {
     std::string dev = emmc_part("funeos", env.sys_block, env.dev_dir), guid;
     if (feed)
         feed();
-    if (dev.empty() || !part_guid(env, dev, guid) || !mount_ro(env, dev, at, "ext4"))
+    if (dev.empty() || !part_guid(env, dev, guid) || !mount_ro(env, dev, at, "ext4", noload ? "noload" : ""))
         return false;
     std::string mark = read_text(at + "/.funeos-data");
     if (mark.substr(0, mark.find('\n')) == guid)
@@ -779,12 +1230,11 @@ bool upd_mount_data(const UpdEnv& env, const std::string& at, const std::functio
 bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::function<void()>& feed,
                     const std::function<void(int)>& sleep_ms)
 {
-    std::string dev = env.dev_dir + "/mmcblk1p1";
     for (int i = 0; i <= 10; i++) {
         if (feed)
             feed();
-        if (read_text(env.sys_block + "/mmcblk1/device/type") == "SD\n" && exists(dev))
-            return mount_ro(env, dev, at, "vfat") || mount_ro(env, dev, at, "exfat");
+        if (card_in(env))
+            return card_mount(env, at);
         if (i < 10 && sleep_ms)
             sleep_ms(1000);
     }

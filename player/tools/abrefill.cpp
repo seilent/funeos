@@ -18,11 +18,12 @@ volatile sig_atomic_t g_stop = 0;
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-abrefill [--misc DEV] [show|reset|unbootable|recovery|bootloader|clear|result|early|entry]\n"
+    fprintf(stderr, "usage: funeos-abrefill [--misc DEV] [show|reset|unbootable|recovery|bootloader|clear|result|early|entry|"
+                    "install-exit]\n"
                     "       funeos-abrefill [--misc DEV] arm update|reflash FILE\n"
                     "       funeos-abrefill md5 NAME [BYTES] | md5 disk OFFSET BYTES\n"
                     "       funeos-abrefill dump NAME MD5FILE | dump disk OFFSET BYTES MD5FILE\n"
-                    "       funeos-abrefill setro NAME | stock-copy\n");
+                    "       funeos-abrefill setro NAME | stock-copy | setup-gpt NAME MD5FILE\n");
     return 64;
 }
 
@@ -114,6 +115,20 @@ int disk_verb(const std::string& op, int n, char** a)
     return 0;
 }
 
+std::string run_dir()
+{
+    const char* run = getenv("FUNEOS_RUN_DIR");
+    return run && *run ? run : "/tmp/funeos";
+}
+
+int setup_gpt(const char* name, const char* sums)
+{
+    if (fd::upd_setup_gpt(fd::upd_env(), name, run_dir() + "/mnt-gpt", 1, sums) == fd::AbError::Ok)
+        return 0;
+    fprintf(stderr, "funeos-abrefill: setup-gpt %s failed\n", name);
+    return 1;
+}
+
 int fail(const char* what, fd::AbError e)
 {
     fprintf(stderr, "funeos-abrefill: %s: %s\n", what, fd::ab_error_name(e));
@@ -140,11 +155,17 @@ void show_sector(const uint8_t* s)
         printf("record version %u, not known\n", r.version);
         return;
     }
-    printf("record v%u %s %s stage %s count %u target %c source%s%s seq %llu floor %llu file %s size %llu\n",
-           r.version, r.kind == fd::RecKind::Update ? "update" : "reflash",
+    char sha[65];
+    for (int i = 0; i < 32; i++)
+        snprintf(sha + 2 * i, 3, "%02x", r.file_sha[i]);
+    printf("record v%u %s %s stage %s count %u target %c source%s%s seq %llu floor %llu file %s size %llu sha256 %s\n",
+           r.version,
+           r.kind == fd::RecKind::Update    ? "update"
+           : r.kind == fd::RecKind::Reflash ? "reflash"
+                                            : "install",
            r.state == fd::RecState::Armed ? "armed" : "writing", stage_name(r.stage), r.count, 'a' + r.target,
            r.source & fd::kRecData ? " data" : "", r.source & fd::kRecCard ? " card" : "", (unsigned long long)r.seq,
-           (unsigned long long)r.floor, r.file.c_str(), (unsigned long long)r.file_size);
+           (unsigned long long)r.floor, r.file.c_str(), (unsigned long long)r.file_size, sha);
 }
 
 }
@@ -162,10 +183,13 @@ int main(int argc, char** argv)
     bool update = fd::board::kUpdateKind == fd::board::UpdateKind::A105Ab;
     if (update && misc.empty() && (op == "md5" || op == "dump" || op == "setro" || op == "stock-copy"))
         return disk_verb(op, argc - i, argv + i);
+    if (update && op == "setup-gpt")
+        return i + 2 == argc ? setup_gpt(argv[i], argv[i + 1]) : usage();
     if (op == "arm" ? !update || i + 2 != argc : i != argc)
         return usage();
     if (op != "refill" && op != "show" && op != "reset" && op != "unbootable" && op != "recovery" &&
-        op != "bootloader" && op != "clear" && op != "result" && !(update && (op == "arm" || op == "early" || op == "entry")))
+        op != "bootloader" && op != "clear" && op != "result" &&
+        !(update && (op == "arm" || op == "early" || op == "entry" || op == "install-exit")))
         return usage();
     fd::AbConfig cfg;
     bool have_cfg = fd::ab_config(fd::read_text(fd::kAbConfig), fd::read_text("/proc/cmdline"), cfg);
@@ -184,9 +208,19 @@ int main(int argc, char** argv)
         return 1;
     }
     if constexpr (fd::board::kUpdateKind == fd::board::UpdateKind::A105Ab) {
-        if (op == "arm" || op == "early") {
+        if (op == "arm" || op == "early" || op == "install-exit") {
             fd::UpdEnv env = fd::upd_env();
             env.misc = misc;
+            if (op == "install-exit") {
+                std::string why;
+                fd::UpdExit x = fd::upd_install_exit(env, why);
+                if (x == fd::UpdExit::Done) {
+                    printf("funeos-abrefill: install record cleared, funeos slot unbootable\n");
+                    return 0;
+                }
+                fprintf(stderr, "funeos-abrefill: install-exit: %s\n", why.c_str());
+                return fd::upd_exit_rc(x);
+            }
             if (op == "arm") {
                 std::string kind = argv[i];
                 if (kind != "update" && kind != "reflash")
@@ -204,11 +238,10 @@ int main(int argc, char** argv)
             fd::Early e = fd::upd_early(env, word, why);
             if (!why.empty())
                 printf("funeos-abrefill: early: %s\n", why.c_str());
-            const char* run = getenv("FUNEOS_RUN_DIR");
-            std::string dir = run && *run ? run : "/tmp/funeos";
+            std::string dir = run_dir();
             if (!word.empty() && !fd::write_atomic(dir + "/funeos.update", word.data(), word.size()))
                 fprintf(stderr, "funeos-abrefill: %s/funeos.update not written\n", dir.c_str());
-            return e == fd::Early::Rearm ? 10 : 0;
+            return fd::upd_early_rc(e);
         }
     }
     if (op == "show" || op == "result") {

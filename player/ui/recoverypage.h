@@ -15,17 +15,22 @@ namespace fd {
 
 class RecoveryPage {
 public:
-    enum class Act : uint8_t { None, Funeos, Android, Fastboot, PowerOff, Blockie, Wipe };
+    enum class Act : uint8_t { None, Funeos, Android, Fastboot, PowerOff, Blockie, Wipe, Install, Skip };
     struct Row {
         const char* id;
         std::string title;
         Act act;
         std::vector<std::string> asks;
+        std::string value;
+        std::vector<std::string> words;
     };
 
     explicit RecoveryPage(Fonts& f) : fonts_(f) {}
     void menu(const std::string& line, int confirm_row = 1);
     void menu(const std::string& line, const std::vector<Row>& rows, int focus);
+    void set_row(int row, const std::string& value, std::vector<std::string> asks);
+    void redraw() { dirty_ = true; }
+    std::string toast_text() const { return toast_.artist() + " / " + toast_.title(); }
     void working(const std::string& line);
     void status_page(const std::string& title, const std::string& line,
                      const std::vector<std::pair<std::string, std::string>>& rows);
@@ -40,6 +45,9 @@ public:
     bool settled(int64_t now) const { return !moving(now) && !(over_ && closing_); }
     bool hits(fx x, fx y) const;
     const std::vector<Row>& rows() const { return rows_; }
+    const std::string& title() const { return title_; }
+    const std::string& line() const { return line_; }
+    const std::vector<std::pair<std::string, std::string>>& info() const { return info_; }
     void frame(int64_t now, Presenter& p);
     bool animating(int64_t now) const;
     int64_t wake_at(int64_t now) const;

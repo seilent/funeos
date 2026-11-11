@@ -641,38 +641,12 @@ std::vector<std::pair<std::string, std::vector<uint8_t>>> setup_files(const std:
     return out;
 }
 
-HoldRead hold_read(const std::string& text)
-{
-    HoldRead h;
-    size_t nl = text.find('\n');
-    std::string first = trim(text.substr(0, nl));
-    std::string second = nl == std::string::npos ? "" : trim(text.substr(nl + 1, text.find('\n', nl + 1) - nl - 1));
-    size_t digits = second.find_first_not_of("0123456789");
-    bool percent = digits > 0 && digits <= 3 && digits + 1 == second.size() && second[digits] == '%';
-    if (first == "done") {
-        h.end = true;
-        h.value = "done";
-    } else if (first == "skip") {
-        h.end = h.skip = true;
-    } else if (first == "copying" && percent && atoi(second.c_str()) <= 100) {
-        h.value = std::to_string(atoi(second.c_str())) + "%";
-    }
-    return h;
-}
-
 bool stock_slot_active(const std::string& misc, const std::string& ab_conf, const std::string& cmdline,
                        const MiscIo& io)
 {
     AbConfig cfg;
     return !misc.empty() && ab_config(ab_conf, cmdline, cfg) && cfg.other == SlotRole::Stock &&
            ab_write(misc, 1 - cfg.own, AbEdit::Reset, io) == AbError::Ok;
-}
-
-std::string hold_status(SetupState s)
-{
-    std::string w = setup_state_name(s);
-    std::replace(w.begin(), w.end(), ' ', '-');
-    return "hold " + w;
 }
 
 bool restore_to_fastboot(bool restore, const std::string& end, const std::string& boot_id, int64_t now)

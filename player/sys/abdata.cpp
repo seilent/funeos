@@ -533,7 +533,7 @@ RecRead rec_decode(const uint8_t* sector, UpdRecord& out)
     out.floor = le64(p + 64);
     memcpy(out.boot_before, p + 72, 32);
     memcpy(out.reserved, p + 392, kRecReserved);
-    bool ok = (p[9] == 1 || p[9] == 2) && (p[10] == 1 || p[10] == 2) && p[11] <= 5 && p[13] <= 1 &&
+    bool ok = p[9] >= 1 && p[9] <= 3 && (p[10] == 1 || p[10] == 2) && p[11] <= 5 && p[13] <= 1 &&
               p[15] == kRecEntries && get_text(p + 328, kRecFile, out.file);
     for (size_t i = 0; ok && i < kRecEntries; i++) {
         const uint8_t* e = p + 104 + 56 * i;

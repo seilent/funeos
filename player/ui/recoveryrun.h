@@ -1,8 +1,13 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
+#include "../sys/a105update.h"
 #include "../sys/boottarget.h"
 #include "recoverypage.h"
 
@@ -24,5 +29,106 @@ private:
     std::string run_;
     const char* done_ = nullptr;
 };
+
+struct HoldRead {
+    bool end = false, skip = false;
+    std::string value = "waiting";
+};
+
+HoldRead hold_read(const std::string& text);
+
+constexpr int64_t kHoldPollMs = 2000, kCardPollMs = 5000, kBatteryPollMs = 30000;
+
+class InstallRun {
+public:
+    struct Io {
+        std::function<std::string()> backup, hold_end, seen, check, slot;
+        std::function<void()> skipped, wake;
+        std::function<std::string(RecoveryPage::Act)> write;
+        std::function<UpdEnd(std::string& why)> pick;
+        std::function<int()> capacity;
+        std::function<bool()> charger;
+        std::function<void(const std::string&)> say;
+        std::function<void(bool)> sleep;
+        std::function<void(const UpdShow&)> status;
+    };
+
+    InstallRun(RecoveryPage& page, Io io, std::string run_dir, int64_t idle_ms);
+    ~InstallRun();
+    InstallRun(const InstallRun&) = delete;
+    InstallRun& operator=(const InstallRun&) = delete;
+    void start(const UpdRecord& r, const std::string& why, int64_t now);
+    bool key(const Event& e, int64_t now);
+    void act(RecoveryPage::Act a, int64_t now);
+    void tick(int64_t now);
+    bool finish(int64_t now);
+    bool busy() const { return done_ != nullptr || stop_ || job_ == Job::Pick; }
+    bool stopped() const { return stop_; }
+    bool cancelled() const { return cancel_.load(); }
+    bool dark() const { return dark_; }
+    bool picking() const { return job_ == Job::Pick; }
+    const std::string& card() const { return card_; }
+    int64_t wake_at(int64_t now) const;
+    void show(const UpdShow& s);
+    void screen_off();
+    bool power();
+
+private:
+    enum class Form : uint8_t { Hold, Install, Status };
+    enum class Job : uint8_t { None, Seen, Check, Pick };
+
+    void hold_form();
+    void install_form();
+    void end_hold();
+    std::vector<std::string> asks() const;
+    void run_job(Job j, std::function<void()> fn);
+    void done_job(int64_t now);
+    void pick();
+    void target(RecoveryPage::Act a, int64_t now);
+    void sleep(bool on);
+
+    RecoveryPage& page_;
+    Io io_;
+    std::string run_;
+    int64_t idle_ms_;
+    Form form_ = Form::Hold;
+    Job job_ = Job::None;
+    std::thread worker_;
+    std::atomic<bool> finished_{false}, power_{false}, cancel_{false};
+    std::mutex m_;
+    UpdShow shown_;
+    bool fresh_ = false, on_ = false, off_ = false;
+    UpdScreen screen_;
+    std::string seen_, card_, result_, why_;
+    UpdEnd end_ = UpdEnd::Install;
+    bool dark_ = false, seen_once_ = false, want_pick_ = false, stop_ = false;
+    int64_t held_at_ = 0, seen_at_ = 0, battery_at_ = 0, key_at_ = 0;
+    const char* done_ = nullptr;
+};
+
+class ChargeWait {
+public:
+    enum class End : uint8_t { None, Reboot, PowerOff };
+
+    explicit ChargeWait(int floor) : floor_(floor) {}
+    End read(int64_t now, int capacity, int64_t microvolts, bool usb);
+    End key(int64_t now, bool power);
+    bool showing(int64_t now) const { return shown_at_ >= 0 && now - shown_at_ < kShowMs; }
+    int64_t wake_at() const { return shown_at_ >= 0 ? shown_at_ + kShowMs : -1; }
+    int capacity() const { return cap_; }
+
+    static constexpr int64_t kReadMs = 10000, kShowMs = 10000, kMinMs = 600000, kStuckMs = 1800000;
+    static constexpr int64_t kVoltMin = 3600000;
+    static constexpr int kKeyFloor = 15;
+
+private:
+    int floor_;
+    int cap_ = -1;
+    int64_t t0_ = -1, same_at_ = -1, unread_at_ = -1, shown_at_ = -1;
+    int unplugged_ = 0;
+};
+
+void show_update(RecoveryPage& page, const UpdShow& s, const char* title = "updating");
+void show_charge_wait(RecoveryPage& page, int capacity, int floor);
 
 }

@@ -55,6 +55,15 @@ void RecoveryPage::menu(const std::string& line, const std::vector<Row>& rows, i
     dirty_ = true;
 }
 
+void RecoveryPage::set_row(int row, const std::string& value, std::vector<std::string> asks)
+{
+    if (row < 0 || row >= (int)rows_.size() || (rows_[(size_t)row].value == value && rows_[(size_t)row].asks == asks))
+        return;
+    rows_[(size_t)row].value = value;
+    rows_[(size_t)row].asks = std::move(asks);
+    dirty_ = true;
+}
+
 void RecoveryPage::working(const std::string& line)
 {
     form_ = Form::Working;
@@ -269,7 +278,7 @@ void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
     for (int i = 0; i < (int)rows_.size(); i++) {
         fx f = hide_focus ? kOne : i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
         int top = px(tok::contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
-        draw_settings_row(c, fonts_, sz().settingsItem, rows_[i].title, "", top, f, {});
+        draw_settings_row(c, fonts_, sz().settingsItem, rows_[i].title, rows_[i].value, top, f, rows_[i].words);
     }
 }
 

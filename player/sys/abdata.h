@@ -28,11 +28,11 @@ enum class AbEdit { Refill, Reset, Unbootable };
 enum class BcbCommand { Clear, Recovery, Bootloader };
 enum class SlotRole { Stock, Funeos };
 
-enum class RecKind : uint8_t { Update = 1, Reflash = 2 };
+enum class RecKind : uint8_t { Update = 1, Reflash = 2, Install = 3 };
 enum class RecState : uint8_t { Armed = 1, Writing = 2 };
 enum class RecStage : uint8_t { None = 0, System = 1, Dtbo = 2, Vbmeta = 3, Boot = 4, Reset = 5 };
 enum class RecRead { None, Mine, Unknown };
-constexpr uint8_t kRecData = 1, kRecCard = 2;
+constexpr uint8_t kRecData = 1, kRecCard = 2, kRecHoldDone = 1;
 
 struct RecEntry {
     std::string name;

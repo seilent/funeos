@@ -173,6 +173,8 @@ constexpr const char* kInternalCardId = "imxaudiocxd3778";
 constexpr bool kCompanionCleared = true;
 constexpr int kPhoneRingKb = 0;
 constexpr bool kExfatReadOnly = true;
+constexpr bool kExfatTreePass = false;
+constexpr bool kExfatUtf8Charset = true;
 constexpr const char* kMount = "/mnt/sd_0";
 constexpr const char* kMountRoot = "";
 constexpr const char* kVfatData = "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro,noatime,gid=1010,fmask=0007,dmask=0007";

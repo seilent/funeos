@@ -76,6 +76,7 @@ bool find_mount(const std::string& text, const std::string& dst, MountLine* out)
 MountOpts mount_opts(const std::string& opts);
 bool mount_masked(const std::string& opts);
 std::string names_key(const MountLine& m);
+const char* exfat_tree_why(const std::string& opts, bool* utf8);
 std::string read_small(const std::string& path);
 
 class SysOps {

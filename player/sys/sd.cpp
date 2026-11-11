@@ -343,6 +343,19 @@ bool mount_masked(const std::string& opts)
     return fm >= 0 && dm >= 0 && (fm & 7) == 7 && (dm & 7) == 7;
 }
 
+const char* exfat_tree_why(const std::string& opts, bool* utf8)
+{
+    std::string t = "," + opts + ",";
+    if (!board::kExfatTreePass)
+        return "exfat off";
+    if (t.find(",delayed_meta,") != std::string::npos)
+        return "exfat delayed";
+    if (t.find(",iocharset=utf8,") == std::string::npos)
+        return "exfat charset";
+    *utf8 = board::kExfatUtf8Charset || t.find(",utf8,") != std::string::npos;
+    return nullptr;
+}
+
 std::string names_key(const MountLine& m)
 {
     if (m.type == "exfat")

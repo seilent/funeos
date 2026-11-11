@@ -7835,6 +7835,23 @@ struct RunPorts : SleepPorts {
     std::function<bool()> on_woke;
 };
 
+bool card_tree_pass(const std::string& root, const std::atomic<bool>* cancel, TreePass& out)
+{
+    MountLine m;
+    if (!find_mount(read_small("/proc/mounts"), root, &m) || (m.type != "vfat" && m.type != "exfat")) {
+        out.why = "not vfat or exfat";
+        return false;
+    }
+    FatTreeOpts o;
+    o.fs = m.type;
+    const char* no = m.type == "exfat" ? exfat_tree_why(m.opts, &o.utf8) : nullptr;
+    if (no) {
+        out.why = no;
+        return false;
+    }
+    return fat_tree_mounted(root, m.src, m.opts, cancel, out, o);
+}
+
 int run_scan(int argc, char** argv)
 {
     if (argc < 4) {
@@ -7851,13 +7868,7 @@ int run_scan(int argc, char** argv)
             o.partial = true;
             o.touched.push_back(argv[++i]);
         }
-    o.tree_pass = [](const std::string& root, const std::atomic<bool>* cancel, TreePass& out) {
-        MountLine m;
-        if (find_mount(read_small("/proc/mounts"), root, &m) && m.type == "vfat")
-            return fat_tree_mounted(root, m.src, m.opts, cancel, out);
-        out.why = "not vfat";
-        return false;
-    };
+    o.tree_pass = card_tree_pass;
     std::string err;
     std::shared_ptr<const Snapshot> old = Snapshot::load(o.data_dir, &err);
     printf("SCAN old library %s, anon %ld kB before scanning\n",
@@ -8175,13 +8186,9 @@ int main(int argc, char** argv)
     if (sys_on) {
         so.writer_mark = dirs.data + "/sd.writer";
         so.tree_pass = [&card_up, &rd](const std::string& root, const std::atomic<bool>* cancel, TreePass& out) {
-            MountLine m;
-            if (!card_up.load() || !rd.raw_ok_.load())
-                out.why = card_up.load() ? "read only" : "not mounted";
-            else if (!find_mount(read_small("/proc/mounts"), root, &m) || m.type != "vfat")
-                out.why = "not vfat";
-            else
-                return fat_tree_mounted(root, m.src, m.opts, cancel, out);
+            if (card_up.load() && rd.raw_ok_.load())
+                return card_tree_pass(root, cancel, out);
+            out.why = card_up.load() ? "read only" : "not mounted";
             return false;
         };
     }

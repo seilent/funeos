@@ -27,6 +27,8 @@ uint32_t le32(const uint8_t* p)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+uint64_t le64(const uint8_t* p) { return (uint64_t)le32(p) | (uint64_t)le32(p + 4) << 32; }
+
 int64_t now_ms()
 {
     timespec t;
@@ -326,7 +328,7 @@ private:
             out_.files += !dir;
             out_.after_zero += zero;
             if (o_.on_entry)
-                o_.on_entry(rel, dir, e);
+                o_.on_entry(rel, dir, le32(e + 28), (uint32_t)le16(e + 24) << 16 | le16(e + 22));
             names.push_back(name);
             if (dir) {
                 uint32_t cl = (uint32_t)le16(e + 26) | (g_.bits == 32 ? (uint32_t)le16(e + 20) << 16 : 0);
@@ -350,6 +352,438 @@ private:
     std::unordered_set<uint64_t> keys_;
 };
 
+constexpr uint32_t kExfatEnd = 0xFFFFFFFFu;
+
+bool exfat_name(const uint16_t* u, int n, bool utf8, std::string& out)
+{
+    out.clear();
+    for (int i = 0; i < n; i++) {
+        uint32_t c = u[i];
+        if (c >= 0xD800 && c < 0xE000) {
+            if (c >= 0xDC00 || i + 1 >= n || u[i + 1] < 0xDC00 || u[i + 1] >= 0xE000)
+                return false;
+            i++;
+            if (!utf8) {
+                out += "__";
+                continue;
+            }
+            c = 0x10000 + ((c - 0xD800) << 10) + (uint32_t)(u[i] - 0xDC00);
+        }
+        put_utf8(out, c);
+    }
+    return true;
+}
+
+struct ExPending {
+    uint32_t cluster, parent;
+    int depth;
+    uint8_t flags;
+    uint64_t size, alloc;
+    std::string rel, name;
+};
+
+class ExfatWalker {
+public:
+    ExfatWalker(PassReader& r, const ExfatGeom& g, const std::atomic<bool>* cancel, const FatTreeOpts& o,
+                TreePass& out)
+        : r_(r), g_(g), cancel_(cancel), o_(o), out_(out)
+    {
+    }
+
+    bool run()
+    {
+        std::vector<ExPending> stack;
+        stack.push_back({g_.root_cluster, ~0u, 0, 0, 0, 0, "", ""});
+        while (!stack.empty()) {
+            ExPending p = std::move(stack.back());
+            stack.pop_back();
+            at_ = p.rel;
+            if (cancel_ && cancel_->load())
+                return fail("cancelled");
+            if (o_.on_dir)
+                o_.on_dir();
+            if (p.depth > kTreeDepth)
+                return fail("depth");
+            TreeDir d;
+            d.key = tree_path_key(p.rel);
+            if (!keys_.insert(d.key).second)
+                return fail("duplicate");
+            if (!extent(p) || (p.parent == ~0u && !tables()) || !marked())
+                return false;
+            std::vector<ExPending> subs;
+            d.parent = p.parent;
+            d.name = p.name;
+            uint32_t self = (uint32_t)out_.dirs.size();
+            if (!parse(p, self, d, subs))
+                return false;
+            out_.dirs.push_back(std::move(d));
+            for (auto it = subs.rbegin(); it != subs.rend(); ++it)
+                stack.push_back(std::move(*it));
+        }
+        return true;
+    }
+
+private:
+    bool fail(const char* why)
+    {
+        out_.why = why;
+        if (o_.why_at)
+            *o_.why_at = at_;
+        return false;
+    }
+
+    bool fail_io(int e)
+    {
+        out_.why = std::string("read: ") + strerror(e);
+        if (o_.why_at)
+            *o_.why_at = at_;
+        return false;
+    }
+
+    bool cap()
+    {
+        if (r_.bytes > o_.read_cap)
+            return fail("read cap");
+        return true;
+    }
+
+    bool next(uint32_t c, uint32_t& n)
+    {
+        uint64_t off = ((uint64_t)g_.fat_off << 9) + (uint64_t)c * 4;
+        uint64_t block = off & ~4095ull;
+        if (block != fat_at_) {
+            uint64_t end_fat = ((uint64_t)g_.fat_off + g_.fat_len) << 9;
+            size_t len = (size_t)std::min<uint64_t>(4096, end_fat - block);
+            fat_.resize(len);
+            int e = r_.read(block, fat_.data(), len);
+            if (e)
+                return fail_io(e);
+            fat_at_ = block;
+            if (!cap())
+                return false;
+        }
+        n = le32(fat_.data() + (off - block));
+        return true;
+    }
+
+    uint32_t cluster(uint64_t i) const { return contig_ ? (uint32_t)(first_ + i) : run_[(size_t)i]; }
+
+    bool extent(const ExPending& p)
+    {
+        buf_.clear();
+        run_.clear();
+        contig_ = false;
+        uint64_t cs = g_.csize();
+        if (p.parent == ~0u) {
+            for (uint32_t c = p.cluster;;) {
+                if (!g_.in_heap(c))
+                    return fail("cluster");
+                if ((uint64_t)run_.size() * cs > kTreeDirBytes)
+                    return fail("chain");
+                if (!seen_.insert(c).second)
+                    return fail("loop");
+                run_.push_back(c);
+                uint32_t n = 0;
+                if (!next(c, n))
+                    return false;
+                if (n == kExfatEnd)
+                    break;
+                c = n;
+            }
+            count_ = run_.size();
+            return true;
+        }
+        if ((p.flags != 0x01 && p.flags != 0x03) || p.size != p.alloc || !p.size || p.size % cs)
+            return fail("dir size");
+        count_ = p.size / cs;
+        if (!g_.in_heap(p.cluster))
+            return fail("cluster");
+        if ((count_ - 1) * cs > kTreeDirBytes)
+            return fail("chain");
+        if (p.flags == 0x03) {
+            if (!g_.in_heap(p.cluster + count_ - 1))
+                return fail("cluster");
+            contig_ = true;
+            first_ = p.cluster;
+            for (uint64_t i = 0; i < count_; i++)
+                if (!seen_.insert((uint32_t)(first_ + i)).second)
+                    return fail("loop");
+            return true;
+        }
+        for (uint32_t c = p.cluster;;) {
+            if (!seen_.insert(c).second)
+                return fail("loop");
+            run_.push_back(c);
+            uint32_t n = 0;
+            if (!next(c, n))
+                return false;
+            if (n == kExfatEnd)
+                return run_.size() == count_ || fail("dir size");
+            if (!g_.in_heap(n))
+                return fail("cluster");
+            if (run_.size() == count_)
+                return fail("dir size");
+            c = n;
+        }
+    }
+
+    int have(uint64_t want)
+    {
+        uint64_t cs = g_.csize(), step = std::min<uint64_t>(cs, 4096);
+        while (buf_.size() < want) {
+            uint64_t at = buf_.size();
+            if (at >= count_ * cs)
+                return 0;
+            if (at + step > kTreeDirBytes) {
+                fail("chain");
+                return -1;
+            }
+            buf_.resize((size_t)(at + step));
+            int e = r_.read(g_.cluster_off(cluster(at / cs)) + at % cs, buf_.data() + at, (size_t)step);
+            if (e) {
+                fail_io(e);
+                return -1;
+            }
+            if (!cap())
+                return -1;
+        }
+        return 1;
+    }
+
+    bool span(uint32_t c, uint64_t bytes) const { return g_.in_heap(c) && g_.in_heap(c + (bytes - 1) / g_.csize()); }
+
+    bool tables()
+    {
+        uint64_t bmp = ~0ull, up = ~0ull;
+        for (uint64_t at = 0;; at += 32) {
+            int h = have(at + 32);
+            if (h < 0)
+                return false;
+            if (!h || !buf_[(size_t)at])
+                break;
+            uint8_t type = buf_[(size_t)at];
+            if (type == 0x81 && !buf_[(size_t)at + 1] && bmp == ~0ull)
+                bmp = at;
+            if (type == 0x82 && up == ~0ull)
+                up = at;
+        }
+        if (bmp == ~0ull)
+            return fail("bitmap");
+        if (up == ~0ull)
+            return fail("upcase");
+        uint8_t e[32];
+        memcpy(e, buf_.data() + bmp, 32);
+        uint32_t c = le32(e + 20);
+        uint64_t need = ((uint64_t)g_.clusters + 7) / 8;
+        bmp_len_ = (need + 511) / 512 * 512;
+        if (!span(c, bmp_len_) || le64(e + 24) < need)
+            return fail("bitmap");
+        bmp_off_ = g_.cluster_off(c);
+        int64_t t0 = now_ms();
+        used_ = 0;
+        std::vector<uint8_t> b;
+        for (uint64_t o = 0; o < need; o += 4096) {
+            size_t n = (size_t)std::min<uint64_t>(4096, bmp_len_ - o);
+            b.resize(n);
+            int err = r_.read(bmp_off_ + o, b.data(), n);
+            if (err)
+                return fail_io(err);
+            if (!cap())
+                return false;
+            for (size_t i = 0; i < n && o + i < need; i++) {
+                uint32_t v = b[i];
+                if (o + i == need - 1 && g_.clusters % 8)
+                    v &= (1u << (g_.clusters % 8)) - 1;
+                used_ += (uint64_t)__builtin_popcount(v);
+            }
+        }
+        if (o_.on_bitmap)
+            o_.on_bitmap(bmp_len_, now_ms() - t0, used_);
+        memcpy(e, buf_.data() + up, 32);
+        c = le32(e + 20);
+        uint64_t len = le64(e + 24);
+        if (!len || len > 128 * 1024)
+            return fail("upcase");
+        len = ((len - 1) / 512 + 1) * 512;
+        if (!span(c, len))
+            return fail("upcase");
+        std::vector<uint8_t> t((size_t)len);
+        for (uint64_t o = 0; o < len; o += 4096) {
+            int err = r_.read(g_.cluster_off(c) + o, t.data() + o, (size_t)std::min<uint64_t>(4096, len - o));
+            if (err)
+                return fail_io(err);
+            if (!cap())
+                return false;
+        }
+        table_ = "U";
+        table_.append((const char*)e, 32);
+        table_.append((const char*)t.data(), t.size());
+        return true;
+    }
+
+    bool marked()
+    {
+        for (uint64_t i = 0; i < count_; i++) {
+            uint32_t c = cluster(i);
+            uint64_t off = bmp_off_ + (c - 2) / 8;
+            uint64_t block = off & ~4095ull;
+            if (block != bmp_at_) {
+                size_t len = (size_t)std::min<uint64_t>(4096, bmp_off_ + bmp_len_ - block);
+                bmpb_.resize(len);
+                int e = r_.read(block, bmpb_.data(), len);
+                if (e)
+                    return fail_io(e);
+                bmp_at_ = block;
+                if (!cap())
+                    return false;
+            }
+            if (!(bmpb_[(size_t)(off - block)] >> ((c - 2) % 8) & 1))
+                return fail("bitmap");
+        }
+        return true;
+    }
+
+    bool parse(const ExPending& p, uint32_t self, TreeDir& d, std::vector<ExPending>& subs)
+    {
+        std::string sum, name;
+        std::vector<std::string> names;
+        uint16_t u[255];
+        uint64_t cs = g_.csize();
+        if (p.parent == ~0u)
+            sum = table_;
+        for (uint64_t at = 0;; at += 32) {
+            int h = have(at + 32);
+            if (h < 0)
+                return false;
+            if (!h)
+                break;
+            uint8_t type = buf_[(size_t)at];
+            if (!type) {
+                if (at / cs + 1 < count_)
+                    return fail("zero");
+                break;
+            }
+            if (type != 0x85)
+                continue;
+            int k = buf_[(size_t)at + 1];
+            if (k < 2 || k > 18)
+                return fail("entry set");
+            h = have(at + 32 * (uint64_t)(k + 1));
+            if (h < 0)
+                return false;
+            if (!h)
+                return fail("entry set");
+            const uint8_t* e = buf_.data() + at;
+            const uint8_t* s = e + 32;
+            if (s[0] != 0xC0)
+                return fail("entry set");
+            for (int j = 2; j <= k; j++)
+                if (e[32 * j] != 0xC1)
+                    return fail("entry set");
+            int len = s[3];
+            if (!len || (len + 14) / 15 != k - 1)
+                return fail("entry set");
+            for (int j = 0; j < len; j++) {
+                u[j] = le16(e + 64 + 32 * (j / 15) + 2 + 2 * (j % 15));
+                if (!u[j])
+                    return fail("entry set");
+            }
+            if (len % 15 && le16(e + 64 + 32 * (len / 15) + 2 + 2 * (len % 15)))
+                return fail("entry set");
+            uint16_t sc = 0;
+            for (int j = 0; j < 32 * (k + 1); j++)
+                if (j != 2 && j != 3)
+                    sc = (uint16_t)((sc & 1 ? 0x8000 : 0) + (sc >> 1) + e[j]);
+            uint16_t attr = le16(e + 4);
+            if (sc != le16(e + 2) || (attr & 0x40) || !exfat_name(u, len, o_.utf8, name))
+                return fail("entry set");
+            bool dir = attr & 0x10;
+            uint64_t valid = le64(s + 8);
+            if (!dir && valid && !g_.in_heap(le32(s + 20)))
+                return fail("cluster");
+            if (valid >> 63 || (valid + cs - 1) / cs > used_)
+                return fail("size");
+            if (name[0] == '.')
+                continue;
+            std::string set((const char*)e, 32 * (size_t)(k + 1));
+            set[2] = set[3] = set[24] = 0;
+            memset(&set[16], 0, 4);
+            if (dir) {
+                memset(&set[12], 0, 4);
+                set[21] = set[23] = 0;
+            }
+            sum += dir ? 'D' : 'F';
+            sum += set;
+            std::string rel = p.rel.empty() ? name : p.rel + "/" + name;
+            out_.entries++;
+            out_.files += !dir;
+            if (o_.on_entry)
+                o_.on_entry(rel, dir, valid, le32(e + 12));
+            names.push_back(name);
+            if (dir)
+                subs.push_back({le32(s + 20), self, p.depth + 1, s[1], valid, le64(s + 24), rel, name});
+        }
+        d.digest = hash64(sum);
+        d.names = tree_names_hash(std::move(names));
+        return true;
+    }
+
+    PassReader& r_;
+    const ExfatGeom& g_;
+    const std::atomic<bool>* cancel_;
+    const FatTreeOpts& o_;
+    TreePass& out_;
+    std::vector<uint8_t> buf_, fat_, bmpb_;
+    std::vector<uint32_t> run_;
+    std::string table_;
+    uint64_t fat_at_ = ~0ull, count_ = 0, bmp_off_ = 0, bmp_len_ = 0, bmp_at_ = ~0ull, used_ = 0;
+    uint32_t first_ = 0;
+    bool contig_ = false;
+    std::string at_;
+    std::unordered_set<uint32_t> seen_;
+    std::unordered_set<uint64_t> keys_;
+};
+
+}
+
+bool exfat_geom(const uint8_t* s, uint64_t size, ExfatGeom* g, std::string* why)
+{
+    *g = ExfatGeom{};
+    auto bad = [&](const char* w) {
+        *why = w;
+        return false;
+    };
+    uint16_t flags = le16(s + 106);
+    if (s[510] != 0x55 || s[511] != 0xAA)
+        return bad("signature");
+    if (s[108] != 9)
+        return bad("sector");
+    if (s[109] > 16)
+        return bad("cluster");
+    if (s[110] != 1 || (flags & 1))
+        return bad("fats");
+    if (s[105] != 1)
+        return bad("revision");
+    if (flags & 4)
+        return bad("media");
+    g->shift = s[109];
+    g->volume = le64(s + 72);
+    g->fat_off = le32(s + 80);
+    g->fat_len = le32(s + 84);
+    g->heap_off = le32(s + 88);
+    g->clusters = le32(s + 92);
+    g->root_cluster = le32(s + 96);
+    if (g->clusters > kFatClusterCap)
+        return bad("cap");
+    if (!g->in_heap(g->root_cluster))
+        return bad("rootcluster");
+    if (g->fat_off < 24 || ((uint64_t)g->fat_len << 9) < ((uint64_t)g->clusters + 2) * 4 ||
+        (uint64_t)g->fat_off + g->fat_len > g->heap_off ||
+        (uint64_t)g->heap_off + ((uint64_t)g->clusters << g->shift) > g->volume)
+        return bad("geometry");
+    if (g->volume > size / 512)
+        return bad("short");
+    return true;
 }
 
 bool fat_tree_fd(int fd, uint64_t size, const std::atomic<bool>* cancel, TreePass& out, const FatTreeOpts& o)
@@ -362,18 +796,31 @@ bool fat_tree_fd(int fd, uint64_t size, const std::atomic<bool>* cancel, TreePas
     PassReader r(fd, o.drop_new);
     uint8_t s[512];
     FatGeom g;
+    ExfatGeom x;
     std::string why;
     int e = r.read(0, s, sizeof s);
     if (e) {
         out.why = std::string("read: ") + strerror(e);
         return false;
     }
-    if (fat_geom(s, size, &g, &why) != kFatClean) {
+    bool exfat = !memcmp(s + 3, "EXFAT   ", 8);
+    if (!o.fs.empty() && o.fs != (exfat ? "exfat" : "vfat")) {
+        out.why = "type";
+        return false;
+    }
+    if (exfat ? !exfat_geom(s, size, &x, &why) : fat_geom(s, size, &g, &why) != kFatClean) {
         out.why = why;
         return false;
     }
-    Walker w(r, g, cancel, o, out);
-    bool ok = w.run();
+    bool ok;
+    if (exfat) {
+        out.env = "exfat\n" + out.env;
+        ExfatWalker w(r, x, cancel, o, out);
+        ok = w.run();
+    } else {
+        Walker w(r, g, cancel, o, out);
+        ok = w.run();
+    }
     out.read_bytes = r.bytes;
     out.ms = now_ms() - t0;
     if (!ok)

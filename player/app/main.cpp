@@ -5093,6 +5093,15 @@ constexpr int kShotWaitMs = 2000;
             end = ev + num(1, 500);
         }
     } else if (kind == "saverwake") {
+        bool photo = std::find(f.begin() + (long)std::min<size_t>(f.size(), 2), f.end(), "photo") != f.end();
+        bool tap2 = std::find(f.begin() + (long)std::min<size_t>(f.size(), 2), f.end(), "tap2") != f.end();
+        if (std::find(f.begin() + (long)std::min<size_t>(f.size(), 2), f.end(), "blur") != f.end()) {
+            Prefs pr = shot_prefs.get();
+            pr.saver_blur = true;
+            shot_prefs.set(pr, 0);
+        }
+        if (photo && snap)
+            shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
         int up = now_playing(kAlbumPivot, 1) + (int)(tok::settings_saverStart >> kFxBits) * 1000 +
                  (int)(tok::motion_saverFade >> kFxBits);
         int at = up + 5000;
@@ -5102,7 +5111,14 @@ constexpr int kShotWaitMs = 2000;
                                 broken = true;
                             }
                         }});
-        tap(at, canvas_w() / 2, canvas_h() / 2);
+        if (tap2) {
+            fx x = canvas_w() / 2, y = canvas_h() / 2;
+            acts.push_back({at, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
+            acts.push_back({at + 16, [&app, x, y](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
+            std_tap(at + 33, tok::npRingCx1, tok::npRingY);
+        } else {
+            tap(at, canvas_w() / 2, canvas_h() / 2);
+        }
         end = at + num(1, 0);
 #ifndef FD_ALSA
     } else if (kind == "t16page") {
@@ -8199,7 +8215,7 @@ constexpr int kShotWaitMs = 2000;
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS, t12:MS[:close|edge], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "t8home:MS, npopen:MS[:home|hub|back], qpnp:MS, t8qp:MS, qprelease:MS, homedrag:MS, "
-                        "npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2], t16page:MS[:PIVOT], "
+                        "npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur], t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
                         "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "

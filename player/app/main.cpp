@@ -5031,7 +5031,14 @@ constexpr int kShotWaitMs = 2000;
             }
 #endif
         if (interlude) {
-            acts.push_back({at + 1000, [&player](int) { player.next(); }});
+            acts.push_back({at + 1000, [&player, &broken](int) {
+                                uint32_t was = player.track();
+                                player.next();
+                                if (player.track() == was) {
+                                    fprintf(stderr, "funeos: saver: interlude: no next track\n");
+                                    broken = true;
+                                }
+                            }});
             end = at + 1000 + num(ms_at, 500);
         }
         if (gap)
@@ -6252,6 +6259,16 @@ constexpr int kShotWaitMs = 2000;
                 acts.push_back({at + 1450, [&app](int) { app.shot_lyrics(scene_lyric("lylatin"), false); }});
 #endif
             end = at + 1000 + num(1, 0);
+            if (kind == "t9") {
+                auto was = std::make_shared<uint32_t>(kNone);
+                acts.push_back({at + 999, [&player, was](int) { *was = player.track(); }});
+                acts.push_back({at + 1001, [&player, &broken, was](int) {
+                                    if (player.track() == *was) {
+                                        fprintf(stderr, "funeos: t9: next changed no track\n");
+                                        broken = true;
+                                    }
+                                }});
+            }
         }
     } else if (kind == "t8home") {
         if (snap && snap->albums())

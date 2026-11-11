@@ -1785,7 +1785,7 @@ private:
     void svc_fav_tick();
     void transport(const Event& e, int64_t now);
     void hub_play(int64_t now);
-    void shuffle_library(int64_t now);
+    void shuffle_library(int64_t now, bool np = false);
     bool np_hold(const Event& e, int64_t now);
     void end_hold(int hb);
     void knob_back(int64_t now);

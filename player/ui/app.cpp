@@ -13779,7 +13779,7 @@ void App::open_auto_np(PageId page, size_t depth, int64_t since, int64_t now)
         open_now_playing(now);
 }
 
-void App::shuffle_library(int64_t now)
+void App::shuffle_library(int64_t now, bool np)
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
     if (storage_ || !player_ || !lib || !lib->tracks())
@@ -13787,9 +13787,13 @@ void App::shuffle_library(int64_t now)
     std::vector<uint32_t> tracks(lib->tracks());
     for (uint32_t i = 0; i < lib->tracks(); i++)
         tracks[i] = lib->song_order(i);
-    local_play({std::move(tracks), 0, true, true, kLibraryOrigin}, [this](bool ok, int64_t at) {
+    if (np)
+        leave_play(now);
+    local_play({std::move(tracks), 0, true, true, kLibraryOrigin}, [this, np, now](bool ok, int64_t at) {
         if (ok)
             poll_player(at);
+        if (ok && np && phase_ == Phase::Home && last_input_ <= now)
+            open_now_playing(at);
     }, now);
     leave_played();
 }
@@ -15932,9 +15936,12 @@ void App::handle(Event e, int64_t now)
         show_quickplay(true, now);
         break;
     case HomeGo::Shuffle:
-        shuffle_library(now);
+        shuffle_library(now, true);
         break;
     case HomeGo::NowPlaying:
+        if (phone_track_ ? phone_.active && !phone_.playing()
+                         : player_ && !player_->empty() && !player_->playing() && !dac_held())
+            bar_transport(Ev::Play, now);
         open_now_playing(now);
         break;
     case HomeGo::None:

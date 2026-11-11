@@ -1,15 +1,27 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-[[ $# == 1 ]] || { echo "usage: rulesid.sh PLAYER_DIR" >&2; exit 2; }
+usage() { echo "usage: rulesid.sh PLAYER_DIR [art]" >&2; exit 2; }
+[[ $# == 1 || ($# == 2 && $2 == art) ]] || usage
 lib=$1/lib
 [[ -d $lib ]] || { echo "rulesid.sh: no $lib" >&2; exit 2; }
+for list in rules.txt artrules.txt; do
+    [[ -f $lib/$list ]] || { echo "rulesid.sh: no lib/$list" >&2; exit 1; }
+    n=0
+    while IFS= read -r f || [[ -n $f ]]; do
+        n=$((n + 1))
+        [[ -n $f ]] || { echo "rulesid.sh: lib/$list line $n is empty" >&2; exit 1; }
+    done < "$lib/$list"
+done
 mapfile -t in < "$lib/rules.txt"
+mapfile -t art < "$lib/artrules.txt"
+((${#in[@]})) || { echo "rulesid.sh: lib/rules.txt is empty" >&2; exit 1; }
+((${#art[@]})) || { echo "rulesid.sh: lib/artrules.txt is empty" >&2; exit 1; }
 out=(
-    arena.cpp arena.h art.cpp art.h artkeys.h artstore.cpp artstore.h bootlogo.cpp bootlogo.h cardlog.cpp cardlog.h cards.cpp
-    cards.h folders.cpp folders.h hold.h jmemarena.c jpegio.h lrc.cpp lrcstore.cpp lrcstore.h md5.h persist.cpp persist.h
-    playlog.cpp playlog.h remote.cpp remote.h render.cpp render.h rules.cpp rules.txt search.cpp search.h sizeword.h
-    svcplay.cpp svcplay.h watch.cpp watch.h
+    arena.cpp arena.h art.cpp art.h artkeys.h artrules.txt artstore.cpp artstore.h bootlogo.cpp bootlogo.h cardlog.cpp
+    cardlog.h cards.cpp cards.h folders.cpp folders.h hold.h jmemarena.c jpegio.h lrc.cpp lrcstore.cpp lrcstore.h md5.h
+    persist.cpp persist.h playlog.cpp playlog.h remote.cpp remote.h render.cpp render.h rules.cpp rules.txt search.cpp
+    search.h sizeword.h svcplay.cpp svcplay.h watch.cpp watch.h
 )
 declare -A on
 for f in "${in[@]}"; do on[$f]=in; done
@@ -25,4 +37,11 @@ done < <(find "$lib" -type f -print0)
 for f in "${in[@]}" "${out[@]}"; do
     [[ -f $lib/$f ]] || { echo "rulesid.sh: lib/$f is listed but missing" >&2; exit 1; }
 done
-(cd "$lib" && md5sum "${in[@]}") | md5sum | cut -c1-16
+for f in "${art[@]}"; do
+    [[ -f $lib/$f ]] || { echo "rulesid.sh: lib/$f is in lib/artrules.txt but missing" >&2; exit 1; }
+done
+if [[ $# == 2 ]]; then
+    (cd "$lib" && md5sum "${art[@]}") | md5sum | cut -c1-16
+else
+    (cd "$lib" && md5sum "${in[@]}") | md5sum | cut -c1-16
+fi

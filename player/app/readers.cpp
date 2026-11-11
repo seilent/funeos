@@ -237,7 +237,7 @@ void Readers::card_ident(const FatVolume* v, const std::string& cid)
         card_ = key;
         if (svc)
             svc->card_key(hash64(key));
-        art->set_card_id(key);
+        art->set_card_id(key, library->store().find(r.id) + "/" + kArtSumFile);
     }
     library->card(r);
 }

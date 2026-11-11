@@ -6,14 +6,20 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <iterator>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "../core/jpeg.h"
+#include "../core/log.h"
 #include "render.h"
 #include "section.h"
 #include "util.h"
+
+#ifndef FUNEOS_ART_RULES
+#define FUNEOS_ART_RULES "dev"
+#endif
 
 namespace fd {
 
@@ -26,7 +32,9 @@ constexpr char kOriginMagic[6] = {'F', 'D', 'O', 'R', 'G', '1'};
 constexpr char kBlockMagic[6] = {'F', 'D', 'S', 'B', 'K', '1'};
 constexpr char kIndexMagic[6] = {'F', 'D', 'A', 'I', 'X', '1'};
 constexpr char kSrcIndexMagic[6] = {'F', 'D', 'S', 'I', 'X', '1'};
-constexpr size_t kMaxParts = 4;
+constexpr char kSumMagic[7] = {'F', 'D', 'A', 'S', 'U', 'M', '1'};
+constexpr size_t kMaxParts = 4, kSumCap = 1u << 20;
+constexpr const char* kTiers[2] = {"artist", "source"};
 
 std::string hex16(uint64_t key)
 {
@@ -307,7 +315,52 @@ uint64_t unlink_size(const std::string& path)
     return unlink(path.c_str()) == 0 ? (uint64_t)st.st_size : 0;
 }
 
+int byte_of(const std::string& name)
+{
+    auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+    if (name.size() != 2 || hex(name[0]) < 0 || hex(name[1]) < 0)
+        return -1;
+    return hex(name[0]) << 4 | hex(name[1]);
 }
+
+void entry_hashes(const std::vector<ArtistEntry>& v, bool src, uint64_t* out)
+{
+    std::fill(out, out + 256, 0);
+    std::vector<uint8_t> b;
+    for (const ArtistEntry& e : v) {
+        b.clear();
+        put_le(b, e.key);
+        put_le(b, e.size);
+        put_le(b, e.crc);
+        b.push_back(e.wrong ? 1 : 0);
+        put_str(b, cap_meta(e.name));
+        put_str(b, cap_meta(e.mbid));
+        put_str(b, cap_meta(e.source));
+        put_str(b, cap_meta(e.credit));
+        if (src) {
+            put_le(b, e.fx);
+            put_le(b, e.fy);
+            put_le(b, e.art_crc);
+            put_le(b, e.art_size);
+            b.push_back(e.aside ? 1 : 0);
+        }
+        uint64_t& h = out[e.key & 0xFF];
+        h = hash64(std::string_view((const char*)b.data(), b.size()), h + 1);
+    }
+}
+
+void tier_tops(const TreePass& p, uint32_t* top)
+{
+    top[0] = top[1] = ~0u;
+    for (uint32_t i = 0; i < p.dirs.size(); i++)
+        for (int t = 0; t < 2; t++)
+            if (p.dirs[i].parent == ~0u && p.dirs[i].key == tree_path_key(kTiers[t]))
+                top[t] = i;
+}
+
+}
+
+const char* art_rules() { return FUNEOS_ART_RULES; }
 
 std::string cap_meta(const std::string& s)
 {
@@ -389,6 +442,15 @@ void ArtistStore::clear()
     lib_.clear();
     lib_known_ = false;
     blocks_loaded_ = false;
+    have_a_ = mtimes_stale_ = sum_ok_ = sum_due_ = false;
+    pass_a_ = TreePass{};
+    fresh_.clear();
+    sum_path_.clear();
+    for (int t = 0; t < 2; t++) {
+        sum_[t].clear();
+        marks_[t].clear();
+        std::fill(file_[t], file_[t] + 256, 0);
+    }
 }
 
 std::string ArtistStore::image_path(uint64_t key) const
@@ -544,6 +606,7 @@ bool ArtistStore::block(uint64_t key)
     bool gone = it != entries_.end() && svc_source(it->source);
     if (gone) {
         std::string jpg = image_path(key);
+        mark(false, key);
         unlink(jpg.c_str());
         unlink((jpg.substr(0, jpg.size() - 4) + ".inf").c_str());
         fsync_dir(dir_of(jpg));
@@ -565,6 +628,7 @@ uint32_t ArtistStore::drop_svc(const std::string& source)
             keys.push_back(e.key);
     for (uint64_t key : keys) {
         std::string jpg = image_path(key);
+        mark(false, key);
         unlink(jpg.c_str());
         unlink((jpg.substr(0, jpg.size() - 4) + ".inf").c_str());
         drop(key);
@@ -595,10 +659,15 @@ bool ArtistStore::walk_begin(const std::atomic<bool>* stop)
 {
     walk_stop();
     walking_ = true;
+    have_a_ = false;
+    pass_a_ = TreePass{};
     error_.clear();
-    for (const char* tree : {"/artist", "/source"}) {
-        std::string root = art_ + tree;
+    for (int t = 0; t < 2; t++) {
+        std::string root = art_ + "/" + kTiers[t];
+        std::vector<std::string> names;
+        tier_names_[t] = 0;
         DIR* d = opendir(root.c_str());
+        tier_gone_[t] = !d && errno == ENOENT;
         if (!d) {
             if (errno != ENOENT)
                 fail(errno, root);
@@ -616,15 +685,19 @@ bool ArtistStore::walk_begin(const std::atomic<bool>* stop)
                     fail(errno, root);
                 break;
             }
-            if (strlen(e->d_name) == 2 && e->d_name[0] != '.')
+            if (strlen(e->d_name) == 2 && e->d_name[0] != '.') {
                 walk_names_.push_back(e->d_name);
+                names.push_back(e->d_name);
+            }
         }
         closedir(d);
         if (walk_cut_)
             break;
+        tier_names_[t] = tree_names_hash(std::move(names));
     }
     std::sort(walk_names_.begin(), walk_names_.end());
     walk_names_.erase(std::unique(walk_names_.begin(), walk_names_.end()), walk_names_.end());
+    walk_all_ = walk_names_.size();
     return !walk_cut_;
 }
 
@@ -644,7 +717,8 @@ bool ArtistStore::walk_step(const std::atomic<bool>* stop, const ArtOptions* o)
         walk_cut_ = true;
         return false;
     }
-    for (int tier = 0; tier < 2 && !walk_cut_; tier++) {
+    bool again = false;
+    for (int tier = 0; tier < 2 && !walk_cut_ && !again; tier++) {
         bool src = tier == 1;
         std::string sub = art_ + (src ? "/source/" : "/artist/") + name;
         int fe = !src && o && o->fail_dir ? o->fail_dir(name) : 0;
@@ -670,14 +744,17 @@ bool ArtistStore::walk_step(const std::atomic<bool>* stop, const ArtOptions* o)
             std::string fn = f->d_name;
             if (fn.size() == 20 && fn.compare(16, 4, ".inf") == 0) {
                 if (access((sub + "/" + fn.substr(0, 16) + ".jpg").c_str(), F_OK) != 0) {
-                    if (errno == ENOENT)
+                    if (errno == ENOENT) {
+                        mark_name(src, name);
                         unlink((sub + "/" + fn).c_str());
-                    else
+                    } else {
                         fail(errno, sub + "/" + fn.substr(0, 16) + ".jpg");
+                    }
                 }
                 continue;
             }
             if (fn.size() > 4 && fn.compare(fn.size() - 4, 4, ".tmp") == 0) {
+                mark_name(src, name);
                 unlink((sub + "/" + fn).c_str());
                 continue;
             }
@@ -689,6 +766,10 @@ bool ArtistStore::walk_step(const std::atomic<bool>* stop, const ArtOptions* o)
             e.key = strtoull(hex.c_str(), &end, 16);
             if (!end || *end)
                 continue;
+            if (partial_ && bucket(e.key) != name) {
+                again = true;
+                break;
+            }
             struct stat st;
             if (stat((sub + "/" + fn).c_str(), &st) != 0) {
                 if (errno != ENOENT)
@@ -720,6 +801,7 @@ bool ArtistStore::walk_step(const std::atomic<bool>* stop, const ArtOptions* o)
             }
             if (src && !got) {
                 if (read || (access(inf.c_str(), F_OK) != 0 && errno == ENOENT)) {
+                    mark_name(src, name);
                     unlink((sub + "/" + fn).c_str());
                     unlink(inf.c_str());
                 }
@@ -729,6 +811,14 @@ bool ArtistStore::walk_step(const std::atomic<bool>* stop, const ArtOptions* o)
         }
         closedir(sd);
     }
+    if (again) {
+        partial_ = false;
+        walk_names_.swap(walk_full_);
+        std::vector<std::string>().swap(walk_full_);
+        walk_at_ = 0;
+        found_.clear();
+        found_src_.clear();
+    }
     if (cut())
         walk_cut_ = true;
     return !walk_cut_ && walk_at_ < walk_names_.size();
@@ -736,17 +826,27 @@ bool ArtistStore::walk_step(const std::atomic<bool>* stop, const ArtOptions* o)
 
 Rebuild ArtistStore::walk_end(const std::atomic<bool>* stop)
 {
-    bool cut = walk_cut_ || (stop && stop->load());
+    bool cut = walk_cut_ || (stop && stop->load()), part = partial_;
     std::vector<ArtistEntry> found, src;
     std::vector<uint64_t> touched;
+    std::vector<std::string> walked;
     found.swap(found_);
     src.swap(found_src_);
     touched.swap(touched_);
+    if (part)
+        walked.swap(walk_names_);
     walk_stop();
     if (cut)
         return Rebuild::Cut;
     if (!error_.empty())
         return Rebuild::Incomplete;
+    if (part) {
+        auto out = [&](const ArtistEntry& e) {
+            return !std::binary_search(walked.begin(), walked.end(), bucket(e.key));
+        };
+        std::copy_if(entries_.begin(), entries_.end(), std::back_inserter(found), out);
+        std::copy_if(sources_.begin(), sources_.end(), std::back_inserter(src), out);
+    }
     auto by_key = [](const ArtistEntry& a, const ArtistEntry& b) { return a.key < b.key; };
     std::sort(found.begin(), found.end(), by_key);
     std::sort(src.begin(), src.end(), by_key);
@@ -777,6 +877,8 @@ Rebuild ArtistStore::walk_end(const std::atomic<bool>* stop)
     entries_.swap(found);
     sources_.swap(src);
     trusted_ = src_trusted_ = true;
+    mtimes_stale_ = part;
+    fresh_.swap(walked);
     if (!origins_dirty_)
         load_origins();
     else if (!origins_failed_ && flush_origins())
@@ -794,10 +896,11 @@ void ArtistStore::heal_origins()
 
 void ArtistStore::walk_stop()
 {
-    walking_ = walk_cut_ = false;
-    walk_at_ = 0;
+    walking_ = walk_cut_ = partial_ = false;
+    walk_at_ = walk_all_ = 0;
     touched_.clear();
     std::vector<std::string>().swap(walk_names_);
+    std::vector<std::string>().swap(walk_full_);
     std::vector<ArtistEntry>().swap(found_);
     std::vector<ArtistEntry>().swap(found_src_);
 }
@@ -819,6 +922,7 @@ bool ArtistStore::drop(uint64_t key)
 void ArtistStore::drop_source(uint64_t key)
 {
     std::string jpg = source_path(key);
+    mark(true, key);
     unlink(jpg.c_str());
     unlink((jpg.substr(0, jpg.size() - 4) + ".inf").c_str());
     fsync_dir(dir_of(jpg));
@@ -863,6 +967,8 @@ bool ArtistStore::load_index()
     }
     load_origins(true);
     trusted_ = ok;
+    entry_hashes(entries_, false, file_[0]);
+    entry_hashes(sources_, true, file_[1]);
     return ok && src_trusted_;
 }
 
@@ -873,6 +979,7 @@ bool ArtistStore::flush_sources()
     std::string path = source_index_path();
     if (sources_.empty() && access(path.c_str(), F_OK) != 0 && access((art_ + "/source").c_str(), F_OK) != 0) {
         src_dirty_ = false;
+        rehash(true);
         return true;
     }
     std::vector<uint8_t> b = index_bytes(sources_, true);
@@ -881,10 +988,19 @@ bool ArtistStore::flush_sources()
     if (!mkdirs(art_ + "/source") || !write_atomic(path, b.data(), b.size(), path + ".tmp"))
         return false;
     src_dirty_ = false;
+    rehash(true);
     return true;
 }
 
-bool ArtistStore::flush_index()
+bool ArtistStore::flush_index(bool sum)
+{
+    bool ok = write_index();
+    if (sum)
+        flush_sum();
+    return ok;
+}
+
+bool ArtistStore::write_index()
 {
     if (!index_dirty_ && !src_dirty_)
         return true;
@@ -899,6 +1015,7 @@ bool ArtistStore::flush_index()
     std::string path = index_path();
     if (entries_.empty() && access(path.c_str(), F_OK) != 0) {
         index_dirty_ = false;
+        rehash(false);
         return true;
     }
     std::vector<uint8_t> b = index_bytes(entries_);
@@ -917,6 +1034,7 @@ bool ArtistStore::flush_index()
         return false;
     }
     index_dirty_ = index_failed_ = false;
+    rehash(false);
     return true;
 }
 
@@ -1081,6 +1199,7 @@ uint32_t ArtistStore::prune(std::vector<uint64_t> keep, const std::vector<uint64
             continue;
         if (art != entries_.end()) {
             std::string jpg = image_path(key);
+            mark(false, key);
             unlink(jpg.c_str());
             unlink((jpg.substr(0, jpg.size() - 4) + ".inf").c_str());
             fsync_dir(dir_of(jpg));
@@ -1149,6 +1268,7 @@ bool ArtistStore::write_info(const ArtistEntry& e)
 {
     std::string jpg = image_path(e.key), info = jpg.substr(0, jpg.size() - 4) + ".inf";
     std::string ib = info_bytes(e);
+    mark(false, e.key);
     return write_atomic(info, ib.data(), ib.size(), info + ".tmp");
 }
 
@@ -1156,6 +1276,7 @@ bool ArtistStore::write_src_info(const ArtistEntry& e)
 {
     std::string jpg = source_path(e.key), info = jpg.substr(0, jpg.size() - 4) + ".inf";
     std::string ib = info_bytes(e, true);
+    mark(true, e.key);
     return write_atomic(info, ib.data(), ib.size(), info + ".tmp");
 }
 
@@ -1413,6 +1534,7 @@ PushCode ArtistStore::end_source(Part& part)
         return PushCode::BadValue;
     }
     std::string jpg = source_path(key), inf = jpg.substr(0, jpg.size() - 4) + ".inf";
+    mark(true, key);
     if (!mkdirs(dir_of(jpg))) {
         close();
         return PushCode::Busy;
@@ -1504,6 +1626,7 @@ PushCode ArtistStore::end(uint32_t crc)
         return PushCode::BadValue;
     }
     std::string jpg = image_path(key), info = jpg.substr(0, jpg.size() - 4) + ".inf";
+    mark(false, key);
     if (!mkdirs(dir_of(jpg))) {
         close();
         return PushCode::Busy;
@@ -1581,6 +1704,8 @@ void ArtistStore::evict(uint64_t keep)
     auto kept = find_key(entries_, keep);
     bool push_svc = kept != entries_.end() && svc_source(kept->source);
     while (total > cap_) {
+        if (mtimes_stale_)
+            refresh_mtimes();
         auto old = entries_.end();
         bool old_lib = false, old_svc = false;
         for (auto it = entries_.begin(); it != entries_.end(); ++it) {
@@ -1604,6 +1729,7 @@ void ArtistStore::evict(uint64_t keep)
         uint64_t key = old->key;
         uint32_t crc = old->crc;
         std::string jpg = image_path(key);
+        mark(false, key);
         unlink(jpg.c_str());
         unlink((jpg.substr(0, jpg.size() - 4) + ".inf").c_str());
         total -= old->size;
@@ -1655,6 +1781,7 @@ bool ArtistStore::remove(const std::string& name)
     auto it = find_key(entries_, key);
     if (it != entries_.end()) {
         std::string jpg = image_path(key);
+        mark(false, key);
         unlink(jpg.c_str());
         unlink((jpg.substr(0, jpg.size() - 4) + ".inf").c_str());
         fsync_dir(dir_of(jpg));
@@ -1823,6 +1950,8 @@ bool ArtistStore::floor_step(uint64_t keep, uint64_t& freed, uint32_t& unlinks, 
             return true;
         }
     }
+    if (mtimes_stale_)
+        refresh_mtimes();
     bool push_lib = !keep || !lib_known_ || in_library(keep);
     const ArtistEntry* pick = nullptr;
     for (int pass = 0; pass < 3 && !pick; pass++)
@@ -1849,6 +1978,313 @@ bool ArtistStore::floor_step(uint64_t keep, uint64_t& freed, uint32_t& unlinks, 
     if (find_key(entries_, key) == entries_.end())
         drop_origin(key);
     return true;
+}
+
+void ArtistStore::mark(bool src, uint64_t key) { mark_name(src, bucket(key)); }
+
+void ArtistStore::mark_name(bool src, const std::string& name)
+{
+    std::vector<std::string>& m = marks_[src];
+    auto it = std::lower_bound(m.begin(), m.end(), name);
+    if (it != m.end() && *it == name)
+        return;
+    m.insert(it, name);
+    sum_due_ = sum_due_ || sum_ok_;
+}
+
+bool ArtistStore::marked(bool src, const std::string& name) const
+{
+    return std::binary_search(marks_[src].begin(), marks_[src].end(), name);
+}
+
+void ArtistStore::rehash(bool src)
+{
+    uint64_t h[256];
+    entry_hashes(src ? sources_ : entries_, src, h);
+    if (std::equal(h, h + 256, file_[src]))
+        return;
+    std::copy(h, h + 256, file_[src]);
+    sum_due_ = sum_due_ || sum_ok_;
+}
+
+void ArtistStore::set_sum(const std::string& path)
+{
+    sum_path_ = path;
+    sum_ok_ = sum_due_ = false;
+    sum_[0].clear();
+    sum_[1].clear();
+    std::vector<uint8_t> b;
+    if (path.empty() || !read_file(path, b, kSumCap) || b.size() < sizeof kSumMagic + 4 ||
+        memcmp(b.data(), kSumMagic, sizeof kSumMagic) != 0)
+        return;
+    size_t end = b.size() - 4, at = sizeof kSumMagic;
+    uint32_t want;
+    memcpy(&want, b.data() + end, 4);
+    if (crc32(b.data(), end) != want)
+        return;
+    auto get = [&](void* v, size_t n) {
+        if (at + n > end)
+            return false;
+        memcpy(v, b.data() + at, n);
+        at += n;
+        return true;
+    };
+    auto str = [&](std::string& out, uint32_t cap) {
+        uint32_t n;
+        if (!get(&n, 4) || n > cap || at + n > end)
+            return false;
+        out.assign((const char*)b.data() + at, n);
+        at += n;
+        return true;
+    };
+    std::vector<SumDir> got[2];
+    bool ok = str(sum_rules_, 64) && str(sum_env_, 65536);
+    for (int t = 0; ok && t < 2; t++) {
+        uint32_t n = 0;
+        ok = get(&n, 4) && n <= 4096;
+        for (uint32_t i = 0; ok && i < n; i++) {
+            SumDir d;
+            uint8_t m = 0;
+            ok = str(d.name, 255) && get(&m, 1) && get(&d.digest, 8) && get(&d.entries, 8) && m <= 1 &&
+                 (got[t].empty() || got[t].back().name < d.name);
+            d.mark = m != 0;
+            got[t].push_back(std::move(d));
+        }
+    }
+    if (!ok || at != end)
+        return;
+    sum_[0].swap(got[0]);
+    sum_[1].swap(got[1]);
+    sum_ok_ = true;
+}
+
+bool ArtistStore::write_sum()
+{
+    sum_due_ = false;
+    std::vector<uint8_t> b(kSumMagic, kSumMagic + sizeof kSumMagic);
+    auto str = [&](const std::string& v) {
+        put_le(b, (uint32_t)v.size());
+        b.insert(b.end(), v.begin(), v.end());
+    };
+    str(sum_rules_);
+    str(sum_env_);
+    for (int t = 0; t < 2; t++) {
+        put_le(b, (uint32_t)sum_[t].size());
+        for (const SumDir& d : sum_[t]) {
+            str(d.name);
+            b.push_back(d.mark ? 1 : 0);
+            put_le(b, d.digest);
+            put_le(b, d.entries);
+        }
+    }
+    put_le(b, crc32(b.data(), b.size()));
+    if (sum_path_.empty() || access(dir_of(sum_path_).c_str(), F_OK) != 0) {
+        sum_ok_ = false;
+        return false;
+    }
+    errno = 0;
+    if (!write_atomic(sum_path_, b.data(), b.size(), sum_path_ + ".tmp")) {
+        fprintf(stderr, "funeos: art sum %s not written: %s\n", sum_path_.c_str(), strerror(errno ? errno : EIO));
+        unlink(sum_path_.c_str());
+        sum_ok_ = false;
+        return false;
+    }
+    sum_ok_ = true;
+    return true;
+}
+
+ArtWalk ArtistStore::plan(const TreePass& a, std::string& why)
+{
+    have_a_ = false;
+    if (!walking_ || walk_cut_ || walk_at_ || !error_.empty())
+        return ArtWalk::Full;
+    if (!a.why.empty()) {
+        why = a.why;
+        return ArtWalk::Full;
+    }
+    uint32_t top[2];
+    tier_tops(a, top);
+    std::vector<std::pair<std::string, uint64_t>> got[2];
+    for (uint32_t i = 0; i < a.dirs.size(); i++) {
+        const TreeDir& d = a.dirs[i];
+        if (i == top[0] || i == top[1])
+            continue;
+        int t = d.parent == ~0u ? -1 : d.parent == top[0] ? 0 : d.parent == top[1] ? 1 : -1;
+        if (t < 0 || d.key != tree_path_key(std::string(kTiers[t]) + "/" + d.name)) {
+            why = "tree";
+            return ArtWalk::Full;
+        }
+        got[t].push_back({d.name, d.digest});
+    }
+    for (int t = 0; t < 2; t++) {
+        if ((top[t] == ~0u) != tier_gone_[t]) {
+            why = "sub";
+            return ArtWalk::Full;
+        }
+        if (top[t] != ~0u && a.dirs[top[t]].names != tier_names_[t]) {
+            why = "names";
+            return ArtWalk::Full;
+        }
+        std::sort(got[t].begin(), got[t].end());
+    }
+    have_a_ = true;
+    pass_a_ = a;
+    if (!sum_ok_ || sum_rules_ != art_rules() || sum_env_ != a.env)
+        return ArtWalk::Full;
+    std::vector<std::string> walk;
+    for (int t = 0; t < 2; t++) {
+        std::vector<std::string> names;
+        for (const auto& g : got[t])
+            names.push_back(g.first);
+        for (const SumDir& d : sum_[t])
+            names.push_back(d.name);
+        for (uint64_t k = 0; k < 256; k++)
+            if (file_[t][k])
+                names.push_back(bucket(k));
+        std::sort(names.begin(), names.end());
+        names.erase(std::unique(names.begin(), names.end()), names.end());
+        for (const std::string& n : names) {
+            auto g = std::lower_bound(got[t].begin(), got[t].end(), std::make_pair(n, (uint64_t)0));
+            bool here = g != got[t].end() && g->first == n;
+            auto sd = std::lower_bound(sum_[t].begin(), sum_[t].end(), n,
+                                       [](const SumDir& x, const std::string& v) { return x.name < v; });
+            const SumDir* d = sd != sum_[t].end() && sd->name == n ? &*sd : nullptr;
+            int k = byte_of(n);
+            uint64_t f = k < 0 ? 0 : file_[t][k];
+            bool stale =
+                marked(t, n) || (here ? !d || d->mark || d->digest != g->second || d->entries != f : d || f);
+            if (stale)
+                walk.push_back(n);
+        }
+    }
+    std::sort(walk.begin(), walk.end());
+    walk.erase(std::unique(walk.begin(), walk.end()), walk.end());
+    if (walk.empty())
+        return ArtWalk::Confirmed;
+    if (walk.size() > kArtSumBuckets)
+        return ArtWalk::Full;
+    walk_full_.swap(walk_names_);
+    walk_names_.swap(walk);
+    partial_ = true;
+    return ArtWalk::Partial;
+}
+
+void ArtistStore::confirm()
+{
+    walk_stop();
+    have_a_ = false;
+    pass_a_ = TreePass{};
+    trusted_ = src_trusted_ = true;
+    mtimes_stale_ = true;
+    fresh_.clear();
+    if (!origins_dirty_)
+        load_origins();
+    else if (!origins_failed_ && flush_origins())
+        load_origins();
+}
+
+bool ArtistStore::pass_sum(const TreePass& b)
+{
+    bool same = have_a_ && b.why.empty() && b.env == pass_a_.env && b.dirs.size() == pass_a_.dirs.size();
+    for (size_t i = 0; same && i < b.dirs.size(); i++) {
+        const TreeDir &x = b.dirs[i], &y = pass_a_.dirs[i];
+        same = x.key == y.key && x.digest == y.digest && x.names == y.names && x.parent == y.parent &&
+               x.name == y.name;
+    }
+    have_a_ = false;
+    pass_a_ = TreePass{};
+    if (!same) {
+        flush_sum();
+        return false;
+    }
+    uint64_t mem[2][256];
+    entry_hashes(entries_, false, mem[0]);
+    entry_hashes(sources_, true, mem[1]);
+    uint32_t top[2];
+    tier_tops(b, top);
+    for (int t = 0; t < 2; t++) {
+        std::vector<SumDir> next;
+        for (const TreeDir& d : b.dirs) {
+            if (top[t] == ~0u || d.parent != top[t])
+                continue;
+            int k = byte_of(d.name);
+            SumDir s;
+            s.name = d.name;
+            s.entries = k < 0 ? 0 : file_[t][k];
+            s.mark = (k < 0 ? 0 : mem[t][k]) != s.entries;
+            s.digest = s.mark ? 0 : d.digest;
+            next.push_back(s);
+        }
+        std::sort(next.begin(), next.end(), [](const SumDir& x, const SumDir& y) { return x.name < y.name; });
+        std::vector<std::string> keep;
+        for (const std::string& n : marks_[t]) {
+            auto it = std::lower_bound(next.begin(), next.end(), n,
+                                       [](const SumDir& x, const std::string& v) { return x.name < v; });
+            if (it != next.end() && it->name == n && it->mark)
+                keep.push_back(n);
+        }
+        marks_[t].swap(keep);
+        sum_[t].swap(next);
+    }
+    sum_rules_ = art_rules();
+    sum_env_ = b.env;
+    return write_sum();
+}
+
+void ArtistStore::flush_sum()
+{
+    if (!sum_due_)
+        return;
+    sum_due_ = false;
+    if (!sum_ok_)
+        return;
+    for (int t = 0; t < 2; t++) {
+        std::vector<std::string> names = marks_[t];
+        for (const SumDir& d : sum_[t])
+            names.push_back(d.name);
+        for (uint64_t k = 0; k < 256; k++)
+            if (file_[t][k])
+                names.push_back(bucket(k));
+        std::sort(names.begin(), names.end());
+        names.erase(std::unique(names.begin(), names.end()), names.end());
+        std::vector<SumDir> next;
+        for (const std::string& n : names) {
+            auto sd = std::lower_bound(sum_[t].begin(), sum_[t].end(), n,
+                                       [](const SumDir& x, const std::string& v) { return x.name < v; });
+            const SumDir* old = sd != sum_[t].end() && sd->name == n ? &*sd : nullptr;
+            int k = byte_of(n);
+            SumDir s;
+            s.name = n;
+            s.entries = k < 0 ? 0 : file_[t][k];
+            s.mark = !old || old->mark || marked(t, n) || old->entries != s.entries;
+            s.digest = s.mark ? 0 : old->digest;
+            next.push_back(s);
+        }
+        sum_[t].swap(next);
+    }
+    write_sum();
+}
+
+void ArtistStore::refresh_mtimes()
+{
+    timespec a, z;
+    clock_gettime(CLOCK_MONOTONIC, &a);
+    size_t n = 0;
+    auto stale = [&](uint64_t key) { return !std::binary_search(fresh_.begin(), fresh_.end(), bucket(key)); };
+    for (int t = 0; t < 2; t++)
+        for (ArtistEntry& e : t ? sources_ : entries_) {
+            if (!stale(e.key))
+                continue;
+            struct stat st;
+            if (stat((t ? source_path(e.key) : image_path(e.key)).c_str(), &st) == 0)
+                e.mtime = (int64_t)st.st_mtime;
+            n++;
+        }
+    mtimes_stale_ = false;
+    fresh_.clear();
+    clock_gettime(CLOCK_MONOTONIC, &z);
+    log_info("funeos: art mtimes from disk: %zu entries in %lld ms\n", n,
+             (long long)((z.tv_sec - a.tv_sec) * 1000 + (z.tv_nsec - a.tv_nsec) / 1000000));
 }
 
 }

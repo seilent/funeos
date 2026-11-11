@@ -13,6 +13,7 @@
 #include "artkeys.h"
 #include "render.h"
 #include "section.h"
+#include "treepass.h"
 
 namespace fd {
 
@@ -50,6 +51,19 @@ std::string cap_meta(const std::string& s);
 bool jpeg_frame(const uint8_t* p, size_t n, int& w, int& h);
 bool svc_source(std::string_view source);
 
+inline bool art_tree_rule(const std::string& name, bool, int depth, bool& enter, bool& untimed)
+{
+    if (name.empty() || name[0] == '.')
+        return false;
+    if (depth == 0) {
+        enter = name.size() == 2;
+        return enter;
+    }
+    enter = false;
+    untimed = name.size() > 4 && name.compare(name.size() - 4, 4, ".jpg") == 0;
+    return true;
+}
+
 constexpr size_t kSvcBlocks = 1024;
 
 struct ArtOptions {
@@ -73,6 +87,11 @@ struct ArtOptions {
 };
 
 enum class Rebuild { Complete, Cut, Incomplete };
+enum class ArtWalk { Full, Partial, Confirmed };
+
+constexpr size_t kArtSumBuckets = 64;
+
+const char* art_rules();
 
 std::vector<uint8_t> index_bytes(const std::vector<ArtistEntry>& entries, bool src = false);
 bool parse_index(const std::vector<uint8_t>& b, std::vector<ArtistEntry>& out, bool src = false);
@@ -120,9 +139,17 @@ public:
     bool origins_due() const { return origins_dirty_ && !origins_failed_; }
     bool flush_origins();
     bool load_index();
-    bool flush_index();
+    bool flush_index(bool sum = true);
     bool index_dirty() const { return index_dirty_ || src_dirty_; }
-    bool index_due() const { return (index_dirty_ || src_dirty_) && !index_failed_; }
+    bool index_due() const { return ((index_dirty_ || src_dirty_) && !index_failed_) || sum_due_; }
+    void set_sum(const std::string& path);
+    ArtWalk plan(const TreePass& a, std::string& why);
+    bool passed() const { return have_a_; }
+    void confirm();
+    bool pass_sum(const TreePass& b);
+    void flush_sum();
+    void refresh_mtimes();
+    bool mtimes_stale() const { return mtimes_stale_; }
     std::string index_path() const;
     std::string source_index_path() const;
     bool start_walk(const std::atomic<bool>* stop);
@@ -132,7 +159,7 @@ public:
     void walk_stop();
     bool walking() const { return walking_; }
     size_t walk_at() const { return walk_at_; }
-    size_t walk_dirs() const { return walk_names_.size(); }
+    size_t walk_dirs() const { return walk_all_; }
     bool walk_kept() const { return walk_kept_; }
     bool trusted() const { return trusted_ && src_trusted_; }
     bool drop(uint64_t key);
@@ -180,6 +207,18 @@ private:
     void add_origin(uint64_t key, uint8_t bits);
     void drop_origin(uint64_t key);
     void load_origins(bool all = false);
+    bool write_index();
+    void mark(bool src, uint64_t key);
+    void mark_name(bool src, const std::string& name);
+    bool marked(bool src, const std::string& name) const;
+    void rehash(bool src);
+    bool write_sum();
+
+    struct SumDir {
+        std::string name;
+        bool mark = false;
+        uint64_t digest = 0, entries = 0;
+    };
 
     std::string art_;
     int w_ = 0, h_ = 0;
@@ -199,8 +238,15 @@ private:
     bool origins_dirty_ = false, origins_failed_ = false;
     bool index_dirty_ = false, index_failed_ = false, walking_ = false, walk_cut_ = false, trusted_ = false;
     bool walk_kept_ = false;
-    std::vector<std::string> walk_names_;
-    size_t walk_at_ = 0;
+    std::vector<std::string> walk_names_, walk_full_, fresh_;
+    size_t walk_at_ = 0, walk_all_ = 0;
+    uint64_t tier_names_[2] = {}, file_[2][256] = {};
+    bool tier_gone_[2] = {}, partial_ = false, have_a_ = false, mtimes_stale_ = false;
+    TreePass pass_a_;
+    std::string sum_path_, sum_rules_, sum_env_;
+    std::vector<SumDir> sum_[2];
+    std::vector<std::string> marks_[2];
+    bool sum_ok_ = false, sum_due_ = false;
     std::vector<ArtistEntry> found_;
     std::vector<uint64_t> touched_;
     std::vector<uint64_t> blocks_;

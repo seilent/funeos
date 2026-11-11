@@ -3694,9 +3694,10 @@ void ArtService::card_stat()
     cv_.notify_one();
 }
 
-void ArtService::set_card_id(const std::string& id)
+void ArtService::set_card_id(const std::string& id, const std::string& sum)
 {
     std::lock_guard<std::mutex> l(mu_);
+    sum_path_ = sum;
     if (!id.empty() && id == card_id_)
         return;
     card_id_ = id;
@@ -4348,11 +4349,39 @@ void ArtService::log_timing(int64_t now, bool all)
     flush(fails_, "failed", kHit, 1);
 }
 
-void ArtService::walk_line(bool done, size_t walked, size_t dirs)
+void ArtService::walk_line(bool done, size_t walked, size_t dirs, bool sum, bool failed)
 {
-    log_info("funeos: art walk %s: %zu images, %zu sources, %zu of %zu buckets in %lld ms, index %s\n",
+    log_info("funeos: art walk %s: %zu images, %zu sources, %zu of %zu buckets in %lld ms, raw %lld ms, sync %lld ms, "
+             "index %s%s%s%s\n",
              done ? "done" : "cut", store_.entries().size(), store_.sources().size(), walked, dirs,
-             (long long)((mono_ns() - walk_t0_) / 1000000), done && !store_.walk_kept() ? "written" : "kept");
+             (long long)((mono_ns() - walk_t0_) / 1000000), (long long)raw_ms_, (long long)sync_ms_,
+             !done || store_.walk_kept() ? "kept" : failed ? "write failed" : "written", sum ? ", sum written" : "",
+             pass_why_.empty() ? "" : ", no raw pass: ", pass_why_.c_str());
+}
+
+bool ArtService::pass_a()
+{
+    TreePass a;
+    if (!pass_(root_, &holding_, a) && a.why.empty())
+        a.why = "failed";
+    raw_ms_ += a.ms;
+    sync_ms_ += a.sync_ms;
+    if (holding_.load() || store_.plan(a, pass_why_) != ArtWalk::Confirmed)
+        return false;
+    store_.confirm();
+    log_info("funeos: art index confirmed: %zu images, %zu sources, %zu dirs, raw %lld ms, sync %lld ms\n",
+             store_.entries().size(), store_.sources().size(), a.dirs.size(), (long long)raw_ms_,
+             (long long)sync_ms_);
+    if (!dev_.empty() && access((dev_ + "/artmtime").c_str(), F_OK) == 0)
+        store_.refresh_mtimes();
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        walk_rush_ = false;
+    }
+    publish_keys();
+    if (opts_.on_walk)
+        opts_.on_walk();
+    return true;
 }
 
 void ArtService::run()
@@ -4637,13 +4666,36 @@ void ArtService::run()
         if (task == 1) {
             work_ns_ = 0;
             walk_t0_ = mono_ns();
+            raw_ms_ = sync_ms_ = 0;
+            pass_due_ = false;
+            pass_why_.clear();
             if (clear) {
                 bool had = !store_.entries().empty();
                 store_.clear();
-                if (store_.load_index() || had)
+                bool loaded = store_.load_index();
+                if (loaded || had)
                     publish_keys();
+                std::string sum;
+                {
+                    std::lock_guard<std::mutex> l(mu_);
+                    sum = sum_path_;
+                }
+                store_.set_sum(sum);
+                if (pass_) {
+                    if (!loaded)
+                        pass_why_ = "no index";
+                    else if (sum.empty())
+                        pass_why_ = "no card id";
+                    else if (!writer_.empty() && access(writer_.c_str(), F_OK) == 0)
+                        pass_why_ = "writer";
+                    else if (!dev_.empty() && access((dev_ + "/artwalk").c_str(), F_OK) == 0)
+                        pass_why_ = "dev/artwalk";
+                    else
+                        pass_due_ = true;
+                }
             }
             if (!store_.start_walk(&holding_)) {
+                pass_due_ = false;
                 walk_line(false, 0, store_.walk_dirs());
                 store_.walk_stop();
                 std::lock_guard<std::mutex> l(mu_);
@@ -4654,29 +4706,48 @@ void ArtService::run()
             }
         } else if (task == 10) {
             work_ns_ = 0;
-            if (store_.walk_step(&holding_, &opts_))
-                continue;
-            size_t walked = store_.walk_at(), dirs = store_.walk_dirs();
-            Rebuild r = store_.walk_end(&holding_);
-            if (r != Rebuild::Incomplete)
-                walk_line(r == Rebuild::Complete, walked, dirs);
-            {
-                std::lock_guard<std::mutex> l(mu_);
-                walk_rush_ = false;
+            bool done = false;
+            if (pass_due_) {
+                pass_due_ = false;
+                done = pass_a();
+                if (!done && !holding_.load())
+                    continue;
             }
-            if (r == Rebuild::Complete) {
-                publish_keys();
-                if (opts_.on_walk)
-                    opts_.on_walk();
-            } else {
-                std::lock_guard<std::mutex> l(mu_);
-                if (r == Rebuild::Cut && !held_ && !quit_)
-                    reindex_ = true;
-                else
-                    rerun_ = true;
-                if (r == Rebuild::Incomplete && !incomplete_logged_) {
-                    incomplete_logged_ = true;
-                    fprintf(stderr, "funeos: art index incomplete: %s\n", store_.error().c_str());
+            if (!done) {
+                if (store_.walk_step(&holding_, &opts_))
+                    continue;
+                size_t walked = store_.walk_at(), dirs = store_.walk_dirs();
+                Rebuild r = store_.walk_end(&holding_);
+                bool sum = false, failed = false;
+                if (r == Rebuild::Complete && store_.passed()) {
+                    failed = !store_.flush_index(false);
+                    TreePass b;
+                    if (!pass_(root_, &holding_, b) && b.why.empty())
+                        b.why = "failed";
+                    raw_ms_ += b.ms;
+                    sync_ms_ += b.sync_ms;
+                    sum = !holding_.load() && store_.pass_sum(b);
+                }
+                if (r != Rebuild::Incomplete)
+                    walk_line(r == Rebuild::Complete, walked, dirs, sum, failed);
+                {
+                    std::lock_guard<std::mutex> l(mu_);
+                    walk_rush_ = false;
+                }
+                if (r == Rebuild::Complete) {
+                    publish_keys();
+                    if (opts_.on_walk)
+                        opts_.on_walk();
+                } else {
+                    std::lock_guard<std::mutex> l(mu_);
+                    if (r == Rebuild::Cut && !held_ && !quit_)
+                        reindex_ = true;
+                    else
+                        rerun_ = true;
+                    if (r == Rebuild::Incomplete && !incomplete_logged_) {
+                        incomplete_logged_ = true;
+                        fprintf(stderr, "funeos: art index incomplete: %s\n", store_.error().c_str());
+                    }
                 }
             }
         } else if (task == 2) {

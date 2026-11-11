@@ -422,7 +422,13 @@ public:
     void set_card_dir(const std::string& dir);
     std::string card_dir();
     void card_stat();
-    void set_card_id(const std::string& id);
+    void set_card_id(const std::string& id, const std::string& sum = "");
+    void set_tree_pass(TreePassFn fn, const std::string& writer_mark, const std::string& dev_dir)
+    {
+        pass_ = std::move(fn);
+        writer_ = writer_mark;
+        dev_ = dev_dir;
+    }
     bool card(uint32_t& free_mib, uint32_t& total_mib);
     long peak_anon_kb() const { return peak_anon_.load(); }
 
@@ -540,7 +546,8 @@ private:
     void publish_entry(uint64_t key);
     void time_job(Timing& t, int64_t start, std::initializer_list<int64_t> parts);
     void log_timing(int64_t now, bool all);
-    void walk_line(bool done, size_t walked, size_t dirs);
+    void walk_line(bool done, size_t walked, size_t dirs, bool sum = false, bool failed = false);
+    bool pass_a();
 
     std::string root_, data_, card_root_, card_dir_, card_id_;
     uint32_t card_free_ = 0, card_total_ = 0;
@@ -643,7 +650,10 @@ private:
     bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false, prune_due_ = false;
     bool gone_ = false, clear_ = false, rerun_ = false, dir_pending_ = false, incomplete_logged_ = false;
     bool walk_rush_ = false, writable_ = true, screen_ = true;
-    int64_t work_ns_ = 0, walk_t0_ = 0;
+    int64_t work_ns_ = 0, walk_t0_ = 0, raw_ms_ = 0, sync_ms_ = 0;
+    TreePassFn pass_;
+    std::string writer_, dev_, sum_path_, pass_why_;
+    bool pass_due_ = false;
     std::string want_dir_;
     std::atomic<uint32_t> gen_{0}, ack_{0};
     std::atomic<pid_t> tid_{0};

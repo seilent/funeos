@@ -59,6 +59,7 @@ inline constexpr Role listSecondary = FD_ROLE(listSecondary, tok::tracking);
 inline constexpr Role listCount = FD_ROLE(listCount, tok::tracking);
 inline constexpr Role listPlaylist = FD_ROLE(listPlaylist, tok::tracking);
 inline constexpr Role listCollection = FD_ROLE(listCollection, tok::tracking);
+inline constexpr Role listCollectionCount = FD_ROLE(listCollectionCount, tok::tracking);
 inline constexpr Role listLibSecondary = FD_ROLE(listLibSecondary, tok::tracking);
 inline constexpr Role listSong = FD_ROLE(listSong, tok::tracking);
 inline constexpr Role listSongSub = FD_ROLE(listSongSub, tok::tracking);

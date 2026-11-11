@@ -554,7 +554,7 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
                             t.y1 - px(tok::letterInsetBaseline), alpha256(divider_role().alpha), band, {}, kWhite);
     }
     TextStyle ps = primary_role(r).style();
-    const Role& sr = secondary_role(r);
+    const Role& sr = r.collection ? role::listCollectionCount : secondary_role(r);
     TextStyle ss = sr.style();
     int base = list_row_base(f, r, top, ps);
     int x64 = row_title_x64(f, r, r.ring && g) + left * 64;
@@ -687,7 +687,7 @@ void warm_list_row(const Row& r, std::vector<WarmText>& out)
     warm_add(out, ps, r.primary);
     if (r.accent && accent_bold(ps))
         warm_add(out, ps, r.primary);
-    warm_add(out, secondary_role(r).style(), r.secondary);
+    warm_add(out, (r.collection ? role::listCollectionCount : secondary_role(r)).style(), r.secondary);
     warm_add(out, secondary_role(r).style(), r.album);
 }
 

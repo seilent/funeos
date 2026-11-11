@@ -74,6 +74,10 @@ type.listCollection.size 15.7 u
 type.listCollection.style Bold style
 type.listCollection.case upper case
 type.listCollection.alpha 1.0 alpha
+type.listCollectionCount.size 11 u
+type.listCollectionCount.style Regular style
+type.listCollectionCount.case upper case
+type.listCollectionCount.alpha 0.6 alpha
 type.listLibSecondary.size 11 u
 type.listLibSecondary.style Light style
 type.listLibSecondary.case mixed case

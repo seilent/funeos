@@ -56,12 +56,17 @@ audio/src/width.cpp
 audio/src/width.h
 audio/src/xfeed.cpp
 audio/src/xfeed.h
+audio/tests/dash2adts.py
+audio/tests/eq10.txt
+audio/tests/fixtures.sh
+audio/tests/smpb.py
 audio/tools/tubegen.cpp
 board/board.h
 board/kinds.h
 board/v1.h
 core/log.cpp
 core/log.h
+jobs.sh
 lib/artkeys.h
 lib/cards.cpp
 lib/cards.h

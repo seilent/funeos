@@ -169,7 +169,7 @@ public:
     }
     void backdrop_from(int64_t at)
     {
-        if (bd_ || bd_old_)
+        if (bd_ || mix_ || bd_prev_)
             bd_fade_at_ = at;
         bd_deferred_ = false;
         dirty_ = true;
@@ -243,12 +243,15 @@ public:
     const Image* handed_image() const { return handed_.get(); }
     static void shade(Canvas& c, const fd::Backdrop& b, Rect clip = kScreen);
     static const int* backdrop_shade();
-    const std::shared_ptr<const fd::Backdrop>& backdrop_ref() const { return bd_; }
+    static const int* backdrop_folded();
+    static std::shared_ptr<BdImage> test_image(std::shared_ptr<const fd::Backdrop> x, uint64_t key = 0,
+                                               bool fold = false);
+    std::shared_ptr<const BdImage> backdrop_ref() const { return bd_; }
     void drop_backdrop()
     {
         bd_.reset();
-        bd_old_.reset();
-        bd_new_.reset();
+        bd_prev_.reset();
+        mix_.reset();
         handed_.reset();
         next_.reset();
         bd_fade_at_ = -1;
@@ -280,18 +283,26 @@ public:
             return;
         if (bd_)
             handed_.reset();
-        if (!bd_old_ && !bd_new_)
+        if (!mix_ && !bd_prev_)
             return;
-        bd_old_.reset();
-        bd_new_.reset();
+        mix_.reset();
+        bd_prev_.reset();
         bd_fade_at_ = -1;
     }
-    int test_backdrop_frames() const { return !!bd_old_ + !!bd_new_; }
+    int test_backdrop_frames() const { return !!mix_ + !!bd_prev_; }
+    std::array<int, 4> test_bd(int64_t now) const
+    {
+        Backdrop b = backdrop(now);
+        return {b.a, b.old_a, b.dim, b.hand};
+    }
+    bool test_hand_timed() const { return handed_from_ >= 0 || handed_out_ >= 0; }
+    const Image* backdrop_old() const { return bd_prev_.get(); }
+    const Image* shot_mix() const { return mix_.get(); }
 #ifndef FD_ALSA
     void shot_land_next() { land_next_ = true; }
 #endif
-    bool has_backdrop() const { return bd_ || bd_old_; }
-    const fd::Backdrop* backdrop_image() const { return bd_.get(); }
+    bool has_backdrop() const { return bd_ || mix_ || bd_prev_; }
+    const BdImage* backdrop_image() const { return bd_.get(); }
     const NpParts& drawn_parts() const { return parts_; }
     void draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip = {});
     bool backdrop_dimmed(int64_t now) const { return backdrop(now).dim > 0; }
@@ -300,7 +311,7 @@ public:
     bool backdrop_fading(int64_t now) const
     {
         int64_t fade = tok::motion_backdropFade >> kFxBits;
-        return ((bd_ || bd_old_) && bd_fade_at_ >= 0 && now - bd_fade_at_ < fade) ||
+        return ((bd_ || mix_ || bd_prev_) && bd_fade_at_ >= 0 && now - bd_fade_at_ < fade) ||
                (handed_ && !bd_ && handed_from_ >= 0 && now - handed_from_ < fade) ||
                (handed_ && handed_out_ >= 0 && now - handed_out_ < fade) ||
                (next_ && handed_ && !bd_ && now - next_at_ < fade);
@@ -316,6 +327,22 @@ public:
     int64_t motion_end(int64_t now) const;
     bool animating(int64_t now) const;
     bool moving(int64_t now) const;
+    bool press_moving(int64_t now) const { return pressing(now) || title_glow_.moving(now); }
+    bool idle_moving(int64_t now) const { return !idle_fade_.done(now); }
+    bool art_ramping(int64_t now) const
+    {
+        return art_track_ != kNone && art_track_ == shown_.track && !variant_ && art_from_ >= 0 &&
+               now - art_from_ < (tok::motion_t7Fade >> kFxBits);
+    }
+    bool lyr_moving(int64_t now) const
+    {
+        return (slide_at_ >= 0 && now - slide_at_ < slide_d_) || (plain_shown() && plain_scroll_.moving());
+    }
+    bool dim_moving(int64_t now) const
+    {
+        int64_t t = dim_back_ < 0 ? now : 2 * dim_back_ - now;
+        return dim_.dur > 0 && t >= dim_.start && !dim_.done(t);
+    }
     bool ticking() const;
     int64_t wake_at(int64_t pos, int64_t seen_at, int64_t now) const;
     Act event(const Event& e, int64_t now);
@@ -711,8 +738,9 @@ private:
     uint32_t art_track_ = kNone;
     int64_t art_from_ = -1;
     bool seeking_ = false, seek_dirty_ = false;
-    std::shared_ptr<const fd::Backdrop> bd_;
-    std::unique_ptr<Image> bd_old_, bd_new_;
+    std::shared_ptr<BdImage> bd_;
+    std::shared_ptr<const Image> bd_prev_;
+    std::unique_ptr<Image> mix_;
     std::shared_ptr<const Image> handed_, next_;
     uint64_t handed_key_ = 0, next_key_ = 0;
     int64_t next_at_ = -1;

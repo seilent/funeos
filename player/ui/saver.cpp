@@ -595,6 +595,7 @@ void Saver::release_ground()
     latched_.reset();
     src_.reset();
     fsrc_.reset();
+    wsrc_.reset();
     lay_of_.reset();
     src_set_ = stepped_ = sharp_ = false;
     lay_n_ = -1;
@@ -617,6 +618,7 @@ void Saver::drop_ground()
     latched_.reset();
     src_.reset();
     fsrc_.reset();
+    wsrc_.reset();
     lay_of_.reset();
     src_set_ = sharp_ = false;
     lay_n_ = -1;
@@ -655,6 +657,7 @@ void Saver::own_ground(std::unique_ptr<Image> g)
     frame_.reset();
     ramp_from_.reset();
     fsrc_.reset();
+    wsrc_.reset();
     src_.reset();
     latched_.reset();
     lay_of_.reset();
@@ -2504,8 +2507,13 @@ void Saver::step(int64_t now)
             reword(now);
     }
     Stage st = stage(now);
-    bool same = by_frame_ ? (!ground_ || frame_) && !fsrc_.owner_before(frame_) && !frame_.owner_before(fsrc_)
-                          : !frame_ && !src_.owner_before(latched_) && !latched_.owner_before(src_);
+    bool same;
+    if (by_frame_)
+        same = ((!ground_ && !whole_) || frame_) && !fsrc_.owner_before(frame_) && !frame_.owner_before(fsrc_);
+    else if (by_whole_)
+        same = !frame_ && !wsrc_.owner_before(latched_) && !latched_.owner_before(wsrc_);
+    else
+        same = !frame_ && !src_.owner_before(latched_) && !latched_.owner_before(src_);
     bool fill = (!(ground_ || whole_) || (by_frame_ && sharp_)) && !frame_ &&
                 (st == Stage::Gap || st == Stage::Scene || st == Stage::Whoosh);
     bool ilude = st == Stage::Cut || st == Stage::In || st == Stage::Hold || st == Stage::Out;
@@ -2791,11 +2799,24 @@ void Saver::shot_scene(int scene, int64_t first_ink)
 void Saver::set_ground(const std::shared_ptr<const Backdrop>& b)
 {
     Scope scope(Fit::Kept, "saver");
-    if (src_set_ && !by_frame_ && !src_.owner_before(b) && !b.owner_before(src_))
+    if (src_set_ && !by_frame_ && !by_whole_ && !src_.owner_before(b) && !b.owner_before(src_))
         return;
     src_ = b;
     fsrc_.reset();
+    wsrc_.reset();
     src_set_ = true;
+    by_frame_ = by_whole_ = false;
+}
+
+void Saver::set_ground_shaded(const std::shared_ptr<const Image>& f)
+{
+    Scope scope(Fit::Kept, "saver");
+    if (src_set_ && by_whole_ && !wsrc_.owner_before(f) && !f.owner_before(wsrc_))
+        return;
+    wsrc_ = f;
+    src_.reset();
+    fsrc_.reset();
+    src_set_ = by_whole_ = true;
     by_frame_ = false;
 }
 
@@ -2806,7 +2827,9 @@ void Saver::set_ground_frame(const std::shared_ptr<const Image>& f)
         return;
     fsrc_ = f;
     src_.reset();
+    wsrc_.reset();
     src_set_ = by_frame_ = true;
+    by_whole_ = false;
 }
 
 void Saver::lay()
@@ -2830,6 +2853,14 @@ void Saver::lay()
         return;
     }
     frame_.reset();
+    if (by_whole_) {
+        ground_.reset();
+        whole_ = wsrc_.lock();
+        latched_ = wsrc_;
+        sharp_ = false;
+        builds_ += !!whole_;
+        return;
+    }
     ground_ = shaded(src_.lock(), ground_ ? std::move(ground_) : std::move(spare_));
     latched_ = src_;
     sharp_ = false;
@@ -2837,6 +2868,26 @@ void Saver::lay()
 
 void Saver::lay_band(int64_t now)
 {
+    if (by_whole_) {
+        std::shared_ptr<const Image> f = wsrc_.lock();
+        if (f && now == start_at_)
+            return;
+        lay_n_ = -1;
+        latched_ = wsrc_;
+        if (!f)
+            return;
+        frame_.reset();
+        ramp_from_.reset();
+        gen_++;
+        ground_.reset();
+        whole_ = std::move(f);
+        sharp_ = true;
+        builds_++;
+        laid_at_ = now;
+        full_ = true;
+        grounded(now);
+        return;
+    }
     std::shared_ptr<const Backdrop> b = src_.lock();
     if (!b) {
         if (board::kSaverGroundCut && lay_n_ >= 0)
@@ -3712,7 +3763,7 @@ int64_t Saver::event_at(int64_t now) const
     };
     take(cut_due_);
     take(key_until_);
-    if (lay_n_ >= 0)
+    if (lay_n_ >= 0 || (by_whole_ && now == start_at_ && !wsrc_.expired()))
         take(now + kHeldTickMs);
     if (start_at_ >= 0) {
         take(light_at_);

@@ -715,7 +715,12 @@ public:
     bool clock_to(int64_t s, bool has_zone, int32_t zone);
     void set_favorites(Favorites* f);
     void set_lyrics_source(ArtService* a) { lyrics_src_ = a; }
-    void set_backdrops(ArtService* a) { bd_src_ = a; }
+    void set_backdrops(ArtService* a)
+    {
+        bd_src_ = a;
+        if (a)
+            a->set_shade(NowPlaying::backdrop_shade(), NowPlaying::backdrop_folded(), tok::color_bg);
+    }
     void set_ahead(bool on) { ahead_on_ = on; }
     void set_ahead_gate(long kb) { ahead_gate_kb_ = kb; }
     long ahead_reserve_kb() const;
@@ -1671,6 +1676,7 @@ private:
     bool ground_soon(int64_t now) const;
     void ground_tick(int64_t now, bool show = false);
     void saver_ground_feed(bool show = false);
+    void saver_photo(bool stale);
     bool saver_ground_latched() const;
     bool ground_current() const;
     bool saver_blur_t16(NpParts& parts) const;
@@ -1905,8 +1911,9 @@ private:
     bool cover_view() const;
     bool cover_room(int64_t now, const char* what, uint64_t id, long need, const Image* tile);
     void cover_drop();
-    void show_cover(std::shared_ptr<const Backdrop> img, uint64_t id, int64_t now);
+    void show_cover(std::shared_ptr<BdImage> img, uint64_t id, int64_t now);
     void cover_tick(int64_t now);
+    void fold_tick(int64_t now);
     void ahead_tick(int64_t now);
     bool ahead_admit(size_t bytes);
     void np_content(LayerBuf& b, std::vector<uint8_t>& alpha, int64_t now);
@@ -3521,8 +3528,10 @@ private:
     uint64_t cover_want_ = 0, cover_asked_ = 0, cover_shown_ = 0, cover_fail_ = 0, cover_held_ = 0;
     uint64_t cover_key_ = 0, cover_pic_ = 0, cover_img_id_ = 0, cover_img_key_ = 0, cover_ask_key_ = 0;
     const Image* cover_tile_ = nullptr;
-    std::shared_ptr<const Backdrop> cover_img_;
+    std::shared_ptr<BdImage> cover_img_;
     int64_t cover_read_at_ = -1000000, cover_wait_ms_ = kAheadReadMs;
+    uint64_t fold_want_ = 0, fold_asked_ = 0, fold_held_ = 0, fold_fail_ = 0;
+    int64_t fold_at_ = -1, fold_ms_ = kAheadReadMs;
     long cover_anon_ = -1, cover_avail_ = -1;
     std::shared_ptr<const Image> ground_keep_;
     std::weak_ptr<const Image> ground_ref_;

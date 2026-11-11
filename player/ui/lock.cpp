@@ -42,7 +42,7 @@ void LockPage::set_track(uint32_t track, const std::string& title, const std::st
     text_gen_++;
 }
 
-void LockPage::set_ground(const std::shared_ptr<const Backdrop>& b)
+void LockPage::set_ground(const std::shared_ptr<const BdImage>& b)
 {
     if (src_set_ && !src_.owner_before(b) && !b.owner_before(src_))
         return;
@@ -123,9 +123,10 @@ Rect LockPage::damage(int64_t now) const
 
 void LockPage::ground(Canvas& c, Rect r)
 {
-    std::shared_ptr<const Backdrop> b = src_.lock();
-    if (b && b->w == kPortraitW && b->h == kPortraitH)
-        NowPlaying::shade(c, *b, r);
+    std::shared_ptr<const BdImage> b = src_.lock();
+    const Image* g = b ? b->plain.get() : nullptr;
+    if (g && g->w == kPortraitW && g->h == kPortraitH)
+        c.blit(*g, 0, 0);
     else
         c.fill(r, tok::color_bg);
 }

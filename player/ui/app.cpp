@@ -5295,6 +5295,9 @@ void App::card_back()
     if (ground_asked_ && bd_src_)
         bd_src_->ground(GroundAsk{});
     ground_for_ = ground_asked_ = ground_fail_ = ground_held_ = 0;
+    if (fold_asked_ && bd_src_)
+        bd_src_->fold(FoldAsk{});
+    fold_want_ = fold_asked_ = fold_fail_ = fold_held_ = 0;
     drop_art_ask();
     lyrics_.track = kNone;
     bd_want_ = 0;
@@ -8096,7 +8099,7 @@ void App::saver_restore()
 
 uint64_t App::ground_photo() const
 {
-    const std::shared_ptr<const Backdrop>& b = np_.backdrop_ref();
+    std::shared_ptr<const BdImage> b = np_.backdrop_ref();
     return b && bd_shown_ && b != cover_img_ ? bd_shown_ ^ (uint64_t)bd_shown_crc_ << 32 : 0;
 }
 
@@ -8611,6 +8614,15 @@ void App::saver_ground_feed(bool show)
         saver_.set_ground_frame(nullptr);
 }
 
+void App::saver_photo(bool stale)
+{
+    std::shared_ptr<const BdImage> b = stale ? nullptr : np_.backdrop_ref();
+    if constexpr (board::kBackdropRows)
+        saver_.set_ground_shaded(b ? b->plain : nullptr);
+    else
+        saver_.set_ground(b ? b->x888 : nullptr);
+}
+
 bool App::ground_current() const
 {
     std::shared_ptr<const BdImage> b = np_.backdrop_ref();
@@ -8624,7 +8636,9 @@ bool App::ground_current() const
 bool App::saver_ground_latched() const
 {
     std::shared_ptr<const Image> f = ground_id_ && ground_id_ == ground_photo() ? ground_ref_.lock() : nullptr;
-    return saver_.latched(np_.backdrop_ref()) || (f && saver_.latched_frame(f));
+    std::shared_ptr<const BdImage> b = np_.backdrop_ref();
+    bool held = b && (board::kBackdropRows ? saver_.latched(b->plain) : saver_.latched(b->x888));
+    return held || (f && saver_.latched_frame(f));
 }
 
 bool App::saver_blur_t16(NpParts& parts) const
@@ -17507,6 +17521,7 @@ void App::backdrop_tick(int64_t now)
         if (next && !cut)
             np_.backdrop_from(at);
     }
+    fold_tick(now);
 }
 
 bool App::cover_view() const
@@ -17567,7 +17582,7 @@ void App::cover_drop()
     }
 }
 
-void App::show_cover(std::shared_ptr<const Backdrop> img, uint64_t id, int64_t now)
+void App::show_cover(std::shared_ptr<BdImage> img, uint64_t id, int64_t now)
 {
     if (bd_change_at_ >= 0)
         log_info("funeos: cover %016llx handed off %lld ms after the track change\n", (unsigned long long)id,
@@ -17634,6 +17649,7 @@ void App::cover_tick(int64_t now)
             a.w = kPortraitW;
             a.h = kPortraitH;
             a.tile = *tile;
+            a.fold = board::kBackdropRows && np_.lyrics_shown();
             cover_asked_ = want;
             cover_ask_key_ = key;
             bd_src_->cover(std::move(a));
@@ -17643,8 +17659,13 @@ void App::cover_tick(int64_t now)
     if (held || !bd_src_->take_cover(d) || !d.id || d.id != cover_asked_ || d.id != cover_want_)
         return;
     cover_asked_ = 0;
-    if (d.ok) {
-        cover_img_ = std::make_shared<const Backdrop>(std::move(d.img));
+    if (d.ok && d.plain) {
+        cover_img_ = std::make_shared<BdImage>();
+        cover_img_->key = d.id;
+        cover_img_->plain = std::move(d.plain);
+        cover_img_->folded = std::move(d.folded);
+        if (!d.img.mem.empty())
+            cover_img_->x888 = std::make_shared<const Backdrop>(std::move(d.img));
         cover_img_id_ = d.id;
         cover_img_key_ = cover_ask_key_;
         if (!keep)
@@ -17656,6 +17677,73 @@ void App::cover_tick(int64_t now)
         cover_drop();
     } else {
         cover_fail_ = d.id;
+    }
+}
+
+void App::fold_tick(int64_t now)
+{
+    std::shared_ptr<const BdImage> b = np_.backdrop_ref();
+    bool np = phase_ == Phase::Np || phase_ == Phase::NpEnter || phase_ == Phase::NpExit;
+    bool want = b && np && np_.lyrics_shown();
+    if (!want && b && b->folded)
+        np_.drop_folded();
+    bool cover = b && b == cover_img_, photo = b && !cover && b->key == ground_photo();
+    const Image* tile = nullptr;
+    if (want && !b->folded && board::kBackdropRows && cover && player_) {
+        uint64_t key = 0;
+        CoverTile st = tiles_.cover(player_->track(), std_px(tok::npArt), false, tile, key);
+        if (st != CoverTile::Ready || tile != cover_tile_ || key != cover_key_ || cover_pic_ != b->key)
+            tile = nullptr;
+    }
+    bool from = !board::kBackdropRows ? b && b->x888 : cover ? tile != nullptr : photo;
+    uint64_t id = want && !b->folded && from ? b->key : 0;
+    if (id != fold_want_) {
+        fold_want_ = id;
+        fold_held_ = fold_fail_ = 0;
+        fold_ms_ = kAheadReadMs;
+        if (fold_asked_) {
+            fold_asked_ = 0;
+            bd_src_->fold(FoldAsk{});
+        }
+    }
+    if (!id)
+        return;
+    if (fold_held_ && now >= fold_at_)
+        fold_held_ = 0;
+    if (id != fold_asked_ && id != fold_fail_ && !fold_held_) {
+        long need = fold_need_kb(kPortraitW, kPortraitH);
+        if (!cover_room(now, "fold", id, need, tile)) {
+            fold_held_ = id;
+            fold_ms_ = std::min(fold_ms_ * 2, kAheadBackoffMs);
+            fold_at_ = now + fold_ms_;
+        } else {
+            FoldAsk a;
+            a.id = id;
+            a.need = need;
+            if (!board::kBackdropRows) {
+                a.src = b->x888;
+            } else if (tile) {
+                a.tile = *tile;
+            } else {
+                a.key = bd_shown_;
+                a.crc = bd_shown_crc_;
+            }
+            fold_asked_ = id;
+            bd_src_->fold(std::move(a));
+        }
+    }
+    FoldDone d;
+    if (!fold_asked_ || !bd_src_->take_fold(d) || d.id != fold_asked_)
+        return;
+    fold_asked_ = 0;
+    if (d.ok) {
+        np_.set_folded(b.get(), std::move(d.frame));
+    } else if (d.held) {
+        fold_held_ = d.id;
+        fold_ms_ = std::min(fold_ms_ * 2, kAheadBackoffMs);
+        fold_at_ = now + fold_ms_;
+    } else {
+        fold_fail_ = d.id;
     }
 }
 

@@ -156,6 +156,7 @@ public:
     static int64_t draw_gap(std::mt19937& rng);
     int64_t np_zoom() const;
     void set_ground(const std::shared_ptr<const Backdrop>& b);
+    void set_ground_shaded(const std::shared_ptr<const Image>& f);
     void set_ground_frame(const std::shared_ptr<const Image>& f);
     void pin_next(int scene) { pin_ = scene; }
     void set_walk(bool on)
@@ -263,19 +264,19 @@ public:
     uint32_t sync_rasters() const { return sync_rasters_; }
     uint32_t ground_builds() const { return builds_; }
     uint32_t time_lays() const { return time_lays_; }
-    int grounds() const { return !!ground_ + !!frame_; }
+    int grounds() const { return !!ground_ + !!whole_ + !!frame_; }
     size_t spare_bytes() const { return spare_ ? spare_->mem.size() * sizeof(Pix) : 0; }
-    bool latched(const std::shared_ptr<const Backdrop>& b) const
+    template <class T> bool latched(const std::shared_ptr<const T>& b) const
     {
-        return ground_ && b && !latched_.owner_before(b) && !b.owner_before(latched_);
+        return (ground_ || whole_) && b && !latched_.owner_before(b) && !b.owner_before(latched_);
     }
     bool latched_frame(const std::shared_ptr<const Image>& f) const
     {
         return frame_ && f && !frame_.owner_before(f) && !f.owner_before(frame_);
     }
     const Image* laid_frame() const { return frame_.get(); }
-    const Image* laid_ground() const { return ground_ ? ground_.get() : frame_.get(); }
-    bool holds() const { return ground_ || frame_ || !window_.empty() || tile_bytes(); }
+    const Image* laid_ground() const { return ground_ ? ground_.get() : whole_ ? whole_.get() : frame_.get(); }
+    bool holds() const { return ground_ || whole_ || frame_ || !window_.empty() || tile_bytes(); }
 
 private:
     struct G {
@@ -505,9 +506,10 @@ private:
     fx from_scale_ = 0, from_page_ = 0;
     int64_t start_at_ = -1, ask_from_ = -1, ready_at_ = -1, light_at_ = -1, hold_at_ = -1, black_ = 0;
     int64_t cut_due_ = -1, key_until_ = -1;
-    std::weak_ptr<const Backdrop> src_, latched_;
-    std::weak_ptr<const Image> fsrc_;
-    bool src_set_ = false, by_frame_ = false;
+    std::weak_ptr<const Backdrop> src_;
+    std::weak_ptr<const void> latched_;
+    std::weak_ptr<const Image> fsrc_, wsrc_;
+    bool src_set_ = false, by_frame_ = false, by_whole_ = false;
     std::unique_ptr<Image> ground_, spare_;
     std::shared_ptr<const Image> whole_, frame_, ramp_from_;
     uint32_t ramp_gen_ = 0, gen_ = 0;

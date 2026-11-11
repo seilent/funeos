@@ -27,7 +27,7 @@ public:
     }
     void set_track(uint32_t track, const std::string& title, const std::string& artist, const std::string& album_title,
                    bool bluetooth);
-    void set_ground(const std::shared_ptr<const Backdrop>& b);
+    void set_ground(const std::shared_ptr<const BdImage>& b);
     void set_clock(const std::string& c);
     void set_lyric(const std::string& line, Dir level, bool right, int64_t now);
     void art_changed() { art_dirty_ = true; }
@@ -87,7 +87,7 @@ private:
     GlyphCache& glyphs_;
     const PhoneArt* art_ = nullptr;
     const BtPhone* phone_ = nullptr;
-    std::weak_ptr<const Backdrop> src_;
+    std::weak_ptr<const BdImage> src_;
     bool src_set_ = false, src_held_ = false;
     uint32_t track_ = 0xFFFFFFFFu;
     bool bluetooth_ = false;

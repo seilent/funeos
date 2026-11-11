@@ -18,7 +18,7 @@ type.pageHeader.alpha 0.27 alpha
 type.albumHeader.size 143 u
 type.albumHeader.style Bold style
 type.albumHeader.case upper case
-type.albumHeader.alpha 1.0 alpha
+type.albumHeader.alpha 0.55 alpha
 type.homeItem.size 39.7 u
 type.homeItem.style SemiLight style
 type.homeItem.case lower case

@@ -24794,10 +24794,13 @@ void App::move_ops(Frame& f, int64_t at)
                     : m.to_home                                                    ? m.from
                                                                                    : m.to;
         fx look = m.leave_lit && hp == m.from ? tok::alpha_full : header_alpha(hp);
-        int a = alpha256(fx_mul(look, kOne - v.at(Part::Look, Prop::A, at)));
         fx s = v.at(Part::Word, Prop::S, at), y = v.at(Part::Word, Prop::Y, at);
         fx p = std::min(progress(Prop::S, s), progress(Prop::Y, y));
         bool to_header = move_.kind() == MoveKind::T2 || move_.kind() == MoveKind::T3m;
+        MoveKind mk = move_.kind();
+        if (mk == MoveKind::T3m || mk == MoveKind::T3c || mk == MoveKind::T4m)
+            look = fx_lerp(role::pivotActive.alpha, look, mk == MoveKind::T4m ? kOne - p : p);
+        fx wa = fx_mul(look, kOne - v.at(Part::Look, Prop::A, at)), wx = v.at(Part::Word, Prop::X, at);
         int bottom = fx_round(fx_lerp(fx_int(kPortraitH), y + fx_mul(hext, s), to_header ? p : kOne - p));
         fx face = morph && !m.zoom.empty() ? v.at(Part::Face, Prop::A, at) : 0, fa = fx_mul(wa, face), s0 = 0, s1 = 0;
         bool spans = face > 0 && v.span(Part::Word, Prop::S, s0, s1);

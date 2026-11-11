@@ -28,7 +28,7 @@ using Level16 = MipLevelT<R565>;
 using Layer16 = MipLayerT<R565>;
 using View16 = MipViewT<R565>;
 
-const Rect kQp{0, 0, px(tok::qpW), kPortraitH};
+const Rect kQp{0, 0, px(home_lay().qp_w), kPortraitH};
 
 int64_t now_ns()
 {
@@ -70,7 +70,7 @@ void paint_menu(L16& l, std::mt19937& g)
     C16 c(l);
     c.ground(c.surface().rect(), tok::color_bg);
     auto pick = [&](int lo, int hi) { return std::uniform_int_distribution<int>(lo, hi)(g); };
-    int x0 = px(tok::homeTextX);
+    int x0 = px(home_lay().text_x);
     for (int line = 0; line < kPortraitH / 24; line++) {
         int y = 24 * line + 6, x = x0, end = x0 + pick(kPortraitW / 4, kPortraitW / 2);
         while (x < end) {
@@ -88,7 +88,7 @@ fx frame_t(int i)
     return curve(Curve::Decel, (fx)std::min<int64_t>(kOne, (int64_t)i * 163 * kOne / (10 * dur)));
 }
 
-int qp_a5(fx t) { return alpha5(alpha256(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t))); }
+int qp_a5(fx t) { return alpha5(alpha256(home_lay().peek_alpha + fx_mul(kOne - home_lay().peek_alpha, t))); }
 int menu_a5(fx t) { return alpha5(alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne))); }
 
 int area(Rect r) { return r.empty() ? 0 : (r.x1 - r.x0) * (r.y1 - r.y0); }
@@ -218,7 +218,7 @@ int main(int argc, char** argv)
            median_ms(reps, [&] { mip_build(qs, qp.mask.data(), kQp, tok::color_bg, qp1c); }));
     Layer16 lqm{mip_view(qs, qp.mask.data(), kQp, tok::color_bg, &qp0), mip_view(qp1c)};
     Layer16 ink = lm;
-    ink.l0.src = Rect{px(tok::homeBarX) - 2, 0, kPortraitW, kPortraitH};
+    ink.l0.src = Rect{px(home_lay().bar_x) - 2, 0, kPortraitW, kPortraitH};
     double zsum[2][2] = {};
     for (int dir = 0; dir < 2; dir++)
         for (int i = 1; i < 26; i++) {
@@ -242,7 +242,7 @@ int main(int argc, char** argv)
     for (int dir = 0; dir < 2; dir++)
         printf("order %s mean per frame: before %.3f after %.3f ms\n", dir ? "out" : "in ", zsum[dir][0] / 25,
                zsum[dir][1] / 25);
-    int rr = px(tok::homeRingSize) / 2 + 1, rcx = px(tok::homeRingX), rcy = px(tok::homeRingY);
+    int rr = px(tok::homeRingSize) / 2 + 1, rcx = px(home_lay().ring_x), rcy = px(home_lay().ring_y);
     int ra = alpha256(tok::alpha_mid);
     L16 ring(2 * rr, 2 * rr);
     {

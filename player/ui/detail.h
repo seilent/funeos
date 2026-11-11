@@ -25,6 +25,44 @@
 
 namespace fd {
 
+struct ArtistLay {
+    fx name_right, ring_top, label_x, label_y, rows_top, list_x, block_right;
+};
+
+constexpr ArtistLay artist_lay()
+{
+    const bool land = landscape();
+    ArtistLay l{};
+    l.name_right = land ? tok::hubEdge + tok::detailNameWLand : tok::canvasW;
+    l.ring_top = land ? tok::detailRingTopLand : tok::detailRingTop;
+    l.label_x = land ? tok::detailLabelXLand : tok::hubEdge;
+    l.label_y = land ? tok::detailLabelBaselineLand : tok::detailLabelBaseline;
+    l.rows_top = land ? tok::detailRowsTopLand : tok::detailRowsTop;
+    l.list_x = land ? tok::detailListXLand : 0;
+    l.block_right = land ? tok::detailListXLand : tok::canvasW;
+    return l;
+}
+
+struct AlbumLay {
+    fx art_top, text_x, artist_y, title_y, rows_x, rows_top, header_right;
+    bool docks;
+};
+
+constexpr AlbumLay album_lay()
+{
+    const bool land = landscape();
+    AlbumLay l{};
+    l.art_top = land ? tok::albumArtTopLand : tok::albumArtTop;
+    l.text_x = land ? tok::albumTextXLand : tok::edge;
+    l.artist_y = land ? tok::albumArtistBaselineLand : tok::npTextTop;
+    l.title_y = land ? tok::albumTitleBaselineLand : tok::npAlbumBaseline;
+    l.rows_x = land ? tok::albumRowsXLand : 0;
+    l.rows_top = land ? tok::albumRowsTopLand : tok::albumRowsTop;
+    l.header_right = land ? tok::albumTextXLand - tok::statusGap : tok::canvasW;
+    l.docks = !land;
+    return l;
+}
+
 class TrackRows : public ListModel {
 public:
     std::shared_ptr<const Snapshot> s;
@@ -289,7 +327,9 @@ public:
     static constexpr fx kDock = tok::albumArtTop - tok::npTextTop + fx_mul(tok::capHeight, tok::type_npArtist_size);
     void start()
     {
-        list_.attach(&rows_, sz().rowHeight, kept_u(tok::albumRowsTop), content_bottom(), kept_u(kShrink + kDock));
+        list_.attach(&rows_, sz().rowHeight, kept_u(album_lay().rows_top), content_bottom(),
+                     album_lay().docks ? kept_u(kShrink + kDock) : 0);
+        list_.left = kept_u(album_lay().rows_x);
         list_.press_rows = true;
     }
     void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now, uint32_t track = kNone);
@@ -313,10 +353,15 @@ public:
     void hide_art(bool on) { no_art_ = on; }
     pos64 dock() const { return std::max<pos64>(0, list_.lift() - kept_u(kShrink)); }
     pos64 art_side() const { return (pos64)kept_u(tok::tileL) - std::min<pos64>(list_.lift(), kept_u(kShrink)); }
-    pos64 art_top() const { return (pos64)kept_u(tok::albumArtTop) - dock(); }
+    pos64 art_top() const { return (pos64)kept_u(album_lay().art_top) - dock(); }
     pos64 text_rise() const;
     pos64 text_x() const;
-    pos64 rows_top() const { return art_top() + art_side() + kept_u(tok::albumRowsGap); }
+    pos64 rows_top() const
+    {
+        if (!album_lay().docks)
+            return kept_u(album_lay().rows_top);
+        return art_top() + art_side() + kept_u(tok::albumRowsGap);
+    }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
@@ -396,7 +441,7 @@ void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx press = kOne, 
 void back_ring_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 bool back_ring_hit(fx x, fx y, const BackRing& r = kBackRing);
-bool draw_album_header(Canvas& c, Fonts& f);
-bool album_header_hit(Fonts& f, fx x, fx y);
+bool draw_album_header(Canvas& c, Fonts& f, fx right = tok::canvasW);
+bool album_header_hit(Fonts& f, fx x, fx y, fx right = tok::canvasW);
 
 }

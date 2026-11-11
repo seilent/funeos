@@ -38,6 +38,56 @@ struct NpParts {
     int ground_a = 0;
 };
 
+struct NpLay {
+    fx art, art_x, art_top, bar_gap, progress_y, time_y, text_x, text_right, from_y, artist_y, album_y, title_y;
+    fx next_x, next_y, next_pitch, ring_y, ring_nav_y, ring_x[3];
+    fx lyric_x, lyric_top, lyric_bottom, lyric_cap, seek_x0, seek_x1, seek_bottom;
+    fx mark_dx, mark_dy, mark_x, mark_y, mark_clip;
+    int next_count, next_nav_count, mark_art;
+};
+
+constexpr NpLay np_lay()
+{
+    const bool land = landscape();
+    NpLay l{};
+    l.art = land ? tok::npArtLand : tok::npArt;
+    l.art_x = land ? tok::npArtXLand : tok::npArtX;
+    l.art_top = land ? tok::npArtTopLand : tok::npArtTop;
+    l.bar_gap = land ? tok::npProgressYLand - tok::npArtTopLand - tok::npArtLand : tok::npBarGap;
+    l.progress_y = land ? tok::npProgressYLand : tok::npProgressY;
+    l.time_y = land ? tok::npTimeBaselineLand : tok::npTimeBaseline;
+    l.text_x = land ? tok::npTextXLand : tok::npTextX;
+    l.text_right = land ? tok::canvasW - tok::edge : tok::npTextRight;
+    l.from_y = land ? tok::npFromBaselineLand : tok::npFromBaseline;
+    l.artist_y = land ? tok::npArtistYLand : tok::npArtistY;
+    l.album_y = land ? tok::npAlbumYLand : tok::npAlbumY;
+    l.title_y = land ? tok::npTitleYLand : tok::npTitleY;
+    l.next_x = land ? tok::npTextXLand + tok::npNextIndentLand : tok::npTextX + tok::npNextIndent;
+    l.next_y = land ? tok::npNextBaselineLand : tok::npTitleY + tok::npNextDrop;
+    l.next_pitch = land ? tok::npNextLinePitchLand : tok::npNextLinePitch;
+    l.ring_y = land ? tok::npRingYLand : tok::npRingY;
+    l.ring_nav_y = land ? tok::npRingYLand - tok::npRingY + tok::npRingNavY : tok::npRingNavY;
+    l.ring_x[0] = land ? tok::npRingCx0Land : tok::npRingCx0;
+    l.ring_x[1] = land ? tok::npRingCx1Land : tok::npRingCx1;
+    l.ring_x[2] = land ? tok::npRingCx2Land : tok::npRingCx2;
+    l.lyric_x = land ? tok::npTextXLand : tok::edge;
+    l.lyric_top = land ? tok::npLyricTopLand : tok::npTextTop;
+    l.lyric_bottom = land ? tok::npLyricBottomLand : tok::npLyricBottom;
+    l.lyric_cap = land ? tok::canvasW - tok::scrollbar_width : tok::scrollbar_x;
+    l.seek_x0 = land ? tok::npSeekBandX0Land : tok::npSeekBandX0;
+    l.seek_x1 = land ? tok::npSeekBandX1Land : tok::npSeekBandX1;
+    l.seek_bottom = land ? tok::npSeekBandBottomLand : tok::npSeekBandBottom;
+    l.mark_art = land ? 0 : 1;
+    l.mark_dx = land ? tok::canvasW - tok::edge - tok::npRing : tok::tileLGutter;
+    l.mark_dy = land ? tok::npNextBaselineLand : 0;
+    l.mark_x = l.mark_art * (l.art_x + l.art) + l.mark_dx + tok::npRing / 2;
+    l.mark_y = l.mark_art * (l.art_top + l.art) + l.mark_dy - tok::npRing / 2;
+    l.mark_clip = land ? l.mark_dx - tok::statusGap : tok::npTextRight;
+    l.next_count = (land ? tok::npNextCountLand : tok::npNextCount) >> kFxBits;
+    l.next_nav_count = (land ? tok::npNextCountLand : tok::npNextNavCount) >> kFxBits;
+    return l;
+}
+
 class NowPlaying {
 public:
     enum class Act { None, Back, Queue, Favorite, LyricsSheet, Lyrics, Controls };
@@ -286,8 +336,7 @@ public:
                                     case_of(tok::type_npViewNext_case), tok::type_npViewNext_alpha, tok::tracking};
     static constexpr Role kTimeRole{tok::type_npViewTime_size, weight_of(tok::type_npViewTime_style),
                                     case_of(tok::type_npViewTime_case), tok::type_npViewTime_alpha, tok::tracking};
-    static constexpr fx kMarkX = tok::npArtX + tok::npArt + tok::tileLGutter + tok::npRing / 2,
-                        kMarkY = tok::npArtTop + tok::npArt - tok::npRing / 2;
+    static constexpr fx kMarkX = np_lay().mark_x, kMarkY = np_lay().mark_y;
 
     static constexpr int kNoLyrics = -2;
     struct ColumnRow {
@@ -340,17 +389,17 @@ private:
     };
     Shown current() const;
     void fill_later(Shown& s) const;
-    fx ring_y() const { return nav_ ? tok::npRingNavY : tok::npRingY; }
+    fx ring_y() const { return nav_ ? np_lay().ring_nav_y : np_lay().ring_y; }
     int next_lines() const
     {
-        fx n = size_large() ? (nav_ ? tok::npNextNavCountLarge : tok::npNextCountLarge)
-                            : (nav_ ? tok::npNextNavCount : tok::npNextCount);
-        return n >> kFxBits;
+        if (!size_large())
+            return nav_ ? np_lay().next_nav_count : np_lay().next_count;
+        return (nav_ ? tok::npNextNavCountLarge : tok::npNextCountLarge) >> kFxBits;
     }
     fx next_base(int i) const
     {
-        return size_large() ? tok::npTitleY + tok::npNextDropLarge + i * tok::npNextLinePitchLarge
-                            : tok::npTitleY + tok::npNextDrop + i * tok::npNextLinePitch;
+        return size_large() ? np_lay().title_y + tok::npNextDropLarge + i * tok::npNextLinePitchLarge
+                            : np_lay().next_y + i * np_lay().next_pitch;
     }
     fx title_bottom() const { return next_base(std::max(next_lines() - 1, 0)); }
     void note_next();

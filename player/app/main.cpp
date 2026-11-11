@@ -1355,7 +1355,7 @@ void shot_phone_art(App& app)
     Thumbs th;
     th.want = 0;
     for (int i = 0; i < kThumbCount; i++)
-        if (kThumbSizes[i] == std_px(tok::npArt) || kThumbSizes[i] == std_px(tok::saverArt))
+        if (kThumbSizes[i] == std_px(kNpArt) || kThumbSizes[i] == std_px(tok::saverArt))
             th.want |= 1u << i;
     if (path.empty() || !read_file(path, b, 1 << 20) || !a.init(kBtArtArena) ||
         decode_art_mem(b.data(), b.size(), a, th, &why) != ArtStatus::Ok) {
@@ -1371,7 +1371,7 @@ void shot_phone_art(App& app)
     e.handle = "0000001";
     e.ok = true;
     for (int i = 0; i < kThumbCount; i++) {
-        Image* img = th.px[i] == std_px(tok::npArt) ? &e.np : th.px[i] == std_px(tok::saverArt) ? &e.saver : nullptr;
+        Image* img = th.px[i] == std_px(kNpArt) ? &e.np : th.px[i] == std_px(tok::saverArt) ? &e.saver : nullptr;
         if (img)
             thumb_image(th.mem[i].data(), th.px[i], *img);
     }
@@ -3324,7 +3324,7 @@ constexpr int kShotWaitMs = 2000;
     if (kind == "stream") {
         std::string how = f.size() > 2 ? f[2] : "rest";
         int at = 1000;
-        fx ix = tok::homeTextX + fx_int(20), iy = tok::homeFirstBaseline - tok::homeBarTop + tok::homePitch * 3 / 2;
+        fx ix = home_lay().text_x + fx_int(20), iy = home_lay().first - tok::homeBarTop + home_lay().pitch * 3 / 2;
         if (how == "end") {
             at = knob(1000, 6);
         } else if (how == "page") {
@@ -3838,11 +3838,11 @@ constexpr int kShotWaitMs = 2000;
             if (how == "npbuffering")
                 acts.push_back({at, [&player](int) { player.shot_buffering(true); }});
             if (how == "queue") {
-                std_tap(at, fx_int(60), tok::npTitleY + fx_int(2));
+                std_tap(at, np_lay().text_x + fx_int(46), np_lay().title_y + fx_int(2));
                 at += 1000;
             }
             if (heart && how != "npheart" && how != "npheartoff") {
-                std_tap(at, tok::npRingX2, tok::npRingY);
+                std_tap(at, np_lay().ring_x[2], np_lay().ring_y);
                 at += 1000;
             }
 #ifndef FD_ALSA
@@ -5315,7 +5315,7 @@ constexpr int kShotWaitMs = 2000;
             key(at, Ev::KnobSelect);
             key(at + 1000, Ev::PlayDouble);
             at += 2400;
-            std_ev(at, Ev::TouchDown, fx_int(120), tok::npTitleY - fx_int(8));
+            std_ev(at, Ev::TouchDown, np_lay().text_x + fx_int(106), np_lay().title_y - fx_int(8));
             at += 400;
         } else {
             acts.push_back({at, [&](int t) { app.open_sheet(t); }});
@@ -5807,7 +5807,7 @@ constexpr int kShotWaitMs = 2000;
         if (how == "card")
             acts.push_back({at - 10, [&favs](int) { favs.reload(); }});
         if (how == "tap")
-            std_tap(at, tok::npRingX2, tok::npRingY);
+            std_tap(at, np_lay().ring_x[2], np_lay().ring_y);
         else
             key(at, Ev::NextHold);
         if (how == "off") {
@@ -5817,7 +5817,7 @@ constexpr int kShotWaitMs = 2000;
         end = at + num(1, 500);
     } else if (kind == "queue" || kind == "queuex" || kind == "queuesheet") {
         int at = now_playing(kAlbumPivot, 2) + 1000;
-        std_tap(at, fx_int(60), tok::npTitleY + fx_int(2));
+        std_tap(at, np_lay().text_x + fx_int(46), np_lay().title_y + fx_int(2));
         end = at + 50 + num(1, 1000);
         if (kind == "queue" && f.size() > 2 && f[2] == "empty") {
             acts.push_back({at + 1000, [&player](int) { player.clear(); }});
@@ -5838,7 +5838,7 @@ constexpr int kShotWaitMs = 2000;
         bool* state = kind == "nocard" ? &shot_sys.out : &shot_sys.unread;
         if (target == "queue") {
             int at = now_playing(kAlbumPivot, 2) + 1000;
-            std_tap(at, fx_int(60), tok::npTitleY + fx_int(2));
+            std_tap(at, np_lay().text_x + fx_int(46), np_lay().title_y + fx_int(2));
             acts.push_back({at + 1000, [&app, &player, state](int) {
                                 *state = true;
                                 player.clear();
@@ -5902,7 +5902,7 @@ constexpr int kShotWaitMs = 2000;
         end = 2800 + num(1, 500);
     } else if (kind == "seek") {
         int at = now_playing(kAlbumPivot, 4) + 1000;
-        fx to = fx_int(num(2, 70)), y = tok::npProgressY + fx_int(5);
+        fx to = fx_int(num(2, 70)), y = np_lay().progress_y + fx_int(5);
         acts.push_back({at, [&app, y](int t) { app.event({Ev::TouchDown, t, fx_int(30), y}, t); }});
         acts.push_back({at + 100, [&app, to, y](int t) { app.event({Ev::TouchMove, t, to, y}, t); }});
         end = at + 100 + num(1, 500);
@@ -6378,14 +6378,14 @@ constexpr int kShotWaitMs = 2000;
         std::string ring = f.size() > 2 ? f[2] : "np0", phase = f.size() > 3 ? f[3] : "held";
         int at = 0;
         fx x = 0, y = 0;
-        const fx np_x[3] = {tok::npRingX0, tok::npRingX1, tok::npRingX2};
+        const fx np_x[3] = {np_lay().ring_x[0], np_lay().ring_x[1], np_lay().ring_x[2]};
         const fx detail_x[3] = {tok::detailRingX0, tok::detailRingX1, tok::detailRingX2};
         fx back_x = tok::backRingX + tok::backRing / 2, back_y = (tok::backRingY + tok::backRing) / 2;
         if (ring == "home") {
             seed("");
             at = 1000;
-            x = tok::homeRingX;
-            y = tok::homeRingY;
+            x = home_lay().ring_x;
+            y = home_lay().ring_y;
         } else if (ring.rfind("npbt", 0) == 0) {
             app.set_bt(&shot_bt_send);
             acts.push_back({0, [&app](int t) { shot_model(app, {"active"}, t); }});
@@ -6394,11 +6394,11 @@ constexpr int kShotWaitMs = 2000;
             key(2600, Ev::PlayDouble);
             at = 3600;
             x = np_x[ring.back() - '0'];
-            y = tok::npRingY;
+            y = np_lay().ring_y;
         } else if (ring.rfind("np", 0) == 0 || ring == "backnp") {
             at = now_playing(kAlbumPivot, 1) + 1000;
             x = ring == "backnp" ? back_x : np_x[ring.back() - '0'];
-            y = ring == "backnp" ? back_y : tok::npRingY;
+            y = ring == "backnp" ? back_y : np_lay().ring_y;
 #ifndef FD_ALSA
         } else if (ring.rfind("lymode", 0) == 0) {
             at = now_playing(kAlbumPivot, 3) + 1000;
@@ -6406,7 +6406,7 @@ constexpr int kShotWaitMs = 2000;
             acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("short"), true); }});
             at += 1100;
             x = np_x[ring.back() - '0'];
-            y = tok::npRingY;
+            y = np_lay().ring_y;
 #endif
         } else if (ring == "backalbum") {
             at = detail(kAlbumPivot, "1") + 1000;
@@ -6415,7 +6415,7 @@ constexpr int kShotWaitMs = 2000;
         } else if (ring.rfind("artist", 0) == 0) {
             at = detail(kArtistPivot, "1") + 1000;
             x = detail_x[ring.back() - '0'] + tok::detailRing / 2;
-            y = tok::detailRingTop + tok::detailRing / 2;
+            y = artist_lay().ring_top + tok::detailRing / 2;
         } else if (ring == "pairbt") {
             app.set_bt(&shot_bt_send);
             acts.push_back({0, [&app](int t) { shot_model(app, {"none"}, t); }});
@@ -6535,7 +6535,7 @@ constexpr int kShotWaitMs = 2000;
             list_row([&app]() -> ListView& { return app.album_page().pane(); }, 0, false);
         } else if (item == "queue") {
             at = now_playing(kAlbumPivot, 2) + 1000;
-            std_tap(at, fx_int(60), tok::npTitleY + fx_int(2));
+            std_tap(at, np_lay().text_x + fx_int(46), np_lay().title_y + fx_int(2));
             at += 1400;
             list_row([&app]() -> ListView& { return app.queue_page().pane(); }, 1, false);
         } else if (item == "playlists" || item == "favorites") {
@@ -6588,8 +6588,8 @@ constexpr int kShotWaitMs = 2000;
             seed("");
             at = 1000;
             where = [](fx& x, fx& y) {
-                x = tok::homeTextX + fx_int(20);
-                y = tok::homeFirstBaseline - tok::homeBarTop + tok::homePitch / 2;
+                x = home_lay().text_x + fx_int(20);
+                y = home_lay().first - tok::homeBarTop + home_lay().pitch / 2;
             };
         } else if (item == "quickplay") {
             seed("full");
@@ -6651,8 +6651,8 @@ constexpr int kShotWaitMs = 2000;
             seed("");
             at = 1000;
             where = [](fx& x, fx& y) {
-                x = tok::homeTextX + fx_int(20);
-                y = tok::homeFirstBaseline - tok::homeBarTop + tok::homePitch * 3 / 2;
+                x = home_lay().text_x + fx_int(20);
+                y = home_lay().first - tok::homeBarTop + home_lay().pitch * 3 / 2;
             };
         } else if (item == "setting") {
             at = settings();
@@ -6704,8 +6704,8 @@ constexpr int kShotWaitMs = 2000;
 #endif
     } else if (kind == "npone") {
         int at = now_playing(kAlbumPivot, 1) + 1000;
-        std_tap(at, tok::npRingCx1, tok::npRingY);
-        std_tap(at + 700, tok::npRingCx1, tok::npRingY);
+        std_tap(at, np_lay().ring_x[1], np_lay().ring_y);
+        std_tap(at + 700, np_lay().ring_x[1], np_lay().ring_y);
         end = at + 750 + num(1, 0);
 #ifndef FD_ALSA
     } else if (kind == "npstrip") {
@@ -6720,11 +6720,11 @@ constexpr int kShotWaitMs = 2000;
     } else if (kind == "nptitle" || kind == "npswap") {
         int at = now_playing(kAlbumPivot, 1) + 1000;
         if (kind == "nptitle") {
-            std_ev(at, Ev::TouchDown, fx_int(120), tok::npTitleY - fx_int(8));
+            std_ev(at, Ev::TouchDown, np_lay().text_x + fx_int(106), np_lay().title_y - fx_int(8));
             end = at + num(1, 1000);
         } else {
-            std_tap(at, fx_int(120), tok::npRingY);
-            std_tap(at + 600, fx_int(120), tok::npRingY);
+            std_tap(at, np_lay().ring_x[1], np_lay().ring_y);
+            std_tap(at + 600, np_lay().ring_x[1], np_lay().ring_y);
             end = at + 650 + num(1, 0);
         }
     } else if (kind.rfind("bt", 0) == 0) {

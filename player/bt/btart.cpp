@@ -430,7 +430,7 @@ struct BtArt::State {
     {
         Thumbs th;
         std::string why;
-        int a = thumb_index(std_px(tok::npArt)), b = thumb_index(std_px(tok::saverArt));
+        int a = thumb_index(std_px(kNpArt)), b = thumb_index(std_px(tok::saverArt));
         if (a >= 0 && b >= 0)
             th.want = 1u << a | 1u << b;
         if (!arena.cap() && !arena.init(kBtArtArena)) {

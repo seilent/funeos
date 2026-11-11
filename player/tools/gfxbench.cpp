@@ -30,6 +30,7 @@
 #include "../gfx/warp.h"
 #include "../gfx/xform.h"
 #include "../ui/frame.h"
+#include "../ui/nowplaying.h"
 #include "../ui/qppan.h"
 #include "../ui/tilt.h"
 #include "stb_truetype.h"
@@ -1330,12 +1331,12 @@ void perf_tests()
     S8 a8 = in.a8.surface(), b8 = in.b8.surface(), k8 = in.k8.surface(), p8 = in.p8.surface();
     const uint8_t* mask = in.mask.data();
     const uint8_t* alpha = in.alpha.data();
-    Rect panel{0, 0, px(tok::qpW), kPortraitH};
+    Rect panel{0, 0, px(home_lay().qp_w), kPortraitH};
     char nm[96];
     for (int k = 0; k <= 26; k++) {
         fx t = (fx)((int64_t)kOne * k / 26);
         Projection q = qp_projection(t), m = menu_projection(t);
-        int qa = alpha256(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t));
+        int qa = alpha256(home_lay().peek_alpha + fx_mul(kOne - home_lay().peek_alpha, t));
         int ma = alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne));
         snprintf(nm, sizeof nm, "pan qp project t %d/26 a %d", k, qa);
         bench(nm, kPx, [&] { project(kl, mask, panel, o, kScreen, q, 0x000000, qa); }, 5);
@@ -3151,18 +3152,18 @@ struct ZmNp {
 
     ZmNp()
     {
-        art = Rect{px(tok::npArtX), px(tok::npArtTop), px(tok::npArtX + tok::npArt), px(tok::npArtTop + tok::npArt)}
-                  .intersect(kScreen);
+        constexpr NpLay l = np_lay();
+        art = Rect{px(l.art_x), px(l.art_top), px(l.art_x + l.art), px(l.art_top + l.art)}.intersect(kScreen);
         std::vector<uint32_t> rgb((size_t)(art.x1 - art.x0) * (art.y1 - art.y0));
         noise(rgb.data(), rgb.size());
         art_img = Image::from_portrait(rgb.data(), art.x1 - art.x0, art.y1 - art.y0);
         auto row = [&](fx base, fx size) {
-            rows.push_back(Rect{px(tok::npTextX), px(base - size), px(tok::npTextRight), px(base + size / 4)});
+            rows.push_back(Rect{px(l.text_x), px(base - size), px(l.text_right), px(base + size / 4)});
         };
-        row(tok::npArtistY, tok::type_npArtist_size);
-        row(tok::npAlbumY, tok::type_npAlbum_size);
-        row(tok::npProgressY + tok::npTimeBaseline, tok::type_npCount_size);
-        row(tok::npTitleY, tok::type_npTitle_size);
+        row(l.artist_y, tok::type_npArtist_size);
+        row(l.album_y, tok::type_npAlbum_size);
+        row(l.progress_y + l.time_y, tok::type_npCount_size);
+        row(l.title_y, tok::type_npTitle_size);
         std::sort(rows.begin(), rows.end(), [](Rect a, Rect b) { return a.y0 < b.y0; });
         Rect prev = art;
         for (Rect& r : rows) {
@@ -3176,8 +3177,8 @@ struct ZmNp {
         for (const Rect& r : rows)
             ink.push_back(zk_glyphs(r.x1 - r.x0, r.y1 - r.y0));
         ring_coverage(px(tok::npRing), px(tok::npRingStroke), ring);
-        for (fx cx : {tok::npRingCx0, tok::npRingCx1, tok::npRingCx2}) {
-            int x = px(cx) - ring.w / 2, y = px(tok::npRingY) - ring.h / 2;
+        for (fx cx : {l.ring_x[0], l.ring_x[1], l.ring_x[2]}) {
+            int x = px(cx) - ring.w / 2, y = px(l.ring_y) - ring.h / 2;
             rings.push_back(Rect{x, y, x + ring.w, y + ring.h}.intersect(kScreen));
         }
         parts.push_back(art);
@@ -3268,7 +3269,7 @@ void zm_forms()
     }
     printf("zm subrect-ry: %u row table builds, %u column table builds over the runs\n", sc.row_builds, sc.turn_builds);
 
-    Rect pane{0, 0, std_px(tok::qpW), h}, sliver{std_px(tok::qpW), 0, w, h};
+    Rect pane{0, 0, std_px(home_lay().qp_w), h}, sliver{std_px(home_lay().qp_w), 0, w, h};
     f.reset(tok::color_bg, "zm", 0, 0, kFrameFull);
     Xform px20 = zm_turn(20, tok::motion_t7PaneHinge, tok::motion_t7Eye);
     for (int k = 0; k < 2; k++)
@@ -3654,10 +3655,10 @@ void saver_forms()
         saver_lane(big, "\xE5\x8F\x99\xE6\x83\x85", tok::saverGiantDigits, tok::saverD1Across, 45, c);
         d.insert(d.end(), std::make_move_iterator(c.begin()), std::make_move_iterator(c.end()));
     }
-    std::vector<uint32_t> noise_art((size_t)std_px(tok::npArt) * std_px(tok::npArt));
+    std::vector<uint32_t> noise_art((size_t)std_px(np_lay().art) * std_px(np_lay().art));
     for (size_t i = 0; i < noise_art.size(); i++)
         noise_art[i] = (uint32_t)(i * 2654435761u) & 0xFFFFFF;
-    Image art = Image::from_portrait(noise_art.data(), std_px(tok::npArt), std_px(tok::npArt)), tile;
+    Image art = Image::from_portrait(noise_art.data(), std_px(np_lay().art), std_px(np_lay().art)), tile;
     std::vector<uint8_t> tile_cov;
     bench("saver tile build d5 +45", 0, [&] { tile_into(art, text_px(tok::saverTileD5), text_px(tok::saverTileD5), 45, tile, tile_cov); }, 10);
     bench("saver tile build h1 0", 0, [&] {

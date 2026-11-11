@@ -68,6 +68,8 @@ void NavBar::press_icons(std::vector<Icon>& out, NavButton custom)
 fx NavBar::center(int slot) const
 {
     int at = order_ == NavOrder::BackLeft ? slot : kSlots - 1 - slot;
+    if (np_ && landscape())
+        return at == 0 ? tok::npRingCx0Land : at == 1 ? tok::npRingCx1Land : tok::npRingCx2Land;
     if (np_)
         return at == 0 ? tok::npRingCx0 : at == 1 ? tok::npRingCx1 : tok::npRingCx2;
     return at == 0 ? tok::npRingX0 : at == 1 ? canvas_w() / 2 : canvas_w() - tok::npRingX0;

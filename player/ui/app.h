@@ -888,6 +888,8 @@ public:
     bool cover_kept() const { return cover_img_ != nullptr; }
     const std::shared_ptr<const Image>& ground_kept() const { return ground_keep_; }
     uint64_t ground_asked() const { return ground_asked_; }
+    void qp_focus(bool front, int64_t now);
+    void land_touch(const Event& in, int64_t now);
     void show_quickplay(bool front, int64_t now);
 
     void open_power(int64_t now);
@@ -2523,7 +2525,7 @@ private:
 #endif
     Rect menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;
-    bool touch_menu_ = false;
+    bool touch_menu_ = false, land_qp_ = false;
     int battery_ = -1;
     std::string status_clock_;
     int64_t status_minute_ = INT64_MIN;

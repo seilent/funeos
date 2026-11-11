@@ -35,7 +35,7 @@ constexpr uint32_t track_sizes()
 {
     uint32_t w = 0;
     for (int i = 0; i < kThumbCount; i++)
-        if (kThumbSizes[i] == std_px(tok::npArt) || kThumbSizes[i] == std_px(tok::saverArt) || kThumbSizes[i] == std_px(tok::qpTile))
+        if (kThumbSizes[i] == std_px(kNpArt) || kThumbSizes[i] == std_px(tok::saverArt) || kThumbSizes[i] == std_px(kQpTile))
             w |= 1u << i;
     return w;
 }
@@ -480,7 +480,7 @@ const Image* TileCache::track(uint32_t track, int px, SvcArtPrio prio)
         if (!remote_ || !remote_(track, id, ref) || !svc_ready(id, ref, px, prio, s))
             return nullptr;
         uint64_t k = key(s, px);
-        if (track == pin_track_ && (px == fd::std_px(tok::npArt) || px == fd::std_px(tok::saverArt)) &&
+        if (track == pin_track_ && (px == fd::std_px(kNpArt) || px == fd::std_px(tok::saverArt)) &&
             std::find(pins_.begin(), pins_.end(), k) == pins_.end())
             pins_.push_back(k);
         return fetch(s, px);
@@ -781,14 +781,14 @@ void TileCache::pin(uint32_t track)
     ArtSource s, alt;
     std::string id, ref;
     if (remote_track(track) && remote_ && remote_(track, id, ref)) {
-        for (int p : {std_px(tok::npArt), std_px(tok::saverArt)})
+        for (int p : {std_px(kNpArt), std_px(tok::saverArt)})
             if (svc_ready(id, ref, p, SvcArtPrio::Queue, s))
                 pins_.push_back(key(s, p));
         return;
     }
     if (track == kNone || !resolve(track, s, alt))
         return;
-    for (int p : {std_px(tok::npArt), std_px(tok::saverArt)})
+    for (int p : {std_px(kNpArt), std_px(tok::saverArt)})
         pins_.push_back(key(s, p));
 }
 

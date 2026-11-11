@@ -171,6 +171,7 @@ public:
     int bands(int* y, int max) const;
     std::vector<int> cell_x;
     fx cell_h = 0;
+    fx left = 0;
     int hide_title = -1;
 
 private:

@@ -40,5 +40,6 @@ constexpr int std_text_px(fx size_u)
 }
 inline fx kept_u(fx v) { return tl_ppu == tok::u ? v : fx_div(fx_int(std_px(v)), tl_ppu); }
 constexpr int alpha256(fx a) { return fx_round(fx_clamp(a, 0, kOne) * 256); }
+constexpr bool landscape() { return tok::formLand != 0; }
 
 }

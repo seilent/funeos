@@ -11,6 +11,7 @@
 #include "../gfx/compose.h"
 #include "../gfx/kernels.h"
 #include "../gfx/mip.h"
+#include "../ui/qppan.h"
 
 using namespace fd;
 
@@ -131,7 +132,7 @@ int main(int argc, char** argv)
         }
     Surface sm{rm.data(), kPortraitW}, sq{rq.data(), kPortraitW}, sa{a.data(), kPortraitW};
     SurfaceT<X888, Rows> rpm{rm.data(), kPortraitW}, rpq{rq.data(), kPortraitW}, rpb{rb.data(), kPortraitW};
-    Rect qpr{0, 0, px(tok::qpW), kPortraitH};
+    Rect qpr{0, 0, px(home_lay().qp_w), kPortraitH};
     std::vector<uint8_t> mm(n);
     for (size_t i = 0; i < n; i++)
         mm[i] = rm[i] == bg ? 0 : 255;

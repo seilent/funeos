@@ -237,7 +237,9 @@ bool balance_parse(const std::string& s, int& halves)
     return true;
 }
 
-fx item_baseline(int i) { return tok::homeFirstBaseline + i * tok::homePitch; }
+constexpr HomeLay kHome = home_lay();
+
+fx item_baseline(int i) { return kHome.first + i * kHome.pitch; }
 
 constexpr bool kPanFront = board::kMipPan && std::is_same_v<LiveF, X888>;
 
@@ -469,7 +471,7 @@ void App::qp_dirty()
     peek_drawn_ = -1;
 }
 
-fx App::peek_alpha(int64_t now) const { return fx_mul(tok::qpPeekAlpha, peek_enter_.at(now)); }
+fx App::peek_alpha(int64_t now) const { return fx_mul(kHome.peek_alpha, peek_enter_.at(now)); }
 
 void App::knob_focus(int64_t now, bool on) { knob_at_ = on ? now : -1; }
 
@@ -498,7 +500,7 @@ std::string update_title(const UptInfo& u)
 Rect home_ring_rect(fx off)
 {
     Scope scope(Fit::Std, "home");
-    int r = px(tok::homeRingSize) / 2 + 1, cx = px(tok::homeRingX), cy = px(tok::homeRingY - off);
+    int r = px(tok::homeRingSize) / 2 + 1, cx = px(kHome.ring_x), cy = px(kHome.ring_y - off);
     return Rect{cx - r, cy - r, cx + r, cy + r};
 }
 
@@ -656,6 +658,8 @@ void App::render_menu_layer(int64_t now, int watermark_a, int64_t press_at)
     menu_master_ = true;
 #endif
     menu_ink_ = watermark_rect();
+    if (landscape())
+        menu_ink_ = menu_ink_.unite(home_ring_rect(home_off()));
     for (const Rec& r : recs)
         menu_ink_ = menu_ink_.unite(r.r);
     menu_ink_ = menu_ink_.grow(2).intersect(kScreen);
@@ -670,7 +674,7 @@ void App::ensure_sprites(int64_t now)
         render_menu_layer(now, 0, now);
         sprite_menu(pan_form_, menu_sprite_);
         menu_stale_ = false;
-    } else if (!qp_front_ && peek_stale_ && prefs().quickplay) {
+    } else if (!qp_front_ && peek_stale_ && prefs().quickplay && !(landscape() && qp_.animating(now))) {
         {
             prof::Scope pl(prof::Layer1);
             menu_scratch();
@@ -700,8 +704,8 @@ void App::render_front(Canvas& c, int64_t now, bool hide_focus, int menu_a)
 bool App::pan_layers(bool front, int64_t now)
 {
     Scope scope(Fit::Std, "home");
-    if (phase_ != Phase::Home || over_ != Over::None || pan_moving_ || pan_drag_ || front == qp_front_ ||
-        (front && !prefs().quickplay))
+    if (landscape() || phase_ != Phase::Home || over_ != Over::None || pan_moving_ || pan_drag_ ||
+        front == qp_front_ || (front && !prefs().quickplay))
         return false;
     pan_begun_ = now;
 #ifdef FD_BOARD_A105
@@ -1018,8 +1022,44 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
 }
 #endif
 
+void App::qp_focus(bool front, int64_t now)
+{
+    if (phase_ != Phase::Home || over_ != Over::None || front == qp_front_ || (front && !prefs().quickplay))
+        return;
+    knob_at_ = -1;
+    home_drag_ = false;
+    home_press_.drop();
+    qp_.land();
+    if (front)
+        qp_.ensure_visible(now, 0);
+    turns_++;
+    qp_front_ = front;
+    pan_.set(front ? kOne : 0);
+    menu_stale_ = peek_stale_ = front_dirty_ = full_ = true;
+    peek_drawn_ = -1;
+}
+
+void App::land_touch(const Event& in, int64_t now)
+{
+    land_qp_ = prefs().quickplay && peek_hit(in);
+    if (land_qp_)
+        home_scroll_.grab(in.ms);
+    bool tile = false;
+    {
+        Scope scope(Fit::Std, "qp.front");
+        Event e = scoped(in);
+        tile = qp_.tile_at(e.x, e.y) >= 0;
+    }
+    if (land_qp_ ? tile : home_hit(in) >= 0)
+        qp_focus(land_qp_, now);
+}
+
 void App::show_quickplay(bool front, int64_t now)
 {
+    if (landscape()) {
+        qp_focus(front, now);
+        return;
+    }
     if (!pan_layers(front, now))
         return;
 #ifndef FD_ALSA
@@ -1132,7 +1172,7 @@ Rect App::watermark_rect() const
 {
     Scope scope(Fit::Std, "home");
     TextStyle ws = role::watermark.style();
-    int wx = px(tok::homeTextX), wb = px(watermark_baseline() - home_off());
+    int wx = px(kHome.text_x), wb = px(watermark_baseline() - home_off());
     return {wx, wb - fonts_.ascent(ws.px), wx + (fonts_.width64(ws, kOsName) >> 6) + 2, wb + fonts_.descent(ws.px)};
 }
 
@@ -1148,7 +1188,7 @@ Rect App::pan_watermark(fx t)
     Rect wr = watermark_rect();
     lc.set_clip(wr);
     lc.ground(wr, tok::color_bg);
-    fonts_.draw(lc, ws, kOsName, to64(tok::homeTextX), wb, kWhite, mark_alpha(t));
+    fonts_.draw(lc, ws, kOsName, to64(kHome.text_x), wb, kWhite, mark_alpha(t));
     if constexpr (board::kMipPan) {
         if (pan_built_) {
             Surface ms = layer_[1].surface();
@@ -1340,8 +1380,9 @@ void App::qp_level(bool all)
 
 bool App::prebuild_due(int64_t now) const
 {
-    if (!board::kMipPan || !prebuild_on_ || phase_ != Phase::Home || over_ != Over::None || pan_moving_ || pan_drag_ ||
-        finger_ || off_ || saver_.shown() || lock_shown_ || !prefs().quickplay || home_moving(now))
+    if (!board::kMipPan || landscape() || !prebuild_on_ || phase_ != Phase::Home || over_ != Over::None ||
+        pan_moving_ || pan_drag_ || finger_ || off_ || saver_.shown() || lock_shown_ || !prefs().quickplay ||
+        home_moving(now))
         return false;
     bool qp = (!qp_ready(!qp_front_) || (qpb_.ok && qpb_.rev != tiles_.rev())) && !qp_.scrolling();
     if (qp_front_)
@@ -1543,7 +1584,7 @@ void App::pan_frame_project(int64_t now, fx t, const Surface& dst)
     });
     with_mask(qp_layer(), [&](const Surface& s, auto... m) {
         project(s, m..., qp_.panel(), c.surface(), kScreen, qp_projection(t), tok::color_bg,
-                alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek)));
+                alpha256(fx_mul(kHome.peek_alpha + fx_mul(kOne - kHome.peek_alpha, t), peek)));
     });
 }
 
@@ -1557,7 +1598,7 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
         pan_press(now);
         pan_watermark(t);
         fx peek = peek_enter_.at(now);
-        int aq = alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek));
+        int aq = alpha256(fx_mul(kHome.peek_alpha + fx_mul(kOne - kHome.peek_alpha, t), peek));
         int am = alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne));
         Rect panel = qp_.panel();
         Projection pq = qp_projection(t), pm = menu_projection(t);
@@ -1783,7 +1824,7 @@ std::vector<GpuSlotSize> App::gpu_slots(bool probe)
         int d = (1 << sh) - 1;
         return GpuSlotSize{((r.x1 + d) >> sh) - (r.x0 >> sh) + 2, ((r.y1 + d) >> sh) - (r.y0 >> sh) + 2};
     };
-    Rect panel{0, 0, px(tok::qpW), kPortraitH};
+    Rect panel{0, 0, px(kHome.qp_w), kPortraitH};
     std::vector<GpuSlotSize> s((size_t)gl::Roles);
     s[gl::QpL0 - 1] = size(panel, 0);
     s[gl::QpL1 - 1] = size(panel, 1);
@@ -2154,7 +2195,7 @@ bool App::mark_tex(MarkTex& mt)
         Canvas c(s, mt.m.data());
         c.set_clip(s.rect());
         c.ground(s.rect(), tok::color_bg);
-        ok = fonts_.draw(c, role::watermark.style(), kOsName, to64(tok::homeTextX) - 64 * mt.x0,
+        ok = fonts_.draw(c, role::watermark.style(), kOsName, to64(kHome.text_x) - 64 * mt.x0,
                          px(watermark_baseline()) - mt.y0, kWhite, 256);
     }
     mip_build(s, mt.m.data(), local, tok::color_bg, mt.l1);
@@ -2365,7 +2406,7 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
     if (gpu_run_.path != GpuPath::Gpu && !gpu_live_)
         return 0;
     fx peek = peek_enter_.at(now);
-    int aq = alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek));
+    int aq = alpha256(fx_mul(kHome.peek_alpha + fx_mul(kOne - kHome.peek_alpha, t), peek));
     fx fm = kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne);
     int am = alpha256(fm);
     int ar = lr_.l0.v ? alpha256(fx_mul(fx_mul(fm, kOne - t), peek)) : 0;
@@ -2698,27 +2739,27 @@ void App::move_focus(int to, int64_t now, bool animate)
 
 pos64 App::home_view() const
 {
-    return (pos64)tok::homeWatermarkBaseline - tok::homeWatermarkGap - tok::homeFirstBaseline + tok::homePitch;
+    return (pos64)kHome.mark_y - tok::homeWatermarkGap - kHome.first + kHome.pitch;
 }
 
 fx App::watermark_baseline() const
 {
-    return std::max(tok::homeWatermarkBaseline, item_baseline((int)items_.size() - 1) + tok::homeWatermarkGap);
+    return std::max(kHome.mark_y, item_baseline((int)items_.size() - 1) + tok::homeWatermarkGap);
 }
 
 void App::home_limit()
 {
-    pos64 limit = (pos64)items_.size() * tok::homePitch - home_view();
+    pos64 limit = (pos64)items_.size() * kHome.pitch - home_view();
     home_scroll_.set_limit(limit < kOne ? 0 : limit);
 }
 
 pos64 App::home_want(int item) const
 {
-    pos64 top = (pos64)item * tok::homePitch, off = home_scroll_.target(), want = off;
+    pos64 top = (pos64)item * kHome.pitch, off = home_scroll_.target(), want = off;
     if (top < off)
         want = top;
-    else if (top + tok::homePitch > off + home_view())
-        want = top + tok::homePitch - home_view();
+    else if (top + kHome.pitch > off + home_view())
+        want = top + kHome.pitch - home_view();
     return want;
 }
 
@@ -2741,11 +2782,11 @@ void App::home_show(int item)
 
 void App::home_focus_after_scroll(int64_t now)
 {
-    pos64 off = home_scroll_.pos_in(), top = (pos64)focus_ * tok::homePitch;
-    if (top >= off && top + tok::homePitch <= off + home_view())
+    pos64 off = home_scroll_.pos_in(), top = (pos64)focus_ * kHome.pitch;
+    if (top >= off && top + kHome.pitch <= off + home_view())
         return;
-    int first = (int)((off + tok::homePitch - 1) / tok::homePitch);
-    int last = std::max(first, (int)((off + home_view()) / tok::homePitch) - 1);
+    int first = (int)((off + kHome.pitch - 1) / kHome.pitch);
+    int last = std::max(first, (int)((off + home_view()) / kHome.pitch) - 1);
     move_focus(top < off ? first : last, now, false);
 }
 
@@ -2761,7 +2802,7 @@ void App::stream_model(const StreamModel& m, int64_t now)
     {
         Scope scope(Fit::Std, "home");
         TextStyle hs = role::homeSubtitle.style();
-        std::string sub = stream_home_sub(m.rows, to64(canvas_w()) - to64(tok::homeTextX + tok::homeSubtitleX),
+        std::string sub = stream_home_sub(m.rows, to64(canvas_w()) - to64(kHome.text_x + tok::homeSubtitleX),
                                           [&](const std::string& x) { return fonts_.width64(hs, x.c_str()); });
         if (sub != stream_sub_) {
             stream_sub_ = sub;
@@ -2806,7 +2847,7 @@ void App::apps_sub()
 {
     Scope scope(Fit::Std, "home");
     TextStyle hs = role::homeSubtitle.style();
-    std::string sub = apps_home_sub(apps_m_.rows, to64(canvas_w()) - to64(tok::homeTextX + tok::homeSubtitleX),
+    std::string sub = apps_home_sub(apps_m_.rows, to64(canvas_w()) - to64(kHome.text_x + tok::homeSubtitleX),
                                     [&](const std::string& x) { return fonts_.width64(hs, x.c_str()); });
     if (sub == apps_sub_)
         return;
@@ -5140,7 +5181,7 @@ void App::lyrics_follow(int64_t now)
         lyr_hand_track_ = kNone;
     bool art = true;
     if (phase_ == Phase::Np && np_.lyrics_shown() && player_)
-        art = tiles_.track(player_->track(), std_px(tok::npArt)) || !tiles_.pending();
+        art = tiles_.track(player_->track(), std_px(kNpArt)) || !tiles_.pending();
     if (!lyrics_follow_due())
         return;
     if (off_ || saver_.shown() || lock_shown_) {
@@ -5522,8 +5563,8 @@ bool App::peek_hit(const Event& in) const
 {
     Scope scope(Fit::Std, "qp.peek");
     Event e = scoped(in);
-    fx peek_bottom = tok::qpPeekY + fx_mul(tok::canvasH, tok::qpPeekScale);
-    return e.x < tok::qpPeekX + fx_mul(tok::qpW, tok::qpPeekScale) && e.y >= tok::qpPeekY && e.y < peek_bottom;
+    fx peek_bottom = kHome.peek_y + fx_mul(tok::canvasH, kHome.peek_scale);
+    return e.x < kHome.peek_x + fx_mul(kHome.qp_w, kHome.peek_scale) && e.y >= kHome.peek_y && e.y < peek_bottom;
 }
 
 bool App::menu_peek_hit(const Event& in) const
@@ -5532,7 +5573,7 @@ bool App::menu_peek_hit(const Event& in) const
     Event e = scoped(in);
     Rect b = xform_bounds(Xform::of(menu_projection(kOne)), kScreen);
     auto u = [](int v) { return fx_div(fx_int(v), tok::u); };
-    return e.x >= std::max(tok::qpW, u(b.x0)) && e.x < u(b.x1) && e.y >= u(b.y0) && e.y < u(b.y1);
+    return e.x >= std::max(kHome.qp_w, u(b.x0)) && e.x < u(b.x1) && e.y >= u(b.y0) && e.y < u(b.y1);
 }
 
 int App::home_hit(const Event& in) const
@@ -5542,13 +5583,13 @@ int App::home_hit(const Event& in) const
     Scope scope(Fit::Std, "home.hit");
     Event e = scoped(in);
     fx x = e.x, y = e.y, off = home_off();
-    if (x < tok::homeBarX && y < tok::homeRingHitBottom - off)
+    if (x < kHome.bar_x && y < kHome.ring_hit_bottom - off)
         return -3;
-    if (x < tok::homeBarX)
+    if (x < kHome.bar_x)
         return -1;
     for (size_t i = 0; i < items_.size(); i++) {
         fx top = item_baseline((int)i) - tok::homeBarTop - off;
-        if (y >= top && y < top + tok::homePitch)
+        if (y >= top && y < top + kHome.pitch)
             return (int)i;
     }
     return -1;
@@ -6405,7 +6446,7 @@ const Image* App::saver_art()
 {
     if (phone_track_)
         return art_.matches(phone_view_) ? &art_.np : nullptr;
-    return player_ ? tiles_.track(player_->track(), std_px(tok::npArt)) : nullptr;
+    return player_ ? tiles_.track(player_->track(), std_px(kNpArt)) : nullptr;
 }
 
 void App::saver_np(int64_t now)
@@ -6416,7 +6457,7 @@ void App::saver_np(int64_t now)
     if (!art && !phone_track_ && player_ && !remote_track(player_->track())) {
         const Image* tile = nullptr;
         uint64_t key = 0;
-        art = tiles_.cover(player_->track(), std_px(tok::npArt), false, tile, key) == CoverTile::None;
+        art = tiles_.cover(player_->track(), std_px(kNpArt), false, tile, key) == CoverTile::None;
     }
     if (np_src_at_ != saver_.start_at())
         np_src_ = 0;
@@ -13215,6 +13256,8 @@ void App::handle(Event e, int64_t now)
     bool turn = e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw || e.kind == Ev::VolUp || e.kind == Ev::VolDown;
     bool locked = off_ && turn && prefs().lock_knob;
     bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
+    if (e.kind == Ev::TouchDown)
+        land_qp_ = qp_front_;
     if (!locked && !(off_ && touch)) {
         last_input_ = now;
         sleep_off_at_ = -1;
@@ -13394,7 +13437,10 @@ void App::handle(Event e, int64_t now)
     }
     if (touch)
         press_event(e);
-    if (phase_ == Phase::Home && qp_front_) {
+    bool land = landscape();
+    if (phase_ == Phase::Home && land && e.kind == Ev::TouchDown)
+        land_touch(e, now);
+    if (phase_ == Phase::Home && (land && touch ? land_qp_ : qp_front_)) {
         quickplay_event(e, now);
         return;
     }
@@ -13861,7 +13907,7 @@ void App::warm_track(uint32_t t, uint32_t ahead, Need n, bool toast)
         Toast::warm(v.artist, v.title, l);
     PullDown::warm_track(v.artist, v.title, false, l);
     std::vector<std::string> next;
-    for (uint32_t i = 0; ahead && i < (uint32_t)(tok::npNextCount >> kFxBits); i++) {
+    for (uint32_t i = 0; ahead && i < (uint32_t)np_lay().next_count; i++) {
         uint32_t x = player_->upcoming_track(ahead + i);
         next.push_back(x == kNone ? std::string() : player_->info(x).title);
     }
@@ -14255,7 +14301,7 @@ void App::full_redraw()
 
 void App::ask_art()
 {
-    if (np_.variant() || !tiles_.first(player_->track(), std_px(tok::npArt))) {
+    if (np_.variant() || !tiles_.first(player_->track(), std_px(kNpArt))) {
         drop_art_ask();
         return;
     }
@@ -15208,7 +15254,7 @@ void App::cover_tick(int64_t now)
     const Image* tile = nullptr;
     uint64_t key = 0, want = 0;
     bool phone = phone_track();
-    CoverTile st = t == kNone || phone ? CoverTile::None : tiles_.cover(t, std_px(tok::npArt), bd_view_, tile, key);
+    CoverTile st = t == kNone || phone ? CoverTile::None : tiles_.cover(t, std_px(kNpArt), bd_view_, tile, key);
     if (st == CoverTile::Ready && (tile != cover_tile_ || key != cover_key_)) {
         cover_tile_ = tile;
         cover_key_ = key;
@@ -15316,7 +15362,7 @@ bool App::ahead_admit(size_t bytes)
 
 void App::ahead_tick(int64_t now)
 {
-    const int side = std_px(tok::npArt);
+    const int side = std_px(kNpArt);
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     AheadKey k;
     std::vector<uint32_t> t;
@@ -16147,9 +16193,12 @@ bool App::animating(bool pan) const
         return true;
     if (home_scroll_.moving() || home_drag_)
         return true;
+    bool land = landscape();
     if (qp_front_)
-        return front_dirty_ || qp_.animating(now_) ||
+        return front_dirty_ || qp_.animating(now_) || (land && home_press_.stale(now_)) ||
                (qp_stale() && !pan_drag_ && !qp_.pressed());
+    if (land && (qp_.animating(now_) || (peek_stale_ && prefs().quickplay)))
+        return true;
     if (home_press_.stale(now_) || home_items_.stale(now_))
         return true;
     if (alpha256(peek_alpha(now_)) != peek_drawn_ || ring_alpha(now_) != ring_drawn_ || peek_enter_.end() > drawn_at_)
@@ -16182,7 +16231,7 @@ void App::home_recs(int64_t now, std::vector<Rec>& recs)
         fx y = item_baseline((int)i) - home_off();
         fx v = enter;
         Rec& r = recs[i];
-        r.x64 = to64(tok::homeTextX) + 64 * px(fx_mul(tok::motion_homeEnterShift, kOne - enter));
+        r.x64 = to64(kHome.text_x) + 64 * px(fx_mul(tok::motion_homeEnterShift, kOne - enter));
         r.base = fx_round(to_px(y));
         fx a = home_lit_.on((int)i, now) ? tok::alpha_full : it.alpha.at(now);
         r.a = alpha256(fx_mul(v, i == 0 && home_press_.held() ? tok::homeRingPressDim : a));
@@ -16195,7 +16244,7 @@ void App::draw_home_ring(Canvas& c, int a, fx ps, int ox, int oy)
 {
     Scope scope(Fit::Std, "home");
     int size = px(tok::homeRingSize);
-    int cx = px(tok::homeRingX) - ox, cy = px(tok::homeRingY - home_off()) - oy;
+    int cx = px(kHome.ring_x) - ox, cy = px(kHome.ring_y - home_off()) - oy;
     draw_centered(c, glyphs_.ring(size, px(tok::homeRingStroke), ps), cx, cy, kWhite, a);
     draw_centered(c, glyphs_.glyph("play", size / 2, ps), cx, cy, kWhite, a);
 }
@@ -16207,12 +16256,25 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool
     Rect dmg = c.clip();
     if (ground)
         c.ground(dmg, tok::color_bg);
-    if (peek && prefs().quickplay)
-        draw_sprite(c, peek_sprite_, peek_a < 0 ? alpha256(peek_alpha(now)) : peek_a);
-    if (!fonts_.draw(c, role::watermark.style(), kOsName, to64(tok::homeTextX), px(watermark_baseline() - home_off()),
+    int pa = peek_a < 0 ? alpha256(peek_alpha(now)) : peek_a;
+    if (peek && prefs().quickplay && landscape()) {
+        Rect panel = qp_.panel().intersect(dmg);
+        if (!panel.empty()) {
+            c.set_clip(panel);
+            c.ground(panel, tok::color_bg);
+            if (pa > 0) {
+                qp_.render(c, now, false, false);
+                c.blend(panel, tok::color_bg, 256 - pa);
+            }
+            c.set_clip(dmg);
+        }
+    } else if (peek && prefs().quickplay) {
+        draw_sprite(c, peek_sprite_, pa);
+    }
+    if (!fonts_.draw(c, role::watermark.style(), kOsName, to64(kHome.text_x), px(watermark_baseline() - home_off()),
                      kWhite, watermark_a))
         watermark_owed_ = true;
-    if (peek && !home_ring_rect(home_off()).intersect(dmg).empty())
+    if ((peek || landscape()) && !home_ring_rect(home_off()).intersect(dmg).empty())
         draw_home_ring(c, ring_a < 0 ? ring_alpha(now) : ring_a, home_press_.draw(now), 0, 0);
     TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style(), bs = ts;
     bs.weight = Weight::Bold;
@@ -16237,6 +16299,14 @@ void App::render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool
 Rect App::draw_home(int64_t now, Presenter& p)
 {
     Scope scope(Fit::Std, "home");
+    if (landscape()) {
+        if (!qp_front_ && (qp_.step(now) || qp_.animating(now))) {
+            peek_stale_ = true;
+            peek_drawn_ = -1;
+        }
+        if (qp_front_ && home_press_.stale(now))
+            menu_stale_ = front_dirty_ = true;
+    }
 #ifdef FD_ROT
     drawn_at_ = now;
     if (qp_front_) {
@@ -16627,7 +16697,7 @@ void App::gpu_home_layers(const Frame& f, int64_t now, bool live)
                 continue;
             const Role& rl = part ? role::homeSubtitle : role::homeItem;
             int pen_y = item_pen_y(rl), add = part ? to64(tok::homeSubtitleX) : 0;
-            int frac = (to64(tok::homeTextX) + add) & 63;
+            int frac = (to64(kHome.text_x) + add) & 63;
             int x64 = o.xf.x / 1024 + add, base = (o.xf.y + gy) / kOne + (part ? sub_drop : 0);
             int lx = (x64 - frac) / 64 - kItemPenX, ly = base - pen_y;
             if (!gpu_paint(l, gl::Item0 + (int)k, kPortraitW, item_layer_h(rl)))
@@ -16954,7 +17024,7 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
     Scope scope(Fit::Std, "home");
     pan_head(f);
     fx peek = peek_enter_.at(now);
-    int aq = alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek));
+    int aq = alpha256(fx_mul(kHome.peek_alpha + fx_mul(kOne - kHome.peek_alpha, t), peek));
     int am = alpha256(kOne + fx_mul(t, tok::motion_quickplayAlpha - kOne));
     Rect panel = qp_.panel();
     Projection pq = qp_projection(t), pm = menu_projection(t);
@@ -17853,7 +17923,7 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         fx iy = item >= 0 ? fx_int(recs[(size_t)item].base) : 0;
         if (k == MoveKind::T4h && item >= 0) {
             Scope scope(Fit::Std, "home");
-            ix = to_px(tok::homeTextX);
+            ix = to_px(kHome.text_x);
             iy = fx_int(fx_round(to_px(item_baseline(item) - home_off())));
         }
         fx sm = fx_div(fx_int(ip), fx_int(std::max(1, hs.px)));
@@ -17881,7 +17951,7 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         m.peek = e.peek0;
     }
     if (k == MoveKind::T4h || k == MoveKind::T4n) {
-        e.peek1 = prefs().quickplay ? tok::qpPeekAlpha : 0;
+        e.peek1 = prefs().quickplay ? kHome.peek_alpha : 0;
         e.sub = role::homeSubtitle.alpha;
     }
     if (k == MoveKind::T4m || k == MoveKind::T3m || k == MoveKind::T3c) {
@@ -20628,7 +20698,7 @@ bool App::swipe_ok()
     if (phase_ == Phase::Np)
         return !np_.seeking();
     if (phase_ == Phase::Home)
-        return !pan_moving_ && (qp_front_ ? swipe_peek_ : prefs().quickplay);
+        return !landscape() && !pan_moving_ && (qp_front_ ? swipe_peek_ : prefs().quickplay);
     if (phase_ != Phase::Page || !pivot_page(top()))
         return false;
     EqPane* q = eq_pane();

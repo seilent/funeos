@@ -6,6 +6,7 @@
 #include <unordered_map>
 
 #include "../gfx/compose.h"
+#include "qppan.h"
 #include "roles.h"
 #include "rows.h"
 #include "size.h"
@@ -28,7 +29,9 @@ fx hint_base() { return size_large() ? tok::qpHintBaseLarge : tok::qpHintBase; }
 
 fx hint_step() { return size_large() ? tok::qpHintStepLarge : tok::qpHintStep; }
 
-constexpr fx kPlayingArt = 2 * tok::qpTile + tok::qpGutter;
+constexpr HomeLay kHome = home_lay();
+static_assert(kQpTile == kHome.qp_tile, "the Quickplay thumbnail is the drawn tile");
+constexpr fx kPlayingArt = 2 * kHome.qp_tile + tok::qpGutter;
 constexpr fx kPlayingSpan = tok::qpPlayTop + kPlayingArt + tok::qpPlayGap;
 
 int playing_thumb(int side)
@@ -212,7 +215,7 @@ fx Quickplay::section_height(int s) const
     if (s == 0 && counts_[0] == 0)
         return hint_base() + hint_step() * std::max(0, (int)hint_.size() - 1);
     int rows = (counts_[s] + 1) / 2;
-    return tok::qpTileTop + (rows ? rows * tok::qpTile + (rows - 1) * tok::qpGutter : 0);
+    return tok::qpTileTop + (rows ? rows * kHome.qp_tile + (rows - 1) * tok::qpGutter : 0);
 }
 
 fx Quickplay::section_gap(int s) const { return s == 0 && counts_[0] == 0 ? tok::qpHintGap : tok::qpSectionGap; }
@@ -247,12 +250,12 @@ fx Quickplay::tile_top(int i) const
     Scope scope(Fit::Kept, "qp");
     if (tiles_v_[i].section == kPlayingSection)
         return section_top(kPlayingSection) + tok::qpPlayTop;
-    return section_top(tiles_v_[i].section) + tok::qpTileTop + (local(i) / 2) * (tok::qpTile + tok::qpGutter);
+    return section_top(tiles_v_[i].section) + tok::qpTileTop + (local(i) / 2) * (kHome.qp_tile + tok::qpGutter);
 }
 
-fx Quickplay::tile_x(int i) const { return tok::qpEdge + (local(i) % 2) * (tok::qpTile + tok::qpGutter); }
+fx Quickplay::tile_x(int i) const { return kHome.qp_edge + (local(i) % 2) * (kHome.qp_tile + tok::qpGutter); }
 
-fx Quickplay::tile_side(int i) const { return tiles_v_[i].section == kPlayingSection ? kPlayingArt : tok::qpTile; }
+fx Quickplay::tile_side(int i) const { return tiles_v_[i].section == kPlayingSection ? kPlayingArt : kHome.qp_tile; }
 
 pos64 Quickplay::content_limit() const
 {
@@ -273,7 +276,7 @@ Rect Quickplay::tile_rect(int i, pos64 off) const
     return {x, y, x + side, y + side};
 }
 
-Rect Quickplay::panel() const { return {0, 0, std_px(tok::qpW), kPortraitH}; }
+Rect Quickplay::panel() const { return {0, 0, std_px(kHome.qp_w), kPortraitH}; }
 
 void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses)
 {
@@ -283,13 +286,14 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
     TextStyle hs = role::quickplayHeader.style();
     int ha = alpha256(role::quickplayHeader.alpha);
     if (playing_)
-        fonts_.draw(c, hs, kPlaying, to64(tok::qpTextX), px64((pos64)section_top(kPlayingSection) - off), kWhite, ha);
+        fonts_.draw(c, hs, kPlaying, to64(kHome.qp_text_x), px64((pos64)section_top(kPlayingSection) - off), kWhite,
+                    ha);
     for (int s = 0; s < 3; s++)
-        fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s) - off), kWhite, ha);
+        fonts_.draw(c, hs, kHeaders[s], to64(kHome.qp_text_x), px64((pos64)section_top(s) - off), kWhite, ha);
     if (counts_[0] == 0 && !waiting_) {
         TextStyle ts = kept_text(role::qpHint).style();
         for (size_t i = 0; i < hint_.size(); i++)
-            fonts_.draw(c, ts, hint_[i].c_str(), to64(tok::qpTextX),
+            fonts_.draw(c, ts, hint_[i].c_str(), to64(kHome.qp_text_x),
                         px64((pos64)section_top(0) + hint_base() + (fx)i * hint_step() - off), kWhite,
                         alpha256(role::qpHint.alpha));
     }
@@ -312,7 +316,7 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
             int th = playing_thumb(side);
             if (!t.service.empty())
                 img = tiles_.service(t.service, t.art, th, SvcArtPrio::Tile, &cover);
-            else if (t.index != kNone && th == std_px(tok::npArt))
+            else if (t.index != kNone && th == std_px(kNpArt))
                 cover = tiles_.cover(t.index, th, true, img, key);
             else if (t.album != kNone)
                 img = tiles_.get(t.album, th, &cover);

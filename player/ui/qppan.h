@@ -1,11 +1,48 @@
 #pragma once
 #include "../core/fx.h"
 #include "../gfx/warp.h"
+#include "size.h"
 #include "tokens.h"
 
 namespace fd {
 
 constexpr int kPanSmallDiv = 8;
+
+struct HomeLay {
+    fx text_x, bar_x, ring_x, ring_y, ring_hit_bottom, first, pitch, mark_y;
+    fx qp_edge, qp_tile, qp_w, qp_text_x;
+    fx peek_x, peek_y, peek_scale, peek_alpha, peek_tap_x, menu_px, menu_py, menu_scale, menu_angle;
+};
+
+constexpr HomeLay home_lay()
+{
+    const bool land = landscape();
+    HomeLay l{};
+    fx menu_x = land ? tok::homeMenuXLand : 0;
+    l.first = land ? tok::homeFirstBaselineLand : tok::homeFirstBaseline;
+    l.pitch = land ? tok::homePitchLand : tok::homePitch;
+    l.mark_y = land ? tok::homeWatermarkBaselineLand : tok::homeWatermarkBaseline;
+    l.text_x = menu_x + tok::homeTextX;
+    l.bar_x = menu_x + tok::homeBarX;
+    l.ring_x = menu_x + tok::homeRingX;
+    l.ring_y = tok::homeRingY - tok::homeFirstBaseline + l.first;
+    l.ring_hit_bottom = tok::homeRingHitBottom - tok::homeFirstBaseline + l.first;
+    l.qp_edge = land ? tok::qpEdgeLand : tok::qpEdge;
+    l.qp_tile = land ? tok::qpTileLand : tok::qpTile;
+    l.qp_w = land ? tok::qpWLand : tok::qpW;
+    l.qp_text_x = tok::qpTextX + l.qp_edge - tok::qpEdge;
+    l.peek_x = land ? 0 : tok::qpPeekX;
+    l.peek_y = land ? 0 : tok::qpPeekY;
+    l.peek_scale = land ? kOne : tok::qpPeekScale;
+    l.peek_alpha = land ? tok::motion_quickplayAlpha : tok::qpPeekAlpha;
+    fx peek_right = l.peek_x + fx_mul(l.qp_w, l.peek_scale);
+    l.peek_tap_x = land ? l.qp_edge / 2 : ((l.peek_x > 0 ? l.peek_x : 0) + peek_right) / 2;
+    l.menu_px = land ? 0 : tok::motion_quickplayMenuX;
+    l.menu_py = land ? 0 : tok::motion_quickplayMenuY;
+    l.menu_scale = land ? kOne : tok::motion_quickplayScale;
+    l.menu_angle = land ? 0 : tok::motion_quickplayAngle;
+    return l;
+}
 
 inline bool pan_tap_small(Rect bounds, Rect busy)
 {
@@ -16,28 +53,30 @@ inline bool pan_tap_small(Rect bounds, Rect busy)
 
 inline Projection qp_projection(fx p)
 {
+    constexpr HomeLay l = home_lay();
     Projection pr;
-    pr.x = std_to_px(fx_mul(kOne - p, tok::qpPeekX));
-    pr.y = std_to_px(fx_mul(kOne - p, tok::qpPeekY));
-    pr.scale = tok::qpPeekScale + fx_mul(kOne - tok::qpPeekScale, p);
+    pr.x = std_to_px(fx_mul(kOne - p, l.peek_x));
+    pr.y = std_to_px(fx_mul(kOne - p, l.peek_y));
+    pr.scale = l.peek_scale + fx_mul(kOne - l.peek_scale, p);
     return pr;
 }
 
-inline fx peek_tap_x()
-{
-    fx right = tok::qpPeekX + fx_mul(tok::qpW, tok::qpPeekScale);
-    return ((tok::qpPeekX > 0 ? tok::qpPeekX : 0) + right) / 2;
-}
+inline fx peek_tap_x() { return home_lay().peek_tap_x; }
 
-inline fx peek_tap_y() { return tok::qpPeekY + fx_mul(tok::canvasH, tok::qpPeekScale) / 2; }
+inline fx peek_tap_y()
+{
+    constexpr HomeLay l = home_lay();
+    return l.peek_y + fx_mul(tok::canvasH, l.peek_scale) / 2;
+}
 
 inline Projection menu_projection(fx p)
 {
+    constexpr HomeLay l = home_lay();
     Projection pr;
-    pr.x = std_to_px(fx_mul(p, tok::motion_quickplayMenuX));
-    pr.y = std_to_px(fx_mul(p, tok::motion_quickplayMenuY));
-    pr.scale = kOne + fx_mul(p, tok::motion_quickplayScale - kOne);
-    pr.angle = fx_mul(p, tok::motion_quickplayAngle);
+    pr.x = std_to_px(fx_mul(p, l.menu_px));
+    pr.y = std_to_px(fx_mul(p, l.menu_py));
+    pr.scale = kOne + fx_mul(p, l.menu_scale - kOne);
+    pr.angle = fx_mul(p, l.menu_angle);
     pr.hinge = fx_floor(kPortraitW * pr.scale);
     pr.d = std_px(tok::motion_perspective);
     return pr;

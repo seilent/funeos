@@ -1,6 +1,7 @@
 #pragma once
 #include <vector>
 
+#include "../core/fx.h"
 #include "../gfx/canvas.h"
 #include "roles.h"
 
@@ -23,7 +24,6 @@ fx large_ppu();
 fx page_ppu();
 fx canvas_w();
 fx canvas_h();
-constexpr bool landscape() { return tok::formLand != 0; }
 fx u_from(fx v, fx at);
 fx content_bottom();
 void set_content_bottom(fx bottom);

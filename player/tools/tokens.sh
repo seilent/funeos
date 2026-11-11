@@ -20,10 +20,11 @@ if ! cmp -s <(shared "$ui/tokens-pb.txt") <(shared "$ui/tokens-pbrec.txt"); then
     exit 1
 fi
 
-landscape_sites=0
-n=$(cat "$ui"/*.cpp "$ui"/*.h | { grep -v 'constexpr bool landscape()' || true; } | { grep -o '\blandscape()' || true; } | wc -l)
+landscape_sites=18
+n=$(cat "$ui"/*.cpp "$ui"/*.h "$here"/../lib/*.h | { grep -v 'constexpr bool landscape()' || true; } |
+    { grep -o '\blandscape()' || true; } | wc -l)
 if ((n > landscape_sites)); then
-    echo "tokens.sh: ui/ calls landscape() $n times, the recorded count is $landscape_sites" >&2
+    echo "tokens.sh: ui/ and lib/ headers call landscape() $n times, the recorded count is $landscape_sites" >&2
     exit 1
 fi
 

@@ -97,6 +97,7 @@ public:
     Act event(const Event& e, int64_t now);
     const QpTile* focused() const { return focus_ >= 0 && focus_ < (int)tiles_v_.size() ? &tiles_v_[focus_] : nullptr; }
     int focus() const { return focus_; }
+    int tile_at(fx x, fx y) const { return hit(x, y); }
     int count() const { return (int)tiles_v_.size(); }
     int section_count(int s) const { return counts_[s]; }
     pos64 offset() const { return scroll_.pos(); }

@@ -1470,3 +1470,8 @@ npLyricTopLand 0 u
 npLyricBottomLand 0 u
 vol.ringYLand 0 u
 vol.minusYLand 0 u
+homeWatermarkBaselineLand 0 u
+npFromBaselineLand 0 u
+npSeekBandX0Land 0 u
+npSeekBandX1Land 0 u
+npSeekBandBottomLand 0 u

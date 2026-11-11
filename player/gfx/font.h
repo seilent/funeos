@@ -168,7 +168,7 @@ public:
     int descent(int px) const;
 
     bool covers(uint32_t cp) const;
-    std::shared_ptr<const TextLayout> layout(const TextStyle& st, std::string_view s, Dir d);
+    std::shared_ptr<const TextLayout> layout(const TextStyle& st, std::string_view s, Dir d, int keep = 1);
     GlyphRun run(const TextStyle& st, const TextLayout& l, size_t b, size_t e);
     GlyphRun run(const TextStyle& st, std::string_view s, Dir d);
     int span64(const TextStyle& st, const TextLayout& l, size_t b, size_t e);
@@ -183,6 +183,7 @@ public:
     enum class Fetch : uint8_t { Taken, Asked, Held };
     GlyphRaster direct(int face, int px, int gid, int angle = 0, int phase = 0);
     bool glyph_box(int face, int px, int gid, Rect& box);
+    bool glyph_vbox(int face, int px, int gid, int& y0, int& y1);
     void ask_direct(int face, int px, int gid, int angle = 0, Need n = Need::Predicted, int phase = 0);
     Fetch ahead_fetch(int face, int px, int gid, int angle, int phase, GlyphRaster& out);
     bool take_direct(int face, int px, int gid, GlyphRaster& out, int angle = 0, int phase = 0);

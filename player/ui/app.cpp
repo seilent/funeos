@@ -485,6 +485,7 @@ void App::start(int64_t now)
     np_.set_lyrics(&lyrics_);
     lock_.set_phone_art(&art_, &phone_);
     saver_.set_position([this] { return saver_position(); });
+    saver_.set_position_at([this](int64_t at) { return saver_position_at(at); });
     saver_.set_art([this] { return saver_art(); });
     artist_.start();
     album_.start();
@@ -6856,10 +6857,14 @@ void App::saver_text()
         album = shot_saver_album_;
 #endif
     saver_.set_track(title, artist, album, phone_track_);
-    bool on = false;
-    SaverLyrKey key{lyrics_.crc, t, lyrics_.offset_ms, lyr_texts_, on, lyr_hidden_};
-    if (!(key == saver_lyr_key_))
+    bool on = prefs().saver_lyrics_scene && !phone_track_ && player_ && lyrics_.track == t && !lyrics_.pending &&
+              !lyr_hidden_;
+    int64_t dur = player_ ? player_->duration_ms() : 0;
+    SaverLyrKey key{lyrics_.crc, t, lyrics_.offset_ms, lyr_texts_, on, lyr_hidden_, dur};
+    if (!(key == saver_lyr_key_)) {
         saver_lyr_key_ = key;
+        saver_.set_words(on ? saver_words(dur) : nullptr);
+    }
     if (saver_.shown() && saver_.scene_at() != saver_logged_at_) {
         saver_logged_at_ = saver_.scene_at();
         log_info("funeos: saver scene %s at %lld\n", Saver::name(saver_.scene()), (long long)saver_logged_at_);
@@ -6883,6 +6888,37 @@ int64_t App::saver_position() const
     if (phone_track_)
         return phone_view_.position_at > 0 ? phone_view_.position_ms(now_) : -1;
     return player_ && !player_->empty() ? player_->position_ms() : -1;
+}
+
+int64_t App::saver_position_at(int64_t at) const
+{
+    int64_t p = saver_position();
+    bool run = !phone_track_ && player_ && player_->playing() && !player_->position_held() && !player_->buffering();
+    return p >= 0 && run ? std::max<int64_t>(0, p + at - now_) : p;
+}
+
+std::shared_ptr<const Saver::Words> App::saver_words(int64_t dur) const
+{
+    auto w = std::make_shared<Saver::Words>();
+    auto add = [&](const std::string& s) {
+        w->at.push_back((uint32_t)w->text.size());
+        w->text += s;
+    };
+    for (const LrcLine& l : lyrics_.lines) {
+        add(l.text);
+        w->ms.push_back(l.ms);
+    }
+    if (lyrics_.lines.empty())
+        for (const std::string& s : lyrics_.plain)
+            add(s);
+    if (w->at.empty())
+        return nullptr;
+    w->at.push_back((uint32_t)w->text.size());
+    w->text.shrink_to_fit();
+    w->at.shrink_to_fit();
+    w->ms.shrink_to_fit();
+    w->dur = dur;
+    return w;
 }
 
 const Image* App::saver_art()

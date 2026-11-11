@@ -160,6 +160,7 @@ struct PrefsRead {
     bool bt_audio = false;
     bool priority = false;
     bool saver_mode = false;
+    bool lyrics_form = false;
 };
 
 Prefs parse_prefs(const std::string& text, PrefsRead* read = nullptr);

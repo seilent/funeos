@@ -48,7 +48,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::AutoNp: return "opens now playing as a list starts";
     case K::Size: return "UI scale, restarts";
     case K::Saver: return "CHARGE shows it on external power";
-    case K::SaverLyricsScene: return "synced lyrics as the saver scene";
+    case K::SaverLyricsScene: return "lyrics as the saver text";
     case K::SaverBlur: return "blurs the photo behind the saver";
     case K::Quickplay: return "the tile panel left of home";
     case K::ArtistPhoto: return "drawn behind now playing";
@@ -390,6 +390,7 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     row(Key::Saver, "saver", saver_mode_word(prefs_.saver_mode), false);
     if (!host)
         row(Key::ScreenLock, "lockscreen", prefs_.screen_lock ? "on" : "off", false);
+    row(Key::SaverLyricsScene, "lyrics scene", prefs_.saver_lyrics_scene ? "on" : "off", false);
     row(Key::SaverBlur, "saver blur", prefs_.saver_blur ? "on" : "off", false);
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
     if (!host)

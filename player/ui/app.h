@@ -1671,6 +1671,8 @@ private:
     void land_saver(int64_t keep = -1);
     void saver_text();
     int64_t saver_position() const;
+    int64_t saver_position_at(int64_t at) const;
+    std::shared_ptr<const Saver::Words> saver_words(int64_t dur) const;
     const Image* saver_art();
     void saver_np(int64_t now);
     bool saver_np_stale(int64_t now) const;
@@ -2827,13 +2829,14 @@ private:
         int32_t offset = 0;
         uint32_t texts = 0;
         bool on = false, hidden = false;
+        int64_t dur = 0;
         bool operator==(const SaverLyrKey& o) const
         {
             return crc == o.crc && track == o.track && offset == o.offset && texts == o.texts && on == o.on &&
-                   hidden == o.hidden;
+                   hidden == o.hidden && dur == o.dur;
         }
     };
-    SaverLyrKey saver_lyr_key_{0, UINT32_MAX - 1, 0, 0, false, false};
+    SaverLyrKey saver_lyr_key_{0, UINT32_MAX - 1, 0, 0, false, false, 0};
     int64_t phone_start_at_ = -1000000;
 #ifndef FD_ALSA
     std::string shot_saver_title_, shot_saver_artist_, shot_saver_album_;

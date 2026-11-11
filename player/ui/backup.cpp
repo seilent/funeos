@@ -107,7 +107,8 @@ void App::export_settings(int64_t now)
     int64_t seq = 1;
     for (const EqBackup& b : eqs_.backups())
         seq = std::max(seq, b.seq + 1);
-    add("backup.ini", "format=1\nversion=" + version_ + "\nboard=" + board::kName + "\nseq=" + std::to_string(seq) + "\n");
+    add("backup.ini", "format=1\nversion=" + version_ + "\nboard=" + board::kName + "\nseq=" + std::to_string(seq) +
+                          "\nsaverLyricsForm=words\n");
     for (int o = 0; o < kEqOutputs; o++) {
         add(std::string("eq-") + eq_output_key(o) + ".ini", eq_custom_text(eqs_.custom(o)));
         add(std::string("eq-graphic-") + eq_output_key(o) + ".ini", eq_graphic_text(eqs_.snapshot(o).gains));
@@ -233,7 +234,9 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     for (auto& kv : backup_lines(file("settings.ini"))) {
         const std::string& k = kv.first;
         if (k == "volumeLaw" || k == "output" || k == "dre" || k == "lyricsMode" || k == "saverDelay" ||
-            k == "saverLyrics" || k == "saverLyricsDefault" || k == "saverDrift" || k == "usbDebug" ||
+            k == "saverLyrics" || k == "saverLyricsDefault" || k == "saverDrift" || k == "saverLyricsForm" ||
+            k == "usbDebug" ||
+            (k == "saverLyricsScene" && head["saverLyricsForm"] != "words") ||
             listed(kSecretKeys, std::size(kSecretKeys), k))
             continue;
         if (k == "eqOnHeadphones" || k == "eqOnBluetooth") {

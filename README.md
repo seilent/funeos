@@ -40,7 +40,7 @@ Captured on the Sony NW-A105.
 - Hebrew and Arabic lyrics read right to left
 - Saver scenes pan the artist, title, album, elapsed time and cover in upright, upward and 45 degree rows over the artist photo, the song's cover when there is none. Each new song shows now playing for a few seconds.
 - Saver off, on, or only while charging. It starts on now playing 10 s after the last input, and any other page opens now playing after 20 s without input. Settings > Screens > Saver
-- Synced lyrics as the saver scene. Settings > Screens > Lyrics scene
+- Saver with the song's lyrics as its text, synced or plain. Settings > Screens > Lyrics scene
 - Blurred artist photo behind the saver. Settings > Screens > Saver blur
 - Previous and next over the saver change the song and keep the saver
 - Lock screen at each wake, swipe up to unlock. Play, previous, next and volume work on it. Off by default. Settings > Screens > Lockscreen

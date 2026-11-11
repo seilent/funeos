@@ -226,9 +226,9 @@ std::shared_ptr<const TextLayout> Fonts::find_layout(const TextStyle& st, std::s
     return l;
 }
 
-std::shared_ptr<const TextLayout> Fonts::layout(const TextStyle& st, std::string_view s, Dir d)
+std::shared_ptr<const TextLayout> Fonts::layout(const TextStyle& st, std::string_view s, Dir d, int keep)
 {
-    return find_layout(st, s, d, false, 1);
+    return find_layout(st, s, d, false, keep);
 }
 
 int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int>& order,

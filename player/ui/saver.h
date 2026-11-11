@@ -5,6 +5,7 @@
 #include <memory>
 #include <random>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -67,6 +68,7 @@ public:
     static constexpr int64_t kAskHoldMs = 3000;
     static constexpr int64_t kAskTickMs = 1000;
     static constexpr int64_t kHeldTickMs = 16;
+    static constexpr int64_t kWordSlackMs = 250;
     static constexpr int64_t kGridMs = 16;
     static constexpr int kCrossFrames = 15;
     static constexpr int kGlyphSteps = 640;
@@ -119,6 +121,19 @@ public:
     const std::string& artist() const { return artist_; }
     const std::string& album() const { return album_; }
     void set_position(std::function<int64_t()> f) { pos_ = std::move(f); }
+    struct Words {
+        std::string text;
+        std::vector<uint32_t> at;
+        std::vector<int64_t> ms;
+        int64_t dur = 0;
+        int lines() const { return at.empty() ? 0 : (int)at.size() - 1; }
+        std::string_view line(int i) const
+        {
+            return std::string_view(text).substr(at[(size_t)i], at[(size_t)i + 1] - at[(size_t)i]);
+        }
+    };
+    void set_words(std::shared_ptr<const Words> w) { want_words_ = std::move(w); }
+    void set_position_at(std::function<int64_t(int64_t at)> f) { pos_at_ = std::move(f); }
     void set_art(std::function<const Image*()> f) { art_ = std::move(f); }
     void set_seed(uint32_t s) { seed_ = s; }
     uint32_t seed() const { return seed_; }
@@ -180,6 +195,8 @@ public:
                              lanes_[(size_t)i].t.bottom}
                       : Rect{};
     }
+    int ink_top64(int i) const { return has(i) ? lanes_[(size_t)i].t.top64 : 0; }
+    int ink_bottom64(int i) const { return has(i) ? lanes_[(size_t)i].t.bottom64 : 0; }
     int64_t lane_out(int i) const { return has(i) ? lanes_[(size_t)i].out : -1; }
     int64_t lane_t0(int i) const { return has(i) ? lanes_[(size_t)i].t0 - scene_at_ : 0; }
     int64_t lane_hold(int i) const;
@@ -207,6 +224,17 @@ public:
     bool hold_capped(int i) const { return has(i) && lanes_[(size_t)i].capped; }
     bool lane_unfit(int i) const { return has(i) && lanes_[(size_t)i].unfit; }
     int64_t lane_bound(int i) const { return has(i) ? bound(lanes_[(size_t)i]) : -1; }
+    bool words() const { return worded_ && !lanes_.empty(); }
+    int lane_word(int i, int part) const
+    {
+        return has(i) && part >= 0 && part < 2 ? lanes_[(size_t)i].w[part].line : -1;
+    }
+    uint32_t word_shapes() const { return word_shapes_; }
+    size_t lane_bytes(int i) const;
+    size_t words_bytes() const;
+    int lane_glyphs(int i) const { return has(i) ? (int)lanes_[(size_t)i].t.g.size() : 0; }
+    int pieces_drawn(int i) const;
+    void set_trim(bool on) { trim_ = on; }
     void render_lane(Canvas& c, int i, int64_t now, Rect r);
     int lane_alpha(int i, int64_t now) const { return has(i) ? alpha(lanes_[(size_t)i], now) : 0; }
     Pt pen(int i, int64_t now) const;
@@ -263,7 +291,8 @@ private:
         std::vector<G> g;
         int ink0 = 0, ink1 = 0, top = 0, bottom = 0;
         int cut = 0, ink1a = 0, ink0b = 0, tm0 = 0, tm1 = 0;
-        bool timed = false;
+        int top64 = 0, bottom64 = 0, cap64 = 0, foot[2] = {INT32_MAX, INT32_MAX}, foot64[2] = {INT32_MAX, INT32_MAX};
+        bool timed = false, two = false;
     };
     struct Span {
         uint32_t b0 = 0, b1 = UINT32_MAX;
@@ -305,6 +334,22 @@ private:
         std::vector<uint8_t> cover[kPhases];
         std::atomic<bool> done{false};
     };
+    struct Drop {
+        int n = 0;
+        bool ink = false;
+        int lo = 0, hi = 0, y0 = 0, y1 = 0, f0 = 0, f1 = 0, c1 = 0;
+    };
+    struct Verse {
+        int line = -1;
+        std::string s;
+        bool shaped = false, led = false;
+        std::shared_ptr<const TextLayout> lay;
+        GlyphRun run;
+        std::vector<Rect> box;
+        Rect lead;
+        int lead64 = 0;
+        Drop drop;
+    };
     struct Lane {
         const Spec* spec = nullptr;
         Text t;
@@ -326,12 +371,30 @@ private:
         bool capped = false, unfit = false;
         Span span[2];
         Blocker block;
+        Verse w[2];
+        bool pieced = false;
     };
     void lay(Lane& l);
-    std::string src_text(Src s, const std::string& time) const;
-    int compose(const Spec& sp, const std::string& time, Text& t, const Span* span = nullptr);
+    void reshape(Lane& l, int part);
+    std::string src_text(const Lane& l, int part, const std::string& time) const;
+    int compose(const Lane& l, const std::string& time, Text& t);
     void place(Lane& l);
     void begin(int scene, int64_t at, bool first);
+    void lay_scene();
+    void assign();
+    int start_line(const Words& w, int64_t p) const;
+    bool shape_word(Verse& w, const Spec& sp, int part, std::string s, int line);
+    int ink_len(const Verse& w, const TextStyle& st, uint32_t b0, uint32_t b1);
+    bool ink_run(const GlyphRun& r, int px);
+    std::string initial(const std::string& s, const TextStyle& st);
+    uint32_t break_at(const Verse& w, const TextStyle& st, uint32_t b0, uint32_t b1, bool head,
+                      const std::function<bool(uint32_t)>& fits);
+    void fit();
+    bool piece_cut(Lane& l);
+    int64_t second_at(const Lane& l) const;
+    void again();
+    void cull(Lane& l);
+    void reword(int64_t now);
     void arrange(int64_t from);
     void open_cut(int64_t from);
     void pack(int64_t from);
@@ -348,6 +411,7 @@ private:
     void occupy(const Lane& l, double r0, double r1, double v0, double v1, std::vector<Seg>& out) const;
     void window(const Lane& l, int64_t& a, int64_t& b) const;
     void ref_window(const Lane& l, int64_t& a, int64_t& b) const;
+    int band_foot(const Lane& u, const Lane& d) const;
     void extent(const Lane& l, int c, double& e0, double& e1) const;
     int64_t reach(const Lane& l, double target, bool strict) const;
     int64_t bound(const Lane& l) const;
@@ -423,6 +487,12 @@ private:
     std::vector<Later> later_;
     static inline std::atomic<uint32_t> tile_drops_{0};
     std::function<int64_t()> pos_;
+    std::function<int64_t(int64_t)> pos_at_;
+    std::shared_ptr<const Words> want_words_, words_;
+    int start_ = -1;
+    int64_t start_pos_ = -1;
+    uint32_t word_shapes_ = 0;
+    bool worded_ = false, trim_ = true;
     std::function<const Image*()> art_;
     uint32_t seed_ = 1;
     std::mt19937 rng_;

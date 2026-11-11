@@ -1537,50 +1537,66 @@ std::vector<std::pair<int, std::string>> scene_case(const std::string& how)
         v.push_back({t, s});
         t += gap;
     };
-    if (how == "lyslow") {
-        const char* x[] = {"THE LONG ROAD OUT", "SLOW LIGHT ON THE HILL", "HOLD IT", "WE WAIT FOR THE MORNING",
-                           "SOFT RAIN ON THE ROOF", "NOTHING MOVES", "A QUIET TOWN", "STAY", "THE LAST BELL", "HOME"};
-        for (int i = 0; i < 10; i++)
-            add(x[i], i == 2 ? 10500 : 5000 + 250 * (i % 11));
-    } else if (how == "lydense") {
-        const int gaps[] = {400, 900, 1400, 420, 1100, 600, 1300, 430, 800, 1000, 700, 1200};
-        for (int i = 0; i < 24; i++)
-            add(i % 3 ? "RUN" : "FASTER NOW", gaps[i % 12]);
-    } else if (how == "lycjk") {
-        std::string longer;
-        for (int i = 0; i < 9; i++)
-            longer += std::string("\xE5\xA4\xA2\xE3\x81\xAB\xE8\xA6\x8B") + (i % 3 == 2 ? "\xE3\x80\x81" : "");
-        const std::string x[] = {"\xE6\x84\x9B",
-                                 "\xE5\xA4\xA2\xE3\x81\xAB\xE8\xA6\x8B\xE3\x81\x9B\xE3\x82\x8B", longer,
-                                 "\xE5\xA4\x9C LOVE \xE5\xA4\x9C"};
-        for (int i = 0; i < 12; i++)
-            add(x[i % 4], 2000 + 750 * (i % 5));
-    } else if (how == "lylatin" || how == "lytrack") {
-        const char* x[] = {"SEABIRDS CLEAR ABOUT HER SHELLS", "EVERY WINDOW HUMS", "GO", "THE TRAIN IS LATE AGAIN",
-                           "SLOW DOWN", "WE KEEP THE NIGHT", "COUNTING STEPS BY THE RIVER", "HOLD ON",
-                           "A SONG FOR THE QUIET STREETS", "TURN", "NOTHING ELSE TONIGHT", "THE RADIO PLAYS ON",
-                           "STILL AWAKE AT FOUR", "ONE MORE TIME", "WAIT", "HOME AT LAST"};
+    if (how == "lylatin" || how == "lytrack") {
+        const char* x[] = {"OH, I WALKED DOWN THE ROAD",
+                           "EVERY WINDOW HUMS A LITTLE TUNE",
+                           "THE TRAIN IS LATE AGAIN TONIGHT",
+                           "SLOW DOWN AND LET THE CITY SLEEP",
+                           "WE KEEP THE NIGHT IN OUR POCKETS",
+                           "COUNTING STEPS BY THE RIVER",
+                           "HOLD ON TO THE LAST WARM HOUR",
+                           "A SONG FOR THE QUIET STREETS",
+                           "SEABIRDS CLEAR ABOUT HER SHELLS, EVERY WINDOW HUMS, THE TRAIN IS LATE AGAIN, WE KEEP THE "
+                           "NIGHT, COUNTING STEPS BY A RIVER,",
+                           "TURN THE CORNER, THERE IS THE SEA",
+                           "NOTHING ELSE MOVES BUT THE TIDE",
+                           "THE RADIO PLAYS ON AND ON AND ON",
+                           "STILL AWAKE AT FOUR IN THE MORNING",
+                           "ONE MORE TIME BEFORE THE DAWN BREAKS IN",
+                           "WAIT FOR ME AT THE END OF THE PIER",
+                           "SEABIRDS CLEAR ABOUT HER SHELLS",
+                           "HOME AT LAST WITH THE LIGHTS LEFT ON FOR US"};
         if (how == "lytrack")
             t = 1000;
-        for (int i = 0; i < 16; i++)
-            add(x[i], how == "lytrack" ? 2000 : i == 2 || i == 9 || i == 14 ? 1500 : 2000 + 500 * (i % 5));
-    } else if (how == "lybreak") {
-        for (int i = 0; i < 5; i++)
-            add("FIRST PART " + std::to_string(i + 1), 3000);
-        v.push_back({t - 1000, ""});
-        t += 16000;
-        for (int i = 0; i < 5; i++)
-            add("SECOND PART " + std::to_string(i + 1), 3000);
-        t += 4000;
+        for (int i = 0; i < 17; i++)
+            add(x[i], how == "lytrack" ? 2000 : 2000 + 500 * (i % 5));
+    } else if (how == "lycjk") {
+        const char* x[] = {"花の道を描いて送る",
+                           "雪の香りが、ひとつずつ冷える",
+                           "忘れた手紙を持ちながら",
+                           "NIGHT TRAIN",
+                           "川沿いの道で、足音を数える",
+                           "静かな通りに歌をひとつ",
+                           "朝が来るまで、このままで",
+                           "夢に見せる夢に見せる、夢に見せる夢に見せる、夢に見せる夢に見せる、夢に見せる夢に見せる、"
+                           "夢に見せる夢に見せる、夢に見せる",
+                           "海の見える角を曲がって",
+                           "ラジオは、ずっと鳴っている",
+                           "四時になっても眠れない",
+                           "夜明けの前に、もう一度だけ",
+                           "桟橋の端で、君を待っている、潮の音を聞きながら",
+                           "灯りをつけたまま家に着いた"};
+        for (int i = 0; i < 14; i++)
+            add(x[i], 2000 + 750 * (i % 5));
+    } else if (how == "ly4k") {
+        std::string cjk, latin;
+        while (cjk.size() + 30 <= kLrcLineMax)
+            cjk += "花の道を描いて送る、";
+        while (latin.size() + 22 <= kLrcLineMax)
+            latin += "AND THE NIGHT GOES ON ";
+        const std::string x[] = {"GO", cjk, "HOLD ON", latin, "WAIT"};
+        for (int i = 0; i < 10; i++)
+            add(x[i % 5], 3000);
+    } else if (how == "lyfew") {
+        add("ONLY THIS LINE", 4000);
+        add("AND THIS ONE", 4000);
+    } else if (how == "lygap") {
         for (int i = 0; i < 4; i++)
-            add("LAST PART " + std::to_string(i + 1), 3000);
-    } else if (how == "lychorus") {
-        const char* verse[] = {"FIRST VERSE OPENS", "STREETLIGHTS IN THE RAIN", "WE WALK IT SLOW", "UNTIL THE MORNING"};
-        const char* chorus[] = {"SING IT LOUD", "SING IT LOUDER", "ALL THE WAY HOME", "SING IT LOUD"};
-        const char* verse2[] = {"SECOND VERSE TURNS", "THE CITY SLEEPS", "A DOOR LEFT OPEN", "WE STAY OUT LATE"};
-        for (const char* const* x : {verse, chorus, verse2, chorus, chorus})
-            for (int i = 0; i < 4; i++)
-                add(x[i], 3000);
+            add("BEFORE THE QUIET " + std::to_string(i + 1), 3000);
+        add("", 1000);
+        add("", 20000);
+        for (int i = 0; i < 4; i++)
+            add("AFTER THE QUIET " + std::to_string(i + 1), 3000);
     } else if (how == "lyrtl") {
         const char* x[] = {"\xD7\x9B\xD7\xA4\xD7\x95\xD7\xA8 \xD7\xA2\xD7\x9C \xD7\x94\xD7\x90\xD7\x97\xD7\x95",
                            "\xD7\x97\xD7\x9B\xD7\x94 \xD7\xA2\xD7\x93 \xD7\x94\xD7\xA2\xD7\xA8\xD7\x91",
@@ -1597,10 +1613,43 @@ std::vector<std::pair<int, std::string>> scene_case(const std::string& how)
 Lyrics scene_lyric(const std::string& how)
 {
     std::string lrc;
-    for (auto& [t, text] : scene_case(how)) {
-        char b[32];
-        snprintf(b, sizeof b, "[%02d:%02d.%02d]", t / 60000, t / 1000 % 60, t / 10 % 100);
-        lrc += b + text + "\n";
+    if (how == "lyplain") {
+        const char* x[] = {"Morning light along the harbour wall",
+                           "The ferry turns and calls",
+                           "We wait beside the gate",
+                           "And count the boats that pass",
+                           "",
+                           "A bell rings over the square",
+                           "Somebody sings a line",
+                           "The pigeons lift and land",
+                           "And lift and land again",
+                           "",
+                           "Under the bridge the river slows",
+                           "The lamps come on one by one",
+                           "Our shadows cross the stones",
+                           "And meet at the water's edge",
+                           "",
+                           "Late trains hum across the town",
+                           "The windows slowly dim",
+                           "We walk the long way round",
+                           "And talk until it's light",
+                           "",
+                           "Morning light along the harbour",
+                           "The ferry calls again",
+                           "We wave and walk back home",
+                           "The day begins once more"};
+        for (const char* l : x)
+            lrc += std::string(l) + "\n";
+    } else if (how == "ly64k") {
+        while (lrc.size() + 22 < kLrcCap)
+            lrc += "AND THE NIGHT GOES ON ";
+        lrc += "\n";
+    } else {
+        for (auto& [t, text] : scene_case(how)) {
+            char b[32];
+            snprintf(b, sizeof b, "[%02d:%02d.%02d]", t / 60000, t / 1000 % 60, t / 10 % 100);
+            lrc += b + text + "\n";
+        }
     }
     Lyrics l;
     l.lines = lrc_parse((const uint8_t*)lrc.data(), lrc.size(), &l.plain);
@@ -4957,14 +5006,29 @@ constexpr int kShotWaitMs = 2000;
         }
         bool interlude = form == "interlude", gap = form == "gap";
         size_t ms_at = scene >= 0 || interlude ? 2 : 1;
-        int at = now_playing(kAlbumPivot, 1) + (int)(tok::settings_saverStart >> kFxBits) * 1000;
+        int play = now_playing(kAlbumPivot, interlude ? 4 : 1);
+        int at = play + (int)(tok::settings_saverStart >> kFxBits) * 1000;
         std::string how = f.size() > ms_at + 1 ? f[ms_at + 1] : "";
         end = at + num(ms_at, 500);
 #ifndef FD_ALSA
+        if (how.compare(0, 2, "ly") == 0) {
+            Prefs pr = shot_prefs.get();
+            pr.saver_lyrics_scene = true;
+            shot_prefs.set(pr, 0);
+            acts.push_back({play + 100, [&app, &player, how](int) {
+                                player.seek_ms(0);
+                                app.shot_lyrics(scene_lyric(how), false);
+                            }});
+        }
         if (scene >= 0) {
             acts.push_back({at + 500, [&app, scene](int t) { app.shot_saver_scene(scene, t); }});
             end = at + 500 + num(ms_at, 500);
         }
+        for (size_t i = ms_at + 2; i < f.size(); i++)
+            if (f[i].size() > 1 && f[i][0] == 'p' && std::all_of(f[i].begin() + 1, f[i].end(), ::isdigit)) {
+                int64_t pos = atoll(f[i].c_str() + 1);
+                acts.push_back({at + 400, [&player, pos](int) { player.seek_ms(pos); }});
+            }
 #endif
         if (interlude) {
             acts.push_back({at + 1000, [&player](int) { player.next(); }});
@@ -5054,6 +5118,17 @@ constexpr int kShotWaitMs = 2000;
                         }});
 #endif
         end = at + num(2, 500);
+        int64_t from = 0;
+        bool walk = false;
+        for (size_t i = 3; i < f.size(); i++) {
+            walk = walk || f[i] == "walk";
+            if (f[i].size() > 1 && f[i][0] == 'p' && std::all_of(f[i].begin() + 1, f[i].end(), ::isdigit))
+                from = atoll(f[i].c_str() + 1);
+        }
+        if (from || walk)
+            acts.push_back({play + 150, [&player, from](int) { player.seek_ms(from); }});
+        for (int t = play + 400; walk && t < end; t += 250)
+            acts.push_back({t, [&player, from, t, play](int) { player.seek_ms(from + t - play - 150); }});
         if (how == "lytrack")
             acts.push_back({play + 5000, [&player](int) { player.next(); }});
     } else if (kind == "lock") {
@@ -8092,7 +8167,7 @@ constexpr int kShotWaitMs = 2000;
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N[:play]]], qpx:MS[:SEED], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
-                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum], saver:gap, lyscene:CASE[:MS] (lyslow, lydense, lycjk, lylatin, lybreak, lychorus, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|CASE[:pPOS][:photo]], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|npcancel|follow|followback|artist], scan:N[:PIVOT], "

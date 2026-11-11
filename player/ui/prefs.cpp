@@ -308,6 +308,7 @@ std::string prefs_text(const Prefs& p)
     kv("saverMode", kSaverModes[(int)p.saver_mode]);
     kv("saverSeconds", std::to_string(p.saver_mode == SaverMode::Off ? 0 : saver_on));
     kv("screenLock", p.screen_lock ? "on" : "off");
+    kv("saverLyricsForm", "words");
     kv("saverLyricsScene", p.saver_lyrics_scene ? "on" : "off");
     kv("saverBlur", p.saver_blur ? "on" : "off");
     kv("screenOffSeconds", std::to_string(p.screen_off_s));
@@ -414,11 +415,14 @@ std::string prefs_backup_text(const Prefs& p)
     q.bt_pick = false;
     q.companion_phone.clear();
     q.lyrics_mode = false;
-    std::string o = prefs_text(q);
-    size_t at = o.find("\nusbDebug=");
+    std::string t = prefs_text(q), form = "saverLyricsForm=words\n";
+    size_t at = t.find(form);
     if (at != std::string::npos)
-        o.erase(at + 1, o.find('\n', at + 1) - at);
-    return o;
+        t.erase(at, form.size());
+    at = t.find("\nusbDebug=");
+    if (at != std::string::npos)
+        t.erase(at + 1, t.find('\n', at + 1) - at);
+    return t;
 }
 
 std::map<std::string, std::string> ini_map(const std::string& text)
@@ -560,6 +564,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "screenLock") {
             if (v == "on" || v == "off")
                 p.screen_lock = v == "on";
+        } else if (k == "saverLyricsForm") {
+            r.lyrics_form = v == "words";
         } else if (k == "saverLyricsScene") {
             if (v == "on" || v == "off")
                 p.saver_lyrics_scene = v == "on";
@@ -739,6 +745,8 @@ void PrefStore::load()
     std::vector<uint8_t> in;
     read_ = PrefsRead{};
     p_ = read_file(path(), in, 1u << 16) ? parse_prefs(std::string(in.begin(), in.end()), &read_) : Prefs{};
+    if (!read_.lyrics_form)
+        p_.saver_lyrics_scene = false;
     if (board::kAdbToggle && !settings_trusted(dir_))
         p_.usb_debug = usb_debug_default();
     const std::string old = "/data/flatdap/";

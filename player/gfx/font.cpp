@@ -666,6 +666,18 @@ bool Fonts::glyph_box(int fi, int px, int gid, Rect& box)
     return true;
 }
 
+bool Fonts::glyph_vbox(int fi, int px, int gid, int& y0, int& y1)
+{
+    Face& f = face(fi);
+    int a = 0, b = 0, c = 0, d = 0;
+    if (f.state.load(std::memory_order_acquire) != 1 || f.upem <= 0 || !stbtt_GetGlyphBox(f.info, gid, &a, &b, &c, &d) ||
+        d <= b)
+        return false;
+    y0 = -scale64(d, px, f.upem) - 1;
+    y1 = -scale64(b, px, f.upem) + 1;
+    return true;
+}
+
 bool Fonts::direct_key(uint64_t key)
 {
     int b = key_bucket(key);

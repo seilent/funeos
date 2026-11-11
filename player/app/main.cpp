@@ -4537,7 +4537,7 @@ constexpr int kShotWaitMs = 2000;
                 {"artistphoto", K::ArtistPhoto}, {"replaygain", K::Replaygain},
                 {"crossfade", K::Crossfade},     {"crossfeed", K::Crossfeed}, {"tube", K::Tube}, {"playthrough", K::PlayThrough},
                 {"resume", K::Resume},           {"autonp", K::AutoNp},
-                {"size", K::Size},               {"whenidle", K::WhenIdle},   {"led", K::Led},   {"volume", K::VolumeStep},
+                {"whenidle", K::WhenIdle},       {"led", K::Led},             {"volume", K::VolumeStep},
                 {"phoneapp", K::Companion},
                 {"codec", K::BtCodec},           {"gain", K::Gain},           {"dsdoutput", K::DsdOutput},
                 {"width", K::Width},             {"priority", K::OutputPriority}, {"scrobble", K::Scrobble},
@@ -4711,7 +4711,7 @@ constexpr int kShotWaitMs = 2000;
                 {"priority", K::OutputPriority}, {"volume", K::VolumeStep},     {"gain", K::Gain},
                 {"dsdoutput", K::DsdOutput},     {"crossfeed", K::Crossfeed},   {"tube", K::Tube},
                 {"replaygain", K::Replaygain},   {"resume", K::Resume},         {"autonp", K::AutoNp},
-                {"size", K::Size},               {"quickplay", K::Quickplay},
+                {"quickplay", K::Quickplay},
                 {"artistphoto", K::ArtistPhoto}, {"lockknob", K::LockKnob},     {"offkeys", K::OffKeys},
                 {"usbmode", K::UsbMode},         {"phoneapp", K::Companion},    {"scrobble", K::Scrobble},
                 {"saver", K::Saver},             {"format", K::Format},
@@ -8976,15 +8976,16 @@ int main(int argc, char** argv)
     PrefStore prefs;
     prefs.attach(&persist, dirs.data);
     prefs.load();
-    set_size(prefs.get().size == UiSize::Large);
     JackWatch jack;
     jack.open(env("FUNEOS_JACK", kJackSource));
     {
         Prefs fit = prefs.get();
         bool audio = fit_audio(fit, prefs.read()), priority = fit_priority(fit, prefs.read(), jack.detects());
-        if (audio || priority)
+        bool size = fit_size(fit);
+        if (audio || priority || size)
             prefs.set(fit, 0);
     }
+    set_size(prefs.get().size == UiSize::Large);
     int jack_fd = -1;
     auto jack_watch = [&] {
         if (jack.fd() == jack_fd)

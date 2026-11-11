@@ -46,7 +46,6 @@ const char* key_sub(SettingsPage::Key k)
     case K::PlayThrough: return "what plays when the queue ends";
     case K::Resume: return "restores the queue at power on";
     case K::AutoNp: return "opens now playing as a list starts";
-    case K::Size: return "UI scale, restarts";
     case K::Saver: return "CHARGE shows it on external power";
     case K::SaverLyricsScene: return "lyrics as the saver text";
     case K::SaverBlur: return "blurs the photo behind the saver";
@@ -377,12 +376,8 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     out.back().swatch = true;
     if (!host && board::kBootLogo)
         row(Key::BootLogo, "boot logo", info_.boot_busy ? "converting" : kBootLogoNames[prefs_.boot_logo], false);
-    if (board::kHasSize)
-        row(Key::Size, "size",
-            (editing_ && edit_key_ == Key::Size ? size_draft_ : prefs_.size) == UiSize::Large ? "large" : "standard",
-            false);
-    else
-        row(Key::Scale, "scale", scale_text(), true);
+    if (!board::kHasSize)
+        row(Key::Scale, "scale", "1.5", true);
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
     row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);

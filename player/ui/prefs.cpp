@@ -465,6 +465,14 @@ bool fit_priority(Prefs& p, const PrefsRead& read, bool detect)
     return true;
 }
 
+bool fit_size(Prefs& p)
+{
+    if (p.size == UiSize::Standard)
+        return false;
+    p.size = UiSize::Standard;
+    return true;
+}
+
 Prefs parse_prefs(const std::string& text, PrefsRead* read)
 {
     Prefs p;

@@ -68,7 +68,6 @@ Captured on the Sony NW-A105.
 - Gain, HIGH, MID, LOW (TempoTec V1, HiBy R1 with the `codec` set). Settings > Output > Gain
 - DAC power up in the datasheet order, no pop at the first track (TempoTec V1)
 - Brightness, 10 to 100%. Settings > Display > Brightness
-- Larger UI. Settings > Display > Size
 - Boot logo: fune, the stock logo or a picture from the SD card `Pictures` folder (TempoTec V1, HiBy R1). Settings > Display > Boot logo
 - ReplayGain, track or album. Settings > Effects > Replaygain
 - Crossfade, off by default. Settings > Effects > Crossfade

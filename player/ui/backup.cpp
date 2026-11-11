@@ -249,6 +249,8 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             stayed = true;
             continue;
         }
+        if (k == "size" && kv.second == "large")
+            kv.second = "standard";
         bool differs = known[k] != kv.second;
         bool keep = !same && listed(kBoardKeys, std::size(kBoardKeys), k);
         keep = keep || (listed(kLoudKeys, std::size(kLoudKeys), k) && differs);

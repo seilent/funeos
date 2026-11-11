@@ -166,6 +166,7 @@ struct PrefsRead {
 Prefs parse_prefs(const std::string& text, PrefsRead* read = nullptr);
 bool fit_audio(Prefs& p, const PrefsRead& read);
 bool fit_priority(Prefs& p, const PrefsRead& read, bool detect);
+bool fit_size(Prefs& p);
 
 class PrefStore {
 public:

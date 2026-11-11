@@ -26,7 +26,6 @@ display|accentHue|accentHue|range|ACCENT|||0|350|10|
 display|accentOff|accentOff|toggle|ACCENT OFF|off,on|OFF,ON||||
 display|bootLogo|bootLogo|choice|BOOT LOGO|fune,stock,picture|FUNE,STOCK,PICTURE||||boardOnly
 display|scale|-|info|SCALE||1.5||||readOnly
-display|size|size|choice|SIZE|standard,large|STANDARD,LARGE||||boardOnly,restart
 display|clock|clock|choice|CLOCK|24h,12h,off|24H,12H,OFF||||
 display|batteryPercent|batteryPercent|toggle|BATTERY PERCENT|off,on|OFF,ON||||
 display|statusVolume|statusVolume|toggle|STATUS VOLUME|off,on|OFF,ON||||

@@ -11,6 +11,8 @@
 
 namespace fd {
 
+class TreeFs;
+
 struct Playlist {
     std::string name, source;
     uint32_t skipped = 0;
@@ -35,7 +37,7 @@ bool is_playlist(const char* name);
 std::string m3u_text(const std::vector<uint8_t>& raw, bool m3u8);
 std::vector<M3uEntry> m3u_entries(const std::string& text, const std::string& dir, const std::string& root);
 PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, const std::string& root,
-                            const std::vector<std::string>& files);
+                            const std::vector<std::string>& files, const TreeFs* fs = nullptr);
 std::vector<uint8_t> playlists_bytes(const PlaylistSet& set);
 bool parse_playlists(const std::vector<uint8_t>& in, PlaylistSet& out);
 bool load_playlists(const std::string& data_dir, uint64_t stamp, PlaylistSet& out);

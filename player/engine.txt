@@ -99,6 +99,7 @@ lib/section.h
 lib/sizeword.h
 lib/tags.cpp
 lib/tags.h
+lib/treefs.h
 lib/treepass.h
 lib/util.cpp
 lib/util.h

@@ -7884,15 +7884,17 @@ int run_scan(int argc, char** argv)
             return (long long)(b.tv_sec - a.tv_sec) * 1000 + (b.tv_usec - a.tv_usec) / 1000;
         };
         printf("SCAN pass %d: %s, %u tracks, %u albums, %u artists, parsed %u, reused %u, removed %u, skipped %u, "
-               "dirs %u, raw %lld ms, syncfs %lld ms, changed dirs %u, tree.sum %s, %lld ms, user %lld ms, sys %lld ms, "
-               "peak anon %ld kB, VmHWM %ld kB, library.bin %ld kB, paths.bin %ld kB%s%s%s%s\n",
+               "kept paths %u, kept tracks %u, dropped %u, dirs %u, raw %lld ms, syncfs %lld ms, changed dirs %u, "
+               "tree.sum %s, %lld ms, user %lld ms, sys %lld ms, peak anon %ld kB, VmHWM %ld kB, library.bin %ld kB, "
+               "paths.bin %ld kB%s%s%s%s\n",
                pass + 1,
                st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
                : st.confirmed                ? "unchanged (confirmed)"
                : st.unchanged                ? "unchanged"
                                              : "done",
                st.tracks, s ? s->albums() : 0, s ? s->artists() : 0, st.parsed, st.reused, st.removed, st.skipped,
-               st.dirs, (long long)st.raw_ms, (long long)st.raw_sync_ms, st.changed_dirs, st.sum_written ? "written" : "kept", (long long)st.ms,
+               st.kept_paths, st.kept_tracks, st.dropped, st.dirs, (long long)st.raw_ms, (long long)st.raw_sync_ms,
+               st.changed_dirs, st.sum_written ? "written" : "kept", (long long)st.ms,
                cpu_ms(ru0.ru_utime, ru1.ru_utime), cpu_ms(ru0.ru_stime, ru1.ru_stime), st.peak_anon_kb, hwm_kb(),
                file_kb(o.data_dir + "/" + kLibFile), file_kb(o.data_dir + "/" + kPathsFile),
                st.raw_why.empty() ? "" : ", no raw pass: ", st.raw_why.c_str(), st.error.empty() ? "" : ", ",

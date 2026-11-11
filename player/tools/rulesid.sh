@@ -6,7 +6,7 @@ lib=$1/lib
 [[ -d $lib ]] || { echo "rulesid.sh: no $lib" >&2; exit 2; }
 in=(
     cue.cpp cue.h index.cpp index.h kana.h library.cpp library.h lrc.h m3u.cpp m3u.h ogg.cpp ogg.h playlists.cpp
-    playlists.h scan.cpp scan.h section.cpp section.h tags.cpp tags.h treepass.h util.cpp util.h
+    playlists.h scan.cpp scan.h section.cpp section.h tags.cpp tags.h treefs.h treepass.h util.cpp util.h
 )
 out=(
     arena.cpp arena.h art.cpp art.h artkeys.h artstore.cpp artstore.h bootlogo.cpp bootlogo.h cardlog.cpp cardlog.h cards.cpp

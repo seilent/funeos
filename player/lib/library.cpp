@@ -581,15 +581,16 @@ void Library::run()
         AlbumMoves moves;
         moves.swap(st.moves);
         std::string of = so.partial ? " of " + std::to_string(so.touched.size()) + " paths" : "";
-        log_info("funeos: scan%s %s: %u tracks, %u parsed, %u reused, %u removed in %lld ms, raw %lld ms, %u changed "
-                 "dirs, peak anon %ld kB%s%s%s%s%s\n",
+        log_info("funeos: scan%s %s: %u tracks, %u parsed, %u reused, %u removed, %u kept paths, %u kept tracks, %u "
+                 "dropped in %lld ms, raw %lld ms, %u changed dirs, peak anon %ld kB%s%s%s%s%s\n",
                 of.c_str(),
                 st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
                 : st.confirmed                ? "unchanged (confirmed)"
                 : st.unchanged                ? "unchanged"
                                               : "done",
-                st.tracks, st.parsed, st.reused, st.removed, (long long)st.ms, (long long)st.raw_ms, st.changed_dirs,
-                st.peak_anon_kb, st.sum_written ? ", tree.sum written" : "",
+                st.tracks, st.parsed, st.reused, st.removed, st.kept_paths, st.kept_tracks, st.dropped,
+                (long long)st.ms, (long long)st.raw_ms, st.changed_dirs, st.peak_anon_kb,
+                st.sum_written ? ", tree.sum written" : "",
                 st.raw_why.empty() ? "" : ", no raw pass: ", st.raw_why.c_str(), st.error.empty() ? "" : ", ",
                 st.error.c_str());
         bool fresh = next && next != cur;
@@ -602,11 +603,11 @@ void Library::run()
         ArtistKeys keys;
         std::vector<uint64_t> base;
         bool done = next && st.status == ScanStatus::Done;
-        if (lent && done && st.error.empty())
+        if (lent && done && st.error.empty() && !st.kept_paths)
             drop_mark(so.writer_mark, mark0);
         long long keys_ms = 0;
         if (done) {
-            publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists), gen);
+            publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists, o_.fs), gen);
             auto t0 = std::chrono::steady_clock::now();
             keys = artist_keys(*next);
             if (based_dir_ != dir_ && cur)

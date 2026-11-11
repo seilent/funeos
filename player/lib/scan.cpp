@@ -19,11 +19,16 @@
 #include "playlists.h"
 #include "section.h"
 #include "tags.h"
+#include "treefs.h"
 #include "util.h"
 
 namespace fd {
 
 namespace {
+
+constexpr int kScanDepth = 64;
+constexpr size_t kLineCap = 4200;
+constexpr const char* kStrike = "/strike\t";
 
 std::string lone_tmp(const std::string& n)
 {
@@ -373,7 +378,7 @@ std::string stem(const std::string& name)
     return dot == std::string::npos || dot == 0 ? name : name.substr(0, dot);
 }
 
-int sheet_target(const std::vector<std::pair<std::string, struct stat>>& files, const Sheet& sh)
+int sheet_target(const std::vector<const TreeEnt*>& files, const Sheet& sh)
 {
     std::string want = sh.cue.file;
     size_t cut = want.find_last_of("/\\");
@@ -381,7 +386,7 @@ int sheet_target(const std::vector<std::pair<std::string, struct stat>>& files, 
         want = want.substr(cut + 1);
     auto pick = [&](auto match) {
         for (size_t i = 0; i < files.size(); i++)
-            if (match(files[i].first))
+            if (match(files[i]->name))
                 return (int)i;
         return -1;
     };
@@ -414,7 +419,7 @@ void read_lines(const std::string& path, std::vector<std::string>& out)
     FILE* f = fopen(path.c_str(), "r");
     if (!f)
         return;
-    char line[4200];
+    char line[kLineCap];
     while (fgets(line, sizeof line, f)) {
         size_t n = strlen(line);
         while (n && (line[n - 1] == '\n' || line[n - 1] == '\r'))
@@ -425,12 +430,100 @@ void read_lines(const std::string& path, std::vector<std::string>& out)
     fclose(f);
 }
 
+bool by_name(const TreeEnt& a, const TreeEnt& b) { return a.name < b.name; }
+
+bool named(const std::vector<TreeEnt>& ents, const std::string& name)
+{
+    auto it = std::lower_bound(ents.begin(), ents.end(), name,
+                               [](const TreeEnt& e, const std::string& n) { return e.name < n; });
+    return it != ents.end() && it->name == name;
+}
+
+template <class Known> TreeRes posix_list(const std::string& abs, bool trust, std::vector<TreeEnt>& out, Known known)
+{
+    out.clear();
+    DIR* d = opendir(abs.c_str());
+    if (!d) {
+        int err = errno;
+        return {tree_class(err), err};
+    }
+    for (;;) {
+        errno = 0;
+        dirent* e = readdir(d);
+        if (!e)
+            break;
+        if (e->d_name[0] != '.')
+            out.push_back({e->d_name, trust ? e->d_type : (uint8_t)DT_UNKNOWN, 0, 0, {TreeErr::Ok, 0}});
+    }
+    int rerr = errno;
+    if (rerr) {
+        closedir(d);
+        out.clear();
+        return {tree_class(rerr), rerr};
+    }
+    std::sort(out.begin(), out.end(), by_name);
+    int dfd = dirfd(d);
+    for (size_t k = 0; k < out.size(); k++) {
+        TreeEnt& t = out[k];
+        uint8_t type = t.kind;
+        t.kind = kEntOther;
+        if (type == DT_DIR) {
+            t.kind = kEntDir;
+            continue;
+        }
+        if (type == DT_REG && format_of(t.name.c_str()) != Format::None && known(t)) {
+            t.kind = kEntFile;
+            continue;
+        }
+        struct stat sb;
+        if (fstatat(dfd, t.name.c_str(), &sb, AT_SYMLINK_NOFOLLOW) != 0) {
+            int err = errno;
+            t.res = {tree_class(err), err};
+            if (t.res.cls != TreeErr::Gone) {
+                out.resize(k + 1);
+                break;
+            }
+            continue;
+        }
+        t.kind = S_ISDIR(sb.st_mode) ? kEntDir : S_ISREG(sb.st_mode) ? kEntFile : kEntOther;
+        t.mtime = (int64_t)sb.st_mtime;
+        t.size = (int64_t)sb.st_size;
+    }
+    closedir(d);
+    return {TreeErr::Ok, 0};
+}
+
+TreeRes fs_list(const TreeFs& fs, const std::string& abs, std::vector<TreeEnt>& out)
+{
+    out.clear();
+    TreeRes r = fs.list(abs, out);
+    if (r.cls != TreeErr::Ok) {
+        out.clear();
+        return r;
+    }
+    auto dot = [](const TreeEnt& t) { return t.name.empty() || t.name[0] == '.'; };
+    out.erase(std::remove_if(out.begin(), out.end(), dot), out.end());
+    std::sort(out.begin(), out.end(), by_name);
+    return r;
+}
+
+bool under(const std::string& d, const std::string& q)
+{
+    return q.empty() || d == q || (d.size() > q.size() && d[q.size()] == '/' && d.compare(0, q.size(), q) == 0);
+}
+
+std::string dir_part(const std::string& rel)
+{
+    size_t cut = rel.rfind('/');
+    return cut == std::string::npos ? std::string() : rel.substr(0, cut);
+}
+
 class Marker {
 public:
     explicit Marker(const std::string& dir) : path_(dir + "/scan.inflight"), skip_(dir + "/scan.skip") {}
     ~Marker() { done(); }
 
-    void recover(std::vector<std::string>& skip)
+    void recover(std::vector<std::string>& skip, std::vector<std::string>& strikes)
     {
         std::vector<std::string> left;
         read_lines(path_, left);
@@ -442,7 +535,20 @@ public:
             fprintf(stderr, "funeos: scan skips %s for this boot\n", left[0].c_str());
         }
         unlink(path_.c_str());
-        read_lines(skip_, skip);
+        std::vector<std::string> lines;
+        read_lines(skip_, lines);
+        for (std::string& l : lines)
+            (l.compare(0, strlen(kStrike), kStrike) == 0 ? strikes : skip).push_back(std::move(l));
+    }
+
+    void rewrite(const std::vector<std::string>& skip, const std::vector<std::string>& strikes)
+    {
+        std::string b;
+        for (const std::vector<std::string>* v : {&skip, &strikes})
+            for (const std::string& l : *v)
+                b += l + "\n";
+        if (!write_atomic(skip_, b.data(), b.size()))
+            fprintf(stderr, "funeos: scan: %s not written\n", skip_.c_str());
     }
 
     void name(const std::string& rel)
@@ -470,6 +576,13 @@ private:
     int fd_ = -1;
 };
 
+struct Put {
+    const std::string& rel;
+    int64_t mtime, size, cue_mtime, cue_size;
+    uint32_t dir;
+    bool poison = false, first = true;
+};
+
 class Scan {
 public:
     Scan(const ScanOptions& o, const std::shared_ptr<const Snapshot>& old, ScanStats& st)
@@ -481,6 +594,8 @@ public:
     std::shared_ptr<const Snapshot> run(Persist* persist, std::atomic<int>* found);
 
 private:
+    enum class Act { Go, Drop, Keep, Stop };
+
     void set_touched();
     bool load_old();
     bool read_sum(const std::string& env, TreeSum& t) const;
@@ -490,9 +605,31 @@ private:
     uint64_t card_gen() const { return o_.card_gen ? o_.card_gen() : 0; }
     bool card_busy() const { return o_.card_busy && o_.card_busy(); }
     bool touched(const std::string& rel) const;
-    bool known(const std::string& rel, struct stat& sb) const;
+    bool known(const std::string& rel, int64_t& mtime, int64_t& size) const;
     bool walk();
-    bool file(const std::string& rel, const char* name, const struct stat& st, uint32_t dir, const Sheet* sheet);
+    bool file(const std::string& rel, const char* name, int64_t mtime, int64_t size, uint32_t dir, const Sheet* sheet);
+    bool add(Put& p, LibTrack& t, uint32_t old_track, bool reuse, uint32_t album_title, uint32_t album_artist_off,
+             const std::vector<std::string>& artist_names);
+    bool reuse(Put& p, uint32_t j0, uint32_t& n);
+    TreeRes open_file(const std::string& abs, int& fd) const;
+    bool root_answers() const;
+    Act fault(TreeRes r, const std::string& rel, const std::string& shown);
+    void kept(const std::string& rel, const std::string& why);
+    std::string strike_line(const std::string& rel) const { return kStrike + o_.data_dir + "\t" + rel; }
+    void strike_ok(const std::string& rel)
+    {
+        if (!strikes_.empty())
+            strike_drop(rel);
+    }
+    void strike_drop(const std::string& rel);
+    uint32_t run_end(uint32_t i) const;
+    uint32_t seek(const std::string& want, bool exact, PathRec& r) const;
+    uint32_t find_old(const std::string& rel);
+    void drop(uint32_t from, uint32_t to, const std::string& name);
+    bool carry(uint32_t j, uint32_t dir, PathRec& r);
+    bool carry_path(const std::string& rel, uint32_t dir, bool cued_only, bool& carried);
+    uint32_t make_dir(const std::string& rel, uint32_t up);
+    bool keep_dir(const std::string& rel, uint32_t parent);
     void group();
     void assign();
     void album_moves(const Snapshot& next, const std::vector<uint32_t>& new_of);
@@ -502,7 +639,6 @@ private:
     void sample();
     bool unchanged() const;
     bool start_paths(uint32_t upto);
-    bool io_failed(int err) { return err == EIO || err == ENODEV || err == ENXIO || err == ESTALE; }
     bool cancelled()
     {
         if (!o_.cancel || !o_.cancel->load())
@@ -525,8 +661,12 @@ private:
     OldTable oldt_;
     IdSet ids_;
     bool ids_ready_ = false, write_failed_ = false, writing_ = false;
+    bool loaded_ = true, struck_ = false, strikes_dirty_ = false;
+    dev_t dev0_ = 0;
+    uint32_t cur_ = 0;
+    std::string kept_first_, dropped_first_;
     std::string paths_path_;
-    std::vector<std::string> skip_;
+    std::vector<std::string> skip_, strikes_;
     PathsWriter paths_;
     uint64_t stamp_ = 0;
     std::vector<LibTrack> tracks_;
@@ -640,92 +780,112 @@ uint32_t Scan::artist_of(uint32_t name)
     }
 }
 
-bool Scan::file(const std::string& rel, const char* name, const struct stat& sb, uint32_t dir, const Sheet* sheet)
+bool Scan::add(Put& p, LibTrack& t, uint32_t old_track, bool reuse, uint32_t album_title, uint32_t album_artist_off,
+               const std::vector<std::string>& artist_names)
+{
+    if (!t.disc_no)
+        t.disc_no = dirs_[p.dir].disc;
+    if (old_track != kNone) {
+        t.id = old_->track(old_track).id;
+    } else {
+        if (!ids_ready_) {
+            ids_ready_ = true;
+            for (uint32_t i = 0; old_ && i < old_->tracks(); i++)
+                ids_.insert(old_->track(i).id & o_.id_mask);
+        }
+        std::string name_key = track_key(p.rel, t.sub);
+        for (uint64_t salt = 0;; salt++) {
+            t.id = hash64(name_key, salt) & o_.id_mask;
+            if (t.id == 0)
+                t.id = 1;
+            if (ids_.insert(t.id))
+                break;
+        }
+    }
+    uint32_t idx = (uint32_t)tracks_.size();
+    if (old_track != kNone)
+        oldt_.new_of[old_track] = reuse ? idx : (idx | kReparsed);
+    uint32_t art = kNone;
+    if (t.art_kind) {
+        art = (uint32_t)pend_art_.size();
+        pend_art_.push_back({p.mtime, p.size});
+    }
+    pend_.push_back({album_title, (t.flags & kAlbumFixed) ? album_artist_off : t.artist, p.dir, art, 0});
+    track_link_first_.push_back((uint32_t)links_.size());
+    for (const std::string& n : artist_names) {
+        uint32_t a = artist_of(pool_.add(n));
+        if (std::find(links_.begin() + track_link_first_.back(), links_.end(), a) == links_.end())
+            links_.push_back(a);
+    }
+    bool same_slot = reuse && old_track == idx && !p.poison;
+    if (!writing_ && !same_slot && !start_paths(idx))
+        return false;
+    if (writing_ && !p.first) {
+        t.path = tracks_.back().path;
+    } else if (writing_) {
+        PathRec pr{t.id, p.mtime, p.size, p.rel, p.cue_mtime, p.cue_size};
+        if (!paths_.add(pr, t.path)) {
+            write_failed_ = true;
+            return false;
+        }
+    }
+    p.first = false;
+    tracks_.push_back(t);
+    if (found_)
+        found_->store((int)tracks_.size(), std::memory_order_relaxed);
+    return true;
+}
+
+bool Scan::reuse(Put& p, uint32_t j0, uint32_t& n)
+{
+    uint32_t off = old_->track(j0).path;
+    for (uint32_t j = j0; j < old_->tracks() && old_->track(j).path == off; j++) {
+        const LibTrack& ot = old_->track(j);
+        const LibAlbum& oa = old_->album(ot.album);
+        LibTrack t = ot;
+        t.title = pool_.append(old_->str(ot.title));
+        t.artist = pool_.add(old_->str(ot.artist));
+        t.genre = pool_.add(old_->str(ot.genre));
+        t.mbid = pool_.add(old_->str(ot.mbid));
+        uint32_t album_title = pool_.add(old_->str(oa.title));
+        std::vector<std::string> names;
+        for (uint32_t k = ot.artist_first; k < old_->track_artists_end(j); k++)
+            names.push_back(old_->str(old_->artist(old_->track_artist(k)).name));
+        n++;
+        if (!add(p, t, j, true, album_title, (ot.flags & kAlbumFixed) ? pool_.add(old_->str(oa.artist)) : 0, names))
+            return false;
+    }
+    return true;
+}
+
+TreeRes Scan::open_file(const std::string& abs, int& fd) const
+{
+    if (!o_.fs) {
+        fd = ::open(abs.c_str(), O_RDONLY | O_CLOEXEC);
+        int err = errno;
+        return fd >= 0 ? TreeRes{TreeErr::Ok, 0} : TreeRes{tree_class(err), err};
+    }
+    fd = -1;
+    TreeRes r = o_.fs->open(abs, fd);
+    struct stat sb;
+    if (fd >= 0 && (r.cls != TreeErr::Ok || fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode))) {
+        ::close(fd);
+        fd = -1;
+    }
+    return r;
+}
+
+bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t size, uint32_t dir, const Sheet* sheet)
 {
     Format fmt = format_of(name);
     uint64_t key = hash64(rel);
     uint32_t key2 = (uint32_t)hash64(rel, kKey2Salt) & ~0xFFu;
-    int64_t cue_mtime = sheet ? sheet->mtime : 0, cue_size = sheet ? sheet->size : 0;
-    bool first = true;
-    auto add = [&](LibTrack& t, uint32_t old_track, bool reuse, uint32_t album_title, uint32_t album_artist_off,
-                   const std::vector<std::string>& artist_names) {
-        if (!t.disc_no)
-            t.disc_no = dirs_[dir].disc;
-        if (old_track != kNone) {
-            t.id = old_->track(old_track).id;
-        } else {
-            if (!ids_ready_) {
-                ids_ready_ = true;
-                for (uint32_t i = 0; old_ && i < old_->tracks(); i++)
-                    ids_.insert(old_->track(i).id & o_.id_mask);
-            }
-            std::string name_key = track_key(rel, t.sub);
-            for (uint64_t salt = 0;; salt++) {
-                t.id = hash64(name_key, salt) & o_.id_mask;
-                if (t.id == 0)
-                    t.id = 1;
-                if (ids_.insert(t.id))
-                    break;
-            }
-        }
-        uint32_t idx = (uint32_t)tracks_.size();
-        if (old_track != kNone)
-            oldt_.new_of[old_track] = reuse ? idx : (idx | kReparsed);
-        uint32_t art = kNone;
-        if (t.art_kind) {
-            art = (uint32_t)pend_art_.size();
-            pend_art_.push_back({(int64_t)sb.st_mtime, (int64_t)sb.st_size});
-        }
-        pend_.push_back({album_title, (t.flags & kAlbumFixed) ? album_artist_off : t.artist, dir, art, 0});
-        track_link_first_.push_back((uint32_t)links_.size());
-        for (const std::string& n : artist_names) {
-            uint32_t a = artist_of(pool_.add(n));
-            if (std::find(links_.begin() + track_link_first_.back(), links_.end(), a) == links_.end())
-                links_.push_back(a);
-        }
-        bool same_slot = reuse && old_track == idx;
-        if (!writing_ && !same_slot && !start_paths(idx))
-            return false;
-        if (writing_ && !first) {
-            t.path = tracks_.back().path;
-        } else if (writing_) {
-            PathRec pr{t.id, (int64_t)sb.st_mtime, (int64_t)sb.st_size, rel, cue_mtime, cue_size};
-            if (!paths_.add(pr, t.path)) {
-                write_failed_ = true;
-                return false;
-            }
-        }
-        first = false;
-        tracks_.push_back(t);
-        if (found_)
-            found_->store((int)tracks_.size(), std::memory_order_relaxed);
-        return true;
-    };
-
+    Put p{rel, mtime, size, sheet ? sheet->mtime : 0, sheet ? sheet->size : 0, dir};
     bool skip = std::find(skip_.begin(), skip_.end(), rel) != skip_.end();
     uint32_t old_version = old_ ? old_->head().version : 0;
     const OldRec* old = old_version == kLibVersion && (!o_.reparse || skip) ? oldt_.find(key, key2, -1) : nullptr;
-    if (old && old->stamp == ((uint32_t)sb.st_mtime ^ cue_stamp(cue_mtime, cue_size)) &&
-        old->size == (uint32_t)sb.st_size) {
-        uint32_t off = old_->track(old->track).path;
-        for (uint32_t j = old->track; j < old_->tracks() && old_->track(j).path == off; j++) {
-            const LibTrack& ot = old_->track(j);
-            const LibAlbum& oa = old_->album(ot.album);
-            LibTrack t = ot;
-            t.title = pool_.append(old_->str(ot.title));
-            t.artist = pool_.add(old_->str(ot.artist));
-            t.genre = pool_.add(old_->str(ot.genre));
-            t.mbid = pool_.add(old_->str(ot.mbid));
-            uint32_t album_title = pool_.add(old_->str(oa.title));
-            std::vector<std::string> names;
-            for (uint32_t k = ot.artist_first; k < old_->track_artists_end(j); k++)
-                names.push_back(old_->str(old_->artist(old_->track_artist(k)).name));
-            st_.reused++;
-            if (!add(t, j, true, album_title, (ot.flags & kAlbumFixed) ? pool_.add(old_->str(oa.artist)) : 0, names))
-                return false;
-        }
-        return true;
-    }
+    if (old && old->stamp == ((uint32_t)mtime ^ cue_stamp(p.cue_mtime, p.cue_size)) && old->size == (uint32_t)size)
+        return reuse(p, old->track, st_.reused);
 
     Tags tags;
     bool ok = false;
@@ -733,24 +893,23 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
         st_.skipped++;
     } else {
         marker_.name(rel);
-        int fd = ::open((o_.root + "/" + rel).c_str(), O_RDONLY | O_CLOEXEC);
-        if (fd < 0) {
-            int err = errno;
-            if (io_failed(err)) {
-                st_.error = rel + ": " + strerror(err);
-                return false;
-            }
-        } else {
+        int fd = -1;
+        TreeRes r = open_file(o_.root + "/" + rel, fd);
+        if (fd >= 0) {
             errno = 0;
-            ok = read_tags(fd, (uint64_t)sb.st_size, fmt, tags);
+            ok = read_tags(fd, (uint64_t)size, fmt, tags);
             int err = errno;
             posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
             ::close(fd);
-            if (io_failed(err)) {
-                st_.error = rel + ": " + strerror(err);
-                return false;
-            }
+            if (tree_class(err) == TreeErr::Fail)
+                r = {TreeErr::Fail, err};
         }
+        if (r.cls != TreeErr::Ok) {
+            Act a = fault(r, rel, rel);
+            bool carried = false;
+            return a == Act::Drop || (a == Act::Keep && carry_path(rel, dir, false, carried));
+        }
+        strike_ok(rel);
         if ((fmt == Format::Ogg || fmt == Format::Caf) && !ok)
             return true;
         st_.parsed++;
@@ -815,7 +974,7 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
         t.artist = pool_.add(join(artist_names));
         uint32_t album_title = pool_.add(album);
         const OldRec* o = oldt_.find(key, key2, 0);
-        return add(t, o ? o->track : kNone, false, album_title, pool_.add(album_artist), artist_names);
+        return add(p, t, o ? o->track : kNone, false, album_title, pool_.add(album_artist), artist_names);
     }
     t.flags |= kAlbumFixed;
     std::string album_tag = !cs.performer.empty() ? cs.performer : tags.album_artist;
@@ -852,7 +1011,7 @@ bool Scan::file(const std::string& rel, const char* name, const struct stat& sb,
         c.track_gain = k.gain;
         c.track_peak = k.peak;
         const OldRec* o = oldt_.find(key, key2, k.number);
-        if (!add(c, o ? o->track : kNone, false, album_title, album_artist_off, names))
+        if (!add(p, c, o ? o->track : kNone, false, album_title, album_artist_off, names))
             return false;
     }
     return true;
@@ -1102,7 +1261,7 @@ bool Scan::cues_equal(const TreeSum& t) const
 
 void Scan::close_window(uint64_t stamp, Persist* persist)
 {
-    if (!have_a_ || st_.skipped || !st_.error.empty() || busy0_)
+    if (!have_a_ || st_.skipped || st_.kept_paths || !st_.error.empty() || busy0_)
         return;
     TreePass b;
     bool ok = o_.tree_pass(o_.root, o_.cancel, b);
@@ -1148,26 +1307,238 @@ bool Scan::touched(const std::string& rel) const
     return false;
 }
 
-bool Scan::known(const std::string& rel, struct stat& sb) const
+bool Scan::known(const std::string& rel, int64_t& mtime, int64_t& size) const
 {
     if (old_stat_.empty())
         return false;
     const OldRec* r = oldt_.find(hash64(rel), (uint32_t)hash64(rel, kKey2Salt) & ~0xFFu, -1);
     if (!r || r->track >= old_stat_.size())
         return false;
-    memset(&sb, 0, sizeof sb);
-    sb.st_mode = S_IFREG | 0644;
-    sb.st_mtime = (time_t)old_stat_[r->track].first;
-    sb.st_size = (off_t)old_stat_[r->track].second;
+    mtime = old_stat_[r->track].first;
+    size = old_stat_[r->track].second;
+    return true;
+}
+
+bool Scan::root_answers() const
+{
+    if (o_.fs)
+        return o_.fs->root(o_.root).cls == TreeErr::Ok;
+    struct stat rs;
+    return stat(o_.root.c_str(), &rs) == 0 && S_ISDIR(rs.st_mode) && rs.st_dev == dev0_ &&
+           (!o_.require_mount || is_mount(o_.mount_root.empty() ? o_.root : o_.mount_root));
+}
+
+void Scan::kept(const std::string& rel, const std::string& why)
+{
+    if (!st_.kept_paths++)
+        kept_first_ = rel + ": " + why;
+}
+
+Scan::Act Scan::fault(TreeRes r, const std::string& rel, const std::string& shown)
+{
+    if (r.cls == TreeErr::Ok)
+        return Act::Go;
+    if (cancelled())
+        return Act::Stop;
+    if (!root_answers()) {
+        st_.error = o_.root + " not mounted";
+        return Act::Stop;
+    }
+    if (o_.fs && r.cls != TreeErr::Keep && o_.fs->root(o_.root + "/" + rel).cls != TreeErr::Ok)
+        r.cls = TreeErr::Keep;
+    if (r.cls == TreeErr::Gone)
+        return Act::Drop;
+    if (r.cls == TreeErr::Fail) {
+        std::string line = strike_line(rel);
+        if (std::find(strikes_.begin(), strikes_.end(), line) == strikes_.end()) {
+            if (line.size() + 2 <= kLineCap && line.find('\n') == std::string::npos) {
+                strikes_.push_back(line);
+                strikes_dirty_ = true;
+            } else {
+                fprintf(stderr, "funeos: scan: %s: no strike kept, the path is too long\n", rel.c_str());
+            }
+            st_.error = shown + ": " + strerror(r.err);
+            struck_ = true;
+            return Act::Stop;
+        }
+        fprintf(stderr, "funeos: scan: %s: %s, kept after a second failure\n", rel.c_str(), strerror(r.err));
+    }
+    kept(rel, strerror(r.err));
+    return Act::Keep;
+}
+
+void Scan::strike_drop(const std::string& rel)
+{
+    auto it = std::find(strikes_.begin(), strikes_.end(), strike_line(rel));
+    if (it == strikes_.end())
+        return;
+    strikes_.erase(it);
+    strikes_dirty_ = true;
+}
+
+uint32_t Scan::run_end(uint32_t i) const
+{
+    uint32_t j = i + 1;
+    while (j < old_->tracks() && old_->track(j).path == old_->track(i).path)
+        j++;
+    return j;
+}
+
+uint32_t Scan::seek(const std::string& want, bool exact, PathRec& r) const
+{
+    uint32_t n = old_->tracks(), from = std::min(cur_, n);
+    for (int round = 0; round < 2; round++)
+        for (uint32_t i = round ? 0 : from, end = round ? from : n; i < end; i = run_end(i))
+            if (read_path_rec(old_->paths_fd(), old_->track(i).path, r) &&
+                (exact ? r.path == want : r.path.compare(0, want.size(), want) == 0))
+                return i;
+    return n;
+}
+
+uint32_t Scan::find_old(const std::string& rel)
+{
+    if (!old_ || !old_->tracks())
+        return kNone;
+    if (!oldt_.slots.empty()) {
+        const OldRec* o = oldt_.find(hash64(rel), (uint32_t)hash64(rel, kKey2Salt) & ~0xFFu, -1);
+        return o ? o->track : kNone;
+    }
+    PathRec r;
+    uint32_t i = seek(rel, true, r);
+    if (i >= old_->tracks())
+        return kNone;
+    cur_ = run_end(i);
+    return i;
+}
+
+void Scan::drop(uint32_t from, uint32_t to, const std::string& name)
+{
+    if (!st_.dropped)
+        dropped_first_ = name;
+    st_.dropped += to - from;
+}
+
+bool Scan::carry(uint32_t j, uint32_t dir, PathRec& r)
+{
+    if (oldt_.new_of.empty())
+        oldt_.new_of.assign(old_->tracks(), kNone);
+    if (oldt_.new_of[j] != kNone)
+        return true;
+    Put p{r.path, r.mtime, r.size, r.cue_mtime, r.cue_size, dir};
+    p.poison = o_.reparse || old_->head().version != kLibVersion || !loaded_;
+    if (p.poison)
+        p.cue_size = -1;
+    return reuse(p, j, st_.kept_tracks);
+}
+
+bool Scan::carry_path(const std::string& rel, uint32_t dir, bool cued_only, bool& carried)
+{
+    carried = false;
+    uint32_t j = find_old(rel);
+    if (j == kNone)
+        return true;
+    PathRec r;
+    bool got = read_path_rec(old_->paths_fd(), old_->track(j).path, r);
+    if (got && r.path != rel)
+        return true;
+    if (!got || r.id != old_->track(j).id) {
+        if (!cued_only)
+            drop(j, run_end(j), rel);
+        return true;
+    }
+    if (cued_only && r.cue_mtime == 0 && r.cue_size <= 0)
+        return true;
+    carried = true;
+    return carry(j, dir, r);
+}
+
+uint32_t Scan::make_dir(const std::string& rel, uint32_t up)
+{
+    uint32_t di = (uint32_t)dirs_.size();
+    Dir dr;
+    dr.rel = rel;
+    dr.scope = up != kNone && disc_dir(rel, dr.disc) ? up : di;
+    dirs_.push_back(std::move(dr));
+    return di;
+}
+
+bool Scan::keep_dir(const std::string& rel, uint32_t parent)
+{
+    if (!old_ || !old_->tracks())
+        return true;
+    std::string pre = rel.empty() ? rel : rel + "/";
+    uint32_t n = old_->tracks(), lost = kNone;
+    PathRec r;
+    std::vector<std::pair<std::string, uint32_t>> chain;
+    uint32_t i = seek(pre, false, r);
+    if (i >= n)
+        return true;
+    for (uint32_t next; i < n; i = next) {
+        next = run_end(i);
+        if (!read_path_rec(old_->paths_fd(), old_->track(i).path, r)) {
+            if (lost == kNone)
+                lost = i;
+            continue;
+        }
+        if (r.path.compare(0, pre.size(), pre) != 0)
+            break;
+        if (lost != kNone) {
+            drop(lost, i, "track " + std::to_string(lost));
+            lost = kNone;
+        }
+        if (o_.on_file && o_.cancel)
+            o_.on_file(*o_.cancel);
+        if (cancelled())
+            return false;
+        if (r.id != old_->track(i).id) {
+            drop(i, next, r.path);
+            continue;
+        }
+        std::string d = dir_part(r.path);
+        while (!chain.empty() && !under(d, chain.back().first))
+            chain.pop_back();
+        if (chain.empty())
+            chain.push_back({rel, make_dir(rel, parent)});
+        while (chain.back().first != d) {
+            const std::string& q = chain.back().first;
+            std::string sub = d.substr(0, d.find('/', q.empty() ? 0 : q.size() + 1));
+            uint32_t up = chain.back().second;
+            chain.push_back({sub, make_dir(sub, up)});
+        }
+        for (uint32_t k = i; k < next; k++) {
+            const LibAlbum& oa = old_->album(old_->track(k).album);
+            if (oa.art_name == kNone || oa.art_track != k)
+                continue;
+            std::string name = old_->str(oa.art_name);
+            uint32_t to = chain.back().second;
+            if (name.compare(0, 3, "../") == 0) {
+                if (chain.size() < 2)
+                    continue;
+                to = chain[chain.size() - 2].second;
+                name = name.substr(3);
+            }
+            DirArt& da = dirs_[to].art;
+            int rank = art_rank(name.c_str());
+            if (rank > da.rank) {
+                da.rank = rank;
+                da.name = name;
+                da.mtime = oa.art_mtime;
+                da.size = oa.art_size;
+            }
+        }
+        if (!carry(i, chain.back().second, r))
+            return false;
+    }
+    cur_ = i;
     return true;
 }
 
 bool Scan::walk()
 {
     std::vector<std::pair<std::string, uint32_t>> stack{{"", kNone}};
-    std::vector<std::pair<std::string, struct stat>> files, cues;
-    std::vector<std::string> names, subdirs;
-    std::vector<std::pair<std::string, unsigned char>> typed;
+    std::vector<TreeEnt> ents;
+    std::vector<const TreeEnt*> files, cues;
+    std::vector<std::string> subdirs;
     std::vector<Sheet> sheets;
     std::vector<const Sheet*> sheet_of;
     std::vector<uint8_t> raw;
@@ -1178,109 +1549,108 @@ bool Scan::walk()
         uint32_t parent = stack.back().second;
         stack.pop_back();
         std::string abs = rel.empty() ? o_.root : o_.root + "/" + rel;
-        DIR* d = opendir(abs.c_str());
-        if (!d) {
-            if (rel.empty() || io_failed(errno)) {
-                st_.error = abs + ": " + strerror(errno);
+        TreeRes lr{TreeErr::Gone, 0};
+        if (std::count(rel.begin(), rel.end(), '/') >= kScanDepth)
+            fprintf(stderr, "funeos: scan: %s: more than %d dirs deep, not read\n", rel.c_str(), kScanDepth);
+        else if (o_.fs)
+            lr = fs_list(*o_.fs, abs, ents);
+        else
+            lr = posix_list(abs, o_.partial && !touched(rel), ents, [&](TreeEnt& t) {
+                return known(rel.empty() ? t.name : rel + "/" + t.name, t.mtime, t.size);
+            });
+        if (lr.cls != TreeErr::Ok) {
+            if (rel.empty()) {
+                st_.error = abs + ": " + strerror(lr.err);
                 return false;
             }
+            Act a = fault(lr, rel, abs);
+            if (a == Act::Stop || (a == Act::Keep && !keep_dir(rel, parent)))
+                return false;
             continue;
         }
+        strike_ok(rel);
         st_.dirs++;
-        names.clear();
-        typed.clear();
-        bool trust = o_.partial && !touched(rel);
-        errno = 0;
-        while (dirent* e = readdir(d)) {
-            if (e->d_name[0] == '.')
+        Act ea = Act::Go;
+        for (const TreeEnt& t : ents) {
+            if (t.res.cls == TreeErr::Ok)
                 continue;
-            names.push_back(e->d_name);
-            if (trust)
-                typed.push_back({e->d_name, e->d_type});
+            ea = fault(t.res, rel.empty() ? t.name : rel + "/" + t.name, abs + "/" + t.name);
+            if (ea != Act::Drop)
+                break;
         }
-        int rerr = errno;
-        int dfd = dirfd(d);
-        if (io_failed(rerr)) {
-            closedir(d);
-            st_.error = abs + ": " + strerror(rerr);
+        if (ea == Act::Stop || (ea == Act::Keep && !keep_dir(rel, parent)))
             return false;
-        }
-        std::sort(names.begin(), names.end());
-        std::sort(typed.begin(), typed.end());
+        if (ea == Act::Keep)
+            continue;
         files.clear();
         cues.clear();
         subdirs.clear();
         DirArt art;
-        for (size_t k = 0; k < names.size(); k++) {
-            const std::string& n = names[k];
-            struct stat sb;
-            unsigned char type = trust ? typed[k].second : (unsigned char)DT_UNKNOWN;
-            bool have = false;
-            if (type == DT_DIR) {
-                memset(&sb, 0, sizeof sb);
-                sb.st_mode = S_IFDIR | 0755;
-                have = true;
-            } else if (type == DT_REG && format_of(n.c_str()) != Format::None) {
-                have = known(rel.empty() ? n : rel + "/" + n, sb);
-            }
-            if (!have && fstatat(dfd, n.c_str(), &sb, AT_SYMLINK_NOFOLLOW) != 0) {
-                int err = errno;
-                if (io_failed(err)) {
-                    closedir(d);
-                    st_.error = abs + "/" + n + ": " + strerror(err);
-                    return false;
-                }
+        for (const TreeEnt& t : ents) {
+            const std::string& n = t.name;
+            if (t.res.cls != TreeErr::Ok)
                 continue;
-            }
-            if (S_ISDIR(sb.st_mode)) {
+            if (t.kind == kEntDir) {
                 subdirs.push_back(rel.empty() ? n : rel + "/" + n);
-            } else if (S_ISREG(sb.st_mode)) {
+            } else if (t.kind == kEntFile) {
                 int r = art_rank(n.c_str());
                 if (r > art.rank) {
                     art.rank = r;
                     art.name = n;
-                    art.mtime = (int64_t)sb.st_mtime;
-                    art.size = (int64_t)sb.st_size;
+                    art.mtime = t.mtime;
+                    art.size = t.size;
                 }
                 if (format_of(n.c_str()) != Format::None)
-                    files.push_back({n, sb});
+                    files.push_back(&t);
                 else if (n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".cue") == 0)
-                    cues.push_back({n, sb});
+                    cues.push_back(&t);
                 else if (is_playlist(n.c_str()))
                     st_.playlists.push_back(rel.empty() ? n : rel + "/" + n);
-                else if (!lone_tmp(n).empty() && !std::binary_search(names.begin(), names.end(), lone_tmp(n)))
+                else if (!lone_tmp(n).empty() && !named(ents, lone_tmp(n)))
                     st_.playlists.push_back((rel.empty() ? "" : rel + "/") + lone_tmp(n));
             }
         }
-        closedir(d);
-        uint32_t di = (uint32_t)dirs_.size();
-        Dir dr;
-        dr.rel = rel;
-        dr.art = art;
-        dr.scope = parent != kNone && disc_dir(rel, dr.disc) ? parent : di;
-        dirs_.push_back(std::move(dr));
+        uint32_t di = make_dir(rel, parent);
+        dirs_[di].art = art;
         for (auto it = subdirs.rbegin(); it != subdirs.rend(); ++it)
             stack.push_back({*it, di});
         sheets.clear();
-        for (auto& c : cues) {
+        bool cue_keep = false;
+        for (const TreeEnt* c : cues) {
             Sheet sh;
-            sh.name = c.first;
-            sh.mtime = (int64_t)c.second.st_mtime;
-            sh.size = (int64_t)c.second.st_size;
-            errno = 0;
-            if (files.empty() || !read_file(abs + "/" + c.first, raw, kCueCap + 3)) {
-                if (io_failed(errno)) {
-                    st_.error = abs + "/" + c.first + ": " + strerror(errno);
+            sh.name = c->name;
+            sh.mtime = c->mtime;
+            sh.size = c->size;
+            if (files.empty())
+                continue;
+            std::string cr = rel.empty() ? c->name : rel + "/" + c->name, ca = abs + "/" + c->name;
+            TreeRes rr{TreeErr::Ok, 0};
+            bool got;
+            if (o_.fs) {
+                rr = o_.fs->read(ca, raw, kCueCap + 3);
+                got = rr.cls == TreeErr::Ok && raw.size() <= kCueCap + 3;
+            } else {
+                errno = 0;
+                got = read_file(ca, raw, kCueCap + 3);
+                int err = errno;
+                if (!got && err)
+                    rr = {tree_class(err), err};
+            }
+            if (rr.cls != TreeErr::Ok) {
+                Act a = fault(rr, cr, ca);
+                if (a == Act::Stop)
                     return false;
-                }
+                cue_keep = cue_keep || a == Act::Keep;
                 continue;
             }
-            cues_.push_back({rel.empty() ? c.first : rel + "/" + c.first,
-                             hash64(std::string_view((const char*)raw.data(), raw.size()))});
+            if (!got)
+                continue;
+            strike_ok(cr);
+            cues_.push_back({cr, hash64(std::string_view((const char*)raw.data(), raw.size()))});
             if (!parse_cue(raw.data(), raw.size(), sh.cue))
                 continue;
             if (sh.cue.files > 1)
-                fprintf(stderr, "funeos: scan: %s/%s names %d files, not used\n", rel.c_str(), c.first.c_str(),
+                fprintf(stderr, "funeos: scan: %s/%s names %d files, not used\n", rel.c_str(), c->name.c_str(),
                         sh.cue.files);
             else
                 sheets.push_back(std::move(sh));
@@ -1292,14 +1662,17 @@ bool Scan::walk()
                 sheet_of[i] = &sh;
         }
         for (size_t k = 0; k < files.size(); k++) {
-            auto& f = files[k];
+            const TreeEnt& f = *files[k];
             if (o_.on_file && o_.cancel)
                 o_.on_file(*o_.cancel);
             if (cancelled())
                 return false;
-            if (!file(rel.empty() ? f.first : rel + "/" + f.first, f.first.c_str(), f.second, di, sheet_of[k])) {
+            std::string fr = rel.empty() ? f.name : rel + "/" + f.name;
+            bool carried = false;
+            if ((cue_keep && !carry_path(fr, di, true, carried)) ||
+                (!carried && !file(fr, f.name.c_str(), f.mtime, f.size, di, sheet_of[k]))) {
                 if (st_.error.empty())
-                    st_.error = rel + "/" + f.first + ": read failed";
+                    st_.error = rel + "/" + f.name + ": read failed";
                 return false;
             }
         }
@@ -1541,23 +1914,33 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         clock_gettime(CLOCK_MONOTONIC, &t1);
         st_.status = s;
         st_.ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+        if (st_.kept_paths)
+            fprintf(stderr, "funeos: scan: %s, %u kept paths, %u kept tracks, %u dropped%s%s\n", kept_first_.c_str(),
+                    st_.kept_paths, st_.kept_tracks, st_.dropped, st_.dropped ? ", first " : "",
+                    dropped_first_.c_str());
+        if (strikes_dirty_)
+            marker_.rewrite(skip_, strikes_);
         sample();
     };
-    struct stat rs;
-    if (stat(o_.root.c_str(), &rs) != 0 || !S_ISDIR(rs.st_mode) || access(o_.root.c_str(), R_OK | X_OK) != 0 ||
-        (o_.require_mount && !is_mount(o_.mount_root.empty() ? o_.root : o_.mount_root))) {
+    struct stat rs {};
+    bool up = o_.fs ? o_.fs->root(o_.root).cls == TreeErr::Ok
+                    : stat(o_.root.c_str(), &rs) == 0 && S_ISDIR(rs.st_mode) &&
+                          access(o_.root.c_str(), R_OK | X_OK) == 0 &&
+                          (!o_.require_mount || is_mount(o_.mount_root.empty() ? o_.root : o_.mount_root));
+    if (!up) {
         st_.error = o_.root + " not mounted";
         done(ScanStatus::CardOut);
         return nullptr;
     }
+    dev0_ = rs.st_dev;
     if (!mkdirs(o_.data_dir)) {
         st_.error = o_.data_dir + ": cannot create";
         done(ScanStatus::Failed);
         return nullptr;
     }
-    marker_.recover(skip_);
+    marker_.recover(skip_, strikes_);
     int loaded = -1;
-    if (o_.confirm && o_.tree_pass && !o_.partial && skip_.empty()) {
+    if (o_.confirm && o_.tree_pass && !o_.fs && !o_.partial && skip_.empty()) {
         gen0_ = card_gen();
         busy0_ = card_busy();
         if (found_ && old_)
@@ -1595,6 +1978,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     st_.partial = o_.partial;
     if (loaded < 0)
         loaded = load_old();
+    loaded_ = loaded != 0;
     if (!loaded)
         fprintf(stderr, "funeos: scan: old paths.bin unusable, parsing every file\n");
     stamp_ = new_stamp();
@@ -1610,7 +1994,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         paths_.abort();
         if (!write_failed_ && st_.error != "cancelled")
             fprintf(stderr, "funeos: scan stopped: %s\n", st_.error.c_str());
-        done(write_failed_ ? ScanStatus::Failed : ScanStatus::CardOut);
+        done(write_failed_ || struck_ ? ScanStatus::Failed : ScanStatus::CardOut);
         return nullptr;
     }
     group();
@@ -1621,7 +2005,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         if (v == kNone)
             st_.removed++;
     if (old_ && oldt_.recs.empty())
-        st_.removed = old_->tracks() > st_.reused ? old_->tracks() - st_.reused : 0;
+        st_.removed = old_->tracks() > st_.reused + st_.kept_tracks ? old_->tracks() - st_.reused - st_.kept_tracks : 0;
     if (!writing_ && unchanged()) {
         st_.unchanged = true;
         close_window(old_->head().paths_stamp, persist);
@@ -1665,6 +2049,28 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     return snap;
 }
 
+}
+
+TreeErr tree_class(int errno_value)
+{
+    switch (errno_value) {
+    case 0:
+        return TreeErr::Ok;
+    case EIO:
+    case ENODEV:
+    case ENXIO:
+    case ESTALE:
+    case EUCLEAN:
+    case EBADMSG:
+        return TreeErr::Fail;
+    case ENOENT:
+    case ENOTDIR:
+    case ELOOP:
+    case ENAMETOOLONG:
+        return TreeErr::Gone;
+    default:
+        return TreeErr::Keep;
+    }
 }
 
 bool is_mount(const std::string& root)

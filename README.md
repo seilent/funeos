@@ -108,6 +108,7 @@ Captured on the AP80.
 - Each SD card keeps its own library, queue, history and pins. With no card the lists show NO CARD
 - A card insert shows MOUNTING SD CARD until its library is loaded, a new card until its first scan ends. At power on a known card opens on the home screen
 - Rescan library shows a SCANNING page with the song count until the scan ends. Settings > Library > Rescan library. Long press it to read every file again
+- A folder that fails to read keeps its songs until it reads again
 - Format the SD card as FAT32, labeled FUNEV1, FUNER1 or FUNEAP80. Settings > Library > Format card
 - The card is checked after an unclean removal, read only until the check ends. Settings > Library > Check card
 - Lost clusters and service files left too long by a cut are repaired when the card is not in use: at power off,

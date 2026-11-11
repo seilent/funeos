@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "../core/log.h"
+#include "treefs.h"
 #include "util.h"
 
 namespace fd {
@@ -29,6 +30,14 @@ bool ends_with_ci(const char* s, const char* tail)
             return false;
     }
     return true;
+}
+
+bool fs_read(const TreeFs& fs, const std::string& path, std::vector<uint8_t>& out, size_t cap)
+{
+    TreeRes r = fs.read(path, out, cap);
+    if (r.cls == TreeErr::Gone)
+        r = fs.read(path + ".tmp", out, cap);
+    return r.cls == TreeErr::Ok && out.size() <= cap;
 }
 
 template <class T> void put(std::vector<uint8_t>& out, const T& v)
@@ -191,7 +200,7 @@ std::vector<M3uEntry> m3u_entries(const std::string& text, const std::string& di
 }
 
 PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, const std::string& root,
-                            const std::vector<std::string>& files)
+                            const std::vector<std::string>& files, const TreeFs* fs)
 {
     PlaylistSet set;
     set.stamp = s.head().paths_stamp;
@@ -225,7 +234,8 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
         if (m3u_fold(rel) == m3u_fold(kFavoritesFile))
             continue;
         std::vector<uint8_t> raw;
-        if (read_or_tmp(root + "/" + rel, raw, 1u << 20) <= 0)
+        std::string path = root + "/" + rel;
+        if (fs ? !fs_read(*fs, path, raw, 1u << 20) : read_or_tmp(path, raw, 1u << 20) <= 0)
             continue;
         Playlist pl;
         pl.source = rel;

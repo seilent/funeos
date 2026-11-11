@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "index.h"
+#include "treefs.h"
 #include "treepass.h"
 
 namespace fd {
@@ -32,6 +33,7 @@ struct ScanOptions {
     size_t raw_touched_max = 4096;
     std::string writer_mark;
     std::string mount_root;
+    const TreeFs* fs = nullptr;
 };
 
 enum class ScanStatus { Done, CardOut, Failed };
@@ -43,6 +45,7 @@ using AlbumMoves = std::vector<std::pair<uint64_t, uint64_t>>;
 struct ScanStats {
     ScanStatus status = ScanStatus::Failed;
     uint32_t tracks = 0, parsed = 0, reused = 0, removed = 0, skipped = 0, dirs = 0;
+    uint32_t kept_paths = 0, kept_tracks = 0, dropped = 0;
     bool unchanged = false, partial = false, confirmed = false, sum_written = false;
     uint32_t changed_dirs = 0;
     int64_t raw_ms = 0, raw_sync_ms = 0;

@@ -6813,8 +6813,7 @@ void App::saver_text()
         album = shot_saver_album_;
 #endif
     saver_.set_track(title, artist, album, phone_track_);
-    bool on = prefs().saver_lyrics_scene && !phone_track_ && player_ && lyrics_.track == t && !lyrics_.pending &&
-              lyrics_.timed;
+    bool on = false;
     SaverLyrKey key{lyrics_.crc, t, lyrics_.offset_ms, lyr_texts_, on, lyr_hidden_};
     if (!(key == saver_lyr_key_)) {
         saver_lyr_key_ = key;

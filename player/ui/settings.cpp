@@ -390,7 +390,6 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     row(Key::Saver, "saver", saver_mode_word(prefs_.saver_mode), false);
     if (!host)
         row(Key::ScreenLock, "lockscreen", prefs_.screen_lock ? "on" : "off", false);
-    row(Key::SaverLyricsScene, "lyrics scene", prefs_.saver_lyrics_scene ? "on" : "off", false);
     row(Key::SaverBlur, "saver blur", prefs_.saver_blur ? "on" : "off", false);
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
     if (!host)

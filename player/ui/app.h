@@ -164,7 +164,19 @@ constexpr const char* kListsNone = "now playing saved";
 
 extern std::atomic<uint32_t> g_snapshot_check_fails;
 
-enum class OpFamily : uint8_t { Home, HomeItems, Move, MoveBands, MoveLeaveBands, Np, Overlay, Hud, MoveRows, Count };
+enum class OpFamily : uint8_t {
+    Home,
+    HomeItems,
+    Move,
+    MoveBands,
+    MoveLeaveBands,
+    Np,
+    Overlay,
+    Hud,
+    MoveRows,
+    Adjust,
+    Count
+};
 
 struct OpIds {
     uint16_t first = 0, count = 0;
@@ -175,10 +187,12 @@ struct OpIds {
 };
 
 inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},  {16, 64}, {1, 15},   {16, 12}, {28, 12},
-                                                       {40, 40}, {80, 48}, {128, 32}, {160, 4}};
-inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud};
-inline constexpr OpFamily kMoveOps[] = {OpFamily::Move, OpFamily::MoveBands, OpFamily::MoveLeaveBands,
-                                        OpFamily::Np,   OpFamily::Overlay,   OpFamily::Hud, OpFamily::MoveRows};
+                                                       {40, 40}, {80, 48}, {128, 32}, {160, 4}, {164, 16}};
+inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
+                                        OpFamily::Adjust};
+inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,    OpFamily::MoveBands, OpFamily::MoveLeaveBands,
+                                        OpFamily::Np,      OpFamily::Overlay,   OpFamily::Hud,
+                                        OpFamily::MoveRows, OpFamily::Adjust};
 
 constexpr OpIds op_ids(OpFamily f) { return kOpIds[(int)f]; }
 
@@ -197,10 +211,10 @@ template <size_t N> constexpr bool op_ids_apart(const OpFamily (&fs)[N])
 static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps),
               "the op id blocks of one frame do not overlap and each fits the op cap");
 
-enum class LayerBlock : uint8_t { Home, HomeItems, Move, Overlay, Hud, Band, Saver, Tail, Count };
+enum class LayerBlock : uint8_t { Home, HomeItems, Move, Overlay, Hud, Band, Adjust, Saver, Tail, Count };
 
-inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16}, {32, 32},  {64, 16},
-                                                            {128, 32}, {160, 2}, {192, 80}, {80, 16}};
+inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16}, {128, 32},
+                                                            {160, 2},  {164, 16}, {192, 80}, {80, 16}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -222,6 +236,9 @@ static_assert(layer_in(LayerBlock::Tail, kTailToast) && layer_in(LayerBlock::Tai
 static_assert(layer_ids(LayerBlock::Hud).first == op_ids(OpFamily::Hud).first &&
                   layer_ids(LayerBlock::Hud).count == op_ids(OpFamily::Hud).count,
               "the HUD layers are the HUD op ids");
+static_assert(layer_ids(LayerBlock::Adjust).first == op_ids(OpFamily::Adjust).first &&
+                  layer_ids(LayerBlock::Adjust).count == op_ids(OpFamily::Adjust).count,
+              "the adjust layers are the adjust op ids");
 
 class App {
 public:
@@ -806,6 +823,7 @@ public:
     bool screen_hold(int64_t now) const;
     int64_t saver_line_due() const;
     void shot_saver_after(int64_t ms) { saver_after_ms_ = ms; }
+    void shot_open_adjust(int64_t now) { open_adjust(Adj::Balance, now); }
     void shot_np_return_after(int64_t ms) { np_return_ms_ = ms; }
     void shot_show_saver(int64_t now) { show_saver(now, (uint32_t)now); }
     void shot_saver_pin(int scene) { saver_.pin_next(scene); }
@@ -1825,7 +1843,7 @@ private:
     void saver_np_draw(Canvas& c, const Frame& f);
     void vol_prep(int64_t now);
     bool vol_track(int64_t now);
-    void hud_page(Frame& f, const char* label);
+    void hud_page(Frame& f, const char* label, uint16_t first);
     int64_t wake_end() const;
     void wake_land();
     bool wake_input(const Event& e);

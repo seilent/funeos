@@ -7755,9 +7755,8 @@ void App::vol_prep(int64_t now)
     vol_retry_ = !vol_.prepared(pct, artist, title, faces);
 }
 
-void App::hud_page(Frame& f, const char* label)
+void App::hud_page(Frame& f, const char* label, uint16_t first)
 {
-    uint16_t first = op_ids(OpFamily::Hud).first;
     f.reset(tok::color_black, label, phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);
     if (Op* o = f.add(OpKind::Quad, first)) {
         o->layer = first;
@@ -7775,8 +7774,9 @@ bool App::vol_track(int64_t now)
     return vol_.set_track(phone_track_ ? phone_view_.playing() : player_->playing(), artist, title, now);
 }
 
-static_assert(2 + std::max<int>(VolumeHud::kParts, AdjustHud::kAdjParts) <= op_ids(OpFamily::Hud).count,
-              "the overlay parts fit the hud op ids");
+static_assert(2 + VolumeHud::kParts <= op_ids(OpFamily::Hud).count, "the volume overlay parts fit the hud op ids");
+static_assert(2 + AdjustHud::kAdjParts <= op_ids(OpFamily::Adjust).count,
+              "the adjust overlay parts fit the adjust op ids");
 
 void App::vol_frame(Frame& f, int64_t now, bool track)
 {
@@ -7784,7 +7784,7 @@ void App::vol_frame(Frame& f, int64_t now, bool track)
         vol_track(now);
     vol_.tilt_frame(now);
     vol_.step(fonts_, glyphs_, now);
-    hud_page(f, "vol");
+    hud_page(f, "vol", op_ids(OpFamily::Hud).first);
     vol_.ops(f, now, op_ids(OpFamily::Hud).first);
     vol_.drawn(now);
 }
@@ -7792,13 +7792,13 @@ void App::vol_frame(Frame& f, int64_t now, bool track)
 void App::adjust_frame(Frame& f, int64_t now)
 {
     adj_hud_.step(fonts_, glyphs_);
-    hud_page(f, "adjust");
-    adj_hud_.ops(f, now, op_ids(OpFamily::Hud).first);
+    hud_page(f, "adjust", op_ids(OpFamily::Adjust).first);
+    adj_hud_.ops(f, now, op_ids(OpFamily::Adjust).first);
 }
 
 bool App::HudSrc::layer(uint16_t id, LayerRef& r) const
 {
-    uint16_t first = op_ids(OpFamily::Hud).first;
+    uint16_t first = op_ids(adjust ? OpFamily::Adjust : OpFamily::Hud).first;
     if (id == first) {
         r.s = const_cast<App*>(app)->layer_[0].surface();
         r.fmt = LayerFmt::Opaque;
@@ -20289,6 +20289,8 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
         return &app.over_src_;
     if (layer_in(LayerBlock::Tail, id))
         return &app.toast_src_;
+    if (layer_in(LayerBlock::Hud, id) || layer_in(LayerBlock::Adjust, id))
+        return &ops;
     return layer_in(LayerBlock::Saver, id) ? &app.saver_src_ : nullptr;
 }
 
@@ -20764,7 +20766,7 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
 {
     shows_++;
     o.seq = frame_seq_;
-    o.cpu = nav_on() && !stack_.empty();
+    o.cpu = o.cpu || (nav_on() && !stack_.empty());
 #ifndef FD_ALSA
     if (shot_show_)
         shot_show_(f, AppSrc(*this, ops), o.cpu);
@@ -28216,22 +28218,25 @@ void App::adjust_ops(int64_t now, Presenter& p)
     bool toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
     if (over_dirty_ || toast || adj_hud_.moving(now)) {
         fonts_.begin_frame(-1);
-        p.begin_full();
         adjust_frame(over_fr_, now);
-        {
-            Canvas c(p.draw_target());
-            HudSrc src = hud_src(true);
-            cpu_ok_ = frame_draw(over_fr_, c, src, backend_.scratch());
-        }
-        toast_drawn_ = toast_.visible(now);
-        if (toast_drawn_) {
-            Canvas c(p.draw_target());
-            toast_.draw(c, fonts_, now);
+        bool drawn = toast_.visible(now);
+        over_fr_.flags |= kFrameFull;
+        over_fr_.damage = kScreen;
+        FrameHooks h;
+        ShowOpts o;
+        o.cpu = drawn;
+        fd::Shown shown = show(over_fr_, hud_src(true), p, now, h, o);
+        if (shown != fd::Shown::Held)
+            toast_drawn_ = drawn;
+        if (shown == fd::Shown::Cpu) {
+            if (drawn) {
+                Canvas c(p.draw_target());
+                toast_.draw(c, fonts_, now);
+            }
+            p.present(kScreen);
         }
         fonts_.begin_frame(kGlyphCap);
-        p.present(kScreen);
-        backend_.direct(kScreen);
-        over_dirty_ = false;
+        over_dirty_ = shown == fd::Shown::Held;
     }
 }
 
@@ -28250,32 +28255,40 @@ void App::vol_ops(int64_t now, Presenter& p)
     if (vol_track(now))
         over_dirty_ = true;
     bool toast = mini_ && (toast_.moving(now) || toast_drawn_ != toast_.visible(now) || mini_press_.stale(now));
-    if (over_dirty_ || vol_.moving(now) || toast) {
-        fonts_.begin_frame(-1);
-        p.begin_full();
-        if (mini_) {
-            layer0_gen_++;
-            Canvas(layer_[0].surface()).fill(kScreen, tok::color_black);
-        }
+    if (!(over_dirty_ || vol_.moving(now) || toast))
+        return;
+    fonts_.begin_frame(-1);
+    if (!mini_) {
         vol_frame(over_fr_, now, false);
-        {
-            Canvas c(p.draw_target());
-            HudSrc src = hud_src(false);
-            cpu_ok_ = frame_draw(over_fr_, c, src, backend_.scratch());
-        }
-        if (mini_) {
-            mini_caption(p.draw_target(), now);
-            toast_drawn_ = toast_.visible(now);
-            if (toast_drawn_) {
-                Canvas c(p.draw_target());
-                toast_.draw(c, fonts_, now);
-            }
-        }
+        over_fr_.flags |= kFrameFull;
+        over_fr_.damage = kScreen;
+        FrameHooks h;
+        fd::Shown shown = show(over_fr_, hud_src(false), p, now, h);
+        if (shown == fd::Shown::Cpu)
+            p.present(kScreen);
         fonts_.begin_frame(kGlyphCap);
-        p.present(kScreen);
-        backend_.direct(kScreen);
-        over_dirty_ = false;
+        over_dirty_ = shown == fd::Shown::Held;
+        return;
     }
+    p.begin_full();
+    layer0_gen_++;
+    Canvas(layer_[0].surface()).fill(kScreen, tok::color_black);
+    vol_frame(over_fr_, now, false);
+    {
+        Canvas c(p.draw_target());
+        HudSrc src = hud_src(false);
+        cpu_ok_ = frame_draw(over_fr_, c, src, backend_.scratch());
+    }
+    mini_caption(p.draw_target(), now);
+    toast_drawn_ = toast_.visible(now);
+    if (toast_drawn_) {
+        Canvas c(p.draw_target());
+        toast_.draw(c, fonts_, now);
+    }
+    fonts_.begin_frame(kGlyphCap);
+    p.present(kScreen);
+    backend_.direct(kScreen);
+    over_dirty_ = false;
 }
 
 void App::draw_overlay(int64_t now, Presenter& p)

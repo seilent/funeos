@@ -46,7 +46,7 @@ public:
         return (rows_.player && (rows_.player->slots() != slots_ || rows_.player->origin() != origin_)) ||
                (rows_.favs && rows_.favs->rev() != fav_rev_);
     }
-    void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
@@ -55,7 +55,7 @@ public:
     const Playlist* focused() const;
 
 protected:
-    void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
+    void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
     Rect content_rect() const override;
 
 private:
@@ -85,7 +85,7 @@ public:
     bool writable() const { return writable_; }
     int rows() const { return rows_.count(); }
     void set_player(const Player* p) { rows_.player = p; }
-    void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
@@ -93,7 +93,7 @@ public:
     bool row_target(uint32_t& row, uint32_t& track) const;
 
 protected:
-    void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
+    void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
     Rect content_rect() const override;
 
 private:
@@ -150,7 +150,7 @@ public:
         panes_[1].invalidate();
         dirty_ = true;
     }
-    void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     void set_bottom(fx b) override
@@ -190,7 +190,7 @@ public:
     }
 
 protected:
-    void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
+    void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
     Rect content_rect() const override;
     Thumb thumb(int64_t now) override { return motion_.thumb(from_thumb_, DetailPage::thumb(now), now); }
 

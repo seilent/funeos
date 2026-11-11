@@ -4502,20 +4502,20 @@ const char* App::page_name() const
     return "?";
 }
 
-void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus)
+void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
     Scope scope(page_fit(id), "render_page");
     pivot_book(id, now);
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
-        hub_at(id).render(c, now, bare, hide_focus);
+        hub_at(id).render(c, now, bare, hide_focus, covered);
         break;
     case PageId::Artist:
-        artist_.render(c, now, bare, hide_focus);
+        artist_.render(c, now, bare, hide_focus, covered);
         break;
     case PageId::Album:
-        album_.render(c, now, bare, hide_focus);
+        album_.render(c, now, bare, hide_focus, covered);
         break;
     case PageId::AlbumCol:
         albcol_.render(c, now, bare, hide_focus);
@@ -4524,16 +4524,16 @@ void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_fo
         np_.render(c, now, hide_focus);
         break;
     case PageId::Queue:
-        queue_.render(c, now, bare, hide_focus);
+        queue_.render(c, now, bare, hide_focus, covered);
         break;
     case PageId::Settings:
         settings_.render(c, now, bare, hide_focus);
         break;
     case PageId::Playlists:
-        playlists_.render(c, now, bare, hide_focus);
+        playlists_.render(c, now, bare, hide_focus, covered);
         break;
     case PageId::History:
-        history_.render(c, now, bare, hide_focus);
+        history_.render(c, now, bare, hide_focus, covered);
         break;
     case PageId::Eq:
         eq_.render(c, now, bare, hide_focus);
@@ -4545,7 +4545,7 @@ void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_fo
         usb_dac_page_.render(c, now, bare, hide_focus);
         break;
     case PageId::List:
-        list_page_.render(c, now, bare, hide_focus);
+        list_page_.render(c, now, bare, hide_focus, covered);
         break;
     case PageId::CompanionPair:
         pair_page_.render(c, now, bare, hide_focus);
@@ -5403,7 +5403,7 @@ void App::np_under_sheet(int64_t now)
     fonts_.begin_frame(-1);
     layer0_gen_++;
     Canvas c(layer_[0].surface());
-    render_page(PageId::Np, c, now, false, true);
+    render_page(PageId::Np, c, now, false, false, over_ == Over::Sheet);
     fonts_.begin_frame(kGlyphCap);
     over_dirty_ = true;
 }
@@ -5951,16 +5951,17 @@ int App::home_hit(const Event& in) const
     return -1;
 }
 
-void App::snapshot_page(int64_t now, bool hide_focus, bool chrome)
+void App::snapshot_page(int64_t now, bool hide_focus, bool covered, bool chrome)
 {
     snapshots_++;
     snap_hide_ = hide_focus;
+    snap_covered_ = covered;
     snap_chrome_ = chrome;
     Owed o(fonts_, snap_owed_);
     snapshot_state(now);
     prof::Scope pl(prof::Layer0);
     layer0_gen_++;
-    render_snapshot(layer_[0].surface(), now, hide_focus, chrome);
+    render_snapshot(layer_[0].surface(), now, hide_focus, covered, chrome);
 }
 
 void App::snapshot_state(int64_t now)
@@ -5971,7 +5972,7 @@ void App::snapshot_state(int64_t now)
         ensure_sprites(now);
 }
 
-void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool chrome, bool under)
+void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool covered, bool chrome, bool under)
 {
     fonts_.begin_frame(-1);
     Canvas c(dst);
@@ -6002,7 +6003,7 @@ void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool
         return;
     }
     if (!stack_.empty()) {
-        render_page(top(), c, now, false, hide_focus);
+        render_page(top(), c, now, false, hide_focus, covered);
     } else if (qp_front_) {
         render_front(c, now, hide_focus);
     } else {
@@ -6015,9 +6016,9 @@ void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool
         draw_nav(c, now);
 }
 
-void App::shot_snapshot(const Surface& dst, int64_t now, bool hide)
+void App::shot_snapshot(const Surface& dst, int64_t now, bool hide, bool covered)
 {
-    render_snapshot(dst, now, hide, true);
+    render_snapshot(dst, now, hide, covered, true);
     fonts_.begin_frame(kGlyphCap);
 }
 
@@ -6028,7 +6029,7 @@ void App::snapshot_lift_end(int64_t now)
         q->land_rows();
     Scroll held = *lift_;
     lift_->drop(now, 0, Curve::EaseIn);
-    snapshot_page(now, snap_hide_);
+    snapshot_page(now, snap_hide_, snap_covered_);
     fonts_.begin_frame(kGlyphCap);
     *lift_ = held;
 }
@@ -6088,7 +6089,8 @@ void App::begin_overlay(Over k, int64_t now)
     menu_.set_kept(kept, capped, room);
     lifting_ = lift_owed_ = false;
     lift_band_ = {};
-    snapshot_page(now, k == Over::Dialog || k == Over::Guard || (k == Over::Sheet && (sheet_.value || rows_open())));
+    snapshot_page(now, k == Over::Dialog || k == Over::Guard,
+                  k == Over::Sheet || k == Over::Dialog || k == Over::Guard || k == Over::Keyboard);
 }
 
 void App::lift_opener(int64_t now)
@@ -7716,7 +7718,7 @@ void App::show_saver(int64_t now, uint32_t seed)
     cancel_touch();
     reset_presses();
     strip_.drop();
-    snapshot_page(now, false, false);
+    snapshot_page(now, false, false, false);
     fonts_.begin_frame(kGlyphCap);
     saver_text();
     saver_ground_feed(true);
@@ -7872,7 +7874,7 @@ void App::hide_saver(int64_t now, Hide h)
     if (pair_due_)
         pair_lit_ = now;
     if (h == Hide::Fade)
-        snapshot_page(now, false, false);
+        snapshot_page(now, false, false, false);
     if (h == Hide::Land) {
         np_src_ = 0;
         full_redraw();
@@ -8837,7 +8839,7 @@ void App::render_page_under(int64_t now)
     {
         prof::Scope pl(prof::Layer0);
         layer0_gen_++;
-        render_snapshot(layer_[0].surface(), now, false, true, true);
+        render_snapshot(layer_[0].surface(), now, false, false, true, true);
     }
     fonts_.begin_frame(kGlyphCap);
     lock_under_ = false;
@@ -10807,7 +10809,9 @@ void App::rescan_tick(int64_t now)
                 settings_.set_info(settings_info(), now);
                 full_redraw();
                 if (over_ != Over::None) {
-                    snapshot_page(now, over_ == Over::Dialog || over_ == Over::Guard);
+                    snapshot_page(now, over_ == Over::Dialog || over_ == Over::Guard,
+                                  over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard ||
+                                      over_ == Over::Keyboard);
                     over_dirty_ = true;
                 }
             }
@@ -11931,7 +11935,7 @@ void App::albcol_pick_letter(int section, int64_t now)
         jump_pick_ = section;
         return;
     }
-    snapshot_page(now, false);
+    snapshot_page(now, false, false);
 }
 
 void App::albcol_settle()
@@ -12015,7 +12019,7 @@ void App::close_overlay(int64_t now)
         lifting_ = lift_owed_ = lift_->moving();
     }
     if (back_ms_ < 0 && (over_ == Over::Dialog || over_ == Over::Guard || (over_ == Over::Keyboard && !lift_owed_)))
-        snapshot_page(now, false);
+        snapshot_page(now, false, false);
 }
 
 bool App::overlay_settle(int64_t now)
@@ -12056,7 +12060,7 @@ void App::overlay_land(int64_t now)
     if (lifting_ && lift_ && !over_closing_) {
         lift_->grab(now);
         lifting_ = false;
-        snapshot_page(now, sheet_.value || rows_open());
+        snapshot_page(now, false, over_ == Over::Sheet);
         fonts_.begin_frame(kGlyphCap);
     }
     bool closing = over_closing_;
@@ -12629,7 +12633,7 @@ void App::accept_menu(int64_t now)
             return;
         }
         run_sheet_verb(verb, now);
-        snapshot_page(now, false);
+        snapshot_page(now, false, true);
     }
     close_overlay(now);
 }
@@ -12896,7 +12900,7 @@ void App::open_picker(int64_t now)
 
 void App::run_pick(int i, int64_t now)
 {
-    snapshot_page(now, false);
+    snapshot_page(now, false, true);
     if (i < 0 || i >= (int)pick_sources_.size() || sheet_.tracks.empty() || !card_writable(now))
         return;
     std::vector<uint32_t> tracks = sheet_.tracks;
@@ -13668,7 +13672,7 @@ void App::open_adjust(Adj k, int64_t now)
     over_closing_ = over_moving_ = false;
     over_start_ = now;
     motion_begin(now);
-    snapshot_page(now, false);
+    snapshot_page(now, false, false);
     std::string l1, l2;
     std::vector<AdjustHud::Col> c = adjust_cols(l1, l2);
     adj_hud_.open(now, std::move(c), l1, l2);
@@ -16193,7 +16197,7 @@ void App::fonts_ready()
     } else if (snap_owed_ && over_ == Over::None && phase_ == Phase::NpEnter && leave_here()) {
         leave_whole(leave_.at);
     } else if (snap_owed_ && (over_ != Over::None || phase_ == Phase::NpEnter || phase_ == Phase::NpExit)) {
-        snapshot_page(now_, snap_hide_, snap_chrome_);
+        snapshot_page(now_, snap_hide_, snap_covered_, snap_chrome_);
         fonts_.begin_frame(kGlyphCap);
     }
     if (move_.live() && mv_.leave_owed && !mv_.swapped)
@@ -17683,7 +17687,7 @@ void App::open_now_playing(int64_t now)
 #ifdef FD_BOARD_A105
         int64_t r0 = prof::mono_ns();
 #endif
-        snapshot_page(now, false, false);
+        snapshot_page(now, false, false, false);
 #ifdef FD_BOARD_A105
         leave_ns = prof::mono_ns() - r0;
 #endif
@@ -17858,7 +17862,7 @@ void App::open_volume(int64_t now)
         status_volume_ = -1;
         over_closing_ = false;
         over_start_ = now;
-        snapshot_page(now, false);
+        snapshot_page(now, false, false);
         behind_ = -1;
         behind_again_ = false;
         behind_sec_ = np_sec();
@@ -17935,7 +17939,7 @@ void App::copy_page(const Surface& shown, int64_t now)
     if (snap_check_) {
         ref = std::make_unique<Buffer>();
         copy_surface(layer_[0].surface(), ref->surface());
-        render_snapshot(ref->surface(), now, false, true);
+        render_snapshot(ref->surface(), now, false, false, true);
     }
     {
         prof::Scope pl(prof::Layer0);
@@ -17943,7 +17947,7 @@ void App::copy_page(const Surface& shown, int64_t now)
         copy_surface(shown, layer_[0].surface());
     }
     snap_copies_++;
-    snap_owed_ = snap_hide_ = false;
+    snap_owed_ = snap_hide_ = snap_covered_ = false;
     snap_chrome_ = true;
     uint32_t n = ref ? surface_diff(layer_[0].surface(), ref->surface()) : 0;
     if (n) {
@@ -17969,7 +17973,7 @@ void App::open_pulldown(int64_t now)
     if (shown.px)
         copy_page(shown, now);
     else
-        snapshot_page(now, false);
+        snapshot_page(now, false, false);
     if (leave_.on && leave_here()) {
         leave_restart();
         leave_.whole = leave_.pd = true;
@@ -18354,7 +18358,7 @@ void App::wake(int64_t now)
     if (over_ != Over::None) {
         over_dirty_ = true;
         if (lock_shown_)
-            snapshot_page(now, false);
+            snapshot_page(now, false, false);
     }
     log_info("funeos: screen on at %lld\n", (long long)now);
 }
@@ -20213,7 +20217,7 @@ void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole,
         hide_row_word(id, id == mv_.hide_page ? mv_.hide_row : -1);
         if (prep && hub_page(id))
             hub_at(id).pane().set_glow_off(true);
-        render_page(id, c, now_, bare, false);
+        render_page(id, c, now_, bare, false, false);
         if (prep && hub_page(id))
             hub_at(id).pane().set_glow_off(false);
         hide_row_word(id, -1);
@@ -22795,7 +22799,7 @@ bool App::np_slice(int64_t at, bool all)
     int64_t r0 = prof::mono_ns();
 #endif
     if (home) {
-        render_snapshot(layer_[0].surface(), move_.t0(), false, false);
+        render_snapshot(layer_[0].surface(), move_.t0(), false, false, false);
         m.np_slice = m.np_slices;
     } else {
         int n = rest ? m.np_slices - m.np_slice : std::min(m.np_per, m.np_slices - m.np_slice);
@@ -22876,7 +22880,7 @@ void App::np_band(int y0, int y1)
     c.set_bound(band);
     c.set_clip(band);
     if (move_.kind() == MoveKind::T8) {
-        render_page(m.to, c, move_.t0(), false, false);
+        render_page(m.to, c, move_.t0(), false, false, false);
         return;
     }
     NpParts q;
@@ -23209,7 +23213,7 @@ Rect App::draw_page(int64_t now, Presenter& p)
     if (page_full_) {
         if (hub_page(top()))
             hub_at(top()).step(now);
-        render_page(top(), c, now, false, false);
+        render_page(top(), c, now, false, false, false);
         page_rows_rest(top(), now);
         page_full_ = false;
         return kScreen;
@@ -23945,7 +23949,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         if (lifting_ && lift_) {
             lifting_ = lift_->step(now) && lift_->moving();
             if (!over_closing_) {
-                snapshot_page(now, sheet_.value || rows_open());
+                snapshot_page(now, false, over_ == Over::Sheet);
                 fonts_.begin_frame(kGlyphCap);
             }
         }

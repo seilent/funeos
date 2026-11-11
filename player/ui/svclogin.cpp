@@ -250,7 +250,7 @@ Rect SvcLoginPage::qr_box() const
     return {x0, top, x0 + side, top + side};
 }
 
-void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 {
     (void)hide_focus;
     Rect clip{px(tok::hubEdge), px(tok::page_contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
@@ -289,7 +289,7 @@ void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     }
 }
 
-void SvcLoginPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
+void SvcLoginPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
     retry_ = false;
     c.set_clip(kScreen);
@@ -301,7 +301,7 @@ void SvcLoginPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
                      alpha256(role::listCount.alpha)))
         retry_ = true;
     c.set_clip(content_rect());
-    draw_content(c, now, hide_focus);
+    draw_content(c, now, hide_focus, covered);
     c.set_clip(kScreen);
     drawn_left_ = svc_login_left(login_, now);
     drawn_shown_ = shown(now);

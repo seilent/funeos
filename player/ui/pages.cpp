@@ -140,7 +140,7 @@ const Playlist* PlaylistsPage::focused() const
 
 Rect PlaylistsPage::content_rect() const { return {0, px(tok::queueRowsTop), kPortraitW, px(content_bottom())}; }
 
-void PlaylistsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+void PlaylistsPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
     page_ground(c, content_rect());
     if (!status_.empty()) {
@@ -151,7 +151,7 @@ void PlaylistsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim);
         if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, !hide_focus && r == list_.focus_row(),
-                           list_.glow(r, now), now, !hide_focus))
+                           list_.glow(r, now), now, !hide_focus && !covered))
             retry_ = true;
     }
 }
@@ -165,7 +165,7 @@ void PlaylistsPage::draw_count(Canvas& c)
         retry_ = true;
 }
 
-void PlaylistsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
+void PlaylistsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
     retry_ = false;
     c.set_clip(kScreen);
@@ -174,7 +174,7 @@ void PlaylistsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         retry_ = true;
     draw_count(c);
     c.set_clip(content_rect());
-    draw_content(c, now, hide_focus);
+    draw_content(c, now, hide_focus, covered);
     paint_thumb(c, now);
     c.set_clip(kScreen);
     drawn_off_ = list_.offset();
@@ -292,7 +292,7 @@ bool ListPage::row_target(uint32_t& row, uint32_t& track) const
 
 Rect ListPage::content_rect() const { return {0, px(tok::queueRowsTop), kPortraitW, px(content_bottom())}; }
 
-void ListPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+void ListPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
     page_ground(c, content_rect());
     if (rows_.count() == 0) {
@@ -303,7 +303,8 @@ void ListPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.glow(r, now), now, !hide_focus))
+        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.glow(r, now), now,
+                           !hide_focus && !covered))
             retry_ = true;
     }
 }
@@ -317,7 +318,7 @@ void ListPage::draw_count(Canvas& c)
         retry_ = true;
 }
 
-void ListPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
+void ListPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
     retry_ = false;
     c.set_clip(kScreen);
@@ -326,7 +327,7 @@ void ListPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         retry_ = true;
     draw_count(c);
     c.set_clip(content_rect());
-    draw_content(c, now, hide_focus);
+    draw_content(c, now, hide_focus, covered);
     paint_thumb(c, now);
     c.set_clip(kScreen);
     drawn_off_ = list_.offset();
@@ -556,7 +557,7 @@ void HistoryPage::leave(int64_t now)
     Canvas sc(motion_.out());
     sc.set_clip(content_rect());
     fonts_.begin_frame(-1);
-    draw_content(sc, now, false);
+    draw_content(sc, now, false, false);
     fonts_.begin_frame(kGlyphCap);
     from_pivot_ = pivot_;
     from_thumb_ = thumb(now);
@@ -626,7 +627,7 @@ void HistoryPage::draw_motion(Canvas& c, int64_t now)
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
         fonts_.begin_frame(-1);
-        draw_content(sc, now, false);
+        draw_content(sc, now, false, false);
         fonts_.begin_frame(kGlyphCap);
         motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
@@ -644,7 +645,7 @@ void HistoryPage::draw_motion(Canvas& c, int64_t now)
 
 Rect HistoryPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
 
-void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
     page_ground(c, content_rect());
     ListView& p = pane();
@@ -662,12 +663,12 @@ void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
         fx a = p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
         if (!draw_list_row(c, fonts_, &glyphs_, p.slot(r), top, a, false, p.glow(r, now), now,
-                           !hide_focus))
+                           !hide_focus && !covered))
             retry_ = true;
     }
 }
 
-void HistoryPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
+void HistoryPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
     retry_ = false;
     c.set_clip(kScreen);
@@ -681,7 +682,7 @@ void HistoryPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     if (motion_.active(now))
         draw_motion(c, now);
     else
-        draw_content(c, now, hide_focus);
+        draw_content(c, now, hide_focus, covered);
     paint_thumb(c, now);
     c.set_clip(kScreen);
     drawn_off_ = pane().offset();

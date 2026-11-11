@@ -206,7 +206,7 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
         retry_ = true;
 }
 
-void AppsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+void AppsPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 {
     (void)hide_focus;
     page_ground(c, content_rect());
@@ -220,7 +220,7 @@ void AppsPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     }
 }
 
-void AppsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
+void AppsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
     retry_ = false;
     c.set_clip(kScreen);
@@ -228,7 +228,7 @@ void AppsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(content_rect());
-    draw_content(c, now, hide_focus);
+    draw_content(c, now, hide_focus, covered);
     paint_thumb(c, now);
     drawn_off_ = list_.offset();
     c.set_clip(kScreen);

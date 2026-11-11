@@ -153,10 +153,13 @@ Rect DetailPage::update(Canvas& c, int64_t now)
             held_add(rows_owed_, thumb_column(t, thumb_).intersect(body));
         retry_ = false;
         Rect keep = c.clip();
-        c.set_clip(area);
-        c.fill(area, tok::color_bg);
-        draw_content(c, now, false);
-        draw_thumb(c, t);
+        for (const Rect& area : rows_owed_) {
+            c.set_clip(area);
+            c.fill(area, tok::color_bg);
+            draw_content(c, now, false, false);
+            draw_thumb(c, t);
+            drawn = drawn.unite(area);
+        }
         c.set_clip(keep);
         thumb_ = t;
         drawn_at_ = now;
@@ -339,7 +342,7 @@ void ArtistPage::leave(int64_t now)
     sc.set_clip(area);
     sc.fill(area, tok::color_bg);
     fonts_.begin_frame(-1);
-    draw_content(sc, now, false);
+    draw_content(sc, now, false, false);
     fonts_.begin_frame(kGlyphCap);
     from_pivot_ = pivot_;
     from_thumb_ = thumb(now);
@@ -400,7 +403,7 @@ void ArtistPage::draw_motion(Canvas& c, int64_t now)
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
         fonts_.begin_frame(-1);
-        draw_content(sc, now, false);
+        draw_content(sc, now, false, false);
         fonts_.begin_frame(kGlyphCap);
         motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
@@ -478,7 +481,7 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     }
 }
 
-void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
     ListView& p = pane();
     int n = p.model() ? p.model()->count() : 0;
@@ -502,7 +505,7 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
             fx a = on_rings_ ? tok::type_listPrimary_alphaDim
                              : p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
             if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, false, p.glow(r, now), now,
-                               focus_shown))
+                               focus_shown && !covered))
                 retry_ = true;
         }
     }
@@ -516,7 +519,7 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
         tiles_.keep(&p, "artist albums", now, p.offset(), !p.moving());
 }
 
-void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
+void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
     retry_ = false;
     c.set_clip(kScreen);
@@ -539,7 +542,7 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     if (motion_.active(now))
         draw_motion(c, now);
     else
-        draw_content(c, now, hide_focus);
+        draw_content(c, now, hide_focus, covered);
     paint_thumb(c, now);
     c.set_clip(kScreen);
     drawn_off_ = pane().offset();
@@ -965,7 +968,7 @@ void AlbumPage::draw_art(Canvas& c)
 
 bool AlbumPage::header_hit(fx x, fx y) const { return album_header_hit(fonts_, x, y, kAlbum.header_right); }
 
-void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
     if (!bare_ && !draw_album_header(c, fonts_, kAlbum.header_right))
         retry_ = true;
@@ -979,19 +982,20 @@ void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.glow(r, now), now, !hide_focus))
+        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.glow(r, now), now,
+                           !hide_focus && !covered))
             retry_ = true;
     }
     c.set_clip(keep);
 }
 
-void AlbumPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
+void AlbumPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
     retry_ = false;
     c.set_clip(kScreen);
     c.ground(kScreen, tok::color_bg);
     bare_ = bare;
-    draw_content(c, now, hide_focus);
+    draw_content(c, now, hide_focus, covered);
     bare_ = false;
     paint_thumb(c, now);
     c.set_clip(kScreen);
@@ -1130,7 +1134,7 @@ void QueuePage::sync(int64_t now)
 
 Rect QueuePage::content_rect() const { return {0, px(tok::queueRowsTop), kPortraitW, px(content_bottom())}; }
 
-void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
     page_ground(c, content_rect());
     int n = rows_.count();
@@ -1146,7 +1150,8 @@ void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.glow(r, now), now, !hide_focus))
+        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.glow(r, now), now,
+                           !hide_focus && !covered))
             retry_ = true;
     }
 }
@@ -1160,7 +1165,7 @@ void QueuePage::draw_count(Canvas& c)
         retry_ = true;
 }
 
-void QueuePage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
+void QueuePage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
     retry_ = false;
     c.set_clip(kScreen);
@@ -1169,7 +1174,7 @@ void QueuePage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         retry_ = true;
     draw_count(c);
     c.set_clip(content_rect());
-    draw_content(c, now, hide_focus);
+    draw_content(c, now, hide_focus, covered);
     paint_thumb(c, now);
     c.set_clip(kScreen);
     drawn_off_ = list_.offset();

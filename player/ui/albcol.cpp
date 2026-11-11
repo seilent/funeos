@@ -268,7 +268,7 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
             retry_ = true;
 }
 
-void AlbumColPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+void AlbumColPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 {
     ListView& p = list_;
     int n = rows_.count();
@@ -295,7 +295,7 @@ void AlbumColPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     tiles_.keep(&p, "albcol", now, p.offset(), !p.moving());
 }
 
-void AlbumColPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
+void AlbumColPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
     retry_ = false;
     c.set_clip(kScreen);
@@ -303,7 +303,7 @@ void AlbumColPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     if (!bare && !draw_album_header(c, fonts_))
         retry_ = true;
     c.set_clip(content_rect());
-    draw_content(c, now, hide_focus);
+    draw_content(c, now, hide_focus, covered);
     c.set_clip(kScreen);
     paint_thumb(c, now);
     c.set_clip(kScreen);

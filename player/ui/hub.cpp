@@ -1033,7 +1033,7 @@ void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& ra
     }
 }
 
-void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
+void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
     Rect area{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())};
     Rect edge{0, area.y0 - px(tok::focus_border), kPortraitW, px(content_bottom())};
@@ -1088,7 +1088,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
                                     row.bold ? pane.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
                                              : pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
                                     !hide_focus && r == pane.focus_row(), pane.glow(r, now),
-                                    now, !hide_focus))
+                                    now, !hide_focus && !covered))
                 retry_ = true;
             if (!grid && row.kind == Row::Item && row.thumbs)
                 draw_row_thumbs(c, row, px64(top), now, thumb_rank, pane.press_draw(r, 0, now));
@@ -1229,7 +1229,7 @@ void Hub::leave(int64_t now)
     Rect area{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())};
     sc.set_clip(area);
     fonts_.begin_frame(-1);
-    draw_content(sc, now, false);
+    draw_content(sc, now, false, false);
     fonts_.begin_frame(kGlyphCap);
     from_pivot_ = pivot_;
     from_thumb_ = thumb(now);
@@ -1289,7 +1289,7 @@ void Hub::draw_motion(Canvas& c, int64_t now)
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
         fonts_.begin_frame(-1);
-        draw_content(sc, now, false);
+        draw_content(sc, now, false, false);
         fonts_.begin_frame(kGlyphCap);
         motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
@@ -1315,7 +1315,7 @@ Thumb Hub::thumb(int64_t now)
     return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
 }
 
-void Hub::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
+void Hub::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
     retry_ = false;
     c.set_clip(kScreen);
@@ -1327,7 +1327,7 @@ void Hub::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     if (motion_.active(now))
         draw_motion(c, now);
     else
-        draw_content(c, now, hide_focus);
+        draw_content(c, now, hide_focus, covered);
     thumb_ = thumb(now);
     draw_thumb(c, thumb_);
     drawn_off_ = panes_[pivot_].offset();
@@ -1352,10 +1352,13 @@ Rect Hub::update(Canvas& c, int64_t now)
     Rect area = content ? Rect{0, px(tok::page_contentTop) - px(tok::focus_border), kPortraitW, px(content_bottom())}
                         : thumb_column(t, thumb_);
     retry_ = false;
-    Rect keep = c.clip();
-    c.set_clip(area.intersect(keep));
-    draw_content(c, now, false);
-    draw_thumb(c, t);
+    Rect keep = c.clip(), area{};
+    for (const Rect& r : rows_owed_) {
+        c.set_clip(r.intersect(keep));
+        draw_content(c, now, false, false);
+        draw_thumb(c, t);
+        area = area.unite(r);
+    }
     c.set_clip(keep);
     thumb_ = t;
     drawn_at_ = now;

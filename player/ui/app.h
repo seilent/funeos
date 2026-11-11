@@ -479,10 +479,12 @@ public:
     bool fonts_busy() const { return off_ || animating(false); }
     void fonts_ui(int64_t now);
     bool copy_hold() const;
-    void shot_snapshot(const Surface& dst, int64_t now, bool hide);
+    void shot_snapshot(const Surface& dst, int64_t now, bool hide, bool covered);
     int lift_page_dy() const;
     void shot_page_owed() { snap_owed_ = true; }
     uint32_t snapshots() const { return snapshots_; }
+    bool snap_hidden() const { return snap_hide_; }
+    bool snap_covered() const { return snap_covered_; }
     uint32_t behind_passes() const { return behind_passes_; }
     uint32_t behind_rows() const { return behind_rows_; }
     static constexpr uint16_t kMovePivRow = 1, kMoveLeaveGround = 2, kMoveGround = 3, kMoveLeave = 4,
@@ -1292,7 +1294,9 @@ private:
                      int peek_a = -1, bool ground = true, int ring_a = -1, Rect walk = {});
     Rect draw_home(int64_t now, Presenter& p);
     Rect draw_page(int64_t now, Presenter& p);
-    void render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus);
+    const HeldRows* page_rows(PageId id) const;
+    void page_rows_rest(PageId id, int64_t now);
+    void render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered);
     Rect update_page(PageId id, Canvas& c, int64_t now);
     bool page_animating(PageId id, int64_t now, bool pan = true) const;
     const ThumbFade* page_fade(PageId id) const;
@@ -1887,10 +1891,11 @@ private:
     void words_free(uint32_t move);
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw();
-    void snapshot_page(int64_t now, bool hide_focus, bool chrome = true);
+    void snapshot_page(int64_t now, bool hide_focus, bool covered, bool chrome = true);
     void snapshot_lift_end(int64_t now);
     void snapshot_state(int64_t now);
-    void render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool chrome, bool under = false);
+    void render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool covered, bool chrome,
+                         bool under = false);
     bool open_copy() const;
     void copy_page(const Surface& shown, int64_t now);
     struct DrawMarks;
@@ -2454,7 +2459,7 @@ private:
     int64_t touch_at_ = -1;
     bool touch_down_ = false;
     bool retry_ = false;
-    bool framing_ = false, snap_owed_ = false, snap_hide_ = false, snap_chrome_ = true;
+    bool framing_ = false, snap_owed_ = false, snap_hide_ = false, snap_covered_ = false, snap_chrome_ = true;
     bool menu_owed_ = false;
     uint32_t snapshots_ = 0, warm_renders_ = 0;
     bool watermark_owed_ = false;

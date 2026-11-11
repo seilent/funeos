@@ -136,7 +136,7 @@ void StreamPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
 
 Rect StreamPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
 
-void StreamPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+void StreamPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 {
     (void)hide_focus;
     page_ground(c, content_rect());
@@ -148,7 +148,7 @@ void StreamPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     }
 }
 
-void StreamPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
+void StreamPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
     retry_ = false;
     c.set_clip(kScreen);
@@ -156,7 +156,7 @@ void StreamPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(content_rect());
-    draw_content(c, now, hide_focus);
+    draw_content(c, now, hide_focus, covered);
     paint_thumb(c, now);
     drawn_off_ = list_.offset();
     c.set_clip(kScreen);

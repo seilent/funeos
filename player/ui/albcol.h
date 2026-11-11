@@ -31,7 +31,7 @@ public:
     void open(std::shared_ptr<const Snapshot> s, const Hub* hub, int section, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void release(int64_t now) override;
-    void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
@@ -53,7 +53,7 @@ public:
     }
 
 protected:
-    void draw_content(Canvas& c, int64_t now, bool hide_focus) override;
+    void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
     Rect content_rect() const override;
 
 private:

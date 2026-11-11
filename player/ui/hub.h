@@ -136,7 +136,7 @@ public:
     }
     const Playlist* focused_list() const;
 
-    void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false);
     void set_scratch(Surface s, Surface leave = {})
     {
         scratch_ = s;
@@ -284,7 +284,7 @@ public:
     void prewarm(int64_t now);
 
 private:
-    void draw_content(Canvas& c, int64_t now, bool hide_focus);
+    void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered);
     void draw_motion(Canvas& c, int64_t now);
     void leave(int64_t now);
     Thumb thumb(int64_t now);

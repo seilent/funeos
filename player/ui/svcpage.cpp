@@ -756,7 +756,7 @@ void SvcPage::leave(int64_t now)
     if (mode_ != Mode::Hub)
         sc.ground(area, tok::color_bg);
     fonts_.begin_frame(-1);
-    draw_content(sc, now, false);
+    draw_content(sc, now, false, false);
     fonts_.begin_frame(kGlyphCap);
     motion_.prepare(pane_stamp());
 }
@@ -809,7 +809,7 @@ void SvcPage::draw_motion(Canvas& c, int64_t now)
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
         fonts_.begin_frame(-1);
-        draw_content(sc, now, false);
+        draw_content(sc, now, false, false);
         fonts_.begin_frame(kGlyphCap);
         motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
@@ -1095,7 +1095,7 @@ bool SvcPage::shows_art(const std::string& id, const std::string& ref) const
     return false;
 }
 
-void SvcPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
+void SvcPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 {
     if (mode_ == Mode::Hub)
         page_ground(c, content_rect());
@@ -1111,7 +1111,16 @@ void SvcPage::draw_rings(Canvas& c, bool hide_focus)
                   on_rings_ && ring_ == i && !hide_focus);
 }
 
-void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
+bool SvcPage::draw_name(Canvas& c, int dy)
+{
+    if (mode_ != Mode::Artist)
+        return true;
+    return draw_clipped(c, fonts_, role::detailName.style(), title_, to64(tok::hubEdge),
+                        px(tok::detailNameBaseline) + dy, alpha256(role::detailName.alpha),
+                        {px(tok::hubEdge), 0, kPortraitW, kPortraitH});
+}
+
+void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
     retry_ = false;
     if (mode_ == Mode::Album) {
@@ -1137,7 +1146,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
                 c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);
         }
         c.set_clip(content_rect());
-        draw_content(c, now, hide_focus);
+        draw_content(c, now, hide_focus, covered);
         c.set_clip(kScreen);
         drawn_off_ = pane().offset();
         drawn_at_ = now;
@@ -1161,7 +1170,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     if (motion_.active(now))
         draw_motion(c, now);
     else
-        draw_content(c, now, hide_focus);
+        draw_content(c, now, hide_focus, covered);
     drawn_off_ = pane().offset();
     c.set_clip(kScreen);
     drawn_at_ = now;

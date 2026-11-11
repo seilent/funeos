@@ -560,7 +560,8 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     int x64 = row_title_x64(f, r, r.ring && g) + left * 64;
     if (r.ring && g) {
         int d = px(r.collection ? tok::rowPlayRing : sz().rowRing);
-        int cx = (r.collection ? px(tok::rowPlayRingX) : px(tok::hubEdge) + d / 2) + left, cy = top + h / 2;
+        int cx = px(tok::hubEdge) + d / 2;
+        int cy = r.collection ? top + d / 2 : top + h / 2;
         bool lit = r.ring_toggle ? r.ring_on : focused;
         int a = alpha256(lit ? tok::alpha_full : tok::alpha_mid);
         int stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle);

@@ -432,9 +432,9 @@ letterInsetBaseline 8 u
 rowHeight 40 u
 rowTextInset 4 u
 rowCollection 55 u
-rowPlayRing 33 u
-rowPlayRingX 26 u
-rowCollectionTextX 44.5 u
+rowPlayRing 29 u
+rowPlayRingX 34.5 u
+rowCollectionTextX 55.2 u
 rowThumb 12.6 u
 rowThumbGap 2 u
 rowThumbDrop 5.9 u

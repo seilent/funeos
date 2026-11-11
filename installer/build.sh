@@ -169,7 +169,8 @@ imports_check() {
         { echo "installer: $bin imports ${bad[*]}: not a KnownDLL, a UCRT set or one of: $*" >&2; return 1; }
 }
 
-core=(clock os log fastboot adb adbkey release stock slots journal lock awake unit gpt gates ops evidence backup flow restore report)
+core=(clock os log fastboot adb adbkey release record stock slots journal lock awake unit gpt gates ops evidence backup
+    flow restore report)
 
 objects() {
     local dir=$1 cxx=$2 cc=$3 usb=$4

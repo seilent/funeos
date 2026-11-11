@@ -70,6 +70,9 @@ Flow::Step Flow::r1_step(const Seen& s)
     if (!recorded().valid() && f.valid())
         j_.add("orientation", f.text());
     if (!cmdline_has(cmdline, "skip_initramfs")) {
+        RecView v = rec_view(a);
+        if (v.record && v.kind == "install")
+            return stop("not_installed", kStopNotYet);
         show(Gate::RecMenu);
         return again();
     }
@@ -151,6 +154,11 @@ Flow::Step Flow::r2_step(const Seen& s)
         }
         if (gate_ == Gate::ToFastboot)
             gate_ = Gate::None;
+        RecView v = rec_view(a);
+        if (v.record && v.kind == "install")
+            return stop("not_installed", kStopNotYet);
+        if (!j_.has("r2_seen"))
+            j_.add("r2_seen", unix_text());
         return to_fastboot(a);
     }
     Orientation o = recorded();
@@ -174,6 +182,12 @@ Flow::Step Flow::r2_step(const Seen& s)
     }
     if (!recorded().valid())
         j_.add("orientation", o.text());
+    if (handed_last() && !j_.has("r2_seen") && !j_.has("r2_reboot") && !j_.has("gpt_written")) {
+        j_.add("r2_reboot", unix_text());
+        none_line(kAfterWrites);
+        fb.reboot();
+        return again();
+    }
     return r2_fastboot(fb, o);
 }
 
@@ -327,6 +341,9 @@ Flow::Step Flow::r3_step(const Seen& s)
     else if (recorded() != f)
         return fail("funeOS runs from the copy recorded as Android's");
     if (!cmdline_has(cmdline, "skip_initramfs")) {
+        RecView v = rec_view(a);
+        if (v.record && v.kind == "install")
+            return stop("not_installed", kStopNotYet);
         show(Gate::RecMenu);
         return again();
     }

@@ -61,9 +61,11 @@ struct PartItem {
     uint64_t offset = 0, bytes = 0;
 };
 
+enum class PartSet { All, Small, None };
+
 std::vector<PartItem> part_items(const GptTable& t, uint64_t disk_sectors, uint64_t boot0, uint64_t boot1,
-                                 const Orientation& o, bool stock, bool with_gpt);
-uint64_t part_estimate(const StockModel& m, bool stock);
+                                 const Orientation& o, PartSet set, bool with_gpt);
+uint64_t part_estimate(const StockModel& m, PartSet set);
 
 struct PartsInfo {
     std::string disk_guid, model, serial, orientation, tool, date;

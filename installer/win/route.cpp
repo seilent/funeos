@@ -32,13 +32,11 @@ const char* page_title(Page p)
     case Page::Files:
         return "Backing up files";
     case Page::Unlock:
-        return "Unlock and install";
-    case Page::Start:
-        return "funeOS start and partition backup";
-    case Page::Setup:
-        return "Setup on the player";
-    case Page::Finish:
-        return "Finishing";
+        return "Unlock and write funeOS";
+    case Page::Recovery:
+        return "Checking and backing up partitions";
+    case Page::Handoff:
+        return "Finish on the player";
     case Page::Done:
         return "Done";
     case Page::Restore:
@@ -56,19 +54,17 @@ Page phase_page(const Journal& j, const std::string& want)
 {
     if (restoring(want))
         return Page::Restoring;
+    if (j.has("handed"))
+        return Page::Handoff;
     if (j.flow_open() && j.flow() == "reinstall")
-        return !j.has("to_fastboot") ? Page::Checks : flashed(j) ? Page::Finish : Page::Unlock;
+        return !j.has("to_fastboot") ? Page::Checks : flashed(j) ? Page::Recovery : Page::Unlock;
     if (!j.has("preflight"))
         return Page::Connect;
     if (!j.has("choices"))
         return Page::Checks;
     if (!j.has("to_fastboot"))
         return Page::Files;
-    if (!flashed(j))
-        return Page::Unlock;
-    if (!j.has("parts"))
-        return Page::Start;
-    return j.has("setup") ? Page::Finish : Page::Setup;
+    return flashed(j) ? Page::Recovery : Page::Unlock;
 }
 
 Page gate_page(Gate g, const Journal& j, const std::string& want)
@@ -84,11 +80,8 @@ Page gate_page(Gate g, const Journal& j, const std::string& want)
     case Gate::Battery:
     case Gate::Space:
         return Page::Checks;
-    case Gate::Setup:
-    case Gate::SetupBattery:
-        return Page::Setup;
-    case Gate::Card:
-        return Page::Finish;
+    case Gate::CardFile:
+        return j.has("recovery_seen") ? phase_page(j, want) : Page::Prepare;
     default:
         break;
     }
@@ -122,9 +115,7 @@ bool page_works(Page p)
     case Page::Checks:
     case Page::Files:
     case Page::Unlock:
-    case Page::Start:
-    case Page::Setup:
-    case Page::Finish:
+    case Page::Recovery:
     case Page::Restoring:
         return true;
     default:
@@ -142,16 +133,10 @@ bool same_phase(Page a, Page b)
 int gate_picture(Gate g)
 {
     switch (g) {
-    case Gate::Setup:
-        return IDB_G_SETUP;
-    case Gate::SetupBattery:
-        return IDB_G_SETUP_BATTERY;
     case Gate::RecMenu:
         return IDB_G_RECMENU;
     case Gate::ToFastboot:
         return IDB_G_TO_FASTBOOT;
-    case Gate::Card:
-        return IDB_G_CARD;
     case Gate::RestoreUnit:
         return IDB_G_RESTORE_UNIT;
     case Gate::Charger:

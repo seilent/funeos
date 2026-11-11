@@ -11,9 +11,8 @@ namespace fd::inst {
 constexpr const char* kRunDir = "/tmp/funeos";
 constexpr const char* kDumpMd5 = "/tmp/funeos/funeos.dump.md5";
 constexpr const char* kSetupDir = "/data/funeos/setup";
-constexpr const char* kCard = "/mnt/sd_0";
-constexpr const char* kUpdateDir = "/data/funeos/update";
-constexpr uint64_t kVbmetaZero = 1048576, kMiscZero = 512, kUserdataHead = 4194304;
+constexpr const char* kStorage = "/storage";
+constexpr uint64_t kVbmetaZero = 1048576, kUserdataHead = 4194304;
 
 std::string run_file(const std::string& name);
 std::string trimmed(std::string s);

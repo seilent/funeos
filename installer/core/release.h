@@ -8,7 +8,7 @@
 namespace fd::inst {
 
 constexpr size_t kUptHead = 4096, kUptEntries = 5, kUptName = 16, kUptEntrySize = 64, kUptRelease = 64;
-constexpr uint32_t kUptVersion = 2, kMinSeq = 0;
+constexpr uint32_t kUptVersion = 2, kMinSeq = 0, kMinSeqRecFirst = 0;
 constexpr uint64_t kUptTotalMax = 256ull << 20;
 constexpr const char* kUptNames[kUptEntries] = {"system", "dtbo", "dtbo-004", "vbmeta", "boot"};
 constexpr uint64_t kUptCaps[kUptEntries] = {3145728000ull, 4194304, 4194304, 1048576, 50331648};

@@ -25,9 +25,9 @@ const Row kRows[] = {
     {Gate::OemUnlock, "G_OEMUNLOCK", "Developer options: turn on OEM unlocking and confirm."},
     {Gate::Battery, "G_BATTERY", "Charge the player to 50 % (now {0} %). Leave it connected."},
     {Gate::Space, "G_SPACE", "This needs {0} GB free on {1} (now {2} GB). Free space or choose another folder."},
-    {Gate::Setup, "G_SETUP", "On the player: choose the internal storage size, then set up storage, then erase and set up."},
-    {Gate::SetupBattery, "G_SETUP_BATTERY",
-     "The player wants 50 % charge for the setup. Leave it connected, then choose set up storage again."},
+    {Gate::CardFile, "G_CARD_FILE",
+     "Copy a105.upt and a105.upt.sig from the installer folder to the top folder of the player's microSD card "
+     "(connect the player to this computer as a media device, or use a card reader)."},
     {Gate::Wipe, "G_WIPE",
      "The player shows Android recovery. Pick Wipe data/factory reset with the volume keys, press the power key, "
      "confirm."},
@@ -35,7 +35,6 @@ const Row kRows[] = {
      "Android starts as new. Finish its first screens, then turn on USB debugging again: Settings > About, tap Build "
      "number 7 times; Developer options > USB debugging."},
     {Gate::Charger, "G_CHARGER", "The player is charging while off. Hold the power key until it starts."},
-    {Gate::Card, "G_CARD", "The player shares its card as USB storage. On the player, leave USB storage."},
     {Gate::RecMenu, "G_RECMENU",
      "The player shows the funeOS recovery menu. Choose BOOT FUNEOS (volume keys to move, power key to choose)."},
     {Gate::ToFastboot, "G_TO_FASTBOOT",
@@ -74,10 +73,19 @@ const char* const kWipePrompt = "If the player shows Android recovery asking to 
                                 "with the volume keys, press the power key, confirm.";
 const char* const kDarkScreen = "If the screen stays dark, hold the power key until the player restarts.";
 const char* const kScreenOff = "If the screen is off, press the power key.";
-const char* const kUsbCancel = "If the player asks about USB, choose CANCEL.";
-const char* const kUpdating = "The player is updating, wait.";
 const char* const kLocking = "Locking the player, about 1 minute. Keep the cable in.";
 const char* const kUnplugged = "The player was disconnected. Connect it again; the installer goes on where it was.";
+const char* const kPutCard = "Put a microSD card in the player.";
+const char* const kCardCheck = "The player checks its card.";
+const char* const kInstalling = "The player is installing funeOS.";
+const char* const kCharging = "The player is charging. Leave the cable in.";
+const char* const kSettingUp = "The player is setting up funeOS. Finish on the player.";
+const char* const kHandOff =
+    "The computer part is done. On the player: choose INSTALL FUNEOS, then INSTALL FUNEOS again. The player checks "
+    "its card, restarts and asks for the internal storage size: choose it, set up storage, then erase and set up. The "
+    "player restarts twice and starts funeOS. You can disconnect the cable now. To stop instead, choose BOOT ANDROID "
+    "on the player. If the player starts Android, run this installer again.";
+const char* const kHandOffReinstall = "funeOS does not start until you choose INSTALL FUNEOS.";
 
 const char* const kStopOutsideUpdate = "Android was updated on this player since the installer last ran; start again.";
 const char* const kStopNotSupported = "This Android version is not supported yet.";
@@ -90,6 +98,13 @@ const char* const kStopWentBack =
 const char* const kStopWentBackAgain =
     "funeOS could not start from the copy it was written to. Android works as before on the other copy. The loader of "
     "the copy funeOS was written to may not work (not checked yet).";
+const char* const kStopNotInstalled = "funeOS was not installed: the player went back to Android.";
+const char* const kStopOldJournal = "This install was started by an older installer. Start again.";
+const char* const kStopNotYet = "funeOS is not installed yet. Choose BOOT ANDROID on the player.";
+const char* const kStopStockParts = "Android's parts on this player are not Sony's for {0}, so funeOS cannot use them. "
+                                    "Choose BOOT ANDROID on the player.";
+const char* const kStopStockPartsAgain = "Android's parts on this player are not Sony's for {0}, so funeOS cannot be "
+                                         "installed again. funeOS on the player was not changed.";
 const char* const kStopCrashNet = "funeOS does not start on the player.";
 const char* const kStopUpdateFirst = "Update the player to {0} with Sony's updater first, then run this again.";
 const char* const kOneCopyReplaced =

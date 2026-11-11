@@ -278,12 +278,17 @@ void funeos_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
         st.orientation = o.text();
     else
         st.notes.push_back("no slot on the funeOS cmdline");
-    if (cmdline_value(cmdline, "androidboot.mode") == "charger") {
-        st.state = "funeos-charger";
-        st.mode = "funeOS charger";
+    std::string install = !cmdline_has(cmdline, "skip_initramfs") ? shell(adb, "cat /tmp/funeos/funeos.install") : "";
+    if (!install.empty()) {
+        st.state = "funeos-recovery-install";
+        st.mode = "funeOS recovery, install";
+        st.notes.push_back("funeos.install: " + install);
     } else if (!cmdline_has(cmdline, "skip_initramfs")) {
         st.state = "funeos-recovery";
         st.mode = "funeOS recovery menu";
+    } else if (cmdline_value(cmdline, "androidboot.mode") == "charger") {
+        st.state = "funeos-charger";
+        st.mode = "funeOS charger";
     } else {
         std::string mode = shell(adb, "cat /tmp/funeos/funeos.mode");
         st.mode = "funeOS " + (mode.empty() ? std::string("starting") : mode);

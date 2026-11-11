@@ -69,7 +69,7 @@ bool f_never_used(const FState& f, const Orientation& o)
 bool kept_record(const Journal& j)
 {
     std::string k = j.kept("kept");
-    return k.rfind("done ", 0) == 0 || k.rfind("full_stock_restored ", 0) == 0;
+    return k.rfind("done ", 0) == 0 || k.rfind("full_stock_restored ", 0) == 0 || k.rfind("handed ", 0) == 0;
 }
 
 std::string stock_fallback(const SlotVars& s, bool stock_seen, bool stock_verified)

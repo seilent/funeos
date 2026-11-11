@@ -1,8 +1,8 @@
 #pragma once
 #include <cstdint>
 #include <functional>
-#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "adbkey.h"
@@ -23,14 +23,13 @@ class Adb;
 class Fastboot;
 
 enum class Ask { Erase, NoInternal, NoParts, Unreadable, Restore, Relock };
-enum class PartSet { All, NoStock, None };
 
 const char* part_set_name(PartSet p);
 bool part_set_parse(const std::string& s, PartSet& p);
 
 struct Choices {
     bool internal = true;
-    PartSet parts = PartSet::All;
+    PartSet parts = PartSet::Small;
     std::string folder;
 };
 
@@ -124,25 +123,39 @@ private:
         std::string model, version, slot, serial, locked, oem;
     };
 
+    struct RecView {
+        bool read = false, record = false, writing = false, seq_ok = false;
+        std::string bcb, kind, state, target, sha, install;
+        uint64_t seq = 0;
+    };
+
     FlowResult run();
     Seen look();
     Step dispatch(const Seen& s);
     Step wait_state(const Seen& s);
     bool bind(const std::string& serial, std::string& why);
-    bool begin(bool funeos, const std::string& mode);
-    Step unstarted(const std::string& mode);
+    bool begin(const Seen& s, const std::string& mode);
+    void start_flow(const std::string& kind);
+    void settle();
+    bool again_used() const;
+    Step unstarted(const Seen& s, const std::string& mode);
+    Step fb_later(const Seen& s);
+    Step rec_later(Adb& a);
+    Step rec_restore(Adb& a);
+    bool handed_last() const;
+    Step setup_told(Adb& a);
     Step journal_failed();
     void end_cleanup();
     bool lost() const { return usb_.lost != lost_at_; }
     Step reconnect();
-    bool waited(const std::string& what, uint64_t ms);
 
     Step again(uint64_t ms = 1000);
     Step now();
     Step stop(const std::string& code, const std::string& text);
     Step fail(const std::string& text);
     Step soft_fail(const std::string& text);
-    Step done(const std::string& key);
+    Step done(const std::string& key, const std::string& text = "");
+    Step told(Outcome o, const std::string& code, const std::string& text, const std::string& state);
     Step cancelled();
     void show(Gate g, const std::vector<std::string>& args = {});
     void present(Gate g, const std::string& text);
@@ -168,6 +181,7 @@ private:
     StockProps props(Adb& a);
     Orientation recorded() const;
     bool flash_done() const;
+    bool stock_seen(const Orientation& o) const;
     bool after_wipe() const;
     std::string unix_text();
     std::string model() const;
@@ -175,26 +189,39 @@ private:
 
     Step stock_step(const Seen& s);
     Step preflight(Adb& a, const StockProps& p, const Orientation& run);
+    Step card_step(Adb& a);
+    std::string card_files(Adb& a, std::string& vol);
     Step fastboot_step(const Seen& s);
     Step busy_unlock(Fastboot& fb, const Seen& s);
     Step unlock(Fastboot& fb, const Orientation& o);
     Step flash_f(Fastboot& fb, const Orientation& o);
+    bool rearm(Fastboot& fb, const Orientation& o, Step& w);
+    bool f_vars(Fastboot& fb, const Orientation& o);
+    std::string misc_sector() const;
     bool write(Fastboot& fb, const std::string& part, const std::string& data, Step& w);
     bool allowed(const std::string& part) const;
     Step funeos_step(const Seen& s);
-    Step noadb_step(const Seen& s);
-    Step recovery_menu(Adb& a, bool fastboot_needed);
-    Step setup_step(Adb& a, const Orientation& o);
-    Step parts_step(Adb& a, const Orientation& o, bool live_gpt);
-    Step finish(Adb& a, const Orientation& o);
+    Step past_handoff(Adb& a, const Orientation& o, const std::string& mode);
+    void hand(const Orientation& o);
+    std::string hand_page() const;
+    RecView rec_view(Adb& a);
+    bool rec_busy(const RecView& v) const;
+    bool rec_mine(const RecView& v, const Orientation& f) const;
+    bool live_split(Adb& a, bool& split);
+    Step rec_dispatch(Adb& a, const Orientation& f);
+    Step recovery_step(Adb& a, const Orientation& o, const RecView& v);
+    Step recovery_run(Adb& a, const Orientation& o);
+    std::string save_gpt(Adb& a);
+    bool keep_gpt(const std::vector<std::pair<std::string, std::string>>& files);
+    std::string loader_line(Adb& a, const std::string& part);
+    Step parts_step(Adb& a, const Orientation& o, PartSet set);
     Step reinstall(Adb& a, const Orientation& o);
     bool crash_net(Adb& a, Step& w);
     Step to_fastboot(Adb& a);
     bool unit_lock(Adb& a, Step& w);
     void unit_unlock(Adb& a);
-    Step parts_run(Adb& a, const Orientation& o, bool live_gpt);
+    Step parts_run(Adb& a, const Orientation& o, PartSet set);
     bool pull_gpt(Adb& a);
-    std::string push_upt(Adb& a, Step& w);
     std::string readback(Adb& a, const Orientation& o, bool& lost);
 
     Step restore_dispatch(const Seen& s);
@@ -210,13 +237,12 @@ private:
     FlowIo& io_;
     WatchedUsb usb_;
     int lost_at_ = 0;
-    std::map<std::string, uint64_t> waits_;
-    uint64_t none_since_ = 0, noadb_at_ = 0;
-    bool usb_noted_ = false;
+    uint64_t none_since_ = 0;
     Journal j_;
     std::string want_, kind_, serial_, folder_, run_id_, gate_text_, none_;
     Gate gate_ = Gate::None;
     bool bound_ = false, seen_ = false, oem_wait_ = false, end_cleared_ = false, relock_checked_ = false;
+    bool r2_refused_ = false;
     std::vector<std::string> reads_;
     std::vector<DeviceFile> walk_;
     bool walked_ = false, hb_moved_ = false, props_seen_ = false;

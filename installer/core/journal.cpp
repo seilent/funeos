@@ -28,7 +28,10 @@ bool journal_key_ok(const std::string& key)
     return true;
 }
 
-bool journal_closes(const std::string& key) { return key == "done" || key == "full_stock_restored" || key == "stop"; }
+bool journal_closes(const std::string& key)
+{
+    return key == "done" || key == "full_stock_restored" || key == "stop" || key == "handed";
+}
 
 bool journal_unlock_running(const Journal& j) { return j.flow_open() && j.later("unlock_start", "unlock_done"); }
 

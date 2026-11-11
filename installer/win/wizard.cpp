@@ -38,9 +38,9 @@ const char* const kDriverWait = "Waiting for the driver install to end.";
 const char* const kFolderLine = "Backup folder: ";
 const char* const kReportLine = "Report: ";
 
-const int kTemplates[kPages] = {IDD_WELCOME, IDD_RELEASE, IDD_CONNECT,  IDD_PREPARE, IDD_CHECKS,    IDD_CHOICES,
-                                IDD_ERASE,   IDD_FILES,   IDD_UNLOCK,   IDD_START,   IDD_SETUP,     IDD_FINISH,
-                                IDD_DONE,    IDD_RESTORE, IDD_RESTORING, IDD_CONFIRM, IDD_STOP};
+const int kTemplates[kPages] = {IDD_WELCOME, IDD_RELEASE,   IDD_CONNECT, IDD_PREPARE,  IDD_CHECKS,  IDD_CHOICES,
+                                IDD_ERASE,   IDD_FILES,     IDD_UNLOCK,  IDD_RECOVERY, IDD_HANDOFF, IDD_DONE,
+                                IDD_RESTORE, IDD_RESTORING, IDD_CONFIRM, IDD_STOP};
 
 enum class Ev { Show, Note, Ask, Choose, End, Report, Driver };
 
@@ -272,7 +272,8 @@ void set_text(HWND h, int id, const std::string& s) { SetDlgItemTextW(h, id, wid
 
 bool event_page(Page p)
 {
-    return page_works(p) || p == Page::Erase || p == Page::Confirm || p == Page::Done || p == Page::Stop;
+    return page_works(p) || p == Page::Erase || p == Page::Confirm || p == Page::Handoff || p == Page::Done ||
+           p == Page::Stop;
 }
 
 void apply(Page p)
@@ -314,7 +315,7 @@ Page back_to(Page p)
 void buttons(Page p)
 {
     DWORD f = 0;
-    if (p == Page::Done || p == Page::Stop)
+    if (p == Page::Handoff || p == Page::Done || p == Page::Stop)
         f = g->worker || g->driver_busy ? 0 : PSWIZB_FINISH;
     else if (p == Page::Welcome || p == Page::Choices || p == Page::Erase || p == Page::Confirm)
         f = PSWIZB_NEXT;
@@ -437,9 +438,9 @@ void fill_choices(HWND h)
 {
     set_text(h, IDC_NOTES, st(Page::Choices).text);
     CheckDlgButton(h, IDC_INTERNAL, g->choice.internal ? BST_CHECKED : BST_UNCHECKED);
-    int part = g->choice.parts == PartSet::NoStock ? IDC_PARTS_NOSTOCK
-               : g->choice.parts == PartSet::None  ? IDC_PARTS_NONE
-                                                   : IDC_PARTS_ALL;
+    int part = g->choice.parts == PartSet::All    ? IDC_PARTS_ALL
+               : g->choice.parts == PartSet::None ? IDC_PARTS_NONE
+                                                  : IDC_PARTS_SMALL;
     CheckRadioButton(h, IDC_PARTS_ALL, IDC_PARTS_NONE, part);
     set_text(h, IDC_FOLDER, kFolderLine + g->choice.folder);
 }
@@ -447,9 +448,9 @@ void fill_choices(HWND h)
 void read_choices(HWND h)
 {
     g->choice.internal = IsDlgButtonChecked(h, IDC_INTERNAL) == BST_CHECKED;
-    g->choice.parts = IsDlgButtonChecked(h, IDC_PARTS_NOSTOCK) == BST_CHECKED ? PartSet::NoStock
-                      : IsDlgButtonChecked(h, IDC_PARTS_NONE) == BST_CHECKED  ? PartSet::None
-                                                                               : PartSet::All;
+    g->choice.parts = IsDlgButtonChecked(h, IDC_PARTS_ALL) == BST_CHECKED    ? PartSet::All
+                      : IsDlgButtonChecked(h, IDC_PARTS_NONE) == BST_CHECKED ? PartSet::None
+                                                                              : PartSet::Small;
 }
 
 void handle(const Event& e)
@@ -504,7 +505,12 @@ void handle(const Event& e)
         g->worker = nullptr;
         g->waiting = false;
         const FlowResult& r = e.result;
-        if (r.outcome == Outcome::Done) {
+        if (r.outcome == Outcome::Done && g->mode == "install" && !r.text.empty()) {
+            st(Page::Handoff).text = r.text;
+            st(Page::Handoff).status = r.state + "\n" + kFolderLine + e.extra;
+            apply(Page::Handoff);
+            navigate(Page::Handoff);
+        } else if (r.outcome == Outcome::Done) {
             st(Page::Done).text = r.state;
             st(Page::Done).status = kFolderLine + e.extra;
             apply(Page::Done);

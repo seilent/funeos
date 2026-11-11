@@ -136,11 +136,11 @@ public:
         fflush(stdout);
         std::string a = read_line();
         c.internal = a.empty() || a == "y" || a == "Y" || a == "yes";
-        printf("Partition backup: 1 everything but the funeOS copy (about 4.6 GB, default), 2 without Android's copy "
-               "(about 1.2 GB), 3 none: ");
+        printf("Partition backup: 1 the partition table, the player's own small partitions and Android's boot images "
+               "(about 0.23 GB, default), 2 everything but the funeOS copy (about 4.6 GB), 3 none: ");
         fflush(stdout);
         a = read_line();
-        c.parts = a == "2" ? PartSet::NoStock : a == "3" ? PartSet::None : PartSet::All;
+        c.parts = a == "2" ? PartSet::All : a == "3" ? PartSet::None : PartSet::Small;
         printf("Backup folder [%s]: ", c.folder.c_str());
         fflush(stdout);
         a = read_line();

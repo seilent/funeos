@@ -114,6 +114,8 @@ ReleasePolicy release_policy()
 {
     ReleasePolicy p;
     p.release_build = release_build();
+    if (p.release_build)
+        p.min_seq = std::max(kMinSeq, kMinSeqRecFirst);
     return p;
 }
 

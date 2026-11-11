@@ -17,15 +17,6 @@ namespace fd::inst {
 
 namespace {
 
-std::string stamp(int64_t t)
-{
-    std::string u = utc_text(t), s;
-    for (char c : u)
-        if (c != '-' && c != ':' && c != 'Z')
-            s += c == 'T' ? '-' : c;
-    return s;
-}
-
 int64_t last_flow_time(const Journal& j)
 {
     int64_t t = 0;
@@ -102,7 +93,8 @@ std::string report_text(const ReportIn& in)
 
 std::string write_report(const ReportIn& in, std::string& why)
 {
-    std::string name = "report-" + (in.serial.empty() ? std::string("none") : in.serial) + "-" + stamp(in.at) + ".txt";
+    std::string name =
+        "report-" + (in.serial.empty() ? std::string("none") : in.serial) + "-" + utc_stamp(in.at) + ".txt";
     std::string text = report_text(in);
     for (const std::string& dir : {in.folder, path_join(in.data, "reports")}) {
         if (dir.empty() || !make_dirs(dir))

@@ -403,24 +403,33 @@ InternalResult backup_internal(BackupIo& io, const std::vector<DeviceFile>& file
 }
 
 std::vector<PartItem> part_items(const GptTable& t, uint64_t disk_sectors, uint64_t boot0, uint64_t boot1,
-                                 const Orientation& o, bool stock, bool with_gpt)
+                                 const Orientation& o, PartSet set, bool with_gpt)
 {
     std::vector<PartItem> v;
+    if (set == PartSet::None)
+        return v;
+    bool all = set == PartSet::All;
     const GptEntry* ud = t.find("userdata");
     if (with_gpt) {
         v.push_back({"gpt", "", true, 0, kGptPrimarySectors * kSector});
         v.push_back({"gpt-backup", "", true, (disk_sectors - kGptBackupSectors) * kSector, kGptBackupSectors * kSector});
-        if (ud && ud->last + 1 < disk_sectors)
+        if (all && ud && ud->last + 1 < disk_sectors)
             v.push_back({"disk-tail", "", true, (ud->last + 1) * kSector, (disk_sectors - ud->last - 1) * kSector});
     }
     v.push_back({"mmcblk2boot0", "mmcblk2boot0", false, 0, boot0});
     v.push_back({"mmcblk2boot1", "mmcblk2boot1", false, 0, boot1});
-    std::vector<std::string> names = {slot_part("bootloader", 0), slot_part("bootloader", 1), "misc", "metadata",
-                                      "presistdata", "fbmisc", "nvp", "var", "opt1", "opt2", "opt3", "boot_logo", "idd",
-                                      "rca", "rsv_boot"};
-    if (stock)
-        for (const char* p : {"vbmeta", "dtbo", "m4_os", "boot", "vendor", "system"})
-            names.push_back(o.s_part(p));
+    std::vector<std::string> names = {slot_part("bootloader", 0), slot_part("bootloader", 1), "metadata", "presistdata",
+                                      "fbmisc", "nvp", "var"};
+    if (all)
+        for (const char* p : {"opt1", "opt2", "opt3"})
+            names.push_back(p);
+    for (const char* p : {"boot_logo", "idd", "rca", "rsv_boot"})
+        names.push_back(p);
+    std::vector<const char*> stock = {"vbmeta", "dtbo", "boot"};
+    if (all)
+        stock = {"vbmeta", "dtbo", "m4_os", "boot", "vendor", "system"};
+    for (const char* p : stock)
+        names.push_back(o.s_part(p));
     for (const std::string& n : names) {
         const GptEntry* e = t.find(n);
         if (e)
@@ -429,15 +438,20 @@ std::vector<PartItem> part_items(const GptTable& t, uint64_t disk_sectors, uint6
     return v;
 }
 
-uint64_t part_estimate(const StockModel& m, bool stock)
+uint64_t part_estimate(const StockModel& m, PartSet set)
 {
-    uint64_t n = (8ull << 20) + (128ull << 20);
+    if (set == PartSet::None)
+        return 0;
+    bool all = set == PartSet::All;
+    const std::set<std::string> small = {"bootloader", "metadata", "presistdata", "fbmisc", "nvp", "var", "boot_logo",
+                                         "idd", "rca", "rsv_boot", "vbmeta", "dtbo", "boot"};
+    uint64_t n = (8ull << 20) + (all ? 128ull << 20 : 0);
     for (const StockPart& p : m.parts) {
         bool slot = p.name.size() > 2 && slot_index(p.name.substr(p.name.size() - 2)) >= 0;
-        bool loader = p.name.compare(0, 10, "bootloader") == 0;
-        if (p.name == "userdata" || (slot && !loader && !stock))
+        std::string base = slot ? p.name.substr(0, p.name.size() - 2) : p.name;
+        if (p.name == "userdata" || p.name == "misc" || (!all && !small.count(base)))
             continue;
-        if (slot && !loader)
+        if (slot && base != "bootloader")
             n += p.size * kSector / 2;
         else
             n += p.size * kSector;

@@ -13,12 +13,10 @@ enum class Gate {
     OemUnlock,
     Battery,
     Space,
-    Setup,
-    SetupBattery,
+    CardFile,
     Wipe,
     AndroidSetup,
     Charger,
-    Card,
     RecMenu,
     ToFastboot,
     Reconnect,
@@ -49,16 +47,26 @@ extern const char* const kSetupRestarts;
 extern const char* const kWipePrompt;
 extern const char* const kDarkScreen;
 extern const char* const kScreenOff;
-extern const char* const kUsbCancel;
-extern const char* const kUpdating;
 extern const char* const kLocking;
 extern const char* const kUnplugged;
+extern const char* const kPutCard;
+extern const char* const kCardCheck;
+extern const char* const kInstalling;
+extern const char* const kCharging;
+extern const char* const kSettingUp;
+extern const char* const kHandOff;
+extern const char* const kHandOffReinstall;
 
 extern const char* const kStopOutsideUpdate;
 extern const char* const kStopNotSupported;
 extern const char* const kStopNeverUsed;
 extern const char* const kStopWentBack;
 extern const char* const kStopWentBackAgain;
+extern const char* const kStopNotInstalled;
+extern const char* const kStopOldJournal;
+extern const char* const kStopNotYet;
+extern const char* const kStopStockParts;
+extern const char* const kStopStockPartsAgain;
 extern const char* const kStopCrashNet;
 extern const char* const kStopUpdateFirst;
 extern const char* const kOneCopyReplaced;

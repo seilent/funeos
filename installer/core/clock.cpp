@@ -75,4 +75,13 @@ std::string utc_date(int64_t unix_s)
     return b;
 }
 
+std::string utc_stamp(int64_t unix_s)
+{
+    std::string u = utc_text(unix_s), s;
+    for (char c : u)
+        if (c != '-' && c != ':' && c != 'Z')
+            s += c == 'T' ? '-' : c;
+    return s;
+}
+
 }

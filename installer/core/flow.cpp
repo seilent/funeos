@@ -12,6 +12,7 @@
 #include "lock.h"
 #include "ops.h"
 #include "os.h"
+#include "record.h"
 
 namespace fd::inst {
 
@@ -23,7 +24,7 @@ constexpr uint64_t kStartMs = 40000, kHealthyMs = 900000, kOffBusMs = 60000;
 constexpr uint64_t kSpaceSpare = 1ull << 30;
 constexpr int kBatteryMin = 50, kTriesMin = 3;
 constexpr int64_t kUnlockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
-constexpr uint64_t kFileWaitMs = 600000, kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500;
+constexpr uint64_t kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500;
 constexpr int kUnreadMax = 3, kLostMax = 10, kBootsMax = 4;
 constexpr const char* kHardware = "icx1293";
 constexpr uint64_t kNoAdbMs = 10000;
@@ -93,7 +94,7 @@ bool entry_bytes(const Release& r, const UptEntry& e, std::string& out)
 bool put_backup(Adb& a, const std::vector<std::string>& lines)
 {
     std::string b = run_file("funeos.backup");
-    std::string cmd = "grep -q '^hold ' " + run_file("funeos.setup") + " && printf '%s\\n'";
+    std::string cmd = "grep -q '^hold' " + run_file("funeos.install") + " && printf '%s\\n'";
     for (const std::string& l : lines)
         cmd += " " + quoted(l);
     return sh_ok(a, cmd + " > " + b + ".tmp && mv " + b + ".tmp " + b);
@@ -112,6 +113,43 @@ bool out_of_step(const FbReply& r)
            (r.status == FbStatus::Fail && (r.text == "unknown command" || r.text == "buffer overflow"));
 }
 
+const char* const kGptNames[] = {"gpt-primary-34.img", "gpt-backup-33.img", "record.img"};
+
+std::string last_close(const Journal& j)
+{
+    for (auto it = j.lines().rbegin(); it != j.lines().rend(); ++it)
+        if (journal_closes(it->first))
+            return it->first == "stop" ? head_word(it->second) : it->first;
+    return "";
+}
+
+std::string copy_refused(const std::string& sc)
+{
+    for (const std::string& l : lines_of(sc)) {
+        std::string t = trimmed(l);
+        if (t.rfind("stockcopy ", 0) != 0)
+            continue;
+        std::string rest = t.substr(10), what = head_word(rest), how = trimmed(rest.substr(what.size()));
+        if (how != "ok" && how != "copied" && how != "refused mounted")
+            return what + " " + how;
+    }
+    return "";
+}
+
+bool gpt_original(const std::string& primary)
+{
+    GptTable t;
+    return gpt_parse(primary, t).empty() && t.find("userdata") && !t.find("funeos");
+}
+
+Sink into(std::string& to)
+{
+    return [&to](const uint8_t* p, size_t n) {
+        to.append((const char*)p, n);
+        return true;
+    };
+}
+
 }
 
 const char* part_set_name(PartSet p)
@@ -119,8 +157,8 @@ const char* part_set_name(PartSet p)
     switch (p) {
     case PartSet::All:
         return "all";
-    case PartSet::NoStock:
-        return "nostock";
+    case PartSet::Small:
+        return "small";
     case PartSet::None:
         break;
     }
@@ -129,7 +167,7 @@ const char* part_set_name(PartSet p)
 
 bool part_set_parse(const std::string& s, PartSet& p)
 {
-    for (PartSet x : {PartSet::All, PartSet::NoStock, PartSet::None})
+    for (PartSet x : {PartSet::All, PartSet::Small, PartSet::None})
         if (s == part_set_name(x)) {
             p = x;
             return true;
@@ -230,14 +268,6 @@ Flow::Step Flow::reconnect()
     return again(kSlowMs);
 }
 
-bool Flow::waited(const std::string& what, uint64_t ms)
-{
-    uint64_t& at = waits_[what];
-    if (!at)
-        at = io_.clock.now_ms() + 1;
-    return io_.clock.now_ms() + 1 - at >= ms;
-}
-
 Flow::Step Flow::stop(const std::string& code, const std::string& text)
 {
     if (lost())
@@ -278,13 +308,24 @@ Flow::Step Flow::soft_fail(const std::string& text)
     return fail(text);
 }
 
-Flow::Step Flow::done(const std::string& key)
+Flow::Step Flow::done(const std::string& key, const std::string& text)
 {
     Step s;
     s.kind = 2;
-    s.res = {Outcome::Done, key, "", state_name()};
+    s.res = {Outcome::Done, key, text, state_name()};
     if (bound_)
         j_.copy();
+    return s;
+}
+
+Flow::Step Flow::told(Outcome o, const std::string& code, const std::string& text, const std::string& state)
+{
+    if (lost())
+        return reconnect();
+    io_.log.line(std::string(outcome_name(o)) + " " + code + ": " + text);
+    Step s;
+    s.kind = 2;
+    s.res = {o, code, text, state};
     return s;
 }
 
@@ -317,8 +358,8 @@ std::string Flow::state_name() const
                : j_.has("locked")                             ? "The player is locked again and starts Android."
                : j_.has("gpt_written")                        ? "The original partition table is back; Android starts."
                                                               : "funeOS is on the player as before.";
-    if (j_.has("done"))
-        return "funeOS runs on the player.";
+    if (j_.has("handed"))
+        return "funeOS waits on the player's other copy for INSTALL FUNEOS; Android stays on its own copy.";
     if (flash_done())
         return "funeOS is on the player's other copy; Android stays on its own copy.";
     if (j_.has("flash_F"))
@@ -669,58 +710,182 @@ bool Flow::bind(const std::string& serial, std::string& why)
     return true;
 }
 
-bool Flow::begin(bool funeos, const std::string& mode)
+bool Flow::begin(const Seen& s, const std::string& mode)
 {
     std::string open = j_.flow_open() ? j_.flow() : "";
-    int64_t t = io_.clock.unix_s();
     if (want_ == "install") {
-        if (open == "install" || open == "reinstall") {
+        if (open == "install" || open == "reinstall")
             kind_ = open;
-        } else {
-            if (funeos && mode != "normal" && mode != "setup")
-                return false;
-            kind_ = funeos && mode == "normal" ? "reinstall" : "install";
-            std::string last;
-            for (auto it = j_.lines().rbegin(); it != j_.lines().rend(); ++it)
-                if (journal_closes(it->first)) {
-                    if (it->first == "stop")
-                        last = head_word(it->second);
-                    break;
-                }
-            bool again = j_.kept("install_again").empty() &&
-                         last == (kind_ == "install" ? "went_back" : "crash_net");
-            j_.start(kind_, run_id_, t);
-            if (again) {
-                j_.add("again", "1");
-                j_.add("install_again", std::to_string(t));
-            }
-        }
+        else if (s.kind == UnitKind::Funeos && mode != "normal")
+            return false;
+        else if (s.kind == UnitKind::Fastboot && last_close(j_) == "handed")
+            return false;
+        else
+            start_flow(s.kind == UnitKind::Funeos ? "reinstall" : "install");
+    } else if (want_ == "r2" && (open == "install" || open == "reinstall") && j_.has("order")) {
+        r2_refused_ = true;
+        return false;
+    } else if (open != want_ && s.kind == UnitKind::Funeos && mode == "recovery") {
+        return false;
     } else {
         kind_ = want_;
         if (open != want_)
-            j_.start(kind_, run_id_, t);
+            j_.start(kind_, run_id_, io_.clock.unix_s());
     }
-    folder_ = !io_.folder.empty() ? io_.folder : !j_.folder().empty() ? j_.folder() : default_folder(serial_);
-    if (j_.folder() != folder_)
-        j_.set_folder(folder_);
+    settle();
+    return true;
+}
+
+void Flow::start_flow(const std::string& kind)
+{
+    int64_t t = io_.clock.unix_s();
+    bool offer = !again_used() && last_close(j_) == (kind == "install" ? "went_back" : "crash_net");
+    kind_ = kind;
+    j_.start(kind, run_id_, t);
+    j_.add("order", "recovery");
+    if (offer) {
+        j_.add("again", "1");
+        j_.add("install_again", io_.release->sha_hex + " " + std::to_string(t));
+    }
+}
+
+void Flow::settle()
+{
+    std::string base = !io_.folder.empty() ? io_.folder : !j_.folder().empty() ? j_.folder() : default_folder(serial_);
+    if (j_.folder() != base)
+        j_.set_folder(base);
+    std::string sub = j_.get("backup_sub");
+    folder_ = sub.empty() ? base : path_join(base, sub);
     if (io_.release && want_ == "install") {
         std::string line = io_.release->sha_hex + " " + io_.release->version + " " + std::to_string(io_.release->seq);
         if (j_.get("release") != line)
             j_.add("release", line);
     }
     io_.log.line("flow " + kind_ + " for " + serial_);
-    return true;
 }
 
-Flow::Step Flow::unstarted(const std::string& mode)
+bool Flow::again_used() const
 {
-    if (mode == "charger")
-        show(Gate::Charger);
-    else if (mode == "recovery")
-        show(Gate::RecMenu);
-    else
+    return io_.release && head_word(j_.kept("install_again")) == io_.release->sha_hex;
+}
+
+Flow::Step Flow::unstarted(const Seen& s, const std::string& mode)
+{
+    if (r2_refused_)
+        return told(Outcome::Stopped, "not_installed", kStopNotYet, state_name());
+    if (s.kind == UnitKind::Fastboot)
+        return fb_later(s);
+    if (mode != "recovery" && mode != "charger" && mode != "setup") {
         wait_line("funeOS is starting.");
+        return again();
+    }
+    Adb a(usb_, io_.clock, io_.log);
+    Step w;
+    if (!adb_up(s, a, w, false))
+        return w;
+    if (mode == "recovery")
+        return want_ == "install" ? rec_later(a) : rec_restore(a);
+    if (mode == "setup")
+        return setup_told(a);
+    if (sh_ok(a, "test -e " + run_file("funeos.chargewait")))
+        wait_line(kCharging);
+    else
+        show(Gate::Charger);
     return again();
+}
+
+Flow::Step Flow::fb_later(const Seen& s)
+{
+    Fastboot fb(usb_, io_.clock, io_.log);
+    UsbError e = fb.open(s.dev, false, serial_);
+    if (e != UsbError::Ok)
+        return open_failed(e, s.dev);
+    Step w;
+    if (!fb_ours(fb, s, w))
+        return w;
+    if (gate_ == Gate::PowerOff)
+        gate_ = Gate::None;
+    none_line(kAfterWrites);
+    fb.reboot();
+    return again();
+}
+
+Flow::Step Flow::rec_later(Adb& a)
+{
+    RecView v = rec_view(a);
+    if (!v.read || (v.record && v.kind == "install" && v.install.empty())) {
+        wait_line("funeOS is starting.");
+        return again();
+    }
+    if (v.install.rfind("exit", 0) == 0) {
+        wait_line(kAfterWrites);
+        return again();
+    }
+    if (rec_busy(v)) {
+        wait_line(kInstalling);
+        return again();
+    }
+    std::string cmdline;
+    sh_cat(a, "/proc/cmdline", cmdline);
+    Orientation f = Orientation::funeos_on(cmdline_value(cmdline, "androidboot.slot_suffix"));
+    bool mine = rec_mine(v, f) && v.seq_ok && v.seq == io_.release->seq;
+    if (!mine) {
+        bool split = false;
+        if (!live_split(a, split))
+            return soft_fail("the player's partition table did not read");
+        if (!v.record && split) {
+            show(Gate::RecMenu);
+            return again();
+        }
+        std::string older = v.seq_ok ? release_seq_check(*io_.release, (uint32_t)v.seq) : "";
+        if (!older.empty())
+            return told(Outcome::Stopped, "older", older, state_name());
+    }
+    start_flow("install");
+    settle();
+    if (!j_.add("run", run_id_ + " " + unix_text()) || (!mine && !j_.add("to_fastboot")))
+        return journal_failed();
+    return now();
+}
+
+Flow::Step Flow::rec_restore(Adb& a)
+{
+    RecView v = rec_view(a);
+    if (v.record && v.kind == "install")
+        return told(Outcome::Stopped, "not_installed", kStopNotYet, state_name());
+    kind_ = want_;
+    j_.start(kind_, run_id_, io_.clock.unix_s());
+    settle();
+    if (!j_.add("run", run_id_ + " " + unix_text()))
+        return journal_failed();
+    return now();
+}
+
+bool Flow::handed_last() const
+{
+    bool handed = false;
+    for (const auto& l : j_.lines()) {
+        std::string kind = head_word(l.second);
+        if (l.first == "flow" && (kind == "install" || kind == "reinstall"))
+            handed = false;
+        if (l.first == "handed")
+            handed = true;
+    }
+    return handed;
+}
+
+Flow::Step Flow::setup_told(Adb& a)
+{
+    std::string st = first_line(sh_text(a, "cat " + run_file("funeos.setup")));
+    if (st.empty()) {
+        wait_line("funeOS prepares its setup.");
+        return again();
+    }
+    if (st == "choice" || st.rfind("error", 0) == 0)
+        return told(Outcome::Stopped, "setup",
+                    "The player's setup stopped (" + st + "). Restore Android or run install again.",
+                    "funeOS sets up on the player.");
+    return told(Outcome::Done, "setup", kSettingUp, "funeOS sets up on the player.");
 }
 
 std::string Flow::unix_text() { return std::to_string(io_.clock.unix_s()); }
@@ -739,6 +904,23 @@ bool Flow::flash_done() const
 {
     std::string f = j_.get("flash_F");
     return f.rfind("done ", 0) == 0 && io_.release && f.substr(5) == io_.release->sha_hex;
+}
+
+bool Flow::stock_seen(const Orientation& o) const
+{
+    if (j_.kept("unit") != serial_)
+        return false;
+    std::string orient, seen;
+    for (const auto& l : j_.lines()) {
+        if (l.first == "flow")
+            orient.clear();
+        if (l.first == "orientation")
+            orient = l.second;
+        if (l.first == "stock_S")
+            seen = orient;
+    }
+    Orientation s = Orientation::parse(seen);
+    return s.valid() && s.s() == o.s();
 }
 
 bool Flow::after_wipe() const { return j_.has("unlock_start") || j_.has("gpt_written") || j_.has("locked"); }
@@ -803,10 +985,12 @@ Flow::Step Flow::dispatch(const Seen& s)
         std::string why;
         if (!bound_ && !bind(serial, why))
             return fail(why);
-        if (!begin(s.kind == UnitKind::Funeos, fmode))
-            return unstarted(fmode);
+        if (!begin(s, fmode))
+            return unstarted(s, fmode);
         if (!j_.add("run", run_id_ + " " + unix_text()))
             return journal_failed();
+        if ((kind_ == "install" || kind_ == "reinstall") && !j_.has("order"))
+            return stop("old_journal", kStopOldJournal);
     }
     if (s.kind == UnitKind::StockMtp || s.kind == UnitKind::StockRecovery)
         seen_outside();
@@ -848,6 +1032,8 @@ Flow::Step Flow::stock_step(const Seen& s)
     const StockModel* m = io_.stock.find(p.model);
     if (!m || m->version.empty() || m->relock.empty())
         return stop("rows", "This installer has no stock rows for " + p.model + ".");
+    if (kind_ == "install" && !j_.has("preflight") && last_close(j_) == "handed")
+        return stop("went_back", again_used() ? kStopWentBackAgain : kStopNotInstalled);
     Orientation run = Orientation::stock_on(p.slot);
     Orientation rec = recorded();
     if (!run.valid())
@@ -859,10 +1045,12 @@ Flow::Step Flow::stock_step(const Seen& s)
         a.reboot_bootloader();
         return again();
     }
-    if (flash_done()) {
+    if (flash_done() || j_.has("recovery_seen")) {
+        bool explained = j_.has("again") || again_used();
+        if (j_.has("recovery_seen"))
+            return stop("went_back", explained ? kStopWentBackAgain : kStopNotInstalled);
         if (j_.has("bounce"))
-            return stop("went_back", j_.has("again") || !j_.kept("install_again").empty() ? kStopWentBackAgain
-                                                                                           : kStopWentBack);
+            return stop("went_back", explained ? kStopWentBackAgain : kStopWentBack);
         j_.add("bounce", unix_text());
         none_line(kToLoader);
         a.reboot_bootloader();
@@ -886,9 +1074,11 @@ Flow::Step Flow::stock_step(const Seen& s)
         a.reboot_bootloader();
         return again();
     }
+    if (!j_.has("card"))
+        return card_step(a);
     std::string ch = j_.get("choices");
     bool internal = head_word(ch) == "on";
-    PartSet parts = PartSet::All;
+    PartSet parts = PartSet::Small;
     if (ch.empty()) {
         Choices c;
         c.folder = folder_;
@@ -908,6 +1098,11 @@ Flow::Step Flow::stock_step(const Seen& s)
             folder_ = c.folder;
             j_.set_folder(folder_);
         }
+        if (file_exists(path_join(folder_, "internal.txt")) || file_exists(path_join(folder_, "parts.txt"))) {
+            std::string sub = utc_stamp(io_.clock.unix_s());
+            j_.add("backup_sub", sub);
+            folder_ = path_join(folder_, sub);
+        }
         j_.add("choices", std::string(c.internal ? "on" : "off") + " " + part_set_name(c.parts));
         return now();
     }
@@ -920,8 +1115,7 @@ Flow::Step Flow::stock_step(const Seen& s)
     }
     if (!j_.has("space")) {
         const StockModel* r = rows();
-        uint64_t need = (internal ? total_bytes(walk_) : 0) + kSpaceSpare +
-                        (parts != PartSet::None && r ? part_estimate(*r, parts == PartSet::All) : 0);
+        uint64_t need = (internal ? total_bytes(walk_) : 0) + kSpaceSpare + (r ? part_estimate(*r, parts) : 0);
         uint64_t have = io_.free ? io_.free(folder_) : free_space(folder_);
         if (have < need) {
             show(Gate::Space, {gb(need), folder_, gb(have)});
@@ -1002,7 +1196,7 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
     }
     if (j_.has("again")) {
         std::string ch = j_.kept("choices");
-        PartSet ps = PartSet::All;
+        PartSet ps = PartSet::Small;
         part_set_parse(ch.substr(ch.find(' ') + 1), ps);
         j_.add("choices", std::string("off ") + part_set_name(ps));
         j_.add("space", "ok");
@@ -1015,6 +1209,68 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
     }
     j_.add("preflight", "done");
     return now();
+}
+
+Flow::Step Flow::card_step(Adb& a)
+{
+    std::string vol, why = card_files(a, vol);
+    if (lost())
+        return reconnect();
+    if (!why.empty()) {
+        io_.log.line("the card: " + why);
+        present(Gate::CardFile, vol.empty() ? std::string(kPutCard) : gate_text(Gate::CardFile));
+        return again(kSlowMs);
+    }
+    if (gate_ == Gate::CardFile)
+        gate_ = Gate::None;
+    j_.add("card", "ok " + vol);
+    return now();
+}
+
+std::string Flow::card_files(Adb& a, std::string& vol)
+{
+    vol.clear();
+    std::vector<SyncEnt> ents;
+    if (!a.sync_start())
+        return a.error();
+    if (!a.list(kStorage, ents)) {
+        a.sync_end();
+        return std::string(kStorage) + ": " + a.error();
+    }
+    for (const SyncEnt& e : ents)
+        if ((e.mode & 0170000) == 0040000 && e.name != "emulated" && e.name != "self") {
+            vol = e.name;
+            break;
+        }
+    std::string why = vol.empty() ? "no card volume" : "";
+    uint64_t sizes[2] = {io_.release->size, 0};
+    file_size(io_.release->sig, sizes[1]);
+    for (int i = 0; i < 2 && why.empty(); i++) {
+        std::string name = i ? kUptSigFile : kUptFile, path = std::string(kStorage) + "/" + vol + "/" + name;
+        SyncStat st;
+        if (!a.stat(path, st)) {
+            why = path + ": " + a.error();
+            break;
+        }
+        if ((st.mode & 0170000) != 0100000 || st.size != (uint32_t)sizes[i]) {
+            why = path + " is missing or of another size";
+            break;
+        }
+        sig::Sha256 h;
+        if (!a.recv(path, [&](const uint8_t* p, size_t n) {
+                h.add(p, n);
+                return true;
+            })) {
+            why = path + ": " + a.error();
+            break;
+        }
+        uint8_t got[32];
+        h.end(got);
+        if (hex(got, sizeof got) != (i ? sha256_file(io_.release->sig) : io_.release->sha_hex))
+            why = path + " is not this release's";
+    }
+    a.sync_end();
+    return why;
 }
 
 Flow::Step Flow::fastboot_step(const Seen& s)
@@ -1031,7 +1287,6 @@ Flow::Step Flow::fastboot_step(const Seen& s)
         return w;
     if (fb_blocked())
         return leave_blocked(fb);
-    bool ok = false;
     FbReply u = fb.getvar("unlocked");
     if (!u.ok()) {
         fb.close();
@@ -1067,15 +1322,8 @@ Flow::Step Flow::fastboot_step(const Seen& s)
     }
     if (!flash_done())
         return flash_f(fb, o);
-    if (j_.has("bounce") && slot_index(fb_var(fb, "current-slot", ok)) != o.f()) {
-        FbReply r = fb.set_active(o.f_slot());
-        if (!r.ok())
-            return r.status == FbStatus::Fail ? fail("set_active: " + fb_reply_text(r))
-                                              : soft_fail("set_active: " + fb_reply_text(r));
-        if (slot_index(fb_var(fb, "current-slot", ok)) != o.f())
-            return fb.tainted() ? soft_fail("current-slot: no answer")
-                                : fail("the funeOS copy is not active after set_active");
-    }
+    if (j_.has("bounce") && !j_.has("recovery_seen") && !rearm(fb, o, w))
+        return w;
     none_line(kAfterWrites);
     fb.reboot();
     return again();
@@ -1172,9 +1420,12 @@ bool Flow::write(Fastboot& fb, const std::string& part, const std::string& data,
         return false;
     }
     bool zero = std::all_of(data.begin(), data.end(), [](char c) { return c == 0; });
-    if ((part == "misc" && (data.size() != kMiscZero || !zero)) ||
-        (part == "userdata" && (data.size() != kUserdataHead || !zero))) {
-        w = fail("writing " + part + " takes only its zero write");
+    if (part == "misc" && data != misc_sector()) {
+        w = fail("writing misc takes only this run's install record");
+        return false;
+    }
+    if (part == "userdata" && (data.size() != kUserdataHead || !zero)) {
+        w = fail("writing userdata takes only its zero write");
         return false;
     }
     std::string none = "writing " + part + ": no answer";
@@ -1225,7 +1476,7 @@ Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
     const UptEntry* vb = rel.entry("vbmeta");
     const UptEntry* bo = rel.entry("boot");
     const UptEntry* sy = rel.entry("system");
-    if (!dt || !vb || !bo || !sy)
+    if (!dt || !vb || !bo || !sy || misc_sector().empty())
         return fail("no a105.upt entries for " + model());
     bool ok = false;
     std::string cur = fb_var(fb, "current-slot", ok);
@@ -1235,7 +1486,7 @@ Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
         reads_.push_back("slot " + slot_letter(i) + " successful " + v.successful + " tries " + std::to_string(v.tries) +
                          " unbootable " + v.unbootable);
     }
-    std::string why = stock_fallback(slot_vars(fb, o.s()), j_.has("stock_S"), j_.has("stock_verified"));
+    std::string why = stock_fallback(slot_vars(fb, o.s()), stock_seen(o), j_.has("stock_verified"));
     if (fb.tainted())
         return soft_fail("the slot reads: no answer");
     if (!why.empty())
@@ -1246,7 +1497,7 @@ Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
         !part_bytes(fb, "misc", mis))
         return fb.tainted() ? soft_fail("the partition sizes: no answer")
                             : fail("the loader did not give the partition sizes");
-    if (vb->size > vbs || dt->size > dts || bo->size > bos || sy->size > sys || mis < kMiscZero)
+    if (vb->size > vbs || dt->size > dts || bo->size > bos || sy->size > sys || mis < kMiscSector)
         return fail("an a105.upt entry is larger than its partition");
     bool data_kept = part_bytes(fb, "funeos", kept);
     if (fb.tainted())
@@ -1258,25 +1509,18 @@ Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
     if (!j_.add("flash_F", "start " + rel.sha_hex))
         return journal_failed();
     wait_line("Writing funeOS. Keep the cable in.");
-    std::string zero(std::min<uint64_t>(kVbmetaZero, vbs), '\0'), misc(kMiscZero, '\0');
+    std::string zero(std::min<uint64_t>(kVbmetaZero, vbs), '\0');
     const std::pair<std::string, const std::string*> seq[] = {
-        {o.f_part("vbmeta"), &zero}, {o.f_part("dtbo"), &dtd}, {o.f_part("boot"), &bod},
-        {o.f_part("system"), &syd},  {o.f_part("vbmeta"), &vbd}, {"misc", &misc},
-    };
-    for (const auto& w : seq) {
-        Step st;
+        {o.f_part("vbmeta"), &zero}, {o.f_part("dtbo"), &dtd}, {o.f_part("boot"), &bod}, {o.f_part("system"), &syd}};
+    Step st;
+    for (const auto& w : seq)
         if (!write(fb, w.first, *w.second, st))
             return st;
-    }
-    FbReply r = fb.set_active(o.f_slot());
-    if (!r.ok())
-        return r.status == FbStatus::Fail ? fail("set_active: " + fb_reply_text(r))
-                                          : soft_fail("set_active: " + fb_reply_text(r));
-    SlotVars f = slot_vars(fb, o.f());
-    std::string cs = fb_var(fb, "current-slot", ok);
-    if (!f.ok || f.tries != kFactoryTries || f.successful != "no" || f.unbootable != "no" || slot_index(cs) != o.f())
-        return fb.tainted() ? soft_fail("the slot reads after set_active: no answer")
-                            : fail("the funeOS copy is not active after set_active");
+    if (!rearm(fb, o, st) || !write(fb, o.f_part("vbmeta"), vbd, st))
+        return st;
+    if (!f_vars(fb, o))
+        return fb.tainted() ? soft_fail("the slot reads after the last write: no answer")
+                            : fail("the funeOS copy is not active after its last write");
     if (data_kept)
         j_.add("funeos_kept");
     none_line(kAfterWrites);
@@ -1285,6 +1529,56 @@ Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
     j_.copy();
     soft_ = 0;
     return again();
+}
+
+bool Flow::rearm(Fastboot& fb, const Orientation& o, Step& w)
+{
+    auto active = [&] {
+        FbReply r = fb.set_active(o.f_slot());
+        if (!r.ok())
+            w = r.status == FbStatus::Fail ? fail("set_active: " + fb_reply_text(r))
+                                           : soft_fail("set_active: " + fb_reply_text(r));
+        return r.ok();
+    };
+    if (!active())
+        return false;
+    if (!f_vars(fb, o)) {
+        w = fb.tainted() ? soft_fail("the slot reads after set_active: no answer")
+                         : fail("the funeOS copy is not active after set_active");
+        return false;
+    }
+    if (!write(fb, "misc", misc_sector(), w))
+        return false;
+    for (int i = 0; !f_vars(fb, o); i++) {
+        if (fb.tainted()) {
+            w = soft_fail("the slot reads after misc: no answer");
+            return false;
+        }
+        if (i > 0) {
+            w = fail("the funeOS copy is not active after the install record");
+            return false;
+        }
+        if (!active())
+            return false;
+    }
+    return true;
+}
+
+bool Flow::f_vars(Fastboot& fb, const Orientation& o)
+{
+    bool ok = false;
+    SlotVars f = slot_vars(fb, o.f());
+    std::string cs = fb_var(fb, "current-slot", ok);
+    return f.ok && ok && f.tries == kFactoryTries && f.successful == "no" && f.unbootable == "no" &&
+           slot_index(cs) == o.f();
+}
+
+std::string Flow::misc_sector() const
+{
+    uint64_t floor = 0;
+    if (kind_ == "reinstall" && !fb_number(j_.get("floor"), floor))
+        return "";
+    return install_sector(*io_.release, model(), recorded().f(), floor);
 }
 
 bool Flow::unit_lock(Adb& a, Step& w)
@@ -1331,19 +1625,43 @@ Flow::Step Flow::to_fastboot(Adb& a)
     Step w;
     if (!unit_lock(a, w))
         return w;
-    std::string out;
+    const std::string sent = run_file("funeos.tofastboot"), shown = run_file("funeos.show");
+    const std::string writing = run_file("funeos.writing"), install = run_file("funeos.install");
+    std::string out, cmd = "rm -f " + sent + "; rm -f " + shown + "; test ! -e " + writing +
+                           " && ! grep -qE '^(writing|finishing)' " + install + " && funeos-abrefill show > " + shown +
+                           " && ! grep -qE '^record v1 ([a-z]+ writing|update|reflash) ' " + shown + " && touch " +
+                           sent + " && funeos-abrefill bootloader && reboot";
     int rc = -1;
-    a.run("funeos-abrefill bootloader && reboot", out, rc);
-    lock_owner_.clear();
-    none_line(kToLoader);
-    return again();
+    if (!a.run(cmd, out, rc) || rc == 0) {
+        lock_owner_.clear();
+        none_line(kToLoader);
+        return again();
+    }
+    std::string why, state = first_line(sh_text(a, "cat " + install)), show_text;
+    bool read = sh_cat(a, shown, show_text) && !show_text.empty();
+    if (sh_ok(a, "test -e " + sent))
+        why = "funeos-abrefill bootloader or reboot failed";
+    else if (sh_ok(a, "test -e " + writing))
+        why = "funeos.writing exists";
+    else if (state.rfind("writing", 0) == 0 || state == "finishing")
+        why = "funeos.install reads " + state;
+    else if (!read)
+        why = "funeos-abrefill show did not read";
+    else
+        for (const std::string& l : lines_of(show_text))
+            if (l.rfind("record v1 ", 0) == 0)
+                why = l;
+    unit_unlock(a);
+    io_.log.line("to_fastboot not sent (rc " + std::to_string(rc) + "): " + (why.empty() ? "no reason read" : why));
+    if (why == "funeos-abrefill bootloader or reboot failed" || why == "funeos-abrefill show did not read")
+        return soft_fail("to_fastboot: " + why);
+    wait_line(kInstalling);
+    return again(kSlowMs);
 }
 
 bool Flow::crash_net(Adb& a, Step& w)
 {
     auto starting = [&] {
-        waits_.erase("stockcopy");
-        waits_.erase("model");
         wait_line("funeOS is starting.");
         w = again(kSlowMs);
         return false;
@@ -1353,8 +1671,6 @@ bool Flow::crash_net(Adb& a, Step& w)
         w = stop("crash_net", text);
         return false;
     };
-    if (flash_done())
-        none_line(kAfterWrites);
     const std::string marks = "pcryh";
     std::string cmd = "cat /proc/sys/kernel/random/boot_id; echo p; pidof funeos; echo c; cat /data/funeos/crashnet; "
                       "echo r; cat /data/funeos/runs; echo y; test -e " + run_file("funeos.healthy") +
@@ -1431,18 +1747,6 @@ bool Flow::crash_net(Adb& a, Step& w)
     return true;
 }
 
-Flow::Step Flow::recovery_menu(Adb& a, bool fastboot_needed)
-{
-    if (sh_ok(a, "test -e " + run_file("funeos.writing"))) {
-        wait_line(kUpdating);
-        return again();
-    }
-    if (fastboot_needed)
-        return to_fastboot(a);
-    show(Gate::RecMenu);
-    return again();
-}
-
 Flow::Step Flow::funeos_step(const Seen& s)
 {
     Adb a(usb_, io_.clock, io_.log);
@@ -1458,20 +1762,24 @@ Flow::Step Flow::funeos_step(const Seen& s)
     }
     std::string cmdline;
     sh_cat(a, "/proc/cmdline", cmdline);
-    if (cmdline_value(cmdline, "androidboot.mode") == "charger") {
-        show(Gate::Charger);
+    bool rec = !cmdline_has(cmdline, "skip_initramfs");
+    if (!rec && cmdline_value(cmdline, "androidboot.mode") == "charger") {
+        if (sh_ok(a, "test -e " + run_file("funeos.chargewait")))
+            wait_line(kCharging);
+        else
+            show(Gate::Charger);
         return again();
     }
     Orientation f = Orientation::funeos_on(cmdline_value(cmdline, "androidboot.slot_suffix"));
     Orientation o = recorded();
-    if (!cmdline_has(cmdline, "skip_initramfs")) {
+    if (rec) {
         std::string conf;
         sh_cat(a, "/etc/funeos/ab.conf", conf);
         if (conf.find("own=stock") != std::string::npos)
             f = Orientation::stock_on(cmdline_value(cmdline, "androidboot.slot_suffix"));
         if (!o.valid() && f.valid())
             j_.add("orientation", f.text());
-        return recovery_menu(a, !flash_done() && (kind_ != "reinstall" || j_.has("to_fastboot")));
+        return rec_dispatch(a, f);
     }
     if (!f.valid())
         return fail("funeOS reports no slot");
@@ -1488,124 +1796,403 @@ Flow::Step Flow::funeos_step(const Seen& s)
         if (!m.empty())
             j_.add("model", m);
     }
-    if (kind_ == "reinstall")
+    if (kind_ == "reinstall" && !flash_done() && !j_.has("handed"))
         return reinstall(a, o);
     std::string mode = first_line(sh_text(a, "cat " + run_file("funeos.mode")));
-    if (!flash_done()) {
-        std::string seq = sh_text(a, "cat /etc/funeos/seq");
-        if (j_.get("flash_F").rfind("start ", 0) == 0 && seq == std::to_string(io_.release->seq)) {
-            j_.add("flash_F", "done " + io_.release->sha_hex);
-            return now();
-        }
+    if (mode != "setup" && mode != "normal") {
+        wait_line("funeOS is starting.");
+        return again();
+    }
+    if (!flash_done() && !j_.has("handed")) {
         if (!j_.add("to_fastboot"))
             return journal_failed();
         return to_fastboot(a);
     }
+    return past_handoff(a, o, mode);
+}
+
+Flow::Step Flow::past_handoff(Adb& a, const Orientation& o, const std::string& mode)
+{
+    hand(o);
     if (mode == "setup")
-        return setup_step(a, o);
-    if (mode == "normal") {
-        if (!crash_net(a, w))
-            return w;
-        if (!j_.has("setup") && j_.has("parts"))
-            j_.add("setup", "done");
-        return finish(a, o);
-    }
-    wait_line("funeOS is starting.");
-    return again();
+        return setup_told(a);
+    std::string sc;
+    sh_cat(a, run_file("funeos.stockcopy"), sc);
+    std::string refused = copy_refused(sc);
+    if (!refused.empty())
+        return told(Outcome::Stopped, "stockcopy", "funeOS could not copy Android's vendor parts (" + refused + ").",
+                    "funeOS is on the player.");
+    return told(Outcome::Done, "handed", "", "funeOS runs on the player.");
 }
 
-Flow::Step Flow::setup_step(Adb& a, const Orientation& o)
+void Flow::hand(const Orientation& o)
 {
-    if (!sh_ok(a, "test -e " + run_file("funeos.install"))) {
-        Step w;
-        if (!unit_lock(a, w))
-            return w;
-        bool ok = put_text(a, run_file("funeos.install"), {"installer " + run_id_});
-        unit_unlock(a);
-        if (!ok)
-            return soft_fail("the install mark did not write on the player");
-    }
-    std::string st = first_line(sh_text(a, "cat " + run_file("funeos.setup")));
-    if (st.rfind("hold ", 0) == 0) {
-        std::string record = st.substr(5);
-        if (!j_.has("hold")) {
-            std::string cmdline;
-            sh_cat(a, "/proc/cmdline", cmdline);
-            std::string seq = sh_text(a, "cat /etc/funeos/seq");
-            if (cmdline_value(cmdline, "gpt_disk") != "mmcblk2" || cmdline_value(cmdline, "rootfstype") != "squashfs")
-                return fail("funeOS starts with another cmdline: " + trimmed(cmdline));
-            if (seq.empty() || seq.find_first_not_of("0123456789") != std::string::npos ||
-                std::stoull(seq) < kMinSeq)
-                return fail("funeOS on the player has seq '" + seq + "'");
-            j_.add("hold", record);
+    if (j_.has("handed"))
+        return;
+    if (j_.has("recovery_seen") && !j_.has("parts"))
+        j_.add("parts", "skipped_on_unit");
+    std::string t = unix_text();
+    j_.add("kept", "handed " + o.text() + " " + t);
+    j_.add("handed", t);
+    j_.copy();
+}
+
+Flow::RecView Flow::rec_view(Adb& a)
+{
+    RecView v;
+    for (const std::string& l : lines_of(sh_text(a, "funeos-abrefill show"))) {
+        std::string t = trimmed(l);
+        if (t == "bcb" || t.rfind("bcb ", 0) == 0) {
+            v.read = true;
+            v.bcb = trimmed(t.substr(3));
         }
-        return parts_step(a, o, record == "none" || record == "restored");
+        if (t.rfind("record v1 ", 0) != 0)
+            continue;
+        std::istringstream in(t);
+        std::vector<std::string> w;
+        for (std::string x; in >> x;)
+            w.push_back(x);
+        if (w.size() < 4)
+            continue;
+        v.record = true;
+        v.kind = w[2];
+        v.state = w[3];
+        for (size_t i = 4; i + 1 < w.size(); i++) {
+            if (w[i] == "target")
+                v.target = w[i + 1];
+            if (w[i] == "sha256")
+                v.sha = w[i + 1];
+        }
     }
-    if (st == "offer") {
-        show(Gate::Setup);
-        return again();
+    if (!v.read) {
+        std::string gpt, sector, md5;
+        uint64_t n = 0;
+        GptTable t;
+        const GptEntry* m = nullptr;
+        if (a.exec(dump_disk_cmd(0, kGptPrimarySectors * kSector), into(gpt), kDumpIdleMs) &&
+            gpt_parse(gpt, t).empty() && (m = t.find("misc")) &&
+            a.exec(dump_disk_cmd(m->first * kSector, kMiscSector), into(sector), kDumpIdleMs) &&
+            parse_sum(sh_text(a, std::string("cat ") + kDumpMd5), md5, n) && n == kMiscSector &&
+            md5 == md5_of(sector)) {
+            SectorView s = sector_view(sector);
+            v.read = true;
+            v.record = s.record;
+            v.bcb = s.bcb;
+            v.kind = s.kind;
+            v.state = s.state;
+            v.target = s.target;
+            v.sha = s.sha;
+        }
     }
-    if (st == "battery") {
-        show(Gate::SetupBattery);
-        return again();
-    }
-    if (st == "writing" || st == "formatting" || st == "restoring" || st == "restarting") {
-        none_line(kSetupRestarts);
-        wait_line(kSetupRestarts);
-        return again();
-    }
-    if (st == "choice" || st.rfind("error", 0) == 0)
-        return stop("setup", "The player's setup stopped (" + st + "). Restore Android or run install again.");
-    wait_line("funeOS prepares its setup.");
-    return again();
+    v.install = first_line(sh_text(a, "cat " + run_file("funeos.install")));
+    v.writing = sh_ok(a, "test -e " + run_file("funeos.writing"));
+    v.seq_ok = fb_number(sh_text(a, "cat /etc/funeos/seq"), v.seq);
+    return v;
 }
 
-Flow::Step Flow::parts_step(Adb& a, const Orientation& o, bool live_gpt)
+bool Flow::rec_busy(const RecView& v) const
 {
+    bool other = v.record && (v.kind == "update" || v.kind == "reflash" || v.state == "writing");
+    return other || v.writing || v.install.rfind("writing", 0) == 0 || v.install == "finishing";
+}
+
+bool Flow::rec_mine(const RecView& v, const Orientation& f) const
+{
+    return v.record && v.kind == "install" && v.state == "armed" && f.valid() && slot_index(v.target) == f.f() &&
+           v.sha == io_.release->sha_hex;
+}
+
+bool Flow::live_split(Adb& a, bool& split)
+{
+    std::string gpt;
+    GptTable t;
+    if (!a.exec(dump_disk_cmd(0, kGptPrimarySectors * kSector), into(gpt), kDumpIdleMs) || !gpt_parse(gpt, t).empty())
+        return false;
+    split = t.find("funeos") != nullptr;
+    return true;
+}
+
+Flow::Step Flow::rec_dispatch(Adb& a, const Orientation& f)
+{
+    RecView v = rec_view(a);
+    if (!v.read || (v.record && v.kind == "install" && v.install.empty())) {
+        wait_line("funeOS is starting.");
+        return again();
+    }
+    if (v.install.rfind("exit", 0) == 0) {
+        none_line(kAfterWrites);
+        wait_line(kAfterWrites);
+        return again();
+    }
+    if (rec_busy(v)) {
+        if (j_.has("recovery_seen"))
+            hand(f);
+        wait_line(kInstalling);
+        return again();
+    }
+    if (j_.has("handed")) {
+        if (v.record)
+            return done("handed", hand_page());
+        show(Gate::RecMenu);
+        return again();
+    }
+    bool mine = rec_mine(v, f);
+    if (!flash_done()) {
+        if (mine && v.seq_ok && v.seq == io_.release->seq && j_.get("flash_F") != "redo") {
+            j_.add("flash_F", "done " + io_.release->sha_hex);
+            return now();
+        }
+        if (!j_.has("to_fastboot")) {
+            show(Gate::RecMenu);
+            return again();
+        }
+        std::string older = !mine && v.seq_ok ? release_seq_check(*io_.release, (uint32_t)v.seq) : "";
+        if (!older.empty())
+            return stop("older", older);
+        return to_fastboot(a);
+    }
+    if (mine)
+        return recovery_step(a, f, v);
+    bool split = false;
+    if (!v.record && !live_split(a, split))
+        return soft_fail("the player's partition table did not read");
+    if (!v.record && split) {
+        hand(f);
+        show(Gate::RecMenu);
+        return again();
+    }
+    j_.add("flash_F", "redo");
+    if (!j_.add("to_fastboot"))
+        return journal_failed();
+    return to_fastboot(a);
+}
+
+Flow::Step Flow::recovery_step(Adb& a, const Orientation& f, const RecView& v)
+{
+    if (!j_.has("recovery_seen")) {
+        Orientation o = recorded();
+        if (o.valid() && o != f)
+            return fail("funeOS runs from the copy recorded as Android's");
+        if (!v.seq_ok || v.seq != io_.release->seq)
+            return fail("the funeOS recovery reads seq " + std::to_string(v.seq) + ", the release's " +
+                        std::to_string(io_.release->seq));
+    }
+    if (v.bcb != kBcbRecovery) {
+        wait_line("funeOS is starting.");
+        return again();
+    }
+    if (!j_.has("recovery_seen"))
+        j_.add("recovery_seen", unix_text());
     Step w;
     if (!unit_lock(a, w))
         return w;
-    w = parts_run(a, o, live_gpt);
+    w = recovery_run(a, f);
     unit_unlock(a);
     return w;
 }
 
-Flow::Step Flow::parts_run(Adb& a, const Orientation& o, bool live_gpt)
+Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
+{
+    const StockModel* m = rows();
+    if (!m || m->relock.empty())
+        return stop("rows", "This installer has no stock rows for " + model() + ".");
+    if (!j_.has("gpt_saved")) {
+        wait_line("Copying the player's partition table.");
+        std::string from = save_gpt(a);
+        if (from.empty())
+            return soft_fail("the original partition table did not copy to this computer");
+        j_.add("gpt_saved", from);
+    }
+    if (j_.get("readback") != "ok") {
+        wait_line("Checking what was written.");
+        bool gone = false;
+        std::string bad = readback(a, o, gone);
+        if (gone)
+            return soft_fail("the read back of " + bad + " did not answer");
+        if (!bad.empty()) {
+            if (j_.get("readback").rfind("differ ", 0) == 0)
+                return stop("readback", "The player's " + bad + " does not read back as written. Run install again.");
+            j_.add("readback", "differ " + bad);
+            j_.add("flash_F", "redo");
+            if (!j_.add("to_fastboot"))
+                return journal_failed();
+            return to_fastboot(a);
+        }
+        j_.add("readback", "ok");
+    }
+    if (!j_.has("stock_checked")) {
+        wait_line("Checking Android's copy.");
+        StockCheck c = check_stock_slot(a, *m, o, false);
+        if (!c.read_ok)
+            return fail("Android's copy did not read");
+        if (c.source_ok)
+            j_.add("stock_verified");
+        if (!c.mismatch.empty()) {
+            note(kNoLockedRestore);
+            j_.add("relock_rows", "differ " + c.mismatch);
+        }
+        j_.add("stock_checked");
+    }
+    if (!j_.has("stock_verified"))
+        return stop("stock_parts", fill(kStopStockParts, {model()}));
+    if (!j_.has("bootloader_F")) {
+        const std::string keys[2] = {"bootloader_F", "bootloader_S"};
+        std::string lines[2] = {loader_line(a, o.f_part("bootloader")), loader_line(a, o.s_part("bootloader"))};
+        if (lost())
+            return reconnect();
+        for (int i = 0; i < 2; i++) {
+            std::string line = lines[i].empty() ? "unread" : lines[i];
+            reads_.push_back(keys[i] + " " + line);
+            if (line.find("-ga243e37") == std::string::npos)
+                reads_.push_back("note: " + keys[i] + " is not a u-boot build of commit a243e37");
+            j_.add(keys[i], line);
+        }
+    }
+    if (!j_.has("parts")) {
+        std::string ch = j_.get("choices").empty() ? j_.kept("choices") : j_.get("choices");
+        PartSet set = PartSet::Small;
+        part_set_parse(ch.substr(ch.find(' ') + 1), set);
+        if (set == PartSet::None) {
+            j_.add("parts", "skip");
+        } else if (file_exists(path_join(folder_, "parts.txt"))) {
+            j_.add("parts", "kept");
+        } else {
+            Step w = parts_run(a, o, set);
+            if (w.kind != 1)
+                return w;
+        }
+    }
+    std::string want = j_.get("parts").rfind("skip", 0) == 0 ? "skip" : "done", bk;
+    sh_cat(a, run_file("funeos.backup"), bk);
+    if (first_line(bk) != want)
+        put_backup(a, {want});
+    std::string line = first_line(sh_text(a, "cat " + run_file("funeos.install")));
+    if (line.rfind("exit", 0) == 0) {
+        none_line(kAfterWrites);
+        wait_line(kAfterWrites);
+        return again();
+    }
+    if (line.empty() || line == "hold" || line == "card checking") {
+        wait_line(kCardCheck);
+        return again(kSlowMs);
+    }
+    if (line.rfind("card ", 0) == 0 && line != "card ok") {
+        io_.log.line("the player's card: " + line.substr(5));
+        present(Gate::CardFile, line == "card no card" ? std::string(kPutCard) : gate_text(Gate::CardFile));
+        return again(kSlowMs);
+    }
+    if (gate_ == Gate::CardFile)
+        gate_ = Gate::None;
+    hand(o);
+    return done("handed", hand_page());
+}
+
+std::string Flow::hand_page() const
+{
+    return kind_ == "reinstall" ? std::string(kHandOff) + " " + kHandOffReinstall : std::string(kHandOff);
+}
+
+std::string Flow::save_gpt(Adb& a)
+{
+    uint64_t n = 0;
+    std::string primary, backup;
+    GptTable t;
+    if (!fb_number(sh_text(a, "cat /sys/block/mmcblk2/size"), n) || n <= kGptPrimarySectors + kGptBackupSectors ||
+        !a.exec(dump_disk_cmd(0, kGptPrimarySectors * kSector), into(primary), kDumpIdleMs) ||
+        !gpt_parse(primary, t).empty())
+        return "";
+    std::string from = "unit";
+    if (t.find("funeos")) {
+        from.clear();
+        for (const std::string& dir : {path_join(unit_dir(io_.data, serial_), "gpt"), path_join(j_.folder(), "gpt")}) {
+            std::string p, b;
+            if (read_file(path_join(dir, kGptNames[0]), p) && gpt_original(p) &&
+                read_file(path_join(dir, kGptNames[1]), b) && b.size() == kGptBackupSectors * kSector) {
+                primary = p;
+                backup = b;
+                from = "pc";
+                break;
+            }
+        }
+        if (from.empty()) {
+            primary.clear();
+            std::string* to[2] = {&primary, &backup};
+            bool ok = true;
+            for (int i = 0; i < 2 && ok; i++) {
+                std::string md5;
+                uint64_t bytes = 0;
+                ok = a.exec("funeos-abrefill setup-gpt " + std::string(kGptNames[i]) + " " + kDumpMd5 + " 2>/dev/null",
+                            into(*to[i]), kDumpIdleMs) &&
+                     parse_sum(sh_text(a, std::string("cat ") + kDumpMd5), md5, bytes) && bytes == to[i]->size() &&
+                     md5 == md5_of(*to[i]);
+            }
+            if (ok)
+                from = "player";
+        }
+    } else if (!a.exec(dump_disk_cmd((n - kGptBackupSectors) * kSector, kGptBackupSectors * kSector), into(backup),
+                       kDumpIdleMs)) {
+        return "";
+    }
+    if (from.empty() || !gpt_original(primary) || backup.size() != kGptBackupSectors * kSector)
+        return "";
+    return keep_gpt({{kGptNames[0], primary}, {kGptNames[1], backup}}) ? from : "";
+}
+
+bool Flow::keep_gpt(const std::vector<std::pair<std::string, std::string>>& files)
+{
+    for (const std::string& dir : {path_join(unit_dir(io_.data, serial_), "gpt"), path_join(j_.folder(), "gpt")}) {
+        std::string have;
+        if (read_file(path_join(dir, files[0].first), have) && gpt_original(have))
+            continue;
+        if (!make_dirs(dir))
+            return false;
+        for (const auto& f : files)
+            if (!write_file(path_join(dir, f.first), f.second))
+                return false;
+    }
+    return true;
+}
+
+std::string Flow::loader_line(Adb& a, const std::string& part)
+{
+    std::string data;
+    if (!a.exec(dump_cmd(part), into(data), kDumpIdleMs))
+        return "";
+    size_t at = data.find("U-Boot 2018.03"), end = at;
+    if (at == std::string::npos)
+        return "";
+    while (end < data.size() && end - at < 120 && data[end] >= 0x20 && data[end] < 0x7f)
+        end++;
+    return data.substr(at, end - at);
+}
+
+Flow::Step Flow::parts_step(Adb& a, const Orientation& o, PartSet set)
+{
+    Step w;
+    if (!unit_lock(a, w))
+        return w;
+    w = parts_run(a, o, set);
+    unit_unlock(a);
+    return w;
+}
+
+Flow::Step Flow::parts_run(Adb& a, const Orientation& o, PartSet set)
 {
     std::string backup = run_file("funeos.backup");
-    std::string ch = j_.get("choices");
-    PartSet set = PartSet::All;
-    if (!ch.empty())
-        part_set_parse(ch.substr(ch.find(' ') + 1), set);
-    if (j_.has("parts")) {
-        std::string p = head_word(j_.get("parts"));
-        std::string want = p == "done" ? "done" : "skip";
-        if (first_line(sh_text(a, "cat " + backup)) != want)
-            put_backup(a, {want});
-        return again();
-    }
-    if (set == PartSet::None) {
-        put_backup(a, {"skip"});
-        j_.add("parts", "skip");
-        return again();
-    }
     auto ended = [&] {
         std::string bk, st;
         return (sh_cat(a, backup, bk) && first_line(bk) == "skip") ||
-               (sh_cat(a, run_file("funeos.setup"), st) && first_line(st).rfind("hold ", 0) != 0);
+               (sh_cat(a, run_file("funeos.install"), st) && first_line(st) != "hold");
     };
-    if (ended()) {
+    auto skipped = [&] {
         j_.add("parts", "skipped_on_unit");
         note("The partition backup was skipped on the player.");
-        return again();
-    }
+        return now();
+    };
+    if (ended())
+        return skipped();
     std::string gpt;
-    bool ok = a.exec(dump_disk_cmd(0, kGptPrimarySectors * kSector),
-                     [&](const uint8_t* p, size_t n) {
-                         gpt.append((const char*)p, n);
-                         return true;
-                     },
-                     kDumpIdleMs);
+    bool ok = a.exec(dump_disk_cmd(0, kGptPrimarySectors * kSector), into(gpt), kDumpIdleMs);
     GptTable t;
     std::string why = ok ? gpt_parse(gpt, t) : a.error();
     if (!why.empty())
@@ -1615,7 +2202,7 @@ Flow::Step Flow::parts_run(Adb& a, const Orientation& o, bool live_gpt)
                 s1 = sh_text(a, "cat /sys/block/mmcblk2boot1/size");
     if (!fb_number(ns, n) || !fb_number(s0, b0) || !fb_number(s1, b1))
         return fail("the player's disk sizes did not read");
-    std::vector<PartItem> items = part_items(t, n, b0 * kSector, b1 * kSector, o, set == PartSet::All, live_gpt);
+    std::vector<PartItem> items = part_items(t, n, b0 * kSector, b1 * kSector, o, set, !t.find("funeos"));
     PartsInfo info;
     info.disk_sectors = n;
     info.disk_guid = guid_text(t.disk_guid);
@@ -1642,107 +2229,34 @@ Flow::Step Flow::parts_run(Adb& a, const Orientation& o, bool live_gpt)
     PartsResult r = backup_parts(b, items, info, ended);
     if (r.end == PartsEnd::Stopped)
         return cancelled();
-    if (r.end == PartsEnd::Skipped) {
-        j_.add("parts", "skipped_on_unit");
-        note("The partition backup was skipped on the player.");
-        return again();
-    }
+    if (r.end == PartsEnd::Skipped)
+        return skipped();
     if (r.end == PartsEnd::Failed)
-        return fail("partition backup: " + r.why);
+        return !lost() && ended() ? skipped() : fail("partition backup: " + r.why);
     j_.add("parts", "done " + r.manifest_sha);
     put_backup(a, {"done"});
     j_.copy();
-    return again();
+    return now();
 }
 
 bool Flow::pull_gpt(Adb& a)
 {
-    const char* const names[] = {"gpt-primary-34.img", "gpt-backup-33.img", "record.img"};
     std::string data[3];
     if (!a.sync_start())
         return false;
     bool ok = true;
     for (int i = 0; i < 3; i++)
-        ok = ok && a.recv(std::string(kSetupDir) + "/" + names[i], [&](const uint8_t* p, size_t n) {
-            data[i].append((const char*)p, n);
-            return true;
-        });
+        ok = ok && a.recv(std::string(kSetupDir) + "/" + kGptNames[i], into(data[i]));
     a.sync_end();
-    auto original = [](const std::string& primary) {
-        GptTable t;
-        return gpt_parse(primary, t).empty() && t.find("userdata") && !t.find("funeos");
-    };
-    if (!ok || !original(data[0]) || data[1].size() != kGptBackupSectors * kSector)
+    if (!ok || !gpt_original(data[0]) || data[1].size() != kGptBackupSectors * kSector)
         return false;
-    for (const std::string& dir : {path_join(unit_dir(io_.data, serial_), "gpt"), path_join(folder_, "gpt")}) {
-        std::string have;
-        if (read_file(path_join(dir, names[0]), have) && original(have))
-            continue;
-        if (!make_dirs(dir))
-            return false;
-        for (int i = 0; i < 3; i++)
-            if (!write_file(path_join(dir, names[i]), data[i]))
-                return false;
-    }
-    return true;
-}
-
-std::string Flow::push_upt(Adb& a, Step& w)
-{
-    std::string mounts;
-    sh_cat(a, "/proc/mounts", mounts);
-    bool rw = false;
-    for (const std::string& l : lines_of(mounts)) {
-        size_t p1 = l.find(' '), p2 = p1 == std::string::npos ? p1 : l.find(' ', p1 + 1);
-        size_t p3 = p2 == std::string::npos ? p2 : l.find(' ', p2 + 1);
-        if (p3 != std::string::npos && l.substr(p1 + 1, p2 - p1 - 1) == kCard && l.compare(p3 + 1, 3, "rw,") == 0)
-            rw = true;
-    }
-    std::string busy;
-    for (const char* m : {"fatck", "fatfix", "mkfs", "sdrel"})
-        busy += sh_text(a, "test -e " + run_file(std::string("funeos.") + m) + " && echo " + m + "; true");
-    if (!rw || !busy.empty()) {
-        show(Gate::Card);
-        w = again(kSlowMs);
-        return "card";
-    }
-    const Release& rel = *io_.release;
-    std::string sig_sha = sha256_file(rel.sig);
-    for (const char* dir : {kCard, kUpdateDir}) {
-        if (!sh_ok(a, std::string("mkdir -p ") + dir))
-            return std::string("cannot make ") + dir;
-        for (int i = 0; i < 2; i++) {
-            std::string src = i ? rel.sig : rel.upt, name = i ? kUptSigFile : kUptFile;
-            std::string to = std::string(dir) + "/" + name, sum = i ? sig_sha : rel.sha_hex;
-            FILE* f = open_file(src, "rb");
-            if (!f)
-                return "cannot read " + src;
-            bool sent = a.sync_start() && a.send(to + ".part", 0644, (uint32_t)io_.clock.unix_s(), [&](std::string& c) {
-                c.resize(1 << 20);
-                size_t n = fread(&c[0], 1, c.size(), f);
-                c.resize(n);
-                return !ferror(f);
-            });
-            fclose(f);
-            a.sync_end();
-            if (!sent)
-                return to + ": " + a.error();
-            if (head_word(sh_text(a, "sha256sum " + to + ".part")) != sum)
-                return to + ".part does not read back";
-            if (sh_text(a, "mv " + to + ".part " + to + " && sync && echo moved") != "moved")
-                return to + " not renamed";
-        }
-    }
-    return "";
+    return keep_gpt({{kGptNames[0], data[0]}, {kGptNames[1], data[1]}, {kGptNames[2], data[2]}});
 }
 
 std::string Flow::readback(Adb& a, const Orientation& o, bool& lost)
 {
     lost = false;
     const Release& rel = *io_.release;
-    const StockModel* m = rows();
-    if (!m)
-        return "stock rows";
     struct Want {
         std::string part;
         const UptEntry* e;
@@ -1761,156 +2275,7 @@ std::string Flow::readback(Adb& a, const Orientation& o, bool& lost)
         if (got != md5_of(data))
             return w.part;
     }
-    std::string v, m4;
-    if (!unit_md5(a, o.f_part("vendor"), kVendorBytes, v, kMd5BigMs) ||
-        !unit_md5(a, o.f_part("m4_os"), kM4osBytes, m4, kAdbMsgMs)) {
-        lost = true;
-        return o.f_part("vendor");
-    }
-    if (v != m->vendor.md5)
-        return o.f_part("vendor");
-    return m4 != m->m4_os.md5 ? o.f_part("m4_os") : "";
-}
-
-Flow::Step Flow::finish(Adb& a, const Orientation& o)
-{
-    if (!usb_noted_) {
-        note(kUsbCancel);
-        usb_noted_ = true;
-    }
-    std::string sc;
-    sh_cat(a, run_file("funeos.stockcopy"), sc);
-    bool vendor = false, m4 = false, mounted = false;
-    std::string refused;
-    for (const std::string& l : lines_of(sc)) {
-        std::string t = trimmed(l);
-        if (t.rfind("stockcopy ", 0) != 0)
-            continue;
-        std::string rest = t.substr(10), what = head_word(rest), how = rest.substr(what.size());
-        how = trimmed(how);
-        bool good = how == "ok" || how == "copied";
-        if (what == "vendor")
-            vendor = good;
-        if (what == "m4_os")
-            m4 = good;
-        if (how == "refused mounted")
-            mounted = true;
-        else if (!good)
-            refused = what + " " + how;
-    }
-    if (mounted) {
-        if (j_.later("stockcopy_reboot", "run"))
-            return fail("the stock copy stays refused while vendor is mounted");
-        Step w;
-        if (!unit_lock(a, w))
-            return w;
-        j_.add("stockcopy_reboot");
-        none_line(kAfterWrites);
-        sh_ok(a, "reboot");
-        lock_owner_.clear();
-        return again();
-    }
-    if (!refused.empty())
-        return stop("stockcopy", "funeOS could not copy Android's vendor parts (" + refused + ").");
-    if (!vendor || !m4) {
-        if (waited("stockcopy", kFileWaitMs))
-            return stop("stockcopy_wait", "funeOS on the player did not report its copy of Android's vendor parts "
-                                          "(funeos.stockcopy) in 10 minutes.");
-        wait_line("funeOS copies Android's vendor parts to its own copy.");
-        return again(kSlowMs);
-    }
-    if (!j_.has("gpt_pulled")) {
-        if (!pull_gpt(a))
-            return soft_fail("the original partition table did not copy to this computer");
-        j_.add("gpt_pulled");
-    }
-    std::string ch = j_.get("choices");
-    PartSet set = PartSet::All;
-    if (!ch.empty())
-        part_set_parse(ch.substr(ch.find(' ') + 1), set);
-    if (!j_.has("parts") && set != PartSet::None) {
-        if (file_exists(path_join(folder_, "parts.txt")))
-            j_.add("parts", "kept");
-        else
-            return parts_step(a, o, false);
-    }
-    std::string mf;
-    if (!sh_cat(a, "/data/funeos/model", mf)) {
-        if (waited("model", kFileWaitMs))
-            return stop("model_file", "funeOS on the player did not write /data/funeos/model in 10 minutes.");
-        wait_line("funeOS writes its model file.");
-        return again(kSlowMs);
-    }
-    if (!j_.has("upt")) {
-        Step w;
-        if (!unit_lock(a, w))
-            return w;
-        std::string why = push_upt(a, w);
-        unit_unlock(a);
-        if (why == "card")
-            return w;
-        if (!why.empty())
-            return soft_fail("a105.upt to the player: " + why);
-        j_.add("upt", "pushed");
-    }
-    if (gate_ == Gate::Card)
-        gate_ = Gate::None;
-    if (!j_.has("readback")) {
-        wait_line("Checking what was written.");
-        bool lost = false;
-        std::string bad = readback(a, o, lost);
-        if (lost)
-            return soft_fail("the read back of " + bad + " did not answer");
-        if (!bad.empty())
-            return stop("readback", "The player's " + bad + " does not read back as written. Run install again.");
-        j_.add("readback", "ok");
-    }
-    if (!sh_ok(a, "test -e " + run_file("funeos.healthy"))) {
-        wait_line("funeOS is starting.");
-        return again(kSlowMs);
-    }
-    std::string h1 = sh_text(a, "cat " + run_file("funeos.hb"));
-    io_.clock.sleep_ms(kHbGapMs);
-    std::string h2 = sh_text(a, "cat " + run_file("funeos.hb"));
-    if (h1 == h2)
-        return again();
-    std::string mark, ud = j_.get("usb_debug"), script = run_file("funeos.usbdebug.sh"),
-                      log = run_file("funeos.usbdebug.log");
-    if (!sh_cat(a, "/etc/funeos/testkey", mark) || (trimmed(mark) != "0" && trimmed(mark) != "1")) {
-        if (waited("testkey", kFileWaitMs))
-            return stop("testkey", "funeOS on the player did not read its image marker (/etc/funeos/testkey) in 10 "
-                                   "minutes, so USB debugging was left as it is. Run install again.");
-        wait_line("Reading the player's image marker.");
-        return again(kSlowMs);
-    }
-    noadb_at_ = 0;
-    if (trimmed(mark) == "0" && ud.empty()) {
-        Step w;
-        if (!unit_lock(a, w))
-            return w;
-        bool ok = put_text(a, script, usb_off_lines()) &&
-                  sh_ok(a, "nohup setsid sh " + script + " > " + log + " 2>&1 < /dev/null &");
-        unit_unlock(a);
-        if (!ok)
-            return soft_fail("the usb debugging script did not start on the player");
-        j_.add("usb_debug", "asked " + unix_text());
-        wait_line(kUsbOffWait);
-        return again(kSlowMs);
-    }
-    if (ud.rfind("asked", 0) == 0) {
-        std::string out;
-        sh_cat(a, log, out);
-        if (out.find("usbdebug: failed") != std::string::npos)
-            return stop("usb_debug", "USB debugging did not turn off on the player (" + trimmed(out) +
-                                         "), it stays on: Settings > connect > usb debugging.");
-        if (waited("usb_debug", kFileWaitMs))
-            return stop("usb_debug_wait", "The player still answers adb 10 minutes after USB debugging was turned off.");
-        wait_line(kUsbOffWait);
-        return again(kSlowMs);
-    }
-    j_.add("done", unix_text());
-    j_.add("kept", "done " + o.text() + " " + unix_text());
-    return done("done");
+    return "";
 }
 
 Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
@@ -1920,7 +2285,12 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
         wait_line("funeOS is starting.");
         return again();
     }
-    if (!j_.has("again") || flash_done()) {
+    std::string sc;
+    sh_cat(a, run_file("funeos.stockcopy"), sc);
+    std::string refused = copy_refused(sc);
+    if (!refused.empty())
+        return stop("stockcopy", "funeOS could not copy Android's vendor parts (" + refused + ").");
+    if (!j_.has("again")) {
         Step w;
         if (!crash_net(a, w))
             return w;
@@ -1929,8 +2299,6 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
             return again(kHbGapMs);
         }
     }
-    if (flash_done())
-        return finish(a, o);
     const StockModel* m = rows();
     if (!model_known(model()))
         return stop("model", model_note(model()));
@@ -1949,6 +2317,8 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
         }
         j_.add("stock_checked");
     }
+    if (!j_.has("stock_verified"))
+        return stop("stock_parts", fill(kStopStockPartsAgain, {model()}));
     std::string show_text = sh_text(a, "funeos-abrefill show");
     int tries = -1;
     for (const std::string& l : lines_of(show_text)) {
@@ -1967,6 +2337,8 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
     std::string older = release_seq_check(*io_.release, (uint32_t)unit_seq);
     if (!older.empty())
         return stop("older", older);
+    if (!j_.has("floor"))
+        j_.add("floor", std::to_string(unit_seq));
     if (!j_.has("choices"))
         j_.add("choices", "off all");
     if (!j_.has("parts") && !file_exists(path_join(folder_, "parts.txt"))) {
@@ -1975,7 +2347,7 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
                 return soft_fail("the original partition table did not copy to this computer");
             j_.add("gpt_pulled");
         }
-        return parts_step(a, o, false);
+        return parts_step(a, o, PartSet::All);
     }
     if (!j_.has("parts"))
         j_.add("parts", "kept");

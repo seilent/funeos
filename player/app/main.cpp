@@ -1960,6 +1960,7 @@ private:
         RecoveryPage page(fonts_);
         uint64_t shown = 0;
         bool dimmed = false;
+        int64_t drawn = -1;
         for (;;) {
             UpdShow s;
             uint64_t n;
@@ -1986,9 +1987,17 @@ private:
                 dimmed = false;
                 show_update(page, s);
             }
-            if (!dimmed && page.animating(nms) && p.claim())
+            if (!dimmed && page.animating(nms) && p.claim()) {
                 page.frame(nms, p);
-            usleep(50000);
+                drawn = nms;
+            }
+            int64_t t = now_ns() / 1000000;
+            pollfd f{p.event_fd(), POLLIN, 0};
+            if (poll(&f, f.fd >= 0 ? 1 : 0, !dimmed && page.animating(t) ? p.frame_wait(t, drawn) : 50) == 1) {
+                uint64_t x;
+                ssize_t r = read(f.fd, &x, sizeof x);
+                (void)r;
+            }
         }
     }
 
@@ -2157,9 +2166,10 @@ int run_recovery(Fonts& fonts)
     }, run);
     bool running = true;
     std::vector<Event> evs;
+    int64_t drawn = -1;
     while (running) {
         int64_t nms = now_ns() / 1000000;
-        int timeout = page.animating(nms) ? 16 : -1;
+        int timeout = page.animating(nms) ? p.frame_wait(nms, drawn) : -1;
         for (int64_t at : {page.wake_at(nms), in.deadline()})
             if (at >= 0) {
                 int d = (int)std::clamp<int64_t>(at - nms, 0, 60000);
@@ -2192,8 +2202,10 @@ int run_recovery(Fonts& fonts)
         for (const Event& e : evs)
             if (!rr.busy())
                 rr.act(page.event(e, nms), nms);
-        if (page.animating(nms) && p.claim())
+        if (page.animating(nms) && p.claim()) {
             page.frame(nms, p);
+            drawn = nms;
+        }
         if (rr.finish(now_ns() / 1000000))
             running = false;
     }
@@ -2461,9 +2473,10 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
         fail(!k.why.empty() ? k.why : mode == "error" ? "two funeos partitions" : "no funeos partition", t0);
     }
     std::vector<Event> evs;
+    int64_t drawn = -1;
     while (running) {
         int64_t nms = now_ns() / 1000000;
-        int timeout = busy || page.animating(nms) ? 16 : -1;
+        int timeout = page.animating(nms) ? p.frame_wait(nms, drawn) : busy ? 16 : -1;
         for (int64_t at : {page.wake_at(nms), in.deadline()})
             if (at >= 0) {
                 int d = (int)std::clamp<int64_t>(at - nms, 0, 60000);
@@ -2554,6 +2567,7 @@ int run_setup(Fonts& fonts, bool& restorable, std::string& disk_id)
         }
         if (page.animating(nms) && p.claim()) {
             page.frame(nms, p);
+            drawn = nms;
             if (first) {
                 mk.first_frame(nms);
                 first = false;

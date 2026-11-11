@@ -21,7 +21,7 @@
 namespace fd::rec {
 
 constexpr int64_t kBeatMs = 2000, kInputWaitMs = 10000, kShownMs = 2000, kLightMs = 200, kPollMs = 20;
-constexpr int64_t kCountsFirstMs = 10000, kCountsMs = 300000, kStateMs = 30000, kLateFrameMs = 20;
+constexpr int64_t kCountsFirstMs = 10000, kCountsMs = 300000, kStateMs = 30000;
 constexpr size_t kLineMax = 64, kLinesMax = 64;
 
 class Flow {
@@ -35,6 +35,7 @@ public:
     int no_presenter(const std::string& why);
     void begin();
     int step(int wait_ms);
+    int next_wait(int64_t now);
     void signal(int sig);
     void set_signal_fd(int fd) { sfd_ = fd; }
 
@@ -172,9 +173,10 @@ private:
     int64_t last_input_ = -1;
     bool off_ = false, off_drawn_ = false;
     int lit_ = 0;
+    int64_t frame_due_ = -1, drawn_at_ = -1;
 
     std::string mot_;
-    int64_t mot_at_ = -1, mot_worst_ = 0;
+    int64_t mot_at_ = -1, mot_worst_ = 0, mot_flip_ = 0;
     int mot_frames_ = 0, mot_late_ = 0;
     uint32_t mot_pans_ = 0;
 

@@ -1407,8 +1407,9 @@ void Flow::motion_tick(int64_t now)
     if (name == mot_)
         return;
     if (!mot_.empty() && (log_info_on() || !env_.pick.empty()))
-        printf("pbrec: motion %s frames %d late %d worst %lld by %s\n", mot_.c_str(), mot_frames_, mot_late_,
-               (long long)mot_worst_, p_.show_state().crtc ? "setcrtc" : "flip");
+        printf("pbrec: motion %s frames %d late %d worst %lld flip %lld us by %s\n", mot_.c_str(), mot_frames_,
+               mot_late_, (long long)mot_worst_, (long long)(mot_flip_ / 1000),
+               p_.show_state().crtc ? "setcrtc" : "flip");
     if (!mot_.empty() && prof::g_on && prof_frames_ > 0)
         prof_line();
     prof_ = prof::Acc{};
@@ -1417,7 +1418,7 @@ void Flow::motion_tick(int64_t now)
     prof_scopes_ = prof_cpus_ = 0;
     mot_ = name;
     mot_frames_ = mot_late_ = 0;
-    mot_worst_ = 0;
+    mot_worst_ = mot_flip_ = 0;
     mot_at_ = -1;
 }
 
@@ -1454,6 +1455,7 @@ void Flow::present(int64_t now)
     if ((anim || !shown_) && p_.claim() && anim) {
         bool pf = prof::frame_begin_at(prof::mono_ns());
         page_.frame(now, p_);
+        drawn_at_ = now;
         if (pf) {
             prof::Frame f;
             prof::frame_end_at(prof::mono_ns(), f);
@@ -1474,9 +1476,12 @@ void Flow::present(int64_t now)
         if (!mot_.empty()) {
             if (mot_at_ >= 0) {
                 int64_t gap = now - mot_at_;
-                mot_late_ += gap > (mot_ == "dots" ? kBusyFrameMs + kBusyFrameMs / 2 : kLateFrameMs) ||
-                             p_.pans() == mot_pans_;
-                mot_worst_ = std::max(mot_worst_, gap);
+                int64_t bound =
+                    mot_ == "dots" ? kBusyFrameMs + kBusyFrameMs / 2 : (p_.period_us() * 6 / 5 + 500) / 1000;
+                bool counted = mot_frames_ >= 2;
+                mot_late_ += (counted && gap > bound) || p_.pans() == mot_pans_;
+                if (counted)
+                    mot_worst_ = std::max(mot_worst_, gap);
             }
             mot_frames_++;
             mot_at_ = now;
@@ -1488,8 +1493,9 @@ void Flow::present(int64_t now)
         light_.set(0);
     }
     PanDone d;
-    while (p_.take_done(d)) {
-    }
+    while (p_.take_done(d))
+        if (!mot_.empty())
+            mot_flip_ = std::max(mot_flip_, d.pan_ns);
     ShowState st = p_.show_state();
     if (!shown_ && st.shown) {
         shown_ = true;
@@ -1564,8 +1570,9 @@ int Flow::timeout(int64_t now) const
     take(in_.deadline());
     take(page_.wake_at(now));
     bool exit_held = held_ && (exit_ == kExitReboot || exit_ == kExitOff);
-    if ((page_.animating(now) && !off_drawn_) || (exit_ >= 0 && !exit_held) || !fifo_q_.empty() ||
-        rebuild_wanted_ || (rs_want_ && state_free() && !run_.queued(JobKind::State)))
+    take(frame_due_);
+    if ((exit_ >= 0 && !exit_held) || !fifo_q_.empty() || rebuild_wanted_ ||
+        (rs_want_ && state_free() && !run_.queued(JobKind::State)))
         take(now + 16);
     if (!shown_ || (shown_ && !light_done_) || pending_)
         take(now + kPollMs);
@@ -1586,10 +1593,16 @@ int Flow::timeout(int64_t now) const
     return (int)std::clamp<int64_t>(at - now, 0, kBeatMs);
 }
 
+int Flow::next_wait(int64_t now)
+{
+    frame_due_ = presented_ && page_.animating(now) && !off_drawn_ ? now + p_.frame_wait(now, drawn_at_) : -1;
+    return timeout(now);
+}
+
 int Flow::step(int wait_ms)
 {
     int64_t now = now_();
-    int t = wait_ms >= 0 ? wait_ms : timeout(now);
+    int t = wait_ms >= 0 ? wait_ms : next_wait(now);
     std::vector<pollfd> f;
     std::vector<int> tags;
     auto add = [&](int fd, int tag) {

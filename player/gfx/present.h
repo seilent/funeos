@@ -430,6 +430,7 @@ public:
     int event_fd() const { return efd_; }
     bool ready();
     bool claim();
+    int frame_wait(int64_t now_ms, int64_t drawn_ms);
     bool take_done(PanDone& d);
     bool pacing() const { return false; }
     uint32_t frame_presents() const { return mem_.frame_presents(); }

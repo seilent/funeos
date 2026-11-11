@@ -121,7 +121,7 @@ protected:
 class ArtistModel : public Sectioned {
 public:
     ArtistModel(std::shared_ptr<const Snapshot> s, const Playing* np, std::shared_ptr<const SearchHits> h = nullptr)
-        : Sectioned(std::move(s)), lit_(np), collection_(!h)
+        : Sectioned(std::move(s)), lit_(np)
     {
         int prev = -1;
         uint32_t n = h ? (uint32_t)h->artists.size() : s_->artists();
@@ -134,7 +134,7 @@ public:
     {
         HubRow h = rows_[row];
         uint32_t v = h.v;
-        out.collection = collection_;
+        out.collection = true;
         if (h.div) {
             out.kind = Row::Divider;
             out.primary = section_letter((int)v);
@@ -144,15 +144,10 @@ public:
         out.kind = Row::Item;
         out.primary = s_->str(a.name);
         out.accent = lit_ && lit_->artist(v);
-        if (collection_) {
-            out.ring = true;
-            out.thumbs = &albums_of(v);
-            return;
-        }
-        out.secondary = count_label(a.albums, "album", "albums") + ", " + count_label(a.count, "song", "songs");
-        out.count_line = true;
+        out.ring = true;
+        out.thumbs = &albums_of(v);
     }
-    bool collection() const override { return collection_; }
+    bool collection() const override { return true; }
     bool tracks(int row, int, std::vector<uint32_t>& out, uint32_t& start) const override
     {
         if (row < 0 || row >= count() || rows_[row].div)
@@ -194,7 +189,6 @@ private:
     }
 
     const Playing* lit_;
-    bool collection_;
     mutable std::unordered_map<uint32_t, std::vector<uint32_t>> albums_;
 };
 
@@ -574,6 +568,7 @@ public:
     int hits() const { return in_->count(); }
     int count() const override { return in_->count() + 1; }
     int cells(int row) const override { return row == 0 ? 1 : in_->cells(row - 1); }
+    bool collection() const override { return in_->collection(); }
     void fill(int row, Row& out) const override
     {
         if (row > 0) {

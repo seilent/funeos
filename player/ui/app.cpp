@@ -23,6 +23,7 @@
 #include "qppan.h"
 #include "rowdesc.h"
 #include "size.h"
+#include "switchwords.h"
 
 namespace fd {
 
@@ -19990,7 +19991,7 @@ void App::frame_at(int64_t now, Presenter& p)
 #ifdef FD_BOARD_A105
     if (reboot_ask_ && over_ == Over::None && page_settled()) {
         reboot_ask_ = false;
-        open_dialog(DialogKind::BootAndroid, "android becomes default", {"boot android", "cancel"}, 1, now);
+        open_dialog(DialogKind::BootAndroid, kSwitchAndroid, {"boot android", "cancel"}, 1, now);
     }
 #endif
     if (!backup_ask_.empty() && over_ == Over::None && page_settled()) {

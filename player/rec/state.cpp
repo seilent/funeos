@@ -13,6 +13,7 @@
 #include <sys/sysmacros.h>
 
 #include "../lib/sizeword.h"
+#include "../ui/switchwords.h"
 
 namespace fd::rec {
 
@@ -747,11 +748,11 @@ Rows make_rows(const View& v)
     };
     std::vector<std::string> android;
     if (t.a.priority > t.b.priority)
-        android.push_back("android becomes default");
+        android.push_back(kSwitchAndroid);
     if (v.abctl && v.misc && !(v.table_known && !t.valid)) {
         std::vector<std::string> blockie;
         if (t.b.priority > t.a.priority)
-            blockie.push_back("blockie becomes default");
+            blockie.push_back(kSwitchBlockie);
         if (blockie_shown(v))
             add(Row::Blockie, blockie);
         if (android_shown(v))

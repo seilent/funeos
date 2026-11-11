@@ -48,7 +48,7 @@ const char* const kShots[] = {"menu", "confirmwipe", "slotb", "fallback", "forei
                               "statefailinstall", "erase", "progress40", "progressdots", "progresspaused",
                               "progresswake", "progressend", "done", "failedlong", "stopped", "norow", "mount",
                               "mountdialog", "mountsure", "mounthead", "mountlong", "bcblong", "reasonlong",
-                              "slotahost", "fourpivots"};
+                              "slotahost", "fourpivots", "confirmblockie"};
 const char* const kMotions[] = {"motion-pivot", "motion-pivotdrag", "motion-dialog", "motion-toast", "motion-glow",
                                 "motion-dots", "motion-push", "motion-pop", "motion-flash",
                                 "motion-scroll", "motion-fling", "motion-flashmount"};
@@ -88,7 +88,7 @@ int shot(const std::string& how, const std::string& path)
     v.bcb.reason = "menu";
     v.tools = {true, true, true, true, true};
     v.rs = shot_state();
-    if (how == "slotb") {
+    if (how == "slotb" || how == "confirmblockie") {
         v.slot = 'b';
         v.table.a = {14, 2, 0, 0, true};
         v.table.b = {15, 1, 1, 0, true};
@@ -145,6 +145,8 @@ int shot(const std::string& how, const std::string& path)
     std::function<void(int64_t)> drive;
     if (how == "confirmwipe") {
         page.tap_row(at(Row::Wipe), 0);
+    } else if (how == "confirmblockie") {
+        page.tap_row(at(Row::Blockie), 0);
     } else if (how == "writing") {
         page.working(row_title(Row::Blockie));
     } else if (how == "failed") {

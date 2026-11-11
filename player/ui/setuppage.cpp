@@ -9,6 +9,7 @@
 #include "roles.h"
 #include "rows.h"
 #include "size.h"
+#include "switchwords.h"
 
 namespace fd {
 
@@ -115,7 +116,7 @@ void SetupPage::open_next(int64_t now)
     Over n = next_;
     next_ = Over::None;
     if (n == Over::Android)
-        open(Over::Android, "android becomes default", {"boot android", "cancel"}, 1, 0, now);
+        open(Over::Android, kSwitchAndroid, {"boot android", "cancel"}, 1, 0, now);
     else if (n == Over::Choice)
         choice(now);
 }

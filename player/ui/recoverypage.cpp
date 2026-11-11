@@ -9,6 +9,7 @@
 #include "roles.h"
 #include "rows.h"
 #include "size.h"
+#include "switchwords.h"
 
 namespace fd {
 
@@ -30,8 +31,8 @@ std::vector<std::string> ask_if(bool on, const char* title)
 void RecoveryPage::menu(const std::string& line, int confirm_row)
 {
     menu(line,
-         {{"", "boot funeos", Act::Funeos, ask_if(confirm_row == 0, "funeos becomes default")},
-          {"", "boot android", Act::Android, ask_if(confirm_row == 1, "android becomes default")},
+         {{"", "boot funeos", Act::Funeos, ask_if(confirm_row == 0, kSwitchFuneos)},
+          {"", "boot android", Act::Android, ask_if(confirm_row == 1, kSwitchAndroid)},
           {"", "reboot to fastboot", Act::Fastboot, {}},
           {"", "power off", Act::PowerOff, {}}},
          0);

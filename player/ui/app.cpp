@@ -25500,7 +25500,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         under.gen = 0;
         if (!np_under_.buf.pix.empty() && np_under_stamp_ == under && np_under_.buf.w == layer_[0].buf.w &&
             np_under_.buf.h == layer_[0].buf.h) {
-            std::swap(layer_[0].buf.pix, np_under_.buf.pix);
+            layer_copy(layer_[0], np_under_);
             layer0_gen_++;
             np_under_kept_ = true;
             m.np_slice = m.np_slices;

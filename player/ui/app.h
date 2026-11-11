@@ -1005,6 +1005,11 @@ public:
     void shot_home_sub(size_t i, const std::string& s);
     void shot_lock_show(int64_t now) { lock_show(now); }
     void shot_lock_hide() { lock_hide(); }
+    bool shot_scratch_bound()
+    {
+        Surface s = layer_[0].surface();
+        return hub_.scratch_on(s) && search_hub_.scratch_on(s);
+    }
     uint32_t shot_gpu_ver(uint16_t layer) const
     {
         const GpuLayer* l = gpu_layer(layer);

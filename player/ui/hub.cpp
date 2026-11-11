@@ -1408,6 +1408,37 @@ void Hub::jump(int section, int64_t now)
     dirty_ = true;
 }
 
+bool Hub::pad(PadKey k, int64_t now)
+{
+    int d = k == PadKey::Down || k == PadKey::Right ? 1 : -1;
+    bool vert = k == PadKey::Up || k == PadKey::Down;
+    if (!vert && k != PadKey::Left && k != PadKey::Right)
+        return false;
+    const SectionModel* m = scan_shown() ? nullptr : models_[pivot_].get();
+    if (motion_.active(now) || !m || !m->count())
+        return true;
+    ListView& pane = panes_[pivot_];
+    auto letter = [&] { return m->is_letter(pane.focus_row(), pane.focus_col()); };
+    if (grid_pivot(pivot_)) {
+        bool moved = vert ? pane.move_row(d, now) : pane.move_col(d, now);
+        if (moved && letter() && !pane.move_col(vert ? 1 : d, now))
+            pane.move_col(vert ? -1 : -d, now);
+        return true;
+    }
+    if (!vert)
+        return true;
+    int r = pane.focus_row(), t = r + d;
+    while (t >= 0 && t < m->count() && m->is_letter(t, 0))
+        t += d;
+    if (t >= 0 && t < m->count())
+        pane.move_row(t - r, now);
+    else if (d < 0)
+        pane.scroll().animate(now, 0, tok::motion_scroll >> kFxBits, Curve::EaseIn);
+    if (pivot_ == kFolderPivot && skip_label(now))
+        pane.scroll().animate(now, 0, tok::motion_scroll >> kFxBits, Curve::EaseIn);
+    return true;
+}
+
 Hub::Act Hub::event(const Event& e, int64_t now)
 {
     if (motion_.lands(e, now))

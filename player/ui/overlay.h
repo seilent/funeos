@@ -164,6 +164,7 @@ public:
     void open(const bool avail[kSectionCount], int section);
     int focus() const { return focus_; }
     bool step(int delta, int64_t now);
+    bool pad(PadKey k, int64_t now);
     Rect render(Canvas& c, Fonts& f, int64_t now);
     Rect render_press(Canvas& c, Fonts& f, int64_t now);
     int hit(fx x, fx y) const;

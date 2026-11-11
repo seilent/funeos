@@ -1717,6 +1717,10 @@ private:
     void close_keyboard(int64_t now);
     void resume_keyboard();
     bool keyboard_pad(const Event& e, int64_t now);
+    bool pad_event(Event& e, int64_t now);
+    bool pad_page(const Event& e, int64_t now);
+    void pad_add(int64_t now);
+    void pad_seek(int dir, int64_t step, bool cont);
     bool peek_hit(const Event& e) const;
     bool menu_peek_hit(const Event& e) const;
     int home_hit(const Event& e) const;
@@ -2819,6 +2823,8 @@ private:
     int seek_dir_ = 0;
     uint32_t seek_track_ = kNone;
     int64_t seek_pos_ = 0, seek_next_ = -1;
+    uint32_t pad_seek_track_ = kNone;
+    int64_t pad_seek_pos_ = 0;
     std::vector<uint64_t> link_served_;
     uint32_t link_served_rev_ = 0;
     std::shared_ptr<const App*> self_ = std::make_shared<const App*>(this);

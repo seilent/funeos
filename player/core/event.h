@@ -45,11 +45,14 @@ enum class Ev {
     HoldLocked,
     PivotPrev,
     PivotNext,
+    Pad,
+    PadHold,
+    PadUp,
 };
 
 enum class Src : uint8_t { Board, Remote, Avrcp };
 
-enum class PadKey : uint8_t { None, Up, Down, Left, Right, Accept, Back, Context, Start };
+enum class PadKey : uint8_t { None, Up, Down, Left, Right, Accept, Back, Context, Start, Y, L1, R1, L2, R2, Select };
 
 constexpr fx kNoPx = INT32_MIN;
 
@@ -65,6 +68,7 @@ struct Event {
     fx px_x = kNoPx, px_y = kNoPx, ppu = 0;
     PadKey pad = PadKey::None;
     bool pad_rep = false;
+    bool pad_kb = false;
     int64_t pressed() const { return press_at < 0 ? ms : press_at; }
 };
 

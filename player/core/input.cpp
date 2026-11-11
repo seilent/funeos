@@ -42,6 +42,9 @@ constexpr int kModeExitMs = (int)(tok::input_modeExitHoldMs >> kFxBits);
 constexpr int kVolumeHoldMs = (int)(tok::input_volumeHoldMs >> kFxBits);
 constexpr int kVolumeRepeatMs = (int)(tok::input_volumeRepeatMs >> kFxBits);
 constexpr int kVolumeRepeatMax = 50;
+constexpr int kPadHoldMs = (int)(tok::input_padHoldMs >> kFxBits);
+constexpr int kPadRepeatMs = (int)(tok::input_padRepeatMs >> kFxBits);
+constexpr int kSeekTickMs = (int)(tok::seekTickMs >> kFxBits);
 constexpr bool kPowerDouble = board::kHasNav || board::kKeyMap == board::KeyMap::Icons;
 
 enum { DevOther, DevTouch, DevKeys, DevRing, DevRemote, DevPad };
@@ -59,16 +62,50 @@ int pad_bit(int code)
 
 Event pad_event(PadKey k, bool rep, int64_t ms)
 {
-    Event e{k == PadKey::Up      ? Ev::KnobCcw
-            : k == PadKey::Down  ? Ev::KnobCw
-            : k == PadKey::Left  ? Ev::PivotPrev
-            : k == PadKey::Right ? Ev::PivotNext
-            : k == PadKey::Back  ? Ev::KnobDouble
-                                 : Ev::KnobSelect,
+    Event e{k == PadKey::Up       ? Ev::KnobCcw
+            : k == PadKey::Down   ? Ev::KnobCw
+            : k == PadKey::L1     ? Ev::PivotPrev
+            : k == PadKey::R1     ? Ev::PivotNext
+            : k == PadKey::Back   ? Ev::KnobDouble
+            : k == PadKey::Accept ? Ev::KnobSelect
+                                  : Ev::Pad,
             ms};
     e.pad = k;
     e.pad_rep = rep;
     return e;
+}
+
+PadKey full_key(int code)
+{
+    switch (code) {
+    case BTN_EAST:
+        return PadKey::Accept;
+    case BTN_SOUTH:
+        return PadKey::Back;
+    case BTN_WEST:
+        return PadKey::Context;
+    case BTN_NORTH:
+        return PadKey::Y;
+    case BTN_TL:
+        return PadKey::L1;
+    case BTN_TR:
+        return PadKey::R1;
+    case BTN_TL2:
+        return PadKey::L2;
+    case BTN_TR2:
+        return PadKey::R2;
+    case BTN_START:
+        return PadKey::Start;
+    case BTN_SELECT:
+        return PadKey::Select;
+    default:
+        return PadKey::None;
+    }
+}
+
+int pad_code(PadKey k)
+{
+    return k == PadKey::Context ? BTN_WEST : k == PadKey::L2 ? BTN_TL2 : k == PadKey::R2 ? BTN_TR2 : -1;
 }
 
 int pad_axis(PadKey k)
@@ -1089,7 +1126,12 @@ void Input::pad_input(int type, int code, int value, int64_t ms, std::vector<Eve
             pad_held_ |= 1u << i;
         else
             pad_held_ &= ~(1u << i);
-        if (!value && code == BTN_WEST && pad_rep_key_ == PadKey::Context) {
+        if (!value && pad_rep_key_ != PadKey::None && pad_code(pad_rep_key_) == code) {
+            if (pad_rep_key_ != PadKey::Context) {
+                Event u = pad_event(pad_rep_key_, pad_steps_ > 0, ms);
+                u.kind = Ev::PadUp;
+                out.push_back(u);
+            }
             pad_rep_key_ = PadKey::None;
             pad_next_ = -1;
         }
@@ -1122,13 +1164,13 @@ void Input::pad_button(int code, int64_t ms, std::vector<Event>& out)
     bool over = gate_ == PadGate::Overlay && grabbed_;
     if (gate_ != PadGate::Full && gate_ != PadGate::Keyboard && !over)
         return;
-    if (gate_ == PadGate::Keyboard &&
-        (code == BTN_EAST || code == BTN_SOUTH || code == BTN_WEST || code == BTN_START)) {
-        PadKey k = code == BTN_EAST    ? PadKey::Accept
-                   : code == BTN_SOUTH ? PadKey::Back
-                   : code == BTN_WEST  ? PadKey::Context
-                                       : PadKey::Start;
-        out.push_back(pad_event(k, false, ms));
+    if (gate_ == PadGate::Keyboard) {
+        if (code != BTN_EAST && code != BTN_SOUTH && code != BTN_WEST && code != BTN_START)
+            return;
+        PadKey k = full_key(code);
+        Event e = pad_event(k, false, ms);
+        e.pad_kb = true;
+        out.push_back(e);
         if (k == PadKey::Context) {
             pad_rep_key_ = k;
             pad_next_ = ms + kVolumeHoldMs;
@@ -1139,37 +1181,45 @@ void Input::pad_button(int code, int64_t ms, std::vector<Event>& out)
         }
         return;
     }
-    if (code == BTN_EAST)
-        out.push_back(over ? Event{Ev::Play, ms, 0, 0, Src::Remote} : Event{Ev::KnobSelect, ms});
-    else if (code == BTN_SOUTH)
-        out.push_back({Ev::KnobDouble, ms});
-    else if (code == BTN_NORTH)
-        out.push_back({Ev::Play, ms, 0, 0, Src::Remote});
-    else if (code == BTN_TL || code == BTN_TR)
-        out.push_back({code == BTN_TL ? Ev::Prev : Ev::Next, ms, 0, 0, Src::Remote});
+    if (over) {
+        if (code == BTN_EAST || code == BTN_NORTH)
+            out.push_back({Ev::Play, ms, 0, 0, Src::Remote});
+        else if (code == BTN_SOUTH)
+            out.push_back({Ev::KnobDouble, ms});
+        else if (code == BTN_TL || code == BTN_TR)
+            out.push_back({code == BTN_TL ? Ev::Prev : Ev::Next, ms, 0, 0, Src::Remote});
+        return;
+    }
+    PadKey k = full_key(code);
+    if (k == PadKey::None)
+        return;
+    out.push_back(pad_event(k, false, ms));
+    if (k == PadKey::L2 || k == PadKey::R2) {
+        pad_rep_key_ = k;
+        pad_next_ = ms + kKeyHoldMs;
+        pad_steps_ = 0;
+    }
 }
 
 void Input::pad_dir(bool y, int v, int64_t ms, std::vector<Event>& out)
 {
-    if (gate_ == PadGate::Keyboard) {
+    if (gate_ == PadGate::Keyboard || gate_ == PadGate::Full) {
         PadKey k = y ? (v < 0 ? PadKey::Up : PadKey::Down) : (v < 0 ? PadKey::Left : PadKey::Right);
-        out.push_back(pad_event(k, false, ms));
+        Event e = pad_event(k, false, ms);
+        e.pad_kb = gate_ == PadGate::Keyboard;
+        out.push_back(e);
         pad_rep_key_ = k;
-        pad_next_ = ms + kVolumeHoldMs;
+        pad_next_ = ms + kPadHoldMs;
         pad_steps_ = 0;
         return;
     }
-    bool over = gate_ == PadGate::Overlay && grabbed_;
-    if (gate_ != PadGate::Full && !over)
+    if (!(gate_ == PadGate::Overlay && grabbed_))
         return;
     if (!y) {
-        if (over)
-            out.push_back({v < 0 ? Ev::Prev : Ev::Next, ms, 0, 0, Src::Remote});
-        else
-            out.push_back({v < 0 ? Ev::PivotPrev : Ev::PivotNext, ms});
+        out.push_back({v < 0 ? Ev::Prev : Ev::Next, ms, 0, 0, Src::Remote});
         return;
     }
-    out.push_back({over ? (v < 0 ? Ev::VolUp : Ev::VolDown) : (v < 0 ? Ev::KnobCcw : Ev::KnobCw), ms});
+    out.push_back({v < 0 ? Ev::VolUp : Ev::VolDown, ms});
     pad_rep_ = v;
     pad_next_ = ms + kVolumeHoldMs;
     pad_steps_ = 0;
@@ -1185,17 +1235,16 @@ void Input::pad_tick(int64_t now, std::vector<Event>& out)
     }
     if (!pad_rep_ || pad_next_ < 0 || now < pad_next_)
         return;
-    bool over = gate_ == PadGate::Overlay && grabbed_;
     int hy = hat_y_;
     input_absinfo a{};
     if (pad_ioctl(EVIOCGABS(ABS_HAT0Y), &a) >= 0)
         hy = (a.value > 0) - (a.value < 0);
-    if ((gate_ != PadGate::Full && !over) || hy != pad_rep_) {
+    if (gate_ != PadGate::Overlay || !grabbed_ || hy != pad_rep_) {
         pad_rep_ = 0;
         pad_next_ = -1;
         return;
     }
-    Ev k = over ? (pad_rep_ < 0 ? Ev::VolUp : Ev::VolDown) : (pad_rep_ < 0 ? Ev::KnobCcw : Ev::KnobCw);
+    Ev k = pad_rep_ < 0 ? Ev::VolUp : Ev::VolDown;
     for (; pad_next_ <= now && pad_steps_ < kVolumeRepeatMax; pad_next_ += kVolumeRepeatMs, pad_steps_++)
         out.push_back({k, pad_next_});
     if (pad_steps_ >= kVolumeRepeatMax) {
@@ -1209,31 +1258,43 @@ void Input::pad_keys_tick(int64_t now, std::vector<Event>& out)
     if (pad_next_ < 0 || now < pad_next_)
         return;
     bool held = false;
-    if (pad_rep_key_ == PadKey::Context) {
+    int axis = pad_axis(pad_rep_key_), code = pad_code(pad_rep_key_);
+    if (axis < 0) {
         uint8_t bits[KEY_MAX / 8 + 1] = {};
         if (pad_ioctl(EVIOCGKEY(sizeof bits), bits) >= 0)
-            held = bits[BTN_WEST / 8] & (1 << (BTN_WEST % 8));
+            held = bits[code / 8] & (1 << (code % 8));
         else
-            held = pad_held_ & (1u << pad_bit(BTN_WEST));
+            held = pad_held_ & (1u << pad_bit(code));
     } else {
-        int axis = pad_axis(pad_rep_key_);
         int h = axis == ABS_HAT0Y ? hat_y_ : hat_x_;
         input_absinfo a{};
         if (pad_ioctl(EVIOCGABS(axis), &a) >= 0)
             h = (a.value > 0) - (a.value < 0);
         held = h == (pad_rep_key_ == PadKey::Up || pad_rep_key_ == PadKey::Left ? -1 : 1);
     }
-    if (gate_ != PadGate::Keyboard || !held) {
+    bool full = gate_ == PadGate::Full;
+    if ((gate_ != PadGate::Keyboard && !full) || !held) {
         pad_rep_key_ = PadKey::None;
         pad_next_ = -1;
         return;
     }
-    out.push_back(pad_event(pad_rep_key_, true, now));
-    pad_next_ = now + kVolumeRepeatMs;
-    if (pad_rep_key_ != PadKey::Context && ++pad_steps_ >= kVolumeRepeatMax) {
-        pad_rep_key_ = PadKey::None;
-        pad_next_ = -1;
-    }
+    bool burst = full && axis >= 0;
+    int every = axis >= 0 ? kPadRepeatMs : pad_rep_key_ == PadKey::Context ? kVolumeRepeatMs : kSeekTickMs;
+    do {
+        int64_t at = burst ? pad_next_ : now;
+        bool trig = pad_rep_key_ == PadKey::L2 || pad_rep_key_ == PadKey::R2;
+        Event e = pad_event(pad_rep_key_, !trig || pad_steps_ > 0, at);
+        if (trig)
+            e.kind = Ev::PadHold;
+        e.pad_kb = !full;
+        out.push_back(e);
+        pad_next_ = at + every;
+        if (++pad_steps_ >= kVolumeRepeatMax && axis >= 0) {
+            pad_rep_key_ = PadKey::None;
+            pad_next_ = -1;
+            return;
+        }
+    } while (burst && pad_next_ <= now);
 }
 
 bool Input::read(int fd, std::vector<Event>& out)

@@ -123,9 +123,11 @@ KbPad kb_pad(PadKey k)
 
 bool pad_only(const Event& e)
 {
-    return e.pad == PadKey::Context || e.pad == PadKey::Start ||
-           (e.pad_rep && (e.pad == PadKey::Left || e.pad == PadKey::Right));
+    return e.pad_kb && (e.pad == PadKey::Context || e.pad == PadKey::Start ||
+                        (e.pad_rep && (e.pad == PadKey::Left || e.pad == PadKey::Right)));
 }
+
+bool pad_knob(Ev k) { return k == Ev::KnobCw || k == Ev::KnobCcw || k == Ev::KnobSelect || k == Ev::KnobDouble; }
 
 bool press_end(Ev k)
 {
@@ -10464,9 +10466,204 @@ bool App::keyboard_pad(const Event& e, int64_t now)
         return false;
     if (!pad_keyboard())
         return pad_only(e);
+    if (!e.pad_kb)
+        return true;
     if (!over_moving_)
         keyboard_act(kbd_.pad(kb_pad(e.pad), e.pad_rep, now), now);
     return true;
+}
+
+bool App::pad_event(Event& e, int64_t now)
+{
+    PadKey k = e.pad;
+    if (k == PadKey::None)
+        return false;
+    bool knob = pad_knob(e.kind), tab = k == PadKey::L1 || k == PadKey::R1;
+    int d = k == PadKey::Right || k == PadKey::R1 || k == PadKey::R2 ? 1 : -1;
+    if (saver_.shown() && over_ == Over::None) {
+        if (knob)
+            return false;
+        hide_saver(now, Hide::Wake);
+        return true;
+    }
+    if (over_ != Over::None) {
+        if (over_ == Over::Jump && jump_.pad(k, now))
+            return true;
+        if (over_ == Over::Adjust && (k == PadKey::Left || k == PadKey::Right)) {
+            tab_tap(d, d, e.ms, now);
+            return true;
+        }
+        return !knob;
+    }
+    if (storage_)
+        return !knob;
+    if (np_phase(phase_) && phase_ != Phase::Np)
+        return e.kind != Ev::KnobDouble;
+    if (phase_ == Phase::Np) {
+        if (e.kind == Ev::PadHold || e.kind == Ev::PadUp) {
+            if (e.kind == Ev::PadHold || !e.pad_rep)
+                pad_seek(d, e.kind == Ev::PadHold ? ms(tok::seekTickStepMs) : ms(tok::seekStepMs),
+                         e.kind == Ev::PadHold && e.pad_rep);
+            return true;
+        }
+        switch (k) {
+        case PadKey::Up:
+        case PadKey::Down:
+        case PadKey::Left:
+        case PadKey::Right:
+        case PadKey::Accept:
+            np_.set_slide_ok(!dac_held());
+            switch (np_.pad(k, now)) {
+            case NowPlaying::Act::Queue:
+                open_queue(now);
+                break;
+            case NowPlaying::Act::Favorite:
+                toggle_favorite(now);
+                break;
+            default:
+                break;
+            }
+            return true;
+        case PadKey::Context:
+            transport({Ev::Play, e.ms, 0, 0, Src::Remote}, now);
+            return true;
+        case PadKey::Y:
+            if (lyrics_any() || np_.lyrics_mode())
+                lyrics_toggle_key(now, false);
+            else
+                open_queue(now);
+            return true;
+        case PadKey::Select:
+            open_queue(now);
+            return true;
+        case PadKey::L1:
+        case PadKey::R1:
+            np_skip({k == PadKey::L1 ? Ev::Prev : Ev::Next, e.ms, 0, 0, Src::Remote}, now);
+            return true;
+        case PadKey::Start:
+            np_back(now);
+            return true;
+        default:
+            return !knob;
+        }
+    }
+    if (k == PadKey::Start && (phase_ == Phase::Home || phase_ == Phase::Page)) {
+        open_now_playing(now);
+        return true;
+    }
+    if (k == PadKey::Context && (phase_ == Phase::Home || phase_ == Phase::Page)) {
+        open_sheet(now);
+        return true;
+    }
+    if (phase_ == Phase::Home && qp_front_) {
+        if (k == PadKey::R1 || ((k == PadKey::Up || k == PadKey::Down || k == PadKey::Left || k == PadKey::Right) &&
+                                !pan_drag_ && !qp_.pad(k, now))) {
+            key_pan(false, now);
+            return true;
+        }
+        front_dirty_ = true;
+        return !knob || k == PadKey::Up || k == PadKey::Down;
+    }
+    if (phase_ == Phase::Home) {
+        if (k == PadKey::Left || k == PadKey::L1 || k == PadKey::Select)
+            key_pan(true, now);
+        else if (k == PadKey::Y)
+            shuffle_library(now);
+        else if (e.kind == Ev::Pad && (k == PadKey::L2 || k == PadKey::R2)) {
+            move_focus(d < 0 ? 0 : home_items_count() - 1, now);
+            home_into(now);
+            knob_focus(now, true);
+        }
+        return !knob;
+    }
+    if (phase_ != Phase::Page)
+        return !knob;
+    if (tab && top() == PageId::Settings && settings_.editing()) {
+        settings_.confirm(now);
+        tab_tap(d, d, e.ms, now);
+        return true;
+    }
+    if ((k == PadKey::Left || k == PadKey::Right) && top() == PageId::Settings && settings_.editing()) {
+        e.kind = k == PadKey::Right ? Ev::KnobCw : Ev::KnobCcw;
+        e.pad = PadKey::None;
+        return false;
+    }
+    return pad_page(e, now) || (!knob && !tab);
+}
+
+bool App::pad_page(const Event& e, int64_t now)
+{
+    PadKey k = e.pad;
+    PageId id = top();
+    int d = k == PadKey::R2 ? 1 : -1;
+    if (k == PadKey::Up || k == PadKey::Down || k == PadKey::Left || k == PadKey::Right) {
+        if (hub_page(id))
+            return hub_at(id).pad(k, now);
+        if (id == PageId::Artist)
+            return artist_.pad(k, now);
+        return k == PadKey::Left || k == PadKey::Right;
+    }
+    if (e.kind == Ev::Pad && (k == PadKey::L2 || k == PadKey::R2)) {
+        ListView* l = id == PageId::Artist && artist_.on_rings() ? nullptr : list_view(id);
+        if (l)
+            l->page_by(d, now);
+        return true;
+    }
+    if (k == PadKey::Select) {
+        bool avail[kSectionCount] = {};
+        if (id == PageId::Album || id == PageId::Artist) {
+            if (player_ && page_settled()) {
+                queue_.open(hub_.library(), player_, now);
+                push_page(PageId::Queue, now);
+            }
+        } else if (hub_page(id) || id == PageId::AlbumCol) {
+            if (hub_page(id))
+                hub_at(id).sections(avail);
+            else
+                albcol_.sections(avail);
+            if (std::find(avail, avail + kSectionCount, true) != avail + kSectionCount)
+                open_jump(now);
+        }
+        return true;
+    }
+    if (k == PadKey::Y) {
+        SheetTarget t;
+        if (id == PageId::Album && page_settled() && library_sheet(Kind::Album, album_.album(), t))
+            add_tracks(t.tracks, false, t.title, now, t.source);
+        else if (id == PageId::Artist && artist_.on_rings())
+            detail_act(artist_, DetailPage::Act::Shuffle, now);
+        else
+            pad_add(now);
+        return true;
+    }
+    return false;
+}
+
+void App::pad_add(int64_t now)
+{
+    if (!page_settled() || !sheet_target(sheet_) ||
+        std::find(sheet_verbs_.begin(), sheet_verbs_.end(), "add to now playing") == sheet_verbs_.end())
+        return;
+    run_sheet_verb("add to now playing", now);
+}
+
+void App::pad_seek(int dir, int64_t step, bool cont)
+{
+    if (!player_ || player_->empty() || dac_held() || !card_queue_ok())
+        return;
+    int64_t from = cont && pad_seek_track_ == player_->track() ? pad_seek_pos_ : player_->position_ms();
+    int64_t dur = player_->duration_ms();
+    if (dir > 0 && dur <= 0)
+        return;
+    int64_t to = std::max<int64_t>(0, from + dir * step);
+    if (dir > 0)
+        to = std::max(from, std::min(dur - ms(tok::seekEndMarginMs), to));
+    if (to != from) {
+        player_->seek_ms(to);
+        np_.invalidate();
+    }
+    pad_seek_track_ = player_->track();
+    pad_seek_pos_ = to;
 }
 
 void App::wifi_act(WifiPage::Act a, int64_t now)
@@ -13313,6 +13510,8 @@ void App::handle(Event e, int64_t now)
         return;
     move_touch(e);
     if (keyboard_pad(e, now))
+        return;
+    if (pad_event(e, now))
         return;
     if (nav_event(e, now))
         return;

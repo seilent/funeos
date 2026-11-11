@@ -1770,6 +1770,49 @@ void NowPlaying::repeat_key(int64_t now)
     toggle_ring(variant_ ? 2 : 1, now);
 }
 
+NowPlaying::Act NowPlaying::pad(PadKey k, int64_t now)
+{
+    Scope scope(Fit::Kept, "np");
+    touched(now);
+    int last = heart_shown() ? 2 : 1;
+    ring_ = std::min(ring_, last);
+    switch (k) {
+    case PadKey::Up:
+    case PadKey::Down:
+        if (plain_shown()) {
+            if (!plain_down_) {
+                pos64 by = k == PadKey::Down ? sz().npAlbumPitch : -sz().npAlbumPitch;
+                plain_scroll_.animate(now, plain_scroll_.target() + by, ms(tok::motion_scroll), Curve::EaseIn);
+                dirty_ = true;
+            }
+            return Act::None;
+        }
+        if (k == PadKey::Down)
+            clear_title_focus();
+        else if (!lyrics_shown() && !title_focus_) {
+            title_focus_ = true;
+            dirty_ = true;
+        }
+        return Act::None;
+    case PadKey::Left:
+    case PadKey::Right:
+        if (!title_focus_) {
+            ring_ = std::clamp(ring_ + (k == PadKey::Right ? 1 : -1), 0, last);
+            dirty_ = true;
+        }
+        return Act::None;
+    case PadKey::Accept:
+        if (title_focus_)
+            return Act::Queue;
+        if (ring_ == 2 && !variant_)
+            return Act::Favorite;
+        toggle_ring(ring_, now);
+        return Act::None;
+    default:
+        return Act::None;
+    }
+}
+
 NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
 {
     Scope scope(Fit::Kept, "np");

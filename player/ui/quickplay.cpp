@@ -466,6 +466,41 @@ void Quickplay::move(int delta, int64_t now)
     ensure_visible(now, ms(tok::motion_scroll));
 }
 
+bool Quickplay::pad(PadKey k, int64_t now)
+{
+    int n = count();
+    if (n == 0)
+        return k != PadKey::Right;
+    int i = std::clamp(focus_, 0, n - 1), s = tiles_v_[i].section, at = local(i);
+    bool one = s == kPlayingSection;
+    int cnt = one ? 1 : counts_[s], start = i - at, col = one ? 0 : at % 2;
+    if (k == PadKey::Left) {
+        if (col == 1)
+            move(-1, now);
+        return true;
+    }
+    if (k == PadKey::Right) {
+        if (col == 1 || one || at + 1 >= cnt)
+            return false;
+        move(1, now);
+        return true;
+    }
+    if (k != PadKey::Up && k != PadKey::Down)
+        return true;
+    int d = k == PadKey::Down ? 1 : -1, row = at / 2 + d;
+    if (!one && row >= 0 && row < (cnt + 1) / 2) {
+        move(start + std::min(cnt - 1, row * 2 + col) - i, now);
+        return true;
+    }
+    int j = d > 0 ? start + cnt : start - 1;
+    if (j < 0 || j >= n)
+        return true;
+    int s2 = tiles_v_[j].section, c2 = s2 == kPlayingSection ? 1 : counts_[s2], st2 = j - local(j);
+    int last = d > 0 ? 0 : (c2 + 1) / 2 - 1;
+    move(st2 + std::min(c2 - 1, last * 2 + col) - i, now);
+    return true;
+}
+
 int Quickplay::hit(fx x, fx y) const
 {
     pos64 cy = (pos64)y + scroll_.pos();

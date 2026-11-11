@@ -484,6 +484,15 @@ bool JumpGrid::step(int delta, int64_t now)
     return true;
 }
 
+bool JumpGrid::pad(PadKey k, int64_t now)
+{
+    int d = k == PadKey::Up ? -kSlots : k == PadKey::Down ? kSlots : k == PadKey::Left ? -1 : k == PadKey::Right ? 1 : 0;
+    if (!d)
+        return false;
+    step(d, now);
+    return true;
+}
+
 bool JumpGrid::step_focus(int delta, int64_t now)
 {
     for (int s = slot_of(focus_) + delta; s >= 0 && s < kSlotCount; s += delta) {

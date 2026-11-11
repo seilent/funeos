@@ -613,6 +613,30 @@ bool ArtistPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
     return !tracks.empty();
 }
 
+bool ArtistPage::pad(PadKey k, int64_t now)
+{
+    now_ = now;
+    if (k != PadKey::Up && k != PadKey::Down && k != PadKey::Left && k != PadKey::Right)
+        return false;
+    if (motion_.active(now))
+        return true;
+    ListView& p = pane();
+    if (on_rings_ && (k == PadKey::Left || k == PadKey::Right)) {
+        ring_ = std::clamp(ring_ + (k == PadKey::Right ? 1 : -1), 0, 2);
+        dirty_ = true;
+    } else if (on_rings_ && k == PadKey::Down && p.model()->count() > 0) {
+        on_rings_ = false;
+        p.ensure_visible(now);
+        dirty_ = true;
+    } else if (!on_rings_ && k == PadKey::Up && p.focus_row() == 0) {
+        on_rings_ = true;
+        dirty_ = true;
+    } else if (!on_rings_ && (k == PadKey::Up || k == PadKey::Down)) {
+        p.move_row(k == PadKey::Down ? 1 : -1, now);
+    }
+    return true;
+}
+
 DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
 {
     now_ = now;

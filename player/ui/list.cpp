@@ -191,6 +191,35 @@ bool ListView::move(int delta, int64_t now)
     return true;
 }
 
+bool ListView::move_row(int delta, int64_t now)
+{
+    int n = m_ ? m_->count() : 0;
+    int r = std::clamp(row_ + delta, 0, std::max(0, n - 1));
+    if (n == 0 || r == row_)
+        return false;
+    set_focus(r, std::min(col_, std::max(0, m_->cells(r) - 1)), now, true);
+    ensure_visible(now);
+    return true;
+}
+
+bool ListView::move_col(int delta, int64_t now)
+{
+    int n = m_ ? m_->count() : 0;
+    if (n == 0)
+        return false;
+    int c = std::clamp(col_ + delta, 0, std::max(0, m_->cells(row_) - 1));
+    if (c == col_)
+        return false;
+    set_focus(row_, c, now, true);
+    ensure_visible(now);
+    return true;
+}
+
+bool ListView::page_by(int dir, int64_t now)
+{
+    return move_row(dir * (int)std::max<pos64>(1, (bottom_ - top_) / pitch_), now);
+}
+
 bool ListView::to_top(int64_t now)
 {
     if (!m_ || m_->count() == 0 || (row_ == 0 && col_ == 0 && scroll_.pos() == 0 && !scroll_.moving()))

@@ -94,6 +94,7 @@ public:
     }
 
     void move(int delta, int64_t now);
+    bool pad(PadKey k, int64_t now);
     Act event(const Event& e, int64_t now);
     const QpTile* focused() const { return focus_ >= 0 && focus_ < (int)tiles_v_.size() ? &tiles_v_[focus_] : nullptr; }
     int focus() const { return focus_; }

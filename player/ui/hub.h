@@ -182,6 +182,7 @@ public:
     }
 
     Act event(const Event& e, int64_t now);
+    bool pad(PadKey k, int64_t now);
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     const Chrome& chrome() const { return chrome_; }
     bool pressed_item() const;

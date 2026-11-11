@@ -104,6 +104,9 @@ public:
     int focus_col() const { return col_; }
     void set_focus(int row, int col, int64_t now, bool animate);
     bool move(int delta, int64_t now);
+    bool move_row(int delta, int64_t now);
+    bool move_col(int delta, int64_t now);
+    bool page_by(int dir, int64_t now);
     void ensure_visible(int64_t now);
     bool lift_focus(fx y, int64_t now, bool to_top = false);
     bool to_top(int64_t now);

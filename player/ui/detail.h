@@ -207,6 +207,7 @@ public:
     void release(int64_t now) override;
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus) override;
     Act event(const Event& e, int64_t now) override;
+    bool pad(PadKey k, int64_t now);
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     void set_bottom(fx b) override
     {

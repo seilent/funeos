@@ -159,6 +159,7 @@ public:
     bool ticking() const;
     int64_t wake_at(int64_t pos, int64_t seen_at, int64_t now) const;
     Act event(const Event& e, int64_t now);
+    Act pad(PadKey k, int64_t now);
     int ring_focus() const { return title_focus_ ? -1 : ring_; }
     bool idle() const { return idle_; }
     void cancel_touch()

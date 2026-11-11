@@ -17,6 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../core/crash.h"
 #include "../core/log.h"
 
 #if defined(__aarch64__)
@@ -409,7 +410,9 @@ void DrmPresenter::drm_run()
 {
     sigset_t all;
     sigfillset(&all);
+    crash::fault_mask(&all);
     pthread_sigmask(SIG_BLOCK, &all, nullptr);
+    crash::ThreadStack ts;
     alignas(8) char b[1024];
     std::vector<pollfd> f;
     GlClient* gl = nullptr;

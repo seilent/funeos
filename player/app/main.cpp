@@ -28,6 +28,7 @@
 #include "../bt/btart.h"
 #include "../bt/link.h"
 #include "../core/clock.h"
+#include "../core/crash.h"
 #include "../core/input.h"
 #include "../core/late.h"
 #include "../core/log.h"
@@ -7932,6 +7933,10 @@ int main(int argc, char** argv)
         if (!mkdirs(paths().data))
             fprintf(stderr, "funeos: data dir %s: %s\n", paths().data.c_str(), strerror(errno));
     }
+#ifdef FD_ALSA
+    if constexpr (!crash::kSanitized)
+        crash::install("funeos", crash::open_record(paths().data), FUNEOS_VERSION);
+#endif
     Presenter p;
     if (early && !p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;

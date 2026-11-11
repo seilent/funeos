@@ -117,6 +117,7 @@ if [[ -n $svc ]]; then
     echo "dev.sh: $d pushed, read by a test key funeos at the helper's next start (a new id at the next funeOS start)"
     exit 0
 fi
+"$here/dev/mapkeep.sh" --class push "$out/$arch"
 want=$(md5sum < "$out/$arch/funeos" | cut -c1-32)
 a shell "mkdir -p $dev"
 a push "$out/$arch/funeos" "$dev/funeos.tmp"

@@ -967,6 +967,7 @@ case ${1:-} in
         cmd_pack
         cmd_upt
         cmd_verify
+        "$repo/player/dev/mapkeep.sh" --class rest "${FUNEOS_PLAYER_OUT:-$repo/player/out}/a105/a64" || true
         ;;
     *) usage ;;
 esac

@@ -13,6 +13,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../core/crash.h"
 #include "../core/prof.h"
 
 namespace fd {
@@ -842,7 +843,9 @@ void PresenterT<R565, Rows>::run()
 {
     sigset_t all;
     sigfillset(&all);
+    crash::fault_mask(&all);
     pthread_sigmask(SIG_BLOCK, &all, nullptr);
+    crash::ThreadStack ts;
     std::unique_lock<std::mutex> lk(mu_);
     for (;;) {
         cv_.wait(lk, [&] { return quit_ || posted_; });

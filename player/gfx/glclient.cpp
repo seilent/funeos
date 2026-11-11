@@ -18,6 +18,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../core/crash.h"
 #include "../core/log.h"
 #include "../lib/util.h"
 #include "../svc/spawn.h"
@@ -343,6 +344,7 @@ void GlClient::apply(int pend, const std::string& fail)
 
 void GlClient::writer()
 {
+    crash::ThreadStack ts;
     std::unique_lock<std::mutex> l(wmu_);
     for (;;) {
         wcv_.wait(l, [this] { return wquit_ || want_pend_ >= 0 || !want_fail_.empty(); });
@@ -479,6 +481,8 @@ bool GlClient::start(bool pend_written)
         s.env.push_back("FUNEOS_GL_ROOT=1");
     if (cfg_.debug)
         s.env.push_back("BGAL_DEBUG=1");
+    if (!cfg_.version.empty())
+        s.env.push_back("FUNEOS_GL_VERSION=" + cfg_.version);
     s.env.insert(s.env.end(), cfg_.env.begin(), cfg_.env.end());
     int64_t t = now();
     pid_t pid = svc_spawn(s);
@@ -799,6 +803,10 @@ void GlClient::service()
             reaped_ = true;
             log_info("funeos: gl helper %d reaped, exit %d signal %d\n", (int)pid_,
                      WIFEXITED(st) ? WEXITSTATUS(st) : -1, WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+            if (WIFSIGNALED(st)) {
+                fprintf(stderr, "funeos: gl helper %d died on signal %d\n", (int)pid_, WTERMSIG(st));
+                crash::copy_helper(cfg_.run_dir + "/funeos-gl.log", crash::record_fd());
+            }
         } else if (t >= reap_until_ && !hung_written_) {
             hung_written_ = true;
             write_hang();

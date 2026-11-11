@@ -710,6 +710,7 @@ case ${1:-} in
         unpack_check
         cmd_pack
         cmd_verify
+        "$repo/player/dev/mapkeep.sh" --class rest "${FUNEOS_PLAYER_OUT:-$repo/player/out}/r1/mips" || true
         ;;
     *) usage ;;
 esac

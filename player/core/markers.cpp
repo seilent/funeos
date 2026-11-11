@@ -8,6 +8,7 @@
 
 #include "../lib/util.h"
 #include "clock.h"
+#include "crash.h"
 #include "log.h"
 
 namespace fd {
@@ -52,13 +53,18 @@ bool Markers::early_crash(const std::string& runs_file)
     return n >= 2;
 }
 
-void Markers::stamp(const char* name, int64_t boot_ms) { stamps_.push_back({name, boot_ms}); }
+void Markers::stamp(const char* name, int64_t boot_ms)
+{
+    stamps_.push_back({name, boot_ms});
+    crash::mark(name);
+}
 
 void Markers::first_frame(int64_t now)
 {
     if (first_ >= 0)
         return;
     first_ = now;
+    crash::mark("home");
     if (dir_.empty())
         return;
     std::string body;
@@ -80,11 +86,14 @@ void Markers::first_frame(int64_t now)
 void Markers::heartbeat(int64_t now)
 {
     seq_++;
+    crash::beat(seq_);
     put(dir_ + "/funeos.hb", std::to_string(seq_) + "\n");
     if (!healthy_ && first_ >= 0 && now - first_ >= (int64_t)healthy_s_ * 1000) {
         healthy_ = put(dir_ + "/funeos.healthy", "");
-        if (healthy_)
+        if (healthy_) {
+            crash::mark("healthy");
             log_info("funeos: healthy after %d s\n", healthy_s_);
+        }
     }
 }
 

@@ -270,6 +270,8 @@ A freeze where fune waits on the card does not count toward the recovery flash. 
 `/data/funeos/hang.log`. If the card still does not answer a minute later, the device reboots, at most once every
 30 minutes.
 
+A player crash leaves its fault record in `/data/funeos/crash.log`.
+
 After a kernel freeze or panic the V1 restarts by itself and keeps the kernel log in `/data/funeos/kcrash/`.
 
 ## Build

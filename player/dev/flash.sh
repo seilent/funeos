@@ -593,6 +593,10 @@ tar_pull() {
     say "/data/funeos tar $p, $(S "wc -c < $p" | tr -d ' ') bytes"
 }
 
+map_image() {
+    S "[ ! -x $tree/player/dev/mapkeep.sh ] || $tree/player/dev/mapkeep.sh --promote image $1" | sed 's/^/  /' || true
+}
+
 cmd_flash() {
     local img=$1 desc=$2 b0 t0
     info "$img" "$desc"
@@ -649,6 +653,7 @@ cmd_flash() {
     [[ $(fact bin) == "$x_build" ]] || revert "/usr/bin/funeos $(fact bin) is not X's build $x_build"
     [[ $(fact version) == "$desc" ]] || revert "the last funeos start names $(fact version), not $desc"
     say "booted $desc, mtd5 ota:kernel, /usr/bin/funeos $x_build"
+    map_image "$x_build"
     D "sh $H flashed $x_twin $x_md5 $x_build" | sed 's/^/  /'
     restore_wait
     x_left=
@@ -668,6 +673,7 @@ cmd_promote() {
         die "a restore marker, a running restore or a card writer on the unit (marker $(fact marker), restore $(fact restoring), card lock $(fact cardlock)), not promoted"
     [[ $(fact flashed_twin) == "$x_twin $x_md5 $x_build" ]] || die "cardfw.flashed names $(fact flashed_twin), not $x_twin"
     job place "$board" K "$x_twin" "$x_md5" "$x_build" || die "place K of $x_twin failed, see the lines above for where $board.upt and its record stand"
+    map_image "$x_build"
     say "K is $x_twin"
 }
 

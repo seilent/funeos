@@ -39,6 +39,8 @@ step build/v1/fw.sh all
 step env BOARD=r1 player/build.sh mips
 step env BOARD=r1 player/build.sh host
 step build/r1/fw.sh all
+step player/dev/mapkeep.sh --class image player/out/v1/mips
+step player/dev/mapkeep.sh --class image player/out/r1/mips
 sha256sum "$repo/work/out/v1.upt" | tee "$repo/v1.upt.sha256"
 sha256sum "$repo/work/out/r1.upt" | tee "$repo/r1.upt.sha256"
 echo "release-build: $version rev $rev, $repo/work/out/v1.upt and r1.upt"

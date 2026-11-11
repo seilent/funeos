@@ -177,6 +177,74 @@ hang_dump() {
     hsay "hang d_tasks $n"
 }
 
+hexok() {
+    case $1 in
+        0x*) case ${1#0x} in '' | *[!0-9a-f]*) return 1 ;; esac ;;
+        *) return 1 ;;
+    esac
+    return 0
+}
+
+crash_take() {
+    local f=$d/crash.rec l=$d/crash.log tmp=$t/crash.take kind=exit up x m hdr pl=0 s= p= a b z
+    [ -L "$f" ] && f=
+    if [ "$1" = left ] || [ "$1" = 0 ]; then
+        [ -n "$f" ] && [ -s "$f" ] || return 0
+    fi
+    m=$(wc -c 2> /dev/null < "$l")
+    [ "${m:-0}" -gt 65536 ] && mv -f "$l" "$l.1"
+    read -r up x < /proc/uptime
+    if [ "$1" = left ]; then
+        hdr="exit left at $(date +%s) up $up"
+    else
+        if [ $killed = 1 ]; then
+            kind=hang
+        elif [ "$1" = 137 ] && { [ -e "$lock/stop" ] || [ -e "$lock/down" ]; }; then
+            kind=stopkill
+        fi
+        m=$(md5sum 2> /dev/null < "$bin")
+        hdr="$kind $1 at $(date +%s) up $up bin $bin md5 ${m%% *} n $2 c $3"
+    fi
+    : > "$tmp" && chmod 600 "$tmp"
+    [ -e "$l" ] || { : > "$l"; chmod 600 "$l"; }
+    [ -n "$f" ] && [ -s "$f" ] && head -c 8192 "$f" > "$tmp" 2> /dev/null
+    {
+        echo "$hdr"
+        if [ -s "$tmp" ]; then
+            while IFS= read -r a || [ -n "$a" ]; do
+                printf '%s\n' "$a"
+            done < "$tmp"
+        else
+            echo "no player record"
+        fi
+        if [ "$1" != left ] && [ "$1" -gt 128 ]; then
+            "$r/bin/dmesg" < /dev/null 2> /dev/null | tail -n 40 | sed 's/^/kernel /'
+        fi
+    } >> "$l"
+    chmod 600 "$l" 2> /dev/null
+    if [ -s "$tmp" ]; then
+        while read -r a b z; do
+            case "$a $b $z" in
+                "crash 1 funeos") pl=1 s= p= ;;
+                "crash 1 "*) pl=0 ;;
+            esac
+            [ $pl = 1 ] || continue
+            case $a in
+                sig) s=$b ;;
+                pc) p=$b ;;
+            esac
+        done < "$tmp"
+    fi
+    if hexok "$s"; then
+        hexok "$p" || p=none
+        say "exit $1, crash record sig $s pc $p in crash.log"
+    else
+        say "exit $1, no player record in crash.log"
+    fi
+    [ -n "$f" ] && [ -f "$f" ] && : > "$f"
+    rm -f "$tmp"
+}
+
 group() {
     local x a b s y
     for x in "$pr/$child/task/"*; do
@@ -1267,6 +1335,7 @@ launch() {
         for p in shmmax shmall msgmni msgmnb; do
             echo 0 2> /dev/null > "$r/proc/sys/kernel/$p"
         done
+        echo 1 2> /dev/null > "$r/proc/sys/kernel/print-fatal-signals"
         echo "0 0 0 0" 2> /dev/null > "$r/proc/sys/kernel/sem"
         [ -z "$r" ] && mount -o remount,hidepid=2 /proc 2> /dev/null
     fi
@@ -1334,6 +1403,7 @@ launch() {
             exit 0
         fi
     fi
+    crash_take left
     while :; do
         [ -e "$lock/stop" ] && quit stopped
         if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
@@ -1424,6 +1494,7 @@ launch() {
         watch
         rm -f "$lock/child"
         child=
+        crash_take "$status" $((n + 1)) "$c"
         cpu_floor
         [ $fam != ap80 ] && svc_strays
         [ -e "$lock/stop" ] && quit "exit $status, stopped"

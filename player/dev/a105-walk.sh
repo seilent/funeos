@@ -18,6 +18,7 @@ DP=${WALK_DEPTH2:-0}
 PL=${WALK_PLAY:-null}
 RP=${WALK_REPS:-1}
 UP=${WALK_UPPROBE:-0}
+KS=${WALK_KILLSIG:-9}
 ME=$0
 FL="noaudio nullsink log stepclock motiondump gpusim nogpu depth2 upprobe saverorder"
 BI=/proc/sys/kernel/random/boot_id
@@ -46,6 +47,8 @@ gl0=0
 dm=0
 keepfb=1
 mdmade=0
+cl0=
+cl1=
 
 say() { echo "$(cut -d' ' -f1 /proc/uptime) $*"; }
 
@@ -535,6 +538,23 @@ dm_off() {
     rm -f "${S:?}/deadman.pid"
 }
 
+csize() { [ -f "$1" ] && wc -c < "$1" || echo 0; }
+
+crash_new() {
+    [ -n "$cl0" ] && [ -d "$W" ] || return 0
+    : > "$W/crash.new" && chmod 600 "$W/crash.new" || return 0
+    if [ "$(csize "$D/crash.log.1")" = "$cl1" ] && [ "$(csize "$D/crash.log")" -ge "$cl0" ]; then
+        tail -c +$((cl0 + 1)) "$D/crash.log" >> "$W/crash.new" 2> /dev/null
+    else
+        tail -c +$((cl0 + 1)) "$D/crash.log.1" >> "$W/crash.new" 2> /dev/null
+        cat "$D/crash.log" >> "$W/crash.new" 2> /dev/null
+    fi
+    nb=$(grep -cE '^(exit|hang|stopkill) [0-9a-z]+ at ' "$W/crash.new")
+    lb=$(awk '/^(exit|hang|stopkill) [0-9a-z]+ at / { s = "none"; p = "none"; pl = 0 } /^crash 1 / { pl = ($0 == "crash 1 funeos") }
+        pl && $1 == "sig" { s = $2 } pl && $1 == "pc" { p = $2 } END { if (s != "") print "sig " s " pc " p }' "$W/crash.new")
+    say "WALK_CRASH ${nb:-0}${lb:+ $lb}"
+}
+
 fin() {
     trap ':' INT TERM HUP
     release
@@ -544,6 +564,7 @@ fin() {
     fds=0
     hold_lock=0
     if [ $own = 1 ]; then
+        crash_new
         changes
         if [ -n "$I0" ] && [ "$(irq)" != "$I0" ] && [ $tripped = 0 ]; then
             tripped=1
@@ -1248,8 +1269,8 @@ kill_route() {
     pp=$(pidof funeos)
     f0=$(gfail)
     lg=$(logsize)
-    say "WALK_KILL at rest: kill -9 the helper $(pidof funeos-gl), gpufail $f0"
-    kill -9 "$(pidof funeos-gl)"
+    say "WALK_KILL at rest: kill -$KS the helper $(pidof funeos-gl), gpufail $f0"
+    kill -"$KS" "$(pidof funeos-gl)"
     lost_check kill-rest kill "gl helper exit" "$f0"
     hang_now kill-rest
     [ ! -e "$T/gpuhung" ] || { say "WALK_STOP kill-rest: gpuhung is set after a helper exit"; exit 4; }
@@ -1795,7 +1816,13 @@ case $DP:$RT in
 0:* | 1:g16) ;;
 *) say "WALK_STOP WALK_DEPTH2 $DP with route $RT, want 0, or 1 with the g16 route"; exit 2 ;;
 esac
+case $KS in
+[0-9]* | [A-Z]*) ;;
+*) say "WALK_STOP WALK_KILLSIG $KS, want a signal number or name"; exit 2 ;;
+esac
 mkdir -p "$W"
+cl0=$(csize "$D/crash.log")
+cl1=$(csize "$D/crash.log.1")
 need=400000
 [ "$RT" = match ] && need=1200000
 free=$(df -k /data | tail -n 1 | tr -s ' ' | cut -d' ' -f4)

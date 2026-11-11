@@ -1,3 +1,4 @@
+#include "../core/crash.h"
 #include "../gfx/glproto.h"
 #include "glcommon.h"
 
@@ -669,7 +670,9 @@ int main()
 {
     sigset_t all;
     sigfillset(&all);
-    sigprocmask(SIG_BLOCK, &all, nullptr);
+    fd::crash::fault_mask(&all);
+    sigprocmask(SIG_SETMASK, &all, nullptr);
+    fd::crash::install("funeos-gl", 2, getenv("FUNEOS_GL_VERSION"));
     prctl(PR_SET_PDEATHSIG, SIGKILL);
     const char* pp = getenv("FUNEOS_GL_PPID");
     if (!pp || getppid() != (pid_t)atoi(pp)) {

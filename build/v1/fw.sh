@@ -629,6 +629,7 @@ case ${1:-} in
         [[ -d $dir/rootfs && -f $dir/stock.md5 ]] || { kernel_check; cmd_unpack; }
         cmd_pack
         cmd_verify
+        "$repo/player/dev/mapkeep.sh" --class rest "${FUNEOS_PLAYER_OUT:-$repo/player/out}/v1/mips" || true
         ;;
     *) usage ;;
 esac

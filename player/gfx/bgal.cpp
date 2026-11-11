@@ -1,6 +1,7 @@
 #include "bgal.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <cstdarg>
@@ -27,6 +28,8 @@
 #include <sys/sysinfo.h>
 #include <sys/time.h>
 #include <unistd.h>
+
+#include "../core/crash.h"
 
 namespace bgal {
 
@@ -351,8 +354,10 @@ bool open_lib(const char* path)
     }
     dbg("load %s", path);
     Image& im = g_img[g_count++];
-    if (map_image(path, im))
+    if (map_image(path, im)) {
+        fd::crash::add_image(im.name, im.base, im.span);
         return true;
+    }
     im = Image{};
     g_count--;
     return false;
@@ -439,6 +444,19 @@ SigFn sh_signal(int sig, SigFn fn)
 {
     trace_add("signal %d handler %p", sig, (void*)fn);
     return SIG_DFL;
+}
+
+std::atomic<uint32_t> g_raised[2];
+
+int sh_raise(int sig)
+{
+    trace_add("raise %d", sig);
+    uint32_t bit = 1u << (sig & 31);
+    if (sig > 0 && sig < 64 && !(g_raised[sig >> 5].fetch_or(bit) & bit)) {
+        fprintf(stderr, "bgal: vendor raise %d\n", sig);
+        fflush(stderr);
+    }
+    return 0;
 }
 
 void sh_exit(int code)
@@ -757,7 +775,7 @@ const Entry kShim[] = {
     {"getpid", (void*)getpid},
     {"getrusage", (void*)getrusage},
     {"sysinfo", (void*)sysinfo},
-    {"raise", (void*)raise},
+    {"raise", (void*)sh_raise},
     {"signal", (void*)sh_signal},
     {"select", (void*)select},
     {"exp", (void*)(double (*)(double))exp},

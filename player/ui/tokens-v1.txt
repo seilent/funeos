@@ -1506,6 +1506,7 @@ settings.screenOffSteps 0,10,30,60,120,300,600,1800 s
 settings.sleepSteps 0,15,30,45,60,90,120 min
 settings.idleSteps 0,5,10,30,60 min
 settings.saverStart 5 s
+settings.npReturn 20 s
 settings.screenOffDefault 300 s
 settings.idleDefault 30 min
 settings.writeDelay 500 ms

@@ -422,6 +422,7 @@ void App::start(int64_t now)
 {
     now_ = now;
     last_input_ = now;
+    input_by_ = "start";
     fonts_.input();
     set_content_bottom(nav_bottom());
     nav_.set_order(prefs().nav_order);
@@ -6709,16 +6710,66 @@ const Playlist* App::shown_list(const std::string& source) const
     return nullptr;
 }
 
-bool App::saver_armed() const
+bool App::saver_armed() const { return !saver_block(); }
+
+const char* App::saver_block() const
 {
     bool charge = prefs().saver_mode == SaverMode::Charge;
     bool usb_wait = !board::kHosted && prefs().usb_mode == UsbMode::Prompt && (usb_pending_ || now_ < usb_settle_at_);
-    return player_ && (player_->playing() || phone_.active) && prefs().saver_mode != SaverMode::Off &&
-           (!charge || ((sys_ ? sys_->powered() : host_powered_) && !usb_wait)) &&
-           (off_after_s() == 0 || (int64_t)off_after_s() * 1000 > saver_after_ms_) && !off_ && !po_ &&
-           over_ == Over::None && page_settled() && !storage_ && !saver_.visible(now_) && !kbd_.active() &&
-           !screen_hold(now_) && !(phase_ == Phase::Page && top() == PageId::Rescan) && !lock_shown_ && holds_ == 0 &&
-           seek_dir_ == 0 && !finger_ && !(phase_ == Phase::Np && np_.lyrics_shown());
+    if (!player_)
+        return "player";
+    if (!player_->playing() && !phone_.active)
+        return "not playing";
+    if (prefs().saver_mode == SaverMode::Off)
+        return "mode off";
+    if (charge && !(sys_ ? sys_->powered() : host_powered_))
+        return "not powered";
+    if (charge && usb_wait)
+        return "usb prompt";
+    if (off_after_s() != 0 && last_input_ + (int64_t)off_after_s() * 1000 <= saver_from() + saver_after_ms_)
+        return "screen off first";
+    if (off_)
+        return "screen off";
+    if (po_)
+        return "power off";
+    if (over_ != Over::None)
+        return "overlay";
+    if (phase_ != Phase::Np)
+        return "not now playing";
+    if (np_.lyrics_shown())
+        return "lyrics view";
+    if (storage_)
+        return "storage";
+    if (saver_.visible(now_))
+        return "saver shown";
+    if (kbd_.active())
+        return "keyboard";
+    if (lyrics_hold())
+        return "lyrics hold";
+    if (code_end(now_) >= 0)
+        return "code window";
+    if (lock_shown_)
+        return "lock";
+    if (holds_ != 0)
+        return "hold";
+    if (seek_dir_ != 0)
+        return "seek";
+    if (finger_)
+        return "finger";
+    return nullptr;
+}
+
+bool App::np_return_armed() const
+{
+    bool home = phase_ == Phase::Home && !pan_moving_ && !pan_drag_ && !home_moving(now_);
+    bool page = phase_ == Phase::Page && page_idle(top(), now_) && top() != PageId::Rescan &&
+                top() != PageId::CompanionPair && !(top() == PageId::Settings && settings_.editing()) &&
+                !(top() == PageId::Eq && eq_.editing()) &&
+                !(top() == PageId::Bt && (bt_page_.bond_pending() || bt_page_.eq_pane().editing()));
+    return (home || page) && np_return_at_ <= last_input_ && np_target() && !in_stack(PageId::UsbDac) && !off_ &&
+           !po_ && over_ == Over::None && !over_moving_ && !storage_ && !lock_shown_ && !kbd_.active() &&
+           !boot_logo_shown() && !saver_.visible(now_) && !screen_hold(now_) && !usb_pending_ && !update_pending_ &&
+           bt_.window == BtWindow::None && holds_ == 0 && seek_dir_ == 0 && !finger_;
 }
 
 int64_t App::code_end(int64_t now) const
@@ -8373,7 +8424,7 @@ bool App::ground_soon(int64_t now) const
     bool charge = prefs().saver_mode == SaverMode::Charge;
     return player_ && (player_->playing() || phone_.active) && prefs().saver_mode != SaverMode::Off &&
            (!charge || (sys_ && sys_->powered())) && !off_ && !po_ && !storage_ && !lock_shown_ &&
-           now >= last_input_ + saver_after_ms_ - kSaverGroundLeadMs;
+           phase_ == Phase::Np && now >= saver_from() + saver_after_ms_ - kSaverGroundLeadMs;
 }
 
 void App::ground_tick(int64_t now, bool show)
@@ -13467,6 +13518,8 @@ void App::slept(int64_t d)
         sleep_off_at_ -= d;
     idle_from_ -= d;
     last_input_ -= d;
+    if (np_return_at_ >= 0)
+        np_return_at_ -= d;
     battery_at_ = -1;
     status_minute_ = -1;
     if constexpr (board::kLpaSleep)
@@ -15242,6 +15295,9 @@ void App::handle(Event e, int64_t now)
         land_qp_ = qp_front_;
     if (!locked && !(off_ && touch)) {
         last_input_ = now;
+        input_by_ = "event";
+        input_kind_ = (int)e.kind;
+        input_src_ = (int)e.src;
         sleep_off_at_ = -1;
     }
     if (touch && vol_drop(e))
@@ -16797,8 +16853,10 @@ void App::tick_at(int64_t now)
             }
         }
     bool hold_now = screen_hold(now);
-    if (screen_held_ && !hold_now)
+    if (screen_held_ && !hold_now) {
         last_input_ = now;
+        input_by_ = "hold end";
+    }
     screen_held_ = hold_now;
     bool powered = sys_ ? sys_->powered() : host_powered_;
     if (powered && !powered_was_)
@@ -16810,19 +16868,51 @@ void App::tick_at(int64_t now)
     }
     powered_was_ = powered;
     ground_tick(now);
-    if (saver_armed() && now - last_input_ >= saver_after_ms_ - kT16PrepMs && now - last_input_ < saver_after_ms_ &&
+    if (saver_armed() && now - saver_from() >= saver_after_ms_ - kT16PrepMs && now - saver_from() < saver_after_ms_ &&
         t16_prep_at_ < 0 && t16_staged(now)) {
         t16_layer(now);
         t16_prep_at_ = now;
         t16_prep_key_ = t16_key();
     } else if (t16_prep_at_ >= 0 && !saver_.shown() &&
-               (!saver_armed() || now - last_input_ < saver_after_ms_ - kT16PrepMs)) {
+               (!saver_armed() || now - saver_from() < saver_after_ms_ - kT16PrepMs)) {
         t16_prep_at_ = -1;
         t16_bd_ = false;
         np_mask(false);
     }
-    if (saver_armed() && now - last_input_ >= saver_after_ms_)
+    if (log_info_on()) {
+        const char* why = phase_ == Phase::Np ? saver_block() : nullptr;
+        if (why != saver_block_seen_ && why)
+            log_info("funeos: saver held by %s\n", why);
+        saver_block_seen_ = why;
+        int64_t from = saver_from();
+        if (phase_ == Phase::Np && from >= saver_from_seen_ + 1000) {
+            log_info("funeos: saver idle from %lld by %s kind %d src %d\n", (long long)from,
+                     np_return_at_ > last_input_ ? "np return" : input_by_, input_kind_, input_src_);
+            saver_from_seen_ = from;
+        }
+    }
+    if constexpr (board::kGlyphsAhead) {
+        int64_t due = saver_from() + saver_after_ms_;
+        if (saver_warm_ >= 0 && !saver_.visible(now) && (!saver_armed() || saver_warm_ != due)) {
+            saver_.drop_warm(now);
+            saver_warm_ = -1;
+        }
+        if (saver_armed() && saver_warm_ != due && now >= due - Saver::kLeadMs && now < due) {
+            saver_warm_ = due;
+            saver_text();
+            saver_.set_seed((uint32_t)due);
+            int64_t a = prof::mono_ns();
+            size_t n = saver_.warm(due);
+            log_info("funeos: saver warm %.2f ms, %zu keys\n", (prof::mono_ns() - a) / 1e6, n);
+        }
+    }
+    if (saver_armed() && now - saver_from() >= saver_after_ms_)
         show_saver(now, (uint32_t)(board::kGlyphsAhead ? saver_from() + saver_after_ms_ : now));
+    if (np_return_armed() && now - last_input_ >= np_return_ms_) {
+        go_np(now);
+        if (phase_ == Phase::NpEnter)
+            np_return_at_ = now;
+    }
     if ((int)prefs().saver_mode != saver_mode_seen_) {
         saver_mode_seen_ = (int)prefs().saver_mode;
         if (prefs().saver_mode == SaverMode::Off && saver_.shown())
@@ -17024,12 +17114,16 @@ int64_t App::wake_step() const
         take(code_end(now_));
     if (saver_armed()) {
         if (t16_prep_at_ < 0 && t16_staged(now_))
-            take(last_input_ + saver_after_ms_ - kT16PrepMs);
-        take(last_input_ + saver_after_ms_);
+            take(saver_from() + saver_after_ms_ - kT16PrepMs);
+        if (board::kGlyphsAhead && saver_warm_ != saver_from() + saver_after_ms_)
+            take(saver_from() + saver_after_ms_ - Saver::kLeadMs);
+        take(saver_from() + saver_after_ms_);
     }
+    if (np_return_armed())
+        take(last_input_ + np_return_ms_);
     if (saver_blur_ground() && prefs().saver_mode != SaverMode::Off && !ground_asked_ &&
         ground_fail_ != ground_photo() && (ground_id_ != ground_photo() || ground_ref_.expired()))
-        take(last_input_ + saver_after_ms_ - kSaverGroundLeadMs);
+        take(saver_from() + saver_after_ms_ - kSaverGroundLeadMs);
     if (usb_settle_at_ > now_ && prefs().saver_mode == SaverMode::Charge)
         take(usb_settle_at_);
     if (saver_.shown() && !off_) {
@@ -18343,6 +18437,7 @@ void App::wake(int64_t now)
     if (player_)
         player_->set_screen_off(false);
     last_input_ = now;
+    input_by_ = "wake";
     if (pair_due_)
         pair_lit_ = now;
     if (bt_.role == BtRole::Receiver && bt_scope())
@@ -25857,6 +25952,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     if (off_)
         wake(now);
     last_input_ = now;
+    input_by_ = "pair";
     adjust_close(true, now);
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);

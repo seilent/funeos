@@ -152,6 +152,7 @@ constexpr int64_t kHoldCapMs = 500;
 constexpr int64_t kArtHoldMs = 587;
 constexpr int64_t kAheadReadMs = 1000;
 constexpr int64_t kSaverGroundLeadMs = 500;
+constexpr int64_t kNpReturnMs = (int64_t)(tok::settings_npReturn >> kFxBits) * 1000;
 constexpr int64_t kAheadBackoffMs = 32000;
 constexpr long kAheadLogStepKb = 1024;
 constexpr size_t kWarmBacklog = 128;
@@ -455,6 +456,7 @@ public:
     const FrameSources& band_source() const { return band_src_; }
     uint32_t rescan_number() const { return rescan_n_; }
     bool frame_held(int64_t now);
+    const char* saver_block() const;
     const std::string& card_dir() const { return card_dir_; }
     void art_ready()
     {
@@ -697,6 +699,8 @@ public:
     bool screen_hold(int64_t now) const;
     int64_t saver_line_due() const;
     void shot_saver_after(int64_t ms) { saver_after_ms_ = ms; }
+    void shot_np_return_after(int64_t ms) { np_return_ms_ = ms; }
+    void shot_show_saver(int64_t now) { show_saver(now, (uint32_t)now); }
     void shot_saver_pin(int scene) { saver_.pin_next(scene); }
     static constexpr uint16_t kLayerMenu = 1, kLayerQp = 2, kLayerMark = 3, kLayerPanRing = 4, kLayerHomeMark = 5,
                               kLayerHomeRing = 6, kLayerToast = 7, kLayerPeek = 8, kLayerGlow = 9, kLayerItem = 16;
@@ -755,7 +759,6 @@ public:
     }
     void shot_toggle_lyrics(int64_t now) { lyrics_toggle_key(now, false); }
     void shot_toast(int64_t now, const std::string& title, const std::string& body) { toast_.show(now, title, body); }
-    void shot_show_saver(int64_t now) { show_saver(now); }
     NowPlaying& shot_now_playing() { return np_; }
     void shot_saver_scene(int scene, int64_t now)
     {
@@ -1116,6 +1119,7 @@ public:
     void set_idle_hold(bool on) { idle_hold_ = on; }
     int64_t idle_start() const { return std::max(idle_from_, last_input_); }
     int64_t screen_off_from() const { return std::max(last_input_, unplug_at_); }
+    int64_t saver_from() const { return std::max(last_input_, np_return_at_); }
     int64_t sleep_at() const { return sleep_at_; }
     void idle_warning(int64_t now);
     void start_sleep(int minutes, int64_t now);
@@ -1517,6 +1521,7 @@ private:
     void leave_pages(size_t from, size_t to, int64_t now);
     void home_under(int64_t now);
     bool saver_armed() const;
+    bool np_return_armed() const;
     void show_saver(int64_t now, uint32_t seed);
     bool t16_staged(int64_t now) const;
     void draw_t16(int64_t now, Presenter& p);
@@ -2584,11 +2589,12 @@ private:
     int64_t t16_at_ = -1;
     int64_t saver_after_ms_ = (int64_t)(tok::settings_saverStart >> kFxBits) * 1000;
     int64_t saver_warm_ = -1;
+    int64_t np_return_ms_ = kNpReturnMs;
     LockPage lock_;
     bool lock_armed_ = false, lock_shown_ = false, lock_sheet_ = false, lock_under_ = false;
     uint64_t frame_seq_ = 0, lock_seq_ = 0, full_gen_ = 0, lock_gen_ = 0, lock_sig_ = 0;
     uint32_t lock_sheets_ = 0, lock_unders_ = 0;
-    int64_t last_input_ = 0, unplug_at_ = -1, usb_settle_at_ = -1;
+    int64_t last_input_ = 0, unplug_at_ = -1, usb_settle_at_ = -1, np_return_at_ = -1;
     bool powered_was_ = false, host_powered_ = false;
     int64_t sleep_at_ = -1, sleep_off_at_ = -1, idle_from_ = 0, idle_warned_ = -1, slept_ms_ = 0;
     bool idle_hold_ = false, con_active_ = false, con_hold_ = false;
@@ -2628,6 +2634,10 @@ private:
     int saver_mode_seen_ = -1;
     bool saver_dropped_ = false;
     int64_t saver_ask_at_ = -1, saver_logged_at_ = -1;
+    const char* saver_block_seen_ = nullptr;
+    const char* input_by_ = "start";
+    int input_kind_ = -1, input_src_ = -1;
+    int64_t saver_from_seen_ = -1000;
     struct SaverLyrKey {
         uint32_t crc = 0, track = 0;
         int32_t offset = 0;

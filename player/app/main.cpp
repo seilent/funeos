@@ -3346,7 +3346,8 @@ constexpr int kShotWaitMs = 2000;
             at = drag(1300, 150, 250, line(150, 250, 150, 205, 3));
         } else if (how == "saver") {
             tap(1000, fx_int(20), fx_int(30));
-            at = knob(1200, 6) + 600 + (int)(tok::settings_saverStart >> kFxBits) * 1000;
+            at = knob(1200, 6) + 600;
+            acts.push_back({at, [&app](int t) { app.shot_show_saver(t); }});
         }
         end = at + num(1, 1000);
     } else if (kind == "apps") {
@@ -3912,9 +3913,10 @@ constexpr int kShotWaitMs = 2000;
             end = 1850 + num(1, 1000);
         }
     } else if (kind == "npopen") {
-        bool hub = f.size() > 2 && f[2] == "hub";
-        int at = hub ? 3400 : 1000;
-        if (hub)
+        std::string from = f.size() > 2 ? f[2] : "home";
+        bool page = from == "hub" || from == "back";
+        int at = page ? 3400 : 1000;
+        if (page)
             enter_hub(kAlbumPivot);
         if (snap && snap->albums())
             acts.push_back({at - 100, [&player, snap](int) {
@@ -3922,6 +3924,13 @@ constexpr int kShotWaitMs = 2000;
                                 player.pause();
                             }});
         acts.push_back({at, [&app](int t) { app.open_now_playing(t); }});
+        if (from == "back") {
+            int back = 1500, up = at + 1250;
+            up += (kStep - (up + back) % kStep) % kStep;
+            acts.push_back({at, [&app, back](int) { app.shot_np_return_after(back); }});
+            std_tap(up - 50, fx_int(120), tok::npTitleY);
+            at = up + back;
+        }
         end = at + num(1, 0);
     } else if (kind == "qpnp" || kind == "t8qp") {
         seed("full");
@@ -7887,7 +7896,7 @@ constexpr int kShotWaitMs = 2000;
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up|cancel[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings], t4h:MS[:settings], t4n:MS, t3:MS[:settings], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS, t12:MS[:close|edge], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "t8home:MS, npopen:MS[:home|hub], qpnp:MS, t8qp:MS, qprelease:MS, homedrag:MS, "
+                        "t8home:MS, npopen:MS[:home|hub|back], qpnp:MS, t8qp:MS, qprelease:MS, homedrag:MS, "
                         "npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2], t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
                         "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP], pulldown:MS[:rest|home|bt|wifi|sleep|close|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "

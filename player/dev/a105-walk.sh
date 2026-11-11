@@ -886,6 +886,7 @@ real_on() {
     queue_ok real-start
     gpu_wait
     wake
+    home_from_np real-start
     shot real-start home
     pcm_closed
     lg=$(logsize)
@@ -938,8 +939,28 @@ wake() {
     esac
 }
 
+home_from_np() {
+    stnow
+    for want in "page nowplaying" "overlay none" "screen on" "saver off"; do
+        case " $st " in *" $want "*) ;; *) return 0 ;; esac
+    done
+    say "WALK_NOTE $1: the player opened on Now Playing, back at 78 73"
+    tap 78 73
+    nb=0
+    while [ $nb -lt 10 ]; do
+        sleep 1
+        guard
+        stnow
+        case " $st " in *" page home "*) return 0 ;; esac
+        nb=$((nb + 1))
+    done
+    say "WALK_STOP $1: want page home after the back, have [$st]$(hold_on)"
+    exit 4
+}
+
 walk() {
     wake
+    home_from_np start
     shot start home
     swipe 360 900 360 600 6
     shot home-drag home
@@ -1156,6 +1177,7 @@ lost_check() {
 soak() {
     wake
     keepfb=0
+    home_from_np start
     shot start home
     gpu_wait
     [ "$PL" = real ] && real_on
@@ -1181,6 +1203,7 @@ soak() {
 
 pans() {
     wake
+    home_from_np start
     shot start home
     gpu_wait
     [ "$PL" = real ] && real_on
@@ -1201,6 +1224,7 @@ pans() {
 
 kill_route() {
     wake
+    home_from_np start
     shot start home
     gpu_wait
     snap start
@@ -1231,6 +1255,7 @@ kill_route() {
     want "$(gfail)" "$f1" "restart gpufail count"
     since "$lg" | grep -a "funeos: gl " | sed 's/^/  /'
     wake
+    home_from_np kill-restart
     shot kill-restart home
     pp=$(pidof funeos)
     f2=$(gfail)
@@ -1263,6 +1288,7 @@ kill_route() {
 sim_route() {
     wake
     keepfb=0
+    home_from_np start
     shot start home
     gpu_wait
     snap start
@@ -1320,6 +1346,7 @@ sim_route() {
 motion_route() {
     wake
     keepfb=0
+    home_from_np start
     shot start home
     gpu_wait
     wait_log "$gl0" "funeos: restored [1-9][0-9]* tracks" 15 ||
@@ -1387,6 +1414,24 @@ motion_route() {
         shot t7-qp nowplaying
         noplay t7-qp
         pcm_closed
+        tap 360 998
+        ta=$(up_s)
+        shot t7-back queue
+        noplay t7-back
+        pcm_closed
+        while [ $(($(up_s) - ta)) -lt 10 ]; do
+            sleep 1
+            guard
+        done
+        shot t7-back-idle queue
+        noplay t7-back-idle
+        while [ $(($(up_s) - ta)) -lt 21 ]; do
+            sleep 1
+            guard
+        done
+        shot t7-back-np nowplaying
+        noplay t7-back-np
+        pcm_closed
         tap 78 73
         shot t8-qp home
         qp_is t8-qp front
@@ -1418,6 +1463,7 @@ motion_route() {
     restart saverorder saverMode=on
     gpu_wait
     wake
+    home_from_np saver-start
     shot saver-start home
     lg=$(logsize)
     key 4 164 60
@@ -1481,6 +1527,7 @@ match_pans() {
 
 match_route() {
     wake
+    home_from_np start
     shot start home
     gpu_wait
     match_pans gpu
@@ -1488,6 +1535,7 @@ match_route() {
     restart nogpu
     [ -z "$(pidof funeos-gl)" ] || { say "WALK_STOP match: a helper runs with dev/nogpu"; exit 4; }
     wake
+    home_from_np match-cpu
     shot match-cpu home
     match_pans cpu
     ls "$R/match" | sed 's/^/  /'
@@ -1539,6 +1587,7 @@ look() {
 
 g16() {
     wake
+    home_from_np start
     shot start home
     gpu_wait
     snap start

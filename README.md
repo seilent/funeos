@@ -169,7 +169,7 @@ Touch, on every device:
 | Play ring on home | Shuffle the library and open now playing |
 | Heart on now playing | Add or remove the favorite |
 | Cover on now playing | Volume overlay |
-| Long press on a row or tile | Menu: play next, add to now playing, add to playlist, pin to Quickplay; on songs track info, go to album, delete. On a Quickplay tile: pin or unpin, add to now playing |
+| Long press on a row or tile | Menu: play next, add to now playing, add to playlist, pin to Quickplay; on songs track info, go to album, delete. On a Quickplay tile: pin or unpin, play next, add to now playing |
 | Long press on the title on now playing | Track info: album, genre, year, format, rate, bit depth, channels, bitrate, duration, size, path |
 | Long press on the now playing backdrop | Block image, wrong artist, pick image (phone app linked). Not on the song's cover in lyrics mode |
 | Lyrics mark on now playing | Lyrics mode |

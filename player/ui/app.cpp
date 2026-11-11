@@ -11175,7 +11175,7 @@ bool App::sheet_target(SheetTarget& t)
         if (!q || q->section == kPlayingSection || !marks_ || !library_sheet(q->kind, q->index, t))
             return false;
         t.qp = true;
-        sheet_verbs_ = {q->section == 0 ? "unpin" : "pin to quickplay", "add to now playing"};
+        sheet_verbs_ = {q->section == 0 ? "unpin" : "pin to quickplay", "play next", "add to now playing"};
         return true;
     }
     if (phase_ == Phase::Np) {
@@ -11303,7 +11303,7 @@ bool App::sheet_target(SheetTarget& t)
         t.kind = Kind::Album;
         t.title = hub.pane().slot(hub.pane().focus_row()).primary;
         if (hub.pivot() == kGenrePivot)
-            sheet_verbs_ = {"play", "add to now playing"};
+            sheet_verbs_ = {"play", "play next", "add to now playing"};
         else
             sheet_verbs_ = {"play", "play next", "add to now playing", "shuffle"};
         sheet_verbs_.push_back("add to playlist");

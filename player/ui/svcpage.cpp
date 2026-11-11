@@ -817,7 +817,7 @@ void SvcPage::draw_motion(Canvas& c, int64_t now)
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     if (mode_ == Mode::Hub)
-        page_ground(c, area);
+        page_ground(c, area, ui_scheme());
     else
         c.ground(area, tok::color_bg);
     motion_.compose(c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now);
@@ -988,8 +988,9 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
                            p.press_frame(row, i, now), kept_text(role::boxCaptionLib), tok::boxLines >> kFxBits,
                            p.press_ring(row, i, now)))
             retry_ = true;
-        if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, top + tile + px(drop), ta, cap) ||
-            !draw_clipped(c, fonts_, cs, cell.sub, x * 64, top + tile + px(drop + pitch), alpha256(cr.alpha), cap))
+        if (!draw_clipped(c, fonts_, cs, cell.title, x * 64, top + tile + px(drop), ta, cap, {}, kWhite) ||
+            !draw_clipped(c, fonts_, cs, cell.sub, x * 64, top + tile + px(drop + pitch), alpha256(cr.alpha), cap, {},
+                          kWhite))
             retry_ = true;
     }
 }
@@ -1026,13 +1027,14 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
         retry_ = true;
     for (size_t i = 0; i < lines.size(); i++)
         if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * pitch),
-                          alpha256(al), clip))
+                          alpha256(al), clip, {}, kWhite))
             retry_ = true;
     if (!r->subtitle.empty()) {
         int n = std::max<int>(1, (int)lines.size());
         int base = top + px(tok::detailTitleDrop + (n - 1) * pitch + sub);
         if (!draw_clipped(c, fonts_, kept_text(role::detailSub).style(), r->subtitle, tx * 64, base,
-                          alpha256(role::detailSub.alpha), {tx, top, px(canvas_w() - tok::hubEdge), top + px(tok::detailRow)}))
+                          alpha256(role::detailSub.alpha), {tx, top, px(canvas_w() - tok::hubEdge), top + px(tok::detailRow)},
+                          {}, kWhite))
             retry_ = true;
     }
 }
@@ -1062,7 +1064,7 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
             if (!draw_clipped(c, fonts_, ls, shown, to64(tok::hubEdge),
                               top + px(sz().rowHeight) - px(sz().settingsLabelBaselineInset),
                               alpha256(role::sectionLabel.alpha),
-                              {0, top, px(canvas_w() - tok::hubEdge), top + px(sz().rowHeight)}))
+                              {0, top, px(canvas_w() - tok::hubEdge), top + px(sz().rowHeight)}, {}, kWhite))
                 retry_ = true;
             continue;
         }
@@ -1098,7 +1100,7 @@ bool SvcPage::shows_art(const std::string& id, const std::string& ref) const
 void SvcPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 {
     if (mode_ == Mode::Hub)
-        page_ground(c, content_rect());
+        page_ground(c, content_rect(), ui_scheme());
     draw_rows(c, now, hide_focus);
 }
 
@@ -1117,7 +1119,7 @@ bool SvcPage::draw_name(Canvas& c, int dy)
         return true;
     return draw_clipped(c, fonts_, role::detailName.style(), title_, to64(tok::hubEdge),
                         px(tok::detailNameBaseline) + dy, alpha256(role::detailName.alpha),
-                        {px(tok::hubEdge), 0, kPortraitW, kPortraitH});
+                        {px(tok::hubEdge), 0, kPortraitW, kPortraitH}, {}, kWhite);
 }
 
 void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
@@ -1131,10 +1133,10 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
             Rect clip{px(tok::edge), 0, px(canvas_w() - tok::edge), kPortraitH};
             bool drawn = bare || draw_album_header(c, fonts_);
             drawn = draw_clipped(c, fonts_, role::npArtist.style(), subtitle_, to64(tok::edge), px(tok::npTextTop),
-                                 alpha256(role::npArtist.alpha), clip) &&
+                                 alpha256(role::npArtist.alpha), clip, {}, kWhite) &&
                     drawn;
             drawn = draw_clipped(c, fonts_, role::npAlbum.style(), title_, to64(tok::edge), px(tok::npAlbumBaseline),
-                                 alpha256(role::npAlbum.alpha), clip) &&
+                                 alpha256(role::npAlbum.alpha), clip, {}, kWhite) &&
                     drawn;
             if (!drawn)
                 retry_ = true;
@@ -1155,7 +1157,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
     }
     c.set_clip(kScreen);
     if (mode_ == Mode::Hub)
-        page_ground(c, kScreen);
+        page_ground(c, kScreen, ui_scheme());
     else
         c.ground(kScreen, tok::color_bg);
     if (!bare && !chrome_.draw(c, fonts_, now))

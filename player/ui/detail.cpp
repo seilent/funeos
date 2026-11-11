@@ -207,7 +207,7 @@ bool DetailPage::held(int64_t now, HeldRows* out) const
 void DetailPage::draw_line(Canvas& c, pos64 top, const std::string& text)
 {
     if (!draw_clipped(c, fonts_, role::quickplayHint.style(), text, to64(tok::hubEdge), px64(top + tok::qpHintDrop),
-                      alpha256(role::quickplayHint.alpha), content_rect()))
+                      alpha256(role::quickplayHint.alpha), content_rect(), {}, kWhite))
         retry_ = true;
 }
 
@@ -486,13 +486,13 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
         retry_ = true;
     for (size_t i = 0; i < lines.size(); i++)
         if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, top + px(tok::detailTitleDrop + (fx)i * pitch),
-                          lit ? 256 : alpha256(al), clip, {}, lit ? accent() : kWhite))
+                          lit ? 256 : alpha256(al), clip, {}, lit ? accent(ui_scheme()) : kWhite))
             retry_ = true;
     if (a.year) {
         int n = std::max<int>(1, (int)lines.size());
         int base = top + px(tok::detailTitleDrop + (n - 1) * pitch + sub);
         if (!draw_clipped(c, fonts_, kept_text(role::detailSub).style(), std::to_string(a.year), tx * 64, base,
-                          alpha256(role::detailSub.alpha), {tx, top, right, top + px(tok::detailRow)}))
+                          alpha256(role::detailSub.alpha), {tx, top, right, top + px(tok::detailRow)}, {}, kWhite))
             retry_ = true;
     }
 }
@@ -570,7 +570,7 @@ bool ArtistPage::draw_name(Canvas& c, int dy)
 {
     std::string name = snap_ && artist_ < snap_->artists() ? snap_->str(snap_->artist(artist_).name) : "";
     return draw_clipped(c, fonts_, role::detailName.style(), name, to64(tok::hubEdge), px(tok::detailNameBaseline) + dy,
-                        alpha256(role::detailName.alpha), {px(tok::hubEdge), 0, kPortraitW, kPortraitH});
+                        alpha256(role::detailName.alpha), {px(tok::hubEdge), 0, kPortraitW, kPortraitH}, {}, kWhite);
 }
 
 void ArtistPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
@@ -929,10 +929,10 @@ void AlbumPage::draw_header(Canvas& c)
         return;
     const LibAlbum& a = snap_->album(album_);
     Rect clip{x, 0, px(canvas_w() - tok::edge), kPortraitH};
-    if (!draw_clipped(c, fonts_, role::npArtist.style(), snap_->str(a.artist), x64, px(kAlbum.artist_y),
-                      alpha256(role::npArtist.alpha), clip) ||
-        !draw_clipped(c, fonts_, role::npAlbum.style(), snap_->str(a.title), x64, px(kAlbum.title_y),
-                      alpha256(role::npAlbum.alpha), clip))
+    if (!draw_clipped(c, fonts_, role::npArtist.style(), snap_->str(a.artist), x64, px(tok::npTextTop),
+                      alpha256(role::npArtist.alpha), clip, {}, kWhite) ||
+        !draw_clipped(c, fonts_, role::npAlbum.style(), snap_->str(a.title), x64, px(tok::npAlbumBaseline),
+                      alpha256(role::npAlbum.alpha), clip, {}, kWhite))
         retry_ = true;
 }
 
@@ -1152,7 +1152,7 @@ Rect QueuePage::content_rect() const { return {0, px(tok::queueRowsTop), kPortra
 
 void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
-    page_ground(c, content_rect());
+    page_ground(c, content_rect(), Scheme::Dark);
     int n = rows_.count();
     if (!status_.empty()) {
         draw_card_status(c, (pos64)list_.top());
@@ -1185,7 +1185,7 @@ void QueuePage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool 
 {
     retry_ = false;
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, Scheme::Dark);
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     draw_count(c);

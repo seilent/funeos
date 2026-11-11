@@ -208,7 +208,7 @@ KbPalette Keyboard::colors() const
 {
     return pal_on_ ? pal_
                    : KbPalette{tok::color_bgElevated, tok::color_tile, tok::color_tilePressed, kWhite, kWhite,
-                               tok::color_border, accent(), kWhite};
+                               tok::color_border, accent(ui_scheme()), kWhite};
 }
 
 void Keyboard::set_canvas(fx w, fx h)

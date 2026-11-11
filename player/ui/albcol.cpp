@@ -223,7 +223,7 @@ void AlbumColPage::draw_letter(Canvas& c, const Cell& cell, int top, bool focuse
     TextStyle ls = role::letterGlyph.style();
     int w = fonts_.width64(ls, cell.title.c_str());
     int x64 = (t.x1 - px(tok::letterInsetX)) * 64 - w, base = t.y1 - px(tok::letterInsetBaseline);
-    if (!draw_clipped(c, fonts_, ls, cell.title, x64, base, alpha256(role::letterGlyph.alpha), t))
+    if (!draw_clipped(c, fonts_, ls, cell.title, x64, base, alpha256(role::letterGlyph.alpha), t, {}, kWhite))
         retry_ = true;
 }
 
@@ -249,7 +249,7 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
     std::vector<std::string> lines = wrap_lines(fonts_, ts, cell.title, (right - tx) * 64,
                                                 (size_t)(tok::albcolTitleLines >> kFxBits));
     int base = top + px(tok::albcolTitleTop + fx_mul(tok::capHeight, tok::type_albcolTitle_size));
-    uint32_t color = cell.accent ? accent() : kWhite;
+    uint32_t color = cell.accent ? accent(ui_scheme()) : kWhite;
     for (size_t i = 0; i < lines.size(); i++)
         if (!draw_clipped(c, fonts_, ts, lines[i], tx * 64, base + px((fx)i * tok::albcolTitlePitch),
                           alpha256(role::albcolTitle.alpha), clip, {}, color))
@@ -257,14 +257,14 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
     int n = std::max<int>(1, (int)lines.size());
     int line = base + px((fx)(n - 1) * tok::albcolTitlePitch + tok::albcolArtistPitch);
     int aa = alpha256(role::albcolArtist.alpha);
-    if (!draw_clipped(c, fonts_, role::albcolArtist.style(), cell.sub, tx * 64, line, aa, clip))
+    if (!draw_clipped(c, fonts_, role::albcolArtist.style(), cell.sub, tx * 64, line, aa, clip, {}, kWhite))
         retry_ = true;
     const LibAlbum& a = snap_->album(cell.album);
     TextStyle ks = role::sectionLabel.style();
     int y = line + px(tok::albcolTrackDrop);
     for (uint32_t k = 0; k < a.count && y <= top + side; k++, y += px(tok::albcolTrackPitch))
         if (!draw_clipped(c, fonts_, ks, snap_->str(snap_->track(snap_->album_track(a.first + k)).title), tx * 64, y,
-                          alpha256(role::sectionLabel.alpha), clip))
+                          alpha256(role::sectionLabel.alpha), clip, {}, kWhite))
             retry_ = true;
 }
 

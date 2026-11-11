@@ -70,6 +70,8 @@ ui/navbar.h
 ui/navkind.h
 ui/overlay.cpp
 ui/overlay.h
+ui/palette.cpp
+ui/palette.h
 ui/pulldown.cpp
 ui/pulldown.h
 ui/qr.cpp

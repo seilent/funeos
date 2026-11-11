@@ -446,7 +446,7 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         draw_letter_tile(c, t, px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder),
                          alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha), {});
         return draw_clipped(c, f, st, r.primary, (t.x1 - px(tok::letterInsetX)) * 64 - w,
-                            t.y1 - px(tok::letterInsetBaseline), alpha256(divider_role().alpha), band);
+                            t.y1 - px(tok::letterInsetBaseline), alpha256(divider_role().alpha), band, {}, kWhite);
     }
     TextStyle ps = primary_role(r).style();
     const Role& sr = secondary_role(r);
@@ -488,21 +488,21 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
             if (r.ring_scale != kOne) {
                 Coverage ac;
                 scale_coverage(arc, fx_round(d * r.ring_scale), ac);
-                draw_centered(c, ac, cx, cy, accent(), 256);
+                draw_centered(c, ac, cx, cy, accent(ui_scheme()), 256);
             } else {
-                draw_centered(c, arc, cx, cy, accent(), 256);
+                draw_centered(c, arc, cx, cy, accent(ui_scheme()), 256);
             }
         }
         c.set_clip(keep);
     }
     if (!r.number.empty())
         ok = draw_clipped(c, f, count_role().style(), r.number, to64(tok::hubEdge), base, alpha256(count_role().alpha),
-                          band) && ok;
+                          band, {}, kWhite) && ok;
     int primary_right = right;
     if (!r.trailing.empty()) {
         TextStyle ts = count_role().style();
         int tx64 = right * 64 - f.width64(ts, r.trailing.c_str());
-        ok = draw_clipped(c, f, ts, r.trailing, tx64, base, alpha256(count_role().alpha), band) && ok;
+        ok = draw_clipped(c, f, ts, r.trailing, tx64, base, alpha256(count_role().alpha), band, {}, kWhite) && ok;
         primary_right = (tx64 >> 6) - px(tok::gutter);
     }
     Rect clip{x64 >> 6, top, primary_right, top + h};
@@ -514,14 +514,14 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         ok = glow->draw(c, f, {{ts, r.primary, x64, base}}, clip, {}, now) && ok;
     c.set_clip(clip.intersect(keep));
     if (!c.clip().empty() && !r.hide)
-        ok = f.draw(c, ts, r.primary.c_str(), x64, base, r.accent ? accent() : kWhite,
+        ok = f.draw(c, ts, r.primary.c_str(), x64, base, r.accent ? accent(ui_scheme()) : kWhite,
                     r.accent && (!focus_shown || (r.ring && g)) ? 256 : alpha256(alpha)) && ok;
     c.set_clip(keep);
     if (r.song) {
         Rect sub{x64 >> 6, top, right, top + h};
         int sb = base + px(tok::songSubDrop);
         if (!r.secondary.empty())
-            ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sr.alpha), sub) && ok;
+            ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sr.alpha), sub, {}, kWhite) && ok;
         if (!r.album.empty() && r.album_px != ss.px) {
             int il = 0, ir = 0, al, ar;
             if (!r.secondary.empty())
@@ -531,14 +531,16 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
             r.album_px = ss.px;
         }
         if (!r.album.empty() && x64 + r.album_x64 < right * 64)
-            ok = draw_clipped(c, f, ss, r.album, x64 + r.album_x64, sb, alpha256(sr.alpha), sub) && ok;
+            ok = draw_clipped(c, f, ss, r.album, x64 + r.album_x64, sb, alpha256(sr.alpha), sub, {}, kWhite) && ok;
         return ok;
     }
     if (!r.secondary.empty()) {
         int sb = r.collection ? base + px(tok::rowCountDrop) + fx_round(fx_mul(tok::capHeight, fx_int(ss.px)))
                               : top + h - px(sz().rowTextInset) - f.descent(ss.px);
         fx sa = r.lib_sub ? role::listLibSecondary.alpha : sr.alpha;
-        ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sa), Rect{x64 >> 6, top, right, top + h}) && ok;
+        ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sa), Rect{x64 >> 6, top, right, top + h}, {},
+                          kWhite) &&
+             ok;
     }
     return ok;
 }
@@ -721,7 +723,8 @@ bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vecto
         ok = glow->draw(c, f, gt, {0, top, clip_x, top + h}, {}, now);
     }
     for (size_t l = 0; l < lines.size(); l++)
-        ok = draw_clipped(c, f, ts, lines[l], to64(tok::hubEdge), base + (int)l * pitch, a256, {0, top, clip_x, top + h}) &&
+        ok = draw_clipped(c, f, ts, lines[l], to64(tok::hubEdge), base + (int)l * pitch, a256,
+                          {0, top, clip_x, top + h}, {}, kWhite) &&
              ok;
     return ok;
 }
@@ -937,7 +940,7 @@ bool draw_status(Canvas& c, Fonts& f, GlyphCache& g, int battery, PlayState st, 
     bool ok = true;
     if (battery >= 0) {
         bool low = battery < (tok::batteryLowPercent >> kFxBits);
-        uint32_t rgb = low ? accent() : kWhite;
+        uint32_t rgb = low ? accent(Scheme::Dark) : kWhite;
         if (percent || (low && accent_off())) {
             std::string n = std::to_string(std::min(battery, 100)) + "%";
             int w64 = f.width64(ts, n.c_str());

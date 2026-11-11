@@ -280,7 +280,7 @@ void WifiPage::leave(int64_t now)
     Canvas sc(motion_.out());
     Rect area = content_rect();
     sc.set_clip(area);
-    page_ground(sc, area);
+    page_ground(sc, area, ui_scheme());
     fonts_.begin_frame(-1);
     draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
@@ -505,7 +505,7 @@ void WifiPage::draw_motion(Canvas& c, int64_t now)
     if (!band.empty()) {
         Canvas sc(scratch_);
         sc.set_clip(band);
-        page_ground(sc, band);
+        page_ground(sc, band, ui_scheme());
         bool keep = retry_;
         retry_ = false;
         uint32_t owed = fonts_.owed_epoch();
@@ -517,7 +517,7 @@ void WifiPage::draw_motion(Canvas& c, int64_t now)
     }
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
-    page_ground(c, area);
+    page_ground(c, area, ui_scheme());
     motion_.compose(c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now);
     c.set_clip(keep);
 }
@@ -533,7 +533,7 @@ void WifiPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     retry_ = false;
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, ui_scheme());
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);
@@ -593,7 +593,7 @@ Rect WifiPage::update(Canvas& c, int64_t now)
     Rect area = content ? content_rect() : thumb_column(t, thumb_).intersect(content_rect());
     Rect keep = c.clip();
     c.set_clip(area);
-    page_ground(c, area);
+    page_ground(c, area, ui_scheme());
     draw_content(c, now, false);
     draw_thumb(c, t);
     c.set_clip(keep);

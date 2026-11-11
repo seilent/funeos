@@ -939,7 +939,7 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
             TextStyle ls = letter_role().style();
             int w = fonts_.width64(ls, cell.title.c_str());
             draw_text(c, ls, cell.title, (x + tile - px(tok::letterInsetX)) * 64 - w, top + tile - px(tok::letterInsetBaseline),
-                      alpha256(letter_role().alpha), t);
+                      alpha256(letter_role().alpha), t, {}, kWhite);
             continue;
         }
         CoverTile cover = CoverTile::Wait;
@@ -956,9 +956,10 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         if (cell.accent)
             accent_bold(ts);
         int ta = cell.accent ? 256 : alpha256(focused ? tok::alpha_full : caption_role().alpha);
-        draw_text(c, ts, cell.title, x * 64, top + tile + px(drop), ta, cap, {}, cell.accent ? accent() : kWhite);
+        draw_text(c, ts, cell.title, x * 64, top + tile + px(drop), ta, cap, {},
+                  cell.accent ? accent(ui_scheme()) : kWhite);
         draw_text(c, cs, cell.sub, x * 64, top + tile + px(drop + pitch),
-                  alpha256(caption_role().alpha), cap);
+                  alpha256(caption_role().alpha), cap, {}, kWhite);
     }
 }
 
@@ -1038,18 +1039,20 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
     Rect edge{0, area.y0 - px(tok::focus_border), kPortraitW, px(content_bottom())};
     Rect keep = c.clip();
     c.set_clip(edge.intersect(keep));
-    page_ground(c, edge);
+    page_ground(c, edge, ui_scheme());
     c.set_clip(area.intersect(keep));
     if (!status_.empty() && set_ != HubSet::Search) {
         draw_text(c, role::quickplayHint.style(), status_, to64(tok::hubEdge),
-                  px64((pos64)tok::page_contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area);
+                  px64((pos64)tok::page_contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area, {},
+                  kWhite);
         c.set_clip(keep);
         return;
     }
     std::string text = line(pivot_);
     if (!text.empty()) {
         draw_text(c, role::quickplayHint.style(), text, to64(tok::hubEdge),
-                  px64((pos64)tok::page_contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area);
+                  px64((pos64)tok::page_contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area, {},
+                  kWhite);
         if (scan_shown()) {
             found_drawn_ = found_;
             scan_at_ = now;
@@ -1082,7 +1085,8 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
             } else if (row.kind == Row::Label)
                 draw_text(c, label_role().style(), label_text(row.primary), to64(tok::hubEdge),
                           px64(top) + px(sz().rowHeight) - px(sz().settingsLabelBaselineInset),
-                          alpha256(label_role().alpha), {0, px64(top), px(canvas_w() - tok::hubEdge), px64(top + sz().rowHeight)});
+                          alpha256(label_role().alpha), {0, px64(top), px(canvas_w() - tok::hubEdge), px64(top + sz().rowHeight)},
+                          {}, kWhite);
             else if (!draw_list_row(c, fonts_, &glyphs_, row, px64(top),
                                     row.bold ? pane.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
                                              : pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
@@ -1116,7 +1120,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
             std::string word = std::string("no ") + chrome_.name(pivot_) + " found";
             pos64 top = (pos64)tok::page_contentTop + pane.pitch() - pane.offset();
             draw_text(c, role::quickplayHint.style(), word, to64(tok::hubEdge), px64(top + tok::qpHintDrop),
-                      alpha256(role::quickplayHint.alpha), area);
+                      alpha256(role::quickplayHint.alpha), area, {}, kWhite);
         }
     }
     c.set_clip(keep);
@@ -1302,7 +1306,7 @@ void Hub::draw_motion(Canvas& c, int64_t now)
     }
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
-    page_ground(c, area);
+    page_ground(c, area, ui_scheme());
     int shown = motion_.entering(now) ? pivot_ : from_pivot_;
     const ListView& pane = panes_[shown];
     if (pane.model() && pane.model()->count())
@@ -1325,7 +1329,7 @@ void Hub::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covere
 {
     retry_ = false;
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, ui_scheme());
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);

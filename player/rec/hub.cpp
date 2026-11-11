@@ -576,7 +576,7 @@ void HubPage::scan_page(int y0, int y1)
         Canvas cc(col.surface());
         Rect r{0, 0, 1, pg.h};
         cc.set_clip(r);
-        page_ground(cc, r);
+        page_ground(cc, r, Scheme::Dark);
         ground_row_.assign(col.pix.begin(), col.pix.end());
         ink_x0_.assign((size_t)pg.h, 0);
         ink_x1_.assign((size_t)pg.h, pg.w);
@@ -682,7 +682,7 @@ void HubPage::leave(int64_t now)
     Canvas pc(page_.surface());
     pc.set_clip(lay().content);
     fonts_.begin_frame(-1);
-    page_ground(pc, lay().content);
+    page_ground(pc, lay().content, Scheme::Dark);
     draw_content(pc, active_, now);
     bands(active_, out_tops_, out_heights_);
     motion_.prepare(pane_stamp());
@@ -809,7 +809,7 @@ void HubPage::open_page(const std::string& word, const std::vector<Item>& rows, 
     gen_++;
     Canvas lc(page_.surface());
     lc.set_clip(lay().screen);
-    page_ground(lc, lay().screen);
+    page_ground(lc, lay().screen, Scheme::Dark);
     lc.set_clip(lay().content);
     draw_content(lc, active_, now, from);
     sub_ = Sub{word, rows, 0, -1, false, items_[(size_t)from].row};
@@ -820,7 +820,7 @@ void HubPage::open_page(const std::string& word, const std::vector<Item>& rows, 
     title_ = word;
     Canvas ac(layer_.surface());
     ac.set_clip(lay().screen);
-    page_ground(ac, lay().screen);
+    page_ground(ac, lay().screen, Scheme::Dark);
     ac.set_clip(lay().sub);
     draw_sub(ac, now);
     push_ = true;
@@ -850,7 +850,7 @@ bool HubPage::back(int64_t now)
     gen_++;
     Canvas lc(page_.surface());
     lc.set_clip(lay().screen);
-    page_ground(lc, lay().screen);
+    page_ground(lc, lay().screen, Scheme::Dark);
     lc.set_clip(lay().sub);
     draw_sub(lc, now);
     form_ = Form::Hub;
@@ -870,7 +870,7 @@ bool HubPage::back(int64_t now)
     for (Buffer* b : {&layer_, &scratch_}) {
         Canvas c(b->surface());
         c.set_clip(lay().screen);
-        page_ground(c, lay().screen);
+        page_ground(c, lay().screen, Scheme::Dark);
         c.set_clip(lay().content);
         draw_content(c, active_, now, b == &layer_ ? from : -1);
     }
@@ -1282,13 +1282,13 @@ void HubPage::draw_band(Canvas& c, int64_t now, bool ground)
     if (ground)
         for (const Rect& r : {bar, box}) {
             c.set_clip(r);
-            page_ground(c, r);
+            page_ground(c, r, Scheme::Dark);
         }
     c.set_clip(bar);
     int fill = bar_fill();
     if (fill >= 0) {
         c.blend(bar, kWhite, alpha256(tok::alpha_low));
-        c.blend({bar.x0, bar.y0, bar.x0 + fill, bar.y1}, accent(), 256);
+        c.blend({bar.x0, bar.y0, bar.x0 + fill, bar.y1}, accent(Scheme::Dark), 256);
         band_next_ = now + ms(tok::motion_progress);
     } else {
         if (dots_at_ < 0)
@@ -1296,7 +1296,7 @@ void HubPage::draw_band(Canvas& c, int64_t now, bool ground)
         Rect dots[kBusyDots];
         int n = busy_dot_rects(bar, now - dots_at_, dots);
         for (int i = 0; i < n; i++)
-            c.fill(dots[i], accent());
+            c.fill(dots[i], accent(Scheme::Dark));
     }
     band_fill_ = fill;
     if (prog_.count != band_text_ && (!ground || now >= text_at_)) {
@@ -1314,7 +1314,7 @@ void HubPage::draw_page(Canvas& c, int64_t now)
 {
     Rect keep = c.clip();
     c.set_clip(lay().screen.intersect(keep));
-    page_ground(c, lay().screen);
+    page_ground(c, lay().screen, Scheme::Dark);
     if (form_ == Form::Page) {
         fx m = sub_mix_.at(now), hm = sub_.head ? m : sub_.prev < 0 ? kOne - m : 0;
         draw_head(c, title_, sub_head_style(), alpha256(fx_lerp(role::hubHeader.alpha, tok::alpha_full, hm)));
@@ -1342,7 +1342,7 @@ void HubPage::draw_page(Canvas& c, int64_t now)
     if (!band.empty()) {
         Canvas sc(scratch_.surface());
         sc.set_clip(band);
-        page_ground(sc, band);
+        page_ground(sc, band, Scheme::Dark);
         bool was = dirty_;
         dirty_ = false;
         draw_content(sc, active_, now);
@@ -1363,7 +1363,7 @@ void HubPage::draw_move(Canvas& c, const Surface& dst, int64_t now)
 {
     const PageMove& v = pmove_;
     c.set_clip(lay().screen);
-    page_ground(c, lay().screen);
+    page_ground(c, lay().screen, Scheme::Dark);
     Rect leave = push_ ? lay().content : lay().sub, arrive = push_ ? lay().sub : lay().content;
     fx xa = to_px(lay().edge), base = fx_int(std_px(tok::page_headerBaseline)), pen = of64(chrome_.header_x64());
     fx hext = fx_int(std_px(tok::pivotTop) - std_px(tok::page_headerBaseline));
@@ -1488,7 +1488,7 @@ void HubPage::frame(int64_t now, Presenter& p)
         for (int i : band) {
             Rect r = row_rect(i);
             bc.set_clip(r);
-            page_ground(bc, r);
+            page_ground(bc, r, Scheme::Dark);
             if (form_ == Form::Page)
                 draw_sub(bc, now, i);
             else

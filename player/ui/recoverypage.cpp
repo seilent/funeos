@@ -259,7 +259,7 @@ RecoveryPage::Act RecoveryPage::answer(bool yes, int64_t now)
 void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
 {
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, Scheme::Dark);
     Rect band{0, 0, kPortraitW, px(tok::headerBand)};
     c.set_clip(band);
     fonts_.draw(c, role::hubHeader.style(), title_.c_str(), to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,

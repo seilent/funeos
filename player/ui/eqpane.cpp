@@ -664,7 +664,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     for (int l = 0; l < 2 && !c.clip().empty(); l++)
         if (!lines[l].empty())
             ok = fonts_.draw(c, vs, lines[l].c_str(), right64 - fonts_.width64(vs, lines[l].c_str()), bases[l],
-                             edit ? accent() : kWhite, alpha256(a)) &&
+                             edit ? accent(ui_scheme()) : kWhite, alpha256(a)) &&
                  ok;
     c.set_clip(keep);
     return ok;

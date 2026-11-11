@@ -317,13 +317,14 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
             fx va = i == edit_ ? kOne
                     : line     ? tok::settingsValueDim
                                : list_.row_alpha(i, now, tok::settingsValueFocused, tok::settingsValueDim);
-            f.draw(c, value_style(i), v.c_str(), vx[(size_t)i], vb, i == edit_ ? accent() : kWhite, alpha256(va));
+            f.draw(c, value_style(i), v.c_str(), vx[(size_t)i], vb, i == edit_ ? accent(ui_scheme()) : kWhite,
+                   alpha256(va));
             clip_x = (vx[(size_t)i] >> 6) - px(tok::gutter);
         }
         if (line || cells_)
             c.set_clip(Rect{0, rt, clip_x, rt + rh}.intersect(keep));
         int si = i - lead_;
-        uint32_t ink = i == mark_ ? accent() : kWhite;
+        uint32_t ink = i == mark_ ? accent(ui_scheme()) : kWhite;
         if (i == press_)
             a = kOne;
         bool swatch = si >= 0 && (size_t)si < swatches_.size();

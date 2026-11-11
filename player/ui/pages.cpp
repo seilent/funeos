@@ -142,7 +142,7 @@ Rect PlaylistsPage::content_rect() const { return {0, px(tok::queueRowsTop), kPo
 
 void PlaylistsPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
-    page_ground(c, content_rect());
+    page_ground(c, content_rect(), ui_scheme());
     if (!status_.empty()) {
         draw_card_status(c, (pos64)list_.top());
         return;
@@ -169,7 +169,7 @@ void PlaylistsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, b
 {
     retry_ = false;
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, ui_scheme());
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     draw_count(c);
@@ -294,7 +294,7 @@ Rect ListPage::content_rect() const { return {0, px(tok::queueRowsTop), kPortrai
 
 void ListPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
-    page_ground(c, content_rect());
+    page_ground(c, content_rect(), ui_scheme());
     if (rows_.count() == 0) {
         if (ready_)
             draw_line(c, (pos64)list_.top(), "nothing here");
@@ -322,7 +322,7 @@ void ListPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool c
 {
     retry_ = false;
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, ui_scheme());
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     draw_count(c);
@@ -634,7 +634,7 @@ void HistoryPage::draw_motion(Canvas& c, int64_t now)
     }
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
-    page_ground(c, area);
+    page_ground(c, area, ui_scheme());
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
     if (p.model() && p.model()->count())
         motion_.compose(c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now);
@@ -647,7 +647,7 @@ Rect HistoryPage::content_rect() const { return {0, px(tok::page_contentTop), kP
 
 void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
-    page_ground(c, content_rect());
+    page_ground(c, content_rect(), ui_scheme());
     ListView& p = pane();
     int n = p.model() ? p.model()->count() : 0;
     if (!status_.empty()) {
@@ -672,7 +672,7 @@ void HistoryPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, boo
 {
     retry_ = false;
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, ui_scheme());
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(kScreen);

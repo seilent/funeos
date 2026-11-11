@@ -10021,7 +10021,7 @@ void App::value_menu(int keep, int64_t now)
     if (settings_.edit_key() == SettingsPage::Key::Accent) {
         std::vector<uint32_t> colors;
         for (const std::string& w : v.words)
-            colors.push_back(w == "off" ? kWhite : accent_for(atoi(w.c_str())));
+            colors.push_back(w == "off" ? kWhite : accent_for(atoi(w.c_str()), ui_scheme()));
         menu_.swatches(std::move(colors));
     }
 }
@@ -10690,7 +10690,7 @@ void App::apply_clock(int64_t now)
 void App::render_form(Canvas& c, const char* header, const char* line)
 {
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, ui_scheme());
     Rect band{0, 0, kPortraitW, std_px(tok::headerBand)};
     c.set_clip(band);
     fonts_.draw(c, role::hubHeader.std_style(), header, (std_to_px(tok::hubEdge) + 512) >> 10,
@@ -10800,7 +10800,7 @@ Rect App::draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandSte
         }
         if (Op* o = f.add(OpKind::Fill, kOpBandFill)) {
             o->src = {bar.x0, bar.y0, bar.x0 + fill, bar.y1};
-            o->rgb = accent();
+            o->rgb = accent(ui_scheme());
         }
         b.next = now + ms(tok::motion_progress);
     } else {
@@ -10810,7 +10810,7 @@ Rect App::draw_band(BusyBand& b, Canvas& c, int64_t now, int fill, const BandSte
         if (Op* o = f.add(OpKind::Fill, kOpBandDots)) {
             o->layer = kBandDots;
             o->src = bar;
-            o->rgb = accent();
+            o->rgb = accent(ui_scheme());
         }
     }
     b.fill = fill;
@@ -10842,7 +10842,7 @@ bool App::BandSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 {
     if (id != kBandStrip)
         return false;
-    rgb = blend_px(tok::color_bg, accent(), gradient_a(y0 + row));
+    rgb = blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(y0 + row));
     a = 256;
     return true;
 }
@@ -10997,7 +10997,7 @@ void App::rebuild_tick(int64_t now)
 void App::render_rescan(Canvas& c, int64_t now, bool bare)
 {
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, ui_scheme());
     if (!bare)
         rescan_chrome_.draw(c, fonts_, now);
     fonts_.draw(c, role::listCount.style(), "scanning", to64(tok::hubEdge), px(tok::page_countBaseline), kWhite,
@@ -20363,7 +20363,7 @@ bool App::MoveSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
 {
     if (id != kMvStrip)
         return false;
-    rgb = blend_px(tok::color_bg, accent(), gradient_a(row));
+    rgb = blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(row));
     a = 256;
     return true;
 }
@@ -20433,7 +20433,7 @@ void App::gpu_move_bind(const Frame& f, Presenter& p)
             return;
         GpuLayer& l = gpu_mv_[role - gl::MvB0];
         if (role == gl::Strip0) {
-            uint32_t stamp = (accent() & 0xFFFFFF) | (accent_off() ? 1u << 24 : 0u);
+            uint32_t stamp = (accent(ui_scheme()) & 0xFFFFFF) | (accent_off() ? 1u << 24 : 0u);
             if (!l.painted || l.stamp != stamp) {
                 l.stamp = stamp;
                 l.ver++;
@@ -20456,7 +20456,8 @@ void App::gpu_move_bind(const Frame& f, Presenter& p)
                 return;
             for (int j = 0; j < w.n; j++)
                 for (int y = 0; y < l.t.h; y++) {
-                    uint32_t rgb = blend_px(tok::color_bg, accent(), gradient_a(std::clamp(y - 1, 0, kPortraitH - 1)));
+                    uint32_t rgb =
+                        blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(std::clamp(y - 1, 0, kPortraitH - 1)));
                     std::fill_n(w.px[j] + (size_t)y * w.stride, l.t.w, 0xFF000000u | (rgb & 0xFFFFFF));
                 }
             l.rows = l.t.h;
@@ -24929,7 +24930,7 @@ bool App::move_paint(const Op& o, Canvas& c)
     ch->clear_parts();
     if (l.row_a > 0)
         ok = draw_clipped(c, fonts_, m.row_st, m.row_text, (m.row_x + 512) >> 10, fx_round(m.row_y), l.row_a,
-                          kScreen) &&
+                          kScreen, {}, kWhite) &&
              ok;
     return ok;
 }
@@ -26525,7 +26526,7 @@ std::string App::kb_key(const KbRequest& r, bool toast, fx bottom)
     return r.title + '\x1f' + r.initial + '\x1f' + r.hint + '\x1f' + r.extras + '\x1f' + r.unit + '\x1f' +
            std::to_string((int)r.target) + ":" + std::to_string((int)r.kind) + ":" + std::to_string(r.min) + ":" +
            std::to_string(r.max) + ":" + std::to_string(r.decimals) + ":" + std::to_string(toast) + ":" +
-           std::to_string(bottom) + ":" + std::to_string(ppu()) + ":" + std::to_string(accent()) + ":" +
+           std::to_string(bottom) + ":" + std::to_string(ppu()) + ":" + std::to_string(accent(ui_scheme())) + ":" +
            std::to_string(accent_off());
 }
 
@@ -26893,7 +26894,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
                 lift_band_ = settings ? Rect{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}
                                       : Rect{0, px(q->list().top()), kPortraitW, px(q->list().bottom())};
                 Canvas gc(lift_ground_.surface());
-                page_ground(gc, {0, 0, 1, kPortraitH});
+                page_ground(gc, {0, 0, 1, kPortraitH}, ui_scheme());
             }
             lift_owed_ = false;
         }
@@ -29700,7 +29701,7 @@ void App::paint_band(Canvas& c)
     if (top() == PageId::Artist || top() == PageId::Album || top() == PageId::AlbumCol)
         c.fill(b, tok::color_bg);
     else
-        page_ground(c, b);
+        page_ground(c, b, ui_scheme());
 }
 
 void App::draw_nav(Canvas& c, int64_t now)

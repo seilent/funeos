@@ -261,7 +261,7 @@ SetupPage::Act SetupPage::event(const Event& e, int64_t now)
 void SetupPage::draw_page(Canvas& c, int64_t now)
 {
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, ui_scheme());
     Rect band{0, 0, kPortraitW, px(tok::headerBand)};
     c.set_clip(band);
     fonts_.draw(c, role::hubHeader.style(), "setup", to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,

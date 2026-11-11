@@ -34,7 +34,7 @@ int busy_dot_x(Rect bar, int dot, int64_t t)
 void busy_surface(Canvas& c, Rect r)
 {
     c.set_clip(r);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, ui_scheme());
 }
 
 int busy_dot_rects(Rect bar, int64_t t, Rect* out)

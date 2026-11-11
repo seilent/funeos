@@ -1164,7 +1164,7 @@ void NowPlaying::draw_times(Canvas& c, int64_t now, int oy)
     int w = bar.x1 - bar.x0;
     c.blend(bar, kWhite, alpha256(tok::npBarTrack) * parts_.content >> 8);
     int fill = dur > 0 ? (int)(std::clamp<int64_t>(pos, 0, dur) * w / dur) : 0;
-    c.blend({bar.x0, bar.y0, bar.x0 + fill, bar.y1}, accent(), parts_.content);
+    c.blend({bar.x0, bar.y0, bar.x0 + fill, bar.y1}, accent(Scheme::Dark), parts_.content);
     TextStyle ts = time_role().style();
     int a = alpha256(NowPlaying::kTimeRole.alpha);
     int base = px(tok::npProgressY + time_base()) - oy;

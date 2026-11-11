@@ -139,7 +139,7 @@ Rect StreamPage::content_rect() const { return {0, px(tok::page_contentTop), kPo
 void StreamPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 {
     (void)hide_focus;
-    page_ground(c, content_rect());
+    page_ground(c, content_rect(), ui_scheme());
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = px64((pos64)list_.top() + (pos64)r * list_.pitch() - list_.offset());
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
@@ -152,7 +152,7 @@ void StreamPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool
 {
     retry_ = false;
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, ui_scheme());
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(content_rect());

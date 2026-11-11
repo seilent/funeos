@@ -299,7 +299,7 @@ private:
     bool query_row(int r) const { return set_ == HubSet::Search && r == 0; }
     std::string label_text(const std::string& path);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
-                   const Zoom& z = {}, uint32_t color = kWhite);
+                   const Zoom& z, uint32_t color);
 
     Fonts& fonts_;
     TileCache& tiles_;

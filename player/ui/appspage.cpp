@@ -195,21 +195,21 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
         retry_ = true;
     for (size_t i = 0; i < lines.size(); i++)
         if (!draw_clipped(c, fonts_, ts, lines[i], nx64, top + px(tok::detailTitleDrop + (fx)i * pitch), alpha256(al),
-                          clip))
+                          clip, {}, kWhite))
             retry_ = true;
     if (r.word.empty())
         return;
     int n = std::max<int>(1, (int)lines.size());
     int sub = top + px(tok::detailTitleDrop + (n - 1) * pitch + subp);
     if (!draw_clipped(c, fonts_, kept_text(role::detailSub).style(), r.word, tx * 64, sub,
-                      alpha256(role::detailSub.alpha), {tx, top, right, top + px(tok::detailRow)}))
+                      alpha256(role::detailSub.alpha), {tx, top, right, top + px(tok::detailRow)}, {}, kWhite))
         retry_ = true;
 }
 
 void AppsPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 {
     (void)hide_focus;
-    page_ground(c, content_rect());
+    page_ground(c, content_rect(), ui_scheme());
     if (!rows_.count()) {
         draw_line(c, (pos64)list_.top() - list_.offset(), "no apps");
         return;
@@ -224,7 +224,7 @@ void AppsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool c
 {
     retry_ = false;
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, ui_scheme());
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     c.set_clip(content_rect());

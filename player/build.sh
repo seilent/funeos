@@ -438,7 +438,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/conctl.cpp
     sys/backlight.cpp sys/battery.cpp sys/carddir.cpp sys/fat.cpp sys/fatdir.cpp sys/led.cpp sys/memgate.cpp sys/rtc.cpp sys/sd.cpp sys/sleep.cpp
     sys/sleeprun.cpp sys/sys.cpp sys/charge.cpp sys/mtp.cpp sys/uac.cpp sys/uirt.cpp lib/folders.cpp app/readers.cpp app/powerdown.cpp app/sleeploop.cpp app/hosted.cpp
     link/library.cpp ui/linklib.cpp
-    sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/albcol.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
+    sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/palette.cpp ui/albcol.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/lock.cpp ui/lyroff.cpp ui/marks.cpp ui/nowplaying.cpp
     ui/keyboard.cpp ui/navbar.cpp ui/overlay.cpp ui/pages.cpp ui/pagemove.cpp ui/pairpage.cpp ui/player.cpp ui/playing.cpp ui/pledit.cpp ui/pulldown.cpp ui/prefs.cpp ui/quickplay.cpp ui/rows.cpp
     ui/saver.cpp ui/scrollbar.cpp ui/settings.cpp ui/size.cpp ui/streampage.cpp ui/svcpage.cpp ui/svclogin.cpp ui/qr.cpp
@@ -455,7 +455,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/cardlog_test.cpp tests/powerdown_test.cpp tests/markers_test.cpp tests/late_test.cpp tests/uirt_test.cpp tests/compose16_test.cpp tests/rotrows_test.cpp tests/warp16_test.cpp tests/thumb16_test.cpp
     tests/present16_test.cpp tests/mip16_test.cpp tests/mip32_test.cpp tests/bootlogo_test.cpp tests/aicopen_test.cpp tests/touchcap_test.cpp
     tests/wdt_test.cpp tests/render_test.cpp tests/artsrc_test.cpp tests/fblogo_test.cpp tests/scene_test.cpp tests/lock_test.cpp tests/frame_test.cpp tests/backend_test.cpp tests/framestat_test.cpp tests/font_test.cpp tests/glyph_test.cpp
-    tests/ptbench.cpp tests/bidi_test.cpp tests/shape_test.cpp tests/con_test.cpp)
+    tests/ptbench.cpp tests/bidi_test.cpp tests/shape_test.cpp tests/con_test.cpp tests/light_test.cpp)
 tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/fatls.cpp tools/syncfs.cpp tools/gfxbench.cpp
     tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp tools/tornprobe.cpp tools/wdt.cpp tools/render.cpp tools/fblogo.cpp
     tools/ptbench.cpp tools/generic.cpp
@@ -1181,8 +1181,9 @@ svc_out() {
 rec_lib=(core/clock.cpp core/curves.cpp core/gesture.cpp core/input.cpp core/log.cpp core/scroll.cpp gfx/bidi.cpp
     gfx/canvas.cpp gfx/compose.cpp gfx/drm.cpp gfx/font.cpp gfx/glclient.cpp gfx/glyph.cpp gfx/present.cpp gfx/shape.cpp
     gfx/stb.cpp gfx/warp.cpp gfx/wrap.cpp gfx/xform.cpp lib/section.cpp lib/util.cpp svc/spawn.cpp ui/accent.cpp
-    ui/busydots.cpp ui/hud.cpp ui/list.cpp ui/navbar.cpp ui/overlay.cpp ui/pagemove.cpp ui/rows.cpp ui/scrollbar.cpp
-    ui/size.cpp rec/state.cpp rec/run.cpp rec/exec.cpp rec/engine.cpp rec/scan.cpp rec/files.cpp rec/hub.cpp rec/flow.cpp)
+    ui/palette.cpp ui/busydots.cpp ui/hud.cpp ui/list.cpp ui/navbar.cpp ui/overlay.cpp ui/pagemove.cpp ui/rows.cpp
+    ui/scrollbar.cpp ui/size.cpp rec/state.cpp rec/run.cpp rec/exec.cpp rec/engine.cpp rec/scan.cpp rec/files.cpp
+    rec/hub.cpp rec/flow.cpp)
 rec_tests=(tests/pbrec_main.cpp tests/pbrec_test.cpp tests/pbrecdrm_test.cpp tests/pbrecpage_test.cpp
     tests/pbreceng_test.cpp tests/fakedrm.cpp)
 rec_deny=(sys/abdata.cpp sys/boottarget.cpp)

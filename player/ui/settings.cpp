@@ -1824,7 +1824,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
     if (r.swatch) {
         int s = px(tok::settingsSwatch);
         int sx = (right64 >> 6) - s, sy = y + (h - s) / 2;
-        c.blend({sx, sy, sx + s, sy + s}, accent(), alpha256(fx_div(va, tok::settingsValueFocused)));
+        c.blend({sx, sy, sx + s, sy + s}, accent(ui_scheme()), alpha256(fx_div(va, tok::settingsValueFocused)));
         clip_x = sx - px(tok::gutter);
     } else {
         const std::string& v = r.value;
@@ -1832,8 +1832,8 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
             bool edit = editing_ && r.key == edit_key_;
             fx a = edit ? kOne : va;
             const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
-            ok = draw_settings_value(c, fonts_, role::pageRowTitle, wide, v, y, edit ? accent() : kWhite, alpha256(a),
-                                     clip_x, true, h, edit, editable(r)) &&
+            ok = draw_settings_value(c, fonts_, role::pageRowTitle, wide, v, y, edit ? accent(ui_scheme()) : kWhite,
+                                     alpha256(a), clip_x, true, h, edit, editable(r)) &&
                  ok;
         }
     }
@@ -1841,7 +1841,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
         TextStyle ss = sz().settingsSub.style();
         Rect clip{0, top, right64 >> 6, top + px(r.height)};
         ok = draw_clipped(c, fonts_, ss, r.sub, to64(tok::hubEdge), top + r.sub_y + fonts_.ascent(ss.px),
-                          alpha256(sub_alpha(i, now)), clip) &&
+                          alpha256(sub_alpha(i, now)), clip, {}, kWhite) &&
              ok;
     }
     if (glow_.key() == i && !lit_.on(i, now) && !glow_.live(now))
@@ -1909,7 +1909,7 @@ int SettingsPage::touch_row(fx y) const
 
 void SettingsPage::draw_content(Canvas& c, int64_t now)
 {
-    page_ground(c, content_rect());
+    page_ground(c, content_rect(), ui_scheme());
     if (rows_.empty())
         return;
     pos64 off = scroll_.pos();
@@ -1949,7 +1949,7 @@ void SettingsPage::draw_motion(Canvas& c, int64_t now)
     }
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
-    page_ground(c, area);
+    page_ground(c, area, ui_scheme());
     bool in = motion_.entering(now);
     pos64 off = in ? scroll_.pos() : from_off_;
     const std::vector<fx>& tops = in ? in_tops_ : from_tops_;
@@ -1969,7 +1969,7 @@ void SettingsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     (void)hide_focus;
     retry_ = false;
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, ui_scheme());
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     bool moving = motion_.active(now) || chrome_.moving(now);

@@ -47,6 +47,7 @@
 #include "../ui/navbar.h"
 #include "../ui/navkind.h"
 #include "../ui/overlay.h"
+#include "../ui/palette.h"
 #include "../ui/pulldown.h"
 #include "../ui/qr.h"
 #include "../ui/roles.h"

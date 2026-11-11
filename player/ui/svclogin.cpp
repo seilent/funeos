@@ -293,7 +293,7 @@ void SvcLoginPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bo
 {
     retry_ = false;
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, ui_scheme());
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     std::string count = svc_login_count(login_, now);

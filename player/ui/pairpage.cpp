@@ -122,11 +122,11 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
             arc_have_ = true;
         }
         if (d == base) {
-            draw_centered(c, arc_, cx, cy, accent(), 256);
+            draw_centered(c, arc_, cx, cy, accent(ui_scheme()), 256);
         } else {
             Coverage a;
             scale_coverage(arc_, d, a);
-            draw_centered(c, a, cx, cy, accent(), 256);
+            draw_centered(c, a, cx, cy, accent(ui_scheme()), 256);
         }
     }
     int center64 = to64(canvas_w() / 2);
@@ -312,7 +312,7 @@ void PairPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     refresh_count(now);
     retry_ = false;
     c.set_clip(kScreen);
-    page_ground(c, kScreen);
+    page_ground(c, kScreen, ui_scheme());
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
     draw_count(c);

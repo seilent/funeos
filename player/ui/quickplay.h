@@ -19,7 +19,7 @@ struct QpView {
 };
 
 struct QpNow {
-    bool on = false;
+    bool on = false, paused = false;
     uint64_t key = 0;
     uint32_t track = kNone;
     std::string title, service, art;
@@ -48,6 +48,7 @@ public:
     uint64_t built_svc() const { return svc_rev_; }
     uint64_t built_now() const { return now_key_; }
     bool playing_shown() const { return playing_; }
+    bool paused_shown() const { return paused_; }
     bool shows_art(const std::string& id, const std::string& ref) const;
     void set_status(const std::string& s);
     const std::string& status() const { return status_; }
@@ -158,7 +159,7 @@ private:
     uint32_t rev_ = 0;
     uint64_t svc_rev_ = 0;
     uint64_t now_key_ = 0;
-    bool playing_ = false;
+    bool playing_ = false, paused_ = false;
     bool refocus_ = false;
     int focus_ = 0;
     Scroll scroll_{ScrollKind::Quickplay};

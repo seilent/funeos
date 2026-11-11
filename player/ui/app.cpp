@@ -2863,6 +2863,8 @@ void App::play_tile(int64_t now)
     const QpTile* t = qp_.focused();
     if (t && t->section == kPlayingSection) {
         leave_freeze(now);
+        if (!phone_track_ && player_ && !player_->empty() && !player_->will_play() && !dac_held())
+            bar_transport(Ev::Play, now);
         open_now_playing(now);
         return;
     }
@@ -3804,7 +3806,10 @@ uint64_t App::recent_sig() const
     return h;
 }
 
-uint64_t App::qp_now_key() const { return player_ && !player_->empty() ? (uint64_t)player_->key() << 1 | 1 : 0; }
+uint64_t App::qp_now_key() const
+{
+    return player_ && !player_->empty() ? (uint64_t)player_->key() << 2 | (player_->will_play() ? 0 : 2) | 1 : 0;
+}
 
 QpNow App::qp_now() const
 {
@@ -3813,6 +3818,7 @@ QpNow App::qp_now() const
     if (!n.key)
         return n;
     n.on = true;
+    n.paused = !player_->will_play();
     uint32_t t = player_->track();
     std::shared_ptr<const Snapshot> lib = hub_.library();
     if (const TrackView* v = player_->remote().get(t)) {
@@ -15938,12 +15944,6 @@ void App::handle(Event e, int64_t now)
     case HomeGo::Shuffle:
         shuffle_library(now, true);
         break;
-    case HomeGo::NowPlaying:
-        if (phone_track_ ? phone_.active && !phone_.playing()
-                         : player_ && !player_->empty() && !player_->playing() && !dac_held())
-            bar_transport(Ev::Play, now);
-        open_now_playing(now);
-        break;
     case HomeGo::None:
         break;
     }
@@ -16005,10 +16005,8 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
             home_lit_.down(touch_item_, items_[(size_t)touch_item_].alpha.end());
             home_glow_.down(touch_item_, now);
         }
-        if (touch_item_ == -3) {
-            ring_open_ = np_track();
+        if (touch_item_ == -3)
             home_press_.down(now);
-        }
         break;
     }
     case Ev::TouchUp: {
@@ -16040,7 +16038,7 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         if (phase_ == Phase::Home && touch_item_ == -2 && home_hit(e) == -2)
             return HomeGo::Quickplay;
         if (phase_ == Phase::Home && touch_item_ == -3 && home_hit(e) == -3)
-            return ring_open_ ? HomeGo::NowPlaying : HomeGo::Shuffle;
+            return HomeGo::Shuffle;
         break;
     }
     default:
@@ -20529,11 +20527,10 @@ bool App::np_home_ready() const
 
 bool App::np_down() const
 {
-    if (qp_front_) {
-        const QpTile* t = qp_.focused();
-        return qp_.pressed_tile() && t && t->section == kPlayingSection;
-    }
-    return ring_open_ && home_press_.held();
+    if (!qp_front_)
+        return false;
+    const QpTile* t = qp_.focused();
+    return qp_.pressed_tile() && t && t->section == kPlayingSection;
 }
 
 bool App::np_warm_stale() const

@@ -23,7 +23,7 @@ Captured on the Sony NW-A105.
 ## Features
 
 - Home with Quickplay, music hub (albums, artists, playlists, songs, genres, folders), artist and album pages, now playing, queue, playlists, history
-- Quickplay: the current track on top while the queue has one (tap for now playing), then pins, history and new albums
+- Quickplay: the current track on top while the queue has one (tap for now playing, a paused track resumes), then pins, history and new albums
 - Apps on the home menu. Installs and updates from `apps/` on the SD card. Hold an app to remove it or clear its data
 - Search from the jump grid. Matches titles, artists and albums, kana and romaji
 - Album column: a letter picked in the Albums jump grid opens the album list at that letter, each album with its tracks
@@ -166,7 +166,7 @@ Touch, on every device:
 | Swipe up from the bottom edge on now playing | Queue |
 | Swipe up on the lock screen | Unlock, past halfway or with a flick |
 | Progress line on now playing | Tap or drag to seek |
-| Play ring on home | Now playing while a track is loaded or a phone is playing (the ring is lit). With nothing loaded, shuffle the library |
+| Play ring on home | Shuffle the library and open now playing |
 | Heart on now playing | Add or remove the favorite |
 | Cover on now playing | Volume overlay |
 | Long press on a row or tile | Menu: play next, add to now playing, add to playlist, pin to Quickplay; on songs track info, go to album, delete. On a Quickplay tile: pin or unpin, add to now playing |

@@ -20,6 +20,7 @@ int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr size_t kTiles = (size_t)(tok::quickplay_tiles >> kFxBits);
 constexpr const char* kHint = "press and hold a media item to pin it to quickplay.";
 constexpr const char* kPlaying = "Playing";
+constexpr const char* kPaused = "Paused";
 const char* kHeaders[3] = {"Pins", "History", "New"};
 
 int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
@@ -60,6 +61,7 @@ void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const s
     rev_ = m ? m->rev() : 0;
     svc_rev_ = svc.rev;
     playing_ = now.on;
+    paused_ = now.on && now.paused;
     now_key_ = now.on ? now.key : 0;
     tiles_v_.clear();
     std::fill(counts_, counts_ + 3, 0);
@@ -285,8 +287,8 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
     TextStyle hs = role::quickplayHeader.style();
     int ha = alpha256(role::quickplayHeader.alpha);
     if (playing_)
-        fonts_.draw(c, hs, kPlaying, to64(kHome.qp_text_x), px64((pos64)section_top(kPlayingSection) - off), kWhite,
-                    ha);
+        fonts_.draw(c, hs, paused_ ? kPaused : kPlaying, to64(tok::qpTextX),
+                    px64((pos64)section_top(kPlayingSection) - off), kWhite, ha);
     for (int s = 0; s < 3; s++)
         fonts_.draw(c, hs, kHeaders[s], to64(kHome.qp_text_x), px64((pos64)section_top(s) - off), kWhite, ha);
     if (counts_[0] == 0 && !waiting_) {

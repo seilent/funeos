@@ -1531,7 +1531,7 @@ inline constexpr Token kTokens[] = {
     {"settings.screenOffSteps", "0,10,30,60,120,300,600,1800", "s", 0},
     {"settings.sleepSteps", "0,15,30,45,60,90,120", "min", 0},
     {"settings.idleSteps", "0,5,10,30,60", "min", 0},
-    {"settings.saverStart", "5", "s", 327680},
+    {"settings.saverStart", "10", "s", 655360},
     {"settings.npReturn", "20", "s", 1310720},
     {"settings.screenOffDefault", "300", "s", 19660800},
     {"settings.idleDefault", "30", "min", 1966080},

@@ -5140,7 +5140,13 @@ constexpr int kShotWaitMs = 2000;
         pr.saver_lyrics_scene = true;
         shot_prefs.set(pr, 0);
         std::string how = f.size() > 1 ? f[1] : "lylatin";
-        int play = now_playing(kAlbumPivot, 1);
+        int play = 0;
+#ifndef FD_ALSA
+        if (how == "lyplain")
+            play = lybg_play({"song"});
+#endif
+        if (!play)
+            play = now_playing(kAlbumPivot, 1);
         int at = play + (int)(tok::settings_saverStart >> kFxBits) * 1000;
 #ifndef FD_ALSA
         acts.push_back({play + 100, [&app, &player, how](int) {

@@ -62,7 +62,8 @@ class PcmRingT {
 public:
     explicit PcmRingT(uint32_t capacity = 1u << 20) : cap_(capacity)
     {
-        buf_ = static_cast<uint8_t*>(aligned_alloc(64, cap_));
+        void* p = nullptr;
+        buf_ = posix_memalign(&p, 64, cap_) == 0 ? static_cast<uint8_t*>(p) : nullptr;
         memset(buf_, 0, cap_);
     }
     ~PcmRingT() { free(buf_); }

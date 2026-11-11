@@ -228,15 +228,21 @@ bool Engine::start(int rt_priority)
     pthread_attr_init(&attr);
     pthread_attr_setstacksize(&attr, 256 * 1024);
     rt_ = false;
+    bool out_started = false;
     if (rt_priority > 0) {
         sched_param sp{};
         sp.sched_priority = rt_priority;
+#if defined(__ANDROID_API__) && __ANDROID_API__ < 28
+        out_started = pthread_create(&out_thread_, &attr, output_main, this) == 0;
+        rt_ = out_started && pthread_setschedparam(out_thread_, SCHED_FIFO, &sp) == 0;
+#else
         pthread_attr_setinheritsched(&attr, PTHREAD_EXPLICIT_SCHED);
         pthread_attr_setschedpolicy(&attr, SCHED_FIFO);
         pthread_attr_setschedparam(&attr, &sp);
-        rt_ = pthread_create(&out_thread_, &attr, output_main, this) == 0;
+        rt_ = out_started = pthread_create(&out_thread_, &attr, output_main, this) == 0;
+#endif
     }
-    if (!rt_) {
+    if (!out_started) {
         pthread_attr_destroy(&attr);
         pthread_attr_init(&attr);
         pthread_attr_setstacksize(&attr, 256 * 1024);

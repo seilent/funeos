@@ -38,7 +38,50 @@ struct TurnCol {
     uint32_t acc = 0, step = 0;
 };
 
-void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam_px);
+struct ColSpan {
+    int16_t y0 = 0, y1 = 0;
+
+    bool operator==(const ColSpan& o) const { return y0 == o.y0 && y1 == o.y1; }
+};
+
+constexpr int kInkSpans = 4, kLeaveRuns = 32;
+
+struct WarpTally {
+    uint32_t whole = 0, copy = 0, mask = 0, zero = 0, inside = 0, strip = 0, szero = 0, solid = 0, bounds = 0,
+             zpairs = 0, owed = 0;
+};
+
+template <class T> struct PartRow {
+    const T* p;
+    const uint8_t* m;
+};
+
+struct PartRows {
+    std::vector<PartRow<uint16_t>> r16;
+    std::vector<PartRow<uint32_t>> r32;
+};
+
+struct PartRuns {
+    const ColSpan* ink = nullptr;
+    const ColSpan* spans = nullptr;
+    const uint8_t* nspan = nullptr;
+    const ColSpan* solid = nullptr;
+    const ColSpan* skip = nullptr;
+    const ColSpan* runs = nullptr;
+    const uint8_t* nrun = nullptr;
+    const uint32_t* full = nullptr;
+    TurnCol* rest = nullptr;
+    TurnCol* sol = nullptr;
+    TurnCol* walk = nullptr;
+    TurnCol* cur = nullptr;
+    uint8_t* idx = nullptr;
+    TurnCol* base = nullptr;
+    PartRows* tab = nullptr;
+    WarpTally* tally = nullptr;
+    bool zeros = false, prefetch = true, zero_pairs = true;
+};
+
+void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows, int cam_px, int tx = 0);
 inline void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows)
 {
     turnstile_rows(angle_deg, hinge_px, d_px, rows, hinge_px);
@@ -46,12 +89,13 @@ inline void turnstile_rows(fx angle_deg, int hinge_px, int d_px, WarpRow* rows)
 template <class F = LiveF, class L = LiveL>
 void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* rows, uint32_t bg, int a256,
           bool motion = false, int eye = 0, int tx = 0, int ty = 0);
-void turn_cols(const WarpRow* rows, int w, int h, int eye, int tx, int ty, TurnCol* cols);
+void turn_cols(const WarpRow* rows, int w, int h, int eye, int ty, TurnCol* cols);
 bool part_run(const TurnCol& k, Rect part, int ox, Rect clip, TurnCol& run);
 bool run_rows(TurnCol& run, int r0, int r1);
 template <class F = LiveF, class L = LiveL>
 void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, uint32_t key, Rect part,
-               const SurfaceT<F, L>& dst, Rect clip, const TurnCol* cols, int a256, TurnCol* work);
+               const SurfaceT<F, L>& dst, Rect clip, const TurnCol* cols, int a256, TurnCol* work,
+               const PartRuns* runs = nullptr);
 Rect projected_bounds(Rect src, const Projection& pr);
 template <class F = LiveF, class L = LiveL>
 void project(const SurfaceT<F, L>& src, Rect src_rect, const SurfaceT<F, L>& dst, Rect clip, const Projection& pr,

@@ -233,7 +233,7 @@ struct FrameScratch {
     Level lv[kFrameDepth];
     std::vector<WarpRow> rows;
     fx rows_angle = 0;
-    int rows_hinge = 0, rows_d = 0, rows_cam = 0;
+    int rows_hinge = 0, rows_d = 0, rows_cam = 0, rows_tx = 0;
     std::vector<TurnCol> turn, work;
     Xform turn_xf;
     int turn_w = 0, turn_h = 0;
@@ -258,6 +258,16 @@ struct FrameScratch {
     std::unique_ptr<MipScratch> mip;
     std::unique_ptr<LinearScratch> lin;
     std::unique_ptr<FrameWalks> walks;
+    std::vector<TurnCol> ahead, rest, solid, leave_walk, leave_cur, part_base;
+    std::vector<uint8_t> leave_idx;
+    PartRows part_rows;
+    bool hoist = true, zero_pairs = true, leave_copy = true;
+    Xform ahead_xf;
+    int ahead_w = 0, ahead_h = 0;
+    std::vector<ColSpan> skip;
+    WarpTally warps;
+    MapsTally maps;
+    bool tally = false, zeros = false, split = true, prefetch = board::kWarpPrefetch;
 
     FrameScratch();
     ~FrameScratch();

@@ -302,14 +302,16 @@ constexpr bool kRowsLayout = std::is_same_v<LiveL, Rows>;
 
 const WarpRow* rows_of(FrameScratch& sc, const Xform& xf)
 {
+    int tx = xf.x >> kFxBits;
     if (sc.rows.size() != (size_t)kPortraitW || sc.rows_angle != xf.angle || sc.rows_hinge != xf.hinge ||
-        sc.rows_d != xf.d || sc.rows_cam != xf.camera()) {
+        sc.rows_d != xf.d || sc.rows_cam != xf.camera() || sc.rows_tx != tx) {
         sc.rows.resize(kPortraitW);
-        turnstile_rows(xf.angle, xf.hinge, xf.d, sc.rows.data(), xf.camera());
+        turnstile_rows(xf.angle, xf.hinge, xf.d, sc.rows.data(), xf.camera(), tx);
         sc.rows_angle = xf.angle;
         sc.rows_hinge = xf.hinge;
         sc.rows_d = xf.d;
         sc.rows_cam = xf.camera();
+        sc.rows_tx = tx;
         sc.row_builds++;
     }
     return sc.rows.data();
@@ -330,18 +332,35 @@ void turn_build(FrameScratch& sc, std::vector<TurnCol>& v, const Xform& xf, int 
 
 const TurnCol* turn_of(FrameScratch& sc, const Xform& xf, int w, int h)
 {
-    if (sc.turn.size() != (size_t)w || sc.turn_w != w || sc.turn_h != h || sc.turn_xf != xf) {
-        const WarpRow* rows = rows_of(sc, xf);
-        sc.turn.resize((size_t)w);
-        turn_cols(rows, w, h, xf.eye, xf.x >> kFxBits, xf.y >> kFxBits, sc.turn.data());
-        sc.turn_xf = xf;
-        sc.turn_w = w;
-        sc.turn_h = h;
-        sc.turn_builds++;
+    if (!turn_held(sc.turn, sc.turn_xf, sc.turn_w, sc.turn_h, xf, w, h)) {
+        if (turn_held(sc.ahead, sc.ahead_xf, sc.ahead_w, sc.ahead_h, xf, w, h)) {
+            std::swap(sc.turn, sc.ahead);
+            std::swap(sc.ahead_xf, sc.turn_xf);
+            std::swap(sc.ahead_w, sc.turn_w);
+            std::swap(sc.ahead_h, sc.turn_h);
+        } else {
+            turn_build(sc, sc.turn, xf, w, h);
+            sc.turn_xf = xf;
+            sc.turn_w = w;
+            sc.turn_h = h;
+        }
     }
     if (sc.work.size() < (size_t)w)
         sc.work.resize((size_t)w);
     return sc.turn.data();
+}
+
+const TurnCol* turn_ahead(FrameScratch& sc, const Xform& xf, int w, int h)
+{
+    if (turn_held(sc.turn, sc.turn_xf, sc.turn_w, sc.turn_h, xf, w, h))
+        return sc.turn.data();
+    if (!turn_held(sc.ahead, sc.ahead_xf, sc.ahead_w, sc.ahead_h, xf, w, h)) {
+        turn_build(sc, sc.ahead, xf, w, h);
+        sc.ahead_xf = xf;
+        sc.ahead_w = w;
+        sc.ahead_h = h;
+    }
+    return sc.ahead.data();
 }
 
 void maps_of(FrameScratch& sc, fx scale, fx tx, fx ty, int w, int h)
@@ -389,7 +408,18 @@ struct Band {
     const uint8_t* fill = nullptr;
 };
 
-bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc, const Band* band)
+MapsForms maps_forms(FrameScratch& sc, const LayerRef& l)
+{
+    MapsForms fm;
+    fm.groups = groups_of(sc, l);
+    fm.tally = &sc.maps;
+    fm.repeat = sc.repeat;
+    fm.faint = sc.faint;
+    return fm;
+}
+
+bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc, const Band* band,
+               const ColSpan* skip)
 {
     const Xform& xf = q.xf;
     if (xf.swivel)
@@ -429,6 +459,21 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
                 return false;
             const TurnCol* cols = turn_of(sc, xf, t.s.w, t.s.h);
             warp_part(l.s, l.ox, l.oy, masked ? l.mask : nullptr, l.key, s, t.s, c, cols, q.a, sc.work.data());
+            WarpTally& w = sc.warps;
+            if (masked && !l.gen) {
+                w.strip += n.mask;
+                w.szero += n.zero;
+            } else {
+                w.copy += n.copy;
+                w.mask += n.mask;
+                w.zero += n.zero;
+                w.inside += n.inside;
+                w.solid += n.solid;
+                w.bounds += n.bounds;
+                w.zpairs += n.zpairs;
+                if (owed)
+                    w.owed += n.mask + n.copy;
+            }
             return true;
         }
     }
@@ -449,7 +494,7 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
 }
 
 bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t, Rect clip, FrameScratch& sc,
-              const Band* band = nullptr)
+              const Band* band = nullptr, const ColSpan* skip = nullptr)
 {
     if (t.m)
         return false;
@@ -501,7 +546,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
                  same_rect(q.src.intersect(have), have) && same_rect(c, full);
     if (first && whole && l.fmt == LayerFmt::Opaque && q.sample == Sample::Nearest && xf.angle != 0 && !xf.swivel &&
         xf.d > 0 && xf.front() && xf.scale == kOne && px_whole) {
-        warp(l.s, t.s, rows_of(sc, xf), f.ground, q.a, true, xf.eye, xf.x >> kFxBits, xf.y >> kFxBits);
+        warp(l.s, t.s, rows_of(sc, xf), f.ground, q.a, true, xf.eye, 0, xf.y >> kFxBits);
         sc.warps.whole += (uint32_t)(t.s.w * t.s.h);
         return true;
     }
@@ -1436,7 +1481,7 @@ size_t FrameScratch::bytes() const
                leave_idx.capacity() + part_rows.r16.capacity() * sizeof(PartRow<uint16_t>) +
                part_rows.r32.capacity() * sizeof(PartRow<uint32_t>) +
                (map_x.capacity() + map_y.capacity() + over_x.capacity() + over_y.capacity()) * sizeof(int) +
-               scrim.capacity() * sizeof(Pix);
+               scrim.capacity() * sizeof(Pix) + skip.capacity() * sizeof(ColSpan);
     for (const Level& l : lv)
         n += l.px.capacity() * sizeof(Pix) + l.m.capacity();
     if (mip)
@@ -1462,6 +1507,13 @@ void FrameScratch::release()
     std::vector<WarpRow>().swap(rows);
     std::vector<TurnCol>().swap(turn);
     std::vector<TurnCol>().swap(work);
+    std::vector<TurnCol>().swap(ahead);
+    std::vector<TurnCol>().swap(rest);
+    std::vector<TurnCol>().swap(solid);
+    std::vector<TurnCol>().swap(part_base);
+    std::vector<PartRow<uint16_t>>().swap(part_rows.r16);
+    std::vector<PartRow<uint32_t>>().swap(part_rows.r32);
+    std::vector<ColSpan>().swap(skip);
     std::vector<int>().swap(map_x);
     std::vector<int>().swap(map_y);
     std::vector<int>().swap(over_x);

@@ -25493,6 +25493,8 @@ void App::draw_move(int64_t at, Presenter& p)
     uint32_t g2 = fonts_.rasters();
     move_tables();
     move_ops(move_fr_, at);
+    WarpTally wt = fs.warps;
+    fs.tally = mv_.np && log_info_on();
     fs.zeros = fs.tally && warptally_;
     move_fr_.run = move_serial();
 #ifdef FD_ROT

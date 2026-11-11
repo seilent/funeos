@@ -1,7 +1,7 @@
 #include <algorithm>
 #include <cstring>
 #include <vector>
-#include "aacdecoder_lib.h"
+#include "aac.h"
 #include "alac.h"
 #include "decoder.h"
 #include "mp4.h"
@@ -10,12 +10,12 @@ namespace fa {
 
 namespace {
 
+constexpr uint32_t kAacOpenUnits = 4;
+
 class Mp4Decoder : public Decoder {
 public:
     ~Mp4Decoder() override
     {
-        if (aac_)
-            aacDecoder_Close(aac_);
         if (alac_)
             alac_free(alac_);
     }
@@ -37,32 +37,24 @@ public:
         packet_.resize(maxsz + 8);
         mp4_trim(info_, skip_total_, length_);
         if (info_.codec == fourcc("mp4a")) {
-            aac_ = aacDecoder_Open(TT_MP4_RAW, 1);
-            if (!aac_) {
-                err = "aac open failed";
+            aac_ = make_aac_core();
+            AacStep s = aac_->open_asc(info_.config.data(), uint32_t(info_.config.size()));
+            if (s != AacStep::Ok) {
+                err = s == AacStep::Open ? "aac open failed" : "aac config rejected";
                 return false;
             }
-            UCHAR* conf = info_.config.data();
-            UINT clen = UINT(info_.config.size());
-            if (aacDecoder_ConfigRaw(aac_, &conf, &clen) != AAC_DEC_OK) {
-                err = "aac config rejected";
-                return false;
-            }
-            aacDecoder_SetParam(aac_, AAC_PCM_MAX_OUTPUT_CHANNELS, 2);
-            aacDecoder_SetParam(aac_, AAC_PCM_LIMITER_ENABLE, 0);
-            aacDecoder_SetParam(aac_, AAC_CONCEAL_METHOD, 1);
             pcm_.resize(2048 * 8);
-            if (!decode_packet()) {
+            if (!decode_aac(kAacOpenUnits)) {
                 err = "aac first frame failed";
                 return false;
             }
-            CStreamInfo* si = aacDecoder_GetStreamInfo(aac_);
-            if (si->aot != AOT_AAC_LC) {
+            AacInfo ai = aac_->info();
+            if (ai.aot != kAacLc) {
                 err = "aac profile is not lc";
                 return false;
             }
-            fmt_.rate = uint32_t(si->sampleRate);
-            fmt_.channels = uint8_t(si->numChannels);
+            fmt_.rate = ai.rate;
+            fmt_.channels = uint8_t(ai.channels);
             fmt_.bits = 16;
             fmt_.bytes = 2;
         } else if (info_.codec == fourcc("alac")) {
@@ -150,7 +142,7 @@ public:
         next_ = idx;
         pend_frames_ = pend_pos_ = 0;
         if (aac_)
-            aacDecoder_SetParam(aac_, AAC_TPDEC_CLEAR_BUFFER, 1);
+            aac_->flush();
         uint64_t skip = (frame + skip_total_);
         uint64_t start_frames = start_time;
         if (info_.timescale && info_.timescale != fmt_.rate)
@@ -187,26 +179,11 @@ private:
 
     bool decode_packet()
     {
+        if (aac_)
+            return decode_aac(UINT32_MAX);
         uint32_t size;
         if (!read_packet(size))
             return false;
-        if (aac_) {
-            UCHAR* buf = packet_.data();
-            UINT len = size, valid = size;
-            if (aacDecoder_Fill(aac_, &buf, &len, &valid) != AAC_DEC_OK)
-                return false;
-            AAC_DECODER_ERROR e = aacDecoder_DecodeFrame(aac_, reinterpret_cast<INT_PCM*>(pcm_.data()),
-                                                         INT(pcm_.size() / sizeof(INT_PCM)), 0);
-            if (e != AAC_DEC_OK)
-                return false;
-            CStreamInfo* si = aacDecoder_GetStreamInfo(aac_);
-            if (fmt_.channels && si->numChannels != fmt_.channels)
-                return false;
-            pend_ = pcm_.data();
-            pend_frames_ = uint32_t(si->frameSize);
-            pend_pos_ = 0;
-            return true;
-        }
         uint32_t n = 0;
         if (!alac_decode(alac_, packet_.data(), size, pend_, n))
             return false;
@@ -215,9 +192,39 @@ private:
         return true;
     }
 
+    bool decode_aac(uint32_t units)
+    {
+        int16_t* pcm = reinterpret_cast<int16_t*>(pcm_.data());
+        uint32_t cap = uint32_t(pcm_.size() / sizeof(int16_t)), fed = 0;
+        for (;;) {
+            uint32_t frames = 0, size;
+            AacStep s;
+            if (next_ < info_.sizes.size()) {
+                if (fed == units || !read_packet(size))
+                    return false;
+                fed++;
+                s = aac_->decode(packet_.data(), size, pcm, cap, frames);
+            } else {
+                s = aac_->drain(pcm, cap, frames);
+                if (s == AacStep::Ok && !frames)
+                    return false;
+            }
+            if (s != AacStep::Ok)
+                return false;
+            if (!frames)
+                continue;
+            if (fmt_.channels && aac_->info().channels != fmt_.channels)
+                return false;
+            pend_ = pcm_.data();
+            pend_frames_ = frames;
+            pend_pos_ = 0;
+            return true;
+        }
+    }
+
     Source* src_ = nullptr;
     Mp4Info info_;
-    HANDLE_AACDECODER aac_ = nullptr;
+    std::unique_ptr<AacCore> aac_;
     AlacCtx* alac_ = nullptr;
     AlacConfig alac_cfg_{};
     std::vector<uint8_t> packet_;

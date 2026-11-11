@@ -15,8 +15,8 @@ case $board in
     *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105 or pb" >&2; exit 2 ;;
 esac
 
-fa_srcs=(eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_adts dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state
-    jack resample ratestage pipesink xfeed width tube)
+fa_srcs=(eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk aac_core dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output
+    queue session state jack resample ratestage pipesink xfeed width tube)
 [[ $board == a105 ]] && fa_srcs+=(jackext prefetch)
 [[ $board == pb ]] && fa_srcs+=(namedsink hostvolume)
 
@@ -182,9 +182,10 @@ tubegen() {
 
 build() {
     local target=$1 cc=$2 cxx=$3 strip=$4 arch_flags=$5 sizeof_long=$6
-    local obj=$out/$target/obj dev=0 pb=0
+    local obj=$out/$target/obj dev=0 pb=0 hold=0
     [[ $target == "$arch" ]] && dev=1
     [[ $board == pb ]] && pb=1
+    [[ $board == v1 && ($target == host || $target == asan) ]] && hold=1
     local base=(-O2 -Wall -ffunction-sections -fdata-sections $arch_flags "${board_flags[@]}")
     local list=()
     local s
@@ -275,6 +276,7 @@ build() {
     [[ $target == asan ]] && supp="-DFD_UBSAN_SUPP=\"$here/tests/ubsan.supp\""
     ((pb && dev)) || list+=("$cxx|$here/tests/audio_tests.cpp|$obj/tests/audio_tests.o|-std=c++17 -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc -I$out/gen -I$here/tests -I$tinyalsa/include $supp")
     list+=("$cxx|$here/tests/memsink.cpp|$obj/tests/memsink.o|-std=c++17 -Wextra -Wno-unused-parameter $inc")
+    ((hold)) && list+=("$cxx|$here/tests/aac_hold.cpp|$obj/tests/aac_hold.o|-std=c++17 -Wextra -Wno-unused-parameter $inc")
     ((pb && dev)) && list+=("$cxx|$here/src/alsalib.cpp|$obj/fa/alsalib.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter -DFD_ALSALIB $inc")
     ((pb)) || list+=("$cxx|$here/src/alsa.cpp|$obj/fa/alsa.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
     ((pb && dev)) || list+=("$cxx|$here/../lib/m3u.cpp|$obj/tests/m3u.o|-std=c++17 -Wextra -Wno-unused-parameter")
@@ -351,6 +353,16 @@ build() {
     fi
     "$cxx" $arch_flags -o "$out/$target/audio-tests" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" "$obj/tests/m3u.o" \
         "$obj/tests/fakepcm.o" "$obj/tests/fakemixer.o" "$obj/tinyalsa/pcm.o" "$obj/fa/alsa.o" "$obj/fa/alsamixer.o" "${fa_objs[@]}" "${libobjs[@]}" "${ldflags[@]}"
+    if ((hold)); then
+        local hobjs=()
+        for o in "${fa_objs[@]}"; do
+            [[ $o == */fa/aac_core.o ]] && o=$obj/tests/aac_hold.o
+            hobjs+=("$o")
+        done
+        "$cxx" $arch_flags -o "$out/$target/audio-tests-hold" "$obj/tests/audio_tests.o" "$obj/tests/memsink.o" \
+            "$obj/tests/m3u.o" "$obj/tests/fakepcm.o" "$obj/tests/fakemixer.o" "$obj/tinyalsa/pcm.o" "$obj/fa/alsa.o" \
+            "$obj/fa/alsamixer.o" "${hobjs[@]}" "${libobjs[@]}" "${ldflags[@]}"
+    fi
     if ((dev)); then
         local tobjs
         mapfile -t tobjs < <(find "$obj/tinyalsa" -name '*.o' | sort)

@@ -1,7 +1,7 @@
 #include <algorithm>
 #include <cstring>
 #include <vector>
-#include "aacdecoder_lib.h"
+#include "aac.h"
 #include "decoder.h"
 
 namespace fa {
@@ -10,15 +10,10 @@ namespace {
 
 constexpr uint32_t kAdtsHeader = 7;
 constexpr uint32_t kAdtsMax = 8191;
+constexpr uint32_t kAacOpenUnits = 4;
 
 class AdtsDecoder : public Decoder {
 public:
-    ~AdtsDecoder() override
-    {
-        if (aac_)
-            aacDecoder_Close(aac_);
-    }
-
     bool open(Source* src, std::string& err) override
     {
         src_ = src;
@@ -29,27 +24,24 @@ public:
         }
         uint64_t start = ss->start_frame(), delay = ss->delay_frames();
         length_ = ss->length_frames();
-        aac_ = aacDecoder_Open(TT_MP4_ADTS, 1);
-        if (!aac_) {
+        aac_ = make_aac_core();
+        if (aac_->open_adts() != AacStep::Ok) {
             err = "aac open failed";
             return false;
         }
-        aacDecoder_SetParam(aac_, AAC_PCM_MAX_OUTPUT_CHANNELS, 2);
-        aacDecoder_SetParam(aac_, AAC_PCM_LIMITER_ENABLE, 0);
-        aacDecoder_SetParam(aac_, AAC_CONCEAL_METHOD, 1);
         frame_.resize(kAdtsMax);
         pcm_.resize(2048 * 8);
-        if (!decode_frame()) {
+        if (!decode_frame(kAacOpenUnits)) {
             err = err_;
             return false;
         }
-        CStreamInfo* si = aacDecoder_GetStreamInfo(aac_);
-        if (si->aot != AOT_AAC_LC) {
+        AacInfo ai = aac_->info();
+        if (ai.aot != kAacLc) {
             err = "aac profile is not lc";
             return false;
         }
-        fmt_.rate = uint32_t(si->sampleRate);
-        fmt_.channels = uint8_t(si->numChannels);
+        fmt_.rate = ai.rate;
+        fmt_.channels = uint8_t(ai.channels);
         fmt_.bits = 16;
         fmt_.bytes = 2;
         if (delay >= length_ || delay > uint64_t(kTimedSlackMs) * fmt_.rate / 1000) {
@@ -68,7 +60,7 @@ public:
         uint32_t done = 0;
         while (done < frames && out_left_ > 0 && !failed_) {
             if (pend_pos_ >= pend_frames_) {
-                failed_ = !decode_frame();
+                failed_ = !decode_frame(UINT32_MAX);
                 continue;
             }
             uint32_t avail = pend_frames_ - pend_pos_;
@@ -90,61 +82,81 @@ public:
     bool seek(uint64_t) override { return false; }
 
 private:
-    bool decode_frame()
+    bool decode_frame(uint32_t units)
     {
-        uint8_t* h = frame_.data();
-        int64_t got = src_->read(h, kAdtsHeader);
-        if (got != int64_t(kAdtsHeader)) {
-            err_ = got == 0 ? "adts stream ends early" : "adts frame cut";
-            return false;
+        int16_t* pcm = reinterpret_cast<int16_t*>(pcm_.data());
+        uint32_t cap = uint32_t(pcm_.size() / sizeof(int16_t)), fed = 0;
+        for (;;) {
+            uint32_t frames = 0;
+            if (ended_) {
+                if (aac_->drain(pcm, cap, frames) != AacStep::Ok) {
+                    err_ = "aac frame failed";
+                    return false;
+                }
+                if (!frames) {
+                    err_ = "adts stream ends early";
+                    return false;
+                }
+            } else {
+                uint8_t* h = frame_.data();
+                int64_t got = src_->read(h, kAdtsHeader);
+                if (got == 0) {
+                    ended_ = true;
+                    continue;
+                }
+                if (got != int64_t(kAdtsHeader)) {
+                    err_ = "adts frame cut";
+                    return false;
+                }
+                if (fed == units) {
+                    err_ = "aac frame failed";
+                    return false;
+                }
+                if (h[0] != 0xff || (h[1] & 0xf6) != 0xf0) {
+                    err_ = "adts sync lost";
+                    return false;
+                }
+                if (!(h[1] & 1)) {
+                    err_ = "adts crc frame";
+                    return false;
+                }
+                uint32_t asc = uint32_t(h[2] & 0xfd) << 2 | h[3] >> 6;
+                uint32_t len = uint32_t(h[3] & 3) << 11 | uint32_t(h[4]) << 3 | h[5] >> 5;
+                if ((h[6] & 3) || len <= kAdtsHeader) {
+                    err_ = "adts frame header bad";
+                    return false;
+                }
+                if (asc_ != UINT32_MAX && asc != asc_) {
+                    err_ = "adts config changed";
+                    return false;
+                }
+                asc_ = asc;
+                if (src_->read(h + kAdtsHeader, len - kAdtsHeader) != int64_t(len - kAdtsHeader)) {
+                    err_ = "adts frame cut";
+                    return false;
+                }
+                fed++;
+                AacStep s = aac_->decode(h, len, pcm, cap, frames);
+                if (s != AacStep::Ok) {
+                    err_ = s == AacStep::Fill ? "aac fill failed" : "aac frame failed";
+                    return false;
+                }
+                if (!frames)
+                    continue;
+            }
+            AacInfo ai = aac_->info();
+            if (fmt_.channels && (ai.channels != fmt_.channels || ai.rate != fmt_.rate)) {
+                err_ = "adts config changed";
+                return false;
+            }
+            pend_frames_ = frames;
+            pend_pos_ = 0;
+            return true;
         }
-        if (h[0] != 0xff || (h[1] & 0xf6) != 0xf0) {
-            err_ = "adts sync lost";
-            return false;
-        }
-        if (!(h[1] & 1)) {
-            err_ = "adts crc frame";
-            return false;
-        }
-        uint32_t asc = uint32_t(h[2] & 0xfd) << 2 | h[3] >> 6;
-        uint32_t len = uint32_t(h[3] & 3) << 11 | uint32_t(h[4]) << 3 | h[5] >> 5;
-        if ((h[6] & 3) || len <= kAdtsHeader) {
-            err_ = "adts frame header bad";
-            return false;
-        }
-        if (asc_ != UINT32_MAX && asc != asc_) {
-            err_ = "adts config changed";
-            return false;
-        }
-        asc_ = asc;
-        if (src_->read(h + kAdtsHeader, len - kAdtsHeader) != int64_t(len - kAdtsHeader)) {
-            err_ = "adts frame cut";
-            return false;
-        }
-        UCHAR* buf = h;
-        UINT size = len, valid = len;
-        if (aacDecoder_Fill(aac_, &buf, &size, &valid) != AAC_DEC_OK || valid) {
-            err_ = "aac fill failed";
-            return false;
-        }
-        AAC_DECODER_ERROR e = aacDecoder_DecodeFrame(aac_, reinterpret_cast<INT_PCM*>(pcm_.data()),
-                                                     INT(pcm_.size() / sizeof(INT_PCM)), 0);
-        if (e != AAC_DEC_OK) {
-            err_ = "aac frame failed";
-            return false;
-        }
-        CStreamInfo* si = aacDecoder_GetStreamInfo(aac_);
-        if (fmt_.channels && (si->numChannels != fmt_.channels || uint32_t(si->sampleRate) != fmt_.rate)) {
-            err_ = "adts config changed";
-            return false;
-        }
-        pend_frames_ = uint32_t(si->frameSize);
-        pend_pos_ = 0;
-        return true;
     }
 
     Source* src_ = nullptr;
-    HANDLE_AACDECODER aac_ = nullptr;
+    std::unique_ptr<AacCore> aac_;
     std::vector<uint8_t> frame_;
     std::vector<uint8_t> pcm_;
     uint32_t asc_ = UINT32_MAX;
@@ -153,8 +165,24 @@ private:
     uint64_t skip_left_ = 0;
     uint64_t out_left_ = 0;
     bool failed_ = false;
+    bool ended_ = false;
 };
 
+}
+
+bool adts_asc(const uint8_t* h, uint32_t n, uint8_t asc[2])
+{
+    if (n < kAdtsHeader || h[0] != 0xff || (h[1] & 0xf6) != 0xf0 || !(h[1] & 1))
+        return false;
+    uint32_t len = uint32_t(h[3] & 3) << 11 | uint32_t(h[4]) << 3 | h[5] >> 5;
+    if ((h[6] & 3) || len <= kAdtsHeader)
+        return false;
+    uint32_t aot = (h[2] >> 6) + 1, sfi = (h[2] >> 2) & 15, chan = uint32_t(h[2] & 1) << 2 | h[3] >> 6;
+    if (sfi >= 13 || !chan)
+        return false;
+    asc[0] = uint8_t(aot << 3 | sfi >> 1);
+    asc[1] = uint8_t((sfi & 1) << 7 | chan << 3);
+    return true;
 }
 
 std::unique_ptr<Decoder> make_adts()

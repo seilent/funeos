@@ -1,5 +1,8 @@
 audio/build.sh
 audio/patches/tremor-rescale64.patch
+audio/src/aac.h
+audio/src/aac_core.cpp
+audio/src/aac_fdk.cpp
 audio/src/alac.cpp
 audio/src/alac.h
 audio/src/caf.cpp

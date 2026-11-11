@@ -1,6 +1,7 @@
 #include <atomic>
 #include <memory>
 
+#include "../audio/src/aac.h"
 #include "../audio/src/alac.h"
 #include "../audio/src/caf.h"
 #include "../audio/src/decoder.h"

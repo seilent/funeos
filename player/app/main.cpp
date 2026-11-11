@@ -14,6 +14,7 @@
 #include <string>
 #include <poll.h>
 #include <sys/epoll.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/signalfd.h>
 #include <sys/stat.h>
@@ -7837,7 +7838,7 @@ struct RunPorts : SleepPorts {
 int run_scan(int argc, char** argv)
 {
     if (argc < 4) {
-        fprintf(stderr, "usage: funeos --scan ROOT DATA_DIR [RUN_DIR] [--mount] [--confirm]\n");
+        fprintf(stderr, "usage: funeos --scan ROOT DATA_DIR [RUN_DIR] [--mount] [--confirm] [--touched REL]...\n");
         return 2;
     }
     ScanOptions o{argv[2], argv[3], argc > 4 && argv[4][0] != '-' ? argv[4] : "/tmp", false, ~0ull};
@@ -7846,6 +7847,10 @@ int run_scan(int argc, char** argv)
             o.require_mount = true;
         else if (strcmp(argv[i], "--confirm") == 0)
             o.confirm = true;
+        else if (strcmp(argv[i], "--touched") == 0 && i + 1 < argc) {
+            o.partial = true;
+            o.touched.push_back(argv[++i]);
+        }
     o.tree_pass = [](const std::string& root, const std::atomic<bool>* cancel, TreePass& out) {
         MountLine m;
         if (find_mount(read_small("/proc/mounts"), root, &m) && m.type == "vfat")
@@ -7860,10 +7865,16 @@ int run_scan(int argc, char** argv)
     for (int pass = 0; pass < 2; pass++) {
         ScanStats st;
         std::atomic<int> found{0};
+        rusage ru0 {}, ru1 {};
+        getrusage(RUSAGE_SELF, &ru0);
         std::shared_ptr<const Snapshot> s = scan_library(o, old, nullptr, &found, st);
+        getrusage(RUSAGE_SELF, &ru1);
+        auto cpu_ms = [](const timeval& a, const timeval& b) {
+            return (long long)(b.tv_sec - a.tv_sec) * 1000 + (b.tv_usec - a.tv_usec) / 1000;
+        };
         printf("SCAN pass %d: %s, %u tracks, %u albums, %u artists, parsed %u, reused %u, removed %u, skipped %u, "
-               "dirs %u, raw %lld ms, syncfs %lld ms, changed dirs %u, tree.sum %s, %lld ms, peak anon %ld kB, VmHWM %ld kB, "
-               "library.bin %ld kB, paths.bin %ld kB%s%s%s%s\n",
+               "dirs %u, raw %lld ms, syncfs %lld ms, changed dirs %u, tree.sum %s, %lld ms, user %lld ms, sys %lld ms, "
+               "peak anon %ld kB, VmHWM %ld kB, library.bin %ld kB, paths.bin %ld kB%s%s%s%s\n",
                pass + 1,
                st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
                : st.confirmed                ? "unchanged (confirmed)"
@@ -7871,7 +7882,8 @@ int run_scan(int argc, char** argv)
                                              : "done",
                st.tracks, s ? s->albums() : 0, s ? s->artists() : 0, st.parsed, st.reused, st.removed, st.skipped,
                st.dirs, (long long)st.raw_ms, (long long)st.raw_sync_ms, st.changed_dirs, st.sum_written ? "written" : "kept", (long long)st.ms,
-               st.peak_anon_kb, hwm_kb(), file_kb(o.data_dir + "/" + kLibFile), file_kb(o.data_dir + "/" + kPathsFile),
+               cpu_ms(ru0.ru_utime, ru1.ru_utime), cpu_ms(ru0.ru_stime, ru1.ru_stime), st.peak_anon_kb, hwm_kb(),
+               file_kb(o.data_dir + "/" + kLibFile), file_kb(o.data_dir + "/" + kPathsFile),
                st.raw_why.empty() ? "" : ", no raw pass: ", st.raw_why.c_str(), st.error.empty() ? "" : ", ",
                st.error.c_str());
         if (!s)

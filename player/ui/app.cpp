@@ -823,8 +823,9 @@ void App::front_ring(Canvas& c, int64_t now)
 bool App::pan_layers(bool front, int64_t now)
 {
     Scope scope(Fit::Std, "home");
-    if (landscape() || phase_ != Phase::Home || over_ != Over::None || pan_moving_ || pan_drag_ ||
-        front == qp_front_ || (front && !prefs().quickplay))
+    prof::Scope pp(prof::PanLayers);
+    if (phase_ != Phase::Home || over_ != Over::None || pan_moving_ || pan_drag_ || front == qp_front_ ||
+        (front && !prefs().quickplay))
         return false;
     if (board::kSaverGroundCut && saver_.visible(now) && !saver_.shown()) {
         land_saver(-1);
@@ -14458,6 +14459,10 @@ void App::event(const Event& in, int64_t now)
     if (pad_only(in) && !pad_keyboard())
         return;
     Event e = scoped(in);
+    prof::Scope pe(e.kind == Ev::TouchDown   ? prof::TouchDown
+                   : e.kind == Ev::TouchMove ? prof::TouchMove
+                   : e.kind == Ev::TouchUp   ? prof::TouchUp
+                                             : prof::EventKey);
     if (!step_on_ && step_last_ < 0) {
         event_at(e, now);
         return;

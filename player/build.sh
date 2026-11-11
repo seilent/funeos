@@ -454,7 +454,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/usbdac_test.cpp tests/cards_test.cpp tests/scansum_test.cpp tests/gesture_test.cpp tests/pad_test.cpp tests/libwatch_test.cpp tests/navbar_test.cpp tests/stream_test.cpp tests/svcpage_test.cpp tests/svclink_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
     tests/cardlog_test.cpp tests/powerdown_test.cpp tests/markers_test.cpp tests/late_test.cpp tests/uirt_test.cpp tests/compose16_test.cpp tests/rotrows_test.cpp tests/warp16_test.cpp tests/thumb16_test.cpp
     tests/present16_test.cpp tests/mip16_test.cpp tests/mip32_test.cpp tests/bootlogo_test.cpp tests/aicopen_test.cpp tests/touchcap_test.cpp
-    tests/wdt_test.cpp tests/render_test.cpp tests/artsrc_test.cpp tests/fblogo_test.cpp tests/scene_test.cpp tests/lock_test.cpp tests/frame_test.cpp tests/backend_test.cpp tests/framestat_test.cpp tests/font_test.cpp tests/glyph_test.cpp
+    tests/wdt_test.cpp tests/render_test.cpp tests/artsrc_test.cpp tests/fblogo_test.cpp tests/scene_test.cpp tests/lock_test.cpp tests/frame_test.cpp tests/backend_test.cpp tests/framestat_test.cpp tests/conform_test.cpp tests/font_test.cpp tests/glyph_test.cpp
     tests/ptbench.cpp tests/bidi_test.cpp tests/shape_test.cpp tests/con_test.cpp tests/light_test.cpp)
 tools=(tools/fwsig.cpp tools/gen.cpp tools/libdump.cpp tools/btcheck.cpp tools/bipcheck.cpp tools/fbprobe.cpp tools/fbband.cpp tools/fbmsg.cpp tools/fatck.cpp tools/fatls.cpp tools/syncfs.cpp tools/gfxbench.cpp
     tools/mipbench.cpp tools/flipprobe.cpp tools/fb2png.cpp tools/tornprobe.cpp tools/wdt.cpp tools/render.cpp tools/fblogo.cpp
@@ -466,7 +466,8 @@ if [[ $board == a105 ]]; then
     lib+=(gfx/drm.cpp gfx/glclient.cpp gfx/glpan.cpp gfx/glscene.cpp gfx/kernels.cpp sys/cpuboost.cpp sys/abdata.cpp sys/boottarget.cpp sys/gpt.cpp sys/setup.cpp sys/a105upt.cpp
         sys/a105update.cpp ui/gllower.cpp ui/glbackend.cpp ui/recoverypage.cpp ui/recoveryrun.cpp ui/setuppage.cpp)
     tests+=(tests/drm_test.cpp tests/fakedrm.cpp tests/cpuboost_test.cpp tests/ab_test.cpp tests/kernels_test.cpp tests/gpt_test.cpp tests/recovery_test.cpp
-        tests/setup_test.cpp tests/upt_test.cpp tests/a105upd_test.cpp tests/glcomp_test.cpp tests/glpan_test.cpp)
+        tests/setup_test.cpp tests/upt_test.cpp tests/a105upd_test.cpp tests/glcomp_test.cpp tests/glpan_test.cpp
+        tests/glbind_test.cpp)
     tools+=(tools/drmprobe.cpp tools/abrefill.cpp tools/kernbench.cpp tools/gcprobe.cpp tools/gc2d.cpp
         tools/blitbench.cpp tools/galprobe.cpp tools/glesprobe.cpp tools/glcommon.cpp tools/glhelper.cpp gfx/bgal.cpp tools/gl.cpp
         tools/gltest.cpp tools/glfake.cpp tools/glerr.cpp)
@@ -476,6 +477,7 @@ if [[ $board == a105 ]]; then
     cmp -s "$out/gen/a105-stock.inc.tmp" "$out/gen/a105-stock.inc" || mv "$out/gen/a105-stock.inc.tmp" "$out/gen/a105-stock.inc"
     rm -f "$out/gen/a105-stock.inc.tmp"
 fi
+[[ $board == a105 ]] || tests+=(ui/gllower.cpp)
 if [[ $board == pb ]]; then
     lib+=(gfx/drm.cpp gfx/glclient.cpp gfx/wayland.cpp gfx/hostpresent.cpp app/ctl.cpp app/keep.cpp app/hostflow.cpp)
     tools+=(tools/ctl.cpp)

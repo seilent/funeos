@@ -8676,7 +8676,7 @@ int main(int argc, char** argv)
             if (sim.find("fence") != std::string::npos)
                 gc.env.push_back("FUNEOS_GL_SIM_FENCE=1");
         }
-        p.gpu_open(gc, App::gpu_slots(up_probe), access((dev + "/nogpu").c_str(), F_OK) == 0, third);
+        p.gpu_open(gc, App::gpu_classes(up_probe), access((dev + "/nogpu").c_str(), F_OK) == 0, third);
     }
 #endif
     Input in;
@@ -9326,8 +9326,8 @@ int main(int argc, char** argv)
     app.set_rescan([&library] { return library.rescan(); });
     app.set_rebuild([&library] { return library.rebuild(); });
 #ifdef FD_BOARD_A105
-    app.gpu_attach(&p);
     app.set_up_probe(up_probe);
+    app.gpu_attach(&p);
     bool restore_req = false, gpt_carded = false;
     if (restorable)
         app.set_restore([&restore_req] { return restore_req = setup_battery_ok(); });
@@ -10586,7 +10586,7 @@ int main(int argc, char** argv)
             bool pf = prof::frame_begin_at(a);
             p.begin_frame(a, frame ? frame_target : -1);
 #ifdef FD_BOARD_A105
-            GpuStats g0 = p.gpu_stats();
+            GpuStats g0 = app.gpu_stats();
             if (depth > 1 && app.gpu_frames())
                 at = p.gpu_due(a) / 1000000;
 #endif
@@ -10606,7 +10606,7 @@ int main(int argc, char** argv)
                 multi[ph]++;
             st.add(ph, a, b, p.pan_records() ? p.wait_ns() - w : -1);
 #ifdef FD_BOARD_A105
-            GpuStats g1 = p.gpu_stats();
+            GpuStats g1 = app.gpu_stats();
             if (g1.skips != g0.skips)
                 st.skip(ph);
             st.gpu(ph, g1, p.gpu_fails(), g0.up && g1.frames == g0.frames && p.frame_presents() > 0, app.gpu_paths());

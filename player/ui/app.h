@@ -714,6 +714,10 @@ public:
     uint32_t arrive_misses() const { return arrive_misses_; }
     void set_press_rows(int rows) { press_rows_ = rows; }
     void set_press_words(bool on) { press_words_ = on; }
+    void set_press_home(bool on) { press_home_on_ = on; }
+    uint32_t press_steps() const { return press_steps_; }
+    uint32_t press_takes() const { return press_takes_; }
+    bool press_mask_held() const { return press_mask_; }
     void set_edge_prep(bool on) { edge_on_ = on; }
     uint32_t edge_rows() const { return edge_rows_; }
     uint32_t pop_rows() const { return pop_rows_; }
@@ -806,6 +810,7 @@ public:
                       layer_ids(LayerBlock::HomeItems).first == kLayerItem,
                   "the Home layer ids sit in the Home blocks");
 #ifndef FD_ALSA
+    void shot_on_show(std::function<void(const Frame&, const FrameSources&, bool)> f) { shot_show_ = std::move(f); }
     void shot_full_redraw()
     {
         menu_stale_ = peek_stale_ = true;
@@ -991,19 +996,20 @@ public:
 #endif
 #ifdef FD_BOARD_A105
     using GpuLayer = fd::GpuLayer;
-    static std::vector<GpuSlotSize> gpu_slots(bool probe = false);
-    static constexpr int kUpProbeSlot = gl::Roles + 1;
+    static std::vector<GpuSlotSize> gpu_classes(bool probe = false, const int* counts = board::kGpuCounts);
+    static constexpr int kUpProbeSlot = kGpuProbeKey;
     void gpu_attach(Presenter* p)
     {
         gpu_p_ = p;
-        gpu_sizes_ = gpu_slots(up_probe_on_);
-        backend_.attach(p, &twins_, &gpu_sizes_);
+        backend_.attach(*p, twins_, gpu_classes(up_probe_on_));
     }
     void set_up_probe(bool on)
     {
         up_probe_on_ = on;
-        gpu_sizes_ = gpu_slots(on);
+        if (gpu_p_)
+            gpu_attach(gpu_p_);
     }
+    GpuStats gpu_stats() const { return backend_.stats(); }
     bool gpu_frames() const { return backend_.frames(frame_seq_); }
     int gpu_depth() const { return backend_.depth(); }
     GpuPaths gpu_paths() const { return backend_.paths(); }
@@ -1015,8 +1021,12 @@ public:
     bool shot_gpu_lag() const { return gpu_lag(); }
     int64_t shot_gpu_ahead_wake() const { return gpu_ahead_wake(); }
 #ifndef FD_ALSA
-    int64_t shot_part_put() const { return part_put_; }
-    void shot_part_put_reset() { part_put_ = 0; }
+    int64_t shot_part_put() const { return backend_.pan_part_put(); }
+    void shot_part_put_reset() { backend_.pan_part_put_reset(); }
+    void shot_gpu_attach(Presenter* p, const int* counts, uint32_t evict);
+    const GlBackend& shot_backend() const { return backend_; }
+    GlBackend& shot_backend() { return backend_; }
+    int shot_op_key(const Op& o) const { return twins_.op_key(o); }
     bool shot_pan_lowered(GlFrameCmd& c, std::vector<GlPanTex>& tex);
     bool shot_pan_frame() const { return shot_pt_ >= 0; }
     void shot_gpu_force(int frames, int kind) { backend_.force(frames, kind); }
@@ -1079,7 +1089,7 @@ public:
     uint32_t shot_gpu_key(uint16_t layer) const
     {
         const GpuLayer* l = gpu_layer(layer);
-        return l ? gpu_key(layer, *l) : 0;
+        return l ? gpu_key((uint16_t)twins_.key(layer), *l) : 0;
     }
     uint32_t shot_peek_gen() const { return peek_gen_; }
     void shot_mark_miss()
@@ -1991,6 +2001,7 @@ private:
 #endif
     void prep_tick();
     void press_zoom_tick(int64_t spare);
+    void press_home_tick(bool clock, int64_t t0, int64_t budget);
     void press_start(int64_t now);
     void sheet_prepare(int item, int64_t now);
     void pull_prepare(int item, int64_t now);
@@ -2346,24 +2357,28 @@ private:
         App* app = nullptr;
         bool source(const Op& o, GlSrc& s) const override;
         GpuLayer* twin(uint16_t layer) override;
-        int role(uint16_t layer) const override;
-        uint16_t tag(uint16_t layer, int role) const override;
+        int key(uint16_t layer) const override;
+        int op_key(const Op& o) const override;
+        void evicted(uint16_t key) override;
         bool bad() const override { return app->gpu_bad_; }
     };
     struct MoveHooks : HomeHooks {
         using HomeHooks::HomeHooks;
         void bind(const Frame& f, Presenter& p) override { a.gpu_move_bind(f, p); }
         int warm(uint16_t* ids, int cap) override;
+        int land(uint16_t* keys, int cap) override;
         void after(Presenter& p, int64_t& budget) override;
     };
     GpuLayer* gpu_layer(uint16_t id);
     const GpuLayer* gpu_layer(uint16_t id) const;
+    GpuLayer* gpu_twin_key(int key);
+    int rest_keys(uint16_t* keys, int cap, Phase ph) const;
     int move_role(uint16_t id) const;
     void gpu_move_bind(const Frame& f, Presenter& p);
     bool gpu_land_skip(Presenter& p);
     bool move_source(const Op& o, GlSrc& s) const;
     bool home_source(const Op& o, uint16_t layer, GlSrc& s) const;
-    bool gpu_rects(Presenter& p, int role, GpuLayer& l, const MipView& v, const std::vector<Rect>& rs, int64_t& up);
+    bool gpu_rects(int role, GpuLayer& l, const MipView& v, const std::vector<Rect>& rs, int64_t& up);
     bool np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* cm, Surface twin, uint8_t* tm,
                   std::vector<Rect>& owed);
     uint32_t np_twin_stamp() const { return np_twin_gen_ << 4 | 4u << 1 | 1u; }
@@ -2409,26 +2424,23 @@ private:
     Frame home_base_;
     int page_focus(PageId id);
     Rect press_rows(PageId id, int row);
-    bool gpu_put_rects(Presenter& p, int role, GpuLayer& l, std::vector<Rect>& owed, int64_t& budget, bool both);
+    bool gpu_put_rects(int role, GpuLayer& l, std::vector<Rect>& owed, int64_t& budget, bool both);
     void gpu_prep_up(Presenter& p, int64_t budget);
     bool gpu_press_owed() const;
     void gpu_rest_words(Presenter& p, int64_t& budget);
     uint32_t twin_stamp() const { return leave_ver_ << 4 | 6u << 1; }
     uint32_t arrive_stamp(bool opaque) const { return content_ver_ << 4 | 1u << 1 | (opaque ? 1u : 0u); }
     bool gpu_paint(GpuLayer& l, int role, int w, int h);
-    GpuSlotSize gpu_size(int role) const
-    {
-        return role > 0 && role <= (int)gpu_sizes_.size() ? gpu_sizes_[(size_t)role - 1] : GpuSlotSize{};
-    }
+    GpuSlotSize gpu_size(int key) const { return backend_.shape(key); }
     void gpu_home_layers(const Frame& f, int64_t now, bool live);
     bool gpu_peek_fit();
     void gpu_peek_up();
     void gpu_glow_layer(int item, const TextStyle& st, int frac, bool live, int64_t now);
     void gpu_toast_layer(int64_t now);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);
-    bool gpu_fill(Presenter& p, int s, const MipView& v, int avail, int budget);
-    bool gpu_put(Presenter& p, int s, const MipView& v, const Rect* rs, int n, bool both);
-    bool gpu_flat(Presenter& p, int s, const MipView& v);
+    bool gpu_fill(int s, const MipView& v, int avail, int budget);
+    bool gpu_put(int s, const MipView& v, const Rect* rs, int n, bool both);
+    bool gpu_flat(int s, const MipView& v);
     struct MarkTex {
         std::vector<Pix> px;
         std::vector<uint8_t> m;
@@ -2440,7 +2452,7 @@ private:
     Rect gpu_hole(int level) const;
     bool mark_tex(MarkTex& mt);
     static int64_t mark_write(const MarkTex& mt, uint32_t* const* dst, int n, int stride);
-    bool gpu_mark(Presenter& p);
+    bool gpu_mark();
     int mark_shift() const;
     int gpu_avail(int s) const;
     int gpu_rest_rows(int s) const;
@@ -3129,6 +3141,11 @@ private:
     HeldRows edge_held_, edge_skip_;
     int64_t frame_ns_ = 0, period_ns_ = 16666667, press_row_ns_ = 0, prep_row_ns_ = 0, word_ns_ = 0;
     int press_zoom_ = -1;
+    int press_home_ = 0, press_home_item_ = -1;
+    PageId press_home_to_ = PageId::Hub;
+    int64_t press_home_at_ = 0, mask_ns_ = 0, open_ns_ = 0;
+    bool press_mask_ = false, press_home_on_ = true;
+    uint32_t press_steps_ = 0, press_takes_ = 0;
     bool press_words_ = true;
     int64_t press_zoom_at_ = 0;
     enum class PressFrom : uint8_t { None, Home, Page, Sheet, Pull, Edge };
@@ -3201,7 +3218,7 @@ private:
         bool from_home = false, to_home = false;
         int item = -1, leave = 0, arrive = 1, slice = 0, slices = 2;
         uint32_t seq = 0;
-        bool leave_owed = false, arrive_ok = false, arrive_owed = false, arrive_on = false;
+        bool leave_owed = false, arrive_ok = false, arrive_owed = false, arrive_on = false, taken = false;
         bool swapped = false, held = false, whole = false, glyphs = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
         int64_t swapped_at = -1, shown = -1, t0 = 0;
         std::string word, zoom, leave_word;
@@ -3352,10 +3369,8 @@ private:
 #endif
 #ifdef FD_BOARD_A105
     Presenter* gpu_p_ = nullptr;
-    GlPanTex gpu_tex_[5];
-    int gpu_rows_[5] = {};
     std::vector<std::pair<int, Rect>> gpu_focus_;
-    uint32_t gpu_ver_[6] = {};
+    uint32_t gpu_mark_up_ = 0;
     int64_t gpu_ahead_at_ = -1;
     bool gpu_ahead_due_ = false;
     bool gpu_bad_ = false, gpu_live_ = false, menu_master_ = true, shot_gpu_off_ = false, up_probe_on_ = false;
@@ -3371,9 +3386,8 @@ private:
     Rect gpu_mark_r_;
     uint32_t gpu_mark_ver_ = 0;
     bool gpu_mark_set_ = false;
-    std::vector<GpuSlotSize> gpu_sizes_;
     GpuLayer gpu_items_[2 * gl::kItems], gpu_glow_[2], gpu_ring_, gpu_toast_, gpu_peek_;
-    GpuLayer gpu_mv_[(int)gl::Roles - (int)gl::Glow1];
+    GpuLayer gpu_mv_[(int)gl::Keys - (int)gl::Glow1];
     LayerBuf leave_twin_, np_page_;
     PrepStamp np_page_stamp_, np_rest_key_;
     bool np_page_on_ = false, np_page_warm_ = false, np_rest_on_ = false;
@@ -3419,7 +3433,7 @@ private:
     bool toast_shown_ = false;
     int64_t gpu_lead_ = 0;
 #ifndef FD_ALSA
-    int64_t shot_pt_ = -1, part_put_ = 0;
+    int64_t shot_pt_ = -1;
     fx shot_t_ = 0;
     Frame gpu_fr_;
     bool shot_mark_miss_ = false;
@@ -3668,6 +3682,7 @@ private:
     int64_t ground_held_at_ = -1000000, ground_wait_ms_ = kAheadReadMs;
 #ifndef FD_ALSA
     bool cover_land_ = false;
+    std::function<void(const Frame&, const FrameSources&, bool)> shot_show_;
 #endif
     std::string bd_svc_artist_;
     int64_t bd_change_at_ = -1, bd_seen_at_ = -1, art_ask_ns_ = 0;

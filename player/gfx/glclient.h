@@ -34,7 +34,7 @@ struct GlConfig {
     uid_t uid = board::kGlId;
     gid_t gid = board::kGlId;
     bool drop = true, root_owned = true, debug = false, writer = false;
-    uint64_t as_bytes = kGlAsBytes;
+    uint64_t as_bytes = kGlAsBytes, nofile = kGlNofile;
     int sock_buf = (int)kGlSockNeed;
     int64_t init_ns = 2000000000, ack_ns = 500000000, late_ns = 12000000, hung_ns = 1500000000;
     int64_t reap_ns = 1000000000, quiet_ns = 35000000000, decay_ns = 3600000000000, init_reap_ns = 30000000000;

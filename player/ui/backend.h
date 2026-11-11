@@ -14,6 +14,8 @@ static_assert(board::kBackend == board::BackendKind::Cpu, "a board without FD_GL
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
+enum class Warm : uint8_t { Rest, Press, Move };
+
 struct FrameHooks {
     virtual ~FrameHooks() = default;
     virtual void cpu() {}
@@ -22,6 +24,7 @@ struct FrameHooks {
     virtual bool draw(const Frame&, Presenter&, int64_t, Rect&) { return false; }
     virtual void bind(const Frame&, Presenter&) {}
     virtual int warm(uint16_t*, int) { return 0; }
+    virtual int land(uint16_t*, int) { return 0; }
     virtual void after(Presenter&, int64_t&) {}
 };
 
@@ -36,6 +39,12 @@ struct ShowOpts {
 
 class CpuBackend {
 public:
+    static constexpr bool kWarm = false;
+    static constexpr bool kArtKeep = true;
+
+    static constexpr bool lands() { return false; }
+
+    static constexpr void warm(Warm, const uint16_t*, int) {}
     Frame& next() { return fr_[fi_ ^ 1]; }
     const Frame& next() const { return fr_[fi_ ^ 1]; }
     const Frame& base() const { return fr_[fi_]; }

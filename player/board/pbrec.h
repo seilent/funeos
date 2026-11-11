@@ -83,6 +83,7 @@ constexpr bool kWordResident = true;
 constexpr bool kWordColor = true;
 constexpr bool kWordNamed = true;
 constexpr bool kMoveMaskResident = true;
+constexpr bool kPressArriveHome = false;
 constexpr bool kTilePrewarm = false;
 constexpr bool kHasNav = false;
 constexpr bool kHasSize = true;

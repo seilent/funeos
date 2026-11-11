@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "../gfx/glclient.h"
 #include "../gfx/glpan.h"
 #include "../gfx/mip.h"
 #include "../gfx/pixel.h"
@@ -22,7 +23,7 @@ struct GpuLayer {
     MipView v;
     GlPanTex t;
     Rect at;
-    uint32_t ver = 0, gen = 0, stamp = 0;
+    uint32_t ver = 0, gen = 0, stamp = 0, serial = 0;
     int rows = 0, ox = 0, oy = 0, key = 0, gw = 0, gh = 0, flat = -1;
     double gx = 0, gy = 0;
     bool painted = false, owed = false, over = false, said = false;
@@ -32,14 +33,144 @@ struct GpuLayer {
     bool opaque = false, band = false;
 };
 
-inline uint32_t gpu_key(uint16_t id, const GpuLayer& l) { return id | l.gen << 16; }
+inline uint32_t gpu_key(uint16_t key, const GpuLayer& l) { return key | l.gen << 16; }
+
+enum GpuClass : int {
+    kClsScreen,
+    kClsPanel,
+    kClsQph,
+    kClsHalf,
+    kClsMark,
+    kClsItem,
+    kClsGlow,
+    kClsSub,
+    kClsWord,
+    kClsHead,
+    kClsPivot,
+    kClsPanRing,
+    kClsHomeRing,
+    kClsPeek,
+    kClsToast,
+    kClsNpRing,
+    kClsNpTicks,
+    kClsNpStatus,
+    kClsTile,
+    kClsPivRow,
+    kClsStrip0,
+    kClsStrip1,
+    kClsRowTail,
+    kGpuClasses
+};
+
+constexpr int kGpuProbeKey = gl::Keys + 1;
+constexpr int kGpuProbeBufs = 2;
+
+struct GpuKeyDef {
+    int cls = 0, bufs = 2;
+    bool resident = true;
+};
+
+constexpr GpuKeyDef gpu_key_def(int key)
+{
+    if (key >= gl::Item0 && key < gl::Item0 + 2 * gl::kItems)
+        return (key - gl::Item0) % 2 ? GpuKeyDef{kClsSub, 2} : GpuKeyDef{kClsItem, 1};
+    switch (key) {
+    case gl::QpL0:
+        return {kClsPanel, 2};
+    case gl::QpL1:
+        return {kClsQph, 2};
+    case gl::MenuL0:
+    case gl::MvB0:
+    case gl::MvB1:
+    case kGpuProbeKey:
+        return {kClsScreen, 2};
+    case gl::Np:
+    case gl::Under:
+        return {kClsScreen, 1};
+    case gl::MenuL1:
+        return {kClsHalf, 2};
+    case gl::PanRing:
+        return {kClsPanRing, 2};
+    case gl::Mark:
+        return {kClsMark, 2};
+    case gl::HomeRing:
+        return {kClsHomeRing, 2};
+    case gl::Peek:
+        return {kClsPeek, 2};
+    case gl::Toast:
+        return {kClsToast, 2};
+    case gl::Glow0:
+    case gl::Glow1:
+        return {kClsGlow, 2};
+    case gl::NpRing:
+        return {kClsNpRing, 2};
+    case gl::NpTicks:
+        return {kClsNpTicks, 2};
+    case gl::NpStatus:
+        return {kClsNpStatus, 2};
+    case gl::Tile:
+        return {kClsTile, 2};
+    case gl::WordA:
+    case gl::WordB:
+        return {kClsWord, 2};
+    case gl::HeadA:
+    case gl::HeadL:
+        return {kClsHead, 2};
+    case gl::PivA:
+    case gl::PivL:
+        return {kClsPivot, 2};
+    case gl::PivRow:
+        return {kClsPivRow, 2};
+    case gl::Strip0:
+        return {kClsStrip0, 2};
+    case gl::Strip1:
+        return {kClsStrip1, 2};
+    case gl::RowTail:
+        return {kClsRowTail, 2};
+    }
+    return {-1, 0, false};
+}
+
+constexpr int gpu_class_need(int cls)
+{
+    int n = 0;
+    for (int k = 1; k <= gl::Keys; k++)
+        n += gpu_key_def(k).cls == cls && gpu_key_def(k).resident ? gpu_key_def(k).bufs : 0;
+    return n;
+}
+
+constexpr bool gpu_counts_hold()
+{
+    for (int c = 0; c < kGpuClasses; c++)
+        if (board::kGpuCounts[c] < gpu_class_need(c))
+            return false;
+    return true;
+}
+
+constexpr int gpu_pool_bufs()
+{
+    int n = 0;
+    for (int c : board::kGpuCounts)
+        n += c;
+    return n;
+}
+
+constexpr int kGlFdBase = 5, kGlFdPerImage = 0;
+
+static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] == kGpuClasses, "a count per pool class");
+static_assert(gpu_counts_hold(), "every class holds the buffers of its resident keys");
+static_assert(kGlFdBase + 2 + kGlFdPerImage * (3 + gpu_pool_bufs() + kGpuProbeBufs) <= (int)kGlNofile,
+              "the helper's fds for the targets and the pool fit its NOFILE");
+static_assert(3 + gpu_pool_bufs() + kGpuProbeBufs + (int)kGlInFlight <= (int)kGlSockBurst,
+              "the import burst and the frames in flight fit the socket buffers");
 
 struct GlTwins {
     virtual ~GlTwins() = default;
     virtual bool source(const Op& o, GlSrc& s) const = 0;
     virtual GpuLayer* twin(uint16_t layer) = 0;
-    virtual int role(uint16_t layer) const = 0;
-    virtual uint16_t tag(uint16_t layer, int role) const = 0;
+    virtual int key(uint16_t layer) const = 0;
+    virtual int op_key(const Op& o) const = 0;
+    virtual void evicted(uint16_t key) = 0;
     virtual bool bad() const = 0;
 };
 
@@ -63,10 +194,25 @@ struct GlHeld {
 
 class GlBackend {
 public:
+    static constexpr bool kWarm = true;
+    static constexpr bool kArtKeep = false;
+
+    GlBackend() = default;
+    GlBackend(const GlBackend&) = delete;
+    GlBackend& operator=(const GlBackend&) = delete;
+    ~GlBackend();
     Frame& next() { return cpu_.next(); }
     const Frame& next() const { return cpu_.next(); }
     const Frame& base() const { return cpu_.base(); }
-    void attach(Presenter* p, GlTwins* t, const std::vector<GpuSlotSize>* sizes);
+    void set_twins(GlTwins& t)
+    {
+        twins_ = &t;
+        src_.twins = &t;
+        src_.gl = this;
+    }
+    void attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>& classes, uint32_t evict = 0);
+    void detach();
+    void buffers_lost();
     Shown show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
     Rect cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h)
     {
@@ -82,8 +228,34 @@ public:
     int parts(const Rect*& r) const { return cpu_.parts(r); }
     void uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget, FrameHooks& h);
     GlLowered lower(const Frame& f, const FrameSources& src, GlFrameCmd& c);
-    bool upload(Presenter& p, int role, uint16_t id, GpuLayer& l, int64_t& budget, bool both = false);
-    void fit(GpuLayer& l, int role);
+    bool upload(int key, GpuLayer& l, int64_t& budget, bool both = false);
+    void fit(GpuLayer& l, int key);
+    GpuSlotSize shape(int key) const;
+    bool up();
+    bool write(int key, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band = false);
+    void wrote(int key, Rect dirty, bool whole, int64_t bytes = 0, const Rect* paid = nullptr);
+    void ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed, uint32_t layer,
+                  uint32_t version);
+    const uint8_t* ink(int key, int& bins) const;
+    const uint32_t* now(int key, int* stride, bool other = false, Rect* owed = nullptr,
+                        uint32_t* version = nullptr) const;
+    bool held(int key, uint32_t layer, uint32_t version) const;
+    bool whole(int key, uint32_t layer) const;
+    int rows(int key, uint32_t layer, uint32_t version) const;
+    bool bound(int key) const { return open_ && table_.bound(key); }
+    int buf_key(uint32_t id) const;
+    void warm(Warm owner, const uint16_t* keys, int n);
+    GpuStats stats() const;
+    bool pan_fill(int s, const MipView& v, int avail, int budget, Rect hole);
+    bool pan_put(int s, const MipView& v, const Rect* rs, int n, bool both, Rect hole);
+    bool pan_flat(int s, const MipView& v);
+    int pan_rows(int s) const { return pan_rows_[s]; }
+    uint32_t pan_version(int s) const { return pan_ver_[s]; }
+    const GlPanTex& pan_tex(int s) const { return pan_tex_[s]; }
+    void pan_stale(int s) { pan_rows_[s] = 0; }
+    bool pan_bad() const { return pan_bad_; }
+    int64_t pan_part_put() const { return part_put_; }
+    void pan_part_put_reset() { part_put_ = 0; }
     enum class Spend { Other, Ahead, Prep };
     void set_tick_budget(int64_t bytes) { tick_ = bytes; }
     void spend(int64_t bytes, Spend kind = Spend::Other)
@@ -111,6 +283,21 @@ public:
         force_kind_ = kind;
     }
     void set_cut(int cuts) { cut_ = cuts; }
+    bool buf(uint32_t id, uint32_t& layer, uint32_t& version) const;
+    void pan_shot(int s, const GlPanTex& t)
+    {
+        pan_tex_[s] = t;
+        pan_rows_[s] = t.h;
+    }
+    uint32_t key_serial(int key) const { return key > 0 && key < (int)recs_.size() ? recs_[(size_t)key].serial : 0; }
+    uint32_t serial_misses() const { return serial_misses_; }
+    uint32_t evictions() const { return evictions_; }
+    uint32_t resampled() const { return resampled_; }
+    uint32_t last_post() const { return posted_seq_; }
+    bool posted_has(int key) const;
+    bool warm_has(int key) const;
+    void shot_evict(int key);
+    void shot_frame() { frame_++; }
 #endif
     bool due() const { return due_; }
     GpuPath path() const { return run_.path; }
@@ -129,7 +316,7 @@ public:
     }
 
 private:
-    enum class Try : uint8_t { Ok, Stale, Hold, Cap, Paint, Slot, Gone, Moved };
+    enum class Try : uint8_t { Ok, Stale, Hold, Cap, Paint, Slot, Gone, Moved, Direct, Pool };
     struct Run {
         const char* label = "";
         int phase = -1;
@@ -144,19 +331,42 @@ private:
     };
     struct Src : GlSources {
         const GlTwins* twins = nullptr;
-        bool source(const Op& o, GlSrc& s) const override { return twins->source(o, s); }
+        GlBackend* gl = nullptr;
+        bool source(const Op& o, GlSrc& s) const override;
+    };
+    struct KeyRec {
+        uint32_t serial = 0, used = 0;
+        int n = 0, buf[2] = {-1, -1};
     };
     Try attempt(Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, const ShowOpts& o, GlStale& stale);
     Shown run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
     bool probe_none(const Frame& f, Presenter& p, uint32_t epoch);
     void count(Try r);
     void say_cpu(const Frame& f, Try t, const GlStale* stale = nullptr);
-    GpuSlotSize size(int role) const;
+    bool open();
+    bool resident(int key) const;
+    bool bind(int key, int tiers);
+    void evict(int key);
+    bool keep(int key) const;
+    void collect(const Frame& f, const FrameSources& src);
 
     CpuBackend cpu_;
     Presenter* p_ = nullptr;
     GlTwins* twins_ = nullptr;
-    const std::vector<GpuSlotSize>* sizes_ = nullptr;
+    std::vector<GpuSlotSize> classes_;
+    uint32_t evict_ = 0;
+    bool open_ = false, pool_fail_ = false;
+    SlotTable table_;
+    std::vector<SlotBuf> pool_;
+    std::vector<int> pool_cls_, owner_;
+    std::vector<KeyRec> recs_;
+    std::vector<uint16_t> cur_, posted_, warm_[3];
+    uint32_t posted_seq_ = 0, frame_ = 0;
+    GlPanTex pan_tex_[5];
+    int pan_rows_[5] = {};
+    uint32_t pan_ver_[5] = {};
+    bool pan_bad_ = false;
+    int64_t part_put_ = 0, put_owed_ = 0;
     Src src_;
     Run run_;
     GpuPaths paths_;
@@ -171,9 +381,12 @@ private:
     GlMiss miss_;
     uint8_t why_ = 0;
     GlHeld held_;
+    uint32_t serial_misses_ = 0, evictions_ = 0, resampled_ = 0;
 #ifndef FD_ALSA
     int force_ = 0, force_kind_ = 0;
 #endif
 };
+
+static_assert(!GlBackend::kWarm || board::kMoveMaskResident, "the press paint writes content_ with its resident mask");
 
 }

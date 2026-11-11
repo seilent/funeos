@@ -377,7 +377,7 @@ struct GpuStats {
     bool up = false, gone = false;
     uint32_t frames = 0, flips = 0, drops = 0, skips = 0, late = 0, hung = 0, exits = 0, retries = 0, caps = 0;
     uint64_t upload = 0;
-    uint32_t mixed = 0;
+    uint32_t mixed = 0, guard = 0;
     int fences = 0, ready = 0;
 };
 
@@ -396,8 +396,14 @@ struct SlotDamage {
 
 class SlotTable {
 public:
-    void open(const std::vector<GpuSlotSize>& sizes, const std::vector<SlotBuf>& bufs);
+    void open(const std::vector<int>& slot_bufs);
+    void assign(int slot, const SlotBuf* b, int n);
+    void release(int slot);
     void clear() { slots_.clear(); }
+    int slots() const { return (int)slots_.size(); }
+    int bufs(int slot) const { return slot < 1 || slot > (int)slots_.size() ? 0 : slots_[slot - 1].n; }
+    bool bound(int slot) const { return slot >= 1 && slot <= (int)slots_.size() && slots_[slot - 1].on; }
+    bool sampled(int slot, uint32_t done) const;
     bool write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
                const SlotDamage* d = nullptr);
     void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid);
@@ -414,6 +420,7 @@ public:
 #endif
     uint32_t skips() const { return skips_; }
     uint64_t upload() const { return upload_; }
+    uint32_t guard_misses() const { return guard_; }
 
 private:
     struct Rec : SlotBuf {
@@ -426,14 +433,15 @@ private:
     struct Slot {
         Rec b[2];
         int n = 2, cur = -1, writing = -1, band = -1;
-        bool both = false;
+        bool both = false, on = false;
         uint32_t wlayer = 0, wversion = 0;
         Rect wbase[2];
     };
 
     std::vector<Slot> slots_;
+    std::vector<uint32_t> last_;
     Rec* used_[kGlMaxDraws][kGlSrcs] = {};
-    uint32_t skips_ = 0;
+    uint32_t skips_ = 0, guard_ = 0;
     uint64_t upload_ = 0;
 };
 
@@ -517,32 +525,26 @@ public:
     void flush();
     void stop();
 
-    void gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& slots, bool nogpu, bool depth2 = false);
+    void gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& classes, bool nogpu, bool depth2 = false);
+    std::vector<SlotBuf> gpu_pool(std::vector<int>* cls = nullptr) const;
+    void gpu_attach(SlotTable* t);
+    void gpu_detach();
     void gpu_depth(int d);
     int64_t gpu_due(int64_t now) const;
     bool gpu_up() const { return gpu_up_.load(); }
     bool gpu_off() const;
     bool gpu_after() const;
-    bool gpu_write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band = false);
-    void gpu_wrote(int slot, Rect dirty, bool whole, int64_t bytes = 0, const Rect* paid = nullptr);
-    const uint32_t* gpu_layer_now(int slot, int* stride, bool other = false, Rect* owed = nullptr,
-                                  uint32_t* version = nullptr) const;
     void gpu_files();
     void gpu_retry(int64_t now, bool idle);
     int64_t gpu_retry_at(bool idle) const;
-    GpuPost gpu_present(const GlFrameCmd& cmd);
-    bool gpu_held(int slot, uint32_t layer, uint32_t version) const;
-    bool gpu_whole(int slot, uint32_t layer) const;
-    int gpu_rows(int slot, uint32_t layer, uint32_t version) const;
+    GpuPost gpu_present(const GlFrameCmd& cmd, uint32_t& seq);
     uint32_t gpu_posted_seq() const;
     GpuLand gpu_land(uint32_t seq) const;
     uint32_t gpu_lost_gen() const { return lost_gen_.load(std::memory_order_acquire); }
     uint32_t gpu_done_seq() const { return gdone_.load(std::memory_order_acquire); }
-    SlotTable& gpu_table() { return slots_; }
 #ifndef FD_ALSA
     void gpu_keep_posted(bool on) { keep_posted_ = on; }
     bool gpu_posted(GlFrameCmd& out) const;
-    bool gpu_buf(uint32_t id, uint32_t& layer, uint32_t& version) const;
 #endif
     GpuStats gpu_stats() const;
     int gpu_fails() const { return gl_ ? gl_->fail_count() : 0; }
@@ -562,10 +564,6 @@ private:
         bool opaque = false;
     };
     enum class GState { Free, Gpu, Ready, Flipping, Shown };
-    struct PoolSlot {
-        Buf b[2];
-        int n = 2;
-    };
 
     bool drm_attach(const std::string& spec, int fd, DrmIoctl io, DrmMap map, bool own);
     bool drm_setup();
@@ -626,8 +624,9 @@ private:
     int64_t vbl_ns_ = 0;
     Rect thist_[8];
     int64_t gpost_[3] = {}, gready_[3] = {}, flip_gpu_ns_ = -1, flip_ready_ns_ = -1, flip_post_ns_ = -1;
-    std::vector<PoolSlot> pool_;
-    SlotTable slots_;
+    std::vector<Buf> pool_;
+    std::vector<int> pool_cls_;
+    SlotTable* table_ = nullptr;
     std::vector<uint32_t> dropped_;
     std::atomic<uint32_t> gdone_{0};
     std::unique_ptr<GlClient> gl_;
@@ -684,6 +683,9 @@ constexpr bool kGpuSet =
     std::is_same_v<decltype(std::declval<P&>().gpu_open(std::declval<const GlConfig&>(),
                                                         std::declval<const std::vector<GpuSlotSize>&>(), true, true)),
                    void> &&
+    std::is_same_v<decltype(std::declval<const P&>().gpu_pool(nullptr)), std::vector<SlotBuf>> &&
+    std::is_same_v<decltype(std::declval<P&>().gpu_attach(nullptr)), void> &&
+    std::is_same_v<decltype(std::declval<P&>().gpu_detach()), void> &&
     std::is_same_v<decltype(std::declval<P&>().gpu_depth(0)), void> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_due(int64_t{})), int64_t> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_up()), bool> &&
@@ -692,7 +694,9 @@ constexpr bool kGpuSet =
     std::is_same_v<decltype(std::declval<P&>().gpu_files()), void> &&
     std::is_same_v<decltype(std::declval<P&>().gpu_retry(int64_t{}, true)), void> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_retry_at(true)), int64_t> &&
-    std::is_same_v<decltype(std::declval<P&>().gpu_present(std::declval<const GlFrameCmd&>())), GpuPost> &&
+    std::is_same_v<decltype(std::declval<P&>().gpu_present(std::declval<const GlFrameCmd&>(),
+                                                           std::declval<uint32_t&>())),
+                   GpuPost> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_posted_seq()), uint32_t> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_land(uint32_t{})), GpuLand> &&
     std::is_same_v<decltype(std::declval<const P&>().gpu_lost_gen()), uint32_t> &&

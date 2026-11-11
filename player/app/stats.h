@@ -41,7 +41,18 @@ enum : uint8_t {
     kRecFault = 128,
 };
 
-enum : uint8_t { kWhyNone, kWhyCap, kWhyPaint, kWhySlot, kWhyLost, kWhyPath, kWhys, kWhyBegin50 = 128 };
+enum : uint8_t {
+    kWhyNone,
+    kWhyCap,
+    kWhyPaint,
+    kWhySlot,
+    kWhyLost,
+    kWhyPath,
+    kWhyDirect,
+    kWhyPool,
+    kWhys,
+    kWhyBegin50 = 128
+};
 
 constexpr uint8_t kWhyMask = 7, kWhyMoveShift = 3, kWhyMoveMask = 0x78;
 
@@ -83,7 +94,7 @@ struct FrameRun {
     int64_t last_add, last_end, begin_us;
     uint32_t work_max, iv_max, w_max, late, late20, late_run, late_now, idle, idle_max, last_idle;
     uint32_t held, hold_run, hold_now, gpuf, cpuf, to_cpu, to_gpu, stale, mixed, shift, fault, begin50, arrivemiss;
-    uint32_t leave_max;
+    uint32_t leave_max, warmmiss;
     uint32_t why[kWhys];
     uint32_t bins[3][kBins];
     uint32_t shown_n, shown_drop, shown_last;
@@ -280,7 +291,7 @@ struct FrameRing {
     }
 
     void take(FrameRun& r, const FrameRec& f, uint32_t t, uint32_t period_us, uint8_t flags, bool held,
-              uint32_t misses, uint32_t leave_us)
+              uint32_t misses, uint32_t leave_us, uint32_t warmmiss)
     {
         r.n++;
         r.last_tick = t;
@@ -305,6 +316,7 @@ struct FrameRing {
         r.fault += (flags & kRecFault) != 0;
         r.arrivemiss += misses;
         r.leave_max = std::max(r.leave_max, leave_us);
+        r.warmmiss += warmmiss;
     }
 
     FrameRun* motion_of(const Seq& e)
@@ -316,7 +328,8 @@ struct FrameRing {
     }
 
     void frame(const char* k, int64_t t0, int64_t t1, uint32_t from, uint32_t to, bool later, uint32_t period_us,
-               uint8_t flags, uint8_t why, uint32_t misses = 0, uint32_t leave_us = 0, uint8_t motion = kMoveNone)
+               uint8_t flags, uint8_t why, uint32_t misses = 0, uint32_t leave_us = 0, uint8_t motion = kMoveNone,
+               uint32_t warmmiss = 0)
     {
         start();
         int id = intern(k);
@@ -356,9 +369,9 @@ struct FrameRing {
         f.flags = (uint8_t)(flags | (held ? (int)kRecHeld : 0));
         f.why = (uint8_t)((reason < kWhys ? reason : 0) | (why & kWhyBegin50) |
                           (mv ? (motion << kWhyMoveShift) & kWhyMoveMask : 0));
-        take(r, f, t, period_us, flags, held, misses, leave_us);
+        take(r, f, t, period_us, flags, held, misses, leave_us, warmmiss);
         if (mv)
-            take(*mv, f, t, period_us, flags, held, misses, leave_us);
+            take(*mv, f, t, period_us, flags, held, misses, leave_us, warmmiss);
         if (held && !was_held) {
             wait_run = cur;
             wait_gen = r.gen;
@@ -514,10 +527,11 @@ struct FrameRing {
             snprintf(bg, sizeof bg, "-");
         int a = snprintf(b + k, n - (size_t)k,
                          ", gpuf %u, cpuf %u (cap %u, paint %u, slot %u, lost %u, path %u), held %u, hold run %u, to "
-                         "cpu %u, to gpu %u, stale %u, mixed %u, fault %u, begin %s ms, begin50 %u, arrivemiss %u",
+                         "cpu %u, to gpu %u, stale %u, mixed %u, fault %u, begin %s ms, begin50 %u, arrivemiss %u, "
+                         "direct %u, pool %u, warmmiss %u",
                          r.gpuf, r.cpuf, r.why[kWhyCap], r.why[kWhyPaint], r.why[kWhySlot], r.why[kWhyLost],
                          r.why[kWhyPath], r.held, r.hold_run, r.to_cpu, r.to_gpu, r.stale, r.mixed, r.fault, bg,
-                         r.begin50, r.arrivemiss);
+                         r.begin50, r.arrivemiss, r.why[kWhyDirect], r.why[kWhyPool], r.warmmiss);
         k += a < 0 ? 0 : (size_t)a >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : a;
 #else
         (void)bg;
@@ -619,7 +633,7 @@ struct PhaseStats {
 #ifdef FD_BOARD_A105
     std::vector<int> gpu_us, ready_us, begin_us, flip_us;
     int skips = 0, gpuf = 0, cpuf = 0, cap = 0, paint = 0, slot = 0, lostf = 0, path = 0, hold = 0, stale = 0, mixed = 0;
-    int npstale = 0, npwarm = 0;
+    int npstale = 0, npwarm = 0, direct = 0, pool = 0, warmmiss = 0;
     int64_t upload = 0, npdelta = 0;
     bool lost = false;
 #endif
@@ -653,6 +667,7 @@ struct Stats {
     FrameRing ring;
     uint32_t shifts_seen = 0, misses_seen = 0;
     uint8_t tick_flags = 0, tick_why = 0;
+    uint32_t tick_warmmiss = 0;
 
     ~Stats()
     {
@@ -801,10 +816,12 @@ struct Stats {
         uint32_t missed = misses - misses_seen;
         shifts_seen = shifts;
         misses_seen = misses;
+        uint32_t warm = tick_warmmiss;
         tick_flags = tick_why = 0;
+        tick_warmmiss = 0;
         idled = false;
         if (log_info_on())
-            ring.frame(k.c_str(), t0, t1, from, to, later, period_us, flags, why, missed, leave_us, motion);
+            ring.frame(k.c_str(), t0, t1, from, to, later, period_us, flags, why, missed, leave_us, motion, warm);
     }
 
     bool owed() const { return !idled && active(); }
@@ -870,18 +887,24 @@ struct Stats {
                 s.npdelta += (int64_t)(uint32_t)(a.npdelta - paths_last.npdelta);
                 s.npstale += (int)(a.npstale - paths_last.npstale);
                 s.npwarm += (int)(a.npwarm - paths_last.npwarm);
+                s.direct += (int)(a.direct - paths_last.direct);
+                s.pool += (int)(a.pool - paths_last.pool);
+                s.warmmiss += (int)(a.warmmiss - paths_last.warmmiss);
                 s.lost = s.lost || fault;
             }
             s.cpuf += cpu;
         }
         if (fails_last >= 0) {
             uint32_t caps = (g.caps - gl_last.caps) + (a.cap - paths_last.cap);
-            tick_why = caps                         ? kWhyCap
-                       : a.paint != paths_last.paint ? kWhyPaint
-                       : a.slot != paths_last.slot   ? kWhySlot
-                       : a.lost != paths_last.lost   ? kWhyLost
-                       : a.path != paths_last.path   ? kWhyPath
-                                                     : kWhyNone;
+            tick_why = caps                           ? kWhyCap
+                       : a.paint != paths_last.paint   ? kWhyPaint
+                       : a.direct != paths_last.direct ? kWhyDirect
+                       : a.pool != paths_last.pool     ? kWhyPool
+                       : a.slot != paths_last.slot     ? kWhySlot
+                       : a.lost != paths_last.lost     ? kWhyLost
+                       : a.path != paths_last.path     ? kWhyPath
+                                                       : kWhyNone;
+            tick_warmmiss += a.warmmiss - paths_last.warmmiss;
             if (a.begin50 != paths_last.begin50)
                 tick_why = (uint8_t)(tick_why | kWhyBegin50);
             tick_flags = (uint8_t)((g.frames != gl_last.frames ? (int)kRecGpu : 0) | (cpu ? (int)kRecCpu : 0) |
@@ -910,7 +933,8 @@ struct Stats {
                ", stale " + std::to_string(s.stale) + ", mixed " + std::to_string(s.mixed) + ", upload " +
                std::to_string((s.upload + 512) / 1024) + " kB, npdelta " + std::to_string((s.npdelta + 512) / 1024) +
                " kB, npstale " + std::to_string(s.npstale) + ", npwarm " + std::to_string(s.npwarm) +
-               (s.lost ? ", lost" : "");
+               (s.lost ? ", lost" : "") + ", direct " + std::to_string(s.direct) + ", pool " + std::to_string(s.pool) +
+               ", warmmiss " + std::to_string(s.warmmiss);
     }
 #endif
 

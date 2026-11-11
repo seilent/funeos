@@ -2,8 +2,10 @@
 #include <cstdint>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 #include "../board/board.h"
+#include "../core/event.h"
 
 namespace fd {
 
@@ -35,5 +37,53 @@ struct NoBoost {
 };
 
 using Boost = std::conditional_t<board::kCpuBoost, CpuBoost, NoBoost>;
+
+inline bool boost_starts(const Event& e)
+{
+    if (e.src == Src::Avrcp)
+        return false;
+    switch (e.kind) {
+    case Ev::TouchDown:
+    case Ev::TouchUp:
+    case Ev::SelectDown:
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+    case Ev::KnobSelect:
+    case Ev::KnobDouble:
+    case Ev::Prev:
+    case Ev::PrevHold:
+    case Ev::Play:
+    case Ev::PlayHold:
+    case Ev::PlayHoldLong:
+    case Ev::PlayDouble:
+    case Ev::Next:
+    case Ev::NextHold:
+    case Ev::RemoteRew:
+    case Ev::RemoteFf:
+    case Ev::VolUp:
+    case Ev::VolDown:
+    case Ev::VolUpHold:
+    case Ev::VolDownHold:
+    case Ev::PowerTap:
+    case Ev::PowerHold:
+    case Ev::PowerDouble:
+    case Ev::PowerHoldShort:
+    case Ev::PivotPrev:
+    case Ev::PivotNext:
+        return true;
+    default:
+        return false;
+    }
+}
+
+template <class B> bool boost_input(B& boost, const std::vector<Event>& evs, int64_t now_ms)
+{
+    for (const Event& e : evs)
+        if (boost_starts(e)) {
+            boost.tick(now_ms, true);
+            return true;
+        }
+    return false;
+}
 
 }

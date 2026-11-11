@@ -10299,6 +10299,8 @@ int main(int argc, char** argv)
                     persist.write(dst + "/" + f.first, std::move(f.second));
         }
 #endif
+        if constexpr (board::kBoostMovesOnly)
+            boost_input(boost, evs, nms);
         for (const Event& e : evs) {
             if (e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
                 app.media_key(e, nms);

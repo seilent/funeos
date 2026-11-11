@@ -257,6 +257,11 @@ build() {
         list+=("$cc|$opusfile/src/$s.c|$obj/opusfile/$s.o|-w -DOP_FIXED_POINT -DOP_DISABLE_FLOAT_API -DOP_DISABLE_HTTP -DOP_HAVE_LRINTF -I$opusfile/include -I$opus/include $ogginc")
     done
     local inc="-I$here/src -I$cache/inc -I$demac -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
+    local fadef="-DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8" faf
+    read -r -a faf <<<"$fadef $inc"
+    printf '%s\n' "${faf[@]}" > "$out/$target/fa.flags.tmp"
+    cmp -s "$out/$target/fa.flags.tmp" "$out/$target/fa.flags" 2>/dev/null && rm "$out/$target/fa.flags.tmp" ||
+        mv "$out/$target/fa.flags.tmp" "$out/$target/fa.flags"
     for s in "${fa_srcs[@]}"; do
         local x=""
         [[ $s == output || $s == pipesink || $s == resample || $s == ratestage || $s == xfeed || $s == width || $s == tube ||
@@ -264,7 +269,7 @@ build() {
             x="-fno-exceptions -fno-rtti"
         [[ $s == tube ]] && x+=" -I$out/gen"
         [[ $s == eq || $s == eqfit ]] && x=-fno-exceptions
-        list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 $x -Wextra -Wno-unused-parameter -DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8 $inc")
+        list+=("$cxx|$here/src/$s.cpp|$obj/fa/$s.o|-std=c++17 $x -Wextra -Wno-unused-parameter $fadef $inc")
     done
     local supp=
     [[ $target == asan ]] && supp="-DFD_UBSAN_SUPP=\"$here/tests/ubsan.supp\""

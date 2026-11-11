@@ -1,7 +1,24 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-(($# >= 2)) || { echo "usage: generic.sh PLAYER_DIR OUT_DIR [-I DIR ...]" >&2; exit 2; }
+usage="usage: generic.sh [--set generic|engine] [--gen FILE] PLAYER_DIR OUT_DIR [-I DIR ...]"
+sel=generic genf=
+while (($#)) && [[ $1 == --* ]]; do
+    case $1 in
+        --set) (($# >= 2)) || { echo "$usage" >&2; exit 2; }
+            sel=$2; shift 2 ;;
+        --gen) (($# >= 2)) || { echo "$usage" >&2; exit 2; }
+            genf=$2; shift 2 ;;
+        *) echo "generic.sh: $1, want --set or --gen" >&2; exit 2 ;;
+    esac
+done
+(($# >= 2)) || { echo "$usage" >&2; exit 2; }
+case $sel in
+    generic) lst=generic.txt main=tools/generic.cpp extra=(gfx/present.h) refs=() gens=() ;;
+    engine) lst=engine.txt main=tools/engine.cpp extra=() refs=(board/v1.h) gens=(tube_tables.h) ;;
+    *) echo "generic.sh: --set $sel, want generic or engine" >&2; exit 2 ;;
+esac
+hooks=(board/board.h ui/tokens.h)
 
 norm() {
     local p=$1 part parts out=()
@@ -23,6 +40,7 @@ top=$n
 norm "$2"
 gen=$n
 shift 2
+[[ -z $genf ]] || { norm "$genf"; genf=$n; }
 inc=()
 while (($#)); do
     case $1 in
@@ -32,7 +50,7 @@ while (($#)); do
         *) echo "generic.sh: $1, want -I DIR" >&2; exit 2 ;;
     esac
 done
-[[ -f $top/generic.txt ]] || { echo "generic.sh: no $top/generic.txt" >&2; exit 2; }
+[[ -f $top/$lst ]] || { echo "generic.sh: no $top/$lst" >&2; exit 2; }
 
 rel() {
     if [[ $1 == "$gen"/* ]]; then
@@ -45,7 +63,7 @@ rel() {
     fi
 }
 
-declare -A ok
+declare -A ok hook ref
 list=()
 fail=0
 while IFS= read -r f || [[ -n $f ]]; do
@@ -53,13 +71,18 @@ while IFS= read -r f || [[ -n $f ]]; do
     list+=("$f")
     ok[$f]=1
     [[ -f $top/$f ]] || { echo "generic.sh: $f is listed but missing" >&2; fail=1; }
-done < "$top/generic.txt"
-ok[board/board.h]=1
-ok[ui/tokens.h]=1
+done < "$top/$lst"
+for f in "${hooks[@]}"; do
+    ok[$f]=1
+    hook[$f]=1
+done
+for f in "${refs[@]}"; do
+    ref[$f]=1
+done
 
 re='^[[:space:]]*#[[:space:]]*include[[:space:]]*([<"])([^>"]+)[>"]'
 for f in "${list[@]}"; do
-    [[ -f $top/$f ]] || continue
+    [[ -f $top/$f && -z ${hook[$f]:-} && $f =~ \.(h|c|cpp)$ ]] || continue
     dir=$top
     [[ $f == */* ]] && dir=$top/${f%/*}
     while IFS=: read -r no line; do
@@ -78,25 +101,31 @@ for f in "${list[@]}"; do
             [[ $kind == '"' ]] && { echo "generic.sh: $f:$no includes $name" >&2; fail=1; }
             continue
         fi
+        if ((${#gens[@]})) && [[ " ${gens[*]} " == *" ${hit##*/} "* ]]; then
+            [[ $hit == "$genf" ]] || { echo "generic.sh: $f:$no includes $hit, not the --gen file" >&2; fail=1; }
+            continue
+        fi
         rel "$hit" || continue
         [[ -n ${ok[$r]:-} ]] || { echo "generic.sh: $f:$no includes $r" >&2; fail=1; }
     done < <(grep -n -E '^[[:space:]]*#[[:space:]]*include' "$top/$f" || true)
 done
 
-[[ -f $top/tools/generic.cpp ]] || { echo "generic.sh: no tools/generic.cpp" >&2; exit 1; }
+[[ -f $top/$main ]] || { echo "generic.sh: no $main" >&2; exit 1; }
 declare -A want got
 for f in "${list[@]}"; do
-    [[ $f == *.h ]] && want[$f]=1
+    [[ $f == *.h && -z ${hook[$f]:-} && -z ${ref[$f]:-} ]] && want[$f]=1
 done
-want[gfx/present.h]=1
+for f in "${extra[@]}"; do
+    want[$f]=1
+done
 while IFS= read -r line || [[ -n $line ]]; do
     [[ $line =~ $re && ${BASH_REMATCH[1]} == '"' ]] || continue
-    norm "$top/tools/${BASH_REMATCH[2]}"
+    norm "$top/${main%/*}/${BASH_REMATCH[2]}"
     rel "$n" || r=${BASH_REMATCH[2]}
     got[$r]=1
-    [[ -n ${want[$r]:-} ]] || { echo "generic.sh: tools/generic.cpp includes $r" >&2; fail=1; }
-done < "$top/tools/generic.cpp"
-for f in "${list[@]}" gfx/present.h; do
-    [[ -z ${want[$f]:-} || -n ${got[$f]:-} ]] || { echo "generic.sh: tools/generic.cpp misses $f" >&2; fail=1; }
+    [[ -n ${want[$r]:-} ]] || { echo "generic.sh: $main includes $r" >&2; fail=1; }
+done < "$top/$main"
+for f in "${list[@]}" "${extra[@]}"; do
+    [[ -z ${want[$f]:-} || -n ${got[$f]:-} ]] || { echo "generic.sh: $main misses $f" >&2; fail=1; }
 done
 exit "$fail"

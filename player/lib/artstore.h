@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "arena.h"
+#include "artkeys.h"
 #include "render.h"
 #include "section.h"
 
@@ -19,10 +20,6 @@ constexpr size_t kArtMetaBytes = 256, kIndexCap = 4u << 20, kIndexEntries = 6553
 constexpr uint8_t kOriginLibrary = 1, kOriginPhone = 2;
 constexpr uint32_t kSrcMaxBytes = 4u << 20;
 constexpr int64_t kTouchFrom = 1735689600;
-
-struct ArtistKeys {
-    std::vector<uint64_t> keep, old, left;
-};
 
 enum class PushCode : uint8_t { Ok, Crc, TooBig, BadValue, NoSpace, Busy, WriteError, Refused, NotFound };
 

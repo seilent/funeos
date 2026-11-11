@@ -538,6 +538,7 @@ audio() {
             { tail -n 20 "$out/audio-$target.log" >&2; exit 1; }
     fi
     [[ $target == all ]] && return
+    afl=$aout/$target/fa.flags
     aobjs=()
     for s in eq eqfit source decoder dec_dr dec_mp3 dec_mp4 dec_adts dec_caf dec_ogg dec_ape dec_dsd alac mp4 caf engine output queue session state \
         jack resample ratestage pipesink xfeed width tube; do
@@ -625,11 +626,16 @@ compile() {
     ver=$("$cxx" --version | head -n 1)
     out_dir=$dir
     guard
-    local gi=() f
+    local gi=() ei=() af=() f
     for f in "${flags[@]}" "$@"; do
         [[ $f == -I* ]] && gi+=("$f")
     done
     "$here/tools/generic.sh" "$here" "$out" "${gi[@]}"
+    mapfile -t af < "$afl"
+    for f in "${af[@]}"; do
+        [[ $f == -I* ]] && ei+=("$f")
+    done
+    "$here/tools/generic.sh" --set engine --gen "$aout/gen/tube_tables.h" "$here" "$out" "${gi[@]}" "${ei[@]}"
     "$here/tools/nocursor.sh" "$here" "$repo/installer" "$repo/build"
     mkdir -p "$dir/obj"
     stale "$dir"
@@ -906,7 +912,10 @@ build_host() {
     fi
     compile g++ "$host" "" "${san[@]}" "${dbus_inc[@]}"
     [[ $board == pb ]] && no_hw nm "$host/funeos" "$host/funeos-test"
-    [[ $board == v1 && $htarget == host ]] && generic_out
+    if [[ $board == v1 && $htarget == host ]]; then
+        generic_out
+        engine_out
+    fi
     echo "build.sh: $host/funeos"
 }
 
@@ -971,6 +980,56 @@ generic_out() {
         echo "build.sh: $bin ($prof profile $((SECONDS - t0)) s)"
     done
     FUNEOS_FALLBACK_DIR="$fall" "$g/funeos-kbland" --check
+}
+
+engine_out() {
+    local e=$out/engine h=$aout/host ver s o p line deps t0=$SECONDS
+    local list=() fa=() objs=() extra=() bad=() more=()
+    local cflags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers
+        "-DFD_BOARD_HEADER=\"$here/tests/engine/board.h\"" "-DFD_TOKENS_HEADER=\"$here/tests/engine/tokens.h\"")
+    declare -A ok=([tools/engine.cpp]=1 [tests/engine/board.h]=1 [tests/engine/tokens.h]=1
+        [${aout#"$here"/}/gen/tube_tables.h]=1 [${h#"$here"/}/gen/ogg/ogg/config_types.h]=1)
+    mapfile -t list < "$here/engine.txt"
+    mapfile -t fa < "$h/fa.flags"
+    ver=$(g++ --version | head -n 1)
+    out_dir=$e
+    mkdir -p "$e/obj"
+    stale "$e"
+    for s in "${list[@]}" tools/engine.cpp; do
+        ok[$s]=1
+        [[ $s == *.cpp && $s != audio/tools/tubegen.cpp ]] || continue
+        extra=()
+        [[ $s == audio/src/* ]] && extra=("${fa[@]}" -Wno-unused-parameter)
+        [[ $s == audio/src/tube.cpp ]] && extra+=(-I"$aout/gen")
+        [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
+        o=$e/obj/${s//\//_}.o
+        pool object "$o" g++ "${cflags[@]}" "${extra[@]}" -c "$here/$s"
+        objs+=("$o")
+    done
+    drain
+    for o in "${objs[@]}"; do
+        line=$(sed -e ':a' -e '/\\$/{N;s/\\\n//;ba' -e '}' -e q "$o.d")
+        read -r -a deps <<< "${line#*:}"
+        mapfile -t deps < <(realpath -ms -- "${deps[@]}")
+        for p in "${deps[@]}"; do
+            [[ $p == "$here"/* && -z ${ok[${p#"$here"/}]:-} ]] && bad+=("${o##*/} includes ${p#"$here"/}")
+        done
+    done
+    if ((${#bad[@]})); then
+        printf "build.sh: engine profile: %s\n" "${bad[@]}" >&2
+        exit 1
+    fi
+    mapfile -t more < <(find "$h/obj/fdk" "$h/obj/mad" "$h/obj/alac" "$h/obj/ogg" "$h/obj/tremor" "$h/obj/opus" \
+        "$h/obj/opusfile" "$h/obj/demac" -name '*.o' | sort)
+    pool binary "$e/funeos-engine" g++ "${objs[@]}" "${more[@]}" -lpthread -lm
+    pool object "$e/obj/tubegen.o" g++ -std=c++17 -O2 -Wall -Wextra -I"$here/audio/src" -c "$here/audio/tools/tubegen.cpp"
+    drain
+    pool binary "$e/tubegen" g++ "$e/obj/tubegen.o" "$e/obj/audio_src_eq.cpp.o"
+    drain
+    "$e/tubegen" > "$e/tube_tables.h"
+    cmp -s "$e/tube_tables.h" "$aout/gen/tube_tables.h" ||
+        { echo "build.sh: engine profile: tubegen output differs from $aout/gen/tube_tables.h" >&2; exit 1; }
+    echo "build.sh: $e/funeos-engine (engine profile $((SECONDS - t0)) s)"
 }
 
 elf_check() {
@@ -1315,6 +1374,7 @@ run_tests() {
         "$here/tests/rulesid.sh"
     fi
     "$here/tests/generic.sh"
+    "$here/tests/engine.sh"
     "$here/tests/nocursor.sh"
     "$here/tests/hwname.sh"
     local names t sum list rc n=0 f=0 bad=()

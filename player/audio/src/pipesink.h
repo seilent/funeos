@@ -93,16 +93,20 @@ public:
     uint32_t xruns() const override { return 0; }
     uint32_t frames() const { return frames_.load(); }
     uint32_t rate() const { return rate_.load(); }
+    uint32_t sleeps() const { return sleeps_.load(); }
     int32_t take_peak() { return peak_.exchange(0); }
 
 private:
     uint64_t played(int64_t now) const;
+    void nap(uint64_t frames);
 
     std::atomic<uint32_t> frames_{0};
+    std::atomic<uint32_t> sleeps_{0};
     std::atomic<uint32_t> rate_{0};
     std::atomic<int32_t> peak_{0};
     int64_t t0_ = 0;
     uint64_t written_ = 0, base_ = 0;
+    uint32_t buffer_ = 0;
 };
 
 class RouteSink : public Sink {

@@ -9,6 +9,7 @@
 #include <sys/socket.h>
 #include <time.h>
 #include <unistd.h>
+#include "../../board/board.h"
 #include "ratestage.h"
 #include "thread.h"
 
@@ -339,8 +340,6 @@ bool RouteSink::retune(const PcmFormat& in, SinkInfo& info) { return cur_->retun
 
 namespace {
 
-constexpr uint32_t kNullBuffer = 4096;
-
 int64_t now_ns()
 {
     timespec t;
@@ -350,12 +349,14 @@ int64_t now_ns()
 
 }
 
-bool NullSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest&)
+bool NullSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
 {
+    SinkGeometry g =
+        *fd::board::kPcmName ? SinkGeometry{kNamedPeriod, kNamedPeriods} : sink_geometry(in.rate, req, 0, 0, 0, 0);
     info.format = OutFormat::S32;
     info.channels = 2;
-    info.period = 1024;
-    info.buffer = kNullBuffer;
+    info.period = g.period;
+    info.buffer = buffer_ = g.period * g.count;
     rate_ = in.rate;
     t0_ = now_ns();
     written_ = base_ = 0;
@@ -370,18 +371,18 @@ uint64_t NullSink::played(int64_t now) const
 
 int NullSink::write(const void* data, uint32_t frames)
 {
-    if (frames > kNullBuffer) {
+    if (frames > buffer_) {
         const int32_t* s = static_cast<const int32_t*>(data);
         uint32_t done = 0;
         while (done < frames) {
-            uint32_t n = std::min(kNullBuffer, frames - done);
+            uint32_t n = std::min(buffer_, frames - done);
             write(s + size_t(done) * 2, n);
             done += n;
         }
         return int(frames);
     }
-    while (written_ + frames > played(now_ns()) + kNullBuffer)
-        sleep_us(1000);
+    for (int64_t at = now_ns(); written_ + frames > played(at) + buffer_; at = now_ns())
+        nap(written_ + frames - buffer_ - played(at));
     int64_t now = now_ns();
     uint64_t p = played(now);
     if (written_ == p) {
@@ -419,8 +420,15 @@ void NullSink::flush()
 
 void NullSink::drain()
 {
-    while (played(now_ns()) < written_)
-        sleep_us(1000);
+    for (int64_t at = now_ns(); played(at) < written_; at = now_ns())
+        nap(written_ - played(at));
+}
+
+void NullSink::nap(uint64_t frames)
+{
+    uint32_t r = rate_.load();
+    sleeps_.fetch_add(1, std::memory_order_relaxed);
+    sleep_us(r ? long(frames * 1000000 / r + 1) : 1000);
 }
 
 }

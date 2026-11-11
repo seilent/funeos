@@ -52,6 +52,8 @@ inline SinkGeometry sink_geometry(uint32_t rate, const SinkRequest& req, uint32_
     return SinkGeometry{within(period, pmin, pmax), within(req.count ? req.count : 4, cmin, cmax)};
 }
 
+constexpr uint32_t kNamedPeriod = 1024, kNamedPeriods = 4;
+
 constexpr uint32_t kStdRates[] = {32000, 44100, 48000, 64000, 88200, 96000, 176400, 192000, 352800, 384000};
 
 constexpr uint32_t kStdRateCount = sizeof(kStdRates) / sizeof(kStdRates[0]);

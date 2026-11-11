@@ -25,7 +25,6 @@ struct PcmOps {
 constexpr int kReopens = 3;
 constexpr int kReopenMs = 2000;
 constexpr int kStallMs = 2000;
-constexpr uint32_t kNamedPeriod = 1024, kNamedPeriods = 4;
 
 class NamedSink : public Sink {
 public:

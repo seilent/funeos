@@ -155,6 +155,7 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip)
     Rect b = sampled(o, src).intersect(clip).intersect(t.clip).intersect(t.s.rect());
     if (b.empty())
         return;
+    prof::Scope ps(prof::FrameQuad);
     double m[9];
     o.xf.inverse(m);
     Pix key = LiveF::pack(l.key), tint = LiveF::pack(o.rgb);
@@ -561,6 +562,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
                 return true;
             if (!sc.mip)
                 sc.mip = std::make_unique<MipScratch>();
+            prof::Scope ps(prof::FrameMip);
             mip_menu(ink, t.s, xf.projection(), mip_alpha<LiveF>(std::min(q.a, 256)),
                      q.sample == Sample::Nearest ? MipForm::Nearest : MipForm::Bilinear, q.level, *sc.mip, kScreen, c);
             return true;
@@ -1474,6 +1476,9 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
         }
         Rect p = r.intersect(c.clip());
         bool lead = pl && i < pl->lead, fused = lead && pl->fuse, owned = lead && pl->own;
+        if (lead && pl->fold)
+            continue;
+        prof::Scope ps(prof::FrameStrip);
         for (int y = p.y0; y < p.y1; y++) {
             uint32_t rgb = 0;
             int ra = 0;
@@ -1489,13 +1494,13 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
     }
 }
 
-void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, const Plan& pl, const FrameScratch& sc)
+void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, const Plan& pl, FrameScratch& sc, int first)
 {
     if (!pl.ground)
         return;
     Rect clip = c.clip();
     int strips[Frame::kOps], n = 0, depth = 0;
-    for (int i = 0; i < f.n; i++) {
+    for (int i = pl.fold ? pl.lead : 0; i < f.n; i++) {
         const Op& o = f.ops[i];
         if (o.kind == OpKind::Group)
             depth++;
@@ -1530,6 +1535,8 @@ void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, const Plan&
         int s = state(y), e = y + 1;
         while (e < clip.y1 && state(e) == s)
             e++;
+        if (s && pl.fold)
+            sc.fold_rows += (uint32_t)(e - y);
         for (int x = clip.x0; s && x < clip.x1;) {
             if (cut(x, s == 2)) {
                 x++;
@@ -1538,7 +1545,14 @@ void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, const Plan&
             int k = x + 1;
             while (k < clip.x1 && !cut(k, s == 2))
                 k++;
-            c.ground(Rect{x, y, k, e}, f.ground);
+            if (pl.fold) {
+                prof::Scope ps(prof::Ground);
+                Surface d = c.surface();
+                for (int r = y; r < e; r++)
+                    fill_px(d.px + d.index(x, r), strip_row(f, src, first, pl.lead, clip, r), k - x);
+            } else {
+                c.ground(Rect{x, y, k, e}, f.ground);
+            }
             x = k;
         }
         y = e;
@@ -2351,7 +2365,7 @@ bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch
         first++;
     Plan pl;
     plan_frame(f, t, src, sc, first, pl);
-    ground_rows(f, c, src, pl, sc);
+    ground_rows(f, c, src, pl, sc, first);
     owned_ground(f, t, pl, sc);
     bool ok = true;
     sc.scrim_used = false;

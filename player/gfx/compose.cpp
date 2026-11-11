@@ -2684,7 +2684,7 @@ template <class F, class L>
 void blend_scaled_maps(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,
                        const int* map_x, const int* map_y, uint32_t ground, int a, bool motion, const MapsForms* forms)
 {
-    prof::Scope ps(prof::BlendScaled);
+    prof::Scope ps(prof::BlendScaledMaps);
     maps_impl(layer, mask, src, dst, clip, map_x, map_y, ground, a, motion, forms);
 }
 
@@ -3057,7 +3057,7 @@ template <class F, class L>
 void blend_scaled_rect(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect src, const SurfaceT<F, L>& dst, Rect clip,
                        fx scale, fx tx, fx ty, uint32_t ground, int a, bool motion, bool keyed, const MapsForms* forms)
 {
-    prof::Scope ps(prof::BlendScaled);
+    prof::Scope ps(prof::BlendScaledRect);
     rect_impl(layer, mask, src, dst, clip, scale, tx, ty, ground, a, motion, keyed, forms);
 }
 

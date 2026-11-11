@@ -68,6 +68,9 @@ enum Sec : uint8_t {
     WarpWhole,
     WarpCopy,
     WarpMask,
+    PageBack,
+    PopPage,
+    MoveStart,
     kSecs
 };
 
@@ -95,7 +98,7 @@ struct Acc {
 };
 
 struct Use {
-    int64_t cpu = 0;
+    int64_t cpu = 0, stime = 0;
     long minflt = 0, majflt = 0, nvcsw = 0, nivcsw = 0;
     bool ok = true;
 };
@@ -106,7 +109,7 @@ struct Frame {
     long nivcsw = -1, nvcsw = -1, minflt = -1, majflt = -1;
     long ev_nivcsw = -1, ev_nvcsw = -1, ev_minflt = -1, ev_majflt = -1;
     long fontbusy = -1, pgmajfault = -1, pswpin = -1, mhz = -1;
-    int64_t vmread_ns = -1;
+    int64_t vmread_ns = -1, stime_ns = -1, ev_stime_ns = -1;
 };
 
 constexpr int kSlices = 32;
@@ -154,6 +157,7 @@ inline Use use_now()
         u.majflt = r.ru_majflt;
         u.nvcsw = r.ru_nvcsw;
         u.nivcsw = r.ru_nivcsw;
+        u.stime = (int64_t)r.ru_stime.tv_sec * 1000000000 + (int64_t)r.ru_stime.tv_usec * 1000;
     }
     return u;
 }
@@ -165,6 +169,7 @@ inline void use_add(Use& to, const Use& from, const Use& upto)
     to.majflt += upto.majflt - from.majflt;
     to.nvcsw += upto.nvcsw - from.nvcsw;
     to.nivcsw += upto.nivcsw - from.nivcsw;
+    to.stime += upto.stime - from.stime;
     to.ok = to.ok && from.ok && upto.ok;
 }
 
@@ -366,6 +371,7 @@ inline void frame_end_at(int64_t t, Frame& out)
         out.nvcsw = w.nvcsw;
         out.minflt = w.minflt;
         out.majflt = w.majflt;
+        out.stime_ns = w.stime;
     }
     out.work = g.work;
     for (int s = 0; s < kSecs; s++)
@@ -393,6 +399,7 @@ inline void frame_end_at(int64_t t, Frame& out)
             out.ev_nvcsw = e.nvcsw;
             out.ev_minflt = e.minflt;
             out.ev_majflt = e.majflt;
+            out.ev_stime_ns = e.stime;
         }
     }
     g.nslices = 0;

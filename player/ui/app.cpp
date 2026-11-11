@@ -4926,6 +4926,7 @@ MoveKind App::pop_kind(PageId from, PageId to, const StackEntry& e)
 
 void App::pop_page(int64_t now, bool morph)
 {
+    prof::Scope pp(prof::PopPage);
     if (stack_.empty())
         return;
     turns_++;
@@ -23823,6 +23824,7 @@ void App::scroll_land_move(MoveCtx& m)
 
 void App::move_start(MoveKind k, int64_t now)
 {
+    prof::Scope pq(prof::MoveStart);
     if (move_.live())
         move_stop();
     MoveCtx& m = mv_;
@@ -28274,10 +28276,12 @@ void App::swipe_watch(const Event& in, int64_t now)
         pan_end(ok && (s == Swipe::Right) != qp_front_, now);
         return;
     }
-    if (ok && back)
+    if (ok && back) {
+        prof::Scope pb(prof::PageBack);
         page_back(now);
-    else if (ok && !swipe_bar_)
+    } else if (ok && !swipe_bar_) {
         swipe_act(s, now);
+    }
     pivot_lift(now);
     if (press_from_ == PressFrom::Edge)
         prep_drop();

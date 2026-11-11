@@ -794,6 +794,10 @@ struct Stats {
                  std::to_string(f.pswpin);
         if (f.mhz >= 0)
             l += " mhz " + std::to_string(f.mhz);
+        if (f.stime_ns >= 0)
+            l += " stime " + ms2(f.stime_ns / 1000);
+        if (f.ev_stime_ns >= 0)
+            l += " ev.stime " + ms2(f.ev_stime_ns / 1000);
         if (f.vmread_ns >= 0)
             l += " vmread " + ms2(f.vmread_ns / 1000);
         int64_t other = f.ev_ns;

@@ -27,29 +27,308 @@ A105_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "vendor/", "mnt/", "ru
 A105_MARKERS = {"etc/funeos/norefill"}
 
 
-def a105(root):
-    bad = []
+OWN = {
+    "a105": {
+        "machine": 183, "class": 2, "arch": "aarch64", "roots": A105_ROOTS, "runtime": A105_RUNTIME,
+        "markers": A105_MARKERS, "outside": A105_RUNTIME, "init": ("init", ["init"]), "flags": (),
+        "files": ["etc/inittab", "etc/funeos/board", "etc/funeos/ab.conf", "etc/passwd", "etc/group", "etc/shadow"],
+        "links": {}, "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "vendor", "mnt/sd_0", "root"],
+    },
+}
+SH_PATH = ["bin", "sbin", "usr/bin", "usr/sbin"]
+SH_KEYWORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "time"}
+SH_BUILTINS = {".", ":", "[", "alias", "bg", "break", "cd", "chdir", "command", "continue", "echo", "eval", "exec",
+               "exit", "export", "false", "fg", "getopts", "hash", "jobs", "kill", "let", "local", "printf", "pwd",
+               "read", "readonly", "return", "set", "shift", "source", "test", "times", "trap", "true", "type",
+               "ulimit", "umask", "unalias", "unset", "wait"}
+INITTAB_ACTIONS = {"sysinit", "wait", "once", "respawn", "askfirst", "shutdown", "restart", "ctrlaltdel"}
+SH_NEEDS = {"mount": ("-a", "etc/fstab"), "swapon": ("-a", "etc/fstab"), "swapoff": ("-a", "etc/fstab"),
+            "ifup": (None, "etc/network/interfaces"), "ifdown": (None, "etc/network/interfaces")}
 
-    def inside(p, depth=0):
-        q = os.path.join(root, p)
-        if depth > 16:
-            return None
-        if os.path.islink(q):
-            t = os.readlink(q)
-            n = t.lstrip("/") if t.startswith("/") else os.path.normpath(os.path.join(os.path.dirname(p), t))
-            return inside(n, depth + 1)
-        return p if os.path.lexists(q) else None
+
+def sh_close(text, i, pair):
+    depth = 0
+    while i < len(text):
+        c = text[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "'" and pair == "()":
+            i = text.find("'", i + 1)
+            if i < 0:
+                return len(text)
+        elif c == pair[0]:
+            depth += 1
+        elif c == pair[1]:
+            depth -= 1
+            if depth <= 0:
+                return i
+        i += 1
+    return len(text)
+
+
+def sh_dollar(text, i, subs):
+    if text.startswith("$((", i):
+        return sh_close(text, i + 1, "()") + 1
+    if text.startswith("$(", i):
+        j = sh_close(text, i + 1, "()")
+        subs.append(text[i + 2:j])
+        return j + 1
+    if text.startswith("${", i):
+        return sh_close(text, i + 1, "{}") + 1
+    m = re.match(r"[A-Za-z0-9_?@#*!$-]?[A-Za-z0-9_]*", text[i + 1:])
+    return i + 1 + len(m.group(0))
+
+
+def sh_word(text, i, subs):
+    buf, dyn = [], False
+    while i < len(text):
+        c = text[i]
+        if c in " \t\n;&|()<>":
+            break
+        if c == "\\":
+            if text[i + 1:i + 2] != "\n":
+                buf.append(text[i + 1:i + 2])
+            i += 2
+        elif c == "'":
+            j = text.find("'", i + 1)
+            j = len(text) if j < 0 else j
+            buf.append(text[i + 1:j])
+            i = j + 1
+        elif c == '"':
+            i += 1
+            while i < len(text) and text[i] != '"':
+                if text[i] == "\\":
+                    buf.append(text[i + 1:i + 2])
+                    i += 2
+                elif text[i] == "$":
+                    dyn = True
+                    i = sh_dollar(text, i, subs)
+                elif text[i] == "`":
+                    j = text.find("`", i + 1)
+                    j = len(text) if j < 0 else j
+                    subs.append(text[i + 1:j])
+                    dyn = True
+                    i = j + 1
+                else:
+                    buf.append(text[i])
+                    i += 1
+            i += 1
+        elif c == "$":
+            dyn = True
+            i = sh_dollar(text, i, subs)
+        elif c == "`":
+            j = text.find("`", i + 1)
+            j = len(text) if j < 0 else j
+            subs.append(text[i + 1:j])
+            dyn = True
+            i = j + 1
+        else:
+            buf.append(c)
+            i += 1
+    return "".join(buf), dyn, i
+
+
+def sh_tokens(text, subs):
+    toks, docs, i = [], [], 0
+    while i < len(text):
+        c = text[i]
+        if c in " \t":
+            i += 1
+        elif c == "\\" and text[i + 1:i + 2] == "\n":
+            i += 2
+        elif c == "#":
+            j = text.find("\n", i)
+            i = len(text) if j < 0 else j
+        elif c == "\n":
+            toks.append(("op", "\n"))
+            i += 1
+            for delim, dash in docs:
+                while i < len(text):
+                    j = text.find("\n", i)
+                    j = len(text) if j < 0 else j
+                    line = text[i:j]
+                    i = j + 1
+                    if (line.lstrip("\t") if dash else line) == delim:
+                        break
+            docs = []
+        elif c in ";&|":
+            two = text[i:i + 2]
+            if two in (";;", "&&", "||"):
+                toks.append(("op", two))
+                i += 2
+            elif two == "&>":
+                i = sh_redirect(text, i + 2, subs, docs, False)
+            else:
+                toks.append(("op", c))
+                i += 1
+        elif c == "(" and text.startswith("((", i):
+            i = sh_close(text, i, "()") + 1
+        elif c in "()":
+            toks.append(("op", c))
+            i += 1
+        elif c in "<>":
+            j = i
+            while j < len(text) and text[j] in "<>&|-":
+                j += 1
+            op = text[i:j]
+            i = sh_redirect(text, j, subs, docs, op.startswith("<<") and not op.startswith("<<<"), op.startswith("<<-"))
+        else:
+            w, dyn, j = sh_word(text, i, subs)
+            if w.isdigit() and not dyn and j < len(text) and text[j] in "<>":
+                i = j
+                continue
+            toks.append(("w", w, dyn))
+            i = j
+    return toks
+
+
+def sh_redirect(text, i, subs, docs, doc, dash=False):
+    while i < len(text) and text[i] in " \t":
+        i += 1
+    w, _, i = sh_word(text, i, subs if not doc else [])
+    if doc:
+        docs.append((w, dash))
+    return i
+
+
+def sh_parse(text, funcs):
+    subs = []
+    toks = sh_tokens(text, subs)
+    cmds, cmd, case = [], [], []
+
+    def end():
+        nonlocal cmd
+        words = cmd
+        cmd = []
+        while words and not words[0][1] and words[0][0] in SH_KEYWORDS:
+            words = words[1:]
+        if words and not words[0][1] and words[0][0] == "for":
+            return
+        while words and not words[0][1] and re.match(r"[A-Za-z_][A-Za-z0-9_]*=", words[0][0]):
+            words = words[1:]
+        if words and words[0][0] == "function":
+            funcs.add(words[1][0] if len(words) > 1 else "")
+        elif words:
+            cmds.append(words)
+
+    k = 0
+    while k < len(toks):
+        t = toks[k]
+        k += 1
+        if t[0] == "op":
+            op = t[1]
+            if cmd and cmd[0] == ("[[", False) and cmd[-1] != ("]]", False) and op in ("&&", "||", "(", ")"):
+                continue
+            if case and case[-1] == "pat":
+                if op == ")":
+                    case[-1] = "body"
+                    cmd = []
+                continue
+            if case and case[-1] == "head":
+                continue
+            if op == "(" and len(cmd) == 1 and k < len(toks) and toks[k] == ("op", ")"):
+                funcs.add(cmd[0][0])
+                cmd = []
+                k += 1
+                continue
+            end()
+            if op == ";;" and case:
+                case[-1] = "pat"
+            continue
+        w = (t[1], t[2])
+        if case and case[-1] == "pat":
+            if w == ("esac", False) and not cmd:
+                case.pop()
+            else:
+                cmd.append(w)
+            continue
+        if case and case[-1] == "head":
+            if w == ("in", False):
+                case[-1] = "pat"
+            continue
+        if not cmd and w == ("case", False):
+            case.append("head")
+            continue
+        if not cmd and w == ("esac", False) and case:
+            case.pop()
+            continue
+        cmd.append(w)
+    end()
+    for s in subs:
+        cmds += sh_parse(s, funcs)
+    return cmds
+
+
+def own_rootfs(root, board, manifest):
+    cfg = OWN[board]
+    hdr = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "player/board",
+                       f"{board}.h")
+    if not os.path.isfile(hdr):
+        print(f"rootset: {board}: no {hdr}, the account ids come from it")
+        return 1
+    with open(hdr) as f:
+        ids = {"0"} | set(re.findall(r"constexpr int k[A-Za-z]*Id = ([0-9]+);", f.read()))
+    bad = []
+    built = set()
+    with open(manifest) as f:
+        for line in f:
+            built.add(line.split(" ", 1)[0][2:])
+
+    def norm(p):
+        return os.path.normpath("/" + p.lstrip("/"))[1:]
+
+    def target(q):
+        t = os.readlink(os.path.join(root, q))
+        return norm(t if t.startswith("/") else os.path.join(os.path.dirname(q), t))
+
+    def place(a, cwd):
+        return norm(a) if a.startswith("/") else norm(os.path.join(cwd, a)) if cwd is not None else None
+
+    def resolve(p):
+        parts = p.split("/")
+        done, depth = [], 0
+        while parts:
+            x = parts.pop(0)
+            if x in ("", "."):
+                continue
+            if x == "..":
+                done = done[:-1]
+                continue
+            if depth > 16:
+                return None
+            done.append(x)
+            q = "/".join(done)
+            full = os.path.join(root, q)
+            if os.path.islink(full):
+                depth += 1
+                n = target(q)
+                if n.startswith(cfg["outside"]):
+                    return None
+                parts = n.split("/") + parts
+                done = []
+            elif not os.path.lexists(full):
+                return None
+        return "/".join(done)
+
+    def real(p):
+        r = resolve(p)
+        return os.path.join(root, r) if r is not None and os.path.isfile(os.path.join(root, r)) else None
 
     def elf(q):
         with open(q, "rb") as f:
             h = f.read(64)
             if h[:4] != b"\x7fELF":
                 return None
-            if h[4] != 2 or h[5] != 1 or int.from_bytes(h[18:20], "little") != 183:
-                return "not aarch64"
-            phoff = int.from_bytes(h[32:40], "little")
-            phentsize = int.from_bytes(h[54:56], "little")
-            phnum = int.from_bytes(h[56:58], "little")
+            if h[4] != cfg["class"] or h[5] != 1 or int.from_bytes(h[18:20], "little") != cfg["machine"]:
+                return f"not {cfg['arch']}"
+            flags = int.from_bytes(h[36:40] if cfg["class"] == 1 else h[48:52], "little")
+            if any(flags & m != v for m, v in cfg["flags"]):
+                return f"e_flags {flags:#010x}, not {cfg['flagname']}"
+            if cfg["class"] == 2:
+                phoff, phentsize, phnum = (int.from_bytes(h[a:b], "little") for a, b in ((32, 40), (54, 56), (56, 58)))
+            else:
+                phoff, phentsize, phnum = (int.from_bytes(h[a:b], "little") for a, b in ((28, 32), (42, 44), (44, 46)))
             f.seek(phoff)
             for _ in range(phnum):
                 t = int.from_bytes(f.read(phentsize)[:4], "little")
@@ -57,26 +336,231 @@ def a105(root):
                     return "dynamic"
         return "static"
 
-    for p in ("etc/inittab", "etc/funeos/board", "etc/funeos/ab.conf", "etc/passwd", "etc/group", "etc/shadow"):
-        if not os.path.isfile(os.path.join(root, p)):
+    tables = {}
+
+    def applets(r):
+        if r not in tables:
+            with open(os.path.join(root, r), "rb") as f:
+                d = f.read()
+            i = d.find(b"[\0[[\0")
+            tables[r] = set(d[i:d.index(b"\0\0", i)].decode().split("\0")) if i >= 0 else set()
+        return tables[r]
+
+    need = {}
+
+    def require(p, by):
+        r = resolve(p)
+        if r is None:
+            bad.append(f"{by}: names /{p}, not in the image")
+            return None
+        q = norm(p)
+        while q not in need and resolve(os.path.dirname(q)) == os.path.dirname(q):
+            need[q] = by
+            if not os.path.islink(os.path.join(root, q)):
+                break
+            q = target(q)
+        need.setdefault(r, by)
+        return r
+
+    def is_script(r):
+        return os.path.isfile(os.path.join(root, r)) and elf(os.path.join(root, r)) is None
+
+    runtime = cfg["runtime"]
+    own_set = ("usr/bin/adbon", "usr/libexec/funeos-late")
+    scanned = set()
+    todo = []
+
+    def script(p, by, cwd=None):
+        r = require(p, by)
+        if r is not None and is_script(r):
+            todo.append((r, cwd))
+        return r
+
+    def tool(w, by, cwd, path):
+        if "/" in w:
+            return script(place(w, cwd), by, cwd) if place(w, cwd) else None
+        r = next((f"{d}/{w}" for d in path if resolve(f"{d}/{w}")), None)
+        if r is None:
+            bad.append(f"{by}: runs {w}, not in the image")
+            return None
+        return script(r, by, cwd)
+
+    def fragment(text, by, cwd, path, mine, funcs=None):
+        funcs = set() if funcs is None else funcs
+        cmds = sh_parse(text, funcs)
+        for d in re.findall(r"(?:^|[\s:=])PATH=([^\s;]+)", text):
+            path = path + [x.lstrip("/") for x in d.strip("'\"").split(":") if x.startswith("/")]
+        for words in cmds:
+            k = 0
+            while k < len(words):
+                w, dyn = words[k]
+                if dyn:
+                    break
+                if w in ("nohup", "setsid", "nice", "env", "timeout") and w not in funcs:
+                    tool(w, by, cwd, path)
+                if w in ("exec", "nohup", "setsid"):
+                    k += 1
+                elif w == "command" and k + 1 < len(words) and words[k + 1][0] not in ("-v", "-V"):
+                    k += 1
+                elif w == "nice":
+                    k += 3 if k + 1 < len(words) and words[k + 1][0] == "-n" else 1
+                elif w == "env":
+                    k += 1
+                    while k < len(words) and not words[k][1] and ("=" in words[k][0] or words[k][0].startswith("-")):
+                        k += 1
+                elif w == "timeout":
+                    k += 1
+                    secs = 1
+                    while k < len(words) and not words[k][1] and words[k][0].startswith("-"):
+                        secs = secs and words[k][0] != "-t"
+                        k += 2 if words[k][0] in ("-s", "-k", "-t") else 1
+                    k += secs
+                else:
+                    break
+            if k >= len(words) or words[k][1]:
+                continue
+            w, args = words[k][0], [a for a, dyn in words[k + 1:] if not dyn]
+            if mine:
+                for a in args:
+                    m = norm(a)
+                    if a.startswith("/") and m and not re.search(r"[*?\[]", m) and not (m + "/").startswith(runtime) \
+                            and m not in cfg["markers"]:
+                        require(m, by)
+            if w == "cd":
+                cwd = (args[0].strip("/") or None) if args and args[0].startswith("/") else None
+                continue
+            if w in (".", "source") and args:
+                if "/" in args[0] and place(args[0], cwd):
+                    script(place(args[0], cwd), by, cwd)
+                continue
+            rest = words[k + 1:]
+            if w == "eval" and rest and not any(d for _, d in rest):
+                fragment(" ".join(a for a, _ in rest), by, cwd, path, mine, funcs)
+            if w == "trap" and len(rest) > 1 and not rest[0][1] and rest[0][0] and not rest[0][0].startswith("-") \
+                    and not rest[0][0].isdigit():
+                fragment(rest[0][0], by, cwd, path, mine, funcs)
+            if w in funcs or w in SH_BUILTINS or w in SH_KEYWORDS or re.search(r"[*?\[=]", w):
+                continue
+            r = tool(w, by, cwd, path)
+            if r is None:
+                continue
+            name = os.path.basename(words[k][0])
+            if name in SH_NEEDS and (SH_NEEDS[name][0] is None or SH_NEEDS[name][0] in args):
+                require(SH_NEEDS[name][1], f"{by} ({name} {' '.join(args)})".rstrip())
+            if name in ("sh", "ash", "bash") and rest and not rest[0][1]:
+                if rest[0][0] == "-c":
+                    if len(rest) > 1 and not rest[1][1]:
+                        fragment(rest[1][0], by, cwd, path, mine)
+                elif not rest[0][0].startswith("-") and place(rest[0][0], cwd):
+                    script(place(rest[0][0], cwd), by, cwd)
+            if name == "insmod" and args and args[0].endswith(".ko") and place(args[0], cwd):
+                require(place(args[0], cwd), by)
+
+    for p in cfg["files"]:
+        if real(p) is None:
             bad.append(f"{p}: missing")
-    for p in A105_ROOTS:
-        r = inside(p)
+        else:
+            require(p, "files")
+    initd = os.path.join(root, "etc/init.d")
+    roots = list(dict.fromkeys(cfg["roots"] + sorted(
+        f"etc/init.d/{n}" for n in (os.listdir(initd) if os.path.isdir(initd) else []) if re.match(r"S[0-9]", n))))
+    for p in roots:
+        r = resolve(p)
         if r is None:
             bad.append(f"{p}: missing")
         elif not os.path.isfile(os.path.join(root, r)) or not os.access(os.path.join(root, r), os.X_OK):
             bad.append(f"{p}: not an executable file")
+        else:
+            script(p, "roots")
+    init, lists = cfg["init"]
+    r = resolve(init)
+    if r is None or not os.path.isfile(os.path.join(root, r)) or elf(os.path.join(root, r)) is None or \
+            not set(lists) <= applets(r):
+        bad.append(f"{init}: not a busybox that lists {' and '.join(lists)}")
+    for p, t in cfg["links"].items():
+        if resolve(os.path.dirname(p)) != os.path.dirname(p) or not os.path.islink(os.path.join(root, p)) or \
+                os.readlink(os.path.join(root, p)) != t:
+            bad.append(f"{p}: not a link to {t}")
+        else:
+            need.setdefault(p, "skeleton")
+    for p in cfg["dirs"]:
+        if resolve(p) != p or not os.path.isdir(os.path.join(root, p)):
+            bad.append(f"{p}: not a directory")
+        else:
+            need.setdefault(p, "skeleton")
+    if real("etc/passwd") and real("etc/shadow"):
+        users = [line.split(":") for line in open(real("etc/passwd")) if line.strip()]
+        extra = [u[0] for u in users if len(u) < 3 or u[2] not in ids]
+        if extra:
+            bad.append(f"etc/passwd: {', '.join(extra)} not root or an id from player/board/{board}.h")
+        locked = {s[0] for s in (line.split(":") for line in open(real("etc/shadow"))) if
+                  len(s) > 1 and s[1][:1] in ("*", "!")}
+        if {u[0] for u in users} - locked:
+            bad.append(f"etc/shadow: no locked entry for {', '.join(sorted({u[0] for u in users} - locked))}")
+    if real("etc/inittab"):
+        sysinit = False
+        for line in open(real("etc/inittab")):
+            if not line.split("#", 1)[0].strip():
+                continue
+            c = line.split("#", 1)[0].rstrip("\n").split(":", 3)
+            if len(c) != 4 or c[2] not in INITTAB_ACTIONS or not c[3].strip():
+                bad.append(f"etc/inittab: {line.strip()}: not id:runlevels:action:process with a busybox init action")
+                continue
+            sysinit |= c[2] == "sysinit"
+            fragment(c[3].strip().lstrip("-"), "etc/inittab", None, SH_PATH, True)
+        if not sysinit:
+            bad.append("etc/inittab: no sysinit line")
+    mods = real("etc/funeos/modules")
+    if mods:
+        for line in open(mods):
+            c = line.split()
+            if len(c) == 2:
+                script(f"module_driver/{c[1]}", "etc/funeos/modules", "module_driver")
+
+    def drain():
+        while todo:
+            p, cwd = todo.pop()
+            if p in scanned:
+                continue
+            scanned.add(p)
+            with open(os.path.join(root, p), "rb") as f:
+                body = f.read()
+            mine = p.startswith("etc/init.d/") or p in own_set
+            for m, glob in re.findall(rb'\$(?:r|\{r\})"?/([A-Za-z0-9_./-]+)([*?\[]?)', body) if mine else []:
+                m = norm(m.decode())
+                if not glob and not m.startswith(runtime) and m not in cfg["markers"]:
+                    r = require(m, p)
+                    if r is not None and (r.startswith("etc/init.d/") or r in own_set) and is_script(r):
+                        todo.append((r, None))
+            funcs = set()
+            for m in re.findall(rb'^[ \t]*(?:\.|source)[ \t]+"?\$(?:r|\{r\})"?/([A-Za-z0-9_./-]+)', body, re.M):
+                r = require(norm(m.decode()), p)
+                if r is not None and is_script(r):
+                    with open(os.path.join(root, r), "rb") as f:
+                        sh_parse(f.read().decode(errors="replace"), funcs)
+                    todo.append((r, None))
+            fragment(body.decode(errors="replace"), p, cwd, SH_PATH, mine, funcs)
+
+    drain()
+    if "sbin/mdev" in need and real("etc/mdev.conf"):
+        require("etc/mdev.conf", "sbin/mdev")
+        for line in open(real("etc/mdev.conf")):
+            m = re.search(r"\s[@$*](.*)$", line.split("#", 1)[0])
+            if m:
+                fragment(m.group(1), "etc/mdev.conf", None, SH_PATH, False)
+        drain()
     nelf = 0
     for base, dirs, files in os.walk(root):
         for n in dirs + files:
             q = os.path.join(base, n)
             p = os.path.relpath(q, root)
             if os.path.islink(q):
-                t = os.readlink(q)
-                if t.startswith("/vendor/") or t.lstrip("/").startswith(A105_RUNTIME):
-                    continue
-                if inside(p) is None:
-                    bad.append(f"{p}: link to {t} leads nowhere")
+                r = resolve(p)
+                if r is None and not target(p).startswith(cfg["outside"]):
+                    bad.append(f"{p}: link to {os.readlink(q)} leads nowhere")
+                elif r is not None and n != "busybox" and os.path.isfile(os.path.join(root, r)) and \
+                        elf(os.path.join(root, r)) is not None and applets(r) and n not in applets(r):
+                    bad.append(f"{p}: link to busybox /{r}, which has no {n} applet")
                 continue
             if not os.path.isfile(q):
                 continue
@@ -87,37 +571,29 @@ def a105(root):
                     bad.append(f"{p}: {e}")
                 continue
             with open(q, "rb") as f:
-                body = f.read()
-            if body.startswith(b"#!"):
-                interp = body.split(b"\n", 1)[0][2:].split()[0].decode().lstrip("/")
-                if inside(interp) is None:
+                head = f.read(256)
+            if head.startswith(b"#!"):
+                interp = head.split(b"\n", 1)[0][2:].split()[0].decode().lstrip("/")
+                if resolve(interp) is None:
                     bad.append(f"{p}: interpreter /{interp} missing")
-                own = p.startswith("etc/init.d/") or p == "usr/bin/adbon"
-                for m in re.findall(rb'\$r/([A-Za-z0-9_./-]+)', body) if own else []:
-                    m = m.decode().rstrip("/")
-                    if not m.startswith(A105_RUNTIME) and m not in A105_MARKERS and "$" not in m and inside(m) is None:
-                        bad.append(f"{p}: names /{m}, not in the image")
-                srcs = re.findall(rb'^[ \t]*\.[ \t]+"?\$r/([A-Za-z0-9_./-]+)', body, re.M)
-                for m in srcs if own or p == "usr/bin/funeos.sh" else []:
-                    if inside(m.decode()) is None:
-                        bad.append(f"{p}: sources /{m.decode()}, not in the image")
-    with open(os.path.join(root, "etc/inittab")) as f:
-        for line in f:
-            c = line.strip().split(":", 3)
-            if len(c) == 4 and c[3] and inside(c[3].split()[0].lstrip("/")) is None:
-                bad.append(f"etc/inittab: {c[3]} missing")
+    for p, by in sorted(need.items()):
+        if p not in built:
+            bad.append(f"{p}: from the stock base, not built (named by {by})")
     if bad:
-        print("rootset: a105: runtime set broken:")
-        for b in bad[:20]:
+        print(f"rootset: {board}: runtime set broken:")
+        for b in dict.fromkeys(bad):
             print(f"  {b}")
-        sys.exit(1)
-    print(f"rootset: a105: {len(A105_ROOTS)} runtime paths executable, {nelf} ELF files static aarch64, every link,"
+        return 1
+    print(f"rootset: {board}: {len(roots)} runtime paths executable, {nelf} ELF files static {cfg['arch']}, every link,"
           " interpreter and named path in the image")
-    sys.exit(0)
+    return 0
 
 
-if variant == "a105":
-    a105(rootfs)
+if out == "-":
+    if variant not in OWN:
+        print(f"rootset: no own rootfs check for variant {variant}")
+        sys.exit(1)
+    sys.exit(own_rootfs(rootfs, variant, manifest))
 
 ROOTS = {
     "adb": [

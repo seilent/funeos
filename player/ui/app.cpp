@@ -5261,7 +5261,8 @@ void App::np_end()
     np_ticks_ = Layer(0, 0);
     np_status_ = Layer(0, 0);
     if (phase_ == Phase::NpEnter) {
-        if (player_ && !player_->empty() && !off_)
+        np_.land_backdrop(now_);
+        if (player_ && !player_->empty() && !off_ && !art_ask_ns_)
             ask_art();
         if (std::exchange(np_owed_, false))
             np_changed(now_);
@@ -18023,6 +18024,8 @@ void App::open_now_playing(int64_t now)
     np_.warm_shown(warm);
     for (const WarmText& w : warm)
         fonts_.warm(w.st, w.s, w.dir, Need::Predicted, w.bucket);
+    if (player_ && !player_->empty() && !off_)
+        ask_art();
     turn_from_ = top();
     mv_ = MoveCtx{};
     mv_.from_home = home;
@@ -25062,11 +25065,20 @@ bool App::np_slice(int64_t at, bool all)
         return did;
     };
     if (m.np_whole) {
-        if (!t8)
+        if (!t8) {
             int64_t ink = PageMove::np_ink() + (m.np_late ? ms(tok::motion_npDark) : 0);
             bool did = setup(all || e + 3 * (period_ns_ / 1000000) >= ink);
             if (!did || all)
                 np_tick();
+            if (np_.art_fading()) {
+                Rect a = np_.art_rect();
+                fonts_.begin_frame(-1);
+                np_band(a.y0, a.y1);
+                np_art_rows_ += (uint32_t)std::max(0, a.y1 - a.y0);
+                np_marked_ = Rect{0, a.y0, kPortraitW, a.y1};
+                fonts_.begin_frame(kGlyphCap);
+            }
+        }
         return true;
     }
 #ifdef FD_BOARD_A105
@@ -25107,6 +25119,13 @@ bool App::np_slice(int64_t at, bool all)
     int64_t due = (t8 ? ms(tok::motion_t8OutEnd) + ms(tok::motion_npDark) : PageMove::np_ink()) +
                   (m.np_late ? ms(tok::motion_npDark) : 0);
     bool gated = e < np_gate_;
+    if (!t8 && !all && art_ask_ns_ && m.np_slice == 0) {
+        int64_t lead = (m.np_slices + m.np_per - 1) / m.np_per + 1 + m.np_ring_owed + m.np_strips_owed;
+        if (e < due - lead * (period_ns_ / 1000000))
+            gated = true;
+        else
+            np_.hold_art();
+    }
     if (!t8 && !m.np_late && e >= due && (gated || m.np_slice + m.np_per < m.np_slices)) {
         m.np_late = true;
         np_shifts_++;

@@ -366,6 +366,42 @@ void NowPlaying::slide_step(int64_t now)
     }
 }
 
+int NowPlaying::art_in(int64_t now)
+{
+    if (art_track_ != shown_.track || variant_)
+        art_track_ = kNone;
+    if (art_track_ == kNone)
+        return 256;
+    if (art_from_ < 0)
+        art_from_ = now;
+    int d = ms(tok::motion_t7Fade);
+    if (now - art_from_ >= d) {
+        art_track_ = kNone;
+        return 256;
+    }
+    dirty_ = true;
+    return alpha256(curve(Curve::EaseOut, progress(now - art_from_, d)));
+}
+
+bool NowPlaying::art_fading()
+{
+    if (art_track_ != shown_.track || variant_)
+        art_track_ = kNone;
+    if (art_track_ == kNone)
+        return false;
+    Scope scope(Fit::Kept, "np");
+    int side = std_px(tok::npArt);
+    const Image* img = art_from_ >= 0 ? nullptr : tiles_.track(shown_.track, side);
+    return art_from_ >= 0 || (img && img->w == side);
+}
+
+Rect NowPlaying::art_rect() const
+{
+    Scope scope(Fit::Kept, "np");
+    int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = px(tok::npArtTop);
+    return {ax, ay, ax + side, ay + side};
+}
+
 void NowPlaying::draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown)
 {
     const Image* img = nullptr;
@@ -1250,6 +1286,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     dirty_ = false;
     seek_dirty_ = false;
     art_drawn_ = nullptr;
+    art_a_ = 256;
     if (!plain_shown())
         plain_fade_.track(false, false, now);
     c.set_bound(band.intersect(c.bound()));
@@ -1305,7 +1342,11 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         const Image* img = variant_ ? phone_art : tiles_.track(shown_.track, side);
         if (img && img->w == side) {
             art_drawn_ = img;
-            c.blit(*img, ax, ay, aa);
+            art_a_ = art_in(now);
+            if (art_a_ < 256)
+                c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);
+            if (art_a_ > 0)
+                c.blit(*img, ax, ay, aa * art_a_ >> 8);
         } else {
             c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);
         }
@@ -1499,6 +1540,7 @@ uint64_t NowPlaying::content_key(bool lines) const
         text(*t);
     mix(variant_);
     mix((uint64_t)(uintptr_t)art_drawn_);
+    mix((uint64_t)art_a_);
     mix(mark_shown());
     for (bool on : {player_ && player_->shuffle(), player_ && player_->repeat() != fa::Repeat::Off,
                     player_ && player_->repeat() == fa::Repeat::One,
@@ -1552,6 +1594,9 @@ void NowPlaying::twin_begin()
     k.heart = heart_drawn_;
     k.clock = clock_drawn_;
     k.art = art_drawn_;
+    k.art_a = art_a_;
+    k.art_track = art_track_;
+    k.art_from = art_from_;
     k.plain_fade = plain_fade_;
     k.drag = drag_;
     k.lyr = lyrics_shown();
@@ -1614,6 +1659,9 @@ void NowPlaying::twin_end()
     heart_drawn_ = k.heart;
     clock_drawn_ = k.clock;
     art_drawn_ = k.art;
+    art_a_ = k.art_a;
+    art_track_ = k.art_track;
+    art_from_ = k.art_from;
     plain_fade_ = k.plain_fade;
     drag_ = k.drag;
     if (!k.lyr) {

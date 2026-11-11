@@ -125,6 +125,13 @@ public:
                 NpParts parts = {}, Rect band = kScreen);
     void wake_bands(Rect* out) const;
     void part_rects(Rect* out) const;
+    Rect art_rect() const;
+    void hold_art()
+    {
+        art_track_ = shown_.track;
+        art_from_ = -1;
+    }
+    bool art_fading();
     uint64_t content_key(bool lines = true) const;
     bool render_awake(Canvas& c, int64_t now, Rect band);
     void twin_begin();
@@ -543,6 +550,7 @@ private:
     void slide_lock(fx x);
     void slide_step(int64_t now);
     void draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown);
+    int art_in(int64_t now);
     void draw_times(Canvas& c, int64_t now, int oy = 0);
     bool held_times(int64_t now, int64_t& pos, int64_t& dur) const;
     bool buffering_shown() const
@@ -687,6 +695,9 @@ private:
     Press press_[5];
     PressGlow title_glow_;
     const Image* art_drawn_ = nullptr;
+    int art_a_ = 256;
+    uint32_t art_track_ = kNone;
+    int64_t art_from_ = -1;
     bool seeking_ = false, seek_dirty_ = false;
     std::shared_ptr<const fd::Backdrop> bd_;
     std::unique_ptr<Image> bd_old_, bd_new_;
@@ -709,15 +720,15 @@ private:
         Tween fade;
         NpParts parts;
         bool dirty = false, seek = false, bt = false, percent = false, lyr = false;
-        int64_t tick = -1, plain_ns = 0, slide_at = -1;
+        int64_t tick = -1, plain_ns = 0, slide_at = -1, art_from = -1;
         int battery = -2, wifi = -1, volume = -1, heart = -1, line_shown = kNoLyrics, slide_from = kNoLyrics;
-        int slide_d = 0, wraps = 0;
+        int slide_d = 0, wraps = 0, art_a = 256;
         std::string clock, wrap_next;
         const Image* art = nullptr;
         ThumbFade plain_fade;
         Slide drag;
         uint32_t line_track = kNone, slide_track = kNone, slide_crc = 0, wrap_track = kNone, wrap_shown = kNone;
-        uint32_t plain_track = kNone;
+        uint32_t plain_track = kNone, art_track = kNone;
         std::vector<RowDraw> rows;
         std::vector<LyricBlock> col_a, col_b;
         std::vector<ColumnDraw> col_draws;

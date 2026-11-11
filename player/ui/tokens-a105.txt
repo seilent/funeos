@@ -1041,7 +1041,7 @@ motion.saverA5Speed -19.3 u_per_s
 motion.saverA5In 35.24 s
 motion.saverA5Whoosh 1601.3 u_per_s
 motion.saverA6Speed 8.6 u_per_s
-motion.saverA6In 58.24 s
+motion.saverA6In 57.6 s
 motion.saverA6Whoosh 1601.3 u_per_s
 motion.saverB1Speed 21.4 u_per_s
 motion.saverB1In 2.357 s
@@ -1409,7 +1409,7 @@ saverA2Across 167.2 u
 saverA3Across 186.8 u
 saverA4Across 204.5 u
 saverA5Across -87.9 u
-saverA6Across -59.1 u
+saverA6Across -60.8 u
 saverB1Across 212.6 u
 saverB2Across 56.2 u
 saverB3Across 17.1 u

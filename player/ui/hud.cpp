@@ -19,6 +19,7 @@ namespace fd {
 namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
+constexpr VolLay kVol = vol_lay();
 
 constexpr bool kTilt = tok::motion_volumeTiltAngle > 0;
 
@@ -355,7 +356,7 @@ void VolumeHud::anchor(int percent)
 
 int VolumeHud::hit(fx x, fx y, fx k, fx size) const
 {
-    fx r = fx_mul(tok::vol_hit / 2, size), cx = tok::canvasW / 2, ry = tok::vol_ringY;
+    fx r = fx_mul(tok::vol_hit / 2, size), cx = tok::canvasW / 2, ry = kVol.ring_y;
     auto in = [&](fx gx, fx gy, fx h) { return x >= gx - h && x < gx + h && y >= gy - h && y < gy + h; };
     if (in(tok::vol_exitX, tok::vol_exitY, tok::adjustExit / 2))
         return Exit;
@@ -364,7 +365,7 @@ int VolumeHud::hit(fx x, fx y, fx k, fx size) const
         fx x, y, h;
     };
     const Part parts[] = {{Plus, cx, ry + fx_mul(tok::vol_plusY - ry, k), r},
-                          {Minus, cx, ry + fx_mul(tok::vol_minusY - ry, k), r},
+                          {Minus, cx, ry + fx_mul(kVol.minus_y - ry, k), r},
                           {Prev, cx - fx_mul(tok::vol_skipX, k), ry, r},
                           {Ring, cx, ry, fx_mul(tok::vol_ring / 2, size)},
                           {Next, cx + fx_mul(tok::vol_skipX, k), ry, r}};
@@ -401,7 +402,7 @@ VolumeHud::Act VolumeHud::event(const Event& in, int64_t now, int percent, const
         press_ = hit_ == Prev || hit_ == Next || hit_ == Ring ? hit_ : None;
         press_up_ = -1;
         exit_lit_ = hit_ == Exit;
-        row_ = e.y >= tok::vol_ringY - tok::vol_hit / 2 && e.y < tok::vol_ringY + tok::vol_hit / 2;
+        row_ = e.y >= kVol.ring_y - tok::vol_hit / 2 && e.y < kVol.ring_y + tok::vol_hit / 2;
         x0_ = e.x;
         y0_ = ly_ = e.y;
         if (kTilt) {
@@ -631,7 +632,7 @@ fx VolumeHud::pop(int64_t now) const
 
 void VolumeHud::draw_box(int i, Fonts& f, GlyphCache& g, Canvas& lc, bool fresh)
 {
-    int cx = kPortraitW / 2, ry = px(tok::vol_ringY);
+    int cx = kPortraitW / 2, ry = px(kVol.ring_y);
     auto begin = [&](Rect r) {
         if (!fresh && !box_[i].empty())
             lc.ground(box_[i], tok::color_black);
@@ -652,7 +653,7 @@ void VolumeHud::draw_box(int i, Fonts& f, GlyphCache& g, Canvas& lc, bool fresh)
     case BMinus: {
         const char* name = i == BPlus ? "plus" : "minus";
         int gpx = px(i == BPlus ? tok::vol_plus : tok::vol_minus);
-        int y = px(i == BPlus ? tok::vol_plusY : tok::vol_minusY);
+        int y = px(i == BPlus ? tok::vol_plusY : kVol.minus_y);
         begin(cover_box(g.glyph(name, gpx), cx, y));
         draw_centered(lc, g.glyph(name, gpx), cx, y, kWhite, 256);
         break;
@@ -848,7 +849,7 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
         tilt_ = false;
         up_at_ = -1;
     }
-    int cx = kPortraitW / 2, ry = px(tok::vol_ringY);
+    int cx = kPortraitW / 2, ry = px(kVol.ring_y);
     bool scaled = l.size < kOne;
     if (num_dirty_ || ((k || scaled) && !built_)) {
         std::string num = (percent_ < 10 ? "0" : "") + std::to_string(percent_);
@@ -898,12 +899,12 @@ void VolumeHud::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surf
         part(part_[1], cx, ry);
         part(part_[2], cx + sx, ry);
         part(box_[BPlus], cx, px(tok::vol_plusY));
-        part(box_[BMinus], cx, px(tok::vol_minusY));
+        part(box_[BMinus], cx, px(kVol.minus_y));
         Rect lb = box_[BLabel];
         part(lb, (lb.x0 + lb.x1) / 2, (lb.y0 + lb.y1) / 2);
     } else if (!scaled) {
         draw_centered(c, g.glyph("plus", px(tok::vol_plus)), cx, place(px(tok::vol_plusY), ry), kWhite, lit);
-        draw_centered(c, g.glyph("minus", px(tok::vol_minus)), cx, place(px(tok::vol_minusY), ry), kWhite, lit);
+        draw_centered(c, g.glyph("minus", px(tok::vol_minus)), cx, place(px(kVol.minus_y), ry), kWhite, lit);
         int spx = px(tok::vol_skip), sx = px(tok::vol_skipX);
         fx pk = press_k(now);
         if (pk > 0) {
@@ -980,13 +981,17 @@ void VolumeHud::number_place(Fonts& f, const TextStyle& ns, const std::string& n
 
 TextStyle VolumeHud::label_style(int& top)
 {
-    top = px(tok::vol_minusY + tok::overlayGlyph / 2);
+    top = px(kVol.minus_y + tok::overlayGlyph / 2);
     return role::volLabel.style();
 }
 
 int VolumeHud::text_top(Fonts& f)
 {
     Scope scope(Fit::Kept, "vol");
+    if (kVol.text_bottom) {
+        int title = px(kVol.text_bottom) - f.descent(hud_title().style().px);
+        return title - px(tok::overlayTextPitch) - cap_mid(hud_artist().style().px);
+    }
     int top;
     TextStyle ls = label_style(top);
     int label = top + f.ascent(ls.px) - cap_mid(ls.px);

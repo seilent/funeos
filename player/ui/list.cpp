@@ -239,7 +239,7 @@ int ListView::col_at(fx x) const
     if (cell_x.empty())
         return 0;
     for (size_t i = 0; i < cell_x.size(); i++)
-        if (x >= cell_x[i] && x < cell_x[i] + kept_u(tok::gridTile))
+        if (x >= cell_x[i] && x < cell_x[i] + kept_u(cell_w))
             return (int)i;
     return -1;
 }

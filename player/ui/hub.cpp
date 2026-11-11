@@ -24,6 +24,8 @@ constexpr uint64_t kLetterKey = 1ull << 63;
 constexpr uint64_t kQueryKey = kLetterKey | (1ull << 62);
 constexpr uint64_t kLabelKey = kQueryKey | 1;
 constexpr uint64_t kFolderKey = kLetterKey | (1ull << 61);
+constexpr GridLay kGrid = grid_lay();
+static_assert(kGridTile == kGrid.tile, "the albums grid thumbnail is the drawn tile");
 
 const char* kPivotNames[kPivots] = {"albums", "artists", "playlists", "songs", "genres", "folders"};
 const char* kSearchNames[kSearchPivots] = {"artists", "albums", "songs"};
@@ -52,7 +54,7 @@ void warm_grid_row(const Row& r, TileCache& tiles, std::vector<WarmText>& out)
                 warm_add(out, cs, cell.title);
             warm_add(out, caption_role().style(), cell.sub);
             if (cell.album != kNone && !cell.title.empty() &&
-                tiles.album_cover(cell.album, std_px(tok::gridTile)) != CoverTile::Ready)
+                tiles.album_cover(cell.album, std_px(kGrid.tile)) != CoverTile::Ready)
                 out.push_back({kept_text(role::boxCaptionLib).style(), cell.title, 0, Dir::Auto, true});
         }
     }
@@ -366,7 +368,7 @@ public:
     }
 
 private:
-    static constexpr int kCols = 3;
+    static constexpr int kCols = kGrid.cols;
     std::shared_ptr<const Snapshot> s_;
     const Playing* lit_;
     std::vector<HubRow> cells_;
@@ -692,15 +694,17 @@ void Hub::build(int64_t now, const uint64_t* keys)
     for (int i = 0; i < pivots(); i++) {
         bool grid = grid_pivot(i);
         if (!models_[i]) {
-            fx pitch = grid                    ? kept_u(size_large() ? tok::tileRowPitchLarge : tok::tileRowPitch)
+            fx pitch = grid                    ? kept_u(size_large() ? tok::tileRowPitchLarge : kGrid.pitch)
                        : next[i]->collection() ? tok::rowCollection
                                                : sz().rowHeight;
             panes_[i].attach(next[i].get(), pitch, tok::page_contentTop, content_bottom());
             panes_[i].press_rows = true;
             if (grid) {
-                panes_[i].cell_h = kept_u(size_large() ? tok::tileCellHLarge : tok::tileCellH);
-                panes_[i].cell_x = {kept_u(tok::gridX), kept_u(tok::gridX + tok::gridTile + tok::gridGap),
-                                    kept_u(tok::gridX + 2 * (tok::gridTile + tok::gridGap))};
+                panes_[i].cell_h = kept_u(size_large() ? tok::tileCellHLarge : kGrid.cell_h);
+                panes_[i].cell_w = kGrid.tile;
+                panes_[i].cell_x.clear();
+                for (int c = 0; c < kGrid.cols; c++)
+                    panes_[i].cell_x.push_back(kept_u(kGrid.x + c * (kGrid.tile + kGrid.gap)));
             }
         } else if (keys) {
             panes_[i].reset_model(next[i].get(), now, keys[i]);
@@ -911,7 +915,7 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         const Cell& cell = r.cells[i];
         int x = px(pane.cell_x[i]);
         Scope scope(Fit::Std, "hub.grid");
-        int tile = std_px(tok::gridTile);
+        int tile = std_px(kGrid.tile);
         TextStyle cs = caption_role().style();
         bool focused = !hide_focus && row == pane.focus_row() && i == pane.focus_col();
         Rect t{x, top, x + tile, top + tile};
@@ -1062,7 +1066,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus)
                 draw_row_thumbs(c, row, px64(top), now, thumb_rank, pane.press_draw(r, 0, now));
         }
         if (grid && pane.slow()) {
-            int tile = std_px(tok::gridTile), rank = (last - first + 1) * cols;
+            int tile = std_px(kGrid.tile), rank = (last - first + 1) * cols;
             for (int i = 1; i <= kAheadRows; i++)
                 for (int col = 0; col < cols; col++) {
                     Kind k;
@@ -1367,7 +1371,7 @@ bool Hub::grid_tile(Rect& r, uint32_t& album, fx& press, int64_t now)
     if (col < 0 || col >= (int)pane.cell_x.size())
         return false;
     int x = px(pane.cell_x[col]), top = px64((pos64)tok::page_contentTop + (pos64)row * pane.pitch() - pane.offset());
-    int tile = std_px(tok::gridTile);
+    int tile = std_px(kGrid.tile);
     r = Rect{x, top, x + tile, top + tile};
     press = kOne;
     (void)now;
@@ -1380,7 +1384,7 @@ void Hub::prewarm(int64_t now)
     const ListView& pane = panes_[album_pivot()];
     if (!m || !m->count())
         return;
-    int tile = std_px(tok::gridTile), rank = 0, cols = (int)pane.cell_x.size();
+    int tile = std_px(kGrid.tile), rank = 0, cols = (int)pane.cell_x.size();
     for (int r = pane.first_visible(); r <= pane.last_visible(); r++)
         for (int c = 0; c < cols; c++) {
             Kind k;

@@ -42,6 +42,14 @@ enum : uint8_t { kKey, kKeymap, kEnter, kLeave };
 constexpr uint32_t kLayerAlpha = (uint32_t)(((int64_t)tok::scrim_overlay_alpha * 255 + 32768) >> 16);
 constexpr uint32_t kLayerSide = kLayerAlpha << 24;
 
+uint32_t layer_floor(fx k) { return (kLayerAlpha * (uint32_t)k + kHalf) >> kFxBits; }
+
+uint32_t layer_mix(uint32_t rgb, uint32_t f)
+{
+    uint32_t m = std::max({(rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF});
+    return ((f + ((255 - f) * m + 127) / 255) << 24) | (rgb & 0xFFFFFF);
+}
+
 int64_t mono_ms()
 {
     timespec t;
@@ -600,16 +608,13 @@ void WaylandPresenter::present_warp()
     inner_.present_warp();
 }
 
-uint32_t layer_px(uint32_t rgb)
-{
-    uint32_t m = std::max({(rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF});
-    return ((kLayerAlpha + ((255 - kLayerAlpha) * m + 127) / 255) << 24) | (rgb & 0xFFFFFF);
-}
+uint32_t layer_px(uint32_t rgb, fx k) { return layer_mix(rgb, layer_floor(k)); }
 
 void WaylandPresenter::copy_rows(Buf& b, Rect r)
 {
     S src = inner_.screen();
     int n = r.x1 - r.x0;
+    uint32_t f = layer_floor(layer_k_);
     for (int y = r.y0; y < r.y1; y++) {
         uint32_t* d = b.px + (size_t)(y + off_y_) * out_w_ + off_x_ + r.x0;
         const uint32_t* s = src.row(y) + r.x0;
@@ -617,7 +622,7 @@ void WaylandPresenter::copy_rows(Buf& b, Rect r)
             std::memcpy(d, s, (size_t)n * 4);
         else if (b.surf->px == Px::Layer)
             for (int x = 0; x < n; x++)
-                d[x] = layer_px(s[x]);
+                d[x] = layer_mix(s[x], f);
         else
             region_row(d, s, y, r.x0, r.x1);
     }
@@ -673,18 +678,23 @@ void WaylandPresenter::flip()
         return;
     }
     Surf& s = *live_;
+    if (s.px == Px::Layer && layer_k_ != flip_k_) {
+        s.owed[0] = s.owed[1] = kScreen;
+        flip_k_ = layer_k_;
+    }
     int bi = pick_buf(s);
     if (lost_ || closed_ || !s.configured || s.cb || bi < 0)
         return;
     Buf& b = s.buf[bi];
     Rect paint = region.unite(s.owed[bi]).intersect(kScreen);
-    if (s.px == Px::Regions) {
+    if (s.px == Px::Opaque) {
+        copy_rows(b, paint);
+    } else {
         uint64_t t0 = mono_ns();
         copy_rows(b, paint);
-        copy_ns_ += mono_ns() - t0;
+        last_copy_ns_ = mono_ns() - t0;
+        copy_ns_ += last_copy_ns_;
         copies_++;
-    } else {
-        copy_rows(b, paint);
     }
     s.owed[bi] = {};
     s.owed[bi ^ 1] = s.owed[bi ^ 1].unite(region);
@@ -874,6 +884,7 @@ bool WaylandPresenter::show_layer()
         return false;
     if (layer_.wl)
         return true;
+    layer_k_ = kOne;
     layer_.self = this;
     layer_.wl = wl_compositor_create_surface(comp_);
     layer_.layer = zwlr_layer_shell_v1_get_layer_surface(shell_, layer_.wl, nullptr, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY,
@@ -895,6 +906,7 @@ void WaylandPresenter::hide_layer()
 {
     if (!layer_.wl || role_ == WlRole::Layer)
         return;
+    layer_k_ = kOne;
     bool was = live_ == &layer_;
     live_ = &top_;
     drop_surf(layer_);

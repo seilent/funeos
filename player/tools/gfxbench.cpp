@@ -30,6 +30,7 @@
 #include "../gfx/warp.h"
 #include "../gfx/xform.h"
 #include "../ui/frame.h"
+#include "../ui/hud.h"
 #include "../ui/nowplaying.h"
 #include "../ui/qppan.h"
 #include "../ui/tilt.h"
@@ -868,7 +869,7 @@ struct PlateSet {
             return q;
         };
         int lit = 256, dim = alpha256(tok::overlayDim), line = alpha256(fx_mul(tok::overlayDim, kOne * 6 / 10));
-        int ry = px(tok::vol_ringY), gx = px(tok::overlayGlyphOffset), e = px(tok::vol_exit), nu = px(tok::vol_number);
+        int ry = px(vol_lay().ring_y), gx = px(tok::overlayGlyphOffset), e = px(tok::vol_exit), nu = px(tok::vol_number);
         int lb = px(tok::vol_label), pitch = px(tok::overlayTextPitch);
         Coverage cv;
         auto add = [&](PlatePart q, int x, int y, int a, int box) {
@@ -893,10 +894,10 @@ struct PlateSet {
         glyph_coverage("pause", px(tok::vol_pause), cv);
         add(glyph(cv), cx - cv.w / 2, ry - cv.h / 2, dim, 3);
         glyph_coverage("minus", px(tok::vol_minus), cv);
-        add(glyph(cv), cx - cv.w / 2, px(tok::vol_minusY) - cv.h / 2, lit, 4);
-        add(text(lb * 65 * 6 / 100, lb * 7 / 10), cx - lb * 195 / 100, px(tok::vol_minusY + tok::overlayGlyph / 2), dim,
+        add(glyph(cv), cx - cv.w / 2, px(vol_lay().minus_y) - cv.h / 2, lit, 4);
+        add(text(lb * 65 * 6 / 100, lb * 7 / 10), cx - lb * 195 / 100, px(vol_lay().minus_y + tok::overlayGlyph / 2), dim,
             5);
-        int vc = px(tok::vol_minusY + tok::overlayGlyph / 2) + lb * 7 / 20;
+        int vc = px(vol_lay().minus_y + tok::overlayGlyph / 2) + lb * 7 / 20;
         int ac = std::max(px(tok::vol_textY), vc + px(tok::vol_textGap)), ab = ac + pitch * 2 / 10, tb = ab + pitch;
         int ex = px(tok::vol_textX), ew = px(tok::canvasW - tok::edge) - ex;
         add(text(ew, pitch * 4 / 10), ex, ab - pitch * 4 / 10, line, 6);

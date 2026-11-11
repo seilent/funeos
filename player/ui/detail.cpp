@@ -857,7 +857,7 @@ void AlbumPage::draw_art(Canvas& c)
     if (no_art_)
         return;
     bool ok = snap_ && album_ < snap_->albums();
-    int grid = std_px(tok::gridTile), large = std_px(tok::tileL);
+    int grid = std_px(kGridTile), large = std_px(tok::tileL);
     const Image* img = ok && side <= grid ? tiles_.get(album_, grid) : nullptr;
     if (img && img->w != grid)
         img = nullptr;

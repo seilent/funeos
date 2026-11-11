@@ -6488,8 +6488,8 @@ constexpr int kShotWaitMs = 2000;
                 for (int r = l.first_visible(); r <= l.last_visible(); r++)
                     for (int c = l.slot(r).ncells - 1; c >= 0; c--)
                         if (l.slot(r).cells[c].letter == letter) {
-                            x = l.cell_x[(size_t)c] + kept_u(tok::gridTile) / 2;
-                            y = (fx)((pos64)l.top() + (pos64)r * l.pitch() - l.offset()) + kept_u(tok::gridTile) / 2;
+                            x = l.cell_x[(size_t)c] + kept_u(l.cell_w) / 2;
+                            y = (fx)((pos64)l.top() + (pos64)r * l.pitch() - l.offset()) + kept_u(l.cell_w) / 2;
                             return;
                         }
             };
@@ -8887,6 +8887,7 @@ int main(int argc, char** argv)
     };
     if (p.wayland())
         p.wl().set_layer_focus(access((dirs.dev + "/layerfocus").c_str(), F_OK) == 0);
+    p.set_layer_k_source([&] { return app.layer_k(); });
     HostHooks hooks;
     hooks.in_front = [&] { return p.activated() && !p.background(); };
     hooks.blanked = [&] { return in.pad_blanked(); };

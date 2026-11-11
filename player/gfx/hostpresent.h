@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "../core/log.h"
 #include "present.h"
 #include "wayland.h"
 
@@ -117,12 +118,22 @@ public:
     }
     bool fb_burst() const { return !wl_on_ && drm_.fb_burst(); }
     bool burst_rows(const std::function<void(int, int)>& f) { return !wl_on_ && drm_.burst_rows(f); }
+    void set_layer_k_source(std::function<fx()> f) { layer_k_src_ = std::move(f); }
     void flip()
     {
-        if (wl_on_)
-            wl_.flip();
-        else
+        if (!wl_on_) {
             drm_.flip();
+            return;
+        }
+        if (layer_k_src_)
+            wl_.set_layer_k(layer_k_src_());
+        wl_.flip();
+        if (!wl_.posted() || !wl_.layer_live())
+            return;
+        fx k = wl_.layer_k();
+        if (k != kOne || k != posted_k_)
+            log_info("funeos: layer k %.3f copy %llu ns\n", k / (double)kOne, (unsigned long long)wl_.last_copy_ns());
+        posted_k_ = k;
     }
     void sleep(bool on)
     {
@@ -156,6 +167,8 @@ public:
 private:
     DrmPresenter drm_;
     WaylandPresenter wl_;
+    std::function<fx()> layer_k_src_;
+    fx posted_k_ = kOne;
     bool wl_on_ = false;
 };
 

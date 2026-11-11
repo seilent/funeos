@@ -135,6 +135,27 @@ private:
     PressGlow glow_;
 };
 
+struct JumpLay {
+    int cols;
+    fx pitch, gap, left, top, exit_x, exit_top;
+    bool exit_centred;
+};
+
+constexpr JumpLay jump_lay()
+{
+    const bool land = landscape();
+    JumpLay l{};
+    l.cols = (land ? tok::jumpColsLand : tok::jumpCols) >> kFxBits;
+    l.pitch = land ? tok::jumpPitchLand : tok::jumpPitch;
+    l.gap = land ? tok::jumpGapLand : tok::jumpGap;
+    l.left = land ? tok::jumpLeftLand : tok::jumpLeft;
+    l.top = land ? tok::jumpTopLand : tok::jumpTop;
+    l.exit_x = land ? l.left : tok::jumpExitCx;
+    l.exit_top = tok::jumpExitTop - tok::jumpTop;
+    l.exit_centred = !land;
+    return l;
+}
+
 class JumpGrid {
 public:
     static constexpr int kExit = -1;

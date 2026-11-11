@@ -13094,7 +13094,10 @@ void App::side_key(const Event& e, int64_t now)
 bool App::nav_event(Event& e, int64_t now)
 {
     if (mini_ && e.kind == Ev::KnobDouble) {
-        mini_hide_ = true;
+        if (over_ == Over::Volume && vol_.visible(now))
+            vol_close(now);
+        else
+            mini_hide_ = true;
         return true;
     }
     if (e.kind == Ev::PivotPrev || e.kind == Ev::PivotNext) {
@@ -14256,6 +14259,16 @@ void App::set_mini(bool on, int64_t now)
     if (on)
         open_volume(now);
 }
+
+#ifndef FD_ALSA
+bool App::mini_fade(int64_t now)
+{
+    if (!mini_ || over_ != Over::Volume || !vol_.visible(now))
+        return false;
+    vol_close(now);
+    return true;
+}
+#endif
 
 bool App::mini_close_hit(const Event& in) const
 {
@@ -18937,7 +18950,7 @@ void App::albcol_remap()
 
 void App::move_tile_art(MoveCtx& m)
 {
-    int grid = std_px(tok::gridTile);
+    int grid = std_px(kGridTile);
     const Image* img = album_.art_image();
     if (!img) {
         img = tiles_.peek(album_.album(), grid);
@@ -19916,6 +19929,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     if (!step_on_) {
         int64_t t = step_last_ < 0 ? now : step_time(now);
         step_skew_ = t - now;
+        layer_k_ = !mini_ ? kOne : over_ == Over::Volume ? vol_.look(t).scrim : 0;
         frame_at(t, p);
         gpu_force_ = false;
 #ifdef FD_BOARD_A105
@@ -19929,6 +19943,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     }
     int64_t t = step_time(now);
     step_skew_ = t - now;
+    layer_k_ = !mini_ ? kOne : over_ == Over::Volume ? vol_.look(t).scrim : 0;
     frame_at(t, p);
     gpu_force_ = false;
     step_n_++;

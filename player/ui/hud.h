@@ -13,6 +13,20 @@
 
 namespace fd {
 
+struct VolLay {
+    fx ring_y, minus_y, text_bottom;
+};
+
+constexpr VolLay vol_lay()
+{
+    const bool land = landscape();
+    VolLay l{};
+    l.ring_y = land ? tok::vol_ringYLand : tok::vol_ringY;
+    l.minus_y = land ? tok::vol_minusYLand : tok::vol_minusY;
+    l.text_bottom = land ? tok::canvasH - tok::overlayBottomMargin : 0;
+    return l;
+}
+
 class VolumeHud {
 public:
     enum Hit { None = -1, Exit, Plus, Minus, Prev, Ring, Next };

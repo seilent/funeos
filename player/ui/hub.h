@@ -20,6 +20,24 @@
 
 namespace fd {
 
+struct GridLay {
+    fx x, tile, gap, cell_h, pitch;
+    int cols;
+};
+
+constexpr GridLay grid_lay()
+{
+    const bool land = landscape();
+    GridLay l{};
+    l.x = land ? tok::gridXLand : tok::gridX;
+    l.tile = land ? tok::gridTileLand : tok::gridTile;
+    l.gap = land ? tok::gridGapLand : tok::gridGap;
+    l.cell_h = land ? tok::tileCellHLand : tok::tileCellH;
+    l.pitch = land ? tok::tileCellHLand + tok::gutter : tok::tileRowPitch;
+    l.cols = (land ? tok::gridColsLand : tok::gridCols) >> kFxBits;
+    return l;
+}
+
 class SectionModel : public ListModel {
 public:
     virtual bool has(int section) const = 0;

@@ -35,7 +35,7 @@ struct Row {
     fx ring_scale = kOne;
     const Coverage* arc_cv = nullptr;
     int ncells = 0;
-    Cell cells[3];
+    Cell cells[std::max(tok::gridCols, tok::gridColsLand) >> kFxBits];
 };
 
 class ListModel {
@@ -171,6 +171,7 @@ public:
     int bands(int* y, int max) const;
     std::vector<int> cell_x;
     fx cell_h = 0;
+    fx cell_w = 0;
     fx left = 0;
     int hide_title = -1;
 

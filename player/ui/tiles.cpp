@@ -16,7 +16,7 @@ static_assert(!board::kMem.ledger || thumb_pixels(kThumbMin) * sizeof(Pix) >= kO
               "every thumbnail image is page backed on ledger boards");
 static_assert(!board::kArtPreload || board::kMem.tiles > kPreloadReserve, "a preload board has a preload share");
 constexpr size_t kPreloadShare = board::kMem.tiles - kPreloadReserve;
-constexpr size_t kGridBytes = (size_t)std_px(tok::gridTile) * std_px(tok::gridTile) * sizeof(Pix);
+constexpr size_t kGridBytes = thumb_pixels(std_px(kGridTile)) * sizeof(Pix);
 constexpr size_t kGridCost = board::kMem.ledger ? page_round(kGridBytes) : kGridBytes + 64;
 
 inline void publish(const TileCache* t, size_t bytes) { mem::set(t, mem::Class::Tiles, board::kMem.tiles, bytes); }
@@ -933,7 +933,7 @@ void TileCache::feed()
     if (!pre_on_ || !svc_ || !snap_)
         return;
     uint32_t n = snap_->albums();
-    int tile = std_px(tok::gridTile);
+    int tile = std_px(kGridTile);
     size_t q = svc_->preloads();
     while (q < kPreloadWindow && pre_i_ < n) {
         if (bytes_ + kGridCost > kPreloadShare) {

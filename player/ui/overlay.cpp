@@ -17,13 +17,14 @@ namespace fd {
 namespace {
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
-constexpr int kSlots = tok::jumpCols >> kFxBits;
+constexpr JumpLay kJump = jump_lay();
+constexpr int kSlots = kJump.cols;
 constexpr int kExitCells = tok::jumpExitCells >> kFxBits;
 constexpr int kSlotCount = kSectionCount + kExitCells;
 constexpr int kRows = (kSlotCount + kSlots - 1) / kSlots;
-constexpr fx kPitch = tok::jumpPitch;
-constexpr fx kTile = tok::jumpPitch - tok::jumpGap;
-constexpr fx kLeft = tok::jumpLeft;
+constexpr fx kPitch = kJump.pitch;
+constexpr fx kTile = kJump.pitch - kJump.gap;
+constexpr fx kLeft = kJump.left;
 constexpr int kLatinSections = 27;
 constexpr int kSearchSlot = kLatinSections + 1;
 constexpr int ms_of(fx t) { return t >> kFxBits; }
@@ -46,7 +47,7 @@ int item_of(int slot)
     return slot < kSearchSlot ? slot - 1 : slot - kExitCells;
 }
 
-pos64 row_top(int slot) { return (pos64)tok::jumpTop + (pos64)(slot / kSlots) * kPitch; }
+pos64 row_top(int slot) { return (pos64)kJump.top + (pos64)(slot / kSlots) * kPitch; }
 
 const Role& letter_role() { return role::jumpCell; }
 
@@ -461,7 +462,7 @@ void JumpGrid::open(const bool avail[kSectionCount], int section)
 
 pos64 JumpGrid::limit_of() const
 {
-    return (pos64)tok::jumpTop + (pos64)(kRows - 1) * kPitch + kTile + tok::edge - bottom_;
+    return std::max<pos64>(0, (pos64)kJump.top + (pos64)(kRows - 1) * kPitch + kTile + tok::edge - bottom_);
 }
 
 void JumpGrid::set_bottom(fx b, fx at)
@@ -674,8 +675,8 @@ Rect JumpGrid::render(Canvas& c, Fonts& f, int64_t now)
     Rect e = cell_rect(kExit);
     if (e.y1 > 0) {
         TextStyle es = role::jumpExit.style();
-        int ex64 = to64(tok::jumpExitCx) - f.width64(es, "exit") / 2;
-        int ebase = e.y0 + px(tok::jumpExitTop - tok::jumpTop) + fx_round(fx_mul(fx_int(es.px), tok::capHeight));
+        int ex64 = to64(kJump.exit_x) - (kJump.exit_centred ? f.width64(es, "exit") / 2 : 0);
+        int ebase = e.y0 + px(kJump.exit_top) + fx_round(fx_mul(fx_int(es.px), tok::capHeight));
         f.draw(c, es, "exit", ex64, ebase, kWhite, alpha256(focus_ == kExit ? tok::alpha_full : role::jumpExit.alpha));
     }
     if (cell_rect(kSearch).y1 > 0)
@@ -785,8 +786,8 @@ Rect JumpGrid::render_press(Canvas& c, Fonts& f, int64_t now)
 int JumpGrid::hit(fx x, fx y) const
 {
     Scope scope(Fit::Kept, "jump");
-    pos64 cx = (pos64)x - (kLeft - tok::jumpGap / 2);
-    pos64 cy = (pos64)y + scroll_.pos() - (tok::jumpTop - tok::jumpGap / 2);
+    pos64 cx = (pos64)x - (kLeft - kJump.gap / 2);
+    pos64 cy = (pos64)y + scroll_.pos() - (kJump.top - kJump.gap / 2);
     if (cx < 0 || cy < 0)
         return -2;
     int col = (int)(cx / kPitch), row = (int)(cy / kPitch), slot = row * kSlots + col;

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <iterator>
 
+#include "../board/board.h"
 #include "../core/gesture.h"
 #include "../svc/proto.h"
 #include "accent.h"
@@ -12,6 +13,9 @@
 namespace fd {
 
 namespace {
+
+static_assert(!landscape() || !board::kHasWifi,
+              "service pages draw the portrait grid, a landscape board with them needs grid_lay()");
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 const char* kRingGlyphs[3] = {"play", "plus", "shuffle"};
@@ -427,6 +431,7 @@ void SvcPage::layout(int p)
     panes_[p].attach(&m, pitch, rows_top(), bottom_);
     panes_[p].press_rows = true;
     panes_[p].cell_h = grid ? kept_u(size_large() ? tok::tileCellHLarge : tok::tileCellH) : 0;
+    panes_[p].cell_w = grid ? tok::gridTile : 0;
     panes_[p].cell_x = grid ? std::vector<int>{kept_u(tok::gridX), kept_u(tok::gridX + tok::gridTile + tok::gridGap),
                                                kept_u(tok::gridX + 2 * (tok::gridTile + tok::gridGap))}
                             : std::vector<int>{};

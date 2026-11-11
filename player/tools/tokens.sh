@@ -20,7 +20,7 @@ if ! cmp -s <(shared "$ui/tokens-pb.txt") <(shared "$ui/tokens-pbrec.txt"); then
     exit 1
 fi
 
-landscape_sites=18
+landscape_sites=23
 n=$(cat "$ui"/*.cpp "$ui"/*.h "$here"/../lib/*.h | { grep -v 'constexpr bool landscape()' || true; } |
     { grep -o '\blandscape()' || true; } | wc -l)
 if ((n > landscape_sites)); then

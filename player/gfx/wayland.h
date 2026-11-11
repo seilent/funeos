@@ -45,7 +45,7 @@ struct WlFeedback {
     bool visible;
 };
 
-uint32_t layer_px(uint32_t rgb);
+uint32_t layer_px(uint32_t rgb, fx k);
 
 constexpr uint32_t premul_px(uint32_t px, uint32_t a)
 {
@@ -121,6 +121,7 @@ public:
     bool has_presentation() const { return pres_ != nullptr; }
     bool take_feedback(std::vector<WlFeedback>& out);
     uint64_t copy_ns() const { return copy_ns_; }
+    uint64_t last_copy_ns() const { return last_copy_ns_; }
     uint32_t copies() const { return copies_; }
 
     bool activated() const { return activated_; }
@@ -131,6 +132,8 @@ public:
     void hide_layer();
     bool layer_live() const { return live_ == &layer_; }
     bool layer_shown() const { return layer_.wl != nullptr; }
+    void set_layer_k(fx k) { layer_k_ = k; }
+    fx layer_k() const { return layer_k_; }
     bool take_touch(std::vector<WlTouch>& out);
     void cancel_touch();
 
@@ -253,8 +256,9 @@ private:
     WlFeedback fq_[kFbMax];
     int alpha_n_ = 0, fq_n_ = 0;
     WlRole role_ = WlRole::Toplevel;
-    uint64_t copy_ns_ = 0;
+    uint64_t copy_ns_ = 0, last_copy_ns_ = 0;
     uint32_t copies_ = 0;
+    fx layer_k_ = kOne, flip_k_ = kOne;
     int connect_fd_ = -1;
     int efd_ = -1;
     int out_w_ = kPortraitW, out_h_ = kPortraitH, off_x_ = 0, off_y_ = 0, told_w_ = 0, told_h_ = 0;

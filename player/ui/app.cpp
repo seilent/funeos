@@ -18916,6 +18916,8 @@ void App::pulldown_event(const Event& e, int64_t now)
 void App::screen_off(int64_t now)
 {
     albcol_drop();
+    if (!off_ && turning())
+        turn_land(now);
     if (off_ || !page_settled())
         return;
     end_np_fade();

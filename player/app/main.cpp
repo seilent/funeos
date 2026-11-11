@@ -5143,7 +5143,7 @@ constexpr int kShotWaitMs = 2000;
         pr.screen_lock = true;
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
-        int at = now_playing(kAlbumPivot, 1);
+        int at = now_playing(kAlbumPivot, 1) + 1500;
         acts.push_back({at, [&app](int t) { app.screen_off(t); }});
         acts.push_back({at + 500, [&app](int t) { app.wake(t); }});
         std::string how = f.size() > 2 ? f[2] : "";

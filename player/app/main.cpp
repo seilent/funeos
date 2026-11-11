@@ -7835,14 +7835,13 @@ struct RunPorts : SleepPorts {
     std::function<bool()> on_woke;
 };
 
-bool card_tree_pass(const std::string& root, const std::atomic<bool>* cancel, TreePass& out)
+bool card_tree_pass(const std::string& root, const std::atomic<bool>* cancel, TreePass& out, FatTreeOpts o)
 {
     MountLine m;
     if (!find_mount(read_small("/proc/mounts"), root, &m) || (m.type != "vfat" && m.type != "exfat")) {
         out.why = "not vfat or exfat";
         return false;
     }
-    FatTreeOpts o;
     o.fs = m.type;
     const char* no = m.type == "exfat" ? exfat_tree_why(m.opts, &o.utf8) : nullptr;
     if (no) {
@@ -7868,7 +7867,9 @@ int run_scan(int argc, char** argv)
             o.partial = true;
             o.touched.push_back(argv[++i]);
         }
-    o.tree_pass = card_tree_pass;
+    o.tree_pass = [](const std::string& root, const std::atomic<bool>* cancel, TreePass& out) {
+        return card_tree_pass(root, cancel, out, {});
+    };
     std::string err;
     std::shared_ptr<const Snapshot> old = Snapshot::load(o.data_dir, &err);
     printf("SCAN old library %s, anon %ld kB before scanning\n",
@@ -8189,10 +8190,28 @@ int main(int argc, char** argv)
         so.writer_mark = dirs.data + "/sd.writer";
         so.tree_pass = [&card_up, &rd](const std::string& root, const std::atomic<bool>* cancel, TreePass& out) {
             if (card_up.load() && rd.raw_ok_.load())
-                return card_tree_pass(root, cancel, out);
+                return card_tree_pass(root, cancel, out, {});
             out.why = card_up.load() ? "read only" : "not mounted";
             return false;
         };
+        auto store_pass = [&card_up, &rd, root = dirs.root](const std::string& store, const std::atomic<bool>* cancel,
+                                                           TreePass& out) {
+            std::string under = root + "/";
+            if (store.compare(0, under.size(), under) != 0) {
+                out.why = "not on card";
+                return false;
+            }
+            if (!card_up.load() || !rd.raw_ok_.load()) {
+                out.why = card_up.load() ? "read only" : "not mounted";
+                return false;
+            }
+            FatTreeOpts o;
+            std::string rel = store.substr(under.size());
+            o.subs = {rel + "/artist", rel + "/source"};
+            o.rule = art_tree_rule;
+            return card_tree_pass(root, cancel, out, std::move(o));
+        };
+        art.set_tree_pass(store_pass, so.writer_mark, dirs.dev);
     }
     bool scan_now = env("FUNEOS_NO_SCAN", "0") == "0";
     card_up = sys && sys->sd_state() == SdState::Mounted;

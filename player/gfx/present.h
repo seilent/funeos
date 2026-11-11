@@ -436,6 +436,7 @@ private:
         bool both = false, on = false;
         uint32_t wlayer = 0, wversion = 0;
         Rect wbase[2];
+        bool wspan[2] = {};
     };
 
     std::vector<Slot> slots_;

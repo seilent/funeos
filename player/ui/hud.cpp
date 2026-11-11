@@ -1845,15 +1845,26 @@ bool Toast::look(int64_t now, Look& l)
 
 bool Toast::text_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit)
 {
+    bool ok = glow_at(c, f, y, clip, a, lit);
+    return lines_at(c, f, y, clip, a) && ok;
+}
+
+bool Toast::glow_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit)
+{
     Scope scope(Fit::Page, "toast");
     int ab = y + px(sz().toastArtistBaseline), tb = y + px(sz().toastTitleBaseline);
-    bool ok = true;
-    if (PressGlow* g = glow_.follow(0, fx_mul(lit, a), lit > 0))
-        ok = g->draw(c, f,
-                     {{toast_artist().style(), artist_, to64(tok::edge), ab},
-                      {toast_title().style(), title_, to64(tok::edge), tb}},
-                     clip, {}, 0);
-    ok = text(c, f, toast_artist(), artist_, to64(tok::edge), ab, mul_a(a, toast_artist().alpha), clip) && ok;
+    PressGlow* g = glow_.follow(0, fx_mul(lit, a), lit > 0);
+    return !g || g->draw(c, f,
+                         {{toast_artist().style(), artist_, to64(tok::edge), ab},
+                          {toast_title().style(), title_, to64(tok::edge), tb}},
+                         clip, {}, 0);
+}
+
+bool Toast::lines_at(Canvas& c, Fonts& f, int y, Rect clip, fx a)
+{
+    Scope scope(Fit::Page, "toast");
+    int ab = y + px(sz().toastArtistBaseline), tb = y + px(sz().toastTitleBaseline);
+    bool ok = text(c, f, toast_artist(), artist_, to64(tok::edge), ab, mul_a(a, toast_artist().alpha), clip);
     return text(c, f, toast_title(), title_, to64(tok::edge), tb, mul_a(a, toast_title().alpha), clip) && ok;
 }
 

@@ -59,15 +59,22 @@ enum GpuClass : int {
     kClsStrip0,
     kClsStrip1,
     kClsRowTail,
+    kClsToastGlow,
     kGpuClasses
 };
 
 constexpr int kGpuProbeKey = gl::Keys + 1;
+constexpr int kGpuTwinKey = gl::Keys + 2;
+constexpr int kGpuLastKey = kGpuTwinKey;
 constexpr int kGpuProbeBufs = 2;
+
+enum class GpuKind : uint8_t { Twin, Painted, Scratch, Group };
 
 struct GpuKeyDef {
     int cls = 0, bufs = 2;
     bool resident = true;
+    GpuKind kind = GpuKind::Twin;
+    uint16_t layer = 0;
 };
 
 constexpr GpuKeyDef gpu_key_def(int key)
@@ -98,7 +105,11 @@ constexpr GpuKeyDef gpu_key_def(int key)
     case gl::Peek:
         return {kClsPeek, 2};
     case gl::Toast:
-        return {kClsToast, 2};
+        return {kClsToast, 2, true, GpuKind::Scratch, kTailToast};
+    case gl::ToastGlow:
+        return {kClsToastGlow, 2, true, GpuKind::Scratch, kTailToastGlow};
+    case kGpuTwinKey:
+        return {kClsScreen, 2, false, GpuKind::Painted, kTailProbe};
     case gl::Glow0:
     case gl::Glow1:
         return {kClsGlow, 2};
@@ -131,6 +142,18 @@ constexpr GpuKeyDef gpu_key_def(int key)
     return {-1, 0, false};
 }
 
+constexpr int gpu_painted_key(uint16_t layer)
+{
+    for (int k = 1; layer && k <= kGpuLastKey; k++) {
+        GpuKeyDef d = gpu_key_def(k);
+        if ((d.kind == GpuKind::Painted || d.kind == GpuKind::Scratch) && d.layer == layer)
+            return k;
+    }
+    return 0;
+}
+
+constexpr uint32_t gpu_painted_id(int key, uint32_t gen) { return (uint32_t)key | gen << 16; }
+
 constexpr int gpu_class_need(int cls)
 {
     int n = 0;
@@ -159,10 +182,21 @@ constexpr int kGlFdBase = 5, kGlFdPerImage = 0;
 
 static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] == kGpuClasses, "a count per pool class");
 static_assert(gpu_counts_hold(), "every class holds the buffers of its resident keys");
+static_assert(gpu_painted_key(kTailToast) == gl::Toast && gpu_painted_key(kTailToastGlow) == gl::ToastGlow &&
+                  gpu_painted_key(kTailProbe) == kGpuTwinKey &&
+                  gpu_painted_key(1) == 0,
+              "the painted keys name their layers");
 static_assert(kGlFdBase + 2 + kGlFdPerImage * (3 + gpu_pool_bufs() + kGpuProbeBufs) <= (int)kGlNofile,
               "the helper's fds for the targets and the pool fit its NOFILE");
 static_assert(3 + gpu_pool_bufs() + kGpuProbeBufs + (int)kGlInFlight <= (int)kGlSockBurst,
               "the import burst and the frames in flight fit the socket buffers");
+
+struct GpuSpan {
+    const DamageLog* log = nullptr;
+    Rect at, slot;
+    static bool span(const void* ctx, uint32_t layer, uint32_t v0, uint32_t v1, Rect& out);
+    SlotDamage damage() const { return SlotDamage{this, span}; }
+};
 
 struct GlTwins {
     virtual ~GlTwins() = default;
@@ -228,11 +262,13 @@ public:
     int parts(const Rect*& r) const { return cpu_.parts(r); }
     void uploads(const Frame& f, const FrameSources& src, Presenter& p, int64_t budget, FrameHooks& h);
     GlLowered lower(const Frame& f, const FrameSources& src, GlFrameCmd& c);
-    bool upload(int key, GpuLayer& l, int64_t& budget, bool both = false);
+    bool upload(int key, GpuLayer& l, int64_t& budget, bool both = false, const SlotDamage* d = nullptr);
+    static constexpr int painted_key(uint16_t layer) { return gpu_painted_key(layer); }
     void fit(GpuLayer& l, int key);
     GpuSlotSize shape(int key) const;
     bool up();
-    bool write(int key, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band = false);
+    bool write(int key, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band = false,
+               const SlotDamage* d = nullptr);
     void wrote(int key, Rect dirty, bool whole, int64_t bytes = 0, const Rect* paid = nullptr);
     void ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed, uint32_t layer,
                   uint32_t version);
@@ -258,6 +294,9 @@ public:
     void pan_part_put_reset() { part_put_ = 0; }
     enum class Spend { Other, Ahead, Prep };
     void set_tick_budget(int64_t bytes) { tick_ = bytes; }
+    void set_paint_budget(int64_t bytes) { paint_tick_ = bytes; }
+    int64_t paint_budget() const { return paint_tick_; }
+    int64_t painted() const { return painted_; }
     void spend(int64_t bytes, Spend kind = Spend::Other)
     {
         ahead_used_ += bytes;
@@ -298,8 +337,13 @@ public:
     bool warm_has(int key) const;
     void shot_evict(int key);
     void shot_frame() { frame_++; }
+    bool painted_twin(int key, uint32_t& ram, uint32_t& want, Rect& left) const;
+    uint32_t paint_calls(int key) const
+    {
+        return key > 0 && key < (int)paint_.size() ? paint_[(size_t)key].calls : 0;
+    }
 #endif
-    bool due() const { return due_; }
+    bool due() const { return due_ || cpu_.due(); }
     GpuPath path() const { return run_.path; }
     bool lands() const { return run_.path == GpuPath::Gpu; }
     uint64_t run_seq() const { return run_.seq; }
@@ -338,6 +382,16 @@ private:
         uint32_t serial = 0, used = 0;
         int n = 0, buf[2] = {-1, -1};
     };
+    struct PaintRec {
+        PaintedExt e;
+        bool known = false, have = false, dirty = false, said = false;
+        Layer px{0, 0};
+        MipView v;
+        GlPanTex t;
+        uint32_t ram = 0, want = 0, gen = 0, calls = 0;
+        Rect left, acc;
+        DamageLog log;
+    };
     Try attempt(Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, const ShowOpts& o, GlStale& stale);
     Shown run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
     bool probe_none(const Frame& f, Presenter& p, uint32_t epoch);
@@ -349,6 +403,10 @@ private:
     void evict(int key);
     bool keep(int key) const;
     void collect(const Frame& f, const FrameSources& src);
+    void paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget);
+    void paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
+    void paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
+    bool painted_source(int key, const Op& o, GlSrc& s) const;
 
     CpuBackend cpu_;
     Presenter* p_ = nullptr;
@@ -360,6 +418,9 @@ private:
     std::vector<SlotBuf> pool_;
     std::vector<int> pool_cls_, owner_;
     std::vector<KeyRec> recs_;
+    std::vector<PaintRec> paint_;
+    std::vector<Layer> scratch_;
+    int64_t paint_tick_ = kGpuPaintTick, painted_ = 0;
     std::vector<uint16_t> cur_, posted_, warm_[3];
     uint32_t posted_seq_ = 0, frame_ = 0;
     GlPanTex pan_tex_[5];

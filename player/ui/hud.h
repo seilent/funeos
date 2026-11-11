@@ -437,6 +437,8 @@ public:
     bool look(int64_t now, Look& l);
     const std::string& line(int i) const { return i ? title_ : artist_; }
     bool text_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit);
+    bool glow_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit);
+    bool lines_at(Canvas& c, Fonts& f, int y, Rect clip, fx a);
     static int height_max();
     static void warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out);
     static int out_ms();

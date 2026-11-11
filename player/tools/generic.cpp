@@ -125,6 +125,10 @@ static_assert(kCore<Presenter>, "the board presenter keeps the core set");
 static_assert(kMemSet<PresenterT<X888, Rows>>, "the memory presenter keeps its set");
 static_assert(std::is_same_v<decltype(ref<const FrameSources>().retained(ref<const Op>(), ref<RetainedOps>())), bool>,
               "frame sources keep the retained hook");
+static_assert(std::is_same_v<decltype(ref<const FrameSources>().extent(0, ref<PaintedExt>())), bool>,
+              "frame sources keep the painted extent");
+static_assert(std::is_same_v<decltype(ref<const FrameSources>().content(0, 0, ref<Canvas>(), 0, 0, 0)), Painted>,
+              "frame sources keep the painted content");
 static_assert(kCore<WaylandPresenter>, "the wayland presenter keeps the core set");
 static_assert(kLayerSet<WaylandPresenter>, "the wayland presenter keeps the layer set");
 static_assert(premul_px(0xFFFFFF, 245) == 0xF5F5F5F5u && premul_px(0, 245) == 0xF5000000u &&

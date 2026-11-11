@@ -197,10 +197,10 @@ template <size_t N> constexpr bool op_ids_apart(const OpFamily (&fs)[N])
 static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps),
               "the op id blocks of one frame do not overlap and each fits the op cap");
 
-enum class LayerBlock : uint8_t { Home, HomeItems, Move, Overlay, Hud, Band, Saver, Count };
+enum class LayerBlock : uint8_t { Home, HomeItems, Move, Overlay, Hud, Band, Saver, Tail, Count };
 
-inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32}, {64, 16},
-                                                            {128, 32}, {160, 2}, {192, 80}};
+inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16}, {32, 32},  {64, 16},
+                                                            {128, 32}, {160, 2}, {192, 80}, {80, 16}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -216,6 +216,9 @@ constexpr bool layer_ids_apart()
 }
 
 static_assert(layer_ids_apart() && kLayerIds[0].first > 0, "the layer id blocks do not overlap and none holds id 0");
+static_assert(layer_in(LayerBlock::Tail, kTailToast) && layer_in(LayerBlock::Tail, kTailToastGlow) &&
+                  layer_in(LayerBlock::Tail, kTailProbe),
+              "the painted tail layers sit in the Tail block");
 static_assert(layer_ids(LayerBlock::Hud).first == op_ids(OpFamily::Hud).first &&
                   layer_ids(LayerBlock::Hud).count == op_ids(OpFamily::Hud).count,
               "the HUD layers are the HUD op ids");
@@ -581,7 +584,9 @@ public:
                               kOverBandPage = kOverPage + 2, kOverGround = kOverPage + 3, kOverScrim = kOverPage + 4,
                               kOverPanel = kOverPage + 5, kOverNav = kOverPage + 6, kOverToast = kOverPage + 7,
                               kOverDeco = kOverPage + 8, kOverThumb = kOverPage + 8 + JumpGrid::kDecos,
-                              kOverGridBand = kOverThumb + 1, kOverPanelBand = kOverGridBand + 3;
+                              kOverGridBand = kOverThumb + 1, kOverPanelBand = kOverGridBand + 3,
+                              kOverToastQuad = kOverPanelBand + 3, kOverToastGlow = kOverPanelBand + 4;
+    static_assert(op_ids(OpFamily::Overlay).has(kOverToastGlow), "the overlay toast ops fit the overlay op block");
     uint32_t move_renders() const { return move_renders_; }
     uint32_t move_reglyphs() const { return move_reglyphs_; }
     uint32_t shows() const { return shows_; }
@@ -804,8 +809,18 @@ public:
     void shot_np_return_after(int64_t ms) { np_return_ms_ = ms; }
     void shot_show_saver(int64_t now) { show_saver(now, (uint32_t)now); }
     void shot_saver_pin(int scene) { saver_.pin_next(scene); }
+    uint32_t shot_over_ver() const { return over_ver_; }
+    uint32_t shot_layer1_gen() const { return layer1_gen_; }
+    Rect shot_layer_bounds() const { return layer_bounds_; }
+    bool shot_over_banded() const { return over_banded_; }
+    Rect shot_over_band() const { return over_band_; }
+    uint32_t shot_toast_ver() const { return toast_ver_; }
+    void shot_toast_step(int64_t t) { toast_step(t); }
+    void shot_toast_ops(Frame& f) const { toast_ops(f, 10, 11, 12); }
+    void shot_next_tick() { frame_seq_++; }
+    const FrameSources& shot_toast_src() const { return toast_src_; }
     static constexpr uint16_t kLayerMenu = 1, kLayerQp = 2, kLayerMark = 3, kLayerPanRing = 4, kLayerHomeMark = 5,
-                              kLayerHomeRing = 6, kLayerToast = 7, kLayerPeek = 8, kLayerGlow = 9, kLayerItem = 16;
+                              kLayerHomeRing = 6, kLayerQpCut = 7, kLayerPeek = 8, kLayerGlow = 9, kLayerItem = 16;
     static_assert(layer_in(LayerBlock::Home, kLayerMenu) && layer_in(LayerBlock::Home, kLayerGlow + 1) &&
                       layer_ids(LayerBlock::HomeItems).first == kLayerItem,
                   "the Home layer ids sit in the Home blocks");
@@ -1083,11 +1098,17 @@ public:
     }
     uint32_t shot_gpu_ver(uint16_t layer) const
     {
+        if (layer == kTailToast || layer == kTailToastGlow)
+            return layer == kTailToast ? toast_ver_ : toast_glow_ver_;
         const GpuLayer* l = gpu_layer(layer);
         return l ? l->ver : 0;
     }
+    bool shot_panel_put(Presenter& p, int key, int64_t& budget) { return panel_put(p, key, budget); }
+    uint32_t shot_panel_key(int key) const { return gpu_painted_id(key, over_gen_); }
     uint32_t shot_gpu_key(uint16_t layer) const
     {
+        if (layer == kTailToast || layer == kTailToastGlow)
+            return gpu_painted_id(layer == kTailToast ? (int)gl::Toast : (int)gl::ToastGlow, toast_gen_);
         const GpuLayer* l = gpu_layer(layer);
         return l ? gpu_key((uint16_t)twins_.key(layer), *l) : 0;
     }
@@ -1238,7 +1259,8 @@ public:
                               kSaverOpPart = kSaverOpGround + 4, kSaverOpBand = kSaverOpPart + NowPlaying::kParts,
                               kSaverOpPage = kSaverOpBand + NowPlaying::kWakeBands, kSaverOpLayer = kSaverOpPage + 1,
                               kSaverOpToast = kSaverOpLayer + 1;
-    static_assert(kSaverOpToast < op_ids(OpFamily::Np).end(), "the saver ops fit the np op block");
+    static_assert(kSaverOpToast + 2 < op_ids(OpFamily::Np).end(),
+                  "the saver ops and the toast ops fit the np op block");
     bool lock_shown() const { return lock_shown_; }
     bool lock_armed() const { return lock_armed_; }
     const LockPage& lock() const { return lock_; }
@@ -1768,9 +1790,12 @@ private:
     void vol_behind(int64_t now);
     struct SaverSrc : FrameSources {
         App* app = nullptr;
-        int64_t at = 0;
         bool layer(uint16_t id, LayerRef& r) const override;
-        bool paint(const Op& o, Canvas& c) const override;
+        bool extent(uint16_t id, PaintedExt& e) const override { return app->toast_src_.extent(id, e); }
+        Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override
+        {
+            return app->toast_src_.content(id, v, c, ox, oy, a);
+        }
     };
     static constexpr uint16_t kSvNp = 192, kSvRing = 193, kSvGround = 194, kSvFrame = 195, kSvSaver = 196,
                               kSvPage = 197, kSvBackdrop = 198, kSvTile = 208, kSvTiles = 64;
@@ -1793,11 +1818,11 @@ private:
     void saver_ground_ops(Frame& f, int64_t now, int fv = -1);
     void wake_ground_ops(Frame& f, int64_t now);
     void wake_ground_end(int64_t now);
-    void saver_tail(Frame& f, int64_t now);
-    void saver_show(Frame& f, Presenter& p, int64_t now, int64_t at);
+    void saver_tail(Frame& f, int64_t at);
+    void saver_show(Frame& f, Presenter& p, int64_t now);
     bool saver_np_ops(Frame& f, int64_t now);
     bool saver_np_frame(int64_t now, Presenter& p);
-    void saver_np_draw(Canvas& c, const Frame& f, int64_t now);
+    void saver_np_draw(Canvas& c, const Frame& f);
     void vol_prep(int64_t now);
     bool vol_track(int64_t now);
     void hud_page(Frame& f, const char* label);
@@ -2172,7 +2197,7 @@ private:
     PanelLook kb_look(int64_t e) const;
     void overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done);
     void pull_ops(Frame& f, const PullDown& pd, int64_t now);
-    void over_tail_ops(Frame& f, bool toast);
+    void over_tail_ops(Frame& f, bool toast, int64_t now);
     void over_show(Presenter& p, int64_t now, Rect clip = kScreen);
     std::string jump_key(const bool* avail, int section, fx bottom) const;
     static std::string kb_key(const KbRequest& r, bool toast, fx bottom);
@@ -2315,6 +2340,8 @@ private:
         bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
         bool rects(uint16_t id, const Rect*& out, int& n) const override;
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
+        bool extent(uint16_t id, PaintedExt& e) const override;
+        Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
         bool paint(const Op& o, Canvas& c) const override { return ops.paint(o, c); }
         bool retained(const Op& o, RetainedOps& out) const override { return ops.retained(o, out); }
     };
@@ -2436,7 +2463,6 @@ private:
     bool gpu_peek_fit();
     void gpu_peek_up();
     void gpu_glow_layer(int item, const TextStyle& st, int frac, bool live, int64_t now);
-    void gpu_toast_layer(int64_t now);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);
     bool gpu_fill(int s, const MipView& v, int avail, int budget);
     bool gpu_put(int s, const MipView& v, const Rect* rs, int n, bool both);
@@ -2453,6 +2479,7 @@ private:
     bool mark_tex(MarkTex& mt);
     static int64_t mark_write(const MarkTex& mt, uint32_t* const* dst, int n, int stride);
     bool gpu_mark();
+    bool panel_put(Presenter& p, int key, int64_t& budget);
     int mark_shift() const;
     int gpu_avail(int s) const;
     int gpu_rest_rows(int s) const;
@@ -2935,6 +2962,13 @@ private:
     uint64_t t16_prep_key_ = 0;
     uint32_t t16_layers_ = 0, saver_us0_ = 0, saver_sync0_ = 0, saver_tsync0_ = 0, saver_late0_ = 0;
     uint32_t saver_held0_ = 0, t16_bd_gen_ = 0, layer1_gen_ = 0;
+    uint32_t over_ver_ = 0, over_gen_ = 0;
+    uint64_t over_stamp_ = 0;
+    DamageLog over_log_;
+    Rect over_band_;
+    int over_press_drawn_ = -1, over_focus_drawn_ = -1;
+    bool over_press_ = false, over_banded_ = false;
+    void over_whole();
     const BdImage* t16_bd_img_ = nullptr;
     uint32_t t16_bd_img_gen_ = 0;
     bool t16_bd_ = false, t16_photo_ = false, np_restart_ = false, np_out_kept_ = false;
@@ -3297,6 +3331,12 @@ private:
         bool layer(uint16_t id, LayerRef& r) const override;
         bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
         bool paint(const Op& o, Canvas& c) const override;
+        bool extent(uint16_t id, PaintedExt& e) const override { return app->toast_src_.extent(id, e); }
+        Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override
+        {
+            return app->toast_src_.content(id, v, c, ox, oy, a);
+        }
+        bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
     };
     OverSrc over_src_;
     Frame over_fr_;
@@ -3386,8 +3426,8 @@ private:
     Rect gpu_mark_r_;
     uint32_t gpu_mark_ver_ = 0;
     bool gpu_mark_set_ = false;
-    GpuLayer gpu_items_[2 * gl::kItems], gpu_glow_[2], gpu_ring_, gpu_toast_, gpu_peek_;
-    GpuLayer gpu_mv_[(int)gl::Keys - (int)gl::Glow1];
+    GpuLayer gpu_items_[2 * gl::kItems], gpu_glow_[2], gpu_ring_, gpu_peek_, gpu_panel_;
+    GpuLayer gpu_mv_[(int)gl::RowTail - (int)gl::Glow1];
     LayerBuf leave_twin_, np_page_;
     PrepStamp np_page_stamp_, np_rest_key_;
     bool np_page_on_ = false, np_page_warm_ = false, np_rest_on_ = false;
@@ -3429,8 +3469,6 @@ private:
     uint32_t word_run_ = 0;
     MoveChrome mv_chrome_[2];
     uint32_t peek_gen_ = 0;
-    Toast::Look toast_look_;
-    bool toast_shown_ = false;
     int64_t gpu_lead_ = 0;
 #ifndef FD_ALSA
     int64_t shot_pt_ = -1;
@@ -3441,6 +3479,24 @@ private:
 #endif
 #endif
     bool toast_tailed_ = false, cpu_ok_ = true, gpu_force_ = false;
+    struct ToastSrc : FrameSources {
+        App* app = nullptr;
+        bool extent(uint16_t id, PaintedExt& e) const override;
+        Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
+    };
+    struct ToastKey {
+        std::string text;
+        int large = -1, h = -1;
+        fx lit = -1;
+    };
+    ToastSrc toast_src_;
+    Toast::Look toast_look_;
+    ToastKey toast_key_;
+    uint32_t toast_ver_ = 0, toast_glow_ver_ = 0, toast_gen_ = 0;
+    uint64_t toast_seq_ = 0;
+    bool toast_on_ = false;
+    void toast_step(int64_t t);
+    void toast_ops(Frame& f, uint16_t fill_id, uint16_t quad_id, uint16_t glow_id) const;
     Backend backend_;
     uint32_t shows_ = 0;
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;

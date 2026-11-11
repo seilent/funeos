@@ -1349,6 +1349,37 @@ void run_draw(const Plan& pl, const Frame& f, Tgt& t, FrameScratch& sc)
     }
 }
 
+bool px_translate(const Xform& xf)
+{
+    return xf.plain() && !xf.swivel && (xf.x & (kOne - 1)) == 0 && (xf.y & (kOne - 1)) == 0;
+}
+
+Painted painted_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, const FrameSources& src, FrameScratch& sc)
+{
+    Rect s = q.src.intersect(e.r);
+    if (s.empty() || q.a <= 0)
+        return Painted::Done;
+    if (sc.twin_ref) {
+        int w = e.r.x1 - e.r.x0, h = e.r.y1 - e.r.y0;
+        sc.twin.px.assign((size_t)w * h, Pix{});
+        sc.twin.m.assign((size_t)w * h, 0);
+        Surface ts = surface_of(sc.twin.px.data(), w, h);
+        Canvas c(ts, sc.twin.m.data());
+        Painted r = src.content(q.layer, q.version, c, -e.r.x0, -e.r.y0, 256);
+        LayerRef lr{ts, sc.twin.m.data(), 0, LayerFmt::Masked, e.r.x0, e.r.y0};
+        Op p = q;
+        p.src = s;
+        quad_px(p, lr, t, oc);
+        return r;
+    }
+    int ox = fx_round(q.xf.x), oy = fx_round(q.xf.y);
+    Canvas c(t.s, t.m);
+    c.set_clip(Rect{s.x0 + ox, s.y0 + oy, s.x1 + ox, s.y1 + oy}.intersect(oc).intersect(t.clip));
+    if (c.clip().empty())
+        return Painted::Done;
+    return src.content(q.layer, q.version, c, ox, oy, q.a);
+}
+
 void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip, const FrameSources& src,
                 FrameScratch& sc, size_t used, int level, int first, bool& ok, const Plan* pl)
 {
@@ -1428,13 +1459,17 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
         }
         if (o.kind == OpKind::Quad) {
             LayerRef lr;
-            if (!src.layer(o.layer, lr)) {
-                ok = false;
-                continue;
-            }
+            PaintedExt e;
             Op q = o;
             q.xf.x += dx;
             q.xf.y += dy;
+            if (!src.layer(o.layer, lr)) {
+                Painted r = src.extent(o.layer, e) ? painted_quad(q, e, t, oc, src, sc) : Painted::Gone;
+                ok = ok && r == Painted::Done && (sc.twin_ref || px_translate(q.xf));
+                if (r == Painted::Owed)
+                    sc.owed.set((size_t)i);
+                continue;
+            }
             if (i == first && i + 1 < i1 &&
                 page_scrim(f, q, lr, f.ops[i + 1], t, oc, shift(f.ops[i + 1].clip, dx, dy).intersect(clip), dx, dy,
                            sc, pl)) {
@@ -1606,6 +1641,7 @@ size_t FrameScratch::bytes() const
                scrim.capacity() * sizeof(Pix) + skip.capacity() * sizeof(ColSpan);
     for (const Level& l : lv)
         n += l.px.capacity() * sizeof(Pix) + l.m.capacity();
+    n += twin.px.capacity() * sizeof(Pix) + twin.m.capacity();
     if (mip)
         n += mip->cols.capacity() * sizeof(MipCol) + mip->runs.capacity() * sizeof(MipRun) +
              mip->idx.capacity() * sizeof(int);
@@ -1626,6 +1662,8 @@ void FrameScratch::release()
         std::vector<Pix>().swap(l.px);
         std::vector<uint8_t>().swap(l.m);
     }
+    std::vector<Pix>().swap(twin.px);
+    std::vector<uint8_t>().swap(twin.m);
     std::vector<WarpRow>().swap(rows);
     std::vector<TurnCol>().swap(turn);
     std::vector<TurnCol>().swap(work);
@@ -2359,9 +2397,46 @@ Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src,
     return damage_of(prev, next, src, sc.walks->prev, sc.walks->next, out);
 }
 
+void DamageLog::add(uint32_t from, uint32_t to, Rect r)
+{
+    steps[at] = Step{from, to, r};
+    at = (at + 1) % kDepth;
+    n = std::min(n + 1, kDepth);
+}
+
+bool DamageLog::span(uint32_t v0, uint32_t v1, Rect& out) const
+{
+    out = {};
+    uint32_t want = v1;
+    for (int k = 0; k < n && want != v0; k++) {
+        const Step& s = steps[(at - 1 - k + kDepth) % kDepth];
+        if (s.to != want)
+            return false;
+        out = out.unite(s.r);
+        want = s.from;
+    }
+    return want == v0;
+}
+
+bool frame_draw_ops(const Frame& f, int i0, int i1, Canvas& c, const FrameSources& src, FrameScratch& sc)
+{
+    Tgt t{c.surface(), c.mask(), c.clip()};
+    bool ok = true;
+    draw_range(f, i0, std::min(i1, f.n), t, 0, 0, kScreen, src, sc, 0, 0, -1, ok, nullptr);
+    return ok;
+}
+
+void frame_mark_owed(Frame& f, const std::bitset<Frame::kOps>& owed)
+{
+    for (int i = 0; i < f.n; i++)
+        if (owed[(size_t)i])
+            f.ops[i].version ^= 0x80000000u;
+}
+
 bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc)
 {
     sc.frames++;
+    sc.owed.reset();
     Tgt t{c.surface(), c.mask(), c.clip()};
     int first = 0;
     while (first < f.n && f.ops[first].kind == OpKind::End)

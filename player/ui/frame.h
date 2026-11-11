@@ -1,4 +1,5 @@
 #pragma once
+#include <bitset>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -193,6 +194,27 @@ struct RetainedOps {
     }
 };
 
+struct PaintedExt {
+    Rect r;
+    uint32_t version = 0, gen = 0;
+    bool overlap = false;
+};
+
+enum class Painted : uint8_t { Done, Owed, Gone };
+
+struct DamageLog {
+    static constexpr int kDepth = 8;
+    struct Step {
+        uint32_t from = 0, to = 0;
+        Rect r;
+    };
+    Step steps[kDepth];
+    int n = 0, at = 0;
+    void add(uint32_t from, uint32_t to, Rect r);
+    bool span(uint32_t v0, uint32_t v1, Rect& out) const;
+    void clear() { n = 0; }
+};
+
 struct FrameSources {
     virtual ~FrameSources() = default;
     virtual bool layer(uint16_t, LayerRef&) const { return false; }
@@ -201,6 +223,8 @@ struct FrameSources {
     virtual bool damage(uint16_t, uint32_t, uint32_t, Rect&) const { return false; }
     virtual bool paint(const Op&, Canvas&) const { return false; }
     virtual bool retained(const Op&, RetainedOps&) const { return false; }
+    virtual bool extent(uint16_t, PaintedExt&) const { return false; }
+    virtual Painted content(uint16_t, uint32_t, Canvas&, int, int, int) const { return Painted::Gone; }
 };
 
 struct FrameWalks;
@@ -271,6 +295,9 @@ struct FrameScratch {
     WarpTally warps;
     MapsTally maps;
     bool tally = false, zeros = false, split = true, prefetch = board::kWarpPrefetch;
+    Level twin;
+    bool twin_ref = false;
+    std::bitset<Frame::kOps> owed;
 
     FrameScratch();
     ~FrameScratch();
@@ -317,5 +344,7 @@ Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src)
 Rect frame_damage(const Frame& prev, const Frame& next, const FrameSources& src, FrameScratch& sc,
                   DamageList* out = nullptr);
 bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc);
+bool frame_draw_ops(const Frame& f, int i0, int i1, Canvas& c, const FrameSources& src, FrameScratch& sc);
+void frame_mark_owed(Frame& f, const std::bitset<Frame::kOps>& owed);
 
 }

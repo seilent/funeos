@@ -12,6 +12,8 @@ static_assert(board::kBackend == board::BackendKind::Gl, "an FD_GL board draws t
 static_assert(board::kBackend == board::BackendKind::Cpu, "a board without FD_GL draws through the cpu backend");
 #endif
 
+constexpr uint16_t kTailToast = 80, kTailToastGlow = 81, kTailProbe = 95;
+
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
 enum class Warm : uint8_t { Rest, Press, Move };
@@ -30,7 +32,7 @@ struct FrameHooks {
 
 struct ShowOpts {
     bool commit = false;
-    Rect extra, overlap;
+    Rect extra;
     bool cpu_run_uploads = true;
     bool cpu = false, land = false;
     uint32_t probe = 0;
@@ -48,11 +50,19 @@ public:
     Frame& next() { return fr_[fi_ ^ 1]; }
     const Frame& next() const { return fr_[fi_ ^ 1]; }
     const Frame& base() const { return fr_[fi_]; }
-    Rect diff(const Frame& f, const FrameSources& src, Rect extra, Rect overlap);
+    Rect diff(const Frame& f, const FrameSources& src, Rect extra);
     Rect cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h);
     void shown(Frame& f, bool commit, Rect drawn);
-    void direct(Rect r) { pend_ = pend_.unite(r); }
-    void full_redraw() { pend_ = kScreen; }
+    void direct(Rect r)
+    {
+        pend_ = pend_.unite(r);
+        due_ = false;
+    }
+    void full_redraw()
+    {
+        pend_ = kScreen;
+        due_ = false;
+    }
     Shown show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
     static constexpr bool after() { return false; }
     void lost() {}
@@ -64,16 +74,17 @@ public:
         r = parts_;
         return nparts_;
     }
+    bool due() const { return due_; }
 
 private:
     static constexpr int kParts = 4;
-    void split(DamageList& l, Rect overlap);
+    void split(DamageList& l);
 
     Frame fr_[2];
     int fi_ = 0;
     Rect pend_;
     FrameScratch sc_;
-    bool ok_ = true;
+    bool ok_ = true, due_ = false;
     Rect parts_[kParts];
     int nparts_ = 0;
 };

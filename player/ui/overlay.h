@@ -102,6 +102,15 @@ public:
     }
     int glow_key() const { return glow_.key(); }
     int pressed() const { return press_; }
+    uint32_t serial() const { return serial_; }
+    bool press_only(int64_t now) const { return !list_.animating(now) && !list_.animating(drawn_at_); }
+    Rect row_rect(int i) const
+    {
+        for (const auto& r : rows_)
+            if (r.first == i)
+                return r.second;
+        return {};
+    }
     bool scroll_to(int first, int64_t now);
     int hit(fx y) const;
     bool lead_hit(fx y) const;
@@ -143,6 +152,8 @@ private:
     int press_ = -1;
     bool unglow_ = false;
     PressGlow glow_;
+    uint32_t serial_ = 0;
+    std::vector<std::pair<int, Rect>> rows_;
 };
 
 struct JumpLay {

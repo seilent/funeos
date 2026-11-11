@@ -12,26 +12,19 @@ bool whole(Rect r)
 
 }
 
-Rect CpuBackend::diff(const Frame& f, const FrameSources& src, Rect extra, Rect overlap)
+Rect CpuBackend::diff(const Frame& f, const FrameSources& src, Rect extra)
 {
     DamageList l;
     Rect d = frame_damage(base(), f, src, sc_, &l).unite(pend_).unite(extra);
-    if (!d.intersect(overlap).empty())
-        d = d.unite(overlap);
     l.add(pend_);
     l.add(extra);
-    split(l, overlap);
+    split(l);
     return d.intersect(kScreen);
 }
 
-void CpuBackend::split(DamageList& l, Rect overlap)
+void CpuBackend::split(DamageList& l)
 {
     nparts_ = 0;
-    for (int i = 0; i < l.n && !overlap.empty(); i++)
-        if (!l.r[i].intersect(overlap).empty()) {
-            l.add(overlap);
-            break;
-        }
     if (l.whole)
         return;
     Rect m[DamageList::kMax];
@@ -66,6 +59,7 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
             p.begin_full();
     }
     h.cpu();
+    sc_.owed.reset();
     Rect drawn;
     if (h.draw(f, p, now, drawn))
         return drawn;
@@ -79,12 +73,16 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
 void CpuBackend::shown(Frame& f, bool commit, Rect drawn)
 {
     nparts_ = 0;
+    due_ = sc_.owed.any();
     if (!commit) {
         pend_ = pend_.unite(drawn);
+        sc_.owed.reset();
         return;
     }
     if (&f != &next())
         next() = f;
+    frame_mark_owed(next(), sc_.owed);
+    sc_.owed.reset();
     fi_ ^= 1;
     pend_ = {};
 }
@@ -92,7 +90,7 @@ void CpuBackend::shown(Frame& f, bool commit, Rect drawn)
 Shown CpuBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o)
 {
     if (o.commit) {
-        f.damage = diff(f, src, o.extra, o.overlap);
+        f.damage = diff(f, src, o.extra);
         if (f.damage.empty())
             return Shown::None;
     }

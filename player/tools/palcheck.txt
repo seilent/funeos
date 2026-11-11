@@ -71,6 +71,7 @@ ui/app.cpp|c.ground(s.rect(), tok::color_bg);|1
 ui/app.cpp|px(watermark_baseline()) - mt.y0, kWhite, 256);|1
 ui/app.cpp|mip_build(s, mt.m.data(), local, tok::color_bg, mt.l1);|1
 ui/app.cpp|mt.v0 = mip_view(s, mt.m.data(), local, tok::color_bg);|1
+ui/app.cpp|l.v = mip_view(layer_[1].surface(), mask_of(layer_[1]), 0, 0, tok::color_bg);|1
 ui/app.cpp|c.ground(l.px.surface().rect(), tok::color_bg);|2
 ui/app.cpp|l.v = mip_view(l.px.surface(), l.px.mask.data(), 0, 0, tok::color_bg);|1
 ui/app.cpp|np_source(now, true, tok::color_black);|2
@@ -113,7 +114,6 @@ ui/app.cpp|c.ground(dmg, tok::color_bg);|1
 ui/app.cpp|kWhite, watermark_a))|1
 ui/app.cpp|ok = fonts_.draw(c, ts, items_[i].name, r.x64, r.base, kWhite, r.a) && ok;|1
 ui/app.cpp|ok = fonts_.draw(c, ss, items_[i].sub, r.x64 + to64(tok::homeSubtitleX), r.base + sub_drop, kWhite, r.v) && ok;|1
-ui/app.cpp|fl->rgb = tok::color_black;|1
 ui/app.cpp|bool ok = fonts_.draw(c, part ? ss : ts, text, item_pad() * 64 + frac, pen_y, kWhite, 256);|1
 ui/app.cpp|l.v = mip_view(l.px.surface(), l.px.mask.data(), r, tok::color_bg);|1
 ui/app.cpp|f.reset(tok::color_bg, "home", (int)Phase::Home, (int)Over::None, full ? kFrameFull : 0u);|1
@@ -156,7 +156,7 @@ ui/app.cpp|fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(o, tok::moti
 ui/app.cpp|q->rgb = kWhite;|1
 ui/app.cpp|fill(kOverThumb, Rect{th.r.x0, th.r.y0 + l.dy, th.r.x1, th.r.y1 + l.dy}, kWhite,|1
 ui/app.cpp|f.reset(tok::color_bg, "pull", phase_ == Phase::Home ? -1 : (int)phase_, (int)Over::PullDown, 0);|1
-ui/app.cpp|o->rgb = tok::color_black;|1
+ui/app.cpp|o->rgb = tok::color_black;|2
 ui/app.cpp|c.blend(Rect{0, 0, w, h}, kWhite, alpha256(th.a));|1
 ui/app.cpp|Canvas(layer_[0].surface()).fill(kScreen, tok::color_black);|1
 ui/app.cpp|c.fill(kScreen, tok::color_black);|1
@@ -193,6 +193,10 @@ ui/eqpane.cpp|ok = fonts_.draw(c, ts, tl[l].c_str(), x64, tbase + (int)l * tpitc
 ui/eqpane.cpp|edit ? accent(ui_scheme()) : kWhite, alpha256(a)) &&|1
 ui/fill.h|fonts.draw(c, st, text.c_str(), 0, 200, kWhite, 256);|1
 ui/fill.h|fonts.draw(c, st, text.c_str(), 0, 200, kWhite, 256, z);|1
+ui/glbackend.cpp|c.ground(sc.surface().rect(), tok::color_bg);|1
+ui/glbackend.cpp|MipView v = mip_view(sc.surface(), sc.mask.data(), e.r.x0, e.r.y0, tok::color_bg);|1
+ui/glbackend.cpp|c.ground(lb, tok::color_bg);|1
+ui/glbackend.cpp|r.v = mip_view(r.px.surface(), r.px.mask.data(), e.r.x0, e.r.y0, tok::color_bg);|1
 ui/hub.cpp|alpha256(letter_role().alpha), t, {}, kWhite);|1
 ui/hub.cpp|cell.accent ? accent(ui_scheme()) : kWhite);|1
 ui/hub.cpp|alpha256(caption_role().alpha), cap, {}, kWhite);|1

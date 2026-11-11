@@ -123,6 +123,7 @@ int sheet_out_ms(SheetLook from)
 void Menu::open(Form f, const std::string& title, const std::vector<std::string>& items, int64_t now, bool read_only,
                 int mixed_row, bool mixed_title, int lead)
 {
+    serial_++;
     form_ = f;
     read_only_ = read_only;
     title_clip_ = false;
@@ -301,8 +302,10 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         title_rect_ = {x0, title_base - f.ascent(ts.px), x1, title_base + f.descent(ts.px)};
     }
     int rt = top;
+    rows_.clear();
     for (int row = 0; row < vis; row++) {
         int i = row < pin_ ? row : first_ + row - pin_, rh = h[(size_t)i];
+        rows_.push_back({i, Rect{0, rt, kPortraitW, rt + rh}});
         bool line = read_only_ || i < lead_, note = value_ && i < lead_;
         bool mixed = i == mixed_row_ || ((size_t)i < mixed_.size() && mixed_[(size_t)i]);
         const TextStyle& s = note ? vs : mixed ? ms : is;

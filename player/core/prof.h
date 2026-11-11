@@ -67,6 +67,7 @@ enum Sec : uint8_t {
     WarpWhole,
     WarpCopy,
     WarpMask,
+    Paint,
     PageBack,
     PopPage,
     MoveStart,
@@ -95,7 +96,9 @@ inline constexpr const char* kSecName[kSecs] = {"rest", "events", "page", "layer
                                                 "swipe", "move_table", "blend_scaled_maps", "blend_scaled_linear",
                                                 "blend_scaled_rect", "frame_strip", "frame_mip", "frame_quad", "leave",
                                                 "glyph_union", "glyph_blend", "move_mask", "move_room", "move_keys",
-                                                "warp_whole", "warp_copy", "warp_mask"};
+                                                "warp_whole", "warp_copy", "warp_mask", "paint", "page_back",
+                                                "pop_page", "move_start", "move_peek", "qp_text", "qp_look",
+                                                "qp_tiles", "play_base", "play_art", "play_press", "front_ring"};
 inline constexpr const char* kSrcName[kSrcs] = {"input", "timer", "art", "library", "link", "bt"};
 
 struct Acc {

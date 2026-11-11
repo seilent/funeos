@@ -119,7 +119,7 @@ gpu_back() {
 }
 
 files() {
-    for f in settings.ini state.json playlog.bin cardlog.bin; do
+    for f in settings.ini state.json playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc; do
         echo "$f"
     done
     for cd in "$D"/cards/*/; do
@@ -214,7 +214,7 @@ save() {
     rm -rf "${S:?}"
     mkdir -p "$S/f"
     : > "$S/absent"
-    for f in settings.ini state.json playlog.bin cardlog.bin; do
+    for f in settings.ini state.json playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc; do
         if [ -e "$D/$f" ]; then
             cp -p "$D/$f" "$S/f/$f" || return 1
         else
@@ -427,7 +427,7 @@ restore() {
     fi
     if [ $ok = 1 ]; then
         rm -rf "${S:?}"
-        say "WALK_RESTORED player $(pidof funeos) $(grep -o '"volume":[0-9]*' "$D/state.json" 2> /dev/null) dev [$(ls "$V" 2>&1)]"
+        say "WALK_RESTORED player $(pidof funeos) $(grep -oE '"(status|position|volume)":("[a-z]*"|[0-9]*)' "$D/state.json" 2> /dev/null | tr '\n' ' ')dev [$(ls "$V" 2>&1)]"
         return 0
     fi
     snapshot
@@ -445,6 +445,15 @@ changes() {
     else
         say "WALK_GPU CHANGED: before $(tr '\n' ';' < "$S/gpu.before") after $(tr '\n' ';' < "$S/gpu.after")"
     fi
+    for f in playlog.bin cardlog.bin playlog.bin.svc cardlog.bin.svc; do
+        if [ -e "$S/f/$f" ] && cmp -s "$D/$f" "$S/f/$f"; then
+            say "WALK_LOG $f unchanged"
+        elif [ ! -e "$S/f/$f" ] && [ ! -e "$D/$f" ]; then
+            say "WALK_LOG $f absent"
+        else
+            say "WALK_LOG $f CHANGED, the restore puts back the copy from before the walk"
+        fi
+    done
     if [ -d "$C" ]; then
         find "$C" -type f -newer "$S/cardmark" > "$S/card.changed" 2> /dev/null
         if [ -s "$S/card.changed" ]; then
@@ -773,6 +782,11 @@ noplay() {
     since "$lg" | grep -aq "funeos: playing$" || return 0
     say "WALK_STOP $1: a 'funeos: playing' line since the step's mark, playback started"
     exit 4
+}
+
+played() {
+    since "$lg" | grep -aq "funeos: playing$" || return 0
+    say "WALK_NOTE $1: playback started (silent: noaudio and nullsink)"
 }
 
 upnote() {
@@ -1383,7 +1397,7 @@ motion_route() {
         key 4 164 60
         say "WALK_TIME double gap $((($(cs "$t0") - $(cs "$r1")) * 10)) ms, want under 350"
         shot t7-page nowplaying
-        noplay t7-page
+        played t7-page
         pcm_closed
         tap 78 73
         shot t8-page hub none 0
@@ -1395,7 +1409,7 @@ motion_route() {
         lg=$(logsize)
         tap 77 275
         shot t7-home nowplaying
-        noplay t7-home
+        played t7-home
         pcm_closed
         tap 271 651
         shot f10-open nowplaying volume - on 700
@@ -1407,7 +1421,7 @@ motion_route() {
         tap 78 73
         shot t8-home home
         qp_is t8-home rest
-        noplay t8-home
+        played t8-home
         kit swrfd14
         lg=$(logsize)
         tap 326 529
@@ -1506,21 +1520,22 @@ npopen_route() {
     lg=$(logsize)
     tap 77 275
     shot t7-home nowplaying
-    noplay t7-home
+    played t7-home
     pcm_closed
     tap 78 73
     shot t8-home home
     qp_is t8-home rest
-    noplay t8-home
+    played t8-home
     lg=$(logsize)
     tap 400 "$(row music)"
     shot t2-hub hub none 0
+    noplay t2-hub
     key 4 164 60
     r1=$t2
     key 4 164 60
     say "WALK_TIME double gap $((($(cs "$t0") - $(cs "$r1")) * 10)) ms, want under 350"
     shot t7-page nowplaying
-    noplay t7-page
+    played t7-page
     pcm_closed
     tap 78 73
     shot t8-page hub none 0
@@ -1530,34 +1545,35 @@ npopen_route() {
     qp_is t4h rest
     noplay t4h
     kit swrfd14
+    noplay swrfd14
     lg=$(logsize)
     tap 326 529
     shot t7-qp nowplaying
-    noplay t7-qp
+    played t7-qp
     pcm_closed
     tap 360 998
     ta=$(up_s)
     shot t7-back queue
-    noplay t7-back
+    played t7-back
     pcm_closed
     while [ $(($(up_s) - ta)) -lt 10 ]; do
         sleep 1
         guard
     done
     shot t7-back-idle queue
-    noplay t7-back-idle
+    played t7-back-idle
     while [ $(($(up_s) - ta)) -lt 21 ]; do
         sleep 1
         guard
     done
     shot t7-back-np nowplaying
-    noplay t7-back-np
+    played t7-back-np
     pcm_closed
     tap 78 73
     shot t8-qp home
     qp_is t8-qp front
     kit swlfd14
-    noplay t8-qp
+    played t8-qp
 }
 
 logged() {

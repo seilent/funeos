@@ -72,9 +72,13 @@ struct FrameRec {
 
 static_assert(sizeof(FrameRec) == 16, "a frame record is 16 bytes");
 
+struct FrameShown {
+    uint16_t dt, w;
+};
+
 struct FrameRun {
-    static constexpr int kBins = 501;
-    uint8_t label, state, path, base, motion;
+    static constexpr int kBins = 501, kShown = 192;
+    uint8_t label, state, path, base, motion, shown_src;
     uint32_t gen, num, n, ivn, wn, pending, period_us, first_tick, last_tick;
     int64_t last_add, last_end, begin_us;
     uint32_t work_max, iv_max, w_max, late, late20, late_run, late_now;
@@ -82,6 +86,9 @@ struct FrameRun {
     uint32_t leave_max;
     uint32_t why[kWhys];
     uint32_t bins[3][kBins];
+    uint32_t shown_n, shown_drop, shown_last;
+    int64_t shown_base, shown_off;
+    FrameShown shown[kShown];
 };
 
 struct FrameRing {
@@ -95,8 +102,11 @@ struct FrameRing {
     };
 
     static void* heap(size_t n) { return ::operator new(n); }
+    static int64_t boottime_off() { return prof::clock_ns(CLOCK_BOOTTIME) - prof::clock_ns(CLOCK_MONOTONIC); }
     void* (*mem)(size_t) = heap;
+    int64_t (*boot_off)() = boottime_off;
     void (*sink)(const char*) = nullptr;
+    void (*times_sink)(const char*) = nullptr;
     void (*win)(void* ctx, int slot, int edge) = nullptr;
     void* win_ctx = nullptr;
     FrameRec* recs = nullptr;
@@ -238,6 +248,24 @@ struct FrameRing {
         r.w_max = std::max(r.w_max, v);
     }
 
+    void stamp(FrameRun& r, int64_t at, uint64_t w_us, bool rec)
+    {
+        if (r.shown_n == (uint32_t)FrameRun::kShown) {
+            r.shown_drop++;
+            return;
+        }
+        if (!r.shown_n) {
+            r.shown_off = boot_off();
+            r.shown_base = (at + r.shown_off) / 100000;
+            r.shown_src = rec ? 2 : 1;
+        }
+        int64_t a = std::clamp<int64_t>((at + r.shown_off) / 100000 - r.shown_base, r.shown_last, UINT32_MAX);
+        FrameShown& s = r.shown[r.shown_n++];
+        s.dt = (uint16_t)std::min<int64_t>(a - r.shown_last, UINT16_MAX);
+        s.w = (uint16_t)std::min<uint64_t>(w_us / 100, UINT16_MAX);
+        r.shown_last += s.dt;
+    }
+
     void take(FrameRun& r, const FrameRec& f, uint32_t t, uint32_t period_us, uint8_t flags, bool held,
               uint32_t misses, uint32_t leave_us)
     {
@@ -332,11 +360,13 @@ struct FrameRing {
         if (!later) {
             f.flags |= kRecShown;
             w(r, f.work_us);
+            stamp(r, t1, f.work_us, false);
             if (r.last_end >= 0 && t1 - r.last_end < kGapNs)
                 interval(r, f, us_of(t1 - r.last_end));
             r.last_end = t1;
             if (mv) {
                 w(*mv, f.work_us);
+                stamp(*mv, t1, f.work_us, false);
                 if (mv->last_end >= 0 && t1 - mv->last_end < kGapNs)
                     late_of(*mv, us_of(t1 - mv->last_end));
                 mv->last_end = t1;
@@ -389,8 +419,10 @@ struct FrameRing {
             f.post_us = us_of(post);
             f.flags |= kRecShown;
             w(r, (uint64_t)f.work_us + f.post_us);
+            stamp(r, d.end_ns, (uint64_t)f.work_us + f.post_us, true);
             if (mv) {
                 w(*mv, (uint64_t)f.work_us + f.post_us);
+                stamp(*mv, d.end_ns, (uint64_t)f.work_us + f.post_us, true);
                 if (mv->last_end >= 0 && d.end_ns - mv->last_end < kGapNs)
                     late_of(*mv, us_of(d.end_ns - mv->last_end));
                 mv->last_end = d.end_ns;
@@ -493,6 +525,27 @@ struct FrameRing {
         return k;
     }
 
+    int times_line(const FrameRun& r, char* b, size_t n) const
+    {
+#ifdef FD_DRM
+        const char* rec = "flip";
+#else
+        const char* rec = "pan";
+#endif
+        int k = snprintf(b, n, "funeos: frame times %s run %u: %u shown at %s, dropped %u, base %lld.%04lld:",
+                         names[r.label], r.num, r.shown_n + r.shown_drop, r.shown_src == 2 ? rec : "submit",
+                         r.shown_drop, (long long)(r.shown_base / 10000), (long long)(r.shown_base % 10000));
+        k = k < 0 ? 0 : (size_t)k >= n ? (int)n - 1 : k;
+        uint32_t at = 0;
+        for (uint32_t i = 0; i < r.shown_n; i++) {
+            uint32_t wt = r.shown[i].w;
+            at += r.shown[i].dt;
+            int v = snprintf(b + k, n - (size_t)k, " +%u.%u w%u.%u", at / 10, at % 10, wt / 10, wt % 10);
+            k += v < 0 ? 0 : (size_t)v >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : v;
+        }
+        return k;
+    }
+
     void loop_end(int64_t now, bool on)
     {
         if (!recs)
@@ -522,6 +575,14 @@ struct FrameRing {
                 sink(b);
             else
                 log_info("%s\n", b);
+            if (r.shown_n) {
+                char t[FrameRun::kShown * 24 + 160];
+                times_line(r, t, sizeof t);
+                if (times_sink)
+                    times_sink(t);
+                else
+                    log_info("%s\n", t);
+            }
             if (win && !move)
                 win(win_ctx, i, 2);
             for (Seq& m : map) {

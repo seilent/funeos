@@ -1345,7 +1345,7 @@ bool SlotTable::sampled(int slot, uint32_t done) const
 }
 
 bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
-                      const SlotDamage* d)
+                      const SlotDamage* d, bool cells)
 {
     if (!bound(slot))
         return false;
@@ -1374,7 +1374,7 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
             !sl.b[sl.band].whole)
             k = sl.band;
         for (int j = 0; j < sl.n && k < 0; j++)
-            if ((j != sl.cur || sl.n == 1) && !sampled(sl.b[j]))
+            if ((j != sl.cur || sl.n == 1) && (!sampled(sl.b[j]) || (cells && sl.n == 1)))
                 k = j;
         if (k < 0) {
             skips_++;

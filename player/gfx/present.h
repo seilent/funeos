@@ -407,7 +407,7 @@ public:
     bool bound(int slot) const { return slot >= 1 && slot <= (int)slots_.size() && slots_[slot - 1].on; }
     bool sampled(int slot, uint32_t done) const;
     bool write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
-               const SlotDamage* d = nullptr);
+               const SlotDamage* d = nullptr, bool cells = false);
     void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid);
     const uint32_t* now(int slot, int* stride, bool other, Rect* owed, uint32_t* version) const;
     bool held(int slot, uint32_t layer, uint32_t version) const;

@@ -266,7 +266,7 @@ void GlBackend::warm(Warm owner, const uint16_t* keys, int n)
 }
 
 bool GlBackend::write(int key, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band,
-                      const SlotDamage* d)
+                      const SlotDamage* d, bool cells)
 {
     uint32_t done = p_ ? p_->gpu_done_seq() : 0;
     if (!up())
@@ -275,7 +275,7 @@ bool GlBackend::write(int key, uint32_t layer, uint32_t version, bool both, GpuW
         paths_.warmmiss++;
         return false;
     }
-    return table_.write(key, layer, version, both, w, band, done, d);
+    return table_.write(key, layer, version, both, w, band, done, d, cells);
 }
 
 void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect* paid)

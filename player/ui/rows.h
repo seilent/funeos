@@ -195,13 +195,13 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
 bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look);
 void warm_list_row(const Row& r, std::vector<WarmText>& out);
 std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,
-                                              const std::string& value);
+                                              const std::string& value, bool editable = true);
 std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const std::string& title,
-                                              const std::vector<std::string>& values);
+                                              const std::vector<std::string>& values, bool editable = true);
 const std::string& settings_wide_line(Fonts& f, const Role& role, const std::vector<std::string>& lines);
 bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value,
                          int top, uint32_t rgb, int a256, int& clip_x, bool split = true, int h = -1,
-                         bool edit = false);
+                         bool edit = false, bool editable = true);
 bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vector<std::string>& lines, int top, int a256,
                          int clip_x, int h = -1, PressGlow* glow = nullptr, int64_t now = 0);
 bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,

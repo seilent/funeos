@@ -585,10 +585,11 @@ void mic_icons(std::vector<Icon>& out, int size)
 }
 
 std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,
-                                              const std::string& value)
+                                              const std::string& value, bool editable)
 {
     TextStyle ts = role.style(), vs = sz().settingsValue.style();
-    accent_bold(vs);
+    if (editable)
+        accent_bold(vs);
     int right64 = to64(canvas_w() - tok::hubEdge), end64 = to64(tok::hubEdge) + f.width64(ts, title.c_str());
     auto fits = [&](int w64) { return end64 + (px(tok::gutter) << 6) + w64 <= right64; };
     if (fits(f.width64(vs, value.c_str())))
@@ -609,16 +610,17 @@ std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const 
 }
 
 std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const std::string& title,
-                                              const std::vector<std::string>& values)
+                                              const std::vector<std::string>& values, bool editable)
 {
     TextStyle ts = role.style(), vs = sz().settingsValue.style();
-    accent_bold(vs);
+    if (editable)
+        accent_bold(vs);
     int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6);
     auto fits = [&](int t64, const std::string& v) { return t64 + f.width64(vs, v.c_str()) <= room64; };
     int whole = f.width64(ts, title.c_str());
     bool need = false;
     for (const std::string& v : values)
-        need = need || (!fits(whole, v) && settings_value_lines(f, role, title, v).size() < 2);
+        need = need || (!fits(whole, v) && settings_value_lines(f, role, title, v, editable).size() < 2);
     if (!need)
         return {title};
     std::vector<std::string> best{title};
@@ -637,7 +639,7 @@ std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const 
         return best;
     const std::string& wide = settings_wide_line(f, role, best);
     for (const std::string& v : values)
-        if (!fits(narrow, v) && settings_value_lines(f, role, wide, v).size() < 2)
+        if (!fits(narrow, v) && settings_value_lines(f, role, wide, v, editable).size() < 2)
             return {title};
     return best;
 }
@@ -649,7 +651,7 @@ const std::string& settings_wide_line(Fonts& f, const Role& role, const std::vec
 }
 
 bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value,
-                         int top, uint32_t rgb, int a256, int& clip_x, bool split, int h, bool edit)
+                         int top, uint32_t rgb, int a256, int& clip_x, bool split, int h, bool edit, bool editable)
 {
     if (h < 0)
         h = px(sz().settingsPitch);
@@ -658,7 +660,7 @@ bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::strin
         accent_bold(vs);
     int right64 = to64(canvas_w() - tok::hubEdge);
     std::vector<std::string> lines =
-        split ? settings_value_lines(f, role, title, value) : std::vector<std::string>{value};
+        split ? settings_value_lines(f, role, title, value, editable) : std::vector<std::string>{value};
     int vasc = f.ascent(vs.px), vdesc = f.descent(vs.px);
     int pitch = lines.size() < 2 ? 0 : vasc + vdesc;
     int asc = lines.size() < 2 ? f.ascent(ts.px) : vasc, desc = lines.size() < 2 ? f.descent(ts.px) : vdesc;

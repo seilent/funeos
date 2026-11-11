@@ -696,6 +696,23 @@ bool EqPane::animating(int64_t now, int64_t drawn_at) const
     return false;
 }
 
+bool EqPane::held(int64_t now, int64_t drawn_at, HeldRows& out) const
+{
+    if (dirty_ || list_.moving() || list_.pressed() || list_.press_stale(now) || list_.press_stale(drawn_at) ||
+        (enter_at_ >= 0 && !enter_held_) || (stage_at_ >= 0 && drawn_at - stage_at_ < ms_of(tok::motion_focusAlpha)))
+        return false;
+    list_.held_rows(out, now);
+    for (const PressGlow* g : {&glow_, &back_glow_}) {
+        Rect r = g->live(now) ? list_.row_rect(g->key(), g->reach()) : Rect{};
+        if (!r.empty())
+            out.push_back(r);
+    }
+    Rect lit = lit_.row >= 0 && lit_.until > now ? list_.row_rect(lit_.row, 0) : Rect{};
+    if (!lit.empty())
+        out.push_back(lit);
+    return true;
+}
+
 void EqPane::land_rows()
 {
     if (!enter_held_)

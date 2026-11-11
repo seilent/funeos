@@ -376,9 +376,35 @@ bool ListView::step(int64_t now)
     return moved;
 }
 
-bool ListView::animating(int64_t now) const
+bool ListView::animating(int64_t now) const { return scroll_.moving() || focus_moving(now) || press_stale(now); }
+
+bool ListView::focus_moving(int64_t now) const
 {
-    return scroll_.moving() || now <= focus_at_ || !alpha_in_.done(now) || !alpha_out_.done(now) || press_stale(now);
+    return now <= focus_at_ || !alpha_in_.done(now) || !alpha_out_.done(now);
+}
+
+Rect ListView::row_rect(int row, int pad) const
+{
+    int n = m_ ? m_->count() : 0;
+    if (row < 0 || row >= n || row < first_visible() || row > last_visible())
+        return {};
+    int y0 = px64((pos64)top_ + (pos64)row * pitch_ - scroll_.pos());
+    int y1 = px64((pos64)top_ + (pos64)(row + 1) * pitch_ - scroll_.pos());
+    return Rect{0, y0 - pad, kPortraitW, y1 + pad}.intersect(kScreen);
+}
+
+void ListView::held_rows(HeldRows& out, int64_t now) const
+{
+    auto add = [&](Rect r) {
+        if (!r.empty())
+            out.push_back(r);
+    };
+    if (focus_moving(now))
+        for (int r : {row_, prev_row_, down_row_})
+            add(row_rect(r, 0));
+    for (const PressGlow* g : {&glow_, &back_glow_})
+        if (g->live(now))
+            add(row_rect(g->key(), g->reach()));
 }
 
 void held_add(HeldRows& v, Rect r)

@@ -361,6 +361,8 @@ struct GpuSlotSize {
     int bufs = 2;
 };
 
+constexpr uint32_t kGpuBandSrc = 1u << 15;
+
 struct GpuWrite {
     uint32_t* px[2] = {};
     Rect owed[2];
@@ -462,7 +464,7 @@ public:
     bool gpu_up() const { return gpu_up_.load(); }
     bool gpu_off() const;
     bool gpu_after() const;
-    bool gpu_write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w);
+    bool gpu_write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band = false);
     void gpu_wrote(int slot, Rect dirty, bool whole, int64_t bytes = 0, const Rect* paid = nullptr);
     const uint32_t* gpu_layer_now(int slot, int* stride, bool other = false, Rect* owed = nullptr,
                                   uint32_t* version = nullptr) const;
@@ -472,6 +474,7 @@ public:
     GpuPost gpu_present(const GlFrameCmd& cmd);
     bool gpu_held(int slot, uint32_t layer, uint32_t version) const;
     bool gpu_whole(int slot, uint32_t layer) const;
+    int gpu_rows(int slot, uint32_t layer, uint32_t version) const;
     uint32_t gpu_posted_seq() const;
     GpuLand gpu_land(uint32_t seq) const;
     uint32_t gpu_lost_gen() const { return lost_gen_.load(std::memory_order_acquire); }
@@ -497,12 +500,13 @@ private:
         uint32_t id = 0, last = 0;
         bool dirty = false, whole = false, opaque = false;
         uint32_t layer = 0, version = 0;
+        int rows = 0;
         Rect owed;
     };
     enum class GState { Free, Gpu, Ready, Flipping, Shown };
     struct Slot {
         Buf b[2];
-        int n = 2, cur = -1, writing = -1;
+        int n = 2, cur = -1, writing = -1, band = -1;
         bool both = false;
         uint32_t wlayer = 0, wversion = 0;
     };

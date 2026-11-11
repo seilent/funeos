@@ -890,6 +890,35 @@ bool BtPage::idle(int64_t now) const
            (pivot_ != Eq || (eq_.settled() && !eq_.animating(now, drawn_at_)));
 }
 
+bool BtPage::still(int64_t now) const
+{
+    if (pivot_ == Pairing || pivot_ == Settings)
+        return idle(now);
+    return !list_.moving() && !list_.pressed() && !list_.animating(now) && !list_.glow_live(now) &&
+           !phones_list_.moving() && !phones_list_.pressed() && !phones_list_.animating(now) &&
+           !phones_list_.glow_live(now) && !motion_.active(now) && !chrome_.moving(now) &&
+           (pivot_ != Headphones || m_.window == BtWindow::None) &&
+           (pivot_ != Eq || (eq_.still(now) && !eq_.animating(now, drawn_at_)));
+}
+
+bool BtPage::held(int64_t now, HeldRows* out) const
+{
+    if (!out || pivot_ == Pairing || pivot_ == Settings)
+        return still(now);
+    if (list_.moving() || list_.pressed() || list_.press_stale(now) || phones_list_.moving() ||
+        phones_list_.pressed() || phones_list_.press_stale(now) || motion_.active(now) || chrome_.moving(now) ||
+        (pivot_ == Headphones && m_.window != BtWindow::None))
+        return false;
+    const ListView* drawn = pivot_ == Phone ? &phones_list_ : pivot_ == Headphones ? &list_ : nullptr;
+    for (const ListView* l : {&list_, &phones_list_})
+        if (l != drawn && (l->animating(now) || l->glow_live(now)))
+            return false;
+    if (pivot_ == Eq)
+        return eq_.held(now, drawn_at_, *out);
+    drawn->held_rows(*out, now);
+    return true;
+}
+
 int64_t BtPage::wake_at(int64_t now) const
 {
     if (m_.window == BtWindow::None)

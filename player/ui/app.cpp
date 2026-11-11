@@ -2194,12 +2194,16 @@ int64_t App::gpu_ahead_wake() const
         int64_t at = std::max(np_lyr_at_, now_ + 1);
         w = w < 0 ? at : std::min(w, at);
     }
+    if (twin_glyph_bands_ && !twin_owed_bands_ && twin_ready()) {
+        int64_t at = std::max(twin_retry_at_, now_ + 1);
+        w = w < 0 ? at : std::min(w, at);
+    }
     return w;
 }
 
 bool App::gpu_lag() const
 {
-    if (gpu_pan_lag() || np_rest_lag())
+    if (gpu_pan_lag() || np_rest_lag() || twin_lag() || np_page_lag())
         return true;
     if (!board::kMipPan || gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home ||
         over_ != Over::None || pan_moving_ || pan_drag_ || off_)
@@ -2269,6 +2273,12 @@ void App::gpu_focus_put(Presenter& p, int64_t budget)
 
 void App::gpu_ahead(Presenter& p)
 {
+    if (phase_ == Phase::Page) {
+        twin_step(p);
+        if (twin_rest_done_)
+            np_page_step(p);
+        return;
+    }
     if (phase_ == Phase::Np) {
         bool retry = np_twin_owed_;
         if (retry || (np_twin_lyr_ && now_ >= np_lyr_at_)) {
@@ -2305,7 +2315,7 @@ void App::gpu_ahead(Presenter& p)
     if (!gpu_focus_.empty() && (finger_ || !presses_rest(now_)))
         return;
     if (!gpu_focus_.empty()) {
-        gpu_focus_put(p, gpu_tick_);
+        gpu_focus_put(p, animating() ? gpu_tick_ : gpu_rest_tick_ - gpu_ahead_used_);
         return;
     }
     for (int s = 0; s < 4; s++) {
@@ -2626,6 +2636,8 @@ App::GpuLayer* App::gpu_layer(const FrameSources* owner, uint16_t id)
 {
     if (owner != &move_src_)
         return owner == &home_src_ ? gpu_layer(id) : nullptr;
+    if (id >= kLayerMoveHome)
+        return gpu_layer((uint16_t)(id - kLayerMoveHome));
     int role = move_role(id, move_.kind());
     return role ? &gpu_mv_[role - gl::MvB0] : nullptr;
 }
@@ -2710,7 +2722,16 @@ bool App::gpu_paint(GpuLayer& l, int role, int w, int h)
 
 int App::layer_role(const FrameSources* owner, uint16_t id, MoveKind k) const
 {
+    if (owner == &move_src_ && id >= kLayerMoveHome)
+        return home_role((uint16_t)(id - kLayerMoveHome));
     return owner == &move_src_ ? move_role(id, k) : owner == &home_src_ ? home_role(id) : 0;
+}
+
+uint16_t App::gpu_tag(const FrameSources* owner, uint16_t id, int role) const
+{
+    if (owner != &move_src_)
+        return id;
+    return id >= kLayerMoveHome ? (uint16_t)(id - kLayerMoveHome) : (uint16_t)role;
 }
 
 bool App::gpu_upload(Presenter& p, int role, uint16_t id, GpuLayer& l, int64_t& budget, bool both)
@@ -2725,7 +2746,7 @@ bool App::gpu_upload(Presenter& p, int role, uint16_t id, GpuLayer& l, int64_t& 
         return false;
     int n = (int)std::min<int64_t>(lim - l.rows, budget / row);
     GpuWrite w;
-    if (!p.gpu_write(role, gpu_key(id, l), l.ver, both, w))
+    if (!p.gpu_write(role, gpu_key(id, l), l.ver, both, w, role == gl::MvB1))
         return false;
     prof::Scope pc(prof::Copy);
     int64_t up = 0;
@@ -2734,7 +2755,7 @@ bool App::gpu_upload(Presenter& p, int role, uint16_t id, GpuLayer& l, int64_t& 
             up += sprite_rows(*l.sprite, l.rows, l.rows + n, w.px[j], w.stride);
     } else {
         Rect rows{l.v.r.x0 - 1, l.v.r.y0 - 1 + l.rows, l.v.r.x1 + 1, l.v.r.y0 - 1 + l.rows + n};
-        up = gl_pan_write_rect(l.v, true, rows, w.px, w.n, w.stride);
+        up = gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride);
     }
     l.rows += n;
     GpuSlotSize slot = gpu_size(role);
@@ -2772,11 +2793,16 @@ void App::gpu_uploads(const Frame& f, const FrameSources& src, Presenter& p, int
         for (int k = 0; k < n && budget > 0; k++) {
             GpuLayer* l = gpu_layer(&src, ids[k]);
             int role = layer_role(&src, ids[k], kind);
-            uint16_t key = &src == &move_src_ ? (uint16_t)role : ids[k];
+            uint16_t key = gpu_tag(&src, ids[k], role);
             bool fresh = !p.gpu_whole(role, gpu_key(key, *l));
             if (fresh == (pass == 0))
                 gpu_upload(p, role, key, *l, budget);
         }
+    if (&src == &move_src_ && !np_move(kind) && !leave_owed_.empty() && budget > 0) {
+        GpuLayer& l = gpu_mv_[0];
+        if (l.painted && l.stamp == twin_stamp() && l.rows >= l.t.h)
+            gpu_put_rects(p, gl::MvB0, l, leave_owed_, budget, false);
+    }
 }
 
 int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
@@ -4902,6 +4928,55 @@ bool App::page_idle(PageId id, int64_t now) const
     return true;
 }
 
+bool App::page_still(PageId id, int64_t now) const { return page_held(id, now, nullptr); }
+
+bool App::page_held(PageId id, int64_t now, HeldRows* out) const
+{
+    if (!presses_rest(now))
+        return false;
+    auto check = [&] {
+        switch (id) {
+        case PageId::Hub:
+        case PageId::Search:
+            return hub_at(id).still(now);
+        case PageId::Artist:
+            return artist_.still(now);
+        case PageId::Album:
+            return album_.still(now);
+        case PageId::AlbumCol:
+            return albcol_.still(now);
+        case PageId::Queue:
+            return queue_.held(now, out);
+        case PageId::Settings:
+            return settings_.still(now);
+        case PageId::Playlists:
+            return playlists_.held(now, out);
+        case PageId::History:
+            return history_.held(now, out);
+        case PageId::Eq:
+            return eq_.held(now, out);
+        case PageId::Bt:
+            return bt_page_.held(now, out);
+        case PageId::UsbDac:
+            return usb_dac_page_.held(now, out);
+        case PageId::List:
+            return list_page_.held(now, out);
+        case PageId::Wifi:
+            return wifi_page_.held(now, out);
+        case PageId::Stream:
+            return stream_page_.still(now);
+        case PageId::Apps:
+            return apps_page_.still(now);
+        default:
+            return page_idle(id, now);
+        }
+    };
+    if (!out)
+        return check();
+    Scope scope(page_fit(id), "held");
+    return check();
+}
+
 void App::push_page(PageId id, int64_t now)
 {
     int row = push_row_;
@@ -7007,9 +7082,12 @@ void App::np_source(int64_t now, bool all, uint32_t ground, bool line, bool stat
     }
     np_src_ground_ = ground;
     fonts_.begin_frame(-1);
-    if (np_src_ < k)
+    uint32_t was = content_gen_;
+    int y0 = kPortraitH * np_src_ / n;
+    if (np_src_ < k) {
         content_gen_++;
 #ifdef FD_BOARD_A105
+        content_ver_++;
 #endif
     }
     for (; np_src_ < k; np_src_++, np_src_slices_++) {
@@ -7068,9 +7146,10 @@ void App::vol_behind(int64_t now)
     int n = std::max(1, tok::motion_npSlices >> kFxBits);
     int k = std::min(n, behind_ + std::max(1, tok::motion_npPace >> kFxBits));
     np_src_ = 0;
-    if (behind_ < k)
+    if (behind_ < k) {
         content_gen_++;
 #ifdef FD_BOARD_A105
+        content_ver_++;
 #endif
     }
     fonts_.begin_frame(-1);
@@ -7428,6 +7507,9 @@ void App::t16_times(int64_t now)
     q.back = 0;
     fonts_.begin_frame(-1);
     content_gen_++;
+#ifdef FD_BOARD_A105
+    content_ver_++;
+#endif
     Canvas c = layer_canvas(content_);
     np_.render(c, now, false, false, tok::color_bg, q, band);
     fonts_.begin_frame(kGlyphCap);
@@ -7441,6 +7523,9 @@ void App::t16_layer(int64_t now)
     q.back = 0;
     fonts_.begin_frame(-1);
     content_gen_++;
+#ifdef FD_BOARD_A105
+    content_ver_++;
+#endif
     Canvas c = layer_canvas(content_);
     np_.render(c, now, false, false, tok::color_bg, q);
     fonts_.begin_frame(kGlyphCap);
@@ -16662,6 +16747,8 @@ void App::tick_at(int64_t now)
     if (knob_at_ >= 0 && now - knob_at_ >= ms(tok::motion_idle))
         knob_focus(now, false);
     words_rest(now);
+    if (finger_)
+        edge_arm(now);
     prep_tick();
     if constexpr (board::kTilePrewarm)
         if (!prewarmed_ && hub_.library() && page_settled() && !animating(false) && now - last_input_ >= kQuietMs) {
@@ -17974,8 +18061,11 @@ void App::np_home_layer(int64_t now, LayerBuf& dst, Rect band)
     if (&dst == &layer_[0])
         layer0_gen_++;
 #ifdef FD_BOARD_A105
-    if (&dst == &leave_twin_)
+    if (&dst == &leave_twin_) {
         leave_gen_++;
+        twin_on_ = false;
+        leave_owed_.clear();
+    }
 #endif
     Canvas c = layer_canvas(dst);
     c.set_bound(band);
@@ -18043,6 +18133,7 @@ void App::close_now_playing(int64_t now)
     fonts_.begin_frame(-1);
     content_gen_++;
 #ifdef FD_BOARD_A105
+    content_ver_++;
 #endif
     {
         Canvas c = layer_canvas(content_);
@@ -19109,50 +19200,43 @@ bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
 
 bool App::GpuSrc::source(const Op& o, GlSrc& s) const
 {
-    const App& a = *app;
-    if (owner == &a.move_src_) {
-        int role = a.move_role(o.layer, a.move_.kind());
-        const GpuLayer* l = role ? &a.gpu_mv_[role - gl::MvB0] : nullptr;
-        if (!l || !l->painted || l->over || !a.gpu_p_)
-            return false;
-        if (o.kind == OpKind::Strip)
-            s = GlSrc{(uint32_t)role, 1, 1, 1, kPortraitH, 0, 0, 1, GlFmt::Opaque};
-        else
-            s = GlSrc{(uint32_t)role, 0, 0, l->t.w, l->t.h, l->t.x0, l->t.y0, 1,
-                      role == gl::NpRing ? GlFmt::Cover : GlFmt::Premul};
-        bool held = a.gpu_p_->gpu_held(role, gpu_key((uint16_t)role, *l), l->ver);
-        if (!held && a.gpu_run_.path == GpuPath::None)
-            return false;
-        s.hold = !held;
-        return true;
-    }
-    if (owner != &a.home_src_)
-        return false;
-    if (o.layer == kLayerMark || o.layer == kLayerHomeMark) {
-        s = a.gpu_mark_[o.layer == kLayerMark && o.level > 0];
+    if (owner == &app->move_src_)
+        return app->move_source(o, s);
+    return owner == &app->home_src_ && app->home_source(o, o.layer, s);
+}
+
+bool App::home_source(const Op& o, uint16_t layer, GlSrc& s) const
+{
+    const App& a = *this;
+    if (layer == kLayerMark || layer == kLayerHomeMark) {
+        s = a.gpu_mark_[layer == kLayerMark && o.level > 0];
         if (!s.slot) {
             s.slot = gl::Mark;
             s.hold = true;
             return true;
         }
-        if (o.layer == kLayerMark)
+        if (layer == kLayerMark)
             s.y0 += a.mark_shift();
         s.stale = a.gpu_mark_ver_ != a.mark_ver_;
         return true;
     }
-    if (const GpuLayer* l = a.gpu_layer(o.layer)) {
-        int role = home_role(o.layer);
+    if (const GpuLayer* l = a.gpu_layer(layer)) {
+        int role = home_role(layer);
         if (!l->painted || l->over || !a.gpu_p_)
             return false;
         s = GlSrc{(uint32_t)role, 0, 0, l->t.w, l->t.h, l->t.x0, l->t.y0, 1, GlFmt::Premul};
-        uint32_t key = gpu_key(o.layer, *l);
+        uint32_t key = gpu_key(layer, *l);
         if (!a.gpu_p_->gpu_held(role, key, l->ver)) {
             s.stale = a.gpu_p_->gpu_whole(role, key);
             s.hold = !s.stale;
         }
         return true;
     }
-    int slot = o.layer == kLayerQp ? o.level > 0 : o.layer == kLayerMenu ? 2 + (o.level > 0) : o.layer == kLayerPanRing ? 4 : -1;
+    int slot = layer == kLayerQp      ? o.level > 0
+               : layer == kLayerQpCut ? 0
+               : layer == kLayerMenu  ? 2 + (o.level > 0)
+               : layer == kLayerPanRing ? 4
+                                        : -1;
     if (slot < 0 || a.gpu_tex_[slot].w <= 0)
         return false;
     const GlPanTex& t = a.gpu_tex_[slot];
@@ -19163,6 +19247,13 @@ bool App::GpuSrc::source(const Op& o, GlSrc& s) const
 }
 
 #ifndef FD_ALSA
+bool App::shot_twin_rest() const
+{
+    const GpuLayer& l = gpu_mv_[0];
+    return twin_on_ && leave_rows_ >= kPortraitH && l.painted && l.stamp == twin_stamp() && l.rows >= l.t.h &&
+           leave_owed_.empty();
+}
+
 void App::shot_home_sub(size_t i, const std::string& s)
 {
     if (i >= items_.size())
@@ -19893,12 +19984,17 @@ Rect App::cpu_frame(const Frame& f, const FrameSources& src, Presenter& p, int64
 
 namespace {
 
-constexpr uint16_t kMvLeave = 1, kMvArrive = 2, kMvTile = 4, kMvStrip = 5, kMvPivRow = 6, kMvWord = 8, kMvZoom = 10,
-                   kMvLeaveWord = 12, kMvFade = 14, kMvNpRing = 32, kMvNpTicks = 33, kMvNpStatus = 34;
+constexpr uint16_t kMvLeave = 1, kMvArrive = 2, kMvTail = 3, kMvTile = 4, kMvStrip = 5, kMvPivRow = 6, kMvWord = 8,
+                   kMvZoom = 10, kMvLeaveWord = 12, kMvFade = 14, kMvNpRing = 32, kMvNpTicks = 33, kMvNpStatus = 34,
+                   kMvHead = 40;
 
 bool mode_on(const char* mode, const char* want) { return std::strcmp(mode, want) == 0; }
 
 fx fx_of64(int x64) { return (fx)((int64_t)x64 * 1024); }
+
+#ifdef FD_BOARD_A105
+int word_group(uint16_t id) { return id >= kMvWord && id < kMvFade + 4 ? (id - kMvWord) / 2 : -1; }
+#endif
 
 std::string fold_word(std::string s)
 {
@@ -20044,16 +20140,42 @@ int App::move_role(uint16_t id, MoveKind k) const
         return gl::Np;
     if (id == kMvLeave || id == kMvArrive)
         return (id == kMvLeave ? mv_.leave : mv_.arrive) ? gl::MvB1 : gl::MvB0;
-    return id == kMvTile ? gl::Tile : id == kMvStrip ? gl::Strip0 : id == kMvPivRow ? gl::PivRow : 0;
+    if (id >= kMvHead && id < kMvHead + 4)
+        return gl::HeadA + (id - kMvHead);
+    if (int g = word_group(id); g >= 0)
+        return word_role_[g];
+    return id == kMvTile     ? gl::Tile
+           : id == kMvStrip  ? gl::Strip0
+           : id == kMvPivRow ? gl::PivRow
+           : id == kMvTail   ? gl::RowTail
+                             : 0;
 }
 
 void App::gpu_move_bind(const Frame& f, Presenter& p)
 {
     MoveKind kind = move_.kind();
-    bool t8 = kind == MoveKind::T8;
+    bool t8 = kind == MoveKind::T8, np = np_move(kind);
+    if (np_leave_serial_ != move_serial()) {
+        np_leave_serial_ = move_serial();
+        np_leave_twin_ = !np && mv_.from == PageId::Np && mv_.leave_drawn && !mv_.leave && !mv_.leave_owed &&
+                         np_twin_on_ &&
+                         np_delta(gl::Np, np_twin_stamp(), leave_twin_.surface(), nullptr, np_twin_.surface(), nullptr,
+                                  np_rows_owed_);
+    }
+    if (!np) {
+        if (word_run_ != move_serial()) {
+            word_run_ = move_serial();
+            std::fill(std::begin(word_role_), std::end(word_role_), 0);
+        }
+        gpu_words(f);
+        if (!mv_.from_home)
+            gpu_chrome(0, mv_.from);
+        if (!mv_.to_home)
+            gpu_chrome(1, mv_.to);
+    }
     auto bind = [&](uint16_t layer, OpKind ok) {
         int role = move_role(layer, kind);
-        if (!role || (ok != OpKind::Quad && ok != OpKind::Strip))
+        if (!role || (ok != OpKind::Quad && ok != OpKind::Strip) || (role >= gl::WordA && role <= gl::PivL))
             return;
         GpuLayer& l = gpu_mv_[role - gl::MvB0];
         if (role == gl::Strip0) {
@@ -20065,6 +20187,15 @@ void App::gpu_move_bind(const Frame& f, Presenter& p)
                 l.painted = true;
                 l.t.w = 3;
                 l.t.h = kPortraitH + 2;
+                uint32_t rgb = 0, first = 0;
+                int sa = 0;
+                bool flat = true;
+                for (int y = 0; y < kPortraitH && flat; y++) {
+                    move_src_.strip(kMvStrip, y, rgb, sa);
+                    first = y ? first : rgb & 0xFFFFFF;
+                    flat = (rgb & 0xFFFFFF) == first;
+                }
+                l.flat = flat ? (int)first : -1;
             }
             GpuWrite w;
             if (l.rows >= l.t.h || !p.gpu_write(role, gpu_key((uint16_t)role, l), l.ver, true, w))
@@ -20088,8 +20219,22 @@ void App::gpu_move_bind(const Frame& f, Presenter& p)
                 l.painted = false;
                 return;
             }
-            l.v = mip_view(mv_.pivrow.surface(), mv_.pivrow.mask.data(), 0, mv_.pivrow_y, tok::color_bg);
+            Surface ps = mv_.pivrow.surface();
+            Rect ink = mv_.pivrow_ink.empty() ? ps.rect() : mv_.pivrow_ink;
+            l.v = mip_view(ps, mv_.pivrow.mask.data(), ps.rect(), tok::color_bg);
+            l.v.oy = mv_.pivrow_y;
+            l.v.r = l.v.src = Rect{ink.x0, mv_.pivrow_y + ink.y0, ink.x1, mv_.pivrow_y + ink.y1};
             stamp = pivrow_gen_;
+        } else if (role == gl::RowTail) {
+            if (!mv_.tail_on || mv_.tail.buf.pix.empty()) {
+                l.painted = false;
+                return;
+            }
+            Surface ts = mv_.tail.surface();
+            l.v = mip_view(ts, mv_.tail.mask.data(), ts.rect(), tok::color_bg);
+            l.v.oy = mv_.tail_y;
+            l.v.r = l.v.src = Rect{0, mv_.tail_y, ts.w, mv_.tail_y + ts.h};
+            stamp = tail_gen_;
         } else if (role == gl::NpRing || role == gl::NpTicks || role == gl::NpStatus) {
             bool ring = role == gl::NpRing, ticks = role == gl::NpTicks;
             Layer& s = ring ? np_ring_ : ticks ? np_ticks_ : np_status_;
@@ -20102,6 +20247,15 @@ void App::gpu_move_bind(const Frame& f, Presenter& p)
             stamp = ring ? ring_gen_ : ticks ? ticks_gen_ : status_gen_;
         } else {
             bool opaque = layer == kMvLeave ? mv_.leave_opaque : mv_.arrive_opaque;
+            if (!np) {
+                if (role == gl::MvB1)
+                    gpu_bind_arrive(l, opaque);
+                else if (role == gl::Np)
+                    np_twin_bind();
+                else
+                    gpu_bind_twin(l);
+                return;
+            }
             bool kept = role == gl::Under && (kind == MoveKind::T7 || np_under_kept_);
             LayerBuf* b = &leave_twin_;
             uint32_t gen = leave_gen_, tag = 0;
@@ -20142,6 +20296,12 @@ void App::gpu_move_bind(const Frame& f, Presenter& p)
         bind(f.ops[i].layer, f.ops[i].kind);
     if (t8 || (mv_.turn && mv_.home_slice > 0))
         bind(kMvArrive, OpKind::Quad);
+    GpuLayer& m = a.gpu_mv_[gl::MvB1 - gl::MvB0];
+    if (!later || !m.painted)
+        return;
+    a.gpu_bind_arrive(m, a.mv_.arrive_opaque);
+    if (!m.over && m.rows < std::min(m.t.h, m.avail))
+        a.backend_.upload(gl::MvB1, m, slack);
 }
 
 namespace {
@@ -20216,7 +20376,8 @@ bool App::np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* 
     int64_t cost = 0;
     for (const Rect& r : rs)
         cost += rect_cost(r);
-    if (cost > gpu_first_tick_)
+    log_info("funeos: gl np delta, role %d, %lld bytes\n", role, (long long)cost);
+    if (cost > std::max<int64_t>(gpu_first_tick_, kGpuUpRate * 4))
         return false;
     int64_t up = 0;
     if (!rs.empty()) {
@@ -20475,6 +20636,903 @@ bool App::np_rest_lag() const
 }
 #endif
 
+#ifdef FD_BOARD_A105
+namespace {
+
+constexpr int kTwinBand = 160, kTwinBands = (kPortraitH + kTwinBand - 1) / kTwinBand;
+constexpr uint32_t kTwinAll = (1u << kTwinBands) - 1;
+constexpr int kTwinRetries = 3;
+
+int floor64(int v) { return v >= 0 ? v / 64 : -((-v + 63) / 64); }
+
+uint64_t text_hash(const char* t)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (; t && *t; t++)
+        h = (h ^ (unsigned char)*t) * 1099511628211ull;
+    return h;
+}
+
+Rect texture_rect(Rect r)
+{
+    if (r.x0 <= 0)
+        r.x0 = -1;
+    if (r.y0 <= 0)
+        r.y0 = -1;
+    if (r.x1 >= kPortraitW)
+        r.x1 = kPortraitW + 1;
+    if (r.y1 >= kPortraitH)
+        r.y1 = kPortraitH + 1;
+    return r;
+}
+
+}
+
+bool App::MoveSrc::retained(const Op& o, RetainedOps& out) const { return app->move_retained(o, out); }
+
+bool App::move_retained(const Op& o, RetainedOps& out)
+{
+    if (np_move(move_.kind()))
+        return false;
+    if (o.kind == OpKind::Paint && o.id == kMoveHome)
+        return move_home_ops(out);
+    if (o.kind == OpKind::Paint && (o.id == kMoveChrome || o.id == kMoveLeaveChrome))
+        return move_chrome_ops(o, out);
+    if (o.kind != OpKind::Quad || o.id != kMoveArrive || !mv_.page_image)
+        return false;
+    if (o.a <= 0)
+        return true;
+    fx s = o.xf.scale > 0 ? o.xf.scale : kOne;
+    Rect d{fx_round(o.xf.x), fx_round(o.xf.y), fx_round(o.xf.x + fx_mul(s, fx_int(kPortraitW))),
+           fx_round(o.xf.y + fx_mul(s, fx_int(kPortraitH)))};
+    Op* fl = out.add(OpKind::Fill);
+    if (!fl)
+        return false;
+    fl->src = d.intersect(kScreen);
+    fl->rgb = o.rgb;
+    fl->a = 256;
+    fl->clip = o.clip;
+    Op* q = out.add(OpKind::Quad);
+    if (!q)
+        return false;
+    *q = o;
+    return true;
+}
+
+bool App::move_home_ops(RetainedOps& out)
+{
+    const MoveCtx& m = mv_;
+    const PageMove& v = move_;
+    int64_t at = m.shown;
+    Scope scope(Fit::Std, "home");
+    std::vector<Rec>& recs = paint_recs_;
+    home_recs(at, recs);
+    fx ha = v.at(Part::Home, Prop::A, at), sa = v.at(Part::Sub, Prop::A, at);
+    bool word = !m.word.empty() && m.item >= 0;
+    auto quad = [&](uint16_t layer, const GpuLayer& l, Xform xf, int a) {
+        Op* q = out.add(OpKind::Quad);
+        if (!q)
+            return false;
+        q->layer = (uint16_t)(kLayerMoveHome + layer);
+        q->src = l.at;
+        q->xf = xf;
+        q->a = a;
+        q->clip = kNoClip;
+        q->version = l.ver;
+        return true;
+    };
+    int peek = alpha256(v.at(Part::Peek, Prop::A, at));
+    if (prefs().quickplay && peek > 0 && !peek_sprite_.px.empty()) {
+        const GpuLayer& l = gpu_peek_;
+        Xform pxf = Xform::at(fx_int(fx_round(v.at(Part::Peek, Prop::X, at))), 0);
+        if (!l.painted || l.over || l.key != (int)peek_gen_ || !quad(kLayerPeek, l, pxf, peek))
+            return false;
+    }
+    int wa = alpha256(fx_mul(role::watermark.alpha, ha));
+    if (wa > 0) {
+        Op* q = gpu_mark_set_ ? out.add(OpKind::Quad) : nullptr;
+        if (!q)
+            return false;
+        q->layer = kLayerMoveHome + kLayerHomeMark;
+        q->src = gpu_mark_r_;
+        q->xf = Xform::at(0, fx_int(px(watermark_baseline() - home_off()) - px(watermark_baseline())));
+        q->a = wa;
+        q->clip = kNoClip;
+        q->version = mark_ver_;
+    }
+    int ra = alpha256(fx_mul(tok::alpha_mid, ha));
+    Rect rr = home_ring_rect(home_off());
+    if (ra > 0) {
+        const GpuLayer& l = gpu_ring_;
+        if (!l.painted || l.over || l.zoom != home_press_.lit(at) || l.at.x1 != rr.x1 - rr.x0 ||
+            l.at.y1 != rr.y1 - rr.y0 || !quad(kLayerHomeRing, l, Xform::at(fx_int(rr.x0), fx_int(rr.y0)), ra))
+            return false;
+    }
+    for (size_t i = 0; i < recs.size(); i++) {
+        const Rec& r = recs[i];
+        bool sel = word && (int)i == m.item;
+        fx a = ha;
+        if (sel)
+            a = m.to_home ? v.at(Part::Look, Prop::A, at) : (m.start_drawn ? kOne : 0);
+        int ia = alpha256(fx_mul(a, items_[i].alpha.at(at)));
+        int sv = alpha256(sel && m.to_home ? sa : fx_mul(ha, role::homeSubtitle.alpha));
+        for (int part = 0; part < 2; part++) {
+            int al = part ? sv : ia;
+            if (al <= 0)
+                continue;
+            size_t k = 2 * i + (size_t)part;
+            if (k >= 2 * gl::kItems)
+                return false;
+            const GpuLayer& l = gpu_items_[k];
+            const char* text = part ? items_[i].sub : items_[i].name;
+            if (!l.painted || l.over || l.owed || l.text != text)
+                return false;
+            Xform xf = Xform::at((fx)r.x64 * 1024 + (fx)l.ox * 1024, fx_int(r.base + l.oy));
+            if (!quad((uint16_t)(kLayerItem + k), l, xf, al))
+                return false;
+        }
+    }
+    return true;
+}
+
+bool App::move_chrome_ops(const Op& o, RetainedOps& out)
+{
+    ChromeLook l;
+    Scope scope(page_fit(o.id == kMoveLeaveChrome ? mv_.from : mv_.to), "move");
+    Chrome* ch = chrome_look(o, l);
+    if (!ch && !l.album)
+        return true;
+    if (l.row_a > 0)
+        return false;
+    int side = l.leave ? 0 : 1;
+    const MoveChrome& mc = mv_chrome_[side];
+    if (!mc.on || mc.id != l.id || (ch && ch->moving(mv_.shown)))
+        return false;
+    const GpuLayer& hl = gpu_mv_[(side ? gl::HeadA : gl::HeadL) - gl::MvB0];
+    const GpuLayer& pl = gpu_mv_[(side ? gl::PivA : gl::PivL) - gl::MvB0];
+    auto quad = [&](uint16_t layer, const GpuLayer& g, Rect src, int x, int y, int a) {
+        Op* q = out.add(OpKind::Quad);
+        if (!q)
+            return false;
+        q->layer = layer;
+        q->src = src;
+        q->xf = Xform::at(fx_int(x), fx_int(y));
+        q->a = a;
+        q->clip = kScreen;
+        q->version = g.ver;
+        return true;
+    };
+    if (!l.head.hidden && l.head.alpha > 0 &&
+        !quad((uint16_t)(kMvHead + (side ? 0 : 1)), hl, hl.at, 0, 0, alpha256(l.head.alpha)))
+        return false;
+    if (l.album)
+        return true;
+    for (size_t i = 0; i < l.piv.size(); i++) {
+        const ChromePart& p = l.piv[i];
+        if (p.hidden || p.alpha <= 0)
+            continue;
+        if (i >= mc.label.size())
+            return false;
+        int dx = floor64(p.dx64);
+        Rect r = mc.label[i];
+        Rect need{std::max(r.x0, -dx), r.y0, std::min(r.x1, kPortraitW - dx), r.y1};
+        if (need.empty())
+            continue;
+        if (need.x0 < 0 || need.x1 > pl.at.x1)
+            return false;
+        if (!quad((uint16_t)(kMvHead + (side ? 2 : 3)), pl, need, dx, mc.sy + p.dy, alpha256(p.alpha)))
+            return false;
+    }
+    return true;
+}
+
+bool App::gpu_chrome(int side, PageId id)
+{
+    MoveChrome& mc = mv_chrome_[side];
+    bool album = album_header(id);
+    Chrome* ch = album ? nullptr : chrome_of(id);
+    if (!album && !ch) {
+        mc.on = false;
+        return false;
+    }
+    Scope scope(page_fit(id), "move");
+    int64_t at = move_.live() ? mv_.shown : now_;
+    if (ch && ch->moving(at)) {
+        mc.on = false;
+        return false;
+    }
+    uint64_t names = 0;
+    for (int i = 0; ch && i < ch->pivots(); i++)
+        names = stamp_mix({names, text_hash(ch->name(i))});
+    uint64_t key = stamp_mix({(uint64_t)id + 1, (uint64_t)album, ch ? text_hash(ch->word().c_str()) : 0, names,
+                              ch ? (uint64_t)ch->active() : 0, ch ? (uint64_t)(int64_t)ch->header_x64() : 0,
+                              ch ? (uint64_t)ch->header_alpha() : 0, ch ? (uint64_t)ch->header_style().tcase : 0,
+                              ch ? (uint64_t)(int64_t)ch->pressed() : 0, ch ? (uint64_t)ch->lifted() : 0,
+                              ch ? (uint64_t)ch->lit(Chrome::kHeader, at) : 0, (uint64_t)std_px(tok::pivotTop),
+                              (uint64_t)px(tok::page_pivotBaseline), (uint64_t)role::pivotActive.style().px});
+    if (mc.on && mc.key == key && mc.id == id)
+        return true;
+    mc = MoveChrome{};
+    mc.key = key;
+    mc.id = id;
+    mc.album = album;
+    int hrole = side ? gl::HeadA : gl::HeadL, prole = side ? gl::PivA : gl::PivL;
+    GpuLayer& hl = gpu_mv_[hrole - gl::MvB0];
+    int hh = std_px(tok::pivotTop);
+    int budget = fonts_.budget();
+    fonts_.begin_frame(-1);
+    bool ok = gpu_paint(hl, hrole, kPortraitW, hh);
+    if (ok) {
+        Canvas c(hl.px);
+        if (album) {
+            ok = draw_clipped(c, fonts_, role::albumHeader.std_style(), "albums",
+                              (std_to_px(tok::page_albumHeaderX) + 512) >> 10, std_px(tok::page_headerBaseline),
+                              alpha256(role::albumHeader.alpha), {0, 0, kPortraitW, hh}, {}, tok::color_pageHeader);
+        } else {
+            ChromePart hidden;
+            hidden.hidden = true;
+            for (int i = 0; i < ch->pivots(); i++)
+                ch->set_pivot_part(i, hidden);
+            ok = ch->draw(c, fonts_, at);
+            ch->clear_parts();
+        }
+    }
+    if (ok && ch) {
+        GpuLayer& pl = gpu_mv_[prole - gl::MvB0];
+        int sy = px(tok::pivotTop), sh = gpu_size(prole).h - 2, sw = gpu_size(prole).w - 2;
+        ok = gpu_paint(pl, prole, sw, sh);
+        if (ok) {
+            Canvas c(pl.px);
+            ChromePart hidden;
+            hidden.hidden = true;
+            ch->set_header_part(hidden);
+            for (int i = 0; i < ch->pivots(); i++) {
+                ChromePart part;
+                part.dy = -sy;
+                ch->set_pivot_part(i, part);
+            }
+            ok = ch->draw(c, fonts_, at);
+            ch->clear_parts();
+            mc.sy = sy;
+            for (int i = 0; i < ch->pivots(); i++) {
+                const Role& r = i == ch->active() ? role::pivotActive : role::pivotInactive;
+                int l64 = 0, r64 = 0;
+                fonts_.ink64(r.style(), ch->name(i), l64, r64);
+                int x64 = ch->pivot_x64(i);
+                Rect lr{floor64(x64 + l64) - 2, 0, -floor64(-(x64 + r64)) + 2, sh};
+                if (!mc.label.empty() && lr.x0 < mc.label.back().x1) {
+                    int mid = (lr.x0 + mc.label.back().x1) / 2;
+                    mc.label.back().x1 = mid;
+                    lr.x0 = mid;
+                }
+                mc.label.push_back(lr);
+            }
+        }
+    }
+    fonts_.begin_frame(budget);
+    mc.on = ok;
+    return ok;
+}
+
+uint32_t App::word_img(const WordSet& w, int k, int level, Rect cut)
+{
+    const WordSet::Raster& r = w.r[k];
+    uint64_t s = stamp_mix({w.born, (uint64_t)r.w, (uint64_t)r.h, (uint64_t)k, (uint64_t)level});
+    if (!cut.empty())
+        s = stamp_mix({s, (uint64_t)cut.x0, (uint64_t)cut.x1});
+    return (uint32_t)s | 1u;
+}
+
+bool App::word_next(int g, const WordSet& w, int& k, int& level) const
+{
+    if (g < 0 || g > 2)
+        return false;
+    Part part = g == 0 ? Part::Word : g == 1 ? Part::Zoom : Part::LeaveWord;
+    int64_t end = std::max(move_.end_at(), move_.part_end(part));
+    for (int64_t t = mv_.shown + 2; t <= end; t += 2) {
+        fx s = move_.at(part, Prop::S, t);
+        int nk = s >= kOne / 4 || w.r[1].px == w.r[0].px ? 0 : 1;
+        fx rs = nk ? fx_div(fx_mul(s, fx_int(w.r[0].px)), fx_int(std::max(1, w.r[1].px))) : s;
+        int nl = rs <= kOne / 2 ? 1 : 0;
+        if (nk != k || nl != level) {
+            k = nk;
+            level = nl;
+            return true;
+        }
+    }
+    return false;
+}
+
+Rect App::word_cut(int g, const WordSet::Raster& r, int k, int level) const
+{
+    if (k != 0 || g == 1 || g == 2)
+        return {};
+    constexpr double kMargin = 4;
+    double lo = 1e9, hi = -1e9;
+    auto take = [&](fx x, fx s) {
+        double sd = (double)s / kOne, xd = (double)x / kOne;
+        if (sd < 0.25 || (level ? sd > 33.0 / 64 : sd < 31.0 / 64))
+            return;
+        lo = std::min(lo, r.pen - (xd + kMargin) / sd);
+        hi = std::max(hi, r.pen + (kPortraitW + kMargin - xd) / sd);
+    };
+    if (g == 0) {
+        int64_t end = std::max(move_.end_at(), move_.part_end(Part::Word));
+        for (int64_t t = move_.t0();; t = std::min(t + 2, end)) {
+            take(move_.at(Part::Word, Prop::X, t), move_.at(Part::Word, Prop::S, t));
+            if (t >= end)
+                break;
+        }
+    } else {
+        const MoveCtx::Fade& fd = mv_.fade[g - 3];
+        take(fd.x, fd.s);
+    }
+    if (lo > hi)
+        return {};
+    Rect cut{std::max(0, (int)std::floor(lo) - 2), 0, std::min(r.w, (int)std::ceil(hi) + 2), r.h};
+    return cut.x0 < cut.x1 ? cut : Rect{};
+}
+
+int App::move_word(uint16_t id, int& k) const
+{
+    const MoveCtx& m = mv_;
+    int g = word_group(id);
+    if (g < 0)
+        return -1;
+    k = (id - kMvWord) % 2;
+    int set = g == 0   ? word_find(m.word, m.word_st, m.morph ? m.morph_path : WordPath{})
+              : g == 1 ? word_find(m.zoom, m.zoom_st, m.zoom_path)
+              : g == 2 ? word_find(m.leave_word, m.leave_word_st, m.leave_path)
+                       : word_find(m.fade[g - 3].text, m.fade[g - 3].st, m.fade[g - 3].path);
+    return set >= 0 && words_[(size_t)set].ready ? set : -1;
+}
+
+void App::gpu_words(const Frame& f)
+{
+    struct Use {
+        int g = -1, set = -1, k = 0, level = 0, role = 0;
+        uint32_t img = 0;
+        Rect cut;
+    };
+    Use use[5];
+    int n = 0;
+    for (int i = 0; i < f.n && n < 5; i++) {
+        const Op& o = f.ops[i];
+        int g = o.kind == OpKind::Quad ? word_group(o.layer) : -1;
+        if (g < 0 || std::any_of(use, use + n, [&](const Use& u) { return u.g == g; }))
+            continue;
+        Use u;
+        u.g = g;
+        u.set = move_word(o.layer, u.k);
+        u.level = std::clamp(o.level, 0, 1);
+        if (u.set >= 0) {
+            WordSet::Raster& r = words_[(size_t)u.set].r[u.k];
+            const MipLayer* ml = word_view(r);
+            if (gl_pan_geom(u.level ? ml->l1 : ml->l0).w > gpu_size(gl::WordA).w)
+                u.cut = word_cut(u.g, r, u.k, u.level);
+            u.img = word_img(words_[(size_t)u.set], u.k, u.level, u.cut);
+        }
+        use[n++] = u;
+    }
+    bool taken[2] = {};
+    auto stamp = [&](int role) { return gpu_mv_[role - gl::MvB0].painted ? gpu_mv_[role - gl::MvB0].stamp : 0u; };
+    for (int i = 0; i < n; i++)
+        for (int r : {gl::WordA, gl::WordB})
+            if (use[i].img && !use[i].role && !taken[r - gl::WordA] && stamp(r) == use[i].img) {
+                use[i].role = r;
+                taken[r - gl::WordA] = true;
+            }
+    auto bind = [&](int role, const Use& u) {
+        GpuLayer& l = gpu_mv_[role - gl::MvB0];
+        const MipLayer* ml = word_view(words_[(size_t)u.set].r[u.k]);
+        l.v = u.level ? ml->l1 : ml->l0;
+        if (!u.cut.empty())
+            l.v.r = l.v.r.intersect(u.level ? Rect{u.cut.x0 >> 1, l.v.r.y0, (u.cut.x1 + 1) >> 1, l.v.r.y1}
+                                            : Rect{u.cut.x0, l.v.r.y0, u.cut.x1, l.v.r.y1});
+        l.opaque = false;
+        l.sprite = nullptr;
+        l.avail = 1 << 30;
+        l.t = gl_pan_geom(l.v);
+        int& widest = u.cut.empty() ? word_whole_w_ : word_cut_w_;
+        widest = std::max(widest, l.t.w);
+        if (!u.cut.empty())
+            log_info("funeos: gl word cut %s: level %d, %d of %d px, slot %d\n", words_[(size_t)u.set].text.c_str(),
+                     u.level, l.t.w, gl_pan_geom(u.level ? ml->l1 : ml->l0).w, gpu_size(role).w);
+        l.at = l.v.r;
+        l.stamp = u.img;
+        gpu_fit(l, u.role);
+    }
+    std::fill(std::begin(word_role_), std::end(word_role_), 0);
+    for (int i = 0; i < n; i++)
+        word_role_[use[i].g] = use[i].role;
+}
+
+bool App::gpu_word_put(Presenter& p, int set, int k, uint32_t keep, int64_t& budget)
+{
+    WordSet::Raster& r = words_[(size_t)set].r[k];
+    uint32_t img = word_img(words_[(size_t)set], k, 0);
+    int role = 0;
+    for (int c : {gl::WordA, gl::WordB})
+        if (gpu_mv_[c - gl::MvB0].painted && gpu_mv_[c - gl::MvB0].stamp == img)
+            role = c;
+    if (!role)
+        for (int c : {gl::WordA, gl::WordB})
+            if (!role && (!gpu_mv_[c - gl::MvB0].painted || gpu_mv_[c - gl::MvB0].stamp != keep))
+                role = c;
+    if (!role)
+        return false;
+    GpuLayer& l = gpu_mv_[role - gl::MvB0];
+    if (!l.painted || l.stamp != img) {
+        if (gl_pan_geom(word_view(r)->l0).w > gpu_size(role).w)
+            return false;
+        l.v = word_view(r)->l0;
+        l.opaque = false;
+        l.sprite = nullptr;
+        l.avail = 1 << 30;
+        l.t = gl_pan_geom(l.v);
+        l.at = l.v.r;
+        l.stamp = img;
+        gpu_fit(l, role);
+    }
+    return l.rows >= l.t.h || gpu_upload(p, role, (uint16_t)role, l, budget);
+}
+
+void App::gpu_rest_words(Presenter& p, int64_t& budget)
+{
+    int want[2] = {-1, -1}, n = 0;
+    for (size_t i = 0; i < words_.size() && n < 2; i++)
+        if (words_[i].ready && row_warm_seq_ && words_[i].move == row_warm_seq_ && press_from_ != PressFrom::None)
+            want[n++] = (int)i;
+    int best = -1;
+    for (size_t i = 0; i < words_.size(); i++)
+        if (words_[i].ready && words_[i].resident && (int)i != want[0] &&
+            (best < 0 || words_[i].seen > words_[(size_t)best].seen))
+            best = (int)i;
+    if (n < 2 && best >= 0)
+        want[n++] = best;
+    for (int i = 0; i < n && budget > 0; i++) {
+        int o = want[1 - i];
+        uint32_t keep = o >= 0 ? word_img(words_[(size_t)o], 0, 0) : 0;
+        gpu_word_put(p, want[i], 0, keep, budget);
+    }
+}
+
+bool App::move_source(const Op& o, GlSrc& s) const
+{
+    if (o.layer >= kLayerMoveHome)
+        return home_source(o, (uint16_t)(o.layer - kLayerMoveHome), s);
+    int role = move_role(o.layer, move_.kind());
+    const GpuLayer* l = role ? &gpu_mv_[role - gl::MvB0] : nullptr;
+    if (!l || !l->painted || l->over || !gpu_p_)
+        return false;
+    if (o.kind == OpKind::Strip)
+        s = GlSrc{(uint32_t)role, 1, 1, 1, kPortraitH, 0, 0, 1, GlFmt::Opaque};
+    else
+        s = GlSrc{(uint32_t)role, 0, 0, l->t.w, l->t.h, l->t.x0, l->t.y0, l->t.w > 0 ? l->t.sw / l->t.w : 1,
+                  role == gl::NpRing ? GlFmt::Cover : l->opaque ? GlFmt::Opaque : GlFmt::Premul};
+    bool pane = role == gl::MvB0 || role == gl::MvB1 || role == gl::Np || role == gl::Under;
+    s.move = o.kind == OpKind::Strip ? role == gl::Strip0 : pane;
+    if (o.kind == OpKind::Strip)
+        s.flat = l->flat;
+    else if (pane && !l->opaque)
+        s.ink = backend_.ink(role, s.bins);
+    uint32_t key = gpu_key((uint16_t)role, *l);
+    bool held = gpu_p_->gpu_held(role, key, l->ver) &&
+                !(role == gl::MvB0 && !mv_.np && l->stamp == twin_stamp() && !leave_owed_.empty());
+    if (!held && (l->band || (role == gl::MvB1 && !mv_.np))) {
+        int rows = gpu_p_->gpu_rows(role, key, l->ver);
+        if (rows > 0) {
+            s.slot |= kGpuBandSrc;
+            s.rows = rows;
+            held = true;
+        }
+    }
+    s.hold = !held;
+    return true;
+}
+
+void App::gpu_bind_arrive(GpuLayer& l, bool opaque)
+{
+    l.v = mip_view(content_.surface(), opaque ? nullptr : mask_of(content_), kScreen, tok::color_bg);
+    l.avail = content_rows_ >= kPortraitH ? 1 << 30 : content_rows_ + 1;
+    uint32_t stamp = arrive_stamp(opaque);
+    if (l.painted && l.stamp == stamp && l.opaque == opaque)
+        return;
+    l.opaque = opaque;
+    l.sprite = nullptr;
+    l.t = gl_pan_geom(l.v);
+    l.at = l.v.r;
+    l.stamp = stamp;
+    gpu_fit(l, gl::MvB1);
+}
+
+void App::gpu_bind_twin(GpuLayer& l)
+{
+    bool opaque = move_.live() && mv_.leave_opaque;
+    l.v = mip_view(leave_twin_.surface(), opaque ? nullptr : mask_of(leave_twin_), kScreen, tok::color_bg);
+    l.avail = leave_rows_ >= kPortraitH ? 1 << 30 : leave_rows_ + 1;
+    if (l.painted && l.stamp == twin_stamp() && l.opaque == opaque)
+        return;
+    l.opaque = opaque;
+    l.sprite = nullptr;
+    l.t = gl_pan_geom(l.v);
+    l.at = l.v.r;
+    l.stamp = twin_stamp();
+    gpu_fit(l, gl::MvB0);
+    leave_owed_.clear();
+}
+
+bool App::gpu_put_rects(Presenter& p, int role, GpuLayer& l, std::vector<Rect>& owed, int64_t& budget, bool both)
+{
+    if (owed.empty())
+        return true;
+    if (budget <= 0)
+        return false;
+    int mul = both ? 2 : 1;
+    size_t k = 0;
+    int64_t cost = 0;
+    for (; k < owed.size() && (k == 0 || cost + rect_cost(owed[k]) * mul <= budget); k++)
+        cost += rect_cost(owed[k]) * mul;
+    GpuWrite w;
+    if (!p.gpu_write(role, gpu_key((uint16_t)role, l), l.ver, both, w))
+        return false;
+    int64_t up = 0;
+    Rect all;
+    auto put = [&](Rect r) {
+        r = texture_rect(r);
+        up += gl_pan_write_rect(l.v, !l.opaque, r, w.px, w.n, w.stride);
+        Rect t{r.x0 + 1, r.y0 + 1, r.x1 + 1, r.y1 + 1};
+        all = all.empty() ? t : all.unite(t);
+    };
+    for (size_t i = 0; i < k; i++)
+        put(owed[i]);
+    for (int j = 0; j < w.n; j++)
+        if (!w.owed[j].empty())
+            put(Rect{w.owed[j].x0 - 1, w.owed[j].y0 - 1, w.owed[j].x1 - 1, w.owed[j].y1 - 1});
+    p.gpu_wrote(role, all, l.rows >= l.t.h, up);
+    owed.erase(owed.begin(), owed.begin() + (long)k);
+    budget -= std::max<int64_t>(up, 1);
+    return owed.empty();
+}
+
+App::PrepStamp App::twin_key(PageId id)
+{
+    PrepStamp s = prep_stamp(id);
+    s.gen = chrome_gen_;
+    return s;
+}
+
+void App::twin_before(PageId id, Rect band, bool whole)
+{
+    band = band.intersect(kScreen);
+    twin_delta_ = !whole && twin_on_ && twin_page_ == id && leave_rows_ >= kPortraitH && !band.empty() &&
+                  band.y1 - band.y0 <= kTwinBand;
+    if (!twin_settle_)
+        for (int b = band.y0 / kTwinBand; !band.empty() && b <= (band.y1 - 1) / kTwinBand && b < kTwinBands; b++) {
+            twin_owed_bands_ |= 1u << b;
+            if (twin_cpath_)
+                twin_press_bits_ |= 1u << b;
+        }
+    if (whole || band.empty())
+        twin_owed_bands_ = twin_settle_ ? twin_owed_bands_ : kTwinAll;
+    if (twin_delta_) {
+        int h = band.y1 - band.y0;
+        twin_scratch_ = Buffer(kPortraitW, h);
+        Surface twin = leave_twin_.surface(), old = twin_scratch_.surface();
+        for (int y = band.y0; y < band.y1; y++)
+            std::copy(twin.row(y), twin.row(y) + kPortraitW, old.row(y - band.y0));
+        const uint8_t* m = mask_of(leave_twin_);
+        if (m)
+            twin_scratch_m_.assign(m + (size_t)band.y0 * kPortraitW, m + (size_t)band.y1 * kPortraitW);
+        return;
+    }
+    if (whole) {
+        leave_ver_++;
+        leave_rows_ = kPortraitH;
+        leave_owed_.clear();
+    } else if (twin_on_ && twin_page_ == id && leave_rows_ >= kPortraitH) {
+        twin_owe(band);
+    } else if (!twin_on_ || twin_page_ != id || band.y0 <= 0 || band.y0 > leave_rows_) {
+        leave_ver_++;
+        leave_rows_ = band.y0 <= 0 ? band.y1 : 0;
+        leave_owed_.clear();
+    } else {
+        leave_rows_ = std::max(leave_rows_, band.y1);
+    }
+    twin_page_ = id;
+    twin_on_ = true;
+}
+
+void App::twin_after(Rect band)
+{
+    if (!twin_delta_)
+        return;
+    twin_delta_ = false;
+    band = band.intersect(kScreen);
+    const uint8_t* m = mask_of(leave_twin_);
+    std::vector<Rect> rs;
+    np_diff(leave_twin_.surface(), m, twin_scratch_.surface(), m ? twin_scratch_m_.data() : nullptr, band.y0, band,
+            rs);
+    twin_scratch_ = Buffer(0, 0);
+    std::vector<uint8_t>().swap(twin_scratch_m_);
+    for (const Rect& r : rs)
+        twin_owe(r);
+}
+
+void App::twin_owe(Rect r)
+{
+    const GpuLayer& l = gpu_mv_[0];
+    if (!l.painted || l.stamp != twin_stamp())
+        return;
+    r.y1 = std::min(r.y1, l.rows - 1);
+    if (r.empty())
+        return;
+    leave_owed_.push_back(r);
+    if (leave_owed_.size() > 64) {
+        Rect u = leave_owed_[0];
+        for (const Rect& q : leave_owed_)
+            u = u.unite(q);
+        leave_owed_.assign(1, u);
+    }
+}
+
+bool App::twin_current(PageId id, bool press)
+{
+    uint32_t owed = twin_owed_bands_ & (press ? ~twin_press_bits_ : ~0u);
+    if (!twin_on_ || twin_page_ != id || leave_rows_ < kPortraitH || owed || twin_glyph_bands_ ||
+        !(twin_stamp_ == twin_key(id)))
+        return false;
+    return press || page_focus(id) == twin_focus_;
+}
+
+int App::page_focus(PageId id)
+{
+    if (id == PageId::Settings)
+        return settings_.focus_row();
+    ListView* v = list_view(id);
+    return v ? v->focus_row() : -1;
+}
+
+bool App::twin_ready() const
+{
+    return gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && !off_ && phase_ == Phase::Page && !stack_.empty() &&
+           top() != PageId::Np && over_ == Over::None && !move_.live() && press_from_ == PressFrom::None &&
+           !touch_down_ && !animating(false);
+}
+
+bool App::twin_lag() const
+{
+    if (!twin_ready())
+        return false;
+    App& a = const_cast<App&>(*this);
+    PageId id = top();
+    if (!a.twin_current(id, false))
+        return twin_owed_bands_ || !twin_glyph_bands_ || now_ >= twin_retry_at_;
+    const GpuLayer& l = gpu_mv_[0];
+    return !twin_rest_done_ || l.stamp != twin_stamp() || l.rows < l.t.h || !leave_owed_.empty() ||
+           (stack_.size() == 1 && home_layers_stale());
+}
+
+void App::twin_step(Presenter& p)
+{
+    if (!twin_ready())
+        return;
+    PageId id = top();
+    PrepStamp key = twin_key(id);
+    int focus = page_focus(id);
+    if (!twin_on_ || twin_page_ != id || (leave_rows_ < kPortraitH && !twin_owed_bands_) || !(twin_stamp_ == key) ||
+        focus != twin_focus_) {
+        twin_owed_bands_ = kTwinAll;
+        twin_glyph_bands_ = 0;
+        twin_retries_ = 0;
+        twin_stamp_ = key;
+        twin_focus_ = focus;
+    }
+    if (!twin_owed_bands_ && twin_glyph_bands_ && now_ >= twin_retry_at_) {
+        twin_owed_bands_ = twin_glyph_bands_;
+        twin_glyph_bands_ = 0;
+        twin_retries_++;
+    }
+    twin_rest_done_ = false;
+    twin_press_bits_ = 0;
+    int64_t t0 = prof::mono_ns(), spare = std::max<int64_t>(period_ns_ - frame_ns_, period_ns_ / 4) / 2;
+    int hide = mv_.hide_row;
+    mv_.hide_row = -1;
+    twin_settle_ = true;
+    int bands = 0;
+    while (twin_owed_bands_ && prof::mono_ns() - t0 < spare) {
+        bands++;
+        int b = __builtin_ctz(twin_owed_bands_);
+        Rect band{0, b * kTwinBand, kPortraitW, std::min(kPortraitH, (b + 1) * kTwinBand)};
+        bool owed = false;
+        move_render(id, leave_twin_, band, owed, false);
+        twin_owed_bands_ &= ~(1u << b);
+        if (owed && twin_retries_ < kTwinRetries) {
+            twin_glyph_bands_ |= 1u << b;
+            twin_retry_at_ = now_ + kQuietMs;
+        }
+    }
+    twin_settle_ = false;
+    mv_.hide_row = hide;
+    if (bands)
+        np_rest_step("twin bands", prof::mono_ns() - t0, bands);
+    if (!(twin_key(id) == key))
+        twin_owed_bands_ = kTwinAll;
+    int64_t budget = gpu_rest_tick_ - gpu_ahead_used_;
+    GpuLayer& l = gpu_mv_[0];
+    gpu_bind_twin(l);
+    uint64_t u0 = backend_.stats().upload;
+    int64_t t1 = prof::mono_ns();
+    if (l.rows < l.t.h)
+        gpu_upload(p, gl::MvB0, (uint16_t)gl::MvB0, l, budget, true);
+    else
+        gpu_put_rects(p, gl::MvB0, l, leave_owed_, budget, true);
+    if (backend_.stats().upload != u0)
+        np_rest_step("twin up", prof::mono_ns() - t1, (int64_t)(backend_.stats().upload - u0));
+    bool done = !twin_owed_bands_ && !twin_glyph_bands_ && l.rows >= l.t.h && leave_owed_.empty();
+    if (done && budget > 0 && gpu_chrome(0, id)) {
+        for (int r : {gl::HeadL, gl::PivL}) {
+            GpuLayer& c = gpu_mv_[r - gl::MvB0];
+            if (c.painted && !c.over && c.rows < c.t.h)
+                done = gpu_upload(p, r, (uint16_t)r, c, budget) && done;
+        }
+    }
+    if (done && budget > 0)
+        gpu_rest_words(p, budget);
+#ifndef FD_ROT
+    if (done && budget > 0 && stack_.size() == 1 && home_layers_stale()) {
+        const Frame& f = home_fr_[home_fi_];
+        int glyphs = fonts_.budget();
+        fonts_.begin_frame(-1);
+        gpu_home_layers(f, now_, false);
+        fonts_.begin_frame(glyphs);
+        gpu_uploads(f, home_src_, p, budget);
+        done = false;
+    }
+#endif
+    twin_rest_done_ = done;
+}
+
+const Frame& App::home_frame() const
+{
+    const Frame& b = backend_.base();
+    return b.n > 0 && std::strcmp(b.label, "home") == 0 && !(b.flags & kFrameFront) ? b : home_base_;
+}
+
+bool App::home_layers_stale() const
+{
+#ifndef FD_ROT
+    if (qp_front_)
+        return false;
+    const Frame& f = home_fr_[home_fi_];
+    if (f.n == 0 || std::strcmp(f.label, "home") != 0 || (f.flags & kFrameFront))
+        return false;
+    for (int i = 0; i < f.n; i++) {
+        const Op& o = f.ops[i];
+        if (o.kind == OpKind::End || o.id < kOpItem || o.layer != 0)
+            continue;
+        size_t k = (size_t)(o.id - kOpItem), it = k / 2;
+        if (k >= 2 * gl::kItems || it >= items_.size())
+            continue;
+        const GpuLayer& l = gpu_items_[k];
+        if (l.over)
+            continue;
+        bool part = (k & 1) != 0;
+        bool glow = !part && (home_glow_.key() == (int)it || home_back_glow_.key() == (int)it);
+        fx gl = glow ? home_items_.lit((int)it, now_) : 0;
+        const char* text = part ? items_[it].sub : items_[it].name;
+        if (!l.painted || l.text != text || l.rows < l.t.h)
+            return true;
+        if (gl > 0) {
+            const GpuLayer* gw = nullptr;
+            for (const GpuLayer& g : gpu_glow_)
+                if (g.painted && g.key == (int)it)
+                    gw = &g;
+            if (!gw || (!gw->at.empty() && (gw->zoom != gl || gw->rows < gw->t.h)))
+                return true;
+        }
+    }
+#endif
+    return false;
+}
+
+Rect App::press_rows(PageId id, int row)
+{
+    if (row < 0)
+        return {};
+    Scope scope(page_fit(id), "move");
+    int reach = px(tok::pressGlowDilate) + px(tok::pressGlow) + 2;
+    if (id == PageId::Settings) {
+        if (row >= settings_.row_count())
+            return {};
+        pos64 t = (pos64)tok::page_contentTop + (pos64)settings_.row_top(row) - settings_.offset();
+        return Rect{0, px64(t) - reach, kPortraitW, px64(t + settings_.row_height(row)) + reach}.intersect(kScreen);
+    }
+    ListView* v = list_view(id);
+    if (!v || !v->cell_x.empty() || v->pitch() <= 0)
+        return {};
+    pos64 t = (pos64)v->top() + (pos64)row * v->pitch() - v->offset();
+    return Rect{0, px64(t) - reach, kPortraitW, px64(t + v->pitch()) + reach}.intersect(kScreen);
+}
+
+void App::twin_press(PageId id, int row)
+{
+    twin_bands_.clear();
+    twin_next_ = twin_need_ = 0;
+    Rect a = press_rows(id, row);
+    if (a.empty())
+        return;
+    Rect b = twin_focus_ >= 0 && twin_focus_ != row ? press_rows(id, twin_focus_) : Rect{};
+    auto add = [&](Rect r) {
+        for (int k = r.y0 / kTwinBand; !r.empty() && k <= (r.y1 - 1) / kTwinBand && k < kTwinBands; k++)
+            if (std::find(twin_bands_.begin(), twin_bands_.end(), k) == twin_bands_.end())
+                twin_bands_.push_back(k);
+    };
+    add(a);
+    add(b);
+    twin_need_ = twin_bands_.size();
+    prep_band_ = -1;
+    prep_owed_ = false;
+}
+
+void App::gpu_move_prep(PageId target, int item, int64_t now)
+{
+    (void)item;
+    (void)now;
+    gprep_on_ = press_from_ != PressFrom::None;
+    gprep_to_ = target;
+    twin_bands_.clear();
+    twin_next_ = twin_need_ = 0;
+    if (press_from_ == PressFrom::Page && prep_band_ == 0 && twin_current(prep_page_, true))
+        twin_press(prep_page_, prep_row_);
+}
+
+void App::gpu_move_cancel(int64_t now)
+{
+    (void)now;
+    gprep_on_ = false;
+    twin_bands_.clear();
+    twin_next_ = twin_need_ = 0;
+}
+
+void App::gpu_prep_up(Presenter& p, int64_t budget)
+{
+    if (!gprep_on_ || !p.gpu_up() || gpu_bad_ || move_.live() || budget <= 0)
+        return;
+    uint64_t sent = p.gpu_stats().upload;
+    if (press_.on && press_.to == gprep_to_) {
+        GpuLayer& l = gpu_mv_[gl::MvB1 - gl::MvB0];
+        gpu_bind_arrive(l, !press_.bare);
+        if (l.rows < l.t.h)
+            gpu_upload(p, gl::MvB1, (uint16_t)gl::MvB1, l, budget);
+    }
+    if (press_from_ == PressFrom::Page && twin_on_ && twin_page_ == prep_page_ && budget > 0) {
+        GpuLayer& l = gpu_mv_[0];
+        gpu_bind_twin(l);
+        if (l.rows < l.t.h)
+            gpu_upload(p, gl::MvB0, (uint16_t)gl::MvB0, l, budget, true);
+        else
+            gpu_put_rects(p, gl::MvB0, l, leave_owed_, budget, true);
+    }
+    auto chrome = [&](int side, PageId id) {
+        if (budget <= 0 || !gpu_chrome(side, id))
+            return;
+        int roles[2] = {side ? gl::HeadA : gl::HeadL, side ? gl::PivA : gl::PivL};
+        for (int r : roles) {
+            GpuLayer& c = gpu_mv_[r - gl::MvB0];
+            if (budget > 0 && c.painted && !c.over && c.rows < c.t.h)
+                gpu_upload(p, r, (uint16_t)r, c, budget);
+        }
+    };
+    if (press_from_ == PressFrom::Page)
+        chrome(0, prep_page_);
+    chrome(1, gprep_to_);
+    if (budget > 0)
+        gpu_rest_words(p, budget);
+    gpu_ahead_used_ += (int64_t)(p.gpu_stats().upload - sent);
+}
+#endif
+
 const uint8_t* App::move_mask(bool arrive) { return mask_of(move_buf(arrive ? mv_.arrive : mv_.leave)); }
 
 bool App::page_gradient(PageId id) const
@@ -20670,7 +21728,7 @@ int App::word_want(const std::string& text, const TextStyle& st, uint32_t move, 
         }
     }
     WordSet w;
-    w.seen = ++word_seen_;
+    w.seen = w.born = ++word_seen_;
     w.text = text;
     w.st = st;
     w.move = resident ? 0 : move;
@@ -20871,6 +21929,10 @@ void App::words_rest(int64_t now)
                 if (const char* hw = header_word(to))
                     word_want(hw, header_style(to), 0, true);
             }
+#ifdef FD_BOARD_A105
+            if (hub_page(top()) && hub_at(top()).pivot() == hub_at(top()).album_pivot())
+                word_want("albums", role::albumHeader.std_style(), 0, true);
+#endif
         }
     }
     words_tick();
@@ -20936,9 +21998,21 @@ const MipLayer* App::word_view(WordSet::Raster& r)
 void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole, bool bare, bool glyphs)
 {
 #ifdef FD_BOARD_A105
-    if (&b == &leave_twin_)
+    if (&b == &leave_twin_) {
         leave_gen_++;
-    else if (&b == &content_)
+        twin_before(id, band, whole);
+    } else if (&b == &content_) {
+        Rect r = band.intersect(kScreen);
+        if (whole || r.y0 <= 0) {
+            content_ver_++;
+            content_rows_ = whole ? kPortraitH : r.y1;
+        } else if (r.y0 <= content_rows_) {
+            content_rows_ = std::max(content_rows_, r.y1);
+        } else {
+            content_ver_++;
+            content_rows_ = 0;
+        }
+    }
 #endif
     if (&b == &content_)
         content_gen_++;
@@ -20983,7 +22057,22 @@ void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole,
     fonts_.set_need(Need::Visible);
     fonts_.begin_frame(kGlyphCap);
     owed = owed || o || (!whole && (fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred));
+#ifdef FD_BOARD_A105
+    if (&b == &leave_twin_)
+        twin_after(band);
+#endif
     move_table(b, was, band);
+}
+
+namespace {
+
+bool rect_inside(const Rect& r, const Rect& h) { return h.x0 <= r.x0 && h.y0 <= r.y0 && h.x1 >= r.x1 && h.y1 >= r.y1; }
+
+bool held_in(const Rect& r, const HeldRows& list)
+{
+    return std::any_of(list.begin(), list.end(), [&](const Rect& h) { return rect_inside(r, h); });
+}
+
 }
 
 void App::move_leave()
@@ -20991,13 +22080,18 @@ void App::move_leave()
     mv_.leave_owed = false;
     mv_.leave_stamp = warm_stamp();
     mv_.leave_drawn = false;
-    bool ok = prep_ok_;
+    bool ok = prep_ok_, edge = prep_edge_, still = edge_up_;
+    int band = prep_band_;
     uint32_t thumb = prep_thumb_;
     int hide = prep_hide_;
     prep_ok_ = false;
     prep_band_ = -1;
     prep_thumb_ = kNone;
     prep_hide_ = -1;
+    prep_edge_ = edge_up_ = false;
+    HeldRows held = std::move(edge_held_), skip = std::move(edge_skip_);
+    edge_held_.clear();
+    edge_skip_.clear();
     if (mv_.from_home || mv_.np)
         return;
     bool seen = move_.reversed() || move_.at(Part::Leave, Prop::A, move_.t0()) > 0;
@@ -21009,10 +22103,43 @@ void App::move_leave()
         return;
     }
     mv_.leave_drawn = true;
-    bool kept = ok && !move_.reversed() && (!mv_.tile_on || mv_.thumb) &&
-                thumb == (mv_.thumb ? mv_.tile_album : kNone) &&
+    bool kept = (edge ? still && !prep_owed_ && (ok || band > 0) : ok) && !move_.reversed() &&
+                (!mv_.tile_on || mv_.thumb) && thumb == (mv_.thumb ? mv_.tile_album : kNone) &&
                 (mv_.hide_page == mv_.from ? mv_.hide_row : -1) == hide && mv_.leave == 0 &&
                 prep_ == prep_stamp(mv_.from);
+    if (edge)
+        edge_kept_ = !kept ? 0 : ok ? 1 : 2;
+    if (kept && edge && !ok) {
+        move_render(mv_.from, move_buf(mv_.leave), Rect{0, band, kPortraitW, kPortraitH}, prep_owed_, false, true,
+                    true);
+        pop_rows_ += kPortraitH - band;
+    }
+    if (kept && edge) {
+        HeldRows fix = skip;
+        Rect done{0, 0, kPortraitW, ok ? kPortraitH : band};
+        for (const Rect& r : held)
+            if (!r.intersect(done).empty())
+                fix.push_back(r.intersect(done));
+        if (edge_fade_moved_ || edge_fade_ != thumb_key(mv_.from)) {
+            Scope scope(page_fit(mv_.from), "move");
+            int x0 = std::clamp(px(canvas_w() - tok::scrollbar_width), 0, kPortraitW);
+            fix.push_back(Rect{x0, 0, kPortraitW, kPortraitH});
+        }
+        for (size_t i = 0; i < fix.size(); i++) {
+            const Rect& r = fix[i];
+            bool inside = false;
+            for (size_t j = 0; j < fix.size() && !inside; j++)
+                inside = j != i && rect_inside(r, fix[j]) && (!rect_inside(fix[j], r) || j < i);
+            if (inside)
+                continue;
+            move_render(mv_.from, move_buf(mv_.leave), r, prep_owed_, false, true, true);
+            if (r.x0 == 0 && r.x1 == kPortraitW)
+                pop_rows_ += (uint32_t)(r.y1 - r.y0);
+        }
+    }
+    kept = leave_twin_kept(mv_.from, !kept && !move_.reversed() && mv_.leave == 0 && (!mv_.tile_on || mv_.thumb),
+                           hide, thumb) ||
+           kept;
     if (kept) {
         mv_.prepared = true;
         mv_.leave_owed = prep_owed_;
@@ -21026,9 +22153,47 @@ void App::move_leave()
 #ifdef FD_BOARD_A105
     up_probe(move_buf(mv_.leave), prof::mono_ns() - r0, false);
 #endif
+    pop_rows_ += kPortraitH;
     move_renders_++;
     if (!move_.reversed())
         leave_tiles(mv_.from);
+}
+
+bool App::leave_twin_kept(PageId id, bool fit, int hide, uint32_t thumb)
+{
+#ifdef FD_BOARD_A105
+    bool kept = false, press = prep_row_ >= 0 && prep_page_ == id;
+    int mrow = mv_.hide_page == id ? mv_.hide_row : -1, row = press ? prep_row_ : mrow;
+    bool fits = press ? mrow == hide && thumb == (mv_.thumb ? mv_.tile_album : kNone) : thumb == kNone;
+    if (fit && fits && twin_current(id, press)) {
+        if (row >= 0) {
+            twin_press(id, row);
+            kept = twin_need_ > 0;
+            twin_cpath_ = true;
+            for (size_t i = 0; kept && i < twin_need_; i++) {
+                int b = twin_bands_[i];
+                bool owed = false;
+                move_render(id, leave_twin_,
+                            Rect{0, b * kTwinBand, kPortraitW, std::min(kPortraitH, (b + 1) * kTwinBand)}, owed, false);
+                prep_owed_ = prep_owed_ || owed;
+            }
+            twin_cpath_ = false;
+            twin_bands_.clear();
+            twin_next_ = twin_need_ = 0;
+        } else {
+            prep_owed_ = false;
+            kept = true;
+        }
+    }
+    prep_row_ = -1;
+    return kept;
+#else
+    (void)id;
+    (void)fit;
+    (void)hide;
+    (void)thumb;
+    return false;
+#endif
 }
 
 pos64 App::page_scroll(PageId id)
@@ -21048,6 +22213,12 @@ App::PrepStamp App::prep_stamp(PageId id)
     ListView* v = id == PageId::Settings ? nullptr : list_view(id);
     s.rev = prefs_rev_ + (v ? v->gen() : 0) + (id == PageId::Settings ? settings_.info_rev() : 0) +
             (id == PageId::Playlists || id == PageId::List ? pled_.rev() : 0);
+    if (id == PageId::Bt)
+        s.rev += (uint32_t)bt_page_.pane_stamp();
+    else if (id == PageId::Wifi)
+        s.rev += (uint32_t)wifi_page_.pane_stamp();
+    else if (id == PageId::UsbDac)
+        s.rev += (uint32_t)usb_dac_page_.pane_stamp();
 #ifdef FD_BOARD_A105
     s.gen = leave_gen_ + chrome_gen_;
 #else
@@ -21059,6 +22230,12 @@ App::PrepStamp App::prep_stamp(PageId id)
     return s;
 }
 
+int App::thumb_key(PageId id) const
+{
+    const ThumbFade* f = page_fade(id);
+    return f ? alpha256(fx_mul(tok::scrollbar_alpha, f->at(now_))) : 0;
+}
+
 void App::move_prepare(int item, int row, int64_t now)
 {
     press_drop(false);
@@ -21068,6 +22245,9 @@ void App::move_prepare(int item, int row, int64_t now)
     prep_hide_ = -1;
     press_from_ = PressFrom::None;
     press_zoom_ = -1;
+#ifdef FD_BOARD_A105
+    prep_row_ = -1;
+#endif
     if (move_.live() || over_ != Over::None)
         return;
     table_room();
@@ -21235,6 +22415,9 @@ void App::move_prepare(int item, int row, int64_t now)
     mv_.hide_page = id;
     mv_.hide_row = prep_hide_;
     press_from_ = PressFrom::Page;
+#ifdef FD_BOARD_A105
+    prep_row_ = row;
+#endif
     if (leave)
         prep_band_ = 0;
     press_words(id, text, hs, lift);
@@ -21358,6 +22541,18 @@ void App::prep_tick()
     }
     bool clock = press_rows_ <= 0, forced = false;
     int64_t t0 = clock ? prof::mono_ns() : 0, budget = period_ns_ - frame_ns_;
+#ifdef FD_BOARD_A105
+    struct PrepUp {
+        App& a;
+        int64_t at, ns;
+        ~PrepUp()
+        {
+            int64_t spare = ns - (prof::mono_ns() - at);
+            if (a.gpu_p_ && spare > 0)
+                a.gpu_prep_up(*a.gpu_p_, kGpuUpRate * spare / 1000000);
+        }
+    } up{*this, prof::mono_ns(), budget};
+#endif
     struct PrepLine {
         int64_t at, budget;
         int rows;
@@ -21406,28 +22601,104 @@ void App::prep_tick()
             press_.band = press_.painted ? -1 : y1;
         }
     }
-    if (press_from_ != PressFrom::Page)
+    if constexpr (!board::kWordResident)
+        if (press_from_ == PressFrom::Home && press_words_ && press_zoom_ >= 0 && now_ > press_zoom_at_)
+            press_zoom_tick(clock ? budget - (prof::mono_ns() - line.at) : -1);
+    if (press_from_ != PressFrom::Page && press_from_ != PressFrom::Edge)
         return;
     PageId id = prep_page_;
-    if (prep_ok_ && !(prep_ == prep_stamp(id))) {
+    if ((prep_ok_ || prep_band_ > 0) && !(prep_ == prep_stamp(id))) {
         prep_ok_ = false;
         prep_band_ = 0;
+        edge_skip_.clear();
     }
+    bool edge = press_from_ == PressFrom::Edge;
+    HeldRows held;
+    if (edge && prep_band_ >= 0 && !page_held(id, now_, &held)) {
+        if (edge_since_ < 0)
+            edge_since_ = now_;
+        return;
+    }
+    for (const Rect& r : held)
+        if (!held_in(r, edge_held_))
+            edge_held_.push_back(r);
+    if (edge && edge_since_ >= 0) {
+        edge_wait_ += now_ - edge_since_;
+        edge_since_ = -1;
+    }
+#ifdef FD_BOARD_A105
+    if (prep_band_ >= 0)
+        twin_bands_.clear();
+    if (twin_next_ < twin_bands_.size()) {
+        bool any = false;
+        twin_cpath_ = true;
+        while (twin_next_ < twin_bands_.size()) {
+            int want = rows(prep_row_ns_, kTwinBand);
+            if (want <= 0 || (any && want < kTwinBand))
+                break;
+            int b = twin_bands_[twin_next_++];
+            Rect band{0, b * kTwinBand, kPortraitW, std::min(kPortraitH, (b + 1) * kTwinBand)};
+            int64_t r0 = clock ? prof::mono_ns() : 0;
+            bool owed = false;
+            move_render(id, leave_twin_, band, owed, false);
+            line.rows += band.y1 - band.y0;
+            if (clock)
+                prep_row_ns_ = (prof::mono_ns() - r0) / std::max(1, band.y1 - band.y0);
+            prep_owed_ = prep_owed_ || owed;
+            prep_ = prep_stamp(id);
+            any = true;
+        }
+        twin_cpath_ = false;
+        if (twin_next_ >= twin_need_ && !prep_ok_) {
+            prep_ok_ = true;
+            move_renders_++;
+        }
+        return;
+    }
+#endif
     int n = prep_band_ >= 0 ? rows(prep_row_ns_, kPortraitH - prep_band_) : 0;
     if (n <= 0)
         return;
     if (prep_band_ == 0)
         prep_owed_ = false;
-    int y0 = prep_band_, y1 = y0 + n;
+    int y0 = prep_band_, y1 = y0 + n, drawn = 0;
     int64_t r0 = clock ? prof::mono_ns() : 0;
+    auto band = [&](int a, int b) {
+        if (a >= b)
+            return;
 #ifdef FD_BOARD_A105
-    move_render(id, leave_twin_, Rect{0, y0, kPortraitW, y1}, prep_owed_, false);
+        move_render(id, leave_twin_, Rect{0, a, kPortraitW, b}, prep_owed_, false, true, edge);
 #else
-    move_render(id, layer_[0], Rect{0, y0, kPortraitW, y1}, prep_owed_, false);
+        move_render(id, layer_[0], Rect{0, a, kPortraitW, b}, prep_owed_, false, true, edge);
 #endif
-    line.rows += n;
-    if (clock)
-        prep_row_ns_ = (prof::mono_ns() - r0) / n;
+        drawn += b - a;
+    };
+    std::vector<std::pair<int, int>> spans;
+    if (edge)
+        for (const Rect& r : edge_held_)
+            if (r.y0 < y1 && r.y1 > y0)
+                spans.push_back({std::max(r.y0, y0), std::min(r.y1, y1)});
+    std::sort(spans.begin(), spans.end());
+    int y = y0;
+    for (const auto& s : spans) {
+        if (s.second <= y)
+            continue;
+        band(y, s.first);
+        y = std::max(y, s.first);
+        edge_skip_.push_back(Rect{0, y, kPortraitW, s.second});
+        y = s.second;
+    }
+    band(y, y1);
+    line.rows += drawn;
+    if (edge) {
+        edge_n_ += drawn;
+        edge_rows_ += (uint32_t)drawn;
+        int key = thumb_key(id);
+        edge_fade_moved_ = y0 > 0 && (edge_fade_moved_ || key != edge_fade_);
+        edge_fade_ = key;
+    }
+    if (clock && drawn > 0)
+        prep_row_ns_ = (prof::mono_ns() - r0) / drawn;
     prep_ = prep_stamp(id);
     prep_band_ = y1;
     if (y1 < kPortraitH)
@@ -21435,6 +22706,8 @@ void App::prep_tick()
     prep_band_ = -1;
     prep_ok_ = true;
     move_renders_++;
+    if (edge)
+        move_tables();
 }
 
 void App::press_zoom_tick(int64_t spare)
@@ -21516,6 +22789,25 @@ void App::pivrow_render(PageId id, int w)
         m.pivrow_on = svc_artist_.draw_name(c, -y0) && m.pivrow_on;
     fonts_.begin_frame(kGlyphCap);
     ch->clear_parts();
+#ifdef FD_BOARD_A105
+    Surface ps = m.pivrow.surface();
+    int ix0 = ps.w, iy0 = ps.h, ix1 = 0, iy1 = 0;
+    for (int y = 0; y < ps.h; y++) {
+        const uint8_t* row = m.pivrow.mask.data() + (size_t)y * ps.stride;
+        int lo = 0, hi = ps.w;
+        while (lo < hi && !row[lo])
+            lo++;
+        while (hi > lo && !row[hi - 1])
+            hi--;
+        if (lo < hi) {
+            ix0 = std::min(ix0, lo);
+            ix1 = std::max(ix1, hi);
+            iy0 = std::min(iy0, y);
+            iy1 = y + 1;
+        }
+    }
+    m.pivrow_ink = ix0 < ix1 ? Rect{ix0, iy0, ix1, iy1} : Rect{};
+#endif
     if (m.pivrow_on)
         m.arrive_line = line_band(id);
 }
@@ -21572,6 +22864,7 @@ bool App::press_take(PageId to, int key)
 
 void App::press_drop(bool live)
 {
+    gpu_move_cancel(now_);
     if (press_.on && !live && !press_.taken)
         leave_tiles(press_.to);
     press_ = PressOpen{};
@@ -21580,10 +22873,16 @@ void App::press_drop(bool live)
 void App::prep_drop()
 {
     press_drop(false);
+#ifdef FD_BOARD_A105
+    prep_row_ = -1;
+#endif
     prep_ok_ = false;
     prep_band_ = -1;
     prep_thumb_ = kNone;
     prep_hide_ = -1;
+    prep_edge_ = edge_up_ = false;
+    edge_held_.clear();
+    edge_skip_.clear();
     press_from_ = PressFrom::None;
     press_item_ = -1;
     press_zoom_ = -1;
@@ -21609,6 +22908,10 @@ bool App::press_held()
         return over_ == Over::Sheet && touch_down_ && menu_.pressed() >= 0 && menu_.pressed() == press_item_;
     case PressFrom::Pull:
         return over_ == Over::PullDown && touch_down_ && touch_item_ == press_item_;
+    case PressFrom::Edge:
+        return over_ == Over::None && phase_ == Phase::Page && !stack_.empty() && top() == prep_page_ && finger_ &&
+               swipe_.state() == Gesture::State::Horizontal && swipe_.edge() != Gesture::Edge::None &&
+               !swipe_.turned() && !swipe_took_ && !pdrag_;
     case PressFrom::Page:
         break;
     }
@@ -22388,12 +23691,14 @@ void App::move_slice(int64_t at, bool all)
     if (m.arrive_ok && (!(m.stamp == warm_stamp()) || (started && m.arrive_owed && !m.whole))) {
         m.arrive_ok = false;
         m.slice = 0;
+        m.glyphs = reglyph;
     }
     if (m.arrive_ok)
         return;
     if (m.slice == 0) {
         m.stamp = warm_stamp();
         m.arrive_owed = false;
+        m.pressed = false;
     }
     PageId id = top();
     if (!m.swapped)
@@ -22411,7 +23716,7 @@ void App::move_slice(int64_t at, bool all)
 #endif
     do {
         int y0 = kPortraitH * m.slice / n, y1 = kPortraitH * (m.slice + 1) / n;
-        move_render(m.to, b, Rect{0, y0, kPortraitW, y1}, m.arrive_owed, all, !m.page_image);
+        move_render(m.to, b, Rect{0, y0, kPortraitW, y1}, m.arrive_owed, all, !m.page_image, m.glyphs);
         move_slices_++;
         m.slice++;
     } while (all && m.slice < n);
@@ -22423,7 +23728,8 @@ void App::move_slice(int64_t at, bool all)
         m.arrive_on = true;
         m.whole = m.whole || all;
         m.done_at = at;
-        move_renders_++;
+        move_renders_ += !m.glyphs;
+        move_reglyphs_ += m.glyphs;
         band_rows();
         if (move_.cut())
             move_.release(kArriveGroup | part_bit(Part::Ground), at);
@@ -22431,6 +23737,139 @@ void App::move_slice(int64_t at, bool all)
         up_probe(b, up_arrive_ns_, true);
 #endif
     }
+}
+
+void App::turn_chrome()
+{
+    MoveCtx& m = mv_;
+    Chrome* ch = chrome_of(m.from);
+    if (!ch)
+        return;
+    LayerBuf& b = move_buf(m.leave);
+    Scope scope(page_fit(m.from), "move");
+    int pp = std::max(role::pivotActive.style().px, role::pivotInactive.style().px);
+    int bottom = std::max(std_px(tok::pivotTop), px(tok::page_pivotBaseline) + pp);
+    Rect r = Rect{0, 0, kPortraitW, bottom}.intersect(kScreen);
+    fonts_.begin_frame(-1);
+    Canvas c = layer_canvas(b);
+    c.set_keyed(true);
+    c.set_bound(r);
+    c.set_clip(r);
+    ch->draw(c, fonts_, now_);
+    fonts_.begin_frame(kGlyphCap);
+    if (&b == &layer_[0])
+        layer0_gen_++;
+#ifdef FD_BOARD_A105
+    if (&b == &leave_twin_) {
+        twin_owe(r);
+        leave_gen_++;
+        twin_on_ = false;
+    }
+#endif
+}
+
+void App::turn_slice(int64_t at, bool all)
+{
+    MoveCtx& m = mv_;
+    constexpr int kSlices = 4;
+    int64_t e = at - move_.t0();
+    bool out = all || e >= kT4nOut;
+    if (!m.home_whole) {
+        int need = out ? kSlices : (int)std::clamp<int64_t>((kSlices * e + kT4nOut - 1) / kT4nOut, 0, kSlices);
+        for (; m.home_slice < need; m.home_slice++)
+            turn_home(at, Rect{0, kPortraitH * m.home_slice / kSlices, kPortraitW,
+                               kPortraitH * (m.home_slice + 1) / kSlices});
+        if (m.home_slice >= kSlices) {
+            m.home_whole = true;
+            move_renders_++;
+        }
+    }
+    if (!m.subs_drawn && e >= kT4nOut) {
+        turn_sub_bands(at);
+        m.subs_drawn = true;
+    }
+}
+
+void App::turn_home(int64_t at, Rect band)
+{
+    LayerBuf& b = move_buf(mv_.arrive);
+#ifdef FD_BOARD_A105
+    if (&b == &content_) {
+        Rect r = band.intersect(kScreen);
+        if (r.y0 <= 0) {
+            content_ver_++;
+            content_rows_ = r.y1;
+        } else if (r.y0 <= content_rows_) {
+            content_rows_ = std::max(content_rows_, r.y1);
+        } else {
+            content_ver_++;
+            content_rows_ = 0;
+        }
+    }
+#endif
+    if (&b == &content_)
+        content_gen_++;
+    move_slices_++;
+    Scope scope(Fit::Std, "home");
+    fonts_.begin_frame(-1);
+    std::vector<Rec> recs;
+    home_recs(at, recs);
+    for (size_t i = 0; i < recs.size(); i++) {
+        Rec& r = recs[i];
+        r.x64 = to64(tok::homeTextX);
+        r.a = alpha256(items_[i].alpha.at(at));
+        r.v = 0;
+        r.r = item_rect(items_[i], r.x64, r.base);
+    }
+    Canvas c = layer_canvas(b);
+    c.set_bound(band);
+    c.set_clip(band);
+    c.set_keyed(true);
+    render_home(c, at, recs, true, alpha256(role::watermark.alpha), -1, 0, true,
+                alpha256(np_track() ? tok::alpha_full : tok::alpha_mid));
+    fonts_.begin_frame(kGlyphCap);
+}
+
+void App::turn_sub_bands(int64_t at)
+{
+    MoveCtx& m = mv_;
+    LayerBuf& b = move_buf(m.leave);
+    Scope scope(Fit::Std, "home");
+    fonts_.begin_frame(-1);
+    std::vector<Rec> recs;
+    home_recs(at, recs);
+    TextStyle ss = role::homeSubtitle.style();
+    int drop = px(tok::homeSubtitleDrop + fx_mul(tok::capHeight, role::homeSubtitle.size));
+    int asc = fonts_.ascent(ss.px), desc = fonts_.descent(ss.px);
+    Canvas c = layer_canvas(b);
+    c.set_keyed(true);
+    m.sub_bands.clear();
+    for (size_t i = 0; i < recs.size(); i++) {
+        int base = recs[i].base + drop;
+        Rect r = Rect{0, base - asc, kPortraitW, base + desc}.intersect(kScreen);
+        if (r.empty())
+            continue;
+        c.set_bound(r);
+        c.set_clip(r);
+        c.ground(r, tok::color_bg);
+        if (!fonts_.draw(c, ss, items_[i].sub, to64(tok::homeTextX) + to64(tok::homeSubtitleX), base, kWhite,
+                         alpha256(role::homeSubtitle.alpha)))
+            retry_ = true;
+        m.sub_bands.push_back(r);
+#ifdef FD_BOARD_A105
+        if (&b == &leave_twin_)
+            twin_owe(r);
+#endif
+    }
+    fonts_.begin_frame(kGlyphCap);
+    if (&b == &layer_[0])
+        layer0_gen_++;
+#ifdef FD_BOARD_A105
+    if (&b == &leave_twin_) {
+        leave_gen_++;
+        twin_on_ = false;
+    }
+#endif
 }
 
 void App::band_rows()
@@ -22546,6 +23985,7 @@ bool App::row_tail(PageId id, LayerBuf& b, int top, int hb, int need)
         }
         m.tail_y = hb;
         m.tail_on = true;
+        tail_gen_++;
     }
     for (int r = 0; r < n; r++) {
         copy_px(bs.row(top + r), keep.data() + (size_t)r * kPortraitW, kPortraitW);
@@ -22829,6 +24269,47 @@ void App::move_ops(Frame& f, int64_t at)
                alpha256(fx_mul(header_alpha(m.to), v.at(Part::Zoom, Prop::A, at))), m.zoom_path,
                fx_round(y + fx_mul(hext, s)));
     }
+    for (int i : {chrome_op, home_op})
+        if (i >= 0)
+            f.ops[i].src = f.ops[i].bounds = move_paint_bounds(f.ops[i]);
+}
+
+Rect App::move_paint_bounds(const Op& o)
+{
+    const MoveCtx& m = mv_;
+    if (o.id == kMoveHome) {
+        Scope scope(Fit::Std, "home");
+        std::vector<Rec>& recs = paint_recs_;
+        home_recs(m.shown, recs);
+        int reach = px(tok::pressGlowDilate) + px(tok::pressGlow);
+        int dx = fx_round(move_.at(Part::Peek, Prop::X, m.shown));
+        Rect pk = peek_sprite_.r;
+        Rect b = watermark_rect().unite(home_ring_rect(home_off())).unite(Rect{pk.x0 + dx, pk.y0, pk.x1 + dx, pk.y1});
+        for (const Rec& r : recs)
+            b = b.unite(r.r);
+        return b.grow(reach).intersect(kScreen);
+    }
+    ChromeLook l;
+    Scope scope(page_fit(o.id == kMoveLeaveChrome ? m.from : m.to), "move");
+    Chrome* ch = chrome_look(o, l);
+    int head = std_px(tok::pivotTop);
+    if (l.album)
+        return l.head.alpha > 0 ? Rect{0, 0, kPortraitW, head}.intersect(kScreen) : Rect{};
+    Rect b;
+    if (ch) {
+        if (!l.head.hidden)
+            b = Rect{0, l.head.dy, kPortraitW, l.head.dy + head};
+        int base = px(tok::page_pivotBaseline);
+        int pp = std::max(role::pivotActive.style().px, role::pivotInactive.style().px);
+        for (const ChromePart& p : l.piv)
+            if (!p.hidden)
+                b = b.unite(Rect{0, base + p.dy - 2 * pp, kPortraitW, base + p.dy + pp});
+    }
+    if (l.row_a > 0) {
+        int base = fx_round(m.row_y), rp = std::max(1, m.row_st.px);
+        b = b.unite(Rect{0, base - 2 * rp, kPortraitW, base + rp});
+    }
+    return b.intersect(kScreen);
 }
 
 bool App::move_paint(const Op& o, Canvas& c)
@@ -22860,27 +24341,57 @@ bool App::move_paint(const Op& o, Canvas& c)
         peek_sprite_.r = pk;
         return true;
     }
+    ChromeLook l;
+    Scope scope(page_fit(o.id == kMoveLeaveChrome ? m.from : m.to), "move");
+    Chrome* ch = chrome_look(o, l);
+    if (l.album) {
+        if (l.head.alpha > 0)
+            return draw_clipped(c, fonts_, role::albumHeader.std_style(), "albums",
+                                (std_to_px(tok::page_albumHeaderX) + 512) >> 10, std_px(tok::page_headerBaseline),
+                                alpha256(fx_mul(role::albumHeader.alpha, l.head.alpha)),
+                                {0, 0, kPortraitW, std_px(tok::pivotTop)}, {}, tok::color_pageHeader);
+        return true;
+    }
+    if (!ch)
+        return true;
+    ch->set_header_part(l.head);
+    for (int i = 0; i < ch->pivots(); i++)
+        ch->set_pivot_part(i, l.piv[(size_t)i]);
+    bool ok = ch->draw(c, fonts_, at);
+    ch->clear_parts();
+    if (l.row_a > 0)
+        ok = draw_clipped(c, fonts_, m.row_st, m.row_text, (m.row_x + 512) >> 10, fx_round(m.row_y), l.row_a,
+                          kScreen) &&
+             ok;
+    return ok;
+}
+
+Chrome* App::chrome_look(const Op& o, ChromeLook& l)
+{
+    const MoveCtx& m = mv_;
+    const PageMove& v = move_;
+    int64_t at = m.shown;
     bool leave = o.id == kMoveLeaveChrome;
     PageId id = leave ? m.from : m.to;
     MoveKind k = move_.kind();
-    Scope scope(page_fit(id), "move");
+    l = ChromeLook{};
+    l.id = id;
+    l.leave = leave;
     fx ha = v.at(leave ? Part::LeaveHeader : Part::Header, Prop::A, at);
     bool start = leave && !m.word.empty() && (k == MoveKind::T4h || k == MoveKind::T4m || k == MoveKind::T3m);
     if (start && k != MoveKind::T3m)
         ha = m.start_drawn ? kOne : 0;
     if (album_header(id)) {
-        if (ha > 0)
-            return draw_clipped(c, fonts_, role::albumHeader.std_style(), "albums",
-                                (std_to_px(tok::page_albumHeaderX) + 512) >> 10, std_px(tok::page_headerBaseline),
-                                alpha256(fx_mul(role::albumHeader.alpha, ha)), {0, 0, kPortraitW, std_px(tok::pivotTop)},
-                                {}, tok::color_pageHeader);
-        return true;
+        l.album = true;
+        l.head.alpha = ha;
+        l.head.hidden = ha <= 0;
+        return nullptr;
     }
     Chrome* ch = chrome_of(id);
     if (!ch)
-        return true;
+        return nullptr;
     Part pp = leave ? Part::LeavePivots : Part::Pivots;
-    ChromePart h;
+    ChromePart& h = l.head;
     h.alpha = ha;
     h.hidden = ha <= 0;
     ChromePart pv;
@@ -22898,8 +24409,8 @@ bool App::move_paint(const Op& o, Canvas& c)
         h.alpha = drawn ? 0 : ma;
         h.hidden = h.alpha <= 0;
     }
-    ch->set_header_part(h);
     int act = ch->active();
+    l.piv.assign((size_t)ch->pivots(), ChromePart{});
     for (int i = 0; i < ch->pivots(); i++) {
         ChromePart p = pv;
         if (k == MoveKind::T3m && leave)
@@ -22913,16 +24424,11 @@ bool App::move_paint(const Op& o, Canvas& c)
         }
         if (pivrow)
             p.hidden = true;
-        ch->set_pivot_part(i, p);
+        l.piv[(size_t)i] = p;
     }
-    bool ok = ch->draw(c, fonts_, at);
-    ch->clear_parts();
-    if (m.morph && side == MorphSide::Kind::Row && (morphing ? !drawn : !leave)) {
-        int a = alpha256(fx_mul(m.row_look, morphing ? ma : kOne));
-        if (a > 0)
-            ok = draw_clipped(c, fonts_, m.row_st, m.row_text, (m.row_x + 512) >> 10, fx_round(m.row_y), a, kScreen) && ok;
-    }
-    return ok;
+    if (m.morph && side == MorphSide::Kind::Row && (morphing ? !drawn : !leave))
+        l.row_a = alpha256(fx_mul(m.row_look, morphing ? ma : v.at(Part::Content, Prop::A, at)));
+    return ch;
 }
 
 bool App::move_retargetable()
@@ -23693,9 +25199,10 @@ void App::np_band(int y0, int y1)
 {
     MoveCtx& m = mv_;
     Rect band{0, y0, kPortraitW, y1};
-    if (&move_buf(m.arrive) == &content_)
+    if (&move_buf(m.arrive) == &content_) {
         content_gen_++;
 #ifdef FD_BOARD_A105
+        content_ver_++;
 #endif
     }
     Canvas c = layer_canvas(move_buf(m.arrive));
@@ -25994,6 +27501,10 @@ void App::swipe_watch(const Event& in, int64_t now)
     Event e = scoped(in);
     swipe_watched_ = true;
     if (e.kind == Ev::TouchDown) {
+        edge_try_ = false;
+        edge_kept_ = edge_n_ = 0;
+        edge_since_ = -1;
+        edge_wait_ = 0;
         swipe_peek_ = qp_front_ && menu_peek_hit(in);
         swipe_.reset();
         swipe_over_ = Over::None;
@@ -26060,10 +27571,14 @@ void App::swipe_watch(const Event& in, int64_t now)
             swipe_take(e.x, now);
         if (phase_ == Phase::Page)
             pivot_follow(e, now);
+        edge_arm(now);
         if (pan_drag_)
             pan_drag(e.x);
         return;
     }
+    HeldRows up;
+    edge_up_ = press_from_ == PressFrom::Edge && page_held(prep_page_, now, &up) &&
+               std::all_of(up.begin(), up.end(), [&](const Rect& r) { return held_in(r, edge_held_); });
     Swipe s = swipe_.up(e.x, e.y, e.ms, e.bare_lift);
     bool back = ((swipe_.edge() == Gesture::Edge::Left && s == Swipe::Right) ||
                  (swipe_.edge() == Gesture::Edge::Right && s == Swipe::Left)) &&
@@ -26079,6 +27594,51 @@ void App::swipe_watch(const Event& in, int64_t now)
     else if (ok && !swipe_bar_)
         swipe_act(s, now);
     pivot_lift(now);
+    if (press_from_ == PressFrom::Edge)
+        prep_drop();
+    edge_up_ = false;
+    if (edge_try_)
+        log_info("funeos: edge-prep rows %d kept %s waited %lld\n", edge_n_,
+                 edge_kept_ == 1 ? "whole" : edge_kept_ == 2 ? "partial" : "no",
+                 (long long)(edge_wait_ + (edge_since_ >= 0 ? now - edge_since_ : 0)));
+    edge_try_ = false;
+}
+
+void App::edge_arm(int64_t now)
+{
+    if (!edge_on_ || phase_ != Phase::Page || stack_.empty() || over_ != Over::None || move_.live() ||
+        swipe_.state() != Gesture::State::Horizontal || swipe_.edge() == Gesture::Edge::None || swipe_.turned() ||
+        swipe_took_ || pdrag_ || press_from_ == PressFrom::Edge)
+        return;
+    if (press_from_ == PressFrom::Page && press_held())
+        return;
+    HeldRows held;
+    if (!page_held(top(), now, &held)) {
+        edge_try_ = true;
+        if (edge_since_ < 0)
+            edge_since_ = now;
+        return;
+    }
+    if (edge_since_ >= 0) {
+        edge_wait_ += now - edge_since_;
+        edge_since_ = -1;
+    }
+    if (press_from_ != PressFrom::None)
+        prep_drop();
+    mv_.hide_row = -1;
+    if (leave_twin_kept(top(), true, -1, kNone))
+        return;
+    edge_try_ = true;
+    press_from_ = PressFrom::Edge;
+    prep_page_ = top();
+    prep_band_ = 0;
+    prep_ok_ = prep_owed_ = false;
+    prep_hide_ = -1;
+    prep_thumb_ = kNone;
+    prep_edge_ = true;
+    edge_held_ = std::move(held);
+    edge_skip_.clear();
+    table_room();
 }
 
 bool App::swipe_same() const

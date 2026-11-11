@@ -563,6 +563,22 @@ bool WifiPage::idle(int64_t now) const
     return !list_.moving() && !list_.pressed() && !touch_down_ && !motion_.active(now) && !chrome_.moving(now);
 }
 
+bool WifiPage::still(int64_t now) const
+{
+    return !list_.moving() && !list_.pressed() && !list_.animating(now) && !list_.glow_live(now) &&
+           !motion_.active(now) && !chrome_.moving(now);
+}
+
+bool WifiPage::held(int64_t now, HeldRows* out) const
+{
+    if (!out)
+        return still(now);
+    if (list_.moving() || list_.pressed() || list_.press_stale(now) || motion_.active(now) || chrome_.moving(now))
+        return false;
+    list_.held_rows(*out, now);
+    return true;
+}
+
 Rect WifiPage::update(Canvas& c, int64_t now)
 {
     if (dirty_ || motion_.active(now) || chrome_.moving(now)) {

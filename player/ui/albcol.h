@@ -36,6 +36,10 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
+    bool still(int64_t now) const override
+    {
+        return !list_.moving() && !list_.press_stale(now) && !list_.glow_live(now);
+    }
     void jump(int section, int64_t now);
     void sections(bool avail[kSectionCount]) const;
     int focus_section() const;

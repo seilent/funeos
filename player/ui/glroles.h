@@ -4,6 +4,7 @@
 #include <cstring>
 
 #include "../board/board.h"
+#include "../core/fx.h"
 #include "pagemove.h"
 
 namespace fd {
@@ -15,6 +16,12 @@ struct GpuPaths {
     uint32_t npdelta = 0, npstale = 0, npwarm = 0;
 };
 
+constexpr int64_t kGpuUpRate = 433 * 1024;
+constexpr int64_t kGpuFrameUs = 15150;
+constexpr int64_t kGpuDelta0KiB = 433;
+constexpr int64_t kGpuW1Us = kGpuFrameUs - kGpuDelta0KiB * 1000 * 1024 / kGpuUpRate;
+constexpr int64_t kGpuFirstTick = kGpuUpRate * (kGpuFrameUs - kGpuW1Us) / 1000;
+constexpr int64_t kGpuRestTick = kGpuUpRate * 15;
 constexpr int64_t kGpuUpTick = 462080;
 constexpr int64_t kGpuBeginMs = 50;
 constexpr int kGpuHolds = 3;
@@ -37,12 +44,14 @@ enum MoveRole : int {
     WordA,
     WordB,
     HeadA,
+    HeadL,
     PivA,
     PivL,
     PivRow,
     Strip0,
     Strip1,
-    Roles = Strip1
+    RowTail,
+    Roles = RowTail
 };
 
 struct MoveSlot {
@@ -50,6 +59,26 @@ struct MoveSlot {
 };
 
 constexpr int kScreenSlotW = board::kScreenW + 2, kScreenSlotH = board::kScreenH + 2;
+constexpr fx kTailLift = fx_int(std_px(tok::motion_rowsYa) + 1);
+constexpr fx kTailGrow = fx_div(kOne - tok::motion_rowsDy, tok::motion_rowsDy);
+constexpr fx tail_reach(fx pitch, fx drop, fx span)
+{
+    return fx_div(fx_mul(span, kOne - pitch) + fx_mul(kTailLift, kTailGrow) - std_to_px(drop), pitch);
+}
+
+constexpr fx tail_most()
+{
+    fx m = fx_mul(kTailLift, kTailGrow);
+    for (int i = 0; i < (int)(sizeof kT4RowPitch / sizeof kT4RowPitch[0]); i++)
+        for (fx span : {fx(0), fx_int(board::kScreenH)})
+            m = std::max(m, tail_reach(kT4RowPitch[i].v, kT4RowDy[i].v, span));
+    for (const fd::Key& k : kT4hPitch)
+        m = std::max(m, tail_reach(k.v, 0, fx_int(std_px(tok::motion_t4hRowsYa))));
+    return m;
+}
+
+constexpr fx kTailReach = tail_most();
+constexpr int kTailRows = fx_floor(kTailReach + kOne - 1) + 2;
 
 constexpr MoveSlot kMoveSlots[] = {
     {MvB0, kScreenSlotW, kScreenSlotH, 2},
@@ -60,14 +89,16 @@ constexpr MoveSlot kMoveSlots[] = {
     {NpTicks, kScreenSlotW, 60, 2},
     {NpStatus, kScreenSlotW, 59, 2},
     {Tile, 350, 350, 2},
-    {WordA, 1392, 452, 2},
-    {WordB, 1392, 452, 2},
-    {HeadA, kScreenSlotW, 292, 2},
+    {WordA, 1680, 452, 2},
+    {WordB, 1680, 452, 2},
+    {HeadA, kScreenSlotW, std_px(tok::pivotTop) + 2, 2},
+    {HeadL, kScreenSlotW, std_px(tok::pivotTop) + 2, 2},
     {PivA, 2 * (board::kScreenW - 1) + 2, 91, 2},
     {PivL, 2 * (board::kScreenW - 1) + 2, 91, 2},
-    {PivRow, kScreenSlotW, 122, 2},
+    {PivRow, 1104, 124, 2},
     {Strip0, 3, kScreenSlotH, 2},
     {Strip1, 3, kScreenSlotH, 2},
+    {RowTail, kScreenSlotW, kTailRows + 2, 2},
 };
 
 constexpr bool move_slots_in_order()

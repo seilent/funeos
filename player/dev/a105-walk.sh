@@ -3196,10 +3196,14 @@ elif [ -n "$GL" ]; then
         GL=""
     fi
 fi
+if [ -n "${WALK_GL:-}" ] && [ -n "${WALK_BIN:-}" ] && { [ -z "$GL" ] || [ -z "$B" ]; }; then
+    say "WALK_STOP WALK_BIN and WALK_GL ship together, one was dropped by the install cap (player ${B:-image}, helper ${GL:-image})"
+    exit 5
+fi
 if [ -n "${WALK_GL:-}" ] && [ -z "$GL" ]; then
     case $RT in
     g16 | soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe)
-        say "WALK_STOP WALK_GL dropped, the $RT route needs the proto 2 helper"
+        say "WALK_STOP WALK_GL dropped, the $RT route needs the dev helper"
         exit 5
         ;;
     esac

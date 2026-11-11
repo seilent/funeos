@@ -104,6 +104,8 @@ public:
     bool step(int64_t now) { return pane().step(now); }
     bool animating(int64_t now) const;
     virtual bool idle(int64_t now) const;
+    virtual bool still(int64_t now) const;
+    virtual bool held(int64_t now, HeldRows* out) const;
     virtual bool rows_local() const { return false; }
     const HeldRows* rows_owed() const { return rows_drew_ ? &rows_owed_ : nullptr; }
     void rows_rest(int64_t now)
@@ -257,6 +259,10 @@ public:
     uint64_t pane_stamp() const;
     PivotMotion& pivot_motion() { return motion_; }
     bool idle(int64_t now) const override { return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now); }
+    bool still(int64_t now) const override
+    {
+        return DetailPage::still(now) && !motion_.active(now) && !chrome_.moving(now);
+    }
     bool on_rings() const { return on_rings_; }
     int ring() const { return ring_; }
     uint32_t artist() const { return artist_; }

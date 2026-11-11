@@ -162,6 +162,14 @@ public:
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
     bool idle(int64_t now) const override { return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now); }
+    bool still(int64_t now) const override
+    {
+        return DetailPage::still(now) && !motion_.active(now) && !chrome_.moving(now);
+    }
+    bool held(int64_t now, HeldRows* out) const override
+    {
+        return DetailPage::held(now, out) && !motion_.active(now) && !chrome_.moving(now);
+    }
     int pivot() const { return pivot_; }
     void set_pivot(int p);
     void switch_pivot(int p, int64_t now);

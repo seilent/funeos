@@ -135,6 +135,131 @@ struct Lower {
         return &g;
     }
 
+    bool over_strip(int gi, const GlSrc& src, const Box& q)
+    {
+        const GlDraw st = c.draws[gi - 1], p = c.draws[gi];
+        Rect sc = rect_of(st.clip), pc = rect_of(p.clip);
+        if (src.fmt != GlFmt::Opaque || p.alpha != kGlAlphaOne || !same(pc.intersect(sc), pc) || sc.empty())
+            return false;
+        Rect inner = centres(q).grow(-1).intersect(pc);
+        if (inner.empty())
+            return false;
+        const Rect piece[4] = {{sc.x0, sc.y0, sc.x1, inner.y0},
+                               {sc.x0, inner.y1, sc.x1, sc.y1},
+                               {sc.x0, inner.y0, inner.x0, inner.y1},
+                               {inner.x1, inner.y0, sc.x1, inner.y1}};
+        c.count = (uint32_t)gi - 1;
+        for (const Rect& r : piece) {
+            if (r.empty())
+                continue;
+            GlDraw* g = add();
+            if (!g)
+                return true;
+            *g = st;
+            g->clip = gl_of(r);
+        }
+        if (GlDraw* g = add())
+            *g = p;
+        return true;
+    }
+
+    void bands(int gi, const GlSrc& src, const GlRect& sub, const Box& q)
+    {
+        struct Run {
+            int t0, t1, top, bot;
+        };
+        constexpr int kMax = 8, kRuns = 128;
+        Run runs[kRuns];
+        const GlDraw p = c.draws[gi];
+        Rect pc = rect_of(p.clip);
+        int y0 = sub.y0, y1 = sub.y1, n = 0;
+        double step = (q.y1 - q.y0) / (y1 - y0);
+        int e = std::max(1, (int)std::ceil(step));
+        auto row = [&](int t) { return (int)std::lround(q.y0 + (t - y0) * step); };
+        for (int b = y0 / kGlInkRows; b * kGlInkRows < y1; b++) {
+            if (b < src.bins && !src.ink[b])
+                continue;
+            int t0 = std::max(y0, b * kGlInkRows), t1 = std::min(y1, (b + 1) * kGlInkRows);
+            if (n && runs[n - 1].t1 == t0) {
+                runs[n - 1].t1 = t1;
+            } else {
+                if (n == kRuns)
+                    return;
+                runs[n++] = Run{t0, t1, 0, 0};
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            runs[i].top = runs[i].t0 == y0 ? pc.y0 : std::max(pc.y0, row(runs[i].t0) - e);
+            runs[i].bot = runs[i].t1 == y1 ? pc.y1 : std::min(pc.y1, row(runs[i].t1) + e);
+        }
+        auto join = [&](int i) {
+            runs[i - 1].t1 = runs[i].t1;
+            runs[i - 1].bot = runs[i].bot;
+            std::copy(runs + i + 1, runs + n, runs + i);
+            n--;
+        };
+        for (int i = 1; i < n;)
+            if (runs[i].top <= runs[i - 1].bot)
+                join(i);
+            else
+                i++;
+        while (n > kMax) {
+            int at = 1;
+            for (int i = 2; i < n; i++)
+                if (runs[i].top - runs[i - 1].bot < runs[at].top - runs[at - 1].bot)
+                    at = i;
+            join(at);
+        }
+        if (n == 1 && runs[0].t0 == y0 && runs[0].t1 == y1)
+            return;
+        cut_used = true;
+        c.count = (uint32_t)gi;
+        for (int i = 0; i < n; i++) {
+            if (runs[i].top >= runs[i].bot)
+                continue;
+            GlDraw* g = add();
+            if (!g)
+                return;
+            *g = p;
+            g->clip = GlRect{pc.x0, runs[i].top, pc.x1, runs[i].bot};
+        }
+    }
+
+    void pane(const GlSrc& src, const GlRect& sub)
+    {
+        int gi = (int)c.count - 1;
+        const GlDraw& p = c.draws[gi];
+        Box q;
+        if (!cuts || !src.move || src.fold > 0 || (src.fmt != GlFmt::Premul && src.fmt != GlFmt::Opaque) ||
+            p.op != GlOp::Quad || !axis_box(p.m, tw, th, q))
+            return;
+        if ((cuts & kGlCutMix) && gi > 0 && strip_at == gi - 1 && over_strip(gi, src, q)) {
+            strip_at = -1;
+            cut_used = true;
+            return;
+        }
+        if ((cuts & kGlCutBands) && src.fmt == GlFmt::Premul && src.ink)
+            bands(gi, src, sub, q);
+    }
+
+    void strip(const GlSrc& src)
+    {
+        int gi = (int)c.count - 1;
+        GlDraw& g = c.draws[gi];
+        Box a, b;
+        if ((cuts & kGlCutMix) && src.move && gi > 0 && strip_at == gi - 1 && g.alpha == kGlAlphaOne &&
+            axis_box(g.m, tw, th, a) && axis_box(c.draws[gi - 1].m, tw, th, b) && a.x0 <= b.x0 && a.y0 <= b.y0 &&
+            a.x1 >= b.x1 && a.y1 >= b.y1 &&
+            same(rect_of(c.draws[gi - 1].clip).intersect(rect_of(g.clip)), rect_of(c.draws[gi - 1].clip))) {
+            c.draws[gi - 1] = g;
+            c.count--;
+            cut_used = true;
+        }
+        uint32_t n = c.count;
+        fuse(c, tw, th);
+        strip_at = c.count == n && src.move ? (int)c.count - 1 : -1;
+    }
+
     void range(int i0, int i1, const double* gm, fx dx, fx dy, int ga, Rect clip, Rect sclip)
     {
         RetainedOps ro;
@@ -264,6 +389,11 @@ struct Lower {
         }
         GlRect sub;
         double fw[9];
+        if (o.kind == OpKind::Strip && (cuts & kGlCutMix) && src.move && src.flat >= 0 && (uint32_t)src.flat == c.ground &&
+            c.count == 0) {
+            cut_used = true;
+            return;
+        }
         if (o.kind == OpKind::Strip) {
             Rect rr = shifted(o.src, dx, dy);
             sub = GlRect{src.tx, src.ty, src.tx + 1, src.ty + std::min(rr.y1 - rr.y0, src.h)};
@@ -276,6 +406,10 @@ struct Lower {
             sub = gl_sub(o, src);
             if (sub.x1 <= sub.x0 || sub.y1 <= sub.y0)
                 return;
+            if (src.rows >= 0 && sub.y1 > src.ty + src.rows) {
+                r = GlLowered::Hold;
+                return;
+            }
             mat3_mul(gm, qf, fw);
             if (kernel)
                 kernel_picks(fw, q.swivel);
@@ -303,6 +437,13 @@ struct Lower {
     }
 };
 
+}
+
+bool gl_padded(const Op& o, const GlSrc& s)
+{
+    bool part = o.part && !o.xf.hom && !o.xf.swivel && o.xf.angle == 0 && o.xf.scale > 0 && o.blend != Blend::Copy &&
+                gl_lane(s.fmt) < 0;
+    return o.sample == Sample::Linear && !part;
 }
 
 GlRect gl_sub(const Op& o, const GlSrc& s)

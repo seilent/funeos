@@ -506,6 +506,7 @@ public:
                               kOverDeco = kOverPage + 8, kOverThumb = kOverPage + 8 + JumpGrid::kDecos,
                               kOverGridBand = kOverThumb + 1, kOverPanelBand = kOverGridBand + 3;
     uint32_t move_renders() const { return move_renders_; }
+    uint32_t move_reglyphs() const { return move_reglyphs_; }
     uint32_t move_serial() const { return move_.serial(); }
     uint32_t move_slices() const { return move_slices_; }
     int64_t move_shown_at() const { return mv_.shown; }
@@ -631,6 +632,9 @@ public:
     uint32_t arrive_misses() const { return arrive_misses_; }
     void set_press_rows(int rows) { press_rows_ = rows; }
     void set_press_words(bool on) { press_words_ = on; }
+    void set_edge_prep(bool on) { edge_on_ = on; }
+    uint32_t edge_rows() const { return edge_rows_; }
+    uint32_t pop_rows() const { return pop_rows_; }
     TextStyle page_header_style(PageId id) const { return header_style(id); }
     int move_leave_anchor() const { return mv_.leave_anchor; }
     int move_leave_top() const { return mv_.leave_bands > 0 ? mv_.leave_y[0] : -1; }
@@ -710,7 +714,8 @@ public:
     void shot_show_saver(int64_t now) { show_saver(now, (uint32_t)now); }
     void shot_saver_pin(int scene) { saver_.pin_next(scene); }
     static constexpr uint16_t kLayerMenu = 1, kLayerQp = 2, kLayerMark = 3, kLayerPanRing = 4, kLayerHomeMark = 5,
-                              kLayerHomeRing = 6, kLayerToast = 7, kLayerPeek = 8, kLayerGlow = 9, kLayerItem = 16;
+                              kLayerHomeRing = 6, kLayerToast = 7, kLayerPeek = 8, kLayerGlow = 9, kLayerItem = 16,
+                              kLayerMoveHome = 64;
 #ifndef FD_ALSA
     void shot_full_redraw()
     {
@@ -907,13 +912,44 @@ public:
         shot_force_kind_ = kind;
     }
     void shot_gpu_tick(int64_t bytes) { gpu_tick_ = bytes; }
+    void shot_move_spare(int64_t ns) { shot_spare_ = ns; }
+    bool shot_np_page_lag() const { return np_page_lag(); }
+    bool shot_np_page_warm() const { return np_page_warm_; }
+    bool shot_np_page_held()
+    {
+        const GpuLayer& l = gpu_mv_[gl::Under - gl::MvB0];
+        return np_page_on_ && !stack_.empty() && np_page_stamp_ == np_page_key(top()) && l.painted &&
+               l.stamp == np_page_fit() && l.rows >= l.t.h;
+    }
+    uint32_t shot_prep_rev(PageId id) { return prep_stamp(id).rev; }
+    bool shot_np_key_playing(PageId id) { return np_page_key(id).warm.playing; }
+    uint32_t shot_np_page_renders() const { return np_page_renders_; }
+    void shot_under_stamp(uint32_t s) { gpu_mv_[gl::Under - gl::MvB0].stamp = s; }
+    void shot_page_thumb(int64_t now);
+    Surface shot_layer0() { return layer_[0].surface(); }
+    void shot_page_oracle(const Surface& dst, int64_t now)
+    {
+        snapshot_state(now);
+        render_snapshot(dst, now, false, false, false);
+    }
+    int shot_word_cut_w() const { return word_cut_w_; }
+    int shot_word_whole_w() const { return word_whole_w_; }
     void shot_land_capture(Buffer* b) { shot_land_ = b; }
+    void shot_move_cpu(const Surface& dst);
     void shot_gpu_first_tick(int64_t bytes) { gpu_first_tick_ = bytes; }
+    void shot_gpu_rest_tick(int64_t bytes) { gpu_rest_tick_ = bytes; }
+    size_t shot_gpu_focus_queued() const { return gpu_focus_.size(); }
     bool shot_np_twin_on() const { return np_twin_on_; }
+    bool shot_twin_rest() const;
+    int shot_edge_kept() const { return edge_kept_; }
+    bool shot_twin_current() { return !stack_.empty() && twin_current(top(), false); }
+    int shot_thumb_key() const { return stack_.empty() ? -1 : thumb_key(top()); }
+    uint32_t shot_twin_ver() const { return leave_ver_; }
     bool shot_home_warm() const { return warmed_on_ && warmed_gen_ == leave_gen_; }
     void shot_np_twin_flip(int x, int y) { np_twin_.surface().row(y)[x] ^= 0x010101u; }
     void shot_np_twin_moved() { np_twin_moved_ = true; }
     void shot_open_queue(int64_t now) { open_queue(now); }
+    Rect shot_pivrow_ink() const { return mv_.pivrow_ink; }
     int shot_tail_rows() const { return mv_.tail_on ? mv_.tail.buf.h : 0; }
     void shot_font_budget(int cap) { fonts_.begin_frame(cap); }
     void shot_warm_mask_flip(int x, int y) { leave_twin_.mask[(size_t)y * kPortraitW + x] ^= 1; }
@@ -981,6 +1017,8 @@ public:
     const uint8_t* menu_mask();
     const uint8_t* qp_mask();
     bool page_idle(PageId id, int64_t now) const;
+    bool page_still(PageId id, int64_t now) const;
+    bool page_held(PageId id, int64_t now, HeldRows* out) const;
     fx pan_at(int64_t now) const { return pan_.at(now); }
     bool pan_shown() const { return pan_moving_ || pan_drag_; }
     static constexpr const char* kPanLabel = "qp-pan";
@@ -1813,8 +1851,16 @@ private:
     void np_home_layer(int64_t now, LayerBuf& dst, Rect band = kScreen);
     void move_start(MoveKind k, int64_t now);
     void move_leave();
+    bool leave_twin_kept(PageId id, bool fit, int hide, uint32_t thumb);
+    void edge_arm(int64_t now);
     void move_prepare(int item, int row, int64_t now);
+#ifdef FD_BOARD_A105
+    void gpu_move_prep(PageId target, int item, int64_t now);
+    void gpu_move_cancel(int64_t now);
+#else
     void gpu_move_prep(PageId, int, int64_t) {}
+    void gpu_move_cancel(int64_t) {}
+#endif
     void prep_tick();
     void press_zoom_tick(int64_t spare);
     void press_start(int64_t now);
@@ -1845,6 +1891,15 @@ private:
     void draw_move(int64_t at, Presenter& p);
     void move_ops(Frame& f, int64_t at);
     bool move_paint(const Op& o, Canvas& c);
+    struct ChromeLook {
+        PageId id = PageId::Hub;
+        bool leave = false, album = false;
+        ChromePart head;
+        std::vector<ChromePart> piv;
+        int row_a = 0;
+    };
+    Chrome* chrome_look(const Op& o, ChromeLook& l);
+    Rect move_paint_bounds(const Op& o);
     bool move_retargetable();
     void move_retarget(int64_t now);
     void move_touch_down(const Event& e);
@@ -2154,6 +2209,7 @@ private:
         std::string text;
         fx zoom = 0;
         int avail = 1 << 30;
+        bool opaque = false;
     };
     struct GpuRun {
         const char* label = "";
@@ -2180,6 +2236,8 @@ private:
     void gpu_move_bind(const Frame& f, Presenter& p);
     static uint16_t move_arrive_id();
     bool gpu_land_skip(Presenter& p);
+    bool move_source(const Op& o, GlSrc& s) const;
+    bool home_source(const Op& o, uint16_t layer, GlSrc& s) const;
     bool gpu_rects(Presenter& p, int role, GpuLayer& l, const MipView& v, const std::vector<Rect>& rs, int64_t& up);
     bool np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* cm, Surface twin, uint8_t* tm,
                   std::vector<Rect>& owed);
@@ -2198,6 +2256,40 @@ private:
     bool np_page_ready() const;
     bool np_page_lag() const;
     void np_page_step(Presenter& p);
+    struct MoveChrome {
+        uint64_t key = 0;
+        PageId id = PageId::Hub;
+        bool on = false, album = false;
+        int sy = 0;
+        std::vector<Rect> label;
+    };
+    bool move_retained(const Op& o, RetainedOps& out);
+    bool move_home_ops(RetainedOps& out);
+    bool move_chrome_ops(const Op& o, RetainedOps& out);
+    bool gpu_chrome(int side, PageId id);
+    int move_word(uint16_t id, int& k) const;
+    void gpu_words(const Frame& f);
+    uint16_t gpu_tag(const FrameSources* owner, uint16_t id, int role) const;
+    void gpu_bind_twin(GpuLayer& l);
+    void gpu_bind_arrive(GpuLayer& l, bool opaque);
+    void twin_before(PageId id, Rect band, bool whole);
+    void twin_after(Rect band);
+    void twin_owe(Rect r);
+    bool twin_current(PageId id, bool press);
+    bool twin_ready() const;
+    bool twin_lag() const;
+    void twin_step(Presenter& p);
+    void twin_press(PageId id, int row);
+    bool home_layers_stale() const;
+    const Frame& home_frame() const;
+    Frame home_base_;
+    int page_focus(PageId id);
+    Rect press_rows(PageId id, int row);
+    bool gpu_put_rects(Presenter& p, int role, GpuLayer& l, std::vector<Rect>& owed, int64_t& budget, bool both);
+    void gpu_prep_up(Presenter& p, int64_t budget);
+    void gpu_rest_words(Presenter& p, int64_t& budget);
+    uint32_t twin_stamp() const { return leave_ver_ << 4 | 6u << 1; }
+    uint32_t arrive_stamp(bool opaque) const { return content_ver_ << 4 | 1u << 1 | (opaque ? 1u : 0u); }
     static uint32_t gpu_key(uint16_t id, const GpuLayer& l) { return id | l.gen << 16; }
     bool gpu_paint(GpuLayer& l, int role, int w, int h);
     void gpu_fit(GpuLayer& l, int role);
@@ -2847,12 +2939,26 @@ private:
         }
     };
     PrepStamp prep_stamp(PageId id);
+    int thumb_key(PageId id) const;
+#ifdef FD_BOARD_A105
+    PrepStamp np_page_key(PageId id);
+    uint32_t np_page_fit() const;
+    void np_page_say(bool warm, bool key, int64_t now);
+    void np_rest_note(bool lag, bool run, int64_t now);
+    void np_rest_step(const char* step, int64_t ns, int64_t n);
+    PrepStamp twin_key(PageId id);
+#endif
     PrepStamp prep_;
     bool prep_ok_ = false, prep_owed_ = false;
     int prep_band_ = -1;
     PageId prep_page_ = PageId::Hub;
     uint32_t prep_thumb_ = kNone;
     int prep_hide_ = -1;
+    bool prep_edge_ = false, edge_up_ = false, edge_try_ = false, edge_on_ = true, edge_fade_moved_ = false;
+    int edge_kept_ = 0, edge_n_ = 0, edge_fade_ = -1;
+    int64_t edge_since_ = -1, edge_wait_ = 0;
+    uint32_t edge_rows_ = 0, pop_rows_ = 0;
+    HeldRows edge_held_, edge_skip_;
     int64_t frame_ns_ = 0, period_ns_ = 16666667, press_row_ns_ = 0, prep_row_ns_ = 0, word_ns_ = 0;
     int press_zoom_ = -1;
     bool press_words_ = true;
@@ -2907,12 +3013,18 @@ private:
         TextStyle st;
         uint32_t move = 0;
         bool resident = false, ready = false, hold = false;
-        uint64_t seen = 0;
+        uint64_t seen = 0, born = 0;
         WordPath path;
         Raster r[2];
         std::shared_ptr<Job> job;
     };
     static void word_compose(WordSet::Raster* r);
+#ifdef FD_BOARD_A105
+    static uint32_t word_img(const WordSet& w, int k, int level, Rect cut = Rect{});
+    Rect word_cut(int g, const WordSet::Raster& r, int k, int level) const;
+    bool word_next(int g, const WordSet& w, int& k, int& level) const;
+    bool gpu_word_put(Presenter& p, int set, int k, uint32_t keep, int64_t& budget);
+#endif
     void word_drop(const WordSet& w);
     struct MoveCtx {
         PageId from = PageId::Hub, to = PageId::Hub;
@@ -2920,7 +3032,7 @@ private:
         int item = -1, leave = 0, arrive = 1, slice = 0, slices = 2;
         uint32_t seq = 0;
         bool leave_owed = false, arrive_ok = false, arrive_owed = false, arrive_on = false;
-        bool swapped = false, held = false, whole = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
+        bool swapped = false, held = false, whole = false, glyphs = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
         int64_t swapped_at = -1, shown = -1, t0 = 0;
         std::string word, zoom, leave_word;
         TextStyle word_st, zoom_st, leave_word_st;
@@ -2933,6 +3045,7 @@ private:
         bool prepared = false, page_image = false, thumb = false, leave_drawn = false;
         int leave_anchor = 0;
         Layer pivrow{0, 0};
+        Rect pivrow_ink;
         int pivrow_y = 0;
         bool pivrow_on = false;
         Rect leave_line, arrive_line;
@@ -3006,6 +3119,9 @@ private:
         bool layer(uint16_t id, LayerRef& r) const override;
         bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
         bool paint(const Op& o, Canvas& c) const override;
+#ifdef FD_BOARD_A105
+        bool retained(const Op& o, RetainedOps& out) const override;
+#endif
     };
     PageMove move_;
     MoveForms forms_ = MoveForms::board();
@@ -3037,7 +3153,7 @@ private:
     bool word_build(WordSet& w);
     const MipLayer* word_layer(int set, fx s, int& raster);
     const MipLayer* word_view(WordSet::Raster& r);
-    uint32_t move_renders_ = 0, move_slices_ = 0, word_builds_ = 0, move_seq_ = 0;
+    uint32_t move_renders_ = 0, move_reglyphs_ = 0, move_slices_ = 0, word_builds_ = 0, move_seq_ = 0;
     std::vector<Icon> icons_;
     size_t icon_at_ = 0, icon_press_at_ = 0;
     std::deque<Warm> warm_now_, warm_idle_;
@@ -3098,8 +3214,10 @@ private:
     int np_page_focus_ = -1, np_page_thumb_ = -1, np_rest_skip_ = -2;
     uint32_t np_page_renders_ = 0;
     int64_t np_key_at_ = -1;
-    uint32_t leave_gen_ = 0, content_gen_ = 0, tile_gen_ = 0, pivrow_gen_ = 0, chrome_gen_ = 0;
+    uint32_t leave_gen_ = 0, tile_gen_ = 0, pivrow_gen_ = 0, chrome_gen_ = 0;
     Buffer* shot_land_ = nullptr;
+    int64_t shot_spare_ = -1;
+    int word_cut_w_ = 0, word_whole_w_ = 0;
     uint32_t under_gen_ = 0, ring_gen_ = 0, ticks_gen_ = 0, status_gen_ = 0;
     bool np_under_kept_ = false;
     Buffer np_twin_{0, 0};
@@ -3111,7 +3229,24 @@ private:
     bool warmed_on_ = false, home_delta_ok_ = false;
     std::vector<Rect> np_rows_owed_, home_owed_;
     int64_t np_lyr_at_ = -1;
-    int64_t gpu_first_tick_ = kGpuUpTick, gpu_rest_tick_ = kGpuUpTick;
+    int64_t gpu_first_tick_ = kGpuFirstTick, gpu_rest_tick_ = kGpuRestTick;
+    uint32_t content_ver_ = 0, leave_ver_ = 0;
+    int content_rows_ = 0, leave_rows_ = 0, prep_row_ = -1, twin_focus_ = -1;
+    bool twin_on_ = false, twin_delta_ = false, twin_settle_ = false, twin_cpath_ = false, twin_rest_done_ = false,
+         gprep_on_ = false;
+    PageId twin_page_ = PageId::Hub, gprep_to_ = PageId::Hub;
+    PrepStamp twin_stamp_;
+    uint32_t twin_owed_bands_ = 0, twin_glyph_bands_ = 0, twin_press_bits_ = 0;
+    int64_t twin_retry_at_ = -1;
+    int twin_retries_ = 0;
+    std::vector<Rect> leave_owed_;
+    Buffer twin_scratch_{0, 0};
+    std::vector<uint8_t> twin_scratch_m_;
+    std::vector<int> twin_bands_;
+    size_t twin_next_ = 0, twin_need_ = 0;
+    int word_role_[5] = {};
+    uint32_t word_run_ = 0;
+    MoveChrome mv_chrome_[2];
     uint32_t peek_gen_ = 0;
     Toast::Look toast_look_;
     bool toast_shown_ = false;

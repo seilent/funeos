@@ -53,6 +53,14 @@ const char* kFsTex = "precision highp float;\n"
                      "void main() { vec4 c = texture2D(s0, clamp(v0, c0.xy, c0.zw)) * a;\n"
                      "  gl_FragColor = vec4(c.rgb, c.a * k); }\n";
 
+const char* kFsStrip = "precision highp float;\n"
+                       "uniform sampler2D s0;\n"
+                       "uniform float a;\n"
+                       "uniform float k;\n"
+                       "varying highp vec2 v0;\n"
+                       "void main() { vec4 c = texture2D(s0, v0) * a;\n"
+                       "  gl_FragColor = vec4(c.rgb, c.a * k); }\n";
+
 const char* kFsCover = "precision highp float;\n"
                        "uniform sampler2D s0;\n"
                        "uniform vec4 col;\n"
@@ -197,8 +205,8 @@ struct Gpu {
     Gl gl{};
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
-    Prog fill, tex, cover, scrim, mix;
-    bool fence = false;
+    Prog fill, tex, strip, cover, scrim, mix;
+    bool fence = false, strip_on = true;
     std::map<uint32_t, Buf> bufs;
     GLuint prog = 0, unit_tex[fd::kGlSrcs] = {};
     int blend_on = -1, unit = -1;
@@ -325,6 +333,10 @@ const Prog& prog_of(Gpu& g, const GlDraw& d)
         return g.scrim;
     case GlOp::StripMix:
         return g.mix;
+    case GlOp::Strip:
+        if (g.strip_on && d.filter == GlFilter::Nearest && d.fmt == fd::GlFmt::Opaque)
+            return g.strip;
+        return g.tex;
     default:
         return d.fmt == fd::GlFmt::Cover ? g.cover : g.tex;
     }
@@ -423,6 +435,10 @@ void warm(Gpu& g)
     d.color = 0x80FF0000;
     d.clip = fd::GlRect{0, 0, n, n};
     draw(g, d);
+    d.op = GlOp::Strip;
+    d.fmt = fd::GlFmt::Opaque;
+    d.sub[0] = fd::GlRect{1, 1, 2, n - 1};
+    draw(g, d);
     d.alpha = 128;
     d.filter = GlFilter::Linear;
     d.sub[0] = d.sub[1] = fd::GlRect{0, 0, n, n};
@@ -507,10 +523,14 @@ void up(Gpu& g)
         init_fail(gp::kErrEgl, "GL_VERSION %s", ver ? ver : "(null)");
     g.fill = make_prog(g.gl, kFsFill);
     g.tex = make_prog(g.gl, kFsTex);
+    g.strip = make_prog(g.gl, kFsStrip);
     g.cover = make_prog(g.gl, kFsCover);
     g.scrim = make_prog(g.gl, kFsScrim);
     g.mix = make_prog(g.gl, kFsStripMix);
-    for (const Prog* p : {&g.tex, &g.cover, &g.scrim, &g.mix})
+    g.strip_on = !getenv("FUNEOS_GL_STRIPCLAMP");
+    if (!g.strip_on)
+        say("FUNEOS_GL_STRIPCLAMP set, strips draw through the clamped texture program");
+    for (const Prog* p : {&g.tex, &g.strip, &g.cover, &g.scrim, &g.mix})
         if (p->a < 0 || p->s0 < 0 || p->st0 < 0)
             init_fail(gp::kErrGl, "program locations");
     if (g.fill.col < 0 || g.cover.col < 0 || g.scrim.col < 0 || g.mix.s1 < 0 || g.mix.st1 < 0)

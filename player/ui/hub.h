@@ -184,6 +184,7 @@ public:
     bool step(int64_t now);
     bool animating(int64_t now) const;
     bool idle(int64_t now) const;
+    bool still(int64_t now) const;
     uint32_t top_album() const
     {
         const SectionModel* m = models_[kAlbumPivot].get();

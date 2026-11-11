@@ -201,6 +201,18 @@ bool EqPage::idle(int64_t now) const
     return eq_pane().settled() && !motion_.active(now) && !chrome().moving(now) && !animating(now);
 }
 
+bool EqPage::still(int64_t now) const
+{
+    return eq_pane().still(now) && !motion_.active(now) && !chrome().moving(now) && !animating(now);
+}
+
+bool EqPage::held(int64_t now, HeldRows* out) const
+{
+    if (!out)
+        return still(now);
+    return !motion_.active(now) && !chrome().moving(now) && !dirty_ && !retry_ && eq_pane().held(now, drawn_at_, *out);
+}
+
 Rect EqPage::update(Canvas& c, int64_t now)
 {
     if (dirty_ || eq_pane().dirty()) {

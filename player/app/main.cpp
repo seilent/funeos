@@ -5552,6 +5552,16 @@ constexpr int kShotWaitMs = 2000;
             key(at, Ev::KnobDouble);
         }
         end = at + num(1, 0);
+    } else if (kind == "t3zartist") {
+        detail(kArtistPivot, "@ヨミビト");
+        knob(4800, 3);
+        int at = 5200;
+        key(at, Ev::KnobSelect);
+        if (f.size() > 2 && f[2] == "back") {
+            at = 7200;
+            key(at, Ev::KnobDouble);
+        }
+        end = at + num(1, 0);
     } else if (kind == "thumbfade") {
         acts.push_back({1000, [&](int t) { app.select(t); }});
         acts.push_back({2000, [&app](int t) { app.hub().switch_pivot(kSongPivot, t); }});

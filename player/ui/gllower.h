@@ -6,11 +6,14 @@
 
 namespace fd {
 
+constexpr int kGlInkRows = 16, kGlCutMix = 1, kGlCutBands = 2, kGlCutAll = 3;
+
 struct GlSrc {
     uint32_t slot = 0;
     int tx = 0, ty = 0, w = 0, h = 0;
     double x0 = 0, y0 = 0, step = 1;
     GlFmt fmt = GlFmt::Premul;
+    int rows = -1;
     bool stale = false, hold = false;
 };
 

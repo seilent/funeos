@@ -398,6 +398,19 @@ bool UsbDacPage::idle(int64_t now) const
            (pivot_ != Eq || (eq_.settled() && !eq_.animating(now, drawn_at_)));
 }
 
+bool UsbDacPage::still(int64_t now) const
+{
+    return !touch_down_ && !motion_.active(now) && !chrome_.moving(now) &&
+           (pivot_ != Eq || (eq_.still(now) && !eq_.animating(now, drawn_at_)));
+}
+
+bool UsbDacPage::held(int64_t now, HeldRows* out) const
+{
+    if (!out || pivot_ != Eq)
+        return still(now);
+    return !touch_down_ && !motion_.active(now) && !chrome_.moving(now) && eq_.held(now, drawn_at_, *out);
+}
+
 int64_t UsbDacPage::wake_at(int64_t now) const
 {
     if (s_.up || s_.failed || rise_ < 0 || now >= rise_ + kUsbDacSwitchMs)

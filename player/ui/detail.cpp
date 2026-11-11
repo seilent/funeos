@@ -186,6 +186,17 @@ bool DetailPage::idle(int64_t now) const
     return !p.moving() && !p.animating(now) && !p.pressed() && !touch_down_;
 }
 
+bool DetailPage::held(int64_t now, HeldRows* out) const
+{
+    const ListView& p = pane();
+    if (!out)
+        return still(now);
+    if (p.moving() || p.press_stale(now))
+        return false;
+    p.held_rows(*out, now);
+    return true;
+}
+
 void DetailPage::draw_line(Canvas& c, pos64 top, const std::string& text)
 {
     if (!draw_clipped(c, fonts_, role::quickplayHint.style(), text, to64(tok::hubEdge), px64(top + tok::qpHintDrop),

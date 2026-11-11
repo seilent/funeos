@@ -896,7 +896,8 @@ void DrmPresenter::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& s
     if (cfg.as_bytes == kGlAsBytes)
         cfg.as_bytes = gl_as_bytes(pool >> 10);
     if (ok)
-        log_info("funeos: gl pool %llu KiB, RLIMIT_AS %llu KiB\n", (unsigned long long)(pool >> 10),
+        log_info("funeos: gl pool %llu KiB, at depth 2 %llu KiB, RLIMIT_AS %llu KiB\n",
+                 (unsigned long long)(pool >> 10), (unsigned long long)((pool + (ng < 3 ? gbuf_[0].size : 0)) >> 10),
                  (unsigned long long)(cfg.as_bytes >> 10));
     auto g = ok ? std::make_unique<GlClient>(cfg) : nullptr;
     if (!g || !g->start()) {
@@ -1212,7 +1213,7 @@ void DrmPresenter::gpu_retire()
     cv_.notify_all();
 }
 
-bool DrmPresenter::gpu_write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w)
+bool DrmPresenter::gpu_write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band)
 {
     std::lock_guard<std::mutex> lk(mu_);
     if (!gpu_up_ || slot < 1 || slot > (int)slots_.size())
@@ -1234,6 +1235,9 @@ bool DrmPresenter::gpu_write(int slot, uint32_t layer, uint32_t version, bool bo
             return false;
         }
     } else {
+        if (band && sl.band >= 0 && sl.b[sl.band].layer == layer && sl.b[sl.band].version == version &&
+            !sl.b[sl.band].whole)
+            k = sl.band;
         for (int j = 0; j < sl.n && k < 0; j++)
             if ((j != sl.cur || sl.n == 1) && !sampled(sl.b[j]))
                 k = j;
@@ -1280,6 +1284,12 @@ void DrmPresenter::gpu_wrote(int slot, Rect dirty, bool whole, int64_t bytes, co
         Buf& b = sl.b[j];
         if (sl.both || j == sl.writing) {
             bool same = b.layer == sl.wlayer && b.version == sl.wversion;
+            if (whole)
+                b.rows = b.h;
+            else if (!same)
+                b.rows = dirty.y0 <= 0 ? dirty.y1 : 0;
+            else if (dirty.y0 <= b.rows)
+                b.rows = std::max(b.rows, dirty.y1);
             b.owed = minus(same ? b.owed : Rect{0, 0, b.w, b.h}, paid ? *paid : dirty);
             b.layer = sl.wlayer;
             b.version = sl.wversion;
@@ -1289,6 +1299,7 @@ void DrmPresenter::gpu_wrote(int slot, Rect dirty, bool whole, int64_t bytes, co
             b.owed = b.owed.unite(dirty);
         }
     }
+    sl.band = whole || sl.both ? -1 : sl.writing;
     if (whole)
         sl.cur = sl.both ? (sl.cur < 0 ? 0 : sl.cur) : sl.writing;
     else if (sl.both)
@@ -1340,12 +1351,18 @@ GpuPost DrmPresenter::gpu_present(const GlFrameCmd& cmd)
     }
     GlFrameCmd c = cmd;
     c.target = gbuf_[i].id;
+    Buf* used[kGlMaxDraws][kGlSrcs] = {};
     for (uint32_t d = 0; d < c.count; d++)
         for (int k = 0; k < gl_srcs(c.draws[d].op); k++) {
-            int sl = (int)c.draws[d].src[k];
-            if (sl < 1 || sl > (int)slots_.size() || slots_[sl - 1].cur < 0)
+            uint32_t src = c.draws[d].src[k];
+            int sl = (int)(src & ~kGpuBandSrc);
+            if (sl < 1 || sl > (int)slots_.size())
                 return GpuPost::Unready;
-            c.draws[d].src[k] = slots_[sl - 1].b[slots_[sl - 1].cur].id;
+            int j = src & kGpuBandSrc ? slots_[sl - 1].band : slots_[sl - 1].cur;
+            if (j < 0)
+                return GpuPost::Unready;
+            used[d][k] = &slots_[sl - 1].b[j];
+            c.draws[d].src[k] = used[d][k]->id;
         }
     Rect own{cmd.damage.x0, cmd.damage.y0, cmd.damage.x1, cmd.damage.y1}, sc = own;
     uint32_t idx = ++gpost_n_;
@@ -1363,15 +1380,14 @@ GpuPost DrmPresenter::gpu_present(const GlFrameCmd& cmd)
     for (uint32_t d = 0; d < c.count; d++) {
         c.draws[d].dirty = 0;
         for (int k = 0; k < gl_srcs(c.draws[d].op); k++) {
-            Buf& b = slots_[cmd.draws[d].src[k] - 1].b[slots_[cmd.draws[d].src[k] - 1].cur];
-            b.last = seq;
-            if (b.dirty)
+            used[d][k]->last = seq;
+            if (used[d][k]->dirty)
                 c.draws[d].dirty |= 1u << k;
         }
     }
     for (uint32_t d = 0; d < c.count; d++)
         for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
-            slots_[cmd.draws[d].src[k] - 1].b[slots_[cmd.draws[d].src[k] - 1].cur].dirty = false;
+            used[d][k]->dirty = false;
     gst_[i] = GState::Gpu;
     gseq_[i] = seq;
     gpost_[i] = mono_ns();
@@ -1409,6 +1425,15 @@ bool DrmPresenter::gpu_whole(int slot, uint32_t layer) const
         return false;
     const Buf& b = slots_[slot - 1].b[slots_[slot - 1].cur];
     return b.whole && b.layer == layer;
+}
+
+int DrmPresenter::gpu_rows(int slot, uint32_t layer, uint32_t version) const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    if (!gpu_up_ || !layer || slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].band < 0)
+        return -1;
+    const Buf& b = slots_[slot - 1].b[slots_[slot - 1].band];
+    return b.layer == layer && b.version == version && !b.whole ? b.rows : -1;
 }
 
 uint32_t DrmPresenter::gpu_posted_seq() const

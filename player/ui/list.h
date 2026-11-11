@@ -13,6 +13,7 @@
 namespace fd {
 
 struct Coverage;
+using HeldRows = std::vector<Rect>;
 void held_add(HeldRows& v, Rect r);
 
 struct Cell {
@@ -223,7 +224,11 @@ public:
 
     bool step(int64_t now);
     bool moving() const { return scroll_.moving() || drag_; }
+    bool glow_live(int64_t now) const { return glow_.live(now) || back_glow_.live(now); }
     bool animating(int64_t now) const;
+    bool focus_moving(int64_t now) const;
+    Rect row_rect(int row, int pad) const;
+    void held_rows(HeldRows& out, int64_t now) const;
     void touch_rows(HeldRows& out, int64_t now) const;
     void owe_rows(HeldRows& drawn, Rect body, HeldRows& out, int64_t now) const;
     pos64 offset() const { return scroll_.pos(); }

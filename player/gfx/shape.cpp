@@ -377,6 +377,7 @@ bool Fonts::blend_puts(Canvas& c, uint32_t rgb, int a)
     if (u.empty())
         return all;
     int mw = u.x1 - u.x0, mh = u.y1 - u.y0;
+    prof::Scope pu(prof::GlyphUnion);
     mask_.assign((size_t)mw * mh, 0);
     for (size_t k = 0; k < run_puts_.size(); k++) {
         const Glyph* g = run_glyphs_[k];
@@ -389,6 +390,7 @@ bool Fonts::blend_puts(Canvas& c, uint32_t rgb, int a)
                 m = union8(m, g->rot[LiveL::index(g->w, g->h, x - p.x, y - p.y)]);
             }
     }
+    prof::Scope pb(prof::GlyphBlend);
     c.coverage(mask_.data(), mw, mh, u.x0, u.y0, rgb, a);
     return all;
 }

@@ -61,6 +61,10 @@ enum GpuClass : int {
     kClsRowTail,
     kClsToastGlow,
     kClsGroup,
+    kClsHudStatic,
+    kClsHudLines,
+    kClsAdjStatic,
+    kClsAdjLines,
     kGpuClasses
 };
 
@@ -142,6 +146,14 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsStrip1, 2};
     case gl::RowTail:
         return {kClsRowTail, 2};
+    case gl::HudStatic:
+        return {kClsHudStatic, 1};
+    case gl::HudLines:
+        return {kClsHudLines, 1};
+    case gl::AdjStatic:
+        return {kClsAdjStatic, 1};
+    case gl::AdjLines:
+        return {kClsAdjLines, 1};
     }
     return {-1, 0, false};
 }

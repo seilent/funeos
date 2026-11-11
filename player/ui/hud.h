@@ -113,6 +113,7 @@ public:
     void step(Fonts& f, GlyphCache& g, int64_t now);
     void compose(Fonts& f, GlyphCache& g, const Surface& page, const Surface& dst, int64_t now);
     void ops(Frame& fr, int64_t now, uint16_t first) const;
+    int op_part(int i) const { return i == PPlay && playing_ ? PPause : i; }
     void drawn(int64_t now);
     bool part(int i, Surface& s, const uint8_t*& mask, Rect& r) const;
     uint32_t builds() const { return builds_; }

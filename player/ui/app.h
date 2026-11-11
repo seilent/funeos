@@ -240,6 +240,34 @@ static_assert(layer_ids(LayerBlock::Adjust).first == op_ids(OpFamily::Adjust).fi
                   layer_ids(LayerBlock::Adjust).count == op_ids(OpFamily::Adjust).count,
               "the adjust layers are the adjust op ids");
 
+struct HudAtlas {
+    int w = 0, h = 0, n = 0;
+    Rect slot[op_ids(OpFamily::Hud).count];
+    int8_t lane[op_ids(OpFamily::Hud).count] = {};
+};
+
+struct HudPut {
+    static constexpr int kN = op_ids(OpFamily::Hud).count;
+    uint32_t ver = 0, part_at = 0, seen[kN] = {}, at[kN] = {};
+    uint32_t cell_seq[kN] = {};
+    uint64_t hash[kN] = {}, slot_hash[kN] = {};
+    Rect cell_r[kN];
+    int8_t map[kN], was[kN], slot_part[kN];
+    bool said[kN] = {}, slot_ok[kN] = {}, cell_ok[kN] = {};
+    HudPut()
+    {
+        std::fill(map, map + kN, (int8_t)-1);
+        std::fill(was, was + kN, (int8_t)-1);
+        std::fill(slot_part, slot_part + kN, (int8_t)-1);
+    }
+};
+
+struct HudLayout {
+    HudAtlas atlas[2];
+    int8_t group[HudPut::kN];
+    int8_t first[4] = {}, count[4] = {};
+};
+
 class App {
 public:
     App(Fonts& fonts, TileCache& tiles);
@@ -1030,11 +1058,14 @@ public:
 #ifdef FD_BOARD_A105
     using GpuLayer = fd::GpuLayer;
     static std::vector<GpuSlotSize> gpu_classes(bool probe = false, const int* counts = board::kGpuCounts);
+    static const HudLayout& hud_layout(bool adjust);
+    static bool hud_slot_src(int atlas, int slot, Rect r, GlSrc& s);
     static constexpr int kUpProbeSlot = kGpuProbeKey;
     void gpu_attach(Presenter* p)
     {
         gpu_p_ = p;
         backend_.attach(*p, twins_, gpu_classes(up_probe_on_));
+        hud_atlas_say();
     }
     void set_up_probe(bool on)
     {
@@ -1060,6 +1091,8 @@ public:
     const GlBackend& shot_backend() const { return backend_; }
     GlBackend& shot_backend() { return backend_; }
     int shot_op_key(const Op& o) const { return twins_.op_key(o); }
+    const HudPut& shot_hud_put(int atlas) const { return hud_put_[atlas]; }
+    fd::Shown shot_hud_show(Frame& f, Presenter& p, int64_t now, bool adjust);
     bool shot_pan_lowered(GlFrameCmd& c, std::vector<GlPanTex>& tex);
     bool shot_pan_frame() const { return shot_pt_ >= 0; }
     void shot_gpu_force(int frames, int kind) { backend_.force(frames, kind); }
@@ -2374,6 +2407,13 @@ private:
         bool draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn) override;
         int split(const Frame& f, const Presenter& p, const Rect*& r) const;
     };
+    struct HudHooks : FrameHooks {
+        App& a;
+        bool adjust;
+        HudHooks(App& app, bool adj) : a(app), adjust(adj) {}
+        void after(Presenter& p, int64_t& budget) override;
+        void posted(uint32_t seq) override;
+    };
     fd::Shown show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now, FrameHooks& h, ShowOpts o = {});
     void home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, int ra);
     void home_paint(const Frame& f, Canvas& c, int64_t now, Rect walk = {});
@@ -2417,6 +2457,18 @@ private:
     GpuLayer* gpu_layer(uint16_t id);
     const GpuLayer* gpu_layer(uint16_t id) const;
     GpuLayer* gpu_twin_key(int key);
+    bool hud_part(bool adjust, int i, Surface& s, const uint8_t*& mask, Rect& r) const;
+    uint32_t hud_part_ver(bool adjust, int i) const;
+    uint64_t hud_part_hash(bool adjust, int i) const;
+    bool hud_part_source(const Op& o, GlSrc& s) const;
+    bool hud_atlas_lag() const;
+    bool hud_retired(int atlas, int cell) const;
+    void hud_lines_map(int atlas);
+    int64_t hud_lane_put(GpuWrite& w, bool adjust, int i, Rect sl, int lane, Rect band, Rect* at);
+    bool hud_cells_put(int atlas, int64_t& budget);
+    bool hud_atlas_put(int atlas, int64_t& budget);
+    void hud_stamp(uint32_t seq);
+    void hud_atlas_say() const;
     int rest_keys(uint16_t* keys, int cap, Phase ph) const;
     int move_role(uint16_t id) const;
     void gpu_move_bind(const Frame& f, Presenter& p);
@@ -3446,6 +3498,9 @@ private:
     bool gpu_mark_set_ = false;
     GpuLayer gpu_items_[2 * gl::kItems], gpu_glow_[2], gpu_ring_, gpu_peek_, gpu_panel_;
     GpuLayer gpu_mv_[(int)gl::RowTail - (int)gl::Glow1];
+    HudPut hud_put_[4];
+    mutable uint32_t hud_used_[4] = {};
+    uint64_t shot_hud_seq_ = 0;
     LayerBuf leave_twin_, np_page_;
     PrepStamp np_page_stamp_, np_rest_key_;
     bool np_page_on_ = false, np_page_warm_ = false, np_rest_on_ = false;

@@ -1257,6 +1257,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 posted_seq_ = seq;
                 posted_ = cur_;
             }
+            h.posted(seq);
             run.post_stale = stale.any();
             run.land = o.land;
             gl_mark_stale(f, stale);

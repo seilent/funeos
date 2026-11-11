@@ -2708,6 +2708,191 @@ int item_layer_h(const Role& r) { return 2 * (text_px(r.size) + item_pad()); }
 
 int item_pen_y(const Role& r) { return text_px(r.size) + item_pad(); }
 
+constexpr uint32_t hud_layer(int key) { return (uint32_t)key | 1u << 16; }
+
+int hud_text_h(const Role& r)
+{
+    int p = r.style().px;
+    return p + p / 4 + 2;
+}
+
+int hud_digits_h(const Role& r)
+{
+    int p = r.style().px;
+    return fx_round(fx_mul(fx_int(p), tok::capHeight)) + p / 8 + 2;
+}
+
+constexpr int kHudCellDepth = 2;
+constexpr int64_t kHudLaneCost = 7;
+
+constexpr int hud_cells(int shown, int rewritten) { return shown + rewritten * kHudCellDepth + 1; }
+
+static_assert(HudPut::kN <= 32 && VolumeHud::kParts <= HudPut::kN && AdjustHud::kAdjParts <= HudPut::kN &&
+                  hud_cells(5, 5) + hud_cells(1, 1) + 2 * hud_cells(2, 1) <= HudPut::kN &&
+                  hud_cells(2, 2) + hud_cells(1, 1) <= HudPut::kN,
+              "every part and lines cell fits HudPut and the 32 bit used mask");
+
+HudAtlas hud_lanes(const int* w, const int* h, int n, const bool* last, int wide)
+{
+    struct Shelf {
+        int top, h, used, lane;
+        bool last;
+    };
+    HudAtlas a;
+    a.n = n;
+    a.w = wide;
+    int order[HudPut::kN] = {}, height[4] = {}, shelves = 0;
+    Shelf sh[HudPut::kN];
+    for (int i = 0; i < n; i++)
+        order[i] = i;
+    std::stable_sort(order, order + n, [&](int x, int y) { return last[x] != last[y] ? last[y] : h[x] > h[y]; });
+    for (int k = 0; k < n; k++) {
+        int i = order[k], sw = w[i] + 2, shh = h[i] + 2, s = -1;
+        if (!w[i] || !h[i])
+            continue;
+        for (int lane = 0; lane < 4 && s < 0; lane++)
+            for (int j = 0; j < shelves && s < 0; j++)
+                if (sh[j].lane == lane && sh[j].last == last[i] && sh[j].used + sw <= a.w && shh <= sh[j].h)
+                    s = j;
+        if (s < 0) {
+            int lane = (int)(std::min_element(height, height + 4) - height);
+            sh[shelves] = {height[lane], shh, 0, lane, last[i]};
+            height[lane] += shh;
+            s = shelves++;
+        }
+        a.slot[i] = {sh[s].used, sh[s].top, sh[s].used + sw, sh[s].top + shh};
+        a.lane[i] = (int8_t)sh[s].lane;
+        sh[s].used += sw;
+    }
+    a.h = *std::max_element(height, height + 4);
+    return a;
+}
+
+HudAtlas hud_pack(const int* w, const int* h, int n, const bool* last)
+{
+    int widest = 0;
+    for (int i = 0; i < n; i++)
+        widest = std::max(widest, w[i] + 2);
+    HudAtlas best;
+    for (int wide = (widest + 15) / 16 * 16; wide <= 2 * gl::kScreenSlotW; wide += 16) {
+        HudAtlas a = hud_lanes(w, h, n, last, wide);
+        if (!best.w || (int64_t)a.w * a.h < (int64_t)best.w * best.h)
+            best = a;
+    }
+    return best;
+}
+
+HudLayout hud_lines(HudLayout l, int groups, const int* gw, const int* gh, const bool* glast, const int8_t* count)
+{
+    int lw[HudPut::kN], lh[HudPut::kN], n = 0;
+    bool last[HudPut::kN] = {};
+    for (int g = 0; g < groups; g++) {
+        l.first[g] = (int8_t)n;
+        l.count[g] = count[g];
+        for (int k = 0; k < count[g]; k++, n++) {
+            lw[n] = gw[g];
+            lh[n] = gh[g];
+            last[n] = glast[g];
+        }
+    }
+    l.atlas[1] = hud_pack(lw, lh, n, last);
+    return l;
+}
+
+HudLayout hud_vol_layout()
+{
+    Scope scope(Fit::Kept, "vol");
+    using V = VolumeHud;
+    int w[V::kParts], h[V::kParts];
+    auto sq = [&](int i, int d) { w[i] = h[i] = d; };
+    auto text = [&](int i, int wide, const Role& r) {
+        w[i] = wide;
+        h[i] = hud_text_h(r);
+    };
+    int ring = px(tok::vol_ring), skip = px(tok::vol_skip), plus = px(tok::vol_plus), minus = px(tok::vol_minus);
+    int grow = px(tok::vol_glowSkip);
+    int play = std::max(fx_round(fx_mul(to_px(tok::vol_pause), tok::vol_playScale)), px(tok::vol_pause)) + 1;
+    sq(V::PPlus, plus);
+    sq(V::PMinus, minus);
+    sq(V::PPrev, skip);
+    sq(V::PNext, skip);
+    sq(V::PRing, ring);
+    sq(V::PPlay, play);
+    sq(V::PPause, play);
+    sq(V::PDisc, ring - 2 * px(tok::vol_ringStroke));
+    sq(V::PGlowPrev, skip + 2 * grow);
+    sq(V::PGlowNext, skip + 2 * grow);
+    sq(V::PGlowRing, ring + 2 * px(tok::vol_glowRing));
+    sq(V::PGlowPlus, plus + 2 * grow);
+    sq(V::PGlowMinus, minus + 2 * grow);
+    auto to64 = [](fx u) { return (to_px(u) + 512) >> 10; };
+    int room = (to64(tok::canvasW / 2 - tok::vol_plus * 3 / 8) - to64(tok::vol_numberX) + 63) / 64 + 4;
+    int label = role::volLabel.style().px, exit = role::volExit.style().px;
+    text(V::PLabel, (int)std::strlen("volume") * label + 4, role::volLabel);
+    text(V::PExit, (int)std::strlen("exit") * exit + 4, role::volExit);
+    int glow = px(tok::pressGlow + tok::pressGlowDilate) + 2;
+    w[V::PExitGlow] = w[V::PExit] + 2 * glow;
+    h[V::PExitGlow] = h[V::PExit] + 2 * glow;
+    HudLayout l;
+    std::fill(l.group, l.group + HudPut::kN, (int8_t)-1);
+    const int numbers[] = {V::PNumber, V::PNumLo, V::PNumHi, V::PNumLo2, V::PNumHi2};
+    for (int i : numbers)
+        l.group[i] = 0;
+    l.group[V::PReadout] = 1;
+    l.group[V::PArtist] = l.group[V::POldArtist] = 2;
+    l.group[V::PTitle] = l.group[V::POldTitle] = 3;
+    for (int i = 0; i < V::kParts; i++)
+        if (l.group[i] >= 0)
+            w[i] = h[i] = 0;
+    bool none[V::kParts] = {};
+    l.atlas[0] = hud_pack(w, h, V::kParts, none);
+    int line = px(tok::canvasW - tok::edge) + px(tok::motion_volumeTextOutShift);
+    const int gw[] = {room, kPortraitW, line, line};
+    const int gh[] = {hud_digits_h(role::volNumber), hud_digits_h(role::overlayNumber), hud_text_h(role::volArtist),
+                      hud_text_h(role::volTitle)};
+    const bool glast[] = {false, false, true, true};
+    const int8_t count[] = {hud_cells(5, 5), hud_cells(1, 1), hud_cells(2, 1), hud_cells(2, 1)};
+    return hud_lines(l, 4, gw, gh, glast, count);
+}
+
+HudLayout hud_adj_layout()
+{
+    Scope scope(Fit::Kept, "adjust");
+    using A = AdjustHud;
+    int w[A::kAdjParts], h[A::kAdjParts];
+    auto text = [&](int i, int wide, const Role& r) {
+        w[i] = wide;
+        h[i] = hud_text_h(r);
+    };
+    int glyph = px(tok::overlayGlyph), label = role::overlayLabel.style().px;
+    int line = px(tok::canvasW - tok::edge) - px(tok::edge);
+    text(A::AExit, (int)std::strlen("exit") * label + 4, role::overlayLabel);
+    for (int i : {A::APlus0, A::AMinus0, A::APlus1, A::AMinus1})
+        w[i] = h[i] = glyph;
+    for (int i : {A::ALabel0, A::ALabel1})
+        text(i, kPortraitW, role::overlayLabel);
+    text(A::ALine1, line, role::toastArtist);
+    HudLayout l;
+    std::fill(l.group, l.group + HudPut::kN, (int8_t)-1);
+    l.group[A::ANum0] = l.group[A::ANum1] = 0;
+    l.group[A::ALine2] = 1;
+    for (int i = 0; i < A::kAdjParts; i++)
+        if (l.group[i] >= 0)
+            w[i] = h[i] = 0;
+    bool none[A::kAdjParts] = {};
+    l.atlas[0] = hud_pack(w, h, A::kAdjParts, none);
+    const int gw[] = {kPortraitW, line};
+    const int gh[] = {hud_digits_h(role::overlayNumber), hud_text_h(role::toastTitle)};
+    const bool glast[] = {false, true};
+    const int8_t count[] = {hud_cells(2, 2), hud_cells(1, 1)};
+    return hud_lines(l, 2, gw, gh, glast, count);
+}
+}
+
+const HudLayout& App::hud_layout(bool adjust)
+{
+    static const HudLayout l[2] = {hud_vol_layout(), hud_adj_layout()};
+    return l[adjust];
 }
 
 std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts)
@@ -2748,6 +2933,8 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts)
     s[kClsStrip0] = {3, gl::kScreenSlotH};
     s[kClsStrip1] = {3, gl::kScreenSlotH};
     s[kClsRowTail] = {gl::kScreenSlotW, gl::kTailRows + 2};
+    for (int k = 0; k < 4; k++)
+        s[(size_t)kClsHudStatic + k] = {hud_layout(k >= 2).atlas[k & 1].w, hud_layout(k >= 2).atlas[k & 1].h};
     for (int c = 0; c < kGpuClasses; c++)
         s[(size_t)c].bufs = counts[c] + (probe && c == kClsScreen ? kGpuProbeBufs : 0);
     return s;
@@ -2874,7 +3061,7 @@ int64_t App::gpu_ahead_wake() const
 
 bool App::gpu_lag() const
 {
-    if (gpu_pan_lag() || np_rest_lag() || twin_lag() || np_page_lag())
+    if (gpu_pan_lag() || np_rest_lag() || twin_lag() || np_page_lag() || hud_atlas_lag())
         return true;
     if (!board::kMipPan || gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home ||
         over_ != Over::None || pan_moving_ || pan_drag_ || off_)
@@ -2947,6 +3134,16 @@ void App::shot_gpu_attach(Presenter* p, const int* counts, uint32_t evict)
 {
     gpu_p_ = p;
     backend_.attach(*p, twins_, gpu_classes(up_probe_on_, counts), evict);
+    hud_atlas_say();
+}
+
+fd::Shown App::shot_hud_show(Frame& f, Presenter& p, int64_t now, bool adjust)
+{
+    HudSrc src = hud_src(adjust);
+    HudHooks h(*this, adjust);
+    ShowOpts o;
+    o.seq = ++shot_hud_seq_;
+    return backend_.show(f, AppSrc(*this, src), p, now, h, o);
 }
 #endif
 
@@ -2969,13 +3166,21 @@ int App::rest_keys(uint16_t* keys, int cap, Phase ph) const
         if (warmed_on_)
             add(gl::MvB0);
     }
+    for (int k = gl::HudStatic; k <= gl::AdjLines; k++)
+        add(k);
     return n;
 }
 
 void App::gpu_ahead(Presenter& p)
 {
-    uint16_t keys[gl::Glow1 + 1];
-    backend_.warm(fd::Warm::Rest, keys, rest_keys(keys, gl::Glow1 + 1, phase_));
+    uint16_t keys[gl::Glow1 + 6];
+    backend_.warm(fd::Warm::Rest, keys, rest_keys(keys, gl::Glow1 + 6, phase_));
+    int64_t atlas = gpu_rest_tick_ - backend_.ahead_used();
+    bool put = false;
+    for (int k = 0; k < 4; k++)
+        put = hud_atlas_put(k, atlas) || put;
+    if (put)
+        return;
     if (phase_ == Phase::Page) {
         twin_step(p);
         if (twin_rest_done_)
@@ -7809,6 +8014,8 @@ bool App::HudSrc::layer(uint16_t id, LayerRef& r) const
     Rect at;
     const uint8_t* mask = nullptr;
     int i = id - first - 2;
+    if (!adjust)
+        i = app->vol_.op_part(i);
     bool got = id >= first + 2 && (adjust ? app->adj_hud_.part(i, r.s, mask, at) : app->vol_.part(i, r.s, mask, at));
     if (!got)
         return false;
@@ -20431,6 +20638,8 @@ bool App::Twins::source(const Op& o, GlSrc& s) const
 {
     if (layer_in(LayerBlock::Home, o.layer) || layer_in(LayerBlock::HomeItems, o.layer))
         return app->home_source(o, o.layer, s);
+    if (layer_in(LayerBlock::Hud, o.layer) || layer_in(LayerBlock::Adjust, o.layer))
+        return app->hud_part_source(o, s);
     return layer_in(LayerBlock::Move, o.layer) && app->move_source(o, s);
 }
 
@@ -20446,6 +20655,13 @@ int App::Twins::key(uint16_t layer) const
 {
     if (layer_in(LayerBlock::Home, layer) || layer_in(LayerBlock::HomeItems, layer))
         return home_role(layer);
+    if (layer_in(LayerBlock::Hud, layer) || layer_in(LayerBlock::Adjust, layer)) {
+        bool adj = layer_in(LayerBlock::Adjust, layer);
+        int i = layer - op_ids(adj ? OpFamily::Adjust : OpFamily::Hud).first - 2;
+        if (i < 0)
+            return 0;
+        return (adj ? gl::AdjStatic : gl::HudStatic) + (hud_layout(adj).group[adj ? i : app->vol_.op_part(i)] >= 0);
+    }
     return layer_in(LayerBlock::Move, layer) ? app->move_role(layer) : 0;
 }
 
@@ -20478,6 +20694,398 @@ void App::Twins::evicted(uint16_t key)
     }
     if (key == gl::Np)
         a.np_rows_owed_.clear();
+}
+
+bool App::hud_part(bool adjust, int i, Surface& s, const uint8_t*& mask, Rect& r) const
+{
+    return adjust ? adj_hud_.part(i, s, mask, r) : vol_.part(i, s, mask, r);
+}
+
+uint32_t App::hud_part_ver(bool adjust, int i) const
+{
+    return adjust ? adj_hud_.part_version(i) : vol_.part_version(i);
+}
+
+uint64_t App::hud_part_hash(bool adjust, int i) const
+{
+    Surface ps;
+    const uint8_t* m = nullptr;
+    Rect r;
+    if (!hud_part(adjust, i, ps, m, r) || !m)
+        return 0;
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](uint64_t v) {
+        h ^= v;
+        h *= 1099511628211ull;
+    };
+    mix((uint64_t)ps.w);
+    mix((uint64_t)ps.h);
+    for (int y = 0; y < ps.h; y++)
+        for (int x = 0; x < ps.w; x++)
+            mix(m[ps.index(x, y)]);
+    return h ? h : 1;
+}
+
+bool App::hud_slot_src(int atlas, int slot, Rect r, GlSrc& s)
+{
+    const HudAtlas& a = hud_layout(atlas >= 2).atlas[atlas & 1];
+    if (slot < 0 || slot >= a.n)
+        return false;
+    Rect sl = a.slot[slot];
+    int w = r.x1 - r.x0, h = r.y1 - r.y0;
+    if (w > sl.x1 - sl.x0 - 2 || h > sl.y1 - sl.y0 - 2)
+        return false;
+    s = GlSrc{(uint32_t)(gl::HudStatic + atlas), sl.x0, sl.y0, w + 2, h + 2, (double)r.x0 - 1, (double)r.y0 - 1, 1,
+              gl_lane_fmt(a.lane[slot])};
+    return true;
+}
+
+bool App::hud_part_source(const Op& o, GlSrc& s) const
+{
+    bool adj = layer_in(LayerBlock::Adjust, o.layer);
+    int i = o.layer - op_ids(adj ? OpFamily::Adjust : OpFamily::Hud).first - 2;
+    if (i < 0 || !gpu_p_)
+        return false;
+    if (!adj)
+        i = vol_.op_part(i);
+    const HudLayout& l = hud_layout(adj);
+    int atlas = (adj ? 2 : 0) + (l.group[i] >= 0), key = gl::HudStatic + atlas;
+    const HudPut& hp = hud_put_[atlas];
+    Surface ps;
+    const uint8_t* m = nullptr;
+    Rect r;
+    if (!hud_part(adj, i, ps, m, r))
+        return false;
+    bool whole = backend_.whole(key, hud_layer(key)), seen = hud_part_ver(adj, i) == hp.seen[i];
+    if (!(atlas & 1)) {
+        int stride = 0;
+        uint32_t v = 0;
+        if (!hud_slot_src(atlas, i, r, s))
+            return false;
+        s.hold = !(whole && seen && backend_.now(key, &stride, false, nullptr, &v) && (int32_t)(v - hp.at[i]) >= 0);
+        return true;
+    }
+    int c = hp.map[i];
+    if (!hud_slot_src(atlas, c >= 0 ? c : l.first[l.group[i]], r, s))
+        return false;
+    if (whole && seen && c >= 0 && hp.cell_ok[c]) {
+        hud_used_[atlas] |= 1u << c;
+        return true;
+    }
+    int k = c >= 0 && hp.cell_ok[c] ? c : hp.was[i];
+    if (whole && k >= 0 && hp.cell_ok[k] && !hp.cell_r[k].empty() && hud_slot_src(atlas, k, hp.cell_r[k], s)) {
+        hud_used_[atlas] |= 1u << k;
+        s.stale = true;
+        return true;
+    }
+    s.hold = true;
+    return true;
+}
+
+bool App::hud_retired(int atlas, int cell) const
+{
+    uint32_t q = hud_put_[atlas].cell_seq[cell];
+    return !q || !gpu_p_ || (int32_t)(q - gpu_p_->gpu_done_seq()) <= 0;
+}
+
+void App::hud_stamp(uint32_t seq)
+{
+    for (int atlas : {1, 3}) {
+        for (int c = 0; c < HudPut::kN && seq; c++)
+            if (hud_used_[atlas] >> c & 1)
+                hud_put_[atlas].cell_seq[c] = seq;
+        hud_used_[atlas] = 0;
+    }
+}
+
+bool App::hud_atlas_lag() const
+{
+    if (gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up())
+        return false;
+    for (int atlas = 0; atlas < 4; atlas++) {
+        bool adj = atlas >= 2, lines = atlas & 1;
+        const HudPut& h = hud_put_[atlas];
+        int key = gl::HudStatic + atlas, parts = adj ? (int)AdjustHud::kAdjParts : (int)VolumeHud::kParts;
+        if (!backend_.bound(key))
+            continue;
+        for (int i = 0; i < parts; i++)
+            if ((hud_layout(adj).group[i] >= 0) == lines && hud_part_ver(adj, i) != h.seen[i])
+                return true;
+        if (lines) {
+            for (int i = 0; i < parts; i++)
+                if (hud_layout(adj).group[i] >= 0 && h.hash[i] && (h.map[i] < 0 || !h.cell_ok[h.map[i]]))
+                    return true;
+            if (h.ver && !backend_.whole(key, hud_layer(key)))
+                return true;
+            continue;
+        }
+        int stride = 0;
+        uint32_t v = 0;
+        if (h.ver &&
+            (!backend_.now(key, &stride, false, nullptr, &v) || v != h.ver || !backend_.whole(key, hud_layer(key))))
+            return true;
+    }
+    return false;
+}
+
+void App::hud_lines_map(int atlas)
+{
+    bool adj = atlas >= 2;
+    const HudLayout& l = hud_layout(adj);
+    HudPut& h = hud_put_[atlas];
+    int parts = adj ? (int)AdjustHud::kAdjParts : (int)VolumeHud::kParts;
+    for (int i = 0; i < parts; i++) {
+        int c = h.map[i];
+        if (l.group[i] < 0)
+            continue;
+        if (!h.hash[i])
+            h.was[i] = -1;
+        if (c < 0 || (h.hash[i] && h.slot_hash[c] == h.hash[i]))
+            continue;
+        if (h.cell_ok[c])
+            h.was[i] = (int8_t)c;
+        h.map[i] = -1;
+    }
+    for (int i = 0; i < parts; i++) {
+        int g = l.group[i];
+        if (g < 0 || !h.hash[i] || h.map[i] >= 0)
+            continue;
+        for (int s = l.first[g]; s < l.first[g] + l.count[g] && h.map[i] < 0; s++)
+            if (h.slot_ok[s] && h.slot_hash[s] == h.hash[i])
+                h.map[i] = (int8_t)s;
+    }
+    bool taken[HudPut::kN] = {};
+    for (int i = 0; i < parts; i++) {
+        if (l.group[i] < 0)
+            continue;
+        if (h.map[i] >= 0)
+            taken[h.map[i]] = true;
+        if (h.was[i] >= 0 && (h.map[i] < 0 || !h.cell_ok[h.map[i]]))
+            taken[h.was[i]] = true;
+    }
+    for (int i = 0; i < parts; i++) {
+        int g = l.group[i];
+        if (g < 0 || !h.hash[i] || h.map[i] >= 0)
+            continue;
+        for (int s = l.first[g]; s < l.first[g] + l.count[g]; s++)
+            if (!taken[s] && hud_retired(atlas, s)) {
+                h.map[i] = (int8_t)s;
+                taken[s] = true;
+                h.slot_hash[s] = h.hash[i];
+                h.slot_ok[s] = true;
+                h.cell_ok[s] = false;
+                break;
+            }
+    }
+    std::fill(h.slot_part, h.slot_part + HudPut::kN, (int8_t)-1);
+    for (int i = 0; i < parts; i++)
+        if (l.group[i] >= 0 && h.map[i] >= 0)
+            h.slot_part[h.map[i]] = (int8_t)i;
+}
+
+int64_t App::hud_lane_put(GpuWrite& w, bool adjust, int i, Rect sl, int lane, Rect band, Rect* at)
+{
+    Surface ps;
+    const uint8_t* m = nullptr;
+    Rect r;
+    if (!hud_part(adjust, i, ps, m, r) || !m)
+        return 0;
+    int pw = r.x1 - r.x0, ph = r.y1 - r.y0;
+    HudPut& h = hud_put_[(adjust ? 2 : 0) + (hud_layout(adjust).group[i] >= 0)];
+    if (pw > sl.x1 - sl.x0 - 2 || ph > sl.y1 - sl.y0 - 2) {
+        if (!h.said[i])
+            fprintf(stderr, "funeos: gl hud part %d%s is %dx%d, its atlas slot %dx%d\n", i, adjust ? " (adjust)" : "",
+                    pw, ph, sl.x1 - sl.x0 - 2, sl.y1 - sl.y0 - 2);
+        h.said[i] = true;
+        return 0;
+    }
+    int y0 = std::max(band.y0, sl.y0), y1 = std::min(band.y1, sl.y0 + ph + 2);
+    for (int y = y0; w.px[0] && y < y1; y++) {
+        uint8_t* b = (uint8_t*)(w.px[0] + (size_t)y * w.stride + sl.x0) + gl_lane_byte(lane);
+        int j = y - sl.y0 - 1;
+        for (int x = 0; x < pw + 2; x++)
+            b[4 * x] = j >= 0 && j < ph && x >= 1 && x <= pw ? m[ps.index(x - 1, j)] : 0;
+    }
+    if (at && w.px[0])
+        *at = r;
+    return (int64_t)std::max(0, y1 - y0) * (pw + 2) * kHudLaneCost;
+}
+
+bool App::hud_cells_put(int atlas, int64_t& budget)
+{
+    bool adj = atlas >= 2;
+    const HudLayout& l = hud_layout(adj);
+    const HudAtlas& a = l.atlas[1];
+    HudPut& h = hud_put_[atlas];
+    int key = gl::HudStatic + atlas, parts = adj ? (int)AdjustHud::kAdjParts : (int)VolumeHud::kParts;
+    bool pending = false;
+    for (int i = 0; i < parts; i++)
+        pending = pending || (l.group[i] >= 0 && h.hash[i] && h.map[i] < 0);
+    if (pending)
+        hud_lines_map(atlas);
+    bool fresh = !backend_.whole(key, hud_layer(key));
+    if (fresh)
+        std::fill(h.cell_ok, h.cell_ok + HudPut::kN, false);
+    int todo = 0;
+    GpuWrite probe;
+    int64_t first = 0;
+    for (int c = 0; c < a.n; c++)
+        if (h.slot_part[c] >= 0 && !h.cell_ok[c] && todo++ == 0)
+            first = hud_lane_put(probe, adj, h.slot_part[c], a.slot[c], a.lane[c], a.slot[c], nullptr);
+    if ((!todo && !fresh) || !h.ver || first > budget)
+        return false;
+    GpuWrite w;
+    if (!backend_.write(key, hud_layer(key), h.ver, false, w, false, nullptr, true))
+        return false;
+    prof::Scope pc(prof::Copy);
+    int64_t bytes = 0;
+    Rect dirty;
+    for (int c = 0; c < a.n; c++) {
+        int i = h.slot_part[c];
+        if (i < 0 || h.cell_ok[c])
+            continue;
+        Rect sl = a.slot[c];
+        if (bytes + hud_lane_put(probe, adj, i, sl, a.lane[c], sl, nullptr) > budget)
+            break;
+        h.cell_ok[c] = true;
+        h.cell_r[c] = {};
+        dirty = dirty.unite(sl);
+        int64_t cost = hud_lane_put(w, adj, i, sl, a.lane[c], sl, &h.cell_r[c]);
+        bytes += cost;
+        if (!cost)
+            continue;
+        for (int j = 0; j < parts; j++)
+            if (h.map[j] == c)
+                h.was[j] = -1;
+    }
+    backend_.wrote(key, dirty, true, bytes, &w.owed[0]);
+    budget -= bytes;
+    return true;
+}
+
+bool App::hud_atlas_put(int atlas, int64_t& budget)
+{
+    bool adj = atlas >= 2, lines = atlas & 1;
+    const HudLayout& l = hud_layout(adj);
+    const HudAtlas& a = l.atlas[lines];
+    HudPut& h = hud_put_[atlas];
+    int key = gl::HudStatic + atlas, parts = adj ? (int)AdjustHud::kAdjParts : (int)VolumeHud::kParts;
+    auto mine = [&](int i) { return (l.group[i] >= 0) == lines; };
+    bool moved = false;
+    for (int i = 0; i < parts; i++)
+        moved = moved || (mine(i) && hud_part_ver(adj, i) != h.seen[i]);
+    if (moved) {
+        h.ver++;
+        for (int i = 0; i < parts; i++)
+            if (mine(i) && hud_part_ver(adj, i) != h.seen[i]) {
+                h.seen[i] = hud_part_ver(adj, i);
+                if (lines)
+                    h.hash[i] = hud_part_hash(adj, i);
+                else
+                    h.at[i] = h.ver;
+            }
+        if (lines)
+            hud_lines_map(atlas);
+    }
+    if (lines)
+        return hud_cells_put(atlas, budget);
+    int stride = 0;
+    uint32_t v = 0;
+    bool cur = backend_.now(key, &stride, false, nullptr, &v) && v == h.ver && backend_.whole(key, hud_layer(key));
+    if (!h.ver || budget < (int64_t)a.w * (int64_t)(sizeof(uint32_t) + 4 * kHudLaneCost) || cur)
+        return false;
+    struct Span {
+        const HudPut* h;
+        const HudAtlas* a;
+        uint32_t v0;
+        bool used;
+    } span{&h, &a, 0, false};
+    SlotDamage d;
+    d.ctx = &span;
+    d.span = [](const void* c, uint32_t, uint32_t v0, uint32_t, Rect& out) {
+        Span& x = *const_cast<Span*>(static_cast<const Span*>(c));
+        x.used = true;
+        x.v0 = v0;
+        if (!v0)
+            return false;
+        out = {};
+        for (int s = 0; s < x.a->n; s++)
+            if ((int32_t)(x.h->at[s] - v0) > 0)
+                out = out.unite(x.a->slot[s]);
+        return true;
+    };
+    GpuWrite w;
+    if (!backend_.write(key, hud_layer(key), h.ver, false, w, false, &d))
+        return false;
+    prof::Scope pc(prof::Copy);
+    Rect o = w.owed[0];
+    if (span.used && span.v0 && span.v0 != h.part_at) {
+        int64_t bytes = 0;
+        GpuWrite probe;
+        for (int s = 0; s < a.n; s++)
+            if ((int32_t)(h.at[s] - span.v0) > 0 && mine(s))
+                bytes += hud_lane_put(probe, adj, s, a.slot[s], a.lane[s], a.slot[s], nullptr);
+        if (bytes <= budget) {
+            for (int s = 0; s < a.n; s++)
+                if ((int32_t)(h.at[s] - span.v0) > 0 && mine(s))
+                    hud_lane_put(w, adj, s, a.slot[s], a.lane[s], a.slot[s], nullptr);
+            backend_.wrote(key, o, true, bytes, &o);
+            budget -= bytes;
+            return true;
+        }
+    }
+    GpuWrite probe;
+    auto cost = [&](int n) {
+        Rect b{o.x0, o.y0, o.x1, o.y0 + n};
+        int64_t c = (int64_t)n * (o.x1 - o.x0) * (int64_t)sizeof(uint32_t);
+        for (int s = 0; s < a.n && n > 0; s++)
+            if (!a.slot[s].intersect(b).empty() && mine(s))
+                c += hud_lane_put(probe, adj, s, a.slot[s], a.lane[s], b, nullptr);
+        return c;
+    };
+    int rows = o.empty() ? 0 : o.y1 - o.y0;
+    if (rows && cost(rows) > budget) {
+        int lo = 0, hi = rows;
+        while (lo < hi) {
+            int mid = (lo + hi + 1) / 2;
+            if (cost(mid) <= budget)
+                lo = mid;
+            else
+                hi = mid - 1;
+        }
+        rows = lo;
+    }
+    Rect band = o.empty() ? Rect{} : Rect{o.x0, o.y0, o.x1, o.y0 + rows};
+    for (int y = band.y0; y < band.y1; y++)
+        std::fill_n(w.px[0] + (size_t)y * w.stride + band.x0, band.x1 - band.x0, 0u);
+    for (int s = 0; s < a.n && !band.empty(); s++)
+        if (!a.slot[s].intersect(band).empty() && mine(s))
+            hud_lane_put(w, adj, s, a.slot[s], a.lane[s], band, nullptr);
+    bool whole = rows >= o.y1 - o.y0;
+    if (!whole)
+        h.part_at = h.ver;
+    int64_t up = cost(rows);
+    backend_.wrote(key, band, whole, up, &band);
+    budget -= up;
+    return rows > 0;
+}
+
+void App::hud_atlas_say() const
+{
+    std::vector<GpuSlotSize> cls = gpu_classes(up_probe_on_);
+    auto kib = [&](int c) {
+        const GpuSlotSize& s = cls[(size_t)c];
+        return ((uint64_t)((s.w + 15) & ~15) * s.h * 4 + 4095) / 4096 * 4 * (uint64_t)s.bufs;
+    };
+    uint64_t s = kib(kClsPanRing) + kib(kClsHomeRing) + kib(kClsPeek) + kib(kClsToast);
+    uint64_t vol = kib(kClsHudStatic) + kib(kClsHudLines), adj = kib(kClsAdjStatic) + kib(kClsAdjLines);
+    log_info("funeos: gl hud atlases: s %llu KiB; volume static %dx%d %llu KiB, lines %dx%d %llu KiB, %llu KiB; "
+             "adjust static %dx%d %llu KiB, lines %dx%d %llu KiB, %llu KiB; total %llu KiB\n",
+             (unsigned long long)s, cls[kClsHudStatic].w, cls[kClsHudStatic].h, (unsigned long long)kib(kClsHudStatic),
+             cls[kClsHudLines].w, cls[kClsHudLines].h, (unsigned long long)kib(kClsHudLines),
+             (unsigned long long)vol, cls[kClsAdjStatic].w, cls[kClsAdjStatic].h,
+             (unsigned long long)kib(kClsAdjStatic), cls[kClsAdjLines].w, cls[kClsAdjLines].h,
+             (unsigned long long)kib(kClsAdjLines), (unsigned long long)adj, (unsigned long long)(vol + adj));
 }
 
 App::GpuLayer* App::gpu_twin_key(int key)
@@ -28205,6 +28813,21 @@ bool App::prep_take(Over kind, const std::string& key)
     return true;
 }
 
+#ifdef FD_BOARD_A105
+void App::HudHooks::after(Presenter&, int64_t& budget)
+{
+    a.hud_used_[1] = a.hud_used_[3] = 0;
+    for (int k = adjust ? 2 : 0; k < (adjust ? 4 : 2); k++)
+        a.hud_atlas_put(k, budget);
+}
+
+void App::HudHooks::posted(uint32_t seq) { a.hud_stamp(seq); }
+#else
+void App::HudHooks::after(Presenter&, int64_t&) {}
+
+void App::HudHooks::posted(uint32_t) {}
+#endif
+
 void App::adjust_ops(int64_t now, Presenter& p)
 {
     if (!adj_hud_.visible(now)) {
@@ -28222,7 +28845,7 @@ void App::adjust_ops(int64_t now, Presenter& p)
         bool drawn = toast_.visible(now);
         over_fr_.flags |= kFrameFull;
         over_fr_.damage = kScreen;
-        FrameHooks h;
+        HudHooks h(*this, true);
         ShowOpts o;
         o.cpu = drawn;
         fd::Shown shown = show(over_fr_, hud_src(true), p, now, h, o);
@@ -28262,7 +28885,7 @@ void App::vol_ops(int64_t now, Presenter& p)
         vol_frame(over_fr_, now, false);
         over_fr_.flags |= kFrameFull;
         over_fr_.damage = kScreen;
-        FrameHooks h;
+        HudHooks h(*this, false);
         fd::Shown shown = show(over_fr_, hud_src(false), p, now, h);
         if (shown == fd::Shown::Cpu)
             p.present(kScreen);

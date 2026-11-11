@@ -57,7 +57,11 @@ enum MoveKey : int {
     Strip1,
     RowTail,
     ToastGlow,
-    Keys = ToastGlow
+    HudStatic,
+    HudLines,
+    AdjStatic,
+    AdjLines,
+    Keys = AdjLines
 };
 
 constexpr int kScreenSlotW = board::kScreenW + 2, kScreenSlotH = board::kScreenH + 2;

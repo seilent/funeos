@@ -1288,8 +1288,9 @@ void VolumeHud::ops(Frame& fr, int64_t now, uint16_t first) const
         const PartBuf& p = part_[i];
         if (p.r.empty() || a <= 0)
             return;
-        if (Op* o = fr.add(OpKind::Quad, (uint16_t)(first + 2 + i))) {
-            o->layer = (uint16_t)(first + 2 + i);
+        uint16_t id = (uint16_t)(first + 2 + (i == PPause ? PPlay : i));
+        if (Op* o = fr.add(OpKind::Quad, id)) {
+            o->layer = id;
             o->version = p.ver;
             o->src = p.r;
             o->xf = xf;

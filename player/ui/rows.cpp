@@ -496,11 +496,6 @@ void PivotMotion::blend_row(Canvas& c, Rect clip, pos64 y, fx h, int64_t now, co
     blend_band(s, c.surface(), b, dx(now), a, g, g && a > 0 ? extents(s, in, b, g) : nullptr);
 }
 
-int collection_base(int top, const TextStyle& name)
-{
-    return top + px(tok::rowTextInset) + fx_round(fx_mul(tok::capHeight, fx_int(name.px)));
-}
-
 int collection_ring_base(int top, const TextStyle& name)
 {
     int d = px(tok::rowPlayRing), cap = fx_round(fx_mul(tok::capHeight, fx_int(name.px)));

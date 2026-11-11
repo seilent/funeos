@@ -163,6 +163,7 @@ constexpr long kAheadMarginKb = 1024;
 constexpr bool kArtAskedFirst = true;
 constexpr bool kArtPreload = true;
 constexpr bool kSaverGroundCut = false;
+constexpr bool kBackdropRows = false;
 constexpr int kSaverPhases = 4;
 constexpr bool kBtCleared = true;
 constexpr uint32_t kReceiverPeriod = 512;

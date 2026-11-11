@@ -455,12 +455,26 @@ bool Fonts::blend_puts(Canvas& c, uint32_t rgb, int a)
         for (size_t j = k + 1; j < n; j++)
             if (find((int)j) == (int)k)
                 s = s.unite(box(j));
-        mask_.assign((size_t)(s.x1 - s.x0) * (s.y1 - s.y0), 0);
-        for (size_t j = k; j < n; j++)
-            if (find((int)j) == (int)k) {
-                set_glyphs_++;
-                add(run_puts_[j], *run_glyphs_[j], s);
+        int mw = s.x1 - s.x0;
+        mask_.assign((size_t)mw * (s.y1 - s.y0), 0);
+        for (size_t j = k; j < n; j++) {
+            if (find((int)j) != (int)k)
+                continue;
+            set_glyphs_++;
+            const Put& p = run_puts_[j];
+            const Glyph& q = *run_glyphs_[j];
+            if constexpr (std::is_same_v<LiveL, Rows>) {
+                int x0 = std::max(p.x, s.x0), nx = std::min(p.x + q.w, s.x1) - x0;
+                for (int y = std::max(p.y, s.y0); y < std::min(p.y + q.h, s.y1); y++) {
+                    uint8_t* m = mask_.data() + (size_t)(y - s.y0) * mw + (x0 - s.x0);
+                    const uint8_t* v = q.rot.data() + (size_t)(y - p.y) * q.w + (x0 - p.x);
+                    for (int i = 0; i < nx; i++)
+                        m[i] = union8(m[i], v[i]);
+                }
+            } else {
+                add(p, q, s);
             }
+        }
         prof::Scope pb(prof::GlyphBlend);
         c.coverage(mask_.data(), s.x1 - s.x0, s.y1 - s.y0, s.x0, s.y0, rgb, a);
     }

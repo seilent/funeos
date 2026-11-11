@@ -22,6 +22,8 @@ case $board in
         out=${FUNEOS_PLAYER_OUT:-$here/out}/pbrec stock_root= arch=a64 ;;
     *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105, pb or pbrec" >&2; exit 2 ;;
 esac
+"$repo/build/lib/facts.sh" "$board"
+"$here/tools/boardifs.sh" "$here"
 export BOARD=$board
 aout=$out/audio
 [[ $board == ap80 ]] || aout=$aout/$board

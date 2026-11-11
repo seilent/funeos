@@ -2,6 +2,7 @@
 #include <string>
 
 #include "../ui/app.h"
+#include "stats.h"
 
 namespace fd {
 
@@ -49,6 +50,26 @@ inline std::string stats_label(App& app, int64_t now)
     if (app.phase() == Phase::Page)
         return app.page_name();
     return phase_name(app.phase());
+}
+
+inline uint8_t np_motion_label(App& app, int64_t now)
+{
+    const NowPlaying& np = app.now_playing();
+    if (np.backdrop_fading(now))
+        return kMoveT10;
+    if (np.slide_live() || np.slide_busy())
+        return kMoveSlide;
+    if (np.press_moving(now))
+        return kMovePress;
+    if (np.idle_moving(now))
+        return kMoveF5;
+    if (np.art_ramping(now))
+        return kMoveArt;
+    if (np.lyr_moving(now))
+        return kMoveLyr;
+    if (np.dim_moving(now))
+        return kMoveDim;
+    return kMoveOther;
 }
 
 inline std::string state_line(App& app)

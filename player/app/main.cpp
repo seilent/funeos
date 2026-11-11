@@ -10566,6 +10566,7 @@ int main(int argc, char** argv)
                 boost.tick(now_ns() / 1000000, !board::kBoostMovesOnly || app.move_boost());
             want_frame = false;
             std::string ph = stats_label(app, nms);
+            uint8_t np_move = ph == "nowplaying" ? np_motion_label(app, nms) : kMoveNone;
             if (board::kFbTe)
                 st.panel(ph, now_ns(), p.pans());
             int64_t a = now_ns(), w = p.wait_ns(), at = -1;
@@ -10602,7 +10603,7 @@ int main(int argc, char** argv)
 #endif
             st.label(q, p.posted_seq(), ph);
             st.frame(ph, a, b, q, p.posted_seq(), p.pan_records(), log_info_on() ? (uint32_t)p.period_us() : 0,
-                     app.np_shifts(), app.arrive_misses(), FrameRing::us_of(app.take_leave_band()));
+                     app.np_shifts(), app.arrive_misses(), FrameRing::us_of(app.take_leave_band()), np_move);
             PaceFrame pace_f;
             if (board::kFbTe && st.on && p.take_pace(pace_f))
                 st.pace(ph, pace_f);

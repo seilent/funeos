@@ -43,6 +43,28 @@ enum : uint8_t {
 
 enum : uint8_t { kWhyNone, kWhyCap, kWhyPaint, kWhySlot, kWhyLost, kWhyPath, kWhys, kWhyBegin50 = 128 };
 
+constexpr uint8_t kWhyMask = 7, kWhyMoveShift = 3, kWhyMoveMask = 0x78;
+
+enum : uint8_t {
+    kMoveNone,
+    kMoveT10,
+    kMoveSlide,
+    kMovePress,
+    kMoveF4,
+    kMoveF5,
+    kMoveArt,
+    kMoveLyr,
+    kMoveDim,
+    kMoveOther,
+    kMoves
+};
+
+inline constexpr const char* kMoveName[kMoves] = {"",   "t10", "slide", "press", "f4",
+                                                  "f5", "art", "lyr",   "dim",   "other"};
+
+static_assert(kWhys <= kWhyMask + 1, "the reasons fit bits 0 to 2 of why");
+static_assert(kMoves <= (kWhyMoveMask >> kWhyMoveShift) + 1, "a motion fits bits 3 to 6 of why");
+
 struct FrameRec {
     uint32_t work_us, iv_us, post_us;
     uint8_t label, run, flags, why;
@@ -52,7 +74,7 @@ static_assert(sizeof(FrameRec) == 16, "a frame record is 16 bytes");
 
 struct FrameRun {
     static constexpr int kBins = 501;
-    uint8_t label, state, path;
+    uint8_t label, state, path, base, motion;
     uint32_t gen, num, n, ivn, wn, pending, period_us, first_tick, last_tick;
     int64_t last_add, last_end, begin_us;
     uint32_t work_max, iv_max, w_max, late, late20, late_run, late_now;
@@ -68,8 +90,8 @@ struct FrameRing {
     static constexpr int64_t kGapNs = 100000000;
     enum : uint8_t { kFree, kOpen, kEnded };
     struct Seq {
-        uint32_t seq, tick, gen;
-        uint8_t run;
+        uint32_t seq, tick, gen, mgen;
+        uint8_t run, mrun;
     };
 
     static void* heap(size_t n) { return ::operator new(n); }
@@ -81,7 +103,7 @@ struct FrameRing {
     FrameRun* runs = nullptr;
     char names[kLabels][kName] = {};
     uint32_t label_runs[kLabels] = {};
-    int labels = 0, last_id = -1, cur = -1, wait_run = -1;
+    int labels = 0, last_id = -1, cur = -1, mcur = -1, wait_run = -1;
     uint32_t tick = 0, map_at = 0, dropped = 0, wait_gen = 0;
     bool was_held = false;
     uint32_t budget_us = kFrameBudgetUs;
@@ -106,7 +128,7 @@ struct FrameRing {
         memset(runs, 0, sizeof(FrameRun) * kRuns);
         for (Seq& m : map)
             m = Seq{};
-        cur = wait_run = -1;
+        cur = mcur = wait_run = -1;
         was_held = false;
     }
 
@@ -116,7 +138,7 @@ struct FrameRing {
         ::operator delete(runs);
         recs = nullptr;
         runs = nullptr;
-        cur = -1;
+        cur = mcur = -1;
     }
 
     static uint32_t us_of(int64_t ns)
@@ -152,7 +174,7 @@ struct FrameRing {
         return last_id = labels++;
     }
 
-    int open(int id, int64_t at)
+    int slot(int id, int64_t at)
     {
         for (int s = 0; s < kRuns; s++) {
             FrameRun& r = runs[s];
@@ -168,16 +190,35 @@ struct FrameRing {
             r.last_add = at;
             r.last_end = -1;
             r.begin_us = -1;
-            if (win)
-                win(win_ctx, s, 0);
-            return cur = s;
+            return s;
         }
         return -1;
+    }
+
+    int open(int id, int64_t at)
+    {
+        cur = slot(id, at);
+        if (cur >= 0 && win)
+            win(win_ctx, cur, 0);
+        return cur;
+    }
+
+    int motion_id(const char* k, uint8_t motion)
+    {
+        char b[kName];
+        if (!motion || motion >= kMoves || snprintf(b, sizeof b, "%s-%s", k, kMoveName[motion]) >= (int)sizeof b)
+            return -1;
+        return intern(b);
     }
 
     void interval(FrameRun& r, FrameRec& f, uint32_t iv)
     {
         f.iv_us = iv;
+        late_of(r, iv);
+    }
+
+    void late_of(FrameRun& r, uint32_t iv)
+    {
         r.ivn++;
         r.bins[1][bin(iv)]++;
         r.iv_max = std::max(r.iv_max, iv);
@@ -197,35 +238,9 @@ struct FrameRing {
         r.w_max = std::max(r.w_max, v);
     }
 
-    void frame(const char* k, int64_t t0, int64_t t1, uint32_t from, uint32_t to, bool later, uint32_t period_us,
-               uint8_t flags, uint8_t why, uint32_t misses = 0, uint32_t leave_us = 0, uint8_t motion = kMoveNone)
+    void take(FrameRun& r, const FrameRec& f, uint32_t t, uint32_t period_us, uint8_t flags, bool held,
+              uint32_t misses, uint32_t leave_us)
     {
-        start();
-        int id = intern(k);
-        if (id < 0) {
-            dropped++;
-            return;
-        }
-        if (cur >= 0 && (runs[cur].label != id || t1 - runs[cur].last_add >= kGapNs)) {
-            runs[cur].state = kEnded;
-            if (win)
-                win(win_ctx, cur, 1);
-            cur = -1;
-        }
-        if (cur < 0 && open(id, t1) < 0) {
-            dropped++;
-            return;
-        }
-        FrameRun& r = runs[cur];
-        uint32_t t = tick++;
-        FrameRec& f = recs[t & (kRecs - 1)];
-        bool held = later && to == from;
-        f.work_us = us_of(t1 - t0);
-        f.iv_us = f.post_us = 0;
-        f.label = (uint8_t)id;
-        f.run = (uint8_t)cur;
-        f.flags = (uint8_t)(flags | (held ? (int)kRecHeld : 0));
-        f.why = (uint8_t)((why & ~kWhyBegin50) < kWhys ? why : why & kWhyBegin50);
         r.n++;
         r.last_tick = t;
         r.period_us = period_us;
@@ -239,6 +254,70 @@ struct FrameRing {
             (path == 2 ? r.to_cpu : r.to_gpu)++;
         if (path)
             r.path = path;
+        if (flags & kRecCpu) {
+            r.cpuf++;
+            r.why[f.why & kWhyMask]++;
+        }
+        r.stale += (flags & kRecStale) != 0;
+        r.mixed += (flags & kRecMixed) != 0;
+        r.shift += (flags & kRecShift) != 0;
+        r.fault += (flags & kRecFault) != 0;
+        r.arrivemiss += misses;
+        r.leave_max = std::max(r.leave_max, leave_us);
+    }
+
+    FrameRun* motion_of(const Seq& e)
+    {
+        if (!e.mrun)
+            return nullptr;
+        FrameRun& m = runs[e.mrun - 1];
+        return m.state != kFree && m.gen == e.mgen ? &m : nullptr;
+    }
+
+    void frame(const char* k, int64_t t0, int64_t t1, uint32_t from, uint32_t to, bool later, uint32_t period_us,
+               uint8_t flags, uint8_t why, uint32_t misses = 0, uint32_t leave_us = 0, uint8_t motion = kMoveNone)
+    {
+        start();
+        int id = intern(k);
+        if (id < 0) {
+            dropped++;
+            return;
+        }
+        int mid = motion_id(k, motion);
+        if (cur >= 0 && (runs[cur].label != id || t1 - runs[cur].last_add >= kGapNs)) {
+            runs[cur].state = kEnded;
+            if (win)
+                win(win_ctx, cur, 1);
+            cur = -1;
+        }
+        if (mcur >= 0 && (runs[mcur].label != mid || t1 - runs[mcur].last_add >= kGapNs)) {
+            runs[mcur].state = kEnded;
+            mcur = -1;
+        }
+        if (cur < 0 && open(id, t1) < 0) {
+            dropped++;
+            return;
+        }
+        if (mid >= 0 && mcur < 0 && (mcur = slot(mid, t1)) >= 0) {
+            runs[mcur].base = (uint8_t)id;
+            runs[mcur].motion = motion;
+        }
+        FrameRun& r = runs[cur];
+        FrameRun* mv = mcur >= 0 ? &runs[mcur] : nullptr;
+        uint32_t t = tick++;
+        FrameRec& f = recs[t & (kRecs - 1)];
+        bool held = later && to == from;
+        uint8_t reason = (uint8_t)(why & ~kWhyBegin50);
+        f.work_us = us_of(t1 - t0);
+        f.iv_us = f.post_us = 0;
+        f.label = (uint8_t)id;
+        f.run = (uint8_t)cur;
+        f.flags = (uint8_t)(flags | (held ? (int)kRecHeld : 0));
+        f.why = (uint8_t)((reason < kWhys ? reason : 0) | (why & kWhyBegin50) |
+                          (mv ? (motion << kWhyMoveShift) & kWhyMoveMask : 0));
+        take(r, f, t, period_us, flags, held, misses, leave_us);
+        if (mv)
+            take(*mv, f, t, period_us, flags, held, misses, leave_us);
         if (held && !was_held) {
             wait_run = cur;
             wait_gen = r.gen;
@@ -247,29 +326,35 @@ struct FrameRing {
         if (f.why & kWhyBegin50) {
             bool kept = wait_run >= 0 && runs[wait_run].state != kFree && runs[wait_run].gen == wait_gen;
             (kept ? runs[wait_run] : r).begin50++;
+            if (mv)
+                mv->begin50++;
         }
-        if (flags & kRecCpu) {
-            r.cpuf++;
-            r.why[f.why & ~kWhyBegin50]++;
-        }
-        r.stale += (flags & kRecStale) != 0;
-        r.mixed += (flags & kRecMixed) != 0;
-        r.shift += (flags & kRecShift) != 0;
-        r.fault += (flags & kRecFault) != 0;
         if (!later) {
             f.flags |= kRecShown;
             w(r, f.work_us);
             if (r.last_end >= 0 && t1 - r.last_end < kGapNs)
                 interval(r, f, us_of(t1 - r.last_end));
             r.last_end = t1;
+            if (mv) {
+                w(*mv, f.work_us);
+                if (mv->last_end >= 0 && t1 - mv->last_end < kGapNs)
+                    late_of(*mv, us_of(t1 - mv->last_end));
+                mv->last_end = t1;
+            }
         } else if (!held) {
             Seq& m = map[map_at++ % kMap];
             if (m.seq && runs[m.run].state != kFree && runs[m.run].gen == m.gen && runs[m.run].pending)
                 runs[m.run].pending--;
-            m = Seq{to, t, r.gen, (uint8_t)cur};
+            if (FrameRun* o = m.seq ? motion_of(m) : nullptr; o && o->pending)
+                o->pending--;
+            m = Seq{to, t, r.gen, mv ? mv->gen : 0, (uint8_t)cur, (uint8_t)(mv ? mcur + 1 : 0)};
             r.pending++;
+            if (mv)
+                mv->pending++;
         }
         r.last_add = t1;
+        if (mv)
+            mv->last_add = t1;
     }
 
     void done(const PanDone& d)
@@ -281,6 +366,9 @@ struct FrameRing {
                 continue;
             Seq e = m;
             m = Seq{};
+            FrameRun* mv = motion_of(e);
+            if (mv && mv->pending)
+                mv->pending--;
             FrameRun& r = runs[e.run];
             if (r.state == kFree || r.gen != e.gen)
                 return;
@@ -294,11 +382,19 @@ struct FrameRing {
             if (d.gpu_ns >= 0) {
                 post = d.gpu_ns + (d.ready_ns >= 0 ? d.ready_ns : 0);
                 r.gpuf++;
+                if (mv)
+                    mv->gpuf++;
             }
 #endif
             f.post_us = us_of(post);
             f.flags |= kRecShown;
             w(r, (uint64_t)f.work_us + f.post_us);
+            if (mv) {
+                w(*mv, (uint64_t)f.work_us + f.post_us);
+                if (mv->last_end >= 0 && d.end_ns - mv->last_end < kGapNs)
+                    late_of(*mv, us_of(d.end_ns - mv->last_end));
+                mv->last_end = d.end_ns;
+            }
             if (r.last_end < 0) {
                 if (begin_ms >= 0 && begin_ms != begin_seen && !strcmp(names[r.label], begin_label)) {
                     r.begin_us = d.end_ns / 1000 - begin_ms * 1000;
@@ -332,12 +428,13 @@ struct FrameRing {
         if (b + 1 >= (uint32_t)FrameRun::kBins || tick - r.first_tick > kRecs)
             return p99(r.bins[m], count, max);
         uint32_t c[kBinUs] = {};
-        int slot = (int)(&r - runs);
+        bool move = r.motion != kMoveNone;
+        int slot = move ? -1 : (int)(&r - runs);
         for (uint32_t t = r.first_tick; t - r.first_tick <= r.last_tick - r.first_tick; t++) {
             const FrameRec& f = recs[t & (kRecs - 1)];
-            bool in = m == 0 || (m == 1 ? f.iv_us > 0 : (f.flags & kRecShown) != 0);
+            bool in = m == 0 || (m == 1 ? f.iv_us > 0 && !(move && t == r.first_tick) : (f.flags & kRecShown) != 0);
             uint32_t v = value(f, m);
-            if (f.run == slot && in && v / kBinUs == b)
+            if ((move || f.run == slot) && in && v / kBinUs == b)
                 c[v % kBinUs]++;
         }
         for (uint32_t i = 0; i < kBinUs; i++) {
@@ -410,8 +507,13 @@ struct FrameRing {
                 win(win_ctx, cur, 1);
             cur = -1;
         }
+        if (mcur >= 0 && now - runs[mcur].last_add >= kGapNs) {
+            runs[mcur].state = kEnded;
+            mcur = -1;
+        }
         for (int i = 0; i < kRuns; i++) {
             FrameRun& r = runs[i];
+            bool move = r.motion != kMoveNone;
             if (r.state != kEnded || (r.pending && now - r.last_add < kGapNs))
                 continue;
             char b[768];
@@ -420,11 +522,17 @@ struct FrameRing {
                 sink(b);
             else
                 log_info("%s\n", b);
-            if (win)
+            if (win && !move)
                 win(win_ctx, i, 2);
-            for (Seq& m : map)
-                if (m.seq && m.run == i && m.gen == r.gen)
+            for (Seq& m : map) {
+                if (m.seq && !move && m.run == i && m.gen == r.gen) {
+                    if (FrameRun* o = motion_of(m); o && o->pending)
+                        o->pending--;
                     m = Seq{};
+                } else if (m.seq && move && m.mrun == i + 1 && m.mgen == r.gen) {
+                    m.mrun = 0;
+                }
+            }
             r.state = kFree;
         }
     }

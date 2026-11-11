@@ -62,6 +62,13 @@ constexpr int kArtGetQuality = 85;
 
 using Backdrop = ImageT<X888, LiveL>;
 
+struct BdImage {
+    uint64_t key = 0;
+    uint32_t gen = 0;
+    std::shared_ptr<const Backdrop> x888;
+    std::shared_ptr<const Image> plain, folded;
+};
+
 struct ArtJpeg {
     std::vector<uint8_t> bytes;
     int side = 0;
@@ -247,18 +254,35 @@ struct BackdropDone {
     uint32_t crc = 0;
     bool ok = false;
     Backdrop img;
+    std::shared_ptr<Image> plain;
 };
 
 struct CoverAsk {
     uint64_t id = 0;
     int w = 0, h = 0;
     Image tile;
+    bool fold = false;
 };
 
 struct CoverDone {
     uint64_t id = 0;
     bool ok = false, held = false;
     Backdrop img;
+    std::shared_ptr<Image> plain, folded;
+};
+
+struct FoldAsk {
+    uint64_t id = 0, key = 0;
+    uint32_t crc = 0;
+    std::shared_ptr<const Backdrop> src;
+    Image tile;
+    long need = 0;
+};
+
+struct FoldDone {
+    uint64_t id = 0;
+    bool ok = false, held = false;
+    std::shared_ptr<Image> frame;
 };
 
 struct GroundAsk {
@@ -420,6 +444,16 @@ public:
     void cover(CoverAsk a);
     bool take_cover(CoverDone& out);
     uint32_t covers_built() const { return covers_built_.load(); }
+    void set_shade(const int* plain, const int* folded, uint32_t bg)
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        shade_ = plain;
+        fold_shade_ = folded;
+        shade_bg_ = bg;
+    }
+    void fold(FoldAsk a);
+    bool take_fold(FoldDone& out);
+    uint32_t folds_built() const { return folds_built_.load(); }
     void ground(GroundAsk a);
     bool take_ground(GroundDone& out);
     uint32_t grounds_built() const { return grounds_built_.load(); }
@@ -556,10 +590,12 @@ private:
         CutWhy why;
     };
     static bool render_cut(void* p);
-    Draw draw_backdrop(uint64_t key, bool first, Backdrop* img);
+    Draw draw_backdrop(uint64_t key, bool first, Backdrop* img, Image* rows = nullptr);
+    bool decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Image* rows, std::string* why);
     bool cover_room(const char* what, uint64_t id, long need);
-    bool tile_cover(const CoverAsk& a, Backdrop& out, size_t& peak);
+    bool tile_cover(const Image& t, int w, int h, Backdrop* x888, Image* plain, Image* folded, size_t& peak);
     void cover_job(CoverAsk& a);
+    void fold_job(FoldAsk& a);
     bool tile_ground(GroundAsk& a, std::shared_ptr<const Image>& out, size_t& peak);
     void ground_job(GroundAsk& a);
     enum class RowCode { Ok, None, Failed, Held, Cut };
@@ -652,6 +688,15 @@ private:
     uint64_t cover_want_ = 0;
     bool cover_pending_ = false;
     std::deque<CoverDone> cover_done_;
+    FoldAsk fold_ask_;
+    uint64_t fold_want_ = 0;
+    bool fold_pending_ = false;
+    std::deque<FoldDone> fold_done_;
+    std::atomic<uint32_t> folds_built_{0};
+    const int* shade_ = nullptr;
+    const int* fold_shade_ = nullptr;
+    const int* row_shade_ = nullptr;
+    uint32_t shade_bg_ = 0, row_bg_ = 0;
     std::function<bool(long&, long&)> cover_mem_;
     long cover_gate_kb_ = board::kMem.gate_total_kb;
     std::atomic<uint32_t> covers_built_{0};

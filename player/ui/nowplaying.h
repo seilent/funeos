@@ -149,7 +149,24 @@ public:
               const std::vector<std::string>& next, std::vector<WarmText>& out) const;
     void warm_shown(std::vector<WarmText>& out) const;
     static void warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmText>& out);
-    void set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now, bool cut = false, int64_t at = -1);
+    void set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cut = false, int64_t at = -1);
+    void set_folded(const BdImage* of, std::shared_ptr<const Image> f)
+    {
+        if (!bd_ || bd_.get() != of || bd_->folded == f || !bd_->plain ||
+            (f && (f->w != bd_->plain->w || f->h != bd_->plain->h)))
+            return;
+        bd_->folded = std::move(f);
+        bd_->gen++;
+        dirty_ = true;
+    }
+    void drop_folded()
+    {
+        if (!bd_ || !bd_->folded)
+            return;
+        bd_->folded.reset();
+        bd_->gen++;
+        dirty_ = true;
+    }
     void backdrop_from(int64_t at)
     {
         if (bd_ || bd_old_)

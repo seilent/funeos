@@ -964,6 +964,30 @@ struct GroundSink {
     }
 };
 
+struct FanSink {
+    PixSink to[3];
+    int n = 0;
+
+    static void put(void* p, int y, const JSAMPLE* rgb)
+    {
+        FanSink& s = *(FanSink*)p;
+        for (int i = 0; i < s.n; i++)
+            s.to[i].put(s.to[i].ctx, y, rgb);
+    }
+};
+
+void shade_frame(const Backdrop& s, Image& out, const int* shade, uint32_t bg)
+{
+    out.w = s.w;
+    out.h = s.h;
+    out.mem.resize((size_t)s.w * s.h);
+    for (int y = 0; y < s.h; y++) {
+        int a = shade[y];
+        for (int x = 0; x < s.w; x++)
+            out.mem[out.index(x, y)] = LiveF::pack(blend_px(s.mem[s.index(x, y)], bg, a));
+    }
+}
+
 void enc_start(jpeg_compress_struct& e, JDst& dst, std::vector<uint8_t>& out, int w, int h, int quality)
 {
     jpeg_create_compress(&e);
@@ -1356,6 +1380,39 @@ ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena
 
 template ArtStatus decode_backdrop(const uint8_t*, size_t, int, int, Arena&, ImageT<X888, Rot>&, std::string*);
 template ArtStatus decode_backdrop(const uint8_t*, size_t, int, int, Arena&, ImageT<X888, Rows>&, std::string*);
+
+bool ArtService::decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Image* rows, std::string* why)
+{
+    if (!rows)
+        return decode_backdrop(b.data(), b.size(), bd_w_, bd_h_, arena_, *img, why) == ArtStatus::Ok;
+    const int* shade = row_shade_;
+    uint32_t bg = row_bg_;
+    if (!shade)
+        return false;
+    Stream s{-1, 0, b.size(), 0, b.data()};
+    int w = bd_w_;
+    rows->w = w;
+    rows->h = bd_h_;
+    rows->mem.assign((size_t)w * bd_h_, 0);
+    arena_.bind();
+    JRows r = jpeg_rows(
+        s, w, bd_h_,
+        [&](int y, const uint32_t* px) {
+            int a = shade[y];
+            for (int x = 0; x < w; x++)
+                rows->mem[rows->index(x, y)] = LiveF::pack(blend_px(px[x], bg, a));
+            return true;
+        },
+        why);
+    Arena::unbind();
+    arena_.reset();
+    if (r == JRows::Ok)
+        return true;
+    if (r == JRows::Misfit && why)
+        *why = "not a baseline " + std::to_string(w) + "x" + std::to_string(bd_h_) + " image";
+    *rows = Image{};
+    return false;
+}
 
 uint64_t art_id(const std::string& path, uint32_t off) { return hash64(path + "|" + std::to_string(off)); }
 
@@ -3428,7 +3485,7 @@ bool ArtService::render_cut(void* p)
     return false;
 }
 
-ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* img)
+ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* img, Image* rows)
 {
     cut_why_ = CutWhy::None;
     rendered_ = false;
@@ -3473,12 +3530,12 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
         bool fast = got > 0 && jpeg_frame(b.data(), (size_t)got, fw, fh) && fw == bd_w_ && fh == bd_h_;
         if (fast) {
             ::close(fd);
-            if (!img)
+            if (!img && !rows)
                 return Draw::Ok;
             if ((size_t)got != (size_t)st.st_size && !read_file(path, b, std::max<size_t>(kArtArena, max_bytes_)))
                 return Draw::None;
             bd_decoded_++;
-            if (decode_backdrop(b.data(), b.size(), bd_w_, bd_h_, arena_, *img, &why) == ArtStatus::Ok)
+            if (decode_bd(b, img, rows, &why))
                 return Draw::Ok;
             if (failed("not decoded"))
                 continue;
@@ -3488,11 +3545,11 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
         auto same = [&](const ArtistEntry& m) {
             return m.key == dr.key && m.crc == dr.crc && m.fx == dr.fx && m.fy == dr.fy;
         };
-        if (!img && access(rp.c_str(), F_OK) == 0) {
+        if (!img && !rows && access(rp.c_str(), F_OK) == 0) {
             ::close(fd);
             return Draw::Ok;
         }
-        if (img) {
+        if (img || rows) {
             std::vector<uint8_t> rb;
             bool have = read_file(rp, rb, kArtArena);
             if (!have && same(bd_mem_e_) && !bd_mem_.empty()) {
@@ -3501,7 +3558,7 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
             }
             if (have) {
                 bd_decoded_++;
-                if (decode_backdrop(rb.data(), rb.size(), bd_w_, bd_h_, arena_, *img, &why) == ArtStatus::Ok) {
+                if (decode_bd(rb, img, rows, &why)) {
                     ::close(fd);
                     return Draw::Ok;
                 }
@@ -3530,10 +3587,10 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
             bd_mem_e_ = dr;
             bd_mem_ = out;
         }
-        if (!img)
+        if (!img && !rows)
             return Draw::Ok;
         bd_decoded_++;
-        if (decode_backdrop(out.data(), out.size(), bd_w_, bd_h_, arena_, *img, &why) == ArtStatus::Ok)
+        if (decode_bd(out, img, rows, &why))
             return Draw::Ok;
         if (!failed("not decoded"))
             return Draw::None;
@@ -3574,9 +3631,23 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
     d.crc = crc;
     int64_t t0 = timing_ns();
     if (artists_ && key) {
+        const int* shade;
+        uint32_t bg;
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            shade = shade_;
+            bg = shade_bg_;
+        }
+        bool rows = board::kBackdropRows && shade;
+        std::shared_ptr<Image> plain = shade ? std::make_shared<Image>() : nullptr;
         size_t px = (size_t)bd_w_ * bd_h_;
         fly_bytes_ = (rows ? 0 : px * sizeof(X888::T)) + (plain ? px * sizeof(Pix) : 0);
-        Draw r = draw_backdrop(key, true, &d.img);
+        row_shade_ = shade;
+        row_bg_ = bg;
+        Draw r = draw_backdrop(key, true, rows ? nullptr : &d.img, rows ? plain.get() : nullptr);
+        row_shade_ = nullptr;
+        if (r == Draw::Ok && plain && !rows)
+            shade_frame(d.img, *plain, shade, bg);
         fly_bytes_ = 0;
         if (r == Draw::Cut) {
             std::lock_guard<std::mutex> l(mu_);
@@ -3587,7 +3658,9 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
             return;
         }
         d.ok = r == Draw::Ok;
-        if (!d.ok)
+        if (d.ok)
+            d.plain = std::move(plain);
+        else
             d.img = Backdrop{};
     }
     if (d.ok)
@@ -3623,6 +3696,8 @@ void ArtService::done_parts(std::vector<std::pair<const void*, size_t>>& out)
     for (const GroundDone& d : ground_done_)
         if (d.frame)
             out.push_back({d.frame->mem.data(), d.frame->mem.size() * sizeof(Pix)});
+    for (const FoldDone& d : fold_done_)
+        frame(d.frame);
 }
 
 size_t ArtService::done_bytes(const void* skip)
@@ -3638,6 +3713,8 @@ size_t ArtService::done_bytes(const void* skip)
         n += d.img.mem.size() * sizeof(X888::T) + frame(d.plain) + frame(d.folded);
     for (const GroundDone& d : ground_done_)
         n += d.frame ? d.frame->mem.size() * sizeof(Pix) : 0;
+    for (const FoldDone& d : fold_done_)
+        n += frame(d.frame);
     return n;
 }
 
@@ -3654,7 +3731,9 @@ bool ArtService::take_backdrop(BackdropDone& out)
 long cover_need_kb(int w, int h)
 {
     uint64_t px = (uint64_t)w * h;
-    return (long)(256 + ((px * 4 + px) >> 10));
+    if constexpr (board::kBackdropRows)
+        return (long)(256 + ((px * 2 * sizeof(Pix) + px) >> 10));
+    return (long)(256 + ((px * 4 + px * sizeof(Pix) + px) >> 10));
 }
 
 long ground_need_kb(int w, int h, bool frame)
@@ -3736,16 +3815,41 @@ bool ArtService::cover_room(const char* what, uint64_t id, long need)
     return ok;
 }
 
-bool ArtService::tile_cover(const CoverAsk& a, Backdrop& out, size_t& peak)
+bool ArtService::tile_cover(const Image& t, int w, int h, Backdrop* x888, Image* plain, Image* folded, size_t& peak)
 {
-    const Image& t = a.tile;
-    if (t.w <= 0 || t.h <= 0 || t.mem.size() != (size_t)t.w * t.h || a.w < 4 || a.h < 4 || !arena_ready())
+    if (t.w <= 0 || t.h <= 0 || t.mem.size() != (size_t)t.w * t.h || w < 4 || h < 4 || !arena_ready())
         return false;
-    out.w = a.w;
-    out.h = a.h;
-    PixSink sink{put_backdrop, &out};
+    const int* shade;
+    const int* fold;
+    uint32_t bg;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        shade = shade_;
+        fold = fold_shade_;
+        bg = shade_bg_;
+    }
+    if ((plain && !shade) || (folded && !fold))
+        return false;
+    GroundSink gp{plain, shade, bg}, gf{folded, fold, bg};
+    FanSink fan;
+    if (x888) {
+        x888->w = w;
+        x888->h = h;
+        fan.to[fan.n++] = PixSink{put_backdrop, x888};
+    }
+    if (plain) {
+        plain->w = w;
+        plain->h = h;
+        fan.to[fan.n++] = PixSink{GroundSink::put, &gp};
+    }
+    if (folded) {
+        folded->w = w;
+        folded->h = h;
+        fan.to[fan.n++] = PixSink{GroundSink::put, &gf};
+    }
+    PixSink sink{FanSink::put, &fan};
     bool ok = build_blur(
-        arena_, [&](int x, int y) { return LiveF::unpack(t.at(x, y)) & 0xFFFFFF; }, t.w, t.h, a.w, a.h, [] {}, sink);
+        arena_, [&](int x, int y) { return LiveF::unpack(t.at(x, y)) & 0xFFFFFF; }, t.w, t.h, w, h, [] {}, sink);
     peak = arena_.peak();
     arena_.reset();
     return ok;
@@ -3760,9 +3864,22 @@ void ArtService::cover_job(CoverAsk& a)
     CoverDone d;
     d.id = a.id;
     d.held = !cover_room("cover", a.id, cover_need_kb(a.w, a.h));
-    d.ok = !d.held && tile_cover(a, d.img, peak);
-    if (!d.ok)
+    bool shaded, fold;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        shaded = shade_ != nullptr;
+        fold = shaded && a.fold && fold_shade_;
+    }
+    bool keep = !board::kBackdropRows || !shaded;
+    std::shared_ptr<Image> plain = shaded ? std::make_shared<Image>() : nullptr;
+    std::shared_ptr<Image> folded = fold ? std::make_shared<Image>() : nullptr;
+    d.ok = !d.held && tile_cover(a.tile, a.w, a.h, keep ? &d.img : nullptr, plain.get(), folded.get(), peak);
+    if (d.ok) {
+        d.plain = std::move(plain);
+        d.folded = std::move(folded);
+    } else {
         d.img = Backdrop{};
+    }
     if (t0 && d.ok)
         log_info("funeos: cover %016llx built in %.1f ms, arena peak %zu KiB\n", (unsigned long long)a.id,
                  ms(mono_ns() - t0), peak >> 10);
@@ -3867,6 +3984,97 @@ void ArtService::ground_job(GroundAsk& a)
         grounds_built_++;
     if (ground_want_ == a.id)
         ground_done_.push_back(std::move(d));
+}
+
+void ArtService::fold(FoldAsk a)
+{
+    if (sync_) {
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            fold_want_ = a.id;
+            fold_done_.clear();
+        }
+        if (a.id)
+            fold_job(a);
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (a.id)
+            visible_locked();
+        fold_want_ = a.id;
+        fold_pending_ = a.id != 0;
+        fold_ask_ = a.id ? std::move(a) : FoldAsk{};
+        fold_done_.clear();
+    }
+    cv_.notify_one();
+}
+
+bool ArtService::take_fold(FoldDone& out)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (fold_done_.empty())
+        return false;
+    out = std::move(fold_done_.back());
+    fold_done_.clear();
+    return true;
+}
+
+void ArtService::fold_job(FoldAsk& a)
+{
+    int64_t t0 = timing_ns();
+    const int* fold;
+    uint32_t bg;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        fold = fold_shade_;
+        bg = shade_bg_;
+    }
+    FoldDone d;
+    d.id = a.id;
+    d.held = !cover_room("fold", a.id, a.need);
+    if (!d.held && fold && arena_ready()) {
+        auto f = std::make_shared<Image>();
+        size_t peak = 0;
+        fly_bytes_ = (size_t)bd_w_ * bd_h_ * sizeof(Pix);
+        if (a.src) {
+            d.ok = a.src->mem.size() == (size_t)a.src->w * a.src->h;
+            if (d.ok)
+                shade_frame(*a.src, *f, fold, bg);
+        } else if (!a.tile.mem.empty()) {
+            d.ok = tile_cover(a.tile, kPortraitW, kPortraitH, nullptr, nullptr, f.get(), peak);
+        } else if (a.key) {
+            int w = bd_w_;
+            f->w = w;
+            f->h = bd_h_;
+            f->mem.assign((size_t)w * bd_h_, 0);
+            size_t heap = 0;
+            RowCode r = photo_rows(
+                a.key, a.crc,
+                [&](int y, const uint32_t* px) {
+                    int k = fold[y];
+                    for (int x = 0; x < w; x++)
+                        f->mem[f->index(x, y)] = LiveF::pack(blend_px(px[x], bg, k));
+                    return true;
+                },
+                false, heap);
+            peak = arena_.peak();
+            arena_.reset();
+            d.ok = r == RowCode::Ok;
+        }
+        fly_bytes_ = 0;
+        if (d.ok)
+            d.frame = std::move(f);
+        if (t0 && d.ok)
+            log_info("funeos: fold %016llx built in %.1f ms, arena peak %zu KiB\n", (unsigned long long)a.id,
+                     ms(mono_ns() - t0), peak >> 10);
+    }
+    a.src.reset();
+    std::lock_guard<std::mutex> l(mu_);
+    if (d.ok)
+        folds_built_++;
+    if (fold_want_ == a.id)
+        fold_done_.push_back(std::move(d));
 }
 
 long lay_need_kb() { return 96; }
@@ -4882,6 +5090,7 @@ void ArtService::run()
         CoverAsk ca;
         GroundAsk ga;
         LayAsk la;
+        FoldAsk fa;
         bool sweep = false;
         uint64_t bk = 0, rk = 0;
         uint32_t bc = 0;
@@ -5061,6 +5270,11 @@ void ArtService::run()
                 ground_ask_ = GroundAsk{};
                 ground_pending_ = false;
                 task = 14;
+            } else if (dec && fold_pending_ && !tiles && reads_.empty()) {
+                fa = std::move(fold_ask_);
+                fold_ask_ = FoldAsk{};
+                fold_pending_ = false;
+                task = 16;
             } else if (bd_keep_ && !tiles) {
                 bk = bd_keep_;
                 bd_keep_ = 0;
@@ -5214,6 +5428,8 @@ void ArtService::run()
             cover_job(ca);
         } else if (task == 14) {
             ground_job(ga);
+        } else if (task == 16) {
+            fold_job(fa);
         } else if (task == 15) {
             lay_job(la);
         } else if (task == 8) {

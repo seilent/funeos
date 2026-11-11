@@ -7445,12 +7445,15 @@ void App::t16_backdrop(int64_t now)
     np_.draw_backdrop(b, now, kScreen);
     t16_bd_ = true;
     t16_bd_img_ = np_.backdrop_image();
+    t16_bd_img_gen_ = t16_bd_img_ ? t16_bd_img_->gen : 0;
     t16_bd_gen_ = layer1_gen_;
 }
 
 bool App::t16_bd_live() const
 {
-    return t16_bd_ && t16_bd_gen_ == layer1_gen_ && (t16_at_ < 0 || t16_bd_img_ == np_.backdrop_image());
+    const BdImage* b = np_.backdrop_image();
+    return t16_bd_ && t16_bd_gen_ == layer1_gen_ &&
+           (t16_at_ < 0 || (t16_bd_img_ == b && (!b || t16_bd_img_gen_ == b->gen)));
 }
 
 void App::np_out_prep(int64_t now)
@@ -8530,7 +8533,8 @@ void App::ground_tick(int64_t now, bool show)
         } else {
             GroundAsk a;
             a.id = id;
-            a.src = board::kSaverGroundCut ? nullptr : np_.backdrop_ref();
+            std::shared_ptr<const BdImage> b = np_.backdrop_ref();
+            a.src = board::kBackdropRows || !b ? nullptr : b->x888;
             a.shade = NowPlaying::backdrop_shade();
             a.bg = tok::color_bg;
             a.need = need;
@@ -8609,7 +8613,7 @@ void App::saver_ground_feed(bool show)
 
 bool App::ground_current() const
 {
-    const std::shared_ptr<const Backdrop>& b = np_.backdrop_ref();
+    std::shared_ptr<const BdImage> b = np_.backdrop_ref();
     if (!b || bd_hold_ || !player_ || bd_track_ != player_->track())
         return false;
     if (b == cover_img_)
@@ -17017,7 +17021,8 @@ void App::tick_at(int64_t now)
                 bool latch = prefs().saver_blur && saver_.laid_frame() && ground_current() &&
                              lay_key_ != shown_photo() && (copy_dst_ || !qp_loan_ || qp_loan_.use_count() == 1);
                 if (latch && !copy_dst_ && copy_band_ < 0 && (!bd_src_ || !bd_src_->lay_busy(qp_loan_.get()))) {
-                    copy_bd_ = np_.backdrop_ref();
+                    std::shared_ptr<const BdImage> b = np_.backdrop_ref();
+                    copy_bd_ = b ? b->plain : nullptr;
                     copy_key_ = shown_photo();
                     copy_dst_ = loan_new();
                     copy_band_ = 0;
@@ -17490,7 +17495,15 @@ void App::backdrop_tick(int64_t now)
             cut = true;
         }
         bool next = at >= 0 && !waking;
-        np_.set_backdrop(d.ok ? std::make_shared<const Backdrop>(std::move(d.img)) : nullptr, now, cut, cut ? -1 : at);
+        std::shared_ptr<BdImage> img;
+        if (d.ok && d.plain) {
+            img = std::make_shared<BdImage>();
+            img->key = id;
+            img->plain = std::move(d.plain);
+            if (!d.img.mem.empty())
+                img->x888 = std::make_shared<const Backdrop>(std::move(d.img));
+        }
+        np_.set_backdrop(std::move(img), now, cut, cut ? -1 : at);
         if (next && !cut)
             np_.backdrop_from(at);
     }

@@ -2812,7 +2812,8 @@ private:
     uint64_t t16_prep_key_ = 0;
     uint32_t t16_layers_ = 0, saver_us0_ = 0, saver_sync0_ = 0, saver_tsync0_ = 0, saver_late0_ = 0;
     uint32_t saver_held0_ = 0, t16_bd_gen_ = 0, layer1_gen_ = 0;
-    const Backdrop* t16_bd_img_ = nullptr;
+    const BdImage* t16_bd_img_ = nullptr;
+    uint32_t t16_bd_img_gen_ = 0;
     bool t16_bd_ = false, t16_photo_ = false, np_restart_ = false, np_out_kept_ = false;
     uint32_t saver_shows_ = 1;
     int64_t np_src_at_ = -1, behind_sec_ = -1;

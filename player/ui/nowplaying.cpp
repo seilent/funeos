@@ -1032,19 +1032,7 @@ void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
         return;
     uint32_t bg = tok::color_bg;
     int k = b.dim;
-    if (b.a < 256 && bd_ && b.old_a > 0 && !bd_old_ && handed_) {
-        Rect keep = c.clip();
-        c.set_clip(clip);
-        int h = handed_from_ >= 0 || handed_out_ >= 0 ? b.hand : 256;
-        if (h < 256)
-            c.fill(clip, bg);
-        c.blit(*handed_, 0, 0, h);
-        if (b.a > 0)
-            backdrop_layer(c, *bd_, clip, b.a);
-        if (k > 0)
-            c.blend(clip, bg, k);
-        c.set_clip(keep);
-    } else if (b.a >= 256 && bd_) {
+    if (b.a >= 256 && bd_ && bd_->plain && bd_->x888 && k > 0 && !(bd_->folded && k == rest_dim())) {
         bd_new_.reset();
         if (k > 0) {
             int shade[kPortraitH];
@@ -1094,7 +1082,7 @@ void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip)
     bd_drawn_ = b;
 }
 
-void NowPlaying::set_backdrop(std::shared_ptr<const fd::Backdrop> img, int64_t now, bool cut, int64_t at)
+void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cut, int64_t at)
 {
     Scope scope(Fit::Kept, "np");
     if (img == bd_)

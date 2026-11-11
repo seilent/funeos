@@ -540,6 +540,7 @@ private:
     void publish_entry(uint64_t key);
     void time_job(Timing& t, int64_t start, std::initializer_list<int64_t> parts);
     void log_timing(int64_t now, bool all);
+    void walk_line(bool done, size_t walked, size_t dirs);
 
     std::string root_, data_, card_root_, card_dir_, card_id_;
     uint32_t card_free_ = 0, card_total_ = 0;
@@ -642,7 +643,7 @@ private:
     bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false, prune_due_ = false;
     bool gone_ = false, clear_ = false, rerun_ = false, dir_pending_ = false, incomplete_logged_ = false;
     bool walk_rush_ = false, writable_ = true, screen_ = true;
-    int64_t work_ns_ = 0;
+    int64_t work_ns_ = 0, walk_t0_ = 0;
     std::string want_dir_;
     std::atomic<uint32_t> gen_{0}, ack_{0};
     std::atomic<pid_t> tid_{0};

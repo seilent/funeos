@@ -131,6 +131,9 @@ public:
     Rebuild walk_end(const std::atomic<bool>* stop);
     void walk_stop();
     bool walking() const { return walking_; }
+    size_t walk_at() const { return walk_at_; }
+    size_t walk_dirs() const { return walk_names_.size(); }
+    bool walk_kept() const { return walk_kept_; }
     bool trusted() const { return trusted_ && src_trusted_; }
     bool drop(uint64_t key);
     void touch(uint64_t key, int64_t now_s);
@@ -195,6 +198,7 @@ private:
     bool lib_known_ = false;
     bool origins_dirty_ = false, origins_failed_ = false;
     bool index_dirty_ = false, index_failed_ = false, walking_ = false, walk_cut_ = false, trusted_ = false;
+    bool walk_kept_ = false;
     std::vector<std::string> walk_names_;
     size_t walk_at_ = 0;
     std::vector<ArtistEntry> found_;

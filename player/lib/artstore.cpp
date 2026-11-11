@@ -767,10 +767,13 @@ Rebuild ArtistStore::walk_end(const std::atomic<bool>* stop)
         return same(a, b) && a.fx == b.fx && a.fy == b.fy && a.art_crc == b.art_crc && a.art_size == b.art_size &&
                a.aside == b.aside;
     };
-    if (!std::equal(found.begin(), found.end(), entries_.begin(), entries_.end(), same))
+    bool same_art = std::equal(found.begin(), found.end(), entries_.begin(), entries_.end(), same);
+    bool same_srcs = std::equal(src.begin(), src.end(), sources_.begin(), sources_.end(), same_src);
+    if (!same_art)
         index_dirty_ = true;
-    if (!std::equal(src.begin(), src.end(), sources_.begin(), sources_.end(), same_src))
+    if (!same_srcs)
         src_dirty_ = true;
+    walk_kept_ = same_art && same_srcs;
     entries_.swap(found);
     sources_.swap(src);
     trusted_ = src_trusted_ = true;

@@ -4348,6 +4348,13 @@ void ArtService::log_timing(int64_t now, bool all)
     flush(fails_, "failed", kHit, 1);
 }
 
+void ArtService::walk_line(bool done, size_t walked, size_t dirs)
+{
+    log_info("funeos: art walk %s: %zu images, %zu sources, %zu of %zu buckets in %lld ms, index %s\n",
+             done ? "done" : "cut", store_.entries().size(), store_.sources().size(), walked, dirs,
+             (long long)((mono_ns() - walk_t0_) / 1000000), done && !store_.walk_kept() ? "written" : "kept");
+}
+
 void ArtService::run()
 {
     tid_ = self_tid();
@@ -4475,6 +4482,8 @@ void ArtService::run()
                         store_.flush_index();
                     }
                     cut = store_.walking();
+                    if (cut)
+                        walk_line(false, store_.walk_at(), store_.walk_dirs());
                     store_.walk_stop();
                     store_.close();
                 }
@@ -4627,6 +4636,7 @@ void ArtService::run()
             mark = mono_ns();
         if (task == 1) {
             work_ns_ = 0;
+            walk_t0_ = mono_ns();
             if (clear) {
                 bool had = !store_.entries().empty();
                 store_.clear();
@@ -4634,6 +4644,7 @@ void ArtService::run()
                     publish_keys();
             }
             if (!store_.start_walk(&holding_)) {
+                walk_line(false, 0, store_.walk_dirs());
                 store_.walk_stop();
                 std::lock_guard<std::mutex> l(mu_);
                 if (!held_ && !quit_)
@@ -4645,7 +4656,10 @@ void ArtService::run()
             work_ns_ = 0;
             if (store_.walk_step(&holding_, &opts_))
                 continue;
+            size_t walked = store_.walk_at(), dirs = store_.walk_dirs();
             Rebuild r = store_.walk_end(&holding_);
+            if (r != Rebuild::Incomplete)
+                walk_line(r == Rebuild::Complete, walked, dirs);
             {
                 std::lock_guard<std::mutex> l(mu_);
                 walk_rush_ = false;

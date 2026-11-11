@@ -57,6 +57,14 @@ inline uint16_t blend565(uint16_t d, uint16_t s, int a)
     return (uint16_t)(r << 11 | g << 5 | b);
 }
 
+constexpr uint32_t lanes565(uint16_t p) { return (uint32_t)(p & 0xF800) << 5 | (p & 31); }
+
+inline uint16_t blend565_lanes(uint16_t d, uint32_t vrb, uint32_t vg, uint32_t a)
+{
+    uint32_t rb = (vrb - lanes565(d)) * a + 16512u * 0x10001u, g = (vg - (d >> 5 & 63)) * a + 16512u;
+    return (uint16_t)(d + ((rb >> 24) << 11) + ((g >> 8) << 5) + (rb >> 8 & 255) - 133184u);
+}
+
 constexpr int alpha5(int a256) { return a256 >= 256 ? 32 : a256 <= 0 ? 0 : (a256 + 4) >> 3; }
 
 inline uint16_t lerp565(uint16_t d, uint16_t s, int a5)

@@ -147,7 +147,8 @@ public:
     void blit(const ImageT<F, L>& img, int x, int y, int a256 = 256);
     void blit_cov(const ImageT<F, L>& img, const uint8_t* cov, int x, int y, int a256);
     void blit_edges(const ImageT<F, L>& img, const uint8_t* edge, bool rows, int x, int y, int a256);
-    void coverage(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a256);
+    void coverage(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a256,
+                  const uint32_t* aa_of = nullptr);
     void spans(const uint8_t* rows, int h, int x, int y, uint32_t rgb, int a256);
     void coverage_turn(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a256);
     void fill_aa(Rect64 r, uint32_t rgb, int a256);

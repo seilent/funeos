@@ -186,7 +186,7 @@ template <class F, class L> void CanvasT<F, L>::blit(const ImageT<F, L>& img, in
 }
 
 template <class F, class L>
-void CanvasT<F, L>::coverage(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a)
+void CanvasT<F, L>::coverage(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a, const uint32_t* aa_of)
 {
     Rect pr = Rect{x, y, x + w, y + h}.intersect(clip_);
     if (pr.empty() || a <= 0)
@@ -213,6 +213,29 @@ void CanvasT<F, L>::coverage(const uint8_t* cov, int w, int h, int x, int y, uin
         });
     } else {
         int n = pr.x1 - pr.x0;
+        if constexpr (std::is_same_v<F, R565>) {
+            if (!mask_) {
+                uint32_t vrb = lanes565(v), vg = v >> 5 & 63;
+                auto rows = [&](auto aa_at) {
+                    for (int py = pr.y0; py < pr.y1; py++) {
+                        const uint8_t* s = cov + (size_t)(py - y) * w + (pr.x0 - x);
+                        T* d = s_.row(py) + pr.x0;
+                        for (int i = 0; i < n; i++) {
+                            int c = s[i];
+                            if (!c)
+                                continue;
+                            uint32_t aa = aa_at(c);
+                            d[i] = aa >= 256 ? v : blend565_lanes(d[i], vrb, vg, aa);
+                        }
+                    }
+                };
+                if (aa_of)
+                    rows([aa_of](int c) { return aa_of[c]; });
+                else
+                    rows([a](int c) { return (uint32_t)((c + 1) * a >> 8); });
+                return;
+            }
+        }
         glyph_mask(a, [&](auto store) {
             for (int py = pr.y0; py < pr.y1; py++) {
                 const uint8_t* s = cov + (size_t)(py - y) * w + (pr.x0 - x);

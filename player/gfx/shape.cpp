@@ -402,6 +402,13 @@ bool Fonts::blend_puts(Canvas& c, uint32_t rgb, int a)
         c.coverage(mask_.data(), u.x1 - u.x0, u.y1 - u.y0, u.x0, u.y0, rgb, a);
         return all;
     }
+    uint32_t aa_of[256];
+    const uint32_t* tab = nullptr;
+    if (std::is_same_v<LiveF, R565> && std::is_same_v<LiveL, Rows> && !c.mask()) {
+        for (int v = 0; v < 256; v++)
+            aa_of[v] = (uint32_t)((v + 1) * a >> 8);
+        tab = aa_of;
+    }
     auto box = [&](size_t k) {
         const Put& p = run_puts_[k];
         const Glyph* g = run_glyphs_[k];
@@ -448,7 +455,7 @@ bool Fonts::blend_puts(Canvas& c, uint32_t rgb, int a)
         if (!joined[k]) {
             straight_++;
             prof::Scope pb(prof::GlyphBlend);
-            c.coverage(g->rot.data(), g->w, g->h, run_puts_[k].x, run_puts_[k].y, rgb, a);
+            c.coverage(g->rot.data(), g->w, g->h, run_puts_[k].x, run_puts_[k].y, rgb, a, tab);
             continue;
         }
         prof::Scope pu(prof::GlyphUnion);
@@ -476,7 +483,7 @@ bool Fonts::blend_puts(Canvas& c, uint32_t rgb, int a)
             }
         }
         prof::Scope pb(prof::GlyphBlend);
-        c.coverage(mask_.data(), s.x1 - s.x0, s.y1 - s.y0, s.x0, s.y0, rgb, a);
+        c.coverage(mask_.data(), mw, s.y1 - s.y0, s.x0, s.y0, rgb, a, tab);
     }
     return all;
 }

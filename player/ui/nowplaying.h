@@ -314,7 +314,7 @@ public:
         plain_scroll_.end_drag();
         seek_dirty_ = seek_dirty_ || seeking_;
         seeking_ = false;
-        if (drag_.live || slide_busy())
+        if (drag_.live || drag_.d != 0 || slide_busy())
             dirty_ = true;
         if (drag_.target != kNone)
             drag_.touch = drag_.armed = drag_.live = drag_.locked = false;
@@ -514,7 +514,7 @@ private:
     };
     struct Slide {
         bool touch = false, armed = false, locked = false, live = false, up = false, cut = false;
-        fx lock = 0, d = 0, from = 0;
+        fx d = 0, from = 0;
         uint32_t start = kNone, next = kNone, prev = kNone, target = kNone;
         int dir = 0;
         int64_t up_at = -1, land_at = -1, landed_at = -1, shown_at = -1, cap = 0;
@@ -542,7 +542,7 @@ private:
     }
     fx title_bottom() const { return next_base(std::max(next_lines() - 1, 0)); }
     void note_next();
-    void slide_lock(fx x);
+    void slide_lock();
     void slide_step(int64_t now);
     void draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown);
     int art_in(int64_t now);

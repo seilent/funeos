@@ -245,7 +245,7 @@ void NowPlaying::track_changed(int64_t now)
     if (drag_.target != kNone)
         drag_ = Slide{};
     if (drag_.armed && n.track != drag_.start) {
-        if (drag_.live) {
+        if (drag_.live || drag_.d != 0) {
             drag_.up = true;
             drag_.up_at = drag_.land_at = now;
             drag_.from = drag_.d;
@@ -271,11 +271,9 @@ void NowPlaying::rows_changed()
     }
 }
 
-void NowPlaying::slide_lock(fx x)
+void NowPlaying::slide_lock()
 {
     drag_.live = drag_.locked = true;
-    drag_.lock = x;
-    drag_.d = 0;
     drag_.next = player_->next_track();
     drag_.prev = player_->prev_target();
     int side = std_px(kLay.art);
@@ -320,7 +318,7 @@ fx NowPlaying::slide_offset(int64_t now) const
                    ? 0
                    : fx_mul(drag_.from,
                             kOne - curve(Curve::ExpOut6, progress(now - drag_.land_at, ms(tok::motion_npSlideLand))));
-    return drag_.live || drag_.up ? drag_.d : 0;
+    return drag_.armed || drag_.up ? drag_.d : 0;
 }
 
 bool NowPlaying::slide_held(int64_t now) const
@@ -2100,7 +2098,7 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
             drag_.touch = drag_.armed = drag_.live = drag_.locked = false;
             dirty_ = true;
         } else {
-            if (drag_.live || slide_busy())
+            if (drag_.live || drag_.d != 0 || slide_busy())
                 dirty_ = true;
             drag_ = Slide{};
         }
@@ -2122,6 +2120,10 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
                                     e.y < canvas_h() - std_u(tok::gesture_bottom);
         if (!pending)
             drag_.start = drag_.armed ? shown_.track : kNone;
+        if (drag_.armed) {
+            drag_.next = player_->next_track();
+            drag_.prev = player_->prev_target();
+        }
         press_down(e.x, e.y, now);
         if (title_pressed()) {
             title_glow_.down(0, now);
@@ -2137,18 +2139,25 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
     case Ev::TouchMove:
         if (touch_down_ && !touch_tap(touch_x_, touch_y_, e.x, e.y))
             release_presses(false, now);
+        if (drag_.armed) {
+            fx d = std::clamp<fx>(e.x - touch_x_, -tok::canvasW, tok::canvasW);
+            if (d != drag_.d)
+                dirty_ = true;
+            drag_.d = d;
+        }
         if (drag_.armed && !drag_.live) {
             int64_t dx = e.x - touch_x_, dy = e.y - touch_y_, slop = std_u(tok::touchSlop);
             if (dx * dx + dy * dy > slop * slop) {
-                if (axis_of(dx, dy) == Axis::Horizontal)
-                    slide_lock(e.x);
-                else
+                if (axis_of(dx, dy) == Axis::Horizontal) {
+                    slide_lock();
+                } else {
                     drag_.armed = false;
+                    if (drag_.d != 0) {
+                        drag_.up = true;
+                        drag_.up_at = now;
+                    }
+                }
             }
-        }
-        if (drag_.live) {
-            drag_.d = std::clamp<fx>(e.x - drag_.lock, -tok::canvasW, tok::canvasW);
-            dirty_ = true;
         }
         return Act::None;
     case Ev::TouchUp: {
@@ -2156,7 +2165,7 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
             return Act::None;
         touch_down_ = false;
         bool tap = touch_tap(touch_x_, touch_y_, e.x, e.y), slid = drag_.locked;
-        if (drag_.armed && (drag_.live || !tap)) {
+        if (drag_.armed && (drag_.live || !tap || drag_.d != 0)) {
             drag_.up = true;
             drag_.up_at = now;
         }

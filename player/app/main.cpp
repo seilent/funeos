@@ -6734,6 +6734,19 @@ constexpr int kShotWaitMs = 2000;
             acts.push_back({at, [&app](int t) { shot_model(app, {"active"}, t); }});
         }
         end = at + num(1, 1000);
+        if (how == "artist")
+            acts.push_back({end, [&app, &player, &broken](int t) {
+                                const NowPlaying& np = app.now_playing();
+                                const Lyrics& l = app.lyrics();
+                                if (!np.lyrics_shown() || !l.timed || l.track != player.track()) {
+                                    fprintf(stderr, "funeos: lybg: artist: no timed lyrics shown\n");
+                                    broken = true;
+                                }
+                                if (!np.backdrop_image() || app.cover_kept() || np.backdrop_fading(t)) {
+                                    fprintf(stderr, "funeos: lybg: artist: no artist photo ground at rest\n");
+                                    broken = true;
+                                }
+                            }});
     } else if (kind == "lyfade") {
         std::string how = f.size() > 2 ? f[2] : "forward";
         if (snap)

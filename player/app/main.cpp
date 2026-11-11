@@ -3611,7 +3611,8 @@ constexpr int kShotWaitMs = 2000;
         int at = how == "linkask" ? 1000 : knob(1000, 4) + 120;
         if (walk) {
             key(at, Ev::KnobSelect);
-            at += 1800;
+            if (how != "open")
+                at += 1800;
         }
         auto pick = [&](int row) {
             if (row > 0)
@@ -3686,6 +3687,10 @@ constexpr int kShotWaitMs = 2000;
                             }});
             at += 800;
         }
+        if (how == "back")
+            acts.push_back({at, [&app](int t) { app.back(t); }});
+        if (how == "close")
+            key(at, Ev::KnobDouble);
         end = at + num(1, 500);
     } else if (kind == "svcpage") {
         std::string how = f.size() > 2 ? f[2] : "rows";

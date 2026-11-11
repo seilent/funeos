@@ -20,10 +20,16 @@ constexpr int std64(fx u) { return (std_to_px(u) + 512) >> 10; }
 
 const Role& primary_role(const Row& r)
 {
-    return r.collection ? role::listCollection : r.bold ? sz().listPlaylist : sz().listPrimary;
+    return r.collection ? role::listCollection
+           : r.song     ? role::listSong
+           : r.bold     ? sz().listPlaylist
+                        : sz().listPrimary;
 }
 
-const Role& secondary_role(const Row& r) { return r.count_line || r.bold ? sz().listCount : sz().listSecondary; }
+const Role& secondary_role(const Row& r)
+{
+    return r.song ? role::listSongSub : r.count_line || r.bold ? sz().listCount : sz().listSecondary;
+}
 
 const Role& count_role() { return sz().listCount; }
 
@@ -411,9 +417,13 @@ int collection_base(int top, const TextStyle& name)
 
 int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name)
 {
-    int h = px(r.collection ? tok::rowCollection : sz().rowHeight);
+    int h = px(sz().rowHeight);
     if (r.collection)
         return collection_base(top, name);
+    if (r.song) {
+        int cap = fx_round(fx_mul(tok::capHeight, fx_int(name.px)));
+        return top + (px(tok::dividerTileCollection) - cap - px(tok::songSubDrop)) / 2 + cap;
+    }
     if (!r.secondary.empty())
         return top + px(sz().rowTextInset) + f.ascent(name.px);
     return top + (h - f.ascent(name.px) - f.descent(name.px)) / 2 + f.ascent(name.px);
@@ -425,11 +435,11 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
                    PressGlow* glow, int64_t now, bool focus_shown)
 {
     bool ok = true;
-    int h = px(r.collection ? tok::rowCollection : sz().rowHeight);
+    int h = px(r.collection ? tok::rowCollection : r.song ? tok::rowSong : sz().rowHeight);
     int right = px(canvas_w() - tok::hubEdge);
     Rect band{left, top, kPortraitW, top + h};
     if (r.kind == Row::Divider) {
-        int d = px(r.collection ? tok::dividerTileCollection : tok::dividerTile), x = px(tok::hubEdge) + left;
+        int d = px(r.collection || r.song ? tok::dividerTileCollection : tok::dividerTile), x = px(tok::hubEdge);
         TextStyle st = divider_role().style();
         int w = f.width64(st, r.primary.c_str());
         Rect t{x, top + (h - d) / 2, x + std::max(d, (w + 63) / 64 + 2 * px(tok::letterInsetX)), top + (h - d) / 2 + d};
@@ -507,6 +517,23 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         ok = f.draw(c, ts, r.primary.c_str(), x64, base, r.accent ? accent() : kWhite,
                     r.accent && (!focus_shown || (r.ring && g)) ? 256 : alpha256(alpha)) && ok;
     c.set_clip(keep);
+    if (r.song) {
+        Rect sub{x64 >> 6, top, right, top + h};
+        int sb = base + px(tok::songSubDrop);
+        if (!r.secondary.empty())
+            ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sr.alpha), sub) && ok;
+        if (!r.album.empty() && r.album_px != ss.px) {
+            int il = 0, ir = 0, al, ar;
+            if (!r.secondary.empty())
+                f.ink64(ss, r.secondary.c_str(), il, ir);
+            f.ink64(ss, r.album.c_str(), al, ar);
+            r.album_x64 = r.secondary.empty() ? 0 : ir + to64(tok::gutter) - al;
+            r.album_px = ss.px;
+        }
+        if (!r.album.empty() && x64 + r.album_x64 < right * 64)
+            ok = draw_clipped(c, f, ss, r.album, x64 + r.album_x64, sb, alpha256(sr.alpha), sub) && ok;
+        return ok;
+    }
     if (!r.secondary.empty()) {
         int sb = r.collection ? base + px(tok::rowCountDrop) + fx_round(fx_mul(tok::capHeight, fx_int(ss.px)))
                               : top + h - px(sz().rowTextInset) - f.descent(ss.px);
@@ -554,6 +581,7 @@ void warm_list_row(const Row& r, std::vector<WarmText>& out)
     if (r.accent && accent_bold(ps))
         warm_add(out, ps, r.primary);
     warm_add(out, secondary_role(r).style(), r.secondary);
+    warm_add(out, secondary_role(r).style(), r.album);
 }
 
 const char* const kWifiParts[] = {"wifiDot", "wifiArc1", "wifiArc2"};

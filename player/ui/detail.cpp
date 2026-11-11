@@ -80,17 +80,18 @@ void TrackRows::fill(int row, Row& out) const
 {
     const LibTrack& t = s->track(tracks[row]);
     out.kind = Row::Item;
-    out.lib_sub = true;
-    out.number = std::to_string(row + 1);
+    out.song = mode == Mode::Artist;
+    out.lib_sub = !out.song;
+    if (!out.song)
+        out.number = std::to_string(row + 1);
     out.primary = s->str(t.title);
     if (mode == Mode::Album) {
         if (t.dur_ms > 0)
             out.trailing = format_time(t.dur_ms);
     } else if (mode == Mode::Artist) {
-        std::string name = s->str(t.artist);
-        out.secondary = t.album < s->albums() ? s->str(s->album(t.album).title) : "";
-        if (fold_lower(trim(name)) != artist)
-            out.secondary = out.secondary.empty() ? name : name + ", " + out.secondary;
+        out.secondary = s->str(t.artist);
+        if (t.album < s->albums())
+            out.album = s->str(s->album(t.album).title);
     } else {
         out.secondary = s->str(t.artist);
     }
@@ -241,7 +242,7 @@ void ArtistPage::start()
 {
     chrome_.measure(fonts_, "artists", {"albums", "songs"});
     panes_[0].attach(&albums_, kept_u(tok::detailRow), kept_u(tok::detailRowsTop), content_bottom());
-    panes_[1].attach(&songs_, sz().rowHeight, kept_u(tok::detailRowsTop), content_bottom());
+    panes_[1].attach(&songs_, tok::rowSong, kept_u(tok::detailRowsTop), content_bottom());
     panes_[0].press_rows = panes_[1].press_rows = true;
     albums_.lit = &lit_;
     songs_.mode = TrackRows::Mode::Artist;
@@ -253,10 +254,8 @@ void ArtistPage::load(uint32_t artist)
     albums_.s = songs_.s = snap_;
     albums_.albums.clear();
     songs_.tracks.clear();
-    songs_.artist.clear();
     if (snap_ && artist < snap_->artists()) {
         const LibArtist& a = snap_->artist(artist);
-        songs_.artist = fold_lower(trim(snap_->str(a.name)));
         for (uint32_t k = 0; k < a.count; k++) {
             uint32_t t = snap_->artist_track(a.first + k);
             songs_.tracks.push_back(t);

@@ -16049,7 +16049,7 @@ void App::warm_track(uint32_t t, uint32_t ahead, Need n, bool toast)
         next.push_back(x == kNone ? std::string() : player_->info(x).title);
     }
     np_.warm(v.artist, v.album, v.title, next, l);
-    Hub::warm_track(v.title, v.artist, l);
+    Hub::warm_track(v.title, v.artist, v.album, l);
     VolumeHud::warm(v.artist, v.title, l);
     if (lock_on())
         LockPage::warm(v.title, v.artist, v.album, l);

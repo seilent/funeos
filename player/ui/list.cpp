@@ -507,13 +507,15 @@ Row& ListView::slot(int row)
     pick->gen = gen_;
     pick->ncells = 0;
     pick->count_line = pick->accent = pick->bold = pick->ring = false;
-    pick->collection = pick->lib_sub = false;
+    pick->collection = pick->lib_sub = pick->song = false;
     pick->ring_lit = 0;
     pick->thumbs = nullptr;
     pick->primary.clear();
     pick->secondary.clear();
     pick->number.clear();
     pick->trailing.clear();
+    pick->album.clear();
+    pick->album_px = 0;
     m_->fill(row, *pick);
     pick->hide = row == hide_title;
     fills_++;

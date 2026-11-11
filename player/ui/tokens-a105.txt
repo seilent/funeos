@@ -78,6 +78,14 @@ type.listLibSecondary.size 11 u
 type.listLibSecondary.style Light style
 type.listLibSecondary.case mixed case
 type.listLibSecondary.alpha 0.4 alpha
+type.listSong.size 18.5 u
+type.listSong.style Bold style
+type.listSong.case mixed case
+type.listSong.alpha 1.0 alpha
+type.listSongSub.size 12 u
+type.listSongSub.style Regular style
+type.listSongSub.case upper case
+type.listSongSub.alpha 0.6 alpha
 type.detailName.size 11 u
 type.detailName.style Bold style
 type.detailName.case upper case
@@ -383,6 +391,8 @@ dividerTileCollection 51 u
 dividerTile 36 u
 rowRing 20 u
 songIndent 24 u
+songSubDrop 14.5 u
+rowSong 53.2 u
 detailRow 124 u
 detailNameDrop 15 u
 detailNameBaseline 100.5 u

@@ -206,6 +206,7 @@ public:
     {
         HubRow h = rows_[row];
         uint32_t v = h.v;
+        out.song = true;
         if (h.div) {
             out.kind = Row::Divider;
             out.primary = section_letter((int)v);
@@ -213,12 +214,13 @@ public:
         }
         const LibTrack& t = s_->track(at(v));
         out.kind = Row::Item;
-        out.number = std::to_string(v + 1);
         out.primary = s_->str(t.title);
         out.secondary = s_->str(t.artist);
-        out.lib_sub = !hits_;
+        if (t.album < s_->albums())
+            out.album = s_->str(s_->album(t.album).title);
         out.accent = player_ && player_->track() == at(v);
     }
+    bool song() const override { return true; }
     uint64_t key(int row, int) const override
     {
         HubRow h = rows_[row];
@@ -600,6 +602,7 @@ public:
         return in_->count() ? in_->section_at(0, 0) : 0;
     }
     bool is_letter(int row, int col) const override { return row > 0 && in_->is_letter(row - 1, col); }
+    bool song() const override { return in_->song(); }
     bool item(int row, int col, Kind& k, uint32_t& index) const override
     {
         return row > 0 && in_->item(row - 1, col, k, index);
@@ -691,6 +694,7 @@ void Hub::build(int64_t now, const uint64_t* keys)
         if (!models_[i]) {
             fx pitch = grid                    ? kept_u(size_large() ? tok::tileRowPitchLarge : kGrid.pitch)
                        : next[i]->collection() ? tok::rowCollection
+                       : next[i]->song()       ? tok::rowSong
                                                : sz().rowHeight;
             panes_[i].attach(next[i].get(), pitch, tok::page_contentTop, content_bottom());
             panes_[i].press_rows = true;
@@ -1118,12 +1122,16 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
     c.set_clip(keep);
 }
 
-void Hub::warm_track(const std::string& title, const std::string& artist, std::vector<WarmText>& out)
+void Hub::warm_track(const std::string& title, const std::string& artist, const std::string& album,
+                     std::vector<WarmText>& out)
 {
     Row r;
     r.primary = title;
     r.secondary = artist;
     r.accent = true;
+    warm_list_row(r, out);
+    r.song = true;
+    r.album = album;
     warm_list_row(r, out);
 }
 
@@ -1139,8 +1147,11 @@ void Hub::warm_playing(std::vector<WarmText>& out) const
     if (!playing_ || !snap_)
         return;
     uint32_t t = playing_->track();
-    if (t < snap_->tracks())
-        warm_track(snap_->str(snap_->track(t).title), snap_->str(snap_->track(t).artist), out);
+    if (t >= snap_->tracks())
+        return;
+    const LibTrack& tr = snap_->track(t);
+    const char* album = tr.album < snap_->albums() ? snap_->str(snap_->album(tr.album).title) : "";
+    warm_track(snap_->str(tr.title), snap_->str(tr.artist), album, out);
 }
 
 std::vector<int> Hub::warm_order() const

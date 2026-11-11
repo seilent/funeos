@@ -31,6 +31,9 @@ struct Row {
     bool count_line = false, accent = false, bold = false, ring = false;
     bool ring_toggle = false, ring_on = false, ring_bare = false, hide = false;
     bool collection = false, lib_sub = false;
+    bool song = false;
+    std::string album;
+    mutable int album_x64 = 0, album_px = 0;
     const std::vector<uint32_t>* thumbs = nullptr;
     const char* glyph = "play";
     int arc = 0, level = -1;

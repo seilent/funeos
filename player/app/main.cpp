@@ -3291,10 +3291,13 @@ constexpr int kShotWaitMs = 2000;
                             int n = m ? m->count() : 0, r = how == "@end" ? n - 1 : row_n ? atoi(how.c_str() + 1) : -1;
                             std::string title = how.substr(1);
                             std::replace(title.begin(), title.end(), '_', ' ');
-                            for (int k = 0; r < 0 && (how[1] != '#' || how.size() > 2) && k < n; k++) {
+                            for (int k = 0, item = 0; r < 0 && (how[1] != '#' || how.size() > 2) && k < n; k++) {
                                 Row row;
                                 m->fill(k, row);
-                                if (how[1] == '#' ? row.number == how.substr(2) : row.primary == title)
+                                bool song = row.song && row.kind == Row::Item;
+                                item += song;
+                                std::string no = song ? std::to_string(item) : row.number;
+                                if (how[1] == '#' ? no == how.substr(2) : row.primary == title)
                                     r = k;
                             }
                             if (r < 0 || r >= n) {
@@ -6399,8 +6402,12 @@ constexpr int kShotWaitMs = 2000;
         end = at + num(1, 500);
     } else if (kind == "hold") {
         enter_hub(kSongPivot);
-        fx hx = fx_int(120), hy = tok::page_contentTop + fx_int(40 * 2 + 20);
-        acts.push_back({2800, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
+        fx hx = fx_int(120);
+        acts.push_back({2800, [&app, hx](int t) {
+                            ListView& l = app.hub().pane();
+                            fx hy = (fx)((pos64)l.top() + 2 * (pos64)l.pitch() - l.offset() + l.pitch() / 2);
+                            app.event({Ev::TouchDown, t, hx, hy}, t);
+                        }});
         end = 2800 + num(1, 500);
     } else if (kind == "seek") {
         int at = now_playing(kAlbumPivot, 4) + 1000;
@@ -8220,7 +8227,7 @@ constexpr int kShotWaitMs = 2000;
                         "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF; "
-                        "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER or @TITLE (_ for a space)\n");
+                        "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
         return 2;
     }
     if ((kind == "hub" || kind == "folders" || kind == "history" || kind == "plview") && f.back() == "play" && !lit) {

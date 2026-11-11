@@ -45,6 +45,7 @@ public:
     virtual int section_at(int row, int col) const = 0;
     virtual bool is_letter(int row, int col) const = 0;
     virtual bool collection() const { return false; }
+    virtual bool song() const { return false; }
     virtual int col_of(int section) const
     {
         (void)section;
@@ -267,7 +268,8 @@ public:
     void warm_playing(std::vector<WarmText>& out) const;
     std::vector<int> warm_order() const;
     void warm_pivot(int p, std::vector<WarmText>& out);
-    static void warm_track(const std::string& title, const std::string& artist, std::vector<WarmText>& out);
+    static void warm_track(const std::string& title, const std::string& artist, const std::string& album,
+                           std::vector<WarmText>& out);
 
     void sections(bool avail[kSectionCount]) const;
     int focus_section() const;

@@ -82,7 +82,7 @@ ui/app.cpp|r.key = tok::color_black;|1
 ui/app.cpp|np_.render(c, now, false, false, tok::color_bg, q, band);|1
 ui/app.cpp|np_.render(c, now, false, false, tok::color_bg, q);|1
 ui/app.cpp|np_src_ground_ = tok::color_bg;|1
-ui/app.cpp|o->rgb = kWhite;|3
+ui/app.cpp|o->rgb = kWhite;|6
 ui/app.cpp|r.key = tok::color_bg;|20
 ui/app.cpp|np_source(now, held || now >= wake_.t0 + Saver::legs_first(), tok::color_bg);|1
 ui/app.cpp|f.reset(tok::color_bg, "wake", (int)phase_, (int)over_, kFrameFull);|1
@@ -153,7 +153,7 @@ ui/app.cpp|fill(kOverBand, band, tok::color_bg, 256);|1
 ui/app.cpp|fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(l.scrim, tok::motion_sheetScrim)));|1
 ui/app.cpp|fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(l.alpha, tok::motion_sheetScrim)));|1
 ui/app.cpp|fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(o, tok::motion_dialogScrim)));|1
-ui/app.cpp|q->rgb = kWhite;|1
+ui/app.cpp|q->rgb = kWhite;|3
 ui/app.cpp|fill(kOverThumb, Rect{th.r.x0, th.r.y0 + l.dy, th.r.x1, th.r.y1 + l.dy}, kWhite,|1
 ui/app.cpp|f.reset(tok::color_bg, "pull", phase_ == Phase::Home ? -1 : (int)phase_, (int)Over::PullDown, 0);|1
 ui/app.cpp|o->rgb = tok::color_black;|2

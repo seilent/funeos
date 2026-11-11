@@ -21,8 +21,16 @@ GlPanTex gl_pan_geom(const MipViewT<X888>& lv);
 void gl_pan_texture(const MipViewT<X888>& lv, bool coverage, GlPanTex& out);
 uint32_t gl_pan_texel(const MipViewT<X888>& lv, bool coverage, int i, int j);
 int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* dst, int stride);
-int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* const* dst, int n, int stride);
-int64_t gl_pan_clear_rect(const MipViewT<X888>& lv, Rect texels, uint32_t* const* dst, int n, int stride);
+int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, uint32_t* const* dst, int n, int stride,
+                          int fold = 0);
+int64_t gl_pan_clear_rect(const MipViewT<X888>& lv, Rect texels, uint32_t* const* dst, int n, int stride, int fold = 0);
+void gl_fold_row(const uint32_t* row, int w, int t, int x, uint32_t* const* dst, int n, int stride, int fold);
+
+inline uint8_t gl_fold_at(const uint32_t* px, int stride, int fold, int x, int y)
+{
+    int lane = y / fold;
+    return (uint8_t)(px[(size_t)(y - lane * fold + 1) * stride + x] >> 8 * gl_lane_byte(lane));
+}
 
 int gl_pan_cover(const MipViewT<X888>& lv, bool coverage, const double* m, int x, int y);
 

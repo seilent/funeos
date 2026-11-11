@@ -2895,7 +2895,7 @@ const HudLayout& App::hud_layout(bool adjust)
     return l[adjust];
 }
 
-std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts)
+std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fold)
 {
     Scope scope(Fit::Std, "home");
     auto size = [](Rect r, int sh) {
@@ -2923,6 +2923,8 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts)
     s[kClsPeek] = {pk.x1 - pk.x0 + 4, pk.y1 - pk.y0 + 4};
     s[kClsToast] = {kPortraitW + 2, Toast::height_max() + 2};
     s[kClsToastGlow] = {kPortraitW + 2, Toast::height_max() + 2};
+    for (int c : {kClsPanRing, kClsHomeRing, kClsToast, kClsToastGlow})
+        s[(size_t)c].fold = fold ? 4 : 0;
     s[kClsGroup] = {gl::kScreenSlotW, gl::kScreenSlotH, true};
     s[kClsGroup].group = true;
     s[kClsNpRing] = {208, 208};
@@ -2955,6 +2957,7 @@ int App::shot_gpu_textures(int& bad, std::string* why) const
         GlPanTex ref;
         gl_pan_texture(*views[s], true, ref);
         bool press = s < 4 && pan_press_.gpu > 0 && (pan_press_.layer == 2) == (s >= 2);
+        int fold = gpu_fold_rows(backend_.shape(s + 1));
         for (int other = 0; other < 2; other++) {
             int stride = 0;
             Rect owed;
@@ -2966,6 +2969,10 @@ int App::shot_gpu_textures(int& bad, std::string* why) const
             }
             n++;
             bad += !other && !owed.empty();
+            auto same = [&](int y, int i) {
+                uint32_t want = ref.px[(size_t)y * ref.w + i];
+                return fold ? gl_fold_at(px, stride, fold, i, y) == want >> 24 : px[(size_t)y * stride + i] == want;
+            };
             int y0 = -1, y1 = -1, rows = 0, x0 = INT_MAX, x1 = -1;
             for (int y = 0; y < ref.h; y++) {
                 int vy = views[s]->r.y0 - 1 + y;
@@ -2976,14 +2983,18 @@ int App::shot_gpu_textures(int& bad, std::string* why) const
                 if ((press && in(pr[s & 1])) || (s >= 2 && s < 4 && in(wr[s & 1])) ||
                     (other && y >= owed.y0 && y < owed.y1) || focus)
                     continue;
-                if (memcmp(px + (size_t)y * stride, ref.px.data() + (size_t)y * ref.w, (size_t)ref.w * 4) == 0)
+                bool eq =
+                    fold || memcmp(px + (size_t)y * stride, ref.px.data() + (size_t)y * ref.w, (size_t)ref.w * 4) == 0;
+                for (int i = 0; fold && eq && i < ref.w; i++)
+                    eq = same(y, i);
+                if (eq)
                     continue;
                 bad++;
                 rows++;
                 y0 = y0 < 0 ? vy : y0;
                 y1 = vy;
                 for (int i = 0; why && i < ref.w; i++)
-                    if (px[(size_t)y * stride + i] != ref.px[(size_t)y * ref.w + i]) {
+                    if (!same(y, i)) {
                         x0 = std::min(x0, views[s]->r.x0 - 1 + i);
                         x1 = std::max(x1, views[s]->r.x0 - 1 + i);
                     }
@@ -3133,7 +3144,7 @@ void App::gpu_focus_put(Presenter&, int64_t budget)
 void App::shot_gpu_attach(Presenter* p, const int* counts, uint32_t evict)
 {
     gpu_p_ = p;
-    backend_.attach(*p, twins_, gpu_classes(up_probe_on_, counts), evict);
+    backend_.attach(*p, twins_, gpu_classes(up_probe_on_, counts, fold_on_), evict);
     hud_atlas_say();
 }
 
@@ -8489,6 +8500,7 @@ void App::toast_ops(Frame& f, uint16_t fill_id, uint16_t quad_id, uint16_t glow_
     auto quad = [&](uint16_t id, uint16_t layer, uint32_t version) {
         if (Op* o = f.add(OpKind::Quad, id)) {
             o->layer = layer;
+            o->rgb = kWhite;
             o->src = {0, 0, kPortraitW, l.h};
             o->xf = Xform::at(0, fx_int(l.y));
             o->a = alpha256(l.a);
@@ -20569,6 +20581,7 @@ bool App::HomeSrc::retained(const Op& o, RetainedOps& out) const
         if (!q)
             return false;
         q->layer = layer;
+        q->rgb = kWhite;
         q->src = l.at;
         q->xf = xf;
         q->a = alpha;
@@ -21072,16 +21085,19 @@ bool App::hud_atlas_put(int atlas, int64_t& budget)
 
 void App::hud_atlas_say() const
 {
-    std::vector<GpuSlotSize> cls = gpu_classes(up_probe_on_);
+    std::vector<GpuSlotSize> cls = gpu_classes(up_probe_on_, board::kGpuCounts, fold_on_);
     auto kib = [&](int c) {
         const GpuSlotSize& s = cls[(size_t)c];
-        return ((uint64_t)((s.w + 15) & ~15) * s.h * 4 + 4095) / 4096 * 4 * (uint64_t)s.bufs;
+        return ((uint64_t)((s.w + 15) & ~15) * gpu_alloc_h(s) * 4 + 4095) / 4096 * 4 * (uint64_t)s.bufs;
     };
     uint64_t s = kib(kClsPanRing) + kib(kClsHomeRing) + kib(kClsPeek) + kib(kClsToast);
+    uint64_t folded = kib(kClsToast) + kib(kClsToastGlow) + kib(kClsHomeRing) + kib(kClsPanRing);
     uint64_t vol = kib(kClsHudStatic) + kib(kClsHudLines), adj = kib(kClsAdjStatic) + kib(kClsAdjLines);
-    log_info("funeos: gl hud atlases: s %llu KiB; volume static %dx%d %llu KiB, lines %dx%d %llu KiB, %llu KiB; "
-             "adjust static %dx%d %llu KiB, lines %dx%d %llu KiB, %llu KiB; total %llu KiB\n",
-             (unsigned long long)s, cls[kClsHudStatic].w, cls[kClsHudStatic].h, (unsigned long long)kib(kClsHudStatic),
+    log_info("funeos: gl hud atlases: s %llu KiB; folded toast, glow, home ring and pan ring %llu KiB; volume static "
+             "%dx%d %llu KiB, lines %dx%d %llu KiB, %llu KiB; adjust static %dx%d %llu KiB, lines %dx%d %llu KiB, %llu "
+             "KiB; total %llu KiB\n",
+             (unsigned long long)s, (unsigned long long)folded, cls[kClsHudStatic].w, cls[kClsHudStatic].h,
+             (unsigned long long)kib(kClsHudStatic),
              cls[kClsHudLines].w, cls[kClsHudLines].h, (unsigned long long)kib(kClsHudLines),
              (unsigned long long)vol, cls[kClsAdjStatic].w, cls[kClsAdjStatic].h,
              (unsigned long long)kib(kClsAdjStatic), cls[kClsAdjLines].w, cls[kClsAdjLines].h,
@@ -21566,6 +21582,7 @@ void App::front_ops(Frame& f, Rect damage)
     }
     if (Op* o = f.add(OpKind::Quad, kOpRing)) {
         o->layer = kLayerPanRing;
+        o->rgb = kWhite;
         o->src = home_ring_rect(home_off(), false);
         o->xf = Xform::of(menu_projection(kOne));
         o->a = alpha256(peek_enter_.at(now_));
@@ -21742,13 +21759,8 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
         o->sample = op_sample(pan_form_.qp);
         o->level = lq;
     }
-    if (Op* o = f.add(OpKind::Quad, kOpRing)) {
-        o->layer = kLayerPanRing;
-        o->src = home_ring_rect(home_off(), false);
-        o->xf = Xform::of(pm);
-        o->a = alpha256(peek);
-        o->sample = Sample::Linear;
-    }
+    if (over)
+        ring();
 }
 
 void App::pan_compose(const Frame& f, const Surface& dst)
@@ -22830,6 +22842,7 @@ bool App::move_home_ops(RetainedOps& out)
         if (!q)
             return false;
         q->layer = layer;
+        q->rgb = kWhite;
         q->src = l.at;
         q->xf = xf;
         q->a = a;

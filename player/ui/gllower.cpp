@@ -502,6 +502,10 @@ struct Lower {
             fail(GlLowered::Missing, from, o, 3);
             return;
         }
+        if (src.fold > 0 && o.kind != OpKind::Quad) {
+            fail(GlLowered::Missing, from, o, 6);
+            return;
+        }
         if (src.hold) {
             fail(GlLowered::Hold, from, o, 4);
             return;
@@ -540,25 +544,44 @@ struct Lower {
             if (kernel)
                 kernel_picks(fw, q.swivel);
         }
-        GlDraw* g = add();
-        if (!g)
-            return;
-        g->op = o.kind == OpKind::Strip ? GlOp::Strip : GlOp::Quad;
-        g->src[0] = src.slot;
-        g->sub[0] = sub;
-        g->alpha = (uint32_t)times(ga, o.a);
-        g->filter = o.kind == OpKind::Quad && o.sample == Sample::Linear ? GlFilter::Linear : GlFilter::Nearest;
-        g->fmt = src.fmt;
-        if (gl_lane(src.fmt) >= 0)
-            g->color = 0xFF000000u | (o.rgb & 0xFFFFFF);
-        g->blend = o.blend == Blend::Copy && src.fmt == GlFmt::Opaque && g->alpha == kGlAlphaOne ? GlBlend::Copy
-                                                                                                : GlBlend::Over;
-        g->clip = gl_of(dc);
-        if (o.kind == OpKind::Strip) {
-            gl_homography(g->m, fw, tw, th);
-            fuse(c, tw, th);
-        } else {
-            gl_quad(fw, src, sub, g->m, tw, th);
+        int folds = src.fold > 0 ? 4 : 1;
+        for (int k = 0; k < folds; k++) {
+            GlRect cut = sub;
+            if (folds > 1) {
+                cut.y0 = std::max(sub.y0, k * src.fold);
+                cut.y1 = std::min(sub.y1, (k + 1) * src.fold);
+                if (cut.y1 <= cut.y0)
+                    continue;
+            }
+            GlDraw* g = add();
+            if (!g)
+                return;
+            g->op = o.kind == OpKind::Strip ? GlOp::Strip : GlOp::Quad;
+            g->src[0] = src.slot;
+            g->sub[0] = cut;
+            g->alpha = (uint32_t)times(ga, o.a);
+            g->filter = o.kind == OpKind::Quad && o.sample == Sample::Linear ? GlFilter::Linear : GlFilter::Nearest;
+            g->fmt = folds > 1 ? gl_lane_fmt(k) : src.fmt;
+            if (gl_lane(src.fmt) >= 0)
+                g->color = 0xFF000000u | (o.rgb & 0xFFFFFF);
+            g->blend = o.blend == Blend::Copy && src.fmt == GlFmt::Opaque && g->alpha == kGlAlphaOne ? GlBlend::Copy
+                                                                                                    : GlBlend::Over;
+            g->clip = gl_of(dc);
+            if (o.kind == OpKind::Strip) {
+                gl_homography(g->m, fw, tw, th);
+                strip(src);
+                continue;
+            }
+            gl_quad(fw, src, cut, g->m, tw, th);
+            if (folds == 1) {
+                pane(src, sub);
+                continue;
+            }
+            int dy = 1 - k * src.fold;
+            g->sub[0] = GlRect{cut.x0, cut.y0 + dy, cut.x1, cut.y1 + dy};
+            if (g->filter == GlFilter::Linear)
+                g->sub[1] = GlRect{cut.x0, cut.y0 + dy - (cut.y0 > sub.y0), cut.x1,
+                                   cut.y1 + dy + (cut.y1 < sub.y1)};
         }
     }
 };

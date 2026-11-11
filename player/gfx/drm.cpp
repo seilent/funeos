@@ -872,12 +872,13 @@ void DrmPresenter::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& c
             Buf& b = pool_[at];
             pool_cls_[at] = (int)i;
             int w = (classes[i].w + 15) & ~15;
-            ok = ok && classes[i].w > 0 && classes[i].h > 0 && drm_buffer(b, w, classes[i].h, false, true);
+            ok = ok && classes[i].w > 0 && classes[i].h > 0 && drm_buffer(b, w, gpu_alloc_h(classes[i]), false, true);
             if (ok && b.pitch % 64) {
                 fprintf(stderr, "funeos: gl class %zu pitch %u is not a multiple of 64\n", i, b.pitch);
                 ok = false;
             }
             b.w = classes[i].w;
+            b.logical_h = classes[i].h;
             b.opaque = classes[i].opaque;
             b.group = classes[i].group;
         }
@@ -901,8 +902,9 @@ void DrmPresenter::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& c
             kb += pool_[at].size;
         }
         char one[64];
-        snprintf(one, sizeof one, "%s%dx%d%s %d %llu", i ? ", " : "", classes[i].w, classes[i].h,
-                 classes[i].opaque ? " xr24" : "", classes[i].bufs, (unsigned long long)(kb >> 10));
+        snprintf(one, sizeof one, "%s%dx%d%s%s %d %llu", i ? ", " : "", classes[i].w, gpu_alloc_h(classes[i]),
+                 classes[i].opaque ? " xr24" : "", classes[i].fold ? " fold" : "", classes[i].bufs,
+                 (unsigned long long)(kb >> 10));
         by += one;
     }
     GlConfig cfg = c;
@@ -948,7 +950,7 @@ std::vector<SlotBuf> DrmPresenter::gpu_pool(std::vector<int>* cls) const
         return out;
     for (size_t i = 0; i < pool_.size(); i++) {
         const Buf& b = pool_[i];
-        out.push_back({b.id, b.px, (int)(b.pitch / 4), b.w, b.h});
+        out.push_back({b.id, b.px, (int)(b.pitch / 4), b.w, b.logical_h ? b.logical_h : b.h});
         if (cls)
             cls->push_back(pool_cls_[i]);
     }

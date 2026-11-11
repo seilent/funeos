@@ -1057,16 +1057,18 @@ public:
 #endif
 #ifdef FD_BOARD_A105
     using GpuLayer = fd::GpuLayer;
-    static std::vector<GpuSlotSize> gpu_classes(bool probe = false, const int* counts = board::kGpuCounts);
+    static std::vector<GpuSlotSize> gpu_classes(bool probe = false, const int* counts = board::kGpuCounts,
+                                                bool fold = true);
     static const HudLayout& hud_layout(bool adjust);
     static bool hud_slot_src(int atlas, int slot, Rect r, GlSrc& s);
     static constexpr int kUpProbeSlot = kGpuProbeKey;
     void gpu_attach(Presenter* p)
     {
         gpu_p_ = p;
-        backend_.attach(*p, twins_, gpu_classes(up_probe_on_));
+        backend_.attach(*p, twins_, gpu_classes(up_probe_on_, board::kGpuCounts, fold_on_));
         hud_atlas_say();
     }
+    void shot_fold(bool on) { fold_on_ = on; }
     void set_up_probe(bool on)
     {
         up_probe_on_ = on;
@@ -1171,6 +1173,10 @@ public:
     }
     bool shot_mark_current() const { return gpu_mark_set_ && gpu_mark_ver_ == mark_ver_; }
     uint32_t shot_ring_ver() const { return ring_ver_; }
+    const MipView& shot_ring_view() const { return gpu_ring_.v; }
+    const MipView& shot_pan_ring_view() const { return lr_.l0; }
+    Rect shot_toast_rect() const { return toast_.rect(); }
+    const Toast::Look& shot_toast_look() const { return toast_look_; }
     int shot_move_role(uint16_t id) const { return move_role(id); }
     const GpuLayer* shot_twin(uint16_t id) { return twins_.twin(id); }
     int shot_strip_flat() const { return gpu_mv_[gl::Strip0 - gl::MvB0].flat; }
@@ -3484,6 +3490,7 @@ private:
     int64_t gpu_ahead_at_ = -1;
     bool gpu_ahead_due_ = false;
     bool gpu_bad_ = false, gpu_live_ = false, menu_master_ = true, shot_gpu_off_ = false, up_probe_on_ = false;
+    bool fold_on_ = true;
     struct UpProbe {
         int64_t render_ns = 0, upload_ns = 0, bytes = 0;
     };

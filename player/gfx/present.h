@@ -364,14 +364,19 @@ struct GpuSlotSize {
     bool opaque = false;
     int bufs = 2;
     bool group = false;
+    int fold = 0;
 };
+
+constexpr int gpu_fold_rows(const GpuSlotSize& s) { return s.fold ? (s.h + s.fold - 1) / s.fold : 0; }
+
+constexpr int gpu_alloc_h(const GpuSlotSize& s) { return s.fold ? gpu_fold_rows(s) + 2 : s.h; }
 
 constexpr uint32_t kGpuBandSrc = 1u << 15;
 
 struct GpuWrite {
     uint32_t* px[2] = {};
     Rect owed[2];
-    int n = 0, stride = 0;
+    int n = 0, stride = 0, fold = 0;
 };
 
 struct GpuStats {
@@ -566,7 +571,7 @@ private:
         uint32_t handle = 0, fb = 0, pitch = 0;
         uint64_t size = 0;
         uint32_t* px = nullptr;
-        int fd = -1, w = 0, h = 0;
+        int fd = -1, w = 0, h = 0, logical_h = 0;
         uint32_t id = 0;
         bool opaque = false, group = false;
     };

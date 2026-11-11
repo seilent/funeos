@@ -275,7 +275,10 @@ bool GlBackend::write(int key, uint32_t layer, uint32_t version, bool both, GpuW
         paths_.warmmiss++;
         return false;
     }
-    return table_.write(key, layer, version, both, w, band, done, d, cells);
+    if (!table_.write(key, layer, version, both, w, band, done, d, cells))
+        return false;
+    w.fold = gpu_fold_rows(shape(key));
+    return true;
 }
 
 void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect* paid)
@@ -497,6 +500,10 @@ bool GlBackend::Src::source(const Op& o, GlSrc& s) const
     if (pk ? !gl->painted_source(pk, o, s) : !twins->source(o, s))
         return false;
     int key = (int)(s.slot & ~kGpuBandSrc);
+    if (int fold = gpu_fold_rows(gl->shape(key))) {
+        s.fold = fold;
+        s.fmt = GlFmt::Cover;
+    }
     if (!gl->open_ || gl->table_.bound(key))
         return true;
     if (!gl->bind(key, 3)) {
@@ -546,7 +553,7 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
         int64_t up = 0;
         if (sr.n > 0) {
             Rect rows{l.v.r.x0 - 1, l.v.r.y0 - 1 + sr.y0, l.v.r.x1 + 1, l.v.r.y0 - 1 + sr.y0 + sr.n};
-            up = gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride);
+            up = gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold);
         }
         wrote(key, {0, sr.y0, l.t.w, sr.y0 + sr.n}, sr.done, up, &sr.paid);
         budget -= std::max<int64_t>(up, row);
@@ -559,6 +566,8 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
     if (budget < row || l.rows >= lim)
         return false;
     int n = (int)std::min<int64_t>(lim - l.rows, budget / row);
+    if (l.sprite && gpu_fold_rows(shape(key)))
+        return false;
     GpuWrite w;
     if (!write(key, gpu_key((uint16_t)key, l), l.ver, both, w, key == gl::MvB1 || l.band))
         return false;
@@ -572,7 +581,7 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
             up += sprite_rows(*l.sprite, l.rows, l.rows + n, w.px[j], w.stride);
     } else {
         Rect rows{l.v.r.x0 - 1, l.v.r.y0 - 1 + l.rows, l.v.r.x1 + 1, l.v.r.y0 - 1 + l.rows + n};
-        up = gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride);
+        up = gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold);
     }
     l.rows += n;
     GpuSlotSize slot = shape(key);
@@ -609,9 +618,9 @@ bool GlBackend::pan_fill(int s, const MipView& v, int avail, int budget, Rect ho
     if (!write(s + 1, (uint32_t)s + 1, pan_ver_[s] + (done == 0), true, w))
         return false;
     pan_ver_[s] += done == 0;
-    int64_t up = gl_pan_write_rect(v, true, rows, w.px, 2, w.stride);
+    int64_t up = gl_pan_write_rect(v, true, rows, w.px, 2, w.stride, w.fold);
     if (!hole.empty())
-        up += gl_pan_clear_rect(v, hole.intersect(rows), w.px, 2, w.stride);
+        up += gl_pan_clear_rect(v, hole.intersect(rows), w.px, 2, w.stride, w.fold);
     wrote(s + 1, {0, done, rows.x1 - rows.x0, to}, to >= h, up);
     done = to;
     return done >= h;
@@ -633,17 +642,20 @@ bool GlBackend::pan_put(int s, const MipView& v, const Rect* rs, int n, bool bot
         for (int k = 0; k < n && !due.empty(); k++)
             inside = inside ||
                      (rs[k].x0 <= owed.x0 && rs[k].y0 <= owed.y0 && rs[k].x1 >= owed.x1 && rs[k].y1 >= owed.y1);
-        if (!due.empty() && !inside)
-            up += gl_pan_write_rect(v, true, owed, &d, 1, w.stride);
+        if (!due.empty() && !inside) {
+            int64_t o = gl_pan_write_rect(v, true, owed, &d, 1, w.stride, w.fold);
+            up += o;
+            put_owed_ += o;
+        }
         all = due.empty() ? Rect{} : owed;
         paid = paid.unite(due);
         for (int k = 0; k < n; k++) {
-            up += gl_pan_write_rect(v, true, rs[k], &d, 1, w.stride);
+            up += gl_pan_write_rect(v, true, rs[k], &d, 1, w.stride, w.fold);
             all = all.unite(rs[k]);
             dirty = dirty.unite(rs[k]);
         }
         if (!hole.empty())
-            up += gl_pan_clear_rect(v, hole.intersect(all), &d, 1, w.stride);
+            up += gl_pan_clear_rect(v, hole.intersect(all), &d, 1, w.stride, w.fold);
     }
     wrote(s + 1, {dirty.x0 - ox, dirty.y0 - oy, dirty.x1 - ox, dirty.y1 - oy}, pan_rows_[s] >= v.r.y1 - v.r.y0 + 2, up,
           &paid);
@@ -675,11 +687,12 @@ bool GlBackend::pan_flat(int s, const MipView& v)
     if (!write(s + 1, (uint32_t)s + 1, pan_ver_[s] + 1, true, w))
         return false;
     pan_ver_[s]++;
+    int rows = gpu_alloc_h(want);
     for (uint32_t* b : w.px)
-        for (int y = 0; y < t.h; y++)
+        for (int y = 0; y < rows; y++)
             std::fill_n(b + (size_t)y * w.stride, t.w, 0u);
-    int64_t up = gl_pan_write_rect(v, true, v.r.grow(1), w.px, 2, w.stride);
-    wrote(s + 1, {0, 0, t.w, t.h}, true, up + (int64_t)t.w * t.h * 2 * (int64_t)sizeof(uint32_t));
+    int64_t up = gl_pan_write_rect(v, true, v.r.grow(1), w.px, 2, w.stride, w.fold);
+    wrote(s + 1, {0, 0, t.w, t.h}, true, up + (int64_t)t.w * rows * 2 * (int64_t)sizeof(uint32_t));
     pan_rows_[s] = t.h;
     return true;
 }
@@ -738,7 +751,7 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
     if (!write(key, id, a == Painted::Owed ? e.version ^ 0x80000000u : e.version, false, wr))
         return;
     prof::Scope pc(prof::Copy);
-    int64_t up = gl_pan_write_rect(v, true, v.r.grow(1), wr.px, wr.n, wr.stride);
+    int64_t up = gl_pan_write_rect(v, true, v.r.grow(1), wr.px, wr.n, wr.stride, wr.fold);
     Rect paid{0, 0, slot.w, slot.h};
     wrote(key, {0, 0, t.w, t.h}, true, up, &paid);
     budget -= std::max(up, up_bytes);
@@ -827,7 +840,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
     if (sr.n > 0)
         up = gl_pan_write_rect(r.v, true,
                                Rect{r.v.r.x0 - 1, r.v.r.y0 - 1 + sr.y0, r.v.r.x1 + 1, r.v.r.y0 - 1 + sr.y0 + sr.n},
-                               wr.px, wr.n, wr.stride);
+                               wr.px, wr.n, wr.stride, wr.fold);
     wrote(key, {0, sr.y0, r.t.w, sr.y0 + sr.n}, sr.done, up, &sr.paid);
     budget -= std::max(up, urow);
 }
@@ -1039,7 +1052,8 @@ void GlBackend::say_cpu(const Frame& f, Try t, const GlStale* stale)
                                        "slot", "gone",  "moved", "direct", "pool"};
     static const char* const kWhy[] = {"",          "no gpu form", "twins bad", "prep hold",
                                        "lowering", "unready post", "forced",   "no quad source"};
-    static const char* const kMiss[] = {"", "retained part", "fill rects", "no source", "held", "rows short"};
+    static const char* const kMiss[] = {"",     "retained part", "fill rects",       "no source",
+                                        "held", "rows short",    "folded not a quad"};
     char more[160] = "";
     if (why_ == 4 && miss_.op >= 0) {
         int key = twins_->key(miss_.layer);

@@ -1,0 +1,3 @@
+/etc/funeos/norefill in a normal image	/$(conf bringup) in a normal image
+bring up image without /etc/funeos/norefill	bring up image without /$(conf bringup)
+no kMtpId in player/board/a105.h	no kMtpId in the $b board facts

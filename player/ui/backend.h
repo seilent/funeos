@@ -12,7 +12,10 @@ static_assert(board::kBackend == board::BackendKind::Gl, "an FD_GL board draws t
 static_assert(board::kBackend == board::BackendKind::Cpu, "a board without FD_GL draws through the cpu backend");
 #endif
 
-constexpr uint16_t kTailToast = 80, kTailToastGlow = 81, kTailGroupProbe = 94, kTailProbe = 95;
+constexpr uint16_t kTailToast = 80, kTailToastGlow = 81, kTailNpTicks = 82, kTailNpStatus = 83, kTailNpShade = 84,
+                   kTailGroupProbe = 94, kTailProbe = 95;
+constexpr uint16_t kNpBd0 = 112, kNpBds = 6, kNpMix = 118, kNpArt0 = 119, kNpArts = 3, kNpRest = 122, kNpText0 = 123,
+                   kNpGlow = 125, kNpLyr = 126, kNpVar = 127;
 constexpr uint16_t kPivHead = 96, kPivStripA = 97, kPivStripB = 98, kPivPaneC = 99, kPivPaneL = 100, kPivTwin = 101,
                    kPivStripC = 102, kPivStripD = 103, kPivHeadArrive = 104, kPivGround = 105;
 

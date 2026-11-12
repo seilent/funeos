@@ -445,6 +445,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     saver_src_.app = this;
     over_src_.app = this;
     toast_src_.app = this;
+    np_rest_src_.np = &np_;
     pivot_src_.app = this;
 #ifndef FD_ROT
     home_src_.app = this;
@@ -3728,7 +3729,7 @@ void App::gpu_ahead(Presenter& p)
 #ifndef FD_ROT
         int64_t left = gpu_rest_tick_ - backend_.ahead_used() - (int64_t)(backend_.stats().upload - sent);
         if (left > 0 && np_home_stale()) {
-            const Frame& f = backend_.base();
+            const Frame& f = home_frame();
             int budget = fonts_.budget();
             fonts_.begin_frame(-1);
             gpu_home_layers(f, now_, false);
@@ -22232,6 +22233,8 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
         return &app.move_src_;
     if (layer_in(LayerBlock::Overlay, id))
         return &app.over_src_;
+    if (layer_in(LayerBlock::Np, id) || id == kTailNpTicks || id == kTailNpStatus || id == kTailNpShade)
+        return &app.np_rest_src_;
     if (layer_in(LayerBlock::Tail, id))
         return &app.toast_src_;
     if (layer_in(LayerBlock::Pivot, id))
@@ -24667,7 +24670,7 @@ bool App::np_home_stale() const
 #ifndef FD_ROT
     if (phase_ != Phase::Np || qp_front_ || !gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_)
         return false;
-    const Frame& f = backend_.base();
+    const Frame& f = home_frame();
     if (f.n == 0 || std::strcmp(f.label, "home") != 0 || (f.flags & kFrameFront))
         return false;
     for (int i = 0; i < f.n; i++) {
@@ -30423,6 +30426,13 @@ Rect App::draw_page(int64_t now, Presenter& p)
     page_owe_.clear();
     if (Rect pd; pivot_frame(now, p, pd))
         return pd;
+#ifndef FD_ROT
+    if (phase_ == Phase::Np && !stack_.empty() && top() == PageId::Np) {
+        np_.step(now);
+        if (np_.at_rest(now))
+            return np_show(now, p);
+    }
+#endif
     int part = press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress;
     bool press = false;
     Rect pr;
@@ -30490,6 +30500,27 @@ Rect App::draw_page(int64_t now, Presenter& p)
     backend_.direct(d);
     return d;
 }
+
+#ifndef FD_ROT
+Rect App::np_show(int64_t now, Presenter& p)
+{
+    Frame& f = backend_.next();
+    f.reset(palette(Scheme::Dark).bg, "np", (int)Phase::Np, (int)Over::None, page_full_ ? kFrameFull : 0u);
+    np_.ops(f, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
+    backend_.direct(toast_owed_);
+    struct NpHooks : FrameHooks {
+        bool begin(const Frame& f, Presenter&) override { return !(f.flags & kFrameFull); }
+    } h;
+    ShowOpts o;
+    o.commit = true;
+    o.extra = page_full_ ? kScreen : Rect{};
+    page_full_ = false;
+    fd::Shown sh = show(f, np_rest_src_, p, now, h, o);
+    if (sh == fd::Shown::None || sh == fd::Shown::Held)
+        return {};
+    return sh == fd::Shown::Cpu ? f.damage : Rect{};
+}
+#endif
 
 const HeldRows* App::page_rows(PageId id) const
 {

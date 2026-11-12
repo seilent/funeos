@@ -218,10 +218,11 @@ template <size_t N> constexpr bool op_ids_apart(const OpFamily (&fs)[N])
 static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps),
               "the op id blocks of one frame do not overlap and each fits the op cap");
 
-enum class LayerBlock : uint8_t { Home, HomeItems, Move, Overlay, Hud, Band, Adjust, Saver, Tail, Pivot, Count };
+enum class LayerBlock : uint8_t { Home, HomeItems, Move, Overlay, Hud, Band, Adjust, Saver, Tail, Pivot, Np, Count };
 
-inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16}, {128, 32},
-                                                            {160, 2},  {164, 16}, {192, 80}, {80, 16}, {96, 16}};
+inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16},
+                                                            {128, 32}, {160, 2},  {164, 16}, {192, 80},
+                                                            {80, 16},  {96, 16},  {112, 16}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -242,6 +243,10 @@ static_assert(layer_in(LayerBlock::Tail, kTailToast) && layer_in(LayerBlock::Tai
               "the painted tail layers sit in the Tail block");
 static_assert(layer_in(LayerBlock::Pivot, kPivHead) && layer_in(LayerBlock::Pivot, kPivGround),
               "the pivot switch layers sit in the Pivot block");
+static_assert(layer_in(LayerBlock::Np, kNpBd0) && layer_in(LayerBlock::Np, kNpVar) &&
+                  layer_in(LayerBlock::Tail, kTailNpTicks) && layer_in(LayerBlock::Tail, kTailNpStatus) &&
+                  layer_in(LayerBlock::Tail, kTailNpShade),
+              "the Now Playing layers sit in the Np block, its time and status layers in the Tail block");
 static_assert(layer_ids(LayerBlock::Hud).first == op_ids(OpFamily::Hud).first &&
                   layer_ids(LayerBlock::Hud).count == op_ids(OpFamily::Hud).count,
               "the HUD layers are the HUD op ids");
@@ -1763,6 +1768,7 @@ private:
                      int peek_a = -1, bool ground = true, int ring_a = -1, Rect walk = {}, int64_t ring_at = -1);
     Rect draw_home(int64_t now, Presenter& p);
     Rect draw_page(int64_t now, Presenter& p);
+    Rect np_show(int64_t now, Presenter& p);
     const HeldRows* page_rows(PageId id) const;
     void page_rows_rest(PageId id, int64_t now);
     void render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered);
@@ -3937,6 +3943,7 @@ private:
         fx lit = -1;
     };
     ToastSrc toast_src_;
+    NpSrc np_rest_src_;
     struct PivotSrc : FrameSources {
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;

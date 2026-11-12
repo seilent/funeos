@@ -20,6 +20,7 @@
 #include "../lib/lrc.h"
 #include "btstate.h"
 #include "favorites.h"
+#include "frame.h"
 #include "list.h"
 #include "player.h"
 #include "roles.h"
@@ -125,6 +126,13 @@ public:
 
     void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg,
                 NpParts parts = {}, Rect band = kScreen);
+    enum class OpsMode : uint8_t { Shown, Covered };
+    void step(int64_t now);
+    bool at_rest(int64_t now) const;
+    void ops(Frame& f, OpsMode m, uint16_t first) const;
+    bool np_layer(uint16_t id, LayerRef& r) const;
+    bool np_extent(uint16_t id, PaintedExt& e) const;
+    Painted np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
     void wake_bands(Rect* out) const;
     void part_rects(Rect* out) const;
     void cut_rows(std::vector<Rect>& out) const;
@@ -719,6 +727,24 @@ private:
     void log_form(const char* form);
     BackdropProgram backdrop_program(const Backdrop& b) const;
     bool fold_cross(const Backdrop& b, const Image* was) const;
+    Backdrop backdrop_step(int64_t now);
+    bool x888_shade(const Backdrop& b) const;
+    struct Ticks {
+        std::string left, rem;
+        int fill = 0;
+        bool on = false, wide = false;
+        bool operator==(const Ticks& o) const
+        {
+            return left == o.left && rem == o.rem && fill == o.fill && on == o.on && wide == o.wide;
+        }
+    };
+    Ticks ticks_at(int64_t now) const;
+    void paint_ticks(Canvas& c, const Ticks& k, int oy);
+    Rect ticks_rect() const;
+    std::string text_key() const;
+    const Image* bd_frame(int i) const;
+    static uint16_t bd_layer(int i);
+    int bd_index(const void* px) const;
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -843,7 +869,7 @@ private:
     struct TwinKeep {
         Tween fade;
         NpParts parts;
-        bool dirty = false, seek = false, bt = false, percent = false, lyr = false;
+        bool dirty = false, rest_owed = false, seek = false, bt = false, percent = false, lyr = false;
         int64_t tick = -1, plain_ns = 0, slide_at = -1, art_from = -1;
         int battery = -2, wifi = -1, volume = -1, heart = -1, line_shown = kNoLyrics, slide_from = kNoLyrics;
         int slide_d = 0, wraps = 0, art_a = 256;
@@ -868,6 +894,27 @@ private:
         Thumb plain_bar, plain_thumb;
     };
     std::unique_ptr<TwinKeep> twin_;
+    static constexpr int kBdFrames = 7;
+    Ticks ticks_;
+    std::string text_key_;
+    const Image* art_seen_ = nullptr;
+    const Image* bd_px_[kBdFrames] = {};
+    uint32_t bd_ver_[kBdFrames] = {}, art_ver_ = 1, ticks_ver_ = 1, glow_ver_ = 1, rest_ver_ = 1, status_ver_ = 1;
+    uint32_t text_ver_[2] = {1, 1}, shade_ver_ = 1, shade_bd_ = 0;
+    int shade_k_ = -1;
+    int text_slot_ = 0;
+    bool rest_owed_ = true;
+    int64_t rest_at_ = 0;
+};
+
+struct NpSrc : FrameSources {
+    NowPlaying* np = nullptr;
+    bool layer(uint16_t id, LayerRef& r) const override { return np && np->np_layer(id, r); }
+    bool extent(uint16_t id, PaintedExt& e) const override { return np && np->np_extent(id, e); }
+    Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override
+    {
+        return np ? np->np_content(id, v, c, ox, oy, a) : Painted::Gone;
+    }
 };
 
 }

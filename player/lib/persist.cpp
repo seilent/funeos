@@ -8,9 +8,12 @@
 #include <fcntl.h>
 #include <iterator>
 #include <pthread.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "scan.h"
+#include "tags.h"
 #include "util.h"
 
 namespace fd {
@@ -135,6 +138,40 @@ int open_under(const std::string& root, const std::string& dir)
         at = end + 1;
     }
     return fd;
+}
+
+bool list_folder(int fd, std::vector<std::string>& names)
+{
+    names.clear();
+    int at = ::openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    DIR* d = at < 0 ? nullptr : fdopendir(at);
+    if (!d) {
+        if (at >= 0)
+            ::close(at);
+        return false;
+    }
+    while (dirent* e = readdir(d))
+        if (strcmp(e->d_name, ".") != 0 && strcmp(e->d_name, "..") != 0)
+            names.push_back(e->d_name);
+    closedir(d);
+    std::sort(names.begin(), names.end());
+    return true;
+}
+
+bool removable(int fd, const std::string& n)
+{
+    struct stat st;
+    if (n[0] == '.' || fstatat(fd, n.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(st.st_mode) ||
+        format_of(n.c_str()) != Format::None)
+        return false;
+    const char* ext = n.size() > 4 ? n.c_str() + n.size() - 4 : "";
+    return art_rank(n.c_str()) > 0 || strcasecmp(ext, ".lrc") == 0 || strcasecmp(ext, ".cue") == 0;
+}
+
+int folder_failed(const std::string& dir, const std::string& op, int err)
+{
+    fprintf(stderr, "funeos: delete: folder %s: %s: %s\n", dir.c_str(), op.c_str(), strerror(err));
+    return err;
 }
 
 dev_t fs_dev(const std::string& path)
@@ -391,7 +428,7 @@ bool Persist::take_batch(uint64_t seq, PersistBatch& out)
 void Persist::run_batch(const std::string& root, const std::vector<std::string>& paths,
                         const std::vector<std::string>& dirs, const std::function<bool()>& card, PersistBatch& b)
 {
-    auto stop = [this, &card](const std::string& p) {
+    std::function<bool(const std::string&)> stop = [this, &card](const std::string& p) {
         {
             std::lock_guard<std::mutex> g(mu_);
             if (under(p))
@@ -420,6 +457,58 @@ void Persist::run_batch(const std::string& root, const std::vector<std::string>&
         }
         ::close(fd);
     }
+    for (size_t d = 0; d < dirs.size(); d++)
+        b.dirs[d] = drop_folder(root, dirs[d], stop);
+}
+
+int Persist::drop_folder(const std::string& root, const std::string& dir,
+                         const std::function<bool(const std::string&)>& stop)
+{
+    if (batch_hook_)
+        batch_hook_("list", dir);
+    int up = open_under(root, dir_of(dir));
+    if (up < 0)
+        return kBatchKept;
+    std::string base = dir.substr(dir.rfind('/') + 1);
+    int fd = ::openat(up, base.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    auto drop = [&]() {
+        std::vector<std::string> names, now;
+        if (fd < 0 || !list_folder(fd, names) ||
+            !std::all_of(names.begin(), names.end(), [&](const std::string& n) { return removable(fd, n); }))
+            return kBatchKept;
+        if (batch_hook_)
+            batch_hook_("listed", dir);
+        for (size_t i = 0; i < names.size(); i++) {
+            std::string p = dir + "/" + names[i];
+            if (batch_hook_)
+                batch_hook_("unlink", p);
+            if (stop(p))
+                return kBatchKept;
+            if (!list_folder(fd, now) || !std::equal(now.begin(), now.end(), names.begin() + i, names.end())) {
+                fprintf(stderr, "funeos: delete: folder %s: changed\n", dir.c_str());
+                return kBatchKept;
+            }
+            if (::unlinkat(fd, names[i].c_str(), 0) != 0) {
+                int e = errno;
+                return folder_failed(dir, "unlink " + names[i], e);
+            }
+        }
+        if (batch_hook_)
+            batch_hook_("rmdir", dir);
+        if (stop(dir))
+            return kBatchKept;
+        if (::unlinkat(up, base.c_str(), AT_REMOVEDIR) != 0) {
+            int e = errno;
+            return folder_failed(dir, "rmdir", e);
+        }
+        fsync(up);
+        return 0;
+    };
+    int r = drop();
+    if (fd >= 0)
+        ::close(fd);
+    ::close(up);
+    return r;
 }
 
 uint64_t Persist::call(std::function<void()> fn)

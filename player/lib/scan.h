@@ -40,6 +40,7 @@ enum class ScanStatus { Done, CardOut, Failed };
 
 bool is_mount(const std::string& root);
 bool disc_dir(const std::string& rel, uint16_t& disc);
+int art_rank(const char* n);
 
 using AlbumMoves = std::vector<std::pair<uint64_t, uint64_t>>;
 

@@ -81,6 +81,8 @@ private:
     bool card_job(const Job& j) const;
     void run_batch(const std::string& root, const std::vector<std::string>& paths,
                    const std::vector<std::string>& dirs, const std::function<bool()>& card, PersistBatch& b);
+    int drop_folder(const std::string& root, const std::string& dir,
+                    const std::function<bool(const std::string&)>& stop);
 
     std::thread th_;
     std::mutex mu_;

@@ -340,18 +340,6 @@ uint32_t cue_stamp(int64_t mtime, int64_t size)
     return (uint32_t)hash64(std::string_view((const char*)v, sizeof v)) | 1;
 }
 
-int art_rank(const char* n)
-{
-    if (strcasecmp(n, "cover.jpg") == 0)
-        return 3;
-    if (strcasecmp(n, "folder.jpg") == 0)
-        return 2;
-    if (strncasecmp(n, "front.", 6) == 0 &&
-        (strcasecmp(n + 6, "jpg") == 0 || strcasecmp(n + 6, "jpeg") == 0 || strcasecmp(n + 6, "png") == 0))
-        return 1;
-    return 0;
-}
-
 std::string stem(const std::string& name)
 {
     size_t dot = name.rfind('.');
@@ -2048,6 +2036,18 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     return snap;
 }
 
+}
+
+int art_rank(const char* n)
+{
+    if (strcasecmp(n, "cover.jpg") == 0)
+        return 3;
+    if (strcasecmp(n, "folder.jpg") == 0)
+        return 2;
+    if (strncasecmp(n, "front.", 6) == 0 &&
+        (strcasecmp(n + 6, "jpg") == 0 || strcasecmp(n + 6, "jpeg") == 0 || strcasecmp(n + 6, "png") == 0))
+        return 1;
+    return 0;
 }
 
 bool disc_dir(const std::string& rel, uint16_t& disc)

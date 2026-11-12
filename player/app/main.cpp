@@ -10695,8 +10695,14 @@ int main(int argc, char** argv)
 #ifdef FD_BOARD_PB
         frame_wait = p.wayland() && want_frame;
 #endif
-        if (app.animating() && !p.pacing() && !(app.background() && !app.mini()) && !frame_wait)
+        bool ask = app.animating() && !(app.background() && !app.mini());
+        if (ask && !p.pacing() && !frame_wait)
             arm(now_ns());
+        if (!ask && st.owed()) {
+            int64_t ims = app.time_now();
+            std::string ik = stats_label(app, ims);
+            st.idle(ik, ik == "nowplaying" ? np_motion_label(app, ims) : kMoveNone, ims);
+        }
         if (st.log_from >= 0)
             st.log(now_ns());
         if (st.ring.live())

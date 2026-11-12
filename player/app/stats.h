@@ -81,7 +81,7 @@ struct FrameRun {
     uint8_t label, state, path, base, motion, shown_src;
     uint32_t gen, num, n, ivn, wn, pending, period_us, first_tick, last_tick;
     int64_t last_add, last_end, begin_us;
-    uint32_t work_max, iv_max, w_max, late, late20, late_run, late_now;
+    uint32_t work_max, iv_max, w_max, late, late20, late_run, late_now, idle, idle_max, last_idle;
     uint32_t held, hold_run, hold_now, gpuf, cpuf, to_cpu, to_gpu, stale, mixed, shift, fault, begin50, arrivemiss;
     uint32_t leave_max;
     uint32_t why[kWhys];
@@ -99,6 +99,7 @@ struct FrameRing {
     struct Seq {
         uint32_t seq, tick, gen, mgen;
         uint8_t run, mrun;
+        uint32_t idle;
     };
 
     static void* heap(size_t n) { return ::operator new(n); }
@@ -114,7 +115,7 @@ struct FrameRing {
     char names[kLabels][kName] = {};
     uint32_t label_runs[kLabels] = {};
     int labels = 0, last_id = -1, cur = -1, mcur = -1, wait_run = -1;
-    uint32_t tick = 0, map_at = 0, dropped = 0, wait_gen = 0;
+    uint32_t tick = 0, map_at = 0, dropped = 0, wait_gen = 0, idle_gen = 0;
     bool was_held = false;
     uint32_t budget_us = kFrameBudgetUs;
     Seq map[kMap] = {};
@@ -221,10 +222,22 @@ struct FrameRing {
         return intern(b);
     }
 
-    void interval(FrameRun& r, FrameRec& f, uint32_t iv)
+    void interval(FrameRun& r, FrameRec* f, int64_t at, uint32_t gen)
     {
-        f.iv_us = iv;
-        late_of(r, iv);
+        if (r.last_end >= 0 && at - r.last_end < kGapNs) {
+            uint32_t iv = us_of(at - r.last_end);
+            if (gen != r.last_idle) {
+                r.idle++;
+                r.idle_max = std::max(r.idle_max, iv);
+                r.late_now = 0;
+            } else {
+                if (f)
+                    f->iv_us = iv;
+                late_of(r, iv);
+            }
+        }
+        r.last_end = at;
+        r.last_idle = gen;
     }
 
     void late_of(FrameRun& r, uint32_t iv)
@@ -361,15 +374,11 @@ struct FrameRing {
             f.flags |= kRecShown;
             w(r, f.work_us);
             stamp(r, t1, f.work_us, false);
-            if (r.last_end >= 0 && t1 - r.last_end < kGapNs)
-                interval(r, f, us_of(t1 - r.last_end));
-            r.last_end = t1;
+            interval(r, &f, t1, idle_gen);
             if (mv) {
                 w(*mv, f.work_us);
                 stamp(*mv, t1, f.work_us, false);
-                if (mv->last_end >= 0 && t1 - mv->last_end < kGapNs)
-                    late_of(*mv, us_of(t1 - mv->last_end));
-                mv->last_end = t1;
+                interval(*mv, nullptr, t1, idle_gen);
             }
         } else if (!held) {
             Seq& m = map[map_at++ % kMap];
@@ -377,7 +386,7 @@ struct FrameRing {
                 runs[m.run].pending--;
             if (FrameRun* o = m.seq ? motion_of(m) : nullptr; o && o->pending)
                 o->pending--;
-            m = Seq{to, t, r.gen, mv ? mv->gen : 0, (uint8_t)cur, (uint8_t)(mv ? mcur + 1 : 0)};
+            m = Seq{to, t, r.gen, mv ? mv->gen : 0, (uint8_t)cur, (uint8_t)(mv ? mcur + 1 : 0), idle_gen};
             r.pending++;
             if (mv)
                 mv->pending++;
@@ -423,19 +432,13 @@ struct FrameRing {
             if (mv) {
                 w(*mv, (uint64_t)f.work_us + f.post_us);
                 stamp(*mv, d.end_ns, (uint64_t)f.work_us + f.post_us, true);
-                if (mv->last_end >= 0 && d.end_ns - mv->last_end < kGapNs)
-                    late_of(*mv, us_of(d.end_ns - mv->last_end));
-                mv->last_end = d.end_ns;
+                interval(*mv, nullptr, d.end_ns, e.idle);
             }
-            if (r.last_end < 0) {
-                if (begin_ms >= 0 && begin_ms != begin_seen && !strcmp(names[r.label], begin_label)) {
-                    r.begin_us = d.end_ns / 1000 - begin_ms * 1000;
-                    begin_seen = begin_ms;
-                }
-            } else if (d.end_ns - r.last_end < kGapNs) {
-                interval(r, f, us_of(d.end_ns - r.last_end));
+            if (r.last_end < 0 && begin_ms >= 0 && begin_ms != begin_seen && !strcmp(names[r.label], begin_label)) {
+                r.begin_us = d.end_ns / 1000 - begin_ms * 1000;
+                begin_seen = begin_ms;
             }
-            r.last_end = d.end_ns;
+            interval(r, &f, d.end_ns, e.idle);
             return;
         }
     }
@@ -487,7 +490,7 @@ struct FrameRing {
 
     int line(const FrameRun& r, char* b, size_t n) const
     {
-        char pw[16], pi[16], pt[16], mw[16], mi[16], bg[16], lm[16];
+        char pw[16], pi[16], pt[16], mw[16], mi[16], bg[16], lm[16], im[16];
         bool ew, ei, et;
         ms(pw, sizeof pw, p99_of(r, 0, ew));
         ms(pi, sizeof pi, p99_of(r, 1, ei));
@@ -495,13 +498,14 @@ struct FrameRing {
         ms(mw, sizeof mw, r.work_max);
         ms(mi, sizeof mi, r.iv_max);
         ms(lm, sizeof lm, r.leave_max);
+        ms(im, sizeof im, r.idle_max);
         const char* edge = " (bin upper edge)";
         int k = snprintf(b, n,
                          "funeos: frames %s run %u: %u frames, p99 work %s ms%s, p99 interval %s ms%s, p99 w %s ms%s, "
                          "max work %s ms, max interval %s ms, late %u, late run %u, late20 %u, npshift %u, dropped %u, "
-                         "leave max %s ms",
+                         "leave max %s ms, idle %u, idle max %s ms",
                          names[r.label], r.num, r.n, pw, ew ? "" : edge, pi, ei ? "" : edge, pt, et ? "" : edge, mw,
-                         mi, r.late, r.late_run, r.late20, r.shift, dropped, lm);
+                         mi, r.late, r.late_run, r.late20, r.shift, dropped, lm, r.idle, im);
         k = k < 0 ? 0 : (size_t)k >= n ? (int)n - 1 : k;
 #ifdef FD_BOARD_A105
         if (r.begin_us >= 0)
@@ -620,6 +624,7 @@ struct PhaseStats {
     bool lost = false;
 #endif
     int64_t span_ns = 0;
+    int idle = 0, idle_max = 0;
     int64_t panel_ns = 0;
     long panel_pans = 0, panel_lcdc = 0;
     std::vector<int> sync_us, wake_us;
@@ -636,7 +641,9 @@ struct Stats {
     int64_t last_end = -1, log_from = -1, pan_end = -1;
     std::string last, pan_last;
     std::pair<uint32_t, std::string> labels[8];
+    uint32_t label_gens[8] = {}, last_gen = 0, pan_gen = 0;
     size_t label_at = 0;
+    bool idled = false;
     int irq_fd = -1;
     std::string seg;
     int64_t seg_t0 = 0, seg_last = 0;
@@ -664,14 +671,22 @@ struct Stats {
         return ph.back().second;
     }
 
-    void gap(PhaseStats& s, const std::string& k, int64_t end, int64_t& prev_end, std::string& prev)
+    void gap(PhaseStats& s, const std::string& k, int64_t end, uint32_t gen, int64_t& prev_end, std::string& prev,
+             uint32_t& prev_gen)
     {
         if (prev_end >= 0 && prev == k && end - prev_end < kGapNs) {
-            s.gap_us.push_back((int)((end - prev_end) / 1000));
-            s.span_ns += end - prev_end;
+            int us = (int)((end - prev_end) / 1000);
+            if (gen != prev_gen) {
+                s.idle++;
+                s.idle_max = std::max(s.idle_max, us);
+            } else {
+                s.gap_us.push_back(us);
+                s.span_ns += end - prev_end;
+            }
         }
         prev_end = end;
         prev = k;
+        prev_gen = gen;
     }
 
     bool lcdc(long& n)
@@ -775,7 +790,7 @@ struct Stats {
         if (wait_ns >= 0)
             s.wait_us.push_back((int)(wait_ns / 1000));
         else
-            gap(s, k, t1, last_end, last);
+            gap(s, k, t1, ring.idle_gen, last_end, last, last_gen);
     }
 
     void frame(const std::string& k, int64_t t0, int64_t t1, uint32_t from, uint32_t to, bool later,
@@ -787,8 +802,27 @@ struct Stats {
         shifts_seen = shifts;
         misses_seen = misses;
         tick_flags = tick_why = 0;
+        idled = false;
         if (log_info_on())
             ring.frame(k.c_str(), t0, t1, from, to, later, period_us, flags, why, missed, leave_us, motion);
+    }
+
+    bool owed() const { return !idled && active(); }
+
+    void idle(const std::string& k, uint8_t live, int64_t ms)
+    {
+        idled = true;
+        if (live != kMoveNone && live < kMoves) {
+            char b[96];
+            snprintf(b, sizeof b, "funeos: frames %s-%s idle in motion at %lld", k.c_str(), kMoveName[live],
+                     (long long)ms);
+            if (ring.sink)
+                ring.sink(b);
+            else
+                log_info("%s\n", b);
+        }
+        if (live == kMoveNone || live == kMoveOther)
+            ring.idle_gen++;
     }
 
     void loop_end(int64_t now) { ring.loop_end(now, log_info_on()); }
@@ -1054,8 +1088,10 @@ struct Stats {
     {
         if (!active())
             return;
-        for (uint32_t q = from + 1; q - 1 != to; q++)
+        for (uint32_t q = from + 1; q - 1 != to; q++) {
+            label_gens[label_at % 8] = ring.idle_gen;
             labels[label_at++ % 8] = {q, k};
+        }
     }
 
     void done(const PanDone& d)
@@ -1065,9 +1101,11 @@ struct Stats {
         ring.done(d);
         std::string k;
         bool found = false;
-        for (auto& l : labels)
-            if (l.first == d.seq && !l.second.empty()) {
-                k = l.second;
+        uint32_t gen = 0;
+        for (size_t i = 0; i < 8; i++)
+            if (labels[i].first == d.seq && !labels[i].second.empty()) {
+                k = labels[i].second;
+                gen = label_gens[i];
                 found = true;
             }
         if (!found)
@@ -1096,7 +1134,7 @@ struct Stats {
                          cont ? (d.post_ns - pan_end) / 1e6 : -1.0, d.gpu_ns / 1e6, d.ready_ns / 1e6, d.pan_ns / 1e6);
         }
 #endif
-        gap(s, k, d.end_ns, pan_end, pan_last);
+        gap(s, k, d.end_ns, gen, pan_end, pan_last, pan_gen);
     }
 
     static std::string summary(std::vector<int> v)
@@ -1144,6 +1182,11 @@ struct Stats {
                std::to_string(fps10 % 10) + " fps, " + std::to_string(late) + " late";
     }
 
+    static std::string idles(const PhaseStats& s)
+    {
+        return "idle " + std::to_string(s.idle) + ", idle max " + ms2(s.idle_max) + " ms";
+    }
+
     void log(int64_t now)
     {
         if (on || log_from < 0 || now - log_from < 1000000000)
@@ -1168,6 +1211,7 @@ struct Stats {
 #ifdef FD_BOARD_A105
             l += ", " + gpu_counts(e.second);
 #endif
+            l += ", " + idles(e.second);
             log_info("%s\n", l.c_str());
             if (!e.second.pr.ev_us.empty())
                 log_info("funeos: prof %s: %s\n", e.first.c_str(), prof_line(e.second.pr, prof::coarse()).c_str());
@@ -1186,7 +1230,7 @@ struct Stats {
         printf("\n");
         for (auto& e : ph) {
             PhaseStats& s = e.second;
-            printf("RESULT %s: %s\n", e.first.c_str(), head(s).c_str());
+            printf("RESULT %s: %s, %s\n", e.first.c_str(), head(s).c_str(), idles(s).c_str());
             line("work", s.work_us);
             line("wait", s.wait_us, waits(s.wait_us));
             line("write", s.write_us);

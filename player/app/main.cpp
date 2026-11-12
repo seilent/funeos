@@ -11021,6 +11021,11 @@ int main(int argc, char** argv)
                 prof::Frame f;
                 prof::frame_end_at(b, f);
                 st.vm.read(f, fonts.busy_us(), fonts.boosts(), fonts.nice());
+                clockid_t thr_ck[3] = {};
+                bool thr_up[3] = {};
+                for (int k = 0; k < 3; k++)
+                    thr_up[k] = engine && engine->cpu_clock(fa::Engine::CpuThread(k), thr_ck[k]);
+                st.vm.threads(f, thr_ck, thr_up, b);
                 st.prof(ph, f);
                 if (f.work_ns + f.ev_ns > kPanelNs)
                     log_info("funeos: prof-frame %s %u: %s\n", ph.c_str(), p.posted_seq(),

@@ -131,6 +131,7 @@ struct Frame {
     long fontboost = -1, fontnice = -1;
     int64_t vmread_ns = -1, stime_ns = -1, ev_stime_ns = -1;
     int pan_t = -1;
+    int64_t dec_ns = -1, out_ns = -1, mix_ns = -1, thr_span_ns = -1;
 };
 
 constexpr int kSlices = 32;

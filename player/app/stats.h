@@ -1030,6 +1030,14 @@ struct Stats {
             l += " vmread " + ms2(f.vmread_ns / 1000);
         if (f.pan_t >= 0)
             l += " pan_t " + std::to_string(f.pan_t);
+        if (f.dec_ns >= 0)
+            l += " thr.dec " + ms2(f.dec_ns / 1000);
+        if (f.out_ns >= 0)
+            l += " thr.out " + ms2(f.out_ns / 1000);
+        if (f.mix_ns >= 0)
+            l += " thr.mix " + ms2(f.mix_ns / 1000);
+        if (f.thr_span_ns >= 0)
+            l += " thr.span " + ms2(f.thr_span_ns / 1000);
         auto flt = [](const std::string& k, long maj, long min) {
             return maj || min ? " " + k + ".flt " + std::to_string(maj) + "/" + std::to_string(min) : std::string();
         };
@@ -1060,6 +1068,8 @@ struct Stats {
         bool seen = false;
         uint32_t busy = 0, boost = 0;
         long majflt = -1, swpin = -1;
+        clockid_t thr_id[3] = {};
+        int64_t thr_cpu[3] = {-1, -1, -1}, thr_at = -1;
         const char* freq_path = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq";
         int freq_fd = -1;
         bool freq_absent = false;
@@ -1119,6 +1129,22 @@ struct Stats {
             majflt = maj;
             swpin = sw;
             f.vmread_ns = prof::mono_ns() - t0;
+        }
+        void threads(prof::Frame& f, const clockid_t* ids, const bool* up, int64_t now)
+        {
+            int64_t* out[3] = {&f.dec_ns, &f.out_ns, &f.mix_ns};
+            bool any = false;
+            for (int k = 0; k < 3; k++) {
+                timespec ts;
+                int64_t ns =
+                    up[k] && clock_gettime(ids[k], &ts) == 0 ? (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec : -1;
+                *out[k] = ns >= 0 && thr_cpu[k] >= 0 && ns >= thr_cpu[k] && ids[k] == thr_id[k] ? ns - thr_cpu[k] : -1;
+                any = any || *out[k] >= 0;
+                thr_id[k] = ids[k];
+                thr_cpu[k] = ns;
+            }
+            f.thr_span_ns = any ? now - thr_at : -1;
+            thr_at = now;
         }
     };
     Waits vm;

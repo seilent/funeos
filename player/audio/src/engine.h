@@ -438,6 +438,14 @@ public:
     }
     int output_tid() const { return out_tid_.load(); }
     int decode_tid() const { return dec_tid_.load(); }
+    enum CpuThread { CpuDecode, CpuOutput, CpuMixer };
+    bool cpu_clock(CpuThread t, clockid_t& id) const
+    {
+        if (!started_ || (t == CpuMixer && !mix_started_))
+            return false;
+        pthread_t th = t == CpuDecode ? dec_thread_ : t == CpuOutput ? out_thread_ : mix_thread_;
+        return pthread_getcpuclockid(th, &id) == 0;
+    }
     uint32_t xruns() const { return xruns_.load(); }
     uint32_t playing_gen() const { return play_gen_.load(); }
     uint32_t playing_track() const { return play_track_.load(); }

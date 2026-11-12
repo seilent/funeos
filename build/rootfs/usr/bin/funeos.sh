@@ -1380,10 +1380,12 @@ launch() {
         [ -L "$p" ] || chmod -R $dm "$p" 2> /dev/null
     done
     glh=$d/dev/funeos-gl
-    if [ -e "$r/usr/bin/funeos-gl" ] && [ ! -L "$d/dev" ] && [ -f "$glh" ] && [ ! -L "$glh" ] &&
-        [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$glh" ]; then
+    if [ -e "$r/usr/bin/funeos-gl" ] && [ -f "$glh" ] && [ ! -L "$glh" ] &&
+        [ "$(find "$d" "$d/dev" -maxdepth 0 -type d -user "$(id -u)" ! -perm /022 2> /dev/null)" = "$d
+$d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$glh" ]; then
         glg=$(sed -n 's/^gl:[^:]*:\([0-9][0-9]*\):.*/\1/p' "$r/etc/group" 2> /dev/null)
-        if [ -n "$glg" ] && chown "$(id -u):$glg" "$glh" 2> /dev/null && chmod 750 "$glh" 2> /dev/null; then
+        if [ -n "$glg" ] && [ "$(find "$glh" -maxdepth 0 -perm 750 -group "$glg" 2> /dev/null)" != "$glh" ] &&
+            chown "$(id -u):$glg" "$glh" 2> /dev/null && chmod 750 "$glh" 2> /dev/null; then
             say "dev gl helper group set"
         fi
     fi

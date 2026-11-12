@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <climits>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -106,6 +107,7 @@
 #include "hosted.h"
 #include "labels.h"
 #include "readers.h"
+#include "shotrun.h"
 #include "slidecases.h"
 #include "stats.h"
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
@@ -3118,7 +3120,7 @@ constexpr int kShotWaitMs = 2000;
         app.set_wifi(&shot_wifi_send);
         acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
     }
-    int end = 1000;
+    int end = 1000, run = 0;
     bool broken = false;
     Image boot_img;
     bool lit = false;
@@ -5003,6 +5005,9 @@ constexpr int kShotWaitMs = 2000;
         }
         end = at + num(1, 500);
     } else if (kind == "saver") {
+        run = shot_run(f);
+        if (run && !fonts.worker())
+            fonts.start_worker();
         std::string form = f.size() > 1 ? f[1] : "";
         int scene = -1;
         for (int s = 0; s < Saver::kTemplates; s++) {
@@ -8297,7 +8302,7 @@ constexpr int kShotWaitMs = 2000;
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], qp:MS[:SEED[:N[:play]]], qpx:MS[:SEED[:N[:play]]], hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS, storage:MS[:leave|poweroff], poweroff:MS[:off|update|battery|wait|abandon], note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|editkey:ROW[:N]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME|pivot:N|update|updated|updatefail:N|format[:confirm|unread|screen|done|fail]], "
-                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|CASE[:pPOS][:photo]], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
+                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo]][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW]]], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist], scan:N[:PIVOT], "
@@ -8322,7 +8327,17 @@ constexpr int kShotWaitMs = 2000;
     size_t next = 0;
     std::string frames = env("FUNEOS_SHOT_FRAMES", "");
     int fps = std::max(1, atoi(env("FUNEOS_SHOT_FPS", "30").c_str()));
-    int from = end - atoi(env("FUNEOS_SHOT_FROM", "0").c_str()), idx = 0;
+    int from = end - atoi(env("FUNEOS_SHOT_FROM", "0").c_str()), idx = 0, warm = INT_MAX, run_k = 0;
+    if (run) {
+        bool png = path.size() > 4 && path.compare(path.size() - 4, 4, ".png") == 0;
+        if (frames.empty())
+            frames = png ? path.substr(0, path.size() - 4) : path + ".frames";
+        run_k = shot_run_first(end);
+        from = shot_run_at(run_k);
+        end = shot_run_at(run_k + run - 1);
+        warm = from - 2000;
+        fps = 60;
+    }
     if (!frames.empty() && !mkdirs(frames)) {
         fprintf(stderr, "funeos: frames dir %s not made\n", frames.c_str());
         return 1;
@@ -8333,7 +8348,7 @@ constexpr int kShotWaitMs = 2000;
                (o == Over::Sheet || o == Over::Dialog || o == Over::Jump || o == Over::Keyboard);
     };
     int due = -1, waited = 0;
-    for (int t = 0;; t = std::min(t + kStep, end)) {
+    for (int t = 0;; t = t + kStep >= warm ? std::min(shot_run_next(t), end) : std::min(t + kStep, end)) {
         app.drain(t);
         while (next < acts.size() && t >= acts[next].at) {
             if (acts[next].wait && moving()) {
@@ -8367,7 +8382,12 @@ constexpr int kShotWaitMs = 2000;
             p.flip();
             gone = kind == "mini" && app.take_mini_hide();
         }
-        for (; !frames.empty() && from + (int64_t)idx * 1000 / fps <= t; idx++) {
+        if (t >= warm)
+            shot_run_settle(fonts);
+        auto frame_due = [&] {
+            return run ? idx < run && shot_run_at(run_k + idx) <= t : from + (int64_t)idx * 1000 / fps <= t;
+        };
+        for (; !frames.empty() && frame_due(); idx++) {
             char name[32];
             snprintf(name, sizeof name, "/f%04d.png", idx);
             p.flush();

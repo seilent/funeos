@@ -37,5 +37,6 @@ bool mkdirs(const std::string& path);
 void lower_priority(int nice_value, bool io_idle);
 pid_t self_tid();
 long anon_kb(const std::string& proc = "/proc/self");
+long anon_swap_kb(const std::string& proc = "/proc/self");
 
 }

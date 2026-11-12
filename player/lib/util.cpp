@@ -333,29 +333,25 @@ void lower_priority(int nice_value, bool io_idle)
         syscall(SYS_ioprio_set, 1, (int)tid, 3 << 13);
 }
 
-long anon_kb(const std::string& proc)
+namespace {
+
+bool status_kbs(const std::string& proc, long& anon, long& swap)
 {
+    anon = swap = -1;
     FILE* f = fopen((proc + "/status").c_str(), "r");
     if (!f)
-        return -1;
+        return false;
     char line[256];
-    long kb = -1;
-    while (fgets(line, sizeof line, f))
-        if (sscanf(line, "RssAnon: %ld", &kb) == 1)
-            break;
+    while ((anon < 0 || swap < 0) && fgets(line, sizeof line, f))
+        if (sscanf(line, "RssAnon: %ld", &anon) != 1)
+            sscanf(line, "VmSwap: %ld", &swap);
     fclose(f);
-    if (kb >= 0)
-        return kb;
-    f = fopen((proc + "/smaps").c_str(), "r");
-    if (f) {
-        long sum = 0, v;
-        while (fgets(line, sizeof line, f))
-            if (sscanf(line, "Anonymous: %ld", &v) == 1)
-                sum += v;
-        fclose(f);
-        return sum;
-    }
-    f = fopen((proc + "/statm").c_str(), "r");
+    return true;
+}
+
+long statm_kb(const std::string& proc)
+{
+    FILE* f = fopen((proc + "/statm").c_str(), "r");
     if (!f)
         return -1;
     long size, resident, shared;
@@ -364,6 +360,38 @@ long anon_kb(const std::string& proc)
     if (n != 3 || resident < shared)
         return -1;
     return (resident - shared) * (sysconf(_SC_PAGESIZE) / 1024);
+}
+
+}
+
+long anon_kb(const std::string& proc)
+{
+    long kb, swap;
+    if (!status_kbs(proc, kb, swap))
+        return -1;
+    if (kb >= 0)
+        return kb;
+    FILE* f = fopen((proc + "/smaps").c_str(), "r");
+    if (f) {
+        char line[256];
+        long sum = 0, v;
+        while (fgets(line, sizeof line, f))
+            if (sscanf(line, "Anonymous: %ld", &v) == 1)
+                sum += v;
+        fclose(f);
+        return sum;
+    }
+    return statm_kb(proc);
+}
+
+long anon_swap_kb(const std::string& proc)
+{
+    long anon, swap;
+    if (!status_kbs(proc, anon, swap))
+        return -1;
+    if (anon < 0)
+        anon = statm_kb(proc);
+    return anon < 0 ? -1 : anon + (swap > 0 ? swap : 0);
 }
 
 }

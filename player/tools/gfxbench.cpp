@@ -5288,6 +5288,367 @@ void zm_moves()
         zm_report(name + 3, t, {2.50, 0.60, 0});
     }
 }
+
+struct BdOldMix {
+    uint16_t fill = 0, dim = 0;
+    int a = 0, a1 = 0, k = 0;
+};
+
+uint32_t bd_old_pair(uint32_t d, uint32_t s, uint32_t a)
+{
+    uint32_t ia = 256 - a;
+    uint32_t b = ((s & 0x001F001Fu) * a + (d & 0x001F001Fu) * ia + 0x00800080u) >> 8 & 0x001F001Fu;
+    uint32_t g = ((s >> 5 & 0x003F003Fu) * a + (d >> 5 & 0x003F003Fu) * ia + 0x00800080u) >> 8 & 0x003F003Fu;
+    uint32_t r = ((s >> 11 & 0x001F001Fu) * a + (d >> 11 & 0x001F001Fu) * ia + 0x00800080u) >> 8 & 0x001F001Fu;
+    return b | g << 5 | r << 11;
+}
+
+[[gnu::noinline]] void bd_old_line(uint16_t* d, const uint16_t* c, const uint16_t* s, const BdOldMix& m, int n)
+{
+    uint32_t w0 = (uint32_t)m.fill | (uint32_t)m.fill << 16;
+    Blend565 dim(m.dim, m.k);
+    for (int i = 0; i + 1 < n; i += 2) {
+        uint32_t w = c ? *(const PixPair*)(c + i) : w0;
+        w = bd_old_pair(w, *(const PixPair*)(s + i), (uint32_t)m.a);
+        if (m.k)
+            w = dim.pair(w);
+        *(volatile PixPair*)(d + i) = w;
+    }
+}
+
+[[gnu::noinline]] void bd_hand_line(uint16_t* d, const uint16_t* s0, const uint16_t* s1, const BdOldMix& m, int n)
+{
+    uint32_t w0 = (uint32_t)m.fill | (uint32_t)m.fill << 16;
+    Blend565 dim(m.dim, m.k);
+    for (int i = 0; i + 1 < n; i += 2) {
+        uint32_t w = bd_old_pair(w0, *(const PixPair*)(s0 + i), (uint32_t)m.a);
+        w = bd_old_pair(w, *(const PixPair*)(s1 + i), (uint32_t)m.a1);
+        if (m.k)
+            w = dim.pair(w);
+        *(volatile PixPair*)(d + i) = w;
+    }
+}
+
+[[gnu::noinline]] void bd_lerp_line(uint16_t* d, const uint16_t* c, const uint16_t* s, const BdOldMix& in, int n)
+{
+    const uint32_t a = (uint32_t)in.a, kb = (31u * (256u - a) + 128u) * 0x10001u;
+    const uint32_t kg = (63u * (256u - a) + 128u) * 0x10001u;
+    Blend565 dim(in.dim, in.k);
+    for (int i = 0; i + 1 < n; i += 2) {
+        uint32_t w = *(const PixPair*)(c + i), v = *(const PixPair*)(s + i);
+        uint32_t xb = (w & 0x001F001Fu) ^ 0x001F001Fu, xg = (w >> 5 & 0x003F003Fu) ^ 0x003F003Fu;
+        uint32_t xr = (w >> 11 & 0x001F001Fu) ^ 0x001F001Fu;
+        uint32_t b = (((v & 0x001F001Fu) + xb) * a + kb) >> 8 & 0x00FF00FFu;
+        uint32_t g = (((v >> 5 & 0x003F003Fu) + xg) * a + kg) >> 8 & 0x00FF00FFu;
+        uint32_t r = (((v >> 11 & 0x001F001Fu) + xr) * a + kb) >> 8 & 0x00FF00FFu;
+        uint32_t o = (b - xb) | (g - xg) << 5 | (r - xr) << 11;
+        *(volatile PixPair*)(d + i) = in.k ? dim.pair(o) : o;
+    }
+}
+
+[[gnu::noinline]] void bd_memo_line(uint16_t* d, const uint16_t* c, const uint16_t* s, const BdOldMix& in, int n)
+{
+    const uint32_t a = (uint32_t)in.a;
+    Blend565 dim(in.dim, in.k);
+    auto word = [&](uint32_t cw, uint32_t sw) {
+        uint32_t w = bd_old_pair(cw, sw, a);
+        return in.k ? dim.pair(w) : w;
+    };
+    uint32_t lc = 0, ls = 0, lw = word(0, 0);
+    for (int i = 0; i + 1 < n; i += 2) {
+        uint32_t cw = *(const PixPair*)(c + i), sw = *(const PixPair*)(s + i);
+        if (cw != lc || sw != ls) {
+            lc = cw;
+            ls = sw;
+            lw = word(cw, sw);
+        }
+        *(volatile PixPair*)(d + i) = lw;
+    }
+}
+
+[[gnu::noinline]] void bd_pref_line(uint16_t* d, const uint16_t* c, const uint16_t* s, const BdOldMix& in, int n)
+{
+    const uint32_t a = (uint32_t)in.a, kb = (31u * (256u - a) + 128u) * 0x10001u;
+    const uint32_t kg = (63u * (256u - a) + 128u) * 0x10001u;
+    Blend565 dim(in.dim, in.k);
+    auto word = [&](uint32_t w, uint32_t v) {
+        uint32_t xb = (w & 0x001F001Fu) ^ 0x001F001Fu, xg = (w >> 5 & 0x003F003Fu) ^ 0x003F003Fu;
+        uint32_t xr = (w >> 11 & 0x001F001Fu) ^ 0x001F001Fu;
+        uint32_t b = (((v & 0x001F001Fu) + xb) * a + kb) >> 8 & 0x00FF00FFu;
+        uint32_t g = (((v >> 5 & 0x003F003Fu) + xg) * a + kg) >> 8 & 0x00FF00FFu;
+        uint32_t r = (((v >> 11 & 0x001F001Fu) + xr) * a + kb) >> 8 & 0x00FF00FFu;
+        uint32_t o = (b - xb) | (g - xg) << 5 | (r - xr) << 11;
+        return in.k ? dim.pair(o) : o;
+    };
+    uint32_t lc = 0, ls = 0, lw = word(0, 0);
+    for (int i = 0; i + 1 < n; i += 2) {
+        if ((i & 15) == 0) {
+            __builtin_prefetch(c + i + 64);
+            __builtin_prefetch(s + i + 64);
+        }
+        uint32_t cw = *(const PixPair*)(c + i), sw = *(const PixPair*)(s + i);
+        if (cw != lc || sw != ls) {
+            lc = cw;
+            ls = sw;
+            lw = word(cw, sw);
+        }
+        *(volatile PixPair*)(d + i) = lw;
+    }
+}
+
+double bd_repeats(const Image& f, const Image* g = nullptr)
+{
+    if (!std::is_same_v<LiveF, R565>)
+        return 0;
+    size_t same = 0, words = 0;
+    for (int y = 0; y < f.h; y++) {
+        const uint16_t* r = (const uint16_t*)f.mem.data() + (size_t)y * f.w;
+        const uint16_t* q = g ? (const uint16_t*)g->mem.data() + (size_t)y * f.w : r;
+        uint32_t last = 0, qlast = 0;
+        for (int x = 0; x + 1 < f.w; x += 2) {
+            uint32_t w = r[x] | (uint32_t)r[x + 1] << 16, v = q[x] | (uint32_t)q[x + 1] << 16;
+            same += w == last && v == qlast;
+            words++;
+            last = w;
+            qlast = v;
+        }
+    }
+    return words ? 100.0 * (double)same / (double)words : 0;
+}
+
+void bd_forms(const std::vector<std::string>& raws)
+{
+    ImageT<X888, LiveL> xa, xb;
+    zm_np_photo(xa, 1);
+    zm_np_photo(xb, 2);
+    int plain[kPortraitH];
+    zm_np_shade(plain, 0);
+    Image pa, pb;
+    zm_np_frame(xa, pa, plain);
+    zm_np_frame(xb, pb, plain);
+    std::vector<std::pair<std::string, Image>> covers;
+    std::vector<Image> folds;
+    int fold_tab[kPortraitH];
+    zm_np_shade(fold_tab, zm_np_rest());
+    for (const std::string& path : raws) {
+        ImageT<X888, LiveL> x;
+        x.w = kPortraitW;
+        x.h = kPortraitH;
+        x.mem.assign((size_t)kPx, 0);
+        if (!load_raw(path, x.mem.data(), x.mem.size() * sizeof(uint32_t))) {
+            printf("bd: %s: want %zu bytes of BGRA\n", path.c_str(), x.mem.size() * sizeof(uint32_t));
+            continue;
+        }
+        for (uint32_t& v : x.mem)
+            v &= 0xFFFFFF;
+        Image f, ff;
+        zm_np_frame(x, f, plain);
+        zm_np_frame(x, ff, fold_tab);
+        covers.push_back({path, std::move(f)});
+        folds.push_back(std::move(ff));
+    }
+    Buffer out, old;
+    const uint32_t bg = tok::color_bg;
+    char name[96];
+    printf("bd: board %s, the photo fade from bg and the cross fade of two shaded frames, full screen, %d px\n",
+           board::kName, kPx);
+    auto mix = [&](Buffer& b, const Image* copy, const Image& src, int a, int k) {
+        BackdropProgram p;
+        p.fill = p.dim = bg;
+        if (copy)
+            p.copy = frame_view(copy);
+        p.src[0] = frame_view(&src);
+        p.a[0] = a;
+        p.k = k;
+        Canvas c(b.surface());
+        backdrop_mix(c, {kScreen}, p);
+    };
+    bench("bd copy rest", kPx, [&] {
+        BackdropProgram p;
+        p.copy = frame_view(&pa);
+        Canvas c(out.surface());
+        backdrop_mix(c, {kScreen}, p);
+    });
+    bench("bd shade_backdrop", kPx, [&] {
+        Canvas c(out.surface());
+        shade_backdrop(xa, c.surface(), nullptr, kScreen, plain, bg);
+    });
+    printf("bd: the synthetic frame repeats %.1f %% of its pair words\n", bd_repeats(pa));
+    for (int a : {64, 128, 192}) {
+        snprintf(name, sizeof name, "bd fade a%d", a);
+        bench(name, kPx, [&] { mix(out, nullptr, pa, a, 0); });
+        printf("bd fade a%d over a frame repeating %.1f %% of its pair words\n", a, bd_repeats(pa));
+        snprintf(name, sizeof name, "bd cross a%d", a);
+        bench(name, kPx, [&] { mix(out, &pb, pa, a, 0); });
+    }
+    snprintf(name, sizeof name, "bd cross a128 k%d", zm_np_rest());
+    bench(name, kPx, [&] { mix(out, &pb, pa, 128, zm_np_rest()); });
+    {
+        Image f;
+        f.w = kPortraitW;
+        f.h = kPortraitH;
+        f.mem.resize((size_t)kPx);
+        bench("bd mix build a128", kPx, [&] {
+            BackdropProgram p;
+            p.fill = p.dim = bg;
+            p.copy = frame_view(&pb);
+            p.src[0] = frame_view(&pa);
+            p.a[0] = 128;
+            Canvas c(Surface{f.mem.data()});
+            backdrop_mix(c, {kScreen}, p);
+        });
+    }
+    bench("bd hand a192 next a128", kPx, [&] {
+        BackdropProgram p;
+        p.fill = p.dim = bg;
+        p.src[0] = frame_view(&pa);
+        p.a[0] = 192;
+        p.src[1] = frame_view(&pb);
+        p.a[1] = 128;
+        Canvas c(out.surface());
+        backdrop_mix(c, {kScreen}, p);
+    });
+    for (const auto& cv : covers)
+        for (int a : {64, 128, 192}) {
+            snprintf(name, sizeof name, "bd fade a%d cover", a);
+            bench(name, kPx, [&] { mix(out, nullptr, cv.second, a, 0); });
+            printf("bd fade a%d cover %s repeats %.1f %% of its pair words\n", a, cv.first.c_str(),
+                   bd_repeats(cv.second));
+        }
+    if (!std::is_same_v<LiveF, R565>)
+        return;
+    auto run_old = [&](const Image* copy, const Image& src, int a, int form, int k = 0, int a1 = 0) {
+        BdOldMix m;
+        m.fill = m.dim = (uint16_t)LiveF::pack(bg);
+        m.a = a;
+        m.a1 = a1;
+        m.k = k;
+        for (int y = 0; y < kPortraitH; y++) {
+            uint16_t* d = (uint16_t*)old.pix.data() + (size_t)y * kPortraitW;
+            const uint16_t* c = copy ? (const uint16_t*)copy->mem.data() + (size_t)y * kPortraitW : nullptr;
+            const uint16_t* s = (const uint16_t*)src.mem.data() + (size_t)y * kPortraitW;
+            if (form == 4)
+                bd_pref_line(d, c, s, m, kPortraitW);
+            else if (form == 3)
+                bd_hand_line(d, c, s, m, kPortraitW);
+            else if (form == 1)
+                bd_lerp_line(d, c, s, m, kPortraitW);
+            else if (form == 2)
+                bd_memo_line(d, c, s, m, kPortraitW);
+            else
+                bd_old_line(d, c, s, m, kPortraitW);
+        }
+    };
+    for (int a : {64, 128, 192})
+        for (bool cross : {false, true}) {
+            snprintf(name, sizeof name, "bd %s a%d pair_mix", cross ? "cross" : "fade", a);
+            bench(name, kPx, [&] { run_old(cross ? &pb : nullptr, pa, a, 0); });
+            mix(out, cross ? &pb : nullptr, pa, a, 0);
+            printf("bd %s a%d equals the pair_mix form %s\n", cross ? "cross" : "fade", a,
+                   out.pix == old.pix ? "yes" : "NO");
+            if (!cross)
+                continue;
+            snprintf(name, sizeof name, "bd cross a%d lerp", a);
+            bench(name, kPx, [&] { run_old(&pb, pa, a, 1); });
+            printf("bd cross a%d equals the lerp form %s\n", a, out.pix == old.pix ? "yes" : "NO");
+        }
+    for (size_t j = 0; j + 1 < covers.size(); j++) {
+        const Image &was = covers[j].second, &cur = covers[j + 1].second;
+        printf("bd cross covers %s over %s: both repeat %.1f %% of their pair words\n", covers[j + 1].first.c_str(),
+               covers[j].first.c_str(), bd_repeats(cur, &was));
+        for (int a : {64, 128, 192}) {
+            snprintf(name, sizeof name, "bd cross a%d cover", a);
+            bench(name, kPx, [&] { mix(out, &was, cur, a, 0); });
+            snprintf(name, sizeof name, "bd cross a%d cover pair_mix", a);
+            bench(name, kPx, [&] { run_old(&was, cur, a, 0); });
+            printf("bd cross a%d cover equals the pair_mix form %s\n", a, out.pix == old.pix ? "yes" : "NO");
+            snprintf(name, sizeof name, "bd cross a%d cover lerp", a);
+            bench(name, kPx, [&] { run_old(&was, cur, a, 1); });
+            printf("bd cross a%d cover equals the lerp form %s\n", a, out.pix == old.pix ? "yes" : "NO");
+            snprintf(name, sizeof name, "bd cross a%d cover pair_mix memo", a);
+            bench(name, kPx, [&] { run_old(&was, cur, a, 2); });
+            printf("bd cross a%d cover equals the pair_mix memo form %s\n", a, out.pix == old.pix ? "yes" : "NO");
+        }
+        {
+            Image f;
+            f.w = kPortraitW;
+            f.h = kPortraitH;
+            f.mem.resize((size_t)kPx);
+            bench("bd mix build a128 cover", kPx, [&] {
+                BackdropProgram p;
+                p.fill = p.dim = bg;
+                p.copy = frame_view(&was);
+                p.src[0] = frame_view(&cur);
+                p.a[0] = 128;
+                Canvas c(Surface{f.mem.data()});
+                backdrop_mix(c, {kScreen}, p);
+            });
+        }
+        const int rest = zm_np_rest();
+        snprintf(name, sizeof name, "bd cross a128 k%d cover", rest);
+        bench(name, kPx, [&] { mix(out, &was, cur, 128, rest); });
+        const struct {
+            const char* what;
+            int form;
+        } forms[] = {{"pair_mix", 0}, {"lerp", 1}, {"pair_mix memo", 2}};
+        for (const auto& f : forms) {
+            snprintf(name, sizeof name, "bd cross a128 k%d cover %s", rest, f.what);
+            bench(name, kPx, [&] { run_old(&was, cur, 128, f.form, rest); });
+            printf("bd cross a128 k%d cover equals the %s form %s\n", rest, f.what, out.pix == old.pix ? "yes" : "NO");
+        }
+        snprintf(name, sizeof name, "bd cross a128 k%d cover prefetch", rest);
+        bench(name, kPx, [&] { run_old(&was, cur, 128, 4, rest); });
+        printf("bd cross a128 k%d cover equals the prefetch form %s\n", rest, out.pix == old.pix ? "yes" : "NO");
+        Buffer fold_out;
+        snprintf(name, sizeof name, "bd cross a128 k%d cover folded", rest);
+        bench(name, kPx, [&] { mix(fold_out, &folds[j], folds[j + 1], 128, 0); });
+        int most = 0;
+        size_t off = 0;
+        for (size_t i = 0; i < out.pix.size(); i++) {
+            uint32_t u = (uint32_t)out.pix[i], v = (uint32_t)fold_out.pix[i];
+            int dr = std::abs((int)(u >> 11 & 31) - (int)(v >> 11 & 31));
+            int dg = std::abs((int)(u >> 5 & 63) - (int)(v >> 5 & 63)), db = std::abs((int)(u & 31) - (int)(v & 31));
+            int d = std::max({dr, dg, db});
+            most = std::max(most, d);
+            off += d != 0;
+        }
+        printf("bd cross a128 k%d cover folded against the dimmed cross: max diff %d LSB, %.1f %% of px\n", rest, most,
+               100.0 * (double)off / (double)out.pix.size());
+        bench("bd hand a192 next a128 cover", kPx, [&] {
+            BackdropProgram p;
+            p.fill = p.dim = bg;
+            p.src[0] = frame_view(&was);
+            p.a[0] = 192;
+            p.src[1] = frame_view(&cur);
+            p.a[1] = 128;
+            Canvas c(out.surface());
+            backdrop_mix(c, {kScreen}, p);
+        });
+        bench("bd hand a192 next a128 cover pair_mix", kPx, [&] { run_old(&was, cur, 192, 3, 0, 128); });
+        printf("bd hand a192 next a128 cover equals the pair_mix form %s\n", out.pix == old.pix ? "yes" : "NO");
+    }
+    ZmNp np;
+    Surface lay = np.layer.surface();
+    const uint8_t* al = np.layer.mask.data();
+    size_t clear = (size_t)std::count(np.layer.mask.begin(), np.layer.mask.end(), (uint8_t)0);
+    size_t solid = (size_t)std::count(np.layer.mask.begin(), np.layer.mask.end(), (uint8_t)255);
+    printf("pm: the now playing content layer, %.1f %% clear, %.1f %% solid, the rest edges\n",
+           100.0 * (double)clear / (double)kPx, 100.0 * (double)solid / (double)kPx);
+    int pcx = fx_round(kPortraitW * tok::motion_nowPlayingOriginX);
+    int pcy = fx_round(kPortraitH * tok::motion_nowPlayingOriginY);
+    for (int a : {64, 128, 192, 256}) {
+        Buffer one, gen;
+        snprintf(name, sizeof name, "pm content one a%d", a);
+        bench(name, kPx, [&] { blend_scaled_premul(lay, al, one.surface(), kOne, pcx, pcy, a); });
+        snprintf(name, sizeof name, "pm content scaled a%d", a);
+        bench(name, kPx, [&] { blend_scaled_premul(lay, al, gen.surface(), kOne - 1, pcx, pcy, a); });
+        one.pix.assign(pa.mem.begin(), pa.mem.end());
+        gen.pix.assign(pa.mem.begin(), pa.mem.end());
+        blend_scaled_premul(lay, al, one.surface(), kOne, pcx, pcy, a);
+        blend_scaled_premul(lay, al, gen.surface(), kOne - 1, pcx, pcy, a);
+        printf("pm content a%d at scale one equals the scaled loop %s\n", a, one.pix == gen.pix ? "yes" : "NO");
+    }
+}
 #endif
 
 bool saver_font(const std::string& file, std::vector<uint8_t>& ttf, stbtt_fontinfo& font)
@@ -5600,6 +5961,16 @@ int main(int argc, char** argv)
             printf("gfxbench zk %dx%d, %d px, median of %d runs\n", kPortraitW, kPortraitH, kPx, kRuns);
             cpu_clock();
             zk_forms();
+            return 0;
+        }
+        if (!strcmp(argv[i], "bd")) {
+            printf("gfxbench bd %dx%d, %d px, median of %d runs\n", kPortraitW, kPortraitH, kPx, kRuns);
+            cpu_clock();
+            std::vector<std::string> raws;
+            for (int k = i + 1; k < argc; k++)
+                if (!strncmp(argv[k], "raw=", 4))
+                    raws.push_back(argv[k] + 4);
+            bd_forms(raws);
             return 0;
         }
         if (!strcmp(argv[i], "zm")) {

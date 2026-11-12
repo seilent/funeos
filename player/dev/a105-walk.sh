@@ -280,15 +280,15 @@ pending() {
     logs_guard
     gr=$?
     S=$S0
-    [ $gr = 0 ] || { keep=1; say "WALK_STOP the play logs of $pd could not be kept aside, nothing restored"; exit 5; }
+    [ $gr = 0 ] || { keep=1; say "WALK_STOP the play logs of $pd could not be kept aside, nothing restored; the lock stays, run: WALK_DIR=${pd%/save} sh $ME restore"; exit 5; }
     say "WALK_PENDING $pd: a cut walk's save, restored before this walk"
     say "WALK_PENDING files [$(cd "$pd/f" && find . -type f | sed 's|^\./||' | tr '\n' ' ')] absent [$(tr '\n' ' ' < "$pd/absent")] flags kept [$(tr '\n' ' ' < "$pd/dev")] made [$([ -s "$pd/madebin" ] && echo dev/funeos)$([ -s "$pd/madegl" ] && echo ' dev/funeos-gl')] gpu before [$(tr '\n' ';' < "$pd/gpu.before")]"
     (
         W=${pd%/save}
         S=$pd
         restore
-    ) || { keep=1; say "WALK_STOP the pending restore of $pd did not finish, its save stays"; exit 5; }
-    [ ! -e "$pd" ] || { keep=1; say "WALK_STOP the pending restore left $pd"; exit 5; }
+    ) || { keep=1; say "WALK_STOP the pending restore of $pd did not finish, its save and the lock stay; run: WALK_DIR=${pd%/save} sh $ME restore"; exit 5; }
+    [ ! -e "$pd" ] || { keep=1; say "WALK_STOP the pending restore left $pd, the lock stays; run: WALK_DIR=${pd%/save} sh $ME restore"; exit 5; }
     say "WALK_PENDING done: dev [$(ls "$V" 2> /dev/null | tr '\n' ' ')] $(gpu_state | tr '\n' ';')"
 }
 
@@ -435,8 +435,8 @@ setkey() {
 }
 
 walk_settings() {
-    wk="autoNowPlaying=on saverMode=off screenOffSeconds=0 scrobble=off lyricsMode=off"
-    [ "$PL" = real ] && wk="autoNowPlaying=off saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off lyricsMode=off"
+    wk="autoNowPlaying=on saverMode=off screenOffSeconds=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft"
+    [ "$PL" = real ] && wk="autoNowPlaying=off saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft"
     case $RT in motion | npopen | pausehold | tiltprobe) wk="$wk saverLyricsScene=off saverBlur=off" ;; esac
     for kv in $wk; do
         setkey "$kv"
@@ -472,7 +472,7 @@ stash() {
 }
 
 walk_keys() {
-    for k in autoNowPlaying saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode; do
+    for k in autoNowPlaying saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder; do
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
     done
@@ -1668,7 +1668,7 @@ motion_route() {
     done
     say "WALK_MOTION saver: restart with dev/saverorder and saverMode=on"
     restart saverorder saverMode=on
-    say "WALK_MOTION settings at the saver start [$(grep -E '^(saverMode|saverSeconds|lyricsMode|screenOffSeconds|autoNowPlaying|screenLock)=' "$D/settings.ini" | tr '\n' ' ')]"
+    say "WALK_MOTION settings at the saver start [$(grep -E '^(saverMode|saverSeconds|lyricsMode|screenOffSeconds|autoNowPlaying|screenLock|navBar|navButton|navOrder)=' "$D/settings.ini" | tr '\n' ' ')]"
     gpu_wait
     wake
     home_from_np saver-start
@@ -1677,12 +1677,13 @@ motion_route() {
     key 4 164 60
     wait_log "$lg" "funeos: playing$" 10 || { say "WALK_STOP saver-play: no 'funeos: playing' line after the play key"; exit 4; }
     pcm_closed
+    np_open_qp saver-np
     j=0
     while [ $j -lt "$RP" ]; do
         wt_flush
         if ! wait_log "$lg" "funeos: saver scene " 20; then
             stnow
-            say "WALK_STOP saver-in: no 'funeos: saver scene' line in 20 s, state [$st]"
+            say "WALK_STOP saver-in: no 'funeos: saver scene' line in 20 s, state [$st]; the scene is due about 10 s after the latest saver idle line [$(saver_due)]"
             since "$gl0" | grep -aE "funeos: (companion session|bluetooth|playing$|paused$|np open|saver)" | tail -n 8 | sed 's/^/  /'
             exit 4
         fi
@@ -1701,9 +1702,23 @@ motion_route() {
         mark saver-scene "saver on by its scene line"
         lg=$(logsize)
         tap 90 420
-        shot saver-wake home
+        usleep $((${WALK_SETTLE_MS:-2000} * 1000))
+        stnow
+        wp=home
+        case " $st " in *" page nowplaying "*) wp=nowplaying ;; esac
+        shot saver-wake $wp none - on 0
         j=$((j + 1))
+        [ $wp = home ] && [ $j -lt "$RP" ] && np_open_qp "saver-np-$((j + 1))"
     done
+}
+
+saver_due() { since "$gl0" | grep -a "funeos: saver idle" | tail -n 1; }
+
+np_open_qp() {
+    kit swrfd14
+    tap 326 529
+    shot "$1" nowplaying
+    say "WALK_MOTION $1: Now Playing by the Quickplay Playing tile at 326 529, the saver is due 10 s after this tap"
 }
 
 npopen_route() {

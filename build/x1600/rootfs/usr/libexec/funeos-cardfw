@@ -554,7 +554,7 @@ cmd_dock() {
                 say "dock flag already set, not ours"
                 return 0
             fi
-            mkdir -p "$d/dev" && echo "$2" > "$note" && : > "$d/dev/dock" && sync || { say "dock flag not set"; return 1; }
+            mkdir -p "$d/dev" && echo "$2" > "$note" && true > "$d/dev/dock" && sync || { say "dock flag not set"; return 1; }
             say "dock flag set"
             ;;
         off)

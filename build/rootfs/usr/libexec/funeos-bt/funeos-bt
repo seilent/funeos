@@ -339,7 +339,7 @@ cmd_init() {
         say "init: stack already up"
         exit 0
     fi
-    : > "$ok"
+    true > "$ok" || failed "$ok not written"
     mkdir -p "$run" "$(dirname "$sock")"
     reap bluealsad bluetoothd hciattach bus
     rm -f "$run/bluealsad.role"

@@ -60,6 +60,7 @@ devsaid=0
 hung=0
 bleft=
 asked=0
+refilled=0
 seen_h=0
 seen_s=0
 fifo=0
@@ -186,7 +187,7 @@ hexok() {
 }
 
 crash_take() {
-    local f=$d/crash.rec l=$d/crash.log tmp=$t/crash.take kind=exit up x m hdr pl=0 s= p= a b z
+    local f=$d/crash.rec l=$d/crash.log tmp=$t/crash.take kind=exit up x m hdr pl=0 s= p= a b z tok=0
     [ -L "$f" ] && f=
     if [ "$1" = left ] || [ "$1" = 0 ]; then
         [ -n "$f" ] && [ -s "$f" ] || return 0
@@ -205,8 +206,8 @@ crash_take() {
         m=$(md5sum 2> /dev/null < "$bin")
         hdr="$kind $1 at $(date +%s) up $up bin $bin md5 ${m%% *} n $2 c $3"
     fi
-    : > "$tmp" && chmod 600 "$tmp"
-    [ -e "$l" ] || { : > "$l"; chmod 600 "$l"; }
+    true > "$tmp" && chmod 600 "$tmp" && tok=1
+    [ -e "$l" ] || { true > "$l"; chmod 600 "$l"; }
     [ -n "$f" ] && [ -s "$f" ] && head -c 8192 "$f" > "$tmp" 2> /dev/null
     {
         echo "$hdr"
@@ -220,7 +221,7 @@ crash_take() {
         if [ "$1" != left ] && [ "$1" -gt 128 ]; then
             "$r/bin/dmesg" < /dev/null 2> /dev/null | tail -n 40 | sed 's/^/kernel /'
         fi
-    } >> "$l"
+    } >> "$l" || tok=0
     chmod 600 "$l" 2> /dev/null
     if [ -s "$tmp" ]; then
         while read -r a b z; do
@@ -241,7 +242,7 @@ crash_take() {
     else
         say "exit $1, no player record in crash.log"
     fi
-    [ -n "$f" ] && [ -f "$f" ] && : > "$f"
+    [ $tok = 1 ] && [ -n "$f" ] && [ -f "$f" ] && true > "$f"
     rm -f "$tmp"
 }
 
@@ -328,7 +329,7 @@ dreboot() {
     put "$d/dreboot" "$now${x:+ $x}"
     if [ "$why" = "kill pending" ]; then
         tefail_add
-        : > "$d/tefail.boot"
+        true > "$d/tefail.boot"
     fi
     say "child $child $why for 60 s, rebooting"
     [ "$why" = "in D" ] && [ -x "$r/usr/bin/funeos-fbmsg" ] &&
@@ -429,7 +430,8 @@ norefill() {
 
 abrefill() {
     local n
-    : > "$t/funeos.refilled"
+    true > "$t/funeos.refilled"
+    refilled=1
     n=$(norefill)
     if [ -n "$n" ]; then
         say "a/b refill off, $n"
@@ -513,13 +515,13 @@ marks() {
         put_n 0
         [ -e "$d/tefail.session" ] || [ "$(num "$d/tefail")" = 0 ] || put "$d/tefail" 0
         rm -f "$net"
-        : > "$t/funeos.n0"
+        true > "$t/funeos.n0"
         say healthy
     fi
     if [ $seen_s = 0 ] && [ -e "$t/funeos.stop" ]; then
         seen_s=1
         put_n 0
-        : > "$t/funeos.n0"
+        true > "$t/funeos.n0"
         say stop
     fi
 }
@@ -551,7 +553,7 @@ quit() {
 
 on_term() {
     if alive_child "$child"; then
-        : > "$t/funeos.stop"
+        true > "$t/funeos.stop"
         kill -TERM "$child"
     fi
     say term
@@ -904,7 +906,7 @@ cardfw_net() {
         i=$((i + 1))
     done
     ! cardfw_live && cardfw_marker || return 0
-    : > "$o"
+    true > "$o"
     bounded_run 60 say "$o" : sh "$r/usr/libexec/funeos-cardfw" restore "$build"
     cat "$o" >> "$log" 2> /dev/null
 }
@@ -912,7 +914,7 @@ cardfw_net() {
 kept_k() {
     local o=$t/funeos.cardfw.kept
     [ -f "$r/usr/libexec/funeos-cardfw" ] && [ -n "$build" ] || return 1
-    : > "$o"
+    true > "$o"
     bounded_run 60 say "$o" : sh "$r/usr/libexec/funeos-cardfw" -c "$1" kept "$board" "$build" || return 1
     kept=1
 }
@@ -1285,7 +1287,7 @@ watch() {
             [ $fam = a105 ] && [ $hbs = 0 ] && say "first heartbeat"
             hbs=1
             wd_feed
-            [ $fam = a105 ] && [ ! -e "$t/funeos.refilled" ] && [ $(($(cs) - st)) -ge 6000 ] && abrefill
+            [ $fam = a105 ] && [ $refilled = 0 ] && [ ! -e "$t/funeos.refilled" ] && [ $(($(cs) - st)) -ge 6000 ] && abrefill
         else
             polls=$((polls + 1))
             main_task
@@ -1352,8 +1354,7 @@ launch() {
         fi
     fi
     run_dir || { mtp_strays; run_dir; } || { say "run dir $t not usable, not started"; exit 1; }
-    : >> "$log"
-    chmod 600 "$log" 2> /dev/null
+    if true >> "$log"; then chmod 600 "$log" 2> /dev/null; else log=/dev/null; fi
     lock_take || exit 0
     wd_open
     mkdir -p "$d"
@@ -1398,8 +1399,8 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
     trap on_req USR1
     rm -f "$tick"
     mkfifo "$tick"
-    [ -p "$tick" ] && exec 3<> "$tick" && fifo=1
-    [ -e "$t/funeos.booted" ] || { first=1; : > "$t/funeos.booted"; }
+    [ -p "$tick" ] && command exec 3<> "$tick" && fifo=1
+    [ -e "$t/funeos.booted" ] || { first=1; true > "$t/funeos.booted"; }
     if [ $fam = a105 ]; then
         rc=0
         FUNEOS_RUN_DIR=$t
@@ -1473,8 +1474,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         [ $mode = safe ] && arg=--safe
         p=$(wc -c 2> /dev/null < "$log")
         [ "${p:-0}" -gt 262144 ] && mv -f "$log" "$log.1"
-        : >> "$log"
-        chmod 600 "$log" 2> /dev/null
+        if true >> "$log"; then [ "$log" = /dev/null ] || chmod 600 "$log" 2> /dev/null; else log=/dev/null; fi
         cpu_floor
         (
             echo 0 2> /dev/null > "$r/proc/self/oom_score_adj" || exit 125
@@ -1526,7 +1526,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         if [ -e "$t/funeos.poweroff" ]; then
             put_n 0
             say "exit $status, poweroff"
-            [ $fam = a105 ] && [ $hbs = 1 ] && [ -z "$(norefill)" ] && : > "$t/funeos.userdown"
+            [ $fam = a105 ] && [ $hbs = 1 ] && [ -z "$(norefill)" ] && true > "$t/funeos.userdown"
             fix_card
             rm -rf "$lock"
             [ $fam = a105 ] || wdt_stop
@@ -1536,7 +1536,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
         if [ -e "$t/funeos.reboot" ] && [ $fam = a105 ] && [ "$status" = 0 ]; then
             put_n 0
             say "exit $status, reboot"
-            [ $hbs = 1 ] && [ -z "$(norefill)" ] && : > "$t/funeos.userdown"
+            [ $hbs = 1 ] && [ -z "$(norefill)" ] && true > "$t/funeos.userdown"
             fix_card
             rm -rf "$lock"
             "$r/sbin/reboot"
@@ -1579,7 +1579,7 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
 }
 
 ask() {
-    : > "$lock/$1"
+    true > "$lock/$1" || return 1
     kill -USR1 "$(cat "$lock/pid" 2>/dev/null)" 2>/dev/null
 }
 
@@ -1605,12 +1605,12 @@ cmd_restart() {
     run_dir || { echo "funeos.sh: run dir $t not usable" >&2; exit 1; }
     if live_launcher; then
         if [ ! -e "$lock/stop" ]; then
-            ask restart
+            ask restart || exit 1
             exit 0
         fi
         launcher_gone 5 || { echo "funeos.sh: launcher still stopping" >&2; exit 1; }
     fi
-    : > "$t/funeos.restart"
+    true > "$t/funeos.restart" || { put_n 0; put "$crashes" 0; }
     nohup setsid sh "$0" > /dev/null 2>&1 < /dev/null &
     for i in 1 2 3 4 5 6; do
         sleep 1
@@ -1622,7 +1622,7 @@ cmd_restart() {
 
 cmd_stop() {
     live_launcher || exit 0
-    ask stop
+    ask stop || exit 1
     launcher_gone 15 && exit 0
     echo "funeos.sh: launcher still stopping" >&2
     exit 1
@@ -1632,7 +1632,7 @@ cmd_shutdown() {
     local q i
     live_launcher || exit 0
     put_n 0
-    [ $fam = a105 ] && : > "$lock/down"
+    [ $fam = a105 ] && true > "$lock/down"
     q=$(cat "$lock/child" 2>/dev/null)
     ask stop
     launcher_gone 5 && { put_n 0; alive "$q" || down_mark; exit 0; }

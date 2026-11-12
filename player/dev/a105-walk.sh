@@ -723,7 +723,7 @@ csize() { [ -f "$1" ] && wc -c < "$1" || echo 0; }
 
 crash_new() {
     [ -n "$cl0" ] && [ -d "$W" ] || return 0
-    : > "$W/crash.new" && chmod 600 "$W/crash.new" || return 0
+    true > "$W/crash.new" && chmod 600 "$W/crash.new" || return 0
     if [ "$(csize "$D/crash.log.1")" = "$cl1" ] && [ "$(csize "$D/crash.log")" -ge "$cl0" ]; then
         tail -c +$((cl0 + 1)) "$D/crash.log" >> "$W/crash.new" 2> /dev/null
     else

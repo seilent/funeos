@@ -20806,6 +20806,8 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
         return &app.over_src_;
     if (layer_in(LayerBlock::Tail, id))
         return &app.toast_src_;
+    if (layer_in(LayerBlock::Pivot, id))
+        return &app.pivot_src_;
     if (layer_in(LayerBlock::Hud, id) || layer_in(LayerBlock::Adjust, id))
         return &ops;
     return layer_in(LayerBlock::Saver, id) ? &app.saver_src_ : nullptr;

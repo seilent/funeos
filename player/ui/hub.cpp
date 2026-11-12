@@ -1010,19 +1010,12 @@ void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& ra
 {
     int side = std_px(tok::rowThumb), gap = std_px(tok::rowThumbGap), h = px(tok::rowCollection);
     int x = row_thumbs_x(fonts_, r), y = row_thumbs_top(r, top), right = px(canvas_w() - tok::edge);
-    int slots = std::max(0, (right - x + gap) / (side + gap)), misses = 0;
     Zoom z{press, kPortraitW * 32, top * 64 + h * 32};
     ListView& pane = panes_[pivot_];
     for (uint32_t album : *r.thumbs) {
         if (x + side > right)
             break;
-        CoverTile cover = CoverTile::Wait;
-        const Image* img = tiles_.get_list(album, side, &pane, now, rank++, &cover);
-        if (cover == CoverTile::None) {
-            if (++misses >= slots)
-                break;
-            continue;
-        }
+        const Image* img = tiles_.get_list(album, side, &pane, now, rank++);
         if (img && album != hidden_)
             draw_art_tile(c, img, Rect{x, y, x + side, y + side}, 0, z);
         x += side + gap;

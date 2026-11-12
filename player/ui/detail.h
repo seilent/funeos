@@ -17,6 +17,7 @@
 #include "../lib/scan.h"
 #include "list.h"
 #include "marks.h"
+#include "pagemove.h"
 #include "player.h"
 #include "playing.h"
 #include "rows.h"
@@ -143,6 +144,17 @@ public:
         dirty_ = true;
     }
     uint32_t target() const { return target_; }
+    virtual void leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
+    {
+        (void)r;
+        (void)p;
+    }
+    virtual Rect act_press(Canvas& c, int64_t now)
+    {
+        (void)c;
+        (void)now;
+        return {};
+    }
     virtual bool pressed_item() const { return touch_list_ && pane().pressed_row() >= 0; }
     virtual void cancel_touch()
     {
@@ -355,6 +367,8 @@ public:
         const ListModel* m = panes_[1 - pivot_].model();
         return !m || m->count() == 0;
     }
+    void leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const override;
+    Rect act_press(Canvas& c, int64_t now) override;
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
@@ -433,6 +447,7 @@ public:
     pos64 text_rise() const;
     pos64 text_x() const;
     pos64 rows_top() const { return art_top() + art_side() + kept_u(tok::albumRowsGap); }
+    void leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const override;
     DrawMark draw_mark() const
     {
         DrawMark m = DetailPage::draw_mark();
@@ -524,7 +539,13 @@ void draw_back_ring(Canvas& c, GlyphCache& g, bool hide_focus, fx lit = 0, const
 void back_ring_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r = kBackRing);
 bool back_ring_hit(fx x, fx y, const BackRing& r = kBackRing);
-bool draw_album_header(Canvas& c, Fonts& f, fx right = tok::canvasW);
-bool album_header_hit(Fonts& f, fx x, fx y, fx right = tok::canvasW);
+bool draw_album_header(Canvas& c, Fonts& f);
+bool album_header_hit(Fonts& f, fx x, fx y);
+void album_leave_bands(Fonts& f, const char* artist, const char* album, Rect art, int rows, const ListView& list,
+                       std::vector<Rect>& r, std::vector<Part>& p);
+void detail_leave_bands(int rows, const ListView& list, int press_ring, bool press_row, std::vector<Rect>& r,
+                        std::vector<Part>& p);
+int64_t act_press_at(const Press& p, int64_t now);
+Rect press_band_of(const std::vector<Rect>& r, const std::vector<Part>& p);
 
 }

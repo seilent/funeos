@@ -52,6 +52,17 @@ enum class Part : uint8_t {
     NpURow3,
     NpURows,
     NpUArtist,
+    NpLArtist,
+    NpLRow1,
+    NpLRows,
+    NpLHead,
+    NpLPivot,
+    NpLName,
+    NpLRing0,
+    NpLRing1,
+    NpLRing2,
+    NpLLabel,
+    NpLPress,
     Face,
     HomeTurn,
     Count
@@ -82,6 +93,8 @@ enum class WordLeg : uint8_t { HomeOpen, HomeBack, Push, Pop, Grow, Shrink };
 enum class MorphKind : uint8_t { None, Pivot, Row };
 
 enum class NpForm : uint8_t { Page, Front, Ring };
+
+enum class NpLeave : uint8_t { Pane, Album, Detail };
 
 struct Leg {
     Part part = Part::Leave;
@@ -145,6 +158,7 @@ struct MoveEnds {
     bool retarget = false;
     fx rows_dx = 0;
     NpForm np_form = NpForm::Page;
+    NpLeave np_leave = NpLeave::Pane;
     bool np_cut = false, np_home = false, plug = false, np_queue = false, turn = false;
     bool col_hold = false, tile_back = false, col_back = false, thumb = false;
     fx px_u = kOne, home_u = kOne, sw = 0, sh = 0;
@@ -189,7 +203,7 @@ public:
     void np_shift(int ms);
     int np_release(int64_t at);
     void np_pop(int delay);
-    static int np_ink();
+    static int np_ink(NpLeave l = NpLeave::Pane);
     static int pop_anchor(MoveKind k, int top, int h);
     void set(Part p, Prop q, fx v);
     void from(Part p, Prop q, fx v);
@@ -213,6 +227,8 @@ private:
     const Leg* active(Part p, Prop q, int64_t e) const;
     void np_legs(MoveKind k, const MoveEnds& e);
     void np_group(int ink, const MoveEnds& e);
+    void album_leave(const MoveEnds& e);
+    void detail_leave(const MoveEnds& e);
     void t8_legs(const MoveEnds& e);
     void turn_legs(const MoveEnds& e);
     void finish();

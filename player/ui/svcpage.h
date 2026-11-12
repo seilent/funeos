@@ -154,6 +154,8 @@ public:
     uint64_t block_version() const;
     uint64_t focus_version() const { return stamp_mix({block_version(), (uint64_t)ring_}); }
     bool block_focus_moves() const { return pivots() > 1 && rows_[1 - pivot_].count() == 0; }
+    void leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const override;
+    Rect act_press(Canvas& c, int64_t now) override;
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     void set_bottom(fx b) override;

@@ -1002,6 +1002,42 @@ fx SvcPage::rows_top() const
 
 Rect SvcPage::content_rect() const { return {0, px(rows_top()), kPortraitW, px(content_bottom())}; }
 
+void SvcPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
+{
+    if (mode_ == Mode::Artist) {
+        detail_leave_bands(px(rows_top()), pane(), on_rings_ ? ring_ : -1, !on_rings_, r, p);
+        return;
+    }
+    if (mode_ != Mode::Album)
+        return;
+    Rect art;
+    {
+        Scope scope(Fit::Std, "svc.block");
+        int ax = px(tok::albumArtX), ay = px(tok::albumArtTop), side = std_px(tok::tileL);
+        art = {ax, ay, ax + side, ay + side};
+    }
+    album_leave_bands(fonts_, subtitle_.c_str(), title_.c_str(), art, px(rows_top()), pane(), r, p);
+}
+
+Rect SvcPage::act_press(Canvas& c, int64_t now)
+{
+    if (mode_ != Mode::Artist || on_rings_)
+        return {};
+    int64_t at = act_press_at(pane().presses().on.p, now);
+    std::vector<Rect> r;
+    std::vector<Part> p;
+    leave_bands(r, p);
+    Rect band = press_band_of(r, p).intersect(content_rect());
+    if (at < 0 || band.empty())
+        return {};
+    Rect keep = c.clip();
+    c.set_clip(band);
+    c.fill(band, tok::color_bg);
+    draw_content(c, at, false, false);
+    c.set_clip(keep);
+    return band;
+}
+
 void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now)
 {
     ListView& p = pane();

@@ -133,6 +133,7 @@ ui/app.cpp|l.v = mip_view(ts, mv_.tail.mask.data(), ts.rect(), tok::color_bg);|1
 ui/app.cpp|l.v = mip_view(s.surface(), s.mask.data(), ring ? at.x0 : 0, at.y0, tok::color_bg);|1
 ui/app.cpp|l.v = mip_view(b->surface(), opaque ? nullptr : mask_of(*b), kScreen, tok::color_bg);|1
 ui/app.cpp|MipView v = mip_view(cpu, cm, kScreen, tok::color_bg);|1
+ui/app.cpp|MipView v = mip_view(layer_[0].surface(), nullptr, kScreen, tok::color_bg);|1
 ui/app.cpp|l.v = mip_view(np_twin_.surface(), nullptr, kScreen, tok::color_bg);|1
 ui/app.cpp|l.v = mip_view(leave_twin_.surface(), mask_of(leave_twin_), kScreen, tok::color_bg);|1
 ui/app.cpp|l.v = mip_view(leave_twin_.surface(), opaque ? nullptr : mask_of(leave_twin_), kScreen, tok::color_bg);|1
@@ -186,6 +187,7 @@ ui/detail.cpp|alpha256(role::quickplayHint.alpha), content_rect(), {}, kWhite))|
 ui/detail.cpp|draw_centered(c, glyphs_.ring(size, stroke), cx, cy, kWhite, a);|1
 ui/detail.cpp|draw_centered(c, glyphs_.glyph(glyph, size / 2), cx, cy, kWhite, a);|1
 ui/detail.cpp|sc.fill(area, tok::color_bg);|1
+ui/detail.cpp|c.fill(band, tok::color_bg);|1
 ui/detail.cpp|sc.fill(band, tok::color_bg);|1
 ui/detail.cpp|lit ? 256 : alpha256(al), clip, {}, lit ? accent(ui_scheme()) : kWhite))|1
 ui/detail.cpp|alpha256(role::detailSub.alpha), {tx, top, right, top + px(tok::detailRow)}, {}, kWhite))|1
@@ -385,6 +387,7 @@ ui/svcpage.cpp|alpha256(role::npArtist.alpha), clip, {}, kWhite) &&|1
 ui/svcpage.cpp|alpha256(role::npAlbum.alpha), clip, {}, kWhite) &&|1
 ui/svcpage.cpp|c.ground(r, tok::color_bg);|1
 ui/svcpage.cpp|c.ground(bs[i], tok::color_bg);|1
+ui/svcpage.cpp|c.fill(band, tok::color_bg);|1
 ui/svcpage.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1
 ui/usbdacpage.cpp|kWhite, alpha256(role::npArtist.alpha));|1
 ui/usbdacpage.cpp|ok = fonts_.draw(c, sz().listCount.style(), state_.c_str(), to64(tok::hubEdge), px(state_base()), kWhite,|1

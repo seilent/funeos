@@ -714,6 +714,47 @@ Rect ArtistPage::draw_press(Canvas& c, int64_t now)
     return area;
 }
 
+void ArtistPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
+{
+    detail_leave_bands(std_px(tok::detailRowsTop), pane(), on_rings_ ? ring_ : -1, !on_rings_, r, p);
+}
+
+Rect ArtistPage::act_press(Canvas& c, int64_t now)
+{
+    int64_t at = act_press_at(on_rings_ ? press_[ring_] : pane().presses().on.p, now);
+    std::vector<Rect> r;
+    std::vector<Part> p;
+    leave_bands(r, p);
+    Rect band = press_band_of(r, p);
+    if (at < 0 || band.empty())
+        return {};
+    Rect keep = c.clip();
+    c.set_clip(band);
+    c.fill(band, tok::color_bg);
+    if (on_rings_) {
+        draw_rings(c, at, false);
+    } else {
+        c.set_clip(band.intersect(content_rect()));
+        draw_content(c, at, false, false);
+    }
+    c.set_clip(keep);
+    return band;
+}
+
+int64_t act_press_at(const Press& p, int64_t now)
+{
+    return p.cut_at >= 0 && now >= p.cut_at && now - p.cut_at < Press::kMs ? p.cut_at - 1 : -1;
+}
+
+Rect press_band_of(const std::vector<Rect>& r, const std::vector<Part>& p)
+{
+    Rect band;
+    for (size_t i = 0; i < r.size() && i < p.size(); i++)
+        if (p[i] == Part::NpLPress)
+            band = r[i];
+    return band;
+}
+
 bool ArtistPage::pressing(int64_t now) const
 {
     for (const Press& p : press_)
@@ -1102,6 +1143,77 @@ void AlbumPage::draw_art(Canvas& c)
 }
 
 bool AlbumPage::header_hit(fx x, fx y) const { return album_header_hit(fonts_, x, y, kAlbum.header_right); }
+
+void AlbumPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
+{
+    bool on = snap_ && album_ < snap_->albums();
+    const char* artist = on ? snap_->str(snap_->album(album_).artist) : "";
+    const char* title = on ? snap_->str(snap_->album(album_).title) : "";
+    album_leave_bands(fonts_, artist, title, art_rect(), px64(rows_top()), list_, r, p);
+}
+
+namespace {
+
+void leave_band(Rect b, Part q, std::vector<Rect>& r, std::vector<Part>& p)
+{
+    b = b.intersect(kScreen);
+    if (b.empty())
+        return;
+    r.push_back(b);
+    p.push_back(q);
+}
+
+int row_px(const ListView& list, int row) { return px64((pos64)list.top() + (pos64)row * list.pitch() - list.offset()); }
+
+}
+
+void album_leave_bands(Fonts& f, const char* artist, const char* album, Rect art, int rows, const ListView& list,
+                       std::vector<Rect>& r, std::vector<Part>& p)
+{
+    int hy = std::min(std_px(tok::pivotTop), kPortraitH), bottom = std::min(px(content_bottom()), kPortraitH), mid = 0;
+    {
+        Scope scope(Fit::Std, "album.block");
+        int at = 0, ab = 0, lt = 0, lb = 0;
+        f.ink_rows(role::npArtist.style(), artist, at, ab);
+        f.ink_rows(role::npAlbum.style(), album, lt, lb);
+        int low = px(tok::npTextTop) + ab, high = px(tok::npAlbumBaseline) + lt;
+        mid = std::clamp((low + high + 1) / 2, hy, kPortraitH);
+    }
+    leave_band({art.y0 < mid ? art.x1 : 0, hy, kPortraitW, mid}, Part::NpLArtist, r, p);
+    int split = std::clamp(row_px(list, list.first_visible() + 1), rows, bottom);
+    leave_band({0, rows, kPortraitW, split}, Part::NpLRow1, r, p);
+    leave_band({0, split, kPortraitW, bottom}, Part::NpLRows, r, p);
+}
+
+void detail_leave_bands(int rows, const ListView& list, int press_ring, bool press_row, std::vector<Rect>& r,
+                        std::vector<Part>& p)
+{
+    int bottom = std::min(px(content_bottom()), kPortraitH), head = px(tok::pivotTop);
+    fx name_top = tok::detailNameBaseline - fx_mul(tok::capHeight, tok::type_detailName_size);
+    int name = px(name_top), ring = 0, top = 0, halo = 0, cx[3] = {};
+    {
+        Scope scope(Fit::Std, "artist.block");
+        ring = px(tok::detailBlockRing);
+        halo = ring_halo(ring) + 1;
+        top = px(tok::detailRingTop);
+        for (int i = 0; i < 3; i++)
+            cx[i] = px(kRingX[i]) + ring / 2;
+    }
+    int r0 = std::max(name, top - halo), r1 = std::min(rows, top + ring + halo);
+    leave_band({0, 0, kPortraitW, head}, Part::NpLHead, r, p);
+    leave_band({0, head, kPortraitW, name}, Part::NpLPivot, r, p);
+    leave_band({0, name, kPortraitW, r0}, Part::NpLName, r, p);
+    const int xs[4] = {0, (cx[0] + cx[1]) / 2, (cx[1] + cx[2]) / 2, kPortraitW};
+    const Part rp[3] = {Part::NpLRing0, Part::NpLRing1, Part::NpLRing2};
+    for (int i = 0; i < 3; i++)
+        leave_band({xs[i], r0, xs[i + 1], r1}, i == press_ring ? Part::NpLPress : rp[i], r, p);
+    leave_band({0, r1, kPortraitW, rows}, Part::NpLLabel, r, p);
+    leave_band({0, rows, kPortraitW, bottom}, Part::NpLLabel, r, p);
+    int f = list.focus_row();
+    if (press_row && f >= 0)
+        leave_band({0, std::max(rows, row_px(list, f)), kPortraitW, std::min(bottom, row_px(list, f + 1))},
+                   Part::NpLPress, r, p);
+}
 
 void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {

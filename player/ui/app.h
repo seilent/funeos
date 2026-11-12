@@ -672,7 +672,9 @@ public:
                               kMoveNpArt = kMoveNpPeek + 2,
                               kMoveNpRing = kMoveNpPeek + 3,
                               kMoveNpPart = kMoveNpPeek + 4, kMoveNpUnder = kMoveNpPart + NowPlaying::kParts,
-                              kMoveNpEnd = kMoveNpUnder + 16;
+                              kMoveNpEnd = kMoveNpUnder + 16, kMoveNpLeave = kMoveNpEnd;
+    static constexpr int kNpLeaveBands = 9;
+    static_assert(kMoveNpLeave + kNpLeaveBands <= op_ids(OpFamily::Np).end(), "the T7 leave bands fit the np op block");
     static constexpr uint16_t kOverPage = op_ids(OpFamily::Overlay).first, kOverBand = kOverPage + 1,
                               kOverBandPage = kOverPage + 2, kOverGround = kOverPage + 3, kOverScrim = kOverPage + 4,
                               kOverPanel = kOverPage + 5, kOverNav = kOverPage + 6, kOverToast = kOverPage + 7,
@@ -718,6 +720,10 @@ public:
     bool move_bands_drawn() const { return mv_.bands_drawn; }
     bool move_np_whole() const { return mv_.np_whole; }
     NpForm move_np_form() const { return mv_.np_form; }
+    NpLeave move_np_leave() const { return mv_.np_leave; }
+    size_t move_np_bands() const { return mv_.np_lbands.size(); }
+    Rect move_np_band(size_t i) const { return i < mv_.np_lbands.size() ? mv_.np_lbands[i] : Rect{}; }
+    Part move_np_band_part(size_t i) const { return i < mv_.np_lparts.size() ? mv_.np_lparts[i] : Part::Count; }
     bool move_to_home() const { return mv_.to_home; }
     size_t held_inputs() const { return held_.size(); }
     int move_np_slice() const { return mv_.np_slice; }
@@ -1196,6 +1202,7 @@ public:
     bool shot_pan_frame() const { return shot_pt_ >= 0; }
     void shot_gpu_force(int frames, int kind) { backend_.force(frames, kind); }
     void shot_gpu_tick(int64_t bytes) { backend_.set_tick_budget(bytes); }
+    bool shot_np_page_on() const { return np_page_on_; }
     void shot_move_spare(int64_t ns) { shot_spare_ = ns; }
     bool shot_np_page_lag() const { return np_page_lag(); }
     bool shot_np_page_warm() const { return np_page_warm_; }
@@ -2710,6 +2717,7 @@ private:
     bool gpu_rects(int role, GpuLayer& l, const MipView& v, const std::vector<Rect>& rs, int64_t& up);
     bool np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* cm, Surface twin, uint8_t* tm,
                   std::vector<Rect>& owed, Rect area = kScreen);
+    void under_owe(Rect band);
     uint32_t np_twin_stamp() const { return np_twin_gen_ << 4 | 4u << 1 | 1u; }
     uint32_t warm_stamp_np() const { return warmed_gen_ << 4 | 5u << 1; }
     void np_twin_bind();
@@ -3697,6 +3705,7 @@ private:
         std::vector<uint8_t> tile_keep;
         bool np = false, leave_opaque = false, arrive_opaque = false, np_whole = false, np_late = false;
         NpForm np_form = NpForm::Page;
+        NpLeave np_leave = NpLeave::Pane;
         int np_slice = 0, np_slices = 2, np_per = 1, np_hinge = 0, np_eye = 0, np_in_eye = 0, np_in_d = 1,
             np_paned = 1, np_d = 1, np_pd = 1, np_peye = 0, np_cx = 0;
         Rect np_pane, np_col1, np_col2, np_src, np_peek_r, np_ring, np_ticks, np_status;
@@ -3713,8 +3722,8 @@ private:
         Rect np_art_r;
         int np_vol = -1, np_bat = -1;
         std::string np_clock;
-        std::vector<Rect> np_bands;
-        std::vector<Part> np_legs;
+        std::vector<Rect> np_bands, np_lbands;
+        std::vector<Part> np_legs, np_lparts;
         bool turn = false, home_whole = false, subs_drawn = false;
         int home_slice = 0, turn_hinge = 0, turn_d = 1, turn_eye = 0, turn_in_d = 1, turn_in_eye = 0, turn_cx = 0;
         std::vector<Rect> sub_bands;
@@ -3803,6 +3812,7 @@ private:
 #ifdef FD_BOARD_A105
     Layer np_under_{0, 0};
     PrepStamp np_under_stamp_;
+    Rect np_under_band_;
 #endif
 #ifdef FD_BOARD_A105
     Presenter* gpu_p_ = nullptr;

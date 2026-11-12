@@ -160,6 +160,8 @@ constexpr Key kT7PaneR[] = {{0, F(-2.96)}, {250, F(-68.29)}, {335, F(-85.93)}};
 constexpr Key kT7PaneX[] = {{0, 0}, {250, F(68.51)}, {326, F(84.7)}};
 constexpr Key kT7PanePX[] = {{0, F(-1.61)}, {250, F(-25.21)}, {293, F(-27.66)}};
 constexpr int kT7PaneFade = 245, kT7PaneGone = 336, kT7InkLead = 17;
+constexpr Key kT7DetailHeadA[] = {{0, F(0.97)},  {17, F(0.95)}, {33, F(0.88)}, {50, F(0.85)},
+                                  {67, F(0.78)}, {83, F(0.54)}, {100, 0}};
 constexpr Key kT7PeekX[] = {{0, 0},          {17, F(7.2)},   {33, F(19.8)},  {50, F(25.0)},  {67, F(29.6)},
                             {83, F(33.6)},   {100, F(35.6)}, {117, F(37.0)}, {150, F(34.3)}, {167, F(33.0)},
                             {183, F(29.6)},  {200, F(23.7)}, {217, F(15.8)}, {234, F(6.6)},  {284, F(-4.6)}};
@@ -616,7 +618,61 @@ void PageMove::pop_in(const MoveEnds& e, const MoveForms& f)
         set(Part::Content, Prop::S, kOne);
 }
 
-int PageMove::np_ink() { return ms(tok::motion_t7PaneInk); }
+int PageMove::np_ink(NpLeave l)
+{
+    switch (l) {
+    case NpLeave::Album:
+        return ms(tok::motion_t7AlbEnd) + ms(tok::motion_npDark);
+    case NpLeave::Detail:
+        return ms(tok::motion_t7DetailEnd) + ms(tok::motion_npDark);
+    default:
+        return ms(tok::motion_t7PaneInk);
+    }
+}
+
+void PageMove::album_leave(const MoveEnds& e)
+{
+    int in = ms(tok::motion_t7AlbSlideIn), end = ms(tok::motion_t7AlbSlide), fade = ms(tok::motion_t7AlbFade);
+    fx x0 = -fx_mul(tok::motion_t7AlbSlideInX, e.px_u), x1 = -fx_mul(tok::motion_t7AlbSlideX, e.px_u);
+    struct Band {
+        Part p;
+        int32_t gone;
+    };
+    const Band bands[] = {{Part::NpLArtist, tok::motion_t7AlbEnd},
+                          {Part::NpLRow1, tok::motion_t7AlbRow1Gone},
+                          {Part::NpLRows, tok::motion_t7AlbRowsGone}};
+    for (const Band& b : bands) {
+        ramp(b.p, Prop::X, 0, x0, 0, in, Curve::EaseIn);
+        append(Leg{b.p, Prop::X, x0, x1, in, end - in, Curve::Linear});
+        ramp(b.p, Prop::A, kOne, tok::motion_t7AlbFadeA, 0, fade, Curve::Linear);
+        append(Leg{b.p, Prop::A, tok::motion_t7AlbFadeA, 0, fade, ms(b.gone) - fade, Curve::Linear});
+    }
+}
+
+void PageMove::detail_leave(const MoveEnds& e)
+{
+    int dim = ms(tok::motion_t7DetailDim), half = (dim + 1) / 2;
+    fx step_x = -fx_mul(tok::motion_t7DetailStep, e.px_u);
+    struct Dim {
+        Part p;
+        fx a;
+    };
+    const Dim dims[] = {{Part::NpLPivot, tok::motion_t7Detail17Pivot}, {Part::NpLName, tok::motion_t7Detail17Name},
+                        {Part::NpLRing0, tok::motion_t7Detail17Ring0}, {Part::NpLRing1, tok::motion_t7Detail17Ring1},
+                        {Part::NpLRing2, tok::motion_t7Detail17Ring2}, {Part::NpLLabel, tok::motion_t7Detail17Label}};
+    for (const Dim& d : dims) {
+        ramp(d.p, Prop::A, kOne, d.a, 0, half, Curve::Linear);
+        append(Leg{d.p, Prop::A, d.a, 0, half, dim - half, Curve::Linear});
+    }
+    step(Part::NpLPress, Prop::A, kOne, 0, dim);
+    step(Part::NpLPivot, Prop::X, 0, step_x, 0);
+    step(Part::NpLName, Prop::X, 0, step_x, 0);
+    keys(Part::NpLHead, Prop::A, kT7DetailHeadA, nkeys(kT7DetailHeadA));
+    int last = kT7DetailHeadA[nkeys(kT7DetailHeadA) - 1].t;
+    fx v = fx_mul(tok::motion_t7DetailHeadV, e.px_u) / 1000;
+    ramp(Part::NpLHead, Prop::X, step_x, step_x - v * last, 0, last, Curve::Linear);
+    ramp(Part::NpLHead, Prop::Y, 0, -v * (last - half), half, last - half, Curve::Linear);
+}
 
 int PageMove::pop_anchor(MoveKind k, int top, int h)
 {
@@ -761,6 +817,10 @@ void PageMove::np_legs(MoveKind k, const MoveEnds& e)
             out.push_back({ks[i].t, fx_mul(ks[i].v, e.px_u)});
     };
     std::vector<Key> ks;
+    if (e.np_leave == NpLeave::Album)
+        album_leave(e);
+    else if (e.np_leave == NpLeave::Detail)
+        detail_leave(e);
     keys(Part::NpLeave, Prop::R, kT7PaneR, nkeys(kT7PaneR));
     px(kT7PaneX, nkeys(kT7PaneX), ks);
     keys(Part::NpLeave, Prop::X, ks.data(), (int)ks.size());
@@ -776,7 +836,7 @@ void PageMove::np_legs(MoveKind k, const MoveEnds& e)
         keys(Part::NpPeek, Prop::R, kT7PeekR, nkeys(kT7PeekR));
         keys(Part::NpPeek, Prop::A, kT7PeekA, nkeys(kT7PeekA));
     }
-    int ink = np_ink();
+    int ink = np_ink(e.np_leave);
     if (e.np_cut) {
         for (Part p : {Part::NpIn, Part::NpRing, Part::NpArtist, Part::NpAlbum, Part::NpTitle, Part::NpRings,
                        Part::NpTimeR, Part::NpTimeL, Part::NpBar, Part::NpShuffle, Part::NpNext, Part::NpStatus,

@@ -6900,7 +6900,8 @@ bool App::np_commit_due(int64_t now) const
     int64_t frame = std::max<int64_t>(1, period_ns_ / 1000000);
     int64_t slices = (mv_.np_slices + std::max(1, mv_.np_per) - 1) / std::max(1, mv_.np_per);
     int64_t allow = std::max<int64_t>(board::kNpStartMs, player_ ? player_->start_max() : 0);
-    int64_t latest = std::min(move_.t0() + PageMove::np_ink() - slices * frame, np_up_ + kNpStartBound - allow);
+    int64_t latest =
+        std::min(move_.t0() + PageMove::np_ink(mv_.np_leave) - slices * frame, np_up_ + kNpStartBound - allow);
     return now >= latest || (move_.clocked() && (frame_cost_ >= 0 ? frame_cost_ : frame_ns_) < period_ns_);
 }
 
@@ -6958,6 +6959,8 @@ void App::np_cut()
 {
     move_.land(Part::NpLeave);
     move_.land(Part::NpPeek);
+    for (Part p : mv_.np_lparts)
+        move_.land(p);
 }
 
 void App::np_release(int64_t at)
@@ -6965,6 +6968,16 @@ void App::np_release(int64_t at)
     np_wait_ = false;
     move_.np_release(at);
     phase_end_ = move_.end_at();
+    if (play_src_.empty())
+        return;
+    NpLeave l = mv_.np_leave;
+    int64_t t0 = move_.t0(), ink = PageMove::np_ink(l);
+    int64_t gone = l == NpLeave::Pane ? ms(tok::motion_t7PaneEnd) : ink - ms(tok::motion_npDark);
+    auto since = [&](int64_t t) { return t < 0 ? (long long)-1 : (long long)(t - np_up_); };
+    log_info("funeos: play open %s bind %lld text %lld slices %lld dark %lld guard %lld\n", play_src_.c_str(),
+             since(np_bind_at_), since(np_text_at_), since(mv_.np_whole_at),
+             (long long)(std::max(ink, at - t0) - gone), (long long)np_guard_ms_);
+    play_src_.clear();
 }
 
 void App::np_return(int64_t now)
@@ -20238,6 +20251,50 @@ bool App::np_target() const
     return !in_stack(PageId::UsbDac) || exit_gated(PageId::UsbDac) || in_stack(PageId::Np);
 }
 
+struct App::DrawMarks {
+    App& a;
+    std::vector<Press::Mark> presses;
+    std::vector<Press::Mark>* was;
+    PressGlow glow, back;
+    DrawMark m;
+    PageId id = PageId::Hub;
+    bool page, retry, owed, rescan, qp_near, qp_retry;
+
+    explicit DrawMarks(App& app)
+        : a(app), was(Press::marks), glow(app.home_glow_), back(app.home_back_glow_), page(!app.stack_.empty()),
+          retry(app.retry_), owed(app.watermark_owed_), rescan(app.rescan_drawn_), qp_near(app.qp_.art_near()),
+          qp_retry(app.qp_.retrying())
+    {
+        Press::marks = &presses;
+        if (page) {
+            id = a.top();
+            a.page_mark(id, m, false);
+        }
+    }
+    ~DrawMarks()
+    {
+        for (auto i = presses.rbegin(); i != presses.rend(); ++i) {
+            i->p->shown = i->shown;
+            i->p->lit_shown = i->lit;
+            i->p->ring_shown = i->ring;
+            i->p->framed_shown = i->framed;
+        }
+        Press::marks = was;
+        a.retry_ = retry;
+        a.watermark_owed_ = owed;
+        a.rescan_drawn_ = rescan;
+        if (page) {
+            a.page_mark(id, m, true);
+        } else {
+            a.home_glow_ = glow;
+            a.home_back_glow_ = back;
+            a.qp_.set_marks(qp_near, qp_retry);
+        }
+    }
+    DrawMarks(const DrawMarks&) = delete;
+    DrawMarks& operator=(const DrawMarks&) = delete;
+};
+
 void App::shot_page_paint(Canvas& c)
 {
     DrawMarks keep(*this);
@@ -20328,10 +20385,30 @@ void App::open_now_playing(int64_t now)
 #ifdef FD_BOARD_A105
         np_under_.buf = layer_[0].buf;
         np_under_stamp_ = under;
+        np_under_band_ = {};
         if (!warm)
             under_gen_++;
         np_page_on_ = false;
 #endif
+        DetailPage* pressed = nullptr;
+        if (top() == PageId::Artist)
+            pressed = &artist_;
+        else if (top() == PageId::SvcArtist)
+            pressed = svc_on(top());
+        Rect band;
+        if (pressed) {
+            Canvas c = layer_canvas(layer_[0]);
+            DrawMarks keep(*this);
+            band = pressed->act_press(c, now);
+        }
+        if (!band.empty()) {
+            layer0_gen_++;
+#ifdef FD_BOARD_A105
+            np_under_band_ = band;
+            if (warm)
+                under_owe(band);
+#endif
+        }
     }
     bool pend = np_pend_;
     np_.set_variant(phone_track_ && !pend, now);
@@ -20416,50 +20493,6 @@ void App::np_home_layer(int64_t now, LayerBuf& dst, Rect band)
     }
     fonts_.begin_frame(kGlyphCap);
 }
-
-struct App::DrawMarks {
-    App& a;
-    std::vector<Press::Mark> presses;
-    std::vector<Press::Mark>* was;
-    PressGlow glow, back;
-    DrawMark m;
-    PageId id = PageId::Hub;
-    bool page, retry, owed, rescan, qp_near, qp_retry;
-
-    explicit DrawMarks(App& app)
-        : a(app), was(Press::marks), glow(app.home_glow_), back(app.home_back_glow_), page(!app.stack_.empty()),
-          retry(app.retry_), owed(app.watermark_owed_), rescan(app.rescan_drawn_), qp_near(app.qp_.art_near()),
-          qp_retry(app.qp_.retrying())
-    {
-        Press::marks = &presses;
-        if (page) {
-            id = a.top();
-            a.page_mark(id, m, false);
-        }
-    }
-    ~DrawMarks()
-    {
-        for (auto i = presses.rbegin(); i != presses.rend(); ++i) {
-            i->p->shown = i->shown;
-            i->p->lit_shown = i->lit;
-            i->p->ring_shown = i->ring;
-            i->p->framed_shown = i->framed;
-        }
-        Press::marks = was;
-        a.retry_ = retry;
-        a.watermark_owed_ = owed;
-        a.rescan_drawn_ = rescan;
-        if (page) {
-            a.page_mark(id, m, true);
-        } else {
-            a.home_glow_ = glow;
-            a.home_back_glow_ = back;
-            a.qp_.set_marks(qp_near, qp_retry);
-        }
-    }
-    DrawMarks(const DrawMarks&) = delete;
-    DrawMarks& operator=(const DrawMarks&) = delete;
-};
 
 void App::page_mark(PageId id, DrawMark& m, bool set)
 {
@@ -24203,6 +24236,20 @@ bool App::np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* 
     backend_.spend(up);
     backend_.set_framed(true);
     return true;
+}
+
+void App::under_owe(Rect band)
+{
+    GpuLayer& l = gpu_mv_[gl::Under - gl::MvB0];
+    MipView v = mip_view(layer_[0].surface(), nullptr, kScreen, tok::color_bg);
+    int64_t up = 0;
+    if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && l.painted && !l.over && l.rows >= l.t.h &&
+        l.stamp == (under_gen_ << 4 | 3u << 1 | 1u) && gpu_rects(gl::Under, l, v, {band}, up)) {
+        backend_.spend(up);
+        backend_.set_framed(true);
+        return;
+    }
+    under_gen_++;
 }
 
 void App::np_twin_bind()
@@ -29164,8 +29211,31 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     e.zoom = e.pivots = e.grounds = false;
     e.np_form = m.np_form;
     e.np_cut = !mode_on(tok::motion_npIn, "turn");
+    m.np_leave = NpLeave::Pane;
+    if (!t8 && m.np_form == NpForm::Page) {
+        PageId from = turn_from_;
+        bool album = from == PageId::Album || from == PageId::SvcAlbum;
+        const DetailPage* pg = nullptr;
+        if (from == PageId::Album)
+            pg = &album_;
+        else if (from == PageId::Artist)
+            pg = &artist_;
+        else if (album || from == PageId::SvcArtist)
+            pg = svc_on(from);
+        if (pg) {
+            Scope ps(page_fit(from), "move");
+            pg->leave_bands(m.np_lbands, m.np_lparts);
+        }
+        if (!m.np_lbands.empty() && m.np_lbands.size() <= (size_t)kNpLeaveBands) {
+            m.np_leave = album ? NpLeave::Album : NpLeave::Detail;
+        } else {
+            m.np_lbands.clear();
+            m.np_lparts.clear();
+        }
+    }
+    e.np_leave = m.np_leave;
     m.np_slices = std::max(1, tok::motion_npSlices >> kFxBits);
-    int due = t8 ? ms(tok::motion_t8OutEnd) + ms(tok::motion_npDark) : PageMove::np_ink();
+    int due = t8 ? ms(tok::motion_t8OutEnd) + ms(tok::motion_npDark) : PageMove::np_ink(m.np_leave);
     int frames = std::max(1, due * 3 / 50);
     m.np_per = (m.np_slices + frames - 1) / frames;
     np_.part_rects(m.np_part);
@@ -29199,6 +29269,9 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
             layer_copy(layer_[0], np_under_);
             layer0_gen_++;
             np_under_kept_ = true;
+            Rect pressed = std::exchange(np_under_band_, Rect{});
+            if (!pressed.empty())
+                under_owe(pressed);
             m.np_slice = m.np_slices;
             m.np_whole = true;
         }
@@ -29373,7 +29446,7 @@ bool App::np_slice(int64_t at, bool all)
     };
     if (m.np_whole) {
         if (!t8) {
-            int64_t ink = PageMove::np_ink() + (m.np_late ? ms(tok::motion_npDark) : 0);
+            int64_t ink = PageMove::np_ink(m.np_leave) + (m.np_late ? ms(tok::motion_npDark) : 0);
             bool did = setup(all || e + 3 * (period_ns_ / 1000000) >= ink);
             if (!did || all)
                 np_tick();
@@ -29446,7 +29519,7 @@ bool App::np_slice(int64_t at, bool all)
         return true;
     }
 #endif
-    int64_t due = (t8 ? ms(tok::motion_t8OutEnd) + ms(tok::motion_npDark) : PageMove::np_ink()) +
+    int64_t due = (t8 ? ms(tok::motion_t8OutEnd) + ms(tok::motion_npDark) : PageMove::np_ink(m.np_leave)) +
                   (m.np_late ? ms(tok::motion_npDark) : 0);
     bool gated = e < np_gate_;
     if (!t8 && !all && art_ask_ns_ && m.np_slice == 0) {
@@ -29981,6 +30054,14 @@ bool App::np_ops(Frame& f, int64_t at)
     }
     bool front = m.np_form == NpForm::Front;
     auto leave = [&] {
+        if (!m.np_lbands.empty()) {
+            for (size_t i = 0; i < m.np_lbands.size() && i < m.np_lparts.size(); i++) {
+                Part p = m.np_lparts[i];
+                quad(pane_id(false), (uint16_t)(kMoveNpLeave + i), m.np_lbands[i],
+                     shift(v.at(p, Prop::X, at), v.at(p, Prop::Y, at)), v.at(p, Prop::A, at), true);
+            }
+            return;
+        }
         Rect src = front ? m.np_src : kScreen;
         Xform xf = np_cam(Part::NpLeave, m.np_paned, at);
         int n0 = f.n;

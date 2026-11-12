@@ -227,7 +227,8 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         at = nl == std::string::npos ? text.size() : nl + 1;
         size_t eq = line.find('=');
         std::string k = trim(std::string_view(line).substr(0, eq == std::string::npos ? line.size() : eq));
-        if (k.empty() && trim(line).empty())
+        if ((k.empty() && trim(line).empty()) ||
+            std::find(std::begin(kRetiredKeys), std::end(kRetiredKeys), k) != std::end(kRetiredKeys))
             continue;
         const LiveRow* r = nullptr;
         for (const LiveRow& x : rows)

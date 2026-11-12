@@ -185,8 +185,6 @@ RowDesc row_desc(SettingsPage::Key k, BtRole role)
                      {"OFF", "FOLDERS", "ALBUMS", "PLAYLIST", "LIBRARY"});
     case K::Resume:
         return words("resume", kind::choice, true, {"off", "track", "position"}, {"OFF", "TRACK", "POSITION"});
-    case K::AutoNp:
-        return words("autoNowPlaying", kind::toggle, true, toggle, toggle_words);
     case K::CompanionPair:
         return fixed("companionPair", kind::action, {flag::readOnly});
     case K::Wifi:

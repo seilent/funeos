@@ -39,6 +39,7 @@ constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
 bool usb_debug_default();
 void set_usb_debug_marker(const std::string& path);
 bool settings_trusted(const std::string& dir);
+constexpr const char* kRetiredKeys[] = {"autoNowPlaying"};
 
 struct Prefs {
     OutputPriority output_priority = OutputPriority::Headphones;
@@ -97,7 +98,6 @@ struct Prefs {
     Tube tube = Tube::Off;
     int width = kWidths[0];
     Resume resume = Resume::Position;
-    bool auto_np = false;
     bool companion = false;
     bool bt_audio = true;
     std::string companion_phone;
@@ -121,7 +121,7 @@ struct Prefs {
                bt_phones_a2dp == o.bt_phones_a2dp && bt_pick == o.bt_pick && filter == o.filter &&
                output_gain == o.output_gain && led == o.led && led_map == o.led_map && dsd_output == o.dsd_output && balance == o.balance &&
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
-               crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume && auto_np == o.auto_np &&
+               crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume &&
                companion == o.companion && companion_phone == o.companion_phone && bt_audio == o.bt_audio && scrobble == o.scrobble &&
                streaming == o.streaming && size == o.size && lyrics_mode == o.lyrics_mode;
     }

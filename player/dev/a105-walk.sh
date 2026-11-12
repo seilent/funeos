@@ -496,8 +496,8 @@ setkey() {
 }
 
 walk_settings() {
-    wk="autoNowPlaying=on saverMode=off screenOffSeconds=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft"
-    [ "$PL" = real ] && wk="autoNowPlaying=off saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft"
+    wk="saverMode=off screenOffSeconds=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft"
+    [ "$PL" = real ] && wk="saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off lyricsMode=off navBar=off navButton=search navOrder=backLeft"
     case $RT in motion | npopen | pausehold | tiltprobe) wk="$wk saverLyricsScene=off saverBlur=off" ;; esac
     [ "$RT" = t3cold ] && wk="$wk accentOff=on"
     for kv in $wk; do
@@ -534,7 +534,7 @@ stash() {
 }
 
 walk_keys() {
-    for k in autoNowPlaying saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder size accentOff; do
+    for k in saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder size accentOff; do
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
     done
@@ -1840,7 +1840,7 @@ motion_route() {
     done
     say "WALK_MOTION saver: restart with dev/saverorder and saverMode=on"
     restart saverorder saverMode=on
-    say "WALK_MOTION settings at the saver start [$(grep -E '^(saverMode|saverSeconds|lyricsMode|screenOffSeconds|autoNowPlaying|screenLock|navBar|navButton|navOrder)=' "$D/settings.ini" | tr '\n' ' ')]"
+    say "WALK_MOTION settings at the saver start [$(grep -E '^(saverMode|saverSeconds|lyricsMode|screenOffSeconds|screenLock|navBar|navButton|navOrder)=' "$D/settings.ini" | tr '\n' ' ')]"
     gpu_wait
     wake
     home_from_np saver-start

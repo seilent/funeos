@@ -124,7 +124,6 @@ public:
         ArtistPhoto,
         PlayThrough,
         Resume,
-        AutoNp,
         Format,
         Companion,
         CompanionPair,

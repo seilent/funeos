@@ -46,7 +46,6 @@ const char* key_sub(SettingsPage::Key k)
     case K::Format: return "erases everything on the card";
     case K::PlayThrough: return "what plays when the queue ends";
     case K::Resume: return "restores the queue at power on";
-    case K::AutoNp: return "opens now playing as a list starts";
     case K::Saver: return "CHARGE shows it on external power";
     case K::SaverLyricsScene: return "lyrics as the saver text";
     case K::SaverBlur: return "blurs the photo behind the saver";
@@ -266,7 +265,6 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::NavButton:
     case Key::PlayThrough:
     case Key::Resume:
-    case Key::AutoNp:
     case Key::Size:
     case Key::UsbMode:
     case Key::UsbDebug:
@@ -366,7 +364,6 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         row(Key::Format, "format card", "", true);
     row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
     row(Key::Resume, "resume", resume_word(prefs_.resume), false);
-    row(Key::AutoNp, "auto now playing", prefs_.auto_np ? "on" : "off", false);
     pv = Pivot::Display;
     if (!host)
         row(Key::Brightness, "brightness", std::to_string(prefs_.brightness) + "%", false);
@@ -878,7 +875,6 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Hold:
     case Key::StatusVolume:
     case Key::Accent:
-    case Key::AutoNp:
     case Key::ScreenLock:
     case Key::SaverLyricsScene:
     case Key::SaverBlur:
@@ -991,7 +987,6 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::DsdOutput:
     case Key::StatusVolume:
     case Key::BtAudio:
-    case Key::AutoNp:
     case Key::ScreenLock:
     case Key::SaverLyricsScene:
     case Key::SaverBlur:
@@ -1115,8 +1110,6 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.scrobble;
     case Key::BtAudio:
         return p.bt_audio;
-    case Key::AutoNp:
-        return p.auto_np;
     case Key::ScreenLock:
         return p.screen_lock;
     case Key::SaverLyricsScene:
@@ -1249,9 +1242,6 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::DsdOutput:
         p.dsd_output = (DsdOutput)v;
-        break;
-    case Key::AutoNp:
-        p.auto_np = v != 0;
         break;
     case Key::ScreenLock:
         p.screen_lock = v != 0;

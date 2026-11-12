@@ -243,7 +243,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             k == "saverLyrics" || k == "saverLyricsDefault" || k == "saverDrift" || k == "saverLyricsForm" ||
             k == "usbDebug" ||
             (k == "saverLyricsScene" && head["saverLyricsForm"] != "words") ||
-            listed(kSecretKeys, std::size(kSecretKeys), k))
+            listed(kSecretKeys, std::size(kSecretKeys), k) || listed(kRetiredKeys, std::size(kRetiredKeys), k))
             continue;
         if (k == "eqOnHeadphones" || k == "eqOnBluetooth") {
             if (kv.second == "on" || kv.second == "off")

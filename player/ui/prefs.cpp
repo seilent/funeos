@@ -408,7 +408,6 @@ std::string prefs_text(const Prefs& p)
     kv("navButton", kNavButtonWords[(int)p.nav_button]);
     kv("playThrough", kPlayThrough[(int)p.play_through]);
     kv("resume", kResumes[(int)p.resume]);
-    kv("autoNowPlaying", p.auto_np ? "on" : "off");
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     kv("usbPromptDefault", "on");
     if (board::kAdbToggle)
@@ -667,9 +666,6 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             for (size_t i = 0; i < std::size(kNavButtonWords); i++)
                 if (v == kNavButtonWords[i])
                     p.nav_button = (NavButton)i;
-        } else if (k == "autoNowPlaying") {
-            if (v == "on" || v == "off")
-                p.auto_np = v == "on";
         } else if (k == "led") {
             for (LedLevel l : {LedLevel::Off, LedLevel::Low, LedLevel::Mid, LedLevel::High})
                 if (*board::kLed && v == led_word(l))

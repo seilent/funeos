@@ -1759,8 +1759,8 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     bool worker = home != "today";
     int key_us = home == "fh1" ? 3500 : 1170, face_us = home == "fh2" ? 8800 : 62000;
     int inline_us = home == "fh2" ? 1170 : 12500;
-    if (cs != "track" && cs != "toastup" && cs != "pulldown" && cs != "autonp" && cs != "fling") {
-        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN ffrev:track|toastup|pulldown|autonp|fling:today|fh1|fh2[:nohold], "
+    if (cs != "track" && cs != "toastup" && cs != "pulldown" && cs != "open" && cs != "fling") {
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN ffrev:track|toastup|pulldown|open|fling:today|fh1|fh2[:nohold], "
                         "FUNEOS_SHOT the frames dir\n");
         return 2;
     }
@@ -1786,7 +1786,6 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     Prefs pr = prefs.get();
     pr.screen_off_s = 0;
     pr.saver_mode = SaverMode::Off;
-    pr.auto_np = cs == "autonp";
     prefs.set(pr, 0);
     TileCache tiles;
     App app(fonts, tiles);
@@ -1828,7 +1827,7 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
         acts.push_back({2400, [&](int) { app.hub().set_pivot(kSongPivot); }});
     };
     int from = 0, to = 0;
-    if (cs != "autonp" && cs != "fling")
+    if (cs != "open" && cs != "fling")
         acts.push_back({200, [&](int) { player.play(order, 0); }});
     if (cs == "track") {
         acts.push_back({5000, [&](int) { player.play_at(6); }});
@@ -1842,7 +1841,7 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
         acts.push_back({5000, [&](int) { player.play_at(6); }});
         acts.push_back({5300, [&](int) { player.play_at(10); }});
         from = 4900, to = 6600;
-    } else if (cs == "autonp") {
+    } else if (cs == "open") {
         hub();
         auto touch = [&](Ev e) {
             return [&, e](int t) {
@@ -4829,7 +4828,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 {"percent", K::BatteryPercent},  {"statvol", K::StatusVolume}, {"quickplay", K::Quickplay}, {"brightness", K::Brightness},
                 {"artistphoto", K::ArtistPhoto}, {"replaygain", K::Replaygain},
                 {"crossfade", K::Crossfade},     {"crossfeed", K::Crossfeed}, {"tube", K::Tube}, {"playthrough", K::PlayThrough},
-                {"resume", K::Resume},           {"autonp", K::AutoNp},
+                {"resume", K::Resume},
                 {"whenidle", K::WhenIdle},       {"volume", K::VolumeStep},
                 {"phoneapp", K::Companion},
                 {"codec", K::BtCodec},           {"gain", K::Gain},           {"dsdoutput", K::DsdOutput},
@@ -5003,7 +5002,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 {"chargespeed", K::ChargeSpeed}, {"hold", K::Hold},             {"swapkeys", K::SwapKeys},
                 {"priority", K::OutputPriority}, {"volume", K::VolumeStep},     {"gain", K::Gain},
                 {"dsdoutput", K::DsdOutput},     {"crossfeed", K::Crossfeed},   {"tube", K::Tube},
-                {"replaygain", K::Replaygain},   {"resume", K::Resume},         {"autonp", K::AutoNp},
+                {"replaygain", K::Replaygain},   {"resume", K::Resume},
                 {"quickplay", K::Quickplay},
                 {"artistphoto", K::ArtistPhoto}, {"lockknob", K::LockKnob},     {"offkeys", K::OffKeys},
                 {"usbmode", K::UsbMode},         {"phoneapp", K::Companion},    {"scrobble", K::Scrobble},

@@ -553,8 +553,8 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
     Rect band{left, top, kPortraitW, top + h};
     if (r.kind == Row::Divider) {
         TextStyle st = divider_role().style();
-        int w = f.width64(st, r.primary.c_str());
-        Rect t{x, top + (h - d) / 2, x + std::max(d, (w + 63) / 64 + 2 * px(tok::letterInsetX)), top + (h - d) / 2 + d};
+        int w = 0;
+        Rect t = divider_tile(f, r, top, &w);
         draw_letter_tile(c, t, px(focused ? tok::letterTileBorderFocused : tok::letterTileBorder),
                          alpha256(focused ? tok::alpha_full : tok::letterTileBorderAlpha), {});
         return draw_clipped(c, f, st, r.primary, (t.x1 - px(tok::letterInsetX)) * 64 - w,

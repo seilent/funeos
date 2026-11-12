@@ -23144,6 +23144,7 @@ const char* App::front_layer(Canvas& c, int64_t now, int menu_a)
 void App::pan_prep(int64_t now, fx t)
 {
     Scope scope(Fit::Std, "home");
+    prof::set_pan_t(fx_round(t * 1000));
     if (!pan_built_)
         pan_levels();
     pan_press(now);

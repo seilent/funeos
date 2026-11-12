@@ -1028,6 +1028,8 @@ struct Stats {
             l += " ev.stime " + ms2(f.ev_stime_ns / 1000);
         if (f.vmread_ns >= 0)
             l += " vmread " + ms2(f.vmread_ns / 1000);
+        if (f.pan_t >= 0)
+            l += " pan_t " + std::to_string(f.pan_t);
         auto flt = [](const std::string& k, long maj, long min) {
             return maj || min ? " " + k + ".flt " + std::to_string(maj) + "/" + std::to_string(min) : std::string();
         };

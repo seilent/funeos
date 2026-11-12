@@ -79,6 +79,9 @@ enum Sec : uint8_t {
     PlayArt,
     PlayPress,
     FrontRing,
+    MipGround,
+    MipOver,
+    MipRing,
     kSecs
 };
 
@@ -98,7 +101,8 @@ inline constexpr const char* kSecName[kSecs] = {"rest", "events", "page", "layer
                                                 "glyph_union", "glyph_blend", "move_mask", "move_room", "move_keys",
                                                 "warp_whole", "warp_copy", "warp_mask", "paint", "page_back",
                                                 "pop_page", "move_start", "move_peek", "qp_text", "qp_look",
-                                                "qp_tiles", "play_base", "play_art", "play_press", "front_ring"};
+                                                "qp_tiles", "play_base", "play_art", "play_press", "front_ring",
+                                                "mip_ground", "mip_over", "mip_ring"};
 inline constexpr const char* kSrcName[kSrcs] = {"input", "timer", "art", "library", "link", "bt"};
 
 struct Faults {
@@ -126,13 +130,14 @@ struct Frame {
     long fontbusy = -1, pgmajfault = -1, pswpin = -1, mhz = -1;
     long fontboost = -1, fontnice = -1;
     int64_t vmread_ns = -1, stime_ns = -1, ev_stime_ns = -1;
+    int pan_t = -1;
 };
 
 constexpr int kSlices = 32;
 constexpr int kDepth = 16;
 
 struct State {
-    int depth = 0, skip = 0, src_depth = 0;
+    int depth = 0, skip = 0, src_depth = 0, pan_t = -1;
     Sec stack[kDepth];
     Src src_stack[kDepth];
     int64_t at = 0, src_at = 0;
@@ -234,6 +239,12 @@ inline void flt_mark()
 }
 
 inline void set_main() { tl_main = true; }
+
+inline void set_pan_t(int t)
+{
+    if (g_on && tl_main)
+        g.pan_t = t;
+}
 
 inline void set(bool on)
 {
@@ -399,6 +410,7 @@ inline bool frame_begin_at(int64_t t)
     memset(&g.work, 0, sizeof g.work);
     g.acc = &g.work;
     g.depth = g.skip = 0;
+    g.pan_t = -1;
     enter_at(Rest, t);
     g.u0 = use_now();
     flt_base(g.u0);
@@ -414,6 +426,7 @@ inline void frame_end_at(int64_t t, Frame& out)
         leave_at(t);
     g.acc = nullptr;
     g.skip = 0;
+    out.pan_t = g.pan_t;
     Use w;
     use_add(w, g.u0, use_now());
     out.cpu_ns = w.cpu;

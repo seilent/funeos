@@ -7,6 +7,7 @@
 #include <type_traits>
 
 #include "../core/curves.h"
+#include "../core/prof.h"
 #ifdef FD_BOARD_A105
 #include "kernels.h"
 #endif
@@ -1376,19 +1377,26 @@ void mip_pan(const MipLayerT<MipT<F>>& qp, const MipLayerT<MipT<F>>& menu, const
     Rect rb = pm.scale >= kMipMinScale && ra > 0 && ring.l0.v ? projected_bounds(ring.l0.src, pm).intersect(dst.rect())
                                                               : Rect{};
     Rect over = mb.unite(rb).intersect(qb);
-    if (over.empty())
-        mip_qp(qp, dst, pq, qa, qf, ql, sc);
-    else
-        for (Rect r : {Rect{qb.x0, qb.y0, over.x0, qb.y1}, Rect{over.x1, qb.y0, qb.x1, qb.y1},
-                       Rect{over.x0, qb.y0, over.x1, over.y0}, Rect{over.x0, over.y1, over.x1, qb.y1}})
-            if (!r.empty())
-                mip_qp(qp, dst, pq, qa, qf, ql, sc, r);
+    {
+        prof::Scope ps(prof::MipQp);
+        if (over.empty())
+            mip_qp(qp, dst, pq, qa, qf, ql, sc);
+        else
+            for (Rect r : {Rect{qb.x0, qb.y0, over.x0, qb.y1}, Rect{over.x1, qb.y0, qb.x1, qb.y1},
+                           Rect{over.x0, qb.y0, over.x1, over.y0}, Rect{over.x0, over.y1, over.x1, qb.y1}})
+                if (!r.empty())
+                    mip_qp(qp, dst, pq, qa, qf, ql, sc, r);
+    }
     typename F::T k = ground_px<F>(ground);
-    mip_ground(dst, qb, ground);
-    for (int y = over.y0; y < over.y1; y++)
-        fill_row(dst.row(y) + over.x0, k, over.x1 - over.x0);
+    {
+        prof::Scope ps(prof::MipGround);
+        mip_ground(dst, qb, ground);
+        for (int y = over.y0; y < over.y1; y++)
+            fill_row(dst.row(y) + over.x0, k, over.x1 - over.x0);
+    }
     mip_menu(menu, dst, pm, ma, mf, ml, sc, Rect{});
     if (!ring_over && !rb.empty()) {
+        prof::Scope ps(prof::MipRing);
         mip_menu(ring, dst, pm, ra, mf, 0, sc, rb);
         Rect rq = rb.intersect(qb);
         if (cut.l0.m && !rq.empty())
@@ -1399,10 +1407,14 @@ void mip_pan(const MipLayerT<MipT<F>>& qp, const MipLayerT<MipT<F>>& menu, const
                 fill_row(dst.row(y) + r.x0, k, r.x1 - r.x0);
         }
     }
-    if (!over.empty())
+    if (!over.empty()) {
+        prof::Scope ps(prof::MipOver);
         mip_menu(qp, dst, pq, qa, qf, ql, sc, over, over);
-    if (ring_over && !rb.empty())
+    }
+    if (ring_over && !rb.empty()) {
+        prof::Scope ps(prof::MipRing);
         mip_menu(ring, dst, pm, ra, mf, 0, sc, rb);
+    }
 }
 
 template <class F, class L>

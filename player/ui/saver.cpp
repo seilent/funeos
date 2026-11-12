@@ -2458,11 +2458,8 @@ int Saver::draw(bool other)
 {
     if (pin_ >= 0)
         return std::exchange(pin_, -1);
-    if (walk_) {
-        int n = walk_at_;
-        walk_at_ = (walk_at_ + 1) % kTemplates;
-        return n;
-    }
+    if (walk_)
+        return walk_at_;
     if (!other)
         return std::uniform_int_distribution<int>(0, kTemplates - 1)(rng_);
     int n = std::uniform_int_distribution<int>(0, kTemplates - 2)(rng_);
@@ -3918,6 +3915,8 @@ void Saver::drew(int64_t now)
     drawn_stage_ = stage(now);
     drawn_scene_ = scene_;
     drawn_scene_at_ = scene_at_;
+    if (walk_ && drawn_stage_ == Stage::Scene && scene_ == walk_at_)
+        walk_at_ = (walk_at_ + 1) % kTemplates;
 }
 
 void Saver::render(Canvas& c, int64_t now, Rect r)

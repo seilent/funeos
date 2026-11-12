@@ -7217,6 +7217,7 @@ int App::lift_page_dy() const
 
 void App::begin_overlay(Over k, int64_t now)
 {
+    over_seq_++;
     albcol_drop();
     land_np_fade();
     strip_.drop();
@@ -20132,8 +20133,11 @@ void App::pulldown_act(int item, int64_t now)
             guard_leave(mode, go, now);
             return;
         }
-        usb_dac_page_.switch_pivot(UsbDacPage::Settings, now);
+        pivot_settle(PageId::UsbDac, now);
         pane_check(PageId::UsbDac);
+        PaneMark leave = pane_mark(PageId::UsbDac);
+        usb_dac_page_.switch_pivot(UsbDacPage::Settings, now);
+        pane_check(PageId::UsbDac, &leave);
         pd_value_ = SettingsPage::Key::Gain;
         return;
     }
@@ -30402,6 +30406,10 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
 {
     if (id == PageId::Bt && (bt_page_.switching() || bt_page_.starting()))
         return true;
+    pivot_settle(id, now);
+    pane_check(id);
+    block_lock(id);
+    PaneMark leave = pane_mark(id);
     bool drag = pdrag_ && pdrag_id_ == id;
     pdrag_ = false;
     cancel_touch();
@@ -30451,7 +30459,7 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
     }
     if (drag)
         with_pivot_page(id, [&](auto& pg) { pg.pivot_release(now); });
-    pane_check(id);
+    pane_check(id, &leave);
     return true;
 }
 
@@ -30460,8 +30468,13 @@ void App::pivot_tap_down(const Event& e, int64_t now)
     const Chrome* ch = page_chrome(top());
     int pv = ch ? ch->pivot_hit(e.x, e.y) : -1;
     if (pv >= 0 && pv != ch->active()) {
-        with_pivot_page(top(), [&](auto& pg) { pg.pivot_prepare(now); });
-        pane_check(top());
+        PageId id = top();
+        pivot_settle(id, now);
+        pane_check(id);
+        block_lock(id);
+        PaneMark leave = pane_mark(id);
+        with_pivot_page(id, [&](auto& pg) { pg.pivot_prepare(now); });
+        pane_check(id, &leave);
     }
 }
 
@@ -30476,10 +30489,16 @@ void App::pivot_follow(const Event& e, int64_t now)
         return;
     if (!swipe_took_)
         swipe_take(e.x, now);
+    if (!pdrag_) {
+        pivot_settle(top(), now);
+        pane_check(top());
+        block_lock(top());
+    }
+    PaneMark leave = pane_mark(top());
     pdrag_ = true;
     pdrag_id_ = top();
     with_pivot_page(pdrag_id_, [&](auto& pg) { pg.pivot_drag(back ? 0 : dx, now); });
-    pane_check(pdrag_id_);
+    pane_check(pdrag_id_, &leave);
 }
 
 void App::pivot_lift(int64_t now)
@@ -30521,25 +30540,233 @@ void App::pane_bump(LayerBuf& b)
 #endif
 }
 
-void App::pane_check(PageId id)
+App::PaneMark App::pane_mark(PageId id)
+{
+    PaneMark m;
+    with_pivot_page(id, [&](auto& pg) { m = {id, pg.pivot(), pg.pane_version(), 0, over_seq_, true}; });
+    return m;
+}
+
+void App::pane_log(LayerBuf& b, Rect r)
+{
+    int k = &b == &layer_[0] ? 0 : &b == &content_ ? 1 : -1;
+    if (k < 0 || r.empty())
+        return;
+    uint32_t was = buf_gen(b);
+    bool clean = piv_lseen_[k] == was;
+    pane_bump(b);
+    piv_log_[k].add(piv_lver_[k], piv_lver_[k] + 1, r);
+    piv_lver_[k]++;
+    if (clean)
+        piv_lseen_[k] = buf_gen(b);
+    if (blk_mark_[k].gen == was)
+        blk_mark_[k].gen = buf_gen(b);
+}
+
+int App::block_need(PageId id, int k)
+{
+    BlockMark& m = blk_mark_[k];
+    LayerBuf& b = k ? content_ : layer_[0];
+    int need = 0;
+    with_block(id, [&](auto& pg) {
+        Scope scope(page_fit(id), "block");
+        Rect bs[3];
+        if (!pg.block_bands(bs, 3))
+            return;
+        bool same = m.page == id && m.gen == buf_gen(b);
+        need = (same && m.on && m.block == pg.block_version() ? 0 : 1) |
+               (same && m.focus_on && m.focus == pg.focus_version() ? 0 : 2);
+    });
+    return need;
+}
+
+bool App::block_write(PageId id, int k, int what)
+{
+    bool done = false;
+    LayerBuf& b = k ? content_ : layer_[0];
+    BlockMark& m = blk_mark_[k];
+    uint32_t was = buf_gen(b), owed = fonts_.owed_epoch();
+    int budget = fonts_.budget();
+    with_block(id, [&](auto& pg) {
+        Scope scope(page_fit(id), "block");
+        Rect bs[4];
+        int n = pg.block_bands(bs, 3);
+        if (!n)
+            return;
+        blk_writes_++;
+        uint64_t bv = pg.block_version(), fv = pg.focus_version();
+        bool same = m.page == id && m.gen == was, had_b = same && m.on && m.block == bv,
+             had_f = same && m.focus_on && m.focus == fv, ok = true;
+        Canvas c(b.surface());
+        fonts_.begin_frame(-1);
+        if (what & 1)
+            ok = pg.block_draw(c, false) && ok;
+        if (what & 2)
+            ok = pg.block_draw(c, true) && ok;
+        fonts_.begin_frame(budget);
+        if (!(what & 1))
+            n = 0;
+        if (what & 2) {
+            Rect rb = pg.ring_band();
+            bs[n++] = Rect{0, 0, kPortraitW, rb.y1 - rb.y0};
+        }
+        for (int i = 0; i < n; i++)
+            pane_log(b, bs[i]);
+        if (pane_mark_[k].gen == was)
+            pane_mark_[k].gen = buf_gen(b);
+#ifndef FD_ALSA
+        if (shot_block_owe_ > 0) {
+            shot_block_owe_--;
+            ok = false;
+        }
+#endif
+        ok = ok && fonts_.owed_epoch() == owed;
+        m.page = id;
+        m.gen = buf_gen(b);
+        m.block = bv;
+        m.focus = fv;
+        m.on = what & 1 ? ok : had_b;
+        m.focus_on = what & 2 ? ok : had_f;
+        done = ok;
+    });
+    return done;
+}
+
+#ifndef FD_ALSA
+int App::shot_block_need(PageId id, int k) { return block_need(id, k); }
+#endif
+
+void App::block_rest(int64_t now)
+{
+    if (phase_ != Phase::Page || stack_.empty() || over_ != Over::None || saver_shown() || lock_shown() ||
+        move_.live() || press_.on || press_from_ != PressFrom::None || now < blk_retry_at_)
+        return;
+    PageId id = top();
+    bool busy = true;
+    with_block(id, [&](auto& pg) {
+        const PivotMotion& m = pg.pivot_motion();
+        busy = m.dragging() || m.active(now) || pg.pressing(now);
+    });
+    if (busy)
+        return;
+    PaneMark want = pane_mark(id);
+    int first = 1;
+    for (int k = 0; k < 2; k++) {
+        const PaneMark& mk = pane_mark_[k];
+        if (mk.on && mk.page == id && mk.pivot == want.pivot && mk.version == want.version &&
+            mk.gen == buf_gen(k ? content_ : layer_[0]))
+            first = k;
+    }
+    for (int k : {first, 1 - first})
+        if (int need = block_need(id, k)) {
+            if (!block_write(id, k, need))
+                blk_retry_at_ = now + kQuietMs;
+            return;
+        }
+}
+
+void App::block_lock(PageId id)
+{
+    int k = -1;
+    with_pivot_page(id, [&](auto& pg) {
+        const void* in = pg.pivot_motion().in().px;
+        k = in == layer_[0].surface().px ? 1 : in == content_.surface().px ? 0 : -1;
+    });
+    if (k < 0)
+        return;
+    int mask = 1;
+    with_block(id, [&](auto& pg) { mask |= pg.on_rings() || pg.block_focus_moves() ? 2 : 0; });
+    if (int need = block_need(id, k) & mask)
+        block_write(id, k, need);
+}
+
+void App::block_ops(Frame& f, PageId id, uint16_t in)
+{
+    uint16_t layer = in == kPivPaneL ? kPivPaneC : kPivPaneL;
+    with_block(id, [&](auto& pg) {
+        Rect bs[3];
+        int n = pg.block_bands(bs, 3);
+        Rect rb = pg.ring_band();
+        for (int i = 0; i < n; i++)
+            if (Op* o = f.add(OpKind::Quad, (uint16_t)(7 + i))) {
+                bool ring = bs[i].y0 == rb.y0 && bs[i].y1 == rb.y1;
+                o->layer = layer;
+                o->src = ring && pg.on_rings() ? Rect{0, 0, kPortraitW, rb.y1 - rb.y0} : bs[i];
+                o->xf = Xform::at(0, ring && pg.on_rings() ? fx_int(rb.y0) : 0);
+                o->a = 256;
+                o->blend = Blend::Copy;
+                o->sample = Sample::Nearest;
+            }
+    });
+}
+
+void App::pane_check(PageId id, const PaneMark* out)
 {
     PaneSeen now;
+    bool ready = false;
     if (!with_pivot_page(id, [&](auto& pg) {
             const PivotMotion& m = pg.pivot_motion();
             now = {id, m.in_ser(), m.out_ser(), m.run(), m.in().px, m.out().px};
+            ready = m.in_ready();
         }))
         return;
     PaneSeen was = std::exchange(piv_seen_, now);
     if (was.page != id || was.in_px != now.in_px || was.out_px != now.out_px)
         return;
     LayerBuf* in = pane_buf(now.in_px);
+    auto stamp = [&](LayerBuf& b, const PaneMark& m) {
+        int k = &b == &layer_[0] ? 0 : &b == &content_ ? 1 : -1;
+        if (k >= 0) {
+            pane_mark_[k] = m;
+            pane_mark_[k].gen = buf_gen(b);
+        }
+    };
     if (now.out != was.out && now.out_px != now.in_px)
-        if (LayerBuf* out = pane_buf(now.out_px))
-            pane_bump(*out);
-    if (now.in != was.in && in)
+        if (LayerBuf* o = pane_buf(now.out_px)) {
+            pane_bump(*o);
+            if (out)
+                stamp(*o, *out);
+        }
+    if (now.in != was.in && in) {
         pane_bump(*in);
+        if (ready)
+            stamp(*in, pane_mark(id));
+    }
     if (in && (now.in != was.in || now.run != was.run))
         pivot_in_gen_ = buf_gen(*in);
+}
+
+void App::pivot_settle(PageId id, int64_t now)
+{
+    with_pivot_page(id, [&](auto& pg) {
+        PivotMotion& m = pg.pivot_motion();
+        if (m.dragging() || m.active(now) || !m.split())
+            return;
+        PaneMark want = pane_mark(id);
+        bool live = pg.pane_live(now);
+        for (int k = 0; k < 2 && !live; k++) {
+            const PaneMark& mk = pane_mark_[k];
+            LayerBuf& b = k ? content_ : layer_[0];
+            if (!mk.on || mk.page != id || mk.pivot != want.pivot || mk.version != want.version ||
+                mk.gen != buf_gen(b) || mk.over != over_seq_)
+                continue;
+            LayerBuf& o = k ? layer_[0] : content_;
+            if (m.out().px != b.surface().px || m.in().px != o.surface().px)
+                m.set_views(o.surface(), b.surface());
+            pg.keep_leave(now);
+            piv_seen_ = PaneSeen{};
+            return;
+        }
+        bool flip = block_need(id, 1) && !block_need(id, 0);
+        LayerBuf& in = flip ? content_ : layer_[0];
+        if (flip && (m.out().px != layer_[0].surface().px || m.in().px != content_.surface().px)) {
+            m.set_views(content_.surface(), layer_[0].surface());
+            piv_seen_ = PaneSeen{};
+        } else if (!flip && !m.canonical_views()) {
+            m.canonical();
+            piv_seen_ = PaneSeen{};
+        }
+    });
 }
 
 void App::pivot_book(PageId id, int64_t now)

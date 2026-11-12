@@ -639,6 +639,11 @@ void SettingsPage::leave(int64_t now)
     fonts_.begin_frame(-1);
     draw_content(sc, now);
     fonts_.begin_frame(kGlyphCap);
+    keep_leave(now);
+}
+
+void SettingsPage::keep_leave(int64_t now)
+{
     from_off_ = scroll_.pos();
     from_tops_ = tops_;
     from_heights_ = heights_;

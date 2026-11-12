@@ -758,6 +758,12 @@ void SvcPage::leave(int64_t now)
     fonts_.begin_frame(-1);
     draw_content(sc, now, false, false);
     fonts_.begin_frame(kGlyphCap);
+    keep_leave(now);
+}
+
+void SvcPage::keep_leave(int64_t now)
+{
+    (void)now;
     motion_.prepare(pane_stamp());
 }
 

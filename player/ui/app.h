@@ -938,6 +938,7 @@ public:
     int shot_block_need(PageId id, int k);
     uint32_t shot_block_writes() const { return blk_writes_; }
     void shot_block_owe(int n) { shot_block_owe_ = n; }
+    std::string shot_pane_marks(PageId id);
     const auto& shot_move_ctx() const { return mv_; }
     uint64_t shot_frame_seq() const { return frame_seq_; }
     void shot_pan_qp_at(int64_t at, bool presses);
@@ -2799,9 +2800,24 @@ private:
         const void* in_px = nullptr;
         const void* out_px = nullptr;
     };
+    struct PaneMark {
+        PageId page = PageId::Np;
+        int pivot = -1;
+        uint64_t version = 0;
+        uint32_t gen = 0, over = 0;
+        bool on = false;
+    };
     LayerBuf* pane_buf(const void* px);
     void pane_bump(LayerBuf& b);
-    void pane_check(PageId id);
+    void pane_check(PageId id, const PaneMark* out = nullptr);
+    void pane_log(LayerBuf& b, Rect r);
+    int block_need(PageId id, int k);
+    bool block_write(PageId id, int k, int what);
+    void block_rest(int64_t now);
+    void block_lock(PageId id);
+    void block_ops(Frame& f, PageId id, uint16_t in);
+    PaneMark pane_mark(PageId id);
+    void pivot_settle(PageId id, int64_t now);
     bool pivot_frame(int64_t now, Presenter& p, Rect& d);
     void pivot_ops(Frame& f, PageId id, int64_t now);
     int strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row);
@@ -3651,6 +3667,20 @@ private:
     uint32_t piv_ver_ = 0, piv_use_ = 0, pivot_in_gen_ = 0, piv_head_ver_ = 0;
     uint64_t piv_head_key_ = 0;
     PaneSeen piv_seen_;
+    PaneMark pane_mark_[2];
+    struct BlockMark {
+        PageId page = PageId::Np;
+        uint64_t block = 0, focus = 0;
+        uint32_t gen = 0;
+        bool on = false, focus_on = false;
+    };
+    BlockMark blk_mark_[2];
+    int64_t blk_retry_at_ = -1;
+    uint32_t blk_writes_ = 0;
+#ifndef FD_ALSA
+    int shot_block_owe_ = 0;
+#endif
+    uint32_t over_seq_ = 0;
     Thumb piv_thumb_;
     PageId piv_page_ = PageId::Hub;
     bool piv_flat_ = false;

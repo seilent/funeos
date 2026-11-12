@@ -94,6 +94,11 @@ void EqPage::leave(int64_t now)
     fonts_.begin_frame(-1);
     eq_pane().draw_content(sc, now, false);
     fonts_.begin_frame(kGlyphCap);
+    keep_leave(now);
+}
+
+void EqPage::keep_leave(int64_t now)
+{
     from_pivot_ = pivot_;
     from_thumb_ = thumb(now);
     motion_.prepare(pane_stamp());

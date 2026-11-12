@@ -5969,6 +5969,35 @@ constexpr int kShotWaitMs = 2000;
                 pts.insert(pts.end(), back.begin(), back.end());
             }
             drag(at, 40, 200, pts);
+        } else if (how == "closedrag" || how == "closeback" || how == "closescrolled" || how == "turn" ||
+                   how == "openscrolled") {
+            seed("full");
+            if (f.size() > 3 && f[3] == "play" && snap && snap->albums())
+                acts.push_back({500, [&player, snap](int) {
+                                    uint32_t a = snap->album_order(snap->albums() > 1 ? 1 : 0);
+                                    player.play({snap->album_track(snap->album(a).first)}, 0);
+                                }});
+            bool back = how != "turn" && how != "openscrolled";
+            if (back)
+                std_tap(1000, peek_x, peek_y);
+            at = how == "turn" ? 1008 : how == "closescrolled" ? 3400 : 2400;
+            if (how == "closescrolled")
+                drag(2000, 100, 260, line(100, 260, 100, 200, 8));
+            if (how == "openscrolled")
+                drag(1000, 120, 220, line(120, 220, 120, 188, 6));
+            if (how == "closeback") {
+                drag(at, 228, 160,
+                     {{220, 160}, {210, 160}, {200, 160}, {190, 160}, {185, 160}, {195, 160}, {195, 160}});
+            } else if (how == "turn") {
+                std::vector<std::pair<int, int>> pts;
+                for (int x : {70, 100, 130, 160, 130, 100, 70, 40, 20, 20})
+                    pts.push_back({x, 200});
+                drag(at, 40, 200, pts);
+            } else if (back) {
+                drag(at, 228, 160, line(228, 160, 60, 160, 12));
+            } else {
+                drag(at, 40, 200, line(40, 200, 196, 200, 12));
+            }
         } else if (how == "artist") {
             at = detail(kArtistPivot, "1") + 1200;
             drag(at, 190, 300, line(190, 300, 70, 300, 4));
@@ -8244,7 +8273,7 @@ constexpr int kShotWaitMs = 2000;
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|CASE[:pPOS][:photo]], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
-                        "t5:MS[:PIVOT[:FROM[:N|@ROW]]], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|artist], scan:N[:PIVOT], "
+                        "t5:MS[:PIVOT[:FROM[:N|@ROW]]], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up|cancel[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS, t12:MS[:close|edge], "

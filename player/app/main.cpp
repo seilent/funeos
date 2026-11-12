@@ -4217,6 +4217,32 @@ constexpr int kShotWaitMs = 2000;
             std_tap(4650, tok::backRingX + tok::backRing / 2, (tok::backRingY + tok::backRing) / 2);
             end = 4700 + num(1, 0);
         }
+    } else if (kind == "bdre") {
+        seed("full");
+        if (snap)
+            shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
+        if (snap && snap->albums())
+            acts.push_back({500, [&player, snap](int) {
+                                uint32_t a = snap->album_order(snap->albums() > 1 ? 1 : 0);
+                                player.play({snap->album_track(snap->album(a).first)}, 0);
+                            }});
+        std_tap(1000, peek_x, peek_y);
+        auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
+        auto tile_tap = [&](int at) {
+            acts.push_back({at, [&app, &broken, pt](int t) {
+                                if (!app.quickplay().playing_shown()) {
+                                    fprintf(stderr, "funeos: bdre: no Playing tile\n");
+                                    broken = true;
+                                }
+                                app.quickplay().tile_center(0, pt->first, pt->second);
+                                app.event(std_event({Ev::TouchDown, t, pt->first, pt->second}), t);
+                            }});
+            acts.push_back({at + 50, [&app, pt](int t) { app.event(std_event({Ev::TouchUp, t, pt->first, pt->second}), t); }});
+        };
+        tile_tap(2600);
+        std_tap(5650, tok::backRingX + tok::backRing / 2, (tok::backRingY + tok::backRing) / 2);
+        tile_tap(6450);
+        end = 6500 + num(1, 0);
     } else if (kind == "qprelease") {
         seed("full");
         std_tap(1000, peek_x, peek_y);
@@ -6162,7 +6188,9 @@ constexpr int kShotWaitMs = 2000;
         }
         end = at + num(1, 0);
     } else if (kind == "bd" || kind == "bdt7" || kind == "bdt8" || kind == "bdt10" || kind == "bdnext") {
-        if (snap)
+        auto late_at = std::find(f.begin(), f.end(), "late");
+        int late = kind == "bdt7" && late_at != f.end() && late_at + 1 != f.end() ? atoi((late_at + 1)->c_str()) : -1;
+        if (snap && late < 0)
             shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
         if (f.size() > 3 && f[3] == "off") {
             Prefs pr = shot_prefs.get();
@@ -6172,10 +6200,14 @@ constexpr int kShotWaitMs = 2000;
         }
         if (kind == "bdt7") {
             enter_hub(kAlbumPivot);
-            int sel = knob(2600, num(2, 1));
+            int sel = knob(2600, late >= 0 ? 1 : num(2, 1));
             key(sel + 200, Ev::KnobSelect);
             key(sel + 1200, Ev::KnobSelect);
             key(sel + 3400, Ev::PlayDouble);
+            if (snap && late >= 0)
+                acts.push_back({sel + 3400 + late, [&art, &snap](int) {
+                                    shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
+                                }});
             end = sel + 3400 + num(1, 0);
         }
         int at = kind == "bdt7" ? 0 : now_playing(kAlbumPivot, num(2, 1));
@@ -8340,7 +8372,7 @@ constexpr int kShotWaitMs = 2000;
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up|cancel[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS, t12:MS[:close|edge], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "t8home:MS, npopen:MS[:home|hub|back], qpnp:MS, t8qp:MS, qprelease:MS, homedrag:MS, "
+                        "t8home:MS, npopen:MS[:home|hub|back], qpnp:MS, t8qp:MS, bdre:MS, qprelease:MS, homedrag:MS, "
                         "npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur], t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
                         "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "

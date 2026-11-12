@@ -475,7 +475,7 @@ public:
     bool move_arrived() const { return mv_.arrive_ok; }
     const Sprite& menu_sprite() const { return menu_sprite_; }
     void shot_prebuild(bool on) { prebuild_on_ = on; }
-    void shot_menu_changed() { menu_stale_ = pan_stale_ = full_ = true; }
+    void shot_menu_changed() { menu_stale_ = pan_stale_ = full_ = staled("shot"); }
     void shot_home_scroll(pos64 p)
     {
         home_scroll_.set(p);
@@ -539,6 +539,14 @@ public:
     uint64_t shot_qp_now_key() const { return qp_now_key(); }
     int64_t shot_peek_whole_ns() const { return peek_run_.ns[3]; }
     int shot_menu_stage() const { return menu_run_.stage; }
+    int shot_warm_band() const { return wbands_.band; }
+    int64_t shot_warm_at() const { return wbands_.at; }
+    bool shot_warm_fit() const;
+    int shot_warm_wa() const { return wbands_.wa; }
+    int shot_warm_throws() const { return wbands_.throws; }
+    bool shot_menu_gen_ok() const { return menu_gen_ == layer1_gen_; }
+    bool shot_menu_stale() const { return menu_stale_; }
+    void shot_menu_render(int64_t now, int watermark_a);
     void shot_sprite_bands(int n) { sprite_bands_ = n; }
     int shot_qp_stage() const { return qp_run_.stage; }
     uint32_t qp_runs() const { return qp_runs_; }
@@ -882,7 +890,7 @@ public:
     void shot_on_show(std::function<void(const Frame&, const FrameSources&, bool)> f) { shot_show_ = std::move(f); }
     void shot_full_redraw()
     {
-        menu_stale_ = peek_stale_ = true;
+        menu_stale_ = peek_stale_ = staled("shot");
         over_dirty_ = over_dirty_ || over_ != Over::None;
         saver_.invalidate();
         lock_.invalidate();
@@ -936,7 +944,7 @@ public:
     void shot_pan_form(const PanForm& f)
     {
         pan_form_ = f;
-        menu_stale_ = peek_stale_ = true;
+        menu_stale_ = peek_stale_ = staled("shot");
     }
     bool shot_pan_dump(bool front, int64_t now, const std::string& dir);
     void shot_lyrics(Lyrics l, bool mode);
@@ -2385,6 +2393,7 @@ private:
     void status_refresh(int64_t now);
     void ensure_sprites(int64_t now);
     void render_menu_layer(int64_t now, int watermark_a, int64_t press_at);
+    void menu_layer_done(std::vector<Rec> recs, int watermark_a, int64_t press_at);
     bool menu_held(int64_t now, int watermark_a);
     void draw_home_ring(Canvas& c, int a, fx lit, int ox, int oy);
     fx peek_alpha(int64_t now) const;
@@ -2624,6 +2633,9 @@ private:
     int menu_side_a() const;
     bool menu_warm_due() const;
     void menu_warm(int64_t now);
+    bool warm_bands_due(int64_t now);
+    void warm_bands(int64_t now);
+    void warm_dwell(const char* end);
     void prebuild(int64_t now);
     void prebuild_menu(int64_t now);
     bool icon_due() const;
@@ -2656,7 +2668,9 @@ private:
     const char* peek_whole(int64_t now);
     void peek_slices(int64_t now, bool all);
     void peek_finish(int64_t now);
-    void menu_slices(int64_t now);
+    void peek_shown(pos64 off, bool next);
+    void peek_swap(int64_t now, bool now_due);
+    void menu_slices(int64_t now, bool drawn = false);
     bool home_moving(int64_t now) const;
     bool home_entering(int64_t now) const;
     bool pan_layers(bool front, int64_t now);
@@ -3615,6 +3629,15 @@ private:
 #endif
     Rect menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;
+    const char* stale_by_ = "start";
+    uint32_t stale_seq_ = 0;
+    bool staled(const char* by)
+    {
+        stale_by_ = by;
+        stale_seq_++;
+        return true;
+    }
+    const char* stale_tag(const char* why) const;
     uint64_t peek_sig_ = 0, menu_sig_ = 0;
     uint32_t peek_builds_ = 0, menu_builds_ = 0;
     struct SpriteRun {
@@ -3624,6 +3647,14 @@ private:
         bool retry = false, near = false, owed = false;
         int64_t ns[4] = {};
     } peek_run_, menu_run_, qp_run_;
+    struct WarmBands {
+        int band = 0, wa = 0, done = 0, throws = 0, thrown = 0, restarts = 0;
+        uint32_t gen = 0, seq = 0, blocked = 0;
+        uint64_t sig = 0;
+        int64_t at = -1, dwell = -1, ns = 0, run = 0, worst = 0;
+        bool owed = false, stale = false;
+        std::vector<Rec> recs;
+    } wbands_;
     uint32_t peek_runs_ = 0, menu_runs_ = 0, qp_runs_ = 0;
     uint64_t peek_tried_ = 0;
     int sprite_bands_ = -1;

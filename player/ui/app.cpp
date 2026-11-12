@@ -590,6 +590,8 @@ static_assert(tok::qpPeekScale >= kOne / 4 && tok::motion_quickplayScale >= kOne
 
 constexpr int kMipBands = 6;
 constexpr int kSpriteBands = 16;
+constexpr uint32_t kWarmQuiet = 1, kWarmDue = 2, kWarmMotion = 4, kWarmLyrics = 8, kWarmVariant = 16, kWarmOverlay = 32,
+                   kWarmFinger = 64, kWarmSaver = 128, kWarmFit = 256, kWarmThrown = 512;
 constexpr int kWarmGlyphs = 4;
 constexpr int kPrebuildMs = kQuietMs;
 constexpr int64_t kLeaveBandNs = 2000000;
@@ -744,6 +746,11 @@ void App::render_menu_layer(int64_t now, int watermark_a, int64_t press_at)
     std::vector<Rec> recs;
     home_recs(now, recs);
     render_home(c, now, recs, false, watermark_a, press_at);
+    menu_layer_done(std::move(recs), watermark_a, press_at);
+}
+
+void App::menu_layer_done(std::vector<Rec> recs, int watermark_a, int64_t press_at)
+{
 #ifdef FD_BOARD_A105
     menu_master_ = true;
 #endif
@@ -1189,7 +1196,7 @@ void App::peek_finish(int64_t now)
     log_info("funeos: sprite build peek finish dropped\n");
 }
 
-void App::menu_slices(int64_t now)
+void App::menu_slices(int64_t now, bool drawn)
 {
     if constexpr (board::kMipPan) {
         SpriteRun& r = menu_run_;
@@ -1204,9 +1211,10 @@ void App::menu_slices(int64_t now)
         int64_t t0 = prof::mono_ns();
         int n = 0;
         fonts_.begin_frame(-1);
-        if (!r.stage && sprite_fits(r.ns[0], n)) {
+        if (!r.stage && (drawn || sprite_fits(r.ns[0], n))) {
             int64_t a = prof::mono_ns();
-            render_menu_layer(now, 0, -1);
+            if (!drawn)
+                render_menu_layer(now, 0, -1);
             r.sig = menu_sig(now, false);
             r.gen = layer1_gen_;
             level_start(menu1_, kScreen, true, menu_band_);
@@ -1217,7 +1225,8 @@ void App::menu_slices(int64_t now)
             gpu_focus_.clear();
 #endif
             r.stage = 2;
-            r.ns[0] = prof::mono_ns() - a;
+            if (!drawn)
+                r.ns[0] = prof::mono_ns() - a;
             n++;
         }
         for (; r.stage && sprite_fits(r.ns[r.stage - 1], n); n++) {
@@ -1434,7 +1443,7 @@ bool App::pan_layers(bool front, int64_t now)
     knob_at_ = -1;
     hide_toast();
     if (home_scroll_.pos() != home_scroll_.target())
-        menu_stale_ = true;
+        menu_stale_ = staled("pan_layers");
     home_scroll_.set(home_scroll_.target());
     home_drag_ = false;
     home_press_.drop();
@@ -1656,7 +1665,7 @@ void App::pan_press_end()
         if (pp.layer == 1)
             qpb_.ok = false;
         else
-            menu_stale_ = true;
+            menu_stale_ = staled("pan_press_end");
     }
     pan_press_ = PanPress{};
 }
@@ -1933,7 +1942,7 @@ void App::pan_stop(int64_t now)
     motion_end(now);
     front_dirty_ = true;
     if (qp_front_) {
-        menu_stale_ = true;
+        menu_stale_ = staled("pan_stop");
     } else {
         peek_stale_ = true;
         full_ = true;
@@ -2238,6 +2247,158 @@ void App::menu_warm(int64_t now)
     }
     fonts_.begin_frame(kGlyphCap);
     menu_tried_ = layer1_gen_;
+}
+
+const char* App::stale_tag(const char* why) const { return why && std::strcmp(why, "stale") == 0 ? stale_by_ : ""; }
+
+bool App::shot_warm_fit() const { return (wbands_.blocked & kWarmFit) != 0; }
+
+void App::shot_menu_render(int64_t now, int watermark_a)
+{
+    fonts_.begin_frame(-1);
+    render_menu_layer(now, watermark_a, -1);
+    fonts_.begin_frame(kGlyphCap);
+}
+
+bool App::warm_bands_due(int64_t now)
+{
+    if constexpr (!board::kMipPan)
+        return false;
+    WarmBands& w = wbands_;
+    if (w.dwell != last_input_) {
+        warm_dwell(w.band ? "input" : nullptr);
+        w.band = 0;
+        w.throws = 0;
+        w.dwell = last_input_;
+    }
+    bool np = phase_ == Phase::Np, page = phase_ == Phase::Page && !stack_.empty();
+    if (!prebuild_on_ || !menu_reuse_ || (!np && !page) || !prefs().quickplay)
+        return false;
+    const SpriteRun& r = menu_run_;
+    bool stage = !w.band && r.stage >= 2;
+    if (!w.band && !stage && !(menu_stale_ ? !qp_front_ : menu_warm_due())) {
+        w.blocked |= kWarmDue;
+        return false;
+    }
+    if (!w.band && !stage && w.throws >= 2) {
+        w.blocked |= kWarmThrown;
+        return false;
+    }
+    uint32_t b = now < prebuild_at() ? kWarmQuiet : 0;
+    if (move_.live() || pan_moving_ || (np && np_.animating(now)) || (page && !presses_rest(now)))
+        b |= kWarmMotion;
+    if (np && lyr_fade_)
+        b |= kWarmLyrics;
+    if (np && var_at_ >= 0)
+        b |= kWarmVariant;
+    if (over_ != Over::None || (Backend::kWarm && page && jgrid_gen_ == layer1_gen_ && !jgrid_key_.empty()))
+        b |= kWarmOverlay;
+    if (finger_ || pan_drag_)
+        b |= kWarmFinger;
+    if (off_ || saver_.visible(now) || lock_shown_ || t16_bd_ || wake_.t0 >= 0)
+        b |= kWarmSaver;
+    if (!b && !sprite_fits(stage ? r.ns[r.stage - 1] : std::max(w.ns, w.band ? w.run : 0), 0))
+        b |= kWarmFit;
+    w.blocked |= b;
+    int64_t at = b & ~(kWarmQuiet | kWarmFit) ? -1 : b & kWarmQuiet ? prebuild_at() : now + 16;
+    if (at >= 0 && (sprite_wake_ < 0 || at < sprite_wake_))
+        sprite_wake_ = at;
+    return !b;
+}
+
+void App::warm_dwell(const char* end)
+{
+    WarmBands& w = wbands_;
+    if (log_info_on() && (end || w.done || (w.blocked & ~kWarmDue))) {
+        static const char* const names[] = {"quiet", "due",    "motion", "lyrics", "variant",
+                                            "overlay", "finger", "saver", "fit", "thrown"};
+        std::string by;
+        for (int i = 0; i < 10; i++)
+            if (w.blocked >> i & 1)
+                by += std::string(" ") + names[i];
+        log_info("funeos: menu warm dwell %s, %d bands, band max %.2f ms, %d thrown, %d restarts, blocked%s\n",
+                 end ? end : "quiet", w.done, w.worst / 1e6, w.thrown, w.restarts, by.empty() ? " none" : by.c_str());
+    }
+    w.blocked = 0;
+    w.done = 0;
+    w.worst = 0;
+    w.thrown = w.restarts = 0;
+}
+
+void App::warm_bands(int64_t now)
+{
+    WarmBands& w = wbands_;
+    SpriteRun& r = menu_run_;
+    if (!w.band && r.stage >= 2) {
+        if (layer1_gen_ != r.gen || menu_sig(now, false) != r.sig) {
+            r.stage = 0;
+            w.throws++;
+            w.thrown++;
+        } else {
+            menu_slices(now);
+        }
+        return;
+    }
+    fonts_.begin_frame(-1);
+    if (!w.band) {
+        w.stale = menu_stale_;
+        w.wa = w.stale ? 0 : menu_side_a();
+        if (!w.stale && menu_held(now, w.wa)) {
+            menu_tried_ = layer1_gen_;
+            fonts_.begin_frame(kGlyphCap);
+            warm_dwell("held");
+            return;
+        }
+        w.at = now;
+        home_recs(now, w.recs);
+        menu_scratch();
+        w.gen = layer1_gen_;
+        w.seq = stale_seq_;
+        w.sig = menu_sig(now, false);
+        w.owed = false;
+        w.run = 0;
+        w.restarts += w.throws > 0;
+    }
+    int rows = (kPortraitH + kSpriteBands - 1) / kSpriteBands;
+    auto same = [&] { return layer1_gen_ == w.gen && stale_seq_ == w.seq && w.recs.size() == items_.size(); };
+    for (int n = 0; w.band < kSpriteBands && same() && sprite_fits(std::max(w.ns, w.run), n); n++, w.band++) {
+        int64_t a = prof::mono_ns();
+        bool owed = false;
+        {
+            Scope scope(Fit::Std, "home");
+            prof::Scope pl(prof::Layer1);
+            Owed o(fonts_, owed);
+            Canvas c = layer_canvas(layer_[1]);
+            c.set_clip(Rect{0, w.band * rows, kPortraitW, std::min(kPortraitH, (w.band + 1) * rows)});
+            render_home(c, w.at, w.recs, false, w.wa, -1);
+        }
+        w.owed = w.owed || owed;
+        int64_t ns = prof::mono_ns() - a;
+        w.run = std::max(w.run, ns);
+        w.worst = std::max(w.worst, ns);
+        w.done++;
+        log_info("funeos: menu warm band %d %.2f ms\n", w.band, ns / 1e6);
+    }
+    fonts_.begin_frame(kGlyphCap);
+    if (w.band < kSpriteBands && same())
+        return;
+    bool all = w.band >= kSpriteBands;
+    bool kept = all && same() && menu_sig(w.at, false) == w.sig && menu_sig(now, false) == w.sig;
+    w.band = 0;
+    w.ns = all ? w.run : std::max(w.ns, w.run);
+    if (!kept) {
+        w.throws++;
+        w.thrown++;
+        log_info("funeos: menu warm thrown, %d in a row\n", w.throws);
+        return;
+    }
+    w.throws = 0;
+    menu_layer_done(w.recs, w.wa, -1);
+    menu_owed_ = w.owed;
+    menu_tried_ = layer1_gen_;
+    warm_dwell(w.stale ? "layer" : "done");
+    if (w.stale)
+        menu_slices(now, true);
 }
 
 void App::fonts_ui(int64_t now)
@@ -3974,7 +4135,7 @@ void App::move_focus(int to, int64_t now, bool animate)
     if (board::kMipPan && !qp_front_ && menu_level_ok_ && !menu_stale_ && items_.size() <= 32)
         menu_moved_ |= 1u << focus_ | 1u << to;
     else
-        menu_stale_ = true;
+        menu_stale_ = staled("move_focus");
     pan_stale_ = true;
     focus_ahead_ = false;
     int a = animate ? ms(tok::motion_focusAlpha) : 0;
@@ -4032,7 +4193,7 @@ void App::home_show(int item)
         return;
     home_scroll_.set(want);
     drawn_.clear();
-    menu_stale_ = true;
+    menu_stale_ = staled("home_show");
 }
 
 void App::home_focus_after_scroll(int64_t now)
@@ -4066,7 +4227,7 @@ void App::stream_model(const StreamModel& m, int64_t now)
                     it.sub = stream_sub_.c_str();
                     it.sub_w64 = fonts_.width64(role::homeSubtitle.style(), it.sub);
                 }
-            menu_stale_ = pan_stale_ = true;
+            menu_stale_ = pan_stale_ = staled("stream_sub");
             full_ = true;
         }
     }
@@ -4112,7 +4273,7 @@ void App::apps_sub()
             it.sub = apps_sub_.c_str();
             it.sub_w64 = fonts_.width64(hs, it.sub);
         }
-    menu_stale_ = pan_stale_ = true;
+    menu_stale_ = pan_stale_ = staled("apps_sub");
     full_ = true;
 }
 
@@ -5328,7 +5489,7 @@ void App::stream_tick(int64_t now)
     home_into(now);
     drawn_.clear();
     full_ = true;
-    menu_stale_ = true;
+    menu_stale_ = staled("stream_tick");
 }
 
 void App::select(int64_t now)
@@ -5974,7 +6135,7 @@ void App::home_under(int64_t now)
     pan_.set(0);
     pan_press_end();
     drawn_.clear();
-    menu_stale_ = peek_stale_ = true;
+    menu_stale_ = peek_stale_ = staled("home_under");
 }
 
 void App::land_pages()
@@ -7685,7 +7846,7 @@ void App::lists_sub()
         }
     if (faces_warmed_)
         warm_home();
-    menu_stale_ = pan_stale_ = true;
+    menu_stale_ = pan_stale_ = staled("lists_sub");
     full_ = true;
 }
 
@@ -9880,7 +10041,7 @@ void App::lock_end()
 {
     lock_shown_ = lock_armed_ = false;
     lock_.rest();
-    menu_stale_ = peek_stale_ = true;
+    menu_stale_ = peek_stale_ = staled("lock_end");
     saver_cover_drop();
     full_redraw();
 }
@@ -10366,7 +10527,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
         set_accent_hue(p.accent_hue);
         set_accent_off(p.accent_off);
         turn_gen_++;
-        menu_stale_ = pan_stale_ = true;
+        menu_stale_ = pan_stale_ = staled("apply_prefs");
         qp_dirty();
         full_redraw();
     }
@@ -17365,8 +17526,8 @@ void App::hold_tick(int64_t now)
 void App::fonts_ready()
 {
     art_ready();
-    if (menu_owed_)
-        menu_stale_ = pan_stale_ = true;
+    if (menu_owed_ || (wbands_.band && wbands_.owed))
+        menu_stale_ = pan_stale_ = staled("fonts_ready");
     if (snap_owed_ && lift_ && !lift_band_.empty()) {
         snapshot_lift_end(now_);
     } else if (snap_owed_ && over_ == Over::None && phase_ == Phase::NpEnter && leave_here()) {
@@ -17398,7 +17559,7 @@ void App::set_background(bool on, int64_t now)
         touch_cut(now);
         return;
     }
-    menu_stale_ = peek_stale_ = true;
+    menu_stale_ = peek_stale_ = staled("set_background");
     menu_sig_ = peek_sig_ = 0;
     over_dirty_ = over_dirty_ || over_ != Over::None;
     saver_.invalidate();
@@ -17729,7 +17890,9 @@ void App::tick_at(int64_t now)
         peek_slices(now, false);
         if (!peek_run_.stage)
             sprite_wake_ = -1;
-    } else if (icon_due() && quiet && icon_at_ < icon_press_at_)
+    } else if (warm_bands_due(now))
+        warm_bands(now);
+    else if (icon_due() && quiet && icon_at_ < icon_press_at_)
         icon_step();
     else if (warm_idle_due() && quiet) {
         fonts_.set_idle_ahead(true);
@@ -20407,7 +20570,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
     if (fl)
         home_focus_after_scroll(now);
     if (home_scroll_.pos() != home_drawn_off_)
-        menu_stale_ = true;
+        menu_stale_ = staled("draw_home");
     ensure_sprites(now);
     int pa = alpha256(peek_alpha(now)), ra = ring_alpha(now);
     std::vector<Rec> recs;
@@ -20546,7 +20709,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
     if (fl)
         home_focus_after_scroll(now);
     if (home_scroll_.pos() != home_drawn_off_)
-        menu_stale_ = true;
+        menu_stale_ = staled("draw_home");
     ensure_sprites(now);
     int pa = alpha256(peek_alpha(now)), ra = ring_alpha(now);
     std::vector<Rec> recs;
@@ -21688,7 +21851,8 @@ bool App::home_snap(Canvas& c, int64_t now, const std::vector<Rec>& recs)
     int n = 0;
     const char* why = snap_held_on_ ? home_held(recs, rs, n, kHomeRects) : "whole";
     snap_why_ = why ? why : "held";
-    log_info("funeos: home snap %s\n", snap_why_);
+    const char* by = stale_tag(why);
+    log_info("funeos: home snap %s%s%s\n", snap_why_, *by ? " " : "", by);
     if (why)
         return false;
     Rect band = c.bound();
@@ -22050,7 +22214,8 @@ bool App::HomeHooks::draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn
     if (int n = split(f, p, r)) {
         if (items && log_info_on()) {
             const char* why = a.home_held(*items, rs, k, kHomeRects);
-            log_info("funeos: home full split %s\n", why ? why : "held");
+            const char* by = a.stale_tag(why);
+            log_info("funeos: home full split %s%s%s\n", why ? why : "held", *by ? " " : "", by);
         }
         for (int i = 0; i < n; i++) {
             {
@@ -22066,7 +22231,8 @@ bool App::HomeHooks::draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn
     if (items && (f.flags & kFrameFull)) {
         const char* why = a.home_held(*items, rs, k, kHomeRects);
         a.home_why_ = why ? why : "held";
-        log_info("funeos: home full full %s\n", a.home_why_);
+        const char* by = a.stale_tag(why);
+        log_info("funeos: home full full %s%s%s\n", a.home_why_, *by ? " " : "", by);
         if (!why) {
             a.home_layer(f, p, now, rs, k);
             a.home_tails(f, p, f.damage, now);
@@ -30704,7 +30870,7 @@ void App::refresh_bt_sub(int64_t now)
         }
     if (faces_warmed_)
         warm_home();
-    menu_stale_ = pan_stale_ = true;
+    menu_stale_ = pan_stale_ = staled("refresh_bt_sub");
     full_ = true;
 }
 
@@ -31820,7 +31986,7 @@ void App::nav_layout()
     wifi_page_.list().set_bottom(b);
     settings_.fit_bottom();
     drawn_.clear();
-    menu_stale_ = peek_stale_ = true;
+    menu_stale_ = peek_stale_ = staled("nav_layout");
     full_redraw();
 }
 

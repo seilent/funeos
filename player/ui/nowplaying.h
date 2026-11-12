@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "../core/input.h"
 #include "../core/press.h"
@@ -308,6 +309,30 @@ public:
 #endif
     bool has_backdrop() const { return bd_ || mix_ || bd_prev_; }
     const BdImage* backdrop_image() const { return bd_.get(); }
+    static constexpr int kFrameSpans = 4;
+    int frame_spans(std::pair<const void*, size_t>* out, uint64_t& sig) const
+    {
+        int n = 0;
+        sig = bd_ ? (bd_->key * 1000003u) ^ bd_->gen ^ 1 : 1;
+        auto add = [&](const Image* img) {
+            if (!img || img->mem.empty())
+                return;
+            out[n] = {img->mem.data(), img->mem.size() * sizeof(img->mem[0])};
+            sig = (sig * 1000003u) ^ (uint64_t)(uintptr_t)out[n].first ^ ((uint64_t)out[n].second << 32);
+            n++;
+        };
+        const Image* was = mix_ ? mix_.get() : bd_prev_.get();
+        if (bd_) {
+            add(bd_->plain.get());
+            add(bd_->folded.get());
+        }
+        add(was);
+        if (!was)
+            add(handed_.get());
+        if (!bd_)
+            add(next_.get());
+        return n;
+    }
     const NpParts& drawn_parts() const { return parts_; }
     void draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip = {});
     bool backdrop_dimmed(int64_t now) const { return backdrop(now).dim > 0; }

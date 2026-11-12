@@ -20,6 +20,7 @@
 #include "../lib/tags.h"
 #include "../lib/util.h"
 #include "../svc/proto.h"
+#include "../sys/memgate.h"
 #include "accent.h"
 #include "busydots.h"
 #include "glroles.h"
@@ -2329,16 +2330,25 @@ void App::shot_menu_render(int64_t now, int watermark_a)
     fonts_.begin_frame(kGlyphCap);
 }
 
+bool App::dwell_moved(int64_t& dwell) const
+{
+    if (dwell == last_input_)
+        return false;
+    dwell = last_input_;
+    return true;
+}
+
+bool App::touch_held() const { return finger_ || pan_drag_; }
+
 bool App::warm_bands_due(int64_t now)
 {
     if constexpr (!board::kMipPan)
         return false;
     WarmBands& w = wbands_;
-    if (w.dwell != last_input_) {
+    if (dwell_moved(w.dwell)) {
         warm_dwell(w.band ? "input" : nullptr);
         w.band = 0;
         w.throws = 0;
-        w.dwell = last_input_;
     }
     bool np = phase_ == Phase::Np, page = phase_ == Phase::Page && !stack_.empty();
     if (!prebuild_on_ || !menu_reuse_ || (!np && !page) || !prefs().quickplay)
@@ -2369,7 +2379,7 @@ uint32_t App::warm_blocks(int64_t now, bool np, bool page, int64_t cost)
         b |= kWarmVariant;
     if (over_ != Over::None || (Backend::kWarm && page && jgrid_gen_ == layer1_gen_ && !jgrid_key_.empty()))
         b |= kWarmOverlay;
-    if (finger_ || pan_drag_)
+    if (touch_held())
         b |= kWarmFinger;
     if (off_ || saver_.visible(now) || lock_shown_ || t16_bd_ || wake_.t0 >= 0)
         b |= kWarmSaver;
@@ -2485,11 +2495,10 @@ bool App::front_bands_due(int64_t now)
     if constexpr (!board::kMipPan || Backend::kWarm)
         return false;
     FrontBands& w = fbands_;
-    if (w.dwell != last_input_) {
+    if (dwell_moved(w.dwell)) {
         front_dwell(w.band ? "input" : nullptr);
         w.band = 0;
         w.throws = 0;
-        w.dwell = last_input_;
     }
     if (!prebuild_on_ || !front_snap_on_ || phase_ != Phase::Np || !qp_front_ || stack_.size() != 1 ||
         stack_[0].id != PageId::Np || !prefs().quickplay || front_screen())
@@ -2521,6 +2530,84 @@ void App::front_dwell(const char* end)
     w.done = 0;
     w.worst = 0;
     w.thrown = 0;
+}
+
+bool App::bd_warm_due()
+{
+    BdWarm& w = bdwarm_;
+    if (phase_ != Phase::NpEnter) {
+        if (w.on && !w.done)
+            bd_warm_end(phase_ == Phase::Np ? "landed" : "left");
+        w.on = false;
+        return false;
+    }
+    if (!w.on) {
+        int64_t ns = w.ns;
+        w = BdWarm{};
+        w.ns = ns;
+        w.on = true;
+        w.dwell = last_input_;
+    } else if (dwell_moved(w.dwell)) {
+        w.drops++;
+        w.span = 0;
+        w.at = 0;
+        w.done = false;
+    }
+    if (w.done) {
+        std::pair<const void*, size_t> sp[NowPlaying::kFrameSpans];
+        uint64_t sig = 0;
+        np_.frame_spans(sp, sig);
+        w.done = sig == w.sig;
+    }
+    if (w.done || touch_held())
+        return false;
+    return sprite_fits(w.ns, 0);
+}
+
+void App::bd_warm()
+{
+    constexpr int kPages = 16;
+    BdWarm& w = bdwarm_;
+    std::pair<const void*, size_t> sp[NowPlaying::kFrameSpans];
+    for (int b = 0; sprite_fits(w.ns, b); b++) {
+        uint64_t sig = 0;
+        int n = np_.frame_spans(sp, sig);
+        if (sig != w.sig) {
+            w.sets += w.sig != 0;
+            w.sig = sig;
+            w.span = 0;
+            w.at = 0;
+        }
+        if (w.span >= n)
+            break;
+        int64_t a = prof::mono_ns();
+        PageIn in{sp[w.span].first, sp[w.span].second, w.at};
+        int got = in.run(kPages);
+        w.at = in.at;
+        if (in.done()) {
+            w.span++;
+            w.at = 0;
+        }
+        if (got) {
+            w.ns = std::max(w.ns, prof::mono_ns() - a);
+            w.pages += got;
+            w.bands++;
+            w.most = std::max(w.most, got);
+        }
+    }
+    uint64_t sig = 0;
+    if (w.span >= np_.frame_spans(sp, sig) && sig == w.sig) {
+        w.done = true;
+        bd_warm_end("done");
+    }
+}
+
+void App::bd_warm_end(const char* end)
+{
+    const BdWarm& w = bdwarm_;
+    if (w.pages || w.drops || w.sets)
+        log_info("funeos: bd warm %s, %d pages in %d bands, band max %.2f ms, %d drops, %d set changes\n", end,
+                 w.pages, w.bands, w.ns / 1e6, w.drops, w.sets);
 }
 
 void App::fonts_ui(int64_t now)
@@ -18662,7 +18749,9 @@ void App::tick_at(int64_t now)
     leave_tick(now);
     leave_cols_tick(layer0_gen_ == g0);
     bool quiet = now - last_input_ >= kPrebuildMs && !(input_waiting_ && input_waiting_());
-    if (prebuild_due(now) && now >= prebuild_at() && !menu_wait()) {
+    if (bd_warm_due())
+        bd_warm();
+    else if (prebuild_due(now) && now >= prebuild_at() && !menu_wait()) {
         sprite_wake_ = -1;
         prebuild(now);
     } else if (sprite_due(now)) {

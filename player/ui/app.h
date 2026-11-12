@@ -481,6 +481,11 @@ public:
     const PhoneArt* shown_art() const { return art_.matches(phone_) ? &art_ : nullptr; }
     bool bt_variant() const { return np_.variant(); }
     const NowPlaying& now_playing() const { return np_; }
+    std::array<int, 8> shot_bd_warm() const
+    {
+        return {bdwarm_.pages, bdwarm_.bands, bdwarm_.most, bdwarm_.drops, bdwarm_.done, bdwarm_.sets, bdwarm_.span,
+                (int)bdwarm_.at};
+    }
     const Press& home_press() const { return home_press_; }
     const PressSlots& home_items() const { return home_items_; }
     const PressGlow& home_glow() const { return home_glow_; }
@@ -2824,6 +2829,11 @@ private:
     bool front_bands_due(int64_t now);
     void front_bands(int64_t now);
     void front_dwell(const char* end);
+    bool dwell_moved(int64_t& dwell) const;
+    bool touch_held() const;
+    bool bd_warm_due();
+    void bd_warm();
+    void bd_warm_end(const char* end);
     void prebuild(int64_t now);
     void prebuild_menu(int64_t now);
     bool icon_due() const;
@@ -4000,6 +4010,13 @@ private:
         bool owed = false, stale = false;
         std::vector<Rec> recs;
     } wbands_;
+    struct BdWarm {
+        int span = 0, pages = 0, bands = 0, most = 0, drops = 0, sets = 0;
+        size_t at = 0;
+        uint64_t sig = 0;
+        int64_t dwell = -1, ns = 0;
+        bool on = false, done = false;
+    } bdwarm_;
     struct FrontBands {
         int band = 0, done = 0, throws = 0, thrown = 0;
         uint32_t gen = 0, blocked = 0;

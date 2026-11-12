@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <cstdint>
 #include <ctime>
 #include <string>
@@ -9,6 +10,14 @@ namespace fd {
 
 struct MemGatePaths {
     std::string proc, run_dir, dev_dir;
+};
+
+struct PageIn {
+    const void* p = nullptr;
+    size_t bytes = 0, at = 0;
+
+    int run(int cap);
+    bool done() const { return at >= bytes; }
 };
 
 bool anon_swap_kb(const std::string& proc, long* anon, long* swap);

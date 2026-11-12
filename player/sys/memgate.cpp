@@ -1,7 +1,9 @@
 #include "memgate.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #include "../core/memledger.h"
@@ -61,6 +63,29 @@ void MemGate::start(const MemGatePaths& p, long gate_kb)
         gate_kb_ = dev;
         dev_ = true;
     }
+}
+
+int PageIn::run(int cap)
+{
+    static const uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE);
+    const uint8_t* b = (const uint8_t*)p;
+    unsigned char res[64];
+    int got = 0;
+    while (at < bytes && got < cap) {
+        uintptr_t a0 = (uintptr_t)(b + at) & ~(page - 1);
+        size_t n = std::min<size_t>(sizeof res, ((uintptr_t)(b + bytes) - a0 + page - 1) / page), i = 0;
+        if (mincore((void*)a0, n * page, res) != 0) {
+            at = bytes;
+            break;
+        }
+        for (; i < n && got < cap; i++)
+            if (!(res[i] & 1)) {
+                (void)*(const volatile uint8_t*)std::max(b + at, (const uint8_t*)(a0 + i * page));
+                got++;
+            }
+        at = std::min(bytes, (size_t)(a0 + i * page - (uintptr_t)b));
+    }
+    return got;
 }
 
 bool anon_swap_kb(const std::string& proc, long* anon, long* swap)

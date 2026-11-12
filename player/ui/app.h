@@ -3036,6 +3036,7 @@ private:
     bool pan_front_ = false, pan_stale_ = false, pan_focus_ = false, pan_built_ = false, pan_end_built_ = false;
     bool pan_moved_ = false;
     std::vector<Rect> pan_tiles_, cut_rects_;
+    const char* pan_why_ = nullptr;
     bool prebuild_on_ = true;
     struct PanPress {
         int layer = 0, item = -1;

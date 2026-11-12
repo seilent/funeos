@@ -1426,6 +1426,7 @@ bool App::pan_layers(bool front, int64_t now)
         pan_built_ = pan_end_built_ = false;
         pan_focus_ = menu_moved_ && menu_level_ok_ && !menu_stale_ && !home_entering(now) && home_moving(now);
         pan_stale_ = qp_.animating(now) || (home_moving(now) && !pan_focus_);
+        pan_why_ = qp_.animating(now) ? "startqp" : pan_stale_ ? "starthome" : nullptr;
         pan_ring();
         pan_press_pick(front, now);
     }
@@ -2482,7 +2483,14 @@ void App::pan_frame(int64_t now, fx t, const Surface& dst)
 void App::pan_finish(int64_t now)
 {
     if constexpr (board::kMipPan) {
+        bool was = pan_stale_, menu = menu_stale_;
+        int64_t painted = pan_press_.painted;
         pan_press_end();
+        const char* why = was && pan_why_                     ? pan_why_
+                          : was                               ? "stale"
+                          : pan_stale_ || menu_stale_ != menu ? "press"
+                          : qp_.animating(now)                ? "animating"
+                                                              : nullptr;
         pan_stale_ = pan_stale_ || qp_.animating(now);
         bool front = qp_front_, rest = false;
         if (front && pan_focus_ && menu_moved_ && !pan_stale_ && !pan_end_built_) {
@@ -2493,11 +2501,22 @@ void App::pan_finish(int64_t now)
         }
         bool keep = !pan_stale_ && (front ? !menu_stale_ && !menu_moved_ && !menu_sprite_.px.empty()
                                           : !peek_stale_ && !peek_sprite_.px.empty() && qp_.offset() == peek_off_);
+        if (!why)
+            why = keep                      ? "keep"
+                  : pan_stale_              ? "home"
+                  : front && menu_stale_    ? "menu"
+                  : front && menu_moved_    ? "moved"
+                  : front                   ? "sprite"
+                  : peek_stale_             ? "peek"
+                  : peek_sprite_.px.empty() ? "sprite"
+                                            : "off";
         if (!keep && !front && peek_holds(now)) {
             keep = true;
             peek_stale_ = false;
             log_info("funeos: sprite build peek pan kept\n");
         }
+        if (!pan_end_built_)
+            log_info("funeos: pan end keep %s %s painted %lld\n", why, front ? "front" : "home", (long long)painted);
         if (!keep && (pan_stale_ || (pan_front_ && !front)) && !pan_end_built_) {
             fonts_.begin_frame(-1);
             if (front) {

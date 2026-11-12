@@ -25,6 +25,11 @@ struct ChromePart {
     bool hidden = false;
 };
 
+struct StripLabel {
+    int i = 0, row = 0, x64 = 0, base = 0;
+    Rect screen, strip;
+};
+
 class Chrome {
 public:
     void measure(Fonts& f, const char* word, std::vector<const char*> pivots);
@@ -91,6 +96,19 @@ public:
         return press_ == part && (part == kHeader || !up_ || (at_ == press_at_ && moving(now)));
     }
     Rect press_rect(int part) const;
+    static constexpr int kStripW = 2 * (kPortraitW - 1) + 2, kMaxLabels = 16;
+    int strip_labels(int layout, int travel, StripLabel* out, int cap) const;
+    int strip_rows(int layout, int travel) const;
+    bool paint_strip(Canvas& c, Fonts& f, int layout, int travel, int row, int ox, int oy, int a) const;
+    bool paint_header(Canvas& c, Fonts& f, int ox, int oy, int a) const;
+    static Rect header_band() { return Rect{0, 0, kPortraitW, std_px(tok::pivotTop)}; }
+    int strip_shift(int64_t now) const { return (row64(now) - rest_row64()) >> 6; }
+    int travel(int from, int to) const;
+    fx label_alpha(int i, int64_t now) const;
+    fx header_look(int64_t now) const { return lit(kHeader, now) ? tok::alpha_full : header_alpha_; }
+    uint64_t strip_stamp(int layout, int travel) const;
+    uint64_t header_stamp() const;
+    int from_active() const { return from_active_; }
 
 private:
     std::string word_;
@@ -99,9 +117,14 @@ private:
     std::vector<ChromePart> pivot_parts_;
     std::vector<int> w64_[2], std64_[2];
     std::vector<std::pair<int, int>> ink_[2], std_ink_[2];
-    fx gap(int k) const;
-    int pos64(int i) const;
-    int rest_row64() const;
+    int band_[2][2] = {};
+    fx gap(int k) const { return gap(k, active_); }
+    fx gap(int k, int act) const;
+    int pos64(int i) const { return pos64(i, active_); }
+    int pos64(int i, int act) const;
+    int rest_row64() const { return rest_row64(active_); }
+    int rest_row64(int act) const;
+    fx label_on(int i, int64_t now) const;
     int row64(int64_t now) const;
     int std_pos64(int i) const;
     int std_row64(int64_t now) const;
@@ -134,16 +157,21 @@ struct PaneGround {
 
 class PivotMotion {
 public:
-    static constexpr int kBands = 4;
-
     void set_panes(Surface in, Surface out)
     {
-        in_ = in;
-        out_ = out.px ? out : in;
+        in_ = home_in_ = in;
+        out_ = home_out_ = out.px ? out : in;
         in_ser_ = out_ser_ = 0;
     }
+    void set_views(Surface in, Surface out);
+    void canonical() { set_views(home_in_, home_out_); }
+    bool canonical_views() const { return in_.px == home_in_.px && out_.px == home_out_.px; }
     const Surface& in() const { return in_; }
     const Surface& out() const { return out_; }
+    const Surface& shown(int64_t now) const { return entering(now) ? in_ : out_; }
+    static void set_period(int64_t ns);
+    static int bands();
+    uint32_t run() const { return run_; }
     bool split() const { return out_.px != in_.px; }
     void prepare(uint64_t stamp)
     {
@@ -154,6 +182,8 @@ public:
     bool prepared(uint64_t stamp) const { return out_ready_ && out_stamp_ == stamp; }
     void drag(fx dx)
     {
+        if (!drag_)
+            run_ = next_run();
         drag_ = true;
         at_ = back_ = -1;
         off_ = dx;
@@ -186,6 +216,19 @@ public:
                  PaneGround ground = {}) const;
     void compose(Canvas& c, Rect area, pos64 top, const std::vector<fx>& tops, const std::vector<fx>& heights,
                  pos64 off, int first, int last, int64_t now, PaneGround ground = {}) const;
+    static Rect row_rect(Rect clip, pos64 y, fx h);
+    template <class Fn> void rows(Rect area, pos64 top, fx pitch, pos64 off, int first, int last, Fn&& fn) const
+    {
+        for (int r = first; r <= last; r++)
+            fn(row_rect(area, top + (pos64)r * pitch - off, pitch));
+    }
+    template <class Fn>
+    void rows(Rect area, pos64 top, const std::vector<fx>& tops, const std::vector<fx>& heights, pos64 off, int first,
+              int last, Fn&& fn) const
+    {
+        for (int r = first; r <= last; r++)
+            fn(row_rect(area, top + (pos64)tops[(size_t)r] - off, heights[(size_t)r]));
+    }
     static void set_extent_room(size_t bytes);
     void set_plain_band(bool on) { plain_ = on; }
     uint32_t band_rows() const { return band_rows_; }
@@ -196,14 +239,15 @@ private:
     void wrote(bool in);
     const Pix* fill_ground(const Canvas& c, Rect clip, PaneGround ground, Pix* g) const;
     const PaneExtent* extents(const Surface& s, bool in, Rect b, const Pix* g) const;
-    void blend_row(Canvas& c, Rect clip, pos64 y, fx h, int64_t now, const Pix* g) const;
+    void blend_row(Canvas& c, Rect b, int64_t now, const Pix* g) const;
+    static uint32_t next_run();
 
-    Surface in_, out_;
+    Surface in_, out_, home_in_, home_out_;
     int64_t at_ = -1, back_ = -1;
     int dir_ = 1, in_done_ = 0;
     fx off_ = 0, from_ = 0;
     uint64_t out_stamp_ = 0, in_stamp_ = 0;
-    uint32_t in_ser_ = 0, out_ser_ = 0;
+    uint32_t in_ser_ = 0, out_ser_ = 0, run_ = 0;
     mutable uint32_t band_rows_ = 0, ground_rows_ = 0, extent_scans_ = 0;
     bool drag_ = false, in_ready_ = false, in_final_ = false, out_ready_ = false, plain_ = false;
 };

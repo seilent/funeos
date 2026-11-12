@@ -1,6 +1,7 @@
 #include "rows.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 #include "../core/log.h"
@@ -77,8 +78,15 @@ struct PaneRows {
 };
 
 PaneRows g_pane_rows[2];
-uint32_t g_pane_ser = 0;
+int bands_of(int64_t ns)
+{
+    int64_t out = (int64_t)(tok::motion_pivotOut >> kFxBits) * 1000000;
+    return ns > 0 ? (int)std::max<int64_t>(1, (out + ns - 1) / ns) : 1;
+}
+
+uint32_t g_pane_ser = 0, g_pane_run = 0;
 bool g_pane_room = true;
+int g_pane_bands = bands_of(16666667);
 
 uint32_t next_pane_ser()
 {
@@ -151,24 +159,29 @@ void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots
             std_ink_[k].push_back({l, rt});
         }
     }
+    for (int k = 0; k < 2; k++) {
+        int pp = (k ? role::pivotActive : role::pivotInactive).style().px;
+        band_[k][0] = f.ascent(pp) + 1;
+        band_[k][1] = f.descent(pp) + 1;
+    }
     active_ = 0;
 }
 
-fx Chrome::gap(int k) const
+fx Chrome::gap(int k, int act) const
 {
-    return k == active_ - 1 ? tok::pivotLeadGap : k == active_ ? tok::pivotActiveGap : tok::pivotGap;
+    return k == act - 1 ? tok::pivotLeadGap : k == act ? tok::pivotActiveGap : tok::pivotGap;
 }
 
-int Chrome::pos64(int i) const
+int Chrome::pos64(int i, int act) const
 {
     int x = 0;
     for (int k = 0; k < i; k++)
-        x += k == active_ - 1 ? w64_[0][k] + to64(gap(k))
-                              : ink_[k == active_][k].second + to64(gap(k)) - ink_[k + 1 == active_][k + 1].first;
+        x += k == act - 1 ? w64_[0][k] + to64(gap(k, act))
+                          : ink_[k == act][k].second + to64(gap(k, act)) - ink_[k + 1 == act][k + 1].first;
     return x;
 }
 
-int Chrome::rest_row64() const { return to64(tok::hubEdge) - pos64(active_); }
+int Chrome::rest_row64(int act) const { return to64(tok::hubEdge) - pos64(act, act); }
 
 int Chrome::pivot_x64(int i) const { return rest_row64() + pos64(i); }
 
@@ -235,23 +248,129 @@ bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
              ok;
         c.set_clip(keep);
     }
-    int label = tok::motion_pivotLabel >> kFxBits;
-    int64_t e = now - at_;
-    fx lp = e >= label || e < 0 ? kOne : (fx)(e * kOne / label);
     for (int i = 0; i < pivots(); i++) {
         const ChromePart& part = pivot_parts_[(size_t)i];
         if (part.hidden)
             continue;
         const Role& r = i == active_ ? role::pivotActive : role::pivotInactive;
-        fx on = i == active_ ? (i != from_active_ ? lp : kOne) : i == from_active_ ? kOne - lp : 0;
-        fx la = fx_mul(lit(i, now) ? tok::alpha_full : fx_lerp(role::pivotInactive.alpha, role::pivotActive.alpha, on),
-                       part.alpha);
-        uint32_t rgb = blend_px(tok::color_pivotInactive, kWhite, alpha256(on));
+        fx la = fx_mul(label_alpha(i, now), part.alpha);
+        uint32_t rgb = blend_px(tok::color_pivotInactive, kWhite, alpha256(label_on(i, now)));
         ok = f.draw(c, r.style(), names_[i], row + pos64(i) + part.dx64, px(tok::page_pivotBaseline) + part.dy, rgb,
                     alpha256(la)) &&
              ok;
     }
     return ok;
+}
+
+fx Chrome::label_on(int i, int64_t now) const
+{
+    int label = tok::motion_pivotLabel >> kFxBits;
+    int64_t e = now - at_;
+    fx lp = e >= label || e < 0 ? kOne : (fx)(e * kOne / label);
+    return i == active_ ? (i != from_active_ ? lp : kOne) : i == from_active_ ? kOne - lp : 0;
+}
+
+fx Chrome::label_alpha(int i, int64_t now) const
+{
+    return lit(i, now) ? tok::alpha_full
+                       : fx_lerp(role::pivotInactive.alpha, role::pivotActive.alpha, label_on(i, now));
+}
+
+int Chrome::travel(int from, int to) const
+{
+    if (from < 0 || to < 0 || from >= pivots() || to >= pivots())
+        return 0;
+    return (std::abs(pos64(to, to) - pos64(from, to)) + 63) >> 6;
+}
+
+int Chrome::strip_labels(int layout, int travel, StripLabel* out, int cap) const
+{
+    static_assert(tok::motion_pivotLabel == 0 && tok::motion_pivotHeaderParallax == 0,
+                  "a strip holds one style a label and the header holds its pen through a switch");
+    int n = 0, x = 0, row = 0, base = px(tok::page_pivotBaseline);
+    for (int i = 0; i < pivots() && n < cap; i++) {
+        int k = i == layout ? 1 : 0, x64 = rest_row64(layout) + pos64(i, layout);
+        Rect sc{((x64 + ink_[k][(size_t)i].first) >> 6) - 1, base - band_[k][0],
+                ((x64 + ink_[k][(size_t)i].second + 63) >> 6) + 1, base + band_[k][1]};
+        if (sc.x1 <= -travel || sc.x0 >= kPortraitW + travel)
+            continue;
+        int w = sc.x1 - sc.x0;
+        if (x > 0 && x + w > kStripW) {
+            row++;
+            x = 0;
+        }
+        StripLabel& l = out[n++];
+        l.i = i;
+        l.row = row;
+        l.x64 = x64;
+        l.base = base;
+        l.screen = sc;
+        l.strip = Rect{x, 0, x + w, sc.y1 - sc.y0};
+        x += w + 2;
+    }
+    return n;
+}
+
+int Chrome::strip_rows(int layout, int travel) const
+{
+    StripLabel ls[kMaxLabels];
+    int n = strip_labels(layout, travel, ls, kMaxLabels);
+    return n ? ls[n - 1].row + 1 : 0;
+}
+
+bool Chrome::paint_strip(Canvas& c, Fonts& f, int layout, int travel, int row, int ox, int oy, int a) const
+{
+    StripLabel ls[kMaxLabels];
+    int n = strip_labels(layout, travel, ls, kMaxLabels);
+    bool ok = true;
+    Rect keep = c.clip();
+    for (int k = 0; k < n; k++) {
+        const StripLabel& l = ls[k];
+        Rect r{l.strip.x0 + ox, l.strip.y0 + oy, l.strip.x1 + ox, l.strip.y1 + oy};
+        if (l.row != row || r.intersect(keep).empty())
+            continue;
+        bool on = l.i == layout;
+        const Role& rl = on ? role::pivotActive : role::pivotInactive;
+        int dx = r.x0 - l.screen.x0, dy = r.y0 - l.screen.y0;
+        c.set_clip(r.intersect(keep));
+        ok = f.draw(c, rl.style(), names_[(size_t)l.i], l.x64 + dx * 64, l.base + dy,
+                    blend_px(tok::color_pivotInactive, kWhite, on ? 256 : 0), a) &&
+             ok;
+    }
+    c.set_clip(keep);
+    return ok;
+}
+
+bool Chrome::paint_header(Canvas& c, Fonts& f, int ox, int oy, int a) const
+{
+    Rect keep = c.clip();
+    Rect b = header_band();
+    c.set_clip(Rect{b.x0 + ox, b.y0 + oy, b.x1 + ox, b.y1 + oy}.intersect(keep));
+    bool ok = c.clip().empty() || f.draw(c, header_style(), word_.c_str(), header_x64() + ox * 64,
+                                         std_px(tok::page_headerBaseline) + oy, tok::color_pageHeader, a);
+    c.set_clip(keep);
+    return ok;
+}
+
+uint64_t Chrome::strip_stamp(int layout, int travel) const
+{
+    uint64_t h = stamp_mix({(uint64_t)layout, (uint64_t)travel, (uint64_t)names_.size()});
+    for (size_t i = 0; i < names_.size(); i++) {
+        for (const char* p = names_[i]; *p; p++)
+            h = stamp_mix({h, (uint64_t)(unsigned char)*p});
+        h = stamp_mix({h, (uint64_t)(int64_t)w64_[0][i], (uint64_t)(int64_t)w64_[1][i],
+                       (uint64_t)(int64_t)ink_[0][i].first, (uint64_t)(int64_t)ink_[1][i].second});
+    }
+    return h;
+}
+
+uint64_t Chrome::header_stamp() const
+{
+    uint64_t h = stamp_mix({(uint64_t)case_, (uint64_t)weight_, (uint64_t)(int64_t)header_x64(),
+                            (uint64_t)(int64_t)header_w64()});
+    for (char ch : word_)
+        h = stamp_mix({h, (uint64_t)(unsigned char)ch});
+    return h;
 }
 
 Rect Chrome::press_rect(int part) const
@@ -310,8 +429,29 @@ uint64_t stamp_mix(std::initializer_list<uint64_t> parts)
     return h;
 }
 
+uint32_t PivotMotion::next_run()
+{
+    if (++g_pane_run == 0)
+        ++g_pane_run;
+    return g_pane_run;
+}
+
+void PivotMotion::set_views(Surface in, Surface out)
+{
+    in_ = in;
+    out_ = out.px ? out : in;
+    in_ser_ = next_pane_ser();
+    out_ser_ = next_pane_ser();
+}
+
+void PivotMotion::set_period(int64_t ns) { g_pane_bands = bands_of(ns); }
+
+int PivotMotion::bands() { return g_pane_bands; }
+
 void PivotMotion::begin(int64_t now, int dir, fx from)
 {
+    if (from == 0)
+        run_ = next_run();
     at_ = now;
     back_ = -1;
     dir_ = dir;
@@ -389,7 +529,7 @@ Rect PivotMotion::in_band(Rect area, int64_t now, uint64_t stamp)
     }
     if (!split())
         return {};
-    int step = (area.y1 - area.y0 + kBands - 1) / kBands;
+    int step = (area.y1 - area.y0 + g_pane_bands - 1) / g_pane_bands;
     return Rect{area.x0, y0, area.x1, std::min(area.y1, y0 + step)};
 }
 
@@ -448,9 +588,8 @@ void PivotMotion::compose(Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, 
 {
     Rect clip = area.intersect(c.clip());
     Pix g[kMaxDim];
-    const Pix* rows = fill_ground(c, clip, ground, g);
-    for (int r = first; r <= last; r++)
-        blend_row(c, clip, top + (pos64)r * pitch - off, pitch, now, rows);
+    const Pix* gr = fill_ground(c, clip, ground, g);
+    rows(clip, top, pitch, off, first, last, [&](Rect b) { blend_row(c, b, now, gr); });
 }
 
 void PivotMotion::compose(Canvas& c, Rect area, pos64 top, const std::vector<fx>& tops, const std::vector<fx>& heights,
@@ -458,9 +597,8 @@ void PivotMotion::compose(Canvas& c, Rect area, pos64 top, const std::vector<fx>
 {
     Rect clip = area.intersect(c.clip());
     Pix g[kMaxDim];
-    const Pix* rows = fill_ground(c, clip, ground, g);
-    for (int r = first; r <= last; r++)
-        blend_row(c, clip, top + (pos64)tops[(size_t)r] - off, heights[(size_t)r], now, rows);
+    const Pix* gr = fill_ground(c, clip, ground, g);
+    rows(clip, top, tops, heights, off, first, last, [&](Rect b) { blend_row(c, b, now, gr); });
 }
 
 const Pix* PivotMotion::fill_ground(const Canvas& c, Rect clip, PaneGround ground, Pix* g) const
@@ -497,11 +635,15 @@ const PaneExtent* PivotMotion::extents(const Surface& s, bool in, Rect b, const 
     return r.ext.data();
 }
 
-void PivotMotion::blend_row(Canvas& c, Rect clip, pos64 y, fx h, int64_t now, const Pix* g) const
+Rect PivotMotion::row_rect(Rect clip, pos64 y, fx h)
 {
     int y0 = (int)((((y * ppu()) >> kFxBits) + kHalf) >> kFxBits);
     int y1 = (int)(((((y + h) * ppu()) >> kFxBits) + kHalf) >> kFxBits);
-    Rect b = Rect{0, y0, kPortraitW, y1}.intersect(clip);
+    return Rect{0, y0, kPortraitW, y1}.intersect(clip);
+}
+
+void PivotMotion::blend_row(Canvas& c, Rect b, int64_t now, const Pix* g) const
+{
     bool in = entering(now);
     const Surface& s = in ? in_ : out_;
     int a = alpha256(alpha(now));

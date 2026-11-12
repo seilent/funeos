@@ -283,6 +283,14 @@ int Chrome::travel(int from, int to) const
     return (std::abs(pos64(to, to) - pos64(from, to)) + 63) >> 6;
 }
 
+int Chrome::strip_h_max()
+{
+    int p = 0;
+    for (const Role* r : {&role::pivotActive, &role::pivotInactive})
+        p = std::max({p, std_text_px(r->size), fx_round(fx_mul(r->size, large_ppu()))});
+    return p + p / 4 + 2;
+}
+
 int Chrome::strip_labels(int layout, int travel, StripLabel* out, int cap) const
 {
     static_assert(tok::motion_pivotLabel == 0 && tok::motion_pivotHeaderParallax == 0,

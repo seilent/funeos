@@ -102,6 +102,7 @@ public:
     bool paint_strip(Canvas& c, Fonts& f, int layout, int travel, int row, int ox, int oy, int a) const;
     bool paint_header(Canvas& c, Fonts& f, int ox, int oy, int a) const;
     static Rect header_band() { return Rect{0, 0, kPortraitW, std_px(tok::pivotTop)}; }
+    static int strip_h_max();
     int strip_shift(int64_t now) const { return (row64(now) - rest_row64()) >> 6; }
     int travel(int from, int to) const;
     fx label_alpha(int i, int64_t now) const;

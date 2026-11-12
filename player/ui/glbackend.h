@@ -154,6 +154,18 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsAdjStatic, 1};
     case gl::AdjLines:
         return {kClsAdjLines, 1};
+    case gl::PaneA:
+        return {kClsScreen, 1};
+    case gl::PivHead:
+        return {kClsHead, 1, true, GpuKind::Scratch, kPivHead};
+    case gl::PivStripA:
+        return {kClsPivot, 1, true, GpuKind::Scratch, kPivStripA};
+    case gl::PivStripB:
+        return {kClsPivot, 1, true, GpuKind::Scratch, kPivStripB};
+    case gl::PivStripC:
+        return {kClsPivot, 1, true, GpuKind::Scratch, kPivStripC};
+    case gl::PivStripD:
+        return {kClsPivot, 1, true, GpuKind::Scratch, kPivStripD};
     }
     return {-1, 0, false};
 }

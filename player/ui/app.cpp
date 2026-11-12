@@ -3177,7 +3177,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsSub] = {kPortraitW + 2, item_layer_h(role::homeSubtitle) + 2};
     s[kClsWord] = {1680, 452};
     s[kClsHead] = {gl::kScreenSlotW, std_px(tok::pivotTop) + 2};
-    s[kClsPivot] = {2 * (board::kScreenW - 1) + 2, 91};
+    s[kClsPivot] = {Chrome::kStripW + 2, Chrome::strip_h_max() + 2};
     s[kClsPanRing] = size(home_ring_rect(0, false), 0);
     s[kClsHomeRing] = {rr.x1 - rr.x0 + 2, rr.y1 - rr.y0 + 2};
     s[kClsPeek] = {pk.x1 - pk.x0 + 4, pk.y1 - pk.y0 + 4};

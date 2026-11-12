@@ -28,7 +28,7 @@ constexpr int64_t kGpuBeginMs = 50;
 constexpr int kGpuHolds = 3;
 #ifdef FD_GL
 constexpr int64_t kGpuPaintRate = 0;
-constexpr int64_t kGpuPaintTick = 421648;
+constexpr int64_t kGpuPaintTick = 552960;
 #endif
 
 namespace gl {
@@ -61,7 +61,13 @@ enum MoveKey : int {
     HudLines,
     AdjStatic,
     AdjLines,
-    Keys = AdjLines
+    PaneA,
+    PivHead,
+    PivStripA,
+    PivStripB,
+    PivStripC,
+    PivStripD,
+    Keys = PivStripD
 };
 
 constexpr int kScreenSlotW = board::kScreenW + 2, kScreenSlotH = board::kScreenH + 2;

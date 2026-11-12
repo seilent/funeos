@@ -605,6 +605,8 @@ public:
     void shot_lyrics(Lyrics l, bool mode);
     void shot_plain_middle();
     void shot_plain_end();
+    void shot_mini_cut();
+    void shot_mini_end(int form);
     void shot_np_text(const std::string& title, const std::string& next, bool set_next)
     {
         np_.shot_text(title, next, set_next);

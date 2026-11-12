@@ -5111,6 +5111,13 @@ void App::shot_plain_end()
     s.set(s.limit());
     np_.invalidate();
 }
+
+static bool g_shot_mini_cut = false;
+static int g_shot_mini_end = 0;
+
+void App::shot_mini_cut() { g_shot_mini_cut = true; }
+
+void App::shot_mini_end(int form) { g_shot_mini_end = form; }
 #endif
 
 bool App::lyrics_key() const
@@ -19729,6 +19736,10 @@ void App::draw_overlay(int64_t now, Presenter& p)
         return;
     }
     if (over_ == Over::Volume) {
+#ifndef FD_ALSA
+        if (mini_ && g_shot_mini_end == 1 && toast_.placed() && toast_.visible(now))
+            vol_.shot_fade_after(toast_.shot_gone_at(), now);
+#endif
         if (!vol_.visible(now)) {
             mini_hide_ = mini_hide_ || mini_;
             vol_.release();
@@ -19757,6 +19768,15 @@ void App::draw_overlay(int64_t now, Presenter& p)
                 toast_drawn_ = toast_.visible(now);
                 if (toast_drawn_) {
                     Canvas c(p.draw_target());
+#ifndef FD_ALSA
+                    int top = g_shot_mini_cut ? toast_.shot_strip_top(now) : -1;
+                    if (top >= 0)
+                        c.fill(Rect{0, top, kPortraitW, kPortraitH}, tok::color_black);
+                    if (g_shot_mini_end == 2 && vol_.shot_fading(now)) {
+                        VolumeHud::Look v = vol_.look(now);
+                        Toast::shot_fade(v.group, v.scrim);
+                    }
+#endif
                     toast_.draw(c, fonts_, now);
                 }
             }

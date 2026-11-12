@@ -60,21 +60,6 @@ int pad_bit(int code)
     return -1;
 }
 
-Event pad_event(PadKey k, bool rep, int64_t ms)
-{
-    Event e{k == PadKey::Up       ? Ev::KnobCcw
-            : k == PadKey::Down   ? Ev::KnobCw
-            : k == PadKey::L1     ? Ev::PivotPrev
-            : k == PadKey::R1     ? Ev::PivotNext
-            : k == PadKey::Back   ? Ev::KnobDouble
-            : k == PadKey::Accept ? Ev::KnobSelect
-                                  : Ev::Pad,
-            ms};
-    e.pad = k;
-    e.pad_rep = rep;
-    return e;
-}
-
 PadKey full_key(int code)
 {
     switch (code) {
@@ -132,6 +117,21 @@ bool board_key(int code)
 
 static_assert(sizeof(input_event) == 2 * sizeof(long) + 8, "input_event must match the kernel layout");
 
+}
+
+Event pad_event(PadKey k, bool rep, int64_t ms)
+{
+    Event e{k == PadKey::Up       ? Ev::KnobCcw
+            : k == PadKey::Down   ? Ev::KnobCw
+            : k == PadKey::L1     ? Ev::PivotPrev
+            : k == PadKey::R1     ? Ev::PivotNext
+            : k == PadKey::Back   ? Ev::KnobDouble
+            : k == PadKey::Accept ? Ev::KnobSelect
+                                  : Ev::Pad,
+            ms};
+    e.pad = k;
+    e.pad_rep = rep;
+    return e;
 }
 
 bool key_device(const char* name)

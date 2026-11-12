@@ -2897,6 +2897,9 @@ constexpr int kShotWaitMs = 2000;
                             app.event({r, t}, t);
                         }});
     };
+    auto pad = [&](int at, PadKey k) {
+        acts.push_back({at, [&app, k](int t) { app.event(pad_event(k, false, t), t); }});
+    };
     auto tap = [&](int at, fx x, fx y) {
         acts.push_back({at, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
         acts.push_back({at + 50, [&app, x, y](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
@@ -3907,6 +3910,14 @@ constexpr int kShotWaitMs = 2000;
             std_tap(1800, fx_int(228), fx_int(160));
             end = 1850 + num(1, 1000);
         }
+    } else if (kind == "qpfocus" || kind == "qpctx") {
+        seed(f.size() > 2 ? f[2] : "full");
+        pad(1000, PadKey::L1);
+        end = 1050 + num(1, 1000);
+        if (kind == "qpctx") {
+            pad(1400, PadKey::Context);
+            end = 1450 + num(1, 1000);
+        }
     } else if (kind == "qpnp" || kind == "t8qp") {
         seed("full");
         if (snap && snap->albums())
@@ -3988,13 +3999,39 @@ constexpr int kShotWaitMs = 2000;
         auto flag = [&](const char* x) { return f.size() > 2 && std::find(f.begin() + 2, f.end(), x) != f.end(); };
         bool paused = flag("paused");
         std::string target = flag("long") ? "a-very-long-session-name-that-runs-past-the-dialog-edge" : "emulation";
-        int at = kind == "mini" && flag("np") ? now_playing(kAlbumPivot, 1) + 1000 : 1000;
+        std::string who;
+        for (size_t i = 2; i < f.size(); i++)
+            if (!f[i].empty() && f[i][0] == '@')
+                who = f[i];
+        int at = 1000;
+        if (kind == "mini" && flag("np") && who.empty())
+            at = now_playing(kAlbumPivot, 1) + 1000;
+        else if (kind == "mini" && flag("np")) {
+            enter_hub(kAlbumPivot);
+            int picked = pick(2600, who);
+            key(picked + 200, Ev::KnobSelect);
+            key(picked + 1200, Ev::KnobSelect);
+            key(picked + 1400, Ev::PlayDouble);
+            at = picked + 2400;
+        }
         if (kind == "keep")
             acts.push_back({at, [&, paused, target](int t) { app.keep_prompt(target, !paused, t); }});
-        else
+        else {
+#ifndef FD_ALSA
+            if (flag("formc"))
+                acts.push_back({at - 1, [&app](int) { app.shot_mini_cut(); }});
+            if (flag("endhold") || flag("endfade"))
+                acts.push_back({at - 1, [&app, e = flag("endhold") ? 1 : 2](int) { app.shot_mini_end(e); }});
+            if (flag("hometap"))
+                acts.push_back({at + 1000, [&app](int t) { app.mini_fade(t); }});
+#endif
             acts.push_back({at, [&](int t) { app.set_mini(true, t); }});
-        if (kind == "mini" && flag("toast"))
-            acts.push_back({at + 100, [&](int t) { app.host_toast("switching", t); }});
+        }
+        if (kind == "mini" && flag("toast")) {
+            bool late = flag("endhold") || flag("endfade");
+            int show = late ? at + (int)(tok::motion_volumeOpenEnd >> kFxBits) + 16 : at + 100;
+            acts.push_back({show, [&](int t) { app.host_toast("switching", t); }});
+        }
         end = at + ms;
 #endif
     } else if (kind == "usbdialog" || kind == "storage" || kind == "note" || kind == "lowbatt" || kind == "powerusb" ||
@@ -5790,6 +5827,10 @@ constexpr int kShotWaitMs = 2000;
             end = at + num(1, 1000);
         } else {
             key(at + 1000, kind == "t8" ? Ev::PlayDouble : Ev::Next);
+#ifndef FD_ALSA
+            if (kind == "t9" && f.size() > 3 && f[3] == "lynext")
+                acts.push_back({at + 1450, [&app](int) { app.shot_lyrics(scene_lyric("lylatin"), false); }});
+#endif
             end = at + 1000 + num(1, 0);
         }
     } else if (kind == "t8home") {
@@ -5882,7 +5923,10 @@ constexpr int kShotWaitMs = 2000;
         int at = 0;
         if (where == "qp" || where == "qplong") {
             seed(where == "qp" ? "full" : "long");
-            std_tap(1000, peek_x, peek_y);
+            if (landscape())
+                pad(1000, PadKey::L1);
+            else
+                std_tap(1000, peek_x, peek_y);
             at = 1800;
         } else if (where == "albums" || where == "songs" || where == "genres" || where == "playlists" ||
                    where == "folders") {
@@ -5917,6 +5961,21 @@ constexpr int kShotWaitMs = 2000;
             bool end = how == "arplainend";
             acts.push_back({at + 300, [&app, end](int) { end ? app.shot_plain_end() : app.shot_plain_middle(); }});
             at += 300;
+        }
+        end = at + num(1, 1000);
+    } else if (kind == "lypad") {
+        std::string how = f.size() > 2 ? f[2] : "0";
+        int at = now_playing(kAlbumPivot, 3) + 1000;
+        acts.push_back({at, [&app](int) { app.shot_lyrics(shot_lyric("plain"), true); }});
+        at += 400;
+        if (how == "end") {
+            acts.push_back({at, [&app](int) { app.shot_plain_end(); }});
+            pad(at + 400, PadKey::Down);
+            at += 400;
+        } else {
+            for (int i = 0; i < num(2, 0); i++)
+                pad(at + 400 * (i + 1), PadKey::Down);
+            at += 400 * num(2, 0);
         }
         end = at + num(1, 1000);
     } else if (kind == "lyoff") {
@@ -6449,6 +6508,10 @@ constexpr int kShotWaitMs = 2000;
             fprintf(stderr, "funeos: ringpress ring %s unknown\n", ring.c_str());
             return 2;
         }
+        if (f.size() > 4 && !f[4].empty())
+            x = fx_int(num(4, 0));
+        if (f.size() > 5 && !f[5].empty())
+            y = fx_int(num(5, 0));
         at += num(1, 0);
         int up = phase == "tap" ? 50 : phase == "up" ? 150 : -1;
         bool kept = ring != "pairbt" && ring != "pairapp", app_ring = ring == "pairapp";
@@ -7605,7 +7668,7 @@ constexpr int kShotWaitMs = 2000;
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|follow|followback], scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up, "
+                        "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:X[:Y]], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up, press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings], t4h:MS[:settings], t4n:MS, t3:MS[:settings], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS, fling:PIVOT:MS, t12:MS, "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
@@ -7623,6 +7686,30 @@ constexpr int kShotWaitMs = 2000;
     std::stable_sort(acts.begin(), acts.end(), [](const auto& a, const auto& b) { return a.at < b.at; });
     size_t next = 0;
     std::string frames = env("FUNEOS_SHOT_FRAMES", "");
+    bool gone = false;
+#ifdef FD_BOARD_PB
+    auto host_flat = [](Surface src, Surface dst, fx k) {
+        for (int y = 0; y < src.h; y++)
+            for (int x = 0; x < src.w; x++) {
+                uint32_t v = layer_px(src.at(x, y) & 0xFFFFFF, k), a = v >> 24;
+                auto mix = [&](int sh) { return (((v >> sh) & 0xFF) + (255 - a) * 0x80 / 255) << sh; };
+                dst.at(x, y) = mix(16) | mix(8) | mix(0);
+            }
+    };
+#endif
+    auto frame_png = [&](const std::string& file) {
+#ifdef FD_BOARD_PB
+        if (kind == "mini") {
+            Buffer copy;
+            if (gone)
+                Canvas(copy.surface()).fill(kScreen, 0x808080);
+            else
+                host_flat(p.screen(), copy.surface(), app.layer_k());
+            return write_png(file, copy.surface());
+        }
+#endif
+        return write_png(file, p.screen());
+    };
     int fps = lys_fps > 0 ? lys_fps : std::max(1, atoi(env("FUNEOS_SHOT_FPS", "30").c_str()));
     int from = end - atoi(env("FUNEOS_SHOT_FROM", "0").c_str()), idx = 0;
     if (!frames.empty() && !mkdirs(frames)) {
@@ -7666,9 +7753,10 @@ constexpr int kShotWaitMs = 2000;
         app.tick(t);
         if (app.battery_due(t))
             app.set_battery(read_battery(battery), t);
-        if (app.animating() && !app.frame_held(t)) {
+        if (!gone && app.animating() && !app.frame_held(t)) {
             app.frame(t, p);
             p.flip();
+            gone = kind == "mini" && app.take_mini_hide();
         }
         bool lys_ready = app.saver_shown() && app.saver().clock_ready();
         for (; !frames.empty() && lys_from >= 0 && lys_ready &&
@@ -7677,7 +7765,7 @@ constexpr int kShotWaitMs = 2000;
             char name[32];
             snprintf(name, sizeof name, "/f%04d.png", idx);
             p.flush();
-            if (!write_png(frames + name, p.screen())) {
+            if (!frame_png(frames + name)) {
                 fprintf(stderr, "funeos: cannot write %s%s\n", frames.c_str(), name);
                 return 1;
             }
@@ -7686,7 +7774,7 @@ constexpr int kShotWaitMs = 2000;
             char name[32];
             snprintf(name, sizeof name, "/f%04d.png", idx);
             p.flush();
-            if (!write_png(frames + name, p.screen())) {
+            if (!frame_png(frames + name)) {
                 fprintf(stderr, "funeos: cannot write %s%s\n", frames.c_str(), name);
                 return 1;
             }
@@ -7745,15 +7833,10 @@ constexpr int kShotWaitMs = 2000;
     }
 #endif
 #ifdef FD_BOARD_PB
-    if (kind == "mini") {
-        Surface sc = p.screen();
-        for (int y = 0; y < sc.h; y++)
-            for (int x = 0; x < sc.w; x++) {
-                uint32_t v = layer_px(sc.at(x, y) & 0xFFFFFF), a = v >> 24;
-                auto mix = [&](int sh) { return (((v >> sh) & 0xFF) + (255 - a) * 0x80 / 255) << sh; };
-                sc.at(x, y) = mix(16) | mix(8) | mix(0);
-            }
-    }
+    if (kind == "mini" && gone)
+        Canvas(p.screen()).fill(kScreen, 0x808080);
+    else if (kind == "mini")
+        host_flat(p.screen(), p.screen(), app.layer_k());
 #endif
     if (!write_png(path, p.screen())) {
         fprintf(stderr, "funeos: cannot write %s\n", path.c_str());

@@ -152,6 +152,7 @@ private:
     std::vector<int> wake_down_;
 };
 
+Event pad_event(PadKey k, bool rep, int64_t ms);
 bool key_device(const char* name);
 bool pad_ids(const char* name, unsigned bus, unsigned vendor, unsigned product, const char* phys);
 TouchCal touch_cal(int x0, int x1, int y0, int y1);

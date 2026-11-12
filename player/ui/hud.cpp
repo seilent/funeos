@@ -146,6 +146,10 @@ fx exp_out6_inverse(fx e)
     return hi;
 }
 
+#ifndef FD_ALSA
+fx g_shot_toast_text = kOne, g_shot_toast_strip = kOne;
+#endif
+
 }
 
 void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& artist, const std::string& title,
@@ -1222,6 +1226,23 @@ void Toast::to_top(int64_t now)
     place_ = Top;
 }
 
+#ifndef FD_ALSA
+int Toast::shot_strip_top(int64_t now) const
+{
+    Scope scope(Fit::Page, "toast");
+    fx e = eased(now);
+    return e > 0 ? strip_y(e) : -1;
+}
+
+int64_t Toast::shot_gone_at() const { return hold_at_ + ms(tok::motion_toastHold) + ms(tok::motion_toastOut); }
+
+void Toast::shot_fade(fx text, fx strip)
+{
+    g_shot_toast_text = text;
+    g_shot_toast_strip = strip;
+}
+#endif
+
 int Toast::in_ms() const { return ms(place_ == Bottom ? tok::motion_toastRise : tok::motion_toastIn); }
 
 fx Toast::surface() const { return nav_ ? NavBar::top() : canvas_h(); }
@@ -1346,6 +1367,10 @@ bool Toast::look(int64_t now, Look& l)
     l.scrim = mul_a(e, tok::scrim_overlay_alpha);
     l.clip = Rect{px(tok::edge), l.y, px(canvas_w() - tok::edge), l.strip.y1};
     l.a = fx_mul(e, ta);
+#ifndef FD_ALSA
+    l.scrim = (int)(((int64_t)l.scrim * g_shot_toast_strip) >> kFxBits);
+    l.a = fx_mul(l.a, g_shot_toast_text);
+#endif
     l.zoom = press_.draw(now);
     return true;
 }

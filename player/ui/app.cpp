@@ -7530,6 +7530,7 @@ bool App::confirm_dialog() const
         return false;
     switch (dialog_) {
     case DialogKind::DeleteSong:
+    case DialogKind::DeleteAlbum:
     case DialogKind::Delete:
     case DialogKind::Format:
     case DialogKind::Check:
@@ -13965,7 +13966,18 @@ void App::accept_menu(int64_t now)
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
             full_redraw();
-            if (verb == "delete" && !sheet_.album) {
+            if (verb == "delete") {
+                delete_card_ = sys_ ? sys_->card_id() : "";
+                delete_gen_ = lib_gen_;
+            }
+            if (verb == "delete" && sheet_.album) {
+                delete_key_ = sheet_.key;
+                delete_count_ = (uint32_t)sheet_.tracks.size();
+                delete_title_ = sheet_.title;
+                std::string n = delete_count_ == 1 ? "1 song" : std::to_string(delete_count_) + " songs";
+                open_dialog(DialogKind::DeleteAlbum, "delete album?", {sheet_.title, n, "delete album", "keep album"}, 3,
+                            now, 2);
+            } else if (verb == "delete") {
                 delete_track_ = sheet_.index;
                 open_dialog(DialogKind::DeleteSong, "delete song?", {sheet_.title, "delete song", "keep song"}, 2, now, 1);
             }
@@ -29489,7 +29501,7 @@ void App::close_card_overlays(int64_t now)
         break;
     case Over::Dialog:
         close = dialog_ == DialogKind::Delete || dialog_ == DialogKind::DeleteSong ||
-                dialog_ == DialogKind::ImportSettings;
+                dialog_ == DialogKind::DeleteAlbum || dialog_ == DialogKind::ImportSettings;
         break;
     default:
         break;

@@ -1254,6 +1254,7 @@ public:
     bool storage_shown() const { return storage_; }
     bool usb_dialog_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Usb; }
     bool delete_song_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::DeleteSong; }
+    bool delete_album_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::DeleteAlbum; }
     const std::vector<std::string>& dialog_items() const { return dialog_items_; }
     const std::string& menu_title() const { return menu_.title(); }
     const std::vector<std::string>& menu_items() const { return menu_.items(); }
@@ -1516,7 +1517,7 @@ private:
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk, BootLogo, SvcClear, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped, AppAsk,
-        AppClear, Keep,
+        AppClear, Keep, DeleteAlbum,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,
@@ -3908,7 +3909,9 @@ private:
     Persist* persist_ = nullptr;
     std::weak_ptr<const Snapshot> span_lib_;
     std::vector<uint8_t> span_;
-    uint32_t delete_track_ = kNone;
+    uint32_t delete_track_ = kNone, delete_count_ = 0, delete_gen_ = 0;
+    uint64_t delete_key_ = 0;
+    std::string delete_title_, delete_card_;
     std::vector<std::pair<uint64_t, std::string>> deletes_;
     uint64_t debug_seq_ = 0;
     int64_t rescan_at_ = -1;

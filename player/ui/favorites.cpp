@@ -31,10 +31,10 @@ void Favorites::reread(ArtService* art)
         return;
     }
     std::vector<uint8_t> raw;
-    loaded(read_or_tmp(file(), raw, 1u << 20), raw);
+    loaded(read_or_tmp(file(), raw, 1u << 20), raw, leftovers(file()));
 }
 
-void Favorites::loaded(int status, const std::vector<uint8_t>& raw)
+void Favorites::loaded(int status, const std::vector<uint8_t>& raw, unsigned left)
 {
     if (waiting_ > 0)
         waiting_--;
@@ -53,8 +53,10 @@ void Favorites::loaded(int status, const std::vector<uint8_t>& raw)
     if (persist_ && status == 2)
         save();
     if (persist_ && status > 0) {
-        persist_->remove(file() + ".tmp", file());
-        persist_->remove(file() + ".new", file());
+        if (left & 1)
+            persist_->remove(file() + ".tmp", file());
+        if (left & 2)
+            persist_->remove(file() + ".new", file());
     }
     resolve();
 }

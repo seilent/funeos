@@ -4866,6 +4866,8 @@ void ArtService::run()
             fr.bytes.clear();
         } else {
             fr.status = read_or_tmp(fr.path, fr.bytes, 1u << 20);
+            if (fr.status > 0)
+                fr.left = (uint8_t)leftovers(fr.path);
         }
         {
             std::lock_guard<std::mutex> l(mu_);

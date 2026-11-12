@@ -21,7 +21,7 @@ public:
     void retry() { reread(art_); }
     uint32_t fold_passes() const { return d_.fold_passes(); }
     void reload();
-    void loaded(int status, const std::vector<uint8_t>& raw);
+    void loaded(int status, const std::vector<uint8_t>& raw, unsigned left);
     void set_library(std::shared_ptr<const Snapshot> s);
     bool ready() const { return ready_ && waiting_ == 0; }
     bool failed() const { return failed_ && waiting_ == 0; }

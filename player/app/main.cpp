@@ -4245,7 +4245,7 @@ constexpr int kShotWaitMs = 2000;
                 if (which == "loaded")
                     acts.push_back({at + 300, [&favs](int) {
                                         std::vector<uint8_t> raw;
-                                        favs.loaded(read_or_tmp(favs.file(), raw, 1u << 20), raw);
+                                        favs.loaded(read_or_tmp(favs.file(), raw, 1u << 20), raw, leftovers(favs.file()));
                                     }});
                 at += 100;
             } else {
@@ -9420,7 +9420,7 @@ int main(int argc, char** argv)
                 FileRead fr;
                 while (art.take_file(fr))
                     if (fr.path == favs.file())
-                        favs.loaded(fr.status, fr.bytes);
+                        favs.loaded(fr.status, fr.bytes, fr.left);
                     else
                         app.file_read(fr);
                 companion.art_done(nms);

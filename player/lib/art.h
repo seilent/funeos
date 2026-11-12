@@ -132,6 +132,7 @@ struct FileRead {
     std::vector<std::string> plain;
     uint64_t track = 0;
     bool span = false, sink = false;
+    uint8_t left = 0;
 };
 
 struct PushJob {

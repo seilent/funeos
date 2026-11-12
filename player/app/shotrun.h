@@ -19,7 +19,21 @@ inline int shot_run(const std::vector<std::string>& f)
     return 0;
 }
 
-inline int shot_run_at(int k) { return (int)(((int64_t)k * 1000 + 30) / 60); }
+inline int shot_frame_at(int k, int fps) { return (int)(((int64_t)k * 1000 + fps / 2) / fps); }
+
+inline int shot_frame_next(int from, int k, int fps, int t)
+{
+    while (from + shot_frame_at(k, fps) <= t)
+        k++;
+    return from + shot_frame_at(k, fps);
+}
+
+inline int shot_frame_step(int from, int k, int fps, int t, int step)
+{
+    return std::min(step, shot_frame_next(from, k, fps, t) - t);
+}
+
+inline int shot_run_at(int k) { return shot_frame_at(k, 60); }
 
 inline int shot_run_first(int at)
 {

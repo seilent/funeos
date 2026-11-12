@@ -8626,24 +8626,25 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         return app.overlay_moving() &&
                (o == Over::Sheet || o == Over::Dialog || o == Over::Jump || o == Over::Keyboard);
     };
-    int due = -1, waited = 0;
-    for (int t = 0;; t = t + kStep >= warm ? std::min(shot_run_next(t), end) : std::min(t + kStep, end)) {
+    int due = -1, waited = 0, step = kStep;
+    for (int t = 0;; t = t + kStep >= warm ? std::min(shot_run_next(t), end) : std::min(t + step, end)) {
+        step = run || frames.empty() ? kStep : shot_frame_step(from, idx, fps, t, kStep);
         app.drain(t);
         while (next < acts.size() && t >= acts[next].at) {
             if (acts[next].wait && moving()) {
                 if (due < 0)
                     due = acts[next].at;
-                waited += kStep;
+                waited += step;
                 if (waited > kShotWaitMs) {
                     fprintf(stderr, "funeos: %s: overlay still moving %d ms after a step due at %d\n", path.c_str(),
                             waited, due);
                     return 1;
                 }
                 for (size_t i = next; i < acts.size(); i++)
-                    acts[i].at += kStep;
-                end += kStep;
+                    acts[i].at += step;
+                end += step;
                 if (idx == 0)
-                    from += kStep;
+                    from += step;
                 break;
             }
             due = -1;
@@ -8664,7 +8665,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         if (t >= warm)
             shot_run_settle(fonts);
         auto frame_due = [&] {
-            return run ? idx < run && shot_run_at(run_k + idx) <= t : from + (int64_t)idx * 1000 / fps <= t;
+            return run ? idx < run && shot_run_at(run_k + idx) <= t : from + shot_frame_at(idx, fps) <= t;
         };
         for (; !frames.empty() && frame_due(); idx++) {
             char name[32];

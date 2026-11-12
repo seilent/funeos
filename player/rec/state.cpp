@@ -243,8 +243,6 @@ Env read_env(const Getenv& get, const Probe& p)
     }
     if (e.entry != "1" && e.entry != "2" && e.entry != "empty" && e.entry != "bound" && e.entry != "-")
         e.log.push_back("BLOCKIE_REC_ENTRY is not 1, 2, empty, bound or -");
-    if (e.run != "1" && e.run != "2" && e.run != "3")
-        e.log.push_back("BLOCKIE_REC_RUN is not 1, 2 or 3");
     if (e.park)
         return e;
     std::string why;

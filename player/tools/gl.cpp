@@ -9,10 +9,12 @@
 #include <cstdarg>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fcntl.h>
 #include <map>
 #include <poll.h>
 #include <set>
+#include <string>
 #include <sys/eventfd.h>
 #include <sys/prctl.h>
 #include <sys/socket.h>
@@ -30,6 +32,7 @@ namespace {
 constexpr int kSock = 3;
 constexpr const char* kVersion = "V6.2.4.p4.190076";
 constexpr int kWarmFenceMs = 2000;
+constexpr int kUnits = fd::kGlSrcs + 1;
 
 const char* kVs = "attribute vec2 p;\n"
                   "uniform mat4 m;\n"
@@ -39,6 +42,23 @@ const char* kVs = "attribute vec2 p;\n"
                   "varying highp vec2 v1;\n"
                   "void main() { gl_Position = m * vec4(p, 0.0, 1.0);\n"
                   "  v0 = st0.xy + p * st0.zw; v1 = st1.xy + p * st1.zw; }\n";
+
+const char* kFsFused = "precision highp float;\n"
+                       "uniform sampler2D s0;\n"
+                       "uniform sampler2D s1;\n"
+                       "uniform sampler2D s2;\n"
+                       "uniform vec4 c0;\n"
+                       "uniform vec4 mx;\n"
+                       "uniform float a;\n"
+                       "uniform float k;\n"
+                       "varying highp vec2 v0;\n"
+                       "varying highp vec2 v1;\n"
+                       "void main() { vec3 v = texture2D(s0, clamp(v0, c0.xy, c0.zw)).rgb;\n"
+                       "  vec2 q = (v1 - mx.xy) / (mx.zw - mx.xy);\n"
+                       "  if (mx.z > mx.x && q.x >= 0.0 && q.y >= 0.0 && q.x < 1.0 && q.y < 1.0) v = texture2D(s2, q).rgb;\n"
+                       "  vec4 t = texture2D(s1, v1);\n"
+                       "  v = v * (1.0 - t.a) + t.rgb;\n"
+                       "  gl_FragColor = vec4(v * a, a * k); }\n";
 
 const char* kFsFill = "precision mediump float;\n"
                       "uniform vec4 col;\n"
@@ -97,7 +117,60 @@ const char* kFsStripMix = "precision highp float;\n"
                           "  vec4 u = texture2D(s1, clamp(v1, c1.xy, c1.zw));\n"
                           "  vec4 c = (u + t * (1.0 - u.a)) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n";
 
+const char* kFsMixUni = "uniform sampler2D s0;\n"
+                        "uniform sampler2D s1;\n"
+                        "uniform sampler2D s2;\n"
+                        "uniform float a;\n"
+                        "uniform float k;\n"
+                        "uniform vec4 c0;\n"
+                        "uniform vec4 c1;\n"
+                        "uniform vec4 col;\n"
+                        "uniform vec4 mx;\n"
+                        "varying highp vec2 v0;\n"
+                        "varying highp vec2 v1;\n";
+
+const char* kFsMixInt = "vec3 q(vec4 t) { return floor(t.rgb * 255.0 + 0.5); }\n"
+                        "vec3 mixq(vec3 d, vec3 s, float w) { return d + floor((s - d) * w / 256.0); }\n"
+                        "vec4 outq(vec3 v, float k) { return vec4(v / 255.0, k); }\n";
+
+const char* kFsMixFloat = "vec3 q(vec4 t) { return t.rgb; }\n"
+                          "vec3 mixq(vec3 d, vec3 s, float w) { return mix(d, s, w / 256.0); }\n"
+                          "vec4 outq(vec3 v, float k) { return vec4(v, k); }\n";
+
+const char* kFsMixMain = "void main() { vec3 v = q(texture2D(s0, clamp(v0, c0.xy, c0.zw)));\n"
+                         "  v = mixq(v, q(texture2D(s1, clamp(v1, c1.xy, c1.zw))), mx.x);\n";
+
+const char* kFsMixThird = "  v = mixq(v, q(texture2D(s2, clamp(v1, c1.xy, c1.zw))), mx.y);\n";
+
+const char* kFsMixTail = "  v = mixq(v, q(col), mx.z);\n"
+                         "  gl_FragColor = outq(v, a * k); }\n";
+
+const char* kFsMixTwo = "  float w = 1.0 - mx.z / 256.0;\n"
+                        "  gl_FragColor = vec4(v * w, w * k); }\n";
+
+const char* kFsMixOne = "void main() { vec3 v = q(texture2D(s2, clamp(v1, c1.xy, c1.zw)));\n"
+                        "  v = mixq(v, q(col), mx.z);\n"
+                        "  float w = mx.y / 256.0;\n"
+                        "  gl_FragColor = vec4(v * w, w * k); }\n";
+
+const char* kVsList = "attribute vec2 p;\n"
+                      "attribute vec2 t;\n"
+                      "uniform mat4 m;\n"
+                      "varying highp vec2 v0;\n"
+                      "void main() { gl_Position = m * vec4(p, 0.0, 1.0); v0 = t; }\n";
+
+const char* kFsList = "precision highp float;\n"
+                      "uniform sampler2D s0;\n"
+                      "uniform vec4 col;\n"
+                      "uniform float a;\n"
+                      "uniform float k;\n"
+                      "uniform vec4 sel;\n"
+                      "varying highp vec2 v0;\n"
+                      "void main() { float c = dot(texture2D(s0, v0), sel) * a;\n"
+                      "  gl_FragColor = vec4(col.rgb * c, c * k); }\n";
+
 const float kQuad[] = {0, 0, 1, 0, 0, 1, 1, 1};
+const float kIdent[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
 void say(const char* fmt, ...)
 {
@@ -191,14 +264,15 @@ ssize_t recv_msg(void* m, size_t cap, int* fd)
 
 struct Prog {
     GLuint id = 0;
-    GLint p = -1, m = -1, col = -1, k = -1, a = -1, s0 = -1, s1 = -1, st0 = -1, st1 = -1, c0 = -1, c1 = -1, sel = -1;
+    GLint p = -1, m = -1, col = -1, k = -1, a = -1, s0 = -1, s1 = -1, s2 = -1, st0 = -1, st1 = -1, c0 = -1, c1 = -1,
+          sel = -1, mx = -1, t = -1;
 };
 
 struct Buf {
     gp::Role role = gp::Role::Layer;
     uint32_t w = 0, h = 0, fourcc = 0;
     void* img = nullptr;
-    GLuint tex = 0, fbo = 0;
+    GLuint tex = 0, fbo = 0, own = 0, own_fbo = 0;
     GLint filter = GL_NEAREST;
 };
 
@@ -207,11 +281,21 @@ struct Gpu {
     Gl gl{};
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
-    Prog fill, tex, strip, cover, scrim, mix;
-    bool fence = false, strip_on = true, snap_on = true;
+    Prog fill, tex, strip, cover, scrim, mix, mix2, mix3, mix1, list;
+    bool fence = false, strip_on = true, snap_on = true, mix_probe = false, own_tex = false, no_clear = false;
+    int draw_time = 0, timed = 0;
+    uint32_t fuse_ink = 0, fuse_art = 0;
+    float fuse_r[4] = {};
+    Prog fused;
+    std::vector<double> draw_us;
+    bool in_half = false;
+    int mix_form = 0, half = 0;
+    Buf halfb;
+    int list_tile = 0;
+    std::vector<float> list_v;
     float lin_off = fd::kGlLinOff, tie = 0, vw = 0, vh = 0;
     std::map<uint32_t, Buf> bufs;
-    GLuint prog = 0, unit_tex[fd::kGlSrcs] = {};
+    GLuint prog = 0, unit_tex[kUnits] = {};
     int blend_on = -1, unit = -1, group = -1;
     fd::GlRect scissor{-1, -1, -1, -1};
 };
@@ -231,11 +315,11 @@ GLuint compile(Gl& gl, GLenum type, const char* src)
     return s;
 }
 
-Prog make_prog(Gl& gl, const char* fs)
+Prog make_prog(Gl& gl, const char* fs, const char* vs = kVs)
 {
     Prog p;
     p.id = gl.CreateProgram();
-    gl.AttachShader(p.id, compile(gl, GL_VERTEX_SHADER, kVs));
+    gl.AttachShader(p.id, compile(gl, GL_VERTEX_SHADER, vs));
     gl.AttachShader(p.id, compile(gl, GL_FRAGMENT_SHADER, fs));
     gl.LinkProgram(p.id);
     GLint ok = 0;
@@ -252,11 +336,14 @@ Prog make_prog(Gl& gl, const char* fs)
     p.a = gl.GetUniformLocation(p.id, "a");
     p.s0 = gl.GetUniformLocation(p.id, "s0");
     p.s1 = gl.GetUniformLocation(p.id, "s1");
+    p.s2 = gl.GetUniformLocation(p.id, "s2");
     p.st0 = gl.GetUniformLocation(p.id, "st0");
     p.st1 = gl.GetUniformLocation(p.id, "st1");
     p.c0 = gl.GetUniformLocation(p.id, "c0");
     p.c1 = gl.GetUniformLocation(p.id, "c1");
     p.sel = gl.GetUniformLocation(p.id, "sel");
+    p.mx = gl.GetUniformLocation(p.id, "mx");
+    p.t = gl.GetAttribLocation(p.id, "t");
     if (p.p < 0 || p.m < 0 || p.k < 0)
         init_fail(gp::kErrGl, "program locations");
     gl.UseProgram(p.id);
@@ -264,6 +351,8 @@ Prog make_prog(Gl& gl, const char* fs)
         gl.Uniform1i(p.s0, 0);
     if (p.s1 >= 0)
         gl.Uniform1i(p.s1, 1);
+    if (p.s2 >= 0)
+        gl.Uniform1i(p.s2, 2);
     return p;
 }
 
@@ -307,15 +396,16 @@ void scissor(Gpu& g, const fd::GlRect& r)
     g.gl.Scissor(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
 }
 
-void bind_unit(Gpu& g, int unit, Buf& b, GLint filter)
+void bind_unit(Gpu& g, int unit, Buf& b, GLint filter, bool own = true)
 {
     if (g.unit != unit) {
         g.unit = unit;
         g.gl.ActiveTexture(GL_TEXTURE0 + unit);
     }
-    if (g.unit_tex[unit] != b.tex) {
-        g.unit_tex[unit] = b.tex;
-        g.gl.BindTexture(GL_TEXTURE_2D, b.tex);
+    GLuint tx = own && g.own_tex && b.own ? b.own : b.tex;
+    if (g.unit_tex[unit] != tx) {
+        g.unit_tex[unit] = tx;
+        g.gl.BindTexture(GL_TEXTURE_2D, tx);
     }
     if (b.filter != filter) {
         b.filter = filter;
@@ -347,7 +437,7 @@ const Prog& prog_of(Gpu& g, const GlDraw& d)
     case GlOp::ScrimMix:
         return g.scrim;
     case GlOp::StripMix:
-        return g.mix;
+        return !g.mix_probe ? g.mix : d.m[8] > 0 && g.mix_form != 5 ? g.mix3 : g.mix2;
     case GlOp::Strip:
         if (g.strip_on && d.filter == GlFilter::Nearest && d.fmt == fd::GlFmt::Opaque)
             return g.strip;
@@ -373,10 +463,94 @@ bool aligned(const float* m)
     return m[1] == 0 && m[4] == 0 && m[3] == 0 && m[7] == 0 && m[15] == 1 && m[0] != 0 && m[5] != 0;
 }
 
+void own_copy(Gpu& g, Buf& b)
+{
+    if (!b.own) {
+        g.gl.GenTextures(1, &b.own);
+        g.gl.BindTexture(GL_TEXTURE_2D, b.own);
+        g.unit_tex[g.unit] = b.own;
+        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, b.filter);
+        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, b.filter);
+        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        g.gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)b.w, (GLsizei)b.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        g.gl.GenFramebuffers(1, &b.own_fbo);
+        g.gl.BindFramebuffer(GL_FRAMEBUFFER, b.own_fbo);
+        g.gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, b.own, 0);
+        if (g.gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            say("own texture probe: fbo incomplete for a %ux%u layer", b.w, b.h);
+    }
+    g.gl.BindFramebuffer(GL_FRAMEBUFFER, b.own_fbo);
+    g.gl.Viewport(0, 0, (GLsizei)b.w, (GLsizei)b.h);
+    g.vw = (float)b.w;
+    g.vh = (float)b.h;
+    scissor(g, fd::GlRect{0, 0, (int32_t)b.w, (int32_t)b.h});
+    const Prog& p = g.tex;
+    use(g, p);
+    bind_unit(g, 0, b, GL_NEAREST, false);
+    float m[16];
+    fd::gl_rect(m, 0, 0, (float)b.w, (float)b.h, (float)b.w, (float)b.h);
+    g.gl.UniformMatrix4fv(p.m, 1, 0, m);
+    g.gl.Uniform1f(p.k, 1);
+    g.gl.Uniform1f(p.a, 1);
+    fd::GlRect all{0, 0, (int32_t)b.w, (int32_t)b.h};
+    sub_rect(g, p.st0, b, all);
+    tap_rect(g, p.c0, b, all, false);
+    blend(g, false);
+    g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+void draw_list(Gpu& g, const GlDraw& d)
+{
+    const Prog& p = g.list;
+    use(g, p);
+    Buf& b = g.bufs[d.src[0]];
+    bind_unit(g, 0, b, GL_NEAREST);
+    float x0 = (d.m[12] + 1) * g.vw / 2, y0 = (d.m[13] + 1) * g.vh / 2, w = d.m[0] * g.vw / 2, h = d.m[5] * g.vh / 2;
+    const fd::GlRect& s = d.sub[0];
+    int t = g.list_tile;
+    g.list_v.clear();
+    for (int ty = 0; ty < (int)h; ty += t)
+        for (int tx = 0; tx < (int)w; tx += t) {
+            float ax = x0 + tx, ay = y0 + ty, bx = std::min(x0 + w, ax + t), by = std::min(y0 + h, ay + t);
+            float u0 = (s.x0 + tx) / (float)b.w, v0 = (s.y0 + ty) / (float)b.h;
+            float u1 = (s.x0 + tx + (bx - ax)) / (float)b.w, v1 = (s.y0 + ty + (by - ay)) / (float)b.h;
+            const float c[6][4] = {{ax, ay, u0, v0}, {bx, ay, u1, v0}, {ax, by, u0, v1},
+                                   {bx, ay, u1, v0}, {bx, by, u1, v1}, {ax, by, u0, v1}};
+            for (const auto& q : c) {
+                g.list_v.push_back(2 * q[0] / g.vw - 1);
+                g.list_v.push_back(2 * q[1] / g.vh - 1);
+                g.list_v.push_back(q[2]);
+                g.list_v.push_back(q[3]);
+            }
+        }
+    if (g.list_v.empty())
+        return;
+    g.gl.UniformMatrix4fv(p.m, 1, 0, kIdent);
+    g.gl.Uniform1f(p.k, 1);
+    g.gl.Uniform1f(p.a, d.alpha / (float)fd::kGlAlphaOne);
+    g.gl.Uniform4f(p.col, (d.color >> 16 & 0xFF) / 255.0f, (d.color >> 8 & 0xFF) / 255.0f, (d.color & 0xFF) / 255.0f,
+                   (d.color >> 24) / 255.0f);
+    int lane = fd::gl_lane(d.fmt);
+    g.gl.Uniform4f(p.sel, lane == 0, lane == 1, lane == 2, lane == 3);
+    g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 16, g.list_v.data());
+    g.gl.VertexAttribPointer((GLuint)p.t, 2, GL_FLOAT, 0, 16, g.list_v.data() + 2);
+    g.gl.EnableVertexAttribArray((GLuint)p.t);
+    blend(g, true);
+    g.gl.DrawArrays(GL_TRIANGLES, 0, (GLsizei)(g.list_v.size() / 4));
+    g.prog = 0;
+}
+
 void draw(Gpu& g, const GlDraw& d)
 {
+    if (g.list_tile > 0 && d.op == GlOp::Quad && fd::gl_lane(d.fmt) >= 0 && aligned(d.m) && g.vw > 0 &&
+        d.m[0] > 0 && d.m[5] > 0) {
+        draw_list(g, d);
+        return;
+    }
     const Prog& p = prog_of(g, d);
-    bool on = blend_of(d);
+    bool two = g.mix_form == 5 && d.op == GlOp::StripMix;
+    bool on = blend_of(d) || two;
     float a = d.alpha / (float)fd::kGlAlphaOne;
     use(g, p);
     float m[16];
@@ -394,37 +568,153 @@ void draw(Gpu& g, const GlDraw& d)
             m[ax ? 13 : 12] = 2 * s0 / size - 1;
         }
     }
-    g.gl.UniformMatrix4fv(p.m, 1, 0, m);
-    g.gl.Uniform1f(p.k, on || g.group == 1 ? 1 : 0);
-    if (p.a >= 0)
-        g.gl.Uniform1f(p.a, a);
-    float ca = (d.color >> 24) / 255.0f;
-    float r = (d.color >> 16 & 0xFF) / 255.0f, gr = (d.color >> 8 & 0xFF) / 255.0f, bl = (d.color & 0xFF) / 255.0f;
-    if (d.op == GlOp::Fill)
-        g.gl.Uniform4f(p.col, r * ca * a, gr * ca * a, bl * ca * a, ca * a);
-    else if (p.col >= 0)
-        g.gl.Uniform4f(p.col, r, gr, bl, ca);
-    if (p.sel >= 0) {
-        int lane = fd::gl_lane(d.fmt);
-        g.gl.Uniform4f(p.sel, lane == 0, lane == 1, lane == 2, lane == 3);
-    }
-    GLint f = d.filter == GlFilter::Linear ? GL_LINEAR : GL_NEAREST;
-    for (int k = 0; k < fd::gl_srcs(d.op); k++) {
-        Buf& b = g.bufs[d.src[k]];
-        bind_unit(g, k, b, f);
-        GLint st = k ? p.st1 : p.st0;
-        const fd::GlRect& sr = d.sub[k];
-        if (!snap) {
-            sub_rect(g, st, b, sr);
-        } else if (st >= 0) {
-            float bias = g.tie + (d.filter == GlFilter::Linear ? g.lin_off : 0.0f);
-            float w = (float)(sr.x1 - sr.x0), h = (float)(sr.y1 - sr.y0);
-            g.gl.Uniform4f(st, (sr.x0 + lo[0] * w + bias) / (float)b.w, (sr.y0 + lo[1] * h + bias) / (float)b.h,
-                           span[0] * w / (float)b.w, span[1] * h / (float)b.h);
+    GLint f = d.filter == GlFilter::Linear || (g.in_half && g.half == 2) ? GL_LINEAR : GL_NEAREST;
+    auto setup = [&](const Prog& q) {
+        g.gl.UniformMatrix4fv(q.m, 1, 0, m);
+        g.gl.Uniform1f(q.k, on || g.group == 1 ? 1 : 0);
+        if (q.a >= 0)
+            g.gl.Uniform1f(q.a, a);
+        float ca = (d.color >> 24) / 255.0f;
+        float r = (d.color >> 16 & 0xFF) / 255.0f, gr = (d.color >> 8 & 0xFF) / 255.0f;
+        float bl = (d.color & 0xFF) / 255.0f;
+        if (d.op == GlOp::Fill)
+            g.gl.Uniform4f(q.col, r * ca * a, gr * ca * a, bl * ca * a, ca * a);
+        else if (q.col >= 0)
+            g.gl.Uniform4f(q.col, r, gr, bl, ca);
+        if (q.sel >= 0) {
+            int lane = fd::gl_lane(d.fmt);
+            g.gl.Uniform4f(q.sel, lane == 0, lane == 1, lane == 2, lane == 3);
         }
-        tap_rect(g, k ? p.c1 : p.c0, b, fd::gl_tap(d, k), d.filter == GlFilter::Linear || snap);
-    }
+        for (int k = 0; k < fd::gl_srcs(d.op); k++) {
+            Buf& b = g.bufs[d.src[k]];
+            bind_unit(g, k, b, f);
+            GLint st = k ? q.st1 : q.st0;
+            const fd::GlRect& sr = d.sub[k];
+            if (!snap) {
+                sub_rect(g, st, b, sr);
+            } else if (st >= 0) {
+                float bias = g.tie + (d.filter == GlFilter::Linear ? g.lin_off : 0.0f);
+                float w = (float)(sr.x1 - sr.x0), h = (float)(sr.y1 - sr.y0);
+                g.gl.Uniform4f(st, (sr.x0 + lo[0] * w + bias) / (float)b.w, (sr.y0 + lo[1] * h + bias) / (float)b.h,
+                               span[0] * w / (float)b.w, span[1] * h / (float)b.h);
+            }
+            tap_rect(g, k ? q.c1 : q.c0, b, fd::gl_tap(d, k), d.filter == GlFilter::Linear || snap);
+        }
+        if (&q == &g.mix3)
+            bind_unit(g, 2, g.bufs[(uint32_t)d.m[8]], f);
+        if (q.mx >= 0)
+            g.gl.Uniform4f(q.mx, d.m[9], d.m[11], (float)d.alpha, 0);
+    };
+    setup(p);
     blend(g, on);
+    g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (!two || d.m[8] <= 0)
+        return;
+    use(g, g.mix1);
+    setup(g.mix1);
+    bind_unit(g, 2, g.bufs[(uint32_t)d.m[8]], f);
+    g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+}
+
+double mono_us()
+{
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
+}
+
+void draw_timed(Gpu& g, size_t slot, double& at)
+{
+    if (!g.draw_time)
+        return;
+    g.gl.Finish();
+    double now = mono_us();
+    if (g.draw_us.size() <= slot)
+        g.draw_us.resize(slot + 1, 0.0);
+    g.draw_us[slot] += now - at;
+    at = now;
+}
+
+void draw_times_say(Gpu& g, const fd::GlFrameCmd& c)
+{
+    if (!g.draw_time || ++g.timed < g.draw_time)
+        return;
+    std::string line;
+    char b[64];
+    for (size_t i = 0; i < g.draw_us.size(); i++) {
+        const char* what = i == 0 ? "half" : i - 1 < c.count ? nullptr : "?";
+        if (what)
+            snprintf(b, sizeof b, " %s %.0f", what, g.draw_us[i] / g.timed);
+        else
+            snprintf(b, sizeof b, " d%zu:%u/%u %.0f", i - 1, (unsigned)c.draws[i - 1].op, c.draws[i - 1].src[0],
+                     g.draw_us[i] / g.timed);
+        line += b;
+    }
+    say("drawtime us over %d frames:%s", g.timed, line.c_str());
+    g.draw_us.assign(g.draw_us.size(), 0.0);
+    g.timed = 0;
+}
+
+void half_target(Gpu& g, const Buf& t, uint32_t ground)
+{
+    Buf& h = g.halfb;
+    uint32_t w = (t.w + 1) / 2, hh = (t.h + 1) / 2;
+    if (h.w != w || h.h != hh) {
+        if (!h.tex)
+            g.gl.GenTextures(1, &h.tex);
+        bind_unit(g, 0, h, GL_LINEAR, false);
+        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        g.gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)w, (GLsizei)hh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        if (!h.fbo)
+            g.gl.GenFramebuffers(1, &h.fbo);
+        g.gl.BindFramebuffer(GL_FRAMEBUFFER, h.fbo);
+        g.gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, h.tex, 0);
+        if (g.gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+            init_fail(gp::kErrGl, "half mix fbo incomplete");
+        h.w = w;
+        h.h = hh;
+    }
+    target_kind(g, false);
+    g.gl.BindFramebuffer(GL_FRAMEBUFFER, h.fbo);
+    g.gl.Viewport(0, 0, (GLsizei)w, (GLsizei)hh);
+    g.vw = (float)w;
+    g.vh = (float)hh;
+    scissor(g, fd::GlRect{0, 0, (int32_t)w, (int32_t)hh});
+    g.gl.ClearColor((ground >> 16 & 0xFF) / 255.0f, (ground >> 8 & 0xFF) / 255.0f, (ground & 0xFF) / 255.0f, 0);
+    if (!g.no_clear || g.mix_form == 5)
+        g.gl.Clear(GL_COLOR_BUFFER_BIT);
+}
+
+void upscale(Gpu& g, const GlDraw& d)
+{
+    const Prog& p = g.fuse_ink ? g.fused : g.tex;
+    use(g, p);
+    g.gl.UniformMatrix4fv(p.m, 1, 0, d.m);
+    g.gl.Uniform1f(p.k, 0);
+    g.gl.Uniform1f(p.a, 1);
+    Buf& h = g.halfb;
+    bind_unit(g, 0, h, GL_LINEAR, false);
+    float e[2][2];
+    for (int ax = 0; ax < 2; ax++) {
+        float size = ax ? g.vh : g.vw, sc = d.m[ax ? 5 : 0], at = d.m[ax ? 13 : 12];
+        e[ax][0] = (at + 1) * size / 4;
+        e[ax][1] = (at + sc + 1) * size / 4;
+    }
+    float w = (float)h.w, hh = (float)h.h;
+    g.gl.Uniform4f(p.st0, e[0][0] / w, e[1][0] / hh, (e[0][1] - e[0][0]) / w, (e[1][1] - e[1][0]) / hh);
+    g.gl.Uniform4f(p.c0, (std::min(e[0][0], e[0][1]) + 0.5f) / w, (std::min(e[1][0], e[1][1]) + 0.5f) / hh,
+                   (std::max(e[0][0], e[0][1]) - 0.5f) / w, (std::max(e[1][0], e[1][1]) - 0.5f) / hh);
+    if (g.fuse_ink) {
+        float sx = (d.m[12] + 1) * g.vw / 2, sy = (d.m[13] + 1) * g.vh / 2, sw = d.m[0] * g.vw / 2,
+              sh = d.m[5] * g.vh / 2;
+        g.gl.Uniform4f(p.st1, sx / g.vw, sy / g.vh, sw / g.vw, sh / g.vh);
+        bind_unit(g, 1, g.bufs[g.fuse_ink], GL_NEAREST);
+        if (g.fuse_art)
+            bind_unit(g, 2, g.bufs[g.fuse_art], GL_NEAREST);
+        g.gl.Uniform4f(p.mx, g.fuse_r[0] / g.vw, g.fuse_r[1] / g.vh, g.fuse_r[2] / g.vw, g.fuse_r[3] / g.vh);
+    }
+    blend(g, false);
     g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
@@ -525,7 +815,7 @@ void warm(Gpu& g)
         g.gl.DeleteFramebuffers(1, &fbo);
     GLuint ts[] = {src, dst};
     g.gl.DeleteTextures(2, ts);
-    for (int k = 0; k < fd::kGlSrcs; k++)
+    for (int k = 0; k < kUnits; k++)
         g.unit_tex[k] = 0;
 }
 
@@ -594,6 +884,72 @@ void up(Gpu& g)
         g.tie = (float)atoi(t) / 4096.0f;
         say("FUNEOS_GL_TIE %d/4096 texel", atoi(t));
     }
+    g.mix_probe = getenv("FUNEOS_GL_MIXPROBE") != nullptr;
+    if (g.mix_probe) {
+        int form = atoi(getenv("FUNEOS_GL_MIXPROBE"));
+        g.mix_form = form;
+        bool medium = form == 3 || form == 4, flt = form == 2 || form == 4 || form == 5;
+        std::string prec = medium ? "precision mediump float;\n" : "precision highp float;\n";
+        std::string head = prec + kFsMixUni + (flt ? kFsMixFloat : kFsMixInt) + kFsMixMain;
+        std::string two = head + (form == 5 ? kFsMixTwo : kFsMixTail);
+        std::string three = head + kFsMixThird + kFsMixTail;
+        std::string one = prec + kFsMixUni + kFsMixFloat + kFsMixOne;
+        g.mix2 = make_prog(g.gl, two.c_str());
+        g.mix3 = make_prog(g.gl, three.c_str());
+        g.mix1 = make_prog(g.gl, one.c_str());
+        if (g.mix2.mx < 0 || g.mix3.mx < 0 || g.mix3.s2 < 0 || g.mix2.st1 < 0 || g.mix3.st1 < 0 || g.mix1.s2 < 0 ||
+            g.mix1.st1 < 0 || g.mix1.mx < 0)
+            init_fail(gp::kErrGl, "program locations");
+        if (form == 5)
+            say("FUNEOS_GL_MIXPROBE 5, StripMix draws run the two fetch float mix probe, the dim through the blend "
+                "against the ground clear, m[8] the third source in a one fetch pass blended at m[11]");
+        else
+            say("FUNEOS_GL_MIXPROBE %d, StripMix draws run the %s %s mix probe, m[8] the third source, m[9] and m[11] "
+                "the alphas, alpha the dim", form, flt ? "float" : "integer", medium ? "mediump" : "highp");
+    }
+    if (const char* h = getenv("FUNEOS_GL_HALFMIX")) {
+        g.half = std::clamp(atoi(h), 1, 2);
+        if (!g.mix_probe)
+            init_fail(gp::kErrSetup, "FUNEOS_GL_HALFMIX needs FUNEOS_GL_MIXPROBE");
+        say("FUNEOS_GL_HALFMIX %d, StripMix draws render at half resolution with %s source taps, then one linear "
+            "upscale a draw", g.half, g.half == 2 ? "linear" : "nearest");
+    }
+    if (const char* lt = getenv("FUNEOS_GL_QUADLIST")) {
+        g.list_tile = std::clamp(atoi(lt), 0, 1024);
+        g.list = make_prog(g.gl, kFsList, kVsList);
+        if (g.list.t < 0 || g.list.sel < 0 || g.list.col < 0 || g.list.a < 0 || g.list.s0 < 0)
+            init_fail(gp::kErrGl, "program locations");
+        say("FUNEOS_GL_QUADLIST %d, lane Quad draws run as one triangle list of %d px tiles", g.list_tile,
+            g.list_tile);
+    }
+    if (const char* dt = getenv("FUNEOS_GL_DRAWTIME")) {
+        g.draw_time = std::clamp(atoi(dt), 1, 1000);
+        say("FUNEOS_GL_DRAWTIME %d, each draw ends with a glFinish and its time is logged as the mean over %d frames",
+            g.draw_time, g.draw_time);
+    }
+    if (const char* fi = getenv("FUNEOS_GL_FUSEINK")) {
+        g.fuse_ink = (uint32_t)atoi(fi);
+        if (const char* fa = getenv("FUNEOS_GL_FUSEART")) {
+            int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+            if (sscanf(fa, "%u:%d,%d,%d,%d", &g.fuse_art, &x0, &y0, &x1, &y1) == 5) {
+                g.fuse_r[0] = (float)x0;
+                g.fuse_r[1] = (float)y0;
+                g.fuse_r[2] = (float)x1;
+                g.fuse_r[3] = (float)y1;
+            }
+        }
+        g.fused = make_prog(g.gl, kFsFused);
+        if (g.fused.s1 < 0 || g.fused.st1 < 0 || g.fused.mx < 0)
+            init_fail(gp::kErrGl, "program locations");
+        say("FUNEOS_GL_FUSEINK %u, half mix upscales composite ink texture %u over the backdrop in the same pass%s",
+            g.fuse_ink, g.fuse_ink, g.fuse_art ? ", the art texture inside its rect" : "");
+    }
+    g.own_tex = getenv("FUNEOS_GL_OWNTEX") != nullptr;
+    g.no_clear = getenv("FUNEOS_GL_NOCLEAR") != nullptr;
+    if (g.own_tex)
+        say("FUNEOS_GL_OWNTEX set, layers are sampled from a GPU owned copy made at each rebind");
+    if (g.no_clear)
+        say("FUNEOS_GL_NOCLEAR set, frames draw without the ground clear");
     g.strip_on = !getenv("FUNEOS_GL_STRIPCLAMP");
     if (!g.strip_on)
         say("FUNEOS_GL_STRIPCLAMP set, strips draw through the clamped texture program");
@@ -611,6 +967,14 @@ void up(Gpu& g)
 
 void drop(Gpu& g, Buf& b)
 {
+    if (b.own_fbo && g.gl.DeleteFramebuffers)
+        g.gl.DeleteFramebuffers(1, &b.own_fbo);
+    if (b.own) {
+        for (GLuint& t : g.unit_tex)
+            if (t == b.own)
+                t = 0;
+        g.gl.DeleteTextures(1, &b.own);
+    }
     if (b.fbo && g.gl.DeleteFramebuffers)
         g.gl.DeleteFramebuffers(1, &b.fbo);
     if (b.tex) {
@@ -645,7 +1009,7 @@ void on_import(Gpu& g, const gp::Import& m, int fd)
     if (ok) {
         g.gl.GenTextures(1, &b.tex);
         g.gl.BindTexture(GL_TEXTURE_2D, b.tex);
-        if (g.unit >= 0 && g.unit < fd::kGlSrcs)
+        if (g.unit >= 0 && g.unit < kUnits)
             g.unit_tex[g.unit] = b.tex;
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -736,12 +1100,52 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     const fd::GlFrameCmd& c = f.cmd;
     std::set<uint32_t> fresh;
     gp::rebinds(c, [&](uint32_t id) { fresh.insert(id); });
+    for (uint32_t i = 0; g.mix_probe && i < c.count; i++) {
+        const GlDraw& d = c.draws[i];
+        if (d.op != GlOp::StripMix)
+            continue;
+        if (!(d.m[9] >= 0 && d.m[9] <= 256 && d.m[11] >= 0 && d.m[11] <= 256 && d.m[8] >= 0))
+            bad("mix probe alphas", f.type, (ssize_t)n);
+        if (d.m[8] == 0)
+            continue;
+        auto s = g.bufs.find((uint32_t)d.m[8]);
+        const Buf& b1 = g.bufs[d.src[1]];
+        if (d.m[8] != std::floor(d.m[8]) || d.m[8] > 1e6f || s == g.bufs.end() || s->first == c.target ||
+            (s->second.role != gp::Role::Layer && s->second.role != gp::Role::Group) || s->second.w != b1.w ||
+            s->second.h != b1.h)
+            bad("mix probe source", f.type, (ssize_t)n);
+        if (d.dirty >> 1 & 1)
+            fresh.insert(s->first);
+    }
     for (uint32_t id : fresh) {
         Buf& b = g.bufs[id];
-        bind_unit(g, 0, b, b.filter);
+        bind_unit(g, 0, b, b.filter, false);
         g.gl.EGLImageTargetTexture2DOES(GL_TEXTURE_2D, b.img);
+        if (g.own_tex && b.role == gp::Role::Layer)
+            own_copy(g, b);
     }
     const Buf& t = g.bufs[c.target];
+    double at = 0;
+    if (g.draw_time) {
+        g.gl.Finish();
+        at = mono_us();
+    }
+    bool halved = false;
+    for (uint32_t i = 0; g.half && i < c.count; i++) {
+        const GlDraw& d = c.draws[i];
+        fd::GlRect r{std::max(d.clip.x0, c.damage.x0), std::max(d.clip.y0, c.damage.y0),
+                     std::min(d.clip.x1, c.damage.x1), std::min(d.clip.y1, c.damage.y1)};
+        if (d.op != GlOp::StripMix || r.x0 >= r.x1 || r.y0 >= r.y1)
+            continue;
+        if (!halved)
+            half_target(g, t, c.ground);
+        halved = true;
+        scissor(g, fd::GlRect{r.x0 / 2, r.y0 / 2, (r.x1 + 1) / 2, (r.y1 + 1) / 2});
+        g.in_half = true;
+        draw(g, d);
+        g.in_half = false;
+    }
+    draw_timed(g, 0, at);
     target_kind(g, t.role == gp::Role::Group);
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, t.fbo);
@@ -750,7 +1154,8 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     g.vh = (float)t.h;
     scissor(g, c.damage);
     g.gl.ClearColor((c.ground >> 16 & 0xFF) / 255.0f, (c.ground >> 8 & 0xFF) / 255.0f, (c.ground & 0xFF) / 255.0f, 0);
-    g.gl.Clear(GL_COLOR_BUFFER_BIT);
+    if (!g.no_clear)
+        g.gl.Clear(GL_COLOR_BUFFER_BIT);
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];
         fd::GlRect r{std::max(d.clip.x0, c.damage.x0), std::max(d.clip.y0, c.damage.y0),
@@ -758,8 +1163,13 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         if (r.x0 >= r.x1 || r.y0 >= r.y1)
             continue;
         scissor(g, r);
-        draw(g, d);
+        if (halved && d.op == GlOp::StripMix)
+            upscale(g, d);
+        else
+            draw(g, d);
+        draw_timed(g, i + 1, at);
     }
+    draw_times_say(g, c);
     int fence = finish(g);
     gp::Done d;
     d.seq = f.seq;

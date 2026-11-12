@@ -472,6 +472,8 @@ void NowPlaying::draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int b
 
 int NowPlaying::lyric_index() const
 {
+    if (shot_line_ != kNoLyrics && !variant_ && lyrics_ && !lyr_hidden_ && lyrics_->track == shown_.track)
+        return shot_line_;
     if (variant_ || !player_ || !lyrics_ || lyr_hidden_ || shown_.track == kNone || lyrics_->track != shown_.track ||
         player_->track() != shown_.track)
         return kNoLyrics;

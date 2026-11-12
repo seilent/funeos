@@ -461,6 +461,12 @@ public:
     uint32_t shown_track() const { return variant_ ? kNone : shown_.track; }
     const std::string& shown_next() const { return shown_.next; }
     const std::string& shown_later(int i) const { return shown_.later[(size_t)i]; }
+    void shot_lyric_line(int line) { shot_line_ = line; }
+    void shot_album(const std::string& album)
+    {
+        shown_.album_title = album;
+        dirty_ = true;
+    }
     void shot_view(const std::string& artist, uint32_t dur)
     {
         if (!artist.empty())
@@ -696,6 +702,7 @@ private:
     const std::string* svc_path_ = nullptr;
     int heart_drawn_ = -1;
     const Lyrics* lyrics_ = nullptr;
+    int shot_line_ = kNoLyrics;
     Dir lyr_dir_ = Dir::Ltr;
     bool lyr_hidden_ = false;
     int line_shown_ = kNoLyrics, slide_from_ = kNoLyrics, slide_d_ = 0;

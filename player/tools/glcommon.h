@@ -54,6 +54,7 @@ enum : EGLint {
 enum : GLenum {
     GL_ZERO = 0,
     GL_ONE = 1,
+    GL_TRIANGLES = 0x0004,
     GL_TRIANGLE_STRIP = 0x0005,
     GL_ONE_MINUS_SRC_ALPHA = 0x0303,
     GL_BLEND = 0x0BE2,

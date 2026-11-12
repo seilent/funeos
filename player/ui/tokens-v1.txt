@@ -4,6 +4,9 @@ canvasH 320 u
 minTextPx 10 px
 minStemPx 0.8 px
 textCoverGamma 1.8 ratio
+fontHanEm 0.958 ratio
+fontHanRise 0.026 em
+fontHanMinPx 12 px
 capHeight 0.70 em
 xHeight 0.476 em
 tracking -0.5 u

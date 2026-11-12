@@ -126,6 +126,7 @@ public:
     void shown(bool full);
     uint32_t owed_epoch() const { return owed_epoch_; }
     void set_need(Need n) { need_ = n; }
+    void set_arm(bool on) { arm_ = on; }
     bool warm(const TextStyle& st, const char* utf8, Need n, int bucket = 0);
     bool cached(const TextStyle& st, const char* utf8, int bucket = 0);
     void unhold(Need to = Need::Predicted);
@@ -311,7 +312,7 @@ private:
         Need need = Need::Warm;
         uint32_t seq = 0, asked = 0;
         int x = -1, y = -1;
-        bool owed = false, kept = false, dropped = false;
+        bool owed = false, kept = false, dropped = false, arm = false;
     };
     struct Done {
         Job job;
@@ -379,6 +380,7 @@ private:
     int face_hold_ = 0;
     std::vector<int> band_faces_;
     Need need_ = Need::Visible;
+    bool arm_ = false;
     uint32_t frame_ = 1, mark_ = 1, owed_epoch_ = 0, rasters_ = 0;
     bool owed_in_ = false;
     std::vector<Rect> boxes_;

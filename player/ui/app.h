@@ -2892,13 +2892,14 @@ private:
         Need need;
         bool hub = false;
         int pivot = -1;
+        bool arm = false;
     };
     struct TextHold {
         bool on = false;
         std::vector<WarmText> text;
     };
     bool holds() const { return fonts_.worker() && !holds_off_; }
-    void warm_list(std::vector<WarmText> l, Need n, bool hub = false);
+    void warm_list(std::vector<WarmText> l, Need n, bool hub = false, bool arm = false);
     void warm_track(uint32_t t, uint32_t ahead, Need n, bool toast);
     void warm_hub();
     void warm_home();

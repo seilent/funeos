@@ -1327,9 +1327,14 @@ void Fonts::note(const Rect& clip, int x0, int x1, int baseline, int px)
 void Fonts::ask(uint64_t key, Need n, bool owed, bool kept, int x, int y)
 {
     std::lock_guard<std::mutex> lk(mu_);
+    bool arm = board::kGlyphsAhead && arm_ && n == Need::Predicted;
     auto renew = [&](Job& j) {
-        if (n < j.need)
+        if (n < j.need) {
             j.need = n;
+            j.arm = arm;
+        } else if (n == j.need && !arm) {
+            j.arm = false;
+        }
         j.owed = j.owed || owed;
         j.kept = j.kept || kept;
         j.dropped = false;
@@ -1358,7 +1363,10 @@ void Fonts::ask(uint64_t key, Need n, bool owed, bool kept, int x, int y)
         }
     if (!found && !push_job(key, n, owed, kept, x, y))
         return;
-    if (busy_on_ && busy_nice_ && ((busy_.need < Need::Warm && !direct_key(busy_.key)) || n <= Need::Visible)) {
+    if (!found)
+        jobs_.back().arm = arm;
+    if (busy_on_ && busy_nice_ &&
+        ((busy_.need < Need::Warm && !direct_key(busy_.key) && !busy_.arm) || n <= Need::Visible)) {
         busy_nice_ = false;
         boost();
     }
@@ -1816,7 +1824,7 @@ void Fonts::run()
         busy_ = jobs_[(size_t)i];
         jobs_.erase(jobs_.begin() + i);
         busy_on_ = true;
-        busy_nice_ = busy_.need == Need::Warm || direct_key(busy_.key);
+        busy_nice_ = busy_.need == Need::Warm || direct_key(busy_.key) || busy_.arm;
         uint64_t k = busy_.key;
         bool warm = busy_nice_;
         lk.unlock();

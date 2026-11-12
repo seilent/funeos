@@ -6621,8 +6621,10 @@ void App::np_bind_tick(int64_t now)
     np_.part_rects(mv_.np_part);
     std::vector<WarmText> warm;
     np_.warm_shown(warm);
+    fonts_.set_arm(true);
     for (const WarmText& w : warm)
         fonts_.warm(w.st, w.s, w.dir, Need::Predicted, w.bucket);
+    fonts_.set_arm(false);
     if (holds()) {
         auto_page_ = PageId::Np;
         auto_depth_ = stack_.size();
@@ -16507,6 +16509,16 @@ void App::press_event(const Event& e)
     if (e.kind == Ev::TouchDown) {
         if (!move_.live() || !mv_.leave_lit)
             press_clear();
+        if constexpr (board::kGlyphsAhead)
+            if (phase_ == Phase::Page && stack_.size() > 1 && header_word(e.x, e.y)) {
+                PageId under = stack_[stack_.size() - 2].id;
+                chrome_warm(under);
+                if (hub_page(under)) {
+                    std::vector<WarmText> l;
+                    hub_at(under).warm_pivot(hub_at(under).pivot(), l);
+                    warm_list(std::move(l), Need::Predicted, false, true);
+                }
+            }
         Chrome* c = phase_ == Phase::Page ? header_chrome(top()) : nullptr;
         bool head = c && c->header_hit(e.x, e.y);
         int pv = c ? c->pivot_hit(e.x, e.y) : -1;
@@ -17990,13 +18002,13 @@ bool App::local_audio() const { return held_play_ || (player_ && (player_->playi
 
 bool App::copy_hold() const { return local_audio() || phone_.active || usb_dac_on() || hub_.scanning(); }
 
-void App::warm_list(std::vector<WarmText> l, Need n, bool hub)
+void App::warm_list(std::vector<WarmText> l, Need n, bool hub, bool arm)
 {
     if (!fonts_.worker())
         return;
     std::deque<Warm>& q = n == Need::Warm ? warm_idle_ : warm_now_;
     for (WarmText& t : l)
-        q.push_back({std::move(t), n, hub});
+        q.push_back({std::move(t), n, hub, -1, arm});
     while (n == Need::Warm && q.size() > kWarmIdleCap)
         q.pop_front();
 }
@@ -18158,6 +18170,7 @@ void App::warm_pass(std::deque<Warm>& q, bool idle)
     while (!q.empty() && d < kWarmPassNs && !(idle && fonts_.queued() >= kWarmBacklog)) {
         Warm w = std::move(q.front());
         q.pop_front();
+        fonts_.set_arm(w.arm);
         if (w.pivot >= 0) {
             std::vector<WarmText> l;
             hub_.warm_pivot(w.pivot, l);
@@ -18172,6 +18185,7 @@ void App::warm_pass(std::deque<Warm>& q, bool idle)
         d = clock() - t0;
         warm_step_ns_ = std::max(warm_step_ns_, d - was);
     }
+    fonts_.set_arm(false);
     warm_pass_ns_ = std::max(warm_pass_ns_, d);
 }
 
@@ -20027,8 +20041,10 @@ void App::open_now_playing(int64_t now)
     if (!pend) {
         std::vector<WarmText> warm;
         np_.warm_shown(warm);
+        fonts_.set_arm(true);
         for (const WarmText& w : warm)
             fonts_.warm(w.st, w.s, w.dir, Need::Predicted, w.bucket);
+        fonts_.set_arm(false);
         if (player_ && !player_->empty() && !off_)
             ask_art();
     }
@@ -25693,8 +25709,10 @@ void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole,
     if (&b == &layer_[0])
         layer0_gen_++;
     fonts_.begin_frame(whole || glyphs ? -1 : kWarmGlyphs);
-    if (!whole && !glyphs)
+    if (!whole && !glyphs) {
         fonts_.set_need(Need::Predicted);
+        fonts_.set_arm(true);
+    }
     bool o = false;
     uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
     {
@@ -25728,6 +25746,7 @@ void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole,
         album_.hide_art(false);
     }
     fonts_.set_need(Need::Visible);
+    fonts_.set_arm(false);
     fonts_.begin_frame(kGlyphCap);
     owed = owed || o || (!whole && (fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred));
 #ifdef FD_BOARD_A105
@@ -26427,6 +26446,8 @@ void App::press_home_tick(bool clock, int64_t t0, int64_t budget)
     item_open(press_home_to_, now_);
     open_ns_ = prof::mono_ns() - at;
     press_arm(press_home_to_, press_home_item_, true);
+    if constexpr (board::kGlyphsAhead)
+        chrome_warm(press_home_to_);
     press_home_ = 0;
     press_steps_++;
 }
@@ -27380,6 +27401,7 @@ void App::move_words(int64_t at)
 void App::chrome_warm(PageId id)
 {
     Scope scope(page_fit(id), "move");
+    fonts_.set_arm(true);
     if (const char* w = header_word(id))
         fonts_.warm(header_style(id), w, Need::Predicted);
     if (const Chrome* ch = chrome_of(id))
@@ -27387,6 +27409,7 @@ void App::chrome_warm(PageId id)
             fonts_.warm(role::pivotActive.style(), ch->name(i), Need::Predicted);
             fonts_.warm(role::pivotInactive.style(), ch->name(i), Need::Predicted);
         }
+    fonts_.set_arm(false);
 }
 
 bool App::move_held(int64_t at) const

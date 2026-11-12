@@ -1148,7 +1148,7 @@ uint32_t Player::request(PlayReq r)
     b->repeat = rep;
     build_ = b;
     if (!b->valid) {
-        b->ready = true;
+        b->ready = !hold_builds_;
         art_hold();
         return b->gen;
     }
@@ -1167,7 +1167,7 @@ uint32_t Player::request(PlayReq r)
     b->encode = encode_hook_;
     if (!eng_) {
         build(*b);
-        b->ready = true;
+        b->ready = !hold_builds_;
         art_hold();
         return b->gen;
     }
@@ -1232,6 +1232,9 @@ void Player::queue_run()
         }
         std::shared_ptr<Build> b = std::move(job_);
         std::function<void()> hook = build_hook_;
+        build_cv_.wait(l, [this, &b] { return build_quit_ || !hold_builds_ || b->cancel; });
+        if (build_quit_)
+            return;
         l.unlock();
         setpriority(PRIO_PROCESS, (id_t)tid, kBuildNice);
         if (b->boost)
@@ -1255,9 +1258,12 @@ std::shared_ptr<Player::Build> Player::take_build()
     if (!b)
         return b;
     b->cancel = true;
-    std::lock_guard<std::mutex> l(build_mu_);
-    if (job_ == b)
-        job_.reset();
+    {
+        std::lock_guard<std::mutex> l(build_mu_);
+        if (job_ == b)
+            job_.reset();
+    }
+    build_cv_.notify_all();
     return b;
 }
 
@@ -1265,6 +1271,17 @@ void Player::set_build_hook(std::function<void()> f)
 {
     std::lock_guard<std::mutex> l(build_mu_);
     build_hook_ = std::move(f);
+}
+
+void Player::hold_builds(bool on)
+{
+    {
+        std::lock_guard<std::mutex> l(build_mu_);
+        hold_builds_ = on;
+    }
+    build_cv_.notify_all();
+    if (!on && build_ && !build_->ready && (!eng_ || !build_->valid))
+        build_->ready = true;
 }
 
 std::vector<Player::Held> Player::drop_build()

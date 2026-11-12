@@ -141,6 +141,7 @@ public:
     uint32_t build_track() const { return build_ ? build_->track : kNone; }
     int build_fd() const { return build_fd_; }
     void set_build_hook(std::function<void()> f);
+    void hold_builds(bool on);
     void set_append_hook(std::function<void(const std::atomic<bool>& cancel)> f);
     void set_encode_hook(std::function<void()> f) { encode_hook_ = std::move(f); }
     void set_art_hold(std::function<void(bool)> f) { art_hold_fn_ = std::move(f); }
@@ -481,7 +482,7 @@ private:
     std::thread build_th_;
     std::mutex build_mu_;
     std::condition_variable build_cv_;
-    bool build_quit_ = false;
+    bool build_quit_ = false, hold_builds_ = false;
     std::atomic<pid_t> build_tid_{0};
     std::function<void()> build_hook_;
     std::function<void(const std::atomic<bool>&)> append_hook_;

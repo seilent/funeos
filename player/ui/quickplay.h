@@ -132,6 +132,7 @@ public:
         press_.cut_ring(now);
     }
     void reset_presses() { press_.reset(); }
+    void set_hidden(bool on) { hidden_ = on; }
     void key_down(int64_t now) { press_.key_down(focus_, focused() != nullptr, now); }
     void key_up(int64_t now) { press_.key_up(now); }
     const PressSlots& presses() const { return press_; }
@@ -206,7 +207,7 @@ private:
     uint64_t svc_rev_ = 0;
     uint64_t now_key_ = 0;
     bool playing_ = false, paused_ = false;
-    bool refocus_ = false;
+    bool refocus_ = false, hidden_ = false;
     int focus_ = 0;
     Scroll scroll_{ScrollKind::Quickplay};
     Velocity vel_;

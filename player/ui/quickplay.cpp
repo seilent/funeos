@@ -51,11 +51,13 @@ void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const s
                       const SvcRecent& svc, const QpNow& now)
 {
     Scope scope(Fit::Kept, "qp");
-    auto key = [this](const QpTile& t) { return t.svc ? t.svc : snap_ ? mark_key(*snap_, t.kind, t.index) : 0; };
-    const QpTile* was = m && m->rev() == rev_ && s == snap_ && svc.rev != svc_rev_ ? focused() : nullptr;
+    auto key = [this](const QpTile& t) {
+        return t.svc ? t.svc : snap_ && t.index != kNone ? mark_key(*snap_, t.kind, t.index) : 0;
+    };
+    const QpTile* was = s == snap_ ? focused() : nullptr;
     QpTile keep = was ? *was : QpTile();
     uint64_t keep_key = was ? key(keep) : 0;
-    int from = focus_;
+    bool seen = focused() && visible_pos() == scroll_.target();
     bool had = playing_;
     int prev = count();
     pos64 off = scroll_.pos_in();
@@ -173,7 +175,6 @@ void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const s
             break;
         }
     focus_ = std::clamp(focus_, 0, std::max(0, count() - 1));
-    refocus_ = refocus_ || (keep_key && focus_ != from);
     down_ = drag_ = false;
     down_tile_ = -1;
     press_.reset();
@@ -181,6 +182,12 @@ void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const s
     layout();
     if (had != playing_ && off > 0)
         scroll_.set(std::max<pos64>(0, off + (playing_ ? kPlayingSpan : -kPlayingSpan)));
+    if (seen && visible_pos() != scroll_.target()) {
+        if (hidden_)
+            ensure_visible(0, 0);
+        else
+            refocus_ = true;
+    }
 }
 
 void Quickplay::wrap_hint()

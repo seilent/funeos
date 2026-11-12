@@ -567,6 +567,7 @@ void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> n
 
 void App::rebuild_quickplay()
 {
+    qp_.set_hidden(!(phase_ == Phase::Home && qp_front_ && !move_.live()));
     qp_.build(hub_.library(), marks_, newest_, recent(), qp_now());
     qp_dirty();
 }

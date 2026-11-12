@@ -213,6 +213,7 @@ public:
         press_.cut_ring(now);
     }
     void cut_rings(int64_t now) { press_.cut_ring(now); }
+    void untap(int64_t now) { press_.untap(now); }
     void reset_presses()
     {
         press_.reset();

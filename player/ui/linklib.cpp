@@ -222,6 +222,7 @@ LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shu
     if (link_card_busy() || !player_->card_ready())
         return LinkResult(proto::err::busy, kCardUnavailable);
     idle_from_ = std::max(idle_from_, now);
+    play_flush(now);
     std::shared_ptr<const Snapshot> lib = player_->library();
     local_play({std::move(tracks), start, shuffle, false, origin}, [this](bool ok, int64_t at) {
         if (!ok)
@@ -260,6 +261,7 @@ LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tr
             return LinkResult(proto::err::badValue);
         if (!player_->card_ready())
             return LinkResult(proto::err::busy, kCardUnavailable);
+        play_flush(now);
         uint32_t key = player_->key_at((uint32_t)slot);
         player_->supersede();
         local_play([this, key, rev = player_->queue_rev()](int64_t at) {
@@ -366,7 +368,8 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now)
             return LinkResult{proto::err::noLibrary};
         if (!player_->card_ready())
             return LinkResult{proto::err::busy, kCardUnavailable};
-        shuffle_library(now);
+        play_flush(now);
+        shuffle_library(now, false);
         return LinkResult{};
     case a::favorite: {
         if (!c.body.has("track"))

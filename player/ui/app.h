@@ -312,6 +312,7 @@ public:
     PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back().id; }
     const char* page_name() const;
     size_t depth() const { return stack_.size(); }
+    bool page_at(size_t i, PageId id) const { return i < stack_.size() && stack_[i].id == id; }
     const StackEntry& stack_entry(size_t i) const { return stack_[i]; }
     ArtistPage& artist_page() { return artist_; }
     const GlyphCache& glyphs() const { return glyphs_; }
@@ -717,6 +718,7 @@ public:
     bool move_bands_drawn() const { return mv_.bands_drawn; }
     bool move_np_whole() const { return mv_.np_whole; }
     NpForm move_np_form() const { return mv_.np_form; }
+    bool move_to_home() const { return mv_.to_home; }
     size_t held_inputs() const { return held_.size(); }
     int move_np_slice() const { return mv_.np_slice; }
     uint32_t np_strip_renders() const { return np_strip_renders_; }
@@ -874,6 +876,7 @@ public:
             a->set_shade(NowPlaying::backdrop_shade(), NowPlaying::backdrop_folded(), tok::color_bg);
     }
     void set_ahead(bool on) { ahead_on_ = on; }
+    void set_row_request(bool on) { row_on_ = on; }
     void set_ahead_gate(long kb) { ahead_gate_kb_ = kb; }
     long ahead_reserve_kb() const;
     void set_ahead_mem(std::function<bool(long&, long&)> f) { ahead_mem_ = std::move(f); }
@@ -907,6 +910,7 @@ public:
     void shot_saver_after(int64_t ms) { saver_after_ms_ = ms; }
     void shot_open_adjust(int64_t now) { open_adjust(Adj::Balance, now); }
     void shot_np_return_after(int64_t ms) { np_return_ms_ = ms; }
+    void shot_play_stays(bool on) { play_stays_ = on; }
     void shot_show_saver(int64_t now) { show_saver(now, (uint32_t)now); }
     void shot_saver_pin(int scene) { saver_.pin_next(scene); }
     uint32_t shot_over_ver() const { return over_ver_; }
@@ -1526,8 +1530,9 @@ public:
     void close_now_playing(int64_t now);
     bool np_waiting() const { return np_wait_; }
     bool np_pending() const { return np_pend_; }
-    bool qp_holding() const { return qp_hold_.on; }
+    bool play_holding() const { return play_hold_.on; }
     size_t play_hold_texts() const { return play_hold_.on ? play_hold_.text.size() : 0; }
+    bool row_requested() const { return row_req_ != 0; }
     bool np_commit_owed() const { return (bool)np_commit_; }
 #ifndef FD_ALSA
     void set_frame_cost(int64_t ns) { frame_cost_ = ns; }
@@ -1699,8 +1704,9 @@ private:
     std::vector<uint32_t> svc_queue(const std::string& id, const std::vector<SvcRow>& rows);
     SvcPage* svc_on(PageId id);
     void svc_row_verb(const std::string& verb, int64_t now);
+    bool svc_row_fetches(const std::string& verb) const;
     void svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, uint32_t start, const std::string& verb,
-                      const std::string& title, const std::string& origin, int64_t now);
+                      const std::string& title, const std::string& origin, bool open, int64_t now);
     bool svc_fetch_shown();
     void page_hold_tick(int64_t now);
     void svc_fetch_tick(int64_t now);
@@ -2206,7 +2212,9 @@ private:
     void svc_fav_tick();
     void transport(const Event& e, int64_t now);
     void hub_play(int64_t now);
-    void shuffle_library(int64_t now, bool np = false);
+    bool hub_req(PlayReq& r);
+    PlayReq detail_req(const DetailPage& pg, std::vector<uint32_t> tracks, uint32_t start) const;
+    void shuffle_library(int64_t now, bool open = true);
     bool np_hold(const Event& e, int64_t now);
     void end_hold(int hb);
     void knob_back(int64_t now);
@@ -2433,11 +2441,9 @@ private:
     void leave_tick(int64_t now);
     LayerRef leave_layer();
     void leave_cols_tick(bool still);
-    bool leave_take(bool capped);
+    bool leave_take();
     void leave_whole(int64_t at);
     void leave_freeze(int64_t now);
-    void leave_play(int64_t now);
-    void leave_played();
     void page_mark(PageId id, DrawMark& m, bool set);
     void begin_overlay(Over k, int64_t now);
     Toast::Place toast_place(int64_t now) const;
@@ -2889,7 +2895,21 @@ private:
     void play_tile(int64_t now);
     void qp_request();
     void qp_veto();
-    void qp_unhold();
+    DetailPage* row_page(PageId id);
+    int row_press();
+    bool row_req(PlayReq& r);
+    void row_request();
+    void row_veto();
+    uint32_t row_take(const PlayReq& r);
+    void play_unhold();
+    void play_open(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now);
+    void play_open(std::function<bool(int64_t)> f, int64_t now, TrackView warm = TrackView());
+    bool play_open_start(int64_t now);
+    void play_request();
+    void play_hold(const TrackView& v);
+    void play_flush(int64_t now);
+    int stack_last(PageId id) const;
+    void play_refused(int64_t now);
     bool qp_same(const QpTile& t) const;
     void record_play();
     void track_play();
@@ -2904,8 +2924,6 @@ private:
     void local_commit(uint32_t gen, std::function<void(bool, int64_t)> then, int64_t now,
                       std::function<bool()> keep = nullptr);
     void play_done(Commit c, const std::function<void(bool, int64_t)>& then, int64_t now);
-    void auto_now_playing(bool played, PageId page, size_t depth, int64_t since, int64_t now);
-    void open_auto_np(PageId page, size_t depth, int64_t since, int64_t now);
     struct Warm {
         WarmText t;
         Need need;
@@ -3195,7 +3213,7 @@ private:
     } leave_;
     std::function<int64_t()> leave_clock_;
     std::function<bool()> input_waiting_;
-    bool np_play_ = false, shown_gpu_ = false;
+    bool shown_gpu_ = false;
     int64_t lat_at_ = -1;
     uint64_t lat_seq_ = 0;
     uint32_t np_ring_renders_ = 0;
@@ -3665,7 +3683,7 @@ private:
         int bands = 0, leave_bands = 0;
         int band_y[kBands + 1] = {}, leave_y[kBands + 1] = {};
         fx xa = 0, ya = 0, leave_s = kOne, leave_ox = 0, leave_oy = 0;
-        int64_t done_at = -1;
+        int64_t done_at = -1, np_whole_at = -1;
         MorphSide::Kind leave_kind = MorphSide::Kind::Header, arrive_kind = MorphSide::Kind::Header;
         std::string row_text;
         TextStyle row_st;
@@ -3762,12 +3780,11 @@ private:
     std::vector<Icon> icons_;
     size_t icon_at_ = 0, icon_press_at_ = 0;
     std::deque<Warm> warm_now_, warm_idle_;
-    TextHold toast_hold_, np_hold_, pd_hold_, auto_hold_, qp_hold_;
+    TextHold toast_hold_, np_hold_, pd_hold_, auto_hold_, play_hold_;
     bool np_hold_next_ = false;
     std::string hold_artist_, hold_title_, pd_held_, warm_pd_, warm_phone_;
-    PageId auto_page_ = PageId::Hub;
-    size_t auto_depth_ = 0, warm_lyr_n_ = 0;
-    int64_t auto_since_ = 0, hold_at_ = -1, warm_pass_ns_ = 0, warm_step_ns_ = 0;
+    size_t warm_lyr_n_ = 0;
+    int64_t np_hold_since_ = 0, hold_at_ = -1, warm_pass_ns_ = 0, warm_step_ns_ = 0;
     uint32_t hold_shows_ = 0;
     bool holds_off_ = false, hold_posted_ = true, preloaded_ = false, faces_warmed_ = false, on_hub_ = false;
     uint32_t warm_cur_ = kNone, warm_next_ = kNone, warm_build_ = kNone, warm_rev_ = 0, warm_lyr_track_ = kNone;
@@ -4293,7 +4310,7 @@ private:
     int64_t ahead_read_at_ = -1000000, ahead_due_ = -1, ahead_wait_ms_ = kAheadReadMs;
     uint64_t ahead_stops_ = 0;
     long ahead_log_anon_ = -1, ahead_log_avail_ = -1;
-    bool ahead_on_ = true, ahead_susp_ = false, ahead_wait_ = false, ahead_log_ok_ = false;
+    bool ahead_on_ = true, ahead_susp_ = false, ahead_wait_ = false, ahead_log_ok_ = false, row_on_ = true;
     std::string bd_artist_, bd_title_;
     ArtistEntry art_entry_;
     std::vector<std::string> art_names_, art_mbids_;
@@ -4335,16 +4352,25 @@ private:
 #ifndef FD_ALSA
     std::function<void()> idle_hook_;
 #endif
-    uint32_t held_gen_ = 0, play_gen_ = 0, qp_req_ = 0;
-    int qp_req_tile_ = -1;
-    bool qp_ask_ = false, np_pend_ = false, np_wait_ = false, np_none_ = false, rows_owed_ = false;
+    uint32_t held_gen_ = 0, play_gen_ = 0, qp_req_ = 0, row_req_ = 0;
+    int qp_req_tile_ = -1, row_req_row_ = -1;
+    PageId row_req_page_ = PageId::Hub;
+    PlayReq row_play_;
+    bool qp_ask_ = false, row_ask_ = false, row_text_ = false, np_pend_ = false, np_wait_ = false, np_none_ = false, rows_owed_ = false;
     std::vector<uint8_t> np_pre_;
     int64_t np_pre_at_ = -1;
     uint32_t np_gen_ = 0;
-    int64_t np_up_ = -1, np_up_us_ = -1, frame_cost_ = -1;
+    int64_t np_up_ = -1, np_up_us_ = -1, frame_cost_ = -1, np_bind_at_ = -1, np_text_at_ = -1, guard_at_ = -1,
+            np_guard_ms_ = 0;
+    std::string play_src_;
+    const char* play_via_ = nullptr;
     std::function<void(int64_t)> np_commit_;
-    bool qp_warm_ = false;
-    std::function<void(bool, int64_t)> play_then_;
+    bool qp_warm_ = false, qp_text_ = false, play_asked_ = false, play_stays_ = false;
+    PlayReq play_ask_;
+    TrackView play_warm_;
+    HeldRows page_owe_;
+    std::function<void(bool, int64_t)> play_then_, play_ask_then_;
+    int64_t svc_verb_at_ = -1;
     std::string bt_sub_;
     int64_t var_at_ = -1, lyr_back_at_ = -1;
     bool var_in_ = false, lyr_fade_ = false;

@@ -3164,6 +3164,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             app.set_playlists(std::make_shared<const PlaylistSet>(std::move(lists)));
     }
     auto num = [&](size_t i, int def) { return f.size() > i && !f[i].empty() ? atoi(f[i].c_str()) : def; };
+    if (f.size() > 2 && std::find(f.begin() + 2, f.end(), "play") != f.end())
+        app.shot_play_stays(true);
     std::vector<ShotAct> acts;
     if (board::kHasWifi && std::find(f.begin(), f.end(), "wifion") != f.end()) {
         app.set_wifi(&shot_wifi_send);
@@ -3394,7 +3396,6 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         int at = knob(2600, detents);
         key(at + 200, Ev::KnobSelect);
         key(at + 1200, Ev::KnobSelect);
-        key(at + 1400, Ev::PlayDouble);
         return at + 1400;
     };
     auto eq_walk = [&](int at, const std::string& how, std::function<int()> output) {
@@ -3950,6 +3951,11 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             if (how.compare(0, 5, "login") == 0) {
                 acts.push_back({at, [&app, how](int t) { app.svc_model(shot_svc_views(how, true), t); }});
                 at += how == "loginexpired" ? 1500 : 400;
+            } else if (how == "fetchplay") {
+                pivot(1);
+                acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+                at += 800;
+                key(at, Ev::KnobSelect);
             } else if (how == "albums" || how == "album" || how == "albumlong") {
                 pivot(1);
                 if (how != "albums") {
@@ -4149,7 +4155,6 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                 player.remote_changed();
                                 player.seek_ms(how == "lyrics" ? 5000 : 83000);
                             }});
-            key(at + 600, Ev::PlayDouble);
             at += 1600;
             if (how == "npbuffering")
                 acts.push_back({at, [&player](int) { player.shot_buffering(true); }});
@@ -4242,6 +4247,55 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             std_tap(up - 50, fx_int(120), tok::npTitleY);
             at = up + back;
         }
+        end = at + num(1, 0);
+    } else if (kind == "play-open") {
+        std::string from = f.size() > 2 ? f[2] : "hub-row";
+        bool late = f.size() > 3 && f[3] == "late";
+        bool artist = from == "artist-row" || from == "artist-ring", album = from == "album-row";
+        bool nav = from == "navshuffle";
+        if (from != "hub-row" && from != "sheet" && !artist && !album && !nav) {
+            fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN "
+                            "play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late]\n");
+            return 2;
+        }
+        if (nav) {
+            Prefs pr = shot_prefs.get();
+            pr.nav_bar = true;
+            pr.nav_button = NavButton::Shuffle;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+        }
+        enter_hub(album ? kAlbumPivot : artist ? kArtistPivot : kSongPivot);
+        int at = 3400;
+        if (nav) {
+            acts.push_back({at, [&app](int t) {
+                                fx x = app.nav_bar().center(NavBar::Custom), y = NavBar::top() + tok::navH / 2;
+                                app.event(std_event({Ev::TouchDown, t, x, y}), t);
+                            }});
+            acts.push_back({at + 50, [&app](int t) {
+                                fx x = app.nav_bar().center(NavBar::Custom), y = NavBar::top() + tok::navH / 2;
+                                app.event(std_event({Ev::TouchUp, t, x, y}), t);
+                            }});
+            at += 50;
+        } else if (album || artist) {
+            key(2600, Ev::KnobSelect);
+            if (from == "artist-row") {
+                acts.push_back({3400, [&app](int t) { app.artist_page().switch_pivot(1, t); }});
+                at = knob(4200, 3) + 600;
+            }
+        } else {
+            at = knob(2600, 2) + 400;
+            if (from == "sheet") {
+                acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
+                at += 800;
+            }
+        }
+        if (late) {
+            acts.push_back({at - 10, [&player](int) { player.hold_builds(true); }});
+            acts.push_back({at + 450, [&player](int) { player.hold_builds(false); }});
+        }
+        if (!nav)
+            key(at, Ev::KnobSelect);
         end = at + num(1, 0);
     } else if (kind == "qpnp" || kind == "t8qp") {
         seed("full");
@@ -6012,7 +6066,6 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         at += 400;
         if (f.size() > 3 && f[3] == "np") {
             key(at, Ev::KnobSelect);
-            key(at + 1000, Ev::PlayDouble);
             at += 2400;
             std_ev(at, Ev::TouchDown, np_lay().text_x + fx_int(106), np_lay().title_y - fx_int(8));
             at += 400;
@@ -6417,9 +6470,10 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         if (kind == "bdt7") {
             enter_hub(kAlbumPivot);
             int sel = knob(2600, late >= 0 ? 1 : num(2, 1));
+            app.shot_play_stays(true);
             key(sel + 200, Ev::KnobSelect);
             key(sel + 1200, Ev::KnobSelect);
-            key(sel + 3400, Ev::PlayDouble);
+            acts.push_back({sel + 3400, [&app](int t) { app.open_now_playing(t); }});
             if (snap && late >= 0)
                 acts.push_back({sel + 3400 + late, [&art, &snap](int) {
                                     shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
@@ -8588,7 +8642,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up|cancel[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS, t12:MS[:close|edge], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "t8home:MS, npopen:MS[:home|hub|back], qpnp:MS, t8qp:MS, qptile:MS:new|pin|history[:late][:end|:part], qpknob:MS, "
+                        "t8home:MS, npopen:MS[:home|hub|back], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet[:late], qpnp:MS[:glyph|:glyphctl], t8qp:MS, "
+                        "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, "
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
@@ -9604,6 +9659,10 @@ int main(int argc, char** argv)
     if (access((dev_dir + "/noahead").c_str(), F_OK) == 0) {
         app.set_ahead(false);
         log_info("funeos: art ahead off (dev/noahead)\n");
+    }
+    if (access((dev_dir + "/norowreq").c_str(), F_OK) == 0) {
+        app.set_row_request(false);
+        log_info("funeos: row press request off (dev/norowreq)\n");
     }
     rd.favs = &favs;
     favs.reread(&art);

@@ -150,6 +150,8 @@ public:
     bool art_held() const { return art_on_; }
     void release_art(bool build = false);
     int start_max() const;
+    int start_up_commit() const { return start_up_[0]; }
+    int start_up_sample() const { return start_up_[1]; }
     void start_from(int64_t up_us) { start_up_us_ = up_us; }
 #ifndef FD_ALSA
     void note_start(int ms) { start_ms_[start_n_++ % 8] = ms; }
@@ -509,6 +511,7 @@ private:
     int start_allow_ = 0;
     bool start_opened_ = false;
     int start_lines_ = 0;
+    int start_up_[2] = {-1, -1};
     std::function<bool()> start_hold_;
     std::function<ThroughList()> through_list_;
     bool cards_ = false, card_ready_ = false, first_ = true, stashed_ = false, legacy_on_ = false;

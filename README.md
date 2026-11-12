@@ -30,7 +30,7 @@ Captured on the Sony NW-A105.
 - Albums with no album artist tag group by folder. Mixed artists show as various artists, CD1 and CD2 folders are one album
 - Play through: at the end of the queue the next folder or album, a picked playlist or the whole library plays. Settings > Library > Play through
 - Resume from the last track and position, the last track or nothing. Settings > Library > Resume
-- Open now playing when a song starts from a list. Settings > Library > Auto now playing
+- A play, shuffle or song pick opens now playing
 - Favorites in `Playlists/favorites.m3u8` on the SD card
 - Lyrics on now playing from an `.lrc` file beside the track, embedded tags, or sent by the phone app. Synced lyrics win. Word timed `.lrc` files show as line synced lyrics
 - Lyrics mode on now playing: hold power 0.5 s or tap the lyrics mark. It stays on across songs and restarts until the power hold or back turns it off. Lyrics without timestamps scroll by touch

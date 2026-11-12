@@ -1850,11 +1850,15 @@ void Player::play_at(uint32_t slot)
 bool Player::play_entry(uint32_t key)
 {
     supersede();
-    start_up_us_ = -1;
+    int64_t up = std::exchange(start_up_us_, -1);
     int s = slot_of_key(key);
     bool ok = s >= 0 && card_ready();
     if (ok) {
         if (eng_) {
+            start_push_us_ = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
+            start_open_us_ = -1;
+            start_pushed_up_us_ = up;
+            start_key_ = key;
             session_.play_slot((uint32_t)s, 0, false);
         } else {
             q_.select_slot((uint32_t)s);
@@ -2171,6 +2175,8 @@ bool Player::tick(int64_t now)
                         start_ms_[start_n_++ % 8] = sample;
                     start_opened_ = opened;
                     start_lines_++;
+                    start_up_[0] = up_commit;
+                    start_up_[1] = up_sample;
                     start_push_us_ = start_pushed_up_us_ = -1;
                     log_info("funeos: track start %u up_commit %d open %d sample %d up_sample %d allow %d opened %d "
                              "rate %u\n",

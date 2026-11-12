@@ -294,6 +294,12 @@ public:
         dirty_ = true;
     }
     bool pressed_item() const override { return touch_ring_ >= 0 || DetailPage::pressed_item(); }
+    void untap(int64_t now)
+    {
+        for (Press& p : press_)
+            p.untap(now);
+        pane().untap(now);
+    }
     void cancel_touch() override
     {
         touch_ring_ = -1;

@@ -5820,7 +5820,7 @@ constexpr int kShotWaitMs = 2000;
                                         app.art_ready();
                                 }
                             }});
-        int at = knob(2600, 1);
+        int at = knob(2600, f.size() > 2 && isdigit((unsigned char)f[2][0]) ? num(2, 1) : 1);
         key(at + 200, Ev::KnobSelect);
         at += 200;
         if (kind == "t4" || kind == "t4m") {
@@ -6383,7 +6383,11 @@ constexpr int kShotWaitMs = 2000;
         int to = f.size() > 2 ? pivot_of(f[2]) : kArtistPivot;
         int at = 2800;
         if (kind == "t5") {
-            enter_hub(kAlbumPivot);
+            int from = f.size() > 3 ? pivot_of(f[3]) : kAlbumPivot;
+            enter_hub(from < 0 ? kAlbumPivot : from);
+            if (f.size() > 4)
+                at = std::max(at, move(2600, 4, [&app]() -> ListView& { return app.hub().pane(); },
+                                       [&app] { app.hub().invalidate(); }) + 1000);
             acts.push_back({at, [&app, to](int t) { app.hub().switch_pivot(to < 0 ? kArtistPivot : to, t); }});
         } else {
             at = detail(kArtistPivot, "1") + 1200;
@@ -8240,9 +8244,9 @@ constexpr int kShotWaitMs = 2000;
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|CASE[:pPOS][:photo]], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N[:play]]], artistx:MS[:WHO], albumx:MS[:WHO], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
-                        "t5:MS[:PIVOT], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|artist], scan:N[:PIVOT], "
+                        "t5:MS[:PIVOT[:FROM[:N|@ROW]]], t5artist:MS, gswipe:MS[:hub|cancel|edge|edger|np|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|artist], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
-                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up|cancel[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings], t4h:MS[:settings], t4n:MS, t3:MS[:settings], t3m:MS, t4m:MS, t4mtile:MS, "
+                        "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up|cancel[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS, t12:MS[:close|edge], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
                         "t8home:MS, npopen:MS[:home|hub|back], qpnp:MS, t8qp:MS, qprelease:MS, homedrag:MS, "

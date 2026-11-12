@@ -45,6 +45,8 @@ const phoneItemMaxBytes 1024
 const phoneListMs 30000
 const svcReplyMs 90000
 const svcPkceMs 600000
+const libDeleteMs 90000
+const bindTokenBytes 16
 err unknown 1
 err badValue 2
 err busy 3
@@ -98,6 +100,7 @@ feature imgFocusX 36
 feature appPkg 37
 feature trackArtist 39
 feature libNext 40
+feature libDelete 41
 enum SOURCE 0 local
 enum SOURCE 1 phone
 enum SOURCE 2 phoneFile
@@ -233,6 +236,8 @@ tag HELLO.reply 19 phoneMime str list
 tag HELLO.reply 20 phoneMaxRate u32 one
 tag HELLO.reply 21 phoneMaxBits u8 one
 tag HELLO.reply 22 service SvcInfo list
+tag HELLO.reply 23 bindToken bytes one
+tag HELLO.reply 24 bootId u64 one
 msg PING 0x02 both req
 msg BYE 0x03 dev push
 tag BYE 1 reason BYE_REASON one
@@ -613,6 +618,17 @@ tag APP_STATE 2 version u32 one
 tag APP_STATE 3 state APP_RESULT one
 tag APP_STATE 4 text str one
 tag APP_STATE 5 stage u32 one
+msg LIB_DELETE 0x50 app req
+tag LIB_DELETE 1 track u64 one
+tag LIB_DELETE 2 album u64 one
+tag LIB_DELETE 3 count u32 one
+tag LIB_DELETE 4 snapRev u32 one
+tag LIB_DELETE 5 bindToken bytes one
+tag LIB_DELETE 6 bootId u64 one
+tag LIB_DELETE.reply 1 deleted u32 one
+tag LIB_DELETE.reply 2 failed u32 one
+msg BIND_ASK 0x51 app req
+tag BIND_ASK.reply 1 bindToken bytes one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list
@@ -653,6 +669,7 @@ tag LibRow 3 first u64 one
 tag LibRow 4 key str one
 tag LibRow 5 mbid str one
 tag LibRow 6 artist str one
+tag LibRow 9 noDelete bool one
 tag ImgEntry 1 name str one
 tag ImgEntry 2 mbid str one
 tag ImgEntry 3 origin IMG_ORIGIN list

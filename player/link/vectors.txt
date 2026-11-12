@@ -6314,3 +6314,234 @@ dec hello_reply_bit40 0.body.backdropW 512
 dec hello_reply_bit40 0.body.backdropH 800
 dec hello_reply_bit40 0.body.features 1896228061183
 act hello_reply_bit40 accept
+vec lib_delete_album app
+hex lib_delete_album 370050044600020800c9000000000000000304000c00000004040004000000051000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf06080007b0ed5e07b0ed5e
+dec lib_delete_album 0.len 55
+dec lib_delete_album 0.type LIB_DELETE
+dec lib_delete_album 0.flags 0x04
+dec lib_delete_album 0.seq 70
+dec lib_delete_album 0.body.album 201
+dec lib_delete_album 0.body.count 12
+dec lib_delete_album 0.body.snapRev 4
+dec lib_delete_album 0.body.bindToken a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+dec lib_delete_album 0.body.bootId 6840316954749546503
+act lib_delete_album accept
+vec lib_delete_reply dev
+hex lib_delete_reply 0e00500146000104000c00000002040000000000
+re lib_delete_reply lib_delete_album
+dec lib_delete_reply 0.len 14
+dec lib_delete_reply 0.type LIB_DELETE
+dec lib_delete_reply 0.flags 0x01
+dec lib_delete_reply 0.seq 70
+dec lib_delete_reply 0.body.deleted 12
+dec lib_delete_reply 0.body.failed 0
+act lib_delete_reply accept
+vec lib_delete_partial dev
+hex lib_delete_partial 0e00500146000104000900000002040003000000
+re lib_delete_partial lib_delete_album
+dec lib_delete_partial 0.len 14
+dec lib_delete_partial 0.type LIB_DELETE
+dec lib_delete_partial 0.flags 0x01
+dec lib_delete_partial 0.seq 70
+dec lib_delete_partial 0.body.deleted 9
+dec lib_delete_partial 0.body.failed 3
+act lib_delete_partial accept
+vec lib_delete_stale dev
+hex lib_delete_stale 16005003460001010007020f006c696272617279206368616e676564
+re lib_delete_stale lib_delete_album
+dec lib_delete_stale 0.len 22
+dec lib_delete_stale 0.type LIB_DELETE
+dec lib_delete_stale 0.flags 0x03
+dec lib_delete_stale 0.seq 70
+dec lib_delete_stale 0.body.code 7
+dec lib_delete_stale 0.body.text library changed
+act lib_delete_stale accept
+vec lib_delete_count dev
+hex lib_delete_count 14005003460001010007020d00636f756e74206368616e676564
+re lib_delete_count lib_delete_album
+dec lib_delete_count 0.len 20
+dec lib_delete_count 0.type LIB_DELETE
+dec lib_delete_count 0.flags 0x03
+dec lib_delete_count 0.seq 70
+dec lib_delete_count 0.body.code 7
+dec lib_delete_count 0.body.text count changed
+act lib_delete_count accept
+vec lib_delete_readonly dev
+hex lib_delete_readonly 1800500346000101000b021100636172642069732072656164206f6e6c79
+re lib_delete_readonly lib_delete_album
+dec lib_delete_readonly 0.len 24
+dec lib_delete_readonly 0.type LIB_DELETE
+dec lib_delete_readonly 0.flags 0x03
+dec lib_delete_readonly 0.seq 70
+dec lib_delete_readonly 0.body.code 11
+dec lib_delete_readonly 0.body.text card is read only
+act lib_delete_readonly accept
+vec lib_delete_cue dev
+hex lib_delete_cue 1a00500346000101000402130070617274206f6620612063756520696d616765
+re lib_delete_cue lib_delete_album
+dec lib_delete_cue 0.len 26
+dec lib_delete_cue 0.type LIB_DELETE
+dec lib_delete_cue 0.flags 0x03
+dec lib_delete_cue 0.seq 70
+dec lib_delete_cue 0.body.code 4
+dec lib_delete_cue 0.body.text part of a cue image
+act lib_delete_cue accept
+vec lib_delete_refused dev
+hex lib_delete_refused 0e00500346000101000402070072656675736564
+re lib_delete_refused lib_delete_album
+dec lib_delete_refused 0.len 14
+dec lib_delete_refused 0.type LIB_DELETE
+dec lib_delete_refused 0.flags 0x03
+dec lib_delete_refused 0.seq 70
+dec lib_delete_refused 0.body.code 4
+dec lib_delete_refused 0.body.text refused
+act lib_delete_refused accept
+vec lib_delete_waiting dev
+hex lib_delete_waiting 15005003460001010003020e0064656c6574652077616974696e67
+re lib_delete_waiting lib_delete_album
+dec lib_delete_waiting 0.len 21
+dec lib_delete_waiting 0.type LIB_DELETE
+dec lib_delete_waiting 0.flags 0x03
+dec lib_delete_waiting 0.seq 70
+dec lib_delete_waiting 0.body.code 3
+dec lib_delete_waiting 0.body.text delete waiting
+act lib_delete_waiting accept
+vec lib_delete_token dev
+hex lib_delete_token 12005003460001010004020b006e6f7420616c6c6f776564
+re lib_delete_token lib_delete_album
+dec lib_delete_token 0.len 18
+dec lib_delete_token 0.type LIB_DELETE
+dec lib_delete_token 0.flags 0x03
+dec lib_delete_token 0.seq 70
+dec lib_delete_token 0.body.code 4
+dec lib_delete_token 0.body.text not allowed
+act lib_delete_token accept
+vec lib_delete_boot dev
+hex lib_delete_boot 16005003460001010007020f006c696272617279206368616e676564
+re lib_delete_boot lib_delete_album
+dec lib_delete_boot 0.len 22
+dec lib_delete_boot 0.type LIB_DELETE
+dec lib_delete_boot 0.flags 0x03
+dec lib_delete_boot 0.seq 70
+dec lib_delete_boot 0.body.code 7
+dec lib_delete_boot 0.body.text library changed
+act lib_delete_boot accept
+vec lib_delete_song app
+hex lib_delete_song 300050044700010800c90000000000000004040004000000051000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf06080007b0ed5e07b0ed5e
+dec lib_delete_song 0.len 48
+dec lib_delete_song 0.type LIB_DELETE
+dec lib_delete_song 0.flags 0x04
+dec lib_delete_song 0.seq 71
+dec lib_delete_song 0.body.track 201
+dec lib_delete_song 0.body.snapRev 4
+dec lib_delete_song 0.body.bindToken a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+dec lib_delete_song 0.body.bootId 6840316954749546503
+act lib_delete_song accept
+vec lib_delete_song_reply dev
+hex lib_delete_song_reply 0e00500147000104000100000002040000000000
+re lib_delete_song_reply lib_delete_song
+dec lib_delete_song_reply 0.len 14
+dec lib_delete_song_reply 0.type LIB_DELETE
+dec lib_delete_song_reply 0.flags 0x01
+dec lib_delete_song_reply 0.seq 71
+dec lib_delete_song_reply 0.body.deleted 1
+dec lib_delete_song_reply 0.body.failed 0
+act lib_delete_song_reply accept
+vec lib_row_nodelete dev
+hex lib_row_nodelete 5c0015000b000104000700000002010001030000080400040000000404000000000005040001000000060100000732000104004c697665020400020000000308
+hex lib_row_nodelete 005902000000000000040300363031060c004b697269652048616e616e6f09010001
+dec lib_row_nodelete 0.len 92
+dec lib_row_nodelete 0.type LIB
+dec lib_row_nodelete 0.flags 0x00
+dec lib_row_nodelete 0.seq 11
+dec lib_row_nodelete 0.body.libRev 7
+dec lib_row_nodelete 0.body.view albums
+dec lib_row_nodelete 0.body.parent
+dec lib_row_nodelete 0.body.snapRev 4
+dec lib_row_nodelete 0.body.offset 0
+dec lib_row_nodelete 0.body.total 1
+dec lib_row_nodelete 0.body.more false
+dec lib_row_nodelete 0.body.row[0].name Live
+dec lib_row_nodelete 0.body.row[0].count 2
+dec lib_row_nodelete 0.body.row[0].first 601
+dec lib_row_nodelete 0.body.row[0].key 601
+dec lib_row_nodelete 0.body.row[0].artist Kirie Hanano
+dec lib_row_nodelete 0.body.row[0].noDelete true
+act lib_row_nodelete accept
+vec hello_reply_bit41 dev
+hex hello_reply_bit41 4900010101000104004644435002020001000302001200040200723105060076302e332e32060200e0010702002003080200000209020020030d0800ffffff7f
+hex hello_reply_bit41 b903000018080007b0ed5e07b0ed5e
+re hello_reply_bit41 hello
+dec hello_reply_bit41 0.len 73
+dec hello_reply_bit41 0.type HELLO
+dec hello_reply_bit41 0.flags 0x01
+dec hello_reply_bit41 0.seq 1
+dec hello_reply_bit41 0.body.magic 1346585670
+dec hello_reply_bit41 0.body.major 1
+dec hello_reply_bit41 0.body.minor 18
+dec hello_reply_bit41 0.body.board r1
+dec hello_reply_bit41 0.body.version v0.3.2
+dec hello_reply_bit41 0.body.screenW 480
+dec hello_reply_bit41 0.body.screenH 800
+dec hello_reply_bit41 0.body.backdropW 512
+dec hello_reply_bit41 0.body.backdropH 800
+dec hello_reply_bit41 0.body.features 4095251316735
+dec hello_reply_bit41 0.body.bootId 6840316954749546503
+act hello_reply_bit41 accept
+vec hello_reply_token dev
+hex hello_reply_token 5c00010101000104004644435002020001000302001200040200723105060076302e332e32060200e0010702002003080200000209020020030d0800ffffff7f
+hex hello_reply_token b9030000171000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf18080007b0ed5e07b0ed5e
+re hello_reply_token hello
+dec hello_reply_token 0.len 92
+dec hello_reply_token 0.type HELLO
+dec hello_reply_token 0.flags 0x01
+dec hello_reply_token 0.seq 1
+dec hello_reply_token 0.body.magic 1346585670
+dec hello_reply_token 0.body.major 1
+dec hello_reply_token 0.body.minor 18
+dec hello_reply_token 0.body.board r1
+dec hello_reply_token 0.body.version v0.3.2
+dec hello_reply_token 0.body.screenW 480
+dec hello_reply_token 0.body.screenH 800
+dec hello_reply_token 0.body.backdropW 512
+dec hello_reply_token 0.body.backdropH 800
+dec hello_reply_token 0.body.features 4095251316735
+dec hello_reply_token 0.body.bindToken a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+dec hello_reply_token 0.body.bootId 6840316954749546503
+act hello_reply_token accept
+vec bind_ask app
+hex bind_ask 000051044800
+dec bind_ask 0.len 0
+dec bind_ask 0.type BIND_ASK
+dec bind_ask 0.flags 0x04
+dec bind_ask 0.seq 72
+act bind_ask accept
+vec bind_ask_reply dev
+hex bind_ask_reply 130051014800011000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+re bind_ask_reply bind_ask
+dec bind_ask_reply 0.len 19
+dec bind_ask_reply 0.type BIND_ASK
+dec bind_ask_reply 0.flags 0x01
+dec bind_ask_reply 0.seq 72
+dec bind_ask_reply 0.body.bindToken a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+act bind_ask_reply accept
+vec bind_ask_declined dev
+hex bind_ask_declined 0f0051034800010100040208006465636c696e6564
+re bind_ask_declined bind_ask
+dec bind_ask_declined 0.len 15
+dec bind_ask_declined 0.type BIND_ASK
+dec bind_ask_declined 0.flags 0x03
+dec bind_ask_declined 0.seq 72
+dec bind_ask_declined 0.body.code 4
+dec bind_ask_declined 0.body.text declined
+act bind_ask_declined accept
+vec bind_ask_screen_off dev
+hex bind_ask_screen_off 11005103480001010003020a0073637265656e206f6666
+re bind_ask_screen_off bind_ask
+dec bind_ask_screen_off 0.len 17
+dec bind_ask_screen_off 0.type BIND_ASK
+dec bind_ask_screen_off 0.flags 0x03
+dec bind_ask_screen_off 0.seq 72
+dec bind_ask_screen_off 0.body.code 3
+dec bind_ask_screen_off 0.body.text screen off
+act bind_ask_screen_off accept

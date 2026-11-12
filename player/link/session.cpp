@@ -92,6 +92,9 @@ int group_of(uint8_t type)
     case m::APP_ABORT:
     case m::APP_STATE:
         return proto::feature::appPkg;
+    case m::LIB_DELETE:
+    case m::BIND_ASK:
+        return proto::feature::libDelete;
     default:
         return -1;
     }
@@ -636,8 +639,10 @@ void LinkSession::dispatch(LinkCommand& c, int64_t now)
                 fail(c, proto::err::unknown, "unknown", now);
             else if (c.type == proto::msg::SVC_KEYS || c.type == proto::msg::SVC_LOGIN_START ||
                      c.type == proto::msg::SVC_LOGOUT || c.type == proto::msg::APP_BEGIN ||
-                     c.type == proto::msg::APP_END)
+                     c.type == proto::msg::APP_END || c.type == proto::msg::BIND_ASK)
                 o.deadline = now + proto::svcReplyMs;
+            else if (c.type == proto::msg::LIB_DELETE)
+                o.deadline = now + proto::libDeleteMs;
             else
                 o.deadline = now + (c.type == proto::msg::IMG_END ? proto::imgEndReplyMs : proto::requestTimeoutMs);
             return;

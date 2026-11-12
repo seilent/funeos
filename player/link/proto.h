@@ -87,8 +87,10 @@ inline constexpr Const kConsts[] = {
     {"phoneListMs", "30000"},
     {"svcReplyMs", "90000"},
     {"svcPkceMs", "600000"},
+    {"libDeleteMs", "90000"},
+    {"bindTokenBytes", "16"},
 };
-inline constexpr int kConstCount = 47;
+inline constexpr int kConstCount = 49;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -148,8 +150,9 @@ inline constexpr Code kFeatures[] = {
     {"appPkg", 37},
     {"trackArtist", 39},
     {"libNext", 40},
+    {"libDelete", 41},
 };
-inline constexpr int kFeatureCount = 37;
+inline constexpr int kFeatureCount = 38;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -319,8 +322,10 @@ inline constexpr Msg kMsgs[] = {
     {"APP_END", 0x4d, "app", "req"},
     {"APP_ABORT", 0x4e, "dev", "push"},
     {"APP_STATE", 0x4f, "dev", "push"},
+    {"LIB_DELETE", 0x50, "app", "req"},
+    {"BIND_ASK", 0x51, "app", "req"},
 };
-inline constexpr int kMsgCount = 56;
+inline constexpr int kMsgCount = 58;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -350,6 +355,8 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 20, "phoneMaxRate", "u32", Kind::U32, false},
     {"HELLO.reply", 21, "phoneMaxBits", "u8", Kind::U8, false},
     {"HELLO.reply", 22, "service", "SvcInfo", Kind::Rec, true},
+    {"HELLO.reply", 23, "bindToken", "bytes", Kind::Bytes, false},
+    {"HELLO.reply", 24, "bootId", "u64", Kind::U64, false},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
     {"BYE", 3, "minor", "u16", Kind::U16, false},
@@ -675,6 +682,15 @@ inline constexpr Tag kTags[] = {
     {"APP_STATE", 3, "state", "APP_RESULT", Kind::Enum, false},
     {"APP_STATE", 4, "text", "str", Kind::Str, false},
     {"APP_STATE", 5, "stage", "u32", Kind::U32, false},
+    {"LIB_DELETE", 1, "track", "u64", Kind::U64, false},
+    {"LIB_DELETE", 2, "album", "u64", Kind::U64, false},
+    {"LIB_DELETE", 3, "count", "u32", Kind::U32, false},
+    {"LIB_DELETE", 4, "snapRev", "u32", Kind::U32, false},
+    {"LIB_DELETE", 5, "bindToken", "bytes", Kind::Bytes, false},
+    {"LIB_DELETE", 6, "bootId", "u64", Kind::U64, false},
+    {"LIB_DELETE.reply", 1, "deleted", "u32", Kind::U32, false},
+    {"LIB_DELETE.reply", 2, "failed", "u32", Kind::U32, false},
+    {"BIND_ASK.reply", 1, "bindToken", "bytes", Kind::Bytes, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -715,6 +731,7 @@ inline constexpr Tag kTags[] = {
     {"LibRow", 4, "key", "str", Kind::Str, false},
     {"LibRow", 5, "mbid", "str", Kind::Str, false},
     {"LibRow", 6, "artist", "str", Kind::Str, false},
+    {"LibRow", 9, "noDelete", "bool", Kind::Bool, false},
     {"ImgEntry", 1, "name", "str", Kind::Str, false},
     {"ImgEntry", 2, "mbid", "str", Kind::Str, false},
     {"ImgEntry", 3, "origin", "IMG_ORIGIN", Kind::Enum, true},
@@ -771,7 +788,7 @@ inline constexpr Tag kTags[] = {
     {"SvcInfo", 6, "account", "str", Kind::Str, false},
     {"SvcInfo", 7, "downloads", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 447;
+inline constexpr int kTagCount = 459;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -820,6 +837,8 @@ inline constexpr int64_t phoneItemMaxBytes = 1024;
 inline constexpr int64_t phoneListMs = 30000;
 inline constexpr int64_t svcReplyMs = 90000;
 inline constexpr int64_t svcPkceMs = 600000;
+inline constexpr int64_t libDeleteMs = 90000;
+inline constexpr int64_t bindTokenBytes = 16;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -878,6 +897,7 @@ inline constexpr int imgFocusX = 36;
 inline constexpr int appPkg = 37;
 inline constexpr int trackArtist = 39;
 inline constexpr int libNext = 40;
+inline constexpr int libDelete = 41;
 }
 
 namespace msg {
@@ -937,6 +957,8 @@ inline constexpr uint8_t APP_DATA = 0x4c;
 inline constexpr uint8_t APP_END = 0x4d;
 inline constexpr uint8_t APP_ABORT = 0x4e;
 inline constexpr uint8_t APP_STATE = 0x4f;
+inline constexpr uint8_t LIB_DELETE = 0x50;
+inline constexpr uint8_t BIND_ASK = 0x51;
 }
 
 namespace val {
@@ -1130,6 +1152,8 @@ inline constexpr uint8_t phoneMime = 19;
 inline constexpr uint8_t phoneMaxRate = 20;
 inline constexpr uint8_t phoneMaxBits = 21;
 inline constexpr uint8_t service = 22;
+inline constexpr uint8_t bindToken = 23;
+inline constexpr uint8_t bootId = 24;
 }
 namespace BYE {
 inline constexpr uint8_t reason = 1;
@@ -1604,6 +1628,21 @@ inline constexpr uint8_t state = 3;
 inline constexpr uint8_t text = 4;
 inline constexpr uint8_t stage = 5;
 }
+namespace LIB_DELETE {
+inline constexpr uint8_t track = 1;
+inline constexpr uint8_t album = 2;
+inline constexpr uint8_t count = 3;
+inline constexpr uint8_t snapRev = 4;
+inline constexpr uint8_t bindToken = 5;
+inline constexpr uint8_t bootId = 6;
+}
+namespace LIB_DELETE_reply {
+inline constexpr uint8_t deleted = 1;
+inline constexpr uint8_t failed = 2;
+}
+namespace BIND_ASK_reply {
+inline constexpr uint8_t bindToken = 1;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -1657,6 +1696,7 @@ inline constexpr uint8_t first = 3;
 inline constexpr uint8_t key = 4;
 inline constexpr uint8_t mbid = 5;
 inline constexpr uint8_t artist = 6;
+inline constexpr uint8_t noDelete = 9;
 }
 namespace ImgEntry {
 inline constexpr uint8_t name = 1;

@@ -17721,12 +17721,15 @@ void App::tick_at(int64_t now)
     uint32_t g0 = layer0_gen_;
     leave_tick(now);
     leave_cols_tick(layer0_gen_ == g0);
-    bool quiet = now - last_input_ >= kPrebuildMs;
-    if (prebuild_due(now) && now >= prebuild_at() && !menu_wait())
+    bool quiet = now - last_input_ >= kPrebuildMs && !(input_waiting_ && input_waiting_());
+    if (prebuild_due(now) && now >= prebuild_at() && !menu_wait()) {
+        sprite_wake_ = -1;
         prebuild(now);
-    else if (sprite_due(now))
+    } else if (sprite_due(now)) {
         peek_slices(now, false);
-    else if (icon_due() && quiet && icon_at_ < icon_press_at_)
+        if (!peek_run_.stage)
+            sprite_wake_ = -1;
+    } else if (icon_due() && quiet && icon_at_ < icon_press_at_)
         icon_step();
     else if (warm_idle_due() && quiet) {
         fonts_.set_idle_ahead(true);
@@ -18197,6 +18200,7 @@ int64_t App::wake_step() const
         take(player_->due());
     if (prebuild_due(now_))
         take(prebuild_runs() ? std::max(prebuild_at(), now_ + 16) : prebuild_at());
+    take(sprite_wake_);
     if (icon_due() || warm_idle_due() || ahead_wait_)
         take(std::max(now_ + 16, last_input_ + kPrebuildMs));
     if (ahead_due_ >= 0)

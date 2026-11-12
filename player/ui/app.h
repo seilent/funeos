@@ -1218,6 +1218,14 @@ public:
     const Toast::Look& shot_toast_look() const { return toast_look_; }
     int shot_move_role(uint16_t id) const { return move_role(id); }
     const GpuLayer* shot_twin(uint16_t id) { return twins_.twin(id); }
+    Surface shot_leave_twin() { return leave_twin_.surface(); }
+    uint32_t shot_leave_gen() const { return leave_gen_; }
+    int64_t shot_twin_scan_at() const { return twin_scan_at_; }
+    uint32_t shot_twin_owed() const { return twin_owed_bands_; }
+    bool shot_twin_lag() const { return twin_lag(); }
+    bool shot_twin_ready() const { return twin_ready(); }
+    void shot_twin_step(Presenter& p) { twin_step(p); }
+    int shot_pivot_views();
     bool shot_pivot_cpu(const Frame& f, Canvas& c);
     int shot_strip_flat() const { return gpu_mv_[gl::Strip0 - gl::MvB0].flat; }
     bool shot_np_twin_owed() const { return np_twin_owed_; }
@@ -2574,6 +2582,7 @@ private:
     bool twin_current(PageId id, bool press);
     bool twin_ready() const;
     bool twin_lag() const;
+    bool twin_scan_wait(PageId id) const;
     void twin_step(Presenter& p);
     void twin_press(PageId id, int row);
     bool home_layers_stale() const;
@@ -3640,8 +3649,8 @@ private:
          gprep_on_ = false;
     PageId twin_page_ = PageId::Hub, gprep_to_ = PageId::Hub;
     PrepStamp twin_stamp_;
-    uint32_t twin_owed_bands_ = 0, twin_glyph_bands_ = 0, twin_press_bits_ = 0;
-    int64_t twin_retry_at_ = -1;
+    uint32_t twin_owed_bands_ = 0, twin_glyph_bands_ = 0, twin_press_bits_ = 0, twin_raw_bands_ = ~0u;
+    int64_t twin_retry_at_ = -1, twin_scan_at_ = -1;
     int twin_retries_ = 0;
     std::vector<Rect> leave_owed_;
     Buffer twin_scratch_{0, 0};
@@ -3727,7 +3736,6 @@ private:
     void pivot_declare(PageId id, int target);
     void pivot_rest(int64_t& budget);
     int piv_rest_slot_ = -1;
-    bool twin_pass_ = false;
 #endif
     int64_t piv_lead_at_ = -1, piv_lead_from_ = -1;
     uint32_t piv_lead_run_ = 0;

@@ -602,6 +602,7 @@ constexpr int kWholeDecays = 3;
 #ifdef FD_BOARD_A105
 constexpr int kGpuBandRows = 160;
 constexpr int64_t kGpuAheadMs = 16;
+constexpr int64_t kTwinScanMs = 1000;
 constexpr int kGpuPrepHolds = 2;
 #endif
 
@@ -3325,6 +3326,10 @@ int64_t App::gpu_ahead_wake() const
     }
     if (twin_glyph_bands_ && !twin_owed_bands_ && twin_ready()) {
         int64_t at = std::max(twin_retry_at_, now_ + 1);
+        w = w < 0 ? at : std::min(w, at);
+    }
+    if (twin_ready() && twin_scan_wait(top())) {
+        int64_t at = twin_scan_at_ + kTwinScanMs;
         w = w < 0 ? at : std::min(w, at);
     }
     return w;
@@ -20981,7 +20986,7 @@ bool App::Twins::page_twin(int page) const
 {
     App& a = *app;
     const GpuLayer& l = a.gpu_mv_[0];
-    return a.twin_pass_ && a.twin_current((PageId)page, false) && l.painted && !l.over &&
+    return !a.twin_raw_bands_ && a.twin_current((PageId)page, false) && l.painted && !l.over &&
            l.stamp == a.twin_stamp() && a.leave_owed_.empty() &&
            a.backend_.held(gl::MvB0, gpu_key(gl::MvB0, l), l.ver);
 }
@@ -21471,6 +21476,18 @@ bool App::home_source(const Op& o, uint16_t layer, GlSrc& s) const
 }
 
 #ifndef FD_ALSA
+int App::shot_pivot_views()
+{
+    int on = 0;
+    if (stack_.empty())
+        return 0;
+    with_pivot_page(top(), [&](auto& pg) {
+        const PivotMotion& m = pg.pivot_motion();
+        on = (m.out().px == leave_twin_.surface().px) | (m.in().px == leave_twin_.surface().px) << 1;
+    });
+    return on;
+}
+
 bool App::shot_pivot_cpu(const Frame& f, Canvas& c)
 {
     FrameScratch sc;
@@ -23745,6 +23762,10 @@ void App::twin_before(PageId id, Rect band, bool whole)
         }
     if (whole || band.empty())
         twin_owed_bands_ = twin_settle_ ? twin_owed_bands_ : kTwinAll;
+    uint32_t bits = whole || band.empty() ? kTwinAll : 0;
+    for (int b = band.y0 / kTwinBand; !band.empty() && b <= (band.y1 - 1) / kTwinBand && b < kTwinBands; b++)
+        bits |= 1u << b;
+    twin_raw_bands_ = twin_settle_ ? twin_raw_bands_ & kTwinAll & ~bits : twin_raw_bands_ | bits;
     if (twin_delta_) {
         int h = band.y1 - band.y0;
         twin_scratch_ = Buffer(kPortraitW, h);
@@ -23830,6 +23851,12 @@ bool App::twin_ready() const
            !touch_down_ && !animating(false);
 }
 
+bool App::twin_scan_wait(PageId id) const
+{
+    return twin_on_ && twin_page_ == id && twin_scan_at_ >= 0 && now_ < twin_scan_at_ + kTwinScanMs && hub_page(id) &&
+           hub_at(id).pane_live(now_);
+}
+
 bool App::twin_lag() const
 {
     if (!twin_ready())
@@ -23837,7 +23864,7 @@ bool App::twin_lag() const
     App& a = const_cast<App&>(*this);
     PageId id = top();
     if (!a.twin_current(id, false))
-        return twin_owed_bands_ || !twin_glyph_bands_ || now_ >= twin_retry_at_;
+        return !twin_scan_wait(id) && (twin_owed_bands_ || !twin_glyph_bands_ || now_ >= twin_retry_at_);
     const GpuLayer& l = gpu_mv_[0];
     return !twin_rest_done_ || l.stamp != twin_stamp() || l.rows < l.t.h || !leave_owed_.empty() ||
            (stack_.size() == 1 && home_layers_stale());
@@ -23852,6 +23879,11 @@ void App::twin_step(Presenter& p)
     int focus = page_focus(id);
     if (!twin_on_ || twin_page_ != id || (leave_rows_ < kPortraitH && !twin_owed_bands_) || !(twin_stamp_ == key) ||
         focus != twin_focus_) {
+        if (twin_scan_wait(id)) {
+            twin_rest_done_ = false;
+            return;
+        }
+        twin_scan_at_ = hub_page(id) && hub_at(id).pane_live(now_) ? now_ : -1;
         twin_owed_bands_ = kTwinAll;
         twin_glyph_bands_ = 0;
         twin_retries_ = 0;
@@ -23869,6 +23901,7 @@ void App::twin_step(Presenter& p)
     int hide = mv_.hide_row;
     mv_.hide_row = -1;
     twin_settle_ = true;
+    with_pivot_page(id, [](auto& pg) { pg.set_twin(true); });
     int bands = 0;
     while (twin_owed_bands_ && prof::mono_ns() - t0 < spare) {
         bands++;
@@ -23882,6 +23915,7 @@ void App::twin_step(Presenter& p)
             twin_retry_at_ = now_ + kQuietMs;
         }
     }
+    with_pivot_page(id, [](auto& pg) { pg.set_twin(false); });
     twin_settle_ = false;
     mv_.hide_row = hide;
     if (bands)

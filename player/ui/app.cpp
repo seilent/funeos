@@ -59,6 +59,28 @@ constexpr RowCase kRowCases[] = {{PageId::Artist, role::pivotActive.tcase, role:
                                  {PageId::Service, role::listPrimary.tcase, role::listPrimary.weight},
                                  {PageId::SvcLogin, role::listPrimary.tcase, role::listPrimary.weight}};
 
+bool one_album_folder(const Snapshot& s, const std::vector<uint32_t>& tracks)
+{
+    std::vector<std::string> rel;
+    std::vector<uint8_t> ok;
+    if (tracks.empty() || !s.paths(tracks, rel, ok) || std::find(ok.begin(), ok.end(), 0) != ok.end())
+        return false;
+    std::string top;
+    for (size_t i = 0; i < rel.size(); i++) {
+        size_t k = rel[i].rfind('/');
+        std::string dir = k == std::string::npos ? "" : rel[i].substr(0, k);
+        uint16_t disc = 0;
+        if (!dir.empty() && disc_dir(dir, disc)) {
+            size_t up = dir.rfind('/');
+            dir = up == std::string::npos ? "" : dir.substr(0, up);
+        }
+        if (i && dir != top)
+            return false;
+        top = dir;
+    }
+    return true;
+}
+
 std::string printable(const std::string& s)
 {
     std::string out;
@@ -12382,6 +12404,8 @@ bool App::library_sheet(Kind k, uint32_t index, SheetTarget& t) const
         for (uint32_t i = 0; i < a.count; i++)
             t.tracks.push_back(lib->album_track(a.first + i));
         t.title = lib->str(a.title);
+        t.album = true;
+        t.key = album_key(*lib, index);
     } else {
         if (index >= lib->artists())
             return false;
@@ -12575,7 +12599,8 @@ bool App::sheet_target(SheetTarget& t)
     } else {
         return false;
     }
-    bool pinned = marks_ && marks_->pinned(t.kind, mark_key(*hub_.library(), t.kind, t.index));
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    bool pinned = marks_ && marks_->pinned(t.kind, mark_key(*lib, t.kind, t.index));
     sheet_verbs_ = {"play", "play next", "add to now playing"};
     if (t.kind != Kind::Song)
         sheet_verbs_.push_back("shuffle");
@@ -12590,8 +12615,23 @@ bool App::sheet_target(SheetTarget& t)
         if (top() == PageId::Search)
             sheet_verbs_.push_back("go to artist");
         sheet_verbs_.push_back("delete");
+    } else if (t.album && album_deletable(lib, t.index, t.tracks)) {
+        sheet_verbs_.push_back("delete");
     }
     return true;
+}
+
+bool App::album_deletable(const std::shared_ptr<const Snapshot>& lib, uint32_t album, const std::vector<uint32_t>& tracks)
+{
+    if (span_lib_.lock() != lib) {
+        span_lib_ = lib;
+        span_.assign(lib->albums(), 0);
+    }
+    if (album >= span_.size())
+        return false;
+    if (!span_[album])
+        span_[album] = strcmp(lib->str(lib->album(album).title), kUnknownAlbum) != 0 && one_album_folder(*lib, tracks) ? 1 : 2;
+    return span_[album] == 1;
 }
 
 bool App::art_sheet(SheetTarget& t)
@@ -13925,7 +13965,7 @@ void App::accept_menu(int64_t now)
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
             full_redraw();
-            if (verb == "delete") {
+            if (verb == "delete" && !sheet_.album) {
                 delete_track_ = sheet_.index;
                 open_dialog(DialogKind::DeleteSong, "delete song?", {sheet_.title, "delete song", "keep song"}, 2, now, 1);
             }

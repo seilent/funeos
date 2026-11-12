@@ -1526,11 +1526,13 @@ private:
         bool queue = false, startable = false, qp = false, entry = false, pick = false, info = false, wifi = false, eq = false,
              art = false, artists = false, value = false, row = false, band = false, import = false, type = false,
              choice = false, go_artist = false, backups = false, bt = false, lyrics = false, pictures = false, stream = false,
-             svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false;
+             svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
+             album = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
         uint32_t index = kNone, slot = 0, start = 0;
+        uint64_t key = 0;
         int lead = 0, mark = -1;
         std::vector<uint32_t> tracks;
         std::string title, source;
@@ -1976,6 +1978,7 @@ private:
     void draw_lock(int64_t now, Presenter& p);
     void render_page_under(int64_t now);
     bool sheet_target(SheetTarget& t);
+    bool album_deletable(const std::shared_ptr<const Snapshot>& lib, uint32_t album, const std::vector<uint32_t>& tracks);
     bool art_sheet(SheetTarget& t);
     void art_ask(uint8_t type, uint8_t cmd, const std::string& name, const std::string& mbid, int64_t now);
     void open_artists(int64_t now);
@@ -3903,6 +3906,8 @@ private:
     void boot_pick(BootTarget t, const std::string& label, int64_t now);
 #endif
     Persist* persist_ = nullptr;
+    std::weak_ptr<const Snapshot> span_lib_;
+    std::vector<uint8_t> span_;
     uint32_t delete_track_ = kNone;
     std::vector<std::pair<uint64_t, std::string>> deletes_;
     uint64_t debug_seq_ = 0;

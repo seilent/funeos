@@ -204,26 +204,6 @@ struct Pend {
     uint32_t title, tag, dir, art, scope;
 };
 
-bool disc_dir(const std::string& rel, uint16_t& disc)
-{
-    std::string n = fold_lower(rel.substr(rel.rfind('/') + 1));
-    size_t i = n.compare(0, 2, "cd") == 0 ? 2 : n.compare(0, 4, "disc") == 0 || n.compare(0, 4, "disk") == 0 ? 4 : 0;
-    if (!i)
-        return false;
-    if (i < n.size() && (n[i] == ' ' || n[i] == '.' || n[i] == '_' || n[i] == '-'))
-        i++;
-    if (i == n.size())
-        return false;
-    uint32_t v = 0;
-    for (; i < n.size(); i++) {
-        if (n[i] < '0' || n[i] > '9')
-            return false;
-        v = std::min<uint32_t>(v * 10 + (uint32_t)(n[i] - '0'), 65535);
-    }
-    disc = (uint16_t)v;
-    return true;
-}
-
 ArtKind art_kind_named(const std::string& n)
 {
     return n.size() >= 4 && strcasecmp(n.c_str() + n.size() - 4, ".png") == 0 ? ArtKind::Png : ArtKind::Jpeg;
@@ -2068,6 +2048,26 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     return snap;
 }
 
+}
+
+bool disc_dir(const std::string& rel, uint16_t& disc)
+{
+    std::string n = fold_lower(rel.substr(rel.rfind('/') + 1));
+    size_t i = n.compare(0, 2, "cd") == 0 ? 2 : n.compare(0, 4, "disc") == 0 || n.compare(0, 4, "disk") == 0 ? 4 : 0;
+    if (!i)
+        return false;
+    if (i < n.size() && (n[i] == ' ' || n[i] == '.' || n[i] == '_' || n[i] == '-'))
+        i++;
+    if (i == n.size())
+        return false;
+    uint32_t v = 0;
+    for (; i < n.size(); i++) {
+        if (n[i] < '0' || n[i] > '9')
+            return false;
+        v = std::min<uint32_t>(v * 10 + (uint32_t)(n[i] - '0'), 65535);
+    }
+    disc = (uint16_t)v;
+    return true;
 }
 
 TreeErr tree_class(int errno_value)

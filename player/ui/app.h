@@ -540,11 +540,17 @@ public:
     int64_t shot_peek_whole_ns() const { return peek_run_.ns[3]; }
     int shot_menu_stage() const { return menu_run_.stage; }
     void shot_sprite_bands(int n) { sprite_bands_ = n; }
+    int shot_qp_stage() const { return qp_run_.stage; }
+    uint32_t qp_runs() const { return qp_runs_; }
+    const MipBlocks& shot_qp_blocks() const { return qp0_; }
+    bool shot_qpb_owed() const { return qpb_owed_; }
+    uint32_t shot_qpb_layout() const { return qpb_layout_; }
+    size_t shot_qpb_recs() const { return qpb_recs_.size(); }
     int64_t shot_sprite_wake() const { return sprite_wake_; }
     bool shot_bands_owed() const
     {
         return (sprite_wake_ >= 0 && sprite_wake_ <= now_ + 16) ||
-               (menu_run_.stage && prebuild_due(now_) && now_ >= prebuild_at());
+               ((qp_run_.stage || menu_run_.stage) && prebuild_due(now_) && now_ >= prebuild_at());
     }
     std::shared_ptr<Image> shot_loan_new() { return loan_new(); }
     int shot_home_w64(int i, bool sub) const { return sub ? items_[(size_t)i].sub_w64 : items_[(size_t)i].name_w64; }
@@ -885,6 +891,7 @@ public:
     bool shot_pan_layers(bool front, int64_t now) { return pan_layers(front, now); }
     bool shot_menu_levels_ok() const { return menu_level_ok_; }
     void shot_sprite_whole(bool front, int64_t now, Sprite& out);
+    void shot_qp_whole(int64_t now, bool active);
     void shot_pan_frame(int64_t now, fx t, const Surface& dst) { pan_frame(now, t, dst); }
 #ifndef FD_ROT
     Rect shot_cpu_frame(const Frame& f, Presenter& p)
@@ -1172,6 +1179,9 @@ public:
         return l ? gpu_key((uint16_t)twins_.key(layer), *l) : 0;
     }
     uint32_t shot_peek_gen() const { return peek_gen_; }
+    bool shot_np_home_stale() const { return np_home_stale(); }
+    bool shot_rest_held(int s) const { return gpu_rest_held(s); }
+    void shot_gpu_bad(bool on) { gpu_bad_ = on; }
     void shot_mark_miss()
     {
         shot_mark_miss_ = true;
@@ -2622,7 +2632,7 @@ private:
     bool qp_art_moved(int64_t now);
     bool qp_ready(bool active) const { return !qp_miss(active); }
     int64_t prebuild_at() const;
-    void prebuild_qp(int64_t now, bool active);
+    void qp_slices(int64_t now, bool active);
     LayerBuf& qp_layer()
     {
         if constexpr (board::kMipPan)
@@ -3611,10 +3621,10 @@ private:
         int stage = 0, row = 0, done = 0, rows = 0;
         uint64_t sig = 0;
         uint32_t gen = 0;
-        bool retry = false, near = false;
+        bool retry = false, near = false, owed = false;
         int64_t ns[4] = {};
-    } peek_run_, menu_run_;
-    uint32_t peek_runs_ = 0, menu_runs_ = 0;
+    } peek_run_, menu_run_, qp_run_;
+    uint32_t peek_runs_ = 0, menu_runs_ = 0, qp_runs_ = 0;
     uint64_t peek_tried_ = 0;
     int sprite_bands_ = -1;
     int64_t tick_ns_ = 0, sprite_wake_ = -1;

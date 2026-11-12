@@ -856,6 +856,7 @@ void App::build_peek(int64_t now, LayerBuf& l, const char* site)
     int64_t a = prof::mono_ns();
     peek_run_.stage = peek_run_.rows = 0;
     peek_held_ = false;
+    qp_run_.stage = 0;
     {
         prof::Scope pl(prof::Layer1);
         if (&l == &layer_[1])
@@ -1060,6 +1061,7 @@ void App::peek_slices(int64_t now, bool all)
             if (r.stage == 1) {
                 if (r.row == 0) {
                     qpb_.ok = false;
+                    qp_run_.stage = 0;
                     r.gen = qp_gen_;
                 }
                 Rect b{0, r.row, kPortraitW, all ? kPortraitH : std::min(kPortraitH, r.row + band)};
@@ -1280,6 +1282,44 @@ void App::shot_sprite_whole(bool front, int64_t now, Sprite& out)
     fonts_.begin_frame(kGlyphCap);
 }
 
+void App::shot_qp_whole(int64_t now, bool active)
+{
+    if constexpr (board::kMipPan) {
+        if (!qp_back())
+            return;
+        int64_t a = prof::mono_ns();
+        fonts_.begin_frame(-1);
+        bool owed = false;
+        uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
+        {
+            prof::Scope pl(prof::Layer0);
+            Owed o(fonts_, owed);
+            Canvas c = layer_canvas(qpl_);
+            c.set_clip(kScreen);
+            c.ground(kScreen, tok::color_bg);
+            qp_.render_at(c, now, active, false, active ? qp_.visible_pos() : qp_.offset(), false);
+        }
+        qpb_recs_ = qp_.recs();
+        qpb_layout_ = qp_.layout_gen();
+        qpb_owed_ = owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
+        fonts_.begin_frame(kGlyphCap);
+        Rect panel = qp_.panel();
+        Surface qs = qpl_.surface();
+        uint8_t* qm = mask_of(qpl_);
+        {
+            prof::Scope pb(prof::MipBuild);
+            mip_build(qs, qm, panel, tok::color_bg, qp1_);
+            mip_blocks(qs, qm, panel, tok::color_bg, panel, qp0_);
+        }
+        QpView v = active ? qp_.pan_view() : qp_.view();
+        qpb_ = {true, active, qp_gen_, v, qp_.stamp(now, v.pos, false), tiles_.rev()};
+#ifdef FD_BOARD_A105
+        backend_.pan_stale(0);
+        backend_.pan_stale(1);
+        if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_) {
+            gpu_fill(0, mip_view(qs, qm, panel, tok::color_bg), INT_MAX, INT_MAX);
+            gpu_fill(1, mip_view(qp1_), INT_MAX, INT_MAX);
+        }
 #endif
         log_info("funeos: qp prebuild %.2f ms\n", (prof::mono_ns() - a) / 1e6);
     }
@@ -1385,6 +1425,7 @@ bool App::pan_layers(bool front, int64_t now)
         return false;
     if (!peek_run_.rows)
         peek_run_.stage = 0;
+    qp_run_.stage = 0;
     pan_begun_ = now;
 #ifdef FD_BOARD_A105
     pan_step_ = false;
@@ -2006,7 +2047,7 @@ bool App::level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* 
         Rect band{lv.src.x0, std::max(lv.src.y0, 2 * done), lv.src.x1, std::min(lv.src.y1, 2 * to)};
         mip_update(s, m, band, lv);
         if (b0)
-            mip_blocks(s, m, kScreen, tok::color_bg, band, *b0);
+            mip_blocks(s, m, lv.src, tok::color_bg, band, *b0);
         done = to;
         return done >= rows;
     }
@@ -2242,8 +2283,8 @@ void App::prebuild(int64_t now)
     } else if (menu_warm_due()) {
         menu_warm(now);
     }
-    if (!menu_run_.stage && !qp_ready(!qp_front_) && !qp_.scrolling())
-        prebuild_qp(now, !qp_front_);
+    if (!menu_run_.stage && !peek_run_.stage && (!qp_ready(!qp_front_) || qp_art_moved(now)) && !qp_.scrolling())
+        qp_slices(now, !qp_front_);
 }
 
 const char* App::qp_miss(bool active) const
@@ -2268,45 +2309,102 @@ const char* App::qp_miss(bool active) const
     return nullptr;
 }
 
-void App::prebuild_qp(int64_t now, bool active)
+bool App::qp_art_moved(int64_t now)
+{
+    if (!qpb_.ok || qpb_.rev == tiles_.rev())
+        return false;
+    if (qpb_.art != qp_.stamp(now, qpb_.view.pos, false))
+        return true;
+    qpb_.rev = tiles_.rev();
+    return false;
+}
+
+void App::qp_slices(int64_t now, bool active)
 {
     if constexpr (board::kMipPan) {
-        if (!qp_back())
+        SpriteRun& r = qp_run_;
+        if (!qp_back()) {
+            r.stage = 0;
             return;
-        int64_t a = prof::mono_ns();
-        fonts_.begin_frame(-1);
-        bool owed = false;
-        uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
-        {
-            prof::Scope pl(prof::Layer0);
-            Owed o(fonts_, owed);
-            Canvas c = layer_canvas(qpl_);
-            c.set_clip(kScreen);
-            c.ground(kScreen, tok::color_bg);
-            qp_.render_at(c, now, active, false, active ? qp_.visible_pos() : qp_.offset(), false);
         }
-        qpb_recs_ = qp_.recs();
-        qpb_layout_ = qp_.layout_gen();
-        qpb_owed_ = owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
-        fonts_.begin_frame(kGlyphCap);
+        QpView v = active ? qp_.pan_view() : qp_.view();
+        uint64_t art = qp_.stamp(now, v.pos, false), key = 1469598103934665603ull;
+        for (uint64_t x : {(uint64_t)qp_gen_, (uint64_t)active, (uint64_t)v.pos, (uint64_t)v.limit,
+                           (uint64_t)(int64_t)(active ? v.focus : 0), art})
+            key = (key ^ x) * 1099511628211ull;
+        if (!r.stage || r.sig != key) {
+            r.stage = 1;
+            r.row = 0;
+            r.sig = key;
+            r.owed = false;
+        }
         Rect panel = qp_.panel();
         Surface qs = qpl_.surface();
         uint8_t* qm = mask_of(qpl_);
-        {
-            prof::Scope pb(prof::MipBuild);
-            mip_build(qs, qm, panel, tok::color_bg, qp1_);
-            mip_blocks(qs, qm, panel, tok::color_bg, panel, qp0_);
-        }
-        qpb_ = {true, active, qp_gen_, active ? qp_.pan_view() : qp_.view()};
+        int band = (kPortraitH + kSpriteBands - 1) / kSpriteBands;
+        int64_t t0 = prof::mono_ns();
+        int n = 0;
+        fonts_.begin_frame(-1);
+        for (; r.stage && sprite_fits(r.ns[r.stage - 1], n); n++) {
+            int k = r.stage - 1;
+            int64_t a = prof::mono_ns();
+            if (r.stage == 1) {
+                if (r.row == 0)
+                    qpb_.ok = false;
+                Rect b{0, r.row, kPortraitW, std::min(kPortraitH, r.row + band)};
+                bool owed = false;
+                uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
+                {
+                    prof::Scope pl(prof::Layer0);
+                    Owed o(fonts_, owed);
+                    Canvas c = layer_canvas(qpl_);
+                    c.set_clip(b);
+                    c.ground(b, tok::color_bg);
+                    qp_.render_at(c, now, active, false, active ? qp_.visible_pos() : qp_.offset(), false);
+                }
+                r.owed = r.owed || owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
+                r.row = b.y1;
+                if (r.row >= kPortraitH) {
+                    qpb_recs_ = qp_.recs();
+                    qpb_layout_ = qp_.layout_gen();
+                    level_start(qp1_, panel, true, r.done);
+                    r.stage = 2;
+                }
+            } else if (r.stage == 2) {
+                if (level_bands(qp1_, r.done, qs, qm, &qp0_, false)) {
+                    r.stage = 3;
+                    r.row = 0;
 #ifdef FD_BOARD_A105
-        backend_.pan_stale(0);
-        backend_.pan_stale(1);
-        if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_) {
-            gpu_fill(0, mip_view(qs, qm, panel, tok::color_bg), INT_MAX, INT_MAX);
-            gpu_fill(1, mip_view(qp1_), INT_MAX, INT_MAX);
-        }
+                    backend_.pan_stale(0);
+                    backend_.pan_stale(1);
+                    if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_)
+                        r.row = 2;
+#else
+                    r.row = 2;
 #endif
-        log_info("funeos: qp prebuild %.2f ms\n", (prof::mono_ns() - a) / 1e6);
+                }
+            } else {
+#ifdef FD_BOARD_A105
+                MipView mv = r.row == 0 ? mip_view(qs, qm, panel, tok::color_bg) : mip_view(qp1_);
+                int was = backend_.pan_rows(r.row);
+                if (gpu_fill(r.row, mv, INT_MAX, kGpuBandRows))
+                    r.row++;
+                else if (gpu_bad_ || backend_.pan_rows(r.row) == was)
+                    r.row = 2;
+#endif
+            }
+            if (r.stage == 3 && r.row >= 2) {
+                qpb_owed_ = r.owed;
+                qpb_ = {true, active, qp_gen_, v, art, tiles_.rev()};
+                qp_runs_++;
+                r.stage = 0;
+            }
+            r.ns[k] = prof::mono_ns() - a;
+        }
+        fonts_.begin_frame(kGlyphCap);
+        if (n > 0)
+            log_info("funeos: qp prebuild slice %d bands %.2f ms, %s\n", n, (prof::mono_ns() - t0) / 1e6,
+                     r.stage ? "owed" : "done");
     }
 }
 
@@ -8203,6 +8301,7 @@ bool App::mask_lend()
     lent_mask_ = mask_of(content_);
     np_src_ = 0;
     qpb_.ok = false;
+    qp_run_.stage = 0;
     return true;
 }
 
@@ -8987,6 +9086,7 @@ void App::saver_start(int64_t now, bool local)
             if (!lent_mask_ && mask_size(content_) != 0 && qp_cold() && mask_take(content_, qpl_, true)) {
                 lent_mask_ = mask_of(content_);
                 qpb_.ok = false;
+                qp_run_.stage = 0;
             }
             saver_ask_at_ = now + Saver::kAskHoldMs;
         } else if (saver_.shown()) {
@@ -9066,6 +9166,7 @@ std::shared_ptr<Image> App::loan_new()
         pix_move(pix_of(qpl_), img->mem);
     qp_loan_ = img;
     qpb_.ok = false;
+    qp_run_.stage = 0;
     lay_key_ = loan_cover_ = 0;
     loan_shown_ = false;
     return img;
@@ -9113,6 +9214,7 @@ bool App::qp_back()
             lay_key_ = loan_cover_ = 0;
             loan_shown_ = false;
             qpb_.ok = false;
+            qp_run_.stage = 0;
             if (peek_run_.stage) {
                 peek_run_.stage = 1;
                 peek_run_.row = 0;
@@ -16316,6 +16418,10 @@ void App::handle(Event e, int64_t now)
         if (peek_run_.stage && !peek_run_.rows && peek_home_next()) {
             peek_run_.stage = 0;
             log_info("funeos: sprite build peek drop, input\n");
+        }
+        if (qp_run_.stage) {
+            qp_run_.stage = 0;
+            log_info("funeos: qp prebuild drop, input\n");
         }
     }
     if (touch && vol_drop(e))

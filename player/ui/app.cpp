@@ -3902,6 +3902,11 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
 void App::play_tile(int64_t now)
 {
     const QpTile* t = qp_.focused();
+    uint32_t req = std::exchange(qp_req_, 0);
+    if (req && (!t || t->section == kPlayingSection || qp_.focus() != qp_req_tile_)) {
+        player_->veto(req);
+        req = 0;
+    }
     if (t && t->section == kPlayingSection) {
         leave_freeze(now);
         if (!phone_track_ && player_ && !player_->empty() && !player_->will_play() && !dac_held())
@@ -3923,14 +3928,55 @@ void App::play_tile(int64_t now)
         }, now);
         return;
     }
-    if (!player_ || !t || !qp_.tracks(*t, tracks))
+    if (!player_ || !t || (!req && !qp_.tracks(*t, tracks)))
         return;
-    local_play({std::move(tracks), 0, false, true, {}}, [this](bool ok, int64_t at) {
+    auto then = [this](bool ok, int64_t at) {
         if (!ok)
             log_info("funeos: nothing to play\n");
         poll_player(at);
         front_dirty_ = true;
-    }, now);
+    };
+    if (req)
+        local_commit(req, std::move(then), now);
+    else
+        local_play({std::move(tracks), 0, false, true, {}}, std::move(then), now);
+}
+
+void App::qp_request()
+{
+    const QpTile* t = qp_.focused();
+    std::vector<uint32_t> tracks;
+    if (!player_ || !t || !qp_.pressed_tile() || t->section == kPlayingSection || t->svc || qp_same(*t) ||
+        player_->building() || player_->appending() || !player_->card_ready() || !qp_.tracks(*t, tracks))
+        return;
+    qp_req_ = player_->request({std::move(tracks), 0, false, true, {}});
+    qp_req_tile_ = qp_.focus();
+    qp_warm_ = false;
+    fonts_.set_copy_hold(copy_hold());
+}
+
+void App::qp_veto()
+{
+    uint32_t g = std::exchange(qp_req_, 0);
+    if (!g)
+        return;
+    if (qp_warm_ && art_ask_ns_ && art_ask_track_ == player_->build_track())
+        drop_art_ask();
+    player_->veto(g);
+    poll_player(now_);
+}
+
+bool App::qp_same(const QpTile& t) const
+{
+    if (phone_track_ || !player_ || player_->empty())
+        return false;
+    uint32_t cur = player_->track();
+    if (!t.svc)
+        return t.kind == Kind::Song && t.index == cur;
+    const TrackView* v = player_->remote().get(cur);
+    uint64_t key = 0;
+    return v && v->kind == RemoteKind::Service && svc_path_key(v->service, v->path, key) &&
+           svc_history_id(svc_track_path(v->service, key)) == t.svc;
 }
 
 void App::quickplay_event(const Event& in, int64_t now)
@@ -3957,14 +4003,22 @@ bool App::quickplay_touch(const Event& in, int64_t now)
         touch_menu_ = menu_peek_hit(in);
         touch_x_ = e.x;
         touch_y_ = e.y;
-        if (!touch_menu_)
+        if (touch_menu_) {
+            qp_.halt();
+        } else {
+            qp_veto();
             qp_.event(e, now);
+            qp_request();
+        }
         front_dirty_ = true;
         return false;
     }
     case Ev::TouchMove:
-        if (!touch_menu_)
+        if (!touch_menu_) {
             qp_.event(e, now);
+            if (!qp_.pressed_tile())
+                qp_veto();
+        }
         return false;
     case Ev::TouchUp: {
         front_dirty_ = true;
@@ -3976,7 +4030,10 @@ bool App::quickplay_touch(const Event& in, int64_t now)
                 show_quickplay(false, now);
             return false;
         }
-        return qp_.event(e, now) == Quickplay::Act::Play;
+        if (qp_.event(e, now) == Quickplay::Act::Play)
+            return true;
+        qp_veto();
+        return false;
     }
     default:
         return false;
@@ -13027,6 +13084,7 @@ void App::take_touch(bool np)
         with_pivot_page(pdrag_id_, [](auto& pg) { pg.pivot_drop(); });
     }
     qp_.cancel();
+    qp_veto();
     jump_.cancel_touch();
     hub_.cancel_touch();
     search_hub_.cancel_touch();
@@ -17639,7 +17697,7 @@ void App::warm_tick(int64_t now)
             warm_track(next, 2, Need::Warm, true);
         }
     }
-    uint32_t b = player_->build_track();
+    uint32_t b = qp_req_ && !qp_warm_ ? kNone : player_->build_track();
     if (b != warm_build_) {
         warm_build_ = b;
         warm_track(b, 0, Need::Predicted, true);
@@ -17958,14 +18016,16 @@ void App::full_redraw()
     usb_dac_page_.invalidate();
 }
 
-void App::ask_art()
+void App::ask_art(uint32_t track)
 {
-    if (np_.variant() || !tiles_.first(player_->track(), std_px(kNpArt))) {
+    if (track == kNone)
+        track = player_->track();
+    if (np_.variant() || !tiles_.first(track, std_px(tok::npArt))) {
         drop_art_ask();
         return;
     }
     art_ask_ns_ = prof::mono_ns();
-    art_ask_track_ = player_->track();
+    art_ask_track_ = track;
     player_->hold_fill(kArtHoldMs);
 }
 
@@ -18624,6 +18684,11 @@ void App::tick_at(int64_t now)
     if (phone_track() != phone_track_)
         take_bt(bt_, now);
     fonts_.set_copy_hold(copy_hold());
+    if (qp_req_ && !qp_warm_ && qp_.pressed_tile() && qp_.presses().on.p.framed_shown) {
+        qp_warm_ = true;
+        if (!off_)
+            ask_art(player_->build_track());
+    }
     warm_tick(now);
     block_rest(now);
     hold_tick(now);
@@ -30629,13 +30694,24 @@ void App::local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen)
 
 void App::local_play(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now, std::function<bool()> keep)
 {
-    svc_fetch_ = SvcFetch();
     if (!player_->card_ready()) {
+        svc_fetch_ = SvcFetch();
         toast_.show(now, kCardUnavailable, "");
         return;
     }
     uint32_t gen = player_->request(std::move(req));
     fonts_.set_copy_hold(copy_hold());
+    local_commit(gen, std::move(then), now, std::move(keep));
+}
+
+void App::local_commit(uint32_t gen, std::function<void(bool, int64_t)> then, int64_t now, std::function<bool()> keep)
+{
+    svc_fetch_ = SvcFetch();
+    if (!player_->card_ready()) {
+        player_->veto(gen);
+        toast_.show(now, kCardUnavailable, "");
+        return;
+    }
     local_play([this, gen, then = std::move(then), keep = std::move(keep)](int64_t at) {
         if (keep && !keep()) {
             player_->veto(gen);

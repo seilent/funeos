@@ -128,7 +128,7 @@ public:
     void set_need(Need n) { need_ = n; }
     bool warm(const TextStyle& st, const char* utf8, Need n, int bucket = 0);
     bool cached(const TextStyle& st, const char* utf8, int bucket = 0);
-    void unhold();
+    void unhold(Need to = Need::Predicted);
     void preload();
     bool faces_ready() const;
     void drop_warm();

@@ -1589,14 +1589,14 @@ bool Fonts::cached(const TextStyle& st, const char* s, int bucket)
     return true;
 }
 
-void Fonts::unhold()
+void Fonts::unhold(Need to)
 {
     if (!th_.joinable())
         return;
     std::lock_guard<std::mutex> lk(mu_);
-    auto drop = [](Job& j) {
+    auto drop = [to](Job& j) {
         if (j.need == Need::Hold && !direct_key(j.key))
-            j.need = j.owed ? Need::Visible : Need::Predicted;
+            j.need = j.owed ? Need::Visible : to;
     };
     for (Job& j : jobs_)
         drop(j);

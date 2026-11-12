@@ -1298,6 +1298,8 @@ public:
         return storage_ && (storage_form_ == StoreForm::WorkingUsb || storage_form_ == StoreForm::WorkingCard);
     }
     bool quickplay_front() const { return qp_front_; }
+    uint32_t art_ask_track() const { return art_ask_ns_ ? art_ask_track_ : kNone; }
+    uint32_t warm_build() const { return warm_build_; }
     bool knob_focus_shown() const { return knob_at_ >= 0; }
     bool pan_dragging() const { return pan_drag_; }
     Rect menu_ink() const { return menu_ink_; }
@@ -2143,7 +2145,7 @@ private:
     void overlay_back(int64_t now);
     void overlay_drop(int64_t now);
     void poll_player(int64_t now);
-    void ask_art();
+    void ask_art(uint32_t track = kNone);
     void drop_art_ask();
     void first_art();
     void want_lyrics();
@@ -2776,6 +2778,9 @@ private:
     void quickplay_event(const Event& e, int64_t now);
     bool quickplay_touch(const Event& e, int64_t now);
     void play_tile(int64_t now);
+    void qp_request();
+    void qp_veto();
+    bool qp_same(const QpTile& t) const;
     void record_play();
     void track_play();
     bool svc_play_row(uint32_t key, SvcPlayRow& row) const;
@@ -2786,6 +2791,8 @@ private:
     void local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen = 0);
     void local_play(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now,
                     std::function<bool()> keep = nullptr);
+    void local_commit(uint32_t gen, std::function<void(bool, int64_t)> then, int64_t now,
+                      std::function<bool()> keep = nullptr);
     void play_done(Commit c, const std::function<void(bool, int64_t)>& then, int64_t now);
     void auto_now_playing(bool played, PageId page, size_t depth, int64_t since, int64_t now);
     void open_auto_np(PageId page, size_t depth, int64_t since, int64_t now);
@@ -4180,7 +4187,9 @@ private:
 #ifndef FD_ALSA
     std::function<void()> idle_hook_;
 #endif
-    uint32_t held_gen_ = 0, play_gen_ = 0;
+    uint32_t held_gen_ = 0, play_gen_ = 0, qp_req_ = 0;
+    int qp_req_tile_ = -1;
+    bool qp_warm_ = false;
     std::function<void(bool, int64_t)> play_then_;
     std::string bt_sub_;
     int64_t var_at_ = -1, lyr_back_at_ = -1;

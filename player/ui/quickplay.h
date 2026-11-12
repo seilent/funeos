@@ -152,6 +152,7 @@ public:
     bool pad(PadKey k, int64_t now);
     Act event(const Event& e, int64_t now);
     const QpTile* focused() const { return focus_ >= 0 && focus_ < (int)tiles_v_.size() ? &tiles_v_[focus_] : nullptr; }
+    const QpTile* tile(int i) const { return i >= 0 && i < (int)tiles_v_.size() ? &tiles_v_[i] : nullptr; }
     int focus() const { return focus_; }
     int tile_at(fx x, fx y) const { return hit(x, y); }
     int count() const { return (int)tiles_v_.size(); }

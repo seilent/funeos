@@ -20224,7 +20224,7 @@ void App::frame_at(int64_t now, Presenter& p)
         }
         return;
     }
-    toast_.set_nav(nav_here());
+    toast_.set_nav(nav_here() && !mini_);
     toast_.set_place(toast_place(now), now);
     if (qp_stale() && over_ == Over::None && !pan_moving_ && !pan_drag_ && (phase_ != Phase::Home || !qp_.pressed()))
         rebuild_quickplay();

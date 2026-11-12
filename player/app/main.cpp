@@ -5459,6 +5459,33 @@ constexpr int kShotWaitMs = 2000;
                 app.event({Ev::KnobSelect, t}, t);
         }});
         end = at + 600 + num(1, 500);
+    } else if (kind == "albumdel") {
+        enter_hub(kAlbumPivot);
+        int at = 2600;
+        acts.push_back({at, [&app](int t) {
+            ListView& l = app.hub().pane();
+            for (int r = 0; r < l.model()->count(); r++)
+                for (int c = 0; l.slot(r).kind == Row::Grid && c < l.slot(r).ncells; c++)
+                    if (!l.slot(r).cells[c].letter && l.slot(r).cells[c].album != kNone) {
+                        l.set_focus(r, c, t, false);
+                        l.ensure_visible(t);
+                        return;
+                    }
+        }});
+        at += 800;
+        acts.push_back({at, [&](int t) { app.open_sheet(t); }});
+        bool sheet = f.size() > 2 && f[2] == "sheet";
+        acts.push_back({at + 600, [&app, sheet](int t) {
+            const std::vector<std::string>& v = app.sheet_verbs();
+            size_t n = (size_t)(std::find(v.begin(), v.end(), "delete") - v.begin());
+            if (n >= v.size())
+                return;
+            for (size_t i = 0; i < n; i++)
+                app.event({Ev::KnobCw, t}, t);
+            if (!sheet)
+                app.event({Ev::KnobSelect, t}, t);
+        }});
+        end = at + 600 + num(1, 500);
     } else if (kind == "added") {
         int at = detail(kArtistPivot, "1") + 1200;
         knob(at, 1);

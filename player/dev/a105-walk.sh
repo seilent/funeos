@@ -47,6 +47,9 @@ tdown=0
 held=""
 wdn=0
 fed=""
+VR=""
+WE=""
+LI=""
 NAPFD=""
 DONEFD=""
 wtq=""
@@ -58,7 +61,37 @@ mdmade=0
 cl0=
 cl1=
 
-say() { echo "$(cut -d' ' -f1 /proc/uptime) $*"; }
+say() {
+    case $* in
+    WALK_STOP*) VR="$VR stop" ;;
+    WALK_URGENT*) VR="$VR urgent" ;;
+    WALK_LOCKED*) VR="$VR locked" ;;
+    "WALK_GPU CHANGED"*) VR="$VR gpu" ;;
+    "WALK_PLAYLISTS CHANGED"*) VR="$VR playlists" ;;
+    "WALK_SCROBBLE CHANGED"*) VR="$VR scrobble" ;;
+    "WALK_LOG KEPT-ASIDE"*) VR="$VR kept-aside" ;;
+    WALK_LOG*MISMATCH*) VR="$VR log-mismatch" ;;
+    WALK_TOUCH*) VR="$VR touch" ;;
+    "WALK_CRASH "[1-9]*) VR="$VR crash" ;;
+    WALK_END*) WE=1 ;;
+    esac
+    echo "$(cut -d' ' -f1 /proc/uptime) $*"
+}
+
+verdict() {
+    [ -s "$W/deadman.log" ] && grep -q "WALK_DEADMAN the walk" "$W/deadman.log" && VR="$VR deadman"
+    [ "$mode" = walk ] && [ -z "$WE" ] && VR="$VR noend"
+    vu=""
+    for vw in $VR; do
+        case " $vu " in *" $vw "*) ;; *) vu="$vu $vw" ;; esac
+    done
+    if [ -z "$vu" ]; then
+        vline="WALK_VERDICT clean"
+    else
+        vline="WALK_VERDICT STOPRULE${vu}"
+    fi
+    say "$vline"
+}
 
 nap() {
     if [ -z "$NAPFD" ]; then
@@ -556,6 +589,14 @@ restore() {
     [ -e "$S/applied" ] || logs_back || ok=0
     walk_flags
     gpu_back || ok=0
+    case $RT in
+    kill | sim)
+        if [ -e "$S/gpu.before" ]; then
+            gpu_state > "$S/gpu.after"
+            cmp -s "$S/gpu.before" "$S/gpu.after" || say "WALK_GPU CHANGED after the restore: before $(tr '\n' ';' < "$S/gpu.before") after $(tr '\n' ';' < "$S/gpu.after")"
+        fi
+        ;;
+    esac
     volume0 || ok=0
     start_player || ok=0
     if [ $ok = 1 ] && [ -e "$S/applied" ]; then
@@ -583,7 +624,10 @@ changes() {
     if cmp -s "$S/gpu.before" "$S/gpu.after"; then
         say "WALK_GPU unchanged: $(tr '\n' ';' < "$S/gpu.after")"
     else
-        say "WALK_GPU CHANGED: before $(tr '\n' ';' < "$S/gpu.before") after $(tr '\n' ';' < "$S/gpu.after")"
+        case $RT in
+        kill | sim) say "WALK_GPU moved by the $RT route: before $(tr '\n' ';' < "$S/gpu.before") after $(tr '\n' ';' < "$S/gpu.after"), checked again after the restore" ;;
+        *) say "WALK_GPU CHANGED: before $(tr '\n' ';' < "$S/gpu.before") after $(tr '\n' ';' < "$S/gpu.after")" ;;
+        esac
     fi
     if [ -e "$S/logs.aside" ]; then
         for f in $LOGS; do
@@ -703,6 +747,7 @@ fin() {
     fds=0
     hold_lock=0
     if [ $own = 1 ]; then
+        [ "$mode" = walk ] && [ -d "$R" ] && frames "" "$R/zz-end.log" > /dev/null
         crash_new
         changes
         if [ -n "$I0" ] && [ "$(irq)" != "$I0" ] && [ $tripped = 0 ]; then
@@ -720,7 +765,7 @@ fin() {
                     wait_quiet
                 fi
             fi
-            restore || hold_lock=1
+            restore || { hold_lock=1; VR="$VR restore"; }
             [ $mdmade = 1 ] && rm -rf "${T:?}/motiondump"
         elif [ $keep = 1 ]; then
             hold_lock=1
@@ -732,8 +777,9 @@ fin() {
         fi
     fi
     [ -n "$ka" ] && say "WALK_LOG KEPT-ASIDE the cut walk's saved play logs are in $ka, the logs in $D were left as they are"
+    verdict
     echo WALKDONE
-    [ -n "$DONEFD" ] && echo WALKDONE >&8
+    [ -n "$DONEFD" ] && { echo "$vline" >&8; echo WALKDONE >&8; }
     return 0
 }
 
@@ -904,17 +950,26 @@ key() {
 }
 
 frames() {
+    fl=${2:-$R/.slice}
+    set -- "$1" $(ls -i "$G" 2> /dev/null)
+    gi=$2
     sz=$(wc -c < "$G" 2> /dev/null || echo 0)
-    if [ "$sz" -ge "$L" ]; then
-        tail -c +$((L + 1)) "$G"
+    set -- "$1" $(ls -i "$G" 2> /dev/null)
+    if [ "$2" != "$gi" ]; then
+        gi=$2
+        sz=$(wc -c < "$G" 2> /dev/null || echo 0)
+    fi
+    if [ "$sz" -ge "$L" ] && { [ -z "$LI" ] || [ "$gi" = "$LI" ]; }; then
+        tail -c +$((L + 1)) "$G" | head -c $((sz - L))
     else
         tail -c +$((L + 1)) "$G.1" 2> /dev/null
-        cat "$G"
-    fi > "$R/.slice"
-    grep -a "funeos: frames " "$R/.slice"
-    [ -n "$1" ] && grep -aE "funeos: prof(-frame)? " "$R/.slice" > "$1"
-    rm -f "${R:?}/.slice"
+        head -c "$sz" "$G"
+    fi > "$fl"
+    grep -a "funeos: frames " "$fl"
+    [ -n "$1" ] && grep -aE "funeos: prof(-frame)? " "$fl" > "$1"
+    [ "$fl" = "$R/.slice" ] && rm -f "${R:?}/.slice"
     L=$sz
+    LI=$gi
 }
 
 cpusnap() {
@@ -981,7 +1036,7 @@ shot() {
     stnow
     [ "$keepfb" = 1 ] && cp "$T/funeos.fb" "$R/$k-$name.fb" 2> /dev/null
     echo "$st" > "$R/$k-$name.state"
-    frames "$R/$k-$name.prof" > "$R/$k-$name.frames"
+    frames "$R/$k-$name.prof" "$R/$k-$name.log" > "$R/$k-$name.frames"
     say "STEP $k $name: $st"
     sed 's/^/  /' "$R/$k-$name.frames"
     pid_is "$name"
@@ -1913,7 +1968,6 @@ volfade_route() {
         guard
         say "WALK_VOL rep $j: 4 s after the release (volumeRestHold 2027 ms, volumeRestSlow 650 ms, volumeScrimOut 267 ms), no dump from the cover tap to here"
         shot "vol-$j" nowplaying none - on 500
-        since "$lg" > "$R/$k-vol-$j.log"
         say "WALK_VOL rep $j: $(grep -ac "funeos: frames " "$R/$k-vol-$j.log") frames lines, $(grep -ac "prof-frame" "$R/$k-vol-$j.log") prof-frame lines in $R/$k-vol-$j.log"
         played "vol-$j"
         pcm_closed
@@ -2477,6 +2531,7 @@ hold_ok watch
 say "WALK_WATCH 60 s of the touch IRQ before any change"
 quiet 60 || { say "WALK_STOP the touch IRQ moved in the 60 s watch, someone is on the unit"; exit 5; }
 pending
+rm -f "${W:?}/deadman.log"
 cl0=$(csize "$D/crash.log")
 cl1=$(csize "$D/crash.log.1")
 need=400000
@@ -2599,6 +2654,8 @@ if [ -n "$B" ]; then
     case $X in */dev/funeos) ;; *) say "WALK_STOP WALK_BIN installed but funeos runs $X"; exit 5 ;; esac
 fi
 L=$(wc -c < "$G" 2> /dev/null || echo 0)
+set -- $(ls -i "$G" 2> /dev/null)
+LI=${1:-}
 quiet 15 || { tripped=1; say "WALK_STOP the touch IRQ moved in the 15 s after the start, someone is on the unit"; exit 3; }
 hold_ok start
 I0=$(irq)

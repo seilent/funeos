@@ -367,6 +367,9 @@ void ArtistPage::leave(int64_t now)
 
 void ArtistPage::pivot_prepare(int64_t now)
 {
+    if (scratch_.px && !motion_.active(now))
+        for (Press& pr : press_)
+            pr.reset();
     if (scratch_.px && !motion_.active(now) && !motion_.prepared(pane_stamp())) {
         pane().cut_rings(now);
         leave(now);
@@ -623,6 +626,74 @@ void ArtistPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
     for (int i = 0; i < 3; i++)
         draw_ring(c, kRingGlyphs[i], px(kRingX[i]) + ring / 2, px(tok::detailRingTop) + ring / 2, ring,
                   on_rings_ && ring_ == i && !hide_focus, press_[i].look(now));
+}
+
+void ArtistPage::block_rings(Canvas& c, int dy, bool focused)
+{
+    Scope scope(Fit::Std, "artist.block");
+    int ring = px(tok::detailBlockRing);
+    for (int i = 0; i < 3; i++)
+        draw_ring(c, kRingGlyphs[i], px(kRingX[i]) + ring / 2, px(tok::detailRingTop) + ring / 2 + dy, ring,
+                  focused && ring_ == i);
+}
+
+Rect ArtistPage::ring_band() const
+{
+    Scope scope(Fit::Std, "artist.block");
+    int top = px(tok::detailRingTop);
+    return Rect{0, top, kPortraitW, top + px(tok::detailBlockRing) + 2};
+}
+
+int ArtistPage::block_bands(Rect* out, int cap) const
+{
+    int n = 0;
+    auto put = [&](Rect r) {
+        r = r.intersect(kScreen);
+        if (n < cap && !r.empty())
+            out[n++] = r;
+    };
+    int np = role::detailName.style().px, nb = px(tok::detailNameBaseline);
+    put(Rect{0, nb - fonts_.ascent(np) - 1, kPortraitW, nb + fonts_.descent(np) + 1});
+    put(ring_band());
+    Scope scope(Fit::Std, "artist.block");
+    int lp = kept_text(role::detailLabel).style().px, lb = px(tok::detailLabelBaseline);
+    put(Rect{0, lb - fonts_.ascent(lp) - 1, kPortraitW, lb + fonts_.descent(lp) + 1});
+    return n;
+}
+
+bool ArtistPage::block_draw(Canvas& c, bool focused)
+{
+    Rect keep = c.clip();
+    if (focused) {
+        Rect rb = ring_band(), r{0, 0, kPortraitW, rb.y1 - rb.y0};
+        c.set_clip(r.intersect(keep));
+        c.fill(r, tok::color_bg);
+        bool ok = draw_name(c, -rb.y0);
+        block_rings(c, -rb.y0, true);
+        c.set_clip(keep);
+        return ok;
+    }
+    Rect bs[3];
+    int n = block_bands(bs, 3);
+    bool ok = true;
+    for (int i = 0; i < n; i++) {
+        c.set_clip(bs[i].intersect(keep));
+        c.fill(bs[i], tok::color_bg);
+        ok = draw_name(c, 0) && ok;
+        block_rings(c, 0, false);
+        Scope scope(Fit::Std, "artist.block");
+        ok = fonts_.draw(c, kept_text(role::detailLabel).style(), "in collection", to64(tok::hubEdge),
+                         px(tok::detailLabelBaseline), kWhite, alpha256(role::detailLabel.alpha)) &&
+             ok;
+    }
+    c.set_clip(keep);
+    return ok;
+}
+
+uint64_t ArtistPage::block_version() const
+{
+    std::string name = snap_ && artist_ < snap_->artists() ? snap_->str(snap_->artist(artist_).name) : "";
+    return stamp_text(stamp_mix({(uint64_t)size_large(), (uint64_t)ui_scheme()}), name);
 }
 
 Rect ArtistPage::draw_press(Canvas& c, int64_t now)

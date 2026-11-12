@@ -1146,6 +1146,62 @@ void SvcPage::draw_rings(Canvas& c, bool hide_focus)
                   on_rings_ && ring_ == i && !hide_focus);
 }
 
+void SvcPage::block_rings(Canvas& c, int dy, bool focused)
+{
+    Scope scope(Fit::Std, "svc.block");
+    int ring = px(tok::detailBlockRing);
+    for (int i = 0; i < 3; i++)
+        draw_ring(c, kRingGlyphs[i], px(kRingX[i]) + ring / 2, px(tok::detailRingTop) + ring / 2 + dy, ring,
+                  focused && ring_ == i);
+}
+
+Rect SvcPage::ring_band() const
+{
+    Scope scope(Fit::Std, "svc.block");
+    int top = px(tok::detailRingTop);
+    return Rect{0, top, kPortraitW, top + px(tok::detailBlockRing) + 2};
+}
+
+int SvcPage::block_bands(Rect* out, int cap) const
+{
+    if (mode_ != Mode::Artist || cap < 2)
+        return 0;
+    int np = role::detailName.style().px, nb = px(tok::detailNameBaseline);
+    out[0] = Rect{0, nb - fonts_.ascent(np) - 1, kPortraitW, nb + fonts_.descent(np) + 1}.intersect(kScreen);
+    out[1] = ring_band();
+    return 2;
+}
+
+bool SvcPage::block_draw(Canvas& c, bool focused)
+{
+    Rect keep = c.clip();
+    if (focused) {
+        Rect rb = ring_band(), r{0, 0, kPortraitW, rb.y1 - rb.y0};
+        c.set_clip(r.intersect(keep));
+        c.ground(r, tok::color_bg);
+        bool ok = draw_name(c, -rb.y0);
+        block_rings(c, -rb.y0, true);
+        c.set_clip(keep);
+        return ok;
+    }
+    Rect bs[2];
+    int n = block_bands(bs, 2);
+    bool ok = true;
+    for (int i = 0; i < n; i++) {
+        c.set_clip(bs[i].intersect(keep));
+        c.ground(bs[i], tok::color_bg);
+        ok = draw_name(c, 0) && ok;
+        block_rings(c, 0, false);
+    }
+    c.set_clip(keep);
+    return ok;
+}
+
+uint64_t SvcPage::block_version() const
+{
+    return stamp_text(stamp_mix({(uint64_t)mode_, (uint64_t)size_large(), (uint64_t)ui_scheme()}), title_);
+}
+
 bool SvcPage::draw_name(Canvas& c, int dy)
 {
     if (mode_ != Mode::Artist)

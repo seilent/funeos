@@ -211,10 +211,10 @@ template <size_t N> constexpr bool op_ids_apart(const OpFamily (&fs)[N])
 static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps),
               "the op id blocks of one frame do not overlap and each fits the op cap");
 
-enum class LayerBlock : uint8_t { Home, HomeItems, Move, Overlay, Hud, Band, Adjust, Saver, Tail, Count };
+enum class LayerBlock : uint8_t { Home, HomeItems, Move, Overlay, Hud, Band, Adjust, Saver, Tail, Pivot, Count };
 
 inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16}, {128, 32},
-                                                            {160, 2},  {164, 16}, {192, 80}, {80, 16}};
+                                                            {160, 2},  {164, 16}, {192, 80}, {80, 16}, {96, 16}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -233,6 +233,8 @@ static_assert(layer_ids_apart() && kLayerIds[0].first > 0, "the layer id blocks 
 static_assert(layer_in(LayerBlock::Tail, kTailToast) && layer_in(LayerBlock::Tail, kTailToastGlow) &&
                   layer_in(LayerBlock::Tail, kTailProbe),
               "the painted tail layers sit in the Tail block");
+static_assert(layer_in(LayerBlock::Pivot, kPivHead) && layer_in(LayerBlock::Pivot, kPivGround),
+              "the pivot switch layers sit in the Pivot block");
 static_assert(layer_ids(LayerBlock::Hud).first == op_ids(OpFamily::Hud).first &&
                   layer_ids(LayerBlock::Hud).count == op_ids(OpFamily::Hud).count,
               "the HUD layers are the HUD op ids");
@@ -933,6 +935,9 @@ public:
     bool shot_app_layer(uint16_t id, LayerRef& r) const { return AppSrc(*this, home_src_).layer(id, r); }
 #endif
     uint16_t shot_pane_id(bool arrive) const { return pane_id(arrive); }
+    int shot_block_need(PageId id, int k);
+    uint32_t shot_block_writes() const { return blk_writes_; }
+    void shot_block_owe(int n) { shot_block_owe_ = n; }
     const auto& shot_move_ctx() const { return mv_; }
     uint64_t shot_frame_seq() const { return frame_seq_; }
     void shot_pan_qp_at(int64_t at, bool presses);
@@ -1203,6 +1208,7 @@ public:
     const Toast::Look& shot_toast_look() const { return toast_look_; }
     int shot_move_role(uint16_t id) const { return move_role(id); }
     const GpuLayer* shot_twin(uint16_t id) { return twins_.twin(id); }
+    bool shot_pivot_cpu(const Frame& f, Canvas& c);
     int shot_strip_flat() const { return gpu_mv_[gl::Strip0 - gl::MvB0].flat; }
     bool shot_np_twin_owed() const { return np_twin_owed_; }
     int64_t shot_ahead_left() const { return gpu_rest_tick_ - backend_.ahead_used(); }
@@ -2773,10 +2779,32 @@ private:
             return false;
         }
     }
+    template <class F> bool with_block(PageId id, F&& f)
+    {
+        if (id == PageId::Artist)
+            f(artist_);
+        else if (id == PageId::SvcArtist)
+            f(svc_artist_);
+        else
+            return false;
+        return true;
+    }
     void pivot_tap_down(const Event& e, int64_t now);
     void pivot_follow(const Event& e, int64_t now);
     void pivot_lift(int64_t now);
     void pivot_book(PageId id, int64_t now);
+    struct PaneSeen {
+        PageId page = PageId::Np;
+        uint32_t in = 0, out = 0, run = 0;
+        const void* in_px = nullptr;
+        const void* out_px = nullptr;
+    };
+    LayerBuf* pane_buf(const void* px);
+    void pane_bump(LayerBuf& b);
+    void pane_check(PageId id);
+    bool pivot_frame(int64_t now, Presenter& p, Rect& d);
+    void pivot_ops(Frame& f, PageId id, int64_t now);
+    int strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row);
     void home_pan(int d, int64_t now);
     void key_pan(bool front, int64_t now);
     void np_skip(const Event& e, int64_t now);
@@ -3302,8 +3330,8 @@ private:
         PrepStamp opened, stamp;
     };
     PressOpen press_;
-    uint32_t layer0_gen_ = 0, pivot_gen_ = 0, content_gen_ = 0, tail_gen_ = 0;
-    bool movecheck_ = false, pivot_out_ = false, warptally_ = false;
+    uint32_t layer0_gen_ = 0, content_gen_ = 0, tail_gen_ = 0;
+    bool movecheck_ = false, warptally_ = false;
     uint32_t np_art_rows_ = 0, leave_cols_miss_ = 0;
     int np_setup_ = 0;
     Rect np_marked_;
@@ -3604,6 +3632,28 @@ private:
         fx lit = -1;
     };
     ToastSrc toast_src_;
+    struct PivotSrc : FrameSources {
+        App* app = nullptr;
+        bool layer(uint16_t id, LayerRef& r) const override;
+        bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
+        bool extent(uint16_t id, PaintedExt& e) const override;
+        Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
+    };
+    struct PivStrip {
+        uint64_t key = 0;
+        PageId page = PageId::Hub;
+        int layout = -1, travel = 0, row = 0;
+        uint32_t ver = 0, used = 0;
+        int h = 1;
+    };
+    PivotSrc pivot_src_;
+    PivStrip piv_strip_[4];
+    uint32_t piv_ver_ = 0, piv_use_ = 0, pivot_in_gen_ = 0, piv_head_ver_ = 0;
+    uint64_t piv_head_key_ = 0;
+    PaneSeen piv_seen_;
+    Thumb piv_thumb_;
+    PageId piv_page_ = PageId::Hub;
+    bool piv_flat_ = false;
     Toast::Look toast_look_;
     ToastKey toast_key_;
     uint32_t toast_ver_ = 0, toast_glow_ver_ = 0, toast_gen_ = 0;

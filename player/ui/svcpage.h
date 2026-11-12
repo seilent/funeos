@@ -146,6 +146,12 @@ public:
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;
     bool draw_name(Canvas& c, int dy);
+    int block_bands(Rect* out, int cap) const;
+    Rect ring_band() const;
+    bool block_draw(Canvas& c, bool focused);
+    uint64_t block_version() const;
+    uint64_t focus_version() const { return stamp_mix({block_version(), (uint64_t)ring_}); }
+    bool block_focus_moves() const { return pivots() > 1 && rows_[1 - pivot_].count() == 0; }
     Act event(const Event& e, int64_t now) override;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     void set_bottom(fx b) override;
@@ -185,6 +191,7 @@ private:
     void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now);
     void draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64_t now, bool focused, fx frame, fx ring_a);
     void draw_rings(Canvas& c, bool hide_focus);
+    void block_rings(Canvas& c, int dy, bool focused);
     void draw_rows(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
     void pivot_band(int64_t now);

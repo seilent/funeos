@@ -13,6 +13,8 @@ static_assert(board::kBackend == board::BackendKind::Cpu, "a board without FD_GL
 #endif
 
 constexpr uint16_t kTailToast = 80, kTailToastGlow = 81, kTailGroupProbe = 94, kTailProbe = 95;
+constexpr uint16_t kPivHead = 96, kPivStripA = 97, kPivStripB = 98, kPivPaneC = 99, kPivPaneL = 100, kPivTwin = 101,
+                   kPivStripC = 102, kPivStripD = 103, kPivHeadArrive = 104, kPivGround = 105;
 
 enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 

@@ -336,6 +336,16 @@ public:
     }
     bool album_art_rect(int row, Rect& r) const;
     bool draw_name(Canvas& c, int dy);
+    int block_bands(Rect* out, int cap) const;
+    Rect ring_band() const;
+    bool block_draw(Canvas& c, bool focused);
+    uint64_t block_version() const;
+    uint64_t focus_version() const { return stamp_mix({block_version(), (uint64_t)ring_}); }
+    bool block_focus_moves() const
+    {
+        const ListModel* m = panes_[1 - pivot_].model();
+        return !m || m->count() == 0;
+    }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
@@ -346,6 +356,7 @@ protected:
 private:
     void load(uint32_t artist);
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
+    void block_rings(Canvas& c, int dy, bool focused);
     void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank, fx frame,
                         fx ring_a, uint32_t hidden);
     Act activate();

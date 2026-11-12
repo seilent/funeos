@@ -405,6 +405,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     saver_src_.app = this;
     over_src_.app = this;
     toast_src_.app = this;
+    pivot_src_.app = this;
 #ifndef FD_ROT
     home_src_.app = this;
 #endif
@@ -3427,6 +3428,11 @@ int App::rest_keys(uint16_t* keys, int cap, Phase ph) const
     if (ph == Phase::Page) {
         for (int k : {gl::MvB0, gl::HeadL, gl::PivL})
             add(k);
+        App& a = const_cast<App&>(*this);
+        if (!stack_.empty() && (a.block_need(top(), 0) || a.block_need(top(), 1))) {
+            add(gl::PaneA);
+            add(gl::MvB1);
+        }
     } else if (ph == Phase::Np) {
         add(gl::Np);
         add(stack_.size() > 1 ? gl::Under : gl::MvB0);
@@ -18320,6 +18326,7 @@ void App::tick_at(int64_t now)
         take_bt(bt_, now);
     fonts_.set_copy_hold(copy_hold());
     warm_tick(now);
+    block_rest(now);
     hold_tick(now);
     svc_fav_tick();
     warm_pass(warm_now_, false);
@@ -20126,6 +20133,7 @@ void App::pulldown_act(int item, int64_t now)
             return;
         }
         usb_dac_page_.switch_pivot(UsbDacPage::Settings, now);
+        pane_check(PageId::UsbDac);
         pd_value_ = SettingsPage::Key::Gain;
         return;
     }
@@ -21440,6 +21448,12 @@ bool App::home_source(const Op& o, uint16_t layer, GlSrc& s) const
 }
 
 #ifndef FD_ALSA
+bool App::shot_pivot_cpu(const Frame& f, Canvas& c)
+{
+    FrameScratch sc;
+    return frame_draw(f, c, AppSrc(*this, pivot_src_), sc);
+}
+
 bool App::shot_twin_rest() const
 {
     const GpuLayer& l = gpu_mv_[0];
@@ -28415,6 +28429,8 @@ Rect App::draw_page(int64_t now, Presenter& p)
 #endif
     gpu_cpu_tick();
     page_owe_.clear();
+    if (Rect pd; pivot_frame(now, p, pd))
+        return pd;
     int part = press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress;
     bool press = false;
     Rect pr;
@@ -29611,6 +29627,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     (void)motion;
 #endif
     period_ns_ = std::max<int64_t>(1, (int64_t)p.period_us()) * 1000;
+    PivotMotion::set_period(period_ns_);
     int64_t f0 = prof::mono_ns();
     if (!step_on_) {
         int64_t t = step_last_ < 0 ? now : step_time(now);
@@ -30434,6 +30451,7 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now)
     }
     if (drag)
         with_pivot_page(id, [&](auto& pg) { pg.pivot_release(now); });
+    pane_check(id);
     return true;
 }
 
@@ -30441,8 +30459,10 @@ void App::pivot_tap_down(const Event& e, int64_t now)
 {
     const Chrome* ch = page_chrome(top());
     int pv = ch ? ch->pivot_hit(e.x, e.y) : -1;
-    if (pv >= 0 && pv != ch->active())
+    if (pv >= 0 && pv != ch->active()) {
         with_pivot_page(top(), [&](auto& pg) { pg.pivot_prepare(now); });
+        pane_check(top());
+    }
 }
 
 void App::pivot_follow(const Event& e, int64_t now)
@@ -30459,6 +30479,7 @@ void App::pivot_follow(const Event& e, int64_t now)
     pdrag_ = true;
     pdrag_id_ = top();
     with_pivot_page(pdrag_id_, [&](auto& pg) { pg.pivot_drag(back ? 0 : dx, now); });
+    pane_check(pdrag_id_);
 }
 
 void App::pivot_lift(int64_t now)
@@ -30476,6 +30497,51 @@ void App::pivot_lift(int64_t now)
     });
 }
 
+App::LayerBuf* App::pane_buf(const void* px)
+{
+    if (px == layer_[0].surface().px)
+        return &layer_[0];
+    if (px == content_.surface().px)
+        return &content_;
+#ifdef FD_BOARD_A105
+    if (px == leave_twin_.surface().px)
+        return &leave_twin_;
+#endif
+    return nullptr;
+}
+
+void App::pane_bump(LayerBuf& b)
+{
+    buf_gen(b)++;
+#ifdef FD_BOARD_A105
+    if (&b == &content_) {
+        content_ver_++;
+        content_rows_ = 0;
+    }
+#endif
+}
+
+void App::pane_check(PageId id)
+{
+    PaneSeen now;
+    if (!with_pivot_page(id, [&](auto& pg) {
+            const PivotMotion& m = pg.pivot_motion();
+            now = {id, m.in_ser(), m.out_ser(), m.run(), m.in().px, m.out().px};
+        }))
+        return;
+    PaneSeen was = std::exchange(piv_seen_, now);
+    if (was.page != id || was.in_px != now.in_px || was.out_px != now.out_px)
+        return;
+    LayerBuf* in = pane_buf(now.in_px);
+    if (now.out != was.out && now.out_px != now.in_px)
+        if (LayerBuf* out = pane_buf(now.out_px))
+            pane_bump(*out);
+    if (now.in != was.in && in)
+        pane_bump(*in);
+    if (in && (now.in != was.in || now.run != was.run))
+        pivot_in_gen_ = buf_gen(*in);
+}
+
 void App::pivot_book(PageId id, int64_t now)
 {
     bool t5 = false, moving = false;
@@ -30485,27 +30551,227 @@ void App::pivot_book(PageId id, int64_t now)
         if (!m.switching(now))
             return;
         t5 = true;
-        if (pivot_gen_ != layer0_gen_)
+        LayerBuf* b = pane_buf(m.in().px);
+        if (b && piv_seen_.page == id && piv_seen_.run == m.run() && buf_gen(*b) != pivot_in_gen_)
             m.restage();
     });
-    const Chrome* ch = id == PageId::Np ? nullptr : chrome_of(id);
-    if (t5 || (ch && ch->moving(now))) {
-        layer0_gen_++;
+    pane_check(id);
 #ifdef FD_BOARD_A105
+    const Chrome* ch = id == PageId::Np ? nullptr : chrome_of(id);
+    if (t5 || (ch && ch->moving(now)))
         chrome_gen_++;
+#else
+    (void)t5;
 #endif
-    }
-    if (t5) {
-        pivot_gen_ = layer0_gen_;
-        pivot_out_ = true;
-    } else if (std::exchange(pivot_out_, false)) {
-        content_gen_++;
-    }
     if (moving) {
         const FrameScratch& sc = backend_.scratch();
         size_t used = table_bytes(sc);
         PivotMotion::set_extent_room(sc.table_cap > used ? sc.table_cap - used : 0);
     }
+}
+
+bool App::PivotSrc::layer(uint16_t id, LayerRef& r) const
+{
+    LayerBuf* b = id == kPivPaneL ? &app->layer_[0] : id == kPivPaneC ? &app->content_ : nullptr;
+#ifdef FD_BOARD_A105
+    if (id == kPivTwin)
+        b = &app->leave_twin_;
+#endif
+    if (!b)
+        return false;
+    r.s = b->surface();
+    r.key = tok::color_bg;
+    r.fmt = LayerFmt::Opaque;
+    r.keyed = false;
+    r.gen = app->buf_gen(*b);
+    return true;
+}
+
+bool App::PivotSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
+{
+    if (id != kPivGround)
+        return false;
+    rgb = app->piv_flat_ ? tok::color_bg : blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(row));
+    a = 256;
+    return true;
+}
+
+int piv_slot(uint16_t id)
+{
+    return id == kPivStripA ? 0 : id == kPivStripB ? 1 : id == kPivStripC ? 2 : id == kPivStripD ? 3 : -1;
+}
+
+constexpr uint16_t kPivStrips[4] = {kPivStripA, kPivStripB, kPivStripC, kPivStripD};
+
+bool App::PivotSrc::extent(uint16_t id, PaintedExt& e) const
+{
+    if (id == kPivHead) {
+        e.r = Chrome::header_band();
+        e.version = app->piv_head_ver_;
+    } else {
+        int k = piv_slot(id);
+        if (k < 0 || app->piv_strip_[k].layout < 0)
+            return false;
+        e.r = Rect{0, 0, Chrome::kStripW, app->piv_strip_[k].h};
+        e.version = app->piv_strip_[k].ver;
+    }
+    e.gen = 0;
+    e.overlap = false;
+    return true;
+}
+
+Painted App::PivotSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
+{
+    if (id == kPivHead) {
+        const Chrome* ch = app->chrome_of(app->piv_page_);
+        if (!ch || v != app->piv_head_ver_)
+            return Painted::Gone;
+        return ch->paint_header(c, app->fonts_, ox, oy, a) ? Painted::Done : Painted::Owed;
+    }
+    int k = piv_slot(id);
+    if (k < 0)
+        return Painted::Gone;
+    const PivStrip& s = app->piv_strip_[k];
+    const Chrome* ch = s.layout >= 0 ? app->chrome_of(s.page) : nullptr;
+    if (!ch || v != s.ver)
+        return Painted::Gone;
+    return ch->paint_strip(c, app->fonts_, s.layout, s.travel, s.row, ox, oy, a) ? Painted::Done : Painted::Owed;
+}
+
+int App::strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row)
+{
+    uint64_t key = stamp_mix({(uint64_t)id, ch.strip_stamp(layout, travel), (uint64_t)row, (uint64_t)size_large(),
+                              (uint64_t)accent(ui_scheme())});
+    int pick = 0;
+    for (int k = 0; k < 4; k++) {
+        PivStrip& s = piv_strip_[k];
+        if (s.layout >= 0 && s.key == key) {
+            s.used = ++piv_use_;
+            return k;
+        }
+        if (s.used < piv_strip_[pick].used)
+            pick = k;
+    }
+    PivStrip& s = piv_strip_[pick];
+    const Chrome* was = s.layout >= 0 ? chrome_of(s.page) : nullptr;
+    if (was && s.page == id && s.layout == was->active())
+        log_info("funeos: pivot strip %u evicts %d %d %d for %d %d %d\n", (unsigned)kPivStrips[pick], (int)s.page,
+                 s.layout, s.row, (int)id, layout, row);
+    StripLabel ls[Chrome::kMaxLabels];
+    int n = ch.strip_labels(layout, travel, ls, Chrome::kMaxLabels), h = 1;
+    for (int i = 0; i < n; i++)
+        if (ls[i].row == row)
+            h = std::max(h, ls[i].strip.y1);
+    s = PivStrip{key, id, layout, travel, row, ++piv_ver_, ++piv_use_, h};
+    return pick;
+}
+
+void App::pivot_ops(Frame& f, PageId id, int64_t now)
+{
+    f.reset(tok::color_bg, "t5", (int)phase_, (int)over_, kFrameFull);
+    if (Op* o = f.add(OpKind::Strip, 1)) {
+        o->layer = kPivGround;
+        o->src = kScreen;
+        o->a = 256;
+    }
+    Chrome* ch = chrome_of(id);
+    uint16_t in = 0;
+    with_pivot_page(id, [&](auto& pg) {
+        const PivotMotion& m = pg.pivot_motion();
+        f.run = m.run();
+        const void* px = m.shown(now).px;
+        uint16_t layer = px == layer_[0].surface().px ? kPivPaneL : px == content_.surface().px ? kPivPaneC : kPivTwin;
+        int dx = m.dx(now), a = alpha256(m.alpha(now));
+        Rect rs[PivotMotion::kRows];
+        int n = pg.pivot_rows(now, rs, PivotMotion::kRows);
+        for (int i = 0; i < n && a > 0; i++) {
+            if (rs[i].empty())
+                continue;
+            if (Op* o = f.add(OpKind::Quad, (uint16_t)(16 + i))) {
+                o->layer = layer;
+                o->src = Rect{rs[i].x0 - dx, rs[i].y0, rs[i].x1 - dx, rs[i].y1};
+                o->clip = rs[i];
+                o->xf = Xform::at(fx_int(dx), 0);
+                o->a = a;
+                o->blend = a >= 256 ? Blend::Copy : Blend::Over;
+                o->sample = Sample::Nearest;
+            }
+        }
+    });
+    if (piv_thumb_.on())
+        if (Op* o = f.add(OpKind::Fill, 2)) {
+            o->src = piv_thumb_.r;
+            o->rgb = kWhite;
+            o->a = alpha256(piv_thumb_.a);
+        }
+    block_ops(f, id, in);
+    if (!ch)
+        return;
+    if (Op* o = f.add(OpKind::Quad, 3)) {
+        o->layer = kPivHead;
+        o->version = piv_head_ver_;
+        o->src = Chrome::header_band();
+        o->a = alpha256(ch->header_look(now));
+    }
+    int layout = ch->active(), travel = ch->moving(now) ? ch->travel(ch->from_active(), layout) : 0;
+    int shift = ch->strip_shift(now);
+    StripLabel ls[Chrome::kMaxLabels];
+    int n = ch->strip_labels(layout, travel, ls, Chrome::kMaxLabels);
+    for (int i = 0; i < n; i++) {
+        const StripLabel& l = ls[i];
+        int k = strip_slot(id, *ch, layout, travel, l.row);
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(90 + i))) {
+            o->layer = kPivStrips[k];
+            o->version = piv_strip_[k].ver;
+            o->src = l.strip;
+            o->xf = Xform::at(fx_int(l.screen.x0 - l.strip.x0 + shift), fx_int(l.screen.y0 - l.strip.y0));
+            o->a = alpha256(ch->label_alpha(l.i, now));
+        }
+    }
+    toast_ops(f, 4, 5, 6);
+}
+
+bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
+{
+    if (stack_.empty() || nav_on() || !pivot_page(top()))
+        return false;
+    PageId id = top();
+    if (id == PageId::Artist || id == PageId::SvcArtist)
+        return false;
+    bool on = false;
+    with_pivot_page(id, [&](auto& pg) { on = pg.pivot_motion().active(now); });
+    if (!on)
+        return false;
+    {
+        Scope scope(page_fit(id), "update_page");
+        pivot_book(id, now);
+        with_pivot_page(id, [&](auto& pg) {
+            pg.step(now);
+            piv_thumb_ = pg.pivot_tick(now);
+            piv_flat_ = pg.pivot_ground().kind == PaneGround::Kind::Flat;
+        });
+        pane_check(id);
+    }
+    piv_page_ = id;
+    if (const Chrome* ch = chrome_of(id)) {
+        uint64_t key = stamp_mix({(uint64_t)id, ch->header_stamp(), (uint64_t)size_large(),
+                                  (uint64_t)accent(ui_scheme())});
+        if (key != piv_head_key_) {
+            piv_head_key_ = key;
+            piv_head_ver_++;
+        }
+    }
+    Frame& f = backend_.next();
+    {
+        Scope scope(page_fit(id), "pivot_ops");
+        pivot_ops(f, id, now);
+    }
+    FrameHooks none;
+    show(f, pivot_src_, p, now, none);
+    toast_tailed_ = true;
+    leave_owe(kScreen, now);
+    leave_.shown_at = now;
+    return true;
 }
 
 bool App::pivot_key(const Event& e, int64_t now)

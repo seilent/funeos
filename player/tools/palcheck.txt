@@ -371,6 +371,8 @@ ui/svcpage.cpp|{px(tok::hubEdge), 0, kPortraitW, kPortraitH}, {}, kWhite);|1
 ui/svcpage.cpp|c.ground(kScreen, tok::color_bg);|2
 ui/svcpage.cpp|alpha256(role::npArtist.alpha), clip, {}, kWhite) &&|1
 ui/svcpage.cpp|alpha256(role::npAlbum.alpha), clip, {}, kWhite) &&|1
+ui/svcpage.cpp|c.ground(r, tok::color_bg);|1
+ui/svcpage.cpp|c.ground(bs[i], tok::color_bg);|1
 ui/svcpage.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1
 ui/svcpage.cpp|mode_ == Mode::Hub ? PaneGround::page(ui_scheme()) : PaneGround::flat(tok::color_bg));|1
 ui/usbdacpage.cpp|kWhite, alpha256(role::npArtist.alpha));|1

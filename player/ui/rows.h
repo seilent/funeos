@@ -175,6 +175,8 @@ public:
     static void set_period(int64_t ns);
     static int bands();
     uint32_t run() const { return run_; }
+    uint32_t in_ser() const { return in_ser_; }
+    uint32_t out_ser() const { return out_ser_; }
     bool split() const { return out_.px != in_.px; }
     void prepare(uint64_t stamp)
     {

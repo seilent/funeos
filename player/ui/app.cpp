@@ -847,16 +847,48 @@ bool App::menu_held(int64_t now, int watermark_a)
     return true;
 }
 
+uint64_t App::qp_terms(uint64_t h) const
+{
+    for (uint64_t v : {(uint64_t)pan_form_.qp, (uint64_t)(int64_t)pan_form_.sw, (uint64_t)prefs().size,
+                       (uint64_t)(int64_t)accent_hue(), (uint64_t)accent_off(), tiles_.gen()})
+        h = (h ^ v) * 1099511628211ull;
+    return h;
+}
+
 uint64_t App::peek_stamp(int64_t now)
 {
     uint64_t h = stamp_off_ ? 0 : qp_.stamp(now, qp_.offset());
     if (!h)
         return 0;
-    for (uint64_t v : {(uint64_t)pan_form_.qp, (uint64_t)(int64_t)pan_form_.sw, (uint64_t)prefs().size,
-                       (uint64_t)(int64_t)accent_hue(), (uint64_t)accent_off(), tiles_.gen()})
+    h = qp_terms(h);
+    return h ? h : 1;
+}
+
+uint64_t App::front_sig_rest(int64_t now)
+{
+    uint64_t h = qp_.stamp(now, qp_.offset(), false);
+    if (!h)
+        return 0;
+    Rect rr = home_ring_rect(home_off(), false);
+    h = qp_terms(h);
+    for (uint64_t v : {(uint64_t)pan_form_.menu, (uint64_t)menu_sprite_gen_, (uint64_t)(int64_t)qp_.focus(),
+                       (uint64_t)np_track(), (uint64_t)(int64_t)rr.x0, (uint64_t)(int64_t)rr.y0,
+                       (uint64_t)(int64_t)rr.x1, (uint64_t)(int64_t)rr.y1,
+                       (uint64_t)(int64_t)alpha256(peek_enter_.at(now))})
         h = (h ^ v) * 1099511628211ull;
     return h ? h : 1;
 }
+
+bool App::front_pressed(int64_t now) const
+{
+    const PressSlots& ps = qp_.presses();
+    for (const PressSlots::Slot* s : {&ps.on, &ps.back})
+        if (s->item >= 0 && (s->p.lit(now) != 0 || s->p.ring(now) != 0))
+            return true;
+    return false;
+}
+
+uint64_t App::front_sig(int64_t now) { return front_pressed(now) ? 0 : front_sig_rest(now); }
 
 uint64_t App::menu_sig(int64_t now, bool glows)
 {
@@ -2286,6 +2318,8 @@ const char* App::stale_tag(const char* why) const { return why && std::strcmp(wh
 
 bool App::shot_warm_fit() const { return (wbands_.blocked & kWarmFit) != 0; }
 
+bool App::shot_front_fit() const { return (fbands_.blocked & kWarmFit) != 0; }
+
 void App::shot_menu_render(int64_t now, int watermark_a)
 {
     fonts_.begin_frame(-1);
@@ -2317,6 +2351,13 @@ bool App::warm_bands_due(int64_t now)
         w.blocked |= kWarmThrown;
         return false;
     }
+    uint32_t b = warm_blocks(now, np, page, stage ? r.ns[r.stage - 1] : std::max(w.ns, w.band ? w.run : 0));
+    w.blocked |= b;
+    return !b;
+}
+
+uint32_t App::warm_blocks(int64_t now, bool np, bool page, int64_t cost)
+{
     uint32_t b = now < prebuild_at() ? kWarmQuiet : 0;
     if (move_.live() || pan_moving_ || (np && np_.animating(now)) || (page && !presses_rest(now)))
         b |= kWarmMotion;
@@ -2330,28 +2371,31 @@ bool App::warm_bands_due(int64_t now)
         b |= kWarmFinger;
     if (off_ || saver_.visible(now) || lock_shown_ || t16_bd_ || wake_.t0 >= 0)
         b |= kWarmSaver;
-    if (!b && !sprite_fits(stage ? r.ns[r.stage - 1] : std::max(w.ns, w.band ? w.run : 0), 0))
+    if (!b && !sprite_fits(cost, 0))
         b |= kWarmFit;
-    w.blocked |= b;
     int64_t at = b & ~(kWarmQuiet | kWarmFit) ? -1 : b & kWarmQuiet ? prebuild_at() : now + 16;
     if (at >= 0 && (sprite_wake_ < 0 || at < sprite_wake_))
         sprite_wake_ = at;
-    return !b;
+    return b;
+}
+
+static std::string warm_by(uint32_t blocked)
+{
+    static const char* const names[] = {"quiet", "due",    "motion", "lyrics", "variant",
+                                        "overlay", "finger", "saver", "fit", "thrown"};
+    std::string by;
+    for (int i = 0; i < 10; i++)
+        if (blocked >> i & 1)
+            by += std::string(" ") + names[i];
+    return by.empty() ? " none" : by;
 }
 
 void App::warm_dwell(const char* end)
 {
     WarmBands& w = wbands_;
-    if (log_info_on() && (end || w.done || (w.blocked & ~kWarmDue))) {
-        static const char* const names[] = {"quiet", "due",    "motion", "lyrics", "variant",
-                                            "overlay", "finger", "saver", "fit", "thrown"};
-        std::string by;
-        for (int i = 0; i < 10; i++)
-            if (w.blocked >> i & 1)
-                by += std::string(" ") + names[i];
+    if (log_info_on() && (end || w.done || (w.blocked & ~kWarmDue)))
         log_info("funeos: menu warm dwell %s, %d bands, band max %.2f ms, %d thrown, %d restarts, blocked%s\n",
-                 end ? end : "quiet", w.done, w.worst / 1e6, w.thrown, w.restarts, by.empty() ? " none" : by.c_str());
-    }
+                 end ? end : "quiet", w.done, w.worst / 1e6, w.thrown, w.restarts, warm_by(w.blocked).c_str());
     w.blocked = 0;
     w.done = 0;
     w.worst = 0;
@@ -2432,6 +2476,49 @@ void App::warm_bands(int64_t now)
     warm_dwell(w.stale ? "layer" : "done");
     if (w.stale)
         menu_slices(now, true);
+}
+
+bool App::front_bands_due(int64_t now)
+{
+    if constexpr (!board::kMipPan || Backend::kWarm)
+        return false;
+    FrontBands& w = fbands_;
+    if (w.dwell != last_input_) {
+        front_dwell(w.band ? "input" : nullptr);
+        w.band = 0;
+        w.throws = 0;
+        w.dwell = last_input_;
+    }
+    if (!prebuild_on_ || !front_snap_on_ || phase_ != Phase::Np || !qp_front_ || stack_.size() != 1 ||
+        stack_[0].id != PageId::Np || !prefs().quickplay || front_screen())
+        return false;
+    if (!w.band) {
+        uint64_t f = front_sig_rest(now);
+        const FrontSnap& s = front_snap_;
+        if (!f || (s.sig && s.gen == layer0_gen_ && s.sig == f)) {
+            w.blocked |= kWarmDue;
+            return false;
+        }
+    }
+    if (!w.band && w.throws >= 2) {
+        w.blocked |= kWarmThrown;
+        return false;
+    }
+    uint32_t b = warm_blocks(now, true, false, std::max(w.ns, w.band ? w.run : 0));
+    w.blocked |= b;
+    return !b;
+}
+
+void App::front_dwell(const char* end)
+{
+    FrontBands& w = fbands_;
+    if (log_info_on() && (end || w.done || (w.blocked & ~kWarmDue)))
+        log_info("funeos: front warm dwell %s, %d bands, band max %.2f ms, %d thrown, blocked%s\n",
+                 end ? end : "quiet", w.done, w.worst / 1e6, w.thrown, warm_by(w.blocked).c_str());
+    w.blocked = 0;
+    w.done = 0;
+    w.worst = 0;
+    w.thrown = 0;
 }
 
 void App::fonts_ui(int64_t now)
@@ -18478,6 +18565,8 @@ void App::tick_at(int64_t now)
             sprite_wake_ = -1;
     } else if (warm_bands_due(now))
         warm_bands(now);
+    else if (front_bands_due(now))
+        front_bands(now);
     else if (icon_due() && quiet && icon_at_ < icon_press_at_)
         icon_step();
     else if (warm_idle_due() && quiet) {
@@ -19766,6 +19855,8 @@ void App::open_now_playing(int64_t now)
         leave_.at = at;
         leave_whole(at);
     }
+    if (leave && !snap_owed_)
+        front_stamp(now, hit ? now : at);
     if (leave)
         (counted ? leave_.hits : leave_.misses)++;
     if (phase_ == Phase::Page && top() == PageId::Bt)
@@ -20331,6 +20422,59 @@ void App::leave_whole(int64_t at)
     fonts_.begin_frame(kGlyphCap);
 }
 
+void App::front_bands(int64_t now)
+{
+    FrontBands& w = fbands_;
+    if (!w.band) {
+        w.at = now;
+        w.sig = front_sig_rest(now);
+        w.gen = ++layer0_gen_;
+        w.owed = false;
+        w.run = 0;
+    }
+    int rows = (kPortraitH + kSpriteBands - 1) / kSpriteBands;
+    auto same = [&] { return layer0_gen_ == w.gen && front_sig_rest(w.at) == w.sig; };
+    fonts_.begin_frame(-1);
+    for (int n = 0; w.band < kSpriteBands && same() && sprite_fits(std::max(w.ns, w.run), n); n++, w.band++) {
+        int64_t a = prof::mono_ns();
+        bool owed = false;
+        {
+            Scope scope(Fit::Std, "home");
+            prof::Scope pl(prof::Leave);
+            DrawMarks keep(*this);
+            Owed o(fonts_, owed);
+            Rect band{0, w.band * rows, kPortraitW, std::min(kPortraitH, (w.band + 1) * rows)};
+            Canvas c = layer_canvas(layer_[0]);
+            c.set_bound(band);
+            c.set_clip(band);
+            render_front(c, w.at, false, -1, false);
+        }
+        w.owed = w.owed || owed;
+        int64_t ns = prof::mono_ns() - a;
+        w.run = std::max(w.run, ns);
+        w.worst = std::max(w.worst, ns);
+        w.done++;
+        log_info("funeos: front warm band %d %.2f ms\n", w.band, ns / 1e6);
+    }
+    fonts_.begin_frame(kGlyphCap);
+    if (w.band < kSpriteBands && same())
+        return;
+    bool all = w.band >= kSpriteBands;
+    uint64_t f = front_sig_rest(now);
+    bool kept = all && same() && f == w.sig && !w.owed && !qp_.others_moving();
+    w.band = 0;
+    w.ns = all ? w.run : std::max(w.ns, w.run);
+    if (!kept) {
+        w.throws++;
+        w.thrown++;
+        log_info("funeos: front warm thrown, %d in a row\n", w.throws);
+        return;
+    }
+    w.throws = 0;
+    front_snap_ = {layer0_gen_, f, true};
+    front_dwell("done");
+}
+
 void App::leave_play(int64_t now)
 {
     np_play_ = true;
@@ -20345,9 +20489,12 @@ void App::leave_played()
 
 void App::leave_freeze(int64_t now)
 {
-    if (!leave_.on || !leave_here() || over_ != Over::None || !leave_screen() || leave_pivoting() ||
-        leave_take(false))
+    if (!leave_.on || !leave_here() || over_ != Over::None || !leave_screen() || leave_pivoting())
         return;
+    if (leave_take(false)) {
+        front_stamp(now, now);
+        return;
+    }
     int64_t at = leave_on_screen() && leave_.shown_at >= 0 ? leave_.shown_at : now;
     bool owed = snap_owed_, hide = snap_hide_, covered = snap_covered_, chrome = snap_chrome_;
     DrawMarks keep(*this);
@@ -20364,6 +20511,8 @@ void App::leave_freeze(int64_t now)
     snap_hide_ = hide;
     snap_covered_ = covered;
     snap_chrome_ = chrome;
+    if (leave_.glyph_r.empty())
+        front_stamp(now, at);
 }
 
 void App::close_now_playing(int64_t now)
@@ -21365,6 +21514,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
             d.off = qp_.offset();
             d.menu = menu_sprite_gen_;
             d.tiles = tiles_.gen();
+            d.sig = front_sig_rest(now);
         }
         return d.drawn;
     }
@@ -22601,6 +22751,12 @@ void App::shot_home_glow(int item, int64_t now, bool pressed)
         home_items_.down(item, now);
     home_glow_.down(item, now);
 }
+
+void App::shot_page_mask(std::vector<uint8_t>& out)
+{
+    const uint8_t* m = mask_of(layer_[0]);
+    out.assign(m, m ? m + mask_size(layer_[0]) : m);
+}
 #endif
 
 void App::front_ops(Frame& f, Rect damage)
@@ -22659,6 +22815,67 @@ Rect App::front_damage(int64_t now)
                 d = d.unite(q->r.grow(1 + std::max(reach, q->border)));
     }
     return d.intersect(kScreen);
+}
+
+bool App::front_screen() const
+{
+    return po_ || boot_logo_shown() || lock_shown_ || kbd_.active() || saver_.shown() || storage_;
+}
+
+const char* App::front_snap_term(int64_t now)
+{
+    const FrontSnap& s = front_snap_;
+    if (front_screen())
+        return "screen";
+    if (!front_snap_on_)
+        return "off";
+    if (!s.sig)
+        return "none";
+    if (s.gen != layer0_gen_)
+        return "gen";
+    if (front_pressed(now))
+        return "press";
+    uint64_t f = front_sig_rest(now);
+    return !f ? "probe" : f != s.sig ? "sig" : nullptr;
+}
+
+void App::front_stamp(int64_t now, int64_t at)
+{
+    if (!stack_.empty() || !qp_front_ || !front_drawn_.ok || qp_.others_moving())
+        return;
+    uint64_t s = front_sig_rest(now);
+    if (s && s == front_drawn_.sig && (at == now || front_sig_rest(at) == s))
+        front_snap_ = {layer0_gen_, s, true};
+}
+
+void App::front_marks(int64_t now)
+{
+    pan_ring();
+    qp_.look_ahead(now, true, false);
+    qp_.presses_shown(now);
+    qp_.set_marks(false, false);
+}
+
+void App::front_snapped(int64_t at, const char* why, bool pixels)
+{
+    uint64_t s = why && pixels && front_snap_on_ && !front_screen() ? front_sig(at) : 0;
+    if (s)
+        front_snap_ = {layer0_gen_, s, false};
+    front_snap_why_ = !why ? "held" : s ? "pixels" : why;
+    front_helds_ += !why;
+    log_info("funeos: front snap %s%s%s\n", front_snap_why_, s ? " " : "", s ? why : "");
+}
+
+bool App::front_copy(Canvas& c, int64_t now, int menu_a)
+{
+    if (menu_a != alpha256(tok::motion_quickplayAlpha) || !stack_.empty() || !qp_front_ || front_snap_term(now))
+        return false;
+    Rect clip = c.clip().intersect(kScreen);
+    Surface src = layer_[0].surface(), dst = c.surface();
+    for (int y = clip.y0; y < clip.y1; y++)
+        copy_px(dst.row(y) + clip.x0, src.row(y) + clip.x0, clip.x1 - clip.x0);
+    front_marks(now);
+    return true;
 }
 
 const char* App::front_layer(Canvas& c, int64_t now, int menu_a)
@@ -22930,10 +23147,14 @@ bool App::HomeHooks::draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn
             Canvas c(p.draw_target());
             c.set_clip(drawn);
             bool layer = front_live && whole(drawn);
-            if (layer)
-                front_why = a.front_layer(c, now, m ? m->a : 0);
-            if (!layer || front_why)
-                a.render_front(c, now, false, m ? m->a : 0);
+            if (layer && m && a.front_copy(c, now, m->a)) {
+                front_why = "snap";
+            } else {
+                if (layer)
+                    front_why = a.front_layer(c, now, m ? m->a : 0);
+                if (!layer || front_why)
+                    a.render_front(c, now, false, m ? m->a : 0);
+            }
         }
         a.home_tails(f, p, drawn, now);
         return true;
@@ -28657,6 +28878,17 @@ bool App::np_slice(int64_t at, bool all)
         bool home = m.to_home;
         if (e <= 0 && !all)
             return true;
+        if (home && m.np_slice == 0 && stack_.empty() && qp_front_) {
+            const char* snap = front_snap_term(move_.t0());
+            front_snapped(move_.t0(), snap, false);
+            if (!snap) {
+                front_marks(move_.t0());
+                m.np_slice = m.np_slices;
+                m.np_whole = true;
+                move_renders_++;
+                return true;
+            }
+        }
         uint64_t key = home ? np_home_key(move_.t0()) : 0;
         bool restart = m.np_slice > 0 && key != np_t8_key_;
         if (restart) {
@@ -28713,7 +28945,9 @@ bool App::np_slice(int64_t at, bool all)
     bool rest = all || (e >= due && !wait), home = t8 && m.to_home;
     if ((gated && e < due) || (home && e < ms(tok::motion_t8OutEnd) && !all))
         return true;
-    if (t8)
+    bool front = home && stack_.empty() && qp_front_;
+    const char* snap = front ? front_snap_term(move_.t0()) : "home";
+    if (t8 && snap)
         layer0_gen_++;
     fonts_.begin_frame(-1);
 #ifdef FD_BOARD_A105
@@ -28722,7 +28956,21 @@ bool App::np_slice(int64_t at, bool all)
     int64_t r0 = prof::mono_ns();
 #endif
     if (home) {
-        render_snapshot(layer_[0].surface(), move_.t0(), false, false, false);
+        bool owed = false, deferred = false;
+        if (snap) {
+            Owed o(fonts_, owed);
+            band_begin();
+            render_snapshot(layer_[0].surface(), move_.t0(), false, false, false);
+            deferred = band_end();
+        } else {
+            front_marks(move_.t0());
+        }
+        if (deferred) {
+            m.np_glyph_r = kScreen;
+            m.np_glyph_home = true;
+        }
+        if (front)
+            front_snapped(move_.t0(), snap, !owed && !deferred);
         m.np_slice = m.np_slices;
     } else {
         int n = rest ? m.np_slices - m.np_slice : std::min(m.np_per, m.np_slices - m.np_slice);

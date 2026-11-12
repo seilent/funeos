@@ -563,6 +563,7 @@ public:
     int shot_warm_band() const { return wbands_.band; }
     int64_t shot_warm_at() const { return wbands_.at; }
     bool shot_warm_fit() const;
+    bool shot_front_fit() const;
     int shot_warm_wa() const { return wbands_.wa; }
     int shot_warm_throws() const { return wbands_.throws; }
     bool shot_menu_gen_ok() const { return menu_gen_ == layer1_gen_; }
@@ -956,6 +957,14 @@ public:
     const char* shot_home_why() const { return home_why_; }
     const char* shot_snap_why() const { return snap_why_; }
     uint32_t shot_snap_helds() const { return snap_helds_; }
+    const char* shot_front_snap() const { return front_snap_why_; }
+    uint32_t shot_front_helds() const { return front_helds_; }
+    void shot_front_snap_on(bool on) { front_snap_on_ = on; }
+    const char* shot_front_term(int64_t now) { return front_snap_term(now); }
+    int shot_front_band() const { return fbands_.band; }
+    int shot_front_throws() const { return fbands_.throws; }
+    void shot_leave_whole(int64_t now) { np_home_layer(now, layer_[0]); }
+    void shot_page_mask(std::vector<uint8_t>& out);
     void shot_snap(const Surface& dst, int64_t now, Rect band, bool held);
     void shot_home_glow(int item, int64_t now, bool pressed);
     void shot_front_keep(bool on) { front_keep_on_ = on; }
@@ -2611,6 +2620,15 @@ private:
     void front_ops(Frame& f, Rect damage);
     Rect front_damage(int64_t now);
     const char* front_layer(Canvas& c, int64_t now, int menu_a);
+    uint64_t front_sig_rest(int64_t now);
+    uint64_t front_sig(int64_t now);
+    bool front_pressed(int64_t now) const;
+    bool front_screen() const;
+    const char* front_snap_term(int64_t now);
+    void front_stamp(int64_t now, int64_t at);
+    void front_marks(int64_t now);
+    void front_snapped(int64_t at, const char* why, bool pixels);
+    bool front_copy(Canvas& c, int64_t now, int menu_a);
     void pan_prep(int64_t now, fx t);
     void pan_head(Frame& f);
     void pan_ops(Frame& f, int64_t now, fx t);
@@ -2787,9 +2805,13 @@ private:
     int menu_side_a() const;
     bool menu_warm_due() const;
     void menu_warm(int64_t now);
+    uint32_t warm_blocks(int64_t now, bool np, bool page, int64_t cost);
     bool warm_bands_due(int64_t now);
     void warm_bands(int64_t now);
     void warm_dwell(const char* end);
+    bool front_bands_due(int64_t now);
+    void front_bands(int64_t now);
+    void front_dwell(const char* end);
     void prebuild(int64_t now);
     void prebuild_menu(int64_t now);
     bool icon_due() const;
@@ -2810,6 +2832,7 @@ private:
     void pan_finish(int64_t now);
     void sprite_menu(const PanForm& f, Sprite& out);
     void sprite_peek(const Surface& s, const PanForm& f, Sprite& out);
+    uint64_t qp_terms(uint64_t h) const;
     uint64_t peek_stamp(int64_t now);
     uint64_t menu_sig(int64_t now, bool glows = true);
     bool peek_holds(int64_t now);
@@ -3092,13 +3115,20 @@ private:
     struct FrontDrawn {
         std::vector<QpRec> recs;
         Rect drawn, leave;
-        uint64_t seq = 0, tiles = 0;
+        uint64_t seq = 0, tiles = 0, sig = 0;
         pos64 off = 0;
         uint32_t layout = 0, menu = 0;
         const char* why = nullptr;
         bool ok = false;
     } front_drawn_;
-    bool front_keep_on_ = true, snap_held_on_ = true;
+    struct FrontSnap {
+        uint32_t gen = 0;
+        uint64_t sig = 0;
+        bool leave = false;
+    } front_snap_;
+    const char* front_snap_why_ = nullptr;
+    uint32_t front_helds_ = 0;
+    bool front_keep_on_ = true, snap_held_on_ = true, front_snap_on_ = true;
     const char* home_why_ = nullptr;
     const char* snap_why_ = nullptr;
     uint32_t snap_helds_ = 0;
@@ -3946,6 +3976,13 @@ private:
         bool owed = false, stale = false;
         std::vector<Rec> recs;
     } wbands_;
+    struct FrontBands {
+        int band = 0, done = 0, throws = 0, thrown = 0;
+        uint32_t gen = 0, blocked = 0;
+        uint64_t sig = 0;
+        int64_t at = -1, dwell = -1, ns = 0, run = 0, worst = 0;
+        bool owed = false;
+    } fbands_;
     uint32_t peek_runs_ = 0, menu_runs_ = 0, qp_runs_ = 0;
     uint64_t peek_tried_ = 0;
     int sprite_bands_ = -1;

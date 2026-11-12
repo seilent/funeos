@@ -464,7 +464,7 @@ CoverTile Quickplay::art_of(const QpTile& t, int side, const Image*& img, uint64
     return cover;
 }
 
-uint64_t Quickplay::stamp(int64_t now, pos64 off)
+uint64_t Quickplay::stamp(int64_t now, pos64 off, bool presses)
 {
     Scope scope(Fit::Kept, "qp");
     uint64_t h = 1469598103934665603ull;
@@ -490,7 +490,7 @@ uint64_t Quickplay::stamp(int64_t now, pos64 off)
         int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i) - off);
         if (y >= kPortraitH || y + side + b <= 0)
             continue;
-        if (press_.look(i, now) != 0 || press_.ring(i, now) != 0)
+        if (presses && (press_.look(i, now) != 0 || press_.ring(i, now) != 0))
             return 0;
         const QpTile& t = tiles_v_[i];
         for (int v : {i, x, y, side, t.section, (int)t.kind})

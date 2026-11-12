@@ -87,11 +87,12 @@ public:
         render_at(c, now, active, hide_focus, scroll_.pos(), true);
     }
     void render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses);
-    uint64_t stamp(int64_t now, pos64 off);
+    uint64_t stamp(int64_t now, pos64 off, bool presses = true);
     Rect panel() const;
     int border_reach() const;
     bool step(int64_t now);
     bool animating(int64_t now) const;
+    bool others_moving() const;
     bool scrolling() const { return scroll_.moving() || drag_; }
     bool pressed() const { return down_; }
     bool pressed_tile() const { return down_ && !drag_ && down_tile_ >= 0; }
@@ -156,6 +157,12 @@ public:
         press_.draw(press_.back.item, now);
         unmark_ = -1;
     }
+    void presses_shown(int64_t now)
+    {
+        for (int i : {press_.on.item, press_.back.item})
+            if (i >= 0 && i < (int)recs_.size() && recs_[(size_t)i].shown)
+                press_.draw(i, now);
+    }
     Rect tile_rect(int i, pos64 off) const;
     void cut_rows(std::vector<Rect>& out) const;
     void tile_center(int i, fx& x, fx& y) const
@@ -200,7 +207,6 @@ private:
     int hit(fx x, fx y) const;
     pos64 content_limit() const;
     bool focus_span(pos64& top, pos64& bottom) const;
-    bool others_moving() const;
     bool tile_moving(int64_t now) const;
     void draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, uint32_t gen, fx look, fx ring_a);
     void free_art(const char* why);

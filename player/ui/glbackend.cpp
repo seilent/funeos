@@ -350,6 +350,24 @@ bool GlBackend::held(int key, uint32_t layer, uint32_t version) const
 
 bool GlBackend::whole(int key, uint32_t layer) const { return open_ && p_->gpu_up() && table_.whole(key, layer); }
 
+bool GlBackend::layer_whole(uint16_t layer, uint32_t version) const
+{
+    if (int key = painted_key(layer)) {
+        if (key >= (int)paint_.size() || !paint_[(size_t)key].known)
+            return false;
+        return held(key, gpu_painted_id(key, paint_[(size_t)key].e.gen), version);
+    }
+    int key = twins_ ? twins_->key(layer) : 0;
+    const GpuLayer* l = key > 0 ? twins_->twin(layer) : nullptr;
+    return l && l->painted && held(key, gpu_key((uint16_t)key, *l), version);
+}
+
+void GlBackend::paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget)
+{
+    static const Frame none{};
+    paint(none, src, layers, n, budget);
+}
+
 int GlBackend::rows(int key, uint32_t layer, uint32_t version) const
 {
     return open_ && p_->gpu_up() ? table_.rows(key, layer, version) : -1;
@@ -1193,12 +1211,16 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     };
     if (run.path == GpuPath::None) {
         post = t == Try::Ok;
-        if (!post && (t == Try::Hold || t == Try::Stale) && now - run.at < kGpuBeginMs)
+        if (!post && (t == Try::Hold || t == Try::Stale) && now - run.at < kGpuBeginMs && !o.cold)
             return held();
-        paths_.begin50 += !post && (t == Try::Hold || t == Try::Stale);
+        paths_.begin50 += !post && (t == Try::Hold || t == Try::Stale) && !o.cold;
     } else if (run.path == GpuPath::Gpu) {
-        post = lowered;
-        if (!post && (t == Try::Hold || t == Try::Cap) && ++run.holds < kGpuHolds)
+        bool lead = o.lead >= 0 && (t == Try::Hold || t == Try::Stale);
+        post = lowered && !lead;
+        if (lead && now - o.lead < kGpuBeginMs)
+            return held();
+        paths_.begin50 += lead;
+        if (!post && !lead && (t == Try::Hold || t == Try::Cap) && ++run.holds < kGpuHolds)
             return held();
         if (!post) {
             run.path = GpuPath::Cpu;

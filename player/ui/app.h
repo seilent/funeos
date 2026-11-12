@@ -1156,10 +1156,19 @@ public:
     bool shot_np_twin_on() const { return np_twin_on_; }
     bool shot_twin_rest() const;
     int shot_edge_kept() const { return edge_kept_; }
+    uint32_t shot_leave_ver() const { return leave_.ver; }
     bool shot_twin_current() { return !stack_.empty() && twin_current(top(), false); }
     int shot_thumb_key() const { return stack_.empty() ? -1 : thumb_key(top()); }
     int shot_word_views();
     uint32_t shot_twin_ver() const { return leave_ver_; }
+    void shot_pivot_strips_drop(int keep = -1, bool forget = false)
+    {
+        for (int k = 0; k < 6; k++)
+            if (piv_strip_[k].layout != keep || piv_strip_[k].travel != 0) {
+                piv_strip_[k] = PivStrip{};
+                piv_strip_gen_[k] += forget;
+            }
+    }
     bool shot_home_warm() const { return warmed_on_ && warmed_gen_ == leave_gen_; }
     void shot_np_twin_flip(int x, int y) { np_twin_.surface().row(y)[x] ^= 0x010101u; }
     void shot_np_twin_moved() { np_twin_moved_ = true; }
@@ -1272,6 +1281,15 @@ public:
     };
     Motion motion(MotionId id) const;
 #endif
+    struct T5Probe {
+        uint32_t gen = 0, shown = 0;
+        int64_t commit = -1;
+        bool hold = false;
+        uint32_t run = 0;
+        PageId page = PageId::Hub;
+        int64_t at = -1;
+    };
+    const T5Probe& t5_probe() const { return t5_probe_; }
     bool menu_sprite_ready() const { return !menu_stale_ && !menu_moved_; }
     bool pan_ending(int64_t now) const
     {
@@ -2486,6 +2504,7 @@ private:
         int op_key(const Op& o) const override;
         void evicted(uint16_t key) override;
         bool bad() const override { return app->gpu_bad_; }
+        bool page_twin(int page) const override;
     };
     struct MoveHooks : HomeHooks {
         using HomeHooks::HomeHooks;
@@ -2512,6 +2531,7 @@ private:
     int rest_keys(uint16_t* keys, int cap, Phase ph) const;
     int move_role(uint16_t id) const;
     void gpu_move_bind(const Frame& f, Presenter& p);
+    void gpu_strip0();
     bool gpu_land_skip(Presenter& p);
     bool move_source(const Op& o, GlSrc& s) const;
     bool home_source(const Op& o, uint16_t layer, GlSrc& s) const;
@@ -2818,6 +2838,11 @@ private:
     void block_ops(Frame& f, PageId id, uint16_t in);
     PaneMark pane_mark(PageId id);
     void pivot_settle(PageId id, int64_t now);
+    bool pivot_scene(PageId id) const;
+    void pivot_head(PageId id);
+    void pivot_lead(PageId id, int64_t now, ShowOpts& o);
+    void pivot_seen(PageId id, int64_t now, fd::Shown s);
+    uint16_t pane_layer(const void* px);
     bool pivot_frame(int64_t now, Presenter& p, Rect& d);
     void pivot_ops(Frame& f, PageId id, int64_t now);
     int strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row);
@@ -3687,15 +3712,27 @@ private:
     GpuLayer gpu_pane_a_;
     struct PivHooks : FrameHooks {
         App& a;
+        uint16_t strip = 0, leave = 0;
         explicit PivHooks(App& app) : a(app) {}
+        int warm(uint16_t* ids, int cap) override;
+        int land(uint16_t* keys, int cap) override;
         void after(Presenter& p, int64_t& budget) override;
     };
     bool pivot_source(const Op& o, GlSrc& s) const;
     static int pivot_role(uint16_t layer);
     GpuLayer* pivot_gpu(int role);
     const GpuLayer* pivot_gpu(int role) const;
-    void pivot_bind(const Frame& f);
+    void pivot_bind(const Frame& f, uint16_t in);
+    int pivot_target(PageId id, int target);
+    void pivot_declare(PageId id, int target);
+    void pivot_rest(int64_t& budget);
+    int piv_rest_slot_ = -1;
+    bool twin_pass_ = false;
 #endif
+    int64_t piv_lead_at_ = -1, piv_lead_from_ = -1;
+    uint32_t piv_lead_run_ = 0;
+    bool piv_lead_held_ = false;
+    T5Probe t5_probe_;
     Thumb piv_thumb_;
     PageId piv_page_ = PageId::Hub;
     bool piv_flat_ = false;

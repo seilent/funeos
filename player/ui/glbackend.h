@@ -242,6 +242,7 @@ struct GlTwins {
     virtual int op_key(const Op& o) const = 0;
     virtual void evicted(uint16_t key) = 0;
     virtual bool bad() const = 0;
+    virtual bool page_twin(int) const { return false; }
 };
 
 struct GlUps {
@@ -320,6 +321,9 @@ public:
                         uint32_t* version = nullptr) const;
     bool held(int key, uint32_t layer, uint32_t version) const;
     bool whole(int key, uint32_t layer) const;
+    bool layer_whole(uint16_t layer, uint32_t version) const;
+    bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
+    void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget);
     int rows(int key, uint32_t layer, uint32_t version) const;
     bool bound(int key) const { return open_ && table_.bound(key); }
     int buf_key(uint32_t id) const;

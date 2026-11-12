@@ -44,6 +44,7 @@ public:
     void switch_to(int i, int64_t now);
     bool moving(int64_t now) const;
     void land() { at_ = -1000000; }
+    void shift(int64_t d) { at_ += d; }
     int header_w64() const { return header_w64_[(int)case_]; }
     int header_x64() const;
     void set_header_look(fx x, fx alpha)
@@ -196,6 +197,12 @@ public:
         off_ = dx;
     }
     bool dragging() const { return drag_; }
+    int64_t started() const { return at_; }
+    void shift(int64_t d)
+    {
+        if (at_ >= 0)
+            at_ += d;
+    }
     fx offset() const { return off_; }
     void begin(int64_t now, int dir, fx from = 0);
     void release(int64_t now);

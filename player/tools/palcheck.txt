@@ -87,6 +87,7 @@ ui/app.cpp|o->rgb = kWhite;|7
 ui/app.cpp|r.key = tok::color_bg;|21
 ui/app.cpp|l.v = mip_view(b.surface(), nullptr, kScreen, tok::color_bg);|1
 ui/app.cpp|rgb = app->piv_flat_ ? tok::color_bg : blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(row));|1
+ui/app.cpp|s.flat = piv_flat_ ? (int)(tok::color_bg & 0xFFFFFF) : l->flat;|1
 ui/app.cpp|l.flat = gradient_a(0) == 0 ? (int)(tok::color_bg & 0xFFFFFF) : -1;|1
 ui/app.cpp|f.reset(tok::color_bg, "t5", (int)phase_, (int)over_, kFrameFull);|1
 ui/app.cpp|np_source(now, held || now >= wake_.t0 + Saver::legs_first(), tok::color_bg);|1

@@ -9833,6 +9833,20 @@ int main(int argc, char** argv)
         const std::vector<int>& fds = in.fds();
         return std::find(fds.begin(), fds.end(), fd) != fds.end() ? prof::Input : prof::kSrcs;
     };
+    uint32_t t5_gen = 0, t5_seen = 0, t5_lo[2] = {}, t5_hi[2] = {};
+    int t5_n = 0;
+    int64_t t5_end[2] = {-1, -1};
+    auto t5_done = [&](const PanDone& d) {
+        const App::T5Probe& t = app.t5_probe();
+        for (int k = 0; k < t5_n; k++)
+            if (t5_end[k] < 0 && d.seq > t5_lo[k] && d.seq <= t5_hi[k])
+                t5_end[k] = d.end_ns;
+        if (t5_n == 2 && t5_end[0] >= 0 && t5_end[1] >= 0 && t.gen == t5_gen) {
+            log_info("funeos: t5 start commit %lld f0 +%.1f f1 +%.1f hold %d\n", (long long)t.commit,
+                     (t5_end[0] - t.commit * 1000000) / 1e6, (t5_end[1] - t.commit * 1000000) / 1e6, (int)t.hold);
+            t5_n = 3;
+        }
+    };
     prof::set_main();
     prof_on();
     while (running) {
@@ -10551,6 +10565,7 @@ int main(int argc, char** argv)
             while (p.take_done(d)) {
                 prof::pan_returned(d.end_ns);
                 st.done(d);
+                t5_done(d);
 #ifdef FD_BOARD_A105
                 motiondump_done(d);
 #endif
@@ -10647,6 +10662,23 @@ int main(int argc, char** argv)
             st.motion_begun(pm.label, pm.begin);
 #endif
             st.label(q, p.posted_seq(), ph);
+            {
+                const App::T5Probe& t = app.t5_probe();
+                if (t.gen != t5_gen) {
+                    t5_gen = t.gen;
+                    t5_seen = 0;
+                    t5_n = 0;
+                    t5_end[0] = t5_end[1] = -1;
+                }
+                if (t.shown != t5_seen) {
+                    t5_seen = t.shown;
+                    if (t5_n < 2) {
+                        t5_lo[t5_n] = q;
+                        t5_hi[t5_n] = p.posted_seq();
+                        t5_n++;
+                    }
+                }
+            }
             st.frame(ph, a, b, q, p.posted_seq(), p.pan_records(), log_info_on() ? (uint32_t)p.period_us() : 0,
                      app.np_shifts(), app.arrive_misses(), FrameRing::us_of(app.take_leave_band()), np_move);
             PaceFrame pace_f;

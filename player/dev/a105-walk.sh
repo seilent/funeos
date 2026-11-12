@@ -986,6 +986,16 @@ frames() {
     LI=$gi
 }
 
+fault() {
+    ev=$(grep -ac "funeos: pivot strip .* evicts " "$3")
+    sed -n 's/^.*funeos: frames \([a-z0-9-]*\) run \([0-9]*\):.* held \([0-9]*\),.* begin50 \([0-9]*\),.*$/\1 \2 \3 \4/p' "$2" |
+        while read -r lb rn hd b5; do
+            case $lb in t5 | move | move-*) ;; *) continue ;; esac
+            hl=$(grep -ac "funeos: gl cpu ${lb%%-*}: hold" "$3")
+            say "WALK_FAULT $1 $lb run $rn: begin50 $b5, gl cpu hold $hl, strip evict $ev, held $hd"
+        done
+}
+
 cpusnap() {
     {
         cg=$(pidof funeos-gl)
@@ -1053,6 +1063,7 @@ shot() {
     frames "$R/$k-$name.prof" "$R/$k-$name.log" > "$R/$k-$name.frames"
     say "STEP $k $name: $st"
     sed 's/^/  /' "$R/$k-$name.frames"
+    fault "$k-$name" "$R/$k-$name.frames" "$R/$k-$name.log"
     pid_is "$name"
     if [ "$settle" -ge 2000 ]; then
         cpusnap "$R/$k-$name.idle0" idle

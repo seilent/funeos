@@ -37,9 +37,10 @@ struct ShowOpts {
     bool commit = false;
     Rect extra;
     bool cpu_run_uploads = true;
-    bool cpu = false, land = false;
+    bool cpu = false, land = false, cold = false;
     uint32_t probe = 0;
     uint64_t seq = 0;
+    int64_t lead = -1;
 };
 
 class CpuBackend {
@@ -50,6 +51,8 @@ public:
     static constexpr bool lands() { return false; }
 
     static constexpr void warm(Warm, const uint16_t*, int) {}
+    static constexpr bool layer_whole(uint16_t, uint32_t) { return true; }
+    static constexpr bool page_twin(int) { return false; }
     Frame& next() { return fr_[fi_ ^ 1]; }
     const Frame& next() const { return fr_[fi_ ^ 1]; }
     const Frame& base() const { return fr_[fi_]; }

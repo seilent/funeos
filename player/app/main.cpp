@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <chrono>
 #include <climits>
+#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -2873,6 +2875,52 @@ struct ShotAct {
 
 constexpr int kShotWaitMs = 2000;
 
+struct ShotGlyphGate {
+    std::mutex m;
+    std::condition_variable cv;
+    bool shut = false;
+};
+
+bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>& acts, int from, int to, bool hold)
+{
+    auto g = std::make_shared<ShotGlyphGate>();
+    auto owed = std::make_shared<bool>(false);
+    fonts.set_gate([g](uint64_t) {
+        std::unique_lock<std::mutex> lk(g->m);
+        g->cv.wait_for(lk, std::chrono::seconds(10), [&] { return !g->shut; });
+    });
+    if (!fonts.start_worker()) {
+        fprintf(stderr, "funeos: glyph: no font worker\n");
+        return false;
+    }
+    acts.push_back({from, [g, hold](int) {
+                        std::lock_guard<std::mutex> lk(g->m);
+                        g->shut = hold;
+                    }});
+    for (int t = from + 1; hold && t < to; t += kStep)
+        acts.push_back({t, [owed, &app](int) { *owed = *owed || app.np_glyph_owed(); }});
+    acts.push_back({to, [g, owed, &fonts, &app, &broken, from, to, hold](int) {
+                        *owed = *owed || app.np_glyph_owed();
+                        {
+                            std::lock_guard<std::mutex> lk(g->m);
+                            g->shut = false;
+                        }
+                        g->cv.notify_all();
+                        for (int i = 0; i < 2000 && fonts.queued() > 0; i++) {
+                            if (fonts.pump())
+                                app.fonts_ready();
+                            usleep(1000);
+                        }
+                        if (fonts.pump())
+                            app.fonts_ready();
+                        if (hold && !*owed) {
+                            fprintf(stderr, "funeos: glyph: no band rows owed from %d to %d ms\n", from, to);
+                            broken = true;
+                        }
+                    }});
+    return true;
+}
+
 [[maybe_unused]] int run_shot(Fonts& fonts, const std::string& path, const std::string& asked)
 {
     std::string screen = asked;
@@ -4202,6 +4250,10 @@ constexpr int kShotWaitMs = 2000;
                                 player.play({snap->album_track(snap->album(a).first)}, 0);
                             }});
         std_tap(1000, peek_x, peek_y);
+        bool glyph = std::find(f.begin() + std::min<size_t>(2, f.size()), f.end(), "glyph") != f.end();
+        bool ctl = std::find(f.begin() + std::min<size_t>(2, f.size()), f.end(), "glyphctl") != f.end();
+        if ((glyph || ctl) && !shot_glyph_hold(fonts, app, broken, acts, 2599, 2650 + 3 * kStep, glyph))
+            return 1;
         auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
         acts.push_back({2600, [&app, &broken, pt](int t) {
                             if (!app.quickplay().playing_shown()) {
@@ -4257,6 +4309,145 @@ constexpr int kShotWaitMs = 2000;
         std_tap(5650, tok::backRingX + tok::backRing / 2, (tok::backRingY + tok::backRing) / 2);
         tile_tap(6450);
         end = 6500 + num(1, 0);
+    } else if (kind == "qptile") {
+        seed("full");
+        std::string which = f.size() > 2 ? f[2] : "new";
+        auto flag = [&](const char* n) { return f.size() > 3 && std::find(f.begin() + 3, f.end(), n) != f.end(); };
+        bool late = flag("late"), at_end = flag("end"), part = flag("part");
+        if ((flag("glyph") || flag("glyphctl")) &&
+            !shot_glyph_hold(fonts, app, broken, acts, 2599, 2650 + 3 * kStep, flag("glyph")))
+            return 1;
+        int section = which == "pin" ? 0 : which == "history" ? 1 : 2;
+        if (snap && snap->albums())
+            acts.push_back({500, [&player, snap](int) {
+                                uint32_t a = snap->album_order(snap->albums() > 1 ? 1 : 0);
+                                player.play({snap->album_track(snap->album(a).first)}, 0);
+                            }});
+        std_tap(1000, peek_x, peek_y);
+        struct Pick {
+            int tile = -1, y = 0, dy = 0;
+            fx x = 0, cx = 0, cy = 0;
+        };
+        auto pk = std::make_shared<Pick>();
+        auto shown = [part](const Rect& r) {
+            return part ? r.y0 >= 0 && r.y0 < kPortraitH && r.y1 > kPortraitH && (r.y0 + r.y1) / 2 < kPortraitH
+                        : r.y0 >= 0 && r.y1 <= kPortraitH;
+        };
+        acts.push_back({1700, [&app, &player, pk, section, at_end, part](int) {
+                            Quickplay& qp = app.quickplay();
+                            for (int i = 0; i < qp.count() && (pk->tile < 0 || at_end); i++) {
+                                const QpTile* q = qp.tile(i);
+                                if (q && q->section == section && !q->svc &&
+                                    !(q->kind == Kind::Song && q->index == player.track()) &&
+                                    (!part || qp.tile_rect(i, qp.offset()).y1 > kPortraitH))
+                                    pk->tile = i;
+                            }
+                            pk->x = fx_int(qp.panel().x1 / 2);
+                        }});
+        int lead = std::max(1, kPortraitW / 10);
+        for (int d = 0; d < 4; d++) {
+            int at = 1700 + kStep + d * 13 * kStep;
+            acts.push_back({at, [&app, pk, part, at_end, shown](int t) {
+                                Quickplay& qp = app.quickplay();
+                                pk->dy = 0;
+                                if (pk->tile < 0)
+                                    return;
+                                Rect r = qp.tile_rect(pk->tile, qp.offset());
+                                int side = r.y1 - r.y0, room = kPortraitH / 2;
+                                if (at_end)
+                                    pk->dy = r.y0 - qp.tile_rect(pk->tile, qp.view().limit).y0;
+                                else if (!shown(r))
+                                    pk->dy = part ? r.y0 - (kPortraitH - side * 2 / 3)
+                                             : r.y1 > kPortraitH ? r.y1 - kPortraitH + side / 8
+                                                                 : r.y0 - side / 8;
+                                pk->dy = std::clamp(pk->dy, -room, room);
+                                if (pk->dy == 0)
+                                    return;
+                                pk->y = pk->dy > 0 ? kPortraitH * 3 / 4 : kPortraitH / 4;
+                                app.event({Ev::TouchDown, t, pk->x, fx_int(pk->y)}, t);
+                            }});
+            for (int k = 1; k <= 12; k++)
+                acts.push_back({at + k * kStep, [&app, pk, k, lead](int t) {
+                                    if (pk->dy == 0)
+                                        return;
+                                    int sign = pk->dy > 0 ? -1 : 1, y = pk->y + sign * lead;
+                                    if (k > 1)
+                                        y -= pk->dy * std::min(k - 1, 3) / 3;
+                                    app.event({k < 12 ? Ev::TouchMove : Ev::TouchUp, t, pk->x, fx_int(y)}, t);
+                                }});
+        }
+        acts.push_back({2600, [&app, &player, &broken, pk, shown](int t) {
+                            Quickplay& qp = app.quickplay();
+                            if (pk->tile < 0 || !shown(qp.tile_rect(pk->tile, qp.offset()))) {
+                                fprintf(stderr, "funeos: qptile: no tile\n");
+                                broken = true;
+                                return;
+                            }
+                            qp.tile_center(pk->tile, pk->cx, pk->cy);
+                            player.hold_builds(true);
+                            app.event(std_event({Ev::TouchDown, t, pk->cx, pk->cy}), t);
+                        }});
+        acts.push_back({2650, [&app, &broken, pk](int t) {
+                            if (!broken)
+                                app.event(std_event({Ev::TouchUp, t, pk->cx, pk->cy}), t);
+                        }});
+        acts.push_back({late ? 3100 : 2700, [&player, &broken](int) {
+                            player.hold_builds(false);
+                            int64_t t0 = now_ns();
+                            while (player.building() && !player.build_ready() && now_ns() - t0 < 1000000000)
+                                usleep(1000);
+                            if (player.building() && !player.build_ready()) {
+                                fprintf(stderr, "funeos: qptile: build not ready 1 s after the release\n");
+                                broken = true;
+                            }
+                        }});
+        end = 2650 + num(1, 0);
+    } else if (kind == "qpknob") {
+        seed("full");
+        if (snap && snap->albums())
+            acts.push_back({500, [&player, snap](int) {
+                                uint32_t a = snap->album_order(snap->albums() > 1 ? 1 : 0);
+                                player.play({snap->album_track(snap->album(a).first)}, 0);
+                            }});
+        std_tap(1000, peek_x, peek_y);
+        auto want = std::make_shared<int>(-1);
+        acts.push_back({1700, [&app, &player, want](int) {
+                            Quickplay& qp = app.quickplay();
+                            for (int i = 0; i < qp.count() && *want < 0; i++) {
+                                const QpTile* q = qp.tile(i);
+                                if (q && q->section == 2 && !q->svc &&
+                                    !(q->kind == Kind::Song && q->index == player.track()))
+                                    *want = i;
+                            }
+                        }});
+        for (int k = 0; k < 24; k++)
+            acts.push_back({1700 + (k + 1) * 2 * kStep, [&app, want](int t) {
+                                Quickplay& qp = app.quickplay();
+                                if (*want >= 0 && qp.focus() != *want)
+                                    app.event({qp.focus() < *want ? Ev::KnobCw : Ev::KnobCcw, t}, t);
+                            }});
+        acts.push_back({2650, [&app, &player, &broken, want](int t) {
+                            Quickplay& qp = app.quickplay();
+                            Rect r = *want >= 0 ? qp.tile_rect(*want, qp.offset()) : Rect{};
+                            if (*want < 0 || qp.focus() != *want || r.y0 < 0 || r.y1 > kPortraitH) {
+                                fprintf(stderr, "funeos: qpknob: no tile\n");
+                                broken = true;
+                                return;
+                            }
+                            player.hold_builds(true);
+                            app.event({Ev::KnobSelect, t}, t);
+                        }});
+        acts.push_back({2700, [&player, &broken](int) {
+                            player.hold_builds(false);
+                            int64_t t0 = now_ns();
+                            while (player.building() && !player.build_ready() && now_ns() - t0 < 1000000000)
+                                usleep(1000);
+                            if (player.building() && !player.build_ready()) {
+                                fprintf(stderr, "funeos: qpknob: build not ready 1 s after the release\n");
+                                broken = true;
+                            }
+                        }});
+        end = 2650 + num(1, 0);
     } else if (kind == "qprelease") {
         seed("full");
         std_tap(1000, peek_x, peek_y);
@@ -8386,8 +8577,9 @@ constexpr int kShotWaitMs = 2000;
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|jump:rest|down|held|tap|up|cancel[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS, t12:MS[:close|edge], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit], np[:MS[:N]], fav:MS[:tap|off|card], t8:MS[:N], t9:MS[:N], "
-                        "t8home:MS, npopen:MS[:home|hub|back], qpnp:MS, t8qp:MS, qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, "
-                        "npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur], t16page:MS[:PIVOT], "
+                        "t8home:MS, npopen:MS[:home|hub|back], qpnp:MS, t8qp:MS, qptile:MS:new|pin|history[:late][:end|:part], qpknob:MS, "
+                        "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur], "
+                        "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
                         "vol:MS[:home|seek|full|next|close|plus|minus|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y], pulldown:MS[:rest|home|bt|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:tile|kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums], wifi:MS[:STATE], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a saveroff field "

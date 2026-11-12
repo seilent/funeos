@@ -395,7 +395,6 @@ wd_feed() {
 }
 
 cpu_floor() {
-    [ $fam = a105 ] || return 0
     local p=$r/sys/devices/system/cpu/cpufreq/policy0 m=
     [ -r "$p/cpuinfo_min_freq" ] || return 0
     read -r m < "$p/cpuinfo_min_freq"

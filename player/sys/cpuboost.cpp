@@ -2,6 +2,7 @@
 
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 
 #include "../core/log.h"
@@ -23,8 +24,9 @@ std::string freq(const std::string& path)
 bool CpuBoost::open(const char* policy)
 {
     std::string dir = policy;
-    std::string max = freq(dir + "/scaling_max_freq"), min = freq(dir + "/scaling_min_freq");
-    if (max.empty() || min.empty()) {
+    std::string max = freq(dir + "/scaling_max_freq"), min = freq(dir + "/cpuinfo_min_freq"),
+                cur = freq(dir + "/scaling_min_freq");
+    if (max.empty() || min.empty() || cur.empty()) {
         fprintf(stderr, "funeos: cpu boost: no frequency range in %s\n", policy);
         return false;
     }
@@ -33,6 +35,8 @@ bool CpuBoost::open(const char* policy)
     max_ = max;
     min_ = min;
     on_ = held_ = false;
+    if (strtoull(cur.c_str(), nullptr, 10) > strtoull(min.c_str(), nullptr, 10))
+        put(min_);
     return true;
 }
 

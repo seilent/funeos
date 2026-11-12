@@ -426,31 +426,6 @@ namespace {
 
 int span64(int p, int a, int b) { return std::max(0, std::min(p + 64, b) - std::max(p, a)); }
 
-template <class T> struct ArtKeep {
-    const T* src = nullptr;
-    int w = 0, h = 0, ox = 0, oy = 0, dw = 0, dh = 0;
-    uint32_t probe = 0;
-    int ow = 0, oh = 0;
-    std::vector<T> rgb;
-    std::vector<uint8_t> cov;
-    int64_t used = 0;
-};
-
-template <class F, class L> struct Keeps {
-    static ArtKeep<typename F::T> keep[2];
-    static int64_t tick;
-};
-
-template <class F, class L> ArtKeep<typename F::T> Keeps<F, L>::keep[2];
-template <class F, class L> int64_t Keeps<F, L>::tick = 0;
-
-template <class F, class L> uint32_t art_probe(const ImageT<F, L>& img)
-{
-    size_t n = img.mem.size();
-    return (uint32_t)img.mem[0] ^ (uint32_t)img.mem[n / 2] * 3u ^ (uint32_t)img.mem[n - 1] * 7u ^
-           (uint32_t)img.mem[n / 3] * 13u;
-}
-
 struct Tap {
     int i0, i1, w, cov;
 };
@@ -471,20 +446,21 @@ void taps(int n, int r0, int r1, int src, std::vector<Tap>& out)
 }
 
 template <class F, class L>
-void bilinear(const ImageT<F, L>& img, Rect64 r, Rect out, std::vector<typename F::T>& rgb, std::vector<uint8_t>& cov)
+void bilinear(const ImageT<F, L>& img, Rect64 r, Rect out, Rect part, std::vector<typename F::T>& rgb,
+              std::vector<uint8_t>& cov)
 {
     static std::vector<Tap> cols, rows;
-    int ow = out.x1 - out.x0, oh = out.y1 - out.y0;
-    rgb.assign((size_t)ow * oh, 0);
-    cov.assign((size_t)ow * oh, 0);
+    int ow = out.x1 - out.x0, oh = out.y1 - out.y0, pw = part.x1 - part.x0;
+    rgb.assign((size_t)pw * (part.y1 - part.y0), 0);
+    cov.assign((size_t)pw * (part.y1 - part.y0), 0);
     taps(ow, r.x0, r.x1, img.w, cols);
     taps(oh, r.y0, r.y1, img.h, rows);
     auto at = [&](int sx, int sy) { return F::unpack(img.at(sx, sy)); };
-    for (int j = 0; j < oh; j++) {
+    for (int j = part.y0; j < part.y1; j++) {
         const Tap& ty = rows[(size_t)j];
         if (!ty.cov)
             continue;
-        for (int i = 0; i < ow; i++) {
+        for (int i = part.x0; i < part.x1; i++) {
             const Tap& tx = cols[(size_t)i];
             if (!tx.cov)
                 continue;
@@ -495,7 +471,7 @@ void bilinear(const ImageT<F, L>& img, Rect64 r, Rect out, std::vector<typename 
                 int top = c00 * (256 - tx.w) + c10 * tx.w, bot = c01 * (256 - tx.w) + c11 * tx.w;
                 o |= (uint32_t)((top * (256 - ty.w) + bot * ty.w + 32768) >> 16) << sh;
             }
-            size_t k = (size_t)j * ow + i;
+            size_t k = (size_t)(j - part.y0) * pw + (i - part.x0);
             rgb[k] = F::pack(o);
             cov[k] = (uint8_t)std::min(255, tx.cov * ty.cov * 255 / 4096);
         }
@@ -580,49 +556,80 @@ template <class F, class L> void CanvasT<F, L>::frame_aa(Rect64 r, Rect64 in, ui
     }
 }
 
-template <class F, class L> void CanvasT<F, L>::blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a, bool keep)
+template <class F, class L>
+void CanvasT<F, L>::blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a, ArtKeep<T>* keep, uint32_t key)
 {
     if (a <= 0 || img.w <= 0 || img.h <= 0 || r.x1 <= r.x0 || r.y1 <= r.y0)
         return;
     Rect out = r.outer();
+    Rect part = out.intersect(clip_);
+    if (part.empty())
+        return;
     int ox = out.x0, oy = out.y0;
     Rect64 local{r.x0 - ox * 64, r.y0 - oy * 64, r.x1 - ox * 64, r.y1 - oy * 64};
     Rect lo{0, 0, out.x1 - ox, out.y1 - oy};
-    using K = Keeps<F, L>;
     static ArtKeep<T> tmp;
     ArtKeep<T>* k = &tmp;
-    if (keep) {
-        uint32_t probe = art_probe(img);
-        ArtKeep<T>* hit = nullptr;
-        for (ArtKeep<T>& e : K::keep)
-            if (e.src == img.mem.data() && e.w == img.w && e.h == img.h && e.ox == local.x0 && e.oy == local.y0 &&
-                e.dw == local.x1 - local.x0 && e.dh == local.y1 - local.y0 && e.probe == probe)
-                hit = &e;
-        if (!hit) {
-            hit = K::keep[0].used <= K::keep[1].used ? &K::keep[0] : &K::keep[1];
-            hit->src = img.mem.data();
-            hit->w = img.w;
-            hit->h = img.h;
-            hit->ox = local.x0;
-            hit->oy = local.y0;
-            hit->dw = local.x1 - local.x0;
-            hit->dh = local.y1 - local.y0;
-            hit->probe = probe;
-            hit->ow = lo.x1;
-            hit->oh = lo.y1;
-            bilinear(img, local, lo, hit->rgb, hit->cov);
-        }
-        hit->used = ++K::tick;
-        k = hit;
+    Rect shown = out.intersect(s_.rect());
+    bool whole = part.x0 == shown.x0 && part.y0 == shown.y0 && part.x1 == shown.x1 && part.y1 == shown.y1;
+    bool same = keep && keep->w == img.w && keep->h == img.h && keep->ox == local.x0 && keep->oy == local.y0 &&
+                keep->dw == local.x1 - local.x0 && keep->dh == local.y1 - local.y0;
+    auto place = [&] {
+        keep->w = img.w;
+        keep->h = img.h;
+        keep->ox = local.x0;
+        keep->oy = local.y0;
+        keep->dw = local.x1 - local.x0;
+        keep->dh = local.y1 - local.y0;
+        keep->ow = lo.x1;
+        keep->oh = lo.y1;
+    };
+    if (keep && key && keep->key == key && same) {
+        k = keep;
+    } else if (keep && key && whole) {
+        place();
+        keep->key = keep->pend = key;
+        keep->writes = 0;
+        bilinear(img, local, lo, lo, keep->rgb, keep->cov);
+        keep->marks.assign((size_t)lo.y1, 1);
+        keep->marked = lo.y1;
+        k = keep;
     } else {
-        k->ow = lo.x1;
-        k->oh = lo.y1;
-        bilinear(img, local, lo, k->rgb, k->cov);
+        k->x0 = part.x0 - ox;
+        k->y0 = part.y0 - oy;
+        k->ow = part.x1 - part.x0;
+        k->oh = part.y1 - part.y0;
+        bilinear(img, local, lo, Rect{k->x0, k->y0, k->x0 + k->ow, k->y0 + k->oh}, k->rgb, k->cov);
+        if (keep && key && part.x0 == out.x0 && part.x1 == out.x1) {
+            size_t n = (size_t)lo.x1 * lo.y1;
+            if (keep->pend != key || !same || keep->rgb.size() != n || keep->cov.size() != n ||
+                keep->marks.size() != (size_t)lo.y1) {
+                place();
+                keep->key = 0;
+                keep->pend = key;
+                keep->rgb.assign(n, 0);
+                keep->cov.assign(n, 0);
+                keep->marks.assign((size_t)lo.y1, 0);
+                keep->marked = keep->writes = 0;
+            }
+            for (int j = 0; j < k->oh; j++) {
+                size_t from = (size_t)j * k->ow, to = (size_t)(k->y0 + j) * lo.x1;
+                std::copy(k->rgb.begin() + from, k->rgb.begin() + from + k->ow, keep->rgb.begin() + to);
+                std::copy(k->cov.begin() + from, k->cov.begin() + from + k->ow, keep->cov.begin() + to);
+                uint8_t& m = keep->marks[(size_t)(k->y0 + j)];
+                keep->marked += !m;
+                m = 1;
+            }
+            keep->writes++;
+            if (keep->marked == lo.y1)
+                keep->key = key;
+        }
     }
-    Rect d = Rect{ox, oy, ox + k->ow, oy + k->oh}.intersect(clip_);
+    int kx = ox + k->x0, ky = oy + k->y0;
+    Rect d = Rect{kx, ky, kx + k->ow, ky + k->oh}.intersect(clip_);
     for (int y = d.y0; y < d.y1; y++)
         for (int x = d.x0; x < d.x1; x++) {
-            size_t i = (size_t)(y - oy) * k->ow + (x - ox);
+            size_t i = (size_t)(y - ky) * k->ow + (x - kx);
             int c = k->cov[i];
             if (!c)
                 continue;

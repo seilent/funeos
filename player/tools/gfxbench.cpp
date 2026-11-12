@@ -30,6 +30,7 @@
 #include "../gfx/turn.h"
 #include "../gfx/warp.h"
 #include "../gfx/xform.h"
+#include "../lib/art.h"
 #include "../ui/frame.h"
 #include "../ui/hud.h"
 #include "../ui/nowplaying.h"
@@ -5077,6 +5078,33 @@ void zm_t8_home_lines()
     zm_report("t8 home snapshot", th, kZmFrame);
 }
 
+void zm_qp_playing_lines()
+{
+    int side = std_px(2 * tok::qpTile + tok::qpGutter), th = kThumbSizes[0];
+    for (int s : kThumbSizes)
+        if (std::abs(s - side) < std::abs(th - side))
+            th = s;
+    std::vector<uint32_t> art((size_t)th * th);
+    noise(art.data(), art.size());
+    Image img = Image::from_portrait(art.data(), th, th);
+    int x = std::max(0, (kPortraitW - side) / 2), y = std::max(0, (kPortraitH - side) / 2);
+    Rect r{x, y, x + side, y + side};
+    ArtKeep<Canvas::T> keep;
+    Buffer ref, held;
+    auto draw = [&](Buffer& b, ArtKeep<Canvas::T>* k, uint32_t key) {
+        Canvas c(b.surface());
+        c.fill(r, tok::color_tile);
+        c.blit_bilinear(img, Rect64{r.x0 * 64, r.y0 * 64, r.x1 * 64, r.y1 * 64}, 256, k, key);
+    };
+    int64_t t0 = bench("zm qp playing rest ref", side * side, [&] { draw(ref, nullptr, 0); });
+    int64_t t1 = bench("zm qp playing rest", side * side, [&] { draw(held, &keep, 1); });
+    printf("zm qp playing: board %s, the %d px thumb onto the %d px Playing art, %zu bytes held, held equals ref %s\n",
+           board::kName, th, side, keep.rgb.capacity() * sizeof(Canvas::T) + keep.cov.capacity(),
+           held.pix == ref.pix ? "yes" : "NO");
+    zm_report("qp playing rest ref", t0, kZmFrame);
+    zm_report("qp playing rest", t1, kZmFrame);
+}
+
 void zm_scenes()
 {
     char name[96];
@@ -5161,6 +5189,7 @@ void zm_scenes()
     zm_move_lines();
     zm_np_warp_lines();
     zm_t8_home_lines();
+    zm_qp_playing_lines();
 }
 
 void zm_moves()

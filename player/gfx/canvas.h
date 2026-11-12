@@ -118,6 +118,14 @@ template <class F, class L> struct ImageT {
     static ImageT from_portrait(const uint32_t* rgb, int w, int h);
 };
 
+template <class T> struct ArtKeep {
+    uint32_t key = 0, pend = 0;
+    int w = 0, h = 0, ox = 0, oy = 0, dw = 0, dh = 0;
+    int ow = 0, oh = 0, x0 = 0, y0 = 0, marked = 0, writes = 0;
+    std::vector<T> rgb;
+    std::vector<uint8_t> cov, marks;
+};
+
 template <class F, class L> class CanvasT {
 public:
     using T = typename F::T;
@@ -153,7 +161,7 @@ public:
     void coverage_turn(const uint8_t* cov, int w, int h, int x, int y, uint32_t rgb, int a256);
     void fill_aa(Rect64 r, uint32_t rgb, int a256);
     void frame_aa(Rect64 outer, Rect64 inner, uint32_t rgb, int a256);
-    void blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a256, bool keep = false);
+    void blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a256, ArtKeep<T>* keep = nullptr, uint32_t key = 0);
 
 private:
     void paint(Rect r, uint32_t rgb, uint8_t m);

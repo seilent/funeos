@@ -28,8 +28,9 @@ uint32_t pair_mix(uint32_t d, uint32_t s, uint32_t a)
 }
 
 template <bool C, int N, bool K>
-void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t* s1, const Mix<uint16_t>& m, int n)
+void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t* s1, const Mix<uint16_t>& in, int n)
 {
+    const Mix<uint16_t> m = in;
     if constexpr (N == 0 && !K) {
         if constexpr (C)
             copy_px(d, c, n);
@@ -37,13 +38,20 @@ void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t
             fill_px(d, m.fill, n);
         return;
     }
+    Blend565 under(m.fill, C || N == 0 ? 0 : 256 - m.a[0]);
+    if constexpr (!C && N == 1 && !K) {
+        under.span(d, s0, n);
+        return;
+    }
     Blend565 dim(m.dim, m.k);
     auto one = [&](int i) {
         uint16_t v = m.fill;
         if constexpr (C)
             v = c[i];
-        if constexpr (N > 0)
+        if constexpr (C && N > 0)
             v = blend565(v, s0[i], m.a[0]);
+        if constexpr (!C && N > 0)
+            v = under.one(s0[i]);
         if constexpr (N > 1)
             v = blend565(v, s1[i], m.a[1]);
         if constexpr (K)
@@ -73,8 +81,10 @@ void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t
         uint32_t w = w0;
         if constexpr (C)
             w = *(const PixPair*)(c + i);
-        if constexpr (N > 0)
+        if constexpr (C && N > 0)
             w = pair_mix(w, *(const PixPair*)(s0 + i), (uint32_t)m.a[0]);
+        if constexpr (!C && N > 0)
+            w = under.pair(*(const PixPair*)(s0 + i));
         if constexpr (N > 1)
             w = pair_mix(w, *(const PixPair*)(s1 + i), (uint32_t)m.a[1]);
         if constexpr (K)

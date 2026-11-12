@@ -569,6 +569,8 @@ bool Fonts::start_worker()
     return true;
 }
 
+bool Fonts::cpu_clock(clockid_t& id) { return th_.joinable() && pthread_getcpuclockid(th_.native_handle(), &id) == 0; }
+
 Fonts::Face& Fonts::face(int i) { return i < kPrimFaces ? prim_[i] : fall_[(size_t)(i - kPrimFaces)]; }
 
 bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)

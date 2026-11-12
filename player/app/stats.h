@@ -1036,8 +1036,14 @@ struct Stats {
             l += " thr.out " + ms2(f.out_ns / 1000);
         if (f.mix_ns >= 0)
             l += " thr.mix " + ms2(f.mix_ns / 1000);
+        if (f.font_ns >= 0)
+            l += " thr.font " + ms2(f.font_ns / 1000);
+        if (f.art_ns >= 0)
+            l += " thr.art " + ms2(f.art_ns / 1000);
         if (f.thr_span_ns >= 0)
             l += " thr.span " + ms2(f.thr_span_ns / 1000);
+        if (f.dec_nice != INT32_MIN)
+            l += " dec.nice " + std::to_string(f.dec_nice);
         auto flt = [](const std::string& k, long maj, long min) {
             return maj || min ? " " + k + ".flt " + std::to_string(maj) + "/" + std::to_string(min) : std::string();
         };
@@ -1068,8 +1074,9 @@ struct Stats {
         bool seen = false;
         uint32_t busy = 0, boost = 0;
         long majflt = -1, swpin = -1;
-        clockid_t thr_id[3] = {};
-        int64_t thr_cpu[3] = {-1, -1, -1}, thr_at = -1;
+        static constexpr int kThreads = 5;
+        clockid_t thr_id[kThreads] = {};
+        int64_t thr_cpu[kThreads] = {-1, -1, -1, -1, -1}, thr_at = -1;
         const char* freq_path = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq";
         int freq_fd = -1;
         bool freq_absent = false;
@@ -1130,11 +1137,11 @@ struct Stats {
             swpin = sw;
             f.vmread_ns = prof::mono_ns() - t0;
         }
-        void threads(prof::Frame& f, const clockid_t* ids, const bool* up, int64_t now)
+        void threads(prof::Frame& f, const clockid_t (&ids)[kThreads], const bool (&up)[kThreads], int64_t now)
         {
-            int64_t* out[3] = {&f.dec_ns, &f.out_ns, &f.mix_ns};
+            int64_t* out[kThreads] = {&f.dec_ns, &f.out_ns, &f.mix_ns, &f.font_ns, &f.art_ns};
             bool any = false;
-            for (int k = 0; k < 3; k++) {
+            for (int k = 0; k < kThreads; k++) {
                 timespec ts;
                 int64_t ns =
                     up[k] && clock_gettime(ids[k], &ts) == 0 ? (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec : -1;

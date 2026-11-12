@@ -110,6 +110,7 @@ public:
     bool copying() const;
     uint32_t lock_tries() const { return lock_tries_.load(); }
     bool start_worker();
+    bool cpu_clock(clockid_t& id);
     bool worker() const { return th_.joinable(); }
     int event_fd() const { return efd_; }
     bool pump();

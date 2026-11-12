@@ -446,6 +446,11 @@ public:
         pthread_t th = t == CpuDecode ? dec_thread_ : t == CpuOutput ? out_thread_ : mix_thread_;
         return pthread_getcpuclockid(th, &id) == 0;
     }
+    bool decode_nice(int& n) const
+    {
+        n = dec_nice_.load(std::memory_order_relaxed);
+        return started_ && n != kNoNice;
+    }
     uint32_t xruns() const { return xruns_.load(); }
     uint32_t playing_gen() const { return play_gen_.load(); }
     uint32_t playing_track() const { return play_track_.load(); }
@@ -681,6 +686,8 @@ private:
     uint32_t hold_req_ = 0;
     std::atomic<int> out_tid_{0};
     std::atomic<int> dec_tid_{0};
+    static constexpr int kNoNice = INT32_MIN;
+    std::atomic<int> dec_nice_{kNoNice};
     std::atomic<uint32_t> xruns_{0};
     std::atomic<uint32_t> play_gen_{0};
     std::atomic<uint32_t> play_track_{0};

@@ -219,6 +219,7 @@ bool Engine::start(int rt_priority)
                             pthread_getcpuclockid(mix_thread_, &rt_clk_[1]) == 0;
         }
     }
+    dec_nice_.store(kNoNice, std::memory_order_relaxed);
     prime_started_ = pthread_create(&prime_thread_, nullptr, prime_main, this) == 0;
     if (prime_started_)
         pthread_setname_np(prime_thread_, "fd-prime");
@@ -1162,9 +1163,10 @@ void Engine::decode_loop()
     dec_tid_ = thread_id();
     auto renice = [&](int n) {
         int (*fn)(int, int) = nice_fn_.load();
-        if (fn)
-            return fn(dec_tid_.load(), n);
-        return setpriority(PRIO_PROCESS, id_t(dec_tid_.load()), n) == 0 ? 0 : errno;
+        int e = fn ? fn(dec_tid_.load(), n) : setpriority(PRIO_PROCESS, id_t(dec_tid_.load()), n) == 0 ? 0 : errno;
+        if (e == 0)
+            dec_nice_.store(n, std::memory_order_relaxed);
+        return e;
     };
     int nice = -5;
     bool slow_ok = renice(-5) == 0;

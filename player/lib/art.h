@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <sys/types.h>
 #include <thread>
 #include <vector>
 
@@ -333,6 +334,7 @@ public:
     bool start(const std::string& cache_root, const std::string& data_dir, Persist* persist);
     bool start_sync(const std::string& cache_root, const std::string& data_dir);
     void stop();
+    bool cpu_clock(clockid_t& id);
     void request(const ArtSource& s, int px, const ArtSource* alt = nullptr, bool first = false);
     void request(const std::vector<std::pair<ArtSource, int>>& asks);
     bool cancel(uint64_t id, int px);

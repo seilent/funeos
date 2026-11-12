@@ -1509,6 +1509,11 @@ bool ArtService::start(const std::string& cache_root, const std::string& data_di
     return true;
 }
 
+bool ArtService::cpu_clock(clockid_t& id)
+{
+    return th_.joinable() && pthread_getcpuclockid(th_.native_handle(), &id) == 0;
+}
+
 bool ArtService::start_sync(const std::string& cache_root, const std::string& data_dir)
 {
     root_ = cache_root;

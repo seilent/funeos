@@ -910,8 +910,52 @@ frames() {
     else
         tail -c +$((L + 1)) "$G.1" 2> /dev/null
         cat "$G"
-    fi | grep -a "funeos: frames "
+    fi > "$R/.slice"
+    grep -a "funeos: frames " "$R/.slice"
+    [ -n "$1" ] && grep -aE "funeos: prof(-frame)? " "$R/.slice" > "$1"
+    rm -f "${R:?}/.slice"
     L=$sz
+}
+
+cpusnap() {
+    {
+        cg=$(pidof funeos-gl)
+        read -r su _ < /proc/uptime
+        echo "== uptime $su"
+        echo "== stat"
+        grep '^cpu' /proc/stat
+        echo "== tasks $P"
+        cat /proc/"$P"/task/*/stat
+        if [ -n "$cg" ]; then
+            echo "== gltasks $cg"
+            cat /proc/"$cg"/task/*/stat
+        fi
+        if [ "$2" != idle ]; then
+            for cq in 0 1 2 3; do
+                cf=/sys/devices/system/cpu/cpu$cq/cpufreq
+                echo "== cpu$cq cur"
+                cat "$cf/scaling_cur_freq"
+                echo "== cpu$cq rel"
+                cat "$cf/related_cpus"
+                echo "== cpu$cq tis"
+                cat "$cf/stats/time_in_state"
+                echo "== cpu$cq trans"
+                cat "$cf/stats/total_trans"
+            done
+            for cz in /sys/class/thermal/thermal_zone0 /sys/class/thermal/thermal_zone1; do
+                echo "== ${cz##*/} temp"
+                cat "$cz/temp"
+            done
+            for cz in /sys/class/thermal/cooling_device*; do
+                echo "== ${cz##*/} cur"
+                cat "$cz/cur_state"
+            done
+            echo "== loadavg"
+            cat /proc/loadavg
+            echo "== status"
+            grep -E '^(VmRSS|VmHWM)' "/proc/$P/status"
+        fi
+    } > "$1" 2> /dev/null
 }
 
 stnow() {
@@ -931,15 +975,21 @@ shot() {
     k=$n
     [ $n -lt 10 ] && k=0$n
     nap "$((settle))"
+    cpusnap "$R/$k-$name.cpu"
     guard
     wt_flush
     stnow
     [ "$keepfb" = 1 ] && cp "$T/funeos.fb" "$R/$k-$name.fb" 2> /dev/null
     echo "$st" > "$R/$k-$name.state"
-    frames > "$R/$k-$name.frames"
+    frames "$R/$k-$name.prof" > "$R/$k-$name.frames"
     say "STEP $k $name: $st"
     sed 's/^/  /' "$R/$k-$name.frames"
     pid_is "$name"
+    if [ "$settle" -ge 2000 ]; then
+        cpusnap "$R/$k-$name.idle0" idle
+        nap 1000
+        cpusnap "$R/$k-$name.idle" idle
+    fi
     for want in "page $page" "overlay $over" "screen $screen" "saver $saver"; do
         case " $st " in *" $want "*) ;; *) say "WALK_STOP $name: want $want$(hold_on)"; exit 4 ;; esac
     done

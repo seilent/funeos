@@ -48,12 +48,12 @@ struct QpRec {
     int border = 0;
     bool shown = false, near = false, ok = true;
 
-    bool same(const QpRec& o) const
+    bool same_rest(const QpRec& o) const
     {
         return r.x0 == o.r.x0 && r.y0 == o.r.y0 && r.x1 == o.r.x1 && r.y1 == o.r.y1 && img == o.img && pix == o.pix &&
-               gen == o.gen && look == o.look && ring == o.ring && cover == o.cover && border == o.border &&
-               shown == o.shown && near == o.near;
+               gen == o.gen && cover == o.cover && border == o.border && shown == o.shown && near == o.near;
     }
+    bool same(const QpRec& o) const { return same_rest(o) && look == o.look && ring == o.ring; }
 };
 
 class Quickplay {

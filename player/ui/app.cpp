@@ -1231,6 +1231,7 @@ void App::menu_slices(int64_t now)
                     mip_sprite(l, pr, pan_form_.menu, mip_pick(kScreen, pr, pan_form_.sw), mip_sc_, menu_sprite_,
                                r.row, to);
                 }
+                menu_sprite_gen_++;
                 int h = menu_sprite_.r.y1 - menu_sprite_.r.y0;
                 r.row = std::min(to, h);
                 r.rows = std::max(1, r.row);
@@ -1297,6 +1298,7 @@ void App::ensure_sprites(int64_t now)
             int64_t a = prof::mono_ns();
             render_menu_layer(now, 0, now);
             sprite_menu(pan_form_, menu_sprite_);
+            menu_sprite_gen_++;
             menu_sig_ = menu_owed_ ? 0 : menu_sig(now);
             menu_builds_++;
             log_info("funeos: sprite build menu ensure layer1 %.2f ms\n", (prof::mono_ns() - a) / 1e6);
@@ -1752,6 +1754,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
             std::swap(sp, menu_sprite_);
             render_front(c, end, false);
             std::swap(sp, menu_sprite_);
+            menu_sprite_gen_++;
         } else {
             std::vector<Rec> recs;
             home_recs(end, recs);
@@ -2261,13 +2264,19 @@ void App::prebuild_qp(int64_t now, bool active)
             return;
         int64_t a = prof::mono_ns();
         fonts_.begin_frame(-1);
+        bool owed = false;
+        uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
         {
             prof::Scope pl(prof::Layer0);
+            Owed o(fonts_, owed);
             Canvas c = layer_canvas(qpl_);
             c.set_clip(kScreen);
             c.ground(kScreen, tok::color_bg);
             qp_.render_at(c, now, active, false, active ? qp_.visible_pos() : qp_.offset(), false);
         }
+        qpb_recs_ = qp_.recs();
+        qpb_layout_ = qp_.layout_gen();
+        qpb_owed_ = owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
         fonts_.begin_frame(kGlyphCap);
         Rect panel = qp_.panel();
         Surface qs = qpl_.surface();
@@ -2311,6 +2320,7 @@ void App::prebuild_menu(int64_t now)
         render_menu_layer(now, 0, -1);
         fonts_.begin_frame(kGlyphCap);
         sprite_menu(pan_form_, menu_sprite_);
+        menu_sprite_gen_++;
         menu_sig_ = menu_owed_ ? 0 : menu_sig(now);
         menu_builds_++;
         if (qp_front_)
@@ -2537,6 +2547,7 @@ void App::pan_finish(int64_t now)
             Projection pr = menu_projection(kOne);
             prof::Scope ps(prof::MipSprite);
             mip_sprite(lm_, pr, pan_form_.menu, mip_pick(kScreen, pr, pan_form_.sw), mip_sc_, menu_sprite_);
+            menu_sprite_gen_++;
             menu_stale_ = false;
             menu_sig_ = 0;
             menu_run_.stage = menu_run_.rows = 0;
@@ -20041,20 +20052,92 @@ Rect App::draw_home(int64_t now, Presenter& p)
     Frame& f = backend_.next();
     if (qp_front_) {
         bool moved = qp_.step(now);
+        bool kept = front_drawn_.ok && front_drawn_.seq + 1 == frame_seq_;
+        front_drawn_.seq = frame_seq_;
         if (!front_dirty_ && !full_ && !moved && !qp_.animating(now))
             return {};
-        bool part = !front_dirty_ && !full_ && !moved && !menu_stale_ && !toast_.visible(now);
+        bool toast = toast_.visible(now);
+        bool part = !front_dirty_ && !full_ && !moved && !menu_stale_ && !toast;
+        const char* why = full_         ? "full"
+                          : moved       ? "moved"
+                          : menu_stale_ ? "menu"
+                          : toast       ? "toast"
+                          : part        ? "press"
+                                        : nullptr;
         ensure_sprites(now);
+        if (!why)
+            why = !front_keep_on_                           ? "shot"
+                  : !kept                                   ? "kept"
+                  : qp_.layout_gen() != front_drawn_.layout ? "layout"
+                  : qp_.offset() != front_drawn_.off        ? "scroll"
+                  : menu_sprite_gen_ != front_drawn_.menu   ? "sprite"
+                  : tiles_.gen() != front_drawn_.tiles      ? "cache"
+                                                            : nullptr;
         front_ops(f, part ? qp_.press_damage() : Rect{});
         tail_ops(f, now);
-        HomeHooks h(*this);
+        struct Front : HomeHooks {
+            int64_t at;
+            bool tiles;
+            Front(App& app, int64_t t, bool on) : HomeHooks(app), at(t), tiles(on) {}
+            bool begin(const Frame& fr, Presenter& pr) override
+            {
+                if (!tiles)
+                    return HomeHooks::begin(fr, pr);
+                front = a.front_damage(at);
+                if (whole(front)) {
+                    front = {};
+                    tiles = false;
+                    return false;
+                }
+                pr.begin_cover(front);
+                return true;
+            }
+        } h(*this, now, !why);
+        h.front_live = front_keep_on_;
+        uint32_t owe = fonts_.owed_epoch(), misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
         fd::Shown sh = show(f, home_src_, p, now, h);
         if (sh == fd::Shown::Held)
             return {};
         toast_tailed_ = true;
         front_dirty_ = qp_.animating(now) && qp_.press_damage().empty();
         full_ = false;
-        return sh == fd::Shown::Cpu ? (f.flags & kFrameFull ? kScreen : f.damage) : Rect{};
+        bool cpu = sh == fd::Shown::Cpu;
+        FrontDrawn& d = front_drawn_;
+        d.drawn = !cpu ? Rect{} : !h.front.empty() ? h.front : f.flags & kFrameFull ? kScreen : f.damage;
+        d.why = nullptr;
+        bool all = cpu && whole(d.drawn);
+        if (all) {
+            d.why = !h.front_live ? "shot" : h.front_why ? h.front_why : "held";
+            log_info("funeos: front full %s %s\n", why ? why : "tiles", d.why);
+        }
+        const std::vector<QpRec>& cur = qp_.recs();
+        bool clean = fonts_.owed_epoch() == owe && fonts_.fallback_misses() == misses && fonts_.deferrals() == deferred;
+        d.ok = cpu && clean && (all || (d.ok && cur.size() == d.recs.size()));
+        if (d.ok) {
+            int reach = qp_.frame_reach();
+            auto box = [&](const QpRec& q) {
+                return q.shown ? q.r.grow(1 + std::max(reach, q.border)).intersect(kScreen) : Rect{};
+            };
+            auto inside = [&](const QpRec& q) {
+                Rect g = box(q), in = g.intersect(d.drawn);
+                return !q.shown || g.empty() || (in.x0 == g.x0 && in.y0 == g.y0 && in.x1 == g.x1 && in.y1 == g.y1);
+            };
+            d.leave = all ? d.drawn : projected_bounds(home_ring_rect(home_off()), menu_projection(kOne)).grow(1);
+            d.recs.resize(cur.size());
+            for (size_t i = 0; i < cur.size(); i++) {
+                bool fresh = all || cur[i].same(d.recs[i]) || (inside(cur[i]) && inside(d.recs[i]));
+                if (!all && !cur[i].same_rest(d.recs[i]))
+                    d.leave = d.leave.unite(box(cur[i])).unite(box(d.recs[i]));
+                d.recs[i] = cur[i];
+                d.recs[i].ok = d.recs[i].ok && fresh;
+            }
+            d.leave = d.leave.intersect(kScreen);
+            d.layout = qp_.layout_gen();
+            d.off = qp_.offset();
+            d.menu = menu_sprite_gen_;
+            d.tiles = tiles_.gen();
+        }
+        return d.drawn;
     }
     bool fl = home_scroll_.flinging();
     home_scroll_.step(now);
@@ -20739,6 +20822,67 @@ void App::front_ops(Frame& f, Rect damage)
         o->bounds = kScreen;
 }
 
+Rect App::front_damage(int64_t now)
+{
+    Scope scope(Fit::Std, "home");
+    const std::vector<QpRec>& cur = qp_.look_ahead(now, true, false);
+    const std::vector<QpRec>& was = front_drawn_.recs;
+    if (cur.size() != was.size())
+        return kScreen;
+    int reach = qp_.frame_reach();
+    Rect d = projected_bounds(home_ring_rect(home_off()), menu_projection(kOne)).grow(1);
+    for (size_t i = 0; i < cur.size(); i++) {
+        if (cur[i].same(was[i]) && was[i].ok)
+            continue;
+        for (const QpRec* q : {&cur[i], &was[i]})
+            if (q->shown)
+                d = d.unite(q->r.grow(1 + std::max(reach, q->border)));
+    }
+    return d.intersect(kScreen);
+}
+
+const char* App::front_layer(Canvas& c, int64_t now, int menu_a)
+{
+    Scope scope(Fit::Std, "home");
+    if (const char* miss = qp_miss(true))
+        return miss;
+    if (qpb_owed_ || qpb_layout_ != qp_.layout_gen() || qpb_.view.pos != qp_.offset())
+        return "layer";
+    const std::vector<QpRec>& cur = qp_.look_ahead(now, true, false);
+    if (cur.size() != qpb_recs_.size())
+        return "recs";
+    for (size_t i = 0; i < cur.size(); i++)
+        if (!cur[i].same(qpb_recs_[i]) || !qpb_recs_[i].ok)
+            return "recs";
+    Rect clip = c.clip(), sr = menu_sprite_.r.intersect(clip);
+    Surface src = qp_layer().surface(), dst = c.surface();
+    for (int y = clip.y0; y < clip.y1; y++) {
+        bool mid = !sr.empty() && y >= sr.y0 && y < sr.y1;
+        int x0 = mid ? sr.x0 : clip.x1, x1 = mid ? sr.x1 : clip.x1;
+        copy_px(dst.row(y) + clip.x0, src.row(y) + clip.x0, x0 - clip.x0);
+        copy_px(dst.row(y) + x1, src.row(y) + x1, clip.x1 - x1);
+    }
+    c.set_clip(sr);
+    c.ground(sr, tok::color_bg);
+    draw_sprite(c, menu_sprite_, menu_a < 0 ? alpha256(tok::motion_quickplayAlpha) : menu_a);
+    front_ring(c, now);
+    front_cut(c, now);
+    qp_.render(c, now, true, false);
+    if constexpr (board::kMipPan) {
+        Rect rb = lr_.l0.v && !sr.empty() ? projected_bounds(lr_.l0.src, menu_projection(kOne)) : Rect{};
+        Rect strip = Rect{rb.x0, rb.y0, rb.x1, std::min(rb.y1, sr.y0)}.intersect(clip);
+        if (!strip.empty()) {
+            c.set_clip(strip);
+            c.ground(strip, tok::color_bg);
+            front_ring(c, now);
+            front_cut(c, now);
+            qp_.render(c, now, true, false);
+        }
+    }
+    c.set_clip(clip);
+    return nullptr;
+}
+
 void App::pan_prep(int64_t now, fx t)
 {
     Scope scope(Fit::Std, "home");
@@ -20951,11 +21095,15 @@ bool App::HomeHooks::draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn
     }
     if (f.flags & kFrameFront) {
         const Op* m = op_of(f, kOpMenu);
-        drawn = f.flags & kFrameFull ? kScreen : f.damage;
+        drawn = !front.empty() ? front : f.flags & kFrameFull ? kScreen : f.damage;
         {
             Canvas c(p.draw_target());
             c.set_clip(drawn);
-            a.render_front(c, now, false, m ? m->a : 0);
+            bool layer = front_live && whole(drawn);
+            if (layer)
+                front_why = a.front_layer(c, now, m ? m->a : 0);
+            if (!layer || front_why)
+                a.render_front(c, now, false, m ? m->a : 0);
         }
         a.home_tails(f, p, drawn, now);
         return true;
@@ -28414,7 +28562,7 @@ void App::frame_at(int64_t now, Presenter& p)
                 d = draw_home(now, p);
             }
             if (phase_ == Phase::Home && (shown_gpu_ || !d.empty())) {
-                leave_owe(shown_gpu_ ? kScreen : d, now);
+                leave_owe(shown_gpu_ ? kScreen : qp_front_ && front_drawn_.ok ? front_drawn_.leave : d, now);
                 leave_.shown_at = now;
                 press_lat(now);
             }

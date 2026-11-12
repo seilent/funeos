@@ -837,6 +837,10 @@ public:
     TileCache& shot_tiles() { return tiles_; }
     void shot_front_ring(Canvas& c) { front_ring(c, now_); }
     void shot_qp_front(Canvas& c) { qp_.render_at(c, now_, true, false, qp_.offset(), true); }
+    Rect shot_front_drawn() const { return front_drawn_.drawn; }
+    const char* shot_front_why() const { return front_drawn_.why; }
+    void shot_front_keep(bool on) { front_keep_on_ = on; }
+    void shot_prebuild_menu(int64_t now) { prebuild_menu(now); }
     bool shot_app_layer(uint16_t id, LayerRef& r) const { return AppSrc(*this, home_src_).layer(id, r); }
 #endif
     uint16_t shot_pane_id(bool arrive) const { return pane_id(arrive); }
@@ -2303,6 +2307,9 @@ private:
     };
     struct HomeHooks : FrameHooks {
         App& a;
+        Rect front;
+        bool front_live = false;
+        const char* front_why = nullptr;
         explicit HomeHooks(App& app) : a(app) {}
         bool begin(const Frame& f, Presenter& p) override;
         bool draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn) override;
@@ -2314,6 +2321,8 @@ private:
     void home_tails(const Frame& f, Presenter& p, Rect clip, int64_t now);
     void tail_ops(Frame& f, int64_t now);
     void front_ops(Frame& f, Rect damage);
+    Rect front_damage(int64_t now);
+    const char* front_layer(Canvas& c, int64_t now, int menu_a);
     void pan_prep(int64_t now, fx t);
     void pan_head(Frame& f);
     void pan_ops(Frame& f, int64_t now, fx t);
@@ -2720,6 +2729,20 @@ private:
         QpView view;
         uint64_t art = 0, rev = 0;
     } qpb_;
+    std::vector<QpRec> qpb_recs_;
+    uint32_t qpb_layout_ = 0;
+    bool qpb_owed_ = true;
+    uint32_t menu_sprite_gen_ = 0;
+    struct FrontDrawn {
+        std::vector<QpRec> recs;
+        Rect drawn, leave;
+        uint64_t seq = 0, tiles = 0;
+        pos64 off = 0;
+        uint32_t layout = 0, menu = 0;
+        const char* why = nullptr;
+        bool ok = false;
+    } front_drawn_;
+    bool front_keep_on_ = true;
     uint32_t qp_gen_ = 0;
     int64_t qp_changed_at_ = 0;
     int qp_renders_ = 0, menu_renders_ = 0;

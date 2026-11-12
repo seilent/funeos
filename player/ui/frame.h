@@ -138,6 +138,8 @@ struct LayerRef {
     int ox = 0, oy = 0;
     const MipLayer* mip = nullptr;
     uint32_t gen = 0;
+    bool keyed = true;
+    const PaneExtent* ext = nullptr;
 };
 
 struct InkCols {
@@ -306,10 +308,11 @@ struct FrameScratch {
     bool occlude = true, fuse = true, own = true, fold = true, use_tables = true, check = false;
     bool quads = true, bound = true, groups = true, repeat = true, faint = true;
     uint32_t frames = 0, fused_rows = 0, under_rows = 0, owned_rows = 0, table_rows = 0, checked_rows = 0, stale_rows = 0;
-    uint32_t mix_runs = 0, fold_rows = 0, run_rows = 0, mixed_rows = 0, joined_rows = 0, key_px = 0;
+    uint32_t mix_runs = 0, fold_rows = 0, run_rows = 0, mixed_rows = 0, joined_rows = 0, key_px = 0, pane_g = 0;
     std::vector<std::pair<const void*, int>> stale;
-    std::vector<uint8_t> row_cover, row_fuse, row_under, row_fill;
+    std::vector<uint8_t> row_cover, row_fuse, row_under, row_fill, row_k;
     std::vector<Pix> row_g;
+    const void* row_k_px = nullptr;
     std::vector<int16_t> col_q, col_y0, col_y1;
     std::vector<int> over_x, over_y;
     std::unique_ptr<MipScratch> mip;

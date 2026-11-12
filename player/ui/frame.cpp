@@ -551,6 +551,34 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
     return true;
 }
 
+bool pane_op(const Op& o, const LayerRef& l)
+{
+    const Xform& xf = o.xf;
+    return o.kind == OpKind::Quad && !l.keyed && l.fmt == LayerFmt::Opaque && !o.part && !xf.hom && !xf.swivel &&
+           xf.angle == 0 && xf.scale == kOne && (xf.x & (kOne - 1)) == 0 && xf.y + fx_int(l.oy) == 0 &&
+           o.sample == Sample::Nearest;
+}
+
+bool pane_rows(const Op& q, const LayerRef& l, Tgt& t, Rect c, Rect s, FrameScratch& sc)
+{
+    if (!pane_op(q, l))
+        return false;
+    int x = q.xf.x >> kFxBits;
+    Rect b = Rect{s.x0 + x, s.y0 - l.oy, s.x1 + x, s.y1 - l.oy}.intersect(c);
+    bool rows = sc.row_k_px == t.s.px && sc.row_k.size() == (size_t)t.s.h && sc.row_g.size() == (size_t)t.s.h;
+    for (int y = b.y0; y < b.y1;) {
+        bool g = rows && sc.row_k[(size_t)y] == 1;
+        int e = y + 1;
+        while (e < b.y1 && (rows && sc.row_k[(size_t)e] == 1) == g)
+            e++;
+        sc.pane_g += g ? (uint32_t)(e - y) : 0;
+        blend_band(l.s, t.s, Rect{b.x0, y, b.x1, e}, x + l.ox, q.a, g ? sc.row_g.data() : nullptr,
+                   g ? l.ext : nullptr);
+        y = e;
+    }
+    return true;
+}
+
 bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t, Rect clip, FrameScratch& sc,
               const Band* band = nullptr, const ColSpan* skip = nullptr)
 {
@@ -560,7 +588,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     Rect c = clip.intersect(t.clip).intersect(t.s.rect());
     if (xf.hom)
         return hom_quad(q, l, t, c);
-    if (q.part && part_quad(q, l, t, c, sc, band, skip))
+    if (q.part && l.keyed && part_quad(q, l, t, c, sc, band, skip))
         return true;
     if (l.fmt == LayerFmt::Cover && xf.angle == 0 && !xf.swivel && xf.scale > 0 && q.sample == Sample::Nearest) {
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
@@ -596,15 +624,18 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     if (opaque_fmt(l.fmt) && xf.angle == 0 && !xf.swivel && xf.scale == kOne && px_whole &&
         q.sample == Sample::Nearest) {
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+        if (!l.keyed && l.fmt == LayerFmt::Opaque && pane_rows(q, l, t, c, s, sc))
+            return true;
         blend_scaled_rect(l.s, nullptr, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, kOne,
-                          xf.x + fx_int(l.ox), xf.y + fx_int(l.oy), l.key, q.a, true, l.fmt == LayerFmt::Opaque);
+                          xf.x + fx_int(l.ox), xf.y + fx_int(l.oy), l.key, q.a, true,
+                          l.fmt == LayerFmt::Opaque && l.keyed);
         return true;
     }
     Rect full = t.s.rect(), have{0, 0, l.s.w, l.s.h};
     bool whole = l.ox == 0 && l.oy == 0 && l.s.w == t.s.w && l.s.h == t.s.h && t.s.w == kPortraitW &&
                  same_rect(q.src.intersect(have), have) && same_rect(c, full);
-    if (first && whole && l.fmt == LayerFmt::Opaque && q.sample == Sample::Nearest && xf.angle != 0 && !xf.swivel &&
-        xf.d > 0 && xf.front() && xf.scale == kOne && px_whole) {
+    if (first && whole && l.fmt == LayerFmt::Opaque && l.keyed && q.sample == Sample::Nearest && xf.angle != 0 &&
+        !xf.swivel && xf.d > 0 && xf.front() && xf.scale == kOne && px_whole) {
         warp(l.s, t.s, rows_of(sc, xf), f.ground, q.a, true, xf.eye, 0, xf.y >> kFxBits, skip, sc.prefetch);
         uint32_t cut = 0;
         for (int x = 0; skip && x < t.s.w; x++)
@@ -621,15 +652,15 @@ bool cover_op(const Op& o, const LayerRef& l, const Tgt& t)
     bool px_whole = (xf.x & (kOne - 1)) == 0 && (xf.y & (kOne - 1)) == 0;
     return o.kind == OpKind::Quad && o.part && o.a >= 256 && o.sample == Sample::Nearest && !xf.hom && !xf.swivel &&
            xf.angle != 0 && xf.d > 0 && xf.front() && xf.scale == kOne && px_whole && t.s.w == kPortraitW &&
-           t.s.h == kPortraitH && (l.fmt == LayerFmt::Opaque || (l.fmt == LayerFmt::Masked && l.mask));
+           t.s.h == kPortraitH && ((l.fmt == LayerFmt::Opaque && l.keyed) || (l.fmt == LayerFmt::Masked && l.mask));
 }
 
 const ColSpan* cover_of(const Frame& f, int i, const Op& q, const LayerRef& l, const Tgt& t, const FrameSources& src,
                         FrameScratch& sc)
 {
     const Xform& xf = q.xf;
-    if (!kRowsLayout || !sc.extents || t.m || l.fmt != LayerFmt::Opaque || xf.hom || xf.swivel || xf.angle == 0 ||
-        q.sample != Sample::Nearest)
+    if (!kRowsLayout || !sc.extents || t.m || l.fmt != LayerFmt::Opaque || !l.keyed || xf.hom || xf.swivel ||
+        xf.angle == 0 || q.sample != Sample::Nearest)
         return nullptr;
     Rect tc = t.clip.intersect(t.s.rect()), qs = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
     bool any = false;
@@ -724,7 +755,7 @@ bool scrim_fits(const Frame& f, const Op& q, const LayerRef& l, const Op& n, con
     Rect have{0, 0, l.s.w, l.s.h};
     if (t.m || n.kind != OpKind::Fill || n.layer || !opaque_fmt(l.fmt) || !q.xf.plain() || q.xf.swivel ||
         q.xf.x || q.xf.y || q.a < 256 || q.sample != Sample::Nearest || l.ox || l.oy || l.s.w != t.s.w ||
-        l.s.h != t.s.h || (l.fmt == LayerFmt::Opaque && LiveF::pack(l.key) != LiveF::pack(f.ground)) ||
+        l.s.h != t.s.h || (l.fmt == LayerFmt::Opaque && (!l.keyed || LiveF::pack(l.key) != LiveF::pack(f.ground))) ||
         !same_rect(q.src.intersect(have), have) || !same_rect(oc, nc))
         return false;
     r = oc.intersect(t.clip).intersect(t.s.rect());
@@ -998,7 +1029,8 @@ void plan_fuse(const Frame& f, const Tgt& t, const FrameSources& src, FrameScrat
     Pix key = LiveF::pack(f.ground);
     lu = lu.intersect(Rect{ll.ox, ll.oy, ll.ox + ll.s.w, ll.oy + ll.s.h});
     bu = bu.intersect(Rect{bl.ox, bl.oy, bl.ox + bl.s.w, bl.oy + bl.s.h});
-    if (LiveF::pack(ll.key) != key || LiveF::pack(bl.key) != key || lu.empty() || bu.empty() || ll.s.px == bl.s.px)
+    if (!ll.keyed || !bl.keyed || LiveF::pack(ll.key) != key || LiveF::pack(bl.key) != key || lu.empty() ||
+        bu.empty() || ll.s.px == bl.s.px)
         return;
     sc.row_fuse.assign((size_t)t.s.h, 0);
     mark(sc.row_fuse, clip.y0, clip.y1, 1);
@@ -1032,7 +1064,7 @@ void plan_under(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
         if (o.kind == OpKind::Quad && src.layer(o.layer, kl) && band_op(o, kl))
             break;
     }
-    if (k0 >= f.n || LiveF::pack(kl.key) != LiveF::pack(f.ground))
+    if (k0 >= f.n || !kl.keyed || LiveF::pack(kl.key) != LiveF::pack(f.ground))
         return;
     Rect u, span;
     int k1 = set_end(f, k0, top, u);
@@ -1084,6 +1116,37 @@ void plan_under(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
                 pl.own = true;
             }
     }
+}
+
+void plan_pane(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, const bool* top, Rect clip,
+               const Plan& pl)
+{
+    if (!pl.strips || !pl.ground || pl.fuse || pl.under)
+        return;
+    auto pane = [&](int i) {
+        const Op& o = f.ops[i];
+        LayerRef l;
+        return top[i] && o.kind == OpKind::Quad && src.layer(o.layer, l) && pane_op(o, l);
+    };
+    int p = pl.lead;
+    while (p < f.n && !pane(p))
+        p++;
+    if (p >= f.n)
+        return;
+    std::vector<uint8_t>& k = sc.row_k;
+    k.assign((size_t)t.s.h, 0);
+    for (int i = pl.lead; i < f.n; i++) {
+        if (f.ops[i].kind == OpKind::End)
+            continue;
+        bool on = i >= p && pane(i);
+        Rect b = op_bounds(f.ops[i]).intersect(clip);
+        for (int y = b.y0; !b.empty() && y < b.y1; y++) {
+            uint8_t& r = k[(size_t)y];
+            r = on ? (r == 0 ? 1 : 2) : (r == 0 ? 2 : r);
+        }
+    }
+    if (any_row(k, clip))
+        sc.row_k_px = t.s.px;
 }
 
 Pix strip_row(const Frame& f, const FrameSources& src, int first, int lead, Rect clip, int y)
@@ -1164,8 +1227,8 @@ void plan_mix(const Frame& f, const FrameSources& src, const bool* top, int firs
 bool keyed_cover(const Op& o, const LayerRef& l, Rect clip, uint32_t ground)
 {
     Rect have{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h};
-    return o.blend == Blend::Over && o.a > 0 && l.fmt == LayerFmt::Opaque && !l.ox && !l.oy && o.xf.plain() &&
-           !o.xf.swivel && !o.xf.x && !o.xf.y && o.sample == Sample::Nearest &&
+    return o.blend == Blend::Over && o.a > 0 && l.fmt == LayerFmt::Opaque && l.keyed && !l.ox && !l.oy &&
+           o.xf.plain() && !o.xf.swivel && !o.xf.x && !o.xf.y && o.sample == Sample::Nearest &&
            LiveF::pack(l.key) == LiveF::pack(ground) && covers(o.src.intersect(have), clip) &&
            covers(o.clip.intersect(kScreen), clip);
 }
@@ -1215,6 +1278,7 @@ void plan_run(const Frame& f, const FrameSources& src, const FrameScratch& sc, c
 
 void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, int first, Plan& pl)
 {
+    sc.row_k_px = nullptr;
     Rect clip = t.clip.intersect(t.s.rect());
     if (!kRowsLayout || !sc.occlude || t.m || clip.empty() || first >= f.n)
         return;
@@ -1268,6 +1332,9 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
         plan_under(f, t, src, sc, top, clip, pl);
     if (pl.fuse || pl.under)
         strip_rows(f, t, src, sc, first, clip, pl, pl.fuse ? sc.row_fuse : sc.row_under);
+    plan_pane(f, t, src, sc, top, clip, pl);
+    if (sc.row_k_px)
+        strip_rows(f, t, src, sc, first, clip, pl, sc.row_k);
 }
 
 void quad_rows(const Frame& f, const Op& o, Tgt& t, Rect oc, const FrameSources& src, FrameScratch& sc, bool& ok,
@@ -1909,7 +1976,7 @@ size_t FrameScratch::bytes() const
     if (fresh)
         n += fresh->bytes();
     n += table_bytes(*this) + stale.capacity() * sizeof(stale[0]) +
-         (row_cover.capacity() + row_fuse.capacity() + row_under.capacity() + row_fill.capacity()) +
+         (row_cover.capacity() + row_fuse.capacity() + row_under.capacity() + row_fill.capacity() + row_k.capacity()) +
          row_g.capacity() * sizeof(Pix) +
          (col_q.capacity() + col_y0.capacity() + col_y1.capacity()) * sizeof(int16_t);
     return n;
@@ -1951,6 +2018,8 @@ void FrameScratch::release()
     std::vector<uint8_t>().swap(row_fuse);
     std::vector<uint8_t>().swap(row_under);
     std::vector<uint8_t>().swap(row_fill);
+    std::vector<uint8_t>().swap(row_k);
+    row_k_px = nullptr;
     std::vector<Pix>().swap(row_g);
     std::vector<int16_t>().swap(col_q);
     std::vector<int16_t>().swap(col_y0);

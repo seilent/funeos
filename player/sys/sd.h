@@ -249,6 +249,7 @@ public:
     bool repairing() const { return fix_ > 0; }
     bool card_repairing() const { return fix_card_ && state_ == SdState::Mounting && mstep_ == Mstep::Repair; }
     std::string card_id() const;
+    std::function<std::string()> card_cid() const;
     void park() { parked_ = true; }
     std::string disk() const;
     bool present(const std::string& disk) const;

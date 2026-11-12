@@ -2173,6 +2173,12 @@ std::string SdMachine::card_id() const
     return d + " " + trim(read_small(p_.block + "/" + d + "/device/cid"));
 }
 
+std::function<std::string()> SdMachine::card_cid() const
+{
+    std::string d = disk(), at = p_.block + "/" + d + "/device/cid";
+    return [d, at] { return d + " " + trim(read_small(at)); };
+}
+
 void SdMachine::reconcile()
 {
     if (observe())

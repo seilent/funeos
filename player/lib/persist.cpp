@@ -113,6 +113,30 @@ std::string write_tree(const std::string& dir, const std::string& base, const Pe
     return name;
 }
 
+int open_under(const std::string& root, const std::string& dir)
+{
+    if (dir.compare(0, root.size(), root) != 0 || (dir.size() > root.size() && dir[root.size()] != '/')) {
+        errno = EINVAL;
+        return -1;
+    }
+    int fd = ::open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    for (size_t at = root.size() + 1; fd >= 0 && at <= dir.size();) {
+        size_t end = std::min(dir.find('/', at), dir.size());
+        std::string part = dir.substr(at, end - at);
+        int next = -1;
+        if (part.empty())
+            errno = EINVAL;
+        else
+            next = ::openat(fd, part.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        int e = errno;
+        ::close(fd);
+        errno = e;
+        fd = next;
+        at = end + 1;
+    }
+    return fd;
+}
+
 dev_t fs_dev(const std::string& path)
 {
     struct stat st;
@@ -324,6 +348,78 @@ uint64_t Persist::remove(const std::string& path, const std::string& keep)
     j.keep = keep;
     j.unlink = true;
     return push(std::move(j));
+}
+
+uint64_t Persist::remove_batch(const std::string& root, std::vector<std::string> paths, std::vector<std::string> dirs,
+                               std::function<bool()> card)
+{
+    auto rec = std::make_shared<PersistBatch>();
+    size_t n = paths.size(), nd = dirs.size();
+    auto failed = [this, rec, n, nd] {
+        std::lock_guard<std::mutex> g(batch_mu_);
+        if (rec->done)
+            return;
+        rec->errs.assign(n, EBUSY);
+        rec->dirs.assign(nd, kBatchKept);
+        rec->done = true;
+    };
+    auto fn = [this, rec, root, paths = std::move(paths), dirs = std::move(dirs), card = std::move(card)] {
+        PersistBatch b;
+        run_batch(root, paths, dirs, card, b);
+        std::lock_guard<std::mutex> g(batch_mu_);
+        *rec = std::move(b);
+        rec->done = true;
+    };
+    uint64_t seq = call(root + "/", std::move(fn), std::move(failed));
+    std::lock_guard<std::mutex> g(batch_mu_);
+    batches_.emplace_back(seq, std::move(rec));
+    return seq;
+}
+
+bool Persist::take_batch(uint64_t seq, PersistBatch& out)
+{
+    std::lock_guard<std::mutex> g(batch_mu_);
+    for (auto it = batches_.begin(); it != batches_.end(); ++it)
+        if (it->first == seq && it->second->done) {
+            out = std::move(*it->second);
+            batches_.erase(it);
+            return true;
+        }
+    return false;
+}
+
+void Persist::run_batch(const std::string& root, const std::vector<std::string>& paths,
+                        const std::vector<std::string>& dirs, const std::function<bool()>& card, PersistBatch& b)
+{
+    auto stop = [this, &card](const std::string& p) {
+        {
+            std::lock_guard<std::mutex> g(mu_);
+            if (under(p))
+                return true;
+        }
+        return card && !card();
+    };
+    b.errs.assign(paths.size(), EBUSY);
+    b.dirs.assign(dirs.size(), kBatchKept);
+    for (size_t i = 0; i < paths.size(); i++) {
+        const std::string& p = paths[i];
+        if (batch_hook_)
+            batch_hook_("unlink", p);
+        if (stop(p))
+            return;
+        int fd = open_under(root, dir_of(p));
+        if (fd < 0) {
+            b.errs[i] = errno;
+            continue;
+        }
+        if (::unlinkat(fd, p.c_str() + p.rfind('/') + 1, 0) == 0) {
+            fsync(fd);
+            b.errs[i] = 0;
+        } else {
+            b.errs[i] = errno == ENOENT ? 0 : errno;
+        }
+        ::close(fd);
+    }
 }
 
 uint64_t Persist::call(std::function<void()> fn)

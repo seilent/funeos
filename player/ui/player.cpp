@@ -1445,7 +1445,7 @@ void Player::run_held(std::vector<Held> list, bool swap)
             break;
         case Held::Drop:
             for (uint32_t s = q_.count(); s-- > 0;)
-                if (q_.path(q_.row_at(s)) == h.paths[0])
+                if (std::find(h.paths.begin(), h.paths.end(), q_.path(q_.row_at(s))) != h.paths.end())
                     remove_at(s);
             break;
         case Held::Unorigin:
@@ -1854,6 +1854,36 @@ void Player::drop_track(uint32_t track, const std::string& path)
     for (uint32_t s = q_.count(); s-- > 0;)
         if (track_at(s) == track)
             remove_at(s);
+}
+
+void Player::drop_tracks(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths)
+{
+    if (append_)
+        append_->drops.insert(append_->drops.end(), paths.begin(), paths.end());
+    if (build_) {
+        Held h{Held::Drop};
+        h.paths = paths;
+        hold(std::move(h));
+    }
+    bool gone = false;
+    for (uint32_t s = q_.count(); s-- > 0;) {
+        if (std::find(tracks.begin(), tracks.end(), track_at(s)) == tracks.end())
+            continue;
+        uint32_t row = q_.row_at(s);
+        if (!q_.remove_slot(s))
+            continue;
+        if (row < rows_.size())
+            rows_.erase(rows_.begin() + row);
+        gone = true;
+    }
+    if (!gone)
+        return;
+    if (eng_)
+        session_.requeue();
+    else if (q_.empty())
+        shown_ = fa::Session::Status::Stopped;
+    save_queue();
+    save_state();
 }
 
 void Player::clear()

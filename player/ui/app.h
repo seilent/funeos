@@ -89,6 +89,8 @@ struct WordPath {
     }
 };
 
+bool card_rel(const std::string& rel);
+
 struct StackEntry {
     PageId id = PageId::Hub;
     bool from = false;
@@ -1084,6 +1086,8 @@ public:
         set_clock_ = std::move(set);
     }
     void set_rescan(std::function<uint32_t()> f) { rescan_ = std::move(f); }
+    void set_rescan_paths(std::function<void(const std::vector<std::string>&)> f) { rescan_paths_ = std::move(f); }
+    void set_root_access(std::function<int(const char*, int)> f) { root_access_ = std::move(f); }
     void set_rebuild(std::function<uint32_t()> f) { rebuild_ = std::move(f); }
 #ifndef FD_ROT
     void gpu_lost();
@@ -1667,6 +1671,8 @@ private:
     bool keep_dialog(int verbs, const std::vector<std::string>& wraps, const std::vector<std::string>& subs,
                      const std::function<void()>& build, int* end);
     void delete_song(int64_t now);
+    void delete_album(int64_t now);
+    bool delete_refused(const char* what, const std::string& title, int64_t now);
     void delete_tick(int64_t now);
     void dialog_accept(int64_t now);
     void dialog_cancel(int64_t now);
@@ -3912,7 +3918,20 @@ private:
     uint32_t delete_track_ = kNone, delete_count_ = 0, delete_gen_ = 0;
     uint64_t delete_key_ = 0;
     std::string delete_title_, delete_card_;
-    std::vector<std::pair<uint64_t, std::string>> deletes_;
+    struct SongDelete {
+        uint64_t seq = 0;
+        std::string title, path;
+    };
+    struct AlbumDelete {
+        uint64_t seq = 0, album = 0, artist = 0;
+        std::string title;
+        std::vector<std::string> paths, dirs;
+    };
+    std::vector<SongDelete> deletes_;
+    std::vector<AlbumDelete> album_deletes_;
+    std::vector<std::string> deleted_;
+    std::function<void(const std::vector<std::string>&)> rescan_paths_;
+    std::function<int(const char*, int)> root_access_;
     uint64_t debug_seq_ = 0;
     int64_t rescan_at_ = -1;
     BtPage bt_page_;

@@ -263,6 +263,7 @@ public:
     bool play_entry(uint32_t key);
     bool remove_at(uint32_t slot);
     void drop_track(uint32_t track, const std::string& path);
+    void drop_tracks(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths);
     void clear();
     bool move_at(uint32_t slot, int dir);
     bool move_to(uint32_t slot, uint32_t to);

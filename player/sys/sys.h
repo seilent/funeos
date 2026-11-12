@@ -139,6 +139,7 @@ public:
     }
     bool formattable() const { return sd_.formattable(); }
     std::string card_id() const { return sd_.card_id(); }
+    std::function<std::string()> card_cid() const { return sd_.card_cid(); }
     bool formatting() const { return sd_.state() == SdState::Formatting; }
     int format()
     {

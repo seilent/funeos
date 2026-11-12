@@ -24,6 +24,13 @@ struct PersistMade {
 
 using PersistFiles = std::vector<std::pair<std::string, std::vector<uint8_t>>>;
 
+constexpr int kBatchKept = -1;
+
+struct PersistBatch {
+    std::vector<int> errs, dirs;
+    bool done = false;
+};
+
 class Persist {
 public:
     ~Persist();
@@ -32,6 +39,10 @@ public:
     uint64_t write(const std::string& path, std::vector<uint8_t> data, const std::string& tmp = "");
     uint64_t write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs);
     uint64_t remove(const std::string& path, const std::string& keep);
+    uint64_t remove_batch(const std::string& root, std::vector<std::string> paths, std::vector<std::string> dirs,
+                          std::function<bool()> card);
+    bool take_batch(uint64_t seq, PersistBatch& out);
+    void set_batch_hook(std::function<void(const char*, const std::string&)> f) { batch_hook_ = std::move(f); }
     uint64_t call(std::function<void()> fn);
     uint64_t call(const std::string& path, std::function<void()> fn, std::function<void()> failed);
     uint64_t write_new(const std::string& dir, const std::string& base, const std::string& ext, std::vector<uint8_t> data);
@@ -40,6 +51,7 @@ public:
     void fail_made(int err) { fail_made_ = err; }
     void hold(const std::string& prefix, HoldKind kind = HoldKind::Release);
     bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
+    bool holding() const { return holding_.load(); }
     pid_t tid() const { return tid_.load(); }
     uint64_t done_below();
     std::vector<uint64_t> take_failed(const std::vector<uint64_t>& seqs);
@@ -67,6 +79,8 @@ private:
     void run();
     bool under(const std::string& path) const;
     bool card_job(const Job& j) const;
+    void run_batch(const std::string& root, const std::vector<std::string>& paths,
+                   const std::vector<std::string>& dirs, const std::function<bool()>& card, PersistBatch& b);
 
     std::thread th_;
     std::mutex mu_;
@@ -87,6 +101,9 @@ private:
     std::atomic<uint32_t> card_writes_{0};
     std::string card_root_;
     std::function<void(const std::string&)> wrote_;
+    std::function<void(const char*, const std::string&)> batch_hook_;
+    std::mutex batch_mu_;
+    std::vector<std::pair<uint64_t, std::shared_ptr<PersistBatch>>> batches_;
     std::atomic<pid_t> tid_{0};
 };
 

@@ -56,6 +56,7 @@ public:
     virtual bool update_run() = 0;
     virtual bool formattable() const = 0;
     virtual std::string card_id() const = 0;
+    virtual std::function<std::string()> card_cid() const { return {}; }
     virtual bool formatting() const = 0;
     virtual int format() = 0;
     virtual bool card_checkable() const = 0;
@@ -108,6 +109,7 @@ public:
     bool update_run() override { return s_.update_run(); }
     bool formattable() const override { return s_.formattable(); }
     std::string card_id() const override { return s_.card_id(); }
+    std::function<std::string()> card_cid() const override { return s_.card_cid(); }
     bool formatting() const override { return s_.formatting(); }
     int format() override { return s_.format(); }
     bool card_checkable() const override { return s_.checkable(); }

@@ -9357,6 +9357,7 @@ int main(int argc, char** argv)
     }
 #endif
     app.set_rescan([&library] { return library.rescan(); });
+    app.set_rescan_paths([&library](const std::vector<std::string>& paths) { library.rescan_paths(paths); });
     app.set_rebuild([&library] { return library.rebuild(); });
 #ifdef FD_BOARD_A105
     app.set_up_probe(up_probe);

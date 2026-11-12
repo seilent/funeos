@@ -1312,6 +1312,17 @@ gl_mode() {
     [ "$1 $3 $4" = "-rwxr-x--- 0 $GID" ]
 }
 
+gl_check() {
+    if [ -e "$V/funeos-gl" ] && ! gl_mode; then
+        say "WALK_STOP $1: $V/funeos-gl reads [$(ls -ln "$V/funeos-gl" 2>&1)], want -rwxr-x--- 0 $GID"
+        exit 5
+    fi
+    go=$(since "$gl0" | grep -a "funeos: gl off" | head -n 1)
+    [ -z "$go" ] && return 0
+    say "WALK_STOP $1: a gl off line since this start [$go]"
+    exit 5
+}
+
 gpu_wait() {
     i=0
     while ! gl_up && [ $i -lt 10 ]; do
@@ -1334,6 +1345,7 @@ gpu_wait() {
         say "WALK_STOP $wx is not the WALK_GL copy"
         exit 4
     fi
+    gl_check gpu-up
     say "WALK_GPU_UP helper $hg exe $hx"
 }
 
@@ -2499,6 +2511,7 @@ L=$(wc -c < "$G" 2> /dev/null || echo 0)
 quiet 15 || { tripped=1; say "WALK_STOP the touch IRQ moved in the 15 s after the start, someone is on the unit"; exit 3; }
 hold_ok start
 I0=$(irq)
+gl_check start
 say "WALK_BEGIN player $P exe $X helper $(pidof funeos-gl) gl ${GL:-image} touch $ts keys ${ks:-none} power $ps irq $I0 keys $K step ${WALK_STEP:-0} route $RT play $PL reps $RP upprobe $([ -e "$V/upprobe" ] && echo on || echo off) settings [$wk]"
 [ "$RT" = g16 ] && say "WALK_GPU dev/depth2 $([ -e "$V/depth2" ] && echo on || echo off) at the start"
 [ "$RT" = sim ] && say "WALK_SIM dev/gpusim [$(cat "$V/gpusim")] at the start"

@@ -457,6 +457,9 @@ public:
     }
     bool shot_peek_stale() const { return peek_stale_; }
     const Sprite& shot_peek_sprite() const { return peek_sprite_; }
+    uint32_t peek_builds() const { return peek_builds_; }
+    uint32_t menu_builds() const { return menu_builds_; }
+    bool shot_peek_holds(int64_t now) { return peek_holds(now); }
     int shot_home_w64(int i, bool sub) const { return sub ? items_[(size_t)i].sub_w64 : items_[(size_t)i].name_w64; }
     int shot_press_layer() const { return pan_press_.layer; }
     bool bt_scope() const;
@@ -1029,6 +1032,7 @@ public:
         const GpuLayer* l = gpu_layer(layer);
         return l ? gpu_key(layer, *l) : 0;
     }
+    uint32_t shot_peek_gen() const { return peek_gen_; }
     void shot_mark_miss()
     {
         shot_mark_miss_ = true;
@@ -2360,6 +2364,8 @@ private:
         return role > 0 && role <= (int)gpu_sizes_.size() ? gpu_sizes_[(size_t)role - 1] : GpuSlotSize{};
     }
     void gpu_home_layers(const Frame& f, int64_t now, bool live);
+    bool gpu_peek_fit();
+    void gpu_peek_up();
     void gpu_glow_layer(int item, const TextStyle& st, int frac, bool live, int64_t now);
     void gpu_toast_layer(int64_t now);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);
@@ -2448,6 +2454,12 @@ private:
     void pan_finish(int64_t now);
     void sprite_menu(const PanForm& f, Sprite& out);
     void sprite_peek(const Surface& s, const PanForm& f, Sprite& out);
+    uint64_t peek_stamp(int64_t now);
+    uint64_t menu_sig(int64_t now);
+    bool peek_holds(int64_t now);
+    bool menu_holds(int64_t now);
+    void build_peek(int64_t now, LayerBuf& l, const char* site);
+    void move_peek(int64_t now);
     bool home_moving(int64_t now) const;
     bool home_entering(int64_t now) const;
     bool pan_layers(bool front, int64_t now);
@@ -3353,7 +3365,9 @@ private:
 #endif
     Rect menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;
-    bool touch_menu_ = false, land_qp_ = false;
+    uint64_t peek_sig_ = 0, menu_sig_ = 0;
+    uint32_t peek_builds_ = 0, menu_builds_ = 0;
+    bool touch_menu_ = false;
     int battery_ = -1;
     std::string status_clock_;
     int64_t status_minute_ = INT64_MIN;

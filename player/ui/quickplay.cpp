@@ -308,20 +308,11 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
         const QpTile& t = tiles_v_[i];
         Rect r{x, y, x + side, y + side};
         int border = active && !hide_focus && i == focus_ ? b : 0;
-        CoverTile cover = CoverTile::Wait;
         const Image* img = nullptr;
         uint64_t key = 0;
+        CoverTile cover = art_of(t, side, img, key);
         if (t.section == kPlayingSection) {
-            int th = playing_thumb(side);
-            if (!t.service.empty())
-                img = tiles_.service(t.service, t.art, th, SvcArtPrio::Tile, &cover);
-            else if (t.index != kNone && th == std_px(kNpArt))
-                cover = tiles_.cover(t.index, th, true, img, key);
-            else if (t.album != kNone)
-                img = tiles_.get(t.album, th, &cover);
-            else
-                cover = CoverTile::None;
-            bool art = img && img->w == th;
+            bool art = img && img->w == playing_thumb(side);
             fx look = presses ? press_.look(i, now) : 0, ring_a = presses ? press_.ring(i, now) : 0;
             fx frame = ring_a > 0 ? std::max<fx>(1, look) : 0;
             if (art) {
@@ -336,14 +327,6 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
             }
             continue;
         }
-        if (t.svc)
-            img = tiles_.service(t.service, t.art, side, SvcArtPrio::Tile, &cover);
-        else if (t.kind == Kind::Song)
-            cover = tiles_.cover(t.index, side, true, img, key);
-        else if (t.album != kNone)
-            img = tiles_.get(t.album, side, &cover);
-        else
-            cover = CoverTile::None;
         fx look = presses ? press_.look(i, now) : 0, ring_a = presses ? press_.ring(i, now) : 0;
         fx framed = ring_a > 0 ? std::max<fx>(1, look) : 0;
         if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, t.title, r, border, framed,
@@ -352,6 +335,86 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
     }
     retry_ = !ok;
     c.set_clip(keep);
+}
+
+CoverTile Quickplay::art_of(const QpTile& t, int side, const Image*& img, uint64_t& key)
+{
+    CoverTile cover = CoverTile::Wait;
+    img = nullptr;
+    key = 0;
+    if (t.section == kPlayingSection) {
+        int th = playing_thumb(side);
+        if (!t.service.empty())
+            img = tiles_.service(t.service, t.art, th, SvcArtPrio::Tile, &cover);
+        else if (t.index != kNone && th == std_px(tok::npArt))
+            cover = tiles_.cover(t.index, th, true, img, key);
+        else if (t.album != kNone)
+            img = tiles_.get(t.album, th, &cover);
+        else
+            cover = CoverTile::None;
+        return cover;
+    }
+    if (t.svc)
+        img = tiles_.service(t.service, t.art, side, SvcArtPrio::Tile, &cover);
+    else if (t.kind == Kind::Song)
+        cover = tiles_.cover(t.index, side, true, img, key);
+    else if (t.album != kNone)
+        img = tiles_.get(t.album, side, &cover);
+    else
+        cover = CoverTile::None;
+    return cover;
+}
+
+uint64_t Quickplay::stamp(int64_t now, pos64 off)
+{
+    Scope scope(Fit::Kept, "qp");
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    auto text = [&](const std::string& s) {
+        for (unsigned char ch : s)
+            mix(ch);
+        mix(0x100);
+    };
+    mix(playing_);
+    mix(paused_);
+    mix(waiting_);
+    for (int n : counts_)
+        mix((uint64_t)n);
+    mix((uint64_t)count());
+    mix(hint_.size());
+    for (const std::string& s : hint_)
+        text(s);
+    mix((uint64_t)off);
+    mix(board::kPanNearMove && scrolling());
+    int b = px(tok::focus_border);
+    for (int i = 0; !waiting_ && i < count(); i++) {
+        int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i) - off);
+        if (y >= kPortraitH || y + side + b <= 0)
+            continue;
+        if (press_.look(i, now) != 0 || press_.ring(i, now) != 0)
+            return 0;
+        const QpTile& t = tiles_v_[i];
+        for (int v : {i, x, y, side, t.section, (int)t.kind})
+            mix((uint64_t)(int64_t)v);
+        mix(t.index);
+        mix(t.album);
+        mix(t.svc);
+        text(t.title);
+        text(t.service);
+        text(t.art);
+        const Image* img = nullptr;
+        uint64_t key = 0;
+        uint32_t gen = 0;
+        tiles_.probe_begin();
+        CoverTile cover = art_of(t, side, img, key);
+        if (!tiles_.probe_end(gen))
+            return 0;
+        mix((uint64_t)cover);
+        mix((uint64_t)(uintptr_t)img);
+        mix(img ? gen : 0);
+        mix(key);
+    }
+    return h ? h : 1;
 }
 
 void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest)

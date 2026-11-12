@@ -439,6 +439,10 @@ bool TileCache::resolve(uint32_t track, ArtSource& src, ArtSource& alt)
 bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out,
                           SvcArtState* state)
 {
+    if (probe_) {
+        probe_lost_ = true;
+        return false;
+    }
     SvcArtFile f;
     SvcArtState st = svc_art_ && !ref.empty() ? svc_art_->cover(id, ref, prio, frame_, f) : SvcArtState::Missed;
     if (state)
@@ -506,6 +510,8 @@ const Image* TileCache::track(uint32_t track, int px, SvcArtPrio prio)
     if (!source(t.album, s))
         return nullptr;
     auto e = map_.find(key(s, px));
+    if (probe_ && e != map_.end() && e->second.ok)
+        probe_gen_ = e->second.gen;
     return e != map_.end() && e->second.ok ? &e->second.img : nullptr;
 }
 
@@ -580,6 +586,14 @@ const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, 
 {
     uint64_t k = key(s, px);
     auto it = map_.find(k);
+    if (probe_) {
+        if (failed)
+            *failed = it != map_.end() && !it->second.ok;
+        if (it == map_.end() || !it->second.ok)
+            return nullptr;
+        probe_gen_ = it->second.gen;
+        return &it->second.img;
+    }
     if (it != map_.end()) {
         lru_.splice(lru_.begin(), lru_, it->second.lru);
         it->second.seen = frame_;
@@ -682,6 +696,7 @@ bool TileCache::pump()
         Entry e;
         e.ok = r.ok;
         e.ahead = ahead;
+        e.gen = ++entry_gen_;
         e.seen = ahead ? 0 : frame_;
         e.path = r.path;
         e.img = std::move(r.img);
@@ -880,6 +895,7 @@ void TileCache::quiet(ArtResult& r)
     lru_.push_back(r.key);
     Entry e;
     e.ok = e.preloaded = true;
+    e.gen = ++entry_gen_;
     e.path = r.path;
     e.img = std::move(r.img);
     e.lru = std::prev(lru_.end());

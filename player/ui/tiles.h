@@ -103,6 +103,18 @@ public:
     bool decodes_held() const { return svc_ && svc_->decodes_held(); }
     uint64_t gen() const { return gen_; }
     uint64_t rev() const { return rev_; }
+    void probe_begin()
+    {
+        probe_ = true;
+        probe_lost_ = false;
+        probe_gen_ = 0;
+    }
+    bool probe_end(uint32_t& gen)
+    {
+        probe_ = false;
+        gen = probe_gen_;
+        return !probe_lost_;
+    }
     void pin(uint32_t track);
     void ahead_set(const std::vector<uint32_t>& tracks, int px);
     bool ahead_want(const std::vector<uint32_t>& tracks, int px);
@@ -140,6 +152,7 @@ private:
     struct Entry {
         Image img;
         bool ok = false, ahead = false, preloaded = false;
+        uint32_t gen = 0;
         uint64_t seen = 0;
         ArtPath path = ArtPath::Decoded;
         std::list<uint64_t>::iterator lru;
@@ -213,7 +226,8 @@ private:
     uint64_t first_key_ = 0;
     int first_px_ = 0;
     bool asking_ = false, first_done_ = false, mute_ = false;
-    uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone;
+    uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone, entry_gen_ = 0, probe_gen_ = 0;
+    bool probe_ = false, probe_lost_ = false;
     int pre_gap_ = -1;
     bool pre_on_ = false, pre_said_ = false;
 };

@@ -70,6 +70,7 @@ enum Sec : uint8_t {
     PageBack,
     PopPage,
     MoveStart,
+    MovePeek,
     kSecs
 };
 

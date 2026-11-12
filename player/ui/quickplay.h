@@ -61,6 +61,7 @@ public:
         render_at(c, now, active, hide_focus, scroll_.pos(), true);
     }
     void render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses);
+    uint64_t stamp(int64_t now, pos64 off);
     Rect panel() const;
     bool step(int64_t now);
     bool animating(int64_t now) const;
@@ -143,6 +144,7 @@ private:
     bool others_moving() const;
     bool tile_moving(int64_t now) const;
     void draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest);
+    CoverTile art_of(const QpTile& t, int side, const Image*& img, uint64_t& key);
     void layout();
     void clamp_focus_to_view();
     void wrap_hint();

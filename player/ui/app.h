@@ -101,6 +101,7 @@ struct StackEntry {
     std::string row_word;
     uint32_t album = kNone;
     bool tile = false;
+    uint64_t key = 0;
 };
 
 struct BandStep {
@@ -1672,6 +1673,7 @@ private:
                      const std::function<void()>& build, int* end);
     void delete_song(int64_t now);
     void delete_album(int64_t now);
+    void delete_exits(int64_t now);
     bool delete_refused(const char* what, const std::string& title, int64_t now);
     void delete_tick(int64_t now);
     void dialog_accept(int64_t now);
@@ -2056,6 +2058,10 @@ private:
     bool continuation(const Event& e) const;
     bool motion_input(const Event& e, int64_t now);
     void stack_root(PageId id);
+    uint64_t page_key(PageId id) const
+    {
+        return id == PageId::Album ? album_.key() : id == PageId::Artist ? artist_.key() : 0;
+    }
     StackEntry stack_entry_for(PageId id, PageId src);
     void stack_push(PageId id, PageId src);
     void stack_pop();
@@ -3930,6 +3936,7 @@ private:
     std::vector<SongDelete> deletes_;
     std::vector<AlbumDelete> album_deletes_;
     std::vector<std::string> deleted_;
+    std::vector<std::pair<uint64_t, uint64_t>> delete_owed_, delete_exits_;
     std::function<void(const std::vector<std::string>&)> rescan_paths_;
     std::function<int(const char*, int)> root_access_;
     uint64_t debug_seq_ = 0;

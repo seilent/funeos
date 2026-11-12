@@ -6208,7 +6208,12 @@ void App::settle_phase()
     full_redraw();
 }
 
-void App::stack_root(PageId id) { stack_.assign(1, StackEntry{id}); }
+void App::stack_root(PageId id)
+{
+    StackEntry e{id};
+    e.key = page_key(id);
+    stack_.assign(1, e);
+}
 
 StackEntry App::stack_entry_for(PageId id, PageId src)
 {
@@ -6237,16 +6242,22 @@ void App::stack_pop() { stack_.pop_back(); }
 
 void App::stack_erase(size_t from, size_t to)
 {
-    if (from < to && to < stack_.size())
+    if (from < to && to < stack_.size()) {
+        uint64_t key = stack_[to].key;
         stack_[to] = StackEntry{stack_[to].id};
+        stack_[to].key = key;
+    }
     stack_.erase(stack_.begin() + from, stack_.begin() + to);
 }
 
 void App::stack_remove(PageId id)
 {
     for (size_t i = 1; i < stack_.size(); i++)
-        if (stack_[i - 1].id == id)
+        if (stack_[i - 1].id == id) {
+            uint64_t key = stack_[i].key;
             stack_[i] = StackEntry{stack_[i].id};
+            stack_[i].key = key;
+        }
     stack_.erase(std::remove_if(stack_.begin(), stack_.end(), [id](const StackEntry& s) { return s.id == id; }),
                  stack_.end());
 }
@@ -6268,6 +6279,8 @@ void App::exit_stack()
     } else {
         stack_.push_back(StackEntry{pending_page_});
     }
+    if (phase_ != Phase::HomeExit && !popping_ && !stack_.empty())
+        stack_.back().key = page_key(stack_.back().id);
     replacing_ = false;
 }
 
@@ -14324,6 +14337,8 @@ void App::delete_tick(int64_t now)
             toast_.show(now, "album not deleted", it->title);
         else if (k)
             toast_.show(now, k == 1 ? "1 song not deleted" : std::to_string(k) + " songs not deleted", it->title);
+        else
+            delete_owed_.push_back({it->album, it->artist});
         deleted_.insert(deleted_.end(), it->paths.begin(), it->paths.end());
         for (size_t d = 0; d < it->dirs.size() && d < b.dirs.size(); d++)
             if (b.dirs[d] == 0)
@@ -14331,6 +14346,41 @@ void App::delete_tick(int64_t now)
         rescan_at_ = now + kDeleteRescanMs;
         it = album_deletes_.erase(it);
     }
+}
+
+void App::delete_exits(int64_t now)
+{
+    std::vector<std::pair<uint64_t, uint64_t>> exits;
+    exits.swap(delete_exits_);
+    if (phase_ != Phase::Page && phase_ != Phase::Np && phase_ != Phase::Home)
+        return;
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    auto no_albums = [&](uint64_t key) {
+        for (uint32_t a = 0; lib && a < lib->artists(); a++)
+            if (artist_key(*lib, a) == key)
+                return artist_albums(*lib, a).empty();
+        return true;
+    };
+    auto leaves = [&](const StackEntry& s) {
+        for (const auto& e : exits) {
+            if (s.id == PageId::Album && s.key == e.first)
+                return true;
+            if (s.id == PageId::Artist && s.key == e.second && no_albums(s.key))
+                return true;
+        }
+        return false;
+    };
+    bool pop = false;
+    for (size_t i = stack_.size(); i-- > 0;) {
+        if (!leaves(stack_[i]))
+            continue;
+        if (i + 1 == stack_.size() && phase_ == Phase::Page)
+            pop = true;
+        else
+            stack_erase(i, i + 1);
+    }
+    if (pop)
+        pop_page(now);
 }
 
 bool App::card_writable(int64_t now)
@@ -18200,6 +18250,8 @@ void App::tick_at(int64_t now)
         if (rescan_paths_)
             rescan_paths_(deleted_);
         deleted_.clear();
+        delete_exits_.insert(delete_exits_.end(), delete_owed_.begin(), delete_owed_.end());
+        delete_owed_.clear();
     }
     rescan_tick(now);
     rebuild_tick(now);
@@ -29689,6 +29741,10 @@ void App::apply_library(int64_t now)
         if (player_)
             player_->attach_card(card_dir_, pending_card_.adopted);
     }
+    if (pending_card_.gen != lib_gen_) {
+        delete_owed_.clear();
+        delete_exits_.clear();
+    }
     lib_gen_ = pending_card_.gen;
     lib_ready_ = !pending_card_.gen || pending_card_.indexed;
     if (marks_)
@@ -29716,6 +29772,8 @@ void App::apply_library(int64_t now)
         for (Pin pin : std::vector<Pin>(qp_.unresolved()))
             marks_->pin(pin.kind, pin.key, false);
     page_full_ = true;
+    if (!delete_exits_.empty())
+        delete_exits(now);
 }
 
 void App::apply_search(int64_t now)

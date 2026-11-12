@@ -279,6 +279,7 @@ public:
     bool on_rings() const { return on_rings_; }
     int ring() const { return ring_; }
     uint32_t artist() const { return artist_; }
+    uint64_t key() const { return key_; }
     bool all_tracks(std::vector<uint32_t>& out) const;
     void set_player(const Player* p)
     {
@@ -409,6 +410,7 @@ public:
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
     uint32_t album() const { return album_; }
+    uint64_t key() const { return key_; }
     void move_key(const AlbumMoves& moves)
     {
         for (const auto& m : moves)

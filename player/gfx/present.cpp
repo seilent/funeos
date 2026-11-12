@@ -914,6 +914,27 @@ void PresenterT<R565, Rows>::run()
     }
 }
 
+int PresenterT<R565, Rows>::set_thread_policy(int policy, int level)
+{
+    if (!thread_)
+        return 0;
+    sched_param sp{};
+    sp.sched_priority = level;
+    return pthread_setschedparam(tid_, policy, &sp);
+}
+
+int PresenterT<R565, Rows>::thread_policy() const
+{
+    if (!thread_)
+        return -ESRCH;
+    int policy = 0;
+    sched_param sp{};
+    int e = pthread_getschedparam(tid_, &policy, &sp);
+    return e ? -e : policy;
+}
+
+bool PresenterT<R565, Rows>::thread_clock(clockid_t* c) const { return thread_ && pthread_getcpuclockid(tid_, c) == 0; }
+
 bool PresenterT<R565, Rows>::busy() const
 {
     if (posted_)

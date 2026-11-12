@@ -74,6 +74,8 @@ struct FrameRing {
     static void* heap(size_t n) { return ::operator new(n); }
     void* (*mem)(size_t) = heap;
     void (*sink)(const char*) = nullptr;
+    void (*win)(void* ctx, int slot, int edge) = nullptr;
+    void* win_ctx = nullptr;
     FrameRec* recs = nullptr;
     FrameRun* runs = nullptr;
     char names[kLabels][kName] = {};
@@ -165,6 +167,8 @@ struct FrameRing {
             r.last_add = at;
             r.last_end = -1;
             r.begin_us = -1;
+            if (win)
+                win(win_ctx, s, 0);
             return cur = s;
         }
         return -1;
@@ -203,6 +207,8 @@ struct FrameRing {
         }
         if (cur >= 0 && (runs[cur].label != id || t1 - runs[cur].last_add >= kGapNs)) {
             runs[cur].state = kEnded;
+            if (win)
+                win(win_ctx, cur, 1);
             cur = -1;
         }
         if (cur < 0 && open(id, t1) < 0) {
@@ -397,6 +403,8 @@ struct FrameRing {
         }
         if (cur >= 0 && now - runs[cur].last_add >= kGapNs) {
             runs[cur].state = kEnded;
+            if (win)
+                win(win_ctx, cur, 1);
             cur = -1;
         }
         for (int i = 0; i < kRuns; i++) {
@@ -409,6 +417,8 @@ struct FrameRing {
                 sink(b);
             else
                 log_info("%s\n", b);
+            if (win)
+                win(win_ctx, i, 2);
             for (Seq& m : map)
                 if (m.seq && m.run == i && m.gen == r.gen)
                     m = Seq{};

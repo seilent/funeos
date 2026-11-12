@@ -237,6 +237,10 @@ public:
     uint32_t frame_presents() const { return frame_presents_; }
     uint32_t fulls() const { return fulls_; }
     int event_fd() const { return efd_; }
+    bool threaded() const { return thread_; }
+    int set_thread_policy(int policy, int level);
+    int thread_policy() const;
+    bool thread_clock(clockid_t* c) const;
     bool ready();
     bool claim();
     bool pacing();

@@ -66,6 +66,8 @@ seen_s=0
 fifo=0
 checked=0
 killed=0
+rtk=0
+crec=0
 dkill=0
 ms=
 mw=
@@ -188,6 +190,7 @@ hexok() {
 
 crash_take() {
     local f=$d/crash.rec l=$d/crash.log tmp=$t/crash.take kind=exit up x m hdr pl=0 s= p= a b z tok=0
+    crec=0
     [ -L "$f" ] && f=
     if [ "$1" = left ] || [ "$1" = 0 ]; then
         [ -n "$f" ] && [ -s "$f" ] || return 0
@@ -224,6 +227,7 @@ crash_take() {
     } >> "$l" || tok=0
     chmod 600 "$l" 2> /dev/null
     if [ -s "$tmp" ]; then
+        crec=1
         while read -r a b z; do
             case "$a $b $z" in
                 "crash 1 funeos") pl=1 s= p= ;;
@@ -1324,7 +1328,7 @@ watch() {
 }
 
 launch() {
-    local n c mode bin arg p u dm first=0 why
+    local n c mode bin arg p u dm first=0 why rk
     cd /
     umask 022
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
@@ -1448,7 +1452,8 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             mode=safe
         fi
         rm -f "$t/funeos.stop" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.poweroff" \
-            "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit" "$t/funeos.home" "$d/tefail.session" "$t/funeos.reboot"
+            "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit" "$t/funeos.home" "$d/tefail.session" \
+            "$t/funeos.reboot" "$t/funeos.rtkill" "$t/funeos.rtkill.tmp"
         [ -e "$d/tefail.boot" ] && mv -f "$d/tefail.boot" "$d/tefail.session"
         seen_h=0
         seen_s=0
@@ -1564,13 +1569,25 @@ $d/dev" ] && [ "$(find "$glh" -maxdepth 0 -user "$(id -u)" 2> /dev/null)" = "$gl
             rm -rf "$lock"
             exit 0
         fi
+        if [ "$status" = 137 ] && [ $killed = 0 ] && [ $crec = 0 ] && [ -e "$t/funeos.rtkill" ]; then
+            if [ $rtk = 0 ] && true 2> /dev/null > "$t/funeos.nort"; then
+                rtk=1
+                [ $seen_h = 0 ] && put_n $n
+                rm -f "$t/funeos.rtkill" "$t/funeos.rtkill.tmp"
+                say "rt bound kill, ui rt off for this boot"
+                continue
+            fi
+            rk=second
+            [ $rtk = 1 ] || rk="nort unwritten"
+            say "rt bound kill counted, $rk"
+        fi
         c=$((c + 1))
         put "$crashes" "$c"
         if [ -e "$t/funeos.memgate.exit" ]; then
             rm -f "$t/funeos.memgate.exit"
             say "exit $status, memory gate, c $c"
         elif [ $killed = 1 ] && [ $dkill = 1 ]; then
-            put_n $n
+            [ $seen_h = 0 ] && put_n $n
             say "exit $status, hang in D, c $c, not counted for the crash net"
         else
             say "exit $status, healthy $seen_h, c $c"

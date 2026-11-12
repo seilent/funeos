@@ -251,6 +251,7 @@ struct DecodeCmd {
     uint32_t order = 0;
     LiveParams live{};
     uint32_t gen = 0;
+    uint32_t start = 0;
 };
 
 enum class Hold : uint8_t { Link = 1, Sleep = 2 };
@@ -259,6 +260,8 @@ enum class EqOut : uint8_t { Dac, Pipe };
 constexpr int kEqOuts = 2;
 
 enum class EngineThread : uint8_t { Output, Decode, Mixer };
+
+enum class UiGate : uint8_t { Ok, Floor, Queued, Opening };
 
 struct OutputCmd {
     enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute, FullScale, Nos, Stall, Unstall } type;
@@ -382,6 +385,13 @@ public:
     uint32_t catchups() const { return catchups_.load(); }
     uint32_t resumes() const { return resume_seq_.load(); }
     uint32_t take_catchup_low_ms() { return catchup_low_ms_.exchange(UINT32_MAX); }
+    uint32_t refills() const { return refill_word_.load(std::memory_order_acquire); }
+    UiGate ui_rt_ok() const;
+    uint32_t ui_floor() const { return ui_floor_.load(std::memory_order_acquire); }
+    uint32_t starts_pushed() const { return start_seq_; }
+    int32_t start_full_ms() const;
+    uint32_t ring_ms() const;
+    int64_t rt_cpu() const;
     void set_start_pace(bool on) { start_on_ = on; }
     bool start_pace() const { return start_on_.load(); }
     void hold_fill(int64_t until_ns);
@@ -462,7 +472,8 @@ private:
     bool mix_sync(MixOp op, int arg);
     void want_volume(int v);
     void push_out(const OutputCmd& c);
-    void push_cmd(const DecodeCmd& c);
+    void push_cmd(DecodeCmd c);
+    uint32_t next_start();
     void take_pre(bool wait);
     bool mixer_full_scale() const { return fd::board::kHasFullScale && mixer_ && mixer_->has_full_scale(); }
     bool mixer_dre() const { return fd::board::kHasDre && mixer_ && mixer_->has_dre(); }
@@ -528,6 +539,16 @@ private:
     std::atomic<uint32_t> run_ahead_ms_{0};
     std::atomic<uint32_t> catchups_{0};
     std::atomic<uint32_t> catchup_low_ms_{UINT32_MAX};
+    std::atomic<uint32_t> refill_word_{0};
+    std::atomic<uint32_t> ui_floor_{0};
+    std::atomic<uint32_t> start_done_{0};
+    std::atomic<uint32_t> start_gen_{0};
+    std::atomic<uint32_t> full_ms_{0};
+    std::atomic<uint32_t> ring_bps_{0};
+    uint32_t start_seq_ = 0;
+    uint32_t start_push_ms_ = 0;
+    clockid_t rt_clk_[2] = {};
+    bool rt_clk_on_[2] = {};
     std::atomic<uint32_t> ring_took_{0};
     uint32_t ring_put_ = 0;
     std::atomic<bool> start_on_{fd::board::kStartPace};

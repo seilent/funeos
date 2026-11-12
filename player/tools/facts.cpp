@@ -122,6 +122,7 @@ int main(int argc, char**)
     list("kRecoveryNames", board::kRecoveryNames);
     flag("kLateStage", board::kLateStage);
     flag("kCpuBoost", board::kCpuBoost);
+    flag("kUiRt", board::kUiRt);
     text("kJackKind", name(board::kJackKind));
     num("kMem.prefetch", static_cast<long long>(board::kMem.prefetch));
     flag("kHosted", board::kHosted);

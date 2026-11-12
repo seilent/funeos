@@ -435,7 +435,7 @@ lib=(net/wpactl.cpp net/wifi.cpp bt/bip.cpp bt/bt.cpp bt/btart.cpp bt/conctl.cpp
     gfx/mip.cpp gfx/warp.cpp gfx/wrap.cpp gfx/xform.cpp lib/arena.cpp lib/remote.cpp lib/art.cpp lib/artstore.cpp lib/render.cpp lib/cards.cpp lib/cue.cpp lib/index.cpp lib/library.cpp lib/lrc.cpp lib/lrcstore.cpp
     lib/bootlogo.cpp lib/m3u.cpp lib/persist.cpp lib/playlists.cpp lib/playlog.cpp lib/cardlog.cpp lib/ogg.cpp lib/rules.cpp lib/scan.cpp lib/search.cpp lib/section.cpp lib/svcplay.cpp lib/tags.cpp lib/util.cpp lib/watch.cpp
     sys/backlight.cpp sys/battery.cpp sys/carddir.cpp sys/fat.cpp sys/fatdir.cpp sys/led.cpp sys/memgate.cpp sys/rtc.cpp sys/sd.cpp sys/sleep.cpp
-    sys/sleeprun.cpp sys/sys.cpp sys/charge.cpp sys/mtp.cpp sys/uac.cpp lib/folders.cpp app/readers.cpp app/powerdown.cpp app/sleeploop.cpp app/hosted.cpp
+    sys/sleeprun.cpp sys/sys.cpp sys/charge.cpp sys/mtp.cpp sys/uac.cpp sys/uirt.cpp lib/folders.cpp app/readers.cpp app/powerdown.cpp app/sleeploop.cpp app/hosted.cpp
     link/library.cpp ui/linklib.cpp
     sys/uaclink.cpp sys/uevent.cpp sys/update.cpp sys/usb.cpp ui/accent.cpp ui/albcol.cpp ui/app.cpp ui/btpage.cpp ui/btstate.cpp
     ui/detail.cpp ui/eqpane.cpp ui/eqpage.cpp ui/eqstore.cpp ui/favorites.cpp ui/hub.cpp ui/hud.cpp ui/list.cpp ui/lock.cpp ui/lyroff.cpp ui/marks.cpp ui/nowplaying.cpp
@@ -451,7 +451,7 @@ tests=(tests/test.cpp tests/bt_test.cpp tests/lib_test.cpp tests/player_test.cpp
     tests/linkset_test.cpp tests/linklib_test.cpp tests/kbd_test.cpp tests/wifi_test.cpp tests/sleep_test.cpp
     tests/dsp_test.cpp tests/led_test.cpp tests/charge_test.cpp tests/search_test.cpp tests/fat_test.cpp
     tests/usbdac_test.cpp tests/cards_test.cpp tests/scansum_test.cpp tests/gesture_test.cpp tests/pad_test.cpp tests/libwatch_test.cpp tests/navbar_test.cpp tests/stream_test.cpp tests/svcpage_test.cpp tests/svclink_test.cpp tests/jack_test.cpp tests/playlog_test.cpp
-    tests/cardlog_test.cpp tests/powerdown_test.cpp tests/markers_test.cpp tests/late_test.cpp tests/compose16_test.cpp tests/rotrows_test.cpp tests/warp16_test.cpp tests/thumb16_test.cpp
+    tests/cardlog_test.cpp tests/powerdown_test.cpp tests/markers_test.cpp tests/late_test.cpp tests/uirt_test.cpp tests/compose16_test.cpp tests/rotrows_test.cpp tests/warp16_test.cpp tests/thumb16_test.cpp
     tests/present16_test.cpp tests/mip16_test.cpp tests/mip32_test.cpp tests/bootlogo_test.cpp tests/aicopen_test.cpp tests/touchcap_test.cpp
     tests/wdt_test.cpp tests/render_test.cpp tests/artsrc_test.cpp tests/fblogo_test.cpp tests/scene_test.cpp tests/lock_test.cpp tests/frame_test.cpp tests/framestat_test.cpp tests/font_test.cpp tests/glyph_test.cpp tests/lyrsched_test.cpp
     tests/ptbench.cpp tests/bidi_test.cpp tests/shape_test.cpp tests/con_test.cpp)

@@ -77,6 +77,7 @@
 #include "../sys/sys.h"
 #include "../sys/uac.h"
 #include "../sys/uaclink.h"
+#include "../sys/uirt.h"
 #ifdef FD_BOARD_A105
 #include <fcntl.h>
 #include <mutex>
@@ -143,6 +144,25 @@ int64_t now_ns()
     timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * 1000000000 + t.tv_nsec;
+}
+
+using UiSched = std::conditional_t<board::kUiRt, UiRt, NoUiRt>;
+
+template <class P>
+UiRtPresent present_rt(P& p)
+{
+    UiRtPresent r;
+    if constexpr (std::is_same_v<P, PresenterT<R565, Rows>>) {
+        if (!p.threaded())
+            return r;
+        r.set = [](void* c, int policy, int level) { return static_cast<P*>(c)->set_thread_policy(policy, level); };
+        r.get = [](void* c) { return static_cast<P*>(c)->thread_policy(); };
+        r.clock = [](void* c, clockid_t* k) { return static_cast<P*>(c)->thread_clock(k); };
+        r.p = &p;
+    } else {
+        (void)p;
+    }
+    return r;
 }
 
 std::string env(const char* k, const char* def)
@@ -9068,6 +9088,28 @@ int main(int argc, char** argv)
     if constexpr (board::kCpuBoost)
         boost.open("/sys/devices/system/cpu/cpufreq/policy0");
 #endif
+    UiSched rt;
+    bool radios_up = false;
+#ifdef FD_ALSA
+    if constexpr (board::kUiRt) {
+        UiRtOpen ro;
+        ro.run = dirs.run;
+        if (safe)
+            ro.off = "safe";
+        else if (access((dirs.run + "/funeos.nort").c_str(), F_OK) == 0)
+            ro.off = "funeos.nort";
+        else if (access((dev_dir + "/nouirt").c_str(), F_OK) == 0)
+            ro.off = "dev/nouirt";
+        ro.present = present_rt(p);
+        ro.phase = [&app] { return stats_label(app, now_ns() / 1000000); };
+        rt.open(ro);
+    }
+#endif
+    CfsCanary canary;
+    if (access((dev_dir + "/cfscanary").c_str(), F_OK) == 0 && canary.start()) {
+        st.ring.win = CfsCanary::window;
+        st.ring.win_ctx = &canary;
+    }
 
     uint32_t xruns_seen = 0;
 #ifdef FD_BOARD_A105
@@ -9075,6 +9117,7 @@ int main(int argc, char** argv)
 #endif
     uint32_t late_seen[3] = {};
     uint32_t catchups_seen = 0;
+    uint32_t refills_seen = 0;
     uint32_t starts_seen = 0;
     size_t streams_seen = 0;
     static const char* const kThreadNames[3] = {"output", "decode", "mixer"};
@@ -9185,7 +9228,10 @@ int main(int argc, char** argv)
 #endif
         epoll_event ev[8];
         prof::ev_close();
+        if constexpr (board::kUiRt)
+            rt.wait_in(now_ns());
         int n = epoll_wait(ep, ev, 8, timeout);
+        rt.wait_out();
         now = now_ns();
         nms = now / 1000000;
         prof::ev_open_at(now);
@@ -9223,6 +9269,8 @@ int main(int argc, char** argv)
 #endif
                         printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
                         prof_on();
+                        if constexpr (board::kUiRt)
+                            rt.hup(access((dev_dir + "/rtspin").c_str(), F_OK) == 0);
                         bool step = access((dev_dir + "/stepclock").c_str(), F_OK) == 0;
                         if (step != app.step_flag()) {
                             app.set_step_flag(step);
@@ -9351,6 +9399,12 @@ int main(int argc, char** argv)
                     if (low != UINT32_MAX)
                         log_info("funeos: decode catch up %u, lowest ring %u ms\n", catchups_seen, low);
                 }
+                if (uint32_t w = engine ? engine->refills() : 0; log_info_on() && w >> 16 != refills_seen) {
+                    refills_seen = w >> 16;
+                    log_info("funeos: decode refilled %u, %u ms at -5\n", refills_seen, w & 0xffff);
+                }
+                if constexpr (board::kUiRt)
+                    rt.beat(now);
                 if (fa::StartStat st = engine ? engine->start_stat() : fa::StartStat{};
                     log_info_on() && st.count != starts_seen) {
                     starts_seen = st.count;
@@ -9802,6 +9856,29 @@ int main(int argc, char** argv)
         int depth = gpu_depth2 && app.gpu_frames() ? 2 : app.gpu_depth();
         p.gpu_depth(depth);
 #endif
+        if constexpr (board::kUiRt)
+            if (rt.on()) {
+                UiRtIn ri;
+                ri.now = now_ns();
+                ri.started = radios_up;
+                ri.screen = app.screen_on();
+                ri.building = player.building();
+                if (engine) {
+                    fa::UiGate g = engine->ui_rt_ok();
+                    ri.output_rt = engine->rt();
+                    ri.floor = g == fa::UiGate::Floor;
+                    ri.start = g == fa::UiGate::Queued ? kUiStartQueued : g == fa::UiGate::Opening ? kUiStartTaken : 0;
+                    ri.starts = engine->starts_pushed();
+                    ri.ring_ms = engine->ring_ms();
+                    ri.full_ms = engine->start_full_ms();
+                    ri.engine_cpu = engine->rt_cpu();
+                    ri.live = engine->live_active();
+                }
+                ri.live = ri.live || bt_link.receiving() || uac.live() || uac.feeding() || relay.running() ||
+                          (sys && sys->usb_audio());
+                ri.a2dp = bt_link.sending() || (route && route->alt());
+                rt.decide(ri);
+            }
         if (!app.animating() || app.frame_held(nms) || (app.background() && !app.mini())) {
             if constexpr (board::kCpuBoost)
                 boost.tick(now_ns() / 1000000, false);
@@ -9921,8 +9998,10 @@ int main(int argc, char** argv)
             home_done = true;
             after_home(now_ns() / 1000000);
         }
-        if (late.radios(now_ns() / 1000000))
+        if (late.radios(now_ns() / 1000000)) {
             start_radios();
+            radios_up = true;
+        }
 #ifdef FD_BOARD_A105
         motiondump_tick();
 #endif
@@ -9941,6 +10020,8 @@ int main(int argc, char** argv)
         sleep_run->stop();
     if constexpr (board::kCpuBoost)
         boost.stop();
+    rt.stop();
+    canary.stop();
     companion.bye(proto::val::BYE_REASON::shutdown, now_ns() / 1000000);
     if (link_dev >= 0) {
         close(link_dev);

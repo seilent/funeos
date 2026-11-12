@@ -206,7 +206,8 @@ bool Engine::start(int rt_priority)
         if (mix_started_ && rt_priority > kMixPriority) {
             sched_param sp{};
             sp.sched_priority = kMixPriority;
-            pthread_setschedparam(mix_thread_, SCHED_FIFO, &sp);
+            rt_clk_on_[1] = pthread_setschedparam(mix_thread_, SCHED_FIFO, &sp) == 0 &&
+                            pthread_getcpuclockid(mix_thread_, &rt_clk_[1]) == 0;
         }
     }
     prime_started_ = pthread_create(&prime_thread_, nullptr, prime_main, this) == 0;
@@ -214,6 +215,7 @@ bool Engine::start(int rt_priority)
         pthread_setname_np(prime_thread_, "fd-prime");
     if (pthread_create(&dec_thread_, nullptr, decode_main, this) != 0) {
         quit_ = true;
+        rt_clk_on_[1] = false;
         stop_prime();
         mix_quit_ = true;
         if (mix_started_) {
@@ -249,6 +251,7 @@ bool Engine::start(int rt_priority)
         if (pthread_create(&out_thread_, &attr, output_main, this) != 0) {
             pthread_attr_destroy(&attr);
             quit_ = true;
+            rt_clk_on_[1] = false;
             dec_w_.wake_all();
             pthread_join(dec_thread_, nullptr);
             stop_prime();
@@ -263,6 +266,7 @@ bool Engine::start(int rt_priority)
     }
     pthread_attr_destroy(&attr);
     pthread_setname_np(out_thread_, "fd-output");
+    rt_clk_on_[0] = rt_ && pthread_getcpuclockid(out_thread_, &rt_clk_[0]) == 0;
     if (void (*fn)() = start_fn_.load())
         fn();
     started_ = true;
@@ -303,6 +307,7 @@ void Engine::cancel_start()
     pre_dec_.clear();
     pre_out_.clear();
     cmd_seq_ = 0;
+    start_seq_ = 0;
     down_ = deferred_;
 }
 
@@ -310,6 +315,7 @@ void Engine::stop()
 {
     if (!started_)
         return;
+    rt_clk_on_[0] = rt_clk_on_[1] = false;
     quit_ = true;
     dec_w_.wake_all();
     out_w_.wake_all();
@@ -347,8 +353,9 @@ void Engine::stop_prime()
     prime_busy_ = prime_done_ = 0;
 }
 
-void Engine::push_cmd(const DecodeCmd& c)
+void Engine::push_cmd(DecodeCmd c)
 {
+    bool start = c.type == DecodeCmd::Play || c.type == DecodeCmd::Seek || c.type == DecodeCmd::Reopen;
     if (deferred_ && !started_) {
         if (down_) {
             delete c.queue;
@@ -371,14 +378,26 @@ void Engine::push_cmd(const DecodeCmd& c)
                 cmd_seq_--;
             }
         auto at = c.type == DecodeCmd::Hold ? std::find_if(pre_dec_.begin(), pre_dec_.end(), queued) : pre_dec_.end();
+        if (start)
+            c.start = next_start();
         pre_dec_.insert(at, c);
         cmd_seq_++;
         return;
     }
+    if (start)
+        c.start = next_start();
     cmd_seq_++;
     while (!dec_cmds_.push(c))
         sleep_us(1000);
     dec_w_.wake(WakeCmd);
+}
+
+uint32_t Engine::next_start()
+{
+    if (!++start_seq_)
+        ++start_seq_;
+    start_push_ms_ = uint32_t(clock_ns(CLOCK_MONOTONIC) / 1000000);
+    return start_seq_;
 }
 
 bool Engine::final_end(uint32_t gen) const
@@ -391,6 +410,46 @@ uint32_t Engine::queued_ahead() const
     if (cmd_done_.load(std::memory_order_acquire) != cmd_seq_)
         return UINT32_MAX;
     return ahead_.load();
+}
+
+UiGate Engine::ui_rt_ok() const
+{
+    if (paused_.load())
+        return UiGate::Ok;
+    if (int32_t(start_done_.load(std::memory_order_acquire) - start_seq_) < 0)
+        return UiGate::Queued;
+    uint32_t floor = ui_floor_.load(std::memory_order_acquire);
+    if (int32_t(play_gen_.load() - start_gen_.load(std::memory_order_relaxed)) < 0 && (floor || ring_.used_bytes()))
+        return UiGate::Opening;
+    if (floor == UINT32_MAX || (floor && ring_.used_bytes() <= floor))
+        return UiGate::Floor;
+    return UiGate::Ok;
+}
+
+int32_t Engine::start_full_ms() const
+{
+    uint32_t at = full_ms_.load(std::memory_order_acquire);
+    return at ? int32_t(at - start_push_ms_) : -1;
+}
+
+uint32_t Engine::ring_ms() const
+{
+    uint32_t bps = ring_bps_.load(std::memory_order_relaxed);
+    return bps ? uint32_t(uint64_t(ring_.used_bytes()) * 1000 / bps) : 0;
+}
+
+int64_t Engine::rt_cpu() const
+{
+    int64_t sum = 0;
+    for (int i = 0; i < 2; i++) {
+        timespec t;
+        if (!rt_clk_on_[i])
+            continue;
+        if (clock_gettime(rt_clk_[i], &t) != 0)
+            return -int64_t(errno ? errno : EINVAL);
+        sum += int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
+    }
+    return sum;
 }
 
 static std::vector<uint32_t>* copy_keys(const std::vector<uint32_t>* keys)
@@ -1041,6 +1100,8 @@ void Engine::decode_loop()
     int nice = -5;
     bool slow_ok = renice(-5) == 0;
     auto set_nice = [&](int n) {
+        if (n == -5)
+            ui_floor_.store(UINT32_MAX, std::memory_order_release);
         if (!slow_ok || n == nice)
             return;
         int e = renice(n);
@@ -1063,6 +1124,8 @@ void Engine::decode_loop()
         return int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
     };
     StartPace pace;
+    int64_t refill_t0 = 0;
+    uint32_t refill_n = 0;
     uint32_t hold_seen = 0;
     int64_t hold_until = 0;
     bool refill = true;
@@ -1200,6 +1263,7 @@ void Engine::decode_loop()
             if (rb != ring_rate) {
                 turn_at = ring_.head();
                 turn_from = ring_rate;
+                ring_bps_.store(uint32_t(std::min<uint64_t>(rb, UINT32_MAX)), std::memory_order_relaxed);
             }
             ring_rate = rb;
         }
@@ -1329,6 +1393,8 @@ void Engine::decode_loop()
         gap_end = false;
         gap_due = false;
         refill = true;
+        refill_t0 = 0;
+        full_ms_.store(0, std::memory_order_relaxed);
         set_nice(-5);
         pace.arm(slow_ok && start_on_.load());
         drop(0, next_gen, true);
@@ -2047,6 +2113,12 @@ void Engine::decode_loop()
                     open_track(t, c.frame, rate, false);
                 }
             }
+            if (c.start) {
+                if (!ui_floor_.load(std::memory_order_relaxed))
+                    ui_floor_.store(UINT32_MAX, std::memory_order_release);
+                start_gen_.store(floor_gen, std::memory_order_relaxed);
+                start_done_.store(c.start, std::memory_order_release);
+            }
         }
         if (uint32_t h = hold_ms_.load(); h != hold_seen) {
             int64_t now = mono_ns();
@@ -2140,12 +2212,17 @@ void Engine::decode_loop()
             spare.reset();
         }
         if (!dec) {
-            if (ra->pump())
+            if (ra->pump()) {
                 dec_w_.worked();
-            else
+            } else {
+                if (held || (!pending.on && !parked && !reopen_cur && !prime_job && cur >= queue.size()))
+                    ui_floor_.store(0, std::memory_order_release);
                 idle_wait();
+            }
             continue;
         }
+        if (!ui_floor_.load(std::memory_order_relaxed))
+            ui_floor_.store(UINT32_MAX, std::memory_order_release);
         const PcmFormat& f = dec->format();
         uint32_t fb = frame_bytes(f);
         uint32_t frames = kChunkBytes / fb;
@@ -2238,12 +2315,15 @@ void Engine::decode_loop()
             !act.nice && !upper && slow_ok && nice == 10 && (!nice_mark || ring_.used_bytes() <= cap - nice_mark);
         if (act.nice || today)
             set_nice(today ? -5 : act.nice);
+        if (act.nice == 10)
+            refill_t0 = 0;
         if (act.back || today) {
             uint32_t left = act.back ? uint32_t(uint64_t(filled) * 1000 / rate)
                                      : uint32_t(uint64_t(std::min(cap, ring_.used_bytes())) * 1000 / nice_rate);
             if (left < catchup_low_ms_.load())
                 catchup_low_ms_ = left;
             catchups_.fetch_add(1, std::memory_order_release);
+            refill_t0 = clock_ns(CLOCK_MONOTONIC);
         }
         int64_t now = upper && !stalled && hold_until ? mono_ns() : 0;
         if (pace.hold(high, filled, now && now < hold_until)) {
@@ -2271,8 +2351,21 @@ void Engine::decode_loop()
                 dec_w_.worked();
             } else {
                 refill = false;
-                if (pace.full(ring_.passed(pace.at)) && mark)
+                bool full = pace.full(ring_.passed(pace.at));
+                if (full && mark)
                     set_nice(10);
+                if (full && slow_ok && nice == 10) {
+                    int64_t t = clock_ns(CLOCK_MONOTONIC);
+                    ui_floor_.store(cap - nice_mark, std::memory_order_release);
+                    if (!full_ms_.load(std::memory_order_relaxed))
+                        full_ms_.store(std::max<uint32_t>(1, uint32_t(t / 1000000)), std::memory_order_release);
+                    if (refill_t0) {
+                        refill_n = (refill_n + 1) & 0xffff;
+                        uint32_t ms = uint32_t(std::min<int64_t>((t - refill_t0) / 1000000, 0xffff));
+                        refill_word_.store(refill_n << 16 | ms, std::memory_order_release);
+                        refill_t0 = 0;
+                    }
+                }
                 room_wait(need, rate, batch);
             }
             continue;

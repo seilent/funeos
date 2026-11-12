@@ -107,6 +107,7 @@ public:
 
     void begin_full() {}
     void begin_cover(Rect) {}
+    bool keeps_last() const { return false; }
     void present(Rect portrait_dirty);
     void present_warp();
     void present_turn();
@@ -250,6 +251,7 @@ public:
 
     void begin_full();
     void begin_cover(Rect r);
+    bool keeps_last() const { return true; }
     void present(Rect portrait_dirty);
     void present_warp();
     void present_turn();
@@ -504,6 +506,7 @@ public:
 
     void begin_full() { note(PresentOp::Full); }
     void begin_cover(Rect r) { note(PresentOp::Cover, r); }
+    bool keeps_last() const { return false; }
     void present(Rect portrait_dirty);
     void present_warp();
     void present_turn();

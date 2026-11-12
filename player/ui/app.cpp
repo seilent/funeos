@@ -20340,6 +20340,13 @@ bool App::HomeHooks::begin(const Frame& f, Presenter& p)
     return true;
 }
 
+int App::HomeHooks::split(const Frame& f, const Presenter& p, const Rect*& r) const
+{
+    if (f.phase != (int)Phase::Home || (f.flags & (kFramePan | kFrameFront | kFrameFull)) || !p.keeps_last())
+        return 0;
+    return a.backend_.parts(r);
+}
+
 void App::tail_ops(Frame& f, int64_t now)
 {
     if (phase_ != Phase::Home || !toast_.visible(now))

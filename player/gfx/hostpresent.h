@@ -95,6 +95,7 @@ public:
         else
             drm_.begin_cover(r);
     }
+    bool keeps_last() const { return false; }
     void present(Rect dirty)
     {
         if (wl_on_)

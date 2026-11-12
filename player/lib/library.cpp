@@ -582,7 +582,7 @@ void Library::run()
         moves.swap(st.moves);
         std::string of = so.partial ? " of " + std::to_string(so.touched.size()) + " paths" : "";
         log_info("funeos: scan%s %s: %u tracks, %u parsed, %u reused, %u removed, %u kept paths, %u kept tracks, %u "
-                 "dropped in %lld ms, raw %lld ms, %u changed dirs, peak anon %ld kB%s%s%s%s%s\n",
+                 "dropped in %lld ms, raw %lld ms, %u changed dirs, peak anon %ld kB%s%s%s%s%s%s%s\n",
                 of.c_str(),
                 st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
                 : st.confirmed                ? "unchanged (confirmed)"
@@ -590,9 +590,9 @@ void Library::run()
                                               : "done",
                 st.tracks, st.parsed, st.reused, st.removed, st.kept_paths, st.kept_tracks, st.dropped,
                 (long long)st.ms, (long long)st.raw_ms, st.changed_dirs, st.peak_anon_kb,
-                st.sum_written ? ", tree.sum written" : "",
-                st.raw_why.empty() ? "" : ", no raw pass: ", st.raw_why.c_str(), st.error.empty() ? "" : ", ",
-                st.error.c_str());
+                st.sum_written ? ", tree.sum written" : "", st.sum_why.empty() ? "" : ", tree.sum not written: ",
+                st.sum_why.c_str(), st.raw_why.empty() ? "" : ", no raw pass: ", st.raw_why.c_str(),
+                st.error.empty() ? "" : ", ", st.error.c_str());
         bool fresh = next && next != cur;
         std::vector<uint32_t> nw;
         std::shared_ptr<const Folders> fs;

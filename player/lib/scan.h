@@ -49,7 +49,7 @@ struct ScanStats {
     bool unchanged = false, partial = false, confirmed = false, sum_written = false;
     uint32_t changed_dirs = 0;
     int64_t raw_ms = 0, raw_sync_ms = 0;
-    std::string raw_why;
+    std::string raw_why, sum_why;
     int64_t ms = 0;
     long peak_anon_kb = 0;
     std::string error;

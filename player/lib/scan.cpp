@@ -1261,18 +1261,37 @@ bool Scan::cues_equal(const TreeSum& t) const
 
 void Scan::close_window(uint64_t stamp, Persist* persist)
 {
-    if (!have_a_ || st_.skipped || st_.kept_paths || !st_.error.empty() || busy0_)
+    auto no = [this](std::string why) { st_.sum_why = std::move(why); };
+    if (!have_a_)
         return;
+    if (st_.skipped)
+        return no("skipped");
+    if (st_.kept_paths)
+        return no("kept paths");
+    if (!st_.error.empty())
+        return no("error");
+    if (busy0_)
+        return no("mtp at start");
     TreePass b;
     bool ok = o_.tree_pass(o_.root, o_.cancel, b);
     st_.raw_ms += b.ms;
     st_.raw_sync_ms += b.sync_ms;
-    if (!ok || (o_.cancel && o_.cancel->load()) || b.env != pass_a_.env || card_gen() != gen0_ || card_busy() ||
-        b.dirs.size() != pass_a_.dirs.size())
-        return;
+    uint64_t gen = card_gen();
+    if (!ok)
+        return no("pass b: " + b.why);
+    if (o_.cancel && o_.cancel->load())
+        return no("cancel");
+    if (b.env != pass_a_.env)
+        return no("env");
+    if (gen != gen0_)
+        return no("card write +" + std::to_string(gen - gen0_));
+    if (card_busy())
+        return no("mtp");
+    if (b.dirs.size() != pass_a_.dirs.size())
+        return no("dirs");
     for (size_t i = 0; i < b.dirs.size(); i++)
         if (b.dirs[i].key != pass_a_.dirs[i].key || b.dirs[i].digest != pass_a_.dirs[i].digest)
-            return;
+            return no("digest");
     TreeSum t;
     char rules[17] = {};
     strncpy(rules, scan_rules(), 16);
@@ -1292,7 +1311,7 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
     if (persist)
         persist->write(path, std::move(bytes));
     else if (!write_atomic(path, bytes.data(), bytes.size()))
-        return;
+        return no("write");
     st_.sum_written = true;
 }
 

@@ -1004,7 +1004,7 @@ bool Hub::row_thumb(int row, Rect& r, uint32_t& album)
     if (rw.kind != Row::Item || !rw.thumbs || rw.thumbs->empty())
         return false;
     pos64 top = (pos64)tok::page_contentTop + (pos64)row * pane.pitch() - pane.offset();
-    int side = std_px(tok::rowThumb), x = row_title_x64(fonts_, rw, true) >> 6, y = row_thumbs_top(rw, px64(top));
+    int side = std_px(tok::rowThumb), x = row_thumbs_x(fonts_, rw), y = row_thumbs_top(rw, px64(top));
     r = Rect{x, y, x + side, y + side};
     album = rw.thumbs->front();
     return y >= px(tok::page_contentTop) && r.y1 <= px(content_bottom());
@@ -1026,7 +1026,7 @@ bool Hub::letter_tile(int row, Rect& r)
 void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& rank, fx press)
 {
     int side = std_px(tok::rowThumb), gap = std_px(tok::rowThumbGap), h = px(tok::rowCollection);
-    int x = row_title_x64(fonts_, r, true) >> 6, y = row_thumbs_top(r, top), right = px(canvas_w() - tok::edge);
+    int x = row_thumbs_x(fonts_, r), y = row_thumbs_top(r, top), right = px(canvas_w() - tok::edge);
     int slots = std::max(0, (right - x + gap) / (side + gap)), misses = 0;
     Zoom z{press, kPortraitW * 32, top * 64 + h * 32};
     ListView& pane = panes_[pivot_];

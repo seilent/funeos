@@ -533,6 +533,11 @@ int row_thumbs_top(const Row& r, int top)
     return collection_ring_base(top, primary_role(r).style()) + px(tok::rowThumbDrop);
 }
 
+int row_thumbs_x(Fonts& f, const Row& r)
+{
+    return (row_title_x64(f, r, true) + to64(tok::rowThumbIndent) + 32) >> 6;
+}
+
 Rect divider_tile(Fonts& f, const Row& r, int top, int* w64)
 {
     int h = px(r.collection ? tok::rowCollection : r.song ? tok::rowSong : sz().rowHeight);

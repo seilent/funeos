@@ -212,6 +212,7 @@ int row_title_x64(Fonts& f, const Row& r, bool ring);
 int collection_ring_base(int top, const TextStyle& name);
 int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name);
 int row_thumbs_top(const Row& r, int top);
+int row_thumbs_x(Fonts& f, const Row& r);
 Rect divider_tile(Fonts& f, const Row& r, int top, int* w64 = nullptr);
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false,
                    PressGlow* glow = nullptr, int64_t now = 0, bool focus_shown = false);

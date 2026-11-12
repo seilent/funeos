@@ -1692,6 +1692,17 @@ motion_route() {
         wait_log "$lg" "funeos: paused$" 10 || { say "WALK_STOP t7-songrow: no 'funeos: paused' line after the play key"; exit 4; }
         tap 78 73
         shot t8-songrow hub none 3
+        swipe 160 700 560 700 12 35
+        shot t5-lists hub none 2
+        lg=$(logsize)
+        tap 360 442
+        shot t7-listrow nowplaying
+        noplay t7-listrow
+        pcm_closed
+        tap 78 73
+        shot t8-listrow hub none 2
+        swipe 560 700 160 700 12 35
+        shot t5-songs hub none 3
         swipe 14 700 434 700 12 35
         shot t4h-songrow home
         qp_is t4h-songrow rest

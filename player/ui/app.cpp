@@ -19544,6 +19544,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
     home_recs(now, recs);
     home_ops(f, now, recs, pa, ra);
     tail_ops(f, now);
+    backend_.direct(toast_owed_);
     ShowOpts o;
     o.commit = true;
     o.extra = watermark_owed_ ? watermark_rect() : Rect{};
@@ -26419,15 +26420,32 @@ Rect App::draw_page(int64_t now, Presenter& p)
 #endif
     gpu_cpu_tick();
     page_owe_.clear();
+    int part = press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress;
+    bool press = false;
+    Rect pr;
     if (press_stale()) {
-        page_full_ = true;
+        if (!page_full_ && phase_ == Phase::Page && p.keeps_last()) {
+            Scope scope(page_fit(top()), "render_page");
+            if (press_drawn_c_)
+                pr = press_drawn_c_->press_rect(press_drawn_);
+            if (press_chrome_)
+                pr = pr.unite(press_chrome_->press_rect(part));
+            pr = pr.intersect(kScreen);
+        }
+        press = !page_full_ && pr.empty();
+        page_full_ = page_full_ || press;
         press_drawn_c_ = press_chrome_;
-        press_drawn_ = press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress;
+        press_drawn_ = part;
     }
     if (page_full_)
         p.begin_full();
     Canvas c(p.draw_target());
     if (page_full_) {
+        const char* why = press ? "press" : "flag";
+        if (part >= 0)
+            log_info("funeos: page full %s pivot %d\n", why, part);
+        else
+            log_info("funeos: page full %s %s\n", why, part == Chrome::kHeader ? "header" : "none");
         if (hub_page(top()))
             hub_at(top()).step(now);
         render_page(top(), c, now, false, false, false);
@@ -26437,6 +26455,35 @@ Rect App::draw_page(int64_t now, Presenter& p)
         return kScreen;
     }
     Rect d = update_page(top(), c, now);
+    bool whole = d.x0 <= 0 && d.y0 <= 0 && d.x1 >= kScreen.x1 && d.y1 >= kScreen.y1;
+    Rect r = whole ? Rect{} : pr;
+    if (const HeldRows* rows = whole ? nullptr : page_rows(top())) {
+        page_owe_ = *rows;
+        held_add(page_owe_, pr.intersect(kScreen));
+    }
+    if (!toast_owed_.empty()) {
+        Rect o = toast_owed_, t = toast_.rect();
+        if (!whole && (!toast_.covers(now) || o.x0 < t.x0 || o.y0 < t.y0 || o.x1 > t.x1 || o.y1 > t.y1))
+            r = r.unite(o);
+        d = d.unite(o);
+        if (!page_owe_.empty())
+            held_add(page_owe_, o);
+    }
+    if (!r.empty()) {
+        bool owed = false;
+        uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
+        {
+            DrawMarks keep(*this);
+            Owed ow(fonts_, owed);
+            Canvas b(p.draw_target());
+            b.set_bound(r);
+            b.set_clip(r);
+            render_page(top(), b, now, false, false, false);
+        }
+        if (owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred)
+            page_full_ = true;
+    }
+    d = d.unite(pr);
     backend_.direct(d);
     return d;
 }
@@ -27743,10 +27790,18 @@ void App::frame_at(int64_t now, Presenter& p)
     bt_scope_edge(now);
     usb_dac_edge(now);
     bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
+    toast_owed_ = {};
     if (page && (toast_.moving(now) || toast_drawn_ != toast_.visible(now))) {
-        full_ = true;
-        page_full_ = true;
         front_dirty_ = true;
+        if (p.keeps_last() && !storage_ && !move_.live() &&
+            (phase_ == Phase::Page || (phase_ == Phase::Home && !qp_front_ && !pan_moving_ && !pan_drag_))) {
+            toast_owed_ = toast_.visible(now) ? toast_.rect() : Rect{};
+            if (toast_drawn_)
+                toast_owed_ = toast_owed_.unite(toast_drawn_rect_);
+        } else {
+            full_ = true;
+            page_full_ = true;
+        }
     }
     if (nav_on() && page && !storage_)
         nav_settle(now);
@@ -27865,6 +27920,8 @@ void App::frame_at(int64_t now, Presenter& p)
                 toast_.draw(c, fonts_, now);
         }
         toast_drawn_ = true;
+        if (!d.intersect(toast_.rect()).empty())
+            toast_drawn_rect_ = toast_.rect();
     }
     if (!d.empty()) {
         frame_deferred_ = fonts_.deferrals() != deferrals;

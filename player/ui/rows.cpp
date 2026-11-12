@@ -254,6 +254,18 @@ bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
     return ok;
 }
 
+Rect Chrome::press_rect(int part) const
+{
+    if (part == kHeader)
+        return header_part_.hidden ? Rect{}
+                                   : Rect{0, header_part_.dy, kPortraitW, header_part_.dy + std_px(tok::pivotTop)};
+    if (part < 0 || part >= pivots() || pivot_parts_[(size_t)part].hidden)
+        return {};
+    int base = px(tok::page_pivotBaseline) + pivot_parts_[(size_t)part].dy;
+    int pp = std::max(role::pivotActive.style().px, role::pivotInactive.style().px);
+    return Rect{0, base - 2 * pp, kPortraitW, base + pp};
+}
+
 TextStyle Chrome::header_style() const
 {
     TextStyle s = role::pageHeader.std_style();

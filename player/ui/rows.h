@@ -90,6 +90,7 @@ public:
     {
         return press_ == part && (part == kHeader || !up_ || (at_ == press_at_ && moving(now)));
     }
+    Rect press_rect(int part) const;
 
 private:
     std::string word_;

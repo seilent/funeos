@@ -432,6 +432,7 @@ public:
     bool moving(int64_t now) const;
     int64_t wake_at(int64_t now) const;
     Rect rect() const;
+    bool covers(int64_t now) const;
     void draw(Canvas& c, Fonts& f, int64_t now);
     bool look(int64_t now, Look& l);
     const std::string& line(int i) const { return i ? title_ : artist_; }

@@ -2911,6 +2911,7 @@ private:
     int64_t off_at_ = 0, sleep_from_ = 0;
     bool sleep_logged_ = false, menu_sleep_ = false;
     bool toast_drawn_ = false, hold_drawn_ = false;
+    Rect toast_drawn_rect_, toast_owed_;
 
     Quickplay qp_;
     Marks* marks_ = nullptr;

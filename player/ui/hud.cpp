@@ -1815,6 +1815,12 @@ Rect Toast::rect() const
     return {0, 0, kPortraitW, px(sz().toastHeight)};
 }
 
+bool Toast::covers(int64_t now) const
+{
+    Scope scope(Fit::Page, "toast");
+    return pos(now) >= kOne && fade(now) >= kOne;
+}
+
 bool Toast::look(int64_t now, Look& l)
 {
     Scope scope(Fit::Page, "toast");

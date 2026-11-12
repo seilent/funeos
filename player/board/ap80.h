@@ -74,6 +74,7 @@ constexpr bool kHasFullScale = false;
 constexpr const char* kCtlRouteKept = "";
 constexpr int kGainDefault = 3;
 constexpr bool kPanNearMove = false;
+constexpr bool kScrollNearMove = false;
 constexpr bool kMipPan = false;
 constexpr bool kWarpPrefetch = true;
 constexpr BackendKind kBackend = BackendKind::Cpu;

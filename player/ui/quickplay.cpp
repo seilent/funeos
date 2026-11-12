@@ -320,7 +320,7 @@ void Quickplay::look_up(int64_t now, bool active, bool hide_focus, pos64 off, bo
                 q.gen = 0;
         }
         q.pix = q.img ? q.img->mem.data() : nullptr;
-        q.near = t.section == kPlayingSection && q.img && q.img->w == playing_thumb(side) && board::kPanNearMove &&
+        q.near = t.section == kPlayingSection && q.img && q.img->w == playing_thumb(side) && board::kScrollNearMove &&
                  scrolling();
     }
 }
@@ -383,7 +383,7 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
             }
             {
                 prof::Scope ps(prof::PlayArt);
-                draw_scaled(c, *q.img, r, board::kPanNearMove && scrolling(), q.gen);
+                draw_scaled(c, *q.img, r, board::kScrollNearMove && scrolling(), q.gen, look, ring_a);
             }
             if (frame) {
                 prof::Scope ps(prof::PlayPress);
@@ -449,7 +449,7 @@ uint64_t Quickplay::stamp(int64_t now, pos64 off)
     for (const std::string& s : hint_)
         text(s);
     mix((uint64_t)off);
-    mix(board::kPanNearMove && scrolling());
+    mix(board::kScrollNearMove && scrolling());
     int b = px(tok::focus_border);
     for (int i = 0; !waiting_ && i < count(); i++) {
         int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i) - off);

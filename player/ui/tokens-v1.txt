@@ -436,7 +436,7 @@ rowPlayRing 29 u
 rowPlayRingX 34.5 u
 rowCollectionTextX 55.2 u
 rowThumb 12.6 u
-rowThumbGap 2 u
+rowThumbGap 4 u
 rowThumbDrop 5.9 u
 rowThumbIndent 4.8 u
 rowCountDrop 2.6 u

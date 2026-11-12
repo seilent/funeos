@@ -462,7 +462,7 @@ inline constexpr Token kTokens[] = {
     {"rowPlayRingX", "34.5", "u", 2260992},
     {"rowCollectionTextX", "55.2", "u", 3617587},
     {"rowThumb", "12.6", "u", 825754},
-    {"rowThumbGap", "2", "u", 131072},
+    {"rowThumbGap", "4", "u", 262144},
     {"rowThumbDrop", "5.9", "u", 386662},
     {"rowThumbIndent", "4.8", "u", 314573},
     {"rowCountDrop", "2.6", "u", 170394},

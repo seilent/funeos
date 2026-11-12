@@ -5,6 +5,9 @@
 #include <cstdlib>
 #include <fcntl.h>
 #include <sys/epoll.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -370,6 +373,7 @@ void LinkServer::poll(int64_t now)
         art_->card_stat();
     }
     del_poll(now);
+    bind_poll(now);
     for (auto& p : peers_) {
         if (p->s->closed())
             continue;
@@ -559,6 +563,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return update(*p, c, now);
     if (c.type >= m::APP_BEGIN && c.type <= m::APP_STATE)
         return app_cmd(*p, c, now);
+    if (c.type == m::BIND_ASK)
+        return bind_ask(*p, c, now);
     if (library(*p, c, now))
         return;
     if (play_log(*p, c, now))
@@ -1095,9 +1101,11 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     uint64_t qcmd = c.body.u("cmd", 255);
     bool card_cmd = c.type == m::PLAY || c.type == m::ACTION || c.type == m::LIB_DELETE ||
                     (c.type == m::QUEUE_OP && qcmd != proto::val::QUEUE_CMD::page);
-    LinkResult r;
+    LinkResult r, token = c.type == m::LIB_DELETE && !p.refused ? bind_check(p, c) : LinkResult();
     if (p.refused)
         r = LinkResult(proto::err::refused);
+    else if (token.code)
+        r = token;
     else if (c.type == m::LIB_DELETE && del_wait_)
         r = LinkResult(proto::err::busy, "delete waiting");
     else if (card_cmd && card_cause())
@@ -1367,6 +1375,76 @@ void LinkServer::del_poll(int64_t now)
     del_wait_ = false;
 }
 
+void LinkServer::bind_issue(LinkHello& reply, uint64_t app_features)
+{
+    Peer* p = ticking_;
+    if (p && !p->refused && feature(proto::feature::libDelete) && (app_features >> proto::feature::libDelete & 1))
+        app_.link_bind_issue(p->device, reply.bind_token);
+}
+
+LinkResult LinkServer::bind_check(Peer& p, const LinkCommand& c)
+{
+    const LinkField* f = c.body.get("bindToken");
+    LinkResult r;
+    if (!f || !app_.link_bind_held(p.device))
+        r = LinkResult(proto::err::refused, "not allowed");
+    else if (f->s.size() != (size_t)proto::bindTokenBytes)
+        r = LinkResult(proto::err::badValue);
+    else if (!app_.link_bind_match(f->s))
+        r = LinkResult(proto::err::refused, "not allowed");
+    if (r.code && !p.token_said) {
+        p.token_said = true;
+        fprintf(stderr, "funeos: companion LIB_DELETE refused, bind token\n");
+    }
+    return r;
+}
+
+void LinkServer::bind_ask(Peer& p, LinkCommand& c, int64_t now)
+{
+    const char* text = "refused";
+    uint8_t code = proto::err::refused;
+    if (!p.refused && app_.link_bind_phone(p.device)) {
+        text = "busy";
+        code = bind_gen_ ? (uint8_t)proto::err::busy : app_.link_bind_ask(p.device, now, text);
+    }
+    log_info("funeos: companion BIND_ASK seq %u, %s\n", c.seq, code ? text : "asked");
+    if (code) {
+        p.s->fail(c, code, text, now);
+        return;
+    }
+    bind_gen_ = p.gen;
+    bind_c_ = c;
+    bind_c_.body = LinkBody();
+    c.deferred = true;
+}
+
+void LinkServer::bind_poll(int64_t now)
+{
+    if (!bind_gen_)
+        return;
+    Peer* p = peer(bind_gen_);
+    if (!p || !p->s->open()) {
+        bind_gen_ = 0;
+        app_.link_bind_closed(now);
+        return;
+    }
+    uint8_t code = 0;
+    const char* text = nullptr;
+    std::string token;
+    if (!app_.link_bind_take(code, text, token))
+        return;
+    bind_gen_ = 0;
+    log_info("funeos: companion BIND_ASK seq %u, %s\n", bind_c_.seq, code ? text : "allowed");
+    if (code) {
+        p->s->fail(bind_c_, code, text, now);
+        return;
+    }
+    LinkWriter w;
+    w.bytes(proto::tag::BIND_ASK_reply::bindToken, token.data(), token.size());
+    std::fill(token.begin(), token.end(), 0);
+    p->s->reply(bind_c_, w, now);
+}
+
 LinkResult LinkServer::play(const LinkCommand& c, int64_t now)
 {
     if (app_.receiver_hold())
@@ -1542,6 +1620,20 @@ uint64_t link_features(bool art)
     if (board::kUpdateKind == board::UpdateKind::None)
         m &= ~(1ull << f::update | 1ull << f::updSig);
     return m;
+}
+
+int link_listen(const std::string& path)
+{
+    sockaddr_un sa{};
+    sa.sun_family = AF_UNIX;
+    snprintf(sa.sun_path, sizeof sa.sun_path, "%s", path.c_str());
+    unlink(path.c_str());
+    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+    if (fd >= 0 && (bind(fd, (sockaddr*)&sa, sizeof sa) != 0 || chmod(path.c_str(), 0600) != 0 || listen(fd, 2) != 0)) {
+        close(fd);
+        fd = -1;
+    }
+    return fd;
 }
 
 uint64_t link_boot_id(const std::string& counter, const std::function<bool(uint64_t&)>& random,

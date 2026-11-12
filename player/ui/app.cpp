@@ -7551,6 +7551,7 @@ bool App::confirm_dialog() const
     switch (dialog_) {
     case DialogKind::DeleteSong:
     case DialogKind::DeleteAlbum:
+    case DialogKind::BindAsk:
     case DialogKind::Delete:
     case DialogKind::Format:
     case DialogKind::Check:
@@ -7577,6 +7578,8 @@ void App::dialog_cancel(int64_t now)
         sys_->keep_playing();
     if (dialog_ == DialogKind::PairCode)
         pair_answer(false);
+    if (dialog_ == DialogKind::BindAsk)
+        bind_end(false, true, now);
     if (dialog_ == DialogKind::SvcKeys)
         keys_answer(false);
 }
@@ -7766,6 +7769,8 @@ void App::dialog_accept(int64_t now)
         if (restore_ && !restore_())
             toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first");
 #endif
+    } else if (dialog_ == DialogKind::BindAsk && (item == "allow delete" || item == "keep off")) {
+        bind_end(item == "allow delete", true, now);
     } else if (item == "pair" || item == "pair phone" || item == "keep unpaired") {
         pair_answer(item != "keep unpaired");
     } else if (item == "cancel") {
@@ -13567,7 +13572,7 @@ bool App::pad_keyboard() const
 
 void App::resume_keyboard()
 {
-    if (over_ != Over::None || !kbd_.active() || pair_wait_ || !page_settled() || lock_shown_)
+    if (over_ != Over::None || !kbd_.active() || pair_wait_ || bind_wait_ || !page_settled() || lock_shown_)
         return;
     over_ = Over::Keyboard;
     over_moving_ = over_closing_ = rise_tag_ = false;
@@ -18292,6 +18297,13 @@ void App::tick_at(int64_t now)
     eqs_.tick(now);
     delete_tick(now);
     debug_tick(now);
+    if (!token_phone_.empty() && !in_stack(PageId::CompanionPair))
+        token_phone_.clear();
+    if (bind_asked_ && now >= bind_until_) {
+        if (bind_ask_open())
+            close_overlay(now);
+        bind_end(false, true, now);
+    }
     if (rescan_at_ >= 0 && now >= rescan_at_) {
         rescan_at_ = -1;
         fonts_.drop_warm();
@@ -18762,6 +18774,8 @@ int64_t App::wake_step() const
     take(lyr_save_at_);
     if (!del_batches_.empty())
         take(now_ + 50);
+    if (bind_asked_)
+        take(bind_until_);
     if (eqs_.listing() || eqs_.renaming() || eqs_.exporting() || backup_seq_)
         take(now_ + 50);
     if (player_ && player_->eq_busy())
@@ -20525,6 +20539,13 @@ void App::screen_off(int64_t now)
         turn_land(now);
     if (off_ || !page_settled())
         return;
+    if (bind_asked_) {
+        if (bind_ask_open()) {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+        }
+        bind_end(false, true, now);
+    }
     end_np_fade();
     nav_rep_ = nav_rep_bit_ = 0;
     vol_due_ = false;
@@ -30105,6 +30126,8 @@ void App::frame_at(int64_t now, Presenter& p)
     }
     if (pair_wait_ && over_ == Over::None && page_settled())
         open_pair_code(now);
+    if (bind_wait_ && !off_ && over_ == Over::None && page_settled())
+        open_bind_ask(now);
     if (phase_ == Phase::Page && top() == PageId::Queue)
         queue_.sync(now);
     if ((pled_.rev() != pled_rev_ || (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_)) &&
@@ -32160,6 +32183,8 @@ void App::apply_bt_prefs(int64_t now)
     if (p == prefs())
         return;
     bool bound = p.companion_phone != prefs().companion_phone;
+    if (bound && bind_addr_ != p.companion_phone)
+        bind_drop();
     bool forgot_headset = p.bt_last_headset.empty() && !prefs().bt_last_headset.empty();
     const std::string& was = prefs().bt_last_phone;
     if (p.bt_last_phone != was)
@@ -32499,6 +32524,11 @@ void App::bt_event(const BtEvent& e, int64_t now)
         return;
     }
     if (e.type == BtEvent::Rebind || (e.type == BtEvent::Companion && e.value == "rebind")) {
+        if (e.type == BtEvent::Rebind) {
+            token_phone_ = e.path;
+            bind_cool_ms_ = 0;
+            bind_cool_until_ = -1;
+        }
         pair_yes_ = false;
         if (in_stack(PageId::CompanionPair)) {
             pair_page_.bound(now, e.path);
@@ -32659,6 +32689,49 @@ void App::open_pair_code(int64_t now)
         open_dialog(DialogKind::PairCode, pair_title_.c_str(), {pair_name_, yes, "keep unpaired"}, 2, now, 1);
     else
         open_dialog(DialogKind::PairCode, pair_title_.c_str(), {yes, "keep unpaired"}, 1, now);
+}
+
+uint8_t App::link_bind_ask(const std::string& device, int64_t now, const char*& text)
+{
+    now = step_time(now);
+    text = "screen off";
+    if (off_ || lock_shown_ || saver_.shown() || hold_on())
+        return proto::err::busy;
+    text = "busy";
+    if (bind_asked_ || storage_ || over_ == Over::Dialog || pair_busy())
+        return proto::err::busy;
+    text = "declined";
+    if (bind_cool_until_ > now)
+        return proto::err::refused;
+    text = nullptr;
+    const BtDevice* d = bt_device(bt_, device);
+    bind_name_ = printable(d ? (d->alias.empty() ? d->address : d->alias) : bt_address(device));
+    bind_device_ = device;
+    bind_asked_ = bind_wait_ = true;
+    bind_ready_ = false;
+    bind_until_ = now + proto::svcReplyMs - kLinkSvcMarginMs;
+    adjust_close(true, now);
+    close_value_sheet(true, true, now);
+    close_row_sheet(true, now);
+    row_return_ = {};
+    if (over_ != Over::None) {
+        if (over_ == Over::Volume)
+            vol_.dismiss();
+        if (over_ == Over::PullDown)
+            pull_.dismiss();
+        over_ = Over::None;
+        over_moving_ = over_closing_ = false;
+        full_redraw();
+    }
+    if (page_settled())
+        open_bind_ask(now);
+    return 0;
+}
+
+void App::open_bind_ask(int64_t now)
+{
+    bind_wait_ = false;
+    open_dialog(DialogKind::BindAsk, "allow phone delete?", {bind_name_, "allow delete", "keep off"}, 2, now, 1);
 }
 
 void App::pair_answer(bool yes)

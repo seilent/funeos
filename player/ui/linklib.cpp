@@ -1,8 +1,14 @@
 #include "app.h"
 
 #include <algorithm>
+#include <fcntl.h>
+#include <sys/random.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "../core/log.h"
+#include "../core/rand.h"
+#include "../lib/util.h"
 
 namespace fd {
 
@@ -44,6 +50,153 @@ DelWhy App::link_delete(const std::shared_ptr<const Snapshot>& snap, bool album,
         return DelWhy::Missing;
     std::string title = snap->str(album ? snap->album(index).title : snap->track(index).title);
     return delete_run({snap, album, index, count, lib_card_, title}, DelOrigin::Link, token);
+}
+
+namespace {
+
+constexpr int64_t kBindCoolMs = 60000;
+constexpr int64_t kBindCoolMaxMs = 3600000;
+
+}
+
+void App::set_bind_file(const std::string& path)
+{
+    bind_file_ = path;
+    struct stat st;
+    if (path.empty() || lstat(path.c_str(), &st) != 0)
+        return;
+    const std::string& addr = prefs().companion_phone;
+    size_t n = addr.size() + 2 + 2 * (size_t)proto::bindTokenBytes;
+    std::vector<uint8_t> raw;
+    bool ok = !addr.empty() && S_ISREG(st.st_mode) && (st.st_mode & 07777) == 0600 && st.st_uid == getuid() &&
+              (size_t)st.st_size == n && read_file(path, raw, n + 1) && raw.size() == n && raw.back() == '\n' &&
+              std::equal(addr.begin(), addr.end(), raw.begin()) && raw[addr.size()] == ' ';
+    std::string token;
+    for (size_t i = addr.size() + 1; ok && i + 1 < n; i += 2) {
+        auto nib = [](uint8_t c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+        int hi = nib(raw[i]), lo = nib(raw[i + 1]);
+        ok = hi >= 0 && lo >= 0;
+        token.push_back((char)(hi << 4 | lo));
+    }
+    std::fill(raw.begin(), raw.end(), 0);
+    if (!ok) {
+        std::fill(token.begin(), token.end(), 0);
+        unlink(path.c_str());
+        return;
+    }
+    bind_token_ = std::move(token);
+    bind_addr_ = addr;
+}
+
+bool App::bind_make(const std::string& device, std::string& out)
+{
+    unsigned char b[proto::bindTokenBytes];
+    ssize_t n = bind_random_ ? bind_random_(b, sizeof b) : getrandom(b, sizeof b, GRND_NONBLOCK);
+    bind_drop();
+    std::string addr = bt_address(device);
+    if (n != (ssize_t)sizeof b || addr.empty() || bind_file_.empty())
+        return false;
+    static const char hex[] = "0123456789abcdef";
+    std::string line = addr + " ";
+    for (unsigned char c : b) {
+        line.push_back(hex[c >> 4]);
+        line.push_back(hex[c & 15]);
+    }
+    line.push_back('\n');
+    bool ok = write_atomic(bind_file_, line.data(), line.size(), "", 0600);
+    std::fill(line.begin(), line.end(), 0);
+    if (ok) {
+        bind_token_.assign((const char*)b, sizeof b);
+        bind_addr_ = addr;
+        out = bind_token_;
+    }
+    std::fill(std::begin(b), std::end(b), 0);
+    return ok;
+}
+
+void App::bind_drop()
+{
+    std::fill(bind_token_.begin(), bind_token_.end(), 0);
+    bind_token_.clear();
+    bind_addr_.clear();
+    if (!bind_file_.empty())
+        unlink(bind_file_.c_str());
+}
+
+bool App::link_bind_issue(const std::string& device, std::string& token)
+{
+    if (token_phone_.empty() || device != token_phone_)
+        return false;
+    token_phone_.clear();
+    if (!in_stack(PageId::CompanionPair))
+        return false;
+    if (!bind_make(device, token)) {
+        fprintf(stderr, "funeos: companion bind token not made\n");
+        return false;
+    }
+    return true;
+}
+
+bool App::link_bind_held(const std::string& device) const
+{
+    return !bind_token_.empty() && link_bind_phone(device) && bind_addr_ == bt_address(device);
+}
+
+bool App::link_bind_match(const std::string& token) const
+{
+    return token.size() == bind_token_.size() && ct_equal(token.data(), bind_token_.data(), token.size());
+}
+
+bool App::hold_on() const { return sys_ && sys_->hold(); }
+
+void App::bind_end(bool yes, bool reply, int64_t now)
+{
+    if (!bind_asked_)
+        return;
+    bind_asked_ = bind_wait_ = false;
+    bind_out_.clear();
+    if (yes && bind_device_ == bt_.companion_phone && bind_make(bind_device_, bind_out_)) {
+        bind_cool_ms_ = 0;
+        bind_cool_until_ = -1;
+        bind_code_ = 0;
+        bind_text_ = nullptr;
+    } else if (yes) {
+        bind_code_ = proto::err::busy;
+        bind_text_ = "busy";
+    } else {
+        bind_cool_ms_ = bind_cool_ms_ ? std::min(bind_cool_ms_ * 2, kBindCoolMaxMs) : kBindCoolMs;
+        bind_cool_until_ = now + bind_cool_ms_;
+        bind_code_ = proto::err::refused;
+        bind_text_ = "declined";
+    }
+    bind_ready_ = reply;
+    if (!reply) {
+        std::fill(bind_out_.begin(), bind_out_.end(), 0);
+        bind_out_.clear();
+    }
+}
+
+bool App::link_bind_take(uint8_t& code, const char*& text, std::string& token)
+{
+    if (!bind_ready_)
+        return false;
+    bind_ready_ = false;
+    code = bind_code_;
+    text = bind_text_;
+    token = std::move(bind_out_);
+    bind_out_.clear();
+    return true;
+}
+
+void App::link_bind_closed(int64_t now)
+{
+    now = step_time(now);
+    if (bind_ask_open())
+        close_overlay(now);
+    bind_end(false, false, now);
+    std::fill(bind_out_.begin(), bind_out_.end(), 0);
+    bind_out_.clear();
+    bind_ready_ = false;
 }
 
 bool App::link_delete_done(uint64_t token, uint32_t& deleted, uint32_t& failed)

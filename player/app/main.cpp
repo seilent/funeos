@@ -9435,22 +9435,17 @@ int main(int argc, char** argv)
 #endif
     int link_dev = -1;
     if (access((dev_dir + "/linksock").c_str(), F_OK) == 0) {
-        sockaddr_un sa{};
-        sa.sun_family = AF_UNIX;
         std::string sp = dirs.run + "/funeos-link.sock";
-        snprintf(sa.sun_path, sizeof sa.sun_path, "%s", sp.c_str());
-        unlink(sp.c_str());
-        link_dev = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
-        if (link_dev >= 0 && (bind(link_dev, (sockaddr*)&sa, sizeof sa) != 0 || listen(link_dev, 2) != 0)) {
-            close(link_dev);
-            link_dev = -1;
-        }
+        link_dev = link_listen(sp);
         if (link_dev >= 0) {
             watch(link_dev);
             printf("funeos: dev link socket %s\n", sp.c_str());
         }
     }
     app.set_link(&companion);
+    if constexpr (board::kHosted)
+        mkdir((dirs.data + "/bt").c_str(), 0700);
+    app.set_bind_file(dirs.data + "/bt/companion.token");
     RealSleepIo sleep_io;
     RunPorts ports;
     std::unique_ptr<Sleeper> sleeper;

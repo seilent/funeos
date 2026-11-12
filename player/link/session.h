@@ -30,6 +30,7 @@ struct LinkHello {
     uint32_t phone_max_rate = 0;
     uint8_t phone_max_bits = 0;
     std::vector<LinkSvcInfo> services;
+    std::string bind_token;
     uint64_t boot_id = 0;
 };
 

@@ -599,6 +599,11 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
             r.flag(si::pkce, s.pkce);
             w.rec(t::service, r);
         }
+    if (!hello_.bind_token.empty()) {
+        w.bytes(t::bindToken, hello_.bind_token.data(), hello_.bind_token.size());
+        std::fill(hello_.bind_token.begin(), hello_.bind_token.end(), 0);
+        hello_.bind_token.clear();
+    }
     if (((hello_.features >> proto::feature::libDelete) & 1) && app_bit(proto::feature::libDelete))
         w.u64(t::bootId, hello_.boot_id);
     send(c.type, proto::flagReply, c.seq, w.data(), now);

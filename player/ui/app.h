@@ -407,6 +407,16 @@ public:
     DelWhy link_delete(const std::shared_ptr<const Snapshot>& snap, bool album, uint32_t index, uint32_t count,
                        uint64_t& token);
     bool link_delete_done(uint64_t token, uint32_t& deleted, uint32_t& failed);
+    void set_bind_file(const std::string& path);
+    void set_bind_random(std::function<ssize_t(void*, size_t)> f) { bind_random_ = std::move(f); }
+    bool link_bind_issue(const std::string& device, std::string& token);
+    bool link_bind_phone(const std::string& device) const { return !device.empty() && device == bt_.companion_phone; }
+    bool link_bind_held(const std::string& device) const;
+    bool link_bind_match(const std::string& token) const;
+    uint8_t link_bind_ask(const std::string& device, int64_t now, const char*& text);
+    bool link_bind_take(uint8_t& code, const char*& text, std::string& token);
+    void link_bind_closed(int64_t now);
+    bool bind_ask_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::BindAsk; }
     std::shared_ptr<const PlaylistSet> link_lists() const { return shown_lists_; }
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
     LinkResult link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now,
@@ -1527,7 +1537,7 @@ private:
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         PairAsk, BootLogo, SvcClear, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped, AppAsk,
-        AppClear, Keep, DeleteAlbum,
+        AppClear, Keep, DeleteAlbum, BindAsk,
 #ifdef FD_BOARD_A105
         Restore,
         BootAndroid,
@@ -1689,6 +1699,11 @@ private:
     DelWhy delete_check(const std::string& card, uint32_t gen);
     DelWhy delete_run(const DelAsk& a, DelOrigin o, uint64_t& token);
     bool delete_refused(const char* what, const std::string& title, DelWhy w, int64_t now);
+    bool bind_make(const std::string& device, std::string& out);
+    void bind_drop();
+    void bind_end(bool yes, bool reply, int64_t now);
+    void open_bind_ask(int64_t now);
+    bool hold_on() const;
     void delete_tick(int64_t now);
     void dialog_accept(int64_t now);
     void dialog_cancel(int64_t now);
@@ -3954,6 +3969,12 @@ private:
     };
     std::vector<DelBatch> del_batches_;
     std::vector<LinkDel> link_dels_;
+    std::string bind_file_, bind_token_, bind_addr_, token_phone_, bind_name_, bind_out_, bind_device_;
+    bool bind_asked_ = false, bind_wait_ = false, bind_ready_ = false;
+    uint8_t bind_code_ = 0;
+    const char* bind_text_ = nullptr;
+    int64_t bind_until_ = -1, bind_cool_until_ = -1, bind_cool_ms_ = 0;
+    std::function<ssize_t(void*, size_t)> bind_random_;
     std::vector<std::string> deleted_;
     std::vector<std::pair<uint64_t, uint64_t>> delete_owed_, delete_exits_;
     std::function<void(const std::vector<std::string>&)> rescan_paths_;

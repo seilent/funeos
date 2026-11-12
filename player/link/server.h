@@ -167,7 +167,7 @@ private:
         std::unique_ptr<LinkSession> s;
         std::string device;
         uint32_t gen = 0, push = 0;
-        bool refused = false, hello = false, upd = false, phone = false;
+        bool refused = false, hello = false, upd = false, phone = false, token_said = false;
         int fd = -1, events = -1;
         PhoneStage stage;
         uint32_t schema = 0, settings = 0, live_rev = 0;
@@ -272,6 +272,10 @@ private:
     uint8_t lib_get(Peer& p, const LinkCommand& c, int64_t now);
     LinkResult lib_delete(Peer& p, LinkCommand& c);
     void del_poll(int64_t now);
+    void bind_issue(LinkHello& reply, uint64_t app_features);
+    LinkResult bind_check(Peer& p, const LinkCommand& c);
+    void bind_ask(Peer& p, LinkCommand& c, int64_t now);
+    void bind_poll(int64_t now);
     LinkResult play(const LinkCommand& c, int64_t now);
     uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin);
     LinkResult queue_add(Peer& p, const LinkCommand& c, int64_t now);
@@ -396,12 +400,15 @@ private:
     std::vector<uint32_t> svc_touched_;
     DelWait del_;
     bool del_wait_ = false;
+    uint32_t bind_gen_ = 0;
+    LinkCommand bind_c_;
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);
 uint64_t link_features(bool art);
 void link_play_entry_rec(const PlayEntry& e, LinkWriter& w);
 LinkTime link_time();
+int link_listen(const std::string& path);
 uint64_t link_boot_id(const std::string& counter, const std::function<bool(uint64_t&)>& random = rand64,
                       const std::string& kernel = "/proc/sys/kernel/random/boot_id",
                       const std::function<int64_t(clockid_t)>& clock = {});

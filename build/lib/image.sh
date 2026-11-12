@@ -873,6 +873,10 @@ EOF
     awk -F: '$2 !~ /^[*!]/ {f = 1} END {exit f}' "$t/rn/etc/shadow" || die "/etc/shadow leaves a password unlocked"
     awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" ]] || die "etc/funeos/board is not $b"
+    if [[ $b != a105 || -e $t/rn/usr/libexec/funeos-cardfw ]]; then
+        grep -qF -- "--exclude 'funeos/bt/companion.token*'" "$t/rn/usr/libexec/funeos-cardfw" 2> /dev/null ||
+            die "usr/libexec/funeos-cardfw is missing or tars the companion bind token"
+    fi
     for p in "$t/rn"/etc/init.d/S* "$t/rn/etc/init.d/rcS" "$t/rn/etc/init.d/rcK"; do
         [[ $(grep -v '^$' "$p" | tail -n 1) == "exit 0" ]] || die "${p#"$t/rn/"} does not end in exit 0"
     done

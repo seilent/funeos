@@ -632,6 +632,14 @@ const Image* TileCache::fetch(const ArtSource& s, int px, const ArtSource* alt, 
     return nullptr;
 }
 
+void TileCache::mem_regions(std::vector<MemRegion>& out) const
+{
+    for (const auto& e : map_)
+        mem_region(out, "tiles", e.second.img.mem);
+    if (snap_)
+        snapshot_regions(*snap_, out);
+}
+
 bool TileCache::pump()
 {
     if (!svc_)

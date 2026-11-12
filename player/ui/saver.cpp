@@ -3714,6 +3714,22 @@ size_t Saver::tile_bytes() const
     return n;
 }
 
+void Saver::mem_regions(std::vector<MemRegion>& out) const
+{
+    if (spare_)
+        mem_region(out, "saver.spare", spare_->mem);
+    if (ground_)
+        mem_region(out, "saver.ground", ground_->mem);
+    for (const Held& h : window_)
+        mem_region(out, "saver.window", h.r.cov);
+    for (const Lane& l : lanes_)
+        if (l.job && tile_of(l))
+            for (int k = 0; k < kPhases; k++) {
+                mem_region(out, "saver.tiles", l.job->tile[k].mem);
+                mem_region(out, "saver.tiles", l.job->cover[k]);
+            }
+}
+
 Rect Saver::band(int i) const
 {
     Scope scope(Fit::Kept, "saver");

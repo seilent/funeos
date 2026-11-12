@@ -1503,6 +1503,7 @@ bool ArtService::start(const std::string& cache_root, const std::string& data_di
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (efd_ < 0 || !arena_.init(kArtArena))
         return false;
+    arena_span_ = {arena_.base(), arena_.mapped()};
     th_ = std::thread([this] { run(); });
     pthread_setname_np(th_.native_handle(), "fd-art");
     return true;
@@ -4367,6 +4368,33 @@ bool ArtService::card(uint32_t& free_mib, uint32_t& total_mib)
     free_mib = card_free_;
     total_mib = card_total_;
     return card_known_;
+}
+
+void ArtService::mem_regions(std::vector<MemRegion>& out)
+{
+    if (arena_span_.p)
+        out.push_back({"arena", arena_span_.p, arena_span_.n});
+    std::lock_guard<std::mutex> l(mu_);
+    for (const BackdropDone& d : bd_done_) {
+        mem_region(out, "art.backdrop", d.img.mem);
+        if (d.plain)
+            mem_region(out, "art.backdrop", d.plain->mem);
+    }
+    for (const CoverDone& d : cover_done_) {
+        mem_region(out, "art.cover", d.img.mem);
+        for (const std::shared_ptr<Image>& f : {d.plain, d.folded})
+            if (f)
+                mem_region(out, "art.cover", f->mem);
+    }
+    for (const FoldDone& d : fold_done_)
+        if (d.frame)
+            mem_region(out, "art.fold", d.frame->mem);
+    for (const GroundDone& d : ground_done_)
+        if (d.frame)
+            mem_region(out, "art.ground", d.frame->mem);
+    for (const LayDone& d : lay_done_)
+        if (d.dst)
+            mem_region(out, "art.lay", d.dst->mem);
 }
 
 void ArtService::stat_card()

@@ -286,9 +286,10 @@ bool Fonts::load_face(Face& f, bool worker)
     }
     if (!ok)
         ok = load(f, true);
-    if (ok)
+    if (ok) {
+        f.draw = lock_ranges((const uint8_t*)f.map, f.len, f.ranged);
         lock_face(f);
-    else
+    } else
         fprintf(stderr, "funeos: fallback font %s unavailable\n", f.path.c_str());
     if (ok && f.ranged) {
         f.box.assign((size_t)f.info->numGlyphs * 4, 0);
@@ -359,7 +360,7 @@ void Fonts::lock_face(Face& f)
     if (!f.map || f.copy || !(rootfs_ ? rootfs_(f.path) : squashfs(f.path)))
         return;
     static std::atomic<bool> told{false};
-    for (const std::pair<size_t, size_t>& r : lock_ranges((const uint8_t*)f.map, f.len, f.ranged)) {
+    for (const std::pair<size_t, size_t>& r : f.draw) {
         lock_tries_++;
         uint8_t* at = (uint8_t*)f.map + r.first;
         if (mlock(at, r.second) == 0)
@@ -2053,6 +2054,37 @@ int Fonts::face_state(int i) const
 std::string Fonts::face_file(int i) const
 {
     return base_of(i < kPrimFaces ? prim_[i].path : fall_[(size_t)(i - kPrimFaces)].path);
+}
+
+void Fonts::mem_regions(const std::function<void(const std::string&, const void*, size_t)>& add)
+{
+    {
+        std::lock_guard<std::mutex> lk(face_mu_);
+        for (const Face& f : prim_)
+            if (f.state.load(std::memory_order_relaxed) == 1 && f.data.capacity())
+                add("selawik", f.data.data(), f.data.capacity());
+        for (const Face& f : fall_) {
+            if (f.limited || f.state.load(std::memory_order_relaxed) != 1 || !f.map)
+                continue;
+            std::string name = "face." + base_of(f.path);
+            const uint8_t* m = (const uint8_t*)f.map;
+            std::vector<std::pair<size_t, size_t>> d = f.draw;
+            std::sort(d.begin(), d.end());
+            size_t at = 0;
+            for (const std::pair<size_t, size_t>& r : d) {
+                if (r.first > at)
+                    add(name + ".rest", m + at, r.first - at);
+                add(name + ".draw", m + r.first, r.second);
+                at = std::max(at, r.first + r.second);
+            }
+            if (at < f.len)
+                add(name + ".rest", m + at, f.len - at);
+        }
+    }
+    for (const Cache* c : {&plain_, &scaled_})
+        for (const auto& g : c->map)
+            if (g.second.rot.capacity())
+                add("glyphs", g.second.rot.data(), g.second.rot.capacity());
 }
 
 int Fonts::ascent(int px) const

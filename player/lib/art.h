@@ -20,6 +20,7 @@
 #include "arena.h"
 #include "artstore.h"
 #include "bootlogo.h"
+#include "memres.h"
 #include "hold.h"
 #include "lrc.h"
 #include "lrcstore.h"
@@ -504,6 +505,7 @@ public:
     }
     bool card(uint32_t& free_mib, uint32_t& total_mib);
     long peak_anon_kb() const { return peak_anon_.load(); }
+    void mem_regions(std::vector<MemRegion>& out);
 
 private:
     struct Job {
@@ -637,6 +639,7 @@ private:
     bool card_known_ = false, stat_due_ = true;
     Persist* persist_ = nullptr;
     Arena arena_;
+    Segment arena_span_{nullptr, 0};
     std::thread th_;
     std::mutex mu_;
     MonoCond cv_;

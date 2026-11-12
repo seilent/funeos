@@ -44,6 +44,7 @@
 #include "../gfx/shape.h"
 #include "../lib/art.h"
 #include "../lib/library.h"
+#include "../lib/memres.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "../lib/watch.h"
@@ -8993,6 +8994,7 @@ int main(int argc, char** argv)
     sigaddset(&mask, SIGINT);
     sigaddset(&mask, SIGHUP);
     sigaddset(&mask, SIGUSR1);
+    sigaddset(&mask, SIGUSR2);
     sigaddset(&mask, SIGCHLD);
     sigprocmask(SIG_BLOCK, &mask, nullptr);
     int sfd = signalfd(-1, &mask, SFD_CLOEXEC);
@@ -9639,6 +9641,8 @@ int main(int argc, char** argv)
     app.set_movecheck(access((dev_dir + "/movecheck").c_str(), F_OK) == 0);
     app.set_warptally(access((dev_dir + "/warptally").c_str(), F_OK) == 0);
     app.set_leave_warm(access((dev_dir + "/noleavewarm").c_str(), F_OK) != 0);
+    MemRes memres;
+    memres.set_on(log_info_on() && access((dev_dir + "/memres").c_str(), F_OK) == 0);
     app.set_input_waiting([&in] {
         std::vector<pollfd> fds;
         for (int fd : in.fds())
@@ -10320,6 +10324,11 @@ int main(int argc, char** argv)
                             app.set_leave_warm(warm);
                             log_info("funeos: leave warm %s\n", warm ? "on" : "off");
                         }
+                        bool res = log_info_on() && access((dev_dir + "/memres").c_str(), F_OK) == 0;
+                        if (res != memres.on()) {
+                            memres.set_on(res);
+                            log_info("funeos: memres %s\n", res ? "on" : "off");
+                        }
                         bool want_drag = access(drag_path.c_str(), F_OK) == 0;
                         if (want_drag && drag.fd < 0 && drag.open_fifo(drag_path)) {
                             watch(drag.fd);
@@ -10328,6 +10337,8 @@ int main(int argc, char** argv)
                             drag.close_fifo();
                             drag.release();
                         }
+                    } else if (si.ssi_signo == SIGUSR2) {
+                        memres.ask(nms);
                     } else if (si.ssi_signo == SIGCHLD) {
                         if (sys)
                             sys->on_child();
@@ -11078,6 +11089,15 @@ int main(int argc, char** argv)
 #ifdef FD_BOARD_A105
         motiondump_tick();
 #endif
+        if (memres.due()) {
+            auto named = [&](std::vector<MemRegion>& v) {
+                app.mem_regions(v);
+                fonts.mem_regions([&](const std::string& n, const void* p, size_t len) { v.push_back({n, p, len}); });
+                art.mem_regions(v);
+            };
+            for (const std::string& l : memres.pass(app.probe_rest() && in.all_up(), named, now_ns() / 1000000))
+                log_info("%s\n", l.c_str());
+        }
         bool frame_wait = false;
 #ifdef FD_BOARD_PB
         frame_wait = p.wayland() && want_frame;

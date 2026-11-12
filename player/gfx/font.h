@@ -239,6 +239,7 @@ public:
     size_t face_count() const { return kPrimFaces + fall_.size(); }
     int face_state(int i) const;
     std::string face_file(int i) const;
+    void mem_regions(const std::function<void(const std::string&, const void*, size_t)>& add);
 #ifndef FD_ALSA
     struct DrawRec {
         int x64, base, w64, px;
@@ -271,6 +272,7 @@ private:
         int32_t han_em = 0, han_rise = 0;
         std::string image;
         bool copy = false;
+        std::vector<std::pair<size_t, size_t>> draw;
         std::vector<std::pair<uint32_t, uint32_t>> ranges;
         uint32_t script = 0;
         bool ranged = false, joined = false, limited = false;

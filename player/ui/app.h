@@ -1415,6 +1415,8 @@ public:
     Xform wake_xf(int band, int64_t now) const;
     int wake_alpha(int band, int64_t now) const;
     size_t fade_alpha_bytes() const { return var_alpha_.capacity() + np_alpha_.capacity(); }
+    void mem_regions(std::vector<MemRegion>& out) const;
+    bool probe_rest() const { return !animating() && !saver_shown(); }
     bool np_buffers() const { return fade_alpha_bytes() != 0; }
     const Saver& saver() const { return saver_; }
     const void* qp_pix_data();

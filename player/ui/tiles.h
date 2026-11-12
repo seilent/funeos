@@ -148,6 +148,7 @@ public:
     void stop_preload();
     bool preload_left() const { return svc_ && svc_->running() && snap_ && pre_i_ < snap_->albums(); }
     size_t preloaded() const;
+    void mem_regions(std::vector<MemRegion>& out) const;
 
 private:
     struct Entry {

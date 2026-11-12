@@ -12,6 +12,7 @@
 #include "../core/tween.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
+#include "../lib/memres.h"
 #include "../gfx/shape.h"
 #include "../lib/art.h"
 #include "nowplaying.h"
@@ -263,6 +264,7 @@ public:
     Rect band(Layer l) const { return band((int)l); }
     size_t window_bytes() const;
     size_t tile_bytes() const;
+    void mem_regions(std::vector<MemRegion>& out) const;
     uint32_t sync_rasters() const { return sync_rasters_; }
     uint32_t ground_builds() const { return builds_; }
     uint32_t time_lays() const { return time_lays_; }

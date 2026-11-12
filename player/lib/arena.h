@@ -28,6 +28,8 @@ public:
     size_t used() const { return used_; }
     size_t peak() const { return peak_; }
     size_t cap() const { return cap_; }
+    const void* base() const { return base_; }
+    size_t mapped() const { return map_; }
     void reset();
     void bind();
     static void unbind();

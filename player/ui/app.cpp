@@ -20866,6 +20866,83 @@ void App::pd_reference(const Surface& dst, int64_t now, int inset)
 }
 #endif
 
+void App::mem_regions(std::vector<MemRegion>& out) const
+{
+    auto layer = [&](const std::string& name, const auto& l) {
+        if constexpr (board::kMipPan) {
+            mem_region(out, name, l.buf.pix);
+            mem_region(out, name + ".mask", l.mask);
+        } else {
+            mem_region(out, name, l.pix);
+        }
+    };
+    layer("layer0", layer_[0]);
+    layer("layer1", layer_[1]);
+    layer("qpl", qpl_);
+    layer("content", content_);
+    if (qp_loan_)
+        mem_region(out, "qpl", qp_loan_->mem);
+    mem_region(out, "menu1", menu1_.v);
+    mem_region(out, "menu1.mask", menu1_.m);
+    mem_region(out, "qp1", qp1_.v);
+    mem_region(out, "qp1.mask", qp1_.m);
+    auto level = [&](const char* kind, int i, const MipView& v, uint32_t gen) {
+        if (v.src.empty() || v.src.y0 < v.oy)
+            return;
+        size_t at = (size_t)(v.src.y0 - v.oy) * v.stride, n = (size_t)(v.src.y1 - v.src.y0) * v.stride;
+        std::string name = std::string("mip.") + kind + "." + std::to_string(i);
+        char tag[48];
+        snprintf(tag, sizeof tag, ":%dx%d:%u", v.src.x1 - v.src.x0, v.src.y1 - v.src.y0, gen);
+        if (v.v)
+            out.push_back({name + tag, v.v + at, n * sizeof(*v.v)});
+        if (v.m)
+            out.push_back({name + ".mask" + tag, v.m + at, n});
+    };
+    level("menu", 0, lm_.l0, layer1_gen_);
+    level("menu", 1, lm_.l1, layer1_gen_);
+    level("qp", 0, lq_.l0, qp_gen_);
+    level("qp", 1, lq_.l1, qp_gen_);
+    mem_region(out, "menu_sprite", menu_sprite_.px);
+    mem_region(out, "peek_sprite", peek_sprite_.px);
+    const ArtKeep<Canvas::T>& keep = qp_.art_keep();
+    char ktag[16];
+    snprintf(ktag, sizeof ktag, ":%x", keep.key ? keep.key : keep.pend);
+    mem_region(out, std::string("qp.artkeep") + ktag, keep.rgb);
+    mem_region(out, std::string("qp.artkeep.cov") + ktag, keep.cov);
+    mem_region(out, "qp.artkeep.marks", keep.marks);
+    mem_region(out, "np_alpha", np_alpha_);
+    mem_region(out, "var_alpha", var_alpha_);
+    if (const Image* m = np_.shot_mix())
+        mem_region(out, "np_mix", m->mem);
+    for (const BdImage* b : {np_.backdrop_image(), (const BdImage*)cover_img_.get()}) {
+        if (!b)
+            continue;
+        char tag[32];
+        snprintf(tag, sizeof tag, ":%llx:%u", (unsigned long long)b->key, b->gen);
+        if (b->plain)
+            mem_region(out, std::string("bd.plain") + tag, b->plain->mem);
+        if (b->folded)
+            mem_region(out, std::string("bd.folded") + tag, b->folded->mem);
+        if (b->x888)
+            mem_region(out, std::string("bd.x888") + tag, b->x888->mem);
+    }
+    if (const Image* o = np_.backdrop_old())
+        mem_region(out, "bd.prev", o->mem);
+    saver_.mem_regions(out);
+    const FrameScratch& sc = frame_scratch();
+    for (const FrameScratch::Level& l : sc.lv) {
+        mem_region(out, "scratch", l.px);
+        mem_region(out, "scratch", l.m);
+    }
+    mem_region(out, "scratch", sc.twin.px);
+    mem_region(out, "scratch", sc.twin.m);
+    mem_region(out, "scratch", sc.scrim);
+    tiles_.mem_regions(out);
+    for (const SearchIndex* x : {search_index_.get(), pending_search_.get()})
+        if (x)
+            search_regions(*x, out);
+}
+
 bool App::open_copy() const
 {
     if (!pres_ || !pres_->last().px || over_ != Over::None || off_ || po_ || boot_logo_shown() || kbd_.active() ||

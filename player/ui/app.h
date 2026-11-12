@@ -467,6 +467,7 @@ public:
     uint32_t peek_builds() const { return peek_builds_; }
     uint32_t menu_builds() const { return menu_builds_; }
     bool shot_peek_holds(int64_t now) { return peek_holds(now); }
+    bool shot_menu_holds(int64_t now) { return menu_holds(now); }
     uint32_t peek_runs() const { return peek_runs_; }
     uint32_t menu_runs() const { return menu_runs_; }
     bool shot_peek_partial() const { return peek_run_.rows > 0; }

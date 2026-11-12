@@ -2515,6 +2515,12 @@ void App::pan_finish(int64_t now)
             peek_stale_ = false;
             log_info("funeos: sprite build peek pan kept\n");
         }
+        if (!keep && front && menu_holds(now)) {
+            keep = true;
+            menu_stale_ = false;
+            menu_level_ok_ = menu_level_ok_ && !painted;
+            log_info("funeos: sprite build menu pan kept\n");
+        }
         if (!pan_end_built_)
             log_info("funeos: pan end keep %s %s painted %lld\n", why, front ? "front" : "home", (long long)painted);
         if (!keep && (pan_stale_ || (pan_front_ && !front)) && !pan_end_built_) {

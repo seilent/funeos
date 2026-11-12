@@ -839,6 +839,7 @@ public:
     void shot_qp_front(Canvas& c) { qp_.render_at(c, now_, true, false, qp_.offset(), true); }
     Rect shot_front_drawn() const { return front_drawn_.drawn; }
     const char* shot_front_why() const { return front_drawn_.why; }
+    const char* shot_home_why() const { return home_why_; }
     void shot_front_keep(bool on) { front_keep_on_ = on; }
     void shot_prebuild_menu(int64_t now) { prebuild_menu(now); }
     bool shot_app_layer(uint16_t id, LayerRef& r) const { return AppSrc(*this, home_src_).layer(id, r); }
@@ -2310,6 +2311,7 @@ private:
         Rect front;
         bool front_live = false;
         const char* front_why = nullptr;
+        const std::vector<Rec>* items = nullptr;
         explicit HomeHooks(App& app) : a(app) {}
         bool begin(const Frame& f, Presenter& p) override;
         bool draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn) override;
@@ -2317,7 +2319,9 @@ private:
     };
     fd::Shown show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now, FrameHooks& h, ShowOpts o = {});
     void home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, int ra);
-    void home_paint(const Frame& f, Canvas& c, int64_t now);
+    void home_paint(const Frame& f, Canvas& c, int64_t now, Rect walk = {});
+    const char* home_held(const std::vector<Rec>& recs, Rect* rs, int& n, int cap);
+    void home_layer(const Frame& f, Presenter& p, int64_t now, const Rect* rs, int n);
     void home_tails(const Frame& f, Presenter& p, Rect clip, int64_t now);
     void tail_ops(Frame& f, int64_t now);
     void front_ops(Frame& f, Rect damage);
@@ -2743,6 +2747,7 @@ private:
         bool ok = false;
     } front_drawn_;
     bool front_keep_on_ = true;
+    const char* home_why_ = nullptr;
     uint32_t qp_gen_ = 0;
     int64_t qp_changed_at_ = 0;
     int qp_renders_ = 0, menu_renders_ = 0;

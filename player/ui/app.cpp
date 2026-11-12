@@ -20190,6 +20190,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
         }
 #endif
     } prep(*this, f, now);
+    prep.items = &recs;
     fd::Shown sh = show(f, home_src_, p, now, prep, o);
 #if defined(FD_BOARD_A105) && !defined(FD_ROT)
     if (!(f.flags & kFrameFront))
@@ -20212,6 +20213,7 @@ namespace {
 
 constexpr uint16_t kOpPeek = 1, kOpMark = 2, kOpCut = 3, kOpRing = 4, kOpMenu = 5, kOpQp = 6, kOpCutFill = 7,
                    kOpHome = 8, kOpToast = 10, kOpItem = 16;
+constexpr int kHomeRects = 40;
 
 const Op* op_of(const Frame& f, uint16_t id)
 {
@@ -20768,7 +20770,7 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
     f.add(OpKind::End, 0);
 }
 
-void App::home_paint(const Frame& f, Canvas& c, int64_t now)
+void App::home_paint(const Frame& f, Canvas& c, int64_t now, Rect walk)
 {
     Scope scope(Fit::Std, "home");
     std::vector<Rec>& recs = paint_recs_;
@@ -20800,7 +20802,65 @@ void App::home_paint(const Frame& f, Canvas& c, int64_t now)
             }
         }
     }
-    render_home(c, now, recs, true, mark, now, peek < 0 ? 0 : peek);
+    render_home(c, now, recs, true, mark, now, peek < 0 ? 0 : peek, true, -1, walk);
+}
+
+const char* App::home_held(const std::vector<Rec>& recs, Rect* rs, int& n, int cap)
+{
+    Scope scope(Fit::Std, "home");
+    n = 0;
+    if (!board::kMipPan || !menu_reuse_)
+        return "reuse";
+    if (!menu_plain_)
+        return "plain";
+    if (menu_owed_)
+        return "owed";
+    if (menu_stale_)
+        return "stale";
+    if (menu_gen_ != layer1_gen_)
+        return "gen";
+    if (recs.empty() || recs.size() != menu_recs_.size() || (int)recs.size() + 8 > cap)
+        return "recs";
+    int reach = home_glow_reach();
+    auto add = [&](Rect r) {
+        r = r.intersect(kScreen);
+        if (!r.empty())
+            rs[n++] = r;
+    };
+    for (size_t i = 0; i < recs.size(); i++) {
+        const Rec &a = recs[i], &b = menu_recs_[i];
+        if (a.x64 != b.x64 || a.base != b.base)
+            return "recs";
+        if (!(a == b))
+            add(a.r.unite(b.r).grow(reach));
+    }
+    for (int k : {home_glow_.key(), home_back_glow_.key(), home_items_.on.item, home_items_.back.item, home_lit_.row})
+        if (k >= 0 && k < (int)recs.size())
+            add(recs[(size_t)k].r.grow(reach));
+    if (prefs().quickplay)
+        add(peek_sprite_.r);
+    add(home_ring_rect(home_off()));
+    if (menu_wa_ != alpha256(role::watermark.alpha))
+        add(watermark_rect());
+    return nullptr;
+}
+
+void App::home_layer(const Frame& f, Presenter& p, int64_t now, const Rect* rs, int n)
+{
+    Scope scope(Fit::Std, "home");
+    Rect clip = f.damage.intersect(kScreen);
+    Surface src = layer_[1].surface(), dst = p.draw_target();
+    for (int y = clip.y0; y < clip.y1; y++)
+        copy_px(dst.row(y) + clip.x0, src.row(y) + clip.x0, clip.x1 - clip.x0);
+    int reach = home_glow_reach();
+    for (int i = 0; i < n; i++) {
+        Rect r = rs[i].intersect(clip);
+        if (r.empty())
+            continue;
+        Canvas c(p.draw_target());
+        c.set_clip(r);
+        home_paint(f, c, now, Rect{r.x0, r.y0, r.x1 + reach, r.y1});
+    }
 }
 
 void App::front_ops(Frame& f, Rect damage)
@@ -21128,7 +21188,13 @@ bool App::HomeHooks::draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn
         return true;
     }
     const Rect* r = nullptr;
+    Rect rs[kHomeRects];
+    int k = 0;
     if (int n = split(f, p, r)) {
+        if (items && log_info_on()) {
+            const char* why = a.home_held(*items, rs, k, kHomeRects);
+            log_info("funeos: home full split %s\n", why ? why : "held");
+        }
         for (int i = 0; i < n; i++) {
             {
                 Canvas c(p.draw_target());
@@ -21139,6 +21205,17 @@ bool App::HomeHooks::draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn
         }
         drawn = f.damage;
         return true;
+    }
+    if (items && (f.flags & kFrameFull)) {
+        const char* why = a.home_held(*items, rs, k, kHomeRects);
+        a.home_why_ = why ? why : "held";
+        log_info("funeos: home full full %s\n", a.home_why_);
+        if (!why) {
+            a.home_layer(f, p, now, rs, k);
+            a.home_tails(f, p, f.damage, now);
+            drawn = f.damage;
+            return true;
+        }
     }
     {
         Canvas c(p.draw_target());

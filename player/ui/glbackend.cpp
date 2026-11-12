@@ -871,7 +871,7 @@ void GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t* w
     };
     Pick picks[kGpuLastKey];
     int n = 0;
-    bool cpu_only = paint_.empty() || !open_ || run_.path == GpuPath::Cpu;
+    bool cpu_only = paint_.empty() || !open_ || (f.n > 0 && run_.path == GpuPath::Cpu);
     for (int i = 0; i < f.n && !cpu_only; i++)
         cpu_only = f.ops[i].kind == OpKind::Paint;
     auto add = [&](uint16_t layer, bool w) {

@@ -1443,6 +1443,15 @@ bool Hub::animating(int64_t now) const
     return dirty_ || retry_ || motion_.active(now) || chrome_.moving(now) || pane.animating(now) || pane.animating(drawn_at_) || pane.dragging();
 }
 
+uint32_t Hub::animating_why(int64_t now) const
+{
+    const ListView& pane = panes_[pivot_];
+    return (uint32_t)dirty_ | (uint32_t)retry_ << 1 | (uint32_t)motion_.active(now) << 2 |
+           (uint32_t)chrome_.moving(now) << 3 | (uint32_t)pane.scroll().moving() << 4 |
+           (uint32_t)pane.focus_moving(now) << 5 | (uint32_t)pane.focus_moving(drawn_at_) << 6 |
+           (uint32_t)(pane.press_stale(now) || pane.press_stale(drawn_at_)) << 7 | (uint32_t)pane.dragging() << 8;
+}
+
 bool Hub::idle(int64_t now) const
 {
     const ListView& pane = panes_[pivot_];

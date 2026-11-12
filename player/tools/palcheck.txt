@@ -137,7 +137,7 @@ ui/app.cpp|l.v = mip_view(np_twin_.surface(), nullptr, kScreen, tok::color_bg);|
 ui/app.cpp|l.v = mip_view(leave_twin_.surface(), mask_of(leave_twin_), kScreen, tok::color_bg);|1
 ui/app.cpp|l.v = mip_view(leave_twin_.surface(), opaque ? nullptr : mask_of(leave_twin_), kScreen, tok::color_bg);|1
 ui/app.cpp|l.v = mip_view(np_page_.surface(), nullptr, kScreen, tok::color_bg);|1
-ui/app.cpp|alpha256(role::albumHeader.alpha), {0, 0, kPortraitW, hh}, {}, tok::color_pageHeader);|1
+ui/app.cpp|Rect{b.x0 + ox, b.y0 + oy, b.x1 + ox, b.y1 + oy}, {}, tok::color_pageHeader)|1
 ui/app.cpp|l.v = mip_view(content_.surface(), opaque ? nullptr : mask_of(content_), kScreen, tok::color_bg);|1
 ui/app.cpp|c.ground(area, tok::color_bg);|1
 ui/app.cpp|c.coverage(r.cov.data(), r.w, r.h, 0, 0, kWhite, 256);|1

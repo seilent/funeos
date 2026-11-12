@@ -61,6 +61,7 @@ public:
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     void set_twin(bool on) { twin_ = on; }
     PivotMotion& pivot_motion() { return motion_; }
+    Rect pane_area() const { return content_rect(); }
     Act event(const Event& e, int64_t now);
     Act back_key() { return Act::Back; }
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus);

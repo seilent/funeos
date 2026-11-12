@@ -166,6 +166,7 @@ public:
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     void set_twin(bool on) { twin_ = on; }
     PivotMotion& pivot_motion() { return motion_; }
+    Rect pane_area() const { return content_area(); }
     void to_top(int64_t now);
     void land();
     bool switching(int64_t now) const { return motion_.active(now); }
@@ -199,6 +200,8 @@ public:
     void invalidate() { dirty_ = true; }
     bool step(int64_t now);
     bool animating(int64_t now) const;
+    uint32_t animating_why(int64_t now) const;
+    int64_t drawn_at() const { return drawn_at_; }
     bool idle(int64_t now) const;
     bool still(int64_t now) const;
     uint32_t top_album() const

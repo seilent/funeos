@@ -213,6 +213,7 @@ public:
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     void set_twin(bool on) { twin_ = on; }
     PivotMotion& pivot_motion() { return motion_; }
+    Rect pane_area() const { return content_rect(); }
     int pivot() const { return pivot_; }
     static int pivot_named(const std::string& name);
     static const char* pivot_name(int p);

@@ -44,6 +44,7 @@ public:
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     void set_twin(bool on) { twin_ = on; }
     PivotMotion& pivot_motion() { return motion_; }
+    Rect pane_area() const { return content_rect(); }
     void set_row_case(Case tc)
     {
         for (Chrome& c : chromes_)

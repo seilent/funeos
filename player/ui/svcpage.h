@@ -137,6 +137,7 @@ public:
         return mode_ == Mode::Hub ? PaneGround::page(ui_scheme()) : PaneGround::flat(tok::color_bg);
     }
     PivotMotion& pivot_motion() { return motion_; }
+    Rect pane_area() const { return content_rect(); }
     const SvcFeed& feed() const;
     const SvcRows& rows() const { return rows_[pivot_]; }
     const std::string& header() const { return header_; }

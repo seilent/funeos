@@ -67,6 +67,7 @@ public:
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     void set_twin(bool on) { twin_ = on; }
     PivotMotion& pivot_motion() { return motion_; }
+    Rect pane_area() const { return content_rect(); }
     void open(int64_t now);
     void set_state(const UsbDacState& s, int64_t rise, int64_t now);
     void set_rows(const std::vector<SRow>& rows);

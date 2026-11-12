@@ -52,6 +52,7 @@ public:
 
     static constexpr void warm(Warm, const uint16_t*, int) {}
     static constexpr bool layer_whole(uint16_t, uint32_t) { return true; }
+    static constexpr bool pane_held(int, uint32_t, uint32_t) { return true; }
     static constexpr bool page_twin(int) { return false; }
     Frame& next() { return fr_[fi_ ^ 1]; }
     const Frame& next() const { return fr_[fi_ ^ 1]; }

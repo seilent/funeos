@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <cstdio>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -132,12 +133,6 @@ constexpr GpuKeyDef gpu_key_def(int key)
     case gl::WordA:
     case gl::WordB:
         return {kClsWord, 2};
-    case gl::HeadA:
-    case gl::HeadL:
-        return {kClsHead, 2};
-    case gl::PivA:
-    case gl::PivL:
-        return {kClsPivot, 2};
     case gl::PivRow:
         return {kClsPivRow, 2};
     case gl::Strip0:
@@ -166,6 +161,8 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsPivot, 1, true, GpuKind::Scratch, kPivStripC};
     case gl::PivStripD:
         return {kClsPivot, 1, true, GpuKind::Scratch, kPivStripD};
+    case gl::PivHeadArrive:
+        return {kClsHead, 1, true, GpuKind::Scratch, kPivHeadArrive};
     }
     return {-1, 0, false};
 }
@@ -322,6 +319,7 @@ public:
     bool held(int key, uint32_t layer, uint32_t version) const;
     bool whole(int key, uint32_t layer) const;
     bool layer_whole(uint16_t layer, uint32_t version) const;
+    bool pane_held(int key, uint32_t layer, uint32_t version) const { return held(key, layer, version); }
     bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
     void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget);
     int rows(int key, uint32_t layer, uint32_t version) const;
@@ -363,6 +361,20 @@ public:
     bool land_skip(Presenter& p, bool& ended);
     void cmd_t(fx t) { cmd_t_ = t; }
 #ifndef FD_ALSA
+    std::string shot_paint(uint16_t layer) const
+    {
+        int key = painted_key(layer);
+        if (!key || key >= (int)paint_.size())
+            return "no painted key";
+        const PaintRec& r = paint_[(size_t)key];
+        GpuSlotSize s = shape(key);
+        char b[220];
+        std::snprintf(b, sizeof b,
+                      "key %d known %d have %d dirty %d want %u ram %u left %d rows calls %u tex %dx%d slot %dx%d held %d",
+                      key, (int)r.known, (int)r.have, (int)r.dirty, r.want, r.ram, r.left.y1 - r.left.y0, r.calls, r.t.w,
+                      r.t.h, s.w, s.h, (int)held(key, gpu_painted_id(key, r.e.gen), r.ram));
+        return b;
+    }
     bool group_held(int key, uint32_t& ver, int& cur) const
     {
         if (key <= 0 || key >= (int)groups_.size())

@@ -61,6 +61,7 @@ public:
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     void set_twin(bool on) { twin_ = on; }
     PivotMotion& pivot_motion() { return motion_; }
+    Rect pane_area() const { return content_rect(); }
     void set_visible(bool v) { visible_ = v; }
     void set_jack_first(bool on, int64_t now);
     Act event(const Event& e, int64_t now);

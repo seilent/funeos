@@ -939,6 +939,11 @@ public:
     uint32_t shot_block_writes() const { return blk_writes_; }
     void shot_block_owe(int n) { shot_block_owe_ = n; }
     std::string shot_pane_marks(PageId id);
+    Rect shot_pane_logged(int k) const
+    {
+        const DamageLog& d = piv_log_[k];
+        return d.n ? d.steps[(d.at - 1 + DamageLog::kDepth) % DamageLog::kDepth].r : Rect{};
+    }
     const auto& shot_move_ctx() const { return mv_; }
     uint64_t shot_frame_seq() const { return frame_seq_; }
     void shot_pan_qp_at(int64_t at, bool presses);
@@ -1226,7 +1231,13 @@ public:
     bool shot_twin_ready() const { return twin_ready(); }
     void shot_twin_step(Presenter& p) { twin_step(p); }
     int shot_pivot_views();
+    Chrome* shot_chrome(PageId id);
     bool shot_pivot_cpu(const Frame& f, Canvas& c);
+    bool shot_chrome_lag() const { return chrome_lag(); }
+    uint32_t shot_ahead_hud() const { return ahead_hud_; }
+    uint32_t shot_ahead_page() const { return ahead_page_; }
+    bool shot_chrome_ready() const { return chrome_ready(); }
+    std::string shot_chrome_rest() const;
     int shot_strip_flat() const { return gpu_mv_[gl::Strip0 - gl::MvB0].flat; }
     bool shot_np_twin_owed() const { return np_twin_owed_; }
     int64_t shot_ahead_left() const { return gpu_rest_tick_ - backend_.ahead_used(); }
@@ -2561,17 +2572,10 @@ private:
     bool np_page_ready() const;
     bool np_page_lag() const;
     void np_page_step(Presenter& p);
-    struct MoveChrome {
-        uint64_t key = 0;
-        PageId id = PageId::Hub;
-        bool on = false, album = false;
-        int sy = 0;
-        std::vector<Rect> label;
-    };
     bool move_retained(const Op& o, RetainedOps& out);
     bool move_home_ops(RetainedOps& out);
     bool move_chrome_ops(const Op& o, RetainedOps& out);
-    bool gpu_chrome(int side, PageId id);
+    void move_chrome_ahead(int64_t& budget);
     int move_word(uint16_t id, int& k) const;
     void gpu_words(const Frame& f);
     void gpu_bind_twin(GpuLayer& l);
@@ -2580,6 +2584,7 @@ private:
     void twin_after(Rect band);
     void twin_owe(Rect r);
     bool twin_current(PageId id, bool press);
+    uint32_t twin_why() const;
     bool twin_ready() const;
     bool twin_lag() const;
     bool twin_scan_wait(PageId id) const;
@@ -2847,8 +2852,10 @@ private:
     void block_ops(Frame& f, PageId id, uint16_t in);
     PaneMark pane_mark(PageId id);
     void pivot_settle(PageId id, int64_t now);
+    void pane_seen(int64_t now);
+    void pivot_lock_note(PageId id, int rule, int k, bool held, int64_t now);
     bool pivot_scene(PageId id) const;
-    void pivot_head(PageId id);
+    int head_slot(PageId id);
     void pivot_lead(PageId id, int64_t now, ShowOpts& o);
     void pivot_seen(PageId id, int64_t now, fd::Shown s);
     uint16_t pane_layer(const void* px);
@@ -3642,6 +3649,7 @@ private:
     std::vector<Rect> np_rows_owed_, home_owed_;
     int64_t np_lyr_at_ = -1;
     int64_t gpu_first_tick_ = kGpuFirstTick, gpu_rest_tick_ = kGpuRestTick;
+    uint32_t ahead_hud_ = 0, ahead_page_ = 0;
     GlPanUps pan_ups_;
     uint32_t content_ver_ = 0, leave_ver_ = 0;
     int content_rows_ = 0, leave_rows_ = 0, prep_row_ = -1, twin_focus_ = -1, gprep_holds_ = 0;
@@ -3650,6 +3658,8 @@ private:
     PageId twin_page_ = PageId::Hub, gprep_to_ = PageId::Hub;
     PrepStamp twin_stamp_;
     uint32_t twin_owed_bands_ = 0, twin_glyph_bands_ = 0, twin_press_bits_ = 0, twin_raw_bands_ = ~0u;
+    uint32_t twin_why_ = 0;
+    int64_t twin_drawn_ = -1;
     int64_t twin_retry_at_ = -1, twin_scan_at_ = -1;
     int twin_retries_ = 0;
     std::vector<Rect> leave_owed_;
@@ -3659,7 +3669,6 @@ private:
     size_t twin_next_ = 0, twin_need_ = 0;
     int word_role_[5] = {};
     uint32_t word_run_ = 0;
-    MoveChrome mv_chrome_[2];
     uint32_t peek_gen_ = 0;
     int64_t gpu_lead_ = 0;
 #ifndef FD_ALSA
@@ -3698,10 +3707,21 @@ private:
     };
     PivotSrc pivot_src_;
     PivStrip piv_strip_[4];
-    uint32_t piv_ver_ = 0, piv_use_ = 0, pivot_in_gen_ = 0, piv_head_ver_ = 0;
-    uint64_t piv_head_key_ = 0;
+    uint16_t piv_strip_gen_[6] = {};
+    struct PivHead {
+        uint64_t key = 0;
+        PageId page = PageId::Hub;
+        bool on = false;
+        uint32_t ver = 0, used = 0;
+    };
+    PivHead piv_head_[2];
+    uint32_t piv_ver_ = 0, piv_use_ = 0, pivot_in_gen_ = 0;
     PaneSeen piv_seen_;
     PaneMark pane_mark_[2];
+    struct PaneAt {
+        uint32_t gen = 0;
+        int64_t at = 0;
+    } pane_at_[3];
     struct BlockMark {
         PageId page = PageId::Np;
         uint64_t block = 0, focus = 0;
@@ -3734,15 +3754,24 @@ private:
     void pivot_bind(const Frame& f, uint16_t in);
     int pivot_target(PageId id, int target);
     void pivot_declare(PageId id, int target);
-    void pivot_rest(int64_t& budget);
-    int piv_rest_slot_ = -1;
+    bool pivot_rest(int64_t& budget);
+    bool chrome_ready() const;
+    bool chrome_lag() const;
+    struct ChromeRest {
+        PageId page = PageId::Np;
+        int act = -1, n = 0;
+        uint16_t ls[5] = {};
+        uint32_t ver[5] = {};
+    };
+    ChromeRest chrome_rest_;
+    int chrome_layers(PageId id, uint16_t* ls, int cap);
+    int piv_rest_slot_ = -1, piv_rest_head_ = -1;
 #endif
     int64_t piv_lead_at_ = -1, piv_lead_from_ = -1;
     uint32_t piv_lead_run_ = 0;
     bool piv_lead_held_ = false;
     T5Probe t5_probe_;
     Thumb piv_thumb_;
-    PageId piv_page_ = PageId::Hub;
     bool piv_flat_ = false;
     Toast::Look toast_look_;
     ToastKey toast_key_;

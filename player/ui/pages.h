@@ -195,6 +195,7 @@ public:
     Thumb pivot_tick(int64_t now);
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     PivotMotion& pivot_motion() { return motion_; }
+    Rect pane_area() const { return content_rect(); }
     bool row_target(Kind& k, uint32_t& index) const;
     bool svc_target(uint64_t& id) const;
     void reset_presses() override

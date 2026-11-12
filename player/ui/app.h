@@ -91,6 +91,8 @@ struct WordPath {
 
 bool card_rel(const std::string& rel);
 
+enum class DelWhy : uint8_t { Ok, Changed, Card, ReadOnly, Missing, Count, Cue, Path };
+
 struct StackEntry {
     PageId id = PageId::Hub;
     bool from = false;
@@ -402,6 +404,9 @@ public:
     PlayLog* link_play_log() const { return playlog_; }
     std::shared_ptr<const GenreList> genres(const std::shared_ptr<const Snapshot>& s) const { return genre_cache_.get(s); }
     LinkLib link_lib() const;
+    DelWhy link_delete(const std::shared_ptr<const Snapshot>& snap, bool album, uint32_t index, uint32_t count,
+                       uint64_t& token);
+    bool link_delete_done(uint64_t token, uint32_t& deleted, uint32_t& failed);
     std::shared_ptr<const PlaylistSet> link_lists() const { return shown_lists_; }
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
     LinkResult link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now,
@@ -1671,10 +1676,19 @@ private:
                      bool kept = false);
     bool keep_dialog(int verbs, const std::vector<std::string>& wraps, const std::vector<std::string>& subs,
                      const std::function<void()>& build, int* end);
+    enum class DelOrigin : uint8_t { Sheet, Link };
+    struct DelAsk {
+        std::shared_ptr<const Snapshot> snap;
+        bool album = false;
+        uint32_t index = kNone, count = 0;
+        std::string card, title;
+    };
     void delete_song(int64_t now);
     void delete_album(int64_t now);
     void delete_exits(int64_t now);
-    bool delete_refused(const char* what, const std::string& title, int64_t now);
+    DelWhy delete_check(const std::string& card, uint32_t gen);
+    DelWhy delete_run(const DelAsk& a, DelOrigin o, uint64_t& token);
+    bool delete_refused(const char* what, const std::string& title, DelWhy w, int64_t now);
     void delete_tick(int64_t now);
     void dialog_accept(int64_t now);
     void dialog_cancel(int64_t now);
@@ -1816,6 +1830,7 @@ private:
     const Playlist* shown_list(const std::string& source) const;
     bool list_sheet(const Playlist* pl, SheetTarget& t);
     bool eq_sheet(SheetTarget& t);
+    bool card_ok() const { return !storage_ && card_mounted(); }
     bool card_writable(int64_t now);
     void open_picker(int64_t now);
     void open_info(int64_t now);
@@ -1987,7 +2002,9 @@ private:
     void draw_lock(int64_t now, Presenter& p);
     void render_page_under(int64_t now);
     bool sheet_target(SheetTarget& t);
-    bool album_deletable(const std::shared_ptr<const Snapshot>& lib, uint32_t album, const std::vector<uint32_t>& tracks);
+    bool album_deletable(const std::shared_ptr<const Snapshot>& lib, uint32_t album,
+                         const std::vector<uint32_t>& tracks) const;
+    void album_span(const std::shared_ptr<const Snapshot>& lib, const std::vector<uint32_t>& albums) const;
     bool art_sheet(SheetTarget& t);
     void art_ask(uint8_t type, uint8_t cmd, const std::string& name, const std::string& mbid, int64_t now);
     void open_artists(int64_t now);
@@ -3121,7 +3138,7 @@ private:
     uint32_t mounts_seen_ = 0, back_gen_ = 0, lib_gen_ = 0, lib_seq_ = 0, arrive_misses_ = 0;
     bool lib_ready_ = false;
     CardView pending_card_;
-    std::string card_dir_, status_;
+    std::string card_dir_, status_, lib_card_;
     bool gone_pop_ = false;
     std::function<uint32_t()> card_gen_;
     std::function<MountSeq()> mount_seq_;
@@ -3919,22 +3936,24 @@ private:
     void boot_pick(BootTarget t, const std::string& label, int64_t now);
 #endif
     Persist* persist_ = nullptr;
-    std::weak_ptr<const Snapshot> span_lib_;
-    std::vector<uint8_t> span_;
+    mutable std::weak_ptr<const Snapshot> span_lib_;
+    mutable std::vector<uint8_t> span_;
     uint32_t delete_track_ = kNone, delete_count_ = 0, delete_gen_ = 0;
     uint64_t delete_key_ = 0;
     std::string delete_title_, delete_card_;
-    struct SongDelete {
-        uint64_t seq = 0;
-        std::string title, path;
-    };
-    struct AlbumDelete {
+    struct DelBatch {
         uint64_t seq = 0, album = 0, artist = 0;
+        DelOrigin origin = DelOrigin::Sheet;
+        bool is_album = false;
         std::string title;
         std::vector<std::string> paths, dirs;
     };
-    std::vector<SongDelete> deletes_;
-    std::vector<AlbumDelete> album_deletes_;
+    struct LinkDel {
+        uint64_t token = 0;
+        uint32_t deleted = 0, failed = 0;
+    };
+    std::vector<DelBatch> del_batches_;
+    std::vector<LinkDel> link_dels_;
     std::vector<std::string> deleted_;
     std::vector<std::pair<uint64_t, uint64_t>> delete_owed_, delete_exits_;
     std::function<void(const std::vector<std::string>&)> rescan_paths_;

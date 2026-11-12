@@ -61,14 +61,12 @@ constexpr RowCase kRowCases[] = {{PageId::Artist, role::pivotActive.tcase, role:
                                  {PageId::Service, role::listPrimary.tcase, role::listPrimary.weight},
                                  {PageId::SvcLogin, role::listPrimary.tcase, role::listPrimary.weight}};
 
-bool one_album_folder(const Snapshot& s, const std::vector<uint32_t>& tracks)
+bool one_folder(const std::vector<std::string>& rel, const std::vector<uint8_t>& ok, size_t from, size_t to)
 {
-    std::vector<std::string> rel;
-    std::vector<uint8_t> ok;
-    if (tracks.empty() || !s.paths(tracks, rel, ok) || std::find(ok.begin(), ok.end(), 0) != ok.end())
+    if (from >= to || std::find(ok.begin() + (long)from, ok.begin() + (long)to, 0) != ok.begin() + (long)to)
         return false;
     std::string top;
-    for (size_t i = 0; i < rel.size(); i++) {
+    for (size_t i = from; i < to; i++) {
         size_t k = rel[i].rfind('/');
         std::string dir = k == std::string::npos ? "" : rel[i].substr(0, k);
         uint16_t disc = 0;
@@ -76,11 +74,18 @@ bool one_album_folder(const Snapshot& s, const std::vector<uint32_t>& tracks)
             size_t up = dir.rfind('/');
             dir = up == std::string::npos ? "" : dir.substr(0, up);
         }
-        if (i && dir != top)
+        if (i > from && dir != top)
             return false;
         top = dir;
     }
     return true;
+}
+
+bool one_album_folder(const Snapshot& s, const std::vector<uint32_t>& tracks)
+{
+    std::vector<std::string> rel;
+    std::vector<uint8_t> ok;
+    return !tracks.empty() && s.paths(tracks, rel, ok) && one_folder(rel, ok, 0, rel.size());
 }
 
 std::string printable(const std::string& s)
@@ -12639,7 +12644,8 @@ bool App::sheet_target(SheetTarget& t)
     return true;
 }
 
-bool App::album_deletable(const std::shared_ptr<const Snapshot>& lib, uint32_t album, const std::vector<uint32_t>& tracks)
+bool App::album_deletable(const std::shared_ptr<const Snapshot>& lib, uint32_t album,
+                          const std::vector<uint32_t>& tracks) const
 {
     if (span_lib_.lock() != lib) {
         span_lib_ = lib;
@@ -12650,6 +12656,38 @@ bool App::album_deletable(const std::shared_ptr<const Snapshot>& lib, uint32_t a
     if (!span_[album])
         span_[album] = strcmp(lib->str(lib->album(album).title), kUnknownAlbum) != 0 && one_album_folder(*lib, tracks) ? 1 : 2;
     return span_[album] == 1;
+}
+
+void App::album_span(const std::shared_ptr<const Snapshot>& lib, const std::vector<uint32_t>& albums) const
+{
+    if (span_lib_.lock() != lib) {
+        span_lib_ = lib;
+        span_.assign(lib->albums(), 0);
+    }
+    std::vector<uint32_t> want, tracks;
+    std::vector<size_t> from;
+    for (uint32_t a : albums) {
+        if (a >= span_.size() || span_[a] || std::find(want.begin(), want.end(), a) != want.end())
+            continue;
+        const LibAlbum& al = lib->album(a);
+        if (!al.count || strcmp(lib->str(al.title), kUnknownAlbum) == 0) {
+            span_[a] = 2;
+            continue;
+        }
+        want.push_back(a);
+        from.push_back(tracks.size());
+        for (uint32_t i = 0; i < al.count; i++)
+            tracks.push_back(lib->album_track(al.first + i));
+    }
+    if (want.empty())
+        return;
+    std::vector<std::string> rel;
+    std::vector<uint8_t> ok;
+    bool read = lib->paths(tracks, rel, ok);
+    for (size_t w = 0; w < want.size(); w++) {
+        size_t to = w + 1 < want.size() ? from[w + 1] : tracks.size();
+        span_[want[w]] = read && one_folder(rel, ok, from[w], to) ? 1 : 2;
+    }
 }
 
 bool App::art_sheet(SheetTarget& t)
@@ -14209,16 +14247,11 @@ void App::delete_song(int64_t now)
     if (!persist_ || !lib || track >= lib->tracks() || !lib->path(track, rec))
         return;
     std::string title = lib->str(lib->track(track).title);
-    if (delete_refused("song not deleted", title, now))
+    if (delete_refused("song not deleted", title, delete_check(delete_card_, delete_gen_), now))
         return;
-    if (lib->track(track).sub) {
-        toast_.show(now, "song not deleted", "part of a cue image");
-        return;
-    }
-    std::string path = root_ + "/" + rec.path;
-    if (player_)
-        player_->drop_track(track, path);
-    deletes_.push_back({persist_->remove(path, dir_of(path)), title, path});
+    uint64_t token = 0;
+    delete_refused("song not deleted", title,
+                   delete_run({lib, false, track, 1, delete_card_, title}, DelOrigin::Sheet, token), now);
 }
 
 bool card_rel(const std::string& rel)
@@ -14226,61 +14259,69 @@ bool card_rel(const std::string& rel)
     return !rel.empty() && rel[0] != '/' && rel[0] != '.' && rel.find("/.") == std::string::npos;
 }
 
-bool App::delete_refused(const char* what, const std::string& title, int64_t now)
+DelWhy App::delete_check(const std::string& card, uint32_t gen)
 {
-    if ((sys_ && sys_->card_id() != delete_card_) || delete_gen_ != lib_gen_ || (card_gen_ && card_gen_() != lib_gen_)) {
-        toast_.show(now, what, title);
-        return true;
-    }
-    if (!card_writable(now))
-        return true;
+    if ((sys_ && sys_->card_id() != card) || gen != lib_gen_ || (card_gen_ && card_gen_() != lib_gen_))
+        return DelWhy::Changed;
+    if (!card_ok())
+        return DelWhy::Card;
     errno = 0;
     int w = root_access_ ? root_access_(root_.c_str(), W_OK) : ::access(root_.c_str(), W_OK);
-    if (w != 0 && errno == EROFS) {
-        toast_.show(now, what, "card is read only");
-        return true;
-    }
-    if (persist_->holding()) {
-        toast_.show(now, what, title);
-        return true;
-    }
-    return false;
+    if (w != 0 && errno == EROFS)
+        return DelWhy::ReadOnly;
+    if (!persist_ || persist_->holding())
+        return DelWhy::Card;
+    return DelWhy::Ok;
 }
 
-void App::delete_album(int64_t now)
+bool App::delete_refused(const char* what, const std::string& title, DelWhy w, int64_t now)
+{
+    if (w == DelWhy::Ok)
+        return false;
+    if (w == DelWhy::Card && !card_ok())
+        toast_.show(now, kCardUnavailable, "");
+    else if (w == DelWhy::ReadOnly)
+        toast_.show(now, what, "card is read only");
+    else if (w == DelWhy::Cue)
+        toast_.show(now, what, "part of a cue image");
+    else
+        toast_.show(now, what, title);
+    return true;
+}
+
+DelWhy App::delete_run(const DelAsk& a, DelOrigin o, uint64_t& token)
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
-    std::string title = delete_title_;
-    if (!persist_ || !lib || delete_refused("album not deleted", title, now))
-        return;
-    uint32_t album = kNone;
-    for (uint32_t i = 0; i < lib->albums() && album == kNone; i++)
-        if (album_key(*lib, i) == delete_key_)
-            album = i;
-    if (album == kNone || lib->album(album).count != delete_count_) {
-        toast_.show(now, "album not deleted", title);
-        return;
-    }
-    const LibAlbum& a = lib->album(album);
+    if (!lib || a.snap != lib)
+        return DelWhy::Changed;
     std::vector<uint32_t> tracks;
-    for (uint32_t i = 0; i < a.count; i++)
-        tracks.push_back(lib->album_track(a.first + i));
-    if (std::any_of(tracks.begin(), tracks.end(), [&](uint32_t t) { return lib->track(t).sub != 0; })) {
-        toast_.show(now, "album not deleted", "part of a cue image");
-        return;
+    if (a.album) {
+        if (a.index >= lib->albums())
+            return DelWhy::Missing;
+        const LibAlbum& al = lib->album(a.index);
+        if (al.count != a.count)
+            return DelWhy::Count;
+        for (uint32_t i = 0; i < al.count; i++)
+            tracks.push_back(lib->album_track(al.first + i));
+    } else if (a.index < lib->tracks()) {
+        tracks.push_back(a.index);
+    } else {
+        return DelWhy::Missing;
     }
+    if (std::any_of(tracks.begin(), tracks.end(), [&](uint32_t t) { return lib->track(t).sub != 0; }))
+        return DelWhy::Cue;
     std::vector<std::string> rel, paths, dirs;
     std::vector<uint8_t> ok;
-    bool clean = lib->paths(tracks, rel, ok) && std::find(ok.begin(), ok.end(), 0) == ok.end();
+    bool clean = (!a.album || album_deletable(lib, a.index, tracks)) && lib->paths(tracks, rel, ok) &&
+                 std::find(ok.begin(), ok.end(), 0) == ok.end();
     for (size_t i = 0; clean && i < rel.size(); i++) {
         clean = card_rel(rel[i]);
         paths.push_back(root_ + "/" + rel[i]);
     }
-    if (!clean) {
-        toast_.show(now, "album not deleted", title);
-        return;
-    }
-    for (const std::string& r : rel) {
+    if (!clean)
+        return DelWhy::Path;
+    for (size_t i = 0; a.album && i < rel.size(); i++) {
+        const std::string& r = rel[i];
         size_t k = r.rfind('/');
         if (k == std::string::npos || fold_lower(r.substr(0, r.find('/'))) == "playlists")
             continue;
@@ -14291,60 +14332,68 @@ void App::delete_album(int64_t now)
     std::stable_sort(dirs.begin(), dirs.end(), [](const std::string& x, const std::string& y) {
         return std::count(x.begin(), x.end(), '/') > std::count(y.begin(), y.end(), '/');
     });
-    if (player_)
+    if (player_ && a.album)
         player_->drop_tracks(tracks, paths);
-    std::string id;
-    std::function<std::string()> cid;
-    if (sys_) {
-        id = sys_->card_id();
-        cid = sys_->card_cid();
+    else if (player_)
+        player_->drop_track(tracks[0], paths[0]);
+    std::string id = a.card;
+    std::function<std::string()> cid = sys_ ? sys_->card_cid() : nullptr;
+    token = persist_->remove_batch(root_, paths, dirs, [id, cid] { return !cid || cid() == id; });
+    DelBatch b{token, 0, 0, o, a.album, a.title, std::move(paths), std::move(dirs)};
+    if (a.album) {
+        b.album = album_key(*lib, a.index);
+        b.artist = hash64(lib->str(lib->album(a.index).artist));
     }
-    uint64_t seq = persist_->remove_batch(root_, paths, dirs, [id, cid] { return !cid || cid() == id; });
-    album_deletes_.push_back({seq, delete_key_, hash64(lib->str(a.artist)), title, std::move(paths), std::move(dirs)});
+    del_batches_.push_back(std::move(b));
+    return DelWhy::Ok;
+}
+
+void App::delete_album(int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    std::string title = delete_title_;
+    if (!persist_ || !lib || delete_refused("album not deleted", title, delete_check(delete_card_, delete_gen_), now))
+        return;
+    uint32_t album = kNone;
+    for (uint32_t i = 0; i < lib->albums() && album == kNone; i++)
+        if (album_key(*lib, i) == delete_key_)
+            album = i;
+    if (album == kNone) {
+        toast_.show(now, "album not deleted", title);
+        return;
+    }
+    uint64_t token = 0;
+    delete_refused("album not deleted", title,
+                   delete_run({lib, true, album, delete_count_, delete_card_, title}, DelOrigin::Sheet, token), now);
 }
 
 void App::delete_tick(int64_t now)
 {
     if (!persist_)
         return;
-    if (!deletes_.empty()) {
-        uint64_t below = persist_->done_below();
-        std::vector<uint64_t> seqs;
-        for (const SongDelete& d : deletes_)
-            seqs.push_back(d.seq);
-        std::vector<uint64_t> failed = persist_->take_failed(seqs);
-        for (auto it = deletes_.begin(); it != deletes_.end();) {
-            if (std::find(failed.begin(), failed.end(), it->seq) != failed.end()) {
-                toast_.show(now, "song not deleted", it->title);
-            } else if (it->seq < below) {
-                deleted_.push_back(it->path);
-                rescan_at_ = now + kDeleteRescanMs;
-            } else {
-                ++it;
-                continue;
-            }
-            it = deletes_.erase(it);
-        }
-    }
-    for (auto it = album_deletes_.begin(); it != album_deletes_.end();) {
+    for (auto it = del_batches_.begin(); it != del_batches_.end();) {
         PersistBatch b;
         if (!persist_->take_batch(it->seq, b)) {
             ++it;
             continue;
         }
         size_t k = (size_t)std::count_if(b.errs.begin(), b.errs.end(), [](int e) { return e != 0; });
-        if (k && k == b.errs.size())
-            toast_.show(now, "album not deleted", it->title);
+        if (it->origin == DelOrigin::Link)
+            link_dels_.push_back({it->seq, (uint32_t)(b.errs.size() - k), (uint32_t)k});
+        else if (k && k == b.errs.size())
+            toast_.show(now, it->is_album ? "album not deleted" : "song not deleted", it->title);
         else if (k)
             toast_.show(now, k == 1 ? "1 song not deleted" : std::to_string(k) + " songs not deleted", it->title);
-        else
+        if (!k && it->is_album)
             delete_owed_.push_back({it->album, it->artist});
-        deleted_.insert(deleted_.end(), it->paths.begin(), it->paths.end());
-        for (size_t d = 0; d < it->dirs.size() && d < b.dirs.size(); d++)
-            if (b.dirs[d] == 0)
-                deleted_.push_back(it->dirs[d]);
-        rescan_at_ = now + kDeleteRescanMs;
-        it = album_deletes_.erase(it);
+        if (it->is_album || !k) {
+            deleted_.insert(deleted_.end(), it->paths.begin(), it->paths.end());
+            for (size_t d = 0; d < it->dirs.size() && d < b.dirs.size(); d++)
+                if (b.dirs[d] == 0)
+                    deleted_.push_back(it->dirs[d]);
+            rescan_at_ = now + kDeleteRescanMs;
+        }
+        it = del_batches_.erase(it);
     }
 }
 
@@ -14385,7 +14434,7 @@ void App::delete_exits(int64_t now)
 
 bool App::card_writable(int64_t now)
 {
-    if (!storage_ && card_mounted())
+    if (card_ok())
         return true;
     toast_.show(now, kCardUnavailable, "");
     return false;
@@ -18711,7 +18760,7 @@ int64_t App::wake_step() const
     take(eqs_.due());
     take(rescan_at_);
     take(lyr_save_at_);
-    if (!deletes_.empty() || !album_deletes_.empty())
+    if (!del_batches_.empty())
         take(now_ + 50);
     if (eqs_.listing() || eqs_.renaming() || eqs_.exporting() || backup_seq_)
         take(now_ + 50);
@@ -29746,6 +29795,7 @@ void App::apply_library(int64_t now)
         delete_exits_.clear();
     }
     lib_gen_ = pending_card_.gen;
+    lib_card_ = sys_ ? sys_->card_id() : "";
     lib_ready_ = !pending_card_.gen || pending_card_.indexed;
     if (marks_)
         marks_->move_albums(pending_moves_);

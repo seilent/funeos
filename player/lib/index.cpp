@@ -404,9 +404,18 @@ bool Snapshot::path(uint32_t i, PathRec& out) const
     return out.id == tracks_[first].id;
 }
 
+namespace {
+
+std::atomic<uint32_t> paths_calls{0};
+
+}
+
+uint32_t Snapshot::paths_reads() { return paths_calls.load(); }
+
 bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::string>& out, std::vector<uint8_t>& ok,
                      const std::atomic<bool>* cancel, const std::string& prefix) const
 {
+    paths_calls++;
     constexpr uint64_t kWindow = 64 * 1024, kSlack = 1024;
     out.assign(tracks.size(), std::string());
     ok.assign(tracks.size(), 0);

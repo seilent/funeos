@@ -18,7 +18,44 @@ LinkLib App::link_lib() const
     if (favs_ && favs_->ready())
         l.favorites = favs_->list().tracks;
     l.genres = genre_cache_.get(l.snap);
+    std::shared_ptr<const Snapshot> snap = l.snap;
+    if (snap) {
+        l.album_span = [this, snap](const std::vector<uint32_t>& albums) { album_span(snap, albums); };
+        l.album_deletable = [this, snap](uint32_t album) {
+            if (album >= snap->albums())
+                return false;
+            const LibAlbum& a = snap->album(album);
+            std::vector<uint32_t> tracks;
+            for (uint32_t i = 0; i < a.count; i++)
+                tracks.push_back(snap->album_track(a.first + i));
+            return album_deletable(snap, album, tracks);
+        };
+    }
     return l;
+}
+
+DelWhy App::link_delete(const std::shared_ptr<const Snapshot>& snap, bool album, uint32_t index, uint32_t count,
+                        uint64_t& token)
+{
+    DelWhy w = delete_check(lib_card_, lib_gen_);
+    if (w != DelWhy::Ok)
+        return w;
+    if (!snap || index >= (album ? snap->albums() : snap->tracks()))
+        return DelWhy::Missing;
+    std::string title = snap->str(album ? snap->album(index).title : snap->track(index).title);
+    return delete_run({snap, album, index, count, lib_card_, title}, DelOrigin::Link, token);
+}
+
+bool App::link_delete_done(uint64_t token, uint32_t& deleted, uint32_t& failed)
+{
+    for (auto it = link_dels_.begin(); it != link_dels_.end(); ++it)
+        if (it->token == token) {
+            deleted = it->deleted;
+            failed = it->failed;
+            link_dels_.erase(it);
+            return true;
+        }
+    return false;
 }
 
 LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shuffle, int64_t now,

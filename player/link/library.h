@@ -24,6 +24,8 @@ struct LinkLib {
     std::vector<uint32_t> favorites;
     std::function<std::shared_ptr<const SearchHits>(const std::string&)> search;
     std::shared_ptr<const GenreList> genres;
+    std::function<void(const std::vector<uint32_t>&)> album_span;
+    std::function<bool(uint32_t)> album_deletable;
 };
 
 struct LinkRow {

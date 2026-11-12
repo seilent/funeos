@@ -91,6 +91,7 @@ public:
     static std::shared_ptr<const Snapshot> load(const std::string& dir, std::string* err);
     static bool probe(const std::string& dir, std::string* err);
     static std::shared_ptr<const Snapshot> empty();
+    static uint32_t paths_reads();
 
     const LibHeader& head() const { return head_; }
     uint32_t tracks() const { return head().n_tracks; }

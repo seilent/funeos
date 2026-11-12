@@ -662,6 +662,7 @@ public:
                               kMoveTail = op_ids(OpFamily::MoveRows).first, kMoveBar = kMoveTail + 1,
                               kMoveLeaveTail = kMoveTail + 2, kMoveLeaveBar = kMoveTail + 3,
                               kMoveNpPeek = op_ids(OpFamily::Np).first, kMoveNpPane = kMoveNpPeek + 1,
+                              kMoveNpArt = kMoveNpPeek + 2,
                               kMoveNpRing = kMoveNpPeek + 3,
                               kMoveNpPart = kMoveNpPeek + 4, kMoveNpUnder = kMoveNpPart + NowPlaying::kParts,
                               kMoveNpEnd = kMoveNpUnder + 16;
@@ -1525,7 +1526,12 @@ public:
     void set_frame_cost(int64_t ns) { frame_cost_ = ns; }
     void shot_np_band(Surface dst, int64_t at, Rect band, bool leave);
     void shot_page_band(PageId id, Surface dst, int64_t at, Rect band);
+    void set_art_layer(bool on) { art_layer_on_ = on; }
+    void set_art_mask(bool on) { art_mask_ = on; }
 #endif
+    bool move_np_art() const { return mv_.np_art; }
+    Surface move_np_art_layer() { return np_art_.surface(); }
+    uint32_t np_art_rows() const { return np_art_rows_; }
     uint32_t np_rebands() const { return mv_.np_rebands; }
     bool np_glyph_owed() const
     {
@@ -2316,6 +2322,7 @@ private:
     static bool np_move(MoveKind k) { return k == MoveKind::T7 || k == MoveKind::T8; }
     bool np_slice(int64_t at, bool all);
     void np_band(int y0, int y1);
+    bool np_art_step(Rect a, const std::function<void()>& band);
     void band_begin();
     bool band_end();
     void np_glyph_tick();
@@ -3664,7 +3671,16 @@ private:
             np_paned = 1, np_d = 1, np_pd = 1, np_peye = 0, np_cx = 0;
         Rect np_pane, np_col1, np_col2, np_src, np_peek_r, np_ring, np_ticks, np_status;
         Rect np_part[NowPlaying::kParts];
-        bool np_mask_owed = false, np_ring_owed = false, np_strips_owed = false, np_pct = false;
+        bool np_mask_owed = false, np_ring_owed = false, np_strips_owed = false, np_pct = false, np_art = false;
+        bool np_glyph_due = false, np_glyph_home = false, np_strips_glyph = false;
+        Rect np_glyph_r, np_leave_r, np_reband_r, np_reband_lv;
+        std::vector<Rect> np_glyph_q, np_leave_q, np_cut;
+        int np_reband_n = 0;
+        int64_t np_leave_at = 0, np_reband_at = -1;
+        bool np_leave_lyrics_off = false;
+        std::vector<int> np_faces;
+        uint32_t np_rebands = 0;
+        Rect np_art_r;
         int np_vol = -1, np_bat = -1;
         std::string np_clock;
         std::vector<Rect> np_bands;
@@ -3752,7 +3768,9 @@ private:
     Layer ring_{0, 0};
     Rect ring_at_{};
     bool ring_built_ = false, ring_lit_ = false;
-    Layer np_ring_{0, 0}, np_ticks_{0, 0}, np_status_{0, 0};
+    Layer np_ring_{0, 0}, np_ticks_{0, 0}, np_status_{0, 0}, np_art_{0, 0};
+    uint32_t np_art_gen_ = 0, band_d0_ = 0;
+    bool art_layer_on_ = true, art_mask_ = false;
 #ifdef FD_BOARD_A105
     Layer np_under_{0, 0};
     PrepStamp np_under_stamp_;

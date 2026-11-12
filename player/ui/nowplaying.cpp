@@ -405,6 +405,21 @@ Rect NowPlaying::art_rect() const
     return {ax, ay, ax + side, ay + side};
 }
 
+void NowPlaying::render_art(Canvas& c, int64_t now, int x, int y)
+{
+    Scope scope(Fit::Kept, "np");
+    int side = std_px(tok::npArt);
+    Rect r{x, y, x + side, y + side};
+    c.blend(r, tok::color_tile, 256);
+    const Image* img = tiles_.track(shown_.track, side);
+    if (img && img->w == side) {
+        art_drawn_ = img;
+        art_a_ = art_in(now);
+        if (art_a_ > 0)
+            c.blit(*img, x, y, art_a_);
+    }
+}
+
 void NowPlaying::draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown)
 {
     const Image* img = nullptr;
@@ -1373,7 +1388,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
             if (drag_.prev != kNone)
                 draw_cover(c, drag_.prev, ax + o - w, ay, side, aa, false);
         }
-    } else if (aa > 0) {
+    } else if (aa > 0 && !art_skip_) {
         const Image* img = variant_ ? phone_art : tiles_.track(shown_.track, side);
         if (img && img->w == side) {
             art_drawn_ = img;

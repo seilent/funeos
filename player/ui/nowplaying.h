@@ -128,6 +128,9 @@ public:
     void part_rects(Rect* out) const;
     void cut_rows(std::vector<Rect>& out) const;
     Rect art_rect() const;
+    bool art_split_ok() const { return !variant_ && !lyrics_mode_ && !drag_.live && drag_.d == 0 && !slide_busy(); }
+    void set_art_skip(bool on) { art_skip_ = on; }
+    void render_art(Canvas& c, int64_t now, int x, int y);
     void hold_art()
     {
         art_track_ = shown_.track;
@@ -745,6 +748,7 @@ private:
     PressGlow title_glow_;
     const Image* art_drawn_ = nullptr;
     int art_a_ = 256;
+    bool art_skip_ = false;
     uint32_t art_track_ = kNone;
     int64_t art_from_ = -1;
     bool seeking_ = false, seek_dirty_ = false;

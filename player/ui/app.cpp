@@ -6525,6 +6525,11 @@ void App::np_end()
     np_ring_ = Layer(0, 0);
     np_ticks_ = Layer(0, 0);
     np_status_ = Layer(0, 0);
+    if (std::exchange(mv_.np_art, false)) {
+        Rect a = np_.art_rect();
+        np_band(a.y0, a.y1);
+    }
+    np_art_ = Layer(0, 0);
     mv_.np_glyph_r = mv_.np_leave_r = Rect{};
     mv_.np_glyph_q.clear();
     mv_.np_leave_q.clear();
@@ -23315,7 +23320,8 @@ namespace {
 
 constexpr uint16_t kMvLeave = 32, kMvArrive = 33, kMvTile = 34, kMvStrip = 35, kMvPivRow = 36, kMvTail = 37,
                    kMvWord = 40, kMvZoom = 42, kMvLeaveWord = 44, kMvFade = 46, kMvNpRing = 50, kMvNpTicks = 51,
-                   kMvNpStatus = 52, kMvNpLeave = 60, kMvNpArrive = 61, kMvUnderLeave = 62, kMvUnderArrive = 63;
+                   kMvNpStatus = 52, kMvNpArt = 53, kMvNpLeave = 60, kMvNpArrive = 61, kMvUnderLeave = 62,
+                   kMvUnderArrive = 63;
 
 static_assert(layer_in(LayerBlock::Move, kMvLeave) && layer_in(LayerBlock::Move, kMvFade + 3) &&
                   layer_in(LayerBlock::Move, kMvUnderArrive),
@@ -23405,6 +23411,16 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.fmt = LayerFmt::Cover;
         r.ox = m.np_ring.x0;
         r.oy = m.np_ring.y0;
+        return true;
+    }
+    if (id == kMvNpArt) {
+        if (!m.np || !m.np_art || app->np_art_.buf.pix.empty())
+            return false;
+        r.s = app->np_art_.surface();
+        r.fmt = LayerFmt::Opaque;
+        r.ox = m.np_art_r.x0;
+        r.oy = m.np_art_r.y0;
+        r.gen = app->np_art_gen_;
         return true;
     }
     if (id == kMvNpTicks || id == kMvNpStatus) {
@@ -28984,15 +29000,19 @@ bool App::np_slice(int64_t at, bool all)
             bool did = setup(all || e + 3 * (period_ns_ / 1000000) >= ink);
             if (!did || all)
                 np_tick();
-            if (np_.art_fading()) {
+            if (np_.art_fading() || m.np_art) {
                 Rect a = np_.art_rect();
-                uint32_t was = buf_gen(move_buf(m.arrive));
-                fonts_.begin_frame(-1);
-                np_band(a.y0, a.y1);
-                np_art_rows_ += (uint32_t)std::max(0, a.y1 - a.y0);
-                np_marked_ = Rect{0, a.y0, kPortraitW, a.y1};
-                fonts_.begin_frame(kGlyphCap);
-                extents(was, a.y0, a.y1);
+                auto band = [&] {
+                    uint32_t was = buf_gen(move_buf(m.arrive));
+                    fonts_.begin_frame(-1);
+                    np_band(a.y0, a.y1);
+                    np_art_rows_ += (uint32_t)std::max(0, a.y1 - a.y0);
+                    np_marked_ = Rect{0, a.y0, kPortraitW, a.y1};
+                    fonts_.begin_frame(kGlyphCap);
+                    extents(was, a.y0, a.y1);
+                };
+                if (!np_art_step(a, band))
+                    band();
             }
         }
         return true;
@@ -29166,6 +29186,44 @@ void App::np_ahead()
         if (sc.ink_frame == sc.frames)
             return;
     }
+}
+
+bool App::np_art_step(Rect a, const std::function<void()>& band)
+{
+#ifdef FD_BOARD_A105
+    (void)a;
+    (void)band;
+    return false;
+#else
+    MoveCtx& m = mv_;
+    if (!m.np_art) {
+        if (!art_layer_on_ || !np_.art_split_ok())
+            return false;
+        long need = (long)(page_round((size_t)(a.x1 - a.x0) * (size_t)(a.y1 - a.y0) * sizeof(Pix)) >> 10);
+        if (!cover_room(now_, "np art", 0, need, nullptr))
+            return false;
+        np_art_ = Layer(0, 0);
+        np_art_.buf = Buffer(a.x1 - a.x0, a.y1 - a.y0);
+        if (art_mask_)
+            np_art_.mask.assign(np_art_.buf.pix.size(), 0);
+        m.np_art = true;
+        m.np_art_r = a;
+        np_.set_art_skip(true);
+        band();
+        np_.set_art_skip(false);
+    }
+    if (np_.art_fading() && np_.art_split_ok()) {
+        Canvas c(np_art_.surface(), np_art_.mask.empty() ? nullptr : np_art_.mask.data());
+        np_.render_art(c, now_, 0, 0);
+        np_art_gen_++;
+        if (np_.art_fading())
+            return true;
+    }
+    m.np_art = false;
+    np_art_ = Layer(0, 0);
+    band();
+    return true;
+#endif
 }
 
 void App::band_begin()
@@ -29578,6 +29636,8 @@ bool App::np_ops(Frame& f, int64_t at)
         quad(status ? kMvNpStatus : tick ? kMvNpTicks : pane_id(true), (uint16_t)(kMoveNpPart + i), m.np_part[i], np,
              v.at(kNpLegs[i], Prop::A, at), true);
     }
+    if (m.np_art)
+        quad(kMvNpArt, kMoveNpArt, m.np_art_r, np, v.at(kNpLegs[NowPlaying::kPartArt], Prop::A, at), true);
     fx s = v.at(Part::NpRing, Prop::S, at);
     Xform ring;
     ring.angle = v.at(Part::NpRing, Prop::R, at);

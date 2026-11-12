@@ -5510,6 +5510,46 @@ void saver_forms()
     }
 }
 
+void np_art_lines()
+{
+    ZmNp np;
+    Rect a = np.art;
+    int w = a.x1 - a.x0, h = a.y1 - a.y0;
+    Layer art(w, h), band(kPortraitW, kPortraitH);
+    Canvas lc(art), bc(band), oc(art.surface());
+    Rect local{0, 0, w, h}, rows{0, a.y0, kPortraitW, a.y1};
+    for (int al : {64, 128, 192}) {
+        char n[64];
+        snprintf(n, sizeof n, "np art layer a %d", al);
+        bench(n, w * h, [&] {
+            lc.ground(local, tok::color_bg);
+            lc.blend(local, tok::color_tile, 256);
+            lc.blit(np.art_img, 0, 0, al);
+        });
+        std::vector<Pix> held = art.buf.pix;
+        snprintf(n, sizeof n, "np art layer a %d no mask", al);
+        bench(n, w * h, [&] {
+            oc.ground(local, tok::color_bg);
+            oc.blend(local, tok::color_tile, 256);
+            oc.blit(np.art_img, 0, 0, al);
+        });
+        printf("%s: px equal to the masked layer %s\n", n, art.buf.pix == held ? "yes" : "NO");
+        snprintf(n, sizeof n, "np art band rows a %d", al);
+        bench(n, kPortraitW * h, [&] {
+            bc.set_clip(rows);
+            bc.ground(rows, tok::color_bg);
+            bc.blend(a, tok::color_tile, 256);
+            bc.blit(np.art_img, a.x0, a.y0, al);
+        });
+        Surface ls = art.surface(), bs = band.surface();
+        bool eq = true;
+        for (int y = 0; y < h && eq; y++)
+            for (int x = 0; x < w && eq; x++)
+                eq = ls.at(x, y) == bs.at(a.x0 + x, a.y0 + y);
+        printf("npart a%d equals band %s\n", al, eq ? "yes" : "NO");
+    }
+}
+
 int main(int argc, char** argv)
 {
     bool fb = true, x32 = true, coh = true;
@@ -5575,6 +5615,12 @@ int main(int argc, char** argv)
             printf("gfxbench saver %dx%d, %d px\n", kPortraitW, kPortraitH, kPx);
             cpu_clock();
             saver_forms();
+            return 0;
+        }
+        if (!strcmp(argv[i], "npart")) {
+            printf("gfxbench npart %dx%d, %d px\n", kPortraitW, kPortraitH, kPx);
+            cpu_clock();
+            np_art_lines();
             return 0;
         }
         if (!strcmp(argv[i], "perf")) {

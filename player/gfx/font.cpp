@@ -572,6 +572,8 @@ Fonts::Face& Fonts::face(int i) { return i < kPrimFaces ? prim_[i] : fall_[(size
 
 bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
 {
+    if (band_)
+        return resolve_ready(w, cp, fi, gid, ranged);
     int p = prim_at_[(int)w];
     if (prim_[p].state.load(std::memory_order_acquire) == 1) {
         gid = stbtt_FindGlyphIndex(prim_[p].info, (int)cp);
@@ -611,6 +613,10 @@ bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
     int p = prim_at_[(int)w];
     fi = -1;
     gid = 0;
+    if (band_ && face_hold_ == 2) {
+        band_face(p, 2);
+        return false;
+    }
     if (prim_[p].state.load(std::memory_order_acquire) == 1) {
         gid = stbtt_FindGlyphIndex(prim_[p].info, (int)cp);
         if (gid) {
@@ -623,8 +629,13 @@ bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
         if ((f.ranged && !ranged) || ((f.ranged || f.limited) && !in_ranges(f, cp)))
             continue;
         int s = f.state.load(std::memory_order_acquire);
-        if (s == 0 || s == 2)
+        if (band_ && face_hold_ == 1 && s == 1)
+            s = 2;
+        if (s == 0 || s == 2) {
+            if (band_)
+                band_face(kPrimFaces + (int)i, s);
             return false;
+        }
         if (s != 1)
             continue;
         gid = stbtt_FindGlyphIndex(f.info, (int)cp);
@@ -915,7 +926,7 @@ Fonts::Glyph* Fonts::raster(Cache& c, uint64_t key, int fi, int px, int gid, flo
     return insert(c, key, make(fi, px, gid, factor), true);
 }
 
-Fonts::Glyph* Fonts::claim(Cache& c, uint64_t key, int fi, int px, int gid, float factor, bool* busy)
+Fonts::Glyph* Fonts::claim(Cache& c, uint64_t key, int fi, int px, int gid, float factor, bool* busy, bool mark)
 {
     if (!th_.joinable())
         return raster(c, key, fi, px, gid, factor);
@@ -924,6 +935,8 @@ Fonts::Glyph* Fonts::claim(Cache& c, uint64_t key, int fi, int px, int gid, floa
         std::unique_lock<std::mutex> lk(mu_);
         if (busy_on_ && busy_.key == key) {
             if (busy) {
+                if (band_ && mark)
+                    busy_.owed = busy_.kept = true;
                 *busy = true;
                 return nullptr;
             }
@@ -976,7 +989,7 @@ Fonts::Glyph* Fonts::glyph(int fi, int px, int gid, int x, int y, bool& pending,
         return nullptr;
     }
     bool busy = false;
-    Glyph* g = claim(plain_, key, fi, px, gid, 1.0f, budget_ > 0 ? &busy : nullptr);
+    Glyph* g = claim(plain_, key, fi, px, gid, 1.0f, budget_ > 0 || band_ ? &busy : nullptr);
     if (busy) {
         pending = true;
         deferrals_++;
@@ -1019,11 +1032,11 @@ Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, int x, int y, bool& 
         if (b != n && press_budget_ != 0 && !find(scaled_, key(n))) {
             if (press_budget_ > 0)
                 press_budget_--;
-            claim(scaled_, key(n), fi, px, gid, factor(px, n), press_budget_ >= 0 ? &busy : nullptr);
+            claim(scaled_, key(n), fi, px, gid, factor(px, n), press_budget_ >= 0 || band_ ? &busy : nullptr, false);
             busy = false;
         }
         if (press_budget_ != 0) {
-            Glyph* g = claim(scaled_, got, fi, px, gid, factor(px, b), press_budget_ > 0 ? &busy : nullptr);
+            Glyph* g = claim(scaled_, got, fi, px, gid, factor(px, b), press_budget_ > 0 || band_ ? &busy : nullptr);
             if (!busy) {
                 if (press_budget_ > 0)
                     press_budget_--;
@@ -1051,7 +1064,7 @@ Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, int x, int y, bool& 
 int Fonts::width64(const TextStyle& st, const char* s)
 {
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto)) {
-        std::shared_ptr<const TextLayout> l = find_layout(st, s, Dir::Auto, false, 0);
+        std::shared_ptr<const TextLayout> l = find_layout(st, s, Dir::Auto, band_, 0);
         return run(st, *l, 0, l->text.size()).width64;
     }
     int pen = 0, prev_face = -1, prev_gid = 0;
@@ -1156,11 +1169,12 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
         return draw(c, run(st, s, Dir::Auto), x64, baseline, rgb, a);
     prof::Scope ps(prof::Glyph);
-    bool hold = th_.joinable() && budget_ >= 0 && a > 0 && !printable(s);
+    bool hold = th_.joinable() && (budget_ >= 0 || band_) && a > 0 && !printable(s);
     bool merge = a > 0;
     if (merge)
         run_puts_.clear();
     bool complete = true, miss = false;
+    uint32_t d0 = deferrals_;
     int pen = x64, prev_face = -1, prev_gid = 0;
     Rect clip = c.clip();
     if (th_.joinable() && outside(clip, baseline, st, s))
@@ -1195,6 +1209,8 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         prev_face = fi;
         prev_gid = gid;
     }
+    if (deferrals_ != d0)
+        complete = false;
     if (merge && (!hold || (!miss && complete)))
         complete = blend_puts(c, rgb, a) && complete;
     if (miss && need_ == Need::Visible)
@@ -1215,11 +1231,12 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
         return draw(c, run(st, s, Dir::Auto), x64, baseline, rgb, a, z);
     prof::Scope ps(prof::Glyph);
-    bool hold = th_.joinable() && budget_ >= 0 && a > 0 && !printable(s);
+    bool hold = th_.joinable() && (budget_ >= 0 || band_) && a > 0 && !printable(s);
     bool merge = a > 0;
     if (merge)
         run_puts_.clear();
     bool complete = true, miss = false, subst = false, gap = false;
+    uint32_t d0 = deferrals_;
     int b = press_bucket(st.px, z.s);
     int base = (z.y(baseline * 64) + 32) >> 6;
     int pen = x64, prev_face = -1, prev_gid = 0;
@@ -1261,6 +1278,10 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         prev_face = fi;
         prev_gid = gid;
     }
+    if (deferrals_ != d0)
+        complete = false;
+    if (band_ && !complete)
+        gap = true;
     if (merge && (!hold || (!miss && !gap)))
         complete = blend_puts(c, rgb, a) && complete;
     if ((miss && need_ == Need::Visible) || (subst && (budget_ < 0 || need_ == Need::Visible)))
@@ -1616,6 +1637,28 @@ void Fonts::preload()
             std::find(loads_.begin(), loads_.end(), kPrimFaces + (int)i) == loads_.end())
             loads_.push_back(kPrimFaces + (int)i);
     cv_.notify_one();
+}
+
+void Fonts::band_face(int fi, int state)
+{
+    deferrals_++;
+    if (std::find(band_faces_.begin(), band_faces_.end(), fi) == band_faces_.end())
+        band_faces_.push_back(fi);
+    if (state != 0 || !th_.joinable())
+        return;
+    std::lock_guard<std::mutex> lk(mu_);
+    if (std::find(loads_.begin(), loads_.end(), fi) == loads_.end())
+        loads_.push_back(fi);
+    cv_.notify_one();
+}
+
+bool Fonts::face_settled(int fi) const
+{
+    if (face_hold_ == 2 || (face_hold_ == 1 && fi >= kPrimFaces))
+        return false;
+    const Face& f = fi < kPrimFaces ? prim_[fi] : fall_[(size_t)(fi - kPrimFaces)];
+    int s = f.state.load(std::memory_order_acquire);
+    return s == 1 || s == -1;
 }
 
 bool Fonts::faces_ready() const
@@ -2022,6 +2065,40 @@ int Fonts::descent(int px) const
     int a, d, g;
     stbtt_GetFontVMetrics(f.info, &a, &d, &g);
     return (int)(((int64_t)-d * px + f.upem_raw - 1) / f.upem_raw);
+}
+
+int Fonts::ink_ascent(int px) const
+{
+    int m = ascent(px);
+    auto each = [&](const Face& f) {
+        if (f.state.load(std::memory_order_acquire) != 1 || !f.info || f.upem_raw <= 0)
+            return;
+        int a, d, g, u = upem_at(f, px);
+        stbtt_GetFontVMetrics(f.info, &a, &d, &g);
+        m = std::max(m, (int)(((int64_t)a * px + u - 1) / u) + (std::max(0, rise_at(f, px)) + 63) / 64);
+    };
+    for (const Face& f : prim_)
+        each(f);
+    for (const Face& f : fall_)
+        each(f);
+    return m;
+}
+
+int Fonts::ink_descent(int px) const
+{
+    int m = descent(px);
+    auto each = [&](const Face& f) {
+        if (f.state.load(std::memory_order_acquire) != 1 || !f.info || f.upem_raw <= 0)
+            return;
+        int a, d, g, u = upem_at(f, px);
+        stbtt_GetFontVMetrics(f.info, &a, &d, &g);
+        m = std::max(m, (int)(((int64_t)-d * px + u - 1) / u) + (std::max(0, -rise_at(f, px)) + 63) / 64);
+    };
+    for (const Face& f : prim_)
+        each(f);
+    for (const Face& f : fall_)
+        each(f);
+    return m;
 }
 
 }

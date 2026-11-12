@@ -139,6 +139,26 @@ public:
     }
     int budget() const { return budget_; }
     uint32_t deferrals() const { return deferrals_; }
+    void set_band(bool on) { band_ = on && th_.joinable(); }
+#ifndef FD_ALSA
+    void hold_faces(int mode) { face_hold_ = mode; }
+    int queued_need(Need n)
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        int c = busy_on_ && busy_.need == n;
+        for (const Job& j : jobs_)
+            c += j.need == n;
+        return c;
+    }
+    int busy_need()
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        return busy_on_ ? (int)busy_.need : -1;
+    }
+#endif
+    const std::vector<int>& band_faces() const { return band_faces_; }
+    void clear_band_faces() { band_faces_.clear(); }
+    bool face_settled(int fi) const;
     bool owes() const;
     int width64(const TextStyle& st, const char* utf8);
     void ink64(const TextStyle& st, const char* utf8, int& left64, int& right64);
@@ -166,6 +186,8 @@ public:
     void set_gate(std::function<void(uint64_t key)> g) { gate_ = std::move(g); }
     int ascent(int px) const;
     int descent(int px) const;
+    int ink_ascent(int px) const;
+    int ink_descent(int px) const;
 
     bool covers(uint32_t cp) const;
     std::shared_ptr<const TextLayout> layout(const TextStyle& st, std::string_view s, Dir d, int keep = 1);
@@ -309,6 +331,7 @@ private:
     void copy_end();
     bool resolve(Weight w, uint32_t cp, int& face, int& gid, bool ranged = false);
     bool resolve_ready(Weight w, uint32_t cp, int& face, int& gid, bool ranged = false);
+    void band_face(int fi, int state);
     static bool in_ranges(const Face& f, uint32_t cp);
     static bool han_on(const Face& f, int px);
     static int upem_at(const Face& f, int px);
@@ -330,7 +353,8 @@ private:
     Glyph turned(int face, int px, int gid, int angle, float sx = 0, float sy = 0);
     Glyph* insert(Cache& c, uint64_t key, Glyph&& g, bool any);
     Glyph* raster(Cache& c, uint64_t key, int face, int px, int gid, float factor);
-    Glyph* claim(Cache& c, uint64_t key, int face, int px, int gid, float factor, bool* busy = nullptr);
+    Glyph* claim(Cache& c, uint64_t key, int face, int px, int gid, float factor, bool* busy = nullptr,
+                 bool mark = true);
     Glyph* scaled(int face, int px, int gid, int bucket, int x, int y, bool& pending, bool& miss, bool& subst,
                   uint64_t& got);
     void ask(uint64_t key, Need n, bool owed, bool kept, int x, int y);
@@ -351,6 +375,9 @@ private:
     Cache plain_, scaled_;
     int budget_ = -1, press_budget_ = -1;
     uint32_t deferrals_ = 0;
+    bool band_ = false;
+    int face_hold_ = 0;
+    std::vector<int> band_faces_;
     Need need_ = Need::Visible;
     uint32_t frame_ = 1, mark_ = 1, owed_epoch_ = 0, rasters_ = 0;
     bool owed_in_ = false;

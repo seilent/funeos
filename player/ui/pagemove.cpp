@@ -364,6 +364,14 @@ void PageMove::clear(Part p)
     legs_.erase(std::remove_if(legs_.begin(), legs_.end(), [&](const Leg& l) { return l.part == p; }), legs_.end());
 }
 
+void PageMove::land(Part p)
+{
+    for (int q = 0; q < (int)Prop::Count; q++)
+        if (const Leg* z = last(p, (Prop)q))
+            base_[(int)p][q] = z->to;
+    clear(p);
+}
+
 void PageMove::add(const Leg& l)
 {
     erase(l.part, l.prop);
@@ -1542,6 +1550,20 @@ void PageMove::np_shift(int ms)
         if (kNpInGroup & part_bit(l.part))
             l.delay += ms;
     finish();
+}
+
+int PageMove::np_release(int64_t at)
+{
+    if (!(held_ & kNpInGroup))
+        return 0;
+    held_ &= ~kNpInGroup;
+    int64_t first = INT64_MAX;
+    for (const Leg& l : legs_)
+        if ((kNpInGroup & part_bit(l.part)) && l.prop == Prop::A)
+            first = std::min<int64_t>(first, l.delay);
+    int d = first == INT64_MAX ? 0 : (int)std::max<int64_t>(0, at - t0_ - kTail - first);
+    np_shift(d);
+    return d;
 }
 
 }

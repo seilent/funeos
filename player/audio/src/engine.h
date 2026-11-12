@@ -61,6 +61,7 @@ struct EngineEvent {
     uint32_t stream = 0;
     bool fresh = false;
     uint64_t frame = 0;
+    int64_t at_us = 0;
     PcmFormat fmt;
     SinkInfo sink;
 };

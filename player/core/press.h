@@ -87,6 +87,14 @@ struct Press {
             g.run(now, l, 0, kMs, Curve::Linear);
     }
 
+    void untap(int64_t now)
+    {
+        if (release_at < 0)
+            return;
+        release_at = cut_at = -1;
+        cancel(now);
+    }
+
     void reset()
     {
         t.set(kOne);
@@ -255,6 +263,7 @@ struct PressSlots {
         on.p.key_up(now);
     }
     void tap(int64_t now, bool acts = true) { on.p.tap(now, acts); }
+    void untap(int64_t now) { on.p.untap(now); }
     void cancel(int64_t now)
     {
         key = false;

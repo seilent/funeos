@@ -920,6 +920,7 @@ void Engine::output_loop()
             play_track_ = playing.track;
             EngineEvent ev;
             ev.type = EngineEvent::Started;
+            ev.at_us = Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
             ev.gen = playing.gen;
             ev.track = playing.track;
             ev.fmt = playing.fmt;
@@ -1757,6 +1758,7 @@ void Engine::output_loop()
         ramp_step();
         EngineEvent ev;
         ev.type = EngineEvent::Opened;
+        ev.at_us = Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
         ev.gen = r->gen;
         ev.track = r->track;
         ev.fmt = fmt;

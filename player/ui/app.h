@@ -155,6 +155,7 @@ constexpr const char* kDownloadsUnchanged = "downloads not changed";
 constexpr const char* kSignOutNotDone = "sign out not done";
 constexpr int64_t kBootAnswerMs = 150;
 constexpr int64_t kHoldCapMs = 500;
+constexpr int64_t kNpStartBound = 336;
 constexpr int64_t kArtHoldMs = 587;
 constexpr int64_t kAheadReadMs = 1000;
 constexpr int64_t kSaverGroundLeadMs = 500;
@@ -705,11 +706,15 @@ public:
     bool move_rows() const { return mv_.rows; }
     bool move_bands_drawn() const { return mv_.bands_drawn; }
     bool move_np_whole() const { return mv_.np_whole; }
+    NpForm move_np_form() const { return mv_.np_form; }
+    size_t held_inputs() const { return held_.size(); }
     int move_np_slice() const { return mv_.np_slice; }
     uint32_t np_strip_renders() const { return np_strip_renders_; }
     bool move_np_masked() const { return mv_.np && !mv_.arrive_opaque; }
     Rect move_np_part(int i) const { return mv_.np_part[i]; }
     Rect move_np_col(int i) const { return i ? mv_.np_col2 : mv_.np_col1; }
+    Rect move_np_src() const { return mv_.np_src; }
+    Rect move_np_peek() const { return mv_.np_peek_r; }
     Rect move_np_ring() const { return mv_.np_ring; }
     Part move_np_leg(size_t i) const { return i < mv_.np_legs.size() ? mv_.np_legs[i] : Part::Count; }
     bool move_arrive_owed() const { return mv_.arrive_owed; }
@@ -750,6 +755,7 @@ public:
     void shot_pd_np(int64_t now) { pd_np(now); }
     void shot_sprites(int64_t now) { ensure_sprites(now); }
     void shot_phone_active(bool on) { phone_.active = on; }
+    void shot_play_tile(int64_t now) { play_tile(now); }
     void shot_open_page(PageId id, int64_t now)
     {
         if (id == PageId::Settings)
@@ -804,6 +810,8 @@ public:
     uint32_t press_steps() const { return press_steps_; }
     uint32_t press_takes() const { return press_takes_; }
     bool press_mask_held() const { return press_mask_; }
+    size_t np_pre_bytes() const { return np_pre_.size(); }
+    const void* np_pre_data() const { return np_pre_.data(); }
     void set_edge_prep(bool on) { edge_on_ = on; }
     uint32_t edge_rows() const { return edge_rows_; }
     uint32_t pop_rows() const { return pop_rows_; }
@@ -931,6 +939,7 @@ public:
     size_t shot_frame_scratch() const { return backend_.scratch().bytes(); }
     const Frame& shot_home_frame() const { return backend_.base(); }
     const Frame& shot_front_frame() const { return backend_.next(); }
+    int shot_ring_alpha(int64_t now) const { return ring_alpha(now); }
     void shot_home_paint(Canvas& c) { home_paint(backend_.base(), c, now_); }
     void shot_front_paint(Canvas& c)
     {
@@ -1140,6 +1149,19 @@ public:
     bool shot_gpu_lag() const { return gpu_lag(); }
     int64_t shot_gpu_ahead_wake() const { return gpu_ahead_wake(); }
 #ifndef FD_ALSA
+    uint32_t shot_mv_ver(int role) const { return gpu_mv_[role - gl::MvB0].ver; }
+    bool shot_mv_whole(int role) const
+    {
+        const GpuLayer& l = gpu_mv_[role - gl::MvB0];
+        return l.painted && l.rows >= l.t.h;
+    }
+    size_t shot_np_band_owed() const { return np_band_owed_.size(); }
+    void shot_np_band_add(Rect b) { np_band_add(b); }
+    Rect shot_np_band(size_t i) const { return i < np_band_owed_.size() ? np_band_owed_[i] : Rect{}; }
+    uint32_t shot_np_band_sent() const { return np_band_sent_; }
+    int64_t shot_np_band_bytes() const { return np_band_bytes_; }
+    void shot_mv_stale(int role) { gpu_mv_[role - gl::MvB0].stamp = 0; }
+    int shot_mv_rows(int role) const { return gpu_mv_[role - gl::MvB0].rows; }
     int64_t shot_part_put() const { return backend_.pan_part_put(); }
     void shot_part_put_reset() { backend_.pan_part_put_reset(); }
     void shot_gpu_attach(Presenter* p, const int* counts, uint32_t evict);
@@ -1483,6 +1505,31 @@ public:
     bool off_key(Ev k) const;
     void open_now_playing(int64_t now);
     void close_now_playing(int64_t now);
+    bool np_waiting() const { return np_wait_; }
+    bool np_pending() const { return np_pend_; }
+    bool qp_holding() const { return qp_hold_.on; }
+    size_t play_hold_texts() const { return play_hold_.on ? play_hold_.text.size() : 0; }
+    bool np_commit_owed() const { return (bool)np_commit_; }
+#ifndef FD_ALSA
+    void set_frame_cost(int64_t ns) { frame_cost_ = ns; }
+    void shot_np_band(Surface dst, int64_t at, Rect band, bool leave);
+    void shot_page_band(PageId id, Surface dst, int64_t at, Rect band);
+#endif
+    uint32_t np_rebands() const { return mv_.np_rebands; }
+    bool np_glyph_owed() const
+    {
+        return !mv_.np_glyph_r.empty() || !mv_.np_leave_r.empty() || !mv_.np_glyph_q.empty() || !mv_.np_leave_q.empty();
+    }
+    bool np_leave_owed() const { return !mv_.np_leave_r.empty() || !mv_.np_leave_q.empty(); }
+    Rect np_reband_rect() const { return mv_.np_reband_r; }
+    Rect np_reband_leave() const { return mv_.np_reband_lv; }
+    int np_reband_bands() const { return mv_.np_reband_n; }
+    int move_np_per() const { return std::max(1, mv_.np_per); }
+    int move_np_slices() const { return mv_.np_slices; }
+    const std::vector<Rect>& move_np_cut() const { return mv_.np_cut; }
+    int64_t np_reband_at() const { return mv_.np_reband_at; }
+    int64_t np_leave_at() const { return mv_.np_leave_at; }
+    bool np_strips_held() const { return mv_.np_strips_glyph; }
     void open_volume(int64_t now);
     void open_pulldown(int64_t now);
     const PullDown& pulldown() const { return pull_; }
@@ -1972,6 +2019,8 @@ private:
                       layer_in(LayerBlock::Saver, kSvTile) && layer_in(LayerBlock::Saver, kSvTile + kSvTiles - 1),
                   "the saver layer ids sit in the Saver block");
     void np_mask(bool on);
+    void np_pre_tick(int64_t now);
+    void np_pre_drop();
     bool np_mask_due(int64_t now) const;
     uint64_t t16_key() const;
     void t16_times(int64_t now);
@@ -2104,6 +2153,13 @@ private:
     void exit_stack();
     void turn_land(int64_t now);
     void np_end();
+    void playing_rows();
+    bool np_commit_due(int64_t now) const;
+    void np_bind_tick(int64_t now);
+    bool np_ready() const;
+    void np_cut();
+    void np_release(int64_t at);
+    void np_return(int64_t now);
     void turn_reverse(int64_t now);
     void page_leave(PageId id, int64_t now);
     void replay(int64_t now);
@@ -2246,6 +2302,9 @@ private:
     static bool np_move(MoveKind k) { return k == MoveKind::T7 || k == MoveKind::T8; }
     bool np_slice(int64_t at, bool all);
     void np_band(int y0, int y1);
+    void band_begin();
+    bool band_end();
+    void np_glyph_tick();
     LayerRef np_arrive_ref();
     void np_ahead();
     void turn_chrome();
@@ -2607,7 +2666,7 @@ private:
     bool home_source(const Op& o, uint16_t layer, GlSrc& s) const;
     bool gpu_rects(int role, GpuLayer& l, const MipView& v, const std::vector<Rect>& rs, int64_t& up);
     bool np_delta(int role, uint32_t stamp, const Surface& cpu, const uint8_t* cm, Surface twin, uint8_t* tm,
-                  std::vector<Rect>& owed);
+                  std::vector<Rect>& owed, Rect area = kScreen);
     uint32_t np_twin_stamp() const { return np_twin_gen_ << 4 | 4u << 1 | 1u; }
     uint32_t warm_stamp_np() const { return warmed_gen_ << 4 | 5u << 1; }
     void np_twin_bind();
@@ -2647,6 +2706,9 @@ private:
     int page_focus(PageId id);
     Rect press_rows(PageId id, int row);
     bool gpu_put_rects(int role, GpuLayer& l, std::vector<Rect>& owed, int64_t& budget, bool both);
+    void np_band_put(GpuLayer& n, int64_t& budget, int64_t left);
+    void np_band_add(Rect b);
+    void np_band_drop();
     void gpu_prep_up(Presenter& p, int64_t budget);
     bool gpu_press_owed() const;
     void gpu_rest_words(Presenter& p, int64_t& budget);
@@ -2780,6 +2842,7 @@ private:
     void play_tile(int64_t now);
     void qp_request();
     void qp_veto();
+    void qp_unhold();
     bool qp_same(const QpTile& t) const;
     void record_play();
     void track_play();
@@ -3563,7 +3626,7 @@ private:
         NpForm np_form = NpForm::Page;
         int np_slice = 0, np_slices = 2, np_per = 1, np_hinge = 0, np_eye = 0, np_in_eye = 0, np_in_d = 1,
             np_paned = 1, np_d = 1, np_pd = 1, np_peye = 0, np_cx = 0;
-        Rect np_pane, np_col1, np_col2, np_peek_r, np_ring, np_ticks, np_status;
+        Rect np_pane, np_col1, np_col2, np_src, np_peek_r, np_ring, np_ticks, np_status;
         Rect np_part[NowPlaying::kParts];
         bool np_mask_owed = false, np_ring_owed = false, np_strips_owed = false, np_pct = false;
         int np_vol = -1, np_bat = -1;
@@ -3635,7 +3698,7 @@ private:
     std::vector<Icon> icons_;
     size_t icon_at_ = 0, icon_press_at_ = 0;
     std::deque<Warm> warm_now_, warm_idle_;
-    TextHold toast_hold_, np_hold_, pd_hold_, auto_hold_;
+    TextHold toast_hold_, np_hold_, pd_hold_, auto_hold_, qp_hold_;
     bool np_hold_next_ = false;
     std::string hold_artist_, hold_title_, pd_held_, warm_pd_, warm_phone_;
     PageId auto_page_ = PageId::Hub;
@@ -3702,7 +3765,10 @@ private:
     uint32_t np_twin_gen_ = 0, warmed_gen_ = 0, np_t8_gen_ = 0;
     bool np_twin_on_ = false, np_twin_moved_ = false, np_twin_owed_ = false, np_twin_lyr_ = false, np_delta_ok_ = false;
     bool warmed_on_ = false, home_delta_ok_ = false;
-    std::vector<Rect> np_rows_owed_, home_owed_;
+    std::vector<Rect> np_rows_owed_, home_owed_, np_band_owed_;
+    int np_band_skips_ = 0;
+    int64_t np_band_bytes_ = 0;
+    uint32_t np_band_sent_ = 0;
     int64_t np_lyr_at_ = -1;
     int64_t gpu_first_tick_ = kGpuFirstTick, gpu_rest_tick_ = kGpuRestTick;
     uint32_t ahead_hud_ = 0, ahead_page_ = 0;
@@ -4189,6 +4255,12 @@ private:
 #endif
     uint32_t held_gen_ = 0, play_gen_ = 0, qp_req_ = 0;
     int qp_req_tile_ = -1;
+    bool qp_ask_ = false, np_pend_ = false, np_wait_ = false, np_none_ = false, rows_owed_ = false;
+    std::vector<uint8_t> np_pre_;
+    int64_t np_pre_at_ = -1;
+    uint32_t np_gen_ = 0;
+    int64_t np_up_ = -1, np_up_us_ = -1, frame_cost_ = -1;
+    std::function<void(int64_t)> np_commit_;
     bool qp_warm_ = false;
     std::function<void(bool, int64_t)> play_then_;
     std::string bt_sub_;

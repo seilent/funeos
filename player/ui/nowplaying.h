@@ -126,6 +126,7 @@ public:
                 NpParts parts = {}, Rect band = kScreen);
     void wake_bands(Rect* out) const;
     void part_rects(Rect* out) const;
+    void cut_rows(std::vector<Rect>& out) const;
     Rect art_rect() const;
     void hold_art()
     {
@@ -539,6 +540,7 @@ public:
         int line, x64, width64, base;
         Rect clip;
         bool plain;
+        int px, up, down;
     };
     const std::vector<RowDraw>& row_draws() const { return row_draws_; }
     fx column_bottom() const { return col_bottom_; }

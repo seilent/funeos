@@ -89,6 +89,7 @@ public:
     void render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses);
     uint64_t stamp(int64_t now, pos64 off);
     Rect panel() const;
+    int border_reach() const;
     bool step(int64_t now);
     bool animating(int64_t now) const;
     bool scrolling() const { return scroll_.moving() || drag_; }
@@ -133,15 +134,30 @@ public:
     }
     void reset_presses() { press_.reset(); }
     void set_hidden(bool on) { hidden_ = on; }
-    void key_down(int64_t now) { press_.key_down(focus_, focused() != nullptr, now); }
+    void untap(int64_t now) { press_.untap(now); }
+    void key_down(int64_t now)
+    {
+        key_focus_ = true;
+        press_.key_down(focus_, focused() != nullptr, now);
+    }
+    void unmark_done() { unmark_ = -1; }
+    void drop_key_focus()
+    {
+        if (key_focus_)
+            unmark_ = focus_;
+        key_focus_ = false;
+    }
+    bool key_focus() const { return key_focus_; }
     void key_up(int64_t now) { press_.key_up(now); }
     const PressSlots& presses() const { return press_; }
     void presses_drawn(int64_t now)
     {
         press_.draw(press_.on.item, now);
         press_.draw(press_.back.item, now);
+        unmark_ = -1;
     }
     Rect tile_rect(int i, pos64 off) const;
+    void cut_rows(std::vector<Rect>& out) const;
     void tile_center(int i, fx& x, fx& y) const
     {
         x = tile_x(i) + tile_side(i) / 2;
@@ -166,8 +182,8 @@ public:
         scroll_.stop();
     }
     pos64 visible_pos() const;
-    QpView view() const { return {scroll_.pos(), scroll_.limit(), focus_}; }
-    QpView pan_view() const { return {visible_pos(), scroll_.limit(), focus_}; }
+    QpView view() const { return {scroll_.pos(), scroll_.limit(), key_focus_ ? focus_ : -1}; }
+    QpView pan_view() const { return {visible_pos(), scroll_.limit(), key_focus_ ? focus_ : -1}; }
     bool tracks(const QpTile& t, std::vector<uint32_t>& out) const;
     void ensure_visible(int64_t now, int ms);
     const std::vector<Pin>& unresolved() const { return unresolved_; }
@@ -208,8 +224,8 @@ private:
     uint64_t svc_rev_ = 0;
     uint64_t now_key_ = 0;
     bool playing_ = false, paused_ = false;
-    bool refocus_ = false, hidden_ = false;
-    int focus_ = 0;
+    bool refocus_ = false, hidden_ = false, key_focus_ = false;
+    int focus_ = 0, unmark_ = -1;
     Scroll scroll_{ScrollKind::Quickplay};
     Velocity vel_;
     bool down_ = false, drag_ = false;

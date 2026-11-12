@@ -178,6 +178,7 @@ public:
     void reverse(int64_t now);
     void shift(Part p, int ms, int64_t from = INT64_MIN);
     void hold(Part p) { held_ |= part_bit(p); }
+    void hold(uint64_t group) { held_ |= group; }
     bool held(Part p) const { return held_ >> (int)p & 1; }
     int release(Part p, int64_t at);
     int release(uint64_t group, int64_t at);
@@ -186,6 +187,7 @@ public:
     int word_end() const { return word_end_; }
     int word_legs(WordLeg k, const MoveEnds& e, int delay = 0);
     void np_shift(int ms);
+    int np_release(int64_t at);
     void np_pop(int delay);
     static int np_ink();
     static int pop_anchor(MoveKind k, int top, int h);
@@ -196,6 +198,7 @@ public:
     void keys(Part p, Prop q, const Key* k, int n, Curve c = Curve::Linear, int delay = 0);
     void pivot(Part p, fx x, fx y, int at);
     void clear(Part p);
+    void land(Part p);
     const std::vector<Leg>& legs() const { return legs_; }
 
 private:

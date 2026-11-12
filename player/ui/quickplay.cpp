@@ -292,7 +292,35 @@ Rect Quickplay::tile_rect(int i, pos64 off) const
     return {x, y, x + side, y + side};
 }
 
-Rect Quickplay::panel() const { return {0, 0, std_px(kHome.qp_w), kPortraitH}; }
+void Quickplay::cut_rows(std::vector<Rect>& out) const
+{
+    Scope scope(Fit::Kept, "qp");
+    pos64 off = scroll_.pos();
+    auto line = [&](const TextStyle& st, pos64 base) {
+        int b = px64(base - off);
+        out.push_back({0, b - fonts_.ink_ascent(st.px), kPortraitW, b + fonts_.ink_descent(st.px)});
+    };
+    TextStyle hs = role::quickplayHeader.style();
+    if (playing_)
+        line(hs, (pos64)section_top(kPlayingSection));
+    for (int s = 0; s < 3; s++)
+        line(hs, (pos64)section_top(s));
+    if (counts_[0] == 0 && !waiting_) {
+        TextStyle ts = kept_text(role::qpHint).style();
+        for (size_t i = 0; i < hint_.size(); i++)
+            line(ts, (pos64)section_top(0) + hint_base() + (fx)i * hint_step());
+    }
+    for (int i = 0; !waiting_ && i < count(); i++)
+        out.push_back(tile_rect(i, off));
+}
+
+Rect Quickplay::panel() const { return {0, 0, std_px(tok::qpW), kPortraitH}; }
+
+int Quickplay::border_reach() const
+{
+    Scope scope(Fit::Kept, "qp");
+    return key_focus_ ? px(tok::focus_border) : 0;
+}
 
 bool Quickplay::holds(int64_t now, bool active, bool hide_focus, pos64 off) const
 {
@@ -314,7 +342,7 @@ void Quickplay::look_up(int64_t now, bool active, bool hide_focus, pos64 off, bo
         QpRec& q = recs_[(size_t)i];
         q.shown = true;
         q.r = {x, y, x + side, y + side};
-        q.border = active && !hide_focus && i == focus_ ? b : 0;
+        q.border = active && !hide_focus && key_focus_ && i == focus_ ? b : 0;
         q.look = presses ? press_.lit(i, now) : 0;
         q.ring = presses ? press_.ring(i, now) : 0;
         uint64_t key = 0;
@@ -588,6 +616,7 @@ void Quickplay::move(int delta, int64_t now)
 {
     Scope scope(Fit::Kept, "qp");
     int to = std::clamp(focus_ + delta, 0, std::max(0, count() - 1));
+    key_focus_ = true;
     if (to == focus_)
         return;
     focus_ = to;
@@ -692,9 +721,13 @@ Rect Quickplay::press_damage() const
     if (others_moving())
         return d;
     int out = 1 + frame_reach();
-    for (const PressSlots::Slot* s : {&press_.on, &press_.back})
-        if (s->item >= 0 && s->item < count())
-            d = d.unite(tile_rect(s->item, scroll_.pos()).grow(out));
+    for (int item : {press_.on.item, press_.back.item})
+        if (item >= 0 && item < count())
+            d = d.unite(tile_rect(item, scroll_.pos()).grow(out));
+    if (unmark_ >= 0 && unmark_ < count()) {
+        Scope scope(Fit::Kept, "qp");
+        d = d.unite(tile_rect(unmark_, scroll_.pos()).grow(std::max(out, 1 + px(tok::focus_border))));
+    }
     return d;
 }
 
@@ -714,8 +747,10 @@ Quickplay::Act Quickplay::event(const Event& in, int64_t now)
         move(e.kind == Ev::KnobCw ? 1 : -1, now);
         return Act::None;
     case Ev::KnobSelect:
+        key_focus_ = true;
         return focused() ? Act::Play : Act::None;
     case Ev::TouchDown: {
+        drop_key_focus();
         bool caught = scroll_.grab(e.ms);
         down_ = true;
         drag_ = false;

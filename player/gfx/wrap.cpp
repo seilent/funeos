@@ -83,6 +83,7 @@ std::vector<std::string> wrap_lines(Fonts& f, const TextStyle& st, const std::st
 std::vector<GlyphRun> wrap_runs(Fonts& f, const TextStyle& st, const std::string& s, Dir d, int width64, size_t max_rows)
 {
     std::vector<GlyphRun> out;
+    uint32_t d0 = f.deferrals();
     if (bidi_plain(s, d)) {
         for (std::string& row : wrap_lines(f, st, s, width64, max_rows)) {
             GlyphRun r;
@@ -92,22 +93,25 @@ std::vector<GlyphRun> wrap_runs(Fonts& f, const TextStyle& st, const std::string
             r.plain = std::move(row);
             out.push_back(std::move(r));
         }
-        return out;
+    } else {
+        for (std::string_view piece : bidi_pieces(s)) {
+            if (out.size() >= max_rows)
+                break;
+            std::shared_ptr<const TextLayout> l = f.layout(st, piece, d);
+            TextPrefix pre;
+            f.prefix64(st, *l, pre);
+            auto width = [&](size_t b, size_t e) {
+                int w = 0;
+                return pre.span64(*l, b, e, w) ? w : f.span64(st, *l, b, e);
+            };
+            auto step = [&](size_t p, size_t end) { return cluster_next(*l, p, end); };
+            for (const std::pair<size_t, size_t>& r : wrap_ranges(piece, width64, max_rows - out.size(), width, step))
+                out.push_back(f.run(st, *l, r.first, r.second));
+        }
     }
-    for (std::string_view piece : bidi_pieces(s)) {
-        if (out.size() >= max_rows)
-            break;
-        std::shared_ptr<const TextLayout> l = f.layout(st, piece, d);
-        TextPrefix pre;
-        f.prefix64(st, *l, pre);
-        auto width = [&](size_t b, size_t e) {
-            int w = 0;
-            return pre.span64(*l, b, e, w) ? w : f.span64(st, *l, b, e);
-        };
-        auto step = [&](size_t p, size_t end) { return cluster_next(*l, p, end); };
-        for (const std::pair<size_t, size_t>& r : wrap_ranges(piece, width64, max_rows - out.size(), width, step))
-            out.push_back(f.run(st, *l, r.first, r.second));
-    }
+    if (f.deferrals() != d0)
+        for (GlyphRun& r : out)
+            r.complete = false;
     return out;
 }
 

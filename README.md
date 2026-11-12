@@ -23,7 +23,7 @@ Captured on the Sony NW-A105.
 ## Features
 
 - Home with Quickplay, music hub (albums, artists, playlists, songs, genres, folders), artist and album pages, now playing, queue, playlists, history
-- Quickplay: the current track on top while the queue has one (tap for now playing, a paused track resumes), then pins, history and new albums
+- Quickplay: the current track on top while the queue has one (a paused track resumes), then pins, history and new albums; a tap on any of them opens now playing
 - Apps on the home menu. Installs and updates from `apps/` on the SD card. Hold an app to remove it or clear its data
 - Search from the jump grid. Matches titles, artists and albums, kana and romaji
 - Album column: a letter picked in the Albums jump grid opens the album list at that letter, each album with its tracks

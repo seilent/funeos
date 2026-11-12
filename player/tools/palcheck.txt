@@ -146,7 +146,7 @@ ui/app.cpp|mip_blocks(s, r.color.mask.data(), area, tok::color_bg, area, r.b0);|
 ui/app.cpp|mip_build(r.cov.data(), (size_t)r.w, area, kWhite, r.l1);|1
 ui/app.cpp|r.layer = {mip_view(r.color.surface(), r.color.mask.data(), area, tok::color_bg, &r.b0), mip_view(r.l1)};|1
 ui/app.cpp|r.layer = {mip_cover(r.cov.data(), (size_t)r.w, area, kWhite, &r.b0), mip_view(r.l1)};|1
-ui/app.cpp|c.ground(band, tok::color_bg);|1
+ui/app.cpp|c.ground(band, tok::color_bg);|3
 ui/app.cpp|c.ground(Rect{0, 0, w, y1 - y0}, tok::color_bg);|1
 ui/app.cpp|f.reset(tok::color_bg, "move", (int)phase_, (int)Over::None, kFrameFull);|2
 ui/app.cpp|{0, 0, kPortraitW, std_px(tok::pivotTop)}, {}, tok::color_pageHeader);|1
@@ -154,6 +154,8 @@ ui/app.cpp|kScreen, {}, kWhite) &&|1
 ui/app.cpp|m.tile.mem.assign((size_t)grid * grid, LiveF::pack(tok::color_tile));|1
 ui/app.cpp|c.ground(c.surface().rect(), tok::color_bg);|1
 ui/app.cpp|np_.render(c, now_, false, false, tok::color_bg, q, band);|1
+ui/app.cpp|np_.render(c, m.np_leave_at, false, false, tok::color_bg, NpParts{}, b);|1
+ui/app.cpp|np_.render(c, at, false, false, tok::color_bg, q, band);|1
 ui/app.cpp|f.reset(tok::color_bg, "overlay", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);|1
 ui/app.cpp|fill(kOverBand, band, tok::color_bg, 256);|1
 ui/app.cpp|fill(kOverScrim, kScreen, tok::color_bg, alpha256(fx_mul(l.scrim, tok::motion_sheetScrim)));|1

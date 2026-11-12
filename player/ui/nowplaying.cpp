@@ -461,7 +461,8 @@ void NowPlaying::draw_text(Canvas& c, const TextStyle& st, const std::string& s,
 void NowPlaying::draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int base, int a, Rect clip, int cap)
 {
     clip.x1 = std::max(clip.x1, std::min(cap, clip.x1 + ((r.ink_right64 + 63) >> 6)));
-    row_draws_.push_back({line, x64, r.width64, base, clip, r.is_plain});
+    row_draws_.push_back(
+        {line, x64, r.width64, base, clip, r.is_plain, r.st.px, (r.ink_top64 + 63) >> 6, (r.ink_bottom64 + 63) >> 6});
     Rect keep = c.clip();
     c.set_clip(clip.intersect(keep));
     if (!c.clip().empty() && !fonts_.draw(c, r, x64, base, kWhite, a * parts_.content >> 8))
@@ -1463,6 +1464,31 @@ void NowPlaying::part_rects(Rect* out) const
     out[kPartTimeR] = {tx, e[5], kPortraitW, e[6]};
     out[kPartTitle] = row(6);
     out[kPartNext] = row(7);
+}
+
+void NowPlaying::cut_rows(std::vector<Rect>& out) const
+{
+    Scope scope(Fit::Kept, "np");
+    Rect p[kParts];
+    part_rects(p);
+    out.clear();
+    bool lyr = lyrics_shown();
+    for (int i = 0; i < kParts; i++)
+        if (!p[i].empty() && !(lyr && i == kPartTitle))
+            out.push_back(p[i]);
+    const Rect& t = p[kPartTitle];
+    if (!lyr || t.empty())
+        return;
+    int top = std::clamp(px(tok::npTextTop), t.y0, t.y1), bottom = std::clamp(px(tok::npLyricBottom), top, t.y1);
+    for (Rect r : {Rect{t.x0, t.y0, t.x1, top}, Rect{t.x0, bottom, t.x1, t.y1}})
+        if (!r.empty())
+            out.push_back(r);
+    for (const RowDraw& d : row_draws_) {
+        int up = std::max(fonts_.ink_ascent(d.px), d.up), down = std::max(fonts_.ink_descent(d.px), d.down);
+        Rect r{t.x0, std::max(top, d.base - up), t.x1, std::min(bottom, d.base + down)};
+        if (!r.empty())
+            out.push_back(r);
+    }
 }
 
 void NowPlaying::render_ticks(Canvas& c, int64_t now, int oy)

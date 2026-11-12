@@ -98,6 +98,7 @@ struct PlayReq {
     bool shuffle = false;
     bool whole = false;
     std::string origin;
+    bool hold_art = false;
 };
 
 enum class Commit : uint8_t { Done, Wanted, Card, None, Dropped };
@@ -138,6 +139,7 @@ public:
     void supersede();
     bool will_play() const;
     uint32_t building() const { return build_ ? build_->gen : 0; }
+    bool build_ready() const { return build_ && build_->ready; }
     uint32_t build_track() const { return build_ ? build_->track : kNone; }
     int build_fd() const { return build_fd_; }
     void set_build_hook(std::function<void()> f);
@@ -146,6 +148,16 @@ public:
     void set_encode_hook(std::function<void()> f) { encode_hook_ = std::move(f); }
     void set_art_hold(std::function<void(bool)> f) { art_hold_fn_ = std::move(f); }
     bool art_held() const { return art_on_; }
+    void release_art(bool build = false);
+    int start_max() const;
+    void start_from(int64_t up_us) { start_up_us_ = up_us; }
+#ifndef FD_ALSA
+    void note_start(int ms) { start_ms_[start_n_++ % 8] = ms; }
+    int start_allow() const { return start_allow_; }
+    bool start_opened() const { return start_opened_; }
+    int start_lines() const { return start_lines_; }
+#endif
+    bool sink_open() const { return eng_ && eng_->sink_open(); }
     void set_start_hold(std::function<bool()> f) { start_hold_ = std::move(f); }
     bool appending() const { return append_ != nullptr; }
     int add(const std::vector<uint32_t>& tracks, bool next, const std::string& origin = {});
@@ -330,7 +342,7 @@ private:
     };
     struct Build {
         uint32_t gen = 0;
-        bool valid = false, shuffle = false;
+        bool valid = false, shuffle = false, hold_art = false;
         fa::Repeat repeat = fa::Repeat::Off;
         std::vector<uint32_t> tracks;
         uint32_t start = 0, track = kNone;
@@ -490,7 +502,13 @@ private:
     std::function<void(bool)> art_hold_fn_;
     uint64_t art_seq_ = 0;
     int art_restoring_ = 0;
-    bool art_on_ = false;
+    bool art_on_ = false, art_keep_ = false;
+    int64_t art_keep_at_ = -1, start_push_us_ = -1, start_open_us_ = -1, start_up_us_ = -1, start_pushed_up_us_ = -1;
+    int start_ms_[8] = {}, start_n_ = 0;
+    uint32_t start_key_ = 0;
+    int start_allow_ = 0;
+    bool start_opened_ = false;
+    int start_lines_ = 0;
     std::function<bool()> start_hold_;
     std::function<ThroughList()> through_list_;
     bool cards_ = false, card_ready_ = false, first_ = true, stashed_ = false, legacy_on_ = false;

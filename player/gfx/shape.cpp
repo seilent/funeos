@@ -113,9 +113,9 @@ std::shared_ptr<const TextLayout> Fonts::lay(const TextStyle& st, std::string_vi
     size_t n = p.cp.size();
     auto pick = [&](size_t i, int& fi, int& gid) {
         bool ok = ready ? resolve_ready(st.weight, p.cp[i], fi, gid, true) : resolve(st.weight, p.cp[i], fi, gid, true);
-        if (!ok && ready)
+        if (!ok && (ready || band_))
             l->complete = false;
-        return ok || !ready;
+        return ok || (!ready && !band_);
     };
     size_t i = 0;
     while (i < n) {
@@ -345,7 +345,7 @@ GlyphRun Fonts::run(const TextStyle& st, const TextLayout& l, size_t b, size_t e
 
 GlyphRun Fonts::run(const TextStyle& st, std::string_view s, Dir d)
 {
-    std::shared_ptr<const TextLayout> l = find_layout(st, s, d, false, 1);
+    std::shared_ptr<const TextLayout> l = find_layout(st, s, d, band_, 1);
     return run(st, *l, 0, l->text.size());
 }
 
@@ -500,9 +500,9 @@ bool Fonts::draw_run(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32
     int base = z ? (z->y(baseline * 64) + 32) >> 6 : baseline;
     if (r.g.empty() || ((!z || z->s <= kOne) && (base + r.down <= clip.y0 || base - r.up >= clip.y1)))
         return true;
-    bool hold = th_.joinable() && budget_ >= 0 && a > 0;
+    bool hold = th_.joinable() && (budget_ >= 0 || band_) && a > 0;
     bool merge = a > 0;
-    bool complete = true, miss = false, subst = false, gap = false;
+    bool complete = r.complete || !band_, miss = false, subst = false, gap = false;
     int ay = inside(base - px / 2, clip.y0, clip.y1), x0 = INT_MAX, x1 = INT_MIN;
     run_puts_.clear();
     for (const GlyphRun::G& g : r.g) {
@@ -534,6 +534,8 @@ bool Fonts::draw_run(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32
         int gy = (z ? (z->y(baseline * 64 + g.dy64) + 32) >> 6 : baseline + (g.dy64 >> 6)) + gl->yoff;
         run_puts_.push_back({got, sx + gl->xoff, gy});
     }
+    if (band_ && !complete)
+        gap = true;
     bool show = !hold || (!miss && (z ? !gap : complete));
     if (show && merge)
         complete = blend_puts(c, rgb, a) && complete;

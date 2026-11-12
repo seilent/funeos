@@ -3681,6 +3681,21 @@ private:
     int shot_block_owe_ = 0;
 #endif
     uint32_t over_seq_ = 0;
+    DamageLog piv_log_[2];
+    uint32_t piv_lver_[2] = {}, piv_lgen_[2] = {}, piv_lseen_[2] = {};
+#ifdef FD_BOARD_A105
+    GpuLayer gpu_pane_a_;
+    struct PivHooks : FrameHooks {
+        App& a;
+        explicit PivHooks(App& app) : a(app) {}
+        void after(Presenter& p, int64_t& budget) override;
+    };
+    bool pivot_source(const Op& o, GlSrc& s) const;
+    static int pivot_role(uint16_t layer);
+    GpuLayer* pivot_gpu(int role);
+    const GpuLayer* pivot_gpu(int role) const;
+    void pivot_bind(const Frame& f);
+#endif
     Thumb piv_thumb_;
     PageId piv_page_ = PageId::Hub;
     bool piv_flat_ = false;

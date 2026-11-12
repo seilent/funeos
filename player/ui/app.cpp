@@ -20944,6 +20944,8 @@ bool App::Twins::source(const Op& o, GlSrc& s) const
         return app->home_source(o, o.layer, s);
     if (layer_in(LayerBlock::Hud, o.layer) || layer_in(LayerBlock::Adjust, o.layer))
         return app->hud_part_source(o, s);
+    if (layer_in(LayerBlock::Pivot, o.layer))
+        return app->pivot_source(o, s);
     return layer_in(LayerBlock::Move, o.layer) && app->move_source(o, s);
 }
 
@@ -20951,6 +20953,8 @@ App::GpuLayer* App::Twins::twin(uint16_t layer)
 {
     if (layer_in(LayerBlock::Home, layer) || layer_in(LayerBlock::HomeItems, layer))
         return app->gpu_layer(layer);
+    if (layer_in(LayerBlock::Pivot, layer))
+        return app->pivot_gpu(pivot_role(layer));
     int r = layer_in(LayerBlock::Move, layer) ? app->move_role(layer) : 0;
     return r ? &app->gpu_mv_[r - gl::MvB0] : nullptr;
 }
@@ -20966,6 +20970,8 @@ int App::Twins::key(uint16_t layer) const
             return 0;
         return (adj ? gl::AdjStatic : gl::HudStatic) + (hud_layout(adj).group[adj ? i : app->vol_.op_part(i)] >= 0);
     }
+    if (layer_in(LayerBlock::Pivot, layer))
+        return pivot_role(layer);
     return layer_in(LayerBlock::Move, layer) ? app->move_role(layer) : 0;
 }
 
@@ -30704,31 +30710,41 @@ void App::pane_check(PageId id, const PaneMark* out)
 {
     PaneSeen now;
     bool ready = false;
+    Rect band;
     if (!with_pivot_page(id, [&](auto& pg) {
             const PivotMotion& m = pg.pivot_motion();
             now = {id, m.in_ser(), m.out_ser(), m.run(), m.in().px, m.out().px};
             ready = m.in_ready();
+            band = m.last_band();
         }))
         return;
     PaneSeen was = std::exchange(piv_seen_, now);
     if (was.page != id || was.in_px != now.in_px || was.out_px != now.out_px)
         return;
     LayerBuf* in = pane_buf(now.in_px);
+    auto slot = [&](LayerBuf& b) { return &b == &layer_[0] ? 0 : &b == &content_ ? 1 : -1; };
     auto stamp = [&](LayerBuf& b, const PaneMark& m) {
-        int k = &b == &layer_[0] ? 0 : &b == &content_ ? 1 : -1;
+        int k = slot(b);
         if (k >= 0) {
             pane_mark_[k] = m;
             pane_mark_[k].gen = buf_gen(b);
         }
     };
+    auto log = [&](LayerBuf& b, Rect r) { pane_log(b, r); };
     if (now.out != was.out && now.out_px != now.in_px)
         if (LayerBuf* o = pane_buf(now.out_px)) {
-            pane_bump(*o);
+            if (slot(*o) >= 0)
+                log(*o, kScreen);
+            else
+                pane_bump(*o);
             if (out)
                 stamp(*o, *out);
         }
     if (now.in != was.in && in) {
-        pane_bump(*in);
+        if (slot(*in) >= 0)
+            log(*in, band.empty() ? kScreen : band);
+        else
+            pane_bump(*in);
         if (ready)
             stamp(*in, pane_mark(id));
     }
@@ -30796,6 +30812,85 @@ void App::pivot_book(PageId id, int64_t now)
         PivotMotion::set_extent_room(sc.table_cap > used ? sc.table_cap - used : 0);
     }
 }
+
+#ifdef FD_BOARD_A105
+int App::pivot_role(uint16_t layer)
+{
+    return layer == kPivPaneL ? gl::PaneA : layer == kPivPaneC ? gl::MvB1 : 0;
+}
+
+App::GpuLayer* App::pivot_gpu(int role)
+{
+    return role == gl::PaneA ? &gpu_pane_a_ : role == gl::MvB1 ? &gpu_mv_[gl::MvB1 - gl::MvB0] : nullptr;
+}
+
+const App::GpuLayer* App::pivot_gpu(int role) const
+{
+    return role == gl::PaneA ? &gpu_pane_a_ : role == gl::MvB1 ? &gpu_mv_[gl::MvB1 - gl::MvB0] : nullptr;
+}
+
+void App::pivot_bind(const Frame& f)
+{
+    for (int k = 0; k < 2; k++) {
+        uint16_t id = k ? kPivPaneC : kPivPaneL;
+        if (!std::any_of(f.ops, f.ops + f.n, [&](const Op& o) { return o.kind == OpKind::Quad && o.layer == id; }))
+            continue;
+        LayerBuf& b = k ? content_ : layer_[0];
+        int role = pivot_role(id);
+        GpuLayer& l = *pivot_gpu(role);
+        if (buf_gen(b) != piv_lseen_[k]) {
+            piv_lgen_[k]++;
+            piv_lseen_[k] = buf_gen(b);
+        }
+        l.sprite = nullptr;
+        l.v = mip_view(b.surface(), nullptr, kScreen, tok::color_bg);
+        l.t = gl_pan_geom(l.v);
+        l.at = l.v.r;
+        l.ver = piv_lver_[k];
+        l.gen = piv_lgen_[k];
+        l.opaque = true;
+        l.band = false;
+        l.stamp = 0;
+        GpuSlotSize want = backend_.shape(role);
+        l.over = l.t.w > want.w || l.t.h > want.h;
+        l.painted = true;
+    }
+}
+
+#ifndef FD_ALSA
+void App::shot_move_cpu(const Surface& dst)
+{
+    Canvas c(dst);
+    frame_draw(move_fr_, c, move_src_, backend_.scratch());
+}
+#endif
+
+bool App::pivot_source(const Op& o, GlSrc& s) const
+{
+    int role = pivot_role(o.layer);
+    const GpuLayer* l = pivot_gpu(role);
+    if (!l || !l->painted || l->over || !gpu_p_)
+        return false;
+    s = GlSrc{(uint32_t)role, 0, 0, l->t.w, l->t.h, l->t.x0, l->t.y0, l->t.w > 0 ? l->t.sw / l->t.w : 1,
+              GlFmt::Opaque};
+    s.move = true;
+    s.hold = !backend_.held(role, gpu_key((uint16_t)role, *l), l->ver);
+    return true;
+}
+
+void App::PivHooks::after(Presenter&, int64_t& budget)
+{
+    for (int k = 0; k < 2 && budget > 0; k++) {
+        int role = pivot_role(k ? kPivPaneC : kPivPaneL);
+        GpuLayer& l = *a.pivot_gpu(role);
+        if (!l.painted || l.over)
+            continue;
+        GpuSpan sp{&a.piv_log_[k], kScreen, Rect{0, 0, l.t.w, l.t.h}};
+        SlotDamage d = sp.damage();
+        a.backend_.upload(role, l, budget, false, &d);
+    }
+}
+#endif
 
 bool App::PivotSrc::layer(uint16_t id, LayerRef& r) const
 {
@@ -30993,8 +31088,13 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
         Scope scope(page_fit(id), "pivot_ops");
         pivot_ops(f, id, now);
     }
-    FrameHooks none;
-    show(f, pivot_src_, p, now, none);
+#ifdef FD_BOARD_A105
+    pivot_bind(f);
+    PivHooks hooks(*this);
+#else
+    FrameHooks hooks;
+#endif
+    show(f, pivot_src_, p, now, hooks);
     toast_tailed_ = true;
     leave_owe(kScreen, now);
     leave_.shown_at = now;

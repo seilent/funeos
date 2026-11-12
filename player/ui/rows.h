@@ -177,6 +177,7 @@ public:
     static int bands();
     uint32_t run() const { return run_; }
     uint32_t in_ser() const { return in_ser_; }
+    Rect last_band() const { return last_band_; }
     uint32_t out_ser() const { return out_ser_; }
     bool split() const { return out_.px != in_.px; }
     void prepare(uint64_t stamp)
@@ -250,6 +251,7 @@ private:
     static uint32_t next_run();
 
     Surface in_, out_, home_in_, home_out_;
+    Rect last_band_;
     int64_t at_ = -1, back_ = -1;
     int dir_ = 1, in_done_ = 0;
     fx off_ = 0, from_ = 0;

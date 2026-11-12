@@ -551,6 +551,7 @@ Rect PivotMotion::in_band(Rect area, int64_t now, uint64_t stamp)
 void PivotMotion::band_done(Rect band, Rect area, bool ok)
 {
     wrote(true);
+    last_band_ = band;
     if (!ok || band.empty())
         return;
     in_done_ = band.y1 - area.y0;

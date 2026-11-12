@@ -4324,19 +4324,20 @@ void zm_band_lines()
     zm_grad(flat, false);
     const struct {
         const char* name;
-        int pitch, title, sub;
+        int pitch, title, sub, top;
     } pages[] = {
         {"hub", std::max(4, px(tok::rowHeight)), text_px(tok::type_listPrimary_size),
-         text_px(tok::type_listSecondary_size)},
+         text_px(tok::type_listSecondary_size), px(tok::page_pivotBaseline + tok::page_listClipDrop)},
         {"settings", std::max(4, px(tok::settingsPitch)), text_px(tok::page_rowTitle),
-         text_px(tok::type_listSecondary_size)}};
-    int top = px(tok::page_contentTop);
-    Rect area{0, top, kPortraitW, kPortraitH};
+         text_px(tok::type_listSecondary_size), px(tok::page_contentTop)}};
     Buffer pin, pout, gnd, out;
-    printf("zm pane band: board %s, list area %d to %d, out %d ms, in from it over %d ms\n", board::kName, top,
-           kPortraitH, zm_ms(tok::motion_pivotOut), zm_ms(tok::motion_pivotRows));
+    printf("zm pane band: board %s, hub list area %d to %d, settings %d to %d, out %d ms, in from it over %d ms\n",
+           board::kName, pages[0].top, kPortraitH, pages[1].top, kPortraitH, zm_ms(tok::motion_pivotOut),
+           zm_ms(tok::motion_pivotRows));
     for (const auto& pg : pages)
         for (bool plain : {false, true}) {
+            int top = pg.top;
+            Rect area{0, top, kPortraitW, kPortraitH};
             const std::vector<uint32_t>& g = plain ? flat : grad;
             for (Buffer* b : {&pin, &pout, &gnd}) {
                 Canvas c(b->surface());

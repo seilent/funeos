@@ -2188,6 +2188,7 @@ private:
     bool row_word(PageId id, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look);
     void hide_row_word(PageId id, int row);
     ListView* list_view(PageId id);
+    int list_top(PageId id, int y0);
     bool grid_page(PageId id);
     void band_rows();
     void band_tail();

@@ -399,6 +399,7 @@ page.headerX -22 u
 page.headerBaseline 52 u
 page.pivotBaseline 85.5 u
 page.contentTop 120 u
+page.listClipDrop 15.8 u
 page.countBaseline 85.5 u
 page.albumHeaderX -28 u
 page.settingsHeaderX -17.3 u

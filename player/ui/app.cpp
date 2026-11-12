@@ -5759,7 +5759,7 @@ MoveKind App::push_kind(PageId from, PageId to, MoveCtx& req, int64_t now)
     uint32_t album = kNone;
     fx press = kOne;
     Scope scope(page_fit(from), "move");
-    if (!hub_at(from).grid_tile(req.tile_rect, album, press, now))
+    if (!hub_at(from).grid_tile(req.tile_rect, album, press, now) || req.tile_rect.y0 < px(Hub::clip_top()))
         return MoveKind::T3;
     int side = req.tile_rect.x1 - req.tile_rect.x0;
     int cx = req.tile_rect.x0 + side / 2, cy = (req.tile_rect.y0 + req.tile_rect.y1) / 2;
@@ -25532,6 +25532,13 @@ ListView* App::list_view(PageId id)
     }
 }
 
+int App::list_top(PageId id, int y0)
+{
+    Scope scope(page_fit(id), "move");
+    ListView* v = id == PageId::Settings ? nullptr : list_view(id);
+    return v ? px(v->top()) : y0;
+}
+
 bool App::grid_page(PageId id)
 {
     ListView* v = id == PageId::Settings ? nullptr : list_view(id);
@@ -25911,7 +25918,7 @@ void App::move_start(MoveKind k, int64_t now)
     if (!from_home && !m.turn)
         m.leave_line = line_band(from);
     e.leave_rows = m.leave_bands > 0;
-    m.leave_anchor = m.leave_bands > 0 ? PageMove::pop_anchor(k, m.leave_y[0], kPortraitH) : 0;
+    m.leave_anchor = m.leave_bands > 0 ? PageMove::pop_anchor(k, list_top(m.from, m.leave_y[0]), kPortraitH) : 0;
     kstep("morph");
     if (e.zoom) {
         m.zoom_path = rest_path(m.zoom_pen);
@@ -26345,7 +26352,7 @@ void App::band_tail()
         e.px_u = ppu();
         PageMove p;
         p.start(back, 0, e, forms_);
-        int anchor = PageMove::pop_anchor(back, m.band_y[0], kPortraitH);
+        int anchor = PageMove::pop_anchor(back, list_top(m.to, m.band_y[0]), kPortraitH);
         need = std::max(need, tail_need(p, hb, anchor, tok::motion_rowsDy, fx_mul(kOne - tok::motion_rowsDy, m.ya)));
     }
     row_tail(m.to, move_buf(m.arrive), m.band_y[0], hb, need);
@@ -27010,7 +27017,8 @@ void App::move_retarget(int64_t now)
     m.leave_ox = band_ox;
     m.leave_oy = band_oy;
     std::copy(band_y, band_y + band_n + 1, m.leave_y);
-    m.leave_anchor = m.leave_bands > 0 ? PageMove::pop_anchor(n.kind(), m.leave_y[0], kPortraitH) : 0;
+    m.leave_anchor =
+        m.leave_bands > 0 ? PageMove::pop_anchor(n.kind(), list_top(m.from, m.leave_y[0]), kPortraitH) : 0;
     m.leave_bar_x = bar_x;
     m.tail = std::move(tail);
     m.tail_y = tail_y;
@@ -27186,7 +27194,7 @@ bool App::albcol_cell(PageId id, uint32_t album, Rect& r)
     uint32_t a = kNone;
     fx press = kOne;
     Scope scope(page_fit(id), "move");
-    return hub_.grid_tile(r, a, press, now_) && a == album && r.y0 >= px(tok::page_contentTop) &&
+    return hub_.grid_tile(r, a, press, now_) && a == album && r.y0 >= px(Hub::clip_top()) &&
            r.y1 <= px(content_bottom());
 }
 
@@ -27340,7 +27348,7 @@ void App::move_touch_down(const Event& e)
                   y < fx_int(px(tok::pivotBottom));
     if (content && m.rows) {
         fx s = move_.at(Part::Content, Prop::S, at);
-        int top = m.bands_drawn ? m.band_y[0] : px(tok::page_contentTop);
+        int top = m.bands_drawn ? list_top(m.to, m.band_y[0]) : px(tok::page_contentTop);
         if (y >= m.ya + fx_mul(s, fx_int(top) - m.ya)) {
             mv_.touch_part = 1;
             mv_.touch_s = std::max(s, (fx)1);

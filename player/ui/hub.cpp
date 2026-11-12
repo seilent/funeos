@@ -24,8 +24,7 @@ constexpr uint64_t kLetterKey = 1ull << 63;
 constexpr uint64_t kQueryKey = kLetterKey | (1ull << 62);
 constexpr uint64_t kLabelKey = kQueryKey | 1;
 constexpr uint64_t kFolderKey = kLetterKey | (1ull << 61);
-constexpr GridLay kGrid = grid_lay();
-static_assert(kGridTile == kGrid.tile, "the albums grid thumbnail is the drawn tile");
+constexpr int kBandRank = 1 << 20;
 
 const char* kPivotNames[kPivots] = {"albums", "artists", "playlists", "songs", "genres", "folders"};
 const char* kSearchNames[kSearchPivots] = {"artists", "albums", "songs"};
@@ -680,6 +679,7 @@ void Hub::build(int64_t now, const uint64_t* keys)
                        : next[i]->song()       ? tok::rowSong
                                                : sz().rowHeight;
             panes_[i].attach(next[i].get(), pitch, tok::page_contentTop, content_bottom());
+            panes_[i].set_above(tok::page_contentTop - clip_top());
             panes_[i].press_rows = true;
             if (grid) {
                 panes_[i].cell_h = kept_u(size_large() ? tok::tileCellHLarge : kGrid.cell_h);
@@ -908,6 +908,8 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
     ListView& pane = panes_[pivot_];
     for (int i = 0; i < r.ncells; i++) {
         const Cell& cell = r.cells[i];
+        if (rank < 0 && cell.letter)
+            continue;
         int x = px(pane.cell_x[i]);
         Scope scope(Fit::Std, "hub.grid");
         int tile = std_px(kGrid.tile);
@@ -926,8 +928,9 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
             continue;
         }
         CoverTile cover = CoverTile::Wait;
-        const Image* img = cell.album != kNone ? tiles_.get_list(cell.album, tile, &pane, now, rank + i, &cover) : nullptr;
-        if (cell.album != hidden && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t,
+        const Image* img =
+            cell.album != kNone && rank >= 0 ? tiles_.get_list(cell.album, tile, &pane, now, rank + i, &cover) : nullptr;
+        if (rank >= 0 && cell.album != hidden && !draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t,
                                                    focused ? px(tok::focus_border) : 0, framed,
                                                    kept_text(role::boxCaptionLib), tok::boxLines >> kFxBits, ring_a))
             retry_ = true;
@@ -978,6 +981,10 @@ int64_t Hub::scan_wake() const
     return scan_shown() && found_ != found_drawn_ ? scan_at_ + (tok::motion_progress >> kFxBits) : -1;
 }
 
+fx Hub::clip_top() { return tok::page_pivotBaseline + tok::page_listClipDrop; }
+
+Rect Hub::content_area() { return Rect{0, px(clip_top()), kPortraitW, px(content_bottom())}; }
+
 bool Hub::row_thumb(int row, Rect& r, uint32_t& album)
 {
     ListView& pane = panes_[pivot_];
@@ -990,7 +997,7 @@ bool Hub::row_thumb(int row, Rect& r, uint32_t& album)
     int side = std_px(tok::rowThumb), x = row_thumbs_x(fonts_, rw), y = row_thumbs_top(rw, px64(top));
     r = Rect{x, y, x + side, y + side};
     album = rw.thumbs->front();
-    return y >= px(tok::page_contentTop) && r.y1 <= px(content_bottom());
+    return y >= px(clip_top()) && r.y1 <= px(content_bottom());
 }
 
 bool Hub::letter_tile(int row, Rect& r)
@@ -1024,7 +1031,7 @@ void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& ra
 
 void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
-    Rect area{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())};
+    Rect area = content_area();
     Rect edge{0, area.y0 - px(tok::focus_border), kPortraitW, px(content_bottom())};
     Rect keep = c.clip();
     c.set_clip(edge.intersect(keep));
@@ -1050,7 +1057,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
     ListView& pane = panes_[pivot_];
     int n = pane.model() && !scan_shown() ? pane.model()->count() : 0;
     if (n > 0) {
-        int first = pane.first_visible(), last = pane.last_visible();
+        int first = pane.first_visible(), drawn = pane.first_drawn(), last = pane.last_visible();
         bool grid = grid_pivot(pivot_);
         if (grid && pane.offset() != grid_off_)
             grid_up_ = pane.offset() < grid_off_;
@@ -1058,8 +1065,8 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
             grid_off_ = pane.offset();
         bool down = grid && !grid_up_ && pane.moving();
         int cols = (int)pane.cell_x.size();
-        int thumb_rank = 0;
-        for (int r = first; r <= last; r++) {
+        int thumb_rank = 0, band_rank = kBandRank;
+        for (int r = drawn; r <= last; r++) {
             pos64 top = (pos64)tok::page_contentTop + (pos64)r * pane.pitch() - pane.offset();
             Row& row = pane.slot(r);
             if (query_row(r)) {
@@ -1069,7 +1076,8 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
                     retry_ = true;
             } else if (grid) {
                 c.set_clip((px64(top) >= area.y0 ? edge : area).intersect(keep));
-                draw_grid_row(c, row, px64(top), r, hide_focus, now, (down ? last - r : r - first) * cols, hidden_);
+                draw_grid_row(c, row, px64(top), r, hide_focus, now,
+                              r < first ? -1 : (down ? last - r : r - first) * cols, hidden_);
                 c.set_clip(area.intersect(keep));
             } else if (row.kind == Row::Label)
                 draw_text(c, label_role().style(), label_text(row.primary), to64(tok::hubEdge),
@@ -1083,10 +1091,10 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
                                     now, !hide_focus && !covered))
                 retry_ = true;
             if (!grid && row.kind == Row::Item && row.thumbs)
-                draw_row_thumbs(c, row, px64(top), now, thumb_rank, pane.press_draw(r, 0, now));
+                draw_row_thumbs(c, row, px64(top), now, r < first ? band_rank : thumb_rank, pane.press_draw(r, 0, now));
         }
         if (grid && pane.slow()) {
-            int tile = std_px(kGrid.tile), rank = (last - first + 1) * cols;
+            int tile = std_px(tok::gridTile), rank = (last - first + 1) * cols;
             for (int i = 1; i <= kAheadRows; i++)
                 for (int col = 0; col < cols; col++) {
                     Kind k;
@@ -1095,7 +1103,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
                         tiles_.ask(album, tile, rank + (i - 1) * cols + col);
                 }
         }
-        if (!grid && thumb_rank > 0)
+        if (!grid && (thumb_rank > 0 || band_rank > kBandRank))
             tiles_.keep(&pane, kPivotNames[pivot_], now, pane.offset(), !pane.moving());
         if (grid) {
             const char* name = set_ == HubSet::Search ? "search albums" : "albums";
@@ -1163,7 +1171,7 @@ void Hub::warm_pivot(int p, std::vector<WarmText>& out)
         return;
     ListView& pane = panes_[p];
     int n = pane.model() && pane.pitch() > 0 ? pane.model()->count() : 0;
-    for (int r = pane.first_visible(); n > 0 && r <= pane.last_visible(); r++) {
+    for (int r = pane.first_drawn(); n > 0 && r <= pane.last_visible(); r++) {
         Row& row = pane.slot(r);
         if (query_row(r))
             warm_list_row(row, out);
@@ -1225,7 +1233,7 @@ void Hub::switch_pivot(int p, int64_t now)
 void Hub::leave(int64_t now)
 {
     Canvas sc(motion_.out());
-    Rect area{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())};
+    Rect area = content_area();
     sc.set_clip(area);
     fonts_.begin_frame(-1);
     draw_content(sc, now, false, false);
@@ -1279,7 +1287,7 @@ void Hub::land()
 
 void Hub::draw_motion(Canvas& c, int64_t now)
 {
-    Rect area{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())};
+    Rect area = content_area();
     Rect band = motion_.in_band(area, now, pane_stamp());
     if (!band.empty()) {
         Canvas sc(scratch_);
@@ -1295,11 +1303,10 @@ void Hub::draw_motion(Canvas& c, int64_t now)
     }
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
-    page_ground(c, area, ui_scheme());
     int shown = motion_.entering(now) ? pivot_ : from_pivot_;
     const ListView& pane = panes_[shown];
     if (pane.model() && pane.model()->count())
-        motion_.compose(c, area, tok::page_contentTop, pane.pitch(), pane.offset(), pane.first_visible(),
+        motion_.compose(c, area, tok::page_contentTop, pane.pitch(), pane.offset(), pane.first_drawn(),
                         pane.last_visible(), now, PaneGround::page(ui_scheme()));
     else if (!line(shown).empty())
         motion_.compose(c, area, tok::page_contentTop, pane.pitch(), 0, 0, 0, now, PaneGround::page(ui_scheme()));
@@ -1348,8 +1355,15 @@ Rect Hub::update(Canvas& c, int64_t now)
     Thumb t = thumb(now);
     if (!content && t == thumb_)
         return {};
-    Rect area = content ? Rect{0, px(tok::page_contentTop) - px(tok::focus_border), kPortraitW, px(content_bottom())}
-                        : thumb_column(t, thumb_);
+    Rect body{0, px(clip_top()) - px(tok::focus_border), kPortraitW, px(content_bottom())};
+    rows_owed_.clear();
+    rows_drew_ = content && !grid_pivot(pivot_) && !retry_ && !stale && !pane.moving() && !pane.ring_down() &&
+                 pane.offset() == drawn_off_;
+    pane.owe_rows(rows_drawn_, body, rows_owed_, now);
+    if (!rows_drew_)
+        rows_owed_.assign(1, content ? body : thumb_column(t, thumb_));
+    else if (t != thumb_)
+        held_add(rows_owed_, thumb_column(t, thumb_));
     retry_ = false;
     Rect keep = c.clip(), area{};
     for (const Rect& r : rows_owed_) {
@@ -1467,7 +1481,7 @@ void Hub::prewarm(int64_t now)
     const ListView& pane = panes_[album_pivot()];
     if (!m || !m->count())
         return;
-    int tile = std_px(kGrid.tile), rank = 0, cols = (int)pane.cell_x.size();
+    int tile = std_px(tok::gridTile), rank = 0, cols = (int)pane.cell_x.size();
     for (int r = pane.first_visible(); r <= pane.last_visible(); r++)
         for (int c = 0; c < cols; c++) {
             Kind k;

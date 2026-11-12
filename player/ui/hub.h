@@ -144,6 +144,8 @@ public:
         motion_.set_panes(s, leave);
     }
     bool scratch_on(const Surface& s) const { return scratch_.px == s.px; }
+    static fx clip_top();
+    static Rect content_area();
     bool row_thumb(int row, Rect& r, uint32_t& album);
     bool letter_tile(int row, Rect& r);
     void switch_pivot(int p, int64_t now);

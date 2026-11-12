@@ -169,6 +169,10 @@ const Image* TileCache::peek(uint32_t album, int px)
 
 const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover)
 {
+#ifndef FD_ALSA
+    if (list_ranks_)
+        list_ranks_->push_back({album, rank});
+#endif
     if (mute_) {
         if (cover)
             *cover = album_cover(album, px);

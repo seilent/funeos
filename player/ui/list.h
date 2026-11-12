@@ -244,7 +244,10 @@ public:
     fx top() const { return top_; }
     fx bottom() const { return bottom_; }
     fx collapse() const { return collapse_; }
+    fx above() const { return above_; }
+    void set_above(fx a) { above_ = a; }
     int first_visible() const;
+    int first_drawn() const;
     int last_visible() const;
     bool slow() const;
     fx row_alpha(int row, int64_t now, fx focused, fx other) const;
@@ -274,7 +277,7 @@ private:
     void arm_glow(int row, int64_t now);
 
     const ListModel* m_ = nullptr;
-    fx pitch_ = 0, top_ = 0, bottom_ = 0, collapse_ = 0;
+    fx pitch_ = 0, top_ = 0, bottom_ = 0, collapse_ = 0, above_ = 0;
     Scroll scroll_{ScrollKind::List};
     int row_ = 0, col_ = 0;
     int prev_row_ = -1;

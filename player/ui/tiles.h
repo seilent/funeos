@@ -142,6 +142,7 @@ public:
         ArtSource s, alt;
         return resolve(track, s, alt) && map_.count(key(s, px));
     }
+    void shot_list_ranks(std::vector<std::pair<uint32_t, int>>* out) { list_ranks_ = out; }
 #endif
     void set_preload(bool ok, uint32_t top, int gap_ms);
     void stop_preload();
@@ -230,6 +231,9 @@ private:
     bool probe_ = false, probe_lost_ = false;
     int pre_gap_ = -1;
     bool pre_on_ = false, pre_said_ = false;
+#ifndef FD_ALSA
+    std::vector<std::pair<uint32_t, int>>* list_ranks_ = nullptr;
+#endif
 };
 
 }

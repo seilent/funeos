@@ -115,6 +115,11 @@ int ListView::first_visible() const
     return (int)std::max<pos64>(0, (scroll_.pos() - lift()) / pitch_);
 }
 
+int ListView::first_drawn() const
+{
+    return (int)std::max<pos64>(0, (scroll_.pos() - lift() - above_) / pitch_);
+}
+
 int ListView::last_visible() const
 {
     int n = m_ ? m_->count() : 0;
@@ -454,7 +459,7 @@ bool ListView::pressable(int row, int col)
 
 bool ListView::press_stale(int64_t now) const
 {
-    int lo = first_visible(), hi = last_visible();
+    int lo = first_drawn(), hi = last_visible();
     for (const PressSlots::Slot* s : {&press_.on, &press_.back})
         if (s->item >= 0 && s->item / 4 >= lo && s->item / 4 <= hi && press_.stale(s->item, now))
             return true;
@@ -487,7 +492,7 @@ Row& ListView::slot(int row)
             r.hide = row == hide_title;
             return r;
         }
-    int lo = first_visible(), hi = last_visible();
+    int lo = first_drawn(), hi = last_visible();
     Row* pick = nullptr;
     int far = -1;
     for (Row& r : slots_) {
@@ -541,6 +546,7 @@ int ListView::bands(int* y, int max) const
             y[n++] = t;
     }
     y[n] = std::max(px(bottom_), y[n - 1] + 1);
+    y[0] = px(top_ - above_);
     return n;
 }
 

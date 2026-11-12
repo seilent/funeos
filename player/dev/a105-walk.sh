@@ -63,7 +63,7 @@ cl1=
 
 say() {
     case $* in
-    WALK_STOP*) VR="$VR stop" ;;
+    "WALK_STOP "*) VR="$VR stop" ;;
     WALK_URGENT*) VR="$VR urgent" ;;
     WALK_LOCKED*) VR="$VR locked" ;;
     "WALK_GPU CHANGED"*) VR="$VR gpu" ;;

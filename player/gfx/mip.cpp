@@ -451,6 +451,22 @@ struct Lerp32 {
 Lerp32 lerp_of(uint32_t k, int a) { return {k, a}; }
 #endif
 
+template <class Fn, class T> struct Memo {
+    Fn f;
+    T in, out;
+
+    Memo(Fn fn, T k) : f(fn), in(k), out(fn(k)) {}
+
+    T operator()(T v)
+    {
+        if (v != in) {
+            in = v;
+            out = f(v);
+        }
+        return out;
+    }
+};
+
 uint32_t rb_of(uint32_t t) { return t >> 11 | (t & 31) << 16; }
 
 uint16_t bil_rows(const uint16_t* p0, const uint16_t* p1, int i, int fx5, int fy5)
@@ -955,6 +971,7 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
         xa = xb = o.x0;
     MipAcc s = acc(map.row(o.y0, step)), inc = (MipAcc)step;
     auto lp = lerp_of(k, a);
+    Memo<decltype(lp), T> mo(lp, k);
     bool copy = a >= kMipOpaque<F>;
     const MipCol* cols = sc.cols.data();
     int pt = INT32_MIN;
@@ -997,18 +1014,18 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
                     T* e = d + r.x;
                     pairs(0, r.n, [&](int i0, int i1) {
                         T v0 = q[i0], v1 = i1 >= 0 ? q[i1] : 0;
-                        e[i0] = lp(v0);
+                        e[i0] = mo(v0);
                         if (i1 >= 0)
-                            e[i1] = lp(v1);
+                            e[i1] = mo(v1);
                     });
                 }
             } else {
                 const int* ci = sc.idx.data();
                 pairs(xa, xb, [&](int x0, int x1) {
                     T v0 = p[ci[x0 - o.x0]] & keep, v1 = x1 >= 0 ? p[ci[x1 - o.x0]] & keep : 0;
-                    d[x0] = copy ? v0 : lp(v0);
+                    d[x0] = copy ? v0 : mo(v0);
                     if (x1 >= 0)
-                        d[x1] = copy ? v1 : lp(v1);
+                        d[x1] = copy ? v1 : mo(v1);
                 });
             }
         }
@@ -1103,7 +1120,12 @@ int mip_menu(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Proje
         m.inc = (MipAcc)c.step;
         m.live = true;
     }
+    sc.idx.resize((size_t)w);
+    for (int i = 0; i < w; i++)
+        sc.idx[i] = sc.cols[i].c;
+    const int* ci = sc.idx.data();
     auto lp = lerp_of(k, a);
+    Memo<decltype(lp), T> mo(lp, k);
     auto over = [&](T& d, T v, int m) {
         if (d == k)
             d = lp(v);
@@ -1158,18 +1180,18 @@ int mip_menu(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Proje
                     return;
                 if (copy)
                     for (int xx = x; xx < xe; xx++)
-                        d[xx] = p[cols[xx - o.x0].c];
+                        d[xx] = p[ci[xx - o.x0]] & keep;
                 else
                     for (int xx = x; xx < xe; xx++)
-                        d[xx] = lp(p[cols[xx - o.x0].c]);
+                        d[xx] = mo(p[ci[xx - o.x0]]);
                 return;
             }
             for (int xx = x; xx < xe; xx++) {
                 int j = tap_t(xx);
                 if (j < ry0 || j >= ry1)
                     continue;
-                T v = lv.v[(size_t)(j - lv.oy) * lv.stride + cols[xx - o.x0].c];
-                d[xx] = copy ? v : lp(v);
+                T v = lv.v[(size_t)(j - lv.oy) * lv.stride + ci[xx - o.x0]] & keep;
+                d[xx] = copy ? v : mo(v);
             }
             return;
         }
@@ -1245,7 +1267,7 @@ int mip_menu(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Proje
                         return;
                     T u = lv.v[row + c.c], v = u & keep;
                     if (d[xx] == k)
-                        d[xx] = lp(v);
+                        d[xx] = mo(v);
                     else
                         over(d[xx], v, f == kMipFull ? 255 : lv.m ? lv.m[row + c.c] : u == k ? 0 : 255);
                 };

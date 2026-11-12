@@ -828,7 +828,13 @@ public:
     const Frame& shot_home_frame() const { return backend_.base(); }
     const Frame& shot_front_frame() const { return backend_.next(); }
     void shot_home_paint(Canvas& c) { home_paint(backend_.base(), c, now_); }
-    void shot_front_paint(Canvas& c) { render_front(c, now_, false); }
+    void shot_front_paint(Canvas& c)
+    {
+        qp_.shot_art_keep(false);
+        render_front(c, now_, false);
+        qp_.shot_art_keep(true);
+    }
+    TileCache& shot_tiles() { return tiles_; }
     void shot_front_ring(Canvas& c) { front_ring(c, now_); }
     void shot_qp_front(Canvas& c) { qp_.render_at(c, now_, true, false, qp_.offset(), true); }
     bool shot_app_layer(uint16_t id, LayerRef& r) const { return AppSrc(*this, home_src_).layer(id, r); }

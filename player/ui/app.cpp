@@ -399,6 +399,8 @@ App::App(Fonts& fonts, TileCache& tiles)
       svc_album_(fonts, tiles, glyphs_, SvcPage::Mode::Album), svc_login_(fonts, tiles, glyphs_)
 {
     hub_.set_genres(&genre_cache_);
+    qp_.set_art_room([this](size_t bytes) { return gate_room() >= (long)((bytes + 1023) / 1024); });
+    qp_.set_art_fill(Backend::kArtKeep);
     move_src_.app = this;
     saver_src_.app = this;
     over_src_.app = this;
@@ -1321,7 +1323,11 @@ void App::render_front(Canvas& c, int64_t now, bool hide_focus, int menu_a, bool
     c.set_clip(clip);
     c.ground(clip, tok::color_bg);
     draw_sprite(c, menu_sprite_, menu_a < 0 ? alpha256(tok::motion_quickplayAlpha) : menu_a);
-    front_ring(c, now);
+    {
+        prof::Scope pr(prof::FrontRing);
+        front_ring(c, now);
+        front_cut(c, now);
+    }
     c.set_clip(clip);
     qp_.render_at(c, now, true, hide_focus, qp_.offset(), presses);
     c.set_clip(clip);
@@ -23241,6 +23247,7 @@ void App::table_room()
         return;
     }
     sc.table_cap = table_bytes(sc) + (size_t)std::max(0L, room) * 1024;
+    qp_.art_room(room);
 }
 
 void App::movecheck_lines()

@@ -71,6 +71,13 @@ enum Sec : uint8_t {
     PopPage,
     MoveStart,
     MovePeek,
+    QpText,
+    QpLook,
+    QpTiles,
+    PlayBase,
+    PlayArt,
+    PlayPress,
+    FrontRing,
     kSecs
 };
 

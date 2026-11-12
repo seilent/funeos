@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -37,6 +38,24 @@ struct QpTile {
 
 constexpr int kPlayingSection = 3;
 
+struct QpRec {
+    Rect r;
+    const Image* img = nullptr;
+    const void* pix = nullptr;
+    fx look = 0, ring = 0;
+    CoverTile cover = CoverTile::Wait;
+    uint32_t gen = 0;
+    int border = 0;
+    bool shown = false, near = false, ok = true;
+
+    bool same(const QpRec& o) const
+    {
+        return r.x0 == o.r.x0 && r.y0 == o.r.y0 && r.x1 == o.r.x1 && r.y1 == o.r.y1 && img == o.img && pix == o.pix &&
+               gen == o.gen && look == o.look && ring == o.ring && cover == o.cover && border == o.border &&
+               shown == o.shown && near == o.near;
+    }
+};
+
 class Quickplay {
 public:
     enum class Act { None, Play };
@@ -53,8 +72,15 @@ public:
     void set_status(const std::string& s);
     const std::string& status() const { return status_; }
     const std::vector<std::string>& hint() const { return hint_; }
-    void set_waiting(bool on) { waiting_ = on; }
+    void set_waiting(bool on)
+    {
+        layout_gen_ += on != waiting_;
+        waiting_ = on;
+    }
     bool waiting() const { return waiting_; }
+    uint32_t layout_gen() const { return layout_gen_; }
+    const std::vector<QpRec>& recs() const { return recs_; }
+    const std::vector<QpRec>& look_ahead(int64_t now, bool active, bool hide_focus);
 
     void render(Canvas& c, int64_t now, bool active, bool hide_focus)
     {
@@ -77,6 +103,21 @@ public:
         art_near_ = near;
         retry_ = retry;
     }
+    void set_art_room(std::function<bool(size_t)> f) { art_room_ = std::move(f); }
+    void art_room(long kb)
+    {
+        if (kb < 0) {
+            free_art("room");
+            art_ok_ = false;
+        } else if (art_asked_) {
+            art_ok_ = art_keep_.key || (art_keep_.pend == art_asked_ && !art_keep_.marks.empty()) ||
+                      (size_t)kb * 1024 >= art_need_;
+        }
+    }
+    void set_art_fill(bool on) { art_fill_ = on; }
+    size_t art_kept() const { return art_keep_.rgb.capacity() * sizeof(Canvas::T) + art_keep_.cov.capacity(); }
+    const ArtKeep<Canvas::T>& art_keep() const { return art_keep_; }
+    void shot_art_keep(bool on) { art_on_ = on; }
     void cancel()
     {
         down_ = drag_ = false;
@@ -143,8 +184,11 @@ private:
     bool focus_span(pos64& top, pos64& bottom) const;
     bool others_moving() const;
     bool tile_moving(int64_t now) const;
-    void draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest);
+    void draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, uint32_t gen, fx look, fx ring_a);
+    void free_art(const char* why);
     CoverTile art_of(const QpTile& t, int side, const Image*& img, uint64_t& key);
+    bool holds(int64_t now, bool active, bool hide_focus, pos64 off) const;
+    void look_up(int64_t now, bool active, bool hide_focus, pos64 off, bool presses);
     void layout();
     void clamp_focus_to_view();
     void wrap_hint();
@@ -171,6 +215,19 @@ private:
     int down_tile_ = -1;
     bool art_near_ = false, retry_ = false;
     PressSlots press_;
+    std::vector<QpRec> recs_;
+    uint32_t layout_gen_ = 0;
+    ArtKeep<Canvas::T> art_keep_;
+    std::function<bool(size_t)> art_room_;
+    uint32_t art_asked_ = 0, art_pressed_ = 0;
+    size_t art_need_ = 0;
+    bool art_ok_ = false, art_on_ = true, art_fill_ = true;
+    struct Held {
+        int64_t now = 0;
+        pos64 off = 0;
+        uint64_t rev = 0, gen = 0;
+        bool active = false, hide = false, on = false;
+    } held_;
 };
 
 }

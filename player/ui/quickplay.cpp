@@ -5,6 +5,8 @@
 #include <type_traits>
 #include <unordered_map>
 
+#include "../core/log.h"
+#include "../core/prof.h"
 #include "../gfx/compose.h"
 #include "qppan.h"
 #include "roles.h"
@@ -57,11 +59,16 @@ void Quickplay::build(std::shared_ptr<const Snapshot> s, const Marks* m, const s
     bool had = playing_;
     int prev = count();
     pos64 off = scroll_.pos_in();
+    layout_gen_++;
     snap_ = std::move(s);
     rev_ = m ? m->rev() : 0;
     svc_rev_ = svc.rev;
     playing_ = now.on;
     paused_ = now.on && now.paused;
+    if (!playing_) {
+        free_art("section");
+        art_asked_ = 0;
+    }
     now_key_ = now.on ? now.key : 0;
     tiles_v_.clear();
     std::fill(counts_, counts_ + 3, 0);
@@ -206,6 +213,7 @@ void Quickplay::set_status(const std::string& s)
     Scope scope(Fit::Kept, "qp");
     if (s == status_)
         return;
+    layout_gen_++;
     status_ = s;
     wrap_hint();
     layout();
@@ -279,59 +287,115 @@ Rect Quickplay::tile_rect(int i, pos64 off) const
 
 Rect Quickplay::panel() const { return {0, 0, std_px(kHome.qp_w), kPortraitH}; }
 
-void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses)
+bool Quickplay::holds(int64_t now, bool active, bool hide_focus, pos64 off) const
+{
+    const Held& h = held_;
+    return h.on && h.now == now && h.off == off && h.active == active && h.hide == hide_focus &&
+           h.rev == tiles_.rev() && h.gen == tiles_.gen() && recs_.size() == (size_t)count();
+}
+
+void Quickplay::look_up(int64_t now, bool active, bool hide_focus, pos64 off, bool presses)
 {
     Scope scope(Fit::Kept, "qp");
-    Rect keep = c.clip();
-    c.set_clip(Rect{0, 0, kPortraitW, kPortraitH}.intersect(keep));
-    TextStyle hs = role::quickplayHeader.style();
-    int ha = alpha256(role::quickplayHeader.alpha);
-    if (playing_)
-        fonts_.draw(c, hs, paused_ ? kPaused : kPlaying, to64(tok::qpTextX),
-                    px64((pos64)section_top(kPlayingSection) - off), kWhite, ha);
-    for (int s = 0; s < 3; s++)
-        fonts_.draw(c, hs, kHeaders[s], to64(kHome.qp_text_x), px64((pos64)section_top(s) - off), kWhite, ha);
-    if (counts_[0] == 0 && !waiting_) {
-        TextStyle ts = kept_text(role::qpHint).style();
-        for (size_t i = 0; i < hint_.size(); i++)
-            fonts_.draw(c, ts, hint_[i].c_str(), to64(kHome.qp_text_x),
-                        px64((pos64)section_top(0) + hint_base() + (fx)i * hint_step() - off), kWhite,
-                        alpha256(role::qpHint.alpha));
-    }
+    recs_.assign((size_t)count(), QpRec{});
     int b = px(tok::focus_border);
-    bool ok = true;
-    art_near_ = false;
     for (int i = 0; !waiting_ && i < count(); i++) {
         int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i) - off);
         if (y >= kPortraitH || y + side + b <= 0)
             continue;
         const QpTile& t = tiles_v_[i];
-        Rect r{x, y, x + side, y + side};
-        int border = active && !hide_focus && i == focus_ ? b : 0;
-        const Image* img = nullptr;
+        QpRec& q = recs_[(size_t)i];
+        q.shown = true;
+        q.r = {x, y, x + side, y + side};
+        q.border = active && !hide_focus && i == focus_ ? b : 0;
+        q.look = presses ? press_.lit(i, now) : 0;
+        q.ring = presses ? press_.ring(i, now) : 0;
         uint64_t key = 0;
-        CoverTile cover = art_of(t, side, img, key);
-        if (t.section == kPlayingSection) {
-            bool art = img && img->w == playing_thumb(side);
-            fx look = presses ? press_.look(i, now) : 0, ring_a = presses ? press_.ring(i, now) : 0;
-            fx frame = ring_a > 0 ? std::max<fx>(1, look) : 0;
-            if (art) {
-                draw_art_tile(c, nullptr, r, border, tile_zoom(r, kOne));
-                draw_scaled(c, *img, r, board::kPanNearMove && scrolling());
-                if (frame)
-                    draw_press_frame(c, r, frame, ring_a);
-            } else {
-                if (!draw_art_tile(c, fonts_, nullptr, cover == CoverTile::None, t.title, r, border, frame,
-                                   kept_text(role::boxCaption), tok::boxLinesPlaying >> kFxBits, ring_a))
-                    ok = false;
-            }
-            continue;
+        q.cover = art_of(t, side, q.img, key);
+        if (q.img) {
+            const Image* seen = nullptr;
+            tiles_.probe_begin();
+            art_of(t, side, seen, key);
+            if (!tiles_.probe_end(q.gen) || seen != q.img)
+                q.gen = 0;
         }
+        q.pix = q.img ? q.img->mem.data() : nullptr;
+        q.near = t.section == kPlayingSection && q.img && q.img->w == playing_thumb(side) && board::kPanNearMove &&
+                 scrolling();
+    }
+}
+
+const std::vector<QpRec>& Quickplay::look_ahead(int64_t now, bool active, bool hide_focus)
+{
+    pos64 off = scroll_.pos();
+    if (!holds(now, active, hide_focus, off))
+        look_up(now, active, hide_focus, off, true);
+    held_ = {now, off, tiles_.rev(), tiles_.gen(), active, hide_focus, true};
+    return recs_;
+}
+
+void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses)
+{
+    Scope scope(Fit::Kept, "qp");
+    bool held = presses && holds(now, active, hide_focus, off);
+    held_.on = false;
+    Rect keep = c.clip();
+    c.set_clip(Rect{0, 0, kPortraitW, kPortraitH}.intersect(keep));
+    {
+        prof::Scope pt(prof::QpText);
+        TextStyle hs = role::quickplayHeader.style();
+        int ha = alpha256(role::quickplayHeader.alpha);
+        if (playing_)
+            fonts_.draw(c, hs, paused_ ? kPaused : kPlaying, to64(tok::qpTextX),
+                        px64((pos64)section_top(kPlayingSection) - off), kWhite, ha);
+        for (int s = 0; s < 3; s++)
+            fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s) - off), kWhite, ha);
+        if (counts_[0] == 0 && !waiting_) {
+            TextStyle ts = kept_text(role::qpHint).style();
+            for (size_t i = 0; i < hint_.size(); i++)
+                fonts_.draw(c, ts, hint_[i].c_str(), to64(tok::qpTextX),
+                            px64((pos64)section_top(0) + hint_base() + (fx)i * hint_step() - off), kWhite,
+                            alpha256(role::qpHint.alpha));
+        }
+    }
+    if (!held) {
+        prof::Scope pl(prof::QpLook);
+        look_up(now, active, hide_focus, off, presses);
+    }
+    bool ok = true;
+    art_near_ = false;
+    for (int i = 0; !waiting_ && i < count(); i++) {
+        QpRec& q = recs_[(size_t)i];
+        if (!q.shown)
+            continue;
+        const QpTile& t = tiles_v_[i];
+        Rect r = q.r;
         fx look = presses ? press_.look(i, now) : 0, ring_a = presses ? press_.ring(i, now) : 0;
-        fx framed = ring_a > 0 ? std::max<fx>(1, look) : 0;
-        if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, t.title, r, border, framed,
-                           kept_text(role::boxCaption), tok::boxLines >> kFxBits, ring_a))
-            ok = false;
+        fx frame = ring_a > 0 ? std::max<fx>(1, look) : 0;
+        if (t.section != kPlayingSection) {
+            prof::Scope ps(prof::QpTiles);
+            q.ok = draw_art_tile(c, fonts_, q.img, q.cover == CoverTile::None, t.title, r, q.border, frame,
+                                 kept_text(role::boxCaption), tok::boxLines >> kFxBits, ring_a);
+        } else if (q.img && q.img->w == playing_thumb(r.x1 - r.x0)) {
+            {
+                prof::Scope ps(prof::PlayBase);
+                draw_art_tile(c, nullptr, r, q.border, tile_zoom(r, kOne));
+            }
+            {
+                prof::Scope ps(prof::PlayArt);
+                draw_scaled(c, *q.img, r, board::kPanNearMove && scrolling(), q.gen);
+            }
+            if (frame) {
+                prof::Scope ps(prof::PlayPress);
+                draw_press_frame(c, r, frame, ring_a);
+            }
+        } else {
+            prof::Scope ps(prof::PlayBase);
+            free_art("thumb");
+            q.ok = draw_art_tile(c, fonts_, nullptr, q.cover == CoverTile::None, t.title, r, q.border, frame,
+                                 kept_text(role::boxCaption), tok::boxLinesPlaying >> kFxBits, ring_a);
+        }
+        ok = ok && q.ok;
     }
     retry_ = !ok;
     c.set_clip(keep);
@@ -417,7 +481,7 @@ uint64_t Quickplay::stamp(int64_t now, pos64 off)
     return h ? h : 1;
 }
 
-void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest)
+void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest, uint32_t gen, fx look, fx ring_a)
 {
     if constexpr (!std::is_same_v<LiveL, Rot>) {
         if (nearest) {
@@ -428,7 +492,39 @@ void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, bool nearest)
             return;
         }
     }
-    c.blit_bilinear(img, Rect64{r.x0 * 64, r.y0 * 64, r.x1 * 64, r.y1 * 64}, 256);
+    uint32_t key = 0;
+    bool press = look > 0 || ring_a > 0;
+    if (art_on_ && art_fill_) {
+        if (gen && gen != art_asked_) {
+            art_asked_ = gen;
+            art_need_ = (size_t)(r.x1 - r.x0) * (r.y1 - r.y0) * (sizeof(Canvas::T) + 1);
+            art_ok_ = !art_room_ || art_room_(art_need_);
+        }
+        key = art_ok_ ? gen : 0;
+        if (!key)
+            free_art("key");
+        if (key && press && art_pressed_ != key) {
+            art_pressed_ = key;
+            if (art_keep_.key == key)
+                log_info("funeos: qp art press %u whole\n", key);
+            else if (art_keep_.pend == key)
+                log_info("funeos: qp art press %u rows %d of %zu\n", key, art_keep_.marked, art_keep_.marks.size());
+            else
+                log_info("funeos: qp art press %u empty\n", key);
+        }
+    }
+    bool was = art_keep_.key == key;
+    c.blit_bilinear(img, Rect64{r.x0 * 64, r.y0 * 64, r.x1 * 64, r.y1 * 64}, 256, &art_keep_, key);
+    if (key && !was && art_keep_.key == key)
+        log_info("funeos: qp art fill %u %s %d\n", key, art_keep_.writes ? "rows" : press ? "press" : "rest",
+                 art_keep_.writes);
+}
+
+void Quickplay::free_art(const char* why)
+{
+    if (art_keep_.key || art_keep_.pend)
+        log_info("funeos: qp art free %s\n", why);
+    art_keep_ = ArtKeep<Canvas::T>();
 }
 
 bool Quickplay::focus_span(pos64& top, pos64& bottom) const

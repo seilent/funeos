@@ -456,10 +456,46 @@ public:
         settings_.set_prefs(p, now);
     }
     bool shot_peek_stale() const { return peek_stale_; }
+    void shot_peek_clear()
+    {
+        peek_sprite_ = Sprite{};
+        peek_run_ = SpriteRun{};
+        peek_stale_ = true;
+        peek_sig_ = 0;
+    }
     const Sprite& shot_peek_sprite() const { return peek_sprite_; }
     uint32_t peek_builds() const { return peek_builds_; }
     uint32_t menu_builds() const { return menu_builds_; }
     bool shot_peek_holds(int64_t now) { return peek_holds(now); }
+    uint32_t peek_runs() const { return peek_runs_; }
+    uint32_t menu_runs() const { return menu_runs_; }
+    bool shot_peek_partial() const { return peek_run_.rows > 0; }
+    bool shot_peek_held() const { return peek_held_; }
+    uint32_t shot_layer0_gen() const { return layer0_gen_; }
+    int shot_leave_bits() const
+    {
+        int form = stack_.empty() ? (qp_front_ ? 2 : 1) : 0;
+        return (leave_.form == form) | (leave_.turns == turns_) << 1 | (leave_.depth == stack_.size()) << 2 |
+               (form || leave_.page == top()) << 3 | (leave_.ver == layer0_gen_) << 4 | leave_.whole << 5 |
+               leave_.owed.empty() << 6 | leave_.glyph_r.empty() << 7 | leave_.on << 8;
+    }
+    bool shot_shown_gpu() const { return shown_gpu_; }
+    bool shot_menu_partial() const { return menu_run_.rows > 0; }
+    bool shot_presses_rest() const { return presses_rest(now_); }
+    int shot_peek_stage() const { return peek_run_.stage; }
+    int shot_peek_row() const { return peek_run_.row; }
+    void shot_peek_cost(int64_t ns) { peek_run_.ns[3] = ns; }
+    void shot_stamp_off(bool on) { stamp_off_ = on; }
+    int64_t shot_peek_whole_ns() const { return peek_run_.ns[3]; }
+    int shot_menu_stage() const { return menu_run_.stage; }
+    void shot_sprite_bands(int n) { sprite_bands_ = n; }
+    int64_t shot_sprite_wake() const { return sprite_wake_; }
+    bool shot_bands_owed() const
+    {
+        return (sprite_wake_ >= 0 && sprite_wake_ <= now_ + 16) ||
+               (menu_run_.stage && prebuild_due(now_) && now_ >= prebuild_at());
+    }
+    std::shared_ptr<Image> shot_loan_new() { return loan_new(); }
     int shot_home_w64(int i, bool sub) const { return sub ? items_[(size_t)i].sub_w64 : items_[(size_t)i].name_w64; }
     int shot_press_layer() const { return pan_press_.layer; }
     bool bt_scope() const;
@@ -779,6 +815,7 @@ public:
     }
     bool shot_pan_layers(bool front, int64_t now) { return pan_layers(front, now); }
     bool shot_menu_levels_ok() const { return menu_level_ok_; }
+    void shot_sprite_whole(bool front, int64_t now, Sprite& out);
     void shot_pan_frame(int64_t now, fx t, const Surface& dst) { pan_frame(now, t, dst); }
 #ifndef FD_ROT
     Rect shot_cpu_frame(const Frame& f, Presenter& p)
@@ -2455,11 +2492,18 @@ private:
     void sprite_menu(const PanForm& f, Sprite& out);
     void sprite_peek(const Surface& s, const PanForm& f, Sprite& out);
     uint64_t peek_stamp(int64_t now);
-    uint64_t menu_sig(int64_t now);
+    uint64_t menu_sig(int64_t now, bool glows = true);
     bool peek_holds(int64_t now);
     bool menu_holds(int64_t now);
     void build_peek(int64_t now, LayerBuf& l, const char* site);
     void move_peek(int64_t now);
+    bool sprite_due(int64_t now);
+    bool sprite_fits(int64_t cost, int bands, bool whole = false) const;
+    bool peek_home_next() const;
+    const char* peek_whole(int64_t now);
+    void peek_slices(int64_t now, bool all);
+    void peek_finish(int64_t now);
+    void menu_slices(int64_t now);
     bool home_moving(int64_t now) const;
     bool home_entering(int64_t now) const;
     bool pan_layers(bool front, int64_t now);
@@ -3354,7 +3398,7 @@ private:
     Tween pan_, peek_enter_;
     int64_t knob_at_ = -1;
     int peek_drawn_ = -1, ring_drawn_ = -1;
-    Sprite peek_sprite_, menu_sprite_;
+    Sprite peek_sprite_, menu_sprite_, peek_side_;
 #ifndef FD_ROT
     HomeSrc home_src_;
     std::vector<Rec> paint_recs_;
@@ -3367,6 +3411,23 @@ private:
     bool peek_stale_ = true, menu_stale_ = true;
     uint64_t peek_sig_ = 0, menu_sig_ = 0;
     uint32_t peek_builds_ = 0, menu_builds_ = 0;
+    struct SpriteRun {
+        int stage = 0, row = 0, done = 0, rows = 0;
+        uint64_t sig = 0;
+        uint32_t gen = 0;
+        bool retry = false, near = false;
+        int64_t ns[4] = {};
+    } peek_run_, menu_run_;
+    uint32_t peek_runs_ = 0, menu_runs_ = 0;
+    uint64_t peek_tried_ = 0;
+    int sprite_bands_ = -1;
+    int64_t tick_ns_ = 0, sprite_wake_ = -1;
+    int peek_decays_ = 0, peek_hold_ticks_ = 0;
+    pos64 peek_held_off_ = -1;
+    bool peek_side_on_ = false, peek_held_ = false;
+    int64_t peek_cost_was_ = 0;
+    bool peek_fallback_ = false, stamp_off_ = false;
+    int peek_unknown_ = 0;
     bool touch_menu_ = false;
     int battery_ = -1;
     std::string status_clock_;

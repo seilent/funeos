@@ -1,4 +1,5 @@
 #pragma once
+#include <climits>
 #include <cstdint>
 #include <type_traits>
 #include <vector>
@@ -130,6 +131,6 @@ void mip_pan(const MipLayerT<MipT<F>>& qp, const MipLayerT<MipT<F>>& menu, const
              const MipLayerT<MipT<F>>& cut = {}, const Rect* fills = nullptr, int nfill = 0);
 template <class F = LiveF, class L = LiveL>
 int mip_sprite(const MipLayerT<MipT<F>>& l, const Projection& pr, MipForm form, int level, MipScratch& sc,
-               SpriteT<F, L>& out);
+               SpriteT<F, L>& out, int from = 0, int to = INT_MAX);
 
 }

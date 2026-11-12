@@ -544,7 +544,6 @@ void App::qp_dirty()
     qp_changed_at_ = now_;
     peek_stale_ = pan_stale_ = true;
     front_dirty_ = true;
-    peek_drawn_ = -1;
 }
 
 fx App::peek_alpha(int64_t now) const { return fx_mul(kHome.peek_alpha, peek_enter_.at(now)); }
@@ -587,11 +586,13 @@ static_assert(tok::qpPeekScale >= kOne / 4 && tok::motion_quickplayScale >= kOne
               "pan scales under 0.25 need a second mip level");
 
 constexpr int kMipBands = 6;
+constexpr int kSpriteBands = 16;
 constexpr int kWarmGlyphs = 4;
 constexpr int kPrebuildMs = kQuietMs;
 constexpr int64_t kLeaveBandNs = 2000000;
 constexpr size_t kLeaveOwes = 8;
 constexpr int kLeaveRetries = 3;
+constexpr int kWholeDecays = 3;
 #ifdef FD_BOARD_A105
 constexpr int kGpuBandRows = 160;
 constexpr int64_t kGpuAheadMs = 16;
@@ -805,7 +806,7 @@ bool App::menu_held(int64_t now, int watermark_a)
 
 uint64_t App::peek_stamp(int64_t now)
 {
-    uint64_t h = qp_.stamp(now, qp_.offset());
+    uint64_t h = stamp_off_ ? 0 : qp_.stamp(now, qp_.offset());
     if (!h)
         return 0;
     for (uint64_t v : {(uint64_t)pan_form_.qp, (uint64_t)(int64_t)pan_form_.sw, (uint64_t)prefs().size,
@@ -814,9 +815,9 @@ uint64_t App::peek_stamp(int64_t now)
     return h ? h : 1;
 }
 
-uint64_t App::menu_sig(int64_t now)
+uint64_t App::menu_sig(int64_t now, bool glows)
 {
-    if (home_glow_.key() >= 0 || home_back_glow_.key() >= 0)
+    if (glows && (home_glow_.key() >= 0 || home_back_glow_.key() >= 0))
         return 0;
     uint64_t h = 1469598103934665603ull;
     auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
@@ -838,14 +839,19 @@ uint64_t App::menu_sig(int64_t now)
 
 bool App::peek_holds(int64_t now)
 {
-    return peek_sig_ && !peek_sprite_.px.empty() && peek_stamp(now) == peek_sig_;
+    return peek_sig_ && !peek_run_.rows && !peek_sprite_.px.empty() && peek_stamp(now) == peek_sig_;
 }
 
-bool App::menu_holds(int64_t now) { return menu_sig_ && !menu_sprite_.px.empty() && menu_sig(now) == menu_sig_; }
+bool App::menu_holds(int64_t now)
+{
+    return menu_sig_ && !menu_run_.rows && !menu_sprite_.px.empty() && menu_sig(now) == menu_sig_;
+}
 
 void App::build_peek(int64_t now, LayerBuf& l, const char* site)
 {
     int64_t a = prof::mono_ns();
+    peek_run_.stage = peek_run_.rows = 0;
+    peek_held_ = false;
     {
         prof::Scope pl(prof::Layer1);
         if (&l == &layer_[1])
@@ -860,8 +866,17 @@ void App::build_peek(int64_t now, LayerBuf& l, const char* site)
     peek_gen_++;
 #endif
     peek_stale_ = qp_.retrying();
-    peek_sig_ = peek_stale_ ? 0 : peek_stamp(now);
+    uint64_t sig = peek_stamp(now);
+    peek_sig_ = peek_stale_ ? 0 : sig;
+    peek_tried_ = peek_stale_ ? sig : 0;
+    peek_drawn_ = -1;
     peek_builds_++;
+    if (peek_unknown_)
+        peek_unknown_ = 2;
+    if (peek_decays_)
+        peek_run_.ns[3] = peek_cost_was_;
+    peek_decays_ = 0;
+    peek_fallback_ = false;
     log_info("funeos: sprite build peek %s %s %.2f ms\n", site, &l == &layer_[1] ? "layer1" : "qpl",
              (prof::mono_ns() - a) / 1e6);
 }
@@ -870,6 +885,8 @@ void App::move_peek(int64_t now)
 {
     if (lock_shown_ || !prefs().quickplay)
         return;
+    peek_swap(now, true);
+    peek_finish(now);
     if (peek_stale_ && peek_holds(now)) {
         peek_stale_ = false;
         log_info("funeos: sprite build peek move kept\n");
@@ -888,8 +905,385 @@ void App::move_peek(int64_t now)
 #endif
 }
 
+bool App::sprite_fits(int64_t cost, int bands, bool whole) const
+{
+    if (input_waiting_ && input_waiting_())
+        return false;
+    if (sprite_bands_ >= 0)
+        return bands < sprite_bands_;
+    int64_t used = prof::mono_ns() - tick_ns_;
+    if (!animating()) {
+        if (whole)
+            return (cost > 0 && cost <= period_ns_ - used) || (bands == 0 && cost == 0);
+        return bands == 0 || cost <= period_ns_ - used;
+    }
+    int64_t left = period_ns_ - frame_ns_ - used;
+    if (whole)
+        return cost > 0 ? cost <= left
+                        : bands == 0 && left > 0 && !page_moving() && !panning() && !pan_drag_ && !np_moving() &&
+                              !overlay_moving() && presses_rest(now_);
+    return cost > 0 ? cost <= left : left > 0;
+}
+
+bool App::peek_home_next() const
+{
+    return stack_.empty() || (stack_.size() == 1 && stack_[0].id == PageId::Np);
+}
+
+bool App::sprite_due(int64_t now)
+{
+    sprite_wake_ = -1;
+    if (!prefs().quickplay || (!peek_run_.stage && !peek_stale_))
+        return false;
+    bool home = phase_ == Phase::Home && stack_.empty() && !qp_front_;
+    if (!home && phase_ != Phase::Np && !(phase_ == Phase::Page && !stack_.empty()))
+        return false;
+    bool off = !board::kMipPan || !prebuild_on_ || sprite_bands_ == 0, next = peek_home_next();
+    if (off && !home)
+        return false;
+    if (!off && (over_ != Over::None || move_.live() || pan_moving_ || pan_drag_ || finger_ || off_ ||
+                 saver_.shown() || lock_shown_ || !presses_rest(now)))
+        return false;
+    if (!off && !next && now < prebuild_at()) {
+        sprite_wake_ = prebuild_at();
+        return false;
+    }
+    uint64_t sig = peek_stamp(now);
+    if (!sig) {
+        if (home && !peek_unknown_) {
+            peek_unknown_ = 1;
+            peek_drawn_ = -1;
+        }
+        return false;
+    }
+    peek_unknown_ = 0;
+    if (!peek_run_.stage && sig == peek_sig_ && !peek_sprite_.px.empty()) {
+        peek_stale_ = false;
+        return false;
+    }
+    if (!peek_run_.stage && sig == peek_tried_)
+        return false;
+    bool gate = gate_room() <= 0;
+    bool lent = board::kSaverGroundCut && (qp_loan_ || lent_mask_);
+    if (lent && !home)
+        return false;
+    if (off || gate || (lent && !qp_back())) {
+        if (home)
+            peek_drawn_ = -1;
+        return false;
+    }
+    if (peek_fallback_) {
+        if (home)
+            peek_drawn_ = -1;
+        return false;
+    }
+    sprite_wake_ = next ? now + 16 : std::max(now + 16, prebuild_at());
+    SpriteRun& r = peek_run_;
+    bool whole = next && r.stage == 3;
+    if (sprite_fits(r.ns[whole ? 3 : r.stage ? r.stage - 1 : 0], 0, whole))
+        return true;
+    if (!whole || sprite_bands_ >= 0 || animating() || (input_waiting_ && input_waiting_()))
+        return false;
+    if (peek_decays_ < kWholeDecays) {
+        if (!peek_decays_)
+            peek_cost_was_ = r.ns[3];
+        peek_decays_++;
+        r.ns[3] -= r.ns[3] / 4;
+    } else if (home) {
+        r.ns[3] = peek_cost_was_;
+        peek_fallback_ = true;
+        peek_drawn_ = -1;
+        sprite_wake_ = -1;
+        log_info("funeos: sprite build peek fallback whole, decays %d cost %.2f ms\n", peek_decays_,
+                 peek_cost_was_ / 1e6);
+    } else {
+        sprite_wake_ = -1;
+    }
+    return false;
+}
+
+const char* App::peek_whole(int64_t now)
+{
+    if (peek_sprite_.px.empty())
+        return peek_builds_ || peek_runs_ ? "ensure dropped" : "ensure first";
+    if (peek_fallback_)
+        return "ensure fallback";
+    if (peek_unknown_ == 1)
+        return "ensure unknown";
+    if (peek_tried_ && peek_stamp(now) == peek_tried_)
+        return nullptr;
+    if (!board::kMipPan || !prebuild_on_ || sprite_bands_ == 0)
+        return "ensure off";
+    if (gate_room() <= 0)
+        return "ensure gate";
+    if (board::kSaverGroundCut && phase_ == Phase::Home && !move_.live() && (qp_loan_ || lent_mask_) && !qp_back())
+        return "ensure loan";
+    return nullptr;
+}
+
+void App::peek_slices(int64_t now, bool all)
+{
+    if constexpr (board::kMipPan) {
+        SpriteRun& r = peek_run_;
+        uint64_t sig = peek_stamp(now);
+        if (!sig && !all)
+            return;
+        if (!r.stage || r.sig != sig) {
+            r.stage = 1;
+            r.row = 0;
+            r.sig = sig;
+            r.retry = r.near = false;
+            if (peek_decays_)
+                r.ns[3] = peek_cost_was_;
+            peek_decays_ = 0;
+            peek_held_ = false;
+        }
+        Rect panel = qp_.panel();
+        Projection pr = qp_projection(0);
+        Rect sr = projected_bounds(panel, pr).intersect(kScreen);
+        int band = (kPortraitH + kSpriteBands - 1) / kSpriteBands;
+        int rows = std::max(1, (sr.y1 - sr.y0 + kSpriteBands - 1) / kSpriteBands);
+        bool next = peek_home_next();
+        int64_t t0 = prof::mono_ns();
+        int n = 0;
+        fonts_.begin_frame(-1);
+        for (; r.stage; n++) {
+            bool whole = next && r.stage == 3;
+            int k = whole ? 3 : r.stage - 1;
+            if (!all && !sprite_fits(r.ns[k], n, whole))
+                break;
+            int64_t a = prof::mono_ns();
+            if (r.stage == 1) {
+                if (r.row == 0) {
+                    qpb_.ok = false;
+                    r.gen = qp_gen_;
+                }
+                Rect b{0, r.row, kPortraitW, all ? kPortraitH : std::min(kPortraitH, r.row + band)};
+                {
+                    prof::Scope pl(prof::Layer1);
+                    Canvas c = layer_canvas(qpl_);
+                    c.set_clip(b);
+                    c.ground(b, tok::color_bg);
+                    qp_.render(c, now, false, false);
+                }
+                r.retry = r.retry || qp_.retrying();
+                r.near = r.near || qp_.art_near();
+                r.row = b.y1;
+                if (r.row >= kPortraitH) {
+                    level_start(qp1_, panel, false, r.done);
+                    r.stage = 2;
+                }
+            } else if (r.stage == 2) {
+                if (level_bands(qp1_, r.done, qpl_.surface(), nullptr, nullptr, all)) {
+                    r.stage = 3;
+                    r.row = 0;
+                }
+            } else {
+                if (r.gen != qp_gen_ &&
+                    (all || whole || (r.row > 0 && r.row + rows >= peek_sprite_.r.y1 - peek_sprite_.r.y0))) {
+                    r.stage = 1;
+                    r.row = 0;
+                    r.retry = r.near = false;
+                    continue;
+                }
+                MipLayer l{mip_view(qpl_.surface(), nullptr, panel, tok::color_bg), mip_view(qp1_)};
+                if (r.row == 0)
+                    peek_side_on_ = phase_ == Phase::Home && stack_.empty() && !qp_front_ &&
+                                    !peek_sprite_.px.empty() &&
+                                    gate_room() > (long)(peek_sprite_.px.size() * sizeof(uint32_t) / 1024);
+                Sprite& out = peek_side_on_ ? peek_side_ : peek_sprite_;
+#ifdef FD_BOARD_A105
+                if (r.row == 0 && !peek_side_on_ && gpu_peek_.rows < gpu_peek_.t.h)
+                    gpu_peek_.painted = false;
+#endif
+                int to = all || whole ? INT_MAX : r.row + rows;
+                {
+                    prof::Scope ps(prof::MipSprite);
+                    mip_sprite(l, pr, pan_form_.qp, mip_pick(panel, pr, pan_form_.sw), mip_sc_, out, r.row, to);
+                }
+                int h = out.r.y1 - out.r.y0;
+                r.row = std::min(to, h);
+                r.rows = peek_side_on_ ? 0 : std::max(1, r.row);
+                if (r.row >= h) {
+                    qp_.set_marks(r.near, r.retry);
+                    peek_stale_ = r.retry;
+                    peek_sig_ = r.retry ? 0 : r.sig;
+                    peek_tried_ = r.retry ? r.sig : 0;
+                    peek_runs_++;
+                    r.stage = r.rows = 0;
+                    peek_decays_ = 0;
+                    peek_fallback_ = false;
+                    if (peek_side_on_) {
+                        peek_held_ = true;
+                        peek_hold_ticks_ = 0;
+                        peek_held_off_ = qp_.offset();
+                    } else {
+                        peek_shown(qp_.offset(), next);
+                    }
+                }
+            }
+            r.ns[k] = prof::mono_ns() - a;
+        }
+        fonts_.begin_frame(kGlyphCap);
+        if (n > 0)
+            log_info("funeos: sprite build peek %s %d bands %.2f ms, %s\n", all ? "finish" : "slice", n,
+                     (prof::mono_ns() - t0) / 1e6, r.stage ? "owed" : "done");
+    }
+}
+
+void App::peek_shown(pos64 off, bool next)
+{
+    peek_off_ = off;
+    qpb_.ok = false;
+    peek_drawn_ = -1;
+#ifdef FD_BOARD_A105
+    peek_gen_++;
+    if (next)
+        gpu_peek_up();
+#else
+    (void)next;
+#endif
+}
+
+void App::peek_swap(int64_t now, bool now_due)
+{
+    if (!peek_held_)
+        return;
+    bool shown = phase_ == Phase::Home && stack_.empty() && !qp_front_;
+    if (!now_due) {
+        if (move_.live() || pan_moving_ || pan_drag_) {
+            peek_hold_ticks_ = 0;
+            return;
+        }
+        if (shown && (++peek_hold_ticks_ < 3 || !presses_rest(now))) {
+            sprite_wake_ = now + 16;
+            return;
+        }
+    }
+    std::swap(peek_sprite_, peek_side_);
+    peek_side_ = Sprite();
+    peek_held_ = false;
+    peek_shown(peek_held_off_, peek_home_next());
+}
+
+void App::peek_finish(int64_t now)
+{
+    if (!peek_run_.stage)
+        return;
+    if (board::kMipPan && !pan_moving_ && !pan_drag_ && qp_back())
+        peek_slices(now, true);
+    peek_swap(now, true);
+    if (!peek_run_.stage)
+        return;
+    if (peek_run_.rows)
+        peek_sprite_ = Sprite{};
+    peek_run_.stage = peek_run_.rows = 0;
+    peek_stale_ = true;
+    peek_sig_ = 0;
+    log_info("funeos: sprite build peek finish dropped\n");
+}
+
+void App::menu_slices(int64_t now)
+{
+    if constexpr (board::kMipPan) {
+        SpriteRun& r = menu_run_;
+        uint64_t sig = menu_sig(now, false);
+        if (r.stage && (layer1_gen_ != r.gen || sig != r.sig))
+            r.stage = 0;
+        Surface ms = layer_[1].surface();
+        uint8_t* mm = mask_of(layer_[1]);
+        Projection pr = menu_projection(kOne);
+        Rect sr = projected_bounds(kScreen, pr).intersect(kScreen);
+        int rows = std::max(1, (sr.y1 - sr.y0 + kSpriteBands - 1) / kSpriteBands);
+        int64_t t0 = prof::mono_ns();
+        int n = 0;
+        fonts_.begin_frame(-1);
+        if (!r.stage && sprite_fits(r.ns[0], n)) {
+            int64_t a = prof::mono_ns();
+            render_menu_layer(now, 0, -1);
+            r.sig = menu_sig(now, false);
+            r.gen = layer1_gen_;
+            level_start(menu1_, kScreen, true, menu_band_);
+            menu_level_ok_ = false;
+#ifdef FD_BOARD_A105
+            gpu_rows_[2] = gpu_rows_[3] = 0;
+            gpu_focus_.clear();
+#endif
+            r.stage = 2;
+            r.ns[0] = prof::mono_ns() - a;
+            n++;
+        }
+        for (; r.stage && sprite_fits(r.ns[r.stage - 1], n); n++) {
+            int k = r.stage - 1;
+            int64_t a = prof::mono_ns();
+            if (r.stage == 2) {
+                if (level_bands(menu1_, menu_band_, ms, mm, &menu0_, false)) {
+                    r.stage = 3;
+                    r.row = 0;
+                }
+            } else {
+                MipLayer l{mip_view(ms, mm, kScreen, tok::color_bg), mip_view(menu1_)};
+                int to = r.row + rows;
+                {
+                    prof::Scope ps(prof::MipSprite);
+                    mip_sprite(l, pr, pan_form_.menu, mip_pick(kScreen, pr, pan_form_.sw), mip_sc_, menu_sprite_,
+                               r.row, to);
+                }
+                int h = menu_sprite_.r.y1 - menu_sprite_.r.y0;
+                r.row = std::min(to, h);
+                r.rows = std::max(1, r.row);
+                if (r.row >= h) {
+                    menu_stale_ = false;
+                    menu_level_ok_ = true;
+                    menu_moved_ = 0;
+                    menu_sig_ = menu_owed_ ? 0 : r.sig;
+#ifdef FD_BOARD_A105
+                    if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_) {
+                        gpu_fill(*gpu_p_, 2, mip_view(ms, mm, kScreen, tok::color_bg), INT_MAX, INT_MAX);
+                        gpu_fill(*gpu_p_, 3, mip_view(menu1_), INT_MAX, INT_MAX);
+                    }
+#endif
+                    menu_runs_++;
+                    r.stage = r.rows = 0;
+                }
+            }
+            r.ns[k] = prof::mono_ns() - a;
+        }
+        fonts_.begin_frame(kGlyphCap);
+        if (n > 0)
+            log_info("funeos: sprite build menu slice %d bands %.2f ms, %s\n", n, (prof::mono_ns() - t0) / 1e6,
+                     r.stage ? "owed" : "done");
+    }
+}
+
+#ifndef FD_ALSA
+void App::shot_sprite_whole(bool front, int64_t now, Sprite& out)
+{
+    fonts_.begin_frame(-1);
+    if (front) {
+        render_menu_layer(now, 0, -1);
+        sprite_menu(pan_form_, out);
+    } else {
+        menu_scratch();
+        Canvas c = layer_canvas(layer_[1]);
+        c.set_clip(kScreen);
+        c.ground(kScreen, tok::color_bg);
+        qp_.render(c, now, false, false);
+        sprite_peek(layer_[1].surface(), pan_form_, out);
+    }
+    fonts_.begin_frame(kGlyphCap);
+}
+
+#endif
+        log_info("funeos: qp prebuild %.2f ms\n", (prof::mono_ns() - a) / 1e6);
+    }
+}
+#endif
+
 void App::ensure_sprites(int64_t now)
 {
+    if (stack_.empty() && peek_run_.rows)
+        peek_finish(now);
     if (over_ != Over::None || lock_shown_ || pan_moving_ || pan_drag_ || !stack_.empty() ||
         (!peek_stale_ && !menu_stale_))
         return;
@@ -906,12 +1300,15 @@ void App::ensure_sprites(int64_t now)
             log_info("funeos: sprite build menu ensure layer1 %.2f ms\n", (prof::mono_ns() - a) / 1e6);
         }
         menu_stale_ = false;
+        menu_run_.stage = menu_run_.rows = 0;
     } else if (!qp_front_ && peek_stale_ && prefs().quickplay) {
         if (peek_holds(now)) {
             peek_stale_ = false;
             log_info("funeos: sprite build peek ensure kept\n");
+        } else if (const char* why = peek_whole(now)) {
+            build_peek(now, board::kMipPan && qp_back() ? qpl_ : layer_[1], why);
         } else {
-            build_peek(now, layer_[1], "ensure");
+            log_info("funeos: sprite build peek ensure old\n");
         }
     }
     fonts_.begin_frame(kGlyphCap);
@@ -973,6 +1370,8 @@ bool App::pan_layers(bool front, int64_t now)
     }
     if (!qp_back())
         return false;
+    if (!peek_run_.rows)
+        peek_run_.stage = 0;
     pan_begun_ = now;
 #ifdef FD_BOARD_A105
     pan_step_ = false;
@@ -1815,11 +2214,15 @@ bool App::prebuild_runs() const
 
 void App::prebuild(int64_t now)
 {
-    if (qp_front_ ? !menu_stale_ && !menu_level_ok_ : menu_stale_ || menu_moved_)
-        prebuild_menu(now);
-    else if (menu_warm_due())
+    if (menu_due()) {
+        if (qp_front_)
+            prebuild_menu(now);
+        else
+            menu_slices(now);
+    } else if (menu_warm_due()) {
         menu_warm(now);
-    if (!qp_ready(!qp_front_) && !qp_.scrolling())
+    }
+    if (!menu_run_.stage && !qp_ready(!qp_front_) && !qp_.scrolling())
         prebuild_qp(now, !qp_front_);
 }
 
@@ -1897,6 +2300,7 @@ bool App::preload_idle(int64_t now) const { return now - last_input_ >= kPreload
 void App::prebuild_menu(int64_t now)
 {
     if constexpr (board::kMipPan) {
+        menu_run_.stage = menu_run_.rows = 0;
         fonts_.begin_frame(-1);
         render_menu_layer(now, 0, -1);
         fonts_.begin_frame(kGlyphCap);
@@ -2129,6 +2533,7 @@ void App::pan_finish(int64_t now)
             mip_sprite(lm_, pr, pan_form_.menu, mip_pick(kScreen, pr, pan_form_.sw), mip_sc_, menu_sprite_);
             menu_stale_ = false;
             menu_sig_ = 0;
+            menu_run_.stage = menu_run_.rows = 0;
         } else if (!keep) {
             Rect panel = qp_.panel();
             Projection pr = qp_projection(0);
@@ -2144,6 +2549,9 @@ void App::pan_finish(int64_t now)
 #endif
             peek_stale_ = false;
             peek_sig_ = 0;
+            peek_tried_ = 0;
+            peek_run_.stage = peek_run_.rows = 0;
+            peek_held_ = false;
             peek_off_ = qp_.offset();
         }
         pan_moving_ = pan_end_built_ = pan_finishing_ = false;
@@ -8394,6 +8802,11 @@ bool App::qp_back()
             lay_key_ = loan_cover_ = 0;
             loan_shown_ = false;
             qpb_.ok = false;
+            if (peek_run_.stage) {
+                peek_run_.stage = 1;
+                peek_run_.row = 0;
+                peek_run_.retry = peek_run_.near = false;
+            }
         }
         if (lent_mask_ && phase_ == Phase::Home && !move_.live() && !saver_.visible(now_) && !np_mask_due(now_))
             mask_home();
@@ -15589,6 +16002,10 @@ void App::handle(Event e, int64_t now)
         input_kind_ = (int)e.kind;
         input_src_ = (int)e.src;
         sleep_off_at_ = -1;
+        if (peek_run_.stage && !peek_run_.rows && peek_home_next()) {
+            peek_run_.stage = 0;
+            log_info("funeos: sprite build peek drop, input\n");
+        }
     }
     if (touch && vol_drop(e))
         return;
@@ -16830,6 +17247,7 @@ void App::tick_at(int64_t now)
 {
     System sys(*this);
     now_ = now;
+    tick_ns_ = prof::mono_ns();
 #ifdef FD_BOARD_A105
     if (!pan_moving_ && !pan_drag_) {
         bool up = gpu_p_ && gpu_p_->gpu_up();
@@ -16887,8 +17305,10 @@ void App::tick_at(int64_t now)
     leave_tick(now);
     leave_cols_tick(layer0_gen_ == g0);
     bool quiet = now - last_input_ >= kPrebuildMs;
-    if (prebuild_due(now) && now >= prebuild_at())
+    if (prebuild_due(now) && now >= prebuild_at() && !menu_wait())
         prebuild(now);
+    else if (sprite_due(now))
+        peek_slices(now, false);
     else if (icon_due() && quiet && icon_at_ < icon_press_at_)
         icon_step();
     else if (warm_idle_due() && quiet) {
@@ -16896,6 +17316,7 @@ void App::tick_at(int64_t now)
         warm_pass(warm_idle_, true);
     } else if (icon_due() && quiet)
         icon_step();
+    peek_swap(now, false);
     fonts_.set_copy_hold(copy_hold());
     fonts_ui(now);
 #ifndef FD_ALSA
@@ -20010,7 +20431,7 @@ void App::gpu_toast_layer(int64_t now)
 bool App::gpu_peek_fit()
 {
     GpuLayer& l = gpu_peek_;
-    if ((l.painted && l.key == (int)peek_gen_) || peek_sprite_.px.empty())
+    if ((l.painted && l.key == (int)peek_gen_) || peek_sprite_.px.empty() || peek_run_.rows)
         return false;
     Rect r = peek_sprite_.r;
     l.sprite = &peek_sprite_;
@@ -21193,7 +21614,7 @@ uint64_t App::np_home_key(int64_t at) const
 
 void App::np_home_step(Presenter& p)
 {
-    if (!np_home_ready())
+    if (!np_home_ready() || peek_run_.rows)
         return;
     GpuLayer& l = gpu_mv_[gl::MvB0 - gl::MvB0];
     if (np_warm_stale()) {
@@ -21299,7 +21720,8 @@ bool App::np_home_stale() const
             return true;
     }
     const GpuLayer& pk = gpu_peek_;
-    return !peek_sprite_.px.empty() && !pk.over && (!pk.painted || pk.key != (int)peek_gen_ || pk.rows < pk.t.h);
+    return !peek_sprite_.px.empty() && !peek_run_.rows && !pk.over &&
+           (!pk.painted || pk.key != (int)peek_gen_ || pk.rows < pk.t.h);
 #else
     return false;
 #endif

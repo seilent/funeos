@@ -1407,15 +1407,18 @@ void mip_pan(const MipLayerT<MipT<F>>& qp, const MipLayerT<MipT<F>>& menu, const
 
 template <class F, class L>
 int mip_sprite(const MipLayerT<MipT<F>>& l, const Projection& pr, MipForm form, int level, MipScratch& sc,
-               SpriteT<F, L>& out)
+               SpriteT<F, L>& out, int from, int to)
 {
     static_assert(std::is_same_v<L, Rows>, "mip levels are rows");
     const MipViewT<F>& lv = view_for(l, level);
-    out.r = pr.scale >= kMipMinScale && lv.v ? projected_bounds(l.l0.src, pr).intersect(kScreen) : Rect{};
+    if (from <= 0) {
+        out.r = pr.scale >= kMipMinScale && lv.v ? projected_bounds(l.l0.src, pr).intersect(kScreen) : Rect{};
+        out.px.assign(out.r.empty() ? 0 : (size_t)(out.r.x1 - out.r.x0) * (out.r.y1 - out.r.y0), 0);
+    }
     int w = out.r.x1 - out.r.x0, h = out.r.y1 - out.r.y0;
-    out.px.assign(out.r.empty() ? 0 : (size_t)w * h, 0);
-    if (out.r.empty())
+    if (out.r.empty() || out.px.size() != (size_t)w * h)
         return -1;
+    int row0 = std::max(from, 0), row1 = std::min(to, h);
     int sh = lv.shift;
     bool near = form == MipForm::Nearest, coverage = lv.m != nullptr;
     Map map(pr);
@@ -1431,11 +1434,11 @@ int mip_sprite(const MipLayerT<MipT<F>>& l, const Projection& pr, MipForm form, 
         m.c = i0 - lv.ox;
         m.fx = m.t & 31;
         m.in = i0 >= lv.r.x0 && (near ? i0 : i0 + 1) < lv.r.x1;
-        m.a = acc(map.row(out.r.y0, c.step));
         m.inc = (MipAcc)c.step;
+        m.a = (MipAcc)((int64_t)acc(map.row(out.r.y0, c.step)) + (int64_t)row0 * (int64_t)m.inc);
     }
     MipCol* cols = sc.cols.data();
-    for (int y = out.r.y0; y < out.r.y1; y++) {
+    for (int y = out.r.y0 + row0; y < out.r.y0 + row1; y++) {
         uint32_t* row = out.px.data() + (size_t)(y - out.r.y0) * w;
         for (int x = out.r.x0; x < out.r.x1; x++) {
             MipCol& c = cols[x - out.r.x0];
@@ -1482,7 +1485,8 @@ template int mip_menu<R565, Rows>(const L16&, const S16&, const Projection&, int
 template void mip_pan<R565, Rows>(const L16&, const L16&, const S16&, const Projection&, int, MipForm, int,
                                   const Projection&, int, MipForm, int, uint32_t, MipScratch&, const L16&, int,
                                   bool, const L16&, const Rect*, int);
-template int mip_sprite<R565, Rows>(const L16&, const Projection&, MipForm, int, MipScratch&, SpriteT<R565, Rows>&);
+template int mip_sprite<R565, Rows>(const L16&, const Projection&, MipForm, int, MipScratch&, SpriteT<R565, Rows>&, int,
+                                     int);
 template MipViewT<R565> mip_cover<R565>(const uint8_t*, size_t, Rect, uint32_t, const MipBlocks*);
 
 #ifdef FD_MIP_X888
@@ -1501,7 +1505,8 @@ template int mip_menu<X888, Rows>(const L32&, const S32&, const Projection&, int
 template void mip_pan<X888, Rows>(const L32&, const L32&, const S32&, const Projection&, int, MipForm, int,
                                   const Projection&, int, MipForm, int, uint32_t, MipScratch&, const L32&, int,
                                   bool, const L32&, const Rect*, int);
-template int mip_sprite<X888, Rows>(const L32&, const Projection&, MipForm, int, MipScratch&, SpriteT<X888, Rows>&);
+template int mip_sprite<X888, Rows>(const L32&, const Projection&, MipForm, int, MipScratch&, SpriteT<X888, Rows>&, int,
+                                     int);
 template MipViewT<X888> mip_cover<X888>(const uint8_t*, size_t, Rect, uint32_t, const MipBlocks*);
 #endif
 

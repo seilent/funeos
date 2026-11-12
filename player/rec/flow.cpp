@@ -1130,12 +1130,6 @@ void Flow::engine_pick(const std::string& row, std::vector<std::string> argv, in
         for (const std::string& n : nodes)
             run_.push(Job{JobKind::Unmount, Row::Mount, {{Tool::Abctl, {tool("rec-mount"), n, "off"}}}, 0});
     }
-    if (!cut_.empty() && !env_.pick.empty()) {
-        std::string c = cut_ + "\n";
-        bool ok = write_atomic(env_.dir + "/engine.cut", c.data(), c.size(), env_.dir + "/engine.cut.new");
-        printf("pbrec: engine.cut %s %s\n", cut_.c_str(), ok ? "written" : "not written");
-    }
-    cut_.clear();
     eng_row_ = row;
     eng_argv_ = std::move(argv);
     if (run_.queued(JobKind::State)) {
@@ -1187,6 +1181,12 @@ void Flow::engine_try(int64_t now)
         fail_engine(eng_row_, "busy", now);
         return;
     }
+    bool cut = !cut_.empty() && !env_.pick.empty();
+    if (cut) {
+        std::string c = cut_ + "\n";
+        cut = write_atomic(env_.dir + "/engine.cut", c.data(), c.size(), env_.dir + "/engine.cut.new");
+        printf("pbrec: engine.cut %s %s\n", cut_.c_str(), cut ? "written" : "not written");
+    }
     int log = ::open((env_.dir + "/engine.log").c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
     fork_cs_ = uptime_cs(probe_.uptime);
     Spawn s{eng_argv_, engine_env(), log, lock_fd_, kEngineNice, false};
@@ -1196,6 +1196,8 @@ void Flow::engine_try(int64_t now)
         why = "engine.log not opened";
     else
         ::close(log);
+    if (pid < 0 && cut && unlink((env_.dir + "/engine.cut").c_str()))
+        printf("pbrec: engine.cut not removed: %s\n", strerror(errno));
     ::close(lock_fd_);
     lock_fd_ = -1;
     pending_ = false;
@@ -1204,6 +1206,7 @@ void Flow::engine_try(int64_t now)
         fail_engine(eng_row_, "fork", now, "");
         return;
     }
+    cut_.clear();
     eng_pid_ = pid;
     own_ = true;
     eng_reaped_ = false;

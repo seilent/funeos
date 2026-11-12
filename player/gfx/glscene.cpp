@@ -418,6 +418,7 @@ void GlsScore::add(const uint32_t* got, int stride, const GlsFrame& f)
             int k = f.cls[i];
             px[k]++;
             max[k] = std::max(max[k], w);
+            over[k] += w > 2;
             off += k == kGlsExact && w;
             xset += gv >> 24 != 0;
             if (k == kGlsLinear) {
@@ -439,6 +440,8 @@ void GlsScore::add(const uint32_t* got, int stride, const GlsFrame& f)
         }
     lin2 += lin2f;
     edge2 += edge2f;
+    for (uint32_t d = 0; d < std::min(f.cmd.count, kGlMaxDraws); d++)
+        lin_draws += f.cmd.draws[d].op != GlOp::Fill && f.cmd.draws[d].filter == GlFilter::Linear;
     if (lin)
         low = std::min(low, 100.0 * lin2f / lin);
     if (edge)
@@ -454,23 +457,26 @@ double GlsScore::share(int k) const
 
 bool GlsScore::pass() const
 {
-    return frames > 0 && frames == want && px[kGlsLinear] > 0 && off == 0 && xset == 0 &&
+    return frames > 0 && frames == want && (px[kGlsLinear] > 0 || lin_draws == 0) && off == 0 && xset == 0 &&
            max[kGlsFill] <= kGlsFillMax && max[kGlsBlend] <= kGlsBlendMax && max[kGlsLinear] <= kGlsLinearMax &&
            low >= kGlsLinearShare && max[kGlsEdge] <= kGlsEdgeMax;
 }
 
 std::string GlsScore::line(const std::string& family) const
 {
-    char b[640];
+    char b[768];
     snprintf(b, sizeof b,
              "RESULT gltest scene %s: %d frames; exact %llu px, %llu off; fill %llu px, max %d; blend %llu px, max %d; "
              "linear %llu px, max %d, %.3f%% within 2, lowest frame %.3f%%; edge %llu px, max %d, %.3f%% within 2, "
-             "lowest frame %.3f%%; X byte set %llu; largest %s (%d, %d) frame %d cpu %06x got %08x; %s",
+             "lowest frame %.3f%%; over 2: fill %llu, blend %llu, linear %llu, edge %llu px; X byte set %llu; largest "
+             "%s (%d, %d) frame %d cpu %06x got %08x; %s",
              family.c_str(), frames, (unsigned long long)px[kGlsExact], (unsigned long long)off,
              (unsigned long long)px[kGlsFill], max[kGlsFill], (unsigned long long)px[kGlsBlend], max[kGlsBlend],
              (unsigned long long)px[kGlsLinear], max[kGlsLinear], share(kGlsLinear), low,
-             (unsigned long long)px[kGlsEdge], max[kGlsEdge], share(kGlsEdge), elow, (unsigned long long)xset,
-             kClass[wc], wx, wy, wf, wcpu, wgot, pass() ? "pass" : "fail");
+             (unsigned long long)px[kGlsEdge], max[kGlsEdge], share(kGlsEdge), elow, (unsigned long long)over[kGlsFill],
+             (unsigned long long)over[kGlsBlend], (unsigned long long)over[kGlsLinear],
+             (unsigned long long)over[kGlsEdge], (unsigned long long)xset, kClass[wc], wx, wy, wf, wcpu, wgot,
+             pass() ? "pass" : "fail");
     return b;
 }
 

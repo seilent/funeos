@@ -131,6 +131,17 @@ std::string read_text(const std::string& p)
     return b;
 }
 
+bool put_raw(const std::string& path, const uint32_t* px, int stride)
+{
+    int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0)
+        return false;
+    bool ok = true;
+    for (int y = 0; y < kGlsH && ok; y++)
+        ok = write(fd, px + (size_t)y * stride, (size_t)kGlsW * 4) == (ssize_t)kGlsW * 4;
+    return close(fd) == 0 && ok;
+}
+
 std::string status_line(pid_t pid, const char* key)
 {
     std::string s = read_text("/proc/" + std::to_string(pid) + "/status");
@@ -608,7 +619,8 @@ std::string set_need(const std::string& set, int targets, GlConfig& c)
     return "";
 }
 
-int scene_case(const GlConfig& c, int dfd, const std::string& from, const std::string& scratch)
+int scene_case(const GlConfig& c, int dfd, const std::string& from, const std::string& scratch,
+               const std::string& dump_fam, const std::string& dump_dir)
 {
     struct Lay {
         Dumb d;
@@ -638,6 +650,11 @@ int scene_case(const GlConfig& c, int dfd, const std::string& from, const std::s
     if (run.err.empty() && (dfd < 0 || !dumb(dfd, t, kGlsW, kGlsH)))
         run.err = std::string("target dumb buffer: ") + strerror(errno);
     std::map<uint32_t, Lay> lay;
+    struct stat dd;
+    if (run.err.empty() && !dump_fam.empty() && (lstat(dump_dir.c_str(), &dd) != 0 || !S_ISDIR(dd.st_mode)))
+        run.err = "dump dir " + dump_dir + " is not a directory";
+    std::string at_fam;
+    int at_frame = 0, dumped = 0;
     if (run.err.empty()) {
         gl_tasks("at the start");
         GlClient g(cc);
@@ -683,8 +700,22 @@ int scene_case(const GlConfig& c, int dfd, const std::string& from, const std::s
                         return nullptr;
                     g.release(s);
                     *stride = (int)(t.pitch / 4);
+                    at_frame = rd.name == at_fam ? at_frame + 1 : 0;
+                    at_fam = rd.name;
+                    if (!dump_fam.empty() && rd.name == dump_fam) {
+                        std::string base = dump_fam;
+                        std::replace(base.begin(), base.end(), ' ', '_');
+                        base = dump_dir + "/" + base + "-f" + std::to_string(at_frame);
+                        bool ok = put_raw(base + "-got.raw", t.px, *stride) &&
+                                  put_raw(base + "-cpu.raw", f.cpu.data(), kGlsW);
+                        printf("RESULT gltest scene dump %s-{got,cpu}.raw: %s\n", base.c_str(),
+                               ok ? "written" : strerror(errno));
+                        dumped += ok;
+                    }
                     return t.px;
                 });
+            if (run.err.empty() && !dump_fam.empty() && !dumped)
+                run.err = "no frame of family " + dump_fam + " dumped";
             if (!run.err.empty() && g.state() != GlState::Up)
                 run.err += ", helper " + g.why();
             gl_tasks("at the end");
@@ -831,7 +862,7 @@ int main(int argc, char** argv)
     int frames = 500, depth = 0, dirty = 0;
     bool root = false, imports = false, proto1 = false, retry = false, scene = false, rgb565 = false, rebind = false,
          usage = false;
-    std::string from;
+    std::string from, dump_fam, dump_dir;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--exe") && i + 1 < argc)
             exe = argv[++i];
@@ -853,7 +884,10 @@ int main(int argc, char** argv)
             scene = true;
         else if (!strcmp(argv[i], "--set") && i + 1 < argc)
             from = argv[++i];
-        else if (!strcmp(argv[i], "--depth") && i + 1 < argc &&
+        else if (!strcmp(argv[i], "--dump") && i + 2 < argc) {
+            dump_fam = argv[++i];
+            dump_dir = argv[++i];
+        } else if (!strcmp(argv[i], "--depth") && i + 1 < argc &&
                  (!strcmp(argv[i + 1], "1") || !strcmp(argv[i + 1], "2")))
             depth = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--dirty") && i + 1 < argc &&
@@ -862,10 +896,11 @@ int main(int argc, char** argv)
         else
             usage = true;
     }
-    if (usage || scene != !from.empty() || (depth && !scene) || (dirty && !depth)) {
+    if (usage || scene != !from.empty() || (depth && !scene) || (dirty && !depth) ||
+        (!dump_fam.empty() && (!scene || depth))) {
         fprintf(stderr,
                 "usage: %s [--exe PATH] [--frames N] [--root] [--imports | --proto1 | --retry | --rgb565 | --rebind "
-                "| --scene --set PATH [--depth 1|2 [--dirty kept|all]]]\n",
+                "| --scene --set PATH [--depth 1|2 [--dirty kept|all] | --dump FAMILY DIR]]\n",
                 argv[0]);
         return 2;
     }
@@ -894,7 +929,7 @@ int main(int argc, char** argv)
                  : rgb565 ? rgb565_case(c, dfd)
                  : rebind ? rebind_case(c, dfd)
                  : depth  ? scene_time(c, dfd, from, scratch, depth, dirty != 2)
-                          : scene_case(c, dfd, from, scratch);
+                          : scene_case(c, dfd, from, scratch, dump_fam, dump_dir);
         if (dfd >= 0)
             close(dfd);
         for (const char* f : {"/gpu.pend", "/gpufail", "/gpuhung", "/gpu.hang", "/funeos-gl.log", "/funeos-gl.log.1",

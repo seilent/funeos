@@ -99,7 +99,7 @@ private:
 
 struct GlsScore {
     int frames = 0, want = 0, max[kGlsClasses] = {}, worst = -1, wf = -1, wx = -1, wy = -1, wc = kGlsExact;
-    uint64_t px[kGlsClasses] = {}, off = 0, xset = 0, lin2 = 0, edge2 = 0;
+    uint64_t px[kGlsClasses] = {}, over[kGlsClasses] = {}, off = 0, xset = 0, lin2 = 0, edge2 = 0, lin_draws = 0;
     double low = 100, elow = 100;
     uint32_t wcpu = 0, wgot = 0;
 

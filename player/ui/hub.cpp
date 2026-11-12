@@ -1049,7 +1049,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
         draw_text(c, role::quickplayHint.style(), text, to64(tok::hubEdge),
                   px64((pos64)tok::page_contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area, {},
                   kWhite);
-        if (scan_shown()) {
+        if (scan_shown() && !twin_) {
             found_drawn_ = found_;
             scan_at_ = now;
         }
@@ -1059,9 +1059,9 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
     if (n > 0) {
         int first = pane.first_visible(), drawn = pane.first_drawn(), last = pane.last_visible();
         bool grid = grid_pivot(pivot_);
-        if (grid && pane.offset() != grid_off_)
+        if (grid && !twin_ && pane.offset() != grid_off_)
             grid_up_ = pane.offset() < grid_off_;
-        if (grid)
+        if (grid && !twin_)
             grid_off_ = pane.offset();
         bool down = grid && !grid_up_ && pane.moving();
         int cols = (int)pane.cell_x.size();
@@ -1108,7 +1108,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
         if (grid) {
             const char* name = set_ == HubSet::Search ? "search albums" : "albums";
             tiles_.keep(&pane, name, now, pane.offset(), !pane.moving());
-            if (last == n - 1 && !bottom_said_ && log_info_on()) {
+            if (last == n - 1 && !bottom_said_ && !twin_ && log_info_on()) {
                 bottom_said_ = true;
                 log_info("funeos: %s grid bottom row %d shown\n", name, last);
             }
@@ -1285,12 +1285,12 @@ void Hub::land()
     dirty_ = true;
 }
 
-void Hub::draw_motion(Canvas& c, int64_t now)
+void Hub::pivot_band(int64_t now)
 {
     Rect area = content_area();
     Rect band = motion_.in_band(area, now, pane_stamp());
     if (!band.empty()) {
-        Canvas sc(scratch_);
+        Canvas sc(motion_.in());
         sc.set_clip(band);
         bool keep = retry_;
         retry_ = false;
@@ -1301,17 +1301,57 @@ void Hub::draw_motion(Canvas& c, int64_t now)
         motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
     }
+}
+
+void Hub::draw_motion(Canvas& c, int64_t now)
+{
+    pivot_band(now);
+    Rect area = content_area();
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
+    Rect rs[PivotMotion::kRows];
+    int n = pivot_rows(now, rs, PivotMotion::kRows);
+    motion_.compose(c, area, rs, n, now, pivot_ground());
+    c.set_clip(keep);
+}
+
+int Hub::pivot_rows(int64_t now, Rect* out, int cap) const
+{
+    int n = 0;
+    auto put = [&](Rect r) {
+        if (n < cap)
+            out[n++] = r;
+    };
+    Rect area = content_area();
     int shown = motion_.entering(now) ? pivot_ : from_pivot_;
     const ListView& pane = panes_[shown];
     if (pane.model() && pane.model()->count())
-        motion_.compose(c, area, tok::page_contentTop, pane.pitch(), pane.offset(), pane.first_drawn(),
-                        pane.last_visible(), now, PaneGround::page(ui_scheme()));
+        motion_.rows(area, tok::page_contentTop, pane.pitch(), pane.offset(), pane.first_drawn(), pane.last_visible(),
+                     put);
     else if (!line(shown).empty())
-        motion_.compose(c, area, tok::page_contentTop, pane.pitch(), 0, 0, 0, now, PaneGround::page(ui_scheme()));
-    c.set_clip(keep);
+        motion_.rows(area, tok::page_contentTop, pane.pitch(), 0, 0, 0, put);
+    return n;
 }
+
+Thumb Hub::pivot_tick(int64_t now)
+{
+    retry_ = false;
+    pivot_band(now);
+    thumb_ = thumb(now);
+    drawn_off_ = panes_[pivot_].offset();
+    drawn_at_ = now;
+    dirty_ = retry_ || motion_.active(now) || chrome_.moving(now);
+    return thumb_;
+}
+
+uint64_t Hub::pane_version() const
+{
+    const ListView& pane = panes_[pivot_];
+    uint64_t h = stamp_mix({pane_stamp(), (uint64_t)(int64_t)pane.focus_row(), (uint64_t)(uintptr_t)hits_.get(),
+                            (uint64_t)ready_, (uint64_t)scan_shown()});
+    return stamp_text(stamp_text(h, status_), line(pivot_));
+}
+
 
 Thumb Hub::thumb(int64_t now)
 {
@@ -1323,6 +1363,7 @@ Thumb Hub::thumb(int64_t now)
 
 void Hub::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
+    bool was = retry_;
     retry_ = false;
     c.set_clip(kScreen);
     page_ground(c, kScreen, ui_scheme());
@@ -1334,6 +1375,10 @@ void Hub::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covere
         draw_motion(c, now);
     else
         draw_content(c, now, hide_focus, covered);
+    if (twin_) {
+        retry_ = was;
+        return;
+    }
     thumb_ = thumb(now);
     draw_thumb(c, thumb_);
     drawn_off_ = panes_[pivot_].offset();

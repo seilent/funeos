@@ -616,12 +616,12 @@ void HistoryPage::set_pivot(int p)
     dirty_ = true;
 }
 
-void HistoryPage::draw_motion(Canvas& c, int64_t now)
+void HistoryPage::pivot_band(int64_t now)
 {
     Rect area = content_rect();
     Rect band = motion_.in_band(area, now, pane_stamp());
     if (!band.empty()) {
-        Canvas sc(scratch_);
+        Canvas sc(motion_.in());
         sc.set_clip(band);
         bool keep = retry_;
         retry_ = false;
@@ -632,16 +632,52 @@ void HistoryPage::draw_motion(Canvas& c, int64_t now)
         motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
     }
+}
+
+void HistoryPage::draw_motion(Canvas& c, int64_t now)
+{
+    pivot_band(now);
+    Rect area = content_rect();
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     page_ground(c, area, ui_scheme());
+    Rect rs[PivotMotion::kRows];
+    int n = pivot_rows(now, rs, PivotMotion::kRows);
+    motion_.compose(c, area, rs, n, now, pivot_ground());
+    c.set_clip(keep);
+}
+
+int HistoryPage::pivot_rows(int64_t now, Rect* out, int cap) const
+{
+    int n = 0;
+    auto put = [&](Rect r) {
+        if (n < cap)
+            out[n++] = r;
+    };
+    Rect area = content_rect();
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
     if (p.model() && p.model()->count())
-        motion_.compose(c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now,
-                        PaneGround::page(ui_scheme()));
+        motion_.rows(area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), put);
     else if (status_.empty() && ready_)
-        motion_.compose(c, area, p.top(), p.pitch(), 0, 0, 0, now, PaneGround::page(ui_scheme()));
-    c.set_clip(keep);
+        motion_.rows(area, p.top(), p.pitch(), 0, 0, 0, put);
+    return n;
+}
+
+Thumb HistoryPage::pivot_tick(int64_t now)
+{
+    retry_ = false;
+    pivot_band(now);
+    thumb_ = thumb(now);
+    drawn_off_ = pane().offset();
+    drawn_at_ = now;
+    dirty_ = retry_ || motion_.active(now) || chrome_.moving(now);
+    return thumb_;
+}
+
+uint64_t HistoryPage::pane_version() const
+{
+    uint64_t h = stamp_mix({pane_stamp(), (uint64_t)(int64_t)pane().focus_row(), (uint64_t)ready_});
+    return stamp_text(h, status_);
 }
 
 Rect HistoryPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
@@ -671,6 +707,7 @@ void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cov
 
 void HistoryPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
+    bool was = retry_;
     retry_ = false;
     c.set_clip(kScreen);
     page_ground(c, kScreen, ui_scheme());
@@ -684,6 +721,11 @@ void HistoryPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, boo
         draw_motion(c, now);
     else
         draw_content(c, now, hide_focus, covered);
+    if (twin_) {
+        retry_ = was;
+        c.set_clip(kScreen);
+        return;
+    }
     paint_thumb(c, now);
     c.set_clip(kScreen);
     drawn_off_ = pane().offset();

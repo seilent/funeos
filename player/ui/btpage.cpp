@@ -774,12 +774,12 @@ void BtPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
     drawn_secs_ = bt_seconds(m_, now);
 }
 
-void BtPage::draw_motion(Canvas& c, int64_t now)
+void BtPage::pivot_band(int64_t now)
 {
     Rect area = content_rect();
     Rect band = motion_.in_band(area, now, pane_stamp());
     if (!band.empty()) {
-        Canvas sc(scratch_);
+        Canvas sc(motion_.in());
         sc.set_clip(band);
         page_ground(sc, band, ui_scheme());
         bool keep = retry_;
@@ -791,12 +791,52 @@ void BtPage::draw_motion(Canvas& c, int64_t now)
         motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
     }
+}
+
+void BtPage::draw_motion(Canvas& c, int64_t now)
+{
+    pivot_band(now);
+    Rect area = content_rect();
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     page_ground(c, area, ui_scheme());
-    motion_.compose(c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now,
-                    PaneGround::page(ui_scheme()));
+    Rect rs[PivotMotion::kRows];
+    int n = pivot_rows(now, rs, PivotMotion::kRows);
+    motion_.compose(c, area, rs, n, now, pivot_ground());
     c.set_clip(keep);
+}
+
+int BtPage::pivot_rows(int64_t now, Rect* out, int cap) const
+{
+    (void)now;
+    if (cap < 1)
+        return 0;
+    out[0] = PivotMotion::row_rect(content_rect(), tok::page_contentTop, canvas_h() - tok::page_contentTop);
+    return 1;
+}
+
+Thumb BtPage::pivot_tick(int64_t now)
+{
+    retry_ = false;
+    pivot_band(now);
+    thumb_ = thumb(now);
+    drawn_off_ = list_offset();
+    drawn_at_ = now;
+    eq_.drawn();
+    dirty_ = retry_ || motion_.active(now) || chrome_.moving(now);
+    return thumb_;
+}
+
+bool BtPage::pane_live(int64_t now) const
+{
+    return (pivot_ != Eq && m_.window != BtWindow::None) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4) ||
+           (pivot_ == Settings && !settings_mix_.done(now));
+}
+
+uint64_t BtPage::pane_version() const
+{
+    return stamp_mix({pane_stamp(), (uint64_t)(int64_t)list_.focus_row(), (uint64_t)(int64_t)phone_focus_,
+                       (uint64_t)(int64_t)settings_focus_, (uint64_t)m_.window});
 }
 
 Thumb BtPage::thumb(int64_t now)
@@ -812,6 +852,7 @@ Thumb BtPage::thumb(int64_t now)
 
 void BtPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
+    bool was = retry_;
     retry_ = false;
     c.set_clip(kScreen);
     page_ground(c, kScreen, ui_scheme());
@@ -824,6 +865,11 @@ void BtPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         draw_motion(c, now);
     else
         draw_content(c, now, hide_focus);
+    if (twin_) {
+        retry_ = was;
+        c.set_clip(kScreen);
+        return;
+    }
     thumb_ = thumb(now);
     draw_thumb(c, thumb_);
     c.set_clip(kScreen);

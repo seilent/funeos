@@ -796,12 +796,12 @@ uint64_t SvcPage::pane_stamp() const
     return stamp_mix({p.gen(), (uint64_t)pivot_, (uint64_t)rows_[pivot_].count(), (uint64_t)p.offset(), tiles_.rev()});
 }
 
-void SvcPage::draw_motion(Canvas& c, int64_t now)
+void SvcPage::pivot_band(int64_t now)
 {
     Rect area = content_rect();
     Rect band = motion_.in_band(area, now, pane_stamp());
     if (!band.empty()) {
-        Canvas sc(scratch_);
+        Canvas sc(motion_.in());
         sc.set_clip(band);
         if (mode_ != Mode::Hub)
             sc.ground(band, tok::color_bg);
@@ -814,15 +814,47 @@ void SvcPage::draw_motion(Canvas& c, int64_t now)
         motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
     }
+}
+
+void SvcPage::draw_motion(Canvas& c, int64_t now)
+{
+    pivot_band(now);
+    Rect area = content_rect();
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     if (mode_ == Mode::Hub)
         page_ground(c, area, ui_scheme());
     else
         c.ground(area, tok::color_bg);
-    motion_.compose(c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now,
-                    mode_ == Mode::Hub ? PaneGround::page(ui_scheme()) : PaneGround::flat(tok::color_bg));
+    Rect rs[PivotMotion::kRows];
+    int n = pivot_rows(now, rs, PivotMotion::kRows);
+    motion_.compose(c, area, rs, n, now, pivot_ground());
     c.set_clip(keep);
+}
+
+int SvcPage::pivot_rows(int64_t now, Rect* out, int cap) const
+{
+    (void)now;
+    if (cap < 1)
+        return 0;
+    out[0] = PivotMotion::row_rect(content_rect(), tok::page_contentTop, canvas_h() - tok::page_contentTop);
+    return 1;
+}
+
+Thumb SvcPage::pivot_tick(int64_t now)
+{
+    retry_ = false;
+    pivot_band(now);
+    drawn_off_ = pane().offset();
+    drawn_at_ = now;
+    dirty_ = retry_ || motion_.active(now) || chrome_.moving(now);
+    return Thumb{};
+}
+
+uint64_t SvcPage::pane_version() const
+{
+    uint64_t h = stamp_mix({pane_stamp(), (uint64_t)(int64_t)pane().focus_row(), (uint64_t)ready_, (uint64_t)mode_});
+    return stamp_text(h, status_);
 }
 
 bool SvcPage::tracks(std::vector<SvcRow>& out, uint32_t& start) const
@@ -1125,6 +1157,7 @@ bool SvcPage::draw_name(Canvas& c, int dy)
 
 void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
+    bool was = retry_;
     retry_ = false;
     if (mode_ == Mode::Album) {
         c.set_clip(kScreen);
@@ -1174,6 +1207,11 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
         draw_motion(c, now);
     else
         draw_content(c, now, hide_focus, covered);
+    if (twin_) {
+        retry_ = was;
+        c.set_clip(kScreen);
+        return;
+    }
     drawn_off_ = pane().offset();
     c.set_clip(kScreen);
     drawn_at_ = now;

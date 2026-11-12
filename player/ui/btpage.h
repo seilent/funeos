@@ -53,6 +53,12 @@ public:
     void pivot_release(int64_t now);
     void pivot_drop() { land(); }
     uint64_t pane_stamp() const;
+    uint64_t pane_version() const;
+    bool pane_live(int64_t now) const;
+    int pivot_rows(int64_t now, Rect* out, int cap) const;
+    Thumb pivot_tick(int64_t now);
+    PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
+    void set_twin(bool on) { twin_ = on; }
     PivotMotion& pivot_motion() { return motion_; }
     void set_visible(bool v) { visible_ = v; }
     void set_jack_first(bool on, int64_t now);
@@ -200,6 +206,7 @@ private:
     int settings_rows() const { return m_.role == BtRole::Headphones ? 2 : 1; }
     Act settings_act(int row) const;
     void draw_motion(Canvas& c, int64_t now);
+    void pivot_band(int64_t now);
     void leave(int64_t now);
     Thumb thumb(int64_t now);
     bool text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
@@ -233,7 +240,7 @@ private:
     BtWindow shown_window_ = BtWindow::None;
     bool shown_switching_ = false, shown_down_ = false, rows_changed_ = true, visible_ = false;
     std::string shown_name_;
-    bool dirty_ = true, retry_ = false, jack_first_ = false;
+    bool dirty_ = true, retry_ = false, jack_first_ = false, twin_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;

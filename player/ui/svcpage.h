@@ -123,6 +123,18 @@ public:
     void pivot_release(int64_t now);
     void pivot_drop() { land(); }
     uint64_t pane_stamp() const;
+    uint64_t pane_version() const;
+    bool pane_live(int64_t now) const
+    {
+        (void)now;
+        return false;
+    }
+    int pivot_rows(int64_t now, Rect* out, int cap) const;
+    Thumb pivot_tick(int64_t now);
+    PaneGround pivot_ground() const
+    {
+        return mode_ == Mode::Hub ? PaneGround::page(ui_scheme()) : PaneGround::flat(tok::color_bg);
+    }
     PivotMotion& pivot_motion() { return motion_; }
     const SvcFeed& feed() const;
     const SvcRows& rows() const { return rows_[pivot_]; }
@@ -175,6 +187,7 @@ private:
     void draw_rings(Canvas& c, bool hide_focus);
     void draw_rows(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
+    void pivot_band(int64_t now);
     void leave(int64_t now);
 
     Mode mode_;

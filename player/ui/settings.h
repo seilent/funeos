@@ -201,6 +201,16 @@ public:
     void pivot_release(int64_t now);
     void pivot_drop() { land(); }
     uint64_t pane_stamp() const;
+    uint64_t pane_version() const { return pane_stamp(); }
+    bool pane_live(int64_t now) const
+    {
+        (void)now;
+        return false;
+    }
+    int pivot_rows(int64_t now, Rect* out, int cap) const;
+    Thumb pivot_tick(int64_t now);
+    PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
+    void set_twin(bool on) { twin_ = on; }
     PivotMotion& pivot_motion() { return motion_; }
     int pivot() const { return pivot_; }
     static int pivot_named(const std::string& name);
@@ -324,6 +334,7 @@ private:
     pos64 overflow() const;
     void show_pivot(int p, int64_t now);
     void draw_motion(Canvas& c, int64_t now);
+    void pivot_band(int64_t now);
     void leave(int64_t now);
     void begin_edit(int64_t now, Key k = Key::None);
     void end_edit(bool revert, int64_t now);
@@ -388,7 +399,7 @@ private:
     LitRow lit_;
     PressGlow glow_, back_glow_;
     bool key_glow_ = false;
-    bool dirty_ = true, retry_ = false;
+    bool dirty_ = true, retry_ = false, twin_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;

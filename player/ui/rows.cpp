@@ -448,6 +448,13 @@ void PivotMotion::set_period(int64_t ns) { g_pane_bands = bands_of(ns); }
 
 int PivotMotion::bands() { return g_pane_bands; }
 
+uint64_t stamp_text(uint64_t h, const std::string& s)
+{
+    for (char ch : s)
+        h = stamp_mix({h, (uint64_t)(unsigned char)ch});
+    return stamp_mix({h, (uint64_t)s.size()});
+}
+
 void PivotMotion::begin(int64_t now, int dir, fx from)
 {
     if (from == 0)
@@ -599,6 +606,15 @@ void PivotMotion::compose(Canvas& c, Rect area, pos64 top, const std::vector<fx>
     Pix g[kMaxDim];
     const Pix* gr = fill_ground(c, clip, ground, g);
     rows(clip, top, tops, heights, off, first, last, [&](Rect b) { blend_row(c, b, now, gr); });
+}
+
+void PivotMotion::compose(Canvas& c, Rect area, const Rect* rows, int n, int64_t now, PaneGround ground) const
+{
+    Rect clip = area.intersect(c.clip());
+    Pix g[kMaxDim];
+    const Pix* gr = fill_ground(c, clip, ground, g);
+    for (int i = 0; i < n; i++)
+        blend_row(c, rows[i].intersect(clip), now, gr);
 }
 
 const Pix* PivotMotion::fill_ground(const Canvas& c, Rect clip, PaneGround ground, Pix* g) const

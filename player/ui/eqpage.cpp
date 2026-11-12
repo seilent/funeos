@@ -138,12 +138,12 @@ void EqPage::cancel_touch()
         q.cancel_touch();
 }
 
-void EqPage::draw_motion(Canvas& c, int64_t now)
+void EqPage::pivot_band(int64_t now)
 {
     Rect area = content_rect();
     Rect band = motion_.in_band(area, now, pane_stamp());
     if (!band.empty()) {
-        Canvas sc(scratch_);
+        Canvas sc(motion_.in());
         sc.set_clip(band);
         page_ground(sc, band, ui_scheme());
         uint32_t owed = fonts_.owed_epoch();
@@ -153,14 +153,50 @@ void EqPage::draw_motion(Canvas& c, int64_t now)
         motion_.band_done(band, area, ok && fonts_.owed_epoch() == owed);
         retry_ = retry_ || !ok;
     }
+}
+
+void EqPage::draw_motion(Canvas& c, int64_t now)
+{
+    pivot_band(now);
+    Rect area = content_rect();
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     page_ground(c, area, ui_scheme());
+    Rect rs[PivotMotion::kRows];
+    int n = pivot_rows(now, rs, PivotMotion::kRows);
+    motion_.compose(c, area, rs, n, now, pivot_ground());
+    c.set_clip(keep);
+}
+
+int EqPage::pivot_rows(int64_t now, Rect* out, int cap) const
+{
+    int n = 0;
+    auto put = [&](Rect r) {
+        if (n < cap)
+            out[n++] = r;
+    };
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_].list();
     if (p.model() && p.model()->count())
-        motion_.compose(c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now,
-                        PaneGround::page(ui_scheme()));
-    c.set_clip(keep);
+        motion_.rows(content_rect(), p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), put);
+    return n;
+}
+
+Thumb EqPage::pivot_tick(int64_t now)
+{
+    retry_ = false;
+    pivot_band(now);
+    thumb_ = thumb(now);
+    drawn_off_ = pane().offset();
+    drawn_at_ = now;
+    for (EqPane& q : panes_)
+        q.drawn();
+    dirty_ = retry_ || motion_.active(now) || chrome().moving(now);
+    return thumb_;
+}
+
+uint64_t EqPage::pane_version() const
+{
+    return stamp_mix({pane_stamp(), (uint64_t)(int64_t)pane().focus_row(), (uint64_t)stage_});
 }
 
 Thumb EqPage::thumb(int64_t now)
@@ -173,6 +209,7 @@ Thumb EqPage::thumb(int64_t now)
 
 void EqPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
+    bool was = retry_;
     retry_ = false;
     c.set_clip(kScreen);
     page_ground(c, kScreen, ui_scheme());
@@ -185,6 +222,11 @@ void EqPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         draw_motion(c, now);
     else if (!eq_pane().draw_content(c, now, hide_focus))
         retry_ = true;
+    if (twin_) {
+        retry_ = was;
+        c.set_clip(kScreen);
+        return;
+    }
     thumb_ = thumb(now);
     draw_thumb(c, thumb_);
     c.set_clip(kScreen);

@@ -1924,12 +1924,12 @@ Thumb SettingsPage::thumb(int64_t now)
     return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
 }
 
-void SettingsPage::draw_motion(Canvas& c, int64_t now)
+void SettingsPage::pivot_band(int64_t now)
 {
     Rect area = content_rect();
     Rect band = motion_.in_band(area, now, pane_stamp());
     if (!band.empty()) {
-        Canvas sc(scratch_);
+        Canvas sc(motion_.in());
         sc.set_clip(band);
         bool keep = retry_;
         retry_ = false;
@@ -1942,9 +1942,28 @@ void SettingsPage::draw_motion(Canvas& c, int64_t now)
         motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
     }
+}
+
+void SettingsPage::draw_motion(Canvas& c, int64_t now)
+{
+    pivot_band(now);
+    Rect area = content_rect();
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     page_ground(c, area, ui_scheme());
+    Rect rs[PivotMotion::kRows];
+    int n = pivot_rows(now, rs, PivotMotion::kRows);
+    motion_.compose(c, area, rs, n, now, pivot_ground());
+    c.set_clip(keep);
+}
+
+int SettingsPage::pivot_rows(int64_t now, Rect* out, int cap) const
+{
+    int k = 0;
+    auto put = [&](Rect r) {
+        if (k < cap)
+            out[k++] = r;
+    };
     bool in = motion_.entering(now);
     pos64 off = in ? scroll_.pos() : from_off_;
     const std::vector<fx>& tops = in ? in_tops_ : from_tops_;
@@ -1955,14 +1974,25 @@ void SettingsPage::draw_motion(Canvas& c, int64_t now)
     while (last > first && (pos64)tops[(size_t)last] >= off + view())
         last--;
     if (first < n)
-        motion_.compose(c, area, tok::page_contentTop, tops, heights, off, first, last, now,
-                        PaneGround::page(ui_scheme()));
-    c.set_clip(keep);
+        motion_.rows(content_rect(), tok::page_contentTop, tops, heights, off, first, last, put);
+    return k;
+}
+
+Thumb SettingsPage::pivot_tick(int64_t now)
+{
+    retry_ = false;
+    pivot_band(now);
+    thumb_ = thumb(now);
+    drawn_off_ = scroll_.pos();
+    drawn_at_ = now;
+    dirty_ = retry_ || motion_.active(now) || chrome_.moving(now);
+    return thumb_;
 }
 
 void SettingsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
 {
     (void)hide_focus;
+    bool was = retry_;
     retry_ = false;
     c.set_clip(kScreen);
     page_ground(c, kScreen, ui_scheme());
@@ -1974,6 +2004,11 @@ void SettingsPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
         draw_motion(c, now);
     else
         draw_content(c, now);
+    if (twin_) {
+        retry_ = was;
+        c.set_clip(kScreen);
+        return;
+    }
     thumb_ = thumb(now);
     draw_thumb(c, thumb_);
     drawn_off_ = scroll_.pos();

@@ -49,6 +49,16 @@ public:
     void pivot_release(int64_t now);
     void pivot_drop() { land(); }
     uint64_t pane_stamp() const;
+    uint64_t pane_version() const;
+    bool pane_live(int64_t now) const
+    {
+        (void)now;
+        return scanning_;
+    }
+    int pivot_rows(int64_t now, Rect* out, int cap) const;
+    Thumb pivot_tick(int64_t now);
+    PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
+    void set_twin(bool on) { twin_ = on; }
     PivotMotion& pivot_motion() { return motion_; }
     Act event(const Event& e, int64_t now);
     Act back_key() { return Act::Back; }
@@ -117,6 +127,7 @@ private:
     Act row_action(int row);
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
+    void pivot_band(int64_t now);
     void leave(int64_t now);
     Thumb thumb(int64_t now);
     Rect content_rect() const;
@@ -137,7 +148,7 @@ private:
     KbTarget kb_ = KbTarget::WifiPassword;
     std::string ssid_, typed_, typed_for_;
     bool hidden_ = false, scanned_ = false, scanning_ = false;
-    bool dirty_ = true, retry_ = false;
+    bool dirty_ = true, retry_ = false, twin_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;

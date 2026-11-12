@@ -407,12 +407,12 @@ void ArtistPage::land()
     dirty_ = true;
 }
 
-void ArtistPage::draw_motion(Canvas& c, int64_t now)
+void ArtistPage::pivot_band(int64_t now)
 {
     Rect area = content_rect();
     Rect band = motion_.in_band(area, now, pane_stamp());
     if (!band.empty()) {
-        Canvas sc(scratch_);
+        Canvas sc(motion_.in());
         sc.set_clip(band);
         sc.fill(band, tok::color_bg);
         bool keep = retry_;
@@ -424,14 +424,50 @@ void ArtistPage::draw_motion(Canvas& c, int64_t now)
         motion_.band_done(band, area, !retry_ && fonts_.owed_epoch() == owed);
         retry_ = keep || retry_;
     }
+}
+
+void ArtistPage::draw_motion(Canvas& c, int64_t now)
+{
+    pivot_band(now);
+    Rect area = content_rect();
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     c.fill(area, tok::color_bg);
+    Rect rs[PivotMotion::kRows];
+    int n = pivot_rows(now, rs, PivotMotion::kRows);
+    motion_.compose(c, area, rs, n, now, pivot_ground());
+    c.set_clip(keep);
+}
+
+int ArtistPage::pivot_rows(int64_t now, Rect* out, int cap) const
+{
+    int n = 0;
+    auto put = [&](Rect r) {
+        if (n < cap)
+            out[n++] = r;
+    };
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
     if (p.model() && p.model()->count())
-        motion_.compose(c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now,
-                        PaneGround::flat(tok::color_bg));
-    c.set_clip(keep);
+        motion_.rows(content_rect(), p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), put);
+    return n;
+}
+
+Thumb ArtistPage::pivot_tick(int64_t now)
+{
+    retry_ = false;
+    pivot_band(now);
+    thumb_ = thumb(now);
+    drawn_off_ = pane().offset();
+    drawn_at_ = now;
+    dirty_ = retry_ || motion_.active(now) || chrome_.moving(now);
+    return thumb_;
+}
+
+uint64_t ArtistPage::pane_version() const
+{
+    uint64_t h =
+        stamp_mix({pane_stamp(), (uint64_t)(int64_t)pane().focus_row(), (uint64_t)on_rings_, (uint64_t)ready_});
+    return stamp_text(h, status_);
 }
 
 void ArtistPage::set_pivot(int p)
@@ -505,7 +541,7 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cove
     if (n == 0)
         return;
     bool focus_shown = !on_rings_ && !hide_focus;
-    bool track = pivot_ == 0 && !tiles_.muted();
+    bool track = pivot_ == 0 && !tiles_.muted() && !twin_;
     if (track && p.offset() != rows_off_)
         rows_up_ = p.offset() < rows_off_;
     if (track)
@@ -538,6 +574,7 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cove
 
 void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
+    bool was = retry_;
     retry_ = false;
     c.set_clip(kScreen);
     c.ground(kScreen, tok::color_bg);
@@ -560,6 +597,11 @@ void ArtistPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool
         draw_motion(c, now);
     else
         draw_content(c, now, hide_focus, covered);
+    if (twin_) {
+        retry_ = was;
+        c.set_clip(kScreen);
+        return;
+    }
     paint_thumb(c, now);
     c.set_clip(kScreen);
     drawn_off_ = pane().offset();

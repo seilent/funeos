@@ -154,6 +154,16 @@ public:
     void pivot_release(int64_t now);
     void pivot_drop() { land(); }
     uint64_t pane_stamp() const;
+    uint64_t pane_version() const;
+    bool pane_live(int64_t now) const
+    {
+        (void)now;
+        return scan_shown();
+    }
+    int pivot_rows(int64_t now, Rect* out, int cap) const;
+    Thumb pivot_tick(int64_t now);
+    PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
+    void set_twin(bool on) { twin_ = on; }
     PivotMotion& pivot_motion() { return motion_; }
     void to_top(int64_t now);
     void land();
@@ -293,6 +303,7 @@ public:
 private:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered);
     void draw_motion(Canvas& c, int64_t now);
+    void pivot_band(int64_t now);
     void leave(int64_t now);
     Thumb thumb(int64_t now);
     void draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& rank, fx press);
@@ -352,7 +363,7 @@ private:
     bool dirty_ = true, retry_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0, grid_off_ = 0;
-    bool grid_up_ = false, bottom_said_ = false;
+    bool grid_up_ = false, bottom_said_ = false, twin_ = false;
     bool touch_content_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
 };

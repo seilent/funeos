@@ -142,6 +142,7 @@ private:
 };
 
 uint64_t stamp_mix(std::initializer_list<uint64_t> parts);
+uint64_t stamp_text(uint64_t h, const std::string& s);
 
 struct PaneExtent;
 
@@ -157,6 +158,8 @@ struct PaneGround {
 
 class PivotMotion {
 public:
+    static constexpr int kRows = 64;
+
     void set_panes(Surface in, Surface out)
     {
         in_ = home_in_ = in;
@@ -216,6 +219,7 @@ public:
                  PaneGround ground = {}) const;
     void compose(Canvas& c, Rect area, pos64 top, const std::vector<fx>& tops, const std::vector<fx>& heights,
                  pos64 off, int first, int last, int64_t now, PaneGround ground = {}) const;
+    void compose(Canvas& c, Rect area, const Rect* rows, int n, int64_t now, PaneGround ground = {}) const;
     static Rect row_rect(Rect clip, pos64 y, fx h);
     template <class Fn> void rows(Rect area, pos64 top, fx pitch, pos64 off, int first, int last, Fn&& fn) const
     {

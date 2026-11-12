@@ -184,6 +184,15 @@ public:
     void pivot_release(int64_t now);
     void pivot_drop() { land(); }
     uint64_t pane_stamp() const;
+    uint64_t pane_version() const;
+    bool pane_live(int64_t now) const
+    {
+        (void)now;
+        return false;
+    }
+    int pivot_rows(int64_t now, Rect* out, int cap) const;
+    Thumb pivot_tick(int64_t now);
+    PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     PivotMotion& pivot_motion() { return motion_; }
     bool row_target(Kind& k, uint32_t& index) const;
     bool svc_target(uint64_t& id) const;
@@ -205,6 +214,7 @@ protected:
 private:
     void load(const Marks* m, const std::vector<uint32_t>& newest, const SvcRecent& svc);
     void draw_motion(Canvas& c, int64_t now);
+    void pivot_band(int64_t now);
     void leave(int64_t now);
 
     Chrome chrome_;

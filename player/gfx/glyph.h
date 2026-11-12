@@ -32,6 +32,13 @@ void dilate_coverage(const Coverage& src, int r, Coverage& out);
 void scale_coverage(const Coverage& src, int px, Coverage& out);
 void expand_coverage(const Coverage& src, int w, int h, Coverage& out);
 
+struct BoxDiv {
+    uint32_t m = 0;
+    int s = 0;
+};
+BoxDiv box_div(int n);
+uint32_t box_div_passes();
+
 struct Icon {
     const char* glyph = nullptr;
     int px = 0, stroke = 0;

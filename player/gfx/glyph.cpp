@@ -1,6 +1,7 @@
 #include "glyph.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -15,6 +16,9 @@ constexpr int kStroke = 4;
 constexpr int kSub = 4;
 constexpr int kQ = 16;
 constexpr double kMiterLimit = 2.0;
+constexpr int kBoxDivMax = 31;
+
+std::atomic<uint32_t> div_passes{0};
 
 const GlyphPath kGlyphs[] = {
     {"back", false, "M 28 16 L 5 16 M 14 7 L 5 16 L 14 25"},
@@ -470,6 +474,18 @@ void arc_coverage(int px, int stroke_px, int start_deg, int sweep_deg, Coverage&
         }
 }
 
+BoxDiv box_div(int n)
+{
+    if (n < 1 || n > kBoxDivMax)
+        return {};
+    int s = 13;
+    while ((1 << (s - 13)) < n)
+        s++;
+    return {(uint32_t)(((1u << s) + (uint32_t)n - 1) / (uint32_t)n), s};
+}
+
+uint32_t box_div_passes() { return div_passes.load(std::memory_order_relaxed); }
+
 void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole, int reach)
 {
     int w = src.w + 2 * grow, h = src.h + 2 * grow;
@@ -483,7 +499,7 @@ void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole, int r
         for (int x = 0; x < src.w; x++)
             a[(size_t)(y + grow) * w + x + grow] = src.rot[src.index(x, y)];
     auto pass = [&](const std::vector<uint8_t>& in, std::vector<uint8_t>& to, int r, int len, int lines, size_t step,
-                    size_t line) {
+                    size_t line, auto quot) {
         int n = 2 * r + 1;
         for (int l = 0; l < lines; l++) {
             const uint8_t* sp = in.data() + (size_t)l * line;
@@ -496,7 +512,7 @@ void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole, int r
                     sum += sp[(size_t)(i + r) * step];
                 if (i - r - 1 >= 0)
                     sum -= sp[(size_t)(i - r - 1) * step];
-                dp[(size_t)i * step] = (uint8_t)((sum + n / 2) / n);
+                dp[(size_t)i * step] = (uint8_t)quot((uint32_t)(sum + n / 2));
             }
         }
     };
@@ -504,8 +520,18 @@ void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole, int r
         int r = reach > 0 ? (reach + 2 - k) / 3 : std::max(1, grow / 3);
         if (r <= 0)
             continue;
-        pass(a, b, r, w, h, 1, (size_t)w);
-        pass(b, a, r, h, w, (size_t)w, 1);
+        int n = 2 * r + 1;
+        BoxDiv q = box_div(n);
+        auto both = [&](auto quot) {
+            pass(a, b, r, w, h, 1, (size_t)w, quot);
+            pass(b, a, r, h, w, (size_t)w, 1, quot);
+        };
+        if (q.m) {
+            both([q](uint32_t v) { return v * q.m >> q.s; });
+            div_passes.fetch_add(2, std::memory_order_relaxed);
+        } else {
+            both([n](uint32_t v) { return v / (uint32_t)n; });
+        }
     }
     int64_t cut = (int64_t)4 * hole * hole;
     for (int y = 0; y < h; y++)
@@ -520,25 +546,59 @@ void dilate_coverage(const Coverage& src, int r, Coverage& out)
     out = src;
     if (src.w <= 0 || src.h <= 0 || r <= 0)
         return;
-    int w = src.w, h = src.h;
-    std::vector<uint8_t> a((size_t)w * h), b((size_t)w * h);
+    int w = src.w, h = src.h, k = 2 * r + 1, lw = w + 2 * r, lh = h + 2 * r;
+    std::vector<uint8_t> a((size_t)w * h), b((size_t)w * h), line((size_t)lw, 0);
+    uint8_t* p = line.data();
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++)
             a[(size_t)y * w + x] = src.rot[src.index(x, y)];
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
+    for (int y = 0; y < h; y++) {
+        uint8_t* d = &b[(size_t)y * w];
+        std::copy_n(&a[(size_t)y * w], w, p + r);
+        for (int b0 = (w - 1) / k * k; b0 >= 0; b0 -= k) {
             uint8_t m = 0;
-            for (int i = std::max(0, x - r); i <= std::min(w - 1, x + r); i++)
-                m = std::max(m, a[(size_t)y * w + i]);
-            b[(size_t)y * w + x] = m;
+            for (int j = std::min(lw, b0 + k) - 1; j >= b0; j--) {
+                m = std::max(m, p[j]);
+                if (j < w)
+                    d[j] = m;
+            }
         }
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
+        for (int b0 = 0; b0 < lw; b0 += k) {
             uint8_t m = 0;
-            for (int i = std::max(0, y - r); i <= std::min(h - 1, y + r); i++)
-                m = std::max(m, b[(size_t)i * w + x]);
-            store(out, x, y, m);
+            for (int j = b0; j < std::min(lw, b0 + k); j++) {
+                m = std::max(m, p[j]);
+                if (j >= 2 * r)
+                    d[j - 2 * r] = std::max(d[j - 2 * r], m);
+            }
         }
+    }
+    auto take = [&](int j) {
+        int y = j - r;
+        if (y < 0 || y >= h)
+            return;
+        const uint8_t* s = &b[(size_t)y * w];
+        for (int x = 0; x < w; x++)
+            p[x] = std::max(p[x], s[x]);
+    };
+    for (int b0 = (h - 1) / k * k; b0 >= 0; b0 -= k) {
+        std::fill_n(p, w, 0);
+        for (int j = std::min(lh, b0 + k) - 1; j >= b0; j--) {
+            take(j);
+            if (j < h)
+                std::copy_n(p, w, &a[(size_t)j * w]);
+        }
+    }
+    for (int b0 = 0; b0 < lh; b0 += k) {
+        std::fill_n(p, w, 0);
+        for (int j = b0; j < std::min(lh, b0 + k); j++) {
+            take(j);
+            if (j < 2 * r)
+                continue;
+            const uint8_t* s = &a[(size_t)(j - 2 * r) * w];
+            for (int x = 0; x < w; x++)
+                store(out, x, j - 2 * r, std::max(s[x], p[x]));
+        }
+    }
 }
 
 void scale_coverage(const Coverage& src, int px, Coverage& out)

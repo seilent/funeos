@@ -57,7 +57,7 @@ struct EyeRun {
 EyeRun eye_run(int h, fx step, int eye)
 {
     EyeRun r;
-    int64_t e = (int64_t)eye << kFxBits;
+    int64_t e = ((int64_t)eye << kFxBits) + std::max<fx>(step, 0) / 2;
     if (step <= 0) {
         if (step == 0 && eye >= 0 && eye < h) {
             r.n = h;

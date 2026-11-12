@@ -58,7 +58,8 @@ void rect_matrix(const double* gm, Rect r, float* m)
 
 void kernel_picks(double* fw, bool swivel)
 {
-    double to[9] = {1, 0, 0.5, 0, 1, 0.5, 0, 0, 1}, from[9] = {1, 0, -0.5, 0, 1, swivel ? -0.5 : 0, 0, 0, 1}, t[9];
+    double row = swivel ? 0.5 : 0;
+    double to[9] = {1, 0, 0.5, 0, 1, row, 0, 0, 1}, from[9] = {1, 0, -0.5, 0, 1, -row, 0, 0, 1}, t[9];
     mat3_mul(to, fw, t);
     mat3_mul(t, from, fw);
 }

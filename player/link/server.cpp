@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <fcntl.h>
 #include <sys/epoll.h>
 #include <time.h>
 #include <unistd.h>
@@ -9,7 +11,9 @@
 #include "../board/board.h"
 #include "../core/clock.h"
 #include "../core/log.h"
+#include "../core/rand.h"
 #include "../lib/art.h"
+#include "../lib/util.h"
 #include "../ui/app.h"
 #include "library.h"
 
@@ -365,6 +369,7 @@ void LinkServer::poll(int64_t now)
         card_at_ = now;
         art_->card_stat();
     }
+    del_poll(now);
     for (auto& p : peers_) {
         if (p->s->closed())
             continue;
@@ -1079,23 +1084,28 @@ bool list_view(uint8_t view)
 bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
 {
     namespace m = proto::msg;
-    const char* name = c.type == m::LIB_GET ? "LIB_GET"
-                       : c.type == m::PLAY  ? "PLAY"
-                       : c.type == m::QUEUE_OP ? "QUEUE_OP"
-                       : c.type == m::ACTION   ? "ACTION"
-                                               : nullptr;
+    const char* name = c.type == m::LIB_GET      ? "LIB_GET"
+                       : c.type == m::PLAY       ? "PLAY"
+                       : c.type == m::QUEUE_OP   ? "QUEUE_OP"
+                       : c.type == m::ACTION     ? "ACTION"
+                       : c.type == m::LIB_DELETE ? "LIB_DELETE"
+                                                 : nullptr;
     if (!name)
         return false;
     uint64_t qcmd = c.body.u("cmd", 255);
-    bool card_cmd = c.type == m::PLAY || c.type == m::ACTION ||
+    bool card_cmd = c.type == m::PLAY || c.type == m::ACTION || c.type == m::LIB_DELETE ||
                     (c.type == m::QUEUE_OP && qcmd != proto::val::QUEUE_CMD::page);
     LinkResult r;
     if (p.refused)
         r = LinkResult(proto::err::refused);
+    else if (c.type == m::LIB_DELETE && del_wait_)
+        r = LinkResult(proto::err::busy, "delete waiting");
     else if (card_cmd && card_cause())
         r = LinkResult(proto::err::busy, kCardUnavailable);
     else if (c.type == m::LIB_GET)
         r = LinkResult(lib_get(p, c, now));
+    else if (c.type == m::LIB_DELETE)
+        r = lib_delete(p, c);
     else if (c.type == m::PLAY)
         r = play(c, now);
     else if (c.type == m::QUEUE_OP && c.body.u("cmd", 255) == proto::val::QUEUE_CMD::page)
@@ -1252,6 +1262,15 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     LinkRow row;
     uint32_t at = (uint32_t)offset;
     bool artists = track_artist(p);
+    bool del = lib_delete_bit(p) && lib.album_span && lib.album_deletable;
+    if (del) {
+        std::vector<uint32_t> albums;
+        for (uint32_t i = at; i < end; i++)
+            if (v.album_at(i) != kNone)
+                albums.push_back(v.album_at(i));
+        if (!albums.empty())
+            lib.album_span(albums);
+    }
     bool ok = pages(p, proto::msg::LIB, head, tags, at, end, v.total(), [&](uint32_t i, LinkWriter& w) {
         v.row(i, row);
         w.str(r::name, row.name).u32(r::count, row.count);
@@ -1264,6 +1283,8 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
             w.str(r::artist, row.artist);
         else if (artists && !row.track_artist.empty())
             w.str(r::artist, row.track_artist);
+        if (del && v.album_at(i) != kNone && !lib.album_deletable(v.album_at(i)))
+            w.flag(r::noDelete, true);
     }, now);
     log_info("funeos: companion LIB view %u parent '%s' rows %u to %u of %u\n", view, parent.c_str(),
              (unsigned)offset, at, v.total());
@@ -1275,6 +1296,75 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     w.u32(proto::tag::LIB_GET_reply::next, at);
     p.s->reply(c, w, now);
     return kReplied;
+}
+
+LinkResult LinkServer::lib_delete(Peer& p, LinkCommand& c)
+{
+    bool track = c.body.has("track"), album = c.body.has("album");
+    if (!c.body.has("snapRev") || !c.body.has("bootId") || track == album || (album && !c.body.has("count")))
+        return LinkResult(proto::err::badValue);
+    if (c.body.u("bootId") != hello_.boot_id)
+        return LinkResult(proto::err::staleRev, "library changed");
+    LinkLib lib = app_.link_lib();
+    if (!lib.snap)
+        return LinkResult(proto::err::noLibrary);
+    if (c.body.u("snapRev") != snap_rev())
+        return LinkResult(proto::err::staleRev, "library changed");
+    const Snapshot& s = *lib.snap;
+    uint64_t id = c.body.u(album ? "album" : "track");
+    uint32_t index = kNone;
+    if (album) {
+        for (uint32_t a = 0; a < s.albums() && index == kNone; a++)
+            if (s.album(a).count && s.track(s.album_track(s.album(a).first)).id == id)
+                index = a;
+    } else {
+        index = link_tracks(s, {id})[0];
+    }
+    if (index == kNone)
+        return LinkResult(proto::err::notFound);
+    uint64_t token = 0;
+    switch (app_.link_delete(lib.snap, album, index, (uint32_t)c.body.u("count"), token)) {
+    case DelWhy::Ok:
+        break;
+    case DelWhy::Changed:
+        return LinkResult(proto::err::staleRev, "library changed");
+    case DelWhy::Card:
+        return LinkResult(proto::err::busy, kCardUnavailable);
+    case DelWhy::ReadOnly:
+        return LinkResult(proto::err::readOnly, "card is read only");
+    case DelWhy::Missing:
+        return LinkResult(proto::err::notFound);
+    case DelWhy::Count:
+        return LinkResult(proto::err::staleRev, "count changed");
+    case DelWhy::Cue:
+        return LinkResult(proto::err::refused, "part of a cue image");
+    case DelWhy::Path:
+        return LinkResult(proto::err::refused);
+    }
+    del_.gen = p.gen;
+    del_.token = token;
+    del_.c = c;
+    del_.c.body = LinkBody();
+    del_wait_ = true;
+    c.deferred = true;
+    return LinkResult(kReplied);
+}
+
+void LinkServer::del_poll(int64_t now)
+{
+    uint32_t done = 0, failed = 0;
+    if (!del_wait_ || !app_.link_delete_done(del_.token, done, failed))
+        return;
+    Peer* p = peer(del_.gen);
+    log_info("funeos: companion LIB_DELETE seq %u, %u deleted, %u failed%s\n", del_.c.seq, done, failed,
+             p && p->s->open() ? "" : ", session gone");
+    if (p && p->s->open()) {
+        LinkWriter w;
+        w.u32(proto::tag::LIB_DELETE_reply::deleted, done).u32(proto::tag::LIB_DELETE_reply::failed, failed);
+        p->s->reply(del_.c, w, now);
+    }
+    del_ = DelWait();
+    del_wait_ = false;
 }
 
 LinkResult LinkServer::play(const LinkCommand& c, int64_t now)
@@ -1444,7 +1534,7 @@ uint64_t link_features(bool art)
                  1ull << f::eqPresets | 1ull << f::stateClock | 1ull << f::eqSlots | 1ull << f::eqGraphic |
                  1ull << f::search | 1ull << f::receiver | 1ull << f::playLog | 1ull << f::genres |
                  1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows | 1ull << f::trackArtist |
-                 1ull << f::libNext;
+                 1ull << f::libNext | 1ull << f::libDelete;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig |
@@ -1452,6 +1542,39 @@ uint64_t link_features(bool art)
     if (board::kUpdateKind == board::UpdateKind::None)
         m &= ~(1ull << f::update | 1ull << f::updSig);
     return m;
+}
+
+uint64_t link_boot_id(const std::string& counter, const std::function<bool(uint64_t&)>& random,
+                      const std::string& kernel, const std::function<int64_t(clockid_t)>& clock)
+{
+    std::vector<uint8_t> raw;
+    unsigned long long n = 0;
+    if (read_file(counter, raw, 32))
+        n = strtoull(std::string(raw.begin(), raw.end()).c_str(), nullptr, 10);
+    std::string next = std::to_string(n + 1) + "\n";
+    write_atomic(counter, next.data(), next.size());
+    uint64_t v = 0;
+    if (!random(v)) {
+        char boot[64] = {};
+        int fd = ::open(kernel.c_str(), O_RDONLY | O_CLOEXEC);
+        if (fd >= 0) {
+            ssize_t got = ::read(fd, boot, sizeof boot - 1);
+            (void)got;
+            ::close(fd);
+        }
+        auto ns = [&](clockid_t id) {
+            if (clock)
+                return clock(id);
+            timespec ts{};
+            clock_gettime(id, &ts);
+            return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
+        };
+        char mix[96];
+        snprintf(mix, sizeof mix, "%lld %lld %d %llu ", (long long)ns(CLOCK_REALTIME), (long long)ns(CLOCK_BOOTTIME),
+                 (int)getpid(), n);
+        v = hash64(std::string(mix) + boot);
+    }
+    return v ? v : 1;
 }
 
 LinkTime link_time()

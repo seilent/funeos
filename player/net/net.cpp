@@ -12,13 +12,13 @@
 #include <pthread.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
-#include <sys/random.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "../core/log.h"
+#include "../core/rand.h"
 #include "../lib/util.h"
 #include "dns.h"
 #include "tls.h"
@@ -32,20 +32,6 @@ constexpr uint64_t kTagWake = 1, kTagConn = 2, kTagDns = 3, kTagSntp = 4;
 constexpr size_t kReadBytes = 16384;
 
 uint64_t tag(uint64_t type, uint64_t id) { return type << 56 | id; }
-
-uint64_t rnd64()
-{
-    uint64_t v = 0;
-    if (getrandom(&v, sizeof v, GRND_NONBLOCK) == (ssize_t)sizeof v)
-        return v;
-    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        ssize_t n = read(fd, &v, sizeof v);
-        (void)n;
-        close(fd);
-    }
-    return v;
-}
 
 void kick(int fd)
 {

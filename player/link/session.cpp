@@ -599,6 +599,8 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
             r.flag(si::pkce, s.pkce);
             w.rec(t::service, r);
         }
+    if (((hello_.features >> proto::feature::libDelete) & 1) && app_bit(proto::feature::libDelete))
+        w.u64(t::bootId, hello_.boot_id);
     send(c.type, proto::flagReply, c.seq, w.data(), now);
     open_ = true;
     if (handler_ && fd_ >= 0)

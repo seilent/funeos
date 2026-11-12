@@ -320,6 +320,22 @@ void LinkView::group_row(const std::string& name, const std::string& key, const 
         }
 }
 
+uint32_t LinkView::album_at(uint32_t i) const
+{
+    if (!s_ || i >= total_)
+        return kNone;
+    switch (view_) {
+    case v::albums:
+        return s_->album_order(i);
+    case v::artistAlbums:
+        return albums_[i];
+    case v::searchAlbums:
+        return hits_->albums[i];
+    default:
+        return kNone;
+    }
+}
+
 void LinkView::row(uint32_t i, LinkRow& out) const
 {
     out = LinkRow();

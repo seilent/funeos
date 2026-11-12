@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <ctime>
 #include <functional>
 #include <map>
 #include <memory>
@@ -8,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/rand.h"
 #include "../lib/art.h"
 #include "phonelist.h"
 #include "session.h"
@@ -253,6 +255,10 @@ private:
     {
         return feature(proto::feature::libNext) && p.s->app_bit(proto::feature::libNext);
     }
+    bool lib_delete_bit(const Peer& p) const
+    {
+        return feature(proto::feature::libDelete) && p.s->app_bit(proto::feature::libDelete);
+    }
     bool old_peer() const;
     int eq_out(const Peer& p, const LinkBody& b) const;
     int eq_slots(const Peer& p) const;
@@ -264,6 +270,8 @@ private:
     bool library(Peer& p, LinkCommand& c, int64_t now);
     bool play_log(Peer& p, LinkCommand& c, int64_t now);
     uint8_t lib_get(Peer& p, const LinkCommand& c, int64_t now);
+    LinkResult lib_delete(Peer& p, LinkCommand& c);
+    void del_poll(int64_t now);
     LinkResult play(const LinkCommand& c, int64_t now);
     uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin);
     LinkResult queue_add(Peer& p, const LinkCommand& c, int64_t now);
@@ -271,6 +279,11 @@ private:
     bool pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at, uint32_t end,
                uint32_t total, const std::function<void(uint32_t, LinkWriter&)>& rec, int64_t now);
 
+    struct DelWait {
+        uint32_t gen = 0;
+        uint64_t token = 0;
+        LinkCommand c;
+    };
     struct Pending {
         uint32_t id = 0, gen = 0, offset = 0, count = 0, have = 0, rev = 0;
         bool has_have = false;
@@ -381,11 +394,16 @@ private:
     std::string pkce_id_;
     uint32_t pkce_seq_ = 0;
     std::vector<uint32_t> svc_touched_;
+    DelWait del_;
+    bool del_wait_ = false;
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);
 uint64_t link_features(bool art);
 void link_play_entry_rec(const PlayEntry& e, LinkWriter& w);
 LinkTime link_time();
+uint64_t link_boot_id(const std::string& counter, const std::function<bool(uint64_t&)>& random = rand64,
+                      const std::string& kernel = "/proc/sys/kernel/random/boot_id",
+                      const std::function<int64_t(clockid_t)>& clock = {});
 
 }

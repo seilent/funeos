@@ -619,6 +619,180 @@ std::string set_need(const std::string& set, int targets, GlConfig& c)
     return "";
 }
 
+int probe_case(const GlConfig& c, int dfd, bool linear, const int (&len)[2])
+{
+    constexpr int kPer = 60;
+    const char* name = linear ? "linear" : "nearest";
+    printf("RESULT gltest probe %s layers x %d y %d\n", name, len[0], len[1]);
+    const double scales[] = {0.5, 0.75, 0.953125, 1.0, 1.1875};
+    const double ds[] = {1.0 / 4096, 1.0 / 1024, 1.0 / 256, 1.0 / 64, 1.0 / 32};
+    struct Place {
+        int axis;
+        double scale, x0;
+        int k, n;
+    };
+    std::vector<Place> places;
+    for (int axis : {0, 1})
+        for (double sc : scales)
+            for (int k : {1, 600}) {
+                int span = axis ? kH : kW, n = std::min(len[axis] - 1 - k, (int)std::ceil(span / sc) + 2);
+                if (k > 1 && n < (int)std::ceil(span / sc))
+                    continue;
+                std::vector<double> xs = {0.0, 0.25, 0.5};
+                for (double d : ds) {
+                    xs.push_back(0.5 - d);
+                    xs.push_back(0.5 + d);
+                }
+                for (double x0 : xs)
+                    places.push_back({axis, sc, x0, k, n});
+            }
+    auto texel = [&](int x) {
+        return linear ? (uint32_t)((x & 1) ? 0xFF0000u : 0u) | (uint32_t)(x & 0xFF) << 8
+                      : (uint32_t)(x & 0xFF) << 16 | (uint32_t)(x >> 8 & 0xFF) << 8 | 0x55u;
+    };
+    Dumb t, l[2];
+    bool made = dfd >= 0 && dumb(dfd, t, kW, kH) && dumb(dfd, l[0], (len[0] + 15) & ~15, 3) &&
+                dumb(dfd, l[1], 16, len[1]);
+    if (!made) {
+        printf("RESULT gltest probe %s dumb fail %s\n", name, strerror(errno));
+        dumb_free(dfd, t);
+        dumb_free(dfd, l[0]);
+        dumb_free(dfd, l[1]);
+        return 2;
+    }
+    for (int y = 0; y < 3; y++)
+        for (int x = 0; x < len[0]; x++)
+            l[0].px[(size_t)y * (l[0].pitch / 4) + x] = texel(x);
+    for (int y = 0; y < len[1]; y++)
+        for (int x = 0; x < 3; x++)
+            l[1].px[(size_t)y * (l[1].pitch / 4) + x] = texel(y);
+    for (size_t i = 0; i < (size_t)(t.pitch / 4) * kH; i++)
+        t.px[i] = 0;
+    bool ok = false;
+    std::string why;
+    uint64_t all = 0, all_off = 0, beyond = 0;
+    auto judge = [&](const Place& pl, int line) {
+        int stride = (int)(t.pitch / 4), span = pl.axis ? kH : kW;
+        auto at = [&](int v) { return pl.axis ? t.px[(size_t)v * stride + line] : t.px[(size_t)line * stride + v]; };
+        uint64_t n = 0, off = 0, bins[6] = {}, up = 0, down = 0;
+        int worst = 0, werr = 0;
+        std::vector<bool> seen(256, false);
+        int v0 = (int)std::ceil(pl.x0) + 2, v1 = std::min(span, (int)std::floor(pl.x0 + pl.n * pl.scale)) - 3;
+        for (int v = v0; v < v1; v++) {
+            double x = pl.k + (v + 0.5 - pl.x0) / pl.scale;
+            uint32_t got = at(v);
+            int diff = 0;
+            double grid = x;
+            if (linear) {
+                int64_t q = (int64_t)std::floor(32.0 * x), pp = q - 16, ti = pp >> 5, fw = pp & 31;
+                int ri = (int)(texel((int)ti) >> 16 & 0xFF), rj = (int)(texel((int)ti + 1) >> 16 & 0xFF);
+                int cpu = ((ri << 5) + (rj - ri) * (int)fw + 16) >> 5;
+                double wf = (x - 0.5) - std::floor(x - 0.5);
+                int fi = (int)std::floor(x - 0.5);
+                double exact = (texel(fi) >> 16 & 0xFF) * (1 - wf) + (texel(fi + 1) >> 16 & 0xFF) * wf;
+                int g8 = (int)(got >> 16 & 0xFF);
+                diff = g8 - cpu;
+                werr = std::max(werr, (int)std::lround(std::fabs(g8 - exact) * 16));
+                seen[(size_t)g8] = true;
+                grid = 32.0 * x;
+            } else {
+                int want = (int)std::floor(x), pick = (int)(got >> 16 & 0xFF) | (int)(got >> 8 & 0xFF) << 8;
+                diff = pick - want;
+            }
+            n++;
+            int w = std::abs(diff);
+            worst = std::max(worst, w);
+            if (w > (linear ? 1 : 0)) {
+                off++;
+                up += diff > 0;
+                down += diff < 0;
+                double fr = grid - std::floor(grid), dist = std::min(fr, 1 - fr);
+                const double edge[] = {1e-12, 1.0 / 4096, 1.0 / 1024, 1.0 / 256, 1.0 / 64};
+                int b = 0;
+                while (b < 5 && dist >= edge[b])
+                    b++;
+                bins[b]++;
+                beyond += (linear ? dist / 32 : dist) >= 1.0 / 1024;
+            }
+        }
+        all += n;
+        all_off += off;
+        int distinct = (int)std::count(seen.begin(), seen.end(), true);
+        printf("RESULT gltest probe %s %s scale %.6f k %d x0 %.6f: %llu px, %llu off (%llu up, %llu down), worst %d; "
+               "off by grid distance: exact %llu, <1/4096 %llu, <1/1024 %llu, <1/256 %llu, <1/64 %llu, more %llu%s\n",
+               name, pl.axis ? "y" : "x", pl.scale, pl.k, pl.x0, (unsigned long long)n, (unsigned long long)off,
+               (unsigned long long)up, (unsigned long long)down, worst, (unsigned long long)bins[0],
+               (unsigned long long)bins[1], (unsigned long long)bins[2], (unsigned long long)bins[3],
+               (unsigned long long)bins[4], (unsigned long long)bins[5],
+               linear ? (", " + std::to_string(distinct) + " distinct values, max off the float weight " +
+                         std::to_string(werr / 16.0) + " levels")
+                            .c_str()
+                      : "");
+    };
+    {
+        GlClient g(c);
+        ok = g.start() && g.wait_up() &&
+             g.import(1, t.fd, kW, kH, t.pitch, DRM_FORMAT_XRGB8888, gp::Role::Target) &&
+             g.import(2, l[0].fd, len[0], 3, l[0].pitch, DRM_FORMAT_XRGB8888, gp::Role::Layer) &&
+             g.import(3, l[1].fd, 3, len[1], l[1].pitch, DRM_FORMAT_XRGB8888, gp::Role::Layer) && g.wait_acks() &&
+             g.imported(1) && g.imported(2) && g.imported(3);
+        uint32_t seq = 0;
+        for (size_t at = 0; ok && at < places.size(); seq++) {
+            size_t end = at;
+            while (end < places.size() && end - at < (size_t)kPer && places[end].axis == places[at].axis)
+                end++;
+            GlFrameCmd f;
+            f.target = 1;
+            f.damage = GlRect{0, 0, kW, kH};
+            for (size_t i = at; i < end; i++) {
+                const Place& pl = places[i];
+                GlDraw& d = f.draws[f.count++];
+                int line = (int)(i - at);
+                d.op = GlOp::Quad;
+                d.src[0] = pl.axis ? 3 : 2;
+                d.dirty = 1;
+                d.fmt = GlFmt::Opaque;
+                d.blend = GlBlend::Copy;
+                d.filter = linear ? GlFilter::Linear : GlFilter::Nearest;
+                float len = (float)(pl.n * pl.scale);
+                if (pl.axis) {
+                    d.sub[0] = GlRect{1, pl.k, 2, pl.k + pl.n};
+                    d.clip = GlRect{line, 0, line + 1, kH};
+                    gl_rect(d.m, (float)line, (float)pl.x0, 1.0f, len, kW, kH);
+                } else {
+                    d.sub[0] = GlRect{pl.k, 1, pl.k + pl.n, 2};
+                    d.clip = GlRect{0, line, kW, line + 1};
+                    gl_rect(d.m, (float)pl.x0, (float)line, len, 1.0f, kW, kH);
+                }
+            }
+            uint32_t q = seq + 1;
+            if (!g.frame(q, f)) {
+                ok = false;
+                break;
+            }
+            while (g.state() == GlState::Up && !g.complete(q))
+                g.pump(1000);
+            ok = g.complete(q);
+            if (!ok)
+                break;
+            for (size_t i = at; i < end; i++)
+                judge(places[i], (int)(i - at));
+            g.release(q);
+            at = end;
+        }
+        why = g.why();
+    }
+    int bad = !ok;
+    printf("RESULT gltest probe %s: %zu placements, %llu px, %llu off%s%s\n", name, places.size(),
+           (unsigned long long)all, (unsigned long long)all_off, ok ? "" : ", helper: ", ok ? "" : why.c_str());
+    if (ok)
+        printf("RESULT gltest probe %s bound 1/1024 texel: %llu px beyond\n", name, (unsigned long long)beyond);
+    dumb_free(dfd, t);
+    dumb_free(dfd, l[0]);
+    dumb_free(dfd, l[1]);
+    return bad ? 2 : 0;
+}
+
 int scene_case(const GlConfig& c, int dfd, const std::string& from, const std::string& scratch,
                const std::string& dump_fam, const std::string& dump_dir)
 {
@@ -729,7 +903,8 @@ int scene_case(const GlConfig& c, int dfd, const std::string& from, const std::s
     return run.pass() ? 0 : 2;
 }
 
-int scene_time(const GlConfig& c, int dfd, const std::string& from, const std::string& scratch, int depth, bool kept)
+int scene_time(const GlConfig& c, int dfd, const std::string& from, const std::string& scratch, int depth, bool kept,
+               int repeat)
 {
     struct Lay {
         Dumb d;
@@ -756,8 +931,8 @@ int scene_time(const GlConfig& c, int dfd, const std::string& from, const std::s
     std::map<uint32_t, Lay> lay;
     std::vector<Fam> fams;
     if (err.empty()) {
-        printf("RESULT gltest scene time set %s, sha256 %s, %s, depth %d, dirty %s\n", from.c_str(), sha.c_str(),
-               gls_head_line(rd.head).c_str(), depth, kept ? "kept" : "all");
+        printf("RESULT gltest scene time set %s, sha256 %s, %s, depth %d, dirty %s, %d per frame\n", from.c_str(),
+               sha.c_str(), gls_head_line(rd.head).c_str(), depth, kept ? "kept" : "all", repeat);
         GlClient g(cc);
         if (!g.start() || !g.wait_up() ||
             !g.import(kGlsTarget, t[0].fd, kGlsW, kGlsH, t[0].pitch, DRM_FORMAT_XRGB8888, gp::Role::Target) ||
@@ -824,16 +999,24 @@ int scene_time(const GlConfig& c, int dfd, const std::string& from, const std::s
                         err = "frame lost: " + g.why();
                         continue;
                     }
-                    GlFrameCmd cmd = rd.frame.cmd;
-                    cmd.target = kGlsTarget + (seq & 1);
-                    for (uint32_t d = 0; !kept && d < cmd.count; d++)
-                        cmd.draws[d].dirty = (1u << gl_srcs(cmd.draws[d].op)) - 1;
-                    uint32_t q = ++seq;
-                    int64_t a = now_ns();
-                    if (!g.frame(q, cmd))
-                        err = "frame " + std::to_string(q) + " not sent: " + g.why();
-                    else
-                        flight.push_back({q, a});
+                    for (int rep = 0; err.empty() && rep < repeat; rep++) {
+                        if (rep && !drain((size_t)depth - 1)) {
+                            err = "frame lost: " + g.why();
+                            break;
+                        }
+                        GlFrameCmd cmd = rd.frame.cmd;
+                        cmd.target = kGlsTarget + (seq & 1);
+                        for (uint32_t d = 0; d < cmd.count; d++)
+                            cmd.draws[d].dirty = !kept ? (1u << gl_srcs(cmd.draws[d].op)) - 1
+                                                 : rep ? 0
+                                                       : cmd.draws[d].dirty;
+                        uint32_t q = ++seq;
+                        int64_t a = now_ns();
+                        if (!g.frame(q, cmd))
+                            err = "frame " + std::to_string(q) + " not sent: " + g.why();
+                        else
+                            flight.push_back({q, a});
+                    }
                 }
             }
             if (err.empty() && !drain(0))
@@ -859,7 +1042,8 @@ int main(int argc, char** argv)
 {
     setvbuf(stdout, nullptr, _IOLBF, 0);
     std::string exe = "/usr/bin/funeos-gl";
-    int frames = 500, depth = 0, dirty = 0;
+    int frames = 500, depth = 0, dirty = 0, repeat = 1, probe = 0, plen[2] = {1442, 2562};
+    std::vector<std::string> env;
     bool root = false, imports = false, proto1 = false, retry = false, scene = false, rgb565 = false, rebind = false,
          usage = false;
     std::string from, dump_fam, dump_dir;
@@ -884,6 +1068,18 @@ int main(int argc, char** argv)
             scene = true;
         else if (!strcmp(argv[i], "--set") && i + 1 < argc)
             from = argv[++i];
+        else if (!strcmp(argv[i], "--repeat") && i + 1 < argc && atoi(argv[i + 1]) >= 1)
+            repeat = std::min(1000, atoi(argv[++i]));
+        else if (!strcmp(argv[i], "--env") && i + 1 < argc && strchr(argv[i + 1], '=') &&
+                 !strncmp(argv[i + 1], "FUNEOS_GL_", 10))
+            env.push_back(argv[++i]);
+        else if (!strcmp(argv[i], "--probe") && i + 1 < argc &&
+                 (!strcmp(argv[i + 1], "nearest") || !strcmp(argv[i + 1], "linear")))
+            probe = !strcmp(argv[++i], "linear") ? 2 : 1;
+        else if (!strcmp(argv[i], "--long") && i + 1 < argc &&
+                 sscanf(argv[i + 1], "%d,%d", &plen[0], &plen[1]) == 2 && plen[0] >= 64 && plen[0] <= 8192 &&
+                 plen[1] >= 64 && plen[1] <= 8192)
+            i++;
         else if (!strcmp(argv[i], "--dump") && i + 2 < argc) {
             dump_fam = argv[++i];
             dump_dir = argv[++i];
@@ -897,10 +1093,12 @@ int main(int argc, char** argv)
             usage = true;
     }
     if (usage || scene != !from.empty() || (depth && !scene) || (dirty && !depth) ||
-        (!dump_fam.empty() && (!scene || depth))) {
+        (!dump_fam.empty() && (!scene || depth)) || (repeat > 1 && !depth) || (probe && scene) ||
+        (!probe && (plen[0] != 1442 || plen[1] != 2562))) {
         fprintf(stderr,
                 "usage: %s [--exe PATH] [--frames N] [--root] [--imports | --proto1 | --retry | --rgb565 | --rebind "
-                "| --scene --set PATH [--depth 1|2 [--dirty kept|all] | --dump FAMILY DIR]]\n",
+                "| --probe nearest|linear [--long X,Y] | --scene --set PATH [--depth 1|2 [--dirty kept|all] "
+                "[--repeat N] | --dump FAMILY DIR]] [--env FUNEOS_GL_K=V]...\n",
                 argv[0]);
         return 2;
     }
@@ -919,16 +1117,18 @@ int main(int argc, char** argv)
     c.data_dir = scratch;
     c.run_dir = scratch;
     c.drop = !root;
+    c.env = env;
     if (root)
         c.uid = c.gid = 0;
     if (imports)
         return dfd < 0 ? 2 : import_probe(c, dfd);
-    if (proto1 || retry || rgb565 || rebind || scene) {
-        int rc = proto1   ? proto1_case(c)
+    if (proto1 || retry || rgb565 || rebind || scene || probe) {
+        int rc = probe    ? probe_case(c, dfd, probe == 2, plen)
+                 : proto1 ? proto1_case(c)
                  : retry  ? retry_case(c)
                  : rgb565 ? rgb565_case(c, dfd)
                  : rebind ? rebind_case(c, dfd)
-                 : depth  ? scene_time(c, dfd, from, scratch, depth, dirty != 2)
+                 : depth  ? scene_time(c, dfd, from, scratch, depth, dirty != 2, repeat)
                           : scene_case(c, dfd, from, scratch, dump_fam, dump_dir);
         if (dfd >= 0)
             close(dfd);

@@ -197,6 +197,7 @@ public:
     static bool direct_key(uint64_t key);
     uint32_t ahead_rasters() const { return ahead_rasters_.load(); }
     uint32_t ahead_us() const { return ahead_us_.load(); }
+    int nice() const { return nice_.load(std::memory_order_relaxed); }
     uint32_t busy_us() const { return busy_us_.load(std::memory_order_relaxed); }
     uint32_t ahead_held() const { return ahead_held_; }
     uint32_t round_used() const { return round_used_; }
@@ -372,6 +373,8 @@ private:
     uint32_t seq_ = 0, rests_ = 0;
     int64_t last_input_ = 0;
     std::atomic<int> tid_{0};
+    std::atomic<int> nice_{0};
+    void renice(int nice);
     std::atomic<uint32_t> worker_rasters_{0}, boosts_{0}, waits_{0}, ahead_rasters_{0}, ahead_us_{0}, busy_us_{0};
     std::atomic<uint32_t> cost_us_[kAheadTile]{kAheadBudgetUs, kAheadBudgetUs}, tile_rate_{0};
     uint32_t cost_n_[kAheadKinds] = {};

@@ -10622,7 +10622,7 @@ int main(int argc, char** argv)
             if (pf) {
                 prof::Frame f;
                 prof::frame_end_at(b, f);
-                st.vm.read(f, fonts.busy_us());
+                st.vm.read(f, fonts.busy_us(), fonts.boosts(), fonts.nice());
                 st.prof(ph, f);
                 if (f.work_ns + f.ev_ns > kPanelNs)
                     log_info("funeos: prof-frame %s %u: %s\n", ph.c_str(), p.posted_seq(),

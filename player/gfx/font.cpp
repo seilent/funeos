@@ -1318,8 +1318,14 @@ bool Fonts::push_job(uint64_t key, Need n, bool owed, bool kept, int x, int y)
 void Fonts::boost()
 {
     boosts_++;
-    if (int t = tid_.load())
-        setpriority(PRIO_PROCESS, (id_t)t, 0);
+    if (tid_.load())
+        renice(0);
+}
+
+void Fonts::renice(int nice)
+{
+    nice_.store(nice, std::memory_order_relaxed);
+    setpriority(PRIO_PROCESS, (id_t)tid_.load(), nice);
 }
 
 void Fonts::post(std::function<void()> task)
@@ -1637,7 +1643,7 @@ void Fonts::run()
             loads_.erase(loads_.begin());
             loading_ = true;
             lk.unlock();
-            setpriority(PRIO_PROCESS, (id_t)tid_.load(), 0);
+            renice(0);
             load_face(face(fi), true);
             lk.lock();
             loading_ = false;
@@ -1649,7 +1655,7 @@ void Fonts::run()
             tasks_.pop_front();
             task_on_ = true;
             lk.unlock();
-            setpriority(PRIO_PROCESS, (id_t)tid_.load(), 0);
+            renice(0);
             task();
             tasks_run_++;
             lk.lock();
@@ -1667,7 +1673,7 @@ void Fonts::run()
             ahead_tasks_.pop_front();
             task_on_ = true;
             lk.unlock();
-            setpriority(PRIO_PROCESS, (id_t)tid_.load(), kWarmNice);
+            renice(kWarmNice);
             auto t0 = std::chrono::steady_clock::now();
             bool built = task();
             uint32_t us = job_us_ ? job_us_(kAheadTile)
@@ -1708,13 +1714,13 @@ void Fonts::run()
         uint64_t k = busy_.key;
         bool warm = busy_nice_;
         lk.unlock();
-        setpriority(PRIO_PROCESS, (id_t)tid_.load(), warm ? kWarmNice : 0);
+        renice(warm ? kWarmNice : 0);
         if (warm) {
             lk.lock();
             bool raised = !busy_nice_;
             lk.unlock();
             if (raised)
-                setpriority(PRIO_PROCESS, (id_t)tid_.load(), 0);
+                renice(0);
         }
         if (gate_)
             gate_(k);
@@ -1777,7 +1783,7 @@ void Fonts::copy_item()
 {
     if (gate_)
         gate_(kCopyItem + copy_.off / kCopyBlock);
-    setpriority(PRIO_PROCESS, (id_t)tid_.load(), 0);
+    renice(0);
     std::string card;
     {
         std::lock_guard<std::mutex> lk(mu_);

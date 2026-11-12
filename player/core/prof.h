@@ -101,10 +101,15 @@ inline constexpr const char* kSecName[kSecs] = {"rest", "events", "page", "layer
                                                 "qp_tiles", "play_base", "play_art", "play_press", "front_ring"};
 inline constexpr const char* kSrcName[kSrcs] = {"input", "timer", "art", "library", "link", "bt"};
 
+struct Faults {
+    uint32_t maj, min;
+};
+
 struct Acc {
     int64_t ns[kSecs];
     uint32_t n[kSecs];
     int64_t src[kSrcs];
+    Faults flt[kSecs], src_flt[kSrcs];
 };
 
 struct Use {
@@ -119,6 +124,7 @@ struct Frame {
     long nivcsw = -1, nvcsw = -1, minflt = -1, majflt = -1;
     long ev_nivcsw = -1, ev_nvcsw = -1, ev_minflt = -1, ev_majflt = -1;
     long fontbusy = -1, pgmajfault = -1, pswpin = -1, mhz = -1;
+    long fontboost = -1, fontnice = -1;
     int64_t vmread_ns = -1, stime_ns = -1, ev_stime_ns = -1;
 };
 
@@ -140,6 +146,7 @@ struct State {
     int nslices = 0;
     bool ev_open = false;
     int64_t pan_end = -1, res_ns = 0;
+    long majflt = -1, minflt = 0;
     Use u0, ev0;
 };
 
@@ -198,6 +205,34 @@ inline int64_t cpu_resolution()
     return best;
 }
 
+inline void flt_add(Faults& to, const Faults& d)
+{
+    to.maj += d.maj;
+    to.min += d.min;
+}
+
+inline void flt_base(const Use& u)
+{
+    g.majflt = u.ok ? u.majflt : -1;
+    g.minflt = u.minflt;
+}
+
+inline void flt_mark()
+{
+    if (!g.depth)
+        return;
+    rusage r;
+    bool ok = getrusage(RUSAGE_THREAD, &r) == 0;
+    if (ok && g.majflt >= 0) {
+        Faults d{(uint32_t)(r.ru_majflt - g.majflt), (uint32_t)(r.ru_minflt - g.minflt)};
+        flt_add(g.acc->flt[g.stack[g.depth - 1]], d);
+        if (g.src_depth && g.ev_open)
+            flt_add(g.slices[g.nslices - 1].a.src_flt[g.src_stack[g.src_depth - 1]], d);
+    }
+    g.majflt = ok ? r.ru_majflt : -1;
+    g.minflt = ok ? r.ru_minflt : 0;
+}
+
 inline void set_main() { tl_main = true; }
 
 inline void set(bool on)
@@ -222,6 +257,7 @@ inline bool enter_at(Sec s, int64_t t)
         g.skip++;
         return true;
     }
+    flt_mark();
     if (g.depth)
         g.acc->ns[g.stack[g.depth - 1]] += t - g.at;
     g.stack[g.depth++] = s;
@@ -238,6 +274,7 @@ inline void leave_at(int64_t t)
     }
     if (!g.depth || !g.acc)
         return;
+    flt_mark();
     g.acc->ns[g.stack[--g.depth]] += t - g.at;
     g.at = t;
 }
@@ -261,6 +298,7 @@ inline bool src_enter_at(Src s, int64_t t)
 {
     if (!tl_main || !g.ev_open || g.src_depth == kDepth)
         return false;
+    flt_mark();
     Acc& a = g.slices[g.nslices - 1].a;
     if (g.src_depth)
         a.src[g.src_stack[g.src_depth - 1]] += t - g.src_at;
@@ -273,6 +311,7 @@ inline void src_leave_at(int64_t t)
 {
     if (!g.src_depth || !g.ev_open)
         return;
+    flt_mark();
     g.slices[g.nslices - 1].a.src[g.src_stack[--g.src_depth]] += t - g.src_at;
     g.src_at = t;
 }
@@ -309,6 +348,7 @@ inline void ev_open_at(int64_t t)
     g.ev_open = true;
     g.depth = g.skip = g.src_depth = 0;
     g.ev0 = use_now();
+    flt_base(g.ev0);
     enter_at(Events, t);
 }
 
@@ -361,6 +401,7 @@ inline bool frame_begin_at(int64_t t)
     g.depth = g.skip = 0;
     enter_at(Rest, t);
     g.u0 = use_now();
+    flt_base(g.u0);
     return true;
 }
 
@@ -396,9 +437,12 @@ inline void frame_end_at(int64_t t, Frame& out)
         for (int s = 0; s < kSecs; s++) {
             out.ev.ns[s] += sl.a.ns[s];
             out.ev.n[s] += sl.a.n[s];
+            flt_add(out.ev.flt[s], sl.a.flt[s]);
         }
-        for (int s = 0; s < kSrcs; s++)
+        for (int s = 0; s < kSrcs; s++) {
             out.ev.src[s] += sl.a.src[s];
+            flt_add(out.ev.src_flt[s], sl.a.src_flt[s]);
+        }
         use_add(e, Use{}, sl.use);
         any = true;
     }

@@ -1018,7 +1018,8 @@ struct Stats {
                  " ev.nvcsw " + std::to_string(f.ev_nvcsw) + " ev.nivcsw " + std::to_string(f.ev_nivcsw);
         if (f.fontbusy >= 0)
             l += " fontbusy " + ms2(f.fontbusy) + " pgmajfault " + std::to_string(f.pgmajfault) + " pswpin " +
-                 std::to_string(f.pswpin);
+                 std::to_string(f.pswpin) + " fontboost " + std::to_string(f.fontboost) + " fontnice " +
+                 std::to_string(f.fontnice);
         if (f.mhz >= 0)
             l += " mhz " + std::to_string(f.mhz);
         if (f.stime_ns >= 0)
@@ -1027,26 +1028,35 @@ struct Stats {
             l += " ev.stime " + ms2(f.ev_stime_ns / 1000);
         if (f.vmread_ns >= 0)
             l += " vmread " + ms2(f.vmread_ns / 1000);
+        auto flt = [](const std::string& k, long maj, long min) {
+            return maj || min ? " " + k + ".flt " + std::to_string(maj) + "/" + std::to_string(min) : std::string();
+        };
         int64_t other = f.ev_ns;
+        long omaj = f.ev_majflt, omin = f.ev_minflt;
         for (int s = 0; s < prof::kSrcs; s++) {
             other -= f.ev.src[s];
+            omaj -= f.ev.src_flt[s].maj;
+            omin -= f.ev.src_flt[s].min;
             if (f.ev.src[s])
-                l += std::string(" ") + prof::kSrcName[s] + " " + ms2(f.ev.src[s] / 1000);
+                l += std::string(" ") + prof::kSrcName[s] + " " + ms2(f.ev.src[s] / 1000) +
+                     flt(prof::kSrcName[s], f.ev.src_flt[s].maj, f.ev.src_flt[s].min);
         }
         if (other > 0)
-            l += " other " + ms2(other / 1000);
+            l += " other " + ms2(other / 1000) + (f.ev_nivcsw >= 0 ? flt("other", omaj, omin) : std::string());
         const prof::Acc* a[2] = {&f.work, &f.ev};
         for (int ph = 0; ph < 2; ph++)
             for (int s = 0; s < prof::kSecs; s++)
-                if (a[ph]->n[s])
-                    l += std::string(" ") + (ph ? "ev." : "") + prof::kSecName[s] + " " + ms2(a[ph]->ns[s] / 1000);
+                if (a[ph]->n[s]) {
+                    std::string k = std::string(ph ? "ev." : "") + prof::kSecName[s];
+                    l += " " + k + " " + ms2(a[ph]->ns[s] / 1000) + flt(k, a[ph]->flt[s].maj, a[ph]->flt[s].min);
+                }
         return l;
     }
 
     struct Waits {
         int fd = -1;
         bool seen = false;
-        uint32_t busy = 0;
+        uint32_t busy = 0, boost = 0;
         long majflt = -1, swpin = -1;
         const char* freq_path = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq";
         int freq_fd = -1;
@@ -1083,7 +1093,7 @@ struct Stats {
             const char* p = strstr(buf, key);
             return p ? strtol(p + strlen(key), nullptr, 10) : -1;
         }
-        void read(prof::Frame& f, uint32_t busy_us)
+        void read(prof::Frame& f, uint32_t busy_us, uint32_t boosts, int nice)
         {
             int64_t t0 = prof::mono_ns();
             if (fd < 0)
@@ -1096,11 +1106,14 @@ struct Stats {
                 f.fontbusy = (long)(uint32_t)(busy_us - busy);
                 f.pgmajfault = maj >= 0 && majflt >= 0 ? maj - majflt : -1;
                 f.pswpin = sw >= 0 && swpin >= 0 ? sw - swpin : -1;
+                f.fontboost = (long)(uint32_t)(boosts - boost);
+                f.fontnice = nice;
             }
             long khz_now = khz();
             f.mhz = khz_now >= 0 ? khz_now / 1000 : -1;
             seen = true;
             busy = busy_us;
+            boost = boosts;
             majflt = maj;
             swpin = sw;
             f.vmread_ns = prof::mono_ns() - t0;

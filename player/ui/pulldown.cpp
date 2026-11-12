@@ -356,7 +356,7 @@ void PullDown::compose(Fonts& f, GlyphCache& g, const Surface& page, const Surfa
         if (has(i) && clip(c, box_of(i), d))
             draw_tile(c, f, g, i, a, now);
     Rect v = value_box();
-    if (clip(c, v, d)) {
+    if (info_.has_light && clip(c, v, d)) {
         c.fill_aa(Rect64::of(v, Zoom{}), tok::color_tile, a);
         std::string pct = std::to_string(info_.brightness) + "%";
         centered(c, f, pct.c_str(), v, mul_a(a, role::listPrimary.alpha), Zoom{});

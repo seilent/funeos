@@ -1057,7 +1057,7 @@ motion.saverB2Speed -15.7 u_per_s
 motion.saverB2In 7.357 s
 motion.saverB2Whoosh 703.0 u_per_s
 motion.saverB3Speed 21.4 u_per_s
-motion.saverB3In 57.31 s
+motion.saverB3In 57.513 s
 motion.saverB3Whoosh 703.0 u_per_s
 motion.saverB4Speed -14.2 u_per_s
 motion.saverB4In 29.357 s

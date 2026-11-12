@@ -184,6 +184,7 @@ public:
     GlyphRaster direct(int face, int px, int gid, int angle = 0, int phase = 0);
     bool glyph_box(int face, int px, int gid, Rect& box);
     bool glyph_vbox(int face, int px, int gid, int& y0, int& y1);
+    bool glyph_hbox(int face, int px, int gid, int& x0, int& x1);
     void ask_direct(int face, int px, int gid, int angle = 0, Need n = Need::Predicted, int phase = 0);
     Fetch ahead_fetch(int face, int px, int gid, int angle, int phase, GlyphRaster& out);
     bool take_direct(int face, int px, int gid, GlyphRaster& out, int angle = 0, int phase = 0);

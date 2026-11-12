@@ -89,6 +89,14 @@ void dir_of(int angle, int64_t& dx, int64_t& dy)
 
 int64_t step_len(int angle) { return turned(angle) ? kRoot2 : kOne; }
 
+int along64(int angle, int u, int v)
+{
+    if (!turned(angle))
+        return u * 64;
+    int sy = angle > 0 ? 1 : -1, ex = rnd((int64_t)(u - sy * v) * kR), ey = rnd((int64_t)(sy * u + v) * kR);
+    return (int)(((int64_t)(ex + sy * ey) * kR * 64 + kHalf) >> kFxBits);
+}
+
 int fdiv(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
 
 int wrap(int a, int b) { return (a % b + b) % b; }
@@ -813,6 +821,7 @@ void Saver::lay(Lane& l)
         int s = px(sp.size);
         l.t = Text{};
         l.t.ink1 = s;
+        l.t.ink1_64 = s * 64;
         l.t.top = -(sp.tall ? px(sp.tall) : s);
         return;
     }
@@ -889,6 +898,12 @@ int Saver::compose(const Lane& l, const std::string& time, Text& t)
             t.ink1a = any0 ? std::max(t.ink1a, x1) : x1;
             any0 = true;
         }
+    };
+    bool inked = false;
+    auto edge = [&](int x0, int x1) {
+        t.ink0_64 = inked ? std::min(t.ink0_64, x0) : x0;
+        t.ink1_64 = inked ? std::max(t.ink1_64, x1) : x1;
+        inked = true;
     };
     bool banded = false;
     auto band = [&](int y0, int y1, int c1) {
@@ -968,6 +983,9 @@ int Saver::compose(const Lane& l, const std::string& time, Text& t)
                 g.box = {};
             if (!g.box.empty()) {
                 add(g.ox + g.box.x0, g.ox + g.box.x1, g.oy + g.box.y0, g.oy + g.box.y1, part);
+                int x0 = g.box.x0 * 64, x1 = g.box.x1 * 64, at = along64(sp.angle, g.ox, g.oy);
+                fonts_.glyph_hbox(g.face, t.st.px, (int)g.gid, x0, x1);
+                edge(at + x0, at + x1);
                 int y0 = g.box.y0 * 64, y1 = g.box.y1 * 64, f = t.foot64[part];
                 fonts_.glyph_vbox(g.face, t.st.px, (int)g.gid, y0, y1);
                 y0 += g.oy * 64;
@@ -978,6 +996,7 @@ int Saver::compose(const Lane& l, const std::string& time, Text& t)
         }
         if (w.drop.ink) {
             add((pen64 + w.drop.lo) >> 6, (pen64 + w.drop.hi) >> 6, w.drop.y0, w.drop.y1, part);
+            edge(((pen64 + w.drop.lo) >> 6) * 64, ((pen64 + w.drop.hi) >> 6) * 64);
             band(w.drop.f0, w.drop.f1, w.drop.c1);
         }
         laid[part] = (int)run.g.size() + w.drop.n;
@@ -1043,12 +1062,24 @@ void Saver::place(Lane& l)
         l.umax = std::max(l.umax, p.u);
     }
     int s = sp.speed >= 0 ? 1 : -1;
-    int lead0 = sp.join ? std::min(t.ink0, 0) : t.ink0;
-    int64_t u = sp.roll   ? to_px(sp.roll) - (int64_t)(s > 0 ? t.ink1 : t.ink0) * kOne
-                : sp.tail ? to_px(sp.trail) - (int64_t)(s > 0 ? t.ink0 : t.ink1) * kOne - s * (int64_t)to_px(sp.shift)
-                : s > 0   ? l.umin - ((int64_t)t.ink1 * kOne)
-                          : l.umax - ((int64_t)lead0 * kOne);
-    l.rest = {rnd(ox + (u * dx >> 16)), rnd(oy + (u * dy >> 16))};
+    int64_t e0 = (int64_t)t.ink0_64 * 1024, e1 = (int64_t)t.ink1_64 * 1024;
+    int64_t lead0 = sp.join ? std::min<int64_t>(e0, 0) : e0;
+    int64_t u = sp.roll   ? to_px(sp.roll) - (s > 0 ? e1 : e0)
+                : sp.tail ? to_px(sp.trail) - (s > 0 ? e0 : e1) - s * (int64_t)to_px(sp.shift)
+                : s > 0   ? l.umin - e1
+                          : l.umax - lead0;
+    int64_t rx = ox + (u * dx >> 16), ry = oy + (u * dy >> 16);
+    auto off = [&](Pt p, bool along) {
+        int64_t ex = (int64_t)p.x * kOne - rx, ey = (int64_t)p.y * kOne - ry;
+        return std::abs(along ? (ex * dx + ey * dy) >> 16 : (ex * nx + ey * ny) >> 16);
+    };
+    l.rest = {rnd(rx), rnd(ry)};
+    for (int k = 0; k < 4; k++) {
+        Pt p{(int)(rx >> 16) + (k & 1), (int)(ry >> 16) + (k >> 1)};
+        int64_t a = off(p, true), b = off(l.rest, true);
+        if (a < b || (a == b && off(p, false) < off(l.rest, false)))
+            l.rest = p;
+    }
     l.u0 = ((((int64_t)l.rest.x * kOne) - ox) * dx + (((int64_t)l.rest.y * kOne) - oy) * dy) >> 16;
     l.dir = angle == 0 ? Pt{s, 0} : angle == 90 ? Pt{0, -s} : angle > 0 ? Pt{s, s} : Pt{s, -s};
 }

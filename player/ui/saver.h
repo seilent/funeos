@@ -198,6 +198,8 @@ public:
     }
     int ink_top64(int i) const { return has(i) ? lanes_[(size_t)i].t.top64 : 0; }
     int ink_bottom64(int i) const { return has(i) ? lanes_[(size_t)i].t.bottom64 : 0; }
+    int ink0_64(int i) const { return has(i) ? lanes_[(size_t)i].t.ink0_64 : 0; }
+    int ink1_64(int i) const { return has(i) ? lanes_[(size_t)i].t.ink1_64 : 0; }
     int64_t lane_out(int i) const { return has(i) ? lanes_[(size_t)i].out : -1; }
     int64_t lane_t0(int i) const { return has(i) ? lanes_[(size_t)i].t0 - scene_at_ : 0; }
     int64_t lane_hold(int i) const;
@@ -293,6 +295,7 @@ private:
         int ink0 = 0, ink1 = 0, top = 0, bottom = 0;
         int cut = 0, ink1a = 0, ink0b = 0, tm0 = 0, tm1 = 0;
         int top64 = 0, bottom64 = 0, cap64 = 0, foot[2] = {INT32_MAX, INT32_MAX}, foot64[2] = {INT32_MAX, INT32_MAX};
+        int ink0_64 = 0, ink1_64 = 0;
         bool timed = false, two = false;
     };
     struct Span {

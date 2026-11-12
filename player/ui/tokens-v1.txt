@@ -1057,7 +1057,7 @@ motion.saverB2Speed -15.7 u_per_s
 motion.saverB2In 7.357 s
 motion.saverB2Whoosh 703.0 u_per_s
 motion.saverB3Speed 21.4 u_per_s
-motion.saverB3In 57.31 s
+motion.saverB3In 57.469 s
 motion.saverB3Whoosh 703.0 u_per_s
 motion.saverB4Speed -14.2 u_per_s
 motion.saverB4In 29.357 s
@@ -1078,7 +1078,7 @@ motion.saverD2Speed -29.7 u_per_s
 motion.saverD2In 32.441 s
 motion.saverD2Whoosh 919.0 u_per_s
 motion.saverD3Speed 26.5 u_per_s
-motion.saverD3In 18.33 s
+motion.saverD3In 18.289 s
 motion.saverD3Whoosh 731.0 u_per_s
 motion.saverD4Speed 20.1 u_per_s
 motion.saverD4In 41.441 s
@@ -1119,7 +1119,7 @@ motion.saverF4Speed 16.9 u_per_s
 motion.saverF4In 27.45 s
 motion.saverF4Whoosh 1618.5 u_per_s
 motion.saverF5Speed 23.2 u_per_s
-motion.saverF5In 35.16 s
+motion.saverF5In 35.095 s
 motion.saverF5Whoosh 1618.5 u_per_s
 motion.saverH1Speed -22.1 u_per_s
 motion.saverH1In 0 s

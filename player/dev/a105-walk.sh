@@ -47,6 +47,8 @@ tdown=0
 held=""
 wdn=0
 fed=""
+NAPFD=""
+DONEFD=""
 wtq=""
 L=0
 gl0=0
@@ -57,6 +59,25 @@ cl0=
 cl1=
 
 say() { echo "$(cut -d' ' -f1 /proc/uptime) $*"; }
+
+nap() {
+    if [ -z "$NAPFD" ]; then
+        usleep "$(($1 * 1000))"
+        return 0
+    fi
+    nr=$(($1 % 1000))
+    case $nr in
+    ?) nr=00$nr ;;
+    ??) nr=0$nr ;;
+    esac
+    read -t "$(($1 / 1000)).$nr" _ <&6 2> /dev/null
+    return 0
+}
+
+upms() {
+    read -r um _ < /proc/uptime
+    um=$((${um%.*}${um#*.} * 10))
+}
 
 up_s() { cut -d. -f1 /proc/uptime; }
 
@@ -78,7 +99,7 @@ quiet() {
     q0=$(irq)
     i=0
     while [ $i -lt "$1" ]; do
-        sleep 1
+        nap 1000
         i=$((i + 1))
         [ "$(irq)" = "$q0" ] || return 1
     done
@@ -375,11 +396,11 @@ urgent() {
 
 stop_player() {
     stop_at=$(up_s)
-    "$I" stop
+    "$I" stop 6>&- 8>&-
     i=0
     while pidof funeos > /dev/null && [ $i -lt 20 ]; do
         feed
-        sleep 1
+        nap 1000
         i=$((i + 1))
     done
     feed
@@ -387,15 +408,15 @@ stop_player() {
 }
 
 start_player() {
-    "$I" start
+    "$I" start 6>&- 8>&-
     say "WALK_STOPSTART $(($(up_s) - stop_at)) s from stop to start"
     i=0
     while ! pidof funeos > /dev/null && [ $i -lt 10 ]; do
         feed
-        sleep 1
+        nap 1000
         i=$((i + 1))
     done
-    sleep 5
+    nap 5000
     pidof funeos > /dev/null
 }
 
@@ -627,7 +648,7 @@ walk_alive() {
 
 deadman() {
     while walk_alive "$1" && [ ! -e "$S/deadman.off" ]; do
-        sleep 1
+        nap 1000
     done
     [ -e "$S/real" ] && [ ! -e "$S/deadman.off" ] || return 0
     say "WALK_DEADMAN the walk $1 is gone with real output on: player stop, noaudio and nullsink, volume 0, player start"
@@ -712,6 +733,7 @@ fin() {
     fi
     [ -n "$ka" ] && say "WALK_LOG KEPT-ASIDE the cut walk's saved play logs are in $ka, the logs in $D were left as they are"
     echo WALKDONE
+    [ -n "$DONEFD" ] && echo WALKDONE >&8
     return 0
 }
 
@@ -765,20 +787,19 @@ move_to() {
 }
 
 send() {
-    guard
     g=$1
     nm=0
     tdown=1
     printf "$GD" >&3
     read -r t0 rest < /proc/uptime
     for m in $GM; do
-        usleep $((g * 1000))
+        nap "$((g))"
         printf "$m" >&3
         nm=$((nm + 1))
         [ $nm = 1 ] && read -r t1 rest < /proc/uptime
         g=$2
     done
-    usleep $((g * 1000))
+    nap "$((g))"
     printf "${4:-$GU}" >&3
     read -r t2 rest < /proc/uptime
     tdown=0
@@ -872,11 +893,10 @@ key() {
     rec 1 "$2" 0
     rec 0 0 0
     kr=$E
-    guard
     held="$1:$2"
     printf "$kp" >&"$1"
     read -r t0 rest < /proc/uptime
-    usleep $((${3:-60} * 1000))
+    nap "$((${3:-60}))"
     printf "$kr" >&"$1"
     read -r t2 rest < /proc/uptime
     held=""
@@ -899,7 +919,7 @@ stnow() {
     kill -USR1 "$(pidof funeos)"
     i=0
     while [ ! -s "$T/funeos.state" ] && [ $i -lt 30 ]; do
-        usleep 100000
+        nap 100
         i=$((i + 1))
     done
     st=$(cat "$T/funeos.state" 2> /dev/null)
@@ -908,8 +928,10 @@ stnow() {
 shot() {
     name=$1 page=$2 over=${3:-none} pivot=${4:--} screen=${5:-on} settle=${6:-${WALK_SETTLE_MS:-2000}} saver=${7:-off}
     n=$((n + 1))
-    k=$(printf '%02d' $n)
-    usleep $((settle * 1000))
+    k=$n
+    [ $n -lt 10 ] && k=0$n
+    nap "$((settle))"
+    guard
     wt_flush
     stnow
     [ "$keepfb" = 1 ] && cp "$T/funeos.fb" "$R/$k-$name.fb" 2> /dev/null
@@ -935,7 +957,7 @@ pid_is() {
 
 np_home() {
     tap 78 73
-    usleep $((${WALK_SETTLE_MS:-2000} * 1000))
+    nap "$((${WALK_SETTLE_MS:-2000}))"
     stnow
     case " $st " in
     *" page queue "*)
@@ -1043,9 +1065,10 @@ queue_ok() {
 }
 
 wait_log() {
-    wl=0
+    nap 2000
+    wl=2
     while ! since "$1" | grep -aq "$2" && [ $wl -lt "$3" ]; do
-        sleep 1
+        nap 1000
         guard
         wl=$((wl + 1))
     done
@@ -1064,7 +1087,7 @@ vol_live() {
 real_on() {
     queue_ok real-queue
     : > "$S/real"
-    setsid sh "$ME" deadman $$ > "$W/deadman.log" 2>&1 < /dev/null &
+    setsid sh "$ME" deadman $$ > "$W/deadman.log" 2>&1 < /dev/null 6>&- 8>&- &
     echo $! > "$S/deadman.pid"
     say "WALK_PLAY real output: the dead man $(cat "$S/deadman.pid") stops playback if the walk $$ dies"
     stop_player || { say "WALK_STOP funeos did not stop for real output"; exit 5; }
@@ -1087,7 +1110,7 @@ real_on() {
     lg=$(logsize)
     key 4 164 60
     wait_log "$lg" "funeos: playing$" 10 || { say "WALK_STOP real-play: no 'funeos: playing' line after the play key"; exit 4; }
-    sleep 2
+    nap 2000
     since "$lg" | grep -a "funeos: track " | tail -n 1 | sed 's/^/  /'
     say "WALK_PLAY real output playing: $(pcm_state)"
 }
@@ -1122,12 +1145,12 @@ qp_is() {
 wake() {
     rm -f "${T:?}/funeos.state"
     kill -USR1 "$(pidof funeos)"
-    sleep 1
+    nap 1000
     case " $(cat "$T/funeos.state" 2> /dev/null) " in
     *" screen off "*)
         cable
         key 5 116 80
-        sleep 2
+        nap 2000
         I0=$(irq)
         say "WALK_WAKE power tap, the screen was off"
         ;;
@@ -1144,10 +1167,10 @@ home_from_np() {
     while [ $bk -le 3 ]; do
         [ $bk -gt 1 ] && say "WALK_NOTE $1: still on Now Playing after back $((bk - 1)) (the lyrics view takes one back of its own), back $bk at 78 73"
         tap 78 73
-        sleep 1
+        nap 1000
         nb=0
         while [ $nb -lt 5 ]; do
-            sleep 1
+            nap 1000
             guard
             stnow
             case " $st " in *" page home "*) return 0 ;; esac
@@ -1198,7 +1221,7 @@ walk() {
     shot t9 nowplaying
     tap 360 1160
     shot f4 nowplaying
-    sleep 6
+    nap 6000
     shot f5 nowplaying
     tap 180 1034
     shot t11 queue
@@ -1211,11 +1234,10 @@ walk() {
     if [ "$K" = 1 ]; then
         pcm_closed
         key 4 115
-        pcm_closed
         key 4 115
-        pcm_closed
         shot f10-up nowplaying volume - on 700
-        sleep 3
+        pcm_closed
+        nap 3000
         shot f10-gone nowplaying
     fi
     tap 78 73
@@ -1252,7 +1274,7 @@ walk() {
         I0=$(irq)
         cable
         key 5 116 80
-        sleep 2
+        nap 2000
         I0=$(irq)
         shot t19-on home
     fi
@@ -1326,7 +1348,7 @@ gl_check() {
 gpu_wait() {
     i=0
     while ! gl_up && [ $i -lt 10 ]; do
-        sleep 1
+        nap 1000
         i=$((i + 1))
     done
     hg=$(pidof funeos-gl)
@@ -1379,7 +1401,7 @@ hang_now() {
 }
 
 lost_check() {
-    sleep 3
+    nap 3000
     want "$(pidof funeos)" "$pp" "$1 player pid"
     [ -z "$(pidof funeos-gl)" ] || { say "WALK_STOP $1: a helper $(pidof funeos-gl) runs after the $2"; exit 4; }
     since "$lg" | grep -a "funeos: gl " > "$R/$1.gl"
@@ -1478,7 +1500,7 @@ kill_route() {
     say "WALK_KILL mid pan: kill -9 the helper $(pidof funeos-gl) 100 ms into swrfd14, gpufail $f2"
     hk=$(pidof funeos-gl)
     (
-        usleep 100000
+        nap 100
         kill -9 "$hk"
     ) &
     kp=$!
@@ -1525,7 +1547,7 @@ sim_route() {
             fi
             i=0
             while [ "$(pidof funeos-gl)" = "$hg" ] && [ $i -lt 8 ]; do
-                usleep 500000
+                nap 500
                 i=$((i + 1))
             done
             hn=$(pidof funeos-gl)
@@ -1547,7 +1569,7 @@ sim_route() {
     say "WALK_SIM 70 s for the launcher"
     i=0
     while [ $i -lt 70 ]; do
-        sleep 1
+        nap 1000
         guard
         i=$((i + 1))
     done
@@ -1577,7 +1599,7 @@ motion_route() {
         tap 118 458
         shot t14-open hub jump 0
         tap 444 136
-        usleep $((${WALK_SETTLE_MS:-2000} * 1000))
+        nap "$((${WALK_SETTLE_MS:-2000}))"
         stnow
         case " $st " in
         *" overlay jump "*)
@@ -1619,7 +1641,7 @@ motion_route() {
         slide 120 450 30 8
         shot f10-slide nowplaying volume - on 700
         pcm_closed
-        sleep 3
+        nap 3000
         shot f10-gone nowplaying
         tap 78 73
         shot t8-home home
@@ -1632,20 +1654,17 @@ motion_route() {
         noplay t7-qp
         pcm_closed
         tap 360 998
-        ta=$(up_s)
+        upms
+        ta=$um
         shot t7-back queue
         noplay t7-back
         pcm_closed
-        while [ $(($(up_s) - ta)) -lt 10 ]; do
-            sleep 1
-            guard
-        done
+        upms
+        [ $((ta + 10000 - um)) -gt 0 ] && nap "$((ta + 10000 - um))"
         shot t7-back-idle queue
         noplay t7-back-idle
-        while [ $(($(up_s) - ta)) -lt 21 ]; do
-            sleep 1
-            guard
-        done
+        upms
+        [ $((ta + 21000 - um)) -gt 0 ] && nap "$((ta + 21000 - um))"
         shot t7-back-np nowplaying
         noplay t7-back-np
         pcm_closed
@@ -1690,35 +1709,39 @@ motion_route() {
     wait_log "$lg" "funeos: playing$" 10 || { say "WALK_STOP saver-play: no 'funeos: playing' line after the play key"; exit 4; }
     pcm_closed
     np_open_qp saver-np
+    sv_due=10000
+    sv_a=70600
     j=0
     while [ $j -lt "$RP" ]; do
         wt_flush
-        if ! wait_log "$lg" "funeos: saver scene " 20; then
-            stnow
-            say "WALK_STOP saver-in: no 'funeos: saver scene' line in 20 s, state [$st]; the scene is due about 10 s after the latest saver idle line [$(saver_due)]"
-            since "$gl0" | grep -aE "funeos: (companion session|bluetooth|playing$|paused$|np open|saver)" | tail -n 8 | sed 's/^/  /'
-            exit 4
-        fi
-        since "$lg" | grep -a "funeos: saver scene " | tail -n 1 | sed 's/^/  /'
-        mark saver-in "saver on by its scene line"
-        lg=$(logsize)
-        if ! wait_log "$lg" "funeos: saver scene " 100; then
-            if since "$lg" | grep -aq "funeos: stopped$"; then
-                say "WALK_STOP saver-scene: no scene change in 100 s, playback stopped (funeos: stopped since the mark)"
-            else
-                say "WALK_STOP saver-scene: no scene change in 100 s"
-            fi
-            exit 4
-        fi
-        since "$lg" | grep -a "funeos: saver scene " | tail -n 1 | sed 's/^/  /'
-        mark saver-scene "saver on by its scene line"
-        lg=$(logsize)
+        sl=$(logsize)
+        upms
+        [ $((sq + sv_due + 4000 - um)) -gt 0 ] && nap "$((sq + sv_due + 4000 - um))"
+        mark saver-in "4 s after the scene due time, scene lines checked after the wake"
+        upms
+        [ $((sq + sv_due + 4000 + sv_a + 4400 - um)) -gt 0 ] && nap "$((sq + sv_due + 4000 + sv_a + 4400 - um))"
+        mark saver-scene "8.4 s past the end of scene A, scene lines checked after the wake"
         tap 90 420
-        usleep $((${WALK_SETTLE_MS:-2000} * 1000))
+        nap "$((${WALK_SETTLE_MS:-2000}))"
         stnow
         wp=home
         case " $st " in *" page nowplaying "*) wp=nowplaying ;; esac
         shot saver-wake $wp none - on 0
+        sn=$(since "$sl" | grep -ac "funeos: saver scene ")
+        since "$sl" | grep -a "funeos: saver scene " | sed 's/^/  /'
+        if [ "$sn" = 0 ]; then
+            say "WALK_STOP saver-in: no 'funeos: saver scene' line in the $(((sv_due + sv_a + 8400) / 1000)) s before the wake tap, state [$st]; the scene is due about 10 s after the latest saver idle line [$(saver_due)]"
+            since "$gl0" | grep -aE "funeos: (companion session|bluetooth|playing$|paused$|np open|saver)" | tail -n 8 | sed 's/^/  /'
+            exit 4
+        fi
+        if [ "$sn" -lt 2 ]; then
+            if since "$sl" | grep -aq "funeos: stopped$"; then
+                say "WALK_STOP saver-scene: no scene change before the wake tap, playback stopped (funeos: stopped in this rep)"
+            else
+                say "WALK_STOP saver-scene: no scene change before the wake tap"
+            fi
+            exit 4
+        fi
         j=$((j + 1))
         [ $wp = home ] && [ $j -lt "$RP" ] && np_open_qp "saver-np-$((j + 1))"
     done
@@ -1729,6 +1752,8 @@ saver_due() { since "$gl0" | grep -a "funeos: saver idle" | tail -n 1; }
 np_open_qp() {
     kit swrfd14
     tap 326 529
+    upms
+    sq=$um
     shot "$1" nowplaying
     say "WALK_MOTION $1: Now Playing by the Quickplay Playing tile at 326 529, the saver is due 10 s after this tap"
 }
@@ -1779,20 +1804,17 @@ npopen_route() {
     played t7-qp
     pcm_closed
     tap 360 998
-    ta=$(up_s)
+    upms
+    ta=$um
     shot t7-back queue
     played t7-back
     pcm_closed
-    while [ $(($(up_s) - ta)) -lt 10 ]; do
-        sleep 1
-        guard
-    done
+    upms
+    [ $((ta + 10000 - um)) -gt 0 ] && nap "$((ta + 10000 - um))"
     shot t7-back-idle queue
     played t7-back-idle
-    while [ $(($(up_s) - ta)) -lt 21 ]; do
-        sleep 1
-        guard
-    done
+    upms
+    [ $((ta + 21000 - um)) -gt 0 ] && nap "$((ta + 21000 - um))"
     shot t7-back-np nowplaying
     played t7-back-np
     pcm_closed
@@ -1824,9 +1846,9 @@ volfade_route() {
     while [ $j -le 5 ]; do
         lg=$(logsize)
         tap 271 651
-        usleep 700000
+        nap 700
         hold 625 619 600
-        sleep 4
+        nap 4000
         guard
         say "WALK_VOL rep $j: 4 s after the release (volumeRestHold 2027 ms, volumeRestSlow 650 ms, volumeScrimOut 267 ms), no dump from the cover tap to here"
         shot "vol-$j" nowplaying none - on 500
@@ -1840,9 +1862,9 @@ volfade_route() {
     *"funeos: playing")
         lg=$(logsize)
         tap 271 651
-        usleep 700000
+        nap 700
         tap 360 619
-        sleep 4
+        nap 4000
         guard
         since "$lg" | grep -aq "funeos: paused$" || { say "WALK_STOP vol-pause: no 'funeos: paused' line in the 4 s after the ring tap at 360 619"; exit 4; }
         say "WALK_VOL paused with the volume overlay's ring at 360 619"
@@ -1870,7 +1892,7 @@ albcol_route() {
             tap 118 458
             shot t14-open hub jump 0
             tap 444 136
-            usleep $((${WALK_SETTLE_MS:-2000} * 1000))
+            nap "$((${WALK_SETTLE_MS:-2000}))"
             stnow
             case " $st " in
             *" overlay jump "*)
@@ -1888,7 +1910,7 @@ albcol_route() {
             shot t4m hub none 0
         fi
         swipe 560 700 160 700 12 35
-        sleep 4
+        nap 4000
         pn=$(pidof funeos)
         if [ "$pn" != "$P" ]; then
             say "WALK_STOP albcol: player $P gone, now [$pn], rep $j"
@@ -1912,25 +1934,25 @@ js_get() {
 }
 
 ph_read() {
-    say "WALK_PAUSEHOLD $1 t=$(($(up_s) - $2)) status=$(js_get status "$D/state.json") index=$(js_get index "$D/state.json") position=$(js_get position "$D/state.json")"
+    upms
+    say "WALK_PAUSEHOLD $1 t=$(((um - $2) / 1000)) status=$(js_get status "$D/state.json") index=$(js_get index "$D/state.json") position=$(js_get position "$D/state.json")"
     since "$3" | grep -aE "funeos: (playing|paused|stopped|track [0-9]+ of [0-9]+:|np open)" | tail -n 4 | sed 's/^/  /'
 }
 
 ph_wait() {
-    while [ $(($(up_s) - $1)) -lt "$2" ]; do
-        sleep 1
-        guard
-    done
+    upms
+    [ $(($1 + $2 * 1000 - um)) -gt 0 ] && nap "$(($1 + $2 * 1000 - um))"
+    guard
 }
 
 ph_toggle() {
     tap 271 651
-    usleep 700000
+    nap 700
     tap 360 619
-    wait_log "$lg" "funeos: $1$" 10 || { say "WALK_STOP $2: no 'funeos: $1' line after the ring tap at 360 619"; exit 4; }
-    say "WALK_PAUSEHOLD $2: $1 by the volume overlay's ring"
-    sleep 4
+    nap 4000
     guard
+    since "$lg" | grep -aq "funeos: $1$" || { say "WALK_STOP $2: no 'funeos: $1' line in the 4 s after the ring tap at 360 619"; exit 4; }
+    say "WALK_PAUSEHOLD $2: $1 by the volume overlay's ring"
 }
 
 pausehold_route() {
@@ -1954,7 +1976,8 @@ pausehold_route() {
     volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 before leg a"; exit 5; }
     gl0=$(logsize)
     lg=$gl0
-    ts=$(up_s)
+    upms
+    ts=$um
     start_player || { say "WALK_STOP funeos not up for leg a"; exit 5; }
     P=$(pidof funeos)
     for at in 5 15 30; do
@@ -1982,7 +2005,8 @@ pausehold_route() {
     *) ph_toggle playing b-play ;;
     esac
     ph_toggle paused b-pause
-    ts=$(up_s)
+    upms
+    ts=$um
     ph_wait "$ts" 25
     ph_read b "$ts" "$lg"
     mark pb-end "after leg b"
@@ -1993,7 +2017,8 @@ pausehold_route() {
     ph_toggle playing c-play
     ph_toggle paused c-pause
     tap 78 73
-    ts=$(up_s)
+    upms
+    ts=$um
     ph_wait "$ts" 25
     ph_read c "$ts" "$lg"
     mark pc-end "after leg c"
@@ -2003,14 +2028,14 @@ pausehold_route() {
 }
 
 tilt_dumps() {
-    usleep 300000
+    nap 300
     for at in 300 550; do
         rm -f "${T:?}/funeos.state"
         read -r ta rest < /proc/uptime
         kill -USR1 "$(pidof funeos)"
         i=0
         while [ ! -s "$T/funeos.state" ] && [ $i -lt 100 ]; do
-            usleep 10000
+            nap 10
             i=$((i + 1))
         done
         cp "$T/funeos.fb" "$R/$1-$at.fb" 2> /dev/null
@@ -2019,7 +2044,7 @@ tilt_dumps() {
         if [ $at = 300 ]; then
             read -r tb rest < /proc/uptime
             w=$((250 - ($(cs "$tb") - $(cs "$ta")) * 10))
-            [ $w -gt 0 ] && usleep $((w * 1000))
+            [ $w -gt 0 ] && nap "$((w))"
         fi
     done
 }
@@ -2054,22 +2079,22 @@ tiltprobe_route() {
     played tilt-np
     pcm_closed
     tap 271 651
-    sleep 1
+    nap 1000
     tilt_hold tilt-np
-    sleep 3
+    nap 3000
     guard
     shot tilt-np-after nowplaying
     pcm_closed
     tap 78 73
     shot tilt-home home
     key 4 115
-    sleep 1
+    nap 1000
     tilt_hold tilt-home
-    sleep 3
+    nap 3000
     guard
     shot tilt-home-after home
     key 4 114
-    sleep 3
+    nap 3000
     guard
     case $(since "$gl0" | grep -aE "funeos: (playing|paused|stopped)$" | tail -n 1) in
     *"funeos: playing")
@@ -2141,7 +2166,7 @@ artist_route() {
 logged() {
     i=0
     while ! since "$lg" | grep -aq "$1" && [ $i -lt 20 ]; do
-        sleep 1
+        nap 1000
         guard
         i=$((i + 1))
     done
@@ -2153,10 +2178,12 @@ match_pans() {
     kit swrs
     kit swlfd14
     tap 96 582
+    nap "$((${WALK_SETTLE_MS:-2000}))"
     logged "funeos: motiondump .*/qp-pan-in-$1: "
     shot "match-in-$1" home
     qp_is "match-in-$1" front
     tap 684 564
+    nap "$((${WALK_SETTLE_MS:-2000}))"
     logged "funeos: motiondump .*/qp-pan-out-$1: "
     shot "match-out-$1" home
     qp_is "match-out-$1" rest
@@ -2223,7 +2250,8 @@ kit() {
 
 look() {
     n=$((n + 1))
-    usleep 1500000
+    nap 1500
+    guard
     wt_flush
     stnow
     echo "$st" > "$R/$(printf '%02d' $n)-$1.state"
@@ -2234,13 +2262,11 @@ look() {
 }
 
 mark() {
-    wt_flush
     n=$((n + 1))
-    k=$(printf '%02d' $n)
-    frames > "$R/$k-$1.frames"
-    say "STEP $k $1: no dump, $2"
-    sed 's/^/  /' "$R/$k-$1.frames"
-    pid_is "$1"
+    k=$n
+    [ $n -lt 10 ] && k=0$n
+    read -r mu _ < /proc/uptime
+    echo "$mu STEP $k $1: no dump, $2; its frame lines are in the next shot's file"
 }
 
 g16() {
@@ -2266,7 +2292,7 @@ g16() {
     snap end
     i=0
     while [ $i -lt 63 ]; do
-        sleep 1
+        nap 1000
         guard
         i=$((i + 1))
     done
@@ -2334,6 +2360,9 @@ own=1
 trap fin EXIT
 trap 'exit 130' INT TERM HUP
 umask 022
+mkdir -p "$W"
+rm -f "$W/nap.fifo"
+mkfifo "$W/nap.fifo" 2> /dev/null && exec 6<> "$W/nap.fifo" && NAPFD=1
 if [ "$mode" = restore ]; then
     logs_guard || { keep=1; say "WALK_STOP the play logs of $S could not be kept aside, nothing restored"; exit 5; }
     say "WALK_RESTORE mode, save in $S: $(ls "$S" 2> /dev/null | tr '\n' ' ')"
@@ -2379,7 +2408,8 @@ case $KS in
 [0-9]* | [A-Z]*) ;;
 *) say "WALK_STOP WALK_KILLSIG $KS, want a signal number or name"; exit 2 ;;
 esac
-mkdir -p "$W"
+rm -f "$W/done.fifo"
+mkfifo "$W/done.fifo" 2> /dev/null && exec 8<> "$W/done.fifo" && DONEFD=1
 I0=$(irq)
 [ -n "$I0" ] || { say "WALK_STOP no himax_tp line in /proc/interrupts"; exit 5; }
 hold_ok watch

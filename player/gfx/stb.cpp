@@ -2,12 +2,30 @@
 #include "stb_truetype.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 
 #include "turn.h"
 
 namespace fd {
+
+void cover_table(fx gamma, uint8_t* out)
+{
+    double e = (double)kOne / gamma;
+    for (int i = 0; i < 256; i++)
+        out[i] = (uint8_t)std::lround(255 * std::pow(i / 255.0, e));
+}
+
+const uint8_t* cover_curve()
+{
+    static const std::array<uint8_t, 256> t = [] {
+        std::array<uint8_t, 256> a{};
+        cover_table(tok::textCoverGamma, a.data());
+        return a;
+    }();
+    return t.data();
+}
 
 bool turn_glyph(const stbtt_fontinfo* info, int px, int gid, int angle, int& w, int& h, int& xoff, int& yoff,
                 std::vector<uint8_t>& rows, float sx, float sy)
@@ -26,6 +44,7 @@ bool turn_glyph(const stbtt_fontinfo* info, int px, int gid, int angle, int& w, 
             most(v[i].cx1, v[i].cy1);
     }
     const float k = std::min(8.0f, 23000.0f / (float)m), r = 0.70710678f, s = angle > 0 ? r : -r;
+    const uint8_t* cv = cover_curve();
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
     auto turn = [&](short& x, short& y) {
         float a = (float)x * k, b = (float)y * k;
@@ -66,6 +85,8 @@ bool turn_glyph(const stbtt_fontinfo* info, int px, int gid, int angle, int& w, 
             std::fill(strip.begin(), strip.end(), 0);
             stbtt__bitmap bm{w, sh, w, strip.data()};
             stbtt_Rasterize(&bm, 0.35f, v, n, sc, sc, sx, sy, ix0, iy0 + y0, 1, info->userdata);
+            for (size_t i = 0; i < (size_t)w * sh; i++)
+                strip[i] = cv[strip[i]];
             size_t total = 0;
             for (int y = 0; y < sh; y++) {
                 const uint8_t* row = strip.data() + (size_t)y * w;

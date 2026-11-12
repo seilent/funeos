@@ -938,7 +938,7 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
         TextStyle ts = cs;
         if (cell.accent)
             accent_bold(ts);
-        int ta = cell.accent ? 256 : alpha256(focused ? tok::alpha_full : caption_role().alpha);
+        int ta = cell.accent ? 256 : alpha256(focused ? tok::alpha_full : tok::type_gridCaption_alphaName);
         draw_text(c, ts, cell.title, x * 64, top + tile + px(drop), ta, cap, {},
                   cell.accent ? accent(ui_scheme()) : kWhite);
         draw_text(c, cs, cell.sub, x * 64, top + tile + px(drop + pitch),

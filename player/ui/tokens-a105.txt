@@ -2,7 +2,8 @@ u 3.0 px_per_u
 canvasW 240 u
 canvasH 426.66669 u
 minTextPx 24 px
-formLand 0 count
+minStemPx 0 px
+textCoverGamma 1.0 ratio
 capHeight 0.70 em
 xHeight 0.476 em
 tracking -0.5 u
@@ -110,6 +111,7 @@ type.gridCaption.size 9 u
 type.gridCaption.style Regular style
 type.gridCaption.case upper case
 type.gridCaption.alpha 0.6 alpha
+type.gridCaption.alphaName 0.6 alpha
 type.letterGlyph.size 20 u
 type.letterGlyph.style Regular style
 type.letterGlyph.case lower case
@@ -480,6 +482,7 @@ albcolTitleLines 2 count
 albcolArtistPitch 15 u
 albcolTrackDrop 10 u
 albcolTrackPitch 10 u
+albcolTrackTail 0 count
 albcolLetter 61 u
 albumRowsGap 12 u
 albumRowsTop 252 u
@@ -616,6 +619,7 @@ overlayAnchorH 480 u
 overlayAnchorScale 0.88893 ratio
 overlayRingY 192 u
 overlayMinusY 330.66667 u
+overlayLabelDrop 8 u
 overlayBottomMargin 24 u
 overlayTextPitch 18 u
 overlayTitleBottom 402.66667 u

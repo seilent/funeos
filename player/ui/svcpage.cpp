@@ -984,7 +984,7 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
         fx drop = large ? tok::tileCaptionDropLarge : tok::tileCaptionDrop;
         fx pitch = large ? tok::tileCaptionPitchLarge : tok::tileCaptionPitch;
         Rect cap{x, top + tile, x + tile, top + tile + px(large ? tok::tileCaptionBandLarge : tok::tileCaptionBand)};
-        int ta = alpha256(focused ? tok::alpha_full : cr.alpha);
+        int ta = alpha256(focused ? tok::alpha_full : tok::type_gridCaption_alphaName);
         if (!draw_art_tile(c, fonts_, img, cover == CoverTile::None, cell.title, t, focused ? px(tok::focus_border) : 0,
                            p.press_frame(row, i, now), kept_text(role::boxCaptionLib), tok::boxLines >> kFxBits,
                            p.press_ring(row, i, now)))

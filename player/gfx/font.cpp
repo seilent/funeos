@@ -627,9 +627,10 @@ Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor, float sx, float 
         std::vector<uint8_t> tmp((size_t)g.w * g.h);
         stbtt_MakeGlyphBitmapSubpixel(f.info, tmp.data(), g.w, g.h, g.w, sc, sc, sx, sy, gid);
         g.rot.resize(tmp.size());
+        const uint8_t* cv = cover_curve();
         for (int y = 0; y < g.h; y++)
             for (int x = 0; x < g.w; x++)
-                g.rot[LiveL::index(g.w, g.h, x, y)] = tmp[(size_t)y * g.w + x];
+                g.rot[LiveL::index(g.w, g.h, x, y)] = cv[tmp[(size_t)y * g.w + x]];
     } else {
         g.w = g.h = 0;
     }

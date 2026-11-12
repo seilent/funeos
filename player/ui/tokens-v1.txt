@@ -1,8 +1,9 @@
 u 1.0 px_per_u
 canvasW 240 u
 canvasH 320 u
-minTextPx 8 px
-formLand 0 count
+minTextPx 10 px
+minStemPx 0.8 px
+textCoverGamma 1.8 ratio
 capHeight 0.70 em
 xHeight 0.476 em
 tracking -0.5 u
@@ -110,6 +111,7 @@ type.gridCaption.size 9 u
 type.gridCaption.style Regular style
 type.gridCaption.case upper case
 type.gridCaption.alpha 0.6 alpha
+type.gridCaption.alphaName 0.85 alpha
 type.letterGlyph.size 20 u
 type.letterGlyph.style Regular style
 type.letterGlyph.case lower case
@@ -180,7 +182,7 @@ type.npViewTitle.size 20.3 u
 type.npViewTitle.style Regular style
 type.npViewTitle.case mixed case
 type.npViewTitle.alpha 1.0 alpha
-type.npViewNext.size 9.45 u
+type.npViewNext.size 11 u
 type.npViewNext.style Light style
 type.npViewNext.case mixed case
 type.npViewNext.alpha 0.6 alpha
@@ -409,8 +411,8 @@ gridGap 15.5 u
 gutter 12 u
 gridCols 3 count
 tileCaptionDrop 11 u
-tileCaptionPitch 11 u
-tileCaptionBand 24 u
+tileCaptionPitch 12 u
+tileCaptionBand 27 u
 tileCellH 89 u
 tileRowPitch 101 u
 tileL 116 u
@@ -478,8 +480,9 @@ albcolTitleTop 26.9 u
 albcolTitlePitch 19.6 u
 albcolTitleLines 2 count
 albcolArtistPitch 15 u
-albcolTrackDrop 10 u
-albcolTrackPitch 10 u
+albcolTrackDrop 12 u
+albcolTrackPitch 12 u
+albcolTrackTail 1 count
 albcolLetter 61 u
 albumRowsGap 12 u
 albumRowsTop 252 u
@@ -616,6 +619,7 @@ overlayAnchorH 480 u
 overlayAnchorScale 0.6667 ratio
 overlayRingY 144 u
 overlayMinusY 248 u
+overlayLabelDrop 8 u
 overlayBottomMargin 24 u
 overlayTextPitch 18 u
 overlayTitleBottom 296 u

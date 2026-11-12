@@ -1566,7 +1566,7 @@ void AdjustHud::step(Fonts& f, GlyphCache& g)
         glyph_part(APlus0 + k, "plus", cx, px(tok::overlayPlusY));
         glyph_part(AMinus0 + k, "minus", cx, px(tok::overlayMinusY));
         int lw = f.width64(ls, col.label.c_str());
-        text_part(ALabel0 + k, ls, col.label, cx * 64 - lw / 2, ltop + f.ascent(ls.px), kScreen);
+        text_part(ALabel0 + k, ls, col.label, cx * 64 - lw / 2, ltop + px(tok::overlayLabelDrop), kScreen);
         int w64 = f.width64(ns, col.num.c_str());
         int x64 = n < 2 ? to64(tok::edge) : cx * 64 - w64 / 2;
         num_rect_[i] = ascent_box(f, ns, col.num, x64, base).intersect(kScreen);

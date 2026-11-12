@@ -5,6 +5,18 @@
 
 namespace fd {
 
+inline constexpr int kStemUpem = 2048;
+inline constexpr int kStem[Fonts::kPrimFaces] = {92, 164, 316, 128};
+
+constexpr fx stem_px(Weight w, int px) { return (fx)((int64_t)kStem[(int)w] * fx_int(px) / kStemUpem); }
+
+constexpr Weight stem_weight(Weight w, int px)
+{
+    while ((w == Weight::Light || w == Weight::SemiLight) && stem_px(w, px) < tok::minStemPx)
+        w = w == Weight::Light ? Weight::SemiLight : Weight::Regular;
+    return w;
+}
+
 struct Role {
     fx size;
     Weight weight;
@@ -12,8 +24,16 @@ struct Role {
     fx alpha;
     fx tracking;
 
-    TextStyle style() const { return {weight, text_px(size), fx_round(to_px(tracking) * 64), tcase}; }
-    TextStyle std_style() const { return {weight, std_text_px(size), fx_round(std_to_px(tracking) * 64), tcase}; }
+    TextStyle style() const
+    {
+        int p = text_px(size);
+        return {stem_weight(weight, p), p, fx_round(to_px(tracking) * 64), tcase};
+    }
+    TextStyle std_style() const
+    {
+        int p = std_text_px(size);
+        return {stem_weight(weight, p), p, fx_round(std_to_px(tracking) * 64), tcase};
+    }
 };
 
 constexpr Weight weight_of(std::string_view s)

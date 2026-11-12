@@ -261,8 +261,8 @@ void AlbumColPage::draw_entry(Canvas& c, const Cell& cell, int top, int row, int
         retry_ = true;
     const LibAlbum& a = snap_->album(cell.album);
     TextStyle ks = role::sectionLabel.style();
-    int y = line + px(tok::albcolTrackDrop);
-    for (uint32_t k = 0; k < a.count && y <= top + side; k++, y += px(tok::albcolTrackPitch))
+    int y = line + px(tok::albcolTrackDrop), tail = tok::albcolTrackTail ? fonts_.descent(ks.px) : 0;
+    for (uint32_t k = 0; k < a.count && y + tail <= top + side; k++, y += px(tok::albcolTrackPitch))
         if (!draw_clipped(c, fonts_, ks, snap_->str(snap_->track(snap_->album_track(a.first + k)).title), tx * 64, y,
                           alpha256(role::sectionLabel.alpha), clip, {}, kWhite))
             retry_ = true;

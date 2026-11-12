@@ -6914,8 +6914,14 @@ void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool
     } else {
         std::vector<Rec> recs;
         home_recs(now, recs);
-        c.set_clip(kScreen);
-        render_home(c, now, recs, true, alpha256(role::watermark.alpha), now);
+        bool held = false;
+#ifndef FD_ROT
+        held = home_snap(c, now, recs);
+#endif
+        if (!held) {
+            c.set_clip(kScreen);
+            render_home(c, now, recs, true, alpha256(role::watermark.alpha), now);
+        }
     }
     if (chrome && bar_here())
         draw_nav(c, now);
@@ -21564,6 +21570,52 @@ void App::home_layer(const Frame& f, Presenter& p, int64_t now, const Rect* rs, 
         home_paint(f, c, now, Rect{r.x0, r.y0, r.x1 + reach, r.y1});
     }
 }
+
+bool App::home_snap(Canvas& c, int64_t now, const std::vector<Rec>& recs)
+{
+    Scope scope(Fit::Std, "home");
+    Rect rs[kHomeRects];
+    int n = 0;
+    const char* why = snap_held_on_ ? home_held(recs, rs, n, kHomeRects) : "whole";
+    snap_why_ = why ? why : "held";
+    log_info("funeos: home snap %s\n", snap_why_);
+    if (why)
+        return false;
+    Rect band = c.bound();
+    Surface src = layer_[1].surface(), dst = c.surface();
+    for (int y = band.y0; y < band.y1; y++)
+        copy_px(dst.row(y) + band.x0, src.row(y) + band.x0, band.x1 - band.x0);
+    int reach = home_glow_reach();
+    for (int i = 0; i < n; i++) {
+        Rect r = rs[i].intersect(band);
+        if (r.empty())
+            continue;
+        c.set_clip(r);
+        render_home(c, now, recs, true, alpha256(role::watermark.alpha), now, -1, true, -1,
+                    Rect{r.x0, r.y0, r.x1 + reach, r.y1});
+    }
+    c.set_clip(kScreen);
+    snap_helds_++;
+    return true;
+}
+
+#ifndef FD_ALSA
+void App::shot_snap(const Surface& dst, int64_t now, Rect band, bool held)
+{
+    bool on = snap_held_on_;
+    snap_held_on_ = held;
+    render_snapshot(dst, now, false, false, false, false, band);
+    snap_held_on_ = on;
+    fonts_.begin_frame(kGlyphCap);
+}
+
+void App::shot_home_glow(int item, int64_t now, bool pressed)
+{
+    if (pressed)
+        home_items_.down(item, now);
+    home_glow_.down(item, now);
+}
+#endif
 
 void App::front_ops(Frame& f, Rect damage)
 {

@@ -535,6 +535,8 @@ public:
     int shot_peek_row() const { return peek_run_.row; }
     void shot_peek_cost(int64_t ns) { peek_run_.ns[3] = ns; }
     void shot_stamp_off(bool on) { stamp_off_ = on; }
+    uint64_t shot_peek_stamp(int64_t now) { return peek_stamp(now); }
+    uint64_t shot_qp_now_key() const { return qp_now_key(); }
     int64_t shot_peek_whole_ns() const { return peek_run_.ns[3]; }
     int shot_menu_stage() const { return menu_run_.stage; }
     void shot_sprite_bands(int n) { sprite_bands_ = n; }
@@ -907,6 +909,10 @@ public:
     Rect shot_front_drawn() const { return front_drawn_.drawn; }
     const char* shot_front_why() const { return front_drawn_.why; }
     const char* shot_home_why() const { return home_why_; }
+    const char* shot_snap_why() const { return snap_why_; }
+    uint32_t shot_snap_helds() const { return snap_helds_; }
+    void shot_snap(const Surface& dst, int64_t now, Rect band, bool held);
+    void shot_home_glow(int item, int64_t now, bool pressed);
     void shot_front_keep(bool on) { front_keep_on_ = on; }
     void shot_prebuild_menu(int64_t now) { prebuild_menu(now); }
     bool shot_app_layer(uint16_t id, LayerRef& r) const { return AppSrc(*this, home_src_).layer(id, r); }
@@ -2425,6 +2431,7 @@ private:
     void home_paint(const Frame& f, Canvas& c, int64_t now, Rect walk = {});
     const char* home_held(const std::vector<Rec>& recs, Rect* rs, int& n, int cap);
     void home_layer(const Frame& f, Presenter& p, int64_t now, const Rect* rs, int n);
+    bool home_snap(Canvas& c, int64_t now, const std::vector<Rec>& recs);
     void home_tails(const Frame& f, Presenter& p, Rect clip, int64_t now);
     void tail_ops(Frame& f, int64_t now);
     void front_ops(Frame& f, Rect damage);
@@ -2862,8 +2869,10 @@ private:
         const char* why = nullptr;
         bool ok = false;
     } front_drawn_;
-    bool front_keep_on_ = true;
+    bool front_keep_on_ = true, snap_held_on_ = true;
     const char* home_why_ = nullptr;
+    const char* snap_why_ = nullptr;
+    uint32_t snap_helds_ = 0;
     uint32_t qp_gen_ = 0;
     int64_t qp_changed_at_ = 0;
     int qp_renders_ = 0, menu_renders_ = 0;

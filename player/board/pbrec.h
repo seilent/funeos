@@ -136,6 +136,8 @@ constexpr const char* kLedRed = "";
 constexpr const char* kLedBlue = "";
 constexpr bool kLedLampLevels = false;
 constexpr std::array<LedPwm, 0> kLedPwm{};
+constexpr std::array<LedPick, 0> kLedPicks{};
+constexpr std::array<int8_t, 11> kLedDefaults{{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}};
 constexpr const char* kBatterySupply = "/sys/class/power_supply/battery";
 constexpr const char* kAcOnline = "";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/mtk-master-charger/online";

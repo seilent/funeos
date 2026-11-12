@@ -86,6 +86,7 @@ struct Prefs {
     int filter = 0;
     OutputGain output_gain = OutputGain(board::kGainDefault);
     LedLevel led = LedLevel::High;
+    LedMap led_map = kLedDefaultMap;
     DsdOutput dsd_output = DsdOutput::Dop;
     int balance = 0;
     int max_volume = (int)(tok::settings_maxVolumeDefault >> kFxBits);
@@ -118,7 +119,7 @@ struct Prefs {
                bt_codec_headphones == o.bt_codec_headphones && bt_last_phone == o.bt_last_phone &&
                bt_last_headset == o.bt_last_headset && bt_last_phone_name == o.bt_last_phone_name &&
                bt_phones_a2dp == o.bt_phones_a2dp && bt_pick == o.bt_pick && filter == o.filter &&
-               output_gain == o.output_gain && led == o.led && dsd_output == o.dsd_output && balance == o.balance &&
+               output_gain == o.output_gain && led == o.led && led_map == o.led_map && dsd_output == o.dsd_output && balance == o.balance &&
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume && auto_np == o.auto_np &&
                companion == o.companion && companion_phone == o.companion_phone && bt_audio == o.bt_audio && scrobble == o.scrobble &&
@@ -148,6 +149,11 @@ bool output_bt(const Prefs& p, bool jack_in);
 bool pick_stands(const Prefs& p, bool detect);
 bool boot_output_bt(const Prefs& p, bool jack_in, bool detect);
 const char* led_word(LedLevel l);
+const char* led_slot_key(LedSlot s);
+const char* led_slot_title(LedSlot s);
+bool led_pick_of(LedSlot s, const std::string& word, int8_t& out);
+const char* led_pick_word(LedSlot s, int8_t pick);
+std::vector<int8_t> led_picks(LedSlot s);
 const char* saver_mode_word(SaverMode m);
 int power_on_n(int power, int max);
 int power_on_at(int n, int max);

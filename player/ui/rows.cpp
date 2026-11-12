@@ -1015,7 +1015,7 @@ bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vecto
 }
 
 bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
-                       fx focus, const std::vector<std::string>& words, bool lit, PressGlow* glow, int64_t now)
+                       fx focus, const std::vector<std::string>& words, bool lit, PressGlow* glow, int64_t now, bool edit)
 {
     fx ta = lit ? tok::alpha_full : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, focus);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, focus);
@@ -1023,8 +1023,8 @@ bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string&
     cands.push_back(value);
     std::vector<std::string> lines = settings_title_lines(f, role, title, cands);
     int clip_x = 0;
-    bool ok =
-        draw_settings_value(c, f, role, settings_wide_line(f, role, lines), value, top, kWhite, alpha256(va), clip_x);
+    bool ok = draw_settings_value(c, f, role, settings_wide_line(f, role, lines), value, top,
+                                  edit ? accent(ui_scheme()) : kWhite, alpha256(edit ? kOne : va), clip_x, true, -1, edit);
     return draw_settings_title(c, f, role, lines, top, alpha256(ta), clip_x, -1, glow, now) && ok;
 }
 

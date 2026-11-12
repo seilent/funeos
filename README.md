@@ -121,7 +121,7 @@ Captured on the Sony NW-A105.
 - Charge limit: charging stops at 4.20 V (TempoTec V1, HiBy R1). Settings > Power > Charge limit
 - Charge speed: normal, 500 mA or 300 mA (TempoTec V1, HiBy R1). Settings > Power > Charge speed
 - Status clock, 24 or 12 hour, battery percent and volume. Settings > Display
-- Status LED by stream rate, codec and charging (TempoTec V1, HiBy R1). Settings > Display > LED
+- Status LED by stream rate, codec and charging, a color per state (TempoTec V1, HiBy R1). Settings > Display > LED
 - Quickplay panel on or off. Settings > Screens > Quickplay
 - Nav bar with back, home and a custom button (play/pause, now playing, bluetooth, next, shuffle all, search or settings), back on the left or right. Off by default. Settings > Screens > Nav bar, Nav order, Nav button. Hidden on home and on now playing. On now playing swipe up from the bottom edge to show it, swipe up on it for the queue. Above menus and dialogs on pages, its back closes them
 - Shortcut panel: drag down from the status row. Bluetooth, Wi-Fi, gain, sleep timer, brightness and playback

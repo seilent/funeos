@@ -137,6 +137,12 @@ constexpr const char* kLedRed = "";
 constexpr const char* kLedBlue = "";
 constexpr bool kLedLampLevels = false;
 constexpr std::array<LedPwm, 0> kLedPwm{};
+constexpr std::array<LedPick, 10> kLedPicks{{
+    {"blue", "blue", 1}, {"deepBlue", "deep blue", 9}, {"yellow", "yellow", 2}, {"seaBlue", "sea blue", 3},
+    {"orange", "orange", 4}, {"green", "green", 8}, {"magenta", "magenta", 10}, {"redPulse", "red pulse", 6},
+    {"white", "white", 31}, {"off", "off", 0},
+}};
+constexpr std::array<int8_t, 11> kLedDefaults{{0, 2, 3, 4, 8, 5, 1, 6, -1, -1, 7}};
 constexpr const char* kBatterySupply = "/sys/class/power_supply/battery";
 constexpr const char* kAcOnline = "/sys/class/power_supply/ac/online";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/usb/online";

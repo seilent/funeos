@@ -67,7 +67,7 @@ class SettingsPage {
 public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
-        Size, KeyboardTest, Wifi, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
+        Size, KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
         BootPicture, Service, ThroughPick, Jack, UsbDebug,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
@@ -157,6 +157,18 @@ public:
         SwapKeys,
         AccentOff,
         UsbDebug,
+        LedLevel,
+        LedIdle,
+        LedUpTo48k,
+        LedUpTo192k,
+        LedHigher,
+        LedDsd,
+        LedSbc,
+        LedAac,
+        LedLdac,
+        LedPhone,
+        LedUsb,
+        LedCharging,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
         Gpu,
@@ -282,6 +294,9 @@ public:
     fx row_top(int i) const { return tops_[(size_t)i]; }
     fx row_height(int i) const { return heights_[(size_t)i]; }
     static const char* sub_of(Key k);
+    static LedSlot led_slot_of(Key k) { return (LedSlot)((int)k - (int)Key::LedIdle); }
+    static Key led_key_of(LedSlot s) { return (Key)((int)Key::LedIdle + (int)s); }
+    static bool led_state_key(Key k) { return k >= Key::LedIdle && k <= Key::LedCharging; }
     fx sub_alpha(int row, int64_t now) const;
     const std::string& title_of(Key k, const std::string& svc = std::string()) const;
     const std::string& value_of(Key k, const std::string& svc = std::string()) const;

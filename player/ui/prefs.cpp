@@ -35,6 +35,36 @@ const char* kResumes[] = {"off", "track", "position"};
 const char* kNavOrders[] = {"backLeft", "backRight"};
 const char* kNavButtonWords[] = {"play", "np", "bt", "next", "shuffle", "search", "settings"};
 const char* kSaverModes[] = {"off", "on", "charge"};
+const char* kLedSlotKeys[] = {"ledIdle", "ledUpTo48k", "ledUpTo192k", "ledHigher", "ledDsd", "ledSbc",
+                             "ledAacAptx", "ledLdac", "ledPhone", "ledUsbAudio", "ledCharging"};
+const char* kLedSlotTitles[] = {"idle", "up to 48k", "up to 192k", "higher", "dsd", "sbc",
+                                "aac and aptx", "ldac", "phone stream", "usb audio", "charging"};
+static_assert(std::size(kLedSlotKeys) == (size_t)kLedSlots && std::size(kLedSlotTitles) == (size_t)kLedSlots);
+
+int led_slot_of(const std::string& k)
+{
+    for (int i = 0; i < kLedSlots; i++)
+        if (k == kLedSlotKeys[i])
+            return i;
+    return -1;
+}
+
+bool by_rate(LedSlot s) { return s == LedSlot::Phone || s == LedSlot::Usb; }
+
+int led_pick_at(LedSlot s, int8_t pick)
+{
+    return pick >= 0 && pick < (int)board::kLedPicks.size() ? pick : board::kLedDefaults[(size_t)s];
+}
+
+const char* led_pick_key(LedSlot s, int8_t pick)
+{
+    if constexpr (!board::kLedPicks.empty()) {
+        int i = led_pick_at(s, pick);
+        if (i >= 0)
+            return board::kLedPicks[(size_t)i].key;
+    }
+    return "byRate";
+}
 
 bool parse_codec(const std::string& v, BtRole r, BtCodec& out)
 {
@@ -126,6 +156,46 @@ const char* led_word(LedLevel l)
 {
     static const char* const w[] = {"off", "low", "mid", "high"};
     return w[(int)l];
+}
+
+const char* led_slot_key(LedSlot s) { return kLedSlotKeys[(int)s]; }
+
+const char* led_slot_title(LedSlot s) { return kLedSlotTitles[(int)s]; }
+
+bool led_pick_of(LedSlot s, const std::string& word, int8_t& out)
+{
+    if (word == "byRate" && by_rate(s)) {
+        out = -1;
+        return true;
+    }
+    for (size_t i = 0; i < board::kLedPicks.size(); i++)
+        if (word == board::kLedPicks[i].key) {
+            out = (int)i == board::kLedDefaults[(size_t)s] ? -1 : (int8_t)i;
+            return true;
+        }
+    return false;
+}
+
+const char* led_pick_word(LedSlot s, int8_t pick)
+{
+    if constexpr (!board::kLedPicks.empty()) {
+        int i = led_pick_at(s, pick);
+        if (i >= 0)
+            return board::kLedPicks[(size_t)i].word;
+    }
+    return "by rate";
+}
+
+std::vector<int8_t> led_picks(LedSlot s)
+{
+    std::vector<int8_t> out;
+    if (board::kLedPicks.empty())
+        return out;
+    if (by_rate(s))
+        out.push_back(-1);
+    for (size_t i = 0; i < board::kLedPicks.size(); i++)
+        out.push_back((int8_t)i);
+    return out;
 }
 
 const char* saver_mode_word(SaverMode m) { return kSaverModes[(int)m]; }
@@ -362,8 +432,11 @@ std::string prefs_text(const Prefs& p)
     kv("digitalFilter", std::to_string(p.filter));
     if (board::kHasFullScale)
         kv("outputGain", gain_word(p.output_gain));
-    if (*board::kLed)
+    if (*board::kLed) {
         kv("led", led_word(p.led));
+        for (int i = 0; i < kLedSlots; i++)
+            kv(kLedSlotKeys[i], led_pick_key((LedSlot)i, p.led_map[(size_t)i]));
+    }
     if (board::kDop)
         kv("dsdOutput", p.dsd_output == DsdOutput::Pcm ? "pcm" : "dop");
     if (board::kHasSize)
@@ -601,6 +674,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             for (LedLevel l : {LedLevel::Off, LedLevel::Low, LedLevel::Mid, LedLevel::High})
                 if (*board::kLed && v == led_word(l))
                     p.led = l;
+        } else if (int i = led_slot_of(k); i >= 0) {
+            if (*board::kLed)
+                led_pick_of((LedSlot)i, v, p.led_map[(size_t)i]);
         } else if (k == "outputGain") {
             for (OutputGain g : {OutputGain::Low, OutputGain::Mid, OutputGain::High})
                 if (board::kHasFullScale && v == gain_word(g))

@@ -1,0 +1,100 @@
+#pragma once
+#include <string>
+#include <vector>
+
+#include "../core/input.h"
+#include "../gfx/canvas.h"
+#include "../gfx/font.h"
+#include "list.h"
+#include "rows.h"
+#include "settings.h"
+
+namespace fd {
+
+class LedPage {
+public:
+    enum class Act { None, Back, Pick };
+    using Key = SettingsPage::Key;
+    struct LRow {
+        Key key = Key::None;
+        std::string title, value;
+        std::vector<std::string> words;
+        bool operator==(const LRow& o) const
+        {
+            return key == o.key && title == o.title && value == o.value && words == o.words;
+        }
+    };
+
+    explicit LedPage(Fonts& f) : fonts_(f) {}
+    void start();
+    void open(int64_t now);
+    void set_rows(const std::vector<LRow>& rows, int64_t now);
+    Act event(const Event& e, int64_t now);
+    void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
+    Rect update(Canvas& c, int64_t now);
+    bool step(int64_t now) { return list_.step(now); }
+    bool animating(int64_t now) const;
+    bool idle(int64_t now) const;
+    bool still(int64_t now) const;
+    bool held(int64_t now, HeldRows* out) const;
+    const Chrome& chrome() const { return chrome_; }
+    bool pressed_item() const { return touch_list_ && list_.pressed_row() >= 0; }
+    void cancel_touch();
+    void key_down(int64_t now);
+    void key_up();
+    int64_t press_due(int64_t now) const { return glow_.due(now); }
+    void invalidate() { dirty_ = true; }
+    Key focus_key() const;
+    bool focus_on(Key k, int64_t now);
+    void set_edit(Key k)
+    {
+        dirty_ = dirty_ || k != edit_;
+        edit_ = k;
+    }
+    const std::vector<LRow>& rows() const { return rows_.v; }
+    ListView& list() { return list_; }
+    const ListView& list() const { return list_; }
+    ThumbFade& thumb_fade() { return fade_; }
+    const ThumbFade& thumb_fade() const { return fade_; }
+    DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, -1, dirty_, retry_}; }
+    void set_draw_mark(const DrawMark& m)
+    {
+        thumb_ = m.thumb;
+        fade_ = m.fade;
+        drawn_at_ = m.at;
+        drawn_off_ = m.off;
+        dirty_ = m.dirty;
+        retry_ = m.retry;
+    }
+
+private:
+    struct Rows : ListModel {
+        std::vector<LRow> v;
+        int count() const override { return (int)v.size(); }
+        void fill(int, Row&) const override {}
+        uint64_t key(int row, int) const override { return (uint64_t)v[(size_t)row].key; }
+        bool find(uint64_t key, int& row, int& col) const override;
+    };
+
+    bool draw_content(Canvas& c, int64_t now);
+    Rect content_rect() const;
+    Thumb thumb(int64_t now);
+
+    Fonts& fonts_;
+    Chrome chrome_;
+    Rows rows_;
+    ListView list_;
+    bool dirty_ = true, retry_ = false;
+    int64_t drawn_at_ = -1;
+    pos64 drawn_off_ = 0;
+    Thumb thumb_;
+    ThumbFade fade_;
+    Key edit_ = Key::None;
+    bool touch_list_ = false, touch_down_ = false;
+    fx touch_x_ = 0, touch_y_ = 0;
+    LitRow lit_;
+    PressGlow glow_, back_glow_;
+    bool key_glow_ = false;
+};
+
+}

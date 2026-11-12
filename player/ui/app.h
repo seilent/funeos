@@ -49,6 +49,7 @@
 #include "frame.h"
 #include "hud.h"
 #include "keyboard.h"
+#include "ledpage.h"
 #include "lock.h"
 #include "lyroff.h"
 #include "navbar.h"
@@ -76,7 +77,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol, Apps };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol, Apps, Led };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 
@@ -373,6 +374,7 @@ public:
     EqPane* eq_pane();
     BtPage& bt_page() { return bt_page_; }
     UsbDacPage& usb_dac_page() { return usb_dac_page_; }
+    LedPage& led_page() { return led_page_; }
     void set_usb_dac(const UsbDacState& s) { usb_dac_ = s; }
     bool usb_dac_scope() const;
     bool usb_dac_on() const;
@@ -1885,6 +1887,9 @@ private:
     void usb_dac_act(UsbDacPage::Act a, int64_t now);
     void usb_dac_rows();
     void open_usb_dac_sheet(SettingsPage::Key k, int64_t now);
+    void led_rows();
+    void open_led_sheet(SettingsPage::Key k, int64_t now);
+    void led_act(LedPage::Act a, int64_t now);
     enum class GuardGo : uint8_t {
         Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Sleep, Search, Wifi, UsbDac, UsbAnswer
     };
@@ -4097,6 +4102,8 @@ private:
     bool usb_dac_sent_ = false, pending_usb_dac_ = false, usb_dac_leave_ = false;
     int64_t usb_dac_rise_ = -1;
     int usb_dac_rows_key_ = -1;
+    LedPage led_page_;
+    uint64_t led_rows_key_ = ~0ull;
     PairPage pair_page_;
     WifiPage wifi_page_;
     StreamPage stream_page_;

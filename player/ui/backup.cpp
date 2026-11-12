@@ -19,12 +19,18 @@ namespace {
 const char* kSecretKeys[] = {"btLastPhone", "btLastPhoneName", "btLastHeadset", "btPhonesA2dp", "btPick", "companionPhone"};
 const char* kLoudKeys[] = {"replaygain", "crossfeed", "tube", "outputPriority", "dsdOutput", "usbOutput", "btAudio"};
 const char* kBoardKeys[] = {"maxVolume", "powerOnVolume", "powerOnScale", "balance", "outputGain",
-                            "digitalFilter", "size", "led", "chargeLimit", "chargeSpeed", "swapTrackKeys"};
+                            "digitalFilter", "size", "led", "chargeLimit", "chargeSpeed", "swapTrackKeys",
+                            "ledIdle", "ledUpTo48k", "ledUpTo192k", "ledHigher", "ledDsd", "ledSbc",
+                            "ledAacAptx", "ledLdac", "ledPhone", "ledUsbAudio", "ledCharging"};
 const std::vector<std::string> kImportKeys = {"eqHeadphones",        "eqBluetooth",        "eqModeHeadphones",
                                               "eqModeBluetooth",     "eqGraphicHeadphones", "eqGraphicBluetooth",
                                               "size",                "btCodec",             "btCodecHeadphones",
                                               "powerOnScale",        "screenOffKeys",       "inlineRemote",
-                                              "saverMode",           "saverSeconds"};
+                                              "saverMode",           "saverSeconds",        "ledIdle",
+                                              "ledUpTo48k",          "ledUpTo192k",         "ledHigher",
+                                              "ledDsd",              "ledSbc",              "ledAacAptx",
+                                              "ledLdac",             "ledPhone",            "ledUsbAudio",
+                                              "ledCharging"};
 
 std::string folded(std::string s)
 {
@@ -246,6 +252,15 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         }
         if (!known.count(k)) {
             unknown++;
+            stayed = true;
+            continue;
+        }
+        bool led_ok = true;
+        int8_t pick = -1;
+        for (int i = 0; i < kLedSlots; i++)
+            if (k == led_slot_key((LedSlot)i))
+                led_ok = led_pick_of((LedSlot)i, kv.second, pick);
+        if (!led_ok) {
             stayed = true;
             continue;
         }

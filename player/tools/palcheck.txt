@@ -329,7 +329,7 @@ ui/rows.cpp|kWhite) &&|1
 ui/rows.cpp|draw_centered(c, g.glyph(kWifiParts[i], size), cx, cy, kWhite,|1
 ui/rows.cpp|draw_centered(c, g.glyph(n, size, scale), cx, cy, kWhite, a);|1
 ui/rows.cpp|{0, top, clip_x, top + h}, {}, kWhite) &&|1
-ui/rows.cpp|draw_settings_value(c, f, role, settings_wide_line(f, role, lines), value, top, kWhite, alpha256(va), clip_x);|1
+ui/rows.cpp|edit ? accent(ui_scheme()) : kWhite, alpha256(edit ? kOne : va), clip_x, true, -1, edit);|1
 ui/rows.cpp|c.fill(t, tok::color_tile);|2
 ui/rows.cpp|c.fill_aa(Rect64::of(t.grow(b), z), kWhite, 256);|1
 ui/rows.cpp|c.fill_aa(r, tok::color_tile, 256);|1

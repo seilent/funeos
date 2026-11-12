@@ -290,7 +290,7 @@ bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vecto
                          int clip_x, int h = -1, PressGlow* glow = nullptr, int64_t now = 0);
 bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
                        fx focus, const std::vector<std::string>& words = {}, bool lit = false, PressGlow* glow = nullptr,
-                       int64_t now = 0);
+                       int64_t now = 0, bool edit = false);
 Zoom tile_zoom(Rect t, fx press);
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int border, const Zoom& z);
 bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int border,

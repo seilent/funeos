@@ -138,15 +138,19 @@ constexpr const char* kLedBlue = "blue";
 constexpr bool kLedLampLevels = true;
 constexpr std::array<LedPwm, 34> kLedPwm{{
     {0, 0, false}, {0, 100, false}, {0, 100, false}, {100, 100, false},
-    {100, 100, false}, {0, 0, false}, {0, 0, true}, {0, 0, false},
+    {100, 100, false}, {100, 0, false}, {0, 0, true}, {0, 0, false},
     {0, 100, false}, {0, 100, false}, {100, 100, false}, {0, 40, false},
-    {0, 40, false}, {40, 40, false}, {40, 40, false}, {0, 0, false},
+    {0, 40, false}, {40, 40, false}, {40, 40, false}, {40, 0, false},
     {0, 0, true}, {0, 0, false}, {0, 40, false}, {0, 40, false},
     {40, 40, false}, {0, 10, false}, {0, 10, false}, {10, 10, false},
-    {10, 10, false}, {0, 0, false}, {0, 0, true}, {0, 0, false},
+    {10, 10, false}, {10, 0, false}, {0, 0, true}, {0, 0, false},
     {0, 10, false}, {0, 10, false}, {10, 10, false}, {100, 100, false},
     {40, 40, false}, {10, 10, false},
 }};
+constexpr std::array<LedPick, 5> kLedPicks{{
+    {"blue", "blue", 1}, {"red", "red", 5}, {"magenta", "magenta", 3}, {"redPulse", "red pulse", 6}, {"off", "off", 0},
+}};
+constexpr std::array<int8_t, 11> kLedDefaults{{0, 0, 2, 2, 2, 0, 0, 2, -1, -1, 3}};
 constexpr const char* kBatterySupply = "/sys/class/power_supply/battery";
 constexpr const char* kAcOnline = "/sys/class/power_supply/ac/online";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/usb/online";

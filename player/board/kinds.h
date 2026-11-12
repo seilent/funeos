@@ -22,6 +22,12 @@ struct LedPwm {
     bool breathe = false;
 };
 
+struct LedPick {
+    const char* key;
+    const char* word;
+    int id;
+};
+
 struct CodecTable {
     const char* file;
     const char* port;

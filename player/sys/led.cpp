@@ -14,49 +14,70 @@ namespace fd {
 
 namespace {
 
-int rate_color(uint32_t r)
+LedSlot rate_slot(uint32_t r)
 {
     if (r == 0)
-        return 1;
+        return LedSlot::Idle;
     if (r <= 48000)
-        return 2;
+        return LedSlot::UpTo48k;
     if (r <= 192000)
-        return 3;
+        return LedSlot::UpTo192k;
     if (r <= 2822399)
-        return 4;
-    return kLedLamp;
+        return LedSlot::Higher;
+    return LedSlot::Dsd;
 }
 
-int codec_color(const std::string& c)
+LedSlot codec_slot(const std::string& c)
 {
     auto starts = [&c](const char* p) { return strncasecmp(c.c_str(), p, strlen(p)) == 0; };
     if (starts("aac") || starts("aptx"))
-        return 9;
+        return LedSlot::Aac;
     if (starts("ldac"))
-        return 10;
-    return 8;
+        return LedSlot::Ldac;
+    return LedSlot::Sbc;
 }
 
+constexpr int kSlotIds[kLedSlots] = {1, 2, 3, 4, kLedLamp, 8, 9, 10, 1, 1, 6};
+static_assert(board::kLedDefaults.size() == (size_t)kLedSlots);
+
+}
+
+LedSlot led_slot(const LedState& s)
+{
+    if (s.usb_live)
+        return LedSlot::Usb;
+    if (s.phone)
+        return LedSlot::Phone;
+    if (s.playing && !s.bt_codec.empty())
+        return codec_slot(s.bt_codec);
+    if (s.playing && s.dsd)
+        return LedSlot::Dsd;
+    if (s.playing)
+        return rate_slot(s.rate);
+    if (s.charging)
+        return LedSlot::Charging;
+    return LedSlot::Idle;
 }
 
 int led_id(const LedState& s)
 {
     if (s.level == LedLevel::Off)
         return 0;
-    int c = 1;
-    if (s.usb_live)
-        c = rate_color(s.usb_rate);
-    else if (s.phone)
-        c = rate_color(s.phone_rate);
-    else if (s.playing && !s.bt_codec.empty())
-        c = codec_color(s.bt_codec);
-    else if (s.playing && s.dsd)
-        c = kLedLamp;
-    else if (s.playing)
-        c = rate_color(s.rate);
-    else if (s.charging)
-        c = 6;
-    if (c == kLedLamp && !board::kLedLampLevels)
+    auto picked = [&s](LedSlot l) {
+        int p = s.pick[(size_t)l];
+        return p < (int)board::kLedPicks.size() ? p : -1;
+    };
+    LedSlot slot = s.show >= 0 && s.show < kLedSlots ? (LedSlot)s.show : led_slot(s);
+    int pick = picked(slot);
+    if (pick < 0 && (slot == LedSlot::Phone || slot == LedSlot::Usb)) {
+        slot = rate_slot(slot == LedSlot::Phone ? (s.phone ? s.phone_rate : 0) : (s.usb_live ? s.usb_rate : 0));
+        pick = picked(slot);
+    }
+    int c = kSlotIds[(size_t)slot];
+    if constexpr (!board::kLedPicks.empty())
+        if (pick >= 0)
+            c = board::kLedPicks[(size_t)pick].id;
+    if (c == 0 || (c == kLedLamp && !board::kLedLampLevels))
         return c;
     int lv = s.level == LedLevel::High ? 0 : s.level == LedLevel::Mid ? 1 : 2;
     return c == kLedLamp ? c + lv : c + 10 * lv;

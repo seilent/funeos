@@ -24,6 +24,7 @@ int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits);
 
 const char* kPivotNames[] = {"output", "effects", "library", "display", "screens", "power", "connect", "system"};
 static_assert(std::size(kPivotNames) == (size_t)SettingsPage::Pivot::Count);
+static_assert((int)SettingsPage::Key::LedCharging - (int)SettingsPage::Key::LedIdle + 1 == kLedSlots);
 constexpr int kDropped = board::kHosted ? (int)SettingsPage::Pivot::Connect : -1;
 
 int shown_of(int p) { return kDropped >= 0 && p > kDropped ? p - 1 : p; }
@@ -238,7 +239,6 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Width:
     case Key::BtCodec:
     case Key::Brightness:
-    case Key::Led:
     case Key::Accent:
     case Key::Saver:
     case Key::ScreenOff:
@@ -891,6 +891,17 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::LockKnob:
     case Key::Remote:
     case Key::WhenIdle:
+    case Key::LedIdle:
+    case Key::LedUpTo48k:
+    case Key::LedUpTo192k:
+    case Key::LedHigher:
+    case Key::LedDsd:
+    case Key::LedSbc:
+    case Key::LedAac:
+    case Key::LedLdac:
+    case Key::LedPhone:
+    case Key::LedUsb:
+    case Key::LedCharging:
         return RowKind::Live;
     case Key::MaxVolume:
     case Key::Replaygain:
@@ -903,7 +914,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Size:
     case Key::Gain:
     case Key::DsdOutput:
-    case Key::Led:
+    case Key::LedLevel:
     case Key::Sleep:
     case Key::Companion:
     case Key::Streaming:
@@ -1016,9 +1027,15 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Width:
         return std::vector<int>(std::begin(kWidths), std::end(kWidths));
     case Key::Led:
+    case Key::LedLevel:
         n = 4;
         break;
     default:
+        if (led_state_key(k)) {
+            for (int8_t i : led_picks(led_slot_of(k)))
+                c.push_back(i);
+            return c;
+        }
         break;
     }
     for (int i = 0; i < n; i++)
@@ -1078,6 +1095,7 @@ int SettingsPage::get(Key k, const Prefs& p) const
     case Key::Gain:
         return (int)p.output_gain;
     case Key::Led:
+    case Key::LedLevel:
         return (int)p.led;
     case Key::DsdOutput:
         return (int)p.dsd_output;
@@ -1134,6 +1152,11 @@ int SettingsPage::get(Key k, const Prefs& p) const
     case Key::Accent:
         return p.accent_off ? kAccentOff : p.accent_hue;
     default:
+        if (led_state_key(k)) {
+            size_t i = (size_t)led_slot_of(k);
+            int v = p.led_map[i];
+            return v >= 0 && v < (int)board::kLedPicks.size() ? v : board::kLedDefaults[i];
+        }
         return 0;
     }
 }
@@ -1174,7 +1197,7 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
     case Key::Resume:
         p.resume = (Resume)v;
         break;
-    case Key::Led:
+    case Key::LedLevel:
         p.led = (LedLevel)v;
         break;
     case Key::Brightness:
@@ -1289,6 +1312,10 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
             p.accent_hue = original_.accent_hue;
         break;
     default:
+        if (led_state_key(k)) {
+            size_t i = (size_t)led_slot_of(k);
+            p.led_map[i] = v == board::kLedDefaults[i] ? -1 : (int8_t)v;
+        }
         break;
     }
 }
@@ -1297,10 +1324,13 @@ SettingsPage::Values SettingsPage::values(Key k) const
 {
     Values out;
     std::vector<int> c = codes(k);
-    std::vector<std::string> w = row_desc(k, info_.bt_role).words;
+    std::vector<std::string> w = row_desc(k == Key::LedLevel ? Key::Led : k, info_.bt_role).words;
     if (k == Key::Accent)
         for (int h : c)
             w.push_back(h == kAccentOff ? "off" : std::to_string(h));
+    if (led_state_key(k))
+        for (int i : c)
+            w.push_back(row_upper(led_pick_word(led_slot_of(k), (int8_t)i)));
     if (c.empty() || w.size() < c.size())
         return out;
     if (k == Key::OutputPriority || k == Key::UsbDebug) {
@@ -1381,7 +1411,8 @@ bool SettingsPage::begin_pick(int64_t now)
 
 bool SettingsPage::begin_key_pick(Key k, int64_t now)
 {
-    if (editing_ || row_kind(k) != RowKind::Draft)
+    RowKind r = row_kind(k);
+    if (editing_ || (r != RowKind::Draft && r != RowKind::Live))
         return false;
     keyed_ = true;
     begin_edit(now, k);
@@ -1649,6 +1680,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::KeyboardTest;
     if (r.key == Key::Wifi)
         return Act::Wifi;
+    if (r.key == Key::Led)
+        return Act::Led;
     if (r.key == Key::Service) {
         service_ = r.svc;
         return Act::Service;

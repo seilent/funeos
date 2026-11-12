@@ -55,6 +55,7 @@ struct RowCase {
 constexpr RowCase kRowCases[] = {{PageId::Artist, role::pivotActive.tcase, role::pivotActive.weight},
                                  {PageId::Eq, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::Wifi, role::settingsItem.tcase, role::settingsItem.weight},
+                                 {PageId::Led, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::Rescan, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::CompanionPair, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::List, role::listCollection.tcase, role::listCollection.weight},
@@ -422,7 +423,7 @@ App::App(Fonts& fonts, TileCache& tiles)
       queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
       saver_(fonts), lock_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), usb_dac_page_(fonts),
-      pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_), stream_page_(fonts, tiles, glyphs_),
+      led_page_(fonts), pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_), stream_page_(fonts, tiles, glyphs_),
       apps_page_(fonts, tiles, glyphs_),
       svc_page_(fonts, tiles, glyphs_, SvcPage::Mode::Hub), svc_artist_(fonts, tiles, glyphs_, SvcPage::Mode::Artist),
       svc_album_(fonts, tiles, glyphs_, SvcPage::Mode::Album), svc_login_(fonts, tiles, glyphs_)
@@ -532,6 +533,7 @@ void App::start(int64_t now)
     bt_page_.start();
     bt_page_.set_model(bt_, bt_present_, bt_lost_, now);
     usb_dac_page_.start();
+    led_page_.start();
     pair_page_.start();
     rescan_chrome_.measure(fonts_, "library", {});
     rescan_chrome_.set_header_look(tok::page_headerX, tok::page_settingsHeaderAlpha);
@@ -5831,6 +5833,8 @@ const char* App::page_name() const
         return "search";
     case PageId::UsbDac:
         return "usbdac";
+    case PageId::Led:
+        return "led";
     case PageId::Stream:
         return "stream";
     case PageId::Apps:
@@ -5890,6 +5894,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_fo
         break;
     case PageId::UsbDac:
         usb_dac_page_.render(c, now, bare, hide_focus);
+        break;
+    case PageId::Led:
+        led_page_.render(c, now, bare, hide_focus);
         break;
     case PageId::List:
         list_page_.render(c, now, bare, hide_focus, covered);
@@ -5965,6 +5972,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::UsbDac:
         usb_dac_page_.step(now);
         return usb_dac_page_.update(c, now);
+    case PageId::Led:
+        led_page_.step(now);
+        return led_page_.update(c, now);
     case PageId::List:
         list_page_.step(now);
         return list_page_.update(c, now);
@@ -6038,6 +6048,8 @@ const ThumbFade* App::page_fade(PageId id) const
         return &bt_page_.thumb_fade();
     case PageId::UsbDac:
         return &usb_dac_page_.thumb_fade();
+    case PageId::Led:
+        return &led_page_.thumb_fade();
     case PageId::List:
         return &list_page_.thumb_fade();
     case PageId::Wifi:
@@ -6091,6 +6103,8 @@ bool App::page_animating(PageId id, int64_t now, bool pan) const
         return bt_page_.stale(now);
     case PageId::UsbDac:
         return usb_dac_page_.stale(now);
+    case PageId::Led:
+        return led_page_.animating(now);
     case PageId::List:
         return list_page_.animating(now);
     case PageId::CompanionPair:
@@ -6143,6 +6157,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return bt_page_.idle(now);
     case PageId::UsbDac:
         return usb_dac_page_.idle(now);
+    case PageId::Led:
+        return led_page_.idle(now);
     case PageId::List:
         return list_page_.idle(now);
     case PageId::CompanionPair:
@@ -6198,6 +6214,8 @@ bool App::page_held(PageId id, int64_t now, HeldRows* out) const
             return bt_page_.held(now, out);
         case PageId::UsbDac:
             return usb_dac_page_.held(now, out);
+        case PageId::Led:
+            return led_page_.held(now, out);
         case PageId::List:
             return list_page_.held(now, out);
         case PageId::Wifi:
@@ -7639,6 +7657,9 @@ void App::begin_overlay(Over k, int64_t now)
         } else if (q) {
             room = fx_floor(to_px(bottom - q->list().top() - q->list().pitch() - tok::gutter));
             capped = true;
+        } else if (top() == PageId::Led) {
+            room = fx_floor(to_px(bottom - led_page_.list().top() - led_page_.list().pitch() - tok::gutter));
+            capped = true;
         }
     }
     if (large && k == Over::Dialog &&
@@ -7672,6 +7693,8 @@ void App::lift_opener(int64_t now)
         s = &settings_.scroll();
     else if (q && q->list().lift_focus(y, now, menu_.kept()))
         s = &q->list().scroll();
+    else if (top() == PageId::Led && led_page_.list().lift_focus(y, now, menu_.kept()))
+        s = &led_page_.list().scroll();
     if (!s)
         return;
     if (lift_ && lift_ != s)
@@ -11252,6 +11275,45 @@ void App::open_usb_dac_sheet(SettingsPage::Key k, int64_t now)
                                                                 : "output");
 }
 
+void App::led_rows()
+{
+    uint64_t key = (uint64_t)prefs().led;
+    for (int8_t v : prefs().led_map)
+        key = key * 16 + (uint64_t)(v + 1);
+    if (key == led_rows_key_)
+        return;
+    led_rows_key_ = key;
+    using K = SettingsPage::Key;
+    std::vector<LedPage::LRow> r;
+    r.push_back({K::LedLevel, "level", led_word(prefs().led), settings_.values(K::LedLevel).words});
+    for (int i = 0; i < kLedSlots; i++) {
+        K k = SettingsPage::led_key_of((LedSlot)i);
+        r.push_back({k, led_slot_title((LedSlot)i), led_pick_word((LedSlot)i, prefs().led_map[(size_t)i]),
+                     settings_.values(k).words});
+    }
+    led_page_.set_rows(r, now_);
+}
+
+void App::open_led_sheet(SettingsPage::Key k, int64_t now)
+{
+    if (!page_settled() || over_ != Over::None)
+        return;
+    settings_.set_prefs(prefs(), now);
+    settings_.set_info(settings_info(), now);
+    if (!settings_.begin_key_pick(k, now))
+        return;
+    led_page_.set_edit(k);
+    show_value_sheet(now, SettingsPage::led_state_key(k) ? led_slot_title(SettingsPage::led_slot_of(k)) : "level");
+}
+
+void App::led_act(LedPage::Act a, int64_t now)
+{
+    if (a == LedPage::Act::Back)
+        pop_page(now);
+    else if (a == LedPage::Act::Pick)
+        open_led_sheet(led_page_.focus_key(), now);
+}
+
 void App::usb_dac_act(UsbDacPage::Act a, int64_t now)
 {
     switch (a) {
@@ -11411,6 +11473,10 @@ LedState App::led_state() const
         else if (p.transport == "A2DP-sink")
             s.phone_rate = p.rate;
     }
+    s.pick = prefs().led_map;
+    if (over_ == Over::Sheet && !over_closing_ && sheet_.value && settings_.editing() &&
+        SettingsPage::led_state_key(settings_.edit_key()))
+        s.show = (int8_t)SettingsPage::led_slot_of(settings_.edit_key());
     return s;
 }
 
@@ -11523,6 +11589,15 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             wifi_page_.open(now);
         push_row_ = settings_.focus_row();
         push_page(PageId::Wifi, now);
+        return;
+    case SettingsPage::Act::Led:
+        if (phase_ != Phase::Page || over_ != Over::None)
+            return;
+        led_rows();
+        if (!press_take(PageId::Led, (int)SettingsPage::Key::Led))
+            led_page_.open(now);
+        push_row_ = settings_.focus_row();
+        push_page(PageId::Led, now);
         return;
     case SettingsPage::Act::KeyboardTest: {
         KbRequest r;
@@ -11704,6 +11779,7 @@ void App::close_value_sheet(bool revert, bool instant, int64_t now)
         return;
     sheet_.value = false;
     settings_.end_pick(revert, now);
+    led_page_.set_edit(SettingsPage::Key::None);
     settings_apply(now);
     if (over_ != Over::Sheet)
         return;
@@ -13329,6 +13405,8 @@ bool App::pressed_item() const
         return bt_page_.pressed_item();
     case PageId::UsbDac:
         return usb_dac_page_.pressed_item();
+    case PageId::Led:
+        return led_page_.pressed_item();
     case PageId::List:
         return list_page_.pressed_item();
     case PageId::Wifi:
@@ -13401,6 +13479,7 @@ void App::take_touch(bool np)
     eq_.cancel_touch();
     bt_page_.cancel_touch();
     usb_dac_page_.cancel_touch();
+    led_page_.cancel_touch();
     pair_page_.cancel_touch();
     wifi_page_.cancel_touch();
     stream_page_.cancel_touch();
@@ -13564,6 +13643,7 @@ void App::select_edge(bool down, int64_t now)
         settings_.key_up();
         eq_.eq_pane().key_up();
         usb_dac_page_.key_up();
+        led_page_.key_up();
         return;
     }
     if (off_ || storage_ || saver_.shown() || lock_shown_ || kbd_.active())
@@ -13630,6 +13710,9 @@ void App::select_edge(bool down, int64_t now)
         break;
     case PageId::UsbDac:
         usb_dac_page_.key_down(now);
+        break;
+    case PageId::Led:
+        led_page_.key_down(now);
         break;
     default:
         break;
@@ -17665,6 +17748,10 @@ void App::handle(Event e, int64_t now)
         wifi_act(wifi_page_.event(e, now), now);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::Led) {
+        led_act(led_page_.event(e, now), now);
+        return;
+    }
     if (phase_ == Phase::Page && top() == PageId::Eq) {
         switch (eq_.event(e, now)) {
         case EqPage::Act::Back:
@@ -18748,6 +18835,8 @@ void App::tick_at(int64_t now)
         if (over_ == Over::Sheet && sheet_.value)
             settings_.set_info(settings_info(), now);
     }
+    if (in_stack(PageId::Led))
+        led_rows();
     if (in_stack(PageId::UsbDac)) {
         usb_dac_rows();
         usb_dac_page_.set_state(usb_dac_, usb_dac_rise_, now);
@@ -19248,6 +19337,7 @@ int64_t App::wake_step() const
     take(settings_.press_due(now_));
     take(eq_.eq_pane().press_due(now_));
     take(usb_dac_page_.press_due(now_));
+    take(led_page_.press_due(now_));
     take(pair_page_.press_due(now_));
     take(wifi_page_.press_due(now_));
     take(svc_page_.press_due(now_));
@@ -20115,6 +20205,9 @@ void App::page_mark(PageId id, DrawMark& m, bool set)
         break;
     case PageId::UsbDac:
         pick(usb_dac_page_);
+        break;
+    case PageId::Led:
+        pick(led_page_);
         break;
     case PageId::Wifi:
         pick(wifi_page_);
@@ -25046,6 +25139,8 @@ Chrome* App::chrome_of(PageId id)
         return const_cast<Chrome*>(&apps_page_.chrome());
     case PageId::CompanionPair:
         return const_cast<Chrome*>(&pair_page_.chrome());
+    case PageId::Led:
+        return const_cast<Chrome*>(&led_page_.chrome());
     case PageId::SvcLogin:
         return const_cast<Chrome*>(&svc_login_.chrome());
     case PageId::Rescan:
@@ -25359,7 +25454,8 @@ void App::row_word_warm(PageId id, int row)
         return;
     if (id == PageId::Settings) {
         SettingsPage::Key k = settings_.key_at(row);
-        if (k != SettingsPage::Key::Eq && k != SettingsPage::Key::EarEq && k != SettingsPage::Key::Wifi)
+        if (k != SettingsPage::Key::Eq && k != SettingsPage::Key::EarEq && k != SettingsPage::Key::Wifi &&
+            k != SettingsPage::Key::Led)
             return;
     } else if (id != PageId::Playlists && id != PageId::Stream) {
         return;
@@ -25891,10 +25987,10 @@ void App::move_prepare(int item, int row, int64_t now)
         SettingsPage::Key k = settings_.key_at(row);
         bool rescan = k == SettingsPage::Key::Rescan && card_mounted();
         bool pair = k == SettingsPage::Key::CompanionPair && !headset_streams();
-        bool eq = k == SettingsPage::Key::Eq || k == SettingsPage::Key::EarEq;
-        if (!eq && k != SettingsPage::Key::Wifi && !rescan && !pair)
+        bool eq = k == SettingsPage::Key::Eq || k == SettingsPage::Key::EarEq, led = k == SettingsPage::Key::Led;
+        if (!eq && k != SettingsPage::Key::Wifi && !rescan && !pair && !led)
             return;
-        to = rescan ? PageId::Rescan : pair ? PageId::CompanionPair : eq ? PageId::Eq : PageId::Wifi;
+        to = rescan ? PageId::Rescan : pair ? PageId::CompanionPair : eq ? PageId::Eq : led ? PageId::Led : PageId::Wifi;
         key = (int)k;
         hs = header_style(to);
         TextStyle st;
@@ -25913,6 +26009,9 @@ void App::move_prepare(int item, int row, int64_t now)
                 } else if (to == PageId::Rescan) {
                     rescan_band_ = BusyBand{};
                     rescan_drawn_ = false;
+                } else if (to == PageId::Led) {
+                    led_rows();
+                    led_page_.open(now);
                 } else {
                     pair_page_.open(now, false);
                 }
@@ -26758,6 +26857,8 @@ ListView* App::list_view(PageId id)
         return &bt_page_.list();
     case PageId::Wifi:
         return &wifi_page_.list();
+    case PageId::Led:
+        return &led_page_.list();
     case PageId::Service:
         return &svc_page_.pane();
     case PageId::SvcArtist:
@@ -30560,7 +30661,8 @@ void App::draw_overlay(int64_t now, Presenter& p)
         if (lifting_ && lift_ && over_closing_) {
             EqPane* q = phase_ == Phase::Page ? eq_pane() : nullptr;
             bool settings = phase_ == Phase::Page && top() == PageId::Settings && lift_ == &settings_.scroll();
-            bool shown = (settings || (q && lift_ == &q->list().scroll())) && !kbd_.active();
+            const ListView* l = phase_ == Phase::Page && top() == PageId::Led ? &led_page_.list() : q ? &q->list() : nullptr;
+            bool shown = (settings || (l && lift_ == &l->scroll())) && !kbd_.active();
             if (!shown || (over_ != Over::Sheet && over_ != Over::Keyboard)) {
                 lift_->drop(now, 0, Curve::EaseIn);
                 lifting_ = false;
@@ -30569,7 +30671,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
             } else if (lift_owed_) {
                 snapshot_lift_end(now);
                 lift_band_ = settings ? Rect{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}
-                                      : Rect{0, px(q->list().top()), kPortraitW, px(q->list().bottom())};
+                                      : Rect{0, px(l->top()), kPortraitW, px(l->bottom())};
                 Canvas gc(lift_ground_.surface());
                 page_ground(gc, {0, 0, 1, kPortraitH}, ui_scheme());
             }

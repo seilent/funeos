@@ -1069,7 +1069,9 @@ int Fonts::width64(const TextStyle& st, const char* s)
             pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-        pen += scale64(adv, st.px, u) + st.track64;
+        if (u != f.upem_raw)
+            pen = round64(pen);
+        pen += (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
         prev_face = fi;
         prev_gid = gid;
     }
@@ -1097,6 +1099,8 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
         int u = upem_at(f, st.px);
         if (owner_of(fi) == owner_of(prev_face))
             pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
+        if (u != f.upem_raw)
+            pen = round64(pen);
         int x0, y0, x1, y1;
         if (stbtt_GetGlyphBox(f.info, gid, &x0, &y0, &x1, &y1)) {
             int l = pen + scale64(x0, st.px, u), r = pen + scale64(x1, st.px, u);
@@ -1106,7 +1110,7 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
         }
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-        pen += scale64(adv, st.px, u) + st.track64;
+        pen += (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
         prev_face = fi;
         prev_gid = gid;
     }
@@ -1174,6 +1178,8 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         int u = upem_at(f, st.px);
         if (owner_of(fi) == owner_of(prev_face))
             pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
+        if (u != f.upem_raw)
+            pen = x64 + round64(pen - x64);
         bool pending = false;
         int ax = inside((pen + 32) >> 6, clip.x0, clip.x1);
         Glyph* g = a > 0 ? glyph(fi, st.px, gid, ax, ay, pending, miss) : nullptr;
@@ -1185,7 +1191,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         }
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-        pen += scale64(adv, st.px, u) + st.track64;
+        pen += (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
         prev_face = fi;
         prev_gid = gid;
     }
@@ -1233,6 +1239,8 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         int u = upem_at(f, st.px);
         if (owner_of(fi) == owner_of(prev_face))
             pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
+        if (u != f.upem_raw)
+            pen = x64 + round64(pen - x64);
         bool pending = false;
         uint64_t got = key_of(0, fi, st.px, gid);
         int ax = inside((z.x(pen) + 32) >> 6, clip.x0, clip.x1);
@@ -1249,7 +1257,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         }
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-        pen += scale64(adv, st.px, u) + st.track64;
+        pen += (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
         prev_face = fi;
         prev_gid = gid;
     }

@@ -18,14 +18,6 @@ using namespace fontkey;
 
 namespace {
 
-int round64(int v) { return ((v + 32) >> 6) * 64; }
-
-int rpx64(int fu, int px, int upem)
-{
-    int64_t n = (int64_t)fu * px * 2 + upem, d = (int64_t)upem * 2;
-    return (int)((n >= 0 ? n / d : -((-n + d - 1) / d)) * 64);
-}
-
 int floor_px(int v64) { return v64 >= 0 ? v64 >> 6 : -((-v64 + 63) >> 6); }
 
 int ceil_px(int v64) { return v64 >= 0 ? (v64 + 63) >> 6 : -((-v64) >> 6); }
@@ -263,6 +255,10 @@ int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int
             pen = round64(pen);
             adv = rpx64(g.adv, st.px, u);
             x = pen + round64(track);
+        } else if (u != f.upem_raw) {
+            pen = round64(pen + track) - track;
+            adv = rpx64(g.adv, st.px, u);
+            x = pen + track;
         }
         at[k] = {x, adv};
         pen += adv;
@@ -290,7 +286,9 @@ bool Fonts::prefix64(const TextStyle& st, const TextLayout& l, TextPrefix& p)
     p.g.resize(l.g.size());
     for (size_t k = 0; k < order.size(); k++) {
         size_t i = (size_t)order[k];
-        p.g[i] = {at[k].first, at[k].first + at[k].second, starts[k].first, starts[k].second, face(l.g[i].face).ranged};
+        const Face& f = face(l.g[i].face);
+        p.g[i] = {at[k].first, at[k].first + at[k].second, starts[k].first, starts[k].second,
+                  f.ranged || upem_at(f, st.px) != f.upem_raw};
     }
     p.rtl = l.para.base & 1;
     return true;

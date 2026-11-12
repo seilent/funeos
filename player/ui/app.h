@@ -516,6 +516,7 @@ public:
         return qp_layer().surface();
     }
     Surface shot_menu_layer() { return layer_[1].surface(); }
+    const MipView& shot_pan_ring_view() const { return lr_.l0; }
     const uint8_t* shot_qp_mask();
     const MipLevel& shot_qp_level() const { return qp1_; }
     int shot_qp_renders() const { return qp_renders_; }
@@ -1278,7 +1279,6 @@ public:
     bool shot_mark_current() const { return gpu_mark_set_ && gpu_mark_ver_ == mark_ver_; }
     uint32_t shot_ring_ver() const { return ring_ver_; }
     const MipView& shot_ring_view() const { return gpu_ring_.v; }
-    const MipView& shot_pan_ring_view() const { return lr_.l0; }
     Rect shot_toast_rect() const { return toast_.rect(); }
     const Toast::Look& shot_toast_look() const { return toast_look_; }
     int shot_move_role(uint16_t id) const { return move_role(id); }

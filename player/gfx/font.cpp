@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <chrono>
 #include <climits>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -49,6 +50,15 @@ constexpr size_t kTableCap = 64;
 
 const char* kFaceFiles[Fonts::kPrimFaces] = {"selawkl.ttf", "selawk.ttf", "selawkb.ttf", "selawksl.ttf"};
 static_assert((int)Weight::SemiLight + 1 == Fonts::kPrimFaces);
+
+const struct {
+    const char* file;
+    fx em, rise;
+} kHanFaces[] = {{"default.otf", tok::fontHanEm, tok::fontHanRise}};
+
+const std::pair<uint32_t, uint32_t> kHanRanges[] = {{0x3400, 0x4DBF},   {0x4E00, 0x9FFF},   {0xF900, 0xFAFF},
+                                                    {0x20000, 0x3134F}, {0x2F800, 0x2FA1F}, {0x3005, 0x3007},
+                                                    {0x3021, 0x3029},   {0x303B, 0x303B}};
 
 uint32_t next_cp(const char*& s)
 {
@@ -183,7 +193,8 @@ Fonts::~Fonts()
     for (Face& f : prim_)
         drop(f);
     for (Face& f : fall_)
-        drop(f);
+        if (!f.limited)
+            drop(f);
 }
 
 bool Fonts::load(Face& f, bool mapped)
@@ -227,8 +238,8 @@ bool Fonts::load(Face& f, bool mapped)
         return false;
     }
     const uint8_t* head = f.info->data + f.info->head;
-    f.upem = (head[18] << 8) | head[19];
-    if (f.upem <= 0) {
+    f.upem_raw = (head[18] << 8) | head[19];
+    if (f.upem_raw <= 0) {
         delete f.info;
         f.info = nullptr;
         return false;
@@ -242,6 +253,12 @@ bool Fonts::load(Face& f, bool mapped)
 
 bool Fonts::load_face(Face& f, bool worker)
 {
+    if (f.limited) {
+        Face& o = fall_[(size_t)f.owner];
+        if (!load_face(o, worker) && !worker && o.state.load(std::memory_order_acquire) == 2)
+            wait_face(o);
+        return f.state.load(std::memory_order_acquire) == 1;
+    }
     {
         std::lock_guard<std::mutex> lk(face_mu_);
         if (f.state.load(std::memory_order_relaxed) != 0)
@@ -289,6 +306,19 @@ bool Fonts::load_face(Face& f, bool worker)
     }
     {
         std::lock_guard<std::mutex> lk(face_mu_);
+        for (Face& v : fall_) {
+            if (!v.limited || &fall_[(size_t)v.owner] != &f)
+                continue;
+            if (ok) {
+                v.info = f.info;
+                v.upem_raw = f.upem_raw;
+                v.upem_han = han_upem(f.upem_raw, v.han_em);
+                v.rise = han_rise(f.upem_raw, v.han_rise);
+                v.top = f.top;
+                v.bottom = f.bottom;
+            }
+            v.state.store(ok ? 1 : -1, std::memory_order_release);
+        }
         f.state.store(ok ? 1 : -1, std::memory_order_release);
     }
     face_cv_.notify_all();
@@ -359,6 +389,18 @@ bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallbac
         }
     }
     for (const std::string& p : fallback) {
+        for (const auto& h : kHanFaces) {
+            if (base_of(p) != h.file)
+                continue;
+            fall_.emplace_back();
+            Face& v = fall_.back();
+            v.path = p;
+            v.ranges.assign(std::begin(kHanRanges), std::end(kHanRanges));
+            v.limited = true;
+            v.owner = (int)fall_.size();
+            v.han_em = h.em;
+            v.han_rise = h.rise;
+        }
         fall_.emplace_back();
         fall_.back().path = p;
     }
@@ -440,7 +482,7 @@ void Fonts::use_copy(const std::string& image, const std::string& dir, bool cras
         fsync_dir(dir);
     Face* f = nullptr;
     for (Face& x : fall_)
-        if (x.path == image)
+        if (!x.limited && x.path == image)
             f = &x;
     if (!f || !th_.joinable() || crashed || c.size == 0)
         return;
@@ -540,7 +582,7 @@ bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
     }
     for (size_t i = 0; i < fall_.size(); i++) {
         Face& f = fall_[i];
-        if (f.ranged && (!ranged || !in_ranges(f, cp)))
+        if ((f.ranged && !ranged) || ((f.ranged || f.limited) && !in_ranges(f, cp)))
             continue;
         int s = f.state.load(std::memory_order_acquire);
         if (s == 0) {
@@ -578,7 +620,7 @@ bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged)
     }
     for (size_t i = 0; i < fall_.size(); i++) {
         Face& f = fall_[i];
-        if (f.ranged && (!ranged || !in_ranges(f, cp)))
+        if ((f.ranged && !ranged) || ((f.ranged || f.limited) && !in_ranges(f, cp)))
             continue;
         int s = f.state.load(std::memory_order_acquire);
         if (s == 0 || s == 2)
@@ -615,17 +657,18 @@ float Fonts::factor(int px, int b)
 Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor, float sx, float sy)
 {
     Face& f = face(fi);
-    float sc = stbtt_ScaleForMappingEmToPixels(f.info, (float)px) * factor;
+    float sc = em_scale(f, px) * factor, ry = sy - (float)rise_at(f, px) * factor / 64, wy = std::floor(ry);
+    ry -= wy;
     int x0, y0, x1, y1;
-    stbtt_GetGlyphBitmapBoxSubpixel(f.info, gid, sc, sc, sx, sy, &x0, &y0, &x1, &y1);
+    stbtt_GetGlyphBitmapBoxSubpixel(f.info, gid, sc, sc, sx, ry, &x0, &y0, &x1, &y1);
     Glyph g;
     g.w = x1 - x0;
     g.h = y1 - y0;
     g.xoff = x0;
-    g.yoff = y0;
+    g.yoff = y0 + (int)wy;
     if (g.w > 0 && g.h > 0) {
         std::vector<uint8_t> tmp((size_t)g.w * g.h);
-        stbtt_MakeGlyphBitmapSubpixel(f.info, tmp.data(), g.w, g.h, g.w, sc, sc, sx, sy, gid);
+        stbtt_MakeGlyphBitmapSubpixel(f.info, tmp.data(), g.w, g.h, g.w, sc, sc, sx, ry, gid);
         g.rot.resize(tmp.size());
         const uint8_t* cv = cover_curve();
         for (int y = 0; y < g.h; y++)
@@ -639,8 +682,10 @@ Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor, float sx, float 
 
 Fonts::Glyph Fonts::turned(int fi, int px, int gid, int angle, float sx, float sy)
 {
+    Face& f = face(fi);
+    float lift = han_on(f, px) ? (float)f.rise * f.upem_han / f.upem_raw : 0;
     Glyph g;
-    if (!turn_glyph(face(fi).info, px, gid, angle, g.w, g.h, g.xoff, g.yoff, g.rot, sx, sy))
+    if (!turn_glyph(f.info, em_scale(f, px), gid, angle, g.w, g.h, g.xoff, g.yoff, g.rot, sx, sy, lift))
         g.w = g.h = 0;
     return g;
 }
@@ -660,10 +705,14 @@ bool Fonts::glyph_box(int fi, int px, int gid, Rect& box)
     Face& f = face(fi);
     if (f.state.load(std::memory_order_acquire) != 1)
         return false;
-    float sc = stbtt_ScaleForMappingEmToPixels(f.info, (float)px);
-    stbtt_GetGlyphBitmapBox(f.info, gid, sc, sc, &box.x0, &box.y0, &box.x1, &box.y1);
-    if (box.x1 <= box.x0 || box.y1 <= box.y0)
+    float sc = em_scale(f, px), ry = -(float)rise_at(f, px) / 64, wy = std::floor(ry);
+    stbtt_GetGlyphBitmapBoxSubpixel(f.info, gid, sc, sc, 0, ry - wy, &box.x0, &box.y0, &box.x1, &box.y1);
+    if (box.x1 <= box.x0 || box.y1 <= box.y0) {
         box = {};
+    } else {
+        box.y0 += (int)wy;
+        box.y1 += (int)wy;
+    }
     return true;
 }
 
@@ -671,11 +720,12 @@ bool Fonts::glyph_vbox(int fi, int px, int gid, int& y0, int& y1)
 {
     Face& f = face(fi);
     int a = 0, b = 0, c = 0, d = 0;
-    if (f.state.load(std::memory_order_acquire) != 1 || f.upem <= 0 || !stbtt_GetGlyphBox(f.info, gid, &a, &b, &c, &d) ||
-        d <= b)
+    if (f.state.load(std::memory_order_acquire) != 1 || f.upem_raw <= 0 ||
+        !stbtt_GetGlyphBox(f.info, gid, &a, &b, &c, &d) || d <= b)
         return false;
-    y0 = -scale64(d, px, f.upem) - 1;
-    y1 = -scale64(b, px, f.upem) + 1;
+    int u = upem_at(f, px), r = rise_at(f, px);
+    y0 = -scale64(d, px, u) - r - 1;
+    y1 = -scale64(b, px, u) - r + 1;
     return true;
 }
 
@@ -683,11 +733,11 @@ bool Fonts::glyph_hbox(int fi, int px, int gid, int& x0, int& x1)
 {
     Face& f = face(fi);
     int a = 0, b = 0, c = 0, d = 0;
-    if (f.state.load(std::memory_order_acquire) != 1 || f.upem <= 0 || !stbtt_GetGlyphBox(f.info, gid, &a, &b, &c, &d) ||
-        c <= a)
+    if (f.state.load(std::memory_order_acquire) != 1 || f.upem_raw <= 0 ||
+        !stbtt_GetGlyphBox(f.info, gid, &a, &b, &c, &d) || c <= a)
         return false;
-    x0 = scale64(a, px, f.upem);
-    x1 = scale64(c, px, f.upem);
+    x0 = scale64(a, px, upem_at(f, px));
+    x1 = scale64(c, px, upem_at(f, px));
     return true;
 }
 
@@ -1014,11 +1064,12 @@ int Fonts::width64(const TextStyle& st, const char* s)
         if (fi < 0)
             continue;
         Face& f = face(fi);
-        if (fi == prev_face)
-            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, f.upem);
+        int u = upem_at(f, st.px);
+        if (owner_of(fi) == owner_of(prev_face))
+            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-        pen += scale64(adv, st.px, f.upem) + st.track64;
+        pen += scale64(adv, st.px, u) + st.track64;
         prev_face = fi;
         prev_gid = gid;
     }
@@ -1043,18 +1094,19 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
         if (fi < 0)
             continue;
         Face& f = face(fi);
-        if (fi == prev_face)
-            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, f.upem);
+        int u = upem_at(f, st.px);
+        if (owner_of(fi) == owner_of(prev_face))
+            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
         int x0, y0, x1, y1;
         if (stbtt_GetGlyphBox(f.info, gid, &x0, &y0, &x1, &y1)) {
-            int l = pen + scale64(x0, st.px, f.upem), r = pen + scale64(x1, st.px, f.upem);
+            int l = pen + scale64(x0, st.px, u), r = pen + scale64(x1, st.px, u);
             left64 = any ? std::min(left64, l) : l;
             right64 = any ? std::max(right64, r) : r;
             any = true;
         }
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-        pen += scale64(adv, st.px, f.upem) + st.track64;
+        pen += scale64(adv, st.px, u) + st.track64;
         prev_face = fi;
         prev_gid = gid;
     }
@@ -1119,8 +1171,9 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         if (fi < 0)
             continue;
         Face& f = face(fi);
-        if (fi == prev_face)
-            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, f.upem);
+        int u = upem_at(f, st.px);
+        if (owner_of(fi) == owner_of(prev_face))
+            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
         bool pending = false;
         int ax = inside((pen + 32) >> 6, clip.x0, clip.x1);
         Glyph* g = a > 0 ? glyph(fi, st.px, gid, ax, ay, pending, miss) : nullptr;
@@ -1132,7 +1185,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         }
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-        pen += scale64(adv, st.px, f.upem) + st.track64;
+        pen += scale64(adv, st.px, u) + st.track64;
         prev_face = fi;
         prev_gid = gid;
     }
@@ -1177,8 +1230,9 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         if (fi < 0)
             continue;
         Face& f = face(fi);
-        if (fi == prev_face)
-            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, f.upem);
+        int u = upem_at(f, st.px);
+        if (owner_of(fi) == owner_of(prev_face))
+            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
         bool pending = false;
         uint64_t got = key_of(0, fi, st.px, gid);
         int ax = inside((z.x(pen) + 32) >> 6, clip.x0, clip.x1);
@@ -1195,7 +1249,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         }
         int adv, lsb;
         stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-        pen += scale64(adv, st.px, f.upem) + st.track64;
+        pen += scale64(adv, st.px, u) + st.track64;
         prev_face = fi;
         prev_gid = gid;
     }
@@ -1212,8 +1266,9 @@ bool Fonts::outside(const Rect& clip, int baseline, const TextStyle& st, const c
 {
     int px = st.px, up = 0, down = 0;
     auto take = [&](const Face& f) {
-        up = std::max(up, (f.top * px + f.upem - 1) / f.upem + 1);
-        down = std::max(down, (f.bottom * px + f.upem - 1) / f.upem + 1);
+        int u = upem_at(f, px);
+        up = std::max(up, (f.top * px + u - 1) / u + 1 + (rise_at(f, px) + 63) / 64);
+        down = std::max(down, (f.bottom * px + u - 1) / u + 1);
     };
     for (const Face& f : prim_)
         if (f.state.load(std::memory_order_acquire) == 1)
@@ -1901,6 +1956,22 @@ bool Fonts::in_ranges(const Face& f, uint32_t cp)
     return false;
 }
 
+bool Fonts::han_on(const Face& f, int px) { return f.limited && fx_int(px) >= tok::fontHanMinPx; }
+
+int Fonts::upem_at(const Face& f, int px) { return han_on(f, px) ? f.upem_han : f.upem_raw; }
+
+int Fonts::rise_at(const Face& f, int px) { return han_on(f, px) ? scale64(f.rise, px, f.upem_raw) : 0; }
+
+float Fonts::em_scale(const Face& f, int px) { return (float)px / upem_at(f, px); }
+
+int Fonts::owner_of(int fi) const
+{
+    if (fi < kPrimFaces)
+        return fi;
+    const Face& f = fall_[(size_t)(fi - kPrimFaces)];
+    return f.limited ? kPrimFaces + f.owner : fi;
+}
+
 bool Fonts::covers(uint32_t cp) const
 {
     for (const Face& f : prim_)
@@ -1932,7 +2003,7 @@ int Fonts::ascent(int px) const
         return px;
     int a, d, g;
     stbtt_GetFontVMetrics(f.info, &a, &d, &g);
-    return (int)(((int64_t)a * px + f.upem - 1) / f.upem);
+    return (int)(((int64_t)a * px + f.upem_raw - 1) / f.upem_raw);
 }
 
 int Fonts::descent(int px) const
@@ -1942,7 +2013,7 @@ int Fonts::descent(int px) const
         return px / 4;
     int a, d, g;
     stbtt_GetFontVMetrics(f.info, &a, &d, &g);
-    return (int)(((int64_t)-d * px + f.upem - 1) / f.upem);
+    return (int)(((int64_t)-d * px + f.upem_raw - 1) / f.upem_raw);
 }
 
 }

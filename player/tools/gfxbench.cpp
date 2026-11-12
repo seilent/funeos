@@ -5309,10 +5309,24 @@ struct SaverGlyph {
     std::vector<uint8_t> rows, box;
 };
 
-void saver_lane(const stbtt_fontinfo& f, const char* text, fx size, fx across, int angle, std::vector<SaverGlyph>& out)
+struct SaverScale {
+    float sc = 0, lift = 0, rise = 0;
+};
+
+SaverScale saver_scale(const stbtt_fontinfo& f, int px, bool han)
+{
+    int raw = (f.data[f.head + 18] << 8) | f.data[f.head + 19];
+    bool on = han && fx_int(px) >= tok::fontHanMinPx;
+    int u = on ? han_upem(raw, tok::fontHanEm) : raw, rise = on ? han_rise(raw, tok::fontHanRise) : 0;
+    return {(float)px / u, (float)rise * u / raw, (float)rise * px / raw};
+}
+
+void saver_lane(const stbtt_fontinfo& f, const char* text, fx size, fx across, int angle, std::vector<SaverGlyph>& out,
+                bool han = false)
 {
     int px_ = text_px(size);
-    float sc = stbtt_ScaleForMappingEmToPixels(&f, (float)px_), r = 0.70710678f;
+    SaverScale hs = saver_scale(f, px_, han);
+    float sc = hs.sc, r = 0.70710678f;
     float cx = kPortraitW / 2.0f, cy = kPortraitH / 2.0f, c = (float)to_px(across) / 65536.0f;
     float nx = angle > 0 ? -r : r, ny = r, dx = r, dy = angle > 0 ? r : -r;
     float pen = -(float)std::max(kPortraitW, kPortraitH) / 2;
@@ -5323,7 +5337,7 @@ void saver_lane(const stbtt_fontinfo& f, const char* text, fx size, fx across, i
             cp = cp << 6 | (*t++ & 0x3F);
         int g = stbtt_FindGlyphIndex(&f, cp), adv, lsb;
         SaverGlyph q;
-        if (turn_glyph(&f, px_, g, angle, q.w, q.h, q.x, q.y, q.rows)) {
+        if (turn_glyph(&f, sc, g, angle, q.w, q.h, q.x, q.y, q.rows, 0, 0, hs.lift)) {
             float ox = cx + c * nx + pen * dx, oy = cy + c * ny + pen * dy;
             q.x += (int)lroundf(ox);
             q.y += (int)lroundf(oy);
@@ -5368,20 +5382,22 @@ void saver_forms()
         for (int script = 0; script < (has_cjk ? 2 : 1); script++) {
             const stbtt_fontinfo& f = script ? fc : fs;
             int g = stbtt_FindGlyphIndex(&f, script ? 0x611B : 'W');
-            float sc = stbtt_ScaleForMappingEmToPixels(&f, (float)p);
+            SaverScale hs = saver_scale(f, p, script);
+            float sc = hs.sc, ry = -hs.rise, wy = floorf(ry);
+            ry -= wy;
             for (int angle : {0, 45, -45}) {
                 char name[96];
                 snprintf(name, sizeof name, "saver raster %s %d px %s %+d", k.name, p, script ? "cjk" : "W", angle);
                 std::vector<uint8_t> out;
                 int w = 0, h = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
                 if (!angle)
-                    stbtt_GetGlyphBitmapBox(&f, g, sc, sc, &x0, &y0, &x1, &y1);
+                    stbtt_GetGlyphBitmapBoxSubpixel(&f, g, sc, sc, 0, ry, &x0, &y0, &x1, &y1);
                 bench(name, 0, [&] {
                     if (angle) {
-                        turn_glyph(&f, p, g, angle, w, h, x0, y0, out);
+                        turn_glyph(&f, sc, g, angle, w, h, x0, y0, out, 0, 0, hs.lift);
                     } else {
                         out.assign((size_t)(x1 - x0) * (y1 - y0), 0);
-                        stbtt_MakeGlyphBitmap(&f, out.data(), x1 - x0, y1 - y0, x1 - x0, sc, sc, g);
+                        stbtt_MakeGlyphBitmapSubpixel(&f, out.data(), x1 - x0, y1 - y0, x1 - x0, sc, sc, 0, ry, g);
                     }
                 }, 10);
                 printf("%s bytes %zu\n", name, out.size());
@@ -5396,7 +5412,7 @@ void saver_forms()
     saver_lane(fs, "WE RODE AT NIGHT", tok::saverSmall, tok::saverD3Across, 45, d);
     if (has_cjk) {
         std::vector<SaverGlyph> c;
-        saver_lane(big, "\xE5\x8F\x99\xE6\x83\x85", tok::saverGiantDigits, tok::saverD1Across, 45, c);
+        saver_lane(big, "\xE5\x8F\x99\xE6\x83\x85", tok::saverGiantDigits, tok::saverD1Across, 45, c, true);
         d.insert(d.end(), std::make_move_iterator(c.begin()), std::make_move_iterator(c.end()));
     }
     std::vector<uint32_t> noise_art((size_t)std_px(np_lay().art) * std_px(np_lay().art));

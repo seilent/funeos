@@ -27,15 +27,15 @@ const uint8_t* cover_curve()
     return t.data();
 }
 
-bool turn_glyph(const stbtt_fontinfo* info, int px, int gid, int angle, int& w, int& h, int& xoff, int& yoff,
-                std::vector<uint8_t>& rows, float sx, float sy)
+bool turn_glyph(const stbtt_fontinfo* info, float scale, int gid, int angle, int& w, int& h, int& xoff, int& yoff,
+                std::vector<uint8_t>& rows, float sx, float sy, float lift)
 {
     stbtt_vertex* v = nullptr;
     int n = stbtt_GetGlyphShape(info, gid, &v);
     if (n <= 0)
         return false;
-    int m = 1;
-    auto most = [&](short x, short y) { m = std::max({m, std::abs((int)x), std::abs((int)y)}); };
+    int m = 1, up = (int)ceilf(lift);
+    auto most = [&](int x, int y) { m = std::max({m, std::abs(x), std::abs(y + up)}); };
     for (int i = 0; i < n; i++) {
         most(v[i].x, v[i].y);
         if (v[i].type == STBTT_vcurve || v[i].type == STBTT_vcubic)
@@ -47,7 +47,7 @@ bool turn_glyph(const stbtt_fontinfo* info, int px, int gid, int angle, int& w, 
     const uint8_t* cv = cover_curve();
     float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
     auto turn = [&](short& x, short& y) {
-        float a = (float)x * k, b = (float)y * k;
+        float a = (float)x * k, b = ((float)y + lift) * k;
         x = (short)lroundf(a * r + b * s);
         y = (short)lroundf(b * r - a * s);
         x0 = std::min(x0, (float)x);
@@ -62,7 +62,7 @@ bool turn_glyph(const stbtt_fontinfo* info, int px, int gid, int angle, int& w, 
         if (v[i].type == STBTT_vcubic)
             turn(v[i].cx1, v[i].cy1);
     }
-    float sc = stbtt_ScaleForMappingEmToPixels(info, (float)px) / k;
+    float sc = scale / k;
     int ix0 = (int)floorf(x0 * sc + sx), ix1 = (int)ceilf(x1 * sc + sx), iy0 = (int)floorf(-y1 * sc + sy),
         iy1 = (int)ceilf(-y0 * sc + sy);
     bool ok = ix1 > ix0 && iy1 > iy0;

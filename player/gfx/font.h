@@ -244,12 +244,13 @@ private:
         void* map = nullptr;
         size_t len = 0;
         stbtt_fontinfo* info = nullptr;
-        int upem = 0, top = 0, bottom = 0;
+        int upem_raw = 0, upem_han = 0, rise = 0, top = 0, bottom = 0, owner = -1;
+        int32_t han_em = 0, han_rise = 0;
         std::string image;
         bool copy = false;
         std::vector<std::pair<uint32_t, uint32_t>> ranges;
         uint32_t script = 0;
-        bool ranged = false, joined = false;
+        bool ranged = false, joined = false, limited = false;
         std::vector<int16_t> box;
         hb_blob_t* blob = nullptr;
         hb_face_t* hface = nullptr;
@@ -309,6 +310,11 @@ private:
     bool resolve(Weight w, uint32_t cp, int& face, int& gid, bool ranged = false);
     bool resolve_ready(Weight w, uint32_t cp, int& face, int& gid, bool ranged = false);
     static bool in_ranges(const Face& f, uint32_t cp);
+    static bool han_on(const Face& f, int px);
+    static int upem_at(const Face& f, int px);
+    static int rise_at(const Face& f, int px);
+    static float em_scale(const Face& f, int px);
+    int owner_of(int fi) const;
     hb_font_t* hb(Face& f);
     std::shared_ptr<const TextLayout> lay(const TextStyle& st, std::string_view s, Dir d, bool ready);
     std::shared_ptr<const TextLayout> find_layout(const TextStyle& st, std::string_view s, Dir d, bool ready, int keep);

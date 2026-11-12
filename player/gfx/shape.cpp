@@ -248,19 +248,20 @@ int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int
     for (size_t k = 0; k < order.size(); k++) {
         const TextLayout::G& g = l.g[(size_t)order[k]];
         Face& f = face(g.face);
+        int u = upem_at(f, st.px);
         if (k > 0) {
             const TextLayout::G& q = l.g[(size_t)order[k - 1]];
             if (unit[(size_t)order[k] - lo] != unit[(size_t)order[k - 1] - lo] && !(f.joined && q.face == g.face))
                 track += st.track64;
-            if (!f.ranged && q.face == g.face && !(g.level & 1) && order[k] == order[k - 1] + 1)
-                pen += scale64(stbtt_GetGlyphKernAdvance(f.info, (int)q.gid, (int)g.gid), st.px, f.upem);
+            if (!f.ranged && owner_of(q.face) == owner_of(g.face) && !(g.level & 1) && order[k] == order[k - 1] + 1)
+                pen += scale64(stbtt_GetGlyphKernAdvance(f.info, (int)q.gid, (int)g.gid), st.px, u);
         }
-        int adv = scale64(g.adv, st.px, f.upem), x = pen + track;
+        int adv = scale64(g.adv, st.px, u), x = pen + track;
         if (starts)
             (*starts)[k] = {pen, track};
         if (f.ranged) {
             pen = round64(pen);
-            adv = rpx64(g.adv, st.px, f.upem);
+            adv = rpx64(g.adv, st.px, u);
             x = pen + round64(track);
         }
         at[k] = {x, adv};
@@ -324,20 +325,21 @@ GlyphRun Fonts::run(const TextStyle& st, const TextLayout& l, size_t b, size_t e
         const TextLayout::G& g = l.g[(size_t)order[k]];
         Face& f = face(g.face);
         GlyphRun::G o{g.face, g.gid, at[k].first, 0, 0, g.byte};
+        int u = upem_at(f, st.px);
         if (f.ranged) {
-            o.dx64 = rpx64(g.dx, st.px, f.upem);
-            o.dy64 = -rpx64(g.dy, st.px, f.upem);
+            o.dx64 = rpx64(g.dx, st.px, u);
+            o.dy64 = -rpx64(g.dy, st.px, u);
             r.ranged = true;
             if ((size_t)g.gid * 4 + 3 < f.box.size()) {
                 const int16_t* bx = &f.box[(size_t)g.gid * 4];
-                r.ink_top64 = std::max(r.ink_top64, scale64(bx[3], st.px, f.upem) - o.dy64);
-                r.ink_bottom64 = std::max(r.ink_bottom64, o.dy64 - scale64(bx[1], st.px, f.upem));
-                r.ink_right64 = std::max(r.ink_right64, o.x64 + o.dx64 + scale64(bx[2], st.px, f.upem) - r.width64);
+                r.ink_top64 = std::max(r.ink_top64, scale64(bx[3], st.px, u) - o.dy64);
+                r.ink_bottom64 = std::max(r.ink_bottom64, o.dy64 - scale64(bx[1], st.px, u));
+                r.ink_right64 = std::max(r.ink_right64, o.x64 + o.dx64 + scale64(bx[2], st.px, u) - r.width64);
             }
         }
-        int lift = std::max(0, -o.dy64) >> 6, drop = std::max(0, o.dy64) >> 6;
-        r.up = std::max(r.up, (f.top * st.px + f.upem - 1) / f.upem + 1 + lift);
-        r.down = std::max(r.down, (f.bottom * st.px + f.upem - 1) / f.upem + 1 + drop);
+        int lift = (std::max(0, -o.dy64) >> 6) + ceil_px(rise_at(f, st.px)), drop = std::max(0, o.dy64) >> 6;
+        r.up = std::max(r.up, (f.top * st.px + u - 1) / u + 1 + lift);
+        r.down = std::max(r.down, (f.bottom * st.px + u - 1) / u + 1 + drop);
         r.g.push_back(o);
     }
     return r;
@@ -511,8 +513,8 @@ bool Fonts::draw_run(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32
         Face& f = face(g.face);
         int lo = -px, hi = 2 * px;
         if ((size_t)g.gid * 4 + 3 < f.box.size()) {
-            lo = floor_px(scale64(f.box[(size_t)g.gid * 4], px, f.upem)) - 1;
-            hi = ceil_px(scale64(f.box[(size_t)g.gid * 4 + 2], px, f.upem)) + 1;
+            lo = floor_px(scale64(f.box[(size_t)g.gid * 4], px, upem_at(f, px))) - 1;
+            hi = ceil_px(scale64(f.box[(size_t)g.gid * 4 + 2], px, upem_at(f, px))) + 1;
         }
         if (sx + hi <= clip.x0 || sx + lo >= clip.x1)
             continue;

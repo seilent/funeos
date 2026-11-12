@@ -7838,6 +7838,36 @@ constexpr int kShotWaitMs = 2000;
             fprintf(stderr, "funeos: bluetooth shot %s unknown\n", kind.c_str());
             return 2;
         }
+    } else if (kind == "bindask") {
+        app.set_bt(&shot_bt_send);
+        Prefs pr = shot_prefs.get();
+        pr.companion = true;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+        std::string path = bt_path("AA:BB:CC:00:00:02");
+        acts.push_back({500, [&app, path](int t) {
+                            BtModel m = shot_bt({"none"}, t);
+                            m.companion = true;
+                            BtDevice d;
+                            d.address = "AA:BB:CC:00:00:02";
+                            d.path = path;
+                            d.alias = "Pixel 9";
+                            d.paired = d.trusted = d.connected = true;
+                            d.uuids = {kBtSourceUuid};
+                            m.devices.push_back(d);
+                            m.companion_phone = path;
+                            app.bt_model(m, t);
+                        }});
+        acts.push_back({1000, [&app, path](int t) {
+                            const char* text = nullptr;
+                            app.link_bind_ask(path, t, text);
+                        }});
+        int at = 1000;
+        if (f.size() > 2 && f[2] == "allow") {
+            at += 600;
+            key(at, Ev::KnobCcw);
+        }
+        end = at + num(1, 500);
     } else if (kind == "kb") {
         std::vector<std::string> fl(f.size() > 2 ? f.begin() + 2 : f.end(), f.end());
         auto flag = [&fl](const char* w) { return std::find(fl.begin(), fl.end(), w) != fl.end(); };

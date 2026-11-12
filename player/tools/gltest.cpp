@@ -625,7 +625,8 @@ int probe_case(const GlConfig& c, int dfd, bool linear, const int (&len)[2])
     const char* name = linear ? "linear" : "nearest";
     printf("RESULT gltest probe %s layers x %d y %d\n", name, len[0], len[1]);
     const double scales[] = {0.5, 0.75, 0.953125, 1.0, 1.1875};
-    const double ds[] = {1.0 / 4096, 1.0 / 1024, 1.0 / 256, 1.0 / 64, 1.0 / 32};
+    const double ds[] = {1.0 / 4096, 1.0 / 1024, 1.0 / 256, 1.0 / 128, 1.0 / 64,
+                         3.0 / 128,  1.0 / 32,   3.0 / 64,  1.0 / 16};
     struct Place {
         int axis;
         double scale, x0;
@@ -647,7 +648,7 @@ int probe_case(const GlConfig& c, int dfd, bool linear, const int (&len)[2])
                     places.push_back({axis, sc, x0, k, n});
             }
     auto texel = [&](int x) {
-        return linear ? (uint32_t)((x & 1) ? 0xFF0000u : 0u) | (uint32_t)(x & 0xFF) << 8
+        return linear ? (uint32_t)((x & 1) ? 0xFF0000u : 0u) | (uint32_t)(x & 0xFF) << 8 | 0x55u
                       : (uint32_t)(x & 0xFF) << 16 | (uint32_t)(x >> 8 & 0xFF) << 8 | 0x55u;
     };
     Dumb t, l[2];
@@ -674,8 +675,17 @@ int probe_case(const GlConfig& c, int dfd, bool linear, const int (&len)[2])
     auto judge = [&](const Place& pl, int line) {
         int stride = (int)(t.pitch / 4), span = pl.axis ? kH : kW;
         auto at = [&](int v) { return pl.axis ? t.px[(size_t)v * stride + line] : t.px[(size_t)line * stride + v]; };
-        uint64_t n = 0, off = 0, bins[6] = {}, up = 0, down = 0;
+        uint64_t n = 0, off = 0, bins[7] = {}, up = 0, down = 0, edge_out = 0;
         int worst = 0, werr = 0;
+        for (int v = 0; !linear && v < span; v++) {
+            uint32_t got = at(v);
+            int pick = (int)(got >> 16 & 0xFF) | (int)(got >> 8 & 0xFF) << 8;
+            bool drawn = (got & 0xFF) == 0x55;
+            bool first = drawn && (v == 0 || (at(v - 1) & 0xFF) != 0x55);
+            bool last = drawn && (v == span - 1 || (at(v + 1) & 0xFF) != 0x55);
+            if ((first || last) && (pick < pl.k || pick >= pl.k + pl.n))
+                edge_out++;
+        }
         std::vector<bool> seen(256, false);
         int v0 = (int)std::ceil(pl.x0) + 2, v1 = std::min(span, (int)std::floor(pl.x0 + pl.n * pl.scale)) - 3;
         for (int v = v0; v < v1; v++) {
@@ -707,9 +717,9 @@ int probe_case(const GlConfig& c, int dfd, bool linear, const int (&len)[2])
                 up += diff > 0;
                 down += diff < 0;
                 double fr = grid - std::floor(grid), dist = std::min(fr, 1 - fr);
-                const double edge[] = {1e-12, 1.0 / 4096, 1.0 / 1024, 1.0 / 256, 1.0 / 64};
+                const double edge[] = {1e-12, 1.0 / 4096, 1.0 / 1024, 1.0 / 256, 1.0 / 128, 1.0 / 64};
                 int b = 0;
-                while (b < 5 && dist >= edge[b])
+                while (b < 6 && dist >= edge[b])
                     b++;
                 bins[b]++;
                 beyond += (linear ? dist / 32 : dist) >= 1.0 / 1024;
@@ -719,11 +729,13 @@ int probe_case(const GlConfig& c, int dfd, bool linear, const int (&len)[2])
         all_off += off;
         int distinct = (int)std::count(seen.begin(), seen.end(), true);
         printf("RESULT gltest probe %s %s scale %.6f k %d x0 %.6f: %llu px, %llu off (%llu up, %llu down), worst %d; "
-               "off by grid distance: exact %llu, <1/4096 %llu, <1/1024 %llu, <1/256 %llu, <1/64 %llu, more %llu%s\n",
+               "off by grid distance (%s): exact %llu, <1/4096 %llu, <1/1024 %llu, <1/256 %llu, <1/128 %llu, "
+               "<1/64 %llu, more %llu; edge texel outside the sub rect %llu%s\n",
                name, pl.axis ? "y" : "x", pl.scale, pl.k, pl.x0, (unsigned long long)n, (unsigned long long)off,
-               (unsigned long long)up, (unsigned long long)down, worst, (unsigned long long)bins[0],
-               (unsigned long long)bins[1], (unsigned long long)bins[2], (unsigned long long)bins[3],
-               (unsigned long long)bins[4], (unsigned long long)bins[5],
+               (unsigned long long)up, (unsigned long long)down, worst, linear ? "weight steps" : "texels",
+               (unsigned long long)bins[0], (unsigned long long)bins[1], (unsigned long long)bins[2],
+               (unsigned long long)bins[3], (unsigned long long)bins[4], (unsigned long long)bins[5],
+               (unsigned long long)bins[6], (unsigned long long)edge_out,
                linear ? (", " + std::to_string(distinct) + " distinct values, max off the float weight " +
                          std::to_string(werr / 16.0) + " levels")
                             .c_str()

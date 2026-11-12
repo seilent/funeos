@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <csignal>
 #include <cstdarg>
 #include <cstdlib>
@@ -207,7 +208,8 @@ struct Gpu {
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
     Prog fill, tex, strip, cover, scrim, mix;
-    bool fence = false, strip_on = true;
+    bool fence = false, strip_on = true, snap_on = true;
+    float lin_off = fd::kGlLinOff, tie = 0, vw = 0, vh = 0;
     std::map<uint32_t, Buf> bufs;
     GLuint prog = 0, unit_tex[fd::kGlSrcs] = {};
     int blend_on = -1, unit = -1, group = -1;
@@ -364,13 +366,35 @@ bool blend_of(const GlDraw& d)
     return d.alpha < fd::kGlAlphaOne || d.fmt != fd::GlFmt::Opaque || d.op == GlOp::StripMix;
 }
 
+float grid(float v) { return std::ceil(v * 16.0f - 0.5f) / 16.0f; }
+
+bool aligned(const float* m)
+{
+    return m[1] == 0 && m[4] == 0 && m[3] == 0 && m[7] == 0 && m[15] == 1 && m[0] != 0 && m[5] != 0;
+}
+
 void draw(Gpu& g, const GlDraw& d)
 {
     const Prog& p = prog_of(g, d);
     bool on = blend_of(d);
     float a = d.alpha / (float)fd::kGlAlphaOne;
     use(g, p);
-    g.gl.UniformMatrix4fv(p.m, 1, 0, d.m);
+    float m[16];
+    std::copy(d.m, d.m + 16, m);
+    float lo[2] = {0, 0}, span[2] = {1, 1};
+    bool snap = g.snap_on && d.op != GlOp::Fill && &p != &g.strip && aligned(d.m) && g.vw > 0 && g.vh > 0;
+    if (snap) {
+        for (int ax = 0; ax < 2; ax++) {
+            float size = ax ? g.vh : g.vw, sc = d.m[ax ? 5 : 0], at = d.m[ax ? 13 : 12];
+            float e0 = (at + 1) * size / 2, e1 = (at + sc + 1) * size / 2;
+            float s0 = grid(e0), s1 = grid(e1);
+            lo[ax] = (s0 - e0) / (e1 - e0);
+            span[ax] = (s1 - s0) / (e1 - e0);
+            m[ax ? 5 : 0] = 2 * (s1 - s0) / size;
+            m[ax ? 13 : 12] = 2 * s0 / size - 1;
+        }
+    }
+    g.gl.UniformMatrix4fv(p.m, 1, 0, m);
     g.gl.Uniform1f(p.k, on || g.group == 1 ? 1 : 0);
     if (p.a >= 0)
         g.gl.Uniform1f(p.a, a);
@@ -388,8 +412,17 @@ void draw(Gpu& g, const GlDraw& d)
     for (int k = 0; k < fd::gl_srcs(d.op); k++) {
         Buf& b = g.bufs[d.src[k]];
         bind_unit(g, k, b, f);
-        sub_rect(g, k ? p.st1 : p.st0, b, d.sub[k]);
-        tap_rect(g, k ? p.c1 : p.c0, b, fd::gl_tap(d, k), d.filter == GlFilter::Linear);
+        GLint st = k ? p.st1 : p.st0;
+        const fd::GlRect& sr = d.sub[k];
+        if (!snap) {
+            sub_rect(g, st, b, sr);
+        } else if (st >= 0) {
+            float bias = g.tie + (d.filter == GlFilter::Linear ? g.lin_off : 0.0f);
+            float w = (float)(sr.x1 - sr.x0), h = (float)(sr.y1 - sr.y0);
+            g.gl.Uniform4f(st, (sr.x0 + lo[0] * w + bias) / (float)b.w, (sr.y0 + lo[1] * h + bias) / (float)b.h,
+                           span[0] * w / (float)b.w, span[1] * h / (float)b.h);
+        }
+        tap_rect(g, k ? p.c1 : p.c0, b, fd::gl_tap(d, k), d.filter == GlFilter::Linear || snap);
     }
     blend(g, on);
     g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
@@ -439,6 +472,7 @@ void warm(Gpu& g)
     if (g.gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         init_fail(gp::kErrWarm, "warm up fbo incomplete");
     g.gl.Viewport(0, 0, n, n);
+    g.vw = g.vh = (float)n;
     scissor(g, fd::GlRect{0, 0, n, n});
     g.gl.ClearColor(0, 0, 0, 0);
     g.gl.Clear(GL_COLOR_BUFFER_BIT);
@@ -549,6 +583,17 @@ void up(Gpu& g)
     g.cover = make_prog(g.gl, kFsCover);
     g.scrim = make_prog(g.gl, kFsScrim);
     g.mix = make_prog(g.gl, kFsStripMix);
+    g.snap_on = !(getenv("FUNEOS_GL_SNAP") && !strcmp(getenv("FUNEOS_GL_SNAP"), "0"));
+    if (!g.snap_on)
+        say("FUNEOS_GL_SNAP=0 set, quads draw at their own edges with no texel correction");
+    if (const char* lo = getenv("FUNEOS_GL_LINOFF")) {
+        g.lin_off = (float)atoi(lo) / 4096.0f;
+        say("FUNEOS_GL_LINOFF %d/4096 texel", atoi(lo));
+    }
+    if (const char* t = getenv("FUNEOS_GL_TIE")) {
+        g.tie = (float)atoi(t) / 4096.0f;
+        say("FUNEOS_GL_TIE %d/4096 texel", atoi(t));
+    }
     g.strip_on = !getenv("FUNEOS_GL_STRIPCLAMP");
     if (!g.strip_on)
         say("FUNEOS_GL_STRIPCLAMP set, strips draw through the clamped texture program");
@@ -701,6 +746,8 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, t.fbo);
     g.gl.Viewport(0, 0, (GLsizei)t.w, (GLsizei)t.h);
+    g.vw = (float)t.w;
+    g.vh = (float)t.h;
     scissor(g, c.damage);
     g.gl.ClearColor((c.ground >> 16 & 0xFF) / 255.0f, (c.ground >> 8 & 0xFF) / 255.0f, (c.ground & 0xFF) / 255.0f, 0);
     g.gl.Clear(GL_COLOR_BUFFER_BIT);

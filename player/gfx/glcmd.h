@@ -24,6 +24,7 @@ constexpr int gl_lane_byte(int lane) { return lane == 3 ? 3 : 2 - lane; }
 constexpr uint32_t kGlAlphaOne = 256;
 constexpr uint32_t kGlMaxDraws = 96;
 constexpr int kGlSrcs = 2;
+constexpr float kGlLinOff = -64.0f / 4096;
 
 struct GlRect {
     int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;

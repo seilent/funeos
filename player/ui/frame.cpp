@@ -589,8 +589,11 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
                  same_rect(q.src.intersect(have), have) && same_rect(c, full);
     if (first && whole && l.fmt == LayerFmt::Opaque && q.sample == Sample::Nearest && xf.angle != 0 && !xf.swivel &&
         xf.d > 0 && xf.front() && xf.scale == kOne && px_whole) {
-        warp(l.s, t.s, rows_of(sc, xf), f.ground, q.a, true, xf.eye, 0, xf.y >> kFxBits);
-        sc.warps.whole += (uint32_t)(t.s.w * t.s.h);
+        warp(l.s, t.s, rows_of(sc, xf), f.ground, q.a, true, xf.eye, 0, xf.y >> kFxBits, skip, sc.prefetch);
+        uint32_t cut = 0;
+        for (int x = 0; skip && x < t.s.w; x++)
+            cut += (uint32_t)std::max(0, std::min<int>(skip[x].y1, t.s.h) - std::max<int>(skip[x].y0, 0));
+        sc.warps.whole += (uint32_t)(t.s.w * t.s.h) - cut;
         return true;
     }
     return false;
@@ -609,8 +612,8 @@ const ColSpan* cover_of(const Frame& f, int i, const Op& q, const LayerRef& l, c
                         FrameScratch& sc)
 {
     const Xform& xf = q.xf;
-    if (!kRowsLayout || !sc.extents || t.m || !q.part || l.fmt != LayerFmt::Opaque || xf.hom || xf.swivel ||
-        xf.angle == 0 || q.sample != Sample::Nearest)
+    if (!kRowsLayout || !sc.extents || t.m || l.fmt != LayerFmt::Opaque || xf.hom || xf.swivel || xf.angle == 0 ||
+        q.sample != Sample::Nearest)
         return nullptr;
     Rect tc = t.clip.intersect(t.s.rect()), qs = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
     bool any = false;

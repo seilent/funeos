@@ -113,9 +113,9 @@ constexpr int kStripRows = 32, kPrefCols = 16, kLine = 32;
 
 template <class F, class L>
 void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* rows, uint32_t bg, int a, bool motion,
-          int eye, int tx, int ty)
+          int eye, int tx, int ty, const ColSpan* skip, bool prefetch)
 {
-    prof::Scope ps(prof::Warp);
+    prof::Scope ps(prof::WarpWhole);
     using T = typename F::T;
     if constexpr (std::is_same_v<L, Rot>) {
         for (int row = 0; row < dst.w; row++) {
@@ -183,32 +183,106 @@ void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* r
             k.n = e.n;
             k.p = k.n ? src.px + (w - 1 - r.src) : nullptr;
         }
-        size_t stride = src.stride;
-        auto run = [&](auto px, auto at_eye) {
-            for (int y = 0; y < h; y++) {
-                T* d = dst.row(y);
-                for (int x = 0; x < w; x++) {
-                    Col& k = cols[x];
-                    if constexpr (decltype(at_eye)::value) {
-                        if ((uint32_t)(y - k.y0) >= (uint32_t)k.n) {
-                            d[x] = g;
-                            continue;
-                        }
-                    } else if (y >= k.n) {
-                        d[x] = g;
-                        continue;
-                    }
-                    T v = k.p[(k.acc >> kFxBits) * stride];
-                    k.acc += k.step;
-                    d[x] = px(v);
-                }
+        size_t stride = src.stride, ds = dst.stride;
+        auto one = [&](int x, int y0, int y1, auto px) {
+            if (y0 >= y1)
+                return;
+            const Col& k = cols[x];
+            T* d = dst.px + (size_t)y0 * ds + x;
+            int ra = std::clamp(k.y0, y0, y1), rb = std::clamp(k.y0 + k.n, ra, y1);
+            for (int y = y0; y < ra; y++, d += ds)
+                *d = g;
+            uint32_t acc = k.acc + (uint32_t)(ra - k.y0) * k.step;
+            for (int y = ra; y < rb; y++, d += ds, acc += k.step)
+                *d = px(k.p[(acc >> kFxBits) * stride]);
+            for (int y = rb; y < y1; y++, d += ds)
+                *d = g;
+        };
+        auto col = [&](int x, int y0, int y1, auto px) {
+            if (!skip) {
+                one(x, y0, y1, px);
+                return;
+            }
+            int c0 = std::clamp((int)skip[x].y0, y0, y1), c1 = std::clamp((int)skip[x].y1, c0, y1);
+            one(x, y0, c0, px);
+            one(x, c1, y1, px);
+        };
+        auto two = [&](int x, int y0, int y1, auto px) {
+            const Col& k0 = cols[x];
+            const Col& k1 = cols[x + 1];
+            int r0 = std::clamp(k0.y0, y0, y1), e0 = std::clamp(k0.y0 + k0.n, r0, y1);
+            int r1 = std::clamp(k1.y0, y0, y1), e1 = std::clamp(k1.y0 + k1.n, r1, y1);
+            int lo = std::max(r0, r1), hi = std::min(e0, e1);
+            if (lo >= hi) {
+                one(x, y0, y1, px);
+                one(x + 1, y0, y1, px);
+                return;
+            }
+            int g0 = std::min(r0, r1), g1 = std::max(e0, e1);
+            uint32_t gg = (uint32_t)g | (uint32_t)g << 16;
+            T* d = dst.px + (size_t)y0 * ds + x;
+            for (int y = y0; y < g0; y++, d += ds)
+                *(PixPair*)d = gg;
+            one(x, g0, lo, px);
+            one(x + 1, g0, lo, px);
+            d = dst.px + (size_t)lo * ds + x;
+            uint32_t s0 = k0.acc + (uint32_t)(lo - k0.y0) * k0.step, s1 = k1.acc + (uint32_t)(lo - k1.y0) * k1.step;
+            for (int y = lo; y < hi; y++, d += ds, s0 += k0.step, s1 += k1.step)
+                *(PixPair*)d =
+                    (uint32_t)px(k0.p[(s0 >> kFxBits) * stride]) | (uint32_t)px(k1.p[(s1 >> kFxBits) * stride]) << 16;
+            one(x, hi, g1, px);
+            one(x + 1, hi, g1, px);
+            if (g1 >= y1)
+                return;
+            d = dst.px + (size_t)g1 * ds + x;
+            for (int y = g1; y < y1; y++, d += ds)
+                *(PixPair*)d = gg;
+        };
+        auto cut = [&](int x, int y0, int y1) {
+            return skip && std::max<int>(skip[x].y0, y0) < std::min<int>(skip[x].y1, y1);
+        };
+        auto ahead = [&](int x, int sy, int ey) {
+            int g0 = x + kPrefCols, g1 = std::min(g0 + kPrefCols, w), line = kLine / (int)sizeof(T);
+            for (int y = sy; g0 < g1 && y < ey; y++)
+                for (int c = g0; c < g1; c += line)
+                    __builtin_prefetch(dst.px + (size_t)y * ds + c, 1);
+            for (int c = g0; c < g1; c += line) {
+                const Col& k = cols[c];
+                int ya = std::max(k.y0, sy), yb = std::min(k.y0 + k.n, ey);
+                uint32_t acc = k.acc + (uint32_t)(ya - k.y0) * k.step;
+                for (int y = ya; y < yb; y++, acc += k.step)
+                    __builtin_prefetch(k.p + (acc >> kFxBits) * stride);
             }
         };
         auto go = [&](auto px) {
-            if (eye || ty)
-                run(px, std::true_type{});
-            else
-                run(px, std::false_type{});
+            for (int sy = 0; sy < h; sy += kStripRows) {
+                int ey = std::min(sy + kStripRows, h), x = 0;
+                if constexpr (std::is_same_v<F, R565>) {
+                    if (ds % 2 == 0) {
+                        if ((uintptr_t)dst.px & 2) {
+                            col(0, sy, ey, px);
+                            x = 1;
+                        }
+                        for (int next = x; x + 1 < w; x += 2) {
+                            if (prefetch && x >= next) {
+                                ahead(x, sy, ey);
+                                next = x + kPrefCols;
+                            }
+                            if (cut(x, sy, ey) || cut(x + 1, sy, ey)) {
+                                col(x, sy, ey, px);
+                                col(x + 1, sy, ey, px);
+                            } else {
+                                two(x, sy, ey, px);
+                            }
+                        }
+                    }
+                }
+                for (; x < w; x++) {
+                    if (prefetch && !(x % kPrefCols))
+                        ahead(x, sy, ey);
+                    col(x, sy, ey, px);
+                }
+            }
         };
         if (a >= 256)
             go([](T v) { return v; });
@@ -1273,13 +1347,15 @@ using S = SurfaceT<X888, Rot>;
 using SR = SurfaceT<X888, Rows>;
 using S16 = SurfaceT<R565, Rows>;
 
-template void warp<X888, Rot>(const S&, const S&, const WarpRow*, uint32_t, int, bool, int, int, int);
+template void warp<X888, Rot>(const S&, const S&, const WarpRow*, uint32_t, int, bool, int, int, int, const ColSpan*,
+                              bool);
 template void project<X888, Rot>(const S&, Rect, const S&, Rect, const Projection&, uint32_t, int);
 template void project_sprite<X888, Rot>(const S&, Rect, const Projection&, uint32_t, SpriteT<X888, Rot>&);
 template void draw_sprite<X888, Rot>(CanvasT<X888, Rot>&, const SpriteT<X888, Rot>&, int);
 template void swivel<X888, Rot>(const S&, const S&, const S&, const SwivelCol*, uint32_t, int, int, bool);
 
-template void warp<X888, Rows>(const SR&, const SR&, const WarpRow*, uint32_t, int, bool, int, int, int);
+template void warp<X888, Rows>(const SR&, const SR&, const WarpRow*, uint32_t, int, bool, int, int, int,
+                               const ColSpan*, bool);
 template void project<X888, Rows>(const SR&, Rect, const SR&, Rect, const Projection&, uint32_t, int);
 template void project_sprite<X888, Rows>(const SR&, Rect, const Projection&, uint32_t, SpriteT<X888, Rows>&);
 template void draw_sprite<X888, Rows>(CanvasT<X888, Rows>&, const SpriteT<X888, Rows>&, int);
@@ -1290,7 +1366,8 @@ template void project_sprite<X888, Rows>(const SR&, const uint8_t*, Rect, const 
 template void swivel<X888, Rows>(const SR&, const SR&, const uint8_t*, const SR&, const SwivelCol*, uint32_t, int, int,
                                  bool);
 
-template void warp<R565, Rows>(const S16&, const S16&, const WarpRow*, uint32_t, int, bool, int, int, int);
+template void warp<R565, Rows>(const S16&, const S16&, const WarpRow*, uint32_t, int, bool, int, int, int,
+                               const ColSpan*, bool);
 template void warp_part<R565, Rows>(const S16&, int, int, const uint8_t*, uint32_t, Rect, const S16&, Rect,
                                     const TurnCol*, int, TurnCol*, const PartRuns*);
 template void warp_part<X888, Rows>(const SR&, int, int, const uint8_t*, uint32_t, Rect, const SR&, Rect,

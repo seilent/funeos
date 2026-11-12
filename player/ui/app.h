@@ -443,6 +443,8 @@ public:
     const uint8_t* shot_qp_mask();
     const MipLevel& shot_qp_level() const { return qp1_; }
     int shot_qp_renders() const { return qp_renders_; }
+    int shot_menu_renders() const { return menu_renders_; }
+    void shot_menu_reuse(bool on) { menu_reuse_ = on; }
     void shot_pan_clip(bool on) { pan_clip_on_ = on; }
     void shot_pan_cut(bool on) { pan_cut_on_ = on; }
     void shot_pan_ring(bool on) { pan_ring_on_ = on; }
@@ -1155,6 +1157,8 @@ public:
     const Image* shot_copy_dst() const { return copy_dst_.get(); }
     const Image* shot_copy_bd() const { return copy_bd_.get(); }
     bool shot_qp_back() { return qp_back(); }
+    std::shared_ptr<const Image> shot_lend() { return loan_new(); }
+    bool shot_prebuild_runs() const { return prebuild_runs(); }
     bool shot_prebuild_due(int64_t now) const { return prebuild_due(now); }
     int64_t t16_at() const { return t16_at_; }
     const Frame& saver_ops() const { return saver_fr_; }
@@ -2218,6 +2222,7 @@ private:
     void status_refresh(int64_t now);
     void ensure_sprites(int64_t now);
     void render_menu_layer(int64_t now, int watermark_a, int64_t press_at);
+    bool menu_held(int64_t now, int watermark_a);
     void draw_home_ring(Canvas& c, int a, fx lit, int ox, int oy);
     fx peek_alpha(int64_t now) const;
     void knob_focus(int64_t now, bool on);
@@ -2417,6 +2422,12 @@ private:
     }
 #endif
     bool prebuild_due(int64_t now) const;
+    bool prebuild_runs() const;
+    bool menu_due() const;
+    bool menu_wait() const;
+    int menu_side_a() const;
+    bool menu_warm_due() const;
+    void menu_warm(int64_t now);
     void prebuild(int64_t now);
     void prebuild_menu(int64_t now);
     bool icon_due() const;
@@ -2649,7 +2660,7 @@ private:
     } qpb_;
     uint32_t qp_gen_ = 0;
     int64_t qp_changed_at_ = 0;
-    int qp_renders_ = 0;
+    int qp_renders_ = 0, menu_renders_ = 0;
     bool qp_kept_ = false;
     int touch_item_ = -1;
     LitRow home_lit_;
@@ -2972,7 +2983,10 @@ private:
     int menu_band_ = 0, qp_band_ = -1;
     bool menu_level_ok_ = false, focus_ahead_ = false;
     uint32_t menu_moved_ = 0;
-    std::vector<Rec> recs_;
+    std::vector<Rec> recs_, menu_recs_;
+    uint32_t menu_gen_ = 0, menu_tried_ = 0;
+    int menu_wa_ = -1;
+    bool menu_plain_ = false, menu_reuse_ = true;
     pos64 peek_off_ = -1;
     PanForm pan_form_;
     struct WarmStamp {

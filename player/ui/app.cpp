@@ -748,6 +748,59 @@ void App::render_menu_layer(int64_t now, int watermark_a, int64_t press_at)
     for (const Rec& r : recs)
         menu_ink_ = menu_ink_.unite(r.r);
     menu_ink_ = menu_ink_.grow(2).intersect(kScreen);
+    menu_renders_++;
+    menu_gen_ = layer1_gen_;
+    menu_wa_ = watermark_a;
+    menu_plain_ = press_at < 0 || (home_glow_.key() < 0 && home_back_glow_.key() < 0);
+    menu_recs_ = std::move(recs);
+}
+
+bool App::menu_held(int64_t now, int watermark_a)
+{
+    Scope scope(Fit::Std, "home");
+    if (!board::kMipPan || !menu_reuse_ || !menu_plain_ || menu_owed_ || menu_stale_ || menu_gen_ != layer1_gen_)
+        return false;
+    std::vector<Rec>& recs = recs_;
+    home_recs(now, recs);
+    if (recs.size() != menu_recs_.size() || recs.size() > 32)
+        return false;
+    Rect rs[33];
+    int n = 0;
+    for (size_t i = 0; i < recs.size(); i++) {
+        const Rec &a = recs[i], &b = menu_recs_[i];
+        if (a.x64 != b.x64 || a.base != b.base)
+            return false;
+        Rect r = a == b ? Rect{} : a.r.unite(b.r).grow(1).intersect(kScreen);
+        if (!r.empty())
+            rs[n++] = r;
+    }
+    if (Rect wr = watermark_rect().intersect(kScreen); watermark_a != menu_wa_ && !wr.empty())
+        rs[n++] = wr;
+    for (size_t i = 0; i < recs.size(); i++) {
+        if (recs[i].r.intersect(kScreen).empty())
+            continue;
+        PressGlow* hg = home_glow_.key() == (int)i        ? &home_glow_
+                        : home_back_glow_.key() == (int)i ? &home_back_glow_
+                                                           : nullptr;
+        if (hg && (hg == &home_back_glow_ || !home_lit_.on((int)i, now)))
+            hg->clear();
+        else if (hg)
+            hg->level(0);
+    }
+    if (n > 0) {
+        prof::Scope pl(prof::Layer1);
+        Owed o(fonts_, menu_owed_);
+        layer1_gen_++;
+        for (int k = 0; k < n; k++) {
+            Canvas c = layer_canvas(layer_[1]);
+            c.set_clip(rs[k]);
+            render_home(c, now, recs, false, watermark_a, -1);
+        }
+    }
+    menu_gen_ = layer1_gen_;
+    menu_wa_ = watermark_a;
+    menu_recs_ = recs;
+    return true;
 }
 
 void App::ensure_sprites(int64_t now)
@@ -850,7 +903,9 @@ bool App::pan_layers(bool front, int64_t now)
     if (front)
         qp_.ensure_visible(now, 0);
     fonts_.begin_frame(-1);
-    render_menu_layer(now, alpha256(front ? role::watermark.alpha : 0), board::kMipPan ? -1 : now);
+    int wa = alpha256(front ? role::watermark.alpha : 0);
+    if (!menu_held(now, wa))
+        render_menu_layer(now, wa, board::kMipPan ? -1 : now);
     const char* miss = qp_miss(front);
     if (!miss && qp_art_moved(now))
         miss = "art";
@@ -1612,8 +1667,30 @@ bool App::prebuild_due(int64_t now) const
         return false;
     bool qp = (!qp_ready(!qp_front_) || (qpb_.ok && qpb_.rev != tiles_.rev())) && !qp_.scrolling();
     if (qp_front_)
-        return (!menu_stale_ && !menu_level_ok_) || qp;
-    return !peek_stale_ && (menu_stale_ || menu_moved_ || qp);
+        return (!menu_stale_ && !menu_level_ok_) || qp || menu_warm_due();
+    return !peek_stale_ && (menu_stale_ || menu_moved_ || qp || menu_warm_due());
+}
+
+int App::menu_side_a() const { return alpha256(qp_front_ ? 0 : role::watermark.alpha); }
+
+bool App::menu_warm_due() const
+{
+    if (!board::kMipPan || !menu_reuse_ || menu_stale_ || menu_moved_ || layer1_gen_ == menu_tried_)
+        return false;
+    return menu_gen_ != layer1_gen_ || !menu_plain_ || menu_owed_ || menu_wa_ != menu_side_a();
+}
+
+void App::menu_warm(int64_t now)
+{
+    fonts_.begin_frame(-1);
+    int wa = menu_side_a();
+    if (!menu_held(now, wa)) {
+        int64_t a = prof::mono_ns();
+        render_menu_layer(now, wa, -1);
+        log_info("funeos: menu warm whole %.2f ms %s\n", (prof::mono_ns() - a) / 1e6, qp_front_ ? "front" : "home");
+    }
+    fonts_.begin_frame(kGlyphCap);
+    menu_tried_ = layer1_gen_;
 }
 
 void App::fonts_ui(int64_t now)
@@ -1624,10 +1701,37 @@ void App::fonts_ui(int64_t now)
 
 int64_t App::prebuild_at() const { return std::max(last_input_, qp_changed_at_) + kPrebuildMs; }
 
+bool App::menu_due() const { return qp_front_ ? !menu_stale_ && !menu_level_ok_ : menu_stale_ || menu_moved_; }
+
+bool App::menu_wait() const
+{
+    const SpriteRun& r = menu_run_;
+    return !qp_front_ && (menu_stale_ || menu_moved_) && !sprite_fits(r.ns[r.stage ? r.stage - 1 : 0], 0);
+}
+
+bool App::prebuild_runs() const
+{
+    if (!prebuild_due(now_) || menu_wait())
+        return false;
+    if (menu_due() || menu_warm_due())
+        return true;
+    if (menu_run_.stage)
+        return false;
+    if constexpr (board::kSaverGroundCut) {
+        const Image* l = qp_loan_.get();
+        if (lent_mask_ || (l && (copy_src_ == qp_loan_ || copy_dst_ == qp_loan_ || qp_loan_.use_count() > 1 ||
+                                 (bd_src_ && bd_src_->lay_busy(l)))))
+            return false;
+    }
+    return true;
+}
+
 void App::prebuild(int64_t now)
 {
     if (qp_front_ ? !menu_stale_ && !menu_level_ok_ : menu_stale_ || menu_moved_)
         prebuild_menu(now);
+    else if (menu_warm_due())
+        menu_warm(now);
     if (!qp_ready(!qp_front_) && !qp_.scrolling())
         prebuild_qp(now, !qp_front_);
 }
@@ -17157,7 +17261,7 @@ int64_t App::wake_step() const
     if (player_)
         take(player_->due());
     if (prebuild_due(now_))
-        take(prebuild_at());
+        take(prebuild_runs() ? std::max(prebuild_at(), now_ + 16) : prebuild_at());
     if (icon_due() || warm_idle_due() || ahead_wait_)
         take(std::max(now_ + 16, last_input_ + kPrebuildMs));
     if (ahead_due_ >= 0)

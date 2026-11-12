@@ -458,7 +458,48 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
                 t.s.h != kPortraitH || solid)
                 return false;
             const TurnCol* cols = turn_of(sc, xf, t.s.w, t.s.h);
-            warp_part(l.s, l.ox, l.oy, masked ? l.mask : nullptr, l.key, s, t.s, c, cols, q.a, sc.work.data());
+            WarpTally n;
+            PartRuns runs;
+            runs.tally = &n;
+            runs.zeros = sc.zeros;
+            runs.prefetch = sc.prefetch;
+            runs.zero_pairs = sc.zero_pairs;
+            const InkCols* ink = masked ? ink_cols_of(sc, l, s.y0 - l.oy, s.y1 - l.oy) : nullptr;
+            const InkCols::Band* b = ink ? ink->band(s.y0 - l.oy, s.y1 - l.oy) : nullptr;
+            bool owed = b && b->owed;
+            if (owed)
+                b = nullptr;
+            runs.ink = b ? b->ink.data() : nullptr;
+            if (b && !b->nspan.empty()) {
+                runs.spans = b->spans.data();
+                runs.nspan = b->nspan.data();
+            }
+            if (skip) {
+                if (sc.rest.size() < (size_t)t.s.w)
+                    sc.rest.resize((size_t)t.s.w);
+                runs.skip = skip;
+                runs.rest = sc.rest.data();
+            } else if (b && sc.split && !b->solid.empty()) {
+                if (sc.solid.size() < (size_t)t.s.w)
+                    sc.solid.resize((size_t)t.s.w);
+                runs.solid = b->solid.data();
+                runs.sol = sc.solid.data();
+            }
+            if (b && !skip && sc.runs && !b->nrun.empty() && sc.leave_idx.size() >= (size_t)t.s.w) {
+                runs.runs = b->runs.data();
+                runs.nrun = b->nrun.data();
+                runs.full = b->full.data();
+                runs.walk = sc.leave_walk.data();
+                runs.cur = sc.leave_cur.data();
+                runs.idx = sc.leave_idx.data();
+            }
+            if (sc.hoist) {
+                if (sc.part_base.size() < (size_t)t.s.w)
+                    sc.part_base.resize((size_t)t.s.w);
+                runs.base = sc.part_base.data();
+                runs.tab = &sc.part_rows;
+            }
+            warp_part(l.s, l.ox, l.oy, masked ? l.mask : nullptr, l.key, s, t.s, c, cols, q.a, sc.work.data(), &runs);
             WarpTally& w = sc.warps;
             if (masked && !l.gen) {
                 w.strip += n.mask;
@@ -551,6 +592,69 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
         return true;
     }
     return false;
+}
+
+bool cover_op(const Op& o, const LayerRef& l, const Tgt& t)
+{
+    const Xform& xf = o.xf;
+    bool px_whole = (xf.x & (kOne - 1)) == 0 && (xf.y & (kOne - 1)) == 0;
+    return o.kind == OpKind::Quad && o.part && o.a >= 256 && o.sample == Sample::Nearest && !xf.hom && !xf.swivel &&
+           xf.angle != 0 && xf.d > 0 && xf.front() && xf.scale == kOne && px_whole && t.s.w == kPortraitW &&
+           t.s.h == kPortraitH && (l.fmt == LayerFmt::Opaque || (l.fmt == LayerFmt::Masked && l.mask));
+}
+
+const ColSpan* cover_of(const Frame& f, int i, const Op& q, const LayerRef& l, const Tgt& t, const FrameSources& src,
+                        FrameScratch& sc)
+{
+    const Xform& xf = q.xf;
+    if (!kRowsLayout || !sc.extents || t.m || !q.part || l.fmt != LayerFmt::Opaque || xf.hom || xf.swivel ||
+        xf.angle == 0 || q.sample != Sample::Nearest)
+        return nullptr;
+    Rect tc = t.clip.intersect(t.s.rect()), qs = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+    bool any = false;
+    for (int j = i + 1; j < f.n; j++) {
+        const Op& o = f.ops[j];
+        if (o.kind == OpKind::Group) {
+            j = frame_group_end(f, j, f.n);
+            continue;
+        }
+        LayerRef lj;
+        if (o.kind != OpKind::Quad || !src.layer(o.layer, lj) || !cover_op(o, lj, t))
+            continue;
+        Rect s = o.src.intersect(Rect{lj.ox, lj.oy, lj.ox + lj.s.w, lj.oy + lj.s.h});
+        Rect c = o.clip.intersect(kScreen).intersect(tc);
+        const InkCols::Band* b = nullptr;
+        if (lj.fmt == LayerFmt::Masked) {
+            const InkCols* ink = ink_cols_of(sc, lj);
+            b = ink ? ink->band(s.y0 - lj.oy, s.y1 - lj.oy) : nullptr;
+            if (!b || b->owed || b->solid.empty())
+                continue;
+        }
+        if (s.empty() || c.empty() || (o.xf == xf && s.intersect(qs).empty()))
+            continue;
+        if (!any)
+            sc.skip.assign((size_t)t.s.w, ColSpan{});
+        any = true;
+        const TurnCol* cols = turn_ahead(sc, o.xf, t.s.w, t.s.h);
+        int ir = s.y0 - lj.oy;
+        for (int x = c.x0; x < c.x1; x++) {
+            TurnCol r;
+            if (!part_run(cols[x], s, lj.ox, c, r))
+                continue;
+            if (b && !run_rows(r, b->solid[(size_t)r.src].y0 - ir, b->solid[(size_t)r.src].y1 - ir))
+                continue;
+            ColSpan& k = sc.skip[(size_t)x];
+            int y0 = r.y0, y1 = r.y0 + r.n;
+            if (k.y0 < k.y1 && y0 <= k.y1 && y1 >= k.y0) {
+                y0 = std::min<int>(y0, k.y0);
+                y1 = std::max<int>(y1, k.y1);
+            } else if (k.y0 < k.y1 && y1 - y0 <= k.y1 - k.y0) {
+                continue;
+            }
+            k = {(int16_t)y0, (int16_t)y1};
+        }
+    }
+    return any ? sc.skip.data() : nullptr;
 }
 
 Surface surface_of(Pix* px, int w, int h)
@@ -1332,7 +1436,8 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                 i++;
                 continue;
             }
-            if (run_quad(f, i == first, q, lr, t, oc, sc))
+            const ColSpan* skip = pl && i == first ? cover_of(f, i, q, lr, t, src, sc) : nullptr;
+            if (run_quad(f, i == first, q, lr, t, oc, sc, nullptr, skip))
                 continue;
             ok = false;
             if (lr.fmt != LayerFmt::Mip)
@@ -1635,7 +1740,7 @@ int table_land(FrameScratch& sc, const LayerRef& l, uint32_t was, int y0, int y1
         } else {
             t.clear();
         }
-        size_t others = 0;
+        size_t others = (sc.ink_cols ? sc.ink_cols->bytes() : 0) + (sc.leave_cols ? sc.leave_cols->bytes() : 0);
         for (const FrameScratch::Table& k : sc.tables) {
             if (&k != e && k.t)
                 others += ink_size(*k.t);
@@ -1653,13 +1758,349 @@ int table_land(FrameScratch& sc, const LayerRef& l, uint32_t was, int y0, int y1
 
 size_t table_bytes(const FrameScratch& sc)
 {
-    size_t n = sc.tables.capacity() * sizeof(FrameScratch::Table);
+    size_t n = sc.tables.capacity() * sizeof(FrameScratch::Table) + (sc.ink_cols ? sc.ink_cols->bytes() : 0) +
+               (sc.leave_cols ? sc.leave_cols->bytes() : 0);
     for (const FrameScratch::Table& e : sc.tables)
         n += (e.t ? e.t->bytes() : 0) + (e.g ? e.g->bytes() : 0);
     return n;
 }
 
-void table_drop(FrameScratch& sc) { std::vector<FrameScratch::Table>().swap(sc.tables); }
+void table_drop(FrameScratch& sc)
+{
+    std::vector<FrameScratch::Table>().swap(sc.tables);
+    sc.ink_cols.reset();
+    sc.leave_cols.reset();
+}
+
+InkGroups* groups_of(FrameScratch& sc, const LayerRef& l)
+{
+    if constexpr (!kRowsLayout) {
+        return nullptr;
+    } else {
+        if (!sc.groups || !l.gen || !l.s.px || !l.mask || l.fmt != LayerFmt::Masked)
+            return nullptr;
+        FrameScratch::Table* e = nullptr;
+        for (FrameScratch::Table& k : sc.tables)
+            if (k.px == l.s.px)
+                e = &k;
+        int words = ((l.s.w + 3) / 4 + 31) / 32;
+        if (!e || !e->g || !e->g->same(l.s.px, l.mask, l.s.w, l.s.h, l.s.stride)) {
+            size_t need = (size_t)l.s.h * (2 * (size_t)words * sizeof(uint32_t) + 1);
+            size_t others = table_bytes(sc) - (e && e->g ? e->g->bytes() : 0);
+            if (need > (sc.table_cap > others ? sc.table_cap - others : 0))
+                return nullptr;
+            if (!e) {
+                if (sc.tables.size() >= FrameScratch::kTables) {
+                    auto spare = std::find_if(sc.tables.begin(), sc.tables.end(),
+                                              [](const FrameScratch::Table& k) { return !k.t; });
+                    if (spare == sc.tables.end())
+                        return nullptr;
+                    sc.tables.erase(spare);
+                }
+                sc.tables.emplace_back();
+                e = &sc.tables.back();
+                e->px = l.s.px;
+            }
+            if (!e->g)
+                e->g = std::make_unique<InkGroups>();
+            InkGroups& g = *e->g;
+            g.px = l.s.px;
+            g.mask = l.mask;
+            g.w = l.s.w;
+            g.h = l.s.h;
+            g.stride = l.s.stride;
+            g.words = words;
+            g.gen = l.gen;
+            g.bits.assign((size_t)l.s.h * 2 * (size_t)words, 0u);
+            g.built.assign((size_t)l.s.h, 0);
+        }
+        InkGroups& g = *e->g;
+        if (g.gen != l.gen) {
+            std::fill(g.built.begin(), g.built.end(), 0);
+            g.gen = l.gen;
+        }
+        if (sc.check && g.seen != sc.frames) {
+            g.seen = sc.frames;
+            std::vector<uint32_t> was((size_t)2 * words);
+            uint32_t bad = 0;
+            for (int y = 0; y < g.h; y++) {
+                if (!g.built[(size_t)y])
+                    continue;
+                sc.checked_rows++;
+                std::copy_n(g.ink(y), 2 * words, was.begin());
+                ink_groups_row(g, y);
+                if (std::equal(was.begin(), was.end(), g.ink(y)))
+                    continue;
+                bad++;
+                if (sc.stale.size() < FrameScratch::kStale)
+                    sc.stale.push_back({l.s.px, y});
+            }
+            if (bad) {
+                sc.stale_rows += bad;
+                std::fill(g.built.begin(), g.built.end(), 0);
+                return nullptr;
+            }
+        }
+        return &g;
+    }
+}
+
+void groups_land(FrameScratch& sc, const LayerRef& l, uint32_t was, int y0, int y1)
+{
+    if constexpr (kRowsLayout) {
+        for (FrameScratch::Table& k : sc.tables) {
+            if (k.px != l.s.px || !k.g)
+                continue;
+            InkGroups& g = *k.g;
+            if (!g.same(l.s.px, l.mask, l.s.w, l.s.h, l.s.stride))
+                return;
+            bool keep = g.gen == was && l.gen == was + 1;
+            y0 = keep ? std::max(y0, 0) : 0;
+            y1 = keep ? std::min(y1, g.h) : g.h;
+            if (y0 < y1)
+                std::fill(g.built.begin() + y0, g.built.begin() + y1, 0);
+            g.gen = l.gen;
+            return;
+        }
+    }
+}
+
+namespace {
+
+constexpr int kSolidRows = 8, kSpanGap = 8;
+
+void ink_band(InkCols::Band& b, const uint8_t* mask, int stride, int w, bool spans, bool runs, int solid_rows,
+              std::vector<int16_t>& open)
+{
+    b.ink.assign((size_t)w, ColSpan{});
+    if (spans) {
+        b.spans.assign((size_t)w * kInkSpans, ColSpan{});
+        b.nspan.assign((size_t)w, 0);
+    } else {
+        std::vector<ColSpan>().swap(b.spans);
+        std::vector<uint8_t>().swap(b.nspan);
+    }
+    if (runs) {
+        b.runs.assign((size_t)w * kLeaveRuns, ColSpan{});
+        b.nrun.assign((size_t)w, 0);
+        b.full.assign((size_t)w, 0);
+    } else {
+        std::vector<ColSpan>().swap(b.runs);
+        std::vector<uint8_t>().swap(b.nrun);
+        std::vector<uint32_t>().swap(b.full);
+    }
+    ColSpan* sp = spans ? b.spans.data() : nullptr;
+    uint8_t* ns = spans ? b.nspan.data() : nullptr;
+    std::vector<ColSpan> best((size_t)w);
+    open.assign((size_t)w, -1);
+    std::vector<int16_t> rs(runs ? (size_t)w : 0, -1);
+    std::vector<uint8_t> rk(runs ? (size_t)w : 0, 0);
+    auto cut = [&](int x, int y) {
+        int k = rk[(size_t)x];
+        if (!k)
+            return;
+        uint8_t& n = b.nrun[(size_t)x];
+        if (n < kLeaveRuns) {
+            b.runs[(size_t)x * kLeaveRuns + n] = {rs[(size_t)x], (int16_t)y};
+            if (k == 2)
+                b.full[(size_t)x] |= 1u << n;
+        }
+        n = (uint8_t)std::min(n + 1, kLeaveRuns + 1);
+        rk[(size_t)x] = 0;
+    };
+    auto shut = [&](int x, int y) {
+        int16_t s = open[(size_t)x];
+        if (s < 0)
+            return;
+        ColSpan& k = best[(size_t)x];
+        if (y - s > k.y1 - k.y0)
+            k = {s, (int16_t)y};
+        open[(size_t)x] = -1;
+    };
+    auto put = [&](int x, int m, int y) {
+        if (runs) {
+            int k = !m ? 0 : m >= 255 ? 2 : 1;
+            if (k != rk[(size_t)x]) {
+                cut(x, y);
+                if (k) {
+                    rs[(size_t)x] = (int16_t)y;
+                    rk[(size_t)x] = (uint8_t)k;
+                }
+            }
+        }
+        if (!m) {
+            shut(x, y);
+            return;
+        }
+        ColSpan& e = b.ink[(size_t)x];
+        if (e.y0 >= e.y1) {
+            e.y0 = (int16_t)y;
+            if (sp) {
+                ns[x] = 1;
+                sp[(size_t)x * kInkSpans].y0 = (int16_t)y;
+            }
+        } else if (sp && y - e.y1 >= kSpanGap && ns[x] <= kInkSpans) {
+            ColSpan* c = sp + (size_t)x * kInkSpans;
+            int n = ns[x]++;
+            c[n - 1].y1 = e.y1;
+            if (n < kInkSpans)
+                c[n].y0 = (int16_t)y;
+        }
+        e.y1 = (int16_t)(y + 1);
+        if (m < 255)
+            shut(x, y);
+        else if (open[(size_t)x] < 0)
+            open[(size_t)x] = (int16_t)y;
+    };
+    const int16_t* o = open.data();
+    const uint8_t* q = rk.data();
+    for (int y = b.y0; y < b.y1; y++) {
+        const uint8_t* m = mask + (size_t)y * stride;
+        int x = 0;
+        for (; x < w && ((uintptr_t)(m + x) & 3); x++)
+            put(x, m[x], y);
+        for (; x + 4 <= w; x += 4) {
+            if (!*(const PixPair*)(m + x) && (o[x] & o[x + 1] & o[x + 2] & o[x + 3]) < 0 &&
+                (!runs || !(q[x] | q[x + 1] | q[x + 2] | q[x + 3])))
+                continue;
+            for (int k = 0; k < 4; k++)
+                put(x + k, m[x + k], y);
+        }
+        for (; x < w; x++)
+            put(x, m[x], y);
+    }
+    for (int x = 0; runs && x < w; x++)
+        cut(x, b.y1);
+    int keep = solid_rows > 0 ? solid_rows : std::max(kSolidRows, (b.y1 - b.y0) / 2);
+    bool any = false;
+    for (int x = 0; x < w; x++) {
+        shut(x, b.y1);
+        ColSpan& k = best[(size_t)x];
+        if (k.y1 - k.y0 < keep)
+            k = ColSpan{};
+        any = any || k.y0 < k.y1;
+    }
+    if (any)
+        b.solid = std::move(best);
+    else
+        std::vector<ColSpan>().swap(b.solid);
+    for (int x = 0; sp && x < w; x++) {
+        ColSpan* c = sp + (size_t)x * kInkSpans;
+        if (ns[x] > kInkSpans) {
+            std::fill(c, c + kInkSpans, ColSpan{});
+            c[0] = b.ink[(size_t)x];
+            ns[x] = 1;
+        } else if (ns[x]) {
+            c[ns[x] - 1].y1 = b.ink[(size_t)x].y1;
+        }
+    }
+}
+
+const InkCols* ink_cols_in(FrameScratch& sc, std::unique_ptr<InkCols>& slot, const LayerRef& l, int y0, int y1)
+{
+    if (!slot || !slot->matches(l, l.gen))
+        return nullptr;
+    InkCols& t = *slot;
+    std::vector<int16_t> open;
+    for (InkCols::Band& b : t.bands)
+        if (y0 < y1 && sc.ink_frame != sc.frames && b.owed && b.y0 == y0 && b.y1 == y1) {
+            ink_band(b, l.mask, l.s.stride, l.s.w, t.spans, t.runs, t.solid_rows, open);
+            b.owed = false;
+            sc.ink_builds++;
+            sc.ink_frame = sc.frames;
+        }
+    if (sc.check && t.seen != sc.frames) {
+        t.seen = sc.frames;
+        InkCols::Band fresh;
+        uint32_t bad = 0;
+        for (const InkCols::Band& b : t.bands) {
+            if (b.owed)
+                continue;
+            fresh.y0 = b.y0;
+            fresh.y1 = b.y1;
+            ink_band(fresh, l.mask, l.s.stride, l.s.w, t.spans, t.runs, t.solid_rows, open);
+            sc.checked_rows += (uint32_t)(b.y1 - b.y0);
+            if (fresh.ink == b.ink && fresh.solid == b.solid && fresh.spans == b.spans && fresh.nspan == b.nspan &&
+                fresh.runs == b.runs && fresh.nrun == b.nrun && fresh.full == b.full)
+                continue;
+            bad += (uint32_t)(b.y1 - b.y0);
+            if (sc.stale.size() < FrameScratch::kStale)
+                sc.stale.push_back({l.s.px, b.y0});
+        }
+        if (bad) {
+            sc.stale_rows += bad;
+            slot.reset();
+            return nullptr;
+        }
+    }
+    return &t;
+}
+
+}
+
+const InkCols* ink_cols_of(FrameScratch& sc, const LayerRef& l, int y0, int y1)
+{
+    if (!kRowsLayout || !sc.extents || !l.gen || !l.s.px || !l.mask)
+        return nullptr;
+    if (const InkCols* t = ink_cols_in(sc, sc.ink_cols, l, y0, y1))
+        return t;
+    return ink_cols_in(sc, sc.leave_cols, l, 0, 0);
+}
+
+int ink_cols_land(FrameScratch& sc, const LayerRef& l, uint32_t was, const Rect* bands, int n, int y0, int y1)
+{
+    if constexpr (!kRowsLayout) {
+        return 0;
+    } else {
+        if (!sc.extents || !l.gen || !l.s.px || !l.mask)
+            return 0;
+        std::vector<Rect> rows;
+        Rect have{0, 0, l.s.w, l.s.h};
+        for (int i = 0; i < n; i++) {
+            const Rect& b = bands[i];
+            Rect r = Rect{b.x0 - l.ox, b.y0 - l.oy, b.x1 - l.ox, b.y1 - l.oy}.intersect(have);
+            bool seen = false;
+            for (const Rect& k : rows)
+                seen = seen || (k.y0 == r.y0 && k.y1 == r.y1);
+            if (!r.empty() && !seen)
+                rows.push_back(Rect{0, r.y0, l.s.w, r.y1});
+        }
+        if (!sc.ink_cols)
+            sc.ink_cols = std::make_unique<InkCols>();
+        InkCols& t = *sc.ink_cols;
+        bool keep = t.matches(l, was) && t.bands.size() == rows.size();
+        for (size_t i = 0; keep && i < rows.size(); i++)
+            keep = t.bands[i].y0 == rows[i].y0 && t.bands[i].y1 == rows[i].y1;
+        size_t need = rows.size() * (sizeof(InkCols::Band) + 2 * (size_t)l.s.w * sizeof(ColSpan));
+        size_t others = table_bytes(sc) - t.bytes();
+        if (rows.empty() || need > (sc.table_cap > others ? sc.table_cap - others : 0)) {
+            sc.ink_cols.reset();
+            return 0;
+        }
+        if (!keep) {
+            t = InkCols{};
+            t.px = l.s.px;
+            t.mask = l.mask;
+            t.w = l.s.w;
+            t.h = l.s.h;
+            t.stride = l.s.stride;
+            t.key = (uint32_t)LiveF::pack(l.key);
+            t.bands.reserve(rows.size());
+            for (const Rect& r : rows) {
+                t.bands.emplace_back();
+                t.bands.back().y0 = r.y0;
+                t.bands.back().y1 = r.y1;
+            }
+        }
+        t.gen = l.gen;
+        int owed = 0;
+        for (InkCols::Band& b : t.bands) {
+            b.owed = b.owed || !keep || (b.y0 < y1 - l.oy && b.y1 > y0 - l.oy);
+            owed += b.owed;
+        }
+        return owed;
+    }
+}
 
 int ink_cols_leave(FrameScratch& sc, const LayerRef& l, int y0, int y1)
 {

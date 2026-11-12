@@ -119,6 +119,18 @@ private:
 
 uint64_t stamp_mix(std::initializer_list<uint64_t> parts);
 
+struct PaneExtent;
+
+struct PaneGround {
+    enum class Kind : uint8_t { None, Page, Flat };
+    Kind kind = Kind::None;
+    Scheme scheme = Scheme::Dark;
+    uint32_t rgb = 0;
+
+    static PaneGround page(Scheme s) { return {Kind::Page, s, 0}; }
+    static PaneGround flat(uint32_t rgb) { return {Kind::Flat, Scheme::Dark, rgb}; }
+};
+
 class PivotMotion {
 public:
     static constexpr int kBands = 4;
@@ -169,12 +181,21 @@ public:
     fx alpha(int64_t now) const;
     int dx(int64_t now) const;
     Thumb thumb(const Thumb& out, const Thumb& in, int64_t now) const;
-    void compose(Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last, int64_t now) const;
+    void compose(Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last, int64_t now,
+                 PaneGround ground = {}) const;
     void compose(Canvas& c, Rect area, pos64 top, const std::vector<fx>& tops, const std::vector<fx>& heights,
-                 pos64 off, int first, int last, int64_t now) const;
+                 pos64 off, int first, int last, int64_t now, PaneGround ground = {}) const;
+    static void set_extent_room(size_t bytes);
+    void set_plain_band(bool on) { plain_ = on; }
+    uint32_t band_rows() const { return band_rows_; }
+    uint32_t ground_rows() const { return ground_rows_; }
+    uint32_t extent_scans() const { return extent_scans_; }
 
 private:
-    void blend_row(Canvas& c, Rect clip, pos64 y, fx h, int64_t now) const;
+    void wrote(bool in);
+    const Pix* fill_ground(const Canvas& c, Rect clip, PaneGround ground, Pix* g) const;
+    const PaneExtent* extents(const Surface& s, bool in, Rect b, const Pix* g) const;
+    void blend_row(Canvas& c, Rect clip, pos64 y, fx h, int64_t now, const Pix* g) const;
 
     Surface in_, out_;
     int64_t at_ = -1, back_ = -1;

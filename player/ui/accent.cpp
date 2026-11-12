@@ -1,5 +1,6 @@
 #include "accent.h"
 
+#include <algorithm>
 #include <cstring>
 
 #include "roles.h"
@@ -38,6 +39,15 @@ void set_accent_off(bool off) { g_off = off; }
 void page_ground(Canvas& c, Rect r, Scheme s)
 {
     c.vgradient(r, palette(s).bg, accent(s), g_off ? 0 : alpha256(tok::pageSurface_alphaTop), 0, 0, kPortraitH);
+}
+
+Pix page_ground_row(const Canvas& c, Scheme s, int y)
+{
+    uint32_t bg = palette(s).bg;
+    if (c.keyed())
+        return LiveF::pack(bg);
+    int a = g_off ? 0 : alpha256(tok::pageSurface_alphaTop), span = std::max(1, kPortraitH);
+    return LiveF::pack(blend_px(bg, accent(s), a - a * std::clamp(y, 0, span) / span));
 }
 
 bool accent_bold(TextStyle& s)

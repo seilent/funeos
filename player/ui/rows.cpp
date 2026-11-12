@@ -68,6 +68,34 @@ int number_column64(Fonts& f, size_t digits)
     return std::max(to64(sz().songIndent), (int)digits * digit64[k] + gap64[k]);
 }
 
+constexpr uint16_t kExtentUnknown = 0xFFFF;
+
+struct PaneRows {
+    uint32_t ser = 0;
+    std::vector<PaneExtent> ext;
+    std::vector<Pix> ground;
+};
+
+PaneRows g_pane_rows[2];
+uint32_t g_pane_ser = 0;
+bool g_pane_room = true;
+
+uint32_t next_pane_ser()
+{
+    if (++g_pane_ser == 0)
+        ++g_pane_ser;
+    return g_pane_ser;
+}
+
+void drop_pane_rows()
+{
+    for (PaneRows& r : g_pane_rows) {
+        r.ser = 0;
+        std::vector<PaneExtent>().swap(r.ext);
+        std::vector<Pix>().swap(r.ground);
+    }
+}
+
 }
 
 int row_title_x64(Fonts& f, const Row& r, bool ring)
@@ -297,6 +325,22 @@ void PivotMotion::end()
     off_ = from_ = 0;
     drag_ = in_ready_ = in_final_ = out_ready_ = false;
     in_done_ = 0;
+    drop_pane_rows();
+}
+
+void PivotMotion::wrote(bool in)
+{
+    if (in || !split())
+        in_ser_ = next_pane_ser();
+    if (!in || !split())
+        out_ser_ = next_pane_ser();
+}
+
+void PivotMotion::set_extent_room(size_t bytes)
+{
+    g_pane_room = bytes >= 2 * (size_t)kPortraitH * (sizeof(PaneExtent) + sizeof(Pix));
+    if (!g_pane_room)
+        drop_pane_rows();
 }
 
 bool PivotMotion::active(int64_t now) const
@@ -387,27 +431,69 @@ Thumb PivotMotion::thumb(const Thumb& out, const Thumb& in, int64_t now) const
     return (entering(now) ? in : out).faded(alpha(now));
 }
 
-void PivotMotion::compose(Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last, int64_t now) const
+void PivotMotion::compose(Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last, int64_t now,
+                          PaneGround ground) const
 {
     Rect clip = area.intersect(c.clip());
+    Pix g[kMaxDim];
+    const Pix* rows = fill_ground(c, clip, ground, g);
     for (int r = first; r <= last; r++)
         blend_row(c, clip, top + (pos64)r * pitch - off, pitch, now, rows);
 }
 
 void PivotMotion::compose(Canvas& c, Rect area, pos64 top, const std::vector<fx>& tops, const std::vector<fx>& heights,
-                          pos64 off, int first, int last, int64_t now) const
+                          pos64 off, int first, int last, int64_t now, PaneGround ground) const
 {
     Rect clip = area.intersect(c.clip());
+    Pix g[kMaxDim];
+    const Pix* rows = fill_ground(c, clip, ground, g);
     for (int r = first; r <= last; r++)
-        blend_row(c, clip, top + (pos64)tops[(size_t)r] - off, heights[(size_t)r], now);
+        blend_row(c, clip, top + (pos64)tops[(size_t)r] - off, heights[(size_t)r], now, rows);
+}
+
+const Pix* PivotMotion::fill_ground(const Canvas& c, Rect clip, PaneGround ground, Pix* g) const
+{
+    if (plain_ || ground.kind == PaneGround::Kind::None || !std::is_same_v<LiveL, Rows> || clip.empty() ||
+        clip.y0 < 0 || clip.y1 > kMaxDim)
+        return nullptr;
+    for (int y = clip.y0; y < clip.y1; y++)
+        g[y] = ground.kind == PaneGround::Kind::Flat ? LiveF::pack(ground.rgb) : page_ground_row(c, ground.scheme, y);
+    return g;
+}
+
+const PaneExtent* PivotMotion::extents(const Surface& s, bool in, Rect b, const Pix* g) const
+{
+    if (!g_pane_room || b.empty() || b.y0 < 0 || b.y1 > s.h)
+        return nullptr;
+    PaneRows& r = g_pane_rows[in ? 1 : 0];
+    uint32_t ser = in ? in_ser_ : out_ser_;
+    if (ser == 0 || r.ser != ser || r.ext.size() != (size_t)s.h) {
+        r.ser = ser;
+        r.ext.assign((size_t)s.h, PaneExtent{kExtentUnknown, 0});
+        r.ground.assign((size_t)s.h, 0);
+    }
+    for (int y = b.y0; y < b.y1; y++) {
+        PaneExtent& e = r.ext[(size_t)y];
+        if (e.x0 == kExtentUnknown || r.ground[(size_t)y] != g[y]) {
+            e = pane_extent(s, y, g[y]);
+            r.ground[(size_t)y] = g[y];
+            extent_scans_++;
+        }
+        ground_rows_ += e.x0 >= e.x1;
+        band_rows_++;
+    }
+    return r.ext.data();
 }
 
 void PivotMotion::blend_row(Canvas& c, Rect clip, pos64 y, fx h, int64_t now, const Pix* g) const
 {
     int y0 = (int)((((y * ppu()) >> kFxBits) + kHalf) >> kFxBits);
     int y1 = (int)(((((y + h) * ppu()) >> kFxBits) + kHalf) >> kFxBits);
-    blend_band(entering(now) ? in_ : out_, c.surface(), Rect{0, y0, kPortraitW, y1}.intersect(clip), dx(now),
-               alpha256(alpha(now)));
+    Rect b = Rect{0, y0, kPortraitW, y1}.intersect(clip);
+    bool in = entering(now);
+    const Surface& s = in ? in_ : out_;
+    int a = alpha256(alpha(now));
+    blend_band(s, c.surface(), b, dx(now), a, g, g && a > 0 ? extents(s, in, b, g) : nullptr);
 }
 
 int collection_base(int top, const TextStyle& name)

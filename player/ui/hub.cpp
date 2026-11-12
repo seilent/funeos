@@ -1311,9 +1311,9 @@ void Hub::draw_motion(Canvas& c, int64_t now)
     const ListView& pane = panes_[shown];
     if (pane.model() && pane.model()->count())
         motion_.compose(c, area, tok::page_contentTop, pane.pitch(), pane.offset(), pane.first_visible(),
-                        pane.last_visible(), now);
+                        pane.last_visible(), now, PaneGround::page(ui_scheme()));
     else if (!line(shown).empty())
-        motion_.compose(c, area, tok::page_contentTop, pane.pitch(), 0, 0, 0, now);
+        motion_.compose(c, area, tok::page_contentTop, pane.pitch(), 0, 0, 0, now, PaneGround::page(ui_scheme()));
     c.set_clip(keep);
 }
 

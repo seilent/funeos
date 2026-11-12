@@ -158,7 +158,8 @@ void EqPage::draw_motion(Canvas& c, int64_t now)
     page_ground(c, area, ui_scheme());
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_].list();
     if (p.model() && p.model()->count())
-        motion_.compose(c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now);
+        motion_.compose(c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now,
+                        PaneGround::page(ui_scheme()));
     c.set_clip(keep);
 }
 

@@ -637,9 +637,10 @@ void HistoryPage::draw_motion(Canvas& c, int64_t now)
     page_ground(c, area, ui_scheme());
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
     if (p.model() && p.model()->count())
-        motion_.compose(c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now);
+        motion_.compose(c, area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), now,
+                        PaneGround::page(ui_scheme()));
     else if (status_.empty() && ready_)
-        motion_.compose(c, area, p.top(), p.pitch(), 0, 0, 0, now);
+        motion_.compose(c, area, p.top(), p.pitch(), 0, 0, 0, now, PaneGround::page(ui_scheme()));
     c.set_clip(keep);
 }
 

@@ -820,7 +820,8 @@ void SvcPage::draw_motion(Canvas& c, int64_t now)
         page_ground(c, area, ui_scheme());
     else
         c.ground(area, tok::color_bg);
-    motion_.compose(c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now);
+    motion_.compose(c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now,
+                    mode_ == Mode::Hub ? PaneGround::page(ui_scheme()) : PaneGround::flat(tok::color_bg));
     c.set_clip(keep);
 }
 

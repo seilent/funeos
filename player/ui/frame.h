@@ -258,6 +258,9 @@ struct FrameScratch {
     std::unique_ptr<MipScratch> mip;
     std::unique_ptr<LinearScratch> lin;
     std::unique_ptr<FrameWalks> walks;
+    std::unique_ptr<InkCols> ink_cols, leave_cols;
+    uint32_t ink_builds = 0, ink_frame = UINT32_MAX;
+    bool extents = true, spans = true, runs = true;
     std::vector<TurnCol> ahead, rest, solid, leave_walk, leave_cur, part_base;
     std::vector<uint8_t> leave_idx;
     PartRows part_rows;
@@ -280,6 +283,10 @@ const FrameInk* table_of(FrameScratch& sc, const LayerRef& l);
 int table_land(FrameScratch& sc, const LayerRef& l, uint32_t was, int y0, int y1);
 size_t table_bytes(const FrameScratch& sc);
 void table_drop(FrameScratch& sc);
+const InkCols* ink_cols_of(FrameScratch& sc, const LayerRef& l, int y0 = 0, int y1 = 0);
+InkGroups* groups_of(FrameScratch& sc, const LayerRef& l);
+void groups_land(FrameScratch& sc, const LayerRef& l, uint32_t was, int y0, int y1);
+int ink_cols_land(FrameScratch& sc, const LayerRef& l, uint32_t was, const Rect* bands, int n, int y0, int y1);
 int ink_cols_leave(FrameScratch& sc, const LayerRef& l, int y0, int y1);
 bool ink_cols_leave_land(FrameScratch& sc, const LayerRef& l, uint32_t was, Rect r, const uint8_t* before = nullptr,
                          int* cols = nullptr);

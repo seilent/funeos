@@ -1960,7 +1960,8 @@ void SettingsPage::draw_motion(Canvas& c, int64_t now)
     while (last > first && (pos64)tops[(size_t)last] >= off + view())
         last--;
     if (first < n)
-        motion_.compose(c, area, tok::page_contentTop, tops, heights, off, first, last, now);
+        motion_.compose(c, area, tok::page_contentTop, tops, heights, off, first, last, now,
+                        PaneGround::page(ui_scheme()));
     c.set_clip(keep);
 }
 

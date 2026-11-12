@@ -25627,6 +25627,16 @@ bool App::np_slice(int64_t at, bool all)
         }
         return did;
     };
+    auto extents = [&](uint32_t was, int y0, int y1) {
+        LayerRef r = np_arrive_ref();
+        Rect bands[NowPlaying::kParts];
+        int n = 0;
+        for (int i = 0; i < NowPlaying::kParts; i++)
+            if (i != NowPlaying::kPartStatus && i != NowPlaying::kPartBar && i != NowPlaying::kPartTimeL &&
+                i != NowPlaying::kPartTimeR)
+                bands[n++] = m.np_part[i];
+        ink_cols_land(backend_.scratch(), r, was, bands, n, y0, y1);
+    };
     if (m.np_whole) {
         if (!t8) {
             int64_t ink = PageMove::np_ink() + (m.np_late ? ms(tok::motion_npDark) : 0);
@@ -25641,6 +25651,7 @@ bool App::np_slice(int64_t at, bool all)
                 np_art_rows_ += (uint32_t)std::max(0, a.y1 - a.y0);
                 np_marked_ = Rect{0, a.y0, kPortraitW, a.y1};
                 fonts_.begin_frame(kGlyphCap);
+                extents(was, a.y0, a.y1);
             }
         }
         return true;
@@ -25725,6 +25736,8 @@ bool App::np_slice(int64_t at, bool all)
     if (m.np_slice >= m.np_slices) {
         m.np_whole = true;
         move_renders_++;
+        if (!t8)
+            extents(0, 0, kPortraitH);
 #ifdef FD_BOARD_A105
         up_probe(t8 && m.to_home ? layer_[0] : move_buf(m.arrive), up_arrive_ns_, true);
 #endif
@@ -26069,6 +26082,9 @@ void App::draw_move(int64_t at, Presenter& p)
         move_words(at);
     }
     uint32_t g1 = fonts_.rasters();
+    FrameScratch& fs = backend_.scratch();
+    uint32_t b0 = fs.ink_builds, s0 = move_slices_, r0 = np_art_rows_;
+    np_setup_ = 0;
     np_marked_ = Rect{};
     {
         prof::Scope ps(prof::MoveSlice);
@@ -26132,6 +26148,50 @@ void App::draw_move(int64_t at, Presenter& p)
         }
         p.present(kScreen);
     }
+    if (fs.tally) {
+        static const char* const kSetup[4] = {"none", "ring", "strips", "both"};
+        log_info("funeos: np warp whole %u copy %u mask %u zero %u inside %u strip %u szero %u builds %u solid %u "
+                 "slices %u art %u setup %s bounds %u owed %u\n",
+                 fs.warps.whole - wt.whole, fs.warps.copy - wt.copy, fs.warps.mask - wt.mask, fs.warps.zero - wt.zero,
+                 fs.warps.inside - wt.inside, fs.warps.strip - wt.strip, fs.warps.szero - wt.szero,
+                 fs.ink_builds - b0, fs.warps.solid - wt.solid, move_slices_ - s0, np_art_rows_ - r0,
+                 kSetup[np_setup_ & 3], fs.warps.bounds - wt.bounds, fs.warps.owed - wt.owed);
+    }
+    if (fs.zeros) {
+        std::string al;
+        for (int i = 0; i < NowPlaying::kParts; i++) {
+            int a = 0;
+            for (int j = 0; j < move_fr_.n; j++)
+                if (move_fr_.ops[j].kind == OpKind::Quad && move_fr_.ops[j].id == kMoveNpPart + i)
+                    a = move_fr_.ops[j].a;
+            al += " " + std::to_string(a);
+        }
+        log_info("funeos: np warp alphas%s\n", al.c_str());
+    }
+    if (fs.tally && move_.kind() != MoveKind::T8) {
+        uint16_t lp = pane_id(false);
+        auto own = [&](const Op& o) { return o.kind == OpKind::Quad && o.id == kMoveNpPane && o.layer == lp; };
+        Rect lb;
+        bool have = false;
+        for (int j = 0; j < move_fr_.n && !have; j++)
+            if (own(move_fr_.ops[j])) {
+                lb = op_bounds(move_fr_.ops[j]);
+                have = true;
+            }
+        char b[4096];
+        int k = snprintf(b, sizeof b, "funeos: np ops move %u +%lld ms, %d ops:", mv_.seq, (long long)rel,
+                         move_fr_.n);
+        int j = 0;
+        for (; j < move_fr_.n && k < (int)sizeof b - 96; j++) {
+            const Op& o = move_fr_.ops[j];
+            Rect r = op_bounds(o);
+            const char* rel = !have ? "none" : own(o) ? "leave" : r.intersect(lb).empty() ? "clear" : "meets";
+            k += snprintf(b + k, sizeof b - (size_t)k, " %c%u/%u %d,%d,%d,%d a%d %s", "QFSGEP"[(int)o.kind],
+                          (unsigned)o.id, (unsigned)o.layer, r.x0, r.y0, r.x1, r.y1, o.a, rel);
+        }
+        log_info("%s%s\n", b, j < move_fr_.n ? " cut" : "");
+    }
+    fs.tally = fs.zeros = false;
     full_ = true;
     page_full_ = true;
 }

@@ -794,7 +794,8 @@ void BtPage::draw_motion(Canvas& c, int64_t now)
     Rect keep = c.clip();
     c.set_clip(area.intersect(keep));
     page_ground(c, area, ui_scheme());
-    motion_.compose(c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now);
+    motion_.compose(c, area, tok::page_contentTop, canvas_h() - tok::page_contentTop, 0, 0, 0, now,
+                    PaneGround::page(ui_scheme()));
     c.set_clip(keep);
 }
 

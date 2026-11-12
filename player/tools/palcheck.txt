@@ -83,8 +83,12 @@ ui/app.cpp|r.key = tok::color_black;|1
 ui/app.cpp|np_.render(c, now, false, false, tok::color_bg, q, band);|1
 ui/app.cpp|np_.render(c, now, false, false, tok::color_bg, q);|1
 ui/app.cpp|np_src_ground_ = tok::color_bg;|1
-ui/app.cpp|o->rgb = kWhite;|6
-ui/app.cpp|r.key = tok::color_bg;|20
+ui/app.cpp|o->rgb = kWhite;|7
+ui/app.cpp|r.key = tok::color_bg;|21
+ui/app.cpp|l.v = mip_view(b.surface(), nullptr, kScreen, tok::color_bg);|1
+ui/app.cpp|rgb = app->piv_flat_ ? tok::color_bg : blend_px(tok::color_bg, accent(ui_scheme()), gradient_a(row));|1
+ui/app.cpp|l.flat = gradient_a(0) == 0 ? (int)(tok::color_bg & 0xFFFFFF) : -1;|1
+ui/app.cpp|f.reset(tok::color_bg, "t5", (int)phase_, (int)over_, kFrameFull);|1
 ui/app.cpp|np_source(now, held || now >= wake_.t0 + Saver::legs_first(), tok::color_bg);|1
 ui/app.cpp|f.reset(tok::color_bg, "wake", (int)phase_, (int)over_, kFrameFull);|1
 ui/app.cpp|f.reset(saver_.laid_ground() ? tok::color_bg : tok::color_black, black ? "saver-black" : "saver-np", (int)phase_,|1
@@ -189,7 +193,9 @@ ui/detail.cpp|alpha256(role::npArtist.alpha), clip, {}, kWhite) |||1
 ui/detail.cpp|alpha256(role::npAlbum.alpha), clip, {}, kWhite))|1
 ui/detail.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1
 ui/detail.cpp|kWhite, alpha256(role::listCount.alpha)))|1
-ui/detail.cpp|PaneGround::flat(tok::color_bg));|1
+ui/detail.cpp|c.fill(r, tok::color_bg);|1
+ui/detail.cpp|c.fill(bs[i], tok::color_bg);|1
+ui/detail.cpp|px(tok::detailLabelBaseline), kWhite, alpha256(role::detailLabel.alpha)) &&|1
 ui/eqpane.cpp|ok = fonts_.draw(c, ts, tl[l].c_str(), x64, tbase + (int)l * tpitch, kWhite, alpha256(fx_mul(ta, enter))) && ok;|1
 ui/eqpane.cpp|edit ? accent(ui_scheme()) : kWhite, alpha256(a)) &&|1
 ui/fill.h|fonts.draw(c, st, text.c_str(), 0, 200, kWhite, 256);|1
@@ -303,7 +309,9 @@ ui/roles.h|constexpr uint32_t kWhite = 0xFFFFFF;|1
 ui/rows.cpp|c.fill(q, kWhite);|1
 ui/rows.cpp|c.blend(q, kWhite, a);|1
 ui/rows.cpp|tok::color_pageHeader, alpha256(fx_mul(ha, header_part_.alpha))) &&|1
-ui/rows.cpp|uint32_t rgb = blend_px(tok::color_pivotInactive, kWhite, alpha256(on));|1
+ui/rows.cpp|uint32_t rgb = blend_px(tok::color_pivotInactive, kWhite, alpha256(label_on(i, now)));|1
+ui/rows.cpp|blend_px(tok::color_pivotInactive, kWhite, on ? 256 : 0), a) &&|1
+ui/rows.cpp|std_px(tok::page_headerBaseline) + oy, tok::color_pageHeader, a);|1
 ui/rows.cpp|t.y1 - px(tok::letterInsetBaseline), alpha256(divider_role().alpha), band, {}, kWhite);|1
 ui/rows.cpp|draw_centered(c, rc, cx, cy, kWhite, a);|1
 ui/rows.cpp|draw_centered(c, gc, cx, cy, kWhite, a);|1
@@ -374,7 +382,6 @@ ui/svcpage.cpp|alpha256(role::npAlbum.alpha), clip, {}, kWhite) &&|1
 ui/svcpage.cpp|c.ground(r, tok::color_bg);|1
 ui/svcpage.cpp|c.ground(bs[i], tok::color_bg);|1
 ui/svcpage.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1
-ui/svcpage.cpp|mode_ == Mode::Hub ? PaneGround::page(ui_scheme()) : PaneGround::flat(tok::color_bg));|1
 ui/usbdacpage.cpp|kWhite, alpha256(role::npArtist.alpha));|1
 ui/usbdacpage.cpp|ok = fonts_.draw(c, sz().listCount.style(), state_.c_str(), to64(tok::hubEdge), px(state_base()), kWhite,|1
 ui/app.cpp|c.ground(b, tok::color_bg);|2
@@ -382,4 +389,6 @@ ui/app.cpp|MipLayer l{mip_view(ms, mm, kScreen, tok::color_bg), mip_view(menu1_)
 ui/app.cpp|gpu_fill(2, mip_view(ms, mm, kScreen, tok::color_bg), INT_MAX, INT_MAX);|1
 ui/app.cpp|c.ground(sr, tok::color_bg);|1
 ui/app.cpp|c.ground(strip, tok::color_bg);|1
+ui/detail.h|PaneGround pivot_ground() const { return PaneGround::flat(tok::color_bg); }|1
+ui/svcpage.h|return mode_ == Mode::Hub ? PaneGround::page(ui_scheme()) : PaneGround::flat(tok::color_bg);|1
 ui/app.cpp|cut.l0 = mip_cover(lq_.l0.m, lq_.l0.stride, lq_.l0.src, tok::color_bg, lq_.l0.blocks);|1

@@ -20669,6 +20669,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
                   : menu_sprite_gen_ != front_drawn_.menu   ? "sprite"
                   : tiles_.gen() != front_drawn_.tiles      ? "cache"
                                                             : nullptr;
+        front_cause_ = why;
         front_ops(f, part ? qp_.press_damage() : Rect{});
         tail_ops(f, now);
         struct Front : HomeHooks {
@@ -22022,16 +22023,26 @@ Rect App::front_damage(int64_t now)
 const char* App::front_layer(Canvas& c, int64_t now, int menu_a)
 {
     Scope scope(Fit::Std, "home");
-    if (const char* miss = qp_miss(true))
+    const char* miss = qp_miss(true);
+    bool flat = miss && std::strcmp(miss, "active") == 0 && !qp_miss(false);
+    if (miss && !flat)
         return miss;
     if (qpb_owed_ || qpb_layout_ != qp_.layout_gen() || qpb_.view.pos != qp_.offset())
         return "layer";
     const std::vector<QpRec>& cur = qp_.look_ahead(now, true, false);
     if (cur.size() != qpb_recs_.size())
         return "recs";
-    for (size_t i = 0; i < cur.size(); i++)
-        if (!cur[i].same(qpb_recs_[i]) || !qpb_recs_[i].ok)
+    Rect focus;
+    for (size_t i = 0; i < cur.size(); i++) {
+        QpRec q = cur[i];
+        if (flat && q.border) {
+            focus = focus.unite(q.r.grow(1 + std::max(qp_.frame_reach(), q.border)));
+            q.border = 0;
+        }
+        if (!q.same(qpb_recs_[i]) || !qpb_recs_[i].ok)
             return "recs";
+    }
+    int ma = menu_a < 0 ? alpha256(tok::motion_quickplayAlpha) : menu_a;
     Rect clip = c.clip(), sr = menu_sprite_.r.intersect(clip);
     Surface src = qp_layer().surface(), dst = c.surface();
     for (int y = clip.y0; y < clip.y1; y++) {
@@ -22042,7 +22053,7 @@ const char* App::front_layer(Canvas& c, int64_t now, int menu_a)
     }
     c.set_clip(sr);
     c.ground(sr, tok::color_bg);
-    draw_sprite(c, menu_sprite_, menu_a < 0 ? alpha256(tok::motion_quickplayAlpha) : menu_a);
+    draw_sprite(c, menu_sprite_, ma);
     front_ring(c, now);
     front_cut(c, now);
     qp_.render(c, now, true, false);
@@ -22056,6 +22067,14 @@ const char* App::front_layer(Canvas& c, int64_t now, int menu_a)
             front_cut(c, now);
             qp_.render(c, now, true, false);
         }
+    }
+    if (Rect fr = focus.intersect(clip); !fr.empty()) {
+        c.set_clip(fr);
+        c.ground(fr, tok::color_bg);
+        draw_sprite(c, menu_sprite_, ma);
+        front_ring(c, now);
+        front_cut(c, now);
+        qp_.render(c, now, true, false);
     }
     c.set_clip(clip);
     return nullptr;

@@ -386,6 +386,7 @@ ui/svcpage.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1
 ui/usbdacpage.cpp|kWhite, alpha256(role::npArtist.alpha));|1
 ui/usbdacpage.cpp|ok = fonts_.draw(c, sz().listCount.style(), state_.c_str(), to64(tok::hubEdge), px(state_base()), kWhite,|1
 ui/app.cpp|c.ground(b, tok::color_bg);|2
+ui/app.cpp|c.ground(fr, tok::color_bg);|1
 ui/app.cpp|MipLayer l{mip_view(ms, mm, kScreen, tok::color_bg), mip_view(menu1_)};|1
 ui/app.cpp|gpu_fill(2, mip_view(ms, mm, kScreen, tok::color_bg), INT_MAX, INT_MAX);|1
 ui/app.cpp|c.ground(sr, tok::color_bg);|1

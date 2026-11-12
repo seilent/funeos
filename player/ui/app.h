@@ -925,6 +925,7 @@ public:
     void shot_qp_front(Canvas& c) { qp_.render_at(c, now_, true, false, qp_.offset(), true); }
     Rect shot_front_drawn() const { return front_drawn_.drawn; }
     const char* shot_front_why() const { return front_drawn_.why; }
+    const char* shot_front_cause() const { return front_cause_; }
     const char* shot_home_why() const { return home_why_; }
     const char* shot_snap_why() const { return snap_why_; }
     uint32_t shot_snap_helds() const { return snap_helds_; }
@@ -3833,6 +3834,7 @@ private:
     bool peek_side_on_ = false, peek_held_ = false;
     int64_t peek_cost_was_ = 0;
     bool peek_fallback_ = false, stamp_off_ = false;
+    const char* front_cause_ = nullptr;
     int peek_unknown_ = 0;
     bool touch_menu_ = false;
     int battery_ = -1;

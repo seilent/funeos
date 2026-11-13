@@ -205,6 +205,7 @@ void UiRt::xcpu(const siginfo_t* si)
         }
         return;
     }
+    drop_us_.store(uint32_t(cpu(kUiWho) / 1000), std::memory_order_relaxed);
     int e = set(kUiWho, SCHED_OTHER, 0);
     if (e) {
         fail_err_.store(e, std::memory_order_relaxed);
@@ -478,7 +479,9 @@ void UiRt::take(int64_t now)
     ui_up_ = false;
     std::string ph = phase_ ? phase_() : std::string("-");
     char why[96];
-    snprintf(why, sizeof why, "cpu %lld %s", (long long)((cpu(kUiWho) - pass0_) / 1000000), ph.c_str());
+    uint32_t at = drop_us_.load(std::memory_order_relaxed) - uint32_t(pass0_ / 1000);
+    snprintf(why, sizeof why, "cpu %lld %s drop %u", (long long)((cpu(kUiWho) - pass0_) / 1000000), ph.c_str(),
+             at / 1000);
     drop(why);
     trips_win_++;
     skip_pass_ = pass_no_ + kUiTripPasses;
@@ -490,7 +493,7 @@ void UiRt::take(int64_t now)
 
 void UiRt::terms(const UiRtIn& in)
 {
-    bool holds = in.building || in.start;
+    bool holds = in.building || in.start || (term_ && in.restart);
     bool req = in.building && in.building != build_seen_;
     bool push = in.starts != starts_seen_ && !(build_seen_ && !in.building);
     build_seen_ = in.building;
@@ -505,6 +508,17 @@ void UiRt::terms(const UiRtIn& in)
         term_ms_ = (in.now - term_from_) / 1000000;
         term_full_ = in.full_ms;
     }
+    bool rs = in.restart && !term_;
+    if (rs && !restart_on_) {
+        restart_on_ = true;
+        restart_said_ = false;
+        restart_from_ = in.now;
+    }
+    restart_on_ = rs;
+    if (rs && !restart_said_ && in.now - restart_from_ >= kUiStartHeldNs) {
+        restart_said_ = true;
+        fprintf(stderr, "funeos: ui rt restart held %lld ms\n", (long long)((in.now - restart_from_) / 1000000));
+    }
     if (!term_)
         return;
     int64_t age = in.now - term_from_;
@@ -516,6 +530,24 @@ void UiRt::terms(const UiRtIn& in)
     if (term_said_ < 2 && age >= kUiStartHeldNs) {
         term_said_ = 2;
         fprintf(stderr, "funeos: ui rt start held %lld ms, %s\n", (long long)(age / 1000000), ph);
+    }
+}
+
+void UiRt::restores(const UiRtIn& in)
+{
+    if (restore_ == 0 && in.restore) {
+        restore_ = 1;
+        restore_from_ = in.now;
+    }
+    if (restore_ != 1)
+        return;
+    int64_t ms = (in.now - restore_from_) / 1000000;
+    if (!in.restore) {
+        restore_ = 2;
+        log_info("funeos: ui rt restore %lld ms\n", (long long)ms);
+    } else if (in.now - restore_from_ >= kUiRestoreNs) {
+        restore_ = 2;
+        fprintf(stderr, "funeos: ui rt restore held %lld ms\n", (long long)ms);
     }
 }
 
@@ -581,7 +613,9 @@ int UiRt::hold(const UiRtIn& in, char* b, size_t n) const
                     : in.live       ? "live"
                     : in.a2dp       ? "a2dp"
                     : !in.output_rt ? "output"
+                    : restore_ == 1 ? "restore"
                     : term_         ? "start"
+                    : in.restart    ? "restart"
                                     : nullptr;
     if (w) {
         snprintf(b, n, "%s", w);
@@ -633,6 +667,7 @@ void UiRt::decide(const UiRtIn& in)
     if (!in.started)
         return;
     terms(in);
+    restores(in);
     spans(in);
     account(in);
     char why[64];

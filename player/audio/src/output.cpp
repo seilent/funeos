@@ -370,6 +370,9 @@ void Engine::output_loop()
     uint32_t hist_head = 0;
     uint32_t hist_count = 0;
     uint64_t stat_frames = 0;
+    uint32_t rs_req = 0, rs_done = 0, rs_xr = 0;
+    uint64_t rs_hw = UINT64_MAX;
+    bool rs_wait = false, rs_due = false, pcm_run = false;
 
     bool live = false, live_wait = false, live_paced = false, cap_logged = false, live_start = false, ramp_in = false;
     uint32_t live_tok = 0, tok_gen = 0, tok_val = 0, live_planned = 0;
@@ -447,6 +450,38 @@ void Engine::output_loop()
     int64_t lp_step_boot = 0, lp_ref_mono = 0, lp_wake_mono = 0, lp_off = 0, lp_wlog_off = 0, lp_wlog_mono = 0;
     uint64_t lp_step_hw = 0, lp_last_hw = 0, lp_wlog_hw = 0, lp_cool_us = 0;
     int xf_seen = 0, wd_seen = kWidthOff, tb_seen = 0;
+
+    auto rs_store = [&]() { out_rs_.store(rs_req << 16 | rs_done, std::memory_order_release); };
+    auto rs_begin = [&](bool due) {
+        rs_req = (rs_req + 1) & 0xffff;
+        rs_wait = true;
+        rs_due = due;
+        rs_hw = UINT64_MAX;
+        pcm_run = false;
+        rs_store();
+    };
+    auto rs_settle = [&]() {
+        rs_wait = false;
+        rs_due = false;
+        if (rs_done != rs_req) {
+            rs_done = rs_req;
+            rs_store();
+        }
+    };
+    auto rs_stop = [&]() {
+        pcm_run = false;
+        rs_settle();
+    };
+    auto rs_seen = [&](uint64_t hw) {
+        if (!rs_wait)
+            return;
+        if (rs_hw == UINT64_MAX) {
+            rs_hw = hw;
+        } else if (hw > rs_hw) {
+            pcm_run = true;
+            rs_settle();
+        }
+    };
 
     auto publish_pos = [&](uint64_t v, int64_t t = 0, uint32_t cap = 0, uint32_t rate = 0) {
         uint32_t s = pos_seq_.load(std::memory_order_relaxed);
@@ -990,6 +1025,7 @@ void Engine::output_loop()
         if (lng)
             lp_track(hw);
         advance_to(lng ? lp_est() : hw);
+        rs_seen(hw);
         if (ts.tv_sec || ts.tv_nsec) {
             int64_t wn = Engine::clock_ns(fd::board::kLpaSleep ? CLOCK_BOOTTIME : CLOCK_MONOTONIC);
             timespec wall{time_t(wn / 1000000000), long(wn % 1000000000)};
@@ -1109,6 +1145,8 @@ void Engine::output_loop()
     };
 
     auto send = [&](uint8_t* p, uint32_t frames) -> uint32_t {
+        if (!pcm_run && !rs_wait)
+            rs_begin(false);
         if (dop)
             dop_mark(p, frames, info.format, info.channels, sent);
         if (tapping)
@@ -1209,6 +1247,10 @@ void Engine::output_loop()
         if (!fade_at && !lng)
             apply_volume();
         frames = send(outbuf_, frames);
+        if (uint32_t xr = sink_->xruns(); xr != rs_xr) {
+            rs_xr = xr;
+            rs_begin(false);
+        }
         if (reopen_from) {
             timed(EngineEvent::Reopened, reopen_from, mono_ns());
             reopen_from = 0;
@@ -1278,6 +1320,7 @@ void Engine::output_loop()
     };
 
     auto dac_open = [&](const PcmFormat& f, SinkInfo& si, const SinkRequest& req = SinkRequest{}) {
+        rs_begin(true);
         mix_sync(MixMute, 1);
         dop = (f.pad & kDopFlag) != 0;
         sent = 0;
@@ -1289,6 +1332,7 @@ void Engine::output_loop()
             return false;
         if (!sink_->open(f, si, req))
             return false;
+        rs_xr = sink_->xruns();
         bool on_dac = sink_->dac();
         if (dac_route_.exchange(on_dac) != on_dac)
             dec_w_.wake(WakeCmd);
@@ -1325,7 +1369,7 @@ void Engine::output_loop()
     };
 
     auto lp_open = [&](const PcmFormat& f, SinkInfo& si, bool& lw) {
-        const SinkRequest plain{req_period_, req_count_};
+        SinkRequest plain{req_period_, req_count_};
         bool ok = lw && dac_open(f, si, lpa_geometry(f.rate));
         if (!ok && lw) {
             fail_epoch = short_epoch = long_epoch_.load();
@@ -1348,6 +1392,7 @@ void Engine::output_loop()
         mix_sync(MixMute, 1);
         close_stat();
         sink_->close();
+        rs_stop();
         open = false;
         lng = false;
         if constexpr (fd::board::kLpaSleep)
@@ -1516,6 +1561,9 @@ void Engine::output_loop()
         bool lw = !lv && lp_allowed(r->fmt);
         bool ok = lv ? live_open(r->fmt, si, r->gen, 0) : lp_open(r->fmt, si, lw);
         if (!ok) {
+            if (rs_wait)
+                fprintf(stderr, "funeos: output: open failed, pcm restart %u settled\n", rs_req);
+            rs_stop();
             reopen_from = 0;
             EngineEvent ev;
             ev.type = EngineEvent::OpenFailed;
@@ -1598,10 +1646,12 @@ void Engine::output_loop()
         if (have)
             publish_pos(frame);
         fill = 0;
-        if (keep_open)
+        if (keep_open) {
+            rs_begin(true);
             sink_->flush();
-        else
+        } else {
             dac_shut();
+        }
         forget_stream();
         if (keep_open)
             arm_fade();
@@ -1664,6 +1714,7 @@ void Engine::output_loop()
         stat_frames -= std::min<uint64_t>(stat_frames, replay);
         close_stat();
         sink_->close();
+        rs_stop();
         open = false;
         lp_publish();
         advance_to(written);
@@ -1734,10 +1785,14 @@ void Engine::output_loop()
         if (ok && (si.format != info.format || si.channels != info.channels)) {
             mix_sync(MixMute, 1);
             sink_->close();
+            rs_stop();
             forget_stream();
             return;
         }
         if (!ok) {
+            if (rs_wait)
+                fprintf(stderr, "funeos: output: open failed, pcm restart %u settled\n", rs_req);
+            rs_stop();
             EngineEvent ev;
             ev.type = EngineEvent::OpenFailed;
             ev.fmt = fmt;
@@ -1783,6 +1838,10 @@ void Engine::output_loop()
                 return;
             }
             if (open) {
+                if (c.value)
+                    rs_begin(true);
+                else
+                    rs_stop();
                 fade_out();
                 sink_->flush();
             }
@@ -1822,6 +1881,7 @@ void Engine::output_loop()
                     if (pos > hw && written - hw <= hist_count) {
                         if (dop)
                             fade_out();
+                        rs_begin(true);
                         sink_->flush();
                         cut_history(uint32_t(written - pos));
                         written = hw;
@@ -1835,6 +1895,7 @@ void Engine::output_loop()
                         rewrite(uint32_t(pos - hw));
                     } else if (pos > hw) {
                         fade_out();
+                        rs_begin(true);
                         sink_->flush();
                         for (uint32_t j = 0; j < i; j++)
                             bounds[j].pos = bounds[j].pos > written ? bounds[j].pos - written : 0;
@@ -2180,6 +2241,8 @@ void Engine::output_loop()
             }
             int64_t t0 = open ? mono_ns() : 0;
             sink_open_ = open;
+            if (rs_wait && !rs_due)
+                rs_settle();
             if (open)
                 sink_->waiting(Wait::Starve);
             out_w_.wait(WakeCmd | WakeData, open ? backstop(period_ns()) : second_backstop(), open ? 1000 : 5000,

@@ -25,6 +25,7 @@ constexpr int64_t kUiTripHoldNs = 1000000000;
 constexpr uint64_t kUiTripPasses = 3;
 constexpr int64_t kUiStartOpenNs = 1000000000;
 constexpr int64_t kUiStartHeldNs = 5000000000;
+constexpr int64_t kUiRestoreNs = 10000000000;
 constexpr int64_t kUiRtLineNs = 10000000000;
 constexpr int64_t kUiSpinNs = 300000000;
 constexpr int kUiTimerTag = 0x55495254;
@@ -69,6 +70,7 @@ struct UiRtOpen {
 struct UiRtIn {
     int64_t now = 0;
     bool started = false, screen = false, output_rt = true, live = false, a2dp = false, floor = false;
+    bool restart = false, restore = false;
     uint8_t start = 0;
     uint32_t building = 0, starts = 0, ring_ms = 0;
     int32_t full_ms = -1;
@@ -119,6 +121,7 @@ private:
     void off(const char* what, int err);
     void take(int64_t now);
     void terms(const UiRtIn& in);
+    void restores(const UiRtIn& in);
     void spans(const UiRtIn& in);
     void account(const UiRtIn& in);
     void fold();
@@ -136,7 +139,7 @@ private:
     bool fifo_ = false, in_fifo_ = false, ui_up_ = false, present_up_ = false, need_sleep_ = false, spin_ = false;
     int tid_ = 0;
     volatile sig_atomic_t flag_ = 0, stuck_ = 0;
-    std::atomic<uint32_t> trips_{0}, softs_{0}, fails_{0};
+    std::atomic<uint32_t> trips_{0}, softs_{0}, fails_{0}, drop_us_{0};
     std::atomic<int> fail_err_{0};
     std::atomic<bool> marked_{false};
     uint32_t trips_seen_ = 0, softs_seen_ = 0, fails_seen_ = 0;
@@ -155,6 +158,9 @@ private:
     bool term_ = false;
     int term_said_ = 0;
     int64_t term_from_ = 0, term_ms_ = -1;
+    int restore_ = 0;
+    int64_t restore_from_ = 0, restart_from_ = 0;
+    bool restart_on_ = false, restart_said_ = false;
     int32_t term_full_ = -1;
     uint32_t build_seen_ = 0, starts_seen_ = 0;
     bool floor_on_ = false;

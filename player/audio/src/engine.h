@@ -261,7 +261,7 @@ constexpr int kEqOuts = 2;
 
 enum class EngineThread : uint8_t { Output, Decode, Mixer };
 
-enum class UiGate : uint8_t { Ok, Floor, Queued, Opening };
+enum class UiGate : uint8_t { Ok, Floor, Queued, Opening, Restart };
 
 struct OutputCmd {
     enum Type : uint8_t { Drop, Volume, Pause, Resume, Reroute, FullScale, Nos, Stall, Unstall } type;
@@ -388,6 +388,8 @@ public:
     uint32_t refills() const { return refill_word_.load(std::memory_order_acquire); }
     UiGate ui_rt_ok() const;
     uint32_t ui_floor() const { return ui_floor_.load(std::memory_order_acquire); }
+    uint32_t restart_pair() const { return out_rs_.load(std::memory_order_acquire); }
+    static uint32_t start_level(const PcmFormat& f);
     uint32_t starts_pushed() const { return start_seq_; }
     int32_t start_full_ms() const;
     uint32_t ring_ms() const;
@@ -542,7 +544,8 @@ private:
     std::atomic<uint32_t> refill_word_{0};
     std::atomic<uint32_t> ui_floor_{0};
     std::atomic<uint32_t> start_done_{0};
-    std::atomic<uint32_t> start_gen_{0};
+    std::atomic<uint32_t> start_put_{0};
+    std::atomic<uint32_t> out_rs_{0};
     std::atomic<uint32_t> full_ms_{0};
     std::atomic<uint32_t> ring_bps_{0};
     uint32_t start_seq_ = 0;

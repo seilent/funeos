@@ -669,6 +669,7 @@ bool Player::restore(Resume mode)
     fa::PlayState st;
     if (cards_) {
         resume_ = mode;
+        restore_open_ = eng_ && mode != Resume::Off;
         std::vector<uint8_t> b;
         uint32_t rev = 0;
         if (eng_ && read_file(dir_ + "/state.json", b, 4096) &&
@@ -746,6 +747,7 @@ void Player::attach_card(const std::string& dir, bool adopted)
     fa::PlayState st;
     art_restore(true);
     if (card_.empty() || !eng_ || !fa::load_state(card_, st, kSpotFile)) {
+        restore_open_ = false;
         art_restore(false);
         save_state();
         return;
@@ -775,6 +777,7 @@ void Player::restore_spot(fa::PlayState st)
     first_ = false;
     st.repeat = q_.repeat();
     if (mode == Resume::Off) {
+        restore_open_ = false;
         q_.set_shuffle(st.shuffle);
         art_restore(false);
         return;
@@ -795,6 +798,7 @@ void Player::restore_spot(fa::PlayState st)
     restores_++;
     log_info("funeos: restored %u tracks at %u, %llu frames, paused, %s\n", q_.count(), q_.current_row(),
              (unsigned long long)pos, card_.c_str());
+    restore_open_ = false;
     art_restore(false);
 }
 

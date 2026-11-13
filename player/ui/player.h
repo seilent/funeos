@@ -117,6 +117,8 @@ public:
     void attach_card(const std::string& dir, bool adopted);
     void set_card_ready(bool on);
     bool card_ready() const { return !cards_ || card_ready_; }
+    bool restore_open() const { return restore_open_; }
+    void restore_close() { restore_open_ = false; }
     void start_volume(bool headphones, int power_on_pct = 0, int max_pct = 100, int gain = fa::kFullScaleHigh);
     void audio_up();
     bool restore(Resume mode = Resume::Position);
@@ -488,6 +490,7 @@ private:
     std::function<bool()> start_hold_;
     std::function<ThroughList()> through_list_;
     bool cards_ = false, card_ready_ = false, first_ = true, stashed_ = false, legacy_on_ = false;
+    bool restore_open_ = false;
     Resume resume_ = Resume::Position;
     fa::PlayState stash_, legacy_;
     int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1, idle_pos_ = 0, lost_at_ = -1;

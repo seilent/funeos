@@ -27,6 +27,7 @@ namespace fa {
 namespace {
 
 constexpr uint32_t kChunkBytes = 32 * 1024;
+constexpr uint64_t kStartMarginMs = 130;
 constexpr double kFadeMs = 30;
 constexpr long kFadeStepUs = 1000;
 constexpr int kMixPriority = 5;
@@ -416,14 +417,32 @@ UiGate Engine::ui_rt_ok() const
 {
     if (paused_.load())
         return UiGate::Ok;
-    if (int32_t(start_done_.load(std::memory_order_acquire) - start_seq_) < 0)
+    uint32_t done = start_done_.load(std::memory_order_acquire);
+    if (int32_t(done - start_seq_) < 0)
         return UiGate::Queued;
+    uint32_t put = start_put_.load(std::memory_order_acquire);
     uint32_t floor = ui_floor_.load(std::memory_order_acquire);
-    if (int32_t(play_gen_.load() - start_gen_.load(std::memory_order_relaxed)) < 0 && (floor || ring_.used_bytes()))
+    uint32_t used = ring_.used_bytes();
+    bool idle = !floor && !used;
+    if (!idle && int32_t(put - done) < 0)
         return UiGate::Opening;
-    if (floor == UINT32_MAX || (floor && ring_.used_bytes() <= floor))
+    uint32_t rs = out_rs_.load(std::memory_order_acquire);
+    if (!idle && rs >> 16 != (rs & 0xffff))
+        return UiGate::Restart;
+    if (floor == UINT32_MAX || (floor && used <= floor))
         return UiGate::Floor;
     return UiGate::Ok;
+}
+
+uint32_t Engine::start_level(const PcmFormat& f)
+{
+    uint32_t fb = frame_bytes(f);
+    if (!fb || !f.rate)
+        return UINT32_MAX;
+    uint32_t frames = kChunkBytes / fb;
+    uint64_t span = uint64_t(frames) * 1000;
+    uint32_t n = 1 + uint32_t((kStartMarginMs * f.rate + span - 1) / span);
+    return n * PcmRing::record_size(frames * fb);
 }
 
 int32_t Engine::start_full_ms() const
@@ -1149,6 +1168,7 @@ void Engine::decode_loop()
     std::string next_path;
     bool end_pending = false;
     uint32_t floor_gen = 1;
+    uint32_t put_due = 0, put_gen = 0;
     uint32_t done = 0;
     struct Hist {
         uint32_t gen, track, key;
@@ -1240,8 +1260,8 @@ void Engine::decode_loop()
         delete c.queue;
         delete c.keys;
     };
-    auto drop = [&](uint32_t lo, uint32_t hi, bool flush) {
-        OutputCmd c{OutputCmd::Drop, lo, hi, flush, 0};
+    auto drop = [&](uint32_t lo, uint32_t hi, bool flush, bool track = false) {
+        OutputCmd c{OutputCmd::Drop, lo, hi, flush, track ? 1 : 0};
         while (!dec_out_.push(c) && !quit_)
             sleep_us(1000);
         out_w_.wake(WakeCmd);
@@ -1270,6 +1290,12 @@ void Engine::decode_loop()
         ring_.commit(r);
         if (r->kind == REC_DATA)
             ring_put_ += r->frames * frame_bytes(r->fmt);
+        if (put_due && r->kind == REC_DATA && r->frames && !(r->fmt.pad & kLiveFlag) &&
+            int32_t(r->gen - put_gen) >= 0) {
+            ui_floor_.store(slow_ok ? start_level(r->fmt) : UINT32_MAX, std::memory_order_release);
+            start_put_.store(put_due, std::memory_order_release);
+            put_due = 0;
+        }
         if (void (*fn)(const RecHeader&) = record_fn_.load())
             fn(*r);
         dec_w_.worked();
@@ -1389,7 +1415,7 @@ void Engine::decode_loop()
             stream_wait([&]() { return cmd_ready() || src.ready_at(off, n) != Ready::Wait; });
         }
     }, cmd_ready);
-    auto flush_all = [&]() {
+    auto flush_all = [&](bool track = false) {
         gap_end = false;
         gap_due = false;
         refill = true;
@@ -1397,7 +1423,7 @@ void Engine::decode_loop()
         full_ms_.store(0, std::memory_order_relaxed);
         set_nice(-5);
         pace.arm(slow_ok && start_on_.load());
-        drop(0, next_gen, true);
+        drop(0, next_gen, true, track);
         unstall();
         floor_gen = next_gen;
         end_pending = false;
@@ -1965,6 +1991,7 @@ void Engine::decode_loop()
                 append(c);
                 continue;
             }
+            bool stale = false;
             if (c.type == DecodeCmd::Hold) {
                 if (!held) {
                     PlayPos p = play_pos();
@@ -2025,7 +2052,7 @@ void Engine::decode_loop()
                 stream_fails = 0;
                 take(c);
                 dec.reset();
-                flush_all();
+                flush_all(c.index < queue.size());
                 open_track(c.index, c.frame, c.rate, true);
             } else if (c.type == DecodeCmd::Edit && (pending.on || parked)) {
                 take(c);
@@ -2041,7 +2068,7 @@ void Engine::decode_loop()
                 end_pending = false;
                 if (!keep) {
                     dec.reset();
-                    flush_all();
+                    flush_all(c.index < queue.size());
                     open_track(c.index, 0, 0, true);
                     continue;
                 }
@@ -2074,6 +2101,7 @@ void Engine::decode_loop()
                     open_track(cur, 0, 0, true);
                 }
             } else if (c.type == DecodeCmd::Seek && c.gen && c.gen < floor_gen) {
+                stale = true;
             } else if (c.type == DecodeCmd::Seek) {
                 stream_fails = 0;
                 uint32_t w = written();
@@ -2091,7 +2119,7 @@ void Engine::decode_loop()
                 }
                 bool deferred = prime_after;
                 drop_tail();
-                flush_all();
+                flush_all(cur < queue.size());
                 uint64_t at = in_len(cur, in_dec(c.frame, rate));
                 bool here = dec && target && gen == target;
                 StreamSource* cs = ra->current_stream();
@@ -2116,8 +2144,13 @@ void Engine::decode_loop()
             if (c.start) {
                 if (!ui_floor_.load(std::memory_order_relaxed))
                     ui_floor_.store(UINT32_MAX, std::memory_order_release);
-                start_gen_.store(floor_gen, std::memory_order_relaxed);
                 start_done_.store(c.start, std::memory_order_release);
+                if (stale && !put_due) {
+                    start_put_.store(c.start, std::memory_order_release);
+                } else {
+                    put_due = c.start;
+                    put_gen = floor_gen;
+                }
             }
         }
         if (uint32_t h = hold_ms_.load(); h != hold_seen) {

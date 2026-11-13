@@ -9089,7 +9089,7 @@ int main(int argc, char** argv)
         boost.open("/sys/devices/system/cpu/cpufreq/policy0");
 #endif
     UiSched rt;
-    bool radios_up = false;
+    bool radios_up = false, restore_up = false;
 #ifdef FD_ALSA
     if constexpr (board::kUiRt) {
         UiRtOpen ro;
@@ -9867,6 +9867,7 @@ int main(int argc, char** argv)
                     fa::UiGate g = engine->ui_rt_ok();
                     ri.output_rt = engine->rt();
                     ri.floor = g == fa::UiGate::Floor;
+                    ri.restart = g == fa::UiGate::Restart;
                     ri.start = g == fa::UiGate::Queued ? kUiStartQueued : g == fa::UiGate::Opening ? kUiStartTaken : 0;
                     ri.starts = engine->starts_pushed();
                     ri.ring_ms = engine->ring_ms();
@@ -9877,6 +9878,13 @@ int main(int argc, char** argv)
                 ri.live = ri.live || bt_link.receiving() || uac.live() || uac.feeding() || relay.running() ||
                           (sys && sys->usb_audio());
                 ri.a2dp = bt_link.sending() || (route && route->alt());
+                if (sys && player.restore_open()) {
+                    SdState sd = sys->sd_state();
+                    ri.restore = sd == SdState::Mounted || sd == SdState::Mounting;
+                    if (restore_up && !ri.restore)
+                        player.restore_close();
+                    restore_up = ri.restore;
+                }
                 rt.decide(ri);
             }
         if (!app.animating() || app.frame_held(nms) || (app.background() && !app.mini())) {

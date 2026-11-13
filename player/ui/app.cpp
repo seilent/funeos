@@ -30566,8 +30566,18 @@ Rect App::np_show(int64_t now, Presenter& p)
     np_.ops(f, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
     backend_.direct(toast_owed_);
     struct NpHooks : FrameHooks {
+        const NowPlaying* np = nullptr;
         bool begin(const Frame& f, Presenter&) override { return !(f.flags & kFrameFull); }
+        int warm(uint16_t* out, int cap) override
+        {
+            int i = np->text_ahead();
+            if (i < 0 || cap < 1)
+                return 0;
+            out[0] = (uint16_t)(kNpText0 + i);
+            return 1;
+        }
     } h;
+    h.np = &np_;
     ShowOpts o;
     o.commit = true;
     o.extra = page_full_ ? kScreen : Rect{};

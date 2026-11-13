@@ -130,6 +130,8 @@ public:
     void step(int64_t now);
     bool at_rest(int64_t now) const;
     bool by_ops() const { return !variant_ && !lyrics_shown(); }
+    int text_ahead() const { return ahead_ ? text_slot_ ^ 1 : -1; }
+    bool np_damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const;
     Rect status_rect() const;
     void ops(Frame& f, OpsMode m, uint16_t first) const;
     bool np_layer(uint16_t id, LayerRef& r) const;
@@ -779,6 +781,18 @@ private:
     int volume_drawn_ = -1;
     std::string clock_drawn_;
     bool percent_drawn_ = false;
+    struct StatusSeen {
+        int battery = -2, wifi = -2, volume = -2, heart = -2;
+        bool bt = false, percent = false;
+        std::string clock;
+        PlayState play = PlayState::None;
+        bool operator==(const StatusSeen& o) const
+        {
+            return battery == o.battery && wifi == o.wifi && volume == o.volume && heart == o.heart && bt == o.bt &&
+                   percent == o.percent && clock == o.clock && play == o.play;
+        }
+    } status_seen_;
+    StatusSeen status_live() const;
     bool status_stale() const
     {
         return (battery_ && *battery_ != battery_drawn_) || (bt_glyph_ && *bt_glyph_ != bt_drawn_) || (wifi_glyph_ && *wifi_glyph_ != wifi_drawn_) ||
@@ -905,6 +919,27 @@ private:
         const Image* img = nullptr;
         int x = 0;
     };
+    struct RingLook {
+        fx look = 0;
+        bool focus = false, lit = false, one = false;
+        const char* name = nullptr;
+    };
+    struct RestLook {
+        fx back = 0, mark = 0, idle = 0;
+        bool mark_on = false;
+        int n = 0, size = 0;
+        RingLook ring[3];
+    };
+    RestLook rest_look(int64_t now);
+    Rect rest_damage(const RestLook& a, const RestLook& b) const;
+    void ring_states(bool* on, const char** names) const;
+    std::string shown_key() const;
+    RestLook rest_look_;
+    DamageLog rest_log_;
+    std::string slot_key_[2];
+    bool looked_ = false, ahead_ = false, glow_moved_ = false, status_fade_ = false;
+    int glow_key_ = -1, status_a_ = 256;
+    fx status_idle_ = kOne, paint_idle_ = -1;
     static constexpr int kCovers = 3;
     Cover cover_[kCovers];
     int covers_ = 0;
@@ -924,6 +959,10 @@ struct NpSrc : FrameSources {
     NowPlaying* np = nullptr;
     bool layer(uint16_t id, LayerRef& r) const override { return np && np->np_layer(id, r); }
     bool extent(uint16_t id, PaintedExt& e) const override { return np && np->np_extent(id, e); }
+    bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override
+    {
+        return np && np->np_damage(id, v0, v1, r);
+    }
     Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override
     {
         return np ? np->np_content(id, v, c, ox, oy, a) : Painted::Gone;

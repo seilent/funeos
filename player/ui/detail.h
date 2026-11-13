@@ -225,12 +225,17 @@ protected:
         fade_.track(t.on(), pane().moving(), now);
         return t.faded(fade_.at(now));
     }
+    Thumb thumb_step(int64_t now)
+    {
+        if (!twin_)
+            thumb_ = thumb(now);
+        return thumb_;
+    }
     void paint_thumb(Canvas& c, int64_t now)
     {
         if (twin_)
             return;
-        thumb_ = thumb(now);
-        draw_thumb(c, thumb_);
+        draw_thumb(c, thumb_step(now));
     }
     virtual Rect draw_press(Canvas& c, int64_t now)
     {
@@ -446,6 +451,19 @@ private:
     bool rows_up_ = false;
 };
 
+enum class AlbumRaster : uint8_t { StrokeIdle, StrokeFocused, GlyphPlay, GlyphShuffle, PressComposite, Lines, Count };
+
+struct AlbumQuads {
+    int pane_y = 0;
+    Rect rows_clip, press_clip;
+    int ring_a = 0, ring_cy = 0, ring_cx[2] = {}, focused = -1, glyph_a[2] = {};
+    int press_ring = -1, press_a = 0;
+    bool press_focused = false, rows_focus = true;
+    Rect art;
+    int art_tile = 0, lines_x = 0, lines_y = 0;
+    Rect lines_clip;
+};
+
 class AlbumPage : public DetailPage {
 public:
     AlbumPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
@@ -492,6 +510,19 @@ public:
     }
     int ring_alpha() const;
     int ring_hit(fx x, fx y) const;
+    void raster_size(AlbumRaster r, int& w, int& h);
+    bool paint_raster(AlbumRaster r, Canvas& c, Rect at, int ring = -1, bool focused = false);
+    AlbumQuads quads(int64_t now, bool hide_focus = false, bool covered = false);
+    bool paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, bool focus_shown = true);
+    int fade_rows(int64_t now, int* rows, int cap);
+    Thumb album_thumb(int64_t now) { return thumb_step(now); }
+    int rows_reach() const;
+    const Image* art_tile(bool& shown);
+    uint64_t rows_base_version() const;
+    uint64_t rows_version() const;
+    bool moving(int64_t now) const;
+    uint64_t raster_version() const;
+    uint64_t press_version(int ring, bool focused) const;
     bool on_rings() const { return rings_.on; }
     int ring() const { return rings_.ring; }
     const Press& ring_press(int i) const { return rings_.press[i]; }
@@ -544,6 +575,8 @@ private:
     void attach_rows(bool force);
     Rect ring_area() const;
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
+    int lines_top() const;
+    bool paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown);
     void fade_focus();
     Act ring_act();
     void draw_art(Canvas& c);

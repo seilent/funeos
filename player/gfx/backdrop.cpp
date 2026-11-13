@@ -77,19 +77,36 @@ void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t
         i = 1;
     }
     uint32_t w0 = (uint32_t)m.fill | (uint32_t)m.fill << 16;
-    for (; i + 1 < n; i += 2) {
+    auto word = [&](uint32_t cw, uint32_t w1, uint32_t w2) {
         uint32_t w = w0;
         if constexpr (C)
-            w = *(const PixPair*)(c + i);
+            w = cw;
         if constexpr (C && N > 0)
-            w = pair_mix(w, *(const PixPair*)(s0 + i), (uint32_t)m.a[0]);
+            w = pair_mix(w, w1, (uint32_t)m.a[0]);
         if constexpr (!C && N > 0)
-            w = under.pair(*(const PixPair*)(s0 + i));
+            w = under.pair(w1);
         if constexpr (N > 1)
-            w = pair_mix(w, *(const PixPair*)(s1 + i), (uint32_t)m.a[1]);
+            w = pair_mix(w, w2, (uint32_t)m.a[1]);
         if constexpr (K)
             w = dim.pair(w);
-        *(volatile PixPair*)(d + i) = w;
+        return w;
+    };
+    uint32_t lc = 0, l1 = 0, l2 = 0, lw = word(0, 0, 0);
+    for (; i + 1 < n; i += 2) {
+        uint32_t cw = 0, w1 = 0, w2 = 0;
+        if constexpr (C)
+            cw = *(const PixPair*)(c + i);
+        if constexpr (N > 0)
+            w1 = *(const PixPair*)(s0 + i);
+        if constexpr (N > 1)
+            w2 = *(const PixPair*)(s1 + i);
+        if (cw != lc || w1 != l1 || w2 != l2) {
+            lc = cw;
+            l1 = w1;
+            l2 = w2;
+            lw = word(cw, w1, w2);
+        }
+        *(volatile PixPair*)(d + i) = lw;
     }
     if (i < n)
         h[i] = one(i);

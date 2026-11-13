@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "../core/prof.h"
 #include "../lib/section.h"
 #include "../lib/util.h"
 #include "accent.h"
@@ -1219,6 +1220,7 @@ const Image* AlbumPage::art_tile(bool& shown)
 
 void AlbumPage::draw_art(Canvas& c)
 {
+    prof::Scope ps(prof::AlbArt);
     int side = art_side_px(), ax = std_px(tok::albumArtX), ay = px64(art_top());
     art_drawn_ = side;
     art_top_drawn_ = ay;
@@ -1598,13 +1600,17 @@ DetailPage::Act AlbumPage::ring_act()
 
 void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
-    if (!bare_ && !draw_album_header(c, fonts_, kAlbum.header_right))
-        retry_ = true;
+    {
+        prof::Scope ps(prof::AlbHeader);
+        if (!bare_ && !draw_album_header(c, fonts_))
+            retry_ = true;
+    }
     draw_header(c);
     draw_art(c);
     int n = rows_.count();
     if (n == 0)
         return;
+    prof::Scope ps(prof::AlbRows);
     Rect keep = c.clip();
     c.set_clip(Rect{px(kAlbum.rows_x), px64(rows_top()), kPortraitW, px(content_bottom())}.intersect(keep));
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
@@ -1620,7 +1626,10 @@ void AlbumPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool 
 {
     retry_ = false;
     c.set_clip(kScreen);
-    c.ground(kScreen, tok::color_bg);
+    {
+        prof::Scope ps(prof::AlbGround);
+        c.ground(kScreen, tok::color_bg);
+    }
     bare_ = bare;
     draw_content(c, now, hide_focus, covered);
     bare_ = false;

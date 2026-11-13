@@ -11202,6 +11202,7 @@ int main(int argc, char** argv)
             if (pf) {
                 prof::Frame f;
                 prof::frame_end_at(b, f);
+                f.ui_rt = rt.fifo() ? 1 : 0;
                 st.vm.read(f, fonts.busy_us(), fonts.boosts(), fonts.nice());
                 clockid_t thr_ck[Stats::Waits::kThreads] = {};
                 bool thr_up[Stats::Waits::kThreads] = {};
@@ -11220,6 +11221,12 @@ int main(int argc, char** argv)
                     st.all.push(ph, p.posted_seq(), f);
                 fonts.set_trace(log_info_on());
                 Fonts::Jobs fj = fonts.take_jobs();
+                Fonts::Rasters fr = fonts.take_rasters();
+                if (fr.n || fr.dropped)
+                    log_info("funeos: ui rasters %s %u: %u, %u us, evicted %u, never %u, unknown %u, dropped %u; top "
+                             "px %d face %d gid %d %u us\n",
+                             ph.c_str(), p.posted_seq(), fr.n, fr.us, fr.evicted, fr.never, fr.unknown, fr.dropped,
+                             fr.top_px, fr.top_face, fr.top_gid, fr.top_us);
                 uint32_t bd[App::kBandKinds] = {};
                 app.take_band_defers(bd);
                 bool slow = f.work_ns + f.ev_ns > kPanelNs;

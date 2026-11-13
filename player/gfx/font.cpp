@@ -945,8 +945,11 @@ Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any)
         return &at->second;
     size_t cost = g.rot.size() + 64;
     if (!any && c.bytes + cost > c.cap) {
-        if (c.dry_cost && cost >= c.dry_cost && c.dry_mark == mark_ && c.dry_rev == c.rev)
+        if (c.dry_cost && cost >= c.dry_cost && c.dry_mark == mark_ && c.dry_rev == c.rev) {
+            if (trace_.load(std::memory_order_relaxed))
+                ui_rasters_.dropped++;
             return nullptr;
+        }
         size_t free = c.cap > c.bytes ? c.cap - c.bytes : 0;
         drop_.clear();
         for (auto it = c.lru.end(); free < cost && it != c.lru.begin();) {
@@ -962,9 +965,12 @@ Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any)
             c.dry_mark = mark_;
             c.dry_rev = c.rev;
             c.dry_cost = cost;
+            if (trace_.load(std::memory_order_relaxed))
+                ui_rasters_.dropped++;
             return nullptr;
         }
         for (auto it : drop_) {
+            gone(*it);
             auto old = c.map.find(*it);
             c.bytes -= old->second.rot.size() + 64;
             c.map.erase(old);
@@ -973,6 +979,7 @@ Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any)
         }
     }
     while (c.bytes + cost > c.cap && !c.lru.empty()) {
+        gone(c.lru.back());
         auto old = c.map.find(c.lru.back());
         c.bytes -= old->second.rot.size() + 64;
         c.map.erase(old);
@@ -987,12 +994,56 @@ Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any)
     return &c.map.emplace(key, std::move(g)).first->second;
 }
 
+void Fonts::set_trace(bool on)
+{
+    if (!on && trace_.load(std::memory_order_relaxed)) {
+        std::vector<uint64_t>().swap(gone_);
+        gone_n_ = 0;
+        ui_rasters_ = Rasters{};
+    }
+    trace_.store(on, std::memory_order_relaxed);
+}
+
+void Fonts::gone(uint64_t key)
+{
+    if (!trace_.load(std::memory_order_relaxed))
+        return;
+    if (gone_.size() < kGoneRing)
+        gone_.push_back(key);
+    else
+        gone_[gone_n_ % kGoneRing] = key;
+    gone_n_++;
+}
+
+Fonts::Rasters Fonts::take_rasters()
+{
+    Rasters r = ui_rasters_;
+    ui_rasters_ = Rasters{};
+    return r;
+}
+
 Fonts::Glyph* Fonts::raster(Cache& c, uint64_t key, int fi, int px, int gid, float factor)
 {
     rasters_++;
     if (fi >= kPrimFaces)
         fallback_rasters_++;
-    return insert(c, key, make(fi, px, gid, factor), true);
+    if (!trace_.load(std::memory_order_relaxed) || std::this_thread::get_id() != ui_id_)
+        return insert(c, key, make(fi, px, gid, factor), true);
+    Rasters& r = ui_rasters_;
+    bool was = std::find(gone_.begin(), gone_.end(), key) != gone_.end();
+    int64_t t0 = mono_us();
+    Glyph* g = insert(c, key, make(fi, px, gid, factor), true);
+    uint32_t us = (uint32_t)(mono_us() - t0);
+    r.n++;
+    r.us += us;
+    (was ? r.evicted : gone_n_ > kGoneRing ? r.unknown : r.never)++;
+    if (px > r.top_px) {
+        r.top_px = px;
+        r.top_face = fi;
+        r.top_gid = gid;
+        r.top_us = us;
+    }
+    return g;
 }
 
 Fonts::Glyph* Fonts::claim(Cache& c, uint64_t key, int fi, int px, int gid, float factor, bool* busy, bool mark)

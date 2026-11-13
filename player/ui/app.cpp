@@ -1508,7 +1508,7 @@ bool App::pan_layers(bool front, int64_t now)
         prep_drop();
     if (board::kSaverGroundCut && saver_.visible(now) && !saver_.shown()) {
         land_saver(-1);
-        full_redraw();
+        full_redraw("pan_layers");
     }
     if (!qp_back())
         return false;
@@ -3234,7 +3234,7 @@ void App::gpu_cpu_tick()
     lock_sheet_ = lock_under_ = true;
     saver_.invalidate();
     lock_.invalidate();
-    full_redraw();
+    full_redraw("gpu_cpu_tick");
 }
 
 #ifdef FD_BOARD_A105
@@ -5194,7 +5194,7 @@ bool App::svc_cover_of(uint32_t track, std::string& id, std::string& ref) const
 void App::svc_art_ready(const std::string& id, const std::string& ref)
 {
     if (np_.shown_service() == id && np_.shown_art() == ref)
-        np_.invalidate();
+        np_.invalidate("svc_art_ready");
     if (qp_.shows_art(id, ref))
         qp_dirty();
     for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
@@ -5399,7 +5399,7 @@ void App::svc_phone_take(int64_t now)
         close_row_sheet(true, now);
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
-        full_redraw();
+        full_redraw("svc_phone_take");
     }
     hide_saver(now, Hide::Land);
     if (swap)
@@ -5998,7 +5998,7 @@ void App::svc_sheet_pick(int i, int64_t now)
                         verb == "remove all")) {
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
-        full_redraw();
+        full_redraw("svc_sheet_pick");
         if (verb == "clear data") {
             stream_target_ = v->id;
             svc_name_ask(DialogKind::SvcClear, "clear data?", v->name, "clear data", "keep data", now);
@@ -6873,7 +6873,7 @@ void App::settle_phase()
     if (phase_ == Phase::Np)
         np_.touched(now_);
     motion_end(now_);
-    full_redraw();
+    full_redraw("settle_phase");
 }
 
 void App::stack_root(PageId id)
@@ -7502,14 +7502,14 @@ void App::shot_plain_middle()
     Scroll& s = np_.plain_scroll();
     pos64 p = sz().npAlbumPitch;
     s.set(s.limit() / 2 / p * p);
-    np_.invalidate();
+    np_.invalidate("shot_plain_middle");
 }
 
 void App::shot_plain_end()
 {
     Scroll& s = np_.plain_scroll();
     s.set(s.limit());
-    np_.invalidate();
+    np_.invalidate("shot_plain_end");
 }
 #endif
 
@@ -7624,7 +7624,7 @@ bool App::lyrics_toggle_key(int64_t now, bool hold)
     if (over_ == Over::Volume) {
         vol_.dismiss();
         over_ = Over::None;
-        full_redraw();
+        full_redraw("lyrics_toggle_key");
     }
     uint32_t hand = lyr_hand_track_;
     bool want = !prefs().lyrics_mode, toast = false;
@@ -7682,7 +7682,7 @@ void App::land_np_fade()
 {
     if (var_at_ >= 0) {
         np_.set_dim(np_.lyrics_shown(), 0);
-        full_redraw();
+        full_redraw("land_np_fade");
     }
     end_np_fade();
 }
@@ -7708,7 +7708,7 @@ void App::undo_lyrics()
         np_.set_dim(np_.lyrics_shown(), 0);
         end_np_fade();
     }
-    full_redraw();
+    full_redraw("undo_lyrics");
 }
 
 int64_t App::saver_line_due() const
@@ -8272,7 +8272,7 @@ void App::enter_power_off(bool update, int64_t now)
     land_saver();
     cancel_touch();
     po_ = true;
-    full_redraw();
+    full_redraw("enter_power_off");
 }
 
 void App::leave_power_off()
@@ -8280,7 +8280,7 @@ void App::leave_power_off()
     po_ = false;
     if (over_ == Over::Volume)
         over_ = Over::None;
-    full_redraw();
+    full_redraw("leave_power_off");
     po_queue_.insert(po_queue_.end(), po_held_.begin(), po_held_.end());
     po_held_.clear();
 }
@@ -8427,7 +8427,7 @@ void App::dialog_accept(int64_t now)
     discard_slot_ = -1;
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
-    full_redraw();
+    full_redraw("dialog_accept");
     if (dialog_ == DialogKind::Keep) {
         keep_pick_ = item == "close player" ? 1 : item == "keep in background" ? 2 : 3;
         return;
@@ -9271,7 +9271,7 @@ void App::wake_land()
     wake_.t0 = -1;
     np_src_ = 0;
     wake_ground_end(now_);
-    full_redraw();
+    full_redraw("wake_land");
 }
 
 void App::wake_ground_end(int64_t now)
@@ -9330,7 +9330,7 @@ bool App::exit_input(const Event& e)
     if (!saver_.shown() && saver_.moving(now_) && e.src == Src::Board && e.kind != Ev::TouchMove &&
         e.kind != Ev::TouchUp && !press_end(e.kind) && e.pressed() > saver_.hide_at()) {
         land_saver();
-        full_redraw();
+        full_redraw("exit_input");
     }
     Saver::Stage s = wake_.stage;
     bool held = s == Saver::Stage::In || s == Saver::Stage::Hold || s == Saver::Stage::Out;
@@ -10105,7 +10105,7 @@ void App::hide_saver(int64_t now, Hide h)
         snapshot_page(now, false, false, false);
     if (h == Hide::Land) {
         np_src_ = 0;
-        full_redraw();
+        full_redraw("hide_saver");
     }
     fonts_.begin_frame(kGlyphCap);
 }
@@ -10782,7 +10782,7 @@ bool App::saver_event(const Event& e, int64_t now)
     if (saver_.shown() && over_ == Over::Volume && e.kind == Ev::TouchDown) {
         vol_.dismiss();
         over_ = Over::None;
-        full_redraw();
+        full_redraw("saver_event");
     }
     if (!saver_.shown() || over_ != Over::None)
         return false;
@@ -10922,7 +10922,7 @@ void App::draw_saver(int64_t now, Presenter& p)
         backend_.direct(kScreen);
         if (!saver_.shown() && !saver_.moving(now)) {
             saver_.release();
-            full_redraw();
+            full_redraw("draw_saver");
         }
         return;
     }
@@ -10978,7 +10978,7 @@ void App::lock_end()
     lock_.rest();
     menu_stale_ = peek_stale_ = staled("lock_end");
     saver_cover_drop();
-    full_redraw();
+    full_redraw("lock_end");
 }
 
 void App::lock_text()
@@ -11078,7 +11078,7 @@ void App::lock_drop(int64_t now)
     }
     over_ = Over::None;
     over_moving_ = over_closing_ = rise_tag_ = false;
-    full_redraw();
+    full_redraw("lock_drop");
     motion_end(now);
 }
 
@@ -11466,7 +11466,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
         turn_bump(TurnSite::Accent);
         menu_stale_ = pan_stale_ = staled("apply_prefs");
         qp_dirty();
-        full_redraw();
+        full_redraw("apply_prefs");
     }
     nav_.set_order(p.nav_order);
     np_.set_nav(p.nav_bar);
@@ -11475,7 +11475,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     if (nav_bottom() != content_bottom())
         nav_layout();
     if (p.nav_order != nav_order || p.nav_button != nav_button)
-        full_redraw();
+        full_redraw("apply_prefs_2");
 }
 
 void App::pick_to(bool on, int64_t now)
@@ -12271,7 +12271,7 @@ void App::close_value_sheet(bool revert, bool instant, int64_t now)
             lift_->drop(now, 0, Curve::EaseIn);
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
-        full_redraw();
+        full_redraw("close_value_sheet");
     } else {
         close_overlay(now);
     }
@@ -12546,7 +12546,7 @@ void App::close_row_sheet(bool instant, int64_t now)
     if (instant) {
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
-        full_redraw();
+        full_redraw("close_row_sheet");
     } else {
         close_overlay(now);
     }
@@ -13122,7 +13122,7 @@ void App::rescan_tick(int64_t now)
             stack_remove(PageId::Rescan);
             if (shown) {
                 settings_.set_info(settings_info(), now);
-                full_redraw();
+                full_redraw("rescan_tick");
                 if (over_ != Over::None) {
                     snapshot_page(now, over_ == Over::Dialog || over_ == Over::Guard,
                                   over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard ||
@@ -14231,7 +14231,7 @@ void App::seek_tick(int64_t now)
             to = std::max(from, std::min(dur - ms(tok::seekEndMarginMs), to));
         if (to != from) {
             player_->seek_ms(to);
-            np_.invalidate();
+            np_.invalidate("seek_tick");
         }
         seek_pos_ = to;
         seek_next_ += ms(tok::seekTickMs);
@@ -14570,7 +14570,7 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
             kbd_.close();
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
-            full_redraw();
+            full_redraw("keyboard_act");
             if (wifi_page_.typed(target, text) == WifiPage::Act::Security)
                 open_wifi_security(now);
             return;
@@ -14898,7 +14898,7 @@ void App::accept_menu(int64_t now)
     if (sheet_push(i, to, idx)) {
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
-        full_redraw();
+        full_redraw("accept_menu");
         if (!press_take(to, (int)idx))
             sheet_open(to, idx, now);
         if (ListView* v = to == PageId::List && (top() == PageId::Playlists || hub_page(top())) ? list_view(top())
@@ -14940,7 +14940,7 @@ void App::accept_menu(int64_t now)
         if (sheet_.wifi && (verb == "open" || verb == "password")) {
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
-            full_redraw();
+            full_redraw("accept_menu_2");
             if (wifi_page_.security(verb == "open") == WifiPage::Act::Keyboard)
                 open_keyboard(wifi_page_.keyboard(), now);
             return;
@@ -14948,7 +14948,7 @@ void App::accept_menu(int64_t now)
         if (sheet_.eq && verb == "type value") {
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
-            full_redraw();
+            full_redraw("accept_menu_3");
             open_eq_value(now);
             return;
         }
@@ -14959,7 +14959,7 @@ void App::accept_menu(int64_t now)
         if (verb == "go to album" || verb == "delete") {
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
-            full_redraw();
+            full_redraw("accept_menu_4");
             if (verb == "delete") {
                 delete_card_ = sys_ ? sys_->card_id() : "";
                 delete_gen_ = lib_gen_;
@@ -14985,7 +14985,7 @@ void App::accept_menu(int64_t now)
         if (sheet_.apps && (verb == "clear data" || verb == "remove app")) {
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
-            full_redraw();
+            full_redraw("accept_menu_5");
             if (verb == "clear data") {
                 apps_ask("clear data?", {sheet_.title}, "clear data", "keep data", DialogKind::AppClear, false, now);
                 return;
@@ -15007,7 +15007,7 @@ void App::accept_menu(int64_t now)
         if (sheet_.stream && verb == "clear data") {
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
-            full_redraw();
+            full_redraw("accept_menu_6");
             svc_name_ask(DialogKind::SvcClear, "clear data?", sheet_.title, "clear data", "keep data", now);
             return;
         }
@@ -15017,7 +15017,7 @@ void App::accept_menu(int64_t now)
             int64_t a0 = prof::mono_ns();
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
-            full_redraw();
+            full_redraw("accept_menu_7");
             if (verb == "delete playlist")
                 open_dialog(DialogKind::Delete, "delete playlist?", {"delete playlist", "keep playlist"}, 1, now);
             if (plays) {
@@ -15063,7 +15063,7 @@ void App::open_search(int64_t now)
         jump_.stop_scroll();
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
-        full_redraw();
+        full_redraw("open_search");
     }
     if (phase_ != Phase::Page || (!hub_page(top()) && top() != PageId::AlbumCol) || over_ != Over::None)
         return;
@@ -15713,7 +15713,7 @@ void App::vol_touch(const Event& e, int64_t now)
         }
         vol_.dismiss();
         over_ = Over::None;
-        full_redraw();
+        full_redraw("vol_touch");
         event(e, now);
         break;
     case VolumeHud::Act::Plus:
@@ -15803,7 +15803,7 @@ void App::transport(const Event& e, int64_t now)
     else
         player_->next();
     poll_player(now);
-    np_.invalidate();
+    np_.invalidate("transport");
     if (over_ == Over::Volume) {
         std::string artist, title;
         track_text(artist, title);
@@ -16169,7 +16169,7 @@ void App::overlay_drop(int64_t now)
         hub_at(top()).jump(pick, now);
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
-    full_redraw();
+    full_redraw("overlay_drop");
 }
 
 void App::adjust_check(int64_t now)
@@ -16372,7 +16372,7 @@ void App::adjust_sheet(int64_t now)
     adj_hud_.drop();
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
-    full_redraw();
+    full_redraw("adjust_sheet");
     if (!rows_open())
         return;
     int f = menu_.focus();
@@ -16428,7 +16428,7 @@ void App::adjust_close(bool revert, int64_t now)
     }
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
-    full_redraw();
+    full_redraw("adjust_close");
 }
 
 void App::adjust_tick(int64_t now)
@@ -16532,7 +16532,7 @@ void App::adjust_typed(int side, int64_t now)
     }
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
-    full_redraw();
+    full_redraw("adjust_typed");
     if (k == Adj::Eq) {
         EqPane* q = eq_pane();
         int i = q ? q->list().focus_row() : -1;
@@ -16650,7 +16650,7 @@ void App::close_guard(int64_t now, bool motion)
     }
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
-    full_redraw();
+    full_redraw("close_guard");
 }
 
 void App::guard_leave(PageId mode, GuardGo go, int64_t now)
@@ -16865,7 +16865,7 @@ void App::mode_leave(int64_t now)
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
     hide_saver(now, Hide::Land);
-    full_redraw();
+    full_redraw("mode_leave");
     pop_page(now);
 }
 
@@ -17693,7 +17693,7 @@ bool App::nav_event(Event& e, int64_t now)
         if (over_ == Over::Volume) {
             vol_.dismiss();
             over_ = Over::None;
-            full_redraw();
+            full_redraw("nav_event");
         }
         np_back(now);
         return true;
@@ -17719,7 +17719,7 @@ bool App::nav_event(Event& e, int64_t now)
         else
             pull_.dismiss();
         over_ = Over::None;
-        full_redraw();
+        full_redraw("nav_event_2");
     }
     switch (e.kind) {
     case Ev::Prev:
@@ -17785,7 +17785,7 @@ void App::handle(Event e, int64_t now)
         adj_ = Adj::None;
         adj_hud_.drop();
         over_ = Over::None;
-        full_redraw();
+        full_redraw("handle");
     }
     bool nav_key = board::kHasNav && e.src == Src::Board;
     if (over_ == Over::PullDown && pull_.closing() &&
@@ -18825,7 +18825,7 @@ void App::fonts_ready()
     if (over_ != Over::None)
         over_dirty_ = true;
     vol_owed_ = vol_owed_ || over_ != Over::Volume;
-    full_redraw();
+    full_redraw("fonts_ready");
 }
 
 void App::set_background(bool on, int64_t now)
@@ -18846,7 +18846,7 @@ void App::set_background(bool on, int64_t now)
     over_dirty_ = over_dirty_ || over_ != Over::None;
     saver_.invalidate();
     lock_.invalidate();
-    full_redraw();
+    full_redraw("set_background");
 }
 
 void App::host_drop(int64_t now)
@@ -18893,9 +18893,7 @@ void App::set_mini(bool on, int64_t now)
     mini_glow_.clear();
     if (over_ == Over::Volume || on)
         host_drop(now);
-    full_redraw();
-    if (on && toast_.placed() && !toast_.bottom())
-        toast_.hide();
+    full_redraw("set_mini");
     if (on)
         open_volume(now);
 }
@@ -18932,14 +18930,14 @@ void App::mini_caption(const Surface& dst, int64_t now)
     fonts_.draw(c, es, "close", x64, base, kWhite, a);
 }
 
-void App::full_redraw()
+void App::full_redraw(const char* site)
 {
     backend_.full_redraw();
     full_gen_++;
     full_ = page_full_ = front_dirty_ = true;
     hub_.invalidate();
     search_hub_.invalidate();
-    np_.invalidate();
+    np_.invalidate(site, true);
     artist_.invalidate();
     album_.invalidate();
     albcol_.invalidate();
@@ -19069,7 +19067,7 @@ void App::wifi_model(const WifiModel& m, int64_t now)
     if (g != wifi_glyph_) {
         wifi_glyph_ = g;
         turn_bump(TurnSite::Wifi);
-        np_.invalidate();
+        np_.invalidate("wifi_model");
         album_.invalidate();
     }
     if (m.saved_count != was)
@@ -19273,7 +19271,7 @@ void App::tick_at(int64_t now)
     int st = play_state();
     if (st != play_state_) {
         play_state_ = st;
-        np_.invalidate();
+        np_.invalidate("tick_at");
         album_.invalidate();
     }
     if (over_ == Over::Volume && player_ && vol_.playing() != (phone_track_ ? phone_view_.playing() : player_->playing()))
@@ -21596,7 +21594,7 @@ void App::drop_pulldown()
 {
     pull_.dismiss();
     over_ = Over::None;
-    full_redraw();
+    full_redraw("drop_pulldown");
 }
 
 void App::pd_np(int64_t now)
@@ -21848,7 +21846,7 @@ void App::wake(int64_t now)
     for (BusyBand* b : {&mount_band_, &rescan_band_})
         if (b->t0 >= 0)
             b->t0 += now - off_at_;
-    full_redraw();
+    full_redraw("wake");
     if (lock_armed_ && lock_on() && !storage_)
         lock_show(now);
     if (over_ != Over::None) {
@@ -23280,7 +23278,7 @@ void App::gpu_lost()
     np_snap_ok_ = false;
 #endif
     backend_.lost();
-    full_redraw();
+    full_redraw("gpu_lost");
 }
 
 fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now, FrameHooks& h, ShowOpts o)
@@ -31669,7 +31667,7 @@ void App::adjust_ops(int64_t now, Presenter& p)
         adj_ = Adj::None;
         adj_hud_.drop();
         over_ = Over::None;
-        full_redraw();
+        full_redraw("adjust_ops");
         frame_at(now, p);
         return;
     }
@@ -31704,7 +31702,7 @@ void App::vol_ops(int64_t now, Presenter& p)
         mini_hide_ = mini_hide_ || mini_;
         vol_.release();
         over_ = Over::None;
-        full_redraw();
+        full_redraw("vol_ops");
         if (!mini_)
             frame_at(now, p);
         return;
@@ -31941,7 +31939,7 @@ void App::close_card_overlays(int64_t now)
     over_moving_ = over_closing_ = false;
     cancel_touch();
     reset_presses();
-    full_redraw();
+    full_redraw("close_card_overlays");
     if (search && !stack_.empty() && top() == PageId::Search && search_query_.empty())
         pop_page(now);
 }
@@ -32243,13 +32241,13 @@ void App::frame_at(int64_t now, Presenter& p)
         mount_band_.t0 = -1;
         storage_down_ = false;
         cancel_touch();
-        full_redraw();
+        full_redraw("frame_at");
     } else if (storage_ && storage_form() != storage_form_) {
         storage_form_ = storage_form();
         mount_band_.t0 = -1;
         storage_down_ = false;
         cancel_touch();
-        full_redraw();
+        full_redraw("frame_at_2");
     }
     if (check_play_ && sys_ && !sys_->card_changing() && !sys_->card_run()) {
         check_play_ = false;
@@ -32315,7 +32313,7 @@ void App::frame_at(int64_t now, Presenter& p)
         show_lists(now);
     if (favs_ && favs_->rev() != favs_rev_) {
         favs_rev_ = favs_->rev();
-        np_.invalidate();
+        np_.invalidate("frame_at_3");
     }
     if (phase_ == Phase::Page && top() == PageId::Playlists)
         playlists_.sync(now);
@@ -34976,11 +34974,11 @@ void App::take_bt(const BtModel& m, int64_t now)
         else if (track)
             np_changed(now);
         else
-            np_.invalidate();
+            np_.invalidate("take_bt");
     }
     if (bt_glyph_ != had_glyph) {
         turn_bump(TurnSite::Bt);
-        np_.invalidate();
+        np_.invalidate("take_bt_2");
         album_.invalidate();
     }
     if (over_ == Over::Volume && phone_track_) {
@@ -35015,7 +35013,7 @@ BtArtTarget App::art_target()
     art_busy_ = false;
     if (art_.serial) {
         art_ = PhoneArt();
-        np_.invalidate();
+        np_.invalidate("art_target");
         lock_.art_changed();
     }
     return t;
@@ -35151,7 +35149,7 @@ void App::phone_art(BtArtEvent e)
         art_.w = e.w;
         art_.h = e.h;
     }
-    np_.invalidate();
+    np_.invalidate("phone_art");
     lock_.art_changed();
 }
 
@@ -35325,7 +35323,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
             pull_.dismiss();
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
-        full_redraw();
+        full_redraw("pair_confirm");
     }
     if (page_settled())
         open_pair_code(now);
@@ -35413,7 +35411,7 @@ uint8_t App::link_bind_ask(const std::string& device, int64_t now, const char*& 
             pull_.dismiss();
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
-        full_redraw();
+        full_redraw("link_bind_ask");
     }
     if (page_settled())
         open_bind_ask(now);
@@ -35828,7 +35826,7 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
         return LinkResult(proto::err::badValue);
     }
     poll_player(now);
-    np_.invalidate();
+    np_.invalidate("link_command");
     return LinkResult();
 }
 
@@ -35876,7 +35874,7 @@ void App::draw_np_variant(int64_t now, Presenter& p)
     backend_.direct(kScreen);
     if (done) {
         end_np_fade();
-        full_redraw();
+        full_redraw("draw_np_variant");
     }
 }
 
@@ -36017,7 +36015,7 @@ void App::nav_layout()
     settings_.fit_bottom();
     drawn_.clear();
     menu_stale_ = peek_stale_ = staled("nav_layout");
-    full_redraw();
+    full_redraw("nav_layout");
 }
 
 unsigned App::nav_set_of(bool home, PageId id) const

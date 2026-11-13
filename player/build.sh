@@ -643,6 +643,7 @@ compile() {
     done
     "$here/tools/generic.sh" --set engine --gen "$aout/gen/tube_tables.h" "$here" "$out" "${gi[@]}" "${ei[@]}"
     "$here/tools/nocursor.sh" "$here" "$repo/installer" "$repo/build"
+    "$here/tools/npsites.sh" "$here"
     "$here/tools/palcheck.sh" "$here"
     ((net)) && "$here/tools/scroblog.sh" "$here"
     mkdir -p "$dir/obj"
@@ -1218,6 +1219,7 @@ rec_compile() {
     guard
     "$here/tools/generic.sh" "$here" "$out" -I"$cache/inc" -I"$qr_dir"
     "$here/tools/nocursor.sh" "$here" "$repo/installer" "$repo/build"
+    "$here/tools/npsites.sh" "$here"
     "$here/tools/palcheck.sh" "$here"
     mkdir -p "$ob"
     stale "$dir"
@@ -1387,6 +1389,7 @@ run_tests() {
     "$here/tests/generic.sh"
     "$here/tests/engine.sh"
     "$here/tests/nocursor.sh"
+    "$here/tests/npsites.sh"
     "$here/tests/palcheck.sh"
     ((net)) && "$here/tests/scroblog.sh"
     "$here/tests/hwname.sh"

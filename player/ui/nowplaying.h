@@ -121,7 +121,119 @@ public:
     void rows_changed();
     bool next_moved();
     void next_changed();
-    void invalidate() { dirty_ = true; }
+    enum Site : uint8_t {
+        kSiteInvalidate,
+        kSiteFullRedraw,
+        kSiteNextChanged,
+        kSiteSync,
+        kSiteTrackChanged,
+        kSiteTrackLyrics,
+        kSiteRowsChanged,
+        kSiteSlideCommit,
+        kSiteArtIn,
+        kSiteDrawText,
+        kSiteDrawRow,
+        kSiteLyricsMode,
+        kSiteWrapPlain,
+        kSiteLyricsChanged,
+        kSiteLyricsRetimed,
+        kSiteDrawPlain,
+        kSiteBackdropSet,
+        kSiteBackdropNone,
+        kSiteMixTake,
+        kSiteLyricsIdle,
+        kSiteLyricsSlide,
+        kSiteLyricsBackdrop,
+        kSiteLyricsPress,
+        kSiteGlowDraw,
+        kSiteDrawStatus,
+        kSiteStaleIdle,
+        kSiteStaleStatus,
+        kSiteStaleLyric,
+        kSiteLandIdle,
+        kSiteLandSlide,
+        kSiteLandDrag,
+        kSitePressDown,
+        kSiteReleasePresses,
+        kSiteTouched,
+        kSiteUnidle,
+        kSiteClearTitleFocus,
+        kSiteResetFocus,
+        kSiteToggleRing,
+        kSiteToggleRingNext,
+        kSiteLyricsDrag,
+        kSiteLyricsUp,
+        kSiteLyricsTap,
+        kSiteEventUp,
+        kSiteEventSlide,
+        kSiteEventGlow,
+        kSiteEventFocus,
+        kSiteEventDrag,
+        kSiteEventCut,
+        kSiteEventTap,
+        kSiteEndIdle,
+        kSiteEndBackdrop,
+        kSiteEndPress,
+        kSiteEndGlow,
+        kSiteEndSlide,
+        kSiteTwinEnd,
+        kSiteSetFolded,
+        kSiteDropFolded,
+        kSiteBackdropFrom,
+        kSiteLandBackdrop,
+        kSiteHand,
+        kSiteHandNext,
+        kSitePromoteNext,
+        kSiteFadeHanded,
+        kSiteDropNext,
+        kSiteDropHanded,
+        kSiteDropBackdrop,
+        kSiteTrimHanded,
+        kSiteTrimNext,
+        kSiteCancelGlow,
+        kSiteCancelSlide,
+        kSiteShotText,
+        kSiteShotView,
+        kSiteSetNav,
+        kSiteFavoriteChanged,
+        kSiteStepBackdrop,
+        kSiteStepEndIdle,
+        kSiteStepEndBackdrop,
+        kSiteStepEndPress,
+        kSiteStepEndGlow,
+        kSiteStepEndSlide,
+        kSiteContentGlow,
+        kSiteShotAlbum,
+        kSites
+    };
+    static constexpr const char* kSiteName[] = {"invalidate", "full_redraw", "next_changed", "sync", "track_changed",
+                                                "track_lyrics", "rows_changed", "slide_commit", "art_in", "draw_text",
+                                                "draw_row", "lyrics_mode", "wrap_plain", "lyrics_changed",
+                                                "lyrics_retimed", "draw_plain", "backdrop_set", "backdrop_none",
+                                                "mix_take", "lyrics_idle", "lyrics_slide", "lyrics_backdrop",
+                                                "lyrics_press", "glow_draw", "draw_status", "stale_idle",
+                                                "stale_status", "stale_lyric", "land_idle", "land_slide", "land_drag",
+                                                "press_down", "release_presses", "touched", "unidle",
+                                                "clear_title_focus", "reset_focus", "toggle_ring", "toggle_ring_next",
+                                                "lyrics_drag", "lyrics_up", "lyrics_tap", "event_up", "event_slide",
+                                                "event_glow", "event_focus", "event_drag", "event_cut", "event_tap",
+                                                "end_idle", "end_backdrop", "end_press", "end_glow", "end_slide",
+                                                "twin_end", "set_folded", "drop_folded", "backdrop_from",
+                                                "land_backdrop", "hand", "hand_next", "promote_next", "fade_handed",
+                                                "drop_next", "drop_handed", "drop_backdrop", "trim_handed", "trim_next",
+                                                "cancel_glow", "cancel_slide", "shot_text", "shot_view", "set_nav",
+                                                "favorite_changed", "step_backdrop", "step_end_idle",
+                                                "step_end_backdrop", "step_end_press", "step_end_glow",
+                                                "step_end_slide", "content_glow", "shot_album"};
+    static_assert(std::size(kSiteName) == kSites);
+    void invalidate(const char* site, bool full = false)
+    {
+        note_by(site, full);
+        mark(full ? kSiteFullRedraw : kSiteInvalidate);
+    }
+    std::string sites_line() const;
+    const std::string& sites_taken() const { return sites_taken_; }
+    void shot_sites(bool on) { sites_shot_ = on; }
     bool dirty() const { return dirty_; }
 
     void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg,
@@ -195,7 +307,7 @@ public:
             return;
         bd_->folded = std::move(f);
         bd_->gen++;
-        dirty_ = true;
+        mark(kSiteSetFolded);
     }
     void drop_folded()
     {
@@ -204,7 +316,7 @@ public:
             return;
         bd_->folded.reset();
         bd_->gen++;
-        dirty_ = true;
+        mark(kSiteDropFolded);
     }
     void backdrop_from(int64_t at)
     {
@@ -212,7 +324,7 @@ public:
         if (bd_ || mix_ || bd_prev_)
             bd_fade_at_ = at;
         bd_deferred_ = false;
-        dirty_ = true;
+        mark(kSiteBackdropFrom);
     }
     bool backdrop_seen() const { return bd_seen_; }
     void backdrop_unseen() { bd_seen_ = false; }
@@ -224,7 +336,7 @@ public:
         bd_seen_ = true;
         bd_fade_at_ = now;
         bd_deferred_ = false;
-        dirty_ = true;
+        mark(kSiteLandBackdrop);
     }
     void hand(std::shared_ptr<const Image> g, uint64_t key, bool blur, int64_t from)
     {
@@ -234,7 +346,7 @@ public:
         handed_blur_ = blur;
         handed_from_ = from;
         handed_out_ = -1;
-        dirty_ = true;
+        mark(kSiteHand);
     }
     void hand_next(std::shared_ptr<const Image> g, uint64_t key, int64_t at)
     {
@@ -243,7 +355,7 @@ public:
         next_key_ = key;
         next_at_ = at;
         next_out_ = false;
-        dirty_ = true;
+        mark(kSiteHandNext);
     }
     void promote_next()
     {
@@ -257,7 +369,7 @@ public:
         handed_blur_ = false;
         handed_from_ = -1;
         handed_out_ = -1;
-        dirty_ = true;
+        mark(kSitePromoteNext);
     }
     void fade_handed(int64_t at)
     {
@@ -266,20 +378,20 @@ public:
             return;
         handed_out_ = at;
         next_out_ = next_ != nullptr;
-        dirty_ = true;
+        mark(kSiteFadeHanded);
     }
     void drop_next()
     {
         mix_flush(band_.now);
         if (next_)
-            dirty_ = true;
+            mark(kSiteDropNext);
         next_.reset();
     }
     void drop_handed()
     {
         mix_flush(band_.now);
         if (handed_ || next_)
-            dirty_ = true;
+            mark(kSiteDropHanded);
         handed_.reset();
         next_.reset();
     }
@@ -307,7 +419,7 @@ public:
         next_.reset();
         bd_fade_at_ = -1;
         bd_deferred_ = false;
-        dirty_ = true;
+        mark(kSiteDropBackdrop);
     }
     bool trim_due(int64_t now) const
     {
@@ -325,7 +437,7 @@ public:
             handed_blur_ = false;
             handed_from_ = -1;
             handed_out_ = -1;
-            dirty_ = true;
+            mark(kSiteTrimHanded);
         }
         if (handed_ && handed_out_ >= 0 && now - handed_out_ >= (tok::motion_backdropFade >> kFxBits)) {
             if (next_out_)
@@ -336,7 +448,7 @@ public:
             handed_from_ = handed_ ? next_at_ : -1;
             handed_out_ = -1;
             next_out_ = false;
-            dirty_ = true;
+            mark(kSiteTrimNext);
         }
         if (backdrop_fading(now))
             return;
@@ -449,13 +561,13 @@ public:
         for (Press& p : press_)
             p.drop();
         if (title_glow_.off())
-            dirty_ = true;
+            mark(kSiteCancelGlow);
         touch_down_ = plain_down_ = plain_drag_ = plain_caught_ = false;
         plain_scroll_.end_drag();
         seek_dirty_ = seek_dirty_ || seeking_;
         seeking_ = false;
         if (drag_.live || drag_.d != 0 || slide_busy())
-            dirty_ = true;
+            mark(kSiteCancelSlide);
         if (drag_.target != kNone)
             drag_.touch = drag_.armed = drag_.live = drag_.locked = false;
         else
@@ -549,7 +661,7 @@ public:
             shown_.next = next;
             shown_.later.fill(next);
         }
-        dirty_ = true;
+        mark(kSiteShotText);
     }
     uint32_t shown_track() const { return variant_ ? kNone : shown_.track; }
     const std::string& shown_next() const { return shown_.next; }
@@ -558,7 +670,7 @@ public:
     void shot_album(const std::string& album)
     {
         shown_.album_title = album;
-        dirty_ = true;
+        mark(kSiteShotAlbum);
     }
     void shot_view(const std::string& artist, uint32_t dur)
     {
@@ -566,19 +678,19 @@ public:
             shown_.artist = artist;
         if (dur)
             shown_.dur = dur;
-        dirty_ = true;
+        mark(kSiteShotView);
     }
     void set_nav(bool on)
     {
         if (on != nav_)
-            dirty_ = true;
+            mark(kSiteSetNav);
         nav_ = on;
     }
     std::string shown_path() const { return variant_ ? std::string() : shown_.path; }
     std::string shown_service() const { return variant_ ? std::string() : shown_.service; }
     std::string shown_art() const { return variant_ ? std::string() : shown_.art; }
     const std::string& shown_title() const { return shown_.title; }
-    void favorite_changed() { dirty_ = true; }
+    void favorite_changed() { mark(kSiteFavoriteChanged); }
     void set_phone(const BtPhone* p, BtSend* send)
     {
         phone_ = p;
@@ -645,6 +757,35 @@ public:
     fx column_bottom() const { return col_bottom_; }
 
 private:
+    void mark(Site s)
+    {
+        dirty_ = true;
+        sites_[s >> 6] |= 1ull << (s & 63);
+    }
+    void unmark()
+    {
+        dirty_ = false;
+        sites_ = {};
+        by_n_ = 0;
+    }
+    struct MarkKeep {
+        bool dirty = false;
+        std::array<uint64_t, 2> sites{};
+    };
+    MarkKeep hold_marks()
+    {
+        MarkKeep k{dirty_, sites_};
+        dirty_ = false;
+        sites_ = {};
+        return k;
+    }
+    void put_marks(const MarkKeep& k)
+    {
+        dirty_ = k.dirty;
+        sites_ = k.sites;
+    }
+    void note_by(const char* site, bool full);
+    void take_sites();
     struct Shown {
         uint32_t track = 0xFFFFFFFFu;
         uint32_t album = 0xFFFFFFFFu;
@@ -866,6 +1007,12 @@ private:
     bool phone_track_ = false;
     bool variant_ = false;
     bool dirty_ = true;
+    std::array<uint64_t, 2> sites_{};
+    const char* by_[4] = {};
+    bool by_full_[4] = {};
+    uint8_t by_n_ = 0;
+    bool sites_shot_ = false;
+    std::string sites_taken_, sites_logged_;
     int64_t next_tick_ = -1;
     bool lines_held_ = false;
     bool touch_down_ = false, mark_down_ = false;
@@ -913,6 +1060,10 @@ private:
         Tween fade;
         NpParts parts;
         bool dirty = false, rest_owed = false, seek = false, bt = false, percent = false, lyr = false;
+        std::array<uint64_t, 2> sites{};
+        const char* by[4] = {};
+        bool by_full[4] = {};
+        uint8_t by_n = 0;
         int64_t tick = -1, plain_ns = 0, slide_at = -1, art_from = -1;
         int battery = -2, wifi = -1, volume = -1, heart = -1, line_shown = kNoLyrics, slide_from = kNoLyrics;
         int slide_d = 0, wraps = 0, art_a = 256;

@@ -1108,6 +1108,8 @@ struct Stats {
                     std::string k = std::string(ph ? "ev." : "") + prof::kSecName[s];
                     l += " " + k + " " + ms2(a[ph]->ns[s] / 1000) + flt(k, a[ph]->flt[s].maj, a[ph]->flt[s].min);
                 }
+        if (f.ui_rt >= 0)
+            l += " ui.rt.fifo " + std::to_string(f.ui_rt);
         return l;
     }
 

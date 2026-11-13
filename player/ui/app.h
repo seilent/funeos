@@ -659,7 +659,7 @@ public:
         turn_bump(TurnSite::Art);
         hub_.invalidate();
         search_hub_.invalidate();
-        np_.invalidate();
+        np_.invalidate("art_ready");
         artist_.invalidate();
         album_.invalidate();
         svc_page_.invalidate();
@@ -973,7 +973,7 @@ public:
         over_dirty_ = over_dirty_ || over_ != Over::None;
         saver_.invalidate();
         lock_.invalidate();
-        full_redraw();
+        full_redraw("shot_full_redraw");
     }
     bool shot_pan_layers(bool front, int64_t now) { return pan_layers(front, now); }
     bool shot_menu_levels_ok() const { return menu_level_ok_; }
@@ -1081,7 +1081,7 @@ public:
     void shot_bt_glyph()
     {
         bt_glyph_ = true;
-        np_.invalidate();
+        np_.invalidate("shot_bt_glyph");
     }
     void shot_toggle_lyrics(int64_t now) { lyrics_toggle_key(now, false); }
     void shot_toast(int64_t now, const std::string& title, const std::string& body) { toast_.show(now, title, body); }
@@ -2505,7 +2505,7 @@ private:
     void words_tick();
     void words_free(uint32_t move);
     void track_text(std::string& artist, std::string& title) const;
-    void full_redraw();
+    void full_redraw(const char* site);
     void snapshot_page(int64_t now, bool hide_focus, bool covered, bool chrome = true);
     void snapshot_lift_end(int64_t now);
     void snapshot_state(int64_t now);

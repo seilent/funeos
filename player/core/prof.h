@@ -82,6 +82,19 @@ enum Sec : uint8_t {
     MipGround,
     MipOver,
     MipRing,
+    NpRings,
+    NpStatus,
+    NpTimes,
+    NpArt,
+    NpText,
+    AlbGround,
+    AlbArt,
+    AlbHeader,
+    AlbRows,
+    FrameFill,
+    FrameCopy,
+    FrameBlend,
+    FramePainted,
     kSecs
 };
 
@@ -102,7 +115,10 @@ inline constexpr const char* kSecName[kSecs] = {"rest", "events", "page", "layer
                                                 "warp_whole", "warp_copy", "warp_mask", "paint", "page_back",
                                                 "pop_page", "move_start", "move_peek", "qp_text", "qp_look",
                                                 "qp_tiles", "play_base", "play_art", "play_press", "front_ring",
-                                                "mip_ground", "mip_over", "mip_ring"};
+                                                "mip_ground", "mip_over", "mip_ring", "np_rings", "np_status",
+                                                "np_times", "np_art", "np_text", "alb_ground", "alb_art",
+                                                "alb_header", "alb_rows", "frame_fill", "frame_copy",
+                                                "frame_blend", "frame_painted"};
 inline constexpr const char* kSrcName[kSrcs] = {"input", "timer", "art", "library", "link", "bt"};
 
 struct Faults {
@@ -137,6 +153,7 @@ struct Frame {
     int dec_nice = INT32_MIN;
     long thr_ut[kThreads] = {-1, -1, -1, -1, -1}, thr_st[kThreads] = {-1, -1, -1, -1, -1}, clk_tck = -1;
     int64_t thr_read_ns = -1;
+    int ui_rt = -1;
 };
 
 constexpr int kSlices = 32;

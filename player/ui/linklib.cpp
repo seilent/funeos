@@ -235,7 +235,7 @@ LinkResult App::link_play(std::vector<uint32_t> tracks, uint32_t start, bool shu
         log_info("funeos: companion play dropped, the library changed\n");
         return false;
     });
-    np_.invalidate();
+    np_.invalidate("link_play");
     return LinkResult();
 }
 
@@ -307,7 +307,7 @@ LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tr
     svc_fetch_ = SvcFetch();
     poll_player(now);
     queue_.sync(now);
-    np_.invalidate();
+    np_.invalidate("link_queue");
     return LinkResult();
 }
 

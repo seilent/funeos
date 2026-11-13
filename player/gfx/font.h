@@ -137,6 +137,7 @@ public:
     void drop_warm();
     void begin_frame(int raster_cap)
     {
+        ui_id_ = std::this_thread::get_id();
         budget_ = raster_cap;
         press_budget_ = raster_cap < 0 ? -1 : kPressGlyphCap;
     }
@@ -233,8 +234,13 @@ public:
         uint32_t waits = 0, wait_us = 0, deferred = 0;
     };
     Jobs take_jobs();
+    struct Rasters {
+        uint32_t n = 0, us = 0, evicted = 0, never = 0, unknown = 0, dropped = 0, top_us = 0;
+        int top_px = 0, top_face = -1, top_gid = -1;
+    };
+    Rasters take_rasters();
     void set_src(int s) { src_ = s; }
-    void set_trace(bool on) { trace_.store(on, std::memory_order_relaxed); }
+    void set_trace(bool on);
     uint32_t ahead_held() const { return ahead_held_; }
     uint32_t round_used() const { return round_used_; }
     uint32_t round_held() const { return ahead_held_ - round_held0_; }
@@ -400,6 +406,12 @@ private:
     bool owed_in_ = false;
     std::vector<Rect> boxes_;
     std::vector<std::list<uint64_t>::iterator> drop_;
+    static constexpr size_t kGoneRing = 512;
+    std::thread::id ui_id_;
+    Rasters ui_rasters_;
+    std::vector<uint64_t> gone_;
+    size_t gone_n_ = 0;
+    void gone(uint64_t key);
     uint32_t walked_ = 0, misses_ = 0, fallback_rasters_ = 0;
 
     std::mutex face_mu_;

@@ -113,7 +113,7 @@ void App::boot_poll(int64_t now)
     if (boot_ready_.w && over_ == Over::None && page_settled() && !storage_ && !off_) {
         boot_preview_ = std::move(boot_ready_);
         boot_ready_ = Image{};
-        full_redraw();
+        full_redraw("boot_poll");
     }
     if (any)
         settings_.set_info(settings_info(), now);
@@ -139,7 +139,7 @@ void App::boot_logo_pictures(std::vector<std::string> names, int64_t now)
 void App::boot_logo_preview(Image img, bool confirm, int64_t now)
 {
     boot_preview_ = std::move(img);
-    full_redraw();
+    full_redraw("boot_logo_preview");
     if (confirm)
         open_dialog(DialogKind::BootLogo, "use as boot logo?", {"keep", "cancel"}, 0, now);
 }
@@ -176,7 +176,7 @@ void App::boot_end(bool keep, int64_t now)
     boot_preview_ = boot_ready_ = Image{};
     boot_post(keep ? BootJob::Keep : BootJob::Drop);
     settings_.set_info(settings_info(), now);
-    full_redraw();
+    full_redraw("boot_end");
 }
 
 }

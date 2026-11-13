@@ -218,7 +218,7 @@ void NowPlaying::next_changed()
     Shown n = current();
     shown_.next = n.next;
     shown_.later = n.later;
-    dirty_ = true;
+    mark(kSiteNextChanged);
 }
 
 void NowPlaying::sync(int64_t now)
@@ -232,7 +232,7 @@ void NowPlaying::sync(int64_t now)
     else if (drag_.target != kNone && shown_.track != drag_.target && shown_.track != drag_.start)
         drag_ = Slide{};
     line_track_ = kNone;
-    dirty_ = true;
+    mark(kSiteSync);
     next_tick_ = now;
 }
 
@@ -246,7 +246,7 @@ void NowPlaying::track_changed(int64_t now)
         mark_ = has_lyrics();
         if (drag_.shown_at < 0)
             drag_.shown_at = now;
-        dirty_ = true;
+        mark(kSiteTrackChanged);
         return;
     }
     if (drag_.target != kNone)
@@ -262,7 +262,7 @@ void NowPlaying::track_changed(int64_t now)
     }
     shown_ = n;
     mark_ = has_lyrics();
-    dirty_ = true;
+    mark(kSiteTrackLyrics);
 }
 
 void NowPlaying::rows_changed()
@@ -274,7 +274,7 @@ void NowPlaying::rows_changed()
     if (n.key == shown_.key && !(n == shown_)) {
         shown_ = n;
         mark_ = has_lyrics();
-        dirty_ = true;
+        mark(kSiteRowsChanged);
     }
 }
 
@@ -314,7 +314,7 @@ bool NowPlaying::slide_commit(int dir, int64_t cap)
     held_mark_ = mark_shown();
     held_pos_ = player_->position_ms();
     held_buf_ = buffering_shown();
-    dirty_ = true;
+    mark(kSiteSlideCommit);
     return true;
 }
 
@@ -384,7 +384,7 @@ int NowPlaying::art_in(int64_t now)
         art_track_ = kNone;
         return 256;
     }
-    dirty_ = true;
+    mark(kSiteArtIn);
     return alpha256(curve(Curve::EaseOut, progress(now - art_from_, d)));
 }
 
@@ -469,10 +469,11 @@ Dir lyric_line_dir(std::string_view line, Dir lyric)
 
 void NowPlaying::draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip)
 {
+    prof::Scope pn(prof::NpText);
     Rect keep = c.clip();
     c.set_clip(clip.intersect(keep));
     if (!c.clip().empty() && !fonts_.draw(c, st, s.c_str(), x64, base, kWhite, a * parts_.content >> 8))
-        dirty_ = true;
+        mark(kSiteDrawText);
     c.set_clip(keep);
 }
 
@@ -484,7 +485,7 @@ void NowPlaying::draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int b
     Rect keep = c.clip();
     c.set_clip(clip.intersect(keep));
     if (!c.clip().empty() && !fonts_.draw(c, r, x64, base, kWhite, a * parts_.content >> 8))
-        dirty_ = true;
+        mark(kSiteDrawRow);
     c.set_clip(keep);
 }
 
@@ -584,7 +585,7 @@ void NowPlaying::set_lyrics_mode(bool on)
     line_track_ = kNone;
     slide_at_ = -1;
     title_focus_ = false;
-    dirty_ = true;
+    mark(kSiteLyricsMode);
 }
 
 bool NowPlaying::has_lyrics() const
@@ -925,7 +926,7 @@ void NowPlaying::wrap_plain()
     }
     plain_ns_ += t1 - t0;
     if (plain_next_ < lyrics_->plain.size())
-        dirty_ = true;
+        mark(kSiteWrapPlain);
     else if (!lyrics_->plain.empty())
         log_info("lyrics: %s, %zu lines, %zu rows, %.1f ms\n", lyr_dir_ == Dir::Rtl ? "rtl" : "ltr",
                  lyrics_->plain.size(), plain_lines_.size(), (double)plain_ns_ / 1e6);
@@ -947,7 +948,7 @@ void NowPlaying::lyrics_changed()
     slide_at_ = -1;
     if (lyrics_ && lyrics_->track == shown_.track)
         mark_ = has_lyrics();
-    dirty_ = true;
+    mark(kSiteLyricsChanged);
 }
 
 void NowPlaying::lyrics_retimed()
@@ -955,14 +956,14 @@ void NowPlaying::lyrics_retimed()
     Scope scope(Fit::Kept, "np");
     line_track_ = kNone;
     slide_at_ = -1;
-    dirty_ = true;
+    mark(kSiteLyricsRetimed);
 }
 
 void NowPlaying::draw_plain(Canvas& c, int64_t now)
 {
     wrap_plain();
     if (plain_scroll_.step(now))
-        dirty_ = true;
+        mark(kSiteDrawPlain);
     const Role& r = sz().npPlainAlbum;
     fx pitch = sz().npAlbumPitch, top = kLay.lyric_top, bottom = lyrics_bottom(pitch);
     pos64 off = plain_scroll_.pos();
@@ -1196,7 +1197,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
         bd_fade_at_ = bd_ ? from : -1;
         bd_deferred_ = false;
         bd_seen_ = true;
-        dirty_ = true;
+        mark(kSiteBackdropSet);
         return;
     }
     Backdrop cur = backdrop(now);
@@ -1252,7 +1253,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
     bd_fade_at_ = bd_ || mix_ || bd_prev_ ? (at >= 0 ? at : now) : -1;
     bd_deferred_ = at >= 0 && bd_fade_at_ >= 0;
     bd_seen_ = !bd_;
-    dirty_ = true;
+    mark(kSiteBackdropNone);
 }
 
 void NowPlaying::mix_band(int64_t now)
@@ -1310,7 +1311,7 @@ void NowPlaying::mix_take(int64_t now)
     bd_fade_at_ = bd_ || mix_ || bd_prev_ ? (b.at >= 0 ? b.at + pause : now) : -1;
     bd_deferred_ = b.at >= 0 && bd_fade_at_ >= 0;
     bd_seen_ = !bd_;
-    dirty_ = true;
+    mark(kSiteMixTake);
 }
 
 void NowPlaying::set_variant(bool v, int64_t now)
@@ -1372,6 +1373,7 @@ void NowPlaying::paint_ticks(Canvas& c, const Ticks& k, int oy)
 
 void NowPlaying::draw_times(Canvas& c, int64_t now, int oy)
 {
+    prof::Scope pn(prof::NpTimes);
     paint_ticks(c, ticks_at(now), oy);
     next_tick_ = now + kTickMs;
 }
@@ -1412,6 +1414,7 @@ void NowPlaying::ring_states(bool* on, const char** names) const
 
 void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus)
 {
+    prof::Scope pn(prof::NpRings);
     int size = px(tok::npRing), cy = px(ring_y());
     heart_drawn_ = svc_heart();
     bool on[3];
@@ -1493,6 +1496,47 @@ void NowPlaying::warm_lyrics(const Lyrics& l, Dir d, int line, std::vector<WarmT
     }
 }
 
+void NowPlaying::note_by(const char* site, bool full)
+{
+    int at = 0;
+    while (at < by_n_ && !(by_full_[at] == full && !strcmp(by_[at], site)))
+        at++;
+    if (at == by_n_ && by_n_ == 4)
+        at = 0;
+    else if (at == by_n_)
+        by_n_++;
+    for (int i = at; i + 1 < by_n_; i++) {
+        by_[i] = by_[i + 1];
+        by_full_[i] = by_full_[i + 1];
+    }
+    by_[by_n_ - 1] = site;
+    by_full_[by_n_ - 1] = full;
+}
+
+std::string NowPlaying::sites_line() const
+{
+    std::string l;
+    for (int s = 0; s < kSites; s++)
+        if (sites_[s >> 6] >> (s & 63) & 1)
+            l += std::string(l.empty() ? "" : " ") + kSiteName[s];
+    for (int i = 0; i < by_n_; i++)
+        l += std::string(by_full_[i] ? " full_redraw:" : " invalidate:") + by_[i];
+    return l;
+}
+
+void NowPlaying::take_sites()
+{
+    if (!twin_ && (log_info_on() || sites_shot_)) {
+        std::string l = sites_line();
+        sites_taken_ = l;
+        if (log_info_on() && l != sites_logged_) {
+            log_info("funeos: np sites %s\n", l.empty() ? "none" : l.c_str());
+            sites_logged_ = l;
+        }
+    }
+    unmark();
+}
+
 void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, uint32_t under, NpParts parts, Rect band)
 {
     ops_gen_++;
@@ -1502,7 +1546,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     slide_step(now);
     bool sliding = drag_.live || drag_.d != 0 || slide_busy(), held = slide_held(now);
     const Shown& t = held ? held_ : shown_;
-    dirty_ = false;
+    take_sites();
     seek_dirty_ = false;
     art_drawn_ = nullptr;
     art_a_ = 256;
@@ -1535,8 +1579,14 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         draw_lyrics(c, now);
         draw_rings(c, now, hide_focus);
         draw_status_bar(c, now);
-        if (!idle_fade_.done(now) || slide_at_ >= 0 || backdrop_fading(now) || pressing(now))
-            dirty_ = true;
+        if (!idle_fade_.done(now))
+            mark(kSiteLyricsIdle);
+        if (slide_at_ >= 0)
+            mark(kSiteLyricsSlide);
+        if (backdrop_fading(now))
+            mark(kSiteLyricsBackdrop);
+        if (pressing(now))
+            mark(kSiteLyricsPress);
         return;
     }
     draw_text(c, artist_role().style(), t.artist, to64(tok::npTextX), px(tok::npArtistY) + top_dy,
@@ -1564,8 +1614,10 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
             art_a_ = art_in(now);
             if (art_a_ < 256)
                 c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);
-            if (art_a_ > 0)
+            if (art_a_ > 0) {
+                prof::Scope pn(prof::NpArt);
                 c.blit(*img, ax, ay, aa * art_a_ >> 8);
+            }
         } else {
             c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);
         }
@@ -1577,7 +1629,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     if (title_glow_.key() >= 0) {
         std::vector<GlowText> gt{{ts, t.title, to64(tok::npTextX), px(tok::npTitleY)}};
         if (!title_glow_.draw(c, fonts_, gt, text_clip, {}, now))
-            dirty_ = true;
+            mark(kSiteGlowDraw);
     }
     draw_text(c, ts, t.title, to64(tok::npTextX), px(tok::npTitleY), alpha256(title_role().alpha) * parts.title >> 8,
               text_clip);
@@ -1587,8 +1639,16 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         draw_text(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, next_x64, px(next_base(i)), next_a, text_clip);
     draw_rings(c, now, hide_focus);
     draw_status_bar(c, now);
-    if (!idle_fade_.done(now) || backdrop_fading(now) || pressing(now) || title_glow_.moving(now) || slide_busy())
-        dirty_ = true;
+    if (!idle_fade_.done(now))
+        mark(kSiteEndIdle);
+    if (backdrop_fading(now))
+        mark(kSiteEndBackdrop);
+    if (pressing(now))
+        mark(kSiteEndPress);
+    if (title_glow_.moving(now))
+        mark(kSiteEndGlow);
+    if (slide_busy())
+        mark(kSiteEndSlide);
 }
 
 void NowPlaying::wake_bands(Rect* out) const
@@ -1709,6 +1769,7 @@ NowPlaying::StatusSeen NowPlaying::status_live() const
 
 void NowPlaying::draw_status_bar(Canvas& c, int64_t now)
 {
+    prof::Scope pn(prof::NpStatus);
     PlayState ps = !player_ || player_->empty() ? PlayState::None : player_->playing() ? PlayState::Playing : PlayState::Paused;
     if (variant_ && phone_)
         ps = phone_->playing() ? PlayState::Playing : phone_->status == "paused" ? PlayState::Paused : PlayState::None;
@@ -1720,7 +1781,7 @@ void NowPlaying::draw_status_bar(Canvas& c, int64_t now)
     volume_drawn_ = volume_ ? *volume_ : -1;
     int sa = (alpha256(paint_idle_ >= 0 ? paint_idle_ : idle_alpha(now)) * parts_.content >> 8) * parts_.status >> 8;
     if (!draw_status(c, fonts_, glyphs_, bat, ps, sa, bt, clock_drawn_, percent_drawn_, wifi, volume_drawn_, kNpStatus))
-        dirty_ = true;
+        mark(kSiteDrawStatus);
     battery_drawn_ = bat;
     bt_drawn_ = bt;
     wifi_drawn_ = wifi;
@@ -1732,12 +1793,12 @@ bool NowPlaying::stale(int64_t now)
     if (!idle_ && now - input_at_ >= ms(tok::motion_idle)) {
         idle_ = true;
         idle_fade_.run(now, idle_alpha(now), tok::motion_idleAlpha, ms(tok::motion_idleFade), Curve::Decel);
-        dirty_ = true;
+        mark(kSiteStaleIdle);
     }
     if (status_stale() || backdrop_stale(now))
-        dirty_ = true;
+        mark(kSiteStaleStatus);
     if (!dirty_ && lyrics_shown() && shown_.track == line_track_ && lyric_index() != line_shown_)
-        dirty_ = true;
+        mark(kSiteStaleLyric);
     return dirty_ || pressing(now) || slide_busy();
 }
 
@@ -1836,6 +1897,10 @@ void NowPlaying::twin_begin()
     k.parts = parts_;
     k.dirty = dirty_;
     k.rest_owed = rest_owed_;
+    k.sites = sites_;
+    std::copy(by_, by_ + 4, k.by);
+    std::copy(by_full_, by_full_ + 4, k.by_full);
+    k.by_n = by_n_;
     k.seek = seek_dirty_;
     k.bt = bt_drawn_;
     k.percent = percent_drawn_;
@@ -1901,7 +1966,15 @@ void NowPlaying::twin_end()
     TwinKeep& k = *twin_;
     idle_fade_ = k.fade;
     parts_ = k.parts;
-    dirty_ = k.dirty;
+    if (k.dirty) {
+        sites_ = k.sites;
+        std::copy(k.by, k.by + 4, by_);
+        std::copy(k.by_full, k.by_full + 4, by_full_);
+        by_n_ = k.by_n;
+        mark(kSiteTwinEnd);
+    } else {
+        unmark();
+    }
     rest_owed_ = k.rest_owed;
     seek_dirty_ = k.seek;
     bt_drawn_ = k.bt;
@@ -1968,16 +2041,16 @@ void NowPlaying::land(int64_t now)
     Scope scope(Fit::Kept, "np");
     if (!idle_fade_.done(now)) {
         idle_fade_.set(idle_fade_.to);
-        dirty_ = true;
+        mark(kSiteLandIdle);
     }
     if (slide_at_ >= 0) {
         slide_at_ = -1;
-        dirty_ = true;
+        mark(kSiteLandSlide);
     }
     if (slide_busy() && !touch_down_ && !drag_.live &&
         (drag_.target == kNone || (shown_.track == drag_.target && drag_.shown_at >= 0))) {
         drag_ = Slide{};
-        dirty_ = true;
+        mark(kSiteLandDrag);
     }
 }
 
@@ -2071,7 +2144,7 @@ void NowPlaying::press_down(fx x, fx y, int64_t now)
     press_[i].down(now);
     ring_ = i;
     title_focus_ = false;
-    dirty_ = true;
+    mark(kSitePressDown);
 }
 
 void NowPlaying::release_presses(bool tap, int64_t now)
@@ -2083,7 +2156,7 @@ void NowPlaying::release_presses(bool tap, int64_t now)
         else
             p.cancel(now);
     if (title_glow_.off())
-        dirty_ = true;
+        mark(kSiteReleasePresses);
 }
 
 int64_t NowPlaying::wake_at(int64_t pos, int64_t seen_at, int64_t now) const
@@ -2104,7 +2177,7 @@ void NowPlaying::touched(int64_t now)
     if (idle_) {
         idle_ = false;
         idle_fade_.run(now, idle_alpha(now), kOne, ms(tok::motion_idleFade), Curve::Decel);
-        dirty_ = true;
+        mark(kSiteTouched);
     }
 }
 
@@ -2113,7 +2186,7 @@ void NowPlaying::unidle(int64_t now)
     input_at_ = now;
     idle_ = false;
     idle_fade_.set(kOne);
-    dirty_ = true;
+    mark(kSiteUnidle);
 }
 
 void NowPlaying::clear_title_focus()
@@ -2122,7 +2195,7 @@ void NowPlaying::clear_title_focus()
     if (!title_focus_)
         return;
     title_focus_ = false;
-    dirty_ = true;
+    mark(kSiteClearTitleFocus);
 }
 
 void NowPlaying::reset_focus(int64_t now)
@@ -2133,7 +2206,7 @@ void NowPlaying::reset_focus(int64_t now)
     idle_ = false;
     idle_fade_.set(kOne);
     input_at_ = now;
-    dirty_ = true;
+    mark(kSiteResetFocus);
 }
 
 void NowPlaying::toggle_ring(int i)
@@ -2151,7 +2224,7 @@ void NowPlaying::toggle_ring(int i)
             bt_phone_set(*send_, i == 1 ? "Shuffle" : "Repeat",
                          v == "off" ? "alltracks" : i == 2 && v == "alltracks" ? "singletrack" : "off");
         }
-        dirty_ = true;
+        mark(kSiteToggleRing);
         return;
     }
     if (!player_)
@@ -2163,7 +2236,7 @@ void NowPlaying::toggle_ring(int i)
     Shown n = current();
     shown_.next = n.next;
     shown_.later = n.later;
-    dirty_ = true;
+    mark(kSiteToggleRingNext);
 }
 
 NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
@@ -2202,7 +2275,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
             plain_scroll_.begin(e.y);
         }
         plain_scroll_.drag(e.y);
-        dirty_ = true;
+        mark(kSiteLyricsDrag);
         return Act::None;
     }
     case Ev::TouchUp: {
@@ -2214,7 +2287,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
             plain_vel_.add(now, e.y);
             plain_scroll_.release(now, plain_vel_.per_s());
             plain_down_ = plain_drag_ = false;
-            dirty_ = true;
+            mark(kSiteLyricsUp);
             return Act::None;
         }
         plain_down_ = false;
@@ -2230,7 +2303,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
             return Act::LyricsSheet;
         ring_ = i;
         if (i == 2) {
-            dirty_ = true;
+            mark(kSiteLyricsTap);
             return Act::Favorite;
         }
         toggle_ring(i);
@@ -2363,10 +2436,10 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
             if (drag_.landed_at < 0)
                 drag_.landed_at = now;
             drag_.touch = drag_.armed = drag_.live = drag_.locked = false;
-            dirty_ = true;
+            mark(kSiteEventUp);
         } else {
             if (drag_.live || drag_.d != 0 || slide_busy())
-                dirty_ = true;
+                mark(kSiteEventSlide);
             drag_ = Slide{};
         }
     }
@@ -2394,12 +2467,12 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
         press_down(e.x, e.y, now);
         if (title_pressed()) {
             title_glow_.down(0, now);
-            dirty_ = true;
+            mark(kSiteEventGlow);
         }
         if (e.x >= tok::npTextX && e.x < tok::canvasW - tok::edge && e.y >= kTitleTop && e.y < title_bottom() &&
             !title_focus_) {
             title_focus_ = true;
-            dirty_ = true;
+            mark(kSiteEventFocus);
         }
         return Act::None;
     }
@@ -2409,7 +2482,7 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
         if (drag_.armed) {
             fx d = std::clamp<fx>(e.x - touch_x_, -tok::canvasW, tok::canvasW);
             if (d != drag_.d)
-                dirty_ = true;
+                mark(kSiteEventDrag);
             drag_.d = d;
         }
         if (drag_.armed && !drag_.live) {
@@ -2448,7 +2521,7 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
         if (mark_down_ && mark_hit(x, y, now)) {
             if (slide_held(now)) {
                 drag_.cut = true;
-                dirty_ = true;
+                mark(kSiteEventCut);
             }
             return Act::Lyrics;
         }
@@ -2457,7 +2530,7 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
             ring_ = i;
             title_focus_ = false;
             if (i == 2 && !variant_) {
-                dirty_ = true;
+                mark(kSiteEventTap);
                 return Act::Favorite;
             }
             toggle_ring(i);
@@ -2700,8 +2773,10 @@ void NowPlaying::step(int64_t now)
     slide_step(now);
     bool full = stale(now) || rest_owed_;
     Backdrop b = backdrop_step(now);
-    if (!(b == bd_drawn_))
-        full = dirty_ = true;
+    if (!(b == bd_drawn_)) {
+        mark(kSiteStepBackdrop);
+        full = true;
+    }
     bd_drawn_ = b;
     for (int i = 0; i < kBdFrames; i++)
         if (const Image* g = bd_frame(i); g != bd_px_[i] || (i == kBdFrames - 1 && mix_gen_ != mix_seen_)) {
@@ -2737,7 +2812,7 @@ void NowPlaying::step(int64_t now)
     }
     if (!full)
         return;
-    dirty_ = false;
+    take_sites();
     if (!plain_shown())
         plain_fade_.track(false, false, now);
     int side = std_px(tok::npArt), ax = px(tok::npArtX);
@@ -2826,8 +2901,16 @@ void NowPlaying::step(int64_t now)
         rest_ver_++;
     }
     seek_dirty_ = rest_owed_ = false;
-    if (!idle_fade_.done(now) || backdrop_fading(now) || pressing(now) || title_glow_.moving(now) || slide_busy())
-        dirty_ = true;
+    if (!idle_fade_.done(now))
+        mark(kSiteStepEndIdle);
+    if (backdrop_fading(now))
+        mark(kSiteStepEndBackdrop);
+    if (pressing(now))
+        mark(kSiteStepEndPress);
+    if (title_glow_.moving(now))
+        mark(kSiteStepEndGlow);
+    if (slide_busy())
+        mark(kSiteStepEndSlide);
 }
 
 NowPlaying::RestLook NowPlaying::rest_look(int64_t now)
@@ -3109,8 +3192,7 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
     NpParts keep = parts_;
     parts_ = {};
     parts_.content = parts_.back = parts_.rings = parts_.status = parts_.title = parts_.top = std::clamp(a, 0, 256);
-    bool was = dirty_;
-    dirty_ = false;
+    MarkKeep was = hold_marks();
     uint32_t owe = fonts_.owed_epoch(), misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
     int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = px(tok::npArtTop);
     Rect text_clip{px(tok::npTextX), oy, px(tok::npTextRight), kPortraitH + oy};
@@ -3142,7 +3224,7 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
         const Shown& t = text_held_ ? held_ : shown_;
         std::vector<GlowText> gt{{title_role().style(), t.title, to64(tok::npTextX), px(tok::npTitleY) + oy}};
         if (!title_glow_.draw(c, fonts_, gt, text_clip, {}, rest_at_))
-            dirty_ = true;
+            mark(kSiteContentGlow);
         break;
     }
     default: {
@@ -3167,7 +3249,7 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
     }
     bool owed = dirty_ || fonts_.owed_epoch() != owe || fonts_.fallback_misses() != misses ||
                 fonts_.deferrals() != deferred;
-    dirty_ = was;
+    put_marks(was);
     parts_ = keep;
     return owed ? Painted::Owed : Painted::Done;
 }

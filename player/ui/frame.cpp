@@ -1789,6 +1789,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             q.xf.x += dx;
             q.xf.y += dy;
             if (!src.layer(o.layer, lr)) {
+                prof::Scope pp(prof::FramePainted);
                 Painted r = src.extent(o.layer, e) ? painted_quad(q, e, t, oc, src, sc) : Painted::Gone;
                 ok = ok && r == Painted::Done && (sc.twin_ref || px_translate(q.xf));
                 if (r == Painted::Owed)
@@ -1801,6 +1802,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                 i++;
                 continue;
             }
+            prof::Scope pq(q.blend == Blend::Copy && q.a >= 256 ? prof::FrameCopy : prof::FrameBlend);
             const ColSpan* skip = pl && i == first ? cover_of(f, i, q, lr, t, src, sc) : nullptr;
             if (run_quad(f, i == first, q, lr, t, oc, sc, nullptr, skip))
                 continue;
@@ -1823,6 +1825,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
         }
         c.set_clip(oc.intersect(t.clip));
         if (o.kind == OpKind::Fill && o.layer) {
+            prof::Scope pf(prof::FrameFill);
             const Rect* rs = nullptr;
             int nr = 0;
             if (!src.rects(o.layer, rs, nr)) {
@@ -1834,6 +1837,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             continue;
         }
         if (o.kind == OpKind::Fill) {
+            prof::Scope pf(prof::FrameFill);
             c.blend(r, o.rgb, o.a);
             continue;
         }

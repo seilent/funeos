@@ -37,6 +37,53 @@ std::shared_ptr<const SearchIndex> search_index(const std::shared_ptr<const Snap
     return x;
 }
 
+constexpr char kEqMagic[8] = {'F', 'D', 'E', 'Q', 'F', '1', 0, 0};
+
+void put_u32(std::vector<uint8_t>& b, uint32_t v) { b.insert(b.end(), (const uint8_t*)&v, (const uint8_t*)&v + 4); }
+
+std::vector<uint8_t> eq_files_bytes(const std::vector<std::string>& files)
+{
+    std::vector<uint8_t> b(kEqMagic, kEqMagic + 8);
+    put_u32(b, 1);
+    put_u32(b, (uint32_t)files.size());
+    for (const std::string& f : files) {
+        put_u32(b, (uint32_t)f.size());
+        b.insert(b.end(), f.begin(), f.end());
+    }
+    put_u32(b, crc32(b.data(), b.size()));
+    return b;
+}
+
+bool load_eq_files(const std::string& dir, std::vector<std::string>& out)
+{
+    std::vector<uint8_t> b;
+    if (!read_file(dir + "/" + kEqFilesFile, b, 1u << 20) || b.size() < 20 || memcmp(b.data(), kEqMagic, 8) != 0)
+        return false;
+    uint32_t crc, ver, n;
+    memcpy(&crc, b.data() + b.size() - 4, 4);
+    memcpy(&ver, b.data() + 8, 4);
+    memcpy(&n, b.data() + 12, 4);
+    size_t at = 16, end = b.size() - 4;
+    if (crc32(b.data(), end) != crc || ver != 1 || n > (end - at) / 4)
+        return false;
+    std::vector<std::string> files(n);
+    for (std::string& f : files) {
+        uint32_t k;
+        if (end - at < 4)
+            return false;
+        memcpy(&k, b.data() + at, 4);
+        at += 4;
+        if (end - at < k)
+            return false;
+        f.assign((const char*)b.data() + at, k);
+        at += k;
+    }
+    if (at != end)
+        return false;
+    out = std::move(files);
+    return true;
+}
+
 void signal_fd(int fd)
 {
     uint64_t one = 1;
@@ -266,6 +313,7 @@ void Library::card(const CardReq& r)
         search_.reset();
         moves_.clear();
         lists_.reset();
+        eq_.reset();
         done_ = ArtistKeys{};
         done_ready_ = false;
     }
@@ -356,6 +404,29 @@ std::shared_ptr<const PlaylistSet> Library::take_playlists()
     return lists_gen_ == card_gen_ ? p : nullptr;
 }
 
+std::shared_ptr<const std::vector<std::string>> Library::take_eq_files()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    std::shared_ptr<const std::vector<std::string>> p;
+    p.swap(eq_);
+    return eq_gen_ == card_gen_ ? p : nullptr;
+}
+
+void Library::publish_eq(std::vector<std::string> files, uint32_t gen)
+{
+    std::vector<uint8_t> b = eq_files_bytes(files);
+    std::string path = o_.data_dir + "/" + kEqFilesFile;
+    if (persist_)
+        persist_->write(path, std::move(b));
+    else
+        write_atomic(path, b.data(), b.size());
+    std::lock_guard<std::mutex> l(mu_);
+    if (gen != card_gen_)
+        return;
+    eq_ = std::make_shared<const std::vector<std::string>>(std::move(files));
+    eq_gen_ = gen;
+}
+
 void Library::publish_lists(PlaylistSet set, uint32_t gen)
 {
     std::vector<uint8_t> b = playlists_bytes(set);
@@ -383,6 +454,9 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
     std::shared_ptr<const Folders> fs;
     PlaylistSet set;
     bool lists = false;
+    std::vector<std::string> eq;
+    if (!dir_.empty())
+        load_eq_files(dir_, eq);
     if (s->tracks() && !dir_.empty()) {
         nw = newest_albums(*s, dir_, kNewest);
         fs = Folders::build(*s, dir_ + "/" + kPathsFile);
@@ -401,6 +475,8 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
             lists_ = std::make_shared<const PlaylistSet>(std::move(set));
             lists_gen_ = gen;
         }
+        eq_ = std::make_shared<const std::vector<std::string>>(std::move(eq));
+        eq_gen_ = gen;
     }
     signal_fd(efd_);
     boot_done();
@@ -608,6 +684,7 @@ void Library::run()
         long long keys_ms = 0;
         if (done) {
             publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists, o_.fs), gen);
+            publish_eq(st.eq_files, gen);
             auto t0 = std::chrono::steady_clock::now();
             keys = artist_keys(*next);
             if (based_dir_ != dir_ && cur)

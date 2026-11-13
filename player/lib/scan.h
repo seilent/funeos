@@ -14,6 +14,8 @@ namespace fd {
 
 class Persist;
 
+constexpr size_t kEqFilesMax = 512;
+
 struct ScanOptions {
     std::string root;
     std::string data_dir;
@@ -34,6 +36,7 @@ struct ScanOptions {
     std::string writer_mark;
     std::string mount_root;
     const TreeFs* fs = nullptr;
+    size_t eq_param_max = kEqFilesMax, eq_graphic_max = kEqFilesMax;
 };
 
 enum class ScanStatus { Done, CardOut, Failed };
@@ -41,6 +44,7 @@ enum class ScanStatus { Done, CardOut, Failed };
 bool is_mount(const std::string& root);
 bool disc_dir(const std::string& rel, uint16_t& disc);
 int art_rank(const char* n);
+int eq_file_kind(const char* name);
 
 using AlbumMoves = std::vector<std::pair<uint64_t, uint64_t>>;
 
@@ -55,11 +59,12 @@ struct ScanStats {
     int64_t ms = 0;
     long peak_anon_kb = 0;
     std::string error;
-    std::vector<std::string> playlists;
+    std::vector<std::string> playlists, eq_files;
     AlbumMoves moves;
 };
 
 constexpr const char* kTreeFile = "tree.sum";
+constexpr const char* kEqFilesFile = "eqfiles.bin";
 
 const char* scan_rules();
 

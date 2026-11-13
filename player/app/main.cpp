@@ -3409,7 +3409,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         bool rename = how == "rename" || how == "renamed" || how == "taken";
         bool cw = how == "file" || how == "bands" || how == "addband" || how == "fullbands" || how == "save" ||
                   how == "saved" || how == "delete" || rename;
-        bool fit = how == "importing" || how == "imported", imp = how == "import" || fit;
+        bool fit = how == "importing" || how == "imported", imp = how == "import" || how == "importfound" || fit;
         bool picker = how == "type" || how == "typestep";
         if (cw || picker || how == "custom" || how == "band" || how == "edit" || how == "export") {
             at = knob(at, 1) + 120;
@@ -5643,6 +5643,20 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 while (i == 1 && !shot_fit_go)
                     usleep(1000);
             };
+        }
+        if (how == "importfound") {
+            const std::string studio = "Preamp: -2.0 dB\nFilter 1: ON PK Fc 3000 Hz Gain -2.0 dB Q 1.00\n";
+            write_atomic(dirs.root + "/EQ/Studio Monitor ParametricEQ.txt", studio.data(), studio.size());
+            std::vector<std::string> found = {
+                "Downloads/oratory1990/over-ear/HD 600/HD 600 ParametricEQ.txt",
+                "Downloads/crinacle/over-ear/HD 600/HD 600 ParametricEQ.txt",
+                "Downloads/AutoEQ/Beyerdynamic DT 1990 PRO Analytical Earpads Balanced Cable ParametricEQ.txt",
+                "Downloads/crinacle/Beyerdynamic DT 1990 PRO Analytical Earpads Balanced Cable ParametricEQ.txt"};
+            for (const std::string& f : found) {
+                mkdirs(dir_of(dirs.root + "/" + f));
+                write_atomic(dirs.root + "/" + f, studio.data(), studio.size());
+            }
+            app.eq_store().set_found(std::move(found));
         }
         if (how == "gimport") {
             int g[fa::kEqStageBands] = {30, 20, 10, 0, -10, -10, 0, 10, 20, 30};
@@ -8967,6 +8981,11 @@ int run_scan(int argc, char** argv)
         if (!write_atomic(o.data_dir + "/" + kPlaylistsFile, b.data(), b.size()))
             return 1;
         printf("SCAN pass %d: %zu playlists\n", pass + 1, set.lists.size());
+        std::string eq;
+        for (const std::string& p : st.eq_files)
+            eq += (eq.empty() ? "" : "\n") + p;
+        printf("SCAN pass %d: %zu eq files, hash %016llx\n", pass + 1, st.eq_files.size(),
+               (unsigned long long)hash64(eq));
         old = s;
     }
     return 0;
@@ -10629,6 +10648,8 @@ int main(int argc, char** argv)
                     log_info("funeos: %zu playlists\n", pl->lists.size());
                     app.set_playlists(pl);
                 }
+                if (std::shared_ptr<const std::vector<std::string>> eq = library.take_eq_files())
+                    app.eq_store().set_found(*eq);
             } else if (fd == app.search_fd()) {
                 app.search_poll(nms);
             } else if (fd == fonts.event_fd()) {

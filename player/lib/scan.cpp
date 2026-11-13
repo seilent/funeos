@@ -216,7 +216,7 @@ struct Sheet {
 };
 
 constexpr char kTreeMagic[8] = {'F', 'D', 'T', 'R', 'E', 'E', 'S', '2'};
-constexpr uint32_t kTreeVersion = 2;
+constexpr uint32_t kTreeVersion = 3;
 constexpr size_t kTreeCap = 8u << 20;
 
 struct TreeSum {
@@ -226,6 +226,7 @@ struct TreeSum {
     std::vector<std::pair<uint64_t, uint64_t>> keys;
     std::vector<std::string> playlists;
     std::vector<std::pair<std::string, uint64_t>> cues;
+    std::vector<std::string> eq_files;
 };
 
 void put_u32(std::vector<uint8_t>& b, uint32_t v) { b.insert(b.end(), (const uint8_t*)&v, (const uint8_t*)&v + 4); }
@@ -261,6 +262,9 @@ std::vector<uint8_t> tree_bytes(const TreeSum& t)
         put_str(b, c.first);
         put_u64(b, c.second);
     }
+    put_u32(b, (uint32_t)t.eq_files.size());
+    for (const std::string& p : t.eq_files)
+        put_str(b, p);
     put_u32(b, crc32(b.data(), b.size()));
     return b;
 }
@@ -315,6 +319,12 @@ bool tree_parse(const std::vector<uint8_t>& b, TreeSum& t)
     t.cues.resize(n);
     for (auto& c : t.cues)
         if (!str(c.first) || !u64(c.second))
+            return false;
+    if (!u32(n) || n > (end - at) / 4)
+        return false;
+    t.eq_files.resize(n);
+    for (std::string& p : t.eq_files)
+        if (!str(p))
             return false;
     return at == end;
 }
@@ -575,6 +585,7 @@ private:
     bool touched(const std::string& rel) const;
     bool known(const std::string& rel, int64_t& mtime, int64_t& size) const;
     bool walk();
+    void eq_file(const std::string& rel, const std::string& name, int kind);
     bool file(const std::string& rel, const char* name, int64_t mtime, int64_t size, uint32_t dir, const Sheet* sheet);
     bool add(Put& p, LibTrack& t, uint32_t old_track, bool reuse, uint32_t album_title, uint32_t album_artist_off,
              const std::vector<std::string>& artist_names);
@@ -621,6 +632,7 @@ private:
     bool have_a_ = false, busy0_ = false;
     uint64_t gen0_ = 0;
     std::vector<std::pair<std::string, uint64_t>> cues_;
+    size_t eq_seen_[2] = {};
     ScanStats& st_;
     Marker marker_;
     std::vector<std::string> touched_, parents_;
@@ -1274,6 +1286,7 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
     t.dirs = st_.dirs;
     t.playlists = st_.playlists;
     t.cues = cues_;
+    t.eq_files = st_.eq_files;
     std::vector<uint8_t> bytes = tree_bytes(t);
     std::string path = o_.data_dir + "/" + kTreeFile;
     if (persist)
@@ -1520,6 +1533,17 @@ bool Scan::keep_dir(const std::string& rel, uint32_t parent)
     return true;
 }
 
+void Scan::eq_file(const std::string& rel, const std::string& name, int kind)
+{
+    size_t cap = kind == 1 ? o_.eq_param_max : o_.eq_graphic_max;
+    size_t& seen = eq_seen_[kind - 1];
+    if (seen++ < cap)
+        st_.eq_files.push_back(rel.empty() ? name : rel + "/" + name);
+    else if (seen == cap + 1)
+        fprintf(stderr, "funeos: scan: more than %zu %s eq files, the first %zu kept\n", cap,
+                kind == 1 ? "parametric" : "graphic", cap);
+}
+
 bool Scan::walk()
 {
     std::vector<std::pair<std::string, uint32_t>> stack{{"", kNone}};
@@ -1595,6 +1619,9 @@ bool Scan::walk()
                     st_.playlists.push_back(rel.empty() ? n : rel + "/" + n);
                 else if (!lone_tmp(n).empty() && !named(ents, lone_tmp(n)))
                     st_.playlists.push_back((rel.empty() ? "" : rel + "/") + lone_tmp(n));
+                else if (int k = eq_file_kind(n.c_str()))
+                    if (k == 1 || !named(ents, n.substr(0, n.size() - 14) + " ParametricEQ" + n.substr(n.size() - 4)))
+                        eq_file(rel, n, k);
             }
         }
         uint32_t di = make_dir(rel, parent);
@@ -1955,6 +1982,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
                     st_.tracks = old_->tracks();
                     st_.dirs = t.dirs;
                     st_.playlists = t.playlists;
+                    st_.eq_files = t.eq_files;
                     st_.unchanged = st_.confirmed = true;
                     done(ScanStatus::Done);
                     return old_;
@@ -2047,6 +2075,21 @@ int art_rank(const char* n)
     if (strncasecmp(n, "front.", 6) == 0 &&
         (strcasecmp(n + 6, "jpg") == 0 || strcasecmp(n + 6, "jpeg") == 0 || strcasecmp(n + 6, "png") == 0))
         return 1;
+    return 0;
+}
+
+int eq_file_kind(const char* name)
+{
+    size_t n = strlen(name);
+    if (n < 4 || strcasecmp(name + n - 4, ".txt") != 0)
+        return 0;
+    n -= 4;
+    const char* const tails[] = {" ParametricEQ", " GraphicEQ"};
+    for (int k = 0; k < 2; k++) {
+        size_t t = strlen(tails[k]);
+        if (n > t && memcmp(name + n - t, tails[k], t) == 0)
+            return k + 1;
+    }
     return 0;
 }
 

@@ -338,6 +338,11 @@ public:
     SvcLoginPage& svc_login() { return svc_login_; }
     PlaylistEdits& playlist_edits() { return pled_; }
     const std::vector<std::string>& sheet_verbs() const { return sheet_verbs_; }
+    std::string sheet_focus_path() const
+    {
+        int f = menu_.focus();
+        return f >= 0 && f < (int)row_items_.size() ? row_items_[(size_t)f].path : "";
+    }
     const std::string& sheet_title() const { return sheet_.title; }
     std::vector<std::string> sheet_values() const;
     int sheet_edit() const { return menu_.edit(); }
@@ -1679,10 +1684,11 @@ private:
         EqField field = EqField::Type;
         std::string title, value, path;
         bool line = false, mixed = false;
+        size_t tail = 0;
         bool operator==(const RowItem& o) const
         {
             return key == o.key && field == o.field && title == o.title && value == o.value && path == o.path &&
-                   line == o.line && mixed == o.mixed;
+                   line == o.line && mixed == o.mixed && tail == o.tail;
         }
         bool same(const RowItem& o) const { return key == o.key && field == o.field && path == o.path; }
     };

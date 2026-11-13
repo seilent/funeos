@@ -18,7 +18,7 @@ constexpr const char* kArtSumFile = "art.sum";
 constexpr size_t kCardSample = 16, kCardSampleHits = 12;
 constexpr uint64_t kCardFloor = 4u << 20, kCardMargin = 2u << 20;
 
-extern const char* const kCardFiles[11];
+extern const char* const kCardFiles[12];
 
 struct CardId {
     std::string fs, label, cid, names;

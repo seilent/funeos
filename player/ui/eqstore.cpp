@@ -10,10 +10,14 @@
 #include <dirent.h>
 #include <iterator>
 #include <pthread.h>
+#include <set>
 #include <unistd.h>
+#include <unordered_map>
+#include <unordered_set>
 
 #include "../core/log.h"
 #include "../lib/persist.h"
+#include "../lib/scan.h"
 #include "../lib/util.h"
 #include "prefs.h"
 #include "tokens.h"
@@ -1117,6 +1121,102 @@ std::vector<EqImport> eq_list_card(const std::string& root, const std::atomic<bo
     return out;
 }
 
+std::vector<EqFound> eq_found(const std::vector<std::string>& paths)
+{
+    std::vector<EqFound> out;
+    for (uint32_t i = 0; i < paths.size(); i++) {
+        const std::string& p = paths[i];
+        if (p.find('/') == 2 && p.find('/', 3) == std::string::npos && lower(p.substr(0, 2)) == "eq")
+            continue;
+        int k = eq_file_kind(base_of(p).c_str());
+        if (k)
+            out.push_back({i, k == 1 ? EqFile::Parametric : EqFile::GraphicEq,
+                           k == 1 ? eq_source_name(p) : eq_import_name(p)});
+    }
+    return out;
+}
+
+std::vector<EqRow> eq_import_rows(const std::vector<EqImport>& imports, const std::vector<EqFound>& found,
+                                  const std::vector<std::string>& paths, const std::string& root, bool graphic)
+{
+    std::vector<EqRow> out;
+    for (uint32_t i = 0; i < imports.size(); i++) {
+        const EqImport& m = imports[i];
+        if (m.graphic() == graphic &&
+            !(m.kind == EqFile::GraphicEq && std::any_of(imports.begin(), imports.end(), [&](const EqImport& o) {
+                  return o.kind == EqFile::Parametric && o.name == m.name;
+              })))
+            out.push_back({false, i, m.name});
+    }
+    if (!graphic && !found.empty()) {
+        std::vector<uint32_t> order(found.size());
+        for (uint32_t i = 0; i < order.size(); i++)
+            order[i] = i;
+        std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+            const EqFound &x = found[a], &y = found[b];
+            bool less = eq_name_less(x.name, y.name);
+            if (less || eq_name_less(y.name, x.name))
+                return less;
+            return paths[x.path] < paths[y.path];
+        });
+        std::set<std::string> param;
+        for (const EqFound& f : found)
+            if (f.kind == EqFile::Parametric)
+                param.insert(dir_of(paths[f.path]) + "/" + f.name);
+        for (uint32_t i : order)
+            if (found[i].kind == EqFile::Parametric || !param.count(dir_of(paths[found[i].path]) + "/" + found[i].name))
+                out.push_back({true, i, found[i].name});
+    }
+    std::unordered_map<std::string, std::vector<size_t>> named;
+    for (size_t i = 0; i < out.size(); i++)
+        named[out[i].title].push_back(i);
+    for (const auto& g : named) {
+        const std::vector<size_t>& rows = g.second;
+        if (rows.size() < 2)
+            continue;
+        std::vector<std::vector<std::string>> up(rows.size());
+        for (size_t j = 0; j < rows.size(); j++) {
+            const EqRow& r = out[rows[j]];
+            std::string rel = r.found ? paths[found[r.at].path] : imports[r.at].path;
+            if (!r.found && rel.compare(0, root.size() + 1, root + "/") == 0)
+                rel.erase(0, root.size() + 1);
+            for (size_t e = rel.rfind('/'); e != std::string::npos && e > 0;) {
+                size_t b = rel.rfind('/', e - 1), from = b == std::string::npos ? 0 : b + 1;
+                up[j].push_back(rel.substr(from, e - from));
+                e = b;
+            }
+        }
+        for (size_t j = 0; j < rows.size(); j++) {
+            EqRow& r = out[rows[j]];
+            if (!r.found || up[j].empty())
+                continue;
+            size_t at = 0;
+            for (size_t k = 0; k < up[j].size(); k++) {
+                bool apart = true;
+                for (size_t o = 0; o < rows.size() && apart; o++)
+                    apart = o == j || k >= up[o].size() || up[o][k] != up[j][k];
+                if (apart) {
+                    at = k;
+                    break;
+                }
+            }
+            r.title = g.first + " (" + up[j][at] + ")";
+            r.tail = up[j][at].size() + 3;
+        }
+    }
+    std::vector<EqRow> kept;
+    std::unordered_set<std::string> seen;
+    size_t cap = (size_t)(tok::eq_importsMax >> 16);
+    for (EqRow& r : out) {
+        if (!seen.insert(r.title).second && r.found)
+            continue;
+        if (kept.size() >= cap)
+            break;
+        kept.push_back(std::move(r));
+    }
+    return kept;
+}
+
 std::pair<std::string, std::string> eq_card_note(int err)
 {
     if (err == EROFS)
@@ -1226,7 +1326,14 @@ std::vector<EqGraphicSource> eq_list_graphic(const std::string& data_dir, const 
     return out;
 }
 
-EqStore::EqStore() { fit_opts_.budget_ms = tok::eq_importMs >> 16; }
+EqStore::EqStore()
+{
+    fit_opts_.budget_ms = tok::eq_importMs >> 16;
+    auto set = std::make_shared<EqRowSet>();
+    set->imports = std::make_shared<const std::vector<EqImport>>();
+    set->paths = std::make_shared<const std::vector<std::string>>();
+    rows_ = std::move(set);
+}
 
 EqStore::~EqStore()
 {
@@ -1286,9 +1393,16 @@ void EqStore::run()
     lower_priority(10, true);
     std::unique_lock<std::mutex> l(mu_);
     for (;;) {
-        cv_.wait(l, [this] { return quit_ || want_ || !fit_want_.empty() || !backup_want_.empty(); });
+        cv_.wait(l, [this] { return quit_ || want_ || rows_want_ || !fit_want_.empty() || !backup_want_.empty(); });
         if (quit_)
             return;
+        if (!want_ && rows_want_) {
+            if (!rows(l, rows_imports_) && !quit_)
+                rows_want_ = true;
+            acknowledge();
+            cv_.notify_all();
+            continue;
+        }
         if (!want_) {
             if (!fit_want_.empty())
                 fit(l);
@@ -1308,13 +1422,16 @@ void EqStore::run()
         if (card)
             list.backups = eq_list_backups(root_, &cancel_);
         l.lock();
+        auto imports = std::make_shared<const std::vector<EqImport>>(list.imports);
+        bool built = !cancel_.load() && rows(l, imports);
         busy_ = false;
-        if (cancel_.load()) {
+        if (!built || cancel_.load()) {
             if (held_)
                 again_ = true;
             else
                 want_ = true;
         } else {
+            rows_imports_ = std::move(imports);
             ready_ = std::move(list);
             have_ = true;
         }
@@ -1327,6 +1444,7 @@ void EqStore::fit(std::unique_lock<std::mutex>& l)
 {
     std::string path = std::move(fit_want_);
     fit_want_.clear();
+    bool any = fit_any_;
     busy_ = true;
     fa::EqFitOptions opt = fit_opts_;
     opt.cancel = &cancel_;
@@ -1334,22 +1452,25 @@ void EqStore::fit(std::unique_lock<std::mutex>& l)
     std::vector<uint8_t> raw;
     std::vector<double> fq, gn;
     std::vector<std::string> log;
-    bool read = read_file(path, raw, (size_t)(tok::eq_fileMaxKib >> 16) << 10) &&
-                fa::parse_graphiceq(std::string(raw.begin(), raw.end()), fq, gn, &log);
     fa::EqProfile p;
+    bool got = read_file(path, raw, (size_t)(tok::eq_fileMaxKib >> 16) << 10);
+    std::string text(raw.begin(), raw.end());
+    bool parsed = got && any && fa::parse_autoeq(text, p, nullptr);
+    bool read = parsed || (got && fa::parse_graphiceq(text, fq, gn, &log));
     fa::EqFitStats st;
     auto t0 = std::chrono::steady_clock::now();
-    fa::EqFitEnd end = read ? fa::fit_graphiceq(fq, gn, p, opt, &st) : fa::EqFitEnd::Cancelled;
+    fa::EqFitEnd end = parsed ? fa::EqFitEnd::Done : read ? fa::fit_graphiceq(fq, gn, p, opt, &st) : fa::EqFitEnd::Cancelled;
     long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     for (const std::string& m : log)
         log_info("funeos: eq import %s: %s\n", path.c_str(), m.c_str());
-    if (read)
+    if (read && !parsed)
         log_info("funeos: eq import %s: %d iterations, %d trials, %lld ms, %.2f db rms, end %d\n", path.c_str(),
                  st.iterations, st.trials, ms, st.rms, (int)end);
     l.lock();
     busy_ = false;
     fit_done_ = true;
     fit_read_ = read;
+    fit_parsed_ = parsed;
     fit_end_ = end;
     fit_result_ = p;
     acknowledge();
@@ -1378,6 +1499,11 @@ void EqStore::read(std::unique_lock<std::mutex>& l)
 
 void EqStore::hold(bool on)
 {
+    if (found_held_ != on) {
+        found_held_ = on;
+        if (!rows_->found.empty())
+            rev_++;
+    }
     std::lock_guard<std::mutex> l(mu_);
     held_ = on;
     holding_ = on;
@@ -1394,6 +1520,7 @@ void EqStore::hold(bool on)
         fit_want_.clear();
         fit_done_ = true;
         fit_read_ = false;
+        fit_parsed_ = false;
     }
     if (!backup_want_.empty()) {
         backup_got_ = EqBackupRead{};
@@ -1419,13 +1546,15 @@ void EqStore::acknowledge()
 bool EqStore::listing() const
 {
     std::lock_guard<std::mutex> l(mu_);
-    return want_ || busy_ || have_ || !fit_want_.empty() || fit_done_ || !backup_want_.empty() || backup_done_;
+    return want_ || busy_ || have_ || rows_want_ || rows_have_ || !fit_want_.empty() || fit_done_ || !backup_want_.empty() ||
+           backup_done_;
 }
 
 bool EqStore::poll()
 {
     EqListing list;
-    bool listed = false, done = false, read = false;
+    std::shared_ptr<const EqRowSet> rows;
+    bool listed = false, done = false, read = false, parsed = false;
     fa::EqFitEnd end = fa::EqFitEnd::Done;
     fa::EqProfile p;
     {
@@ -1435,10 +1564,15 @@ bool EqStore::poll()
             listed = true;
             list = std::move(ready_);
         }
+        if (rows_have_) {
+            rows_have_ = false;
+            rows = std::move(rows_ready_);
+        }
         if (fit_done_) {
             fit_done_ = false;
             done = true;
             read = fit_read_;
+            parsed = fit_parsed_;
             end = fit_end_;
             p = fit_result_;
         }
@@ -1450,14 +1584,19 @@ bool EqStore::poll()
     }
     if (listed)
         land(std::move(list));
+    bool landed = rows != nullptr;
+    if (landed) {
+        rows_ = std::move(rows);
+        rev_++;
+    }
     if (done)
-        imported(read, end, p);
-    return listed || done || backup_have_;
+        imported(read, parsed, end, p);
+    return listed || landed || done || backup_have_;
 }
 
 void EqStore::set_sources(std::vector<EqSource> list)
 {
-    land({std::move(list), glisted_, 0, imports_, !imports_.empty() || !backups_.empty(), backups_});
+    land({std::move(list), glisted_, 0, imports_, listed_card_, backups_});
 }
 
 void EqStore::land(EqListing l)
@@ -1476,7 +1615,49 @@ void EqStore::land(EqListing l)
     for (int o = 0; o < kEqSlots; o++)
         if (presets_[o].find('/') != std::string::npos)
             stale_[o] = true;
+    listed_card_ = l.card;
     rev_++;
+}
+
+void EqStore::set_found(std::vector<std::string> paths)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        found_want_ = std::make_shared<const std::vector<std::string>>(std::move(paths));
+        rows_want_ = true;
+    }
+    start_thread();
+    cv_.notify_all();
+}
+
+bool EqStore::rows(std::unique_lock<std::mutex>& l, std::shared_ptr<const std::vector<EqImport>> imports)
+{
+    rows_want_ = false;
+    std::shared_ptr<const std::vector<std::string>> paths = found_want_;
+    l.unlock();
+    if (rows_hook_)
+        rows_hook_();
+    auto t0 = std::chrono::steady_clock::now();
+    auto set = std::make_shared<EqRowSet>();
+    set->imports = imports ? imports : std::make_shared<const std::vector<EqImport>>();
+    set->paths = paths ? paths : std::make_shared<const std::vector<std::string>>();
+    set->found = eq_found(*set->paths);
+    static const std::vector<EqFound> none;
+    for (int g = 0; g < 2 && !cancel_.load(); g++) {
+        set->rows[g] = eq_import_rows(*set->imports, set->found, *set->paths, root_, g == 1);
+        if (!cancel_.load())
+            set->own[g] = eq_import_rows(*set->imports, none, *set->paths, root_, g == 1);
+    }
+    row_tid_ = self_tid();
+    row_builds_++;
+    long long us = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
+    log_info("funeos: eq rows %zu in %lld.%03lld ms\n", set->rows[0].size() + set->rows[1].size(), us / 1000, us % 1000);
+    l.lock();
+    if (cancel_.load())
+        return false;
+    rows_ready_ = std::move(set);
+    rows_have_ = true;
+    return true;
 }
 
 bool EqStore::card_key(const std::string& key) const
@@ -1858,19 +2039,20 @@ bool EqStore::delete_preset(const std::string& path, int64_t now, EqRefusal* why
     return true;
 }
 
-std::vector<EqImport> EqStore::import_list(bool graphic) const
+std::string EqStore::import_path(const EqRow& r) const
 {
-    std::vector<EqImport> out;
-    std::copy_if(imports_.begin(), imports_.end(), std::back_inserter(out), [&](const EqImport& i) {
-        return i.graphic() == graphic &&
-               !(i.kind == EqFile::GraphicEq && std::any_of(imports_.begin(), imports_.end(), [&](const EqImport& o) {
-                     return o.kind == EqFile::Parametric && o.name == i.name;
-                 }));
-    });
-    return out;
+    return r.found ? root_ + "/" + (*rows_->paths)[rows_->found[r.at].path] : (*rows_->imports)[r.at].path;
 }
 
-bool EqStore::importable(bool graphic) const { return !import_list(graphic).empty(); }
+const EqFound* EqStore::found_entry(const std::string& path) const
+{
+    if (!listed_card_ || found_held_ || path.compare(0, root_.size() + 1, root_ + "/") != 0)
+        return nullptr;
+    for (const EqFound& f : rows_->found)
+        if (path.compare(root_.size() + 1, std::string::npos, (*rows_->paths)[f.path]) == 0)
+            return &f;
+    return nullptr;
+}
 
 std::string EqStore::adopt(bool g, const std::string& name, const EqProfileI& p, const int gains[fa::kEqStageBands],
                            const std::string& back, int64_t now)
@@ -1898,11 +2080,12 @@ std::string EqStore::adopt(bool g, const std::string& name, const EqProfileI& p,
 bool EqStore::import(int out, const std::string& path, int64_t now)
 {
     auto m = std::find_if(imports_.begin(), imports_.end(), [&](const EqImport& i) { return i.path == path; });
-    if (!fit_path_.empty() || m == imports_.end() || m->graphic() != graphic_[out])
+    const EqFound* f = m == imports_.end() ? found_entry(path) : nullptr;
+    if (!fit_path_.empty() || (m == imports_.end() && !f) || (f ? graphic_[out] : m->graphic() != graphic_[out]))
         return false;
-    bool g = m->graphic();
-    if (m->kind == EqFile::GraphicEq) {
-        if (presets_full(false)) {
+    bool g = !f && m->graphic();
+    if (f || m->kind == EqFile::GraphicEq) {
+        if ((f ? f->kind : m->kind) == EqFile::GraphicEq && presets_full(false)) {
             notes_.push_back({"too many presets", ""});
             return false;
         }
@@ -1911,10 +2094,11 @@ bool EqStore::import(int out, const std::string& path, int64_t now)
             if (held_)
                 return false;
             fit_want_ = path;
+            fit_any_ = f != nullptr;
         }
         start_thread();
         fit_path_ = path;
-        fit_name_ = m->name;
+        fit_name_ = f ? f->name : m->name;
         fit_out_ = out;
         fit_key_ = keys_[out];
         fit_graphic_ = graphic_[out];
@@ -1976,7 +2160,7 @@ bool EqStore::export_preset(int out)
     return true;
 }
 
-void EqStore::imported(bool read, fa::EqFitEnd end, const fa::EqProfile& p)
+void EqStore::imported(bool read, bool parsed, fa::EqFitEnd end, const fa::EqProfile& p)
 {
     std::string name = fit_name_;
     int out = fit_out_;
@@ -1984,6 +2168,21 @@ void EqStore::imported(bool read, fa::EqFitEnd end, const fa::EqProfile& p)
     rev_++;
     if (!read || end == fa::EqFitEnd::Cancelled) {
         notes_.push_back({"import failed", name});
+        return;
+    }
+    if (parsed) {
+        std::string to = adopt(false, name, eq_from(p), nullptr, fit_key_, 0);
+        if (to.empty()) {
+            notes_.push_back(presets_full(false) ? std::make_pair(std::string("too many presets"), std::string())
+                                                 : std::make_pair(std::string("import failed"), name));
+            return;
+        }
+        if (out >= 0 && keys_[out] == fit_key_ && graphic_[out] == fit_graphic_) {
+            touch(out, 0);
+            keys_[out] = to;
+            changed(out, false, 0);
+        }
+        notes_.push_back({"imported", preset_name(to)});
         return;
     }
     if (end == fa::EqFitEnd::Boost) {

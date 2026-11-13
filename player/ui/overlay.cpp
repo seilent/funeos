@@ -76,6 +76,20 @@ size_t fit_bytes(Fonts& f, const TextStyle& s, const std::string& t, int width64
     return fit;
 }
 
+std::string fit_tail(Fonts& f, const TextStyle& s, const std::string& t, size_t tail, int width64)
+{
+    std::string head = t.substr(0, t.size() - tail), end = t.substr(t.size() - tail);
+    while (f.width64(s, (head + end).c_str()) > width64) {
+        size_t sp = head.rfind(' ');
+        if (sp == std::string::npos || sp == 0)
+            break;
+        head.resize(sp);
+        while (!head.empty() && head.back() == ' ')
+            head.pop_back();
+    }
+    return head + end;
+}
+
 size_t wrap_at(Fonts& f, const TextStyle& s, const std::string& t, int width64)
 {
     std::vector<std::string> first = wrap_lines(f, s, t, width64, 1);
@@ -133,6 +147,9 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     mixed_.clear();
     wraps_.clear();
     subs_.clear();
+    tails_.clear();
+    fit_.clear();
+    fit_keys_.clear();
     swatches_.clear();
     pin_ = max_first_ = 0;
     mixed_title_ = mixed_title;
@@ -196,6 +213,10 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
     pin_ = (form_ == Sheet && (value_ || cells_)) || parts ? lead_ : 0;
     std::vector<size_t> cut((size_t)n, 0);
     std::vector<int> h((size_t)n, pitch), vx((size_t)n, INT_MIN);
+    if (fit_.size() != (size_t)n) {
+        fit_.assign((size_t)n, std::string());
+        fit_keys_.assign((size_t)n, FitKey{});
+    }
     for (int i = 0; i < n; i++) {
         bool line = read_only_ || i < lead_, note = value_ && i < lead_;
         bool mixed = i == mixed_row_ || ((size_t)i < mixed_.size() && mixed_[(size_t)i]);
@@ -326,6 +347,21 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         }
         if (line || cells_)
             c.set_clip(Rect{0, rt, clip_x, rt + rh}.intersect(keep));
+        size_t tail = (size_t)i < tails_.size() ? tails_[(size_t)i] : 0;
+        if (tail && !line) {
+            const std::string& item = model_.items[(size_t)i];
+            int w64 = clip_x * 64 - to64(tok::edge);
+            FitKey& k = fit_keys_[(size_t)i];
+            if (!k.set || k.tail != tail || k.width64 != w64 || k.px != s.px || k.track64 != s.track64 ||
+                k.weight != s.weight || k.tcase != s.tcase || k.item != item) {
+                fit_runs_++;
+                fit_[(size_t)i] = tail < item.size() && f.width64(s, item.c_str()) > w64 ? fit_tail(f, s, item, tail, w64)
+                                                                                         : std::string();
+                k = FitKey{item, tail, w64, s.px, s.track64, s.weight, s.tcase, true};
+            }
+        } else if (!fit_[(size_t)i].empty()) {
+            fit_[(size_t)i].clear();
+        }
         int si = i - lead_;
         uint32_t ink = i == mark_ ? accent(ui_scheme()) : kWhite;
         if (i == press_)
@@ -335,7 +371,7 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
             if (glow_.key() != i)
                 glow_.down(i, now);
             std::vector<GlowText> gt;
-            const std::string& t = model_.items[(size_t)i];
+            const std::string& t = fit_[(size_t)i].empty() ? model_.items[(size_t)i] : fit_[(size_t)i];
             if (cut[(size_t)i]) {
                 size_t r = t.find_first_not_of(' ', cut[(size_t)i]);
                 gt.push_back({s, t.substr(0, cut[(size_t)i]), to64(tok::edge), base});
@@ -360,7 +396,8 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
             f.draw(c, s, r == std::string::npos ? "" : t.c_str() + r, to64(tok::edge),
                    base + f.ascent(s.px) + f.descent(s.px), ink, alpha256(a));
         } else {
-            f.draw(c, s, model_.items[i].c_str(), to64(tok::edge), base, ink, alpha256(a));
+            f.draw(c, s, (fit_[(size_t)i].empty() ? model_.items[(size_t)i] : fit_[(size_t)i]).c_str(), to64(tok::edge), base,
+                   ink, alpha256(a));
         }
         if (parts && i < lead_) {
             int next = base;

@@ -59,7 +59,7 @@ Captured on the Sony NW-A105.
 - Correction EQ for the earphone, before the EQ, per output and per Bluetooth headset. Settings > Effects > Correction EQ
 - Named EQ presets, renamed on the device. Settings > Effects > EQ > Save preset, Rename preset
 - Volume drops to a safe level when the headphones EQ file is missing
-- AutoEQ ParametricEQ and GraphicEQ import from the SD card `EQ` folder, preset export to it. Settings > Effects > EQ > Import, Export preset
+- AutoEQ ParametricEQ and GraphicEQ import from anywhere on the SD card, presets export to `EQ`. Settings > Effects > EQ > Import, Export preset
 - Typed EQ values, date and time. Hold the value
 - Settings values pick from a list. A turn tries the value, back undoes it
 - DAC digital filter (NOS on the TempoTec V1, and on the HiBy R1 with the `codec` set), balance, max volume and power on

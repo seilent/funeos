@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -56,6 +57,26 @@ struct EqImport {
     EqProfileI profile;
     int gains[fa::kEqStageBands] = {};
     bool graphic() const { return kind == EqFile::Graphic; }
+};
+
+struct EqFound {
+    uint32_t path = 0;
+    EqFile kind = EqFile::Parametric;
+    std::string name;
+};
+
+struct EqRow {
+    bool found = false;
+    uint32_t at = 0;
+    std::string title;
+    size_t tail = 0;
+};
+
+struct EqRowSet {
+    std::shared_ptr<const std::vector<EqImport>> imports;
+    std::shared_ptr<const std::vector<std::string>> paths;
+    std::vector<EqFound> found;
+    std::vector<EqRow> rows[2], own[2];
 };
 
 struct EqBackup {
@@ -136,6 +157,9 @@ std::vector<EqSource> eq_list(const std::string& data_dir, const std::string& ro
                               const std::atomic<bool>* cancel = nullptr, std::vector<EqImport>* imports = nullptr);
 std::vector<EqGraphicSource> eq_list_graphic(const std::string& data_dir, const std::atomic<bool>* cancel = nullptr);
 std::vector<EqImport> eq_list_card(const std::string& root, const std::atomic<bool>* cancel = nullptr);
+std::vector<EqFound> eq_found(const std::vector<std::string>& paths);
+std::vector<EqRow> eq_import_rows(const std::vector<EqImport>& imports, const std::vector<EqFound>& found,
+                                  const std::vector<std::string>& paths, const std::string& root, bool graphic);
 std::string eq_export_base(const std::string& name);
 std::pair<std::string, std::string> eq_card_note(int err);
 std::vector<EqBackup> eq_list_backups(const std::string& root, const std::atomic<bool>* cancel = nullptr);
@@ -191,6 +215,8 @@ public:
     bool listing() const;
     void set_sources(std::vector<EqSource> list);
     void land(EqListing l);
+    void set_found(std::vector<std::string> paths);
+    const std::vector<std::string>& found_paths() const { return *rows_->paths; }
     const std::string& key(int out) const { return keys_[out]; }
     bool graphic(int out) const { return graphic_[out]; }
     const std::string& preset(int out) const { return presets_[out]; }
@@ -216,8 +242,15 @@ public:
     std::vector<std::pair<std::string, std::string>> take_notes();
     const std::vector<EqGraphicSource>& graphics() const { return graphics_; }
     const std::vector<EqImport>& imports() const { return imports_; }
-    std::vector<EqImport> import_list(bool graphic) const;
-    bool importable(bool graphic) const;
+    const std::vector<EqRow>& import_list(bool graphic) const
+    {
+        return listed_card_ && !found_held_ ? rows_->rows[graphic] : rows_->own[graphic];
+    }
+    bool importable(bool graphic) const { return !import_list(graphic).empty(); }
+    std::string import_path(const EqRow& r) const;
+    uint32_t row_builds() const { return row_builds_.load(); }
+    pid_t row_tid() const { return row_tid_.load(); }
+    void set_rows_hook(std::function<void()> f) { rows_hook_ = std::move(f); }
     bool import(int out, const std::string& path, int64_t now);
     const std::string& importing() const { return fit_path_; }
     std::string import_name(const std::string& base, bool graphic = false) const;
@@ -303,7 +336,9 @@ private:
     void read(std::unique_lock<std::mutex>& l);
     void start_thread();
     void acknowledge();
-    void imported(bool read, fa::EqFitEnd end, const fa::EqProfile& p);
+    void imported(bool read, bool parsed, fa::EqFitEnd end, const fa::EqProfile& p);
+    const EqFound* found_entry(const std::string& path) const;
+    bool rows(std::unique_lock<std::mutex>& l, std::shared_ptr<const std::vector<EqImport>> imports);
 
     Persist* persist_ = nullptr;
     std::string dir_, root_;
@@ -333,6 +368,15 @@ private:
     std::vector<EqSource> sources_, listed_;
     std::vector<EqGraphicSource> graphics_, glisted_;
     std::vector<EqImport> imports_;
+    std::shared_ptr<const EqRowSet> rows_;
+    bool listed_card_ = false, found_held_ = false;
+    std::atomic<uint32_t> row_builds_{0};
+    std::atomic<pid_t> row_tid_{0};
+    std::shared_ptr<const std::vector<std::string>> found_want_;
+    std::shared_ptr<const std::vector<EqImport>> rows_imports_;
+    std::shared_ptr<const EqRowSet> rows_ready_;
+    bool rows_want_ = false, rows_have_ = false;
+    std::function<void()> rows_hook_;
     std::vector<EqBackup> backups_;
     EqBackupRead backup_got_, backup_ready_;
     std::string backup_want_;
@@ -357,7 +401,7 @@ private:
     std::atomic<pid_t> tid_{0};
     EqListing ready_;
     std::string fit_want_;
-    bool fit_done_ = false, fit_read_ = false;
+    bool fit_any_ = false, fit_done_ = false, fit_read_ = false, fit_parsed_ = false;
     fa::EqFitEnd fit_end_ = fa::EqFitEnd::Done;
     fa::EqProfile fit_result_;
     fa::EqFitOptions fit_opts_;

@@ -12282,9 +12282,11 @@ std::vector<App::RowItem> App::row_group()
         for (const EqPane::ERow& r : q->band_items(sheet_.band_no))
             out.push_back({SettingsPage::Key::None, r.field, r.title, r.value});
     if (sheet_.import)
-        for (const EqImport& m : eqs_.import_list(eqs_.graphic(q->output())))
-            out.push_back({SettingsPage::Key::None, EqField::Type, m.name, eqs_.importing() == m.path ? "importing" : "",
-                           m.path, false, true});
+        for (const EqRow& r : eqs_.import_list(eqs_.graphic(q->output()))) {
+            std::string path = eqs_.import_path(r);
+            const char* v = eqs_.importing() == path ? "importing" : "";
+            out.push_back({SettingsPage::Key::None, EqField::Type, r.title, v, std::move(path), false, true, r.tail});
+        }
     return out;
 }
 
@@ -12401,6 +12403,7 @@ void App::row_menu(const RowItem& focus, int64_t now)
 {
     std::vector<std::string> values;
     std::vector<bool> mixed;
+    std::vector<size_t> tails;
     sheet_verbs_.clear();
     int lines = 0, at = -1;
     for (size_t i = 0; i < row_items_.size(); i++) {
@@ -12408,6 +12411,7 @@ void App::row_menu(const RowItem& focus, int64_t now)
         sheet_verbs_.push_back(it.title);
         values.push_back(it.value);
         mixed.push_back(it.mixed);
+        tails.push_back(it.tail);
         lines += it.line;
         if (!it.line && it.same(focus))
             at = (int)i;
@@ -12416,6 +12420,7 @@ void App::row_menu(const RowItem& focus, int64_t now)
     sheet_.lead = ro ? 0 : lines;
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, ro, -1, false, sheet_.lead);
     menu_.cells(std::move(values), std::move(mixed), row_edit(row_items_));
+    menu_.tails(std::move(tails));
     if (sheet_.playlists)
         menu_.mark(through_mark(row_items_));
     if (at >= 0)

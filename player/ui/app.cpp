@@ -4633,6 +4633,11 @@ void App::track_play()
             e.start_local_s = wall - (s.boot_ms - e.boot_open) / 1000;
             e.has_zone = log->has_zone();
             e.zone_s = log->zone_s();
+            if (zone_of_) {
+                e.zone_s = zone_of_(e.start_local_s);
+                e.has_zone = true;
+                e.start_local_s += e.zone_s;
+            }
         }
         if (to == Scrobble::Card)
             e.card = base_of(card_dir_);
@@ -4646,11 +4651,18 @@ void App::card_log_tick(int64_t now)
 {
     if (!cardlog_)
         return;
+    uint32_t mounts = sys_ ? sys_->mounts() : 0;
+    if (mounts != log_mounts_) {
+        log_mounts_ = mounts;
+        log_gen_ = card_gen_ ? card_gen_() : 0;
+    }
     CardState st;
     st.ready = card_mounted() && !storage_ && !(sys_ && (sys_->releasing() || sys_->card_changing())) &&
-               (!player_ || player_->card_ready());
+               (!player_ || player_->card_ready()) && (!card_gen_ || lib_gen_ >= log_gen_);
     st.key = base_of(card_dir_);
-    st.mounts = sys_ ? sys_->mounts() : 0;
+    if (st.ready)
+        log_ready_mounts_ = log_mounts_;
+    st.mounts = log_ready_mounts_;
     cardlog_->tick(now, st);
 }
 

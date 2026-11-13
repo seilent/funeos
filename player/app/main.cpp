@@ -9768,6 +9768,8 @@ int main(int argc, char** argv)
     app.set_card_log(&cardlog);
     app.set_clock([] { return (int64_t)time(nullptr); },
                   [](int64_t s) { return !board::kHosted && set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
+    if constexpr (board::kHosted)
+        app.set_zone_of(host_zone_s);
     app.set_battery_source([&] { return sys ? sys->battery_capacity() : read_battery(battery); });
     app.start(start_ms);
     app.start_icons();

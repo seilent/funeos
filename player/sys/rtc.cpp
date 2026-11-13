@@ -54,4 +54,14 @@ bool set_wall(int64_t s, const char* dev, ClockSet set, RtcIo io)
     return true;
 }
 
+int32_t host_zone_s(int64_t s)
+{
+    tzset();
+    std::tm l{};
+    time_t t = (time_t)s;
+    if (!localtime_r(&t, &l))
+        return 0;
+    return (int32_t)l.tm_gmtoff;
+}
+
 }

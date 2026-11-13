@@ -1141,6 +1141,7 @@ public:
         wall_ = std::move(wall);
         set_clock_ = std::move(set);
     }
+    void set_zone_of(std::function<int32_t(int64_t)> f) { zone_of_ = std::move(f); }
     void set_rescan(std::function<uint32_t()> f) { rescan_ = std::move(f); }
     void set_rescan_paths(std::function<void(const std::vector<std::string>&)> f) { rescan_paths_ = std::move(f); }
     void set_root_access(std::function<int(const char*, int)> f) { root_access_ = std::move(f); }
@@ -3315,6 +3316,7 @@ private:
     uint32_t eq_gone_rev_ = UINT32_MAX;
     bool eq_gone_ = false;
     uint32_t mounts_seen_ = 0, back_gen_ = 0, lib_gen_ = 0, lib_seq_ = 0, arrive_misses_ = 0;
+    uint32_t log_mounts_ = 0, log_gen_ = 0, log_ready_mounts_ = 0;
     bool lib_ready_ = false;
     CardView pending_card_;
     std::string card_dir_, status_, lib_card_;
@@ -4133,6 +4135,7 @@ private:
     bool restart_ = false;
     std::function<int64_t()> wall_;
     std::function<bool(int64_t)> set_clock_;
+    std::function<int32_t(int64_t)> zone_of_;
     std::function<uint32_t()> rescan_, rebuild_;
     uint32_t scan_req_ = 0, scan_done_ = 0, rescan_n_ = 0, rebuild_n_ = 0;
     ScanStatus scan_status_ = ScanStatus::Done, rebuild_end_ = ScanStatus::Done;

@@ -64,6 +64,33 @@ bool pread_all(int fd, std::string& b, size_t n, off_t at)
     return true;
 }
 
+size_t landed(const std::string& tail, bool from_start, const std::string& lines)
+{
+    size_t nl = tail.rfind('\n');
+    if (nl == std::string::npos && !from_start)
+        return std::string::npos;
+    std::string p = nl == std::string::npos ? tail : tail.substr(nl + 1);
+    size_t start_end = std::string::npos;
+    for (size_t i = 0, tabs = 0; i < lines.size() && lines[i] != '\n'; i++)
+        if (lines[i] == '\t' && ++tabs == 7) {
+            start_end = i;
+            break;
+        }
+    for (size_t b = lines.size() + 1; b-- > 0;) {
+        if (b ? lines[b - 1] != '\n' : start_end == std::string::npos || p.size() < start_end)
+            continue;
+        size_t k = b + p.size();
+        if (k > lines.size() || k > tail.size() || lines.compare(b, p.size(), p) != 0)
+            continue;
+        size_t at = tail.size() - k;
+        if (at ? tail[at - 1] != '\n' : !from_start)
+            continue;
+        if (tail.compare(at, k, lines, 0, k) == 0)
+            return k;
+    }
+    return std::string::npos;
+}
+
 }
 
 std::string scrobbler_header(const std::string& client)
@@ -113,7 +140,12 @@ CardDone card_append(const std::string& path, const std::string& header, const s
     }
     if (!ours) {
         std::string last;
-        if (!size)
+        size_t n = (size_t)std::min<uint64_t>(size, lines.size() + 1), k = std::string::npos;
+        if (size && pread_all(fd, last, n, (off_t)(size - n)))
+            k = landed(last, n == size, lines);
+        if (k != std::string::npos)
+            batch = lines.substr(k);
+        else if (!size)
             batch = header + lines;
         else if (pread_all(fd, last, 1, (off_t)size - 1) && last[0] != '\n')
             batch = "\n" + lines;
@@ -204,7 +236,7 @@ void CardLog::edge(const CardState& st)
     if (mounted && !store_.entries().empty()) {
         const std::string& key = store_.entries().front().card;
         uint32_t& n = missed_[key];
-        n = key == st.key ? 0 : n + 1;
+        n = key.empty() || key == st.key ? 0 : n + 1;
         if (n >= kCardLogMissMounts && !told_.count(key)) {
             told_.insert(key);
             size_t waiting = (size_t)std::count_if(store_.entries().begin(), store_.entries().end(),
@@ -271,7 +303,7 @@ void CardLog::tick(int64_t now, const CardState& st)
     std::vector<uint32_t> seqs;
     size_t served = store_.served_count(), i = 0;
     for (const PlayEntry& e : store_.entries()) {
-        if (e.card != st.key) {
+        if (!e.card.empty() && e.card != st.key) {
             i++;
             continue;
         }

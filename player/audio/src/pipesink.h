@@ -122,6 +122,12 @@ public:
     void waiting(Wait kind) override { cur_->waiting(kind); }
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     bool dac() const override { return cur_->dac(); }
+    bool codec_paths() const override { return cur_->codec_paths(); }
+    void bind_recover(void (*fn)(void*), void* ctx) override
+    {
+        a_->bind_recover(fn, ctx);
+        b_->bind_recover(fn, ctx);
+    }
     bool next_dac() const override { return (want_alt_.load() ? b_ : a_)->dac(); }
     bool lpa() const override { return (want_alt_.load() ? b_ : a_)->lpa(); }
     bool native_rate(const PcmFormat& f) const override { return (want_alt_.load() ? b_ : a_)->native_rate(f); }

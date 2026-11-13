@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <ctime>
+#include <functional>
 #include "format.h"
 
 namespace fa {
@@ -111,10 +112,12 @@ public:
     virtual bool dac() const { return true; }
     virtual bool next_dac() const { return dac(); }
     virtual bool lpa() const { return false; }
+    virtual bool codec_paths() const { return false; }
     virtual bool native_rate(const PcmFormat&) const { return true; }
     virtual int poll_fd() const { return -1; }
     virtual bool broken() const { return false; }
     virtual void bind_quit(const std::atomic<bool>*) {}
+    virtual void bind_recover(void (*)(void*), void*) {}
     virtual bool retune(const PcmFormat& in, SinkInfo& info)
     {
         (void)in;
@@ -141,6 +144,7 @@ public:
     virtual bool set_full_scale(int value) = 0;
     virtual void set_balance(int half_db) = 0;
     virtual bool hard_mute() const { return false; }
+    virtual bool paths_settled(uint32_t&) { return false; }
 };
 
 inline uint32_t out_bytes(OutFormat f)

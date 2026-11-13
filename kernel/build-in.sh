@@ -203,6 +203,12 @@ if [[ $level == all ]]; then
     sed 's/^check:/check: r1:/' "$r/dtcheck.txt"
     python3 "$k/kctl.py" --extra NOS_EN --extra DRE_EN --extra "Output Full Scale" /stock-r1/module_driver/x1600_hiby_r1_sound_card.ko /stock-r1/module_driver/codec_cs43131.ko -- \
         "$r/modules/x1600_hiby_r1_sound_card.ko" "$r/modules/codec_cs43131.ko" | sed 's/^check:/check: r1:/'
+    ctl=$(strings -a "$r/modules/codec_cs43131.ko" | awk '$0 == "PATHS_SETTLED" {n++} END {print n + 0}')
+    get=$(mips-linux-gnu-objdump -t "$r/modules/codec_cs43131.ko" |
+        awk '$NF == "cs43131_settled_get" {n++} END {print n + 0}')
+    [[ $ctl -ge 1 && $get -ge 1 ]] ||
+        { echo "kernel: codec_cs43131.ko: PATHS_SETTLED $ctl, cs43131_settled_get $get" >&2; exit 1; }
+    echo "check: r1: codec_cs43131.ko carries PATHS_SETTLED and cs43131_settled_get"
     python3 "$k/abi.py" check --kernel "$k" --out "$o" --sdk "$sdk/kernel/kernel-4.4.94" --tree "$src" --jobs "$jobs" \
         --need "$o/modules-need.txt" --need "$r/modules-need.txt"
     for t in $(cat "$k/boards/r1/abi-open.txt"); do

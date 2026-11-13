@@ -265,6 +265,8 @@ bool AlsaSink::write_pcm(const void* data, uint32_t frames)
             pcm_prepare(pcm_);
             pcm_written_ = 0;
             bound_ = false;
+            if (recover_)
+                recover_(recover_ctx_);
             continue;
         }
         set_error(pcm_get_error(pcm_));

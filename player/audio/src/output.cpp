@@ -373,7 +373,8 @@ void Engine::output_loop()
     uint32_t rs_req = 0, rs_done = 0, rs_xr = 0;
     uint64_t rs_hw = UINT64_MAX, pace_base = 0;
     int64_t pace_t0 = 0;
-    bool rs_wait = false, rs_due = false, pcm_run = false, pace_on = false;
+    bool rs_wait = false, rs_due = false, pcm_run = false, pace_on = false, rs_psv = false;
+    uint32_t rs_ps = 0;
 
     bool live = false, live_wait = false, live_paced = false, cap_logged = false, live_start = false, ramp_in = false;
     uint32_t live_tok = 0, tok_gen = 0, tok_val = 0, live_planned = 0;
@@ -457,6 +458,7 @@ void Engine::output_loop()
         rs_req = (rs_req + 1) & 0xffff;
         rs_wait = true;
         rs_due = due;
+        settle_watch_.store(rs_psv, std::memory_order_relaxed);
         rs_hw = UINT64_MAX;
         pcm_run = false;
         rs_store();
@@ -464,6 +466,7 @@ void Engine::output_loop()
     auto rs_settle = [&]() {
         rs_wait = false;
         rs_due = false;
+        settle_watch_.store(false, std::memory_order_relaxed);
         if (rs_done != rs_req) {
             rs_done = rs_req;
             rs_store();
@@ -480,9 +483,30 @@ void Engine::output_loop()
             rs_hw = hw;
         } else if (hw > rs_hw) {
             pcm_run = true;
+            uint32_t w = rs_psv ? settled_word_.load(std::memory_order_acquire) : 0;
+            if (w >> 31 && (w & 0x7fffffff) == rs_ps)
+                return;
             rs_settle();
         }
     };
+    auto rs_mark = [&]() {
+        rs_psv = false;
+        if (!sink_->codec_paths() || !mixer_ || !(settled_word_.load(std::memory_order_acquire) >> 31))
+            return;
+        settle_watch_.store(rs_wait, std::memory_order_relaxed);
+        uint32_t w = mix_sync(MixSettled, 0) ? settled_word_.load(std::memory_order_acquire) : 0;
+        rs_psv = w >> 31;
+        rs_ps = w & 0x7fffffff;
+        if (!rs_psv)
+            settle_watch_.store(false, std::memory_order_relaxed);
+    };
+    auto rs_recover = [&]() {
+        rs_xr = sink_->xruns();
+        rs_begin(false);
+        rs_mark();
+        pace_on = false;
+    };
+    sink_->bind_recover([](void* p) { (*static_cast<decltype(rs_recover)*>(p))(); }, &rs_recover);
 
     auto pace_arm = [&]() {
         pace_on = out_pace_.load(std::memory_order_relaxed) && open && !lng && !live;
@@ -1375,6 +1399,7 @@ void Engine::output_loop()
         if (vol_cur >= 0)
             want_volume(vol_cur);
         sink_->prepare();
+        rs_mark();
         return true;
     };
 
@@ -1662,6 +1687,7 @@ void Engine::output_loop()
         if (keep_open) {
             rs_begin(true);
             sink_->flush();
+            rs_mark();
         } else {
             dac_shut();
         }
@@ -1860,6 +1886,7 @@ void Engine::output_loop()
                     rs_stop();
                 fade_out();
                 sink_->flush();
+                rs_mark();
             }
             if (open || have_resume)
                 forget_stream();
@@ -1901,6 +1928,7 @@ void Engine::output_loop()
                             fade_out();
                         rs_begin(true);
                         sink_->flush();
+                        rs_mark();
                         cut_history(uint32_t(written - pos));
                         written = hw;
                         anchored = false;
@@ -1916,6 +1944,7 @@ void Engine::output_loop()
                         fade_out();
                         rs_begin(true);
                         sink_->flush();
+                        rs_mark();
                         for (uint32_t j = 0; j < i; j++)
                             bounds[j].pos = bounds[j].pos > written ? bounds[j].pos - written : 0;
                         written = 0;
@@ -2543,6 +2572,7 @@ void Engine::output_loop()
         dac_close(false);
     if (retire_pending)
         retired_.push(retire_pending);
+    sink_->bind_recover(nullptr, nullptr);
 }
 
 }

@@ -56,6 +56,7 @@ bool AlsaMixer::open()
     filter_ = find_ctl(mixer_, fd::board::kCtlFilter, fd::board::kNumidFilter);
     dop_ = *fd::board::kCtlDop ? find_ctl(mixer_, fd::board::kCtlDop, 0) : nullptr;
     dre_ = fd::board::kHasDre ? find_ctl(mixer_, fd::board::kCtlDre, 0) : nullptr;
+    settled_ = find_ctl(mixer_, "PATHS_SETTLED", 0);
     nos_ = *fd::board::kCtlNos ? find_ctl(mixer_, fd::board::kCtlNos, 0) : nullptr;
     fs_ = fd::board::kHasFullScale ? find_ctl(mixer_, fd::board::kCtlFullScale, 0) : nullptr;
     bool open_codec = *fd::board::kOpenCodecCtl && find_ctl(mixer_, fd::board::kOpenCodecCtl, 0);
@@ -118,6 +119,17 @@ bool AlsaMixer::write_volume(int value)
     bool a = mixer_ctl_set_value(left_, 0, l) == 0;
     bool b = mixer_ctl_set_value(right_, 0, r) == 0;
     return a && b;
+}
+
+bool AlsaMixer::paths_settled(uint32_t& v)
+{
+    if (!mixer_ || !settled_)
+        return false;
+    int n = mixer_ctl_get_value(settled_, 0);
+    if (n < 0)
+        return false;
+    v = uint32_t(n);
+    return true;
 }
 
 bool AlsaMixer::get_mute(bool& on)

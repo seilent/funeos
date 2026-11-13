@@ -458,7 +458,7 @@ public:
     size_t locked_bytes() const { return locked_bytes_; }
 
 private:
-    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade, MixDop, MixDre, MixFullScale, MixNos };
+    enum MixOp : int { MixMute, MixPort, MixVolume, MixFade, MixDop, MixDre, MixFullScale, MixNos, MixSettled };
     enum FadeArg : int { FadeOut, FadeIn, FadeHold };
 
     static void* decode_main(void* self);
@@ -600,6 +600,8 @@ private:
     std::atomic<int> mix_last_{0};
     std::atomic<uint32_t> mix_req_{0};
     std::atomic<uint32_t> mix_done_{0};
+    std::atomic<uint32_t> settled_word_{0};
+    std::atomic<bool> settle_watch_{false};
     std::atomic<bool> mix_dop_ok_{false};
     std::atomic<bool> mix_fs_ok_{false};
     std::atomic<bool> mix_quit_{false};

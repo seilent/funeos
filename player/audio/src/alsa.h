@@ -28,6 +28,12 @@ public:
     {
         return fd::board::kLpaSleep && card_ == fd::board::kPcmCard && device_ == fd::board::kPcmDevice;
     }
+    bool codec_paths() const override { return pcm_ && internal_ > 0; }
+    void bind_recover(void (*fn)(void*), void* ctx) override
+    {
+        recover_ = fn;
+        recover_ctx_ = ctx;
+    }
     bool native_rate(const PcmFormat& f) const override
     {
         if (!*fd::board::kInternalCardId || internal_ == 0)
@@ -68,6 +74,8 @@ private:
     std::string sound_dir_ = "/sys/class/sound";
     uint32_t rate_ = 0, pcm_rate_ = 0, lo_ = 0, hi_ = 0, ceil_ = 0;
     int internal_ = -1;
+    void (*recover_)(void*) = nullptr;
+    void* recover_ctx_ = nullptr;
     uint64_t pcm_written_ = 0, bound_at_ = 0;
     uint32_t bound_in_ = 0;
     bool bound_ = false, exact_ = false;
@@ -100,6 +108,7 @@ public:
     bool set_full_scale(int value) override;
     void set_balance(int half_db) override { balance_ = half_db; }
     bool hard_mute() const override { return hard_mute_; }
+    bool paths_settled(uint32_t& v) override;
 
 private:
     bool write_volume(int value);
@@ -116,6 +125,7 @@ private:
     struct mixer_ctl* dre_ = nullptr;
     struct mixer_ctl* nos_ = nullptr;
     struct mixer_ctl* fs_ = nullptr;
+    struct mixer_ctl* settled_ = nullptr;
     struct mixer_ctl* bal_l_ = nullptr;
     struct mixer_ctl* bal_r_ = nullptr;
     int bal_set_[2] = {-1, -1};

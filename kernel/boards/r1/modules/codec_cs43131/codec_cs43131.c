@@ -111,6 +111,7 @@ struct cs43131_priv {
 	int shut;
 	int fs_set;
 	int fs_try;
+	u32 paths_settled;
 	ktime_t quiet_at;
 	ktime_t dropped_at;
 };
@@ -858,6 +859,8 @@ static void cs43131_open_paths_work(struct work_struct *work)
 	if (check && !__cs43131_read_reg(CS43131_INT_STATUS_2, &a))
 		cs43131_tr("asp %#x", a);
 	c->lingering = 0;
+	if (!rec)
+		WRITE_ONCE(c->paths_settled, c->paths_settled + 1);
 	mutex_unlock(&c->reg_mutex);
 	if (!rec)
 		return;
@@ -865,6 +868,7 @@ static void cs43131_open_paths_work(struct work_struct *work)
 	mutex_lock(&c->reg_mutex);
 	if (c->open && c->powered && !c->failed)
 		__cs43131_recover(c, "asp", params_rate(&c->params));
+	WRITE_ONCE(c->paths_settled, c->paths_settled + 1);
 	mutex_unlock(&c->reg_mutex);
 	mutex_unlock(&cs43131_drop_mutex);
 	queue_work(cs43131_wq, &cs43131_up_work);
@@ -1012,6 +1016,23 @@ static int cs43131_vol_right_put(struct snd_kcontrol *kcontrol, struct snd_ctl_e
 	return ret;
 }
 
+static int cs43131_settled_info(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_info *uinfo)
+{
+	uinfo->type = SNDRV_CTL_ELEM_TYPE_INTEGER;
+	uinfo->count = 1;
+	uinfo->value.integer.min = 0;
+	uinfo->value.integer.max = 0x7fffffff;
+	return 0;
+}
+
+static int cs43131_settled_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
+{
+	struct cs43131_priv *c = g_cs43131;
+
+	ucontrol->value.integer.value[0] = c ? READ_ONCE(c->paths_settled) & 0x7fffffff : 0;
+	return 0;
+}
+
 static int cs43131_mute_get(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_value *ucontrol)
 {
 	ucontrol->value.integer.value[0] = g_cs43131->mute_held;
@@ -1146,6 +1167,13 @@ static const struct snd_kcontrol_new cs43131_snd_controls[] = {
 	SOC_SINGLE_EXT("DOP_EN", 0, 0, 1, 0, cs43131_dummy_get, cs43131_dop_req_put),
 	SOC_SINGLE_EXT("DRE_EN", 0, 0, 1, 0, cs43131_dre_get, cs43131_dre_put),
 	SOC_SINGLE_EXT("Output Full Scale", 0, 0, 3, 0, cs43131_fs_get, cs43131_fs_put),
+	{
+		.iface = SNDRV_CTL_ELEM_IFACE_MIXER,
+		.name = "PATHS_SETTLED",
+		.access = SNDRV_CTL_ELEM_ACCESS_READ | SNDRV_CTL_ELEM_ACCESS_VOLATILE,
+		.info = cs43131_settled_info,
+		.get = cs43131_settled_get,
+	},
 };
 
 static int cs43131_dai_hw_params(struct snd_pcm_substream *substream, struct snd_pcm_hw_params *params,

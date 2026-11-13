@@ -28,6 +28,7 @@ namespace {
 
 constexpr uint32_t kChunkBytes = 32 * 1024;
 constexpr uint64_t kStartMarginMs = 130;
+constexpr int64_t kSettlePollNs = 5000000;
 constexpr double kFadeMs = 30;
 constexpr long kFadeStepUs = 1000;
 constexpr int kMixPriority = 5;
@@ -191,6 +192,9 @@ bool Engine::start(int rt_priority)
     lock_image();
     quit_ = false;
     sink_->bind_quit(&quit_);
+    uint32_t pv = 0;
+    settled_word_.store(mixer_ && mixer_->paths_settled(pv) ? 0x80000000u | (pv & 0x7fffffff) : 0,
+                        std::memory_order_release);
     stalled_ = false;
     mix_quit_ = false;
     dop_trim_ = 0;
@@ -1019,6 +1023,10 @@ void Engine::mixer_loop()
         }
     };
     auto backlog = [&]() { return mix_req_.load(std::memory_order_acquire) - mix_done_.load() > 1; };
+    auto settled = [&]() {
+        uint32_t v = 0;
+        settled_word_.store(mixer_->paths_settled(v) ? 0x80000000u | (v & 0x7fffffff) : 0, std::memory_order_release);
+    };
     auto closing = [&]() {
         int c = mix_last_.load(std::memory_order_relaxed);
         return backlog() && c >> 16 == MixFade && (c & 0xffff) != FadeIn;
@@ -1043,6 +1051,8 @@ void Engine::mixer_loop()
             }
             if (ms >= kFadeMs)
                 return;
+            if (settle_watch_.load(std::memory_order_relaxed))
+                settled();
             sleep_us(kFadeStepUs);
         }
     };
@@ -1071,6 +1081,8 @@ void Engine::mixer_loop()
             if (gated && v > 0 && !closing())
                 fade(v, true);
             gated = false;
+        } else if (op == MixSettled) {
+            settled();
         } else if (op == MixFade) {
             if (!gated && last > 0 && arg == FadeOut) {
                 fade(last, false);
@@ -1089,13 +1101,16 @@ void Engine::mixer_loop()
     };
     int cmd = 0;
     while (!mix_quit_) {
-        mix_w_.wait(WakeCmd | WakePrefs, second_backstop(), 5000, [&]() {
+        bool watch = settle_watch_.load(std::memory_order_relaxed);
+        mix_w_.wait(WakeCmd | WakePrefs, watch ? mono_ns() + kSettlePollNs : second_backstop(), 5000, [&]() {
             int v = mix_want_.load();
             return mix_quit_.load() || !mix_q_.empty() || prefs_moved() || (!gated && v >= 0 && v != last);
         });
         dac_prefs();
         while (mix_q_.pop(cmd))
             run(cmd);
+        if (settle_watch_.load(std::memory_order_relaxed))
+            settled();
         int v = mix_want_.load();
         if (!gated && v >= 0 && v != last) {
             mixer_->set_volume(w(v));

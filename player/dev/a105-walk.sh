@@ -23,6 +23,7 @@ DU=${WALK_DUMP:-1}
 AV=${WALK_ALBCOL:-1}
 AL=${WALK_ALBLETTER:-a}
 AS=${WALK_ALBSKIP:-0}
+AT=${WALK_ALBTRY:-30}
 ME=$0
 FL="noaudio nullsink log stepclock motiondump gpusim nogpu depth2 upprobe saverorder noscrob"
 BI=/proc/sys/kernel/random/boot_id
@@ -2449,6 +2450,22 @@ alb_letter() {
     ajy=$((((4544 + ap / 4 * 5603) * 3 + 50) / 100))
 }
 
+alb_skip() {
+    sf=$1
+    while [ "$sf" -lt "$2" ]; do
+        sn=$((sf + 2))
+        [ $sn -gt "$2" ] && sn=$2
+        sd=$((717 * sn / 2 - 717 * sf / 2))
+        alb_down 360 1100
+        alb_to 360 1022 4
+        alb_to 360 $((1022 - sd)) $((sd / 6))
+        nap 300
+        alb_up
+        nap 600
+        sf=$sn
+    done
+}
+
 alb_open() {
     alb_letter
     tap 400 "$(row music)"
@@ -2458,27 +2475,61 @@ alb_open() {
     tap "$ajx" "$ajy"
     nap "$((${WALK_SETTLE_MS:-2000}))"
     stnow
-    case " $st " in
-    *" overlay jump "*)
-        say "WALK_NOTE $1-pick: the grid is still open after the pick, EXIT at 70 75"
-        tap 70 75
-        ;;
-    esac
-    shot "$1-pick" albcol
-    sk=0
-    while [ $sk -lt "$AS" ]; do
-        alb_down 360 1100
-        alb_to 360 1022 4
-        alb_to 360 $((1022 - 717 * (sk + 1) / 2 + 717 * sk / 2)) 60
-        nap 300
-        alb_up
-        nap 600
-        sk=$((sk + 1))
+    while :; do
+        case " $st " in *" overlay jump "*) ;; *) break ;; esac
+        if [ "$AL" = z ]; then
+            say "WALK_NOTE $1-pick: the grid is still open after z, EXIT at 70 75"
+            tap 70 75
+            break
+        fi
+        an=$AL
+        for l in a b c d e f g h i j k l m n o p q r s t u v w x y z; do
+            case $an in '#') an=$l && break ;; "$l") an=next ;; next) an=$l && break ;; esac
+        done
+        say "WALK_NOTE $1-pick: letter $AL has no albums, the grid is still open, letter $an"
+        AL=$an
+        alb_letter
+        tap "$ajx" "$ajy"
+        nap "$((${WALK_SETTLE_MS:-2000}))"
+        stnow
     done
+    shot "$1-pick" albcol
+    alb_skip 0 "$AS"
     [ "$AS" = 0 ] || shot "$1-skip" albcol
-    tap 360 831
-    shot "$1-open" album
-    alb_keep "$1-open"
+}
+
+alb_find() {
+    ft=1
+    while :; do
+        tap 360 831
+        nap "$((${WALK_SETTLE_MS:-2000}))"
+        stnow
+        case " $st " in
+        *" overlay jump "*)
+            say "WALK_ALBUM row $AS from letter $AL is a letter tile, EXIT at 70 75"
+            tap 70 75
+            shot "alb-letter-$AS" albcol
+            ;;
+        *" page album "*)
+            shot alb-open album
+            alb_keep alb-open
+            alb_range && return 0
+            swipe 14 700 434 700 12 35
+            shot "alb-short-$AS" albcol
+            ;;
+        *)
+            say "WALK_STOP alb-open: want page album or the jump grid after the tap at 360 831, have $st"
+            exit 4
+            ;;
+        esac
+        if [ $ft -ge "$AT" ]; then
+            say "WALK_NOTE album-too-short: none of the $AT rows from letter $AL scrolls 215 u; set WALK_ALBLETTER, WALK_ALBSKIP or WALK_ALBTRY"
+            exit 4
+        fi
+        alb_skip "$AS" $((AS + 1))
+        AS=$((AS + 1))
+        ft=$((ft + 1))
+    done
 }
 
 alb_cmp() {
@@ -2502,8 +2553,9 @@ alb_range() {
     alb_dump probe-230
     alb_up
     if cmp -s "$R/album/probe-215.fb" "$R/album/probe-230.fb"; then
-        say "WALK_NOTE album-too-short: probe-215 equals probe-230, the album at letter $AL with $AS skipped scrolls less than 215 u; set WALK_ALBLETTER and WALK_ALBSKIP to a longer album"
-        exit 4
+        say "WALK_ALBUM row $AS from letter $AL: probe-215 equals probe-230, under 215 u of scroll"
+        nap 1000
+        return 1
     fi
     say "WALK_ALBUM range: probe-230 differs from probe-215, the album scrolls past 215 u"
     nap 1000
@@ -2516,6 +2568,7 @@ alb_range() {
     shot alb-probe-rest album
     alb_keep probe-rest
     alb_cmp probe-rest alb-open
+    return 0
 }
 
 album_route() {
@@ -2529,8 +2582,8 @@ album_route() {
     mkdir -p "$R/album"
     : > "$R/album/times"
     alb_open alb
-    say "WALK_ALBUM open: letter $AL at $ajx $ajy, $AS albums skipped"
-    alb_range
+    alb_find
+    say "WALK_ALBUM pick: letter $AL row $AS, rerun with WALK_ALBLETTER=$AL WALK_ALBSKIP=$AS"
     alb_collapse c 0 12 32 63 89 115 146 177 215
     alb_back c-back 215
     swipe 360 1100 360 300 8 14
@@ -2553,6 +2606,9 @@ album_route() {
     lg=$gl0
     noplay large-start
     alb_open L
+    tap 360 831
+    shot L-open album
+    alb_keep L-open
     alb_collapse L 0 115
     alb_back L-back 115
     alb_press L-p0 89 831
@@ -2851,9 +2907,9 @@ case $RT:$RP in
 albcol:[1-9] | *:1 | *:2) ;;
 *) say "WALK_STOP WALK_REPS $RP, want 1 or 2, or 1 to 9 with route albcol"; exit 2 ;;
 esac
-case $AL:$AS in
-[a-z#]:[0-9] | [a-z#]:[1-9][0-9]) ;;
-*) say "WALK_STOP WALK_ALBLETTER $AL WALK_ALBSKIP $AS, want a to z or #, and 0 to 99"; exit 2 ;;
+case $AL:$AS:$AT in
+[a-z#]:[0-9]:[1-9] | [a-z#]:[1-9][0-9]:[1-9] | [a-z#]:[0-9]:[1-9][0-9] | [a-z#]:[1-9][0-9]:[1-9][0-9]) ;;
+*) say "WALK_STOP WALK_ALBLETTER $AL WALK_ALBSKIP $AS WALK_ALBTRY $AT, want a to z or #, 0 to 99 and 1 to 99"; exit 2 ;;
 esac
 [ "$RT" = npopen ] && [ "$RP" != 1 ] && { say "WALK_STOP WALK_REPS $RP with route npopen, want 1"; exit 2; }
 case $UP:$RT in

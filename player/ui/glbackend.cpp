@@ -937,6 +937,9 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
         s.stale = whole(key, id);
         s.hold = !s.stale;
     }
+    uint16_t layer = gpu_key_def(key).layer;
+    if (!s.stale && !s.hold && (layer == kNpRest || layer == kNpText0 || layer == kNpText0 + 1 || layer == kNpGlow))
+        s.ink = ink(key, s.bins);
     return true;
 }
 
@@ -1174,6 +1177,8 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
     wrote(key, {0, 0, t.w, t.h}, true, up, &paid);
     budget -= std::max(up, up_bytes);
     r.t = t;
+    if (a == Painted::Done)
+        ink_scan(key, v, {}, id, e.version);
 }
 
 void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left)

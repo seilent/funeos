@@ -399,10 +399,10 @@ struct Lower {
         int gi = (int)c.count - 1;
         const GlDraw& p = c.draws[gi];
         Box q;
-        if (!cuts || !src.move || src.fold > 0 || (src.fmt != GlFmt::Premul && src.fmt != GlFmt::Opaque) ||
-            p.op != GlOp::Quad || !axis_box(p.m, tw, th, q))
+        if (!cuts || (!src.move && !src.ink) || src.fold > 0 ||
+            (src.fmt != GlFmt::Premul && src.fmt != GlFmt::Opaque) || p.op != GlOp::Quad || !axis_box(p.m, tw, th, q))
             return;
-        if ((cuts & kGlCutMix) && gi > 0 && strip_at == gi - 1 && over_strip(gi, src, q)) {
+        if ((cuts & kGlCutMix) && src.move && gi > 0 && strip_at == gi - 1 && over_strip(gi, src, q)) {
             strip_at = -1;
             cut_used = true;
             return;

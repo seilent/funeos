@@ -876,6 +876,8 @@ EOF
     if [[ $b != a105 || -e $t/rn/usr/libexec/funeos-cardfw ]]; then
         grep -qF -- "--exclude 'funeos/bt/companion.token*'" "$t/rn/usr/libexec/funeos-cardfw" 2> /dev/null ||
             die "usr/libexec/funeos-cardfw is missing or tars the companion bind token"
+        grep -qF -- "--exclude 'funeos/scrob/auth*'" "$t/rn/usr/libexec/funeos-cardfw" 2> /dev/null ||
+            die "usr/libexec/funeos-cardfw tars the scrobble login"
     fi
     for p in "$t/rn"/etc/init.d/S* "$t/rn/etc/init.d/rcS" "$t/rn/etc/init.d/rcK"; do
         [[ $(grep -v '^$' "$p" | tail -n 1) == "exit 0" ]] || die "${p#"$t/rn/"} does not end in exit 0"

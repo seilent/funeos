@@ -5695,6 +5695,16 @@ void App::svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, u
 
 bool App::radio_possible() const { return wifi_send_ && !storage_ && wifi_page_.model().saved_count > 0; }
 
+bool App::wall_known(int64_t wall) { return wall_year_ok(wall); }
+
+bool App::scrob_idle(int64_t now, int64_t quiet_ms) const
+{
+    if (off_)
+        return true;
+    return now - last_input_ >= quiet_ms && !finger_ && page_settled() && !over_moving_ && !home_moving(now) &&
+           !(phase_ == Phase::Page && !page_idle(top(), now)) && !np_.in_motion(now) && !saver_.visible(now);
+}
+
 void App::page_hold_tick(int64_t now)
 {
     auto shown = [&](const std::string& id) {

@@ -508,25 +508,25 @@ fbflags=(-I"$fb_dir/lib" -DHAVE_STDLIB_H=1 -DHAVE_STRING_H=1 -DHAVE_MEMORY_H=1 -
     -DHAVE_STRINGIZE=1 -DHAVE_MEMMOVE=1 -DHAVE_MEMSET=1 -DHAVE_STRDUP=1 -DFRIBIDI_BUILD -DFRIBIDI_LIB_STATIC)
 ((net)) && lib+=("${net_src[@]}" svc/ipc.cpp svc/manifest.cpp svc/builtin.cpp svc/broker.cpp svc/store.cpp svc/keystxt.cpp
     svc/manager.cpp svc/remote.cpp svc/events.cpp svc/tracks.cpp svc/sinks.cpp svc/view.cpp svc/bundle.cpp svc/floor.cpp
-    svc/install.cpp) &&
+    svc/install.cpp svc/tidal/keys.cpp net/scrob.cpp app/scrobsend.cpp) &&
     tests+=(tests/svc_test.cpp tests/svc_fuzz.cpp tests/svcman_test.cpp tests/svcremote_test.cpp tests/svcsink_fuzz.cpp
         tests/svcsig_test.cpp tests/svcsig_fuzz.cpp tests/svcsig_inst.cpp) &&
     tools+=(tools/svcprobe.cpp tools/svcimage.cpp tools/svcpkg.cpp svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp
         svc/canvastest/manifest.cpp svc/canvastest/write.cpp)
-tidal_src=(svc/tidal/creds.cpp svc/tidal/keys.cpp svc/tidal/port.cpp svc/tidal/store.cpp svc/tidal/auth.cpp svc/tidal/api.cpp
+tidal_src=(svc/tidal/creds.cpp svc/tidal/port.cpp svc/tidal/store.cpp svc/tidal/auth.cpp svc/tidal/api.cpp
     svc/tidal/service.cpp svc/tidal/catalog.cpp svc/tidal/rows.cpp svc/tidal/embedded.cpp svc/tidal/manifest.cpp
     svc/tidal/fmp4.cpp svc/tidal/mp4idx.cpp svc/tidal/adts.cpp svc/tidal/flacseek.cpp svc/tidal/stream.cpp
     svc/tidal/quality.cpp svc/tidal/art.cpp svc/tidal/report.cpp svc/tidal/lyrics.cpp svc/tidal/vault.cpp
     svc/tidal/vaultio.cpp svc/tidal/dlindex.cpp svc/tidal/offline.cpp svc/tidal/vaultplay.cpp svc/tidal/download.cpp)
 ((net)) && tests+=(tests/tidal_test.cpp tests/tidalstream_test.cpp tests/tidalvault_test.cpp tests/tidaldl_test.cpp
-    "${tidal_src[@]}") &&
+    tests/scrob_test.cpp tests/scrobsend_test.cpp "${tidal_src[@]}") &&
     tools+=(svc/tidal/main.cpp)
 svc_link=(svc/ipc.cpp svc/manifest.cpp link/frame.cpp net/url.cpp audio/src/eq.cpp)
 svc_net=(net/clock.cpp net/sntp.cpp net/dns.cpp net/http.cpp net/net.cpp net/tls.cpp core/jpeg.cpp core/json.cpp core/log.cpp
     lib/util.cpp)
 declare -A svc_src=([svcdemo]="svc/demo/demo.cpp svc/demo/streams.cpp svc/demo/manifest.cpp"
     [canvastest]="svc/canvastest/manifest.cpp svc/canvastest/write.cpp"
-    [tidal]="svc/tidal/main.cpp ${tidal_src[*]} ${svc_net[*]} lib/lrc.cpp")
+    [tidal]="svc/tidal/main.cpp svc/tidal/keys.cpp ${tidal_src[*]} ${svc_net[*]} lib/lrc.cpp")
 svc_tls=(tidal)
 ((net)) || [[ $board == a105 || $board == pb ]] && lib+=(svc/spawn.cpp)
 if ((net)); then
@@ -644,6 +644,7 @@ compile() {
     "$here/tools/generic.sh" --set engine --gen "$aout/gen/tube_tables.h" "$here" "$out" "${gi[@]}" "${ei[@]}"
     "$here/tools/nocursor.sh" "$here" "$repo/installer" "$repo/build"
     "$here/tools/palcheck.sh" "$here"
+    ((net)) && "$here/tools/scroblog.sh" "$here"
     mkdir -p "$dir/obj"
     stale "$dir"
     local objs=()
@@ -1387,6 +1388,7 @@ run_tests() {
     "$here/tests/engine.sh"
     "$here/tests/nocursor.sh"
     "$here/tests/palcheck.sh"
+    ((net)) && "$here/tests/scroblog.sh"
     "$here/tests/hwname.sh"
     local names t sum list rc n=0 f=0 bad=()
     guard

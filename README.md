@@ -84,6 +84,7 @@ Captured on the Sony NW-A105.
 - EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ
 - Android companion app over Bluetooth: playback, queue, library with genres, delete songs and albums, settings, EQ, track art, lyrics, clock, plays for scrobbling and firmware images. Settings > System > Phone app, then Pair phone app
 - Plays past the scrobble rule go to `.scrobbler.log` on the SD card root, which the phone app uploads and clears when linked, or to the phone app only, or nowhere. Settings > System > Scrobble
+- Away from the phone, waiting plays go to Last.fm and ListenBrainz over Wi-Fi with the phone app's login. The player turns Wi-Fi on for a short send at most once an hour, above 20 % battery (TempoTec V1, HiBy R1)
 - TIDAL plays scrobble as card plays
 - Artist photos from the app as the now playing backdrop. Settings > Screens > Artist photo. Long press the backdrop to block the photo or pick one on the phone
 - TIDAL rows show covers and artist pictures. A photo from the app wins over the TIDAL picture

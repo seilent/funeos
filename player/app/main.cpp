@@ -59,6 +59,7 @@
 #include "../net/net.h"
 #include "../net/wifi.h"
 #if FD_NET
+#include "scrobsend.h"
 #include "../sig/sig.h"
 #include "../svc/builtin.h"
 #include "../svc/install.h"
@@ -9055,6 +9056,10 @@ int main(int argc, char** argv)
     sigaddset(&mask, SIGCHLD);
     sigprocmask(SIG_BLOCK, &mask, nullptr);
     int sfd = signalfd(-1, &mask, SFD_CLOEXEC);
+#if FD_NET
+    rlimit no_core{0, 0};
+    setrlimit(RLIMIT_CORE, &no_core);
+#endif
 
     std::string tefail = paths().data + "/tefail";
     bool pace = board::kFbTe && access((paths().dev + "/nopace").c_str(), F_OK) != 0;
@@ -9504,6 +9509,7 @@ int main(int argc, char** argv)
     NetOptions no;
     no.clock = &net_clock;
     no.netoff = dev_dir + "/netoff";
+    no.nice = kScrobNetNice;
     if (sys_on && access(wo.tool.c_str(), F_OK) == 0)
         net = std::make_unique<NetService>(no);
     if (net)
@@ -9802,6 +9808,32 @@ int main(int argc, char** argv)
 #if FD_NET
     if (svc)
         companion.set_svc(&link_svc);
+    std::unique_ptr<ScrobSend> scrob;
+    if (net) {
+        ScrobOptions so;
+        so.dir = dirs.data + "/" + kScrobDir;
+        so.version = FUNEOS_VERSION;
+        so.net = net.get();
+        so.persist = &persist;
+        so.log = &cardlog;
+        so.hosted = board::kHosted;
+        if (engine)
+            so.raise = [e = engine.get()](uint32_t ms) { e->raise_ring(ms); };
+        so.hold = [n = net.get()](bool on) { n->hold(kNetHoldScrob, on); };
+        scrob = std::make_unique<ScrobSend>(so);
+        watch(scrob->event_fd());
+    }
+    companion.set_scrob(scrob.get());
+    auto scrob_dev = [&]() {
+        if (!scrob)
+            return;
+        scrob->set_quiet(access((dev_dir + "/noscrob").c_str(), F_OK) == 0);
+        scrob->set_probe(access((dev_dir + "/scrobprobe").c_str(), F_OK) == 0);
+        scrob->set_hour(atoll(trim(read_small(dev_dir + "/scrobhour")).c_str()));
+    };
+    scrob_dev();
+    bool scrob_woke = false;
+    int64_t scrob_next = 0;
 #endif
     int link_dev = -1;
     if (access((dev_dir + "/linksock").c_str(), F_OK) == 0) {
@@ -9931,6 +9963,8 @@ int main(int argc, char** argv)
         }
         if (svc && !svc->start(now))
             rd.svc = nullptr;
+        if (scrob)
+            scrob->start(now);
 #endif
         if (sleeper) {
             SleepLatch l = sleeper->check_last(sys->battery_capacity());
@@ -10292,6 +10326,8 @@ int main(int argc, char** argv)
 #if FD_NET
         if (svc)
             limit(svc->next_at(nms));
+        if (scrob && scrob->due(nms) >= 0)
+            limit(scrob->due(nms));
 #endif
         if (companion.next_at() >= 0)
             limit(companion.next_at());
@@ -10366,6 +10402,7 @@ int main(int argc, char** argv)
 #if FD_NET
                         if (svc)
                             svc->set_debug(log_info_on());
+                        scrob_dev();
 #endif
                         printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
                         prof_on();
@@ -10615,6 +10652,9 @@ int main(int argc, char** argv)
                 companion.art_done(nms);
 #if FD_NET
             } else if (svc && svc->owns(fd)) {
+            } else if (scrob && fd == scrob->event_fd()) {
+                scrob->drain();
+                scrob_woke = true;
 #endif
             } else if (sys && fd == sys->fd()) {
                 sys->on_uevent();
@@ -10829,6 +10869,15 @@ int main(int argc, char** argv)
         prof::src_end(ps);
         ps = prof::src_begin(prof::Link);
         companion.poll(nms);
+#if FD_NET
+        if (scrob && (scrob_woke || nms >= scrob_next)) {
+            scrob_woke = false;
+            bool ring = !engine || !player.playing() || engine->ring_raised();
+            scrob->tick(nms, scrob_facts(app, companion, net.get(), sys.get(), nms, ring));
+            int64_t d = scrob->due(nms);
+            scrob_next = std::min(d >= 0 ? d : INT64_MAX, nms + kScrobPollMs);
+        }
+#endif
         prof::src_end(ps);
         if (nms >= log_at) {
             log_rotate(kLogCap);

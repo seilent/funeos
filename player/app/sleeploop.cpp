@@ -94,9 +94,23 @@ void SleepLoop::pend(const SleepWake& w)
 
 SleepWake SleepLoop::step(int64_t now, const SleepFacts& facts, bool playing)
 {
+    SleepWake w = turn(now, facts, playing);
+    SleepFacts f = app_.sleep_facts();
+    f.menu_wait = menu_wait_;
+    f.menu_pending = pending_;
+    f.running = run_.active();
+    app_.set_sleep_facts(f);
+    return w;
+}
+
+SleepWake SleepLoop::turn(int64_t now, const SleepFacts& facts, bool playing)
+{
     SleepFacts f = facts;
     f.ride = ride(now);
     f.input_at = in_.deadline();
+    f.menu_wait = menu_wait_;
+    f.menu_pending = pending_;
+    f.running = run_.active();
     app_.set_sleep_facts(f);
     if (app_.screen_on()) {
         run_.screen_on();

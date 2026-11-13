@@ -24,6 +24,7 @@ public:
     SleepWake step(int64_t now, const SleepFacts& facts, bool playing);
 
 private:
+    SleepWake turn(int64_t now, const SleepFacts& facts, bool playing);
     bool start(int64_t now, bool menu, bool playing);
     void menu_entry(int64_t now, bool playing);
     void pend(const SleepWake& w);

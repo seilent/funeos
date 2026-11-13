@@ -131,6 +131,7 @@ struct SleepFacts {
     bool link_hold = false, ride = false;
     bool lpa_on = false, lpa_ready = false;
     bool route_up = false, jack_in = false, route_kept = false;
+    bool menu_wait = false, menu_pending = false, running = false;
     int64_t input_at = -1;
 };
 
@@ -401,6 +402,9 @@ public:
     void wifi_model(const WifiModel& m, int64_t now);
     void set_net_hold(std::function<void(bool)> f) { net_hold_ = std::move(f); }
     bool radio_possible() const;
+    bool wifi_busy() const { return wifi_page_.model().up || wifi_page_.model().starting; }
+    bool scrob_idle(int64_t now, int64_t quiet_ms) const;
+    static bool wall_known(int64_t wall);
     int wifi_glyph() const { return wifi_glyph_; }
     void set_bt(BtSend* s, bool page = true);
     void bt_model(const BtModel& m, int64_t now);
@@ -1615,6 +1619,7 @@ public:
     }
     void slept(int64_t d);
     void sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now);
+    bool menu_sleep_pending() const { return menu_sleep_; }
     bool take_menu_sleep()
     {
         bool r = menu_sleep_;

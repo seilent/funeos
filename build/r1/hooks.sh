@@ -34,6 +34,7 @@ hook_kernel() {
                 $(grep -cF "$want" "$repo/build/r1/rootfs/module_driver/lcd_lg35583.sh") == 2 ]] ||
                 die "build/r1/rootfs/module_driver/lcd_lg35583.sh does not load the panel as the stock lcd_lg35583.sh"
             [[ $ximg == stock || $ximg == kernel ]] || die "FUNEOS_R1_XIMAGE '$ximg', want stock or kernel"
+            [[ -z $codec || $codec == dev ]] || die "FUNEOS_R1_CODEC '$codec', want dev or nothing"
             if [[ $ximg == stock ]]; then
                 [[ -z $ksets || ,$ksets, == ,kernel,fb, || ,$ksets, == ,fb,kernel, ]] ||
                     die "FUNEOS_R1_SETS '$ksets' with the stock xImage, which takes kernel,fb or nothing"
@@ -93,6 +94,7 @@ hook_kernel() {
                     kernel/*) from=$repo/$src ;;
                     *) die "$table $file: source $src" ;;
                 esac
+                [[ $codec == dev && $module == codec_cs43131 ]] && from=${from%/*}/dev/${from##*/}
                 [[ -f $from ]] || die "$table $file: no $from"
                 install -D -m "$( [[ -x $from ]] && echo 775 || echo 664)" "$from" "$g/$file"
                 if [[ $vendor != - ]]; then
@@ -110,7 +112,11 @@ hook_kernel() {
                     echo "xImage $(md5sum < "$kernel/xImage" | cut -c1-32)"
                 fi
                 while IFS=$'\t' read -r set module vendor file src; do
-                    [[ $module == - ]] || awk -v m="$module.ko" '$1 == "module" && $2 == m' "$(hook_kernel report "$src")"
+                    if [[ $codec == dev && $module == codec_cs43131 ]]; then
+                        echo "module $module.ko $(md5sum < "$g/$file" | cut -c1-32) dev"
+                    elif [[ $module != - ]]; then
+                        awk -v m="$module.ko" '$1 == "module" && $2 == m' "$(hook_kernel report "$src")"
+                    fi
                 done < <(ksets_rows "$table" "$ksets")
                 echo "sets ${ksets//,/ }"
                 ksets_rows "$table" "$ksets" |

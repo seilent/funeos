@@ -128,6 +128,22 @@ if [[ $level == all ]]; then
         echo "ccflags-y += -I$k/boards/r1/include" >> "$o/ext/r1-$m/Makefile"
         "${MK[@]}" M="$o/ext/r1-$m" modules
         cp "$o/ext/r1-$m"/*.ko "$r1mods/"
+        if [[ $m == codec_cs43131 ]]; then
+            cp -r "$d" "$o/ext/r1-$m-dev"
+            printf 'ccflags-y += -I%s/boards/r1/include -DCS43131_DEV\n' "$k" >> "$o/ext/r1-$m-dev/Makefile"
+            "${MK[@]}" M="$o/ext/r1-$m-dev" modules
+            mkdir -p "$r1mods/dev"
+            cp "$o/ext/r1-$m-dev/$m.ko" "$r1mods/dev/"
+        fi
+    done
+    for f in "$r1mods/codec_cs43131.ko" "$r1mods/dev/codec_cs43131.ko"; do
+        syms=$(mips-linux-gnu-objdump -t "$f" | awk '$NF ~ /^__param_(warm_trim|reset_pulse)$/ {print $NF}' | sort | tr '\n' ' ')
+        ctl=$(strings -a "$f" | awk '$0 == "PATHS_SETTLED" {n++} END {print n + 0}')
+        tr_n=$(strings -a "$f" | awk '/xfers, wall/ {n++} END {print n + 0}')
+        if [[ $f == */dev/* ]]; then want='__param_reset_pulse __param_warm_trim ' tw=1; else want= tw=0; fi
+        [[ $ctl -ge 1 && $syms == "$want" && $((tr_n > 0)) == "$tw" ]] ||
+            { echo "kernel: ${f#"$r1mods"/}: PATHS_SETTLED $ctl, dev params '$syms', trace $tr_n" >&2; exit 1; }
+        echo "check: r1: ${f#"$r1mods"/}: PATHS_SETTLED, dev params ${syms:-none}, prepare trace $tr_n"
     done
     cp -r "$k/modules/soc_aic" "$o/ext/r1-soc_aic"
     printf 'ccflags-y += -DAIC_CODEC_OPS -I%s/boards/r1/include\n' "$k" >> "$o/ext/r1-soc_aic/Makefile"
@@ -194,6 +210,13 @@ if [[ $level == all ]]; then
     python3 "$k/check.py" "$k" "$o" /stock-r1 "$o/System.map" all --table "$k/boards/r1/modules.tsv" --tag "$r" --values |
         sed 's/^check:/check: r1:/' | tee "$r/check.txt"
     cp "$o/stock-r1/stock.dtb" "$o/stock-r1/stock.kallsyms" "$r/modules-need.txt" "$c/boards/r1/"
+    dev_need=$(comm -13 <(mips-linux-gnu-nm -u "$r/modules/codec_cs43131.ko" | awk '{print $NF}' | sort -u) \
+        <(mips-linux-gnu-nm -u "$r/modules/dev/codec_cs43131.ko" | awk '{print $NF}' | sort -u) | tr '\n' ' ')
+    for s in $dev_need; do
+        grep -q " __ksymtab_$s\$" "$o/stock-r1/stock.kallsyms" ||
+            { echo "kernel: dev/codec_cs43131.ko imports $s, which the stock R1 kernel does not export" >&2; exit 1; }
+    done
+    echo "check: r1: dev/codec_cs43131.ko extra imports, all stock exports: ${dev_need:-none}"
     python3 "$k/tools/compare.py" --kit "$c" --tree "$src" --name v1 --model r1 > "$r/compare.txt"
     grep -q 'not exported by the new kernel: 0$' "$r/compare.txt" || { echo "kernel: R1 vendor imports missing" >&2; exit 1; }
     dtc -q -I dtb -O dts -o "$r/stock.dts" "$o/stock-r1/stock.dtb"

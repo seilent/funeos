@@ -235,6 +235,48 @@ static bool cs43131_live(struct cs43131_priv *c)
 	return c->powered && !c->failed;
 }
 
+#ifdef CS43131_DEV
+static int prep_on, prep_n;
+static u32 prep_wall, prep_max;
+
+static int cs43131_xfer(struct i2c_adapter *a, struct i2c_msg *m, int n)
+{
+	u64 w0;
+	u32 w;
+	int ret;
+
+	if (!prep_on)
+		return i2c_transfer(a, m, n);
+	w0 = ktime_get_ns();
+	ret = i2c_transfer(a, m, n);
+	w = (u32)(ktime_get_ns() - w0) / 1000;
+	prep_n++;
+	prep_wall += w;
+	if (w > prep_max)
+		prep_max = w;
+	return ret;
+}
+
+static void cs43131_prep_begin(void)
+{
+	prep_on = READ_ONCE(codec_trace);
+	prep_n = 0;
+	prep_wall = prep_max = 0;
+}
+
+static void cs43131_prep_end(void)
+{
+	if (prep_on)
+		pr_info("cs43131: prepare %d xfers, wall %u us, max %u us, tid %d\n", prep_n, prep_wall, prep_max,
+			task_pid_nr(current));
+	prep_on = 0;
+}
+#else
+#define cs43131_xfer i2c_transfer
+#define cs43131_prep_begin() do { } while (0)
+#define cs43131_prep_end() do { } while (0)
+#endif
+
 static int cs43131_i2c_write(unsigned int reg, u8 val)
 {
 	struct i2c_client *client = this_i2c;
@@ -246,7 +288,7 @@ static int cs43131_i2c_write(unsigned int reg, u8 val)
 	{
 		struct i2c_msg msg = { .addr = client->addr, .flags = 0, .len = sizeof(buf), .buf = buf };
 
-		ret = i2c_transfer(client->adapter, &msg, 1);
+		ret = cs43131_xfer(client->adapter, &msg, 1);
 	}
 	if (ret == 1)
 		return 0;
@@ -267,7 +309,7 @@ static int cs43131_xfer_read(struct i2c_client *client, unsigned int reg, u8 *va
 	buf[0] = reg >> 16;
 	buf[1] = reg >> 8;
 	buf[2] = reg;
-	ret = i2c_transfer(client->adapter, msgs, 2);
+	ret = cs43131_xfer(client->adapter, msgs, 2);
 	if (ret == 2)
 		return 0;
 	ret = ret < 0 ? ret : -EIO;
@@ -373,6 +415,34 @@ static void cs43131_pin(int gpio, int level, int on)
 	if (gpio_is_valid(gpio))
 		gpio_set_value(gpio, on ? !!level : !level);
 }
+
+#ifdef CS43131_DEV
+static int reset_pulse;
+
+static int cs43131_pulse_set(const char *val, const struct kernel_param *kp)
+{
+	struct cs43131_priv *c = g_cs43131;
+	int ret = param_set_int(val, kp);
+
+	if (ret || !c || !reset_pulse)
+		return ret;
+	mutex_lock(&c->reg_mutex);
+	cs43131_pin(c->pdata->reset_gpio, cs43131_rst_en_level, 0);
+	usleep_range(2000, 2500);
+	cs43131_pin(c->pdata->reset_gpio, cs43131_rst_en_level, 1);
+	usleep_range(1500, 2000);
+	reset_pulse = 0;
+	mutex_unlock(&c->reg_mutex);
+	pr_info("cs43131: reset pulse\n");
+	return 0;
+}
+
+static const struct kernel_param_ops cs43131_pulse_ops = {
+	.set = cs43131_pulse_set,
+	.get = param_get_int,
+};
+module_param_cb(reset_pulse, &cs43131_pulse_ops, &reset_pulse, 0644);
+#endif
 
 static unsigned int cs43131_pcm_speed(unsigned int rate)
 {
@@ -1339,6 +1409,7 @@ static int cs43131_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 	cancel_work_sync(&cs43131_paths_work);
 	mutex_lock(&cs43131_drop_mutex);
 	mutex_lock(&c->reg_mutex);
+	cs43131_prep_begin();
 	c->szc = READ_ONCE(pcm_szc) == 2 ? 2 : 1;
 	rate = params_rate(&c->params);
 	c->asp_due = 0;
@@ -1414,6 +1485,7 @@ clear:
 	__cs43131_read_reg(CS43131_INT_STATUS_2, &st);
 	__cs43131_read_reg(CS43131_INT_STATUS_5, &st);
 out:
+	cs43131_prep_end();
 	mutex_unlock(&c->reg_mutex);
 	mutex_unlock(&cs43131_drop_mutex);
 	return 0;

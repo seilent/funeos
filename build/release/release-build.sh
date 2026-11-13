@@ -13,6 +13,7 @@ version=$(awk '$1 == "version" {print $2}' "$f")
 utc=$(awk '$1 == "utc" {print $2}' "$f")
 [[ $rev =~ ^[0-9a-f]{40}$ && -n $version && $utc =~ ^[0-9]+$ ]] || die "bad $f"
 [[ -n ${FUNEOS_CACHE:-} ]] || die "set FUNEOS_CACHE to this mirror's own cache"
+[[ -z ${FUNEOS_R1_CODEC:-} ]] || die "FUNEOS_R1_CODEC '$FUNEOS_R1_CODEC' is for dev images only"
 stock=${FUNEOS_STOCK_WORK:?set FUNEOS_STOCK_WORK to the dir that holds tempotec-v1}
 [[ -f $stock/tempotec-v1/v1.upt && -d $stock/hiby-r1 && -d $stock/r1 ]] ||
     die "no $stock/tempotec-v1/v1.upt, $stock/hiby-r1 or $stock/r1"

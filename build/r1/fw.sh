@@ -14,6 +14,7 @@ kept=("$repo/work/r1" "$repo/work/hiby-r1" "$u")
 kernel=${FUNEOS_R1_KERNEL:-${FUNEOS_KERNEL_OUT:-$repo-kernel-out}}
 [[ ! -d $kernel ]] || kernel=$(cd "$kernel" && pwd)
 ximg=${FUNEOS_R1_XIMAGE-kernel}
+codec=${FUNEOS_R1_CODEC-}
 if [[ $ximg == stock ]]; then
     ksets=$(ksets_norm "${FUNEOS_R1_SETS-$(conf ksets | awk '$1 == "stock" {print $2}')}")
 else

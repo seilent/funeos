@@ -222,6 +222,7 @@ public:
     uint32_t ahead_rasters() const { return ahead_rasters_.load(); }
     uint32_t ahead_us() const { return ahead_us_.load(); }
     int nice() const { return nice_.load(std::memory_order_relaxed); }
+    int tid() const { return tid_.load(); }
     uint32_t busy_us() const { return busy_us_.load(std::memory_order_relaxed); }
     uint32_t ahead_held() const { return ahead_held_; }
     uint32_t round_used() const { return round_used_; }

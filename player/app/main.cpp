@@ -11086,7 +11086,10 @@ int main(int argc, char** argv)
                     thr_up[k] = engine && engine->cpu_clock(fa::Engine::CpuThread(k), thr_ck[k]);
                 thr_up[3] = fonts.cpu_clock(thr_ck[3]);
                 thr_up[4] = art.cpu_clock(thr_ck[4]);
-                st.vm.threads(f, thr_ck, thr_up, b);
+                const int thr_tid[Stats::Waits::kThreads] = {engine ? engine->decode_tid() : 0,
+                                                            engine ? engine->output_tid() : 0,
+                                                            engine ? engine->mixer_tid() : 0, fonts.tid(), art.tid()};
+                st.vm.threads(f, thr_ck, thr_up, thr_tid, b);
                 if (int dn; engine && engine->decode_nice(dn))
                     f.dec_nice = dn;
                 st.prof(ph, f);

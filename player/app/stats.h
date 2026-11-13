@@ -1030,18 +1030,21 @@ struct Stats {
             l += " vmread " + ms2(f.vmread_ns / 1000);
         if (f.pan_t >= 0)
             l += " pan_t " + std::to_string(f.pan_t);
-        if (f.dec_ns >= 0)
-            l += " thr.dec " + ms2(f.dec_ns / 1000);
-        if (f.out_ns >= 0)
-            l += " thr.out " + ms2(f.out_ns / 1000);
-        if (f.mix_ns >= 0)
-            l += " thr.mix " + ms2(f.mix_ns / 1000);
-        if (f.font_ns >= 0)
-            l += " thr.font " + ms2(f.font_ns / 1000);
-        if (f.art_ns >= 0)
-            l += " thr.art " + ms2(f.art_ns / 1000);
+        const int64_t thr_ns[prof::kThreads] = {f.dec_ns, f.out_ns, f.mix_ns, f.font_ns, f.art_ns};
+        const char* const thr[prof::kThreads] = {" thr.dec", " thr.out", " thr.mix", " thr.font", " thr.art"};
+        for (int k = 0; k < prof::kThreads; k++) {
+            std::string n = thr[k];
+            if (thr_ns[k] >= 0)
+                l += n + " " + ms2(thr_ns[k] / 1000);
+            if (f.thr_ut[k] >= 0 && f.clk_tck > 0)
+                l += n + ".u " + ms2(f.thr_ut[k] * 1000000LL / f.clk_tck) + n + ".s " +
+                     ms2(f.thr_st[k] * 1000000LL / f.clk_tck) + n + ".ut " + std::to_string(f.thr_ut[k]) + n + ".st " +
+                     std::to_string(f.thr_st[k]);
+        }
         if (f.thr_span_ns >= 0)
             l += " thr.span " + ms2(f.thr_span_ns / 1000);
+        if (f.thr_read_ns >= 0)
+            l += " thr.read " + ms2(f.thr_read_ns / 1000);
         if (f.dec_nice != INT32_MIN)
             l += " dec.nice " + std::to_string(f.dec_nice);
         auto flt = [](const std::string& k, long maj, long min) {
@@ -1074,9 +1077,12 @@ struct Stats {
         bool seen = false;
         uint32_t busy = 0, boost = 0;
         long majflt = -1, swpin = -1;
-        static constexpr int kThreads = 5;
+        static constexpr int kThreads = prof::kThreads;
         clockid_t thr_id[kThreads] = {};
         int64_t thr_cpu[kThreads] = {-1, -1, -1, -1, -1}, thr_at = -1;
+        int stat_fd[kThreads] = {-1, -1, -1, -1, -1}, stat_tid[kThreads] = {};
+        long stat_u[kThreads] = {-1, -1, -1, -1, -1}, stat_s[kThreads] = {-1, -1, -1, -1, -1};
+        long tck = sysconf(_SC_CLK_TCK);
         const char* freq_path = "/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq";
         int freq_fd = -1;
         bool freq_absent = false;
@@ -1086,6 +1092,31 @@ struct Stats {
             if (fd >= 0)
                 close(fd);
             close_freq();
+            for (int k = 0; k < kThreads; k++)
+                close_stat(k);
+        }
+        void close_stat(int k)
+        {
+            if (stat_fd[k] >= 0)
+                close(stat_fd[k]);
+            stat_fd[k] = -1;
+            stat_tid[k] = 0;
+            stat_u[k] = stat_s[k] = -1;
+        }
+        static bool stat_ticks(int fd, long& u, long& s)
+        {
+            char b[512];
+            ssize_t n = pread(fd, b, sizeof b - 1, 0);
+            if (n <= 0)
+                return false;
+            b[n] = 0;
+            const char* p = strrchr(b, ')');
+            for (int i = 0; p && i < 12; i++)
+                p = strchr(p + 1, ' ');
+            char* e = nullptr;
+            u = p ? strtol(p + 1, &e, 10) : -1;
+            s = e && *e == ' ' ? strtol(e + 1, nullptr, 10) : -1;
+            return u >= 0 && s >= 0;
         }
         void close_freq()
         {
@@ -1137,8 +1168,10 @@ struct Stats {
             swpin = sw;
             f.vmread_ns = prof::mono_ns() - t0;
         }
-        void threads(prof::Frame& f, const clockid_t (&ids)[kThreads], const bool (&up)[kThreads], int64_t now)
+        void threads(prof::Frame& f, const clockid_t (&ids)[kThreads], const bool (&up)[kThreads],
+                     const int (&tids)[kThreads], int64_t now)
         {
+            int64_t t0 = prof::mono_ns();
             int64_t* out[kThreads] = {&f.dec_ns, &f.out_ns, &f.mix_ns, &f.font_ns, &f.art_ns};
             bool any = false;
             for (int k = 0; k < kThreads; k++) {
@@ -1149,7 +1182,28 @@ struct Stats {
                 any = any || *out[k] >= 0;
                 thr_id[k] = ids[k];
                 thr_cpu[k] = ns;
+                long u = -1, s = -1;
+                if (!up[k] || tids[k] <= 0) {
+                    close_stat(k);
+                } else {
+                    if (stat_tid[k] != tids[k]) {
+                        close_stat(k);
+                        char path[48];
+                        snprintf(path, sizeof path, "/proc/self/task/%d/stat", tids[k]);
+                        stat_fd[k] = open(path, O_RDONLY | O_CLOEXEC);
+                        stat_tid[k] = tids[k];
+                    }
+                    if (stat_fd[k] >= 0 && !stat_ticks(stat_fd[k], u, s))
+                        close_stat(k);
+                }
+                bool known = u >= 0 && stat_u[k] >= 0 && u >= stat_u[k] && s >= stat_s[k];
+                f.thr_ut[k] = known ? u - stat_u[k] : -1;
+                f.thr_st[k] = known ? s - stat_s[k] : -1;
+                stat_u[k] = u;
+                stat_s[k] = s;
             }
+            f.clk_tck = tck;
+            f.thr_read_ns = prof::mono_ns() - t0;
             f.thr_span_ns = any ? now - thr_at : -1;
             thr_at = now;
         }

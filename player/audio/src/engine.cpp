@@ -1022,6 +1022,7 @@ void* Engine::mixer_main(void* self)
 
 void Engine::mixer_loop()
 {
+    mix_tid_ = thread_id();
     int last = -1;
     bool gated = false;
     int filter = -1;

@@ -122,6 +122,8 @@ struct Use {
     bool ok = true;
 };
 
+constexpr int kThreads = 5;
+
 struct Frame {
     Acc work{}, ev{};
     int64_t work_ns = 0, ev_ns = 0, cpu_ns = -1, ev_cpu_ns = -1;
@@ -133,6 +135,8 @@ struct Frame {
     int pan_t = -1;
     int64_t dec_ns = -1, out_ns = -1, mix_ns = -1, font_ns = -1, art_ns = -1, thr_span_ns = -1;
     int dec_nice = INT32_MIN;
+    long thr_ut[kThreads] = {-1, -1, -1, -1, -1}, thr_st[kThreads] = {-1, -1, -1, -1, -1}, clk_tck = -1;
+    int64_t thr_read_ns = -1;
 };
 
 constexpr int kSlices = 32;

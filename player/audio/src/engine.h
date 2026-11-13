@@ -438,6 +438,7 @@ public:
     }
     int output_tid() const { return out_tid_.load(); }
     int decode_tid() const { return dec_tid_.load(); }
+    int mixer_tid() const { return mix_tid_.load(); }
     enum CpuThread { CpuDecode, CpuOutput, CpuMixer };
     bool cpu_clock(CpuThread t, clockid_t& id) const
     {
@@ -686,6 +687,7 @@ private:
     uint32_t hold_req_ = 0;
     std::atomic<int> out_tid_{0};
     std::atomic<int> dec_tid_{0};
+    std::atomic<int> mix_tid_{0};
     static constexpr int kNoNice = INT32_MIN;
     std::atomic<int> dec_nice_{kNoNice};
     std::atomic<uint32_t> xruns_{0};

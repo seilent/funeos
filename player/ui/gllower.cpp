@@ -566,6 +566,12 @@ struct Lower {
                 g->color = 0xFF000000u | (o.rgb & 0xFFFFFF);
             g->blend = o.blend == Blend::Copy && src.fmt == GlFmt::Opaque && g->alpha == kGlAlphaOne ? GlBlend::Copy
                                                                                                     : GlBlend::Over;
+            if (o.blend == Blend::Ground && o.kind == OpKind::Quad && folds == 1 && src.fmt == GlFmt::Premul &&
+                g->alpha == kGlAlphaOne && g->filter == GlFilter::Nearest) {
+                g->fmt = GlFmt::Ground;
+                g->color = 0xFF000000u | (c.ground & 0xFFFFFF);
+                g->blend = GlBlend::Copy;
+            }
             g->clip = gl_of(dc);
             if (o.kind == OpKind::Strip) {
                 gl_homography(g->m, fw, tw, th);

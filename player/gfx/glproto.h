@@ -8,7 +8,7 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProto = 5;
+constexpr uint32_t kProto = 6;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -119,10 +119,13 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
         const GlDraw& d = c.draws[i];
         if ((uint32_t)d.op < (uint32_t)GlOp::Fill || (uint32_t)d.op > (uint32_t)GlOp::StripMix ||
             d.alpha > kGlAlphaOne || (d.filter != GlFilter::Nearest && d.filter != GlFilter::Linear) ||
-            (d.blend != GlBlend::Copy && d.blend != GlBlend::Over) || (uint32_t)d.fmt > (uint32_t)GlFmt::CoverB ||
+            (d.blend != GlBlend::Copy && d.blend != GlBlend::Over) || (uint32_t)d.fmt > (uint32_t)GlFmt::Ground ||
             !rect_in(d.clip, t.w, t.h, true))
             return false;
         if (gl_lane(d.fmt) >= 0 && d.fmt != GlFmt::Cover && d.op != GlOp::Quad)
+            return false;
+        if (d.fmt == GlFmt::Ground &&
+            (d.op != GlOp::Quad || d.filter != GlFilter::Nearest || d.blend != GlBlend::Copy || d.alpha != kGlAlphaOne))
             return false;
         int n = gl_srcs(d.op);
         if (d.dirty >> n)
@@ -167,9 +170,9 @@ template <class Out> void rebinds(const GlFrameCmd& c, Out out)
         out(first);
 }
 
-static_assert(kProto == 5 && kGlMaxDraws == 96 && sizeof(GlDraw) == 148 && sizeof(Hello) == 16 + kWhy &&
+static_assert(kProto == 6 && kGlMaxDraws == 96 && sizeof(GlDraw) == 148 && sizeof(Hello) == 16 + kWhy &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
                   sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 14248,
-              "the proto 5 wire layout: a layout change needs a kProto bump");
+              "the proto 6 wire layout: a layout change needs a kProto bump");
 
 }

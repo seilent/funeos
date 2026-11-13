@@ -55,10 +55,12 @@ uint32_t gl_pan_texel(const MipViewT<X888>& lv, bool coverage, int i, int j)
     if (!coverage)
         return 0xFF000000u | v;
     int m = lv.m ? lv.m[a] : v == (lv.k & 0xFFFFFF) ? 0 : 255;
+    if (m == 0)
+        return 0u;
     uint32_t p = (uint32_t)m << 24;
     for (int sh = 0; sh < 24; sh += 8) {
-        int q = (int)(v >> sh & 255) - (int)std::lround((lv.k >> sh & 255) * (255 - m) / 255.0);
-        p |= (uint32_t)std::clamp(q, 0, m) << sh;
+        int q = (int)(v >> sh & 255) - gl_blend_dst((int)(lv.k >> sh & 255), m);
+        p |= (uint32_t)std::clamp(q, 0, 255) << sh;
     }
     return p;
 }
@@ -114,7 +116,7 @@ int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, 
         for (int m = 0; m < 256; m++) {
             sub[m] = 0;
             for (int sh = 0; sh < 24; sh += 8)
-                sub[m] |= ((k >> sh & 255) * (uint32_t)(255 - m) + 127) / 255 << sh;
+                sub[m] |= (uint32_t)gl_blend_dst((int)(k >> sh & 255), m) << sh;
         }
     Rect in = texels.intersect(r);
     int w = texels.x1 - texels.x0;
@@ -144,7 +146,7 @@ int64_t gl_pan_write_rect(const MipViewT<X888>& lv, bool coverage, Rect texels, 
                         uint32_t p = m << 24, d = sub[m];
                         for (int sh = 0; sh < 24; sh += 8) {
                             int q = (int)(c >> sh & 255) - (int)(d >> sh & 255);
-                            p |= (uint32_t)std::clamp(q, 0, (int)m) << sh;
+                            p |= (uint32_t)std::clamp(q, 0, 255) << sh;
                         }
                         o[i] = p;
                     }

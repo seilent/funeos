@@ -18,7 +18,7 @@ constexpr size_t kScratchCap = 2 * (size_t)kPortraitW * kPortraitH * (sizeof(Pix
 
 enum class OpKind : uint8_t { Quad, Fill, Strip, Group, End, Paint };
 enum class Sample : uint8_t { Nearest, Linear };
-enum class Blend : uint8_t { Copy, Over };
+enum class Blend : uint8_t { Copy, Over, Ground };
 
 struct Op {
     OpKind kind = OpKind::Fill;

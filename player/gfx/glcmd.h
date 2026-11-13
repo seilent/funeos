@@ -10,7 +10,7 @@ enum class GlFilter : uint32_t { Nearest = 0, Linear = 1 };
 
 enum class GlBlend : uint32_t { Copy = 0, Over = 1 };
 
-enum class GlFmt : uint32_t { Opaque = 0, Premul = 1, Cover = 2, CoverR = 3, CoverG = 4, CoverB = 5 };
+enum class GlFmt : uint32_t { Opaque = 0, Premul = 1, Cover = 2, CoverR = 3, CoverG = 4, CoverB = 5, Ground = 6 };
 
 constexpr int gl_lane(GlFmt f)
 {

@@ -805,6 +805,123 @@ int probe_case(const GlConfig& c, int dfd, bool linear, const int (&len)[2])
     return bad ? 2 : 0;
 }
 
+int blend_case(const GlConfig& c, int dfd, const std::string& scratch)
+{
+    constexpr int kN = 256, kGroundY = 300;
+    Dumb t, d, l;
+    bool made = dfd >= 0 && dumb(dfd, t, kW, kH) && dumb(dfd, d, kN, kN) && dumb(dfd, l, kN, 1);
+    if (!made) {
+        printf("RESULT gltest probe blend dumb fail %s\n", strerror(errno));
+        dumb_free(dfd, t);
+        dumb_free(dfd, d);
+        dumb_free(dfd, l);
+        return 2;
+    }
+    for (size_t i = 0; i < (size_t)(t.pitch / 4) * kH; i++)
+        t.px[i] = 0;
+    for (int y = 0; y < kN; y++)
+        for (int x = 0; x < kN; x++)
+            d.px[(size_t)y * (d.pitch / 4) + x] = 0xFF000000u | (uint32_t)y * 0x010101u;
+    for (int x = 0; x < kN; x++)
+        l.px[x] = (uint32_t)x << 24;
+    GlFrameCmd f;
+    f.target = 1;
+    f.damage = GlRect{0, 0, kW, kH};
+    auto quad = [&](uint32_t src, GlFmt fmt, GlBlend blend, GlRect sub, GlRect clip) {
+        GlDraw& g = f.draws[f.count++];
+        g.op = GlOp::Quad;
+        g.src[0] = src;
+        g.dirty = 1;
+        g.fmt = fmt;
+        g.blend = blend;
+        g.filter = GlFilter::Nearest;
+        g.sub[0] = sub;
+        g.clip = clip;
+        gl_rect(g.m, (float)clip.x0, (float)clip.y0, (float)(clip.x1 - clip.x0), (float)(clip.y1 - clip.y0), kW, kH);
+        return &g;
+    };
+    quad(2, GlFmt::Opaque, GlBlend::Copy, GlRect{0, 0, kN, kN}, GlRect{0, 0, kN, kN});
+    quad(3, GlFmt::Premul, GlBlend::Over, GlRect{0, 0, kN, 1}, GlRect{0, 0, kN, kN});
+    quad(3, GlFmt::Ground, GlBlend::Copy, GlRect{0, 0, kN, 1}, GlRect{0, kGroundY, kN, kGroundY + 1})->color =
+        0xFF111111u;
+    bool ok = false;
+    std::string why;
+    {
+        GlClient g(c);
+        ok = g.start() && g.wait_up() &&
+             g.import(1, t.fd, kW, kH, t.pitch, DRM_FORMAT_XRGB8888, gp::Role::Target) &&
+             g.import(2, d.fd, kN, kN, d.pitch, DRM_FORMAT_XRGB8888, gp::Role::Layer) &&
+             g.import(3, l.fd, kN, 1, l.pitch, DRM_FORMAT_ARGB8888, gp::Role::Layer) && g.wait_acks() &&
+             g.imported(1) && g.imported(2) && g.imported(3) && g.frame(1, f);
+        while (ok && g.state() == GlState::Up && !g.complete(1))
+            g.pump(1000);
+        ok = ok && g.complete(1);
+        why = g.why();
+        if (ok)
+            g.release(1);
+    }
+    if (!ok) {
+        printf("RESULT gltest probe blend: helper: %s\n", why.c_str());
+        dumb_free(dfd, t);
+        dumb_free(dfd, d);
+        dumb_free(dfd, l);
+        return 2;
+    }
+    auto at = [&](int x, int y) { return t.px[(size_t)y * (t.pitch / 4) + x]; };
+    struct Form {
+        const char* name;
+        int (*f)(int, int);
+        uint64_t hit;
+    };
+    Form forms[] = {
+        {"round", [](int g, int m) { return (g * (255 - m) + 127) / 255; }, 0},
+        {"floor", [](int g, int m) { return g * (255 - m) / 255; }, 0},
+        {"shift8", [](int g, int m) { return (g * (255 - m)) >> 8; }, 0},
+        {"shift8 round", [](int g, int m) { return (g * (255 - m) + 128) >> 8; }, 0},
+        {"shift8 of 256", [](int g, int m) { return (g * (256 - m)) >> 8; }, 0},
+        {"mul255 round", [](int g, int m) { return (g * (255 - m) + 128 + ((g * (255 - m) + 128) >> 8)) >> 8; }, 0},
+    };
+    uint64_t lanes = 0;
+    std::string path = scratch + "/blend.tab";
+    FILE* out = fopen(path.c_str(), "w");
+    for (int y = 0; y < kN; y++) {
+        for (int x = 0; x < kN; x++) {
+            uint32_t v = at(x, y);
+            int r = (int)(v >> 16 & 255), gr = (int)(v >> 8 & 255), b = (int)(v & 255);
+            lanes += r != gr || r != b;
+            for (Form& fm : forms)
+                fm.hit += fm.f(y, x) == r;
+            if (out)
+                fprintf(out, "%d%c", r, x + 1 < kN ? ' ' : '\n');
+        }
+    }
+    if (out)
+        fclose(out);
+    for (const Form& fm : forms)
+        printf("RESULT gltest probe blend over: %s matches %llu of %d (ground, alpha) pairs\n", fm.name,
+               (unsigned long long)fm.hit, kN * kN);
+    std::string row;
+    for (int x = 0; x < kN; x++)
+        row += std::to_string((int)(at(x, 17) >> 16 & 255)) + (x + 1 < kN ? "," : "");
+    printf("RESULT gltest probe blend over ground 17, alpha 0 to 255: %s\n", row.c_str());
+    int gmiss = 0, gfirst = -1;
+    for (int x = 0; x < kN; x++) {
+        uint32_t v = at(x, kGroundY);
+        int want = (17 * (255 - x) + 127) / 255;
+        bool hit = (int)(v >> 16 & 255) == want && (int)(v >> 8 & 255) == want && (int)(v & 255) == want;
+        if (!hit && gfirst < 0)
+            gfirst = x;
+        gmiss += !hit;
+    }
+    printf("RESULT gltest probe blend: lanes differing %llu; ground format on 17: %d of %d alphas off the store's "
+           "rounding, first at alpha %d; table %s%s\n",
+           (unsigned long long)lanes, gmiss, kN, gfirst, path.c_str(), out ? "" : " (not written)");
+    dumb_free(dfd, t);
+    dumb_free(dfd, d);
+    dumb_free(dfd, l);
+    return gmiss ? 1 : 0;
+}
+
 int scene_case(const GlConfig& c, int dfd, const std::string& from, const std::string& scratch,
                const std::string& dump_fam, const std::string& dump_dir)
 {
@@ -1086,8 +1203,11 @@ int main(int argc, char** argv)
                  !strncmp(argv[i + 1], "FUNEOS_GL_", 10))
             env.push_back(argv[++i]);
         else if (!strcmp(argv[i], "--probe") && i + 1 < argc &&
-                 (!strcmp(argv[i + 1], "nearest") || !strcmp(argv[i + 1], "linear")))
-            probe = !strcmp(argv[++i], "linear") ? 2 : 1;
+                 (!strcmp(argv[i + 1], "nearest") || !strcmp(argv[i + 1], "linear") ||
+                  !strcmp(argv[i + 1], "blend"))) {
+            i++;
+            probe = !strcmp(argv[i], "blend") ? 3 : !strcmp(argv[i], "linear") ? 2 : 1;
+        }
         else if (!strcmp(argv[i], "--long") && i + 1 < argc &&
                  sscanf(argv[i + 1], "%d,%d", &plen[0], &plen[1]) == 2 && plen[0] >= 64 && plen[0] <= 8192 &&
                  plen[1] >= 64 && plen[1] <= 8192)
@@ -1109,7 +1229,8 @@ int main(int argc, char** argv)
         (!probe && (plen[0] != 1442 || plen[1] != 2562))) {
         fprintf(stderr,
                 "usage: %s [--exe PATH] [--frames N] [--root] [--imports | --proto1 | --retry | --rgb565 | --rebind "
-                "| --probe nearest|linear [--long X,Y] | --scene --set PATH [--depth 1|2 [--dirty kept|all] "
+                "| --probe nearest|linear [--long X,Y] | --probe blend | --scene --set PATH [--depth 1|2 "
+                "[--dirty kept|all] "
                 "[--repeat N] | --dump FAMILY DIR]] [--env FUNEOS_GL_K=V]...\n",
                 argv[0]);
         return 2;
@@ -1135,7 +1256,8 @@ int main(int argc, char** argv)
     if (imports)
         return dfd < 0 ? 2 : import_probe(c, dfd);
     if (proto1 || retry || rgb565 || rebind || scene || probe) {
-        int rc = probe    ? probe_case(c, dfd, probe == 2, plen)
+        int rc = probe == 3 ? blend_case(c, dfd, scratch)
+                 : probe    ? probe_case(c, dfd, probe == 2, plen)
                  : proto1 ? proto1_case(c)
                  : retry  ? retry_case(c)
                  : rgb565 ? rgb565_case(c, dfd)

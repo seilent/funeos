@@ -8,6 +8,8 @@
 
 namespace fd {
 
+inline int gl_blend_dst(int d, int m) { return m == 0 ? d : d == 255 ? 255 - m : d * (255 - m) >> 8; }
+
 struct GlPanTex {
     int w = 0, h = 0;
     double x0 = 0, y0 = 0, sw = 0, sh = 0;

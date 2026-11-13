@@ -21,6 +21,8 @@ UP=${WALK_UPPROBE:-0}
 KS=${WALK_KILLSIG:-9}
 DU=${WALK_DUMP:-1}
 AV=${WALK_ALBCOL:-1}
+AL=${WALK_ALBLETTER:-a}
+AS=${WALK_ALBSKIP:-0}
 ME=$0
 FL="noaudio nullsink log stepclock motiondump gpusim nogpu depth2 upprobe saverorder noscrob"
 BI=/proc/sys/kernel/random/boot_id
@@ -73,6 +75,7 @@ say() {
     WALK_LOG*MISMATCH*) VR="$VR log-mismatch" ;;
     WALK_TOUCH*) VR="$VR touch" ;;
     "WALK_CRASH "[1-9]*) VR="$VR crash" ;;
+    "WALK_NOTE album-too-short"*) VR="$VR album-too-short" ;;
     WALK_END*) WE=1 ;;
     esac
     echo "$(cut -d' ' -f1 /proc/uptime) $*"
@@ -2436,12 +2439,23 @@ alb_press() {
     fi
 }
 
+alb_letter() {
+    ap=1
+    for l in '#' a b c d e f g h i j k l m n o p q r s t u v w x y z; do
+        [ "$l" = "$AL" ] && break
+        ap=$((ap + 1))
+    done
+    ajx=$((((3591 + ap % 4 * 5603) * 3 + 50) / 100))
+    ajy=$((((4544 + ap / 4 * 5603) * 3 + 50) / 100))
+}
+
 alb_open() {
+    alb_letter
     tap 400 "$(row music)"
     shot "$1-hub" hub none 0
     tap 118 458
     shot "$1-jump" hub jump 0
-    tap 444 136
+    tap "$ajx" "$ajy"
     nap "$((${WALK_SETTLE_MS:-2000}))"
     stnow
     case " $st " in
@@ -2451,6 +2465,17 @@ alb_open() {
         ;;
     esac
     shot "$1-pick" albcol
+    sk=0
+    while [ $sk -lt "$AS" ]; do
+        alb_down 360 1100
+        alb_to 360 1022 4
+        alb_to 360 $((1022 - 717 * (sk + 1) / 2 + 717 * sk / 2)) 60
+        nap 300
+        alb_up
+        nap 600
+        sk=$((sk + 1))
+    done
+    [ "$AS" = 0 ] || shot "$1-skip" albcol
     tap 360 831
     shot "$1-open" album
     alb_keep "$1-open"
@@ -2466,6 +2491,33 @@ alb_cmp() {
     fi
 }
 
+alb_range() {
+    alb_down 360 1180
+    alb_to 360 1102 4
+    alb_to 360 457 107
+    nap 600
+    alb_dump probe-215
+    alb_to 360 412 8
+    nap 600
+    alb_dump probe-230
+    alb_up
+    if cmp -s "$R/album/probe-215.fb" "$R/album/probe-230.fb"; then
+        say "WALK_NOTE album-too-short: probe-215 equals probe-230, the album at letter $AL with $AS skipped scrolls less than 215 u; set WALK_ALBLETTER and WALK_ALBSKIP to a longer album"
+        exit 4
+    fi
+    say "WALK_ALBUM range: probe-230 differs from probe-215, the album scrolls past 215 u"
+    nap 1000
+    alb_down 360 400
+    alb_to 360 478 4
+    alb_to 360 1198 120
+    nap 300
+    alb_up
+    nap 1000
+    shot alb-probe-rest album
+    alb_keep probe-rest
+    alb_cmp probe-rest alb-open
+}
+
 album_route() {
     wake
     home_from_np start
@@ -2477,6 +2529,8 @@ album_route() {
     mkdir -p "$R/album"
     : > "$R/album/times"
     alb_open alb
+    say "WALK_ALBUM open: letter $AL at $ajx $ajy, $AS albums skipped"
+    alb_range
     alb_collapse c 0 12 32 63 89 115 146 177 215
     alb_back c-back 215
     swipe 360 1100 360 300 8 14
@@ -2796,6 +2850,10 @@ sim_ok "$SIM" || exit 2
 case $RT:$RP in
 albcol:[1-9] | *:1 | *:2) ;;
 *) say "WALK_STOP WALK_REPS $RP, want 1 or 2, or 1 to 9 with route albcol"; exit 2 ;;
+esac
+case $AL:$AS in
+[a-z#]:[0-9] | [a-z#]:[1-9][0-9]) ;;
+*) say "WALK_STOP WALK_ALBLETTER $AL WALK_ALBSKIP $AS, want a to z or #, and 0 to 99"; exit 2 ;;
 esac
 [ "$RT" = npopen ] && [ "$RP" != 1 ] && { say "WALK_STOP WALK_REPS $RP with route npopen, want 1"; exit 2; }
 case $UP:$RT in

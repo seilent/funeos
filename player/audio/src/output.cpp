@@ -398,9 +398,27 @@ void Engine::output_loop()
     } cost_off{sink_};
     bool cost_on = false;
     int64_t cost_cpu0 = 0, cost_wall0 = 0;
+    uint32_t cost_paces0 = 0, cost_arms0 = 0;
+    bool cost_due = false;
+    auto put_cost = [&]() {
+        cost_due = false;
+        cost.paces = out_paces_.load(std::memory_order_relaxed) - cost_paces0;
+        cost.arms = out_arms_.load(std::memory_order_relaxed) - cost_arms0;
+        char line[256];
+        if (cost.line(line, sizeof line) > 0)
+            fprintf(stderr, "%s", line);
+        if (cost_mu_.try_lock()) {
+            last_cost_ = cost;
+            cost_mu_.unlock();
+        }
+    };
     auto flush_sink = [&]() {
+        if (cost_due)
+            put_cost();
         cost_on = debug_.load(std::memory_order_relaxed);
         cost = StartCost{};
+        cost_paces0 = out_paces_.load(std::memory_order_relaxed);
+        cost_arms0 = out_arms_.load(std::memory_order_relaxed);
         sink_->time_start(cost_on ? &cost : nullptr);
         sink_->flush();
     };
@@ -951,16 +969,12 @@ void Engine::output_loop()
         if (posted && cost_on && cost.wall[StartCost::Dsp] >= 0) {
             cost.rate = playing.fmt.rate;
             cost.set(StartCost::Start, cost_cpu0, cost_wall0);
-            char line[256];
-            if (cost.line(line, sizeof line) > 0)
-                fprintf(stderr, "%s", line);
-            if (cost_mu_.try_lock()) {
-                last_cost_ = cost;
-                cost_mu_.unlock();
-            }
             cost_on = false;
+            cost_due = true;
             sink_->time_start(nullptr);
         }
+        if (cost_due && !pace_on)
+            put_cost();
         if (started)
             if (void (*fn)() = bound_fn_.load(std::memory_order_relaxed))
                 fn();
@@ -1511,6 +1525,8 @@ void Engine::output_loop()
     };
 
     auto dac_shut = [&]() {
+        if (cost_due)
+            put_cost();
         mix_sync(MixMute, 1);
         close_stat();
         sink_->close();
@@ -1874,6 +1890,8 @@ void Engine::output_loop()
     };
 
     auto do_pause = [&]() {
+        if (cost_due)
+            put_cost();
         paused = true;
         reopen_from = 0;
         if (!open)

@@ -101,7 +101,7 @@ inline SinkRequest lpa_request(uint32_t rate, uint32_t block, uint32_t buffer_ms
 
 struct StartCost {
     enum Step { Stop, Prepare, Dsp, Write, Start, kSteps };
-    uint32_t rate = 0;
+    uint32_t rate = 0, paces = 0, arms = 0;
     int64_t cpu[kSteps] = {-1, -1, -1, -1, -1}, wall[kSteps] = {-1, -1, -1, -1, -1};
 
     static void now(int64_t& cpu_ns, int64_t& wall_ns)
@@ -129,7 +129,8 @@ struct StartCost {
                                  (long long)(wall[s] / 1000))
                       : snprintf(b + at, n - size_t(at), " %s -/-", kName[s]);
         if (at >= 0 && size_t(at) < n)
-            at += snprintf(b + at, n - size_t(at), " us, may sleep: stop prepare write start\n");
+            at += snprintf(b + at, n - size_t(at), " us, paces %u, arms %u, may sleep: stop prepare write start\n", paces,
+                           arms);
         return at;
     }
 };

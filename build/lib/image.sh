@@ -195,7 +195,7 @@ player_files() {
         "$o/fonts/OFL.txt"
         "$o"/fonts/NotoSansArabic-*.ttf "$o"/fonts/NotoSansHebrew-*.ttf "$o/fonts/NotoSansArabic-OFL.txt"
         "$o/fonts/NotoSansHebrew-OFL.txt")
-    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "${fonts[@]}" "$o/ca/ca.der" "$o/ca/ca.idx"; do
+    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}" "$o/ca/ca.der" "$o/ca/ca.idx"; do
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     done
     release_keys "$o"
@@ -225,6 +225,7 @@ player_files() {
     install -m 664 "$o/seq" "$g/etc/funeos/seq"
     testkey_mark "$o" > "$g/etc/funeos/testkey"
     chmod 644 "$g/etc/funeos/testkey"
+    install -m 664 "$o/datatable" "$g/etc/funeos/datatable"
     md5sum < "$o/$arch/funeos" | cut -c1-32 > "$g/etc/funeos/build"
     chmod 664 "$g/etc/funeos/build"
     "$repo/build/lib/vfatopts.sh" "$b" group > "$g/etc/funeos/card.opts"
@@ -497,6 +498,9 @@ cmd_verify() {
         die "vfat.opts differs from kVfatData"
     [[ $(sudo -n cat "$t/rn/etc/funeos/seq") == "$(cat "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/seq")" ]] ||
         die "/etc/funeos/seq differs from the player build"
+    [[ $(sudo -n cat "$t/rn/etc/funeos/datatable") == "$(cat "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/datatable")" ]] ||
+        die "/etc/funeos/datatable differs from the player build"
+    tar_rows "$t/rn" sudo -n
     [[ $(sudo -n cat "$t/rn/etc/funeos/build") == "$(sudo -n md5sum < "$t/rn/usr/bin/funeos" | cut -c1-32)" ]] ||
         die "/etc/funeos/build is not the md5 of usr/bin/funeos"
     [[ $(sudo -n cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" "$b" group)" ]] ||
@@ -620,7 +624,7 @@ stage_inputs() {
     for f in "${fallnames[@]}"; do
         fall+=("$o/fallback/${f%%:*}")
     done
-    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "${fonts[@]}" "${fall[@]}" "$o/ca/ca.der" "$o/ca/ca.idx"; do
+    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}" "${fall[@]}" "$o/ca/ca.der" "$o/ca/ca.idx"; do
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     done
     BOARD=$b FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
@@ -737,6 +741,7 @@ stage_rootfs() {
     add 644 "$o/seq" etc/funeos/seq player
     testkey_mark "$o" > "$dir/testkey"
     add 644 "$dir/testkey" etc/funeos/testkey player
+    add 644 "$o/datatable" etc/funeos/datatable player
     add 644 "$o/ca/ca.der" usr/share/funeos/ca.der player
     add 644 "$o/ca/ca.idx" usr/share/funeos/ca.idx player
     add 644 "$repo/LICENSE" usr/share/doc/funeos/LICENSE repo
@@ -803,6 +808,19 @@ stage_rootfs() {
     mkdir -p "$out"
     mv "$dir/system.new" "$out/system.img"
     echo "fw-$b: $out/system.img $(stat -c %s "$out/system.img") bytes, $(wc -l < "$manifest") entries"
+}
+
+tar_rows() {
+    local r=$1 p
+    shift
+    "$@" grep -qF -- 'path) [ "$x" = secret ] && set -- "$@" --exclude "funeos/${p%/}" ;;' "$r/usr/libexec/funeos-cardfw" \
+        2> /dev/null && "$@" grep -qF -- 'never) set -- "$@" --exclude "$x" ;;' "$r/usr/libexec/funeos-cardfw" ||
+        die "usr/libexec/funeos-cardfw is missing or takes its tar excludes from elsewhere than etc/funeos/datatable"
+    for p in 'path secret wifi*' 'path secret bt/companion.token*' 'path secret scrob/auth*' 'path secret svc/*.store*' \
+        'path secret svc/*.format*' 'path secret svc/*.floor' 'path secret svc/apps/' 'never *.tmp'; do
+        "$@" grep -qxF -- "$p" "$r/etc/funeos/datatable" 2> /dev/null ||
+            die "etc/funeos/datatable has no tar row $p, so funeos-cardfw tars it"
+    done
 }
 
 stage_verify() {
@@ -873,12 +891,7 @@ EOF
     awk -F: '$2 !~ /^[*!]/ {f = 1} END {exit f}' "$t/rn/etc/shadow" || die "/etc/shadow leaves a password unlocked"
     awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" ]] || die "etc/funeos/board is not $b"
-    if [[ $b != a105 || -e $t/rn/usr/libexec/funeos-cardfw ]]; then
-        grep -qF -- "--exclude 'funeos/bt/companion.token*'" "$t/rn/usr/libexec/funeos-cardfw" 2> /dev/null ||
-            die "usr/libexec/funeos-cardfw is missing or tars the companion bind token"
-        grep -qF -- "--exclude 'funeos/scrob/auth*'" "$t/rn/usr/libexec/funeos-cardfw" 2> /dev/null ||
-            die "usr/libexec/funeos-cardfw tars the scrobble login"
-    fi
+    [[ $b == a105 && ! -e $t/rn/usr/libexec/funeos-cardfw ]] || tar_rows "$t/rn"
     for p in "$t/rn"/etc/init.d/S* "$t/rn/etc/init.d/rcS" "$t/rn/etc/init.d/rcK"; do
         [[ $(grep -v '^$' "$p" | tail -n 1) == "exit 0" ]] || die "${p#"$t/rn/"} does not end in exit 0"
     done

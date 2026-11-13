@@ -1,0 +1,846 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+[ -n "$r" ] || PATH=/sbin:/usr/sbin:/bin:/usr/bin
+pr=${FUNEOS_PROC:-/proc}
+dt=$r/data
+d=$dt/funeos
+n=$dt/funeos.new
+o=$dt/funeos.old
+t=$r/tmp/funeos
+lk=$r/tmp/funeos-datafw.lock
+tab=$r/etc/funeos/datatable
+ps=$r/sys/class/power_supply
+board=
+read -r board 2> /dev/null < "$r/etc/funeos/board"
+locked=0
+run=0
+left=0
+mark=0
+part=
+w=
+v=
+[ -f "$r/usr/libexec/funeos-bounded.sh" ] || { echo "datafw: no funeos-bounded.sh"; exit 1; }
+. "$r/usr/libexec/funeos-bounded.sh"
+
+say() {
+    echo "datafw: $*"
+}
+
+usage() {
+    cat >&2 << EOF
+usage: funeos-datafw journal [mark]
+       funeos-datafw backup DIR | logs DIR | restore TAR | takeold | reset device|user | factory | battery
+EOF
+    exit 1
+}
+
+none() {
+    [ ! -e "$1" ] && [ ! -L "$1" ]
+}
+
+real() {
+    [ -d "$1" ] && [ ! -L "$1" ]
+}
+
+live() {
+    local a
+    case $1 in '' | *[!0-9]*) return 1 ;; esac
+    a=$(tr '\0' ' ' 2> /dev/null < "$pr/$1/cmdline")
+    set -f
+    set -- $a
+    set +f
+    case ${1:-} in funeos-datafw | */funeos-datafw) return 0 ;; esac
+    case ${2:-} in funeos-datafw | */funeos-datafw) return 0 ;; esac
+    return 1
+}
+
+lock() {
+    local p q s
+    [ $locked = 0 ] || return 0
+    while true; do
+        if mkdir "$lk" 2> /dev/null; then
+            if echo $$ > "$lk/pid.$$" && mv -f "$lk/pid.$$" "$lk/pid"; then
+                locked=1
+                return 0
+            fi
+            rm -rf "${lk:?}"
+            say "data dir lock not written"
+            return 1
+        fi
+        p=$(cat "$lk/pid" 2> /dev/null)
+        if [ -z "$p" ] && [ -z "$(find "$lk" -maxdepth 0 -mmin +1 2> /dev/null)" ]; then
+            say "data dir busy"
+            return 1
+        fi
+        if live "$p"; then
+            say "data dir busy, held by $p"
+            return 1
+        fi
+        s=$lk.stale.$$
+        mv "$lk" "$s" 2> /dev/null || { say "data dir busy"; return 1; }
+        q=$(cat "$s/pid" 2> /dev/null)
+        if [ "$q" != "$p" ]; then
+            none "$lk" && mv "$s" "$lk"
+            say "data dir busy"
+            return 1
+        fi
+        rm -rf "${s:?}"
+        say "stale data dir lock of ${p:-no pid} removed"
+    done
+}
+
+unlock() {
+    [ $locked = 1 ] || return 0
+    [ "$(cat "$lk/pid" 2> /dev/null)" = $$ ] && rm -rf "${lk:?}"
+    locked=0
+}
+
+move() {
+    if ! none "$2"; then
+        say "${2##*/} exists or is a link, ${1##*/} not moved"
+        return 1
+    fi
+    mv "$1" "$2" || { say "${1##*/} not moved to ${2##*/}"; return 1; }
+    sync
+}
+
+gone() {
+    local g=$dt/funeos.gone.$$ i=1
+    while ! none "$g"; do
+        g=$dt/funeos.gone.$$.$i
+        i=$((i + 1))
+    done
+    move "$1" "$g"
+}
+
+unlinked() {
+    [ -f "$2" ] || return 0
+    grep -v -E -e '^$' -e '(^|/)\.\.?(/|$)' "$2" | sed "s|^|${1:?}/|" | tr '\n' '\0' | xargs -0 -r rm -f
+}
+
+sweep() {
+    local g
+    for g in "$dt"/funeos.gone.*; do
+        real "$g" || continue
+        ( setsid nice -n 19 rm -rf "${g:?}" < /dev/null > /dev/null 2>&1 & )
+    done
+}
+
+journal() {
+    local i=0 rc=0
+    lock || return 1
+    while [ $i -lt 4 ]; do
+        i=$((i + 1))
+        if real "$d" && [ -e "$d/.complete" ]; then
+            if real "$o"; then
+                unlinked "$o" "$d/.carried"
+                gone "$o" || { rc=1; break; }
+                say "journal: the old copy removed"
+            fi
+            if real "$n"; then
+                unlinked "$n" "$n/.carried"
+                gone "$n" || { rc=1; break; }
+            fi
+            rm -f "$d/.complete" "$d/.carried" && sync || { rc=1; break; }
+        elif none "$d" && real "$n" && [ -e "$n/.complete" ]; then
+            move "$n" "$d" || { rc=1; break; }
+            say "journal: the restored copy put in place"
+            continue
+        elif none "$d" && real "$o"; then
+            move "$o" "$d" || { rc=1; break; }
+            say "journal: the old copy put back"
+            continue
+        elif real "$d" && real "$n" && none "$o"; then
+            unlinked "$n" "$n/.carried"
+            gone "$n" || { rc=1; break; }
+            say "journal: restore not applied"
+        elif real "$d" && real "$o"; then
+            say "journal: two copies kept, funeos and funeos.old"
+            rc=2
+        elif ! none "$d" && ! real "$d"; then
+            say "journal: funeos is not a directory, nothing moved"
+        fi
+        break
+    done
+    if [ $rc != 1 ] && [ $mark = 1 ] && real "$d" && [ ! -e "$d/.funeos-dir" ]; then
+        if true > "$d/.funeos-dir" && sync; then
+            say "journal: marker written"
+        else
+            say "journal: marker not written"
+        fi
+    fi
+    sweep
+    return $rc
+}
+
+begin() {
+    local rc=0
+    lock || return 1
+    run=1
+    journal || rc=$?
+    [ $rc != 1 ] || return 1
+    return $rc
+}
+
+step() {
+    local s=$1 out=$r/tmp/funeos-datafw.$$.out rc=0
+    shift
+    true > "$out"
+    bounded_run "$s" say "$out" true "$@" || rc=$?
+    sed 's/^/datafw: /' "$out" 2> /dev/null
+    rm -f "$out"
+    [ $rc = 0 ] || ! kill -0 "$bounded_pid" 2> /dev/null || left=1
+    return $rc
+}
+
+split() {
+    tag=${1%% *}
+    rel=${1#* }
+    kept=${rel%% *}
+    rel=${rel#* }
+    p=${rel%% *}
+    rel=${rel#* }
+}
+
+dmode() {
+    ls -ld "$1" 2> /dev/null | awk '{
+        m = 0
+        for (i = 2; i <= 10; i++)
+            m = m * 2 + (index("rwxst", substr($1, i, 1)) > 0)
+        printf "%o\n", m
+    }'
+}
+
+classify() {
+    awk -v tab="$tab" '
+        function re(p, whole,    i, c, x) {
+            x = ""
+            for (i = 1; i <= length(p); i++) {
+                c = substr(p, i, 1)
+                if (c == "*")
+                    x = x "[^/]*"
+                else if (c == "?")
+                    x = x "[^/]"
+                else if (index(".[]()+^$|{}\\", c))
+                    x = x "\\" c
+                else
+                    x = x c
+            }
+            return whole ? "^" x "$" : "^" x "(/.*)?$"
+        }
+        BEGIN {
+            while ((getline l < tab) > 0) {
+                split(l, f, " ")
+                if (f[1] == "path") {
+                    p = f[3]
+                    sub(/\/+$/, "", p)
+                    np++
+                    tag[np] = f[2]
+                    pat[np] = f[3]
+                    lv[np] = f[4] == "live" ? "live" : "-"
+                    rx[np] = re(p, 0)
+                    q = p
+                    k = gsub(/\//, "/", q) + 1
+                    q = p
+                    rank[np] = k * 1000 + length(p) - gsub(/[*?]/, "", q)
+                } else if (f[1] == "never") {
+                    nn++
+                    nv[nn] = re(f[2], 1)
+                }
+            }
+        }
+        {
+            rel = $0
+            sub(/\/+$/, "", rel)
+            b = rel
+            sub(/.*\//, "", b)
+            for (i = 1; i <= nn; i++)
+                if (b ~ nv[i]) {
+                    print "never - - " rel
+                    next
+                }
+            best = 0
+            br = -1
+            for (i = 1; i <= np; i++)
+                if (rank[i] > br && rel ~ rx[i]) {
+                    best = i
+                    br = rank[i]
+                }
+            if (best)
+                print tag[best] " " lv[best] " " pat[best] " " rel
+            else
+                print "state - - " rel
+        }'
+}
+
+entries() {
+    local at=$1
+    shift
+    (cd "$at" && find . -mindepth 1 "$@") 2> /dev/null | sed 's|^\./||'
+}
+
+ini() {
+    [ -f "$3" ] || return 0
+    awk -v tab="$tab" -v how="$1" -v set=" $2 " '
+        BEGIN {
+            while ((getline l < tab) > 0) {
+                split(l, f, " ")
+                if (f[1] == "key") {
+                    tag[f[3]] = f[2]
+                    for (i = 4; i <= 6; i++)
+                        if (f[i] == "loud" || f[i] == "live")
+                            loud[f[3]] = 1
+                }
+            }
+        }
+        {
+            if (!index($0, "=")) {
+                if (how == "drop")
+                    print
+                next
+            }
+            k = $0
+            sub(/=.*/, "", k)
+            gsub(/^[ \t]+|[ \t]+$/, "", k)
+            c = (k in tag) ? tag[k] : "unknown"
+            if (how == "pick" && (k in loud))
+                c = "loud"
+            if ((how == "drop") != (index(set, " " c " ") > 0))
+                print
+        }' "$3"
+}
+
+table_ok() {
+    [ -f "$tab" ] && grep -q '^path ' "$tab" || { say "no data table $tab"; return 1; }
+}
+
+stamp() {
+    local s x i=1
+    s=$1/$2-$(date +%Y%m%d-%H%M%S)
+    x=$s
+    while ! none "$x$3" || ! none "$x$3.md5"; do
+        x=$s-$i
+        i=$((i + 1))
+    done
+    echo "$x"
+}
+
+built() {
+    local b= m
+    read -r b 2> /dev/null < "$r/etc/funeos/build"
+    if [ -z "$b" ]; then
+        m=$(md5sum < "$r/usr/bin/funeos" 2> /dev/null)
+        b=${m%% *}
+    fi
+    echo "${b:-none}"
+}
+
+cmd_battery() {
+    local f c= a= u=
+    [ $# = 0 ] || usage
+    f=$(awk '$1 == "battery" {print $2; exit}' "$tab" 2> /dev/null)
+    case $f in '' | *[!0-9]*) say "no battery floor in $tab"; return 1 ;; esac
+    read -r c 2> /dev/null < "$ps/battery/capacity"
+    read -r a 2> /dev/null < "$ps/ac/online"
+    read -r u 2> /dev/null < "$ps/usb/online"
+    if [ "$a" = 1 ] || [ "$u" = 1 ]; then
+        say "battery ok, external power"
+        return 0
+    fi
+    case $c in '' | *[!0-9]*) say "battery not read"; return 1 ;; esac
+    if [ "$c" -ge "$f" ]; then
+        say "battery ok, $c %"
+        return 0
+    fi
+    say "battery low, $c %, want $f %"
+    return 1
+}
+
+fixing() {
+    local f c
+    for f in "$pr"/[0-9]*/cmdline; do
+        c=$(tr '\0' ' ' 2> /dev/null < "$f")
+        case "$c" in "/usr/bin/funeos-fatck --repair "*) return 0 ;; esac
+    done
+    return 1
+}
+
+card_dev() {
+    local b
+    if [ "$board" = a105 ]; then
+        for b in "$r"/sys/block/mmcblk*; do
+            case $(readlink "$b" 2> /dev/null) in
+                */30b50000.mmc/*) [ -e "$r/dev/${b##*/}p1" ] && echo "$r/dev/${b##*/}p1" && return 0 ;;
+            esac
+        done
+        return 1
+    fi
+    [ -e "$r/dev/mmcblk0p1" ] && echo "$r/dev/mmcblk0p1"
+}
+
+pend_card() {
+    local p k
+    [ -s "$d/fatfix.pend" ] || return 1
+    p=$(card_dev) || return 1
+    k=$("$r/usr/bin/funeos-fatck" --key "$p" 2> /dev/null) || return 0
+    [ -n "$k" ] || return 0
+    awk -v k="$k" '$1 == k {f = 1} END {exit !f}' "$d/fatfix.pend" 2> /dev/null
+}
+
+settled() {
+    if fixing; then
+        say "a card repair runs"
+        return 1
+    fi
+    if pend_card; then
+        say "a card repair is pending for the inserted card"
+        return 1
+    fi
+    if real "$dt/flatdap"; then
+        say "/data/flatdap is a directory beside /data/funeos"
+        return 1
+    fi
+    if ! none "$n" || ! none "$o"; then
+        say "funeos.new or funeos.old left after the journal"
+        return 1
+    fi
+    real "$d" || { say "no data dir"; return 1; }
+}
+
+cardfw_live() {
+    local p a
+    p=$(cat "$t/funeos.cardfw.run/pid" 2> /dev/null)
+    case $p in '' | *[!0-9]*) return 1 ;; esac
+    a=$(tr '\0' ' ' 2> /dev/null < "$pr/$p/cmdline")
+    set -f
+    set -- $a
+    set +f
+    case ${1:-} in funeos-cardfw | */funeos-cardfw) return 0 ;; esac
+    case ${2:-} in funeos-cardfw | */funeos-cardfw) return 0 ;; esac
+    return 1
+}
+
+holders() {
+    local x
+    x=$(readlink -f "$d") || return 0
+    ls -l "$pr"/[0-9]*/cwd "$pr"/[0-9]*/fd 2> /dev/null | awk -v d="$x" -v me=$$ '
+        function pid(s,    a, m) {
+            m = split(s, a, "/")
+            return a[m - 1]
+        }
+        /^\/.*:$/ {
+            s = $0
+            sub(/:$/, "", s)
+            at = pid(s)
+            next
+        }
+        {
+            i = index($0, " -> ")
+            if (!i)
+                next
+            g = substr($0, i + 4)
+            q = at
+            s = substr($0, 1, i - 1)
+            m = split(s, f, " ")
+            if (f[m] ~ /\/cwd$/)
+                q = pid(f[m])
+            if (q != me && (g == d || index(g, d "/") == 1) && !(q in seen)) {
+                seen[q] = 1
+                printf "%s%s", (c++ ? " " : ""), q
+            }
+        }'
+}
+
+quiesce() {
+    local i=0 x
+    if [ -f "$r/usr/libexec/funeos-bt/funeos-bt" ]; then
+        step 30 sh "$r/usr/libexec/funeos-bt/funeos-bt" stop && say "funeos-bt stopped"
+    fi
+    case $board in
+        v1 | r1)
+            while cardfw_live && [ $i -lt 60 ]; do
+                sleep 1
+                i=$((i + 1))
+            done
+            if cardfw_live; then
+                say "card firmware restore running"
+                return 1
+            fi
+            ;;
+    esac
+    x=$(holders)
+    if [ -n "$x" ]; then
+        say "data dir in use by $x"
+        return 1
+    fi
+}
+
+carry() {
+    local tags=" $1 " tag kept p rel l
+    chmod "$(dmode "$d")" "$n" || return 1
+    entries "$d" -type d | classify | while IFS= read -r l; do
+        split "$l"
+        case $tags in *" $tag "* | *" $kept "*) ;; *) continue ;; esac
+        mkdir -p "$n/$rel" && chmod "$(dmode "$d/$rel")" "$n/$rel" || exit 1
+    done || return 1
+    entries "$d" ! -type d | classify | while IFS= read -r l; do
+        split "$l"
+        case $tags in *" $tag "* | *" $kept "*) ;; *) continue ;; esac
+        case $rel in */*) [ -d "$n/${rel%/*}" ] || mkdir -p "$n/${rel%/*}" || exit 1 ;; esac
+        printf '%s\n' "$rel" >> "$n/.carried" && ln "$d/$rel" "$n/$rel" || { say "$rel not carried"; exit 1; }
+    done || return 1
+}
+
+swap() {
+    true > "$n/.complete" && sync || { say "funeos.new not marked complete"; return 1; }
+    move "$d" "$o" || return 1
+    move "$n" "$d" || return 1
+    unlinked "$o" "$d/.carried"
+    gone "$o" || return 1
+    rm -f "$d/.complete" "$d/.carried" && sync
+    sweep
+}
+
+tree() {
+    local tag kept p rel l
+    mkdir -p "$w/funeos" || return 1
+    entries "$d" -type f | classify | while IFS= read -r l; do
+        split "$l"
+        case $tag in user | device) ;; *) continue ;; esac
+        [ "$kept" != live ] || continue
+        [ "$rel" != settings.ini ] || continue
+        case $rel in */*) mkdir -p "$w/funeos/${rel%/*}" || exit 1 ;; esac
+        ln "$d/$rel" "$w/funeos/$rel" || { say "$rel not linked"; exit 1; }
+    done || return 1
+    if [ -f "$d/settings.ini" ]; then
+        ini drop "secret keep" "$d/settings.ini" > "$w/funeos/settings.ini" || return 1
+    fi
+    printf 'board %s\nbuild %s\ndate %s\ntable %s\n' "$board" "$(built)" "$(date +%Y%m%d-%H%M%S)" \
+        "$(awk '$1 == "version" {print $2; exit}' "$tab")" > "$w/funeos/.backup" || return 1
+    (cd "$w" && find funeos -type f) > "$w/list"
+}
+
+cmd_backup() {
+    local out=${1:-} x need free m
+    [ $# = 1 ] || usage
+    begin
+    [ $? != 1 ] || return 1
+    table_ok || return 1
+    real "$d" || { say "no data dir"; return 1; }
+    real "${out%/*}" || { say "${out%/*} is not a directory"; return 1; }
+    real "$out" || mkdir "$out" || { say "$out not made"; return 1; }
+    w=$dt/funeos.gone.$$.b
+    none "$w" && mkdir "$w" || { say "work dir not made"; return 1; }
+    tree || { say "backup tree not made"; return 1; }
+    need=$(du -sk "$w/funeos" 2> /dev/null | awk '{print $1 + 1024}')
+    free=$(df -k "$out" 2> /dev/null | awk 'NR == 2 {print $4}')
+    case $need$free in '' | *[!0-9]*) say "card free space not read"; return 1 ;; esac
+    if [ "$free" -lt "$need" ]; then
+        say "card free ${free} KB, the backup needs ${need} KB"
+        return 1
+    fi
+    x=$(stamp "$out" "$board" .tar)
+    part=$x.part.$$
+    step 280 tar -c -f "$part" -C "$w" -T "$w/list" || { say "backup not written"; return 1; }
+    sync
+    m=$(md5sum < "$part")
+    m=${m%% *}
+    echo "$m  ${x##*/}.tar" > "$x.tar.md5.part.$$" && sync || { rm -f "$x.tar.md5.part.$$"; return 1; }
+    none "$x.tar.md5" && mv "$x.tar.md5.part.$$" "$x.tar.md5" && sync ||
+        { rm -f "$x.tar.md5.part.$$"; say "${x##*/}.tar.md5 not placed"; return 1; }
+    none "$x.tar" && mv "$part" "$x.tar" && sync || { say "${x##*/}.tar not placed"; return 1; }
+    part=
+    x="${x##*/}.tar, md5 $m, $(wc -l < "$w/list") files"
+    ( setsid nice -n 19 rm -rf "${w:?}" < /dev/null > /dev/null 2>&1 & )
+    say "backup $x"
+}
+
+masked() {
+    sed -e 's/[0-9A-Fa-f][0-9A-Fa-f]\(:[0-9A-Fa-f][0-9A-Fa-f]\)\{5\}/xx:xx:xx:xx:xx:xx/g' \
+        -e 's/[0-9A-Fa-f][0-9A-Fa-f]\(_[0-9A-Fa-f][0-9A-Fa-f]\)\{5\}/xx_xx_xx_xx_xx_xx/g' "$1" > "$2"
+}
+
+copy_logs() {
+    local p=$1 f
+    for f in "$d/crash.log" "$d/crash.log.1" "$d/hang.log" "$d/hang.log.1" "$t/funeos.log" "$t/funeos.log.1" \
+        "$r/tmp/funeos-boot" "$r/tmp/funeos-kernel-state" "$d/runs" "$d/kboot" "$d/crashnet" "$d/mscfail" \
+        "$d/cardfw.flashed"; do
+        [ -f "$f" ] && [ ! -L "$f" ] || continue
+        masked "$f" "$p/${f##*/}" || return 1
+    done
+    if [ -f "$d/crash.rec" ] && [ ! -L "$d/crash.rec" ]; then
+        cp "$d/crash.rec" "$p/crash.rec" || return 1
+    fi
+    if real "$d/kcrash"; then
+        mkdir "$p/kcrash" || return 1
+        for f in "$d"/kcrash/*; do
+            [ -f "$f" ] && [ ! -L "$f" ] || continue
+            masked "$f" "$p/kcrash/${f##*/}" || return 1
+        done
+    fi
+    ini drop secret "$d/settings.ini" > "$p/settings.ini.tmp" && masked "$p/settings.ini.tmp" "$p/settings.ini" ||
+        return 1
+    rm -f "$p/settings.ini.tmp"
+    if [ -f "$r/usr/libexec/funeos-cardfw" ]; then
+        sh "$r/usr/libexec/funeos-cardfw" unit > "$p/unit.tmp" 2>&1
+        masked "$p/unit.tmp" "$p/unit.txt" || return 1
+        rm -f "$p/unit.tmp"
+    fi
+    sync
+}
+
+cmd_logs() {
+    local out=${1:-} x
+    [ $# = 1 ] || usage
+    begin
+    [ $? != 1 ] || return 1
+    table_ok || return 1
+    real "${out%/*}" || { say "${out%/*} is not a directory"; return 1; }
+    real "$out" || mkdir "$out" || { say "$out not made"; return 1; }
+    x=$(stamp "$out" "$board" "")
+    part=$x.part.$$
+    mkdir "$part" || { say "${part##*/} not made"; part=; return 1; }
+    step 55 copy_logs "$part" || { say "logs not copied"; return 1; }
+    none "$x" && mv "$part" "$x" || { say "${x##*/} not placed"; return 1; }
+    part=
+    sync
+    say "logs ${x##*/}, $(ls "$x" | wc -l) files"
+}
+
+listed() {
+    local f=$1 a b
+    tar -tvf "$f" > "$w/tv" 2> "$w/err" && tar -tf "$f" > "$w/t" 2>> "$w/err" || { say "backup does not list"; return 1; }
+    if [ -s "$w/err" ]; then
+        say "backup refused: $(head -n 1 "$w/err")"
+        return 1
+    fi
+    a=$(wc -l < "$w/tv")
+    b=$(wc -l < "$w/t")
+    if [ "$a" != "$b" ] || [ "$a" = 0 ]; then
+        say "backup lists $a and $b entries"
+        return 1
+    fi
+    if LC_ALL=C grep -q '[[:cntrl:]]' "$w/t"; then
+        say "backup holds a name with a control character"
+        return 1
+    fi
+    sed 's|/*$||; s|^funeos/||' "$w/t" | classify > "$w/tags"
+    awk -v w="$w" '
+        BEGIN {
+            while ((getline l < (w "/t")) > 0)
+                nm[++k] = l
+            while ((getline l < (w "/tags")) > 0) {
+                split(l, f, " ")
+                tg[++j] = f[1]
+            }
+            re = "^[-d][-rwx][-rwx][-rwx][-rwx][-rwx][-rwx][-rwx][-rwx][-rwx] [^ ]+/[^ ]+ +[0-9]+ "
+            re = re "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9] "
+        }
+        {
+            if (!match($0, re) || substr($0, RLENGTH + 1) != nm[NR]) {
+                print "entry " NR " is not a plain file or directory"
+                bad = 1
+                exit 1
+            }
+            x = nm[NR]
+            if (x !~ /^funeos\// || x ~ /(^|\/)\.\.(\/|$)/) {
+                print x " is outside funeos/"
+                bad = 1
+                exit 1
+            }
+            if (x == "funeos/" || x == "funeos/.backup")
+                next
+            if (tg[NR] != "user" && tg[NR] != "device") {
+                print x " is not user or device data"
+                bad = 1
+                exit 1
+            }
+            split($0, f, " ")
+            s += f[3]
+        }
+        END {
+            if (bad)
+                exit 1
+            printf "%d\n", s / 1024 * 1.1 + 1024
+        }' "$w/tv" > "$w/need" || { say "$(cat "$w/need")"; return 1; }
+    grep -qx funeos/.backup "$w/t" || { say "backup has no funeos/.backup"; return 1; }
+}
+
+cmd_restore() {
+    local f=${1:-} m x need free b= tag kept p rel l
+    [ $# = 1 ] || usage
+    begin
+    case $? in
+        1) return 1 ;;
+        2) say "two copies kept, restore refused"; return 1 ;;
+    esac
+    table_ok && settled || return 1
+    [ -f "$f" ] && [ ! -L "$f" ] || { say "no backup $f"; return 1; }
+    read -r x m 2> /dev/null < "$f.md5"
+    m=$(md5sum < "$f" 2> /dev/null)
+    if [ -z "$x" ] || [ "${m%% *}" != "$x" ]; then
+        say "backup md5 ${m%% *}, its .md5 has ${x:-nothing}"
+        return 1
+    fi
+    w=$dt/funeos.gone.$$.r
+    none "$w" && ( umask 077 && mkdir "$w" ) || { say "work dir not made"; return 1; }
+    listed "$f" || return 1
+    b=$(tar -x -O -f "$f" funeos/.backup 2> /dev/null | awk '$1 == "board" {print $2; exit}')
+    if [ "$b" != "$board" ]; then
+        say "backup of board ${b:-none}, this is $board"
+        return 1
+    fi
+    need=$(cat "$w/need")
+    free=$(df -k "$dt" 2> /dev/null | awk 'NR == 2 {print $4}')
+    case $need$free in '' | *[!0-9]*) say "data free space not read"; return 1 ;; esac
+    if [ "$free" -lt "$need" ]; then
+        say "data free ${free} KB, the restore needs ${need} KB"
+        return 1
+    fi
+    mkdir "$w/x" || return 1
+    step 280 tar -x -o -f "$f" -C "$w/x" || { say "backup not extracted"; return 1; }
+    m=$(md5sum < "$f" 2> /dev/null)
+    if [ "${m%% *}" != "$x" ]; then
+        say "backup changed while it was read"
+        return 1
+    fi
+    real "$w/x/funeos" && none "$n" || { say "no stage"; return 1; }
+    chmod -R go-w,o-rwx "$w/x/funeos" && chmod -R ug-s "$w/x/funeos" || { say "stage modes not set"; return 1; }
+    move "$w/x/funeos" "$n" || return 1
+    rm -f "$n/.backup" "$n/.carried"
+    entries "$n" | classify | while IFS= read -r l; do
+        split "$l"
+        [ "$kept" = live ] || continue
+        rm -rf "${n:?}/$rel" || exit 1
+    done || { say "the backup's EQ files not left out"; return 1; }
+    quiesce || return 1
+    carry "secret state keep live" || return 1
+    (
+        umask 077 &&
+            { ini pick "user device" "$n/settings.ini"; ini pick "secret keep unknown loud" "$d/settings.ini"; } > "$w/settings.ini"
+    ) && chmod 600 "$w/settings.ini" && mv "$w/settings.ini" "$n/settings.ini" || { say "settings not merged"; return 1; }
+    if [ -f "$n/state.json" ]; then
+        x=$(grep -o '"volume":[0-9]*' "$d/state.json" 2> /dev/null | head -n 1)
+        [ -n "$x" ] || x='"volume":0'
+        sed "s/\"volume\":[0-9]*/$x/" "$n/state.json" > "$w/state.json" &&
+            mv "$w/state.json" "$n/state.json" || { say "state.json volume not kept"; return 1; }
+    fi
+    sync
+    swap || return 1
+    say "restored ${f##*/}"
+}
+
+cmd_factory() {
+    local x
+    [ $# = 0 ] || usage
+    begin
+    case $? in
+        1) return 1 ;;
+        2) say "two copies kept, factory reset refused"; return 1 ;;
+    esac
+    table_ok && settled || return 1
+    quiesce || return 1
+    ( umask 077 && mkdir "$n" ) || { say "funeos.new not made"; return 1; }
+    carry "state keep" || return 1
+    if [ -f "$d/settings.ini" ]; then
+        ( umask 077 && ini drop "user device secret" "$d/settings.ini" > "$n/settings.ini" ) && chmod 600 "$n/settings.ini" ||
+            { say "settings not kept"; return 1; }
+    fi
+    sync
+    swap || return 1
+    for x in "$dt"/funeos.aside.*; do
+        real "$x" && gone "$x"
+    done
+    sweep
+    say "factory reset"
+}
+
+cmd_takeold() {
+    local a s i=1
+    [ $# = 0 ] || usage
+    begin
+    case $? in
+        1) return 1 ;;
+        0) say "no old copy kept"; return 1 ;;
+    esac
+    s=$dt/funeos.aside.$(date +%Y%m%d-%H%M%S)
+    a=$s
+    while ! none "$a"; do
+        a=$s-$i
+        i=$((i + 1))
+    done
+    move "$d" "$a" || return 1
+    move "$o" "$d" || return 1
+    say "old copy back, the newer one kept as ${a##*/}"
+}
+
+cmd_reset() {
+    local what=${1:-} tag kept p rel l
+    case $what in device | user) ;; *) usage ;; esac
+    [ $# = 1 ] || usage
+    begin
+    [ $? != 1 ] || return 1
+    table_ok || return 1
+    real "$d" || { say "no data dir"; return 1; }
+    if [ -f "$d/settings.ini" ]; then
+        ( umask 077 && ini drop "$what" "$d/settings.ini" > "$d/settings.ini.tmp" ) && chmod 600 "$d/settings.ini.tmp" && sync &&
+            mv -f "$d/settings.ini.tmp" "$d/settings.ini" && sync ||
+            { rm -f "$d/settings.ini.tmp"; say "settings.ini not written"; return 1; }
+    fi
+    if [ "$what" = user ]; then
+        entries "$d" | classify | while IFS= read -r l; do
+            split "$l"
+            [ "$tag" = user ] || continue
+            case $p in settings.ini | eqear.ini | eq/ | eq-* | state.json | cards/* | playlog.bin* | cardlog.bin* | art/ | svc/events.bin) continue ;; esac
+            rm -rf "${d:?}/$rel" || exit 1
+        done || { say "user files not removed"; return 1; }
+        sync
+    fi
+    say "$what settings reset"
+}
+
+on_exit() {
+    local rc=$?
+    trap - EXIT
+    [ -z "$part" ] || rm -rf "${part:?}"
+    [ $rc = 0 ] || [ $run = 0 ] || journal
+    unlock
+    if [ $left = 1 ]; then
+        say "end $v rc $rc still running"
+    else
+        say "end $v rc $rc"
+    fi
+    exit $rc
+}
+
+v=${1:-}
+[ $# -gt 0 ] && shift
+umask 022
+cd / || exit 1
+case $v in
+    battery) cmd_battery "$@"; exit $? ;;
+    journal)
+        case ${1:-} in
+            '') ;;
+            mark) [ $# = 1 ] || usage; mark=1 ;;
+            *) usage ;;
+        esac
+        trap 'unlock' EXIT
+        trap 'exit 1' HUP INT TERM
+        journal
+        exit $?
+        ;;
+    backup | logs | restore | takeold | reset | factory) ;;
+    *) usage ;;
+esac
+trap on_exit EXIT
+trap 'exit 1' HUP INT TERM
+case $v in
+    backup) cmd_backup "$@" ;;
+    logs) cmd_logs "$@" ;;
+    restore) cmd_restore "$@" ;;
+    takeold) cmd_takeold "$@" ;;
+    reset) cmd_reset "$@" ;;
+    factory) cmd_factory "$@" ;;
+esac

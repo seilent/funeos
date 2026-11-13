@@ -14,7 +14,6 @@
 #include "../lib/md5.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
-#include "../ui/tokens.h"
 #include "a105upt.h"
 
 namespace fd {
@@ -374,8 +373,6 @@ std::string md5_hex(const void* data, size_t n)
     m.update(data, n);
     return m.hex();
 }
-
-int update_battery_min() { return tok::update_batteryMin >> 16; }
 
 const char* upt_sign_name(UptSign s)
 {

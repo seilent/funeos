@@ -4,7 +4,7 @@ r=${FUNEOS_ROOT:-}
 m=.funeos-dir
 
 say() {
-    echo "funeos-data: $*" 2> /dev/null > "$r/dev/kmsg"
+    echo "funeos-data: $*" 2> /dev/null >> "$r/dev/kmsg"
 }
 
 none() {
@@ -32,6 +32,11 @@ start() {
     d=$(readlink -f "$r/data") || return
     grep -q "^[^ ]* $d ubifs " "$r/proc/mounts" || return
     true > "$r/tmp/funeos/funeos-data-done"
+    if [ -f "$r/usr/libexec/funeos-datafw" ]; then
+        sh "$r/usr/libexec/funeos-datafw" journal < /dev/null 2>&1 | while IFS= read -r l; do
+            say "$l"
+        done
+    fi
     o=$d/flatdap
     n=$d/funeos
     if real "$o"; then

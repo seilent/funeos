@@ -110,6 +110,7 @@ player() {
     echo der > "$o/ca/ca.der"
     echo idx > "$o/ca/ca.idx"
     echo "$seq" > "$o/seq"
+    echo datatable > "$o/datatable"
     printf 'kName=%s\nkMtpId=%s\n' "$2" "$(sed -n 's/^constexpr int kMtpId = \([0-9]*\);$/\1/p' "$tree/player/board/$2.h")" > \
         "$o/board.facts"
     mkdir -p "$1/mtp/mips"

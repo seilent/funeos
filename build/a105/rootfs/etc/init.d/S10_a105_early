@@ -141,6 +141,14 @@ fsck() {
     return 1
 }
 
+journal() {
+    local l
+    [ -f "$r/usr/libexec/funeos-datafw" ] || return 0
+    sh "$r/usr/libexec/funeos-datafw" journal mark < /dev/null 2>&1 | while IFS= read -r l; do
+        say "$l"
+    done
+}
+
 model() {
     local m f
     f=$r/data/funeos/model
@@ -190,7 +198,9 @@ pick() {
     echo $mode > "$t/funeos.mode"
     say "data ${p:-none} $mode"
     if [ $mode = normal ]; then
+        journal
         model
+        [ -e "$r/data/funeos/.funeos-dir" ] || journal
     fi
 }
 

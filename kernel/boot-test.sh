@@ -892,6 +892,70 @@ t_data_mountpoint() {
     finish data_mountpoint
 }
 
+dfw_in() {
+    mkdir -p "$root/usr/libexec"
+    cp "$repo/build/rootfs/usr/libexec/funeos-datafw" "$repo/build/rootfs/usr/libexec/funeos-bounded.sh" "$root/usr/libexec/"
+}
+nogone() {
+    local n
+    for n in $(seq 1 100); do
+        compgen -G "$root/usr/data/funeos.gone.*" > /dev/null || return 0
+        /bin/sleep 0.05
+    done
+    return 1
+}
+
+t_data_journal() {
+    mkroot data_journal
+    dfw_in
+    boot
+    expect "first boot kboot 1" eq "$(kboot)" 1
+    echo '{"track":4}' > "$root/usr/data/funeos/state.json"
+    mv "$root/usr/data/funeos" "$root/usr/data/funeos.old"
+    mkdir "$root/usr/data/funeos.new"
+    echo '{"track":9}' > "$root/usr/data/funeos.new/state.json"
+    : > "$root/proc/mounts"
+    boot
+    expect "exit 0" eq "$rc" 0
+    expect "a cut between the renames: the old copy back before the kboot mkdir" eq "$(kboot)" 2
+    expect "the old files kept" eq "$(cat "$root/usr/data/funeos/state.json" 2> /dev/null)" '{"track":4}'
+    expect "no old copy or stage left" test ! -e "$root/usr/data/funeos.old" -a ! -e "$root/usr/data/funeos.new"
+    expect "the stage removed" nogone
+    expect "logged" kmsg "funeos-data: datafw: journal: the old copy put back"
+    expect "marker and link" eval 'marked && link'
+    mkdir "$root/usr/data/funeos.new"
+    echo '{"track":9}' > "$root/usr/data/funeos.new/state.json"
+    : > "$root/usr/data/funeos.new/.complete"
+    mv "$root/usr/data/funeos" "$root/usr/data/funeos.old"
+    : > "$root/proc/mounts"
+    boot
+    expect "a cut after the stage was complete: the restored copy in place" eq \
+        "$(cat "$root/usr/data/funeos/state.json" 2> /dev/null)" '{"track":9}'
+    expect "the restored copy's kboot started at 0" eq "$(kboot)" 1
+    expect "no .complete, no old copy" test ! -e "$root/usr/data/funeos/.complete" -a ! -e "$root/usr/data/funeos.old"
+    finish data_journal
+}
+
+t_data_journal_both() {
+    mkroot data_journal_both
+    dfw_in
+    boot
+    mkdir "$root/usr/data/funeos.old"
+    echo old > "$root/usr/data/funeos.old/settings.ini"
+    : > "$root/proc/mounts"
+    boot
+    expect "exit 0" eq "$rc" 0
+    expect "two copies: both kept" eq "$(cat "$root/usr/data/funeos.old/settings.ini" 2> /dev/null)/$(kboot)" old/2
+    expect "logged" kmsg "funeos-data: datafw: journal: two copies kept"
+    rm -rf "${root:?}/usr/libexec"
+    rm -f "$root/dev/kmsg"
+    : > "$root/proc/mounts"
+    boot
+    expect "no helper in the image: S35 as before" eq "$rc/$(kboot)" 0/3
+    expect "no helper: no journal line" test ! -e "$root/dev/kmsg"
+    finish data_journal_both
+}
+
 r1root() {
     mkroot "$1"
     rm -f "$root/etc/init.d/S14_funeos_msc" "$root/etc/init.d/S22_funeos_zram" "$root/module_driver/v1_cpufreq.ko"

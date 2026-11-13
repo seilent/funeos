@@ -61,6 +61,7 @@ hook_kernel() {
             add 644 "$o/seq" etc/funeos/seq player
             testkey_mark "$o" > "$dir/testkey"
             add 644 "$dir/testkey" etc/funeos/testkey player
+            add 644 "$o/datatable" etc/funeos/datatable player
             for f in "${fonts[@]}"; do
                 add 644 "$f" "usr/share/funeos/fonts/${f##*/}" player
             done
@@ -246,6 +247,7 @@ assert want.get("bin/sh") == ("l", 0o777, "../bin/busybox"), "/bin/sh is not bus
 assert want.get("dev/console") == ("c", 0o600, "5:1"), "no /dev/console"
 assert want.get("usr/bin/funeos", ("",))[0] == "f" and want.get("usr/bin/funeos-abrefill", ("",))[0] == "f" and elf >= 4, "no /usr/bin/funeos, funeos-abrefill, busybox or adbd"
 assert want.get("etc/funeos/seq", ("",))[0] == "f" and got["etc/funeos/seq"][1].strip().isdigit(), "no etc/funeos/seq"
+assert want.get("etc/funeos/datatable", ("",))[0] == "f", "no etc/funeos/datatable"
 assert want.get("usr/bin/adbd", ("",))[0] == "f" and want.get("etc/init.d/S05adb", ("",))[0] == "f", "no adbd or S05adb"
 assert want.get("sbin/usb_adb_enable.sh", ("",))[0] == "f", "no usb_adb_enable.sh"
 assert want.get("etc/funeos/testkey", ("",))[0] == "f" and got["etc/funeos/testkey"][1] in (b"0\n", b"1\n"), "no etc/funeos/testkey"

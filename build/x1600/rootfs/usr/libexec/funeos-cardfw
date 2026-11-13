@@ -1,6 +1,7 @@
 #!/bin/sh
 
 r=${FUNEOS_ROOT:-}
+[ -n "$r" ] || PATH=/sbin:/usr/sbin:/bin:/usr/bin
 pr=${FUNEOS_PROC:-/proc}
 c=$r/usr/data/mnt/sd_0
 d=$r/data/funeos
@@ -13,6 +14,8 @@ note=$d/cardfw.dock
 gd=$r/sys/kernel/config/usb_gadget/adb_demo
 wait_s=30
 locked=0
+term=0
+child=
 mnt=
 tw=
 kb= kid= ktwin= kmd5= kbuild= kx= kline=
@@ -34,7 +37,8 @@ usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-w SECS] stopped BOARD
        funeos-cardfw [-c CARD] unmark [stale]
        funeos-cardfw flashed TWIN MD5 BUILD
-       funeos-cardfw unit [light] | tar | boot Recovery|Normal | kboot clear | dock on NAME | dock off
+       funeos-cardfw [-c CARD] [-w SECS] backup | logs
+       funeos-cardfw unit [light] | tar [TABLE] | boot Recovery|Normal | kboot clear | dock on NAME | dock off
        funeos-cardfw usbdebug pin
 EOF
     exit 2
@@ -112,27 +116,37 @@ card_rw() {
     return 1
 }
 
-live() {
-    local a
-    case $1 in '' | *[!0-9]*) return 1 ;; esac
-    a=$(tr '\0' ' ' 2> /dev/null < "$pr/$1/cmdline")
+named() {
+    local p=$1 a w n
+    shift
+    n=" $* "
+    case $p in '' | *[!0-9]*) return 1 ;; esac
+    a=$(tr '\0' ' ' 2> /dev/null < "$pr/$p/cmdline")
     set -f
     set -- $a
     set +f
-    case ${1:-} in funeos-cardfw | */funeos-cardfw) return 0 ;; esac
-    case ${2:-} in funeos-cardfw | */funeos-cardfw) return 0 ;; esac
+    for w in "${1:-}" "${2:-}"; do
+        [ -n "$w" ] || continue
+        case $n in *" ${w##*/} "*) return 0 ;; esac
+    done
     return 1
+}
+
+live() {
+    named "$1" funeos-cardfw
 }
 
 sweep() {
     local f p
-    for f in "$c"/v1.upt*.part.* "$c"/r1.upt*.part.*; do
-        [ -f "$f" ] && [ ! -L "$f" ] || continue
+    for f in "$c"/v1.upt*.part.* "$c"/r1.upt*.part.* "$c"/.funeos/rescue/*.part.* "$c"/funeos-backup/*.part.* \
+        "$c"/funeos-logs/*.part.*; do
+        [ -f "$f" ] || [ -d "$f" ] || continue
+        [ ! -L "$f" ] || continue
         p=${f##*.part.}
         case $p in '' | *[!0-9]*) continue ;; esac
         [ "$p" = $$ ] && continue
-        live "$p" && continue
-        rm -f "${f:?}" && say "part ${f##*/} of a writer that is gone removed"
+        named "$p" funeos-cardfw funeos-datafw && continue
+        rm -rf "${f:?}" && say "part ${f##*/} of a writer that is gone removed"
     done
 }
 
@@ -790,21 +804,55 @@ cmd_usbdebug() {
 }
 
 cmd_tar() {
-    local s m x
-    [ $# = 0 ] || usage
+    local s m x w p f tab=${1:-$r/etc/funeos/datatable}
+    [ $# -le 1 ] || usage
+    grep -q '^path secret ' "$tab" 2> /dev/null || { say "no data table $tab"; return 1; }
+    set --
+    while read -r w x p f; do
+        case " $f " in *" tar "*) continue ;; esac
+        case $w in
+            path) [ "$x" = secret ] && set -- "$@" --exclude "funeos/${p%/}" ;;
+            never) set -- "$@" --exclude "$x" ;;
+        esac
+    done < "$tab"
     tw=$r/tmp/funeos-cardfw.tar.$$
     trap 'rm -rf "${tw:?}"' EXIT
     trap 'exit 1' HUP INT TERM
     mkdir -m 700 "$tw" 2> /dev/null && mkfifo "$tw/m" "$tw/s" 2> /dev/null || { say "tar work dir not made"; return 1; }
     md5sum < "$tw/m" > "$tw/md5" 2> /dev/null &
     wc -c < "$tw/s" > "$tw/size" 2> /dev/null &
-    tar -c -f - -C "$r/data" --exclude 'funeos/wifi*' --exclude 'funeos/svc/*.store*' --exclude 'funeos/svc/*.format' \
-        --exclude 'funeos/svc/*.format.*' --exclude 'funeos/svc/*.floor' --exclude 'funeos/svc/apps' \
-        --exclude 'funeos/bt/companion.token*' --exclude 'funeos/scrob/auth*' --exclude '*.tmp' funeos 2> /dev/null | tee "$tw/m" "$tw/s" 2> /dev/null | base64 2> /dev/null
+    tar -c -f - -C "$r/data" "$@" funeos 2> /dev/null | tee "$tw/m" "$tw/s" 2> /dev/null | base64 2> /dev/null
     wait
     read -r s 2> /dev/null < "$tw/size"
     read -r m x 2> /dev/null < "$tw/md5"
     say "tar $s $m"
+}
+
+datafw() {
+    local rc=0
+    [ $term = 0 ] || return 1
+    sh "$r/usr/libexec/funeos-datafw" "$@" &
+    child=$!
+    while true; do
+        rc=0
+        wait "$child" || rc=$?
+        kill -0 "$child" 2> /dev/null || break
+    done
+    child=
+    [ $term = 0 ] || rc=1
+    return $rc
+}
+
+cmd_backup() {
+    [ $# = 0 ] || usage
+    writable || return 1
+    datafw backup "$c/funeos-backup"
+}
+
+cmd_logs() {
+    [ $# = 0 ] || usage
+    writable || return 1
+    datafw logs "$c/funeos-logs"
 }
 
 unit_light() {
@@ -948,6 +996,15 @@ case $v in
     unit) cmd_unit "$@"; exit 0 ;;
     tar) cmd_tar "$@"; exit $? ;;
     check | twin | place | mark | unmark | flashed | stopped | boot | kboot | dock | usbdebug) ;;
+    backup | logs)
+        trap on_exit EXIT
+        trap 'term=1' HUP INT TERM
+        rc=0
+        "cmd_$v" "$@" || rc=$?
+        on_exit
+        echo "cardfw: end $v rc $rc"
+        exit $rc
+        ;;
     *) usage ;;
 esac
 trap on_exit EXIT

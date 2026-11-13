@@ -26,9 +26,10 @@ adb_s=${FUNEOS_FLASH_ADB_S:-300}
 stmp=${FUNEOS_FLASH_TMP:-$flash_tmp}
 src=$repo/build/x1600/rootfs/usr/libexec/funeos-cardfw
 R='${FUNEOS_ROOT:-}'
+lite='systemd-run --user --scope -q -p MemoryMax=2G -p CPUWeight=50'
 card=/usr/data/mnt/sd_0
 lock=/tmp/funeos-devlock
-board= ser= where= H= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= k_line= opt= x_left= parked=
+board= ser= where= H= T= tabled= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= k_line= opt= x_left= parked=
 
 usage() {
     cat >&2 << EOF
@@ -160,6 +161,7 @@ helper() {
     local want have
     want=$(md5sum < "$src" | cut -c1-32)
     have=$(D "md5sum < $R/usr/libexec/funeos-cardfw 2> /dev/null; true" | cut -c1-32)
+    T=
     if [[ $have == "$want" ]]; then
         H=$R/usr/libexec/funeos-cardfw
         pushed=
@@ -172,10 +174,38 @@ helper() {
     pushed=1
 }
 
+table_put() {
+    local t=$tree/player/out/$board/datatable b="nice -n 10 env BOARD=$board player/build.sh table" l want have
+    ((${#bh[@]})) && [[ -n $tree ]] || die "the unit has no /etc/funeos/datatable and its tar needs this tree's, built in the" \
+        "build host tree: set flash_cmd and flash_tree in $(lp "$conf"); no tar taken"
+    if [[ -z $tabled ]]; then
+        sync_tree
+        S "cd $tree && { if command -v systemd-run > /dev/null 2>&1; then $lite $b; else $b; fi; } > /dev/null" ||
+            die "BOARD=$board player/build.sh table failed in the build host tree $tree"
+        tabled=1
+    fi
+    want=$(S "md5sum < $t" | cut -c1-32)
+    [[ $want =~ ^[0-9a-f]{32}$ ]] || die "no data table $t on the build host"
+    T=$R/tmp/funeos-datatable
+    if [[ $where == laptop ]]; then
+        mkdir -p "$stage"
+        l=$(mktemp "$stage/flash-datatable.XXXXXX") || die "no tmp file in $(lp "$stage")"
+        if ! S "cat $t" > "$l" || ! A push "$l" /tmp/funeos-datatable > /dev/null; then
+            rm -f "$l"
+            die "the data table of $tree not pushed"
+        fi
+        rm -f "$l"
+    else
+        S "timeout $adb_s $sadb -s $ser push $t /tmp/funeos-datatable > /dev/null" || die "the data table of $tree not pushed"
+    fi
+    have=$(D "md5sum < $R/tmp/funeos-datatable; true" | cut -c1-32)
+    [[ $have == "$want" ]] || die "pushed data table md5 ${have:-none}, the tree's has $want"
+}
+
 helper_drop() {
-    [[ -n $pushed ]] || return 0
-    D "rm -f $R/tmp/funeos-cardfw; true" > /dev/null
-    pushed=
+    [[ -n $pushed || -n $T ]] || return 0
+    D "rm -f $R/tmp/funeos-cardfw $R/tmp/funeos-datatable; true" > /dev/null
+    pushed= T=
 }
 
 unit() {
@@ -580,16 +610,20 @@ after() {
 }
 
 tar_pull() {
-    local desc=$1 dir=$store/$board name f p
+    local desc=$1 dir=$store/$board name f p x
     [[ $desc =~ ^[A-Za-z0-9._+-]+$ ]] || die "describe $desc, want [A-Za-z0-9._+-]"
+    T=
+    x=$(D "[ -f $R/etc/funeos/datatable ] && echo yes; true") ||
+        die "the unit's /etc/funeos/datatable not read over adb; no tar taken"
+    [[ $x == yes ]] || table_put
     name=$(date -u +%Y%m%dT%H%M%SZ)-$desc.tar
     p=$dir/$name
     S "umask 077 && mkdir -p $dir && chmod 700 $dir"
     if [[ $where == laptop ]]; then
-        A shell "sh $H tar" | tr -d '\r' | "${bh[@]}" "umask 077 && cat > $p.b64" ||
+        A shell "sh $H tar${T:+ $T}" | tr -d '\r' | "${bh[@]}" "umask 077 && cat > $p.b64" ||
             { S "rm -f $p.b64"; die "the /data tar did not come over adb"; }
     else
-        S "umask 077 && $sadb -s $ser shell 'sh $H tar' | tr -d '\\r' > $p.b64" ||
+        S "umask 077 && $sadb -s $ser shell 'sh $H tar${T:+ $T}' | tr -d '\\r' > $p.b64" ||
             { S "rm -f $p.b64"; die "the /data tar did not come over adb"; }
     fi
     S "t=\$(sed -n 's/^cardfw: tar //p' $p.b64) && grep -E '^[A-Za-z0-9+/=]+\$' $p.b64 | base64 -d > $p.part &&

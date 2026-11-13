@@ -145,6 +145,7 @@ lib ui/appsmodel.cpp
 lib ui/linkset.cpp
 lib ui/rowdesc.cpp
 lib ui/backup.cpp
+lib ui/datatable.cpp
 lib ui/bootlogo.cpp
 lib ui/busydots.cpp
 lib ui/frame.cpp

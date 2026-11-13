@@ -11,18 +11,13 @@
 #include "../lib/util.h"
 #include "../sys/wall.h"
 #include "app.h"
+#include "datatable.h"
 #include "rowdesc.h"
 
 namespace fd {
 
 namespace {
 
-const char* kSecretKeys[] = {"btLastPhone", "btLastPhoneName", "btLastHeadset", "btPhonesA2dp", "btPick", "companionPhone"};
-const char* kLoudKeys[] = {"replaygain", "crossfeed", "tube", "outputPriority", "dsdOutput", "usbOutput", "btAudio"};
-const char* kBoardKeys[] = {"maxVolume", "powerOnVolume", "powerOnScale", "balance", "outputGain",
-                            "digitalFilter", "size", "led", "chargeLimit", "chargeSpeed", "swapTrackKeys", "fourthKey",
-                            "ledIdle", "ledUpTo48k", "ledUpTo192k", "ledHigher", "ledDsd", "ledSbc",
-                            "ledAacAptx", "ledLdac", "ledPhone", "ledUsbAudio", "ledCharging"};
 const std::vector<std::string> kImportKeys = {"eqHeadphones",        "eqBluetooth",        "eqModeHeadphones",
                                               "eqModeBluetooth",     "eqGraphicHeadphones", "eqGraphicBluetooth",
                                               "size",                "btCodec",             "btCodecHeadphones",
@@ -44,6 +39,18 @@ std::string folded(std::string s)
 bool listed(const char* const* keys, size_t n, const std::string& k)
 {
     return std::any_of(keys, keys + n, [&](const char* x) { return k == x; });
+}
+
+bool board_key(const std::string& k)
+{
+    const DataKey* d = data_key(k);
+    return d && d->board;
+}
+
+bool loud_key(const std::string& k)
+{
+    const DataKey* d = data_key(k);
+    return d && d->loud;
 }
 
 std::string stem(const std::string& path)
@@ -247,7 +254,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             k == "saverLyrics" || k == "saverLyricsDefault" || k == "saverDrift" || k == "saverLyricsForm" ||
             k == "usbDebug" ||
             (k == "saverLyricsScene" && head["saverLyricsForm"] != "words") ||
-            listed(kSecretKeys, std::size(kSecretKeys), k) || listed(kRetiredKeys, std::size(kRetiredKeys), k) ||
+            data_key_is(k, DataTag::Secret) || listed(kRetiredKeys, std::size(kRetiredKeys), k) ||
             (k == "swapTrackKeys" && board::kFourthKey))
             continue;
         if (k == "eqOnHeadphones" || k == "eqOnBluetooth") {
@@ -272,8 +279,8 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         if (k == "size" && kv.second == "large")
             kv.second = "standard";
         bool differs = known[k] != kv.second;
-        bool keep = !same && listed(kBoardKeys, std::size(kBoardKeys), k);
-        keep = keep || (listed(kLoudKeys, std::size(kLoudKeys), k) && differs);
+        bool keep = !same && board_key(k);
+        keep = keep || (loud_key(k) && differs);
         keep = keep || (k == "stereoWidth" && differs && known[k] != "off");
         keep = keep || (k == "chargeLimit" && differs && kv.second != "4200");
         keep = keep || (k == "chargeSpeed" && differs && speed_rank(kv.second) < speed_rank(known[k]));

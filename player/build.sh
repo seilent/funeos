@@ -421,6 +421,13 @@ wl_gen() {
     mv -T "$t" "$wl_dir" 2> /dev/null || rm -rf "${t:?}"
 }
 
+table_out() {
+    mkdir -p "$out/gen"
+    g++ -std=c++17 -O2 -Wall -Wextra "${board_flags[@]}" -o "$out/gen/funeos-datatable" "$here/tools/datatable.cpp" \
+        "$here/ui/datatable.cpp" && "$out/gen/funeos-datatable" > "$out/datatable.tmp" &&
+        mv -f "$out/datatable.tmp" "$out/datatable" || { echo "build.sh: $out/datatable not written" >&2; exit 1; }
+}
+
 deps() {
     mkdir -p "$cache/inc" "$cache/src"
     fetch "$stb_url" "$cache/inc/stb_truetype.h" "$stb_sha"
@@ -481,6 +488,7 @@ deps() {
     echo "$testkey" > "$out/testkey"
     echo "$fwtest" > "$out/fwtest"
     echo "$con" > "$out/con"
+    table_out
     if ((net)); then
         fetch "$mpl_url" "$cache/MPL-2.0.txt" "$mpl_sha"
         "$repo/build/lib/cacerts.sh" "$out/ca"
@@ -2043,6 +2051,7 @@ case $what in
         "$here/audio/build.sh" "$what" "$out/audio" > "$out/audio-$what.log" 2>&1 ||
             { tail -n 20 "$out/audio-$what.log" >&2; exit 1; } ;;
     probe) probe ;;
+    table) table_out ;;
     test) run_tests ;;
     record) record ;;
     shots) shots ;;
@@ -2075,5 +2084,5 @@ case $what in
         wait "$tests_pid"
         wait "$dev_pid"
         ;;
-    *) echo "usage: build.sh [all|host|dev|$arch|probe|test|record|shots|shotlist|shotenv|source|lists|gen|gen-dev]" >&2; exit 2 ;;
+    *) echo "usage: build.sh [all|host|dev|$arch|probe|table|test|record|shots|shotlist|shotenv|source|lists|gen|gen-dev]" >&2; exit 2 ;;
 esac

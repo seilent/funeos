@@ -1562,6 +1562,23 @@ watch() {
     marks exit
 }
 
+settle() {
+    local rc=0 h=$hung
+    [ -f "$r/usr/libexec/funeos-datafw" ] || return 0
+    bounded_for 30 sh "$r/usr/libexec/funeos-datafw" journal || rc=$?
+    hung=$h
+    [ $rc = 0 ] && return 0
+    if [ $rc = 2 ] && [ -z "$bleft" ]; then
+        say "data dir: two copies kept, funeos starts on funeos"
+        return 0
+    fi
+    echo $blv 2> /dev/null > "$bl"
+    [ -x "$r/usr/bin/funeos-fbmsg" ] &&
+        "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." "data dir not settled" \
+            < /dev/null >> "$log" 2>&1
+    quit "data dir not settled"
+}
+
 launch() {
     local n c mode bin arg p u dm first=0 why rk b1=0
     cd /
@@ -1607,6 +1624,7 @@ launch() {
     if true >> "$log"; then chmod 600 "$log" 2> /dev/null; else log=/dev/null; fi
     lock_take || exit 0
     wd_open
+    settle
     mkdir -p "$d"
     dm=go-w
     if [ $fam != ap80 ]; then

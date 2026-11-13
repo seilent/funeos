@@ -5,6 +5,8 @@
 #include <thread>
 #include <vector>
 
+#include "../ui/tokens.h"
+
 namespace fd {
 
 enum class UptCheck { Ok, Missing, Bad, Cancelled, Other };
@@ -21,7 +23,7 @@ struct UptInfo {
     std::string name, version, other, why, title;
 };
 
-int update_battery_min();
+inline int update_battery_min() { return tok::update_batteryMin >> 16; }
 std::string md5_hex(const void* data, size_t n);
 bool upt_stamp(const std::string& path, UptStamp& out);
 std::vector<std::string> recovery_pick(const std::string& card_root);

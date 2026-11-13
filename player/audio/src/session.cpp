@@ -5,7 +5,7 @@
 
 namespace fa {
 
-void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
+void Session::feed(bool fresh, uint64_t frame, uint32_t rate, int64_t calm_until)
 {
     if (q_->empty())
         return;
@@ -31,7 +31,7 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
     if (fresh) {
         stop_count_ = q_->count();
         floor_gen_ = eng_->written_gen();
-        eng_->play(entries, 0, frame, &keys, rate);
+        eng_->play(entries, 0, frame, &keys, rate, calm_until);
         expecting_ = true;
         pos_valid_ = false;
         start_pos_ = frame;
@@ -95,7 +95,7 @@ bool Session::fed_changed() const
     return false;
 }
 
-void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rate)
+void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rate, int64_t calm_until)
 {
     if (!q_->select_slot(slot))
         return;
@@ -117,7 +117,7 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
     if (paused && !eng_->paused())
         eng_->pause();
     status_ = paused ? Status::Paused : Status::Playing;
-    feed(true, frame, rate);
+    feed(true, frame, rate, calm_until);
     if (!paused && eng_->paused())
         eng_->resume();
 }

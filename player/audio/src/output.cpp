@@ -1448,6 +1448,7 @@ void Engine::output_loop()
             refused = sink_->open_refused();
             return false;
         }
+        out_fill_.store(req.start_one ? si.period : si.buffer / 2, std::memory_order_relaxed);
         rs_xr = sink_->xruns();
         bool on_dac = sink_->dac();
         if (dac_route_.exchange(on_dac) != on_dac)

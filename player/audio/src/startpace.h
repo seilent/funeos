@@ -7,6 +7,8 @@ namespace fa {
 constexpr int64_t kStartShareNum = 110;
 constexpr int64_t kStartShareDen = 1244;
 constexpr int64_t kStartSpareNs = 100000000;
+constexpr int64_t kCalmShareDen = 2158;
+constexpr int64_t kCalmUnitNs = 12700000;
 
 struct StartPace {
     enum class Phase : uint8_t { Off, Armed, Fill, Upper };

@@ -510,10 +510,11 @@ static std::vector<uint32_t>* copy_keys(const std::vector<uint32_t>* keys)
 }
 
 void Engine::play(const std::vector<QueueEntry>& queue, uint32_t index, uint64_t frame,
-                  const std::vector<uint32_t>* keys, uint32_t rate)
+                  const std::vector<uint32_t>* keys, uint32_t rate, int64_t calm_until)
 {
     DecodeCmd c{DecodeCmd::Play, new std::vector<QueueEntry>(queue), copy_keys(keys), index, frame, 0, false};
     c.rate = rate;
+    c.calm_until = calm_until;
     push_cmd(c, true);
 }
 
@@ -1217,6 +1218,12 @@ void Engine::decode_loop()
         return int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
     };
     StartPace pace;
+    int64_t calm_until = 0, calm_cpu = 0, calm_unit = 0, calm_audio = 0;
+    uint64_t calm_frames = 0;
+    uint32_t calm_gen = 0, calm_bytes = 0, calm_recs = 0;
+    bool calm_odd = false, calm_lvl = false, calm_idle = false;
+    uint64_t put_end = 0;
+    uint32_t put_end_gen = 0, put_end_rate = 0;
     int64_t refill_t0 = 0;
     uint32_t refill_n = 0;
     uint32_t hold_seen = 0;
@@ -1343,10 +1350,28 @@ void Engine::decode_loop()
         out_w_.wake(WakeCmd);
     };
     auto cmd_ready = [&]() { return !dec_cmds_.empty() || quit_.load(); };
-    auto idle_wait = [&]() { dec_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready); };
+    auto calm_ahead = [&](PlayPos p) -> int64_t {
+        if (int32_t(p.gen - calm_gen) < 0 || p.gen != put_end_gen || !put_end_rate)
+            return -1;
+        return int64_t((put_end > p.frame ? put_end - p.frame : 0) * 1000000000ull / put_end_rate);
+    };
+    auto calm_end = [&](const char* why, bool raise, int64_t ahead) {
+        calm_until = 0;
+        if (raise)
+            set_nice(-5);
+        if (debug_.load(std::memory_order_relaxed))
+            fprintf(stderr, "funeos: decode calm end %s ahead %lld ms\n", why,
+                    (long long)(ahead < 0 ? -1 : ahead / 1000000));
+    };
+    auto calm_clamp = [&](int64_t until) {
+        if (calm_until && mono_ns() >= calm_until)
+            calm_end("time", true, calm_ahead(play_pos()));
+        return calm_until ? std::min(until, calm_until) : until;
+    };
+    auto idle_wait = [&]() { dec_w_.wait(WakeCmd, calm_clamp(second_backstop()), 5000, cmd_ready); };
     auto room_wait = [&](uint32_t need, uint64_t rate, bool batch) {
         ring_.want_room(need);
-        int64_t until = room_backstop(need, rate);
+        int64_t until = calm_clamp(room_backstop(need, rate));
         if (stalled)
             until = std::min(until, mono_ns() + stream_step_ns());
         dec_w_.wait(WakeCmd | WakeRoom, until, 2000,
@@ -1369,6 +1394,13 @@ void Engine::decode_loop()
         if (r->kind == REC_DATA && r->frames && !(r->fmt.pad & kLiveFlag)) {
             dry = 0;
             wrote = true;
+            put_end = r->start_frame + r->frames;
+            put_end_gen = r->gen;
+            put_end_rate = r->fmt.rate;
+            if (calm_until && int32_t(r->gen - calm_gen) >= 0) {
+                calm_frames += r->frames;
+                calm_bytes += r->size;
+            }
         }
         if (put_due && r->kind == REC_DATA && r->frames && !(r->fmt.pad & kLiveFlag) &&
             int32_t(r->gen - put_gen) >= 0) {
@@ -1483,7 +1515,7 @@ void Engine::decode_loop()
     auto stream_wait = [&](auto ready) {
         uint32_t room = stall_room();
         ring_.want_room(room);
-        dec_w_.wait(WakeCmd | WakeData | WakeRoom, mono_ns() + stream_step_ns(), 2000,
+        dec_w_.wait(WakeCmd | WakeData | WakeRoom, calm_clamp(mono_ns() + stream_step_ns()), 2000,
                     [&]() { return ready() || (room && ring_.has_room(room)); });
         ring_.want_room(0);
     };
@@ -1498,18 +1530,34 @@ void Engine::decode_loop()
             stream_wait([&]() { return cmd_ready() || src.ready_at(off, n) != Ready::Wait; });
         }
     }, cmd_ready);
-    auto flush_all = [&](bool track = false) {
+    auto flush_all = [&](bool track = false, int64_t calm = 0, bool stop = false) {
         gap_end = false;
         gap_due = false;
         refill = true;
         refill_t0 = 0;
         full_ms_.store(0, std::memory_order_relaxed);
-        set_nice(-5);
+        bool idle = stop && calm_until;
+        if (calm_until)
+            calm_end(stop ? "stop" : "take", false, calm_ahead(play_pos()));
+        calm_idle = idle;
+        if (!slow_ok || !calm_on_.load() || calm <= mono_ns())
+            calm = 0;
+        if (calm || idle)
+            ui_floor_.store(UINT32_MAX, std::memory_order_release);
+        if (calm || !idle)
+            set_nice(calm ? 10 : -5);
         pace.arm(slow_ok && start_on_.load());
         drop(0, next_gen, true, track ? DropTrack : 0);
         unstall();
         floor_gen = next_gen;
         req_floor_.store(floor_gen, std::memory_order_release);
+        if (calm) {
+            calm_until = calm;
+            calm_gen = floor_gen;
+            calm_odd = calm_lvl = false;
+            calm_cpu = calm_unit = calm_audio = 0;
+            calm_frames = calm_bytes = calm_recs = 0;
+        }
         dry = 0;
         end_pending = false;
         end_gen = 0;
@@ -2147,7 +2195,7 @@ void Engine::decode_loop()
                 stream_fails = 0;
                 take(c);
                 dec.reset();
-                flush_all(c.index < queue.size());
+                flush_all(c.index < queue.size(), c.calm_until, c.index >= queue.size());
                 if (c.req)
                     req_done_.store(c.req, std::memory_order_release);
                 open_track(c.index, c.frame, c.rate, true);
@@ -2195,6 +2243,10 @@ void Engine::decode_loop()
                         drop(end_gen, end_gen + 1, false);
                     end_gen = 0;
                     end_pending = false;
+                    if (calm_idle) {
+                        calm_idle = false;
+                        set_nice(-5);
+                    }
                     open_track(cur, 0, 0, true);
                 }
             } else if (c.type == DecodeCmd::Seek && c.gen && c.gen < floor_gen) {
@@ -2260,6 +2312,8 @@ void Engine::decode_loop()
             hold_seen = h;
             hold_until = h ? now + int64_t(int32_t(h - uint32_t(now / 1000000))) * 1000000 : 0;
         }
+        if (calm_until && mono_ns() >= calm_until)
+            calm_end("time", true, calm_ahead(play_pos()));
         if (pending.on && !dec && !held && live_fd < 0) {
             Pending pd = pending;
             open_track(pd.i, pd.at, pd.rate, pd.announce);
@@ -2448,8 +2502,8 @@ void Engine::decode_loop()
             starts_.fetch_add(1, std::memory_order_release);
         }
         bool upper = pace.phase == StartPace::Phase::Upper;
-        bool today =
-            !act.nice && !upper && slow_ok && nice == 10 && (!nice_mark || ring_.used_bytes() <= cap - nice_mark);
+        bool today = !calm_until && !act.nice && !upper && slow_ok && nice == 10 &&
+                     (!nice_mark || ring_.used_bytes() <= cap - nice_mark);
         if (act.nice || today)
             set_nice(today ? -5 : act.nice);
         if (act.nice == 10)
@@ -2461,6 +2515,37 @@ void Engine::decode_loop()
                 catchup_low_ms_ = left;
             catchups_.fetch_add(1, std::memory_order_release);
             refill_t0 = clock_ns(CLOCK_MONOTONIC);
+        }
+        if (calm_until) {
+            PlayPos p = play_pos();
+            int64_t ahead = calm_ahead(p);
+            int64_t edge = kSinkCushionNs + (calm_recs ? calm_unit : kCalmUnitNs) * kCalmShareDen / kStartShareNum;
+            SinkGeometry g = sink_geometry(f.rate, SinkRequest{req_period_.load(), req_count_.load()}, 0, 0, 0, 0);
+            uint32_t starts = out_pace_.load() && !(f.pad & kDopFlag) ? 1 : std::max(1u, g.count / 2);
+            uint64_t fill = uint64_t(g.period) * starts;
+            if (uint32_t open = out_fill_.load(std::memory_order_relaxed))
+                fill = std::min<uint64_t>(fill, open);
+            bool first = int32_t(p.gen - calm_gen) >= 0;
+            bool level = calm_bytes >= start_level(f);
+            int64_t at = first ? ahead : -1;
+            if (!first && calm_frames >= fill && !calm_lvl) {
+                calm_lvl = true;
+                at = int64_t(calm_frames * 1000000000ull / f.rate);
+            }
+            if (at >= 0 && at < edge) {
+                calm_end("guard", true, at);
+                uint32_t left = uint32_t(at / 1000000);
+                if (left < catchup_low_ms_.load())
+                    catchup_low_ms_ = left;
+                catchups_.fetch_add(1, std::memory_order_release);
+                refill_t0 = clock_ns(CLOCK_MONOTONIC);
+            } else if (first && ahead < 0 && !calm_odd) {
+                calm_odd = true;
+                if (debug_.load(std::memory_order_relaxed))
+                    fprintf(stderr, "funeos: decode calm guard unknown gen %u\n", p.gen);
+            } else if (calm_audio && level && calm_cpu * 100 <= int64_t(fd::board::kStartCostPct) * calm_audio) {
+                calm_end("cost", true, ahead);
+            }
         }
         int64_t now = upper && !stalled && hold_until ? mono_ns() : 0;
         if (pace.hold(high, filled, now && now < hold_until)) {
@@ -2507,7 +2592,7 @@ void Engine::decode_loop()
             }
             continue;
         }
-        if (pace.measuring() && pace.from < 0)
+        if ((pace.measuring() || calm_until) && pace.from < 0)
             pace.from = cpu_now();
         int64_t n = dec->read(rec_payload(r), frames);
         if (n == kReadAgain)
@@ -2569,9 +2654,15 @@ void Engine::decode_loop()
         r->stream = gen_stream;
         r->fresh = gen_fresh;
         put(r);
+        int64_t cost = pace.from >= 0 ? cpu_now() - pace.from : 0;
         if (pace.measuring())
-            pace.committed(ring_.head() - r->size, ring_put_ - uint32_t(n) * fb, cpu_now() - pace.from,
-                           n * 1000000000 / f.rate);
+            pace.committed(ring_.head() - r->size, ring_put_ - uint32_t(n) * fb, cost, n * 1000000000 / f.rate);
+        if (calm_until && pace.from >= 0) {
+            calm_recs++;
+            calm_cpu += cost;
+            calm_unit = std::max(calm_unit, cost);
+            calm_audio += n * 1000000000 / f.rate;
+        }
         pace.from = -1;
         frame += uint64_t(n);
         fresh = false;

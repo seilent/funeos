@@ -101,6 +101,8 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsScreen, 1, false, GpuKind::Master, (uint16_t)(kNpBd0 + (key - gl::NpBd0)), true};
     if (key == gl::NpMix)
         return {kClsNpMix, 2, false, GpuKind::Master, kNpMix};
+    if (key == gl::NpBdRest)
+        return {kClsScreen, 1, false, GpuKind::Master, kTailNpBdRest};
     if (key >= gl::NpArt0 && key <= gl::NpArt2)
         return {kClsNpArt, 1, true, GpuKind::Master, (uint16_t)(kNpArt0 + (key - gl::NpArt0))};
     switch (key) {
@@ -376,6 +378,7 @@ public:
     bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
     void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget);
     void masters_ahead(const FrameSources& src, int64_t& budget);
+    void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget);
     void pin(const uint16_t* keys, int n);
     void pack_near(int key) { pack_hint_ = key; }
     bool snapshot(const Frame& f, const FrameSources& src, int key, uint32_t layer, uint32_t version, Rect damage,

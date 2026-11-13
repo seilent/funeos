@@ -2532,6 +2532,13 @@ void NowPlaying::mix_record(const Backdrop& cur)
     mix_rec_ = r;
 }
 
+std::shared_ptr<const Image> NowPlaying::rest_bd() const
+{
+    if (!bd_)
+        return nullptr;
+    return bd_->folded && !lyrics_mode_ ? bd_->folded : bd_->plain;
+}
+
 std::shared_ptr<const Image> NowPlaying::bd_ptr(int i) const
 {
     switch (i) {
@@ -2637,6 +2644,10 @@ void NowPlaying::step(int64_t now)
         }
     for (int i = 0; i < kNpBds; i++)
         ring_of(bd_ptr(i));
+    if (const Image* g = rest_bd().get(); g != rest_bd_px_) {
+        rest_bd_px_ = g;
+        rest_bd_ver_++;
+    }
     mix_seen_ = mix_gen_;
     if (x888_shade(b) && (b.dim != shade_k_ || bd_ver_[0] != shade_bd_)) {
         shade_k_ = b.dim;
@@ -2864,6 +2875,12 @@ void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
         };
         uint32_t ver = 0;
         int c = frame(p.copy.px, ver);
+        bool lone = !(p.src[0].px && p.a[0] > 0) && !(p.src[1].px && p.a[1] > 0);
+        std::shared_ptr<const Image> rest = rest_bd();
+        if (c >= 0 && lone && rest && p.copy.px == rest->mem.data() && rest.get() == rest_bd_px_) {
+            c = kTailNpBdRest;
+            ver = rest_bd_ver_;
+        }
         if (c >= 0) {
             if (Op* o = quad((uint16_t)c, ver, kScreen))
                 o->blend = Blend::Copy;
@@ -2926,6 +2943,8 @@ bool NowPlaying::np_layer(uint16_t id, LayerRef& r) const
     bool cover = id >= kNpArt0 && id < kNpArt0 + kCovers;
     if (id >= kNpBd0 && id < kNpBd0 + kNpBds)
         g = bd_ring_[id - kNpBd0].lock().get();
+    else if (id == kTailNpBdRest)
+        g = rest_bd().get();
     else if (id == kNpMix)
         g = bd_frame(kBdFrames - 1);
     else if (cover && id - kNpArt0 < covers_)

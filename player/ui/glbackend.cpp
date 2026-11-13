@@ -1089,6 +1089,21 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
     }
 }
 
+void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget)
+{
+    int key = gpu_master_key(layer);
+    LayerRef r;
+    if (!open_ || !key || key >= (int)master_.size() || budget <= 0 || !src.layer(layer, r) || !r.s.px)
+        return;
+    MasterRec& m = master_[(size_t)key];
+    if (!m.known || m.px != r.s.px || m.ver != version)
+        master_fit(key, r, version);
+    if (gpu_half(key))
+        upload_half(key, m, budget);
+    else
+        upload(key, m.l, budget);
+}
+
 void GlBackend::masters_ahead(const FrameSources& src, int64_t& budget)
 {
     for (int key = 1; key < (int)master_.size() && budget > 0; key++) {

@@ -131,6 +131,7 @@ public:
     bool at_rest(int64_t now) const;
     bool by_ops() const { return !variant_ && !lyrics_shown(); }
     int text_ahead() const { return ahead_ ? text_slot_ ^ 1 : -1; }
+    uint32_t rest_bd_ver() const { return rest_bd_ver_; }
     int mix_recipe(uint32_t ver, uint16_t* layer, uint32_t* lver, int* a, uint32_t& fill) const
     {
         if (mix_rec_.pending || mix_rec_.at != ver || !bd_frame(kBdFrames - 1))
@@ -765,6 +766,7 @@ private:
     static uint16_t bd_layer(int i);
     int bd_index(const void* px) const;
     std::shared_ptr<const Image> bd_ptr(int i) const;
+    std::shared_ptr<const Image> rest_bd() const;
     void mix_record(const Backdrop& cur);
     int ring_of(const std::shared_ptr<const Image>& g) const;
 
@@ -963,6 +965,8 @@ private:
     const Image* bd_px_[kBdFrames] = {};
     mutable std::weak_ptr<const Image> bd_ring_[kBdFrames - 1];
     mutable uint32_t bd_ring_ver_[kBdFrames - 1] = {};
+    const Image* rest_bd_px_ = nullptr;
+    uint32_t rest_bd_ver_ = 0;
     struct MixRec {
         uint16_t layer[3] = {};
         uint32_t ver[3] = {};

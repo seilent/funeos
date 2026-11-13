@@ -3729,6 +3729,7 @@ void App::gpu_ahead(Presenter& p)
 #ifndef FD_ROT
         int64_t rest = gpu_rest_tick_ - backend_.ahead_used() - (int64_t)(backend_.stats().upload - sent);
         if (rest > 0 && np_.by_ops()) {
+            backend_.master_warm(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver(), rest);
             backend_.masters_ahead(np_rest_src_, rest);
             backend_.paint_ahead(np_rest_src_, kNpRestLayers, (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]),
                                  rest);
@@ -22266,7 +22267,8 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
         return &app.move_src_;
     if (layer_in(LayerBlock::Overlay, id))
         return &app.over_src_;
-    if (layer_in(LayerBlock::Np, id) || id == kTailNpTicks || id == kTailNpStatus || id == kTailNpShade)
+    if (layer_in(LayerBlock::Np, id) || id == kTailNpTicks || id == kTailNpStatus || id == kTailNpShade ||
+        id == kTailNpBdRest)
         return &app.np_rest_src_;
     if (layer_in(LayerBlock::Tail, id))
         return &app.toast_src_;

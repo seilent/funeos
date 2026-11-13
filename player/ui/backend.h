@@ -13,6 +13,7 @@ static_assert(board::kBackend == board::BackendKind::Cpu, "a board without FD_GL
 #endif
 
 constexpr uint16_t kTailToast = 80, kTailToastGlow = 81, kTailNpTicks = 82, kTailNpStatus = 83, kTailNpShade = 84,
+                   kTailNpBdRest = 85,
                    kTailGroupProbe = 94, kTailProbe = 95;
 constexpr uint16_t kNpBd0 = 112, kNpBds = 6, kNpMix = 118, kNpArt0 = 119, kNpArts = 3, kNpRest = 122, kNpText0 = 123,
                    kNpGlow = 125, kNpLyr = 126, kNpVar = 127;

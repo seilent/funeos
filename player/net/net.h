@@ -29,6 +29,7 @@ constexpr int kStreamCurrent = 0, kStreamNext = 1;
 constexpr int kNetSlots = 4;
 constexpr uint32_t kNetHoldSvc = 1;
 constexpr uint32_t kNetHoldPage = 2;
+constexpr uint32_t kNetHoldScrob = 4;
 
 struct HttpRequest {
     std::string method = "GET", url;
@@ -38,7 +39,7 @@ struct HttpRequest {
     int64_t body_size = -1, range_from = -1, range_to = -1;
     NetClass cls = NetClass::Api;
     int prio = kPrioCatalog;
-    int connect_ms = 10000, first_byte_ms = 15000, idle_ms = 15000, queue_ms = 0, total_ms = 0;
+    int connect_ms = 10000, first_byte_ms = 15000, idle_ms = 15000, queue_ms = 0, total_ms = 0, max_idle_ms = 0;
     uint64_t body_cap = 512 * 1024;
     int redirects = 5;
     bool anchor = false, bootstrap = false, same_host = false;
@@ -67,7 +68,7 @@ struct NetDone {
     HttpResponse resp;
     uint64_t bytes = 0;
     std::string error, suite, version;
-    bool resumed = false, reused = false, over_cap = false;
+    bool resumed = false, reused = false, over_cap = false, wrote = false;
 };
 using NetDoneFn = std::function<void(const NetDone&)>;
 
@@ -87,7 +88,7 @@ struct NetOptions {
     std::string sntp_host = "pool.ntp.org";
     int sntp_port = 123, sntp_ms = 3000;
     std::vector<int> sntp_retry_ms = {5000, 15000};
-    int idle_keep_ms = 30000, cap = kNetSlots;
+    int idle_keep_ms = 30000, cap = kNetSlots, nice = 0;
     NetClock* clock = nullptr;
     WifiSend* wifi = nullptr;
     std::function<void(const std::string&)> log;

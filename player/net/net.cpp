@@ -12,6 +12,7 @@
 #include <pthread.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -145,7 +146,7 @@ struct NetService::Req {
     std::deque<std::string> sendq;
     HttpResponse resp;
     std::string suite, version;
-    bool resumed = false, over_cap = false;
+    bool resumed = false, over_cap = false, wrote = false;
     ~Req()
     {
         scrub(r.body);
@@ -455,6 +456,8 @@ void NetService::arm(int fd, uint64_t t, uint32_t ev, uint32_t& have)
 void NetService::loop()
 {
     tid_ = self_tid();
+    if (o_.nice)
+        setpriority(PRIO_PROCESS, (id_t)tid_.load(), o_.nice);
     tls_heap_count_thread();
     epoll_event evs[16];
     for (;;) {
@@ -713,7 +716,8 @@ void NetService::acquire(Req* r)
         for (auto& it : conns_) {
             Conn* c = it.second.get();
             if (c->owner || c->raw || c->st != Conn::St::Ready || c->host != host || c->port != port || c->tls != tls ||
-                (c->bootstrap && !r->r.bootstrap))
+                (c->bootstrap && !r->r.bootstrap) ||
+                (r->r.max_idle_ms > 0 && c->idle_at >= 0 && mono_ms() - c->idle_at > r->r.max_idle_ms))
                 continue;
             c->owner = r;
             c->idle_at = -1;
@@ -997,6 +1001,7 @@ void NetService::drive(Req* r)
     if (r->st == Req::St::Send) {
         if (!send_some(r))
             return;
+        r->wrote = true;
         r->st = Req::St::Recv;
         r->until = mono_ms() + r->r.first_byte_ms;
         r->why = "first byte";
@@ -1340,6 +1345,7 @@ void NetService::finish(Req* r, NetResult res, const std::string& why)
     d.resumed = r->resumed;
     d.reused = r->reused;
     d.over_cap = r->over_cap;
+    d.wrote = r->wrote;
     if (r->st == Req::St::Queued) {
         auto it = std::find(queue_.begin(), queue_.end(), r);
         if (it != queue_.end())

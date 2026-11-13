@@ -18,6 +18,7 @@ constexpr uint32_t kMaxDrops = 32;
 constexpr uint32_t kMaxBounds = 32;
 constexpr int kRampMs = 300;
 constexpr int kMixWaitUs = 200000;
+constexpr uint32_t kKeepStepMs = 100, kKeepStepMaxMs = 1000;
 constexpr uint32_t kNosMaxRate = 352800;
 constexpr int kVolTickMs = 20;
 
@@ -258,8 +259,10 @@ int64_t Engine::second_backstop()
     return o ? now + int64_t(o) * 1000000 : (now / 1000000000 + 1) * 1000000000;
 }
 
-bool Engine::mix_sync(MixOp op, int arg)
+bool Engine::mix_sync(MixOp op, int arg, uint32_t* queued)
 {
+    if (queued)
+        *queued = 0;
     if (!mix_started_)
         return false;
     if (op == MixVolume)
@@ -271,7 +274,14 @@ bool Engine::mix_sync(MixOp op, int arg)
         mix_req_.store(seq - 1, std::memory_order_release);
         return false;
     }
+    if (queued)
+        *queued = seq;
     mix_w_.wake(WakeCmd);
+    return mix_wait(seq);
+}
+
+bool Engine::mix_wait(uint32_t seq)
+{
     auto acked = [&]() { return int32_t(mix_done_.load(std::memory_order_acquire) - seq) >= 0; };
     int64_t until = mono_ns() + int64_t(kMixWaitUs) * 1000;
     if (acked())
@@ -349,6 +359,21 @@ void Engine::output_loop()
     bool open = false;
     bool port_on = false;
     int64_t jack_wait_until = 0;
+    int64_t t_due = 0, t_kept = 0, t_from = 0;
+    bool t_mix = false;
+    uint32_t t_step = 0, perm_fails = 0, perm_key = 0;
+    bool refused = false, mix_refused = false;
+    auto end_keep = [&]() {
+        t_due = t_kept = t_from = 0;
+        t_step = 0;
+        t_mix = false;
+    };
+    auto stop_keep_clock = [&]() {
+        if (!t_from)
+            return;
+        t_kept += mono_ns() - t_from;
+        t_from = 0;
+    };
     bool resume_jack = false;
     bool paused = false;
     bool stalled = false;
@@ -1353,19 +1378,43 @@ void Engine::output_loop()
         }
     };
 
+    uint32_t ctl_seq[2] = {};
+    int ctl_arg[2] = {};
+    auto ctl_sync = [&](MixOp op, int arg) {
+        int k = op == MixDop ? 1 : 0;
+        if (ctl_seq[k] && ctl_arg[k] == arg) {
+            bool ok = mix_wait(ctl_seq[k]);
+            if (ok)
+                ctl_seq[k] = 0;
+            return ok;
+        }
+        uint32_t q = 0;
+        bool ok = mix_sync(op, arg, &q);
+        ctl_seq[k] = ok ? 0 : q;
+        ctl_arg[k] = arg;
+        return ok;
+    };
+
     auto dac_open = [&](const PcmFormat& f, SinkInfo& si, const SinkRequest& req = SinkRequest{}) {
+        refused = mix_refused = false;
         rs_begin(true);
         mix_sync(MixMute, 1);
         dop = (f.pad & kDopFlag) != 0;
         sent = 0;
         if (mixer_dre())
             mix_sync(MixDre, 1);
-        if (mixer_full_scale() && (!mix_sync(MixFullScale, fs_cur) || !mix_fs_ok_.load(std::memory_order_relaxed)))
+        if (mixer_full_scale() && (!ctl_sync(MixFullScale, fs_cur) || !mix_fs_ok_.load(std::memory_order_relaxed))) {
+            mix_refused = true;
             return false;
-        if (fd::board::kDop && mixer_ && (!mix_sync(MixDop, dop) || !mix_dop_ok_.load(std::memory_order_relaxed)))
+        }
+        if (fd::board::kDop && mixer_ && (!ctl_sync(MixDop, dop) || !mix_dop_ok_.load(std::memory_order_relaxed))) {
+            mix_refused = true;
             return false;
-        if (!sink_->open(f, si, req))
+        }
+        if (!sink_->open(f, si, req)) {
+            refused = sink_->open_refused();
             return false;
+        }
         rs_xr = sink_->xruns();
         bool on_dac = sink_->dac();
         if (dac_route_.exchange(on_dac) != on_dac)
@@ -1376,6 +1425,7 @@ void Engine::output_loop()
         tpdf.s = kEngineSeed;
         if (dop && (!sink_->dac() || si.format == OutFormat::S16)) {
             sink_->close();
+            refused = true;
             return false;
         }
         if (on_dac || !fd::board::kPcmNeedsJack)
@@ -1602,14 +1652,50 @@ void Engine::output_loop()
                 fprintf(stderr, "funeos: output: open failed, pcm restart %u settled\n", rs_req);
             rs_stop();
             reopen_from = 0;
+            bool keep = !lv && !refused;
+            bool note = true;
+            if (keep && mix_refused) {
+                int64_t now = mono_ns();
+                if (!t_mix)
+                    t_kept = 0;
+                else if (t_from)
+                    t_kept += now - t_from;
+                t_mix = true;
+                t_from = now;
+                if (t_step && t_kept >= int64_t(refuse_ms_.load(std::memory_order_relaxed)) * 1000000) {
+                    keep = false;
+                    refused = true;
+                }
+            } else if (keep) {
+                t_mix = false;
+                t_kept = t_from = 0;
+            }
+            if (keep) {
+                uint32_t step = t_step ? std::min(t_step * 2, kKeepStepMaxMs) : kKeepStepMs;
+                note = step != t_step;
+                t_step = step;
+                t_due = mono_ns() + int64_t(step) * 1000000;
+            } else if (!lv && !perm_fails++) {
+                perm_key = r->track;
+            }
+            if (!keep)
+                end_keep();
             EngineEvent ev;
             ev.type = EngineEvent::OpenFailed;
             ev.gen = r->gen;
             ev.track = r->track;
             ev.fmt = r->fmt;
-            post(ev);
+            ev.token = !lv && refused ? 1 : 0;
+            ev.delay = perm_fails;
+            ev.stream = perm_key;
+            if (note)
+                post(ev);
+            if (!keep)
+                add_drop(r->gen, r->gen + 1);
             return false;
         }
+        perm_fails = 0;
+        end_keep();
         info = si;
         fmt = r->fmt;
         block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
@@ -1869,7 +1955,10 @@ void Engine::output_loop()
 
     auto handle_drop = [&](const OutputCmd& c) {
         add_drop(c.lo, c.hi);
+        if (c.flush || c.value == DropKeep)
+            perm_fails = 0;
         if (c.flush) {
+            end_keep();
             reopen_from = 0;
             rb_hold = false;
             if (open && (lng != lp_allowed(fmt) || (lng && long_want_.load(std::memory_order_relaxed)))) {
@@ -1880,7 +1969,7 @@ void Engine::output_loop()
                 return;
             }
             if (open) {
-                if (c.value)
+                if (c.value == DropTrack)
                     rs_begin(true);
                 else
                     rs_stop();
@@ -2160,6 +2249,8 @@ void Engine::output_loop()
         while (ui_out_.pop(oc)) {
             out_w_.worked();
             if (oc.type == OutputCmd::Reroute) {
+                perm_fails = 0;
+                end_keep();
                 reroute();
                 continue;
             }
@@ -2204,6 +2295,8 @@ void Engine::output_loop()
                     do_resume();
                 }
             }
+            if (oc.type == OutputCmd::Resume && oc.value)
+                end_keep();
             if ((oc.type == OutputCmd::Pause || oc.type == OutputCmd::Resume) && oc.value) {
                 sink_open_ = open;
                 out_ack_ = (uint32_t)oc.value;
@@ -2276,6 +2369,7 @@ void Engine::output_loop()
             port_up_.store(port_on, std::memory_order_relaxed);
         }
         if (paused) {
+            stop_keep_clock();
             sink_open_ = open;
             if (resume_jack)
                 out_w_.wait_deadline(WakeCmd, jack_wait_until, 5000, jack_ready);
@@ -2284,6 +2378,7 @@ void Engine::output_loop()
             continue;
         }
         if (rb_hold) {
+            stop_keep_clock();
             sink_open_ = open;
             out_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready);
             continue;
@@ -2371,6 +2466,8 @@ void Engine::output_loop()
                 wd_restart();
                 select_row();
                 ramp_step();
+                if (!dec_out_.empty())
+                    continue;
             } else {
                 drain_close();
                 reopen_from = drain_end;
@@ -2380,6 +2477,7 @@ void Engine::output_loop()
             reopen_from = drain_end;
         }
         if (!open && dac_gated()) {
+            stop_keep_clock();
             sink_open_ = open;
             out_w_.wait(WakeCmd, second_backstop(), 5000, cmd_ready);
             continue;
@@ -2388,6 +2486,7 @@ void Engine::output_loop()
             take_eq();
         if (!open && jack_gone() && sink_->next_dac()) {
             if (jack_wait()) {
+                stop_keep_clock();
                 sink_open_ = open;
                 out_w_.wait_deadline(WakeCmd, jack_wait_until, 5000, jack_ready);
                 continue;
@@ -2396,9 +2495,18 @@ void Engine::output_loop()
             continue;
         }
         jack_wait_until = 0;
-        if (!open && !open_stream(r)) {
-            add_drop(r->gen, r->gen + 1);
+        if (t_mix && !t_from)
+            t_from = mono_ns();
+        if (!open && t_due && !(r->fmt.pad & kLiveFlag) && mono_ns() < t_due) {
+            sink_open_ = open;
+            out_w_.wait_deadline(WakeCmd, t_due, 5000, cmd_ready);
             continue;
+        }
+        if (!open) {
+            if (!open_stream(r))
+                continue;
+            if (!dec_out_.empty())
+                continue;
         }
         if (r->gen != last_gen && lng && nb == kMaxBounds) {
             advance_to(lp_est());

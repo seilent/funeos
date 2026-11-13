@@ -29,6 +29,7 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
     mark_fed(entries, keys, 1);
     feeds_++;
     if (fresh) {
+        stop_count_ = q_->count();
         floor_gen_ = eng_->written_gen();
         eng_->play(entries, 0, frame, &keys, rate);
         expecting_ = true;
@@ -36,6 +37,7 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate)
         start_pos_ = frame;
         start_pos_rate_ = rate;
     } else {
+        stop_count_ = std::max(stop_count_, q_->count());
         eng_->edit(entries, 0, &keys);
     }
 }
@@ -97,7 +99,6 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
 {
     if (!q_->select_slot(slot))
         return;
-    fails_ = 0;
     ended_ = false;
     if (paused && live_held()) {
         status_ = Status::Paused;
@@ -262,12 +263,26 @@ void Session::stop_all()
     start_pos_rate_ = 0;
 }
 
+bool Session::run_stops(uint32_t run, uint32_t key)
+{
+    if (!run || run < std::max(stop_count_, q_->count()))
+        return false;
+    q_->select_key(key);
+    cur_key_ = key;
+    stop_all();
+    return true;
+}
+
 bool Session::handle(const EngineEvent& ev)
 {
+    if (ev.type == EngineEvent::Started)
+        stale_started_ = false;
     if (status_ == Status::Stopped || yielded_)
         return false;
     if (ev.type == EngineEvent::Started) {
-        if (ev.gen <= floor_gen_ || (expecting_ && ev.track != cur_key_))
+        stale_started_ = eng_->stale(ev.gen);
+        if (stale_started_ || ev.gen <= floor_gen_ ||
+            (expecting_ && ev.track != cur_key_ && !fed_.count(ev.track)))
             return false;
         expecting_ = false;
         pos_valid_ = true;
@@ -279,21 +294,20 @@ bool Session::handle(const EngineEvent& ev)
         top_up();
         return true;
     } else if (ev.type == EngineEvent::Decoding) {
-        fails_ = 0;
         decoding_key_ = ev.track;
+        if (!eng_->stale(ev.token) && run_stops(ev.delay, ev.stream))
+            return false;
         top_up();
     } else if (ev.type == EngineEvent::DecodeFailed || ev.type == EngineEvent::ReadFailed) {
-        if (!fails_++)
-            first_fail_ = ev.track;
-        if (expecting_ && ev.track == cur_key_)
+        bool now = !eng_->stale(ev.token);
+        if (now && expecting_ && ev.track == cur_key_)
             expecting_ = false;
-        if (fails_ >= q_->count()) {
-            q_->select_key(first_fail_);
-            cur_key_ = first_fail_;
-            stop_all();
-        } else {
-            top_up();
-        }
+        if (now && run_stops(ev.delay, ev.stream))
+            return false;
+        top_up();
+    } else if (ev.type == EngineEvent::OpenFailed) {
+        if (ev.gen && !eng_->stale(ev.gen) && run_stops(ev.delay, ev.stream))
+            return false;
     } else if (ev.type == EngineEvent::Ended) {
         if (!eng_->final_end(ev.gen))
             return false;

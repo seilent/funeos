@@ -252,6 +252,7 @@ struct DecodeCmd {
     LiveParams live{};
     uint32_t gen = 0;
     uint32_t start = 0;
+    uint32_t req = 0;
 };
 
 enum class Hold : uint8_t { Link = 1, Sleep = 2 };
@@ -272,6 +273,8 @@ struct OutputCmd {
     uint32_t order = 0;
     LiveParams live{};
 };
+
+enum DropValue : int { DropTrack = 1, DropKeep = 2 };
 
 class Decoder;
 
@@ -370,6 +373,8 @@ public:
     static void set_bound_hook(void (*fn)()) { bound_fn_ = fn; }
     static void set_live_end_hook(void (*fn)()) { live_end_fn_ = fn; }
     static void set_stall_ms(uint32_t ms) { stall_ms_ = ms; }
+    static constexpr uint32_t kRefuseMs = 10000;
+    static void set_refuse_ms(uint32_t ms) { refuse_ms_ = ms; }
     static void set_lpa_cool_ms(uint32_t ms) { lpa_cool_ms_ = ms; }
     static uint32_t lpa_cool_ms() { return lpa_cool_ms_.load(std::memory_order_relaxed); }
     static void set_debug(bool on) { debug_ = on; }
@@ -434,6 +439,7 @@ public:
     uint32_t read_calls() const { return read_calls_.load(); }
     uint32_t queued_ahead() const;
     bool final_end(uint32_t gen) const;
+    bool stale(uint32_t gen) const;
     uint32_t last_end() const { return last_end_.load(); }
     bool live_active() const { return live_on_.load(); }
     bool fading() const { return fading_.load(); }
@@ -474,11 +480,13 @@ private:
     std::unique_ptr<Decoder> prime_take(uint32_t id);
     void output_loop();
     void mixer_loop();
-    bool mix_sync(MixOp op, int arg);
+    bool mix_sync(MixOp op, int arg, uint32_t* queued = nullptr);
+    bool mix_wait(uint32_t seq);
     void want_volume(int v);
     void push_out(const OutputCmd& c);
-    void push_cmd(DecodeCmd c);
+    void push_cmd(DecodeCmd c, bool req = false);
     uint32_t next_start();
+    uint32_t next_req();
     void take_pre(bool wait);
     bool mixer_full_scale() const { return fd::board::kHasFullScale && mixer_ && mixer_->has_full_scale(); }
     bool mixer_dre() const { return fd::board::kHasDre && mixer_ && mixer_->has_dre(); }
@@ -519,6 +527,7 @@ private:
     inline static std::atomic<void (*)()> bound_fn_{nullptr};
     inline static std::atomic<void (*)()> live_end_fn_{nullptr};
     inline static std::atomic<uint32_t> stall_ms_{60000};
+    inline static std::atomic<uint32_t> refuse_ms_{kRefuseMs};
     inline static std::atomic<uint32_t> lpa_cool_ms_{kLpaCoolMs};
     inline static std::atomic<bool> debug_{false};
     inline static std::atomic<uint32_t> stream_step_ms_{kStreamStepMs};
@@ -547,6 +556,7 @@ private:
     std::atomic<uint32_t> refill_word_{0};
     std::atomic<uint32_t> ui_floor_{0};
     std::atomic<uint32_t> start_done_{0};
+    std::atomic<uint32_t> req_seq_{0}, req_done_{0}, req_floor_{0};
     std::atomic<uint32_t> start_put_{0};
     std::atomic<uint32_t> out_rs_{0};
     std::atomic<uint32_t> full_ms_{0};

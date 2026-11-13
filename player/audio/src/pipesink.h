@@ -32,6 +32,7 @@ public:
     bool stalled() const override { return lost_.load() || gone_; }
     bool dac() const override { return false; }
     bool retune(const PcmFormat& in, SinkInfo& info) override;
+    bool open_refused() const override { return open_refused_; }
     bool attached() const { return attached_.load(); }
     uint64_t sent() const { return sent_; }
 
@@ -71,7 +72,7 @@ private:
     std::atomic<uint32_t> pcm_delay_{0}, frames_{0};
     std::atomic<bool> lost_{false};
     std::atomic<bool> attached_{false};
-    bool open_ = false, drained_ = false, holding_ = false, gone_ = false;
+    bool open_ = false, drained_ = false, holding_ = false, gone_ = false, open_refused_ = false;
     uint32_t held_ = 0, unsent_ = 0;
     uint64_t sent_ = 0, bound_at_ = 0;
     uint32_t bound_in_ = 0;
@@ -121,6 +122,7 @@ public:
     bool stalled() const override;
     void waiting(Wait kind) override { cur_->waiting(kind); }
     bool retune(const PcmFormat& in, SinkInfo& info) override;
+    bool open_refused() const override { return cur_->open_refused(); }
     bool dac() const override { return cur_->dac(); }
     bool codec_paths() const override { return cur_->codec_paths(); }
     void bind_recover(void (*fn)(void*), void* ctx) override

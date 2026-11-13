@@ -117,10 +117,13 @@ void PipeSink::command(const char* c)
 bool PipeSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest&)
 {
     take();
-    if (cur_.pcm < 0 || !cur_.rate || uint64_t(cur_.rate) * kStep > uint64_t(in.rate) * (kOutCap - 64))
+    open_refused_ = false;
+    if (cur_.pcm < 0 || !cur_.rate)
         return false;
-    if (!rs_.setup(in.rate, cur_.rate))
+    if (uint64_t(cur_.rate) * kStep > uint64_t(in.rate) * (kOutCap - 64) || !rs_.setup(in.rate, cur_.rate)) {
+        open_refused_ = true;
         return false;
+    }
     in_ = in;
     info.format = OutFormat::S24;
     info.channels = 2;

@@ -2035,7 +2035,7 @@ bool Player::tick(int64_t now)
             if (ev.type == fa::EngineEvent::Ended && going && session_.status() == fa::Session::Status::Stopped)
                 edge(PlayEdge::Ended, current_key(), duration_ms());
             if (ev.type == fa::EngineEvent::Started) {
-                if (current_key() == ev.track && (ev.fresh || took)) {
+                if (current_key() == ev.track && (ev.fresh || took) && !session_.stale_started()) {
                     int64_t start = ev.fmt.rate ? int64_t(ev.frame * 1000 / ev.fmt.rate) : position_ms();
                     int64_t back = took ? std::max<int64_t>(0, position_ms() - start) : 0;
                     edge(PlayEdge::Started, ev.track, start, ev.stream, ev.fresh, back);

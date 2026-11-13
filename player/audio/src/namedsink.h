@@ -32,6 +32,7 @@ public:
     NamedSink(const char* name, const PcmOps* ops) : name_(name), ops_(ops) {}
     ~NamedSink() override { close(); }
     bool open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req = SinkRequest{}) override;
+    bool open_refused() const override { return open_refused_; }
     bool prepare() override;
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;
@@ -62,6 +63,7 @@ private:
     uint32_t rate_ = 0, xruns_ = 0;
     int reopens_ = 0, reopen_ms_ = kReopenMs, stall_ms_ = kStallMs;
     std::atomic<bool> broken_{false};
+    bool open_refused_ = false;
     char error_[160] = {};
 };
 

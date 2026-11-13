@@ -39,6 +39,7 @@ bool NamedSink::setup()
         ops_->close(pcm_);
         pcm_ = nullptr;
         set_error("the named pcm is no ioplug");
+        open_refused_ = true;
         return false;
     }
     bool s32 = in_.bits > 16;
@@ -47,6 +48,7 @@ bool NamedSink::setup()
         ops_->close(pcm_);
         pcm_ = nullptr;
         set_error(rate != in_.rate ? "rate refined away" : "no hw params");
+        open_refused_ = rate != in_.rate;
         return false;
     }
     info_.format = s32 ? OutFormat::S32 : OutFormat::S16;
@@ -63,8 +65,10 @@ bool NamedSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest&)
     error_[0] = 0;
     broken_ = false;
     reopens_ = 0;
+    open_refused_ = false;
     if (in.channels > 2 || (in.pad & kDopFlag)) {
         set_error("channels not supported");
+        open_refused_ = true;
         return false;
     }
     in_ = in;

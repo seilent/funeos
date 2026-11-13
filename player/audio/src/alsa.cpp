@@ -152,8 +152,10 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
 {
     close();
     error_[0] = 0;
+    open_refused_ = false;
     if (!fd::board::kPcmCleared && !test_cleared_.load()) {
         set_error("no pcm on this board before its silent checks");
+        open_refused_ = true;
         return false;
     }
     struct pcm_params* pp = pcm_params_get(card_, device_, PCM_OUT);
@@ -171,6 +173,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         if (pp)
             pcm_params_free(pp);
         set_error("channels not supported");
+        open_refused_ = true;
         return false;
     }
     bool internal = internal_card();
@@ -184,6 +187,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         if (pp)
             pcm_params_free(pp);
         set_error("rate above the board ceiling");
+        open_refused_ = true;
         return false;
     }
     bool direct = in.rate >= lo_ && !down;
@@ -212,10 +216,12 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         else if (t != in.rate && nrefused_ < kStdRateCount)
             refused_[nrefused_++] = t;
     }
+    bool params = pp != nullptr;
     if (pp)
         pcm_params_free(pp);
     if (!pcm_) {
         stage_.off();
+        open_refused_ = params;
         return false;
     }
     if (pcm_rate_ != in.rate)

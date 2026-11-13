@@ -17,6 +17,7 @@ public:
     AlsaSink(unsigned card, unsigned device) : card_(card), device_(device) {}
     ~AlsaSink() override { close(); }
     bool open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req = SinkRequest{}) override;
+    bool open_refused() const override { return open_refused_; }
     bool prepare() override;
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;
@@ -78,7 +79,7 @@ private:
     void* recover_ctx_ = nullptr;
     uint64_t pcm_written_ = 0, bound_at_ = 0;
     uint32_t bound_in_ = 0;
-    bool bound_ = false, exact_ = false;
+    bool bound_ = false, exact_ = false, open_refused_ = false;
     uint32_t refused_[kStdRateCount] = {};
     uint32_t nrefused_ = 0;
     uint32_t xruns_ = 0;

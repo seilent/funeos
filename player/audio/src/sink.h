@@ -124,6 +124,7 @@ public:
         (void)info;
         return false;
     }
+    virtual bool open_refused() const { return false; }
 };
 
 class Mixer {

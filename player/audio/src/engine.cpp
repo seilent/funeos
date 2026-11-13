@@ -313,6 +313,7 @@ void Engine::cancel_start()
     pre_out_.clear();
     cmd_seq_ = 0;
     start_seq_ = 0;
+    req_seq_.store(req_done_.load(std::memory_order_relaxed), std::memory_order_relaxed);
     down_ = deferred_;
 }
 
@@ -358,7 +359,7 @@ void Engine::stop_prime()
     prime_busy_ = prime_done_ = 0;
 }
 
-void Engine::push_cmd(DecodeCmd c)
+void Engine::push_cmd(DecodeCmd c, bool req)
 {
     bool start = c.type == DecodeCmd::Play || c.type == DecodeCmd::Seek || c.type == DecodeCmd::Reopen;
     if (deferred_ && !started_) {
@@ -385,16 +386,29 @@ void Engine::push_cmd(DecodeCmd c)
         auto at = c.type == DecodeCmd::Hold ? std::find_if(pre_dec_.begin(), pre_dec_.end(), queued) : pre_dec_.end();
         if (start)
             c.start = next_start();
+        if (req)
+            c.req = next_req();
         pre_dec_.insert(at, c);
         cmd_seq_++;
         return;
     }
     if (start)
         c.start = next_start();
+    if (req)
+        c.req = next_req();
     cmd_seq_++;
     while (!dec_cmds_.push(c))
         sleep_us(1000);
     dec_w_.wake(WakeCmd);
+}
+
+uint32_t Engine::next_req()
+{
+    uint32_t n = req_seq_.load(std::memory_order_relaxed) + 1;
+    if (!n)
+        n++;
+    req_seq_.store(n, std::memory_order_relaxed);
+    return n;
 }
 
 uint32_t Engine::next_start()
@@ -408,6 +422,16 @@ uint32_t Engine::next_start()
 bool Engine::final_end(uint32_t gen) const
 {
     return cmd_done_.load(std::memory_order_acquire) == cmd_seq_ && last_end_.load() == gen;
+}
+
+bool Engine::stale(uint32_t gen) const
+{
+    if (!gen)
+        return false;
+    uint32_t done = req_done_.load(std::memory_order_acquire);
+    uint32_t floor = req_floor_.load(std::memory_order_acquire);
+    uint32_t seq = req_seq_.load(std::memory_order_relaxed);
+    return int32_t(done - seq) < 0 || gen < floor;
 }
 
 uint32_t Engine::queued_ahead() const
@@ -485,7 +509,7 @@ void Engine::play(const std::vector<QueueEntry>& queue, uint32_t index, uint64_t
 {
     DecodeCmd c{DecodeCmd::Play, new std::vector<QueueEntry>(queue), copy_keys(keys), index, frame, 0, false};
     c.rate = rate;
-    push_cmd(c);
+    push_cmd(c, true);
 }
 
 void Engine::edit(const std::vector<QueueEntry>& queue, uint32_t current, const std::vector<uint32_t>* keys)
@@ -500,14 +524,14 @@ void Engine::extend(const std::vector<QueueEntry>& more, const std::vector<uint3
 
 void Engine::seek(uint64_t frame)
 {
-    push_cmd(DecodeCmd{DecodeCmd::Seek, nullptr, nullptr, 0, frame, 0, false});
+    push_cmd(DecodeCmd{DecodeCmd::Seek, nullptr, nullptr, 0, frame, 0, false}, true);
 }
 
 void Engine::seek_key(uint64_t frame, uint32_t key, uint32_t rate)
 {
     DecodeCmd c{DecodeCmd::Seek, nullptr, nullptr, 0, frame, key, true};
     c.rate = rate;
-    push_cmd(c);
+    push_cmd(c, true);
 }
 
 void Engine::hold()
@@ -1183,6 +1207,8 @@ void Engine::decode_loop()
     std::string next_path;
     bool end_pending = false;
     uint32_t floor_gen = 1;
+    uint32_t dry = 0, dry_key = 0;
+    bool wrote = false;
     uint32_t put_due = 0, put_gen = 0;
     uint32_t done = 0;
     struct Hist {
@@ -1275,8 +1301,8 @@ void Engine::decode_loop()
         delete c.queue;
         delete c.keys;
     };
-    auto drop = [&](uint32_t lo, uint32_t hi, bool flush, bool track = false) {
-        OutputCmd c{OutputCmd::Drop, lo, hi, flush, track ? 1 : 0};
+    auto drop = [&](uint32_t lo, uint32_t hi, bool flush, int value = 0) {
+        OutputCmd c{OutputCmd::Drop, lo, hi, flush, value};
         while (!dec_out_.push(c) && !quit_)
             sleep_us(1000);
         out_w_.wake(WakeCmd);
@@ -1305,6 +1331,10 @@ void Engine::decode_loop()
         ring_.commit(r);
         if (r->kind == REC_DATA)
             ring_put_ += r->frames * frame_bytes(r->fmt);
+        if (r->kind == REC_DATA && r->frames && !(r->fmt.pad & kLiveFlag)) {
+            dry = 0;
+            wrote = true;
+        }
         if (put_due && r->kind == REC_DATA && r->frames && !(r->fmt.pad & kLiveFlag) &&
             int32_t(r->gen - put_gen) >= 0) {
             ui_floor_.store(slow_ok ? start_level(r->fmt) : UINT32_MAX, std::memory_order_release);
@@ -1326,6 +1356,9 @@ void Engine::decode_loop()
         EngineEvent ev;
         ev.type = t;
         ev.track = track;
+        ev.token = floor_gen;
+        ev.delay = dry;
+        ev.stream = dry_key;
         events_dec_.push(ev);
         note_event();
     };
@@ -1438,9 +1471,11 @@ void Engine::decode_loop()
         full_ms_.store(0, std::memory_order_relaxed);
         set_nice(-5);
         pace.arm(slow_ok && start_on_.load());
-        drop(0, next_gen, true, track);
+        drop(0, next_gen, true, track ? DropTrack : 0);
         unstall();
         floor_gen = next_gen;
+        req_floor_.store(floor_gen, std::memory_order_release);
+        dry = 0;
         end_pending = false;
         end_gen = 0;
     };
@@ -1612,8 +1647,13 @@ void Engine::decode_loop()
             hi = len;
         return hi > lo && at >= hi - lo ? hi - 1 - lo : at;
     };
+    auto dry_up = [&](uint32_t key) {
+        if (!dry++)
+            dry_key = key;
+    };
     auto begin_track = [&](uint32_t i, uint64_t at, bool announced) {
         pace.end_track();
+        wrote = false;
         cur = i;
         gen = next_gen++;
         StreamSource* bs = ra->current_stream();
@@ -1878,6 +1918,7 @@ void Engine::decode_loop()
         while (i < queue.size()) {
             const std::string& p = queue[i].path;
             if (stream_gone(p)) {
+                dry_up(key_of(i));
                 event(EngineEvent::ReadFailed, key_of(i));
                 stream_fails = 0;
                 i++;
@@ -1908,6 +1949,7 @@ void Engine::decode_loop()
             }
             prepare_next(i);
             if (!ok) {
+                dry_up(key_of(i));
                 event(EngineEvent::ReadFailed, key_of(i));
                 if (failed(stream))
                     return;
@@ -1955,6 +1997,7 @@ void Engine::decode_loop()
             }
             if (!dec) {
                 fprintf(stderr, "funeos: decode %s: %s\n", p.c_str(), err.c_str());
+                dry_up(key_of(i));
                 event(EngineEvent::DecodeFailed, key_of(i));
                 if (failed(stream))
                     return;
@@ -1992,6 +2035,8 @@ void Engine::decode_loop()
                 }
                 continue;
             }
+            if (c.type == DecodeCmd::Edit)
+                dry = 0;
             if (live_fd >= 0 && c.type == DecodeCmd::Play) {
                 end_live();
                 flush_all();
@@ -2006,7 +2051,7 @@ void Engine::decode_loop()
                 append(c);
                 continue;
             }
-            bool stale = false;
+            bool skipped = false;
             if (c.type == DecodeCmd::Hold) {
                 if (!held) {
                     PlayPos p = play_pos();
@@ -2068,6 +2113,8 @@ void Engine::decode_loop()
                 take(c);
                 dec.reset();
                 flush_all(c.index < queue.size());
+                if (c.req)
+                    req_done_.store(c.req, std::memory_order_release);
                 open_track(c.index, c.frame, c.rate, true);
             } else if (c.type == DecodeCmd::Edit && (pending.on || parked)) {
                 take(c);
@@ -2087,7 +2134,7 @@ void Engine::decode_loop()
                     open_track(c.index, 0, 0, true);
                     continue;
                 }
-                drop(keep + 1, next_gen, false);
+                drop(keep + 1, next_gen, false, DropKeep);
                 if (Hist* h = find_hist(keep))
                     h->track = c.index;
                 if (tail_gen && keep == tail_gen) {
@@ -2116,7 +2163,7 @@ void Engine::decode_loop()
                     open_track(cur, 0, 0, true);
                 }
             } else if (c.type == DecodeCmd::Seek && c.gen && c.gen < floor_gen) {
-                stale = true;
+                skipped = true;
             } else if (c.type == DecodeCmd::Seek) {
                 stream_fails = 0;
                 uint32_t w = written();
@@ -2135,6 +2182,8 @@ void Engine::decode_loop()
                 bool deferred = prime_after;
                 drop_tail();
                 flush_all(cur < queue.size());
+                if (c.req)
+                    req_done_.store(c.req, std::memory_order_release);
                 uint64_t at = in_len(cur, in_dec(c.frame, rate));
                 bool here = dec && target && gen == target;
                 StreamSource* cs = ra->current_stream();
@@ -2147,6 +2196,7 @@ void Engine::decode_loop()
                         preload_next();
                 } else if (here && cs && cs->ready(1) == Ready::Failed) {
                     fprintf(stderr, "funeos: decode %s: seek failed\n", queue[cur].path.c_str());
+                    dry_up(key_of(cur));
                     event(EngineEvent::DecodeFailed, key_of(cur));
                     stream_fails = 1;
                     open_track(cur + 1, 0, 0, true);
@@ -2156,11 +2206,13 @@ void Engine::decode_loop()
                     open_track(t, c.frame, rate, false);
                 }
             }
+            if (c.req)
+                req_done_.store(c.req, std::memory_order_release);
             if (c.start) {
                 if (!ui_floor_.load(std::memory_order_relaxed))
                     ui_floor_.store(UINT32_MAX, std::memory_order_release);
                 start_done_.store(c.start, std::memory_order_release);
-                if (stale && !put_due) {
+                if (skipped && !put_due) {
                     start_put_.store(c.start, std::memory_order_release);
                 } else {
                     put_due = c.start;
@@ -2277,6 +2329,8 @@ void Engine::decode_loop()
         if (queue[cur].end_ms) {
             uint64_t from = at_ms(queue[cur].begin_ms) + frame, to = at_ms(queue[cur].end_ms);
             if (from >= to) {
+                if (!wrote)
+                    dry_up(key_of(cur));
                 if (joins(cur)) {
                     begin_track(cur + 1, 0, true);
                     event(EngineEvent::Decoding, key_of(cur));
@@ -2430,6 +2484,8 @@ void Engine::decode_loop()
             continue;
         }
         if (n <= 0) {
+            if (!wrote)
+                dry_up(key_of(cur));
             if (n < 0 || (dec->length() && at_ms(queue[cur].begin_ms) + frame < dec->length())) {
                 fprintf(stderr, "funeos: decode %s: %s at frame %llu\n", queue[cur].path.c_str(),
                         dec->error().empty() ? "read failed" : dec->error().c_str(), (unsigned long long)frame);

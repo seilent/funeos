@@ -36,6 +36,7 @@ public:
     bool ended() const { return ended_; }
     uint32_t took_live() const { return took_live_; }
     bool handle(const EngineEvent& ev);
+    bool stale_started() const { return stale_started_; }
     void restore(const PlayState& st, bool paused) { restore(PlayState(st), paused); }
     void restore(PlayState&& st, bool paused);
     PlayState snapshot() const;
@@ -61,6 +62,7 @@ private:
     void feed(bool fresh, uint64_t frame, uint32_t rate = 0);
     void top_up();
     void stop_all();
+    bool run_stops(uint32_t run, uint32_t key);
     bool live_held() const { return yielded_ || eng_->live_owner() != 0; }
     QueueEntry entry(uint32_t row, int64_t prev = -1) const
     {
@@ -100,8 +102,8 @@ private:
     uint32_t pos_gen_ = 0;
     uint32_t floor_gen_ = 0;
     mutable uint64_t pos_last_ = 0;
-    uint32_t fails_ = 0;
-    uint32_t first_fail_ = 0;
+    uint32_t stop_count_ = 0;
+    bool stale_started_ = false;
     uint32_t took_live_ = 0;
 };
 

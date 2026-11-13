@@ -110,7 +110,7 @@ bool AlsaSink::open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, co
         cfg.period_size = g.period;
         cfg.period_count = g.count;
         cfg.format = pf;
-        cfg.start_threshold = req.start;
+        cfg.start_threshold = req.start_one ? g.period : req.start;
         struct pcm* p = pcm_open(card_, device_, PCM_OUT | PCM_MONOTONIC | PCM_NORESTART, &cfg);
         if (p && pcm_is_ready(p)) {
             if (pcm_get_rate(p) != rate) {

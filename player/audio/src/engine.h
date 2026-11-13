@@ -395,6 +395,9 @@ public:
     uint32_t ring_ms() const;
     int64_t rt_cpu() const;
     void set_start_pace(bool on) { start_on_ = on; }
+    void set_out_pace(bool on) { out_pace_ = on; }
+    uint32_t out_paces() const { return out_paces_.load(std::memory_order_relaxed); }
+    uint32_t out_pace_arms() const { return out_arms_.load(std::memory_order_relaxed); }
     bool start_pace() const { return start_on_.load(); }
     void hold_fill(int64_t until_ns);
     StartStat start_stat() const
@@ -555,6 +558,9 @@ private:
     std::atomic<uint32_t> ring_took_{0};
     uint32_t ring_put_ = 0;
     std::atomic<bool> start_on_{fd::board::kStartPace};
+    std::atomic<bool> out_pace_{false};
+    std::atomic<uint32_t> out_paces_{0};
+    std::atomic<uint32_t> out_arms_{0};
     std::atomic<uint32_t> hold_ms_{0};
     std::atomic<uint32_t> starts_{0};
     std::atomic<uint32_t> start_hz_{0};

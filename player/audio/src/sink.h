@@ -21,6 +21,7 @@ struct SinkRequest {
     uint32_t count = 0;
     uint32_t start = 0;
     bool exact = false;
+    bool start_one = false;
 };
 
 struct SinkGeometry {

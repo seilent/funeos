@@ -371,8 +371,9 @@ void Engine::output_loop()
     uint32_t hist_count = 0;
     uint64_t stat_frames = 0;
     uint32_t rs_req = 0, rs_done = 0, rs_xr = 0;
-    uint64_t rs_hw = UINT64_MAX;
-    bool rs_wait = false, rs_due = false, pcm_run = false;
+    uint64_t rs_hw = UINT64_MAX, pace_base = 0;
+    int64_t pace_t0 = 0;
+    bool rs_wait = false, rs_due = false, pcm_run = false, pace_on = false;
 
     bool live = false, live_wait = false, live_paced = false, cap_logged = false, live_start = false, ramp_in = false;
     uint32_t live_tok = 0, tok_gen = 0, tok_val = 0, live_planned = 0;
@@ -481,6 +482,14 @@ void Engine::output_loop()
             pcm_run = true;
             rs_settle();
         }
+    };
+
+    auto pace_arm = [&]() {
+        pace_on = out_pace_.load(std::memory_order_relaxed) && open && !lng && !live;
+        if (pace_on)
+            out_arms_.fetch_add(1, std::memory_order_relaxed);
+        pace_base = written;
+        pace_t0 = 0;
     };
 
     auto publish_pos = [&](uint64_t v, int64_t t = 0, uint32_t cap = 0, uint32_t rate = 0) {
@@ -1250,6 +1259,7 @@ void Engine::output_loop()
         if (uint32_t xr = sink_->xruns(); xr != rs_xr) {
             rs_xr = xr;
             rs_begin(false);
+            pace_on = false;
         }
         if (reopen_from) {
             timed(EngineEvent::Reopened, reopen_from, mono_ns());
@@ -1370,6 +1380,7 @@ void Engine::output_loop()
 
     auto lp_open = [&](const PcmFormat& f, SinkInfo& si, bool& lw) {
         SinkRequest plain{req_period_, req_count_};
+        plain.start_one = out_pace_.load(std::memory_order_relaxed) && !(f.pad & kDopFlag);
         bool ok = lw && dac_open(f, si, lpa_geometry(f.rate));
         if (!ok && lw) {
             fail_epoch = short_epoch = long_epoch_.load();
@@ -1393,6 +1404,7 @@ void Engine::output_loop()
         close_stat();
         sink_->close();
         rs_stop();
+        pace_on = false;
         open = false;
         lng = false;
         if constexpr (fd::board::kLpaSleep)
@@ -1597,6 +1609,7 @@ void Engine::output_loop()
             dop_idle(block);
         live = lv;
         live_paced = (r->fmt.pad & kLivePaced) != 0;
+        pace_arm();
         select_row();
         if (live && mixer_ && vol_target > 0) {
             mix_sync(MixVolume, 0);
@@ -1653,8 +1666,10 @@ void Engine::output_loop()
             dac_shut();
         }
         forget_stream();
-        if (keep_open)
+        if (keep_open) {
             arm_fade();
+            pace_arm();
+        }
         lp_reset();
         lp_publish();
         if (!have)
@@ -1819,6 +1834,7 @@ void Engine::output_loop()
         else
             rewrite(n);
         fit_fill();
+        pace_arm();
         if (live && live_paced) {
             dly.reseed();
             dly_post = true;
@@ -1849,6 +1865,8 @@ void Engine::output_loop()
                 forget_stream();
             if (open)
                 arm_fade();
+            if (open)
+                pace_arm();
             if (open && dop)
                 dop_idle(block);
             flushes_.fetch_add(1, std::memory_order_release);
@@ -1890,6 +1908,7 @@ void Engine::output_loop()
                             lp_rebase();
                         if (fade_at || dop)
                             arm_fade();
+                        pace_arm();
                         if (dop)
                             dop_idle(block);
                         rewrite(uint32_t(pos - hw));
@@ -1905,6 +1924,7 @@ void Engine::output_loop()
                             lp_rebase();
                         hist_head = hist_count = 0;
                         arm_fade();
+                        pace_arm();
                         if (dop)
                             dop_idle(block);
                     }
@@ -1978,6 +1998,25 @@ void Engine::output_loop()
     };
 
     auto period_ns = [&]() { return int64_t(block) * 1000000000 / std::max(1u, fmt.rate); };
+
+    auto pace_due = [&](uint32_t b) {
+        if (!pace_on)
+            return false;
+        uint64_t sent_now = written - pace_base, two = 2 * uint64_t(block);
+        if (sent_now + two >= 2 * uint64_t(info.buffer)) {
+            pace_on = false;
+            return false;
+        }
+        int64_t now = mono_ns(), per = std::max<int64_t>(1, period_ns());
+        if (!pace_t0)
+            pace_t0 = now;
+        uint64_t k = uint64_t((now - pace_t0) / per);
+        if (sent_now + b <= two * (k + 1))
+            return false;
+        out_paces_.fetch_add(1, std::memory_order_relaxed);
+        out_w_.wait(WakeCmd, pace_t0 + int64_t(k + 1) * per, 1000, cmd_ready);
+        return true;
+    };
 
     auto write_part = [&](uint32_t b) {
         bool bp = blk_bypass;
@@ -2491,7 +2530,7 @@ void Engine::output_loop()
         }
         if (fill == block) {
             uint32_t b = lng ? std::min(fill, lp_room()) : fill;
-            if (!b)
+            if (!b || pace_due(b))
                 continue;
             write_part(b);
             if (lng)

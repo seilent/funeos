@@ -75,6 +75,7 @@ constexpr bool kMipPan = true;
 constexpr bool kCpuBoost = false;
 constexpr bool kBoostMovesOnly = false;
 constexpr bool kUiRt = true;
+constexpr bool kOutPace = true;
 constexpr bool kWordResident = false;
 constexpr bool kWordColor = false;
 constexpr bool kWordNamed = false;

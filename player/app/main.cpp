@@ -8304,6 +8304,8 @@ int main(int argc, char** argv)
         else
             engine.reset();
     }
+    if (engine)
+        engine->set_out_pace(board::kOutPace);
     if (engine && access((dev_dir + "/nostart").c_str(), F_OK) == 0) {
         engine->set_start_pace(false);
         log_info("funeos: decode start pacing off (dev/nostart)\n");

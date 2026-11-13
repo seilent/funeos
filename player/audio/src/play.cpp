@@ -216,6 +216,7 @@ int main(int argc, char** argv)
     eng.set_crossfade(crossfade);
     eng.set_sink_request(req);
     eng.set_run_ahead_ms(fd::board::kRunAheadMs);
+    eng.set_out_pace(fd::board::kOutPace);
     if (have_jack && fd::board::kPcmNeedsJack)
         eng.set_jack(jack_read());
     if (silent)

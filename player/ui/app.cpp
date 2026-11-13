@@ -3435,6 +3435,10 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsRowTail] = {gl::kScreenSlotW, gl::kTailRows + 2};
     for (int k = 0; k < 4; k++)
         s[(size_t)kClsHudStatic + k] = {hud_layout(k >= 2).atlas[k & 1].w, hud_layout(k >= 2).atlas[k & 1].h};
+    int art = std_px(tok::npArt) + 2;
+    s[kClsNpArt] = {art, art};
+    s[kClsNpText] = {gl::kScreenSlotW, gl::kScreenSlotH};
+    s[kClsNpGlow] = {gl::kScreenSlotW, gl::kScreenSlotH};
     for (int c = 0; c < kGpuClasses; c++)
         s[(size_t)c].bufs = counts[c] + (probe && c == kClsScreen ? kGpuProbeBufs : 0);
     return s;
@@ -3692,6 +3696,12 @@ int App::rest_keys(uint16_t* keys, int cap, Phase ph) const
     return n;
 }
 
+namespace {
+
+constexpr uint16_t kNpRestLayers[] = {kNpRest, kNpText0, kNpText0 + 1, kNpGlow, kTailNpTicks, kTailNpStatus};
+
+}
+
 void App::gpu_ahead(Presenter& p)
 {
     uint16_t keys[gl::Glow1 + 6];
@@ -3727,6 +3737,12 @@ void App::gpu_ahead(Presenter& p)
         uint64_t sent = backend_.stats().upload;
         np_twin_upload(p);
 #ifndef FD_ROT
+        int64_t rest = gpu_rest_tick_ - backend_.ahead_used() - (int64_t)(backend_.stats().upload - sent);
+        if (rest > 0 && np_.by_ops()) {
+            backend_.masters_ahead(np_rest_src_, rest);
+            backend_.paint_ahead(np_rest_src_, kNpRestLayers, (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]),
+                                 rest);
+        }
         int64_t left = gpu_rest_tick_ - backend_.ahead_used() - (int64_t)(backend_.stats().upload - sent);
         if (left > 0 && np_home_stale()) {
             const Frame& f = home_frame();
@@ -20539,6 +20555,14 @@ void App::open_now_playing(int64_t now)
         if (player_ && !player_->empty() && !off_)
             ask_art();
     }
+#if defined(FD_BOARD_A105) && !defined(FD_ROT)
+    if (!pend && np_.by_ops()) {
+        bool seen = np_.backdrop_seen();
+        np_.step(now);
+        if (!seen)
+            np_.backdrop_unseen();
+    }
+#endif
     turn_from_ = top();
     mv_ = MoveCtx{};
     mv_.from_home = home;
@@ -24215,9 +24239,17 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     if (a.move_.kind() == MoveKind::T7) {
         GpuLayer& n = a.gpu_mv_[gl::Np - gl::MvB0];
         int64_t slack = std::max<int64_t>(0, budget) + kGpuUpRate * spare / 1000000;
+        uint64_t sent = a.backend_.stats().upload;
         if (n.band && n.painted && n.rows < std::min(n.t.h, n.avail))
             a.backend_.upload(gl::Np, n, slack);
         a.np_band_put(n, budget, slack);
+#ifndef FD_ROT
+        int64_t rest = std::min<int64_t>({slack - (int64_t)(a.backend_.stats().upload - sent),
+                                          a.gpu_rest_tick_ - a.backend_.ahead_used(), budget});
+        if (a.mv_.np_afters++ > 0 && rest > 0 && a.np_.by_ops())
+            a.backend_.paint_ahead(a.np_rest_src_, kNpRestLayers,
+                                   (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]), rest);
+#endif
         return;
     }
     if (np_move(a.move_.kind()))
@@ -24695,13 +24727,31 @@ bool App::np_home_stale() const
 #endif
 }
 
+bool App::np_ops_owed() const
+{
+#ifdef FD_ROT
+    return false;
+#else
+    if (!np_.by_ops())
+        return false;
+    if (backend_.masters_owed(np_rest_src_))
+        return true;
+    for (uint16_t id : kNpRestLayers) {
+        PaintedExt e;
+        if (np_.np_extent(id, e) && !backend_.layer_whole(id, e.version))
+            return true;
+    }
+    return false;
+#endif
+}
+
 bool App::np_rest_lag() const
 {
     if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || over_ != Over::None || off_ || move_.live())
         return false;
     const GpuLayer& n = gpu_mv_[gl::Np - gl::MvB0];
     if (phase_ == Phase::Np)
-        return np_twin_owed_ ||
+        return np_ops_owed() || np_twin_owed_ ||
                (np_twin_on_ && ((np_twin_lyr_ && now_ >= np_lyr_at_) || n.stamp != np_twin_stamp() || n.rows < n.t.h ||
                                 !np_rows_owed_.empty() || !np_band_owed_.empty())) ||
                np_home_stale();

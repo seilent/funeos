@@ -2485,6 +2485,13 @@ Rect NowPlaying::ticks_rect() const
             std::max(bar.y1, base + fonts_.descent(ts.px) + 1)};
 }
 
+Rect NowPlaying::status_rect() const
+{
+    Rect p[kParts];
+    part_rects(p);
+    return p[kPartStatus];
+}
+
 std::string NowPlaying::text_key() const
 {
     const Shown& t = text_held_ ? held_ : shown_;
@@ -2674,7 +2681,7 @@ void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
         id++;
     quad(text, text_ver_[text_slot_], Rect{0, ar.y1, kPortraitW, kPortraitH});
     quad(kNpRest, rest_ver_, Rect{0, rt, kPortraitW, kPortraitH});
-    quad(kTailNpStatus, status_ver_, kScreen);
+    quad(kTailNpStatus, status_ver_, status_rect());
 }
 
 bool NowPlaying::np_layer(uint16_t id, LayerRef& r) const
@@ -2711,7 +2718,7 @@ bool NowPlaying::np_extent(uint16_t id, PaintedExt& e) const
         e.version = ticks_ver_;
         break;
     case kTailNpStatus:
-        e.r = kScreen;
+        e.r = status_rect();
         e.version = status_ver_;
         break;
     case kTailNpShade:

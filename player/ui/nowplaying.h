@@ -130,6 +130,7 @@ public:
     void step(int64_t now);
     bool at_rest(int64_t now) const;
     bool by_ops() const { return !variant_ && !lyrics_shown(); }
+    Rect status_rect() const;
     void ops(Frame& f, OpsMode m, uint16_t first) const;
     bool np_layer(uint16_t id, LayerRef& r) const;
     bool np_extent(uint16_t id, PaintedExt& e) const;
@@ -190,6 +191,8 @@ public:
         bd_deferred_ = false;
         dirty_ = true;
     }
+    bool backdrop_seen() const { return bd_seen_; }
+    void backdrop_unseen() { bd_seen_ = false; }
     void land_backdrop(int64_t now)
     {
         mix_flush(band_.now);

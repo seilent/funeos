@@ -66,6 +66,9 @@ enum GpuClass : int {
     kClsHudLines,
     kClsAdjStatic,
     kClsAdjLines,
+    kClsNpArt,
+    kClsNpText,
+    kClsNpGlow,
     kGpuClasses
 };
 
@@ -75,7 +78,7 @@ constexpr int kGpuGroupKey = gl::Keys + 3;
 constexpr int kGpuLastKey = kGpuGroupKey;
 constexpr int kGpuProbeBufs = 2;
 
-enum class GpuKind : uint8_t { Twin, Painted, Scratch, Group };
+enum class GpuKind : uint8_t { Twin, Painted, Scratch, Group, Master };
 
 struct GpuKeyDef {
     int cls = 0, bufs = 2;
@@ -88,6 +91,10 @@ constexpr GpuKeyDef gpu_key_def(int key)
 {
     if (key >= gl::Item0 && key < gl::Item0 + 2 * gl::kItems)
         return (key - gl::Item0) % 2 ? GpuKeyDef{kClsSub, 2} : GpuKeyDef{kClsItem, 1};
+    if (key >= gl::NpBd0 && key <= gl::NpBd5)
+        return {kClsScreen, 1, false, GpuKind::Master, (uint16_t)(kNpBd0 + (key - gl::NpBd0))};
+    if (key >= gl::NpArt0 && key <= gl::NpArt2)
+        return {kClsNpArt, 1, true, GpuKind::Master, (uint16_t)(kNpArt0 + (key - gl::NpArt0))};
     switch (key) {
     case gl::QpL0:
         return {kClsPanel, 2};
@@ -163,6 +170,18 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsPivot, 1, true, GpuKind::Scratch, kPivStripD};
     case gl::PivHeadArrive:
         return {kClsHead, 1, true, GpuKind::Scratch, kPivHeadArrive};
+    case gl::NpRest:
+        return {kClsScreen, 2, true, GpuKind::Painted, kNpRest};
+    case gl::NpText0:
+        return {kClsNpText, 1, true, GpuKind::Painted, kNpText0};
+    case gl::NpText1:
+        return {kClsNpText, 1, true, GpuKind::Painted, (uint16_t)(kNpText0 + 1)};
+    case gl::NpGlow:
+        return {kClsNpGlow, 1, true, GpuKind::Scratch, kNpGlow};
+    case gl::NpTime:
+        return {kClsNpTicks, 2, true, GpuKind::Painted, kTailNpTicks};
+    case gl::NpBar:
+        return {kClsNpStatus, 2, true, GpuKind::Painted, kTailNpStatus};
     }
     return {-1, 0, false};
 }
@@ -178,6 +197,14 @@ constexpr int gpu_painted_key(uint16_t layer)
 }
 
 constexpr uint32_t gpu_painted_id(int key, uint32_t gen) { return (uint32_t)key | gen << 16; }
+
+constexpr int gpu_master_key(uint16_t layer)
+{
+    for (int k = 1; layer && k <= kGpuLastKey; k++)
+        if (gpu_key_def(k).kind == GpuKind::Master && gpu_key_def(k).layer == layer)
+            return k;
+    return 0;
+}
 
 constexpr int gpu_group_key(uint16_t layer)
 {
@@ -216,9 +243,15 @@ constexpr int kGlFdBase = 5, kGlFdPerImage = 0;
 static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] == kGpuClasses, "a count per pool class");
 static_assert(gpu_counts_hold(), "every class holds the buffers of its resident keys");
 static_assert(gpu_painted_key(kTailToast) == gl::Toast && gpu_painted_key(kTailToastGlow) == gl::ToastGlow &&
-                  gpu_painted_key(kTailProbe) == kGpuTwinKey &&
+                  gpu_painted_key(kTailProbe) == kGpuTwinKey && gpu_painted_key(kNpRest) == gl::NpRest &&
+                  gpu_painted_key(kNpText0 + 1) == gl::NpText1 && gpu_painted_key(kTailNpTicks) == gl::NpTime &&
+                  gpu_painted_key(kTailNpStatus) == gl::NpBar && gpu_painted_key(kNpBd0) == 0 &&
                   gpu_painted_key(1) == 0,
               "the painted keys name their layers");
+static_assert(gpu_master_key(kNpBd0 + kNpBds - 1) == gl::NpBd5 && gpu_master_key(kNpArt0 + kNpArts - 1) == gl::NpArt2 &&
+                  gpu_master_key(kNpRest) == 0 && gl::NpBd5 - gl::NpBd0 + 1 == kNpBds &&
+                  gl::NpArt2 - gl::NpArt0 + 1 == kNpArts,
+              "the master keys name the now playing backdrop and art layers");
 static_assert(kGlFdBase + 2 + kGlFdPerImage * (3 + gpu_pool_bufs() + kGpuProbeBufs) <= (int)kGlNofile,
               "the helper's fds for the targets and the pool fit its NOFILE");
 static_assert(3 + gpu_pool_bufs() + kGpuProbeBufs + (int)kGlInFlight <= (int)kGlSockBurst,
@@ -322,6 +355,8 @@ public:
     bool pane_held(int key, uint32_t layer, uint32_t version) const { return held(key, layer, version); }
     bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
     void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget);
+    void masters_ahead(const FrameSources& src, int64_t& budget);
+    bool masters_owed(const FrameSources& src) const;
     int rows(int key, uint32_t layer, uint32_t version) const;
     bool bound(int key) const { return open_ && table_.bound(key); }
     int buf_key(uint32_t id) const;
@@ -406,6 +441,8 @@ public:
     void shot_evict(int key);
     void shot_frame() { frame_++; }
     bool painted_twin(int key, uint32_t& ram, uint32_t& want, Rect& left) const;
+    bool painted_fit(int key, int& w, int& h, int64_t& bytes) const;
+    bool painted_held(int key) const;
     uint32_t paint_calls(int key) const
     {
         return key > 0 && key < (int)paint_.size() ? paint_[(size_t)key].calls : 0;
@@ -460,6 +497,12 @@ private:
         uint32_t serial = 0, used = 0;
         int n = 0, buf[2] = {-1, -1};
     };
+    struct MasterRec {
+        GpuLayer l;
+        const void* px = nullptr;
+        uint32_t ver = 0;
+        bool known = false;
+    };
     struct PaintRec {
         PaintedExt e;
         bool known = false, have = false, dirty = false, said = false;
@@ -485,6 +528,9 @@ private:
     void paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     void paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     bool painted_source(int key, const Op& o, GlSrc& s) const;
+    bool master_source(int key, const Op& o, GlSrc& s) const;
+    void master_fit(int key, const LayerRef& r, uint32_t version);
+    void masters(const Frame& f, const FrameSources& src, int64_t& budget);
     bool group_source(const Frame& f, int i, int end, const FrameSources& fs, Rect area, GlGroup& g);
     void group_posted(uint32_t seq);
 
@@ -499,6 +545,7 @@ private:
     std::vector<int> pool_cls_, owner_;
     std::vector<KeyRec> recs_;
     std::vector<PaintRec> paint_;
+    std::vector<MasterRec> master_;
     std::vector<GroupRec> groups_;
     std::vector<std::vector<uint8_t>> ink_;
     int cut_ = kGlCutAll;

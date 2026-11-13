@@ -64,7 +64,22 @@ enum MoveKey : int {
     PivStripC,
     PivStripD,
     PivHeadArrive,
-    Keys = PivHeadArrive
+    NpRest,
+    NpText0,
+    NpText1,
+    NpGlow,
+    NpTime,
+    NpBar,
+    NpBd0,
+    NpBd1,
+    NpBd2,
+    NpBd3,
+    NpBd4,
+    NpBd5,
+    NpArt0,
+    NpArt1,
+    NpArt2,
+    Keys = NpArt2
 };
 
 constexpr int kScreenSlotW = board::kScreenW + 2, kScreenSlotH = board::kScreenH + 2;

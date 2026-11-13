@@ -82,6 +82,7 @@ void GlBackend::attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>&
     evict_ = evict;
     recs_.assign((size_t)kGpuLastKey + 1, KeyRec{});
     paint_.assign((size_t)kGpuLastKey + 1, PaintRec{});
+    master_.assign((size_t)kGpuLastKey + 1, MasterRec{});
     groups_.clear();
     groups_.resize((size_t)kGpuLastKey + 1);
     scratch_.assign((size_t)kGpuClasses, Layer(0, 0));
@@ -235,6 +236,8 @@ void GlBackend::evict(int key)
         g.cur = -1;
         g.whole[0] = g.whole[1] = false;
     }
+    if (key < (int)master_.size())
+        master_[(size_t)key].known = false;
     if (twins_)
         twins_->evicted((uint16_t)key);
 }
@@ -402,6 +405,26 @@ bool GlBackend::painted_twin(int key, uint32_t& ram, uint32_t& want, Rect& left)
     return r.have;
 }
 
+bool GlBackend::painted_held(int key) const
+{
+    if (key <= 0 || key >= (int)paint_.size() || !paint_[(size_t)key].have)
+        return false;
+    const PaintRec& r = paint_[(size_t)key];
+    return held(key, gpu_painted_id(key, r.e.gen), r.ram);
+}
+
+bool GlBackend::painted_fit(int key, int& w, int& h, int64_t& bytes) const
+{
+    if (key <= 0 || key >= (int)paint_.size() || !paint_[(size_t)key].have)
+        return false;
+    const PaintRec& r = paint_[(size_t)key];
+    GpuSlotSize slot = shape(key);
+    w = r.t.w;
+    h = r.t.h;
+    bytes = (int64_t)(r.px.buf.pix.size() * sizeof r.px.buf.pix[0] + r.px.mask.size());
+    return r.t.w <= slot.w && r.t.h <= slot.h;
+}
+
 bool GlBackend::buf(uint32_t id, uint32_t& layer, uint32_t& version) const
 {
     return open_ && table_.buf(id, layer, version);
@@ -514,8 +537,8 @@ void GlBackend::group_posted(uint32_t seq)
 
 bool GlBackend::Src::source(const Op& o, GlSrc& s) const
 {
-    int pk = painted_key(o.layer);
-    if (pk ? !gl->painted_source(pk, o, s) : !twins->source(o, s))
+    int pk = painted_key(o.layer), mk = pk ? 0 : gpu_master_key(o.layer);
+    if (mk ? !gl->master_source(mk, o, s) : pk ? !gl->painted_source(pk, o, s) : !twins->source(o, s))
         return false;
     int key = (int)(s.slot & ~kGpuBandSrc);
     if (int fold = gpu_fold_rows(gl->shape(key))) {
@@ -731,6 +754,79 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
     return true;
 }
 
+bool GlBackend::master_source(int key, const Op& o, GlSrc& s) const
+{
+    if (key >= (int)master_.size())
+        return false;
+    const MasterRec& m = master_[(size_t)key];
+    if (!m.known || !m.l.painted || m.l.over || m.ver != o.version)
+        return false;
+    const GpuLayer& l = m.l;
+    s = GlSrc{(uint32_t)key, 0, 0, l.t.w, l.t.h, (double)(l.t.x0 + l.ox), (double)(l.t.y0 + l.oy), 1, GlFmt::Opaque};
+    s.hold = !held(key, gpu_key((uint16_t)key, l), l.ver);
+    return true;
+}
+
+void GlBackend::master_fit(int key, const LayerRef& r, uint32_t version)
+{
+    MasterRec& m = master_[(size_t)key];
+    m.l.v = mip_view(r.s, r.mask, r.s.rect(), tok::color_bg);
+    m.l.t = gl_pan_geom(m.l.v);
+    m.l.ox = r.ox;
+    m.l.oy = r.oy;
+    m.l.opaque = true;
+    fit(m.l, key);
+    m.px = r.s.px;
+    m.ver = version;
+    m.known = true;
+}
+
+void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget)
+{
+    if (!open_ || master_.empty())
+        return;
+    int done[kGpuLastKey + 1];
+    int n = 0;
+    for (int i = 0; i < f.n; i++) {
+        const Op& o = f.ops[i];
+        int key = o.kind == OpKind::Quad ? gpu_master_key(o.layer) : 0;
+        if (!key || std::find(done, done + n, key) != done + n)
+            continue;
+        done[n++] = key;
+        LayerRef r;
+        if (!src.layer(o.layer, r) || !r.s.px)
+            continue;
+        MasterRec& m = master_[(size_t)key];
+        if (!m.known || m.px != r.s.px || m.ver != o.version)
+            master_fit(key, r, o.version);
+        if (budget > 0)
+            upload(key, m.l, budget);
+    }
+}
+
+void GlBackend::masters_ahead(const FrameSources& src, int64_t& budget)
+{
+    for (int key = 1; key < (int)master_.size() && budget > 0; key++) {
+        MasterRec& m = master_[(size_t)key];
+        if (!m.known || !m.l.painted || m.l.rows >= m.l.t.h)
+            continue;
+        LayerRef r;
+        if (src.layer(gpu_key_def(key).layer, r) && r.s.px == m.px)
+            upload(key, m.l, budget);
+    }
+}
+
+bool GlBackend::masters_owed(const FrameSources& src) const
+{
+    for (int key = 1; key < (int)master_.size(); key++) {
+        const MasterRec& m = master_[(size_t)key];
+        LayerRef r;
+        if (m.known && m.l.painted && m.l.rows < m.l.t.h && src.layer(gpu_key_def(key).layer, r) && r.s.px == m.px)
+            return true;
+    }
+    return false;
+}
+
 void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left)
 {
     const PaintedExt& e = r.e;
@@ -860,6 +956,8 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
                                Rect{r.v.r.x0 - 1, r.v.r.y0 - 1 + sr.y0, r.v.r.x1 + 1, r.v.r.y0 - 1 + sr.y0 + sr.n},
                                wr.px, wr.n, wr.stride, wr.fold);
     wrote(key, {0, sr.y0, r.t.w, sr.y0 + sr.n}, sr.done, up, &sr.paid);
+    if (layer == kNpText0 || layer == kNpText0 + 1)
+        ink_scan(key, r.v, {}, id, r.ram);
     budget -= std::max(up, urow);
 }
 
@@ -926,6 +1024,8 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
     auto add = [&](const Op& o) {
         int k = o.kind == OpKind::Group ? gpu_group_key(o.layer) : painted_key(o.layer);
         if (!k && o.kind != OpKind::Group)
+            k = gpu_master_key(o.layer);
+        if (!k && o.kind != OpKind::Group)
             k = twins_->op_key(o);
         if (k > 0 && std::find(cur_.begin(), cur_.end(), k) == cur_.end())
             cur_.push_back((uint16_t)k);
@@ -982,6 +1082,7 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     ups_.glow_bound = table_.bound(gl::Glow0);
     paint(f, src, warm, nw, budget);
     ups_.paint = ups_.budget - budget;
+    masters(f, src, budget);
     uint64_t sent = table_.upload();
     uint32_t misses = paths_.warmmiss, skips = table_.skips();
     for (int pass = 0; pass < 2 && budget > 0; pass++)

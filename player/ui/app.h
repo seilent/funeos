@@ -2752,6 +2752,7 @@ private:
     void np_twin_step(int64_t now, Rect drawn);
     bool np_twin_upload(Presenter& p);
     bool np_rest_lag() const;
+    bool np_ops_owed() const;
     bool np_home_stale() const;
     bool np_home_ready() const;
     bool np_down() const;
@@ -3685,6 +3686,7 @@ private:
         bool leave_owed = false, arrive_ok = false, arrive_owed = false, arrive_on = false, taken = false;
         bool swapped = false, held = false, whole = false, glyphs = false, pressed = false, word_drawn = false, start_drawn = false, leave_gradient = false, arrive_gradient = false;
         int64_t swapped_at = -1, shown = -1, t0 = 0;
+        int np_afters = 0;
         std::string word, zoom, leave_word;
         TextStyle word_st, zoom_st, leave_word_st;
         bool morph = false, leave_sprite = false, arrive_sprite = false;

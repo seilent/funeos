@@ -2402,14 +2402,23 @@ alb_collapse() {
 }
 
 alb_back() {
-    alb_down 360 400
-    alb_to 360 478 4
+    bl=$2
+    [ "$bl" -gt 115 ] && bl=115
+    by=$(((252 - bl) * 3 + 60))
+    alb_down 360 "$by"
+    alb_to 360 $((by + 78)) 4
     ns=$(($2 / 2))
     [ $ns -lt 1 ] && ns=1
-    alb_to 360 $((478 + $2 * 3)) "$ns"
+    alb_to 360 $((by + 78 + $2 * 3)) "$ns"
     shot "alb-$1" album none - on 600
     alb_keep "$1"
     alb_up
+}
+
+alb_rel() {
+    dq=$um
+    upms
+    echo "$1 asked +$((dq - pa)) written +$((um - pa)) ms from the down" >> "$R/album/times"
 }
 
 alb_press() {
@@ -2419,14 +2428,19 @@ alb_press() {
     upms
     pa=$um
     alb_dump "$1-down"
-    upms
-    [ $((pa + 33 - um)) -gt 0 ] && nap "$((pa + 33 - um))"
+    alb_rel "$1-down"
+    nap 33
     alb_dump "$1-tick2"
+    alb_rel "$1-tick2"
+    nap 33
+    alb_dump "$1-tick4"
+    alb_rel "$1-tick4"
     upms
     [ $((pa + 300 - um)) -gt 0 ] && nap "$((pa + 300 - um))"
     printf "$GU" >&3
     tdown=0
     alb_dump "$1-up"
+    alb_rel "$1-up"
     echo "$1 down $pa" >> "$R/album/times"
     nap "$((${WALK_SETTLE_MS:-2000}))"
     stnow
@@ -2559,15 +2573,20 @@ alb_range() {
     fi
     say "WALK_ALBUM range: probe-230 differs from probe-215, the album scrolls past 215 u"
     nap 1000
-    alb_down 360 400
-    alb_to 360 478 4
-    alb_to 360 1198 120
-    nap 300
-    alb_up
-    nap 1000
-    shot alb-probe-rest album
-    alb_keep probe-rest
-    alb_cmp probe-rest alb-open
+    alb_back probe-back 230
+    nap 1500
+    rr=1
+    while :; do
+        alb_dump probe-rest
+        cmp -s "$R/album/probe-rest.fb" "$R/album/alb-open.fb" && break
+        if [ $rr -ge 5 ]; then
+            say "WALK_STOP album: probe-rest still differs from alb-open 5 s after the drag back, the page is not at rest"
+            exit 4
+        fi
+        rr=$((rr + 1))
+        nap 1000
+    done
+    say "WALK_ALBUM probe-rest equals alb-open, the page is back at rest"
     return 0
 }
 
@@ -2585,6 +2604,10 @@ album_route() {
     alb_find
     say "WALK_ALBUM pick: letter $AL row $AS, rerun with WALK_ALBLETTER=$AL WALK_ALBSKIP=$AS"
     alb_collapse c 0 12 32 63 89 115 146 177 215
+    if cmp -s "$R/album/c-146.fb" "$R/album/c-215.fb"; then
+        say "WALK_NOTE album-too-short: c-146 equals c-215, the collapse leg reached the end before 215 u"
+        exit 4
+    fi
     alb_back c-back 215
     swipe 360 1100 360 300 8 14
     shot alb-fling album

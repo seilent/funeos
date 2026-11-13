@@ -234,6 +234,15 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why)
     return Early::Rearm;
 }
 
+const char* rec_entry(const uint8_t* sector)
+{
+    UpdRecord r;
+    RecRead rd = rec_decode(sector, r);
+    if (rd == RecRead::Unknown)
+        return "unknown";
+    return rd == RecRead::Mine && r.kind == RecKind::Reflash ? "reflash" : "owner";
+}
+
 namespace {
 
 const char* kStageNames[] = {"none", "system", "dtbo", "vbmeta", "boot", "reset"};

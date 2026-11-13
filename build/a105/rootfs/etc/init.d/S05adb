@@ -22,12 +22,33 @@ bind() {
         sleep 0.1
         i=$((i + 1))
     done
+    [ -e "$g/configs/c.1/ffs.adb" ] || return 0
     [ -z "$(cat "$g/UDC")" ] || return 0
     u=$(ls "$r/sys/class/udc" 2> /dev/null | head -n 1)
     [ -n "$u" ] && echo "$u" > "$g/UDC"
 }
 
+halt() {
+    local i=0
+    killall adbd
+    while [ -n "$(pidof adbd)" ] && [ $i -lt 10 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    [ -n "$(pidof adbd)" ] || return 0
+    killall -9 adbd
+    i=0
+    while [ -n "$(pidof adbd)" ] && [ $i -lt 10 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+}
+
+mounted() { grep -q " $ffs functionfs " "$r/proc/mounts"; }
+
 gadget() {
+    grep -q " $c configfs " "$r/proc/mounts" || "$r/bin/mount" -t configfs none "$c"
+    [ -d "$g" ] && return 0
     mkdir "$g" || return 1
     echo 0x18d1 > "$g/idVendor"
     echo 0xd002 > "$g/idProduct"
@@ -37,30 +58,55 @@ gadget() {
     echo fune > "$g/strings/0x409/manufacturer"
     echo 'fune a105' > "$g/strings/0x409/product"
     serial > "$g/strings/0x409/serialnumber"
-    mkdir -p "$g/configs/c.1/strings/0x409" "$g/functions/ffs.adb"
+    mkdir -p "$g/configs/c.1/strings/0x409"
     echo 500 > "$g/configs/c.1/MaxPower"
     echo adb > "$g/configs/c.1/strings/0x409/configuration"
     echo 1 > "$g/os_desc/use"
     echo 0xcd > "$g/os_desc/b_vendor_code"
     echo MSFT100 > "$g/os_desc/qw_sign"
     ln -s "$g/configs/c.1" "$g/os_desc/c.1"
-    ln -s "$g/functions/ffs.adb" "$g/configs/c.1/ffs.adb"
 }
 
-start() {
-    grep -q " $c configfs " "$r/proc/mounts" || "$r/bin/mount" -t configfs none "$c"
-    [ -d "$g" ] || gadget || return 1
+on() {
+    gadget || return 1
+    [ -d "$g/functions/ffs.adb" ] || mkdir "$g/functions/ffs.adb" || return 1
+    if [ -z "$(cat "$g/UDC")" ] && [ ! -e "$g/configs/c.1/ffs.adb" ]; then
+        ln -s "$g/functions/ffs.adb" "$g/configs/c.1/ffs.adb" 2> /dev/null || [ -e "$g/configs/c.1/ffs.adb" ] || return 1
+    fi
     if [ ! -e "$ffs/ep0" ]; then
         mkdir -p "$ffs"
         "$r/bin/mount" -t functionfs adb "$ffs" || return 1
     fi
-    [ -n "$(pidof adbd)" ] || ( setsid "$r/usr/bin/adbd" < /dev/null > /dev/null 2>&1 & )
-    ( bind < /dev/null > /dev/null 2>&1 & )
+    echo -1000 2> /dev/null > "$r/proc/self/oom_score_adj"
+    [ -n "$(pidof adbd)" ] || ( setsid "$r/usr/bin/adbd" < /dev/null > /dev/null 2>&1 3<&- & )
+    ( bind < /dev/null > /dev/null 2>&1 3<&- & )
+}
+
+start() {
+    if [ "$(cat "$r/etc/funeos/testkey")" = 1 ]; then
+        on
+    else
+        gadget
+    fi
+}
+
+off() {
+    halt
+    if [ -e "$g/configs/c.1/ffs.adb" ]; then
+        echo > "$g/UDC"
+        rm -f "$g/configs/c.1/ffs.adb"
+    fi
+    mounted && "$r/bin/umount" "$ffs"
+    if mounted; then
+        echo "S05adb: adb function kept"
+        return 1
+    fi
+    [ ! -d "$g/functions/ffs.adb" ] || rmdir "$g/functions/ffs.adb"
 }
 
 stop() {
     [ -d "$g" ] || return 0
-    killall adbd
+    halt
     echo > "$g/UDC"
     "$r/bin/umount" "$ffs"
     rm -f "$g/os_desc/c.1" "$g/configs/c.1/ffs.adb"
@@ -69,6 +115,12 @@ stop() {
 
 case "$1" in
     start) start 2> /dev/null ;;
+    gadget) gadget 2> /dev/null ;;
+    on) on 2> /dev/null ;;
+    off)
+        off 2> /dev/null
+        exit $?
+        ;;
     bind) bind 2> /dev/null ;;
     stop) stop 2> /dev/null ;;
 esac

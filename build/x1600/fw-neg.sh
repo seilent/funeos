@@ -262,7 +262,7 @@ stockcopy() {
 }
 
 builtcases() {
-    local b=$1 c x
+    local b=$1 c x m
     if [[ $b == v1 ]]; then
         d=$work/v1 u=$d
         kernel=${FUNEOS_V1_KERNEL:-${FUNEOS_KERNEL_OUT:-$tree-kernel-out}}
@@ -320,6 +320,16 @@ builtcases() {
         echo 7 > "$nd/gen/etc/funeos/seq" && echo "./usr/bin/funeos-con f 775 build" >> "$nd/$b.overlay" &&
         squash "$c" stage rootfs.new && mkiso "$c" "$x" "$c/rootfs.new" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
     run "$b release image with funeos-con" "fw-$b: release image (seq 7) packs usr/bin/funeos-con" "${nargs[@]}" verify
+    sudo -n rm -rf "${c:?}"
+
+    c=$k/$b-marker
+    place "$b" "$c" || missing "$c not placed"
+    m=$(sudo -n cat "$d/stage/etc/funeos/testkey")
+    [[ $m == 0 || $m == 1 ]] || missing "no etc/funeos/testkey in $d/stage"
+    sudo -n cp -a "$d/stage" "$c/stage" && echo $((1 - m)) | sudo -n tee "$c/stage/etc/funeos/testkey" > /dev/null &&
+        echo $((1 - m)) > "$nd/gen/etc/funeos/testkey" &&
+        squash "$c" stage rootfs.new && mkiso "$c" "$x" "$c/rootfs.new" "$u/iso" "$c/w/out/$b.upt" || missing "$c image not made"
+    run "$b flipped testkey marker" "svcpack: marker: etc/funeos/testkey $((1 - m)), want $m" "${nargs[@]}" verify
     sudo -n rm -rf "${c:?}"
 
     c=$k/$b-setgid

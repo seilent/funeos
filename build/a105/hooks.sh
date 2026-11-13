@@ -59,6 +59,8 @@ hook_kernel() {
             add 755 "$repo/build/a105/rootfs/sbin/usb_adb_enable.sh" sbin/usb_adb_enable.sh a105
             add 755 "$repo/build/a105/rootfs/etc/init.d/S05adb" etc/init.d/S05adb a105
             add 644 "$o/seq" etc/funeos/seq player
+            testkey_mark "$o" > "$dir/testkey"
+            add 644 "$dir/testkey" etc/funeos/testkey player
             for f in "${fonts[@]}"; do
                 add 644 "$f" "usr/share/funeos/fonts/${f##*/}" player
             done
@@ -185,9 +187,13 @@ EOF
             sed 's/^/fw-a105:   /' "$out/md5.txt"
             ;;
         rdcheck)
-            python3 - "$1" "$2" "$epoch" "$3" "$adbd/licenses" <<'EOF' || die "${1##*/}: recovery ramdisk check failed"
+            local mk sq
+            mk=$(testkey_mark "$o")
+            sq=$(cat "$o/seq")
+            python3 - "$1" "$2" "$epoch" "$3" "$adbd/licenses" "$mk" "$sq" <<'EOF' || die "${1##*/}: recovery ramdisk check failed"
 import gzip, os, struct, sys
 img, manifest, epoch, conf, adbd_lic = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
+mark_want, seq = sys.argv[6], int(sys.argv[7] or "-1")
 d = open(img, "rb").read()
 ksz, rsz, page = struct.unpack_from("<I", d, 8)[0], struct.unpack_from("<I", d, 16)[0], struct.unpack_from("<I", d, 36)[0]
 at = page + -(-ksz // page) * page
@@ -242,6 +248,10 @@ assert want.get("usr/bin/funeos", ("",))[0] == "f" and want.get("usr/bin/funeos-
 assert want.get("etc/funeos/seq", ("",))[0] == "f" and got["etc/funeos/seq"][1].strip().isdigit(), "no etc/funeos/seq"
 assert want.get("usr/bin/adbd", ("",))[0] == "f" and want.get("etc/init.d/S05adb", ("",))[0] == "f", "no adbd or S05adb"
 assert want.get("sbin/usb_adb_enable.sh", ("",))[0] == "f", "no usb_adb_enable.sh"
+assert want.get("etc/funeos/testkey", ("",))[0] == "f" and got["etc/funeos/testkey"][1] in (b"0\n", b"1\n"), "no etc/funeos/testkey"
+assert got["etc/funeos/testkey"][1] == (mark_want + "\n").encode(), f"ramdisk marker {got['etc/funeos/testkey'][1].strip().decode()}, the player out wants {mark_want or 'nothing'}"
+assert seq >= 0 and (seq == 0 or mark_want == "0"), f"ramdisk marker {mark_want} on a release pack (seq {seq})"
+assert b"\nadb_up < /dev/null" in got["init"][1], "init does not start adb through adb_up"
 lic = [f for f in sorted(os.listdir(adbd_lic)) if f.endswith(".txt")]
 assert lic and all(want.get("usr/share/doc/funeos/licenses/" + f, ("",))[0] == "f" for f in lic), "no adbd license texts"
 assert got["etc/funeos/ab.conf"][1].decode().split() == conf.split(","), f"ab.conf is not {conf}"

@@ -25,6 +25,16 @@ asked() {
     down "$2"
 }
 
+adb_up() {
+    case $aw in
+        1 | owner) "$r/etc/init.d/S05adb" on ;;
+        *)
+            say "recovery adb off, $aw"
+            "$r/etc/init.d/S05adb" gadget
+            ;;
+    esac
+}
+
 child=
 trap 'asked reboot reboot' TERM
 trap 'asked "halt, power off" poweroff' USR1
@@ -38,10 +48,15 @@ mkdir -p "$r/dev/pts"
 "$r/bin/mount" -t devpts devpts "$r/dev/pts" || say "devpts not mounted"
 mkdir -p -m 755 "$t"
 [ -w "$r/sys/class/vtconsole/vtcon1/bind" ] && echo 0 > "$r/sys/class/vtconsole/vtcon1/bind"
-"$r/etc/init.d/S05adb" start < /dev/null > /dev/null 2>&1 &
+aw=1
+if [ "$(cat "$r/etc/funeos/testkey" 2> /dev/null)" != 1 ]; then
+    aw=$("$r/usr/bin/funeos-abrefill" entry 2> /dev/null)
+    case $aw in owner | reflash) ;; *) aw=unknown ;; esac
+fi
+adb_up < /dev/null > /dev/null 2>&1 &
 i=0
 while [ $i -lt 3 ]; do
-    [ $i -gt 0 ] && "$r/etc/init.d/S05adb" start < /dev/null > /dev/null 2>&1 &
+    [ $i -gt 0 ] && adb_up < /dev/null > /dev/null 2>&1 &
     rm -f "$t/funeos.reboot" "$t/funeos.poweroff" "$t/funeos.writing"
     FUNEOS_RUN_DIR=$t "$r/usr/bin/funeos" --recovery < /dev/null >> "$t/funeos.log" 2>&1 &
     child=$!

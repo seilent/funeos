@@ -1,7 +1,8 @@
 #!/bin/sh
 
 r=${FUNEOS_ROOT:-}
-g=$r/sys/kernel/config/usb_gadget/adb_demo
+c=$r/sys/kernel/config
+g=$c/usb_gadget/adb_demo
 ffs=$r/dev/usb-ffs
 
 serial() {
@@ -11,51 +12,93 @@ serial() {
     echo "fune_${b:-dev}_${id:-dev}"
 }
 
-adb_start() {
-    mount -t configfs none "$r/sys/kernel/config"
-    mkdir "$g"
-    cd "$g" || return 1
-    echo 0x18d1 > idVendor
-    echo 0xd002 > idProduct
-    echo 0x200 > bcdUSB
-    echo 0x100 > bcdDevice
-    mkdir strings/0x409
-    echo fune > strings/0x409/manufacturer
+running() { [ -n "$(pidof adbserver.sh adbd)" ]; }
+
+mounted() { grep -q " $ffs/adb functionfs " "$r/proc/mounts" 2> /dev/null; }
+
+halt() {
+    local i=0
+    killall adbserver.sh 2> /dev/null
+    killall adbd 2> /dev/null
+    while running && [ $i -lt 10 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    running || return 0
+    killall -9 adbserver.sh adbd 2> /dev/null
+    i=0
+    while running && [ $i -lt 10 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+}
+
+gadget() {
+    [ -d "$c/usb_gadget" ] || mount -t configfs none "$c" || return 1
+    [ -d "$g/configs/c.1" ] && return 0
+    [ -d "$g" ] || mkdir "$g" || return 1
+    echo 0x18d1 > "$g/idVendor"
+    echo 0xd002 > "$g/idProduct"
+    echo 0x200 > "$g/bcdUSB"
+    echo 0x100 > "$g/bcdDevice"
+    mkdir -p "$g/strings/0x409"
+    echo fune > "$g/strings/0x409/manufacturer"
     case $(cat "$r/etc/funeos/board" 2>/dev/null) in
         r1) echo "fune r1" ;;
         *) echo "fune v1" ;;
-    esac > strings/0x409/product
-    mkdir configs/c.1
-    echo 120 > configs/c.1/MaxPower
-    mkdir configs/c.1/strings/0x409
-    echo adb > configs/c.1/strings/0x409/configuration
-    killall adbd
-    mkdir functions/ffs.adb
-    ln -s functions/ffs.adb configs/c.1
+    esac > "$g/strings/0x409/product"
+    echo -n "$(serial)" > "$g/strings/0x409/serialnumber"
+    mkdir -p "$g/configs/c.1/strings/0x409"
+    echo 120 > "$g/configs/c.1/MaxPower"
+    echo adb > "$g/configs/c.1/strings/0x409/configuration"
+}
+
+on() {
+    gadget || return 1
+    [ -d "$g/functions/ffs.adb" ] || mkdir "$g/functions/ffs.adb" || return 1
     mkdir -p "$ffs/adb"
-    echo -n "$(serial)" > strings/0x409/serialnumber
+    if [ -z "$(cat "$g/UDC" 2> /dev/null)" ] && [ ! -e "$g/configs/c.1/ffs.adb" ]; then
+        ln -s "$g/functions/ffs.adb" "$g/configs/c.1/ffs.adb" 2> /dev/null || [ -e "$g/configs/c.1/ffs.adb" ] || return 1
+    fi
+    [ -n "$(pidof adbserver.sh)" ] && return 0
+    killall adbd 2> /dev/null
+    echo -1000 2> /dev/null > "$r/proc/self/oom_score_adj"
     echo "Starting adb ..."
     if [ ! -f "$r/sbin/adbserver.sh" ]; then
-        "$r/usr/bin/adbd" &
+        "$r/usr/bin/adbd" < /dev/null > /dev/null 2>&1 3<&- &
     else
-        "$r/sbin/adbserver.sh" 440 &
+        "$r/sbin/adbserver.sh" 440 < /dev/null > /dev/null 2>&1 3<&- &
     fi
+}
+
+off() {
+    halt
+    if [ -L "$g/configs/c.1/ffs.adb" ]; then
+        echo 2> /dev/null > "$g/UDC"
+        rm -f "$g/configs/c.1/ffs.adb"
+    fi
+    mounted && umount "$ffs/adb"
+    if mounted; then
+        echo "S440adb: adb function kept"
+        return 1
+    fi
+    [ -d "$g/functions/ffs.adb" ] && rmdir "$g/functions/ffs.adb"
+    return 0
 }
 
 adb_stop() {
     cd "$g" || return 1
     echo none > UDC
-    killall adbserver.sh
-    killall adbd
+    halt
     rm configs/c.1/ffs.adb
-    rmdir functions/ffs.adb
+    mounted && umount "$ffs/adb"
+    mounted || rmdir functions/ffs.adb
     rmdir configs/c.1/strings/0x409
     rmdir configs/c.1
     rmdir strings/0x409
     cd /
     rmdir "$g"
-    umount "$r/sys/kernel/config"
-    umount "$ffs/adb"
+    umount "$c"
     rmdir "$ffs/adb"
     rmdir "$ffs"
 }
@@ -66,15 +109,20 @@ case "$1" in
             echo "Usage: $0 start"
             exit 1
         fi
-        if [ -f "$r/usr/data/disableadb" ]; then
-            echo "Not start adb"
-            exit 1
-        fi
-        if [ -d "$r/sys/kernel/config/usb_gadget" ]; then
+        if [ -d "$c/usb_gadget" ]; then
             echo "Usage: usb configfs already mounted"
             exit 1
         fi
-        adb_start
+        on
+        ;;
+    gadget)
+        gadget
+        ;;
+    on)
+        on
+        ;;
+    off)
+        off
         ;;
     stop)
         if [ "$#" != 1 ]; then
@@ -88,7 +136,7 @@ case "$1" in
         adb_stop
         ;;
     *)
-        echo "Usage: $0 {start|stop}"
+        echo "Usage: $0 {start|stop|gadget|on|off}"
         exit 1
         ;;
 esac

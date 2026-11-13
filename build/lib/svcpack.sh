@@ -53,6 +53,20 @@ testbuild() {
     ((t))
 }
 
+marker() {
+    local board=$1 out=$2 kind=$4 m f t s want=0
+    m=$(cat "$3/etc/funeos/testkey" 2> /dev/null) || die "marker: no etc/funeos/testkey in the image"
+    f=$(cat "$out/fwtest" 2> /dev/null) || die "marker: no $out/fwtest, run BOARD=$board player/build.sh $arch"
+    t=$(< "$out/testkey")
+    s=$(< "$out/seq")
+    [[ $f == 0 || ($f == 1 && $board == a105 && $s == 0 && $t == 0) ]] ||
+        die "marker: fwtest $f on board $board, seq $s, testkey $t; fwtest is 1 only on an a105 seq 0 build without the test key"
+    [[ $kind == test || $f == 1 ]] && want=1
+    [[ $m == "$want" ]] || die "marker: etc/funeos/testkey $m, want $want ($kind key image, fwtest $f)"
+    [[ $s == 0 || $m == 0 ]] || die "marker: etc/funeos/testkey $m on a release pack (seq $s)"
+    echo "svcpack: marker etc/funeos/testkey $m ($kind key image, fwtest $f)"
+}
+
 field() { awk -v k="$1" '$1 == k {$1 = ""; print substr($0, 2)}' <<< "$2"; }
 
 for_board() { [[ " $(field boards "$1") " == *" $2 "* ]]; }
@@ -106,6 +120,7 @@ verify() {
     if testbuild "$out" "$root/usr/bin/funeos"; then
         kind=test
     fi
+    marker "$board" "$out" "$root" "$kind"
     got=$("$tool" check "$root" "$board" "$kind" "$owner") || rc=$?
     ((rc <= 1)) || die "$tool check $root $board failed, rc $rc"
     while read -r id st size flag mach; do

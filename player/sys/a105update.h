@@ -84,6 +84,7 @@ bool part_sha(const std::string& dev, uint64_t n, uint8_t* sha, const std::funct
 bool rec_stale(const UpdRecord& r, const uint8_t* boot_sha);
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file);
 Early upd_early(const UpdEnv& env, std::string& word, std::string& why);
+const char* rec_entry(const uint8_t* sector);
 UpdEnd upd_run(const UpdEnv& env, const UpdHooks& h);
 bool upd_mount_data(const UpdEnv& env, const std::string& at, const std::function<void()>& feed);
 bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::function<void()>& feed,

@@ -31,7 +31,8 @@ OWN = {
     "a105": {
         "machine": 183, "class": 2, "arch": "aarch64", "roots": A105_ROOTS, "runtime": A105_RUNTIME,
         "markers": A105_MARKERS, "outside": A105_RUNTIME, "init": ("init", ["init"]), "flags": (),
-        "files": ["etc/inittab", "etc/funeos/board", "etc/funeos/ab.conf", "etc/passwd", "etc/group", "etc/shadow"],
+        "files": ["etc/inittab", "etc/funeos/board", "etc/funeos/ab.conf", "etc/funeos/testkey", "etc/passwd", "etc/group",
+                  "etc/shadow"],
         "links": {}, "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "vendor", "mnt/sd_0", "root"],
     },
 }

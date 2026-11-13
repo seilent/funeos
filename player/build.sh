@@ -361,6 +361,7 @@ deps() {
     python3 "$here/svc/svcmin.py" "$repo/build/sign/svc-min.txt" "$out/sig/svcmin.inc"
     echo "$seq" > "$out/seq"
     echo "$testkey" > "$out/testkey"
+    echo "$fwtest" > "$out/fwtest"
     echo "$con" > "$out/con"
     if ((net)); then
         fetch "$mpl_url" "$cache/MPL-2.0.txt" "$mpl_sha"

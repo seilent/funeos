@@ -18,7 +18,7 @@ volatile sig_atomic_t g_stop = 0;
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-abrefill [--misc DEV] [show|reset|unbootable|recovery|bootloader|clear|result|early]\n"
+    fprintf(stderr, "usage: funeos-abrefill [--misc DEV] [show|reset|unbootable|recovery|bootloader|clear|result|early|entry]\n"
                     "       funeos-abrefill [--misc DEV] arm update|reflash FILE\n"
                     "       funeos-abrefill md5 NAME [BYTES] | md5 disk OFFSET BYTES\n"
                     "       funeos-abrefill dump NAME MD5FILE | dump disk OFFSET BYTES MD5FILE\n"
@@ -165,12 +165,20 @@ int main(int argc, char** argv)
     if (op == "arm" ? !update || i + 2 != argc : i != argc)
         return usage();
     if (op != "refill" && op != "show" && op != "reset" && op != "unbootable" && op != "recovery" &&
-        op != "bootloader" && op != "clear" && op != "result" && !(update && (op == "arm" || op == "early")))
+        op != "bootloader" && op != "clear" && op != "result" && !(update && (op == "arm" || op == "early" || op == "entry")))
         return usage();
     fd::AbConfig cfg;
     bool have_cfg = fd::ab_config(fd::read_text(fd::kAbConfig), fd::read_text("/proc/cmdline"), cfg);
     if (misc.empty())
         misc = fd::misc_device();
+    if constexpr (fd::board::kUpdateKind == fd::board::UpdateKind::A105Ab) {
+        if (op == "entry") {
+            uint8_t sector[fd::kMiscSector];
+            bool ok = !misc.empty() && fd::sector_read(misc, sector) == fd::AbError::Ok;
+            printf("%s\n", ok ? fd::rec_entry(sector) : "unknown");
+            return 0;
+        }
+    }
     if (misc.empty()) {
         fprintf(stderr, "funeos-abrefill: no single misc partition on mmcblk2\n");
         return 1;

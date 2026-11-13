@@ -89,6 +89,7 @@ ls "$r"/etc/init.d/S[0-9]* > /dev/null'
     printf 'root:x:0:\nmtp:x:%s:\n' "$id" > "$r/etc/group"
     printf 'root:*:0:0:99999:7:::\nmtp:*:0:0:99999:7:::\n' > "$r/etc/shadow"
     echo other=stock > "$r/etc/funeos/ab.conf"
+    echo 0 > "$r/etc/funeos/testkey"
     mkdir -p "$r"/{dev,proc,sys,tmp,run,data,vendor,mnt/sd_0,root}
 }
 

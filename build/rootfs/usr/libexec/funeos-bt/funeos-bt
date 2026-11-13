@@ -311,11 +311,13 @@ public_addr() {
         mgmt info
         if grep -qi "addr $a " "$run/btmgmt.out"; then
             say "public address $a"
+            mgmt power off
             return 0
         fi
         sleep 0.5
     done
     say "public address $a not applied, last: $(tail -n 1 "$run/btmgmt.out" 2> /dev/null)"
+    mgmt power off
 }
 
 chip_a105() {

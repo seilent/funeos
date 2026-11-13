@@ -9043,7 +9043,7 @@ int main(int argc, char** argv)
     Fonts fonts;
     if (!fonts.open(font_dir, {fall + "/default.otf", fall + "/Korean.ttf"}, rtl_faces(font_dir)))
         return 1;
-    fonts.set_text_runs(env("FUNEOS_TEXT_RUNS", "0") == "1");
+    fonts.set_text_runs(env("FUNEOS_TEXT_RUNS", "1") == "1");
     int64_t at_fonts = clock_ms(CLOCK_BOOTTIME);
 
 #ifdef FD_BOARD_A105

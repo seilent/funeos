@@ -431,9 +431,9 @@ struct Lower {
 
     int mix_run(int i, int i1, const double* gm, fx dx, fx dy, int ga, Rect clip)
     {
-        if (gm != kId || ga != (int)kGlAlphaOne)
-            return 0;
         const Op& b = f.ops[i];
+        if (gm != kId || (ga != (int)kGlAlphaOne && b.kind != OpKind::Fill) || ga <= 0)
+            return 0;
         Rect rr = shifted(b.src, dx, dy);
         bool copy = b.kind == OpKind::Quad && b.blend == Blend::Copy && b.a >= 256 && b.xf.plain();
         if ((!copy && !(b.kind == OpKind::Fill && b.a >= 256 && !b.layer)) || rr.empty())
@@ -507,7 +507,8 @@ struct Lower {
                 return used;
             g->op = GlOp::Mix;
             g->fmt = GlFmt::Opaque;
-            g->blend = GlBlend::Copy;
+            g->blend = ga < (int)kGlAlphaOne ? GlBlend::Over : GlBlend::Copy;
+            g->alpha = (uint32_t)ga;
             g->filter = GlFilter::Nearest;
             g->mode = step == 2 ? kGlMixHalf : 0;
             g->color = copy ? 0 : b.rgb & 0xFFFFFF;

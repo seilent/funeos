@@ -552,6 +552,9 @@ restore() {
         return 2
     fi
     ok=1
+    if grep -qx "gpu.pend absent" "$S/gpu.before" 2> /dev/null && [ -e "$D/gpu.pend" ]; then
+        say "WALK_GPU CHANGED after the stop: gpu.pend [$(tr '\n' ' ' < "$D/gpu.pend")] left by the stopped player, absent in the save"
+    fi
     KP=$W/kept/$(date +%Y%m%d-%H%M%S)
     if [ -e "$S/applied" ]; then
         say "WALK_RESTORE an earlier incomplete restore applied this save: no copies, only the flags, the binary and the volume"
@@ -621,8 +624,10 @@ restore() {
 changes() {
     [ -e "$S/gpu.before" ] || return 0
     gpu_state > "$S/gpu.after"
-    if cmp -s "$S/gpu.before" "$S/gpu.after"; then
-        say "WALK_GPU unchanged: $(tr '\n' ';' < "$S/gpu.after")"
+    grep -v '^gpu.pend ' "$S/gpu.before" > "$S/gpu.before.np"
+    grep -v '^gpu.pend ' "$S/gpu.after" > "$S/gpu.after.np"
+    if cmp -s "$S/gpu.before.np" "$S/gpu.after.np"; then
+        say "WALK_GPU unchanged: $(tr '\n' ';' < "$S/gpu.after") (gpu.pend is checked after the stop)"
     else
         case $RT in
         kill | sim) say "WALK_GPU moved by the $RT route: before $(tr '\n' ';' < "$S/gpu.before") after $(tr '\n' ';' < "$S/gpu.after"), checked again after the restore" ;;

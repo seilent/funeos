@@ -32,7 +32,11 @@ struct PlayEntry {
     std::string title, artist, album, album_artist, card;
     std::vector<std::string> artists, mbids;
     int64_t boot_open = -1;
-    bool this_boot = false;
+    bool this_boot = false, placed = false;
+    uint8_t place_flags = 0;
+    uint32_t place_len = 0, place_epoch = 0;
+    uint64_t place_off = 0, place_hash = 0;
+    int64_t queued_ms = -1;
     uint32_t stamp = 0;
     std::string service;
     uint64_t service_key = 0;
@@ -80,6 +84,9 @@ public:
     uint32_t newest() const;
     uint32_t first() const;
     const std::deque<PlayEntry>& entries() const { return entries_; }
+    std::deque<PlayEntry>& edit() { return entries_; }
+    void changed() { want_rewrite(); }
+    bool pending() const { return want_ || dirty_->load(); }
     PlayAck ack(uint64_t log, uint32_t up_to);
     void drop(const std::vector<uint32_t>& seqs);
     const std::vector<uint8_t>& meta() const { return meta_; }

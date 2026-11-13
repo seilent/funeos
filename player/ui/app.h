@@ -1353,6 +1353,7 @@ public:
     bool quickplay_front() const { return qp_front_; }
     uint32_t art_ask_track() const { return art_ask_ns_ ? art_ask_track_ : kNone; }
     uint32_t warm_build() const { return warm_build_; }
+    uint32_t warm_tracks() const { return warm_tracks_; }
     bool knob_focus_shown() const { return knob_at_ >= 0; }
     bool pan_dragging() const { return pan_drag_; }
     Rect menu_ink() const { return menu_ink_; }
@@ -3803,6 +3804,7 @@ private:
     uint32_t hold_shows_ = 0;
     bool holds_off_ = false, hold_posted_ = true, preloaded_ = false, faces_warmed_ = false, on_hub_ = false;
     uint32_t warm_cur_ = kNone, warm_next_ = kNone, warm_build_ = kNone, warm_rev_ = 0, warm_lyr_track_ = kNone;
+    uint32_t warm_tracks_ = 0;
     int warm_line_ = -2;
     std::function<int64_t()> warm_clock_;
     MipLevel qp1_, menu1_;

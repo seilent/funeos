@@ -18351,6 +18351,7 @@ void App::warm_track(uint32_t t, uint32_t ahead, Need n, bool toast)
     TrackView v = player_->info(t);
     if (!v.valid)
         return;
+    warm_tracks_++;
     std::vector<WarmText> l;
     if (toast)
         Toast::warm(v.artist, v.title, l);
@@ -18439,7 +18440,8 @@ void App::warm_tick(int64_t now)
     if (!player_)
         return;
     uint32_t cur = player_->track();
-    if (cur != warm_cur_ || player_->queue_rev() != warm_rev_) {
+    bool frozen = np_frozen();
+    if (!frozen && (cur != warm_cur_ || player_->queue_rev() != warm_rev_)) {
         if (cur != warm_cur_)
             warm_track(cur, 1, Need::Predicted, false);
         warm_cur_ = cur;
@@ -18451,7 +18453,7 @@ void App::warm_tick(int64_t now)
         }
     }
     uint32_t b = qp_req_ || row_req_ || np_pend_ ? kNone : player_->build_track();
-    if (b != warm_build_) {
+    if (!frozen && b != warm_build_) {
         warm_build_ = b;
         warm_track(b, 0, Need::Predicted, true);
     }

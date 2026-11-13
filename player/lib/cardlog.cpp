@@ -21,6 +21,7 @@ constexpr size_t kBlock = 65536, kLineMax = 16384;
 constexpr int64_t kDayS = 86400;
 constexpr const char* kNoId = "noid";
 constexpr const char kSection[4] = {'C', 'L', 'S', '1'};
+constexpr const char kDoneSection[4] = {'C', 'D', 'N', '1'};
 
 std::string field(const std::string& s)
 {
@@ -569,6 +570,30 @@ void CardLog::load()
             }
         }
     }
+    done_.clear();
+    if (c.ok && b.size() - c.at >= sizeof kDoneSection && memcmp(b.data() + c.at, kDoneSection, sizeof kDoneSection) == 0) {
+        c.at += sizeof kDoneSection;
+        uint32_t logs = c.get<uint32_t>();
+        for (uint32_t l = 0; c.ok && l < logs; l++) {
+            DoneLog d;
+            d.id = c.get<uint64_t>();
+            d.key = c.str();
+            d.lost = c.get<uint8_t>() != 0;
+            uint32_t n = c.get<uint32_t>();
+            for (uint32_t i = 0; c.ok && i < n; i++) {
+                ScrobDoneItem it;
+                it.seq = c.get<uint32_t>();
+                it.start_s = c.get<int64_t>();
+                it.artist = c.str();
+                it.title = c.str();
+                it.sent_to = c.get<uint8_t>();
+                if (c.ok && d.items.size() < kScrobDone)
+                    d.items.push_back(std::move(it));
+            }
+            if (c.ok && done_.size() < 2 * kScrobDoneLogs)
+                done_.push_back(std::move(d));
+        }
+    }
     if (!c.ok)
         fprintf(stderr, "funeos: scrobbler log queue card record bad, read in part\n");
 }
@@ -622,6 +647,9 @@ bool CardLog::sub_key(uint64_t id, const std::string& adopted, std::string& key)
     for (const auto& kv : cards_)
         if (!kv.second.clear.empty())
             keys.insert(kv.first);
+    for (const DoneLog& d : done_)
+        if (!d.items.empty() || d.lost)
+            keys.insert(d.key);
     for (const std::string& k : keys)
         if (sub_id(k) == id) {
             key = k;
@@ -640,6 +668,8 @@ void CardLog::serve(const std::string& key, uint32_t after, const std::function<
         if (!e.card.empty() && e.card != key)
             continue;
         if (job_ && kind_ == Kind::Append && std::find(batch_.begin(), batch_.end(), e.seq) != batch_.end())
+            break;
+        if (!win_.empty() && e.card == win_key_ && std::find(win_.begin(), win_.end(), e.seq) != win_.end())
             break;
         if (e.placed && !(e.place_flags & kPlaceLost) && !ok) {
             Card& c = cards_[key];
@@ -749,6 +779,125 @@ void CardLog::ack(const std::string& key, uint32_t up_to)
     save();
 }
 
+void CardLog::window(const std::string& key, std::vector<uint32_t> seqs)
+{
+    win_key_ = key;
+    win_ = std::move(seqs);
+}
+
+CardLog::DoneLog* CardLog::done_log(const std::string& key)
+{
+    uint64_t id = sub_id(key);
+    for (DoneLog& d : done_)
+        if (d.key == key && d.id == id)
+            return &d;
+    return nullptr;
+}
+
+void CardLog::lose(const std::string& key)
+{
+    if (DoneLog* d = done_log(key)) {
+        d->lost = true;
+        return;
+    }
+    DoneLog d;
+    d.id = sub_id(key);
+    d.key = key;
+    d.lost = true;
+    done_.push_back(std::move(d));
+}
+
+void CardLog::done_prune()
+{
+    std::set<std::string> gone;
+    for (auto it = done_.begin(); it != done_.end();)
+        if (it->id != sub_id(it->key)) {
+            if (!it->items.empty() || it->lost)
+                gone.insert(it->key);
+            it = done_.erase(it);
+        } else {
+            ++it;
+        }
+    for (const std::string& k : gone)
+        lose(k);
+    size_t held = 0;
+    for (const DoneLog& d : done_)
+        held += !d.items.empty();
+    for (DoneLog& d : done_) {
+        if (held <= kScrobDoneLogs)
+            break;
+        if (d.items.empty())
+            continue;
+        d.items.clear();
+        d.lost = true;
+        held--;
+    }
+    for (auto it = done_.begin(); done_.size() > 2 * kScrobDoneLogs && it != done_.end();)
+        it = it->items.empty() ? done_.erase(it) : it + 1;
+}
+
+void CardLog::done_add(const std::string& key, const std::vector<ScrobDoneItem>& items)
+{
+    if (items.empty())
+        return;
+    done_prune();
+    DoneLog* d = done_log(key);
+    if (!d) {
+        DoneLog n;
+        n.id = sub_id(key);
+        n.key = key;
+        done_.push_back(std::move(n));
+        d = &done_.back();
+    }
+    for (const ScrobDoneItem& it : items)
+        d->items.push_back(it);
+    while (d->items.size() > kScrobDone) {
+        d->items.pop_front();
+        d->lost = true;
+    }
+    done_prune();
+}
+
+const std::deque<ScrobDoneItem>* CardLog::done(const std::string& key)
+{
+    done_prune();
+    DoneLog* d = done_log(key);
+    return d && !d->items.empty() ? &d->items : nullptr;
+}
+
+bool CardLog::done_lost(const std::string& key)
+{
+    done_prune();
+    DoneLog* d = done_log(key);
+    return d && d->lost;
+}
+
+void CardLog::done_ack(const std::string& key, uint32_t up_to, bool lost_said)
+{
+    DoneLog* d = done_log(key);
+    if (!d)
+        return;
+    while (!d->items.empty() && d->items.front().seq <= up_to)
+        d->items.pop_front();
+    if (lost_said)
+        d->lost = false;
+    if (d->items.empty() && !d->lost)
+        done_.erase(done_.begin() + (d - done_.data()));
+    save();
+}
+
+void CardLog::done_wipe()
+{
+    bool any = false;
+    for (DoneLog& d : done_)
+        if (!d.items.empty()) {
+            d.items.clear();
+            d.lost = any = true;
+        }
+    if (any)
+        save();
+}
+
 void CardLog::reader(int64_t wall, bool timed)
 {
     if (!timed)
@@ -805,6 +954,23 @@ void CardLog::save()
                 put(b, r.line.off);
                 put(b, r.line.len);
                 put(b, r.line.hash);
+            }
+        }
+        if (!done_.empty()) {
+            b.insert(b.end(), kDoneSection, kDoneSection + sizeof kDoneSection);
+            put(b, (uint32_t)done_.size());
+            for (const DoneLog& d : done_) {
+                put(b, d.id);
+                put_key(b, d.key);
+                put(b, (uint8_t)d.lost);
+                put(b, (uint32_t)d.items.size());
+                for (const ScrobDoneItem& it : d.items) {
+                    put(b, it.seq);
+                    put(b, it.start_s);
+                    put_key(b, it.artist);
+                    put_key(b, it.title);
+                    put(b, it.sent_to);
+                }
             }
         }
     }

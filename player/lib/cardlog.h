@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <map>
 #include <memory>
@@ -21,6 +22,8 @@ constexpr int64_t kCardHoldMs = 60000;
 constexpr int64_t kCardReaderDays = 30;
 constexpr size_t kCardClearMax = 1000;
 constexpr uint8_t kPlaceMtp = 1, kPlaceLost = 2;
+constexpr size_t kScrobDone = 500;
+constexpr size_t kScrobDoneLogs = 16;
 
 struct CardMark {
     uint64_t size = 0;
@@ -33,6 +36,13 @@ struct CardLine {
 };
 
 enum class CardPattern : uint8_t { None, Missing, Header };
+
+struct ScrobDoneItem {
+    uint32_t seq = 0;
+    int64_t start_s = 0;
+    std::string artist, title;
+    uint8_t sent_to = 0;
+};
 
 struct CardDone {
     bool ok = false, missing = false, held = false;
@@ -110,6 +120,13 @@ public:
                bool get = false);
     void served(const std::string& key, const std::vector<uint32_t>& seqs);
     void ack(const std::string& key, uint32_t up_to);
+    void window(const std::string& key, std::vector<uint32_t> seqs);
+    bool window_open() const { return !win_.empty(); }
+    void done_add(const std::string& key, const std::vector<ScrobDoneItem>& items);
+    const std::deque<ScrobDoneItem>* done(const std::string& key);
+    bool done_lost(const std::string& key);
+    void done_ack(const std::string& key, uint32_t up_to, bool lost_said);
+    void done_wipe();
     void reader(int64_t wall, bool timed);
     void set_comp(uint8_t c);
     uint8_t comp() const { return comp_; }
@@ -130,6 +147,12 @@ private:
     };
     struct Backoff {
         int64_t at = -1, ms = kPlayLogRetryMs;
+    };
+    struct DoneLog {
+        uint64_t id = 0;
+        std::string key;
+        std::deque<ScrobDoneItem> items;
+        bool lost = false;
     };
     struct Result {
         std::atomic<int> state{0};
@@ -153,6 +176,9 @@ private:
     bool waits(const std::string& key) const;
     void clear_add(const std::string& key, const CardLine& l);
     void trim_clears();
+    DoneLog* done_log(const std::string& key);
+    void done_prune();
+    void lose(const std::string& key);
 
     Persist* persist_ = nullptr;
     PlayLog store_;
@@ -176,6 +202,9 @@ private:
     int64_t reader_s_ = 0, hold_at_ = -1;
     std::map<std::string, uint32_t> missed_;
     std::set<std::string> told_;
+    std::string win_key_;
+    std::vector<uint32_t> win_;
+    std::vector<DoneLog> done_;
 };
 
 }

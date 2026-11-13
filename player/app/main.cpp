@@ -10257,6 +10257,7 @@ int main(int argc, char** argv)
 #endif
     uint32_t late_seen[3] = {};
     uint32_t catchups_seen = 0;
+    uint32_t fullgen_seen = 0;
     uint32_t refills_seen = 0;
     uint32_t starts_seen = 0;
     size_t streams_seen = 0;
@@ -10592,6 +10593,16 @@ int main(int argc, char** argv)
                     if (late != late_seen[t]) {
                         late_seen[t] = late;
                         printf("funeos: engine late wakes %s %u\n", kThreadNames[t], late);
+                    }
+                }
+                if (fa::FullGenProbe fg; engine && log_info_on()) {
+                    uint32_t fs = engine->full_gen_probe(fg);
+                    if (fs != fullgen_seen) {
+                        fullgen_seen = fs;
+                        log_info("funeos: decode fullgen old %u cur %u, first %u ms put %u play %u full %d nice %d, "
+                                 "last put %u play %u full %d nice %d\n",
+                                 fg.old_fails, fg.cur_fails, fg.first_ms, fg.first_put, fg.first_play, fg.first_full,
+                                 fg.first_nice, fg.last_put, fg.last_play, fg.last_full, fg.last_nice);
                     }
                 }
                 if (engine && log_info_on() && engine->catchups() != catchups_seen) {

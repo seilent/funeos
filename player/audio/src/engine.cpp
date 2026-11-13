@@ -785,6 +785,31 @@ bool output_line(const EngineEvent& ev, char* out, size_t n)
     return true;
 }
 
+uint32_t Engine::full_gen_probe(FullGenProbe& p) const
+{
+    for (;;) {
+        uint32_t s0 = fg_seq_.load(std::memory_order_acquire);
+        uint32_t v[9];
+        for (int i = 0; i < 9; i++)
+            v[i] = fg_w_[i].load(std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_acquire);
+        if (s0 != fg_seq_.load(std::memory_order_relaxed) || (s0 & 1))
+            continue;
+        p.old_fails = v[0];
+        p.cur_fails = v[1];
+        p.first_ms = v[2];
+        p.first_put = v[3];
+        p.first_play = v[4];
+        p.last_put = v[5];
+        p.last_play = v[6];
+        p.first_full = (v[7] & 256) != 0;
+        p.first_nice = int(v[7] & 255) - 128;
+        p.last_full = (v[8] & 256) != 0;
+        p.last_nice = int(v[8] & 255) - 128;
+        return s0;
+    }
+}
+
 PlayPos Engine::play_pos() const
 {
     for (;;) {
@@ -1224,7 +1249,9 @@ void Engine::decode_loop()
     bool calm_odd = false, calm_lvl = false, calm_idle = false;
     uint64_t put_end = 0;
     uint32_t put_end_gen = 0, put_end_rate = 0;
-    int64_t refill_t0 = 0;
+    int64_t refill_t0 = 0, fg_t0 = 0;
+    uint32_t fg_v[9] = {};
+    bool fg_open = false;
     uint32_t refill_n = 0;
     uint32_t hold_seen = 0;
     int64_t hold_until = 0;
@@ -1530,6 +1557,14 @@ void Engine::decode_loop()
             stream_wait([&]() { return cmd_ready() || src.ready_at(off, n) != Ready::Wait; });
         }
     }, cmd_ready);
+    auto fg_publish = [&]() {
+        uint32_t s = fg_seq_.load(std::memory_order_relaxed);
+        fg_seq_.store(s + 1, std::memory_order_relaxed);
+        std::atomic_thread_fence(std::memory_order_release);
+        for (int i = 0; i < 9; i++)
+            fg_w_[i].store(fg_v[i], std::memory_order_relaxed);
+        fg_seq_.store(s + 2, std::memory_order_release);
+    };
     auto flush_all = [&](bool track = false, int64_t calm = 0, bool stop = false) {
         gap_end = false;
         gap_due = false;
@@ -1551,6 +1586,11 @@ void Engine::decode_loop()
         unstall();
         floor_gen = next_gen;
         req_floor_.store(floor_gen, std::memory_order_release);
+        if (fg_open && (fg_v[0] || fg_v[1]))
+            fg_publish();
+        fg_open = true;
+        fg_t0 = mono_ns();
+        std::fill(fg_v, fg_v + 9, 0u);
         if (calm) {
             calm_until = calm;
             calm_gen = floor_gen;
@@ -2586,6 +2626,25 @@ void Engine::decode_loop()
                         uint32_t ms = uint32_t(std::min<int64_t>((t - refill_t0) / 1000000, 0xffff));
                         refill_word_.store(refill_n << 16 | ms, std::memory_order_release);
                         refill_t0 = 0;
+                    }
+                }
+                if (fg_open) {
+                    uint32_t pg = play_gen_.load(std::memory_order_relaxed);
+                    bool old = int32_t(gen - pg) > 0;
+                    uint32_t flag = (full ? 256u : 0u) | uint32_t(nice + 128);
+                    if (!fg_v[0] && !fg_v[1]) {
+                        fg_v[2] = uint32_t((mono_ns() - fg_t0) / 1000000);
+                        fg_v[3] = gen;
+                        fg_v[4] = pg;
+                        fg_v[7] = flag;
+                    }
+                    fg_v[5] = gen;
+                    fg_v[6] = pg;
+                    fg_v[8] = flag;
+                    fg_v[old ? 0 : 1]++;
+                    if (!old) {
+                        fg_publish();
+                        fg_open = false;
                     }
                 }
                 room_wait(need, rate, batch);

@@ -170,6 +170,13 @@ struct StreamStat {
     uint32_t timeouts[3] = {};
 };
 
+struct FullGenProbe {
+    uint32_t old_fails = 0, cur_fails = 0, first_ms = 0;
+    uint32_t first_put = 0, first_play = 0, last_put = 0, last_play = 0;
+    bool first_full = false, last_full = false;
+    int first_nice = 0, last_nice = 0;
+};
+
 struct StartStat {
     uint32_t count = 0;
     uint32_t rate = 0;
@@ -459,6 +466,7 @@ public:
     uint32_t playing_track() const { return play_track_.load(); }
     uint64_t position() const { return play_pos().frame; }
     PlayPos play_pos() const;
+    uint32_t full_gen_probe(FullGenProbe& p) const;
     uint32_t written_gen() const { return written_gen_.load(); }
     std::vector<StreamStat> streams() const;
     uint32_t read_kib() const { return read_kib_.load(); }
@@ -695,6 +703,8 @@ private:
     std::atomic<int> dec_nice_{kNoNice};
     std::atomic<uint32_t> xruns_{0};
     std::atomic<uint32_t> play_gen_{0};
+    std::atomic<uint32_t> fg_seq_{0};
+    std::atomic<uint32_t> fg_w_[9]{};
     std::atomic<uint32_t> play_track_{0};
     std::atomic<uint32_t> pos_lo_{0};
     std::atomic<uint32_t> pos_hi_{0};

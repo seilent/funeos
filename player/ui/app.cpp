@@ -24727,6 +24727,13 @@ bool App::np_home_stale() const
 #endif
 }
 
+void App::np_pin()
+{
+    uint16_t k = stack_.size() > 1 ? (uint16_t)gl::Under : (uint16_t)gl::MvB0;
+    bool on = gpu_p_ && phase_ == Phase::Np && !move_.live();
+    backend_.pin(&k, on ? 1 : 0);
+}
+
 bool App::np_ops_owed() const
 {
 #ifdef FD_ROT
@@ -31765,6 +31772,7 @@ void App::frame_at(int64_t now, Presenter& p)
 #ifdef FD_BOARD_A105
     if (!np_under_.buf.pix.empty() && !np_moving() && !in_stack(PageId::Np))
         np_under_ = Layer(0, 0);
+    np_pin();
 #endif
 #if defined(FD_BOARD_A105) && !defined(FD_ALSA)
     shot_pt_ = -1;

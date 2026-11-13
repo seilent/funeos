@@ -1174,7 +1174,7 @@ public:
     void gpu_attach(Presenter* p)
     {
         gpu_p_ = p;
-        backend_.attach(*p, twins_, gpu_classes(up_probe_on_, board::kGpuCounts, fold_on_));
+        backend_.attach(*p, twins_, gpu_classes(up_probe_on_, board::kGpuCounts, fold_on_), 1u << kClsScreen);
         hud_atlas_say();
     }
     void shot_fold(bool on) { fold_on_ = on; }
@@ -2753,6 +2753,7 @@ private:
     bool np_twin_upload(Presenter& p);
     bool np_rest_lag() const;
     bool np_ops_owed() const;
+    void np_pin();
     bool np_home_stale() const;
     bool np_home_ready() const;
     bool np_down() const;

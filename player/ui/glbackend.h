@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <initializer_list>
@@ -356,6 +357,8 @@ public:
     bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
     void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget);
     void masters_ahead(const FrameSources& src, int64_t& budget);
+    void pin(const uint16_t* keys, int n);
+    bool pinned(int key) const { return std::find(pins_.begin(), pins_.end(), (uint16_t)key) != pins_.end(); }
     bool masters_owed(const FrameSources& src) const;
     int rows(int key, uint32_t layer, uint32_t version) const;
     bool bound(int key) const { return open_ && table_.bound(key); }
@@ -546,6 +549,7 @@ private:
     std::vector<KeyRec> recs_;
     std::vector<PaintRec> paint_;
     std::vector<MasterRec> master_;
+    std::vector<uint16_t> pins_;
     std::vector<GroupRec> groups_;
     std::vector<std::vector<uint8_t>> ink_;
     int cut_ = kGlCutAll;

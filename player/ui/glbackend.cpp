@@ -91,6 +91,7 @@ void GlBackend::attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>&
     posted_seq_ = 0;
     for (std::vector<uint16_t>& w : warm_)
         w.clear();
+    pins_.clear();
     open();
 }
 
@@ -187,7 +188,7 @@ bool GlBackend::bind(int key, int tiers)
         while (have < need) {
             int best = 0;
             for (int k = 1; k < (int)recs_.size(); k++) {
-                if (k == key || !table_.bound(k) || gpu_key_def(k).cls != cls || resident(k) || keep(k) ||
+                if (k == key || !table_.bound(k) || gpu_key_def(k).cls != cls || resident(k) || keep(k) || pinned(k) ||
                     table_.sampled(k, done) || std::find(victims.begin(), victims.end(), k) != victims.end())
                     continue;
                 if (tier == 2 && warm(k))
@@ -255,6 +256,18 @@ void GlBackend::buffers_lost()
     for (int k = 1; k < (int)recs_.size(); k++)
         if (resident(k))
             bind(k, 1);
+}
+
+void GlBackend::pin(const uint16_t* keys, int n)
+{
+    if (pins_.size() == (size_t)n && std::equal(pins_.begin(), pins_.end(), keys))
+        return;
+    pins_.assign(keys, keys + n);
+    if (!up())
+        return;
+    for (uint16_t k : pins_)
+        if (!bind(k, 3))
+            paths_.warmmiss++;
 }
 
 void GlBackend::warm(Warm owner, const uint16_t* keys, int n)

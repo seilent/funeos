@@ -838,6 +838,7 @@ send() {
     tdown=1
     printf "$GD" >&3
     read -r t0 rest < /proc/uptime
+    [ -n "${5:-}" ] && t0=$5
     for m in $GM; do
         nap "$((g))"
         printf "$m" >&3
@@ -2223,6 +2224,107 @@ tiltprobe_route() {
     pcm_closed
 }
 
+t6_keep() {
+    mkdir -p "$R/t6"
+    cp "$R/$k-$name.fb" "$R/t6/$1-$2.fb" 2> /dev/null
+    cp "$R/$k-$name.state" "$R/t6/$1-$2.state" 2> /dev/null
+}
+
+t6_unmoved() {
+    rm -f "${T:?}/funeos.state" "${T:?}/funeos.fb"
+    read -r tu rest < /proc/uptime
+    kill -USR1 "$P"
+    i=0
+    while [ ! -s "$T/funeos.state" ] && [ $i -lt 100 ]; do
+        nap 10
+        i=$((i + 1))
+    done
+    [ -s "$T/funeos.state" ] && [ -s "$T/funeos.fb" ] || { say "WALK_STOP $1: no frame dump within 1 s of the SIGUSR1 at the unmoved frame"; exit 4; }
+    mkdir -p "$R/t6"
+    cp "$T/funeos.fb" "$R/t6/$1-unmoved.fb" 2> /dev/null
+    cp "$T/funeos.state" "$R/t6/$1-unmoved.state" 2> /dev/null
+    echo "$td $tu" > "$R/t6/$1-unmoved.times"
+}
+
+t6_drag() {
+    x0=$1 y0=$2 x1=$3 y1=$4 kk=$5
+    start_at "$x0" "$y0"
+    i=1
+    while [ $i -le "$kk" ]; do
+        move_to $((x0 + (x1 - x0) * i / kk)) $((y0 + (y1 - y0) * i / kk))
+        i=$((i + 1))
+    done
+    tdown=1
+    printf "$GD" >&3
+    read -r td rest < /proc/uptime
+    nap 150
+    t6_unmoved "$6"
+    GD=""
+    send 14 14 "$6 drag $x0 $y0 $x1 $y1, from the down through the unmoved dump" "" "$td"
+}
+
+t6_cmp() {
+    a=$(md5sum < "$R/t6/$1.fb" 2> /dev/null | cut -c1-32)
+    b=$(md5sum < "$R/t6/$2.fb" 2> /dev/null | cut -c1-32)
+    if [ ! -s "$R/t6/$1.fb" ] || [ ! -s "$R/t6/$2.fb" ]; then
+        say "WALK_T6 $1 against $2: a dump is missing"
+    elif [ "$a" = "$b" ]; then
+        say "WALK_T6 $1 equals $2 ($a)"
+    else
+        say "WALK_T6 $1 $a differs from $2 $b"
+    fi
+}
+
+t6_route() {
+    wake
+    home_from_np start
+    shot start home
+    qp_is start rest
+    gpu_wait
+    t6_keep t6-open before
+    t6_drag 150 90 600 90 16 t6-open
+    shot t6-open-rest home
+    qp_is t6-open-rest front
+    t6_keep t6-open rest
+    t6_keep t6-close before
+    t6_drag 650 560 200 560 16 t6-close
+    shot t6-close-rest home
+    qp_is t6-close-rest rest
+    t6_keep t6-close rest
+    swipe 150 90 600 90 16
+    shot t6-reopen home
+    qp_is t6-reopen front
+    t6_keep t6-reopen rest
+    swipe 360 1000 360 500 12
+    shot t6-scroll home
+    qp_is t6-scroll front
+    t6_keep t6-close-scrolled before
+    t6_cmp t6-close-scrolled-before t6-reopen-rest
+    t6_drag 650 560 200 560 16 t6-close-scrolled
+    shot t6-close-scrolled-rest home
+    qp_is t6-close-scrolled-rest rest
+    t6_keep t6-close-scrolled rest
+    swipe 150 90 600 90 16
+    shot t6-reopen-scrolled home
+    qp_is t6-reopen-scrolled front
+    t6_keep t6-reopen-scrolled rest
+    tap 650 560
+    shot t6-tapclose-scrolled home
+    qp_is t6-tapclose-scrolled rest
+    t6_keep t6-tapclose-scrolled rest
+    for c in t6-open t6-close t6-close-scrolled; do
+        if cmp -s "$R/t6/$c-unmoved.state" "$R/t6/$c-before.state"; then
+            say "WALK_T6 $c-unmoved state equals $c-before"
+        else
+            say "WALK_T6 $c-unmoved state [$(tr -d '\n' < "$R/t6/$c-unmoved.state" 2> /dev/null)] differs from $c-before [$(tr -d '\n' < "$R/t6/$c-before.state" 2> /dev/null)]"
+        fi
+        t6_cmp "$c-unmoved" "$c-before"
+    done
+    t6_cmp t6-close-rest t6-open-before
+    t6_cmp t6-reopen-scrolled-rest t6-close-scrolled-before
+    t6_cmp t6-close-scrolled-rest t6-tapclose-scrolled-rest
+}
+
 slots() {
     since "$sm" | grep -a "slot overflow" > "$R/$k-$1.slots"
     say "WALK_SLOTS $1: $(wc -l < "$R/$k-$1.slots") gl slot overflow lines"
@@ -2488,15 +2590,15 @@ if [ "$mode" = restore ]; then
 fi
 [ "$mode" = walk ] || { say "WALK_STOP mode $mode, want walk or restore"; exit 2; }
 case $RT in
-walk | g16 | soak | pans | kill | sim | match | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist) ;;
-*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, motion, npopen, volfade, albcol, pausehold, tiltprobe or artist"; exit 2 ;;
+walk | g16 | soak | pans | kill | sim | match | motion | npopen | volfade | albcol | pausehold | tiltprobe | artist | t6) ;;
+*) say "WALK_STOP WALK_ROUTE $RT, want walk, g16, soak, pans, kill, sim, match, motion, npopen, volfade, albcol, pausehold, tiltprobe, artist or t6"; exit 2 ;;
 esac
 case $PL:$RT in
 null:* | real:soak | real:pans) ;;
 *) say "WALK_STOP WALK_PLAY $PL with route $RT, want null, or real with the soak or pans route"; exit 2 ;;
 esac
 case $RT in
-soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe)
+soak | pans | kill | sim | match | motion | npopen | pausehold | tiltprobe | t6)
     [ ! -e "$T/gpuhung" ] || { say "WALK_STOP $T/gpuhung is set, the GPU is off for this boot"; exit 5; }
     ;;
 esac
@@ -2683,6 +2785,7 @@ albcol) albcol_route ;;
 pausehold) pausehold_route ;;
 tiltprobe) tiltprobe_route ;;
 artist) artist_route ;;
+t6) t6_route ;;
 *) walk ;;
 esac
 say "WALK_END $n steps"

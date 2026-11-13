@@ -22,10 +22,13 @@ board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 bl=$r/sys/class/backlight/backlight_pwm0/brightness
 blv=35
 chost=
+as=$r/etc/init.d/adb/S440adb
+inq=$k/functions/mass_storage.0/inquiry_string
 case $board in
     v1 | r1) fam=x1600 ;;
     a105)
         fam=a105 k=$r/sys/kernel/config/usb_gadget/funeos chost=30b50000.mmc
+        as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         bl=$r/sys/class/backlight/backlight/brightness blv=89
         ;;
     *) board=ap80; fam=ap80 ;;
@@ -797,7 +800,7 @@ EOF
 }
 
 crashnet() {
-    local x o kind=fix
+    local x o kind=fix lm
     if [ $nodev = 0 ] && devbin; then
         nodev=1
         put_n 0
@@ -839,10 +842,39 @@ crashnet() {
     say "n $1, crash net, $build crashed again after recovery, no funeos"
     [ $fam = a105 ] && to_stock $1 host "It crashed again after the reflash."
     card force
+    lm=
+    [ $fam = x1600 ] && dead_logs && lm="Logs are in funeos-logs on the card."
     echo $blv 2> /dev/null > "$bl"
     "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "funeos does not start." \
-        "Put the stock $board.upt on the card" "and flash it with the button recovery." < /dev/null >> "$log" 2>&1
+        "Put the stock $board.upt on the card" "and flash it with the button recovery." ${lm:+"$lm"} < /dev/null >> "$log" 2>&1
     quit "crash net"
+}
+
+dead_logs() {
+    local f x m y o=$sd/funeos-logs w= ty=
+    while read -r x m y x; do
+        [ "$m" = "$sd" ] && ty=$y
+    done < "$r/proc/mounts"
+    if lun_set; then
+        w="the card is in use by USB"
+    elif ! sd_rw; then
+        w="the card is not mounted read write"
+    elif [ "$ty" != vfat ] && [ "$ty" != exfat ]; then
+        w="the card is $ty, not vfat or exfat"
+    fi
+    if [ -z "$w" ]; then
+        mkdir -p "$o" 2> /dev/null || w="no funeos-logs dir"
+    fi
+    for f in crash.log hang.log; do
+        [ -z "$w" ] && [ -f "$d/$f" ] || continue
+        bounded sh -c 'tail -c 65536 "$1" > "$2.tmp" && mv -f "$2.tmp" "$2" && sync' sh "$d/$f" "$o/$f" ||
+            w="$f not written"
+    done
+    if [ -n "$w" ]; then
+        say "dead end logs not copied, $w"
+        return 1
+    fi
+    say "dead end logs copied to funeos-logs"
 }
 
 cardfw_marker() {
@@ -1216,8 +1248,92 @@ mtp_v1() {
     fi
 }
 
+adb_want() {
+    local v= m= f=$d/settings.ini
+    [ $fam = ap80 ] && return 0
+    [ $fam = a105 ] && [ "$amode" != normal ] && return 0
+    if [ "$(find "$d" -maxdepth 0 -type d -user "$(id -u)" ! -perm /022 2> /dev/null)" = "$d" ] &&
+        [ "$(find "$f" -maxdepth 0 -type f -user "$(id -u)" ! -perm /022 2> /dev/null)" = "$f" ]; then
+        v=$(sed -n 's/^[[:space:]]*usbDebug[[:space:]]*=[[:space:]]*//p' "$f" 2> /dev/null | tail -n 1 | tr -d '\r' |
+            sed 's/[[:space:]]*$//')
+    fi
+    case $v in
+        on) return 0 ;;
+        off) return 1 ;;
+    esac
+    read -r m 2> /dev/null < "$r/etc/funeos/testkey"
+    [ "$m" = 1 ]
+}
+
+lun_set() {
+    local f=
+    read -r f 2> /dev/null < "$k/functions/mass_storage.0/lun.0/file"
+    [ -n "$f" ]
+}
+
+adbs() { [ ! -x "$as" ] || "$as" "$1" < /dev/null >> "$log" 2>&1 3<&-; }
+
+adb_part() { [ -e "$k/functions/ffs.adb" ] || [ -L "$k/configs/c.1/ffs.adb" ]; }
+
+ids_v1() {
+    echo 0x18d1 > "$k/idVendor"
+    echo 0xd002 > "$k/idProduct"
+    echo 0 > "$k/bDeviceClass"
+    echo 0 > "$k/bDeviceSubClass"
+    echo 0 > "$k/bDeviceProtocol"
+    echo fune > "$k/strings/0x409/manufacturer"
+    echo "$dname" > "$k/strings/0x409/product"
+}
+
+dock_off() {
+    local u x m=$k/functions/mass_storage.0
+    read -r u x 2>/dev/null < "$k/UDC"
+    if [ -n "$u" ]; then
+        echo 2> /dev/null > "$k/UDC"
+    else
+        u=$(ls "$r/sys/class/udc" 2>/dev/null | head -n 1)
+    fi
+    rm -f "$k/configs/c.1/uac_sa.a" "$k/configs/c.1/ffs.mtp" "$k/configs/c.1/ffs.adb"
+    if [ ! -d "$m" ] && mkdir "$m" 2> /dev/null; then
+        echo 1 2> /dev/null > "$m/lun.0/removable"
+        echo 0 2> /dev/null > "$m/lun.0/ro"
+    fi
+    [ ! -e "$inq" ] || printf 'fune    %-16s    ' "$dname" 2> /dev/null > "$inq"
+    [ -e "$k/configs/c.1/mass_storage.0" ] || ln -s "$m" "$k/configs/c.1/mass_storage.0" 2> /dev/null
+    ids_v1 2> /dev/null
+    [ -n "$u" ] && echo "$u" 2> /dev/null > "$k/UDC"
+}
+
+gadget_off() {
+    local u x mtp=0
+    [ -d "$k/configs/c.1" ] || adbs gadget
+    [ -L "$k/configs/c.1/ffs.adb" ] || ! adb_part || adbs off
+    lun_set && return 0
+    read -r u x 2>/dev/null < "$k/UDC"
+    if [ -n "$u" ] && [ -e "$k/configs/c.1/mass_storage.0" ] && [ ! -e "$k/configs/c.1/uac_sa.a" ] &&
+        [ ! -e "$k/configs/c.1/ffs.mtp" ] && [ ! -L "$k/configs/c.1/ffs.adb" ]; then
+        return 0
+    fi
+    [ -e "$k/configs/c.1/ffs.mtp" ] || [ -d "$k/functions/ffs.mtp" ] || [ -e "$t/funeos-mtp/umtprd.pid" ] && mtp=1
+    [ -n "$u" ] && echo 2> /dev/null > "$k/UDC"
+    [ $mtp = 1 ] && mtp_v1
+    ! adb_part || adbs off
+    dock_off
+    read -r u x 2>/dev/null < "$k/UDC"
+    if [ -n "$u" ]; then
+        say "gadget restored, adb off"
+    else
+        say "gadget bind failed, adb off"
+    fi
+}
+
 gadget_v1() {
     local u x i=0 mtp=0
+    if ! adb_want; then
+        gadget_off
+        return 0
+    fi
+    [ -d "$k/functions/ffs.adb" ] || adbs on
     [ -d "$k/functions/ffs.adb" ] || return 0
     [ -e "$k/configs/c.1/ffs.mtp" ] || [ -d "$k/functions/ffs.mtp" ] || [ -e "$t/funeos-mtp/umtprd.pid" ] && mtp=1
     read -r u x 2>/dev/null < "$k/UDC"
@@ -1226,22 +1342,18 @@ gadget_v1() {
         i=$((i + 1))
         read -r u x 2>/dev/null < "$k/UDC"
     done
-    [ -n "$u" ] && [ ! -e "$k/configs/c.1/uac_sa.a" ] && [ $mtp = 0 ] && return 0
+    [ -n "$u" ] && [ ! -e "$k/configs/c.1/uac_sa.a" ] && [ $mtp = 0 ] && { [ -e "$k/configs/c.1/ffs.adb" ] || lun_set; } &&
+        return 0
     if [ -n "$u" ]; then
         echo 2> /dev/null > "$k/UDC"
     else
         u=$(ls "$r/sys/class/udc" 2>/dev/null | head -n 1)
     fi
     [ $mtp = 1 ] && mtp_v1
+    lun_set || rm -f "$k/configs/c.1/mass_storage.0"
     [ -e "$k/configs/c.1/ffs.adb" ] || ln -s "$k/functions/ffs.adb" "$k/configs/c.1/ffs.adb"
     rm -f "$k/configs/c.1/uac_sa.a"
-    echo 0x18d1 > "$k/idVendor"
-    echo 0xd002 > "$k/idProduct"
-    echo 0 > "$k/bDeviceClass"
-    echo 0 > "$k/bDeviceSubClass"
-    echo 0 > "$k/bDeviceProtocol"
-    echo fune > "$k/strings/0x409/manufacturer"
-    echo "$dname" > "$k/strings/0x409/product"
+    ids_v1
     if [ -n "$u" ] && echo "$u" 2> /dev/null > "$k/UDC"; then
         say "gadget restored"
     else
@@ -1328,7 +1440,7 @@ watch() {
 }
 
 launch() {
-    local n c mode bin arg p u dm first=0 why rk
+    local n c mode bin arg p u dm first=0 why rk b1=0
     cd /
     umask 022
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
@@ -1345,16 +1457,27 @@ launch() {
         [ -z "$r" ] && mount -o remount,hidepid=2 /proc 2> /dev/null
     fi
     trap '' USR1
+    [ -e "$t/funeos.booted" ] || b1=1
     if [ -x "$r/usr/bin/adbon" ]; then
         read -r u 2>/dev/null < "$k/UDC"
-        if [ -z "$u" ]; then
-            if [ $fam = x1600 ]; then
-                "$r/sbin/ifconfig" lo 127.0.0.1 up < /dev/null > /dev/null 2>&1
-                rec lo end $?
+        if [ -z "$u" ] && [ $fam = x1600 ]; then
+            "$r/sbin/ifconfig" lo 127.0.0.1 up < /dev/null > /dev/null 2>&1
+            rec lo end $?
+        fi
+        if adb_want; then
+            [ $fam = ap80 ] || rec adb on
+            if [ -z "$u" ]; then
+                rec adbon start
+                "$r/usr/bin/adbon" < /dev/null > /dev/null 2>&1
+                rec adbon end $?
             fi
-            rec adbon start
-            "$r/usr/bin/adbon" < /dev/null > /dev/null 2>&1
-            rec adbon end $?
+        else
+            rec adb off
+            if [ $b1 = 1 ] && [ -x "$as" ]; then
+                "$as" gadget < /dev/null > /dev/null 2>&1 3<&-
+                "$as" off < /dev/null > /dev/null 2>&1 3<&-
+                dock_off
+            fi
         fi
     fi
     run_dir || { mtp_strays; run_dir; } || { say "run dir $t not usable, not started"; exit 1; }

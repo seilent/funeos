@@ -483,7 +483,7 @@ private:
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
     uint32_t live_tok_ = 0, live_frames_ = 0, live_ended_ = 0;
     int out_seen_ = -1;
-    uint32_t rerenders_seen_ = 0, fades_ = 0;
+    uint32_t rerenders_seen_ = 0, fades_ = 0, fade_in_seen_ = 0;
     bool fading_seen_ = false;
     fa::OutFormat out_format_ = fa::OutFormat::S16;
     bool out_dop_ = false;

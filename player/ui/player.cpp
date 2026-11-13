@@ -2269,6 +2269,16 @@ bool Player::tick(int64_t now)
             log_info("funeos: crossfade %u started\n", fades_);
         }
         fading_seen_ = fading;
+        fa::FadeProbe fp;
+        if (uint32_t fs = eng_->fade_probe(fp); fs != fade_in_seen_) {
+            fade_in_seen_ = fs;
+            if (fp.started)
+                log_info("funeos: output fade in %u Hz, %u written, start %u frames, %u ms after the pcm start\n",
+                         fp.rate, fp.written, fp.start, fp.ms);
+            else
+                log_info("funeos: output fade in %u Hz, %u written, start %u frames, before the pcm start\n", fp.rate,
+                         fp.written, fp.start);
+        }
     }
     fa::Session::Status st = eng_ ? session_.status() : shown_;
     if (changed && !q_.empty())

@@ -177,6 +177,11 @@ struct FullGenProbe {
     int first_nice = 0, last_nice = 0;
 };
 
+struct FadeProbe {
+    uint32_t rate = 0, written = 0, start = 0, ms = 0;
+    bool started = false;
+};
+
 struct StartStat {
     uint32_t count = 0;
     uint32_t rate = 0;
@@ -467,6 +472,7 @@ public:
     uint64_t position() const { return play_pos().frame; }
     PlayPos play_pos() const;
     uint32_t full_gen_probe(FullGenProbe& p) const;
+    uint32_t fade_probe(FadeProbe& p) const;
     uint32_t written_gen() const { return written_gen_.load(); }
     std::vector<StreamStat> streams() const;
     uint32_t read_kib() const { return read_kib_.load(); }
@@ -572,6 +578,7 @@ private:
     std::atomic<bool> lpa_on_{false};
     SeqWords<14> lpa_words_;
     SeqWords<7> rb_words_;
+    SeqWords<4> fade_words_;
     uint32_t rb_done_ = 0;
     std::atomic<uint32_t> pos_t_lo_{0}, pos_t_hi_{0}, pos_cap_{0}, pos_rate_{0};
     std::atomic<bool> screen_off_{false};

@@ -810,6 +810,18 @@ uint32_t Engine::full_gen_probe(FullGenProbe& p) const
     }
 }
 
+uint32_t Engine::fade_probe(FadeProbe& p) const
+{
+    uint32_t w[4];
+    uint32_t seq = fade_words_.load(w);
+    p.rate = w[0];
+    p.written = w[1];
+    p.start = w[2];
+    p.started = w[3] != UINT32_MAX;
+    p.ms = p.started ? w[3] : 0;
+    return seq;
+}
+
 PlayPos Engine::play_pos() const
 {
     for (;;) {

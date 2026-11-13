@@ -468,7 +468,9 @@ void Engine::output_loop()
     int vol_target = -1;
     int vol_cur = -1;
     int vol_step = 1;
-    uint64_t fade_at = 0;
+    uint64_t fade_at = 0, fade_sent = 0;
+    uint32_t start_frames = 0;
+    int64_t started_ns = 0;
 
     EqSet* eqs[kEqOuts] = {};
     EqSet* eq = nullptr;
@@ -1227,6 +1229,16 @@ void Engine::output_loop()
 
     auto arm_fade = [&]() {
         fade_at = sink_->dac() ? written + (lng ? lp_shallow : std::max(1u, info.buffer)) : 0;
+        fade_sent = sent;
+        started_ns = 0;
+    };
+
+    auto fade_publish = [&]() {
+        if (!mixer_)
+            return;
+        uint32_t w[4] = {fmt.rate, uint32_t(sent - fade_sent), start_frames,
+                         started_ns ? uint32_t((mono_ns() - started_ns) / 1000000) : UINT32_MAX};
+        fade_words_.store(w);
     };
 
     auto fade_in = [&]() {
@@ -1234,6 +1246,7 @@ void Engine::output_loop()
             fade_at = 0;
             if (!cur_stat.fade_in_at)
                 cur_stat.fade_in_at = written;
+            fade_publish();
             mix_sync(MixFade, FadeIn);
         }
     };
@@ -1242,6 +1255,11 @@ void Engine::output_loop()
         fade_at = 0;
         if (sink_->dac())
             mix_sync(MixFade, FadeOut);
+    };
+
+    auto note_start = [&]() {
+        if (!started_ns && sent - fade_sent >= start_frames)
+            started_ns = mono_ns();
     };
 
     auto send = [&](uint8_t* p, uint32_t frames) -> uint32_t {
@@ -1254,6 +1272,7 @@ void Engine::output_loop()
         if (!lng || !open) {
             sink_->write(p, frames);
             sent += frames;
+            note_start();
             return frames;
         }
         size_t fb = size_t(info.channels) * out_bytes(info.format);
@@ -1276,6 +1295,7 @@ void Engine::output_loop()
             done += uint32_t(r);
         }
         sent += done;
+        note_start();
         return done;
     };
 
@@ -1463,6 +1483,7 @@ void Engine::output_loop()
             return false;
         }
         out_fill_.store(req.start_one ? si.period : si.buffer / 2, std::memory_order_relaxed);
+        start_frames = req.start_one ? si.period : req.start ? req.start : si.buffer / 2;
         rs_xr = sink_->xruns();
         bool on_dac = sink_->dac();
         if (dac_route_.exchange(on_dac) != on_dac)
@@ -1543,6 +1564,7 @@ void Engine::output_loop()
         if (drain) {
             if (fade_at && written) {
                 fade_at = 0;
+                fade_publish();
                 mix_sync(MixFade, FadeIn);
             }
             if (dop)

@@ -393,7 +393,8 @@ enum class GpuPost { Posted, Skip, Gone, Mixed, Unready };
 struct SlotBuf {
     uint32_t id = 0;
     uint32_t* px = nullptr;
-    int stride = 0, w = 0, h = 0;
+    int stride = 0, w = 0, h = 0, ox = 0, oy = 0;
+    bool packed = false;
 };
 
 struct SlotDamage {
@@ -411,6 +412,7 @@ public:
     int bufs(int slot) const { return slot < 1 || slot > (int)slots_.size() ? 0 : slots_[slot - 1].n; }
     bool bound(int slot) const { return slot >= 1 && slot <= (int)slots_.size() && slots_[slot - 1].on; }
     bool sampled(int slot, uint32_t done) const;
+    bool id_busy(uint32_t id, uint32_t done) const;
     bool write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
                const SlotDamage* d = nullptr, bool cells = false);
     void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid);

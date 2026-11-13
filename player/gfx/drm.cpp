@@ -1341,8 +1341,17 @@ bool SlotTable::sampled(int slot, uint32_t done) const
         return false;
     const Slot& sl = slots_[slot - 1];
     for (int j = 0; j < sl.n; j++)
-        if (sl.b[j].last && (int32_t)(sl.b[j].last - done) > 0)
+        if ((sl.b[j].last && (int32_t)(sl.b[j].last - done) > 0) || (sl.b[j].packed && id_busy(sl.b[j].id, done)))
             return true;
+    return false;
+}
+
+bool SlotTable::id_busy(uint32_t id, uint32_t done) const
+{
+    for (const Slot& sl : slots_)
+        for (int j = 0; sl.on && j < sl.n; j++)
+            if (sl.b[j].id == id && sl.b[j].last && (int32_t)(sl.b[j].last - done) > 0)
+                return true;
     return false;
 }
 
@@ -1352,7 +1361,9 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
     if (!bound(slot))
         return false;
     Slot& sl = slots_[slot - 1];
-    auto sampled = [&](const Rec& b) { return b.last && (int32_t)(b.last - done) > 0; };
+    auto sampled = [&](const Rec& b) {
+        return (b.last && (int32_t)(b.last - done) > 0) || (b.packed && id_busy(b.id, done));
+    };
     auto owed = [&](const Rec& b, bool& span) {
         Rect all{0, 0, b.w, b.h}, r;
         span = false;
@@ -1501,7 +1512,7 @@ bool SlotTable::buf_sampled(int slot, int j, uint32_t done) const
     if (!bound(slot) || j < 0 || j >= slots_[slot - 1].n)
         return true;
     const Rec& b = slots_[slot - 1].b[j];
-    return b.last && (int32_t)(b.last - done) > 0;
+    return (b.last && (int32_t)(b.last - done) > 0) || (b.packed && id_busy(b.id, done));
 }
 
 void SlotTable::flat(int slot, int j, uint32_t seq)
@@ -1573,9 +1584,24 @@ bool SlotTable::resolve(GlFrameCmd& c)
                 return false;
             used_[d][k] = &slots_[sl - 1].b[j];
         }
-    for (uint32_t d = 0; d < c.count; d++)
-        for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
-            c.draws[d].src[k] = used_[d][k]->id;
+    auto shift = [](GlRect& r, const Rec* u) {
+        r.x0 += u->ox;
+        r.x1 += u->ox;
+        r.y0 += u->oy;
+        r.y1 += u->oy;
+    };
+    for (uint32_t d = 0; d < c.count; d++) {
+        GlDraw& g = c.draws[d];
+        int n = gl_srcs(g.op);
+        for (int k = 0; k < n; k++) {
+            g.src[k] = used_[d][k]->id;
+            if (used_[d][k]->ox || used_[d][k]->oy)
+                shift(g.sub[k], used_[d][k]);
+        }
+        const GlRect& t = g.sub[1];
+        if (n == 1 && t.x0 < t.x1 && t.y0 < t.y1 && (used_[d][0]->ox || used_[d][0]->oy))
+            shift(g.sub[1], used_[d][0]);
+    }
     return true;
 }
 

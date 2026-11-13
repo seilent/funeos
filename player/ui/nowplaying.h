@@ -752,6 +752,8 @@ private:
     const Image* bd_frame(int i) const;
     static uint16_t bd_layer(int i);
     int bd_index(const void* px) const;
+    std::shared_ptr<const Image> bd_ptr(int i) const;
+    int ring_of(const std::shared_ptr<const Image>& g) const;
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -946,6 +948,8 @@ private:
     int covers_ = 0;
     bool text_held_ = false, mark_on_ = false;
     const Image* bd_px_[kBdFrames] = {};
+    mutable std::weak_ptr<const Image> bd_ring_[kBdFrames - 1];
+    mutable uint32_t bd_ring_ver_[kBdFrames - 1] = {};
     uint32_t mix_gen_ = 0, mix_seen_ = 0;
     uint32_t bd_ver_[kBdFrames] = {}, cover_ver_[kCovers] = {1, 1, 1}, ticks_ver_ = 1, glow_ver_ = 1, rest_ver_ = 1,
                                       status_ver_ = 1;

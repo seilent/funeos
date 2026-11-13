@@ -2502,6 +2502,54 @@ uint16_t NowPlaying::bd_layer(int i)
     return (uint16_t)(i < kNpBds ? kNpBd0 + i : kNpMix);
 }
 
+std::shared_ptr<const Image> NowPlaying::bd_ptr(int i) const
+{
+    switch (i) {
+    case 0:
+        return bd_ ? bd_->plain : nullptr;
+    case 1:
+        return bd_ ? bd_->folded : nullptr;
+    case 2:
+        return handed_;
+    case 3:
+        return next_;
+    case 4:
+        return bd_prev_;
+    case 5:
+        return bd_prev_fold_;
+    default:
+        return nullptr;
+    }
+}
+
+int NowPlaying::ring_of(const std::shared_ptr<const Image>& g) const
+{
+    if (!g)
+        return -1;
+    auto same = [](const std::weak_ptr<const Image>& w, const std::shared_ptr<const Image>& s) {
+        return !w.owner_before(s) && !s.owner_before(w);
+    };
+    auto held = [&](int r) {
+        for (int j = 0; j < kNpBds; j++)
+            if (std::shared_ptr<const Image> s = bd_ptr(j); s && same(bd_ring_[r], s))
+                return true;
+        return false;
+    };
+    int free = -1;
+    for (int r = 0; r < kNpBds; r++) {
+        if (!bd_ring_[r].expired() && same(bd_ring_[r], g))
+            return r;
+        bool gone = bd_ring_[r].expired();
+        if (gone ? free < 0 || !bd_ring_[free].expired() : free < 0 && !held(r))
+            free = r;
+    }
+    if (free < 0)
+        return -1;
+    bd_ring_[free] = g;
+    bd_ring_ver_[free]++;
+    return free;
+}
+
 int NowPlaying::bd_index(const void* px) const
 {
     for (int i = 0; px && i < kBdFrames; i++)
@@ -2553,6 +2601,8 @@ void NowPlaying::step(int64_t now)
             bd_px_[i] = g;
             bd_ver_[i]++;
         }
+    for (int i = 0; i < kNpBds; i++)
+        ring_of(bd_ptr(i));
     mix_seen_ = mix_gen_;
     if (x888_shade(b) && (b.dim != shade_k_ || bd_ver_[0] != shade_bd_)) {
         shade_k_ = b.dim;
@@ -2768,17 +2818,28 @@ void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
         id += 3;
     } else {
         BackdropProgram p = backdrop_program(bd_drawn_);
-        int c = bd_index(p.copy.px);
+        auto frame = [&](const void* px, uint32_t& ver) -> int {
+            int i = bd_index(px);
+            if (i == kBdFrames - 1) {
+                ver = bd_ver_[i];
+                return kNpMix;
+            }
+            int r = i >= 0 ? ring_of(bd_ptr(i)) : -1;
+            ver = r >= 0 ? bd_ring_ver_[r] : 0;
+            return r >= 0 ? kNpBd0 + r : -1;
+        };
+        uint32_t ver = 0;
+        int c = frame(p.copy.px, ver);
         if (c >= 0) {
-            if (Op* o = quad(bd_layer(c), bd_ver_[c], kScreen))
+            if (Op* o = quad((uint16_t)c, ver, kScreen))
                 o->blend = Blend::Copy;
         } else {
             fill(p.fill, 256, kScreen);
         }
         for (int j = 0; j < 2; j++) {
-            int i = bd_index(p.src[j].px);
+            int i = frame(p.src[j].px, ver);
             if (i >= 0 && p.a[j] > 0) {
-                if (Op* o = quad(bd_layer(i), bd_ver_[i], kScreen))
+                if (Op* o = quad((uint16_t)i, ver, kScreen))
                     o->a = std::min(p.a[j], 256);
             } else {
                 id++;
@@ -2830,7 +2891,7 @@ bool NowPlaying::np_layer(uint16_t id, LayerRef& r) const
     const Image* g = nullptr;
     bool cover = id >= kNpArt0 && id < kNpArt0 + kCovers;
     if (id >= kNpBd0 && id < kNpBd0 + kNpBds)
-        g = bd_frame(id - kNpBd0);
+        g = bd_ring_[id - kNpBd0].lock().get();
     else if (id == kNpMix)
         g = bd_frame(kBdFrames - 1);
     else if (cover && id - kNpArt0 < covers_)

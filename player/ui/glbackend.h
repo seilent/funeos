@@ -87,14 +87,17 @@ struct GpuKeyDef {
     bool resident = true;
     GpuKind kind = GpuKind::Twin;
     uint16_t layer = 0;
+    bool packed = false;
 };
+
+constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 
 constexpr GpuKeyDef gpu_key_def(int key)
 {
     if (key >= gl::Item0 && key < gl::Item0 + 2 * gl::kItems)
         return (key - gl::Item0) % 2 ? GpuKeyDef{kClsSub, 2} : GpuKeyDef{kClsItem, 1};
     if (key >= gl::NpBd0 && key <= gl::NpBd5)
-        return {kClsScreen, 1, false, GpuKind::Master, (uint16_t)(kNpBd0 + (key - gl::NpBd0))};
+        return {kClsScreen, 1, false, GpuKind::Master, (uint16_t)(kNpBd0 + (key - gl::NpBd0)), true};
     if (key >= gl::NpArt0 && key <= gl::NpArt2)
         return {kClsNpArt, 1, true, GpuKind::Master, (uint16_t)(kNpArt0 + (key - gl::NpArt0))};
     switch (key) {
@@ -360,6 +363,7 @@ public:
     void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget);
     void masters_ahead(const FrameSources& src, int64_t& budget);
     void pin(const uint16_t* keys, int n);
+    void pack_near(int key) { pack_hint_ = key; }
     bool snapshot(const Frame& f, const FrameSources& src, int key, uint32_t layer, uint32_t version, Rect damage,
                   bool ring);
     bool sampled(int key) const;
@@ -405,6 +409,8 @@ public:
     void cmd_t(fx t) { cmd_t_ = t; }
 #ifndef FD_ALSA
     void (*shot_snap_fn)(void* ctx, const GlFrameCmd& c, int key) = nullptr;
+    int shot_pack(int key) const { return pack_of(key) >= 0 ? packs_[(size_t)pack_of(key)].buf : -1; }
+    void shot_place(bool on) { place_ = on; }
     void* shot_snap_ctx = nullptr;
     std::string shot_snap_why() const
     {
@@ -523,8 +529,13 @@ private:
         uint32_t serial = 0, used = 0;
         int n = 0, buf[2] = {-1, -1};
     };
+    struct PackRec {
+        int buf = -1;
+        uint16_t key[kGpuPacks] = {};
+    };
     struct MasterRec {
         GpuLayer l;
+        MipLevelT<X888> half;
         const void* px = nullptr;
         uint32_t ver = 0;
         bool known = false;
@@ -547,6 +558,10 @@ private:
     bool open();
     bool resident(int key) const;
     bool bind(int key, int tiers);
+    bool bind_packed(int key, int tiers);
+    int claim(int cls, int tiers, int key);
+    bool make_room(int cls, int need, int tiers, int key);
+    int pack_of(int key) const;
     void evict(int key);
     bool keep(int key) const;
     void collect(const Frame& f, const FrameSources& src);
@@ -556,6 +571,7 @@ private:
     bool painted_source(int key, const Op& o, GlSrc& s) const;
     bool master_source(int key, const Op& o, GlSrc& s) const;
     void master_fit(int key, const LayerRef& r, uint32_t version);
+    bool upload_half(int key, MasterRec& m, int64_t& budget);
     void masters(const Frame& f, const FrameSources& src, int64_t& budget);
     bool group_source(const Frame& f, int i, int end, const FrameSources& fs, Rect area, GlGroup& g);
     void group_posted(uint32_t seq);
@@ -569,6 +585,9 @@ private:
     SlotTable table_;
     std::vector<SlotBuf> pool_;
     std::vector<int> pool_cls_, owner_;
+    std::vector<PackRec> packs_;
+    int pack_hint_ = 0;
+    bool place_ = true;
     std::vector<KeyRec> recs_;
     std::vector<PaintRec> paint_;
     std::vector<MasterRec> master_;

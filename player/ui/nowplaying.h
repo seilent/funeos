@@ -131,6 +131,18 @@ public:
     bool at_rest(int64_t now) const;
     bool by_ops() const { return !variant_ && !lyrics_shown(); }
     int text_ahead() const { return ahead_ ? text_slot_ ^ 1 : -1; }
+    int mix_recipe(uint32_t ver, uint16_t* layer, uint32_t* lver, int* a, uint32_t& fill) const
+    {
+        if (mix_rec_.pending || mix_rec_.at != ver || !bd_frame(kBdFrames - 1))
+            return 0;
+        for (int k = 0; k < mix_rec_.n; k++) {
+            layer[k] = mix_rec_.layer[k];
+            lver[k] = mix_rec_.ver[k];
+            a[k] = mix_rec_.a[k];
+        }
+        fill = mix_rec_.fill;
+        return mix_rec_.n;
+    }
     uint32_t ops_gen() const { return ops_gen_; }
     bool np_damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const;
     Rect status_rect() const;
@@ -753,6 +765,7 @@ private:
     static uint16_t bd_layer(int i);
     int bd_index(const void* px) const;
     std::shared_ptr<const Image> bd_ptr(int i) const;
+    void mix_record(const Backdrop& cur);
     int ring_of(const std::shared_ptr<const Image>& g) const;
 
     Fonts& fonts_;
@@ -950,6 +963,14 @@ private:
     const Image* bd_px_[kBdFrames] = {};
     mutable std::weak_ptr<const Image> bd_ring_[kBdFrames - 1];
     mutable uint32_t bd_ring_ver_[kBdFrames - 1] = {};
+    struct MixRec {
+        uint16_t layer[3] = {};
+        uint32_t ver[3] = {};
+        int a[3] = {};
+        int n = 0;
+        uint32_t fill = 0, at = 0;
+        bool pending = false;
+    } mix_rec_;
     uint32_t mix_gen_ = 0, mix_seen_ = 0;
     uint32_t bd_ver_[kBdFrames] = {}, cover_ver_[kCovers] = {1, 1, 1}, ticks_ver_ = 1, glow_ver_ = 1, rest_ver_ = 1,
                                       status_ver_ = 1;

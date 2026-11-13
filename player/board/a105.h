@@ -92,7 +92,8 @@ constexpr bool kWordColor = true;
 constexpr bool kWordNamed = true;
 constexpr bool kMoveMaskResident = true;
 constexpr bool kPressArriveHome = false;
-constexpr int kGpuCounts[] = {15, 2, 2, 2, 2, 8, 4, 16, 4, 2, 4, 2, 2, 2, 2, 2, 4, 4, 2, 2, 2, 2, 2, 2, 0, 1, 1, 1, 1, 3, 2, 1};
+constexpr int kGpuCounts[] = {14, 2, 2, 2, 2, 8, 4, 16, 4, 2, 4, 2, 2, 2, 2, 2, 4, 4, 2, 2, 2, 2, 2, 2, 0, 1, 1, 1, 1, 3, 2, 1, 2,
+                               1};
 constexpr bool kTilePrewarm = false;
 constexpr bool kHasNav = false;
 constexpr bool kHasSize = true;

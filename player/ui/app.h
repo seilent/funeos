@@ -2717,6 +2717,7 @@ private:
         void evicted(uint16_t key) override;
         bool bad() const override { return app->gpu_bad_; }
         bool page_twin(int page) const override;
+        bool mix_recipe(uint32_t ver, GpuMix& out) const override;
     };
     struct MoveHooks : HomeHooks {
         using HomeHooks::HomeHooks;

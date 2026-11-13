@@ -223,7 +223,7 @@ bool GlBackend::bind_packed(int key, int tiers)
                 p = i;
     if (p < 0) {
         int i = claim(gpu_key_def(key).cls, tiers, key);
-        if (i < 0)
+        if (i < 0 || pool_[(size_t)i].w < 2 * kGpuPackW || pool_[(size_t)i].h < 2 * kGpuPackH)
             return false;
         owner_[(size_t)i] = -1;
         packs_.push_back(PackRec{i, {}});
@@ -948,12 +948,54 @@ bool GlBackend::master_source(int key, const Op& o, GlSrc& s) const
     if (!m.known || !m.l.painted || m.l.over || m.ver != o.version)
         return false;
     const GpuLayer& l = m.l;
-    if (gpu_key_def(key).packed)
+    if (gpu_half(key))
         s = GlSrc{(uint32_t)key, 0, 0, kGpuPackW, kGpuPackH, (double)l.ox, (double)l.oy, 2, GlFmt::Opaque};
     else
         s = GlSrc{(uint32_t)key, 0, 0, l.t.w, l.t.h, (double)(l.t.x0 + l.ox), (double)(l.t.y0 + l.oy), 1,
                   GlFmt::Opaque};
     s.hold = !held(key, gpu_key((uint16_t)key, l), l.ver);
+    return true;
+}
+
+bool GlBackend::mix_flatten(int key, MasterRec& m, uint32_t version)
+{
+    GpuMix r;
+    if (!twins_ || !twins_->mix_recipe(version, r) || r.n < 1 || !up() || !bind(key, 2))
+        return false;
+    GlFrameCmd c;
+    c.damage = GlRect{0, 0, kGpuPackW, kGpuPackH};
+    c.count = 1;
+    GlDraw& d = c.draws[0];
+    d.op = GlOp::Mix;
+    d.fmt = GlFmt::Opaque;
+    d.blend = GlBlend::Copy;
+    d.color = r.fill & 0xFFFFFF;
+    d.clip = c.damage;
+    gl_rect(d.m, 0, 0, kGpuPackW, kGpuPackH, kGpuPackW, kGpuPackH);
+    for (int k = 0; k < kGlSrcs; k++) {
+        int j = k < r.n ? k : 0, src = gpu_master_key(r.layer[j]);
+        if (!src || !gpu_half(src) || src >= (int)master_.size())
+            return false;
+        const MasterRec& s = master_[(size_t)src];
+        bool self = src == key;
+        if (!s.known || (self ? s.prev_ver : s.ver) != r.ver[j] ||
+            !held(src, gpu_key((uint16_t)src, s.l), self ? s.prev_lver : s.l.ver))
+            return false;
+        d.src[k] = (uint32_t)src;
+        d.sub[k] = GlRect{0, 0, kGpuPackW, kGpuPackH};
+        d.sa[k] = k < r.n ? (uint32_t)std::clamp(r.a[k], 0, 256) : 0;
+    }
+    uint32_t done = p_->gpu_done_seq(), seq = 0;
+    int j = -1;
+    for (int b = 0; b < table_.bufs(key) && j < 0; b++)
+        if (!table_.buf_sampled(key, b, done) && p_->gpu_flatten(c, key, b, seq) == GpuPost::Posted)
+            j = b;
+    if (j < 0)
+        return false;
+    m.l.painted = true;
+    m.l.rows = m.l.t.h;
+    table_.flat(key, j, seq, gpu_key((uint16_t)key, m.l), m.l.ver);
+    m.half = MipLevelT<X888>{};
     return true;
 }
 
@@ -992,9 +1034,11 @@ bool GlBackend::upload_half(int key, MasterRec& m, int64_t& budget)
 void GlBackend::master_fit(int key, const LayerRef& r, uint32_t version)
 {
     MasterRec& m = master_[(size_t)key];
+    m.prev_ver = m.ver;
+    m.prev_lver = m.l.ver;
     m.l.v = mip_view(r.s, r.mask, r.s.rect(), tok::color_bg);
     m.l.t = gl_pan_geom(m.l.v);
-    if (gpu_key_def(key).packed) {
+    if (gpu_half(key)) {
         mip_build(r.s, nullptr, r.s.rect(), tok::color_bg, m.half);
         m.l.t = GlPanTex{};
         m.l.t.w = kGpuPackW;
@@ -1036,7 +1080,9 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
                     pack_hint_ = done[j];
                     break;
                 }
-        if (budget > 0 && gpu_key_def(key).packed)
+        if (key == gl::NpMix && m.l.rows < m.l.t.h && mix_flatten(key, m, o.version))
+            continue;
+        if (budget > 0 && gpu_half(key))
             upload_half(key, m, budget);
         else if (budget > 0)
             upload(key, m.l, budget);
@@ -1050,7 +1096,7 @@ void GlBackend::masters_ahead(const FrameSources& src, int64_t& budget)
         if (!m.known || !m.l.painted || m.l.rows >= m.l.t.h)
             continue;
         LayerRef r;
-        if (gpu_key_def(key).packed) {
+        if (gpu_half(key)) {
             if (m.half.built)
                 upload_half(key, m, budget);
         } else if (src.layer(gpu_key_def(key).layer, r) && r.s.px == m.px) {

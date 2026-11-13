@@ -1228,6 +1228,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
             band_.row = 0;
             return;
         }
+        mix_record(cur);
         if (g) {
             Backdrop k = cur;
             k.dim = dim;
@@ -2502,6 +2503,35 @@ uint16_t NowPlaying::bd_layer(int i)
     return (uint16_t)(i < kNpBds ? kNpBd0 + i : kNpMix);
 }
 
+void NowPlaying::mix_record(const Backdrop& cur)
+{
+    MixRec r;
+    BackdropProgram p = backdrop_program(cur);
+    auto add = [&](const void* px, int a) {
+        int i = bd_index(px);
+        if (i < 0 || r.n >= 3)
+            return false;
+        int ring = i == kBdFrames - 1 ? -1 : ring_of(bd_ptr(i));
+        if (i != kBdFrames - 1 && ring < 0)
+            return false;
+        r.layer[r.n] = (uint16_t)(ring < 0 ? kNpMix : kNpBd0 + ring);
+        r.ver[r.n] = ring < 0 ? bd_ver_[i] : bd_ring_ver_[ring];
+        r.a[r.n++] = std::min(a, 256);
+        return true;
+    };
+    bool ok = !x888_shade(cur) && p.k == 0;
+    if (ok && p.copy.px)
+        ok = add(p.copy.px, 256);
+    r.fill = p.copy.px ? 0 : p.fill & 0xFFFFFF;
+    for (int j = 0; ok && j < 2; j++)
+        if (p.src[j].px && p.a[j] > 0)
+            ok = add(p.src[j].px, p.a[j]);
+    r.pending = true;
+    if (!ok)
+        r.n = 0;
+    mix_rec_ = r;
+}
+
 std::shared_ptr<const Image> NowPlaying::bd_ptr(int i) const
 {
     switch (i) {
@@ -2600,6 +2630,10 @@ void NowPlaying::step(int64_t now)
         if (const Image* g = bd_frame(i); g != bd_px_[i] || (i == kBdFrames - 1 && mix_gen_ != mix_seen_)) {
             bd_px_[i] = g;
             bd_ver_[i]++;
+            if (i == kBdFrames - 1) {
+                mix_rec_.at = mix_rec_.pending && g ? bd_ver_[i] : 0;
+                mix_rec_.pending = false;
+            }
         }
     for (int i = 0; i < kNpBds; i++)
         ring_of(bd_ptr(i));

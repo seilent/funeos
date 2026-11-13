@@ -79,7 +79,8 @@ enum MoveKey : int {
     NpArt0,
     NpArt1,
     NpArt2,
-    Keys = NpArt2
+    NpMix,
+    Keys = NpMix
 };
 
 constexpr int kScreenSlotW = board::kScreenW + 2, kScreenSlotH = board::kScreenH + 2;

@@ -3439,6 +3439,8 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsNpArt] = {art, art};
     s[kClsNpText] = {gl::kScreenSlotW, gl::kScreenSlotH};
     s[kClsNpGlow] = {gl::kScreenSlotW, gl::kScreenSlotH};
+    s[kClsNpMix] = {kGpuPackW, kGpuPackH, true};
+    s[kClsNpMix].group = true;
     s[kClsNpSnap] = {gl::kScreenSlotW, gl::kScreenSlotH};
     s[kClsNpSnap].group = true;
     for (int c = 0; c < kGpuClasses; c++)
@@ -22439,6 +22441,12 @@ int App::Twins::key(uint16_t layer) const
     if (layer_in(LayerBlock::Pivot, layer))
         return pivot_role(layer);
     return layer_in(LayerBlock::Move, layer) ? app->move_role(layer) : 0;
+}
+
+bool App::Twins::mix_recipe(uint32_t ver, GpuMix& out) const
+{
+    out.n = app->np_.mix_recipe(ver, out.layer, out.ver, out.a, out.fill);
+    return out.n > 0;
 }
 
 bool App::Twins::page_twin(int page) const

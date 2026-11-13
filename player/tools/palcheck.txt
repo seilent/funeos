@@ -210,6 +210,7 @@ ui/glbackend.cpp|MipView v = mip_view(sc.surface(), sc.mask.data(), e.r.x0, e.r.
 ui/glbackend.cpp|c.ground(lb, tok::color_bg);|1
 ui/glbackend.cpp|r.v = mip_view(r.px.surface(), r.px.mask.data(), e.r.x0, e.r.y0, tok::color_bg);|1
 ui/glbackend.cpp|m.l.v = mip_view(r.s, r.mask, r.s.rect(), tok::color_bg);|1
+ui/glbackend.cpp|mip_build(r.s, nullptr, r.s.rect(), tok::color_bg, m.half);|1
 ui/hub.cpp|alpha256(letter_role().alpha), t, {}, kWhite);|1
 ui/hub.cpp|cell.accent ? accent(ui_scheme()) : kWhite);|1
 ui/hub.cpp|alpha256(caption_role().alpha), cap, {}, kWhite);|1

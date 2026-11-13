@@ -70,6 +70,7 @@ enum GpuClass : int {
     kClsNpArt,
     kClsNpText,
     kClsNpGlow,
+    kClsNpMix,
     kClsNpSnap,
     kGpuClasses
 };
@@ -98,6 +99,8 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return (key - gl::Item0) % 2 ? GpuKeyDef{kClsSub, 2} : GpuKeyDef{kClsItem, 1};
     if (key >= gl::NpBd0 && key <= gl::NpBd5)
         return {kClsScreen, 1, false, GpuKind::Master, (uint16_t)(kNpBd0 + (key - gl::NpBd0)), true};
+    if (key == gl::NpMix)
+        return {kClsNpMix, 2, false, GpuKind::Master, kNpMix};
     if (key >= gl::NpArt0 && key <= gl::NpArt2)
         return {kClsNpArt, 1, true, GpuKind::Master, (uint16_t)(kNpArt0 + (key - gl::NpArt0))};
     switch (key) {
@@ -270,6 +273,16 @@ struct GpuSpan {
     SlotDamage damage() const { return SlotDamage{this, span}; }
 };
 
+struct GpuMix {
+    uint16_t layer[kGlSrcs] = {};
+    uint32_t ver[kGlSrcs] = {};
+    int a[kGlSrcs] = {};
+    int n = 0;
+    uint32_t fill = 0;
+};
+
+constexpr bool gpu_half(int key) { return gpu_key_def(key).packed || key == gl::NpMix; }
+
 struct GlTwins {
     virtual ~GlTwins() = default;
     virtual bool source(const Op& o, GlSrc& s) const = 0;
@@ -279,6 +292,7 @@ struct GlTwins {
     virtual void evicted(uint16_t key) = 0;
     virtual bool bad() const = 0;
     virtual bool page_twin(int) const { return false; }
+    virtual bool mix_recipe(uint32_t, GpuMix&) const { return false; }
 };
 
 struct GlUps {
@@ -536,6 +550,7 @@ private:
     struct MasterRec {
         GpuLayer l;
         MipLevelT<X888> half;
+        uint32_t prev_ver = 0, prev_lver = 0;
         const void* px = nullptr;
         uint32_t ver = 0;
         bool known = false;
@@ -572,6 +587,7 @@ private:
     bool master_source(int key, const Op& o, GlSrc& s) const;
     void master_fit(int key, const LayerRef& r, uint32_t version);
     bool upload_half(int key, MasterRec& m, int64_t& budget);
+    bool mix_flatten(int key, MasterRec& m, uint32_t version);
     void masters(const Frame& f, const FrameSources& src, int64_t& budget);
     bool group_source(const Frame& f, int i, int end, const FrameSources& fs, Rect area, GlGroup& g);
     void group_posted(uint32_t seq);

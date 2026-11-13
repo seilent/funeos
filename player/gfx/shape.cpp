@@ -553,8 +553,10 @@ bool Fonts::warm(const TextStyle& st, std::string_view s, Dir d, Need n, int buc
     std::shared_ptr<const TextLayout> l = find_layout(st, s, d, true, 2);
     for (const TextLayout::G& g : l->g) {
         uint64_t k = key_of(bucket, g.face, st.px, (int)g.gid);
-        if (!(bucket ? scaled_ : plain_).map.count(k))
+        if (!(bucket ? scaled_ : plain_).map.count(k)) {
+            note_src(k, src_);
             ask(k, n, false, false, -1, -1);
+        }
     }
     return l->complete;
 }

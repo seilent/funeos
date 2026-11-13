@@ -4102,6 +4102,9 @@ void App::play_tile(int64_t now)
     if (qp_req_ && (!t || t->section == kPlayingSection || qp_.focus() != qp_req_tile_ || qp_same(*t)))
         qp_veto();
     uint32_t req = qp_req_;
+    if (req)
+        log_info("funeos: qp press up at +%llu frames, press shown %d, hold %d\n",
+                 (unsigned long long)(frame_seq_ - qp_req_seq_), qp_warm_, play_hold_.on);
     if (t && (t->section == kPlayingSection || qp_same(*t))) {
         leave_freeze(now);
         if (!phone_track_ && player_ && !player_->empty() && !player_->will_play() && !dac_held())
@@ -4282,6 +4285,7 @@ void App::qp_request()
     play_unhold();
     qp_req_ = player_->request({std::move(tracks), 0, false, true, {}, true});
     qp_req_tile_ = qp_.focus();
+    qp_req_seq_ = frame_seq_;
     qp_warm_ = qp_text_ = false;
     fonts_.set_copy_hold(copy_hold());
 }
@@ -18353,19 +18357,31 @@ void App::warm_track(uint32_t t, uint32_t ahead, Need n, bool toast)
         return;
     warm_tracks_++;
     std::vector<WarmText> l;
+    size_t from = 0;
+    auto tag = [&](uint8_t src) {
+        for (size_t i = from; i < l.size(); i++)
+            l[i].src = src;
+        from = l.size();
+    };
     if (toast)
         Toast::warm(v.artist, v.title, l);
+    tag(Fonts::SrcToast);
     PullDown::warm_track(v.artist, v.title, false, l);
+    tag(Fonts::SrcPull);
     std::vector<std::string> next;
     for (uint32_t i = 0; ahead && i < (uint32_t)np_lay().next_count; i++) {
         uint32_t x = player_->upcoming_track(ahead + i);
         next.push_back(x == kNone ? std::string() : player_->info(x).title);
     }
     np_.warm(v.artist, v.album, v.title, next, l);
+    tag(Fonts::SrcNp);
     Hub::warm_track(v.title, v.artist, v.album, l);
+    tag(Fonts::SrcHub);
     VolumeHud::warm(v.artist, v.title, l);
+    tag(Fonts::SrcVol);
     if (lock_on())
         LockPage::warm(v.title, v.artist, v.album, l);
+    tag(Fonts::SrcLock);
     warm_list(std::move(l), n);
 }
 
@@ -18504,6 +18520,7 @@ void App::warm_pass(std::deque<Warm>& q, bool idle)
         Warm w = std::move(q.front());
         q.pop_front();
         fonts_.set_arm(w.arm);
+        fonts_.set_src(w.t.src);
         if (w.pivot >= 0) {
             std::vector<WarmText> l;
             hub_.warm_pivot(w.pivot, l);
@@ -18519,6 +18536,7 @@ void App::warm_pass(std::deque<Warm>& q, bool idle)
         warm_step_ns_ = std::max(warm_step_ns_, d - was);
     }
     fonts_.set_arm(false);
+    fonts_.set_src(Fonts::SrcOther);
     warm_pass_ns_ = std::max(warm_pass_ns_, d);
 }
 
@@ -18550,6 +18568,7 @@ void App::post_holds()
 {
     fonts_.unhold();
     hold_posted_ = true;
+    fonts_.set_src(Fonts::SrcHold);
     for (TextHold* h : {&toast_hold_, &np_hold_, &pd_hold_, &auto_hold_, &play_hold_})
         for (size_t i = 0; h->on && i < h->text.size(); i++) {
             const WarmText& t = h->text[i];
@@ -18557,6 +18576,7 @@ void App::post_holds()
                             : fonts_.warm(t.st, t.s.c_str(), Need::Hold, t.bucket);
             hold_posted_ = ok && hold_posted_;
         }
+    fonts_.set_src(Fonts::SrcOther);
     if (!hold_posted_)
         fonts_.preload();
 }
@@ -19477,6 +19497,8 @@ void App::tick_at(int64_t now)
     }
     if (qp_req_ && !qp_warm_ && qp_.pressed_tile() && qp_.presses().on.p.framed_shown) {
         qp_warm_ = true;
+        log_info("funeos: qp press shown at +%llu frames after the request\n",
+                 (unsigned long long)(frame_seq_ - qp_req_seq_));
         if (!off_)
             ask_art(player_->build_track());
     }
@@ -20998,7 +21020,7 @@ void App::close_now_playing(int64_t now)
     bool leave_owed = false;
     {
         Canvas c = layer_canvas(content_);
-        band_begin();
+        band_begin(BandLeave);
         np_.render(c, now, false, false, tok::color_bg);
         leave_owed = band_end();
     }
@@ -29529,7 +29551,7 @@ bool App::np_slice(int64_t at, bool all)
             Rect band{0, kPortraitH * m.np_slice / m.np_slices, kPortraitW,
                       kPortraitH * (m.np_slice + 1) / m.np_slices};
             if (home) {
-                band_begin();
+                band_begin(BandHome);
                 render_snapshot(layer_[0].surface(), move_.t0(), false, false, false, false, band);
                 if (band_end()) {
                     m.np_glyph_r = m.np_glyph_r.unite(band);
@@ -29582,7 +29604,7 @@ bool App::np_slice(int64_t at, bool all)
         bool owed = false, deferred = false;
         if (snap) {
             Owed o(fonts_, owed);
-            band_begin();
+            band_begin(BandHome);
             render_snapshot(layer_[0].surface(), move_.t0(), false, false, false);
             deferred = band_end();
         } else {
@@ -29705,8 +29727,9 @@ bool App::np_art_step(Rect a, const std::function<void()>& band)
 #endif
 }
 
-void App::band_begin()
+void App::band_begin(int kind)
 {
+    band_kind_ = kind;
     band_d0_ = fonts_.deferrals();
     fonts_.set_band(true);
 }
@@ -29718,6 +29741,7 @@ bool App::band_end()
         if (std::find(mv_.np_faces.begin(), mv_.np_faces.end(), f) == mv_.np_faces.end())
             mv_.np_faces.push_back(f);
     fonts_.clear_band_faces();
+    band_def_[band_kind_] += fonts_.deferrals() - band_d0_;
     return fonts_.deferrals() != band_d0_;
 }
 
@@ -29734,7 +29758,7 @@ void App::np_band(int y0, int y1)
     Canvas c = layer_canvas(move_buf(m.arrive));
     c.set_bound(band);
     c.set_clip(band);
-    band_begin();
+    band_begin(move_.kind() == MoveKind::T8 ? BandPage : BandNp);
     if (move_.kind() == MoveKind::T8) {
         render_page(m.to, c, move_.t0(), false, false, false);
     } else {
@@ -29854,7 +29878,7 @@ void App::np_glyph_tick()
 #ifdef FD_BOARD_A105
                 np_t8_gen_++;
 #endif
-                band_begin();
+                band_begin(BandHome);
                 render_snapshot(layer_[0].surface(), move_.t0(), false, false, false, false, b);
                 if (band_end())
                     m.np_glyph_r = m.np_glyph_r.unite(b);
@@ -29896,7 +29920,7 @@ void App::np_glyph_tick()
             Canvas c = layer_canvas(content_);
             c.set_bound(b);
             c.set_clip(b);
-            band_begin();
+            band_begin(BandLeave);
             np_.render(c, m.np_leave_at, false, false, tok::color_bg, NpParts{}, b);
             if (band_end())
                 m.np_leave_r = m.np_leave_r.unite(b);
@@ -29952,7 +29976,7 @@ void App::np_strips_render(bool status)
         ticks_gen_++;
 #endif
         Canvas c(np_ticks_);
-        band_begin();
+        band_begin(BandStrips);
         np_.render_ticks(c, now_, m.np_ticks.y0);
         if (band_end())
             m.np_strips_glyph = true;
@@ -29965,7 +29989,7 @@ void App::np_strips_render(bool status)
         status_gen_++;
 #endif
         Canvas c(np_status_);
-        band_begin();
+        band_begin(BandStrips);
         np_.render_status(c, now_);
         if (band_end())
             m.np_strips_glyph = true;

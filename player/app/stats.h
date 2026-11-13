@@ -1003,6 +1003,42 @@ struct Stats {
         return l;
     }
 
+    struct ProfAll {
+        static constexpr size_t kCap = 512;
+        struct Entry {
+            char k[32];
+            uint32_t seq;
+            prof::Frame f;
+        };
+        std::vector<Entry> v;
+        bool on = false;
+        void set(bool o)
+        {
+            on = o;
+            if (on)
+                v.reserve(kCap);
+            else
+                std::vector<Entry>().swap(v);
+        }
+        void push(const std::string& k, uint32_t seq, const prof::Frame& f)
+        {
+            if (!on || v.size() >= v.capacity())
+                return;
+            v.emplace_back();
+            Entry& e = v.back();
+            snprintf(e.k, sizeof e.k, "%s", k.c_str());
+            e.seq = seq;
+            e.f = f;
+        }
+        template <class Out> void flush(Out&& out)
+        {
+            for (const Entry& e : v)
+                out(e);
+            v.clear();
+        }
+    };
+    ProfAll all;
+
     static std::string prof_frame(const prof::Frame& f)
     {
         std::string l = "work " + ms2(f.work_ns / 1000) + " events " + ms2(f.ev_ns / 1000);

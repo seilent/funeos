@@ -49,6 +49,7 @@ struct WarmText {
     int bucket = 0;
     Dir dir = Dir::Auto;
     bool run = false;
+    uint8_t src = 0;
 };
 
 struct RangedFace {
@@ -224,6 +225,16 @@ public:
     int nice() const { return nice_.load(std::memory_order_relaxed); }
     int tid() const { return tid_.load(); }
     uint32_t busy_us() const { return busy_us_.load(std::memory_order_relaxed); }
+    enum Src : uint8_t { SrcOther, SrcToast, SrcPull, SrcNp, SrcHub, SrcVol, SrcLock, SrcHold, SrcDraw, kSrcs };
+    struct Jobs {
+        uint32_t n[4] = {}, us[4] = {}, sn[kSrcs] = {}, sus[kSrcs] = {};
+        int px = 0;
+        uint64_t wait_key = 0;
+        uint32_t waits = 0, wait_us = 0, deferred = 0;
+    };
+    Jobs take_jobs();
+    void set_src(int s) { src_ = s; }
+    void set_trace(bool on) { trace_.store(on, std::memory_order_relaxed); }
     uint32_t ahead_held() const { return ahead_held_; }
     uint32_t round_used() const { return round_used_; }
     uint32_t round_held() const { return ahead_held_ - round_held0_; }
@@ -415,6 +426,18 @@ private:
     std::atomic<int> nice_{0};
     void renice(int nice);
     std::atomic<uint32_t> worker_rasters_{0}, boosts_{0}, waits_{0}, ahead_rasters_{0}, ahead_us_{0}, busy_us_{0};
+    std::atomic<uint32_t> jobs_n_[4] = {}, jobs_us_[4] = {}, jobs_top_us_{0}, jobs_top_px_{0};
+    std::atomic<uint32_t> src_n_[kSrcs] = {}, src_us_[kSrcs] = {};
+    std::atomic<bool> trace_{false};
+    std::mutex src_mu_;
+    std::unordered_map<uint64_t, uint8_t> src_of_;
+    int src_ = 0;
+    uint64_t wait_key_ = 0;
+    uint32_t wait_n_ = 0, wait_us_ = 0, jobs_d0_ = 0;
+    void note_src(uint64_t key, int s);
+    void count_job(int px, int64_t t0);
+    int job_need_ = 0;
+    uint64_t job_key_ = 0;
     std::atomic<uint32_t> cost_us_[kAheadTile]{kAheadBudgetUs, kAheadBudgetUs}, tile_rate_{0};
     uint32_t cost_n_[kAheadKinds] = {};
     std::function<uint32_t(int kind)> job_us_;

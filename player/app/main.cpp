@@ -9701,6 +9701,7 @@ int main(int argc, char** argv)
     app.set_step_flag(access((dev_dir + "/stepclock").c_str(), F_OK) == 0);
     app.set_movecheck(access((dev_dir + "/movecheck").c_str(), F_OK) == 0);
     app.set_warptally(access((dev_dir + "/warptally").c_str(), F_OK) == 0);
+    st.all.set(access((dev_dir + "/profall").c_str(), F_OK) == 0);
     app.set_leave_warm(access((dev_dir + "/noleavewarm").c_str(), F_OK) != 0);
     MemRes memres;
     memres.set_on(log_info_on() && access((dev_dir + "/memres").c_str(), F_OK) == 0);
@@ -10379,6 +10380,18 @@ int main(int argc, char** argv)
                         if (tally != app.warptally()) {
                             app.set_warptally(tally);
                             log_info("funeos: warp tally %s\n", tally ? "on" : "off");
+                        }
+                        bool all = access((dev_dir + "/profall").c_str(), F_OK) == 0;
+                        if (!st.all.v.empty()) {
+                            log_info("funeos: prof-all %zu frames of %zu bytes an entry\n", st.all.v.size(),
+                                     sizeof(Stats::ProfAll::Entry));
+                            st.all.flush([](const Stats::ProfAll::Entry& e) {
+                                log_info("funeos: prof-all %s %u: %s\n", e.k, e.seq, Stats::prof_frame(e.f).c_str());
+                            });
+                        }
+                        if (all != st.all.on) {
+                            st.all.set(all);
+                            log_info("funeos: prof all %s\n", all ? "on" : "off");
                         }
                         bool warm = access((dev_dir + "/noleavewarm").c_str(), F_OK) != 0;
                         if (warm != app.leave_warm()) {
@@ -11095,9 +11108,34 @@ int main(int argc, char** argv)
                 if (int dn; engine && engine->decode_nice(dn))
                     f.dec_nice = dn;
                 st.prof(ph, f);
-                if (f.work_ns + f.ev_ns > kPanelNs)
+                if (st.all.on && app.page_moving())
+                    st.all.push(ph, p.posted_seq(), f);
+                fonts.set_trace(log_info_on());
+                Fonts::Jobs fj = fonts.take_jobs();
+                uint32_t bd[App::kBandKinds] = {};
+                app.take_band_defers(bd);
+                bool slow = f.work_ns + f.ev_ns > kPanelNs;
+                if (slow)
                     log_info("funeos: prof-frame %s %u: %s\n", ph.c_str(), p.posted_seq(),
                              Stats::prof_frame(f).c_str());
+                uint32_t jn = fj.n[0] + fj.n[1] + fj.n[2] + fj.n[3];
+                if (slow || (app.page_moving() && (jn || fj.waits || fj.deferred)))
+                    log_info("funeos: font jobs %s %u: hold %u %u us, visible %u %u us, predicted %u %u us, warm %u "
+                             "%u us; toast %u %u us, pull %u %u us, np %u %u us, hub %u %u us, vol %u %u us, lock "
+                             "%u %u us, hold %u %u us, draw %u %u us, other %u %u us; top px %d; ui waits %u, top %u "
+                             "us on key %llx; deferred %u (np %u, leave %u, page %u, home %u, strips %u); nivcsw %ld "
+                             "thr.font %.2f fontbusy %.2f\n",
+                             ph.c_str(), p.posted_seq(), fj.n[0], fj.us[0], fj.n[1], fj.us[1], fj.n[2], fj.us[2],
+                             fj.n[3], fj.us[3], fj.sn[Fonts::SrcToast], fj.sus[Fonts::SrcToast],
+                             fj.sn[Fonts::SrcPull], fj.sus[Fonts::SrcPull], fj.sn[Fonts::SrcNp], fj.sus[Fonts::SrcNp],
+                             fj.sn[Fonts::SrcHub], fj.sus[Fonts::SrcHub], fj.sn[Fonts::SrcVol], fj.sus[Fonts::SrcVol],
+                             fj.sn[Fonts::SrcLock], fj.sus[Fonts::SrcLock], fj.sn[Fonts::SrcHold],
+                             fj.sus[Fonts::SrcHold], fj.sn[Fonts::SrcDraw], fj.sus[Fonts::SrcDraw],
+                             fj.sn[Fonts::SrcOther], fj.sus[Fonts::SrcOther], fj.px, fj.waits, fj.wait_us,
+                             (unsigned long long)fj.wait_key, fj.deferred, bd[App::BandNp], bd[App::BandLeave],
+                             bd[App::BandPage], bd[App::BandHome], bd[App::BandStrips], f.nivcsw,
+                             (double)f.font_ns / 1e6,
+                             (double)f.fontbusy / 1e3);
                 prof::ev_open();
             }
             if (first) {

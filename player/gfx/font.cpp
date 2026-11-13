@@ -128,6 +128,8 @@ int64_t mono_ms()
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
+thread_local bool t_worker = false;
+
 int64_t mono_us()
 {
     timespec ts;
@@ -564,7 +566,10 @@ bool Fonts::start_worker()
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (efd_ < 0)
         return false;
-    th_ = std::thread([this] { run(); });
+    th_ = std::thread([this] {
+        t_worker = true;
+        run();
+    });
     pthread_setname_np(th_.native_handle(), "fd-font");
     return true;
 }
@@ -670,6 +675,7 @@ float Fonts::factor(int px, int b)
 
 Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor, float sx, float sy)
 {
+    int64_t t0 = t_worker ? mono_us() : -1;
     Face& f = face(fi);
     float sc = em_scale(f, px) * factor, ry = sy - (float)rise_at(f, px) * factor / 64, wy = std::floor(ry);
     ry -= wy;
@@ -691,16 +697,75 @@ Fonts::Glyph Fonts::make(int fi, int px, int gid, float factor, float sx, float 
     } else {
         g.w = g.h = 0;
     }
+    if (t0 >= 0)
+        count_job(px, t0);
     return g;
+}
+
+void Fonts::count_job(int px, int64_t t0)
+{
+    int need = std::clamp(job_need_, 0, 3);
+    uint32_t us = (uint32_t)(mono_us() - t0);
+    jobs_n_[need].fetch_add(1, std::memory_order_relaxed);
+    jobs_us_[need].fetch_add(us, std::memory_order_relaxed);
+    if (us > jobs_top_us_.load(std::memory_order_relaxed)) {
+        jobs_top_us_.store(us, std::memory_order_relaxed);
+        jobs_top_px_.store((uint32_t)px, std::memory_order_relaxed);
+    }
+    if (!trace_.load(std::memory_order_relaxed))
+        return;
+    int s = SrcOther;
+    {
+        std::lock_guard<std::mutex> lk(src_mu_);
+        auto it = src_of_.find(job_key_);
+        if (it != src_of_.end())
+            s = it->second;
+    }
+    src_n_[s].fetch_add(1, std::memory_order_relaxed);
+    src_us_[s].fetch_add(us, std::memory_order_relaxed);
+}
+
+void Fonts::note_src(uint64_t key, int s)
+{
+    if (!trace_.load(std::memory_order_relaxed))
+        return;
+    std::lock_guard<std::mutex> lk(src_mu_);
+    if (src_of_.size() >= 4096)
+        src_of_.clear();
+    src_of_[key] = (uint8_t)s;
+}
+
+Fonts::Jobs Fonts::take_jobs()
+{
+    Jobs j;
+    for (int i = 0; i < 4; i++) {
+        j.n[i] = jobs_n_[i].exchange(0, std::memory_order_relaxed);
+        j.us[i] = jobs_us_[i].exchange(0, std::memory_order_relaxed);
+    }
+    for (int i = 0; i < kSrcs; i++) {
+        j.sn[i] = src_n_[i].exchange(0, std::memory_order_relaxed);
+        j.sus[i] = src_us_[i].exchange(0, std::memory_order_relaxed);
+    }
+    jobs_top_us_.store(0, std::memory_order_relaxed);
+    j.px = (int)jobs_top_px_.exchange(0, std::memory_order_relaxed);
+    j.wait_key = std::exchange(wait_key_, 0);
+    j.waits = std::exchange(wait_n_, 0);
+    j.wait_us = std::exchange(wait_us_, 0);
+    j.deferred = deferrals_ - jobs_d0_;
+    jobs_d0_ = deferrals_;
+    return j;
 }
 
 Fonts::Glyph Fonts::turned(int fi, int px, int gid, int angle, float sx, float sy)
 {
+    int64_t t0 = t_worker ? mono_us() : -1;
     Face& f = face(fi);
     float lift = han_on(f, px) ? (float)f.rise * f.upem_han / f.upem_raw : 0;
     Glyph g;
     if (!turn_glyph(f.info, em_scale(f, px), gid, angle, g.w, g.h, g.xoff, g.yoff, g.rot, sx, sy, lift))
         g.w = g.h = 0;
+    if (t0 >= 0)
+        count_job(px, t0);
     return g;
 }
 
@@ -946,7 +1011,14 @@ Fonts::Glyph* Fonts::claim(Cache& c, uint64_t key, int fi, int px, int gid, floa
             waits_++;
             busy_nice_ = false;
             boost();
+            int64_t w0 = mono_us();
             done_cv_.wait(lk, [&] { return !(busy_on_ && busy_.key == key); });
+            uint32_t us = (uint32_t)(mono_us() - w0);
+            wait_n_++;
+            if (us > wait_us_) {
+                wait_us_ = us;
+                wait_key_ = key;
+            }
         }
         for (size_t i = 0; i < done_.size(); i++)
             if (done_[i].job.key == key) {
@@ -982,6 +1054,7 @@ Fonts::Glyph* Fonts::glyph(int fi, int px, int gid, int x, int y, bool& pending,
     if (fi >= kPrimFaces)
         misses_++;
     if (th_.joinable() && fi >= kPrimFaces && budget_ >= 0) {
+        note_src(key, SrcDraw);
         ask(key, need_, need_ == Need::Visible, false, x, y);
         miss = true;
         return nullptr;
@@ -1028,6 +1101,7 @@ Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, int x, int y, bool& 
     bool later = th_.joinable() && fi >= kPrimFaces;
     if (later) {
         bool whole = budget_ < 0;
+        note_src(got, SrcDraw);
         ask(got, whole ? Need::Visible : need_, whole || need_ == Need::Visible, whole, x, y);
         subst = true;
     } else {
@@ -1596,8 +1670,10 @@ bool Fonts::warm(const TextStyle& st, const char* s, Need n, int bucket)
         if (fi < 0)
             continue;
         uint64_t k = key_of(bucket, fi, st.px, gid);
-        if (!(bucket ? scaled_ : plain_).map.count(k))
+        if (!(bucket ? scaled_ : plain_).map.count(k)) {
+            note_src(k, src_);
             ask(k, n, false, false, -1, -1);
+        }
     }
     return all;
 }
@@ -1771,6 +1847,8 @@ void Fonts::run()
             std::function<void()> task = std::move(tasks_.front());
             tasks_.pop_front();
             task_on_ = true;
+            job_need_ = (int)Need::Warm;
+            job_key_ = 0;
             lk.unlock();
             renice(0);
             task();
@@ -1789,6 +1867,8 @@ void Fonts::run()
             uint32_t tpx = ahead_tasks_.front().px;
             ahead_tasks_.pop_front();
             task_on_ = true;
+            job_need_ = (int)Need::Warm;
+            job_key_ = 0;
             lk.unlock();
             renice(kWarmNice);
             auto t0 = std::chrono::steady_clock::now();
@@ -1828,6 +1908,8 @@ void Fonts::run()
         jobs_.erase(jobs_.begin() + i);
         busy_on_ = true;
         busy_nice_ = busy_.need == Need::Warm || direct_key(busy_.key) || busy_.arm;
+        job_need_ = (int)busy_.need;
+        job_key_ = busy_.key;
         uint64_t k = busy_.key;
         bool warm = busy_nice_;
         lk.unlock();

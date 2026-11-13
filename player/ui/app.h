@@ -1354,6 +1354,12 @@ public:
     uint32_t art_ask_track() const { return art_ask_ns_ ? art_ask_track_ : kNone; }
     uint32_t warm_build() const { return warm_build_; }
     uint32_t warm_tracks() const { return warm_tracks_; }
+    enum BandKind : uint8_t { BandNp, BandLeave, BandPage, BandHome, BandStrips, kBandKinds };
+    void take_band_defers(uint32_t* out)
+    {
+        for (int i = 0; i < kBandKinds; i++)
+            out[i] = std::exchange(band_def_[i], 0u);
+    }
     bool knob_focus_shown() const { return knob_at_ >= 0; }
     bool pan_dragging() const { return pan_drag_; }
     Rect menu_ink() const { return menu_ink_; }
@@ -2350,7 +2356,7 @@ private:
     bool np_slice(int64_t at, bool all);
     void np_band(int y0, int y1);
     bool np_art_step(Rect a, const std::function<void()>& band);
-    void band_begin();
+    void band_begin(int kind);
     bool band_end();
     void np_glyph_tick();
     LayerRef np_arrive_ref();
@@ -3338,7 +3344,8 @@ private:
     int64_t np_return_ms_ = kNpReturnMs;
     LockPage lock_;
     bool lock_armed_ = false, lock_shown_ = false, lock_sheet_ = false, lock_under_ = false;
-    uint64_t frame_seq_ = 0, lock_seq_ = 0, full_gen_ = 0, lock_gen_ = 0, lock_sig_ = 0;
+    uint64_t frame_seq_ = 0, lock_seq_ = 0, full_gen_ = 0, lock_gen_ = 0, lock_sig_ = 0, qp_req_seq_ = 0,
+             row_req_seq_ = 0;
     uint32_t lock_sheets_ = 0, lock_unders_ = 0;
     int64_t last_input_ = 0, unplug_at_ = -1, usb_settle_at_ = -1, np_return_at_ = -1;
     bool powered_was_ = false, host_powered_ = false;
@@ -3815,7 +3822,8 @@ private:
     Rect ring_at_{};
     bool ring_built_ = false, ring_lit_ = false;
     Layer np_ring_{0, 0}, np_ticks_{0, 0}, np_status_{0, 0}, np_art_{0, 0};
-    uint32_t np_art_gen_ = 0, band_d0_ = 0;
+    uint32_t np_art_gen_ = 0, band_d0_ = 0, band_def_[kBandKinds] = {};
+    int band_kind_ = BandNp;
     bool art_layer_on_ = true, art_mask_ = false;
 #ifdef FD_BOARD_A105
     Layer np_under_{0, 0};

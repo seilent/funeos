@@ -3480,7 +3480,11 @@ bool ArtService::render_cut(void* p)
     if (pj.kind == PushJob::Data)
         s.backlog_ -= pj.bytes.size();
     l.unlock();
+    if (s.bd_raised_)
+        s.art_nice(10);
     s.push_job(pj);
+    if (s.bd_raised_)
+        s.art_nice(0);
     s.link_done_++;
     s.wake();
     ArtistEntry now = s.store_.drawn(c.key);
@@ -3630,6 +3634,14 @@ void ArtService::backdrop(uint64_t key, uint32_t crc, uint64_t keep)
     cv_.notify_one();
 }
 
+void ArtService::art_nice(int n)
+{
+    if (opts_.set_nice)
+        opts_.set_nice(n);
+    else
+        lower_priority(n, false);
+}
+
 void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
 {
     BackdropDone d;
@@ -3643,7 +3655,10 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
             std::lock_guard<std::mutex> l(mu_);
             shade = shade_;
             bg = shade_bg_;
+            bd_raised_ = board::kUiRt && ui_fifo() && key == bd_want_;
         }
+        if (bd_raised_)
+            art_nice(0);
         bool rows = board::kBackdropRows && shade;
         std::shared_ptr<Image> plain = shade ? std::make_shared<Image>() : nullptr;
         size_t px = (size_t)bd_w_ * bd_h_;
@@ -3654,6 +3669,9 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
         row_shade_ = nullptr;
         if (r == Draw::Ok && plain && !rows)
             shade_frame(d.img, *plain, shade, bg);
+        if (bd_raised_)
+            art_nice(10);
+        bd_raised_ = false;
         fly_bytes_ = 0;
         if (r == Draw::Cut) {
             std::lock_guard<std::mutex> l(mu_);

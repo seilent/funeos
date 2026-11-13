@@ -370,6 +370,7 @@ public:
     void set_append(bool ok) { append_ok_ = ok; }
     void set_writable(bool on);
     void set_screen(bool on);
+    void set_ui_fifo(const std::atomic<bool>* f) { ui_fifo_.store(f, std::memory_order_release); }
     int event_fd() const { return efd_; }
     bool take(ArtResult& r);
     void fetch(const std::string& path);
@@ -582,6 +583,12 @@ private:
     void push_busy(const PushJob& j);
     void publish_blocks();
     void decode_backdrop_job(uint64_t key, uint32_t crc);
+    void art_nice(int n);
+    bool ui_fifo() const
+    {
+        const std::atomic<bool>* f = ui_fifo_.load(std::memory_order_acquire);
+        return f && f->load(std::memory_order_relaxed);
+    }
     enum class Draw { Ok, None, Cut };
     enum class CutWhy { None, Hold, Want, Arena, Key };
     struct RenderCtx {
@@ -766,6 +773,8 @@ private:
     std::string want_dir_;
     std::atomic<uint32_t> gen_{0}, ack_{0};
     std::atomic<pid_t> tid_{0};
+    bool bd_raised_ = false;
+    std::atomic<const std::atomic<bool>*> ui_fifo_{nullptr};
     ArtOptions opts_;
     bool quit_ = false, sync_ = false, held_ = false, busy_ = false;
     int efd_ = -1;

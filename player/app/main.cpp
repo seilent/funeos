@@ -10242,6 +10242,7 @@ int main(int argc, char** argv)
         ro.present = present_rt(p);
         ro.phase = [&app] { return stats_label(app, now_ns() / 1000000); };
         rt.open(ro);
+        art.set_ui_fifo(rt.ui_flag());
     }
 #endif
     CfsCanary canary;
@@ -11315,6 +11316,7 @@ int main(int argc, char** argv)
         sleep_run->stop();
     if constexpr (board::kCpuBoost)
         boost.stop();
+    art.set_ui_fifo(nullptr);
     rt.stop();
     canary.stop();
     companion.bye(proto::val::BYE_REASON::shutdown, now_ns() / 1000000);

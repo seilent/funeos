@@ -198,10 +198,12 @@ void UiRt::xcpu(const siginfo_t* si)
     }
     if (!flag_) {
         if (kernel && stuck_) {
-            if (set(kUiWho, SCHED_OTHER, 0))
+            if (set(kUiWho, SCHED_OTHER, 0)) {
                 mark();
-            else
+            } else {
                 stuck_ = 0;
+                ui_live_.store(false, std::memory_order_relaxed);
+            }
         }
         return;
     }
@@ -217,6 +219,7 @@ void UiRt::xcpu(const siginfo_t* si)
         return;
     }
     flag_ = 0;
+    ui_live_.store(false, std::memory_order_relaxed);
     (kernel ? softs_ : trips_).fetch_add(1, std::memory_order_release);
 }
 
@@ -270,7 +273,7 @@ void UiRt::off(const char* what, int err)
     if (timer_ && fifo_)
         seam_.timer(seam_.ctx, kTimerArm, 0);
     if (ui_up_ && set(kUiWho, SCHED_OTHER, 0) == 0)
-        ui_up_ = false;
+        ui_set(false);
     stuck_ = ui_up_;
     if (present_up_ && set(kPresentWho, SCHED_OTHER, 0) == 0)
         present_up_ = false;
@@ -362,7 +365,7 @@ void UiRt::raise()
         off("ui", e);
         return;
     }
-    ui_up_ = true;
+    ui_set(true);
     raises_++;
     long s0 = seam_.switches(seam_.ctx);
     int slept = seam_.sleep(seam_.ctx, kUiRaiseNs);
@@ -373,7 +376,7 @@ void UiRt::raise()
             off("ui", e);
             return;
         }
-        ui_up_ = false;
+        ui_set(false);
         if (present_up_ && (e = set(kPresentWho, SCHED_OTHER, 0))) {
             off("present", e);
             return;
@@ -447,7 +450,7 @@ void UiRt::drop(const char* why)
             off("ui", e);
             return;
         }
-        ui_up_ = false;
+        ui_set(false);
     }
     if (present_up_) {
         if ((e = set(kPresentWho, SCHED_OTHER, 0))) {
@@ -471,7 +474,7 @@ void UiRt::take(int64_t now)
     uint32_t s = softs_.load(std::memory_order_acquire);
     if (s != softs_seen_) {
         softs_seen_ = s;
-        ui_up_ = false;
+        ui_set(false);
         seam_.limit(seam_.ctx, kUiRtSoftUs, kUiRtHardUs);
         off("rttime", 0);
         return;
@@ -482,7 +485,7 @@ void UiRt::take(int64_t now)
     trips_seen_ = t;
     if (!fifo_)
         return;
-    ui_up_ = false;
+    ui_set(false);
     std::string ph = phase_ ? phase_() : std::string("-");
     char why[96];
     uint32_t at = drop_us_.load(std::memory_order_relaxed) - uint32_t(pass0_ / 1000);

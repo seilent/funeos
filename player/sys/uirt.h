@@ -94,6 +94,7 @@ public:
     void open(const UiRtOpen& o);
     bool on() const { return on_ && !dead_; }
     bool fifo() const { return fifo_; }
+    const std::atomic<bool>* ui_flag() const { return &ui_live_; }
     void decide(const UiRtIn& in);
     void wait_in(int64_t now);
     void wait_out();
@@ -118,6 +119,11 @@ private:
     bool read_back();
     void raise();
     void drop(const char* why);
+    void ui_set(bool up)
+    {
+        ui_up_ = up;
+        ui_live_.store(up, std::memory_order_relaxed);
+    }
     void off(const char* what, int err);
     void take(int64_t now);
     void terms(const UiRtIn& in);
@@ -141,7 +147,8 @@ private:
     volatile sig_atomic_t flag_ = 0, stuck_ = 0;
     std::atomic<uint32_t> trips_{0}, softs_{0}, fails_{0}, drop_us_{0};
     std::atomic<int> fail_err_{0};
-    std::atomic<bool> marked_{false};
+    std::atomic<bool> marked_{false}, ui_live_{false};
+    static_assert(std::atomic<bool>::is_always_lock_free);
     uint32_t trips_seen_ = 0, softs_seen_ = 0, fails_seen_ = 0;
     char path_[256] = {}, tmp_[256] = {};
     const char* src_ = "none";
@@ -175,6 +182,7 @@ struct NoUiRt {
     void open(const UiRtOpen&) {}
     bool on() const { return false; }
     bool fifo() const { return false; }
+    const std::atomic<bool>* ui_flag() const { return nullptr; }
     void decide(const UiRtIn&) {}
     void wait_in(int64_t) {}
     void wait_out() {}

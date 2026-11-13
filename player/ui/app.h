@@ -482,6 +482,9 @@ public:
     const PhoneArt* shown_art() const { return art_.matches(phone_) ? &art_ : nullptr; }
     bool bt_variant() const { return np_.variant(); }
     const NowPlaying& now_playing() const { return np_; }
+    long shot_fold_ask_kb() const { return fold_ask_kb(); }
+    bool shot_cover_room(int64_t now, long need, bool yield) { return cover_room(now, "shot", 0, need, nullptr, yield); }
+    NowPlaying& shot_np() { return np_; }
     std::array<int, 8> shot_bd_warm() const
     {
         return {bdwarm_.pages, bdwarm_.bands, bdwarm_.most, bdwarm_.drops, bdwarm_.done, bdwarm_.sets, bdwarm_.span,
@@ -2277,7 +2280,8 @@ private:
     void np_back(int64_t now);
     void backdrop_tick(int64_t now);
     bool cover_view() const;
-    bool cover_room(int64_t now, const char* what, uint64_t id, long need, const Image* tile);
+    bool cover_room(int64_t now, const char* what, uint64_t id, long need, const Image* tile, bool yield = true);
+    long fold_ask_kb() const;
     void cover_drop();
     void show_cover(std::shared_ptr<BdImage> img, uint64_t id, int64_t now);
     void cover_tick(int64_t now);
@@ -4049,6 +4053,7 @@ private:
         bool on = false, done = false;
     } bdwarm_;
     static constexpr int kMixHoldFrames = 4;
+    static constexpr long kFoldKeepKb = (long)((size_t)kPortraitW * kPortraitH * sizeof(Pix) >> 10);
     int64_t mix_ns_ = 0;
     struct FrontBands {
         int band = 0, done = 0, throws = 0, thrown = 0;

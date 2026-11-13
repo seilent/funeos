@@ -512,6 +512,7 @@ void App::start(int64_t now)
     np_.set_battery(&battery_);
     np_.set_service_heart(&np_fav_.state, &np_fav_.path);
     np_.set_mix_bands(board::kMixBands);
+    np_.set_fold_room([this] { return cover_room(now_, "keep", 0, kFoldKeepKb, nullptr, false); });
     np_.set_bluetooth(&bt_glyph_);
     np_.set_wifi(&wifi_glyph_);
     np_.set_key_seek(&seek_dir_);
@@ -19907,7 +19908,12 @@ bool App::cover_view() const
     return lyrics_read() ? lyrics_target() : bd_view_;
 }
 
-bool App::cover_room(int64_t now, const char* what, uint64_t id, long need, const Image* tile)
+long App::fold_ask_kb() const
+{
+    return fold_need_kb(kPortraitW, kPortraitH) + (np_.prev_fold_held() ? kFoldKeepKb : 0);
+}
+
+bool App::cover_room(int64_t now, const char* what, uint64_t id, long need, const Image* tile, bool yield)
 {
     if (!ahead_mem_)
         return true;
@@ -19926,7 +19932,7 @@ bool App::cover_room(int64_t now, const char* what, uint64_t id, long need, cons
     auto anon_ok = [&] { return cover_anon_ + copy + need <= limit; };
     if (floor_ok() && !anon_ok() && cover_read_at_ != now)
         read();
-    if (floor_ok() && !anon_ok()) {
+    if (yield && floor_ok() && !anon_ok()) {
         long want = cover_anon_ + copy + need - limit;
         size_t freed = tiles_.yield((size_t)want << 10, tile);
         if (freed) {
@@ -20079,7 +20085,7 @@ void App::fold_tick(int64_t now)
     if (fold_held_ && now >= fold_at_)
         fold_held_ = 0;
     if (id != fold_asked_ && id != fold_fail_ && !fold_held_) {
-        long need = fold_need_kb(kPortraitW, kPortraitH);
+        long need = fold_ask_kb();
         if (!cover_room(now, "fold", id, need, tile)) {
             fold_held_ = id;
             fold_ms_ = std::min(fold_ms_ * 2, kAheadBackoffMs);

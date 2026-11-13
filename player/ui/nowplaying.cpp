@@ -1012,6 +1012,11 @@ NowPlaying::Backdrop NowPlaying::backdrop(int64_t at) const
 
 bool NowPlaying::backdrop_stale(int64_t now) const { return !(backdrop(now) == bd_drawn_); }
 
+bool NowPlaying::fold_cross(const Backdrop& b, const Image* was) const
+{
+    return kPix16 && b.old_a > 0 && was && b.dim > 0 && b.dim == rest_dim() && bd_prev_fold_ && bd_ && bd_->folded;
+}
+
 BackdropProgram NowPlaying::backdrop_program(const Backdrop& b) const
 {
     BackdropProgram p;
@@ -1039,7 +1044,11 @@ BackdropProgram NowPlaying::backdrop_program(const Backdrop& b) const
             p.k = k;
         }
     } else if (b.a > 0 && cur) {
-        if (b.old_a > 0 && was) {
+        if (fold_cross(b, was)) {
+            p.copy = frame_view(bd_prev_fold_.get());
+            p.src[0] = frame_view(bd_->folded.get());
+            p.a[0] = b.a;
+        } else if (b.old_a > 0 && was) {
             p.copy = frame_view(was);
             p.src[0] = frame_view(cur);
             p.a[0] = b.a;
@@ -1048,6 +1057,8 @@ BackdropProgram NowPlaying::backdrop_program(const Backdrop& b) const
             p.src[0] = frame_view(cur);
             p.a[0] = (b.a * (256 - k) + 128) >> 8;
         }
+    } else if (b.old_a > 0 && was && fold_cross(b, was)) {
+        p.copy = frame_view(bd_prev_fold_.get());
     } else if (b.old_a > 0 && was) {
         p.src[0] = frame_view(was);
         p.a[0] = (b.old_a * (256 - k) + 128) >> 8;
@@ -1083,7 +1094,8 @@ void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
     static const char* const kForms[3][2][2] = {{{"fill", "fill dim"}, {"copy", "copy dim"}},
                                                 {{"fade", "fade dim"}, {"cross", "cross dim"}},
                                                 {{"hand+next", "hand+next dim"}, {"cross+next", "cross+next dim"}}};
-    log_form(kForms[n][base][p.k > 0]);
+    bool folded = bd_prev_fold_ && p.copy.px == bd_prev_fold_->mem.data();
+    log_form(folded ? "cross folded" : kForms[n][base][p.k > 0]);
     backdrop_mix(c, {clip}, p);
 }
 
@@ -1129,11 +1141,14 @@ void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip)
     if ((mix_ || bd_prev_) && b.old_a == 0) {
         mix_.reset();
         bd_prev_.reset();
+        bd_prev_fold_.reset();
         if (!bd_ || b.a >= 256)
             bd_fade_at_ = -1;
     }
     if (handed_ && bd_ && b.old_a == 0)
         handed_.reset();
+    if (bd_prev_fold_ && b.dim != rest_dim())
+        bd_prev_fold_.reset();
     Rect k = skip.intersect(r);
     if (k.empty()) {
         paint_backdrop(c, b, r);
@@ -1160,6 +1175,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
         bd_ = std::move(img);
         mix_.reset();
         bd_prev_.reset();
+        bd_prev_fold_.reset();
         handed_.reset();
         next_.reset();
         bd_fade_at_ = bd_ ? from : -1;
@@ -1169,9 +1185,13 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
         return;
     }
     Backdrop cur = backdrop(now);
+    int dim = cur.dim;
     cur.dim = 0;
     if (cur.a >= 256 && bd_) {
         mix_.reset();
+        bd_prev_fold_.reset();
+        if (kPix16 && bd_->folded && dim > 0 && dim == rest_dim() && fold_room_ && fold_room_())
+            bd_prev_fold_ = bd_->folded;
         if (bd_->folded) {
             bd_->folded.reset();
             bd_->gen++;
@@ -1180,24 +1200,36 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
         handed_.reset();
     } else if (cur.a > 0 || cur.old_a > 0) {
         std::unique_ptr<Image> f = !mix_ || !(cur.a > 0 && bd_) ? screen_frame() : nullptr;
+        std::unique_ptr<Image> g =
+            kPix16 && dim > 0 && dim == rest_dim() && fold_room_ && fold_room_() ? screen_frame() : nullptr;
         if (f && mix_bands_) {
             band_.f = std::move(f);
+            band_.g = std::move(g);
             band_.img = std::move(img);
             band_.cur = cur;
+            band_.dim = dim;
             band_.t1 = band_.now = now;
             band_.at = at;
             band_.row = 0;
             return;
+        }
+        if (g) {
+            Backdrop k = cur;
+            k.dim = dim;
+            Canvas gc(Surface{g->mem.data()});
+            paint_backdrop(gc, k, kScreen);
         }
         Canvas fc(Surface{(f ? f : mix_)->mem.data()});
         paint_backdrop(fc, cur, kScreen);
         if (f)
             mix_ = std::move(f);
         bd_prev_.reset();
+        bd_prev_fold_ = std::move(g);
         handed_.reset();
     } else {
         mix_.reset();
         bd_prev_.reset();
+        bd_prev_fold_.reset();
     }
     bd_ = std::move(img);
     bd_fade_at_ = bd_ || mix_ || bd_prev_ ? (at >= 0 ? at : now) : -1;
@@ -1217,8 +1249,7 @@ void NowPlaying::mix_band(int64_t now)
     Scope scope(Fit::Kept, "np");
     band_.now = std::max(band_.now, now);
     int rows = (kPortraitH + kMixBandCount - 1) / kMixBandCount, y1 = std::min(kPortraitH, band_.row + rows);
-    Canvas fc(Surface{band_.f->mem.data()});
-    paint_backdrop(fc, band_.cur, {0, band_.row, kPortraitW, y1});
+    paint_band(y1);
     band_.row = y1;
     if (band_.row >= kPortraitH)
         mix_take(band_.now);
@@ -1229,10 +1260,22 @@ void NowPlaying::mix_flush(int64_t now)
     if (!band_.f)
         return;
     Scope scope(Fit::Kept, "np");
-    Canvas fc(Surface{band_.f->mem.data()});
-    paint_backdrop(fc, band_.cur, {0, band_.row, kPortraitW, kPortraitH});
+    paint_band(kPortraitH);
     band_.row = kPortraitH;
     mix_take(std::max(band_.now, now));
+}
+
+void NowPlaying::paint_band(int y1)
+{
+    Rect r{0, band_.row, kPortraitW, y1};
+    if (band_.g) {
+        Backdrop k = band_.cur;
+        k.dim = band_.dim;
+        Canvas gc(Surface{band_.g->mem.data()});
+        paint_backdrop(gc, k, r);
+    }
+    Canvas fc(Surface{band_.f->mem.data()});
+    paint_backdrop(fc, band_.cur, r);
 }
 
 void NowPlaying::mix_take(int64_t now)
@@ -1241,6 +1284,7 @@ void NowPlaying::mix_take(int64_t now)
     band_ = MixBand{};
     mix_ = std::move(b.f);
     bd_prev_.reset();
+    bd_prev_fold_ = std::move(b.g);
     handed_.reset();
     int64_t pause = now - b.t1;
     bd_ = std::move(b.img);

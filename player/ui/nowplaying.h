@@ -166,6 +166,7 @@ public:
     }
     void drop_folded()
     {
+        bd_prev_fold_.reset();
         if (!bd_ || !bd_->folded)
             return;
         bd_->folded.reset();
@@ -265,6 +266,7 @@ public:
         band_ = MixBand{};
         bd_.reset();
         bd_prev_.reset();
+        bd_prev_fold_.reset();
         mix_.reset();
         handed_.reset();
         next_.reset();
@@ -309,6 +311,7 @@ public:
             return;
         mix_.reset();
         bd_prev_.reset();
+        bd_prev_fold_.reset();
         bd_fade_at_ = -1;
     }
     int test_backdrop_frames() const { return !!mix_ + !!bd_prev_; }
@@ -328,6 +331,8 @@ public:
     const BdImage* backdrop_image() const { return band_.f ? band_.img.get() : bd_.get(); }
     const BdImage* test_shown() const { return bd_.get(); }
     void set_mix_bands(bool on) { mix_bands_ = on; }
+    void set_fold_room(std::function<bool()> room) { fold_room_ = std::move(room); }
+    bool prev_fold_held() const { return bd_prev_fold_ != nullptr; }
     bool mix_band_due() const { return band_.f != nullptr; }
     int64_t mix_band_t1() const { return band_.t1; }
     int mix_band_row() const { return band_.f ? band_.row : -1; }
@@ -713,6 +718,7 @@ private:
     void paint_backdrop(Canvas& c, const Backdrop& b, Rect r);
     void log_form(const char* form);
     BackdropProgram backdrop_program(const Backdrop& b) const;
+    bool fold_cross(const Backdrop& b, const Image* was) const;
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -804,7 +810,8 @@ private:
     int64_t art_from_ = -1;
     bool seeking_ = false, seek_dirty_ = false;
     std::shared_ptr<BdImage> bd_;
-    std::shared_ptr<const Image> bd_prev_;
+    std::shared_ptr<const Image> bd_prev_, bd_prev_fold_;
+    std::function<bool()> fold_room_;
     std::unique_ptr<Image> mix_;
     std::shared_ptr<const Image> handed_, next_;
     uint64_t handed_key_ = 0, next_key_ = 0;
@@ -814,14 +821,15 @@ private:
     Backdrop bd_drawn_;
     struct MixBand {
         std::shared_ptr<BdImage> img;
-        std::unique_ptr<Image> f;
+        std::unique_ptr<Image> f, g;
         Backdrop cur;
         int64_t t1 = -1, at = -1, now = -1;
-        int row = 0;
+        int row = 0, dim = 0;
     } band_;
     bool mix_bands_ = false;
     int64_t bd_now(int64_t now) const { return band_.f ? band_.t1 : now; }
     void mix_take(int64_t now);
+    void paint_band(int y1);
     const char* bd_form_ = nullptr;
     int64_t bd_fade_at_ = -1;
     bool bd_deferred_ = false, land_next_ = false, bd_seen_ = true;

@@ -1109,6 +1109,7 @@ public:
     int idle_after_min() const { return board::kHosted ? 0 : prefs().idle_min; }
     void set_background(bool on, int64_t now);
     bool background() const { return background_; }
+    bool frames_hidden() const { return board::kHosted && background_ && !mini_; }
     void keep_prompt(const std::string& target, bool playing, int64_t now);
     int take_keep()
     {

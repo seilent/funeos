@@ -11115,7 +11115,7 @@ int main(int argc, char** argv)
                 }
                 rt.decide(ri);
             }
-        if (!app.animating() || app.frame_held(nms) || (app.background() && !app.mini())) {
+        if (!app.animating() || app.frame_held(nms) || app.frames_hidden()) {
             if constexpr (board::kCpuBoost)
                 boost.tick(now_ns() / 1000000, false);
             want_frame = false;
@@ -11310,7 +11310,7 @@ int main(int argc, char** argv)
 #ifdef FD_BOARD_PB
         frame_wait = p.wayland() && want_frame;
 #endif
-        bool ask = app.animating() && !(app.background() && !app.mini());
+        bool ask = app.animating() && !app.frames_hidden();
         if (ask && !p.pacing() && !frame_wait)
             arm(now_ns());
         if (!ask && st.owed()) {

@@ -14302,6 +14302,11 @@ void App::close_overlay(int64_t now)
         over_dirty_ = true;
     menu_.drop_glow();
     back_ms_ = -1;
+    if (off_ || frames_hidden()) {
+        over_closing_ = true;
+        overlay_land(now);
+        return;
+    }
     if (over_motion() && now <= over_start_) {
         over_closing_ = true;
         overlay_settle(now);
@@ -18777,6 +18782,8 @@ void App::set_background(bool on, int64_t now)
         bt_scope_edge(now);
     if (on) {
         touch_cut(now);
+        if (over_moving_ && (bar_kind() || over_ == Over::Guard) && frames_hidden())
+            overlay_land(now);
         return;
     }
     menu_stale_ = peek_stale_ = staled("set_background");

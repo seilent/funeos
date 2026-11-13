@@ -78,6 +78,7 @@ constexpr bool kWarpPrefetch = false;
 constexpr int kNpStartMs = 120;
 constexpr BackendKind kBackend = BackendKind::Cpu;
 constexpr bool kGlyphsAhead = false;
+constexpr bool kFontCopyLock = false;
 constexpr bool kCpuBoost = false;
 constexpr bool kBoostMovesOnly = false;
 constexpr bool kUiRt = false;

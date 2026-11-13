@@ -359,7 +359,8 @@ std::vector<std::pair<size_t, size_t>> Fonts::lock_ranges(const uint8_t* d, size
 
 void Fonts::lock_face(Face& f)
 {
-    if (!f.map || f.copy || !(rootfs_ ? rootfs_(f.path) : squashfs(f.path)))
+    bool locks = f.copy ? board::kFontCopyLock : rootfs_ ? rootfs_(f.path) : squashfs(f.path);
+    if (!f.map || !locks)
         return;
     static std::atomic<bool> told{false};
     for (const std::pair<size_t, size_t>& r : f.draw) {

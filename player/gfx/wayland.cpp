@@ -572,7 +572,10 @@ bool WaylandPresenter::open_layer()
     zwlr_layer_surface_v1_set_size(layer_.layer, 0, 0);
     zwlr_layer_surface_v1_set_exclusive_zone(layer_.layer, -1);
     zwlr_layer_surface_v1_set_keyboard_interactivity(layer_.layer, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
-    wl_surface_set_input_region(layer_.wl, nullptr);
+    if (layer_input_)
+        wl_surface_set_input_region(layer_.wl, nullptr);
+    else
+        no_input(layer_.wl);
     wl_surface_commit(layer_.wl);
     wl_display_roundtrip(dpy_);
     if (layer_.closed || !layer_.serial_due) {
@@ -898,8 +901,17 @@ bool WaylandPresenter::show_layer()
     zwlr_layer_surface_v1_set_keyboard_interactivity(
         layer_.layer, layer_focus_ && shell_ver_ >= 4 ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND
                                                       : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
+    if (!layer_input_)
+        no_input(layer_.wl);
     wl_surface_commit(layer_.wl);
     return true;
+}
+
+void WaylandPresenter::no_input(wl_surface* s)
+{
+    wl_region* none = wl_compositor_create_region(comp_);
+    wl_surface_set_input_region(s, none);
+    wl_region_destroy(none);
 }
 
 void WaylandPresenter::hide_layer()

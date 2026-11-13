@@ -2674,6 +2674,14 @@ Rect NowPlaying::status_rect() const
     return p[kPartStatus];
 }
 
+Rect NowPlaying::status_box() const
+{
+    Scope scope(Fit::Kept, "np");
+    Rect r = status_rect();
+    r.x0 = std::min(std_px(kNpStatus.left) + px(kNpStatus.gap), r.x1);
+    return r;
+}
+
 std::string NowPlaying::text_key() const
 {
     if (!text_held_)
@@ -2966,7 +2974,21 @@ void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
     Rect ar = art_rect();
     int rt = std::clamp(px(ring_y() - tok::npRing / 2 - tok::npRingStroke), ar.y1, kPortraitH);
     uint16_t text = (uint16_t)(kNpText0 + text_slot_);
-    quad(kNpRest, rest_ver_, Rect{0, 0, kPortraitW, ar.y0});
+    Rect tb = text_box(), text_up = Rect{0, 0, kPortraitW, ar.y1}.intersect(tb),
+         text_down = Rect{0, ar.y1, kPortraitW, kPortraitH}.intersect(tb);
+    Rect top{0, 0, kPortraitW, ar.y0}, st = status_box().intersect(top);
+    if (status_a_ < 256 && !st.empty()) {
+        const Rect parts[4] = {Rect{0, 0, kPortraitW, st.y0}, Rect{0, st.y0, st.x0, st.y1},
+                               Rect{st.x1, st.y0, kPortraitW, st.y1}, Rect{0, st.y1, kPortraitW, ar.y0}};
+        for (Rect r : parts)
+            if (r.empty())
+                id++;
+            else
+                quad(kNpRest, rest_ver_, r);
+    } else {
+        quad(kNpRest, rest_ver_, top);
+        id += 3;
+    }
     if (text_up.empty())
         id++;
     else
@@ -3000,7 +3022,7 @@ void NowPlaying::ops(Frame& f, OpsMode, uint16_t first) const
     else
         quad(text, text_ver_[text_slot_], text_down);
     quad(kNpRest, rest_ver_, Rect{0, rt, kPortraitW, kPortraitH});
-    if (Op* o = quad(kTailNpStatus, status_ver_, status_rect()))
+    if (Op* o = quad(kTailNpStatus, status_ver_, status_box()))
         o->a = status_a_;
 }
 
@@ -3034,14 +3056,16 @@ bool NowPlaying::np_layer(uint16_t id, LayerRef& r) const
 bool NowPlaying::np_extent(uint16_t id, PaintedExt& e) const
 {
     Scope scope(Fit::Kept, "np");
+    bool overlap = true;
     switch (id) {
     case kTailNpTicks:
         e.r = ticks_rect();
         e.version = ticks_ver_;
         break;
     case kTailNpStatus:
-        e.r = status_rect();
+        e.r = status_box();
         e.version = status_ver_;
+        overlap = (wifi_glyph_ && *wifi_glyph_ >= 0) || (volume_ && *volume_ >= 0);
         break;
     case kTailNpShade:
         if (!x888_shade(bd_drawn_))
@@ -3071,7 +3095,7 @@ bool NowPlaying::np_extent(uint16_t id, PaintedExt& e) const
     }
     bool boxed = id == kNpGlow || id == kNpText0 || id == kNpText0 + 1;
     e.gen = boxed ? (uint32_t)((e.r.y0 & 0xFF) << 8 | (e.r.y1 & 0xFF)) : 0;
-    e.overlap = true;
+    e.overlap = overlap;
     return true;
 }
 

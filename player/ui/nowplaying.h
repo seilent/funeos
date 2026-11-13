@@ -153,6 +153,7 @@ public:
     uint32_t ops_gen() const { return ops_gen_; }
     bool np_damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const;
     Rect status_rect() const;
+    Rect status_box() const;
     void ops(Frame& f, OpsMode m, uint16_t first) const;
     bool np_layer(uint16_t id, LayerRef& r) const;
     bool np_extent(uint16_t id, PaintedExt& e) const;

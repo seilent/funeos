@@ -12,6 +12,8 @@ namespace fd {
 
 constexpr int kGlsW = board::kScreenW, kGlsH = board::kScreenH;
 constexpr int kGlsFillMax = 1, kGlsBlendMax = 2, kGlsLinearMax = 12, kGlsEdgeMax = 12;
+constexpr int kGlsMenuRingMax = 18;
+constexpr int gls_menu_ring_max(int a) { return (kGlsMenuRingMax * a + 255) / 256; }
 constexpr double kGlsLinearShare = 99.4;
 constexpr uint32_t kGlsTexIds = 48, kGlsTarget = 100, kGlsTexCapW = 2 * kGlsW, kGlsTexCapH = kGlsH + 2;
 constexpr size_t kGlsText = 64;

@@ -977,6 +977,10 @@ public:
     }
     bool shot_pan_layers(bool front, int64_t now) { return pan_layers(front, now); }
     bool shot_menu_levels_ok() const { return menu_level_ok_; }
+    int shot_pan_sprite_rows() const { return pan_sprite_rows_; }
+    void shot_menu_run_rows(int rows) { menu_run_.rows = rows; }
+    void shot_menu_band(int band) { menu_band_ = band; }
+    void shot_menu_sprite_drop() { menu_sprite_.px.clear(); }
     void shot_sprite_whole(bool front, int64_t now, Sprite& out);
     void shot_qp_whole(int64_t now, bool active);
     void shot_pan_frame(int64_t now, fx t, const Surface& dst) { pan_frame(now, t, dst); }
@@ -2899,7 +2903,7 @@ private:
 #endif
 #endif
     void pan_levels();
-    int menu_focus_levels(int64_t render_at);
+    int menu_focus_levels(int64_t render_at, Rect* out = nullptr);
     void menu_bands(bool all);
     void level_start(MipLevel& lv, Rect src, bool coverage, int& done);
     bool level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, MipBlocks* b0, bool all);
@@ -3280,6 +3284,7 @@ private:
     uint32_t qpb_layout_ = 0;
     bool qpb_owed_ = true;
     uint32_t menu_sprite_gen_ = 0;
+    int pan_sprite_rows_ = 0;
     struct FrontDrawn {
         std::vector<QpRec> recs;
         Rect drawn, leave;

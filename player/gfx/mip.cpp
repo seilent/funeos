@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <type_traits>
+#include <utility>
 
 #include "../core/curves.h"
 #include "../core/prof.h"
@@ -1490,6 +1491,38 @@ int mip_sprite(const MipLayerT<MipT<F>>& l, const Projection& pr, MipForm form, 
     return used(l, level);
 }
 
+template <class F, class L>
+int mip_sprite_rects(const MipLayerT<MipT<F>>& l, const Projection& pr, MipForm form, int level, MipScratch& sc,
+                     SpriteT<F, L>& out, const Rect* rs, int n)
+{
+    Rect want = pr.scale >= kMipMinScale && view_for(l, level).v ? projected_bounds(l.l0.src, pr).intersect(kScreen)
+                                                                 : Rect{};
+    int w = out.r.x1 - out.r.x0, h = out.r.y1 - out.r.y0, foot = 1 << level, m = 0;
+    bool whole = out.r.empty() || out.px.size() != (size_t)w * h || out.r.x0 != want.x0 || out.r.y0 != want.y0 ||
+                 out.r.x1 != want.x1 || out.r.y1 != want.y1 || n > 32;
+    std::pair<int, int> span[32];
+    for (int k = 0; !whole && k < n; k++) {
+        Rect b = projected_bounds(rs[k].grow(foot), pr);
+        int from = std::max(b.y0, out.r.y0) - out.r.y0, to = std::min(b.y1, out.r.y1) - out.r.y0;
+        if (from < to)
+            span[m++] = {from, to};
+    }
+    std::sort(span, span + m);
+    if (whole || (m && span[0].first <= 0)) {
+        mip_sprite(l, pr, form, level, sc, out);
+        return out.r.y1 - out.r.y0;
+    }
+    int rows = 0;
+    for (int k = 0; k < m;) {
+        int from = span[k].first, to = span[k].second;
+        for (k++; k < m && span[k].first <= to; k++)
+            to = std::max(to, span[k].second);
+        mip_sprite(l, pr, form, level, sc, out, from, to);
+        rows += to - from;
+    }
+    return rows;
+}
+
 using S16 = SurfaceT<R565, Rows>;
 using L16 = MipLayerT<R565>;
 
@@ -1507,6 +1540,8 @@ template void mip_pan<R565, Rows>(const L16&, const L16&, const S16&, const Proj
                                   bool, const L16&, const Rect*, int);
 template int mip_sprite<R565, Rows>(const L16&, const Projection&, MipForm, int, MipScratch&, SpriteT<R565, Rows>&, int,
                                      int);
+template int mip_sprite_rects<R565, Rows>(const L16&, const Projection&, MipForm, int, MipScratch&,
+                                           SpriteT<R565, Rows>&, const Rect*, int);
 template MipViewT<R565> mip_cover<R565>(const uint8_t*, size_t, Rect, uint32_t, const MipBlocks*);
 
 #ifdef FD_MIP_X888
@@ -1527,6 +1562,8 @@ template void mip_pan<X888, Rows>(const L32&, const L32&, const S32&, const Proj
                                   bool, const L32&, const Rect*, int);
 template int mip_sprite<X888, Rows>(const L32&, const Projection&, MipForm, int, MipScratch&, SpriteT<X888, Rows>&, int,
                                      int);
+template int mip_sprite_rects<X888, Rows>(const L32&, const Projection&, MipForm, int, MipScratch&,
+                                           SpriteT<X888, Rows>&, const Rect*, int);
 template MipViewT<X888> mip_cover<X888>(const uint8_t*, size_t, Rect, uint32_t, const MipBlocks*);
 #endif
 

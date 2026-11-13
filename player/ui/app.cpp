@@ -2203,7 +2203,7 @@ void App::pan_levels()
     pan_built_ = true;
 }
 
-int App::menu_focus_levels(int64_t render_at)
+int App::menu_focus_levels(int64_t render_at, Rect* out)
 {
     Scope scope(Fit::Std, "home");
     if constexpr (board::kMipPan) {
@@ -2216,6 +2216,8 @@ int App::menu_focus_levels(int64_t render_at)
         for (size_t i = 0; i < items_.size(); i++)
             if (menu_moved_ >> i & 1)
                 rs[n++] = recs[i].r.grow(1).intersect(kScreen);
+        if (out)
+            std::copy(rs, rs + n, out);
         if (render_at >= 0) {
             fonts_.begin_frame(-1);
             bool owed = false;
@@ -3024,14 +3026,17 @@ void App::pan_finish(int64_t now)
                                                               : nullptr;
         pan_stale_ = pan_stale_ || qp_.animating(now);
         bool front = qp_front_, rest = false;
+        Rect moved[32];
+        int nmoved = 0;
         if (front && pan_focus_ && menu_moved_ && !pan_stale_ && !pan_end_built_) {
             if (home_moving(now))
                 pan_stale_ = true;
             else
-                rest = menu_focus_levels(now) > 0;
+                rest = (nmoved = menu_focus_levels(now, moved)) > 0;
         }
         bool keep = !pan_stale_ && (front ? !menu_stale_ && !menu_moved_ && !menu_sprite_.px.empty()
                                           : !peek_stale_ && !peek_sprite_.px.empty() && qp_.offset() == peek_off_);
+        bool by_move = !why;
         if (!why)
             why = keep                      ? "keep"
                   : pan_stale_              ? "home"
@@ -3094,6 +3099,8 @@ void App::pan_finish(int64_t now)
             return;
         }
         if (!keep && front) {
+            bool ranged = by_move && rest && !pan_stale_ && !menu_stale_ && menu_moved_ &&
+                          !menu_sprite_.px.empty() && !menu_run_.rows && menu_band_ >= menu1_.r.y1;
             if (!pan_end_built_)
                 pan_watermark(kOne);
             menu_bands(true);
@@ -3102,8 +3109,19 @@ void App::pan_finish(int64_t now)
                 menu_moved_ = 0;
             }
             Projection pr = menu_projection(kOne);
-            prof::Scope ps(prof::MipSprite);
-            mip_sprite(lm_, pr, pan_form_.menu, mip_pick(kScreen, pr, pan_form_.sw), mip_sc_, menu_sprite_);
+            int lv = mip_pick(kScreen, pr, pan_form_.sw);
+            {
+                prof::Scope ps(prof::MipSprite);
+                if (ranged) {
+                    pan_sprite_rows_ =
+                        mip_sprite_rects(lm_, pr, pan_form_.menu, lv, mip_sc_, menu_sprite_, moved, nmoved);
+                } else {
+                    mip_sprite(lm_, pr, pan_form_.menu, lv, mip_sc_, menu_sprite_);
+                    pan_sprite_rows_ = menu_sprite_.r.y1 - menu_sprite_.r.y0;
+                }
+            }
+            log_info("funeos: pan end sprite rows %d of %d, %s\n", pan_sprite_rows_,
+                     menu_sprite_.r.y1 - menu_sprite_.r.y0, ranged ? "moved" : "whole");
             menu_sprite_gen_++;
             menu_stale_ = false;
             menu_sig_ = 0;

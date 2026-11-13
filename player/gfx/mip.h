@@ -132,5 +132,8 @@ void mip_pan(const MipLayerT<MipT<F>>& qp, const MipLayerT<MipT<F>>& menu, const
 template <class F = LiveF, class L = LiveL>
 int mip_sprite(const MipLayerT<MipT<F>>& l, const Projection& pr, MipForm form, int level, MipScratch& sc,
                SpriteT<F, L>& out, int from = 0, int to = INT_MAX);
+template <class F = LiveF, class L = LiveL>
+int mip_sprite_rects(const MipLayerT<MipT<F>>& l, const Projection& pr, MipForm form, int level, MipScratch& sc,
+                     SpriteT<F, L>& out, const Rect* rs, int n);
 
 }

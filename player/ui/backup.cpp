@@ -237,8 +237,13 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     int unknown = 0;
     bool stayed = false;
     int on_line[kEqOutputs] = {-1, -1};
+    bool scrobble_card = false;
     for (auto& kv : backup_lines(file("settings.ini"))) {
         const std::string& k = kv.first;
+        if (k == "scrobbleCard") {
+            scrobble_card = kv.second == "on";
+            continue;
+        }
         if (k == "volumeLaw" || k == "output" || k == "dre" || k == "lyricsMode" || k == "saverDelay" ||
             k == "saverLyrics" || k == "saverLyricsDefault" || k == "saverDrift" || k == "saverLyricsForm" ||
             k == "usbDebug" ||
@@ -288,6 +293,9 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         }
         lines.push_back(kv);
     }
+    for (auto& kv : lines)
+        if (kv.first == "scrobble" && kv.second == "phone" && !scrobble_card)
+            kv.second = scrobble_word(Scrobble::Card);
     std::map<std::string, std::string> line(lines.begin(), lines.end());
     auto backup_preset = [&](const std::string& v, bool graphic) -> const Preset* {
         std::string rel = backup_rel(v, graphic);

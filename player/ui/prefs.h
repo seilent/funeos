@@ -101,7 +101,7 @@ struct Prefs {
     bool companion = false;
     bool bt_audio = true;
     std::string companion_phone;
-    Scrobble scrobble = Scrobble::Phone;
+    Scrobble scrobble = Scrobble::Card;
     bool streaming = false;
     UiSize size = UiSize::Standard;
     bool lyrics_mode = false;

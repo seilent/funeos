@@ -83,7 +83,7 @@ Captured on the Sony NW-A105.
 - The TempoTec V1 has no headphone detect: Jack plays on the jack, Bluetooth on a connected headset. A headset picked on the Bluetooth page stays the output under Jack until the jack or another headset is picked
 - EQ for Bluetooth: phone audio uses the headphones EQ, headsets their own. Bluetooth > EQ
 - Android companion app over Bluetooth: playback, queue, library with genres, delete songs and albums, settings, EQ, track art, lyrics, clock, plays for scrobbling and firmware images. Settings > System > Phone app, then Pair phone app
-- Plays past the scrobble rule go to the phone app, to `.scrobbler.log` on the SD card root, or nowhere. Settings > System > Scrobble
+- Plays past the scrobble rule go to `.scrobbler.log` on the SD card root, which the phone app uploads and clears when linked, or to the phone app only, or nowhere. Settings > System > Scrobble
 - TIDAL plays scrobble as card plays
 - Artist photos from the app as the now playing backdrop. Settings > Screens > Artist photo. Long press the backdrop to block the photo or pick one on the phone
 - TIDAL rows show covers and artist pictures. A photo from the app wins over the TIDAL picture

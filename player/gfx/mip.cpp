@@ -1052,7 +1052,14 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
             const T* p0 = lv.v + (size_t)(j - lv.oy) * lv.stride;
             const T* p1 = p0 + lv.stride;
             for (int x = fa; x < fb; x++) {
-                T v = bil_rows(p0, p1, cols[x - o.x0].c, cols[x - o.x0].fx, fy);
+                int i = cols[x - o.x0].c;
+                T q = p0[i];
+                if (q == p0[i + 1] && q == p1[i] && q == p1[i + 1]) {
+                    T v = std::is_same_v<F, X888> ? (T)(q & 0xFFFFFF) : q;
+                    d[x] = copy ? v : mo(v);
+                    continue;
+                }
+                T v = bil_rows(p0, p1, i, cols[x - o.x0].fx, fy);
                 d[x] = copy ? v : lp(v);
             }
         }

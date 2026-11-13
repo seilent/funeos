@@ -9380,6 +9380,15 @@ int main(int argc, char** argv)
         engine->set_rate_drop(on);
     };
     rate_drop();
+    auto full_gen = [&] {
+        if (!engine)
+            return;
+        bool on = access((dev_dir + "/nofullgen").c_str(), F_OK) != 0;
+        if (!on)
+            log_info("funeos: decode fullgen check off (dev/nofullgen)\n");
+        engine->set_full_gen(on);
+    };
+    full_gen();
     Player player(engine.get());
 #if defined(FD_ALSA) && defined(FD_BOARD_PB)
     if (host_vol) {
@@ -10433,6 +10442,7 @@ int main(int argc, char** argv)
                         if constexpr (board::kUiRt)
                             rt.hup(access((dev_dir + "/rtspin").c_str(), F_OK) == 0);
                         rate_drop();
+                        full_gen();
                         bool step = access((dev_dir + "/stepclock").c_str(), F_OK) == 0;
                         if (step != app.step_flag()) {
                             app.set_step_flag(step);

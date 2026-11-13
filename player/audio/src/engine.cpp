@@ -2626,6 +2626,14 @@ void Engine::decode_loop()
             } else {
                 refill = false;
                 bool full = pace.full(ring_.passed(pace.at));
+                uint32_t pg = play_gen_.load(std::memory_order_relaxed);
+                bool old = int32_t(gen - pg) > 0;
+                if (full && old && full_gen_.load(std::memory_order_relaxed)) {
+                    full = false;
+                    refill_t0 = 0;
+                    if (slow_ok && nice_mark && int32_t(pg - floor_gen) >= 0)
+                        ui_floor_.store(cap - nice_mark, std::memory_order_release);
+                }
                 if (full && mark)
                     set_nice(10);
                 if (full && slow_ok && nice == 10) {
@@ -2641,8 +2649,6 @@ void Engine::decode_loop()
                     }
                 }
                 if (fg_open) {
-                    uint32_t pg = play_gen_.load(std::memory_order_relaxed);
-                    bool old = int32_t(gen - pg) > 0;
                     uint32_t flag = (full ? 256u : 0u) | uint32_t(nice + 128);
                     if (!fg_v[0] && !fg_v[1]) {
                         fg_v[2] = uint32_t((mono_ns() - fg_t0) / 1000000);

@@ -34360,6 +34360,10 @@ void App::bt_event(const BtEvent& e, int64_t now)
     }
     if (e.type == BtEvent::Paired && e.headset) {
         if (in_stack(PageId::CompanionPair)) {
+            if (pair_page_.bound_phone() == e.path) {
+                token_phone_.clear();
+                pair_page_.unbind(now);
+            }
             if (!off_)
                 toast_.show(now, pair_name(), "paired");
             pair_watch_ = e.path;
@@ -34416,7 +34420,8 @@ void App::pair_link(int64_t now)
     bool rx = bt_.role == BtRole::Receiver && !head;
     bool link = d && d->connected && rx && d->avrcp;
     for (const BtPcm& c : bt_.pcms)
-        link = link || (d && d->connected && c.device == d->path && c.transport == (rx ? "A2DP-sink" : "A2DP-source"));
+        link = link || (d && d->connected && c.device == d->path && !c.stray &&
+                        c.transport == (rx ? "A2DP-sink" : "A2DP-source"));
     for (const BtPlayer& pl : bt_.players)
         link = link || (d && d->connected && rx && pl.device == d->path);
     if (!d || (!in_stack(PageId::Bt) && !in_stack(PageId::CompanionPair)) || link)
@@ -34486,7 +34491,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
 bool App::headset_streams() const
 {
     for (const BtPcm& c : bt_.pcms)
-        if (c.transport == "A2DP-source" && c.running)
+        if (c.transport == "A2DP-source" && c.running && !c.stray)
             return true;
     return false;
 }

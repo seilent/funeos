@@ -223,6 +223,14 @@ void PairPage::bound(int64_t now, const std::string& path)
     dirty_ = true;
 }
 
+void PairPage::unbind(int64_t now)
+{
+    paired_ = connected_ = false;
+    bound_.clear();
+    set_model(m_, present_, lost_, now);
+    dirty_ = true;
+}
+
 void PairPage::hello(int64_t now)
 {
     paired_ = connected_ = true;

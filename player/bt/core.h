@@ -83,7 +83,7 @@ struct BtPcm {
     uint32_t format = 0, rate = 0, channels = 0;
     bool supported = false;
     int64_t appeared_at = 0;
-    bool selected = false, opened = false, released = false;
+    bool selected = false, opened = false, released = false, stray = false;
     uint32_t ready_format = 0, ready_rate = 0, delay = 0;
     bool volume_ready = false;
 };
@@ -283,7 +283,7 @@ private:
         std::string pair;
         int64_t deadline = 0, settle_at = 0;
         uint32_t get = 0;
-        const char* want = nullptr;
+        std::vector<const char*> want;
     };
     struct Policy {
         int phase = 0;
@@ -344,6 +344,8 @@ private:
     const char* role_uuid(BtRole r) const { return r == BtRole::Receiver ? kBtSinkUuid : kBtSourceUuid; }
     const char* peer_uuid(BtRole r) const { return r == BtRole::Receiver ? kBtSourceUuid : kBtSinkUuid; }
     bool has(const std::vector<std::string>& u, const char* id) const;
+    bool has_all(const std::vector<std::string>& u, const std::vector<const char*>& ids) const;
+    std::vector<const char*> run_uuids(BtRole r, bool window) const;
     bool any_connected() const;
     void post(BtEvent::Type t, const std::string& path, int volume = 0);
     uint32_t call(const std::string& dest, const std::string& path, const std::string& iface, const std::string& method,
@@ -381,6 +383,8 @@ private:
     void select_phone(const BtDevice& d);
     void sink_up(const BtPcm& c);
     bool blocked(const BtPcm& c) const;
+    bool stray(const BtPcm& c) const { return rx_run_ && c.transport == "A2DP-source"; }
+    void refuse_stray(const std::string& device);
     void arm(const std::string& path, bool busy, int64_t now);
     void watch_start(const std::string& dev, int64_t now);
     void watch_stop(const std::string& dev, int64_t now);
@@ -403,7 +407,11 @@ private:
     void drop_held();
     bool kept(const std::string& path) const;
     void remove_device(const std::string& path, const char* why);
-    void companion_bond(BtDevice& d);
+    bool companion_bond(BtDevice& d, int64_t now);
+    void bind_events(const std::string& path, const std::string& previous);
+    void end_hold();
+    void drop_hold();
+    void bond_gone(const std::string& path);
     bool gated() const { return !enabled() || exiting_; }
     bool none_role() const
     {
@@ -503,12 +511,12 @@ private:
     std::string bluealsa_owner_;
     Switch sw_;
     Policy pol_;
-    bool admin_ = false, applied_ = false, none_ = false, bals_window_ = false, bals_restore_ = false;
+    bool admin_ = false, applied_ = false, none_ = false, bals_window_ = false, bals_restore_ = false, rx_run_ = false;
     std::string applied_trust_;
     Trust trust_;
     Watch watch_;
     Handoff handoff_;
-    std::map<uint32_t, std::string> drops_;
+    std::map<uint32_t, std::string> drops_, strays_;
     std::vector<std::string> applied_list_;
     uint32_t profile_call_ = 0, power_call_ = 0;
     std::deque<int64_t> conns_;
@@ -541,8 +549,8 @@ private:
     bool player_up_ = false;
     bool starting_ = false, exiting_ = false, stop_due_ = false, ready_due_ = false;
     uint32_t held_ = 0;
-    std::string held_dev_, approved_, sink_check_, sink_prev_;
-    int64_t approved_at_ = -1, bonding_end_ = -1;
+    std::string held_dev_, approved_, sink_check_, sink_prev_, held_bind_, approved_prev_;
+    int64_t approved_at_ = -1, bonding_end_ = -1, hold_until_ = -1;
     std::set<std::string> bonded_at_open_, removing_;
     std::map<uint32_t, std::string> removes_;
     int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1, suspend_until_ = -1;

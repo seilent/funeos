@@ -195,7 +195,7 @@ void BtPage::build(int64_t now)
         std::string codec = codec_of(d.path, "A2DP-source");
         bool a2dp = false;
         for (const BtPcm& c : m_.pcms)
-            a2dp = a2dp || (c.device == d.path && c.transport == "A2DP-source");
+            a2dp = a2dp || (c.device == d.path && c.transport == "A2DP-source" && !c.stray);
         h.audio = a2dp || (board::kHosted && h.connected);
         h.connecting = d.path == m_.connect_target;
         if (open)
@@ -324,7 +324,7 @@ void BtPage::apply_focus(int64_t now)
 std::string BtPage::codec_of(const std::string& path, const char* transport) const
 {
     for (const BtPcm& c : m_.pcms)
-        if (!path.empty() && c.device == path && c.transport == transport && !c.codec.empty())
+        if (!path.empty() && c.device == path && c.transport == transport && !c.stray && !c.codec.empty())
             for (BtCodec b : {BtCodec::Ldac, BtCodec::Aptx, BtCodec::Aac, BtCodec::Sbc})
                 if (lower(c.codec).rfind(codec_word(b), 0) == 0)
                     return codec_word(b);

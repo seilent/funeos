@@ -50,6 +50,7 @@ public:
     void ask_pair() { post(BtCommand::CompanionPair, 1); }
     void close();
     void bound(int64_t now, const std::string& path);
+    void unbind(int64_t now);
     void hello(int64_t now);
     const std::string& bound_phone() const { return bound_; }
     int64_t swap_at() const { return count_at_; }

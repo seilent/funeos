@@ -369,8 +369,8 @@ public:
     void ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed, uint32_t layer,
                   uint32_t version);
     const uint8_t* ink(int key, int& bins) const;
-    const uint32_t* now(int key, int* stride, bool other = false, Rect* owed = nullptr,
-                        uint32_t* version = nullptr) const;
+    const uint32_t* now(int key, int* stride, bool other = false, Rect* owed = nullptr, uint32_t* version = nullptr,
+                        uint32_t* layer = nullptr) const;
     bool held(int key, uint32_t layer, uint32_t version) const;
     bool whole(int key, uint32_t layer) const;
     bool layer_whole(uint16_t layer, uint32_t version) const;

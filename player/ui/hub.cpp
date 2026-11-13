@@ -1352,8 +1352,8 @@ Thumb Hub::pivot_tick(int64_t now)
 uint64_t Hub::pane_version() const
 {
     const ListView& pane = panes_[pivot_];
-    uint64_t h = stamp_mix({pane_stamp(), (uint64_t)(int64_t)pane.focus_row(), (uint64_t)(uintptr_t)hits_.get(),
-                            (uint64_t)ready_, (uint64_t)scan_shown()});
+    uint64_t h = stamp_mix({pane_stamp(), (uint64_t)(int64_t)pane.focus_row(), (uint64_t)(int64_t)pane.focus_col(),
+                            (uint64_t)(uintptr_t)hits_.get(), (uint64_t)ready_, (uint64_t)scan_shown()});
     return stamp_text(stamp_text(h, status_), line(pivot_));
 }
 
@@ -1631,10 +1631,9 @@ Hub::Act Hub::event(const Event& e, int64_t now)
         touch_y_ = e.y;
         touch_content_ = e.y >= tok::page_contentTop && !scan_shown();
         if (touch_content_) {
-            int was = pane.focus_row();
             pane.press(e.x, e.y, e.ms, now);
             if (on_label(pane.pressed_row()))
-                pane.set_focus(was, 0, now, false);
+                pane.unpress_focus(now);
         }
         return Act::None;
     case Ev::TouchMove:

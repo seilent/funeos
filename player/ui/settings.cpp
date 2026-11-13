@@ -323,6 +323,7 @@ void SettingsPage::clock_step(Key k, int d)
 
 void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
 {
+    was_focus_ = -1;
     std::vector<SRow> out;
     Pivot pv = Pivot::Output;
     auto row = [&](Key k, const char* t, std::string v, bool ro) { out.push_back({pv, k, t, std::move(v), ro}); };
@@ -552,6 +553,7 @@ int SettingsPage::nearest(int from, int dir) const
 
 void SettingsPage::set_focus(int i, int64_t now, bool animate)
 {
+    was_focus_ = -1;
     if (i < 0 || i == focus_)
         return;
     int a = ms_of(tok::motion_focusAlpha);
@@ -566,6 +568,15 @@ void SettingsPage::set_focus(int i, int64_t now, bool animate)
         glow_.down(i, now);
         lit_.down(i, now);
     }
+}
+
+void SettingsPage::unpress_focus(int64_t now)
+{
+    if (was_focus_ < 0)
+        return;
+    set_focus(was_focus_, now, false);
+    alpha_in_.set(kOne);
+    alpha_out_.set(0);
 }
 
 void SettingsPage::show_pivot(int p, int64_t now)
@@ -1737,8 +1748,11 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
                         : -1;
         lit_.up();
         dirty_ = glow_.off() || dirty_;
+        was_focus_ = -1;
         if (!editing_ && focusable(down_row_)) {
+            int was = focus_;
             set_focus(down_row_, now, true);
+            was_focus_ = was;
             lit_.down(down_row_, alpha_in_.end());
             glow_.down(down_row_, now);
         }
@@ -1763,6 +1777,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
                 return Act::None;
             }
             drag_ = true;
+            was_focus_ = -1;
             scroll_.begin(e.y);
         }
         return Act::None;
@@ -1780,6 +1795,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         }
         if (!touch_tap(down_x_, down_y_, e.x, e.y))
             return Act::None;
+        was_focus_ = -1;
         int pv = chrome_.pivot_hit(down_x_, down_y_);
         if (pv >= 0)
             pv = pivot_at(pv);

@@ -10,6 +10,7 @@
 #include <cstring>
 #include <ctime>
 #include <tuple>
+#include <sched.h>
 #include <unistd.h>
 
 #include "../core/clock.h"
@@ -2910,11 +2911,24 @@ void App::icon_step()
             return;
 }
 
+void App::turn_bump(TurnSite t)
+{
+    static const char* const kSite[] = {"accent", "wifi", "card", "ready", "clock", "percent",
+                                        "library", "bt", "nav", "art", "scan"};
+    if (t == TurnSite::Wifi || t == TurnSite::Clock || t == TurnSite::Percent || t == TurnSite::Bt)
+        status_turn_++;
+    else
+        turn_gen_++;
+    if (log_info_on())
+        log_info("funeos: turn %s\n", kSite[(int)t]);
+}
+
 App::WarmStamp App::warm_stamp() const
 {
     WarmStamp w;
     w.lib = hub_.library().get();
     w.gen = turn_gen_;
+    w.status = status_turn_;
     w.favs = favs_ ? favs_->rev() : 0;
     if (player_) {
         w.queue = player_->queue_rev();
@@ -2923,6 +2937,14 @@ App::WarmStamp App::warm_stamp() const
         w.playing = player_->playing();
     }
     w.size = prefs().size;
+    return w;
+}
+
+App::WarmStamp App::page_warm(PageId id) const
+{
+    WarmStamp w = warm_stamp();
+    if (id != PageId::Np)
+        w.status = 0;
     return w;
 }
 
@@ -11415,7 +11437,7 @@ void App::apply_prefs(const Prefs& in, int64_t now)
     if (p.accent_hue != accent_hue() || p.accent_off != accent_off()) {
         set_accent_hue(p.accent_hue);
         set_accent_off(p.accent_off);
-        turn_gen_++;
+        turn_bump(TurnSite::Accent);
         menu_stale_ = pan_stale_ = staled("apply_prefs");
         qp_dirty();
         full_redraw();
@@ -13886,6 +13908,7 @@ void App::volume_sync()
 void App::touch_cut(int64_t now)
 {
     cancel_touch();
+    drop_unpress();
     if (over_ == Over::Volume && vol_.owns()) {
         vol_.cancel(now);
         over_dirty_ = true;
@@ -17482,14 +17505,18 @@ void App::run_event(const Event& e, int64_t now)
             player_->step_volume(vol_dir(e.kind), now);
         if (player_ && (step || side))
             open_volume(now);
+        if (e.kind == Ev::TouchUp)
+            drop_unpress();
         return;
     }
-    if (keys_guard(e, now))
+    if (keys_guard(e, now) ||
+        (held_at(now) && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw || e.kind == Ev::KnobSelect ||
+                          e.kind == Ev::KnobDouble || e.kind == Ev::TouchDown || e.kind == Ev::TouchMove ||
+                          e.kind == Ev::TouchUp || e.kind == Ev::SelectDown || e.kind == Ev::SelectUp))) {
+        if (e.kind == Ev::TouchUp)
+            drop_unpress();
         return;
-    if (held_at(now) && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw || e.kind == Ev::KnobSelect ||
-                         e.kind == Ev::KnobDouble || e.kind == Ev::TouchDown || e.kind == Ev::TouchMove ||
-                         e.kind == Ev::TouchUp || e.kind == Ev::SelectDown || e.kind == Ev::SelectUp))
-        return;
+    }
     if (e.kind == Ev::SelectDown || e.kind == Ev::SelectUp) {
         now_ = now;
         if (e.kind == Ev::SelectDown && motion_input(e, now))
@@ -17534,6 +17561,8 @@ void App::run_event(const Event& e, int64_t now)
     }
     if (touch && !swipe_watched_)
         swipe_watch(e, now);
+    if (e.kind == Ev::TouchUp)
+        drop_unpress();
     adjust_check(now);
     bt_scope_edge(now);
     usb_dac_edge(now);
@@ -19013,7 +19042,7 @@ void App::wifi_model(const WifiModel& m, int64_t now)
     int g = m.connected ? wifi_level(m.signal) : -1;
     if (g != wifi_glyph_) {
         wifi_glyph_ = g;
-        turn_gen_++;
+        turn_bump(TurnSite::Wifi);
         np_.invalidate();
         album_.invalidate();
     }
@@ -19347,7 +19376,7 @@ void App::tick_at(int64_t now)
     std::string status = card_status();
     if (status != status_) {
         status_ = status;
-        turn_gen_++;
+        turn_bump(TurnSite::Card);
         hub_.set_status(status);
         playlists_.set_status(status);
         history_.set_status(status);
@@ -19365,7 +19394,7 @@ void App::tick_at(int64_t now)
         lists_sub();
     }
     if (hub_.ready() != (mounted && lib_ready_) || queue_.ready() != mounted)
-        turn_gen_++;
+        turn_bump(TurnSite::Ready);
     hub_.set_ready(mounted && lib_ready_);
     history_.set_ready(mounted && lib_ready_);
     queue_.set_ready(mounted);
@@ -19617,11 +19646,11 @@ void App::status_refresh(int64_t now)
         status_minute_ = minute;
         status_mode_ = prefs().clock;
         status_clock_ = clock_text();
-        turn_gen_++;
+        turn_bump(TurnSite::Clock);
     }
     int vol = prefs().status_volume && player_ && over_ != Over::Volume ? player_->percent() : -1;
     if (prefs().battery_percent != status_percent_ || vol != status_volume_)
-        turn_gen_++;
+        turn_bump(TurnSite::Percent);
     status_percent_ = prefs().battery_percent;
     status_volume_ = vol;
     if (battery_src_ && (battery_at_ < 0 || now - battery_at_ >= kBatteryMs))
@@ -22477,7 +22506,7 @@ bool App::Twins::page_twin(int page) const
     App& a = *app;
     const GpuLayer& l = a.gpu_mv_[0];
     return !a.twin_raw_bands_ && a.twin_current((PageId)page, false) && l.painted && !l.over &&
-           l.stamp == a.twin_stamp() && a.leave_owed_.empty() &&
+           l.stamp == a.twin_stamp() && (a.leave_owed_.empty() || a.twin_wait_at_ >= 0) &&
            a.backend_.held(gl::MvB0, gpu_key(gl::MvB0, l), l.ver);
 }
 
@@ -24296,8 +24325,10 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     if (np_move(a.move_.kind()))
         return;
     GpuLayer& l = a.gpu_mv_[0];
-    if (!a.leave_owed_.empty() && budget > 0 && l.painted && l.stamp == a.twin_stamp() && l.rows >= l.t.h)
+    if (!a.leave_owed_.empty() && budget > 0 && l.painted && l.stamp == a.twin_stamp() && l.rows >= l.t.h) {
         a.gpu_put_rects(gl::MvB0, l, a.leave_owed_, budget, false);
+        a.twin_debt_tries_ = 0;
+    }
     int64_t slack = std::max<int64_t>(0, budget) + kGpuUpRate * spare / 1000000;
     int roles[4] = {a.move_role(kMvArrive), a.move_role(kMvLeave), gl::WordA, gl::WordB};
     bool later = roles[0] == gl::MvB1 && a.move_.at(Part::Content, Prop::A, a.now_) <= 0;
@@ -24855,7 +24886,7 @@ bool App::np_rest_lag() const
 #ifdef FD_BOARD_A105
 namespace {
 
-constexpr int kTwinBand = 160, kTwinBands = (kPortraitH + kTwinBand - 1) / kTwinBand;
+constexpr int kTwinBand = 160, kTwinBands = (kPortraitH + kTwinBand - 1) / kTwinBand, kTwinKeep = 4, kTwinDebtTries = 8;
 constexpr uint32_t kTwinAll = (1u << kTwinBands) - 1;
 constexpr int kTwinRetries = 3;
 
@@ -25524,6 +25555,8 @@ void App::twin_owe(Rect r)
     r.y1 = std::min(r.y1, l.rows - 1);
     if (r.empty())
         return;
+    if (twin_free_bands_ && twin_in_bands(r, twin_free_bands_))
+        twin_free_owed_.push_back(r);
     leave_owed_.push_back(r);
     if (leave_owed_.size() > 64) {
         Rect u = leave_owed_[0];
@@ -25573,7 +25606,17 @@ bool App::twin_lag() const
         return !twin_scan_wait(id) && (twin_owed_bands_ || !twin_glyph_bands_ || now_ >= twin_retry_at_);
     const GpuLayer& l = gpu_mv_[0];
     return !twin_rest_done_ || l.stamp != twin_stamp() || l.rows < l.t.h || !leave_owed_.empty() ||
-           (stack_.size() == 1 && home_layers_stale());
+           (twin_owing() && twin_debt_tries_ < kTwinDebtTries) || (stack_.size() == 1 && home_layers_stale());
+}
+
+bool App::twin_owing() const
+{
+    const GpuLayer& l = gpu_mv_[0];
+    int stride = 0;
+    Rect debt;
+    uint32_t ver = 0, layer = 0;
+    return l.painted && l.stamp == twin_stamp() && backend_.now(gl::MvB0, &stride, true, &debt, &ver, &layer) &&
+           !debt.empty() && ver == l.ver && layer == gpu_key(gl::MvB0, l);
 }
 
 void App::twin_step(Presenter& p)
@@ -25603,6 +25646,16 @@ void App::twin_step(Presenter& p)
     }
     twin_rest_done_ = false;
     twin_press_bits_ = 0;
+    if (twin_wait_at_ >= 0)
+        log_info("funeos: twin unpress wait %lld ms %d frames, ended at rest with %zu rects owed\n",
+                 (long long)(now_ - twin_wait_at_), twin_wait_frames_, leave_owed_.size());
+    twin_wait_at_ = -1;
+    twin_free_bands_ = 0;
+    twin_free_owed_.clear();
+    if (twin_free_.h < kTwinKeep * kTwinBand)
+        twin_free_ = Buffer(kPortraitW, kTwinKeep * kTwinBand);
+    if (mask_of(leave_twin_) && twin_free_m_.size() < (size_t)kTwinKeep * kTwinBand * kPortraitW)
+        twin_free_m_.assign((size_t)kTwinKeep * kTwinBand * kPortraitW, 0);
     int64_t t0 = prof::mono_ns(), spare = std::max<int64_t>(period_ns_ - frame_ns_, period_ns_ / 4) / 2;
     int hide = mv_.hide_row;
     mv_.hide_row = -1;
@@ -25637,9 +25690,41 @@ void App::twin_step(Presenter& p)
         backend_.upload(gl::MvB0, l, budget, true);
     else
         gpu_put_rects(gl::MvB0, l, leave_owed_, budget, true);
+    int stride = 0;
+    Rect debt;
+    uint32_t dver = 0, dlayer = 0;
+    bool paid_debt = false;
+    GpuWrite w;
+    bool tried = leave_owed_.empty() && budget > 0 && l.painted && l.stamp == twin_stamp() && l.rows >= l.t.h &&
+                 backend_.now(gl::MvB0, &stride, true, &debt, &dver, &dlayer) && !debt.empty() && dver == l.ver &&
+                 dlayer == gpu_key(gl::MvB0, l);
+    if (tried && !twin_debt_hold_ && backend_.write(gl::MvB0, gpu_key(gl::MvB0, l), l.ver, false, w)) {
+        Rect o = w.n == 1 ? w.owed[0] : Rect{};
+        int rows = (int)std::max<int64_t>(1, budget / std::max(1, (o.x1 - o.x0) * 4));
+        int y1 = o.empty() ? 0 : std::min(o.y1, o.y0 + rows);
+        Rect r = o.empty() ? Rect{} : texture_rect(Rect{o.x0 - 1, o.y0 - 1, o.x1 - 1, y1 - 1});
+        int64_t up = r.empty() ? 0 : gl_pan_write_rect(l.v, !l.opaque, r, w.px, w.n, w.stride);
+        Rect paid{o.x0, o.y0, o.x1, y1};
+        backend_.wrote(gl::MvB0, Rect{}, !o.empty() && y1 >= o.y1, up, &paid);
+        budget -= std::max<int64_t>(up, 1);
+        paid_debt = up > 0;
+    }
     if (backend_.stats().upload != u0)
         np_rest_step("twin up", prof::mono_ns() - t1, (int64_t)(backend_.stats().upload - u0));
-    bool done = !twin_owed_bands_ && !twin_glyph_bands_ && l.rows >= l.t.h && leave_owed_.empty();
+    debt = Rect{};
+    bool owing = backend_.now(gl::MvB0, &stride, true, &debt, &dver, &dlayer) && !debt.empty() && dver == l.ver &&
+                 dlayer == gpu_key(gl::MvB0, l);
+    if (!owing || paid_debt) {
+        twin_debt_tries_ = 0;
+    } else if (tried) {
+        twin_debt_tries_ = std::min(twin_debt_tries_ + 1, kTwinDebtTries + 1);
+        if (twin_debt_tries_ == kTwinDebtTries)
+            log_info("funeos: twin debt %d,%d to %d,%d not written in %d rest passes, rest ends\n", debt.x0, debt.y0,
+                     debt.x1, debt.y1, kTwinDebtTries);
+    }
+    if (owing && twin_debt_tries_ >= kTwinDebtTries)
+        owing = false;
+    bool done = !twin_owed_bands_ && !twin_glyph_bands_ && l.rows >= l.t.h && leave_owed_.empty() && !owing;
     if (done && budget > 0)
         gpu_rest_words(p, budget);
 #ifndef FD_ROT
@@ -25751,8 +25836,186 @@ void App::gpu_move_prep(PageId target, int item, int64_t now)
     backend_.warm(fd::Warm::Press, target == PageId::Np ? keys + 1 : keys, n);
     twin_bands_.clear();
     twin_next_ = twin_need_ = 0;
-    if (press_from_ == PressFrom::Page && prep_band_ == 0 && twin_current(prep_page_, true))
+    twin_free_bands_ = 0;
+    twin_free_owed_.clear();
+    if (press_from_ == PressFrom::Page && prep_band_ == 0 && twin_current(prep_page_, true)) {
         twin_press(prep_page_, prep_row_);
+        twin_keep();
+    }
+}
+
+bool App::twin_in_bands(const Rect& r, uint32_t bands) const
+{
+    for (int b = r.y0 / kTwinBand; b <= (r.y1 - 1) / kTwinBand; b++)
+        if (!(bands >> b & 1))
+            return false;
+    return !r.empty();
+}
+
+void App::twin_key_note(const char* at, const PrepStamp& k)
+{
+    if (!log_info_on())
+        return;
+    log_info("funeos: twin key %s %s lib %p gen %u queue %u track %u slot %u favs %u playing %d size %d page %d "
+             "scroll %lld rev %u gen %u lib %u role %d eq %d\n",
+             page_name(), at, k.warm.lib, k.warm.gen, k.warm.queue, k.warm.track, k.warm.slot, k.warm.favs,
+             (int)k.warm.playing, (int)k.warm.size, (int)k.page, (long long)k.scroll, k.rev, k.gen, k.lib, k.role,
+             k.eq);
+}
+
+void App::twin_keep()
+{
+    uint32_t bands = 0;
+    for (int b : twin_bands_)
+        bands |= 1u << b;
+    const uint8_t* m = mask_of(leave_twin_);
+    if (!twin_keep_on_ || !bands || __builtin_popcount(bands) > kTwinKeep || twin_free_.h < kTwinKeep * kTwinBand ||
+        (m && twin_free_m_.size() < (size_t)kTwinKeep * kTwinBand * kPortraitW) || twin_page_ != prep_page_ ||
+        !twin_current(prep_page_, true) || twin_press_bits_ || (twin_raw_bands_ & bands) ||
+        std::any_of(leave_owed_.begin(), leave_owed_.end(), [&](const Rect& r) {
+            for (int b = r.y0 / kTwinBand; !r.empty() && b <= (r.y1 - 1) / kTwinBand; b++)
+                if (bands >> b & 1)
+                    return true;
+            return false;
+        }))
+        return;
+    const GpuLayer& gl0 = gpu_mv_[0];
+    uint32_t key = gpu_key(gl::MvB0, gl0);
+    if (!gl0.painted || gl0.rows < gl0.t.h || !backend_.held(gl::MvB0, key, gl0.ver))
+        return;
+    for (bool other : {false, true}) {
+        int stride = 0;
+        Rect owed;
+        uint32_t ver = 0, layer = 0;
+        if (!backend_.now(gl::MvB0, &stride, other, &owed, &ver, &layer)) {
+            if (other)
+                continue;
+            return;
+        }
+        if (ver != gl0.ver || layer != key)
+            return;
+        for (uint32_t left = bands; !owed.empty() && left; left &= left - 1) {
+            int y0 = __builtin_ctz(left) * kTwinBand + 1;
+            if (owed.y0 < y0 + kTwinBand && owed.y1 > y0)
+                return;
+        }
+    }
+    bool note = log_info_on();
+    prof::Use u0 = note ? prof::use_now() : prof::Use{};
+    int64_t t0 = prof::mono_ns(), rows_ns = 0, mask_ns = 0;
+    int cpu0 = note ? sched_getcpu() : -1;
+    Surface twin = leave_twin_.surface(), keep = twin_free_.surface();
+    int k = 0;
+    for (uint32_t left = bands; left; left &= left - 1, k++) {
+        int y0 = __builtin_ctz(left) * kTwinBand, y1 = std::min(kPortraitH, y0 + kTwinBand);
+        int64_t a = prof::mono_ns();
+        for (int y = y0; y < y1; y++)
+            std::copy(twin.row(y), twin.row(y) + kPortraitW, keep.row(k * kTwinBand + y - y0));
+        int64_t b = prof::mono_ns();
+        if (m)
+            std::copy(m + (size_t)y0 * kPortraitW, m + (size_t)y1 * kPortraitW,
+                      twin_free_m_.begin() + (long)k * kTwinBand * kPortraitW);
+        rows_ns += b - a;
+        mask_ns += prof::mono_ns() - b;
+    }
+    twin_free_bands_ = bands;
+    twin_free_ver_ = leave_ver_;
+    twin_free_page_ = prep_page_;
+    twin_free_stamp_ = twin_stamp_;
+    twin_free_owed_.clear();
+    prof::Use u1 = note ? prof::use_now() : prof::Use{};
+    log_info("funeos: twin keep %s bands %#x copy %lld us rows %lld us mask %lld us cpu %lld us nivcsw %ld nvcsw %ld "
+             "core %d %d\n",
+             page_name(), bands, (long long)((prof::mono_ns() - t0) / 1000), (long long)(rows_ns / 1000),
+             (long long)(mask_ns / 1000), (long long)((u1.cpu - u0.cpu) / 1000), (long)(u1.nivcsw - u0.nivcsw),
+             (long)(u1.nvcsw - u0.nvcsw), cpu0, note ? sched_getcpu() : -1);
+    twin_key_note("keep", twin_stamp_);
+}
+
+void App::twin_unpress(PageId id, int64_t now)
+{
+    uint32_t bands = std::exchange(twin_free_bands_, 0);
+    if (!bands || twin_free_page_ != id)
+        return;
+    std::vector<Rect> sent = std::move(twin_free_owed_);
+    twin_free_owed_.clear();
+    twin_wait_at_ = -1;
+    PrepStamp key = twin_key(id);
+    bool ok = twin_on_ && twin_page_ == id && leave_ver_ == twin_free_ver_ && twin_stamp_ == twin_free_stamp_ &&
+              twin_stamp_ == key && page_focus(id) == twin_focus_ && !(twin_owed_bands_ & bands & ~twin_press_bits_);
+    bool note = log_info_on();
+    prof::Use u0 = note ? prof::use_now() : prof::Use{};
+    int64_t t0 = prof::mono_ns(), rows_ns = 0, mask_ns = 0, owe_ns = 0;
+    int cpu0 = note ? sched_getcpu() : -1;
+    size_t was = leave_owed_.size(), resent = 0;
+    int rows = 0;
+    std::vector<Rect> unsent;
+    if (ok) {
+        auto cut = std::stable_partition(leave_owed_.begin(), leave_owed_.end(),
+                                         [&](const Rect& r) { return !twin_in_bands(r, bands); });
+        unsent.assign(cut, leave_owed_.end());
+        leave_owed_.erase(cut, leave_owed_.end());
+        Surface twin = leave_twin_.surface(), keep = twin_free_.surface();
+        uint8_t* m = mask_of(leave_twin_);
+        int k = 0;
+        for (uint32_t left = bands; left; left &= left - 1, k++) {
+            int y0 = __builtin_ctz(left) * kTwinBand, y1 = std::min(kPortraitH, y0 + kTwinBand), off = y0 - k * kTwinBand;
+            int64_t a = prof::mono_ns();
+            for (int y = y0; y < y1; y++)
+                std::copy(keep.row(y - off), keep.row(y - off) + kPortraitW, twin.row(y));
+            int64_t b = prof::mono_ns();
+            if (m)
+                std::copy(twin_free_m_.begin() + (long)(y0 - off) * kPortraitW,
+                          twin_free_m_.begin() + (long)(y1 - off) * kPortraitW, m + (size_t)y0 * kPortraitW);
+            rows_ns += b - a;
+            mask_ns += prof::mono_ns() - b;
+            rows += y1 - y0;
+        }
+        int64_t a = prof::mono_ns();
+        bool drop = twin_drop_one_;
+        std::vector<Rect> todo = sent;
+        for (const Rect& u : unsent) {
+            auto hit = std::find_if(todo.begin(), todo.end(), [&](const Rect& r) {
+                return u.x0 == r.x0 && u.y0 == r.y0 && u.x1 == r.x1 && u.y1 == r.y1;
+            });
+            if (hit != todo.end())
+                todo.erase(hit);
+        }
+        for (const Rect& r : todo) {
+            if (std::exchange(drop, false))
+                continue;
+            twin_owe(r);
+            resent++;
+        }
+        owe_ns = prof::mono_ns() - a;
+        leave_gen_++;
+        twin_owed_bands_ &= ~bands;
+        twin_press_bits_ &= ~bands;
+        twin_raw_bands_ &= ~bands;
+    }
+    int64_t copy = prof::mono_ns() - t0;
+    prof::Use u1 = note ? prof::use_now() : prof::Use{};
+    int cpu1 = note ? sched_getcpu() : -1;
+    size_t rects = leave_owed_.size() - std::min(was - unsent.size(), leave_owed_.size());
+    uint64_t up = 0;
+    if (ok && !leave_owed_.empty()) {
+        GpuLayer& l = gpu_mv_[0];
+        gpu_bind_twin(l);
+        int64_t budget = twin_lock_tick_;
+        uint64_t b0 = backend_.stats().upload;
+        if (l.painted && l.stamp == twin_stamp() && l.rows >= l.t.h)
+            gpu_put_rects(gl::MvB0, l, leave_owed_, budget, true);
+        up = backend_.stats().upload - b0;
+        twin_wait_at_ = leave_owed_.empty() ? -1 : now;
+        twin_wait_frames_ = 0;
+    }
+    log_info("funeos: twin unpress %s bands %#x %s rows %d copy %lld us unsent %zu sent %zu resent %zu rects %zu up %llu "
+             "owed %zu; rows %lld us mask %lld us owe %lld us cpu %lld us nivcsw %ld nvcsw %ld core %d %d\n",
+             page_name(), bands, ok ? "kept" : "stale", rows, (long long)(copy / 1000), unsent.size(), sent.size(),
+             resent, rects, (unsigned long long)up, leave_owed_.size(), (long long)(rows_ns / 1000),
+             (long long)(mask_ns / 1000), (long long)(owe_ns / 1000), (long long)((u1.cpu - u0.cpu) / 1000),
+             (long)(u1.nivcsw - u0.nivcsw), (long)(u1.nvcsw - u0.nvcsw), cpu0, cpu1);
+    twin_key_note("lock", key);
 }
 
 void App::gpu_move_cancel(int64_t now)
@@ -25762,6 +26025,8 @@ void App::gpu_move_cancel(int64_t now)
     backend_.warm(fd::Warm::Press, nullptr, 0);
     twin_bands_.clear();
     twin_next_ = twin_need_ = 0;
+    twin_free_bands_ = 0;
+    twin_free_owed_.clear();
 }
 
 bool App::gpu_press_owed() const
@@ -26463,7 +26728,7 @@ bool held_in(const Rect& r, const HeldRows& list)
 void App::move_leave()
 {
     mv_.leave_owed = false;
-    mv_.leave_stamp = warm_stamp();
+    mv_.leave_stamp = page_warm(mv_.from);
     mv_.leave_drawn = false;
     bool ok = prep_ok_, edge = prep_edge_, still = edge_up_;
     int band = prep_band_;
@@ -26592,7 +26857,7 @@ pos64 App::page_scroll(PageId id)
 App::PrepStamp App::prep_stamp(PageId id)
 {
     PrepStamp s;
-    s.warm = warm_stamp();
+    s.warm = page_warm(id);
     s.page = id;
     s.scroll = page_scroll(id);
     ListView* v = id == PageId::Settings ? nullptr : list_view(id);
@@ -26943,6 +27208,11 @@ void App::prep_tick()
         int64_t at, ns;
         ~PrepUp()
         {
+            if (a.press_rows_ > 0) {
+                if (a.gpu_p_)
+                    a.gpu_prep_up(*a.gpu_p_, a.prep_up_ >= 0 ? a.prep_up_ : kGpuUpRate * a.period_ns_ / 1000000);
+                return;
+            }
             int64_t spare = ns - (prof::mono_ns() - at);
             if (a.gpu_p_ && spare > 0)
                 a.gpu_prep_up(*a.gpu_p_, kGpuUpRate * spare / 1000000);
@@ -28044,7 +28314,7 @@ void App::move_start(MoveKind k, int64_t now)
             } else {
                 m.taken = true;
             }
-            m.stamp = warm_stamp();
+            m.stamp = page_warm(m.to);
             m.arrive_owed = press_.owed;
             band_rows();
         } else if (press_.taken) {
@@ -28159,9 +28429,13 @@ void App::move_slice(int64_t at, bool all)
     bool started = move_.at(Part::Content, Prop::A, at) > 0 || at >= move_.end_at();
     if (started)
         all = true;
-    if (m.slice > 0 && !(m.stamp == warm_stamp()))
+    if (m.slice > 0 && !(m.stamp == page_warm(m.to)))
         m.slice = 0;
-    if (m.arrive_ok && (!(m.stamp == warm_stamp()) || (started && m.arrive_owed && !m.whole))) {
+    bool reglyph = false;
+#ifdef FD_BOARD_A105
+    reglyph = m.arrive_ok && m.arrive_owed && !m.whole && !m.glyphs && !m.pressed && !started;
+#endif
+    if (m.arrive_ok && (!(m.stamp == page_warm(m.to)) || (started && m.arrive_owed && !m.whole) || reglyph)) {
         m.arrive_ok = false;
         m.slice = 0;
         m.glyphs = reglyph;
@@ -28169,7 +28443,7 @@ void App::move_slice(int64_t at, bool all)
     if (m.arrive_ok)
         return;
     if (m.taken) {
-        if (m.stamp == warm_stamp()) {
+        if (m.stamp == page_warm(m.to)) {
             m.slice = all ? m.slices : m.slice + 1;
             if (m.slice < m.slices)
                 return;
@@ -28185,7 +28459,7 @@ void App::move_slice(int64_t at, bool all)
         m.slice = 0;
     }
     if (m.slice == 0) {
-        m.stamp = warm_stamp();
+        m.stamp = page_warm(m.to);
         m.arrive_owed = false;
         m.pressed = false;
     }
@@ -29043,7 +29317,8 @@ void App::move_retarget(int64_t now)
         fades[0] = {mv_.word, mv_.word_st, mv_.morph_path, ws, wx, wy, mv_.arrive_sprite ? fx_mul(mv_.word_look, mwa) : 0};
     bool tile = mv_.tile_on && cur(Part::Tile, Prop::A) > 0;
     int old_leave = mv_.leave, old_arrive = mv_.arrive;
-    bool under_ok = mv_.leave_drawn && mv_.leave_stamp == warm_stamp() && !mv_.from_home && mv_.leave_owed == false;
+    bool under_ok =
+        mv_.leave_drawn && mv_.leave_stamp == page_warm(mv_.from) && !mv_.from_home && mv_.leave_owed == false;
     bool arrive_on = mv_.arrive_on;
     std::string zoom = mv_.zoom;
     TextStyle zoom_st = mv_.zoom_st;
@@ -29080,7 +29355,7 @@ void App::move_retarget(int64_t now)
     m.arrive_ok = under_ok && !m.to_home;
     m.arrive_on = m.arrive_ok;
     if (m.arrive_ok)
-        m.stamp = warm_stamp();
+        m.stamp = page_warm(m.to);
     int leave = (int)(tok::motion_leave >> kFxBits);
     if (n.kind() == MoveKind::T4h || n.kind() == MoveKind::T4n)
         leave = (int)(tok::motion_t4hContent >> kFxBits);
@@ -31709,7 +31984,7 @@ void App::apply_library(int64_t now)
         favs_->set_library(pending_);
     pled_.set_library(pending_);
     pending_.reset();
-    turn_gen_++;
+    turn_bump(TurnSite::Library);
     newest_ = std::move(pending_newest_);
     history_.refresh(marks_, newest_, now, recent());
     rebuild_quickplay();
@@ -32963,7 +33238,7 @@ void App::pivot_lock_note(PageId id, int rule, int k, bool held, int64_t now)
             rows = h - std::max(backend_.rows(role, layer, piv_lver_[k]), 0);
         snprintf(slot, sizeof slot, "owed rows %d", rows);
     }
-    char twin[400] = "stale";
+    char twin[480] = "stale";
     if (backend_.page_twin((int)id))
         snprintf(twin, sizeof twin, "current whole");
     else if (twin_current(id, false))
@@ -32973,7 +33248,7 @@ void App::pivot_lock_note(PageId id, int rule, int k, bool held, int64_t now)
                  "stale (rest ready %d, not ready for gpu %d page %d over %d move %d press %d animating %d (gpu force %d "
                  "backend due %d held due %d page full %d press stale %d hub dirty %d retry %d motion %d chrome %d pane "
                  "scroll %d focus now %d focus at drawn %d press %d drag %d, drawn %lld ms ago); on %d page %d rows %d of "
-                 "%d owed %#x glyphs %#x stamp %d focus %d)",
+                 "%d owed %#x glyphs %#x stamp %d focus %d press current %d press bits %#x raw %#x)",
                  (int)!(twin_why_ & 0x3f), (int)(twin_why_ & 1), (int)(twin_why_ >> 1 & 1), (int)(twin_why_ >> 2 & 1),
                  (int)(twin_why_ >> 3 & 1), (int)(twin_why_ >> 4 & 1), (int)(twin_why_ >> 5 & 1),
                  (int)(twin_why_ >> 6 & 1), (int)(twin_why_ >> 7 & 1), (int)(twin_why_ >> 8 & 1),
@@ -32982,7 +33257,8 @@ void App::pivot_lock_note(PageId id, int rule, int k, bool held, int64_t now)
                  (int)(twin_why_ >> 15 & 1), (int)(twin_why_ >> 16 & 1), (int)(twin_why_ >> 17 & 1),
                  (int)(twin_why_ >> 18 & 1), (int)(twin_why_ >> 19 & 1), (long long)twin_drawn_, (int)twin_on_,
                  (int)(twin_page_ == id), leave_rows_, kPortraitH, twin_owed_bands_, twin_glyph_bands_,
-                 (int)(twin_stamp_ == twin_key(id)), (int)(page_focus(id) == twin_focus_));
+                 (int)(twin_stamp_ == twin_key(id)), (int)(page_focus(id) == twin_focus_), (int)twin_current(id, true),
+                 twin_press_bits_, twin_raw_bands_);
 #else
     (void)id;
     (void)held;
@@ -33005,10 +33281,21 @@ uint32_t App::twin_why() const
 }
 #endif
 
+void App::drop_unpress()
+{
+    for (PageId id : {PageId::Hub, PageId::Search, PageId::Artist, PageId::History, PageId::Eq, PageId::Bt,
+                      PageId::UsbDac, PageId::Settings, PageId::Wifi, PageId::Service, PageId::SvcArtist})
+        with_pivot_page(id, [](auto& pg) { pg.drop_unpress(); });
+}
+
 void App::pivot_settle(PageId id, int64_t now)
 {
     pane_seen(now);
     with_pivot_page(id, [&](auto& pg) {
+        pg.unpress_focus(now);
+#ifdef FD_BOARD_A105
+        twin_unpress(id, now);
+#endif
         PivotMotion& m = pg.pivot_motion();
         if (m.dragging() || m.active(now) || !m.split())
             return;
@@ -34167,7 +34454,7 @@ void App::take_bt(const BtModel& m, int64_t now)
             np_.invalidate();
     }
     if (bt_glyph_ != had_glyph) {
-        turn_gen_++;
+        turn_bump(TurnSite::Bt);
         np_.invalidate();
         album_.invalidate();
     }
@@ -35187,7 +35474,7 @@ void App::go_home(int64_t now)
 void App::nav_layout()
 {
     fx b = nav_bottom();
-    turn_gen_++;
+    turn_bump(TurnSite::Nav);
     set_content_bottom(b);
     hub_.set_bottom(b);
     search_hub_.set_bottom(b);

@@ -27,7 +27,7 @@ void ListView::attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collap
     int n = (int)((bottom - top + collapse + pitch - 1) / pitch) + 2;
     slots_.assign((size_t)n, Row{});
     row_ = col_ = 0;
-    prev_row_ = -1;
+    prev_row_ = was_row_ = -1;
     scroll_.set(0);
     sync_limit();
     clamp_focus();
@@ -103,7 +103,7 @@ void ListView::reset_model(const ListModel* m, int64_t, uint64_t key)
         scroll_.set(scroll_.pos());
     }
     prev_row_ = -1;
-    down_row_ = -1;
+    down_row_ = was_row_ = -1;
     press_.reset();
     glow_.clear();
     back_glow_.clear();
@@ -144,6 +144,7 @@ fx ListView::row_alpha(int row, int64_t now, fx focused, fx other) const
 
 void ListView::set_focus(int row, int col, int64_t now, bool animate)
 {
+    was_row_ = -1;
     int n = m_ ? m_->count() : 0;
     if (n == 0)
         return;
@@ -291,7 +292,7 @@ void ListView::press(fx x, fx y, int64_t at, int64_t now)
     down_y_ = y;
     vel_.clear();
     vel_.add(at, y);
-    down_row_ = -1;
+    down_row_ = was_row_ = -1;
     int n = m_ ? m_->count() : 0;
     if (caught || (pos64)y < (pos64)top_ - lift() || y >= bottom_ || n == 0)
         return;
@@ -304,12 +305,25 @@ void ListView::press(fx x, fx y, int64_t at, int64_t now)
     down_col_ = col;
     const Row& hit = slot(r);
     ring_down_ = hit.collection && hit.ring && std::abs((int64_t)x - tok::rowPlayRingX) * 2 <= tok::rowPlayRing;
+    int wr = row_, wc = col_;
     set_focus(r, col, now, true);
+    was_row_ = wr;
+    was_col_ = wc;
     if (press_rows && pressable(r, col)) {
         press_.down(item(r, col), now);
         if (slot(r).kind == Row::Item && !ring_down_)
             arm_glow(r, now);
     }
+}
+
+void ListView::unpress_focus(int64_t now)
+{
+    if (was_row_ < 0)
+        return;
+    set_focus(was_row_, was_col_, now, false);
+    alpha_in_.set(kOne);
+    alpha_out_.set(0);
+    focus_at_ = std::min<int64_t>(focus_at_, now - 1);
 }
 
 void ListView::move_touch(fx x, fx y, int64_t at, int64_t now)
@@ -332,6 +346,7 @@ void ListView::move_touch(fx x, fx y, int64_t at, int64_t now)
         return;
     }
     drag_ = true;
+    was_row_ = -1;
     scroll_.begin(y);
 }
 
@@ -353,6 +368,7 @@ bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& t
         return false;
     }
     press_.tap(now);
+    was_row_ = -1;
     tap_row = down_row_;
     tap_col = down_col_;
     scroll_into((pos64)tap_row * pitch_, pitch_, now);

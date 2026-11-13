@@ -154,6 +154,12 @@ public:
     void pivot_drag(fx dx, int64_t now);
     void pivot_release(int64_t now);
     void pivot_drop() { land(); }
+    void unpress_focus(int64_t now) { panes_[pivot_].unpress_focus(now); }
+    void drop_unpress()
+    {
+        for (ListView& p : panes_)
+            p.drop_unpress();
+    }
     uint64_t pane_stamp() const;
     uint64_t pane_version() const;
     bool pane_live(int64_t now) const

@@ -859,7 +859,8 @@ Thumb SvcPage::pivot_tick(int64_t now)
 
 uint64_t SvcPage::pane_version() const
 {
-    uint64_t h = stamp_mix({pane_stamp(), (uint64_t)(int64_t)pane().focus_row(), (uint64_t)ready_, (uint64_t)mode_});
+    uint64_t h = stamp_mix({pane_stamp(), (uint64_t)(int64_t)pane().focus_row(), (uint64_t)(int64_t)pane().focus_col(),
+                            (uint64_t)ready_, (uint64_t)mode_});
     return stamp_text(h, status_);
 }
 
@@ -1330,6 +1331,7 @@ DetailPage::Act SvcPage::event(const Event& e, int64_t now)
     case Ev::KnobCw:
     case Ev::KnobCcw: {
         int d = e.kind == Ev::KnobCw ? 1 : -1;
+        unring_ = false;
         if (mode_ != Mode::Artist) {
             p.move(d, now);
             skip_label(now);
@@ -1370,10 +1372,12 @@ DetailPage::Act SvcPage::event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_list_ = e.y >= rows_top();
+        unring_ = false;
         if (touch_list_) {
             p.press(e.x, e.y, e.ms, now);
             if (mode_ == Mode::Artist && on_rings_ && p.pressed()) {
                 on_rings_ = false;
+                unring_ = true;
                 dirty_ = true;
             }
         }

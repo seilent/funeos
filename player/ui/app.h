@@ -655,7 +655,7 @@ public:
     const std::string& card_dir() const { return card_dir_; }
     void art_ready()
     {
-        turn_gen_++;
+        turn_bump(TurnSite::Art);
         hub_.invalidate();
         search_hub_.invalidate();
         np_.invalidate();
@@ -1094,7 +1094,7 @@ public:
         bool was = hub_.scanning();
         hub_.set_scan(scanning, found);
         if (scanning != was || hub_.scan_stale(now_))
-            turn_gen_++;
+            turn_bump(TurnSite::Scan);
         scan_req_ = std::max(scan_req_, requested);
         scan_done_ = done;
         scan_status_ = status;
@@ -1261,6 +1261,22 @@ public:
     void shot_move_cpu(const Surface& dst);
     void shot_gpu_first_tick(int64_t bytes) { gpu_first_tick_ = bytes; }
     void shot_gpu_rest_tick(int64_t bytes) { gpu_rest_tick_ = bytes; }
+    void shot_twin_keep(bool on) { twin_keep_on_ = on; }
+    void shot_twin_drop_one(bool on) { twin_drop_one_ = on; }
+    void shot_twin_debt_hold(bool on) { twin_debt_hold_ = on; }
+    int shot_twin_debt_tries() const { return twin_debt_tries_; }
+    void shot_twin_lock_tick(int64_t bytes) { twin_lock_tick_ = bytes; }
+    void shot_prep_up(int64_t bytes) { prep_up_ = bytes; }
+    void shot_twin_put_both()
+    {
+        GpuLayer& l = gpu_mv_[0];
+        int stride = 0;
+        Rect o;
+        if (backend_.now(gl::MvB0, &stride, true, &o) && !o.empty())
+            twin_owe(Rect{o.x0 - 1, o.y0 - 1, o.x1 - 1, o.y1 - 1}.intersect(kScreen));
+        int64_t budget = 8 * kGpuUpTick;
+        gpu_put_rects(gl::MvB0, l, leave_owed_, budget, true);
+    }
     size_t shot_gpu_focus_queued() const { return gpu_focus_.size(); }
     bool shot_np_snap_on() const { return np_snap_current(); }
     bool shot_np_flatten(const Surface& dst);
@@ -1270,6 +1286,9 @@ public:
     int shot_edge_kept() const { return edge_kept_; }
     uint32_t shot_leave_ver() const { return leave_.ver; }
     bool shot_twin_current() { return !stack_.empty() && twin_current(top(), false); }
+    uint32_t shot_turn_gen() const { return turn_gen_; }
+    uint32_t shot_warm_status() const { return warm_stamp().status; }
+    uint32_t shot_page_warm_status(PageId id) const { return page_warm(id).status; }
     int shot_thumb_key() const { return stack_.empty() ? -1 : thumb_key(top()); }
     int shot_word_views();
     uint32_t shot_twin_ver() const { return leave_ver_; }
@@ -1328,6 +1347,7 @@ public:
     int shot_move_role(uint16_t id) const { return move_role(id); }
     const GpuLayer* shot_twin(uint16_t id) { return twins_.twin(id); }
     Surface shot_leave_twin() { return leave_twin_.surface(); }
+    const std::vector<uint8_t>& shot_leave_twin_mask() const { return leave_twin_.mask; }
     uint32_t shot_leave_gen() const { return leave_gen_; }
     int64_t shot_twin_scan_at() const { return twin_scan_at_; }
     uint32_t shot_twin_owed() const { return twin_owed_bands_; }
@@ -2798,9 +2818,13 @@ private:
     uint32_t twin_why() const;
     bool twin_ready() const;
     bool twin_lag() const;
+    bool twin_owing() const;
     bool twin_scan_wait(PageId id) const;
     void twin_step(Presenter& p);
     void twin_press(PageId id, int row);
+    void twin_keep();
+    void twin_unpress(PageId id, int64_t now);
+    bool twin_in_bands(const Rect& r, uint32_t bands) const;
     bool home_layers_stale() const;
     const Frame& home_frame() const;
     Frame home_base_;
@@ -3097,6 +3121,7 @@ private:
     void block_ops(Frame& f, PageId id, uint16_t in);
     PaneMark pane_mark(PageId id);
     void pivot_settle(PageId id, int64_t now);
+    void drop_unpress();
     void pane_seen(int64_t now);
     void pivot_lock_note(PageId id, int rule, int k, bool held, int64_t now);
     bool pivot_scene(PageId id) const;
@@ -3582,16 +3607,17 @@ private:
     PanForm pan_form_;
     struct WarmStamp {
         const void* lib = nullptr;
-        uint32_t gen = 0, queue = 0, track = 0, slot = 0, favs = 0;
+        uint32_t gen = 0, status = 0, queue = 0, track = 0, slot = 0, favs = 0;
         bool playing = false;
         UiSize size = UiSize::Standard;
         bool operator==(const WarmStamp& o) const
         {
-            return lib == o.lib && gen == o.gen && queue == o.queue && track == o.track && slot == o.slot &&
-                   favs == o.favs && playing == o.playing && size == o.size;
+            return lib == o.lib && gen == o.gen && status == o.status && queue == o.queue && track == o.track &&
+                   slot == o.slot && favs == o.favs && playing == o.playing && size == o.size;
         }
     };
     WarmStamp warm_stamp() const;
+    WarmStamp page_warm(PageId id) const;
     struct PrepStamp {
         WarmStamp warm;
         PageId page = PageId::Hub;
@@ -3613,6 +3639,7 @@ private:
     void np_rest_note(bool lag, bool run, int64_t now);
     void np_rest_step(const char* step, int64_t ns, int64_t n);
     PrepStamp twin_key(PageId id);
+    void twin_key_note(const char* at, const PrepStamp& k);
 #endif
     PrepStamp prep_;
     bool prep_ok_ = false, prep_owed_ = false;
@@ -3660,7 +3687,9 @@ private:
     TableOwed table_owed_[3];
     PageId pdrag_id_ = PageId::Hub;
     bool pdrag_ = false;
-    uint32_t turn_gen_ = 0;
+    uint32_t turn_gen_ = 0, status_turn_ = 0;
+    enum class TurnSite { Accent, Wifi, Card, Ready, Clock, Percent, Library, Bt, Nav, Art, Scan };
+    void turn_bump(TurnSite t);
     struct WordSet {
         struct Glyph {
             uint16_t face = 0;
@@ -3945,6 +3974,16 @@ private:
     std::vector<uint8_t> twin_scratch_m_;
     std::vector<int> twin_bands_;
     size_t twin_next_ = 0, twin_need_ = 0;
+    Buffer twin_free_{0, 0};
+    std::vector<uint8_t> twin_free_m_;
+    std::vector<Rect> twin_free_owed_;
+    uint32_t twin_free_bands_ = 0, twin_free_ver_ = 0;
+    PageId twin_free_page_ = PageId::Hub;
+    PrepStamp twin_free_stamp_;
+    int64_t twin_wait_at_ = -1, twin_lock_tick_ = kGpuUpTick, prep_up_ = -1;
+    int twin_wait_frames_ = 0;
+    bool twin_keep_on_ = true, twin_drop_one_ = false, twin_debt_hold_ = false;
+    int twin_debt_tries_ = 0;
     int word_role_[5] = {};
     uint32_t word_run_ = 0;
     uint32_t peek_gen_ = 0;

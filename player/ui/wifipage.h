@@ -49,6 +49,8 @@ public:
     void pivot_drag(fx dx, int64_t now);
     void pivot_release(int64_t now);
     void pivot_drop() { land(); }
+    void unpress_focus(int64_t now) { list_.unpress_focus(now); }
+    void drop_unpress() { list_.drop_unpress(); }
     uint64_t pane_stamp() const;
     uint64_t pane_version() const;
     bool pane_live(int64_t now) const

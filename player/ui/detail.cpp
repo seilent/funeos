@@ -888,6 +888,8 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
     }
     ListView& p = pane();
     int n = p.model()->count();
+    if (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw)
+        was_ring_ = -1;
     switch (e.kind) {
     case Ev::KnobCw:
         if (on_rings_ && ring_ < 2) {
@@ -933,6 +935,8 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
         touch_y_ = e.y;
         touch_list_ = e.y >= kept_u(kArtist.rows_top) && e.x >= kept_u(kArtist.list_x);
         touch_ring_ = -1;
+        was_on_ = rings_.on;
+        was_ring_ = rings_.ring;
         fx half = (tok::detailBlockRing + tok::detailRingGap) / 2;
         fx cy = tok::detailRingTop + tok::detailBlockRing / 2, sx = to_std(e.x), sy = to_std(e.y);
         for (int i = 0; i < 3; i++) {

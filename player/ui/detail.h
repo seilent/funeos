@@ -271,6 +271,22 @@ public:
     void pivot_drag(fx dx, int64_t now);
     void pivot_release(int64_t now);
     void pivot_drop() { land(); }
+    void unpress_focus(int64_t now)
+    {
+        if (was_ring_ >= 0) {
+            rings_.on = was_on_;
+            rings_.ring = was_ring_;
+            was_ring_ = -1;
+            dirty_ = true;
+        }
+        pane().unpress_focus(now);
+    }
+    void drop_unpress()
+    {
+        was_ring_ = -1;
+        for (ListView& p : panes_)
+            p.drop_unpress();
+    }
     uint64_t pane_stamp() const;
     uint64_t pane_version() const;
     bool pane_live(int64_t now) const
@@ -402,6 +418,8 @@ private:
     bool on_rings_ = true;
     int ring_ = 0;
     int touch_ring_ = -1;
+    bool was_on_ = true;
+    int was_ring_ = -1;
     bool key_held_ = false;
     Press press_[3];
     pos64 rows_off_ = 0;

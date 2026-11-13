@@ -53,6 +53,14 @@ public:
     void pivot_drag(fx dx, int64_t now);
     void pivot_release(int64_t now);
     void pivot_drop() { land(); }
+    void unpress_focus(int64_t now);
+    void drop_unpress()
+    {
+        was_phone_ = -1;
+        list_.drop_unpress();
+        phones_list_.drop_unpress();
+        eq_.list().drop_unpress();
+    }
     uint64_t pane_stamp() const;
     uint64_t pane_version() const;
     bool pane_live(int64_t now) const;
@@ -228,6 +236,7 @@ private:
     BtPhone phone_;
     int64_t ring_pulse_ = -1000000;
     int phone_focus_ = 0, settings_focus_ = 0, settings_prev_ = -1;
+    int was_phone_ = -1;
     bool audio_ = true;
     Tween settings_mix_;
     Rows rows_, phones_;

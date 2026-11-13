@@ -123,6 +123,21 @@ public:
     void pivot_drag(fx dx, int64_t now);
     void pivot_release(int64_t now);
     void pivot_drop() { land(); }
+    void unpress_focus(int64_t now)
+    {
+        if (unring_) {
+            rings_.on = true;
+            unring_ = false;
+            dirty_ = true;
+        }
+        pane().unpress_focus(now);
+    }
+    void drop_unpress()
+    {
+        unring_ = false;
+        for (ListView& p : panes_)
+            p.drop_unpress();
+    }
     uint64_t pane_stamp() const;
     uint64_t pane_version() const;
     bool pane_live(int64_t now) const
@@ -215,6 +230,7 @@ private:
     int pivot_ = 0, search_pivot_ = -1;
     bool on_rings_ = false;
     int ring_ = 0;
+    bool unring_ = false;
     Want want_ = Want::None;
     SvcRow picked_;
     int picked_item_ = -1;

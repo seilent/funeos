@@ -129,14 +129,26 @@ bool UsbDacPage::focus_on(Act a)
     return false;
 }
 
+void UsbDacPage::unpress_focus(int64_t now)
+{
+    eq_.list().unpress_focus(now);
+    if (was_focus_ < 0)
+        return;
+    focus_ = was_focus_;
+    prev_focus_ = was_prev_;
+    was_focus_ = -1;
+    mix_.set(kOne);
+    dirty_ = true;
+}
+
 void UsbDacPage::move_row(int to, int64_t now)
 {
+    was_focus_ = -1;
     if (to < 0 || to >= (int)rows_.size() || to == focus_)
         return;
     prev_focus_ = focus_;
     focus_ = to;
     mix_.run(now, 0, kOne, ms_of(tok::motion_focusAlpha), Curve::Linear);
-    rev_++;
     dirty_ = true;
     if (key_glow_ && glow_.key() >= 0 && glow_.key() != to) {
         std::swap(glow_, back_glow_);
@@ -281,7 +293,7 @@ void UsbDacPage::pivot_release(int64_t now)
 uint64_t UsbDacPage::pane_stamp() const
 {
     const ListView& l = eq_.list();
-    return stamp_mix({rev_, (uint64_t)pivot_, l.gen(), (uint64_t)l.offset()});
+    return stamp_mix({rev_, (uint64_t)pivot_, l.gen(), (uint64_t)l.offset(), (uint64_t)(int64_t)focus_});
 }
 
 void UsbDacPage::draw_host(Canvas& c, int64_t now)
@@ -539,10 +551,16 @@ UsbDacPage::Act UsbDacPage::event(const Event& e, int64_t now)
         touch_y_ = e.y;
         lit_.up();
         dirty_ = glow_.off() || dirty_;
+        was_focus_ = -1;
         if (pivot_ == Settings) {
             int r = row_hit(e.x, e.y);
             if (r >= 0) {
+                int was = focus_, prev = prev_focus_;
                 move_row(r, now);
+                if (focus_ != was) {
+                    was_focus_ = was;
+                    was_prev_ = prev;
+                }
                 lit_.down(r, mix_.end());
                 glow_.down(r, now);
             }

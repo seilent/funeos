@@ -55,6 +55,12 @@ public:
     void pivot_drag(fx dx, int64_t now);
     void pivot_release(int64_t now);
     void pivot_drop() { land(); }
+    void unpress_focus(int64_t now);
+    void drop_unpress()
+    {
+        was_focus_ = -1;
+        eq_.list().drop_unpress();
+    }
     uint64_t pane_stamp() const;
     uint64_t pane_version() const;
     bool pane_live(int64_t now) const
@@ -100,6 +106,8 @@ public:
     void switch_pivot(int p, int64_t now);
     bool focus_on(Act a);
     Act focus_act() const;
+    int focus_row() const { return focus_; }
+    bool focus_fading(int64_t now) const { return !mix_.done(now); }
     const std::vector<SRow>& rows() const { return rows_; }
     const std::string& name() const { return name_; }
     const std::string& state() const { return state_; }
@@ -146,6 +154,7 @@ private:
     std::string name_, state_;
     std::vector<SRow> rows_;
     int focus_ = 0, prev_focus_ = -1;
+    int was_focus_ = -1, was_prev_ = -1;
     Tween mix_;
     EqPane eq_;
     EqStore* eqs_ = nullptr;

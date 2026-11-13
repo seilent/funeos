@@ -389,6 +389,18 @@ void BtPage::move_phone(int to, int64_t now)
     dirty_ = true;
 }
 
+void BtPage::unpress_focus(int64_t now)
+{
+    if (was_phone_ >= 0) {
+        phone_focus_ = was_phone_;
+        was_phone_ = -1;
+        dirty_ = true;
+    }
+    list_.unpress_focus(now);
+    phones_list_.unpress_focus(now);
+    eq_.list().unpress_focus(now);
+}
+
 void BtPage::land()
 {
     motion_.end();
@@ -1046,6 +1058,8 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
     case Ev::KnobCw:
     case Ev::KnobCcw: {
         int d = e.kind == Ev::KnobCw ? 1 : -1;
+        if (pivot_ == Phone)
+            was_phone_ = -1;
         if (pivot_ == Phone && phone_focus_ == 2 && (d > 0 || phones_list_.focus_row() > 0))
             phones_list_.move(d, now);
         else if (pivot_ == Phone && phone_focus_ == 2)
@@ -1091,14 +1105,17 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             press_.down(now);
         touch_phones_ = pivot_ == Phone && !blocked && !phones_.v.empty() && e.y >= phones_top();
         touch_block_ = false;
+        was_phone_ = pivot_ == Phone ? phone_focus_ : -1;
         dirty_ = glow_.off() || dirty_;
         if (pivot_ == Settings && !blocked && settings_hit(e.x, e.y) >= 0) {
             glow_.down(settings_hit(e.x, e.y), now);
             dirty_ = true;
         }
         if (touch_phones_) {
+            int wr = phones_list_.focus_row(), wc = phones_list_.focus_col();
             move_phone(2, now);
             phones_list_.press(e.x, e.y, e.ms, now);
+            phones_list_.set_unpress(wr, wc);
         } else if (pivot_ == Phone && !blocked && e.y >= row_top() && e.y < row_top() + sz().rowHeight && phone_.active) {
             move_phone(1, now);
             phone_press_.down(now);

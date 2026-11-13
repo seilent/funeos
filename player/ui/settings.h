@@ -212,6 +212,9 @@ public:
     void pivot_drag(fx dx, int64_t now);
     void pivot_release(int64_t now);
     void pivot_drop() { land(); }
+    void unpress_focus(int64_t now);
+    void drop_unpress() { was_focus_ = -1; }
+    bool focus_fading(int64_t now) const { return !alpha_in_.done(now) || !alpha_out_.done(now); }
     uint64_t pane_stamp() const;
     uint64_t pane_version() const { return pane_stamp(); }
     bool pane_live(int64_t now) const
@@ -407,6 +410,7 @@ private:
     Scroll scroll_{ScrollKind::List};
     Velocity vel_;
     int focus_ = 0, prev_focus_ = -1;
+    int was_focus_ = -1;
     std::string service_;
     Tween alpha_in_, alpha_out_;
     bool down_ = false, drag_ = false, touch_header_ = false;

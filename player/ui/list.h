@@ -174,6 +174,13 @@ public:
     bool to_top(int64_t now);
 
     void press(fx x, fx y, int64_t at, int64_t now);
+    void unpress_focus(int64_t now);
+    void set_unpress(int row, int col)
+    {
+        was_row_ = row;
+        was_col_ = col;
+    }
+    void drop_unpress() { was_row_ = -1; }
     void move_touch(fx x, fx y, int64_t at, int64_t now);
     bool release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& tap_col);
     bool dragging() const { return drag_; }
@@ -287,6 +294,7 @@ private:
     bool down_ = false, drag_ = false;
     fx down_x_ = 0, down_y_ = 0;
     int down_row_ = -1, down_col_ = 0;
+    int was_row_ = -1, was_col_ = 0;
     bool ring_down_ = false;
     Velocity vel_;
     std::vector<Row> slots_;

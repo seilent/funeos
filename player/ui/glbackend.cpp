@@ -521,9 +521,10 @@ const uint8_t* GlBackend::ink(int key, int& bins) const
     return ink_[(size_t)key].data();
 }
 
-const uint32_t* GlBackend::now(int key, int* stride, bool other, Rect* owed, uint32_t* version) const
+const uint32_t* GlBackend::now(int key, int* stride, bool other, Rect* owed, uint32_t* version,
+                               uint32_t* layer) const
 {
-    return open_ ? table_.now(key, stride, other, owed, version) : nullptr;
+    return open_ ? table_.now(key, stride, other, owed, version, layer) : nullptr;
 }
 
 bool GlBackend::held(int key, uint32_t layer, uint32_t version) const

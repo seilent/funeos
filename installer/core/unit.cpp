@@ -320,6 +320,8 @@ const char* unit_kind_name(UnitKind k)
         return "fastboot";
     case UnitKind::Funeos:
         return "funeos";
+    case UnitKind::FuneosNoAdb:
+        return "funeos-noadb";
     }
     return "none";
 }
@@ -336,6 +338,8 @@ UnitKind unit_kind(const UsbDevice& d)
     bool named = d.serial.empty() || d.serial.rfind("fune_a105_", 0) == 0 || d.serial.rfind("funeos_a105_", 0) == 0;
     if (d.vid == kGoogleVid && (d.pid == kFuneosPid || d.pid == kFuneosMtpPid) && adb && named)
         return UnitKind::Funeos;
+    if (d.vid == kGoogleVid && (d.pid == kFuneosPid || d.pid == kFuneosMtpPid) && !adb && named && !d.serial.empty())
+        return UnitKind::FuneosNoAdb;
     return UnitKind::None;
 }
 
@@ -454,7 +458,7 @@ UnitStatus unit_status(StatusIo& io)
     const UsbDevice& d = p.dev;
     UnitKind k = p.kind;
     st.usb_serial = d.serial;
-    st.serial = k == UnitKind::Funeos ? "" : d.serial;
+    st.serial = k == UnitKind::Funeos || k == UnitKind::FuneosNoAdb ? "" : d.serial;
     if (d.access == UsbError::Access && k != UnitKind::StockRecovery) {
 #ifdef _WIN32
         st.state = "busy";
@@ -490,6 +494,11 @@ UnitStatus unit_status(StatusIo& io)
         break;
     case UnitKind::Funeos:
         funeos_status(io, d, st);
+        break;
+    case UnitKind::FuneosNoAdb:
+        st.state = "funeos-noadb";
+        st.mode = "funeOS, USB debugging off";
+        st.notes.push_back(kNoAdbNote);
         break;
     case UnitKind::None:
         break;

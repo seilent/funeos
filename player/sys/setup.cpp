@@ -420,12 +420,13 @@ SetupPlan setup_plan(const DiskCheck& k, const std::string& mode, bool restore)
     return pl;
 }
 
-std::string setup_split(BlockDev& d, const DiskCheck& k, const Split& s)
+std::string setup_split(BlockDev& d, const DiskCheck& k, const Split& s, const std::string& mark)
 {
     if (k.action != SetupAction::Offer && k.action != SetupAction::OfferAgain)
         return "not in setup";
     uint64_t n = d.sectors();
     SetupRecord r = k.rec;
+    r.install = !mark.empty() && access(mark.c_str(), F_OK) == 0;
     if (!split_originals(k, n, r.orig_primary, r.orig_backup))
         return "no original table";
     GptCopy op = gpt_parse(r.orig_primary, true, n);
@@ -444,6 +445,8 @@ std::string setup_split(BlockDev& d, const DiskCheck& k, const Split& s)
     r.state = SetupState::FormatPending;
     if (!record_write(d, r, false))
         return "record write";
+    if (r.install && unlink(mark.c_str()) != 0)
+        fprintf(stderr, "funeos: setup: the install mark %s not removed\n", mark.c_str());
     return "";
 }
 
@@ -472,6 +475,7 @@ std::string setup_done(BlockDev& d, DiskCheck& k)
     if (!k.rec.valid || k.rec.state == SetupState::Done)
         return "";
     k.rec.state = SetupState::Done;
+    k.rec.install = false;
     return record_write(d, k.rec, false) ? "" : "record write";
 }
 
@@ -501,6 +505,12 @@ std::string setup_format(BlockDev& d, DiskCheck& k, const FormatIo& io)
             !d.read(record_lba(d.sectors()), rec.data(), (uint32_t)kRecordSectors) ||
             !write_atomic(dir + "/" + kSetupFiles[2], rec.data(), rec.size()) || !fsync_dir(dir))
             why = "setup copies";
+    }
+    if (why.empty() && k.rec.install) {
+        std::string fdir = io.mnt + "/funeos", line = "usbDebug=on\n";
+        if (!mkdirs(fdir) || !write_atomic(fdir + "/settings.ini", line.data(), line.size(), "", 0600) ||
+            !fsync_dir(fdir))
+            why = "settings";
     }
     std::string mark = guid_text(f.guid) + "\n";
     if (why.empty() && (!write_atomic(io.mnt + "/" + kDataMarker, mark.data(), mark.size()) || !fsync_dir(io.mnt)))

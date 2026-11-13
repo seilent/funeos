@@ -14,7 +14,7 @@ constexpr uint16_t kSonyVid = 0x054c, kGoogleVid = 0x18d1, kUbootVid = 0x0525, k
 constexpr uint16_t kRecoveryPid = 0x4ee7, kFuneosPid = 0xd002, kFuneosMtpPid = 0x4ee2;
 constexpr uint64_t kStatusAllowMs = 10000;
 
-enum class UnitKind { None, StockMtp, StockAdb, StockRecovery, Fastboot, Funeos };
+enum class UnitKind { None, StockMtp, StockAdb, StockRecovery, Fastboot, Funeos, FuneosNoAdb };
 
 struct UnitPick {
     std::string state;
@@ -22,6 +22,7 @@ struct UnitPick {
     UnitKind kind = UnitKind::None;
 };
 
+constexpr const char* kNoAdbNote = "turn on Settings > connect > usb debugging";
 const char* unit_kind_name(UnitKind k);
 UnitKind unit_kind(const UsbDevice& d);
 UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, const std::string& bound,

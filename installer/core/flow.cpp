@@ -26,6 +26,35 @@ constexpr int64_t kUnlockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
 constexpr uint64_t kFileWaitMs = 600000, kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500;
 constexpr int kUnreadMax = 3, kLostMax = 10, kBootsMax = 4;
 constexpr const char* kHardware = "icx1293";
+constexpr uint64_t kNoAdbMs = 10000;
+constexpr const char* kUsbOffWait = "funeOS turns USB debugging off on the player.";
+
+std::vector<std::string> usb_off_lines()
+{
+    return {"f=/data/funeos/settings.ini",
+            "b=/data/funeos/settings.ini.usbdebug",
+            "s=/data/funeos/state.json",
+            "/usr/bin/funeos.sh stop",
+            "cp -p $f $b 2> /dev/null || rm -f $b",
+            "grep -v '^usbDebug=' $f > $f.tmp 2> /dev/null",
+            "echo usbDebug=off >> $f.tmp",
+            "mv -f $f.tmp $f",
+            "sync",
+            "w=$(sed -n 's/^usbDebug=//p' $f | tail -n 1 | tr -d '\\r ')",
+            "if [ \"$w\" = off ]",
+            "then",
+            "rm -f $b",
+            "echo \"usbdebug: off written\"",
+            "else",
+            "[ ! -e $b ] || mv -f $b $f",
+            "sync",
+            "echo \"usbdebug: failed, read $w\"",
+            "fi",
+            "[ ! -f $s ] || sed 's/\"volume\":[0-9]*/\"volume\":0/' $s > $s.tmp",
+            "[ ! -f $s.tmp ] || mv -f $s.tmp $s",
+            "sync",
+            "/usr/bin/funeos.sh restart"};
+}
 
 std::string lowered(std::string s)
 {
@@ -342,7 +371,7 @@ Seen Flow::look()
         if (c >= 'A' && c <= 'Z')
             c = (char)(c - 'A' + 'a');
     UnitKind k = p.kind;
-    bool full = k != UnitKind::Funeos && d.serial.size() > 4;
+    bool full = k != UnitKind::Funeos && k != UnitKind::FuneosNoAdb && d.serial.size() > 4;
     bool other = full ? lowered(d.serial) != lowered(serial_) : !unit_tail(d).empty() && unit_tail(d) != mine;
     if (!mine.empty() && other) {
         s.state = "other-serial";
@@ -727,10 +756,32 @@ Flow::StockProps Flow::props(Adb& a)
     return p;
 }
 
+Flow::Step Flow::noadb_step(const Seen& s)
+{
+    if (bound_ && j_.get("usb_debug").rfind("asked", 0) == 0) {
+        uint64_t now = io_.clock.now_ms() + 1;
+        if (!noadb_at_)
+            noadb_at_ = now;
+        if (now - noadb_at_ < kNoAdbMs) {
+            wait_line(kUsbOffWait);
+            return again();
+        }
+        Orientation o = recorded();
+        j_.add("usb_debug", "off " + s.dev.serial + " " + unix_text());
+        j_.add("done", unix_text());
+        if (o.valid())
+            j_.add("kept", "done " + o.text() + " " + unix_text());
+        return done("done");
+    }
+    return stop("noadb", std::string("funeOS on the player has no adb interface: ") + kNoAdbNote + ".");
+}
+
 Flow::Step Flow::dispatch(const Seen& s)
 {
     seen_ = true;
     none_since_ = 0;
+    if (s.kind == UnitKind::FuneosNoAdb)
+        return noadb_step(s);
     if (!bound_ || kind_.empty()) {
         std::string serial = s.dev.serial, fmode;
         if (s.kind == UnitKind::Funeos) {
@@ -774,6 +825,7 @@ Flow::Step Flow::dispatch(const Seen& s)
         return fastboot_step(s);
     case UnitKind::Funeos:
         return funeos_step(s);
+    case UnitKind::FuneosNoAdb:
     case UnitKind::None:
         break;
     }
@@ -1464,6 +1516,15 @@ Flow::Step Flow::funeos_step(const Seen& s)
 
 Flow::Step Flow::setup_step(Adb& a, const Orientation& o)
 {
+    if (!sh_ok(a, "test -e " + run_file("funeos.install"))) {
+        Step w;
+        if (!unit_lock(a, w))
+            return w;
+        bool ok = put_text(a, run_file("funeos.install"), {"installer " + run_id_});
+        unit_unlock(a);
+        if (!ok)
+            return soft_fail("the install mark did not write on the player");
+    }
     std::string st = first_line(sh_text(a, "cat " + run_file("funeos.setup")));
     if (st.rfind("hold ", 0) == 0) {
         std::string record = st.substr(5);
@@ -1813,6 +1874,40 @@ Flow::Step Flow::finish(Adb& a, const Orientation& o)
     std::string h2 = sh_text(a, "cat " + run_file("funeos.hb"));
     if (h1 == h2)
         return again();
+    std::string mark, ud = j_.get("usb_debug"), script = run_file("funeos.usbdebug.sh"),
+                      log = run_file("funeos.usbdebug.log");
+    if (!sh_cat(a, "/etc/funeos/testkey", mark) || (trimmed(mark) != "0" && trimmed(mark) != "1")) {
+        if (waited("testkey", kFileWaitMs))
+            return stop("testkey", "funeOS on the player did not read its image marker (/etc/funeos/testkey) in 10 "
+                                   "minutes, so USB debugging was left as it is. Run install again.");
+        wait_line("Reading the player's image marker.");
+        return again(kSlowMs);
+    }
+    noadb_at_ = 0;
+    if (trimmed(mark) == "0" && ud.empty()) {
+        Step w;
+        if (!unit_lock(a, w))
+            return w;
+        bool ok = put_text(a, script, usb_off_lines()) &&
+                  sh_ok(a, "nohup setsid sh " + script + " > " + log + " 2>&1 < /dev/null &");
+        unit_unlock(a);
+        if (!ok)
+            return soft_fail("the usb debugging script did not start on the player");
+        j_.add("usb_debug", "asked " + unix_text());
+        wait_line(kUsbOffWait);
+        return again(kSlowMs);
+    }
+    if (ud.rfind("asked", 0) == 0) {
+        std::string out;
+        sh_cat(a, log, out);
+        if (out.find("usbdebug: failed") != std::string::npos)
+            return stop("usb_debug", "USB debugging did not turn off on the player (" + trimmed(out) +
+                                         "), it stays on: Settings > connect > usb debugging.");
+        if (waited("usb_debug", kFileWaitMs))
+            return stop("usb_debug_wait", "The player still answers adb 10 minutes after USB debugging was turned off.");
+        wait_line(kUsbOffWait);
+        return again(kSlowMs);
+    }
     j_.add("done", unix_text());
     j_.add("kept", "done " + o.text() + " " + unix_text());
     return done("done");

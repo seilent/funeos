@@ -182,6 +182,7 @@ private:
     bool write(Fastboot& fb, const std::string& part, const std::string& data, Step& w);
     bool allowed(const std::string& part) const;
     Step funeos_step(const Seen& s);
+    Step noadb_step(const Seen& s);
     Step recovery_menu(Adb& a, bool fastboot_needed);
     Step setup_step(Adb& a, const Orientation& o);
     Step parts_step(Adb& a, const Orientation& o, bool live_gpt);
@@ -210,7 +211,7 @@ private:
     WatchedUsb usb_;
     int lost_at_ = 0;
     std::map<std::string, uint64_t> waits_;
-    uint64_t none_since_ = 0;
+    uint64_t none_since_ = 0, noadb_at_ = 0;
     bool usb_noted_ = false;
     Journal j_;
     std::string want_, kind_, serial_, folder_, run_id_, gate_text_, none_;

@@ -63,7 +63,7 @@ struct SizeChoice {
 enum class SetupState : uint32_t { None, SplitStarted, FormatPending, Done, RestoreStarted, Restored };
 
 struct SetupRecord {
-    bool valid = false, payload = false;
+    bool valid = false, payload = false, install = false;
     int slot = -1;
     uint32_t seq = 0, payload_crc = 0;
     SetupState state = SetupState::None;

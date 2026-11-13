@@ -69,7 +69,7 @@ constexpr const char* kSetupFiles[] = {"gpt-primary-34.img", "gpt-backup-33.img"
 const char* setup_action_name(SetupAction a);
 DiskCheck setup_check(BlockDev& d, bool full);
 SetupPlan setup_plan(const DiskCheck& k, const std::string& mode, bool restore);
-std::string setup_split(BlockDev& d, const DiskCheck& k, const Split& s);
+std::string setup_split(BlockDev& d, const DiskCheck& k, const Split& s, const std::string& mark = "");
 std::string setup_repair(BlockDev& d, DiskCheck& k);
 std::string setup_done(BlockDev& d, DiskCheck& k);
 std::string setup_format(BlockDev& d, DiskCheck& k, const FormatIo& io);

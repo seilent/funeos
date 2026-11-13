@@ -738,8 +738,8 @@ void mix_target(Gpu& g, const Buf& t)
 fd::GlRect mix_region(const Gpu& g, const fd::GlRect& r)
 {
     int iw = (int)g.mixh.w - 1, ih = (int)g.mixh.h - 1;
-    return fd::GlRect{std::max(1, r.x0 / 2), std::max(1, r.y0 / 2), std::min(iw, (r.x1 + 1) / 2 + 2),
-                      std::min(ih, (r.y1 + 1) / 2 + 2)};
+    return fd::GlRect{std::max(1, r.x0 / 2 + 1), std::max(1, r.y0 / 2 + 1), std::min(iw, (r.x1 + 1) / 2 + 1),
+                      std::min(ih, (r.y1 + 1) / 2 + 1)};
 }
 
 void mix_upscale(Gpu& g, const GlDraw& d, const fd::GlRect& r)

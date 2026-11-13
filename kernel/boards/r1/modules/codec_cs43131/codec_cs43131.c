@@ -111,6 +111,7 @@ struct cs43131_priv {
 	int shut;
 	int fs_set;
 	int fs_try;
+	int dre_dirty;
 	u32 paths_settled;
 	ktime_t quiet_at;
 	ktime_t dropped_at;
@@ -151,6 +152,13 @@ module_param(asp_check, int, 0644);
 module_param(up_after_start, int, 0644);
 module_param(dop_cycle, int, 0644);
 module_param(asp_bits, int, 0644);
+#ifdef CS43131_DEV
+static int warm_trim;
+module_param(warm_trim, int, 0644);
+#define cs43131_warm_trim() READ_ONCE(warm_trim)
+#else
+#define cs43131_warm_trim() 0
+#endif
 
 static int opens;
 static int clean_closes;
@@ -533,6 +541,8 @@ static int __cs43131_format_regs(struct cs43131_priv *c, unsigned int rate)
 		ret = ret ?: cs43131_i2c_write(CS43131_DSD_PATH_2, 0x02);
 	}
 	ret = ret ?: __cs43131_dre(dre_want);
+	if (!ret)
+		c->dre_dirty = 0;
 	if (!ret)
 		ret = __cs43131_write_vol(1, user_volume_left);
 	vol_dirty_left = !!ret;
@@ -1151,8 +1161,14 @@ static int cs43131_dre_put(struct snd_kcontrol *kcontrol, struct snd_ctl_elem_va
 
 	mutex_lock(&c->reg_mutex);
 	dre_want = v;
-	if (c->powered && !c->shut && !c->failed && __cs43131_dre(v))
+	if (!c->powered || c->shut || c->failed) {
+		c->dre_dirty = 1;
+	} else if (__cs43131_dre(v)) {
+		c->dre_dirty = 1;
 		printk(KERN_ERR "[CS43131] dre write failed\n");
+	} else {
+		c->dre_dirty = 0;
+	}
 	mutex_unlock(&c->reg_mutex);
 	return 0;
 }
@@ -1291,6 +1307,7 @@ static int __cs43131_gain(struct cs43131_priv *c, unsigned int rate)
 		ret = __cs43131_narrow(c, rate);
 	} else if (!ret) {
 		ret = __cs43131_dre(dre_want);
+		c->dre_dirty = !!ret;
 		c->dsd_live = c->dsd_en;
 	}
 	ret = ret ?: __cs43131_hp_up();
@@ -1331,6 +1348,26 @@ static int cs43131_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 		cs43131_chip_on(c);
 	if (c->failed)
 		goto out;
+	if (cs43131_warm_trim() && c->set_valid && c->set_rate == rate && c->set_dsd == c->dsd_en &&
+	    (c->amp_on ? c->fs_set == fs_latched : c->up_due)) {
+		if (__cs43131_read_reg(CS43131_POWER, &st) ||
+		    st != (c->amp_on ? CS43131_IFACE_UP : CS43131_IFACE_DOWN)) {
+			__cs43131_recover(c, "power", rate);
+			goto clear;
+		}
+		ret = __cs43131_mute_paths(1);
+		if (!ret && c->dre_dirty) {
+			ret = __cs43131_dre(dre_want);
+			c->dre_dirty = !!ret;
+		}
+		if (ret) {
+			__cs43131_recover(c, "write", rate);
+			goto clear;
+		}
+		c->dsd_live = c->dsd_en;
+		cs43131_tr("table trimmed");
+		goto clear;
+	}
 	if (__cs43131_devid()) {
 		__cs43131_recover(c, "devid", rate);
 		goto clear;
@@ -1357,6 +1394,8 @@ static int cs43131_dai_prepare(struct snd_pcm_substream *substream, struct snd_s
 	} else {
 		ret = __cs43131_mute_paths(1);
 		ret = ret ?: __cs43131_dre(dre_want);
+		if (!ret)
+			c->dre_dirty = 0;
 		c->dsd_live = c->dsd_en;
 		cs43131_tr("table skipped");
 	}

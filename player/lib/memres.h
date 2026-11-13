@@ -30,6 +30,14 @@ public:
     static constexpr size_t kLineMax = 900;
     static constexpr double kOverMs = 20.0;
 
+    struct Run {
+        uint64_t off;
+        size_t pages;
+    };
+    static void run_add(std::vector<Run>& runs, uint64_t off, size_t page);
+    static std::vector<std::string> run_lines(uint32_t seq, const std::string& mapping, bool in,
+                                              const std::vector<Run>& runs);
+
     void set_on(bool on);
     bool on() const { return on_; }
     void ask(int64_t now);

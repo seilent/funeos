@@ -1,6 +1,7 @@
 #include "memres.h"
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <climits>
 #include <cstdio>
@@ -62,8 +63,9 @@ std::string clean(std::string s)
 struct Line {
     uintptr_t a, b;
     size_t at;
+    uint64_t off;
     std::string row;
-    bool text, na, ok;
+    bool text, na, ok, face, file;
 };
 
 struct Row {
@@ -84,9 +86,10 @@ void count(Row& r, uint8_t v, bool na)
     r.na = r.na || na;
 }
 
-std::vector<std::string> split(const std::vector<std::string>& items, const char* sep)
+std::vector<std::string> split(const std::vector<std::string>& items, const char* sep,
+                               size_t room = MemRes::kLineMax - kHeadRoom)
 {
-    size_t room = MemRes::kLineMax - kHeadRoom, gap = strlen(sep);
+    size_t gap = strlen(sep);
     std::vector<std::string> parts(1);
     for (const std::string& it : items) {
         if (!parts.back().empty() && parts.back().size() + gap + it.size() > room)
@@ -98,6 +101,31 @@ std::vector<std::string> split(const std::vector<std::string>& items, const char
     return parts;
 }
 
+}
+
+void MemRes::run_add(std::vector<Run>& runs, uint64_t off, size_t page)
+{
+    if (!runs.empty() && runs.back().off + runs.back().pages * page == off)
+        runs.back().pages++;
+    else
+        runs.push_back({off, 1});
+}
+
+std::vector<std::string> MemRes::run_lines(uint32_t seq, const std::string& mapping, bool in,
+                                           const std::vector<Run>& runs)
+{
+    std::vector<std::string> items, out;
+    for (const Run& r : runs) {
+        char b[48];
+        snprintf(b, sizeof b, "%llx+%zu", (unsigned long long)r.off, r.pages);
+        items.push_back(b);
+    }
+    if (items.empty())
+        return out;
+    std::string head = "funeos: memres " + std::to_string(seq) + " runs " + mapping + (in ? " in " : " out ");
+    for (const std::string& p : split(items, ",", kLineMax - head.size()))
+        out.push_back(head + p);
+    return out;
 }
 
 void MemRes::set_on(bool on)
@@ -160,14 +188,14 @@ std::vector<std::string> MemRes::probe(const std::function<void(std::vector<MemR
             e = maps.size();
         std::string l = maps.substr(p, e - p);
         p = e + 1;
-        unsigned long a, b, ino;
+        unsigned long a, b, off, ino;
         char perm[8];
         int at = 0;
-        if (sscanf(l.c_str(), "%lx-%lx %7s %*x %*s %lu %n", &a, &b, perm, &ino, &at) < 4 || b <= a ||
+        if (sscanf(l.c_str(), "%lx-%lx %7s %lx %*s %lu %n", &a, &b, perm, &off, &ino, &at) < 5 || b <= a ||
             b - a > kLineCap || !strncmp(perm, "---", 3))
             continue;
         std::string path = at > 0 ? l.substr((size_t)at) : "";
-        Line ln{a, b, 0, "", false, false, true};
+        Line ln{a, b, 0, off, "", false, false, true, false, ino != 0};
         if (!self.empty() && path == self) {
             ln.row = perm[2] == 'x' ? "text" : perm[1] == 'w' ? "data" : "rodata";
             ln.text = perm[1] != 'w';
@@ -229,7 +257,9 @@ std::vector<std::string> MemRes::probe(const std::function<void(std::vector<MemR
         if (it != lines.begin())
             --it;
         Row* row = nullptr;
-        for (; it != lines.end() && it->a < b; ++it)
+        bool face = r.name.compare(0, 5, "face.") == 0;
+        for (; it != lines.end() && it->a < b; ++it) {
+            it->face = it->face || (face && it->file && it->b > a);
             for (uintptr_t x = std::max(a, it->a); it->ok && x < std::min(b, it->b); x += page) {
                 uint8_t& v = pg[it->at + (x - it->a) / page];
                 v |= 8;
@@ -240,7 +270,9 @@ std::vector<std::string> MemRes::probe(const std::function<void(std::vector<MemR
                 row->next = x + page;
                 count(*row, v & 7, it->na);
             }
+        }
     }
+    std::map<std::string, std::array<std::vector<Run>, 2>> spans;
     std::vector<std::string> runs;
     uintptr_t run_a = 0;
     size_t run_n = 0;
@@ -251,8 +283,12 @@ std::vector<std::string> MemRes::probe(const std::function<void(std::vector<MemR
     };
     for (const Line& l : lines) {
         Row* row = nullptr;
+        std::array<std::vector<Run>, 2>* span =
+            l.ok && (l.text || l.face) && !l.na ? &spans[l.face ? "face." + l.row : l.row] : nullptr;
         for (uintptr_t x = l.a; l.ok && x < l.b; x += page) {
             uint8_t v = pg[l.at + (x - l.a) / page];
+            if (span && ((v & 7) == 3 || (v & 7) == 6))
+                run_add((*span)[(v & 7) == 3 ? 0 : 1], l.off + (x - l.a), page);
             if (l.text && !l.na && (v & 7) == 3) {
                 if (run_n && run_a + run_n * page == x) {
                     run_n++;
@@ -314,6 +350,10 @@ std::vector<std::string> MemRes::probe(const std::function<void(std::vector<MemR
             out.push_back(h + parts[i]);
         }
     }
+    for (const auto& [mapping, two] : spans)
+        for (int k = 0; k < 2; k++)
+            for (std::string& l : run_lines(seq_, mapping, k == 0, two[k]))
+                out.push_back(std::move(l));
     std::vector<std::string> parts = split(items, " | ");
     for (size_t i = 0; i < parts.size(); i++) {
         snprintf(h, sizeof h, "funeos: memres %u %zu/%zu %.1f ms", seq_, i + 1, parts.size(), ms);

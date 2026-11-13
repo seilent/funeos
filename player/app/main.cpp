@@ -6455,7 +6455,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
             at += 400;
         }
         end = at + num(1, 0);
-    } else if (kind == "bd" || kind == "bdt7" || kind == "bdt8" || kind == "bdt10" || kind == "bdnext") {
+    } else if (kind == "bd" || kind == "bdt7" || kind == "bdt8" || kind == "bdt10" || kind == "bdmid" ||
+               kind == "bdnext") {
         auto late_at = std::find(f.begin(), f.end(), "late");
         int late = kind == "bdt7" && late_at != f.end() && late_at + 1 != f.end() ? atoi((late_at + 1)->c_str()) : -1;
         if (snap && late < 0)
@@ -6485,8 +6486,9 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
         } else if (kind == "bdt8") {
             key(at + 3000, Ev::PlayDouble);
             end = at + 3000 + num(1, 0);
-        } else if (kind == "bdt10") {
-            acts.push_back({at + 3000, [&art, &player, &snap](int) {
+        } else if (kind == "bdt10" || kind == "bdmid") {
+            int push = kind == "bdmid" ? 600 : 3000;
+            acts.push_back({at + push, [&art, &player, &snap](int) {
                                 std::vector<uint8_t> jpg;
                                 uint32_t t = player.track();
                                 if (snap && t < snap->tracks() &&
@@ -6494,7 +6496,7 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                                     !shot_push(art, snap->str(snap->track(t).artist), jpg))
                                     fprintf(stderr, "funeos: shot backdrop second push failed\n");
                             }});
-            end = at + 3000 + num(1, 0);
+            end = at + push + num(1, 0);
         } else if (kind == "bdnext") {
             auto plain = [&](uint32_t i) {
                 std::string a = snap->str(snap->track(i).artist);

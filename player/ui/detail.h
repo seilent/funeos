@@ -87,6 +87,36 @@ public:
     bool find(uint64_t key, int& row, int& col) const override;
 };
 
+extern const char* const kArtistRingGlyphs[3];
+extern const fx kArtistRingX[3];
+extern const char* const kAlbumRingGlyphs[2];
+extern const fx kAlbumRingX[2];
+
+void draw_detail_ring(Canvas& c, GlyphCache& g, const char* glyph, int cx, int cy, int size, bool focused, fx lit,
+                      int alpha = 256);
+
+struct RingRow {
+    const char* const* glyphs = nullptr;
+    const fx* xs = nullptr;
+    int count = 0;
+    bool lefts = true, on = false;
+    int ring = 0, touch = -1;
+    Press press[3];
+
+    int cx(int i, int size) const { return lefts ? px(xs[i]) + size / 2 : px(xs[i]); }
+    int hit(fx sx) const;
+    void draw(Canvas& c, GlyphCache& g, int cy, int size, int focused, int64_t now, bool lit, int a256 = 256);
+    void draw_press(Canvas& c, GlyphCache& g, int cy, int size, int64_t now, int a256);
+    bool pressing(int64_t now) const;
+    int64_t due(int64_t now, int64_t w) const;
+    bool rest(int64_t now) const;
+    void hold(int64_t now);
+    void drop();
+    void reset();
+    void untap(int64_t now);
+    void key_up(int64_t now);
+};
+
 class DetailPage {
 public:
     enum class Act { None, Back, Open, Play, Add, Shuffle, Jump };
@@ -101,7 +131,7 @@ public:
     virtual ListView& pane() = 0;
     virtual const ListView& pane() const = 0;
     Rect update(Canvas& c, int64_t now);
-    bool step(int64_t now) { return pane().step(now); }
+    virtual bool step(int64_t now) { return pane().step(now); }
     bool animating(int64_t now) const;
     virtual bool idle(int64_t now) const;
     virtual bool still(int64_t now) const;
@@ -304,8 +334,8 @@ public:
     {
         return DetailPage::still(now) && !motion_.active(now) && !chrome_.moving(now);
     }
-    bool on_rings() const { return on_rings_; }
-    int ring() const { return ring_; }
+    bool on_rings() const { return rings_.on; }
+    int ring() const { return rings_.ring; }
     uint32_t artist() const { return artist_; }
     uint64_t key() const { return key_; }
     bool all_tracks(std::vector<uint32_t>& out) const;
@@ -321,33 +351,26 @@ public:
         panes_[1].invalidate();
         dirty_ = true;
     }
-    bool pressed_item() const override { return touch_ring_ >= 0 || DetailPage::pressed_item(); }
+    bool pressed_item() const override { return rings_.touch >= 0 || DetailPage::pressed_item(); }
     void untap(int64_t now)
     {
-        for (Press& p : press_)
-            p.untap(now);
+        rings_.untap(now);
         pane().untap(now);
     }
     void cancel_touch() override
     {
-        touch_ring_ = -1;
-        for (Press& p : press_)
-            p.drop();
+        rings_.drop();
         DetailPage::cancel_touch();
     }
     bool pressing(int64_t now) const override;
     void hold_presses(int64_t now) override
     {
-        for (Press& p : press_)
-            p.hold(now);
+        rings_.hold(now);
         DetailPage::hold_presses(now);
     }
     bool presses_rest(int64_t now) const override
     {
-        for (const Press& p : press_)
-            if (!p.rest(now))
-                return false;
-        return panes_[0].presses().rest(now) && panes_[1].presses().rest(now);
+        return rings_.rest(now) && panes_[0].presses().rest(now) && panes_[1].presses().rest(now);
     }
     void reset_presses() override
     {
@@ -357,7 +380,7 @@ public:
     int64_t press_due(int64_t now) const override;
     void key_down(int64_t now) override;
     void key_up(int64_t now) override;
-    const Press& press(int i) const { return press_[i]; }
+    const Press& press(int i) const { return rings_.press[i]; }
     bool row_target(Kind& k, uint32_t& index) const;
     void hide_tile(uint32_t album, bool ring = false)
     {
@@ -377,7 +400,7 @@ public:
     Rect ring_band() const;
     bool block_draw(Canvas& c, bool focused);
     uint64_t block_version() const;
-    uint64_t focus_version() const { return stamp_mix({block_version(), (uint64_t)ring_}); }
+    uint64_t focus_version() const { return stamp_mix({block_version(), (uint64_t)rings_.ring}); }
     bool block_focus_moves() const
     {
         const ListModel* m = panes_[1 - pivot_].model();
@@ -415,13 +438,10 @@ private:
     TrackRows songs_;
     ListView panes_[2];
     int pivot_ = 0;
-    bool on_rings_ = true;
-    int ring_ = 0;
-    int touch_ring_ = -1;
+    RingRow rings_{kArtistRingGlyphs, kArtistRingX, 3, true, true};
     bool was_on_ = true;
     int was_ring_ = -1;
     bool key_held_ = false;
-    Press press_[3];
     pos64 rows_off_ = 0;
     bool rows_up_ = false;
 };
@@ -434,9 +454,7 @@ public:
     static constexpr fx kDock = tok::albumArtTop - tok::npTextTop + fx_mul(tok::capHeight, tok::type_npArtist_size);
     void start()
     {
-        list_.attach(&rows_, sz().rowHeight, kept_u(album_lay().rows_top), content_bottom(),
-                     album_lay().docks ? kept_u(kShrink + kDock) : 0);
-        list_.left = kept_u(album_lay().rows_x);
+        attach_rows(true);
         list_.press_rows = true;
     }
     void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now, uint32_t track = kNone);
@@ -459,12 +477,46 @@ public:
     Rect art_rect() const;
     const Image* art_image() const;
     void hide_art(bool on) { no_art_ = on; }
-    pos64 dock() const { return std::max<pos64>(0, list_.lift() - kept_u(kShrink)); }
+    pos64 dock() const { return std::clamp<pos64>(list_.lift() - kept_u(kShrink), 0, kept_u(kDock)); }
     pos64 art_side() const { return (pos64)kept_u(tok::tileL) - std::min<pos64>(list_.lift(), kept_u(kShrink)); }
     pos64 art_top() const { return (pos64)kept_u(album_lay().art_top) - dock(); }
     pos64 text_rise() const;
     pos64 text_x() const;
     pos64 rows_top() const { return art_top() + art_side() + kept_u(tok::albumRowsGap); }
+    bool has_rings() const { return !rows_.tracks.empty(); }
+    pos64 ring_top() const { return (pos64)kept_u(tok::albumRowsTop) - list_.offset(); }
+    pos64 ring_bottom() const { return (pos64)list_.top() - list_.offset(); }
+    pos64 ring_fade_start() const
+    {
+        return std::max<pos64>(0, (pos64)kept_u(tok::albumRowsTop + tok::detailBlockRing) - content_bottom());
+    }
+    int ring_alpha() const;
+    int ring_hit(fx x, fx y) const;
+    bool on_rings() const { return rings_.on; }
+    int ring() const { return rings_.ring; }
+    const Press& ring_press(int i) const { return rings_.press[i]; }
+    bool step(int64_t now) override;
+    bool pressed_item() const override { return rings_.touch >= 0 || DetailPage::pressed_item(); }
+    void cancel_touch() override
+    {
+        rings_.drop();
+        DetailPage::cancel_touch();
+    }
+    bool pressing(int64_t now) const override { return rings_.pressing(now); }
+    void hold_presses(int64_t now) override
+    {
+        rings_.hold(now);
+        DetailPage::hold_presses(now);
+    }
+    bool presses_rest(int64_t now) const override { return rings_.rest(now) && list_.presses().rest(now); }
+    void reset_presses() override
+    {
+        rings_.reset();
+        DetailPage::reset_presses();
+    }
+    int64_t press_due(int64_t now) const override { return rings_.due(now, DetailPage::press_due(now)); }
+    void key_down(int64_t now) override;
+    void key_up(int64_t now) override;
     void leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const override;
     DrawMark draw_mark() const
     {
@@ -485,19 +537,26 @@ public:
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
     Rect content_rect() const override;
+    Rect draw_press(Canvas& c, int64_t now) override;
 
 private:
     void load(uint32_t album);
+    void attach_rows(bool force);
+    Rect ring_area() const;
+    void draw_rings(Canvas& c, int64_t now, bool hide_focus);
+    void fade_focus();
+    Act ring_act();
     void draw_art(Canvas& c);
     void draw_header(Canvas& c);
     int art_side_px() const;
 
     uint32_t album_ = kNone;
     int art_drawn_ = -1, art_top_drawn_ = -1, text_drawn_ = -1;
-    bool bare_ = false, no_art_ = false;
+    bool bare_ = false, no_art_ = false, key_held_ = false;
     uint64_t key_ = 0;
     TrackRows rows_;
     ListView list_;
+    RingRow rings_{kAlbumRingGlyphs, kAlbumRingX, 2, false};
 };
 
 class QueueRows : public ListModel {

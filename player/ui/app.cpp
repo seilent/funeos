@@ -7925,7 +7925,8 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now)
 
 PlayReq App::detail_req(const DetailPage& pg, std::vector<uint32_t> tracks, uint32_t start) const
 {
-    bool whole = (&pg == &artist_ && artist_.on_rings()) || &pg == &playlists_ || &pg == &history_;
+    bool whole = (&pg == &artist_ && artist_.on_rings()) || (&pg == &album_ && album_.on_rings()) || &pg == &playlists_ ||
+                 &pg == &history_;
     return {std::move(tracks), start, false, whole, list_origin(pg)};
 }
 

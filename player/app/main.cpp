@@ -4585,7 +4585,8 @@ bool shot_glyph_hold(Fonts& fonts, App& app, bool& broken, std::vector<ShotAct>&
                 acts.push_back({at + 1000, [&](int) { app.artist_page().set_pivot(1); }});
             DetailPage* page = art ? (DetailPage*)&app.artist_page() : &app.album_page();
             bool rings = art && f.size() > 3 && !f[3].empty() && f[3][0] == '@';
-            int k = move(rings ? knob(at + 1100, 3) : at + 1100, 3, [page]() -> ListView& { return page->pane(); },
+            bool album_rows = !art && f.size() > 3 && !f[3].empty() && f[3] != "0";
+            int k = move(rings ? knob(at + 1100, 3) : album_rows ? knob(at + 1100, 2) : at + 1100, 3, [page]() -> ListView& { return page->pane(); },
                          [page] { page->invalidate(); });
             if ((f.size() > 4 && f[4] == "play") || (f.size() > 5 && f[5] == "play"))
                 key(k + 100, Ev::KnobSelect);

@@ -158,8 +158,8 @@ public:
     const std::string& header() const { return header_; }
     const std::string& title() const { return title_; }
     bool shows_art(const std::string& id, const std::string& ref) const;
-    bool on_rings() const { return on_rings_; }
-    int ring() const { return ring_; }
+    bool on_rings() const { return rings_.on; }
+    int ring() const { return rings_.ring; }
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;
     bool draw_name(Canvas& c, int dy);
@@ -167,7 +167,7 @@ public:
     Rect ring_band() const;
     bool block_draw(Canvas& c, bool focused);
     uint64_t block_version() const;
-    uint64_t focus_version() const { return stamp_mix({block_version(), (uint64_t)ring_}); }
+    uint64_t focus_version() const { return stamp_mix({block_version(), (uint64_t)rings_.ring}); }
     bool block_focus_moves() const { return pivots() > 1 && rows_[1 - pivot_].count() == 0; }
     void leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const override;
     Rect act_press(Canvas& c, int64_t now) override;
@@ -228,8 +228,7 @@ private:
     SvcRows rows_[kPivotsMax];
     ListView panes_[kPivotsMax];
     int pivot_ = 0, search_pivot_ = -1;
-    bool on_rings_ = false;
-    int ring_ = 0;
+    RingRow rings_{kArtistRingGlyphs, kArtistRingX, 3, true, false};
     bool unring_ = false;
     Want want_ = Want::None;
     SvcRow picked_;

@@ -31,6 +31,7 @@ Captured on the Sony NW-A105.
 - Play through: at the end of the queue the next folder or album, a picked playlist or the whole library plays. Settings > Library > Play through
 - Resume from the last track and position, the last track or nothing. Settings > Library > Resume
 - A play, shuffle or song pick opens now playing
+- Album pages have play and shuffle under the art
 - Favorites in `Playlists/favorites.m3u8` on the SD card
 - Lyrics on now playing from an `.lrc` file beside the track, embedded tags, or sent by the phone app. Synced lyrics win. Word timed `.lrc` files show as line synced lyrics
 - Lyrics mode on now playing: hold power 0.5 s or tap the lyrics mark. It stays on across songs and restarts until the power hold or back turns it off. Lyrics without timestamps scroll by touch

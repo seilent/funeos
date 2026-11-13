@@ -18,8 +18,6 @@ static_assert(!landscape() || !board::kHasWifi,
               "service pages draw the portrait grid, a landscape board with them needs grid_lay()");
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
-const char* kRingGlyphs[3] = {"play", "plus", "shuffle"};
-const fx kRingX[3] = {tok::detailRingX0, tok::detailRingX1, tok::detailRingX2};
 
 int px64(pos64 u) { return (int)((((u * ppu()) >> kFxBits) + kHalf) >> kFxBits); }
 
@@ -575,8 +573,8 @@ void SvcPage::open_detail(const SvcView& v, const SvcRow& r, int64_t now)
         bind(p, now, 0);
     }
     pivot_ = 0;
-    on_rings_ = mode_ == Mode::Artist;
-    ring_ = 0;
+    rings_.on = mode_ == Mode::Artist;
+    rings_.ring = 0;
     if (mode_ == Mode::Artist)
         chrome_.set_active(0);
 }
@@ -744,7 +742,7 @@ void SvcPage::switch_pivot(int p, int64_t now)
     if (scratch_.px)
         motion_.begin(now, dir, from);
     if (mode_ == Mode::Artist && rows_[p].count() == 0)
-        on_rings_ = true;
+        rings_.on = true;
     dirty_ = true;
 }
 
@@ -898,7 +896,7 @@ bool SvcPage::tracks_from(int item, std::vector<SvcRow>& out, uint32_t& start) c
 
 bool SvcPage::sheet_row(SvcRow& out, int& item) const
 {
-    if (levels_.empty() || (mode_ == Mode::Artist && on_rings_))
+    if (levels_.empty() || (mode_ == Mode::Artist && rings_.on))
         return false;
     const ListView& p = pane();
     const SvcRows& m = rows_[pivot_];
@@ -1006,7 +1004,7 @@ Rect SvcPage::content_rect() const { return {0, px(rows_top()), kPortraitW, px(c
 void SvcPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
 {
     if (mode_ == Mode::Artist) {
-        detail_leave_bands(px(rows_top()), pane(), on_rings_ ? ring_ : -1, !on_rings_, r, p);
+        detail_leave_bands(px(rows_top()), pane(), rings_.on ? rings_.ring : -1, !rings_.on, r, p);
         return;
     }
     if (mode_ != Mode::Album)
@@ -1022,7 +1020,7 @@ void SvcPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
 
 Rect SvcPage::act_press(Canvas& c, int64_t now)
 {
-    if (mode_ != Mode::Artist || on_rings_)
+    if (mode_ != Mode::Artist || rings_.on)
         return {};
     int64_t at = act_press_at(pane().presses().on.p, now);
     std::vector<Rect> r;
@@ -1091,7 +1089,7 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
     int tx = px(tok::detailTextX);
     std::vector<std::string> lines =
         wrap_lines(fonts_, ts, r->title, (kPortraitW - tx) * 64, (size_t)(tok::detailTitleLines >> kFxBits));
-    fx al = on_rings_ ? tok::alpha_high : pane().row_alpha(row, now, tok::alpha_full, tok::alpha_high);
+    fx al = rings_.on ? tok::alpha_high : pane().row_alpha(row, now, tok::alpha_full, tok::alpha_high);
     Rect clip{tx, top, kPortraitW, top + px(tok::detailRow)};
     fx pitch = size_large() ? tok::detailTitlePitchLarge : tok::detailTitlePitch;
     fx sub = size_large() ? tok::detailSubPitchLarge : tok::detailSubPitch;
@@ -1125,7 +1123,7 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
     if (n == 0)
         return;
     const SvcRows& m = rows_[pivot_];
-    bool focus_shown = !hide_focus && !(mode_ == Mode::Artist && on_rings_) && !m.grid && !m.label(p.focus_row());
+    bool focus_shown = !hide_focus && !(mode_ == Mode::Artist && rings_.on) && !m.grid && !m.label(p.focus_row());
     for (int r = p.first_visible(); r <= p.last_visible(); r++) {
         int top = px64((pos64)p.top() + (pos64)r * p.pitch() - p.offset());
         Row& row = p.slot(r);
@@ -1150,7 +1148,7 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
                            focus_shown && r == p.focus_row(), p.press_frame(r, 0, now), p.press_ring(r, 0, now));
             continue;
         }
-        fx a = mode_ == Mode::Artist && on_rings_
+        fx a = mode_ == Mode::Artist && rings_.on
                    ? tok::type_listPrimary_alphaDim
                    : p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
         if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, focus_shown && r == p.focus_row(), p.glow(r, now), now))
@@ -1184,18 +1182,15 @@ void SvcPage::draw_rings(Canvas& c, bool hide_focus)
 {
     Scope scope(Fit::Std, "svc.block");
     int ring = px(tok::detailBlockRing);
-    for (int i = 0; i < 3; i++)
-        draw_ring(c, kRingGlyphs[i], px(kRingX[i]) + ring / 2, px(tok::detailRingTop) + ring / 2, ring,
-                  on_rings_ && ring_ == i && !hide_focus);
+    rings_.draw(c, glyphs_, px(tok::detailRingTop) + ring / 2, ring, rings_.on && !hide_focus ? rings_.ring : -1, 0,
+                false);
 }
 
 void SvcPage::block_rings(Canvas& c, int dy, bool focused)
 {
     Scope scope(Fit::Std, "svc.block");
     int ring = px(tok::detailBlockRing);
-    for (int i = 0; i < 3; i++)
-        draw_ring(c, kRingGlyphs[i], px(kRingX[i]) + ring / 2, px(tok::detailRingTop) + ring / 2 + dy, ring,
-                  focused && ring_ == i);
+    rings_.draw(c, glyphs_, px(tok::detailRingTop) + ring / 2 + dy, ring, focused ? rings_.ring : -1, 0, false);
 }
 
 Rect SvcPage::ring_band() const
@@ -1337,19 +1332,19 @@ DetailPage::Act SvcPage::event(const Event& e, int64_t now)
             skip_label(now);
             return Act::None;
         }
-        if (on_rings_ && d > 0 && ring_ < 2) {
-            ring_++;
-        } else if (on_rings_ && d > 0 && n > 0) {
-            on_rings_ = false;
+        if (rings_.on && d > 0 && rings_.ring < 2) {
+            rings_.ring++;
+        } else if (rings_.on && d > 0 && n > 0) {
+            rings_.on = false;
             p.ensure_visible(now);
-        } else if (!on_rings_ && d < 0 && p.focus_row() == 0) {
-            on_rings_ = true;
-            ring_ = 2;
-        } else if (!on_rings_) {
+        } else if (!rings_.on && d < 0 && p.focus_row() == 0) {
+            rings_.on = true;
+            rings_.ring = 2;
+        } else if (!rings_.on) {
             p.move(d, now);
             return Act::None;
-        } else if (on_rings_ && d < 0 && ring_ > 0) {
-            ring_--;
+        } else if (rings_.on && d < 0 && rings_.ring > 0) {
+            rings_.ring--;
         } else {
             return Act::None;
         }
@@ -1357,10 +1352,10 @@ DetailPage::Act SvcPage::event(const Event& e, int64_t now)
         return Act::None;
     }
     case Ev::KnobSelect:
-        if (mode_ == Mode::Artist && on_rings_) {
-            want_ = ring_ == 0 ? Want::Play : ring_ == 1 ? Want::Add : Want::Shuffle;
+        if (mode_ == Mode::Artist && rings_.on) {
+            want_ = rings_.ring == 0 ? Want::Play : rings_.ring == 1 ? Want::Add : Want::Shuffle;
             picked_item_ = -1;
-            return ring_ == 0 ? Act::Play : ring_ == 1 ? Act::Add : Act::Shuffle;
+            return rings_.ring == 0 ? Act::Play : rings_.ring == 1 ? Act::Add : Act::Shuffle;
         }
         if (!n) {
             retry();
@@ -1375,8 +1370,8 @@ DetailPage::Act SvcPage::event(const Event& e, int64_t now)
         unring_ = false;
         if (touch_list_) {
             p.press(e.x, e.y, e.ms, now);
-            if (mode_ == Mode::Artist && on_rings_ && p.pressed()) {
-                on_rings_ = false;
+            if (mode_ == Mode::Artist && rings_.on && p.pressed()) {
+                rings_.on = false;
                 unring_ = true;
                 dirty_ = true;
             }
@@ -1406,17 +1401,15 @@ DetailPage::Act SvcPage::event(const Event& e, int64_t now)
             return album_header_hit(fonts_, touch_x_, touch_y_) ? Act::Back : Act::None;
         if (mode_ == Mode::Artist) {
             fx half = (tok::detailBlockRing + tok::detailRingGap) / 2;
-            fx cy = tok::detailRingTop + tok::detailBlockRing / 2, sx = to_std(touch_x_), sy = to_std(touch_y_);
-            for (int i = 0; i < 3; i++) {
-                fx cx = kRingX[i] + tok::detailBlockRing / 2;
-                if (sx >= cx - half && sx < cx + half && sy >= cy - half && sy < cy + half) {
-                    on_rings_ = true;
-                    ring_ = i;
-                    dirty_ = true;
-                    want_ = i == 0 ? Want::Play : i == 1 ? Want::Add : Want::Shuffle;
-                    picked_item_ = -1;
-                    return i == 0 ? Act::Play : i == 1 ? Act::Add : Act::Shuffle;
-                }
+            fx cy = tok::detailRingTop + tok::detailBlockRing / 2, sy = to_std(touch_y_);
+            int i = sy >= cy - half && sy < cy + half ? rings_.hit(to_std(touch_x_)) : -1;
+            if (i >= 0) {
+                rings_.on = true;
+                rings_.ring = i;
+                dirty_ = true;
+                want_ = i == 0 ? Want::Play : i == 1 ? Want::Add : Want::Shuffle;
+                picked_item_ = -1;
+                return i == 0 ? Act::Play : i == 1 ? Act::Add : Act::Shuffle;
             }
         }
         int pv = chrome_.pivot_hit(touch_x_, touch_y_);

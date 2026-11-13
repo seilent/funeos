@@ -380,8 +380,8 @@ void ListView::scroll_into(pos64 top, pos64 extent, int64_t now)
     pos64 view = bottom_ - top_;
     pos64 off = scroll_.target();
     pos64 want = off;
-    if (top < off - lift_at(off) || (top == 0 && off > 0))
-        want = top ? top + collapse_ : 0;
+    if (top < off - lift_at(off) || (top == 0 && off > 0 && !first_docks))
+        want = top || first_docks ? top + collapse_ : 0;
     else if (top + extent > off + view)
         want = top + extent - view;
     if (want != off)

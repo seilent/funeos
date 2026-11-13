@@ -198,7 +198,7 @@ public:
         scroll_.end_drag();
     }
 
-    bool press_rows = false;
+    bool press_rows = false, first_docks = false;
     fx press_draw(int row, int col, int64_t now)
     {
         fx l = press_.look(item(row, col), now);

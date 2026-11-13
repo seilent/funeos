@@ -30429,7 +30429,7 @@ Rect App::draw_page(int64_t now, Presenter& p)
 #ifndef FD_ROT
     if (phase_ == Phase::Np && !stack_.empty() && top() == PageId::Np) {
         np_.step(now);
-        if (np_.at_rest(now))
+        if (np_.by_ops())
             return np_show(now, p);
     }
 #endif

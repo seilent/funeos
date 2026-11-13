@@ -129,6 +129,7 @@ public:
     enum class OpsMode : uint8_t { Shown, Covered };
     void step(int64_t now);
     bool at_rest(int64_t now) const;
+    bool by_ops() const { return !variant_ && !lyrics_shown(); }
     void ops(Frame& f, OpsMode m, uint16_t first) const;
     bool np_layer(uint16_t id, LayerRef& r) const;
     bool np_extent(uint16_t id, PaintedExt& e) const;
@@ -897,9 +898,18 @@ private:
     static constexpr int kBdFrames = 7;
     Ticks ticks_;
     std::string text_key_;
-    const Image* art_seen_ = nullptr;
+    struct Cover {
+        const Image* img = nullptr;
+        int x = 0;
+    };
+    static constexpr int kCovers = 3;
+    Cover cover_[kCovers];
+    int covers_ = 0;
+    bool text_held_ = false, mark_on_ = false;
     const Image* bd_px_[kBdFrames] = {};
-    uint32_t bd_ver_[kBdFrames] = {}, art_ver_ = 1, ticks_ver_ = 1, glow_ver_ = 1, rest_ver_ = 1, status_ver_ = 1;
+    uint32_t mix_gen_ = 0, mix_seen_ = 0;
+    uint32_t bd_ver_[kBdFrames] = {}, cover_ver_[kCovers] = {1, 1, 1}, ticks_ver_ = 1, glow_ver_ = 1, rest_ver_ = 1,
+                                      status_ver_ = 1;
     uint32_t text_ver_[2] = {1, 1}, shade_ver_ = 1, shade_bd_ = 0;
     int shade_k_ = -1;
     int text_slot_ = 0;

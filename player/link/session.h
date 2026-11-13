@@ -115,6 +115,7 @@ public:
     void set_busy(bool busy, int64_t now);
     void close(const std::string& why);
     void on_close(std::function<void(int)> f) { closer_ = std::move(f); }
+    void on_frame(std::function<void(const LinkFrame&)> f) { framed_ = std::move(f); }
 
 private:
     struct Out {
@@ -181,6 +182,7 @@ private:
     int64_t start_, last_rx_, last_ping_ = -1, last_tx_, anchor_, closing_at_ = 0, busy_since_ = -1;
     std::string why_;
     std::function<void(int)> closer_;
+    std::function<void(const LinkFrame&)> framed_;
 };
 
 }

@@ -95,6 +95,8 @@ int group_of(uint8_t type)
     case m::LIB_DELETE:
     case m::BIND_ASK:
         return proto::feature::libDelete;
+    case m::SCROB_AUTH:
+        return proto::feature::scrobWifi;
     default:
         return -1;
     }
@@ -393,10 +395,12 @@ void LinkSession::read(int64_t now)
             LinkFrame f;
             while (fd_ >= 0 && !closing_ && reader_.next(f) == 1) {
                 frame(f, now);
-                if (f.type == proto::msg::SVC_KEYS) {
+                if (f.type == proto::msg::SVC_KEYS || f.type == proto::msg::SCROB_AUTH) {
                     link_wipe(f.body.data(), f.body.size());
                     secret = true;
                 }
+                if (framed_)
+                    framed_(f);
             }
             if (fd_ >= 0 && reader_.fault() != LinkFault::None)
                 close(link_fault_name(reader_.fault()));
@@ -646,7 +650,8 @@ void LinkSession::dispatch(LinkCommand& c, int64_t now)
                 fail(c, proto::err::unknown, "unknown", now);
             else if (c.type == proto::msg::SVC_KEYS || c.type == proto::msg::SVC_LOGIN_START ||
                      c.type == proto::msg::SVC_LOGOUT || c.type == proto::msg::APP_BEGIN ||
-                     c.type == proto::msg::APP_END || c.type == proto::msg::BIND_ASK)
+                     c.type == proto::msg::APP_END || c.type == proto::msg::BIND_ASK ||
+                     c.type == proto::msg::SCROB_AUTH)
                 o.deadline = now + proto::svcReplyMs;
             else if (c.type == proto::msg::LIB_DELETE)
                 o.deadline = now + proto::libDeleteMs;

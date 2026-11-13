@@ -152,8 +152,9 @@ inline constexpr Code kFeatures[] = {
     {"libNext", 40},
     {"libDelete", 41},
     {"cardLog", 42},
+    {"scrobWifi", 43},
 };
-inline constexpr int kFeatureCount = 39;
+inline constexpr int kFeatureCount = 40;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -263,8 +264,10 @@ inline constexpr EnumValue kEnums[] = {
     {"APP_RESULT", 1, "declined"},
     {"APP_RESULT", 2, "refused"},
     {"APP_RESULT", 3, "updatePending"},
+    {"SCROB_SERVICE", 1, "lastfm"},
+    {"SCROB_SERVICE", 2, "listenbrainz"},
 };
-inline constexpr int kEnumCount = 107;
+inline constexpr int kEnumCount = 109;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -325,8 +328,9 @@ inline constexpr Msg kMsgs[] = {
     {"APP_STATE", 0x4f, "dev", "push"},
     {"LIB_DELETE", 0x50, "app", "req"},
     {"BIND_ASK", 0x51, "app", "req"},
+    {"SCROB_AUTH", 0x52, "app", "req"},
 };
-inline constexpr int kMsgCount = 58;
+inline constexpr int kMsgCount = 59;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -414,6 +418,8 @@ inline constexpr Tag kTags[] = {
     {"STATE", 51, "service", "str", Kind::Str, false},
     {"STATE", 52, "serviceKey", "u64", Kind::U64, false},
     {"STATE", 53, "cardLogSeq", "u32", Kind::U32, false},
+    {"STATE", 54, "scrobAuthRev", "u32", Kind::U32, false},
+    {"STATE", 55, "scrobRefused", "u8", Kind::U8, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -622,9 +628,12 @@ inline constexpr Tag kTags[] = {
     {"PLAYLOG_GET.reply", 4, "entry", "PlayEntry", Kind::Rec, true},
     {"PLAYLOG_GET.reply", 5, "first", "u32", Kind::U32, false},
     {"PLAYLOG_GET.reply", 6, "held", "u32", Kind::U32, false},
+    {"PLAYLOG_GET.reply", 7, "done", "ScrobDone", Kind::Rec, true},
+    {"PLAYLOG_GET.reply", 8, "doneLost", "bool", Kind::Bool, false},
     {"PLAYLOG_ACK", 1, "log", "u64", Kind::U64, false},
     {"PLAYLOG_ACK", 2, "upTo", "u32", Kind::U32, false},
     {"PLAYLOG_ACK", 3, "card", "bool", Kind::Bool, false},
+    {"PLAYLOG_ACK", 4, "doneUpTo", "u32", Kind::U32, false},
     {"STREAM_READ", 1, "file", "u64", Kind::U64, false},
     {"STREAM_READ", 2, "rev", "u64", Kind::U64, false},
     {"STREAM_READ", 3, "offset", "u64", Kind::U64, false},
@@ -696,6 +705,10 @@ inline constexpr Tag kTags[] = {
     {"LIB_DELETE.reply", 1, "deleted", "u32", Kind::U32, false},
     {"LIB_DELETE.reply", 2, "failed", "u32", Kind::U32, false},
     {"BIND_ASK.reply", 1, "bindToken", "bytes", Kind::Bytes, false},
+    {"SCROB_AUTH", 1, "rev", "u32", Kind::U32, false},
+    {"SCROB_AUTH", 2, "enabled", "u8", Kind::U8, false},
+    {"SCROB_AUTH", 3, "auth", "ScrobAuth", Kind::Rec, true},
+    {"SCROB_AUTH", 4, "bindToken", "bytes", Kind::Bytes, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -770,6 +783,7 @@ inline constexpr Tag kTags[] = {
     {"PlayEntry", 16, "service", "str", Kind::Str, false},
     {"PlayEntry", 17, "serviceKey", "u64", Kind::U64, false},
     {"PlayEntry", 18, "exposed", "bool", Kind::Bool, false},
+    {"PlayEntry", 19, "sentTo", "u8", Kind::U8, false},
     {"PhoneItem", 1, "file", "u64", Kind::U64, false},
     {"PhoneItem", 2, "rev", "u64", Kind::U64, false},
     {"PhoneItem", 3, "size", "u64", Kind::U64, false},
@@ -793,8 +807,18 @@ inline constexpr Tag kTags[] = {
     {"SvcInfo", 5, "signedIn", "bool", Kind::Bool, false},
     {"SvcInfo", 6, "account", "str", Kind::Str, false},
     {"SvcInfo", 7, "downloads", "u32", Kind::U32, false},
+    {"ScrobAuth", 1, "service", "SCROB_SERVICE", Kind::Enum, false},
+    {"ScrobAuth", 2, "user", "str", Kind::Str, false},
+    {"ScrobAuth", 3, "secret", "str", Kind::Str, false},
+    {"ScrobAuth", 4, "apiKey", "str", Kind::Str, false},
+    {"ScrobAuth", 5, "apiSecret", "str", Kind::Str, false},
+    {"ScrobDone", 1, "seq", "u32", Kind::U32, false},
+    {"ScrobDone", 2, "startS", "i64", Kind::I64, false},
+    {"ScrobDone", 3, "artist", "str", Kind::Str, false},
+    {"ScrobDone", 4, "title", "str", Kind::Str, false},
+    {"ScrobDone", 5, "sentTo", "u8", Kind::U8, false},
 };
-inline constexpr int kTagCount = 464;
+inline constexpr int kTagCount = 484;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -905,6 +929,7 @@ inline constexpr int trackArtist = 39;
 inline constexpr int libNext = 40;
 inline constexpr int libDelete = 41;
 inline constexpr int cardLog = 42;
+inline constexpr int scrobWifi = 43;
 }
 
 namespace msg {
@@ -966,6 +991,7 @@ inline constexpr uint8_t APP_ABORT = 0x4e;
 inline constexpr uint8_t APP_STATE = 0x4f;
 inline constexpr uint8_t LIB_DELETE = 0x50;
 inline constexpr uint8_t BIND_ASK = 0x51;
+inline constexpr uint8_t SCROB_AUTH = 0x52;
 }
 
 namespace val {
@@ -1126,6 +1152,10 @@ inline constexpr uint8_t declined = 1;
 inline constexpr uint8_t refused = 2;
 inline constexpr uint8_t updatePending = 3;
 }
+namespace SCROB_SERVICE {
+inline constexpr uint8_t lastfm = 1;
+inline constexpr uint8_t listenbrainz = 2;
+}
 }
 
 namespace tag {
@@ -1221,6 +1251,8 @@ inline constexpr uint8_t eqEarSlot = 50;
 inline constexpr uint8_t service = 51;
 inline constexpr uint8_t serviceKey = 52;
 inline constexpr uint8_t cardLogSeq = 53;
+inline constexpr uint8_t scrobAuthRev = 54;
+inline constexpr uint8_t scrobRefused = 55;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -1529,11 +1561,14 @@ inline constexpr uint8_t more = 3;
 inline constexpr uint8_t entry = 4;
 inline constexpr uint8_t first = 5;
 inline constexpr uint8_t held = 6;
+inline constexpr uint8_t done = 7;
+inline constexpr uint8_t doneLost = 8;
 }
 namespace PLAYLOG_ACK {
 inline constexpr uint8_t log = 1;
 inline constexpr uint8_t upTo = 2;
 inline constexpr uint8_t card = 3;
+inline constexpr uint8_t doneUpTo = 4;
 }
 namespace STREAM_READ {
 inline constexpr uint8_t file = 1;
@@ -1654,6 +1689,12 @@ inline constexpr uint8_t failed = 2;
 namespace BIND_ASK_reply {
 inline constexpr uint8_t bindToken = 1;
 }
+namespace SCROB_AUTH {
+inline constexpr uint8_t rev = 1;
+inline constexpr uint8_t enabled = 2;
+inline constexpr uint8_t auth = 3;
+inline constexpr uint8_t bindToken = 4;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -1753,6 +1794,7 @@ inline constexpr uint8_t phoneFile = 15;
 inline constexpr uint8_t service = 16;
 inline constexpr uint8_t serviceKey = 17;
 inline constexpr uint8_t exposed = 18;
+inline constexpr uint8_t sentTo = 19;
 }
 namespace PhoneItem {
 inline constexpr uint8_t file = 1;
@@ -1782,6 +1824,20 @@ inline constexpr uint8_t pkce = 4;
 inline constexpr uint8_t signedIn = 5;
 inline constexpr uint8_t account = 6;
 inline constexpr uint8_t downloads = 7;
+}
+namespace ScrobAuth {
+inline constexpr uint8_t service = 1;
+inline constexpr uint8_t user = 2;
+inline constexpr uint8_t secret = 3;
+inline constexpr uint8_t apiKey = 4;
+inline constexpr uint8_t apiSecret = 5;
+}
+namespace ScrobDone {
+inline constexpr uint8_t seq = 1;
+inline constexpr uint8_t startS = 2;
+inline constexpr uint8_t artist = 3;
+inline constexpr uint8_t title = 4;
+inline constexpr uint8_t sentTo = 5;
 }
 }
 

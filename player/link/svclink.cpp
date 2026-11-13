@@ -4,6 +4,7 @@
 #include <functional>
 
 #include "../core/log.h"
+#include "../ui/app.h"
 #include "server.h"
 
 namespace fd {
@@ -94,6 +95,96 @@ void LinkServer::hello(LinkHello& reply, uint64_t app_features)
         reply.services = svc_->services();
     bind_issue(reply, app_features);
     card_hello(reply, app_features);
+}
+
+void LinkServer::set_scrob(LinkScrob* s)
+{
+    scrob_ = s;
+    uint64_t bit = 1ull << proto::feature::scrobWifi;
+    hello_.features = s && FD_NET ? hello_.features | bit : hello_.features & ~bit;
+}
+
+void LinkServer::scrob_auth(Peer& p, LinkCommand& c, int64_t now)
+{
+    uint8_t code = 0;
+    const char* text = nullptr;
+    if (p.refused || !scrob_bit(p) || !app_.link_bind_phone(p.device)) {
+        code = proto::err::refused;
+    } else {
+        LinkResult b = bind_check(p, c, "SCROB_AUTH", p.token_said_scrob);
+        code = b.code;
+        text = b.text;
+    }
+    std::vector<LinkScrobLogin> logins;
+    for (const LinkField* f : c.body.all("auth")) {
+        LinkBody a;
+        a.fields = f->rec;
+        LinkScrobLogin l;
+        l.service = (uint8_t)a.u("service");
+        l.user = a.str("user");
+        l.secret = a.str("secret");
+        l.key = a.str("apiKey");
+        l.api_secret = a.str("apiSecret");
+        logins.push_back(std::move(l));
+        for (LinkField& r : a.fields)
+            link_wipe(&r.s[0], r.s.size());
+    }
+    bool confirm = !c.body.has("enabled") && !c.body.has("auth");
+    size_t n = logins.size();
+    if (!code && !c.body.has("rev"))
+        code = proto::err::badValue;
+    if (!code && !confirm && !c.body.has("enabled"))
+        code = proto::err::badValue;
+    if (!code && scrob_gen_)
+        code = proto::err::busy;
+    int r = code ? code
+                 : scrob_->auth(p.device, (uint32_t)c.body.u("rev"), confirm, (uint8_t)c.body.u("enabled"), logins);
+    for (LinkScrobLogin& l : logins)
+        for (std::string* x : {&l.user, &l.secret, &l.key, &l.api_secret})
+            link_wipe(&(*x)[0], x->size());
+    for (LinkField& f : c.body.fields) {
+        link_wipe(&f.s[0], f.s.size());
+        for (LinkField& x : f.rec)
+            link_wipe(&x.s[0], x.s.size());
+    }
+    log_info("funeos: companion SCROB_AUTH seq %u, %zu services, %s\n", c.seq, n,
+             r == kLinkWait ? "queued" : r ? link_err_text((uint8_t)r) : "ok");
+    if (r == kLinkWait) {
+        scrob_gen_ = p.gen;
+        scrob_c_ = LinkCommand();
+        scrob_c_.type = c.type;
+        scrob_c_.flags = c.flags;
+        scrob_c_.seq = c.seq;
+        scrob_drop_at_ = now + proto::svcReplyMs - kLinkSvcMarginMs;
+        c.deferred = true;
+        return;
+    }
+    if (r)
+        p.s->fail(c, (uint8_t)r, text ? text : link_err_text((uint8_t)r), now);
+    else
+        p.s->reply(c, LinkWriter(), now);
+}
+
+void LinkServer::scrob_poll(int64_t now)
+{
+    if (!scrob_gen_ || !scrob_)
+        return;
+    Peer* p = peer(scrob_gen_);
+    if (p && p->s->closed())
+        p = nullptr;
+    int r = scrob_->auth_result();
+    if (r == kLinkWait && p && now < scrob_drop_at_)
+        return;
+    if (r == kLinkWait || r < 0)
+        r = proto::err::busy;
+    scrob_gen_ = 0;
+    log_info("funeos: companion SCROB_AUTH reply %s\n", r ? link_err_text((uint8_t)r) : "ok");
+    if (!p)
+        return;
+    if (r)
+        p->s->fail(scrob_c_, (uint8_t)r, link_err_text((uint8_t)r), now);
+    else
+        p->s->reply(scrob_c_, LinkWriter(), now);
 }
 
 bool LinkServer::linked(uint32_t gen) const

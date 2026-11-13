@@ -102,6 +102,7 @@ feature trackArtist 39
 feature libNext 40
 feature libDelete 41
 feature cardLog 42
+feature scrobWifi 43
 enum SOURCE 0 local
 enum SOURCE 1 phone
 enum SOURCE 2 phoneFile
@@ -209,6 +210,8 @@ enum APP_RESULT 0 installed
 enum APP_RESULT 1 declined
 enum APP_RESULT 2 refused
 enum APP_RESULT 3 updatePending
+enum SCROB_SERVICE 1 lastfm
+enum SCROB_SERVICE 2 listenbrainz
 msg HELLO 0x01 app req
 tag HELLO 1 magic u32 one
 tag HELLO 2 major u16 one
@@ -298,6 +301,8 @@ tag STATE 50 eqEarSlot str one
 tag STATE 51 service str one
 tag STATE 52 serviceKey u64 one
 tag STATE 53 cardLogSeq u32 one
+tag STATE 54 scrobAuthRev u32 one
+tag STATE 55 scrobRefused u8 one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one
 tag SCHEMA 2 offset u32 one
@@ -541,10 +546,13 @@ tag PLAYLOG_GET.reply 3 more bool one
 tag PLAYLOG_GET.reply 4 entry PlayEntry list
 tag PLAYLOG_GET.reply 5 first u32 one
 tag PLAYLOG_GET.reply 6 held u32 one
+tag PLAYLOG_GET.reply 7 done ScrobDone list
+tag PLAYLOG_GET.reply 8 doneLost bool one
 msg PLAYLOG_ACK 0x3e app req
 tag PLAYLOG_ACK 1 log u64 one
 tag PLAYLOG_ACK 2 upTo u32 one
 tag PLAYLOG_ACK 3 card bool one
+tag PLAYLOG_ACK 4 doneUpTo u32 one
 msg STREAM_READ 0x3f dev req
 tag STREAM_READ 1 file u64 one
 tag STREAM_READ 2 rev u64 one
@@ -634,6 +642,11 @@ tag LIB_DELETE.reply 1 deleted u32 one
 tag LIB_DELETE.reply 2 failed u32 one
 msg BIND_ASK 0x51 app req
 tag BIND_ASK.reply 1 bindToken bytes one
+msg SCROB_AUTH 0x52 app req
+tag SCROB_AUTH 1 rev u32 one
+tag SCROB_AUTH 2 enabled u8 one
+tag SCROB_AUTH 3 auth ScrobAuth list
+tag SCROB_AUTH 4 bindToken bytes one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list
@@ -708,6 +721,7 @@ tag PlayEntry 15 phoneFile u64 one
 tag PlayEntry 16 service str one
 tag PlayEntry 17 serviceKey u64 one
 tag PlayEntry 18 exposed bool one
+tag PlayEntry 19 sentTo u8 one
 tag PhoneItem 1 file u64 one
 tag PhoneItem 2 rev u64 one
 tag PhoneItem 3 size u64 one
@@ -731,3 +745,13 @@ tag SvcInfo 4 pkce bool one
 tag SvcInfo 5 signedIn bool one
 tag SvcInfo 6 account str one
 tag SvcInfo 7 downloads u32 one
+tag ScrobAuth 1 service SCROB_SERVICE one
+tag ScrobAuth 2 user str one
+tag ScrobAuth 3 secret str one
+tag ScrobAuth 4 apiKey str one
+tag ScrobAuth 5 apiSecret str one
+tag ScrobDone 1 seq u32 one
+tag ScrobDone 2 startS i64 one
+tag ScrobDone 3 artist str one
+tag ScrobDone 4 title str one
+tag ScrobDone 5 sentTo u8 one

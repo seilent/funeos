@@ -81,4 +81,23 @@ public:
     virtual std::vector<LinkAppState> app_states() = 0;
 };
 
+struct LinkScrobLogin {
+    uint8_t service = 0;
+    std::string user, secret, key, api_secret;
+};
+
+class LinkScrob {
+public:
+    virtual ~LinkScrob() {}
+    virtual int auth(const std::string& device, uint32_t rev, bool confirm, uint8_t enabled,
+                     std::vector<LinkScrobLogin>& logins) = 0;
+    virtual int auth_result() = 0;
+    virtual uint32_t auth_rev() const = 0;
+    virtual uint8_t refused() const = 0;
+    virtual uint8_t sent_to(uint64_t log, uint32_t seq) const = 0;
+    virtual bool uncertain(uint64_t log, uint32_t seq) const = 0;
+    virtual void served(uint64_t log, uint32_t up_to) = 0;
+    virtual void phone_ack(const std::string& key, uint32_t up_to) = 0;
+};
+
 }

@@ -30,6 +30,7 @@ constexpr size_t kLinkAppResultsMax = 16;
 constexpr int64_t kLinkWakeJumpMs = 10;
 constexpr uint32_t kLinkRideIdleMs = 120000;
 constexpr int64_t kLinkArtStallMs = 10000;
+constexpr int64_t kScrobPhoneGraceMs = 120000;
 
 class App;
 class ArtService;
@@ -57,7 +58,8 @@ struct LinkSig {
     uint32_t queue_rev = 0, slot = 0, slots = 0;
     int64_t position = 0, sleep_at = -1;
     int battery = -1, lyrics = -1, favorite = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0, card = -1;
-    uint32_t lyrics_crc = 0, play_log = 0, card_log = 0;
+    uint32_t lyrics_crc = 0, play_log = 0, card_log = 0, scrob_rev = 0;
+    uint8_t scrob_refused = 0;
     int32_t lyrics_offset = 0;
     bool charging = false, receiver = false, art = false;
     int64_t card_free = -1, card_total = -1;
@@ -73,7 +75,8 @@ struct LinkSig {
                card_free == o.card_free && card_total == o.card_total && lyrics == o.lyrics && favorite == o.favorite &&
                volume_pct == o.volume_pct && step_pct == o.step_pct && max_pct == o.max_pct && lyrics_crc == o.lyrics_crc &&
                lyrics_offset == o.lyrics_offset && eq_out == o.eq_out &&
-               card == o.card && play_log == o.play_log && card_log == o.card_log && receiver == o.receiver;
+               card == o.card && play_log == o.play_log && card_log == o.card_log && receiver == o.receiver &&
+               scrob_rev == o.scrob_rev && scrob_refused == o.scrob_refused;
     }
 };
 
@@ -127,6 +130,7 @@ public:
     void set_art(ArtService* a) { art_ = a; }
     void set_pull(const std::string& flag) { pull_flag_ = flag; }
     void set_svc(LinkSvc* s);
+    void set_scrob(LinkScrob* s);
     bool svc_phone() const;
     bool linked(uint32_t gen) const;
     void set_pull_sink(LinkPull::Sink s) { pull_.set_sink(std::move(s)); }
@@ -150,6 +154,7 @@ public:
     bool live_peer(const std::string& device) const;
     bool card_reader() const;
     bool card_linked() const;
+    bool scrob_defer(int64_t now) const;
     size_t sessions() const { return peers_.size(); }
     bool can_ask(uint8_t type) const { return ask_peer(type) != nullptr; }
     bool ask_open() const { return ask_gen_ != 0; }
@@ -169,14 +174,16 @@ private:
         std::unique_ptr<LinkSession> s;
         std::string device;
         uint32_t gen = 0, push = 0;
-        bool refused = false, hello = false, upd = false, phone = false, token_said = false;
+        bool refused = false, hello = false, upd = false, phone = false, token_said_del = false, token_said_scrob = false;
+        int64_t hello_at = -1;
         int fd = -1, events = -1;
         PhoneStage stage;
         uint32_t schema = 0, settings = 0, live_rev = 0;
         std::vector<uint8_t> svc_state, svc_state_key;
         int64_t svc_state_at = -1;
         bool svc_stated = false, svc_state_now = false, card_read = false, card_log = false;
-        std::map<uint64_t, uint32_t> card_newest;
+        std::map<uint64_t, uint32_t> card_newest, card_done;
+        std::set<uint64_t> card_lost;
         std::string eq[4];
         EqPush eq_push[4];
     };
@@ -216,6 +223,12 @@ private:
     void update(Peer& p, LinkCommand& c, int64_t now);
     void update_done(UpdDone& d, int64_t now);
     void svc_keys(Peer& p, LinkCommand& c, int64_t now);
+    void scrob_auth(Peer& p, LinkCommand& c, int64_t now);
+    void scrob_poll(int64_t now);
+    bool scrob_bit(const Peer& p) const
+    {
+        return scrob_ && feature(proto::feature::scrobWifi) && p.s->app_bit(proto::feature::scrobWifi);
+    }
     void svc_ask(Peer& p, LinkCommand& c, int64_t now);
     void svc_poll(int64_t now);
     void svc_waits(int64_t now);
@@ -278,7 +291,7 @@ private:
     void del_poll(int64_t now);
     void bind_issue(LinkHello& reply, uint64_t app_features);
     void card_hello(LinkHello& reply, uint64_t app_features);
-    LinkResult bind_check(Peer& p, const LinkCommand& c);
+    LinkResult bind_check(Peer& p, const LinkCommand& c, const char* name, bool& said);
     void bind_ask(Peer& p, LinkCommand& c, int64_t now);
     void bind_poll(int64_t now);
     LinkResult play(const LinkCommand& c, int64_t now);
@@ -407,6 +420,10 @@ private:
     bool del_wait_ = false;
     uint32_t bind_gen_ = 0;
     LinkCommand bind_c_;
+    LinkScrob* scrob_ = nullptr;
+    uint32_t scrob_gen_ = 0;
+    LinkCommand scrob_c_;
+    int64_t scrob_drop_at_ = 0;
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);

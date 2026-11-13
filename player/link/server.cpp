@@ -243,6 +243,10 @@ void LinkServer::tick(Peer& p, int64_t now)
 LinkSig LinkServer::sig(int64_t now)
 {
     LinkSig s = app_.link_sig(now, card_cause());
+    if (scrob_) {
+        s.scrob_rev = scrob_->auth_rev();
+        s.scrob_refused = scrob_->refused();
+    }
     if (!(hello_.features >> proto::feature::art & 1)) {
         s.art = false;
         s.art_crc = 0;
@@ -315,6 +319,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         w.u32(proto::tag::STATE::playLogSeq, s.play_log);
     if (s.card_log && p.card_log)
         w.u32(proto::tag::STATE::cardLogSeq, s.card_log);
+    if (scrob_bit(p))
+        w.u32(proto::tag::STATE::scrobAuthRev, sig.scrob_rev).u8(proto::tag::STATE::scrobRefused, sig.scrob_refused);
     if (sig.card_free >= 0)
         w.u32(proto::tag::STATE::cardFreeMiB, (uint32_t)sig.card_free)
             .u32(proto::tag::STATE::cardTotalMiB, (uint32_t)sig.card_total);
@@ -376,6 +382,7 @@ void LinkServer::poll(int64_t now)
     }
     del_poll(now);
     bind_poll(now);
+    scrob_poll(now);
     for (auto& p : peers_) {
         if (p->s->closed())
             continue;
@@ -467,6 +474,15 @@ bool LinkServer::card_reader() const
 {
     for (const auto& p : peers_)
         if (p->card_read && p->hello && !p->refused && p->s->open())
+            return true;
+    return false;
+}
+
+bool LinkServer::scrob_defer(int64_t now) const
+{
+    for (const auto& p : peers_)
+        if (p->card_log && p->hello && !p->refused && p->s->open() &&
+            (p->card_read || (p->hello_at >= 0 && now - p->hello_at < kScrobPhoneGraceMs)))
             return true;
     return false;
 }
@@ -583,6 +599,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return app_cmd(*p, c, now);
     if (c.type == m::BIND_ASK)
         return bind_ask(*p, c, now);
+    if (c.type == m::SCROB_AUTH)
+        return scrob_auth(*p, c, now);
     if (library(*p, c, now))
         return;
     if (play_log(*p, c, now))
@@ -609,6 +627,7 @@ void LinkServer::hello_peer(Peer& p, const LinkCommand& c, int64_t now)
 {
     namespace br = proto::val::BYE_REASON;
     p.hello = true;
+    p.hello_at = now;
     sent_at_ = -1;
     log_info("funeos: companion session %u hello, app %s\n", p.gen, c.body.str("appVersion").c_str());
     bool dev = p.device == kLinkDevDevice;
@@ -1121,7 +1140,8 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     uint64_t qcmd = c.body.u("cmd", 255);
     bool card_cmd = c.type == m::PLAY || c.type == m::ACTION || c.type == m::LIB_DELETE ||
                     (c.type == m::QUEUE_OP && qcmd != proto::val::QUEUE_CMD::page);
-    LinkResult r, token = c.type == m::LIB_DELETE && !p.refused ? bind_check(p, c) : LinkResult();
+    LinkResult r,
+        token = c.type == m::LIB_DELETE && !p.refused ? bind_check(p, c, "LIB_DELETE", p.token_said_del) : LinkResult();
     if (p.refused)
         r = LinkResult(proto::err::refused);
     else if (token.code)
@@ -1397,8 +1417,11 @@ void LinkServer::del_poll(int64_t now)
 
 void LinkServer::bind_issue(LinkHello& reply, uint64_t app_features)
 {
+    namespace f = proto::feature;
     Peer* p = ticking_;
-    if (p && !p->refused && feature(proto::feature::libDelete) && (app_features >> proto::feature::libDelete & 1))
+    bool del = feature(f::libDelete) && (app_features >> f::libDelete & 1);
+    bool scrob = scrob_ && feature(f::scrobWifi) && (app_features >> f::scrobWifi & 1);
+    if (p && !p->refused && (del || scrob))
         app_.link_bind_issue(p->device, reply.bind_token);
 }
 
@@ -1412,7 +1435,7 @@ void LinkServer::card_hello(LinkHello& reply, uint64_t app_features)
         p->card_log = (reply.features & bit) && (app_features & bit);
 }
 
-LinkResult LinkServer::bind_check(Peer& p, const LinkCommand& c)
+LinkResult LinkServer::bind_check(Peer& p, const LinkCommand& c, const char* name, bool& said)
 {
     const LinkField* f = c.body.get("bindToken");
     LinkResult r;
@@ -1422,9 +1445,9 @@ LinkResult LinkServer::bind_check(Peer& p, const LinkCommand& c)
         r = LinkResult(proto::err::badValue);
     else if (!app_.link_bind_match(f->s))
         r = LinkResult(proto::err::refused, "not allowed");
-    if (r.code && !p.token_said) {
-        p.token_said = true;
-        fprintf(stderr, "funeos: companion LIB_DELETE refused, bind token\n");
+    if (r.code && !said) {
+        said = true;
+        fprintf(stderr, "funeos: companion %s refused, bind token\n", name);
     }
     return r;
 }
@@ -1648,19 +1671,30 @@ void LinkServer::card_log(Peer& p, LinkCommand& c, int64_t now)
     bool card = app_.link_card_key(key);
     uint8_t code = p.refused ? (uint8_t)proto::err::refused : !log ? (uint8_t)proto::err::busy : 0;
     if (!code && c.type == m::PLAYLOG_ACK) {
-        uint64_t id = c.body.u("log"), up = c.body.u("upTo");
+        uint64_t id = c.body.u("log"), up = c.body.u("upTo"), done = c.body.u("doneUpTo");
+        bool has_up = c.body.has("upTo"), has_done = scrob_bit(p) && c.body.has("doneUpTo");
         std::string adopted = key;
         auto it = p.card_newest.find(id);
-        if (!c.body.has("log") || !c.body.has("upTo"))
+        auto dt = p.card_done.find(id);
+        if (!c.body.has("log") || (!has_up && !has_done))
             code = proto::err::badValue;
         else if (!log->sub_key(id, adopted, key))
             code = proto::err::staleRev;
-        else if (up > (it == p.card_newest.end() ? 0 : it->second))
+        else if (has_up && up > (it == p.card_newest.end() ? 0 : it->second))
             code = proto::err::badValue;
-        else
+        else if (has_done && done > (dt == p.card_done.end() ? 0 : dt->second))
+            code = proto::err::badValue;
+        if (!code && has_done) {
+            log->done_ack(key, (uint32_t)done, p.card_lost.count(id) != 0);
+            p.card_lost.erase(id);
+        }
+        if (!code && has_up) {
+            if (scrob_)
+                scrob_->phone_ack(key, (uint32_t)up);
             log->ack(key, (uint32_t)up);
-        log_info("funeos: companion %s card seq %u up to %llu, %s\n", name, c.seq, (unsigned long long)up,
-                 code ? err_text(code) : "ok");
+        }
+        log_info("funeos: companion %s card seq %u up to %llu, done %llu, %s\n", name, c.seq, (unsigned long long)up,
+                 (unsigned long long)done, code ? err_text(code) : "ok");
         if (code)
             p.s->fail(c, code, err_text(code), now);
         else
@@ -1692,6 +1726,7 @@ void LinkServer::card_log(Peer& p, LinkCommand& c, int64_t now)
     uint32_t sent = 0, last = (uint32_t)std::min<uint64_t>(after, UINT32_MAX);
     bool more = false;
     std::vector<uint32_t> seqs;
+    bool wifi = scrob_bit(p);
     log->serve(key, last, [&](const PlayEntry& e) {
         if (sent >= count) {
             more = true;
@@ -1699,8 +1734,11 @@ void LinkServer::card_log(Peer& p, LinkCommand& c, int64_t now)
         }
         LinkWriter r;
         link_play_entry_rec(e, r);
-        if (log->exposed(e, board::kHosted))
+        if (log->exposed(e, board::kHosted) || (scrob_ && scrob_->uncertain(id, e.seq)))
             r.flag(proto::tag::PlayEntry::exposed, true);
+        uint8_t to = wifi ? scrob_->sent_to(id, e.seq) : 0;
+        if (to)
+            r.u8(proto::tag::PlayEntry::sentTo, to);
         size_t n = proto::tlvHeaderBytes + r.size();
         if (sent && used + n > fill) {
             more = true;
@@ -1713,12 +1751,41 @@ void LinkServer::card_log(Peer& p, LinkCommand& c, int64_t now)
         seqs.push_back(e.seq);
         return true;
     });
+    uint32_t items = 0;
+    if (wifi) {
+        if (const std::deque<ScrobDoneItem>* done = log->done(key)) {
+            uint32_t& dtop = p.card_done[id];
+            for (const ScrobDoneItem& d : *done) {
+                if (more)
+                    break;
+                namespace sd = proto::tag::ScrobDone;
+                LinkWriter r;
+                r.u32(sd::seq, d.seq).i64(sd::startS, d.start_s).str(sd::artist, d.artist).str(sd::title, d.title)
+                    .u8(sd::sentTo, d.sent_to);
+                size_t n = proto::tlvHeaderBytes + r.size();
+                if ((sent || items) && used + n > fill) {
+                    more = true;
+                    break;
+                }
+                used += n;
+                w.rec(t::done, r);
+                items++;
+                dtop = std::max(dtop, d.seq);
+            }
+        }
+        if (log->done_lost(key)) {
+            w.flag(t::doneLost, true);
+            p.card_lost.insert(id);
+        }
+    }
     w.flag(t::more, more);
     log->served(key, seqs);
+    if (scrob_ && sent)
+        scrob_->served(id, last);
     uint32_t& top = p.card_newest[id];
     top = std::max(top, newest);
-    log_info("funeos: companion PLAYLOG_GET card seq %u after %llu: %u entries to %u of %u\n", c.seq,
-             (unsigned long long)after, sent, last, newest);
+    log_info("funeos: companion PLAYLOG_GET card seq %u after %llu: %u entries to %u of %u, %u done\n", c.seq,
+             (unsigned long long)after, sent, last, newest, items);
     p.s->reply(c, w, now);
 }
 
@@ -1730,6 +1797,8 @@ uint64_t link_features(bool art)
                  1ull << f::search | 1ull << f::receiver | 1ull << f::playLog | 1ull << f::genres |
                  1ull << f::queueAdd | 1ull << f::eqStages | 1ull << f::liveRows | 1ull << f::trackArtist |
                  1ull << f::libNext | 1ull << f::libDelete | 1ull << f::cardLog;
+    if (FD_NET)
+        m |= 1ull << f::scrobWifi;
     if (art)
         m |= 1ull << f::image | 1ull << f::lyrics | 1ull << f::art | 1ull << f::update | 1ull << f::artBlock |
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig |

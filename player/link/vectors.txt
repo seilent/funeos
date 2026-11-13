@@ -6599,3 +6599,102 @@ dec state_card_log_seq 0.body.playing true
 dec state_card_log_seq 0.body.playLogSeq 43
 dec state_card_log_seq 0.body.cardLogSeq 44
 act state_card_log_seq accept
+vec scrob_auth app
+hex scrob_auth 450052045a0001040005000000020100030315000101000102010075030200736b0401006b05010073030c00010100020201007603010074041000a0a1a2a3a4
+hex scrob_auth a5a6a7a8a9aaabacadaeaf
+dec scrob_auth 0.len 69
+dec scrob_auth 0.type SCROB_AUTH
+dec scrob_auth 0.flags 0x04
+dec scrob_auth 0.seq 90
+dec scrob_auth 0.body.rev 5
+dec scrob_auth 0.body.enabled 3
+dec scrob_auth 0.body.auth[0].service lastfm
+dec scrob_auth 0.body.auth[0].user u
+dec scrob_auth 0.body.auth[0].secret sk
+dec scrob_auth 0.body.auth[0].apiKey k
+dec scrob_auth 0.body.auth[0].apiSecret s
+dec scrob_auth 0.body.auth[1].service listenbrainz
+dec scrob_auth 0.body.auth[1].user v
+dec scrob_auth 0.body.auth[1].secret t
+dec scrob_auth 0.body.bindToken a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+act scrob_auth accept
+vec scrob_auth_reply dev
+hex scrob_auth_reply 000052015a00
+re scrob_auth_reply scrob_auth
+dec scrob_auth_reply 0.len 0
+dec scrob_auth_reply 0.type SCROB_AUTH
+dec scrob_auth_reply 0.flags 0x01
+dec scrob_auth_reply 0.seq 90
+act scrob_auth_reply accept
+vec scrob_auth_confirm app
+hex scrob_auth_confirm 1a0052045b0001040005000000041000a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+dec scrob_auth_confirm 0.len 26
+dec scrob_auth_confirm 0.type SCROB_AUTH
+dec scrob_auth_confirm 0.flags 0x04
+dec scrob_auth_confirm 0.seq 91
+dec scrob_auth_confirm 0.body.rev 5
+dec scrob_auth_confirm 0.body.bindToken a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+act scrob_auth_confirm accept
+vec scrob_auth_stale dev
+hex scrob_auth_stale 100052035b00010100070209007374616c6520726576
+re scrob_auth_stale scrob_auth_confirm
+dec scrob_auth_stale 0.len 16
+dec scrob_auth_stale 0.type SCROB_AUTH
+dec scrob_auth_stale 0.flags 0x03
+dec scrob_auth_stale 0.seq 91
+dec scrob_auth_stale 0.body.code 7
+dec scrob_auth_stale 0.body.text stale rev
+act scrob_auth_stale accept
+vec state_scrob_auth dev
+hex state_scrob_auth 300010000a0001010000020100000308006700000000000000090400dc0500000c0100013504002c0000003604000900000037010002
+dec state_scrob_auth 0.len 48
+dec state_scrob_auth 0.type STATE
+dec state_scrob_auth 0.flags 0x00
+dec state_scrob_auth 0.seq 10
+dec state_scrob_auth 0.body.source local
+dec state_scrob_auth 0.body.output wired
+dec state_scrob_auth 0.body.track 103
+dec state_scrob_auth 0.body.positionMs 1500
+dec state_scrob_auth 0.body.playing true
+dec state_scrob_auth 0.body.cardLogSeq 44
+dec state_scrob_auth 0.body.scrobAuthRev 9
+dec state_scrob_auth 0.body.scrobRefused 2
+act state_scrob_auth accept
+vec playlog_done_reply dev
+hex playlog_done_reply 90003d015800010800f9d5420eedc0155b0204002c0000000604002a0000000444000104002c000000030400c0d4010004040068ad03000508002d0100000000
+hex playlog_done_reply 000006110053616c7477696e64204f76657274757265070500546f6d657312010001130100010725000104002800000002080010abd96a00000000030500546f
+hex playlog_done_reply 6d6573040400536f6e67050100030801000103010000
+re playlog_done_reply playlog_get_card
+dec playlog_done_reply 0.len 144
+dec playlog_done_reply 0.type PLAYLOG_GET
+dec playlog_done_reply 0.flags 0x01
+dec playlog_done_reply 0.seq 88
+dec playlog_done_reply 0.body.log 6563364156341409273
+dec playlog_done_reply 0.body.newest 44
+dec playlog_done_reply 0.body.held 42
+dec playlog_done_reply 0.body.entry[0].seq 44
+dec playlog_done_reply 0.body.entry[0].playedMs 120000
+dec playlog_done_reply 0.body.entry[0].durationMs 241000
+dec playlog_done_reply 0.body.entry[0].track 301
+dec playlog_done_reply 0.body.entry[0].title Saltwind Overture
+dec playlog_done_reply 0.body.entry[0].artist Tomes
+dec playlog_done_reply 0.body.entry[0].exposed true
+dec playlog_done_reply 0.body.entry[0].sentTo 1
+dec playlog_done_reply 0.body.done[0].seq 40
+dec playlog_done_reply 0.body.done[0].startS 1792650000
+dec playlog_done_reply 0.body.done[0].artist Tomes
+dec playlog_done_reply 0.body.done[0].title Song
+dec playlog_done_reply 0.body.done[0].sentTo 3
+dec playlog_done_reply 0.body.doneLost true
+dec playlog_done_reply 0.body.more false
+act playlog_done_reply accept
+vec playlog_ack_done app
+hex playlog_ack_done 16003e045c00010800f9d5420eedc0155b0404002800000003010001
+dec playlog_ack_done 0.len 22
+dec playlog_ack_done 0.type PLAYLOG_ACK
+dec playlog_ack_done 0.flags 0x04
+dec playlog_ack_done 0.seq 92
+dec playlog_ack_done 0.body.log 6563364156341409273
+dec playlog_ack_done 0.body.doneUpTo 40
+dec playlog_ack_done 0.body.card true
+act playlog_ack_done accept

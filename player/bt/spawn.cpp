@@ -6,6 +6,8 @@
 #include <spawn.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
+#include <system_error>
+#include <thread>
 #include <unistd.h>
 
 extern char** environ;
@@ -21,8 +23,21 @@ void spawn_limit()
     }
 }
 
-pid_t spawn(const std::vector<std::string>& argv, int out_fd, int keep_fd)
+pid_t spawn(const std::vector<std::string>& argv, int out_fd, int keep_fd, int nice)
 {
+    if (nice > 0) {
+        pid_t pid = -1;
+        try {
+            std::thread t([&] {
+                setpriority(PRIO_PROCESS, 0, nice);
+                pid = spawn(argv, out_fd, keep_fd);
+            });
+            t.join();
+        } catch (const std::system_error&) {
+            return -1;
+        }
+        return pid;
+    }
     posix_spawn_file_actions_t fa;
     posix_spawnattr_t at;
     if (posix_spawn_file_actions_init(&fa) != 0)

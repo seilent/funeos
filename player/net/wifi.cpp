@@ -27,6 +27,8 @@ namespace fd {
 
 namespace {
 
+constexpr int kWifiHelperNice = 10;
+
 void kick(int fd)
 {
     uint64_t one = 1;
@@ -355,7 +357,7 @@ void Wifi::pump_helper(int64_t now)
         helper_done("");
         return;
     }
-    hpid_ = spawn({o_.shell, o_.tool, hverb_}, p[1]);
+    hpid_ = spawn({o_.shell, o_.tool, hverb_}, p[1], -1, kWifiHelperNice);
     ::close(p[1]);
     if (hpid_ < 0) {
         ::close(p[0]);

@@ -2532,6 +2532,30 @@ void NowPlaying::mix_record(const Backdrop& cur)
     mix_rec_ = r;
 }
 
+bool NowPlaying::np_retained(const Op& o, RetainedOps& out) const
+{
+    if (o.kind != OpKind::Quad || o.layer != kTailNpShade || !x888_shade(bd_drawn_))
+        return false;
+    std::shared_ptr<const Image> rest = rest_bd();
+    if (!rest || !bd_ || rest != bd_->plain || rest.get() != rest_bd_px_)
+        return false;
+    Op* c = out.add(OpKind::Quad);
+    Op* f = c ? out.add(OpKind::Fill) : nullptr;
+    if (!f)
+        return false;
+    c->layer = kTailNpBdRest;
+    c->version = rest_bd_ver_;
+    c->src = kScreen;
+    c->clip = o.clip;
+    c->blend = Blend::Copy;
+    c->a = 256;
+    f->rgb = tok::color_bg;
+    f->a = std::min(bd_drawn_.dim, 256);
+    f->src = kScreen;
+    f->clip = o.clip;
+    return true;
+}
+
 std::shared_ptr<const Image> NowPlaying::rest_bd() const
 {
     if (!bd_)

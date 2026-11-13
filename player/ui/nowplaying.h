@@ -132,6 +132,7 @@ public:
     bool by_ops() const { return !variant_ && !lyrics_shown(); }
     int text_ahead() const { return ahead_ ? text_slot_ ^ 1 : -1; }
     uint32_t rest_bd_ver() const { return rest_bd_ver_; }
+    bool np_retained(const Op& o, RetainedOps& out) const;
     int mix_recipe(uint32_t ver, uint16_t* layer, uint32_t* lver, int* a, uint32_t& fill) const
     {
         if (mix_rec_.pending || mix_rec_.at != ver || !bd_frame(kBdFrames - 1))
@@ -989,6 +990,7 @@ private:
 struct NpSrc : FrameSources {
     NowPlaying* np = nullptr;
     bool layer(uint16_t id, LayerRef& r) const override { return np && np->np_layer(id, r); }
+    bool retained(const Op& o, RetainedOps& out) const override { return np && np->np_retained(o, out); }
     bool extent(uint16_t id, PaintedExt& e) const override { return np && np->np_extent(id, e); }
     bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override
     {

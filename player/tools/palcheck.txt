@@ -267,6 +267,7 @@ ui/nowplaying.cpp|draw_centered(c, glyphs_.glyph("bluetooth", px(tok::npBtGlyph)
 ui/nowplaying.cpp|c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);|2
 ui/nowplaying.cpp|c.ground(c.bound(), tok::color_bg);|2
 ui/nowplaying.cpp|render(c, now, false, false, tok::color_bg, NpParts{}, band);|1
+ui/nowplaying.cpp|f->rgb = tok::color_bg;|1
 ui/nowplaying.h|void render(Canvas& c, int64_t now, bool hide_focus, bool backdrop = true, uint32_t under = tok::color_bg,|1
 ui/overlay.cpp|c.fill({0, y0, kPortraitW, bottom_px_}, tok::color_bgElevated);|1
 ui/overlay.cpp|c.ground(kScreen, tok::color_black);|1

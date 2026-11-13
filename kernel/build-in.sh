@@ -149,6 +149,13 @@ if [[ $level == all ]]; then
     printf 'ccflags-y += -DAIC_CODEC_OPS -I%s/boards/r1/include\n' "$k" >> "$o/ext/r1-soc_aic/Makefile"
     "${MK[@]}" M="$o/ext/r1-soc_aic" modules
     cp "$o/ext/r1-soc_aic/soc_aic.ko" "$r1mods/"
+    syms=$(mips-linux-gnu-objdump -t "$r1mods/soc_aic.ko" |
+        awk '$NF ~ /^__param_(drain_order|drain_settle_us|force_fallback)$/ {print $NF}' | sort | tr '\n' ' ')
+    dtc=$(mips-linux-gnu-nm -u "$r1mods/soc_aic.ko" | awk '$NF == "ingenic_dma_read_dtc" {n++} END {print n + 0}')
+    [[ $syms == '__param_drain_order __param_drain_settle_us __param_force_fallback ' && $dtc == 1 ]] ||
+        { echo "kernel: r1 soc_aic.ko: drain params '$syms', ingenic_dma_read_dtc imports $dtc" >&2; exit 1; }
+    aicdrain="drain params ${syms% }, imports ingenic_dma_read_dtc"
+    echo "check: r1: soc_aic.ko: $aicdrain"
 fi
 rm -rf "$o/test.new"
 if [[ $level == all ]]; then
@@ -270,6 +277,7 @@ if [[ $level == all ]]; then
         for t in "$r"/test/*_test.log; do
             [[ -f $t ]] && echo "test $(tail -n 1 "$t")"
         done
+        echo "soc_aic $aicdrain"
         for m in "$r"/modules/*.ko; do
             [[ -f $m ]] && echo "module $(basename "$m") $(md5sum < "$m" | cut -c1-32)"
         done

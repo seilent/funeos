@@ -49,11 +49,15 @@
 #include "aic_period.h"
 #ifdef AIC_CODEC_OPS
 #include "aic_codec_ops.h"
+#include "aic_drain.h"
 #endif
 
 extern int gpio_set_func(int gpio, int func);
 extern char *gpio_to_str(int gpio, char *buf);
 extern u64 local_clock_us(void);
+#ifdef AIC_CODEC_OPS
+extern u32 ingenic_dma_read_dtc(struct dma_chan *chan);
+#endif
 
 // --- registers --------------------------------------------------------------
 
@@ -272,7 +276,6 @@ module_param_cb(started, &aic_started_ops, NULL, 0444);
 
 #ifdef AIC_CODEC_OPS
 #define AIC_SILENCE_BYTES	4096
-#define AIC_DRAIN_US		20000
 #define AIC_FADE_MS_MAX		10
 #define AIC_DOP_IDLE		0x6969
 #define AIC_DOP_MARK_EVEN	0x05
@@ -284,6 +287,9 @@ static int aic_invalid;
 static int linger = 1;
 static int fade_ms = 4;
 static int aic_trace;
+static int drain_order;
+static int drain_settle_us = AIC_SETTLE_US;
+static atomic_t aic_force = ATOMIC_INIT(0);
 module_param(fade_ms, int, 0644);
 module_param(aic_trace, int, 0644);
 
@@ -300,11 +306,121 @@ static const struct kernel_param_ops aic_linger_param_ops = {
 };
 module_param_cb(linger, &aic_linger_param_ops, &linger, 0644);
 
+static int aic_drain_param_set(const char *val, const struct kernel_param *kp)
+{
+	int v, ret;
+
+	if (kstrtoint(val, 0, &v))
+		return -EINVAL;
+	ret = aic_dr_param(kp->arg == &drain_order ? AIC_PARAM_ORDER : AIC_PARAM_SETTLE, v,
+			   READ_ONCE(aic_dev.enable_cnt));
+	if (!ret)
+		*(int *)kp->arg = v;
+	return ret;
+}
+
+static const struct kernel_param_ops aic_drain_param_ops = {
+	.set = aic_drain_param_set,
+	.get = param_get_int,
+};
+module_param_cb(drain_order, &aic_drain_param_ops, &drain_order, 0644);
+module_param_cb(drain_settle_us, &aic_drain_param_ops, &drain_settle_us, 0644);
+
+static int aic_force_set(const char *val, const struct kernel_param *kp)
+{
+	int v, ret;
+
+	if (kstrtoint(val, 0, &v))
+		return -EINVAL;
+	ret = aic_dr_param(AIC_PARAM_FORCE, v, 0);
+	if (!ret)
+		atomic_set(&aic_force, v);
+	return ret;
+}
+
+static int aic_force_get(char *buf, const struct kernel_param *kp)
+{
+	return scnprintf(buf, PAGE_SIZE, "%d", atomic_read(&aic_force));
+}
+
+static const struct kernel_param_ops aic_force_ops = {
+	.set = aic_force_set,
+	.get = aic_force_get,
+};
+module_param_cb(force_fallback, &aic_force_ops, NULL, 0644);
+
 static int codec_ops = 1;
 module_param(codec_ops, int, 0444);
 
 #define aic_tr(fmt, ...) \
-	do { if (READ_ONCE(aic_trace)) pr_info("AIC: " fmt "\n", ##__VA_ARGS__); } while (0)
+	do { if (READ_ONCE(aic_trace) & 1) pr_info("AIC: " fmt "\n", ##__VA_ARGS__); } while (0)
+
+static struct aic_tr_ring aic_tr_ring;
+static DEFINE_SPINLOCK(aic_tr_lock);
+static struct aic_dr_run aic_seq;
+
+static void aic_tr_print(struct work_struct *work)
+{
+	struct aic_tr_rec *rec;
+	char line[AIC_TR_LINE];
+	unsigned int i, n;
+
+	for (;;) {
+		spin_lock(&aic_tr_lock);
+		rec = aic_tr_next(&aic_tr_ring);
+		spin_unlock(&aic_tr_lock);
+		if (!rec)
+			return;
+		n = aic_tr_lines(rec);
+		for (i = 0; i < n; i++) {
+			aic_tr_line(rec, i, line, sizeof(line));
+			pr_info("AIC: %s\n", line);
+		}
+		spin_lock(&aic_tr_lock);
+		aic_tr_free(rec);
+		spin_unlock(&aic_tr_lock);
+	}
+}
+
+static DECLARE_WORK(aic_tr_work, aic_tr_print);
+
+static void aic_seq_open(int kind)
+{
+	aic_seq.g = aic_dr_pick(aic_dr_order, aic_dev.master, READ_ONCE(drain_order));
+	aic_seq.settle = READ_ONCE(drain_settle_us);
+	aic_seq.rec = NULL;
+	if (!(READ_ONCE(aic_trace) & 2))
+		return;
+	spin_lock(&aic_tr_lock);
+	aic_seq.rec = aic_tr_claim(&aic_tr_ring, kind, aic_seq.g - aic_dr_order);
+	spin_unlock(&aic_tr_lock);
+	aic_seq.t0 = local_clock_us();
+}
+
+static void aic_seq_mark(u16 pt, u16 aux, u32 a, u32 b)
+{
+	if (aic_seq.rec)
+		aic_tr_add(aic_seq.rec, (u32)(local_clock_us() - aic_seq.t0), pt, aux, a, b);
+}
+
+static void aic_seq_close(void)
+{
+	if (!aic_seq.rec)
+		return;
+	spin_lock(&aic_tr_lock);
+	aic_tr_close(aic_seq.rec);
+	spin_unlock(&aic_tr_lock);
+	aic_seq.rec = NULL;
+	schedule_work(&aic_tr_work);
+}
+
+static void aic_tr_shut(void)
+{
+	spin_lock(&aic_tr_lock);
+	aic_tr_ring.shut = true;
+	spin_unlock(&aic_tr_lock);
+	flush_work(&aic_tr_work);
+}
 #endif
 
 static inline u32 aic_read(unsigned int off)
@@ -821,18 +937,191 @@ static int capture_dma_copy_thread(void *data)
 static u32 aic_tx_drain(bool flush)
 {
 	u64 t0 = local_clock_us();
-	u32 tfl;
+	u32 sr;
 
-	while ((tfl = AICSR_TFL(aic_read(AICSR))) && local_clock_us() - t0 < AIC_DRAIN_US) {
+	while (AICSR_TFL(sr = aic_read(AICSR)) && local_clock_us() - t0 < AIC_DRAIN_US) {
 		if (flush)
 			aic_update(AICCR, AICCR_TFLUSH, AICCR_TFLUSH);
 		usleep_range(1000, 1200);
 	}
-	return tfl;
+	return sr;
 }
+
+static void aic_cb_terminate(void)
+{
+	aic_dma_terminate(&aic_dev.playback);
+}
+
+static void aic_cb_tdms(bool on)
+{
+	aic_update(AICCR, AICCR_TDMS, on ? AICCR_TDMS : 0);
+}
+
+static void aic_cb_erpl(bool on)
+{
+	aic_update(AICCR, AICCR_ERPL, on ? AICCR_ERPL : 0);
+}
+
+static void aic_cb_enb(bool on)
+{
+	if (on)
+		aic_enable();
+	else
+		aic_disable();
+}
+
+static void aic_cb_flush(void)
+{
+	aic_update(AICCR, AICCR_TFLUSH, AICCR_TFLUSH);
+}
+
+static u32 aic_cb_aicsr(void)
+{
+	return aic_read(AICSR);
+}
+
+static u32 aic_cb_aicfr(void)
+{
+	return aic_read(AICFR);
+}
+
+static u32 aic_cb_dtc(void)
+{
+	struct dma_chan *chan = aic_dev.playback.dma.chan;
+
+	return chan ? ingenic_dma_read_dtc(chan) : 0;
+}
+
+static void aic_cb_udelay(u32 us)
+{
+	udelay(us);
+}
+
+static void aic_cb_usleep(u32 min, u32 max)
+{
+	usleep_range(min, max);
+}
+
+static void aic_cb_lock(void)
+{
+	mutex_lock(&aic_dev.mutex);
+}
+
+static void aic_cb_unlock(void)
+{
+	mutex_unlock(&aic_dev.mutex);
+}
+
+static void aic_cb_timer_stop(void)
+{
+	hrtimer_cancel(&aic_dev.playback.timer);
+}
+
+static int aic_cb_submit(void)
+{
+	struct aic_stream *s = &aic_dev.playback;
+
+	if (aic_dma_submit_cyclic(s, DMA_MEM_TO_DEV))
+		return -EIO;
+	s->moved = 0;
+	s->part = 0;
+	s->dma_pos = 0;
+	s->readout = !!(debug & 8);
+	hrtimer_forward_now(&s->timer, ns_to_ktime(s->period_ns));
+	hrtimer_start_expires(&s->timer, HRTIMER_MODE_ABS);
+	return 0;
+}
+
+static void aic_cb_resumed(void)
+{
+	struct aic_stream *s = &aic_dev.playback;
+
+	s->t_enable = ktime_get();
+	s->started = 1;
+	s->lingering = 0;
+}
+
+static void aic_cb_stopped(bool report)
+{
+	struct aic_stream *s = &aic_dev.playback;
+	struct snd_pcm_runtime *rt = s->substream ? s->substream->runtime : NULL;
+	unsigned long base = 0;
+
+	s->dma_pos = 0;
+	if (aic_seq.rec && rt) {
+		base = rt->hw_ptr_base;
+		aic_seq_mark(AIC_TP_REPORT, report, (u32)(jiffies - rt->hw_ptr_jiffies),
+			     (u32)(rt->hw_ptr_buffer_jiffies / 2 + 1));
+	}
+	if (report)
+		snd_pcm_period_elapsed(s->substream);
+	if (aic_seq.rec && rt)
+		aic_seq_mark(AIC_TP_BASE, report, base, rt->hw_ptr_base);
+	s->started = 0;
+	aic_dev.inited &= ~BIT(0);
+}
+
+static bool aic_cb_forced(void)
+{
+	return atomic_xchg(&aic_force, 0);
+}
+
+static void aic_cb_note(int what, u32 sr, u64 us)
+{
+	switch (what) {
+	case AIC_DR_RESUMED:
+		aic_tr("fifo drain %llu us, tfl %u", us, AICSR_TFL(sr));
+		break;
+	case AIC_DR_TIMEOUT:
+		pr_err("AIC: fifo drain timeout, tfl %u after %llu us\n", AICSR_TFL(sr), us);
+		aic_tr("fifo drain timeout");
+		break;
+	case AIC_DR_FORCED:
+		pr_err("AIC: forced fallback\n");
+		break;
+	case AIC_DR_NO_SUBMIT:
+		aic_tr("resume submit failed");
+		break;
+	case AIC_DR_STOP_FULL:
+		pr_err("AIC: tx fifo not empty at stop: %x\n", aic_read(AICSR));
+		break;
+	case AIC_DR_INV_START_FULL:
+		pr_err("AIC: tx fifo not empty at invalid data start: %x\n", aic_read(AICSR));
+		break;
+	case AIC_DR_INV_STOP_FULL:
+		pr_err("AIC: tx fifo not empty at invalid data stop: %x\n", aic_read(AICSR));
+		break;
+	}
+}
+
+static const struct aic_dr_cb aic_dr_kcb = {
+	.terminate = aic_cb_terminate,
+	.tdms = aic_cb_tdms,
+	.erpl = aic_cb_erpl,
+	.enb = aic_cb_enb,
+	.slave_stop = aic_slave_stop,
+	.flush = aic_cb_flush,
+	.aicsr = aic_cb_aicsr,
+	.aicfr = aic_cb_aicfr,
+	.dtc = aic_cb_dtc,
+	.delay = aic_cb_udelay,
+	.sleep = aic_cb_usleep,
+	.clock = local_clock_us,
+	.lock = aic_cb_lock,
+	.unlock = aic_cb_unlock,
+	.timer_stop = aic_cb_timer_stop,
+	.submit = aic_cb_submit,
+	.resumed = aic_cb_resumed,
+	.stopped = aic_cb_stopped,
+	.forced = aic_cb_forced,
+	.note = aic_cb_note,
+};
 
 static int __playback_start(struct aic_stream *s)
 {
+	u64 t;
+	u32 sr;
+
 	aic_slave_start();
 	if (aic_init_common_setting(s)) {
 		aic_slave_stop();
@@ -851,7 +1140,11 @@ static int __playback_start(struct aic_stream *s)
 	hrtimer_forward_now(&aic_dev.playback.timer, ns_to_ktime(aic_dev.playback.period_ns));
 	hrtimer_start_expires(&aic_dev.playback.timer, HRTIMER_MODE_ABS);
 	mutex_lock(&aic_dev.mutex);
-	if (aic_tx_drain(true))
+	t = local_clock_us();
+	sr = aic_tx_drain(true);
+	if (aic_seq.rec)
+		aic_seq_mark(AIC_TP_START, local_clock_us() - t, sr, aic_cb_dtc());
+	if (AICSR_TFL(sr))
 		pr_err("AIC: tx fifo not empty at start: %x\n", aic_read(AICSR));
 	aic_update(AICCR, AICCR_TDMS, AICCR_TDMS);
 	aic_update(AICCR, AICCR_ERPL, AICCR_ERPL);
@@ -863,24 +1156,9 @@ static int __playback_start(struct aic_stream *s)
 	return 0;
 }
 
-static void __playback_stop(struct aic_stream *s)
+static void __playback_stop(struct aic_stream *s, bool fallback)
 {
-	aic_slave_stop();
-	hrtimer_cancel(&aic_dev.playback.timer);
-	udelay(1000);
-	aic_dma_terminate(&aic_dev.playback);
-	mutex_lock(&aic_dev.mutex);
-	aic_disable();
-	aic_update(AICCR, AICCR_TDMS, 0);
-	aic_update(AICCR, AICCR_TFLUSH, AICCR_TFLUSH);
-	if (aic_tx_drain(false))
-		pr_err("AIC: tx fifo not empty at stop: %x\n", aic_read(AICSR));
-	aic_update(AICCR, AICCR_ERPL, 0);
-	aic_dev.playback.dma_pos = 0;
-	snd_pcm_period_elapsed(aic_dev.playback.substream);
-	aic_dev.playback.started = 0;
-	aic_dev.inited &= ~BIT(0);
-	mutex_unlock(&aic_dev.mutex);
+	aic_dr_stop(&aic_dr_kcb, &aic_seq, fallback);
 }
 
 static void aic_invariant(const char *where)
@@ -931,7 +1209,7 @@ static void aic_alias_check(struct aic_stream *s, u32 at)
 {
 	u32 i, off, diff = 0;
 
-	if (!READ_ONCE(aic_trace))
+	if (!(READ_ONCE(aic_trace) & 1))
 		return;
 	for (i = 0; i < 64; i++) {
 		off = (at + i * 4) % s->buf_bytes;
@@ -1106,13 +1384,13 @@ static void aic_dop_stop_ring(struct aic_stream *s)
 	aic_tr("dop lead %u", lead / fb);
 }
 
-static void __aic_linger_end(struct aic_stream *s, const struct aic_codec_ops *ops)
+static void __aic_linger_end(struct aic_stream *s, const struct aic_codec_ops *ops, bool fallback)
 {
 	if (!s->lingering)
 		return;
 	if (ops)
 		ops->quiet();
-	__playback_stop(s);
+	__playback_stop(s, fallback);
 	mutex_lock(&aic_dev.mutex);
 	s->lingering = 0;
 	mutex_unlock(&aic_dev.mutex);
@@ -1123,40 +1401,7 @@ static void __aic_linger_end(struct aic_stream *s, const struct aic_codec_ops *o
 
 static bool aic_resume(struct aic_stream *s)
 {
-	u64 t0 = local_clock_us(), us;
-	u32 tfl;
-
-	aic_dma_terminate(s);
-	mutex_lock(&aic_dev.mutex);
-	aic_update(AICCR, AICCR_ERPL, 0);
-	aic_update(AICCR, AICCR_TFLUSH, AICCR_TFLUSH);
-	mutex_unlock(&aic_dev.mutex);
-	tfl = aic_tx_drain(false);
-	us = local_clock_us() - t0;
-	if (tfl) {
-		pr_err("AIC: fifo drain timeout, tfl %u after %llu us\n", tfl, us);
-		aic_tr("fifo drain timeout");
-		return false;
-	}
-	aic_tr("fifo drain %llu us, tfl %u", us, tfl);
-	if (aic_dma_submit_cyclic(s, DMA_MEM_TO_DEV)) {
-		aic_tr("resume submit failed");
-		return false;
-	}
-	s->moved = 0;
-	s->part = 0;
-	s->dma_pos = 0;
-	s->readout = !!(debug & 8);
-	hrtimer_forward_now(&s->timer, ns_to_ktime(s->period_ns));
-	hrtimer_start_expires(&s->timer, HRTIMER_MODE_ABS);
-	mutex_lock(&aic_dev.mutex);
-	aic_update(AICCR, AICCR_TDMS, AICCR_TDMS);
-	aic_update(AICCR, AICCR_ERPL, AICCR_ERPL);
-	s->t_enable = ktime_get();
-	s->started = 1;
-	s->lingering = 0;
-	mutex_unlock(&aic_dev.mutex);
-	return true;
+	return aic_dr_resume(&aic_dr_kcb, &aic_seq);
 }
 
 static int aic_ops_start(struct aic_stream *s)
@@ -1165,9 +1410,10 @@ static int aic_ops_start(struct aic_stream *s)
 	int ret = 0;
 
 	mutex_lock(&s->mutex);
+	aic_seq_open(AIC_TR_START);
 	ops = READ_ONCE(aic_ops);
 	if (!(s->lingering && ops && aic_resume(s))) {
-		__aic_linger_end(s, ops);
+		__aic_linger_end(s, ops, true);
 		ret = __playback_start(s);
 	} else {
 		aic_tr("resume");
@@ -1178,6 +1424,7 @@ static int aic_ops_start(struct aic_stream *s)
 		ops->unmute();
 	}
 	aic_invariant("start");
+	aic_seq_close();
 	mutex_unlock(&s->mutex);
 	return ret;
 }
@@ -1188,9 +1435,10 @@ static void aic_ops_stop(struct aic_stream *s, int cmd)
 	bool pcm;
 
 	mutex_lock(&s->mutex);
+	aic_seq_open(AIC_TR_STOP);
 	ops = READ_ONCE(aic_ops);
 	if (!ops) {
-		__playback_stop(s);
+		__playback_stop(s, false);
 		goto out;
 	}
 	hrtimer_cancel(&aic_dev.playback.timer);
@@ -1198,14 +1446,14 @@ static void aic_ops_stop(struct aic_stream *s, int cmd)
 		if (!ops->linger_ok())
 			aic_dop_stop_ring(s);
 		ops->quiet();
-		__playback_stop(s);
+		__playback_stop(s, false);
 		goto out;
 	}
 	pcm = ops->linger_ok();
 	if (!pcm) {
 		aic_dop_stop_ring(s);
 		ops->quiet();
-		__playback_stop(s);
+		__playback_stop(s, false);
 		goto out;
 	}
 	aic_pcm_stop_ring(s);
@@ -1226,10 +1474,11 @@ static void aic_ops_stop(struct aic_stream *s, int cmd)
 		aic_tr("linger");
 	} else {
 		ops->quiet();
-		__playback_stop(s);
+		__playback_stop(s, false);
 	}
 out:
 	aic_invariant("stop");
+	aic_seq_close();
 	mutex_unlock(&s->mutex);
 }
 
@@ -1238,7 +1487,9 @@ static void aic_linger_end(void)
 	struct aic_stream *s = &aic_dev.playback;
 
 	mutex_lock(&s->mutex);
-	__aic_linger_end(s, READ_ONCE(aic_ops));
+	aic_seq_open(AIC_TR_END);
+	__aic_linger_end(s, READ_ONCE(aic_ops), false);
+	aic_seq_close();
 	mutex_unlock(&s->mutex);
 }
 
@@ -1249,9 +1500,11 @@ void aic_codec_ops_set(const struct aic_codec_ops *ops)
 	if (!ops)
 		flush_workqueue(aic_dev.wq);
 	mutex_lock(&s->mutex);
+	aic_seq_open(AIC_TR_OPS);
 	if (!ops)
-		__aic_linger_end(s, READ_ONCE(aic_ops));
+		__aic_linger_end(s, READ_ONCE(aic_ops), false);
 	WRITE_ONCE(aic_ops, ops);
+	aic_seq_close();
 	mutex_unlock(&s->mutex);
 }
 EXPORT_SYMBOL(aic_codec_ops_set);
@@ -1293,6 +1546,26 @@ int aic_mclk_state(void)
 	return st;
 }
 EXPORT_SYMBOL(aic_mclk_state);
+
+static void aic_inv_start(void)
+{
+	aic_seq_open(AIC_TR_INV_START);
+	if (aic_seq.g != &aic_dr_order[0])
+		aic_dr_inv_start(&aic_dr_kcb, &aic_seq);
+	else
+		aic_hal_start_playback();
+	aic_seq_close();
+}
+
+static void aic_inv_stop(void)
+{
+	aic_seq_open(AIC_TR_INV_STOP);
+	if (aic_seq.g != &aic_dr_order[0])
+		aic_dr_inv_stop(&aic_dr_kcb, &aic_seq);
+	else
+		aic_stop_playback();
+	aic_seq_close();
+}
 #else
 static int playback_start(struct aic_stream *s)
 {
@@ -1841,17 +2114,21 @@ static int aic_send_invalid_data(struct aic_stream *s)
 	mutex_lock(&aic_dev.mutex);
 #ifdef AIC_CODEC_OPS
 	aic_invalid = 1;
-#endif
+	aic_inv_start();
+#else
 	aic_hal_start_playback();
+#endif
 	mutex_unlock(&aic_dev.mutex);
 	aic_dma_invalid_data_cyclic(&s->dma, DMA_MEM_TO_DEV, mem, s->period_frames);
 	mutex_unlock(&s->mutex);
 	usleep_range(aic_send_invalid_data_time_ms * 1000, aic_send_invalid_data_time_ms * 1000);
 	mutex_lock(&s->mutex);
 	aic_dma_terminate(s);
-	aic_stop_playback();
 #ifdef AIC_CODEC_OPS
+	aic_inv_stop();
 	aic_invalid = 0;
+#else
+	aic_stop_playback();
 #endif
 	mutex_unlock(&s->mutex);
 	m_dma_free_coherent(mem, s->period_frames);
@@ -2081,6 +2358,7 @@ static int aic_probe(struct platform_device *pdev)
 	if (aic_select_clk == 2)
 		aic_dai.symmetric_rates = 1;
 #ifdef AIC_CODEC_OPS
+	aic_tr_ring.shut = false;
 	aic_silence = m_dma_alloc_coherent(AIC_SILENCE_BYTES);
 	if (aic_silence) {
 		memset(aic_silence, 0, AIC_SILENCE_BYTES);
@@ -2122,10 +2400,14 @@ static int aic_remove(struct platform_device *pdev)
 
 #ifdef AIC_CODEC_OPS
 	aic_linger_end();
+	aic_tr_shut();
 #endif
 	destroy_workqueue(aic_dev.wq);
 	hrtimer_cancel(&aic_dev.playback.timer);
 	cancel_work_sync(&aic_dev.playback.readout_work);
+#ifdef AIC_CODEC_OPS
+	cancel_work_sync(&aic_tr_work);
+#endif
 	snd_soc_unregister_platform(&pdev->dev);
 	snd_soc_unregister_component(&pdev->dev);
 	m_gpio_free(PIN_RX_DATA);

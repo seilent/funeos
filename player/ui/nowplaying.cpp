@@ -1068,9 +1068,29 @@ void NowPlaying::paint_backdrop(Canvas& c, const Backdrop& b, Rect r)
         for (int y = 0; y < kPortraitH; y++)
             shade[y] = kShade.a[y] + (((256 - kShade.a[y]) * k + 128) >> 8);
         backdrop_layer(c, *bd_->x888, clip, shade);
+        log_form("shade");
         return;
     }
-    backdrop_mix(c, {clip}, backdrop_program(b));
+    BackdropProgram p = backdrop_program(b);
+    int n = 0;
+    bool base = p.copy.px != nullptr;
+    for (int j = 0; j < 2; j++) {
+        n += p.src[j].px && p.a[j] > 0 && p.a[j] < 256;
+        base = base || (p.src[j].px && p.a[j] >= 256);
+    }
+    static const char* const kForms[3][2][2] = {{{"fill", "fill dim"}, {"copy", "copy dim"}},
+                                                {{"fade", "fade dim"}, {"cross", "cross dim"}},
+                                                {{"hand+next", "hand+next dim"}, {"cross+next", "cross+next dim"}}};
+    log_form(kForms[n][base][p.k > 0]);
+    backdrop_mix(c, {clip}, p);
+}
+
+void NowPlaying::log_form(const char* form)
+{
+    if (form == bd_form_)
+        return;
+    bd_form_ = form;
+    log_info("funeos: np backdrop %s\n", form);
 }
 
 void NowPlaying::shade(Canvas& c, const fd::Backdrop& b, Rect clip) { backdrop_layer(c, b, clip); }

@@ -686,6 +686,7 @@ private:
     Backdrop backdrop(int64_t now) const;
     bool backdrop_stale(int64_t now) const;
     void paint_backdrop(Canvas& c, const Backdrop& b, Rect r);
+    void log_form(const char* form);
     BackdropProgram backdrop_program(const Backdrop& b) const;
 
     Fonts& fonts_;
@@ -786,6 +787,7 @@ private:
     bool handed_blur_ = false, next_out_ = false;
     int64_t handed_from_ = -1, handed_out_ = -1;
     Backdrop bd_drawn_;
+    const char* bd_form_ = nullptr;
     int64_t bd_fade_at_ = -1;
     bool bd_deferred_ = false, land_next_ = false, bd_seen_ = true;
     Tween dim_;

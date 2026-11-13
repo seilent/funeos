@@ -21,7 +21,8 @@ int usage()
     fprintf(stderr, "usage: funeos-fatck [--claim PATH] [--out FILE] [--progress FILE]\n"
                     "       funeos-fatck --repair --vol SERIAL:TOTAL [--start SECTOR] --log FILE --pend FILE\n"
                     "                    --side DIR [--claim PATH] [--out FILE] [--progress FILE]\n"
-                    "       funeos-fatck --probe PATH --record FILE [--pend FILE]\n");
+                    "       funeos-fatck --probe PATH --record FILE [--pend FILE]\n"
+                    "       funeos-fatck --key PATH\n");
     return 64;
 }
 
@@ -101,6 +102,25 @@ int probe(const std::string& path, const std::string& record, const std::string&
     return fd::fat_probe(v, std::string(text.begin(), text.end()), p);
 }
 
+int key(const std::string& path)
+{
+    int f = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (f < 0)
+        return fd::kFatIo;
+    uint64_t size = 0;
+    int rc = size_of(f, &size, false);
+    fd::FatVolume v;
+    if (!rc) {
+        fd::FatFdReader r(f);
+        rc = fd::fat_volume(r, size, &v);
+    }
+    close(f);
+    if (rc != fd::kFatClean)
+        return rc;
+    printf("%s\n", fd::fat_vol(v.serial, v.total).c_str());
+    return 0;
+}
+
 bool read_only(int f)
 {
     int ro = 0;
@@ -169,7 +189,7 @@ bool read_only(int f)
 
 int main(int argc, char** argv)
 {
-    std::string claim, out, probe_path, record, vol, start, pend, log, side, progress;
+    std::string claim, out, probe_path, record, vol, start, pend, log, side, progress, key_path;
     bool fix = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -200,8 +220,16 @@ int main(int argc, char** argv)
             side = v;
         else if (a == "--progress")
             progress = v;
+        else if (a == "--key")
+            key_path = v;
         else
             return usage();
+    }
+    if (!key_path.empty()) {
+        if (fix || !probe_path.empty() || !record.empty() || !claim.empty() || !out.empty() || !vol.empty() ||
+            !start.empty() || !pend.empty() || !log.empty() || !side.empty() || !progress.empty())
+            return usage();
+        return key(key_path);
     }
     if (!probe_path.empty()) {
         if (fix || record.empty() || !claim.empty() || !out.empty() || !vol.empty() || !log.empty() || !side.empty() ||

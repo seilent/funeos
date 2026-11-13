@@ -100,7 +100,7 @@ EOF
 player() {
     local o=$1/$2 seq=$3 f
     mkdir -p "$o/mips" "$o/fonts" "$o/ca"
-    for f in funeos funeos-fbmsg funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt; do
+    for f in funeos funeos-fbmsg funeos-rescue funeos-fatck funeos-syncfs funeos-fwsig funeos-wdt; do
         echo "$f" > "$o/mips/$f"
     done
     for f in selawkl.ttf selawk.ttf selawkb.ttf selawksl.ttf OFL.txt NotoSansArabic-Regular.ttf NotoSansHebrew-Regular.ttf \

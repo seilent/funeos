@@ -1,0 +1,19 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+b=$r/usr/bin/funeos-rescue
+
+case "$1" in
+    start)
+        rm -f "$r/tmp/funeos-rescue.key" "$r/tmp/funeos-rescue.done"
+        if [ ! -x "$b" ]; then
+            true
+        elif [ -e "$r/etc/funeos/rescue.logo" ]; then
+            ( setsid "$b" --held --logo < /dev/null > /dev/null 2>&1 & )
+        else
+            ( setsid "$b" --held < /dev/null > /dev/null 2>&1 & )
+        fi
+        ;;
+esac
+
+exit 0

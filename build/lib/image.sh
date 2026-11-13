@@ -225,6 +225,14 @@ player_files() {
     install -m 664 "$o/seq" "$g/etc/funeos/seq"
     testkey_mark "$o" > "$g/etc/funeos/testkey"
     chmod 644 "$g/etc/funeos/testkey"
+    case $(conf rescue_form) in
+        '' | power) ;;
+        logo)
+            : > "$g/etc/funeos/rescue.logo"
+            chmod 644 "$g/etc/funeos/rescue.logo"
+            ;;
+        *) die "rescue_form in $recipe is not power or logo" ;;
+    esac
     install -m 664 "$o/datatable" "$g/etc/funeos/datatable"
     md5sum < "$o/$arch/funeos" | cut -c1-32 > "$g/etc/funeos/build"
     chmod 664 "$g/etc/funeos/build"
@@ -533,6 +541,20 @@ cmd_verify() {
         die "usr/bin/bootmode.sh is not the build/x1600/rootfs one"
     sudo -n cmp -s "$t/rn/etc/init.d/S11jpeg_display_shell" "$repo/build/x1600/rootfs/etc/init.d/S11jpeg_display_shell" ||
         die "etc/init.d/S11jpeg_display_shell is not the build/x1600/rootfs one"
+    if [[ " ${tools[*]} " == *" funeos-rescue "* ]]; then
+        sudo -n cmp -s "$t/rn/usr/bin/funeos-rescue" "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/$arch/funeos-rescue" ||
+            die "usr/bin/funeos-rescue is not the player build's"
+        sudo -n cmp -s "$t/rn/etc/init.d/S12z_funeos_rescue" "$repo/build/x1600/rootfs/etc/init.d/S12z_funeos_rescue" ||
+            die "etc/init.d/S12z_funeos_rescue is not the build/x1600/rootfs one"
+        sudo -n cmp -s "$t/rn/usr/libexec/funeos-datafw" "$repo/build/rootfs/usr/libexec/funeos-datafw" ||
+            die "usr/libexec/funeos-datafw is not the build/rootfs one"
+        if [[ $(conf rescue_form) == logo ]]; then
+            sudo -n test -f "$t/rn/etc/funeos/rescue.logo" || die "rescue_form logo with no etc/funeos/rescue.logo"
+        else
+            ! sudo -n test -e "$t/rn/etc/funeos/rescue.logo" || die "etc/funeos/rescue.logo with no rescue_form logo"
+        fi
+        echo "fw-$b: funeos-rescue, S12z and funeos-datafw from the build, rescue key form $([[ $(conf rescue_form) == logo ]] && echo logo || echo power)"
+    fi
     for p in etc/logo1.jpeg etc/logo2.jpeg; do
         ! sudo -n test -e "$t/rn/$p" || die "$p in the image"
     done

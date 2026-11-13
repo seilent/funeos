@@ -18,6 +18,9 @@ term=0
 child=
 mnt=
 tw=
+pm=
+pm2=
+pp=
 kb= kid= ktwin= kmd5= kbuild= kx= kline=
 
 say() {
@@ -38,6 +41,7 @@ usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-c CARD] unmark [stale]
        funeos-cardfw flashed TWIN MD5 BUILD
        funeos-cardfw [-c CARD] [-w SECS] backup | logs
+       funeos-cardfw [-c CARD] [-w SECS] resolve BOARD | probe BOARD PATH | flash BOARD PATH MD5 BUILD
        funeos-cardfw unit [light] | tar [TABLE] | boot Recovery|Normal | kboot clear | dock on NAME | dock off
        funeos-cardfw usbdebug pin
 EOF
@@ -515,6 +519,7 @@ cmd_restore() {
     if [ "$x" = "$kmd5" ]; then
         rm -f "${mk:?}" "${said:?}"
         sync
+        pick_clean
         return 0
     fi
     while [ -n "$(players)" ] && grep -q '"status":"playing"' "$d/state.json" 2> /dev/null; do
@@ -531,6 +536,185 @@ cmd_restore() {
     fi
     rm -f "${mk:?}" "${said:?}"
     sync
+    pick_clean
+}
+
+picked() {
+    echo "$c/.funeos/rescue/picked.$1"
+}
+
+pick_clean() {
+    local f n x
+    f=$(picked "$kb")
+    [ -f "$f" ] && [ ! -L "$f" ] || return 0
+    lock || return 0
+    read -r n x 2> /dev/null < "$f"
+    if twin_ok "$kb" "$n" && [ "$n" != "$ktwin" ] && [ -f "$c/$n" ] && [ ! -L "$c/$n" ]; then
+        rm -f "${c:?}/$n" && say "picked twin $n removed"
+    fi
+    rm -f "${f:?}"
+    sync
+}
+
+card_rel() {
+    local p=$1
+    case $p in
+        "$c"/*) p=${p#"$c"/} ;;
+        /*) return 1 ;;
+    esac
+    case /$p/ in */../* | */./* | *//*) return 1 ;; esac
+    case $p in '' | *'
+'*) return 1 ;; esac
+    echo "$p"
+}
+
+resolve() {
+    local b=$1 f n x tw p pk bad=0
+    pk=$(picked "$b")
+    for f in "$c/$b".upt.*.bak.sig.push; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        rm -f "${f:?}" && say "${f##*/} removed"
+    done
+    for f in "$c/$b".upt.*.bak.push; do
+        [ -e "$f" ] || [ -L "$f" ] || continue
+        n=${f##*/}
+        n=${n%.push}
+        if [ -L "$f" ] || [ ! -f "$f" ] || ! twin_ok "$b" "$n"; then
+            say "${f##*/} not resolved"
+            bad=1
+            continue
+        fi
+        tw= p=
+        [ -f "$pk" ] && [ ! -L "$pk" ] && read -r tw p 2> /dev/null < "$pk"
+        if [ "$tw" = "$n" ] && p=$(card_rel "$p") && [ ! -e "$c/$p" ] && [ ! -L "$c/$p" ] &&
+            [ -d "$(dirname "$c/$p")" ]; then
+            if mv "$f" "$c/$p" && sync; then
+                rm -f "${pk:?}"
+                sync
+                say "${f##*/} back to $p"
+            else
+                say "${f##*/} not moved back to $p"
+                bad=1
+            fi
+            continue
+        fi
+        x=$(md5of "$f") || { say "${f##*/} unreadable"; bad=1; continue; }
+        cmd_twin "$b" "$n" "$x" || bad=1
+    done
+    [ $bad = 0 ]
+}
+
+cmd_resolve() {
+    local b=${1:-}
+    [ $# = 1 ] && board_ok "$b" || usage
+    writable || return 1
+    resolve "$b" || return 1
+    say "resolved"
+}
+
+unprobe() {
+    if [ -n "$pm2" ]; then
+        "$r/bin/umount" -d "$pm2" 2> /dev/null
+        rmdir "$pm2" 2> /dev/null
+        pm2=
+    fi
+    if [ -n "$pm" ]; then
+        "$r/bin/umount" -d "$pm" 2> /dev/null
+        rmdir "$pm" 2> /dev/null
+        pm=
+    fi
+    [ -z "$pp" ] || rm -f "${pp:?}"
+    pp=
+}
+
+cmd_probe() {
+    local b=${1:-} rel f m size ch rk=0 need free bd= bl= sq= cf=no
+    [ $# = 2 ] && board_ok "$b" || usage
+    rel=$(card_rel "$2") || { say "image path $2 refused"; return 1; }
+    f=$c/$rel
+    [ -f "$f" ] && [ ! -L "$f" ] || { say "no image $rel"; return 1; }
+    writable || return 1
+    "$r/usr/bin/funeos-fwsig" "$f" "$f.sig" 0 || { say "$rel is not a signed $b image"; return 1; }
+    cmd_check "$b" || { say "K on the card does not check, no image is flashed"; return 1; }
+    rec_read "$c/$b.upt.k" "$b" 5 || { say "no K record for $b"; return 1; }
+    m=$(md5of "$f") || { say "$rel unreadable"; return 1; }
+    [ "$m" != "$kmd5" ] || { say "$rel is K"; return 1; }
+    size=$(wc -c < "$f")
+    sh "$r/usr/libexec/funeos-datafw" battery || { say "battery low, no image is flashed"; return 1; }
+    pm=$r/tmp/cardfw.iso.$$
+    mkdir "$pm" || { pm=; say "no mount dir"; return 1; }
+    "$r/bin/mount" -t iso9660 -o loop,ro "$f" "$pm" || { say "$rel does not mount"; return 1; }
+    set --
+    for ch in "$pm"/ota_v0/rootfs.squashfs.[0-9][0-9][0-9][0-9].*; do
+        [ -f "$ch" ] || continue
+        set -- "$@" "$ch"
+        rk=$((rk + $(wc -c < "$ch") / 1024 + 1))
+    done
+    [ $# -gt 0 ] || { say "$rel holds no rootfs"; return 1; }
+    need=$((size / 512 + 65536 + rk))
+    free=$(df -k "$c" 2> /dev/null | awk 'NR == 2 {print $4}')
+    case $free in '' | *[!0-9]*) say "card free space not read"; return 1 ;; esac
+    if [ "$free" -lt "$need" ]; then
+        say "card free $free KB, the flash needs $need KB"
+        return 1
+    fi
+    mkdir -p "$c/.funeos/rescue" || { say "no .funeos/rescue on the card"; return 1; }
+    pp=$c/.funeos/rescue/$b.upt.rootfs.part.$$
+    cat "$@" > "$pp" || { say "rootfs not read"; return 1; }
+    pm2=$r/tmp/cardfw.rootfs.$$
+    mkdir "$pm2" || { pm2=; say "no mount dir"; return 1; }
+    "$r/bin/mount" -t squashfs -o loop,ro "$pp" "$pm2" || { say "the rootfs in $rel does not mount"; return 1; }
+    read -r bd 2> /dev/null < "$pm2/etc/funeos/board"
+    read -r bl 2> /dev/null < "$pm2/etc/funeos/build"
+    read -r sq 2> /dev/null < "$pm2/etc/funeos/seq"
+    [ -f "$pm2/usr/libexec/funeos-cardfw" ] && cf=yes
+    unprobe
+    [ "$bd" = "$b" ] || { say "$rel holds a ${bd:-unknown} rootfs"; return 1; }
+    hex32 "$bl" || { say "$rel names no build"; return 1; }
+    say "md5 $m"
+    say "build $bl"
+    say "seq ${sq:-none}"
+    say "cardfw $cf"
+}
+
+cmd_flash() {
+    local b=${1:-} m=${3:-} x=${4:-} rel f n st tw pk got
+    [ $# = 4 ] && board_ok "$b" && hex32 "$m" && hex32 "$x" || usage
+    rel=$(card_rel "$2") || { say "image path $2 refused"; return 1; }
+    f=$c/$rel
+    writable || return 1
+    resolve "$b" || return 1
+    [ -f "$f" ] && [ ! -L "$f" ] || { say "no image $rel"; return 1; }
+    rec_read "$c/$b.upt.k" "$b" 5 || { say "no K record for $b"; return 1; }
+    [ "$m" != "$kmd5" ] || { say "$rel is K"; return 1; }
+    got=$(md5of "$f")
+    [ "$got" = "$m" ] || { say "$rel md5 ${got:-unreadable}, the probe read $m"; return 1; }
+    n=${rel##*/}
+    case $n in *.[uU][pP][tT]) n=${n%????} ;; esac
+    st=$(printf '%s' "$n" | tr -cd 'A-Za-z0-9._+-')
+    [ -n "$st" ] || st=image
+    tw=$b.upt.$st-$(echo "$m" | cut -c1-8).bak
+    twin_ok "$b" "$tw" || { say "twin name $tw refused"; return 1; }
+    if [ -e "$c/$tw" ] || [ -L "$c/$tw" ]; then
+        got=$(md5of "$c/$tw")
+        [ "$got" = "$m" ] || { say "$tw exists with md5 ${got:-unreadable}, not replaced"; return 1; }
+    fi
+    pk=$(picked "$b")
+    if ! mkdir -p "$c/.funeos/rescue" || ! printf '%s %s\n' "$tw" "$rel" > "$pk.part.$$" || ! sync ||
+        ! mv -f "$pk.part.$$" "$pk"; then
+        rm -f "${pk:?}.part.$$"
+        say "pick record not written"
+        return 1
+    fi
+    sync
+    mv "$f" "$c/$tw.push" && sync || { say "$rel not moved to $tw.push"; return 1; }
+    rm -f "${f:?}.sig"
+    sync
+    cmd_twin "$b" "$tw" "$m" || return 1
+    cmd_mark "$b" "$x" || return 1
+    cmd_place "$b" X "$tw" "$m" || return 1
+    cmd_boot Recovery || return 1
+    say "$b.upt is $tw, stock recovery flashes it at the next boot"
 }
 
 mtd5() {
@@ -673,6 +857,7 @@ unpark() {
 }
 
 on_exit() {
+    unprobe
     [ -z "$mnt" ] || unpark
     unlock
 }
@@ -995,7 +1180,7 @@ case $v in
     kept) cmd_kept "$@"; exit $? ;;
     unit) cmd_unit "$@"; exit 0 ;;
     tar) cmd_tar "$@"; exit $? ;;
-    check | twin | place | mark | unmark | flashed | stopped | boot | kboot | dock | usbdebug) ;;
+    check | twin | place | mark | unmark | flashed | stopped | boot | kboot | dock | usbdebug | resolve | probe | flash) ;;
     backup | logs)
         trap on_exit EXIT
         trap 'term=1' HUP INT TERM
@@ -1022,6 +1207,9 @@ case $v in
     kboot) cmd_kboot "$@" || rc=$? ;;
     dock) cmd_dock "$@" || rc=$? ;;
     usbdebug) cmd_usbdebug "$@" || rc=$? ;;
+    resolve) cmd_resolve "$@" || rc=$? ;;
+    probe) cmd_probe "$@" || rc=$? ;;
+    flash) cmd_flash "$@" || rc=$? ;;
 esac
 on_exit
 echo "cardfw: end $v rc $rc"

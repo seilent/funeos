@@ -9917,6 +9917,8 @@ int main(int argc, char** argv)
     svc_app = &app;
 #endif
     app.set_marks(&marks);
+    if constexpr (board::kRescue)
+        app.set_rescue(access("/usr/bin/funeos-rescue", X_OK) == 0);
     Favorites favs;
     favs.attach(&persist, dirs.root, dirs.data);
     if (sys)
@@ -11348,6 +11350,11 @@ int main(int argc, char** argv)
             mk.restart();
             running = false;
             restarted = true;
+        }
+        if (running && !powered_off && !app.power_shown() && app.rescue_wanted()) {
+            if (!write_atomic(dirs.run + "/funeos.rescue", "", 0))
+                fprintf(stderr, "funeos: %s/funeos.rescue not written\n", dirs.run.c_str());
+            running = false;
         }
 #ifdef FD_BOARD_A105
         if (running && !powered_off && restore_req) {

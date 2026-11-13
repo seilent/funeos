@@ -31,6 +31,7 @@ usage() {
     cat >&2 << EOF
 usage: funeos-datafw journal [mark]
        funeos-datafw backup DIR | logs DIR | restore TAR | takeold | reset device|user | factory | battery
+       funeos-datafw usbdebug on
 EOF
     exit 1
 }
@@ -800,6 +801,29 @@ cmd_reset() {
     say "$what settings reset"
 }
 
+usb_word() {
+    sed -n 's/^[[:space:]]*usbDebug[[:space:]]*=[[:space:]]*//p' "$1" 2> /dev/null | tail -n 1 | tr -d '\r' |
+        sed 's/[[:space:]]*$//'
+}
+
+cmd_usbdebug() {
+    local f=$d/settings.ini
+    [ $# = 1 ] && [ "$1" = on ] || usage
+    begin
+    [ $? != 1 ] || return 1
+    real "$d" || { say "no data dir"; return 1; }
+    if [ -f "$f" ]; then
+        ( umask 077 && awk '!/^[[:space:]]*usbDebug[[:space:]]*=/' "$f" > "$f.tmp" ) ||
+            { rm -f "$f.tmp"; say "settings.ini not read"; return 1; }
+    else
+        ( umask 077 && true > "$f.tmp" ) || { say "settings.ini not written"; return 1; }
+    fi
+    echo usbDebug=on >> "$f.tmp" && chmod 600 "$f.tmp" || { rm -f "$f.tmp"; say "settings.ini not written"; return 1; }
+    [ "$(usb_word "$f.tmp")" = on ] || { rm -f "$f.tmp"; say "usbDebug does not read back on"; return 1; }
+    sync && mv -f "$f.tmp" "$f" && sync || { rm -f "$f.tmp"; say "settings.ini not written"; return 1; }
+    say "usbDebug on, adb at the next start"
+}
+
 on_exit() {
     local rc=$?
     trap - EXIT
@@ -831,7 +855,7 @@ case $v in
         journal
         exit $?
         ;;
-    backup | logs | restore | takeold | reset | factory) ;;
+    backup | logs | restore | takeold | reset | factory | usbdebug) ;;
     *) usage ;;
 esac
 trap on_exit EXIT
@@ -843,4 +867,5 @@ case $v in
     takeold) cmd_takeold "$@" ;;
     reset) cmd_reset "$@" ;;
     factory) cmd_factory "$@" ;;
+    usbdebug) cmd_usbdebug "$@" ;;
 esac

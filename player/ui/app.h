@@ -1670,6 +1670,8 @@ public:
     bool power_update() const { return po_update_; }
     void render_power(Canvas& c);
     bool restart_wanted() const { return restart_; }
+    bool rescue_wanted() const { return rescue_; }
+    void set_rescue(bool on) { rescue_ok_ = on; }
     void set_idle_hold(bool on) { idle_hold_ = on; }
     int64_t idle_start() const { return std::max(idle_from_, last_input_); }
     int64_t screen_off_from() const { return std::max(last_input_, unplug_at_); }
@@ -4428,7 +4430,7 @@ private:
     bool newest_jack_ = false, pick_up_ = false, pick_gone_ = false;
     bool jack_detect_ = board::kJackKind != board::JackKind::None;
     std::string pick_path_;
-    bool restart_ = false;
+    bool restart_ = false, rescue_ = false, rescue_ok_ = false;
     std::function<int64_t()> wall_;
     std::function<bool(int64_t)> set_clock_;
     std::function<int32_t(int64_t)> zone_of_;

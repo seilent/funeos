@@ -8354,6 +8354,8 @@ void App::open_power(int64_t now)
         items.erase(items.begin() + 1);
     if (sys_ && sys_->usb_offered())
         items.push_back("usb storage");
+    if (board::kRescue && rescue_ok_ && !(sys_ && (sys_->exported() || sys_->formatting())))
+        items.push_back("recovery");
 #ifdef FD_BOARD_A105
     if (boot_target_ && !(sys_ && (sys_->exported() || sys_->formatting())))
         items.push_back("reboot");
@@ -8743,6 +8745,9 @@ void App::dialog_accept(int64_t now)
         }
     } else if (item == "power off") {
         power_off_item(now);
+    } else if (item == "recovery" && dialog_ == DialogKind::Power && board::kRescue) {
+        kbd_.close();
+        rescue_ = true;
 #ifdef FD_BOARD_A105
     } else if (item == "reboot" && dialog_ == DialogKind::Power) {
         open_reboot_sheet(now);

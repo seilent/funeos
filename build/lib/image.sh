@@ -546,7 +546,7 @@ cmd_verify() {
 }
 
 cmd_info() {
-    local img=${1:-} want=${2:-} m ib bld bin seq ver sums n tag
+    local img=${1:-} want=${2:-} m ib bld bin seq ver sums n tag tk
     [[ -f $img ]] || die "info: no image ${img:-given}"
     [[ -f $u/iso/ota_config.in && -f $u/iso/ota_v0/ota_update.in ]] || die "info: no stock iso in $u/iso, run build/$b/fw.sh unpack"
     it=$(mktemp -d "${TMPDIR:-$work}/fwinfo.XXXXXX")
@@ -573,6 +573,8 @@ cmd_info() {
     ib=$(cat "$it/rn/etc/funeos/board")
     bld=$(cat "$it/rn/etc/funeos/build")
     seq=$(cat "$it/rn/etc/funeos/seq")
+    unsquashfs -q -d "$it/rk" "$it/rootfs.squashfs" etc/funeos/testkey > /dev/null 2>&1 || true
+    tk=$(cat "$it/rk/etc/funeos/testkey" 2> /dev/null) || tk=none
     bin=$(md5sum < "$it/rn/usr/bin/funeos" | cut -c1-32)
     [[ $ib == "$b" ]] || die "info: $img is for board '$ib', not $b"
     [[ $bld == "$bin" ]] || die "info: $img etc/funeos/build $bld is not the md5 $bin of usr/bin/funeos"
@@ -591,6 +593,7 @@ cmd_info() {
     echo "board $ib"
     echo "build $bld"
     echo "seq $seq"
+    echo "testkey ${tk:-none}"
     echo "version ${ver:-unknown}"
     echo "tag $tag"
     echo "md5 $m"

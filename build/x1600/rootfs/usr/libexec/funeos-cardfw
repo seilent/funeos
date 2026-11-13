@@ -35,6 +35,7 @@ usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-c CARD] unmark [stale]
        funeos-cardfw flashed TWIN MD5 BUILD
        funeos-cardfw unit [light] | tar | boot Recovery|Normal | kboot clear | dock on NAME | dock off
+       funeos-cardfw usbdebug pin
 EOF
     exit 2
 }
@@ -732,6 +733,62 @@ lastlog() {
         }'
 }
 
+usb_word() { sed -n 's/^usbDebug=//p' "$1" 2> /dev/null | tail -n 1 | tr -d '\r '; }
+
+vol0() {
+    [ -f "$d/state.json" ] || return 0
+    sed 's/"volume":[0-9]*/"volume":0/' "$d/state.json" > "$d/state.json.tmp" && mv -f "$d/state.json.tmp" "$d/state.json"
+}
+
+cmd_usbdebug() {
+    local f=$d/settings.ini p=$d/dev/usbdebug.pin b=$d/settings.ini.pin w had=0
+    [ $# = 1 ] && [ "$1" = pin ] || usage
+    rm -f "$p" "$b"
+    "$r/usr/bin/funeos.sh" stop < /dev/null > /dev/null 2>&1
+    [ -z "$(players)" ] || { say "funeos still runs after the stop"; return 1; }
+    if [ -f "$f" ]; then
+        if ! cp -p "$f" "$b"; then
+            vol0
+            sync
+            "$r/usr/bin/funeos.sh" restart < /dev/null > /dev/null 2>&1
+            say "settings.ini not backed up, funeos restarted"
+            return 1
+        fi
+        had=1
+    fi
+    w=$(usb_word "$f")
+    if [ "$w" != on ] && [ "$w" != off ]; then
+        if [ $had = 1 ]; then
+            cat "$f" > "$f.tmp" && echo >> "$f.tmp"
+        else
+            true > "$f.tmp"
+        fi 2> /dev/null && echo usbDebug=on 2> /dev/null >> "$f.tmp" && mv -f "$f.tmp" "$f" && sync
+        rm -f "$f.tmp" 2> /dev/null
+    fi
+    w=$(usb_word "$f")
+    case $w in on | off) ;; *) w=none ;; esac
+    mkdir -p "$d/dev"
+    echo "$w" > "$p.tmp" && mv -f "$p.tmp" "$p"
+    if [ "$w" = on ]; then
+        rm -f "$b"
+        vol0
+        sync
+        say "usbDebug on, funeos stopped"
+        return 0
+    fi
+    if [ $had = 1 ]; then
+        mv -f "$b" "$f"
+    else
+        rm -f "$f"
+    fi
+    sync
+    vol0
+    sync
+    "$r/usr/bin/funeos.sh" restart < /dev/null > /dev/null 2>&1
+    say "usbDebug $w, settings.ini as it was, funeos restarted"
+    return 1
+}
+
 cmd_tar() {
     local s m x
     [ $# = 0 ] || usage
@@ -824,6 +881,12 @@ cmd_unit() {
     x=$(grep -o '"status":"[a-z]*"' "$d/state.json" 2> /dev/null | head -n 1)
     x=${x#*:\"}
     echo "status ${x%\"}"
+    x=$(usb_word "$d/settings.ini")
+    case $x in on | off) ;; *) x=none ;; esac
+    echo "usbdebug $x"
+    x=
+    read -r x 2> /dev/null < "$r/etc/funeos/testkey"
+    echo "testkey ${x:-none}"
     x=
     read -r x 2> /dev/null < "$u/kboot"
     echo "kboot ${x:-none}"
@@ -884,7 +947,7 @@ case $v in
     kept) cmd_kept "$@"; exit $? ;;
     unit) cmd_unit "$@"; exit 0 ;;
     tar) cmd_tar "$@"; exit $? ;;
-    check | twin | place | mark | unmark | flashed | stopped | boot | kboot | dock) ;;
+    check | twin | place | mark | unmark | flashed | stopped | boot | kboot | dock | usbdebug) ;;
     *) usage ;;
 esac
 trap on_exit EXIT
@@ -901,6 +964,7 @@ case $v in
     boot) cmd_boot "$@" || rc=$? ;;
     kboot) cmd_kboot "$@" || rc=$? ;;
     dock) cmd_dock "$@" || rc=$? ;;
+    usbdebug) cmd_usbdebug "$@" || rc=$? ;;
 esac
 on_exit
 echo "cardfw: end $v rc $rc"

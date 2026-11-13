@@ -28,7 +28,7 @@ src=$repo/build/x1600/rootfs/usr/libexec/funeos-cardfw
 R='${FUNEOS_ROOT:-}'
 card=/usr/data/mnt/sd_0
 lock=/tmp/funeos-devlock
-board= ser= where= H= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= k_line= opt= x_left= parked=
+board= ser= where= H= pushed= locked=0 docked=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= k_line= opt= x_left= parked=
 
 usage() {
     cat >&2 << EOF
@@ -113,6 +113,8 @@ find_unit() {
         [[ $board != r1 || -z ${n#* } || $n != *" usb:"* ]] || ser=${n##* }
         return 0
     done
+    local h
+    h=$(board_noadb "$board") && die "$h"
     die "no $board unit on this host's adb${bh[*]:+ or the build host adb}"
 }
 
@@ -239,6 +241,7 @@ info() {
     x_md5=$(awk '$1 == "md5" {print $2}' <<< "$out")
     x_build=$(awk '$1 == "build" {print $2}' <<< "$out")
     x_size=$(awk '$1 == "size" {print $2}' <<< "$out")
+    x_testkey=$(awk '$1 == "testkey" {print $2}' <<< "$out")
     [[ $x_md5 =~ ^[0-9a-f]{32}$ && $x_build =~ ^[0-9a-f]{32}$ && $x_size =~ ^[0-9]+$ ]] || die "fw.sh info $1: $out"
     x_twin=$board.upt.$2-${x_md5:0:8}.bak
     [[ $x_twin =~ ^$board\.upt\.[A-Za-z0-9._+-]+\.bak$ ]] || die "twin name $x_twin"
@@ -435,6 +438,7 @@ plan_checks() {
     local bad=0 x out
     say "battery $(fact battery) %, usb power $(fact usbpower), uptime $(fact uptime) s"
     say "running $(fact version), build $(fact build), /usr/bin/funeos $(fact bin), seq $(fact seq)"
+    say "usb debugging $(fact usbdebug), image marker $(fact testkey)"
     [[ $(fact volume) == 0 ]] || { say "state.json volume '$(fact volume)', want 0"; bad=1; }
     [[ $(fact status) != playing ]] || { say "the player is playing"; bad=1; }
     x=$(fact kboot)
@@ -596,6 +600,20 @@ map_image() {
     S "[ ! -x $tree/player/dev/mapkeep.sh ] || $tree/player/dev/mapkeep.sh --promote image $1" | sed 's/^/  /' || true
 }
 
+usbdebug_pin() {
+    local w t0
+    say "$x_build is not a test image (marker ${x_testkey:-none}): usbDebug=on pinned before the reboot"
+    job usbdebug pin || true
+    t0=$SECONDS
+    until up; do
+        ((SECONDS - t0 < back_s)) || revert "adb not back $back_s s after the usbDebug pin"
+        sleep "$poll"
+    done
+    w=$(D "cat $R/data/funeos/dev/usbdebug.pin 2> /dev/null; rm -f $R/data/funeos/dev/usbdebug.pin; true")
+    say "usbDebug pin ${w:-none}"
+    [[ $w == on ]] || revert "usbDebug pin ${w:-none}"
+}
+
 cmd_flash() {
     local img=$1 desc=$2 b0 t0
     info "$img" "$desc"
@@ -619,6 +637,7 @@ cmd_flash() {
     if [[ ${opt:-} == kboot=clear ]]; then
         D "sh $H kboot clear" | sed 's/^/  /'
     fi
+    [[ $x_testkey == 1 ]] || usbdebug_pin
     unit
     b0=$(fact bootid)
     boot_mode Recovery ota:kernel2 || revert "mtd5 not set to ota:kernel2"

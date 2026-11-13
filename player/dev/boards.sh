@@ -103,6 +103,21 @@ board_soccmd() {
     echo "for s in$c; do grep -q -F \"\$s\" /proc/cpuinfo /proc/cmdline && echo \"\$s\"; done; true"
 }
 
+board_noadb() {
+    local d i s k=${FUNEOS_USB_SYSFS:-/sys/bus/usb/devices}
+    for d in "$k"/*; do
+        s=$(cat "$d/serial" 2> /dev/null) || continue
+        [[ $s == fune_${1}_* ]] || continue
+        for i in "$d"/*:*; do
+            [[ $(cat "$i/bInterfaceClass" "$i/bInterfaceSubClass" "$i/bInterfaceProtocol" 2> /dev/null | tr '\n' ' ') != "ff 42 01 " ]] ||
+                continue 2
+        done
+        echo "no adb: turn on Settings > connect > usb debugging (the $1 at usb ${d##*/} shows no adb interface)"
+        return 0
+    done
+    return 1
+}
+
 board_find() {
     local want=$1 s=${2:-} who=${board_who:-${0##*/}} found=() id socs
     board_facts "$want" || return 1
@@ -121,6 +136,7 @@ board_find() {
                 while read -r id; do
                     board_ours "$id" && found+=("$id")
                 done < <(adb devices -l < /dev/null | awk '$2 == "device" {print $1}')
+                ((${#found[@]} > 0)) || ! board_noadb "$want" >&2 || return 1
                 ((${#found[@]} == 1)) ||
                     { echo "$who: want one ${board_serial//,/ or } device for the $want, found ${#found[@]}: ${found[*]}" >&2; return 1; }
                 s=${found[0]}
@@ -132,7 +148,8 @@ board_find() {
                 { echo "$who: want usb:PATH or a ${board_serial//,/ or } serial for the $want, got '$s'" >&2; return 1; }
             ;;
     esac
-    [[ $(adb -s "$s" get-state < /dev/null 2> /dev/null) == device ]] || { echo "$who: no device $s" >&2; return 1; }
+    [[ $(adb -s "$s" get-state < /dev/null 2> /dev/null) == device ]] ||
+        { board_noadb "$want" >&2 || echo "$who: no device $s" >&2; return 1; }
     socs=$(adb -s "$s" shell "$boardsoc" < /dev/null | tr -d '\r')
     if [[ $board_soc == - ]]; then
         [[ -z $socs ]] || { echo "$who: $s is an ${socs%%$'\n'*} unit, not the $want" >&2; return 1; }

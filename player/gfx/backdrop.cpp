@@ -18,14 +18,23 @@ template <class T> struct Mix {
     int k = 0;
 };
 
-uint32_t pair_mix(uint32_t d, uint32_t s, uint32_t a)
-{
-    uint32_t ia = 256 - a;
-    uint32_t b = ((s & 0x001F001Fu) * a + (d & 0x001F001Fu) * ia + 0x00800080u) >> 8 & 0x001F001Fu;
-    uint32_t g = ((s >> 5 & 0x003F003Fu) * a + (d >> 5 & 0x003F003Fu) * ia + 0x00800080u) >> 8 & 0x003F003Fu;
-    uint32_t r = ((s >> 11 & 0x001F001Fu) * a + (d >> 11 & 0x001F001Fu) * ia + 0x00800080u) >> 8 & 0x001F001Fu;
-    return b | g << 5 | r << 11;
-}
+struct Lerp565 {
+    uint32_t a, kb, kg;
+
+    explicit Lerp565(int v)
+        : a((uint32_t)v), kb((31u * (256u - a) + 128u) * 0x10001u), kg((63u * (256u - a) + 128u) * 0x10001u)
+    {
+    }
+    uint32_t pair(uint32_t d, uint32_t s) const
+    {
+        uint32_t xb = (d & 0x001F001Fu) ^ 0x001F001Fu, xg = (d >> 5 & 0x003F003Fu) ^ 0x003F003Fu;
+        uint32_t xr = (d >> 11 & 0x001F001Fu) ^ 0x001F001Fu;
+        uint32_t b = (((s & 0x001F001Fu) + xb) * a + kb) >> 8 & 0x00FF00FFu;
+        uint32_t g = (((s >> 5 & 0x003F003Fu) + xg) * a + kg) >> 8 & 0x00FF00FFu;
+        uint32_t r = (((s >> 11 & 0x001F001Fu) + xr) * a + kb) >> 8 & 0x00FF00FFu;
+        return (b - xb) | (g - xg) << 5 | (r - xr) << 11;
+    }
+};
 
 template <bool C, int N, bool K>
 void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t* s1, const Mix<uint16_t>& in, int n)
@@ -44,6 +53,7 @@ void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t
         return;
     }
     Blend565 dim(m.dim, m.k);
+    Lerp565 lr0(m.a[0]), lr1(m.a[1]);
     auto one = [&](int i) {
         uint16_t v = m.fill;
         if constexpr (C)
@@ -82,11 +92,11 @@ void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t
         if constexpr (C)
             w = cw;
         if constexpr (C && N > 0)
-            w = pair_mix(w, w1, (uint32_t)m.a[0]);
+            w = lr0.pair(w, w1);
         if constexpr (!C && N > 0)
             w = under.pair(w1);
         if constexpr (N > 1)
-            w = pair_mix(w, w2, (uint32_t)m.a[1]);
+            w = lr1.pair(w, w2);
         if constexpr (K)
             w = dim.pair(w);
         return w;

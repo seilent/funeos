@@ -153,11 +153,11 @@ module_param(up_after_start, int, 0644);
 module_param(dop_cycle, int, 0644);
 module_param(asp_bits, int, 0644);
 #ifdef CS43131_DEV
-static int warm_trim;
+static int warm_trim = 1;
 module_param(warm_trim, int, 0644);
 #define cs43131_warm_trim() READ_ONCE(warm_trim)
 #else
-#define cs43131_warm_trim() 0
+#define cs43131_warm_trim() 1
 #endif
 
 static int opens;

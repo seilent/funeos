@@ -62,6 +62,7 @@ SECTIONS
         *libc.a:__errno_location.lo(.text .text.* .rodata .rodata.*)
         *libc.a:exit.lo(.text .text.* .rodata .rodata.*)
         *libc.a:fprintf.lo(.text .text.* .rodata .rodata.*)
+        *libc.a:fputs.lo(.text .text.* .rodata .rodata.*)
         *libc.a:free.lo(.text .text.* .rodata .rodata.*)
         *libc.a:frexp.lo(.text .text.* .rodata .rodata.*)
         *libc.a:frexpl.lo(.text .text.* .rodata .rodata.*)

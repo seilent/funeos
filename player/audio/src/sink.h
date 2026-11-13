@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <ctime>
 #include <functional>
 #include "format.h"
@@ -98,6 +99,41 @@ inline SinkRequest lpa_request(uint32_t rate, uint32_t block, uint32_t buffer_ms
     return SinkRequest{period, count, period, true};
 }
 
+struct StartCost {
+    enum Step { Stop, Prepare, Dsp, Write, Start, kSteps };
+    uint32_t rate = 0;
+    int64_t cpu[kSteps] = {-1, -1, -1, -1, -1}, wall[kSteps] = {-1, -1, -1, -1, -1};
+
+    static void now(int64_t& cpu_ns, int64_t& wall_ns)
+    {
+        timespec t;
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+        cpu_ns = int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        wall_ns = int64_t(t.tv_sec) * 1000000000 + t.tv_nsec;
+    }
+    void set(Step s, int64_t cpu0, int64_t wall0)
+    {
+        int64_t c, w;
+        now(c, w);
+        cpu[s] = c - cpu0;
+        wall[s] = w - wall0;
+    }
+    int line(char* b, size_t n) const
+    {
+        static const char* const kName[kSteps] = {"stop", "prepare", "dsp", "write", "start"};
+        int at = snprintf(b, n, "funeos: output start %u", rate);
+        for (int s = 0; s < kSteps && at >= 0 && size_t(at) < n; s++)
+            at += cpu[s] >= 0 && wall[s] >= 0
+                      ? snprintf(b + at, n - size_t(at), " %s %lld/%lld", kName[s], (long long)(cpu[s] / 1000),
+                                 (long long)(wall[s] / 1000))
+                      : snprintf(b + at, n - size_t(at), " %s -/-", kName[s]);
+        if (at >= 0 && size_t(at) < n)
+            at += snprintf(b + at, n - size_t(at), " us, may sleep: stop prepare write start\n");
+        return at;
+    }
+};
+
 class Sink {
 public:
     virtual ~Sink() {}
@@ -119,6 +155,7 @@ public:
     virtual int poll_fd() const { return -1; }
     virtual bool broken() const { return false; }
     virtual void bind_quit(const std::atomic<bool>*) {}
+    virtual void time_start(StartCost*) {}
     virtual void bind_recover(void (*)(void*), void*) {}
     virtual bool retune(const PcmFormat& in, SinkInfo& info)
     {

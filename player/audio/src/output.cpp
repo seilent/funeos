@@ -391,6 +391,19 @@ void Engine::output_loop()
     WaitStats wait_base[3];
     int64_t empty_ns = 0;
     int64_t drain_end = 0, reopen_from = 0;
+    StartCost cost;
+    struct CostOff {
+        Sink* s;
+        ~CostOff() { s->time_start(nullptr); }
+    } cost_off{sink_};
+    bool cost_on = false;
+    int64_t cost_cpu0 = 0, cost_wall0 = 0;
+    auto flush_sink = [&]() {
+        cost_on = debug_.load(std::memory_order_relaxed);
+        cost = StartCost{};
+        sink_->time_start(cost_on ? &cost : nullptr);
+        sink_->flush();
+    };
     bool blk_bypass = true;
     int32_t blk_tube = kTubeUntagged;
     uint32_t hist_head = 0;
@@ -910,7 +923,7 @@ void Engine::output_loop()
         bool had = start_wait_.on;
         if (had || start_wait_.held)
             start_wait_.retry(events_out_);
-        bool started = had && !start_wait_.on;
+        bool started = had && !start_wait_.on, posted = false;
         while (nb && hw >= bounds[0].pos) {
             playing = bounds[0];
             have_playing = true;
@@ -931,9 +944,22 @@ void Engine::output_loop()
             if (playing.track == kLiveTrack)
                 continue;
             if (start_wait_.started(events_out_, ev))
-                started = true;
+                started = posted = true;
             else
                 fprintf(stderr, "funeos: output: started %u waits, event queue full\n", playing.track);
+        }
+        if (posted && cost_on && cost.wall[StartCost::Dsp] >= 0) {
+            cost.rate = playing.fmt.rate;
+            cost.set(StartCost::Start, cost_cpu0, cost_wall0);
+            char line[256];
+            if (cost.line(line, sizeof line) > 0)
+                fprintf(stderr, "%s", line);
+            if (cost_mu_.try_lock()) {
+                last_cost_ = cost;
+                cost_mu_.unlock();
+            }
+            cost_on = false;
+            sink_->time_start(nullptr);
         }
         if (started)
             if (void (*fn)() = bound_fn_.load(std::memory_order_relaxed))
@@ -1255,6 +1281,9 @@ void Engine::output_loop()
     auto write_block = [&](uint32_t frames, bool bypass) {
         if (!frames)
             return;
+        bool cost_dsp = cost_on && cost.wall[StartCost::Dsp] < 0;
+        if (cost_dsp)
+            StartCost::now(cost_cpu0, cost_wall0);
         uint32_t ch = info.channels;
         uint32_t samples = frames * ch;
         int32_t* w = work_;
@@ -1306,6 +1335,8 @@ void Engine::output_loop()
             memset(outbuf_, 0, size_t(samples) * out_bytes(info.format));
         if (!fade_at && !lng)
             apply_volume();
+        if (cost_dsp)
+            cost.set(StartCost::Dsp, cost_cpu0, cost_wall0);
         frames = send(outbuf_, frames);
         if (uint32_t xr = sink_->xruns(); xr != rs_xr) {
             rs_xr = xr;
@@ -1802,7 +1833,7 @@ void Engine::output_loop()
         fill = 0;
         if (keep_open) {
             rs_begin(true);
-            sink_->flush();
+            flush_sink();
             rs_mark();
         } else {
             dac_shut();
@@ -2007,8 +2038,7 @@ void Engine::output_loop()
                 else
                     rs_stop();
                 fade_out();
-                sink_->flush();
-                rs_mark();
+                flush_sink();
             }
             if (open || have_resume)
                 forget_stream();
@@ -2049,7 +2079,7 @@ void Engine::output_loop()
                         if (dop)
                             fade_out();
                         rs_begin(true);
-                        sink_->flush();
+                        flush_sink();
                         rs_mark();
                         cut_history(uint32_t(written - pos));
                         written = hw;
@@ -2065,7 +2095,7 @@ void Engine::output_loop()
                     } else if (pos > hw) {
                         fade_out();
                         rs_begin(true);
-                        sink_->flush();
+                        flush_sink();
                         rs_mark();
                         for (uint32_t j = 0; j < i; j++)
                             bounds[j].pos = bounds[j].pos > written ? bounds[j].pos - written : 0;

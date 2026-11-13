@@ -22,6 +22,11 @@ public:
     int write(const void* data, uint32_t frames) override;
     bool position(uint32_t& delay, timespec& ts) override;
     void flush() override;
+    void time_start(StartCost* c) override
+    {
+        cost_ = c;
+        cost_write_ = c != nullptr;
+    }
     void drain() override;
     void close() override;
     uint32_t xruns() const override { return xruns_; }
@@ -80,6 +85,8 @@ private:
     uint64_t pcm_written_ = 0, bound_at_ = 0;
     uint32_t bound_in_ = 0;
     bool bound_ = false, exact_ = false, open_refused_ = false;
+    StartCost* cost_ = nullptr;
+    bool cost_write_ = false;
     uint32_t refused_[kStdRateCount] = {};
     uint32_t nrefused_ = 0;
     uint32_t xruns_ = 0;

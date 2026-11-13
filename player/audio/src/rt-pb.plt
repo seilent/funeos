@@ -10,6 +10,7 @@ eventfd_write
 exp
 floor
 fprintf
+fputs
 free
 frexp
 fwrite

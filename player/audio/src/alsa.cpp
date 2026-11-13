@@ -261,7 +261,15 @@ bool AlsaSink::prepare()
 bool AlsaSink::write_pcm(const void* data, uint32_t frames)
 {
     for (int attempt = 0; attempt < 3; attempt++) {
+        int64_t c0 = 0, w0 = 0;
+        bool timed = cost_ && cost_write_;
+        if (timed)
+            StartCost::now(c0, w0);
         int r = pcm_writei(pcm_, data, frames);
+        if (timed) {
+            cost_->set(StartCost::Write, c0, w0);
+            cost_write_ = false;
+        }
         if (r >= 0) {
             pcm_written_ += uint32_t(r);
             return true;
@@ -322,8 +330,17 @@ void AlsaSink::flush()
         return;
     stage_.reset();
     bound_ = false;
+    int64_t c0 = 0, w0 = 0, c1 = 0, w1 = 0;
+    if (cost_)
+        StartCost::now(c0, w0);
     pcm_stop(pcm_);
+    if (cost_) {
+        cost_->set(StartCost::Stop, c0, w0);
+        StartCost::now(c1, w1);
+    }
     pcm_prepare(pcm_);
+    if (cost_)
+        cost_->set(StartCost::Prepare, c1, w1);
     pcm_written_ = 0;
 }
 

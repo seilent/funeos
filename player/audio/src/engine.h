@@ -414,6 +414,12 @@ public:
     uint32_t out_pace_arms() const { return out_arms_.load(std::memory_order_relaxed); }
     bool start_pace() const { return start_on_.load(); }
     void hold_fill(int64_t until_ns);
+    bool start_cost(StartCost& c) const
+    {
+        std::lock_guard<std::mutex> g(cost_mu_);
+        c = last_cost_;
+        return c.rate != 0;
+    }
     StartStat start_stat() const
     {
         return StartStat{starts_.load(), start_hz_.load(), start_cost_.load(), start_unit_us_.load(), start_up_.load()};
@@ -612,6 +618,8 @@ private:
     SpscQueue<OutputCmd, 64> dec_out_;
     SpscQueue<EngineEvent, 256> events_out_;
     StartWait start_wait_;
+    mutable std::mutex cost_mu_;
+    StartCost last_cost_;
     SpscQueue<EngineEvent, 64> events_dec_;
     SpscQueue<LiveGap, 64> live_gaps_;
     SpscQueue<EqSet*, 16> retired_;

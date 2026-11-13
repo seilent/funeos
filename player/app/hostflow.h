@@ -11,7 +11,7 @@
 namespace fd {
 
 struct HostHooks {
-    std::function<bool()> in_front, blanked, layer_shell, playing, prompt_up;
+    std::function<bool()> in_front, blanked, layer_shell, playing, prompt_up, mini_fade;
     std::function<void(bool)> layer, pad_blank, regate;
     std::function<void()> pause, cancel_prompt, pad_hide, cancel_touch, bt_background;
     std::function<void(const std::string&, bool)> prompt;

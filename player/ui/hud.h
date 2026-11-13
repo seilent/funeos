@@ -117,12 +117,6 @@ public:
 #ifndef FD_ALSA
     void shot_seek(int64_t to, int64_t dur);
     void shot_tilt(double rx, double ry, double depth);
-    void shot_fade_after(int64_t at, int64_t now)
-    {
-        if (fade_at_ > now)
-            fade_at_ = std::max(fade_at_, at);
-    }
-    bool shot_fading(int64_t now) const { return fade_at_ >= 0 && now >= fade_at_; }
 #endif
 
 private:
@@ -264,11 +258,12 @@ public:
     void set_place(Place p, int64_t now);
     void to_top(int64_t now);
     void set_nav(bool on) { nav_ = on; }
-#ifndef FD_ALSA
-    int shot_strip_top(int64_t now) const;
-    int64_t shot_gone_at() const;
-    static void shot_fade(fx text, fx strip);
-#endif
+    int strip_top(int64_t now) const;
+    void follow(fx text, fx strip)
+    {
+        follow_text_ = text;
+        follow_strip_ = strip;
+    }
     void hide()
     {
         phase_ = Hidden;
@@ -330,7 +325,7 @@ private:
     int strip_y(fx e) const;
 
     Phase phase_ = Hidden;
-    fx drawn_e_ = -1, drawn_ta_ = -1;
+    fx drawn_e_ = -1, drawn_ta_ = -1, follow_text_ = kOne, follow_strip_ = kOne;
     int64_t in_at_ = 0;
     fx in_from_ = 0;
     int64_t hold_at_ = 0;

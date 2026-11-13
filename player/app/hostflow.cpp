@@ -69,7 +69,8 @@ std::string HostFlow::ctl(const CtlReq& q, int64_t now)
         if (h_.blanked())
             h_.pad_blank(false);
         if (overlay_) {
-            show(false);
+            if (!h_.mini_fade || !h_.mini_fade())
+                show(false);
             return "ok";
         }
         if (h_.in_front())

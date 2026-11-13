@@ -605,8 +605,6 @@ public:
     void shot_lyrics(Lyrics l, bool mode);
     void shot_plain_middle();
     void shot_plain_end();
-    void shot_mini_cut();
-    void shot_mini_end(int form);
     void shot_np_text(const std::string& title, const std::string& next, bool set_next)
     {
         np_.shot_text(title, next, set_next);
@@ -639,7 +637,6 @@ public:
     void shot_idle_hook(std::function<void()> f) { idle_hook_ = std::move(f); }
     uint32_t snap_copies() const { return snap_copies_; }
     void pd_reference(const Surface& dst, int64_t now, int inset = 0);
-    bool mini_fade(int64_t now);
 #endif
     bool nav_on() const { return prefs().nav_bar; }
     bool nav_strip_shown(int64_t now) const { return strip_.visible(now); }
@@ -679,6 +676,7 @@ public:
     bool keep_up() const { return over_ == Over::Dialog && dialog_ == DialogKind::Keep; }
     void set_mini(bool on, int64_t now);
     bool mini() const { return mini_; }
+    bool mini_fade(int64_t now);
     fx layer_k() const { return layer_k_; }
     bool bt_open() const { return in_stack(PageId::Bt); }
     bool take_mini_hide()

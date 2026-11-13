@@ -4017,18 +4017,12 @@ constexpr int kShotWaitMs = 2000;
         if (kind == "keep")
             acts.push_back({at, [&, paused, target](int t) { app.keep_prompt(target, !paused, t); }});
         else {
-#ifndef FD_ALSA
-            if (flag("formc"))
-                acts.push_back({at - 1, [&app](int) { app.shot_mini_cut(); }});
-            if (flag("endhold") || flag("endfade"))
-                acts.push_back({at - 1, [&app, e = flag("endhold") ? 1 : 2](int) { app.shot_mini_end(e); }});
             if (flag("hometap"))
                 acts.push_back({at + 1000, [&app](int t) { app.mini_fade(t); }});
-#endif
             acts.push_back({at, [&](int t) { app.set_mini(true, t); }});
         }
         if (kind == "mini" && flag("toast")) {
-            bool late = flag("endhold") || flag("endfade");
+            bool late = flag("late");
             int show = late ? at + (int)(tok::motion_volumeOpenEnd >> kFxBits) + 16 : at + 100;
             acts.push_back({show, [&](int t) { app.host_toast("switching", t); }});
         }
@@ -8977,6 +8971,10 @@ int main(int argc, char** argv)
     hooks.layer_shell = [&] { return p.wayland() && p.wl().layer_shell(); };
     hooks.playing = [&] { return player.playing(); };
     hooks.prompt_up = [&] { return app.keep_up(); };
+    hooks.mini_fade = [&] {
+        want_frame = true;
+        return app.mini_fade(nms_now());
+    };
     hooks.layer = [&](bool on) {
         if (on)
             p.wl().show_layer();
